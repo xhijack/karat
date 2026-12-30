@@ -1,10 +1,10 @@
-# getdoc(doctype: str, name: str | int) dengan body JSON: validasi pydantic lax union `str | int`
-# (frappe/utils/typing_validations.py:transform_parameter_types, TypeAdapter(str | int)). Float pecahan, float di luar
-# int64, list, dict, dan null ditolak FrappeTypeError 417; float bulat dan bool menjadi int. Temuan review DOC-10
-# (FR-DESK-3); bagian list/dict dulu DEV-15. Int diikat sebagai angka (`WHERE name=-3`), dan MariaDB membandingkan
-# nama secara numerik: int positif bisa cocok dengan nama hash berawalan digit (mis. 3 -> `3vgnpo020g`), jadi
-# langkah di sini memakai int negatif supaya tidak bergantung pada nama acak di DB (kasus cocok diuji
-# `karat-desk/tests/misc_db.rs`).
+# getdoc(doctype: str, name: str | int) with a JSON body: lax pydantic validation of the union `str | int`
+# (frappe/utils/typing_validations.py:transform_parameter_types, TypeAdapter(str | int)). Fractional floats, floats
+# outside int64, lists, dicts, and null are rejected with FrappeTypeError 417; whole floats and bools become int. Review
+# finding DOC-10 (FR-DESK-3); the list/dict part used to be DEV-15. An int is bound as a number (`WHERE name=-3`), and
+# MariaDB compares the names numerically: a positive int can match a hash name that starts with a digit (e.g. 3 ->
+# `3vgnpo020g`), so the steps here use negative ints so that they do not depend on random names in the DB (the matching
+# case is tested in `karat-desk/tests/misc_db.rs`).
 name: read/getdoc_name_types
 as: Administrator
 headers:
@@ -12,7 +12,7 @@ headers:
   X-Frappe-CMD: ""
   X-Requested-With: XMLHttpRequest
 steps:
-  - name: float pecahan (FrappeTypeError 417)
+  - name: fractional float (FrappeTypeError 417)
     request:
       method: POST
       path: /api/method/frappe.desk.form.load.getdoc
@@ -22,7 +22,7 @@ steps:
       body: '{"doctype": "KT Simple", "name": 1.5}'
     expect_same: [status, headers.content-type, body]
 
-  - name: float bulat menjadi int (tidak ada -> [])
+  - name: whole float becomes int (does not exist -> [])
     request:
       method: POST
       path: /api/method/frappe.desk.form.load.getdoc
@@ -32,7 +32,7 @@ steps:
       body: '{"doctype": "KT Simple", "name": -1e2}'
     expect_same: [status, headers.content-type, body]
 
-  - name: float bulat di luar int64 (417)
+  - name: whole float outside int64 (417)
     request:
       method: POST
       path: /api/method/frappe.desk.form.load.getdoc
@@ -42,7 +42,7 @@ steps:
       body: '{"doctype": "KT Simple", "name": 1e30}'
     expect_same: [status, headers.content-type, body]
 
-  - name: float nol menjadi 0 (Exception 500)
+  - name: float zero becomes 0 (Exception 500)
     request:
       method: POST
       path: /api/method/frappe.desk.form.load.getdoc
@@ -52,7 +52,7 @@ steps:
       body: '{"doctype": "KT Simple", "name": 0.0}'
     expect_same: [status, headers.content-type, body]
 
-  - name: int negatif (tidak ada -> [])
+  - name: negative int (does not exist -> [])
     request:
       method: POST
       path: /api/method/frappe.desk.form.load.getdoc
@@ -62,7 +62,7 @@ steps:
       body: '{"doctype": "KT Simple", "name": -3}'
     expect_same: [status, headers.content-type, body]
 
-  - name: bool false menjadi 0 (Exception 500)
+  - name: bool false becomes 0 (Exception 500)
     request:
       method: POST
       path: /api/method/frappe.desk.form.load.getdoc
@@ -102,7 +102,7 @@ steps:
       body: '{"doctype": "KT Simple", "name": null}'
     expect_same: [status, headers.content-type, body]
 
-  - name: string angka tetap string (seed tidak ada -> [])
+  - name: number string stays a string (seed does not exist -> [])
     request:
       method: POST
       path: /api/method/frappe.desk.form.load.getdoc

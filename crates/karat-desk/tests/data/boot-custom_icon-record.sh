@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Rekam ulang golden `to_symbol` Custom Icon (boot-custom_icon.json) dengan fungsi upstream
-# frappe/core/doctype/custom_icon/custom_icon.py:to_symbol (xml.etree.ElementTree) di container backend oracle.
-# Hanya membaca: Python di container tidak membuka site atau DB. Masukan = kolom `name` dan `svg` berkas golden
-# yang ada; kolom `symbol` (atau `error` = nama kelas exception) ditulis ulang. Dipakai uji
-# karat_desk::boot::custom_icon (byte demi byte).
+# Records the golden `to_symbol` of Custom Icon (boot-custom_icon.json) again with the upstream function
+# frappe/core/doctype/custom_icon/custom_icon.py:to_symbol (xml.etree.ElementTree) in the oracle backend container.
+# Read only: the Python in the container opens no site or DB. Input = the columns `name` and `svg` of the existing
+# golden file; the column `symbol` (or `error` = name of the exception class) is written again. Used by the test
+# karat_desk::boot::custom_icon (byte for byte).
 #
 #   crates/karat-desk/tests/data/boot-custom_icon-record.sh
 set -euo pipefail
@@ -41,4 +41,4 @@ PY
 "${compose[@]}" exec -T -w /home/frappe/frappe-bench/sites backend /home/frappe/frappe-bench/env/bin/python -I -c "$GEN" \
   <"$work/cases.json" >"$work/golden.json"
 mv "$work/golden.json" "$GOLDEN"
-echo "$GOLDEN: $(python3 -I -c 'import json,sys; print(len(json.load(open(sys.argv[1]))))' "$GOLDEN") kasus"
+echo "$GOLDEN: $(python3 -I -c 'import json,sys; print(len(json.load(open(sys.argv[1]))))' "$GOLDEN") cases"

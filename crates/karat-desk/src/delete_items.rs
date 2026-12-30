@@ -1,13 +1,12 @@
-//! `frappe/desk/reportview.py:delete_items` (hapus massal Desk, docs/m3/delete.md 2.13): `items` (JSON) diurutkan
-//! terbalik; lebih dari 10 item di-enqueue ke `delete_bulk` (antrean job, M5-D9 a: didorong langsung seperti upstream,
-//! dijalankan worker; body `{}`),
-//! selain itu `delete_bulk` langsung lewat [`karat_doc::delete::delete_bulk_items`] (commit per item dengan flush
-//! after-commit, event `progress` bila >= 5 item, msgprint `realtime=True`, rekursi untuk yang gagal; W10, M4-D10).
-//! `doctype` falsy membaca `dt`/`dn` dari `form_dict` (`frappe.delete_doc(None, d)`), DocType dan item bukan teks
-//! mengikuti `model/delete_doc.py:delete_doc`. Urutan `sorted(..., reverse=True)` meniru CPython 3.14
-//! (`Objects/listobject.c`) sampai `TypeError`-nya; item gagal yang bukan teks menjadi `TypeError` dari
-//! `", ".join(undeleted_items)` seperti upstream (temuan review L2-02/L3-03/L3-04/L6-02, K22). Daftar >= 64 item
-//! bertipe campuran (merge timsort) dijawab D-4 S-DESK-06.
+//! `frappe/desk/reportview.py:delete_items` (Desk bulk delete, docs/m3/delete.md 2.13): `items` (JSON) are sorted in
+//! reverse; more than 10 items are enqueued to `delete_bulk` (job queue, M5-D9 a: pushed directly like upstream, run by
+//! the worker; body `{}`), otherwise `delete_bulk` directly through [`karat_doc::delete::delete_bulk_items`] (a commit
+//! per item with an after-commit flush, a `progress` event if >= 5 items, msgprint `realtime=True`, recursion for the
+//! failed ones; W10, M4-D10). A falsy `doctype` reads `dt`/`dn` from `form_dict` (`frappe.delete_doc(None, d)`), a
+//! DocType and items that are not text follow `model/delete_doc.py:delete_doc`. The order of
+//! `sorted(..., reverse=True)` replicates CPython 3.14 (`Objects/listobject.c`) including its `TypeError`; failed items
+//! that are not text become the `TypeError` of `", ".join(undeleted_items)`, as upstream (review findings
+//! L2-02/L3-03/L3-04/L6-02, K22). A list of >= 64 items of mixed types (timsort merge) is answered with D-4 S-DESK-06.
 
 use karat_core::jobs::EnqueueRequest;
 use karat_core::{BoxFuture, Ctx, ExcType, FrappeError, FrappeResult};
@@ -17,10 +16,10 @@ use karat_http::{Args, MethodResult, MethodSpec, Registry};
 use serde_json::{Map, Value as Json};
 use std::cmp::Ordering;
 
-/// Batas `len(items) > 10` sebelum `frappe.enqueue`.
+/// The limit `len(items) > 10` before `frappe.enqueue`.
 const DIRECT_LIMIT: usize = 10;
 
-/// `json.loads(x)` untuk nilai `form_dict` (bukan teks -> `TypeError`).
+/// `json.loads(x)` for a `form_dict` value (not text -> `TypeError`).
 fn json_loads_arg(v: Option<&Json>) -> FrappeResult<Json> {
     match v {
         Some(Json::String(s)) => karat_meta::user_settings::json_loads_stdlib(s),
@@ -34,8 +33,8 @@ fn json_loads_arg(v: Option<&Json>) -> FrappeResult<Json> {
     }
 }
 
-/// Bilangan Python dari nilai JSON (`bool` adalah `int`): `int` tepat (`i128` cukup untuk `i64`/`u64` serde_json),
-/// `float` apa adanya.
+/// Python number from a JSON value (`bool` is an `int`): an exact `int` (`i128` is enough for serde_json's
+/// `i64`/`u64`), a `float` as it is.
 #[derive(Debug, Clone, Copy)]
 enum PyNum {
     Int(i128),
@@ -55,8 +54,8 @@ impl PyNum {
         }
     }
 
-    /// Perbandingan `int`/`float` tepat seperti `Objects/floatobject.c:float_richcompare` (tanpa pembulatan `int`
-    /// besar ke `float`); `None` bila salah satunya NaN.
+    /// Exact `int`/`float` comparison like `Objects/floatobject.c:float_richcompare` (without rounding a big `int`
+    /// to `float`); `None` if either one is NaN.
     fn cmp(self, other: PyNum) -> Option<Ordering> {
         match (self, other) {
             (PyNum::Int(a), PyNum::Int(b)) => Some(a.cmp(&b)),
@@ -67,9 +66,9 @@ impl PyNum {
     }
 }
 
-/// `i <=> f` tepat (`i` dari JSON selalu dalam `u64`/`i64`, jadi `|i| < 2^64`).
+/// Exact `i <=> f` (`i` from JSON is always within `u64`/`i64`, so `|i| < 2^64`).
 fn int_float_cmp(i: i128, f: f64) -> Option<Ordering> {
-    const LIMIT: f64 = 1.0e20; // > 2^64: di luar rentang int JSON
+    const LIMIT: f64 = 1.0e20; // > 2^64: outside the JSON int range
     if f.is_nan() {
         return None;
     }
@@ -80,7 +79,7 @@ fn int_float_cmp(i: i128, f: f64) -> Option<Ordering> {
         return Some(Ordering::Greater);
     }
     let whole = f.trunc();
-    // |whole| < 1e20 dan bernilai bulat: konversi ke i128 tepat.
+    // |whole| < 1e20 and has a whole value: the conversion to i128 is exact.
     let w = whole as i128;
     Some(match i.cmp(&w) {
         Ordering::Equal if f > whole => Ordering::Less,
@@ -89,9 +88,9 @@ fn int_float_cmp(i: i128, f: f64) -> Option<Ordering> {
     })
 }
 
-/// `PyObject_RichCompareBool(a, b, Py_EQ)` untuk nilai hasil `json.loads`: bilangan (termasuk `bool`) numerik, list
-/// dan dict per elemen, tipe berbeda tidak sama (tidak pernah melempar). NaN tidak bisa diurai `serde_json`, jadi
-/// jalan pintas identitas CPython tidak berpengaruh.
+/// `PyObject_RichCompareBool(a, b, Py_EQ)` for `json.loads` values: numbers (including `bool`) numerically, list
+/// and dict per element, different types are not equal (never raises). `serde_json` cannot parse NaN, so
+/// CPython's identity shortcut has no effect.
 fn py_eq(a: &Json, b: &Json) -> bool {
     if let (Some(x), Some(y)) = (PyNum::of(a), PyNum::of(b)) {
         return x.cmp(y) == Some(Ordering::Equal);
@@ -109,10 +108,10 @@ fn py_eq(a: &Json, b: &Json) -> bool {
     }
 }
 
-/// `PyObject_RichCompare(a, b, Py_LT)` (`Objects/object.c:do_richcompare`) untuk nilai hasil `json.loads`: bilangan
-/// dengan bilangan, `str` dengan `str` (urutan code point = urutan byte UTF-8), `list` dengan `list`
-/// (`Objects/listobject.c:list_richcompare_impl`: elemen pertama yang tidak sama dibandingkan dengan `<`, selain itu
-/// panjangnya). Selain itu `TypeError` dengan nama tipe dalam urutan operan.
+/// `PyObject_RichCompare(a, b, Py_LT)` (`Objects/object.c:do_richcompare`) for `json.loads` values: number
+/// with number, `str` with `str` (code point order = UTF-8 byte order), `list` with `list`
+/// (`Objects/listobject.c:list_richcompare_impl`: the first element that is not equal is compared with `<`, otherwise
+/// the lengths). Anything else is a `TypeError` with the type names in operand order.
 fn py_lt(a: &Json, b: &Json) -> FrappeResult<bool> {
     if let (Some(x), Some(y)) = (PyNum::of(a), PyNum::of(b)) {
         return Ok(x.cmp(y) == Some(Ordering::Less));
@@ -134,17 +133,17 @@ fn py_lt(a: &Json, b: &Json) -> FrappeResult<bool> {
     }
 }
 
-/// `MAX_MINRUN` CPython: list yang lebih pendek diurutkan sebagai satu run (`merge_compute_minrun(n) = n`), tanpa
-/// merge.
+/// CPython's `MAX_MINRUN`: a shorter list is sorted as a single run (`merge_compute_minrun(n) = n`), without
+/// a merge.
 const MAX_MINRUN: usize = 64;
 
-/// Hasil `sorted(..., reverse=True)` yang tidak bisa dihitung tepat.
+/// A `sorted(..., reverse=True)` result that cannot be computed exactly.
 #[derive(Debug)]
 enum SortError {
-    /// Exception Python (`TypeError` perbandingan).
+    /// Python exception (comparison `TypeError`).
     Py(FrappeError),
-    /// List >= 64 elemen yang tidak seragam: urutan perbandingan bergantung pada merge timsort (`merge_at`,
-    /// galloping) yang tidak di-port.
+    /// A list of >= 64 elements that is not uniform: the order of comparisons depends on the timsort merge (`merge_at`,
+    /// galloping), which is not ported.
     Merge(usize),
 }
 
@@ -154,8 +153,8 @@ impl From<FrappeError> for SortError {
     }
 }
 
-/// `Objects/listobject.c:count_run` (CPython 3.14): panjang run di awal `lo`; run menurun (termasuk sub-run yang
-/// sama) dibalik di tempat sehingga selalu menaik.
+/// `Objects/listobject.c:count_run` (CPython 3.14): the length of the run at the start of `lo`; a descending run
+/// (including sub-runs of equal elements) is reversed in place, so it is always ascending.
 fn count_run(lo: &mut [Json]) -> FrappeResult<usize> {
     let nremaining = lo.len();
     // IF_NEXT_SMALLER = IFLT(lo[n], lo[n-1]); IF_NEXT_LARGER = IFLT(lo[n-1], lo[n]).
@@ -177,7 +176,7 @@ fn count_run(lo: &mut [Json]) -> FrappeResult<usize> {
     }
     n += 1;
     let mut neq = 0usize;
-    // REVERSE_LAST_NEQ: balik neq+1 elemen terakhir yang sama, berakhir di lo[n-1].
+    // REVERSE_LAST_NEQ: reverse the last neq+1 equal elements, ending at lo[n-1].
     let reverse_last_neq = |lo: &mut [Json], n: usize, neq: &mut usize| {
         if *neq > 0 {
             let k = *neq + 1;
@@ -206,8 +205,8 @@ fn count_run(lo: &mut [Json]) -> FrappeResult<usize> {
     Ok(n)
 }
 
-/// `Objects/listobject.c:binarysort` (CPython 3.14, varian binary insertion): `a[..ok]` sudah urut; sisipkan
-/// `a[ok..]` satu per satu dengan `IFLT(pivot, a[M])`.
+/// `Objects/listobject.c:binarysort` (CPython 3.14, binary insertion variant): `a[..ok]` is already sorted; insert
+/// `a[ok..]` one by one with `IFLT(pivot, a[M])`.
 fn binarysort(a: &mut [Json], ok: usize) -> FrappeResult<()> {
     let n = a.len();
     let mut ok = ok.max(1);
@@ -227,11 +226,11 @@ fn binarysort(a: &mut [Json], ok: usize) -> FrappeResult<()> {
     Ok(())
 }
 
-/// `sorted(items, reverse=True)` untuk hasil `json.loads` (dict -> kunci, str -> karakter), meniru
-/// `Objects/listobject.c:list_sort_impl` CPython 3.14: `reverse_slice`, lalu untuk n < 64 satu run (`count_run`,
-/// `binarysort` sampai n), lalu `reverse_slice` lagi. `TypeError` berasal dari perbandingan pertama yang gagal dengan
-/// operan dalam urutan CPython. List >= 64 elemen hanya diurutkan bila semuanya `str` atau semuanya bilangan (tidak
-/// bisa gagal); selain itu [`SortError::Merge`].
+/// `sorted(items, reverse=True)` for a `json.loads` value (dict -> keys, str -> characters), replicating
+/// `Objects/listobject.c:list_sort_impl` of CPython 3.14: `reverse_slice`, then for n < 64 a single run (`count_run`,
+/// `binarysort` up to n), then `reverse_slice` again. The `TypeError` comes from the first comparison that fails, with
+/// the operands in CPython's order. A list of >= 64 elements is only sorted if all of them are `str` or all are numbers
+/// (cannot fail); otherwise [`SortError::Merge`].
 fn sorted_reverse(items: &Json) -> Result<Vec<Json>, SortError> {
     let mut list: Vec<Json> = match items {
         Json::Array(a) => a.clone(),
@@ -257,7 +256,7 @@ fn sorted_reverse(items: &Json) -> Result<Vec<Json>, SortError> {
         if !(all_str || all_num) {
             return Err(SortError::Merge(n));
         }
-        // Tidak bisa gagal; stabil seperti `sorted(..., reverse=True)` (urutan asli untuk elemen yang sama).
+        // Cannot fail; stable like `sorted(..., reverse=True)` (the original order for equal elements).
         list.sort_by(|a, b| match (PyNum::of(a), PyNum::of(b)) {
             (Some(x), Some(y)) => y.cmp(x).unwrap_or(Ordering::Equal),
             _ => b.as_str().cmp(&a.as_str()),
@@ -273,11 +272,12 @@ fn sorted_reverse(items: &Json) -> Result<Vec<Json>, SortError> {
     Ok(list)
 }
 
-/// Target `frappe.delete_doc(doctype, d)` per item (`model/delete_doc.py:delete_doc`): `doctype` falsy membaca `dt` dan
-/// `dn` dari `frappe.form_dict` (nama item diganti `dn`). DocType teks diteruskan ke [`delete::delete_bulk_items`]
-/// (`is_virtual_doctype` di sana: DocType tak dikenal `DoesNotExistError`); DocType bukan teks gagal di
-/// `is_virtual_doctype` (`@site_cache`: list/dict unhashable; float `ValueError`; int/bool tanpa baris tabDocType
-/// `DoesNotExistError`; int/bool yang cocok lanjut sebagai DocType bukan teks dan gagal tanpa pesan).
+/// Target of `frappe.delete_doc(doctype, d)` per item (`model/delete_doc.py:delete_doc`): a falsy `doctype` reads `dt`
+/// and `dn` from `frappe.form_dict` (the item name is replaced by `dn`). A text DocType is passed on to
+/// [`delete::delete_bulk_items`] (`is_virtual_doctype` there: unknown DocType `DoesNotExistError`); a DocType that is
+/// not text fails in `is_virtual_doctype` (`@site_cache`: list/dict unhashable; float `ValueError`; int/bool without a
+/// tabDocType row `DoesNotExistError`; an int/bool that matches continues as a DocType that is not text and fails
+/// without a message).
 async fn bulk_targets(
     ctx: &mut Ctx,
     doctype: &Json,
@@ -296,7 +296,7 @@ async fn bulk_targets(
         message,
         thrown,
     };
-    // `None`: DocType teks (`None` -> "None", seperti `frappe.get_meta(None)`); `Some`: galat setiap item.
+    // `None`: a text DocType (`None` -> "None", like `frappe.get_meta(None)`); `Some`: the error of every item.
     let failure = match &dt {
         Json::String(_) | Json::Null => None,
         _ if static_failure(&dt).is_some() => static_failure(&dt),
@@ -318,7 +318,8 @@ async fn bulk_targets(
                     true,
                 )
             } else {
-                // `frappe.db.exists(<angka>, name)` -> `frappe.qb.DocType(<angka>)`: TypeError, ditangkap tanpa pesan.
+                // `frappe.db.exists(<number>, name)` -> `frappe.qb.DocType(<number>)`: TypeError, caught without a
+                // message.
                 fail(
                     ExcType::TypeError,
                     format!(
@@ -346,8 +347,8 @@ async fn bulk_targets(
         .collect())
 }
 
-/// Galat `is_virtual_doctype(dt)` yang tidak butuh DB: list/dict (`@site_cache` unhashable) dan float
-/// (`frappe.db.get_value("DocType", <float>)`: `ValueError`). Keduanya ditangkap `except Exception` tanpa pesan.
+/// Errors of `is_virtual_doctype(dt)` that do not need the DB: list/dict (`@site_cache` unhashable) and float
+/// (`frappe.db.get_value("DocType", <float>)`: `ValueError`). Both are caught by `except Exception` without a message.
 fn static_failure(dt: &Json) -> Option<BulkTarget> {
     let (exc, message) = match dt {
         Json::Array(_) | Json::Object(_) => {
@@ -373,7 +374,7 @@ fn static_failure(dt: &Json) -> Option<BulkTarget> {
 /// Path job `frappe.enqueue("frappe.desk.reportview.delete_bulk", doctype=doctype, items=items)`.
 const DELETE_BULK: &str = "frappe.desk.reportview.delete_bulk";
 
-/// `@frappe.whitelist(methods=["POST", "DELETE"]) def delete_items()` (argumen dari `frappe.form_dict`).
+/// `@frappe.whitelist(methods=["POST", "DELETE"]) def delete_items()` (arguments from `frappe.form_dict`).
 fn delete_items<'a>(ctx: &'a mut Ctx, _args: Args) -> BoxFuture<'a, MethodResult> {
     Box::pin(async move {
         let items = json_loads_arg(ctx.form_dict.get("items"))?;
@@ -381,21 +382,21 @@ fn delete_items<'a>(ctx: &'a mut Ctx, _args: Args) -> BoxFuture<'a, MethodResult
             Ok(items) => items,
             Err(SortError::Py(e)) => return Err(e),
             Err(SortError::Merge(n)) => {
-                // STUB S-DESK-06: >= 64 item bertipe campuran: `sorted` CPython menempuh merge timsort
-                // (`Objects/listobject.c:merge_at`) yang tidak di-port, jadi perbandingan yang gagal (atau tidak)
-                // tidak bisa ditiru; tanpa `TypeError` upstream lanjut ke `frappe.enqueue(delete_bulk)`.
+                // STUB S-DESK-06: >= 64 items of mixed types: CPython's `sorted` goes through the timsort merge
+                // (`Objects/listobject.c:merge_at`), which is not ported, so the comparison that fails (or does not)
+                // cannot be replicated; without a `TypeError` upstream continues to `frappe.enqueue(delete_bulk)`.
                 return Err(FrappeError::not_implemented(format!(
-                    "delete_items {n} item bertipe campuran (urutan merge sorted)"
+                    "delete_items {n} items of mixed types (sorted merge order)"
                 )));
             }
         };
         let doctype = ctx.form_dict.get("doctype").cloned().unwrap_or(Json::Null);
-        // `str(doctype)` untuk judul `progress` dan pesan msgprint `delete_bulk`.
+        // `str(doctype)` for the `progress` title and the msgprint messages of `delete_bulk`.
         let label = karat_db::query::py::str_of(&doctype);
         if items.len() > DIRECT_LIMIT {
-            // `frappe.enqueue("frappe.desk.reportview.delete_bulk", doctype=doctype, items=items)` lalu `return
-            // None` (body `{}`): enqueue langsung (sudah di antrean sebelum request commit), dijalankan worker
-            // sebagai user sesi dengan `form_dict` job kosong (M5-D9 a).
+            // `frappe.enqueue("frappe.desk.reportview.delete_bulk", doctype=doctype, items=items)`, then `return
+            // None` (body `{}`): enqueued directly (already in the queue before the request commits), run by the worker
+            // as the session user with an empty job `form_dict` (M5-D9 a).
             let mut job = EnqueueRequest::new(DELETE_BULK);
             job.kwargs.insert("doctype".into(), doctype);
             job.kwargs.insert("items".into(), Json::Array(items));
@@ -408,8 +409,8 @@ fn delete_items<'a>(ctx: &'a mut Ctx, _args: Args) -> BoxFuture<'a, MethodResult
     })
 }
 
-/// Handler job `frappe.desk.reportview.delete_bulk(doctype, items)` (dijalankan worker; `Ctx` job tanpa request,
-/// `form_dict` kosong).
+/// Handler of the job `frappe.desk.reportview.delete_bulk(doctype, items)` (run by the worker; job `Ctx` without a
+/// request, empty `form_dict`).
 fn delete_bulk_job<'a>(
     ctx: &'a mut Ctx,
     kwargs: Map<String, Json>,
@@ -457,7 +458,7 @@ mod tests {
     }
 
     #[test]
-    fn urut_terbalik() {
+    fn reverse_sorted() {
         assert_eq!(
             sorted_reverse(&json!(["b", "a", "c"])).ok(),
             Some(vec![json!("c"), json!("b"), json!("a")])
@@ -470,7 +471,7 @@ mod tests {
             sort_err(json!(5)),
             Some("TypeError: 'int' object is not iterable".into())
         );
-        // dict -> kunci, str -> karakter (`sorted("bca", reverse=True)` lewat binarysort).
+        // dict -> keys, str -> characters (`sorted("bca", reverse=True)` through binarysort).
         assert_eq!(
             sorted_reverse(&json!({"b": 1, "a": 2})).ok(),
             Some(vec![json!("b"), json!("a")])
@@ -481,10 +482,10 @@ mod tests {
         );
     }
 
-    /// Ekspektasi dari Python 3.14.8 container oracle: `sorted(json.loads(x), reverse=True)` (scratch `sortprobe.py`
-    /// laporan S21; sebagian juga di `scenarios/write/delete/review_items_sort_type.yaml`).
+    /// Expectations from Python 3.14.8 of the oracle container: `sorted(json.loads(x), reverse=True)` (scratch
+    /// `sortprobe.py` of the S21 report; some also in `scenarios/write/delete/review_items_sort_type.yaml`).
     #[test]
-    fn urutan_operan_typeerror_seperti_cpython() {
+    fn typeerror_operand_order_like_cpython() {
         let te = |a: &str, b: &str| {
             Some(format!(
                 "TypeError: '<' not supported between instances of '{a}' and '{b}'"
@@ -523,9 +524,10 @@ mod tests {
         }
     }
 
-    /// Hasil urut yang berhasil, termasuk stabilitas elemen sama (`1` dan `1.0`, `True` dan `1`) dan list leksikografis.
+    /// Successful sort results, including the stability of equal elements (`1` and `1.0`, `True` and `1`) and
+    /// lexicographic lists.
     #[test]
-    fn hasil_urut_seperti_cpython() {
+    fn sort_result_like_cpython() {
         let ok = |v: Json| sorted_reverse(&v).ok().map(Json::Array);
         assert_eq!(ok(json!([["a"], ["b"]])), Some(json!([["b"], ["a"]])));
         assert_eq!(ok(json!([[1], [1, 2]])), Some(json!([[1, 2], [1]])));
@@ -544,9 +546,9 @@ mod tests {
         );
     }
 
-    /// >= 64 elemen: seragam diurutkan, campuran D-4 (merge timsort tidak di-port).
+    /// >= 64 elements: uniform ones are sorted, mixed ones D-4 (timsort merge not ported).
     #[test]
-    fn list_panjang() {
+    fn long_lists() {
         let strs: Vec<Json> = (0..70).map(|i| json!(format!("n{i:02}"))).collect();
         let out = sorted_reverse(&Json::Array(strs)).ok().unwrap_or_default();
         assert_eq!(out.first(), Some(&json!("n69")));
@@ -563,7 +565,7 @@ mod tests {
         mixed.pop();
         mixed.push(json!("a"));
         mixed.remove(0);
-        // 63 elemen: satu run, TypeError tepat.
+        // 63 elements: a single run, exact TypeError.
         assert_eq!(
             sort_err(Json::Array(mixed)),
             Some("TypeError: '<' not supported between instances of 'int' and 'str'".into())
@@ -571,7 +573,7 @@ mod tests {
     }
 
     #[test]
-    fn bilangan_int_float_tepat() {
+    fn exact_int_float_numbers() {
         assert_eq!(
             PyNum::Int(9_007_199_254_740_993).cmp(PyNum::Float(9_007_199_254_740_992.0)),
             Some(Ordering::Greater)
@@ -592,7 +594,7 @@ mod tests {
     }
 
     #[test]
-    fn galat_doctype_bukan_teks_tanpa_db() {
+    fn non_text_doctype_error_without_db() {
         let msg = |v: Json| match static_failure(&v) {
             Some(BulkTarget::Fail {
                 exc,
@@ -624,7 +626,7 @@ mod tests {
     }
 
     #[test]
-    fn items_bukan_teks() {
+    fn non_text_items() {
         assert_eq!(
             json_loads_arg(None).err().map(|e| e.exception_line()),
             Some("TypeError: the JSON object must be str, bytes or bytearray, not NoneType".into())

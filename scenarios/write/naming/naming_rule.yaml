@@ -1,7 +1,7 @@
-# Document Naming Rule (FR-DOC-7, fixture v3; tahap S7). `model/naming.py: set_naming_from_document_naming_rule` ->
-# `DocumentNamingRule.apply`: kondisi `category = Rule` (`utils/data.py: evaluate_filters`), counter `FOR UPDATE`,
-# nama `parse_naming_series(prefix) + "%04d" % (counter + 1)`, lalu `frappe.db.set_value(..., "counter", ...)` (juga
-# `modified`). Kondisi tidak cocok -> autoname `hash`. Counter aturan fixture bersama -> `isolation: reset`.
+# Document Naming Rule (FR-DOC-7, fixture v3; stage S7). `model/naming.py: set_naming_from_document_naming_rule` ->
+# `DocumentNamingRule.apply`: condition `category = Rule` (`utils/data.py: evaluate_filters`), counter `FOR UPDATE`,
+# name `parse_naming_series(prefix) + "%04d" % (counter + 1)`, then `frappe.db.set_value(..., "counter", ...)` (also
+# `modified`). The condition does not match -> autoname `hash`. Shared counter of a fixture rule -> `isolation: reset`.
 name: write/naming/naming_rule
 as: Administrator
 milestone: M3
@@ -13,7 +13,7 @@ headers:
 vars:
   t: "e2e-${uniq}-rule"
 steps:
-  - name: kondisi category = Rule memberi KTR-0001
+  - name: condition category = Rule gives KTR-0001
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -32,7 +32,7 @@ steps:
     db_check:
       - { table: tabDocument Naming Rule, where: "name = 'kt-rule-naming'" }
 
-  - name: aturan yang sama menaikkan counter
+  - name: the same rule increases the counter
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -51,7 +51,7 @@ steps:
     db_check:
       - { table: tabDocument Naming Rule, where: "name = 'kt-rule-naming'" }
 
-  - name: kondisi tidak cocok jatuh ke hash
+  - name: condition does not match, falls back to hash
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -68,7 +68,7 @@ steps:
         action: Save
     expect_same: [status, headers.content-type, body]
 
-  - name: tanpa category jatuh ke hash
+  - name: without category, falls back to hash
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs

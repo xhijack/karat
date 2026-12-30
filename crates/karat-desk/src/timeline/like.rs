@@ -1,5 +1,5 @@
-//! `frappe/desk/like.py:toggle_like` method whitelisted (M5 S19, FR-DESK-7, `docs/m5/timeline.md` 2.6, T-4). Logika
-//! di [`karat_doc::like`].
+//! The whitelisted method `frappe/desk/like.py:toggle_like` (M5 S19, FR-DESK-7, `docs/m5/timeline.md` 2.6, T-4).
+//! The logic is in [`karat_doc::like`].
 
 use karat_core::{BoxFuture, Ctx};
 use karat_doc::like::LikeAdd;
@@ -12,7 +12,7 @@ const TOGGLE_LIKE: &str = "frappe.desk.like.toggle_like";
 /// `add: str | bool = False`.
 const STR_OR_BOOL: &[Atom] = &[Atom::Str, Atom::Bool];
 
-/// Nilai `add` sesudah validasi pydantic (absen = `False`).
+/// The `add` value after pydantic validation (absent = `False`).
 fn like_add(v: Option<&Json>) -> LikeAdd {
     match v {
         Some(Json::String(s)) => LikeAdd::Str(s.clone()),
@@ -21,7 +21,7 @@ fn like_add(v: Option<&Json>) -> LikeAdd {
     }
 }
 
-/// `toggle_like(doctype, name, add=False)`: respons `{}`.
+/// `toggle_like(doctype, name, add=False)`: response `{}`.
 fn toggle_like<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
     Box::pin(async move {
         let doctype = args.str("doctype").unwrap_or_default().to_owned();
@@ -46,7 +46,7 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn nilai_add() {
+    fn add_values() {
         assert!(like_add(Some(&json!("Yes"))).is_yes());
         assert!(!like_add(Some(&json!(true))).is_yes());
         assert!(!like_add(Some(&json!("yes"))).is_yes());

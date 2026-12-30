@@ -1,19 +1,19 @@
-//! Controller User Permission `Ported` (M5 S18, FR-DESK-9, M5-D12; ADR 0004 varian D+):
-//! `frappe/core/doctype/user_permission/user_permission.py` (kelas `UserPermission`, v16.63.1).
+//! `Ported` User Permission controller (M5 S18, FR-DESK-9, M5-D12; ADR 0004 variant D+):
+//! `frappe/core/doctype/user_permission/user_permission.py` (class `UserPermission`, v16.63.1).
 //!
-//! - `validate` (35-37): `validate_user_permission` (duplikat, `DuplicateEntryError` 409) lalu
-//!   `validate_default_permission` (tumpang tindih default).
-//! - `on_update`/`on_trash` (39-45): `frappe.cache.hdel("user_permissions", self.user)` dan
+//! - `validate` (35-37): `validate_user_permission` (duplicate, `DuplicateEntryError` 409), then
+//!   `validate_default_permission` (overlapping defaults).
+//! - `on_update`/`on_trash` (39-45): `frappe.cache.hdel("user_permissions", self.user)` and
 //!   `frappe.publish_realtime("update_user_permissions", user=self.user, after_commit=True)`.
-//! - `get_permission_log_options` (79-80) mengembalikan `None`: `make_perm_log` tetap memanggil `insert_perm_log`
-//!   tanpa argumen opsi, jadi Permission Log memuat semua field (`Some(PermLogOptions::default())`).
+//! - `get_permission_log_options` (79-80) returns `None`: `make_perm_log` still calls `insert_perm_log`
+//!   without option arguments, so the Permission Log holds all fields (`Some(PermLogOptions::default())`).
 //!
-//! Invalidasi lintas proses (M5-D11 a, K-M5-31): `hdel` dijalankan di titik upstream (sebelum commit), lalu
-//! diulang sesudah commit dan sesudah rollback lewat `karat_auth::session::clear_user_cache(user)` (superset `hdel`
-//! semua hash cache user itu; preseden `role.rs:after_insert`), supaya proses lain yang mengisi ulang
-//! `user_permissions` di sela pembuangan dan commit tidak menyimpan nilai basi. Request penulis memanggil
-//! [`karat_perm::cache::bypass`]: sisa request membaca User Permission di transaksinya sendiri. Bukan DEV: tidak
-//! terlihat selain lebih segar.
+//! Invalidation across processes (M5-D11 a, K-M5-31): `hdel` runs at the upstream point (before commit), then it is
+//! repeated after commit and after rollback through `karat_auth::session::clear_user_cache(user)` (a superset: `hdel`
+//! of all cache hashes of that user; precedent `role.rs:after_insert`), so that another process that refills
+//! `user_permissions` between the drop and the commit does not keep a stale value. The writing request calls
+//! [`karat_perm::cache::bypass`]: the rest of the request reads User Permission in its own transaction. Not a DEV: not
+//! visible except that the data is fresher.
 
 use crate::controller::{ControllerRegistry, DocController, Event};
 use crate::perm_log::PermLogOptions;
@@ -27,16 +27,16 @@ use std::sync::Arc;
 
 pub const DOCTYPE: &str = "User Permission";
 
-/// Event yang diklaim (manifest User Permission: `on_trash`, `on_update`, `validate`).
+/// Events claimed (User Permission manifest: `on_trash`, `on_update`, `validate`).
 pub const EVENTS: &[Event] = &[Event::Validate, Event::OnUpdate, Event::OnTrash];
 
-/// Nama event realtime yang membuat Desk memuat ulang `get_current_user_permissions`.
+/// Name of the realtime event that makes Desk reload `get_current_user_permissions`.
 pub const REALTIME_EVENT: &str = "update_user_permissions";
 
 /// Controller User Permission.
 pub struct UserPermissionController;
 
-/// Daftarkan User Permission `Ported` di registri bawaan.
+/// Register User Permission as `Ported` in the built-in registry.
 pub fn register(reg: &mut ControllerRegistry) {
     reg.port(DOCTYPE, Arc::new(UserPermissionController));
 }
@@ -46,7 +46,7 @@ impl DocController for UserPermissionController {
         EVENTS
     }
 
-    /// `get_permission_log_options(event)`: `pass` (None) -> `insert_perm_log(doc, doc_before_save)` tanpa opsi.
+    /// `get_permission_log_options(event)`: `pass` (None) -> `insert_perm_log(doc, doc_before_save)` without options.
     fn perm_log_options(&self, _st: &DocState, _ev: Event) -> Option<PermLogOptions> {
         Some(PermLogOptions::default())
     }
@@ -66,7 +66,7 @@ impl DocController for UserPermissionController {
                 Event::OnUpdate | Event::OnTrash => clear_and_notify(ctx, st).await?,
                 other => {
                     return Err(FrappeError::internal(format!(
-                        "UserPermissionController tidak mengklaim {}",
+                        "UserPermissionController does not claim {}",
                         other.as_str()
                     )));
                 }
@@ -76,16 +76,16 @@ impl DocController for UserPermissionController {
     }
 }
 
-/// Nilai field sebagai JSON (`self.get(field)`; tidak ada = None).
+/// Field value as JSON (`self.get(field)`; missing = None).
 fn field(st: &DocState, f: &str) -> Json {
     st.doc.get(f).map_or(Json::Null, Value::to_json)
 }
 
-/// `validate_user_permission` (47-63): `frappe.get_all(self.doctype, filters={allow, for_value, user,
-/// "applicable_for": cstr(self.applicable_for), apply_to_all_doctypes, "name": ["!=", self.name]}, limit=1)`;
-/// ada -> `frappe.throw(_("User permission already exists"), frappe.DuplicateEntryError)`. Filter
-/// `applicable_for: ""` diterjemahkan engine menjadi `(applicable_for IS NULL OR applicable_for = '')`, jadi NULL dan
-/// `""` setara (docs/m5/users.md 2.6).
+/// `validate_user_permission` (47-63):
+/// `frappe.get_all(self.doctype, filters={allow, for_value, user, "applicable_for": cstr(self.applicable_for),
+/// apply_to_all_doctypes, "name": ["!=", self.name]}, limit=1)`; found -> `frappe.throw(_("User permission already
+/// exists"), frappe.DuplicateEntryError)`. The engine translates the filter `applicable_for: ""` to `(applicable_for IS
+/// NULL OR applicable_for = '')`, so NULL and `""` are equivalent (docs/m5/users.md 2.6).
 async fn validate_user_permission(ctx: &mut Ctx, st: &DocState) -> FrappeResult<()> {
     let applicable_for = st
         .doc
@@ -116,7 +116,7 @@ async fn validate_user_permission(ctx: &mut Ctx, st: &DocState) -> FrappeResult<
 
 /// `validate_default_permission` (65-77): `is_default` -> `frappe.get_all(self.doctype, filters={allow, user,
 /// "is_default": 1, "name": ["!=", self.name]}, or_filters={"applicable_for": cstr(self.applicable_for),
-/// "apply_to_all_doctypes": 1}, limit=1)`; ada -> `"{0} has already assigned default value for {1}."` dengan
+/// "apply_to_all_doctypes": 1}, limit=1)`; found -> `"{0} has already assigned default value for {1}."` with
 /// `frappe.get_desk_link(self.doctype, overlap_exists[0].name)` (ValidationError).
 async fn validate_default_permission(ctx: &mut Ctx, st: &DocState) -> FrappeResult<()> {
     if !st.doc.get("is_default").is_some_and(pyval::truthy) {
@@ -157,7 +157,7 @@ async fn validate_default_permission(ctx: &mut Ctx, st: &DocState) -> FrappeResu
     ))
 }
 
-/// `str(v)` Python untuk nilai field (None -> `"None"`).
+/// Python `str(v)` for a field value (None -> `"None"`).
 fn py_str(v: &Value) -> String {
     if matches!(v, Value::Null) {
         "None".to_owned()
@@ -167,9 +167,9 @@ fn py_str(v: &Value) -> String {
 }
 
 /// `frappe.get_desk_link("User Permission", name)` (`frappe/__init__.py:get_desk_link` 1509-1532): title =
-/// `get_value(doctype, name, meta.get_title_field())` (title_field User Permission = `user`), lalu
+/// `get_value(doctype, name, meta.get_title_field())` (the title_field of User Permission = `user`), then
 /// `<a href="/desk/{quoted(slug(doctype))}/{quote(cstr(name), safe="")}" style="font-weight: bold;">{_(doctype)}
-/// {_(title)}</a>` (`_` identitas untuk bahasa en, S-MISC-05).
+/// {_(title)}</a>` (`_` is the identity for language en, S-MISC-05).
 async fn get_desk_link(ctx: &mut Ctx, name: &str) -> FrappeResult<String> {
     let rows = karat_db::sql(
         &mut ctx.db,
@@ -184,7 +184,7 @@ async fn get_desk_link(ctx: &mut Ctx, name: &str) -> FrappeResult<String> {
     Ok(desk_link_html(name, &title))
 }
 
-/// Bentuk HTML `get_desk_link` tanpa `show_title_with_name` dan `open_in_new_tab`.
+/// HTML shape of `get_desk_link` without `show_title_with_name` and `open_in_new_tab`.
 fn desk_link_html(name: &str, title: &str) -> String {
     use karat_core::urls::{quote, quoted, slug};
     format!(
@@ -194,7 +194,7 @@ fn desk_link_html(name: &str, title: &str) -> String {
     )
 }
 
-/// `on_update`/`on_trash`: `frappe.cache.hdel("user_permissions", self.user)` lalu `publish_realtime(
+/// `on_update`/`on_trash`: `frappe.cache.hdel("user_permissions", self.user)`, then `publish_realtime(
 /// "update_user_permissions", user=self.user, after_commit=True)` (room `user:<user>`, `message` `{}`).
 async fn clear_and_notify(ctx: &mut Ctx, st: &DocState) -> FrappeResult<()> {
     let user = st.doc.get("user").map_or_else(|| "None".to_owned(), py_str);
@@ -204,7 +204,7 @@ async fn clear_and_notify(ctx: &mut Ctx, st: &DocState) -> FrappeResult<()> {
         .await
         .map_err(FrappeError::from)?;
     karat_perm::cache::bypass(ctx);
-    // Pengulangan sesudah commit/rollback (M5-D11 a; lihat dokumentasi modul).
+    // Repeat after commit/rollback (M5-D11 a; see the module documentation).
     karat_auth::session::clear_user_cache(ctx, &user).await?;
     karat_perm::cache::bypass(ctx);
     let msg = RealtimeMsg::new(REALTIME_EVENT, Json::Object(Map::new())).user(user.as_str());
@@ -217,14 +217,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn terdaftar_sebagai_ported() {
+    fn registered_as_ported() {
         let mut reg = ControllerRegistry::default();
         register(&mut reg);
         assert_eq!(reg.ported_events(), vec![(DOCTYPE, EVENTS)]);
     }
 
     #[test]
-    fn tautan_desk_seperti_get_desk_link() {
+    fn desk_link_like_get_desk_link() {
         assert_eq!(
             desk_link_html("abc 1/2", "u@example.com"),
             "<a href=\"/desk/user-permission/abc%201%2F2\" style=\"font-weight: bold;\">User Permission \
@@ -232,12 +232,12 @@ mod tests {
         );
     }
 
-    /// Pin sidik jari logika yang di-port (ADR 0004 varian D+ butir 2): badan upstream berubah saat naik tag ->
-    /// uji gagal, periksa ulang modul ini.
+    /// Pins the fingerprint of the ported logic (ADR 0004 variant D+ item 2): when the upstream body changes at a tag
+    /// bump -> the test fails, check this module again.
     #[test]
-    fn sidik_jari_upstream_dipin() {
+    fn upstream_fingerprint_is_pinned() {
         let m = crate::controller::core_manifest().expect("manifest");
-        let c = m.get(DOCTYPE).expect("User Permission di manifest");
+        let c = m.get(DOCTYPE).expect("User Permission in the manifest");
         assert_eq!(
             c.hooks,
             vec![

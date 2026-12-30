@@ -1,15 +1,15 @@
-//! Permission Log umum (M5-D1 c, M5-D12, plan S7; dipindah dari `report.rs` M4 S9):
+//! General Permission Log (M5-D1 c, M5-D12, plan S7; moved from `report.rs` of M4 S9):
 //! `core/doctype/permission_log/permission_log.py` (`make_perm_log` 34-40, `insert_perm_log` 43-68, `get_changes`
 //! 71-95, `get_changes_diff` 98-121, `get_filtered_changes` 124-150).
 //!
-//! Handler `doc_events["*"]` `make_perm_log` (`on_update`, `after_delete`; `crates/karat-doc/src/doc_events.rs`)
-//! memanggil [`make_perm_log`]: kelas controller Rust ([`crate::controller::controller_of`]) menjawab
-//! `get_permission_log_options(event)` lewat [`crate::controller::DocController::perm_log_options`] (`None` = kelas tanpa method itu
-//! atau `self._no_perm_log = True`), lalu [`insert_perm_log`] dengan `doc.get_doc_before_save()`. Kelas inti yang
-//! punya method itu tetapi belum punya controller Rust tetap D-4 di `doc_events.rs` (S-DOC-12). Controller yang
-//! di-port untuk kelas ber-`get_permission_log_options` (manifest `perm_log`) wajib meng-override
-//! `perm_log_options` (Report, Custom DocPerm, User Permission, User, Role Profile, Module Profile, Custom Role,
-//! Custom Field, Property Setter, Page, DocType).
+//! The `doc_events["*"]` handler `make_perm_log` (`on_update`, `after_delete`; `crates/karat-doc/src/doc_events.rs`)
+//! calls [`make_perm_log`]: the Rust controller class ([`crate::controller::controller_of`]) answers
+//! `get_permission_log_options(event)` through [`crate::controller::DocController::perm_log_options`] (`None` = a class
+//! without that method or `self._no_perm_log = True`), then [`insert_perm_log`] with `doc.get_doc_before_save()`. Core
+//! classes that have that method but no Rust controller yet stay D-4 in `doc_events.rs` (S-DOC-12). A ported controller
+//! for a class with `get_permission_log_options` (manifest `perm_log`) must override `perm_log_options` (Report, Custom
+//! DocPerm, User Permission, User, Role Profile, Module Profile, Custom Role, Custom Field, Property Setter, Page,
+//! DocType).
 
 use crate::DocState;
 use crate::controller::Event;
@@ -22,10 +22,10 @@ use serde_json::{Map, Value as Json};
 
 pub use crate::controller::PermLogOptions;
 
-/// `permission_log.py:make_perm_log(doc, method)`: `hasattr(doc, "get_permission_log_options")` = kelas controller
-/// Rust dengan [`crate::controller::DocController::perm_log_options`] `Some`; `getattr(doc, "_no_perm_log", False)` (atribut dokumen,
-/// juga key klien di `__dict__`) melewati log. `Ok(false)` bila tidak ada kelas controller Rust (pemanggil memutuskan
-/// no-op atau D-4 menurut manifest).
+/// `permission_log.py:make_perm_log(doc, method)`: `hasattr(doc, "get_permission_log_options")` = a Rust controller
+/// class with [`crate::controller::DocController::perm_log_options`] `Some`; `getattr(doc, "_no_perm_log", False)` (a
+/// document attribute, also a client key in `__dict__`) skips the log. `Ok(false)` when there is no Rust controller
+/// class (the caller decides between no-op and D-4 according to the manifest).
 pub async fn make_perm_log(ctx: &mut Ctx, st: &DocState, ev: Event) -> FrappeResult<bool> {
     let Some(controller) = crate::controller::controller_of(&st.metas.parent) else {
         return Ok(false);
@@ -40,11 +40,12 @@ pub async fn make_perm_log(ctx: &mut Ctx, st: &DocState, ev: Event) -> FrappeRes
     Ok(true)
 }
 
-/// `permission_log.py:insert_perm_log(doc, doc_before_save, for_doctype, for_document, fields)`: status `Updated`
-/// bila ada dokumen lama, `Added` saat insert (`doc.flags.in_insert`), selain itu `Removed`; tanpa perubahan tidak
-/// menulis; Permission Log disisipkan `db_insert` (tanpa lifecycle) dengan `reference_type = for_doctype and
-/// doc.doctype`, `reference = for_document and doc.name`, `for_doctype = for_doctype or doc.doctype`, `for_document
-/// = for_document or doc.name`, `changes = frappe.as_json({"from": .., "to": ..}, indent=0)`.
+/// `permission_log.py:insert_perm_log(doc, doc_before_save, for_doctype, for_document, fields)`: status `Updated` when
+/// there is an old document, `Added` on insert (`doc.flags.in_insert`), otherwise `Removed`; without changes nothing is
+/// written; the Permission Log is inserted with `db_insert` (no lifecycle) with
+/// `reference_type = for_doctype and doc.doctype`, `reference = for_document and doc.name`,
+/// `for_doctype = for_doctype or doc.doctype`, `for_document = for_document or doc.name`,
+/// `changes = frappe.as_json({"from": .., "to": ..}, indent=0)`.
 pub async fn insert_perm_log(
     ctx: &mut Ctx,
     st: &DocState,
@@ -69,7 +70,7 @@ pub async fn insert_perm_log(
     let user = Value::from(ctx.user.as_str());
     let doctype = Value::from(st.doc.doctype.as_str());
     let name = st.doc.get("name").cloned().unwrap_or(Value::Null);
-    // `x and y` / `x or y` Python atas `str | None`.
+    // Python `x and y` / `x or y` on `str | None`.
     let and = |x: Option<&str>, y: &Value| match x {
         None => Value::Null,
         Some("") => Value::from(""),
@@ -96,14 +97,14 @@ pub async fn insert_perm_log(
     values.insert("changes".to_owned(), Value::Str(changes));
     let mut log = DocState::from_values(ctx, "Permission Log", values).await?;
     let meta = log.metas.parent.clone();
-    // `db_insert` -> `naming.set_new_name(doc)`: `before_naming`, `autoname`, lalu hash.
+    // `db_insert` -> `naming.set_new_name(doc)`: `before_naming`, `autoname`, then the hash.
     dispatch::run_method(ctx, &mut log, Event::BeforeNaming).await?;
     dispatch::run_method(ctx, &mut log, Event::Autoname).await?;
     db::db_insert(ctx, &mut log.doc, &meta).await
 }
 
-/// `frappe.as_json(obj, indent=0)`: keluaran `indent=1` tanpa spasi indentasi. Aman karena `ensure_ascii` menulis
-/// baris baru di dalam string sebagai `\n`, jadi setiap awal baris adalah indentasi encoder.
+/// `frappe.as_json(obj, indent=0)`: the output of `indent=1` without the indentation spaces. Safe because
+/// `ensure_ascii` writes a newline inside a string as `\n`, so every start of a line is the encoder's indentation.
 pub fn as_json_indent0(v: &Json) -> String {
     karat_core::json::as_json(v)
         .split('\n')
@@ -134,10 +135,11 @@ fn get_changes(
     get_changes_diff(current, &previous)
 }
 
-/// `doc.as_dict(no_default_fields=True, no_child_table_fields=True, no_private_properties=True)` lalu
-/// `get_filtered_changes(changes, fields)`: `fields` berupa nama field (filter dict child, mis. `DocType`, tidak
-/// dipakai controller yang di-port); `None` = semua key `as_dict` itu. Nilai field data = hasil `get_valid_dict`
-/// (koersi fieldtype); field default/child (dibuang `as_dict`) = None; field Table = baris child.
+/// `doc.as_dict(no_default_fields=True, no_child_table_fields=True, no_private_properties=True)`, then
+/// `get_filtered_changes(changes, fields)`: `fields` are field names, or `"<table>:<column>,<column>"` for upstream's
+/// child dict filter `{"<table>": ("<column>", ...)}` (only `DocType`; `:` is not valid in a fieldname, so the two
+/// cannot be confused); `None` = all keys of that `as_dict`. The value of a data field = the result of `get_valid_dict`
+/// (fieldtype coercion); a default/child field (dropped by `as_dict`) = None; a Table field = its child rows.
 fn filtered_changes(
     doc: &Document,
     metas: &Metas,
@@ -161,6 +163,11 @@ fn filtered_changes(
     match fields {
         Some(fields) => {
             for &f in fields {
+                if let Some((table, columns)) = f.split_once(':') {
+                    let rows = filter_child_docs(rows_of(table)?, columns)?;
+                    out.insert(table.to_owned(), rows);
+                    continue;
+                }
                 let value = if is_table(f) {
                     rows_of(f)?
                 } else if dropped(f) {
@@ -172,8 +179,8 @@ fn filtered_changes(
             }
         }
         None => {
-            // `as_dict(...)` penuh (child virtual tanpa nilai: D-4 S-DOC-16 di serializer), lalu buang key default,
-            // key child, dan properti privat di induk dan setiap baris.
+            // The full `as_dict(...)` (a virtual child without a value: D-4 S-DOC-16 in the serializer), then drop the
+            // default keys, the child keys, and the private properties in the parent and in every row.
             let strip = |m: &mut Map<String, Json>| {
                 for k in DEFAULT_FIELDS
                     .iter()
@@ -201,7 +208,7 @@ fn filtered_changes(
 }
 
 /// `child.as_dict(no_default_fields=True, no_child_table_fields=True, no_private_properties=True)` (`as_dict`
-/// meneruskan ketiga flag ke baris child, `model/document.py:as_dict` 2771-2779).
+/// passes the three flags on to the child rows, `model/document.py:as_dict` 2771-2779).
 fn child_row_dict(row: &Document, metas: &Metas) -> FrappeResult<Map<String, Json>> {
     let mut d = as_dict(row, metas, AsDict::default())?;
     for k in DEFAULT_FIELDS
@@ -214,7 +221,28 @@ fn child_row_dict(row: &Document, metas: &Metas) -> FrappeResult<Map<String, Jso
     Ok(d)
 }
 
-/// Kunci pembanding `frozenset(row.items())` (urutan key tidak berpengaruh).
+/// `get_filtered_changes.filter_child_docs(child_docs, filter_keys)`: every row only holds `columns` (comma separated),
+/// in the order of `columns`; a column that is not in the row -> `KeyError`.
+fn filter_child_docs(rows: Json, columns: &str) -> FrappeResult<Json> {
+    let Json::Array(rows) = rows else {
+        return Ok(rows);
+    };
+    let mut out = Vec::with_capacity(rows.len());
+    for row in rows {
+        let mut kept = Map::new();
+        for column in columns.split(',') {
+            let value = row
+                .get(column)
+                .cloned()
+                .ok_or_else(|| FrappeError::new(ExcType::KeyError, format!("'{column}'")))?;
+            kept.insert(column.to_owned(), value);
+        }
+        out.push(Json::Object(kept));
+    }
+    Ok(Json::Array(out))
+}
+
+/// Comparison key `frozenset(row.items())` (key order has no effect).
 fn row_key(row: &Json) -> FrappeResult<Vec<(String, String)>> {
     let Json::Object(m) = row else {
         return Ok(vec![(String::new(), row.to_string())]);
@@ -234,8 +262,8 @@ fn row_key(row: &Json) -> FrappeResult<Vec<(String, String)>> {
     Ok(key)
 }
 
-/// Baris `rows` yang kuncinya tidak ada di `other` (selisih himpunan; baris ganda satu kali, urutan kemunculan.
-/// Upstream mengiterasi `set` sehingga urutan beberapa baris bergantung hash seed proses).
+/// The `rows` whose key is not in `other` (set difference; a duplicate row once, in order of appearance.
+/// Upstream iterates a `set`, so the order of several rows depends on the hash seed of the process).
 fn rows_minus(rows: &[Json], other: &[Json]) -> FrappeResult<Vec<Json>> {
     let other_keys = other
         .iter()
@@ -297,7 +325,7 @@ fn get_changes_diff(
     Ok((current_values, previous_values))
 }
 
-/// Nama tipe Python nilai JSON.
+/// Python type name of a JSON value.
 fn json_type_name(v: &Json) -> &'static str {
     match v {
         Json::Null => "NoneType",
@@ -322,9 +350,9 @@ mod tests {
         }
     }
 
-    /// Bentuk `changes` oracle (`frappe.as_json(..., indent=0)`, bench console 12 Des 2026).
+    /// Oracle shape of `changes` (`frappe.as_json(..., indent=0)`, bench console 12 Dec 2026).
     #[test]
-    fn as_json_indent0_seperti_oracle() {
+    fn as_json_indent0_like_oracle() {
         let v = json!({"to": {"roles": [{"role": "System Manager"}, {"role": "KT User"}]}, "from": {"roles": ""}});
         assert_eq!(
             as_json_indent0(&v),
@@ -334,7 +362,7 @@ mod tests {
             as_json_indent0(&json!({"from": {"roles": ""}, "to": {"roles": []}})),
             "{\n\"from\": {\n\"roles\": \"\"\n},\n\"to\": {\n\"roles\": []\n}\n}"
         );
-        // Spasi di dalam string dan karakter non-ASCII tidak tersentuh.
+        // Spaces inside a string and non-ASCII characters are untouched.
         assert_eq!(
             as_json_indent0(&json!({"a": "  x\ny é"})),
             "{\n\"a\": \"  x\\ny \\u00e9\"\n}"
@@ -342,7 +370,7 @@ mod tests {
     }
 
     #[test]
-    fn selisih_roles_seperti_get_changes_diff() {
+    fn roles_difference_like_get_changes_diff() {
         let cur = obj(json!({"roles": [{"role": "A"}, {"role": "B"}]}));
         let prev = obj(json!({"roles": [{"role": "B"}, {"role": "A"}]}));
         let (c, p) = get_changes_diff(cur, &prev).unwrap_or_default();
@@ -352,7 +380,7 @@ mod tests {
         let (c, p) = get_changes_diff(cur, &prev).unwrap_or_default();
         assert_eq!(Json::Object(c), json!({"roles": [{"role": "C"}]}));
         assert_eq!(Json::Object(p), json!({"roles": [{"role": "B"}]}));
-        // Field bukan tabel: sama -> dilewati; beda -> nilai lama apa adanya.
+        // A field that is not a table: equal -> skipped; different -> the old value as is.
         let (c, p) =
             get_changes_diff(obj(json!({"x": 1})), &obj(json!({"x": 2}))).unwrap_or_default();
         assert_eq!(
@@ -362,15 +390,115 @@ mod tests {
         let (c, p) =
             get_changes_diff(obj(json!({"x": 1})), &obj(json!({"x": 1}))).unwrap_or_default();
         assert!(c.is_empty() && p.is_empty());
-        // Nilai list di dalam baris: TypeError unhashable seperti frozenset.
+        // A list value inside a row: TypeError unhashable, like frozenset.
         let err = get_changes_diff(obj(json!({"r": [{"a": [1]}]})), &obj(json!({"r": []})))
             .err()
             .map(|e| e.message);
         assert_eq!(err.as_deref(), Some("unhashable type: 'list'"));
     }
 
+    fn meta(name: &str, fields: &[(&str, &str, &str)]) -> karat_core::DocMeta {
+        let mut m = karat_core::DocMeta::new(name);
+        for (fieldname, fieldtype, options) in fields {
+            let mut df = IndexMap::new();
+            df.insert("fieldname".to_owned(), Value::from(*fieldname));
+            df.insert("fieldtype".to_owned(), Value::from(*fieldtype));
+            df.insert("options".to_owned(), Value::from(*options));
+            m.fields.push(karat_core::MetaRow::new("DocField", df));
+        }
+        m
+    }
+
+    /// A parent with the tables `baris` and `lain`; `rows` = (label, permlevel, code) of the `baris` rows.
+    fn parent(rows: &[(&str, i64, &str)]) -> DocState {
+        let mut metas = Metas::single(meta(
+            "S9 Induk",
+            &[
+                ("judul", "Data", ""),
+                ("baris", "Table", "S9 Baris"),
+                ("lain", "Table", "S9 Baris"),
+            ],
+        ));
+        metas.set_meta(std::sync::Arc::new(meta(
+            "S9 Baris",
+            &[
+                ("label", "Data", ""),
+                ("permlevel", "Int", ""),
+                ("kode", "Data", ""),
+            ],
+        )));
+        let mut doc = Document::new("S9 Induk");
+        doc.set("name", Value::from("induk-1"));
+        doc.set("judul", Value::from("Judul"));
+        let rows = rows
+            .iter()
+            .map(|(label, permlevel, code_value)| {
+                let mut r = Document::new("S9 Baris");
+                r.set("name", Value::from(format!("b-{code_value}").as_str()));
+                r.set("label", Value::from(*label));
+                r.set("permlevel", Value::Int(*permlevel));
+                r.set("kode", Value::from(*code_value));
+                r
+            })
+            .collect();
+        doc.children.insert("baris".to_owned(), rows);
+        DocState::from_loaded(doc, metas)
+    }
+
+    /// The entry `"<table>:<column,...>"` = the child dict filter of `DocType.get_permission_log_options` (`doctype.py`
+    /// 552-558).
     #[test]
-    fn baris_ganda_satu_kali() {
+    fn child_row_column_filter() {
+        const F: &[&str] = &["judul", "baris:kode,permlevel", "lain:kode"];
+        let st = parent(&[("Satu", 0, "a"), ("Dua", 1, "b")]);
+        let got = filtered_changes(&st.doc, &st.metas, Some(F)).unwrap();
+        // Column order follows the filter (not the meta order), row order follows the document, a table without rows =
+        // an empty list.
+        assert_eq!(
+            Json::Object(got).to_string(),
+            r#"{"judul":"Judul","baris":[{"kode":"a","permlevel":0},{"kode":"b","permlevel":1}],"lain":[]}"#
+        );
+        // The old path without `:`: whole rows.
+        let got = filtered_changes(&st.doc, &st.metas, Some(&["baris"])).unwrap();
+        assert_eq!(got["baris"][0]["label"], json!("Satu"));
+
+        // A new document without a previous version: all current values, `from` is empty text for each key.
+        let mut new = parent(&[("Satu", 0, "a")]);
+        new.flags.in_insert = true;
+        let (current, previous) = get_changes(&new, None, Some(F)).unwrap();
+        assert_eq!(
+            Json::Object(current),
+            json!({"judul": "Judul", "baris": [{"kode": "a", "permlevel": 0}], "lain": []})
+        );
+        assert_eq!(
+            Json::Object(previous),
+            json!({"judul": "", "baris": "", "lain": ""})
+        );
+
+        // A changed column outside the filter is not recorded; `permlevel` is recorded without other columns.
+        let same = parent(&[("Label baru", 0, "a"), ("Dua", 1, "b")]);
+        let (current, previous) = get_changes(&same, Some(&st.doc), Some(F)).unwrap();
+        assert!(current.is_empty() && previous.is_empty());
+        let raised = parent(&[("Satu", 2, "a"), ("Dua", 1, "b")]);
+        let (current, previous) = get_changes(&raised, Some(&st.doc), Some(F)).unwrap();
+        assert_eq!(
+            Json::Object(current),
+            json!({"baris": [{"kode": "a", "permlevel": 2}]})
+        );
+        assert_eq!(
+            Json::Object(previous),
+            json!({"baris": [{"kode": "a", "permlevel": 0}]})
+        );
+
+        let err = filtered_changes(&st.doc, &st.metas, Some(&["baris:tidak_ada"])).unwrap_err();
+        assert_eq!(
+            (err.exc, err.message.as_str()),
+            (ExcType::KeyError, "'tidak_ada'")
+        );
+    }
+
+    #[test]
+    fn duplicate_rows_once() {
         let rows = vec![
             json!({"role": "A"}),
             json!({"role": "A"}),
@@ -380,7 +508,7 @@ mod tests {
         assert_eq!(out, vec![json!({"role": "A"})]);
     }
 
-    /// Ctx Administrator atas DB pribadi (`KARAT_TEST_SITES`); None = dilewati.
+    /// An Administrator Ctx on a private DB (`KARAT_TEST_SITES`); None = skipped.
     async fn db_ctx() -> Option<Ctx> {
         let sites = std::env::var("KARAT_TEST_SITES").ok()?;
         let sites = karat_db::Sites::new(std::path::PathBuf::from(sites));
@@ -398,12 +526,12 @@ mod tests {
         Some(ctx)
     }
 
-    /// `insert_perm_log` umum dengan `for_doctype`/`for_document` (bentuk `CustomDocPerm.get_permission_log_options`:
-    /// `{"for_doctype": "DocType", "for_document": self.parent}`) dan `fields=None` (semua key `as_dict` tanpa field
-    /// default, field child, dan properti privat): `reference_type`/`reference` dari `x and y`, `for_*` dari `x or y`.
-    /// Transaksi di-rollback.
+    /// General `insert_perm_log` with `for_doctype`/`for_document` (the shape of
+    /// `CustomDocPerm.get_permission_log_options`: `{"for_doctype": "DocType", "for_document": self.parent}`) and
+    /// `fields=None` (all `as_dict` keys without default fields, child fields, and private properties):
+    /// `reference_type`/`reference` from `x and y`, `for_*` from `x or y`. The transaction is rolled back.
     #[tokio::test]
-    async fn insert_perm_log_for_doctype_semua_field() {
+    async fn insert_perm_log_for_doctype_all_fields() {
         let Some(mut ctx) = db_ctx().await else {
             return;
         };
@@ -454,7 +582,7 @@ mod tests {
             assert!(!to.contains_key(k), "{k}");
         }
         assert_eq!(changes["from"]["role"], json!(""));
-        // Tanpa perubahan: tidak menulis; tanpa for_*: reference None, for_* dari dokumen.
+        // No changes: nothing is written; without for_*: reference None, for_* from the document.
         st.flags.in_insert = false;
         let before = st.doc.clone();
         insert_perm_log(&mut ctx, &st, Some(&before), &opts)

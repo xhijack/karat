@@ -1,29 +1,30 @@
-// Navigasi workspace Administrator (FR-DESK-2, FR-DESK-6; docs/m4/plan.md S5b N8). Ekspektasi literal dari oracle
-// (rekaman 12 Des 2026, korpus `scripts/record-nav-corpus.sh`):
-// - desktop (`frappe.desk.desk_page.getpage?name=desktop`, `home_page` boot = "desktop") berisi satu tile app
-//   "Framework" ke `/desk/build` (`boot.home_shell` = "Build");
-// - klik tile: route `/desk/build`, `frappe.desk.desktop.get_desktop_page` workspace Build (tanpa chart, jadi tidak
-//   ada `dashboard_chart.get` atau Dashboard Settings), sidebar "Build" dengan item `/desk/build/<doctype>`;
-// - sidebar: hanya "Home" dan "DocType" terlihat, item lain di seksi yang terlipat (Customization, Scripting, Views,
-//   ...); klik "DocType" membuka list (`getdoctype`), membuka seksi lalu klik "Report", dan "Home" kembali ke
-//   `/desk/build`.
-// Aturan oracle hidup (M4-D4 b): spec ini tidak membuka workspace ber-chart (KT Workspace Charts, System, Users,
-// Website) karena widget chart menulis Dashboard Settings dan `last_synced_on`; penjaga counter globalSetup ikut
-// memeriksa jumlah Dashboard Settings.
+// Workspace navigation of Administrator (FR-DESK-2, FR-DESK-6; docs/m4/plan.md S5b N8). Literal expectations from the
+// oracle (recorded 12 Dec 2026, corpus `scripts/record-nav-corpus.sh`):
+// - the desktop (`frappe.desk.desk_page.getpage?name=desktop`, boot `home_page` = "desktop") has one app tile
+//   "Framework" to `/desk/build` (`boot.home_shell` = "Build");
+// - a click on the tile: route `/desk/build`, `frappe.desk.desktop.get_desktop_page` of the workspace Build (no charts,
+//   so there is no `dashboard_chart.get` or Dashboard Settings), sidebar "Build" with the items
+//   `/desk/build/<doctype>`;
+// - the sidebar: only "Home" and "DocType" are visible, the other items are in collapsed sections (Customization,
+//   Scripting, Views, ...); a click on "DocType" opens the list (`getdoctype`), opening a section and then clicking
+//   "Report", and "Home" goes back to `/desk/build`.
+// Live oracle rules (M4-D4 b): this spec opens no workspace with charts (KT Workspace Charts, System, Users,
+// Website) because the chart widget writes Dashboard Settings and `last_synced_on`; the globalSetup counter guard also
+// checks the number of Dashboard Settings.
 import { expect, test, type Page, type Response } from "@playwright/test";
 import { apiAs, login, watchErrors } from "./helpers";
 
 const isMethod = (r: Response, method: string) => new URL(r.url()).pathname === `/api/method/${method}`;
 
-/** Halaman workspace dari query `page` `get_desktop_page`. */
+/** Workspace page from the `page` query of `get_desktop_page`. */
 const desktopPageName = (r: Response) => {
   const page = new URL(r.url()).searchParams.get("page");
   return page ? (JSON.parse(page) as { name?: string }).name : undefined;
 };
 
 /**
- * Oracle hidup: msgprint realtime dari job agen lain untuk Administrator (mis. "Bulk Operation Failed") bisa
- * membuka dialog kapan saja dan menghalangi klik; tutup dulu sebelum berinteraksi.
+ * Live oracle: a realtime msgprint from another agent's job for Administrator (e.g. "Bulk Operation Failed") can open a
+ * dialog at any time and block clicks; close it before interacting.
  */
 async function closeDialogs(page: Page) {
   const modal = page.locator(".modal.show");
@@ -36,7 +37,7 @@ async function closeDialogs(page: Page) {
   }
 }
 
-/** Item sidebar (termasuk di seksi terlipat): teks dirapikan dan href. */
+/** Sidebar items (also in collapsed sections): trimmed text and href. */
 async function sidebar(page: Page) {
   const items = page.locator(".body-sidebar .sidebar-items a.item-anchor[href]");
   await expect(items.first()).toBeVisible();
@@ -48,21 +49,23 @@ async function sidebar(page: Page) {
 const breadcrumb = (page: Page) => page.getByRole("navigation", { name: "Breadcrumb" });
 
 test.describe("workspace Administrator", () => {
-  // Sesi login form Administrator ditutup juga sesudah tes yang gagal (review G1 B-9, K-G1-6). `handler.py:logout`
-  // hanya menerima POST (`methods=["POST"]`) dengan token CSRF sesi; lewat `apiAs` supaya status logout ditegaskan 200
-  // (`helpers.ts:logout` sejak K-G2-2 juga POST bertoken CSRF, tetapi hanya mencetak status yang bukan 200).
+  // The form login session of Administrator is closed also after a failed test (review G1 B-9, K-G1-6).
+  // `handler.py:logout` only accepts POST (`methods=["POST"]`) with the CSRF token of the session; it goes through
+  // `apiAs` so that the logout status is asserted to be 200 (`helpers.ts:logout` is also a POST with the CSRF token
+  // since K-G2-2, but only prints a status that is not 200).
   test.afterEach(async ({ page }, testInfo) => {
     try {
       const res = await (await apiAs(page.context())).call("logout");
       expect(res.status(), "logout").toBe(200);
     } catch (e) {
-      // Tes yang sudah gagal (mis. sebelum login selesai) tidak ditutupi galat pembersihan.
+      // A test that has already failed (e.g. before the login was complete) is not hidden by a cleanup error.
       if (testInfo.status === testInfo.expectedStatus) throw e;
     }
   });
 
-  test("tile Framework ke /desk/build, navigasi sidebar Build", { tag: "@M4" }, async ({ page }) => {
-    // Tanpa error console yang diizinkan: workspace Build tanpa chart, list DocType dan Report bersih di oracle.
+  test("Framework tile to /desk/build, navigation in the Build sidebar", { tag: "@M4" }, async ({ page }) => {
+    // No allowed console errors: the workspace Build without charts and the DocType and Report lists are clean on the
+    // oracle.
     const errors = watchErrors(page, { allow: [] });
     const methods: string[] = [];
     page.on("request", (r) => {
@@ -70,7 +73,7 @@ test.describe("workspace Administrator", () => {
       if (m?.[1]) methods.push(decodeURIComponent(m[1]));
     });
 
-    await test.step("a. desktop: satu tile Framework ke /desk/build", async () => {
+    await test.step("a. desktop: one Framework tile to /desk/build", async () => {
       const desktop = page.waitForResponse(
         (r) => isMethod(r, "frappe.desk.desk_page.getpage") && new URL(r.url()).searchParams.get("name") === "desktop",
       );
@@ -83,7 +86,7 @@ test.describe("workspace Administrator", () => {
       await expect(page.locator(".desktop-icon a.icon-link")).toHaveAttribute("href", "/desk/build");
     });
 
-    await test.step("b. klik tile: workspace Build lewat get_desktop_page", async () => {
+    await test.step("b. click the tile: Build workspace through get_desktop_page", async () => {
       const build = page.waitForResponse(
         (r) => isMethod(r, "frappe.desk.desktop.get_desktop_page") && desktopPageName(r) === "Build",
       );
@@ -98,7 +101,7 @@ test.describe("workspace Administrator", () => {
       await expect(breadcrumb(page)).toContainText("Build");
     });
 
-    await test.step("c. sidebar Build sama dengan oracle", async () => {
+    await test.step("c. the Build sidebar equals the oracle", async () => {
       const visible = page.locator(".body-sidebar .sidebar-items a.item-anchor[href]:visible");
       await expect(visible).toHaveCount(2);
       expect((await visible.allInnerTexts()).map((t) => t.trim())).toEqual(["Home", "DocType"]);
@@ -121,7 +124,7 @@ test.describe("workspace Administrator", () => {
       expect(hrefs.every((h) => h.startsWith("/desk/build"))).toBe(true);
     });
 
-    await test.step("d. item sidebar DocType membuka list, sidebar tetap Build", async () => {
+    await test.step("d. the DocType sidebar item opens the list, the sidebar stays Build", async () => {
       const meta = page.waitForResponse(
         (r) =>
           isMethod(r, "frappe.desk.form.load.getdoctype") && new URL(r.url()).searchParams.get("doctype") === "DocType",
@@ -135,7 +138,7 @@ test.describe("workspace Administrator", () => {
       await expect(page.locator(".body-sidebar .sidebar-header")).toContainText("Build");
     });
 
-    await test.step("e. buka seksi berisi Report, klik Report, lalu Home kembali ke workspace", async () => {
+    await test.step("e. open the section with Report, click Report, then Home goes back to the workspace", async () => {
       await closeDialogs(page);
       const report = page.locator('.body-sidebar .sidebar-items a.item-anchor[href="/desk/build/report"]');
       await expect(report).toBeHidden();
@@ -152,7 +155,7 @@ test.describe("workspace Administrator", () => {
       await expect(breadcrumb(page)).toContainText("Build");
     });
 
-    // Workspace tanpa chart: widget K-a yang menulis (M4-D4 b) tidak pernah dipanggil.
+    // A workspace without charts: the K-a widgets that write (M4-D4 b) are never called.
     expect(methods).not.toContain("frappe.desk.doctype.dashboard_chart.dashboard_chart.get");
     expect(methods).not.toContain("frappe.desk.doctype.dashboard_settings.dashboard_settings.create_dashboard_settings");
     expect(errors).toEqual([]);

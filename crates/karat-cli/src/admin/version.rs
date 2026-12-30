@@ -1,16 +1,16 @@
-//! `karat version [-f plain|table|json|legacy]` (`frappe/commands/utils.py:get_version`, cli.md 2.3 dan [C] 3.6,
+//! `karat version [-f plain|table|json|legacy]` (`frappe/commands/utils.py:get_version`, cli.md 2.3 and [C] 3.6,
 //! D-CLI-5).
 //!
-//! Tanpa site. App = `sorted(frappe.get_all_apps())`: Karat membaca app dari direktori source `--apps` (`var/apps`,
-//! setiap `<app>/<app>/__init__.py`; D-CLI-5) karena direktori sites Karat tidak memuat `apps.txt` bench. `commit` =
-//! 7 karakter HEAD git source app dan `branch` = `get_app_branch` (keduanya `""` karena source app tanpa `.git`, sama
-//! dengan container oracle; baris registri S-BOOT-19, seperti `branch` di boot), `version` = `<branch>_version`
-//! hooks (tidak pernah ada) atau `__version__`. Versi binary Karat lewat `karat --version`.
+//! Without a site. Apps = `sorted(frappe.get_all_apps())`: Karat uses [`AppFiles::apps`] (embedded apps and the source
+//! directories of `--apps`; D-CLI-5) because Karat's sites directory has no bench `apps.txt`. `commit` = 7 characters
+//! of the git HEAD of the app source and `branch` = `get_app_branch` (both `""` because the app source has no `.git`,
+//! the same as the oracle container; registry row S-BOOT-19, like `branch` in boot), `version` = the `<branch>_version`
+//! hook (never present) or `__version__`. The version of the Karat binary is `karat --version`.
 
 use crate::{CliError, GlobalOpts};
-use std::path::Path;
+use karat_core::AppFiles;
 
-/// `--format/-f` (`click.Choice(["plain", "table", "json", "legacy"])`, bawaan `plain`).
+/// `--format/-f` (`click.Choice(["plain", "table", "json", "legacy"])`, default `plain`).
 #[derive(clap::ValueEnum, Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum VersionFormat {
     #[default]
@@ -22,12 +22,12 @@ pub enum VersionFormat {
 
 #[derive(clap::Args, Debug, Clone)]
 pub struct VersionArgs {
-    /// Format keluaran.
+    /// Output format.
     #[arg(short = 'f', long = "format", value_enum, default_value_t = VersionFormat::Plain)]
     pub format: VersionFormat,
 }
 
-/// Satu baris `app_info` (urutan kunci = urutan sisip upstream: `commit`, `app`, `branch`, `version`).
+/// One `app_info` row (key order = the upstream insertion order: `commit`, `app`, `branch`, `version`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AppInfo {
     pub commit: String,
@@ -36,28 +36,16 @@ pub struct AppInfo {
     pub version: String,
 }
 
-/// App terpasang di `apps` beserta `__version__`-nya, urut nama.
-pub fn app_infos(apps: &Path) -> Result<Vec<AppInfo>, CliError> {
-    let entries = std::fs::read_dir(apps).map_err(|source| CliError::Io {
-        path: apps.to_owned(),
-        source,
-    })?;
+/// The apps in `files` with their `__version__` ([`karat_sdk::app::app_version`]), sorted by name; an app without
+/// `__version__` is skipped.
+pub fn app_infos(files: &AppFiles) -> Vec<AppInfo> {
     let mut out = Vec::new();
-    for entry in entries {
-        let entry = entry.map_err(|source| CliError::Io {
-            path: apps.to_owned(),
-            source,
-        })?;
-        let app = entry.file_name().to_string_lossy().into_owned();
-        let init = entry.path().join(&app).join("__init__.py");
-        let Ok(text) = std::fs::read_to_string(&init) else {
+    for app in files.apps() {
+        let Some(version) = karat_sdk::app::app_version(files, &app) else {
             continue;
         };
-        let Some(version) = karat_desk::boot::versions::parse_version(&text) else {
-            continue;
-        };
-        // STUB S-BOOT-19: `commit` (`git rev-parse --short HEAD`) dan `branch` (`get_app_branch`) tidak menjalankan
-        // git; `""` sama dengan oracle karena source app (D-3) tanpa `.git`.
+        // STUB S-BOOT-19: `commit` (`git rev-parse --short HEAD`) and `branch` (`get_app_branch`) do not run
+        // git; `""` equals the oracle because the app source (D-3) has no `.git`.
         out.push(AppInfo {
             commit: String::new(),
             app,
@@ -65,11 +53,10 @@ pub fn app_infos(apps: &Path) -> Result<Vec<AppInfo>, CliError> {
             version,
         });
     }
-    out.sort_by(|a, b| a.app.cmp(&b.app));
-    Ok(out)
+    out
 }
 
-/// Teks keluaran format `format` (tanpa newline akhir baris terakhir).
+/// The output text in format `format` (without a newline after the last line).
 pub fn render(format: VersionFormat, data: &[AppInfo]) -> String {
     match format {
         VersionFormat::Legacy => data
@@ -100,8 +87,8 @@ pub fn render(format: VersionFormat, data: &[AppInfo]) -> String {
             ascii_table(&rows)
         }
         VersionFormat::Json => {
-            // `json.dumps(data, indent=4)`: separator `", "`/`": "` (indent menghapus spasi akhir koma), urutan
-            // sisip, `ensure_ascii`.
+            // `json.dumps(data, indent=4)`: separators `", "`/`": "` (indent removes the trailing space after the
+            // comma), insertion order, `ensure_ascii`.
             if data.is_empty() {
                 return "[]".to_owned();
             }
@@ -124,7 +111,7 @@ pub fn render(format: VersionFormat, data: &[AppInfo]) -> String {
     }
 }
 
-/// `terminaltables.AsciiTable(data).table`: border luar, garis di bawah judul, padding satu spasi, rata kiri.
+/// `terminaltables.AsciiTable(data).table`: outer border, a line below the header, one space of padding, left-aligned.
 fn ascii_table(rows: &[[String; 4]]) -> String {
     let mut widths = [0usize; 4];
     for r in rows {
@@ -163,7 +150,7 @@ fn ascii_table(rows: &[[String; 4]]) -> String {
 
 /// `karat version`.
 pub fn version(opts: &GlobalOpts, args: &VersionArgs) -> Result<(), CliError> {
-    let data = app_infos(&opts.apps)?;
+    let data = app_infos(&crate::app_config::app_files(opts));
     let text = render(args.format, &data);
     if !text.is_empty() {
         println!("{text}");
@@ -191,9 +178,9 @@ mod tests {
             .collect()
     }
 
-    /// Golden [C] cli.md 3.6 (keluaran `bench version` di container image oracle).
+    /// Golden [C] cli.md 3.6 (output of `bench version` in the oracle image container).
     #[test]
-    fn golden_version_empat_format() {
+    fn golden_version_four_formats() {
         let d = data();
         assert_eq!(
             render(VersionFormat::Plain, &d),
@@ -220,9 +207,9 @@ mod tests {
         );
     }
 
-    /// App dibaca dari `<apps>/<app>/<app>/__init__.py`, urut nama; direktori tanpa modul dilewati.
+    /// Apps are read from `<apps>/<app>/<app>/__init__.py`, sorted by name; directories without the module are skipped.
     #[test]
-    fn app_dari_direktori_source() {
+    fn app_from_source_directory() {
         let dir = std::env::temp_dir().join(format!("karat-s22-version-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         for (app, v) in [
@@ -239,7 +226,7 @@ mod tests {
                 .unwrap();
             }
         }
-        let got = app_infos(&dir).unwrap();
+        let got = app_infos(&AppFiles::new(&dir));
         std::fs::remove_dir_all(&dir).unwrap();
         let names: Vec<_> = got
             .iter()

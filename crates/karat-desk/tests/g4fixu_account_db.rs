@@ -1,14 +1,16 @@
-//! G4B-1 dan G4B-2 (a) (G4-fix-u, K-M5-69, K-M5-70, review G4): endpoint akun `frappe.core.doctype.user.user` dengan
-//! pagar S-DOC-08 berbasis konfigurasi yang disisipkan uji (fixture v5 tidak punya; K-M5-64 tanpa fixture v6).
+//! G4B-1 and G4B-2 (a) (G4-fix-u, K-M5-69, K-M5-70, review G4): the account endpoints of
+//! `frappe.core.doctype.user.user` with configuration-based S-DOC-08 guards inserted by the test (fixture v5 has
+//! none; K-M5-64 without fixture v6).
 //!
-//! - `reset_password` (`user.py:reset_password` 1415-1442, CWE-204): pagar `db_set` User (Notification atas User) dan
-//!   pagar insert Error Log (Notification standar "Error Log" yang di-enable, User Type non-standar) diperiksa sebelum
-//!   `get_user_doc`, jadi status dan pesan sama untuk user aktif, tidak ada, nonaktif, dan Administrator.
-//! - `update_password` (`user.py:update_password` 1128-1182): pagar simpan User (`reset_user_data`) dan insert Activity
-//!   Log (`login_as` -> `login_feed`) diperiksa sebelum `_update_password` -> `clear_sessions` (commit per sesi).
+//! - `reset_password` (`user.py:reset_password` 1415-1442): the guard on `db_set` of User (Notification on
+//!   User) and the guard on the Error Log insert (enabled standard Notification "Error Log", non-standard User
+//!   Type) are checked before `get_user_doc`.
+//! - `update_password` (`user.py:update_password` 1128-1182): the guards on the User save (`reset_user_data`) and
+//!   on the Activity Log insert (`login_as` -> `login_feed`) are checked before `_update_password` ->
+//!   `clear_sessions` (one commit per session).
 //!
-//! Baris konfigurasi di-commit (pagar dibaca lewat koneksi lepas) dan dibuang di akhir setiap uji; uji berjalan
-//! berurutan (A9, K-M5-9). Tanpa `KARAT_TEST_SITES` uji dilewati.
+//! The configuration rows are committed (guards are read over a detached connection) and removed at the end of each
+//! test; the tests run in order (A9, K-M5-9). Without `KARAT_TEST_SITES` the tests are skipped.
 //!
 //! ```text
 //! KARAT_DB=karat_x KARAT_SITES_DIR=var/sites-karat_x scripts/karat-env.sh
@@ -27,7 +29,7 @@ const SITE: &str = "karat.localhost";
 const NOTIF_USER: &str = "g4fixu-notif-user";
 const USER_TYPE: &str = "G4fixu Tipe";
 
-/// Uji di berkas ini menyisipkan dan menghapus baris konfigurasi bersama; dijalankan berurutan.
+/// The tests in this file insert and delete shared configuration rows; they run in order.
 static SERIAL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 async fn new_ctx(user: &str, user_type: &str) -> Option<Ctx> {
@@ -53,7 +55,7 @@ async fn call(ctx: &mut Ctx, method: &str, form: Json) -> Result<Option<Json>, F
     karat_desk::register(&mut reg);
     let spec = reg.get(method).unwrap().clone();
     let Json::Object(form) = form else {
-        panic!("form harus objek")
+        panic!("form must be an object")
     };
     let args = spec.bind(&form).unwrap();
     (spec.handler)(ctx, args).await
@@ -71,16 +73,16 @@ async fn count(ctx: &mut Ctx, sql: &str, params: &[Value]) -> i64 {
         .unwrap_or_default()
 }
 
-/// Konfigurasi pagar S-DOC-08 yang diuji.
+/// The S-DOC-08 guard configurations under test.
 #[derive(Debug, Clone, Copy)]
 enum Config {
-    /// Notification atas User (event Save, System Notification): pagar `db_set` User.
+    /// Notification on User (event Save, System Notification): guard on `db_set` of User.
     NotificationUser,
-    /// Notification standar fixture "Error Log" yang di-enable: pagar insert Error Log.
+    /// The fixture's standard Notification "Error Log", enabled: guard on the Error Log insert.
     NotificationErrorLog,
-    /// User Type non-standar: pagar insert Error Log (sumber `GUARD_SQL` tanpa parameter DocType).
+    /// Non-standard User Type: guard on the Error Log insert (a `GUARD_SQL` source without a DocType parameter).
     UserType,
-    /// Notification atas Activity Log (event New): pagar insert Activity Log `logout_feed`/`login_feed`.
+    /// Notification on Activity Log (event New): guard on the Activity Log insert of `logout_feed`/`login_feed`.
     NotificationActivityLog,
 }
 
@@ -145,14 +147,14 @@ async fn set_config(config: Config, on: bool) {
     c.db.commit_and_chain().await.unwrap();
 }
 
-/// G4B-1: untuk setiap konfigurasi, `reset_password` Guest menjawab D-4 yang sama untuk user aktif (`user_limited`),
-/// user yang tidak ada, user nonaktif (`user_disabled`), dan Administrator; `reset_password_key` user aktif dan
-/// jumlah Error Log tidak berubah. Kode lama: user aktif 501, sisanya 200 generik (enumerasi).
+/// G4B-1: for every configuration, `reset_password` as Guest answers the same D-4 for an enabled user
+/// (`user_limited`), a user that does not exist, a disabled user (`user_disabled`), and Administrator; the enabled
+/// user's `reset_password_key` and the number of Error Logs do not change.
 #[tokio::test]
-async fn g4fixu_reset_password_tanpa_enumerasi_pagar_s_doc_08() {
+async fn g4fixu_reset_password_guard_s_doc_08() {
     let _serial = SERIAL.lock().await;
     if new_ctx("Guest", "Website User").await.is_none() {
-        eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+        eprintln!("KARAT_TEST_SITES is not set, skipped");
         return;
     }
     let key_sql = "SELECT COUNT(*) FROM `tabUser` WHERE `name` = 'user_limited@example.com' \
@@ -162,16 +164,19 @@ async fn g4fixu_reset_password_tanpa_enumerasi_pagar_s_doc_08() {
     for (config, expect) in [
         (
             Config::NotificationUser,
-            "simpan User dengan Notification aktif",
+            "saving User with an active Notification",
         ),
         (
             Config::NotificationErrorLog,
-            "simpan Error Log dengan Notification aktif",
+            "saving Error Log with an active Notification",
         ),
-        (Config::UserType, "simpan Error Log dengan User Type aktif"),
+        (
+            Config::UserType,
+            "saving Error Log with an active User Type",
+        ),
     ] {
         set_config(config, true).await;
-        // Site baru per konfigurasi: cache pagar (L1 ber-epoch) belum terisi.
+        // A new site per configuration: the guard cache (L1 with epochs) is not filled yet.
         let mut ctx = new_ctx("Guest", "Website User").await.unwrap();
         let logs_before = count(&mut ctx, log_sql, &[]).await;
         let mut answers = Vec::new();
@@ -198,20 +203,20 @@ async fn g4fixu_reset_password_tanpa_enumerasi_pagar_s_doc_08() {
                 failures.push(format!("{config:?} {user}: {res:?} != {:?}", answers[0].1));
             }
             if *key_clean != 1 {
-                failures.push(format!("{config:?} {user}: reset_password_key tertulis"));
+                failures.push(format!("{config:?} {user}: reset_password_key was written"));
             }
             if *logs != logs_before {
-                failures.push(format!("{config:?} {user}: Error Log bertambah"));
+                failures.push(format!("{config:?} {user}: the Error Log grew"));
             }
         }
         match &answers[0].1 {
             Err((ExcType::NotImplementedError, msg)) if msg.contains(expect) => {}
-            other => failures.push(format!("{config:?}: jawaban {other:?}, harap {expect}")),
+            other => failures.push(format!("{config:?}: answer {other:?}, expected {expect}")),
         }
     }
     assert!(failures.is_empty(), "{failures:#?}");
 
-    // Kontrol: tanpa konfigurasi, user yang tidak ada dan user aktif mendapat jawaban generik (None).
+    // Control: without configuration, a missing user and an enabled user get the generic answer (None).
     let mut ctx = new_ctx("Guest", "Website User").await.unwrap();
     for user in ["g4fixu-tidak-ada@example.com", "user_limited@example.com"] {
         let res = call(
@@ -255,8 +260,8 @@ async fn up_cleanup() {
     c.db.commit_and_chain().await.unwrap();
 }
 
-/// User uji dengan sandi, `reset_password_key` = sha256(`UP_KEY`) yang belum kedaluwarsa, dan `sessions` baris
-/// `tabSessions`; mengembalikan hash `__Auth` sandi.
+/// Test user with a password, `reset_password_key` = sha256(`UP_KEY`) that has not expired, and `sessions` rows in
+/// `tabSessions`; returns the `__Auth` hash of the password.
 async fn up_setup(sessions: usize) -> Value {
     let mut ctx = new_ctx("Administrator", "System User").await.unwrap();
     let doc = json!({"doctype": "User", "email": UP_USER, "first_name": "G4fixu UP",
@@ -297,17 +302,18 @@ async fn up_setup(sessions: usize) -> Value {
         .unwrap()
 }
 
-/// G4B-2 (a) (K-M5-69) dan K-M5-63 b: `update_password` dengan `key` (Guest, `logout_all_sessions` 0 dan System
-/// Settings `logout_on_password_reset` 1 bawaan fixture). Pagar simpan User (`reset_user_data`) dan pagar insert
-/// Activity Log (`login_as` -> `login_feed` sesudah commit `Session.start`) jatuh sebelum `_update_password`: sesudah
-/// 501 dan rollback, `__Auth` dan `tabSessions` tidak berubah dan tidak ada Activity Log. Kode lama: sesi lama
-/// terhapus dan sandi ter-commit oleh `clear_sessions` sebelum D-4 simpan User; dengan pagar Activity Log tanpa sesi
-/// lama, sandi dan sesi baru ter-commit `Session.start` sebelum D-4 `login_feed` (sesi yatim).
+/// G4B-2 (a) (K-M5-69) and K-M5-63 b: `update_password` with `key` (Guest, `logout_all_sessions` 0 and System
+/// Settings `logout_on_password_reset` 1, the fixture default). The guard on the User save (`reset_user_data`) and
+/// the guard on the Activity Log insert (`login_as` -> `login_feed` after the commit of `Session.start`) are raised
+/// before `_update_password`: after the 501 and the rollback, `__Auth` and `tabSessions` are unchanged and there is
+/// no Activity Log. Old code: the old sessions were deleted and the password was committed by `clear_sessions`
+/// before the D-4 of the User save; with the Activity Log guard and no old sessions, the password and the new
+/// session were committed by `Session.start` before the D-4 of `login_feed` (an orphan session).
 #[tokio::test]
-async fn g4fixu_update_password_pagar_s_doc_08_sebelum_commit() {
+async fn g4fixu_update_password_guard_s_doc_08_before_commit() {
     let _serial = SERIAL.lock().await;
     if new_ctx("Guest", "Website User").await.is_none() {
-        eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+        eprintln!("KARAT_TEST_SITES is not set, skipped");
         return;
     }
     let mut failures = Vec::new();
@@ -315,19 +321,19 @@ async fn g4fixu_update_password_pagar_s_doc_08_sebelum_commit() {
         (
             Config::NotificationUser,
             2,
-            "simpan User dengan Notification aktif",
+            "saving User with an active Notification",
         ),
         (
             Config::NotificationActivityLog,
             0,
-            "simpan Activity Log dengan Notification aktif",
+            "saving Activity Log with an active Notification",
         ),
     ] {
         up_cleanup().await;
         let hash_before = up_setup(sessions).await;
         set_config(config, true).await;
         let mut ctx = new_ctx("Guest", "Website User").await.unwrap();
-        // Komposisi `karat serve`: jembatan AuthEvents (Activity Log) dan `frappe.local.login_manager`.
+        // The composition of `karat serve`: the AuthEvents bridge (Activity Log) and `frappe.local.login_manager`.
         let mut reg = Registry::new();
         reg.auth_events(Arc::new(karat_doc::activity_log::ActivityLogEvents));
         karat_http::bridge::install(&reg, &mut ctx);
@@ -362,18 +368,18 @@ async fn g4fixu_update_password_pagar_s_doc_08_sebelum_commit() {
         .await;
         match &res {
             Err(e) if e.exc == ExcType::NotImplementedError && e.message.contains(expect) => {}
-            other => failures.push(format!("{config:?}: jawaban {other:?}, harap {expect}")),
+            other => failures.push(format!("{config:?}: answer {other:?}, expected {expect}")),
         }
         if sessions_after != sessions as i64 {
             failures.push(format!(
-                "{config:?}: sesi {sessions_after}, harap {sessions} (commit tengah sebelum D-4)"
+                "{config:?}: sessions {sessions_after}, expected {sessions} (commit in the middle before D-4)"
             ));
         }
         if same_hash != 1 {
-            failures.push(format!("{config:?}: sandi berganti sebelum D-4"));
+            failures.push(format!("{config:?}: the password changed before D-4"));
         }
         if logs != 0 {
-            failures.push(format!("{config:?}: Activity Log ter-commit ({logs})"));
+            failures.push(format!("{config:?}: Activity Log was committed ({logs})"));
         }
     }
     up_cleanup().await;
@@ -399,15 +405,15 @@ async fn errlog_cleanup(c: &mut Ctx) {
     c.db.commit_and_chain().await.unwrap();
 }
 
-/// K-M5-63 b: `getdoc` Error Log yang belum dilihat. `ErrorLog.onload` meng-commit `seen=1`; D-4 markdown Comment
-/// (S-DESK-09, tabel markdown2) di `get_docinfo` kini diperiksa sebelum commit itu, jadi `seen` tetap 0 sesudah 501.
-/// Kontrol tanpa Comment: `getdoc` lulus dan `seen=1` ter-commit seperti upstream. Kode lama: `seen=1` ter-commit
-/// lalu 501.
+/// K-M5-63 b: `getdoc` of an Error Log that has not been seen. `ErrorLog.onload` commits `seen=1`; the D-4 for
+/// Comment markdown (S-DESK-09, markdown2 table) in `get_docinfo` is now checked before that commit, so `seen` is
+/// still 0 after the 501. Control without a Comment: `getdoc` passes and `seen=1` is committed as upstream. Old
+/// code: `seen=1` was committed, then 501.
 #[tokio::test]
-async fn g4fixu_getdoc_error_log_d4_sebelum_commit_seen() {
+async fn g4fixu_getdoc_error_log_d4_before_seen_commit() {
     let _serial = SERIAL.lock().await;
     let Some(mut c) = new_ctx("Administrator", "System User").await else {
-        eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+        eprintln!("KARAT_TEST_SITES is not set, skipped");
         return;
     };
     errlog_cleanup(&mut c).await;
@@ -463,25 +469,26 @@ async fn g4fixu_getdoc_error_log_d4_sebelum_commit_seen() {
 
     let err = res.unwrap_err();
     assert_eq!(err.exc, ExcType::NotImplementedError, "{err:?}");
-    assert!(err.message.contains("tabel"), "{}", err.message);
-    assert_eq!(seen_after_d4, 0, "seen=1 ter-commit sebelum D-4");
+    assert!(err.message.contains("table"), "{}", err.message);
+    assert_eq!(seen_after_d4, 0, "seen=1 was committed before D-4");
     assert!(control.is_ok(), "{control:?}");
-    assert_eq!(seen_after_control, 1, "onload tidak meng-commit seen=1");
+    assert_eq!(seen_after_control, 1, "onload did not commit seen=1");
 }
 
-/// K-M5-72 (G4A-2): `sign_up` Guest (`user.py:sign_up` 1321-1366). Fixture `disable_signup` 1 -> 417 ValidationError
-/// "Sign Up is disabled" tanpa User baru; signup aktif (Website Settings diubah di transaksi uji, `singles::get`
-/// membaca transaksi yang punya tulisan) -> D-4 S-HTTP-02, juga tanpa User baru. Kode lama: method tidak terdaftar.
+/// K-M5-72 (G4A-2): `sign_up` as Guest (`user.py:sign_up` 1321-1366). Fixture `disable_signup` 1 -> 417
+/// ValidationError "Sign Up is disabled" without a new User; with signup enabled (Website Settings changed in the
+/// test transaction, `singles::get` reads a transaction that has writes) it creates a Website User. This test has
+/// no email sender, so the answer is 2.
 #[tokio::test]
 async fn g4fixu_sign_up_disable_signup() {
     let _serial = SERIAL.lock().await;
     let Some(mut ctx) = new_ctx("Guest", "Website User").await else {
-        eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+        eprintln!("KARAT_TEST_SITES is not set, skipped");
         return;
     };
     let email = "g4fixu-signup@example.com";
     let form = json!({ "email": email, "full_name": "G4fixu Signup", "redirect_to": "" });
-    let user_sql = "SELECT COUNT(*) FROM `tabUser` WHERE `name` = ? OR `email` = ?";
+    let user_sql = "SELECT COUNT(*) FROM `tabUser` WHERE (`name` = ? OR `email` = ?)";
     let params = [Value::from(email), Value::from(email)];
 
     let err = call(
@@ -502,11 +509,21 @@ async fn g4fixu_sign_up_disable_signup() {
         &[],
     )
     .await;
-    let err = call(&mut ctx, "frappe.core.doctype.user.user.sign_up", form)
+    let res = call(&mut ctx, "frappe.core.doctype.user.user.sign_up", form)
         .await
-        .unwrap_err();
-    assert_eq!(count(&mut ctx, user_sql, &params).await, 0);
+        .unwrap();
+    let message = "Please ask your administrator to verify your sign-up";
+    assert_eq!(res, Some(json!([2, message])));
+    let website_user = format!("{user_sql} AND `user_type` = 'Website User' AND `enabled` = 1");
+    assert_eq!(count(&mut ctx, &website_user, &params).await, 1);
     ctx.db.rollback_and_chain().await.unwrap();
-    assert_eq!(err.exc, ExcType::NotImplementedError, "{err:?}");
-    assert!(err.message.contains("sign_up"), "{}", err.message);
+    assert_eq!(count(&mut ctx, user_sql, &params).await, 0);
+    // `tabError Log` is MyISAM: the failed email is logged even with a rollback.
+    exec(
+        &mut ctx,
+        "DELETE FROM `tabError Log` WHERE `reference_doctype` = 'User' AND `reference_name` = ?",
+        &params[..1],
+    )
+    .await;
+    ctx.db.commit_and_chain().await.unwrap();
 }

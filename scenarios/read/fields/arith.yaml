@@ -1,7 +1,7 @@
-# Operator aritmetika di field (`database/query.py:SQLFunctionParser.parse_operator`, `OPERATOR_MAPPING`,
-# FR-DB-2): ADD/SUB/MUL/DIV dengan operand kolom, angka, literal str, fungsi, dan operator bersarang. Teks SQL
-# mengikuti kurung pypika `ArithmeticExpression.left_needs_parens/right_needs_parens` (label tanpa alias dan
-# presisi DECIMAL `a*b/c`), angka ditulis literal (DECIMAL untuk `1.5`, bukan DOUBLE).
+# Arithmetic operators in fields (`database/query.py:SQLFunctionParser.parse_operator`, `OPERATOR_MAPPING`, FR-DB-2):
+# ADD/SUB/MUL/DIV with operands that are columns, numbers, str literals, functions, and nested operators. The SQL text
+# follows the parentheses of pypika `ArithmeticExpression.left_needs_parens/right_needs_parens` (label without an alias
+# and DECIMAL precision of `a*b/c`), numbers are written as literals (DECIMAL for `1.5`, not DOUBLE).
 name: read/fields/arith
 milestone: M2
 as: Administrator
@@ -9,7 +9,7 @@ headers:
   Accept: application/json
   X-Requested-With: XMLHttpRequest
 steps:
-  - name: kurung pypika pada label
+  - name: pypika parentheses in the label
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.get_list
@@ -30,7 +30,7 @@ steps:
         order_by: name asc
     expect_same: [status, body]
 
-  - name: alias operator dan NULLIF pembagi
+  - name: operator alias and NULLIF divisor
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.get_list
@@ -48,7 +48,7 @@ steps:
         order_by: name asc
     expect_same: [status, body]
 
-  - name: operator di ORDER BY lewat alias dan agregat di dalam operator
+  - name: operator in ORDER BY through an alias and an aggregate inside an operator
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.get_list
@@ -61,7 +61,7 @@ steps:
         order_by: total desc, status asc
     expect_same: [status, body]
 
-  - name: as_list dengan ekspresi
+  - name: as_list with expressions
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.get_list

@@ -1,0 +1,62 @@
+# Server Script DocType Event on Activity Log with `server_script_enabled` off, without a new session (M6 S2, FR-AUTH-1,
+# U11; `auth.py:LoginManager.fail`, `core/doctype/activity_log/activity_log.py:add_authentication_log`): login with a
+# wrong password loses its 401 status and is answered with 403 `ServerScriptNotEnabled`; an API token does not write
+# Activity Log and still works. Login with the correct password is in `write/server_script/login_activity_log` (DEV-62).
+# The scenario runs as Guest: the runner's setup login would be rejected too. It starts with a `ping` warm-up like
+# `write/auth/login_lockout`: without it the first request after a reset runs as Administrator in Frappe and the answer
+# contains `exception`/`exc` (DEV-54, seen in OE on 22 Dec 2026); a failed login with a cold cache is tested by
+# `write/auth/login_fail_cold_cache`.
+name: write/server_script/login_activity_log_fail
+milestone: M6
+isolation: reset
+oracle: oe
+headers:
+  Accept: application/json
+seed:
+  - table: tabServer Script
+    values:
+      name: s02-al-fail
+      creation: "2026-12-22 10:24:20.611204"
+      modified: "2026-12-22 10:24:20.611204"
+      modified_by: Administrator
+      owner: Administrator
+      docstatus: 0
+      idx: 0
+      script_type: DocType Event
+      reference_doctype: Activity Log
+      event_frequency: All
+      cron_format: null
+      doctype_event: After Insert
+      api_method: null
+      allow_guest: 0
+      module: null
+      disabled: 0
+      script: 'pass'
+      enable_rate_limit: 0
+      rate_limit_count: 5
+      rate_limit_seconds: 86400
+steps:
+  - name: warm up the oracle app cache after a reset (DEV-54)
+    request:
+      method: GET
+      path: /api/method/ping
+      headers: { Cookie: "" }
+    expect_same: [status, raw]
+
+  - name: login with a wrong password 403
+    request:
+      method: POST
+      path: /api/method/login
+      headers: { Cookie: "" }
+      form: { usr: user_limited@example.com, pwd: salah }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabActivity Log, where: "user = 'user_limited@example.com' and operation = 'Login'" }
+      - { table: tabSessions, where: "user = 'user_limited@example.com'", columns: [user, status] }
+
+  - name: API token does not write an Activity Log, still works
+    request:
+      method: GET
+      path: /api/method/frappe.auth.get_logged_user
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "" }
+    expect_same: [status, body]

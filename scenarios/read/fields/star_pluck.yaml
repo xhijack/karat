@@ -1,6 +1,6 @@
-# `fields=["*"]` reportview (`update_wildcard_field_param` -> `get_permitted_fields`, urutan meta; KT Types punya
-# field permlevel 2 dan mask yang terbaca Administrator), kolom ganda, `pluck` pada ekspresi (kolom pertama,
-# `database/database.py:Database.sql`), `distinct` dengan ekspresi, dan `as_dict` 0 lewat `as_list` (FR-DB-1,
+# `fields=["*"]` in reportview (`update_wildcard_field_param` -> `get_permitted_fields`, meta order; KT Types has fields
+# at permlevel 2 and with mask that Administrator can read), duplicate columns, `pluck` on an expression (first column,
+# `database/database.py:Database.sql`), `distinct` with an expression, and `as_dict` 0 through `as_list` (FR-DB-1,
 # FR-DB-2).
 name: read/fields/star_pluck
 milestone: M2
@@ -9,7 +9,7 @@ headers:
   Accept: application/json
   X-Requested-With: XMLHttpRequest
 steps:
-  - name: bintang memakai field yang diizinkan berurutan meta
+  - name: star uses the permitted fields in meta order
     request:
       method: GET
       path: /api/method/frappe.desk.reportview.get_list
@@ -20,7 +20,7 @@ steps:
         order_by: name asc
     expect_same: [status, body]
 
-  - name: kolom sama dua kali menjadi satu key
+  - name: the same column twice becomes one key
     request:
       method: GET
       path: /api/method/frappe.desk.reportview.get_list
@@ -31,7 +31,7 @@ steps:
         order_by: name asc
     expect_same: [status, body]
 
-  - name: pluck pada ekspresi memberi kolom pertama
+  - name: pluck on an expression gives the first column
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.get_list
@@ -44,7 +44,7 @@ steps:
         pluck: name
     expect_same: [status, body]
 
-  - name: distinct dengan ekspresi
+  - name: distinct with an expression
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.get_list
@@ -57,7 +57,7 @@ steps:
         order_by: st asc
     expect_same: [status, body]
 
-  - name: as_list dengan fungsi tanpa alias
+  - name: as_list with a function without an alias
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.get_list

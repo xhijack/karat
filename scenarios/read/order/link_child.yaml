@@ -1,7 +1,7 @@
-# ORDER BY lewat join (`database/query.py:Engine._validate_and_parse_field_for_clause`, `DynamicTableField`,
-# FR-DB-5): field link `user.full_name` (LEFT JOIN alias `tab_User_1`), field child `items.qty`, kolom child ber-
-# backtick setelah join oleh field, field link yang dipakai field dan ORDER BY sekaligus (join pertama dipakai
-# ulang), dan kolom tabel lain tanpa join (pypika tanpa namespace: kolom tabel utama bernama sama).
+# ORDER BY through joins (`database/query.py:Engine._validate_and_parse_field_for_clause`, `DynamicTableField`,
+# FR-DB-5): link field `user.full_name` (LEFT JOIN alias `tab_User_1`), child field `items.qty`, a child column with
+# backticks after the join made by a field, a link field used by both a field and ORDER BY (the first join is reused),
+# and a column of another table without a join (pypika without a namespace: the main table column of the same name).
 name: read/order/link_child
 milestone: M2
 as: Administrator
@@ -20,7 +20,7 @@ steps:
         order_by: user.full_name desc, name asc
     expect_same: [status, body]
 
-  - name: field dan order_by link yang sama memakai satu join
+  - name: the same link field in fields and order_by uses one join
     request:
       method: GET
       path: /api/method/frappe.desk.reportview.get_list
@@ -41,7 +41,7 @@ steps:
         order_by: items.qty desc, items.item asc, name asc
     expect_same: [status, body]
 
-  - name: order_by backtick tabel child setelah join field
+  - name: order_by backtick child table after a field join
     request:
       method: GET
       path: /api/method/frappe.desk.reportview.get_list
@@ -52,7 +52,7 @@ steps:
         page_length: "8"
     expect_same: [status, body]
 
-  - name: order_by kolom tabel lain tanpa join
+  - name: order_by column of another table without a join
     request:
       method: GET
       path: /api/method/frappe.desk.reportview.get_list
@@ -63,7 +63,7 @@ steps:
         order_by: "`tabUser`.`name` desc"
     expect_same: [status, body]
 
-  - name: order_by link DocType inti
+  - name: order_by link to a core DocType
     request:
       method: GET
       path: /api/method/frappe.desk.reportview.get_list

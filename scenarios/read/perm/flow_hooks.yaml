@@ -1,0 +1,86 @@
+# Permission hooks of the Flow DocTypes (FR-PERM-6, S-PERM-01, K-M6-124; `frappe/flow/permissions.py`): the shortcut
+# counts of the Flow workspace and its lists for a System Manager other than Administrator, and the rejection for a user
+# without a role. The rows that each hook selects are tested in `crates/karat-perm/tests/m6_flow_db.rs`.
+name: read/perm/flow_hooks
+milestone: M6
+headers:
+  Accept: application/json
+vars:
+  sm: "token ktsysmgrkey0001:ktsysmgrsec0001"
+  lim: "token ktlimitedkey001:ktlimitedsec001"
+steps:
+  - name: count Flow Session sm
+    request: { method: POST, path: /api/method/frappe.desk.reportview.get_count, headers: { Authorization: "${sm}" }, form: { doctype: Flow Session, filters: "[]", fields: "[]", distinct: "false" } }
+    expect_same: [status, body]
+  - name: list Flow Session sm
+    request: { method: POST, path: /api/method/frappe.desk.reportview.get, headers: { Authorization: "${sm}" }, form: { doctype: Flow Session, fields: '["`tabFlow Session`.`name`"]', filters: "[]", order_by: "`tabFlow Session`.`creation` desc", start: 0, page_length: 20, view: List } }
+    expect_same: [status, body]
+  - name: count Flow Session lim
+    request: { method: POST, path: /api/method/frappe.desk.reportview.get_count, headers: { Authorization: "${lim}" }, form: { doctype: Flow Session, filters: "[]", fields: "[]", distinct: "false" } }
+    expect_same: [status, body]
+  - name: list Flow Session lim
+    request: { method: POST, path: /api/method/frappe.desk.reportview.get, headers: { Authorization: "${lim}" }, form: { doctype: Flow Session, fields: '["`tabFlow Session`.`name`"]', filters: "[]", order_by: "`tabFlow Session`.`creation` desc", start: 0, page_length: 20, view: List } }
+    expect_same: [status, body]
+  - name: count Flow Run sm
+    request: { method: POST, path: /api/method/frappe.desk.reportview.get_count, headers: { Authorization: "${sm}" }, form: { doctype: Flow Run, filters: "[]", fields: "[]", distinct: "false" } }
+    expect_same: [status, body]
+  - name: list Flow Run sm
+    request: { method: POST, path: /api/method/frappe.desk.reportview.get, headers: { Authorization: "${sm}" }, form: { doctype: Flow Run, fields: '["`tabFlow Run`.`name`"]', filters: "[]", order_by: "`tabFlow Run`.`creation` desc", start: 0, page_length: 20, view: List } }
+    expect_same: [status, body]
+  - name: count Flow Run lim
+    request: { method: POST, path: /api/method/frappe.desk.reportview.get_count, headers: { Authorization: "${lim}" }, form: { doctype: Flow Run, filters: "[]", fields: "[]", distinct: "false" } }
+    expect_same: [status, body]
+  - name: list Flow Run lim
+    request: { method: POST, path: /api/method/frappe.desk.reportview.get, headers: { Authorization: "${lim}" }, form: { doctype: Flow Run, fields: '["`tabFlow Run`.`name`"]', filters: "[]", order_by: "`tabFlow Run`.`creation` desc", start: 0, page_length: 20, view: List } }
+    expect_same: [status, body]
+  - name: count Flow Agent sm
+    request: { method: POST, path: /api/method/frappe.desk.reportview.get_count, headers: { Authorization: "${sm}" }, form: { doctype: Flow Agent, filters: "[]", fields: "[]", distinct: "false" } }
+    expect_same: [status, body]
+  - name: list Flow Agent sm
+    request: { method: POST, path: /api/method/frappe.desk.reportview.get, headers: { Authorization: "${sm}" }, form: { doctype: Flow Agent, fields: '["`tabFlow Agent`.`name`"]', filters: "[]", order_by: "`tabFlow Agent`.`creation` desc", start: 0, page_length: 20, view: List } }
+    expect_same: [status, body]
+  - name: count Flow Agent lim
+    request: { method: POST, path: /api/method/frappe.desk.reportview.get_count, headers: { Authorization: "${lim}" }, form: { doctype: Flow Agent, filters: "[]", fields: "[]", distinct: "false" } }
+    expect_same: [status, body]
+  - name: list Flow Agent lim
+    request: { method: POST, path: /api/method/frappe.desk.reportview.get, headers: { Authorization: "${lim}" }, form: { doctype: Flow Agent, fields: '["`tabFlow Agent`.`name`"]', filters: "[]", order_by: "`tabFlow Agent`.`creation` desc", start: 0, page_length: 20, view: List } }
+    expect_same: [status, body]
+  - name: count Flow Model sm
+    request: { method: POST, path: /api/method/frappe.desk.reportview.get_count, headers: { Authorization: "${sm}" }, form: { doctype: Flow Model, filters: "[]", fields: "[]", distinct: "false" } }
+    expect_same: [status, body]
+  - name: list Flow Model sm
+    request: { method: POST, path: /api/method/frappe.desk.reportview.get, headers: { Authorization: "${sm}" }, form: { doctype: Flow Model, fields: '["`tabFlow Model`.`name`"]', filters: "[]", order_by: "`tabFlow Model`.`creation` desc", start: 0, page_length: 20, view: List } }
+    expect_same: [status, body]
+  - name: count Flow Model lim
+    request: { method: POST, path: /api/method/frappe.desk.reportview.get_count, headers: { Authorization: "${lim}" }, form: { doctype: Flow Model, filters: "[]", fields: "[]", distinct: "false" } }
+    expect_same: [status, body]
+  - name: list Flow Model lim
+    request: { method: POST, path: /api/method/frappe.desk.reportview.get, headers: { Authorization: "${lim}" }, form: { doctype: Flow Model, fields: '["`tabFlow Model`.`name`"]', filters: "[]", order_by: "`tabFlow Model`.`creation` desc", start: 0, page_length: 20, view: List } }
+    expect_same: [status, body]
+  - name: count Flow Skill sm
+    request: { method: POST, path: /api/method/frappe.desk.reportview.get_count, headers: { Authorization: "${sm}" }, form: { doctype: Flow Skill, filters: "[]", fields: "[]", distinct: "false" } }
+    expect_same: [status, body]
+  - name: list Flow Skill sm
+    request: { method: POST, path: /api/method/frappe.desk.reportview.get, headers: { Authorization: "${sm}" }, form: { doctype: Flow Skill, fields: '["`tabFlow Skill`.`name`"]', filters: "[]", order_by: "`tabFlow Skill`.`creation` desc", start: 0, page_length: 20, view: List } }
+    expect_same: [status, body]
+  - name: count Flow Skill lim
+    request: { method: POST, path: /api/method/frappe.desk.reportview.get_count, headers: { Authorization: "${lim}" }, form: { doctype: Flow Skill, filters: "[]", fields: "[]", distinct: "false" } }
+    expect_same: [status, body]
+  - name: list Flow Skill lim
+    request: { method: POST, path: /api/method/frappe.desk.reportview.get, headers: { Authorization: "${lim}" }, form: { doctype: Flow Skill, fields: '["`tabFlow Skill`.`name`"]', filters: "[]", order_by: "`tabFlow Skill`.`creation` desc", start: 0, page_length: 20, view: List } }
+    expect_same: [status, body]
+  - name: count Flow Agent Memory sm
+    request: { method: POST, path: /api/method/frappe.desk.reportview.get_count, headers: { Authorization: "${sm}" }, form: { doctype: Flow Agent Memory, filters: "[]", fields: "[]", distinct: "false" } }
+    expect_same: [status, body]
+  - name: list Flow Agent Memory sm
+    request: { method: POST, path: /api/method/frappe.desk.reportview.get, headers: { Authorization: "${sm}" }, form: { doctype: Flow Agent Memory, fields: '["`tabFlow Agent Memory`.`name`"]', filters: "[]", order_by: "`tabFlow Agent Memory`.`creation` desc", start: 0, page_length: 20, view: List } }
+    expect_same: [status, body]
+  - name: count Flow Agent Memory lim
+    request: { method: POST, path: /api/method/frappe.desk.reportview.get_count, headers: { Authorization: "${lim}" }, form: { doctype: Flow Agent Memory, filters: "[]", fields: "[]", distinct: "false" } }
+    expect_same: [status, body]
+  - name: list Flow Agent Memory lim
+    request: { method: POST, path: /api/method/frappe.desk.reportview.get, headers: { Authorization: "${lim}" }, form: { doctype: Flow Agent Memory, fields: '["`tabFlow Agent Memory`.`name`"]', filters: "[]", order_by: "`tabFlow Agent Memory`.`creation` desc", start: 0, page_length: 20, view: List } }
+    expect_same: [status, body]
+  - name: skill opened by sm
+    request: { method: GET, path: /api/resource/Flow%20Skill/frappe%2Fstudio-app-building, headers: { Authorization: "${sm}" } }
+    expect_same: [status, body]

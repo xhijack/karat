@@ -1,0 +1,9 @@
+/target/
+# Lock files.
+/config/
+# The setup wizard log can hold the name and email address of the first user.
+/logs/
+# Sites hold database passwords, encryption keys, and user data. `drop-site` moves a site to archived/.
+/archived/
+/sites/*
+!/sites/common_site_config.json

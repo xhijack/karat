@@ -1,0 +1,29 @@
+# The first document on a fresh site: create, read, update, list, delete a ToDo through REST. The DB content afterwards
+# is compared (dbdiff).
+name: newsite/todo_crud
+as: Administrator
+site: fresh
+milestone: M6
+db_diff: auto
+headers:
+  Accept: application/json
+steps:
+  - name: create
+    request: { method: POST, path: /api/resource/ToDo, json: { description: "Catatan ${uniq}", priority: High } }
+    expect_same: [status, body]
+    capture: { t: "body.data.name" }
+  - name: read
+    request: { method: GET, path: "/api/resource/ToDo/${t}" }
+    expect_same: [status, body]
+  - name: update
+    request: { method: PUT, path: "/api/resource/ToDo/${t}", json: { status: Closed } }
+    expect_same: [status, body]
+  - name: create the second
+    request: { method: POST, path: /api/resource/ToDo, json: { description: "Kedua ${uniq}" } }
+    expect_same: [status, body]
+  - name: list
+    request: { method: GET, path: /api/resource/ToDo, query: { fields: '["description","status","priority","owner"]' } }
+    expect_same: [status, body]
+  - name: delete
+    request: { method: DELETE, path: "/api/resource/ToDo/${t}" }
+    expect_same: [status, body]

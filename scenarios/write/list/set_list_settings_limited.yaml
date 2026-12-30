@@ -1,6 +1,6 @@
-# W6 (S9, M4): set_list_settings sebagai user_limited (token, KT User tanpa DocPerm List View Settings): dokumen baru
-# -> insert -> PermissionError create; dokumen seed `KT Link V4` -> save -> PermissionError write; get_list_settings
-# (get_cached_doc) tidak memeriksa izin. Tidak ada yang tertulis.
+# W6 (S9, M4): set_list_settings as user_limited (token, KT User without a DocPerm on List View Settings): new document
+# -> insert -> PermissionError create; seed document `KT Link V4` -> save -> PermissionError write; get_list_settings
+# (get_cached_doc) does not check permissions. Nothing is written.
 name: write/list/set_list_settings_limited
 milestone: M4
 headers:
@@ -8,7 +8,7 @@ headers:
   Authorization: "token ktlimitedkey001:ktlimitedsec001"
 vars: { n: "e2e-${uniq}-lvsl" }
 steps:
-  - name: dokumen baru tanpa izin create
+  - name: new document without create permission
     request:
       method: POST
       path: /api/method/frappe.desk.listview.set_list_settings
@@ -16,7 +16,7 @@ steps:
     expect_same: [status, error_shape, body]
     db_check:
       - { table: tabList View Settings, where: "name = '${n}'", columns: [name] }
-  - name: dokumen seed tanpa izin write
+  - name: seed document without write permission
     request:
       method: POST
       path: /api/method/frappe.desk.listview.set_list_settings
@@ -24,7 +24,7 @@ steps:
     expect_same: [status, error_shape, body]
     db_check:
       - { table: tabList View Settings, where: "name = 'KT Link V4'", columns: [name, modified, disable_count] }
-  - name: get_list_settings seed tanpa cek izin
+  - name: get_list_settings seed without a permission check
     request:
       method: GET
       path: /api/method/frappe.desk.listview.get_list_settings

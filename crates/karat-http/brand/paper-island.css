@@ -1,0 +1,417 @@
+/* Karat inside Desk's Vue islands (charts, notifications, search, profile, chat).
+ *
+ * The server appends this file to every *.island.css, so it is the last sheet in each shadow root.
+ * An island re-declares Desk's design tokens on :host, and again on [data-theme="dark"] one level
+ * down, which hides the values karat.css gives them. Both places are undone here with `inherit`:
+ * the tokens then come from the page, in the page's theme, and karat.css stays the only place that
+ * says what they are. Only what a page has no token for (chart colours) is defined in this file: there it
+ * uses hex, everywhere else roles.
+ *
+ * On screen only, like karat.css: a printed dashboard is Desk's own. The chart script writes its colours into
+ * the drawing, though, so a chart that is already on screen is printed in the colours it has there.
+ */
+
+@media screen {
+	/* ============================================================ 1. TOKENS FROM THE PAGE */
+
+	:host,
+	.frappe-island-root,
+	.frappe-island-portal {
+		--surface-base: inherit;
+		--surface-sidebar: inherit;
+		--surface-elevation-1: inherit;
+		--surface-elevation-2: inherit;
+		--surface-elevation-3: inherit;
+		--surface-alpha-gray-2: inherit;
+		--surface-gray-1: inherit;
+		--surface-gray-2: inherit;
+		--surface-gray-3: inherit;
+		--surface-gray-4: inherit;
+		--surface-gray-5: inherit;
+		--surface-gray-6: inherit;
+		--surface-blue-2: inherit;
+		--surface-blue-3: inherit;
+		--surface-blue-4: inherit;
+		--surface-green-1: inherit;
+		--surface-green-2: inherit;
+		--surface-green-3: inherit;
+		--surface-green-4: inherit;
+		--surface-green-7: inherit;
+		--surface-green-8: inherit;
+		--surface-green-9: inherit;
+		--surface-red-1: inherit;
+		--surface-red-2: inherit;
+		--surface-red-3: inherit;
+		--surface-red-4: inherit;
+		--surface-red-7: inherit;
+		--surface-red-8: inherit;
+		--surface-red-9: inherit;
+		--surface-amber-2: inherit;
+		--surface-amber-7: inherit;
+
+		--ink-base: inherit;
+		--ink-gray-1: inherit;
+		--ink-gray-2: inherit;
+		--ink-gray-3: inherit;
+		--ink-gray-4: inherit;
+		--ink-gray-5: inherit;
+		--ink-gray-6: inherit;
+		--ink-gray-7: inherit;
+		--ink-gray-8: inherit;
+		--ink-gray-9: inherit;
+		--ink-blue-6: inherit;
+		--ink-blue-7: inherit;
+		--ink-blue-link: inherit;
+		--ink-green-7: inherit;
+		--ink-green-8: inherit;
+		--ink-red-7: inherit;
+		--ink-red-9: inherit;
+		--ink-amber-7: inherit;
+
+		--outline-gray-1: inherit;
+		--outline-gray-2: inherit;
+		--outline-gray-3: inherit;
+		--outline-gray-4: inherit;
+		--outline-gray-5: inherit;
+		--outline-gray-6: inherit;
+		--outline-gray-8: inherit;
+		--outline-elevation-2: inherit;
+		--outline-blue-1: inherit;
+		--outline-blue-3: inherit;
+		--outline-blue-4: inherit;
+		--outline-green-3: inherit;
+		--outline-green-5: inherit;
+		--outline-red-1: inherit;
+		--outline-red-3: inherit;
+		--outline-amber-3: inherit;
+
+		--elevation-sm: inherit;
+		--elevation-base: inherit;
+		--elevation-md: inherit;
+		--elevation-lg: inherit;
+		--elevation-xl: inherit;
+		--elevation-2xl: inherit;
+
+		/* one focus colour everywhere, as on the page; upstream's red and green rings are under 3:1 */
+		--focus-outline-default: inherit;
+		--focus-outline-blue: var(--focus-outline-default);
+		--focus-outline-red: var(--focus-outline-default);
+		--focus-outline-green: var(--focus-outline-default);
+
+		/* two radii: controls and items, then boxes that hold them */
+		--radius-1: 4px;
+		--radius-2: 6px;
+		--radius-3: var(--karat-radius-1, 8px);
+		--radius-4: var(--karat-radius-1, 8px);
+		--radius-5: var(--karat-radius-2, 12px);
+		--radius-6: var(--karat-radius-2, 12px);
+		--radius-7: var(--karat-radius-2, 12px);
+
+		/* an island's strongest grey is its solid button, its switch and its ticked box: Karat's blue */
+		--surface-gray-10: var(--karat-accent);
+		--surface-gray-9: var(--karat-accent-hover);
+		--surface-gray-8: var(--karat-accent-active);
+		--surface-blue-6: var(--karat-accent);
+		--surface-blue-7: var(--karat-accent-hover);
+		--surface-blue-8: var(--karat-accent-active);
+		--ink-blue-5: var(--karat-link);
+		/* status words: upstream's middle steps are too light for small text */
+		--ink-red-4: var(--karat-bad-ink);
+		--ink-red-5: var(--karat-bad-ink);
+		--ink-red-6: var(--karat-bad-ink);
+		--ink-green-4: var(--karat-ok-ink);
+		--ink-green-5: var(--karat-ok-ink);
+		--ink-green-6: var(--karat-ok-ink);
+		--ink-amber-4: var(--karat-warn-ink);
+		--ink-amber-5: var(--karat-warn-ink);
+		--ink-amber-6: var(--karat-warn-ink);
+	}
+
+	/* ============================================================ 2. CHART COLOURS */
+
+	/* The chart script copies these from computed style, and picks white or dark text for a label
+	 * inside a mark by reading the colour as #rrggbb. So hex only, or a var() that ends in one.
+	 *
+	 * It knows two sets, and both have a second job:
+	 *   categorical  donut, share bar, scatter and flow take slots 1, 2, 3...; two or more lines take
+	 *                1, 4, 5, 8, 9. The colour names in a chart's settings are slots as well: blue is 1,
+	 *                light-blue 2, green 3, light-green 4, purple 5, orange 7, yellow 8, red 9. So a slot
+	 *                keeps its hue in both themes.
+	 *   sequential   a heat map runs through all nine, 1 the strongest. A single bar, area or line
+	 *                series is step 1. Several bar series are spread over the ramp: two take 1 and 4,
+	 *                three 1, 4, 7, four 1, 3, 5, 7.
+	 * One ramp cannot serve both: far enough apart for four series it is no heat map, and as a heat map
+	 * its steps are four shades of blue nobody can match to a legend. The legend itself tells them
+	 * apart. Only a chart of several series or slices has one.
+	 *
+	 * Without a legend: blue, the same as the button. */
+	.frappe-island-root,
+	.frappe-island-portal {
+		--chart-categorical-1: #1068ed;
+		--chart-categorical-2: #12a0c0;
+		--chart-categorical-3: #047b47;
+		--chart-categorical-4: #0d9e98;
+		--chart-categorical-5: #5f2ba9;
+		--chart-categorical-6: #9866be;
+		--chart-categorical-7: #cd4d08;
+		--chart-categorical-8: #c78003;
+		--chart-categorical-9: #d6334e;
+		--chart-categorical-10: #d36bb5;
+
+		--chart-sequential-1: #1068ed;
+		--chart-sequential-2: #377ff3;
+		--chart-sequential-3: #5191f9;
+		--chart-sequential-4: #6aa3fd;
+		--chart-sequential-5: #83b3fe;
+		--chart-sequential-6: #9cc3ff;
+		--chart-sequential-7: #b5d2fe;
+		--chart-sequential-8: #cee1fe;
+		--chart-sequential-9: #e7effb;
+
+		--chart-diverging-1: #0a46a2;
+		--chart-diverging-2: #1068ed;
+		--chart-diverging-3: #5999ff;
+		--chart-diverging-4: #b3d1ff;
+		--chart-diverging-5: #e9edf2;
+		--chart-diverging-6: #f3d5b0;
+		--chart-diverging-7: #dfa562;
+		--chart-diverging-8: #b8762a;
+		--chart-diverging-9: #7f4a02;
+
+		--chart-gridline: var(--karat-line);
+		--chart-axis-line: var(--karat-line-strong);
+		--chart-inside-label: #0d1218;
+		/* gaps between heat map cells; without it the script falls back to a neutral grey at night */
+		--chart-backdrop: var(--karat-sheet);
+	}
+
+	/* With a legend. Two bar series are blue and teal, three add violet, four are blue, amber, green and
+	 * violet. Any two that can meet in one chart differ in lightness and not only in hue, which is what
+	 * colour blindness leaves over. */
+	[data-slot="chart-container"]:has([data-slot="chart-legend"]) {
+		--chart-sequential-1: #1068ed;
+		--chart-sequential-2: #6b7688;
+		--chart-sequential-3: #c78003;
+		--chart-sequential-4: #0d9e98;
+		--chart-sequential-5: #004e30;
+		--chart-sequential-6: #d6334e;
+		--chart-sequential-7: #5f2ba9;
+		--chart-sequential-8: #7a9f2c;
+		--chart-sequential-9: #23344d;
+	}
+
+	/* A legend with figures in it belongs to a donut or a share bar. There slot 4 stands beside slot 2,
+	 * another teal, so it is a leaf green. */
+	[data-slot="chart-container"]:has([data-slot="chart-legend"] .tabular-nums.text-ink-gray-4) {
+		--chart-categorical-4: #67a233;
+	}
+
+	/* Step 1 stays the strongest at night: upstream keeps it the darkest, where its bars vanish (1.7:1) */
+	[data-theme="dark"] {
+		--chart-categorical-1: #4a90ff;
+		--chart-categorical-2: #2bb8b4;
+		--chart-categorical-3: #1f8a5c;
+		--chart-categorical-4: #34c3a0;
+		--chart-categorical-5: #7c57bb;
+		--chart-categorical-6: #d0a2ef;
+		--chart-categorical-7: #d97018;
+		--chart-categorical-8: #dea634;
+		--chart-categorical-9: #e4425c;
+		--chart-categorical-10: #f59ac9;
+
+		--chart-sequential-1: #4a90ff;
+		--chart-sequential-2: #3e80e7;
+		--chart-sequential-3: #3772ce;
+		--chart-sequential-4: #3265b5;
+		--chart-sequential-5: #2e599c;
+		--chart-sequential-6: #2a4d83;
+		--chart-sequential-7: #26416a;
+		--chart-sequential-8: #233653;
+		--chart-sequential-9: #202a3c;
+
+		--chart-diverging-1: #8fbbff;
+		--chart-diverging-2: #5999ff;
+		--chart-diverging-3: #3a74cf;
+		--chart-diverging-4: #2b4f8a;
+		--chart-diverging-5: #3c424c;
+		--chart-diverging-6: #6b5237;
+		--chart-diverging-7: #9c6c31;
+		--chart-diverging-8: #cb9040;
+		--chart-diverging-9: #f3bd62;
+	}
+
+	[data-theme="dark"] [data-slot="chart-container"]:has([data-slot="chart-legend"]) {
+		--chart-sequential-1: #4a90ff;
+		--chart-sequential-2: #8b93a5;
+		--chart-sequential-3: #dea634;
+		--chart-sequential-4: #34c3a0;
+		--chart-sequential-5: #1f8a5c;
+		--chart-sequential-6: #e4425c;
+		--chart-sequential-7: #7c57bb;
+		--chart-sequential-8: #9ecb5a;
+		--chart-sequential-9: #c3d0e0;
+	}
+
+	[data-theme="dark"] [data-slot="chart-container"]:has([data-slot="chart-legend"] .tabular-nums.text-ink-gray-4) {
+		--chart-categorical-4: #9ad06a;
+	}
+
+	/* ============================================================ 3. TYPE */
+
+	:host {
+		font-family: var(--font-stack);
+	}
+
+	/* upstream tracks every text size for Inter; Karat Sans is wide enough without */
+	.frappe-island-root *,
+	.frappe-island-portal * {
+		letter-spacing: 0;
+	}
+
+	/* The chart library writes its own font into each label's style attribute, so only !important
+	 * reaches it. */
+	.frappe-island-root svg text {
+		font-family: var(--font-stack) !important;
+		font-variant-numeric: tabular-nums;
+	}
+
+	/* ============================================================ 4. PARTS */
+
+	/* words on the blue are white in both themes; upstream turns them black at night */
+	.bg-surface-gray-10 {
+		--ink-base: var(--karat-on-accent);
+	}
+
+	/* Tooltips and toasts share the strong grey with buttons, but are not something to press: the dark
+	 * bubble of the page. */
+	.shadow-xl:is(.bg-surface-gray-10, .bg-surface-gray-9) {
+		--surface-gray-10: var(--karat-bubble);
+		--surface-gray-9: var(--karat-bubble);
+		--surface-gray-8: var(--karat-bubble-hover);
+		--ink-base: var(--karat-on-bubble);
+		--ink-blue-link: var(--karat-on-bubble-2);
+		--ink-red-4: var(--karat-on-bubble);
+		--ink-amber-4: var(--karat-on-bubble);
+	}
+	.shadow-xl.bg-surface-gray-9 {
+		outline: 1px solid var(--karat-edge-soft);
+	}
+
+	/* The library reserves less room below an axis label than Karat Sans needs, so the tail of a "p" may
+	 * stand outside the drawing. The box around it is an inline style again, hence !important. */
+	.frappe-island-root div:has(> svg[baseProfile]) {
+		overflow: visible !important;
+	}
+	.frappe-island-root svg[baseProfile] {
+		overflow: visible;
+	}
+
+	/* A line that runs over bars. Two colours cannot both stand out from the sheet and from each other, so where the
+	 * line crosses a bar, two pixels of sheet on either side keep them apart. */
+	.frappe-island-root
+		svg[baseProfile]:has(path[fill^="#"]:not(clipPath *, [stroke], [fill-opacity]))
+		path[fill="none"][stroke-width][stroke-linejoin] {
+		filter: drop-shadow(0 2px 0 var(--karat-sheet)) drop-shadow(0 -2px 0 var(--karat-sheet));
+	}
+
+	/* One-line titles set at line-height 1 and cut at the box: room for the tail of a "g", no taller. */
+	.truncate.leading-none {
+		margin-block-end: -0.2em;
+		padding-block-end: 0.2em;
+	}
+
+	/* The figure of a number card stands alone and has nothing to line up with. Larger than upstream but in the
+	 * same 27px, because it is what the card is for. */
+	.text-3xl-semibold.tabular-nums {
+		font-variant-numeric: normal;
+		font-size: 26px;
+		line-height: 27px;
+		font-weight: 680;
+	}
+
+	/* A legend's key is a small square: in Karat a round dot says status. */
+	[data-slot="chart-legend"] .size-2,
+	.size-2.rounded-1 {
+		border-radius: 2px;
+	}
+
+	/* What a chart says under the pointer has the ground of the card it lies on, so it needs an edge */
+	[data-slot="chart-tooltip"] {
+		outline: 1px solid var(--karat-line-strong);
+	}
+
+	/* literal pixel radii of tab trays and list rows */
+	.rounded-\[7px\],
+	.rounded-\[8px\],
+	.rounded-\[9px\],
+	.rounded-\[10px\] {
+		border-radius: var(--karat-radius-1, 8px);
+	}
+
+	/* Text fields: the page's white box with a 3:1 edge. Only fields one can type in carry this class. */
+	.focus\:bg-surface-base,
+	.focus\:bg-surface-base:hover {
+		border-color: var(--karat-edge-field);
+		border-bottom-color: var(--karat-edge);
+		background-color: var(--karat-sheet);
+		box-shadow: none;
+	}
+	.focus\:bg-surface-base:focus {
+		border-color: var(--karat-focus);
+		box-shadow: none;
+	}
+
+	/* an avatar without a picture (rows, then the profile page's portrait) */
+	.uppercase.select-none.bg-surface-gray-2,
+	.rounded-full.bg-surface-gray-3 {
+		background-color: var(--karat-avatar);
+		color: var(--karat-ink-2);
+	}
+
+	/* The chat's message box: an input's edge in both themes; upstream takes it away at night. */
+	.flow-composer-surface:not(.flow-palette-panel) {
+		border-color: var(--karat-edge-field);
+		border-bottom-color: var(--karat-edge);
+	}
+	.flow-composer-surface:not(.flow-palette-panel):focus-within {
+		border-color: var(--karat-focus);
+	}
+	/* comments in a code block, 4.2:1 upstream */
+	.flow-code {
+		--flow-hl-comment: var(--karat-ink-3);
+	}
+
+	/* a switch that is off still has to be seen as a switch; its thumb is white day and night */
+	[role="switch"] {
+		--surface-base: var(--karat-on-accent);
+		--surface-gray-4: var(--karat-edge);
+		--surface-gray-5: var(--karat-ink-faint);
+		--surface-gray-6: var(--karat-ink-faint);
+	}
+
+	/* picked: the palest blue, as everywhere in Karat */
+	.bg-surface-elevation-3.shadow-base,
+	.data-\[state\=checked\]\:bg-surface-gray-3[data-state="checked"] {
+		background-color: var(--karat-selected);
+		color: var(--karat-on-selected);
+		box-shadow: none;
+	}
+
+	/* rows one can click: the page's hover, which is a visible step where upstream's is not */
+	@media (hover: hover) {
+		.sm\:hover\:bg-surface-gray-1:hover {
+			background-color: var(--karat-sheet-hover);
+		}
+	}
+
+	/* the profile page is groups of rows on the ground */
+	.overflow-y-auto.bg-surface-gray-1 {
+		background-color: var(--karat-chrome);
+	}
+
+	@media (prefers-reduced-motion: reduce) {
+		.animate-pulse {
+			animation: none;
+		}
+	}
+}

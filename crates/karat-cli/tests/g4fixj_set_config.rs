@@ -1,14 +1,15 @@
-//! G4C-2 (K-M5-76 a, lajur G4-fix-j): `karat set-config -p` fail-closed lewat biner `karat`, tanpa DB.
+//! G4C-2 (K-M5-76 a, lane G4-fix-j): `karat set-config -p` is fail-closed, through the `karat` binary, without a DB.
 //!
-//! Upstream `frappe/commands/utils.py:set_config` -> `ast.literal_eval(value)` -> `frappe/installer.py:
-//! _update_config_file` (`json.dumps(indent=1, sort_keys=True)`) menulis int Python utuh (berapa pun digitnya sampai
-//! batas 4.300) dan `Infinity` untuk `1e999`. Nilai `serde_json` Karat tidak bisa membawa int di luar i64/u64 atau
-//! float tak hingga, jadi literal itu ditolak: exit 1, `NotImplementedError` dengan pesan DEV-57, berkas config site
-//! dan `common_site_config.json` tidak berubah. Sebelum G4-fix-j `18446744073709551616` ditulis diam-diam sebagai
-//! `1.8446744073709552e+19`, 400 digit gagal dengan pesan parser JSON (exit 2), heksadesimal 2^128 memberi
-//! `ValueError: malformed node or string`, dan `1e999` `ValueError` (bukti review G4 butir C3). VW-5 (K-M5-87): dict
-//! berkunci non-str di kedalaman mana pun, surrogate tunggal, dan escape `\N{..}` juga ditolak (sebelumnya kunci non-str
-//! ditulis berurut sisip sebagai teks, campuran yang di upstream TypeError ikut ditulis exit 0, dan surrogate ValueError).
+//! Upstream `frappe/commands/utils.py:set_config` -> `ast.literal_eval(value)` ->
+//! `frappe/installer.py: _update_config_file` (`json.dumps(indent=1, sort_keys=True)`) writes a Python int in full (any
+//! number of digits up to the limit of 4,300) and `Infinity` for `1e999`. Karat's `serde_json` values cannot carry an
+//! int outside i64/u64 or an infinite float, so such a literal is rejected: exit 1, `NotImplementedError` with the
+//! message of DEV-57, the site config file and `common_site_config.json` are unchanged. Before G4-fix-j
+//! `18446744073709551616` was silently written as `1.8446744073709552e+19`, 400 digits failed with a JSON parser
+//! message (exit 2), hexadecimal 2^128 gave `ValueError: malformed node or string`, and `1e999` a `ValueError`
+//! (evidence of review G4 item C3). VW-5 (K-M5-87): a dict with non-str keys at any depth, a lone surrogate, and the
+//! escape `\N{..}` are rejected too (before, non-str keys were written in insertion order as text, a mixture that is a
+//! TypeError upstream was written too with exit 0, and a surrogate gave a ValueError).
 //!
 //! ```sh
 //! cargo test -p karat-cli --test g4fixj_set_config
@@ -23,7 +24,7 @@ fn workspace() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
-/// Direktori kerja sementara di bawah `target/` (bukan disk root), dihapus saat drop.
+/// A temporary working directory below `target/` (not the root disk), deleted on drop.
 struct Work(PathBuf);
 
 impl Drop for Work {
@@ -76,27 +77,27 @@ fn set_config_parse_fail_closed() {
     let big_hex = format!("0x1{}", "0".repeat(32));
     let ones400 = "1".repeat(400);
     let rejected: Vec<(&str, &str)> = vec![
-        ("18446744073709551616", "int di luar rentang i64/u64"),
-        ("-9223372036854775809", "int di luar rentang i64/u64"),
-        ("-18446744073709551615", "int di luar rentang i64/u64"),
-        ("0x10000000000000000", "int di luar rentang i64/u64"),
-        (&big_hex, "int di luar rentang i64/u64"),
-        (&ones400, "int di luar rentang i64/u64"),
+        ("18446744073709551616", "int out of range for i64/u64"),
+        ("-9223372036854775809", "int out of range for i64/u64"),
+        ("-18446744073709551615", "int out of range for i64/u64"),
+        ("0x10000000000000000", "int out of range for i64/u64"),
+        (&big_hex, "int out of range for i64/u64"),
+        (&ones400, "int out of range for i64/u64"),
         (
             "{'a': [1, 123456789012345678901234567890]}",
-            "int di luar rentang i64/u64",
+            "int out of range for i64/u64",
         ),
-        ("1e999", "float tak hingga"),
-        ("[-1e999]", "float tak hingga"),
-        // VW-5 (K-M5-87): upstream mengurutkan kunci menurut nilai Python asli (`{"9": "b", "10": "a"}`) atau
-        // TypeError dari `sort_keys` (exit 1) untuk campuran; Karat fail-closed di kedalaman mana pun.
-        ("{10: 'a', 9: 'b'}", "dict berkunci non-str"),
-        ("{1: 2, 'a': 3}", "dict berkunci non-str"),
-        ("{True: 1, None: 2}", "dict berkunci non-str"),
-        ("{'a': {'b': [{2.5: 1}]}}", "dict berkunci non-str"),
-        // Upstream menulis `"\ud800"`.
-        (r"'\ud800'", "surrogate tunggal"),
-        (r"'\N{EM DASH}'", "escape \\N{nama}"),
+        ("1e999", "infinite float"),
+        ("[-1e999]", "infinite float"),
+        // VW-5 (K-M5-87): upstream sorts keys by their original Python values (`{"9": "b", "10": "a"}`) or gives a
+        // TypeError from `sort_keys` (exit 1) for a mixture; Karat is fail-closed at any depth.
+        ("{10: 'a', 9: 'b'}", "dict with non-str keys"),
+        ("{1: 2, 'a': 3}", "dict with non-str keys"),
+        ("{True: 1, None: 2}", "dict with non-str keys"),
+        ("{'a': {'b': [{2.5: 1}]}}", "dict with non-str keys"),
+        // Upstream writes `"\ud800"`.
+        (r"'\ud800'", "lone surrogate"),
+        (r"'\N{EM DASH}'", "escape \\N{name}"),
     ];
     for (value, msg) in &rejected {
         for global in [false, true] {
@@ -120,7 +121,7 @@ fn set_config_parse_fail_closed() {
     assert_eq!(std::fs::read_to_string(&conf).unwrap(), conf_text);
     assert_eq!(std::fs::read_to_string(&common).unwrap(), "{}");
 
-    // Batas yang masih bisa ditulis tanpa berubah: int utuh, bukan float.
+    // The limits that can still be written unchanged: a full int, not a float.
     for (key, value) in [
         ("g4fixj_u64", "18446744073709551615"),
         ("g4fixj_i64", "-9223372036854775808"),

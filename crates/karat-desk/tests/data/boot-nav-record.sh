@@ -1,18 +1,19 @@
 #!/usr/bin/env bash
-# Rekam korpus navigasi boot oracle (rencana M4 S6a N3, docs/m4/boot.md bagian 2.5-2.6 dan 7.7) ke
-# crates/karat-desk/tests/data/boot-nav_<user>.json: key `module_sidebars`, `entity_module`, `canonical_shell`,
-# `home_shell`, `code_only_module_heirs`, `app_rail_host`, `dock`, `app_data`, dan `studio_apps` dari `frappe.boot`
-# HTML `GET /desk` (boot.py:get_bootinfo -> load_desktop_data), ditambah `user.default_workspace` (masukan
-# `home_shell`). Dibaca uji DB crates/karat-desk/tests/sidebar_db.rs dan uji tabel `nav::shells`.
+# Records the boot navigation corpus of the oracle (M4 plan S6a N3, docs/m4/boot.md sections 2.5-2.6 and 7.7) into
+# crates/karat-desk/tests/data/boot-nav_<user>.json: the keys `module_sidebars`, `entity_module`, `canonical_shell`,
+# `home_shell`, `code_only_module_heirs`, `app_rail_host`, `dock`, `app_data`, and `studio_apps` of `frappe.boot` in the
+# HTML of `GET /desk` (boot.py:get_bootinfo -> load_desktop_data), plus `user.default_workspace` (the input of
+# `home_shell`). Read by the DB test crates/karat-desk/tests/sidebar_db.rs and the table test of `nav::shells`.
 #
-# Administrator dan user_perm2 login sandi (sesi di-logout di akhir), user_limited dan user_perm memakai token API.
-# Semua lewat API tanpa browser dan tanpa menulis dokumen (M4-D4; keempat user sudah punya Notification Settings).
-# Memegang kunci bersama oracle (scripts/harness.sh: oracle_lock_shared, M4-D21 a) selama merekam.
+# Administrator and user_perm2 log in with a password (their sessions are logged out at the end), user_limited and
+# user_perm use an API token. Everything goes through the API without a browser and without writing documents (M4-D4;
+# the four users already have Notification Settings). Holds the shared oracle lock (scripts/harness.sh:
+# oracle_lock_shared, M4-D21 a) while it records.
 #
-#   crates/karat-desk/tests/data/boot-nav-record.sh                  oracle di http://127.0.0.1:8020
+#   crates/karat-desk/tests/data/boot-nav-record.sh                  oracle at http://127.0.0.1:8020
 #   ORACLE_URL=... ORACLE_HOST=... crates/karat-desk/tests/data/boot-nav-record.sh
 #
-# Setelah fixture v4 (gerbang G1) jalankan ulang, lalu
+# After fixture v4 (gate G1) run it again, then
 # `KARAT_TEST_SITES=... cargo test -p karat-desk --test sidebar_db`.
 set -euo pipefail
 cd "$(dirname "$0")/../../../.."
@@ -27,7 +28,7 @@ oracle_lock_shared
 
 work="$(mktemp -d)"
 cleanup() {
-  # Logout butuh token CSRF setelah /desk (auth.py:validate_csrf_token); sesi tidak ditinggal di oracle.
+  # Logout needs the CSRF token from /desk (auth.py:validate_csrf_token); no session is left behind on the oracle.
   for u in administrator user_perm2; do
     if [ -f "$work/desk-$u.html" ] && [ -f "$work/jar-$u" ]; then
       token="$(grep -o 'frappe.csrf_token = "[0-9a-f]*"' "$work/desk-$u.html" | cut -d'"' -f2 || true)"
@@ -48,7 +49,7 @@ login() {
     if [ "$code" = 200 ]; then ok=1; break; fi
     sleep 2
   done
-  [ "$ok" = 1 ] || { echo "gagal login $1 ke oracle" >&2; exit 1; }
+  [ "$ok" = 1 ] || { echo "login of $1 to the oracle failed" >&2; exit 1; }
 }
 login administrator '{"usr":"Administrator","pwd":"admin"}'
 login user_perm2 '{"usr":"user_perm2@example.com","pwd":"Karat#Test1"}'

@@ -1,28 +1,29 @@
-# M5 S10 (FR-JOB-2, M5-D9 c, DEV-37; docs/m5/jobs.md bagian 7.6): `desk/doctype/bulk_update/bulk_update.py:
-# submit_cancel_or_update_docs` dengan 20 nama (20..500) memanggil `frappe.msgprint("Bulk operation is enqueued in
-# background.", alert=True)` lalu `frappe.enqueue(_bulk_action, ..., queue="short", timeout=1000)` dan menjawab tanpa
-# `message`. Di worker `_bulk_action` memproses nama berurutan: `frappe.get_doc(doctype, docname)` berada di LUAR `try`,
-# jadi nama pertama (ada) di-update dan di-commit, nama kedua (tidak ada) menaikkan `DoesNotExistError` dan job gagal.
+# M5 S10 (FR-JOB-2, M5-D9 c, DEV-37; docs/m5/jobs.md section 7.6):
+# `desk/doctype/bulk_update/bulk_update.py: submit_cancel_or_update_docs` with 20 names (20..500) calls
+# `frappe.msgprint("Bulk operation is enqueued in background.", alert=True)` and then
+# `frappe.enqueue(_bulk_action, ..., queue="short", timeout=1000)`, and answers without `message`. In the worker
+# `_bulk_action` processes the names in order: `frappe.get_doc(doctype, docname)` is OUTSIDE `try`, so the first name
+# (exists) is updated and committed, the second name (missing) raises `DoesNotExistError` and the job fails.
 # `utils/background_jobs.py:execute_job`: `frappe.db.rollback()`, `frappe.log_error(title=method_name)` (Error Log
-# `method` = path bertitik `frappe.desk.doctype.bulk_update.bulk_update._bulk_action`, `metadata` `background_job`),
-# `frappe.db.commit()`, lalu raise (RQ: job `failed`). Karat: worker (`karat_jobs::execute`, kait `JobErrorLog`).
-# Kolom `error`, `fingerprint`, dan sebagian `metadata` berbeda (DEV-37; normalisasi `scenarios/write/dbdiff.yaml`
-# `tabError Log`): `db_check` hanya membaca kolom lain. `isolation: reset`: Error Log ber-engine MyISAM dan tidak bisa
-# dihapus lewat skenario.
+# `method` = the dotted path `frappe.desk.doctype.bulk_update.bulk_update._bulk_action`, `metadata` `background_job`),
+# `frappe.db.commit()`, then raise (RQ: job `failed`). Karat: the worker (`karat_jobs::execute`, hook `JobErrorLog`).
+# The columns `error`, `fingerprint`, and part of `metadata` differ (DEV-37; normalization `scenarios/write/dbdiff.yaml`
+# `tabError Log`): `db_check` only reads the other columns. `isolation: reset`: Error Log uses the MyISAM engine and
+# cannot be deleted through a scenario.
 name: write/bulk/submit_missing_doc_error_log
 as: Administrator
 milestone: M5
 isolation: reset
 vars: { t: "e2e-${uniq}-bme", tid: "e2e${uniq}bme" }
 steps:
-  - name: buat KT Simple pertama (satu-satunya nama yang ada)
+  - name: create first KT Simple (the only name that exists)
     request:
       method: POST
       path: /api/v2/document/KT Simple
       json: { name: "${t}-01", title: "${t}-01", qty: 1 }
     expect_same: [status]
 
-  - name: update 20 nama di-enqueue, job gagal di nama kedua yang tidak ada (Error Log background_job)
+  - name: update of 20 names is enqueued, the job fails on the second name, which does not exist (Error Log background_job)
     request:
       method: POST
       path: /api/method/frappe.desk.doctype.bulk_update.bulk_update.submit_cancel_or_update_docs

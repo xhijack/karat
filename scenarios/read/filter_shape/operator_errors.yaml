@@ -1,10 +1,10 @@
-# Error Python dari pembangunan filter (database/query.py:_build_criterion_for_simple_filter, apply_dict_filters,
-# _validate_and_prepare_filter_field; database/operator_map.py; model/db_query.py:get_date_range): operator tak
-# dikenal (KeyError), operator bukan str (AttributeError), in/not in dengan nilai bukan iterable (TypeError,
-# AttributeError 'nodes_'), between (TypeError slice), is (ValueError), previous/next (KeyError, TypeError tidak
-# hashable), dict berpasangan salah panjang (ValueError), error field (417 backtick, titik, notasi tab), DocType
-# filter bukan str atau tidak sah (frappe.get_meta lalu query_builder/builder.py:Base.validate_doctype), dan nested
-# set pada field tanpa options (frappe.qb.DocType(None)).
+# Python errors from building filters (database/query.py:_build_criterion_for_simple_filter, apply_dict_filters,
+# _validate_and_prepare_filter_field; database/operator_map.py; model/db_query.py:get_date_range): unknown operator
+# (KeyError), operator that is not a str (AttributeError), in/not in with a value that is not iterable (TypeError,
+# AttributeError 'nodes_'), between (TypeError slice), is (ValueError), previous/next (KeyError, TypeError not
+# hashable), dict pairs of the wrong length (ValueError), field errors (417 backtick, dot, tab notation), filter DocType
+# that is not a str or is invalid (frappe.get_meta, then query_builder/builder.py:Base.validate_doctype), and nested set
+# on a field without options (frappe.qb.DocType(None)).
 name: read/filter_shape/operator_errors
 as: Administrator
 milestone: M2
@@ -14,7 +14,7 @@ headers:
   X-Requested-With: XMLHttpRequest
   X-Frappe-Doctype: KT%20Simple
 steps:
-  - name: operator tidak dikenal
+  - name: unknown operator
     request:
       method: QUERY
       path: /api/method/frappe.desk.reportview.get_list
@@ -22,7 +22,7 @@ steps:
       form: { doctype: KT Simple, fields: [name], filters: [[qty, "~", 1]] }
     expect_same: [status, body, raw]
 
-  - name: operator dict bukan str
+  - name: operator dict is not str
     request:
       method: QUERY
       path: /api/method/frappe.desk.reportview.get_list
@@ -30,7 +30,7 @@ steps:
       form: { doctype: KT Simple, fields: [name], filters: { qty: [5, 1] } }
     expect_same: [status, body, raw]
 
-  - name: operator list bukan str
+  - name: operator list is not str
     request:
       method: QUERY
       path: /api/method/frappe.desk.reportview.get_list
@@ -38,7 +38,7 @@ steps:
       form: { doctype: KT Simple, fields: [name], filters: [[qty, ["="], 1]] }
     expect_same: [status, body, raw]
 
-  - name: pasangan dict tiga elemen
+  - name: dict pair with three elements
     request:
       method: QUERY
       path: /api/method/frappe.desk.reportview.get_list
@@ -46,7 +46,7 @@ steps:
       form: { doctype: KT Simple, fields: [name], filters: { qty: ["=", 1, 2] } }
     expect_same: [status, body, raw]
 
-  - name: pasangan dict satu elemen
+  - name: dict pair with one element
     request:
       method: QUERY
       path: /api/method/frappe.desk.reportview.get_list
@@ -54,7 +54,7 @@ steps:
       form: { doctype: KT Simple, fields: [name], or_filters: { qty: ["="] } }
     expect_same: [status, body, raw]
 
-  - name: in dengan angka
+  - name: in with a number
     request:
       method: QUERY
       path: /api/method/frappe.desk.reportview.get_list
@@ -62,7 +62,7 @@ steps:
       form: { doctype: KT Simple, fields: [name], filters: [[qty, in, 5]] }
     expect_same: [status, body, raw]
 
-  - name: in dengan float
+  - name: in with a float
     request:
       method: QUERY
       path: /api/method/frappe.desk.reportview.get_list
@@ -70,7 +70,7 @@ steps:
       form: { doctype: KT Simple, fields: [name], filters: [[qty, in, 1.5]] }
     expect_same: [status, body, raw]
 
-  - name: not in dengan angka
+  - name: not in with a number
     request:
       method: QUERY
       path: /api/method/frappe.desk.reportview.get_list
@@ -78,7 +78,7 @@ steps:
       form: { doctype: KT Simple, fields: [name], filters: [[qty, not in, 5]] }
     expect_same: [status, body, raw]
 
-  - name: not in dengan bool
+  - name: not in with a bool
     request:
       method: QUERY
       path: /api/method/frappe.desk.reportview.get_list
@@ -86,7 +86,7 @@ steps:
       form: { doctype: KT Simple, fields: [name], filters: [[qty, not in, true]] }
     expect_same: [status, body, raw]
 
-  - name: between empat elemen
+  - name: between four elements
     request:
       method: QUERY
       path: /api/method/frappe.desk.reportview.get_list
@@ -94,7 +94,7 @@ steps:
       form: { doctype: KT Simple, fields: [name], filters: [[qty, between, [1, 2, 3, 4]]] }
     expect_same: [status, body, raw]
 
-  - name: between angka
+  - name: between number
     request:
       method: QUERY
       path: /api/method/frappe.desk.reportview.get_list
@@ -102,7 +102,7 @@ steps:
       form: { doctype: KT Simple, fields: [name], filters: [[qty, between, 5]] }
     expect_same: [status, body, raw]
 
-  - name: is dengan nilai lain
+  - name: is with another value
     request:
       method: QUERY
       path: /api/method/frappe.desk.reportview.get_list
@@ -110,7 +110,7 @@ steps:
       form: { doctype: KT Simple, fields: [name], filters: [[title, is, [set]]] }
     expect_same: [status, body, raw]
 
-  - name: previous dengan periode tidak dikenal
+  - name: previous with an unknown period
     request:
       method: QUERY
       path: /api/method/frappe.desk.reportview.get_list
@@ -118,7 +118,7 @@ steps:
       form: { doctype: KT Simple, fields: [name], filters: [[creation, previous, 2 weeks]] }
     expect_same: [status, body, raw]
 
-  - name: next dengan angka
+  - name: next with a number
     request:
       method: QUERY
       path: /api/method/frappe.desk.reportview.get_list
@@ -126,7 +126,7 @@ steps:
       form: { doctype: KT Simple, fields: [name], filters: [[creation, next, 5]] }
     expect_same: [status, body, raw]
 
-  - name: next dengan list
+  - name: next with a list
     request:
       method: QUERY
       path: /api/method/frappe.desk.reportview.get_list
@@ -134,7 +134,7 @@ steps:
       form: { doctype: KT Simple, fields: [name], filters: [[creation, next, [1 week]]] }
     expect_same: [status, body, raw]
 
-  - name: backtick tanpa tabel
+  - name: backtick without a table
     request:
       method: QUERY
       path: /api/method/frappe.desk.reportview.get_list
@@ -142,7 +142,7 @@ steps:
       form: { doctype: KT Simple, fields: [name], filters: [["`qty`", "=", 1]] }
     expect_same: [status, body, raw]
 
-  - name: tiga segmen titik
+  - name: three dotted segments
     request:
       method: QUERY
       path: /api/method/frappe.desk.reportview.get_list
@@ -150,7 +150,7 @@ steps:
       form: { doctype: KT Simple, fields: [name], filters: [[user.full_name.x, "=", 1]] }
     expect_same: [status, body, raw]
 
-  - name: notasi tab di filter ditolak
+  - name: tab notation in a filter rejected
     request:
       method: QUERY
       path: /api/method/frappe.desk.reportview.get_list
@@ -158,7 +158,7 @@ steps:
       form: { doctype: KT Simple, fields: [name], filters: [[tabKT Simple.qty, "=", 1]] }
     expect_same: [status, body, raw]
 
-  - name: error filter mendahului error nilai
+  - name: filter error comes before the value error
     request:
       method: QUERY
       path: /api/method/frappe.desk.reportview.get_list
@@ -166,7 +166,7 @@ steps:
       form: { doctype: KT Simple, fields: [name], filters: [[qty, in, [1]], [user.full_name.x, in, 5]] }
     expect_same: [status, body, raw]
 
-  - name: DocType filter bukan str memuat meta lebih dulu
+  - name: filter DocType is not str, loads the meta first
     request:
       method: QUERY
       path: /api/method/frappe.desk.reportview.get_list
@@ -174,7 +174,7 @@ steps:
       form: { doctype: KT Simple, fields: [name], filters: [[5, name, "=", x]] }
     expect_same: [status, body, raw]
 
-  - name: DocType filter bool dan list
+  - name: filter DocType bool and list
     request:
       method: QUERY
       path: /api/method/frappe.desk.reportview.get_list
@@ -182,7 +182,7 @@ steps:
       form: { doctype: KT Simple, fields: [name], or_filters: [[true, name, "=", x]] }
     expect_same: [status, body, raw]
 
-  - name: DocType filter list tidak hashable
+  - name: filter DocType list is not hashable
     request:
       method: QUERY
       path: /api/method/frappe.desk.reportview.get_list
@@ -190,7 +190,7 @@ steps:
       form: { doctype: KT Simple, fields: [name], filters: [[[a], name, "=", x]] }
     expect_same: [status, body, raw]
 
-  - name: nama DocType tidak sah pada field opsional (qb.DocType)
+  - name: invalid DocType name on an optional field (qb.DocType)
     request:
       method: QUERY
       path: /api/method/frappe.desk.reportview.get_list
@@ -198,7 +198,7 @@ steps:
       form: { doctype: KT Simple, fields: [name], filters: [[KT.Simple, _assign, "=", x]] }
     expect_same: [status, body, raw]
 
-  - name: DocType angka pada field opsional (qb.DocType)
+  - name: DocType number on an optional field (qb.DocType)
     request:
       method: QUERY
       path: /api/method/frappe.desk.reportview.get_list
@@ -206,7 +206,7 @@ steps:
       form: { doctype: KT Simple, fields: [name], filters: [[1.5, _assign, "=", x]] }
     expect_same: [status, body, raw]
 
-  - name: nested set pada field tanpa options
+  - name: nested set on a field without options
     request:
       method: QUERY
       path: /api/method/frappe.desk.reportview.get_list

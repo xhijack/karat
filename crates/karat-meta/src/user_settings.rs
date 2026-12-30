@@ -1,19 +1,20 @@
-//! `frappe/model/utils/user_settings.py`: setelan view per user per DocType (`get_user_settings`,
-//! `update_user_settings`, endpoint `get`/`save`).
+//! `frappe/model/utils/user_settings.py`: view settings per user per DocType (`get_user_settings`,
+//! `update_user_settings`, the endpoints `get`/`save`).
 //!
-//! Hash Redis `_user_settings` milik Karat (prefix `<db_name>|`, M2-D1), field `<doctype>::<user>`, nilai string
-//! `json.dumps(...)` (disimpan sebagai JSON string, bukan pickle; SPEC "Larangan berbagi state"). Miss dibaca dari
-//! `__UserSettings`. Hash disinkronkan ke `__UserSettings` oleh job `hourly_maintenance`
-//! `frappe.model.utils.user_settings.sync_user_settings` ([`sync_user_settings`], M5 S20); setelan yang belum
-//! tersinkron hilang bila kunci `<db_name>|_user_settings` dikosongkan sebelum job berjalan, seperti upstream.
+//! Karat's own Redis hash `_user_settings` (prefix `<db_name>|`, M2-D1), field `<doctype>::<user>`, value a string
+//! `json.dumps(...)` (stored as a JSON string, not pickle; SPEC "no shared state"). A miss is read from
+//! `__UserSettings`. The hash is synced to `__UserSettings` by the `hourly_maintenance` job
+//! `frappe.model.utils.user_settings.sync_user_settings` ([`sync_user_settings`], M5 S20); settings that are not
+//! synced yet are lost when the key `<db_name>|_user_settings` is cleared before the job runs, as upstream.
 
 use crate::error::MetaError;
 use karat_core::cache::CacheError;
 use karat_core::json::py_json_dumps;
+use karat_core::limits::USER_SETTINGS_BYTES;
 use karat_core::{Ctx, ExcType, FrappeError, Site, Value};
 use serde_json::{Map, Value as Json};
 
-/// Nama hash Redis (`frappe.cache.hget("_user_settings", ...)`).
+/// Name of the Redis hash (`frappe.cache.hget("_user_settings", ...)`).
 pub const HASH: &str = "_user_settings";
 
 fn key(ctx: &Ctx, doctype: &str) -> String {
@@ -24,8 +25,8 @@ fn cache_err(e: CacheError) -> MetaError {
     MetaError::Frappe(FrappeError::from(e))
 }
 
-/// `frappe.cache.hget("_user_settings", f"{doctype}::{user}")`: None bila tidak ada, bernilai `None`
-/// (`hset(..., None)` dari `update_user_settings_data`), atau Redis tidak terjangkau.
+/// `frappe.cache.hget("_user_settings", f"{doctype}::{user}")`: None when absent, when the value is `None`
+/// (`hset(..., None)` from `update_user_settings_data`), or when Redis is unreachable.
 async fn hget(ctx: &Ctx, doctype: &str) -> Result<Option<String>, MetaError> {
     let found: Option<Option<String>> = ctx
         .site
@@ -38,7 +39,7 @@ async fn hget(ctx: &Ctx, doctype: &str) -> Result<Option<String>, MetaError> {
 
 /// `frappe.cache.hset("_user_settings", f"{doctype}::{user}", value)`.
 async fn hset(ctx: &Ctx, doctype: &str, value: String) -> Result<(), MetaError> {
-    // Sinkron ke `__UserSettings` oleh job `sync_user_settings`.
+    // Synced to `__UserSettings` by the `sync_user_settings` job.
     ctx.site
         .cache
         .hset(HASH, &key(ctx, doctype), &Some(value))
@@ -46,8 +47,8 @@ async fn hset(ctx: &Ctx, doctype: &str, value: String) -> Result<(), MetaError> 
         .map_err(cache_err)
 }
 
-/// Semua entri hash per site (`hgetall`, terurut field), untuk job sinkron M5 dan uji. Seperti upstream, Redis
-/// yang tidak terjangkau tidak ditelan.
+/// All entries of the hash per site (`hgetall`, sorted by field), for the M5 sync job and tests. As upstream, an
+/// unreachable Redis is not swallowed.
 pub async fn entries(site: &Site) -> Result<Vec<(String, String)>, CacheError> {
     let mut out: Vec<(String, String)> = site
         .cache
@@ -60,13 +61,35 @@ pub async fn entries(site: &Site) -> Result<Vec<(String, String)>, CacheError> {
     Ok(out)
 }
 
-/// Path bertitik job `sync_user_settings` (`hooks.py:scheduler_events` `hourly_maintenance`).
+/// `clear_user_settings_cache(doctype)`: drop the cached settings of all users for one DocType (`hkeys` then `hdel` of
+/// the fields that start with `<doctype>::`). Settings of that DocType not yet synced to `__UserSettings` are lost too,
+/// the same as upstream.
+///
+/// Once, without a repeat after commit, and not through `karat_doc::cache_keys::hdel`: the repeat of that function
+/// drops the whole hash, while this hash is the only place for user settings until the [`SYNC_USER_SETTINGS`] job runs.
+/// Its contents are also not read from the document being saved, so a reader in the middle of the transaction cannot
+/// fill it with old state.
+pub async fn clear_user_settings_cache(ctx: &Ctx, doctype: &str) -> Result<(), MetaError> {
+    let prefix = format!("{doctype}::");
+    let fields = ctx.site.cache.hkeys(HASH).await.map_err(cache_err)?;
+    let hit: Vec<&str> = fields
+        .iter()
+        .map(String::as_str)
+        .filter(|f| f.starts_with(&prefix))
+        .collect();
+    if hit.is_empty() {
+        return Ok(());
+    }
+    ctx.site.cache.hdel(HASH, &hit).await.map_err(cache_err)
+}
+
+/// Dotted path of the `sync_user_settings` job (`hooks.py:scheduler_events` `hourly_maintenance`).
 pub const SYNC_USER_SETTINGS: &str = "frappe.model.utils.user_settings.sync_user_settings";
 
-/// `sync_user_settings()`: setiap field hash `_user_settings` (`hgetall`, galat Redis diteruskan) dipecah
-/// `key.split("::")` (harus tepat dua bagian, selain itu `ValueError` seperti unpack Python), lalu `INSERT INTO
-/// __UserSettings(user, doctype, data) VALUES (...) ON DUPLICATE KEY UPDATE data=...`. Nilai `None` (`hset(...,
-/// None)`) ditulis NULL. Commit oleh pelaksana job.
+/// `sync_user_settings()`: every field of the hash `_user_settings` (`hgetall`, Redis errors are passed on) is split
+/// with `key.split("::")` (must give exactly two parts, otherwise `ValueError` like Python unpacking), then
+/// `INSERT INTO __UserSettings(user, doctype, data) VALUES (...) ON DUPLICATE KEY UPDATE data=...`. The value `None`
+/// (`hset(..., None)`) is written as NULL. The job runner commits.
 pub async fn sync_user_settings(ctx: &mut Ctx) -> Result<(), FrappeError> {
     let entries = ctx
         .site
@@ -113,7 +136,7 @@ fn sync_user_settings_job<'a>(
     })
 }
 
-/// Daftarkan job `sync_user_settings`.
+/// Register the `sync_user_settings` job.
 pub fn register(reg: &mut karat_http::Registry) {
     reg.job(karat_http::registry::JobSpec::new(
         SYNC_USER_SETTINGS,
@@ -121,26 +144,34 @@ pub fn register(reg: &mut karat_http::Registry) {
     ));
 }
 
-/// `json.loads(s)` dengan error `JSONDecodeError`.
+/// `json.loads(s)` with the error `JSONDecodeError`.
 pub fn json_loads(s: &str) -> Result<Json, MetaError> {
-    // Literal `-0` = int 0 seperti `json.loads` (temuan review L1d-23); panjang teks tidak berubah.
+    if !karat_core::json::within_limits(s) {
+        return Err(too_large());
+    }
+    // The literal `-0` = int 0 as in `json.loads` (review finding L1d-23); the text length does not change.
     let s = karat_core::json::normalize_neg_zero(s);
     serde_json::from_str(&s).map_err(|e| MetaError::Json(py_json_error(&e)))
 }
 
-/// `json.loads(s)` modul `json` stdlib di jalur tulis M3: `frappe/desk/form/save.py:savedocs`,
+/// Text above the size limit for client JSON (`karat_core::limits`, DEV-82).
+fn too_large() -> MetaError {
+    MetaError::Json(karat_core::json::TOO_LARGE.to_owned())
+}
+
+/// `json.loads(s)` of the stdlib `json` module on the M3 write paths: `frappe/desk/form/save.py:savedocs`,
 /// `frappe/client.py:insert/insert_many/save/submit/bulk_update/set_value`, `frappe/desk/reportview.py:delete_items`.
 ///
-/// Keputusan terima/tolak mengikuti `json/decoder.py` + `Modules/_json.c:scan_once_unicode` lewat
-/// [`karat_core::html::check_json_py`] (temuan review L1a-33, L1d-31, L1d-41), bukan serde_json:
+/// The accept/reject decision follows `json/decoder.py` + `Modules/_json.c:scan_once_unicode` through
+/// [`karat_core::html::check_json_py`] (review findings L1a-33, L1d-31, L1d-41), not serde_json:
 ///
-/// - ditolak Python: `JSONDecodeError` dengan pesan dari serde_json (DEV-11/DEV-23; `ValueError` Python yang tidak
-///   ditolak serde_json, yaitu `int` lebih dari 4.300 digit, dijawab D-4);
-/// - nesting lebih dari [`karat_core::html::PY_JSON_MAX_DEPTH`]: `RecursionError` (DEV-28);
-/// - diterima Python: di-parse tanpa batas rekursi 128 serde_json sampai kedalaman orjson 1024
-///   ([`karat_core::json::loads_depth_limited`]; nilai sedalam itu sudah aman di pipeline sejak RF2-6). Nilai yang
-///   tidak bisa diwakili `serde_json::Value` (`NaN`, `Infinity`, `-Infinity`, float di luar rentang seperti `1e400`,
-///   surrogate tunggal), integer di luar i64..u64, dan nesting 1025..52145 dijawab D-4 (S-DOC-20).
+/// - rejected by Python: `JSONDecodeError` with the message from serde_json (DEV-11/DEV-23; a Python `ValueError` that
+///   serde_json does not reject, namely an `int` of more than 4,300 digits, is answered with D-4);
+/// - nesting deeper than [`karat_core::html::PY_JSON_MAX_DEPTH`]: `RecursionError` (DEV-28);
+/// - accepted by Python: parsed without serde_json's recursion limit of 128 up to orjson's depth of 1024
+///   ([`karat_core::json::loads_depth_limited`]; values that deep are safe in the pipeline since RF2-6). Values that
+///   `serde_json::Value` cannot represent (`NaN`, `Infinity`, `-Infinity`, floats out of range such as `1e400`,
+///   lone surrogates), integers outside i64..u64, and nesting 1025..52145 are answered with D-4 (S-DOC-20).
 pub fn json_loads_stdlib(s: &str) -> Result<Json, FrappeError> {
     use karat_core::html::{JsonCheck, check_json_py};
     use karat_core::json::DeepError;
@@ -149,9 +180,9 @@ pub fn json_loads_stdlib(s: &str) -> Result<Json, FrappeError> {
         JsonCheck::Invalid => {
             return match json_loads(s) {
                 Err(e) => Err(e.into()),
-                // STUB S-DOC-20: `ValueError` Python (`int()` > 4.300 digit) yang diterima serde_json.
+                // STUB S-DOC-20: a Python `ValueError` (`int()` > 4,300 digits) that serde_json accepts.
                 Ok(_) => Err(FrappeError::not_implemented(
-                    "json.loads dengan integer lebih dari 4300 digit",
+                    "json.loads with an integer longer than 4300 digits",
                 )),
             };
         }
@@ -159,35 +190,51 @@ pub fn json_loads_stdlib(s: &str) -> Result<Json, FrappeError> {
     }
     let v = match karat_core::json::loads_depth_limited(s) {
         Ok(v) => v,
-        // STUB S-DOC-20: nesting yang diterima `json.loads` tetapi lebih dalam dari batas aman Karat.
+        // STUB S-DOC-20: nesting that `json.loads` accepts but that is deeper than Karat's safe limit.
         Err(DeepError::TooDeep { .. }) => {
             return Err(FrappeError::not_implemented(format!(
-                "json.loads dengan nesting lebih dari {} tingkat",
+                "json.loads with nesting deeper than {} levels",
                 karat_core::json::ORJSON_MAX_DEPTH
             )));
         }
-        // STUB S-DOC-20: teks yang diterima `json.loads` (NaN/Infinity/-Infinity, float tak hingga, surrogate
-        // tunggal) tetapi tidak bisa diwakili serde_json.
+        // STUB S-DOC-20: text that `json.loads` accepts (NaN/Infinity/-Infinity, infinite float, lone
+        // surrogate) but that serde_json cannot represent.
         Err(DeepError::Syntax(e)) => {
             return Err(FrappeError::not_implemented(format!(
-                "json.loads dengan nilai yang tidak bisa diwakili ({})",
+                "json.loads with a value that cannot be represented ({})",
                 py_json_error(&e)
             )));
         }
+        Err(DeepError::TooLarge { .. }) => return Err(too_large().into()),
         Err(DeepError::Thread(e)) => return Err(FrappeError::internal(e)),
     };
     if let Some(lit) = karat_core::json::big_int_literal(s) {
-        // STUB S-DOC-20: literal integer di luar i64..u64 di teks `json.loads` stdlib (int Python tak terbatas).
+        // STUB S-DOC-20: integer literal outside i64..u64 in stdlib `json.loads` text (Python int is unbounded).
         return Err(FrappeError::not_implemented(format!(
-            "json.loads dengan integer di luar 64-bit ({lit})"
+            "json.loads with an integer outside 64 bits ({lit})"
         )));
     }
     Ok(v)
 }
 
-/// Pesan `JSONDecodeError` berbentuk Python (`<pesan>: line L column C (char P)`). Pesan serde_json yang umum
-/// dipetakan ke teks modul `json` Python; posisi diambil dari serde_json, jadi tidak dijamin sama untuk input
-/// multi-baris atau string yang tidak tertutup (DEV-11).
+/// `json.loads(s)` in a `try` block that swallows `ValueError`: `None` = `s` is not JSON. JSON above the limit (DEV-82)
+/// is still an error, like [`karat_core::json::loads_if_json`].
+pub fn json_loads_if_json(s: &str) -> Result<Option<Json>, FrappeError> {
+    match json_loads_stdlib(s) {
+        Ok(v) => Ok(Some(v)),
+        Err(e)
+            if matches!(e.exc, ExcType::JSONDecodeError | ExcType::ValueError)
+                && !karat_core::json::is_json_too_large(s) =>
+        {
+            Ok(None)
+        }
+        Err(e) => Err(e),
+    }
+}
+
+/// `JSONDecodeError` message in Python form (`<message>: line L column C (char P)`). Common serde_json messages are
+/// mapped to the text of Python's `json` module; the position comes from serde_json, so it is not guaranteed to be
+/// equal for multi-line input or an unclosed string (DEV-11).
 fn py_json_error(e: &serde_json::Error) -> String {
     let full = e.to_string();
     let msg = full.split(" at line ").next().unwrap_or(&full);
@@ -214,7 +261,7 @@ fn py_json_error(e: &serde_json::Error) -> String {
     )
 }
 
-/// `get_user_settings(doctype, for_update)`: string JSON (selalu string, `"{}"` bila kosong).
+/// `get_user_settings(doctype, for_update)`: a JSON string (always a string, `"{}"` when empty).
 pub async fn get_user_settings(
     ctx: &mut Ctx,
     doctype: &str,
@@ -239,16 +286,16 @@ pub async fn get_user_settings(
         })
         .unwrap_or_else(|| "{}".to_owned());
     if !for_update {
-        // `update_user_settings(doctype, user_settings, True)`: cache diisi `json.dumps(json.loads(raw))`,
-        // tetapi yang dikembalikan panggilan ini adalah string mentah dari DB.
+        // `update_user_settings(doctype, user_settings, True)`: the cache is filled with `json.dumps(json.loads(raw))`,
+        // but this call returns the raw string from the DB.
         let parsed = json_loads(&raw)?;
         hset(ctx, doctype, py_json_dumps(&parsed)).await?;
     }
     Ok(raw)
 }
 
-/// `update_user_settings(doctype, user_settings)`: merge dangkal ke setelan tersimpan (`dict.update`), lalu
-/// simpan `json.dumps(current)`.
+/// `update_user_settings(doctype, user_settings)`: a shallow merge into the stored settings (`dict.update`), then
+/// store `json.dumps(current)`.
 pub async fn update_user_settings(
     ctx: &mut Ctx,
     doctype: &str,
@@ -267,11 +314,21 @@ pub async fn update_user_settings(
         }
     };
     dict_update(&mut current, user_settings)?;
-    hset(ctx, doctype, py_json_dumps(&Json::Object(current))).await?;
+    hset(ctx, doctype, settings_text(doctype, current)?).await?;
     Ok(())
 }
 
-/// Endpoint `save(doctype, user_settings)`: kembalikan input yang di-parse (bukan hasil merge).
+/// `json.dumps(current)`; rejected above [`USER_SETTINGS_BYTES`].
+fn settings_text(doctype: &str, settings: Map<String, Json>) -> Result<String, MetaError> {
+    let text = py_json_dumps(&Json::Object(settings));
+    if text.len() > USER_SETTINGS_BYTES {
+        let message = format!("User settings for {doctype} are too large");
+        return Err(FrappeError::throw(ExcType::ValidationError, message).into());
+    }
+    Ok(text)
+}
+
+/// Endpoint `save(doctype, user_settings)`: return the parsed input (not the merge result).
 pub async fn save(ctx: &mut Ctx, doctype: &str, user_settings: &str) -> Result<Json, MetaError> {
     let raw = if user_settings.is_empty() {
         "{}"
@@ -283,7 +340,7 @@ pub async fn save(ctx: &mut Ctx, doctype: &str, user_settings: &str) -> Result<J
     Ok(parsed)
 }
 
-/// Nama tipe Python untuk nilai hasil `json.loads`.
+/// Python type name for a value from `json.loads`.
 fn py_type(v: &Json) -> &'static str {
     match v {
         Json::Null => "NoneType",
@@ -296,9 +353,9 @@ fn py_type(v: &Json) -> &'static str {
     }
 }
 
-/// Key dict hasil `json.dumps` untuk key non-string (`1` -> `"1"`, `True` -> `"true"`, `None` -> `"null"`).
-/// Catatan: dict Python membedakan `1` dan `"1"` (keduanya bisa muncul sebagai key ganda di `json.dumps`);
-/// map Karat menyatukannya.
+/// Dict key produced by `json.dumps` for a non-string key (`1` -> `"1"`, `True` -> `"true"`, `None` -> `"null"`).
+/// Note: a Python dict distinguishes `1` and `"1"` (both can appear as a duplicate key in `json.dumps`);
+/// Karat's map merges them.
 fn dict_key(v: &Json) -> Result<String, MetaError> {
     match v {
         Json::String(s) => Ok(s.clone()),
@@ -318,7 +375,7 @@ fn dict_key(v: &Json) -> Result<String, MetaError> {
     }
 }
 
-/// `dict.update(other)` untuk `other` hasil `json.loads`.
+/// `dict.update(other)` for `other` from `json.loads`.
 fn dict_update(current: &mut Map<String, Json>, other: &Json) -> Result<(), MetaError> {
     match other {
         Json::Object(m) => {
@@ -327,7 +384,7 @@ fn dict_update(current: &mut Map<String, Json>, other: &Json) -> Result<(), Meta
             }
             Ok(())
         }
-        // Urutan pasangan (key, value); string = urutan karakter.
+        // Sequence of (key, value) pairs; a string = a sequence of characters.
         Json::Array(items) => {
             for (i, item) in items.iter().enumerate() {
                 let seq: Vec<Json> = match item {
@@ -335,8 +392,8 @@ fn dict_update(current: &mut Map<String, Json>, other: &Json) -> Result<(), Meta
                     Json::String(s) => s.chars().map(|c| Json::String(c.to_string())).collect(),
                     Json::Object(o) => o.keys().map(|k| Json::String(k.clone())).collect(),
                     _ => {
-                        // Python 3.14: `TypeError: object is not iterable` dengan catatan (`add_note`); baris
-                        // terakhir traceback adalah catatannya [oracle].
+                        // Python 3.14: `TypeError: object is not iterable` with a note (`add_note`); the last line of
+                        // the traceback is that note [oracle].
                         return Err(MetaError::Py {
                             exc: ExcType::TypeError,
                             message: format!(
@@ -358,7 +415,7 @@ fn dict_update(current: &mut Map<String, Json>, other: &Json) -> Result<(), Meta
             }
             Ok(())
         }
-        // Setiap karakter adalah elemen berpanjang 1.
+        // Every character is an element of length 1.
         Json::String(s) if s.is_empty() => Ok(()),
         Json::String(_) => Err(MetaError::Py {
             exc: ExcType::ValueError,
@@ -376,11 +433,41 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    /// Temuan review L1a-33/L1d-31/L1d-41: keputusan `json.loads` stdlib, bukan serde_json.
+    /// Only syntax errors become `None`; JSON above the limit, `RecursionError`, and D-4 are passed on.
     #[test]
-    fn json_loads_stdlib_seperti_python() {
+    fn only_syntax_errors_are_swallowed() {
+        assert_eq!(json_loads_if_json("[1]").unwrap(), Some(json!([1])));
+        let commas = ",0".repeat(karat_core::limits::JSON_VALUES);
+        for text in ["", "abc", "[1", &commas] {
+            assert_eq!(json_loads_if_json(text).unwrap(), None, "{:.10}", text);
+        }
+        let deep = "[".repeat(karat_core::html::PY_JSON_MAX_DEPTH + 1);
+        for (text, exc) in [
+            (format!("[0{commas}]"), ExcType::JSONDecodeError),
+            (deep, ExcType::RecursionError),
+            ("NaN".to_owned(), ExcType::NotImplementedError),
+        ] {
+            assert_eq!(json_loads_if_json(&text).unwrap_err().exc, exc);
+        }
+    }
+
+    /// Merged settings are limited to the size of the column `__UserSettings.data` (DEV-82).
+    #[test]
+    fn settings_size_is_limited() {
+        let settings = |n: usize| Map::from_iter([("a".to_owned(), json!("x".repeat(n)))]);
+        // `{"a": "..."}`: nine bytes besides the value.
+        let fit = USER_SETTINGS_BYTES - 9;
+        let text = settings_text("User", settings(fit)).map(|t| t.len());
+        assert_eq!(text.ok(), Some(USER_SETTINGS_BYTES));
+        let err = settings_text("User", settings(fit + 1)).map_err(FrappeError::from);
+        assert_eq!(err.err().map(|e| e.exc), Some(ExcType::ValidationError));
+    }
+
+    /// Review finding L1a-33/L1d-31/L1d-41: the decision of stdlib `json.loads`, not serde_json.
+    #[test]
+    fn json_loads_stdlib_matches_python() {
         let exc = |s: &str| json_loads_stdlib(s).err().map(|e| e.exc);
-        // Nesting 128..1024 nyata (serde_json bawaan menolak mulai 128).
+        // Real nesting 128..1024 (default serde_json rejects from 128 on).
         let deep = |n: usize| format!("{}{}", "[".repeat(n), "]".repeat(n));
         assert!(json_loads_stdlib(&deep(128)).is_ok());
         assert!(json_loads_stdlib(&format!("{{\"a\": {}}}", deep(1023))).is_ok());
@@ -389,7 +476,7 @@ mod tests {
             exc(&"[".repeat(karat_core::html::PY_JSON_MAX_DEPTH + 1)),
             Some(ExcType::RecursionError)
         );
-        // Diterima Python, tidak bisa diwakili: D-4.
+        // Accepted by Python, cannot be represented: D-4.
         for t in [
             r#"{"qty": NaN}"#,
             r#"{"qty": Infinity}"#,
@@ -400,7 +487,7 @@ mod tests {
         ] {
             assert_eq!(exc(t), Some(ExcType::NotImplementedError), "{t}");
         }
-        // Ditolak Python: JSONDecodeError seperti sebelumnya.
+        // Rejected by Python: JSONDecodeError as before.
         assert_eq!(
             json_loads_stdlib("{").err().map(|e| e.exception_line()),
             json_loads("{")
@@ -415,8 +502,8 @@ mod tests {
     }
 
     #[test]
-    fn merge_dangkal_menjaga_urutan() {
-        // HAR #127, #128 (meta §3.4): hasil = string di §3.3.
+    fn shallow_merge_keeps_order() {
+        // HAR #127, #128 (meta §3.4): result = the string in §3.3.
         let mut cur = Map::new();
         dict_update(
             &mut cur,
@@ -436,7 +523,7 @@ mod tests {
     }
 
     #[test]
-    fn update_bukan_dict() {
+    fn update_with_non_dict() {
         let mut cur = Map::new();
         dict_update(&mut cur, &json!([["a", 1], [2, true], "xy"])).unwrap();
         assert_eq!(
@@ -479,12 +566,12 @@ mod tests {
     }
 
     #[test]
-    fn pesan_json_decode_error() {
+    fn json_decode_error_message() {
         let msg = |s: &str| match json_loads(s) {
             Err(MetaError::Json(m)) => m,
             other => format!("{other:?}"),
         };
-        // Teks oracle: `Expecting value: line 1 column 1 (char 0)`.
+        // Oracle text: `Expecting value: line 1 column 1 (char 0)`.
         assert_eq!(msg("abc"), "Expecting value: line 1 column 1 (char 0)");
     }
 

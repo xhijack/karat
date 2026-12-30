@@ -1,6 +1,6 @@
-# getdoc di luar jalur utama (document.md §2.3, lifecycle §2.13): Single (nilai tabSingles teks, idx string,
-# creation NULL dibuang), nama beda huruf (kolasi DB, name dari baris DB), argumen kosong/hilang. Tahap S8
-# (FR-DESK-3, FR-DOC-1).
+# getdoc outside the main path (document.md §2.3, lifecycle §2.13): Single (tabSingles values as text, idx as a string,
+# creation NULL dropped), name with different case (DB collation, name from the DB row), empty/missing arguments. Stage
+# S8 (FR-DESK-3, FR-DOC-1).
 name: read/getdoc_variants
 as: Administrator
 headers:
@@ -15,35 +15,35 @@ steps:
       query: { doctype: KT Single, name: KT Single, _: "1" }
     expect_same: [status, headers.content-type, body, raw]
 
-  - name: nama huruf besar memberi nama DB
+  - name: uppercase name gives the DB name
     request:
       method: GET
       path: /api/method/frappe.desk.form.load.getdoc
       query: { doctype: KT Simple, name: KT-SIMPLE-SEED-2, _: "1" }
     expect_same: [status, body, raw]
 
-  - name: tanpa name (TypeError 500)
+  - name: without name (TypeError 500)
     request:
       method: GET
       path: /api/method/frappe.desk.form.load.getdoc
       query: { doctype: KT Simple }
     expect_same: [status, body]
 
-  - name: name kosong (Exception 500)
+  - name: empty name (Exception 500)
     request:
       method: GET
       path: /api/method/frappe.desk.form.load.getdoc
       query: { doctype: KT Simple, name: "" }
     expect_same: [status, body]
 
-  - name: doctype kosong (Exception 500)
+  - name: empty doctype (Exception 500)
     request:
       method: GET
       path: /api/method/frappe.desk.form.load.getdoc
       query: { doctype: "", name: x }
     expect_same: [status, body]
 
-  - name: POST juga diterima (whitelist default)
+  - name: POST is accepted too (default whitelist)
     request:
       method: POST
       path: /api/method/frappe.desk.form.load.getdoc

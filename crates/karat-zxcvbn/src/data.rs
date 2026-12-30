@@ -1,7 +1,7 @@
-//! Data terbangkit (`scripts/gen-zxcvbn-data.sh`, sha256 di `data/SHA256SUMS`): `frequency_lists.py`,
-//! `adjacency_graphs.py`, tabel `str.isdecimal`/`str.isspace` CPython (`unicode.json`), dan casing CPython
-//! (`unicode_case.json`: `islower`, `isupper`, `Case_Ignorable`, `Cased`, pemetaan `lower()`; G1D-1). Dimuat sekali per
-//! proses.
+//! Generated data (`scripts/gen-zxcvbn-data.sh`, sha256 in `data/SHA256SUMS`): `frequency_lists.py`,
+//! `adjacency_graphs.py`, the CPython tables `str.isdecimal`/`str.isspace` (`unicode.json`), and CPython casing
+//! (`unicode_case.json`: `islower`, `isupper`, `Case_Ignorable`, `Cased`, the `lower()` mapping; G1D-1). Loaded once
+//! per process.
 
 use serde_json::Value as Json;
 use std::collections::HashMap;
@@ -12,7 +12,7 @@ const ADJACENCY_GRAPHS: &str = include_str!("../data/adjacency_graphs.json");
 const UNICODE: &str = include_str!("../data/unicode.json");
 const UNICODE_CASE: &str = include_str!("../data/unicode_case.json");
 
-/// Urutan `matching.RANKED_DICTIONARIES` (urutan `FREQUENCY_LISTS`; `user_inputs` disisip terakhir oleh `zxcvbn()`).
+/// Order of `matching.RANKED_DICTIONARIES` (`FREQUENCY_LISTS` order; `zxcvbn()` inserts `user_inputs` last).
 pub(crate) const DICT_NAMES: [&str; 6] = [
     "passwords",
     "english_wikipedia",
@@ -23,14 +23,14 @@ pub(crate) const DICT_NAMES: [&str; 6] = [
 ];
 pub(crate) const USER_INPUTS: &str = "user_inputs";
 
-/// Urutan `matching.GRAPHS`.
+/// Order of `matching.GRAPHS`.
 pub(crate) const GRAPH_NAMES: [&str; 4] = ["qwerty", "dvorak", "keypad", "mac_keypad"];
 
-/// Satu graf ketetanggaan: karakter -> tetangga per arah (`None` = tepi papan).
+/// One adjacency graph: character -> neighbour per direction (`None` = edge of the keyboard).
 pub(crate) type Graph = HashMap<char, Vec<Option<Vec<char>>>>;
 
 pub(crate) struct Data {
-    /// Kata (huruf kecil) -> (indeks [`DICT_NAMES`], rank) berurutan kamus.
+    /// Word (lower case) -> (index in [`DICT_NAMES`], rank) in dictionary order.
     pub(crate) freq: HashMap<String, Vec<(u8, u32)>>,
     pub(crate) max_word_len: usize,
     pub(crate) graphs: Vec<Graph>,
@@ -40,7 +40,7 @@ pub(crate) struct Data {
     /// `scoring.py:KEYBOARD_STARTING_POSITIONS`, `KEYPAD_STARTING_POSITIONS`.
     pub(crate) keyboard_starting_positions: i64,
     pub(crate) keypad_starting_positions: i64,
-    /// Rentang `(awal, akhir, nilai awal)` `str.isdecimal`.
+    /// Ranges `(start, end, start value)` of `str.isdecimal`.
     pub(crate) decimal: Vec<(u32, u32, u32)>,
     /// Code point `str.isspace`.
     pub(crate) space: Vec<u32>,
@@ -48,22 +48,22 @@ pub(crate) struct Data {
     pub(crate) case: CaseTables,
 }
 
-/// Tabel casing CPython (`Objects/unicodectype.c`, `Objects/unicodeobject.c:lower_ucs4`/`handle_capital_sigma`) dari
-/// `unicodedata` Python oracle; rentang `(awal, akhir)` inklusif, terurut.
+/// CPython casing tables (`Objects/unicodectype.c`, `Objects/unicodeobject.c:lower_ucs4`/`handle_capital_sigma`) from
+/// the `unicodedata` of the oracle's Python; ranges `(start, end)` inclusive, sorted.
 pub(crate) struct CaseTables {
-    /// `str.islower()` satu karakter (`Py_UNICODE_ISLOWER`).
+    /// `str.islower()` of one character (`Py_UNICODE_ISLOWER`).
     pub(crate) lower: Vec<(u32, u32)>,
-    /// `str.isupper()` satu karakter (`Py_UNICODE_ISUPPER`).
+    /// `str.isupper()` of one character (`Py_UNICODE_ISUPPER`).
     pub(crate) upper: Vec<(u32, u32)>,
     /// `_PyUnicode_IsCaseIgnorable`.
     pub(crate) case_ignorable: Vec<(u32, u32)>,
-    /// `_PyUnicode_IsCased` untuk karakter yang tidak case-ignorable (hanya itu yang dibaca `handle_capital_sigma`).
+    /// `_PyUnicode_IsCased` for characters that are not case-ignorable (`handle_capital_sigma` only reads those).
     pub(crate) cased: Vec<(u32, u32)>,
-    /// `_PyUnicode_ToLowerFull(c)` yang berbeda dari `c` (tanpa U+03A3, yang bergantung konteks).
+    /// `_PyUnicode_ToLowerFull(c)` where it differs from `c` (without U+03A3, which depends on context).
     pub(crate) lower_map: HashMap<char, Vec<char>>,
 }
 
-/// Anggota rentang terurut `(awal, akhir)`.
+/// Membership in the sorted ranges `(start, end)`.
 pub(crate) fn in_ranges(ranges: &[(u32, u32)], c: char) -> bool {
     let cp = c as u32;
     let idx = ranges.partition_point(|&(start, _)| start <= cp);
@@ -72,18 +72,18 @@ pub(crate) fn in_ranges(ranges: &[(u32, u32)], c: char) -> bool {
         .is_some_and(|&(start, end)| cp >= start && cp <= end)
 }
 
-/// Rentang `[[awal, akhir], ...]` dari `obj[key]`.
+/// Ranges `[[start, end], ...]` from `obj[key]`.
 fn ranges(name: &str, obj: &Json, key: &str) -> Result<Vec<(u32, u32)>, String> {
     let mut out = obj
         .get(key)
         .and_then(Json::as_array)
-        .ok_or_else(|| format!("{name} tanpa {key}"))?
+        .ok_or_else(|| format!("{name} without {key}"))?
         .iter()
         .map(|r| {
             let n = |i: usize| r.get(i).and_then(Json::as_u64).map(|v| v as u32);
             match (n(0), n(1)) {
                 (Some(a), Some(b)) if a <= b => Ok((a, b)),
-                _ => Err(format!("{name}: rentang {key} tidak sah: {r}")),
+                _ => Err(format!("{name}: invalid {key} range: {r}")),
             }
         })
         .collect::<Result<Vec<_>, String>>()?;
@@ -98,7 +98,7 @@ fn case_tables() -> Result<CaseTables, String> {
     for e in j
         .get("lower_map")
         .and_then(Json::as_array)
-        .ok_or("unicode_case.json tanpa lower_map")?
+        .ok_or("unicode_case.json without lower_map")?
     {
         let cp = e.get(0).and_then(Json::as_u64).map(|v| v as u32);
         let mapped = e.get(1).and_then(Json::as_str);
@@ -106,7 +106,7 @@ fn case_tables() -> Result<CaseTables, String> {
             (Some(c), Some(m)) => {
                 lower_map.insert(c, m.chars().collect());
             }
-            _ => return Err(format!("{NAME}: lower_map tidak sah: {e}")),
+            _ => return Err(format!("{NAME}: invalid lower_map: {e}")),
         }
     }
     Ok(CaseTables {
@@ -124,6 +124,17 @@ pub(crate) fn data() -> Result<&'static Data, String> {
     DATA.get_or_init(load).as_ref().map_err(Clone::clone)
 }
 
+static SORTED: OnceLock<Vec<&'static str>> = OnceLock::new();
+
+/// Words of [`Data::freq`] in byte order, to narrow the search per prefix (`matching.rs:l33t_match`).
+pub(crate) fn sorted_words(data: &'static Data) -> &'static [&'static str] {
+    SORTED.get_or_init(|| {
+        let mut words: Vec<&str> = data.freq.keys().map(String::as_str).collect();
+        words.sort_unstable();
+        words
+    })
+}
+
 fn parse(name: &str, text: &str) -> Result<Json, String> {
     serde_json::from_str(text).map_err(|e| format!("data {name}: {e}"))
 }
@@ -132,15 +143,15 @@ fn load() -> Result<Data, String> {
     let freq_json = parse("frequency_lists.json", FREQUENCY_LISTS)?;
     let lists = freq_json
         .as_object()
-        .ok_or("frequency_lists.json bukan objek")?;
+        .ok_or("frequency_lists.json is not an object")?;
     let mut freq: HashMap<String, Vec<(u8, u32)>> = HashMap::with_capacity(100_000);
     let mut max_word_len = 0;
     for (idx, name) in DICT_NAMES.iter().enumerate() {
         let text = lists
             .get(*name)
             .and_then(Json::as_str)
-            .ok_or_else(|| format!("frequency_lists.json tanpa daftar {name}"))?;
-        // `build_ranked_dict`: `{word: idx for idx, word in enumerate(lst, 1)}` (kata ganda: rank terakhir).
+            .ok_or_else(|| format!("frequency_lists.json without list {name}"))?;
+        // `build_ranked_dict`: `{word: idx for idx, word in enumerate(lst, 1)}` (duplicate word: the last rank).
         for (rank, word) in text.split(',').enumerate() {
             max_word_len = max_word_len.max(word.chars().count());
             let entries = freq.entry(word.to_owned()).or_default();
@@ -157,16 +168,16 @@ fn load() -> Result<Data, String> {
         let g = graphs_json
             .get(name)
             .and_then(Json::as_object)
-            .ok_or_else(|| format!("adjacency_graphs.json tanpa graf {name}"))?;
+            .ok_or_else(|| format!("adjacency_graphs.json without graph {name}"))?;
         let mut graph = Graph::new();
         for (key, adj) in g {
             let mut chars = key.chars();
             let (Some(k), None) = (chars.next(), chars.next()) else {
-                return Err(format!("graf {name}: key bukan satu karakter: {key:?}"));
+                return Err(format!("graph {name}: key is not one character: {key:?}"));
             };
             let list = adj
                 .as_array()
-                .ok_or_else(|| format!("graf {name}: tetangga {key:?} bukan list"))?
+                .ok_or_else(|| format!("graph {name}: the neighbors of {key:?} are not a list"))?
                 .iter()
                 .map(|a| a.as_str().map(|s| s.chars().collect()))
                 .collect();
@@ -174,7 +185,7 @@ fn load() -> Result<Data, String> {
         }
         graphs.push(graph);
     }
-    // `calc_average_degree`: `average += len([n for n in neighbors if n])`, lalu `/= float(len(graph.items()))`.
+    // `calc_average_degree`: `average += len([n for n in neighbors if n])`, then `/= float(len(graph.items()))`.
     let avg = |g: &Graph| {
         let total: usize = g
             .values()
@@ -190,31 +201,31 @@ fn load() -> Result<Data, String> {
     let decimal = uni
         .get("decimal")
         .and_then(Json::as_array)
-        .ok_or("unicode.json tanpa decimal")?
+        .ok_or("unicode.json without decimal")?
         .iter()
         .map(|r| {
             let n = |i: usize| r.get(i).and_then(Json::as_u64).map(|v| v as u32);
             match (n(0), n(1), n(2)) {
                 (Some(a), Some(b), Some(v)) => Ok((a, b, v)),
-                _ => Err(format!("unicode.json: rentang decimal tidak sah: {r}")),
+                _ => Err(format!("unicode.json: invalid decimal range: {r}")),
             }
         })
         .collect::<Result<Vec<_>, String>>()?;
     let mut space = uni
         .get("space")
         .and_then(Json::as_array)
-        .ok_or("unicode.json tanpa space")?
+        .ok_or("unicode.json without space")?
         .iter()
         .map(|v| {
             v.as_u64()
                 .map(|x| x as u32)
-                .ok_or("unicode.json: space bukan angka")
+                .ok_or("unicode.json: space is not a number")
         })
         .collect::<Result<Vec<_>, _>>()?;
     space.sort_unstable();
     let case = case_tables()?;
     let (Some(qwerty), Some(keypad)) = (graphs.first(), graphs.get(2)) else {
-        return Err("graf qwerty/keypad tidak ada".into());
+        return Err("the qwerty/keypad graph is missing".into());
     };
     Ok(Data {
         max_word_len,
@@ -235,10 +246,10 @@ mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
 
-    /// Konstanta modul `scoring.py` dari Python oracle: `KEYBOARD_AVERAGE_DEGREE` 4.595744680851064,
-    /// `KEYPAD_AVERAGE_DEGREE` 5.066666666666666, posisi awal 94 dan 15.
+    /// Module constants of `scoring.py` from the oracle's Python: `KEYBOARD_AVERAGE_DEGREE` 4.595744680851064,
+    /// `KEYPAD_AVERAGE_DEGREE` 5.066666666666666, starting positions 94 and 15.
     #[test]
-    fn konstanta_graf() {
+    fn graph_constants() {
         let d = data().unwrap();
         assert_eq!(d.keyboard_average_degree, 4.595744680851064);
         assert_eq!(d.keypad_average_degree, 5.066666666666666);

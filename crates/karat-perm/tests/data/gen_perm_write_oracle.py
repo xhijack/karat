@@ -1,19 +1,20 @@
-# Pembangkit fixture `perm_write.oracle.json`: keputusan permission jalur tulis oracle (FR-PERM jalur tulis, M3 S9)
-# untuk Administrator, `user_limited`, `user_perm`, `user_website`, `user_disabled`, dan Guest atas data snapshot v3.
-# Dibandingkan `tests/perm_write_db.rs` dengan `karat-perm` atas DB pribadi yang dipulihkan dari snapshot yang sama,
-# masing-masing dengan cache Redis dingin, hangat, dan `cache::bypass` (M3-D14).
+# Generator of the fixture `perm_write.oracle.json`: the oracle's permission decisions on the write path (FR-PERM write
+# path, M3 S9) for Administrator, `user_limited`, `user_perm`, `user_website`, `user_disabled`, and Guest on the data of
+# snapshot v3. `tests/perm_write_db.rs` compares it with `karat-perm` on a private DB restored from the same snapshot,
+# each time with a cold Redis cache, a warm one, and `cache::bypass` (M3-D14).
 #
-# Isi per user: `frappe.get_roles`, `get_user_permissions`; untuk dokumen baru (`frappe.new_doc` sebagai user itu lalu
-# `doc.update(values)`, termasuk Link ke dokumen di luar User Permission dan baris child) dan dokumen snapshot (dimuat
-# Administrator, termasuk DocShare `write` terbatas dan baris child): `frappe.permissions.has_permission(doctype,
-# ptype, doc, user, print_logs=False)`, `Document.check_permission(ptype)` (exception, `message_log`,
-# `flags.error_message`, `flags.disable_traceback`), dan `Document.get_permlevel_access("write")`.
+# Content per user: `frappe.get_roles`, `get_user_permissions`; for new documents (`frappe.new_doc` as that user and
+# then `doc.update(values)`, including a Link to a document outside the User Permission and child rows) and snapshot
+# documents (loaded by Administrator, including a DocShare with limited `write` and child rows):
+# `frappe.permissions.has_permission(doctype, ptype, doc, user, print_logs=False)`, `Document.check_permission(ptype)`
+# (exception, `message_log`, `flags.error_message`, `flags.disable_traceback`), and
+# `Document.get_permlevel_access("write")`.
 #
-# Nol tulis DB: `frappe.client_cache.set_value`, `frappe.cache.set_value`, dan `frappe.cache.hset` dijadikan no-op
-# (cache `roles`, `user_permissions`, `masked_fields::`, `defaults::` tidak ditulis ke Redis oracle), lalu rollback.
-# Hanya SELECT yang dijalankan.
+# No DB writes: `frappe.client_cache.set_value`, `frappe.cache.set_value`, and `frappe.cache.hset` are made no-ops (the
+# caches `roles`, `user_permissions`, `masked_fields::`, `defaults::` are not written to the oracle's Redis), and then a
+# rollback. Only SELECT statements are run.
 #
-# Jalankan dari root repo (stdin ke Python env bench, tanpa menyalin file ke container):
+# Run it from the repo root (stdin to the Python of the bench env, without copying a file to the container):
 #
 #   { printf 'import frappe\nfrappe.init(site="oracle.localhost", sites_path="/home/frappe/frappe-bench/sites")\n'
 #     printf 'frappe.connect()\n'; cat crates/karat-perm/tests/data/gen_perm_write_oracle.py; } \
@@ -45,7 +46,7 @@ USERS = [
 NEW_PTYPES = ["create", "write"]
 DOC_PTYPES = ["write", "create", "submit", "cancel", "delete", "amend"]
 
-# Dokumen baru: (DocType, nilai di atas template `frappe.new_doc`).
+# New documents: (DocType, values on top of the `frappe.new_doc` template).
 NEW_CASES = [
 	("KT Simple", {}),
 	("KT Simple", {"user": "user_perm@example.com"}),
@@ -82,7 +83,7 @@ NEW_CASES = [
 	("KT Rule", {}),
 ]
 
-# Dokumen snapshot (bukan data e2e/riset oracle hidup).
+# Snapshot documents (not e2e/research data of the live oracle).
 EXISTING = [
 	("KT Simple", "kt-simple-seed-1"),
 	("KT Simple", "kt-simple-seed-2"),
@@ -117,7 +118,7 @@ def existing_list():
 
 
 def child_list():
-	# Baris child snapshot: `check_permission` child memakai `parenttype`.
+	# Child rows of the snapshot: `check_permission` of a child uses `parenttype`.
 	out = []
 	for parent_dt, parent, child_dt in (
 		("KT Parent", "KTP-00001", "KT Child"),

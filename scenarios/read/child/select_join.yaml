@@ -1,8 +1,8 @@
-# Field child di SELECT (`database/query.py:DynamicTableField.parse`, `ChildTableField`, FR-DB-2): `table.f`
-# (LEFT JOIN `tabKT Child` ON parent/parenttype/parentfield), alias, `` `tabKT Child`.`f` `` dan `tabKT Child.f`
-# (tab-notation tanpa parentfield; nama berspasi ditolak `desk/reportview.py:validate_fields` lewat
-# `sql_metadata`), join pertama dipakai ulang, kolom tabel utama ber-namespace, satu baris per anak
-# (induk tanpa anak tetap muncul dengan NULL), dan DocType inti (DocType `fields.fieldname`).
+# Child fields in SELECT (`database/query.py:DynamicTableField.parse`, `ChildTableField`, FR-DB-2): `table.f`
+# (LEFT JOIN `tabKT Child` ON parent/parenttype/parentfield), alias, `` `tabKT Child`.`f` `` and `tabKT Child.f`
+# (tab-notation without parentfield; names with a space are rejected by `desk/reportview.py:validate_fields` through
+# `sql_metadata`), the first join is reused, main table columns get a namespace, one row per child
+# (a parent without children still appears with NULL), and core DocTypes (DocType `fields.fieldname`).
 name: read/child/select_join
 milestone: M2
 as: Administrator
@@ -10,7 +10,7 @@ headers:
   Accept: application/json
   X-Requested-With: XMLHttpRequest
 steps:
-  - name: field child bertitik dengan alias
+  - name: dotted child field with an alias
     request:
       method: GET
       path: /api/method/frappe.desk.reportview.get_list
@@ -21,7 +21,7 @@ steps:
         order_by: name asc, items.idx asc
     expect_same: [status, body]
 
-  - name: backtick tabel child dengan dan tanpa backtick kolom
+  - name: backtick child table with and without column backticks
     request:
       method: GET
       path: /api/method/frappe.desk.reportview.get_list
@@ -32,7 +32,7 @@ steps:
         order_by: name asc, urut asc
     expect_same: [status, body]
 
-  - name: join pertama dipakai ulang oleh field berikutnya
+  - name: first join is reused by the next field
     request:
       method: GET
       path: /api/method/frappe.desk.reportview.get_list
@@ -43,7 +43,7 @@ steps:
         order_by: items.idx asc
     expect_same: [status, body]
 
-  - name: reportview.get field child memakai keys bertitik
+  - name: reportview.get child field uses dotted keys
     request:
       method: GET
       path: /api/method/frappe.desk.reportview.get
@@ -54,7 +54,7 @@ steps:
         order_by: "`tabKT Parent`.`name` asc, `tabKT Child`.`idx` asc"
     expect_same: [status, body]
 
-  - name: DocType inti fields.fieldname
+  - name: core DocType fields.fieldname
     request:
       method: GET
       path: /api/method/frappe.desk.reportview.get_list
@@ -65,7 +65,7 @@ steps:
         order_by: fields.idx asc
     expect_same: [status, body]
 
-  - name: tab-notation berspasi ditolak validate_fields
+  - name: tab-notation with spaces rejected by validate_fields
     request:
       method: GET
       path: /api/method/frappe.desk.reportview.get_list

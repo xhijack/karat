@@ -1,22 +1,23 @@
-//! Query bantu lapisan permission: padanan sempit `frappe.get_all` (urutan default meta, `pluck`) dan
-//! `frappe.db.get_value`/`exists`.
+//! Helper queries of the permission layer: a narrow counterpart of `frappe.get_all` (default order from the meta,
+//! `pluck`) and `frappe.db.get_value`/`exists`.
 //!
-//! D-6 (D5 SPEC): SQL dengan identifier dinamis (nama tabel `tab<DocType>`, kolom hak DocShare, `ORDER BY` dari
-//! `sort_field` meta, jumlah `IN (...)`, `LIMIT`) dibangun `sea_query` dan dijalankan lewat [`karat_db::qb`]; teks SQL
-//! statis dengan nilai bind ditulis langsung ([`pluck`]). Nilai selalu menjadi parameter bind. Dulu modul ini
-//! merangkai identifier dinamis dengan `format!` (temuan review RULE2-7); `tests::tanpa_sql_dirangkai` menjaganya.
+//! D-6 (D5 SPEC): SQL with dynamic identifiers (table name `tab<DocType>`, DocShare right columns, `ORDER BY` from the
+//! meta's `sort_field`, the number of `IN (...)` items, `LIMIT`) is built by `sea_query` and run through
+//! [`karat_db::qb`]; static SQL text with bind values is written directly ([`pluck`]). Values always become bind
+//! parameters. This module used to put dynamic identifiers together with `format!` (review finding RULE2-7);
+//! `tests::no_concatenated_sql` guards against it.
 
 use crate::cache;
 use karat_core::model::is_query_core_doctype;
 use karat_core::{Ctx, FrappeResult, Value};
 use sea_query::{Alias, Expr, ExprTrait, Order, Query, SelectStatement};
 
-/// Satu kolom `ORDER BY` default.
+/// One default `ORDER BY` column.
 pub(crate) type OrderSpec = Vec<(String, Order)>;
 
-/// Klausa `ORDER BY` default `frappe.get_all` (`qb_query.DatabaseQuery`, `db_query_compat=True`):
-/// `database/query.py:_apply_default_order_by` dari `sort_field`/`sort_order` meta (default `creation DESC`);
-/// DocType `database/query.py:CORE_DOCTYPES` selalu `creation DESC`.
+/// Default `ORDER BY` clause of `frappe.get_all` (`qb_query.DatabaseQuery`, `db_query_compat=True`):
+/// `database/query.py:_apply_default_order_by` from the meta's `sort_field`/`sort_order` (default `creation DESC`);
+/// the DocTypes in `database/query.py:CORE_DOCTYPES` always `creation DESC`.
 pub(crate) async fn default_order(ctx: &mut Ctx, doctype: &str) -> FrappeResult<OrderSpec> {
     let (field, order) = if is_query_core_doctype(doctype) {
         ("creation".to_owned(), "DESC".to_owned())
@@ -50,25 +51,25 @@ pub(crate) async fn default_order(ctx: &mut Ctx, doctype: &str) -> FrappeResult<
         .collect())
 }
 
-/// Pasang `ORDER BY` default ke statement.
+/// Put the default `ORDER BY` on the statement.
 pub(crate) fn order_by(stmt: &mut SelectStatement, order: OrderSpec) {
     for (field, dir) in order {
         stmt.order_by(Alias::new(field), dir);
     }
 }
 
-/// Tabel `tab<doctype>` sebagai identifier sea-query (dikutip saat dibangun).
+/// Table `tab<doctype>` as a sea-query identifier (quoted when built).
 pub(crate) fn table(doctype: &str) -> Alias {
     Alias::new(karat_db::table_name(doctype))
 }
 
-/// Kolom pertama setiap baris sebagai teks (`pluck`); NULL dilewati. Teks SQL statis dengan nilai bind.
+/// First column of every row as text (`pluck`); NULL is skipped. Static SQL text with bind values.
 pub(crate) async fn pluck(ctx: &mut Ctx, sql: &str, params: &[Value]) -> FrappeResult<Vec<String>> {
     let rows = karat_db::sql(&mut ctx.db, sql, params).await?;
     Ok(first_column(rows))
 }
 
-/// [`pluck`] untuk statement sea-query.
+/// [`pluck`] for a sea-query statement.
 pub(crate) async fn pluck_stmt(ctx: &mut Ctx, stmt: &SelectStatement) -> FrappeResult<Vec<String>> {
     let rows = karat_db::qb::select(&mut ctx.db, stmt).await?;
     Ok(first_column(rows))
@@ -84,7 +85,7 @@ fn first_column(rows: Vec<karat_db::Row>) -> Vec<String> {
         .collect()
 }
 
-/// `str(value)` Python untuk nilai kolom (None -> `"None"`).
+/// Python `str(value)` for a column value (None -> `"None"`).
 pub(crate) fn py_str(v: &Value) -> String {
     match v {
         Value::Null => "None".to_owned(),
@@ -108,8 +109,9 @@ pub(crate) fn py_str(v: &Value) -> String {
     }
 }
 
-/// Bacaan data sumber cache lintas request (role, User Permission; M3-D5): lewat koneksi lepas autocommit
-/// (`karat_db::detached`, di luar transaksi request) kecuali request ini sudah [`cache::bypass`].
+/// Reads of the source data of the caches across requests (roles, User Permission; M3-D5): through a detached
+/// autocommit connection (`karat_db::detached`, outside the request transaction) unless this request has called
+/// [`cache::bypass`].
 pub(crate) async fn config_rows(
     ctx: &mut Ctx,
     sql: &str,
@@ -121,7 +123,7 @@ pub(crate) async fn config_rows(
     Ok(karat_db::detached::sql(&ctx.site, &mut ctx.db, sql, params).await?)
 }
 
-/// [`config_rows`] untuk statement sea-query.
+/// [`config_rows`] for a sea-query statement.
 pub(crate) async fn config_select(
     ctx: &mut Ctx,
     stmt: &SelectStatement,
@@ -130,7 +132,7 @@ pub(crate) async fn config_select(
     config_rows(ctx, &sql, &params).await
 }
 
-/// [`pluck`] lewat [`config_rows`].
+/// [`pluck`] through [`config_rows`].
 pub(crate) async fn config_pluck(
     ctx: &mut Ctx,
     sql: &str,
@@ -139,7 +141,7 @@ pub(crate) async fn config_pluck(
     Ok(first_column(config_rows(ctx, sql, params).await?))
 }
 
-/// [`pluck_stmt`] lewat [`config_select`].
+/// [`pluck_stmt`] through [`config_select`].
 pub(crate) async fn config_pluck_stmt(
     ctx: &mut Ctx,
     stmt: &SelectStatement,
@@ -147,7 +149,7 @@ pub(crate) async fn config_pluck_stmt(
     Ok(first_column(config_select(ctx, stmt).await?))
 }
 
-/// [`exists`] lewat [`config_select`].
+/// [`exists`] through [`config_select`].
 pub(crate) async fn config_exists(ctx: &mut Ctx, doctype: &str, name: &str) -> FrappeResult<bool> {
     let stmt = Query::select()
         .column("name")
@@ -158,7 +160,7 @@ pub(crate) async fn config_exists(ctx: &mut Ctx, doctype: &str, name: &str) -> F
     Ok(!config_select(ctx, &stmt).await?.is_empty())
 }
 
-/// `frappe.db.exists(doctype, name, cache=True)` untuk nama dokumen.
+/// `frappe.db.exists(doctype, name, cache=True)` for a document name.
 pub(crate) async fn exists(ctx: &mut Ctx, doctype: &str, name: &str) -> FrappeResult<bool> {
     let stmt = Query::select()
         .column("name")
@@ -173,13 +175,13 @@ pub(crate) async fn exists(ctx: &mut Ctx, doctype: &str, name: &str) -> FrappeRe
 mod tests {
     #![allow(clippy::unwrap_used)]
 
-    /// RULE2-7 (D-6): tidak ada SQL yang identifier-nya dirangkai teks di crate ini (di luar modul uji). Literal SQL
-    /// statis dengan nilai bind boleh; literal SQL ber-placeholder `format!`, `quote_ident`, dan `push_str` potongan
-    /// SQL tidak.
+    /// RULE2-7 (D-6): no SQL in this crate has identifiers concatenated as text (outside the test module). Static SQL
+    /// literals with bind values are allowed; SQL literals with `format!` placeholders, `quote_ident`, and `push_str`
+    /// of SQL fragments are not.
     #[test]
-    fn tanpa_sql_dirangkai() {
+    fn no_concatenated_sql() {
         const SQL: [&str; 6] = ["SELECT", " FROM ", "ORDER BY", " WHERE ", " LIMIT ", "`"];
-        // Termasuk subdirektori (`hooks/` dipecah per submodul, M4-D1).
+        // Including subdirectories (`hooks/` is split per submodule, M4-D1).
         let mut files = Vec::new();
         let mut dirs = vec![std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src")];
         while let Some(dir) = dirs.pop() {
@@ -205,7 +207,7 @@ mod tests {
                 if code.starts_with("//") {
                     continue;
                 }
-                // Isi literal di baris ini; baris dengan satu `"` adalah awal/akhir literal multi-baris.
+                // Literal contents on this line; a line with a single `"` is the start/end of a multi-line literal.
                 let literal = match (code.find('"'), code.rfind('"')) {
                     (Some(a), Some(b)) if b > a => &code[a + 1..b],
                     (Some(_), Some(_)) => code,
@@ -222,7 +224,7 @@ mod tests {
         }
         assert!(
             found.is_empty(),
-            "SQL dirangkai teks (D-6):\n{}",
+            "SQL built as text (D-6):\n{}",
             found.join("\n")
         );
     }

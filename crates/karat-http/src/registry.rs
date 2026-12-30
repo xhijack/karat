@@ -1,22 +1,22 @@
-//! Method registry (FR-API-3) dan titik pasang crate fitur.
+//! Method registry (FR-API-3) and the mounting points for feature crates.
 //!
-//! Padanan `@frappe.whitelist(allow_guest, xss_safe, methods)` (`frappe/__init__.py:whitelist`) beserta
-//! pengikatan argumen `frappe/__init__.py:get_newargs` dan validasi tipe
-//! `frappe/utils/typing_validations.py:transform_parameter_types` (pydantic mode lax).
+//! Counterpart of `@frappe.whitelist(allow_guest, xss_safe, methods)` (`frappe/__init__.py:whitelist`) with the
+//! argument binding of `frappe/__init__.py:get_newargs` and the type validation of
+//! `frappe/utils/typing_validations.py:transform_parameter_types` (pydantic lax mode).
 //!
-//! Crate fitur mengekspor `pub fn register(reg: &mut Registry)`; `karat-cli` memanggil semuanya.
+//! A feature crate exports `pub fn register(reg: &mut Registry)`; `karat-cli` calls all of them.
 
-use crate::bridge::{ApiHandler, AuthEvents, Endpoint, PermBridge, RealtimeSink};
+use crate::bridge::{ApiHandler, AuthEvents, Endpoint, MigrationGate, PermBridge, RealtimeSink};
 use crate::session::SessionLayer;
 use karat_core::{BoxFuture, Ctx, ExcType, FrappeError};
 use serde_json::{Map, Value as Json};
 use std::collections::HashMap;
 use std::sync::Arc;
 
-/// Hasil method whitelisted: `Some(v)` menjadi `{"message": v}`, `None` berarti tanpa `message`.
+/// The result of a whitelisted method: `Some(v)` becomes `{"message": v}`, `None` means no `message`.
 pub type MethodResult = Result<Option<Json>, FrappeError>;
 
-/// Handler method. Pola penulisan:
+/// Method handler. How to write one:
 ///
 /// ```text
 /// fn get_count<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
@@ -25,11 +25,17 @@ pub type MethodResult = Result<Option<Json>, FrappeError>;
 /// ```
 pub type MethodHandler = for<'a> fn(&'a mut Ctx, Args) -> BoxFuture<'a, MethodResult>;
 
-/// Handler halaman web (cabang `website.serve.get_response` untuk GET/HEAD/POST di luar `/api`).
+/// The gate for Server Scripts of type API (`handler.py:execute_cmd` 73-75, `api/v2.py:handle_rpc_call` 42-44), called
+/// with the `cmd` after override and before `get_attr`: `Err` if there is an active API Server Script for `cmd`. The
+/// implementation is in `karat-doc` (`server_script::api_gate`), installed by the composition because `karat-http` is
+/// below it.
+pub type ApiGate = for<'a> fn(&'a mut Ctx, &'a str) -> BoxFuture<'a, Result<(), FrappeError>>;
+
+/// Web page handler (the `website.serve.get_response` branch for GET/HEAD/POST outside `/api`).
 pub type WebHandler =
     for<'a> fn(&'a mut Ctx) -> BoxFuture<'a, Result<axum::response::Response, FrappeError>>;
 
-/// Himpunan method HTTP yang diizinkan (`allowed_http_methods_for_whitelisted_func`).
+/// The set of allowed HTTP methods (`allowed_http_methods_for_whitelisted_func`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MethodSet(u16);
 
@@ -56,8 +62,8 @@ impl MethodSet {
         ("OPTIONS", Self::OPTIONS),
     ];
 
-    /// `@whitelist(methods=[...])`: GET tanpa QUERY menambah QUERY. Nama yang tidak dikenal diabaikan
-    /// (tidak pernah cocok dengan request, sama seperti di upstream).
+    /// `@whitelist(methods=[...])`: GET without QUERY adds QUERY. Unknown names are ignored
+    /// (they never match a request, same as upstream).
     pub fn from_names(names: &[&str]) -> MethodSet {
         let mut bits = 0;
         for n in names {
@@ -79,57 +85,61 @@ impl MethodSet {
     }
 }
 
-/// Tipe anotasi parameter (subset yang dipakai handler Karat). Validasi meniru pydantic lax.
+/// Parameter annotation types (the subset that Karat handlers use). Validation follows pydantic lax mode.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ParamType {
-    /// Tanpa anotasi: tidak divalidasi.
+    /// Without an annotation: not validated.
     Any,
     Str,
     Int,
     Float,
-    /// `bool` dengan `SLACK_DICT`: `int | bool | float`.
+    /// `bool` with `SLACK_DICT`: `int | bool | float`.
     Bool,
     Dict,
     List,
-    /// `int | bool` (mis. `getdoctype(with_parent: int | bool = False)`): pydantic smart union mode lax, `int`
-    /// dicoba dulu (`"1"`, `"1.0"`, `" 1 "` -> 1), lalu `bool` (`"true"`, `"yes"`, `"on"`, ...).
+    /// `int | bool` (e.g. `getdoctype(with_parent: int | bool = False)`): pydantic smart union in lax mode, `int`
+    /// is tried first (`"1"`, `"1.0"`, `" 1 "` -> 1), then `bool` (`"true"`, `"yes"`, `"on"`, ...).
     IntOrBool,
-    /// `str | list[dict[str, Any]]` (mis. `route_history.deferred_insert(routes)`): string apa adanya, atau list
-    /// yang setiap elemennya objek JSON (key JSON selalu string). Selain itu ditolak dengan tipe nilai luar.
+    /// `str | list[dict[str, Any]]` (e.g. `route_history.deferred_insert(routes)`): a string as is, or a list in which
+    /// every element is a JSON object (JSON keys are always strings). Anything else is rejected with the outer value
+    /// type.
     StrOrListOfDict,
-    /// `str | int` (mis. `getdoc(name: str | int)`): pydantic smart union mode lax. String apa adanya, int apa
-    /// adanya, float bulat di dalam rentang int64 dan bool menjadi int; float pecahan, float di luar int64, list,
-    /// dict, dan None ditolak (dicek ke oracle: `1.5`, `1e30`, `[]`, `{}`, `None` ditolak; `100.0` -> 100,
+    /// `str | int` (e.g. `getdoc(name: str | int)`): pydantic smart union in lax mode. Strings as is, ints as is, whole
+    /// floats inside the int64 range and bools become int; fractional floats, floats outside int64, lists, dicts, and
+    /// None are rejected (checked against the oracle: `1.5`, `1e30`, `[]`, `{}`, `None` rejected; `100.0` -> 100,
     /// `True` -> 1, `"1"` -> `"1"`).
     StrOrInt,
-    /// Union umum `a | b | ...` (`TypeAdapter(a | b)` pydantic smart union, mode lax). Anggota dicoba strict dulu
-    /// sesuai urutan, lalu lax sesuai urutan; teks tipe di pesan = anggota digabung ` | ` (str Python 3.14 untuk
-    /// `types.UnionType`). Tabel koersi dicek ke pydantic oracle (docs/m2/api.md 2.5).
+    /// A general union `a | b | ...` (`TypeAdapter(a | b)`, pydantic smart union, lax mode). The members are first
+    /// tried strict in order, then lax in order; the type text in messages = the members joined with ` | ` (Python 3.14
+    /// str of `types.UnionType`). The coercion table was checked against the oracle's pydantic (docs/m2/api.md 2.5).
     Union(&'static [Atom]),
 }
 
-/// Anggota union pydantic.
+/// A pydantic union member.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Atom {
-    /// `str`: hanya string (lax pun tidak menerima angka atau bool).
+    /// `str`: only strings (even lax does not accept numbers or bools).
     Str,
-    /// `int`: strict hanya int; lax bool -> 0/1, float bulat dalam rentang int64, string angka (`" 1 "`, `"1.0"`).
+    /// `int`: strict only int; lax bool -> 0/1, whole floats inside the int64 range, numeric strings (`" 1 "`,
+    /// `"1.0"`).
     Int,
-    /// `bool`: strict hanya bool; lax int/float 0/1, string `0/1/true/false/yes/no/on/off/t/f/y/n` (tanpa strip).
+    /// `bool`: strict only bool; lax int/float 0/1, strings `0/1/true/false/yes/no/on/off/t/f/y/n` (no strip).
     Bool,
     /// `None`.
     None,
-    /// `list` tanpa parameter.
+    /// `list` without parameters.
     List,
-    /// `list[a | b]`: setiap elemen divalidasi union dalam.
+    /// `list[a | b]`: every element is validated by the inner union.
     ListOf(&'static [Atom]),
-    /// `dict[str, typing.Any]` (key JSON selalu string).
+    /// `dict[str, typing.Any]` (JSON keys are always strings).
     DictStrAny,
-    /// `tuple` tanpa parameter (`tuple[Any, ...]`, K-M5-8; mis. `test_password_strength(user_data: tuple | None)`):
-    /// strict hanya instance `tuple` (nilai JSON tidak pernah tuple), lax menerima `list` lalu diubah menjadi tuple;
-    /// teks, angka, bool, dan dict ditolak (dicek ke oracle 15 Des 2026: `["x"]`, `[]`, `[[1, 2], {"a": 1}]`
-    /// diterima; `"x"`, `1`, `1.5`, `true`, `{}`, `{"a": 1}` `FrappeTypeError`). Isi tidak divalidasi; nilai tetap
-    /// array JSON.
+    /// `dict` without parameters; only its type text differs from [`Atom::DictStrAny`].
+    Dict,
+    /// `tuple` without parameters (`tuple[Any, ...]`, K-M5-8; e.g. `test_password_strength(user_data: tuple | None)`):
+    /// strict only accepts `tuple` instances (a JSON value is never a tuple), lax accepts a `list` and turns it into a
+    /// tuple; text, numbers, bools, and dicts are rejected (checked against the oracle, 15 Dec 2026: `["x"]`, `[]`,
+    /// `[[1, 2], {"a": 1}]` accepted; `"x"`, `1`, `1.5`, `true`, `{}`, `{"a": 1}` `FrappeTypeError`). The content is
+    /// not validated; the value stays a JSON array.
     Tuple,
 }
 
@@ -143,11 +153,12 @@ impl Atom {
             Atom::List => "list".into(),
             Atom::ListOf(inner) => format!("list[{}]", union_display(inner)),
             Atom::DictStrAny => "dict[str, typing.Any]".into(),
+            Atom::Dict => "dict".into(),
             Atom::Tuple => "tuple".into(),
         }
     }
 
-    /// Validasi satu anggota; `strict` = pass pertama smart union.
+    /// Validate one member; `strict` = the first pass of the smart union.
     fn validate(self, v: &Json, strict: bool) -> Option<Json> {
         match self {
             Atom::Str => v.is_string().then(|| v.clone()),
@@ -163,9 +174,9 @@ impl Atom {
                     .collect::<Option<Vec<Json>>>()
                     .map(Json::Array)
             }
-            Atom::DictStrAny => v.is_object().then(|| v.clone()),
-            // pydantic-core `TupleValidator`: strict = `PyTuple` saja; lax juga list (dan set/deque/generator yang
-            // tidak terwakili JSON).
+            Atom::DictStrAny | Atom::Dict => v.is_object().then(|| v.clone()),
+            // pydantic-core `TupleValidator`: strict = only `PyTuple`; lax also lists (and sets/deques/generators,
+            // which JSON cannot represent).
             Atom::Tuple => (!strict && v.is_array()).then(|| v.clone()),
             Atom::Int => match v {
                 Json::Number(n) if n.is_i64() || n.is_u64() => Some(v.clone()),
@@ -194,7 +205,7 @@ impl Atom {
     }
 }
 
-/// Teks union seperti `str(a | b)` Python 3.14.
+/// The union text as in Python 3.14 `str(a | b)`.
 fn union_display(atoms: &[Atom]) -> String {
     atoms
         .iter()
@@ -203,7 +214,7 @@ fn union_display(atoms: &[Atom]) -> String {
         .join(" | ")
 }
 
-/// Smart union pydantic: strict per anggota sesuai urutan, lalu lax sesuai urutan.
+/// Pydantic smart union: strict per member in order, then lax in order.
 fn validate_union(atoms: &[Atom], v: &Json) -> Option<Json> {
     atoms
         .iter()
@@ -211,7 +222,8 @@ fn validate_union(atoms: &[Atom], v: &Json) -> Option<Json> {
         .or_else(|| atoms.iter().find_map(|a| a.validate(v, false)))
 }
 
-/// `int` lax dari string: spasi tepi dibuang, bilangan bulat atau desimal berpecahan nol (`"1.0"` -> 1).
+/// Lax `int` from a string: surrounding spaces are dropped, an integer or a decimal with a zero fraction (`"1.0"` ->
+/// 1).
 fn lax_int_str(s: &str) -> Option<i64> {
     let t = s.trim();
     if let Ok(i) = t.parse::<i64>() {
@@ -227,21 +239,21 @@ fn lax_int_str(s: &str) -> Option<i64> {
     None
 }
 
-/// Satu parameter fungsi Python.
+/// One parameter of a Python function.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Param {
     pub name: &'static str,
     pub ty: ParamType,
-    /// Tanpa nilai default.
+    /// Without a default value.
     pub required: bool,
-    /// Parameter setelah `*` (keyword-only).
+    /// A parameter after `*` (keyword-only).
     pub keyword_only: bool,
-    /// Default `None`: tipe efektif `T | None` (pydantic menerima `None`, pesan error menulis `| None`).
+    /// Default `None`: the effective type is `T | None` (pydantic accepts `None`, the error message writes `| None`).
     pub default_none: bool,
 }
 
 impl Param {
-    /// Parameter posisional tanpa default.
+    /// A positional parameter without a default.
     pub const fn required(name: &'static str, ty: ParamType) -> Param {
         Param {
             name,
@@ -252,7 +264,7 @@ impl Param {
         }
     }
 
-    /// Parameter dengan default `None` (tipe efektif `T | None`).
+    /// A parameter with default `None` (effective type `T | None`).
     pub const fn optional(name: &'static str, ty: ParamType) -> Param {
         Param {
             name,
@@ -263,8 +275,8 @@ impl Param {
         }
     }
 
-    /// Parameter dengan default bukan `None` yang tipenya sudah termasuk anotasi (mis. `with_parent: int | bool =
-    /// False`): tidak wajib, tetapi `None` ditolak dan pesan error tanpa `| None`.
+    /// A parameter with a default other than `None` whose type is covered by the annotation (e.g.
+    /// `with_parent: int | bool = False`): not required, but `None` is rejected and the error message has no `| None`.
     pub const fn with_default(name: &'static str, ty: ParamType) -> Param {
         Param {
             name,
@@ -281,7 +293,7 @@ impl Param {
     }
 }
 
-/// Argumen yang sudah diikat dan dikoersi untuk satu pemanggilan method.
+/// Arguments already bound and coerced for one method call.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Args(pub Map<String, Json>);
 
@@ -290,7 +302,7 @@ impl Args {
         self.0.get(name)
     }
 
-    /// Nilai string (None bila tidak ada, null, atau bukan string).
+    /// A string value (None if absent, null, or not a string).
     pub fn str(&self, name: &str) -> Option<&str> {
         self.0.get(name).and_then(Json::as_str)
     }
@@ -299,7 +311,7 @@ impl Args {
         self.0.get(name).and_then(Json::as_i64)
     }
 
-    /// Kebenaran Python (`bool(x)`), False bila tidak ada.
+    /// Python truthiness (`bool(x)`), False if absent.
     pub fn truthy(&self, name: &str) -> bool {
         self.0.get(name).is_some_and(karat_core::pystr::truthy)
     }
@@ -309,29 +321,29 @@ impl Args {
     }
 }
 
-/// Spesifikasi satu method whitelisted.
+/// The specification of one whitelisted method.
 #[derive(Clone)]
 pub struct MethodSpec {
-    /// Path bertitik, mis. `frappe.desk.form.save.savedocs`.
+    /// Dotted path, e.g. `frappe.desk.form.save.savedocs`.
     pub path: String,
     pub handler: MethodHandler,
     pub methods: MethodSet,
     pub allow_guest: bool,
     pub xss_safe: bool,
     pub params: Vec<Param>,
-    /// Fungsi punya `**kwargs`: semua key `form_dict` diteruskan.
+    /// The function has `**kwargs`: all `form_dict` keys are passed on.
     pub kwargs: bool,
-    /// `fn.__module__` (default: path tanpa segmen terakhir).
+    /// `fn.__module__` (default: the path without its last segment).
     pub py_module: String,
-    /// `fn.__qualname__` (default: segmen terakhir).
+    /// `fn.__qualname__` (default: the last segment).
     pub py_name: String,
-    /// Fungsi tanpa `@frappe.whitelist` yang tetap bisa dipanggil lewat v1: `handler.py:execute_cmd` melewati
-    /// `is_whitelisted`/`is_valid_http_method` bila `method == run_doc_method`. Jalur lain (v2 `handle_rpc_call`)
-    /// menolaknya dengan 403 `not whitelisted` untuk semua user.
+    /// A function without `@frappe.whitelist` that can still be called through v1: `handler.py:execute_cmd` skips
+    /// `is_whitelisted`/`is_valid_http_method` if `method == run_doc_method`. Other paths (v2 `handle_rpc_call`)
+    /// reject it with 403 `not whitelisted` for all users.
     pub unchecked: bool,
-    /// Dekorator `@rate_limit(...)` (`frappe/rate_limiter.py:rate_limit` 104-191, M5-D14), bawaan `None`. Ditegakkan
-    /// [`crate::rate_limit`] di antara [`MethodSpec::prepare_call`] dan [`MethodSpec::finish_call`], baik dari HTTP
-    /// (`pipeline.rs:call_whitelisted`) maupun `frappe.call` di dalam proses (`api::Dispatcher`).
+    /// The `@rate_limit(...)` decorator (`frappe/rate_limiter.py:rate_limit` 104-191, M5-D14), default `None`. Enforced
+    /// by [`crate::rate_limit`] between [`MethodSpec::prepare_call`] and [`MethodSpec::finish_call`], both from HTTP
+    /// (`pipeline.rs:call_whitelisted`) and for in-process `frappe.call` (`api::Dispatcher`).
     pub rate_limit: Option<RateLimit>,
 }
 
@@ -363,19 +375,19 @@ impl MethodSpec {
         }
     }
 
-    /// `@rate_limit(...)` (lihat [`RateLimit`]).
+    /// `@rate_limit(...)` (see [`RateLimit`]).
     pub fn rate_limit(mut self, rl: RateLimit) -> Self {
         self.rate_limit = Some(rl);
         self
     }
 
-    /// Lihat [`MethodSpec::unchecked`] (`handler.py:execute_cmd`: `if method != run_doc_method`).
+    /// See [`MethodSpec::unchecked`] (`handler.py:execute_cmd`: `if method != run_doc_method`).
     pub fn unchecked(mut self) -> Self {
         self.unchecked = true;
         self
     }
 
-    /// `methods=[...]` (GET menambah QUERY).
+    /// `methods=[...]` (GET adds QUERY).
     pub fn methods(mut self, names: &[&str]) -> Self {
         self.methods = MethodSet::from_names(names);
         self
@@ -391,7 +403,7 @@ impl MethodSpec {
         self
     }
 
-    /// Parameter fungsi dalam urutan signature.
+    /// The function parameters in signature order.
     pub fn params(mut self, params: &[Param]) -> Self {
         self.params = params.to_vec();
         self
@@ -402,22 +414,22 @@ impl MethodSpec {
         self
     }
 
-    /// `fn.__module__` bila berbeda dari path (fungsi yang di-re-export, mis. `frappe.utils.data`).
+    /// `fn.__module__` if it differs from the path (a re-exported function, e.g. `frappe.utils.data`).
     pub fn py_module(mut self, module: &str) -> Self {
         self.py_module = module.to_owned();
         self
     }
 
-    /// `get_newargs` lalu `transform_parameter_types`, lalu cek argumen wajib (TypeError Python).
+    /// `get_newargs`, then `transform_parameter_types`, then the check for required arguments (Python TypeError).
     pub fn bind(&self, form_dict: &Map<String, Json>) -> Result<Args, FrappeError> {
         self.call_bind(Vec::new(), form_dict)
     }
 
-    /// `frappe.call(fn, *args, **kwargs)` (`frappe/__init__.py:call`): `get_newargs` atas `kwargs`, lalu wrapper
-    /// `validate_argument_types` (`typing_validations.py:transform_parameter_types`: posisional digabung kwargs,
-    /// kwargs menang, divalidasi sesuai urutan signature), lalu binding CPython `fn(*args, **newargs)`: `got
-    /// multiple values for argument` untuk kwarg yang sudah terikat posisional, lalu kelebihan argumen posisional,
-    /// lalu argumen wajib yang hilang.
+    /// `frappe.call(fn, *args, **kwargs)` (`frappe/__init__.py:call`): `get_newargs` on `kwargs`, then the wrapper
+    /// `validate_argument_types` (`typing_validations.py:transform_parameter_types`: positional arguments merged with
+    /// kwargs, kwargs win, validated in signature order), then the CPython binding `fn(*args, **newargs)`:
+    /// `got multiple values for argument` for a kwarg already bound positionally, then surplus positional arguments,
+    /// then missing required arguments.
     pub fn call_bind(
         &self,
         args: Vec<Json>,
@@ -427,15 +439,17 @@ impl MethodSpec {
         self.finish_call(prepared)
     }
 
-    /// Fase 1 [`MethodSpec::call_bind`]: `get_newargs` lalu wrapper `validate_argument_types`
-    /// (`typing_validations.py:transform_parameter_types`). Dekorator `@rate_limit` (M5 S8,
-    /// [`crate::rate_limit::bind_checked`]) memeriksa counter di antara fase ini dan [`MethodSpec::finish_call`],
-    /// karena `whitelist` memasang validasi tipe di luar `rate_limit.wrapper` (`frappe/__init__.py:whitelist.innerfn`).
+    /// Phase 1 of [`MethodSpec::call_bind`]: `get_newargs`, then the wrapper `validate_argument_types`
+    /// (`typing_validations.py:transform_parameter_types`). The `@rate_limit` decorator (M5 S8,
+    /// [`crate::rate_limit::bind_checked`]) checks the counter between this phase and [`MethodSpec::finish_call`],
+    /// because `whitelist` puts the type validation outside `rate_limit.wrapper`
+    /// (`frappe/__init__.py:whitelist.innerfn`).
     ///
-    /// Argumen posisional dipetakan ke nama lewat `func.__code__.co_varnames[:co_argcount]` dengan `zip(...,
-    /// strict=False)`: kelebihan argumen posisional tidak divalidasi di sini (TypeError CPython-nya di fase 2). Bila
-    /// spec ber-`@rate_limit`, `func` adalah `rate_limit.wrapper(*args, **kwargs)` (`co_argcount` 0, `functools.wraps`
-    /// tidak menyalin `__code__`), sehingga hanya kwargs yang divalidasi dan argumen posisional diteruskan apa adanya.
+    /// Positional arguments are mapped to names through `func.__code__.co_varnames[:co_argcount]` with
+    /// `zip(..., strict=False)`: surplus positional arguments are not validated here (their CPython TypeError comes in
+    /// phase 2). If the spec has `@rate_limit`, `func` is `rate_limit.wrapper(*args, **kwargs)` (`co_argcount` 0,
+    /// `functools.wraps` does not copy `__code__`), so only kwargs are validated and positional arguments are passed on
+    /// as they are.
     pub fn prepare_call(
         &self,
         args: Vec<Json>,
@@ -455,7 +469,7 @@ impl MethodSpec {
         newargs.shift_remove("flags");
 
         let positional: Vec<&Param> = self.params.iter().filter(|p| !p.keyword_only).collect();
-        // `arg_names` kosong untuk `rate_limit.wrapper` (lihat dok di atas).
+        // `arg_names` is empty for `rate_limit.wrapper` (see the doc above).
         let map_positional = self.rate_limit.is_none();
         let mut pos_args = args;
         if !(pos_args.is_empty() && newargs.is_empty()) {
@@ -491,14 +505,14 @@ impl MethodSpec {
         Ok(PreparedCall { pos_args, newargs })
     }
 
-    /// Fase 2 [`MethodSpec::call_bind`]: binding CPython `fn(*args, **newargs)` dengan urutan
-    /// `ceval.c:initialize_locals` (`got multiple values for argument`, lalu kelebihan argumen posisional, lalu
-    /// argumen wajib yang hilang). Di upstream berjalan di dalam `rate_limit.wrapper`, sesudah counter naik.
+    /// Phase 2 of [`MethodSpec::call_bind`]: the CPython binding `fn(*args, **newargs)` in the order of
+    /// `ceval.c:initialize_locals` (`got multiple values for argument`, then surplus positional arguments, then
+    /// missing required arguments). Upstream runs it inside `rate_limit.wrapper`, after the counter is raised.
     pub fn finish_call(&self, prepared: PreparedCall) -> Result<Args, FrappeError> {
         let PreparedCall { pos_args, newargs } = prepared;
         let positional: Vec<&Param> = self.params.iter().filter(|p| !p.keyword_only).collect();
         let given = pos_args.len();
-        // Binding CPython: posisional dulu (kelebihannya dilaporkan sesudah keyword), lalu keyword.
+        // CPython binding: positional first (surplus ones are reported after keywords), then keywords.
         let mut bound: Map<String, Json> = Map::new();
         for (p, v) in positional.iter().zip(pos_args) {
             bound.insert(p.name.to_owned(), v);
@@ -547,8 +561,8 @@ impl MethodSpec {
         Ok(Args(bound))
     }
 
-    /// `raise_type_error(func, arg, type, value)`: `FrappeTypeError` dengan nama tipe nilai `value_type`
-    /// (`qualified_name(type(value))`, mis. `frappe.types.frappedict._dict` untuk hasil `frappe.parse_json`).
+    /// `raise_type_error(func, arg, type, value)`: `FrappeTypeError` with the name of the value type `value_type`
+    /// (`qualified_name(type(value))`, e.g. `frappe.types.frappedict._dict` for the result of `frappe.parse_json`).
     pub fn type_error(&self, p: &Param, value_type: &str) -> FrappeError {
         FrappeError::new(
             ExcType::FrappeTypeError,
@@ -563,15 +577,15 @@ impl MethodSpec {
         )
     }
 
-    /// Parameter bernama `name`.
+    /// The parameter named `name`.
     pub fn param(&self, name: &str) -> Option<&Param> {
         self.params.iter().find(|p| p.name == name)
     }
 }
 
-/// `TypeError: f() takes 2 positional arguments but 3 were given` (CPython `ceval.c:too_many_positional`): `from A
-/// to N` bila ada parameter posisional ber-default, ` (and K keyword-only argument[s])` bila keyword-only sudah terikat,
-/// `was` hanya untuk satu argumen tanpa keyword-only.
+/// `TypeError: f() takes 2 positional arguments but 3 were given` (CPython `ceval.c:too_many_positional`):
+/// `from A to N` if there are positional parameters with a default, ` (and K keyword-only argument[s])` if keyword-only
+/// ones are already bound, `was` only for one argument without keyword-only ones.
 fn too_many_positional(
     fn_name: &str,
     positional: &[&Param],
@@ -642,7 +656,7 @@ fn py_type_name(v: &Json) -> &'static str {
     }
 }
 
-/// Teks tipe di pesan FrappeTypeError (Python 3.14 menampilkan Union sebagai `a | b`).
+/// The type text in FrappeTypeError messages (Python 3.14 shows a Union as `a | b`).
 fn type_display(p: &Param) -> String {
     let base = match p.ty {
         ParamType::Any => "Any",
@@ -668,7 +682,7 @@ fn with_none(base: String, default_none: bool) -> String {
     }
 }
 
-/// Validasi pydantic lax untuk subset tipe; `Err(())` bila nilai tidak bisa dikoersi.
+/// Pydantic lax validation for the type subset; `Err(())` if the value cannot be coerced.
 fn coerce(p: &Param, v: &Json) -> Result<Json, ()> {
     if v.is_null() && p.default_none {
         return Ok(Json::Null);
@@ -750,16 +764,16 @@ fn coerce(p: &Param, v: &Json) -> Result<Json, ()> {
     }
 }
 
-/// pydantic-core `float_as_int` (lax `int` dari float): hingga, tanpa pecahan, dan di dalam rentang int64
-/// (`i64::MIN < f < i64::MAX`, selain itu `int_parsing_size`).
+/// pydantic-core `float_as_int` (lax `int` from float): finite, without a fraction, and inside the int64 range
+/// (`i64::MIN < f < i64::MAX`, otherwise `int_parsing_size`).
 fn float_as_int(f: f64) -> Option<i64> {
-    // Batas dibandingkan sebagai f64 seperti pydantic-core; `as` tidak memotong karena f di dalam rentang.
+    // The bounds are compared as f64 like pydantic-core; `as` does not truncate because f is inside the range.
     let ok = f.is_finite() && f.fract() == 0.0 && (i64::MIN as f64) < f && f < (i64::MAX as f64);
     ok.then_some(f as i64)
 }
 
-/// `TypeAdapter(int | bool)` lax (dicek ke oracle: `"1"`->1, `"1.0"`->1, `" 1 "`->1, `"true"`/`"yes"`/`"on"`->True,
-/// `"1.5"`/`""`/`"abc"`/`None` ditolak, `1.0`->1, `True`->True).
+/// `TypeAdapter(int | bool)` lax (checked against the oracle: `"1"`->1, `"1.0"`->1, `" 1 "`->1,
+/// `"true"`/`"yes"`/`"on"`->True, `"1.5"`/`""`/`"abc"`/`None` rejected, `1.0`->1, `True`->True).
 fn coerce_int_or_bool(v: &Json) -> Result<Json, ()> {
     match v {
         Json::Bool(_) => Ok(v.clone()),
@@ -792,10 +806,10 @@ fn coerce_int_or_bool(v: &Json) -> Result<Json, ()> {
     }
 }
 
-/// `limit` yang callable (`limit()` dipanggil setiap request, mis. `get_password_reset_limit`).
+/// A callable `limit` (`limit()` is called on every request, e.g. `get_password_reset_limit`).
 pub type RateLimitFn = for<'a> fn(&'a mut Ctx) -> BoxFuture<'a, Result<u64, FrappeError>>;
 
-/// Argumen `limit` dekorator `rate_limit`: `int | Callable`.
+/// The `limit` argument of the `rate_limit` decorator: `int | Callable`.
 #[derive(Clone, Copy)]
 pub enum Limit {
     Fixed(u64),
@@ -811,25 +825,26 @@ impl std::fmt::Debug for Limit {
     }
 }
 
-/// Argumen dekorator `rate_limit(key=None, limit=5, seconds=24*60*60, methods="ALL", ip_based=True, endpoint=None,
-/// user_based=False)` (`frappe/rate_limiter.py` 104-112). Kerangka S1 (M5-D1 e); penegakan S8.
+/// The arguments of the decorator
+/// `rate_limit(key=None, limit=5, seconds=24*60*60, methods="ALL", ip_based=True, endpoint=None, user_based=False)`
+/// (`frappe/rate_limiter.py` 104-112). Skeleton S1 (M5-D1 e); enforcement S8.
 #[derive(Debug, Clone, Copy)]
 pub struct RateLimit {
-    /// `key`: nama argumen `form_dict` yang ikut membentuk identitas.
+    /// `key`: the name of the `form_dict` argument that is part of the identity.
     pub key: Option<&'static str>,
     pub limit: Limit,
-    /// `seconds` (jendela, juga akhiran kunci cache).
+    /// `seconds` (the window, also the suffix of the cache key).
     pub seconds: u64,
-    /// `methods`: `None` = `"ALL"`, selain itu daftar method HTTP huruf besar.
+    /// `methods`: `None` = `"ALL"`, otherwise a list of uppercase HTTP methods.
     pub methods: Option<&'static [&'static str]>,
     pub ip_based: bool,
     pub user_based: bool,
-    /// `endpoint`: nama counter bila bukan `"<fn.__module__>.<fn.__qualname__>"`.
+    /// `endpoint`: the counter name if it is not `"<fn.__module__>.<fn.__qualname__>"`.
     pub endpoint: Option<&'static str>,
 }
 
-/// Hasil fase 1 [`MethodSpec::prepare_call`] (argumen posisional dan `newargs` yang sudah divalidasi tipenya), masukan
-/// fase 2 [`MethodSpec::finish_call`]. M5 S8.
+/// The result of phase 1 [`MethodSpec::prepare_call`] (positional arguments and `newargs` with validated types), the
+/// input of phase 2 [`MethodSpec::finish_call`]. M5 S8.
 #[derive(Debug, Clone)]
 pub struct PreparedCall {
     pos_args: Vec<Json>,
@@ -837,7 +852,7 @@ pub struct PreparedCall {
 }
 
 impl Default for RateLimit {
-    /// Nilai bawaan signature `rate_limit` (`limit=5`, `seconds=86400`, `methods="ALL"`, `ip_based=True`).
+    /// The default values of the `rate_limit` signature (`limit=5`, `seconds=86400`, `methods="ALL"`, `ip_based=True`).
     fn default() -> Self {
         Self {
             key: None,
@@ -851,16 +866,16 @@ impl Default for RateLimit {
     }
 }
 
-/// Handler job antrean: `frappe.call(method, **kwargs)` di `execute_job` (`utils/background_jobs.py` 179-261).
-/// `Some(v)` = nilai kembali (hasil RQ, juga nilai `enqueue(now=True)`).
+/// Queue job handler: `frappe.call(method, **kwargs)` in `execute_job` (`utils/background_jobs.py` 179-261).
+/// `Some(v)` = the return value (the RQ result, also the value of `enqueue(now=True)`).
 pub type JobHandler =
     for<'a> fn(&'a mut Ctx, Map<String, Json>) -> BoxFuture<'a, Result<Option<Json>, FrappeError>>;
 
-/// Spesifikasi satu job yang boleh dijalankan worker (M5-D1 a; padanan path bertitik yang diimpor `execute_job`).
-/// Kerangka S1; pemakai pertama S5.
+/// The specification of one job that the worker may run (M5-D1 a; counterpart of the dotted path that `execute_job`
+/// imports). Skeleton S1; first user S5.
 #[derive(Clone)]
 pub struct JobSpec {
-    /// Path bertitik method, mis. `frappe.desk.reportview.delete_bulk`.
+    /// The dotted path of the method, e.g. `frappe.desk.reportview.delete_bulk`.
     pub method: String,
     pub handler: JobHandler,
 }
@@ -882,54 +897,63 @@ impl std::fmt::Debug for JobSpec {
     }
 }
 
-/// Pencocok path halaman web.
+/// Path matcher for web pages.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WebMatch {
-    /// Path persis, mis. `/login`.
+    /// An exact path, e.g. `/login`.
     Exact(String),
-    /// Prefix, mis. `/desk/` (menangkap semua sub-path).
+    /// A prefix, e.g. `/desk/` (catches all sub-paths).
     Prefix(String),
-    /// Semua path GET/HEAD/POST yang tidak cocok dengan route lain (renderer website).
+    /// All GET/HEAD/POST paths that match no other route (the website renderer).
     Any,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum RegistryError {
-    #[error("method {0} didaftarkan dua kali")]
+    #[error("method {0} registered twice")]
     DuplicateMethod(String),
-    #[error("job {0} didaftarkan dua kali")]
+    #[error("job {0} registered twice")]
     DuplicateJob(String),
-    #[error("JobQueue dipasang dua kali")]
+    #[error("JobQueue installed twice")]
     DuplicateJobQueue,
-    #[error("SessionLayer dipasang dua kali")]
+    #[error("SessionLayer installed twice")]
     DuplicateSessionLayer,
-    /// Tanpa `SessionLayer` tidak ada sesi, cookie, maupun login; `karat serve` memasang `karat_auth::AuthLayer`.
-    #[error("SessionLayer belum dipasang (karat_auth::register)")]
+    /// Without a `SessionLayer` there are no sessions, cookies, or login; `karat serve` installs
+    /// `karat_auth::AuthLayer`.
+    #[error("SessionLayer is not installed (karat_auth::register)")]
     MissingSessionLayer,
-    /// GET/HEAD/POST di luar `/api` selalu masuk renderer website (`app.py:application` ->
-    /// `website.serve.get_response`); `karat serve` memasang `karat_desk::www` sebagai `WebMatch::Any`.
-    #[error("renderer website (WebMatch::Any) belum dipasang (karat_desk::register)")]
+    /// GET/HEAD/POST outside `/api` always goes to the website renderer (`app.py:application` ->
+    /// `website.serve.get_response`); `karat serve` installs `karat_desk::www` as `WebMatch::Any`.
+    #[error("website renderer (WebMatch::Any) is not installed (karat_desk::register)")]
     MissingWebRenderer,
-    #[error("route web {0:?} didaftarkan dua kali")]
+    #[error("web route {0:?} registered twice")]
     DuplicateWebRoute(WebMatch),
-    #[error("PermBridge dipasang dua kali")]
+    #[error("PermBridge installed twice")]
     DuplicatePermBridge,
-    #[error("AuthEvents dipasang dua kali")]
+    #[error("AuthEvents installed twice")]
     DuplicateAuthEvents,
-    #[error("RealtimeSink dipasang dua kali")]
+    #[error("RealtimeSink installed twice")]
     DuplicateRealtimeSink,
-    #[error("endpoint API {0:?} didaftarkan dua kali")]
+    #[error("Server Script API gate installed twice")]
+    DuplicateApiGate,
+    #[error("MigrationGate installed twice")]
+    DuplicateMigrationGate,
+    #[error("`karat execute` function {0} registered twice")]
+    DuplicateCliFunction(String),
+    #[error("API endpoint {0:?} registered twice")]
     DuplicateApiEndpoint(Endpoint),
-    /// Endpoint REST baca tanpa handler (`karat-desk` belum mendaftarkannya).
-    #[error("endpoint API {0:?} belum didaftarkan (karat_desk::register)")]
+    /// A REST read endpoint without a handler (`karat-desk` has not registered it).
+    #[error("API endpoint {0:?} is not registered (karat_desk::register)")]
     MissingApiEndpoint(Endpoint),
 }
 
-/// Registry method, override, lapisan sesi, dan route halaman web.
+/// Registry of methods, overrides, the session layer, and web page routes.
 #[derive(Default)]
 pub struct Registry {
     methods: HashMap<String, Arc<MethodSpec>>,
-    overrides: HashMap<String, String>,
+    /// `override_whitelisted_methods`: original method -> (app, replacement method), in registration order. App None
+    /// applies to all sites.
+    overrides: HashMap<String, Vec<(Option<String>, String)>>,
     session: Option<Arc<dyn SessionLayer>>,
     web: Vec<(WebMatch, WebHandler)>,
     perm_bridge: Option<Arc<dyn PermBridge>>,
@@ -938,6 +962,9 @@ pub struct Registry {
     api_endpoints: HashMap<Endpoint, ApiHandler>,
     jobs: HashMap<String, Arc<JobSpec>>,
     job_queue: Option<Arc<dyn karat_core::jobs::JobQueue>>,
+    api_gate: Option<ApiGate>,
+    migration_gate: Option<Arc<dyn MigrationGate>>,
+    cli_functions: HashMap<String, MethodHandler>,
     errors: Vec<RegistryError>,
 }
 
@@ -953,19 +980,22 @@ impl std::fmt::Debug for Registry {
             .field("api_endpoints", &self.api_endpoints.len())
             .field("jobs", &self.jobs.len())
             .field("job_queue", &self.job_queue.is_some())
+            .field("api_gate", &self.api_gate.is_some())
+            .field("migration_gate", &self.migration_gate.is_some())
+            .field("cli_functions", &self.cli_functions.len())
             .finish()
     }
 }
 
 impl Registry {
-    /// Registry dengan method bawaan `karat-http` (`frappe.ping`).
+    /// A registry with the built-in methods of `karat-http` (`frappe.ping`).
     pub fn new() -> Self {
         let mut reg = Self::default();
         crate::builtin::register(&mut reg);
         reg
     }
 
-    /// Daftarkan method. Duplikat dicatat dan menggagalkan [`crate::AppState::new`].
+    /// Register a method. Duplicates are recorded and fail [`crate::AppState::new`].
     pub fn method(&mut self, spec: MethodSpec) -> &mut Self {
         if self.methods.contains_key(&spec.path) {
             self.errors
@@ -976,7 +1006,7 @@ impl Registry {
         self
     }
 
-    /// Nama lain untuk method yang sama (mis. `ping` di `globals()` milik `frappe/handler.py`).
+    /// Another name for the same method (e.g. `ping` in the `globals()` of `frappe/handler.py`).
     pub fn alias(&mut self, alias: &str, target: &str) -> &mut Self {
         if let Some(spec) = self.methods.get(target).cloned() {
             if self.methods.contains_key(alias) {
@@ -989,13 +1019,25 @@ impl Registry {
         self
     }
 
-    /// Hook `override_whitelisted_methods`.
+    /// The `override_whitelisted_methods` hook for all sites.
     pub fn override_whitelisted_method(&mut self, from: &str, to: &str) -> &mut Self {
-        self.overrides.insert(from.to_owned(), to.to_owned());
+        self.push_override(None, from, to)
+    }
+
+    /// The `override_whitelisted_methods` hook of `app`: only applies to sites that have that app installed.
+    pub fn app_override(&mut self, app: &str, from: &str, to: &str) -> &mut Self {
+        self.push_override(Some(app.to_owned()), from, to)
+    }
+
+    fn push_override(&mut self, app: Option<String>, from: &str, to: &str) -> &mut Self {
+        self.overrides
+            .entry(from.to_owned())
+            .or_default()
+            .push((app, to.to_owned()));
         self
     }
 
-    /// Pasang lapisan sesi (`karat-auth`). Hanya satu.
+    /// Install the session layer (`karat-auth`). Only one.
     pub fn session_layer(&mut self, layer: Arc<dyn SessionLayer>) -> &mut Self {
         if self.session.is_some() {
             self.errors.push(RegistryError::DuplicateSessionLayer);
@@ -1005,7 +1047,7 @@ impl Registry {
         self
     }
 
-    /// Pasang jembatan permission (`karat-perm`, M2-D7). Hanya satu.
+    /// Install the permission bridge (`karat-perm`, M2-D7). Only one.
     pub fn perm_bridge(&mut self, bridge: Arc<dyn PermBridge>) -> &mut Self {
         if self.perm_bridge.is_some() {
             self.errors.push(RegistryError::DuplicatePermBridge);
@@ -1015,7 +1057,7 @@ impl Registry {
         self
     }
 
-    /// Pasang penulis peristiwa autentikasi (Activity Log, `karat-doc`, M2-D7). Hanya satu.
+    /// Install the writer of authentication events (Activity Log, `karat-doc`, M2-D7). Only one.
     pub fn auth_events(&mut self, events: Arc<dyn AuthEvents>) -> &mut Self {
         if self.auth_events.is_some() {
             self.errors.push(RegistryError::DuplicateAuthEvents);
@@ -1025,8 +1067,8 @@ impl Registry {
         self
     }
 
-    /// Pasang penyalur realtime (`karat-realtime`, M4-D1). Hanya satu; tanpa ini
-    /// [`crate::bridge::realtime_sink`] memakai [`crate::after_commit::DiscardSink`].
+    /// Install the realtime sink (`karat-realtime`, M4-D1). Only one; without it
+    /// [`crate::bridge::realtime_sink`] uses [`crate::after_commit::DiscardSink`].
     pub fn realtime_sink(&mut self, sink: Arc<dyn RealtimeSink>) -> &mut Self {
         if self.realtime_sink.is_some() {
             self.errors.push(RegistryError::DuplicateRealtimeSink);
@@ -1036,7 +1078,7 @@ impl Registry {
         self
     }
 
-    /// Daftarkan handler endpoint REST (`/api/resource`, `/api/v2/...`). Duplikat dicatat.
+    /// Register a REST endpoint handler (`/api/resource`, `/api/v2/...`). Duplicates are recorded.
     pub fn api_endpoint(&mut self, endpoint: Endpoint, handler: ApiHandler) -> &mut Self {
         match self.api_endpoints.entry(endpoint) {
             std::collections::hash_map::Entry::Occupied(_) => self
@@ -1061,12 +1103,12 @@ impl Registry {
         self.realtime_sink.as_ref()
     }
 
-    /// Handler terdaftar untuk endpoint REST; None = belum di-port (router menjawab stub sempit).
+    /// The registered handler for a REST endpoint; None = not ported yet (the router answers with a narrow stub).
     pub fn api_handler(&self, endpoint: Endpoint) -> Option<ApiHandler> {
         self.api_endpoints.get(&endpoint).copied()
     }
 
-    /// Daftarkan handler halaman web.
+    /// Register a web page handler.
     pub fn web(&mut self, matcher: WebMatch, handler: WebHandler) -> &mut Self {
         if self.web.iter().any(|(m, _)| *m == matcher) {
             self.errors.push(RegistryError::DuplicateWebRoute(matcher));
@@ -1080,16 +1122,49 @@ impl Registry {
         self.methods.get(path)
     }
 
-    /// `frappe.override_whitelisted_method(cmd)`.
+    /// The last registered override of `cmd`, without looking at the apps installed on the site.
     pub fn resolve_override<'a>(&'a self, cmd: &'a str) -> &'a str {
-        self.overrides.get(cmd).map_or(cmd, String::as_str)
+        self.overrides
+            .get(cmd)
+            .and_then(|targets| targets.last())
+            .map_or(cmd, |(_, to)| to.as_str())
+    }
+
+    /// There is an override for `cmd` in this binary, so the installed apps must be read for
+    /// [`Registry::site_override`].
+    pub(crate) fn has_override(&self, cmd: &str) -> bool {
+        self.overrides.contains_key(cmd)
+    }
+
+    /// `frappe.override_whitelisted_method(cmd)` (`frappe/__init__.py`) on a site with the apps `installed`: the last
+    /// override in the order of `installed_apps` (`get_hooks`), or `cmd` itself.
+    pub fn site_override<'a>(&'a self, cmd: &'a str, installed: &[String]) -> &'a str {
+        let Some(targets) = self.overrides.get(cmd) else {
+            return cmd;
+        };
+        let of = |app: Option<&String>| targets.iter().rev().find(|(a, _)| a.as_ref() == app);
+        installed
+            .iter()
+            .rev()
+            .find_map(|app| of(Some(app)))
+            .or_else(|| of(None))
+            .map_or(cmd, |(_, to)| to.as_str())
+    }
+
+    /// A method is registered in the module `module` (`<module>.<function>`).
+    pub(crate) fn has_module(&self, module: &str) -> bool {
+        self.methods.keys().any(|path| {
+            path.strip_prefix(module)
+                .and_then(|rest| rest.strip_prefix('.'))
+                .is_some_and(|rest| !rest.contains('.'))
+        })
     }
 
     pub fn session(&self) -> Option<&Arc<dyn SessionLayer>> {
         self.session.as_ref()
     }
 
-    /// Handler web untuk `path`: persis, lalu prefix terpanjang, lalu `Any`.
+    /// The web handler for `path`: exact, then the longest prefix, then `Any`.
     pub fn web_handler(&self, path: &str) -> Option<WebHandler> {
         if let Some((_, h)) = self
             .web
@@ -1115,7 +1190,7 @@ impl Registry {
             .map(|(_, h)| *h)
     }
 
-    /// Renderer website umum (`WebMatch::Any`) sudah dipasang.
+    /// The general website renderer (`WebMatch::Any`) is installed.
     pub fn has_web_renderer(&self) -> bool {
         self.web.iter().any(|(m, _)| *m == WebMatch::Any)
     }
@@ -1126,7 +1201,7 @@ impl Registry {
         v
     }
 
-    /// Daftarkan job antrean (M5-D1 a). Duplikat dicatat dan menggagalkan [`crate::AppState::new`].
+    /// Register a queue job (M5-D1 a). Duplicates are recorded and fail [`crate::AppState::new`].
     pub fn job(&mut self, spec: JobSpec) -> &mut Self {
         if self.jobs.contains_key(&spec.method) {
             self.errors
@@ -1137,20 +1212,22 @@ impl Registry {
         self
     }
 
-    /// Job terdaftar untuk path bertitik `method` (dipakai pelaksana job dan `enqueue(now=True)`).
+    /// The registered job for the dotted path `method` (used by the job executor and `enqueue(now=True)`).
     pub fn get_job(&self, method: &str) -> Option<&Arc<JobSpec>> {
         self.jobs.get(method)
     }
 
-    /// Semua job terdaftar (urutan tidak tentu). Dipakai komposisi untuk membangun antrean (`karat_jobs`, S5) yang
-    /// menyimpan salinan registri job, sehingga antrean di `Registry` tidak perlu merujuk balik ke `AppState`.
+    /// All registered jobs (in no particular order). Used by the composition to build the queue (`karat_jobs`, S5),
+    /// which keeps a copy of the job registry, so that the queue in `Registry` does not have to refer back to
+    /// `AppState`.
     pub fn jobs(&self) -> impl Iterator<Item = &Arc<JobSpec>> {
         self.jobs.values()
     }
 
-    /// Pasang antrean job site (M5-D9 g; pola [`Registry::realtime_sink`]): `karat-cli` memasang antrean
-    /// `KARAT_JOBS_BACKEND` (`inline` S5; bawaan `redis` sejak S10) dan [`crate::bridge::install`] menaruhnya di `ctx.ext`
-    /// setiap request dan `Ctx` job, sehingga `Ctx::enqueue` (`frappe.enqueue`) sampai ke antrean. Duplikat dicatat.
+    /// Install the site's job queue (M5-D9 g; the pattern of [`Registry::realtime_sink`]): `karat-cli` installs the
+    /// queue of `KARAT_JOBS_BACKEND` (`inline` S5; default `redis` since S10) and [`crate::bridge::install`] puts it in
+    /// `ctx.ext` for every request and job `Ctx`, so that `Ctx::enqueue` (`frappe.enqueue`) reaches the queue.
+    /// Duplicates are recorded.
     pub fn job_queue(&mut self, queue: Arc<dyn karat_core::jobs::JobQueue>) -> &mut Self {
         if self.job_queue.is_some() {
             self.errors.push(RegistryError::DuplicateJobQueue);
@@ -1160,13 +1237,57 @@ impl Registry {
         self
     }
 
-    /// Antrean job yang dipasang [`Registry::job_queue`]; None di uji/router tanpa komposisi `karat-cli`
-    /// (`Ctx::enqueue` lalu gagal dengan galat komposisi bertipe `karat_core::jobs::queue_missing`).
+    /// The job queue installed by [`Registry::job_queue`]; None in tests/routers without the `karat-cli` composition
+    /// (`Ctx::enqueue` then fails with the typed composition error `karat_core::jobs::queue_missing`).
     pub fn get_job_queue(&self) -> Option<&Arc<dyn karat_core::jobs::JobQueue>> {
         self.job_queue.as_ref()
     }
 
-    /// Error pendaftaran yang tertunda.
+    /// Install the Server Script API gate ([`ApiGate`]). Only one; duplicates are recorded.
+    pub fn api_gate(&mut self, gate: ApiGate) -> &mut Self {
+        if self.api_gate.is_some() {
+            self.errors.push(RegistryError::DuplicateApiGate);
+        } else {
+            self.api_gate = Some(gate);
+        }
+        self
+    }
+
+    pub fn get_api_gate(&self) -> Option<ApiGate> {
+        self.api_gate
+    }
+
+    /// Install the site gate ([`MigrationGate`]). Only one; duplicates are recorded.
+    pub fn migration_gate(&mut self, gate: Arc<dyn MigrationGate>) -> &mut Self {
+        if self.migration_gate.is_some() {
+            self.errors.push(RegistryError::DuplicateMigrationGate);
+        } else {
+            self.migration_gate = Some(gate);
+        }
+        self
+    }
+
+    pub fn get_migration_gate(&self) -> Option<&Arc<dyn MigrationGate>> {
+        self.migration_gate.as_ref()
+    }
+
+    /// A function that only `karat execute` can call (`frappe/commands/utils.py:execute`), not HTTP.
+    /// Duplicates are recorded.
+    pub fn cli_function(&mut self, path: &str, handler: MethodHandler) -> &mut Self {
+        if self.cli_functions.contains_key(path) {
+            self.errors
+                .push(RegistryError::DuplicateCliFunction(path.to_owned()));
+        } else {
+            self.cli_functions.insert(path.to_owned(), handler);
+        }
+        self
+    }
+
+    pub fn get_cli_function(&self, path: &str) -> Option<MethodHandler> {
+        self.cli_functions.get(path).copied()
+    }
+
+    /// Pending registration errors.
     pub fn take_errors(&mut self) -> Vec<RegistryError> {
         std::mem::take(&mut self.errors)
     }
@@ -1189,9 +1310,10 @@ mod tests {
         Box::pin(async { Ok(None) })
     }
 
-    /// Kerangka M5-D1: registri job kosong, duplikat dicatat; `rate_limit` bawaan `None` dan nilai bawaan dekorator.
+    /// Skeleton M5-D1: an empty job registry, duplicates are recorded; `rate_limit` is `None` by default, and the
+    /// decorator defaults.
     #[test]
-    fn kerangka_job_dan_rate_limit() {
+    fn job_and_rate_limit_skeleton() {
         let mut reg = Registry::default();
         assert!(reg.get_job("frappe.x.job").is_none());
         reg.job(JobSpec::new("frappe.x.job", job_noop));
@@ -1217,9 +1339,90 @@ mod tests {
         assert_eq!(s.rate_limit.map(|r| r.seconds), Some(3600));
     }
 
-    /// M5-D9 g (S5): satu antrean job per registri (duplikat dicatat); `jobs()` memberi semua `JobSpec`.
     #[test]
-    fn antrean_job_tunggal_dan_daftar_job() {
+    fn override_per_site() {
+        let mut reg = Registry::new();
+        reg.override_whitelisted_method("a.semua", "x.dasar")
+            .app_override("app_a", "a.semua", "app_a.pertama")
+            .app_override("app_a", "a.semua", "app_a.kedua")
+            .app_override("app_b", "a.semua", "app_b.one")
+            .app_override("app_b", "b.hanya", "app_b.two");
+        let site = |cmd: &str, apps: &[&str]| {
+            let apps: Vec<String> = apps.iter().map(|a| (*a).to_owned()).collect();
+            reg.site_override(cmd, &apps).to_owned()
+        };
+        assert_eq!(site("a.semua", &["frappe"]), "x.dasar");
+        assert_eq!(site("a.semua", &["frappe", "app_a"]), "app_a.kedua");
+        assert_eq!(site("a.semua", &["app_b", "app_a"]), "app_a.kedua");
+        assert_eq!(site("a.semua", &["app_a", "app_b"]), "app_b.one");
+        assert_eq!(site("b.hanya", &["frappe", "app_a"]), "b.hanya");
+        assert_eq!(site("b.hanya", &["app_b"]), "app_b.two");
+        assert_eq!(site("frappe.ping", &["app_b"]), "frappe.ping");
+        assert!(reg.has_override("b.hanya") && !reg.has_override("frappe.ping"));
+        assert_eq!(reg.resolve_override("a.semua"), "app_b.one");
+        assert_eq!(reg.resolve_override("frappe.ping"), "frappe.ping");
+    }
+
+    #[test]
+    fn registered_modules() {
+        let mut reg = Registry::default();
+        reg.method(MethodSpec::new("app_a.api.v1.hello", noop));
+        assert!(reg.has_module("app_a.api.v1"));
+        assert!(!reg.has_module("app_a.api") && !reg.has_module("app_a.api.v"));
+    }
+
+    /// M6 sections 6 and 9: one Server Script gate, CLI functions are separate from HTTP methods, duplicates are
+    /// recorded.
+    #[test]
+    fn api_gate_and_cli_functions() {
+        fn gate<'a>(_ctx: &'a mut Ctx, _cmd: &'a str) -> BoxFuture<'a, Result<(), FrappeError>> {
+            Box::pin(async { Ok(()) })
+        }
+        let mut reg = Registry::default();
+        assert!(reg.get_api_gate().is_none());
+        reg.api_gate(gate).cli_function("app.x.f", noop);
+        assert!(reg.get_api_gate().is_some());
+        assert!(reg.get_cli_function("app.x.f").is_some());
+        assert!(reg.get("app.x.f").is_none());
+        reg.api_gate(gate).cli_function("app.x.f", noop);
+        assert_eq!(
+            reg.take_errors(),
+            [
+                RegistryError::DuplicateApiGate,
+                RegistryError::DuplicateCliFunction("app.x.f".into())
+            ]
+        );
+    }
+
+    /// R0A-15: one site gate per registry, installed into the `Ctx` by `bridge::install`.
+    #[test]
+    fn single_site_gate() {
+        struct Gate;
+        impl MigrationGate for Gate {
+            fn check<'a>(
+                &'a self,
+                _ctx: &'a mut Ctx,
+            ) -> BoxFuture<'a, karat_core::FrappeResult<crate::bridge::GateState>> {
+                Box::pin(async { Ok(crate::bridge::GateState::Open) })
+            }
+            fn state<'a>(
+                &'a self,
+                _ctx: &'a mut Ctx,
+            ) -> BoxFuture<'a, Arc<karat_core::patch_state::MigrationState>> {
+                Box::pin(async { Arc::default() })
+            }
+        }
+        let mut reg = Registry::default();
+        assert!(reg.get_migration_gate().is_none());
+        reg.migration_gate(Arc::new(Gate))
+            .migration_gate(Arc::new(Gate));
+        assert!(reg.get_migration_gate().is_some());
+        assert_eq!(reg.take_errors(), [RegistryError::DuplicateMigrationGate]);
+    }
+
+    /// M5-D9 g (S5): one job queue per registry (duplicates are recorded); `jobs()` returns all `JobSpec`.
+    #[test]
+    fn single_job_queue_and_job_list() {
         struct Q;
         impl karat_core::jobs::JobQueue for Q {
             fn enqueue<'a>(
@@ -1267,7 +1470,7 @@ mod tests {
     }
 
     #[test]
-    fn method_set_get_menambah_query() {
+    fn method_set_get_adds_query() {
         let m = MethodSet::from_names(&["GET"]);
         assert!(m.allows("GET") && m.allows("QUERY") && !m.allows("POST"));
         let m = MethodSet::from_names(&["POST", "PUT"]);
@@ -1278,7 +1481,7 @@ mod tests {
     }
 
     #[test]
-    fn get_newargs_buang_key_asing() {
+    fn get_newargs_drops_unknown_keys() {
         let args = spec()
             .bind(&form(
                 json!({"doctype": "User", "x": 1, "flags": 1, "cmd": "c"}),
@@ -1295,7 +1498,7 @@ mod tests {
     }
 
     #[test]
-    fn argumen_wajib_hilang_typeerror() {
+    fn missing_required_argument_typeerror() {
         let e = spec().bind(&form(json!({"limit": "3"}))).unwrap_err();
         assert_eq!(e.exc, ExcType::TypeError);
         assert_eq!(e.http_status_code(), 500);
@@ -1315,7 +1518,7 @@ mod tests {
     }
 
     #[test]
-    fn tipe_salah_frappe_type_error() {
+    fn wrong_type_frappe_type_error() {
         let e = spec().bind(&form(json!({"doctype": ["a"]}))).unwrap_err();
         assert_eq!(e.exc, ExcType::FrappeTypeError);
         assert_eq!(e.http_status_code(), 417);
@@ -1331,7 +1534,7 @@ mod tests {
     }
 
     #[test]
-    fn int_or_bool_dengan_default() {
+    fn int_or_bool_with_default() {
         let sp = MethodSpec::new("frappe.desk.form.load.getdoctype", noop).params(&[
             Param::required("doctype", ParamType::Str),
             Param::with_default("with_parent", ParamType::IntOrBool),
@@ -1364,9 +1567,9 @@ mod tests {
         );
     }
 
-    /// DOC-10: `getdoc(doctype: str, name: str | int)`, nilai dicek ke oracle (`TypeAdapter(str | int)`).
+    /// DOC-10: `getdoc(doctype: str, name: str | int)`, values checked against the oracle (`TypeAdapter(str | int)`).
     #[test]
-    fn str_or_int_seperti_pydantic() {
+    fn str_or_int_matches_pydantic() {
         let sp = MethodSpec::new("frappe.desk.form.load.getdoc", noop).params(&[
             Param::required("doctype", ParamType::Str),
             Param::required("name", ParamType::StrOrInt),
@@ -1439,9 +1642,10 @@ mod tests {
         }
     }
 
-    /// Tabel koersi `TypeAdapter(...).validate_python(v)` pydantic oracle (8 Des 2026, docs/m2/api.md 2.5).
+    /// Coercion table of `TypeAdapter(...).validate_python(v)` from the oracle's pydantic (8 Dec 2026, docs/m2/api.md
+    /// 2.5).
     #[test]
-    fn union_smart_seperti_pydantic() {
+    fn union_smart_matches_pydantic() {
         const INT_STR: &[Atom] = &[Atom::Int, Atom::Str];
         const BOOL_INT: &[Atom] = &[Atom::Bool, Atom::Int];
         const INT_BOOL: &[Atom] = &[Atom::Int, Atom::Bool];
@@ -1495,13 +1699,14 @@ mod tests {
         );
     }
 
-    /// `user_data: tuple | None` (K-M5-8, handoff-s06 bagian Registri; `typing_validations.py:
-    /// transform_parameter_types`): list diterima (tetap array JSON), `None` diterima, teks/angka/bool/dict
-    /// `FrappeTypeError` 417 berteks `tuple | None`. Validasi tipe mendahului cek argumen wajib, jadi
-    /// `new_password` hilang bersama `user_data` salah tipe = 417, bukan `TypeError` 500 (dicek ke oracle
-    /// `{"user_data": "x"}` 417, `{"user_data": ["x"]}` 500).
+    /// `user_data: tuple | None` (K-M5-8, handoff-s06 section Registri;
+    /// `typing_validations.py: transform_parameter_types`): a list is accepted (stays a JSON array), `None` is
+    /// accepted, text/numbers/bools/dicts give `FrappeTypeError` 417 with the text `tuple | None`. Type validation
+    /// comes before the check for required arguments, so a missing `new_password` together with a `user_data` of the
+    /// wrong type = 417, not `TypeError` 500 (checked against the oracle: `{"user_data": "x"}` 417,
+    /// `{"user_data": ["x"]}` 500).
     #[test]
-    fn tuple_atau_none_seperti_pydantic() {
+    fn tuple_or_none_matches_pydantic() {
         let sp = MethodSpec::new("frappe.core.doctype.user.user.test_password_strength", noop)
             .params(&[
                 Param::required("new_password", ParamType::Str),
@@ -1548,7 +1753,7 @@ mod tests {
             e.message,
             "test_password_strength() missing 1 required positional argument: 'new_password'"
         );
-        // Anggota union lain: strict `list` menang atas lax `tuple`; `tuple` sendiri tidak pernah strict.
+        // Other union members: strict `list` wins over lax `tuple`; `tuple` itself is never strict.
         let v = |atoms: &[Atom], x: Json| validate_union(atoms, &x);
         assert_eq!(v(&[Atom::Tuple, Atom::Str], json!("a")), Some(json!("a")));
         assert_eq!(v(&[Atom::Tuple, Atom::List], json!([1])), Some(json!([1])));
@@ -1556,9 +1761,9 @@ mod tests {
         assert_eq!(union_display(&[Atom::Tuple, Atom::None]), "tuple | None");
     }
 
-    /// `frappe.call(fn, *args, **kwargs)`: tipe divalidasi dulu (kwargs menang), lalu `got multiple values`.
+    /// `frappe.call(fn, *args, **kwargs)`: types are validated first (kwargs win), then `got multiple values`.
     #[test]
-    fn call_bind_posisional_dan_kwargs() {
+    fn call_bind_positional_and_kwargs() {
         let sp = MethodSpec::new("frappe.client.get_list", noop).params(&[
             Param::required("doctype", ParamType::Str),
             Param::with_default(
@@ -1587,7 +1792,7 @@ mod tests {
             e.message,
             "get_list() got multiple values for argument 'doctype'"
         );
-        // Tipe kwarg yang salah dilaporkan sebelum `got multiple values`.
+        // A kwarg with a wrong type is reported before `got multiple values`.
         let e = sp
             .call_bind(vec![json!("KT Simple")], &form(json!({"doctype": 5})))
             .unwrap_err();
@@ -1599,11 +1804,11 @@ mod tests {
         );
     }
 
-    /// Kelebihan argumen posisional: `zip(arg_names, args, strict=False)` di validasi tipe, lalu urutan
-    /// `ceval.c:initialize_locals` (`multiple values` -> `too_many_positional` -> argumen hilang) dan teks
-    /// `too_many_positional` CPython.
+    /// Surplus positional arguments: `zip(arg_names, args, strict=False)` in the type validation, then the order of
+    /// `ceval.c:initialize_locals` (`multiple values` -> `too_many_positional` -> missing arguments) and CPython's
+    /// `too_many_positional` text.
     #[test]
-    fn call_bind_kelebihan_posisional() {
+    fn call_bind_too_many_positional() {
         let sp = MethodSpec::new("frappe.client.get_list", noop).params(&[
             Param::required("doctype", ParamType::Str),
             Param::with_default("limit_page_length", ParamType::Int),
@@ -1611,7 +1816,7 @@ mod tests {
         let e = sp
             .call_bind(vec![json!(5), json!(1), json!(2)], &Map::new())
             .unwrap_err();
-        assert_eq!(e.exc, ExcType::FrappeTypeError, "tipe dulu");
+        assert_eq!(e.exc, ExcType::FrappeTypeError, "type first");
         let e = sp
             .call_bind(
                 vec![json!("a"), json!(1), json!(2)],
@@ -1657,7 +1862,7 @@ mod tests {
     }
 
     #[test]
-    fn web_handler_persis_prefix_any() {
+    fn web_handler_exact_prefix_any() {
         fn h<'a>(
             _ctx: &'a mut Ctx,
         ) -> BoxFuture<'a, Result<axum::response::Response, FrappeError>> {

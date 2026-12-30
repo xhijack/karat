@@ -1,11 +1,13 @@
-# Tag dokumen (FR-DESK-7, M5 S19, M5-D13, DEV-50 untuk baca saja; frappe/desk/doctype/tag/tag.py add_tag 35-40,
-# add_tags 43-51, remove_tag 54-57, get_tags 67-72, get_tagged_docs 60-64, DocTags.add (Tag master dibuat bila belum
-# ada, `frappe.db.exists` tanpa beda huruf besar/kecil), DocTags.remove (lower), DocTags.update (`_user_tags`
-# db.set_value lalu update_tags: doc.check_permission("write") dan Tag Link baru/hapus); timeline.md 7.2). Tag baru
-# menulis master Tag, jadi `isolation: reset` (M5-D5 c, C7). Dua dokumen KT Simple e2e-: tag seed kt4-tag-a, tag baru,
-# tag yang sama beda huruf, remove tanpa beda huruf, add_tags dua dokumen, get_tags dan get_tagged_docs, user_limited
-# (KT User, write KT Simple) menambah tag, user_perm dengan tag yang sudah ada (no-op tanpa cek izin) dan tag baru
-# (403, `_user_tags` dan master Tag ikut rollback), nama tag dengan `<` dan koma, remove_tag dokumen kedua. Dokumen dihapus di akhir (Tag Link ikut terhapus, Tag master tetap).
+# Document tags (FR-DESK-7, M5 S19, M5-D13, DEV-50 for reading only; frappe/desk/doctype/tag/tag.py add_tag 35-40,
+# add_tags 43-51, remove_tag 54-57, get_tags 67-72, get_tagged_docs 60-64, DocTags.add (the master Tag is created when
+# it does not exist, `frappe.db.exists` is case-insensitive), DocTags.remove (lower), DocTags.update (`_user_tags`
+# db.set_value then update_tags: doc.check_permission("write") and new/deleted Tag Link); timeline.md 7.2). A new tag
+# writes the master Tag, so `isolation: reset` (M5-D5 c, C7). Two KT Simple e2e- documents: the seed tag kt4-tag-a, a
+# new tag, the same tag in a different case, case-insensitive remove, add_tags on two documents, get_tags and
+# get_tagged_docs, user_limited (KT User, write on KT Simple) adds a tag, user_perm with a tag that already exists
+# (no-op without a permission check) and a new tag (403, `_user_tags` and the master Tag are rolled back too), tag names
+# with `<` and a comma, remove_tag on the second document. The documents are deleted at the end (Tag Links are deleted
+# too, the master Tags stay).
 name: write/timeline/tag
 as: Administrator
 milestone: M5
@@ -16,7 +18,7 @@ vars:
   title: "e2e-${uniq}-tag"
   tag: "e2e-${uniq}-baru"
 steps:
-  - name: dokumen pertama KT Simple
+  - name: first KT Simple document
     request:
       method: POST
       path: /api/resource/KT Simple
@@ -24,7 +26,7 @@ steps:
     expect_same: [status]
     capture: { d1: body.data.name }
 
-  - name: dokumen kedua KT Simple
+  - name: second KT Simple document
     request:
       method: POST
       path: /api/resource/KT Simple
@@ -42,7 +44,7 @@ steps:
       - { table: tabKT Simple, where: "name = '${d1}'", columns: [_user_tags, modified_by] }
       - { table: tabTag Link, where: "document_name = '${d1}'", columns: [document_type, title, tag, owner] }
 
-  - name: add_tag tag baru membuat master Tag
+  - name: add_tag with a new tag creates the master Tag
     request:
       method: POST
       path: /api/method/frappe.desk.doctype.tag.tag.add_tag
@@ -53,7 +55,7 @@ steps:
       - { table: tabKT Simple, where: "name = '${d1}'", columns: [_user_tags] }
       - { table: tabTag Link, where: "document_name = '${d1}'", columns: [tag] }
 
-  - name: add_tag tag yang sama lagi tidak menggandakan
+  - name: add_tag with the same tag again does not duplicate it
     request:
       method: POST
       path: /api/method/frappe.desk.doctype.tag.tag.add_tag
@@ -62,7 +64,7 @@ steps:
     db_check:
       - { table: tabKT Simple, where: "name = '${d1}'", columns: [_user_tags] }
 
-  - name: add_tag beda huruf besar dianggap tag lain di _user_tags
+  - name: add_tag in a different case counts as another tag in _user_tags
     request:
       method: POST
       path: /api/method/frappe.desk.doctype.tag.tag.add_tag
@@ -73,7 +75,7 @@ steps:
       - { table: tabKT Simple, where: "name = '${d1}'", columns: [_user_tags] }
       - { table: tabTag Link, where: "document_name = '${d1}'", columns: [tag] }
 
-  - name: remove_tag huruf kecil menghapus kedua bentuk
+  - name: remove_tag in lower case removes both forms
     request:
       method: POST
       path: /api/method/frappe.desk.doctype.tag.tag.remove_tag
@@ -83,7 +85,7 @@ steps:
       - { table: tabKT Simple, where: "name = '${d1}'", columns: [_user_tags] }
       - { table: tabTag Link, where: "document_name = '${d1}'", columns: [tag] }
 
-  - name: add_tags dua tag ke dua dokumen
+  - name: add_tags two tags on two documents
     request:
       method: POST
       path: /api/method/frappe.desk.doctype.tag.tag.add_tags
@@ -94,7 +96,7 @@ steps:
       - { table: tabTag Link, where: "document_name in ('${d1}', '${d2}')", columns: [title, tag] }
       - { table: tabTag, where: "name like 'e2e-${uniq}%'", columns: [name] }
 
-  - name: add_tags dengan list JSON di body
+  - name: add_tags with a JSON list in the body
     request:
       method: POST
       path: /api/method/frappe.desk.doctype.tag.tag.add_tags
@@ -103,14 +105,14 @@ steps:
     db_check:
       - { table: tabKT Simple, where: "name = '${d2}'", columns: [_user_tags] }
 
-  - name: get_tags awalan e2e
+  - name: get_tags prefix e2e
     request:
       method: GET
       path: /api/method/frappe.desk.doctype.tag.tag.get_tags
       query: { doctype: KT Simple, txt: "e2e-${uniq}" }
     expect_same: [status, body]
 
-  - name: get_tagged_docs pola LIKE
+  - name: get_tagged_docs LIKE pattern
     request:
       method: GET
       path: /api/method/frappe.desk.doctype.tag.tag.get_tagged_docs
@@ -118,7 +120,7 @@ steps:
     expect_same: [status, body]
     unordered: [body.message]
 
-  - name: get_documents_for_tag tag baru
+  - name: get_documents_for_tag new tag
     request:
       method: GET
       path: /api/method/frappe.desk.doctype.tag.tag.get_documents_for_tag
@@ -126,7 +128,7 @@ steps:
     expect_same: [status, body]
     unordered: [body.message]
 
-  - name: user_limited menambah tag seed
+  - name: user_limited adds the seed tag
     request:
       method: POST
       path: /api/method/frappe.desk.doctype.tag.tag.add_tag
@@ -137,7 +139,7 @@ steps:
       - { table: tabKT Simple, where: "name = '${d2}'", columns: [_user_tags, modified_by] }
       - { table: tabTag Link, where: "document_name = '${d2}' and tag = 'kt4-tag-a'", columns: [tag, owner] }
 
-  - name: user_perm dengan tag yang sudah ada di dokumen (tanpa tulis, tanpa cek izin)
+  - name: user_perm with a tag already on the document (no write, no permission check)
     request:
       method: POST
       path: /api/method/frappe.desk.doctype.tag.tag.add_tag
@@ -147,7 +149,7 @@ steps:
     db_check:
       - { table: tabKT Simple, where: "name = '${d2}'", columns: [_user_tags] }
 
-  - name: user_perm tanpa izin tulis ditolak, _user_tags dan master Tag ikut rollback
+  - name: user_perm without write permission is rejected, _user_tags and master Tag are rolled back too
     request:
       method: POST
       path: /api/method/frappe.desk.doctype.tag.tag.add_tag
@@ -158,7 +160,7 @@ steps:
       - { table: tabKT Simple, where: "name = '${d2}'", columns: [_user_tags] }
       - { table: tabTag, where: "name like 'e2e-${uniq}%'", columns: [name] }
 
-  - name: nama tag dengan tanda kurang dari
+  - name: tag name with a less-than sign
     request:
       method: POST
       path: /api/method/frappe.desk.doctype.tag.tag.add_tag
@@ -168,10 +170,10 @@ steps:
       - { table: tabKT Simple, where: "name = '${d2}'", columns: [_user_tags] }
       - { table: tabTag, where: "name like 'e2e-${uniq}%'", columns: [name] }
 
-  # Tag `e2e-…-a,b` lolos sebagai master Tag, lalu update_tags memecah `_user_tags` di koma: Tag Link pertama yang
-  # gagal LinkValidationError bergantung urutan iterasi `set` Python (hash str acak per proses), jadi pesan
-  # `_server_messages` ("Could not find Document Tag: b" atau "...: e2e-…-a") tidak dibandingkan.
-  - name: nama tag dengan koma
+  # The tag `e2e-…-a,b` passes as a master Tag, then update_tags splits `_user_tags` at the comma: which Tag Link fails
+  # first with LinkValidationError depends on the iteration order of a Python `set` (str hash random per process), so
+  # the `_server_messages` message ("Could not find Document Tag: b" or "...: e2e-…-a") is not compared.
+  - name: tag name with a comma
     request:
       method: POST
       path: /api/method/frappe.desk.doctype.tag.tag.add_tag
@@ -182,7 +184,7 @@ steps:
       - { table: tabTag, where: "name like 'e2e-${uniq}%'", columns: [name] }
       - { table: tabTag Link, where: "document_name = '${d2}'", columns: [tag] }
 
-  - name: remove_tag dokumen kedua
+  - name: remove_tag on the second document
     request:
       method: POST
       path: /api/method/frappe.desk.doctype.tag.tag.remove_tag
@@ -192,7 +194,7 @@ steps:
       - { table: tabKT Simple, where: "name = '${d2}'", columns: [_user_tags] }
       - { table: tabTag Link, where: "document_name = '${d2}'", columns: [tag] }
 
-  - name: remove_tag tag yang tidak ada di dokumen
+  - name: remove_tag with a tag that is not on the document
     request:
       method: POST
       path: /api/method/frappe.desk.doctype.tag.tag.remove_tag
@@ -201,7 +203,7 @@ steps:
     db_check:
       - { table: tabKT Simple, where: "name = '${d2}'", columns: [_user_tags] }
 
-  - name: hapus dokumen pertama (Tag Link ikut terhapus)
+  - name: delete the first document (Tag Links are deleted too)
     request:
       method: DELETE
       path: "/api/resource/KT Simple/${d1}"
@@ -209,7 +211,7 @@ steps:
     db_check:
       - { table: tabTag Link, where: "document_name = '${d1}'", columns: [tag], settle: 5000 }
 
-  - name: hapus dokumen kedua
+  - name: delete the second document
     request:
       method: DELETE
       path: "/api/resource/KT Simple/${d2}"

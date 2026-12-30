@@ -1,14 +1,14 @@
-//! Aturan commit/rollback akhir request (D-13, `frappe/app.py:sync_database`) terhadap DB nyata.
+//! The commit/rollback rules at the end of a request (D-13, `frappe/app.py:sync_database`) against a real DB.
 //!
-//! Butuh DB pribadi, bukan `karat_dev`:
+//! Needs a private DB, not `karat_dev`:
 //!
 //! ```text
 //! KARAT_DB=karat_s1 KARAT_SITES_DIR=var/sites-s1 scripts/karat-env.sh
 //! KARAT_TEST_SITES=$PWD/var/sites-s1 cargo test -p karat-http --test db_pipeline
 //! ```
 //!
-//! Tanpa `KARAT_TEST_SITES` uji ini dilewati. Tabel `karat_probe` dibuat di awal uji yang memakainya dan dibuang di
-//! akhirnya, juga bila uji gagal ([`with_probe`], K-M5-17).
+//! Without `KARAT_TEST_SITES` this test is skipped. The table `karat_probe` is created at the start of the tests that
+//! use it and dropped at their end, also if the test fails ([`with_probe`], K-M5-17).
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -27,7 +27,7 @@ use tower::ServiceExt;
 
 const SITE: &str = "karat.localhost";
 
-/// Lapisan sesi uji: semua request Guest, tanpa cookie (aturan transaksi tidak bergantung pada sesi).
+/// Test session layer: all requests are Guest, without cookies (the transaction rules do not depend on the session).
 struct GuestOnly;
 
 impl SessionLayer for GuestOnly {
@@ -58,14 +58,14 @@ fn insert<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
             .await?;
         }
         if args.truthy("fail") {
-            return Err(ctx.throw(ExcType::ValidationError, "gagal"));
+            return Err(ctx.throw(ExcType::ValidationError, "failed"));
         }
         Ok(Some(serde_json::json!(ctx.db.query_count())))
     })
 }
 
-/// Satu query di transaksi request dan satu statement lambat lewat koneksi lepas (seperti cache dingin dan
-/// `Session.update`): keduanya masuk span NFR-4.
+/// One query in the request transaction and one slow statement through a detached connection (like a cold cache and
+/// `Session.update`): both go into the NFR-4 span.
 fn detached<'a>(ctx: &'a mut Ctx, _args: Args) -> BoxFuture<'a, MethodResult> {
     Box::pin(async move {
         karat_db::sql(&mut ctx.db, "select 1 as x", &[]).await?;
@@ -75,8 +75,8 @@ fn detached<'a>(ctx: &'a mut Ctx, _args: Args) -> BoxFuture<'a, MethodResult> {
     })
 }
 
-/// Lapisan sesi uji dengan pekerjaan setelah respons (`request.after_response`, seperti `Session.update`): satu
-/// statement lambat lewat koneksi lepas.
+/// Test session layer with work after the response (`request.after_response`, like `Session.update`): one
+/// slow statement through a detached connection.
 struct SlowAfterResponse;
 
 impl SessionLayer for SlowAfterResponse {
@@ -95,11 +95,11 @@ impl SessionLayer for SlowAfterResponse {
     }
 }
 
-/// Renderer website uji (`WebMatch::Any` wajib, `RegistryError::MissingWebRenderer`): halaman web D-4.
+/// Test website renderer (`WebMatch::Any` is required, `RegistryError::MissingWebRenderer`): D-4 web pages.
 fn web_any<'a>(
     ctx: &'a mut Ctx,
 ) -> BoxFuture<'a, Result<axum::response::Response, karat_core::FrappeError>> {
-    Box::pin(async move { Err(ctx.not_implemented("halaman web uji")) })
+    Box::pin(async move { Err(ctx.not_implemented("test web page")) })
 }
 
 async fn setup() -> Option<(AppState, axum::Router)> {
@@ -126,9 +126,9 @@ async fn setup_with(layer: Arc<dyn SessionLayer>) -> Option<(AppState, axum::Rou
         ..AppConfig::default()
     };
     let state = AppState::new(config, reg).unwrap();
-    // Site dan satu koneksi pool dipanaskan sebelum request pertama, seperti sebelum K-M5-17 (dulu lewat `create
-    // table`): `query_di_luar_transaksi_dihitung_dan_dicatat_lambat` menghitung query per request dan mengandaikan
-    // pool sudah punya koneksi siap sebelum request kedua.
+    // The site and one pool connection are warmed up before the first request, as before K-M5-17 (then through `create
+    // table`): `query_outside_transaction_counted_and_logged_as_slow` counts queries per request and assumes that
+    // the pool has a connection ready before the second request.
     let site = state.sites.get(SITE).await.unwrap();
     let mut conn = site.pool.acquire().await.unwrap();
     karat_db::execute_conn(&mut conn, "do 0", &[])
@@ -139,14 +139,16 @@ async fn setup_with(layer: Arc<dyn SessionLayer>) -> Option<(AppState, axum::Rou
     Some((state, router))
 }
 
-/// Uji biner ini yang memakai tabel probe berjalan bergantian, supaya `DROP` satu uji tidak memotong uji lain.
+/// Tests in this binary that use the probe table run one at a time, so that the `DROP` of one test does not cut into
+/// another.
 static PROBE_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
-/// K-M5-17 (`docs/m5/decisions.md`): `karat_probe` hanya ada selama `body` berjalan. Tabel dibuat lewat koneksi lepas
-/// sebelum `body`, lalu dibuang sesudahnya, juga bila `body` panik (`body` berjalan sebagai task tersendiri; paniknya
-/// diteruskan sesudah `DROP`). Dengan begitu DB uji (`karat_citest` di tahap `rust` `scripts/ci.sh`) tidak menyisakan
-/// tabel di luar pristine, yang membuat `plan_reset` jatuh ke impor penuh (`restore:cadangan`). `lock_wait_timeout`
-/// sesi DDL 30 detik: transaksi yang tertinggal karena panik menggagalkan `DROP`, bukan membuatnya macet.
+/// K-M5-17 (`docs/m5/decisions.md`): `karat_probe` only exists while `body` runs. The table is created through a
+/// detached connection before `body` and dropped after it, also if `body` panics (`body` runs as its own task; its
+/// panic is passed on after the `DROP`). This way the test DB (`karat_citest` in the `rust` stage of `scripts/ci.sh`)
+/// is not left with a table outside the pristine state, which would make `plan_reset` fall back to a full import
+/// (`restore:fallback`). The `lock_wait_timeout` of the DDL session is 30 seconds: a transaction left behind by a panic
+/// makes the `DROP` fail instead of hang.
 async fn with_probe<F>(state: &AppState, body: F)
 where
     F: Future<Output = ()> + Send + 'static,
@@ -168,7 +170,7 @@ where
     let dropped = karat_db::execute_conn(&mut ddl, "drop table if exists karat_probe", &[]).await;
     if let Err(e) = outcome {
         if let Err(d) = &dropped {
-            eprintln!("karat_probe tidak terbuang sesudah uji gagal: {d}");
+            eprintln!("karat_probe not dropped after the test failed: {d}");
         }
         match e.try_into_panic() {
             Ok(panic) => std::panic::resume_unwind(panic),
@@ -210,9 +212,9 @@ fn unique(tag: &str) -> String {
 }
 
 #[tokio::test]
-async fn commit_hanya_method_tak_aman_atau_flag() {
+async fn commit_only_for_unsafe_method_or_flag() {
     let Some((state, router)) = setup().await else {
-        eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+        eprintln!("KARAT_TEST_SITES is not set, skipped");
         return;
     };
     with_probe(&state.clone(), async move {
@@ -239,9 +241,9 @@ async fn commit_hanya_method_tak_aman_atau_flag() {
 }
 
 #[tokio::test]
-async fn commit_and_chain_di_tengah_get() {
+async fn commit_and_chain_in_middle_of_get() {
     let Some((state, router)) = setup().await else {
-        eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+        eprintln!("KARAT_TEST_SITES is not set, skipped");
         return;
     };
     with_probe(&state.clone(), async move {
@@ -249,23 +251,23 @@ async fn commit_and_chain_di_tengah_get() {
         assert_eq!(call(&router, "GET", &format!("id={id}&chain=1")).await, 200);
         assert!(
             exists(&state, &id).await,
-            "tulisan sebelum commit_and_chain tersimpan"
+            "the write before commit_and_chain is saved"
         );
         assert!(
             !exists(&state, &format!("{id}-2")).await,
-            "tulisan sesudahnya ikut rollback GET"
+            "the write after it is rolled back with the GET"
         );
     })
     .await;
 }
 
-/// NFR-4 (temuan review DOC-8): query di luar transaksi request (koneksi lepas, cache dingin) dihitung di span
-/// request dan dicatat bila lambat; pekerjaan setelah respons punya span `after_response` sendiri.
+/// NFR-4 (review finding DOC-8): queries outside the request transaction (detached connections, cold cache) are counted
+/// in the request span and logged if slow; work after the response has its own `after_response` span.
 #[tokio::test]
-async fn query_di_luar_transaksi_dihitung_dan_dicatat_lambat() {
+async fn query_outside_transaction_counted_and_logged_as_slow() {
     let logs = common::LogCapture::global();
     let Some((_state, router)) = setup_with(Arc::new(SlowAfterResponse)).await else {
-        eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+        eprintln!("KARAT_TEST_SITES is not set, skipped");
         return;
     };
     let get = |uri: &str| {
@@ -276,7 +278,7 @@ async fn query_di_luar_transaksi_dihitung_dan_dicatat_lambat() {
             .body(Body::empty())
             .unwrap()
     };
-    // Request pertama: System Settings dibaca lewat koneksi sendiri sebelum `Ctx` ada (cache dingin).
+    // First request: System Settings are read through their own connection before the `Ctx` exists (cold cache).
     let res = router
         .clone()
         .oneshot(get("/api/method/frappe.karat_test.detached?n=1"))
@@ -296,7 +298,7 @@ async fn query_di_luar_transaksi_dihitung_dan_dicatat_lambat() {
         .as_u64()
         .unwrap();
 
-    // Tunggu pekerjaan setelah respons kedua request.
+    // Wait for the after-response work of both requests.
     let mut after = Vec::new();
     for _ in 0..100 {
         after = logs.spans("after_response", |_| true);
@@ -313,9 +315,9 @@ async fn query_di_luar_transaksi_dihitung_dan_dicatat_lambat() {
     let second = requests[1]["queries"].as_u64().unwrap();
     assert_eq!(requests[1]["site"], SITE);
     assert_eq!(requests[1]["user"], "Guest");
-    // Transaksi request + `do sleep` di koneksi lepas.
+    // The request transaction + `do sleep` on a detached connection.
     assert_eq!(second, in_tx + 1, "{requests:?}");
-    // Cache dingin System Settings di request pertama ikut terhitung.
+    // The cold System Settings cache in the first request is counted too.
     assert!(first > second, "{requests:?}");
 
     assert_eq!(after.len(), 2, "{:?}", logs.lines());
@@ -328,7 +330,7 @@ async fn query_di_luar_transaksi_dihitung_dan_dicatat_lambat() {
     let slow: Vec<serde_json::Value> = logs
         .lines()
         .into_iter()
-        .filter(|l| l["fields"]["message"] == "query lambat")
+        .filter(|l| l["fields"]["message"] == "slow query")
         .collect();
     let in_span = |name: &str, sql: &str| {
         slow.iter()

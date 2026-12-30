@@ -1,0 +1,314 @@
+# FR-DESK-12 (S13, M6): `desk/query_report.py:get_report_doc` (Has Role, `report` permission of the
+# reference DocType, `disabled`; Custom Role in `write/report/custom_role`) and `get_filtered_data` (User Permission per
+# DocType of the Link column, `has_unrestricted_read_access`, DocShare, mask `model/utils/mask.py:mask_field_value` on
+# masked fields of the reference DocType) for Administrator, user_limited, and user_perm.
+name: write/report/query_report_permissions
+as: Administrator
+milestone: M6
+isolation: reset
+oracle: oe
+headers:
+  Accept: application/json
+vars:
+  r: "e2e-${uniq}-qi"
+  lim: "token ktlimitedkey001:ktlimitedsec001"
+  prm: "token ktpermkey000001:ktpermsec000001"
+steps:
+  - name: report KT Simple with role KT User
+    request:
+      method: POST
+      path: /api/resource/Report
+      json:
+        report_name: "${r}-simple"
+        ref_doctype: KT Simple
+        report_type: Query Report
+        is_standard: "No"
+        add_total_row: 1
+        query: "select name, title, qty, owner from `tabKT Simple` where name like 'kt-simple-seed-_' or name like 'kt-m2-00_' or name like 'kt4-simple%%' order by name"
+        roles: [{ role: KT User }]
+        columns:
+          - { fieldname: name, label: Dokumen, fieldtype: Link, options: KT Simple, width: 200 }
+          - { fieldname: title, label: Judul, fieldtype: Data }
+          - { fieldname: qty, label: Jumlah, fieldtype: Int }
+          - { fieldname: owner, label: Pemilik, fieldtype: Link, options: User }
+    expect_same: [status]
+  - name: user_perm only documents in its User Permission
+    request:
+      method: GET
+      path: /api/method/frappe.desk.query_report.run
+      headers: { Authorization: "${prm}", Cookie: "" }
+      query: { report_name: "${r}-simple" }
+    expect_same: [status, body]
+  - name: user_limited all rows
+    request:
+      method: GET
+      path: /api/method/frappe.desk.query_report.run
+      headers: { Authorization: "${lim}", Cookie: "" }
+      query: { report_name: "${r}-simple" }
+    expect_same: [status, body]
+  - name: parameter user is ignored (still the session user)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.query_report.run
+      headers: { Authorization: "${prm}", Cookie: "" }
+      query: { report_name: "${r}-simple", user: Administrator }
+    expect_same: [status, body]
+  - name: Administrator all rows
+    request: { method: GET, path: /api/method/frappe.desk.query_report.run, query: { report_name: "${r}-simple" } }
+    expect_same: [status, body]
+  - name: share kt-m2-003 with user_perm
+    request:
+      method: POST
+      path: /api/method/frappe.share.add
+      form: { doctype: KT Simple, name: kt-m2-003, user: user_perm@example.com, read: 1 }
+    expect_same: [status]
+  - name: user_perm also sees the shared document
+    request:
+      method: GET
+      path: /api/method/frappe.desk.query_report.run
+      headers: { Authorization: "${prm}", Cookie: "" }
+      query: { report_name: "${r}-simple" }
+    expect_same: [status, body]
+  - name: change the query, columns without a Link
+    request:
+      method: PUT
+      path: "/api/resource/Report/${r}-simple"
+      json: { columns: [], query: "select title, qty from `tabKT Simple` where name like 'kt-simple-seed-_' order by name" }
+    expect_same: [status]
+  - name: empty custom_columns changes nothing (list)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.query_report.run
+      headers: { Authorization: "${prm}", Cookie: "" }
+      json: { report_name: "${r}-simple", custom_columns: [] }
+    expect_same: [status, body]
+  - name: custom_columns null
+    request:
+      method: POST
+      path: /api/method/frappe.desk.query_report.run
+      headers: { Authorization: "${prm}", Cookie: "" }
+      json: { report_name: "${r}-simple", custom_columns: null }
+    expect_same: [status, body]
+  - name: custom_columns empty text
+    request:
+      method: POST
+      path: /api/method/frappe.desk.query_report.run
+      headers: { Authorization: "${prm}", Cookie: "" }
+      form: { report_name: "${r}-simple", custom_columns: "" }
+    expect_same: [status, body]
+  - name: user_perm on a report without a Link column
+    request:
+      method: GET
+      path: /api/method/frappe.desk.query_report.run
+      headers: { Authorization: "${prm}", Cookie: "" }
+      query: { report_name: "${r}-simple" }
+    expect_same: [status, body]
+
+  - name: report KT Parent with a Link column KT Simple
+    request:
+      method: POST
+      path: /api/resource/Report
+      json:
+        report_name: "${r}-parent"
+        ref_doctype: KT Parent
+        report_type: Query Report
+        is_standard: "No"
+        query: "select name, title, simple, total from `tabKT Parent` order by name"
+        roles: [{ role: KT User }]
+        columns:
+          - { fieldname: name, label: Dokumen, fieldtype: Link, options: KT Parent }
+          - { fieldname: title, label: Judul, fieldtype: Data }
+          - { fieldname: simple, label: KT Simple, fieldtype: Link, options: KT Simple }
+          - { fieldname: total, label: Total, fieldtype: Currency }
+    expect_same: [status]
+  - name: user_perm on KT Parent (User Permission KT Simple, applicable_for)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.query_report.run
+      headers: { Authorization: "${prm}", Cookie: "" }
+      query: { report_name: "${r}-parent" }
+    expect_same: [status, body]
+  - name: user_limited on KT Parent
+    request:
+      method: GET
+      path: /api/method/frappe.desk.query_report.run
+      headers: { Authorization: "${lim}", Cookie: "" }
+      query: { report_name: "${r}-parent" }
+    expect_same: [status, body]
+
+  - name: report KT Types with masked fields
+    request:
+      method: POST
+      path: /api/resource/Report
+      json:
+        report_name: "${r}-types"
+        ref_doctype: KT Types
+        report_type: Query Report
+        is_standard: "No"
+        query: "select name, title, ref_simple, masked_note, posting_date from `tabKT Types` where name < 'ktt-012' or name = 'ktt-shared-1' order by name"
+        roles: [{ role: KT User }]
+        columns:
+          - { fieldname: name, label: Dokumen, fieldtype: Link, options: KT Types }
+          - { fieldname: title, label: Judul, fieldtype: Data }
+          - { fieldname: ref_simple, label: KT Simple, fieldtype: Link, options: KT Simple }
+          - { fieldname: masked_note, label: Catatan, fieldtype: Data }
+          - { fieldname: posting_date, label: Tanggal, fieldtype: Date }
+    expect_same: [status]
+  - name: user_limited sees the mask
+    request:
+      method: GET
+      path: /api/method/frappe.desk.query_report.run
+      headers: { Authorization: "${lim}", Cookie: "" }
+      query: { report_name: "${r}-types" }
+    expect_same: [status, body]
+  - name: user_perm mask and User Permission
+    request:
+      method: GET
+      path: /api/method/frappe.desk.query_report.run
+      headers: { Authorization: "${prm}", Cookie: "" }
+      query: { report_name: "${r}-types" }
+    expect_same: [status, body]
+  - name: Administrator without the mask
+    request: { method: GET, path: /api/method/frappe.desk.query_report.run, query: { report_name: "${r}-types" } }
+    expect_same: [status, body]
+  - name: query without the masked column
+    request:
+      method: PUT
+      path: "/api/resource/Report/${r}-types"
+      json: { columns: [], query: "select name, title from `tabKT Types` where name < 'ktt-004' order by name" }
+    expect_same: [status]
+  - name: masked fields are added to every row
+    request:
+      method: GET
+      path: /api/method/frappe.desk.query_report.run
+      headers: { Authorization: "${lim}", Cookie: "" }
+      query: { report_name: "${r}-types" }
+    expect_same: [status, body]
+
+  - name: report KT Owned Export (report permission only if_owner, not enough)
+    request:
+      method: POST
+      path: /api/resource/Report
+      json:
+        report_name: "${r}-ownexp"
+        ref_doctype: KT Owned Export
+        report_type: Query Report
+        is_standard: "No"
+        query: "select name, title, owner from `tabKT Owned Export` order by name"
+        roles: [{ role: KT User }]
+        columns:
+          - { fieldname: name, label: Dokumen, fieldtype: Link, options: KT Owned Export }
+          - { fieldname: title, label: Judul, fieldtype: Data }
+          - { fieldname: owner, label: Pemilik, fieldtype: Link, options: User }
+    expect_same: [status]
+  - name: user_limited if_owner
+    request:
+      method: GET
+      path: /api/method/frappe.desk.query_report.run
+      headers: { Authorization: "${lim}", Cookie: "" }
+      query: { report_name: "${r}-ownexp" }
+    expect_same: [status, body]
+  - name: user_perm if_owner
+    request:
+      method: GET
+      path: /api/method/frappe.desk.query_report.run
+      headers: { Authorization: "${prm}", Cookie: "" }
+      query: { report_name: "${r}-ownexp" }
+    expect_same: [status, body]
+
+  - name: report KT Owned (KT User without report permission)
+    request:
+      method: POST
+      path: /api/resource/Report
+      json: { report_name: "${r}-owned", ref_doctype: KT Owned, report_type: Query Report, is_standard: "No", query: "select name from `tabKT Owned`", roles: [{ role: KT User }] }
+    expect_same: [status]
+  - name: without report permission on the reference DocType
+    request:
+      method: GET
+      path: /api/method/frappe.desk.query_report.run
+      headers: { Authorization: "${lim}", Cookie: "" }
+      query: { report_name: "${r}-owned" }
+    expect_same: [status, error_shape, body]
+  - name: report KT Restricted with role KT User
+    request:
+      method: POST
+      path: /api/resource/Report
+      json: { report_name: "${r}-restr", ref_doctype: KT Restricted, report_type: Query Report, is_standard: "No", query: "select name from `tabKT Restricted`", roles: [{ role: KT User }] }
+    expect_same: [status]
+  - name: without any permission on the reference DocType
+    request:
+      method: GET
+      path: /api/method/frappe.desk.query_report.run
+      headers: { Authorization: "${lim}", Cookie: "" }
+      query: { report_name: "${r}-restr" }
+    expect_same: [status, error_shape, body]
+  - name: get_script is rejected too
+    request:
+      method: GET
+      path: /api/method/frappe.desk.query_report.get_script
+      headers: { Authorization: "${lim}", Cookie: "" }
+      query: { report_name: "${r}-restr" }
+    expect_same: [status, error_shape, body]
+
+  - name: report permission on KT Owned Export without if_owner, read permission only if_owner
+    request:
+      method: POST
+      path: /api/resource/Custom DocPerm
+      json: { parent: KT Owned Export, role: KT User, permlevel: 0, read: 1, report: 0, if_owner: 1 }
+    expect_same: [status]
+  - name: report permission on KT Owned Export for Desk User
+    request:
+      method: POST
+      path: /api/resource/Custom DocPerm
+      json: { parent: KT Owned Export, role: Desk User, permlevel: 0, read: 0, report: 1, if_owner: 0 }
+    expect_same: [status]
+  - name: KT Simple column in report KT Owned Export
+    request:
+      method: PUT
+      path: "/api/resource/Report/${r}-ownexp"
+      json:
+        query: "select name, title, owner, 'kt-simple-seed-1' as simple from `tabKT Owned Export` order by name"
+        columns:
+          - { fieldname: name, label: Dokumen, fieldtype: Link, options: KT Owned Export }
+          - { fieldname: title, label: Judul, fieldtype: Data }
+          - { fieldname: owner, label: Pemilik, fieldtype: Link, options: User }
+          - { fieldname: simple, label: KT Simple, fieldtype: Link, options: KT Simple }
+    expect_same: [status]
+  - name: user_perm without full read permission (has_unrestricted_read_access)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.query_report.run
+      headers: { Authorization: "${prm}", Cookie: "" }
+      query: { report_name: "${r}-ownexp" }
+    expect_same: [status, body]
+  - name: user_limited without User Permission
+    request:
+      method: GET
+      path: /api/method/frappe.desk.query_report.run
+      headers: { Authorization: "${lim}", Cookie: "" }
+      query: { report_name: "${r}-ownexp" }
+    expect_same: [status, body]
+  - name: disable the report
+    request: { method: PUT, path: "/api/resource/Report/${r}-types", json: { disabled: 1 } }
+    expect_same: [status]
+  - name: disabled report
+    request:
+      method: GET
+      path: /api/method/frappe.desk.query_report.run
+      headers: { Authorization: "${lim}", Cookie: "" }
+      query: { report_name: "${r}-types" }
+    expect_same: [status, error_shape, body]
+
+  - name: User Permission KT Simple of user_limited only for KT Parent
+    request:
+      method: POST
+      path: /api/resource/User Permission
+      json: { user: user_limited@example.com, allow: KT Simple, for_value: kt-simple-seed-1, apply_to_all_doctypes: 0, applicable_for: KT Parent }
+    expect_same: [status]
+  - name: KT Parent rows are filtered by the Link fields of the reference DocType
+    request:
+      method: GET
+      path: /api/method/frappe.desk.query_report.run
+      headers: { Authorization: "${lim}", Cookie: "" }
+      query: { report_name: "${r}-parent" }
+    expect_same: [status, body]

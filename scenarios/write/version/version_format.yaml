@@ -1,8 +1,9 @@
-# Diff Version KT Simple (FR-DOC-9; tahap M3 S11). Upstream `core/doctype/version/version.py:get_diff`: field yang `!=`
-# (semantik Python: `0 == 0.0`, `"7" != 7`) diformat bila truthy (`utils/formatters.py:format_value`: Int `cstr(cint)`,
-# Currency `fmt_money` dengan mata uang default IDR dan `#.###,##`, Date `formatdate` `dd-mm-yyyy`, Link apa adanya,
-# Select `_()` identitas), Text Editor di daftar hitam (mentah); nilai falsy mentah. `docinfo.versions` di respons
-# `savedocs` memuat Version terbaru. Lewat `frappe.client.set_value` nilai JSON `0` menjadi `""` (gaps V3).
+# Version diff of KT Simple (FR-DOC-9; stage M3 S11). Upstream `core/doctype/version/version.py:get_diff`: fields that
+# are `!=` (Python semantics: `0 == 0.0`, `"7" != 7`) are formatted when truthy (`utils/formatters.py:format_value`: Int
+# `cstr(cint)`, Currency `fmt_money` with the default currency IDR and `#.###,##`, Date `formatdate` `dd-mm-yyyy`, Link
+# as it is, Select `_()` identity), Text Editor is on the blocklist (raw); falsy values are raw. `docinfo.versions` in
+# the `savedocs` response contains the newest Version. Through `frappe.client.set_value` the JSON value `0` becomes `""`
+# (gaps V3).
 name: write/version/version_format
 as: Administrator
 milestone: M3
@@ -29,7 +30,7 @@ steps:
     db_check:
       - { table: tabVersion, where: "docname = '${n}'" }
 
-  - name: ubah Int teks, Currency, Select, Date, Link, Text Editor
+  - name: change Int as text, Currency, Select, Date, Link, Text Editor
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -43,7 +44,7 @@ steps:
     db_check:
       - { table: tabVersion, where: "docname = '${n}'" }
 
-  - name: nilai nol dan kosong
+  - name: zero and empty values
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -55,7 +56,7 @@ steps:
     db_check:
       - { table: tabVersion, where: "docname = '${n}'" }
 
-  - name: set_value JSON nol menjadi teks kosong
+  - name: set_value JSON zero becomes empty text
     request:
       method: POST
       path: /api/method/frappe.client.set_value
@@ -64,7 +65,7 @@ steps:
     db_check:
       - { table: tabVersion, where: "docname = '${n}'" }
 
-  - name: set_value JSON nol
+  - name: set_value JSON zero
     request:
       method: POST
       path: /api/method/frappe.client.set_value

@@ -1,19 +1,19 @@
-//! `frappe/defaults.py`: `get_defaults_for`, `get_defaults`, dan `frappe.db.get_default` (boot.md §2.7).
+//! `frappe/defaults.py`: `get_defaults_for`, `get_defaults`, and `frappe.db.get_default` (boot.md §2.7).
 //!
-//! Upstream meng-cache hasil `get_defaults_for` di `client_cache` (`defaults::<parent>`); Karat M1 membaca DB
-//! setiap request (boot.md §7 butir 4), sehingga hasilnya selalu sama dengan isi `tabDefaultValue`.
+//! Upstream caches the result of `get_defaults_for` in `client_cache` (`defaults::<parent>`); Karat M1 reads the DB
+//! on every request (boot.md §7 item 4), so the result always equals the content of `tabDefaultValue`.
 
 use karat_core::{Ctx, FrappeResult, Value};
 use serde_json::{Map, Value as Json};
 
-/// Satu baris `tabDefaultValue` (`defkey`, `defvalue`).
+/// One `tabDefaultValue` row (`defkey`, `defvalue`).
 pub type DefaultRow = (String, Option<String>);
 
-/// Aturan listify `defaults.py:get_defaults_for` atas baris berurutan `creation`.
+/// The listify rule of `defaults.py:get_defaults_for` on rows ordered by `creation`.
 ///
-/// - Key baru dengan nilai NULL dilewati.
-/// - Key yang muncul lagi: nilai skalar yang berbeda menjadi list, lalu nilai baru ditambahkan bila belum ada
-///   (`d.defvalue not in defaults[key]`; untuk skalar string ini cek substring Python).
+/// - A new key with a NULL value is skipped.
+/// - A key that appears again: a different scalar value becomes a list, then the new value is added if it is not there
+///   yet (`d.defvalue not in defaults[key]`; for a string scalar this is Python's substring check).
 pub fn listify(rows: &[DefaultRow]) -> Map<String, Json> {
     let mut defaults = Map::new();
     for (key, value) in rows {
@@ -25,7 +25,7 @@ pub fn listify(rows: &[DefaultRow]) -> Map<String, Json> {
                 }
                 let contained = match &*existing {
                     Json::Array(items) => items.contains(&new),
-                    // `"b" in "abc"`: substring; nilai None tidak pernah di sini (skalar == None ditangani di atas).
+                    // `"b" in "abc"`: substring; a None value never gets here (scalar == None is handled above).
                     Json::String(s) => match &new {
                         Json::String(n) => s.contains(n.as_str()),
                         _ => false,
@@ -73,7 +73,8 @@ pub async fn get_defaults_for(ctx: &mut Ctx, parent: &str) -> FrappeResult<Map<S
     Ok(listify(&rows))
 }
 
-/// `frappe.defaults.get_defaults(user)`: default global, ditimpa default user, lalu `user` dan `owner`.
+/// `frappe.defaults.get_defaults(user)`: the global defaults, overridden by the user's defaults, then `user` and
+/// `owner`.
 pub async fn get_defaults(ctx: &mut Ctx, user: &str) -> FrappeResult<Map<String, Json>> {
     let mut defaults = get_defaults_for(ctx, "__default").await?;
     for (k, v) in get_defaults_for(ctx, user).await? {
@@ -84,7 +85,7 @@ pub async fn get_defaults(ctx: &mut Ctx, user: &str) -> FrappeResult<Map<String,
     Ok(defaults)
 }
 
-/// `frappe.db.get_default(key)` (`parent='__default'`): elemen pertama bila list.
+/// `frappe.db.get_default(key)` (`parent='__default'`): the first element if it is a list.
 pub async fn get_default(ctx: &mut Ctx, key: &str) -> FrappeResult<Option<Json>> {
     let defaults = get_defaults_for(ctx, "__default").await?;
     Ok(first_of(defaults.get(key)))
@@ -102,7 +103,7 @@ pub fn first_of(v: Option<&Json>) -> Option<Json> {
     }
 }
 
-/// Nilai default sebagai teks (`None` bila tidak ada atau kosong).
+/// Default value as text (`None` if missing or empty).
 pub fn as_text(v: Option<&Json>) -> Option<String> {
     match v {
         Some(Json::String(s)) if !s.is_empty() => Some(s.clone()),
@@ -120,7 +121,7 @@ mod tests {
     }
 
     #[test]
-    fn listify_seperti_get_defaults_for() {
+    fn listify_like_get_defaults_for() {
         let d = listify(&[
             row("a", Some("1")),
             row("b", None),
@@ -134,11 +135,11 @@ mod tests {
     }
 
     #[test]
-    fn listify_substring_dan_null() {
-        // Skalar "abc" lalu "b": beda -> list ["abc"], lalu "b" belum ada -> ditambah.
+    fn listify_substring_and_null() {
+        // Scalar "abc", then "b": different -> list ["abc"], then "b" is not there yet -> added.
         let d = listify(&[row("k", Some("abc")), row("k", Some("b"))]);
         assert_eq!(d["k"], json!(["abc", "b"]));
-        // Nilai yang sudah ada lalu NULL: list berisi None.
+        // An existing value, then NULL: a list that contains None.
         let d = listify(&[row("k", Some("v")), row("k", None)]);
         assert_eq!(d["k"], json!(["v", null]));
     }

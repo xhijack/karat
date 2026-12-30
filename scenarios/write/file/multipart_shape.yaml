@@ -1,24 +1,26 @@
-# FR-API-7, S-HTTP-03 (M4 S10, M4-D9): bentuk body `multipart/form-data` yang diurai oracle (Werkzeug 3.1.9).
-# Upstream: `frappe/app.py:init_request` (`Request.max_form_memory_size = None`, `max_form_parts` 1000) dan
+# FR-API-7, S-HTTP-03 (M4 S10, M4-D9): shapes of the `multipart/form-data` body as the oracle parses them (Werkzeug
+# 3.1.9). Upstream: `frappe/app.py:init_request` (`Request.max_form_memory_size = None`, `max_form_parts` 1000) and
 # `frappe/__init__.py:form_dict` (`args.update(request.form)`), `werkzeug/formparser.py:FormDataParser.parse`
-# (`silent=True`: ValueError menjadi form kosong), `MultiPartParser.parse`, `werkzeug/sansio/multipart.py:
-# MultipartDecoder` (boundary regex, `max_parts` -> RequestEntityTooLarge 413), `werkzeug/http.py:
-# parse_options_header`. Penggema: `frappe.client.get_count` (query `filters` cocok 3 seed, field `filters` body
-# hanya `kt-simple-seed-1`), `ping` (argumen lebih disaring `frappe.call`).
-# - Key ganda: nilai pertama menang; bagian ber-`filename` masuk `request.files`, bukan `form_dict`; key `_` dibuang.
-# - Line break LF saja, preamble/epilog, boundary berkutip dan mimetype huruf besar diterima.
-# - Tanpa boundary, bagian terakhir terpotong, atau bagian tanpa `Content-Disposition`: form kosong tanpa error
-#   (termasuk bagian yang sudah terbaca), jadi hanya `filters` query yang berlaku.
-# - Bagian tanpa parameter `name`: `form_dict` ber-key `None`; `frappe.call(**form_dict)` gagal `TypeError` dan
-#   500-nya lolos ke gunicorn (`log_error_snapshot` -> `sanitized_dict` gagal lagi), juga di REST resource.
-# - 1000 bagian diterima, 1001 bagian 413 halaman Werkzeug.
-# Hanya baca (Administrator; langkah 500 gagal sebelum menulis); gagal terhadap Karat sebelum S10 (S-HTTP-03:
-# multipart dijawab D-4).
+# (`silent=True`: a ValueError becomes an empty form), `MultiPartParser.parse`,
+# `werkzeug/sansio/multipart.py: MultipartDecoder` (boundary regex, `max_parts` -> RequestEntityTooLarge 413),
+# `werkzeug/http.py: parse_options_header`. Echo methods: `frappe.client.get_count` (the query `filters` matches 3
+# seeds, the body field `filters` only `kt-simple-seed-1`), `ping` (extra arguments are filtered by `frappe.call`).
+# - Duplicate key: the first value wins; a part with a `filename` goes into `request.files`, not `form_dict`; the key
+#   `_` is dropped.
+# - LF-only line breaks, preamble/epilogue, a quoted boundary and an uppercase mimetype are accepted.
+# - No boundary, a truncated last part, or a part without `Content-Disposition`: an empty form without an error
+#   (including the parts that were already read), so only the query `filters` applies.
+# - A part without the parameter `name`: `form_dict` has the key `None`; `frappe.call(**form_dict)` fails with
+#   `TypeError` and its 500 escapes to gunicorn (`log_error_snapshot` -> `sanitized_dict` fails again), also on a REST
+#   resource.
+# - 1000 parts are accepted, 1001 parts give the Werkzeug 413 page.
+# Read only (Administrator; the 500 steps fail before writing); it failed against Karat before S10 (S-HTTP-03:
+# multipart was answered with D-4).
 name: write/file/multipart_shape
 as: Administrator
 milestone: M4
 vars:
-  # 1000 bagian minimal (LF saja), semuanya `a`; ditutup langkah masing-masing.
+  # 1000 minimal parts (LF only), all of them `a`; each step adds its own closing.
   p1000: "\
     --b\nContent-Disposition: form-data; name=a\n\n\n--b\nContent-Disposition: form-data; name=a\n\n\n\
     --b\nContent-Disposition: form-data; name=a\n\n\n--b\nContent-Disposition: form-data; name=a\n\n\n\
@@ -522,7 +524,7 @@ vars:
     --b\nContent-Disposition: form-data; name=a\n\n\n--b\nContent-Disposition: form-data; name=a\n\n\n\
     "
 steps:
-  - name: "key ganda nilai pertama, bagian berkas tidak masuk form_dict"
+  - name: "duplicate key uses the first value, file parts do not enter form_dict"
     request:
       method: POST
       path: /api/method/frappe.client.get_count
@@ -531,7 +533,7 @@ steps:
       body: "--XyZ\r\nContent-Disposition: form-data; name=\"filters\"\r\n\r\n{\"name\": \"kt-simple-seed-1\"}\r\n--XyZ\r\nContent-Disposition: form-data; name=\"filters\"\r\n\r\n{}\r\n--XyZ\r\nContent-Disposition: form-data; name=\"filters\"; filename=\"f.json\"\r\n\r\n{}\r\n--XyZ\r\nContent-Disposition: form-data; name=\"_\"\r\n\r\n1\r\n--XyZ--\r\n"
     expect_same: [status, body, raw]
 
-  - name: "hanya bagian berkas bernama filters: query yang berlaku"
+  - name: "only a file part named filters: the query applies"
     request:
       method: POST
       path: /api/method/frappe.client.get_count
@@ -540,7 +542,7 @@ steps:
       body: "--XyZ\r\nContent-Disposition: form-data; name=\"filters\"; filename=\"filters.json\"\r\n\r\n{\"name\": \"kt-simple-seed-1\"}\r\n--XyZ--\r\n"
     expect_same: [status, body, raw]
 
-  - name: "line break LF, preamble, dan epilog"
+  - name: "LF line breaks, preamble, and epilogue"
     request:
       method: POST
       path: /api/method/frappe.client.get_count
@@ -549,7 +551,7 @@ steps:
       body: "preamble\n--XyZ\nContent-Disposition: form-data; name=\"filters\"\n\n{\"name\": \"kt-simple-seed-1\"}\n--XyZ--\nepilog"
     expect_same: [status, body, raw]
 
-  - name: "boundary berkutip dan mimetype huruf besar"
+  - name: "quoted boundary and uppercase mimetype"
     request:
       method: POST
       path: /api/method/frappe.client.get_count
@@ -558,7 +560,7 @@ steps:
       body: "--XyZ\r\nContent-Disposition: form-data; name=\"filters\"\r\n\r\n{\"name\": \"kt-simple-seed-1\"}\r\n--XyZ--\r\n"
     expect_same: [status, body, raw]
 
-  - name: "tanpa boundary: form kosong"
+  - name: "without boundary: empty form"
     request:
       method: POST
       path: /api/method/frappe.client.get_count
@@ -567,7 +569,7 @@ steps:
       body: "--XyZ\r\nContent-Disposition: form-data; name=\"filters\"\r\n\r\n{\"name\": \"kt-simple-seed-1\"}\r\n--XyZ--\r\n"
     expect_same: [status, body, raw]
 
-  - name: "bagian terakhir terpotong: semua bagian dibuang"
+  - name: "last part truncated: all parts dropped"
     request:
       method: POST
       path: /api/method/frappe.client.get_count
@@ -576,7 +578,7 @@ steps:
       body: "--XyZ\r\nContent-Disposition: form-data; name=\"filters\"\r\n\r\n{\"name\": \"kt-simple-seed-1\"}\r\n--XyZ\r\nContent-Disposition: form-data; name=\"x\"\r\n\r\nabc"
     expect_same: [status, body, raw]
 
-  - name: "bagian tanpa Content-Disposition: form kosong"
+  - name: "part without Content-Disposition: empty form"
     request:
       method: POST
       path: /api/method/frappe.client.get_count
@@ -585,7 +587,7 @@ steps:
       body: "--XyZ\r\nContent-Type: text/plain\r\n\r\nabc\r\n--XyZ\r\nContent-Disposition: form-data; name=\"filters\"\r\n\r\n{\"name\": \"kt-simple-seed-1\"}\r\n--XyZ--\r\n"
     expect_same: [status, body, raw]
 
-  - name: "sampah: form kosong"
+  - name: "garbage: empty form"
     request:
       method: POST
       path: /api/method/frappe.client.get_count
@@ -594,7 +596,7 @@ steps:
       body: "bukan multipart"
     expect_same: [status, body, raw]
 
-  - name: "bagian tanpa name: key None lolos ke gunicorn (500)"
+  - name: "part without name: None key reaches gunicorn (500)"
     request:
       method: POST
       path: /api/method/frappe.client.get_count
@@ -603,7 +605,7 @@ steps:
       body: "--XyZ\r\nContent-Disposition: form-data\r\n\r\nabc\r\n--XyZ\r\nContent-Disposition: form-data; name=\"filters\"\r\n\r\n{\"name\": \"kt-simple-seed-1\"}\r\n--XyZ--\r\n"
     expect_same: [status, body, raw]
 
-  - name: "bagian tanpa name di REST resource (500 gunicorn)"
+  - name: "part without name on a REST resource (500 gunicorn)"
     request:
       method: GET
       path: /api/resource/KT Simple
@@ -611,7 +613,7 @@ steps:
       body: "--XyZ\r\nContent-Disposition: form-data\r\n\r\nabc\r\n--XyZ--\r\n"
     expect_same: [status, body, raw]
 
-  - name: "tanpa name: REST v1 create gagal sebelum menulis (500)"
+  - name: "without name: REST v1 create fails before writing (500)"
     request:
       method: POST
       path: /api/resource/KT Simple
@@ -619,7 +621,7 @@ steps:
       body: "--XyZ\r\nContent-Disposition: form-data\r\n\r\nabc\r\n--XyZ\r\nContent-Disposition: form-data; name=\"title\"\r\n\r\ne2e-${uniq}-noname\r\n--XyZ--\r\n"
     expect_same: [status, body, raw]
 
-  - name: "tanpa name: REST v2 create gagal sebelum menulis (500)"
+  - name: "without name: REST v2 create fails before writing (500)"
     request:
       method: POST
       path: /api/v2/document/KT Simple
@@ -627,7 +629,7 @@ steps:
       body: "--XyZ\r\nContent-Disposition: form-data\r\n\r\nabc\r\n--XyZ\r\nContent-Disposition: form-data; name=\"title\"\r\n\r\ne2e-${uniq}-noname\r\n--XyZ--\r\n"
     expect_same: [status, body, raw]
 
-  - name: "tanpa name: v2 count (500)"
+  - name: "without name: v2 count (500)"
     request:
       method: GET
       path: /api/v2/doctype/KT Simple/count
@@ -635,7 +637,7 @@ steps:
       body: "--XyZ\r\nContent-Disposition: form-data\r\n\r\nabc\r\n--XyZ--\r\n"
     expect_same: [status, body, raw]
 
-  - name: "tanpa name: v2 ping tanpa splat (200)"
+  - name: "without name: v2 ping without a splat (200)"
     request:
       method: GET
       path: /api/v2/method/ping
@@ -643,7 +645,7 @@ steps:
       body: "--XyZ\r\nContent-Disposition: form-data\r\n\r\nabc\r\n--XyZ--\r\n"
     expect_same: [status, body, raw]
 
-  - name: "tanpa name: v1 read dan update tidak men-splat (200)"
+  - name: "without name: v1 read and update do not splat (200)"
     request:
       method: GET
       path: /api/resource/KT Simple/kt-simple-seed-1
@@ -651,7 +653,7 @@ steps:
       body: "--XyZ\r\nContent-Disposition: form-data\r\n\r\nabc\r\n--XyZ--\r\n"
     expect_same: [status, body, raw]
 
-  - name: "tanpa name: v1 method dokumen yang tidak ada (404 sebelum splat)"
+  - name: "without name: v1 missing document method (404 before the splat)"
     request:
       method: POST
       path: /api/resource/KT Simple/kt-simple-seed-1
@@ -659,7 +661,7 @@ steps:
       body: "--XyZ\r\nContent-Disposition: form-data\r\n\r\nabc\r\n--XyZ\r\nContent-Disposition: form-data; name=\"run_method\"\r\n\r\nx\r\n--XyZ--\r\n"
     expect_same: [status, body, raw]
 
-  - name: "tanpa name: v1 method dokumen whitelisted gagal di splat (500)"
+  - name: "without name: v1 whitelisted document method fails in the splat (500)"
     request:
       method: POST
       path: /api/resource/KT Simple/kt-simple-seed-1
@@ -667,7 +669,7 @@ steps:
       body: "--XyZ\r\nContent-Disposition: form-data\r\n\r\nabc\r\n--XyZ\r\nContent-Disposition: form-data; name=\"run_method\"\r\n\r\nadd_comment\r\n--XyZ--\r\n"
     expect_same: [status, body, raw]
 
-  - name: "tanpa name: v2 method dokumen yang tidak ada (404 sebelum splat)"
+  - name: "without name: v2 missing document method (404 before the splat)"
     request:
       method: POST
       path: /api/v2/document/KT Simple/kt-simple-seed-1/method/x
@@ -675,7 +677,7 @@ steps:
       body: "--XyZ\r\nContent-Disposition: form-data\r\n\r\nabc\r\n--XyZ--\r\n"
     expect_same: [status, body, raw]
 
-  - name: "tanpa name: v2 method dokumen whitelisted gagal di splat (500)"
+  - name: "without name: v2 whitelisted document method fails in the splat (500)"
     request:
       method: POST
       path: /api/v2/document/KT Simple/kt-simple-seed-1/method/add_comment
@@ -683,7 +685,7 @@ steps:
       body: "--XyZ\r\nContent-Disposition: form-data\r\n\r\nabc\r\n--XyZ--\r\n"
     expect_same: [status, body, raw]
 
-  - name: "tanpa name: v2 RPC ber-doctype, method tidak ada (417 sebelum splat)"
+  - name: "without name: v2 RPC with doctype, missing method (417 before the splat)"
     request:
       method: POST
       path: /api/v2/method/KT Simple/x
@@ -691,7 +693,7 @@ steps:
       body: "--XyZ\r\nContent-Disposition: form-data\r\n\r\nabc\r\n--XyZ--\r\n"
     expect_same: [status, error_shape]
 
-  - name: "1000 bagian diterima"
+  - name: "1000 parts accepted"
     request:
       method: POST
       path: /api/method/ping
@@ -699,7 +701,7 @@ steps:
       body: "${p1000}--b--\n"
     expect_same: [status, body, raw]
 
-  - name: "1001 bagian: 413 Werkzeug"
+  - name: "1001 parts: 413 Werkzeug"
     request:
       method: POST
       path: /api/method/ping

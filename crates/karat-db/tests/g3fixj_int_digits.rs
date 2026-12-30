@@ -1,9 +1,9 @@
-//! G3A-1 (review G3 butir A6, K-M5-47): default Int/Check lebih dari 4.300 digit mengikuti `cint` Python 3.14 oracle
-//! (`frappe/utils/data.py:cint`: `int(s)` menolak > `sys.int_info.default_max_str_digits` digit, `int(float(s))` = inf
-//! -> `OverflowError` -> 0), jadi `DbColumn.get_definition` (`frappe/database/schema.py` 230-231) menulis `DEFAULT 0`
-//! dan DDL berhasil; tepat 4.300 digit tetap ditulis utuh dan MariaDB menolaknya (1067) seperti uji golden G2B-1
-//! (`tests/schema_db.rs`). Bukti sisi upstream: review-g3 tabel verifikasi G3A-1 (OE `custom_v81_bigint int(11) NO
-//! DEFAULT 0`, interpreter oracle `cint('1'*4301)` 0).
+//! G3A-1 (review G3 item A6, K-M5-47): an Int/Check default of more than 4,300 digits follows `cint` of the oracle's
+//! Python 3.14 (`frappe/utils/data.py:cint`: `int(s)` rejects > `sys.int_info.default_max_str_digits` digits,
+//! `int(float(s))` = inf -> `OverflowError` -> 0), so `DbColumn.get_definition` (`frappe/database/schema.py` 230-231)
+//! writes `DEFAULT 0` and the DDL succeeds; exactly 4,300 digits are still written in full and MariaDB rejects them
+//! (1067) like the G2B-1 golden test (`tests/schema_db.rs`). Proof on the upstream side: review-g3, verification table
+//! G3A-1 (OE `custom_v81_bigint int(11) NO DEFAULT 0`, oracle interpreter `cint('1'*4301)` 0).
 //!
 //! ```text
 //! cargo test -p karat-db --test g3fixj_int_digits
@@ -34,7 +34,7 @@ fn ones(n: usize) -> String {
 }
 
 #[test]
-fn definisi_default_lebih_dari_4300_digit() {
+fn default_definition_over_4300_digits() {
     let cases: Vec<(&str, String, String)> = vec![
         ("Int", ones(4301), "int(11) NOT NULL DEFAULT 0".into()),
         ("Check", ones(4301), "tinyint(4) NOT NULL DEFAULT 0".into()),
@@ -75,7 +75,7 @@ fn definisi_default_lebih_dari_4300_digit() {
             );
         }
     }
-    // `default_changed`: `cint` kedua sisi = 0, jadi kolom `DEFAULT 0` tidak diubah lagi tiap sync.
+    // `default_changed`: `cint` of both sides = 0, so a `DEFAULT 0` column is not changed again on every sync.
     let current = CurrentColumn {
         name: "f".into(),
         column_type: "int(11)".into(),
@@ -104,12 +104,12 @@ async fn ctx() -> Option<Ctx> {
     Some(ctx)
 }
 
-/// DDL nyata: kolom default 4.301 digit dibuat dengan `DEFAULT 0`; 4.300 digit ditolak MariaDB 1067. Tabel probe
-/// ber-akhiran pid selalu dibuang.
+/// Real DDL: a column with a 4,301-digit default is created with `DEFAULT 0`; MariaDB rejects 4,300 digits with 1067.
+/// The probe table with a pid suffix is always dropped.
 #[tokio::test]
-async fn ddl_default_lebih_dari_4300_digit() {
+async fn default_ddl_over_4300_digits() {
     let Some(mut ctx) = ctx().await else {
-        eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+        eprintln!("KARAT_TEST_SITES is not set, skipped");
         return;
     };
     let table = format!("karat_g3fixj_int_{}", std::process::id());
@@ -152,7 +152,7 @@ async fn ddl_default_lebih_dari_4300_digit() {
         [("id".into(), String::new()), ("a".into(), "0".into())]
     );
     let err = altered
-        .expect_err("4.300 digit harus ditolak MariaDB")
+        .expect_err("4,300 digits must be rejected by MariaDB")
         .to_string();
     assert!(
         err.contains("1067") || err.contains("Invalid default value"),

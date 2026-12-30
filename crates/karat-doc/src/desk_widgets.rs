@@ -1,31 +1,14 @@
-//! Dokumen widget Desk (FR-DESK-2/6, M4-D6, M4-D18, tahap S5b N7): Number Card, Dashboard Chart, dan Dashboard
+//! Desk widget documents (FR-DESK-2/6, M4-D6, M4-D18, stage S5b N7): Number Card, Dashboard Chart, and Dashboard
 //! Settings.
 //!
-//! - Status registri (ADR 0004): Number Card dan Dashboard Chart `Internal(Load)` untuk `getdoc` workspace (manifest
-//!   `core_controllers.v16.63.1.json`: hook keduanya `autoname`/`on_update`/`validate`, tanpa `onload`), Dashboard
-//!   Settings `Internal(InternalInsert)` untuk insert `create_dashboard_settings` (manifest tanpa hook). Simpan dari
-//!   klien tetap D-4 S-DOC-12.
-//! - `desk/doctype/dashboard_settings/dashboard_settings.py:create_dashboard_settings` (insert lalu commit).
-//! - `utils/dashboard.py:update_last_synced_on` (badan job yang di-enqueue `cache_source`, DEV-29).
+//! - The registry status of all three is in [`crate::dashboards`].
+//! - `desk/doctype/dashboard_settings/dashboard_settings.py:create_dashboard_settings` (insert, then commit).
+//! - `utils/dashboard.py:update_last_synced_on` (body of the job that `cache_source` enqueues, DEV-29).
 
-use crate::controller::{ControllerRegistry, Use};
 use crate::{AsDict, DocState};
 use karat_core::{Ctx, ExcType, FrappeError, FrappeResult, Value};
 use karat_db::query::dbutil;
 use serde_json::Value as Json;
-
-/// DocType yang statusnya diatur modul ini (uji registri `controller.rs`).
-pub const DOCTYPES: [&str; 3] = ["Dashboard Chart", "Dashboard Settings", "Number Card"];
-
-const LOAD: &[Use] = &[Use::Load];
-const INTERNAL_INSERT: &[Use] = &[Use::InternalInsert];
-
-/// Daftarkan status widget di registri bawaan ([`ControllerRegistry::builtin`]).
-pub fn register(reg: &mut ControllerRegistry) {
-    reg.internal("Number Card", LOAD)
-        .internal("Dashboard Chart", LOAD)
-        .internal("Dashboard Settings", INTERNAL_INSERT);
-}
 
 /// `create_dashboard_settings(user)`:
 ///
@@ -38,8 +21,9 @@ pub fn register(reg: &mut ControllerRegistry) {
 ///     return doc
 /// ```
 ///
-/// `user` dari klien apa adanya (tanpa cek izin, seperti upstream). Hasil `Document.__json__` = `as_dict(no_nulls=
-/// True)`; `None` bila sudah ada.
+/// `user` comes from the client as is (without a permission check, like upstream). The result of
+/// `Document.__json__` = `as_dict(no_nulls=
+/// True)`; `None` when it already exists.
 pub async fn create_dashboard_settings(ctx: &mut Ctx, user: &str) -> FrappeResult<Option<Json>> {
     if exists(ctx, "Dashboard Settings", user).await? {
         return Ok(None);
@@ -47,14 +31,14 @@ pub async fn create_dashboard_settings(ctx: &mut Ctx, user: &str) -> FrappeResul
     let mut st = DocState::new_doc(ctx, "Dashboard Settings").await?;
     st.doc.set("name", Value::from(user));
     st.flags.ignore_permissions = true;
-    st.flags.internal_use = Some(Use::InternalInsert);
     crate::lifecycle::insert(ctx, &mut st).await?;
     let doc = crate::as_dict(&st.doc, &st.metas, AsDict { no_nulls: true })?;
     commit(ctx).await?;
     Ok(Some(Json::Object(doc)))
 }
 
-/// `frappe.db.commit()` di tengah handler: item after-commit yang siap dijalankan saat itu (M4-D10).
+/// `frappe.db.commit()` in the middle of the handler: after-commit items that are ready run at that moment
+/// (M4-D10).
 async fn commit(ctx: &mut Ctx) -> FrappeResult<()> {
     ctx.db.commit_and_chain().await?;
     ctx.flush_after_commit().await;
@@ -118,17 +102,5 @@ pub async fn update_last_synced_on(
     match res.map_err(FrappeError::from) {
         Err(e) if e.exc == ExcType::QueryDeadlockError => Ok(()),
         other => other,
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn status_widget() {
-        let mut reg = ControllerRegistry::default();
-        register(&mut reg);
-        assert_eq!(reg.internal_doctypes(), DOCTYPES.to_vec());
     }
 }

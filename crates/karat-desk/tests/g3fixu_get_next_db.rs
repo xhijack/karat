@@ -1,9 +1,10 @@
-//! G3C-1 (G3-fix-u, K-M5-49, DEV-45 diperluas): `frappe.desk.form.utils.get_next` (`desk/form/utils.py:get_next`
-//! 83-146) dengan `sort_field` yang tidak boleh dibaca utuh oleh session user, yaitu field ber-mask tanpa izin unmask
-//! (`masked_note` KT Types) atau field permlevel tak terbaca (`hidden_amount`, permlevel 2), diganti diam-diam dengan
-//! `creation` (arah sama); user ber-izin (`user_sysmgr`) tetap memakai `sort_field` apa adanya. Fixture v5 KT Types:
-//! `masked_note` asc dari `ktt-004` (`0812...`) -> `ktt-006`, `creation` -> `ktt-005`; `hidden_amount` asc dari
-//! `ktt-001` (0) -> `ktt-008`, `creation` -> `ktt-002`. Baca saja. Tanpa `KARAT_TEST_SITES` uji dilewati.
+//! G3C-1 (G3-fix-u, K-M5-49, DEV-45 extended): `frappe.desk.form.utils.get_next` (`desk/form/utils.py:get_next`
+//! 83-146) with a `sort_field` that the session user may not read in full, that is a masked field without unmask
+//! permission (`masked_note` of KT Types) or a field with an unreadable permlevel (`hidden_amount`, permlevel 2),
+//! is silently replaced by `creation` (same direction); a user with permission (`user_sysmgr`) keeps `sort_field`
+//! as is. Fixture v5 KT Types: `masked_note` asc from `ktt-004` (`0812...`) -> `ktt-006`, `creation` -> `ktt-005`;
+//! `hidden_amount` asc from `ktt-001` (0) -> `ktt-008`, `creation` -> `ktt-002`. Read only. Without
+//! `KARAT_TEST_SITES` the tests are skipped.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -38,7 +39,7 @@ async fn get_next(ctx: &mut Ctx, value: &str, sort_field: &str) -> Option<Json> 
         "doctype": "KT Types", "value": value, "prev": "0", "sort_order": "asc", "sort_field": sort_field
     });
     let Json::Object(form) = form else {
-        panic!("form harus objek")
+        panic!("form must be an object")
     };
     let args = spec.bind(&form).unwrap();
     let out = (spec.handler)(ctx, args).await.unwrap();
@@ -47,28 +48,28 @@ async fn get_next(ctx: &mut Ctx, value: &str, sort_field: &str) -> Option<Json> 
 }
 
 #[tokio::test]
-async fn g3fixu_get_next_sort_field_tak_terbaca_diganti_creation() {
+async fn g3fixu_get_next_unreadable_sort_field_replaced_by_creation() {
     let Some(mut ctx) = new_ctx("user_limited@example.com").await else {
-        eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+        eprintln!("KARAT_TEST_SITES is not set, skipped");
         return;
     };
-    // Kontrol: field biasa dan `creation` lewat jalur upstream.
+    // Control: a normal field and `creation` take the upstream path.
     assert_eq!(
         get_next(&mut ctx, "ktt-004", "creation").await,
         Some(json!("ktt-005"))
     );
-    // Ber-mask tanpa izin unmask: urutan nilai asli (ktt-006) tidak boleh terlihat.
+    // Masked without unmask permission: the order of the original values (ktt-006) must not be visible.
     assert_eq!(
         get_next(&mut ctx, "ktt-004", "masked_note").await,
         Some(json!("ktt-005"))
     );
-    // Permlevel 2 tak terbaca: sama.
+    // Unreadable permlevel 2: the same.
     assert_eq!(
         get_next(&mut ctx, "ktt-001", "hidden_amount").await,
         Some(json!("ktt-002"))
     );
 
-    // user_sysmgr (izin mask dan permlevel 2): `sort_field` dipakai apa adanya.
+    // user_sysmgr (mask permission and permlevel 2): `sort_field` is used as is.
     let mut sysmgr = new_ctx("user_sysmgr@example.com").await.unwrap();
     assert_eq!(
         get_next(&mut sysmgr, "ktt-004", "masked_note").await,
@@ -80,15 +81,16 @@ async fn g3fixu_get_next_sort_field_tak_terbaca_diganti_creation() {
     );
 }
 
-/// G4B-3 (G4-fix-u, K-M5-69, review G4): MariaDB mencocokkan identifier kolom tanpa peka huruf menurut lipatan
-/// Unicode-nya (`utf8mb3_general1400_as_ci` di 11.8), jadi ejaan lain nama field tersembunyi tidak boleh melewati
-/// fail-safe: `MASKED_NOTE`, `Masked_Note`, `maſked_note` (U+017F), `HIDDEN_AMOUNT`, `hıdden_amount` (U+0131)
-/// semuanya diganti `creation` untuk `user_limited`; `user_sysmgr` tetap memakai urutan field asli. Ejaan yang tidak
-/// dicocokkan MariaDB (`másked_note`, spasi di akhir) tetap jalur upstream: galat kolom tak dikenal.
+/// G4B-3 (G4-fix-u, K-M5-69, review G4): MariaDB matches column identifiers case-insensitively according to its
+/// Unicode folding (`utf8mb3_general1400_as_ci` in 11.8), so another spelling of a hidden field name must not get
+/// past the fail-safe: `MASKED_NOTE`, `Masked_Note`, `maſked_note` (U+017F), `HIDDEN_AMOUNT`, `hıdden_amount`
+/// (U+0131) are all replaced by `creation` for `user_limited`; `user_sysmgr` keeps the order of the original field.
+/// Spellings that MariaDB does not match (`másked_note`, trailing space) stay on the upstream path: unknown column
+/// error.
 #[tokio::test]
-async fn g4fixu_get_next_ejaan_identifier_mariadb() {
+async fn g4fixu_get_next_mariadb_identifier_spelling() {
     let Some(mut ctx) = new_ctx("user_limited@example.com").await else {
-        eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+        eprintln!("KARAT_TEST_SITES is not set, skipped");
         return;
     };
     for sf in ["MASKED_NOTE", "Masked_Note", "maſked_note"] {
@@ -107,14 +109,14 @@ async fn g4fixu_get_next_ejaan_identifier_mariadb() {
         assert_eq!(
             get_next(&mut ctx, "ktt-004", sf).await,
             Some(json!("ktt-005")),
-            "user_limited sort_field {sf:?} dari ktt-004"
+            "user_limited sort_field {sf:?} from ktt-004"
         );
     }
-    // Field biasa berhuruf besar: bukan field tersembunyi, tetap jalur upstream (MariaDB memakai kolom `title`).
+    // A normal field in upper case: not a hidden field, stays on the upstream path (MariaDB uses the column `title`).
     let title_lower = get_next(&mut ctx, "ktt-004", "title").await;
     assert_eq!(get_next(&mut ctx, "ktt-004", "TITLE").await, title_lower);
 
-    // Ejaan yang tidak dicocokkan MariaDB: kolom tak dikenal seperti upstream (bukan `creation`).
+    // Spellings that MariaDB does not match: unknown column as upstream (not `creation`).
     let mut reg = Registry::new();
     karat_desk::register(&mut reg);
     let spec = reg.get("frappe.desk.form.utils.get_next").unwrap().clone();
@@ -123,7 +125,7 @@ async fn g4fixu_get_next_ejaan_identifier_mariadb() {
             "doctype": "KT Types", "value": "ktt-004", "prev": "0", "sort_order": "asc", "sort_field": sf
         });
         let Json::Object(form) = form else {
-            panic!("form harus objek")
+            panic!("form must be an object")
         };
         let args = spec.bind(&form).unwrap();
         let err = (spec.handler)(&mut ctx, args).await.unwrap_err();

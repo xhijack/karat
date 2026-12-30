@@ -1,0 +1,14 @@
+# Partner of `write/harness/m6_seed` (path order: it runs after it; K-M6-13 item 4). `shared`, so it has no reset of its
+# own: the planted rows are only gone if the harness restores both DBs after a scenario with `seed:`. Repeated requests
+# fill the Server Script map without that script in the cache of the OE workers, for the next `--repeat` round.
+name: write/harness/m6_seed_after
+milestone: M6
+oracle: oe
+steps:
+  - name: the planted script is gone
+    request: { method: GET, path: /api/method/kt6_seed_api }
+    expect_same: [status, body.exc_type]
+    capture:
+      status: { path: status, regex: "^417$" }
+    db_check:
+      - { table: tabServer Script, where: "name = 'kt6-seed-api'" }

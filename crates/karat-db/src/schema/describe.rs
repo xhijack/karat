@@ -1,24 +1,25 @@
-//! Helper skema baca saja (FR-DB-8): port `frappe/database/mariadb/mysqlclient.py` (`get_table_columns_description`
-//! 371-397, `get_column_type` 399-413, `has_index` 415-419, `get_column_index` 421-448, `get_row_size` 534-585).
+//! Read-only schema helpers (FR-DB-8): port of `frappe/database/mariadb/mysqlclient.py`
+//! (`get_table_columns_description` 371-397, `get_column_type` 399-413, `has_index` 415-419, `get_column_index`
+//! 421-448, `get_row_size` 534-585).
 //!
-//! Upstream merangkai nama tabel/kolom ke `SHOW INDEX ... WHERE Column_name = BINARY "<f>"` dan `Key_name = "<k>"`.
-//! Karat membaca `information_schema.STATISTICS` dengan parameter binding (FR-DB-4): baris yang sama (sumber kode
-//! server yang sama dengan `SHOW INDEX`, urutan index), dengan perbandingan `BINARY` untuk kolom dan perbandingan
-//! collation bawaan untuk nama index seperti `SHOW INDEX ... WHERE`.
+//! Upstream puts the table/column names into `SHOW INDEX ... WHERE Column_name = BINARY "<f>"` and `Key_name = "<k>"`.
+//! Karat reads `information_schema.STATISTICS` with parameter binding (FR-DB-4): the same rows (the same server source
+//! code as `SHOW INDEX`, index order), with a `BINARY` comparison for columns and the default collation comparison for
+//! index names, like `SHOW INDEX ... WHERE`.
 
 use crate::{DbError, Row, Tx};
 use karat_core::Value;
 
-/// Satu baris `get_table_columns_description` (`frappe._dict`): `name`, `type`, `default`, `index`, `unique`,
+/// One row of `get_table_columns_description` (`frappe._dict`): `name`, `type`, `default`, `index`, `unique`,
 /// `not_nullable`, `is_generated`.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct CurrentColumn {
     pub name: String,
-    /// `column_type`, mis. `varchar(140)`, `decimal(21,9)`.
+    /// `column_type`, e.g. `varchar(140)`, `decimal(21,9)`.
     pub column_type: String,
-    /// `column_default` apa adanya (`'A'`, `NULL`, `0`, atau None bila SQL NULL).
+    /// `column_default` as it is (`'A'`, `NULL`, `0`, or None if SQL NULL).
     pub default: Option<String>,
-    /// Kolom pertama sebuah index non-unique (termasuk index gabungan).
+    /// First column of a non-unique index (including composite indexes).
     pub index: bool,
     /// `column_key = 'UNI'`.
     pub unique: bool,
@@ -28,7 +29,7 @@ pub struct CurrentColumn {
     pub is_generated: bool,
 }
 
-/// Satu baris index (`SHOW INDEX`): yang dipakai upstream hanya `Key_name`.
+/// One index row (`SHOW INDEX`): upstream only uses `Key_name`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IndexRow {
     pub key_name: String,
@@ -49,7 +50,7 @@ fn flag(row: &Row, key: &str) -> bool {
     karat_core::meta::value_truthy(row.get(key))
 }
 
-/// `frappe.db.get_table_columns_description(table_name)`: query upstream apa adanya (skema = `DATABASE()`).
+/// `frappe.db.get_table_columns_description(table_name)`: upstream's query as it is (schema = `DATABASE()`).
 pub async fn table_columns_description(
     tx: &mut Tx,
     table_name: &str,
@@ -93,8 +94,8 @@ pub async fn table_columns_description(
         .collect())
 }
 
-/// `frappe.db.get_column_type(doctype, column)`: `information_schema.columns.column_type`. None bila kolom tidak ada
-/// (upstream `.run(pluck=True)[0]` -> `IndexError`; pemanggil memetakannya).
+/// `frappe.db.get_column_type(doctype, column)`: `information_schema.columns.column_type`. None if the column does not
+/// exist (upstream `.run(pluck=True)[0]` -> `IndexError`; the caller maps it).
 pub async fn column_type(
     tx: &mut Tx,
     doctype: &str,
@@ -120,7 +121,7 @@ fn index_rows(rows: &[Row]) -> Vec<IndexRow> {
         .collect()
 }
 
-/// `frappe.db.has_index(table_name, index_name)`: baris `SHOW INDEX ... WHERE Key_name='<index>'`.
+/// `frappe.db.has_index(table_name, index_name)`: rows of `SHOW INDEX ... WHERE Key_name='<index>'`.
 pub async fn has_index(tx: &mut Tx, table_name: &str, index_name: &str) -> Result<bool, DbError> {
     let rows = crate::sql(
         tx,
@@ -132,9 +133,9 @@ pub async fn has_index(tx: &mut Tx, table_name: &str, index_name: &str) -> Resul
     Ok(!rows.is_empty())
 }
 
-/// `frappe.db.get_column_index(table_name, fieldname, unique)` (`mysqlclient.py:421-448`): index pertama (urutan
-/// `SHOW INDEX`) yang kolom pertamanya `fieldname` (`BINARY`), `Non_unique = not unique`, bukan FULLTEXT, dan bukan
-/// index gabungan (tidak punya `Seq_in_index = 2`).
+/// `frappe.db.get_column_index(table_name, fieldname, unique)` (`mysqlclient.py:421-448`): the first index (in
+/// `SHOW INDEX` order) whose first column is `fieldname` (`BINARY`), `Non_unique = not unique`, not FULLTEXT, and not a
+/// composite index (has no `Seq_in_index = 2`).
 pub async fn column_index(
     tx: &mut Tx,
     table_name: &str,
@@ -169,7 +170,7 @@ pub async fn column_index(
     Ok(None)
 }
 
-/// Nama index non-unique tabel (`MariaDBTable.alter`: `information_schema.statistics` `DISTINCT index_name`
+/// Names of the table's non-unique indexes (`MariaDBTable.alter`: `information_schema.statistics` `DISTINCT index_name`
 /// `non_unique = 1`).
 pub async fn plain_index_names(tx: &mut Tx, table_name: &str) -> Result<Vec<String>, DbError> {
     let rows = crate::sql(
@@ -182,10 +183,10 @@ pub async fn plain_index_names(tx: &mut Tx, table_name: &str) -> Result<Vec<Stri
     Ok(rows.iter().filter_map(|r| text(r, "index_name")).collect())
 }
 
-/// `frappe.db.get_row_size(doctype)` (`mysqlclient.py:534-585`): perkiraan ukuran baris maksimum dari
-/// `INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'tab<dt>'` **tanpa filter `TABLE_SCHEMA`** seperti upstream
-/// (hasil bergantung hak user DB site; customize.md 2.10, 6.2 butir 16). None bila `SUM` NULL (tabel tidak terlihat:
-/// upstream `int(None)` -> `TypeError`, ditangkap `get_row_size_utilization`).
+/// `frappe.db.get_row_size(doctype)` (`mysqlclient.py:534-585`): estimate of the maximum row size from
+/// `INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'tab<dt>'` **without a `TABLE_SCHEMA` filter**, as upstream (the
+/// result depends on the rights of the site DB user; customize.md 2.10, 6.2 item 16). None if `SUM` is NULL (the table
+/// is not visible: upstream `int(None)` -> `TypeError`, caught by `get_row_size_utilization`).
 pub async fn row_size(tx: &mut Tx, doctype: &str) -> Result<Option<i64>, DbError> {
     let rows = crate::sql(
         tx,

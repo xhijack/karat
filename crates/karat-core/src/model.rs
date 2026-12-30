@@ -1,22 +1,22 @@
-//! Konstanta `frappe.model` dan kerabatnya di satu tempat (FR-META-2, docs/m2/meta.md 1.1, 5.1 butir 1).
+//! The `frappe.model` constants and their relatives in one place (FR-META-2, docs/m2/meta.md 1.1, 5.1 item 1).
 //!
-//! Sumber upstream (tag di UPSTREAM.md):
+//! Upstream sources (tag in UPSTREAM.md):
 //!
 //! - `model/__init__.py`: `data_fieldtypes`, `float_like_fields`, `datetime_fields`, `attachment_fieldtypes`,
 //!   `no_value_fields`, `display_fieldtypes`, `numeric_fieldtypes`, `data_field_options`, `default_fields`,
 //!   `child_table_fields`, `optional_fields`, `table_fields`, `core_doctypes_list`, `log_types`, `std_fields`.
 //! - `model/meta.py`: `DEFAULT_FIELD_LABELS`, `Meta.default_fields`, `Meta.special_doctypes`, `get_default_df`.
 //! - `model/document.py`: `DOCTYPE_TABLE_FIELDS`, `DOCTYPES_FOR_DOCTYPE`, `RESERVED_KEYWORDS`.
-//! - `database/query.py`: `CORE_DOCTYPES` ([`QUERY_CORE_DOCTYPES`], daftar **lain** dari `core_doctypes_list`).
+//! - `database/query.py`: `CORE_DOCTYPES` ([`QUERY_CORE_DOCTYPES`], a **different** list from `core_doctypes_list`).
 //!
-//! Isi dan urutan diuji terhadap keluaran oracle (`tests/model_oracle.rs`, fixture
-//! `tests/data/model_constants.oracle.json`, pembangkit `gen_model_constants.py`). Himpunan Python (`set`,
-//! `frozenset`) ditulis dalam urutan source; pemakai tidak boleh bergantung pada urutannya.
+//! Content and order are tested against the oracle's output (`tests/model_oracle.rs`, fixture
+//! `tests/data/model_constants.oracle.json`, generator `gen_model_constants.py`). Python sets (`set`,
+//! `frozenset`) are written in source order; users must not depend on their order.
 //!
-//! Fieldtype yang tidak dikenal (mis. dari app lain) tidak ada di daftar mana pun: bukan data, bukan no-value.
-//! Pemuatan meta tidak boleh gagal karenanya (docs/m2/meta.md 2.1).
+//! An unknown fieldtype (e.g. from another app) is in none of the lists: not data, not no-value.
+//! Loading a meta must not fail because of it (docs/m2/meta.md 2.1).
 
-/// `frappe.model.data_fieldtypes`: fieldtype yang punya kolom DB.
+/// `frappe.model.data_fieldtypes`: fieldtypes that have a DB column.
 pub const DATA_FIELDTYPES: [&str; 34] = [
     "Currency",
     "Int",
@@ -54,10 +54,10 @@ pub const DATA_FIELDTYPES: [&str; 34] = [
     "JSON",
 ];
 
-/// `frappe.model.float_like_fields` (himpunan).
+/// `frappe.model.float_like_fields` (set).
 pub const FLOAT_LIKE_FIELDS: [&str; 3] = ["Float", "Currency", "Percent"];
 
-/// `frappe.model.datetime_fields` (himpunan).
+/// `frappe.model.datetime_fields` (set).
 pub const DATETIME_FIELDS: [&str; 3] = ["Datetime", "Date", "Time"];
 
 /// `frappe.model.attachment_fieldtypes`.
@@ -79,7 +79,7 @@ pub const NO_VALUE_FIELDS: [&str; 12] = [
     "Vue Component",
 ];
 
-/// `frappe.model.display_fieldtypes`: `no_value_fields` tanpa dua tipe Table.
+/// `frappe.model.display_fieldtypes`: `no_value_fields` without the two Table types.
 pub const DISPLAY_FIELDTYPES: [&str; 10] = [
     "Section Break",
     "Column Break",
@@ -97,10 +97,10 @@ pub const DISPLAY_FIELDTYPES: [&str; 10] = [
 pub const NUMERIC_FIELDTYPES: [&str; 6] =
     ["Currency", "Int", "Long Int", "Float", "Percent", "Check"];
 
-/// `frappe.model.data_field_options`: opsi field Data.
+/// `frappe.model.data_field_options`: options of a Data field.
 pub const DATA_FIELD_OPTIONS: [&str; 6] = ["Email", "Name", "Phone", "URL", "Barcode", "IBAN"];
 
-/// `frappe.model.default_fields` / `DEFAULT_FIELDS` (termasuk `doctype`).
+/// `frappe.model.default_fields` / `DEFAULT_FIELDS` (including `doctype`).
 pub const DEFAULT_FIELDS: [&str; 8] = [
     "doctype",
     "name",
@@ -112,7 +112,7 @@ pub const DEFAULT_FIELDS: [&str; 8] = [
     "idx",
 ];
 
-/// `Meta.default_fields` = `default_fields[1:]` (tanpa `doctype`).
+/// `Meta.default_fields` = `default_fields[1:]` (without `doctype`).
 pub const META_DEFAULT_FIELDS: [&str; 7] = [
     "name",
     "owner",
@@ -132,8 +132,8 @@ pub const OPTIONAL_FIELDS: [&str; 4] = ["_user_tags", "_assign", "_liked_by", "_
 /// `frappe.model.table_fields`.
 pub const TABLE_FIELDS: [&str; 2] = ["Table", "Table MultiSelect"];
 
-/// `frappe.model.core_doctypes_list` / `CORE_DOCTYPES` (dipakai `get_permitted_fields`, `PERMITTED_CORE_DOCTYPES`
-/// di `database/query.py`). Jangan dicampur dengan [`QUERY_CORE_DOCTYPES`].
+/// `frappe.model.core_doctypes_list` / `CORE_DOCTYPES` (used by `get_permitted_fields`, `PERMITTED_CORE_DOCTYPES`
+/// in `database/query.py`). Do not mix up with [`QUERY_CORE_DOCTYPES`].
 pub const CORE_DOCTYPES: [&str; 18] = [
     "DefaultValue",
     "DocType",
@@ -173,7 +173,7 @@ pub const LOG_TYPES: [&str; 14] = [
     "Console Log",
 ];
 
-/// Satu entri `frappe.model.std_fields` (field standar dengan label untuk UI).
+/// One entry of `frappe.model.std_fields` (standard field with a label for the UI).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct StdField {
     pub fieldname: &'static str,
@@ -210,7 +210,7 @@ pub const STD_FIELDS: [StdField; 10] = [
     std_field("docstatus", "Int", "Document Status", None),
 ];
 
-/// `model/meta.py:DEFAULT_FIELD_LABELS` (teks `_lt` tanpa terjemahan; terjemahan M7, S-WWW-03).
+/// `model/meta.py:DEFAULT_FIELD_LABELS` (`_lt` texts without translation; translations are M7, S-WWW-03).
 pub const DEFAULT_FIELD_LABELS: [(&str, &str); 10] = [
     ("name", "ID"),
     ("creation", "Created On"),
@@ -224,7 +224,7 @@ pub const DEFAULT_FIELD_LABELS: [(&str, &str); 10] = [
     ("_assign", "Assigned To"),
 ];
 
-/// `model/document.py:DOCTYPE_TABLE_FIELDS`: child table DocType (fieldname, doctype child), urutan upstream.
+/// `model/document.py:DOCTYPE_TABLE_FIELDS`: the child tables of DocType (fieldname, child doctype), in upstream order.
 pub const DOCTYPE_TABLE_FIELDS: [(&str, &str); 5] = [
     ("fields", "DocField"),
     ("permissions", "DocPerm"),
@@ -233,8 +233,8 @@ pub const DOCTYPE_TABLE_FIELDS: [(&str, &str); 5] = [
     ("states", "DocType State"),
 ];
 
-/// `Meta.special_doctypes` (himpunan): diproses minimal (tanpa property setter, sort, Custom DocPerm,
-/// `is_large_table`); `get_valid_columns` dari kolom tabel.
+/// `Meta.special_doctypes` (set): processed minimally (no property setters, sort, Custom DocPerm,
+/// `is_large_table`); `get_valid_columns` from the table columns.
 pub const SPECIAL_DOCTYPES: [&str; 7] = [
     "DocField",
     "DocPerm",
@@ -245,7 +245,7 @@ pub const SPECIAL_DOCTYPES: [&str; 7] = [
     "DocType State",
 ];
 
-/// `model/document.py:DOCTYPES_FOR_DOCTYPE` (himpunan): DocType dan kelima child-nya.
+/// `model/document.py:DOCTYPES_FOR_DOCTYPE` (set): DocType and its five children.
 pub const DOCTYPES_FOR_DOCTYPE: [&str; 6] = [
     "DocType",
     "DocField",
@@ -255,8 +255,8 @@ pub const DOCTYPES_FOR_DOCTYPE: [&str; 6] = [
     "DocType State",
 ];
 
-/// `database/query.py:CORE_DOCTYPES` (himpunan; `DOCTYPES_FOR_DOCTYPE` + daftar tambahan): urutan default selalu
-/// `creation DESC`, meta tidak dibaca untuk konversi tanggal, hasil tidak di-mask. Berbeda dari
+/// `database/query.py:CORE_DOCTYPES` (set; `DOCTYPES_FOR_DOCTYPE` + an extra list): the default order is always
+/// `creation DESC`, the meta is not read for date conversion, the result is not masked. Different from
 /// [`CORE_DOCTYPES`] (`frappe.model`).
 pub const QUERY_CORE_DOCTYPES: [&str; 14] = [
     "DocType",
@@ -275,9 +275,9 @@ pub const QUERY_CORE_DOCTYPES: [&str; 14] = [
     "Series",
 ];
 
-/// `model/document.py:RESERVED_KEYWORDS` (himpunan): enam nama tetap + `CACHED_PROPERTIES` kelas `Document`
+/// `model/document.py:RESERVED_KEYWORDS` (set): six fixed names + the `CACHED_PROPERTIES` of class `Document`
 /// (`meta`, `permitted_fieldnames`, `_weakref`, `_table_fieldnames`, `_non_computed_table_fieldnames`).
-/// `Document.set`/`init_from_dict` mengabaikan key ini.
+/// `Document.set`/`init_from_dict` ignores these keys.
 pub const RESERVED_KEYWORDS: [&str; 11] = [
     "doctype",
     "flags",
@@ -339,7 +339,7 @@ pub fn is_reserved_keyword(key: &str) -> bool {
     RESERVED_KEYWORDS.contains(&key)
 }
 
-/// `str(DEFAULT_FIELD_LABELS[fieldname])` bila ada.
+/// `str(DEFAULT_FIELD_LABELS[fieldname])` if it exists.
 pub fn default_field_label(fieldname: &str) -> Option<&'static str> {
     DEFAULT_FIELD_LABELS
         .iter()
@@ -347,7 +347,7 @@ pub fn default_field_label(fieldname: &str) -> Option<&'static str> {
         .map(|(_, l)| *l)
 }
 
-/// Hasil `model/meta.py:get_default_df(fieldname)`: `frappe._dict(fieldname, fieldtype[, options])`.
+/// Result of `model/meta.py:get_default_df(fieldname)`: `frappe._dict(fieldname, fieldtype[, options])`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DefaultDf {
     pub fieldname: String,
@@ -355,9 +355,9 @@ pub struct DefaultDf {
     pub options: Option<&'static str>,
 }
 
-/// `model/meta.py:get_default_df`: hanya untuk `default_fields + child_table_fields` (termasuk `doctype`);
-/// `creation`/`modified` Datetime, `idx`/`docstatus` Int, `owner`/`modified_by` Link User, sisanya Data. Field lain
-/// (termasuk `_user_tags`) None.
+/// `model/meta.py:get_default_df`: only for `default_fields + child_table_fields` (including `doctype`);
+/// `creation`/`modified` Datetime, `idx`/`docstatus` Int, `owner`/`modified_by` Link User, the rest Data. Other fields
+/// (including `_user_tags`) give None.
 pub fn get_default_df(fieldname: &str) -> Option<DefaultDf> {
     if !(DEFAULT_FIELDS.contains(&fieldname) || CHILD_TABLE_FIELDS.contains(&fieldname)) {
         return None;
@@ -380,7 +380,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn display_adalah_no_value_tanpa_table() {
+    fn display_is_no_value_without_table() {
         let expect: Vec<&str> = NO_VALUE_FIELDS
             .iter()
             .copied()
@@ -391,7 +391,7 @@ mod tests {
     }
 
     #[test]
-    fn default_df_seperti_upstream() {
+    fn default_df_like_upstream() {
         assert_eq!(get_default_df("_user_tags"), None);
         assert_eq!(get_default_df("title"), None);
         let owner = get_default_df("owner");

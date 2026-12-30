@@ -1,11 +1,11 @@
-# Redis milik Karat (docs/m2/decisions.md M2-D1, keputusan U2): satu server untuk semua instans Karat di server
-# dev ini (karat_dev, karat_difftest, DB pribadi agen). Isolasi lewat prefix kunci upstream `<db_name>|`
-# (utils/redis_wrapper.py:RedisWrapper.make_key), jadi Redis ini TIDAK PERNAH di-FLUSHALL/FLUSHDB; harness hanya
-# menghapus `<db_name>|*` milik DB yang dipulihkan (scripts/harness.sh:flush_karat_redis, M2-D2).
+# Karat's own Redis (docs/m2/decisions.md M2-D1, decision U2): one server for all Karat instances on this dev
+# server (karat_dev, karat_difftest, private DBs of agents). Isolation is by the upstream key prefix `<db_name>|`
+# (utils/redis_wrapper.py:RedisWrapper.make_key), so this Redis is NEVER flushed with FLUSHALL/FLUSHDB; the harness only
+# deletes `<db_name>|*` of the DB being restored (scripts/harness.sh:flush_karat_redis, M2-D2).
 #
-# Terpisah dari Redis oracle (SPEC "Larangan berbagi state") dan dari Redis layanan lain di server ini (6379,
-# 6380, 11000, 13000). Versi mayor sama dengan oracle (redis:7.2). Seperti cache Redis bench upstream
-# (`config/redis_cache.conf`): tanpa persistensi, LRU di atas batas memori.
+# Separate from the oracle's Redis (SPEC "Larangan berbagi state") and from the Redis of other services on this server
+# (6379, 6380, 11000, 13000). The major version is the same as the oracle's (redis:7.2). Like the cache Redis of an
+# upstream bench (`config/redis_cache.conf`): no persistence, LRU above the memory limit.
 #
 #   make redis-up     docker compose -f scripts/redis/compose.yaml up -d --wait
 #   make redis-down   docker compose -f scripts/redis/compose.yaml down

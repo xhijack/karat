@@ -1,0 +1,77 @@
+# Change `autoname` to and from `autoincrement` (doctype.md J8): `doctype.py:validate_autoincrement_autoname` allows it
+# only in a DocType without data, then `DocType.setup_autoincrement_and_sequence` creates the sequence and
+# `change_name_column_type` (`ALTER ... MODIFY name bigint` or `varchar(140)`, without NOT NULL) before `updatedb`.
+name: write/doctype/autoinc_switch
+as: Administrator
+milestone: M6
+isolation: reset
+ddl: true
+db_diff: auto
+headers:
+  Accept: "application/json"
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+  Origin: "${origin}"
+steps:
+  - name: DocType hash
+    request:
+      method: POST
+      path: "/api/resource/DocType"
+      json:
+        doctype: DocType
+        name: KT6 Ganti
+        module: Karat Fixtures V4
+        custom: 1
+        naming_rule: Random
+        autoname: hash
+        fields: [{ fieldname: title, label: Title, fieldtype: Data }]
+    expect_same: [status, body]
+
+  - name: to autoincrement without data
+    request:
+      method: PUT
+      path: "/api/resource/DocType/KT6 Ganti"
+      json: { autoname: autoincrement, naming_rule: Autoincrement }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabDocType, where: "name = 'KT6 Ganti'" }
+
+  - name: first number
+    request: { method: POST, path: "/api/resource/KT6 Ganti", json: { title: a } }
+    expect_same: [status, body]
+    capture:
+      n: { path: body.data.name, regex: "^(1)$" }
+
+  - name: back to hash with data rejected
+    request:
+      method: PUT
+      path: "/api/resource/DocType/KT6 Ganti"
+      json: { autoname: hash, naming_rule: Random }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabDocType, where: "name = 'KT6 Ganti'" }
+
+  - name: data deleted
+    request:
+      method: POST
+      path: "/api/method/frappe.client.delete"
+      json: { doctype: KT6 Ganti, name: "1" }
+    expect_same: [status, headers.content-type, body]
+
+  - name: back to hash without data
+    request:
+      method: PUT
+      path: "/api/resource/DocType/KT6 Ganti"
+      json: { autoname: hash, naming_rule: Random }
+    expect_same: [status, body]
+
+  - name: hash name again
+    request: { method: POST, path: "/api/resource/KT6 Ganti", json: { title: b } }
+    expect_same: [status, body]
+
+  - name: to autoincrement with data rejected
+    request:
+      method: PUT
+      path: "/api/resource/DocType/KT6 Ganti"
+      json: { autoname: autoincrement, naming_rule: Autoincrement }
+    expect_same: [status, body]

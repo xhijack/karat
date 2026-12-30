@@ -1,36 +1,36 @@
-# Temuan review L1c-02 (K26, FR-DOC-7; tahap S22). `frappe/model/naming.py:set_new_name` cabang UUID memvalidasi
-# nama klien dengan `UUID(doc.name)`; `uuid.UUID.__init__` memanggil `int(hex, 16)`, dan `int()` CPython lebih dulu
-# menormalkan digit desimal Unicode (Nd: `０` fullwidth, `٠` Arab-Indik) ke ASCII, jadi nama itu sah. Nama disimpan
-# apa adanya, sehingga tanpa `title` validasi mandatory gagal lebih dulu (417), dan dengan `title` MariaDB menolak
-# INSERT ke kolom uuid (1292, OperationalError 500; pesan memuat nama DB, jadi hanya status dan jenis yang
-# dibandingkan). Huruf hex fullwidth (`ａ`) bukan Nd: `InvalidUUIDValue`. Tidak ada dokumen yang tercipta.
+# Review finding L1c-02 (K26, FR-DOC-7; stage S22). The UUID branch of `frappe/model/naming.py:set_new_name` validates
+# the client name with `UUID(doc.name)`; `uuid.UUID.__init__` calls `int(hex, 16)`, and CPython's `int()` first
+# normalises Unicode decimal digits (Nd: `０` fullwidth, `٠` Arabic-Indic) to ASCII, so that name is valid. The name is
+# stored as it is, so without `title` the mandatory validation fails first (417), and with `title` MariaDB rejects the
+# INSERT into the uuid column (1292, OperationalError 500; the message holds the DB name, so only the status and type
+# are compared). Fullwidth hex letters (`ａ`) are not Nd: `InvalidUUIDValue`. No document is created.
 name: write/naming/review_uuid_unicode_digits
 as: Administrator
 milestone: M3
 isolation: shared
 steps:
-  - name: digit fullwidth tanpa title (MandatoryError)
+  - name: fullwidth digits without title (MandatoryError)
     request:
       method: POST
       path: /api/resource/KT UUID
       json: { name: "０1a231e7-bee8-7000-8000-000000000e2e" }
     expect_same: [status, body]
 
-  - name: digit Arab-Indik tanpa title (MandatoryError)
+  - name: Arabic-Indic digits without title (MandatoryError)
     request:
       method: POST
       path: /api/resource/KT UUID
       json: { name: "٠1a231e7-bee8-7000-8000-000000000e2e" }
     expect_same: [status, body]
 
-  - name: digit fullwidth dengan title (OperationalError 1292 dari MariaDB)
+  - name: fullwidth digits with title (OperationalError 1292 from MariaDB)
     request:
       method: POST
       path: /api/resource/KT UUID
       json: { name: "０1a231e7-bee8-7000-8000-000000000e2e", title: "e2e-${uniq}-ruud" }
     expect_same: [status, body.exc_type]
 
-  - name: huruf hex fullwidth (InvalidUUIDValue)
+  - name: fullwidth hex letters (InvalidUUIDValue)
     request:
       method: POST
       path: /api/resource/KT UUID

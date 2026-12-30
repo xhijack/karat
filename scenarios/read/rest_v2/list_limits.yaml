@@ -1,6 +1,6 @@
-# Paging v2 (api/v2.py:document_list): start = cint(start), limit = cint(limit) (default hanya bila key absen),
-# query LIMIT limit+1, has_next_page = len(data) > limit, data[:limit] (slice Python): limit kosong/abc/0 -> LIMIT 1
-# dan [], limit -1 -> tanpa LIMIT tanpa baris terakhir, -2 -> TypeError, start negatif -> TypeError.
+# v2 paging (api/v2.py:document_list): start = cint(start), limit = cint(limit) (the default only when the key is
+# absent), query LIMIT limit+1, has_next_page = len(data) > limit, data[:limit] (Python slice): limit empty/abc/0 ->
+# LIMIT 1 and [], limit -1 -> no LIMIT and without the last row, -2 -> TypeError, negative start -> TypeError.
 name: read/rest_v2/list_limits
 as: Administrator
 milestone: M2
@@ -14,7 +14,7 @@ steps:
       query: { filters: '[["name","like","kt-m2-00%"]]', order_by: name asc, limit: "0" }
     expect_same: [status, raw]
 
-  - name: limit kosong
+  - name: empty limit
     request:
       method: GET
       path: /api/v2/document/KT%20Simple
@@ -28,7 +28,7 @@ steps:
       query: { filters: '[["name","like","kt-m2-00%"]]', order_by: name asc, limit: abc }
     expect_same: [status, raw]
 
-  - name: limit -1 semua kecuali terakhir
+  - name: limit -1 all except the last
     request:
       method: GET
       path: /api/v2/document/KT%20Simple
@@ -49,7 +49,7 @@ steps:
       query: { start: "-1", limit: "1" }
     expect_same: [status, body, raw]
 
-  - name: start abc menjadi 0
+  - name: start abc becomes 0
     request:
       method: GET
       path: /api/v2/document/KT%20Simple

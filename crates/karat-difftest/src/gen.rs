@@ -1,23 +1,23 @@
-//! Generator skenario matriks operator × fieldtype (docs/m2/plan.md S10, docs/m2/infra.md 7.4):
-//! `karat-difftest gen` dan `gen --check`.
+//! Generator of the operator × fieldtype matrix scenarios (docs/m2/plan.md S10, docs/m2/infra.md 7.4):
+//! `karat-difftest gen` and `gen --check`.
 //!
-//! Spesifikasi `crates/karat-difftest/matrix/read-filter.yaml` memetakan setiap entri `files` (operator, target
-//! fieldtype, user opsional, daftar nilai) ke satu file `scenarios/<out>/<op>_<target>[_<user>].yaml` berkepala
-//! [`GENERATED_MARK`]. Setiap nilai menjadi tiga langkah, satu per jalur mesin query upstream:
-//! `frappe.desk.reportview.get` (`database/query.py` mode `db_query_compat`, filter 4 elemen gaya Desk),
-//! `frappe.client.get_list` (`model/qb_query.py:DatabaseQuery.execute`), dan `GET /api/resource/<dt>`
-//! (`api/v1.py:document_list` → `frappe.client.get_list`). Semua langkah dibatasi `restrict` target supaya stabil
-//! di oracle hidup (data riset/e2e).
+//! The specification `crates/karat-difftest/matrix/read-filter.yaml` maps every `files` entry (operator, target
+//! fieldtype, optional user, list of values) to one file `scenarios/<out>/<op>_<target>[_<user>].yaml` headed by
+//! [`GENERATED_MARK`]. Every value becomes three steps, one per upstream query engine path:
+//! `frappe.desk.reportview.get` (`database/query.py` in `db_query_compat` mode, 4-element filters as in Desk),
+//! `frappe.client.get_list` (`model/qb_query.py:DatabaseQuery.execute`), and `GET /api/resource/<dt>`
+//! (`api/v1.py:document_list` → `frappe.client.get_list`). All steps are limited by the target's `restrict` so that
+//! they are stable on a live oracle (research/e2e data).
 //!
-//! Spesifikasi kedua (`kind: meta`, `crates/karat-difftest/matrix/read-meta.yaml`, docs/m2/plan.md S14) memetakan
-//! daftar DocType snapshot ke file `scenarios/<out>/<stem>[_<n>].yaml` berisi satu langkah per DocType:
-//! `frappe.desk.form.load.getdoctype` (`desk/form/load.py:getdoctype` → `get_meta_bundle`, `FormMeta.as_dict`)
-//! atau `GET /api/v2/doctype/<dt>/meta` (`api/v2.py:get_meta` → `Meta.as_dict(no_nulls=True)`). [`Spec`] memilih
-//! jenisnya dari key `kind` (bawaan `filter`).
+//! The second specification (`kind: meta`, `crates/karat-difftest/matrix/read-meta.yaml`, docs/m2/plan.md S14) maps
+//! the DocType list of the snapshot to files `scenarios/<out>/<stem>[_<n>].yaml` with one step per DocType:
+//! `frappe.desk.form.load.getdoctype` (`desk/form/load.py:getdoctype` → `get_meta_bundle`, `FormMeta.as_dict`) or
+//! `GET /api/v2/doctype/<dt>/meta` (`api/v2.py:get_meta` → `Meta.as_dict(no_nulls=True)`). [`Spec`] picks the kind
+//! from the key `kind` (default `filter`).
 //!
-//! Teks YAML dibangun [`scenario_yaml`]: key tingkat atas dan langkah gaya blok, nilai gaya flow JSON (JSON adalah
-//! YAML yang sah), lalu di-parse ulang dan dibandingkan ketat dengan nilai asalnya sehingga keluarannya pasti
-//! sama dengan yang dimaksud. `gen --check` (tahap CI `rust`) membandingkan hasil dengan file yang ter-commit.
+//! The YAML text is built by [`scenario_yaml`]: top-level keys and steps in block style, values in JSON flow style
+//! (JSON is valid YAML), then parsed again and compared strictly with the original value, so that the output is
+//! certain to be what was meant. `gen --check` (CI stage `rust`) compares the result with the committed files.
 
 use crate::diff::strict_eq;
 use crate::encode::uri_component;
@@ -30,19 +30,19 @@ use serde_json::{Map, Value, json};
 use std::collections::{BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 
-/// Batas jumlah file matriks (docs/m2/plan.md bagian 5: `read/filter/` ≤ 40).
+/// Limit on the number of matrix files (docs/m2/plan.md section 5: `read/filter/` ≤ 40).
 pub const MAX_FILES: usize = 40;
 
-/// Path spesifikasi bawaan, relatif terhadap root repo.
+/// Path of the default specification, relative to the repo root.
 pub const DEFAULT_MATRIX: &str = "crates/karat-difftest/matrix/read-filter.yaml";
 
-/// Spesifikasi meta bawaan (docs/m2/plan.md S14: `read/meta/getdoctype_all_{1..4}`, `meta_v2_all`).
+/// Default meta specification (docs/m2/plan.md S14: `read/meta/getdoctype_all_{1..4}`, `meta_v2_all`).
 pub const DEFAULT_META_MATRIX: &str = "crates/karat-difftest/matrix/read-meta.yaml";
 
-/// Semua spesifikasi yang dibangkitkan `karat-difftest gen` tanpa `--matrix`.
+/// All specifications that `karat-difftest gen` generates without `--matrix`.
 pub const DEFAULT_SPECS: &[&str] = &[DEFAULT_MATRIX, DEFAULT_META_MATRIX];
 
-/// Spesifikasi generator, dipilih dari key `kind` (`filter` bila tidak ada, `meta`).
+/// Generator specification, chosen by the key `kind` (`filter` when absent, `meta`).
 #[derive(Debug, Clone)]
 pub enum Spec {
     Filter(Matrix),
@@ -61,7 +61,7 @@ impl Spec {
         })
     }
 
-    /// Parse teks spesifikasi; `kind` dibuang sebelum struktur ber-`deny_unknown_fields` dibaca.
+    /// Parse the specification text; `kind` is removed before the structs with `deny_unknown_fields` are read.
     pub fn parse(text: &str) -> Result<Self, serde_yaml_ng::Error> {
         let mut v: serde_yaml_ng::Value = serde_yaml_ng::from_str(text)?;
         let kind = v
@@ -72,12 +72,12 @@ impl Spec {
             None | Some("filter") => serde_yaml_ng::from_value(v).map(Spec::Filter),
             Some("meta") => serde_yaml_ng::from_value(v).map(Spec::Meta),
             Some(other) => Err(serde::de::Error::custom(format!(
-                "kind `{other}` tidak dikenal (filter, meta)"
+                "unknown kind `{other}` (filter, meta)"
             ))),
         }
     }
 
-    /// Subdirektori keluaran relatif terhadap root skenario.
+    /// Output subdirectory relative to the scenario root.
     pub fn out(&self) -> &str {
         match self {
             Spec::Filter(m) => &m.out,
@@ -93,24 +93,24 @@ impl Spec {
     }
 }
 
-/// Spesifikasi meta (`kind: meta`): satu langkah per DocType per file.
+/// Meta specification (`kind: meta`): one step per DocType per file.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct MetaMatrix {
-    /// Subdirektori keluaran relatif terhadap root skenario, mis. `read/meta`.
+    /// Output subdirectory relative to the scenario root, e.g. `read/meta`.
     pub out: String,
     pub milestone: String,
     #[serde(default)]
     pub headers: IndexMap<String, String>,
-    /// Nama DocType (unik, urutan langkah).
+    /// DocType names (unique, in step order).
     pub doctypes: Vec<String>,
-    /// Kelompok bernama (himpunan bagian `doctypes`) untuk `only`/`exclude` file.
+    /// Named groups (subsets of `doctypes`) for `only`/`exclude` of a file.
     #[serde(default)]
     pub groups: IndexMap<String, Vec<String>>,
     pub files: Vec<MetaFile>,
 }
 
-/// Endpoint meta yang diminta setiap langkah.
+/// The meta endpoint that every step requests.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum MetaEndpoint {
@@ -123,34 +123,34 @@ pub enum MetaEndpoint {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct MetaFile {
-    /// Nama file tanpa `.yaml`; bila `parts` > 1 diberi akhiran `_1`..`_<parts>`.
+    /// File name without `.yaml`; with `parts` > 1 it gets the suffix `_1`..`_<parts>`.
     pub stem: String,
     pub endpoint: MetaEndpoint,
-    /// Jumlah file: daftar DocType dibagi rata berurutan.
+    /// Number of files: the DocType list is split evenly, in order.
     #[serde(default = "one")]
     pub parts: usize,
-    /// User login harness; kosong = Administrator.
+    /// Harness login user; empty = Administrator.
     #[serde(default)]
     pub user: Option<String>,
-    /// Hanya DocType di kelompok ini (urutan `doctypes`).
+    /// Only the DocTypes in this group (in `doctypes` order).
     #[serde(default)]
     pub only: Option<String>,
-    /// DocType di kelompok ini dilewati.
+    /// The DocTypes in this group are skipped.
     #[serde(default)]
     pub exclude: Option<String>,
-    /// `deviation` setiap langkah (docs/deviations.md): memaafkan seluruh selisih langkah.
+    /// `deviation` of every step (docs/deviations.md): forgives all differences of the step.
     #[serde(default)]
     pub deviation: Option<String>,
-    /// `ignore` setiap langkah: key body tak deterministik di oracle yang dibuang dari kedua sisi, mis.
-    /// `body.data.links[*].added` (DEV-22) untuk v2 meta; sisa langkah tetap ketat.
+    /// `ignore` of every step: body keys that are not deterministic on the oracle and are dropped from both sides, e.g.
+    /// `body.data.links[*].added` (DEV-22) for the v2 meta; the rest of the step stays strict.
     #[serde(default)]
     pub ignore: Vec<crate::scenario::Ignore>,
-    /// Catatan tambahan untuk deskripsi.
+    /// Extra note for the description.
     #[serde(default)]
     pub note: Option<String>,
-    /// `listdir_order` per DocType (K12): nilai yang urutannya berasal dari `os.listdir`, mis. `__templates`
-    /// DocType yang direktorinya punya dua template HTML atau lebih (`desk/form/meta.py:FormMeta.add_html_templates`).
-    /// DocType wajib termasuk pilihan file ini.
+    /// `listdir_order` per DocType (K12): values whose order comes from `os.listdir`, e.g. `__templates` of a
+    /// DocType whose directory has two or more HTML templates (`desk/form/meta.py:FormMeta.add_html_templates`).
+    /// The DocType must be part of this file's selection.
     #[serde(default)]
     pub listdir_order: IndexMap<String, Vec<crate::scenario::ListdirOrder>>,
 }
@@ -159,8 +159,8 @@ fn one() -> usize {
     1
 }
 
-/// Bagi `items` menjadi tepat `parts` potongan berurutan yang ukurannya berselisih paling banyak satu (potongan
-/// awal lebih panjang). `parts` harus 1..=`items.len()`.
+/// Split `items` into exactly `parts` consecutive pieces whose sizes differ by at most one (the first pieces are
+/// longer). `parts` must be 1..=`items.len()`.
 fn split_even<T>(items: &[T], parts: usize) -> Vec<&[T]> {
     let (base, extra) = (items.len() / parts, items.len() % parts);
     let mut out = Vec::with_capacity(parts);
@@ -174,28 +174,28 @@ fn split_even<T>(items: &[T], parts: usize) -> Vec<&[T]> {
 }
 
 impl MetaMatrix {
-    /// Bangkitkan semua file. `source` adalah path spesifikasi yang disebut di kepala file.
+    /// Generate all files. `source` is the specification path that the file header names.
     pub fn generate(&self, source: &str) -> Result<Generated, GenError> {
         if milestone_rank(&self.milestone).is_none() {
             return Err(GenError::Spec(format!(
-                "milestone `{}` tidak valid",
+                "invalid milestone `{}`",
                 self.milestone
             )));
         }
         let out = self.out.trim_matches('/');
         if out.is_empty() || out.split('/').any(|s| s.is_empty() || s == "..") {
-            return Err(GenError::Spec(format!("out `{}` tidak valid", self.out)));
+            return Err(GenError::Spec(format!("invalid out `{}`", self.out)));
         }
         if self.doctypes.is_empty() {
-            return Err(GenError::Spec("daftar doctypes kosong".into()));
+            return Err(GenError::Spec("doctypes list is empty".into()));
         }
         let mut seen = HashSet::new();
         for dt in &self.doctypes {
             if dt.trim().is_empty() || dt.contains("${") {
-                return Err(GenError::Spec(format!("DocType `{dt}` tidak valid")));
+                return Err(GenError::Spec(format!("invalid DocType `{dt}`")));
             }
             if !seen.insert(dt.as_str()) {
-                return Err(GenError::Spec(format!("DocType `{dt}` ganda")));
+                return Err(GenError::Spec(format!("duplicate DocType `{dt}`")));
             }
         }
         for (g, members) in &self.groups {
@@ -203,17 +203,17 @@ impl MetaMatrix {
             for dt in members {
                 if !seen.contains(dt.as_str()) {
                     return Err(GenError::Spec(format!(
-                        "kelompok `{g}`: DocType `{dt}` tidak ada di doctypes"
+                        "group `{g}`: DocType `{dt}` is not in doctypes"
                     )));
                 }
                 if !in_group.insert(dt.as_str()) {
-                    return Err(GenError::Spec(format!("kelompok `{g}`: `{dt}` ganda")));
+                    return Err(GenError::Spec(format!("group `{g}`: duplicate `{dt}`")));
                 }
             }
         }
         let mut generated = Generated::default();
         let header =
-            format!("{GENERATED_MARK}: karat-difftest gen; jangan diedit (sumber: {source})");
+            format!("{GENERATED_MARK}: karat-difftest gen; do not edit (source: {source})");
         for f in &self.files {
             let selected = self.select(f)?;
             if let Some(dt) = f
@@ -222,13 +222,13 @@ impl MetaMatrix {
                 .find(|dt| !selected.iter().any(|s| s == *dt))
             {
                 return Err(GenError::Spec(format!(
-                    "{}: listdir_order DocType `{dt}` tidak termasuk pilihan file",
+                    "{}: listdir_order DocType `{dt}` is not in the file's selection",
                     f.stem
                 )));
             }
             if f.parts == 0 || f.parts > selected.len() {
                 return Err(GenError::Spec(format!(
-                    "{}: parts {} tidak valid untuk {} DocType",
+                    "{}: parts {} is invalid for {} DocTypes",
                     f.stem,
                     f.parts,
                     selected.len()
@@ -240,11 +240,11 @@ impl MetaMatrix {
                     .chars()
                     .all(|c| c.is_ascii_alphanumeric() || c == '_')
             {
-                return Err(GenError::Spec(format!("stem `{}` tidak valid", f.stem)));
+                return Err(GenError::Spec(format!("invalid stem `{}`", f.stem)));
             }
             let user = f.user.as_deref().unwrap_or("Administrator");
             if default_password(user).is_none() {
-                return Err(GenError::Spec(format!("user `{user}` tidak dikenal")));
+                return Err(GenError::Spec(format!("unknown user `{user}`")));
             }
             for (i, chunk) in split_even(&selected, f.parts).into_iter().enumerate() {
                 let stem = if f.parts == 1 {
@@ -254,7 +254,7 @@ impl MetaMatrix {
                 };
                 let rel = format!("{out}/{stem}");
                 if generated.files.contains_key(&format!("{rel}.yaml")) {
-                    return Err(GenError::Spec(format!("file `{rel}` ganda")));
+                    return Err(GenError::Spec(format!("duplicate file `{rel}`")));
                 }
                 let sc = self.scenario(&rel, f, user, chunk, i + 1);
                 let text = scenario_yaml(&[header.as_str()], &sc)?;
@@ -264,13 +264,13 @@ impl MetaMatrix {
         Ok(generated)
     }
 
-    /// DocType untuk satu file: `doctypes` disaring `only`/`exclude`, urutan tetap.
+    /// The DocTypes of one file: `doctypes` filtered by `only`/`exclude`, order kept.
     fn select(&self, f: &MetaFile) -> Result<Vec<String>, GenError> {
         let group = |name: &str| -> Result<HashSet<&str>, GenError> {
             self.groups
                 .get(name)
                 .map(|g| g.iter().map(String::as_str).collect())
-                .ok_or_else(|| GenError::Spec(format!("{}: kelompok `{name}` tidak ada", f.stem)))
+                .ok_or_else(|| GenError::Spec(format!("{}: group `{name}` does not exist", f.stem)))
         };
         let only = f.only.as_deref().map(group).transpose()?;
         let exclude = f.exclude.as_deref().map(group).transpose()?;
@@ -304,15 +304,18 @@ impl MetaMatrix {
                 "GET /api/v2/doctype/<dt>/meta (api/v2.py:get_meta → Meta.as_dict(no_nulls=True))"
             }
         };
-        let mut scope = format!("Semua DocType snapshot ({} DocType)", self.doctypes.len());
+        let mut scope = format!(
+            "All DocTypes of the snapshot ({} DocTypes)",
+            self.doctypes.len()
+        );
         if let Some(g) = &f.only {
-            scope.push_str(&format!(", hanya kelompok `{g}`"));
+            scope.push_str(&format!(", only group `{g}`"));
         }
         if let Some(g) = &f.exclude {
-            scope.push_str(&format!(", tanpa kelompok `{g}`"));
+            scope.push_str(&format!(", without group `{g}`"));
         }
         let mut desc = format!(
-            "{scope}, bagian {part}/{} ({} DocType, `{first}`..`{last}`): {what}.",
+            "{scope}, part {part}/{} ({} DocTypes, `{first}`..`{last}`): {what}.",
             f.parts,
             chunk.len()
         );
@@ -378,30 +381,30 @@ impl MetaMatrix {
 
 #[derive(Debug, thiserror::Error)]
 pub enum GenError {
-    #[error("gagal membaca {path}: {source}")]
+    #[error("failed to read {path}: {source}")]
     Io {
         path: PathBuf,
         source: std::io::Error,
     },
-    #[error("matriks tidak valid {path}: {source}")]
+    #[error("invalid matrix {path}: {source}")]
     Yaml {
         path: PathBuf,
         source: serde_yaml_ng::Error,
     },
-    #[error("matriks: {0}")]
+    #[error("matrix: {0}")]
     Spec(String),
-    #[error("YAML `{name}` tidak bolak-balik: {detail}")]
+    #[error("YAML `{name}` does not round-trip: {detail}")]
     Roundtrip { name: String, detail: String },
 }
 
-/// Spesifikasi matriks (`matrix/read-filter.yaml`).
+/// Matrix specification (`matrix/read-filter.yaml`).
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Matrix {
-    /// Subdirektori keluaran relatif terhadap root skenario, mis. `read/filter`.
+    /// Output subdirectory relative to the scenario root, e.g. `read/filter`.
     pub out: String,
     pub milestone: String,
-    /// `page_length`/`limit_page_length` setiap langkah (lebih besar dari jumlah baris target).
+    /// `page_length`/`limit_page_length` of every step (larger than the number of target rows).
     pub limit: u32,
     #[serde(default)]
     pub headers: IndexMap<String, String>,
@@ -409,15 +412,15 @@ pub struct Matrix {
     pub files: Vec<MatrixFile>,
 }
 
-/// Satu keluarga fieldtype: field yang difilter dan kolom yang dikembalikan.
+/// One fieldtype family: the field that is filtered and the columns that are returned.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct MatrixTarget {
     pub doctype: String,
     pub field: String,
-    /// Fieldtype untuk deskripsi (mis. `Data`, `Link User`).
+    /// Fieldtype for the description (e.g. `Data`, `Link User`).
     pub fieldtype: String,
-    /// Pembatas `[field, operator, nilai]` yang selalu di-AND (filter pertama).
+    /// The limit `[field, operator, value]` that is always ANDed (the first filter).
     pub restrict: (String, String, String),
     pub fields: Vec<String>,
 }
@@ -427,16 +430,16 @@ pub struct MatrixTarget {
 pub struct MatrixFile {
     pub op: String,
     pub target: String,
-    /// User login harness; kosong = Administrator.
+    /// Harness login user; empty = Administrator.
     #[serde(default)]
     pub user: Option<String>,
     pub values: Vec<Value>,
-    /// Catatan tambahan untuk deskripsi.
+    /// Extra note for the description.
     #[serde(default)]
     pub note: Option<String>,
 }
 
-/// Hasil generator: path relatif root skenario → isi file.
+/// Generator result: path relative to the scenario root → file content.
 #[derive(Debug, Clone, Default)]
 pub struct Generated {
     pub files: IndexMap<String, String>,
@@ -454,32 +457,32 @@ impl Matrix {
         })
     }
 
-    /// Bangkitkan semua file. `source` adalah path spesifikasi yang disebut di kepala file.
+    /// Generate all files. `source` is the specification path that the file header names.
     pub fn generate(&self, source: &str) -> Result<Generated, GenError> {
         if milestone_rank(&self.milestone).is_none() {
             return Err(GenError::Spec(format!(
-                "milestone `{}` tidak valid",
+                "invalid milestone `{}`",
                 self.milestone
             )));
         }
         if self.files.len() > MAX_FILES {
             return Err(GenError::Spec(format!(
-                "{} file melebihi batas {MAX_FILES} (docs/m2/plan.md bagian 5)",
+                "{} files exceed the limit {MAX_FILES} (docs/m2/plan.md section 5)",
                 self.files.len()
             )));
         }
         let out = self.out.trim_matches('/');
         if out.is_empty() || out.split('/').any(|s| s.is_empty() || s == "..") {
-            return Err(GenError::Spec(format!("out `{}` tidak valid", self.out)));
+            return Err(GenError::Spec(format!("invalid out `{}`", self.out)));
         }
         let mut generated = Generated::default();
         for f in &self.files {
             let (rel, sc) = self.scenario(out, f)?;
             if generated.files.contains_key(&rel) {
-                return Err(GenError::Spec(format!("file `{rel}` ganda")));
+                return Err(GenError::Spec(format!("duplicate file `{rel}`")));
             }
             let header =
-                format!("{GENERATED_MARK}: karat-difftest gen; jangan diedit (sumber: {source})");
+                format!("{GENERATED_MARK}: karat-difftest gen; do not edit (source: {source})");
             let text = scenario_yaml(&[header.as_str()], &sc)?;
             generated.files.insert(format!("{rel}.yaml"), text);
         }
@@ -494,16 +497,16 @@ impl Matrix {
         let t = self
             .targets
             .get(&f.target)
-            .ok_or_else(|| GenError::Spec(format!("target `{}` tidak ada", f.target)))?;
+            .ok_or_else(|| GenError::Spec(format!("target `{}` does not exist", f.target)))?;
         if f.values.is_empty() {
             return Err(GenError::Spec(format!(
-                "`{} {}` tanpa nilai",
+                "`{} {}` has no values",
                 f.op, f.target
             )));
         }
         let user = f.user.as_deref().unwrap_or("Administrator");
         if default_password(user).is_none() {
-            return Err(GenError::Spec(format!("user `{user}` tidak dikenal")));
+            return Err(GenError::Spec(format!("unknown user `{user}`")));
         }
         let mut stem = format!("{}_{}", op_slug(&f.op), f.target);
         if user != "Administrator" {
@@ -513,8 +516,8 @@ impl Matrix {
         let rel = format!("{out}/{stem}");
         let (rf, rop, rv) = &t.restrict;
         let mut desc = format!(
-            "Matriks filter `{}` × {} ({}.{}) lewat reportview.get (db_query_compat, filter 4 elemen), \
-             frappe.client.get_list, dan /api/resource (qb); dibatasi `{rf} {rop} {rv}`.",
+            "Filter matrix `{}` × {} ({}.{}) through reportview.get (db_query_compat, 4-element filter), \
+             frappe.client.get_list, and /api/resource (qb); restricted to `{rf} {rop} {rv}`.",
             f.op, t.fieldtype, t.doctype, t.field
         );
         if let Some(n) = &f.note {
@@ -534,7 +537,7 @@ impl Matrix {
         for v in &f.values {
             let shown = v.to_string();
             if !seen.insert(shown.clone()) {
-                return Err(GenError::Spec(format!("{rel}: nilai {shown} ganda")));
+                return Err(GenError::Spec(format!("{rel}: duplicate value {shown}")));
             }
             steps.extend(self.steps_for(t, &f.op, v, &shown));
         }
@@ -601,7 +604,7 @@ impl Matrix {
     }
 }
 
-/// Nama file untuk operator (`=` → `eq`, `not in` → `not_in`, `=<` → `lte2`).
+/// File name for an operator (`=` → `eq`, `not in` → `not_in`, `=<` → `lte2`).
 pub fn op_slug(op: &str) -> String {
     match op {
         "=" => "eq".into(),
@@ -629,13 +632,13 @@ pub fn op_slug(op: &str) -> String {
     }
 }
 
-/// Akhiran nama file untuk user uji (`user_limited@example.com` → `limited`).
+/// File name suffix for a test user (`user_limited@example.com` → `limited`).
 pub fn user_slug(user: &str) -> String {
     let local = user.split('@').next().unwrap_or(user);
     local.strip_prefix("user_").unwrap_or(local).to_owned()
 }
 
-/// `${` di nilai data ditulis `$${` (template harness, `template.rs`), supaya terkirim apa adanya.
+/// `${` in a data value is written as `$${` (harness template, `template.rs`), so that it is sent as is.
 pub fn escape_template(v: &Value) -> Value {
     match v {
         Value::String(s) if s.contains("${") => Value::String(s.replace("${", "$${")),
@@ -653,7 +656,7 @@ const RESERVED: &[&str] = &[
     "null", "true", "false", "yes", "no", "on", "off", "y", "n", "inf", "nan", "infinity",
 ];
 
-/// String yang aman ditulis tanpa kutip, juga di dalam konteks flow.
+/// Strings that are safe to write without quotes, also inside a flow context.
 fn is_plain(s: &str) -> bool {
     let mut chars = s.chars();
     let Some(first) = chars.next() else {
@@ -670,12 +673,12 @@ fn is_plain(s: &str) -> bool {
 fn scalar_text(v: &Value) -> String {
     match v {
         Value::String(s) if is_plain(s) => s.clone(),
-        // Kutip JSON adalah kutip ganda YAML yang sah (escape JSON ⊂ escape YAML).
+        // JSON quotes are valid YAML double quotes (JSON escapes ⊂ YAML escapes).
         other => other.to_string(),
     }
 }
 
-/// Nilai gaya flow: array `[a, b]`, objek `{k: v}`, skalar plain atau JSON.
+/// Value in flow style: array `[a, b]`, object `{k: v}`, plain or JSON scalar.
 pub fn flow(v: &Value) -> String {
     match v {
         Value::Array(a) => format!("[{}]", a.iter().map(flow).collect::<Vec<_>>().join(", ")),
@@ -690,8 +693,8 @@ pub fn flow(v: &Value) -> String {
     }
 }
 
-/// Teks YAML skenario: baris komentar, key tingkat atas, langkah (`request` dengan satu key per baris), lalu
-/// diperiksa bolak-balik (parse ulang harus sama persis, termasuk urutan key dan int vs float).
+/// YAML text of a scenario: comment lines, top-level keys, steps (`request` with one key per line), then
+/// checked with a round trip (parsing again must give exactly the same, including key order and int vs float).
 pub fn scenario_yaml(comments: &[&str], sc: &Map<String, Value>) -> Result<String, GenError> {
     let name = sc
         .get("name")
@@ -714,7 +717,7 @@ pub fn scenario_yaml(comments: &[&str], sc: &Map<String, Value>) -> Result<Strin
                     let Value::Object(step) = step else {
                         return Err(GenError::Roundtrip {
                             name,
-                            detail: "langkah bukan objek".into(),
+                            detail: "step is not an object".into(),
                         });
                     };
                     for (i, (sk, sv)) in step.iter().enumerate() {
@@ -755,20 +758,20 @@ pub fn scenario_yaml(comments: &[&str], sc: &Map<String, Value>) -> Result<Strin
     if !strict_eq(&back, &Value::Object(sc.clone())) {
         return Err(GenError::Roundtrip {
             name,
-            detail: format!("hasil parse berbeda: {back}"),
+            detail: format!("parse result differs: {back}"),
         });
     }
     Ok(out)
 }
 
-/// Selisih antara hasil generator dan isi direktori keluaran.
+/// Differences between the generator result and the content of the output directory.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct GenDiff {
-    /// File yang belum ada.
+    /// Files that do not exist yet.
     pub missing: Vec<String>,
-    /// File yang isinya berbeda.
+    /// Files whose content differs.
     pub changed: Vec<String>,
-    /// File berkepala [`GENERATED_MARK`] di direktori keluaran yang tidak lagi dibangkitkan.
+    /// Files headed by [`GENERATED_MARK`] in the output directory that are no longer generated.
     pub stale: Vec<String>,
 }
 
@@ -778,7 +781,7 @@ impl GenDiff {
     }
 }
 
-/// File berkepala [`GENERATED_MARK`] di `<root>/<out>` (path relatif root, berurutan).
+/// Files headed by [`GENERATED_MARK`] in `<root>/<out>` (paths relative to the root, sorted).
 fn existing_generated(root: &Path, out: &str) -> Result<BTreeSet<String>, GenError> {
     let dir = root.join(out);
     let mut found = BTreeSet::new();
@@ -809,7 +812,7 @@ fn existing_generated(root: &Path, out: &str) -> Result<BTreeSet<String>, GenErr
     Ok(found)
 }
 
-/// Bandingkan hasil generator dengan isi `root`.
+/// Compare the generator result with the content of `root`.
 pub fn diff_tree(root: &Path, out: &str, generated: &Generated) -> Result<GenDiff, GenError> {
     let mut d = GenDiff::default();
     for (rel, text) in &generated.files {
@@ -829,8 +832,8 @@ pub fn diff_tree(root: &Path, out: &str, generated: &Generated) -> Result<GenDif
     Ok(d)
 }
 
-/// Tulis hasil generator ke `root` dan hapus file hasil generator yang tidak lagi dibangkitkan. File tulisan
-/// tangan (tanpa [`GENERATED_MARK`]) tidak pernah disentuh.
+/// Write the generator result to `root` and delete generated files that are no longer generated. Hand-written
+/// files (without [`GENERATED_MARK`]) are never touched.
 pub fn write_tree(root: &Path, out: &str, generated: &Generated) -> Result<GenDiff, GenError> {
     let d = diff_tree(root, out, generated)?;
     for rel in d.missing.iter().chain(&d.changed) {
@@ -855,7 +858,7 @@ pub fn write_tree(root: &Path, out: &str, generated: &Generated) -> Result<GenDi
     Ok(d)
 }
 
-/// Validasi hasil generator seperti `--check` (skema, nama = path, user, path `expect_same`).
+/// Validate the generator result as `--check` does (schema, name = path, user, `expect_same` paths).
 pub fn validate_generated(generated: &Generated, ctx: &ValidateCtx) -> Result<(), GenError> {
     let mut loaded = Vec::new();
     for (rel, text) in &generated.files {
@@ -942,7 +945,7 @@ files:
         let sc: Scenario = serde_yaml_ng::from_str(text).unwrap();
         assert_eq!(sc.name, "read/filter/eq_data");
         assert_eq!(sc.user(), "Administrator");
-        // 7 nilai × 3 jalur.
+        // 7 values × 3 paths.
         assert_eq!(sc.steps.len(), 21);
         let form = sc.steps[0].request.form.as_ref().unwrap();
         assert_eq!(
@@ -953,7 +956,7 @@ files:
             ])
         );
         assert_eq!(form["order_by"], json!("`tabKT Simple`.`name` asc"));
-        // `${` di-escape untuk template harness; angka tetap angka (int vs float).
+        // `${` is escaped for the harness template; numbers stay numbers (int vs float).
         let q = sc.steps[13].request.query.as_ref().unwrap();
         assert_eq!(q["filters"][1][2], json!("x$${y}"));
         let q = sc.steps[16].request.query.as_ref().unwrap();
@@ -1020,12 +1023,12 @@ files:
             Spec::parse("out: read/filter\nmilestone: M2\nlimit: 1\ntargets: {}\nfiles: []\n")
                 .unwrap()
         else {
-            panic!("bukan filter");
+            panic!("not a filter");
         };
         assert_eq!(m.out, "read/filter");
         assert!(matches!(meta_spec(), Spec::Meta(_)));
         assert!(Spec::parse("kind: lain\nout: x\n").is_err());
-        // deny_unknown_fields tetap berlaku setelah `kind` dibuang.
+        // deny_unknown_fields still applies after `kind` is removed.
         assert!(
             Spec::parse("kind: meta\nout: x\nmilestone: M2\ndoctypes: [A]\nfiles: []\nx: 1\n")
                 .is_err()
@@ -1049,7 +1052,7 @@ files:
             ]
         );
         validate_generated(&generated, &ValidateCtx::default()).unwrap();
-        // 7 DocType dibagi 3: 3, 2, 2; v2 tanpa kelompok links 5, hanya links 2.
+        // 7 DocTypes split by 3: 3, 2, 2; v2 without the links group 5, links only 2.
         let lens: Vec<_> = names
             .iter()
             .map(|n| {
@@ -1086,15 +1089,15 @@ files:
         assert!(v2.steps.iter().all(|s| s.deviation.is_none()));
         let links: Scenario =
             serde_yaml_ng::from_str(&generated.files["read/meta/meta_v2_links.yaml"]).unwrap();
-        // Urutan `doctypes`, bukan urutan kelompok.
+        // The order of `doctypes`, not the order of the group.
         let names: Vec<_> = links.steps.iter().map(|s| s.name.as_str()).collect();
         assert_eq!(names, ["DocType", "User"]);
-        // RULE2-2: tanpa `deviation` (selisih lain tetap FAIL), hanya `added` yang dibuang.
+        // RULE2-2: without `deviation` (other differences are still a FAIL), only `added` is dropped.
         assert!(links.steps.iter().all(|s| s.deviation.is_none()
             && s.ignore.len() == 1
             && s.ignore[0].path == "body.data.links[*].added"
             && s.ignore[0].deviation == "DEV-22"));
-        // K12: `listdir_order` hanya di langkah DocType yang disebut.
+        // K12: `listdir_order` only in the step of the DocType that is named.
         let all: Vec<Scenario> = (1..=3)
             .map(|i| {
                 serde_yaml_ng::from_str(
@@ -1118,7 +1121,7 @@ files:
     #[test]
     fn invalid_meta_spec_is_rejected() {
         let Spec::Meta(base) = meta_spec() else {
-            panic!("bukan meta");
+            panic!("not a meta");
         };
         let mut m = base.clone();
         m.doctypes.push("Note".into());
@@ -1142,10 +1145,10 @@ files:
         m.groups.insert("x".into(), vec!["Nope".into()]);
         assert!(m.generate("m").is_err());
         let mut m = base.clone();
-        // Kelompok 2 DocType tidak bisa dibagi 3.
+        // A group of 2 DocTypes cannot be split by 3.
         m.files[2].parts = 3;
         assert!(m.generate("m").is_err());
-        // listdir_order untuk DocType di luar pilihan file.
+        // listdir_order for a DocType outside the file's selection.
         let mut m = base.clone();
         let e = m.files[0].listdir_order.shift_remove("Note").unwrap();
         m.files[2].listdir_order.insert("Note".into(), e);
@@ -1160,7 +1163,7 @@ files:
         let root = std::env::temp_dir().join(format!("karat-gen-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(root.join("read/filter")).unwrap();
-        // File tulisan tangan dan file hasil generator lama.
+        // A hand-written file and an old generated file.
         std::fs::write(root.join("read/filter/manual.yaml"), "name: x\n").unwrap();
         std::fs::write(
             root.join("read/filter/old.yaml"),

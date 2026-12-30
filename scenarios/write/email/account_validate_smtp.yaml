@@ -1,0 +1,116 @@
+# FR-JOB-4 (M6 S11b): SMTP session when an outgoing Email Account is saved (`email_account.py:validate_smtp_conn`,
+# `validate_dsn`; `frappe/email/smtp.py:SMTPServer.session`). The sink (`karat-difftest smtp-sink`) accepts only the
+# password `Karat#Sink1`, so a step that passes proves that the password arrives intact, also after it was stored
+# encrypted in `__Auth`. TLS errors are not here: their text comes from OpenSSL in the oracle and from rustls in Karat
+# (DEV-70), tested by `karat-email/tests/m6s11_smtp.rs`. reset: writes Email Account, __Auth, and Version.
+name: write/email/account_validate_smtp
+as: Administrator
+milestone: M6
+isolation: reset
+headers:
+  Accept: application/json
+  Origin: "${origin}"
+  X-Requested-With: XMLHttpRequest
+vars:
+  akun: KT S11b Sandi
+steps:
+  - name: correct password, DSN not supported by the server
+    request:
+      method: POST
+      path: /api/method/frappe.client.insert
+      json:
+        doc:
+          doctype: Email Account
+          email_account_name: "${akun}"
+          email_id: kt-s11b-sandi@example.com
+          enable_outgoing: 1
+          password: "Karat#Sink1"
+          smtp_server: "${smtp_host}"
+          smtp_port: "${smtp_port}"
+          dsn_notify_type: FAILURE
+    expect_same: [status, body]
+
+  - name: saving again uses the stored password
+    request:
+      method: POST
+      path: /api/method/frappe.client.set_value
+      json: { doctype: Email Account, name: "${akun}", fieldname: footer, value: "<p>Kaki</p>" }
+    expect_same: [status, body]
+
+  - name: another login_id is still accepted
+    request:
+      method: POST
+      path: /api/method/frappe.client.set_value
+      json: { doctype: Email Account, name: "${akun}", fieldname: { login_id_is_different: 1, login_id: pengguna-lain } }
+    expect_same: [status, body]
+
+  - name: wrong password
+    request:
+      method: POST
+      path: /api/method/frappe.client.set_value
+      json: { doctype: Email Account, name: "${akun}", fieldname: password, value: "bukan-sandi" }
+    expect_same: [status, body]
+
+  - name: old password unchanged after the failed save
+    request:
+      method: POST
+      path: /api/method/frappe.client.set_value
+      json: { doctype: Email Account, name: "${akun}", fieldname: footer, value: "" }
+    expect_same: [status, body]
+
+  - name: STARTTLS requested but not offered
+    request:
+      method: POST
+      path: /api/method/frappe.client.set_value
+      json: { doctype: Email Account, name: "${akun}", fieldname: use_tls, value: 1 }
+    expect_same: [status, body]
+
+  - name: port closed, no password on localhost is still connected to
+    request:
+      method: POST
+      path: /api/method/frappe.client.insert
+      json:
+        doc:
+          doctype: Email Account
+          email_account_name: KT S11b Tertutup
+          email_id: kt-s11b-tertutup@example.com
+          enable_outgoing: 1
+          no_smtp_authentication: 1
+          smtp_server: localhost
+          smtp_port: "9"
+    expect_same: [status, body]
+
+  - name: password given without smtp_server
+    request:
+      method: POST
+      path: /api/method/frappe.client.insert
+      json:
+        doc:
+          doctype: Email Account
+          email_account_name: KT S11b Tanpa Server
+          email_id: kt-s11b-tanpa-server@example.com
+          enable_outgoing: 1
+          password: "Karat#Sink1"
+    expect_same: [status, body]
+
+  - name: account awaiting a password is saved without an SMTP session
+    request:
+      method: POST
+      path: /api/method/frappe.client.insert
+      json:
+        doc:
+          doctype: Email Account
+          email_account_name: KT S11b Menunggu
+          email_id: kt-s11b-menunggu@example.com
+          enable_outgoing: 1
+          awaiting_password: 1
+          smtp_server: "${smtp_host}"
+          smtp_port: "${smtp_port}"
+    expect_same: [status, body]
+
+  - name: set_email_password with a wrong password
+    request:
+      method: POST
+      path: /api/method/frappe.email.doctype.email_account.email_account.set_email_password
+      json: { email_account: KT S11b Menunggu, password: "bukan-sandi" }
+    expect_same: [status, body]

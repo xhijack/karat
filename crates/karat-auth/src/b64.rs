@@ -1,26 +1,27 @@
-//! `base64.b64decode(s)` dan `base64.urlsafe_b64decode(s)` Python (CPython 3.14 oracle, `validate=False`):
-//! `_bytes_from_decode_data` lalu `binascii.a2b_base64` mode non-strict (docs/m2/auth.md 2.10, jebakan 5).
+//! Python's `base64.b64decode(s)` and `base64.urlsafe_b64decode(s)` (the oracle's CPython 3.14, `validate=False`):
+//! `_bytes_from_decode_data` and then `binascii.a2b_base64` in non-strict mode (docs/m2/auth.md 2.10, pitfall 5).
 //!
-//! Aturan yang terlihat dari luar (diuji terhadap 400 masukan oracle, `tests/data/b64_cases.oracle.json`):
+//! Rules visible from outside (tested against 400 oracle inputs, `tests/data/b64_cases.oracle.json`):
 //!
-//! - masukan `str` non-ASCII: `ValueError` (bukan `binascii.Error`), di `validate_auth` ditelan menjadi 401;
-//! - karakter di luar alfabet base64 dibuang;
-//! - `=` hanya dihitung sebagai padding bila posisi dalam kuartet >= 2; karakter data berikutnya me-reset hitungan
-//!   padding dan decode berlanjut (`"YQ==YQ=="` = `b"a\x06\x10"`);
-//! - di akhir: sisa satu karakter data atau sisa dua/tiga karakter dengan padding kurang adalah `binascii.Error`.
+//! - non-ASCII `str` input: `ValueError` (not `binascii.Error`), which `validate_auth` swallows into a 401;
+//! - characters outside the base64 alphabet are dropped;
+//! - `=` only counts as padding when its position in the quartet is >= 2; the next data character resets the padding
+//!   count and decoding goes on (`"YQ==YQ=="` = `b"a\x06\x10"`);
+//! - at the end: a remainder of one data character, or of two/three characters with too little padding, is a
+//!   `binascii.Error`.
 
-/// Kegagalan decode, dibedakan menurut kelas exception Python.
+/// Decode failure, distinguished by Python exception class.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum PyB64Error {
     /// `ValueError: string argument should contain only ASCII characters`.
     #[error("string argument should contain only ASCII characters")]
     NonAscii,
-    /// `binascii.Error` (`Incorrect padding` atau jumlah karakter data 1 lebih dari kelipatan 4).
+    /// `binascii.Error` (`Incorrect padding`, or a number of data characters that is 1 more than a multiple of 4).
     #[error("Incorrect padding")]
     Binascii,
 }
 
-/// Nilai 6-bit karakter alfabet base64 standar.
+/// The 6-bit value of a character of the standard base64 alphabet.
 fn sextet(b: u8) -> Option<u8> {
     match b {
         b'A'..=b'Z' => Some(b - b'A'),
@@ -32,8 +33,8 @@ fn sextet(b: u8) -> Option<u8> {
     }
 }
 
-/// `base64.b64decode(s)` untuk `s` berupa `str` yang byte-nya diberikan apa adanya (header werkzeug dibaca
-/// latin-1, jadi setiap byte >= 0x80 adalah karakter non-ASCII).
+/// `base64.b64decode(s)` for an `s` that is a `str` whose bytes are given as is (the werkzeug header is read as
+/// latin-1, so every byte >= 0x80 is a non-ASCII character).
 pub fn py_b64decode(input: &[u8]) -> Result<Vec<u8>, PyB64Error> {
     if !input.is_ascii() {
         return Err(PyB64Error::NonAscii);
@@ -41,8 +42,8 @@ pub fn py_b64decode(input: &[u8]) -> Result<Vec<u8>, PyB64Error> {
     a2b_base64(input)
 }
 
-/// `base64.urlsafe_b64decode(b)` untuk masukan `bytes` (tanpa cek ASCII; byte di luar alfabet dibuang):
-/// `-`/`_` diterjemahkan ke `+`/`/` lalu `binascii.a2b_base64`. Dipakai Fernet (`encode(txt)` memberi bytes).
+/// `base64.urlsafe_b64decode(b)` for `bytes` input (no ASCII check; bytes outside the alphabet are dropped):
+/// `-`/`_` are translated to `+`/`/` and then `binascii.a2b_base64`. Used by Fernet (`encode(txt)` gives bytes).
 pub fn py_urlsafe_b64decode(input: &[u8]) -> Result<Vec<u8>, PyB64Error> {
     let translated: Vec<u8> = input
         .iter()
@@ -111,20 +112,20 @@ mod tests {
         b.iter().map(|x| format!("{x:02x}")).collect()
     }
 
-    /// 400 masukan dari `base64.b64decode` CPython 3.14 oracle (`tests/data/gen_b64_cases.py`).
+    /// 400 inputs from `base64.b64decode` of the oracle's CPython 3.14 (`tests/data/gen_b64_cases.py`).
     #[test]
-    fn sama_dengan_python_oracle() {
+    fn matches_python_oracle() {
         let raw = include_str!("../tests/data/b64_cases.oracle.json");
         let cases: Vec<(String, Option<String>)> = serde_json::from_str(raw).unwrap();
         assert_eq!(cases.len(), 400);
         for (input, want) in cases {
             let got = py_b64decode(input.as_bytes()).ok().map(|b| hex(&b));
-            assert_eq!(got, want, "masukan {input:?}");
+            assert_eq!(got, want, "input {input:?}");
         }
     }
 
     #[test]
-    fn contoh_auth_md() {
+    fn auth_md_examples() {
         assert_eq!(py_b64decode(b"YQ==YQ==").unwrap(), b"a\x06\x10");
         assert_eq!(py_b64decode(b"Y=Tpi").unwrap(), b"a:b");
         assert_eq!(py_b64decode(b"YTpi====").unwrap(), b"a:b");
@@ -139,7 +140,7 @@ mod tests {
     fn urlsafe() {
         // base64.urlsafe_b64encode(b"\xfb\xff") == b"-_8="
         assert_eq!(py_urlsafe_b64decode(b"-_8=").unwrap(), b"\xfb\xff");
-        // bytes: byte non-ASCII dibuang seperti karakter asing lain.
+        // bytes: non-ASCII bytes are dropped like any other foreign character.
         assert_eq!(py_urlsafe_b64decode(b"-_\xe98=").unwrap(), b"\xfb\xff");
         assert_eq!(py_b64decode(b"-_8="), Err(PyB64Error::Binascii));
     }

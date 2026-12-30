@@ -1,18 +1,18 @@
-# Daftar dan baca File per user (FR-API-6, FR-PERM-6, M4-D9, S11; files.md 2.5): hook
-# `core/doctype/file/file.py:get_permission_query_conditions` (File publik, File tak terlampir milik sendiri, File
-# terlampir ke DocType terbaca terbuka, klausa EXISTS per DocType `if_owner`/User Permission) dan `has_permission`
-# (pemilik, DocShare, dokumen terlampir) lewat REST v1, `frappe.client.get_list`/`get_count`,
-# `frappe.desk.reportview.get`, `getdoc`, `handler.py:download_file`, dan `frappe/core/api/file.py`
-# (`get_attached_images`, `get_files_in_folder`, `get_files_by_search_text`). Hanya seed v4 `kt4-file-*` (filter nama,
-# folder `Home/kt4-folder`, teks `kt4-`) supaya unggahan `e2e-` agen lain di oracle hidup tidak ikut. user_limited dan
-# user_perm lewat token API (K-G1-6).
+# List and read of File per user (FR-API-6, FR-PERM-6, M4-D9, S11; files.md 2.5): the hook
+# `core/doctype/file/file.py:get_permission_query_conditions` (public Files, own unattached Files, Files attached to a
+# DocType with open read, EXISTS clause per DocType with `if_owner`/User Permission) and `has_permission` (owner,
+# DocShare, attached document) through REST v1, `frappe.client.get_list`/`get_count`, `frappe.desk.reportview.get`,
+# `getdoc`, `handler.py:download_file`, and `frappe/core/api/file.py` (`get_attached_images`, `get_files_in_folder`,
+# `get_files_by_search_text`). Only the v4 seeds `kt4-file-*` (name filter, folder `Home/kt4-folder`, text `kt4-`) so
+# that `e2e-` uploads of other agents on the live oracle are not included. user_limited and user_perm go through an API
+# token (K-G1-6).
 name: read/file/perm_list
 milestone: M4
 vars:
   limited: "token ktlimitedkey001:ktlimitedsec001"
   perm: "token ktpermkey000001:ktpermsec000001"
 steps:
-  - name: REST v1 daftar File seed user_limited
+  - name: REST v1 list seed Files user_limited
     request:
       method: GET
       path: /api/resource/File
@@ -24,7 +24,7 @@ steps:
       headers: { Authorization: "${limited}" }
     expect_same: [status, body]
 
-  - name: REST v1 daftar File seed user_perm (User Permission KT Simple)
+  - name: REST v1 list seed Files user_perm (User Permission KT Simple)
     request:
       method: GET
       path: /api/resource/File
@@ -36,7 +36,7 @@ steps:
       headers: { Authorization: "${perm}" }
     expect_same: [status, body]
 
-  - name: get_count File privat user_limited
+  - name: get_count private Files user_limited
     request:
       method: GET
       path: /api/method/frappe.client.get_count
@@ -71,27 +71,27 @@ steps:
       headers: { Authorization: "${limited}" }
     expect_same: [status, body]
 
-  - name: GET File milik sendiri
+  - name: GET own File
     request: { method: GET, path: /api/resource/File/kt4-file-limited, headers: { Authorization: "${limited}" } }
     expect_same: [status, body]
 
-  - name: GET File privat Administrator 403
+  - name: GET private File of Administrator 403
     request: { method: GET, path: /api/resource/File/kt4-file-admin-only, headers: { Authorization: "${limited}" } }
     expect_same: [status, body.exc_type, body._server_messages]
 
-  - name: GET File terlampir KT Restricted 403
+  - name: GET File attached to KT Restricted 403
     request: { method: GET, path: /api/resource/File/kt4-file-restricted, headers: { Authorization: "${limited}" } }
     expect_same: [status, body.exc_type]
 
-  - name: GET File privat user lain 403
+  - name: GET private File of another user 403
     request: { method: GET, path: /api/resource/File/kt4-file-limited, headers: { Authorization: "${perm}" } }
     expect_same: [status, body.exc_type]
 
-  - name: GET File terlampir KT Attach dalam User Permission user_perm
+  - name: GET File attached to KT Attach within the User Permission of user_perm
     request: { method: GET, path: /api/resource/File/kt4-file-private, headers: { Authorization: "${perm}" } }
     expect_same: [status, body]
 
-  - name: getdoc File milik sendiri
+  - name: getdoc own File
     request:
       method: GET
       path: /api/method/frappe.desk.form.load.getdoc
@@ -108,7 +108,7 @@ steps:
     expect_same: [status, body]
     unordered: ["body.message.kt4-attach-1"]
 
-  - name: get_attached_images lewat path lama dan names teks JSON
+  - name: get_attached_images through the old path and names as JSON text
     request:
       method: GET
       path: /api/method/frappe.core.doctype.file.file.get_attached_images
@@ -133,7 +133,7 @@ steps:
       headers: { Authorization: "${limited}" }
     expect_same: [status, body]
 
-  - name: get_files_by_search_text teks seed
+  - name: get_files_by_search_text seed text
     request:
       method: GET
       path: /api/method/frappe.core.api.file.get_files_by_search_text
@@ -141,7 +141,7 @@ steps:
       headers: { Authorization: "${limited}" }
     expect_same: [status, body]
 
-  - name: get_files_by_search_text kosong
+  - name: get_files_by_search_text empty
     request:
       method: GET
       path: /api/method/frappe.core.api.file.get_files_by_search_text
@@ -149,7 +149,7 @@ steps:
       headers: { Authorization: "${limited}" }
     expect_same: [status, body]
 
-  - name: download_file berkas privat milik sendiri
+  - name: download_file own private file
     request:
       method: GET
       path: /api/method/download_file
@@ -157,7 +157,7 @@ steps:
       headers: { Authorization: "${limited}" }
     expect_same: [status, raw, headers.content-type, headers.content-disposition, headers.cache-control]
 
-  - name: download_file berkas privat user lain 403
+  - name: download_file private file of another user 403
     request:
       method: GET
       path: /api/method/frappe.handler.download_file
@@ -165,7 +165,7 @@ steps:
       headers: { Authorization: "${perm}" }
     expect_same: [status, body.exc_type, body._server_messages]
 
-  - name: download_file Guest berkas publik lewat override file_manager
+  - name: download_file Guest public file through the file_manager override
     request:
       method: GET
       path: /api/method/frappe.utils.file_manager.download_file
@@ -173,7 +173,7 @@ steps:
       headers: { Cookie: "" }
     expect_same: [status, raw, headers.content-type, headers.content-disposition]
 
-  - name: download_file Guest berkas privat 403
+  - name: download_file Guest private file 403
     request:
       method: GET
       path: /api/method/frappe.core.doctype.file.file.download_file
@@ -181,7 +181,7 @@ steps:
       headers: { Cookie: "" }
     expect_same: [status, body.exc_type]
 
-  - name: download_file varian huruf menyajikan isi File yang lolos izin
+  - name: download_file case variant serves the content of the File that passes the permission check
     request:
       method: GET
       path: /api/method/download_file
@@ -189,7 +189,7 @@ steps:
       headers: { Authorization: "${limited}" }
     expect_same: [status, raw, headers.content-disposition]
 
-  - name: download_file tanpa file_url
+  - name: download_file without file_url
     request:
       method: GET
       path: /api/method/download_file

@@ -1,33 +1,34 @@
-//! Subset `ast.literal_eval` untuk `karat set-config -p` (`frappe/commands/utils.py:set_config`, cli.md 2.3): nilai
-//! literal Python yang hasilnya bisa ditulis `json.dumps` config site.
+//! A subset of `ast.literal_eval` for `karat set-config -p` (`frappe/commands/utils.py:set_config`, cli.md 2.3): Python
+//! literal values whose result can be written by the site config's `json.dumps`.
 //!
-//! Didukung: string (`'..'`, `".."`, prefiks `u`/`r`/`R`, escape `\\ \' \" \n \r \t \0 \xNN \uNNNN \UNNNNNNNN` dan
-//! oktal, string bersebelahan digabung), bilangan bulat (desimal, `0x`/`0o`/`0b`, `_`), float (`1.5`, `.5`, `1e3`),
-//! `+`/`-` uner atas bilangan, `True`/`False`/`None`, list `[..]`, tuple `(..)` (array JSON, seperti `json.dumps`),
-//! dict `{..}` berkunci str. Di luar subset itu (nama,
-//! pemanggilan, operator biner, set, bytes, kompleks, string tiga kutip) -> galat `ValueError: malformed node or
-//! string` (upstream juga `ValueError`, atau `SyntaxError` untuk teks yang bukan ekspresi Python; Karat tidak
-//! membedakannya, keduanya traceback dan exit 1 di bench).
+//! Supported: strings (`'..'`, `".."`, prefixes `u`/`r`/`R`, escapes `\\ \' \" \n \r \t \0 \xNN \uNNNN \UNNNNNNNN` and
+//! octal, adjacent strings are joined), integers (decimal, `0x`/`0o`/`0b`, `_`), floats (`1.5`, `.5`, `1e3`), unary
+//! `+`/`-` on numbers, `True`/`False`/`None`, lists `[..]`, tuples `(..)` (JSON arrays, like `json.dumps`), dicts
+//! `{..}` with str keys. Anything outside the subset (names, calls, binary operators, sets, bytes, complex numbers,
+//! triple-quoted strings) -> the error `ValueError: malformed node or string` (upstream is also `ValueError`, or
+//! `SyntaxError` for text that is not a Python expression; Karat does not distinguish them, both are a traceback and
+//! exit 1 in bench).
 //!
-//! Hasilnya teks JSON, bukan nilai `serde_json`: karat-cli tidak bergantung langsung pada `serde_json` (perubahan
-//! `Cargo.toml` milik ORCH, M5-D22 e); pemanggil mem-parse-nya dengan `karat_core::json::orjson_loads`.
+//! The result is JSON text, not a `serde_json` value: karat-cli does not depend on `serde_json` directly (changes to
+//! `Cargo.toml` belong to ORCH, M5-D22 e); the caller parses it with `karat_core::json::orjson_loads`.
 //!
-//! Fail-closed (DEV-57, K-M5-76 a, review G4 G4C-2): literal sah upstream yang tidak bisa dibawa teks JSON itu tanpa
-//! berubah, yaitu int di luar rentang i64/u64 (termasuk heksadesimal/oktal/biner besar dan int ribuan digit) dan
-//! float tak hingga (`1e999`), ditolak dengan [`LiteralError::Unsupported`]. Upstream menulis int utuh atau `Infinity`
-//! (`json.dumps`); dulu Karat menulis int besar sebagai float lewat `orjson_loads` atau gagal dengan pesan parser JSON.
-//! Sejak VW-5 (K-M5-87) juga: dict berkunci non-str (int/float/bool/None) di kedalaman mana pun (upstream
-//! `installer.py:_update_config_file` `json.dumps(config, indent=1, sort_keys=True)` mengurutkan kunci menurut nilai
-//! Python asli dan melempar TypeError untuk campuran tak terbandingkan; tidak ditiru), string dengan surrogate tunggal
-//! (`'\ud800'`, upstream menulis `"\ud800"`), dan escape `\N{nama}` (basis data nama Unicode tidak di-port).
+//! Fail-closed (DEV-57, K-M5-76 a, review G4 G4C-2): literals that are valid upstream but that this JSON text cannot
+//! carry unchanged, i.e. ints outside the i64/u64 range (including big hexadecimal/octal/binary and ints of thousands
+//! of digits) and infinite floats (`1e999`), are rejected with [`LiteralError::Unsupported`]. Upstream writes the whole
+//! int or `Infinity` (`json.dumps`); Karat used to write a big int as a float through `orjson_loads` or fail with a
+//! JSON parser message. Since VW-5 (K-M5-87) also: a dict with non-str keys (int/float/bool/None) at any depth
+//! (upstream `installer.py:_update_config_file` `json.dumps(config, indent=1, sort_keys=True)` sorts keys by their
+//! original Python value and raises TypeError for an incomparable mix; not replicated), a string with a lone surrogate
+//! (`'\ud800'`, upstream writes `"\ud800"`), and the escape `\N{name}` (the Unicode name database is not ported).
 
-/// Galat `literal_eval`.
+/// A `literal_eval` error.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LiteralError {
-    /// Teks yang juga ditolak upstream: pesan baris terakhir traceback tanpa alamat objek AST (`ValueError: malformed
-    /// node or string`; kelas `SyntaxError`/`TypeError` upstream tidak dibedakan, DEV-57).
+    /// Text that upstream rejects too: the message of the last traceback line without the AST object address
+    /// (`ValueError: malformed node or string`; the upstream classes `SyntaxError`/`TypeError` are not distinguished,
+    /// DEV-57).
     Invalid(String),
-    /// Literal sah upstream yang tidak bisa ditulis Karat apa adanya (fail-closed, DEV-57).
+    /// A literal that is valid upstream but that Karat cannot write as is (fail-closed, DEV-57).
     Unsupported(String),
 }
 
@@ -45,29 +46,29 @@ fn malformed() -> LiteralError {
     LiteralError::Invalid("malformed node or string".to_owned())
 }
 
-/// Pesan int di luar rentang yang bisa ditulis tanpa berubah.
-pub const INT_OUT_OF_RANGE: &str = "set-config -p: int di luar rentang i64/u64 tidak didukung Karat (upstream \
-     menulis int utuh; DEV-57)";
-/// Pesan float tak hingga.
-pub const NON_FINITE_FLOAT: &str = "set-config -p: float tak hingga tidak didukung Karat (upstream menulis \
+/// Message for an int outside the range that can be written unchanged.
+pub const INT_OUT_OF_RANGE: &str = "set-config -p: int out of range for i64/u64 is not supported by Karat (upstream \
+     writes the full int; DEV-57)";
+/// Message for an infinite float.
+pub const NON_FINITE_FLOAT: &str = "set-config -p: infinite float is not supported by Karat (upstream writes \
      Infinity; DEV-57)";
 
-/// Pesan dict berkunci non-str (VW-5, K-M5-87).
-pub const NON_STR_KEY: &str = "set-config -p: dict berkunci non-str (int, float, bool, None) tidak didukung Karat \
-     (upstream mengurutkan kunci menurut nilai Python asli lalu menulis teksnya, atau TypeError untuk campuran \
-     tak terbandingkan; DEV-57); pakai kunci string";
-/// Pesan string bersurrogate tunggal (VW-5, K-M5-87).
-pub const LONE_SURROGATE: &str = "set-config -p: string dengan surrogate tunggal (\\ud800-\\udfff) tidak \
-     didukung Karat (upstream menulis escape \\udXXX; DEV-57)";
-/// Pesan escape `\N{...}`.
-pub const NAMED_ESCAPE: &str = "set-config -p: escape \\N{nama} tidak didukung Karat (basis data nama Unicode; \
+/// Message for a dict with non-str keys (VW-5, K-M5-87).
+pub const NON_STR_KEY: &str = "set-config -p: dict with non-str keys (int, float, bool, None) is not supported by Karat \
+     (upstream sorts the keys by their original Python value and then writes their text, or raises TypeError for a \
+     mix that cannot be compared; DEV-57); use string keys";
+/// Message for a string with a lone surrogate (VW-5, K-M5-87).
+pub const LONE_SURROGATE: &str = "set-config -p: string with a lone surrogate (\\ud800-\\udfff) is not \
+     supported by Karat (upstream writes the escape \\udXXX; DEV-57)";
+/// Message for the `\N{...}` escape.
+pub const NAMED_ESCAPE: &str = "set-config -p: escape \\N{name} is not supported by Karat (Unicode name database; \
      DEV-57)";
 
 fn int_out_of_range() -> LiteralError {
     LiteralError::Unsupported(INT_OUT_OF_RANGE.to_owned())
 }
 
-/// Satu nilai hasil parse: teks JSON dan jenisnya (unary `-` hanya untuk bilangan).
+/// One parsed value: its JSON text and its kind (unary `-` only for numbers).
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Lit {
     json: String,
@@ -83,7 +84,7 @@ impl Lit {
     }
 }
 
-/// `ast.literal_eval(text)` dalam subset di atas, sebagai teks JSON ringkas (tanpa spasi).
+/// `ast.literal_eval(text)` within the subset above, as compact JSON text (without spaces).
 pub fn literal_eval(text: &str) -> Result<String, LiteralError> {
     let mut p = Parser {
         s: text.as_bytes(),
@@ -100,9 +101,9 @@ pub fn literal_eval(text: &str) -> Result<String, LiteralError> {
     Ok(v.json)
 }
 
-/// Setiap token bilangan bulat (nilai, bukan kunci: kunci JSON selalu string) di teks JSON hasil harus muat di i64
-/// (negatif) atau u64 (positif), supaya `orjson_loads` membacanya sebagai int, bukan float. Dicek sesudah semua `+`/`-`
-/// uner diterapkan (`--9223372036854775809` sah).
+/// Every integer token (a value, not a key: JSON keys are always strings) in the resulting JSON text must fit in i64
+/// (negative) or u64 (positive), so that `orjson_loads` reads it as an int, not a float. Checked after all unary
+/// `+`/`-` have been applied (`--9223372036854775809` is valid).
 fn check_int_values(json: &str) -> Result<(), LiteralError> {
     let b = json.as_bytes();
     let mut i = 0;
@@ -150,7 +151,7 @@ impl Parser<'_> {
         self.s.get(self.i).copied()
     }
 
-    /// Spasi, tab, baris baru (di dalam kurung Python mengabaikan baris baru), dan komentar `#`.
+    /// Spaces, tabs, newlines (inside brackets Python ignores newlines), and `#` comments.
     fn ws(&mut self) {
         while let Some(c) = self.peek() {
             match c {
@@ -185,7 +186,7 @@ impl Parser<'_> {
             Some(b'(') => {
                 self.i += 1;
                 let (items, comma) = self.seq(b')')?;
-                // `(x)` tanpa koma = ekspresi berkurung, bukan tuple.
+                // `(x)` without a comma = a parenthesised expression, not a tuple.
                 if items.len() == 1 && !comma {
                     return items.into_iter().next().ok_or_else(malformed);
                 }
@@ -207,7 +208,7 @@ impl Parser<'_> {
                 }
                 let json = match v.json.strip_prefix('-') {
                     Some(rest) => rest.to_owned(),
-                    // `-0` int tetap `0`; float `-0.0` tetap bertanda seperti Python.
+                    // `-0` as an int stays `0`; the float `-0.0` keeps its sign, as in Python.
                     None if v.json == "0" => v.json,
                     None => format!("-{}", v.json),
                 };
@@ -239,7 +240,7 @@ impl Parser<'_> {
         }
     }
 
-    /// Butir sampai `close`; mengembalikan juga apakah ada koma (tuple satu butir `(1,)`).
+    /// Items up to `close`; also returns whether there was a comma (one-item tuple `(1,)`).
     fn seq(&mut self, close: u8) -> Result<(Vec<Lit>, bool), LiteralError> {
         let mut items = Vec::new();
         let mut comma = false;
@@ -267,11 +268,12 @@ impl Parser<'_> {
         loop {
             let k = self.value()?;
             if !self.eat(b':') {
-                // `{1, 2}` = set (bukan literal yang bisa ditulis json.dumps).
+                // `{1, 2}` = a set (not a literal that json.dumps can write).
                 return Err(malformed());
             }
             let v = self.value()?;
-            // DEV-57 (VW-5, K-M5-87): kunci non-str tidak ditiru (urutan `sort_keys` atas nilai Python asli).
+            // DEV-57 (VW-5, K-M5-87): non-str keys are not replicated (`sort_keys` order on the original Python
+            // values).
             if !k.json.starts_with(['"', '[', '{']) {
                 return Err(LiteralError::Unsupported(NON_STR_KEY.to_owned()));
             }
@@ -297,7 +299,7 @@ impl Parser<'_> {
         {
             let c = self.s[self.i];
             self.i += 1;
-            // Eksponen bertanda: `1e-3` (bukan heksadesimal).
+            // Signed exponent: `1e-3` (not hexadecimal).
             let lower = self.text[start..self.i].to_ascii_lowercase();
             if (c == b'e' || c == b'E')
                 && matches!(self.peek(), Some(b'+' | b'-'))
@@ -310,7 +312,7 @@ impl Parser<'_> {
         parse_number(raw).map(|json| Lit { json, number: true })
     }
 
-    /// Satu atau lebih literal string bersebelahan (`'a' 'b'` = `'ab'`).
+    /// One or more adjacent string literals (`'a' 'b'` = `'ab'`).
     fn strings(&mut self) -> Result<String, LiteralError> {
         let mut out = String::new();
         let mut any = false;
@@ -348,7 +350,7 @@ impl Parser<'_> {
     }
 
     fn string_body(&mut self, quote: u8, raw: bool) -> Result<String, LiteralError> {
-        // Tiga kutip tidak didukung subset ini.
+        // Triple quotes are not supported by this subset.
         if self.peek() == Some(quote) && self.s.get(self.i + 1) == Some(&quote) {
             return Err(malformed());
         }
@@ -430,13 +432,13 @@ impl Parser<'_> {
     }
 }
 
-/// `json.dumps(list)` ringkas.
+/// Compact `json.dumps(list)`.
 fn array(items: &[Lit]) -> String {
     let parts: Vec<&str> = items.iter().map(|l| l.json.as_str()).collect();
     format!("[{}]", parts.join(","))
 }
 
-/// `json.dumps(dict)` ringkas (urutan sisip; kunci ganda: posisi pertama, nilai terakhir, seperti dict Python).
+/// Compact `json.dumps(dict)` (insertion order; duplicate key: first position, last value, like a Python dict).
 fn object(items: &[(String, String)]) -> String {
     let mut seen: Vec<(String, String)> = Vec::new();
     for (k, v) in items {
@@ -452,7 +454,7 @@ fn object(items: &[(String, String)]) -> String {
     format!("{{{}}}", parts.join(","))
 }
 
-/// String JSON: escape kutip ganda, backslash, dan kontrol di bawah 0x20; non-ASCII apa adanya.
+/// JSON string: escapes for the double quote, backslash, and controls below 0x20; non-ASCII as is.
 fn json_str(s: &str) -> String {
     let mut out = String::with_capacity(s.len() + 2);
     out.push('"');
@@ -471,9 +473,9 @@ fn json_str(s: &str) -> String {
     out
 }
 
-/// Literal bilangan Python sebagai teks JSON: bulat (`_`, `0x`/`0o`/`0b`) desimal, float lewat `repr`. Bulat
-/// berprefiks di atas `u64::MAX` dan float tak hingga: [`LiteralError::Unsupported`]; rentang bulat desimal dicek
-/// [`check_int_values`] sesudah tanda diterapkan.
+/// A Python number literal as JSON text: integers (`_`, `0x`/`0o`/`0b`) in decimal, floats through `repr`. A prefixed
+/// integer above `u64::MAX` and an infinite float: [`LiteralError::Unsupported`]; the range of decimal integers is
+/// checked by [`check_int_values`] after the sign is applied.
 fn parse_number(raw: &str) -> Result<String, LiteralError> {
     if raw.is_empty() || raw.starts_with('_') || raw.ends_with('_') || raw.contains("__") {
         return Err(malformed());
@@ -491,7 +493,7 @@ fn parse_number(raw: &str) -> Result<String, LiteralError> {
         }
     }
     if !lower.contains(['.', 'e']) {
-        // `01` bukan literal Python 3 (kecuali nol semua).
+        // `01` is not a Python 3 literal (except all zeros).
         if !lower.chars().all(|c| c.is_ascii_digit())
             || (lower.len() > 1 && lower.starts_with('0') && lower.chars().any(|c| c != '0'))
         {
@@ -517,7 +519,7 @@ fn parse_number(raw: &str) -> Result<String, LiteralError> {
     Ok(karat_core::json::py_float_repr(f))
 }
 
-/// Kunci dict `json.dumps`: str apa adanya, bool -> `true`/`false`, None -> `null`, int/float -> teks bilangan;
+/// Dict keys of `json.dumps`: str as is, bool -> `true`/`false`, None -> `null`, int/float -> the number text;
 /// tuple -> `TypeError`.
 fn json_key(k: &str) -> Result<String, LiteralError> {
     match k.chars().next() {
@@ -537,9 +539,9 @@ mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
 
-    /// Contoh cli.md 3.4 dan bentuk umum `set-config -p`.
+    /// The example of cli.md 3.4 and the usual forms of `set-config -p`.
     #[test]
-    fn literal_umum() {
+    fn common_literals() {
         let ok = |t: &str| literal_eval(t).unwrap();
         assert_eq!(ok(r#"{"x": [1, 2]}"#), r#"{"x":[1,2]}"#);
         assert_eq!(ok("1.5"), "1.5");
@@ -565,15 +567,15 @@ mod tests {
         assert_eq!(ok(r#"'a\nb\x41\u00e9"'"#), "\"a\\nbA\u{e9}\\\"\"");
         assert_eq!(ok(r"r'a\n'"), r#""a\\n""#);
         assert_eq!(ok(" [1,\n 2] # komentar"), "[1,2]");
-        // Teks JSON hasil dibaca kembali tanpa galat.
+        // The resulting JSON text is read back without an error.
         for t in ["{'a': (1, 2.5, 'x'), 'b': {'c': None}}", r"'\x01'"] {
             karat_core::json::orjson_loads(&ok(t)).unwrap();
         }
     }
 
-    /// Di luar literal: nama, operator, set, kurung tidak seimbang, angka `01`, uner atas bukan bilangan.
+    /// Outside literals: names, operators, sets, unbalanced brackets, the number `01`, unary on a non-number.
     #[test]
-    fn bukan_literal_ditolak() {
+    fn non_literal_rejected() {
         for bad in [
             "abc",
             "1 + 2",
@@ -593,15 +595,15 @@ mod tests {
             assert!(literal_eval(bad).is_err(), "{bad:?}");
         }
         assert_eq!(literal_eval("abc"), Err(malformed()));
-        // Bukan digit radix: tetap sintaks salah, bukan "di luar rentang".
+        // Not a digit of the radix: still a syntax error, not "out of range".
         assert_eq!(literal_eval("0x1g"), Err(malformed()));
         assert_eq!(literal_eval("0b102"), Err(malformed()));
     }
 
-    /// G4C-2 (K-M5-76 a): int di luar i64/u64 dan float tak hingga fail-closed, bukan float diam-diam; batas yang
-    /// muat tetap int utuh. Tanda dicek sesudah semua `+`/`-` uner.
+    /// G4C-2 (K-M5-76 a): ints outside i64/u64 and infinite floats are fail-closed, not silently a float; the limits
+    /// that fit stay whole ints. The sign is checked after all unary `+`/`-`.
     #[test]
-    fn di_luar_rentang_fail_closed() {
+    fn out_of_range_fails_closed() {
         let unsupported = |t: &str| match literal_eval(t) {
             Err(LiteralError::Unsupported(m)) => m,
             other => panic!("{t:?}: {other:?}"),
@@ -639,12 +641,13 @@ mod tests {
         }
     }
 
-    /// VW-5 (K-M5-87): dict berkunci non-str di kedalaman mana pun, surrogate tunggal, dan `\N{..}` fail-closed
-    /// (exit 1 lewat `NotImplementedError`, berkas tidak ditulis). Python 3.14.8 upstream: `{10: 'a', 9: 'b'}` ditulis
-    /// `{"9": "b", "10": "a"}` (urut numerik), `{1: 2, 'a': 3}` TypeError dari `sort_keys`, `'\ud800'` ditulis
-    /// `"\ud800"`; dulu Karat menulis `{"10":"a","9":"b"}`, menulis campuran, dan menolak surrogate sebagai ValueError.
+    /// VW-5 (K-M5-87): a dict with non-str keys at any depth, a lone surrogate, and `\N{..}` are fail-closed (exit 1
+    /// through `NotImplementedError`, the file is not written). Upstream on Python 3.14.8: `{10: 'a', 9: 'b'}` is
+    /// written as `{"9": "b", "10": "a"}` (numeric order), `{1: 2, 'a': 3}` is a TypeError from `sort_keys`, `'\ud800'`
+    /// is written as `"\ud800"`; Karat used to write `{"10":"a","9":"b"}`, write the mix, and reject the surrogate as a
+    /// ValueError.
     #[test]
-    fn kunci_non_str_dan_surrogate_fail_closed() {
+    fn non_str_key_and_surrogate_fail_closed() {
         let unsupported = |t: &str| match literal_eval(t) {
             Err(LiteralError::Unsupported(m)) => m,
             other => panic!("{t:?}: {other:?}"),
@@ -670,8 +673,8 @@ mod tests {
             assert_eq!(unsupported(t), LONE_SURROGATE, "{t:?}");
         }
         assert_eq!(unsupported(r"'\N{EM DASH}'"), NAMED_ESCAPE);
-        // Tuple sebagai kunci tetap TypeError seperti upstream; pasangan surrogate yang sah tetap tidak ada di teks
-        // Python (`'\U0001f600'` langsung).
+        // A tuple as a key is still a TypeError as upstream; a valid surrogate pair still does not exist in Python
+        // text (`'\U0001f600'` directly).
         assert!(matches!(
             literal_eval("{(1, 2): 3}"),
             Err(LiteralError::Invalid(_))

@@ -1,8 +1,9 @@
-# Temuan review M2 QRY2-7: GET /api/v2/document/<doctype> dengan nama DocType beda huruf dari nama kanonis.
-# api/v2.py:document_list memanggil `get_controller(doctype)` setelah frappe.qb.get_query (meta ditemukan lewat
-# kolasi MariaDB) dan sebelum query.run; model/document.py:import_controller tidak menemukan kelas
-# (`doctype.replace(" ", "")` peka huruf) -> ImportError(doctype) 500, bukan query ke tabel `tab<nama>` yang tidak
-# ada. Error get_query (field filter tak dikenal) tetap lebih dulu; DocType tak dikenal tetap PermissionError.
+# M2 review finding QRY2-7: GET /api/v2/document/<doctype> with a DocType name whose case differs from the canonical
+# name. api/v2.py:document_list calls `get_controller(doctype)` after frappe.qb.get_query (the meta is found through the
+# MariaDB collation) and before query.run; model/document.py:import_controller does not find the class
+# (`doctype.replace(" ", "")` is case-sensitive) -> ImportError(doctype) 500, not a query on the table `tab<name>`,
+# which does not exist. A get_query error (unknown filter field) still comes first; an unknown DocType is still
+# PermissionError.
 name: read/rest_v2/list_doctype_case
 as: user_limited@example.com
 milestone: M2
@@ -11,30 +12,30 @@ headers:
   X-Frappe-CMD: ""
   X-Requested-With: XMLHttpRequest
 steps:
-  - name: huruf kecil
+  - name: lowercase
     request: { method: GET, path: /api/v2/document/kt%20simple, query: { limit: "1" } }
     expect_same: [status, error_shape, "body.errors[0].type"]
 
-  - name: campuran huruf
+  - name: mixed case
     request: { method: GET, path: /api/v2/document/KT%20simple, query: { limit: "1" } }
     expect_same: [status, error_shape, "body.errors[0].type"]
 
-  - name: DocType inti huruf kecil
+  - name: core DocType lowercase
     request: { method: GET, path: /api/v2/document/user, query: { limit: "1", fields: '["name"]' } }
     expect_same: [status, error_shape, "body.errors[0].type"]
 
-  - name: field tak dikenal (get_query lebih dulu)
+  - name: unknown field (get_query first)
     request: { method: GET, path: /api/v2/document/kt%20public, query: { filters: '{"nope": 1}' } }
     expect_same: [status, error_shape, "body.errors[0].type"]
 
-  - name: DocType tak dikenal
+  - name: unknown DocType
     request: { method: GET, path: /api/v2/document/nope%20dt, query: { limit: "1" } }
     expect_same: [status, error_shape, raw]
 
-  - name: nama kanonis
+  - name: canonical name
     request: { method: GET, path: /api/v2/document/KT%20Simple, query: { limit: "1", fields: '["name"]', filters: '[["name", "like", "kt-m2-%"]]', order_by: name asc } }
     expect_same: [status, body, raw]
 
-  - name: Guest huruf kecil (langkah terakhir, jar berganti)
+  - name: Guest lowercase (last step, the jar changes)
     request: { method: GET, path: /api/v2/document/kt%20public, query: { limit: "1" }, headers: { Cookie: "" } }
     expect_same: [status, error_shape, body, raw]

@@ -1,27 +1,29 @@
-//! Method page "Download Backups" yang butuh pembangkit kunci dan `BackupGenerator` karat-cli (S-HTTP-06 bagian M5,
-//! FR-CLI-9; cli.md 2.5; pasangan `karat_desk::backups`):
+//! Methods of the "Download Backups" page that need the key generator and the `BackupGenerator` of karat-cli
+//! (S-HTTP-06, M5 part, FR-CLI-9; cli.md 2.5; counterpart of `karat_desk::backups`):
 //!
 //! - `frappe.utils.backups.get_backup_encryption_key` (`utils/backups.py:get_backup_encryption_key`,
-//!   `get_or_generate_backup_encryption_key`): `only_for("System Manager")`, lalu `frappe.conf.backup_encryption_key`
-//!   atau `Fernet.generate_key()` yang ditulis `update_site_config` (U5 K7: kunci dikembalikan apa adanya ke System
-//!   Manager seperti upstream). Karat membaca config segar dari disk sebelum membangkitkan, supaya cache config 60
-//!   detik tidak membuat kunci kedua yang menimpa kunci pertama.
+//!   `get_or_generate_backup_encryption_key`): `only_for("System Manager")`, then `frappe.conf.backup_encryption_key`
+//!   or a `Fernet.generate_key()` that `update_site_config` writes (U5 K7: the key is returned as is to the System
+//!   Manager, as upstream). Karat reads a fresh config from disk before it generates one, so that the 60-second config
+//!   cache does not create a second key that overwrites the first.
 //! - `frappe.desk.page.backups.backups.schedule_files_backup(user_email)`: `only_for("System Manager")`,
-//!   `get_jobs(site, queue="long")` (job antre dan berjalan di `long`, kunci `method`), lalu `enqueue(...,
-//!   queue="long", user_email=...)` dan msgprint "Queued for backup..." atau "Backup job is already queued...".
-//! - job `backup_files_and_notify_user(user_email)`: `backup(with_files=True)` (`scheduled_backup(ignore_files=False,
-//!   force=True)`), `get_downloadable_links`, lalu `frappe.sendmail(template="file_backup_notification")`: tanpa
-//!   Email Account keluar `OutgoingEmailError` seperti upstream (berkas backup tetap ada); dengan Email Account keluar
-//!   D-4 (STUB S-JOB-03, Email Queue M6).
+//!   `get_jobs(site, queue="long")` (queued and running jobs in `long`, key `method`), then `enqueue(...,
+//!   queue="long", user_email=...)` and the msgprint "Queued for backup..." or "Backup job is already queued...".
+//! - the job `backup_files_and_notify_user(user_email)`: `backup(with_files=True)`
+//!   (`scheduled_backup(ignore_files=False, force=True)`), `get_downloadable_links`, then
+//!   `frappe.sendmail(template="file_backup_notification")`: without an outgoing Email Account an `OutgoingEmailError`
+//!   as upstream (the backup files are still there).
 //!
-//! Handler ditulis sebagai closure supaya tipe `serde_json` disimpulkan dari `MethodHandler`/`JobHandler` (karat-cli
-//! tanpa dependensi langsung `serde_json`; `Cargo.toml` milik ORCH, M5-D22 e).
+//! The handlers are written as closures so that the `serde_json` types are inferred from `MethodHandler`/`JobHandler`
+//! (karat-cli has no direct dependency on `serde_json`; `Cargo.toml` belongs to ORCH, M5-D22 e).
 
 use super::scheduled;
 use crate::backup::{BackupArgs, fernet_key};
+use karat_core::email::SendMail;
 use karat_core::jobs::{EnqueueRequest, JobId, JobStatus, QueueName};
 use karat_core::messages::MsgPrint;
-use karat_core::{Ctx, ExcType, FrappeError, FrappeResult};
+use karat_core::urls::get_url;
+use karat_core::{Ctx, FrappeError, FrappeResult};
 use karat_http::Registry;
 use karat_http::registry::{JobSpec, MethodResult, MethodSpec, Param, ParamType};
 use std::sync::OnceLock;
@@ -32,7 +34,7 @@ pub const BACKUP_FILES_AND_NOTIFY_USER: &str =
     "frappe.desk.page.backups.backups.backup_files_and_notify_user";
 /// `BACKUP_ENCRYPTION_CONFIG_KEY`.
 pub const BACKUP_ENCRYPTION_CONFIG_KEY: &str = "backup_encryption_key";
-/// Daftarkan dua method dan job-nya (registri komposisi karat-cli, sama untuk `serve` dan `worker`).
+/// Registers the two methods and the job (the composition registry of karat-cli, the same for `serve` and `worker`).
 pub fn register(reg: &mut Registry) {
     reg.method(MethodSpec::new(GET_BACKUP_ENCRYPTION_KEY, |ctx, _args| {
         Box::pin(async move {
@@ -63,18 +65,19 @@ pub fn register(reg: &mut Registry) {
         })
         .params(&[Param::required("user_email", ParamType::Str)]),
     );
-    reg.job(JobSpec::new(
-        BACKUP_FILES_AND_NOTIFY_USER,
-        |ctx, _kwargs| {
-            Box::pin(async move { backup_files_and_notify_user(ctx).await.map(|()| None) })
-        },
-    ));
+    reg.job(JobSpec::new(BACKUP_FILES_AND_NOTIFY_USER, |ctx, kwargs| {
+        Box::pin(async move {
+            let user_email = kwargs.get("user_email").and_then(|v| v.as_str());
+            backup_files_and_notify_user(ctx, user_email).await?;
+            Ok(None)
+        })
+    }));
 }
 
-/// Direktori sites dan app proses ini (`frappe.local.sites_path`).
+/// The sites directory and the apps of this process (`frappe.local.sites_path`).
 fn paths(ctx: &Ctx) -> FrappeResult<std::sync::Arc<karat_http::ServerPaths>> {
     karat_http::ServerPaths::of(ctx)
-        .ok_or_else(|| FrappeError::internal("ServerPaths tidak terpasang di Ctx"))
+        .ok_or_else(|| FrappeError::internal("ServerPaths is not installed in Ctx"))
 }
 
 /// `get_or_generate_backup_encryption_key()`.
@@ -98,17 +101,18 @@ pub async fn get_or_generate_backup_encryption_key(ctx: &mut Ctx) -> MethodResul
     Ok(Some(key.into()))
 }
 
-/// Klien Redis antrean per proses untuk `get_jobs`.
+/// The per-process queue Redis client for `get_jobs`.
 fn redis_clients() -> &'static karat_jobs::queue::RedisClients {
     static CLIENTS: OnceLock<karat_jobs::queue::RedisClients> = OnceLock::new();
     CLIENTS.get_or_init(karat_jobs::queue::RedisClients::default)
 }
 
-/// `method in get_jobs(site=frappe.local.site, queue="long")[site]`: job `backup_files_and_notify_user` site ini antre
-/// di `q:long` (`q.job_ids`) atau sedang berjalan (registri `started:long` dengan status hash `started`, padanan
-/// `get_running_jobs_in_queue`). Keduanya kunci antrean `<db>|karat:jobs:*` yang persisten, jadi jawaban tetap benar
-/// sesudah `karat clear-cache` atau `clear_site_cache` lain (G4C-1, K-M5-76 b; sebelumnya penanda cache site
-/// `karat:backups:files_job` yang ikut terhapus). Antrean `inline` (DEV-29) tidak menyimpan job antre.
+/// `method in get_jobs(site=frappe.local.site, queue="long")[site]`: a `backup_files_and_notify_user` job of this site
+/// is queued in `q:long` (`q.job_ids`) or running (registry `started:long` with the hash status `started`, the
+/// equivalent of `get_running_jobs_in_queue`). Both are persistent queue keys `<db>|karat:jobs:*`, so the answer stays
+/// correct after `karat clear-cache` or any other `clear_site_cache` (G4C-1, K-M5-76 b; before that it was the site
+/// cache marker `karat:backups:files_job`, which was deleted along with the cache). The `inline` queue (DEV-29) does
+/// not store queued jobs.
 pub async fn files_backup_pending(ctx: &Ctx) -> FrappeResult<bool> {
     match karat_jobs::JobsBackend::from_env() {
         Ok(karat_jobs::JobsBackend::Redis) => {}
@@ -142,13 +146,13 @@ pub async fn files_backup_pending(ctx: &Ctx) -> FrappeResult<bool> {
     Ok(false)
 }
 
-/// Badan job `backup_files_and_notify_user(user_email=None)`.
-async fn backup_files_and_notify_user(ctx: &mut Ctx) -> FrappeResult<()> {
+/// Body of the job `backup_files_and_notify_user(user_email=None)`.
+async fn backup_files_and_notify_user(ctx: &mut Ctx, user_email: Option<&str>) -> FrappeResult<()> {
     let paths = paths(ctx)?;
     let site = ctx.site.name.clone();
     let conf = karat_core::config::site_config(&paths.sites, Some(&site))
         .map_err(FrappeError::internal)?;
-    let version = crate::backup::frappe_version(paths.apps.root())
+    let version = crate::backup::frappe_version(&paths.apps)
         .map_err(|e| FrappeError::internal(e.to_string()))?;
     let info = scheduled::site_info(ctx).await?;
     let now_unix = ctx.clock.now_utc().unix_timestamp();
@@ -165,20 +169,28 @@ async fn backup_files_and_notify_user(ctx: &mut Ctx) -> FrappeResult<()> {
         version,
         now_unix,
     };
-    scheduled::run_blocking(job)
+    let done = scheduled::run_blocking(job)
         .await
         .map_err(|e| FrappeError::internal(e.to_string()))?;
-    // `frappe.sendmail(recipients=[user_email], subject="File backup is ready",
-    // template="file_backup_notification", args=backup_files, header=[subject, "green"])`.
-    if karat_doc::notification_log::has_outgoing_email_account(ctx).await? {
-        // STUB S-JOB-03: email "File backup is ready" (template `file_backup_notification`, tautan unduh
-        // `get_downloadable_links`) bila Email Account keluar ada (Email Queue M6).
-        return Err(FrappeError::not_implemented(
-            "email notifikasi backup berkas (Email Account keluar)",
-        ));
+    let subject = "File backup is ready";
+    let mut mail = SendMail {
+        recipients: user_email.map(str::to_owned).into_iter().collect(),
+        subject: subject.into(),
+        template: Some("file_backup_notification".into()),
+        header: Some(vec![subject, "green"].into()),
+        ..SendMail::default()
+    };
+    // `get_downloadable_links`: links `backups/<file>`.
+    let [_, _, public, private] = &done.shown;
+    for (key, path) in [
+        ("backup_path_files", public),
+        ("backup_path_private_files", private),
+    ] {
+        let mut parts: Vec<&str> = path.rsplitn(3, '/').take(2).collect();
+        parts.reverse();
+        let url = get_url(ctx, Some(&parts.join("/")));
+        mail.args.insert(key.into(), url.into());
     }
-    Err(FrappeError::new(
-        ExcType::OutgoingEmailError,
-        karat_doc::user::update::NO_OUTGOING_MSG,
-    ))
+    karat_core::email::sendmail(ctx, mail).await?;
+    Ok(())
 }

@@ -1,10 +1,12 @@
-//! Operator nested set filter (FR-DB-3): `database/query.py:get_nested_set_hierarchy_result` dan cabang
-//! `NESTED_SET_OPERATORS` di `Engine._build_criterion_for_simple_filter` (`database/utils.py:NestedSetHierarchy`).
+//! Nested set filter operators (FR-DB-3): `database/query.py:get_nested_set_hierarchy_result` and the
+//! `NESTED_SET_OPERATORS` branch in `Engine._build_criterion_for_simple_filter`
+//! (`database/utils.py:NestedSetHierarchy`).
 //!
-//! Upstream menjalankan dua query saat query utama **dibangun** (juga untuk `run=0`): `SELECT lft, rgt FROM
-//! tab<ref> WHERE name=<nilai>` (tidak ada baris -> `lft`/`rgt` = `None`), lalu nama turunan (`lft > l AND rgt < r
-//! ORDER BY lft ASC`) atau leluhur (`lft < l AND rgt > r ORDER BY lft DESC`). DocType tanpa kolom `lft` gagal di
-//! query pertama dengan error MariaDB (`MySQLdb.OperationalError` 1054), seperti oracle.
+//! Upstream runs two queries while the main query is being **built** (also for `run=0`):
+//! `SELECT lft, rgt FROM tab<ref> WHERE name=<value>` (no row -> `lft`/`rgt` = `None`), then the names of the
+//! descendants (`lft > l AND rgt < r ORDER BY lft ASC`) or ancestors (`lft < l AND rgt > r ORDER BY lft DESC`). A
+//! DocType without an `lft` column fails in the first query with the MariaDB error (`MySQLdb.OperationalError` 1054),
+//! like the oracle.
 
 use super::QueryResult;
 use super::ast::CmpOp;
@@ -23,12 +25,12 @@ pub const NESTED_SET_OPERATORS: [&str; 5] = [
     "descendants of (inclusive)",
 ];
 
-/// `hierarchy in ("not ancestors of", "not descendants of")`: hasilnya dipakai `NOT IN`.
+/// `hierarchy in ("not ancestors of", "not descendants of")`: the result is used for `NOT IN`.
 pub fn is_negated(hierarchy: &str) -> bool {
     matches!(hierarchy, "not ancestors of" | "not descendants of")
 }
 
-/// Nilai kolom hasil query sebagai nilai bind query berikutnya.
+/// Column value of a query result as the bind value of the next query.
 fn bind_of(v: Option<&Value>) -> Term {
     Term::Val(match v {
         Some(Value::Int(i)) => sea_query::Value::BigInt(Some(*i)),
@@ -39,8 +41,8 @@ fn bind_of(v: Option<&Value>) -> Term {
     })
 }
 
-/// `get_nested_set_hierarchy_result(doctype, name, hierarchy)`: nama node (urutan `lft`), ditambah `name` di akhir
-/// untuk `descendants of (inclusive)`.
+/// `get_nested_set_hierarchy_result(doctype, name, hierarchy)`: node names (in `lft` order), plus `name` at the end
+/// for `descendants of (inclusive)`.
 pub async fn hierarchy_result(
     env: &mut dyn QueryEnv,
     doctype: &str,

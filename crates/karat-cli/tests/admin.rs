@@ -1,18 +1,21 @@
-//! Uji integrasi perintah admin CLI II (FR-CLI-10, M5 S22; cli.md 2.3, golden [C] 3.4-3.6) lewat biner `karat`.
+//! Integration tests of the admin commands of CLI II (FR-CLI-10, M5 S22; cli.md 2.3, golden [C] 3.4-3.6) through the
+//! `karat` binary.
 //!
-//! - `golden_tanpa_db`: `version` empat format ([C] 3.6, app dari `var/apps`), `set-config` (koersi `"1"`/`"true"`/
-//!   `"2"`, `-p` objek dan float, `"None"` menghapus, `-g` ke `common_site_config.json`; berkas indent 1, kunci urut,
-//!   tanpa newline akhir; [C] 3.4), `set-maintenance-mode on|off` (int 1/0, kunci tetap ada), galat pemakaian (tanpa
-//!   site: `Please specify --site sitename` exit 2; site tidak ada exit 2; `-p` bukan literal exit 1).
-//! - `admin_db` (butuh `KARAT_TEST_SITES`, root MariaDB `KARAT_TEST_DB_ROOT_PASSWORD` atau `ORACLE_DB_ROOT_PASSWORD`,
-//!   biner client MariaDB dan `tar`): site sumber di-backup lalu di-restore ke DB `<db sumber>_a5ad`; di DB itu
-//!   `set-admin-password --logout-all-sessions` ([C] 3.4: `__Auth` pbkdf2 29000, sesi Administrator dihapus dengan
-//!   Activity Log "Force Logged out by the user" per sesi, `last_password_reset_date` hari ini), `add-system-manager`
-//!   (username dari first_name, `time_zone`/`language`, Has Role = semua Role kecuali `AUTOMATIC_ROLES` urut
-//!   `creation desc`, `__Auth`; kedua kalinya `DuplicateEntryError` exit 1), `clear-cache` ([C] 3.5: kunci persisten
-//!   tetap, kunci lain hilang, `metadata_version` baru), `drop-site` (backup dengan berkas + ringkasan, DB dan user
-//!   `@'%'`/`@<host>` hilang, direktori site pindah ke arsip, arsip kedua berakhiran `1`). DB, user, kunci Redis prefix
-//!   DB uji, dan direktori kerja dihapus di awal dan akhir (aturan A9).
+//! - `golden_without_db`: `version` in four formats ([C] 3.6, apps from `var/apps`), `set-config` (coercion of `"1"`/
+//!   `"true"`/`"2"`, `-p` with an object and a float, `"None"` deletes, `-g` to `common_site_config.json`; files with
+//!   indent 1, sorted keys, no trailing newline; [C] 3.4), `set-maintenance-mode on|off` (int 1/0, the key stays),
+//!   usage errors (without a site: `Please specify --site sitename` exit 2; missing site exit 2; `-p` with a
+//!   non-literal exit 1).
+//! - `admin_db` (needs `KARAT_TEST_SITES`, the MariaDB root password `KARAT_TEST_DB_ROOT_PASSWORD` or
+//!   `ORACLE_DB_ROOT_PASSWORD`, the MariaDB client binary, and `tar`): the source site is backed up and restored to the
+//!   DB `<source db>_a5ad`; on that DB `set-admin-password --logout-all-sessions` ([C] 3.4: `__Auth` pbkdf2 29000,
+//!   Administrator sessions deleted with an Activity Log "Force Logged out by the user" per session,
+//!   `last_password_reset_date` today), `add-system-manager` (username from first_name, `time_zone`/`language`, Has
+//!   Role = all Roles except `AUTOMATIC_ROLES` in `creation desc` order, `__Auth`; the second time
+//!   `DuplicateEntryError` exit 1), `clear-cache` ([C] 3.5: persistent keys stay, other keys are gone, a new
+//!   `metadata_version`), `drop-site` (backup with files + summary, the DB and the users `@'%'`/`@<host>` are gone, the
+//!   site directory moves to the archive, the second archive gets the suffix `1`). The DB, users, Redis keys with the
+//!   test DB prefix, and working directory are deleted at the start and the end (rule A9).
 //!
 //! ```text
 //! KARAT_TEST_SITES=$PWD/var/sites-karat_m5s22 KARAT_TEST_DB_ROOT_PASSWORD=... cargo test -p karat-cli --test admin
@@ -37,7 +40,7 @@ fn have(bin: &str) -> bool {
     karat_cli::mariadb::which(bin).is_some()
 }
 
-/// Direktori kerja sementara di bawah `target/` (bukan disk root), dihapus saat drop.
+/// A temporary working directory below `target/` (not the root disk), deleted on drop.
 struct Work(PathBuf);
 
 impl Work {
@@ -87,9 +90,9 @@ fn karat(sites: &Path, site: Option<&str>, args: &[&str]) -> Out {
     }
 }
 
-/// Golden [C] cli.md 3.6 dan 3.4 tanpa DB.
+/// Golden [C] cli.md 3.6 and 3.4 without a DB.
 #[test]
-fn golden_tanpa_db() {
+fn golden_without_db() {
     let w = Work::new("golden");
     let sites = w.0.join("sites");
     let site = "rt2.localhost";
@@ -153,7 +156,7 @@ fn golden_tanpa_db() {
          \"research_c\": \"2\",\n \"research_d\": {\n  \"x\": [\n   1,\n   2\n  ],\n  \"y\": {},\n  \"z\": []\n },\n \
          \"research_e\": \"caf\\u00e9\",\n \"research_f\": false,\n \"research_g\": 1.5\n}"
     );
-    // `common_site_config.json` selalu ada di bench (`open()` upstream gagal tanpa berkas, seperti Karat).
+    // `common_site_config.json` always exists in a bench (upstream's `open()` fails without the file, like Karat).
     std::fs::write(sites.join("common_site_config.json"), "{}").unwrap();
     let o = karat(&sites, None, &["set-config", "-g", "research_glob", "0"]);
     assert_eq!(o.code, 0, "{}", o.stderr);
@@ -162,7 +165,7 @@ fn golden_tanpa_db() {
         "{\n \"research_glob\": 0\n}"
     );
 
-    // Galat: `-p` bukan literal (traceback ValueError, exit 1), tanpa site (exit 2), site tidak ada (exit 2).
+    // Errors: `-p` with a non-literal (ValueError traceback, exit 1), without a site (exit 2), missing site (exit 2).
     let o = karat(&sites, Some(site), &["set-config", "-p", "k", "abc"]);
     assert_eq!(o.code, 1);
     assert!(
@@ -204,7 +207,7 @@ fn golden_tanpa_db() {
     assert_eq!(o.code, 2);
 }
 
-/// Root MariaDB untuk uji DB.
+/// MariaDB root for the DB tests.
 struct DbEnv {
     root: DbParams,
     db: String,
@@ -227,7 +230,7 @@ impl DbEnv {
             .map(|(_, h)| h.to_owned())
     }
 
-    /// Hapus DB uji, user `@'%'` dan `@<host root>`.
+    /// Deletes the test DB and the users `@'%'` and `@<host root>`.
     fn drop_db(&self) {
         let mut sql = format!(
             "DROP DATABASE IF EXISTS `{db}`;\nDROP USER IF EXISTS '{db}'@'%';\n",
@@ -250,7 +253,7 @@ impl DbEnv {
     }
 }
 
-/// Buang kunci Redis prefix DB uji (aturan A9).
+/// Drops the Redis keys with the test DB prefix (rule A9).
 async fn flush_redis(sites: &Path, site: &str) {
     if let Ok(s) = karat_db::Sites::new(sites.to_owned()).get(site).await {
         let _ = s.cache.delete_pattern("*").await;
@@ -260,18 +263,18 @@ async fn flush_redis(sites: &Path, site: &str) {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn admin_db() {
     let Ok(src_sites) = std::env::var("KARAT_TEST_SITES") else {
-        eprintln!("dilewati: KARAT_TEST_SITES tidak diset");
+        eprintln!("skipped: KARAT_TEST_SITES is not set");
         return;
     };
     let Some(root_pw) = std::env::var("KARAT_TEST_DB_ROOT_PASSWORD")
         .or_else(|_| std::env::var("ORACLE_DB_ROOT_PASSWORD"))
         .ok()
     else {
-        eprintln!("dilewati: KARAT_TEST_DB_ROOT_PASSWORD/ORACLE_DB_ROOT_PASSWORD tidak diset");
+        eprintln!("skipped: KARAT_TEST_DB_ROOT_PASSWORD/ORACLE_DB_ROOT_PASSWORD is not set");
         return;
     };
     if apps().is_none() || !have("mariadb-dump") && !have("mysqldump") || !have("tar") {
-        eprintln!("dilewati: var/apps, mariadb-dump, atau tar tidak ada");
+        eprintln!("skipped: var/apps, mariadb-dump, or tar not found");
         return;
     }
     let site = "karat.localhost";
@@ -319,7 +322,7 @@ async fn admin_db() {
     env.drop_db();
     flush_redis(&sites, site).await;
 
-    // DB uji = backup site sumber yang di-restore.
+    // The test DB = the restored backup of the source site.
     let bk = w.0.join("bk");
     let o = karat(
         &src_sites,
@@ -353,9 +356,9 @@ async fn admin_db() {
     let logouts = "select count(*) from `tabActivity Log` where operation = 'Logout' and subject = \
                    'Administrator logged out: <strong>Force Logged out by the user</strong>';\n";
     let before: u64 = env.one(logouts).parse().unwrap();
-    // Sesi Administrator lain di DB sumber (mis. uji `karat-auth` auth_db yang berjalan lebih dulu di `cargo test
-    // --workspace` tahap rust) ikut ter-backup dan ikut dikeluarkan `clear_sessions`
-    // (frappe/sessions.py:clear_sessions, handoff-s24 Isu terbuka 1, K-M5-61 a).
+    // Other Administrator sessions in the source DB (e.g. of the `karat-auth` test auth_db, which runs earlier in
+    // `cargo test --workspace` of the rust stage) are part of the backup and are logged out by `clear_sessions` too
+    // (frappe/sessions.py:clear_sessions, handoff-s24 open issue 1, K-M5-61 a).
     let admin_sessions: u64 = env
         .one("select count(*) from tabSessions where user = 'Administrator';\n")
         .parse()
@@ -388,9 +391,9 @@ async fn admin_db() {
     );
     assert_eq!(
         today, "1",
-        "last_password_reset_date (zona fixture Asia/Jakarta)"
+        "last_password_reset_date (fixture time zone Asia/Jakarta)"
     );
-    // Login dengan password baru lewat verifikasi hash Karat.
+    // Login with the new password through Karat's hash verification.
     let hash = env.one(
         "select password from __Auth where doctype = 'User' and name = 'Administrator' and fieldname = \
          'password';\n",
@@ -443,10 +446,10 @@ async fn admin_db() {
         "changelog-research",
         "rl:research",
         "doctype_meta::KT Simple",
-        "bootinfo",
     ] {
         s.cache.set(k, "1", None).await.unwrap();
     }
+    s.cache.hset("bootinfo", "uji", "1").await.unwrap();
     s.cache.set("metadata_version", "lama", None).await.unwrap();
     let o = karat(&sites, Some(site), &["clear-cache"]);
     assert_eq!((o.code, o.stdout.as_str()), (0, ""), "{}", o.stderr);
@@ -458,9 +461,9 @@ async fn admin_db() {
     let mv: Option<String> = s.cache.get("metadata_version").await.ok().flatten();
     assert_ne!(mv.as_deref(), Some("lama"));
 
-    // 4. drop-site: backup dengan berkas + ringkasan, DB dan user hilang, site pindah ke arsip.
+    // 4. drop-site: backup with files + summary, the DB and users are gone, the site moves to the archive.
     let host = env.host().unwrap_or_default();
-    assert!(!env.users().is_empty(), "user DB uji dibuat restore");
+    assert!(!env.users().is_empty(), "restore creates the test DB user");
     let archived = w.0.join("archived");
     let o = karat(
         &sites,
@@ -477,7 +480,7 @@ async fn admin_db() {
     assert_eq!(o.code, 0, "{}{}", o.stdout, o.stderr);
     let lines: Vec<&str> = o.stdout.lines().collect();
     assert_eq!(lines[0], format!("Taking backup of {site}"));
-    // `verbose=True`: perintah dump (password bertopeng) dan baris kosong sebelum ringkasan, seperti `take_dump`.
+    // `verbose=True`: the dump command (masked password) and an empty line before the summary, like `take_dump`.
     assert!(
         lines[1].contains("mariadb-dump") || lines[1].contains("mysqldump"),
         "{}",
@@ -517,7 +520,7 @@ async fn admin_db() {
         .trim(),
         "0"
     );
-    assert_eq!(env.users(), "", "user {db}@% dan {db}@{host} harus hilang");
+    assert_eq!(env.users(), "", "user {db}@% and {db}@{host} must be gone");
     assert!(!sites.join(site).exists());
     let moved = real.join(site);
     let backups: Vec<String> = std::fs::read_dir(moved.join("private/backups"))
@@ -535,7 +538,7 @@ async fn admin_db() {
             .any(|n| n.ends_with("-site_config_backup.json")),
         "{backups:?}"
     );
-    // Arsip bernama sama sudah ada: `<site>1`; site yang sudah dipindah tidak ada lagi (exit 2).
+    // An archive of the same name already exists: `<site>1`; a site that has been moved no longer exists (exit 2).
     std::fs::create_dir_all(sites.join(site)).unwrap();
     std::fs::copy(
         moved.join("site_config.json"),
@@ -560,7 +563,7 @@ async fn admin_db() {
     let o = karat(&sites, None, &["drop-site", site, "--no-backup"]);
     assert_eq!(o.code, 2);
 
-    // Pembersihan (A9): kunci Redis prefix DB uji, DB, user.
+    // Cleanup (A9): Redis keys with the test DB prefix, DB, user.
     let _ = s.cache.delete_pattern("*").await;
     env.drop_db();
 }

@@ -1,45 +1,45 @@
-# Hapus massal Desk (FR-DOC-11, FR-DESK; tahap S12, docs/m3/delete.md 2.13). `desk/reportview.py: delete_items`:
-# `items` (JSON) diurutkan terbalik, <= 10 item -> `delete_bulk`: per item `frappe.delete_doc(doctype, d)`
-# (`ignore_missing=True`, nama tidak ada dilewati), sukses -> `frappe.db.commit()`, gagal -> `rollback()`; bila
-# sebagian gagal `clear_messages()` lalu rekursi untuk yang gagal, hasilnya list yang gagal dengan `_server_messages`
-# dari percobaan terakhir (pesan realtime tidak ada di respons). Semua sukses -> `[]`. Nama eksplisit (v2 ber-`name`)
-# supaya urutan `sorted(..., reverse=True)` dan urutan Deleted Document deterministik. Lewat Karat menunggu sambungan
-# G3 (`delete_items.rs` -> `karat_doc::delete::delete_bulk`, STUB S-HTTP-02).
+# Bulk delete in Desk (FR-DOC-11, FR-DESK; stage S12, docs/m3/delete.md 2.13). `desk/reportview.py: delete_items`:
+# `items` (JSON) is sorted in reverse, <= 10 items -> `delete_bulk`: per item `frappe.delete_doc(doctype, d)`
+# (`ignore_missing=True`, a missing name is skipped), success -> `frappe.db.commit()`, failure -> `rollback()`; if some
+# fail, `clear_messages()` and then recursion for the failed ones, the result is the list of failed items with the
+# `_server_messages` of the last attempt (realtime messages are not in the response). All succeed -> `[]`. Explicit
+# names (v2 with a `name`) make the order of `sorted(..., reverse=True)` and of the Deleted Documents deterministic.
+# Through Karat it waits for the G3 connection (`delete_items.rs` -> `karat_doc::delete::delete_bulk`, STUB S-HTTP-02).
 name: write/delete/items_bulk
 as: Administrator
 milestone: M3
 vars:
   t: "e2e-${uniq}-dib"
 steps:
-  - name: KT Simple pertama
+  - name: first KT Simple
     request:
       method: POST
       path: /api/v2/document/KT Simple
       json: { name: "${t}-1", title: "${t}-1" }
     expect_same: [status, body]
 
-  - name: KT Simple kedua
+  - name: second KT Simple
     request:
       method: POST
       path: /api/v2/document/KT Simple
       json: { name: "${t}-2", title: "${t}-2" }
     expect_same: [status, body]
 
-  - name: KT Simple ketiga
+  - name: third KT Simple
     request:
       method: POST
       path: /api/v2/document/KT Simple
       json: { name: "${t}-3", title: "${t}-3" }
     expect_same: [status, body]
 
-  - name: KT Parent merujuk yang kedua
+  - name: KT Parent references the second one
     request:
       method: POST
       path: /api/v2/document/KT Parent
       json: { name: "${t}-p", title: "${t}-p", simple: "${t}-2" }
     expect_same: [status, body]
 
-  - name: delete_items tiga item, satu ter-link
+  - name: delete_items three items, one linked
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.delete_items
@@ -53,21 +53,21 @@ steps:
         columns: [comment_type, reference_doctype, subject, comment_email, owner]
         settle: 5000
 
-  - name: KT Simple keempat
+  - name: fourth KT Simple
     request:
       method: POST
       path: /api/v2/document/KT Simple
       json: { name: "${t}-4", title: "${t}-4" }
     expect_same: [status, body]
 
-  - name: KT Simple kelima
+  - name: fifth KT Simple
     request:
       method: POST
       path: /api/v2/document/KT Simple
       json: { name: "${t}-5", title: "${t}-5" }
     expect_same: [status, body]
 
-  - name: delete_items lewat DELETE, dua item tanpa link dan satu nama tidak ada
+  - name: delete_items via DELETE, two items without links and one name that does not exist
     request:
       method: DELETE
       path: /api/method/frappe.desk.reportview.delete_items
@@ -79,18 +79,18 @@ steps:
         where: "deleted_doctype = 'KT Simple' and deleted_name in ('${t}-4', '${t}-5')"
         settle: 5000
 
-  - name: delete_items GET ditolak
+  - name: delete_items GET rejected
     request:
       method: GET
       path: /api/method/frappe.desk.reportview.delete_items
       query: { doctype: KT Simple, items: "[\"${t}-2\"]" }
     expect_same: [status, error_shape, body]
 
-  - name: bersihkan KT Parent
+  - name: clean up KT Parent
     request: { method: DELETE, path: "/api/resource/KT Parent/${t}-p" }
     expect_same: [status, body, raw]
 
-  - name: delete_items yang tersisa
+  - name: delete_items the rest
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.delete_items

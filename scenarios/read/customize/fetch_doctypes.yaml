@@ -1,11 +1,11 @@
 # Customize Form `fetch_to_customize` (M5 S16, FR-DESK-8, docs/m5/customize.md 2.2-2.4, 3.1):
 # `frappe/custom/doctype/customize_form/customize_form.py:CustomizeForm.fetch_to_customize` (`clear_existing_doc`,
-# `get_meta(cached=False)`, `load_properties`: properti DocType, satu baris `fields` per field meta dengan nama DocField
-# atau nama Custom Field, `links`/`actions`/`states` meta), label Translation kosong, lalu `handler.py:run_doc_method`
-# mengembalikan dokumen di `docs` (`as_dict(no_nulls=True)`).
-# `isolation: reset`: `scenario.rs:step_risks` memperlakukan setiap `run_doc_method` Customize Form sebagai tulisan
-# (fetch DocType ber-`allow_auto_repeat` membuat Custom Field), jadi skenario ini hanya untuk OE dan jendela gerbang
-# walau tidak ada DocType fixture yang ber-`allow_auto_repeat` (tidak ada tulisan nyata).
+# `get_meta(cached=False)`, `load_properties`: DocType properties, one `fields` row per meta field with the DocField
+# name or the Custom Field name, `links`/`actions`/`states` of the meta), empty Translation label, then
+# `handler.py:run_doc_method` returns the document in `docs` (`as_dict(no_nulls=True)`). `isolation: reset`:
+# `scenario.rs:step_risks` treats every Customize Form `run_doc_method` as a write (fetching a DocType with
+# `allow_auto_repeat` creates a Custom Field), so this scenario is only for OE and the gate window although no fixture
+# DocType has `allow_auto_repeat` (there is no real write).
 name: read/customize/fetch_doctypes
 as: Administrator
 milestone: M5
@@ -42,7 +42,7 @@ steps:
         method: fetch_to_customize
         docs: '{"name":"Customize Form","doctype":"Customize Form","__unsaved":1,"doc_type":"KT Customize"}'
     expect_same: [status, body]
-  - name: fetch KT Customized Row (child table boleh)
+  - name: fetch KT Customized Row (child table allowed)
     request:
       method: POST
       path: /api/method/run_doc_method
@@ -51,7 +51,7 @@ steps:
         method: fetch_to_customize
         docs: '{"name":"Customize Form","doctype":"Customize Form","__unsaved":1,"doc_type":"KT Customized Row"}'
     expect_same: [status, body]
-  - name: fetch Scheduled Job Type (links dan actions meta)
+  - name: fetch Scheduled Job Type (meta links and actions)
     request:
       method: POST
       path: /api/method/run_doc_method
@@ -78,7 +78,7 @@ steps:
         method: fetch_to_customize
         docs: '{"name":"Customize Form","doctype":"Customize Form","__unsaved":1,"doc_type":"Email Group"}'
     expect_same: [status, body]
-  - name: fetch KT Types (semua fieldtype)
+  - name: fetch KT Types (all fieldtypes)
     request:
       method: POST
       path: /api/method/run_doc_method

@@ -1,9 +1,9 @@
-//! Konteks dasar halaman web dan boot web:
-//! `website/doctype/website_settings/website_settings.py:get_website_settings` dan
+//! Base context of web pages and the web boot:
+//! `website/doctype/website_settings/website_settings.py:get_website_settings` and
 //! `website/utils.py:get_boot_data` (www §2.6, §2.11; boot.md "boot web").
 //!
-//! Nilai Single dibaca dari cache Single per site (`karat_db::singles`, S-HTTP-14) dan diberi tipe seperti doc
-//! upstream (`get_singles_dict(cast=True)`: Check/Int menjadi int, lainnya string atau None).
+//! Single values are read from the per-site Single cache (`karat_db::singles`, S-HTTP-14) and typed like the
+//! upstream doc (`get_singles_dict(cast=True)`: Check/Int become int, the rest are string or None).
 
 use super::assets::AssetManifest;
 use karat_core::{Ctx, ExcType, FrappeError, FrappeResult, SingleDoc, Value};
@@ -11,7 +11,7 @@ use karat_sdk::hooks::Hooks;
 use serde_json::{Map, Value as Json, json};
 use std::sync::Arc;
 
-/// Field Check/Int Website Settings (v16.63.1 `website_settings.json`): di doc upstream bernilai int.
+/// Check/Int fields of Website Settings (v16.63.1 `website_settings.json`): int in the upstream doc.
 const WS_INT_FIELDS: [&str; 10] = [
     "hide_footer_signup",
     "disable_signup",
@@ -25,7 +25,7 @@ const WS_INT_FIELDS: [&str; 10] = [
     "show_footer_on_login",
 ];
 
-/// Field Check System Settings yang dibaca halaman web.
+/// Check fields of System Settings that web pages read.
 const SS_INT_FIELDS: [&str; 5] = [
     "disable_user_pass_login",
     "allow_login_using_mobile_number",
@@ -34,7 +34,7 @@ const SS_INT_FIELDS: [&str; 5] = [
     "enable_telemetry",
 ];
 
-/// Nilai field Single seperti `doc.get(field)` upstream: int untuk Check/Int, string, atau None (Json::Null).
+/// Value of a Single field as in upstream `doc.get(field)`: int for Check/Int, string, or None (Json::Null).
 pub fn typed(doc: &SingleDoc, field: &str, int_fields: &[&str]) -> Json {
     match doc.get_str(field) {
         None => {
@@ -63,10 +63,10 @@ pub fn truthy(v: &Json) -> bool {
     karat_core::pystr::truthy(v)
 }
 
-/// `frappe.utils.cint(v, default)`: `int(v)`, lalu `int(float(v))`, atau `default` bila keduanya gagal (K-M5-82 d).
-/// Teks bilangan bulat sah (sampai 4.300 digit, `_` di antara digit, digit Unicode) lebih dulu lewat `int()`; hasil
-/// di luar i64 jenuh dengan tanda yang sama seperti [`karat_core::pystr::cint_str`] (pemakainya hanya melihat
-/// "bukan nol" dan presisi kecil). Teks lebih dari 4.300 digit, `inf`, dan `nan` gagal di kedua jalan -> `default`.
+/// `frappe.utils.cint(v, default)`: `int(v)`, then `int(float(v))`, or `default` when both fail (K-M5-82 d).
+/// Valid integer text (up to 4,300 digits, `_` between digits, Unicode digits) goes through `int()` first; a result
+/// outside i64 saturates with the same sign, like [`karat_core::pystr::cint_str`] (its users only look at
+/// "not zero" and small precisions). Text of more than 4,300 digits, `inf`, and `nan` fail both ways -> `default`.
 pub fn cint_or(v: &Json, default: Option<i64>) -> Option<i64> {
     use karat_core::pystr::{PyInt, cint_str_big, py_float_str, py_int_str};
     match v {
@@ -77,7 +77,7 @@ pub fn cint_or(v: &Json, default: Option<i64>) -> Option<i64> {
                 .map(|f| f.trunc() as i64)
         }),
         Json::String(s) => match cint_str_big(s) {
-            // `cint_str_big` memberi 0 juga saat `int()` dan `float()` gagal.
+            // `cint_str_big` also gives 0 when `int()` and `float()` fail.
             PyInt::Small(0)
                 if py_int_str(s).is_none() && !py_float_str(s).is_some_and(f64::is_finite) =>
             {
@@ -98,7 +98,7 @@ pub async fn website_settings(ctx: &mut Ctx) -> FrappeResult<Arc<SingleDoc>> {
     single(ctx, "Website Settings").await
 }
 
-/// Satu kolom dari satu baris, string.
+/// One column of one row, as a string.
 async fn first_str(
     ctx: &mut Ctx,
     sql: &str,
@@ -112,8 +112,8 @@ async fn first_str(
     }))
 }
 
-/// Website Theme aktif (`website_theme.py:get_active_theme`): doc ringkas `name`, `theme_url`, `js`, `modified`,
-/// atau `{}` bila tidak ada.
+/// The active Website Theme (`website_theme.py:get_active_theme`): a short doc of `name`, `theme_url`, `js`,
+/// `modified`, or `{}` when there is none.
 pub async fn active_theme(
     ctx: &mut Ctx,
     ws: &SingleDoc,
@@ -134,9 +134,9 @@ pub async fn active_theme(
     }))
 }
 
-/// `modify_header_footer_items(settings.top_bar_items|footer_items)`: baris `tabTop Bar Item` Website Settings urut
-/// `idx` (`Document._load_child_table_from_db`), lalu `child_items` per label induk
-/// ([`super::env::modify_header_footer_items`], U4a S14; titik panggil dipasang G3).
+/// `modify_header_footer_items(settings.top_bar_items|footer_items)`: the `tabTop Bar Item` rows of Website
+/// Settings ordered by `idx` (`Document._load_child_table_from_db`), then `child_items` per parent label
+/// ([`super::env::modify_header_footer_items`], U4a S14; the call site is wired in G3).
 async fn header_footer_items(ctx: &mut Ctx, parentfield: &str) -> FrappeResult<Vec<Json>> {
     let rows = karat_db::sql(
         &mut ctx.db,
@@ -151,8 +151,8 @@ async fn header_footer_items(ctx: &mut Ctx, parentfield: &str) -> FrappeResult<V
     Ok(super::env::modify_header_footer_items(&rows))
 }
 
-/// `{k}_values` untuk `navbar_template`/`footer_template`: JSON Website Settings yang key-nya ada di field Web
-/// Template.
+/// `{k}_values` for `navbar_template`/`footer_template`: the Website Settings JSON entries whose key is a field of
+/// the Web Template.
 async fn template_values(
     ctx: &mut Ctx,
     ws: &SingleDoc,
@@ -164,7 +164,7 @@ async fn template_values(
         .filter(|s| !s.is_empty())
         .unwrap_or("{}");
     let values: Json = serde_json::from_str(raw).map_err(|e| {
-        FrappeError::new(ExcType::ValueError, format!("{k}_values bukan JSON: {e}"))
+        FrappeError::new(ExcType::ValueError, format!("{k}_values is not JSON: {e}"))
     })?;
     let rows = karat_db::sql(
         &mut ctx.db,
@@ -190,7 +190,7 @@ async fn template_values(
     Ok(Json::Object(out))
 }
 
-/// `get_website_settings(context=None)`. `boot` diisi bila `with_boot` (website_script.js tidak memakainya).
+/// `get_website_settings(context=None)`. `boot` is filled when `with_boot` (website_script.js does not use it).
 pub async fn website_context(
     ctx: &mut Ctx,
     hooks: &Hooks,
@@ -259,24 +259,28 @@ pub async fn website_context(
             c.insert(format!("{k}_values"), values);
         }
     }
-    // `url` (get_request_site_address) dan `encoded_title` tidak dipakai template M1, jadi tidak dihitung.
+    // `url` (get_request_site_address) and `encoded_title` are not used by the M1 templates, so they are not computed.
     c.insert(
         "web_include_js".into(),
         Json::Array(hooks.list("web_include_js").to_vec()),
-    );
-    c.insert(
-        "web_include_css".into(),
-        Json::Array(hooks.list("web_include_css").to_vec()),
     );
     c.insert(
         "web_include_icons".into(),
         Json::Array(hooks.list("web_include_icons").to_vec()),
     );
     if hooks.get("website_context").is_some() {
-        // STUB S-WWW-05: hook website_context (tidak ada di frappe maupun karat_fixtures).
+        // STUB S-WWW-05: website_context hook (neither frappe nor karat_fixtures has one).
         return Err(ctx.not_implemented("hook website_context"));
     }
     let theme = active_theme(ctx, &ws).await?.unwrap_or_default();
+    let mut web_include_css = hooks.list("web_include_css").to_vec();
+    // A user-made Website Theme replaces the whole website CSS, so the Karat theme only goes with the built-in theme.
+    if theme.get("name").is_none_or(|n| n == "Standard")
+        && let Some(look) = super::theme::look(ctx).await?
+    {
+        web_include_css.push(Json::String(karat_http::brand::theme_css(look)));
+    }
+    c.insert("web_include_css".into(), Json::Array(web_include_css));
     c.insert("theme".into(), Json::Object(theme));
     c.insert(
         "favicon".into(),
@@ -301,10 +305,11 @@ pub async fn website_context(
     Ok(c)
 }
 
-/// `frappe/locale.py:get_locale_value(key)`: field doc Language untuk `ctx.lang`, lalu `frappe.db.get_default`.
+/// `frappe/locale.py:get_locale_value(key)`: field of the Language doc for `ctx.lang`, then
+/// `frappe.db.get_default`.
 async fn locale_value(ctx: &mut Ctx, key: &str) -> FrappeResult<Option<String>> {
     let lang = ctx.lang.clone();
-    // Nama kolom berasal dari daftar tetap di get_boot_data, bukan input pengguna.
+    // Column names come from the fixed list in get_boot_data, not from user input.
     let sql = format!(
         "select {} from `tabLanguage` where `name` = ?",
         karat_db::quote_ident(key)
@@ -323,7 +328,7 @@ async fn locale_value(ctx: &mut Ctx, key: &str) -> FrappeResult<Option<String>> 
     get_default(ctx, key).await
 }
 
-/// `frappe.db.get_default(key)` (`parent = '__default'`, nilai pertama).
+/// `frappe.db.get_default(key)` (`parent = '__default'`, first value).
 async fn get_default(ctx: &mut Ctx, key: &str) -> FrappeResult<Option<String>> {
     let v = first_str(
         ctx,
@@ -334,7 +339,7 @@ async fn get_default(ctx: &mut Ctx, key: &str) -> FrappeResult<Option<String>> {
     Ok(v.flatten().filter(|s| !s.is_empty()))
 }
 
-/// `frappe/utils/number_format.py:NUMBER_FORMAT_MAP` (kunci yang valid untuk `NumberFormat.from_string`).
+/// `frappe/utils/number_format.py:NUMBER_FORMAT_MAP` (the keys that are valid for `NumberFormat.from_string`).
 const NUMBER_FORMATS: [&str; 11] = [
     "#,###.##",
     "#.###,##",
@@ -349,7 +354,7 @@ const NUMBER_FORMATS: [&str; 11] = [
     "#.########",
 ];
 
-/// `frappe.apps.get_apps()` (port di `karat_auth::apps`, dipakai bersama `home_page` login dan boot).
+/// `frappe.apps.get_apps()` (ported in `karat_auth::apps`, shared with the login `home_page` and boot).
 pub async fn get_apps(ctx: &mut Ctx) -> FrappeResult<Vec<Json>> {
     karat_auth::apps::get_apps(ctx).await
 }
@@ -359,8 +364,8 @@ pub async fn get_default_path(ctx: &mut Ctx) -> FrappeResult<Option<String>> {
     karat_auth::apps::get_default_path(ctx).await
 }
 
-/// `website/utils.py:get_boot_data` (boot halaman web, www §2.11 dan §2.12): `apps` dari `get_apps()` per user,
-/// `is_desk_apps`, `default_path`, dan `is_fc_site` (peran System Manager dan `mock_billing_enabled` atau
+/// `website/utils.py:get_boot_data` (web page boot, www §2.11 and §2.12): `apps` from `get_apps()` per user,
+/// `is_desk_apps`, `default_path`, and `is_fc_site` (System Manager role and `mock_billing_enabled` or
 /// `fc_communication_secret`).
 pub async fn get_boot_data(
     ctx: &mut Ctx,
@@ -437,8 +442,8 @@ pub async fn get_boot_data(
     }))
 }
 
-/// `integrations/frappe_providers/frappecloud_billing.py:is_fc_site`: user sesi ber-peran System Manager dan
-/// (`mock_billing_enabled()` = `developer_mode` dan `mock_fc_billing`, atau `fc_communication_secret`).
+/// `integrations/frappe_providers/frappecloud_billing.py:is_fc_site`: the session user has the System Manager role
+/// and (`mock_billing_enabled()` = `developer_mode` and `mock_fc_billing`, or `fc_communication_secret`).
 pub async fn is_fc_site(ctx: &mut Ctx) -> FrappeResult<bool> {
     let user = ctx.user.clone();
     let roles = karat_perm::roles::get_roles(ctx, &user).await?;
@@ -448,7 +453,7 @@ pub async fn is_fc_site(ctx: &mut Ctx) -> FrappeResult<bool> {
     Ok(fc_site_conf(&ctx.site.config))
 }
 
-/// Bagian konfigurasi `is_fc_site`: `mock_billing_enabled() or frappe.conf.get("fc_communication_secret")`.
+/// Configuration part of `is_fc_site`: `mock_billing_enabled() or frappe.conf.get("fc_communication_secret")`.
 pub fn fc_site_conf(conf: &karat_core::SiteConfig) -> bool {
     (conf.truthy("developer_mode") && conf.truthy("mock_fc_billing"))
         || conf.truthy("fc_communication_secret")
@@ -459,7 +464,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn cint_or_seperti_frappe() {
+    fn cint_or_like_frappe() {
         assert_eq!(cint_or(&json!(""), None), None);
         assert_eq!(cint_or(&json!("3"), Some(0)), Some(3));
         assert_eq!(cint_or(&json!("2.9"), None), Some(2));
@@ -467,11 +472,11 @@ mod tests {
         assert_eq!(cint_or(&json!(1), None), Some(1));
     }
 
-    /// K-M5-82 d: `cint(v, default)` Python 3.14.8 mencoba `int(v)` dulu (int besar, `_`, digit Unicode), lalu
-    /// `int(float(v))`, dan `default` hanya bila keduanya gagal. Sebelumnya teks dibaca `f64` saja: `'1'*400` (inf)
-    /// dan `"1_000"` jatuh ke `default`.
+    /// K-M5-82 d: `cint(v, default)` on Python 3.14.8 tries `int(v)` first (big ints, `_`, Unicode digits), then
+    /// `int(float(v))`, and gives `default` only when both fail. Before, the text was read as `f64` only: `'1'*400`
+    /// (inf) and `"1_000"` fell back to `default`.
     #[test]
-    fn cint_or_int_besar_sebelum_float() {
+    fn cint_or_large_int_before_float() {
         let ones = |n: usize| json!("1".repeat(n));
         assert_eq!(cint_or(&ones(400), None), Some(i64::MAX));
         assert_eq!(
@@ -479,7 +484,7 @@ mod tests {
             Some(i64::MIN)
         );
         assert_eq!(cint_or(&ones(4300), Some(7)), Some(i64::MAX));
-        // Lebih dari 4.300 digit: `int()` ValueError, `float()` inf -> OverflowError -> default.
+        // More than 4,300 digits: `int()` ValueError, `float()` inf -> OverflowError -> default.
         assert_eq!(cint_or(&ones(4301), Some(7)), Some(7));
         assert_eq!(cint_or(&json!("1_000"), None), Some(1000));
         assert_eq!(cint_or(&json!("\u{663}"), None), Some(3));
@@ -497,7 +502,7 @@ mod tests {
     }
 
     #[test]
-    fn nilai_single_bertipe() {
+    fn typed_single_values() {
         let mut ws = SingleDoc::new("Website Settings");
         ws.values.insert("disable_signup".into(), Some("1".into()));
         ws.values.insert("copyright".into(), Some("".into()));

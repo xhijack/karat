@@ -1,36 +1,36 @@
 #!/usr/bin/env bash
-# Playwright TARGET=oracle di luar CI (docs/m4/plan.md S4, M4-D21 b dan c). Dipakai agen dan pengembang yang
-# menjalankan spec ke oracle hidup:
+# Playwright TARGET=oracle outside the CI (docs/m4/plan.md S4, M4-D21 b and c). Used by agents and developers who
+# run specs against the live oracle:
 #
-#   1. kunci BERSAMA oracle (`oracle_lock_shared`, scripts/harness.sh): menunggu jendela pemulihan gerbang selesai
-#      dan menahan jendela baru selama run;
-#   2. kunci Playwright /tmp/karat-e2e-oracle.lock (eksklusif): satu run Playwright ke oracle sekaligus, karena
-#      spec login sebagai user uji yang sama (workers: 1, lihat e2e/playwright.config.ts);
-#   3. `npx playwright test` di e2e/ dengan TARGET=oracle dan penjaga counter globalSetup dipaksa aktif
-#      (E2E_COUNTER_GUARD=1): run gagal "counter oracle bergeser" bila tabSeries, counter Document Naming Rule,
-#      sequence autoincrement, jumlah Dashboard Settings atau User Permission, atau ringkasan dokumen seed snapshot
-#      (review G3 A-5, crates/karat-difftest/data/seed-docs.txt) berubah.
+#   1. the SHARED oracle lock (`oracle_lock_shared`, scripts/harness.sh): waits until a restore window of a gate ends
+#      and holds back new windows during the run;
+#   2. the Playwright lock /tmp/karat-e2e-oracle.lock (exclusive): one Playwright run against the oracle at a time,
+#      because the specs log in as the same test users (workers: 1, see e2e/playwright.config.ts);
+#   3. `npx playwright test` in e2e/ with TARGET=oracle and the globalSetup counter guard forced on
+#      (E2E_COUNTER_GUARD=1): the run fails with "oracle counters shifted" if tabSeries, the Document Naming Rule
+#      counter, autoincrement sequences, the number of Dashboard Settings or User Permission, or the summary of the
+#      snapshot's seed documents (review G3 A-5, crates/karat-difftest/data/seed-docs.txt) changed.
 #
-# Pakai:  scripts/e2e-oracle-local.sh [argumen npx playwright test ...]
-#   tanpa argumen: --project=desk --grep @M4 (draf spec M4; spec lama desk-slice meninggalkan dokumen e2e-).
-# Env: E2E_ORACLE_LOCK (bawaan /tmp/karat-e2e-oracle.lock), E2E_ORACLE_LOCK_WAIT (detik, bawaan 1800),
-#      ORACLE_LOCK_WAIT (kunci bersama, lihat harness.sh), ORACLE_URL (bawaan http://oracle.localhost:8020).
+# Usage:  scripts/e2e-oracle-local.sh [npx playwright test arguments ...]
+#   without arguments: --project=desk --grep @M4 (draft M4 specs; the old desk-slice spec leaves e2e- documents behind).
+# Env: E2E_ORACLE_LOCK (default /tmp/karat-e2e-oracle.lock), E2E_ORACLE_LOCK_WAIT (seconds, default 1800),
+#      ORACLE_LOCK_WAIT (shared lock, see harness.sh), ORACLE_URL (default http://oracle.localhost:8020).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 # shellcheck source=scripts/harness.sh
 source scripts/harness.sh
 
-oracle_running || { echo "oracle belum jalan (make oracle-up hanya oleh agen gerbang)" >&2; exit 2; }
+oracle_running || { echo "the oracle is not running (only the gate agent runs make oracle-up)" >&2; exit 2; }
 make -s e2e/node_modules
 oracle_lock_shared || exit 2
 
 lock="${E2E_ORACLE_LOCK:-/tmp/karat-e2e-oracle.lock}"
 wait="${E2E_ORACLE_LOCK_WAIT:-1800}"
-case "$wait" in '' | *[!0-9]*) echo "E2E_ORACLE_LOCK_WAIT bukan angka: '$wait'" >&2; exit 2 ;; esac
+case "$wait" in '' | *[!0-9]*) echo "E2E_ORACLE_LOCK_WAIT is not a number: '$wait'" >&2; exit 2 ;; esac
 exec {e2e_fd}>>"$lock"
 if ! flock -n "$e2e_fd"; then
-  echo "run Playwright oracle lain memegang $lock; menunggu paling lama $wait detik" >&2
-  flock -w "$wait" "$e2e_fd" || { echo "kunci $lock tidak didapat dalam $wait detik" >&2; exit 2; }
+  echo "another Playwright oracle run holds $lock; waiting at most $wait seconds" >&2
+  flock -w "$wait" "$e2e_fd" || { echo "lock $lock not acquired within $wait seconds" >&2; exit 2; }
 fi
 
 [ $# -gt 0 ] || set -- --project=desk --grep @M4

@@ -1,33 +1,62 @@
-//! Child table virtual dan nilai field virtual (M5-D1 c, M5-D12, K-G2-8): registri kecil per `(DocType, fieldname)`,
-//! bukan Virtual DocType umum. Padanan properti controller yang dibaca `BaseDocument.get_valid_dict`/`as_dict`
-//! untuk `df.is_virtual` (`model/base_document.py`), mis. `User.active_sessions` (`core/doctype/user/user.py`
-//! 160-195, child `User Session Display`) dan `Scheduled Job Type.next_execution`.
+//! Virtual child tables and virtual field values (M5-D1 c, M5-D12, K-G2-8): a small registry per
+//! `(DocType, fieldname)`, and the virtual DocTypes of frappe that Karat ports ([`VirtualDocFn`], [`VirtualList`]; not
+//! general Virtual DocTypes). The equivalent of the controller properties that
+//! `BaseDocument.get_valid_dict`/`as_dict` read for `df.is_virtual` (`model/base_document.py`), e.g.
+//! `User.active_sessions` (`core/doctype/user/user.py` 160-195, child `User Session Display`) and
+//! `Scheduled Job Type.next_execution`.
 //!
-//! Pemakaian (S7): [`crate::load::get_doc_by`] menghitung child virtual terdaftar saat dokumen dimuat (upstream:
-//! `cached_property`/`computed_ct_prop` yang dievaluasi `as_dict`, `model/document.py:_update_computed_ct_prop`;
-//! nilainya hanya bergantung pada dokumen dan `frappe.session`, jadi dihitung lebih awal tidak terlihat dari luar) dan
-//! nilai field virtual terdaftar; [`crate::serialize::as_dict`] menserialkan baris yang sudah dihitung; baris klien
-//! untuk child virtual terdaftar diabaikan saat simpan seperti `update_child_table` (`df.is_virtual`) dan
-//! `get_all_children` (`_non_computed_table_fieldnames`). Field/child virtual yang tidak terdaftar tetap D-4 (baris
-//! registri S-DOC-16). S11 menambah `Scheduled Job Type.next_execution` di [`VirtualRegistry::builtin`].
+//! Use (S7): [`crate::load::get_doc_by`] computes registered virtual children when the document is loaded (upstream:
+//! `cached_property`/`computed_ct_prop` evaluated by `as_dict`, `model/document.py:_update_computed_ct_prop`; the value
+//! only depends on the document and `frappe.session`, so computing it earlier is not visible from outside) and the
+//! values of registered virtual fields; [`crate::serialize::as_dict`] serialises the rows already computed; client rows
+//! for a registered virtual child are ignored on save as in `update_child_table` (`df.is_virtual`) and
+//! `get_all_children` (`_non_computed_table_fieldnames`). Virtual fields/children that are not registered stay D-4
+//! (registry row S-DOC-16). S11 adds `Scheduled Job Type.next_execution` in [`VirtualRegistry::builtin`].
 
 use karat_core::{BoxFuture, Ctx, Document, FrappeResult, Value};
-use serde_json::Value as Json;
+use karat_db::Row;
+use serde_json::{Map, Value as Json};
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
-/// Pembangkit baris child virtual: `fn(ctx, induk) -> baris` (baris sudah ber-`parent`/`parentfield`/`parenttype`/
-/// `idx`, padanan `_init_child`).
+/// Builder of virtual child rows: `fn(ctx, parent) -> rows` (the rows already have `parent`/`parentfield`/`parenttype`/
+/// `idx`, the equivalent of `_init_child`).
 pub type VirtualChildFn =
     for<'a> fn(&'a mut Ctx, &'a Document) -> BoxFuture<'a, FrappeResult<Vec<Document>>>;
 
-/// Pembangkit nilai field virtual: `fn(ctx, dokumen) -> nilai`.
+/// Builder of a virtual field value: `fn(ctx, document) -> value`.
 pub type VirtualFieldFn =
     for<'a> fn(&'a mut Ctx, &'a Document) -> BoxFuture<'a, FrappeResult<Value>>;
 
-/// Registri child dan field virtual yang di-port, kunci `(doctype, fieldname)`.
+/// `controller.load_from_db` of a virtual DocType: `fn(ctx, name) -> document` with its children, `None` =
+/// `DoesNotExistError`.
+pub type VirtualDocFn =
+    for<'a> fn(&'a mut Ctx, &'a Value) -> BoxFuture<'a, FrappeResult<Option<Document>>>;
+
+/// `controller.get_list(args=args, **args)`: the arguments are those of `reportview.get`.
+pub type VirtualListFn =
+    for<'a> fn(&'a mut Ctx, &'a Map<String, Json>) -> BoxFuture<'a, FrappeResult<Vec<Row>>>;
+
+/// `controller.get_count(args=args, **args)`.
+pub type VirtualCountFn =
+    for<'a> fn(&'a mut Ctx, &'a Map<String, Json>) -> BoxFuture<'a, FrappeResult<usize>>;
+
+/// `controller.delete()`; the caller has checked the `delete` permission.
+pub type VirtualDeleteFn = for<'a> fn(&'a mut Ctx, &'a Document) -> BoxFuture<'a, FrappeResult<()>>;
+
+/// The list of a virtual DocType. `get_stats` of every ported controller returns `{}`.
+#[derive(Clone, Copy)]
+pub struct VirtualList {
+    pub get_list: VirtualListFn,
+    pub get_count: VirtualCountFn,
+    pub delete: VirtualDeleteFn,
+}
+
+/// Registry of ported virtual documents, children, and fields, keyed by `doctype` or `(doctype, fieldname)`.
 #[derive(Default, Clone)]
 pub struct VirtualRegistry {
+    docs: HashMap<String, VirtualDocFn>,
+    lists: HashMap<String, VirtualList>,
     children: HashMap<(String, String), VirtualChildFn>,
     fields: HashMap<(String, String), VirtualFieldFn>,
 }
@@ -35,6 +64,8 @@ pub struct VirtualRegistry {
 impl std::fmt::Debug for VirtualRegistry {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("VirtualRegistry")
+            .field("docs", &self.docs.keys().collect::<Vec<_>>())
+            .field("lists", &self.lists.keys().collect::<Vec<_>>())
             .field("children", &self.children.keys().collect::<Vec<_>>())
             .field("fields", &self.fields.keys().collect::<Vec<_>>())
             .finish()
@@ -42,17 +73,17 @@ impl std::fmt::Debug for VirtualRegistry {
 }
 
 impl VirtualRegistry {
-    /// Registri bawaan Karat: `User.active_sessions` (S7, K-G2-8); S11 menambah `Scheduled Job Type.next_execution`.
+    /// Karat's built-in registry: `User.active_sessions` (S7, K-G2-8); S11 adds `Scheduled Job Type.next_execution`.
     pub fn builtin() -> Self {
         let mut reg = Self::default();
         reg.child("User", "active_sessions", active_sessions);
-        // M5 S11: properti `ScheduledJobType.next_execution` (`scheduled_job_type.py` 103-105).
+        // M5 S11: property `ScheduledJobType.next_execution` (`scheduled_job_type.py` 103-105).
         reg.field(
             "Scheduled Job Type",
             "next_execution",
             crate::scheduled_job_type::next_execution_field,
         );
-        // M5 S20: properti `SubmissionQueue.created_at`/`enqueued_by` (`submission_queue.py` 36-42).
+        // M5 S20: properties `SubmissionQueue.created_at`/`enqueued_by` (`submission_queue.py` 36-42).
         reg.field(
             crate::submission_queue::DOCTYPE,
             "created_at",
@@ -63,17 +94,59 @@ impl VirtualRegistry {
             "enqueued_by",
             crate::submission_queue::enqueued_by_field,
         );
+        reg.doc(
+            crate::system_health_report::DOCTYPE,
+            crate::system_health_report::load_from_db,
+        );
+        reg.doc(crate::rq_job::DOCTYPE, crate::rq_job::load_from_db);
+        reg.list(
+            crate::rq_job::DOCTYPE,
+            VirtualList {
+                get_list: crate::rq_job::get_list,
+                get_count: crate::rq_job::get_count,
+                delete: crate::rq_job::delete,
+            },
+        );
+        reg.doc(crate::rq_worker::DOCTYPE, crate::rq_worker::load_from_db);
+        reg.list(
+            crate::rq_worker::DOCTYPE,
+            VirtualList {
+                get_list: crate::rq_worker::get_list,
+                get_count: crate::rq_worker::get_count,
+                delete: crate::rq_worker::delete,
+            },
+        );
         reg
     }
 
-    /// Daftarkan child table virtual `doctype.fieldname`.
+    /// Register the virtual DocType `doctype`.
+    pub fn doc(&mut self, doctype: &str, f: VirtualDocFn) -> &mut Self {
+        self.docs.insert(doctype.to_owned(), f);
+        self
+    }
+
+    pub fn get_doc(&self, doctype: &str) -> Option<VirtualDocFn> {
+        self.docs.get(doctype).copied()
+    }
+
+    /// Register the list of the virtual DocType `doctype`.
+    pub fn list(&mut self, doctype: &str, list: VirtualList) -> &mut Self {
+        self.lists.insert(doctype.to_owned(), list);
+        self
+    }
+
+    pub fn get_list(&self, doctype: &str) -> Option<VirtualList> {
+        self.lists.get(doctype).copied()
+    }
+
+    /// Register the virtual child table `doctype.fieldname`.
     pub fn child(&mut self, doctype: &str, fieldname: &str, f: VirtualChildFn) -> &mut Self {
         self.children
             .insert((doctype.to_owned(), fieldname.to_owned()), f);
         self
     }
 
-    /// Daftarkan field virtual `doctype.fieldname`.
+    /// Register the virtual field `doctype.fieldname`.
     pub fn field(&mut self, doctype: &str, fieldname: &str, f: VirtualFieldFn) -> &mut Self {
         self.fields
             .insert((doctype.to_owned(), fieldname.to_owned()), f);
@@ -95,23 +168,23 @@ impl VirtualRegistry {
 
 static REGISTRY: OnceLock<VirtualRegistry> = OnceLock::new();
 
-/// Pasang registri proses ini (komposisi, sekali saat start). Gagal (registri dikembalikan) bila sudah terpasang atau
-/// [`registry`] sudah dibaca.
+/// Install the registry of this process (composition, once at start). Fails (the registry is returned) when one is
+/// already installed or [`registry`] has already been read.
 pub fn install(reg: VirtualRegistry) -> Result<(), Box<VirtualRegistry>> {
     REGISTRY.set(reg).map_err(Box::new)
 }
 
-/// Registri terpasang, atau [`VirtualRegistry::builtin`] bila belum ada yang dipasang.
+/// The installed registry, or [`VirtualRegistry::builtin`] when none has been installed.
 pub fn registry() -> &'static VirtualRegistry {
     REGISTRY.get_or_init(VirtualRegistry::builtin)
 }
 
-/// `User.active_sessions` (`core/doctype/user/user.py` 160-195, `cached_property`): kosong bila `self.name !=
-/// frappe.session.user` ("sec: only allow users to see their sessions"); selain itu `SELECT user, sessiondata, sid
-/// FROM tabSessions WHERE user = <name>` tanpa ORDER BY, satu baris per sesi `{name: sid, id: sid[:4] + "*" * 10,
+/// `User.active_sessions` (`core/doctype/user/user.py` 160-195, `cached_property`): empty when `self.name !=
+/// frappe.session.user` ("sec: only allow users to see their sessions"); otherwise `SELECT user, sessiondata, sid
+/// FROM tabSessions WHERE user = <name>` without ORDER BY, one row per session `{name: sid, id: sid[:4] + "*" * 10,
 /// owner, modified_by, ip_address: data.session_ip, last_updated: data.last_updated, is_current: sid ==
 /// hash_sid(frappe.session.sid), session_created: data.creation, user_agent: data.user_agent}` (`frappe.parse_json`,
-/// key yang tidak ada menjadi None). Baris dibungkus `_init_child` oleh pemanggil ([`crate::load`]).
+/// missing keys become None). The caller ([`crate::load`]) wraps the rows with `_init_child`.
 fn active_sessions<'a>(
     ctx: &'a mut Ctx,
     doc: &'a Document,
@@ -135,7 +208,8 @@ fn active_sessions<'a>(
         for row in rows {
             let sid = row.get("sid").map(crate::pyval::cstr).unwrap_or_default();
             let user = row.get("user").cloned().unwrap_or(Value::Null);
-            // `frappe.parse_json(session.sessiondata)` lalu `data.session_ip`: selain dict -> AttributeError.
+            // `frappe.parse_json(session.sessiondata)`, then `data.session_ip`: anything other than a dict ->
+            // AttributeError.
             let raw = row.get("sessiondata").map_or(Json::Null, Value::to_json);
             let data = match karat_core::json::parse_json(&raw)? {
                 Json::Object(m) => m,
@@ -186,7 +260,7 @@ mod tests {
     }
 
     #[test]
-    fn registri_kerangka() {
+    fn registry_skeleton() {
         let mut reg = VirtualRegistry::default();
         assert!(reg.get_child("User", "active_sessions").is_none());
         reg.child("User", "active_sessions", rows);

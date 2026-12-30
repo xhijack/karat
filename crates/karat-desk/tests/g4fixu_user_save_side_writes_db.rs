@@ -1,24 +1,25 @@
-//! K-M5-84 (G4-fix-u gelombang 5b; review G4 bagian 6 VP-1, VP-2, VP-SK-1; ADR 0003 "Perluasan K-M5-70"): tulisan
-//! sampingan simpan User (Notification Settings `toggle_notifications`, DocShare `share_with_self` beserta Comment
-//! "Shared", File `attach_files_to_document` atas `user_image`, dan Version `save_version`) dengan pagar S-DOC-08
-//! berbasis konfigurasi diperiksa sebelum titik commit pertama jalur simpan User:
+//! K-M5-84 (G4-fix-u wave 5b; review G4 section 6 VP-1, VP-2, VP-SK-1; ADR 0003 "Perluasan K-M5-70"): the side
+//! writes of a User save (Notification Settings `toggle_notifications`, DocShare `share_with_self` with its
+//! "Shared" Comment, File `attach_files_to_document` for `user_image`, and Version `save_version`) under
+//! configuration-based S-DOC-08 guards are checked before the first commit point of the User save path:
 //!
 //! 1. `User.validate` -> `check_enable_disable` -> `logout_user` (`frappe/core/doctype/user/user.py` 395-405 ->
 //!    `frappe/sessions.py:delete_session`, commit `chain=True`);
-//! 2. `User.on_update` -> `set_new_password` -> `_update_password` (407-412 -> `clear_sessions`) bersama field ber-track
-//!    (`bio`);
-//! 3. `User.on_update` dengan `user_type` berubah -> `clear_sessions(force=True)` (341-380);
-//! 4. endpoint `update_password` (1130-1182) -> `_update_password` lalu `reset_user_data` -> `user_doc.save()`, jalur
-//!    `old_password` dan `key` (termasuk pemakaian ulang kunci sesudah 501).
+//! 2. `User.on_update` -> `set_new_password` -> `_update_password` (407-412 -> `clear_sessions`) together with a
+//!    tracked field (`bio`);
+//! 3. `User.on_update` with a changed `user_type` -> `clear_sessions(force=True)` (341-380);
+//! 4. the endpoint `update_password` (1130-1182) -> `_update_password`, then `reset_user_data` ->
+//!    `user_doc.save()`, the `old_password` and `key` paths (including reuse of the key after the 501).
 //!
-//! Sapuan jalur simpan User umum menambah File dari Text Editor ber-gambar data URL (`run_validate` sesudah titik 1)
-//! dan `savedocs` -> `get_docinfo` (D-4 S-DESK-09/S-DOC-10 sesudah simpan).
+//! The sweep of the general User save path adds File from a Text Editor with a data URL image (`run_validate` after
+//! point 1) and `savedocs` -> `get_docinfo` (D-4 S-DESK-09/S-DOC-10 after the save).
 //!
-//! Setiap kasus: 501 S-DOC-08 dan, sesudah rollback, `__Auth`, `tabSessions`, Activity Log, baris User (`modified`,
-//! `user_type`, `bio`, `enabled`, `reset_password_key`), `tabHas Role`, Notification Settings, Version, dan File tidak
-//! berubah. Kontrol tanpa konfigurasi berhasil seperti OE (`write/user/save_side_writes_guard_s_doc_08`). Baris
-//! konfigurasi di-commit (pagar dibaca lewat koneksi lepas) dan dibuang; uji berjalan berurutan (A9, K-M5-9). Tanpa
-//! `KARAT_TEST_SITES` uji dilewati.
+//! Every case: 501 S-DOC-08 (Server Script on Version: 403 `ServerScriptNotEnabled` since M6 S2, DEV-62) and, after
+//! the rollback, `__Auth`, `tabSessions`, Activity Log, the User row (`modified`, `user_type`, `bio`, `enabled`,
+//! `reset_password_key`), `tabHas Role`, Notification Settings, Version, and File are unchanged. The control
+//! without configuration succeeds like the OE (`write/user/save_side_writes_guard_s_doc_08`). The configuration
+//! rows are committed (guards are read over a detached connection) and removed; the tests run in order (A9,
+//! K-M5-9). Without `KARAT_TEST_SITES` the tests are skipped.
 //!
 //! ```text
 //! KARAT_DB=karat_x KARAT_SITES_DIR=var/sites-karat_x scripts/karat-env.sh
@@ -40,11 +41,11 @@ const NEW_PW: &str = "Karat#Baru-Sandi-27";
 const KEY: &str = "g4fixuswkey0123456789abcdef";
 const CFG: &str = "g4fixu-sw-cfg";
 const IMAGE: &str = "/files/g4fixu-sw-avatar.png";
-/// Text Editor `email_signature` dengan gambar data URL (`_extract_images_from_text_editor` di `run_validate`).
+/// Text Editor `email_signature` with a data URL image (`_extract_images_from_text_editor` in `run_validate`).
 const SIGNATURE: &str = r#"<p><img src="data:image/png;base64,iVBORw0KGgo="></p>"#;
 const SESSIONS: i64 = 2;
 
-/// Uji di berkas ini menyisipkan dan menghapus baris konfigurasi bersama; dijalankan berurutan.
+/// The tests in this file insert and delete shared configuration rows; they run in order.
 static SERIAL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 async fn new_ctx(user: &str, user_type: &str) -> Option<Ctx> {
@@ -65,8 +66,8 @@ async fn new_ctx(user: &str, user_type: &str) -> Option<Ctx> {
     Some(ctx)
 }
 
-/// Komposisi `karat serve`: jembatan `AuthEvents` (Activity Log) dan `frappe.local.login_manager` (syarat
-/// `logout_user` di `check_enable_disable`).
+/// The composition of `karat serve`: the `AuthEvents` bridge (Activity Log) and `frappe.local.login_manager`
+/// (required by `logout_user` in `check_enable_disable`).
 fn install_request_parts(ctx: &mut Ctx) {
     let mut reg = Registry::new();
     reg.auth_events(Arc::new(karat_doc::activity_log::ActivityLogEvents));
@@ -79,7 +80,7 @@ async fn call(ctx: &mut Ctx, method: &str, form: Json) -> Result<Option<Json>, F
     karat_desk::register(&mut reg);
     let spec = reg.get(method).unwrap().clone();
     let Json::Object(form) = form else {
-        panic!("form harus objek")
+        panic!("form must be an object")
     };
     let args = spec.bind(&form).unwrap();
     (spec.handler)(ctx, args).await
@@ -97,34 +98,43 @@ fn sha256_hex(text: &str) -> String {
         .collect()
 }
 
-/// Konfigurasi pagar S-DOC-08 yang diuji (semua sumber `GUARD_SQL` dibaca satu query per DocType).
+/// The S-DOC-08 guard configurations under test (all `GUARD_SQL` sources are read with one query per DocType).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Config {
-    /// Notification atas DocShare (`share_with_self` -> `add_docshare` -> DocShare.save).
+    /// Notification on DocShare (`share_with_self` -> `add_docshare` -> DocShare.save).
     NotificationDocShare,
-    /// Notification atas Notification Settings (`toggle_notifications` -> Notification Settings.save).
+    /// Notification on Notification Settings (`toggle_notifications` -> Notification Settings.save).
     NotificationSettings,
-    /// Notification atas Version (`save_version`, User `track_changes`).
+    /// Notification on Version (`save_version`, User `track_changes`).
     NotificationVersion,
-    /// Sumber `GUARD_SQL` lain: Webhook atas DocShare.
+    /// Another `GUARD_SQL` source: Webhook on DocShare.
     WebhookDocShare,
-    /// Sumber `GUARD_SQL` lain: Server Script DocType Event atas Version.
+    /// Server Script of type DocType Event on Version (`karat_doc::server_script::doc_event_gate`, M6 S2).
     ServerScriptVersion,
-    /// Notification atas File (`attach_files_to_document` atas `user_image`).
+    /// Notification on File (`attach_files_to_document` for `user_image`).
     NotificationFile,
 }
 
 impl Config {
     fn expect(self) -> &'static str {
         match self {
-            Config::NotificationDocShare => "simpan DocShare dengan Notification aktif",
+            Config::NotificationDocShare => "saving DocShare with an active Notification",
             Config::NotificationSettings => {
-                "simpan Notification Settings dengan Notification aktif"
+                "saving Notification Settings with an active Notification"
             }
-            Config::NotificationVersion => "simpan Version dengan Notification aktif",
-            Config::WebhookDocShare => "simpan DocShare dengan Webhook aktif",
-            Config::ServerScriptVersion => "simpan Version dengan Server Script aktif",
-            Config::NotificationFile => "simpan File dengan Notification aktif",
+            Config::NotificationVersion => "saving Version with an active Notification",
+            Config::WebhookDocShare => "saving DocShare with an active Webhook",
+            Config::ServerScriptVersion => "Server Scripts are disabled.",
+            Config::NotificationFile => "saving File with an active Notification",
+        }
+    }
+
+    /// Error class: D-4 501, except Server Script, which is answered with 403 like Frappe with Server Scripts turned
+    /// off.
+    fn exc(self) -> ExcType {
+        match self {
+            Config::ServerScriptVersion => ExcType::ServerScriptNotEnabled,
+            _ => ExcType::NotImplementedError,
         }
     }
 }
@@ -205,29 +215,29 @@ async fn cleanup() {
     c.db.commit_and_chain().await.unwrap();
 }
 
-/// Titik commit yang diuji.
+/// The commit points under test.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Point {
-    /// `frappe.client.set_value` User `enabled=0` (titik 1).
+    /// `frappe.client.set_value` User `enabled=0` (point 1).
     Disable,
-    /// `frappe.client.set_value` User `{new_password, bio}` (titik 2, koreksi skeptis VP-2 butir 4).
+    /// `frappe.client.set_value` User `{new_password, bio}` (point 2, skeptic's correction to VP-2 item 4).
     NewPasswordBio,
-    /// `frappe.client.set_value` User Website User `roles` -> System User (titik 3, VP-SK-1).
+    /// `frappe.client.set_value` Website User `roles` -> System User (point 3, VP-SK-1).
     UserTypeRoles,
-    /// `frappe.client.set_value` User `{enabled: 0, user_image}` (titik 1, File `attach_files_to_document`).
+    /// `frappe.client.set_value` User `{enabled: 0, user_image}` (point 1, File `attach_files_to_document`).
     DisableUserImage,
-    /// `frappe.client.set_value` User `{enabled: 0, email_signature}` berisi gambar data URL (titik 1, File
-    /// `_extract_images_from_text_editor` di `run_validate`; sapuan jalur simpan User umum).
+    /// `frappe.client.set_value` User `{enabled: 0, email_signature}` with a data URL image (point 1, File
+    /// `_extract_images_from_text_editor` in `run_validate`; the sweep of the general User save path).
     DisableSignatureImage,
-    /// Endpoint `update_password` dengan `old_password` (user sesi, VP-1 butir 1).
+    /// Endpoint `update_password` with `old_password` (session user, VP-1 item 1).
     EndpointOldPassword,
-    /// Endpoint `update_password` dengan `key` (Guest, VP-1 butir 3).
+    /// Endpoint `update_password` with `key` (Guest, VP-1 item 3).
     EndpointKey,
 }
 
 impl Point {
-    /// `cint(User.enabled)` sesudah simpan: Notification Settings diatur berlawanan supaya `toggle_notifications`
-    /// menyimpan.
+    /// `cint(User.enabled)` after the save: Notification Settings are set to the opposite so that
+    /// `toggle_notifications` saves.
     fn final_enabled(self) -> i64 {
         match self {
             Point::Disable | Point::DisableUserImage | Point::DisableSignatureImage => 0,
@@ -240,11 +250,11 @@ impl Point {
     }
 }
 
-/// User uji (role KT User kecuali titik 3), sandi `OLD_PW`, `reset_password_key` = sha256(`KEY`) yang belum
-/// kedaluwarsa, dan `SESSIONS` baris `tabSessions`. Notification Settings `enabled` berlawanan dengan nilai akhir
-/// hanya untuk konfigurasi Notification Settings (supaya `toggle_notifications` menyimpan); selain itu sama dengan nilai
-/// User sebelum simpan, jadi Version Notification Settings tidak ikut tertulis di `validate` dan menutupi titik commit
-/// yang diuji.
+/// Test user (role KT User except for point 3), password `OLD_PW`, `reset_password_key` = sha256(`KEY`) that has
+/// not expired, and `SESSIONS` rows in `tabSessions`. Notification Settings `enabled` is the opposite of the final
+/// value only for the Notification Settings configuration (so that `toggle_notifications` saves); otherwise it
+/// equals the User value before the save, so that the Version of Notification Settings is not written in `validate`
+/// too and does not hide the commit point under test.
 async fn setup(point: Point, config: Option<Config>) {
     cleanup().await;
     let mut ctx = new_ctx("Administrator", "System User").await.unwrap();
@@ -292,8 +302,8 @@ async fn setup(point: Point, config: Option<Config>) {
     ctx.db.commit_and_chain().await.unwrap();
 }
 
-/// Keadaan yang tidak boleh berubah oleh request yang dijawab 501 (dibaca dari koneksi baru, jadi hanya yang
-/// ter-commit).
+/// State that a request answered with 501 must not change (read from a new connection, so only what is
+/// committed).
 async fn snapshot() -> Vec<(&'static str, String)> {
     let mut c = new_ctx("Administrator", "System User").await.unwrap();
     let queries: [(&'static str, &str); 10] = [
@@ -355,7 +365,7 @@ async fn snapshot() -> Vec<(&'static str, String)> {
     out
 }
 
-/// Jalankan titik `point` seperti request HTTP (rollback sesudahnya, seperti pipeline untuk jawaban galat).
+/// Run commit point `point` like an HTTP request (rollback afterwards, like the pipeline for an error answer).
 async fn run(point: Point) -> Result<Option<Json>, FrappeError> {
     let (user, user_type) = match point {
         Point::EndpointOldPassword => (SW_USER, "System User"),
@@ -401,7 +411,7 @@ async fn run(point: Point) -> Result<Option<Json>, FrappeError> {
     res
 }
 
-/// Konfigurasi yang memicu tulisan sampingan di titik itu.
+/// Configurations that trigger a side write at that point.
 fn configs_for(point: Point) -> Vec<Config> {
     let mut out = vec![
         Config::NotificationDocShare,
@@ -429,14 +439,14 @@ const POINTS: [Point; 7] = [
     Point::EndpointKey,
 ];
 
-/// VP-1, VP-2, VP-SK-1 (K-M5-84): setiap titik commit x setiap konfigurasi -> 501 S-DOC-08 tanpa perubahan yang
-/// ter-commit. Jalur `key`: pemakaian ulang kunci sesudah 501 juga 501 tanpa perubahan. Kode lama: sesi terhapus,
-/// sandi berganti, Activity Log `logout_feed`, dan baris User/Has Role ter-commit sebelum D-4.
+/// VP-1, VP-2, VP-SK-1 (K-M5-84): every commit point x every configuration -> [`Config::exc`] without any committed
+/// change. The `key` path: reusing the key after the 501 is also a 501 without changes. Old code: sessions deleted,
+/// password changed, Activity Log `logout_feed`, and the User/Has Role rows committed before the D-4.
 #[tokio::test]
-async fn g4fixu_simpan_user_tulisan_sampingan_sebelum_commit() {
+async fn g4fixu_save_user_side_writes_before_commit() {
     let _serial = SERIAL.lock().await;
     if new_ctx("Guest", "Website User").await.is_none() {
-        eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+        eprintln!("KARAT_TEST_SITES is not set, skipped");
         return;
     }
     let mut failures = Vec::new();
@@ -449,11 +459,9 @@ async fn g4fixu_simpan_user_tulisan_sampingan_sebelum_commit() {
             for attempt in 1..=attempts {
                 let res = run(point).await;
                 match &res {
-                    Err(e)
-                        if e.exc == ExcType::NotImplementedError
-                            && e.message.contains(config.expect()) => {}
+                    Err(e) if e.exc == config.exc() && e.message.contains(config.expect()) => {}
                     other => failures.push(format!(
-                        "{point:?} {config:?} percobaan {attempt}: jawaban {other:?}, harap {}",
+                        "{point:?} {config:?} attempt {attempt}: answer {other:?}, expected {}",
                         config.expect()
                     )),
                 }
@@ -461,7 +469,7 @@ async fn g4fixu_simpan_user_tulisan_sampingan_sebelum_commit() {
                 for ((label, b), (_, a)) in before.iter().zip(&after) {
                     if a != b {
                         failures.push(format!(
-                            "{point:?} {config:?} percobaan {attempt}: {label} berubah sesudah 501 ({b} -> {a})"
+                            "{point:?} {config:?} attempt {attempt}: {label} changed after the 501 ({b} -> {a})"
                         ));
                     }
                 }
@@ -473,18 +481,19 @@ async fn g4fixu_simpan_user_tulisan_sampingan_sebelum_commit() {
     assert!(failures.is_empty(), "{failures:#?}");
 }
 
-/// Kontrol tanpa konfigurasi: setiap titik berhasil seperti OE (`write/user/save_side_writes_guard_s_doc_08`) dan
-/// commit tengahnya tetap terjadi (upstream ditiru: sesi terhapus, sandi berganti, `user_type` berganti).
+/// Control without configuration: every point succeeds like the OE (`write/user/save_side_writes_guard_s_doc_08`)
+/// and its commit in the middle still happens (matches upstream: sessions deleted, password changed, `user_type`
+/// changed).
 #[tokio::test]
-async fn g4fixu_simpan_user_tanpa_konfigurasi_tetap_berhasil() {
+async fn g4fixu_save_user_without_configuration_still_succeeds() {
     let _serial = SERIAL.lock().await;
     if new_ctx("Guest", "Website User").await.is_none() {
-        eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+        eprintln!("KARAT_TEST_SITES is not set, skipped");
         return;
     }
     let mut failures = Vec::new();
-    // `DisableSignatureImage` tanpa konfigurasi menulis berkas gambar ke direktori site; titik 1 sudah dicakup
-    // `Disable`.
+    // `DisableSignatureImage` without configuration writes an image file into the site directory; point 1 is already
+    // covered by `Disable`.
     for point in POINTS
         .into_iter()
         .filter(|p| *p != Point::DisableSignatureImage)
@@ -515,7 +524,7 @@ async fn g4fixu_simpan_user_tanpa_konfigurasi_tetap_berhasil() {
         };
         if !ok {
             failures.push(format!(
-                "{point:?}: efek tidak terjadi {before:?} -> {after:?}"
+                "{point:?}: the effect did not happen {before:?} -> {after:?}"
             ));
         }
     }
@@ -523,7 +532,8 @@ async fn g4fixu_simpan_user_tanpa_konfigurasi_tetap_berhasil() {
     assert!(failures.is_empty(), "{failures:#?}");
 }
 
-/// Comment tipe `Comment` atas user uji, isinya dibaca `get_docinfo` lewat `frappe.utils.markdown` sesudah simpan.
+/// A Comment of type `Comment` on the test user; `get_docinfo` reads its content with `frappe.utils.markdown` after
+/// the save.
 async fn set_comment(content: Option<&str>) {
     let mut c = new_ctx("Administrator", "System User").await.unwrap();
     exec(
@@ -546,8 +556,8 @@ async fn set_comment(content: Option<&str>) {
     c.db.commit_and_chain().await.unwrap();
 }
 
-/// `frappe.desk.form.save.savedocs` User `enabled=0` oleh Administrator (dokumen dimuat lalu dikirim balik seperti
-/// form Desk), rollback bila galat.
+/// `frappe.desk.form.save.savedocs` of User `enabled=0` by Administrator (the document is loaded and sent back like
+/// the Desk form), rollback on error.
 async fn savedocs_disable() -> Result<Option<Json>, FrappeError> {
     let mut ctx = new_ctx("Administrator", "System User").await.unwrap();
     install_request_parts(&mut ctx);
@@ -573,15 +583,16 @@ async fn savedocs_disable() -> Result<Option<Json>, FrappeError> {
     res
 }
 
-/// Sapuan jalur simpan User umum (K-M5-84): `savedocs` memanggil `send_updated_docs` -> `get_docinfo` SESUDAH simpan,
-/// jadi D-4 S-DESK-09 (Comment markdown di luar subset, di sini tabel) jatuh sesudah commit `logout_user` titik 1.
-/// Kode lama: 501 tetapi sesi sudah terhapus dan Activity Log `logout_feed` ter-commit. Kontrol dengan komentar teks
-/// polos: simpan berhasil dan sesi terhapus seperti upstream.
+/// Sweep of the general User save path (K-M5-84): `savedocs` calls `send_updated_docs` -> `get_docinfo` AFTER the
+/// save, so the D-4 S-DESK-09 (Comment markdown outside the subset, here a table) was raised after the
+/// `logout_user` commit of point 1. Old code: 501, but the sessions were already deleted and the Activity Log
+/// `logout_feed` was committed. Control with a plain text comment: the save succeeds and the sessions are deleted
+/// as upstream.
 #[tokio::test]
-async fn g4fixu_savedocs_user_docinfo_d4_sebelum_commit() {
+async fn g4fixu_savedocs_user_docinfo_d4_before_commit() {
     let _serial = SERIAL.lock().await;
     if new_ctx("Guest", "Website User").await.is_none() {
-        eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+        eprintln!("KARAT_TEST_SITES is not set, skipped");
         return;
     }
     let mut failures = Vec::new();
@@ -590,15 +601,15 @@ async fn g4fixu_savedocs_user_docinfo_d4_sebelum_commit() {
     set_comment(Some("a | b\n--- | ---\n1 | 2")).await;
     let before = snapshot().await;
     match savedocs_disable().await {
-        Err(e) if e.exc == ExcType::NotImplementedError && e.message.contains("(tabel)") => {}
+        Err(e) if e.exc == ExcType::NotImplementedError && e.message.contains("(table)") => {}
         other => failures.push(format!(
-            "tabel: jawaban {other:?}, harap 501 S-DESK-09 (tabel)"
+            "table: answer {other:?}, expected 501 S-DESK-09 (table)"
         )),
     }
     let after = snapshot().await;
     for ((label, b), (_, a)) in before.iter().zip(&after) {
         if a != b {
-            failures.push(format!("tabel: {label} berubah sesudah 501 ({b} -> {a})"));
+            failures.push(format!("table: {label} changed after the 501 ({b} -> {a})"));
         }
     }
     set_comment(Some("teks biasa [1]")).await;
@@ -610,10 +621,10 @@ async fn g4fixu_savedocs_user_docinfo_d4_sebelum_commit() {
                 .find(|(l, _)| *l == "tabSessions")
                 .map(|(_, v)| v.clone());
             if sessions != Some(format!("{:?}", Value::Int(0))) {
-                failures.push(format!("kontrol: sesi tidak terhapus {after:?}"));
+                failures.push(format!("control: the session was not deleted {after:?}"));
             }
         }
-        Err(e) => failures.push(format!("kontrol: {e:?}")),
+        Err(e) => failures.push(format!("control: {e:?}")),
     }
     cleanup().await;
     assert!(failures.is_empty(), "{failures:#?}");

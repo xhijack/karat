@@ -1,13 +1,13 @@
-//! Tanggal filter mesin query (FR-DB-3): `utils/data.py:get_timespan_date_range`, `add_to_date` (relativedelta),
+//! Filter dates of the query engine (FR-DB-3): `utils/data.py:get_timespan_date_range`, `add_to_date` (relativedelta),
 //! `get_first_day_of_week`, `get_last_day_of_week`, `get_first_day`, `get_last_day`, `get_quarter_start`,
 //! `get_quarter_ending`, `get_year_start`, `get_year_ending`, `convert_type_for_between_filters`, `getdate`,
 //! `get_datetime`; `model/db_query.py:get_date_range`, `get_between_date_filter`.
 //!
-//! "Hari ini" = `getdate()` (zona System Settings, [`super::QueryEnv::today`]); minggu dimulai
-//! `first_day_of_the_week` System Settings ([`super::QueryEnv::first_day_of_week`]).
+//! "Today" = `getdate()` (System Settings time zone, [`super::QueryEnv::today`]); the week starts on
+//! `first_day_of_the_week` of System Settings ([`super::QueryEnv::first_day_of_week`]).
 //!
-//! Teks tanggal: `getdate` dan `get_datetime` memakai `date.fromisoformat`/`datetime.fromisoformat` (Python 3.14)
-//! lalu jatuh ke `dateutil.parser.parse` ([`karat_core::dateutil`]).
+//! Date text: `getdate` and `get_datetime` use `date.fromisoformat`/`datetime.fromisoformat` (Python 3.14)
+//! and then fall back to `dateutil.parser.parse` ([`karat_core::dateutil`]).
 
 use super::py;
 use super::{QueryError, QueryResult};
@@ -16,7 +16,7 @@ use karat_core::dateutil::{ParseEnv, data};
 use serde_json::Value as Json;
 use time::{Date, Duration, Month, PrimitiveDateTime, Time, Weekday};
 
-/// Batas bawah dan atas rentang tanggal (`tuple[date, date]`).
+/// Lower and upper bound of a date range (`tuple[date, date]`).
 pub type DateRange = (Date, Date);
 
 /// `date + relativedelta(days=n)`.
@@ -24,7 +24,7 @@ fn add_days(d: Date, n: i64) -> Date {
     d.checked_add(Duration::days(n)).unwrap_or(d)
 }
 
-/// `date + relativedelta(months=n)`: tanggal dijepit ke akhir bulan (31 Jan + 1 bulan = 28/29 Feb).
+/// `date + relativedelta(months=n)`: the day is clamped to the end of the month (31 Jan + 1 month = 28/29 Feb).
 fn add_months(d: Date, n: i32) -> Date {
     let total = d.year() * 12 + i32::from(u8::from(d.month())) - 1 + n;
     let year = total.div_euclid(12);
@@ -39,17 +39,17 @@ fn add_months(d: Date, n: i32) -> Date {
     Date::from_calendar_date(year, month, day).unwrap_or(d)
 }
 
-/// `date + relativedelta(years=n)`: 29 Feb ke tahun bukan kabisat menjadi 28 Feb.
+/// `date + relativedelta(years=n)`: 29 Feb to a non-leap year becomes 28 Feb.
 fn add_years(d: Date, n: i32) -> Date {
     add_months(d, n * 12)
 }
 
-/// `get_normalized_weekday_index`: Minggu = 0.
+/// `get_normalized_weekday_index`: Sunday = 0.
 fn weekday_index(w: Weekday) -> i64 {
     i64::from(w.number_days_from_sunday())
 }
 
-/// `get_first_day_of_week(dt)` dengan awal minggu `start`.
+/// `get_first_day_of_week(dt)` with week start `start`.
 fn first_day_of_week(d: Date, start: Weekday) -> Date {
     let current = weekday_index(d.weekday());
     let start = weekday_index(start);
@@ -71,7 +71,7 @@ fn first_day(d: Date) -> Date {
     d.replace_day(1).unwrap_or(d)
 }
 
-/// `get_last_day(dt)` = `get_first_day(dt, 0, 1) - 1 hari`.
+/// `get_last_day(dt)` = `get_first_day(dt, 0, 1) - 1 day`.
 fn last_day(d: Date) -> Date {
     add_days(add_months(first_day(d), 1), -1)
 }
@@ -86,7 +86,7 @@ fn quarter_start(d: Date) -> Date {
         .unwrap_or(d)
 }
 
-/// `get_quarter_ending(dt)`: akhir kuartal pertama (Mar, Jun, Sep, Des) yang tidak lebih awal dari `dt`.
+/// `get_quarter_ending(dt)`: the first quarter end (Mar, Jun, Sep, Dec) that is not earlier than `dt`.
 fn quarter_ending(d: Date) -> Date {
     for m in [Month::March, Month::June, Month::September, Month::December] {
         let Ok(start) = Date::from_calendar_date(d.year(), m, 1) else {
@@ -110,7 +110,7 @@ fn year_ending(d: Date) -> Date {
     Date::from_calendar_date(d.year(), Month::December, 31).unwrap_or(d)
 }
 
-/// `get_timespan_date_range(timespan)`: `None` untuk nilai yang tidak dikenal (peka huruf, juga nilai bukan str).
+/// `get_timespan_date_range(timespan)`: `None` for an unknown value (case sensitive, also for a value that is not str).
 pub fn get_timespan_date_range(
     timespan: &str,
     today: Date,
@@ -183,9 +183,9 @@ pub fn get_timespan_date_range(
     })
 }
 
-/// `get_date_range(operator, value)` untuk `timespan`, `previous`, `next` (operator sudah huruf kecil). `previous`/
-/// `next` memetakan nilai lewat `timespan_map`: nilai di luar peta -> `KeyError` (repr kunci), nilai list ->
-/// `TypeError` (tidak hashable).
+/// `get_date_range(operator, value)` for `timespan`, `previous`, `next` (the operator is already lower case).
+/// `previous`/ `next` map the value through `timespan_map`: a value outside the map -> `KeyError` (repr of the key), a
+/// list value -> `TypeError` (not hashable).
 pub fn get_date_range(
     operator: &str,
     value: &Json,
@@ -195,7 +195,7 @@ pub fn get_date_range(
     let timespan = if operator == "timespan" {
         match value {
             Json::String(s) => s.clone(),
-            // `match timespan` tidak pernah cocok dengan nilai bukan str.
+            // `match timespan` never matches a value that is not str.
             _ => return Ok(None),
         }
     } else {
@@ -232,7 +232,7 @@ pub fn get_date_range(
     Ok(get_timespan_date_range(&timespan, today, week_start))
 }
 
-/// `date.isoformat()` (`YYYY-MM-DD`), dipakai pypika untuk nilai `date`.
+/// `date.isoformat()` (`YYYY-MM-DD`), which pypika uses for `date` values.
 pub fn format_date(d: Date) -> String {
     format!("{:04}-{:02}-{:02}", d.year(), u8::from(d.month()), d.day())
 }
@@ -249,7 +249,7 @@ pub fn format_datetime(dt: PrimitiveDateTime) -> String {
     )
 }
 
-/// Jam awal (`datetime.time()`) atau akhir hari (`datetime.time(23, 59, 59, 999999)`).
+/// Start of the day (`datetime.time()`) or end of the day (`datetime.time(23, 59, 59, 999999)`).
 pub fn bound_time(end_of_day: bool) -> Time {
     if end_of_day {
         Time::from_hms_micro(23, 59, 59, 999_999).unwrap_or(Time::MIDNIGHT)
@@ -258,8 +258,8 @@ pub fn bound_time(end_of_day: bool) -> Time {
     }
 }
 
-/// `get_between_date_filter(value, df)` untuk nilai teks: isi teks diabaikan, kedua batas = hari ini. Field
-/// Datetime (juga field yang tidak ada di meta: `fieldtype` default `Datetime`) -> awal dan akhir hari; lainnya
+/// `get_between_date_filter(value, df)` for a text value: the text itself is ignored, both bounds = today. A Datetime
+/// field (also a field that is not in meta: `fieldtype` defaults to `Datetime`) -> start and end of the day; others
 /// `YYYY-MM-DD`.
 pub fn between_today(datetime_field: bool, today: Date) -> (String, String) {
     if datetime_field {
@@ -272,16 +272,16 @@ pub fn between_today(datetime_field: bool, today: Date) -> (String, String) {
     }
 }
 
-/// `date.fromisoformat(s)` CPython 3.14 ([`karat_core::dateutil::iso::date_fromisoformat`]): `YYYY-MM-DD`,
-/// `YYYYMMDD`, `YYYY-Www[-D]`, `YYYYWww[D]` pada 7, 8, atau 10 byte UTF-8 (teks non-ASCII gagal per byte, oracle:
+/// `date.fromisoformat(s)` of CPython 3.14 ([`karat_core::dateutil::iso::date_fromisoformat`]): `YYYY-MM-DD`,
+/// `YYYYMMDD`, `YYYY-Www[-D]`, `YYYYWww[D]` at 7, 8, or 10 UTF-8 bytes (non-ASCII text fails per byte, oracle:
 /// `"２０２６-０１-０１"`, `"2026W1é"` ValueError; RULE2-1/QRY2-6).
 pub fn parse_iso_date(s: &str) -> Option<Date> {
     karat_core::dateutil::iso::date_fromisoformat(s)
 }
 
-/// `convert_type_for_between_filters(value, set_time)` pada nilai hasil JSON dengan jam proses
-/// ([`ParseEnv::process`]: `default` `dateutil.parser.parse` = hari ini waktu lokal proses oracle, UTC). Lihat
-/// [`convert_type_for_between_filters_env`].
+/// `convert_type_for_between_filters(value, set_time)` on a value from JSON with the process clock
+/// ([`ParseEnv::process`]: the `default` of `dateutil.parser.parse` = today in the oracle process's local time, UTC).
+/// See [`convert_type_for_between_filters_env`].
 pub fn convert_type_for_between_filters(
     value: &Json,
     end_of_day: bool,
@@ -290,12 +290,12 @@ pub fn convert_type_for_between_filters(
     convert_type_for_between_filters_env(value, end_of_day, today, &ParseEnv::process())
 }
 
-/// `convert_type_for_between_filters(value, set_time)` (`utils/data.py`): teks dengan spasi (setelah `strip`)
-/// memakai `get_datetime` (jam dipertahankan, `ParserError` 500 lolos), teks lain `getdate` (`""` = hari ini; teks
-/// rusak `ValidationError` 417 "... is not a valid date string.") lalu digabung dengan awal/akhir hari
+/// `convert_type_for_between_filters(value, set_time)` (`utils/data.py`): text with a space (after `strip`)
+/// uses `get_datetime` (the time is kept, a `ParserError` 500 escapes), other text `getdate` (`""` = today; broken
+/// text `ValidationError` 417 "... is not a valid date string."), then combined with the start/end of the day
 /// ([`karat_core::dateutil::data::convert_type_for_between_filters`]). `0001-01-01...`/`0000-00-00...` -> `None`.
-/// Nilai bukan teks dikembalikan apa adanya. Hasil datetime diformat `frappe.db.format_datetime` (`strftime` tanpa
-/// zona: offset datetime ber-zona dibuang).
+/// A value that is not text is returned as it is. A datetime result is formatted by `frappe.db.format_datetime`
+/// (`strftime` without a zone: the offset of a zoned datetime is dropped).
 pub fn convert_type_for_between_filters_env(
     value: &Json,
     end_of_day: bool,
@@ -324,9 +324,9 @@ mod tests {
         Some((a.to_owned(), b.to_owned()))
     }
 
-    /// Nilai oracle 7 Des 2026 (docs/m2/query.md 2.4.2, minggu mulai Minggu).
+    /// Oracle values of 7 Dec 2026 (docs/m2/query.md 2.4.2, week starts on Sunday).
     #[test]
-    fn timespan_seperti_oracle() {
+    fn timespan_like_oracle() {
         let t = date!(2026 - 12 - 07);
         let w = Weekday::Sunday;
         assert_eq!(r("last week", t, w), s("2026-11-29", "2026-12-05"));
@@ -344,7 +344,7 @@ mod tests {
         assert_eq!(r("next quarter", t, w), s("2027-01-01", "2027-03-31"));
         assert_eq!(r("next month", t, w), s("2027-01-01", "2027-01-31"));
         assert_eq!(r("Today", t, w), None);
-        // Minggu mulai Senin: 7 Des 2026 hari Senin.
+        // Week starts on Monday: 7 Dec 2026 is a Monday.
         assert_eq!(
             r("this week", t, Weekday::Monday),
             s("2026-12-07", "2026-12-13")
@@ -355,9 +355,9 @@ mod tests {
         );
     }
 
-    /// `relativedelta` menjepit tanggal ke akhir bulan; kabisat.
+    /// `relativedelta` clamps the day to the end of the month; leap years.
     #[test]
-    fn akhir_bulan_dan_kabisat() {
+    fn month_end_and_leap_year() {
         assert_eq!(
             r("last month", date!(2026 - 03 - 31), Weekday::Sunday),
             s("2026-02-01", "2026-02-28")
@@ -379,7 +379,7 @@ mod tests {
     }
 
     #[test]
-    fn previous_next_dan_error() {
+    fn previous_next_and_error() {
         let t = date!(2026 - 12 - 08);
         let w = Weekday::Sunday;
         let ok = get_date_range("previous", &json!("1 week"), t, w).unwrap();
@@ -407,7 +407,7 @@ mod tests {
         );
     }
 
-    /// Lingkungan proses oracle pada `today` (UTC).
+    /// The oracle's process environment at `today` (UTC).
     fn env(t: Date) -> ParseEnv {
         ParseEnv {
             default: PrimitiveDateTime::new(t, Time::MIDNIGHT),
@@ -416,7 +416,7 @@ mod tests {
     }
 
     #[test]
-    fn between_seperti_oracle() {
+    fn between_like_oracle() {
         let t = date!(2026 - 12 - 08);
         let conv = |v: Json, end: bool| convert_type_for_between_filters_env(&v, end, t, &env(t));
         let c = |v: Json, end: bool| conv(v, end).unwrap();
@@ -461,8 +461,9 @@ mod tests {
             c(json!("2026-12-07 10:00:00.5"), true),
             json!("2026-12-07 10:00:00.500000")
         );
-        // `dateutil` (dulu D-4 S-QUERY-05): berspasi -> `get_datetime` (jam tidak diperluas ke akhir hari),
-        // `01-12-2026` = 12 Januari 2026 (`dayfirst` False), `date.fromisoformat` tidak memeriksa sisa teks.
+        // `dateutil` (formerly D-4 S-QUERY-05): with a space -> `get_datetime` (the time is not extended to the end of
+        // the day), `01-12-2026` = 12 January 2026 (`dayfirst` False), `date.fromisoformat` does not check the rest of
+        // the text.
         assert_eq!(
             c(json!("Dec 7 2026"), true),
             json!("2026-12-07 00:00:00.000000")
@@ -492,13 +493,13 @@ mod tests {
         );
     }
 
-    /// RULE2-1/QRY2-6: teks non-ASCII tidak boleh membuat pemotongan per byte panik. `date.fromisoformat` dan bagian
-    /// jam `datetime.fromisoformat` hanya menerima digit dan pemisah ASCII (oracle Python 3.14: `"2026W1é"`,
-    /// `"2026W€"`, `"２０２６-０１-０１"` ValueError), jadi teks itu jatuh ke dateutil: tanpa spasi `getdate`
-    /// (`ValidationError` 417), berspasi `get_datetime` (`ParserError` 500), seperti skenario
+    /// RULE2-1/QRY2-6: non-ASCII text must not make the per-byte slicing panic. `date.fromisoformat` and the time
+    /// part of `datetime.fromisoformat` only accept ASCII digits and separators (oracle Python 3.14: `"2026W1é"`,
+    /// `"2026W€"`, `"２０２６-０１-０１"` ValueError), so the text falls through to dateutil: without a space `getdate`
+    /// (`ValidationError` 417), with a space `get_datetime` (`ParserError` 500), like the scenario
     /// `read/filter_shape/between_non_ascii`.
     #[test]
-    fn non_ascii_tidak_panik() {
+    fn non_ascii_does_not_panic() {
         let t = date!(2026 - 12 - 08);
         for s in [
             "2026W1é",
@@ -537,7 +538,7 @@ mod tests {
                 "{s}"
             );
         }
-        // Tanpa spasi: `getdate`, dan `date.fromisoformat` hanya menerima 7/8/10 byte (korpus `dateutil`).
+        // Without a space: `getdate`, and `date.fromisoformat` only accepts 7/8/10 bytes (`dateutil` corpus).
         assert_eq!(
             exc("2026-01-01é10:00"),
             Some((

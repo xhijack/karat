@@ -1,10 +1,10 @@
-# `frappe/desk/form/load.py:get_user_info_for_viewers(users: str | list[str])` (544-550): Desk memanggilnya lewat
-# QUERY sesudah event `doc_viewers` (`form/form_viewers.js` 46-80) untuk user yang belum dikenal; setiap elemen
-# `frappe.parse_json(users)` lewat `frappe/utils/__init__.py:add_user_info` (1170-1194). Satu user, dua user (urutan
-# masukan), user tidak ada, duplikat dan string kosong, list JSON, list bersarang dan dict (iterasi Python, satu
-# query per elemen), validasi tipe 417, dan Guest ditolak whitelist (juga untuk `get_docinfo`). Langkah 500 (argumen
-# hilang, `TypeError` iterasi, `orjson.JSONDecodeError`) tidak di sini (E-18); diuji unit `form/viewers.rs`. Hanya
-# membaca (tahap S13, R8, FR-RT, M4-D11).
+# `frappe/desk/form/load.py:get_user_info_for_viewers(users: str | list[str])` (544-550): Desk calls it through QUERY
+# after a `doc_viewers` event (`form/form_viewers.js` 46-80) for users it does not know yet; every element of
+# `frappe.parse_json(users)` goes through `frappe/utils/__init__.py:add_user_info` (1170-1194). One user, two users
+# (input order), missing user, duplicates and empty string, JSON list, nested list and dict (Python iteration, one query
+# per element), type validation 417, and Guest refused by the whitelist (also for `get_docinfo`). The 500 steps (missing
+# argument, iteration `TypeError`, `orjson.JSONDecodeError`) are not here (E-18); they are unit tested in
+# `form/viewers.rs`. Read only (stage S13, R8, FR-RT, M4-D11).
 name: desk/viewers_info
 milestone: M4
 headers:
@@ -12,7 +12,7 @@ headers:
   X-Frappe-CMD: ""
   X-Requested-With: XMLHttpRequest
 steps:
-  - name: satu user (QUERY seperti Desk)
+  - name: one user (QUERY like Desk)
     request:
       method: QUERY
       path: /api/method/frappe.desk.form.load.get_user_info_for_viewers
@@ -20,7 +20,7 @@ steps:
       form: { users: "[\"Administrator\"]" }
     expect_same: [status, headers.content-type, body, raw]
 
-  - name: dua user mengikuti urutan masukan
+  - name: two users follow the input order
     request:
       method: QUERY
       path: /api/method/frappe.desk.form.load.get_user_info_for_viewers
@@ -28,7 +28,7 @@ steps:
       form: { users: "[\"user_perm@example.com\",\"Administrator\",\"user_limited@example.com\"]" }
     expect_same: [status, body, raw]
 
-  - name: user tidak ada
+  - name: user does not exist
     request:
       method: GET
       path: /api/method/frappe.desk.form.load.get_user_info_for_viewers
@@ -36,7 +36,7 @@ steps:
       query: { users: "[\"e2e-tidak-ada@example.com\"]" }
     expect_same: [status, body, raw]
 
-  - name: duplikat, string kosong, dan null dilewati
+  - name: duplicates, empty strings, and null skipped
     request:
       method: POST
       path: /api/method/frappe.desk.form.load.get_user_info_for_viewers
@@ -44,7 +44,7 @@ steps:
       json: { users: ["Administrator", "Administrator", "", "user_website@example.com"] }
     expect_same: [status, body, raw]
 
-  - name: string JSON berisi null
+  - name: JSON string holding null
     request:
       method: POST
       path: /api/method/frappe.desk.form.load.get_user_info_for_viewers
@@ -52,7 +52,7 @@ steps:
       form: { users: "[null, \"user_perm2@example.com\"]" }
     expect_same: [status, body, raw]
 
-  - name: list bersarang satu query (urutan User creation desc), null di dalamnya dilewati MariaDB
+  - name: nested list one query (order User creation desc), null inside it skipped by MariaDB
     request:
       method: POST
       path: /api/method/frappe.desk.form.load.get_user_info_for_viewers
@@ -60,7 +60,7 @@ steps:
       form: { users: "[[\"Administrator\",\"user_perm@example.com\"],[null,\"user_limited@example.com\"],[1]]" }
     expect_same: [status, body, raw]
 
-  - name: string JSON dict diiterasi per key dan string diiterasi per karakter
+  - name: JSON string dict is iterated per key and a string is iterated per character
     request:
       method: POST
       path: /api/method/frappe.desk.form.load.get_user_info_for_viewers
@@ -68,7 +68,7 @@ steps:
       form: { users: "{\"user_perm2@example.com\": 1, \"Administrator\": [2]}" }
     expect_same: [status, body, raw]
 
-  - name: string JSON skalar str (per karakter, tidak ada user)
+  - name: JSON string scalar str (per character, no users)
     request:
       method: POST
       path: /api/method/frappe.desk.form.load.get_user_info_for_viewers
@@ -76,7 +76,7 @@ steps:
       form: { users: "\"Administrator\"" }
     expect_same: [status, body, raw]
 
-  - name: elemen dict di dalam list (per key)
+  - name: dict element inside the list (per key)
     request:
       method: POST
       path: /api/method/frappe.desk.form.load.get_user_info_for_viewers
@@ -92,7 +92,7 @@ steps:
       json: { users: 5 }
     expect_same: [status, body]
 
-  - name: users list berisi int (417)
+  - name: users list holding an int (417)
     request:
       method: POST
       path: /api/method/frappe.desk.form.load.get_user_info_for_viewers
@@ -100,14 +100,14 @@ steps:
       json: { users: [1] }
     expect_same: [status, body]
 
-  - name: Guest ditolak whitelist
+  - name: Guest rejected by the whitelist
     request:
       method: QUERY
       path: /api/method/frappe.desk.form.load.get_user_info_for_viewers
       form: { users: "[\"Administrator\"]" }
     expect_same: [status, body]
 
-  - name: Guest get_docinfo ditolak whitelist
+  - name: Guest get_docinfo rejected by the whitelist
     request:
       method: GET
       path: /api/method/frappe.desk.form.load.get_docinfo

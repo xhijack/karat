@@ -1,8 +1,8 @@
-# FR-API-8 sisi POST dan halaman `message` (`handler.py:web_logout`: `LoginManager.logout()`, `frappe.db.commit()`,
+# FR-API-8 the POST side and the `message` page (`handler.py:web_logout`: `LoginManager.logout()`, `frappe.db.commit()`,
 # `frappe.respond_as_web_page(_("Logged Out"), _("You have been successfully logged out"), indicator_color="green")`;
-# `utils/response.py:build_response` tipe `page` -> `website/serve.py:get_response("message")`). Guest: logout
-# Guest tetap jalan (`auth.py:LoginManager.logout` -> `clear_cookies`), halaman 200 `X-Page-Name: message`.
-# `logout` nama pendek dan bertitik untuk Guest (www.md 2.9, 2.10, 3.2).
+# `utils/response.py:build_response` type `page` -> `website/serve.py:get_response("message")`). Guest: a Guest
+# logout still runs (`auth.py:LoginManager.logout` -> `clear_cookies`), page 200 `X-Page-Name: message`.
+# `logout` with the short name and the dotted name for Guest (www.md 2.9, 2.10, 3.2).
 name: www/web_logout
 milestone: M4
 headers:
@@ -21,7 +21,7 @@ steps:
       - headers.set-cookie
       - cookies
 
-  - name: POST frappe.handler.web_logout dengan Accept JSON tetap HTML
+  - name: POST frappe.handler.web_logout with Accept JSON is still HTML
     request:
       method: POST
       path: /api/method/frappe.handler.web_logout

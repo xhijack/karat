@@ -1,220 +1,30 @@
-//! Identitas item sidebar dan penggabung lapisan navigasi (FR-DESK-6; docs/m4/boot.md 2.5 butir 5, bagian 6 butir 4,
-//! 7.7; rencana M4 S6a).
+//! Sidebar item identity and the merger of navigation layers (FR-DESK-6; docs/m4/boot.md 2.5 item 5, section 6 item
+//! 4, 7.7; plan M4 S6a).
 //!
-//! - Kolom payload item (`desk/doctype/sidebar_item/sidebar_item.py`: `payload_columns`, `as_item_type_columns`,
-//!   `item_type_columns`, `as_payload_row`): bentuk lama `type`/`link_type` dan bentuk item type
+//! - Item payload columns (`desk/doctype/sidebar_item/sidebar_item.py`: `payload_columns`, `as_item_type_columns`,
+//!   `item_type_columns`, `as_payload_row`): the old form `type`/`link_type` and the item type form
 //!   `item_type`/`link_doctype`.
-//! - Identitas (`desk/doctype/sidebar/sidebar.py`: `is_linked`, `item_key`, `unlinked_key`, `is_computed_key`,
-//!   `shell_slug`). Item tak bertaut memakai `sha1("<type>|<label>")[:10]` (crate `sha1`, M4-D6).
-//! - Penggabung lapisan (`desk/layers.py`: `resolve_layers`, `apply_layer`, `stated_hidden`), dipakai bersama sidebar
-//!   (`custom_sidebar.py`) dan dock (`dock.py:resolve_app_dock`). Mode anchor (`apply_layer(anchored=True)`,
+//! - Identity (`desk/doctype/sidebar/sidebar.py`: `is_linked`, `item_key`, `unlinked_key`, `is_computed_key`,
+//!   `shell_slug`). An unlinked item uses `sha1("<type>|<label>")[:10]`. Both are in [`karat_doc::sidebar_keys`].
+//! - The layer merger (`desk/layers.py`: `resolve_layers`, `apply_layer`, `stated_hidden`), shared by the sidebar
+//!   (`custom_sidebar.py`) and the dock (`dock.py:resolve_app_dock`). Anchor mode (`apply_layer(anchored=True)`,
 //!   `anchor_layer`, `anchor_attempts`, `place_by_anchors`, `first_resolving`, `resolve_attempt`, `leads_back`,
-//!   `place`, `subtree`, `end_of`, `beneath`, `index_of`) ada di [`apply_layer_anchored`]; jalur baca Custom Sidebar
-//!   yang memakainya ada di `nav/layers.rs` (S6b N4).
+//!   `place`, `subtree`, `end_of`, `beneath`, `index_of`) is in [`apply_layer_anchored`]; the Custom Sidebar read
+//!   path that uses it is in `nav/layers.rs` (S6b N4).
 //!
-//! Baris dan entri sama-sama dict (`Map<String, Json>`), seperti `Row = Any` upstream yang hanya butuh `.get`.
+//! Rows and entries are both dicts (`Map<String, Json>`), like upstream's `Row = Any`, which only needs `.get`.
 
 use indexmap::IndexMap;
 use serde_json::{Map, Value as Json};
-use sha1::{Digest, Sha1};
 
 use super::workspaces::json_truthy;
 
-/// Satu baris atau entri navigasi (dict Python).
-pub type Item = Map<String, Json>;
+pub use karat_doc::sidebar_keys::{
+    DESK_LINK_TYPES, Item, LINKED_IDENTITY_FIELDS, as_item_type_columns, as_payload_row,
+    is_computed_key, is_linked, item_key, item_type_columns, payload_columns, unlinked_key,
+};
 
-/// `sidebar_item.py:UNLINKED_PAYLOAD_TYPES`: item type yang `type` payload-nya bukan namanya sendiri.
-const UNLINKED_PAYLOAD_TYPES: [(&str, &str); 2] =
-    [("Section", "Section Break"), ("Spacer", "Spacer")];
-
-/// `sidebar_item.py:DESK_LINK_TYPES`: jenis yang bisa dinamai `link_type`; masing-masing `type: Link` di payload.
-pub const DESK_LINK_TYPES: [&str; 6] =
-    ["DocType", "Page", "Report", "Workspace", "Dashboard", "URL"];
-
-/// `sidebar_item.py:OLD_VALUES`: nilai lama menurut huruf kecilnya.
-const OLD_VALUES: [&str; 9] = [
-    "Link",
-    "Section Break",
-    "Spacer",
-    "DocType",
-    "Page",
-    "Report",
-    "Workspace",
-    "Dashboard",
-    "URL",
-];
-
-/// `sidebar.py:LINKED_IDENTITY_FIELDS`.
-pub const LINKED_IDENTITY_FIELDS: [&str; 6] =
-    ["type", "link_type", "link_to", "url", "filters", "route"];
-
-/// `row.get(field)` dengan `None` untuk key yang tidak ada.
-fn get(row: &Item, field: &str) -> Json {
-    row.get(field).cloned().unwrap_or(Json::Null)
-}
-
-/// `str(v)` Python untuk nilai sel (teks apa adanya; angka dan nilai lain sebagai teks JSON).
-fn py_text(v: &Json) -> String {
-    match v {
-        Json::String(s) => s.clone(),
-        Json::Null => "None".into(),
-        Json::Bool(true) => "True".into(),
-        Json::Bool(false) => "False".into(),
-        other => other.to_string(),
-    }
-}
-
-/// `value or ""` lalu `str`: nilai falsy menjadi teks kosong.
-fn or_empty(v: &Json) -> String {
-    if json_truthy(Some(v)) {
-        py_text(v)
-    } else {
-        String::new()
-    }
-}
-
-/// `sidebar_item.py:as_item_type_columns(type, link_type)`: `item_type` dan `link_doctype` untuk baris berbentuk
-/// lama, apa pun huruf besar/kecilnya.
-pub fn as_item_type_columns(type_: &Json, link_type: &Json) -> (Json, Json) {
-    // `OLD_VALUES.get(value.strip().lower(), value) if value else value`
-    let fold = |v: &Json| -> Json {
-        if !json_truthy(Some(v)) {
-            return v.clone();
-        }
-        let Json::String(s) = v else {
-            return v.clone();
-        };
-        let lowered = s.trim().to_lowercase();
-        OLD_VALUES
-            .iter()
-            .find(|o| o.to_lowercase() == lowered)
-            .map_or_else(|| v.clone(), |o| Json::String((*o).to_owned()))
-    };
-    let (t, lt) = (fold(type_), fold(link_type));
-    match t.as_str() {
-        Some("Section Break") => return (Json::String("Section".into()), lt),
-        Some("Spacer") => return (t, lt),
-        _ => {}
-    }
-    if json_truthy(Some(&t)) && t.as_str() != Some("Link") {
-        return (t, lt);
-    }
-    if lt.as_str() == Some("URL") {
-        return (Json::String("URL".into()), Json::Null);
-    }
-    // `return link_type or None, link_type or None`
-    if json_truthy(Some(&lt)) {
-        (lt.clone(), lt)
-    } else {
-        (Json::Null, Json::Null)
-    }
-}
-
-/// `sidebar_item.py:item_type_columns(row)`: `item_type` dan `link_doctype` baris tersimpan atau entri payload.
-pub fn item_type_columns(row: &Item) -> (Json, Json) {
-    let item_type = get(row, "item_type");
-    if json_truthy(Some(&item_type)) {
-        return (item_type, get(row, "link_doctype"));
-    }
-    as_item_type_columns(&get(row, "type"), &get(row, "link_type"))
-}
-
-/// `sidebar_item.py:payload_columns(row)`: `type` dan `link_type` yang dibaca Desk untuk baris tersimpan atau entri
-/// payload.
-pub fn payload_columns(row: &Item) -> (Json, Json) {
-    let item_type = get(row, "item_type");
-    if !json_truthy(Some(&item_type)) {
-        return (get(row, "type"), get(row, "link_type"));
-    }
-    let link_doctype = get(row, "link_doctype");
-    let it = item_type.as_str().unwrap_or_default();
-    if let Some((_, payload)) = UNLINKED_PAYLOAD_TYPES.iter().find(|(t, _)| *t == it) {
-        return (Json::String((*payload).to_owned()), link_doctype);
-    }
-    if it == "URL" {
-        return (Json::String("Link".into()), Json::String("URL".into()));
-    }
-    if DESK_LINK_TYPES.contains(&it) {
-        let lt = if json_truthy(Some(&link_doctype)) {
-            link_doctype
-        } else {
-            item_type.clone()
-        };
-        return (Json::String("Link".into()), lt);
-    }
-    (item_type, link_doctype)
-}
-
-/// `sidebar_item.py:as_payload_row(row)`: `type`/`link_type` menggantikan `item_type`/`link_doctype` (di tempat;
-/// key `type`/`link_type` yang sudah ada mempertahankan posisinya).
-pub fn as_payload_row(mut row: Item) -> Item {
-    let (t, lt) = payload_columns(&row);
-    row.insert("type".into(), t);
-    row.insert("link_type".into(), lt);
-    row.shift_remove("item_type");
-    row.shift_remove("link_doctype");
-    row
-}
-
-/// `sidebar.py:is_linked(item)`: baris yang menaut ke suatu tempat (bukan Section Break atau spacer).
-pub fn is_linked(item: &Item) -> bool {
-    json_truthy(item.get("link_to")) || json_truthy(item.get("url"))
-}
-
-/// `sidebar.py:item_key(item)`: identitas satu item sidebar.
-///
-/// Kunci tetap (tanpa `|`) menang; item bertaut memakai kolom `LINKED_IDENTITY_FIELDS` (`type`/`link_type` versi
-/// payload, `|route` hanya bila ada); item tak bertaut memakai `key` tersimpan atau [`unlinked_key`].
-pub fn item_key(item: &Item) -> String {
-    let key = get(item, "key");
-    let stored = json_truthy(Some(&key)).then(|| py_text(&key));
-    if !is_linked(item) {
-        return stored.unwrap_or_else(|| unlinked_key(item));
-    }
-    if let Some(k) = &stored
-        && !k.contains('|')
-    {
-        return k.clone();
-    }
-    let (t, lt) = payload_columns(item);
-    let columns = [
-        or_empty(&t),
-        or_empty(&lt),
-        or_empty(&get(item, "link_to")),
-        or_empty(&get(item, "url")),
-        or_empty(&get(item, "filters")),
-    ];
-    let joined = columns.join("|");
-    let route = get(item, "route");
-    if json_truthy(Some(&route)) {
-        format!("{joined}|{}", py_text(&route))
-    } else {
-        joined
-    }
-}
-
-/// `sidebar.py:is_computed_key(key)`: bentuk kunci [`unlinked_key`] (10 heksadesimal kecil).
-pub fn is_computed_key(key: &str) -> bool {
-    key.len() == 10
-        && key
-            .bytes()
-            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-}
-
-/// `sidebar.py:unlinked_key(item)`: `sha1("<type payload>|<label>").hexdigest()[:10]`.
-pub fn unlinked_key(item: &Item) -> String {
-    let (t, _) = payload_columns(item);
-    let identity = format!("{}|{}", or_empty(&t), or_empty(&get(item, "label")));
-    let digest = Sha1::digest(identity.as_bytes());
-    let mut hex = String::with_capacity(40);
-    for b in digest.iter() {
-        hex.push_str(&format!("{b:02x}"));
-    }
-    hex.truncate(10);
-    hex
-}
-
-/// `sidebar.py:shell_slug(name)` (cermin `frappe.router.shell_slug`):
+/// `sidebar.py:shell_slug(name)` (mirror of `frappe.router.shell_slug`):
 /// `re.sub(r"\s+", "-", name.lower().replace("&", " and ").strip())`.
 pub fn shell_slug(name: &str) -> String {
     let lowered = name.to_lowercase().replace('&', " and ");
@@ -240,14 +50,14 @@ pub fn stated_hidden(row: &Item) -> bool {
     json_truthy(row.get("hidden"))
 }
 
-/// Peta hidden lintas lapisan (`dict[str, bool]`, urutan sisip).
+/// The hidden map across layers (`dict[str, bool]`, insertion order).
 pub type HiddenMap = IndexMap<String, bool>;
 
-/// `layers.py:resolve_layers(base, layers, key=, apply_row=, keep_unnamed=)`: lipat setiap lapisan ke lapisan di
-/// bawahnya; lapisan belakangan menang untuk urutan dan hidden.
+/// `layers.py:resolve_layers(base, layers, key=, apply_row=, keep_unnamed=)`: folds each layer onto the layer
+/// below it; a later layer wins for order and hidden.
 ///
-/// `apply_row(row, entry_so_far)` mengembalikan entri pengganti, atau `None` (baris dilewati). Peta hidden diisi dari
-/// `base` (`bool(item.get("hidden"))`) lalu tiap lapisan, dan tidak diterapkan di sini.
+/// `apply_row(row, entry_so_far)` returns the replacement entry, or `None` (the row is skipped). The hidden map is
+/// filled from `base` (`bool(item.get("hidden"))`), then from each layer, and is not applied here.
 pub fn resolve_layers<K, A>(
     base: &[Item],
     layers: &[Vec<Item>],
@@ -277,14 +87,14 @@ where
     (resolved, hidden)
 }
 
-/// `layers.py:apply_layer(items, rows, hidden, key=, apply_row=, keep_unnamed=)` tanpa anchor dan dengan
-/// `hidden_of = stated_hidden`. Mengubah `hidden`.
+/// `layers.py:apply_layer(items, rows, hidden, key=, apply_row=, keep_unnamed=)` without anchors and with
+/// `hidden_of = stated_hidden`. Changes `hidden`.
 ///
-/// - Baris yang menamai entri yang sudah dinamai lapisan ini dilewati (posisi pertama menang).
-/// - Lapisan yang tidak menamai apa pun tidak mengubah apa pun.
-/// - `keep_unnamed = false` (dock): entri yang tidak dinamai dibuang.
-/// - Lapisan yang semua barisnya tambahan (kunci tidak ada di daftar di bawahnya) ditaruh di akhir; selain itu entri
-///   yang dinamai lebih dulu, lalu sisanya dalam urutan lama.
+/// - A row that names an entry this layer has already named is skipped (the first position wins).
+/// - A layer that names nothing changes nothing.
+/// - `keep_unnamed = false` (dock): entries that are not named are dropped.
+/// - A layer whose rows are all additions (their key is not in the list below) goes at the end; otherwise the named
+///   entries come first, then the rest in their old order.
 pub fn apply_layer<K, A>(
     items: Vec<Item>,
     rows: &[Item],
@@ -297,7 +107,7 @@ where
     K: Fn(&Item) -> String,
     A: FnMut(&Item, Option<&Item>) -> Option<Item>,
 {
-    // `by_key = {key(item): item for item in items}`: kunci kembar, yang belakangan menang.
+    // `by_key = {key(item): item for item in items}`: duplicate keys, the later one wins.
     let mut by_key: IndexMap<String, Item> = IndexMap::new();
     for item in &items {
         by_key.insert(key(item), item.clone());
@@ -349,8 +159,8 @@ where
 // Mode anchor (`layers.py`, `anchored=True`)
 // ---------------------------------------------------------------------------------------------------------------
 
-/// Satu percobaan anchor (`layers.py:Attempt`): `after`, `before`, dan `parent_key` seperti tersimpan (nilai JSON apa
-/// pun; falsy = tidak ada).
+/// One anchor attempt (`layers.py:Attempt`): `after`, `before`, and `parent_key` as stored (any JSON value; falsy =
+/// not there).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Attempt {
     pub after: Json,
@@ -359,7 +169,7 @@ pub struct Attempt {
 }
 
 impl Attempt {
-    /// Nilai per kolom dalam urutan `("after", "before", "parent_key")`.
+    /// The values per column in the order `("after", "before", "parent_key")`.
     pub fn fields(&self) -> [(&'static str, &Json); 3] {
         [
             ("after", &self.after),
@@ -368,7 +178,7 @@ impl Attempt {
         ]
     }
 
-    /// Bentuk dict (`{"after": .., "before": .., "parent_key": ..}`), untuk `json.dumps` ulang.
+    /// The dict form (`{"after": .., "before": .., "parent_key": ..}`), for writing it again with `json.dumps`.
     pub fn to_json(&self) -> Json {
         let mut m = Map::new();
         for (k, v) in self.fields() {
@@ -378,12 +188,12 @@ impl Attempt {
     }
 }
 
-/// `layers.py:anchor_attempts(raw)`: anchor tersimpan sebagai daftar percobaan yang berbentuk benar; rusak = tanpa
-/// anchor. Percobaan yang menamai `after` dan `before` sekaligus menamai dua posisi, jadi tidak menamai apa pun.
+/// `layers.py:anchor_attempts(raw)`: stored anchors as the list of well-formed attempts; broken = no anchors.
+/// An attempt that names both `after` and `before` names two positions, so it names nothing.
 pub fn anchor_attempts(raw: Option<&Json>) -> Vec<Attempt> {
     // `json.loads(raw or "[]") if isinstance(raw, str) else (raw or [])`
     let parsed: Json = match raw {
-        // `json.loads` gagal (ValueError) = tanpa anchor.
+        // `json.loads` fails (ValueError) = no anchors.
         Some(Json::String(s)) if !s.is_empty() => match serde_json::from_str(s) {
             Ok(v) => v,
             Err(_) => return Vec::new(),
@@ -420,7 +230,7 @@ pub fn anchor_attempts(raw: Option<&Json>) -> Vec<Attempt> {
     attempts
 }
 
-/// Anchor yang sudah dibaca terhadap daftar akhir (`resolve_attempt`): kunci per kolom dan `target`.
+/// Anchor already read against the final list (`resolve_attempt`): the key per column and `target`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ResolvedAnchor {
     pub after: Option<String>,
@@ -429,21 +239,21 @@ pub struct ResolvedAnchor {
     pub target: Option<String>,
 }
 
-/// `TargetKey` yang sudah terikat ke daftar: `(item, nama tertulis, kolom, daftar sekarang) -> kunci yang dinamai`.
-/// Daftar sekarang berperan sebagai `present` upstream (entri per kunci, ikut perubahan `parent_key` sepanjang
-/// penempatan karena objeknya sama).
+/// `TargetKey` already bound to the list: `(item, written name, column, current list) -> the key it names`.
+/// The current list plays the role of upstream's `present` (entry per key; it follows `parent_key` changes during
+/// placement because the objects are the same).
 pub type TargetKey<'a> = dyn Fn(&Item, &str, &str, &[Item]) -> Option<String> + 'a;
 
-/// Teks `parent_key` entri (None bila tidak ada atau bukan teks).
+/// The text of an entry's `parent_key` (None if missing or not text).
 fn parent_of(item: &Item) -> Option<String> {
     item.get("parent_key")
         .and_then(Json::as_str)
         .map(str::to_owned)
 }
 
-/// `layers.py:apply_layer(items, rows, hidden, key=, apply_row=, anchored=True, hidden_of=, target_key=)`: satu
-/// lapisan yang diterapkan lewat anchor. Daftar di bawahnya diperbarui di tempat, baris tambahan ditaruh di akhir,
-/// lalu hanya baris ber-anchor yang dipindah. Mengubah `hidden` menurut `hidden_of` (None = tanpa pendapat).
+/// `layers.py:apply_layer(items, rows, hidden, key=, apply_row=, anchored=True, hidden_of=, target_key=)`: one
+/// layer applied through anchors. The list below is updated in place, added rows go at the end, then only the rows
+/// with anchors are moved. Changes `hidden` according to `hidden_of` (None = no opinion).
 pub fn apply_layer_anchored<K, A, H>(
     items: Vec<Item>,
     rows: &[Item],
@@ -493,7 +303,7 @@ where
     )
 }
 
-/// `layers.py:anchor_layer(...)`: daftar di bawahnya diperbarui di tempat, baris tambahan di akhir, lalu pemindahan.
+/// `layers.py:anchor_layer(...)`: the list below is updated in place, added rows go at the end, then the moves.
 fn anchor_layer<K>(
     items: &[Item],
     by_key: &IndexMap<String, Item>,
@@ -531,8 +341,8 @@ where
     place_by_anchors(merged, &placed, key, target_key)
 }
 
-/// `layers.py:place_by_anchors(items, placed, key=, target_key=)`: pindahkan setiap baris ke posisi pertama yang
-/// dimintanya dan yang bisa dibaca. `anchored` penjaga siklus.
+/// `layers.py:place_by_anchors(items, placed, key=, target_key=)`: moves each row to the first position it
+/// asks for that can be read. `anchored` guards against cycles.
 pub fn place_by_anchors<K>(
     mut items: Vec<Item>,
     placed: &[(String, Vec<Attempt>)],
@@ -544,7 +354,7 @@ where
 {
     let mut anchored: std::collections::HashMap<String, String> = std::collections::HashMap::new();
     for (item_key_, item_attempts) in placed {
-        // Objek baris yang dipindah: entri daftar dengan kunci itu (by_key upstream).
+        // The object of the moved row: the list entry with that key (upstream's by_key).
         let Some(item) = items.iter().find(|i| key(i) == *item_key_).cloned() else {
             continue;
         };
@@ -561,7 +371,7 @@ where
     items
 }
 
-/// `layers.py:first_resolving`: percobaan pertama yang semua kuncinya ada dan tidak melingkar.
+/// `layers.py:first_resolving`: the first attempt whose keys all exist and that does not form a cycle.
 fn first_resolving<K>(
     item: &Item,
     attempts: &[Attempt],
@@ -578,7 +388,7 @@ where
         .find_map(|a| resolve_attempt(item, a, key, target_key, anchored, present))
 }
 
-/// `layers.py:resolve_attempt`: satu percobaan terhadap daftar akhir, atau None bila ada kunci yang tidak ada.
+/// `layers.py:resolve_attempt`: one attempt against the final list, or None if a key does not exist.
 fn resolve_attempt<K>(
     item: &Item,
     attempt: &Attempt,
@@ -601,7 +411,7 @@ where
         if !json_truthy(Some(name)) {
             continue;
         }
-        // Nama selain teks tidak pernah menjadi kunci `present` (kunci selalu teks).
+        // A name that is not text is never a key of `present` (keys are always text).
         let target = name
             .as_str()
             .and_then(|n| target_key(item, n, field, present))?;
@@ -622,7 +432,7 @@ where
     Some(resolved)
 }
 
-/// `layers.py:leads_back`: apakah mengikuti anchor setiap baris kembali ke `item_key`.
+/// `layers.py:leads_back`: whether following the anchor of each row leads back to `item_key`.
 pub fn leads_back(
     target: &str,
     item_key: &str,
@@ -648,7 +458,7 @@ fn index_of<K: Fn(&Item) -> String>(items: &[Item], name: &str, key: &K) -> Opti
     items.iter().position(|e| key(e) == name)
 }
 
-/// `layers.py:beneath`: `root` dan semua kunci di bawahnya (titik tetap).
+/// `layers.py:beneath`: `root` and all keys below it (fixed point).
 fn beneath<K: Fn(&Item) -> String>(
     items: &[Item],
     root: &str,
@@ -670,7 +480,7 @@ fn beneath<K: Fn(&Item) -> String>(
     }
 }
 
-/// `layers.py:end_of`: indeks baris terakhir subtree `root` (atau `root` sendiri).
+/// `layers.py:end_of`: the index of the last row in the subtree of `root` (or `root` itself).
 fn end_of<K: Fn(&Item) -> String>(items: &[Item], root: &str, key: &K) -> Option<usize> {
     let inside = beneath(items, root, key);
     items
@@ -681,8 +491,8 @@ fn end_of<K: Fn(&Item) -> String>(items: &[Item], root: &str, key: &K) -> Option
         .max()
 }
 
-/// `layers.py:place(items, item, anchor, key=)`: pindahkan `item` beserta isinya ke tempat yang diminta anchor.
-/// `after`/`before` mengambil induk target; `parent_key` eksplisit menang.
+/// `layers.py:place(items, item, anchor, key=)`: moves `item` with its contents to the place the anchor asks for.
+/// `after`/`before` take the target's parent; an explicit `parent_key` wins.
 fn place<K: Fn(&Item) -> String>(
     items: &mut Vec<Item>,
     item_key_: &str,
@@ -696,7 +506,7 @@ fn place<K: Fn(&Item) -> String>(
     if index_of(items, target, key).is_none() {
         return;
     }
-    // `subtree(items, item)`: item dan semua yang di bawahnya, dalam urutan sekarang.
+    // `subtree(items, item)`: the item and everything below it, in current order.
     let inside = beneath(items, item_key_, key);
     if target != item_key_ && inside.contains(target) {
         return;
@@ -713,7 +523,7 @@ fn place<K: Fn(&Item) -> String>(
     *items = rest;
     let (parent, at) = if let Some(beside) = beside {
         let Some(bi) = index_of(items, beside, key) else {
-            // Tidak terjadi: target bukan bagian blok, jadi tetap ada.
+            // Does not happen: the target is not part of the block, so it is still there.
             items.extend(block);
             return;
         };
@@ -751,24 +561,24 @@ mod tests {
     fn item(v: Json) -> Item {
         match v {
             Json::Object(m) => m,
-            _ => panic!("bukan objek"),
+            _ => panic!("not an object"),
         }
     }
 
     #[test]
-    fn kunci_tak_bertaut_sha1_cocok_oracle() {
-        // Rekaman oracle v3 (boot Administrator, Sidebar Build): Section Break "Customization" -> 7857d3fe30.
+    fn unlinked_key_sha1_matches_oracle() {
+        // Oracle v3 recording (Administrator boot, Build Sidebar): Section Break "Customization" -> 7857d3fe30.
         let section =
             item(json!({"type": "Section Break", "label": "Customization", "link_to": null}));
         assert_eq!(unlinked_key(&section), "7857d3fe30");
         assert_eq!(item_key(&section), "7857d3fe30");
-        // Baris tersimpan berbentuk item type: Section -> payload Section Break, kunci sama.
+        // A stored row in item type form: Section -> Section Break payload, same key.
         let stored = item(json!({"item_type": "Section", "label": "Customization"}));
         assert_eq!(item_key(&stored), "7857d3fe30");
-        // Kunci tersimpan menang untuk baris tak bertaut, juga yang memuat `|`.
+        // The stored key wins for an unlinked row, also one that contains `|`.
         let keyed = item(json!({"type": "Section Break", "label": "X", "key": "a|b"}));
         assert_eq!(item_key(&keyed), "a|b");
-        // Kunci kosong falsy -> dihitung.
+        // An empty key is falsy -> computed.
         let blank = item(json!({"type": "Spacer", "label": null, "key": ""}));
         assert_eq!(item_key(&blank), unlinked_key(&blank));
         assert!(is_computed_key(&item_key(&blank)));
@@ -777,9 +587,9 @@ mod tests {
     }
 
     #[test]
-    fn kunci_korpus_boot_oracle() {
-        // Semua item `module_sidebars` boot Administrator oracle v3 (165 baris `Sidebar Item` + basis terhitung):
-        // kunci dihitung ulang dari kolom entri payload tanpa `key` sama dengan kunci yang dikirim oracle.
+    fn oracle_boot_corpus_keys() {
+        // All `module_sidebars` items of the oracle v3 Administrator boot (165 `Sidebar Item` rows + computed bases):
+        // the key computed again from the payload entry's columns without `key` equals the key that the oracle sent.
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("tests/data/boot-nav_administrator.json");
         let corpus: Json = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
@@ -794,20 +604,20 @@ mod tests {
                 n += 1;
             }
         }
-        assert!(n > 150 && unlinked > 10, "{n} item, {unlinked} tak bertaut");
+        assert!(n > 150 && unlinked > 10, "{n} items, {unlinked} not linked");
     }
 
     #[test]
-    fn kunci_bertaut() {
-        // `Link|DocType|KT Parent||`: dua `|` di akhir untuk url dan filters kosong (boot.md bagian 6 butir 4).
+    fn linked_keys() {
+        // `Link|DocType|KT Parent||`: two `|` at the end for the empty url and filters (boot.md section 6 item 4).
         let doc = item(json!({"type": "Link", "link_type": "DocType", "link_to": "KT Parent"}));
         assert_eq!(item_key(&doc), "Link|DocType|KT Parent||");
-        // Bentuk item type: DocType -> Link/DocType.
+        // Item type form: DocType -> Link/DocType.
         let typed = item(
             json!({"item_type": "DocType", "link_doctype": "DocType", "link_to": "KT Parent"}),
         );
         assert_eq!(item_key(&typed), "Link|DocType|KT Parent||");
-        // filters bagian identitas apa adanya; route ditambahkan hanya bila ada.
+        // filters are part of the identity as they are; route is added only if there is one.
         let filtered = item(json!({
             "type": "Link", "link_type": "DocType", "link_to": "DocType",
             "filters": "[[\"DocType\", \"module\", \"=\", \"Karat Fixtures\"]]", "route": ""
@@ -818,10 +628,10 @@ mod tests {
         );
         let routed = item(json!({"item_type": "Page", "link_to": "p", "route": "a/b"}));
         assert_eq!(item_key(&routed), "Link|Page|p|||a/b");
-        // URL: link_to kosong tapi url ada -> bertaut.
+        // URL: link_to is empty but url is set -> linked.
         let url = item(json!({"item_type": "URL", "url": "https://x"}));
         assert_eq!(item_key(&url), "Link|URL||https://x|");
-        // Kunci tetap tanpa `|` menang; kunci ber-`|` (sisa kode lama) diabaikan.
+        // A fixed key without `|` wins; a key with `|` (left over from old code) is ignored.
         let fixed =
             item(json!({"type": "Link", "link_type": "DocType", "link_to": "X", "key": "fixed"}));
         assert_eq!(item_key(&fixed), "fixed");
@@ -829,13 +639,13 @@ mod tests {
             json!({"type": "Link", "link_type": "DocType", "link_to": "X", "key": "Link|Old"}),
         );
         assert_eq!(item_key(&old), "Link|DocType|X||");
-        // Jenis app lain (View) memakai link_doctype sebagai link_type.
+        // A type from another app (View) uses link_doctype as link_type.
         let view = item(json!({"item_type": "View", "link_doctype": "ToDo", "link_to": "Kanban"}));
         assert_eq!(item_key(&view), "View|ToDo|Kanban||");
     }
 
     #[test]
-    fn kolom_payload_dan_item_type() {
+    fn payload_columns_and_item_type() {
         let cases: [(Json, (Json, Json)); 9] = [
             (
                 json!({"item_type": "Section"}),
@@ -874,7 +684,7 @@ mod tests {
         for (row, want) in cases {
             assert_eq!(payload_columns(&item(row.clone())), want, "{row}");
         }
-        // as_item_type_columns: huruf besar/kecil nilai lama, spasi tepi, URL, Link kosong.
+        // as_item_type_columns: upper/lower case of old values, spaces at the edges, URL, empty Link.
         let cases: [((Json, Json), (Json, Json)); 8] = [
             (
                 (json!("section break"), json!(null)),
@@ -903,7 +713,7 @@ mod tests {
         for ((t, lt), want) in cases {
             assert_eq!(as_item_type_columns(&t, &lt), want, "{t} {lt}");
         }
-        // item_type_columns: item_type tersimpan menang, selain itu dari kolom payload.
+        // item_type_columns: a stored item_type wins, otherwise from the payload columns.
         let stored = item(
             json!({"item_type": "DocType", "link_doctype": "DocType", "type": "Section Break"}),
         );
@@ -916,7 +726,7 @@ mod tests {
     }
 
     #[test]
-    fn baris_payload() {
+    fn payload_rows() {
         let row = item(json!({
             "parent": "Build", "item_type": "Section", "link_doctype": null, "type": "Section Break",
             "link_type": "DocType", "label": "L"
@@ -944,8 +754,8 @@ mod tests {
         v.iter().map(k).collect()
     }
 
-    /// `apply_row` gaya sidebar: baris `added` membawa entrinya sendiri; referensi menimpa entri yang ada, atau
-    /// dilewati bila daftar tidak memuatnya (`dock.py:apply_dock_row`, `arrangement.apply_sidebar_layer`).
+    /// Sidebar-style `apply_row`: an `added` row carries its own entry; a reference overrides the existing entry, or
+    /// is skipped if the list does not contain it (`dock.py:apply_dock_row`, `arrangement.apply_sidebar_layer`).
     fn apply(row: &Item, entry: Option<&Item>) -> Option<Item> {
         if json_truthy(row.get("added")) {
             return Some(row.clone());
@@ -965,11 +775,11 @@ mod tests {
     }
 
     #[test]
-    fn lapisan_kosong_dan_tanpa_lapisan() {
+    fn empty_layer_and_no_layers() {
         let (out, hidden) = resolve_layers(&base(), &[], k, apply, true);
         assert_eq!(keys(&out), ["a", "b", "c", "d"]);
         assert!(hidden.values().all(|h| !h));
-        // Lapisan tanpa baris (atau yang semua barisnya dilewati) tidak berpendapat, juga untuk dock.
+        // A layer without rows (or whose rows are all skipped) has no opinion, also for the dock.
         let (out, _) = resolve_layers(
             &base(),
             &[vec![], vec![item(json!({"k": "x"}))]],
@@ -981,8 +791,8 @@ mod tests {
     }
 
     #[test]
-    fn urutan_lapisan_belakangan_menang() {
-        // Situs menaruh c di depan; user menaruh d lalu b. Entri yang tidak dinamai menyusul dalam urutan lama.
+    fn later_layer_order_wins() {
+        // The site puts c first; the user puts d, then b. Entries that are not named follow in their old order.
         let site = vec![item(json!({"k": "c"}))];
         let user = vec![
             item(json!({"k": "d"})),
@@ -994,8 +804,8 @@ mod tests {
     }
 
     #[test]
-    fn baris_kembar_posisi_pertama_menang() {
-        // test_duplicate_items.py test_one_item_sent_twice: entri yang dinamai dua kali dirender sekali.
+    fn duplicate_row_first_position_wins() {
+        // test_duplicate_items.py test_one_item_sent_twice: an entry named twice is rendered once.
         let layer = vec![
             item(json!({"k": "b", "label": "pertama"})),
             item(json!({"k": "a"})),
@@ -1008,24 +818,25 @@ mod tests {
     }
 
     #[test]
-    fn tambahan_saja_ke_akhir_campuran_tidak() {
-        // `add_site_sidebar_item` menamai satu baris tambahan: ditaruh di akhir, bukan di depan.
+    fn only_pure_additions_go_last_mixed_do_not() {
+        // `add_site_sidebar_item` names one added row: it goes at the end, not at the front.
         let add = vec![item(json!({"k": "x", "added": 1}))];
         let (out, _) = resolve_layers(&base(), std::slice::from_ref(&add), k, apply, true);
         assert_eq!(keys(&out), ["a", "b", "c", "d", "x"]);
-        // Lapisan yang juga menamai baris dasar adalah pengaturan: urutan barisnya dulu.
+        // A layer that also names base rows is an arrangement: its row order comes first.
         let mixed = vec![item(json!({"k": "c"})), item(json!({"k": "x", "added": 1}))];
         let (out, _) = resolve_layers(&base(), &[mixed], k, apply, true);
         assert_eq!(keys(&out), ["c", "x", "a", "b", "d"]);
-        // Tambahan di lapisan kedua terhadap daftar yang sudah memuat x dari lapisan pertama: bukan tambahan lagi.
+        // An addition in the second layer against a list that already has x from the first layer: no longer an
+        // addition.
         let again = vec![item(json!({"k": "x", "added": 1}))];
         let (out, _) = resolve_layers(&base(), &[add, again], k, apply, true);
         assert_eq!(keys(&out), ["x", "a", "b", "c", "d"]);
     }
 
     #[test]
-    fn referensi_ke_entri_yang_hilang_dilewati() {
-        // Baris yang menamai entri yang tidak ada (dihapus app, atau tak terlihat user) dilewati.
+    fn reference_to_missing_entry_is_skipped() {
+        // A row that names an entry that does not exist (removed by the app, or not visible to the user) is skipped.
         let layer = vec![
             item(json!({"k": "hilang", "label": "x"})),
             item(json!({"k": "d"})),
@@ -1036,8 +847,8 @@ mod tests {
     }
 
     #[test]
-    fn dock_membuang_yang_tidak_dinamai() {
-        // `resolve_app_dock`: keep_unnamed=False, lapisan tersimpan adalah rail.
+    fn dock_drops_what_is_not_named() {
+        // `resolve_app_dock`: keep_unnamed=False, the stored layer is the rail.
         let layer = vec![
             item(json!({"k": "c"})),
             item(json!({"k": "a", "hidden": 1})),
@@ -1049,8 +860,8 @@ mod tests {
     }
 
     #[test]
-    fn hidden_diisi_dari_dasar_dan_bisa_dibuka() {
-        // Dasar menyembunyikan b (app mengirimnya mati); situs menyembunyikan c; user membuka b dan c lagi.
+    fn hidden_filled_from_base_and_can_be_shown_again() {
+        // The base hides b (the app ships it off); the site hides c; the user shows b and c again.
         let mut b = base();
         b[1].insert("hidden".into(), json!(1));
         let site = vec![item(json!({"k": "c", "hidden": 1}))];
@@ -1063,13 +874,13 @@ mod tests {
         let (out, hidden) = resolve_layers(&b, &[site, user], k, apply, true);
         assert_eq!((hidden["b"], hidden["c"]), (false, false));
         assert_eq!(keys(&out), ["b", "c", "a", "d"]);
-        // Urutan peta hidden: dasar lebih dulu.
+        // Order of the hidden map: base first.
         assert_eq!(hidden.keys().collect::<Vec<_>>(), ["a", "b", "c", "d"]);
     }
 
     #[test]
-    fn kunci_kembar_di_dasar() {
-        // Dua entri dasar berkunci sama: keduanya tetap di daftar yang tidak dinamai; seed hidden yang belakangan menang.
+    fn duplicate_keys_in_base() {
+        // Two base entries with the same key: both stay in the unnamed list; the later hidden seed wins.
         let b = vec![
             item(json!({"k": "a", "label": "1", "hidden": 1})),
             item(json!({"k": "a", "label": "2"})),
@@ -1078,7 +889,7 @@ mod tests {
         let (out, hidden) = resolve_layers(&b, &[], k, apply, true);
         assert_eq!(out.len(), 3);
         assert!(!hidden["a"]);
-        // Lapisan menamai b: kedua a menyusul; referensi ke a memakai entri yang belakangan.
+        // The layer names b: both a entries follow; a reference to a uses the later entry.
         let layer = vec![
             item(json!({"k": "b"})),
             item(json!({"k": "a", "label": "x"})),
@@ -1090,7 +901,7 @@ mod tests {
     // `test_anchored_layers.py:TestPlacement`.
 
     #[test]
-    fn anchor_rusak_berarti_tanpa_anchor() {
+    fn broken_anchor_means_no_anchor() {
         assert!(anchor_attempts(Some(&json!("not json"))).is_empty());
         assert!(anchor_attempts(Some(&json!("{\"after\": \"a\"}"))).is_empty());
         assert!(
@@ -1109,7 +920,7 @@ mod tests {
                 parent_key: Json::Null
             }]
         );
-        // Daftar yang sudah ter-parse (bukan teks) dibaca apa adanya.
+        // A list that is already parsed (not text) is read as it is.
         assert_eq!(
             anchor_attempts(Some(&json!([{"parent_key": "s"}])))[0].parent_key,
             json!("s")
@@ -1117,7 +928,7 @@ mod tests {
     }
 
     #[test]
-    fn anchor_yang_melingkar_ditolak() {
+    fn circular_anchor_is_rejected() {
         let items = vec![item(json!({"k": "a"})), item(json!({"k": "b"}))];
         let after = |t: &str| Attempt {
             after: json!(t),
@@ -1142,7 +953,7 @@ mod tests {
     }
 
     #[test]
-    fn anchor_sebelum_dan_ke_induk() {
+    fn anchor_before_and_to_parent() {
         let items = vec![
             item(json!({"k": "s"})),
             item(json!({"k": "m", "parent_key": "s"})),
@@ -1152,7 +963,7 @@ mod tests {
         let present = |_: &Item, name: &str, _: &str, list: &[Item]| {
             list.iter().any(|e| k(e) == name).then(|| name.to_owned())
         };
-        // `before` mengambil induk target; `parent_key` menaruh di akhir isi induk.
+        // `before` takes the target's parent; `parent_key` puts it at the end of the parent's contents.
         let before = Attempt {
             after: Json::Null,
             before: json!("m"),
@@ -1168,7 +979,7 @@ mod tests {
         assert_eq!(keys(&out), ["s", "y", "m", "x"]);
         assert_eq!(out[1]["parent_key"], json!("s"));
         assert_eq!(out[3]["parent_key"], json!("s"));
-        // Anchor ke kunci yang tidak ada: tidak dipindah.
+        // An anchor to a key that does not exist: not moved.
         let gone = Attempt {
             after: json!("hilang"),
             before: Json::Null,

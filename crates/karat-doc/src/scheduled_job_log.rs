@@ -1,16 +1,16 @@
 //! Scheduled Job Log `Plain` (M5 S11, M5-D17, FR-JOB-3; `frappe/core/doctype/scheduled_job_log/scheduled_job_log.py`):
-//! kelas `ScheduledJobLog(Document)` tanpa hook maupun `__setup__` (manifest controller inti: `hooks` kosong, hanya
-//! `@staticmethod clear_old_logs`, dipanggil `log_settings.run_log_clean_up` di M6). Baris disisipkan
-//! `ScheduledJobType.update_scheduler_log` (`insert(ignore_permissions=True)`, status awal opsi Select pertama
-//! `Scheduled`, lalu `db_set("status", "Start"/"Complete"/"Failed")` tanpa validasi Select) di
-//! [`crate::scheduled_job_type`], dan dihapus `ScheduledJobType.on_trash`.
+//! the class `ScheduledJobLog(Document)` has no hooks and no `__setup__` (core controller manifest: `hooks` is empty,
+//! only `@staticmethod clear_old_logs`, called by `log_settings.run_log_clean_up` in M6). Its rows are inserted by
+//! `ScheduledJobType.update_scheduler_log` (`insert(ignore_permissions=True)`, the initial status is the first Select
+//! option `Scheduled`, then `db_set("status", "Start"/"Complete"/"Failed")` without Select validation) in
+//! [`crate::scheduled_job_type`], and deleted by `ScheduledJobType.on_trash`.
 
 use crate::controller::ControllerRegistry;
 
-/// Nama DocType.
+/// DocType name.
 pub const DOCTYPE: &str = "Scheduled Job Log";
 
-/// Promosi `Plain` (ADR 0004 butir 7).
+/// Promotion to `Plain` (ADR 0004 item 7).
 pub fn register(reg: &mut ControllerRegistry) {
     reg.plain(DOCTYPE);
 }

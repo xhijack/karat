@@ -1,4 +1,4 @@
-//! Satu site yang dilayani: nama, config efektif, pool koneksi (FR-SITE-3), cache Redis, dan state per site.
+//! One served site: name, effective config, connection pool (FR-SITE-3), Redis cache, and per-site state.
 
 use crate::cache::{CacheEpochs, SiteCache};
 use crate::config::SiteConfig;
@@ -10,12 +10,12 @@ pub struct Site {
     pub name: String,
     pub config: SiteConfig,
     pub pool: sqlx::MySqlPool,
-    /// `frappe.cache` site ini: Redis milik Karat dengan prefix `<db_name>|` (M2-D1, M2-D3).
+    /// `frappe.cache` of this site: Karat's own Redis with the prefix `<db_name>|` (M2-D1, M2-D3).
     pub cache: SiteCache,
-    /// Epoch cache L1 per proses untuk DB site ini, dinaikkan bus invalidasi (M2-D4). Dibagi semua `Site` ber-DB
-    /// sama di satu registri `Sites`.
+    /// Per-process L1 cache epoch for this site's DB, raised by the invalidation bus (M2-D4). Shared by all `Site`s
+    /// with the same DB in one `Sites` registry.
     pub epochs: Arc<CacheEpochs>,
-    /// Cache dan store milik crate lain (meta, sesi), terisolasi per site (NFR-8).
+    /// Caches and stores that belong to other crates (meta, sessions), isolated per site (NFR-8).
     pub ext: Extensions,
 }
 
@@ -37,8 +37,8 @@ impl Site {
         }
     }
 
-    /// Site dengan cache memori (`MemoryBackend`) dan epoch sendiri, untuk uji tanpa Redis. Prefix cache =
-    /// `db_name` config, atau `"None"` seperti `f"{conf.get('db_name')}|"` upstream bila tidak ada.
+    /// A site with an in-memory cache (`MemoryBackend`) and its own epoch, for tests without Redis. Cache prefix = the
+    /// config's `db_name`, or `"None"` like upstream's `f"{conf.get('db_name')}|"` if it is missing.
     pub fn with_memory_cache(
         name: impl Into<String>,
         config: SiteConfig,

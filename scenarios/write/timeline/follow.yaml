@@ -1,15 +1,15 @@
-# Document Follow (FR-DESK-7, M5 S14; docs/m5/timeline.md 2.11): frappe/desk/form/document_follow.py
-# update_follow (sbool, follow -> bool(doc), unfollow -> False), follow_document, unfollow_document, dan
-# _follow_document berurutan: DocType log_types/ToDo dkk. False tanpa pesan; tanpa track_changes toast "Can't
-# follow since changes are not tracked."; Administrator toast "Administrator can't follow"; tanpa read False;
-# document_follow_notify 0 toast "Document follow is not enabled for this user."; belum diikuti + hak create
-# Document Follow -> insert dan toast "Following document <n>". _unfollow_document menghapus Document Follow pertama
-# (force) dan toast "Un-following document <n>". Insert dokumen oleh user ber-follow_created_documents
-# (model/document.py:insert 763-765) mengikutinya otomatis (dulu STUB S-DOC-19). user_follow (fixture v5 F9:
-# document_follow_notify 1, semua follow_* 1) login dengan password; user_limited lewat token. Dokumen e2e- bernama
-# hash dihapus di akhir; Document Follow-nya dihapus delete_dynamic_links (job sesudah commit, settle). DEV-46 (G2C-1,
-# K-M5-34 opsi a): `unfollow_document` (tanpa anotasi) dengan argumen bukan str dijawab `false` tanpa query di Karat;
-# oracle meneruskannya ke filter `get_all` (langkah ber-`deviation` lalu langkah "bersihkan").
+# Document Follow (FR-DESK-7, M5 S14; docs/m5/timeline.md 2.11): frappe/desk/form/document_follow.py update_follow
+# (sbool, follow -> bool(doc), unfollow -> False), follow_document, unfollow_document, and _follow_document in order:
+# DocType log_types/ToDo and the like False without a message; without track_changes toast "Can't follow since changes
+# are not tracked."; Administrator toast "Administrator can't follow"; without read False; document_follow_notify 0
+# toast "Document follow is not enabled for this user."; not followed yet + create right on Document Follow -> insert
+# and toast "Following document <n>". _unfollow_document deletes the first Document Follow (force) and toast
+# "Un-following document <n>". Insert of a document by a user with follow_created_documents (model/document.py:insert
+# 763-765) follows it automatically (formerly STUB S-DOC-19). user_follow (fixture v5 F9: document_follow_notify 1, all
+# follow_* 1) logs in with a password; user_limited uses a token. The e2e- documents with hash names are deleted at the
+# end; their Document Follow is deleted by delete_dynamic_links (job after commit, settle). DEV-46 (G2C-1, K-M5-34
+# option a): `unfollow_document` (without annotation) with an argument that is not a str is answered `false` without a
+# query in Karat; the oracle passes it on to the `get_all` filter (a step with `deviation`, then the "clean up" step).
 name: write/timeline/follow
 as: Administrator
 milestone: M5
@@ -19,7 +19,7 @@ vars:
   title: "e2e-${uniq}-follow"
   title2: "e2e-${uniq}-follow-uf"
 steps:
-  - name: dokumen KT Simple milik Administrator
+  - name: KT Simple document owned by Administrator
     request:
       method: POST
       path: /api/resource/KT Simple
@@ -27,7 +27,7 @@ steps:
     expect_same: [status]
     capture: { n: body.data.name }
 
-  - name: Administrator tidak bisa follow (toast)
+  - name: Administrator cannot follow (toast)
     request:
       method: POST
       path: /api/method/frappe.desk.form.document_follow.update_follow
@@ -36,42 +36,42 @@ steps:
     db_check:
       - { table: tabDocument Follow, where: "ref_docname = '${n}'", columns: [ref_doctype, ref_docname, user] }
 
-  - name: DocType tanpa track_changes (toast, sebelum cek izin dan dokumen)
+  - name: DocType without track_changes (toast, before the permission and document checks)
     request:
       method: POST
       path: /api/method/frappe.desk.form.document_follow.follow_document
       form: { doctype: KT Perm Target, doc_name: "e2e-${uniq}-tidak-ada" }
     expect_same: [status, body]
 
-  - name: DocType ToDo tidak pernah diikuti (False tanpa pesan)
+  - name: DocType ToDo is never followed (False without a message)
     request:
       method: POST
       path: /api/method/frappe.desk.form.document_follow.update_follow
       form: { doctype: ToDo, doc_name: "e2e-${uniq}-tidak-ada", following: "1" }
     expect_same: [status, body]
 
-  - name: unfollow tanpa follow (False tanpa pesan)
+  - name: unfollow without a follow (False without a message)
     request:
       method: POST
       path: /api/method/frappe.desk.form.document_follow.unfollow_document
       form: { doctype: KT Simple, doc_name: "${n}" }
     expect_same: [status, body]
 
-  - name: update_follow following=false tanpa follow
+  - name: update_follow following=false without a follow
     request:
       method: POST
       path: /api/method/frappe.desk.form.document_follow.update_follow
       form: { doctype: KT Simple, doc_name: "${n}", following: "false" }
     expect_same: [status, body]
 
-  - name: following bukan bool atau str ditolak (FrappeTypeError)
+  - name: following that is not a bool or str rejected (FrappeTypeError)
     request:
       method: POST
       path: /api/method/frappe.desk.form.document_follow.update_follow
       json: { doctype: KT Simple, doc_name: "${n}", following: [1] }
     expect_same: [status, body.exc_type, body._server_messages]
 
-  - name: user_limited tanpa document_follow_notify (toast)
+  - name: user_limited without document_follow_notify (toast)
     request:
       method: POST
       path: /api/method/frappe.desk.form.document_follow.update_follow
@@ -88,7 +88,7 @@ steps:
       json: { usr: user_follow@example.com, pwd: "Karat#Test1" }
     expect_same: [status]
 
-  - name: user_follow follow dokumen Administrator
+  - name: user_follow follows a document of Administrator
     request:
       method: POST
       path: /api/method/frappe.desk.form.document_follow.update_follow
@@ -97,14 +97,14 @@ steps:
     db_check:
       - { table: tabDocument Follow, where: "ref_docname = '${n}'", columns: [ref_doctype, ref_docname, user, owner, modified_by] }
 
-  - name: user_follow follow lagi (sudah diikuti, False)
+  - name: user_follow follows again (already followed, False)
     request:
       method: POST
       path: /api/method/frappe.desk.form.document_follow.follow_document
       form: { doctype: KT Simple, doc_name: "${n}" }
     expect_same: [status, body]
 
-  - name: user_follow tanpa read Role (track_changes 1, False tanpa pesan)
+  - name: user_follow without read on Role (track_changes 1, False without a message)
     request:
       method: POST
       path: /api/method/frappe.desk.form.document_follow.follow_document
@@ -113,14 +113,14 @@ steps:
     db_check:
       - { table: tabDocument Follow, where: "ref_doctype = 'Role'", columns: [ref_doctype, ref_docname, user] }
 
-  - name: user_follow DocType tanpa track_changes (KT Restricted, toast sebelum cek read)
+  - name: user_follow DocType without track_changes (KT Restricted, toast before the read check)
     request:
       method: POST
       path: /api/method/frappe.desk.form.document_follow.follow_document
       form: { doctype: KT Restricted, doc_name: kt4-restricted-1 }
     expect_same: [status, body]
 
-  - name: user_follow unfollow lewat update_follow
+  - name: user_follow unfollows via update_follow
     request:
       method: POST
       path: /api/method/frappe.desk.form.document_follow.update_follow
@@ -129,7 +129,7 @@ steps:
     db_check:
       - { table: tabDocument Follow, where: "ref_docname = '${n}'", columns: [ref_doctype, ref_docname, user] }
 
-  - name: user_follow membuat dokumen (follow_created_documents)
+  - name: user_follow creates a document (follow_created_documents)
     request:
       method: POST
       path: /api/resource/KT Simple
@@ -139,7 +139,7 @@ steps:
     db_check:
       - { table: tabDocument Follow, where: "ref_docname = '${m}'", columns: [ref_doctype, ref_docname, user, owner] }
 
-  - name: user_follow unfollow_document dokumen sendiri
+  - name: user_follow unfollow_document its own document
     request:
       method: POST
       path: /api/method/frappe.desk.form.document_follow.unfollow_document
@@ -148,16 +148,17 @@ steps:
     db_check:
       - { table: tabDocument Follow, where: "ref_docname = '${m}'", columns: [ref_doctype, ref_docname, user] }
 
-  - name: user_follow follow_document dokumen sendiri (respons dokumen)
+  - name: user_follow follow_document its own document (document response)
     request:
       method: POST
       path: /api/method/frappe.desk.form.document_follow.follow_document
       form: { doctype: KT Simple, doc_name: "${m}" }
     expect_same: [status, body]
 
-  - name: user_follow unfollow_document doctype int 0 (DEV-46, oracle menghapus, Karat false)
-    # G2C-1 (K-M5-34 opsi a): upstream meneruskan 0 apa adanya ke filter `ref_doctype`, MariaDB membandingkan kolom teks
-    # secara numerik ('KT Simple' = 0), jadi Document Follow dokumen ini terhapus; Karat menjawab `false` tanpa query.
+  - name: user_follow unfollow_document doctype int 0 (DEV-46, oracle deletes, Karat false)
+    # G2C-1 (K-M5-34 option a): upstream passes 0 as it is to the `ref_doctype` filter, MariaDB compares the text column
+    # numerically ('KT Simple' = 0), so the Document Follow of this document is deleted; Karat answers `false` without a
+    # query.
     request:
       method: POST
       path: /api/method/frappe.desk.form.document_follow.unfollow_document
@@ -167,8 +168,9 @@ steps:
     db_check:
       - { table: tabDocument Follow, where: "ref_docname = '${m}'", columns: [ref_doctype, ref_docname, user] }
 
-  - name: bersihkan Document Follow lewat unfollow_document str (DEV-46, oracle false, Karat true)
-    # Menyamakan DB kedua sisi (Document Follow, Deleted Document, Comment "Deleted") sebelum dokumen dihapus.
+  - name: clean up Document Follow via unfollow_document str (DEV-46, oracle false, Karat true)
+    # Makes the DBs of both sides equal (Document Follow, Deleted Document, Comment "Deleted") before the document is
+    # deleted.
     request:
       method: POST
       path: /api/method/frappe.desk.form.document_follow.unfollow_document
@@ -178,7 +180,7 @@ steps:
     db_check:
       - { table: tabDocument Follow, where: "ref_docname = '${m}'", columns: [ref_doctype, ref_docname, user] }
 
-  - name: user_follow hapus dokumen sendiri (Document Follow ikut terhapus)
+  - name: user_follow deletes its own document (Document Follow is deleted too)
     request:
       method: DELETE
       path: "/api/resource/KT Simple/${m}"
@@ -192,7 +194,7 @@ steps:
       path: /api/method/logout
     expect_same: [status]
 
-  - name: hapus dokumen Administrator
+  - name: delete the document owned by Administrator
     request:
       method: DELETE
       path: "/api/resource/KT Simple/${n}"

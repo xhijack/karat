@@ -1,25 +1,26 @@
-//! `Meta.sort_fields` dan `_update_field_order_based_on_insert_after` (`frappe/model/meta.py`), port langsung.
+//! `Meta.sort_fields` and `_update_field_order_based_on_insert_after` (`frappe/model/meta.py`), a direct port.
 //!
-//! Urutan field ditentukan (prioritas menurun) oleh Property Setter `field_order`, urutan bawaan field standar,
-//! lalu `insert_after` field custom. Setelah diurutkan, `idx` ditulis ulang 1..n
+//! The field order is determined (in descending priority) by the Property Setter `field_order`, the standard order of
+//! standard fields, then `insert_after` of custom fields. After sorting, `idx` is rewritten as 1..n
 //! (`_update_fields_based_on_order`).
 
 use indexmap::IndexMap;
+use karat_core::limits::META_ORDER_MIN;
 use karat_core::{MetaRow, Value};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
-/// Kesalahan `json.loads(field_order)`.
+/// Error of `json.loads(field_order)`.
 #[derive(Debug, thiserror::Error)]
-#[error("field_order tidak valid: {0}")]
+#[error("invalid field_order: {0}")]
 pub struct BadFieldOrder(#[from] pub serde_json::Error);
 
-/// `Meta.sort_fields()`. `field_order_attr` = nilai atribut `field_order` (Property Setter level DocType), bila
-/// ada. Mengembalikan list field terurut dengan `idx` baru.
+/// `Meta.sort_fields()`. `field_order_attr` = value of the attribute `field_order` (DocType-level Property Setter),
+/// when there is one. Returns the sorted field list with new `idx`.
 pub fn sort_fields(
     fields: Vec<MetaRow>,
     field_order_attr: Option<&Value>,
 ) -> Result<Vec<MetaRow>, BadFieldOrder> {
-    // `_fields`: dict fieldname -> field, entri terakhir menang.
+    // `_fields`: dict fieldname -> field, the last entry wins.
     let mut by_name: HashMap<String, usize> = HashMap::new();
     for (i, f) in fields.iter().enumerate() {
         by_name.insert(name_of(f), i);
@@ -32,7 +33,7 @@ pub fn sort_fields(
     };
 
     let mut field_order: Vec<String> = Vec::new();
-    // `if field_order := getattr(self, "field_order", [])`: kebenaran nilai mentah atribut.
+    // `if field_order := getattr(self, "field_order", [])`: truthiness of the raw attribute value.
     let raw = field_order_attr.and_then(|v| match v {
         Value::Str(s) if !s.is_empty() => Some(s.as_str()),
         _ => None,
@@ -49,6 +50,9 @@ pub fn sort_fields(
                     .collect()
             })
             .unwrap_or_default();
+        if field_order.len() > order_limit(fields.len()) {
+            field_order.clear();
+        }
 
         if field_order.len() == fields.len() {
             return Ok(update_fields_based_on_order(
@@ -63,7 +67,7 @@ pub fn sort_fields(
         {
             let mut fields_to_prepend = Vec::new();
             let mut standard_field_found = false;
-            // `for fieldname, field in self._fields.items()`: urutan sisip dict (kemunculan pertama nama).
+            // `for fieldname, field in self._fields.items()`: dict insertion order (first occurrence of the name).
             for (fieldname, field) in dict_items(&fields, &by_name) {
                 if field.is_custom_field() {
                     break;
@@ -97,7 +101,7 @@ pub fn sort_fields(
 
         if !field.is_custom_field() {
             if existing.is_some() {
-                // `self.fields[index - 1]`: indeks -1 Python menunjuk field terakhir.
+                // `self.fields[index - 1]`: Python index -1 points to the last field.
                 let prev = if index == 0 {
                     fields.len() - 1
                 } else {
@@ -142,7 +146,7 @@ pub fn sort_fields(
                 .or_default()
                 .push(fieldname);
         } else {
-            // Field custom di paling atas: `insert_after` kosong.
+            // Custom field at the very top: `insert_after` is empty.
             field_order.insert(0, fieldname);
         }
     }
@@ -158,23 +162,28 @@ pub fn sort_fields(
     ))
 }
 
+/// Largest number of names in `field_order`, `links_order`, and the like for a list of `len` rows. Duplicate names
+/// duplicate their rows in the meta; an order longer than this counts as absent.
+pub(crate) fn order_limit(len: usize) -> usize {
+    len.saturating_mul(2).max(META_ORDER_MIN)
+}
+
 fn name_of(f: &MetaRow) -> String {
     f.fieldname().unwrap_or_default().to_owned()
 }
 
-/// `self._fields.items()`: (nama, field terakhir bernama itu) dalam urutan kemunculan pertama.
+/// `self._fields.items()`: (name, last field with that name) in order of first occurrence.
 fn dict_items<'a>(
     fields: &'a [MetaRow],
     by_name: &HashMap<String, usize>,
 ) -> Vec<(String, &'a MetaRow)> {
-    let mut seen: Vec<String> = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
     let mut out = Vec::new();
     for f in fields {
         let n = name_of(f);
-        if seen.contains(&n) {
+        if !seen.insert(n.clone()) {
             continue;
         }
-        seen.push(n.clone());
         if let Some(last) = by_name.get(&n).and_then(|i| fields.get(*i)) {
             out.push((n, last));
         }
@@ -205,16 +214,16 @@ pub fn update_field_order_based_on_insert_after(
             retry = true;
         }
     }
-    // Target `insert_after` yang tidak pernah ditemukan: field-nya ke akhir.
+    // `insert_after` target that is never found: its fields go to the end.
     for (_, names) in insert_after_map {
         field_order.extend(names);
     }
 }
 
-/// `_update_fields_based_on_order`: ambil `_fields[fieldname]` per nama, tulis ulang `idx`. Upstream memasang `idx`
-/// pada objek yang sama, jadi fieldname yang muncul lebih dari sekali di `field_order` (Property Setter `field_order`
-/// dari payload Customize Form ber-fieldname ganda) berbagi `idx` kemunculan terakhirnya (`check_unique_fieldname`:
-/// "rows 4, 4").
+/// `_update_fields_based_on_order`: take `_fields[fieldname]` per name, rewrite `idx`. Upstream sets `idx` on the same
+/// object, so a fieldname that occurs more than once in `field_order` (Property Setter `field_order` from a Customize
+/// Form payload with duplicate fieldnames) shares the `idx` of its last occurrence (`check_unique_fieldname`: "rows 4,
+/// 4").
 fn update_fields_based_on_order(
     fields: &[MetaRow],
     by_name: &HashMap<String, usize>,
@@ -269,7 +278,7 @@ mod tests {
     }
 
     #[test]
-    fn tanpa_custom_urutan_tetap_idx_ditulis_ulang() {
+    fn without_custom_order_kept_idx_rewritten() {
         let f = vec![std_field("a", "Data"), std_field("b", "Int")];
         let out = sort_fields(f, None).unwrap();
         assert_eq!(names(&out), ["a", "b"]);
@@ -277,8 +286,9 @@ mod tests {
     }
 
     #[test]
-    fn custom_insert_after_biasa() {
-        // Query Custom Field `ORDER BY idx DESC`: dua field dengan target sama, yang dimuat duluan tampil duluan.
+    fn custom_insert_after_simple() {
+        // The Custom Field query has `ORDER BY idx DESC`: of two fields with the same target, the one loaded first
+        // appears first.
         let f = vec![
             std_field("a", "Data"),
             std_field("b", "Data"),
@@ -290,10 +300,10 @@ mod tests {
         assert_eq!(idxs(&out), [1, 2, 3, 4]);
     }
 
-    /// `field_order` ber-fieldname ganda: semua salinan berbagi `idx` kemunculan terakhir (objek yang sama di
+    /// `field_order` with duplicate fieldnames: all copies share the `idx` of the last occurrence (the same object in
     /// upstream `_update_fields_based_on_order`; `write/customize/validation_errors`).
     #[test]
-    fn field_order_ganda_berbagi_idx_terakhir() {
+    fn duplicate_field_order_shares_last_idx() {
         let f = vec![
             std_field("a", "Data"),
             std_field("b", "Data"),
@@ -306,13 +316,13 @@ mod tests {
     }
 
     #[test]
-    fn custom_tanpa_insert_after_ke_atas() {
+    fn custom_without_insert_after_goes_to_top() {
         let f = vec![std_field("a", "Data"), custom("top", "Data", None)];
         assert_eq!(names(&sort_fields(f, None).unwrap()), ["top", "a"]);
     }
 
     #[test]
-    fn target_tak_dikenal_ke_akhir() {
+    fn unknown_target_goes_to_end() {
         let f = vec![
             std_field("a", "Data"),
             custom("x", "Data", Some("nope")),
@@ -322,7 +332,7 @@ mod tests {
     }
 
     #[test]
-    fn section_break_digeser_ke_akhir_section() {
+    fn section_break_moved_to_end_of_section() {
         let f = vec![
             std_field("s1", "Section Break"),
             std_field("a", "Data"),
@@ -334,8 +344,8 @@ mod tests {
             custom("new_cb", "Column Break", Some("a")),
         ];
         let out = sort_fields(f, None).unwrap();
-        // Target maju selama field berikutnya bukan Section Break dan bukan bertipe sama dengan target asal
-        // (`a`, Data): `cb` dilewati, `b` (Data) menghentikan, jadi keduanya disisipkan setelah `cb`.
+        // The target moves forward while the next field is not a Section Break and does not have the type of the
+        // original target (`a`, Data): `cb` is passed over, `b` (Data) stops it, so both are inserted after `cb`.
         assert_eq!(
             names(&out),
             ["s1", "a", "cb", "new_sb", "new_cb", "b", "s2", "c"]
@@ -343,7 +353,7 @@ mod tests {
     }
 
     #[test]
-    fn tab_break_digeser_ke_akhir_tab() {
+    fn tab_break_moved_to_end_of_tab() {
         let f = vec![
             std_field("t1", "Tab Break"),
             std_field("a", "Data"),
@@ -357,7 +367,7 @@ mod tests {
     }
 
     #[test]
-    fn field_order_lengkap() {
+    fn field_order_complete() {
         let f = vec![std_field("a", "Data"), std_field("b", "Data")];
         let order = Value::from(r#"["b", "a"]"#);
         let out = sort_fields(f, Some(&order)).unwrap();
@@ -366,8 +376,8 @@ mod tests {
     }
 
     #[test]
-    fn field_order_parsial_dengan_prepend() {
-        // field_order tidak memuat `a` (field pertama) dan `d` (baru di versi standar).
+    fn field_order_partial_with_prepend() {
+        // field_order does not contain `a` (first field) and `d` (new in the standard version).
         let f = vec![
             std_field("a", "Data"),
             std_field("b", "Data"),
@@ -377,13 +387,13 @@ mod tests {
         ];
         let order = Value::from(r#"["c", "b", "x", "ghost"]"#);
         let out = sort_fields(f, Some(&order)).unwrap();
-        // prepend [a] (berhenti di b yang ada di field_order) -> [a, c, b, x]; d disisipkan setelah c (field
-        // sebelumnya di urutan load).
+        // prepend [a] (stops at b, which is in field_order) -> [a, c, b, x]; d is inserted after c (the previous field
+        // in load order).
         assert_eq!(names(&out), ["a", "c", "d", "b", "x"]);
     }
 
     #[test]
-    fn field_order_tanpa_field_standar_dibuang() {
+    fn field_order_without_standard_fields_discarded() {
         let f = vec![std_field("a", "Data"), std_field("b", "Data")];
         let order = Value::from(r#"["ghost"]"#);
         let out = sort_fields(f, Some(&order)).unwrap();
@@ -391,18 +401,37 @@ mod tests {
     }
 
     #[test]
-    fn field_order_json_rusak() {
+    fn field_order_malformed_json() {
         let f = vec![std_field("a", "Data")];
         assert!(sort_fields(f, Some(&Value::from("[oops"))).is_err());
     }
 
     #[test]
-    fn insert_after_berantai() {
+    fn chained_insert_after() {
         let mut order = vec!["a".to_owned(), "b".to_owned()];
         let mut map = IndexMap::new();
         map.insert("x".to_owned(), vec!["y".to_owned()]);
         map.insert("a".to_owned(), vec!["x".to_owned()]);
         update_field_order_based_on_insert_after(&mut order, map);
         assert_eq!(order, ["a", "x", "y", "b"]);
+    }
+
+    /// `field_order` with duplicate names is still used up to [`order_limit`]; above it, it counts as absent.
+    #[test]
+    fn duplicate_names_are_limited() {
+        let fields = || vec![std_field("a", "Data"), std_field("b", "Data")];
+        let order = |n: usize| {
+            let mut names = vec!["b"; n - 1];
+            names.push("a");
+            Value::from(serde_json::to_string(&names).unwrap())
+        };
+        let max = order_limit(2);
+        assert_eq!(max, META_ORDER_MIN);
+        let got = sort_fields(fields(), Some(&order(max))).unwrap();
+        assert_eq!(got.len(), max);
+        let got = sort_fields(fields(), Some(&order(max + 1))).unwrap();
+        assert_eq!(names(&got), ["a", "b"]);
+        // Large DocType: twice the number of fields.
+        assert_eq!(order_limit(600), 1_200);
     }
 }

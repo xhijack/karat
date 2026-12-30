@@ -1,0 +1,200 @@
+# Private pages of a normal user (M6 s35): user_limited creates, arranges, renames, and deletes their own page (rows in
+# their private sidebar layer, `add_private_to_sidebar`), and is rejected on public pages, on pages of others, and on
+# the document path (`validate_private_page_is_yours`, `before_rename`).
+name: write/desk/workspace_private
+as: user_limited@example.com
+milestone: M6
+isolation: reset
+db_diff: auto
+headers:
+  Accept: "application/json"
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+  Origin: "${origin}"
+steps:
+  - name: public page rejected
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.workspace.workspace.new_page
+      form:
+        new_page: { content: "[]", label: KT35 Publik, title: KT35 Publik, public: 1, module: Karat Fixtures, type: Workspace }
+    expect_same: [status, body]
+
+  - name: page of another user rejected
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.workspace.workspace.new_page
+      form:
+        new_page: { content: "[]", label: KT35-user_perm@example.com, title: KT35, public: 0, for_user: user_perm@example.com, module: Karat Fixtures, type: Workspace }
+    expect_same: [status, body]
+
+  - name: page of another user through the document rejected
+    request:
+      method: POST
+      path: /api/resource/Workspace
+      json: { label: KT35-user_perm@example.com, title: KT35, public: 0, for_user: user_perm@example.com, module: Karat Fixtures, content: "[]", type: Workspace }
+    expect_same: [status, body]
+
+  - name: public page through the document rejected
+    request:
+      method: POST
+      path: /api/resource/Workspace
+      json: { label: KT35 Publik, title: KT35 Publik, public: 1, module: Karat Fixtures, content: "[]", type: Workspace }
+    expect_same: [status, body]
+
+  - name: new private page
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.workspace.workspace.new_page
+      form:
+        new_page:
+          content: "[{\"type\":\"header\",\"data\":{\"text\":\"Punyaku\"}}]"
+          label: KT35-user_limited@example.com
+          title: KT35
+          public: 0
+          for_user: user_limited@example.com
+          icon: list
+          module: Karat Fixtures V4
+          type: Workspace
+    expect_same: [status, body]
+    db_check:
+      - { table: tabWorkspace, where: "name like 'KT35%'" }
+      - { table: tabCustom Sidebar, where: "user = 'user_limited@example.com'" }
+      - { table: tabSidebar Item, where: "link_to like 'KT35%'" }
+
+  - name: arranged
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.workspace.workspace.save_page
+      form:
+        name: KT35-user_limited@example.com
+        public: 0
+        new_widgets: { shortcut: [{ type: DocType, link_to: KT Simple, label: Sederhana }] }
+        blocks: "[{\"type\":\"shortcut\",\"data\":{\"shortcut_name\":\"Sederhana\",\"col\":3}}]"
+    expect_same: [status, body]
+
+  - name: rename
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.workspace.workspace.update_workspace_settings
+      form: { name: KT35-user_limited@example.com, title: KT35 Baru, icon: grid, access: private, module: Karat Fixtures }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabWorkspace, where: "name like 'KT35%'" }
+      - { table: tabWorkspace Shortcut, where: "parent like 'KT35%'" }
+      - { table: tabCustom Sidebar, where: "user = 'user_limited@example.com'" }
+      - { table: tabSidebar Item, where: "link_to like 'KT35%'" }
+      - { table: tabComment, where: "reference_doctype = 'Workspace'" }
+
+  - name: making it public rejected
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.workspace.workspace.update_workspace_settings
+      form: { name: KT35 Baru-user_limited@example.com, access: public }
+    expect_same: [status, body]
+
+  - name: handing it to another user through the document rejected
+    request:
+      method: PUT
+      path: "/api/resource/Workspace/KT35 Baru-user_limited@example.com"
+      json: { for_user: user_perm@example.com }
+    expect_same: [status, body]
+
+  - name: layout of a public page rejected
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.workspace.workspace.save_page
+      form: { name: KT Workspace, public: 1, new_widgets: {}, blocks: "[]" }
+    expect_same: [status, body]
+
+  - name: layout of a standard page rejected
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.workspace.workspace.save_page
+      form: { name: Users, public: 1, new_widgets: {}, blocks: "[]" }
+    expect_same: [status, body]
+
+  - name: update_page public rejected
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.workspace.workspace.update_page
+      form: { name: KT Workspace, title: X, icon: "", indicator_color: "", parent: "", public: 1 }
+    expect_same: [status, body]
+
+  - name: settings of a public page rejected
+    request:
+      method: GET
+      path: /api/method/frappe.desk.doctype.workspace.workspace.get_workspace_settings
+      query: { name: KT Workspace }
+    expect_same: [status, body]
+
+  - name: changing the settings of a public page rejected
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.workspace.workspace.update_workspace_settings
+      form: { name: KT Workspace, title: X, access: private }
+    expect_same: [status, body]
+
+  - name: changing the settings of a standard page rejected
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.workspace.workspace.update_workspace_settings
+      form: { name: Users, icon: list, access: group, roles: "[\"KT User\"]" }
+    expect_same: [status, body]
+
+  - name: delete public page rejected
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.workspace.workspace.delete_page
+      form: { name: KT Workspace }
+    expect_same: [status, body]
+
+  - name: user_perm arranging the page of another user rejected
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.workspace.workspace.save_page
+      headers: { Authorization: "token ktpermkey000001:ktpermsec000001", Cookie: "sid=Guest" }
+      form: { name: KT35 Baru-user_limited@example.com, public: 0, new_widgets: {}, blocks: "[]" }
+    expect_same: [status, body]
+
+  - name: user_perm deleting the page of another user rejected
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.workspace.workspace.delete_page
+      headers: { Authorization: "token ktpermkey000001:ktpermsec000001", Cookie: "sid=Guest" }
+      form: { name: KT35 Baru-user_limited@example.com }
+    expect_same: [status, body]
+
+  - name: page read by its owner
+    request:
+      method: GET
+      path: "/api/resource/Workspace/KT35 Baru-user_limited@example.com"
+    expect_same: [status, body]
+    capture:
+      m: "body.data.modified"
+
+  # The stored owner counts too (`validate_private_page_is_yours`), not only the `for_user` that is sent.
+  - name: user_perm saving the page of another user under its own name rejected
+    request:
+      method: POST
+      path: /api/method/frappe.client.save
+      headers: { Authorization: "token ktpermkey000001:ktpermsec000001", Cookie: "sid=Guest" }
+      json: { doc: { doctype: Workspace, name: KT35 Baru-user_limited@example.com, modified: "${m}", label: KT35 Baru-user_limited@example.com, title: KT35 Baru, public: 0, for_user: user_perm@example.com, module: Karat Fixtures, content: "[]", type: Workspace } }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabWorkspace, where: "name like 'KT35%'" }
+
+  - name: manageable list
+    request: { method: GET, path: /api/method/frappe.desk.doctype.workspace.workspace.get_manageable_workspaces }
+    expect_same: [status, body]
+
+  - name: delete own page
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.workspace.workspace.delete_page
+      form: { name: KT35 Baru-user_limited@example.com }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabWorkspace, where: "name like 'KT35%'" }
+      - { table: tabCustom Sidebar, where: "user = 'user_limited@example.com'" }
+      - { table: tabSidebar Item, where: "link_to like 'KT35%'" }

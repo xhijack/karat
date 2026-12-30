@@ -1,20 +1,20 @@
-//! Login, sesi, CSRF, dan logout terhadap DB nyata (FR-AUTH-1, FR-AUTH-2). Perilaku acuan: docs/m1/auth.md
-//! (transkrip oracle T1-T36).
+//! Login, sessions, CSRF, and logout against a real DB (FR-AUTH-1, FR-AUTH-2). Reference behaviour: docs/m1/auth.md
+//! (oracle transcripts T1-T36).
 //!
-//! Butuh DB pribadi hasil snapshot, bukan `karat_dev`:
+//! Needs a private DB made from the snapshot, not `karat_dev`:
 //!
 //! ```text
 //! KARAT_DB=karat_s2 KARAT_SITES_DIR=var/sites-s2 scripts/karat-env.sh
 //! KARAT_TEST_SITES=$PWD/var/sites-s2 cargo test -p karat-auth --test auth_db
 //! ```
 //!
-//! Tanpa `KARAT_TEST_SITES` uji ini dilewati. Uji menambah baris `tabSessions` dan `tabActivity Log`, satu User
-//! nonaktif sementara (`karat-auth-disabled@example.com`, dihapus lagi), dan mengisi sementara (lalu mengembalikan)
-//! `home_page` Role `Accounts User`/`KT User`, `restrict_ip`/`default_workspace` User, serta System Settings
-//! `deny_multiple_sessions`/`bypass_restrict_ip_check_if_2fa_enabled`. Uji M2 (FR-AUTH-1..5, docs/m2/auth.md 7.7)
-//! memakai Redis milik Karat dari `redis_cache` config site (hash `<db>|session`) dan jembatan `AuthEvents` dari
-//! `karat-doc` (Activity Log), seperti komposisi `karat serve`. `user_website` dipakai uji hash ulang argon2: hash
-//! akhirnya pbkdf2 untuk password yang sama.
+//! Without `KARAT_TEST_SITES` these tests are skipped. They add `tabSessions` and `tabActivity Log` rows, one temporary
+//! disabled User (`karat-auth-disabled@example.com`, deleted again), and temporarily fill (then restore) `home_page` of
+//! the Roles `Accounts User`/`KT User`, `restrict_ip`/`default_workspace` of User, and System Settings
+//! `deny_multiple_sessions`/`bypass_restrict_ip_check_if_2fa_enabled`. The M2 tests (FR-AUTH-1..5, docs/m2/auth.md 7.7)
+//! use Karat's Redis from `redis_cache` of the site config (hash `<db>|session`) and the `AuthEvents` bridge of
+//! `karat-doc` (Activity Log), like the composition of `karat serve`. `user_website` is used by the argon2 rehash test:
+//! its final hash is pbkdf2 for the same password.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -31,16 +31,16 @@ use tower::ServiceExt;
 
 const SITE: &str = "karat.localhost";
 
-/// Login Administrator paralel bisa gagal 500 di upstream maupun Karat (MariaDB `innodb_snapshot_isolation`
-/// 1020 pada `update_user_metadata`, gaps J1), jadi uji ini dijalankan serial.
+/// Parallel Administrator logins can fail with 500 upstream (MariaDB `innodb_snapshot_isolation` 1020 in
+/// `update_user_metadata`, gaps J1); not in Karat since DEV-92. These tests stay serial: they share their data.
 static SERIAL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 const FORM: &str = "application/x-www-form-urlencoded; charset=UTF-8";
 
-/// Pengganti `/desk` untuk uji: `sessions.get_csrf_token()` lalu token di body.
-/// Renderer website uji (`WebMatch::Any` wajib, `RegistryError::MissingWebRenderer`): halaman web D-4.
+/// Stand-in for `/desk` in the tests: `sessions.get_csrf_token()` and then the token in the body.
+/// Website renderer of the tests (`WebMatch::Any` is required, `RegistryError::MissingWebRenderer`): web pages are D-4.
 fn web_any<'a>(ctx: &'a mut Ctx) -> BoxFuture<'a, Result<axum::response::Response, FrappeError>> {
-    Box::pin(async move { Err(ctx.not_implemented("halaman web uji")) })
+    Box::pin(async move { Err(ctx.not_implemented("test web page")) })
 }
 
 fn desk_token<'a>(
@@ -101,7 +101,7 @@ impl Res {
     fn json(&self) -> Json {
         serde_json::from_str(&self.body).unwrap()
     }
-    /// Nilai cookie `sid` yang di-set (bukan penghapusan).
+    /// The `sid` cookie value that is set (not a deletion).
     fn sid(&self) -> Option<String> {
         self.cookies.iter().find_map(|c| {
             c.strip_prefix("sid=")
@@ -140,7 +140,13 @@ fn req(method: &str, uri: &str) -> axum::http::request::Builder {
         .header("host", SITE)
 }
 
+/// A login after the `Session.update` of the previous request is done. That write runs after the response is sent. Only
+/// upstream answers a conflict with it on the `tabUser` row with 500 (1305) (docs/m1/auth.md, parallel logins that get
+/// a 500 on the oracle; DEV-92). `drain` is still needed: that write also fills `tabSessions.lastupdate`, the column
+/// that decides which session a login with `deny_multiple_sessions` deletes, and a conflict on that `DELETE` is outside
+/// DEV-92.
 async fn login(env: &Env, usr: &str, pwd: &str) -> Res {
+    assert!(karat_http::tasks::drain(Duration::from_secs(10)).await);
     send(
         env,
         req("POST", "/api/method/login")
@@ -151,7 +157,7 @@ async fn login(env: &Env, usr: &str, pwd: &str) -> Res {
     .await
 }
 
-/// Cookie lengkap sesi Administrator seperti browser setelah login.
+/// The full cookies of an Administrator session, as a browser has them after login.
 fn admin_cookies(sid: &str) -> String {
     format!(
         "sid={sid}; system_user=yes; full_name=Administrator; user_id=Administrator; user_lang=en"
@@ -181,12 +187,14 @@ async fn session_row(env: &Env, sid: &str) -> Option<(Json, Value)> {
     Some((data, row["lastupdate"].clone()))
 }
 
-/// Tunggu tulisan `Session.update` setelah respons (future di-spawn pipeline).
+/// Waits until the `Session.update` write after the response (a future spawned by the pipeline) is done: as upstream
+/// (`sessions.py:Session.update`), the Redis field is only written after the DB commit.
 async fn wait_lastupdate_change(env: &Env, sid: &str, before: &Value) -> Option<Value> {
     for _ in 0..50 {
         if let Some((_, lu)) = session_row(env, sid).await
             && &lu != before
         {
+            assert!(karat_http::tasks::drain(Duration::from_secs(10)).await);
             return Some(lu);
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
@@ -197,10 +205,10 @@ async fn wait_lastupdate_change(env: &Env, sid: &str, before: &Value) -> Option<
 #[tokio::test]
 async fn login_resume_logout() {
     let Some((env, _serial)) = env().await else {
-        eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+        eprintln!("KARAT_TEST_SITES is not set, skipped");
         return;
     };
-    // T5: login JSON tanpa cookie.
+    // T5: JSON login without cookies.
     let res = login(&env, "Administrator", "admin").await;
     assert_eq!(res.status, 200, "{}", res.body);
     assert_eq!(
@@ -224,7 +232,7 @@ async fn login_resume_logout() {
     assert_eq!(res.cookies[1], "system_user=yes; Path=/; SameSite=Lax");
     assert_eq!(res.cookies[4], "user_lang=en; Path=/; SameSite=Lax");
 
-    // tabSessions: sha256(sid), sessiondata terurut kompak, full_name null.
+    // tabSessions: sha256(sid), sessiondata sorted and compact, full_name null.
     let (data, _) = session_row(&env, &sid).await.unwrap();
     let keys: Vec<&str> = data
         .as_object()
@@ -249,7 +257,7 @@ async fn login_resume_logout() {
     assert_eq!(data["session_expiry"], "170:00:00");
     assert_eq!(data["user_type"], "System User");
 
-    // Resume dengan cookie lengkap: hanya sid yang dikirim ulang (dedup).
+    // Resume with the full cookies: only sid is sent again (dedup).
     let res = send(
         &env,
         req("GET", "/api/method/frappe.auth.get_logged_user")
@@ -262,7 +270,7 @@ async fn login_resume_logout() {
     assert_eq!(res.cookies.len(), 1);
     assert_eq!(res.sid().as_deref(), Some(sid.as_str()));
 
-    // T23: logout. Set (sid=Guest, system_user, full_name, user_id) lalu enam cookie dihapus.
+    // T23: logout. Set (sid=Guest, system_user, full_name, user_id), then six cookies are deleted.
     let res = send(
         &env,
         req("POST", "/api/method/logout")
@@ -288,7 +296,7 @@ async fn login_resume_logout() {
     );
     assert!(session_row(&env, &sid).await.is_none());
 
-    // T18: sid lama tidak dikenal lagi: 401 SessionExpired, cookie Guest lalu enam hapus.
+    // T18: the old sid is no longer known: 401 SessionExpired, Guest cookies, then six deletions.
     let res = send(
         &env,
         req("GET", "/api/method/frappe.auth.get_logged_user")
@@ -306,11 +314,11 @@ async fn login_resume_logout() {
 }
 
 #[tokio::test]
-async fn login_form_cmd_dengan_cookie_guest() {
+async fn login_form_cmd_with_guest_cookie() {
     let Some((env, _serial)) = env().await else {
         return;
     };
-    // T8: form `cmd=login` dengan cookie Guest dan token CSRF "None"; user_lang tidak dikirim (dedup).
+    // T8: form `cmd=login` with Guest cookies and the CSRF token "None"; user_lang is not sent (dedup).
     let res = send(
         &env,
         req("POST", "/api/method/login")
@@ -330,7 +338,7 @@ async fn login_form_cmd_dengan_cookie_guest() {
 }
 
 #[tokio::test]
-async fn login_gagal() {
+async fn failed_login() {
     let Some((env, _serial)) = env().await else {
         return;
     };
@@ -374,14 +382,14 @@ async fn login_gagal() {
             "{body}"
         );
     }
-    // Huruf kecil dan spasi: find_by_credentials men-strip dan me-lowercase.
+    // Lowercase and spaces: find_by_credentials strips and lowercases.
     let res = login(&env, " administrator ", "admin").await;
     assert_eq!(res.status, 200, "{}", res.body);
     assert!(
         res.cookies
             .contains(&"user_id=Administrator; Path=/; SameSite=Lax".to_owned())
     );
-    // Password bukan string: passlib menolak (TypeError 500), seperti upstream.
+    // A password that is not a string: passlib rejects it (TypeError 500), as upstream.
     let res = send(
         &env,
         req("POST", "/api/method/login")
@@ -395,7 +403,7 @@ async fn login_gagal() {
 }
 
 #[tokio::test]
-async fn user_nonaktif_ditolak() {
+async fn disabled_user_rejected() {
     let Some((env, _serial)) = env().await else {
         return;
     };
@@ -418,7 +426,7 @@ async fn user_nonaktif_ditolak() {
     )
     .await
     .unwrap();
-    // Hash yang sama dengan user_limited (password `Karat#Test1`).
+    // The same hash as user_limited (password `Karat#Test1`).
     karat_db::execute_conn(
         &mut conn,
         "insert into `__Auth` (`doctype`, `name`, `fieldname`, `password`, `encrypted`) \
@@ -443,7 +451,7 @@ async fn user_nonaktif_ditolak() {
         res.body,
         r#"{"message":"User disabled or missing","exc_type":"AuthenticationError"}"#
     );
-    // Password salah diperiksa lebih dulu.
+    // The wrong password is checked first.
     assert_eq!(
         wrong.body,
         r#"{"message":"Invalid login credentials","exc_type":"AuthenticationError"}"#
@@ -451,7 +459,7 @@ async fn user_nonaktif_ditolak() {
 }
 
 #[tokio::test]
-async fn csrf_setelah_token_dibuat() {
+async fn csrf_after_token_created() {
     let Some((env, _serial)) = env().await else {
         return;
     };
@@ -468,10 +476,11 @@ async fn csrf_setelah_token_dibuat() {
             None => b.body(Body::empty()).unwrap(),
         }
     };
-    // T9: belum ada token di sesi.
+    // T9: there is no token in the session yet.
     assert_eq!(send(&env, call("POST", None, None)).await.status, 200);
 
-    // Pembuatan token (GET) ditulis ke DB walau GET di-rollback di akhir request (commit_and_chain).
+    // The token creation (GET) is written to the DB although the GET is rolled back at the end of the request
+    // (commit_and_chain).
     let res = send(
         &env,
         req("GET", "/desk-token")
@@ -486,7 +495,7 @@ async fn csrf_setelah_token_dibuat() {
     let (data, _) = session_row(&env, &sid).await.unwrap();
     assert_eq!(data["csrf_token"], token.as_str());
     assert_eq!(data["lang"], "en");
-    // Token stabil.
+    // The token is stable.
     let again = send(
         &env,
         req("GET", "/desk-token")
@@ -497,7 +506,7 @@ async fn csrf_setelah_token_dibuat() {
     .await;
     assert!(again.body.contains(&token));
 
-    // T11, T12, T16, T17, T31: ditolak 400 tanpa traceback; cookie sid tetap dikirim.
+    // T11, T12, T16, T17, T31: rejected with 400 without a traceback; the sid cookie is still sent.
     for (method, t) in [
         ("POST", None),
         ("POST", Some("deadbeef".to_owned())),
@@ -516,7 +525,7 @@ async fn csrf_setelah_token_dibuat() {
         assert_eq!(msg["message"], "Invalid Request");
         assert_eq!(res.sid().as_deref(), Some(sid.as_str()));
     }
-    // T13, T14, T15, T30: header benar, form csrf_token, GET dan QUERY.
+    // T13, T14, T15, T30: correct header, form csrf_token, GET and QUERY.
     assert_eq!(
         send(&env, call("POST", Some(token.clone()), None))
             .await
@@ -534,7 +543,7 @@ async fn csrf_setelah_token_dibuat() {
     );
     assert_eq!(send(&env, call("GET", None, None)).await.status, 200);
     assert_eq!(send(&env, call("QUERY", None, None)).await.status, 200);
-    // Header kosong: token dari form dipakai.
+    // Empty header: the token from the form is used.
     assert_eq!(
         send(
             &env,
@@ -548,7 +557,7 @@ async fn csrf_setelah_token_dibuat() {
         .status,
         200
     );
-    // Login ulang memakai sesi baru, jadi token "None" tidak diperiksa (auth §6.2).
+    // A second login uses a new session, so the token "None" is not checked (auth §6.2).
     let res = send(
         &env,
         req("POST", "/api/method/login")
@@ -564,7 +573,7 @@ async fn csrf_setelah_token_dibuat() {
 }
 
 #[tokio::test]
-async fn update_dan_kedaluwarsa_sesi() {
+async fn session_update_and_expiry() {
     let Some((env, _serial)) = env().await else {
         return;
     };
@@ -576,12 +585,12 @@ async fn update_dan_kedaluwarsa_sesi() {
             .body(Body::empty())
             .unwrap()
     };
-    // 300 detik: di bawah ambang min(612000/2, 600), tidak ada tulisan.
+    // 300 seconds: below the threshold min(612000/2, 600), no write.
     env.clock.advance(time::Duration::seconds(300));
     assert_eq!(send(&env, get()).await.status, 200);
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert_eq!(session_row(&env, &sid).await.unwrap().1, lu0);
-    // 601 detik sejak login: Session.update setelah respons menulis lastupdate dan lang.
+    // 601 seconds since login: Session.update after the response writes lastupdate and lang.
     env.clock.advance(time::Duration::seconds(301));
     assert_eq!(send(&env, get()).await.status, 200);
     let lu1 = wait_lastupdate_change(&env, &sid, &lu0).await.unwrap();
@@ -592,7 +601,7 @@ async fn update_dan_kedaluwarsa_sesi() {
         lu1.to_json()
     );
 
-    // Lewat session_expiry (612000 detik) sejak last_updated: cabang cache menghapus sesi.
+    // Past session_expiry (612000 seconds) since last_updated: the cache branch deletes the session.
     env.clock.advance(time::Duration::seconds(612_001));
     let res = send(
         &env,
@@ -608,14 +617,58 @@ async fn update_dan_kedaluwarsa_sesi() {
     assert!(session_row(&env, &sid).await.is_none());
 }
 
+/// Full CI `20261227T111441Z` (`write/print/settings`): two `Session.update`s after the response interleaved, so
+/// `lastupdate` and `last_active` came from different requests. Upstream writes both in one transaction.
 #[tokio::test]
-async fn resume_dari_db_setelah_restart() {
+async fn update_after_response_in_one_transaction() {
     let Some((env, _serial)) = env().await else {
         return;
     };
     let sid = login(&env, "Administrator", "admin").await.sid().unwrap();
     let (_, lu0) = session_row(&env, &sid).await.unwrap();
-    // Proses baru, DB sama, field hash Redis `session` hilang (mis. Redis dikosongkan): cache miss -> DB.
+    env.clock.advance(time::Duration::seconds(601));
+
+    // Another transaction holds the User row, so `Session.update` waits in its second statement.
+    let site = env.state.sites.get(SITE).await.unwrap();
+    let mut another = karat_core::Tx::new(site.pool.clone());
+    karat_db::sql(
+        &mut another,
+        "select `name` from `tabUser` where `name` = 'Administrator' for update",
+        &[],
+    )
+    .await
+    .unwrap();
+    let res = send(
+        &env,
+        req("GET", "/api/method/frappe.auth.get_logged_user")
+            .header("cookie", admin_cookies(&sid))
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(res.status, 200);
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(session_row(&env, &sid).await.unwrap().1, lu0);
+
+    another.rollback_and_chain().await.unwrap();
+    let lu1 = wait_lastupdate_change(&env, &sid, &lu0).await.unwrap();
+    let user = db_rows(
+        &env,
+        "select `last_active` from `tabUser` where `name` = ?",
+        &[Value::from("Administrator")],
+    )
+    .await;
+    assert_eq!(user[0]["last_active"], lu1);
+}
+
+#[tokio::test]
+async fn resume_from_db_after_restart() {
+    let Some((env, _serial)) = env().await else {
+        return;
+    };
+    let sid = login(&env, "Administrator", "admin").await.sid().unwrap();
+    let (_, lu0) = session_row(&env, &sid).await.unwrap();
+    // A new process, the same DB, the Redis hash field `session` is gone (e.g. Redis was emptied): cache miss -> DB.
     env.clock.advance(time::Duration::seconds(1));
     let fresh = env_with(sites_path().unwrap(), env.clock.clone()).await;
     let site = fresh.state.sites.get(SITE).await.unwrap();
@@ -631,7 +684,7 @@ async fn resume_dari_db_setelah_restart() {
     )
     .await;
     assert_eq!(res.body, r#"{"message":"Administrator"}"#);
-    // _update_in_cache: tulisan walau di bawah ambang, lalu field Redis terisi lagi.
+    // _update_in_cache: a write even below the threshold, then the Redis field is filled again.
     assert!(wait_lastupdate_change(&fresh, &sid, &lu0).await.is_some());
     assert!(
         karat_auth::session::cache_get(&site, &sid_hash(&sid))
@@ -640,7 +693,7 @@ async fn resume_dari_db_setelah_restart() {
             .is_some()
     );
 
-    // Sesi yang lastupdate-nya lewat ambang System Settings tidak dimuat dari DB.
+    // A session whose lastupdate is past the System Settings threshold is not loaded from the DB.
     let stale = env_with(sites_path().unwrap(), env.clock.clone()).await;
     env.clock.advance(time::Duration::seconds(612_001));
     let res = send(
@@ -656,12 +709,12 @@ async fn resume_dari_db_setelah_restart() {
 }
 
 #[tokio::test]
-async fn sid_dari_parameter_dan_guest() {
+async fn sid_from_parameter_and_guest() {
     let Some((env, _serial)) = env().await else {
         return;
     };
     let sid = login(&env, "Administrator", "admin").await.sid().unwrap();
-    // form_dict.sid mengalahkan cookie dan dibuang dari form_dict.
+    // form_dict.sid beats the cookie and is removed from form_dict.
     let res = send(
         &env,
         req(
@@ -674,7 +727,7 @@ async fn sid_dari_parameter_dan_guest() {
     )
     .await;
     assert_eq!(res.body, r#"{"message":"Administrator"}"#);
-    // T21: Guest biasa ke method non-guest: 403, bukan SessionExpired.
+    // T21: a plain Guest on a non-guest method: 403, not SessionExpired.
     let res = send(
         &env,
         req("GET", "/api/method/frappe.auth.get_logged_user")
@@ -685,7 +738,7 @@ async fn sid_dari_parameter_dan_guest() {
     .await;
     assert_eq!(res.status, 403);
     assert_eq!(res.json()["exc_type"], "PermissionError");
-    // T33: OPTIONS tanpa sesi dan tanpa cookie.
+    // T33: OPTIONS without a session and without cookies.
     let res = send(
         &env,
         req("OPTIONS", "/api/method/ping")
@@ -695,7 +748,8 @@ async fn sid_dari_parameter_dan_guest() {
     .await;
     assert_eq!(res.status, 200);
     assert!(res.cookies.is_empty());
-    // Authorization dua bagian dengan key yang tidak ada: 401 AuthenticationError tanpa pesan (auth.py:validate_auth).
+    // A two-part Authorization with a key that does not exist: 401 AuthenticationError without a message
+    // (auth.py:validate_auth).
     let res = send(
         &env,
         req("GET", "/api/method/ping")
@@ -706,7 +760,7 @@ async fn sid_dari_parameter_dan_guest() {
     .await;
     assert_eq!(res.status, 401);
     assert_eq!(res.body, r#"{"exc_type":"AuthenticationError"}"#);
-    // Satu bagian diabaikan seperti upstream.
+    // A single part is ignored, as upstream.
     let res = send(
         &env,
         req("GET", "/api/method/ping")
@@ -718,11 +772,11 @@ async fn sid_dari_parameter_dan_guest() {
     assert_eq!(res.body, r#"{"message":"pong"}"#);
 }
 
-/// DOC-5: `get_role_home_page` memilih nilai non-`None` pertama menurut urutan default Role (`creation DESC`).
-/// `Accounts User` lebih tua dari `KT User` di snapshot; `""` pada peran terbaru tetap terpilih lalu dianggap
-/// kosong (`if not home_page`), sehingga jatuh ke `desk`.
+/// DOC-5: `get_role_home_page` picks the first non-`None` value in the default Role order (`creation DESC`).
+/// `Accounts User` is older than `KT User` in the snapshot; `""` on the newest role is still picked and then treated as
+/// empty (`if not home_page`), so it falls through to `desk`.
 #[tokio::test]
-async fn home_page_peran_menurut_creation_desc() {
+async fn role_home_page_by_creation_desc() {
     let Some((env, _serial)) = env().await else {
         return;
     };
@@ -774,8 +828,8 @@ async fn home_page_peran_menurut_creation_desc() {
 }
 
 // ---------------------------------------------------------------------------------------------------------
-// M2 (FR-AUTH-1..5): Redis milik Karat, Activity Log, token API, restrict_ip, deny_multiple_sessions, home page,
-// hash ulang (docs/m2/auth.md 7.7).
+// M2 (FR-AUTH-1..5): Karat's Redis, Activity Log, API tokens, restrict_ip, deny_multiple_sessions, home page,
+// rehash (docs/m2/auth.md 7.7).
 
 async fn db_rows(env: &Env, sql: &str, params: &[Value]) -> Vec<karat_db::Row> {
     let site = env.state.sites.get(SITE).await.unwrap();
@@ -791,8 +845,8 @@ async fn db_exec(env: &Env, sql: &str, params: &[Value]) {
         .unwrap();
 }
 
-/// Ubah satu field System Settings di DB (`tabSingles`). Single di-cache L1 per proses, jadi pemanggil membuat
-/// `Env` baru sesudahnya.
+/// Changes one System Settings field in the DB (`tabSingles`). Singles are L1-cached per process, so the caller creates
+/// a new `Env` afterwards.
 async fn set_system_setting(env: &Env, field: &str, value: &str) {
     db_exec(
         env,
@@ -809,8 +863,9 @@ fn str_col(row: &karat_db::Row, col: &str) -> Option<String> {
     }
 }
 
-/// Alamat peer TCP (`ConnectInfo`, diisi `karat_http::serve`): lapisan nginx menjadikannya `X-Forwarded-For`
-/// (`$remote_addr`), lalu `set_request_ip` membacanya. Tanpa peer, header klien dibuang dan IP = `127.0.0.1`.
+/// The TCP peer address (`ConnectInfo`, filled by `karat_http::serve`): the nginx layer turns it into `X-Forwarded-For`
+/// (`$remote_addr`), then `set_request_ip` reads it. Without a peer, the client header is dropped and the IP =
+/// `127.0.0.1`.
 fn peer(ip: &str) -> axum::extract::ConnectInfo<std::net::SocketAddr> {
     axum::extract::ConnectInfo(std::net::SocketAddr::new(ip.parse().unwrap(), 40000))
 }
@@ -822,10 +877,10 @@ fn get_logged_user(cookie: &str) -> Request<Body> {
         .unwrap()
 }
 
-/// D-1 berakhir (M2-D1): sesi yang dibuat satu proses dilayani proses lain dari hash Redis tanpa menulis
-/// `tabSessions` (`get_session_data_from_cache`), dan logout di proses pertama langsung terlihat di proses kedua.
+/// D-1 ends (M2-D1): a session created by one process is served by another process from the Redis hash without writing
+/// `tabSessions` (`get_session_data_from_cache`), and a logout in the first process is visible at once in the second.
 #[tokio::test]
-async fn sesi_redis_lintas_proses() {
+async fn redis_session_across_processes() {
     let Some((env, _serial)) = env().await else {
         return;
     };
@@ -864,10 +919,69 @@ async fn sesi_redis_lintas_proses() {
     );
 }
 
-/// Redis tidak terjangkau sama dengan cache miss (`RedisWrapper` menelan `ConnectionError`): login, resume, dan
-/// logout tetap jalan dari `tabSessions`; setiap resume menulis DB (`_update_in_cache`).
+/// The session content in Redis follows `tabSessions` after `Session.update` writes, both after the response and inside
+/// a request (DEV-102).
 #[tokio::test]
-async fn redis_tidak_terjangkau_sesi_dari_db() {
+async fn ended_session_does_not_stay_in_redis() {
+    let Some((env, _serial)) = env().await else {
+        return;
+    };
+    let site = env.state.sites.get(SITE).await.unwrap();
+    let ss = karat_db::singles::get_detached(&site, "System Settings")
+        .await
+        .unwrap();
+    for (after_response, logout) in [(true, true), (true, false), (false, true), (false, false)] {
+        let res = login(&env, "user_perm@example.com", "Karat#Test1").await;
+        assert_eq!(res.status, 200, "{}", res.body);
+        let sid = res.sid().unwrap();
+        // A request that loads the session from the DB (empty cache), so its `Session.update` must write.
+        karat_auth::session::cache_del(&site, &sid_hash(&sid))
+            .await
+            .unwrap();
+        let cookie = format!("sid={sid}");
+        let mut ctx = Ctx::new(
+            site.clone(),
+            karat_core::RequestHead::for_test("GET", "/api/method/ping", &[("cookie", &cookie)]),
+            env.clock.clone(),
+            ss.clone(),
+        );
+        let active_session = karat_auth::session::resume(&mut ctx).await.unwrap();
+        assert_eq!(active_session.user, "user_perm@example.com");
+        ctx.set_user(&active_session.user, Some("System User".into()));
+        ctx.ext.insert(active_session);
+        ctx.db.rollback_and_chain().await.unwrap();
+        let write_step = after_response
+            .then(|| karat_auth::session::after_response_update(&ctx).expect("must write"));
+        if logout {
+            let res = send(
+                &env,
+                req("POST", "/api/method/logout")
+                    .header("cookie", &cookie)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await;
+            assert_eq!(res.status, 200, "{}", res.body);
+            assert!(karat_http::tasks::drain(Duration::from_secs(10)).await);
+        }
+        match write_step {
+            Some(f) => f.await,
+            None => assert!(karat_auth::session::update(&mut ctx, true).await.unwrap()),
+        }
+        let case = format!("after_response={after_response} logout={logout}");
+        let cached = karat_auth::session::cache_get(&site, &sid_hash(&sid))
+            .await
+            .unwrap();
+        assert_eq!(cached.is_some(), !logout, "{case}");
+        let res = send(&env, get_logged_user(&cookie)).await;
+        assert_eq!(res.status, if logout { 401 } else { 200 }, "{case}");
+    }
+}
+
+/// An unreachable Redis equals a cache miss (`RedisWrapper` swallows `ConnectionError`): login, resume, and
+/// logout still work from `tabSessions`; every resume writes the DB (`_update_in_cache`).
+#[tokio::test]
+async fn redis_unreachable_session_from_db() {
     let Some((env, _serial)) = env().await else {
         return;
     };
@@ -879,7 +993,7 @@ async fn redis_tidak_terjangkau_sesi_dari_db() {
         &std::fs::read_to_string(src.join("common_site_config.json")).unwrap(),
     )
     .unwrap();
-    // Port 9 (discard) tidak didengar: koneksi ditolak seketika.
+    // Nothing listens on port 9 (discard): the connection is refused at once.
     common["redis_cache"] = json!("redis://127.0.0.1:9");
     std::fs::write(dir.join("common_site_config.json"), common.to_string()).unwrap();
     std::fs::copy(
@@ -910,11 +1024,12 @@ async fn redis_tidak_terjangkau_sesi_dari_db() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
-/// Token API dan Basic (FR-AUTH-3, `auth.py:validate_api_key_secret`): `api_secret` Fernet fixture v2 didekripsi
-/// dengan `encryption_key` config site; respons membawa cookie Guest; setelah respons `Session.update` menulis
-/// `tabUser.last_active`/`last_ip` user token (`last_updated` sesi `set_user` selalu kosong).
+/// API tokens and Basic (FR-AUTH-3, `auth.py:validate_api_key_secret`): the Fernet `api_secret` of fixture v2 is
+/// decrypted with `encryption_key` of the site config; the response carries Guest cookies; after the response
+/// `Session.update` writes `tabUser.last_active`/`last_ip` of the token user (`last_updated` of a `set_user` session is
+/// always empty).
 #[tokio::test]
-async fn token_api_menulis_last_active() {
+async fn api_token_writes_last_active() {
     let Some((env, _serial)) = env().await else {
         return;
     };
@@ -957,7 +1072,7 @@ async fn token_api_menulis_last_active() {
     }
     assert_eq!(last_ip.as_deref(), Some("10.7.7.7"));
 
-    // Basic base64("ktpermkey000001:ktpermsec000001"), sumber User eksplisit, api_key huruf besar (collation).
+    // Basic base64("ktpermkey000001:ktpermsec000001"), an explicit User source, an uppercase api_key (collation).
     let basic = "a3RwZXJta2V5MDAwMDAxOmt0cGVybXNlYzAwMDAwMQ==";
     for (auth, source) in [
         (format!("Basic {basic}"), None),
@@ -975,7 +1090,7 @@ async fn token_api_menulis_last_active() {
         let res = send(&env, r.body(Body::empty()).unwrap()).await;
         assert_eq!(res.body, r#"{"message":"user_perm@example.com"}"#, "{auth}");
     }
-    // Secret peka huruf (perbandingan Python) dan user nonaktif: 401.
+    // The secret is case-sensitive (Python comparison) and a disabled user: 401.
     for auth in [
         "token ktpermkey000001:KTPERMSEC000001",
         "token ktdisabledkey01:ktdisabledsec01",
@@ -993,16 +1108,17 @@ async fn token_api_menulis_last_active() {
     }
 }
 
-/// RULE2-5: `Frappe-Authorization-Source` yang gagal `TABLE_NAME_PATTERN` (`query_builder/builder.py:
-/// Base.validate_doctype`, ASCII) memberi satu pesan "Invalid DocType: X" sebelum meta dibaca; nama yang lolos pola
-/// tetapi tidak ada memberi dua pesan "DocType X not found". Header non-ASCII (tidak bisa dikirim harness difftest)
-/// didekode latin-1 seperti WSGI: oracle `Invalid DocType: Ã\x9c` untuk `Ü`.
+/// RULE2-5: a `Frappe-Authorization-Source` that fails `TABLE_NAME_PATTERN`
+/// (`query_builder/builder.py: Base.validate_doctype`, ASCII) gives one message "Invalid DocType: X" before the meta is
+/// read; a name that passes the pattern but does not exist gives two messages "DocType X not found". A non-ASCII header
+/// (which the difftest harness cannot send) is decoded as latin-1 as in WSGI: the oracle gives `Invalid DocType: Ã\x9c`
+/// for `Ü`.
 #[tokio::test]
-async fn sumber_otorisasi_gagal_pola_satu_pesan() {
+async fn authorization_source_fails_with_one_message_pattern() {
     let Some((env, _serial)) = env().await else {
         return;
     };
-    // `Ü` dikirim sebagai byte UTF-8 mentah (C3 9C); latin-1 membacanya sebagai dua karakter.
+    // `Ü` is sent as raw UTF-8 bytes (C3 9C); latin-1 reads it as two characters.
     for (raw, want, count) in [
         (&b"\xc3\x9c"[..], "Invalid DocType: \u{c3}\u{9c}", 1),
         (&b"KT.Simple"[..], "Invalid DocType: KT.Simple", 1),
@@ -1038,14 +1154,22 @@ async fn sumber_otorisasi_gagal_pola_satu_pesan() {
     }
 }
 
-/// `deny_multiple_sessions` (System Settings): `clear_sessions(user, keep_current=True)` saat login menyisakan
-/// sesi saat ini dan `simultaneous_sessions - 1` sesi lain terbaru; sesi yang dihapus menulis Activity Log
+/// `deny_multiple_sessions` (System Settings): `clear_sessions(user, keep_current=True)` at login leaves the
+/// current session and the `simultaneous_sessions - 1` newest other sessions; a deleted session writes the Activity Log
 /// "Logged In From Another Session".
 #[tokio::test]
-async fn deny_multiple_sessions_menghapus_sesi_lama() {
+async fn deny_multiple_sessions_deletes_old_sessions() {
     let Some((env, _serial)) = env().await else {
         return;
     };
+    // Other tests move their clock forward, so a logout log of the same user can have a later `creation` than this
+    // test's log.
+    db_exec(
+        &env,
+        "delete from `tabActivity Log` where `user` = 'user_perm@example.com' and `operation` = 'Logout'",
+        &[],
+    )
+    .await;
     set_system_setting(&env, "deny_multiple_sessions", "1").await;
     let deny = env_with(sites_path().unwrap(), env.clock.clone()).await;
     let mut sids = Vec::new();
@@ -1089,10 +1213,10 @@ async fn deny_multiple_sessions_menghapus_sesi_lama() {
     );
 }
 
-/// `restrict_ip` di tiga titik (`post_login`, `Session.resume`, `validate_auth`), prefiks teks, dan bypass System
-/// Settings walau 2FA mati (`auth.py:validate_ip_address`).
+/// `restrict_ip` at three points (`post_login`, `Session.resume`, `validate_auth`), the text prefix, and the System
+/// Settings bypass even with 2FA off (`auth.py:validate_ip_address`).
 #[tokio::test]
-async fn restrict_ip_tiga_titik() {
+async fn restrict_ip_three_points() {
     let Some((env, _serial)) = env().await else {
         return;
     };
@@ -1150,7 +1274,7 @@ async fn restrict_ip_tiga_titik() {
     assert!(resumed.cookies.is_empty(), "{:?}", resumed.cookies);
     assert_eq!(token_denied.status, 401, "{}", token_denied.body);
     assert!(token_denied.body.contains(msg), "{}", token_denied.body);
-    // validate_auth: login_manager ada, jadi AuthenticationError menghapus cookie sesi.
+    // validate_auth: login_manager exists, so AuthenticationError deletes the session cookies.
     assert!(
         token_denied
             .cookies
@@ -1163,8 +1287,8 @@ async fn restrict_ip_tiga_titik() {
     assert_eq!(bypass.status, 200, "{}", bypass.body);
 }
 
-/// `home_page` login dengan `default_workspace` (`website/utils.py:get_home_page`, `get_url_to_workspace`):
-/// Workspace yang ada menjadi `/desk/<slug>`, yang tidak ada diabaikan (`DoesNotExistError` ditelan).
+/// The login `home_page` with `default_workspace` (`website/utils.py:get_home_page`, `get_url_to_workspace`):
+/// an existing Workspace becomes `/desk/<slug>`, a missing one is ignored (`DoesNotExistError` is swallowed).
 #[tokio::test]
 async fn home_page_default_workspace() {
     let Some((env, _serial)) = env().await else {
@@ -1183,10 +1307,11 @@ async fn home_page_default_workspace() {
     assert_eq!(missing.json()["home_page"], "desk", "{}", missing.body);
 }
 
-/// DEV-7 + FR-AUTH-5: hash argon2 di luar parameter default passlib (default crate Rust `m=19456`) diterima, lalu
-/// `needs_update` -> `update_password` menulis hash default `pbkdf2_sha256` 29000 putaran untuk password yang sama.
+/// DEV-7 + FR-AUTH-5: an argon2 hash outside passlib's default parameters (the Rust crate's default `m=19456`) is
+/// accepted, then `needs_update` -> `update_password` writes the default hash `pbkdf2_sha256` with 29000 rounds for the
+/// same password.
 #[tokio::test]
-async fn argon2_di_hash_ulang_pbkdf2() {
+async fn argon2_rehashed_as_pbkdf2() {
     use argon2::password_hash::PasswordHasher;
     let Some((env, _serial)) = env().await else {
         return;
@@ -1217,7 +1342,7 @@ async fn argon2_di_hash_ulang_pbkdf2() {
     let res = login(&env, user, "Karat#Test1").await;
     let after = read_hash().await;
     if !after.starts_with("$pbkdf2-sha256$") {
-        // Pulihkan hash semula supaya DB pribadi tetap bisa dipakai.
+        // Restores the original hash so that the private DB stays usable.
         db_exec(
             &env,
             "update `__Auth` set `password` = ? where `doctype` = 'User' and `name` = ? and `fieldname` = 'password'",
@@ -1234,10 +1359,10 @@ async fn argon2_di_hash_ulang_pbkdf2() {
     );
 }
 
-/// Sesi kedaluwarsa saat resume: Activity Log "Session Expired" ditulis tanpa `owner` (`frappe.session.user` None di
-/// dalam `Session.__init__`, docs/m2/auth.md jebakan 30).
+/// Expired session on resume: the Activity Log "Session Expired" is written without `owner` (`frappe.session.user` is
+/// None inside `Session.__init__`, docs/m2/auth.md pitfall 30).
 #[tokio::test]
-async fn kedaluwarsa_menulis_activity_log_tanpa_owner() {
+async fn expiry_writes_activity_log_without_owner() {
     let Some((env, _serial)) = env().await else {
         return;
     };
@@ -1266,13 +1391,13 @@ async fn kedaluwarsa_menulis_activity_log_tanpa_owner() {
     assert_eq!(str_col(log, "full_name").as_deref(), Some("User Terbatas"));
 }
 
-/// `set_user_info(resume=True)` (`get_cached_value("User", ...)`) dibaca lewat koneksi lepas (M3-D5; temuan S7,
-/// Gerbang 2): tidak membuka transaksi request (read view sebelum `getseries` membuat insert serentak gagal 1020),
-/// dan isinya sama dengan bacaan di transaksi.
+/// `set_user_info(resume=True)` (`get_cached_value("User", ...)`) is read through a detached connection (M3-D5; finding
+/// of S7, Gate 2): it does not open the request transaction (a read view before `getseries` makes concurrent inserts
+/// fail with 1020), and its content equals a read in the transaction.
 #[tokio::test]
-async fn user_info_resume_lewat_koneksi_lepas() {
+async fn resume_user_info_via_detached_connection() {
     let Some(sites) = sites_path() else {
-        eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+        eprintln!("KARAT_TEST_SITES is not set, skipped");
         return;
     };
     let site = karat_db::Sites::new(sites).get(SITE).await.unwrap();
@@ -1286,29 +1411,32 @@ async fn user_info_resume_lewat_koneksi_lepas() {
         ss,
     );
     ctx.db.start_recording();
-    let lepas = karat_auth::user::get_user_info_detached(&mut ctx, "Administrator")
+    let detached_step = karat_auth::user::get_user_info_detached(&mut ctx, "Administrator")
         .await
         .unwrap();
-    assert!(!ctx.db.in_transaction(), "bacaan lepas membuka transaksi");
+    assert!(
+        !ctx.db.in_transaction(),
+        "a detached read opens a transaction"
+    );
     let ev = ctx.db.stop_recording();
     assert!(
         matches!(ev.as_slice(), [karat_core::tx::TxEvent::Detached { .. }]),
         "{ev:?}"
     );
-    let di_tx = karat_auth::user::get_user_info(&mut ctx, "Administrator")
+    let in_tx = karat_auth::user::get_user_info(&mut ctx, "Administrator")
         .await
         .unwrap();
-    assert!(lepas.is_some());
-    assert_eq!(lepas, di_tx);
-    let tidak_ada = karat_auth::user::get_user_info_detached(&mut ctx, "tidak-ada@example.com")
+    assert!(detached_step.is_some());
+    assert_eq!(detached_step, in_tx);
+    let absent = karat_auth::user::get_user_info_detached(&mut ctx, "tidak-ada@example.com")
         .await
         .unwrap();
-    assert_eq!(tidak_ada, None);
-    // B7 (titik panggil `login.rs:login_manager` sejak G3): `get_user_info_cached` sama dengan bacaan lepas; hit
-    // berikutnya tanpa event `Tx` sama sekali. User yang tidak dipakai uji lain di berkas ini; kunci dibuang lagi.
+    assert_eq!(absent, None);
+    // B7 (call site `login.rs:login_manager` since G3): `get_user_info_cached` equals the detached read; the next
+    // hit has no `Tx` event at all. A User that no other test in this file uses; the key is dropped again.
     let u = "user_perm2@example.com";
     karat_auth::user::clear_user_info_cache(&ctx.site.cache, Some(u)).await;
-    let lepas_u = karat_auth::user::get_user_info_detached(&mut ctx, u)
+    let detached_u = karat_auth::user::get_user_info_detached(&mut ctx, u)
         .await
         .unwrap();
     let miss = karat_auth::user::get_user_info_cached(&mut ctx, u)
@@ -1320,9 +1448,12 @@ async fn user_info_resume_lewat_koneksi_lepas() {
         .unwrap();
     let ev = ctx.db.stop_recording();
     karat_auth::user::clear_user_info_cache(&ctx.site.cache, Some(u)).await;
-    assert!(lepas_u.is_some());
-    assert_eq!(miss, lepas_u);
-    assert_eq!(hit, lepas_u);
-    assert!(ev.is_empty(), "hit cache info User menyentuh DB: {ev:?}");
+    assert!(detached_u.is_some());
+    assert_eq!(miss, detached_u);
+    assert_eq!(hit, detached_u);
+    assert!(
+        ev.is_empty(),
+        "a User info cache hit touches the DB: {ev:?}"
+    );
     ctx.db.rollback_and_chain().await.unwrap();
 }

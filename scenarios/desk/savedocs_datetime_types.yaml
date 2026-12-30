@@ -1,7 +1,7 @@
-# `utils/data.py:get_datetime` untuk nilai bukan teks dari klien (temuan review DOC-6): `is_invalid_date_string`
-# memberi None untuk int/float/bool/dict, sehingga `Document.check_if_latest` melempar TimestampMismatchError dan
-# `validate_set_only_once` (creation) CannotChangeConstantError; list menjadi `datetime.datetime(list)` ->
-# TypeError 500. Dokumen dibuat dulu lewat savedocs (FR-DOC-6, FR-DESK-3).
+# `utils/data.py:get_datetime` for non-text values from the client (review finding DOC-6): `is_invalid_date_string`
+# gives None for int/float/bool/dict, so `Document.check_if_latest` raises TimestampMismatchError and
+# `validate_set_only_once` (creation) CannotChangeConstantError; a list becomes `datetime.datetime(list)` ->
+# TypeError 500. The document is created first through savedocs (FR-DOC-6, FR-DESK-3).
 name: desk/savedocs_datetime_types
 as: Administrator
 headers:
@@ -9,7 +9,7 @@ headers:
   X-Frappe-CMD: ""
   X-Requested-With: XMLHttpRequest
 steps:
-  - name: insert dokumen
+  - name: insert document
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -33,7 +33,7 @@ steps:
         action: Save
     expect_same: [status, body]
 
-  - name: modified float dan dict
+  - name: modified float and dict
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs

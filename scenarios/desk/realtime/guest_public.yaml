@@ -1,8 +1,8 @@
-# Socket Guest (FR-RT-1, docs/m4/realtime.md 2.4 dan 3.3): browser tanpa sesi mengirim `Cookie: sid=Guest`
-# (`realtime/middlewares/authenticate.js` menerima cookie tanpa sid sah sebagai Guest lewat
-# `frappe.realtime.get_user_info`). KT Public punya DocPerm read untuk role Guest, jadi `doctype_subscribe` dan
-# `doc_subscribe` lolos `frappe.realtime.has_permission` (`frappe/__init__.py:has_permission`); KT Simple tidak,
-# sehingga subscribe-nya tidak pernah join (`handlers.js:has_permission` tidak resolve) dan nol event.
+# Guest socket (FR-RT-1, docs/m4/realtime.md 2.4 and 3.3): a browser without a session sends `Cookie: sid=Guest`
+# (`realtime/middlewares/authenticate.js` accepts a cookie without a valid sid as Guest through
+# `frappe.realtime.get_user_info`). KT Public has a read DocPerm for the Guest role, so `doctype_subscribe` and
+# `doc_subscribe` pass `frappe.realtime.has_permission` (`frappe/__init__.py:has_permission`); KT Simple does not,
+# so its subscribe never joins (`handlers.js:has_permission` does not resolve) and there are zero events.
 name: desk/realtime/guest_public
 as: Administrator
 milestone: M4
@@ -16,7 +16,7 @@ steps:
     expect_same: [status]
     capture: { p: body.data.name }
 
-  - name: Guest menerima doc_update dan list_update KT Public
+  - name: Guest receives doc_update and list_update KT Public
     request:
       method: PUT
       path: "/api/resource/KT Public/${p}"
@@ -40,7 +40,7 @@ steps:
     expect_same: [status]
     capture: { n: body.data.name }
 
-  - name: Guest ditolak untuk KT Simple
+  - name: Guest rejected for KT Simple
     request:
       method: PUT
       path: "/api/resource/KT Simple/${n}"
@@ -55,11 +55,11 @@ steps:
       expect_none: true
     expect_same: [status, realtime]
 
-  - name: hapus KT Simple
+  - name: delete KT Simple
     request: { method: DELETE, path: "/api/resource/KT Simple/${n}" }
     expect_same: [status, body]
 
-  - name: hapus KT Public terlihat Guest
+  - name: delete KT Public visible to Guest
     request: { method: DELETE, path: "/api/resource/KT Public/${p}" }
     realtime:
       as: Guest

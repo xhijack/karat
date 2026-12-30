@@ -1,13 +1,13 @@
-//! Uji ekuivalensi render template upstream (www §7.6): HTML Karat dibandingkan byte demi byte dengan HTML
-//! oracle yang disimpan (`tests/data/*.oracle.html`, ditangkap 7 Des 2026 dari oracle v16.63.1).
+//! Equivalence test of upstream template rendering (www §7.6): Karat's HTML is compared byte for byte with stored
+//! oracle HTML (`tests/data/*.oracle.html`, captured on 7 Dec 2026 from the v16.63.1 oracle).
 //!
-//! - `login.oracle.html`: `GET /login` Guest apa adanya. Boot web diambil dari HTML itu sendiri dan disuntikkan
-//!   ke konteks, sehingga serialisasi boot (orjson) ikut diuji.
-//! - `desk.oracle.html`: `GET /desk` Administrator dengan JSON boot diganti `__BOOT__`, token CSRF `__CSRF__`,
-//!   dan sisipan Flow launcher dibuang (DEV-9).
+//! - `login.oracle.html`: `GET /login` as Guest, as is. The web boot is taken from that HTML itself and injected
+//!   into the context, so the boot serialization (orjson) is tested too.
+//! - `desk.oracle.html`: `GET /desk` as Administrator with the boot JSON replaced by `__BOOT__`, the CSRF token by
+//!   `__CSRF__`, and the Flow launcher snippet removed (DEV-9).
 //!
-//! Template dibaca dari source app (`KARAT_APPS`, default `var/apps`) dan aset dari `KARAT_ASSETS` (default
-//! `var/assets`), hasil `make karat-env`. Tanpa direktori itu uji dilewati.
+//! Templates are read from the app source (`KARAT_APPS`, default `var/apps`) and assets from `KARAT_ASSETS`
+//! (default `var/assets`), made by `make karat-env`. Without those directories the tests are skipped.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use karat_core::AppFiles;
@@ -32,13 +32,13 @@ fn www() -> Option<WwwEnv> {
     let assets = workspace_dir("KARAT_ASSETS", "var/assets");
     if !apps.join("frappe/frappe/www/login.html").is_file() || !assets.join("assets.json").is_file()
     {
-        eprintln!("var/apps atau var/assets tidak ada (make karat-env), dilewati");
+        eprintln!("var/apps or var/assets does not exist (make karat-env), skipped");
         return None;
     }
     Some(
         build(
             AppFiles::new(apps),
-            assets,
+            &assets.into(),
             &["frappe".into(), "karat_fixtures".into()],
         )
         .unwrap(),
@@ -49,12 +49,12 @@ fn vars(user: &str) -> RenderVars {
     RenderVars {
         user: user.into(),
         lang: "en".into(),
-        // common_site_config oracle: socketio_port 9000; base.html mencetak `frappe.socketio_port or 9000`.
+        // common_site_config of the oracle: socketio_port 9000; base.html prints `frappe.socketio_port or 9000`.
         socketio_port: Some(json!(9000)),
     }
 }
 
-/// Posisi dan konteks byte pertama yang berbeda, untuk pesan gagal yang terbaca.
+/// Position and context of the first differing byte, for a readable failure message.
 fn first_diff(a: &str, b: &str) -> String {
     let pos = a
         .bytes()
@@ -64,7 +64,7 @@ fn first_diff(a: &str, b: &str) -> String {
     let lo = pos.saturating_sub(80);
     let ctx = |s: &str| s.get(lo..(pos + 80).min(s.len())).unwrap_or("").to_owned();
     format!(
-        "beda di byte {pos} (karat {} byte, oracle {} byte)\nkarat : {:?}\noracle: {:?}",
+        "differs at byte {pos} (karat {} bytes, oracle {} bytes)\nkarat : {:?}\noracle: {:?}",
         a.len(),
         b.len(),
         ctx(a),
@@ -73,7 +73,7 @@ fn first_diff(a: &str, b: &str) -> String {
 }
 
 #[test]
-fn login_identik_dengan_oracle() {
+fn login_identical_to_oracle() {
     let Some(www) = www() else { return };
     let oracle = include_str!("data/login.oracle.html");
     let start = oracle.find("frappe.boot = ").unwrap() + "frappe.boot = ".len();
@@ -86,7 +86,7 @@ fn login_identik_dengan_oracle() {
         .render_bare("frappe/templates/signup.html", "en")
         .unwrap();
     let mut c = Map::new();
-    // get_website_settings() untuk Website Settings fixture.
+    // get_website_settings() for the fixture's Website Settings.
     c.insert("top_bar_items".into(), json!([]));
     c.insert("footer_items".into(), json!([]));
     c.insert("disable_signup".into(), json!(1));
@@ -145,7 +145,7 @@ fn login_identik_dengan_oracle() {
         "<!-- csrf_token -->",
         "<script>frappe.csrf_token = \"None\";</script>",
     );
-    assert!(!html.contains("{{"), "variabel template tidak terdefinisi");
+    assert!(!html.contains("{{"), "undefined template variable");
     assert!(html == oracle, "{}", first_diff(&html, oracle));
     // Header Link oracle (www §3.1).
     assert_eq!(
@@ -155,7 +155,7 @@ fn login_identik_dengan_oracle() {
 }
 
 #[test]
-fn desk_identik_dengan_oracle() {
+fn desk_identical_to_oracle() {
     let Some(www) = www() else { return };
     let oracle = include_str!("data/desk.oracle.html");
     let hooks = karat_sdk::hooks::get_hooks(&["frappe", "karat_fixtures"]).unwrap();
@@ -175,6 +175,7 @@ fn desk_identik_dengan_oracle() {
             app_name: json!("Frappe"),
             conf_app_include_js: None,
             conf_app_include_css: None,
+            look: None,
             google_analytics_id: Json::Null,
             google_analytics_anonymize_ip: Json::Null,
         },
@@ -187,7 +188,7 @@ fn desk_identik_dengan_oracle() {
         "frappe.boot = __BOOT__;",
     );
     assert!(html == oracle, "{}", first_diff(&html, oracle));
-    // www §2.10: 12 dari 15 link muat dalam 1000 byte.
+    // www §2.10: 12 of the 15 links fit in 1000 bytes.
     let link = preload.link_header(&www.manifest.build_version()).unwrap();
     assert_eq!(link.split(",<").count(), 12);
     assert!(link.len() <= 1000);

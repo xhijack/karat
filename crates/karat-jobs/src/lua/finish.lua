@@ -1,17 +1,18 @@
--- finish: akhiri job bertoken (padanan RQ Worker.handle_job_success / handle_job_failure: FinishedJobRegistry dengan
--- result_ttl, FailedJobRegistry dengan failure_ttl; M5-D9 c). Token lease wajib cocok: worker lambat yang lease-nya
--- sudah diambil reaper (atau job-nya ditimpa enqueue ulang) tidak boleh menimpa status (token basi ditolak).
+-- finish: end a job that has a token (counterpart of RQ Worker.handle_job_success / handle_job_failure:
+-- FinishedJobRegistry with result_ttl, FailedJobRegistry with failure_ttl; M5-D9 c). The lease token must match: a slow
+-- worker whose lease was already taken by the reaper (or whose job was overwritten by another enqueue) must not overwrite
+-- the status (a stale token is rejected).
 --
--- result_ttl 0 = job dihapus segera, negatif = tanpa kedaluwarsa (semantik result_ttl RQ). Entri registri yang sudah
--- kedaluwarsa dibuang (BaseRegistry.cleanup).
+-- result_ttl 0 = the job is deleted at once, negative = no expiry (RQ's result_ttl semantics). Expired registry entries
+-- are dropped (BaseRegistry.cleanup).
 --
--- ARGV: 1 prefix, 2 id, 3 antrean, 4 token lease, 5 sukses ('1'/'0'), 6 sekarang (ms epoch), 7 exc_info.
--- Hasil: 1 selesai dicatat, 0 token basi.
+-- ARGV: 1 prefix, 2 id, 3 queue, 4 lease token, 5 success ('1'/'0'), 6 now (ms epoch), 7 exc_info.
+-- Result: 1 end recorded, 0 stale token.
 
--- G3D-1 (K-M5-53, sama dengan reap.lua): job terjadwal (field sched_* ditulis skrip enqueue_scheduled) yang berakhir
--- menandai kunci slotnya `<slot>:<n>`, n = INCR penghitung akhir. Scheduler hanya menolak slot yang sama bila n lebih
--- besar dari penghitung yang dibacanya sebelum keadaan DB (pandangan last_execution basi). Kunci slot yang sudah
--- berganti slot atau hilang (restore) tidak disentuh; TTL kunci dipertahankan.
+-- G3D-1 (K-M5-53, same as reap.lua): a scheduled job (its sched_* fields are written by the enqueue_scheduled script)
+-- that ends marks its slot key as `<slot>:<n>`, n = INCR of the end counter. The scheduler rejects the same slot only
+-- when n is greater than the counter it read before the DB state (a stale view of last_execution). A slot key that has
+-- moved to another slot or is gone (restore) is not touched; the TTL of the key is kept.
 local function sched_end(jk)
   local f = redis.call('HMGET', jk, 'sched_slot_key', 'sched_slot', 'sched_ended_key')
   local sk, slot, ek = f[1], f[2], f[3]

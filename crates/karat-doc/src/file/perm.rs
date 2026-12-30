@@ -1,12 +1,13 @@
-//! `core/doctype/file/file.py:has_permission(doc, ptype, user)` (1129-1166), hook `has_permission` File. Dipakai
-//! controller (`validate_private_file_access`) dan `handler.upload_file` (`library_file_name`); pendaftarannya ke
-//! `karat_sdk::perm_hooks` untuk `frappe.has_permission("File", ...)` umum adalah bagian S11 (`karat_perm::hooks`).
+//! `core/doctype/file/file.py:has_permission(doc, ptype, user)` (1129-1166), the File `has_permission` hook. Used
+//! by the controller (`validate_private_file_access`) and `handler.upload_file` (`library_file_name`); its
+//! registration in `karat_sdk::perm_hooks` for the general `frappe.has_permission("File", ...)` belongs to S11
+//! (`karat_perm::hooks`).
 
 use crate::pyval;
 use karat_core::{Ctx, Document, ExcType, FrappeResult, Value};
 use karat_perm::HasPerm;
 
-/// Hasil hook untuk `doc` File (`user` None = user sesi).
+/// Hook result for the File `doc` (`user` None = session user).
 pub async fn has_permission(
     ctx: &mut Ctx,
     doc: &Document,

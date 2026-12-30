@@ -1,8 +1,8 @@
-# Pembangkit corpus golden `karat_doc::format` dan `karat_doc::version::get_diff` (FR-DOC-9, tahap S11 M3; gaps G6,
-# lifecycle.md 2.16).
+# Generator of the golden corpus for `karat_doc::format` and `karat_doc::version::get_diff` (FR-DOC-9, stage S11 M3;
+# gaps G6, lifecycle.md 2.16).
 #
-# Dijalankan di `bench console` site oracle sebagai satu `exec(base64)`; hanya membaca DB (tabCurrency, tabKT Titled,
-# meta) dan memanggil fungsi murni. Tidak ada dokumen yang di-insert; transaksi di-rollback di akhir:
+# Run in the `bench console` of the oracle site as one `exec(base64)`; it only reads the DB (tabCurrency, tabKT Titled,
+# meta) and calls pure functions. No document is inserted; the transaction is rolled back at the end:
 #
 #   B64=$(base64 -w0 crates/karat-doc/tests/data/format_gen.py)
 #   docker compose -p karat-oracle exec -T backend bash -c \
@@ -10,22 +10,22 @@
 #     <<<"exec(__import__('base64').b64decode('$B64').decode())" \
 #     | grep -o 'FG| .*' | sed 's/^FG| //' | tr -d '\n' > crates/karat-doc/tests/data/format.oracle.json
 #
-# Isinya keluaran asli oracle (Python 3.14, frappe v16.63.1, babel 2.18):
-# - `utils/formatters.py:format_value(value, df, doc, currency)` untuk semua fieldtype yang bisa dicapai diff
-#   Version, di beberapa profil setelan (`date_format`, `time_format`, `number_format`, presisi, mata uang default,
-#   `hide_currency_symbol`, `use_number_format_from_currency`, `rounding_method`, bahasa). Profil diterapkan dengan
-#   menambal `frappe.locale.get_locale_value`, `frappe.db.get_default`, `frappe.defaults.get_global_default`, dan
-#   `frappe.get_system_settings`; `frappe.local.field_currency` dikosongkan per kasus.
-# - `core/doctype/version/version.py:get_diff(old, new)` untuk dokumen in-memory (`frappe.get_doc(dict)`) KT Validate,
-#   KT Simple, dan KT Parent: field skalar, child table (`added`, `removed`, `row_changed`), cache
-#   `frappe.local.field_currency`, judul Link `show_title_field_in_link`, amend (`_amended_from`).
-# - Data pendukung yang dibaca fungsi itu: baris tabCurrency, tabKT Titled, meta DocType yang dipakai, verdict
-#   `babel.core.Locale.parse` untuk setiap Language.
+# Content: the real output of the oracle (Python 3.14, frappe v16.63.1, babel 2.18):
+# - `utils/formatters.py:format_value(value, df, doc, currency)` for every fieldtype that the Version diff can reach,
+#   under several settings profiles (`date_format`, `time_format`, `number_format`, precision, default currency,
+#   `hide_currency_symbol`, `use_number_format_from_currency`, `rounding_method`, language). A profile is applied by
+#   patching `frappe.locale.get_locale_value`, `frappe.db.get_default`, `frappe.defaults.get_global_default`, and
+#   `frappe.get_system_settings`; `frappe.local.field_currency` is emptied for each case.
+# - `core/doctype/version/version.py:get_diff(old, new)` for in-memory documents (`frappe.get_doc(dict)`) of KT
+#   Validate, KT Simple, and KT Parent: scalar fields, child tables (`added`, `removed`, `row_changed`), the cache
+#   `frappe.local.field_currency`, Link titles `show_title_field_in_link`, amend (`_amended_from`).
+# - The supporting data that these functions read: rows of tabCurrency and tabKT Titled, the meta of the DocTypes used,
+#   the verdict of `babel.core.Locale.parse` for every Language.
 #
-# Nilai Python dikodekan: None/bool/int/float/str apa adanya, `{"$date": "YYYY-MM-DD"}`,
-# `{"$datetime": "YYYY-MM-DD HH:MM:SS.ffffff"}`, `{"$timedelta": mikrodetik}`, `{"$json": list/dict}`. Hasil yang
-# bergantung jam (babel memformat `now`/`today` untuk tanggal yang `getdate`/`get_datetime`-nya None) membawa
-# `"now": [jam_sebelum, jam_sesudah]` (dikodekan seperti nilai).
+# Encoding of Python values: None/bool/int/float/str as is, `{"$date": "YYYY-MM-DD"}`,
+# `{"$datetime": "YYYY-MM-DD HH:MM:SS.ffffff"}`, `{"$timedelta": microseconds}`, `{"$json": list/dict}`. Results that
+# depend on the clock (babel formats `now`/`today` for dates whose `getdate`/`get_datetime` is None) carry
+# `"now": [time_before, time_after]` (encoded like the values).
 
 import datetime
 import json
@@ -196,8 +196,8 @@ def run_format(profile, fieldtype, value, df_extra=None, doc=None, currency=None
 		today_after = datetime.date.today()
 		case["out"] = enc(out)
 		if fieldtype in ("Date", "Datetime") and value:
-			# babel memformat `now` (UTC naif) atau `date.today()` bila getdate/get_datetime memberi None; jam saat
-			# pemanggilan dicatat supaya uji Rust bisa memakai jam yang sama.
+			# babel formats `now` (naive UTC) or `date.today()` if getdate/get_datetime returns None; the time of the
+			# call is recorded so that the Rust test can use the same time.
 			parse = frappe.utils.getdate if fieldtype == "Date" else frappe.utils.get_datetime
 			try:
 				parsed = parse(value)
@@ -509,10 +509,10 @@ NEW_SAME_TEXT = {
 	"rate": "12.5",
 	"qty": "2.5",
 }
-run_diff("tanpa_perubahan", "KT Validate", BASE, BASE)
-run_diff("teks_sama", "KT Validate", BASE, NEW_SAME_TEXT)
+run_diff("no_changes", "KT Validate", BASE, BASE)
+run_diff("same_text", "KT Validate", BASE, NEW_SAME_TEXT)
 run_diff(
-	"skalar",
+	"scalars",
 	"KT Validate",
 	BASE,
 	{
@@ -535,19 +535,19 @@ run_diff(
 	},
 )
 run_diff(
-	"dikosongkan",
+	"cleared",
 	"KT Validate",
 	BASE,
 	{**BASE, "titled": "", "posting_dt": None, "start_time": None, "posting_date": "", "price": 0, "rate": None},
 )
-run_diff("dari_kosong", "KT Validate", {**BASE, "titled": None, "price": 0}, {**BASE, "titled": "kt-titled-3", "price": 5})
-run_diff("judul_tidak_ada", "KT Validate", BASE, {**BASE, "titled": "kt-titled-x"})
-run_diff("currency_kosong", "KT Validate", BASE, {**BASE, "currency": "", "price": 7})
-run_diff("currency_saja", "KT Validate", BASE, {**BASE, "currency": "JPY"})
-run_diff("currency_dari_nol", "KT Validate", {**BASE, "price": 0}, {**BASE, "currency": "JPY", "price": 1234.5})
-run_diff("nama_docstatus", "KT Validate", BASE, {**BASE, "name": "research-s11-d2", "docstatus": 1})
+run_diff("from_empty", "KT Validate", {**BASE, "titled": None, "price": 0}, {**BASE, "titled": "kt-titled-3", "price": 5})
+run_diff("title_missing", "KT Validate", BASE, {**BASE, "titled": "kt-titled-x"})
+run_diff("currency_empty", "KT Validate", BASE, {**BASE, "currency": "", "price": 7})
+run_diff("currency_only", "KT Validate", BASE, {**BASE, "currency": "JPY"})
+run_diff("currency_from_zero", "KT Validate", {**BASE, "price": 0}, {**BASE, "currency": "JPY", "price": 1234.5})
+run_diff("name_docstatus", "KT Validate", BASE, {**BASE, "name": "research-s11-d2", "docstatus": 1})
 run_diff(
-	"child_lengkap",
+	"child_full",
 	"KT Validate",
 	BASE,
 	{
@@ -560,16 +560,16 @@ run_diff(
 	},
 )
 run_diff(
-	"child_urutan",
+	"child_order",
 	"KT Validate",
 	BASE,
 	{**BASE, "items": [row("row-aaaa2", 1, item="r2", qty=3, rate=0.0), row("row-aaaa1", 2, item="r1b", qty=1, rate=2)]},
 )
-run_diff("child_tambah_saja", "KT Validate", {**BASE, "items": []}, {**BASE, "items": [row("row-cccc1", 1, item="n", note="x\ny")]})
-run_diff("child_hapus_semua", "KT Validate", BASE, {**BASE, "items": [], "tags": []})
-run_diff("child_tanpa_nama", "KT Validate", BASE, {**BASE, "items": [*BASE["items"], {"item": "tanpa-nama", "idx": 3}]})
+run_diff("child_add_only", "KT Validate", {**BASE, "items": []}, {**BASE, "items": [row("row-cccc1", 1, item="n", note="x\ny")]})
+run_diff("child_delete_all", "KT Validate", BASE, {**BASE, "items": [], "tags": []})
+run_diff("child_without_name", "KT Validate", BASE, {**BASE, "items": [*BASE["items"], {"item": "tanpa-nama", "idx": 3}]})
 run_diff(
-	"child_currency_induk",
+	"child_parent_currency",
 	"KT Validate",
 	{**BASE, "items": [row("row-aaaa1", 1, item="r1", rate=2.0)]},
 	{**BASE, "currency": "EUR", "items": [row("row-aaaa1", 1, item="r1", rate=2.5)]},
@@ -591,7 +591,7 @@ run_diff(
 	},
 )
 run_diff(
-	"amend_tanpa_penanda",
+	"amend_without_marker",
 	"KT Validate",
 	{**BASE, "docstatus": 2},
 	{
@@ -603,7 +603,7 @@ run_diff(
 	},
 )
 run_diff(
-	"amend_asal_lain",
+	"amend_other_source",
 	"KT Validate",
 	{**BASE, "docstatus": 2},
 	{
@@ -618,7 +618,7 @@ run_diff("unicode", "KT Validate", BASE, {**BASE, "title": "ééé ☃ \U0001f60
 run_diff("ufc_cache", "KT Validate", BASE, {**BASE, "currency": "JPY", "price": 1234.5}, profile="ufc")
 run_diff("ufc_cache_bhd", "KT Validate", BASE, {**BASE, "currency": "BHD", "price": 1234.5678}, profile="ufc")
 for p in ["d:mm/dd/yyyy", "t:HH:mm", "n:#,###.##", "cur:USD", "cp:3", "lang:de"]:
-	run_diff("profil", "KT Validate", BASE, {**BASE, "posting_dt": "2026-12-02 11:30:15", "start_time": "11:00", "rate": 99, "price": 5, "qty": 3}, profile=p)
+	run_diff("profile", "KT Validate", BASE, {**BASE, "posting_dt": "2026-12-02 11:30:15", "start_time": "11:00", "rate": 99, "price": 5, "qty": 3}, profile=p)
 
 KS = {
 	"name": "research-s11-s1",
@@ -638,7 +638,7 @@ run_diff(
 	KS,
 	{**KS, "title": "x", "qty": "7", "rate": 1000.5, "amount": 42, "status": "Closed", "posting_date": "2026-12-07", "user": "Administrator", "notes": "<p>a</p>"},
 )
-run_diff("kt_simple_nol", "KT Simple", KS, {**KS, "qty": 0, "rate": 0, "amount": "0"})
+run_diff("kt_simple_zero", "KT Simple", KS, {**KS, "qty": 0, "rate": 0, "amount": "0"})
 KP = {"name": "research-s11-p1", "docstatus": 0, "title": "p", "total": 5.0, "items": [row("kc-1", 1, item="a", qty=1.0, rate=0.0), row("kc-2", 2, item="b", qty=3.0, rate=4.0)]}
 run_diff(
 	"kt_parent",
@@ -710,6 +710,6 @@ emit(
 
 frappe.db.rollback()
 payload = json.dumps({"cases": OUT}, ensure_ascii=True, sort_keys=False, default=str)
-# Satu baris per potongan supaya pembungkus IPython tidak memotong; dirakit ulang oleh pemanggil.
+# One line per chunk so that the IPython wrapper does not cut it; the caller puts it together again.
 for i in range(0, len(payload), 4000):
 	print("FG| " + payload[i : i + 4000])

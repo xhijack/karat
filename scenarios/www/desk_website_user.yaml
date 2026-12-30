@@ -1,8 +1,8 @@
-# Website User membuka Desk (`www/desk.py:get_context`: `frappe.session.data.user_type == "Website User"` ->
-# `PermissionError`; `website/serve.py:handle_exception` -> `NotPermittedPage`): 403 halaman `message`, container
-# `id="page-desk"` (nama endpoint asal) dengan `<body data-path="message">`, tombol Login ke `/login` (path `/desk*`),
-# selalu HTML walau XHR dan Accept JSON (V15, www.md 3.1, jebakan 3, 4, 11). Website User tidak punya token CSRF,
-# jadi POST tidak ditolak CSRF.
+# A Website User opens Desk (`www/desk.py:get_context`: `frappe.session.data.user_type == "Website User"` ->
+# `PermissionError`; `website/serve.py:handle_exception` -> `NotPermittedPage`): 403 page `message`, container
+# `id="page-desk"` (name of the original endpoint) with `<body data-path="message">`, a Login button to `/login` (path
+# `/desk*`), always HTML even with XHR and Accept JSON (V15, www.md 3.1, pitfalls 3, 4, 11). A Website User has no CSRF
+# token, so CSRF does not reject the POST.
 name: www/desk_website_user
 as: user_website@example.com
 milestone: M4
@@ -26,7 +26,7 @@ steps:
     request: { method: GET, path: /desk/kt-simple }
     expect_same: [status, raw, headers.x-page-name]
 
-  - name: /desk dengan Accept JSON dan XHR tetap HTML
+  - name: /desk with Accept JSON and XHR is still HTML
     request:
       method: GET
       path: /desk
@@ -37,7 +37,7 @@ steps:
     request: { method: POST, path: /desk/kt-simple, form: { a: "1" } }
     expect_same: [status, raw, headers.x-page-name, headers.www-authenticate]
 
-  - name: /app/x dialihkan hook ke /desk/x
+  - name: /app/x redirected by the hook to /desk/x
     request: { method: GET, path: /app/x }
     expect_same: [status, raw, headers.location]
 

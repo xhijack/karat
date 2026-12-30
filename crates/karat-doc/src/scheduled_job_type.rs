@@ -1,27 +1,27 @@
-//! Controller Scheduled Job Type `Ported` (M5 S11, FR-JOB-3, controller `SPEC.md:411`, docs/m5/plan.md S11, jobs.md 2.4
-//! dan 6.2): `frappe/core/doctype/scheduled_job_type/scheduled_job_type.py`.
+//! `Ported` Scheduled Job Type controller (M5 S11, FR-JOB-3, controller `SPEC.md:411`, docs/m5/plan.md S11, jobs.md 2.4
+//! and 6.2): `frappe/core/doctype/scheduled_job_type/scheduled_job_type.py`.
 //!
-//! - `validate` (55-69): frekuensi selain All/Cron -> `create_log = 1`; Cron tanpa `cron_format` -> `ValidationError`
-//!   "Cron format is required for job types with Cron frequency."; `croniter(cron_format)` yang gagal
-//!   `CroniterBadCronError` (beserta turunannya) -> `ValidationError` "<code>expr</code> is not a valid Cron
-//!   expression." berjudul "Bad Cron Expression" (tag `<code>` dibersihkan `msgprint` seperti oracle).
+//! - `validate` (55-69): a frequency other than All/Cron -> `create_log = 1`; Cron without `cron_format` ->
+//!   `ValidationError` "Cron format is required for job types with Cron frequency."; a `croniter(cron_format)` that
+//!   fails with `CroniterBadCronError` (or a subclass) -> `ValidationError` "<code>expr</code> is not a valid Cron
+//!   expression." with the title "Bad Cron Expression" (`msgprint` strips the `<code>` tag, as on the oracle).
 //! - `on_trash` (193-194): `frappe.db.delete("Scheduled Job Log", {"scheduled_job_type": self.name})`.
-//! - Properti `next_execution` (103-105) = [`get_next_execution`] (107-144, bagian murni di [`karat_jobs::sjt`]):
-//!   penyedia field virtual [`next_execution_field`] (registri [`crate::virtuals`], dihitung saat dokumen dimuat) dan
-//!   dihitung ulang di akhir `validate` ([`refresh_next_execution`]) supaya respons simpan (`savedocs`,
-//!   `frappe.client.save`/`insert`, `skip_next_execution`) membawa nilai properti saat `as_dict`, bukan nilai yang
-//!   dikirim klien. Mutasi `self.cron_format = CRON_MAP[frequency]` di dalam properti tidak terlihat di respons
-//!   `getdoc`/`frappe.client.get` (`as_dict` menyerialkan `cron_format` sebelum `next_execution`, jobs.md 3.2), jadi
-//!   penyedia tidak memutasi dokumen; [`skip_next_execution`] menerapkannya karena `doc.save()` upstream menyimpan
-//!   nilai itu (jobs.md 3.5).
+//! - Property `next_execution` (103-105) = [`get_next_execution`] (107-144, the pure part in [`karat_jobs::sjt`]): the
+//!   virtual field provider [`next_execution_field`] (registry [`crate::virtuals`], computed when the document is
+//!   loaded), computed again at the end of `validate` ([`refresh_next_execution`]) so that a save response (`savedocs`,
+//!   `frappe.client.save`/`insert`, `skip_next_execution`) carries the property value as of `as_dict`, not the value
+//!   sent by the client. The mutation `self.cron_format = CRON_MAP[frequency]` inside the property is not visible in
+//!   the response of `getdoc`/`frappe.client.get` (`as_dict` serialises `cron_format` before `next_execution`, jobs.md
+//!   3.2), so the provider does not mutate the document; [`skip_next_execution`] applies it because upstream's
+//!   `doc.save()` stores that value (jobs.md 3.5).
 //! - `enqueue(force)` (71-88), `is_event_due` (90-93), `is_job_in_queue`/`rq_job_id` (95-101), `execute` (146-164),
-//!   `log_status`/`update_scheduler_log` (166-188), job `run_scheduled_job` (214-221), method whitelisted
-//!   `execute_event` (197-202) dan `skip_next_execution` (205-211; registrasi di `karat-desk/src/misc/scheduler.rs`).
+//!   `log_status`/`update_scheduler_log` (166-188), the job `run_scheduled_job` (214-221), the whitelisted methods
+//!   `execute_event` (197-202) and `skip_next_execution` (205-211; registered in `karat-desk/src/misc/scheduler.rs`).
 //!
-//! Beda yang diketahui: penyedia `next_execution` dihitung setiap kali dokumen dimuat (`frappe.get_doc`), termasuk
-//! pemuatan internal yang upstream tidak menyerialkan (mis. `run_scheduled_job`); galat croniter (cron yang lolos
-//! `validate` tetapi `get_next` gagal, mis. `0 0 31 2 *`) karena itu muncul lebih awal di jalur tanpa `as_dict`.
-//! `sync_jobs`/`insert_events`/`clear_events` (`bench migrate`) M6 (FR-CLI-3).
+//! Known difference: the `next_execution` provider is computed every time the document is loaded (`frappe.get_doc`),
+//! including internal loads that upstream does not serialise (e.g. `run_scheduled_job`); a croniter error (a cron that
+//! passes `validate` but whose `get_next` fails, e.g. `0 0 31 2 *`) therefore appears earlier on paths without
+//! `as_dict`. `sync_jobs`/`insert_events`/`clear_events` (`bench migrate`) are M6 (FR-CLI-3).
 
 use crate::controller::{ControllerRegistry, DocController, Event};
 use crate::lifecycle::{self, DbSetOpts};
@@ -36,15 +36,15 @@ use serde_json::{Map, Value as Json};
 use std::sync::Arc;
 use time::PrimitiveDateTime;
 
-/// Nama DocType.
+/// DocType name.
 pub const DOCTYPE: &str = "Scheduled Job Type";
 
 pub use karat_jobs::sjt::RUN_SCHEDULED_JOB;
 
-/// Event yang diklaim (manifest: `on_trash`, `validate`).
+/// Events claimed (manifest: `on_trash`, `validate`).
 pub const EVENTS: &[Event] = &[Event::Validate, Event::OnTrash];
 
-/// Status Scheduled Job Log yang ditulis `log_status`.
+/// Scheduled Job Log status written by `log_status`.
 pub const STATUS_START: &str = "Start";
 pub const STATUS_COMPLETE: &str = "Complete";
 pub const STATUS_FAILED: &str = "Failed";
@@ -53,7 +53,7 @@ pub const STATUS_FAILED: &str = "Failed";
 #[derive(Debug, Default, Clone, Copy)]
 pub struct ScheduledJobTypeController;
 
-/// Registrasi status `Ported` (dipanggil [`crate::controller::ControllerRegistry::builtin`]).
+/// Registration with status `Ported` (called by [`crate::controller::ControllerRegistry::builtin`]).
 pub fn register(reg: &mut ControllerRegistry) {
     reg.port(DOCTYPE, Arc::new(ScheduledJobTypeController));
 }
@@ -75,7 +75,7 @@ impl DocController for ScheduledJobTypeController {
                 Event::OnTrash => on_trash(ctx, st).await?,
                 other => {
                     return Err(FrappeError::internal(format!(
-                        "ScheduledJobTypeController tidak mengklaim {}",
+                        "ScheduledJobTypeController does not claim {}",
                         other.as_str()
                     )));
                 }
@@ -89,12 +89,12 @@ fn fv(doc: &Document, field: &str) -> Value {
     doc.get(field).cloned().unwrap_or(Value::Null)
 }
 
-/// Teks field bila nilainya `str` Python.
+/// Field text when its value is a Python `str`.
 fn text(doc: &Document, field: &str) -> Option<String> {
     doc.get(field).and_then(pyval::as_str).map(str::to_owned)
 }
 
-/// Galat croniter sebagai exception Frappe (`exc_type` kelas croniter, MRO di [`ExcType`]).
+/// A croniter error as a Frappe exception (`exc_type` is the croniter class, MRO in [`ExcType`]).
 pub fn cron_error(e: &CronError) -> FrappeError {
     let exc = match e {
         CronError::BadCron(_) => ExcType::CroniterBadCronError,
@@ -106,7 +106,7 @@ pub fn cron_error(e: &CronError) -> FrappeError {
     FrappeError::new(exc, e.to_string())
 }
 
-/// Galat `get_next_execution` sebagai exception Frappe.
+/// A `get_next_execution` error as a Frappe exception.
 pub fn sjt_error(e: &SjtError) -> FrappeError {
     match e {
         SjtError::Cron(c) => cron_error(c),
@@ -116,8 +116,8 @@ pub fn sjt_error(e: &SjtError) -> FrappeError {
     }
 }
 
-/// `croniter(value)`: hanya `str` yang punya `.lower()`; nilai lain -> `AttributeError` (bukan
-/// `CroniterBadCronError`, jadi tidak ditangkap `validate`).
+/// `croniter(value)`: only `str` has `.lower()`; any other value -> `AttributeError` (not
+/// `CroniterBadCronError`, so `validate` does not catch it).
 fn parse_cron_value(value: &Value) -> FrappeResult<Result<Cron, CronError>> {
     match pyval::as_str(value) {
         Some(s) => Ok(Cron::parse(s)),
@@ -177,16 +177,16 @@ async fn on_trash(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
     Ok(())
 }
 
-/// Nilai properti `next_execution` yang terlihat di `as_dict` dokumen yang sedang disimpan (lihat dokumen modul).
+/// The `next_execution` property value visible in `as_dict` of the document being saved (see the module documentation).
 pub async fn refresh_next_execution(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
     let next = get_next_execution(ctx, &st.doc).await?;
     st.doc.set("next_execution", next.value);
     Ok(())
 }
 
-/// Dasar `get_datetime(self.last_execution or self.creation)`: `None` -> `now_datetime()`; nilai bukan teks/tanggal
-/// (`is_invalid_date_string`) juga `None`, yang di sini disamakan dengan `now_datetime()` (croniter memakai waktu
-/// objeknya sendiri, tidak terjangkau dari Desk).
+/// Base `get_datetime(self.last_execution or self.creation)`: `None` -> `now_datetime()`; a value that is not text/date
+/// (`is_invalid_date_string`) is also `None`, which is treated here like `now_datetime()` (croniter uses the time of
+/// its own object, not reachable from Desk).
 async fn base_datetime(ctx: &mut Ctx, doc: &Document) -> FrappeResult<PyDatetime> {
     let last = fv(doc, "last_execution");
     let raw = if pyval::truthy(&last) {
@@ -203,19 +203,19 @@ async fn base_datetime(ctx: &mut Ctx, doc: &Document) -> FrappeResult<PyDatetime
     }
 }
 
-/// Hasil [`get_next_execution`]: nilai properti dan nilai `self.cron_format` sesudah mutasi upstream.
+/// Result of [`get_next_execution`]: the property value and the value of `self.cron_format` after upstream's mutation.
 #[derive(Debug, Clone, PartialEq)]
 pub struct NextExecution {
-    /// `Value::Datetime` (naive), atau teks `str(datetime)` ber-offset bila dasarnya ber-zona.
+    /// `Value::Datetime` (naive), or the text `str(datetime)` with an offset when the base has a time zone.
     pub value: Value,
-    /// Naive (jam dinding) untuk perbandingan `is_event_due`; `None` bila ber-zona (`TypeError` upstream saat
-    /// dibandingkan dengan `now_datetime()` naive).
+    /// Naive (wall clock) for the comparison in `is_event_due`; `None` when it has a time zone (upstream `TypeError`
+    /// when compared with the naive `now_datetime()`).
     pub naive: Option<PrimitiveDateTime>,
-    /// `Some(teks)` bila `cron_format` kosong dan diisi `CRON_MAP` (`''` bila frekuensi tidak ada di peta).
+    /// `Some(text)` when `cron_format` is empty and filled from `CRON_MAP` (`''` when the frequency is not in the map).
     pub mutated_cron_format: Option<String>,
 }
 
-/// `ScheduledJobType.get_next_execution()` untuk dokumen `doc` di site `ctx`.
+/// `ScheduledJobType.get_next_execution()` for the document `doc` on the site of `ctx`.
 pub async fn get_next_execution(ctx: &mut Ctx, doc: &Document) -> FrappeResult<NextExecution> {
     let base = base_datetime(ctx, doc).await?;
     let (start, offset) = match base {
@@ -224,7 +224,8 @@ pub async fn get_next_execution(ctx: &mut Ctx, doc: &Document) -> FrappeResult<N
     };
     let frequency = text(doc, "frequency");
     let cron = fv(doc, "cron_format");
-    // `if not self.cron_format`: nilai falsy apa pun diganti CRON_MAP; nilai truthy bukan str gagal di croniter.
+    // `if not self.cron_format`: any falsy value is replaced from CRON_MAP; a truthy value that is not a str fails in
+    // croniter.
     let cron_text = if pyval::truthy(&cron) {
         match pyval::as_str(&cron) {
             Some(s) => Some(s.to_owned()),
@@ -255,7 +256,7 @@ pub async fn get_next_execution(ctx: &mut Ctx, doc: &Document) -> FrappeResult<N
         Some(off) => Value::Str(format!(
             "{}{}",
             karat_core::value::py_str_datetime(&next.next),
-            utc_offset_text(off)
+            karat_core::clock::utc_offset_text(off)
         )),
     };
     Ok(NextExecution {
@@ -265,19 +266,7 @@ pub async fn get_next_execution(ctx: &mut Ctx, doc: &Document) -> FrappeResult<N
     })
 }
 
-/// Akhiran `str(datetime)` ber-zona tetap (`+HH:MM`, detik bila ada).
-fn utc_offset_text(seconds: i32) -> String {
-    let sign = if seconds < 0 { '-' } else { '+' };
-    let s = seconds.unsigned_abs();
-    let (h, m, sec) = (s / 3600, (s % 3600) / 60, s % 60);
-    if sec == 0 {
-        format!("{sign}{h:02}:{m:02}")
-    } else {
-        format!("{sign}{h:02}:{m:02}:{sec:02}")
-    }
-}
-
-/// Penyedia field virtual `Scheduled Job Type.next_execution` (registri [`crate::virtuals`]).
+/// Provider of the virtual field `Scheduled Job Type.next_execution` (registry [`crate::virtuals`]).
 pub fn next_execution_field<'a>(
     ctx: &'a mut Ctx,
     doc: &'a Document,
@@ -285,7 +274,7 @@ pub fn next_execution_field<'a>(
     Box::pin(async move { Ok(get_next_execution(ctx, doc).await?.value) })
 }
 
-/// Antrean job `Ctx` ini.
+/// The job queue of this `Ctx`.
 fn job_queue(ctx: &Ctx, method: &str) -> FrappeResult<Arc<dyn JobQueue>> {
     ctx.ext
         .get::<Arc<dyn JobQueue>>()
@@ -293,7 +282,7 @@ fn job_queue(ctx: &Ctx, method: &str) -> FrappeResult<Arc<dyn JobQueue>> {
         .ok_or_else(|| karat_core::jobs::queue_missing(method))
 }
 
-/// `is_job_enqueued(self.rq_job_id)` (`utils/background_jobs.py`): status RQ `queued` atau `started`.
+/// `is_job_enqueued(self.rq_job_id)` (`utils/background_jobs.py`): RQ status `queued` or `started`.
 pub async fn is_job_in_queue(ctx: &mut Ctx, name: &str) -> FrappeResult<bool> {
     let q = job_queue(ctx, sjt::RUN_SCHEDULED_JOB)?;
     let id = karat_core::jobs::create_job_id(&ctx.site.name, Some(&sjt::rq_job_id(name)))?;
@@ -314,10 +303,11 @@ pub async fn is_event_due(ctx: &mut Ctx, doc: &Document) -> FrappeResult<bool> {
     Ok(sjt::is_event_due(next, ctx.now()?))
 }
 
-/// `ScheduledJobType.enqueue(force)`: `is_event_due()` selalu dievaluasi lebih dulu (`self.is_event_due() or
-/// force`), lalu bila job `scheduled_job||<name>` belum antre, `frappe.enqueue(run_scheduled_job, queue=
-/// get_queue_name(), job_type=method, job_id=rq_job_id, scheduled_job_type=name)` tanpa `deduplicate`. Bila sudah
-/// antre: log "Skipped queueing ..." dan `False`.
+/// `ScheduledJobType.enqueue(force)`: `is_event_due()` is always evaluated first (`self.is_event_due() or force`), then
+/// when the job `scheduled_job||<name>` is not queued yet,
+/// `frappe.enqueue(run_scheduled_job, queue= get_queue_name(), job_type=method, job_id=rq_job_id,
+/// scheduled_job_type=name)` without `deduplicate`. When it is already queued: the log "Skipped queueing ..." and
+/// `False`.
 pub async fn enqueue(ctx: &mut Ctx, doc: &Document, force: bool) -> FrappeResult<bool> {
     let due = is_event_due(ctx, doc).await?;
     if !(due || force) {
@@ -345,17 +335,17 @@ pub async fn enqueue(ctx: &mut Ctx, doc: &Document, force: bool) -> FrappeResult
     Ok(true)
 }
 
-/// `frappe.db.commit()` di tengah job (item after-commit yang siap ikut dijalankan).
+/// `frappe.db.commit()` in the middle of a job (after-commit items that are ready run too).
 async fn commit(ctx: &mut Ctx) -> FrappeResult<()> {
     ctx.db.commit_and_chain().await?;
     ctx.flush_after_commit().await;
     Ok(())
 }
 
-/// `ScheduledJobType.update_scheduler_log(status)` (`log_status` memanggil logger lalu ini). `scheduler_log` =
-/// `self.scheduler_log`; `err` = exception yang sedang ditangani (`frappe.get_traceback(with_context=True)` untuk
-/// `details` status `Failed`, teks galat gaya Karat, perluasan DEV-37). `frappe.debug_log` (hanya terisi mode
-/// debug upstream) tidak ditulis.
+/// `ScheduledJobType.update_scheduler_log(status)` (`log_status` calls the logger and then this). `scheduler_log` =
+/// `self.scheduler_log`; `err` = the exception being handled (`frappe.get_traceback(with_context=True)` for the
+/// `details` of status `Failed`, Karat-style error text, extension of DEV-37). `frappe.debug_log` (only filled in
+/// upstream's debug mode) is not written.
 async fn update_scheduler_log(
     ctx: &mut Ctx,
     st: &mut DocState,
@@ -436,17 +426,17 @@ async fn log_status(
     update_scheduler_log(ctx, st, status, scheduler_log, err).await
 }
 
-/// `frappe.get_attr(self.method)()`: handler job terdaftar untuk path itu dijalankan sinkron di transaksi job
-/// (`JobQueue::call_now`, sama dengan `enqueue(now=True)`); path yang tidak terdaftar gagal `ImportError` (masuk
-/// cabang `except` seperti modul yang tidak bisa diimpor). Method `scheduler_events` yang belum di-port tidak
-/// dijadwalkan Karat (S-JOB-01, M5 S20).
+/// `frappe.get_attr(self.method)()`: the job handler registered for that path runs synchronously in the job transaction
+/// (`JobQueue::call_now`, the same as `enqueue(now=True)`); an unregistered path fails with `ImportError` (goes to the
+/// `except` branch like a module that cannot be imported). `scheduler_events` methods that are not ported yet are not
+/// scheduled by Karat (S-JOB-01, M5 S20).
 async fn call_method(ctx: &mut Ctx, method: &str) -> FrappeResult<()> {
     let q = job_queue(ctx, method)?;
     q.call_now(ctx, method, Map::new()).await?;
     Ok(())
 }
 
-/// Badan `try` di `execute()`.
+/// Body of the `try` in `execute()`.
 async fn execute_try(
     ctx: &mut Ctx,
     st: &mut DocState,
@@ -455,25 +445,21 @@ async fn execute_try(
     log_status(ctx, st, STATUS_START, scheduler_log, None).await?;
     let server_script = fv(&st.doc, "server_script");
     if pyval::truthy(&server_script) {
-        // `frappe.db.get_value("Server Script", self.server_script)` lalu `execute_scheduled_method()`: Server
-        // Script tidak didukung Karat (D9); galat masuk cabang `except` (SJL `Failed`).
-        return Err(FrappeError::new(
-            ExcType::ImportError,
-            format!(
-                "Karat: Server Script {} tidak didukung (D9)",
-                pyval::cstr(&server_script)
-            ),
-        ));
+        // `frappe.db.get_value("Server Script", self.server_script)`, then `execute_scheduled_method()`: an existing
+        // script fails with `ServerScriptNotEnabled` and goes to the `except` branch (SJL `Failed`); a script that no
+        // longer exists is skipped (SJL `Complete`), `method` is not called.
+        crate::server_script::scheduled_gate(ctx, &pyval::cstr(&server_script)).await?;
+    } else {
+        let method = pyval::cstr(&fv(&st.doc, "method"));
+        call_method(ctx, &method).await?;
     }
-    let method = pyval::cstr(&fv(&st.doc, "method"));
-    call_method(ctx, &method).await?;
     commit(ctx).await?;
     log_status(ctx, st, STATUS_COMPLETE, scheduler_log, None).await
 }
 
-/// `ScheduledJobType.execute()`: `log_status("Start")`, method, `commit`, `log_status("Complete")`; exception apa pun
-/// -> `rollback` lalu `log_status("Failed")`. `frappe.job.frequency/cron_format` (atribut info job RQ, tidak dibaca
-/// di jalur yang di-port) tidak ditiru.
+/// `ScheduledJobType.execute()`: `log_status("Start")`, the method, `commit`, `log_status("Complete")`; any exception
+/// -> `rollback`, then `log_status("Failed")`. `frappe.job.frequency/cron_format` (RQ job info attributes, not read
+/// on the ported paths) are not replicated.
 pub async fn execute(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
     let mut scheduler_log: Option<DocState> = None;
     if let Err(err) = execute_try(ctx, st, &mut scheduler_log).await {
@@ -483,7 +469,7 @@ pub async fn execute(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
     Ok(())
 }
 
-/// Badan `try` `run_scheduled_job`: `frappe.get_doc("Scheduled Job Type", name).execute()`.
+/// Body of the `try` of `run_scheduled_job`: `frappe.get_doc("Scheduled Job Type", name).execute()`.
 async fn run_try(ctx: &mut Ctx, name: &str) -> FrappeResult<()> {
     let Some(loaded) = crate::load::get_doc(ctx, DOCTYPE, name, false).await? else {
         return Err(crate::load::not_found(ctx, DOCTYPE, name));
@@ -492,10 +478,11 @@ async fn run_try(ctx: &mut Ctx, name: &str) -> FrappeResult<()> {
     execute(ctx, &mut st).await
 }
 
-/// Job `run_scheduled_job(scheduled_job_type, job_type=None)`: `conf.maintenance_mode` -> `InReadOnlyMode("Scheduled
-/// jobs can't run in maintenance mode.")` di luar `try` (worker rollback, Error Log `background_job` ber-`scheduled`,
-/// job `failed`; `background_jobs.py:execute_job` 362-368); exception dari `get_doc(...).execute()` hanya dicetak
-/// (`print(frappe.get_traceback())`), job tetap `finished`.
+/// Job `run_scheduled_job(scheduled_job_type, job_type=None)`: `conf.maintenance_mode` ->
+/// `InReadOnlyMode("Scheduled jobs can't run in maintenance mode.")` outside the `try` (worker rollback, an Error Log
+/// `background_job` with `scheduled`, job `failed`; `background_jobs.py:execute_job` 362-368), also when the site gate
+/// is closed (FR-CLI-12); an exception from `get_doc(...).execute()` is only printed (`print(frappe.get_traceback())`),
+/// the job is still `finished`.
 pub fn run_scheduled_job<'a>(
     ctx: &'a mut Ctx,
     kwargs: Map<String, Json>,
@@ -515,7 +502,9 @@ pub fn run_scheduled_job<'a>(
                 "run_scheduled_job() missing 1 required positional argument: 'scheduled_job_type'",
             ));
         };
-        if ctx.site.config.truthy("maintenance_mode") {
+        if ctx.site.config.truthy("maintenance_mode")
+            || karat_http::gate_state(ctx).await? != karat_http::GateState::Open
+        {
             return Err(FrappeError::new(
                 ExcType::InReadOnlyMode,
                 "Scheduled jobs can't run in maintenance mode.",
@@ -527,15 +516,15 @@ pub fn run_scheduled_job<'a>(
                 target: "scheduler",
                 scheduled_job_type = %name,
                 error = %err,
-                "run_scheduled_job: exception dicetak (print(frappe.get_traceback()))"
+                "run_scheduled_job: exception printed (print(frappe.get_traceback()))"
             );
         }
         Ok(None)
     })
 }
 
-/// `json.loads(doc)` (stdlib, [`karat_meta::user_settings::json_loads_stdlib`]) lalu `doc.get("name")` (method
-/// whitelisted `execute_event`/`skip_next_execution`): JSON tidak sah -> `JSONDecodeError`; bukan dict ->
+/// `json.loads(doc)` (stdlib, [`karat_meta::user_settings::json_loads_stdlib`]), then `doc.get("name")` (whitelisted
+/// methods `execute_event`/`skip_next_execution`): invalid JSON -> `JSONDecodeError`; not a dict ->
 /// `AttributeError` `'<type>' object has no attribute 'get'`.
 pub fn doc_arg(raw: &str) -> FrappeResult<(Json, Value)> {
     let parsed = karat_meta::user_settings::json_loads_stdlib(raw)?;
@@ -566,8 +555,8 @@ async fn load(ctx: &mut Ctx, name: &Value) -> FrappeResult<DocState> {
     Ok(DocState::from_loaded(loaded.doc, loaded.metas))
 }
 
-/// `execute_event(doc)` sesudah `frappe.only_for("System Manager")`: `get_doc(...).enqueue(force=True)`, lalu
-/// mengembalikan `doc` input apa adanya.
+/// `execute_event(doc)` after `frappe.only_for("System Manager")`: `get_doc(...).enqueue(force=True)`, then
+/// returns the input `doc` as is.
 pub async fn execute_event(ctx: &mut Ctx, raw: &str) -> FrappeResult<Json> {
     let (parsed, name) = doc_arg(raw)?;
     let st = load(ctx, &name).await?;
@@ -575,9 +564,9 @@ pub async fn execute_event(ctx: &mut Ctx, raw: &str) -> FrappeResult<Json> {
     Ok(parsed)
 }
 
-/// `skip_next_execution(doc)` sesudah `frappe.only_for("System Manager")`: `doc.last_execution =
-/// doc.next_execution` (properti memutasi `cron_format` kosong menjadi nilai `CRON_MAP`, ikut tersimpan), lalu
-/// `return doc.save()`. Dokumen tersimpan dikembalikan ke pemanggil (diserialkan `as_dict(no_nulls=True)`).
+/// `skip_next_execution(doc)` after `frappe.only_for("System Manager")`: `doc.last_execution =
+/// doc.next_execution` (the property mutates an empty `cron_format` to the `CRON_MAP` value, which is stored too), then
+/// `return doc.save()`. The saved document is returned to the caller (serialised with `as_dict(no_nulls=True)`).
 pub async fn skip_next_execution(ctx: &mut Ctx, raw: &str) -> FrappeResult<DocState> {
     let (_, name) = doc_arg(raw)?;
     let mut st = load(ctx, &name).await?;
@@ -595,8 +584,45 @@ mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used)]
     use super::*;
 
+    struct Gate(karat_http::GateState);
+
+    impl karat_http::MigrationGate for Gate {
+        fn check<'a>(
+            &'a self,
+            _ctx: &'a mut Ctx,
+        ) -> BoxFuture<'a, FrappeResult<karat_http::GateState>> {
+            Box::pin(async { Ok(self.0.clone()) })
+        }
+
+        fn state<'a>(
+            &'a self,
+            _ctx: &'a mut Ctx,
+        ) -> BoxFuture<'a, std::sync::Arc<karat_core::patch_state::MigrationState>> {
+            Box::pin(async { std::sync::Arc::default() })
+        }
+    }
+
+    /// A scheduled job that is already in the queue is rejected before it touches the DB when the site gate is closed.
+    /// An open site is covered by the DB test below.
+    #[tokio::test]
+    async fn scheduled_job_rejected_on_closed_site() {
+        use karat_http::GateState;
+        let refused = GateState::Refused {
+            app: "x".to_owned(),
+        };
+        for state in [GateState::Held, refused] {
+            let mut ctx = crate::error_log::tests::mem_ctx();
+            let gate: std::sync::Arc<dyn karat_http::MigrationGate> =
+                std::sync::Arc::new(Gate(state.clone()));
+            ctx.ext.insert(gate);
+            let kwargs = Map::from_iter([("scheduled_job_type".to_owned(), Json::from("a.b"))]);
+            let error = run_scheduled_job(&mut ctx, kwargs).await.unwrap_err();
+            assert_eq!(error.exc, ExcType::InReadOnlyMode, "{state:?}");
+        }
+    }
+
     #[test]
-    fn galat_croniter_berkelas() {
+    fn croniter_errors_have_classes() {
         let e = cron_error(&CronError::BadDate("failed to find next date".into()));
         assert_eq!(e.exc, ExcType::CroniterBadDateError);
         assert_eq!(e.exc.name(), "CroniterBadDateError");
@@ -619,15 +645,18 @@ mod tests {
     }
 
     #[test]
-    fn offset_zona_seperti_str_datetime() {
-        assert_eq!(utc_offset_text(7 * 3600), "+07:00");
-        assert_eq!(utc_offset_text(-(5 * 3600 + 30 * 60)), "-05:30");
-        assert_eq!(utc_offset_text(0), "+00:00");
-        assert_eq!(utc_offset_text(3661), "+01:01:01");
+    fn zone_offset_like_str_datetime() {
+        assert_eq!(karat_core::clock::utc_offset_text(7 * 3600), "+07:00");
+        assert_eq!(
+            karat_core::clock::utc_offset_text(-(5 * 3600 + 30 * 60)),
+            "-05:30"
+        );
+        assert_eq!(karat_core::clock::utc_offset_text(0), "+00:00");
+        assert_eq!(karat_core::clock::utc_offset_text(3661), "+01:01:01");
     }
 
     #[test]
-    fn argumen_doc_json() {
+    fn doc_json_argument() {
         let (j, n) = doc_arg(r#"{"name": "rcq39omfe0", "x": 1}"#).unwrap();
         assert_eq!(n, Value::Str("rcq39omfe0".into()));
         assert_eq!(j["x"], 1);
@@ -640,7 +669,7 @@ mod tests {
     }
 
     #[test]
-    fn nilai_cron_bukan_str() {
+    fn non_str_cron_values() {
         let e = parse_cron_value(&Value::Int(5)).unwrap_err();
         assert_eq!(e.exc, ExcType::AttributeError);
         assert_eq!(e.message, "'int' object has no attribute 'lower'");
@@ -656,7 +685,7 @@ mod tests {
         );
     }
 
-    // --- Uji DB (`KARAT_TEST_SITES`; tanpa itu dilewati). Prefix cache acak per uji (aturan A9). ---
+    // --- DB tests (`KARAT_TEST_SITES`; skipped without it). Random cache prefix per test (rule A9). ---
 
     use karat_http::registry::{JobSpec, Registry};
     use time::macros::datetime;
@@ -673,7 +702,8 @@ mod tests {
                 .ok()?
                 .as_nanos()
         );
-        // A9 di jalur gagal (G3-fix-b): kunci prefix dibuang saat `Ctx` di-drop, juga bila uji panik.
+        // A9 on the failure path (G3-fix-b): the prefix keys are dropped when the `Ctx` is dropped, also when the test
+        // panics.
         let a9 = crate::error_log::tests::A9Keys::for_site(&site.config, &prefix);
         let cache = karat_core::cache::SiteCache::new(site.cache.backend().clone(), &prefix);
         let mut config = site.config.clone();
@@ -709,13 +739,13 @@ mod tests {
         DocState::from_loaded(l.doc, l.metas)
     }
 
-    /// `next_execution` dari `creation` snapshot (semua `last_execution` NULL) di site `karat.localhost`
-    /// (offset Maintenance 34; oracle 38, jobs.md 2.5), `cron_format` dokumen tidak berubah (mutasi properti tidak
-    /// terlihat di `as_dict`).
+    /// `next_execution` from the `creation` of the snapshot (all `last_execution` are NULL) on the site
+    /// `karat.localhost` (Maintenance offset 34; oracle 38, jobs.md 2.5), the document's `cron_format` does not change
+    /// (the property's mutation is not visible in `as_dict`).
     #[tokio::test]
-    async fn next_execution_dari_snapshot_db() {
+    async fn next_execution_from_snapshot_db() {
         let Some(mut ctx) = db_ctx(&[]).await else {
-            eprintln!("KARAT_TEST_SITES tidak di-set, dilewati");
+            eprintln!("KARAT_TEST_SITES is not set, skipped");
             return;
         };
         for (name, want) in [
@@ -748,12 +778,12 @@ mod tests {
         ctx.site.cache.delete_pattern("*").await.unwrap();
     }
 
-    /// `validate`: create_log paksa, Cron wajib, `CroniterBadCronError` -> ValidationError berjudul, `BadDate`
-    /// lolos validasi croniter tetapi properti `next_execution` gagal `CroniterBadDateError`.
+    /// `validate`: forced create_log, Cron is required, `CroniterBadCronError` -> ValidationError with a title,
+    /// `BadDate` passes the croniter validation but the `next_execution` property fails with `CroniterBadDateError`.
     #[tokio::test]
-    async fn validate_seperti_oracle_db() {
+    async fn validate_like_oracle_db() {
         let Some(mut ctx) = db_ctx(&[]).await else {
-            eprintln!("KARAT_TEST_SITES tidak di-set, dilewati");
+            eprintln!("KARAT_TEST_SITES is not set, skipped");
             return;
         };
         let mut st = loaded(&mut ctx, "rcp9602nlc").await;
@@ -794,12 +824,12 @@ mod tests {
         ctx.site.cache.delete_pattern("*").await.unwrap();
     }
 
-    /// `skip_next_execution` (jobs.md 3.5, transaksi di-rollback): `cron_format` kosong tersimpan sebagai nilai
-    /// `CRON_MAP`, `last_execution` = `next_execution` lama, properti dihitung ulang, Version dibuat.
+    /// `skip_next_execution` (jobs.md 3.5, the transaction is rolled back): an empty `cron_format` is stored as the
+    /// `CRON_MAP` value, `last_execution` = the old `next_execution`, the property is recomputed, a Version is created.
     #[tokio::test]
-    async fn skip_next_execution_menyimpan_cron_map_db() {
+    async fn skip_next_execution_stores_cron_map_db() {
         let Some(mut ctx) = db_ctx(&[]).await else {
-            eprintln!("KARAT_TEST_SITES tidak di-set, dilewati");
+            eprintln!("KARAT_TEST_SITES is not set, skipped");
             return;
         };
         let st = skip_next_execution(&mut ctx, r#"{"name": "rcqjapgrbl"}"#)
@@ -839,15 +869,15 @@ mod tests {
         ctx.site.cache.delete_pattern("*").await.unwrap();
     }
 
-    fn sukses<'a>(
+    fn success<'a>(
         ctx: &'a mut Ctx,
         _kw: Map<String, Json>,
     ) -> BoxFuture<'a, FrappeResult<Option<Json>>> {
         Box::pin(async move {
-            // Tulis sesuatu di transaksi job: ikut di-commit `execute` sebelum `log_status("Complete")`.
+            // Writes something in the job transaction: `execute` commits it before `log_status("Complete")`.
             karat_db::execute(
                 &mut ctx.db,
-                "UPDATE `tabScheduled Job Type` SET `server_script`=NULL WHERE `method`='uji.s11.sukses'",
+                "UPDATE `tabScheduled Job Type` SET `server_script`=NULL WHERE `method`='frappe.uji.s11.success'",
                 &[],
             )
             .await?;
@@ -855,25 +885,32 @@ mod tests {
         })
     }
 
-    fn gagal<'a>(
+    fn failed<'a>(
         _ctx: &'a mut Ctx,
         _kw: Map<String, Json>,
     ) -> BoxFuture<'a, FrappeResult<Option<Json>>> {
         Box::pin(async { Err(FrappeError::new(ExcType::ValidationError, "uji s11 gagal")) })
     }
 
-    async fn bersihkan(ctx: &mut Ctx) {
+    async fn clean_up(ctx: &mut Ctx) {
         karat_db::execute(
             &mut ctx.db,
             "DELETE FROM `tabScheduled Job Log` WHERE `scheduled_job_type` IN (SELECT `name` FROM \
-             `tabScheduled Job Type` WHERE `method` LIKE 'uji.s11.%')",
+             `tabScheduled Job Type` WHERE `method` LIKE 'frappe.uji.s11.%')",
             &[],
         )
         .await
         .unwrap();
         karat_db::execute(
             &mut ctx.db,
-            "DELETE FROM `tabScheduled Job Type` WHERE `method` LIKE 'uji.s11.%'",
+            "DELETE FROM `tabServer Script` WHERE `name` LIKE 'uji-s11-%'",
+            &[],
+        )
+        .await
+        .unwrap();
+        karat_db::execute(
+            &mut ctx.db,
+            "DELETE FROM `tabScheduled Job Type` WHERE `method` LIKE 'frappe.uji.s11.%'",
             &[],
         )
         .await
@@ -881,7 +918,7 @@ mod tests {
         ctx.db.commit_and_chain().await.unwrap();
     }
 
-    async fn sjt_baru(ctx: &mut Ctx, method: &str, frequency: &str, cron: &str) -> DocState {
+    async fn new_sjt(ctx: &mut Ctx, method: &str, frequency: &str, cron: &str) -> DocState {
         let mut values = IndexMap::new();
         values.insert("method".to_owned(), Value::from(method));
         values.insert("frequency".to_owned(), Value::from(frequency));
@@ -921,24 +958,24 @@ mod tests {
         r[0].get("last_execution").cloned().unwrap_or(Value::Null)
     }
 
-    /// `execute`/`update_scheduler_log` (meng-commit seperti upstream; baris `uji.s11.*` dihapus sesudahnya):
-    /// `create_log` 1 -> SJL `Complete`/`Failed` (`details` = galat), `last_execution` saat Start; `create_log` 0 ->
-    /// tanpa SJL; `run_scheduled_job` menelan galat `execute`, `maintenance_mode` -> `InReadOnlyMode`; `execute_event`
-    /// meng-enqueue `run_scheduled_job` sekali (dedup `scheduled_job||<name>`).
+    /// `execute`/`update_scheduler_log` (commit as upstream; the `frappe.uji.s11.*` rows are deleted afterwards):
+    /// `create_log` 1 -> SJL `Complete`/`Failed` (`details` = the error), `last_execution` at Start; `create_log` 0 ->
+    /// no SJL; `run_scheduled_job` swallows the error of `execute`, `maintenance_mode` -> `InReadOnlyMode`;
+    /// `execute_event` enqueues `run_scheduled_job` once (dedup `scheduled_job||<name>`).
     #[tokio::test]
-    async fn execute_dan_run_scheduled_job_db() {
+    async fn execute_and_run_scheduled_job_db() {
         let Some(mut ctx) = db_ctx(&[]).await else {
-            eprintln!("KARAT_TEST_SITES tidak di-set, dilewati");
+            eprintln!("KARAT_TEST_SITES is not set, skipped");
             return;
         };
         let mut reg = Registry::new();
-        reg.job(JobSpec::new("uji.s11.sukses", sukses));
-        reg.job(JobSpec::new("uji.s11.gagal", gagal));
+        reg.job(JobSpec::new("frappe.uji.s11.success", success));
+        reg.job(JobSpec::new("frappe.uji.s11.failed", failed));
         reg.job(JobSpec::new(sjt::RUN_SCHEDULED_JOB, run_scheduled_job));
         let q = karat_jobs::testing::install(&mut ctx, &reg);
-        bersihkan(&mut ctx).await;
+        clean_up(&mut ctx).await;
 
-        let mut ok = sjt_baru(&mut ctx, "uji.s11.sukses", "Hourly", "").await;
+        let mut ok = new_sjt(&mut ctx, "frappe.uji.s11.success", "Hourly", "").await;
         let ok_name = pyval::cstr(&fv(&ok.doc, "name"));
         assert_eq!(ok.doc.get("create_log"), Some(&Value::Int(1)));
         execute(&mut ctx, &mut ok).await.unwrap();
@@ -951,7 +988,7 @@ mod tests {
             Value::Datetime(_)
         ));
 
-        let mut bad = sjt_baru(&mut ctx, "uji.s11.gagal", "Hourly", "").await;
+        let mut bad = new_sjt(&mut ctx, "frappe.uji.s11.failed", "Hourly", "").await;
         let bad_name = pyval::cstr(&fv(&bad.doc, "name"));
         execute(&mut ctx, &mut bad).await.unwrap();
         let l = logs(&mut ctx, &bad_name).await;
@@ -963,7 +1000,7 @@ mod tests {
             Value::Datetime(_)
         ));
 
-        let mut cron = sjt_baru(&mut ctx, "uji.s11.gagal", "Cron", "* * * * *").await;
+        let mut cron = new_sjt(&mut ctx, "frappe.uji.s11.failed", "Cron", "* * * * *").await;
         let cron_name = pyval::cstr(&fv(&cron.doc, "name"));
         assert_eq!(cron.doc.get("create_log"), Some(&Value::Int(0)));
         execute(&mut ctx, &mut cron).await.unwrap();
@@ -973,19 +1010,53 @@ mod tests {
             Value::Datetime(_)
         ));
 
-        // `run_scheduled_job` menelan galat `get_doc` (nama tidak ada) dan menjalankan job lain.
+        // `server_script` (M6 S2): `method` is not called; a script that no longer exists is skipped (`Complete`), an
+        // existing script fails with `ServerScriptNotEnabled` (`Failed`, measured in OE through `execute_event`).
+        let mut script = new_sjt(&mut ctx, "frappe.uji.s11.failed", "Daily", "").await;
+        let script_name = pyval::cstr(&fv(&script.doc, "name"));
+        script
+            .doc
+            .set("server_script", Value::from("uji-s11-tidak-ada"));
+        execute(&mut ctx, &mut script).await.unwrap();
+        assert_eq!(
+            logs(&mut ctx, &script_name).await,
+            vec![("Complete".into(), String::new())]
+        );
+        karat_db::execute(
+            &mut ctx.db,
+            "INSERT INTO `tabServer Script` (`name`, `script_type`, `disabled`, `script`) \
+             VALUES ('uji-s11-skrip', 'Scheduler Event', 0, 'pass')",
+            &[],
+        )
+        .await
+        .unwrap();
+        script
+            .doc
+            .set("server_script", Value::from("uji-s11-skrip"));
+        execute(&mut ctx, &mut script).await.unwrap();
+        let l = logs(&mut ctx, &script_name).await;
+        assert_eq!(l.len(), 2);
+        assert_eq!(l[1].0, "Failed");
+        assert!(
+            l[1].1.contains(
+                "frappe.utils.safe_exec.ServerScriptNotEnabled: Server Scripts are disabled."
+            ),
+            "{l:?}"
+        );
+
+        // `run_scheduled_job` swallows the error of `get_doc` (name does not exist) and runs the other jobs.
         let mut kw = Map::new();
         kw.insert("scheduled_job_type".into(), Json::from("tidak-ada-s11"));
         assert_eq!(run_scheduled_job(&mut ctx, kw).await.unwrap(), None);
         let mut kw = Map::new();
         kw.insert("scheduled_job_type".into(), Json::from(ok_name.clone()));
-        kw.insert("job_type".into(), Json::from("uji.s11.sukses"));
+        kw.insert("job_type".into(), Json::from("frappe.uji.s11.success"));
         run_scheduled_job(&mut ctx, kw).await.unwrap();
         assert_eq!(logs(&mut ctx, &ok_name).await.len(), 2);
         let e = run_scheduled_job(&mut ctx, Map::new()).await.unwrap_err();
         assert_eq!(e.exc, ExcType::TypeError);
 
-        // `execute_event` (force): enqueue sekali, kedua kalinya dilewati karena masih antre.
+        // `execute_event` (force): enqueued once, the second time is skipped because it is still queued.
         let raw = format!(r#"{{"name": "{ok_name}", "x": 1}}"#);
         let echo = execute_event(&mut ctx, &raw).await.unwrap();
         assert_eq!(echo["x"], 1);
@@ -997,7 +1068,7 @@ mod tests {
         assert_eq!(q.queued(&ctx.site.name, None), 0);
         assert_eq!(logs(&mut ctx, &ok_name).await.len(), 3);
 
-        // `maintenance_mode`: InReadOnlyMode di luar try.
+        // `maintenance_mode`: InReadOnlyMode outside the try.
         let Some(mut mctx) = db_ctx(&[("maintenance_mode", Json::from(1))]).await else {
             return;
         };
@@ -1007,14 +1078,14 @@ mod tests {
         assert_eq!(e.exc, ExcType::InReadOnlyMode);
         assert_eq!(e.message, "Scheduled jobs can't run in maintenance mode.");
 
-        // on_trash: SJL ikut terhapus.
+        // on_trash: the SJL are deleted too.
         let mut st = loaded(&mut ctx, &ok_name).await;
         on_trash(&mut ctx, &mut st).await.unwrap();
         assert!(logs(&mut ctx, &ok_name).await.is_empty());
         ctx.db.rollback_and_chain().await.unwrap();
-        bersihkan(&mut ctx).await;
-        // Kunci prefix acak (`defaults::*`) kedua konteks dibuang supaya tidak tertinggal di Redis Karat bersama
-        // (aturan A9, K-M5-9; pola `global_search::tests`).
+        clean_up(&mut ctx).await;
+        // The keys with the random prefix (`defaults::*`) of both contexts are dropped so that they do not stay behind
+        // in the shared Karat Redis (rule A9, K-M5-9; the pattern of `global_search::tests`).
         mctx.site.cache.delete_pattern("*").await.unwrap();
         ctx.site.cache.delete_pattern("*").await.unwrap();
     }

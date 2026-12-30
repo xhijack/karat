@@ -1,12 +1,12 @@
-# Hapus dokumen ber-timeline (FR-DESK-7, M5 S14; frappe/model/delete_doc.py delete_doc -> enqueue_after_commit
+# Deleting a document with a timeline (FR-DESK-7, M5 S14; frappe/model/delete_doc.py delete_doc -> enqueue_after_commit
 # delete_dynamic_links 542-558: delete_references ToDo, DocShare, Version, Comment, View Log, Document Follow,
-# Notification Log lewat frappe.db.delete tanpa controller; timeline.md 7.2). Dokumen KT Simple mendapat assignment
-# user_limited (ToDo, Comment Assigned, Notification Log Assignment), share user_perm dengan notify (DocShare, Comment
-# Shared, Notification Log Share, Version DocShare saat izin diubah), dan assignment user_follow
-# (follow_assigned_documents: Document Follow). Hapus dokumen oleh Administrator: semua baris di atas hilang lewat job
-# (settle), tanpa Comment Unshared (DocShare dihapus tanpa on_trash) dan tanpa Deleted Document untuk baris turunan;
-# Version milik DocShare (ref_doctype DocShare) tetap ada. Tag Link (delete_doc -> delete_tags_for_document) menunggu
-# add_tag (S19). Dokumen e2e- bernama hash.
+# Notification Log through frappe.db.delete without a controller; timeline.md 7.2). A KT Simple document gets an
+# assignment of user_limited (ToDo, Comment Assigned, Notification Log Assignment), a share with user_perm with notify
+# (DocShare, Comment Shared, Notification Log Share, Version of the DocShare when the permission is changed), and an
+# assignment of user_follow (follow_assigned_documents: Document Follow). Administrator deletes the document: all the
+# rows above disappear through the job (settle), without a Comment Unshared (DocShare is deleted without on_trash) and
+# without a Deleted Document for the dependent rows; the Version of the DocShare (ref_doctype DocShare) stays. Tag Link
+# (delete_doc -> delete_tags_for_document) waits for add_tag (S19). The e2e- documents have hash names.
 name: write/timeline/delete_cascade
 as: Administrator
 milestone: M5
@@ -15,7 +15,7 @@ headers:
 vars:
   title: "e2e-${uniq}-delete-cascade"
 steps:
-  - name: dokumen KT Simple
+  - name: KT Simple document
     request:
       method: POST
       path: /api/resource/KT Simple
@@ -23,7 +23,7 @@ steps:
     expect_same: [status]
     capture: { n: body.data.name }
 
-  - name: assign user_limited dan user_follow
+  - name: assign user_limited and user_follow
     request:
       method: POST
       path: /api/method/frappe.desk.form.assign_to.add
@@ -32,7 +32,7 @@ steps:
     db_check:
       - { table: tabDocument Follow, where: "ref_docname = '${n}'", columns: [ref_doctype, user] }
 
-  - name: share ke user_perm dengan notifikasi
+  - name: share with user_perm with a notification
     request:
       method: POST
       path: /api/method/frappe.share.add
@@ -40,7 +40,7 @@ steps:
     expect_same: [status, body]
     capture: { s: body.message.name }
 
-  - name: ubah izin share (Version DocShare)
+  - name: change the share permissions (Version DocShare)
     request:
       method: POST
       path: /api/method/frappe.share.set_permission
@@ -51,7 +51,7 @@ steps:
       - { table: tabNotification Log, where: "document_name = '${n}'", columns: [type, for_user], settle: 5000 }
       - { table: tabComment, where: "reference_name = '${n}'", columns: [comment_type, content] }
 
-  - name: hapus dokumen (turunan timeline hilang lewat delete_dynamic_links)
+  - name: delete the document (timeline descendants are removed through delete_dynamic_links)
     request:
       method: DELETE
       path: "/api/resource/KT Simple/${n}"

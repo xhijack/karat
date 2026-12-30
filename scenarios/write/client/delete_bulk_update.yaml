@@ -1,19 +1,18 @@
-# `frappe.client.delete`, `bulk_update`, dan `frappe.desk.reportview.delete_items` (FR-API-3, tahap S14). Upstream
-# `client.py: delete_doc`: DocType child -> `db.get_value(parenttype, parent, parentfield)` (tidak ada ->
-# `DoesNotExistError` tanpa pesan), `parent.remove(row)` + `parent.save()` (`idx` dinomori ulang; induk submitted ->
-# `UpdateAfterSubmitError` dari `save`); non-child ->
-# `frappe.delete_doc(..., ignore_missing=False)`. `methods=["DELETE", "POST"]`, respons `{}`. `bulk_update(docs: str)`:
-# per dokumen `pop("flags")`, `get_doc(doctype, docname)`, `update`, `save`; exception ditangkap tanpa savepoint ke
-# `failed_docs` (`exc` traceback Python, DEV-1), pesannya tetap di `_server_messages`. `delete_items` <= 10 item:
-# `delete_bulk` (commit per item). Hapus non-child dan `delete_items` memakai `karat_doc::delete` (S12) dan ditaruh di
-# akhir.
+# `frappe.client.delete`, `bulk_update`, and `frappe.desk.reportview.delete_items` (FR-API-3, stage S14). Upstream
+# `client.py: delete_doc`: child DocType -> `db.get_value(parenttype, parent, parentfield)` (missing ->
+# `DoesNotExistError` without a message), `parent.remove(row)` + `parent.save()` (`idx` is renumbered; submitted parent
+# -> `UpdateAfterSubmitError` from `save`); non-child -> `frappe.delete_doc(..., ignore_missing=False)`.
+# `methods=["DELETE", "POST"]`, response `{}`. `bulk_update(docs: str)`: per document `pop("flags")`,
+# `get_doc(doctype, docname)`, `update`, `save`; an exception is caught without a savepoint into `failed_docs` (`exc` is
+# a Python traceback, DEV-1), its message stays in `_server_messages`. `delete_items` <= 10 items: `delete_bulk` (one
+# commit per item). Deleting a non-child and `delete_items` use `karat_doc::delete` (S12) and are placed at the end.
 name: write/client/delete_bulk_update
 as: Administrator
 milestone: M3
 vars:
   t: "e2e-${uniq}-cdb"
 steps:
-  - name: siapkan KT Ref Doc dengan tiga baris
+  - name: prepare KT Ref Doc with three rows
     request:
       method: POST
       path: /api/method/frappe.client.insert
@@ -22,7 +21,7 @@ steps:
     expect_same: [status, body]
     capture: { r: body.message.name, row1: "body.message.items[0].name", row2: "body.message.items[1].name" }
 
-  - name: hapus baris child lewat induk, idx dinomori ulang
+  - name: delete child row through the parent, idx is renumbered
     request:
       method: POST
       path: /api/method/frappe.client.delete
@@ -31,7 +30,7 @@ steps:
     db_check:
       - { table: tabKT Ref Doc Item, where: "parent = '${r}'" }
 
-  - name: hapus baris child lewat DELETE dengan query
+  - name: delete child row via DELETE with a query
     request:
       method: DELETE
       path: /api/method/frappe.client.delete
@@ -40,21 +39,21 @@ steps:
     db_check:
       - { table: tabKT Ref Doc Item, where: "parent = '${r}'" }
 
-  - name: baris child tidak ada
+  - name: child row does not exist
     request:
       method: POST
       path: /api/method/frappe.client.delete
       json: { doctype: KT Ref Doc Item, name: "e2e-${uniq}-tidak-ada" }
     expect_same: [status, body.exc_type, body.exception, body._server_messages]
 
-  - name: GET delete ditolak
+  - name: GET delete rejected
     request:
       method: GET
       path: /api/method/frappe.client.delete
       query: { doctype: KT Ref Doc Item, name: "${row1}" }
     expect_same: [status, body]
 
-  - name: siapkan KT Ref Doc submitted dengan dua baris
+  - name: prepare submitted KT Ref Doc with two rows
     request:
       method: POST
       path: /api/method/frappe.client.insert
@@ -63,7 +62,7 @@ steps:
     expect_same: [status, body]
     capture: { s: body.message.name, srow: "body.message.items[0].name" }
 
-  - name: hapus baris child dokumen submitted ditolak saat parent.save (UpdateAfterSubmitError)
+  - name: deleting a child row of a submitted document is rejected at parent.save (UpdateAfterSubmitError)
     request:
       method: POST
       path: /api/method/frappe.client.delete
@@ -72,7 +71,7 @@ steps:
     db_check:
       - { table: tabKT Ref Doc Item, where: "parent = '${s}'" }
 
-  - name: siapkan dua KT Simple
+  - name: prepare two KT Simple
     request:
       method: POST
       path: /api/method/frappe.client.insert_many
@@ -81,7 +80,7 @@ steps:
     expect_same: [status]
     capture: { a: "body.message[0]", b: "body.message[1]" }
 
-  - name: bulk_update dengan dokumen gagal (tidak ada, Select tidak valid)
+  - name: bulk_update with failing documents (does not exist, invalid Select)
     request:
       method: POST
       path: /api/method/frappe.client.bulk_update
@@ -93,21 +92,21 @@ steps:
     db_check:
       - { table: tabKT Simple, where: "name in ('${a}', '${b}')" }
 
-  - name: bulk_update docs list JSON ditolak pydantic
+  - name: bulk_update docs JSON list rejected by pydantic
     request:
       method: POST
       path: /api/method/frappe.client.bulk_update
       json: { docs: [] }
     expect_same: [status, body]
 
-  - name: bulk_update elemen bukan dict
+  - name: bulk_update element is not a dict
     request:
       method: PUT
       path: /api/method/frappe.client.bulk_update
       form: { docs: "[1]" }
     expect_same: [status, body.exc_type, body.exception]
 
-  - name: hapus KT Simple
+  - name: delete KT Simple
     request:
       method: POST
       path: /api/method/frappe.client.delete
@@ -116,7 +115,7 @@ steps:
     db_check:
       - { table: tabKT Simple, where: "name = '${a}'" }
 
-  - name: delete_items dua item (satu tidak ada)
+  - name: delete_items two items (one does not exist)
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.delete_items
@@ -125,8 +124,8 @@ steps:
     db_check:
       - { table: tabKT Simple, where: "name = '${b}'" }
 
-  # Langkah token terakhir: respons token mengganti cookie sesi Administrator di jar.
-  - name: baris child tidak ada oleh user terbatas lewat token (DoesNotExistError menjadi 403 tanpa izin baca child)
+  # The token step comes last: the response to a token request replaces the Administrator session cookie in the jar.
+  - name: child row does not exist for a restricted user via token (DoesNotExistError becomes 403 without read permission on the child)
     request:
       method: POST
       path: /api/method/frappe.client.delete

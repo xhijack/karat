@@ -1,0 +1,247 @@
+# A key in the client dict that shadows a `Document` method in `run_doc_method` (S-HTTP-21 b; M6 S6). `Document.update`
+# puts the client keys into `__dict__`, so the first method called after that fails with
+# `TypeError: '<type>' object is not callable`. The order (`oracle/scripts/record_shadow_run_doc_method.sh`,
+# `karat_doc::shadow::RunDoc`) is the same for `frappe/handler.py:run_doc_method` and `frappe/api/v2.py:run_doc_method`.
+# Steps with two keys use values of different types (`s` and `1`): the type in the message shows which method is called
+# first.
+#
+# - An unsaved document uses `doc.check_permission`, a saved document `frappe.has_permission`.
+# - A key with the name of the method being run gets as far as `is_whitelisted(fn)`: `AttributeError` `__module__`, not
+#   `TypeError`.
+# - A key that is not called on that path is left alone (`add_comment` does not call
+#   `save`/`get_all_children`/`rename`).
+# - `as_dict`/`__json__` is called only when the response is serialized: `handle_exception` fails again, 500 HTML
+#   without a commit. Used only on new documents, because the oracle leaves the transaction open (see
+#   write/api/review_shadow_json_key).
+name: write/sdk/run_doc_method_shadow
+as: Administrator
+milestone: M6
+headers: { Accept: application/json }
+vars: { t: "e2e-${uniq}-rds" }
+steps:
+  - name: create draft
+    request:
+      method: POST
+      path: /api/v2/document/KT Ref Doc
+      json: { title: "${t}-1" }
+    expect_same: [status, body]
+    capture: { n1: body.data.name, m1: body.data.modified, c1: body.data.creation }
+
+  - name: create the second document
+    request:
+      method: POST
+      path: /api/v2/document/KT Ref Doc
+      json: { title: "${t}-2" }
+    expect_same: [status, body]
+    capture: { n2: body.data.name, m2d: body.data.modified, c2: body.data.creation }
+
+  - name: submit the second document
+    request:
+      method: POST
+      path: /api/v2/method/run_doc_method
+      json:
+        method: submit
+        document: { doctype: KT Ref Doc, name: "${n2}", title: "${t}-2", modified: "${m2d}", creation: "${c2}", owner: Administrator }
+    expect_same: [status, body]
+    capture: { m2: body.data.modified }
+
+  - name: v1 is_new before get
+    request:
+      method: POST
+      path: /api/method/run_doc_method
+      json:
+        method: add_comment
+        docs: { doctype: KT Ref Doc, name: "${n1}", title: "${t}-1", modified: "${m1}", get: s, is_new: 1 }
+    expect_same: [status, error_shape, body]
+
+  - name: v1 new document, check_permission before check_if_latest
+    request:
+      method: POST
+      path: /api/method/run_doc_method
+      json:
+        method: submit
+        docs: { doctype: KT Ref Doc, title: "${t}-x", __islocal: 1, check_if_latest: 1, check_permission: s }
+    expect_same: [status, error_shape, body]
+
+  - name: v2 saved draft, check_if_latest without check_permission first
+    request:
+      method: POST
+      path: /api/v2/method/run_doc_method
+      json:
+        method: submit
+        document: { doctype: KT Ref Doc, name: "${n1}", title: "${t}-1", modified: "${m1}", check_permission: s, check_if_latest: 1 }
+    expect_same: [status, error_shape, body]
+
+  - name: v1 submitted document, _check_transition_permission already in check_if_latest
+    request:
+      method: POST
+      path: /api/method/run_doc_method
+      json:
+        method: add_comment
+        docs: { doctype: KT Ref Doc, name: "${n2}", title: "${t}-2", modified: "${m2}", docstatus: 1, run_method: 1, get_doc_before_save: s }
+    expect_same: [status, error_shape, body]
+
+  - name: v1 run_method before submit
+    request:
+      method: POST
+      path: /api/method/run_doc_method
+      json:
+        method: submit
+        docs: { doctype: KT Ref Doc, name: "${n1}", title: "${t}-1", modified: "${m1}", save: s, run_method: 1 }
+    expect_same: [status, error_shape, body]
+
+  - name: v2 key named after the method that runs (AttributeError)
+    request:
+      method: POST
+      path: /api/v2/method/run_doc_method
+      json:
+        method: submit
+        document: { doctype: KT Ref Doc, name: "${n1}", title: "${t}-1", modified: "${m1}", submit: 1, run_method: s }
+    expect_same: [status, error_shape, body]
+
+  - name: v1 submit draft, get_all_children before set_docstatus
+    request:
+      method: POST
+      path: /api/method/run_doc_method
+      json:
+        method: submit
+        docs: { doctype: KT Ref Doc, name: "${n1}", title: "${t}-1", modified: "${m1}", set_docstatus: s, get_all_children: 1 }
+    expect_same: [status, error_shape, body]
+
+  - name: v2 submit draft, on_change after the writes (rolled back)
+    request:
+      method: POST
+      path: /api/v2/method/run_doc_method
+      json:
+        method: submit
+        document: { doctype: KT Ref Doc, name: "${n1}", title: "${t}-1", modified: "${m1}", creation: "${c1}", owner: Administrator, on_change: 1.5 }
+    expect_same: [status, error_shape, body]
+    db_check:
+      - { table: tabKT Ref Doc, where: "name = '${n1}'" }
+
+  - name: v1 submit new document, insert before update_if_missing
+    request:
+      method: POST
+      path: /api/method/run_doc_method
+      json:
+        method: submit
+        docs: { doctype: KT Ref Doc, title: "${t}-x", __islocal: 1, update_if_missing: s, insert: 1 }
+    expect_same: [status, error_shape, body]
+
+  - name: v2 update after submit, as_dict in the validation before the cast
+    request:
+      method: POST
+      path: /api/v2/method/run_doc_method
+      json:
+        method: submit
+        document: { doctype: KT Ref Doc, name: "${n2}", title: "${t}-2", modified: "${m2}", creation: "${c2}", owner: Administrator, docstatus: 1, cast: 1, as_dict: s }
+    expect_same: [status, error_shape, body]
+
+  - name: v1 cancel, on_cancel before check_no_back_links_exist (rolled back)
+    request:
+      method: POST
+      path: /api/method/run_doc_method
+      json:
+        method: cancel
+        docs: { doctype: KT Ref Doc, name: "${n2}", title: "${t}-2", modified: "${m2}", creation: "${c2}", owner: Administrator, docstatus: 1, check_no_back_links_exist: s, on_cancel: 1 }
+    expect_same: [status, error_shape, body]
+    db_check:
+      - { table: tabKT Ref Doc, where: "name = '${n2}'" }
+
+  - name: v1 cancel draft, set_docstatus before the transition
+    request:
+      method: POST
+      path: /api/method/run_doc_method
+      json:
+        method: cancel
+        docs: { doctype: KT Ref Doc, name: "${n1}", title: "${t}-1", modified: "${m1}", set_docstatus: 1 }
+    expect_same: [status, error_shape, body]
+
+  - name: v1 cancel draft, key after the point of failure (DocstatusTransitionError)
+    request:
+      method: POST
+      path: /api/method/run_doc_method
+      json:
+        method: cancel
+        docs: { doctype: KT Ref Doc, name: "${n1}", title: "${t}-1", modified: "${m1}", set_parent_in_children: 1 }
+    expect_same: [status, error_shape, body]
+
+  - name: v2 cancel new document through insert
+    request:
+      method: POST
+      path: /api/v2/method/run_doc_method
+      json:
+        method: cancel
+        document: { doctype: KT Ref Doc, title: "${t}-x", __islocal: 1, set_docstatus: 1, insert: s }
+    expect_same: [status, error_shape, body]
+
+  - name: v1 discard, before_discard before db_set
+    request:
+      method: POST
+      path: /api/method/run_doc_method
+      json:
+        method: discard
+        docs: { doctype: KT Ref Doc, name: "${n1}", title: "${t}-1", modified: "${m1}", db_set: s, before_discard: 1 }
+    expect_same: [status, error_shape, body]
+
+  - name: v2 discard, before_change is a list (rolled back)
+    request:
+      method: POST
+      path: /api/v2/method/run_doc_method
+      json:
+        method: discard
+        document: { doctype: KT Ref Doc, name: "${n1}", title: "${t}-1", modified: "${m1}", before_change: [1] }
+    expect_same: [status, error_shape, body]
+    db_check:
+      - { table: tabKT Ref Doc, where: "name = '${n1}'" }
+
+  - name: v1 Table rows, append before init_child_tables
+    request:
+      method: POST
+      path: /api/method/run_doc_method
+      json:
+        method: add_comment
+        docs: { doctype: KT Ref Doc, name: "${n1}", title: "${t}-1", modified: "${m1}", items: [{ idx: 1 }], init_child_tables: 1, append: s }
+    expect_same: [status, error_shape, body]
+
+  - name: v1 append without Table rows is not called
+    request:
+      method: POST
+      path: /api/method/run_doc_method
+      json:
+        method: add_comment
+        docs: { doctype: KT Ref Doc, name: "${n1}", title: "${t}-1", modified: "${m1}", items: [], append: s, add_comment: 1 }
+    expect_same: [status, error_shape, body]
+
+  - name: v1 discard with a key that is not called on this path
+    request:
+      method: POST
+      path: /api/method/run_doc_method
+      json:
+        method: discard
+        docs: { doctype: KT Ref Doc, name: "${n1}", title: "${t}-1", modified: "${m1}", creation: "${c1}", owner: Administrator, save: 1, rename: 1, set_docstatus: 1, update: 1 }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabKT Ref Doc, where: "name = '${n1}'" }
+
+  - name: v1 submit new document with as_dict (500 HTML, no row)
+    request:
+      method: POST
+      path: /api/method/run_doc_method
+      json:
+        method: submit
+        docs: { doctype: KT Ref Doc, title: "${t}-html", __islocal: 1, as_dict: 1 }
+    expect_same: [status, raw]
+    db_check:
+      - { table: tabKT Ref Doc, where: "title = '${t}-html'" }
+
+  - name: v2 submit new document with __json__ (500 HTML, no row)
+    request:
+      method: POST
+      path: /api/v2/method/run_doc_method
+      json:
+        method: submit
+        document: { doctype: KT Ref Doc, title: "${t}-html", __islocal: 1, __json__: 1 }
+    expect_same: [status, raw]
+    db_check:
+      - { table: tabKT Ref Doc, where: "title = '${t}-html'" }

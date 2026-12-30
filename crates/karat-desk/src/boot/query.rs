@@ -1,18 +1,18 @@
-//! Bantuan query untuk boot: padanan sempit `frappe.get_all` (urutan default dari meta, `pluck`), `frappe.db.
-//! get_single_value` (cast per fieldtype), dan konversi baris ke JSON.
+//! Query helpers for the boot: narrow counterparts of `frappe.get_all` (default order from meta, `pluck`), `frappe.db.
+//! get_single_value` (cast per fieldtype), and the conversion of rows to JSON.
 //!
-//! Query engine umum (filter bebas, permission) milik tahap reportview; boot hanya memakai query tetap dengan
-//! nama tabel dan kolom literal, jadi teks SQL statis dengan parameter bind (D-6).
+//! The general query engine (free filters, permissions) belongs to the reportview stage; the boot only uses fixed
+//! queries with literal table and column names, so static SQL text with bind parameters (D-6).
 
-// `database/query.py:CORE_DOCTYPES` (urutan default `creation DESC` tanpa membaca meta,
+// `database/query.py:CORE_DOCTYPES` (default order `creation DESC` without reading meta,
 // `database/utils.py:get_doctype_sort_info`) = `karat_core::model::QUERY_CORE_DOCTYPES`.
 use karat_core::model::is_query_core_doctype;
 use karat_core::{Ctx, FrappeError, FrappeResult, Value};
 use serde_json::{Map, Value as Json};
 
-/// Klausa `ORDER BY` default `frappe.get_all` (`qb_query.DatabaseQuery`, `db_query_compat=True`):
-/// `database/query.py:_apply_default_order_by` dengan `sort_field`/`sort_order` meta (default `creation DESC`).
-/// Mode compat: arah `desc` menjadi DESC, selain itu ASC.
+/// The default `ORDER BY` clause of `frappe.get_all` (`qb_query.DatabaseQuery`, `db_query_compat=True`):
+/// `database/query.py:_apply_default_order_by` with the meta `sort_field`/`sort_order` (default `creation DESC`).
+/// compat mode: the direction `desc` becomes DESC, anything else ASC.
 pub async fn default_order(ctx: &mut Ctx, doctype: &str) -> FrappeResult<String> {
     let (field, order) = if is_query_core_doctype(doctype) {
         ("creation".to_owned(), "DESC".to_owned())
@@ -33,7 +33,7 @@ pub async fn default_order(ctx: &mut Ctx, doctype: &str) -> FrappeResult<String>
     Ok(order_clause(&field, &order))
 }
 
-/// Teks `ORDER BY` dari `sort_field` (boleh berisi koma, tiap bagian boleh membawa arah) dan `sort_order`.
+/// `ORDER BY` text from `sort_field` (may contain commas, each part may have its own direction) and `sort_order`.
 pub fn order_clause(sort_field: &str, sort_order: &str) -> String {
     let parts: Vec<String> = sort_field
         .split(',')
@@ -48,8 +48,8 @@ pub fn order_clause(sort_field: &str, sort_order: &str) -> String {
     parts.join(", ")
 }
 
-/// Kolom pertama setiap baris sebagai teks (`pluck`); NULL dilewati seperti nilai `None` yang tidak berguna untuk
-/// daftar nama.
+/// First column of each row as text (`pluck`); NULL is skipped, like a `None` value that is useless in a list of
+/// names.
 pub async fn pluck(ctx: &mut Ctx, sql: &str, params: &[Value]) -> FrappeResult<Vec<String>> {
     let rows = karat_db::sql(&mut ctx.db, sql, params).await?;
     Ok(rows
@@ -63,7 +63,7 @@ pub async fn pluck(ctx: &mut Ctx, sql: &str, params: &[Value]) -> FrappeResult<V
         .collect())
 }
 
-/// Kolom pertama setiap baris apa adanya (JSON oracle), termasuk NULL.
+/// First column of each row as it is (the oracle's JSON), including NULL.
 pub async fn pluck_json(ctx: &mut Ctx, sql: &str, params: &[Value]) -> FrappeResult<Vec<Json>> {
     let rows = karat_db::sql(&mut ctx.db, sql, params).await?;
     Ok(rows
@@ -73,7 +73,7 @@ pub async fn pluck_json(ctx: &mut Ctx, sql: &str, params: &[Value]) -> FrappeRes
         .collect())
 }
 
-/// Baris sebagai objek JSON (`as_dict=True`), urutan kolom query.
+/// Rows as JSON objects (`as_dict=True`), in query column order.
 pub async fn rows_json(
     ctx: &mut Ctx,
     sql: &str,
@@ -87,7 +87,7 @@ pub fn row_json(row: &karat_db::Row) -> Map<String, Json> {
     row.iter().map(|(k, v)| (k.clone(), v.to_json())).collect()
 }
 
-/// `cstr` sederhana untuk nilai JSON skalar.
+/// Simple `cstr` for scalar JSON values.
 pub fn json_text(v: &Json) -> String {
     match v {
         Json::String(s) => s.clone(),
@@ -96,9 +96,9 @@ pub fn json_text(v: &Json) -> String {
     }
 }
 
-/// `frappe.db.get_single_value(doctype, field)`: nilai mentah `tabSingles` lalu `cast_fieldtype(df.fieldtype, v)`
-/// (`database/database.py:get_single_value`, `utils/data.py:cast_fieldtype`). Field tanpa DocField memakai
-/// `get_default_df` (default field: teks apa adanya).
+/// `frappe.db.get_single_value(doctype, field)`: the raw `tabSingles` value, then `cast_fieldtype(df.fieldtype, v)`
+/// (`database/database.py:get_single_value`, `utils/data.py:cast_fieldtype`). A field without a DocField uses
+/// `get_default_df` (default field: text as it is).
 pub async fn single_value(ctx: &mut Ctx, doctype: &str, field: &str) -> FrappeResult<Json> {
     let raw = karat_db::sql(
         &mut ctx.db,
@@ -118,9 +118,9 @@ pub async fn single_value(ctx: &mut Ctx, doctype: &str, field: &str) -> FrappeRe
     cast_fieldtype(&fieldtype, &raw)
 }
 
-/// `utils/data.py:cast_fieldtype` untuk tipe yang dipakai boot. Int/Check mengembalikan `cint(v)` apa adanya: teks
-/// `tabSingles` berisi bilangan bulat sah di luar i64 (sampai 4.300 digit) adalah `int` Python besar yang tidak bisa
-/// diwakili, jadi D-4 S-DOC-20 (K-M5-63 c), bukan 0 atau nilai jenuh.
+/// `utils/data.py:cast_fieldtype` for the types that the boot uses. Int/Check return `cint(v)` as it is: a `tabSingles`
+/// text with a valid integer outside i64 (up to 4,300 digits) is a big Python `int` that cannot be represented, so D-4
+/// S-DOC-20 (K-M5-63 c), not 0 or a saturated value.
 pub fn cast_fieldtype(fieldtype: &str, v: &Value) -> FrappeResult<Json> {
     let text = match v {
         Value::Null => None,
@@ -136,9 +136,9 @@ pub fn cast_fieldtype(fieldtype: &str, v: &Value) -> FrappeResult<Json> {
             None => Json::from(0),
             Some(karat_core::pystr::PyInt::Small(i)) => Json::from(i),
             Some(karat_core::pystr::PyInt::Big(_)) => {
-                // STUB S-DOC-20: `get_single_value` Int/Check berisi int Python di luar i64.
+                // STUB S-DOC-20: `get_single_value` of an Int/Check that holds a Python int outside i64.
                 return Err(FrappeError::not_implemented(
-                    "nilai Int/Check Single di luar i64 (int Python tak terbatas)",
+                    "Single Int/Check value outside i64 (unbounded Python int)",
                 ));
             }
         },
@@ -148,7 +148,7 @@ pub fn cast_fieldtype(fieldtype: &str, v: &Value) -> FrappeResult<Json> {
     })
 }
 
-/// `frappe.utils.cint` untuk nilai JSON.
+/// `frappe.utils.cint` for JSON values.
 pub fn cint(v: &Json) -> i64 {
     karat_core::pystr::cint(v)
 }
@@ -166,12 +166,12 @@ mod tests {
             order_clause("idx asc, creation", "desc"),
             "`idx` ASC, `creation` DESC"
         );
-        // Arah selain "desc" di mode compat menjadi ASC.
+        // In compat mode a direction other than "desc" becomes ASC.
         assert_eq!(order_clause("name", "random"), "`name` ASC");
     }
 
     #[test]
-    fn cast_seperti_cast_fieldtype() {
+    fn cast_like_cast_fieldtype() {
         let cast = |ft: &str, v: &Value| cast_fieldtype(ft, v).ok();
         assert_eq!(cast("Check", &Value::from("1")), Some(json!(1)));
         assert_eq!(cast("Check", &Value::Null), Some(json!(0)));
@@ -181,10 +181,10 @@ mod tests {
         assert_eq!(cast("Attach", &Value::Null), Some(Json::Null));
     }
 
-    /// K-M5-63 c: `cast_fieldtype("Check", '1'*400)` Python = int besar (bukan 0, bukan 1): D-4 S-DOC-20. Teks lebih
-    /// dari 4.300 digit bukan `int` Python (`float` = inf -> 0, G3A-1).
+    /// K-M5-63 c: Python's `cast_fieldtype("Check", '1'*400)` = a big int (not 0, not 1): D-4 S-DOC-20. Text of more
+    /// than 4,300 digits is not a Python `int` (`float` = inf -> 0, G3A-1).
     #[test]
-    fn cast_int_besar_d4() {
+    fn cast_large_int_d4() {
         let ones = |n: usize| "1".repeat(n);
         for (ft, v) in [
             ("Check", ones(400)),

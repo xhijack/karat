@@ -1,0 +1,248 @@
+# Messages of `core/doctype/doctype/doctype.py:validate_permissions` through the DocType controller, as Administrator
+# (the messages for System Manager are in `perm_sysmgr`): empty basic rights, duplicate rules, a level above zero,
+# Cancel/Submit/Amend/Import, a DocType that is not submittable, and a DocType without `allow_import`. All fail before
+# the first write. The last step holds the ones that are tidied silently (`create`/`submit` at level 1, empty
+# `permlevel`).
+name: write/doctype/validate_permissions_errors
+as: Administrator
+milestone: M6
+isolation: reset
+ddl: true
+db_diff: auto
+headers:
+  Accept: "application/json"
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+  Origin: "${origin}"
+steps:
+  - name: without a basic permission
+    request:
+      method: POST
+      path: "/api/method/frappe.client.insert"
+      json:
+        doc:
+          doctype: DocType
+          name: KT6 Galat
+          module: Karat Fixtures V4
+          custom: 1
+          naming_rule: Random
+          autoname: hash
+          permissions: [{ role: KT User, read: 0, write: 0, create: 0, report: 1 }]
+          fields: [{ fieldname: title, label: Title, fieldtype: Data }]
+    expect_same: [status, headers.content-type, body]
+
+  - name: duplicate rule
+    request:
+      method: POST
+      path: "/api/method/frappe.client.insert"
+      json:
+        doc:
+          doctype: DocType
+          name: KT6 Galat
+          module: Karat Fixtures V4
+          custom: 1
+          naming_rule: Random
+          autoname: hash
+          permissions:
+            - { role: System Manager, read: 1, write: 1, create: 1 }
+            - { role: System Manager, read: 1, write: 1, create: 1 }
+          fields: [{ fieldname: title, label: Title, fieldtype: Data }]
+    expect_same: [status, headers.content-type, body]
+
+  - name: duplicate rule with an explicit permlevel zero
+    request:
+      method: POST
+      path: "/api/method/frappe.client.insert"
+      json:
+        doc:
+          doctype: DocType
+          name: KT6 Galat
+          module: Karat Fixtures V4
+          custom: 1
+          naming_rule: Random
+          autoname: hash
+          permissions:
+            - { role: System Manager, read: 1, write: 1, create: 1, permlevel: 0, if_owner: 0 }
+            - { role: System Manager, read: 1, write: 1, create: 1, permlevel: 0, if_owner: 0 }
+          fields: [{ fieldname: title, label: Title, fieldtype: Data }]
+    expect_same: [status, headers.content-type, body]
+
+  - name: duplicate if_owner rule
+    request:
+      method: POST
+      path: "/api/method/frappe.client.insert"
+      json:
+        doc:
+          doctype: DocType
+          name: KT6 Galat
+          module: Karat Fixtures V4
+          custom: 1
+          naming_rule: Random
+          autoname: hash
+          permissions:
+            - { role: System Manager, read: 1, write: 1, create: 1, if_owner: 1 }
+            - { role: KT User, read: 1, write: 1, create: 1 }
+            - { role: System Manager, read: 1, write: 1, create: 1, if_owner: 1 }
+          fields: [{ fieldname: title, label: Title, fieldtype: Data }]
+    expect_same: [status, headers.content-type, body]
+
+  - name: level 1 without level 0
+    request:
+      method: POST
+      path: "/api/method/frappe.client.insert"
+      json:
+        doc:
+          doctype: DocType
+          name: KT6 Galat
+          module: Karat Fixtures V4
+          custom: 1
+          naming_rule: Random
+          autoname: hash
+          permissions:
+            - { role: System Manager, read: 1, write: 1, create: 1 }
+            - { role: KT User, permlevel: 1, read: 1 }
+          fields: [{ fieldname: title, label: Title, fieldtype: Data }]
+    expect_same: [status, headers.content-type, body]
+
+  - name: Cancel without Submit
+    request:
+      method: POST
+      path: "/api/method/frappe.client.insert"
+      json:
+        doc:
+          doctype: DocType
+          name: KT6 Galat
+          module: Karat Fixtures V4
+          custom: 1
+          naming_rule: Random
+          autoname: hash
+          permissions: [{ role: System Manager, read: 1, write: 1, create: 1, cancel: 1 }]
+          is_submittable: 1
+          fields: [{ fieldname: title, label: Title, fieldtype: Data }]
+    expect_same: [status, headers.content-type, body]
+
+  - name: Submit without Write
+    request:
+      method: POST
+      path: "/api/method/frappe.client.insert"
+      json:
+        doc:
+          doctype: DocType
+          name: KT6 Galat
+          module: Karat Fixtures V4
+          custom: 1
+          naming_rule: Random
+          autoname: hash
+          permissions: [{ role: System Manager, read: 1, write: 0, create: 1, submit: 1 }]
+          is_submittable: 1
+          fields: [{ fieldname: title, label: Title, fieldtype: Data }]
+    expect_same: [status, headers.content-type, body]
+
+  - name: Amend without Write
+    request:
+      method: POST
+      path: "/api/method/frappe.client.insert"
+      json:
+        doc:
+          doctype: DocType
+          name: KT6 Galat
+          module: Karat Fixtures V4
+          custom: 1
+          naming_rule: Random
+          autoname: hash
+          permissions: [{ role: System Manager, read: 1, write: 0, create: 1, amend: 1 }]
+          is_submittable: 1
+          fields: [{ fieldname: title, label: Title, fieldtype: Data }]
+    expect_same: [status, headers.content-type, body]
+
+  - name: Import without Create
+    request:
+      method: POST
+      path: "/api/method/frappe.client.insert"
+      json:
+        doc:
+          doctype: DocType
+          name: KT6 Galat
+          module: Karat Fixtures V4
+          custom: 1
+          naming_rule: Random
+          autoname: hash
+          permissions: [{ role: System Manager, read: 1, write: 1, create: 0, import: 1 }]
+          allow_import: 1
+          fields: [{ fieldname: title, label: Title, fieldtype: Data }]
+    expect_same: [status, headers.content-type, body]
+
+  - name: Submit on a DocType that is not submittable
+    request:
+      method: POST
+      path: "/api/method/frappe.client.insert"
+      json:
+        doc:
+          doctype: DocType
+          name: KT6 Galat
+          module: Karat Fixtures V4
+          custom: 1
+          naming_rule: Random
+          autoname: hash
+          permissions: [{ role: System Manager, read: 1, write: 1, create: 1, submit: 1 }]
+          fields: [{ fieldname: title, label: Title, fieldtype: Data }]
+    expect_same: [status, headers.content-type, body]
+
+  - name: Amend on a DocType that is not submittable
+    request:
+      method: POST
+      path: "/api/method/frappe.client.insert"
+      json:
+        doc:
+          doctype: DocType
+          name: KT6 Galat
+          module: Karat Fixtures V4
+          custom: 1
+          naming_rule: Random
+          autoname: hash
+          permissions: [{ role: System Manager, read: 1, write: 1, create: 1, amend: 1 }]
+          fields: [{ fieldname: title, label: Title, fieldtype: Data }]
+    expect_same: [status, headers.content-type, body]
+
+  - name: Import without allow_import
+    request:
+      method: POST
+      path: "/api/method/frappe.client.insert"
+      json:
+        doc:
+          doctype: DocType
+          name: KT6 Galat
+          module: Karat Fixtures V4
+          custom: 1
+          naming_rule: Random
+          autoname: hash
+          permissions: [{ role: System Manager, read: 1, write: 1, create: 1, import: 1 }]
+          fields: [{ fieldname: title, label: Title, fieldtype: Data }]
+    expect_same: [status, headers.content-type, body]
+
+  - name: different if_owner and level 1 are cleaned up
+    request:
+      method: POST
+      path: "/api/method/frappe.client.insert"
+      json:
+        doc:
+          doctype: DocType
+          name: KT6 Izin Rapi
+          module: Karat Fixtures V4
+          custom: 1
+          naming_rule: Random
+          autoname: hash
+          is_submittable: 1
+          allow_import: 1
+          permissions:
+            - { role: System Manager, read: 1, write: 1, create: 1, submit: 1, cancel: 1, amend: 1, import: 1 }
+            - { role: System Manager, read: 1, write: 1, create: 1, if_owner: 1 }
+            - { role: KT User, read: 1, write: 1, create: 1 }
+            - { role: KT User, read: 1, write: 1, create: 1, permlevel: 1, submit: 1, cancel: 1, amend: 1 }
+            - { role: All, permlevel: 1, read: 1, create: 1 }
+          fields:
+            - { fieldname: title, label: Title, fieldtype: Data }
+            - { fieldname: r, label: R, fieldtype: Data, permlevel: 1 }
+    expect_same: [status, headers.content-type, body]
+    db_check:
+      - { table: tabDocPerm, where: "parent = 'KT6 Izin Rapi'" }

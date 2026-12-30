@@ -1,8 +1,9 @@
-# Jalur galat `get_desktop_page(page: str)` (S5a N2) yang bukan 5xx: `page` bukan str (validasi tipe
-# `frappe.whitelist`, FrappeTypeError 417) dan Guest (method tanpa `allow_guest`, 403). Langkah 5xx tiruan oracle
-# (argumen wajib hilang, teks bukan JSON, JSON bukan dict) dipindah ke `read/desk_5xx/desktop_page_errors` (S16
-# `6e6ec6a`, dihapus dari sini oleh G4; plan M4 bagian 5.1, E-18). Workspace yang tidak ada sengaja tidak diuji:
-# upstream menulis Error Log (`frappe.log_error("Workspace Missing")`), Karat D-4 (S-DESK-05).
+# Error paths of `get_desktop_page(page: str)` (S5a N2) other than 5xx: `page` is not a str (type validation of
+# `frappe.whitelist`, FrappeTypeError 417) and Guest (method without `allow_guest`, 403). The steps that replicate a 5xx
+# of the oracle (missing required argument, text that is not JSON, JSON that is not a dict) were moved to
+# `read/desk_5xx/desktop_page_errors` (S16 `6e6ec6a`, removed from here by G4; plan M4 section 5.1, E-18). A workspace
+# that does not exist is deliberately not tested: upstream writes an Error Log
+# (`frappe.log_error("Workspace Missing")`), Karat D-4 (S-DESK-05).
 name: desk/desktop_page_errors
 as: Administrator
 milestone: M4
@@ -11,14 +12,14 @@ headers:
   X-Frappe-CMD: ""
   X-Requested-With: XMLHttpRequest
 steps:
-  - name: page objek JSON di body
+  - name: page as a JSON object in the body
     request:
       method: POST
       path: /api/method/frappe.desk.desktop.get_desktop_page
       json: { page: { name: Build } }
     expect_same: [status, body.exc_type, body._server_messages]
 
-  - name: Guest ditolak
+  - name: Guest rejected
     request:
       method: GET
       path: /api/method/frappe.desk.desktop.get_desktop_page

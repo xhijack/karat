@@ -1,23 +1,25 @@
-//! `frappe/desk/search.py:get_names_for_mentions` (564-600, M5 S19, M5-D13): saran `@mention` editor komentar.
+//! `frappe/desk/search.py:get_names_for_mentions` (564-600, M5 S19, M5-D13): `@mention` suggestions of the comment
+//! editor.
 //!
-//! Cache (G3C-3, K-M5-50): seperti upstream, `get_users_for_mentions` dan `get_user_groups` dibaca lewat
-//! `frappe.cache.get_value("users_for_mentions" | "user_groups", generator)`: kunci Redis Karat di prefix site
-//! (`<db>|users_for_mentions`, `<db>|user_groups`), tanpa TTL. Kunci hanya dibuang di titik upstream:
-//! `User.after_insert` (`user.py` 230), `User.on_update` bila `enabled`, `allowed_in_mentions`, atau `user_type`
-//! berubah (374-377), `User.on_trash` (674, D-4 S-DOC-21 di Karat), `UserGroup.after_insert`/`on_trash`
-//! (`user_group.py` 24/27, `karat_doc::user_group`), dan `frappe.clear_cache()` penuh (`clear_site`). Karena itu
-//! perubahan `full_name` (`first_name`/`last_name`) atau `email` TIDAK terlihat sampai salah satu titik itu, sama
-//! dengan oracle yang cache-nya hangat (review G3 butir C15).
+//! Cache (G3C-3, K-M5-50): as upstream, `get_users_for_mentions` and `get_user_groups` are read through
+//! `frappe.cache.get_value("users_for_mentions" | "user_groups", generator)`: Karat Redis keys in the site prefix
+//! (`<db>|users_for_mentions`, `<db>|user_groups`), without a TTL. The keys are only dropped at the upstream
+//! points: `User.after_insert` (`user.py` 230), `User.on_update` if `enabled`, `allowed_in_mentions`, or
+//! `user_type` changed (374-377), `User.on_trash` (674, D-4 S-DOC-21 in Karat), `UserGroup.after_insert`/`on_trash`
+//! (`user_group.py` 24/27, `karat_doc::user_group`), and a full `frappe.clear_cache()` (`clear_site`). A change of
+//! `full_name` (`first_name`/`last_name`) or `email` is therefore NOT visible until one of those points, the same
+//! as on an oracle with a warm cache (review G3 item C15).
 //!
-//! Pengisian (generator saat miss): dibaca lewat koneksi lepas autocommit (`karat_db::detached`), disimpan tanpa TTL,
-//! lalu dibaca ulang sekali; bila berbeda (commit proses lain jatuh di antara baca dan SET, sesudah pembuangannya),
-//! kunci dibuang dan hasil baca ulang dipakai (pola `karat_perm::cache::refill_checked`, G3-fix-a). Request yang
-//! transaksinya sudah menulis membaca lewat transaksinya sendiri dan tidak mengisi Redis (aturan A9, K-M5-9).
-//! Pembuangan di controller diulang sesudah commit dan sesudah rollback (M5-D11 a). Keduanya hanya membuat nilai
-//! lebih segar di jendela race, tidak terlihat di luar itu (bukan DEV).
+//! Filling (the generator on a miss): read through a detached autocommit connection (`karat_db::detached`), stored
+//! without a TTL, then read once more; if the two differ (a commit of another process fell between the read and the
+//! SET, after its drop), the key is dropped and the second read is used (the pattern of
+//! `karat_perm::cache::refill_checked`, G3-fix-a). A request whose transaction has already written reads through
+//! its own transaction and does not fill Redis (rule A9, K-M5-9). The drop in the controllers is repeated after
+//! commit and after rollback (M5-D11 a). Both only make the value fresher in a race window, and are not visible
+//! outside it (not a DEV).
 
 use karat_core::{BoxFuture, Ctx, ExcType, FrappeError, FrappeResult};
-// Kunci `frappe.cache` (`search.py:570-571`), dibuang controller User dan User Group.
+// `frappe.cache` keys (`search.py:570-571`), dropped by the User and User Group controllers.
 use karat_doc::user::update::USERS_FOR_MENTIONS_KEY;
 use karat_doc::user_group::USER_GROUPS_KEY;
 use karat_http::{Args, MethodResult, MethodSpec, Param, ParamType, Registry};
@@ -28,14 +30,14 @@ const GET_NAMES_FOR_MENTIONS: &str = "frappe.desk.search.get_names_for_mentions"
 /// `MAX_MENTIONS_PAGE_LENGTH`.
 const MAX_MENTIONS_PAGE_LENGTH: i64 = 20;
 
-/// Baris hasil generator (`frappe._dict` per baris `frappe.get_all`).
+/// Generator result rows (a `frappe._dict` per row of `frappe.get_all`).
 type Rows = Vec<Map<String, Json>>;
 
 /// Generator cache mention.
 #[derive(Debug, Clone, Copy)]
 enum Source {
     /// `get_users_for_mentions()`: `frappe.get_all("User", fields=["name as id", "full_name as value", "email"],
-    /// filters={name not in (Administrator, Guest), allowed_in_mentions, System User, enabled})`, urut bawaan
+    /// filters={name not in (Administrator, Guest), allowed_in_mentions, System User, enabled})`, default order
     /// `creation desc`.
     Users,
     /// `get_user_groups()`: `frappe.get_all("User Group", fields=["name as id", "name as value"],
@@ -64,7 +66,7 @@ impl Source {
         }
     }
 
-    /// Jalankan generator: lewat koneksi lepas bila `detached`, selain itu di transaksi request.
+    /// Runs the generator: through a detached connection if `detached`, otherwise in the request transaction.
     async fn load(self, ctx: &mut Ctx, detached: bool) -> FrappeResult<Rows> {
         let rows = if detached {
             karat_db::detached::sql(&ctx.site, &mut ctx.db, self.query(), &[]).await?
@@ -85,9 +87,9 @@ impl Source {
     }
 }
 
-/// `frappe.cache.get_value(key, generator)` (`utils/redis_wrapper.py:_get_value_with_size` 109-142): Redis lalu
-/// generator + `set_value` tanpa kedaluwarsa (lihat dok modul untuk baca ulang dan aturan A9). Isi Redis yang rusak
-/// atau Redis tidak terjangkau diperlakukan sebagai miss.
+/// `frappe.cache.get_value(key, generator)` (`utils/redis_wrapper.py:_get_value_with_size` 109-142): Redis, then
+/// the generator + `set_value` without expiry (see the module docs for the second read and rule A9). Broken Redis
+/// content or an unreachable Redis counts as a miss.
 async fn cached(ctx: &mut Ctx, source: Source) -> FrappeResult<Rows> {
     let key = source.key();
     if let Ok(Some(rows)) = ctx.site.cache.get::<Rows>(key).await {
@@ -126,7 +128,7 @@ fn value_lower(m: &Map<String, Json>) -> FrappeResult<String> {
     }
 }
 
-/// `sorted(filtered, key=lambda d: d["value"])[:page_length]` (stabil, urut code point).
+/// `sorted(filtered, key=lambda d: d["value"])[:page_length]` (stable, code point order).
 fn sort_and_cut(mut v: Vec<Map<String, Json>>, page_length: i64) -> Vec<Json> {
     v.sort_by(|a, b| {
         let ka = a.get("value").and_then(Json::as_str).unwrap_or_default();
@@ -195,7 +197,7 @@ mod tests {
     }
 
     #[test]
-    fn page_length_dibatasi() {
+    fn page_length_is_limited() {
         assert_eq!(clamp_page_length(None), 10);
         assert_eq!(clamp_page_length(Some(&json!(0))), 1);
         assert_eq!(clamp_page_length(Some(&json!(-5))), 1);
@@ -204,7 +206,7 @@ mod tests {
     }
 
     #[test]
-    fn urut_stabil_lalu_potong() {
+    fn stable_sort_then_cut() {
         let out = sort_and_cut(vec![m("b"), m("a"), m("B"), m("a")], 3);
         let vals: Vec<&str> = out
             .iter()

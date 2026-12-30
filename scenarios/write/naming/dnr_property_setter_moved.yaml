@@ -1,0 +1,99 @@
+# DEV-79 (K-M6-20): a Document Naming Rule is moved to another DocType. The upstream `on_update` only drops the rule
+# list of the new `document_type`
+# (`core/doctype/document_naming_rule/document_naming_rule.py:DocumentNamingRule.clear_doctype_map` 36-37), so the rule
+# list of the old DocType stays in `client_cache` and its documents are still named by that rule (OE S9 22 Dec 2026:
+# PRB-006..PRB-008 after the move, the counter went up too). Karat drops both: the rule stops applying at once.
+#
+# The steps without `deviation` must be the same on both sides: the rule applies to the new DocType, and after the rule
+# is returned to KT Simple (`on_update` drops the list of KT Simple) and then deleted, names are hashes again. That
+# return step also prevents a stale list from being left in the oracle's cache. Only the name of one KT Simple document
+# and the `counter` after it differ. reset: writes Document Naming Rule and the counter. dbdiff is turned off with the
+# deviation: a KT Simple row has another name, and `counter` is stored in the Deleted Document and the Version of the
+# rule.
+name: write/naming/dnr_property_setter_moved
+as: Administrator
+milestone: M6
+isolation: reset
+db_diff: { mode: off, deviation: DEV-79 }
+full_dbdiff:
+  isolate: DEV-79
+  reason: >-
+    step "document of the old DocType" (DEV-79) creates KT Simple KT6M-003 and increases the rule counter only on
+    the oracle, while Karat names it with a hash; the name and the counter are stored in tabKT Simple and in the
+    Deleted Document data
+headers:
+  Accept: "application/json"
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+  Origin: "${origin}"
+steps:
+  - name: "before any rule exists (fills the KT Simple rule list cache)"
+    request: { method: POST, path: "/api/resource/KT Simple", json: { title: KT6M a } }
+    expect_same: [status, body]
+    capture:
+      n0: { path: body.data.name, regex: "^([a-z0-9]{10})$" }
+
+  - name: rule for KT Simple
+    request:
+      method: POST
+      path: "/api/method/frappe.client.insert"
+      json:
+        doc:
+          doctype: Document Naming Rule
+          document_type: KT Simple
+          prefix: "KT6M-"
+          prefix_digits: 3
+          priority: 0
+    expect_same: [status, headers.content-type, body]
+    capture:
+      r: { path: body.message.name, regex: "^([a-z0-9]{10})$" }
+
+  - name: KT Simple document is named by the rule
+    request: { method: POST, path: "/api/resource/KT Simple", json: { title: KT6M b } }
+    expect_same: [status, body]
+    capture:
+      d1: { path: body.data.name, regex: "^(KT6M-001)$" }
+
+  - name: rule moved to KT Public
+    request:
+      method: PUT
+      path: "/api/resource/Document Naming Rule/${r}"
+      json: { document_type: KT Public }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabDocument Naming Rule, where: "name = '${r}'" }
+
+  - name: document of the new DocType is named by the rule
+    request: { method: POST, path: "/api/resource/KT Public", json: { title: KT6M c } }
+    expect_same: [status, body]
+    capture:
+      d2: { path: body.data.name, regex: "^(KT6M-002)$" }
+
+  - name: "document of the old DocType (oracle KT6M-003, Karat hash)"
+    request: { method: POST, path: "/api/resource/KT Simple", json: { title: KT6M d } }
+    expect_same: [status, body]
+    deviation: DEV-79
+
+  - name: rule moved back to KT Simple
+    request:
+      method: PUT
+      path: "/api/resource/Document Naming Rule/${r}"
+      json: { document_type: KT Simple }
+    expect_same: [status, body]
+    ignore:
+      - { path: "body.data.counter", deviation: DEV-79 }
+
+  - name: rule deleted
+    request:
+      method: POST
+      path: "/api/method/frappe.client.delete"
+      json: { doctype: Document Naming Rule, name: "${r}" }
+    expect_same: [status, headers.content-type, body]
+    db_check:
+      - { table: tabDocument Naming Rule, where: "name = '${r}'" }
+
+  - name: back to hash after the rule is deleted
+    request: { method: POST, path: "/api/resource/KT Simple", json: { title: KT6M e } }
+    expect_same: [status]
+    capture:
+      n1: { path: body.data.name, regex: "^([a-z0-9]{10})$" }

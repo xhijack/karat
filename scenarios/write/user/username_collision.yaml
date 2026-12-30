@@ -1,8 +1,8 @@
-# Tabrakan username (M5 S17, FR-DESK-9; docs/m5/users.md 2.2): user.py:validate_username + free_username (username
-# dari scrub(first_name), yang sudah ada -> "<base>-<n+1>" dari username "<base>-%" terbesar), username eksplisit yang
-# sudah dipakai System User -> msgprint "Username {0} already exists" + "Suggested Username: {0}" lalu username
-# dikosongkan, Website User -> dikosongkan tanpa pesan, spasi/@ di tepi dibuang (strip(" @")). Karat dulu 501
-# (S-DOC-12). reset: menulis User, DocShare, Notification Settings, Contact.
+# Username collisions (M5 S17, FR-DESK-9; docs/m5/users.md 2.2): user.py:validate_username + free_username (username
+# from scrub(first_name), one that already exists -> "<base>-<n+1>" from the largest username "<base>-%"), an explicit
+# username already used by a System User -> msgprint "Username {0} already exists" + "Suggested Username: {0}" and then
+# the username is emptied, Website User -> emptied without a message, spaces/@ at the edges are dropped (strip(" @")).
+# Karat used to answer 501 (S-DOC-12). reset: writes User, DocShare, Notification Settings, Contact.
 name: write/user/username_collision
 as: Administrator
 milestone: M5
@@ -12,7 +12,7 @@ headers:
   X-Frappe-CMD: ""
   X-Requested-With: XMLHttpRequest
 steps:
-  - name: User pertama (username s17_kolisi)
+  - name: first User (username s17_kolisi)
     request:
       method: POST
       path: /api/method/frappe.client.insert
@@ -21,7 +21,7 @@ steps:
         doc: { doctype: User, email: s17-kol1@example.com, first_name: "S17 Kolisi", send_welcome_email: 0 }
     expect_same: [status, "body.message.name", "body.message.username", body._server_messages]
 
-  - name: User kedua first_name sama (s17_kolisi-1)
+  - name: second User with the same first_name (s17_kolisi-1)
     request:
       method: POST
       path: /api/method/frappe.client.insert
@@ -30,7 +30,7 @@ steps:
         doc: { doctype: User, email: s17-kol2@example.com, first_name: "S17 Kolisi", send_welcome_email: 0 }
     expect_same: [status, "body.message.name", "body.message.username", body._server_messages]
 
-  - name: User ketiga first_name sama (s17_kolisi-2)
+  - name: third User with the same first_name (s17_kolisi-2)
     request:
       method: POST
       path: /api/method/frappe.client.insert
@@ -39,7 +39,7 @@ steps:
         doc: { doctype: User, email: s17-kol3@example.com, first_name: "S17 Kolisi", send_welcome_email: 0 }
     expect_same: [status, "body.message.name", "body.message.username", body._server_messages]
 
-  - name: username eksplisit dipakai, System User (pesan dan saran)
+  - name: explicit username in use, System User (message and suggestion)
     request:
       method: POST
       path: /api/method/frappe.client.insert
@@ -48,7 +48,7 @@ steps:
         doc: { doctype: User, email: s17-kol4@example.com, first_name: "S17 Lain", last_name: Orang, username: " @s17_kolisi@ ", send_welcome_email: 0, roles: [{ role: KT User }] }
     expect_same: [status, "body.message.name", "body.message.username", "body.message.user_type", body._server_messages]
 
-  - name: username eksplisit dipakai, Website User (tanpa pesan)
+  - name: explicit username in use, Website User (no message)
     request:
       method: POST
       path: /api/method/frappe.client.insert

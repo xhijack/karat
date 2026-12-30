@@ -1,20 +1,21 @@
-//! FR-META-3 dan state Redis kelas A (M2-D4, tahap S13): dua registri `karat_db::Sites` pada sites dir dan DB
-//! pribadi yang sama meniru dua proses Karat (masing-masing punya `CacheHub` dan bus pub/sub sendiri) di atas satu
-//! Redis Karat. Diperiksa: perubahan meta, Single, dan `installed_apps` di satu "proses" terlihat di proses lain
-//! setelah invalidasi (bukan sebelum), sambung ulang bus mengosongkan L1, dan state kelas A (`metadata_version`,
-//! `_user_settings`) dibagi lewat Redis.
+//! FR-META-3 and class A Redis state (M2-D4, stage S13): two `karat_db::Sites` registries on the same private sites dir
+//! and DB imitate two Karat processes (each with its own `CacheHub` and pub/sub bus) on top of one Karat Redis.
+//! Checked: a change of meta, Single, and `installed_apps` in one "process" is visible in the other process after the
+//! invalidation (not before), a bus reconnect empties the L1, and class A state (`metadata_version`, `_user_settings`)
+//! is shared through Redis.
 //!
-//! Butuh DB pribadi berisi snapshot (`make karat-env`) yang config-nya menunjuk Redis Karat (`redis_cache`
-//! `redis://127.0.0.1:6320`, ditulis `scripts/karat-env.sh`), bukan `karat_dev`:
+//! Needs a private DB with the snapshot (`make karat-env`) whose config points to the Karat Redis (`redis_cache`
+//! `redis://127.0.0.1:6320`, written by `scripts/karat-env.sh`), not `karat_dev`:
 //!
 //! ```text
 //! KARAT_DB=karat_m2s13 KARAT_SITES_DIR=var/sites-karat_m2s13 scripts/karat-env.sh
 //! KARAT_TEST_SITES=$PWD/var/sites-karat_m2s13 cargo test -p karat-meta --test cache_redis
 //! ```
 //!
-//! Uji menulis DB pribadi itu (label DocField KT Simple, baris `tabSingles` KT Single) dan mengembalikannya di
-//! akhir; kunci Redis yang dibuat dihapus. Koneksi yang diputus hanya koneksi bus milik uji (dikenali dari
-//! `lib-ver` di `CLIENT LIST`). Tanpa `KARAT_TEST_SITES`, atau bila Redis config tidak terjangkau, uji dilewati.
+//! The tests write to that private DB (a DocField label of KT Simple, `tabSingles` rows of KT Single) and restore it at
+//! the end; Redis keys they created are deleted. The only connections they cut are bus connections of the tests
+//! (recognised by `lib-ver` in `CLIENT LIST`). Without `KARAT_TEST_SITES`, or when the Redis in the config is
+//! unreachable, the tests are skipped.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -29,11 +30,11 @@ use std::time::{Duration, Instant};
 
 const SITE: &str = "karat.localhost";
 
-/// Uji di berkas ini berbagi DB, Redis, dan kanal invalidasi yang sama: `clear_doctype_cache` di satu uji menaikkan
-/// epoch proses uji lain. Kunci ini membuat mereka berjalan bergiliran walau harness memakai banyak thread.
+/// The tests in this file share the same DB, Redis, and invalidation channel: `clear_doctype_cache` in one test raises
+/// the epochs of another test's processes. This lock makes them run in turn even when the harness uses many threads.
 static SERIAL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
-/// Satu "proses" Karat: registri `Sites` sendiri.
+/// One Karat "process": its own `Sites` registry.
 struct Proc {
     sites: karat_db::Sites,
     site: Arc<Site>,
@@ -54,17 +55,17 @@ impl Proc {
         ctx_for(&self.site).await
     }
 
-    /// Tunggu bus tersambung (langganan pertama menaikkan epoch `All`).
+    /// Wait until the bus is connected (the first subscription raises the `All` epoch).
     async fn wait_bus(&self) {
         let hub = self.hub();
-        wait_until("bus tersambung", || {
+        wait_until("bus connected", || {
             hub.stats().connects.load(Ordering::Relaxed) >= 1
         })
         .await;
     }
 }
 
-/// Ctx request Administrator untuk `site`.
+/// Administrator request Ctx for `site`.
 async fn ctx_for(site: &Arc<Site>) -> Ctx {
     let ss = karat_db::singles::get_detached(site, "System Settings")
         .await
@@ -76,19 +77,19 @@ async fn ctx_for(site: &Arc<Site>) -> Ctx {
         ss,
     );
     ctx.set_user("Administrator", Some("System User".into()));
-    // Kanban dan `masked_fields` form meta lewat `PermBridge` (dipasang pipeline di produksi).
+    // Kanban and `masked_fields` of form meta through `PermBridge` (installed by the pipeline in production).
     ctx.ext
         .insert(Arc::new(karat_perm::Bridge) as Arc<dyn karat_http::PermBridge>);
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
     ctx.ext.insert(Arc::new(ServerPaths {
         apps: AppFiles::new(root.join("var/apps")),
-        assets: root.join("var/assets"),
+        assets: root.join("var/assets").into(),
         sites: PathBuf::new(),
     }));
     ctx
 }
 
-/// Jalankan `body` di task sendiri (panic tertangkap), lalu `restore` selalu dijalankan, lalu panic diteruskan.
+/// Run `body` in its own task (panics are caught), then `restore` always runs, then the panic is passed on.
 async fn run_then_restore<F, R>(body: F, restore: R)
 where
     F: std::future::Future<Output = ()> + Send + 'static,
@@ -108,15 +109,15 @@ fn redis_url(site: &Site) -> String {
         .to_owned()
 }
 
-/// Dua proses, atau None bila `KARAT_TEST_SITES` tidak diset atau Redis tidak terjangkau.
+/// Two processes, or None when `KARAT_TEST_SITES` is not set or Redis is unreachable.
 async fn two_procs() -> Option<(Proc, Proc)> {
     let Ok(dir) = std::env::var("KARAT_TEST_SITES") else {
-        eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+        eprintln!("KARAT_TEST_SITES is not set, skipped");
         return None;
     };
     let a = Proc::new(&dir).await;
     if !a.site.cache.ping().await {
-        eprintln!("Redis {} tidak terjangkau, dilewati", redis_url(&a.site));
+        eprintln!("Redis {} unreachable, skipped", redis_url(&a.site));
         return None;
     }
     let b = Proc::new(&dir).await;
@@ -125,19 +126,19 @@ async fn two_procs() -> Option<(Proc, Proc)> {
     Some((a, b))
 }
 
-/// Tunggu sampai `cond` benar (maks 10 detik).
+/// Wait until `cond` is true (10 seconds at most).
 async fn wait_until(what: &str, mut cond: impl FnMut() -> bool) {
     let deadline = Instant::now() + Duration::from_secs(10);
     while !cond() {
         assert!(
             Instant::now() < deadline,
-            "tidak terjadi dalam 10 detik: {what}"
+            "did not happen within 10 seconds: {what}"
         );
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
 }
 
-/// Tulis lalu commit lewat koneksi pool sendiri (perubahan dari "luar" kedua proses).
+/// Write and commit through a separate pool connection (a change from "outside" both processes).
 async fn commit(site: &Site, sql: &str, args: &[Value]) {
     let mut tx = karat_db::Tx::new(site.pool.clone());
     karat_db::execute(&mut tx, sql, args).await.unwrap();
@@ -145,7 +146,7 @@ async fn commit(site: &Site, sql: &str, args: &[Value]) {
 }
 
 async fn title_label(ctx: &mut Ctx) -> String {
-    // Transaksi baru supaya snapshot REPEATABLE READ melihat commit terakhir (seperti request baru).
+    // A new transaction so that the REPEATABLE READ snapshot sees the last commit (like a new request).
     ctx.db.rollback_and_chain().await.unwrap();
     let meta = karat_meta::get_meta(ctx, "KT Simple").await.unwrap();
     meta.get_field("title")
@@ -154,10 +155,10 @@ async fn title_label(ctx: &mut Ctx) -> String {
         .to_owned()
 }
 
-/// Perubahan DocField di DB terlihat di proses B hanya setelah proses A memanggil `clear_doctype_cache`
-/// (`frappe.clear_cache(doctype=...)`), yang juga mengganti `metadata_version` bersama.
+/// A DocField change in the DB is visible in process B only after process A calls `clear_doctype_cache`
+/// (`frappe.clear_cache(doctype=...)`), which also replaces the shared `metadata_version`.
 #[tokio::test]
-async fn meta_diinvalidasi_lintas_proses() {
+async fn meta_invalidated_across_processes() {
     let _serial = SERIAL.lock().await;
     let Some((a, b)) = two_procs().await else {
         return;
@@ -178,15 +179,15 @@ async fn meta_diinvalidasi_lintas_proses() {
         );
 
         set_title_label(&a.site, "Judul S13").await;
-        // Tanpa invalidasi: L1 kedua proses masih memegang meta lama.
+        // Without invalidation: the L1 of both processes still holds the old meta.
         assert_eq!(title_label(&mut cb).await, "Title");
         let before = b.site.epochs.current(CacheKind::Meta);
         karat_meta::clear_doctype_cache(&mut ca, "KT Simple")
             .await
             .unwrap();
-        // Proses A langsung memuat ulang; B setelah pesan bus tiba.
+        // Process A reloads at once; B after the bus message arrives.
         assert_eq!(title_label(&mut ca).await, "Judul S13");
-        wait_until("epoch Meta B naik", || {
+        wait_until("Meta epoch on B goes up", || {
             b.site.epochs.current(CacheKind::Meta) > before
         })
         .await;
@@ -194,11 +195,8 @@ async fn meta_diinvalidasi_lintas_proses() {
         let form_b2 = karat_meta::get_form_meta(&mut cb, "KT Simple")
             .await
             .unwrap();
-        assert!(
-            !Arc::ptr_eq(&form_b, &form_b2),
-            "form meta B dibangun ulang"
-        );
-        // reset_metadata_version: nilai baru yang sama untuk kedua proses.
+        assert!(!Arc::ptr_eq(&form_b, &form_b2), "form meta on B is rebuilt");
+        // reset_metadata_version: the same new value for both processes.
         let version1 = karat_meta::metadata_version(&b.site).await.unwrap();
         assert_ne!(version1, version0);
         assert_eq!(version1.len(), 56);
@@ -229,10 +227,10 @@ async fn set_title_label(site: &Site, label: &str) {
     .await;
 }
 
-/// `clear_doctype_cache` menghapus kunci Redis yang memuat nama DocType (glob peka huruf), hash
-/// `doctype_cache_keys` field DocType itu, dan kunci DocType parent Table; kunci lain tetap.
+/// `clear_doctype_cache` deletes the Redis keys that contain the DocType name (case-sensitive glob), that DocType's
+/// field in the `doctype_cache_keys` hashes, and the keys of its Table parent DocType; other keys stay.
 #[tokio::test]
-async fn clear_doctype_cache_menghapus_kunci_redis() {
+async fn clear_doctype_cache_deletes_redis_keys() {
     let _serial = SERIAL.lock().await;
     let Some((a, _b)) = two_procs().await else {
         return;
@@ -255,7 +253,7 @@ async fn clear_doctype_cache_menghapus_kunci_redis() {
         .unwrap();
     let left = cache.get_keys("s13_uji").await.unwrap();
     let db = cache.db_name().to_owned();
-    // KT Parent punya field Table ke KT Child (`_clear_doctype_cache_from_redis` membersihkan parent juga).
+    // KT Parent has a Table field to KT Child (`_clear_doctype_cache_from_redis` clears the parent too).
     assert_eq!(
         left.iter()
             .map(String::as_str)
@@ -273,9 +271,9 @@ async fn clear_doctype_cache_menghapus_kunci_redis() {
     cache.hdel("workflow", &["s13_uji"]).await.unwrap();
 }
 
-/// Single dan `installed_apps`: L1 proses B dibuang lewat pesan bus dari proses A.
+/// Single and `installed_apps`: the L1 of process B is dropped through a bus message from process A.
 #[tokio::test]
-async fn single_dan_installed_apps_lintas_proses() {
+async fn single_and_installed_apps_across_processes() {
     let _serial = SERIAL.lock().await;
     let Some((a, b)) = two_procs().await else {
         return;
@@ -297,12 +295,15 @@ async fn single_dan_installed_apps_lintas_proses() {
         let cached = karat_db::singles::get_detached(&b.site, "KT Single")
             .await
             .unwrap();
-        assert!(Arc::ptr_eq(&before, &cached), "tanpa invalidasi: L1 lama");
+        assert!(
+            Arc::ptr_eq(&before, &cached),
+            "without invalidation: the old L1"
+        );
         let epoch = b.site.epochs.current(CacheKind::Singles);
         karat_db::singles::clear_cache(&a.site, "KT Single")
             .await
             .unwrap();
-        wait_until("epoch Singles B naik", || {
+        wait_until("Singles epoch on B goes up", || {
             b.site.epochs.current(CacheKind::Singles) > epoch
         })
         .await;
@@ -320,14 +321,14 @@ async fn single_dan_installed_apps_lintas_proses() {
         karat_db::globals::clear_installed_apps(&a.site)
             .await
             .unwrap();
-        wait_until("epoch InstalledApps B naik", || {
+        wait_until("InstalledApps epoch on B goes up", || {
             b.site.epochs.current(CacheKind::InstalledApps) > epoch
         })
         .await;
         let apps2 = karat_db::globals::installed_apps(&b.site, &mut cb.db)
             .await
             .unwrap();
-        assert!(!Arc::ptr_eq(&apps, &apps2), "dimuat ulang");
+        assert!(!Arc::ptr_eq(&apps, &apps2), "reloaded");
         cb.db.rollback_and_chain().await.unwrap();
     };
     run_then_restore(body, async {
@@ -342,10 +343,162 @@ async fn single_dan_installed_apps_lintas_proses() {
     .await;
 }
 
-/// Bus proses B putus lalu tersambung ulang: pesan selama putus tidak diketahui, jadi semua L1 B dikosongkan
-/// (epoch `All`) dan meta dimuat ulang.
+/// A request in process B whose transaction was already open when process A committed the change loads Single and
+/// `installed_apps` from its old read view. Those values must not be stored in B's L1 after the invalidation has
+/// arrived: the next request reads the new values (K-M6-111).
 #[tokio::test]
-async fn sambung_ulang_bus_mengosongkan_l1() {
+async fn old_transaction_does_not_fill_l1_after_invalidation() {
+    let _serial = SERIAL.lock().await;
+    let Some((a, b)) = two_procs().await else {
+        return;
+    };
+    let site_a = a.site.clone();
+    let body = async move {
+        let probe =
+            |doc: &karat_core::SingleDoc| doc.values.get("karat_s13_probe").cloned().flatten();
+        let mut old = b.ctx().await;
+        // The read view of this request forms here, before the commit of process A.
+        karat_db::sql(&mut old.db, "SELECT `name` FROM `tabUser` LIMIT 1", &[])
+            .await
+            .unwrap();
+        commit(
+            &a.site,
+            "INSERT INTO `tabSingles` (`doctype`, `field`, `value`) VALUES ('KT Single', 'karat_s13_probe', 'x')",
+            &[],
+        )
+        .await;
+        karat_db::singles::clear_cache(&a.site, "KT Single")
+            .await
+            .unwrap();
+        karat_db::globals::clear_installed_apps(&a.site)
+            .await
+            .unwrap();
+        // B has processed A's message once B's own message comes back.
+        assert!(b.sites.sync_buses(Duration::from_secs(10)).await);
+        let doc = karat_db::singles::get(&b.site, &mut old.db, "KT Single")
+            .await
+            .unwrap();
+        assert_eq!(probe(&doc), None, "old read view");
+        let apps = karat_db::globals::installed_apps(&b.site, &mut old.db)
+            .await
+            .unwrap();
+        old.db.rollback_and_chain().await.unwrap();
+        let mut new = b.ctx().await;
+        let doc = karat_db::singles::get(&b.site, &mut new.db, "KT Single")
+            .await
+            .unwrap();
+        assert_eq!(
+            probe(&doc).as_deref(),
+            Some("x"),
+            "L1 filled by the old read view"
+        );
+        let apps2 = karat_db::globals::installed_apps(&b.site, &mut new.db)
+            .await
+            .unwrap();
+        assert!(
+            !Arc::ptr_eq(&apps, &apps2),
+            "L1 filled by the old read view"
+        );
+        // A transaction opened after the invalidation fills the L1 as usual.
+        let again = karat_db::singles::get(&b.site, &mut new.db, "KT Single")
+            .await
+            .unwrap();
+        assert!(Arc::ptr_eq(&doc, &again));
+        new.db.rollback_and_chain().await.unwrap();
+    };
+    run_then_restore(body, async {
+        commit(
+            &site_a,
+            "DELETE FROM `tabSingles` WHERE `doctype` = 'KT Single' AND `field` = 'karat_s13_probe'",
+            &[],
+        )
+        .await;
+        karat_db::singles::clear_cache(&site_a, "KT Single").await.unwrap();
+    })
+    .await;
+}
+
+/// Form meta reads Client Script, Print Format, and Workflow through the request transaction. A form built from a read
+/// view older than the last invalidation is used by that request only; the next request builds it again (K-M6-111).
+#[tokio::test]
+async fn form_meta_from_old_transaction_not_stored() {
+    const NAME: &str = "KT Simple-karat-s111";
+    let _serial = SERIAL.lock().await;
+    let Some((a, b)) = two_procs().await else {
+        return;
+    };
+    let site_a = a.site.clone();
+    let body = async move {
+        let present = |f: &karat_meta::FormMeta| match f.asset("__custom_js") {
+            Some(karat_meta::Asset::Str(s)) => s.contains("karat_s111_probe"),
+            _ => panic!("__custom_js must be a string"),
+        };
+        let mut ca = a.ctx().await;
+        let mut old = b.ctx().await;
+        // The read view of this request forms here, before the commit of process A.
+        karat_db::sql(&mut old.db, "SELECT `name` FROM `tabUser` LIMIT 1", &[])
+            .await
+            .unwrap();
+        commit(
+            &a.site,
+            "INSERT INTO `tabClient Script` (`name`, `creation`, `modified`, `dt`, `view`, `enabled`, `script`) \
+             VALUES (?, NOW(6), NOW(6), 'KT Simple', 'Form', 1, '// karat_s111_probe')",
+            &[Value::from(NAME)],
+        )
+        .await;
+        karat_meta::clear_doctype_cache(&mut ca, "KT Simple")
+            .await
+            .unwrap();
+        ca.db.rollback_and_chain().await.unwrap();
+        assert!(b.sites.sync_buses(Duration::from_secs(10)).await);
+        let form = karat_meta::get_form_meta(&mut old, "KT Simple")
+            .await
+            .unwrap();
+        assert!(!present(&form), "old read view");
+        old.db.rollback_and_chain().await.unwrap();
+        let mut new = b.ctx().await;
+        let form = karat_meta::get_form_meta(&mut new, "KT Simple")
+            .await
+            .unwrap();
+        assert!(
+            present(&form),
+            "L1 filled with a form from the old read view"
+        );
+        // A transaction opened after the invalidation fills the L1: after the script is deleted without invalidation,
+        // the form stays.
+        new.db.rollback_and_chain().await.unwrap();
+        commit(
+            &a.site,
+            "DELETE FROM `tabClient Script` WHERE `name` = ?",
+            &[Value::from(NAME)],
+        )
+        .await;
+        let form = karat_meta::get_form_meta(&mut new, "KT Simple")
+            .await
+            .unwrap();
+        assert!(present(&form), "L1 is filled");
+        new.db.rollback_and_chain().await.unwrap();
+    };
+    run_then_restore(body, async {
+        commit(
+            &site_a,
+            "DELETE FROM `tabClient Script` WHERE `name` = ?",
+            &[Value::from(NAME)],
+        )
+        .await;
+        let mut ctx = ctx_for(&site_a).await;
+        karat_meta::clear_doctype_cache(&mut ctx, "KT Simple")
+            .await
+            .unwrap();
+        ctx.db.rollback_and_chain().await.unwrap();
+    })
+    .await;
+}
+
+/// The bus of process B drops and reconnects: messages during the gap are unknown, so all of B's L1 is emptied
+/// (epoch `All`) and meta is reloaded.
+#[tokio::test]
+async fn bus_reconnect_empties_l1() {
     let _serial = SERIAL.lock().await;
     let Some((_a, b)) = two_procs().await else {
         return;
@@ -358,19 +511,19 @@ async fn sambung_ulang_bus_mengosongkan_l1() {
     let connects = hub.stats().connects.load(Ordering::Relaxed);
     let all = b.site.epochs.current(CacheKind::All);
     kill_bus(&redis_url(&b.site), hub.bus_tag());
-    wait_until("bus B tersambung ulang", || {
+    wait_until("bus of B reconnected", || {
         hub.stats().connects.load(Ordering::Relaxed) > connects
     })
     .await;
     assert!(b.site.epochs.current(CacheKind::All) > all);
     let m3 = karat_meta::get_meta(&mut cb, "KT Simple").await.unwrap();
-    assert!(!Arc::ptr_eq(&m1, &m3), "L1 dikosongkan, meta dimuat ulang");
+    assert!(!Arc::ptr_eq(&m1, &m3), "L1 cleared, meta reloaded");
     cb.db.rollback_and_chain().await.unwrap();
 }
 
-/// State kelas A dibagi lewat Redis: setelan user disimpan proses A terbaca proses B.
+/// Class A state is shared through Redis: user settings saved by process A are read by process B.
 #[tokio::test]
-async fn user_settings_lintas_proses() {
+async fn user_settings_across_processes() {
     let _serial = SERIAL.lock().await;
     let Some((a, b)) = two_procs().await else {
         return;
@@ -394,7 +547,8 @@ async fn user_settings_lintas_proses() {
     cb.db.rollback_and_chain().await.unwrap();
 }
 
-/// `CLIENT KILL ID` untuk koneksi bus uji (`lib-ver` = `tag`), lewat RESP inline di koneksi TCP sendiri.
+/// `CLIENT KILL ID` for the test's bus connection (`lib-ver` = `tag`), through inline RESP on a separate TCP
+/// connection.
 fn kill_bus(url: &str, tag: &str) {
     let addr = url
         .trim_start_matches("redis://")
@@ -417,7 +571,7 @@ fn kill_bus(url: &str, tag: &str) {
     let line = list
         .lines()
         .find(|l| l.split(' ').any(|kv| kv == ver) && l.split(' ').any(|kv| kv == name))
-        .expect("koneksi bus uji ada di CLIENT LIST");
+        .expect("the test bus connection is in CLIENT LIST");
     let id = line
         .split(' ')
         .find_map(|kv| kv.strip_prefix("id="))

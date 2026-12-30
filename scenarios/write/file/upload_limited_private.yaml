@@ -1,14 +1,15 @@
-# Upload oleh user non-Administrator (FR-API-7, M4-D9, S10; files.md 7.2): `user_limited` lewat token API
-# (`Authorization: token`, K-G1-6), `user_perm` sebagai user lain.
-# - `handler.py:upload_file` (132-241): `check_write_permission` (izin `write` dokumen tujuan) lalu File di-`save()`
-#   dengan izin user: `File` DocPerm `All` create/write/delete, hook `core/doctype/file/file.py:has_permission`
-#   (1129-1166) per dokumen (pemilik, share, dokumen terlampir).
-# - Berkas privat tanpa dokumen: hanya pemiliknya. Berkas terlampir: izin dokumen terlampir (`read` untuk baca,
-#   `write` untuk tulis/hapus). `user_perm` dibatasi User Permission KT Simple (semua DocType), jadi KT Attach ber-`simple`
-#   `kt-simple-seed-2` tidak boleh dibaca/ditulisnya.
-# Ketergantungan Karat: hook `has_permission` File didaftarkan S11 (port `karat_doc::file::perm`); sebelum itu langkah
-# yang memeriksa izin dokumen File dijawab D-4 S-PERM-01 di Karat. Penyajian `/private/files` diuji S11 (`read/file`).
-# Oracle hidup (M4-D4 b, d): KT Attach `e2e-${uniq}` milik skenario, isi berkas memuat `${run_id}` (self-check: sisi B dedup ke berkas sisi A); semua dihapus.
+# Upload by a non-Administrator user (FR-API-7, M4-D9, S10; files.md 7.2): `user_limited` through an API token
+# (`Authorization: token`, K-G1-6), `user_perm` as the other user.
+# - `handler.py:upload_file` (132-241): `check_write_permission` (`write` permission on the target document), then the
+#   File is saved with `save()` and the user's permissions: `File` DocPerm `All` create/write/delete, hook
+#   `core/doctype/file/file.py:has_permission` (1129-1166) per document (owner, share, attached document).
+# - A private file without a document: only its owner. An attached file: the permission of the attached document (`read`
+#   to read, `write` to write/delete). `user_perm` is restricted by a User Permission on KT Simple (all DocTypes), so it
+#   may not read/write a KT Attach with `simple` `kt-simple-seed-2`.
+# Karat dependency: the File hook `has_permission` is registered in S11 (port `karat_doc::file::perm`); before that,
+# steps that check the document permission of a File are answered with D-4 S-PERM-01 in Karat. Serving `/private/files`
+# is tested in S11 (`read/file`). Live oracle (M4-D4 b, d): KT Attach `e2e-${uniq}` of the scenario, the file content
+# holds `${run_id}` (self-check: side B dedups to the file of side A); all are deleted.
 name: write/file/upload_limited_private
 milestone: M4
 vars:
@@ -16,7 +17,7 @@ vars:
 headers:
   Authorization: "token ktlimitedkey001:ktlimitedsec001"
 steps:
-  - name: dokumen KT Attach milik user_limited
+  - name: KT Attach document owned by user_limited
     request:
       method: POST
       path: /api/resource/KT Attach
@@ -24,7 +25,7 @@ steps:
     expect_same: [status]
     capture: { d: body.data.name }
 
-  - name: unggah privat terlampir
+  - name: attached private upload
     request:
       method: POST
       path: /api/method/upload_file
@@ -39,7 +40,7 @@ steps:
     fs_check:
       - { path: "private/files/${disk1}" }
 
-  - name: unggah privat tanpa dokumen
+  - name: private upload without a document
     request:
       method: POST
       path: /api/v2/method/upload_file
@@ -52,7 +53,7 @@ steps:
       f2: body.data.name
       disk2: { path: body.data.file_url, regex: '^/private/files/(.+)$' }
 
-  - name: unggah ke dokumen tanpa izin tulis
+  - name: upload to a document without write permission
     request:
       method: POST
       path: /api/method/upload_file
@@ -62,32 +63,32 @@ steps:
         fields: { doctype: KT Restricted, docname: kt4-restricted-1, is_private: 1 }
     expect_same: [status, body]
 
-  - name: pemilik membaca File terlampir
+  - name: the owner reads the attached File
     request: { method: GET, path: "/api/resource/File/${f1}" }
     expect_same: [status, body]
 
-  - name: getdoc dokumen memuat lampiran
+  - name: getdoc of the document holds the attachment
     request:
       method: GET
       path: /api/method/frappe.desk.form.load.getdoc
       query: { doctype: KT Attach, name: "${d}" }
     expect_same: [status, body]
 
-  - name: user_perm tidak bisa membaca File terlampir
+  - name: user_perm cannot read the attached File
     request:
       method: GET
       path: "/api/resource/File/${f1}"
       headers: { Authorization: "token ktpermkey000001:ktpermsec000001" }
     expect_same: [status, body]
 
-  - name: user_perm tidak bisa membaca File privat tanpa dokumen
+  - name: user_perm cannot read the private File without a document
     request:
       method: GET
       path: "/api/resource/File/${f2}"
       headers: { Authorization: "token ktpermkey000001:ktpermsec000001" }
     expect_same: [status, body]
 
-  - name: user_perm tidak bisa menghapus File terlampir
+  - name: user_perm cannot delete the attached File
     request:
       method: DELETE
       path: "/api/resource/File/${f1}"
@@ -96,13 +97,13 @@ steps:
     fs_check:
       - { path: "private/files/${disk1}" }
 
-  - name: pemilik menghapus File tanpa dokumen
+  - name: the owner deletes the File without a document
     request: { method: DELETE, path: "/api/resource/File/${f2}" }
     expect_same: [status, body]
     fs_check:
       - { path: "private/files/${disk2}", absent: true }
 
-  - name: hapus dokumen menghapus lampiran
+  - name: deleting the document deletes the attachments
     request: { method: DELETE, path: "/api/resource/KT Attach/${d}" }
     expect_same: [status, body]
     fs_check:

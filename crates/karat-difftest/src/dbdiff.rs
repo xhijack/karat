@@ -1,50 +1,56 @@
-//! dbdiff (H6) dan reset tabel dari DB pristine (H8), tahap S4 (docs/m3/plan.md M3-D13, docs/m3/suite.md 2.3–2.4).
+//! dbdiff (H6) and table reset from the pristine DB (H8), stage S4 (docs/m3/plan.md M3-D13, docs/m3/suite.md
+//! 2.3–2.4).
 //!
-//! **dbdiff skenario.** Setelah login setup, setiap sisi mengambil checksum semua tabel (`CHECKSUM TABLE`, termasuk
-//! objek `SEQUENCE`) lalu membuka transaksi `WITH CONSISTENT SNAPSHOT` hanya-baca ([`Snapshot`]). Setelah langkah
-//! terakhir, logout teardown, dan antrean job oracle idle, checksum diambil lagi. Untuk setiap tabel yang checksum-nya
-//! berubah, isi "sebelum" dibaca dari snapshot InnoDB (MVCC) dan isi "sesudah" dari koneksi biasa; selisihnya berupa
-//! multiset baris yang hilang (`removed`) dan yang muncul (`added`) ([`Delta`]). Baris sequence (non-transaksional)
-//! dibaca sebelum snapshot dibuka. Dengan selisih per sisi (bukan isi tabel penuh), dbdiff juga bermakna terhadap
-//! oracle yang tidak dipulihkan, dan selisih ditunjuk ke skenario yang membuatnya. Batas: tulisan klien lain di
-//! oracle hidup selama skenario ikut terlihat.
+//! **Scenario dbdiff.** After the setup login, each side takes the checksum of all tables (`CHECKSUM TABLE`,
+//!  including `SEQUENCE` objects) and then opens a read-only `WITH CONSISTENT SNAPSHOT` transaction ([`Snapshot`]).
+//!  After the last step, the teardown logout, and an idle oracle job queue, the checksums are taken again. For
+//!  every table whose checksum changed, the "before" content is read from the InnoDB snapshot (MVCC) and the
+//!  "after" content from a normal connection; the difference is a multiset of rows that disappeared (`removed`) and
+//!  that appeared (`added`) ([`Delta`]). Sequence rows (non-transactional) are read before the snapshot is opened.
+//!  With a difference per side (not the full table content), dbdiff is also meaningful against an oracle that was
+//!  not restored, and a difference points to the scenario that made it. Limit: writes by other clients on the live
+//!  oracle during the scenario are visible too.
 //!
-//! Kedua selisih lalu dinormalisasi seperti dump `db_check` ([`compare`]): dekripsi Fernet, aturan
-//! `scenarios/write/dbdiff.yaml` ([`Config`]), urutan H1 (`db::finish`), masker sisi, `volatile`, dan token
-//! berpasangan (`normalize_pair`). Syarat lulus: himpunan tabel berubah sama dan isinya sama.
+//! Both differences are then normalized like a `db_check` dump ([`compare`]): Fernet decryption, the rules of
+//! `scenarios/write/dbdiff.yaml` ([`Config`]), H1 order (`db::finish`), side masks, `volatile`, and paired tokens
+//! (`normalize_pair`). To pass, the set of changed tables and their content must be equal.
 //!
-//! **dbdiff penuh** ([`full`]): setelah suite, semua tabel yang checksum-nya beda antar kedua DB di-dump penuh dan
-//! dibandingkan dengan aturan yang sama (`karat-difftest dbdiff`).
+//! **Full dbdiff** ([`full`]): after the suite, all tables whose checksums differ between the two DBs are dumped in
+//!  full and compared with the same rules (`karat-difftest dbdiff`).
 //!
-//! **Reset sadar-skema** ([`reset_db`], M5 S2: customize.md H-C1, ci.md 7.2 O1): [`plan_reset`] (fungsi murni)
-//! membandingkan checksum dan sidik skema ([`crate::schema::SchemaDump`]) setiap tabel DB target dengan DB pristine di
-//! server MariaDB yang sama. Tabel berisi beda dikosongkan lalu diisi `INSERT … SELECT` dari pristine dalam satu
-//! transaksi; tabel berskema beda (DDL) dibangun ulang `DROP` + `CREATE TABLE … LIKE` + `INSERT … SELECT`; sequence
-//! `ALTER SEQUENCE … RESTART WITH` (`SETVAL` tidak bisa turun); tabel di luar pristine, tabel hilang, dan objek non-tabel
-//! gagal (pemanggil jatuh ke pemulihan penuh). Sesudahnya checksum dan sidik semua tabel wajib sama dengan pristine. Cache sisi dikosongkan pemanggil (runner): oracle `FLUSHALL` `redis-cache`
-//! ([`crate::oracle_jobs::flush_oracle_cache`]), Karat prefix `<db>|*` + `PUBLISH <db>|karat:invalidate
-//! {"kind":"all"}` ([`flush_karat_redis`], `karat-core/src/cache.rs`).
+//! **Schema-aware reset** ([`reset_db`], M5 S2: customize.md H-C1, ci.md 7.2 O1): [`plan_reset`] (a pure function)
+//!  compares the checksum and schema fingerprint ([`crate::schema::SchemaDump`]) of every table of the target DB
+//!  with the pristine DB on the same MariaDB server. Tables with different content are emptied and filled with
+//!  `INSERT … SELECT` from pristine in one transaction; tables with a different schema (DDL) are rebuilt with
+//!  `DROP` + `CREATE TABLE … LIKE` + `INSERT … SELECT`; sequences with `ALTER SEQUENCE … RESTART WITH` (`SETVAL`
+//!  cannot go down); `tab*` tables and `*_id_seq` sequences outside pristine (DocTypes created during a scenario,
+//!  M6 V8) are DROPped; other tables outside pristine, missing tables, and non-table objects fail (the caller falls
+//!  back to a full restore). Afterwards the checksum and fingerprint of every table must equal pristine. The caller
+//!  (the runner) clears the side's cache: oracle `FLUSHALL` of `redis-cache`
+//!  ([`crate::oracle_jobs::flush_oracle_cache`]), Karat prefix `<db>|*` +
+//!  `PUBLISH <db>|karat:invalidate {"kind":"all"}` ([`flush_karat_redis`], `karat-core/src/cache.rs`).
 
 use crate::db::{self, DbError, DumpRow};
 use crate::diff::{Labels, diff_opt, drift};
 use crate::normalize::{SideNorm, apply_volatile, mask_plain, normalize_pair};
+use crate::scenario::SeedRow;
 use crate::schema::SchemaDump;
 use indexmap::IndexMap;
 use regex::Regex;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
-use sqlx::Row;
 use sqlx::mysql::{MySqlConnectOptions, MySqlConnection};
+use sqlx::{Connection as _, Row};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::Path;
 
-/// Path aturan dbdiff relatif terhadap direktori skenario (bukan skenario: dilewati pemuat skenario).
+/// Path of the dbdiff rules relative to the scenario directory (not a scenario: the scenario loader skips it).
 pub const CONFIG_FILE: &str = "write/dbdiff.yaml";
 
-/// Pengganti nilai yang disamarkan aturan `mask_columns`/`mask_patterns`.
+/// Replacement for values masked by the rules `mask_columns`/`mask_patterns`.
 pub const MASK: &str = "<MASK>";
 
-/// Aturan `scenarios/write/dbdiff.yaml`: per tabel, kolom yang dibuang atau disamarkan, dan rujukannya.
+/// Rules of `scenarios/write/dbdiff.yaml`: per table, the columns that are dropped or masked, and their reference.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
@@ -52,33 +58,46 @@ pub struct Config {
     pub tables: IndexMap<String, TableRule>,
 }
 
-/// Aturan satu tabel. Setiap aturan wajib `reason` atau `deviation` (M3-D13: pengecualian merujuk DEV atau keputusan).
+/// Rule of one table. Every rule needs `reason` or `deviation` (M3-D13: an exception refers to a DEV or a
+/// decision).
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TableRule {
-    /// Tabel tidak dibandingkan sama sekali (juga tidak ikut himpunan tabel berubah).
+    /// The table is not compared at all (and is not part of the set of changed tables).
     #[serde(default)]
     pub exclude: bool,
-    /// Kolom dibuang dari kedua sisi.
+    /// Columns dropped from both sides.
     #[serde(default)]
     pub exclude_columns: Vec<String>,
-    /// Nilai tidak-NULL diganti [`MASK`] (ada/tidaknya nilai tetap dibandingkan).
+    /// Non-NULL values are replaced by [`MASK`] (whether there is a value is still compared).
     #[serde(default)]
     pub mask_columns: Vec<String>,
-    /// Kecocokan regex di kolom diganti [`MASK`].
+    /// Quoted-printable content: soft line breaks (`=\r\n`) are removed before `mask_patterns`. Their position follows
+    /// the length of the host, which differs between the sides. Only the column [`SOFT_BREAK_COLUMN`].
+    #[serde(default)]
+    pub join_soft_breaks: Vec<String>,
+    /// Regex matches in the column are replaced by [`MASK`].
     #[serde(default)]
     pub mask_patterns: IndexMap<String, Vec<String>>,
-    /// Token Fernet (`gAAAAA…`) di kolom ini didekripsi dengan `encryption_key` bersama (M3-D17, H7).
+    /// Fernet tokens (`gAAAAA…`) in this column are decrypted with the shared `encryption_key` (M3-D17, H7).
     #[serde(default)]
     pub decrypt: Vec<String>,
-    /// Token Fernet literal yang memang dibuat dengan kunci lain (fixture v5 `KT Types` `kt5-badtoken`,
-    /// `oracle/apps/karat_fixtures/karat_fixtures/seed.py:BADTOKEN`; `utils/password.py:decrypt` -> 417 di kedua sisi).
-    /// Token yang persis sama dengan salah satu nilai ini tidak didekripsi dan dibandingkan literal dengan sisi lain;
-    /// token lain yang gagal tetap dilaporkan, dan token terdaftar yang ternyata bisa didekripsi dilaporkan sebagai
-    /// aturan basi (G1 M5). Wajib bersama `decrypt`.
+    /// Literal Fernet tokens that were deliberately made with another key (fixture v5 `KT Types` `kt5-badtoken`,
+    /// `oracle/apps/karat_fixtures/karat_fixtures/seed.py:BADTOKEN`; `utils/password.py:decrypt` -> 417 on both sides).
+    /// A token that is exactly one of these values is not decrypted and is compared literally with the other side;
+    /// other tokens that fail are still reported, and a listed token that turns out to be decryptable is reported as a
+    /// stale rule (G1 M5). Requires `decrypt`.
     #[serde(default)]
     pub decrypt_invalid: Vec<String>,
-    /// Aturan yang hanya berlaku di dbdiff penuh (K14, hanya `tabSessions`; [`FullRule`]).
+    /// Lists that come from a Python `set` upstream are compared without order ([`sort_change_sets`]). Only the column
+    /// [`CHANGE_SET_COLUMN`].
+    #[serde(default)]
+    pub unordered_sets: Vec<String>,
+    /// Columns of child rows whose row order comes from a Python `set` upstream are compared as a multiset per
+    /// `parent` ([`sort_child_values`]). Only the tables and column lists in [`CHILD_SET_COLUMNS`].
+    #[serde(default)]
+    pub unordered_children: Vec<String>,
+    /// Rule that only applies in the full dbdiff (K14, only `tabSessions`; [`FullRule`]).
     #[serde(default)]
     pub full: Option<FullRule>,
     #[serde(default)]
@@ -87,22 +106,43 @@ pub struct TableRule {
     pub deviation: Option<String>,
 }
 
-/// Tabel yang boleh memakai [`TableRule::full`] (keputusan orchestrator K14: hanya `tabSessions`).
+/// The only table and column that may use [`TableRule::unordered_sets`].
+pub const CHANGE_SET_COLUMN: (&str, &str) = ("tabPermission Log", "changes");
+
+/// The only table and column that may use [`TableRule::join_soft_breaks`].
+pub const SOFT_BREAK_COLUMN: (&str, &str) = ("tabEmail Queue", "message");
+
+/// Tables and column lists that may use [`TableRule::unordered_children`] (K-M6-78, K-M6-88, K-M6-123). The list in
+/// the rules file must be exactly the same; other tables need a new decision.
+pub const CHILD_SET_COLUMNS: &[(&str, &[&str])] = &[
+    ("tabWorkflow Action Permitted Role", &["role"]),
+    (
+        "tabEmail Queue Recipient",
+        &["recipient", "status", "error"],
+    ),
+    (
+        "tabCommunication Link",
+        &["link_doctype", "link_name", "link_title"],
+    ),
+];
+
+/// Tables that may use [`TableRule::full`] (orchestrator decision K14: only `tabSessions`).
 pub const FULL_RULE_TABLES: &[&str] = &["tabSessions"];
 
-/// Aturan dbdiff penuh (K14, docs/m3/handoff-keputusan.md). `karat-difftest dbdiff` berjalan sebagai proses terpisah
-/// tanpa cookie skenario, jadi masker sisi runner (`<SID>`, `<SID_HASH>`, `<CLIENT_IP>` dari `tabUser.last_ip` setelah
-/// login setup) tidak tersedia untuk sesi yang tersisa di akhir suite. Setara masker skenario, hanya untuk
-/// `tabSessions`: kolom lain dan jumlah baris tetap dibandingkan.
+/// Rule of the full dbdiff (K14, docs/m3/handoff-keputusan.md). `karat-difftest dbdiff` runs as a separate process
+/// without the scenario cookies, so the runner's side masks (`<SID>`, `<SID_HASH>`, `<CLIENT_IP>` from
+/// `tabUser.last_ip` after the setup login) are not available for sessions that remain at the end of the suite.
+/// Equivalent to the scenario masks, only for `tabSessions`: other columns and the number of rows are still
+/// compared.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct FullRule {
-    /// Kolom acak per sisi → `<PREFIXn>`, bernomor per sisi menurut urutan baris (nilai sama → nomor sama). Kolom ini
-    /// tidak ikut menentukan urutan baris (`db::finish_neutral`), mis. `{ sid: SID }`.
+    /// Column that is random per side → `<PREFIXn>`, numbered per side by row order (equal value → equal number). The
+    /// column does not take part in the row order (`db::finish_neutral`), e.g. `{ sid: SID }`.
     #[serde(default)]
     pub number_columns: IndexMap<String, String>,
-    /// Key string tidak kosong di kolom teks JSON → `<PLACEHOLDER>`, mis. `{ sessiondata: { session_ip: CLIENT_IP } }`.
-    /// Hanya nilainya yang diganti; key lain, format teks, `null`, dan string kosong tetap dibandingkan.
+    /// Non-empty string key in a JSON text column → `<PLACEHOLDER>`, e.g. `{ sessiondata: { session_ip: CLIENT_IP } }`.
+    /// Only its value is replaced; other keys, the text format, `null`, and empty strings are still compared.
     #[serde(default)]
     pub json_keys: IndexMap<String, IndexMap<String, String>>,
 }
@@ -120,7 +160,7 @@ fn valid_placeholder(p: &str) -> bool {
 }
 
 impl Config {
-    /// Muat `<root>/write/dbdiff.yaml`; file tidak ada = tanpa aturan.
+    /// Load `<root>/write/dbdiff.yaml`; a missing file = no rules.
     pub fn load(root: &Path) -> Result<Self, String> {
         let path = root.join(CONFIG_FILE);
         match std::fs::read_to_string(&path) {
@@ -132,17 +172,18 @@ impl Config {
         }
     }
 
-    /// Masalah skema (untuk `--check`): nama tabel/kolom, regex, rujukan wajib, DEV terdaftar dan belum dicabut.
+    /// Schema problems (for `--check`): table/column names, regexes, the required reference, DEV registered and not
+    /// revoked.
     pub fn problems(&self, deviations_doc: Option<&str>) -> Vec<String> {
         let mut errs = Vec::new();
         for (table, r) in &self.tables {
             let at = format!("{CONFIG_FILE}: {table}");
             if !valid_ident(table) {
-                errs.push(format!("{at}: nama tabel tidak valid"));
+                errs.push(format!("{at}: invalid table name"));
             }
             let reason = r.reason.as_deref().filter(|s| !s.trim().is_empty());
             if reason.is_none() && r.deviation.is_none() {
-                errs.push(format!("{at}: wajib reason (tidak kosong) atau deviation"));
+                errs.push(format!("{at}: requires reason (not empty) or deviation"));
             }
             if let Some(dev) = &r.deviation {
                 check_dev(&at, dev, deviations_doc, &mut errs);
@@ -150,22 +191,44 @@ impl Config {
             let has_rule = r.exclude
                 || !r.exclude_columns.is_empty()
                 || !r.mask_columns.is_empty()
+                || !r.join_soft_breaks.is_empty()
                 || !r.mask_patterns.is_empty()
                 || !r.decrypt.is_empty()
+                || !r.unordered_sets.is_empty()
+                || !r.unordered_children.is_empty()
                 || r.full.as_ref().is_some_and(|f| !f.is_empty());
             if !has_rule {
-                errs.push(format!("{at}: tanpa aturan (exclude, exclude_columns, mask_columns, mask_patterns, decrypt, full)"));
+                errs.push(format!("{at}: no rule (exclude, exclude_columns, mask_columns, join_soft_breaks, mask_patterns, decrypt, unordered_sets, unordered_children, full)"));
+            }
+            for c in &r.unordered_sets {
+                if (table.as_str(), c.as_str()) != CHANGE_SET_COLUMN {
+                    errs.push(format!(
+                        "{at}: unordered_sets `{c}` is only for {}.{}",
+                        CHANGE_SET_COLUMN.0, CHANGE_SET_COLUMN.1
+                    ));
+                }
+            }
+            if !r.unordered_children.is_empty() {
+                child_set_problems(&at, table, &r.unordered_children, &mut errs);
+            }
+            for c in &r.join_soft_breaks {
+                if (table.as_str(), c.as_str()) != SOFT_BREAK_COLUMN {
+                    errs.push(format!(
+                        "{at}: join_soft_breaks `{c}` is only for {}.{}",
+                        SOFT_BREAK_COLUMN.0, SOFT_BREAK_COLUMN.1
+                    ));
+                }
             }
             if let Some(f) = &r.full {
                 full_rule_problems(&at, table, f, &mut errs);
             }
             if !r.decrypt_invalid.is_empty() && r.decrypt.is_empty() {
-                errs.push(format!("{at}: decrypt_invalid tanpa decrypt"));
+                errs.push(format!("{at}: decrypt_invalid without decrypt"));
             }
             for t in &r.decrypt_invalid {
                 if !t.starts_with("gAAAAA") || t.trim() != t {
                     errs.push(format!(
-                        "{at}: decrypt_invalid `{t}` bukan token Fernet (gAAAAA…)"
+                        "{at}: decrypt_invalid `{t}` is not a Fernet token (gAAAAA…)"
                     ));
                 }
             }
@@ -177,13 +240,13 @@ impl Config {
                 .chain(&r.decrypt);
             for c in cols {
                 if !valid_ident(c) {
-                    errs.push(format!("{at}: nama kolom `{c}` tidak valid"));
+                    errs.push(format!("{at}: invalid column name `{c}`"));
                 }
             }
             for (col, pats) in &r.mask_patterns {
                 if pats.is_empty() {
                     errs.push(format!(
-                        "{at}: mask_patterns.{col} kosong (pakai mask_columns)"
+                        "{at}: mask_patterns.{col} is empty (use mask_columns)"
                     ));
                 }
                 for p in pats {
@@ -191,7 +254,7 @@ impl Config {
                         Err(e) => errs.push(format!("{at}: mask_patterns.{col} `{p}`: {e}")),
                         Ok(re) if re.is_match("") => {
                             errs.push(format!(
-                                "{at}: mask_patterns.{col} `{p}` cocok dengan string kosong"
+                                "{at}: mask_patterns.{col} `{p}` matches the empty string"
                             ));
                         }
                         Ok(_) => {}
@@ -215,58 +278,78 @@ fn valid_ident(s: &str) -> bool {
     !s.is_empty() && !s.contains('`') && s.trim() == s
 }
 
-/// Validasi [`FullRule`]: hanya tabel [`FULL_RULE_TABLES`], tidak kosong, nama kolom/key/placeholder sah.
+/// `unordered_children` only for tables in [`CHILD_SET_COLUMNS`], with exactly the same column list.
+fn child_set_problems(at: &str, table: &str, columns: &[String], errs: &mut Vec<String>) {
+    let allowed = CHILD_SET_COLUMNS.iter().find(|(t, _)| *t == table);
+    let allowed = allowed.map_or(&[][..], |(_, columns)| columns);
+    let before = errs.len();
+    for c in columns.iter().filter(|c| !allowed.contains(&c.as_str())) {
+        let tables: Vec<&str> = CHILD_SET_COLUMNS.iter().map(|(t, _)| *t).collect();
+        errs.push(format!(
+            "{at}: unordered_children `{c}` is only for the columns listed in {}",
+            tables.join(", ")
+        ));
+    }
+    if errs.len() == before && columns != allowed {
+        errs.push(format!(
+            "{at}: unordered_children must be [{}]",
+            allowed.join(", ")
+        ));
+    }
+}
+
+/// Validation of [`FullRule`]: only tables in [`FULL_RULE_TABLES`], not empty, valid column/key/placeholder names.
 fn full_rule_problems(at: &str, table: &str, f: &FullRule, errs: &mut Vec<String>) {
     if !FULL_RULE_TABLES.contains(&table) {
         errs.push(format!(
-            "{at}: aturan full (K14) hanya untuk {}",
+            "{at}: full rule (K14) is only for {}",
             FULL_RULE_TABLES.join(", ")
         ));
     }
     if f.is_empty() {
         errs.push(format!(
-            "{at}: full tanpa aturan (number_columns, json_keys)"
+            "{at}: full without a rule (number_columns, json_keys)"
         ));
     }
     for (col, ph) in &f.number_columns {
         if !valid_ident(col) {
-            errs.push(format!("{at}: full.number_columns `{col}` tidak valid"));
+            errs.push(format!("{at}: invalid full.number_columns `{col}`"));
         }
         if !valid_placeholder(ph) {
             errs.push(format!(
-                "{at}: full.number_columns.{col} `{ph}` bukan nama placeholder (A-Z, _)"
+                "{at}: full.number_columns.{col} `{ph}` is not a placeholder name (A-Z, _)"
             ));
         }
     }
     for (col, keys) in &f.json_keys {
         if !valid_ident(col) {
-            errs.push(format!("{at}: full.json_keys `{col}` tidak valid"));
+            errs.push(format!("{at}: invalid full.json_keys `{col}`"));
         }
         if keys.is_empty() {
-            errs.push(format!("{at}: full.json_keys.{col} kosong"));
+            errs.push(format!("{at}: full.json_keys.{col} is empty"));
         }
         for (k, ph) in keys {
             if k.is_empty() || k.contains(['"', '\\']) {
-                errs.push(format!("{at}: full.json_keys.{col} key `{k}` tidak valid"));
+                errs.push(format!("{at}: full.json_keys.{col} key `{k}` is invalid"));
             }
             if !valid_placeholder(ph) {
                 errs.push(format!(
-                    "{at}: full.json_keys.{col}.{k} `{ph}` bukan nama placeholder (A-Z, _)"
+                    "{at}: full.json_keys.{col}.{k} `{ph}` is not a placeholder name (A-Z, _)"
                 ));
             }
         }
     }
 }
 
-/// Rujukan `DEV-n` di aturan: format, ada di tabel `docs/deviations.md`, belum dicabut (sama dengan `--check`
-/// skenario).
+/// A `DEV-n` reference in a rule: format, present in the table of `docs/deviations.md`, not revoked (the same as
+/// `--check` of scenarios).
 fn check_dev(at: &str, dev: &str, doc: Option<&str>, errs: &mut Vec<String>) {
     let valid = dev
         .strip_prefix("DEV-")
         .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
     if !valid {
         errs.push(format!(
-            "{at}: deviation `{dev}` tidak valid (format DEV-<n>)"
+            "{at}: deviation `{dev}` is invalid (format DEV-<n>)"
         ));
         return;
     }
@@ -276,11 +359,11 @@ fn check_dev(at: &str, dev: &str, doc: Option<&str>, errs: &mut Vec<String>) {
     let cell = format!("| {dev} |");
     match doc.lines().find(|l| l.trim_start().starts_with(&cell)) {
         None => errs.push(format!(
-            "{at}: deviation `{dev}` tidak ada di docs/deviations.md"
+            "{at}: deviation `{dev}` not found in docs/deviations.md"
         )),
         Some(row) if row.to_lowercase().contains("dicabut") => {
             errs.push(format!(
-                "{at}: deviation `{dev}` sudah dicabut di docs/deviations.md"
+                "{at}: deviation `{dev}` is already revoked in docs/deviations.md"
             ));
         }
         Some(_) => {}
@@ -289,17 +372,17 @@ fn check_dev(at: &str, dev: &str, doc: Option<&str>, errs: &mut Vec<String>) {
 
 // --- Checksum -----------------------------------------------------------------------------------------------------
 
-/// Checksum semua tabel satu DB: `BASE TABLE` dan `SEQUENCE` (`CHECKSUM TABLE`, isi-saja, tidak bergantung urutan
-/// fisik; suite.md 3.2). `None` = server tidak memberi checksum.
+/// Checksums of all tables of one DB: `BASE TABLE` and `SEQUENCE` (`CHECKSUM TABLE`, content only, independent of
+/// the physical order; suite.md 3.2). `None` = the server gives no checksum.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Checksums {
     pub tables: BTreeMap<String, Option<i64>>,
-    /// Nama objek `SEQUENCE` (subset `tables`).
+    /// Names of `SEQUENCE` objects (a subset of `tables`).
     pub sequences: BTreeSet<String>,
 }
 
 impl Checksums {
-    /// Tabel yang checksum-nya berbeda di `other`, atau hanya ada di salah satu.
+    /// Tables whose checksum differs in `other`, or that exist on only one side.
     pub fn changed(&self, other: &Checksums) -> BTreeSet<String> {
         let mut out = BTreeSet::new();
         for (t, c) in &self.tables {
@@ -323,7 +406,7 @@ pub(crate) fn quote(name: &str) -> Result<String, DbError> {
     Ok(format!("`{name}`"))
 }
 
-/// Checksum semua tabel di `schema` (`None` = `DATABASE()` koneksi).
+/// Checksums of all tables in `schema` (`None` = `DATABASE()` of the connection).
 pub async fn checksum_all(
     conn: &mut MySqlConnection,
     schema: Option<&str>,
@@ -333,7 +416,7 @@ pub async fn checksum_all(
         None => sqlx::query_scalar::<_, Option<String>>("SELECT DATABASE()")
             .fetch_one(&mut *conn)
             .await?
-            .ok_or_else(|| DbError::NoTable("(koneksi tanpa database)".into()))?,
+            .ok_or_else(|| DbError::NoTable("(connection without a database)".into()))?,
     };
     let list: Vec<(String, String)> = sqlx::query_as(
         "SELECT TABLE_NAME, TABLE_TYPE FROM information_schema.TABLES \
@@ -377,29 +460,30 @@ pub async fn checksum_all(
     Ok(out)
 }
 
-// --- dbdiff skenario -------------------------------------------------------------------------------------------------
+// --- scenario dbdiff
+//  ---------------------------------------------------------------------------------------------
 
-/// Perlakuan tabel non-transaksional (MyISAM, Aria; W4, ci.md 2.4/7.6) di dbdiff skenario: `DIFFTEST_MYISAM`.
+/// How the scenario dbdiff treats non-transactional tables (MyISAM, Aria; W4, ci.md 2.4/7.6): `DIFFTEST_MYISAM`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum MyisamMode {
-    /// Jalan kembali (`DIFFTEST_MYISAM=report`, bawaan sampai M5 S9): selisih tabel non-transaksional dihitung dengan
-    /// benar tetapi hanya dilaporkan ([`Delta::report`], [`compare_report`]; baris `difftest:myisam laporan` ditulis
-    /// runner/CI S3), tidak menggagalkan.
+    /// The way back (`DIFFTEST_MYISAM=report`, default until M5 S9): the difference of non-transactional tables is
+    /// computed correctly but only reported ([`Delta::report`], [`compare_report`]; the runner/CI S3 writes the line
+    /// `difftest:myisam report`), it does not fail the run.
     Report,
-    /// Bawaan sejak M5 S9 (W4 dibalik sesudah aturan Error Log S9, M5-D3, paling lambat G2): selisihnya ikut
-    /// [`Delta::tables`] dan [`compare`] (bergerbang).
+    /// Default since M5 S9 (W4 reversed after the Error Log rule of S9, M5-D3, G2 at the latest): the difference is
+    /// part of [`Delta::tables`] and [`compare`] (gated).
     #[default]
     Gate,
 }
 
 impl MyisamMode {
-    /// `DIFFTEST_MYISAM` (`gate`/kosong = [`MyisamMode::Gate`], `report`); nilai lain galat.
+    /// `DIFFTEST_MYISAM` (`gate`/empty = [`MyisamMode::Gate`], `report`); any other value is an error.
     pub fn from_env() -> Result<MyisamMode, DbError> {
         Self::parse(std::env::var("DIFFTEST_MYISAM").ok().as_deref())
     }
 
-    /// Nama mode seperti nilai `DIFFTEST_MYISAM` (`gate`/`report`): kunci ringkasan `myisam_mode` dan teks baris
-    /// `difftest:myisam` (handoff-wave2 bagian 9 butir 6, G2-fix-c).
+    /// Mode name as in the value of `DIFFTEST_MYISAM` (`gate`/`report`): the summary key `myisam_mode` and the text of
+    /// the line `difftest:myisam` (handoff-wave2 section 9 item 6, G2-fix-c).
     pub fn key(self) -> &'static str {
         match self {
             MyisamMode::Report => "report",
@@ -413,34 +497,35 @@ impl MyisamMode {
             "report" => Ok(MyisamMode::Report),
             other => Err(DbError::SiteConfig {
                 path: "DIFFTEST_MYISAM".into(),
-                msg: format!("nilai `{other}` tidak dikenal (report, gate)"),
+                msg: format!("unknown value `{other}` (report, gate)"),
             }),
         }
     }
 }
 
-/// Keadaan "sebelum" satu sisi: checksum, baris sequence dan tabel non-transaksional, dan koneksi bertransaksi
-/// snapshot konsisten.
+/// The "before" state of one side: checksums, rows of sequences and non-transactional tables, and a connection with
+/// a consistent snapshot transaction.
 pub struct Snapshot {
     conn: MySqlConnection,
     before: Checksums,
-    /// Isi "sebelum" yang dibaca saat `begin`, di luar transaksi snapshot: sequence (non-transaksional) dan tabel dasar
-    /// ber-engine selain InnoDB (W4: `START TRANSACTION WITH CONSISTENT SNAPSHOT` tidak berlaku untuk MyISAM, jadi
-    /// dibaca dari snapshot pun isinya "sesudah", ci.md 3.6).
+    /// The "before" content that is read in `begin`, outside the snapshot transaction: sequences (non-transactional)
+    /// and base tables with an engine other than InnoDB (W4: `START TRANSACTION WITH CONSISTENT SNAPSHOT` does not
+    /// apply to MyISAM, so even when read from the snapshot their content is "after", ci.md 3.6).
     pre_rows: BTreeMap<String, Vec<DumpRow>>,
-    /// Tabel dasar non-transaksional (subset `pre_rows`).
+    /// Non-transactional base tables (a subset of `pre_rows`).
     non_tx: BTreeSet<String>,
     mode: MyisamMode,
 }
 
 impl Snapshot {
-    /// Checksum awal, baris sequence dan tabel non-transaksional, lalu `START TRANSACTION WITH CONSISTENT SNAPSHOT,
-    /// READ ONLY`. Mode tabel non-transaksional dari `DIFFTEST_MYISAM` ([`MyisamMode::from_env`]).
+    /// Initial checksums, rows of sequences and non-transactional tables, then
+    /// `START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY`. The mode for non-transactional tables comes from
+    /// `DIFFTEST_MYISAM` ([`MyisamMode::from_env`]).
     pub async fn begin(opts: &MySqlConnectOptions) -> Result<Self, DbError> {
         Self::begin_with(opts, MyisamMode::from_env()?).await
     }
 
-    /// [`Snapshot::begin`] dengan mode eksplisit.
+    /// [`Snapshot::begin`] with an explicit mode.
     pub async fn begin_with(opts: &MySqlConnectOptions, mode: MyisamMode) -> Result<Self, DbError> {
         let mut conn = db::connect(opts).await?;
         let before = checksum_all(&mut conn, None).await?;
@@ -468,16 +553,20 @@ impl Snapshot {
         })
     }
 
-    /// Tabel non-transaksional yang isinya dibaca saat `begin`.
+    /// Non-transactional tables whose content is read in `begin`.
     pub fn non_transactional(&self) -> &BTreeSet<String> {
         &self.non_tx
     }
 
-    /// Selisih "sebelum" → keadaan sekarang di `after` (koneksi autocommit ke DB yang sama). Snapshot ditutup.
-    /// Tabel non-transaksional masuk [`Delta::tables`] (mode `Gate`) atau [`Delta::report`] (mode `Report`).
+    /// Difference from "before" → the current state in `after` (an autocommit connection to the same DB). The snapshot
+    /// is closed. Non-transactional tables go into [`Delta::tables`] (mode `Gate`) or [`Delta::report`] (mode
+    /// `Report`).
     pub async fn finish(mut self, after: &mut MySqlConnection) -> Result<Delta, DbError> {
         let now = checksum_all(after, None).await?;
-        let mut delta = Delta::default();
+        let mut delta = Delta {
+            lifecycle: table_lifecycle(&self.before, &now),
+            ..Delta::default()
+        };
         for t in self.before.changed(&now) {
             let before = match self.pre_rows.remove(&t) {
                 Some(rows) => rows,
@@ -503,16 +592,34 @@ impl Snapshot {
     }
 }
 
-/// Selisih isi DB satu sisi selama satu skenario, per tabel yang checksum-nya berubah.
+/// Difference of the DB content of one side during one scenario, per table whose checksum changed.
 #[derive(Debug, Clone, Default)]
 pub struct Delta {
     pub tables: BTreeMap<String, TableDelta>,
-    /// Tabel non-transaksional dalam mode [`MyisamMode::Report`]: selisihnya benar tetapi hanya dilaporkan
-    /// ([`compare_report`]), tidak ikut [`compare`].
+    /// Non-transactional tables in mode [`MyisamMode::Report`]: the difference is correct but only reported
+    /// ([`compare_report`]), it is not part of [`compare`].
     pub report: BTreeMap<String, TableDelta>,
+    /// Tables and sequences that were created or disappeared during the scenario (`new tabX`, `missing tabY`). Compared
+    /// on their own: a new table without rows has an empty content difference, so [`compare`] does not see it in
+    /// [`Delta::tables`].
+    pub lifecycle: BTreeSet<String>,
 }
 
-/// Multiset baris yang hilang dan yang muncul (baris yang diubah = satu `removed` + satu `added`).
+/// Tables that only exist after (`new`) or only before (`missing`) the scenario.
+pub(crate) fn table_lifecycle(before: &Checksums, now: &Checksums) -> BTreeSet<String> {
+    let only = |a: &Checksums, b: &Checksums, what: &str| {
+        a.tables
+            .keys()
+            .filter(|t| !b.tables.contains_key(*t))
+            .map(|t| format!("{what} {t}"))
+            .collect::<Vec<_>>()
+    };
+    let mut out: BTreeSet<String> = only(now, before, "new").into_iter().collect();
+    out.extend(only(before, now, "missing"));
+    out
+}
+
+/// Multiset of rows that disappeared and appeared (a changed row = one `removed` + one `added`).
 #[derive(Debug, Clone, Default)]
 pub struct TableDelta {
     pub removed: Vec<DumpRow>,
@@ -550,9 +657,9 @@ impl TableDelta {
     }
 }
 
-/// Bandingkan selisih kedua sisi; kembalikan baris laporan (kosong = lulus). `norms` = state masker/token sisi
-/// (salinan dari runner; placeholder baru ditambahkan di sini, untuk legenda laporan), `key` = `encryption_key` untuk
-/// aturan `decrypt`, `tol` = batas pergeseran timestamp dalam detik ([`compare_paired`]).
+/// Compare the differences of both sides; returns report lines (empty = pass). `norms` = the mask/token state of
+/// the sides (copies from the runner; new placeholders are added here, for the report legend), `key` =
+/// `encryption_key` for the `decrypt` rule, `tol` = the limit on timestamp drift in seconds ([`compare_paired`]).
 pub fn compare(
     deltas: [&Delta; 2],
     cfg: &Config,
@@ -576,13 +683,30 @@ pub fn compare(
     ] {
         if !only.is_empty() {
             lines.push(format!(
-                "dbdiff: tabel berubah hanya di {label}: {}",
+                "dbdiff: tables changed only in {label}: {}",
                 only.join(", ")
             ));
         }
     }
+    let born = |d: &Delta| -> BTreeSet<String> {
+        d.lifecycle
+            .iter()
+            .filter(|e| !e.split_once(' ').is_some_and(|(_, t)| cfg.excluded(t)))
+            .cloned()
+            .collect()
+    };
+    let (la, lb) = (born(deltas[0]), born(deltas[1]));
+    for (label, mine, other) in [(labels.a, &la, &lb), (labels.b, &lb, &la)] {
+        for e in mine.difference(other) {
+            lines.push(format!("dbdiff: table {e} only in {label}"));
+        }
+    }
     let union: BTreeSet<String> = ca.union(&cb).cloned().collect();
     let [na, nb] = norms;
+    let [ta, tb] = delta_timed_digit_evidence(deltas, cfg);
+    let [fa, fb] = delta_digit_file_evidence(deltas, cfg);
+    na.add_digit_evidence(ta.into_iter().chain(fa));
+    nb.add_digit_evidence(tb.into_iter().chain(fb));
     let empty = TableDelta::default();
     let side = |d: &Delta, norm: &mut SideNorm, lines: &mut Vec<String>| {
         let mut obj = Map::new();
@@ -609,9 +733,9 @@ pub fn compare(
     lines
 }
 
-/// Mode laporan W4 ([`MyisamMode::Report`]): bandingkan [`Delta::report`] kedua sisi dengan aturan yang sama dengan
-/// [`compare`]. Baris yang dihasilkan informatif (runner/CI S3 mencatatnya sebagai `difftest:myisam laporan`), tidak
-/// menggagalkan skenario. Kosong bila tidak ada tabel non-transaksional yang berubah atau selisihnya sama.
+/// Report mode of W4 ([`MyisamMode::Report`]): compare [`Delta::report`] of both sides with the same rules as
+/// [`compare`]. The resulting lines are informative (the runner/CI S3 records them as `difftest:myisam report`),
+/// they do not fail the scenario. Empty when no non-transactional table changed or the differences are equal.
 pub fn compare_report(
     deltas: [&Delta; 2],
     cfg: &Config,
@@ -628,21 +752,22 @@ pub fn compare_report(
     }
     let as_tables = |d: &Delta| Delta {
         tables: d.report.clone(),
-        report: BTreeMap::new(),
+        ..Delta::default()
     };
     let (a, b) = (as_tables(deltas[0]), as_tables(deltas[1]));
     compare([&a, &b], cfg, norms, key, labels, tol)
         .into_iter()
-        .map(|l| format!("myisam laporan: {l}"))
+        .map(|l| format!("myisam report: {l}"))
         .collect()
 }
 
-/// Token berpasangan ([`normalize_pair`]) lalu bandingkan; bila isinya sama, periksa pergeseran timestamp pada nilai
-/// sebelum token (temuan review L7-05). `normalize_pair` mempertahankan literal hanya untuk token yang muncul di kedua
-/// sisi, jadi dua datetime berbeda di posisi sejajar sama-sama menjadi `<TSn>`; tanpa cek ini datetime yang hanya
-/// dilihat dbdiff (mis. `posting_dt` kiriman klien yang disimpan apa adanya, `model/document.py:get_valid_dict` dan
-/// `db_insert`, atau `tabUser.last_login`) boleh bergeser berapa pun. Sama dengan `expect_same`/`db_check` di runner
-/// (`diff::drift`, batas `ts_tolerance` skenario, bawaan 300 detik). Baris sejajar karena urutan H1 diawali `creation`.
+/// Paired tokens ([`normalize_pair`]), then compare; when the content is equal, check the timestamp drift on the
+/// values before tokenization (review finding L7-05). `normalize_pair` keeps a literal only for a token that occurs
+/// on both sides, so two different datetimes in aligned positions both become `<TSn>`; without this check a
+/// datetime that only dbdiff sees (e.g. a client-sent `posting_dt` that is stored as is,
+/// `model/document.py:get_valid_dict` and `db_insert`, or `tabUser.last_login`) could drift by any amount. The same
+/// as `expect_same`/`db_check` in the runner (`diff::drift`, limit `ts_tolerance` of the scenario, default 300
+/// seconds). The rows are aligned because the H1 order starts with `creation`.
 fn compare_paired(
     path: &str,
     mut va: Value,
@@ -661,15 +786,16 @@ fn compare_paired(
     Ok(lines)
 }
 
-/// Jenis dbdiff yang memanggil [`prepare_rows`]: aturan [`TableRule::full`] hanya untuk dbdiff penuh.
+/// The kind of dbdiff that calls [`prepare_rows`]: the rule [`TableRule::full`] is only for the full dbdiff.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Scope {
     Scenario,
     Full,
 }
 
-/// Baris satu sisi → array ternormalisasi tahap sisi: dekripsi, aturan tabel, (dbdiff penuh: key JSON → placeholder),
-/// urutan H1 (dbdiff penuh: tanpa kolom bernomor), (dbdiff penuh: kolom bernomor), masker sisi, `volatile`.
+/// Rows of one side → an array normalized at the side stage: decryption, table rules, (full dbdiff: JSON keys →
+/// placeholders), H1 order (full dbdiff: without numbered columns), (full dbdiff: numbered columns), side masks,
+/// `volatile`.
 fn prepare_rows(
     rows: &[DumpRow],
     rule: Option<&TableRule>,
@@ -708,7 +834,8 @@ fn prepare_rows(
     v
 }
 
-/// [`FullRule::json_keys`]: nilai string tidak kosong key JSON di kolom teks → `<PLACEHOLDER>` (teks lain tetap).
+/// [`FullRule::json_keys`]: a non-empty string value of a JSON key in a text column → `<PLACEHOLDER>` (the rest of
+/// the text stays).
 fn apply_json_keys(rows: &mut [DumpRow], f: &FullRule) {
     let res: Vec<(&String, Regex, String)> = f
         .json_keys
@@ -733,8 +860,8 @@ fn apply_json_keys(rows: &mut [DumpRow], f: &FullRule) {
     }
 }
 
-/// [`FullRule::number_columns`]: nilai kolom → `<PREFIXn>` menurut urutan baris yang sudah diurutkan (nilai sama →
-/// nomor sama, per kolom, per sisi). `null` tetap `null`.
+/// [`FullRule::number_columns`]: column value → `<PREFIXn>` by the order of the sorted rows (equal value →
+/// equal number, per column, per side). `null` stays `null`.
 fn number_columns(v: &mut Value, f: &FullRule) {
     let Value::Array(rows) = v else { return };
     for (col, prefix) in &f.number_columns {
@@ -752,8 +879,160 @@ fn number_columns(v: &mut Value, f: &FullRule) {
     }
 }
 
-/// Terapkan aturan tabel ke baris (urutan: dekripsi, buang kolom, masker kolom, masker pola). Token yang persis sama
-/// dengan [`TableRule::decrypt_invalid`] tidak didekripsi (literal); semua kegagalan dekripsi lain dilaporkan lewat `note`.
+/// End of the JSON value that starts at `i` (the caller has already made sure that the text is valid JSON).
+fn json_value_end(b: &[u8], i: usize) -> Option<usize> {
+    let (mut depth, mut at) = (0usize, i);
+    loop {
+        match *b.get(at)? {
+            b'"' => {
+                at += 1;
+                while *b.get(at)? != b'"' {
+                    at += if b[at] == b'\\' { 2 } else { 1 };
+                }
+            }
+            b'{' | b'[' => depth += 1,
+            b'}' | b']' => depth = depth.checked_sub(1)?,
+            b',' | b':' | b' ' | b'\n' | b'\r' | b'\t' => {
+                at += 1;
+                continue;
+            }
+            _ => {
+                while !matches!(
+                    b.get(at + 1),
+                    None | Some(b',' | b'}' | b']' | b' ' | b'\n' | b'\r' | b'\t')
+                ) {
+                    at += 1;
+                }
+            }
+        }
+        at += 1;
+        if depth == 0 {
+            return Some(at);
+        }
+    }
+}
+
+/// Value ranges inside the object or array that starts at `i`: the key (raw text, empty for arrays) and the value
+/// range.
+fn json_children(text: &str, i: usize) -> Option<Vec<(&str, std::ops::Range<usize>)>> {
+    let b = text.as_bytes();
+    let object = b.get(i) == Some(&b'{');
+    let skip = |mut at: usize| {
+        while matches!(b.get(at), Some(b' ' | b'\n' | b'\r' | b'\t' | b',' | b':')) {
+            at += 1;
+        }
+        at
+    };
+    let (mut out, mut at) = (Vec::new(), skip(i + 1));
+    while !matches!(b.get(at)?, b'}' | b']') {
+        let mut key = "";
+        if object {
+            let end = json_value_end(b, at)?;
+            key = text.get(at..end)?;
+            at = skip(end);
+        }
+        let end = json_value_end(b, at)?;
+        out.push((key, at..end));
+        at = skip(end);
+    }
+    Some(out)
+}
+
+/// `Permission Log.changes` = `as_json({"from": .., "to": ..})`. When a document is changed, the lists of child
+/// rows on both sides of it come from the difference of two `set`s
+/// (`core/doctype/permission_log/permission_log.py:get_changes_diff` 110-111:
+/// `[dict(i) for i in previous - current]`), so their order is random per Python process. The elements of those
+/// lists are sorted by their text: compared as a multiset, and the rest of the text (separators, indentation, keys,
+/// values) must still be equal. New and deleted documents write the list as is (`get_changes`, the other side is
+/// `""`), so their order is not touched. `None` = nothing was sorted.
+fn sort_change_sets(text: &str) -> Option<String> {
+    serde_json::from_str::<serde::de::IgnoredAny>(text).ok()?;
+    let sides = json_children(text, text.find(|c: char| !c.is_ascii_whitespace())?)?;
+    let side = |name: &str| {
+        let (_, r) = sides.iter().find(|(k, _)| *k == name)?;
+        text[r.start..]
+            .starts_with('{')
+            .then(|| json_children(text, r.start))?
+    };
+    let (from, to) = (side("\"from\"")?, side("\"to\"")?);
+    let is_list = |r: &std::ops::Range<usize>| text[r.start..].starts_with('[');
+    let mut lists: Vec<usize> = Vec::new();
+    for (key, a) in from.iter().filter(|(_, r)| is_list(r)) {
+        if let Some((_, b)) = to.iter().find(|(k, r)| k == key && is_list(r)) {
+            lists.extend([a.start, b.start]);
+        }
+    }
+    lists.sort_unstable();
+    let (mut out, mut done) = (String::with_capacity(text.len()), 0);
+    for start in lists {
+        let slots = json_children(text, start)?;
+        if !slots.iter().all(|(_, r)| text[r.start..].starts_with('{')) {
+            continue;
+        }
+        let mut items: Vec<&str> = slots.iter().map(|(_, r)| &text[r.clone()]).collect();
+        items.sort_unstable();
+        for ((_, slot), item) in slots.iter().zip(items) {
+            out.push_str(&text[done..slot.start]);
+            out.push_str(item);
+            done = slot.end;
+        }
+    }
+    (done > 0).then(|| out + &text[done..])
+}
+
+/// Join quoted-printable lines. A line that ends with `==` is a MIME boundary, not a soft line break.
+fn join_soft_breaks(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for line in text.split_inclusive('\n') {
+        let body = line.trim_end_matches(['\r', '\n']);
+        match body.strip_suffix('=') {
+            Some(rest) if !rest.ends_with('=') => out.push_str(rest),
+            _ => out.push_str(line),
+        }
+    }
+    out
+}
+
+/// Sort the content of the columns `cols` among child rows with the same `parent`: the smallest content goes to the
+/// smallest `idx`. The `cols` columns of one row move together. Other columns (`idx`, `parent`, `name`) are not
+/// moved and are still compared, so only the order within one parent is ignored.
+fn sort_child_values(rows: &mut [DumpRow], cols: &[String]) {
+    let mut groups: BTreeMap<String, Vec<usize>> = BTreeMap::new();
+    for (i, row) in rows.iter().enumerate() {
+        let parent = row.values.get("parent").map(Value::to_string);
+        groups
+            .entry(parent.unwrap_or_default())
+            .or_default()
+            .push(i);
+    }
+    for mut at in groups.into_values() {
+        at.sort_by_key(|&i| rows[i].key.idx);
+        let mut contents: Vec<Vec<Option<Value>>> = at
+            .iter()
+            .map(|&i| {
+                cols.iter()
+                    .map(|c| rows[i].values.get(c).cloned())
+                    .collect()
+            })
+            .collect();
+        contents.sort_by_cached_key(|row| {
+            row.iter()
+                .map(|v| v.as_ref().map(Value::to_string))
+                .collect::<Vec<_>>()
+        });
+        for (i, content) in at.into_iter().zip(contents) {
+            for (col, value) in cols.iter().zip(content) {
+                if let (Some(cell), Some(value)) = (rows[i].values.get_mut(col), value) {
+                    *cell = value;
+                }
+            }
+        }
+    }
+}
+
+/// Apply the table rules to the rows (order: decryption, unordered lists, dropped columns, column masks, pattern
+/// masks). A token that is exactly one of [`TableRule::decrypt_invalid`] is not decrypted (literal); every other
+/// decryption failure is reported through `note`.
 pub fn apply_rule(
     rows: &mut [DumpRow],
     r: &TableRule,
@@ -770,6 +1049,9 @@ pub fn apply_rule(
             )
         })
         .collect();
+    if !r.unordered_children.is_empty() {
+        sort_child_values(rows, &r.unordered_children);
+    }
     for (i, row) in rows.iter_mut().enumerate() {
         for col in &r.decrypt {
             if let Some(Value::String(s)) = row.values.get_mut(col)
@@ -777,16 +1059,23 @@ pub fn apply_rule(
             {
                 let known_bad = r.decrypt_invalid.iter().any(|t| t == s);
                 match key {
-                    None => note(format!("decrypt `{col}`: encryption_key tidak ada")),
+                    None => note(format!("decrypt `{col}`: encryption_key is missing")),
                     Some(k) => match karat_auth::crypto::fernet_decrypt(s, k) {
                         Ok(_) if known_bad => note(format!(
-                            "decrypt `{col}` baris {i}: token decrypt_invalid bisa didekripsi (aturan basi)"
+                            "decrypt `{col}` row {i}: decrypt_invalid token can be decrypted (stale rule)"
                         )),
                         Ok(plain) => *s = plain,
                         Err(karat_auth::crypto::DecryptError::InvalidToken) if known_bad => {}
-                        Err(e) => note(format!("decrypt `{col}` baris {i}: {e}")),
+                        Err(e) => note(format!("decrypt `{col}` row {i}: {e}")),
                     },
                 }
+            }
+        }
+        for col in &r.unordered_sets {
+            if let Some(Value::String(s)) = row.values.get_mut(col)
+                && let Some(sorted) = sort_change_sets(s)
+            {
+                *s = sorted;
             }
         }
         for col in &r.exclude_columns {
@@ -797,6 +1086,11 @@ pub fn apply_rule(
                 && !v.is_null()
             {
                 *v = json!(MASK);
+            }
+        }
+        for col in &r.join_soft_breaks {
+            if let Some(Value::String(s)) = row.values.get_mut(col) {
+                *s = join_soft_breaks(s);
             }
         }
         for (col, res) in &pats {
@@ -811,18 +1105,19 @@ pub fn apply_rule(
     }
 }
 
-// --- dbdiff penuh --------------------------------------------------------------------------------------------------
+// --- full dbdiff
+//  -------------------------------------------------------------------------------------------------
 
-/// Hasil dbdiff penuh.
+/// Result of the full dbdiff.
 #[derive(Debug, Default)]
 pub struct FullReport {
-    /// Jumlah tabel/sequence yang dibandingkan lewat checksum.
+    /// Number of tables/sequences compared by checksum.
     pub tables: usize,
-    /// Tabel yang checksum-nya berbeda (setelah `exclude`).
+    /// Tables whose checksum differs (after `exclude`).
     pub differing: Vec<String>,
-    /// Tabel yang dikecualikan aturan dan checksum-nya berbeda.
+    /// Tables that a rule excludes and whose checksum differs.
     pub excluded: Vec<String>,
-    /// Baris laporan selisih (kosong = isi sama setelah normalisasi).
+    /// Report lines of the differences (empty = equal content after normalization).
     pub lines: Vec<String>,
 }
 
@@ -832,7 +1127,17 @@ impl FullReport {
     }
 }
 
-/// Masker sisi untuk dbdiff penuh: IP klien yang hanya ada di satu sisi (`tabUser.last_ip`), nama DB.
+/// Addresses of one side for the full dbdiff: `http://<host>` (links in document content) and `origin` with the
+/// port (the header `X-Frappe-Site` of emails queued by a request, K-M6-110). Their placeholders differ, so a side
+/// that writes the port and a side that does not are still told apart.
+fn full_host_norm(host: &str, origin: &str) -> SideNorm {
+    let mut n = SideNorm::new(host, &format!("http://{host}"));
+    n.add_value_mask(origin, "<ORIGIN_PORT>", crate::normalize::Bound::Ident);
+    n
+}
+
+/// Side masks for the full dbdiff: the target address, the client IP that exists on only one side
+/// (`tabUser.last_ip`), the DB name.
 pub async fn full_side_norms(
     conns: [&mut MySqlConnection; 2],
     hosts: [(&str, &str); 2],
@@ -860,7 +1165,7 @@ pub async fn full_side_norms(
     }
     let mut out = Vec::with_capacity(2);
     for (i, (host, origin)) in hosts.into_iter().enumerate() {
-        let mut n = SideNorm::new(host, origin);
+        let mut n = full_host_norm(host, origin);
         let other = &ips[1 - i];
         for ip in ips[i].difference(other) {
             n.add_value_mask(ip, "<CLIENT_IP>", crate::normalize::Bound::Ip);
@@ -875,9 +1180,9 @@ pub async fn full_side_norms(
     Ok([a, b])
 }
 
-/// Bandingkan dua DB utuh: checksum semua tabel, lalu isi tabel yang berbeda (aturan `cfg`, batas pergeseran
-/// timestamp `tol` detik). Semua tabel yang berbeda dibaca dulu, supaya bukti nama hash lintas tabel
-/// ([`full_hash_evidence`]) terkumpul sebelum tabel pertama dinormalisasi ([`full_tables`]).
+/// Compare two whole DBs: checksums of all tables, then the content of the tables that differ (rules `cfg`, limit
+/// on timestamp drift `tol` seconds). All differing tables are read first, so that the cross-table evidence of hash
+/// names ([`full_hash_evidence`]) is complete before the first table is normalized ([`full_tables`]).
 pub async fn full(
     conns: [&mut MySqlConnection; 2],
     cfg: &Config,
@@ -903,21 +1208,21 @@ pub async fn full(
             db::fetch_rows(ca, &t, None, None).await?
         } else {
             rep.lines
-                .push(format!("dbdiff[{t}]: tabel hanya ada di {}", labels.b));
+                .push(format!("dbdiff[{t}]: table exists only in {}", labels.b));
             continue;
         };
         let rb = if sb.tables.contains_key(&t) {
             db::fetch_rows(cb, &t, None, None).await?
         } else {
             rep.lines
-                .push(format!("dbdiff[{t}]: tabel hanya ada di {}", labels.a));
+                .push(format!("dbdiff[{t}]: table exists only in {}", labels.a));
             continue;
         };
         tables.push((t, [ra, rb]));
     }
     full_tables(&tables, cfg, norms, key, labels, tol, &mut rep)?;
-    // M5 S2: index, `MODIFY`, dan engine tidak mengubah `CHECKSUM TABLE` (customize.md H-C2), jadi dbdiff penuh juga
-    // membandingkan skema kedua DB (nama DB dinormalisasi).
+    // M5 S2: indexes, `MODIFY`, and the engine do not change `CHECKSUM TABLE` (customize.md H-C2), so the full dbdiff
+    // also compares the schemas of both DBs (with the DB name normalized).
     let (dba, dbb) = (current_db(ca).await?, current_db(cb).await?);
     let (xa, xb) = (
         SchemaDump::load(ca, &dba).await?,
@@ -925,24 +1230,24 @@ pub async fn full(
     );
     for d in crate::schema::delta_lines(&xa.diff(&xb)) {
         rep.lines.push(format!(
-            "dbdiff skema (A = {}, B = {}): {d}",
+            "dbdiff schema (A = {}, B = {}): {d}",
             labels.a, labels.b
         ));
     }
     Ok(rep)
 }
 
-/// `DATABASE()` koneksi.
+/// `DATABASE()` of the connection.
 async fn current_db(conn: &mut MySqlConnection) -> Result<String, DbError> {
     sqlx::query_scalar::<_, Option<String>>("SELECT DATABASE()")
         .fetch_one(&mut *conn)
         .await?
-        .ok_or_else(|| DbError::NoTable("(koneksi tanpa database)".into()))
+        .ok_or_else(|| DbError::NoTable("(connection without a database)".into()))
 }
 
-/// Bagian dbdiff penuh tanpa DB: bukti nama hash lintas tabel dari semua `tables` (pasangan baris sisi A dan B tabel
-/// yang checksum-nya berbeda) dipasang ke `norms`, lalu tiap tabel dibandingkan ([`full_table`]) dan hasilnya
-/// ditambahkan ke `rep`. Urutan `tables` tidak memengaruhi bukti (K-G1-4).
+/// The part of the full dbdiff without a DB: the cross-table evidence of hash names from all `tables` (pairs of
+/// side A and side B rows of tables whose checksum differs) is put into `norms`, then every table is compared
+/// ([`full_table`]) and the result is added to `rep`. The order of `tables` does not affect the evidence (K-G1-4).
 pub fn full_tables(
     tables: &[(String, [Vec<DumpRow>; 2])],
     cfg: &Config,
@@ -960,8 +1265,9 @@ pub fn full_tables(
     norms[0].add_hash_evidence(ea);
     norms[1].add_hash_evidence(eb);
     let [ta, tb] = full_timed_digit_evidence(&pairs);
-    norms[0].add_timed_digit_evidence(ta);
-    norms[1].add_timed_digit_evidence(tb);
+    let [fa, fb] = full_digit_file_evidence(tables);
+    norms[0].add_digit_evidence(ta.into_iter().chain(fa));
+    norms[1].add_digit_evidence(tb.into_iter().chain(fb));
     for (t, [ra, rb]) in tables {
         let d = full_table(
             t,
@@ -981,11 +1287,12 @@ pub fn full_tables(
     Ok(())
 }
 
-/// Kolom yang memuat nama dokumen di tabel bawaan Frappe: `name`, `parent` (baris anak), dan kolom rujukan nama
-/// (`tabDeleted Document.deleted_name`, `reference_name` Comment/Communication/Activity Log/View Log/ToDo,
-/// `tabVersion.docname`, `tabNotification Log.document_name`, `tabFile.attached_to_name`, `tabDocShare.share_name`,
-/// `tabDynamic Link.link_name`, `timeline_name`). Kolom teks lain (`fieldname`, `subject`, `defkey`, `field`) tidak
-/// pernah menjadi bukti, walau isinya kata 10 huruf `a-v` (B-6: `references`, `parameters`, `dashboards`).
+/// Columns that hold document names in standard Frappe tables: `name`, `parent` (child rows), and name reference
+/// columns (`tabDeleted Document.deleted_name`, `reference_name` of Comment/Communication/Activity Log/View
+/// Log/ToDo, `tabVersion.docname`, `tabNotification Log.document_name`, `tabFile.attached_to_name`,
+/// `tabDocShare.share_name`, `tabDynamic Link.link_name`, `timeline_name`). Other text columns (`fieldname`,
+/// `subject`, `defkey`, `field`) are never evidence, even when they hold a 10-letter word of `a-v` (B-6:
+/// `references`, `parameters`, `dashboards`).
 const NAME_COLUMNS: &[&str] = &[
     "name",
     "parent",
@@ -999,27 +1306,28 @@ const NAME_COLUMNS: &[&str] = &[
     "timeline_name",
 ];
 
-/// Bukti nama hash lintas tabel untuk dbdiff penuh (K-G1-4; temuan G1-INT-1, saran B-6 review G1).
+/// Cross-table evidence of hash names for the full dbdiff (K-G1-4; finding G1-INT-1, suggestion B-6 of review G1).
 ///
-/// Masalahnya: nama `make_autoname("hash")` tanpa angka (±2,4% nama, `normalize::paired_hashes`) hanya dikenali
-/// dengan bukti, dan dbdiff penuh tidak punya jendela request. Nama dokumen yang dihapus hanya muncul utuh di
-/// `tabDeleted Document.deleted_name`, sedangkan `tabComment.subject` (`delete_doc.py: insert_feed`, `"{doctype}
-/// {name}"`) memuatnya di dalam teks. `HashRule::of` hanya melihat tabel yang sedang dibandingkan, jadi token itu tetap
-/// literal dan dbdiff gagal palsu (run CI G1 `20261211T131807Z`).
+/// The problem: a `make_autoname("hash")` name without digits (±2.4% of names, `normalize::paired_hashes`) is only
+/// recognized with evidence, and the full dbdiff has no request window. The name of a deleted document only appears
+/// whole in `tabDeleted Document.deleted_name`, while `tabComment.subject` (`delete_doc.py: insert_feed`,
+/// `"{doctype} {name}"`) holds it inside a text. `HashRule::of` only looks at the table that is being compared, so
+/// that token stays literal and dbdiff fails falsely (CI G1 run `20261211T131807Z`).
 ///
-/// Bukti per sisi dipersempit supaya kata biasa tidak ikut (B-6):
-/// - hanya nilai utuh kolom nama ([`NAME_COLUMNS`]) yang berbentuk nama 10 karakter dan memuat huruf
-///   (`normalize::is_hash_like`; angka 10 digit tetap literal);
-/// - hanya dari baris baru sisi itu, yaitu baris yang tidak ada persis sama di sisi lain (kedua DB dimulai dari
-///   snapshot yang sama, jadi baris pristine yang tidak berubah sama di kedua sisi);
-/// - dikurangi token yang muncul literal (kata `[0-9A-Za-z_]+`) di mana pun di dump sisi lain, termasuk kolom
-///   bukan nama. Nama pristine yang masih ada di sisi lain, fieldname skema, dan nama yang dibuat sama di kedua sisi
-///   (mis. Workspace bernama tetap) gugur di sini. Pengganti "dikurangi token pristine": dbdiff penuh tidak membaca DB
-///   pristine; baris pristine yang hanya terhapus di satu sisi tetap terlihat sebagai beda jumlah baris.
+/// The evidence per side is narrowed so that ordinary words are not included (B-6):
+/// - only whole values of name columns ([`NAME_COLUMNS`]) that have the shape of a 10-character name and contain
+///   letters (`normalize::is_hash_like`; 10-digit numbers stay literal);
+/// - only from new rows of that side, that is rows without an exactly equal row on the other side (both DBs start
+///   from the same snapshot, so unchanged pristine rows are equal on both sides);
+/// - minus the tokens that occur literally (word `[0-9A-Za-z_]+`) anywhere in the dump of the other side, including
+///   columns that hold no names. Pristine names that still exist on the other side, fieldnames of the schema, and
+///   names that are made equal on both sides (e.g. a Workspace with a fixed name) fall away here. This replaces
+///   "minus the pristine tokens": the full dbdiff does not read the pristine DB; a pristine row that is deleted on
+///   only one side is still visible as a different number of rows.
 ///
-/// Bukti hanya membuat token itu dikenali sebagai hash di sisinya ([`SideNorm::add_hash_evidence`]); pasangan dua
-/// token tetap harus sejajar dan masing-masing berbukti di sisinya sendiri, sehingga kata yang hanya ada di satu sisi
-/// tetap literal dan bedanya terlihat.
+/// The evidence only makes that token recognized as a hash on its side ([`SideNorm::add_hash_evidence`]); a pair of
+/// two tokens must still be aligned and each must have evidence on its own side, so a word that exists on only one
+/// side stays literal and its difference is visible.
 pub fn full_hash_evidence(tables: &[[&[DumpRow]; 2]]) -> [BTreeSet<String>; 2] {
     let mut literal: [HashSet<String>; 2] = [HashSet::new(), HashSet::new()];
     for pair in tables {
@@ -1058,49 +1366,166 @@ pub fn full_hash_evidence(tables: &[[&[DumpRow]; 2]]) -> [BTreeSet<String>; 2] {
     out
 }
 
-/// Bukti nama hash seluruhnya angka per sisi untuk dbdiff penuh ([`timed_digit_names`] atas baris baru tiap tabel),
-/// dikurangi token yang muncul literal di dump sisi lain seperti [`full_hash_evidence`]. Dipasang lewat
-/// [`SideNorm::add_timed_digit_evidence`].
+/// Evidence per side for hash names of digits only in the full dbdiff ([`timed_digit_names`] over the new rows of
+/// every table), minus the tokens that occur literally in the dump of the other side, as in [`full_hash_evidence`].
+/// Set through [`SideNorm::add_digit_evidence`].
 pub fn full_timed_digit_evidence(tables: &[[&[DumpRow]; 2]]) -> [BTreeSet<String>; 2] {
-    let mut literal: [HashSet<String>; 2] = [HashSet::new(), HashSet::new()];
-    for pair in tables {
-        for (side, rows) in pair.iter().enumerate() {
-            for row in rows.iter() {
-                for v in row.values.values() {
-                    if let Value::String(s) = v {
-                        literal[side].extend(
-                            s.split(|c: char| !c.is_ascii_alphanumeric())
-                                .filter(|w| w.len() == 10)
-                                .map(str::to_owned),
-                        );
-                    }
-                }
+    let rows = |side: usize| tables.iter().flat_map(move |pair| pair[side]);
+    let fresh = |side: usize| -> Vec<Vec<DumpRow>> {
+        tables
+            .iter()
+            .map(|pair| TableDelta::between(pair[1 - side].to_vec(), pair[side].to_vec()).added)
+            .collect()
+    };
+    [
+        timed_digit_evidence(fresh(0).iter().map(Vec::as_slice), rows(1)),
+        timed_digit_evidence(fresh(1).iter().map(Vec::as_slice), rows(0)),
+    ]
+}
+
+/// The same evidence for the per-scenario dbdiff ([`compare`]): new rows of a side = [`TableDelta::added`] of every
+/// table that is compared, and tokens that occur in the difference of the other side (`removed` or `added`, any
+/// table) stay literal.
+fn delta_timed_digit_evidence(deltas: [&Delta; 2], cfg: &Config) -> [BTreeSet<String>; 2] {
+    let one = |mine: &Delta, other: &Delta| {
+        let fresh = mine
+            .tables
+            .iter()
+            .filter(|(t, _)| !cfg.excluded(t))
+            .map(|(_, d)| d.added.as_slice());
+        let seen = other
+            .tables
+            .values()
+            .flat_map(|d| d.removed.iter().chain(&d.added));
+        timed_digit_evidence(fresh, seen)
+    };
+    [one(deltas[0], deltas[1]), one(deltas[1], deltas[0])]
+}
+
+/// [`timed_digit_names`] of every `fresh` table of one side, without tokens that occur as a word in the `other`
+/// rows of the other side.
+fn timed_digit_evidence<'a>(
+    fresh: impl Iterator<Item = &'a [DumpRow]>,
+    other: impl Iterator<Item = &'a DumpRow>,
+) -> BTreeSet<String> {
+    without_words_of(fresh.flat_map(timed_digit_names).collect(), other)
+}
+
+/// `names` without the ones that occur as a word anywhere in the `other` rows.
+fn without_words_of<'a>(
+    mut names: BTreeSet<String>,
+    other: impl Iterator<Item = &'a DumpRow>,
+) -> BTreeSet<String> {
+    if names.is_empty() {
+        return names;
+    }
+    for v in other.flat_map(|row| row.values.values()) {
+        if let Value::String(s) = v {
+            for w in s.split(|c: char| !c.is_ascii_alphanumeric()) {
+                names.remove(w);
             }
         }
     }
-    let mut out: [BTreeSet<String>; 2] = [BTreeSet::new(), BTreeSet::new()];
-    for pair in tables {
-        for side in 0..2 {
-            let other = 1 - side;
-            let fresh = TableDelta::between(pair[other].to_vec(), pair[side].to_vec()).added;
-            out[side].extend(
-                timed_digit_names(&fresh)
-                    .into_iter()
-                    .filter(|s| !literal[other].contains(s.as_str())),
-            );
-        }
-    }
-    out
+    names
 }
 
-/// Kelonggaran (desidetik) selisih awalan waktu nama terhadap `creation` baris ([`timed_digit_names`]).
+/// Names of File documents in `rows` of `table` that happen to be all digits. `core/doctype/file/file.py:
+/// File.autoname` names every File that is not a folder with `generate_hash(length=10)`, 10 random hex characters,
+/// so 0.9% of them are 10 digits and the table proves that the number is a random name and never a counter. When both
+/// names of a pair are digits (1 of about 12,000 pairs) no other rule applies: `normalize::paired_hashes` wants
+/// letters on one side, and [`timed_digit_names`] a time prefix that these names do not have. Two tables hold such a
+/// name with its evidence:
+/// - `tabFile`: `name`, when `is_folder` is not set;
+/// - `tabDeleted Document` (`model/delete_doc.py: add_to_deleted_document`): `deleted_name`, when `deleted_doctype` is
+///   `File` and the JSON in `data` is that same File and no folder.
+///
+/// CI run `20261229T020019Z` (K-M6-147): oracle `9424509454` vs Karat `1459442450` in the full dbdiff of the segment
+/// before `write/file/remove_attach_non_str`.
+fn digit_file_names(table: &str, rows: &[DumpRow]) -> Vec<String> {
+    fn digits(name: &str) -> bool {
+        name.len() == 10 && name.bytes().all(|c| c.is_ascii_digit())
+    }
+    fn folder(v: Option<&Value>) -> bool {
+        match v {
+            None | Some(Value::Null) => false,
+            Some(Value::String(s)) => s != "0",
+            Some(v) => v != 0,
+        }
+    }
+    let text = |row: &DumpRow, col: &str| -> Option<String> {
+        row.values.get(col)?.as_str().map(str::to_owned)
+    };
+    let file = |row: &DumpRow| -> Option<String> {
+        text(row, "name").filter(|n| digits(n) && !folder(row.values.get("is_folder")))
+    };
+    let deleted = |row: &DumpRow| -> Option<String> {
+        let name = text(row, "deleted_name").filter(|n| digits(n))?;
+        if text(row, "deleted_doctype")? != "File" {
+            return None;
+        }
+        let doc: Value = serde_json::from_str(&text(row, "data")?).ok()?;
+        (doc.get("doctype").and_then(Value::as_str) == Some("File")
+            && doc.get("name").and_then(Value::as_str) == Some(name.as_str())
+            && !folder(doc.get("is_folder")))
+        .then_some(name)
+    };
+    match table {
+        "tabFile" => rows.iter().filter_map(file).collect(),
+        "tabDeleted Document" => rows.iter().filter_map(deleted).collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// Evidence per side from [`digit_file_names`] over the new rows of the full dbdiff, minus the numbers that occur as a
+/// word in the dump of the other side.
+fn full_digit_file_evidence(tables: &[(String, [Vec<DumpRow>; 2])]) -> [BTreeSet<String>; 2] {
+    let one = |side: usize| {
+        let other = 1 - side;
+        let names = tables
+            .iter()
+            .filter(|(t, _)| t == "tabFile" || t == "tabDeleted Document")
+            .flat_map(|(t, pair)| {
+                let fresh = TableDelta::between(pair[other].clone(), pair[side].clone()).added;
+                digit_file_names(t, &fresh)
+            })
+            .collect();
+        without_words_of(names, tables.iter().flat_map(|(_, pair)| &pair[other]))
+    };
+    [one(0), one(1)]
+}
+
+/// The same evidence for the per-scenario dbdiff ([`compare`]): the rows that a side added or removed (a File of an
+/// earlier scenario can be deleted by this one), minus the numbers in the difference of the other side.
+fn delta_digit_file_evidence(deltas: [&Delta; 2], cfg: &Config) -> [BTreeSet<String>; 2] {
+    let one = |mine: &Delta, other: &Delta| {
+        let names = mine
+            .tables
+            .iter()
+            .filter(|(t, _)| !cfg.excluded(t))
+            .flat_map(|(t, d)| {
+                let mut names = digit_file_names(t, &d.added);
+                names.extend(digit_file_names(t, &d.removed));
+                names
+            })
+            .collect();
+        let seen = other
+            .tables
+            .values()
+            .flat_map(|d| d.removed.iter().chain(&d.added));
+        without_words_of(names, seen)
+    };
+    [one(deltas[0], deltas[1]), one(deltas[1], deltas[0])]
+}
+
+/// Slack (deciseconds) for the difference between the time prefix of a name and the row's `creation`
+/// ([`timed_digit_names`]).
 const TIMED_NAME_SLACK_DS: i64 = 2;
-/// Jumlah nama berhuruf sebaris tabel yang selisihnya harus cocok ([`timed_digit_names`]).
+/// Number of names with letters in the same table whose difference must match ([`timed_digit_names`]).
 const TIMED_NAME_MIN_VOTES: usize = 3;
 
-/// `creation` `YYYY-MM-DD HH:MM:SS[.ffffff]` sebagai desidetik sejak epoch dengan jam dinding dibaca sebagai UTC. Zona
-/// situs (`System Settings.time_zone`) tidak dibaca: selisihnya konstan per sisi dan hilang karena
-/// [`timed_digit_names`] membandingkan dengan nama berhuruf di tabel dan sisi yang sama.
+/// `creation` `YYYY-MM-DD HH:MM:SS[.ffffff]` as deciseconds since the epoch, with the wall clock read as UTC. The
+/// site's time zone (`System Settings.time_zone`) is not read: the offset is constant per side and cancels out
+/// because [`timed_digit_names`] compares with names with letters in the same table and side.
 fn creation_ds(s: &str) -> Option<i64> {
     let (date, time) = s.split_once(' ')?;
     let mut d = date.splitn(3, '-').map(str::parse::<i32>);
@@ -1118,14 +1543,16 @@ fn creation_ds(s: &str) -> Option<i64> {
     Some(((days * 86_400) + hh * 3_600 + mm * 60 + ss) * 10 + tenth)
 }
 
-/// Nama `make_autoname("hash")` yang kebetulan seluruhnya angka (≈ 8,9e-6 per nama, 3,0e-4 saat awalan waktu angka
-/// semua) di kolom `name` baris baru satu sisi. dbdiff penuh tidak punya jendela request (bukti K29), jadi buktinya
-/// `creation` baris itu sendiri: awalan waktu nama (`_get_timestamp_prefix`, epoch) dikurangi `creation` (jam dinding
-/// zona situs) adalah selisih zona yang sama untuk setiap nama hash tabel itu. Angka 10 digit diterima bila
-/// selisihnya cocok (±[`TIMED_NAME_SLACK_DS`]) dengan paling sedikit [`TIMED_NAME_MIN_VOTES`] nama berhuruf baris baru
-/// di tabel dan sisi yang sama. Peluang angka bukan nama lolos ≈ 5/32768 per token, setara bukti jendela K29; pasangan
-/// tetap wajib berhuruf di sisi lain (dua angka tidak pernah dipasangkan). Gladi resik G4 `20261212T173313Z`: oracle
-/// `tabActivity Log` bernama `3902533522` membuat nomor `<Hn>` bergeser di segmen sebelum `write/naming/series_default`.
+/// A `make_autoname("hash")` name that happens to be all digits (≈ 8.9e-6 per name, 3.0e-4 while the time prefix is
+/// all digits) in the `name` column of a new row of one side. dbdiff has no request window (evidence K29), so the
+/// evidence is the row's own `creation`: the time prefix of the name (`_get_timestamp_prefix`, epoch) minus
+/// `creation` (wall clock in the site's time zone) is the same zone offset for every hash name of that table. A
+/// 10-digit number is accepted when its difference matches (±[`TIMED_NAME_SLACK_DS`]) at least
+/// [`TIMED_NAME_MIN_VOTES`] names with letters in new rows of the same table and side. The chance that a number
+/// that is not a name passes is ≈ 5/32768 per token, on a par with the window evidence K29; the partner must still
+/// have letters on the other side (two numbers are never paired). G4 dress rehearsal `20261212T173313Z`: an oracle
+/// `tabActivity Log` named `3902533522` shifted the `<Hn>` numbers in the segment before
+/// `write/naming/series_default`.
 fn timed_digit_names(fresh: &[DumpRow]) -> Vec<String> {
     let period = crate::normalize::TS_PREFIX_PERIOD;
     let delta = |row: &DumpRow| -> Option<(String, i64)> {
@@ -1162,9 +1589,9 @@ fn timed_digit_names(fresh: &[DumpRow]) -> Vec<String> {
         .collect()
 }
 
-/// Isi satu tabel dbdiff penuh kedua sisi: aturan `cfg` (termasuk [`TableRule::full`]), lalu token berpasangan dan cek
-/// pergeseran timestamp (`tol` detik, [`compare_paired`]). Baris selisih dikembalikan; catatan aturan (mis. dekripsi
-/// gagal) ditambahkan ke `notes`.
+/// Content of one table of the full dbdiff on both sides: the rules `cfg` (including [`TableRule::full`]), then
+/// paired tokens and the check of timestamp drift (`tol` seconds, [`compare_paired`]). The differing rows are
+/// returned; notes of the rules (e.g. a failed decryption) are added to `notes`.
 #[allow(clippy::too_many_arguments)]
 pub fn full_table(
     t: &str,
@@ -1181,12 +1608,13 @@ pub fn full_table(
     let va = prepare_rows(rows[0], rule, na, key, notes, t, Scope::Full);
     let vb = prepare_rows(rows[1], rule, nb, key, notes, t, Scope::Full);
     compare_paired(&format!("dbdiff[{t}]"), va, vb, [na, nb], labels, tol)
-        .map_err(|e| DbError::NoTable(format!("normalisasi {t}: {e}")))
+        .map_err(|e| DbError::NoTable(format!("normalize {t}: {e}")))
 }
 
-// --- Reset sadar-skema dari DB pristine (H8; M5 S2: H-C1, O1) ------------------------------------------------------
+// --- Schema-aware reset from the pristine DB (H8; M5 S2: H-C1, O1)
+//  ------------------------------------------------
 
-/// Checksum dan skema satu DB, bahan [`plan_reset`].
+/// Checksums and schema of one DB, the input of [`plan_reset`].
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct DbFacts {
     pub sums: Checksums,
@@ -1194,7 +1622,8 @@ pub struct DbFacts {
 }
 
 impl DbFacts {
-    /// Baca checksum ([`checksum_all`]) dan skema ([`SchemaDump::load`]) DB `db` lewat koneksi admin.
+    /// Read the checksums ([`checksum_all`]) and the schema ([`SchemaDump::load`]) of DB `db` over the admin
+    /// connection.
     pub async fn load(admin: &mut MySqlConnection, db: &str) -> Result<DbFacts, DbError> {
         Ok(DbFacts {
             sums: checksum_all(admin, Some(db)).await?,
@@ -1203,19 +1632,19 @@ impl DbFacts {
     }
 }
 
-/// Keadaan DB pristine (dibaca sekali per run): checksum, skema, dan baris sequence.
+/// State of the pristine DB (read once per run): checksums, schema, and sequence rows.
 #[derive(Debug, Clone)]
 pub struct Pristine {
     pub db: String,
     pub sums: Checksums,
-    /// Skema DB pristine (sidik per tabel; dasar [`plan_reset`]).
+    /// Schema of the pristine DB (fingerprint per table; the basis of [`plan_reset`]).
     pub schema: SchemaDump,
     /// `next_not_cached_value` per sequence.
     pub seq_next: BTreeMap<String, String>,
 }
 
 impl Pristine {
-    /// Fakta DB pristine untuk [`plan_reset`].
+    /// Facts of the pristine DB for [`plan_reset`].
     pub fn facts(&self) -> DbFacts {
         DbFacts {
             sums: self.sums.clone(),
@@ -1224,13 +1653,13 @@ impl Pristine {
     }
 }
 
-/// Baca checksum, skema, dan nilai sequence DB pristine `db` lewat koneksi admin (server MariaDB yang sama dengan DB
-/// target).
+/// Read the checksums, schema, and sequence values of the pristine DB `db` over the admin connection (the same
+/// MariaDB server as the target DB).
 pub async fn load_pristine(admin: &mut MySqlConnection, db: &str) -> Result<Pristine, DbError> {
     let sums = checksum_all(admin, Some(db)).await?;
     if sums.tables.is_empty() {
         return Err(DbError::NoTable(format!(
-            "DB pristine `{db}` kosong atau tidak ada"
+            "pristine DB `{db}` is empty or missing"
         )));
     }
     let schema = SchemaDump::load(admin, db).await?;
@@ -1257,26 +1686,73 @@ pub async fn load_pristine(admin: &mut MySqlConnection, db: &str) -> Result<Pris
     })
 }
 
-/// Aksi reset satu tabel (ci.md 7.2 O1).
+/// The pristine DB of a `site: fresh` run (M6-D11) must be a newsite snapshot: it has DocTypes and no tables of
+/// fixture DocTypes (`tabKT …`, `oracle/apps/karat_fixtures`). A fixture snapshot here would let newsite scenarios
+/// pass against the wrong site.
+pub async fn check_fresh_pristine(admin: &mut MySqlConnection, db: &str) -> Result<(), String> {
+    let (doctype, fixture): (i64, i64) = sqlx::query_as(
+        "SELECT CAST(COALESCE(SUM(table_name = 'tabDocType'), 0) AS SIGNED), \
+                CAST(COALESCE(SUM(table_name LIKE 'tabKT %'), 0) AS SIGNED) \
+         FROM information_schema.tables WHERE table_schema = ?",
+    )
+    .bind(db)
+    .fetch_one(admin)
+    .await
+    .map_err(|e| format!("DB pristine `{db}`: {e}"))?;
+    if doctype == 0 {
+        return Err(format!(
+            "pristine DB `{db}` is not a newsite snapshot: `tabDocType` does not exist"
+        ));
+    }
+    if fixture > 0 {
+        return Err(format!(
+            "pristine DB `{db}` is not a newsite snapshot: it holds {fixture} fixture DocType tables (`tabKT …`)"
+        ));
+    }
+    Ok(())
+}
+
+/// Reset action of one table (ci.md 7.2 O1).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TableAction {
-    /// Checksum dan sidik skema sama dengan pristine.
+    /// Checksum and schema fingerprint equal pristine.
     Skip,
-    /// Skema sama, isi beda: `DELETE` + `INSERT … SELECT` dalam satu transaksi.
+    /// Same schema, different content: `DELETE` + `INSERT … SELECT` in one transaction.
     Dml,
-    /// Skema beda (DDL Custom Field, Property Setter, Customize Form): `DROP TABLE` + `CREATE TABLE … LIKE <pristine>`
-    /// + `INSERT … SELECT` (DDL meng-commit implisit, jadi di luar transaksi DML).
+    /// Different schema (DDL of Custom Field, Property Setter, Customize Form): `DROP TABLE` +
+    /// `CREATE TABLE … LIKE <pristine>` + `INSERT … SELECT` (DDL commits implicitly, so it is outside the DML
+    /// transaction).
     Rebuild,
-    /// Sequence berubah: `ALTER SEQUENCE … RESTART WITH <nilai pristine>` (`SETVAL` tidak bisa turun).
+    /// Changed sequence: `ALTER SEQUENCE … RESTART WITH <pristine value>` (`SETVAL` cannot go down).
     Sequence,
-    /// Tidak bisa dipulihkan dari pristine (tabel di luar pristine, tabel hilang, objek non-tabel, FK, sidik sequence):
-    /// pemanggil jatuh ke pemulihan penuh (impor snapshot).
+    /// Table or sequence of a DocType created after pristine ([`is_doctype_object`]): `DROP TABLE` (M6 V8; on MariaDB
+    /// `DROP TABLE` also removes sequences).
+    Drop,
+    /// Cannot be restored from pristine (a non-DocType table outside pristine, a missing table, a non-table object, FK,
+    /// a sequence fingerprint): the caller falls back to a full restore (snapshot import).
     Fail(String),
 }
 
-/// Rencana reset `now` ke `pristine` (fungsi murni): satu aksi per tabel atau objek, urut nama. Objek non-tabel
-/// (VIEW, TRIGGER, ROUTINE, EVENT) di salah satu sisi saja = `Fail`; tabel di luar pristine = `Fail` (DocType baru =
-/// M6); tabel pristine yang hilang = `Fail`.
+/// Limit on the number of [`TableAction::Drop`] in one reset. One scenario creates a few DocTypes; more than this
+/// means that the pristine DB does not belong to the target (e.g. a newsite snapshot for a DB with fixtures, some
+/// 60 `tabKT *` tables), and DROP would empty the wrong DB.
+pub const MAX_DROP: usize = 40;
+
+/// Objects made by `DocType.on_update`: the table `tab<DocType>`
+/// (`frappe/database/mariadb/schema.py: MariaDBTable.create`) and the sequence `<scrub(doctype)>_id_seq`
+/// (`frappe/database/sequence.py: create_sequence`).
+fn is_doctype_object(name: &str, table_type: &str) -> bool {
+    match table_type {
+        "BASE TABLE" => name.len() > 3 && name.starts_with("tab"),
+        "SEQUENCE" => name.ends_with("_id_seq"),
+        _ => false,
+    }
+}
+
+/// Plan to reset `now` to `pristine` (a pure function): one action per table or object, sorted by name. A non-table
+/// object (VIEW, TRIGGER, ROUTINE, EVENT) on only one side = `Fail`; a DocType table or sequence outside pristine =
+/// `Drop` (at most [`MAX_DROP`], above that all of them are `Fail`), any other table outside pristine = `Fail`; a
+/// missing pristine table = `Fail`.
 pub fn plan_reset(now: &DbFacts, pristine: &DbFacts) -> Vec<(String, TableAction)> {
     let mut out = Vec::new();
     for o in now
@@ -1285,9 +1761,9 @@ pub fn plan_reset(now: &DbFacts, pristine: &DbFacts) -> Vec<(String, TableAction
         .symmetric_difference(&pristine.schema.objects)
     {
         let why = if now.schema.objects.contains(o) {
-            "objek non-tabel di luar pristine"
+            "non-table object outside pristine"
         } else {
-            "objek non-tabel pristine hilang"
+            "pristine non-table object missing"
         };
         out.push((o.clone(), TableAction::Fail(why.to_owned())));
     }
@@ -1301,25 +1777,26 @@ pub fn plan_reset(now: &DbFacts, pristine: &DbFacts) -> Vec<(String, TableAction
         .collect();
     for t in names {
         let action = match (now.schema.tables.get(t), pristine.schema.tables.get(t)) {
+            (Some(n), None) if is_doctype_object(t, &n.table_type) => TableAction::Drop,
             (Some(_), None) => {
-                TableAction::Fail("tabel di luar pristine (DocType baru = M6)".to_owned())
+                TableAction::Fail("table outside pristine and not owned by a DocType".to_owned())
             }
-            (None, Some(_)) => TableAction::Fail("tabel pristine hilang".to_owned()),
-            (None, None) => TableAction::Fail("tabel tanpa skema terbaca".to_owned()),
+            (None, Some(_)) => TableAction::Fail("pristine table missing".to_owned()),
+            (None, None) => TableAction::Fail("table without a readable schema".to_owned()),
             (Some(n), Some(p)) => {
                 let same_schema = n.fingerprint() == p.fingerprint();
                 let sum_now = now.sums.tables.get(t).copied().flatten();
                 let sum_p = pristine.sums.tables.get(t).copied().flatten();
-                // Checksum tidak diberikan server: tidak bisa dibuktikan sama, jadi dipulihkan.
+                // The server gives no checksum: equality cannot be proven, so the table is restored.
                 let same_sum = sum_p.is_some() && sum_now == sum_p;
                 let seq = p.table_type == "SEQUENCE";
                 if n.table_type != p.table_type {
                     TableAction::Fail(format!(
-                        "jenis objek berubah: {} -> {}",
+                        "object type changed: {} -> {}",
                         p.table_type, n.table_type
                     ))
                 } else if seq && !same_schema {
-                    TableAction::Fail("sidik skema sequence berubah".to_owned())
+                    TableAction::Fail("sequence schema fingerprint changed".to_owned())
                 } else if seq {
                     if same_sum {
                         TableAction::Skip
@@ -1329,7 +1806,7 @@ pub fn plan_reset(now: &DbFacts, pristine: &DbFacts) -> Vec<(String, TableAction
                 } else if !same_schema {
                     if !n.foreign_keys.is_empty() || !p.foreign_keys.is_empty() {
                         TableAction::Fail(
-                            "skema tabel ber-foreign key berubah (CREATE TABLE … LIKE tidak menyalin FK)"
+                            "schema of a table with foreign keys changed (CREATE TABLE … LIKE does not copy FKs)"
                                 .to_owned(),
                         )
                     } else {
@@ -1344,39 +1821,59 @@ pub fn plan_reset(now: &DbFacts, pristine: &DbFacts) -> Vec<(String, TableAction
         };
         out.push((t.clone(), action));
     }
+    let drops = out.iter().filter(|(_, a)| *a == TableAction::Drop).count();
+    if drops > MAX_DROP {
+        for (_, a) in out.iter_mut().filter(|(_, a)| *a == TableAction::Drop) {
+            *a = TableAction::Fail(format!(
+                "{drops} tables outside pristine (limit {MAX_DROP}): this pristine does not belong to the target DB"
+            ));
+        }
+    }
     out
 }
 
-/// Hasil satu reset.
+/// Result of one reset.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ResetStats {
-    /// Tabel yang dipulihkan lewat DML.
+    /// Tables restored with DML.
     pub tables: Vec<String>,
-    /// Tabel yang dibangun ulang (skema beda).
+    /// Tables that were rebuilt (different schema).
     pub rebuilt: Vec<String>,
     pub sequences: Vec<String>,
+    /// DocType tables and sequences outside pristine that were DROPped.
+    pub dropped: Vec<String>,
+    /// Restored tables whose optimizer statistics were wrong and that were analyzed again ([`refresh_stats`]).
+    pub analyzed: Vec<String>,
 }
 
-/// Galat reset sadar-skema.
+/// Error of the schema-aware reset.
 #[derive(Debug, thiserror::Error)]
 pub enum ResetError {
     #[error(transparent)]
     Db(#[from] DbError),
-    /// Pagar oracle hidup (M5-D18 h butir 1): pesan diawali `TIDAK-DIJALANKAN`.
+    /// Guard for the live oracle (M5-D18 h item 1) or a DB that belongs to the user ([`USER_DBS`]): the message starts
+    /// with `NOT-RUN`.
     #[error("{0}")]
     Refused(String),
-    /// Target sama dengan pristine, atau nama DB tidak sah.
+    /// The target is the same as pristine, or the DB name is invalid.
     #[error("{0}")]
     BadTarget(String),
-    /// Ada aksi `Fail`: pemanggil jatuh ke pemulihan penuh.
-    #[error("reset `{target}` tidak bisa dari pristine `{pristine}`: {}", .reasons.join("; "))]
+    /// There is a `Fail` action: the caller falls back to a full restore.
+    #[error("cannot reset `{target}` from pristine `{pristine}`: {}", .reasons.join("; "))]
     Plan {
         target: String,
         pristine: String,
         reasons: Vec<String>,
     },
-    /// Sesudah eksekusi, checksum atau sidik masih beda (atau `--verify-only` menemukan beda).
-    #[error("`{target}` berbeda dari pristine `{pristine}`: {}", .tables.join("; "))]
+    /// A `seed:` row cannot be planted (K-M6-13): unknown column, failed INSERT, or a changed value.
+    #[error("seed `{target}`.`{table}`: {reason}")]
+    Seed {
+        target: String,
+        table: String,
+        reason: String,
+    },
+    /// After execution, a checksum or fingerprint still differs (or `--verify-only` found a difference).
+    #[error("`{target}` differs from pristine `{pristine}`: {}", .tables.join("; "))]
     Verify {
         target: String,
         pristine: String,
@@ -1384,9 +1881,10 @@ pub enum ResetError {
     },
 }
 
-/// Batas tunggu kunci sesi admin reset (detik; `lock_wait_timeout` MDL dan `innodb_lock_wait_timeout` baris), supaya
-/// DDL atau DELETE yang tertahan transaksi menggantung gagal cepat, bukan menunggu `lock_wait_timeout` server 86400
-/// (ci.md 6.1 butir 4). `DIFFTEST_RESET_LOCK_WAIT` menimpanya.
+/// Lock wait limit of the reset's admin session (seconds; `lock_wait_timeout` for MDL and
+/// `innodb_lock_wait_timeout` for rows), so that a DDL or DELETE held up by a hanging transaction fails fast
+/// instead of waiting for the server's `lock_wait_timeout` of 86400 (ci.md 6.1 item 4). `DIFFTEST_RESET_LOCK_WAIT`
+/// overrides it.
 pub const RESET_LOCK_WAIT: u64 = 60;
 
 fn reset_lock_wait() -> u64 {
@@ -1397,7 +1895,7 @@ fn reset_lock_wait() -> u64 {
         .unwrap_or(RESET_LOCK_WAIT)
 }
 
-/// Uraian aksi selain `Skip` (`<tabel>: <aksi>`).
+/// Description of the actions other than `Skip` (`<table>: <action>`).
 pub fn describe_plan(plan: &[(String, TableAction)]) -> Vec<String> {
     plan.iter()
         .filter(|(_, a)| *a != TableAction::Skip)
@@ -1408,7 +1906,16 @@ pub fn describe_plan(plan: &[(String, TableAction)]) -> Vec<String> {
         .collect()
 }
 
+/// DBs of instances that belong to the user: the harness never restores, seeds, or deletes them, and there is no
+/// variable that unlocks them (G1B-3). The list equals `scripts/harness.sh: USER_DBS`.
+pub const USER_DBS: [&str; 2] = ["karat_uji", "karat_coba"];
+
 fn check_target(target: &str, p: &Pristine) -> Result<(), ResetError> {
+    if USER_DBS.iter().any(|d| d.eq_ignore_ascii_case(target)) {
+        return Err(ResetError::Refused(format!(
+            "NOT-RUN: DB `{target}` belongs to the user; the harness never restores or changes it"
+        )));
+    }
     crate::fsrestore::guard_live_oracle(
         &crate::fsrestore::LiveOracleTarget::Db(target),
         "reset-db",
@@ -1420,21 +1927,22 @@ fn check_target(target: &str, p: &Pristine) -> Result<(), ResetError> {
             .all(|b| b.is_ascii_alphanumeric() || b == b'_')
     {
         return Err(ResetError::BadTarget(format!(
-            "nama DB target tidak valid `{target}`"
+            "invalid target DB name `{target}`"
         )));
     }
     if target == p.db {
         return Err(ResetError::BadTarget(format!(
-            "target reset sama dengan DB pristine `{target}`"
+            "reset target is the same as the pristine DB `{target}`"
         )));
     }
     Ok(())
 }
 
-/// Pulihkan `target` ke isi dan skema DB pristine: [`plan_reset`] lalu [`execute_reset`]. Gagal `Plan` bila ada
-/// tabel/objek yang tidak bisa dipulihkan (pemanggil jatuh ke pemulihan penuh), `Verify` bila checksum atau sidik
-/// sesudahnya masih beda. DB oracle hidup (bukan `karat_…`) di luar jendela sendiri ditolak `TIDAK-DIJALANKAN` sebelum
-/// query apa pun (M5-D18 h butir 1, [`crate::fsrestore::guard_live_oracle`]).
+/// Restore `target` to the content and schema of the pristine DB: [`plan_reset`], then [`execute_reset`]. Fails
+/// with `Plan` when there is a table/object that cannot be restored (the caller falls back to a full restore), with
+/// `Verify` when a checksum or fingerprint still differs afterwards. A live oracle DB (not `karat_…`) outside its
+/// own window is rejected with `NOT-RUN` before any query (M5-D18 h item 1,
+/// [`crate::fsrestore::guard_live_oracle`]).
 pub async fn reset_db(
     admin: &mut MySqlConnection,
     target: &str,
@@ -1446,7 +1954,92 @@ pub async fn reset_db(
     execute_reset(admin, target, p, &plan).await
 }
 
-/// `--verify-only`: rencana reset `target` tanpa menulis; `Ok` hanya bila semua aksi `Skip`.
+/// Plant the `seed:` rows of a scenario (K-M6-13) into `target` after [`reset_db`]. The same DB guard as the reset
+/// ([`check_target`]). INSERT only, one transaction: the column names must exist exactly in `information_schema`,
+/// values go through bound parameters, and a server warning (a truncated or converted value) counts as a failure,
+/// so that the planted content equals the written content. Any error undoes all rows.
+pub async fn insert_seed(
+    admin: &mut MySqlConnection,
+    target: &str,
+    p: &Pristine,
+    rows: &[SeedRow],
+) -> Result<usize, ResetError> {
+    check_target(target, p)?;
+    let mut tx = admin.begin().await.map_err(DbError::from)?;
+    for row in rows {
+        let fail = |reason: String| ResetError::Seed {
+            target: target.to_owned(),
+            table: row.table.clone(),
+            reason,
+        };
+        let known: HashSet<String> = sqlx::query_scalar(
+            "SELECT CAST(COLUMN_NAME AS CHAR) FROM information_schema.COLUMNS \
+             WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?",
+        )
+        .bind(target)
+        .bind(&row.table)
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(DbError::from)?
+        .into_iter()
+        .collect();
+        if known.is_empty() {
+            return Err(fail("table does not exist".to_owned()));
+        }
+        let unknown: Vec<&str> = row
+            .values
+            .keys()
+            .filter(|c| !known.contains(*c))
+            .map(String::as_str)
+            .collect();
+        if !unknown.is_empty() {
+            return Err(fail(format!("unknown columns: {}", unknown.join(", "))));
+        }
+        let mut cols = Vec::with_capacity(row.values.len());
+        for c in row.values.keys() {
+            cols.push(quote(c)?);
+        }
+        let sql = format!(
+            "INSERT INTO `{target}`.{} ({}) VALUES ({})",
+            quote(&row.table)?,
+            cols.join(", "),
+            vec!["?"; cols.len()].join(", ")
+        );
+        let mut q = sqlx::query(sqlx::AssertSqlSafe(sql));
+        for (c, v) in &row.values {
+            q = match v {
+                Value::Null => q.bind(None::<String>),
+                Value::String(s) => q.bind(s.as_str()),
+                Value::Number(n) => match (n.as_i64(), n.as_f64()) {
+                    (Some(i), _) => q.bind(i),
+                    (None, Some(f)) => q.bind(f),
+                    (None, None) => return Err(fail(format!("column {c}: invalid number {n}"))),
+                },
+                _ => {
+                    return Err(fail(format!(
+                        "column {c}: value is not a string, number, or null"
+                    )));
+                }
+            };
+        }
+        q.execute(&mut *tx).await.map_err(|e| fail(e.to_string()))?;
+        let warnings = sqlx::raw_sql("SHOW WARNINGS")
+            .fetch_all(&mut *tx)
+            .await
+            .map_err(DbError::from)?;
+        if !warnings.is_empty() {
+            let texts: Vec<String> = warnings
+                .iter()
+                .map(|w| w.try_get::<String, _>(2).unwrap_or_else(|e| e.to_string()))
+                .collect();
+            return Err(fail(format!("server warning: {}", texts.join("; "))));
+        }
+    }
+    tx.commit().await.map_err(DbError::from)?;
+    Ok(rows.len())
+}
+
+/// `--verify-only`: the reset plan of `target` without writing; `Ok` only when all actions are `Skip`.
 pub async fn verify_reset(
     admin: &mut MySqlConnection,
     target: &str,
@@ -1454,7 +2047,7 @@ pub async fn verify_reset(
 ) -> Result<(), ResetError> {
     if target == p.db {
         return Err(ResetError::BadTarget(format!(
-            "target verifikasi sama dengan DB pristine `{target}`"
+            "verification target is the same as the pristine DB `{target}`"
         )));
     }
     let now = DbFacts::load(admin, target).await?;
@@ -1470,8 +2063,8 @@ pub async fn verify_reset(
     }
 }
 
-/// Jalankan `plan` terhadap `target`: rebuild (per tabel, di luar transaksi), DML (satu transaksi), sequence, lalu
-/// verifikasi checksum dan sidik semua tabel sama dengan pristine.
+/// Run `plan` against `target`: DROP and rebuild (per table, outside the transaction), DML (one transaction),
+/// sequences, then verify that the checksum and fingerprint of every table equal pristine.
 pub async fn execute_reset(
     admin: &mut MySqlConnection,
     target: &str,
@@ -1493,10 +2086,12 @@ pub async fn execute_reset(
             reasons: fails,
         });
     }
-    if plan
-        .iter()
-        .any(|(_, a)| matches!(a, TableAction::Dml | TableAction::Rebuild))
-    {
+    if plan.iter().any(|(_, a)| {
+        matches!(
+            a,
+            TableAction::Dml | TableAction::Rebuild | TableAction::Drop
+        )
+    }) {
         kill_idle_trx(admin, target).await?;
     }
     let wait = reset_lock_wait();
@@ -1508,12 +2103,18 @@ pub async fn execute_reset(
     .map_err(DbError::from)?;
     let mut stats = ResetStats::default();
     let (qt, qp) = (quote(target)?, quote(&p.db)?);
-    for (t, _) in plan.iter().filter(|(_, a)| *a == TableAction::Rebuild) {
+    for (t, a) in plan
+        .iter()
+        .filter(|(_, a)| matches!(a, TableAction::Drop | TableAction::Rebuild))
+    {
         let q = quote(t)?;
-        let sql = format!(
-            "SET SESSION FOREIGN_KEY_CHECKS = 0; DROP TABLE {qt}.{q}; CREATE TABLE {qt}.{q} LIKE {qp}.{q}; \
-             INSERT INTO {qt}.{q} SELECT * FROM {qp}.{q}; SET SESSION FOREIGN_KEY_CHECKS = 1;"
-        );
+        let mut sql = format!("SET SESSION FOREIGN_KEY_CHECKS = 0; DROP TABLE {qt}.{q};");
+        if *a == TableAction::Rebuild {
+            sql.push_str(&format!(
+                " CREATE TABLE {qt}.{q} LIKE {qp}.{q}; INSERT INTO {qt}.{q} SELECT * FROM {qp}.{q};"
+            ));
+        }
+        sql.push_str(" SET SESSION FOREIGN_KEY_CHECKS = 1;");
         if let Err(e) = sqlx::raw_sql(sqlx::AssertSqlSafe(sql))
             .execute(&mut *admin)
             .await
@@ -1523,7 +2124,18 @@ pub async fn execute_reset(
                 .await;
             return Err(DbError::from(e).into());
         }
-        stats.rebuilt.push(t.clone());
+        match a {
+            TableAction::Drop => stats.dropped.push(t.clone()),
+            _ => stats.rebuilt.push(t.clone()),
+        }
+    }
+    if !stats.dropped.is_empty() {
+        println!(
+            "  reset `{target}`: DROP {} tables outside pristine `{}`: {}",
+            stats.dropped.len(),
+            p.db,
+            stats.dropped.join(", ")
+        );
     }
     let dml: Vec<&String> = plan
         .iter()
@@ -1553,7 +2165,7 @@ pub async fn execute_reset(
     for (s, _) in plan.iter().filter(|(_, a)| *a == TableAction::Sequence) {
         let next = p.seq_next.get(s).cloned().unwrap_or_default();
         if next.is_empty() || !next.bytes().all(|b| b.is_ascii_digit() || b == b'-') {
-            return Err(DbError::NoTable(format!("sequence pristine `{s}` tanpa nilai")).into());
+            return Err(DbError::NoTable(format!("pristine sequence `{s}` has no value")).into());
         }
         sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
             "ALTER SEQUENCE {qt}.{} RESTART WITH {next}",
@@ -1573,14 +2185,116 @@ pub async fn execute_reset(
             tables: still,
         });
     }
+    let touched: Vec<String> = stats.tables.iter().chain(&stats.rebuilt).cloned().collect();
+    stats.analyzed = refresh_stats(admin, target, &touched).await?;
     Ok(stats)
 }
 
-/// Putus koneksi ke DB `db` yang tidur (`Sleep`) dengan transaksi InnoDB terbuka, sama dengan `scripts/harness.sh:
-/// kill_idle_trx`: koneksi bocor seperti itu (request yang gagal tanpa rollback, docs/m4/handoff-s01.md catatan 1)
-/// menahan kunci baris dan MDL, sehingga `DELETE` dan rebuild DDL reset menunggu sampai batas waktu. Dipanggil
-/// [`execute_reset`] sebelum DML/rebuild (plan bagian 3.2 S2: juga sebelum skenario `ddl: true`). Mengembalikan id yang
-/// diputus; koneksi admin sendiri tidak pernah ikut.
+/// True when a row estimate of the optimizer is more than 10% away from the real number of rows, the same limit that
+/// InnoDB uses before it calculates the statistics of a table again (`innodb_stats_auto_recalc`).
+fn stats_off(real: i64, estimate: i64) -> bool {
+    (real - estimate).abs().saturating_mul(10) > real
+}
+
+/// Bring the optimizer statistics of `tables` in line with their content; returns the tables that were analyzed.
+///
+/// InnoDB calculates persistent statistics in a background thread as soon as more than 10% of a table has changed,
+/// also in the middle of a transaction, and then waits at least 10 seconds before it does so again. In a reset
+/// (`DELETE` + `INSERT … SELECT` in one transaction) that moment is often between the two statements: after the commit
+/// the server plans with the statistics of a table that is empty or half full. A query without `ORDER BY` then gets
+/// another join order and with it another row order, on one side only. CI run `20261229T020019Z` (K-M6-147):
+/// `boot.allowed_reports` (`desk/desk_views.py: _build_user_pages_or_reports`, `DISTINCT` over `tabHas Role` and
+/// `tabReport`) in the four scenarios right after the restore.
+///
+/// `ANALYZE TABLE` costs a disk sync per table, so only tables whose stored (`mysql.innodb_table_stats`) or cached
+/// (`information_schema.TABLES`) row estimate is off ([`stats_off`]) are analyzed. Tables of other engines have no
+/// stored statistics and are skipped.
+pub async fn refresh_stats(
+    admin: &mut MySqlConnection,
+    target: &str,
+    tables: &[String],
+) -> Result<Vec<String>, ResetError> {
+    if tables.is_empty() {
+        return Ok(Vec::new());
+    }
+    let qt = quote(target)?;
+    let stored: HashMap<String, i64> = sqlx::query_as::<_, (String, i64)>(
+        "SELECT CAST(table_name AS CHAR), CAST(n_rows AS SIGNED) FROM mysql.innodb_table_stats \
+         WHERE database_name = ?",
+    )
+    .bind(target)
+    .fetch_all(&mut *admin)
+    .await
+    .map_err(DbError::from)?
+    .into_iter()
+    .collect();
+    let tables: Vec<&String> = tables.iter().filter(|t| stored.contains_key(*t)).collect();
+    if tables.is_empty() {
+        return Ok(Vec::new());
+    }
+    let marks = vec!["?"; tables.len()].join(", ");
+    let mut q = sqlx::query_as::<_, (String, i64)>(sqlx::AssertSqlSafe(format!(
+        "SELECT CAST(TABLE_NAME AS CHAR), CAST(COALESCE(TABLE_ROWS, 0) AS SIGNED) FROM information_schema.TABLES \
+         WHERE TABLE_SCHEMA = ? AND TABLE_NAME IN ({marks})"
+    )))
+    .bind(target);
+    for t in &tables {
+        q = q.bind(t.as_str());
+    }
+    let cached: HashMap<String, i64> = q
+        .fetch_all(&mut *admin)
+        .await
+        .map_err(DbError::from)?
+        .into_iter()
+        .collect();
+    let mut counts = Vec::with_capacity(tables.len());
+    for (i, t) in tables.iter().enumerate() {
+        counts.push(format!("SELECT {i}, COUNT(*) FROM {qt}.{}", quote(t)?));
+    }
+    let real: HashMap<i64, i64> =
+        sqlx::query_as::<_, (i64, i64)>(sqlx::AssertSqlSafe(counts.join(" UNION ALL ")))
+            .fetch_all(&mut *admin)
+            .await
+            .map_err(DbError::from)?
+            .into_iter()
+            .collect();
+    let mut off = Vec::new();
+    for (i, t) in tables.iter().enumerate() {
+        let n = i64::try_from(i)
+            .ok()
+            .and_then(|i| real.get(&i).copied())
+            .unwrap_or_default();
+        let estimates = [stored.get(*t), cached.get(*t)];
+        if estimates.into_iter().flatten().any(|e| stats_off(n, *e)) {
+            off.push((*t).clone());
+        }
+    }
+    if off.is_empty() {
+        return Ok(off);
+    }
+    let mut names = Vec::with_capacity(off.len());
+    for t in &off {
+        names.push(format!("{qt}.{}", quote(t)?));
+    }
+    let sql = format!("ANALYZE LOCAL TABLE {}", names.join(", "));
+    for row in sqlx::raw_sql(sqlx::AssertSqlSafe(sql))
+        .fetch_all(&mut *admin)
+        .await
+        .map_err(DbError::from)?
+    {
+        let text = |i: usize| row.try_get::<String, _>(i).unwrap_or_default();
+        if text(2).eq_ignore_ascii_case("error") {
+            return Err(DbError::NoTable(format!("ANALYZE {}: {}", text(0), text(3))).into());
+        }
+    }
+    Ok(off)
+}
+
+/// Cut connections to DB `db` that sleep (`Sleep`) with an open InnoDB transaction, the same as
+/// `scripts/harness.sh: kill_idle_trx`: a leaked connection like that (a request that failed without a rollback,
+/// docs/m4/handoff-s01.md note 1) holds row locks and MDL, so the `DELETE` and the DDL rebuild of a reset wait
+/// until the time limit. Called by [`execute_reset`] before the DML/rebuild (plan section 3.2 S2: also before a
+/// scenario with `ddl: true`). Returns the ids that were cut; the admin connection itself is never among them.
 pub async fn kill_idle_trx(admin: &mut MySqlConnection, db: &str) -> Result<Vec<u64>, DbError> {
     let ids: Vec<u64> = sqlx::query_scalar(
         "SELECT CAST(p.ID AS UNSIGNED) FROM information_schema.PROCESSLIST p \
@@ -1591,7 +2305,7 @@ pub async fn kill_idle_trx(admin: &mut MySqlConnection, db: &str) -> Result<Vec<
     .fetch_all(&mut *admin)
     .await?;
     for id in &ids {
-        // Koneksi yang keburu selesai sendiri: KILL gagal "Unknown thread id", diabaikan.
+        // A connection that ended on its own in the meantime: KILL fails with "Unknown thread id", which is ignored.
         let _ = sqlx::raw_sql(sqlx::AssertSqlSafe(format!("KILL {id}")))
             .execute(&mut *admin)
             .await;
@@ -1599,8 +2313,9 @@ pub async fn kill_idle_trx(admin: &mut MySqlConnection, db: &str) -> Result<Vec<
     Ok(ids)
 }
 
-/// Manifest DB pristine (`fixtures/pristine-v<n>.sums`, ci.md 6.1 butir 2): satu baris per tabel
-/// `<tabel>\t<checksum|NULL>\t<sidik skema>` dan per objek `O\t<objek>`, diawali `# pristine snapshot:<sha>`.
+/// Manifest of the pristine DB (`fixtures/pristine-v<n>.sums`, ci.md 6.1 item 2): one line per table
+/// `<table>\t<checksum|NULL>\t<schema fingerprint>` and one per object `O\t<object>`, starting with
+/// `# pristine snapshot:<sha>`.
 pub fn pristine_manifest(p: &Pristine, snapshot: &str) -> String {
     let mut out = format!("# pristine {snapshot}\n");
     let fps = p.schema.fingerprints();
@@ -1615,7 +2330,8 @@ pub fn pristine_manifest(p: &Pristine, snapshot: &str) -> String {
     out
 }
 
-/// Beda DB pristine terhadap manifest (baris yang hanya ada di salah satu; header `#` diabaikan). Kosong = cocok.
+/// Differences of the pristine DB from the manifest (lines that exist on only one side; the `#` header is ignored).
+/// Empty = match.
 pub fn manifest_drift(p: &Pristine, manifest: &str) -> Vec<String> {
     let want: BTreeSet<&str> = manifest
         .lines()
@@ -1634,24 +2350,25 @@ pub fn manifest_drift(p: &Pristine, manifest: &str) -> Vec<String> {
     out
 }
 
-// --- Redis Karat ------------------------------------------------------------------------------------------------------
+// --- Redis Karat
+// ------------------------------------------------------------------------------------------------------
 
-/// Redis Karat satu-satunya yang boleh disentuh harness (M2-D1, `scripts/harness.sh: _check_karat_redis_url`).
+/// Karat's Redis, the only one that the harness may touch (M2-D1, `scripts/harness.sh: _check_karat_redis_url`).
 pub const KARAT_REDIS_ADDR: &str = "127.0.0.1:6320";
 
-/// `redis_cache` config Karat → alamat TCP, hanya bila Redis Karat ([`KARAT_REDIS_ADDR`]).
+/// `redis_cache` of the Karat config → TCP address, only when it is Karat's Redis ([`KARAT_REDIS_ADDR`]).
 pub fn karat_redis_addr(url: &str) -> Result<String, String> {
     match url {
         "redis://127.0.0.1:6320" | "redis://127.0.0.1:6320/" | "redis://127.0.0.1:6320/0" => {
             Ok(KARAT_REDIS_ADDR.to_owned())
         }
         _ => Err(format!(
-            "menolak Redis selain redis://{KARAT_REDIS_ADDR}: `{url}`"
+            "refusing Redis other than redis://{KARAT_REDIS_ADDR}: `{url}`"
         )),
     }
 }
 
-/// Lua: SCAN MATCH + UNLINK di sisi server (sama dengan `scripts/harness.sh: _KARAT_REDIS_FLUSH_LUA`).
+/// Lua: SCAN MATCH + UNLINK on the server side (the same as `scripts/harness.sh: _KARAT_REDIS_FLUSH_LUA`).
 const FLUSH_LUA: &str = r#"local n = 0
 local cursor = "0"
 repeat
@@ -1664,11 +2381,12 @@ repeat
 until cursor == "0"
 return n"#;
 
-/// Kosongkan `<db>|*` di Redis Karat lalu `PUBLISH <db>|karat:invalidate {"kind":"all"}` supaya L1 proses Karat ikut
-/// kosong (`karat-core/src/cache.rs: INVALIDATE_CHANNEL`, `CacheKind::All`). Mengembalikan jumlah kunci dihapus.
+/// Clear `<db>|*` in Karat's Redis, then `PUBLISH <db>|karat:invalidate {"kind":"all"}` so that the L1 of Karat
+/// processes is cleared too (`karat-core/src/cache.rs: INVALIDATE_CHANNEL`, `CacheKind::All`). Returns the number
+/// of deleted keys.
 pub async fn flush_karat_redis(addr: &str, db: &str) -> Result<i64, String> {
     if db.is_empty() || !db.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
-        return Err(format!("nama DB tidak valid: `{db}`"));
+        return Err(format!("invalid DB name: `{db}`"));
     }
     let mut c = resp::Conn::connect(addr).await?;
     let n = c.int(&["EVAL", FLUSH_LUA, "0", &format!("{db}|*")]).await?;
@@ -1681,7 +2399,8 @@ pub async fn flush_karat_redis(addr: &str, db: &str) -> Result<i64, String> {
     Ok(n)
 }
 
-/// Klien RESP2 minimal untuk dua perintah di atas (tanpa dependency Redis baru di harness; hanya fitur tokio `net`).
+/// Minimal RESP2 client for the two commands above (no new Redis dependency in the harness; only tokio's `net`
+/// feature).
 mod resp {
     use std::io::ErrorKind::WouldBlock;
     use std::time::Duration;
@@ -1698,12 +2417,12 @@ mod resp {
         pub async fn connect(addr: &str) -> Result<Self, String> {
             let s = tokio::time::timeout(TIMEOUT, TcpStream::connect(addr))
                 .await
-                .map_err(|_| format!("redis {addr}: batas waktu koneksi"))?
+                .map_err(|_| format!("redis {addr}: connection timed out"))?
                 .map_err(|e| format!("redis {addr}: {e}"))?;
             Ok(Self { s, buf: Vec::new() })
         }
 
-        /// Kirim perintah, harapkan balasan integer.
+        /// Send a command, expect an integer reply.
         pub async fn int(&mut self, args: &[&str]) -> Result<i64, String> {
             let mut out = format!("*{}\r\n", args.len()).into_bytes();
             for a in args {
@@ -1713,17 +2432,17 @@ mod resp {
             }
             tokio::time::timeout(TIMEOUT, self.write_all(&out))
                 .await
-                .map_err(|_| "redis: batas waktu kirim".to_owned())??;
+                .map_err(|_| "redis: send timed out".to_owned())??;
             let line = tokio::time::timeout(TIMEOUT, self.line())
                 .await
-                .map_err(|_| "redis: batas waktu balasan".to_owned())??;
+                .map_err(|_| "redis: reply timed out".to_owned())??;
             match line.split_at_checked(1) {
                 Some((":", n)) => n
                     .trim()
                     .parse()
-                    .map_err(|_| format!("redis: balasan `{line}`")),
+                    .map_err(|_| format!("redis: reply `{line}`")),
                 Some(("-", e)) => Err(format!("redis: {e}")),
-                _ => Err(format!("redis: balasan tak terduga `{line}`")),
+                _ => Err(format!("redis: unexpected reply `{line}`")),
             }
         }
 
@@ -1749,7 +2468,7 @@ mod resp {
                 self.s.readable().await.map_err(|e| format!("redis: {e}"))?;
                 let mut tmp = [0u8; 512];
                 match self.s.try_read(&mut tmp) {
-                    Ok(0) => return Err("redis: koneksi ditutup".to_owned()),
+                    Ok(0) => return Err("redis: connection closed".to_owned()),
                     Ok(n) => self.buf.extend_from_slice(&tmp[..n]),
                     Err(e) if e.kind() == WouldBlock => {}
                     Err(e) => return Err(format!("redis: {e}")),
@@ -1807,7 +2526,7 @@ mod tests {
     }
 
     #[test]
-    fn mode_myisam_dari_env() {
+    fn myisam_mode_from_env() {
         assert_eq!(MyisamMode::parse(None).unwrap(), MyisamMode::Gate);
         assert_eq!(MyisamMode::parse(Some("")).unwrap(), MyisamMode::Gate);
         assert_eq!(MyisamMode::default(), MyisamMode::Gate);
@@ -1824,10 +2543,10 @@ mod tests {
         }
     }
 
-    /// `plan_reset` (ci.md 7.2 O1): enam kasus (sama, isi beda, skema beda, tabel ekstra, tabel hilang, sequence)
-    /// ditambah objek non-tabel, FK, dan sidik sequence.
+    /// `plan_reset` (ci.md 7.2 O1): six cases (equal, different content, different schema, extra table, missing table,
+    /// sequence) plus non-table objects, FK, and sequence fingerprints.
     #[test]
-    fn plan_reset_kasus() {
+    fn plan_reset_cases() {
         let p = facts(&[
             ("tabA", 1, ""),
             ("tabB", 2, ""),
@@ -1851,10 +2570,10 @@ mod tests {
         assert_eq!(plan["tabA"], TableAction::Skip);
         assert_eq!(plan["tabB"], TableAction::Dml);
         assert_eq!(plan["tabC"], TableAction::Rebuild);
-        assert!(matches!(&plan["tabD"], TableAction::Fail(w) if w.contains("hilang")));
-        assert!(matches!(&plan["tabE"], TableAction::Fail(w) if w.contains("di luar pristine")));
+        assert!(matches!(&plan["tabD"], TableAction::Fail(w) if w.contains("missing")));
+        assert_eq!(plan["tabE"], TableAction::Drop);
         assert_eq!(plan["kt_seq"], TableAction::Sequence);
-        // Skema beda dengan isi sama tetap Rebuild (index saja: checksum sama, H-C2).
+        // A different schema with the same content is still Rebuild (index only: same checksum, H-C2).
         let mut idx = p.clone();
         idx.schema
             .tables
@@ -1869,7 +2588,7 @@ mod tests {
                 .unwrap()
         };
         assert_eq!(of(plan_reset(&idx, &p), "tabA"), TableAction::Rebuild);
-        // FK: rebuild tidak menyalinnya.
+        // FK: a rebuild does not copy it.
         let mut fk = idx.clone();
         fk.schema
             .tables
@@ -1880,21 +2599,128 @@ mod tests {
         assert!(
             matches!(&of(plan_reset(&fk, &p), "tabA"), TableAction::Fail(w) if w.contains("foreign key"))
         );
-        // Objek non-tabel dan sidik sequence berubah.
+        // Changed non-table objects and sequence fingerprints.
         n.schema.objects.insert("VIEW:v".into());
         n.schema.tables.get_mut("kt_seq").unwrap().engine = "Aria".into();
         let plan = plan_reset(&n, &p);
         assert_eq!(plan[0].0, "VIEW:v");
-        assert!(matches!(&plan[0].1, TableAction::Fail(w) if w.contains("objek non-tabel")));
+        assert!(matches!(&plan[0].1, TableAction::Fail(w) if w.contains("non-table object")));
         let seq = plan.iter().find(|(t, _)| t == "kt_seq").unwrap();
         assert!(matches!(&seq.1, TableAction::Fail(w) if w.contains("sequence")));
-        // Checksum tidak diberikan server: tidak dianggap sama.
+        // The server gives no checksum: not taken as equal.
         let mut nul = p.clone();
         nul.sums.tables.insert("tabA".into(), None);
         let mut pn = p.clone();
         pn.sums.tables.insert("tabA".into(), None);
         assert_eq!(of(plan_reset(&nul, &pn), "tabA"), TableAction::Dml);
         assert_eq!(describe_plan(&plan_reset(&nul, &pn)), ["tabA: Dml"]);
+    }
+
+    /// M6 V8: only `tab*` tables and `*_id_seq` sequences outside pristine are DROPped; other tables, VIEWs, and an
+    /// unusual number of tables outside pristine (wrong pristine) are still `Fail`.
+    /// G1B-3: DBs that belong to the user are rejected before connecting, also in a different letter case; other,
+    /// similar names are not.
+    #[test]
+    fn check_target_rejects_user_owned_db() {
+        let p = Pristine {
+            db: "karat_pristine".into(),
+            sums: Checksums::default(),
+            schema: SchemaDump::default(),
+            seq_next: BTreeMap::new(),
+        };
+        for db in ["karat_uji", "KARAT_UJI", "Karat_Uji"] {
+            match check_target(db, &p) {
+                Err(ResetError::Refused(why)) => {
+                    assert!(why.starts_with("NOT-RUN"), "{why}");
+                    assert!(
+                        why.contains(db) && why.contains("belongs to the user"),
+                        "{why}"
+                    );
+                }
+                other => panic!("{db}: {other:?}"),
+            }
+        }
+        for db in ["karat_difftest", "karat_ujicoba", "karat_m6s03"] {
+            assert!(check_target(db, &p).is_ok(), "{db}");
+        }
+    }
+
+    #[test]
+    fn plan_reset_drops_only_doctype_objects() {
+        let p = facts(&[("tabA", 1, ""), ("kt_seq", 5, "seq")]);
+        let mut n = facts(&[
+            ("tabA", 1, ""),
+            ("kt_seq", 5, "seq"),
+            ("tabKT6 Baru", 6, ""),
+            ("kt6_baru_id_seq", 7, "seq"),
+            ("kt6_lain", 8, "seq"),
+            ("tab", 9, ""),
+            ("__kt6", 9, ""),
+        ]);
+        let plan: BTreeMap<String, TableAction> = plan_reset(&n, &p).into_iter().collect();
+        assert_eq!(plan["tabKT6 Baru"], TableAction::Drop);
+        assert_eq!(plan["kt6_baru_id_seq"], TableAction::Drop);
+        for t in ["kt6_lain", "tab", "__kt6"] {
+            assert!(
+                matches!(&plan[t], TableAction::Fail(w) if w.contains("not owned by a DocType")),
+                "{t}: {:?}",
+                plan[t]
+            );
+        }
+        n.schema.tables.get_mut("tabKT6 Baru").unwrap().table_type = "VIEW".into();
+        let plan: BTreeMap<String, TableAction> = plan_reset(&n, &p).into_iter().collect();
+        assert!(matches!(&plan["tabKT6 Baru"], TableAction::Fail(_)));
+
+        let many = |k: usize| {
+            let names: Vec<String> = (0..k).map(|i| format!("tabKT6 {i:03}")).collect();
+            let rows: Vec<(&str, i64, &str)> = names.iter().map(|t| (t.as_str(), 1, "")).collect();
+            plan_reset(&facts(&rows), &facts(&[]))
+        };
+        assert!(many(MAX_DROP).iter().all(|(_, a)| *a == TableAction::Drop));
+        assert!(many(MAX_DROP + 1).iter().all(
+            |(_, a)| matches!(a, TableAction::Fail(w) if w.contains("does not belong to the target DB"))
+        ));
+    }
+
+    /// A table created without rows on only one side has no content difference, but it still counts as different.
+    #[test]
+    fn table_created_without_rows_is_compared() {
+        let sums = |ts: &[&str]| Checksums {
+            tables: ts.iter().map(|t| ((*t).to_owned(), Some(0))).collect(),
+            ..Checksums::default()
+        };
+        let life = table_lifecycle(&sums(&["tabA", "tabB"]), &sums(&["tabA", "tabKT6"]));
+        assert_eq!(
+            life.iter().collect::<Vec<_>>(),
+            ["missing tabB", "new tabKT6"]
+        );
+        let born = Delta {
+            tables: [("tabKT6".to_owned(), TableDelta::default())].into(),
+            lifecycle: life,
+            ..Delta::default()
+        };
+        let cmp = |a: &Delta, b: &Delta, cfg: &Config| {
+            let (mut na, mut nb) = (SideNorm::default(), SideNorm::default());
+            let labels = Labels {
+                a: "oracle",
+                b: "karat",
+            };
+            compare([a, b], cfg, [&mut na, &mut nb], None, labels, 5.0)
+        };
+        let none = Config::default();
+        assert_eq!(cmp(&born, &born, &none), Vec::<String>::new());
+        assert_eq!(
+            cmp(&born, &Delta::default(), &none),
+            [
+                "dbdiff: table missing tabB only in oracle",
+                "dbdiff: table new tabKT6 only in oracle"
+            ]
+        );
+        let cfg: Config = serde_yaml_ng::from_str(
+            "tables: { tabKT6: { exclude: true, reason: r }, tabB: { exclude: true, reason: r } }",
+        )
+        .unwrap();
+        assert_eq!(cmp(&Delta::default(), &born, &cfg), Vec::<String>::new());
     }
     use crate::db::OrderKey;
 
@@ -1916,7 +2742,7 @@ mod tests {
         let b = row(&[("name", Some("b")), ("qty", Some("1"))]);
         let b2 = row(&[("name", Some("b")), ("qty", Some("2"))]);
         let c = row(&[("name", Some("c")), ("qty", Some("1"))]);
-        // Baris kembar: satu hilang dari dua.
+        // Twin rows: one of the two is gone.
         let d = TableDelta::between(
             vec![a.clone(), b.clone(), a.clone()],
             vec![a.clone(), b2.clone(), c.clone()],
@@ -1951,11 +2777,11 @@ mod tests {
             r#"
 tables:
   __Auth: { decrypt: [password], deviation: DEV-2 }
-  tabSessions: { mask_columns: [sid], mask_patterns: { sessiondata: ['"csrf_token":"[0-9a-f]+"'] }, reason: "acak per sisi" }
+  tabSessions: { mask_columns: [sid], mask_patterns: { sessiondata: ['"csrf_token":"[0-9a-f]+"'] }, reason: "random per side" }
   tabA: { exclude: true }
   tabB: { exclude_columns: [x], deviation: DEV-9 }
   tabC: { exclude_columns: [x], deviation: DEV-7 }
-  tabD: { reason: "tanpa aturan" }
+  tabD: { reason: "no rule" }
   tabE: { mask_patterns: { x: ['a*', '('], y: [] }, reason: r }
   "tab`F": { exclude: true, reason: r }
 "#,
@@ -1963,14 +2789,14 @@ tables:
         .unwrap();
         let p = cfg.problems(Some(DEVS));
         let has = |s: &str| p.iter().any(|e| e.contains(s));
-        assert!(has("tabA: wajib reason"), "{p:?}");
-        assert!(has("tabB: deviation `DEV-9` tidak ada"));
-        assert!(has("tabC: deviation `DEV-7` sudah dicabut"));
-        assert!(has("tabD: tanpa aturan"));
-        assert!(has("mask_patterns.x `a*` cocok dengan string kosong"));
+        assert!(has("tabA: requires reason"), "{p:?}");
+        assert!(has("tabB: deviation `DEV-9` not found"));
+        assert!(has("tabC: deviation `DEV-7` is already revoked"));
+        assert!(has("tabD: no rule"));
+        assert!(has("mask_patterns.x `a*` matches the empty string"));
         assert!(has("mask_patterns.x `(`"));
-        assert!(has("mask_patterns.y kosong"));
-        assert!(has("tab`F: nama tabel tidak valid"));
+        assert!(has("mask_patterns.y is empty"));
+        assert!(has("tab`F: invalid table name"));
         assert!(
             !p.iter()
                 .any(|e| e.contains("__Auth") || e.contains("tabSessions")),
@@ -2002,7 +2828,7 @@ tables:
             json!({"password": "research-secret", "sid": MASK, "nul": null,
                    "data": r#"{<MASK>,"user":"A"}"#})
         );
-        // Kunci salah: dilaporkan, tidak panik; tanpa kunci juga dilaporkan.
+        // Wrong key: reported, no panic; without a key it is reported too.
         let mut rows = vec![row(&[("password", Some(TOKEN))])];
         apply_rule(
             &mut rows,
@@ -2015,15 +2841,451 @@ tables:
     }
 
     #[test]
-    fn decrypt_invalid_hanya_token_literal_terdaftar() {
-        // G1 M5: fixture v5 `kt5-badtoken` (`seed.py:BADTOKEN`, kunci lain) ada di `__Auth` kedua sisi. Hanya token yang
-        // persis terdaftar yang dibiarkan literal; token lain yang gagal (mis. Karat mengenkripsi baris baru dengan kunci
-        // salah) tetap dilaporkan, juga bila ada token lain di kolom yang sama yang berhasil didekripsi.
+    fn soft_line_break_only_for_email_queue_message() {
+        let problems = |table: &str, column: &str| {
+            let yaml =
+                format!("tables: {{ {table}: {{ join_soft_breaks: [{column}], reason: r }} }}");
+            let config: Config = serde_yaml_ng::from_str(&yaml).unwrap();
+            config.problems(None)
+        };
+        assert!(problems("tabEmail Queue", "message").is_empty());
+        for (table, column) in [("tabEmail Queue", "sender"), ("tabComment", "message")] {
+            let errs = problems(table, column);
+            assert_eq!(errs.len(), 1, "{errs:?}");
+            assert!(errs[0].contains("is only for tabEmail Queue.message"));
+        }
+    }
+
+    /// The same text with soft line breaks in different places becomes equal, and patterns see the joined text.
+    #[test]
+    fn soft_line_break_joined_before_patterns() {
+        let r: TableRule = serde_yaml_ng::from_str(
+            "{ join_soft_breaks: [message], mask_patterns: { message: ['key=3D[0-9a-f]+'] }, reason: r }",
+        )
+        .unwrap();
+        let joined = |text: &str| {
+            let mut rows = vec![row(&[("message", Some(text))])];
+            apply_rule(&mut rows, &r, None, |m| panic!("{m}"));
+            rows[0].values["message"].clone()
+        };
+        let expected = json!("a<MASK> b=3Dc\r\n--==1==\r\nd");
+        assert_eq!(
+            joined("a=\r\nkey=3D12=\r\nab b=3Dc\r\n--==1==\r\nd"),
+            expected
+        );
+        assert_eq!(
+            joined("akey=3D1=\n2ab b=3D=\r\nc\r\n--==1==\r\nd"),
+            expected
+        );
+        assert_ne!(joined("akey=3D12ab b=3Dx\r\n--==1==\r\nd"), expected);
+    }
+
+    /// `as_json({"from", "to"}, indent=0)` of two `fields` lists (elements = text pieces as is).
+    fn changes(from: &[&str], to: &[&str]) -> String {
+        let list = |v: &[&str]| match v {
+            [] => "[]".to_owned(),
+            _ => format!("[\n{}\n]", v.join(",\n")),
+        };
+        format!(
+            "{{\n\"from\": {{\n\"fields\": {},\n\"title\": \"b, [{{\"\n}},\n\"to\": {{\n\"fields\": {},\n\"title\": \"a\"\n}}\n}}",
+            list(from),
+            list(to)
+        )
+    }
+
+    /// Rows that still differ after the `unordered_sets` rule, as the scenario dbdiff compares them.
+    fn same(a: &str, b: &str) -> bool {
+        let r: TableRule =
+            serde_yaml_ng::from_str("{ unordered_sets: [changes], reason: r }").unwrap();
+        let apply = |s: &str| {
+            let mut rows = vec![row(&[("changes", Some(s))])];
+            apply_rule(&mut rows, &r, None, |m| panic!("{m}"));
+            rows[0].values["changes"].clone()
+        };
+        apply(a) == apply(b)
+    }
+
+    #[test]
+    fn permission_log_changes_multiset() {
+        const A: &str = "{\n\"fieldname\": \"a, }] \\\" x\",\n\"permlevel\": 0\n}";
+        const B: &str = "{\n\"fieldname\": \"b\",\n\"permlevel\": 1\n}";
+        const C: &str = "{\n\"fieldname\": \"c\",\n\"permlevel\": -1.5\n}";
+        for (from, to) in [(vec![], vec![A]), (vec![A, B], vec![C])] {
+            let text = changes(&from, &to);
+            assert!(serde_json::from_str::<Value>(&text).is_ok(), "{text}");
+        }
+        let abc = changes(&[A], &[A, B, C]);
+        assert!(same(&abc, &changes(&[A], &[C, A, B])));
+        assert!(same(&changes(&[C, B], &[]), &changes(&[B, C], &[])));
+        // A different content, number of occurrences, or side still fails.
+        assert!(!same(&abc, &changes(&[A], &[A, B, B])));
+        assert!(!same(&abc, &changes(&[A], &[A, B])));
+        assert!(!same(&changes(&[], &[A, A, B]), &changes(&[], &[A, B, B])));
+        assert!(!same(&changes(&[A], &[B]), &changes(&[B], &[A])));
+        // Text outside the element order stays strict.
+        assert!(!same(
+            &abc,
+            &abc.replace("\"title\": \"a\"", "\"title\": \"z\"")
+        ));
+        assert!(!same(&abc, &abc.replace(",\n{", ", {")));
+        // New or deleted document: its list does not come from a `set`, so its order is compared too.
+        let new = |v: &[&str]| changes(&[], v).replacen("[]", "\"\"", 1);
+        assert!(serde_json::from_str::<Value>(&new(&[A, B])).is_ok());
+        assert!(!same(&new(&[A, B]), &new(&[B, A])));
+        // Lists that are not child rows are not touched either, and text that is not JSON is left alone.
+        assert!(!same(
+            &changes(&["1"], &["1", "2"]),
+            &changes(&["1"], &["2", "1"])
+        ));
+        assert!(!same("[1, 2", "[2, 1"));
+        assert_eq!(sort_change_sets("null"), None);
+    }
+
+    #[test]
+    fn unordered_sets_only_permission_log_changes() {
+        let cfg: Config = serde_yaml_ng::from_str(
+            "tables: { tabPermission Log: { unordered_sets: [changes, status], reason: r }, tabVersion: { unordered_sets: [changes], reason: r } }",
+        )
+        .unwrap();
+        let p = cfg.problems(None);
+        assert_eq!(p.len(), 2, "{p:?}");
+        assert!(p[0].contains("tabPermission Log: unordered_sets `status` is only for"));
+        assert!(p[1].contains("tabVersion: unordered_sets `changes` is only for"));
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scenarios");
+        let repo = Config::load(&root).unwrap();
+        let used: Vec<_> = repo
+            .tables
+            .iter()
+            .filter(|(_, r)| !r.unordered_sets.is_empty())
+            .map(|(t, r)| (t.as_str(), r.unordered_sets.join(",")))
+            .collect();
+        assert_eq!(used, [("tabPermission Log", "changes".to_owned())]);
+    }
+
+    /// K-M6-78: only the order of roles within one parent is ignored.
+    #[test]
+    fn workflow_action_roles_set_per_parent() {
+        let r: TableRule =
+            serde_yaml_ng::from_str("{ unordered_children: [role], reason: r }").unwrap();
+        // Row (parent, idx, role).
+        let normalized = |entry: &[(&str, i64, &str)]| {
+            let mut rows: Vec<DumpRow> = entry
+                .iter()
+                .map(|(parent, idx, role)| {
+                    let idx_text = idx.to_string();
+                    let mut d = row(&[
+                        ("parent", Some(parent)),
+                        ("idx", Some(&idx_text)),
+                        ("role", Some(role)),
+                    ]);
+                    d.key.idx = Some(*idx);
+                    d
+                })
+                .collect();
+            apply_rule(&mut rows, &r, None, |m| panic!("{m}"));
+            db::finish(&mut rows, &|s: &str| s.to_owned())
+        };
+        let reference = normalized(&[
+            ("p1", 1, "A"),
+            ("p1", 2, "B"),
+            ("p2", 1, "C"),
+            ("p2", 2, "A"),
+        ]);
+        // The order of roles within one parent, and the order of the query's rows.
+        assert_eq!(
+            reference,
+            normalized(&[
+                ("p2", 1, "A"),
+                ("p1", 1, "B"),
+                ("p2", 2, "C"),
+                ("p1", 2, "A")
+            ])
+        );
+        for (case, entry) in [
+            (
+                "hilang",
+                &[("p1", 1, "A"), ("p2", 1, "C"), ("p2", 2, "A")][..],
+            ),
+            (
+                "extra",
+                &[
+                    ("p1", 1, "A"),
+                    ("p1", 2, "B"),
+                    ("p1", 3, "C"),
+                    ("p2", 1, "C"),
+                    ("p2", 2, "A"),
+                ],
+            ),
+            (
+                "duplicate",
+                &[
+                    ("p1", 1, "A"),
+                    ("p1", 2, "A"),
+                    ("p2", 1, "C"),
+                    ("p2", 2, "A"),
+                ],
+            ),
+            (
+                "lain",
+                &[
+                    ("p1", 1, "A"),
+                    ("p1", 2, "D"),
+                    ("p2", 1, "C"),
+                    ("p2", 2, "A"),
+                ],
+            ),
+            (
+                "parent swapped",
+                &[
+                    ("p2", 1, "A"),
+                    ("p2", 2, "B"),
+                    ("p1", 1, "C"),
+                    ("p1", 2, "A"),
+                ],
+            ),
+            (
+                "role moved to another parent",
+                &[
+                    ("p1", 1, "A"),
+                    ("p1", 2, "C"),
+                    ("p2", 1, "B"),
+                    ("p2", 2, "A"),
+                ],
+            ),
+            (
+                "idx is not 1..n",
+                &[
+                    ("p1", 1, "A"),
+                    ("p1", 3, "B"),
+                    ("p2", 1, "C"),
+                    ("p2", 2, "A"),
+                ],
+            ),
+            (
+                "duplicate idx",
+                &[
+                    ("p1", 1, "A"),
+                    ("p1", 1, "B"),
+                    ("p2", 1, "C"),
+                    ("p2", 2, "A"),
+                ],
+            ),
+        ] {
+            assert_ne!(reference, normalized(entry), "{case}");
+        }
+        // Without this rule the order of roles is compared too.
+        let plain = |role: [&str; 2]| {
+            let mut rows = role.map(|r| row(&[("parent", Some("p1")), ("role", Some(r))]));
+            apply_rule(&mut rows, &TableRule::default(), None, |m| panic!("{m}"));
+            rows.map(|r| r.values)
+        };
+        assert_ne!(plain(["A", "B"]), plain(["B", "A"]));
+    }
+
+    #[test]
+    fn unordered_children_only_registered_tables() {
+        let cfg: Config = serde_yaml_ng::from_str(
+            "tables: { tabWorkflow Action Permitted Role: { unordered_children: [role, idx], reason: r }, tabHas Role: { unordered_children: [role], reason: r } }",
+        )
+        .unwrap();
+        let p = cfg.problems(None);
+        assert_eq!(p.len(), 2, "{p:?}");
+        assert!(
+            p.iter()
+                .any(|m| m.contains("unordered_children `idx` is only for"))
+        );
+        assert!(
+            p.iter()
+                .any(|m| m.contains("tabHas Role: unordered_children `role` is only for"))
+        );
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scenarios");
+        let repo = Config::load(&root).unwrap();
+        let used: BTreeMap<_, _> = repo
+            .tables
+            .iter()
+            .filter(|(_, r)| !r.unordered_children.is_empty())
+            .map(|(t, r)| (t.as_str(), r.unordered_children.join(",")))
+            .collect();
+        let allowed: BTreeMap<_, _> = CHILD_SET_COLUMNS
+            .iter()
+            .map(|(t, columns)| (*t, columns.join(",")))
+            .collect();
+        assert_eq!(used, allowed);
+    }
+
+    /// K-M6-88: only the order of recipients within one queue entry is ignored; status and error move with their
+    /// recipient.
+    #[test]
+    fn email_queue_recipients_set_per_queue() {
+        let r: TableRule = serde_yaml_ng::from_str(
+            "{ unordered_children: [recipient, status, error], reason: r }",
+        )
+        .unwrap();
+        // Row (parent, idx, recipient, status, error).
+        type ChildRow<'a> = (&'a str, i64, &'a str, &'a str, Option<&'a str>);
+        let normalized = |entry: &[ChildRow]| {
+            let mut rows: Vec<DumpRow> = entry
+                .iter()
+                .map(|(parent, idx, recipient, status, error)| {
+                    let idx_text = idx.to_string();
+                    let mut d = row(&[
+                        ("parent", Some(parent)),
+                        ("idx", Some(&idx_text)),
+                        ("recipient", Some(recipient)),
+                        ("status", Some(status)),
+                        ("error", *error),
+                    ]);
+                    d.key.idx = Some(*idx);
+                    d
+                })
+                .collect();
+            apply_rule(&mut rows, &r, None, |m| panic!("{m}"));
+            db::finish(&mut rows, &|s: &str| s.to_owned())
+        };
+        let (sent, not) = ("Sent", "Not Sent");
+        let reference = normalized(&[
+            ("q1", 1, "a", sent, None),
+            ("q1", 2, "b", not, Some("550")),
+            ("q2", 1, "a", sent, None),
+        ]);
+        assert_eq!(
+            reference,
+            normalized(&[
+                ("q2", 1, "a", sent, None),
+                ("q1", 1, "b", not, Some("550")),
+                ("q1", 2, "a", sent, None),
+            ])
+        );
+        let q2: ChildRow = ("q2", 1, "a", sent, None);
+        for (case, entry) in [
+            (
+                "status on another recipient",
+                vec![("q1", 1, "a", not, None), ("q1", 2, "b", sent, Some("550"))],
+            ),
+            (
+                "error on another recipient",
+                vec![("q1", 1, "a", sent, Some("550")), ("q1", 2, "b", not, None)],
+            ),
+            ("hilang", vec![("q1", 1, "a", sent, None)]),
+            (
+                "extra",
+                vec![
+                    ("q1", 1, "a", sent, None),
+                    ("q1", 2, "b", not, Some("550")),
+                    ("q1", 3, "c", sent, None),
+                ],
+            ),
+            (
+                "duplicate",
+                vec![("q1", 1, "a", sent, None), ("q1", 2, "a", sent, None)],
+            ),
+            (
+                "idx is not 1..n",
+                vec![("q1", 1, "a", sent, None), ("q1", 3, "b", not, Some("550"))],
+            ),
+        ] {
+            let all: Vec<ChildRow> = entry.into_iter().chain([q2]).collect();
+            assert_ne!(reference, normalized(&all), "{case}");
+        }
+    }
+
+    /// K-M6-123: only the order of links within one Communication is ignored; the DocType, name, and title move
+    /// together.
+    #[test]
+    fn communication_links_set_per_email() {
+        let r: TableRule = serde_yaml_ng::from_str(
+            "{ unordered_children: [link_doctype, link_name, link_title], reason: r }",
+        )
+        .unwrap();
+        // Row (parent, idx, DocType, name, title).
+        type ChildRow<'a> = (&'a str, i64, &'a str, &'a str, Option<&'a str>);
+        let normalized = |entry: &[ChildRow]| {
+            let mut rows: Vec<DumpRow> = entry
+                .iter()
+                .map(|(parent, idx, doctype, name, title)| {
+                    let idx_text = idx.to_string();
+                    let mut d = row(&[
+                        ("parent", Some(parent)),
+                        ("idx", Some(&idx_text)),
+                        ("link_doctype", Some(doctype)),
+                        ("link_name", Some(name)),
+                        ("link_title", *title),
+                    ]);
+                    d.key.idx = Some(*idx);
+                    d
+                })
+                .collect();
+            apply_rule(&mut rows, &r, None, |m| panic!("{m}"));
+            db::finish(&mut rows, &|s: &str| s.to_owned())
+        };
+        let reference = normalized(&[
+            ("c1", 1, "Contact", "Budi", Some("Budi")),
+            ("c1", 2, "ToDo", "t1", None),
+        ]);
+        assert_eq!(
+            reference,
+            normalized(&[
+                ("c1", 1, "ToDo", "t1", None),
+                ("c1", 2, "Contact", "Budi", Some("Budi")),
+            ])
+        );
+        for (case, entry) in [
+            (
+                "title on another link",
+                vec![
+                    ("c1", 1, "Contact", "Budi", None),
+                    ("c1", 2, "ToDo", "t1", Some("Budi")),
+                ],
+            ),
+            (
+                "name on another DocType",
+                vec![
+                    ("c1", 1, "Contact", "t1", Some("Budi")),
+                    ("c1", 2, "ToDo", "Budi", None),
+                ],
+            ),
+            ("hilang", vec![("c1", 1, "Contact", "Budi", Some("Budi"))]),
+            (
+                "moved to another email",
+                vec![
+                    ("c1", 1, "Contact", "Budi", Some("Budi")),
+                    ("c2", 1, "ToDo", "t1", None),
+                ],
+            ),
+        ] {
+            assert_ne!(reference, normalized(&entry), "{case}");
+        }
+    }
+
+    /// The columns must be listed in full: without `status`, a status could move to another recipient unseen.
+    #[test]
+    fn unordered_children_requires_full_list() {
+        let check = |table_column: &str| {
+            let cfg: Config = serde_yaml_ng::from_str(&format!(
+                "tables: {{ tabEmail Queue Recipient: {{ unordered_children: [{table_column}], reason: r }} }}"
+            ))
+            .unwrap();
+            cfg.problems(None)
+        };
+        assert_eq!(check("recipient, status, error"), Vec::<String>::new());
+        for table_column in ["recipient", "status, recipient, error"] {
+            let p = check(table_column);
+            assert_eq!(p.len(), 1, "{p:?}");
+            assert!(p[0].contains("must be [recipient, status, error]"), "{p:?}");
+        }
+        assert_eq!(check("recipient, status, error, idx").len(), 1);
+    }
+
+    #[test]
+    fn decrypt_invalid_only_registered_literal_tokens() {
+        // G1 M5: fixture v5 `kt5-badtoken` (`seed.py:BADTOKEN`, another key) is in `__Auth` on both sides. Only a token
+        // that is listed exactly is left literal; other tokens that fail (e.g. Karat encrypts a new row with the wrong
+        // key) are still reported, also when another token in the same column was decrypted.
         const FKEY: &str = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=";
         const TOKEN: &str = "gAAAAABlU_EAAAAAAAAAAAAAAAAAAAAAAE-VLv1LmmtoHIRfNyl-r0pd4BTUDge3N2cswX8ewqgIY9b0Ah0KnXkZwNY3R7WskQ==";
         const BAD: &str = "gAAAAABpLiwAAAAAAAAAAAAAAAAAAAAAABvOxqql6glKC3nYSR_dSWFpp3hY5QDzeYspJ4YmfBqnB9C2_fxGaDsvJeCNenZrFjOXW_LPvUmrX2gOgJJJ5oc=";
-        // Satu karakter tengah TOKEN diubah (HMAC gagal). Karakter terakhir sebelum `==` tidak bisa dipakai: bit
-        // rendahnya dibuang dekoder base64, jadi token tetap valid.
+        // One character in the middle of TOKEN is changed (the HMAC fails). The last character before `==` cannot be
+        // used: the base64 decoder drops its low bits, so the token would stay valid.
         let other = "gAAAAABlU_EAAAAAAAAAAAAAAAAAAAAAAE-VLv2LmmtoHIRfNyl-r0pd4BTUDge3N2cswX8ewqgIY9b0Ah0KnXkZwNY3R7WskQ==";
         let row = |v: &str| row(&[("password", Some(v))]);
         let r: TableRule = serde_yaml_ng::from_str(&format!(
@@ -2036,12 +3298,12 @@ tables:
         assert!(notes.is_empty(), "{notes:?}");
         assert_eq!(rows[0].values["password"], json!("research-secret"));
         assert_eq!(rows[1].values["password"], json!(BAD));
-        // Token lain dari kunci salah di antara token yang berhasil: tetap dilaporkan.
+        // Another token with the wrong key among tokens that succeed: still reported.
         let mut rows = vec![row(TOKEN), row(BAD), row(other)];
         apply_rule(&mut rows, &r, Some(FKEY), |m| notes.push(m));
-        assert_eq!(notes, ["decrypt `password` baris 2: InvalidToken"]);
+        assert_eq!(notes, ["decrypt `password` row 2: InvalidToken"]);
         assert_eq!(rows[2].values["password"], json!(other));
-        // Token terdaftar yang bisa didekripsi: aturan basi, dilaporkan, nilai tetap literal.
+        // A listed token that can be decrypted: a stale rule, reported, the value stays literal.
         let r: TableRule = serde_yaml_ng::from_str(&format!(
             "{{ decrypt: [password], decrypt_invalid: ['{TOKEN}'], reason: r }}"
         ))
@@ -2050,9 +3312,9 @@ tables:
         let mut rows = vec![row(TOKEN)];
         apply_rule(&mut rows, &r, Some(FKEY), |m| notes.push(m));
         assert_eq!(notes.len(), 1, "{notes:?}");
-        assert!(notes[0].contains("aturan basi"), "{notes:?}");
+        assert!(notes[0].contains("stale rule"), "{notes:?}");
         assert_eq!(rows[0].values["password"], json!(TOKEN));
-        // Validasi skema.
+        // Schema validation.
         let cfg: Config = serde_yaml_ng::from_str(
             "tables:\n  a: { decrypt_invalid: [gAAAAAx], reason: r }\n  b: { decrypt: [p], decrypt_invalid: [xyz], reason: r }\n",
         )
@@ -2060,20 +3322,20 @@ tables:
         let errs = cfg.problems(None);
         assert!(
             errs.iter()
-                .any(|e| e.contains("a: decrypt_invalid tanpa decrypt")),
+                .any(|e| e.contains("a: decrypt_invalid without decrypt")),
             "{errs:?}"
         );
         assert!(
             errs.iter()
-                .any(|e| e.contains("b: decrypt_invalid `xyz` bukan token Fernet")),
+                .any(|e| e.contains("b: decrypt_invalid `xyz` is not a Fernet token")),
             "{errs:?}"
         );
     }
 
     #[test]
-    fn aturan_repo_auth_decrypt_invalid_sama_dengan_seed_badtoken() {
-        // `scenarios/write/dbdiff.yaml` `__Auth.decrypt_invalid` = `seed.py:BADTOKEN` persis, dan token itu memang gagal
-        // didekripsi dengan `encryption_key` fixture (CLAUDE.md) sehingga aturan tidak basi.
+    fn repo_rule_auth_decrypt_invalid_matches_seed_badtoken() {
+        // `__Auth.decrypt_invalid` in `scenarios/write/dbdiff.yaml` = exactly `seed.py:BADTOKEN`, and that token really
+        // cannot be decrypted with the fixture's `encryption_key` (CLAUDE.md), so the rule is not stale.
         let cfg: Config =
             serde_yaml_ng::from_str(include_str!("../../../scenarios/write/dbdiff.yaml")).unwrap();
         let seed = include_str!("../../../oracle/apps/karat_fixtures/karat_fixtures/seed.py");
@@ -2082,7 +3344,7 @@ tables:
         let t = &r.decrypt_invalid[0];
         assert!(
             seed.contains(&format!("\"{t}\"")),
-            "BADTOKEN seed.py berubah"
+            "BADTOKEN in seed.py changed"
         );
         assert_eq!(
             karat_auth::crypto::fernet_decrypt(t, "a2FyYXQtZml4dHVyZS12Mi1lbmNyeXB0aW9uLWtleSE="),
@@ -2091,10 +3353,10 @@ tables:
     }
 
     #[test]
-    fn aturan_repo_deleted_document_file_optimasi_dev35_sempit() {
-        // G5 (S18b, run `20261212T232153Z`): `scenarios/write/dbdiff.yaml` `tabDeleted Document` hanya menyamarkan
-        // rentang `content_hash`..`file_size` File `e2e-*-opt.jpg` (`write/file/optimize_file`, DEV-35); Deleted
-        // Document File lain tetap dibandingkan utuh.
+    fn repo_rule_deleted_document_file_optimize_dev35_is_narrow() {
+        // G5 (S18b, run `20261212T232153Z`): `tabDeleted Document` in `scenarios/write/dbdiff.yaml` only masks the
+        // range `content_hash`..`file_size` of File `e2e-*-opt.jpg` (`write/file/optimize_file`, DEV-35); Deleted
+        // Documents of other Files are still compared in full.
         let cfg: Config =
             serde_yaml_ng::from_str(include_str!("../../../scenarios/write/dbdiff.yaml")).unwrap();
         let dev = include_str!("../../../docs/deviations.md");
@@ -2127,6 +3389,61 @@ tables:
             "{masked}"
         );
         assert_eq!(rows[2].values["data"], Value::String(other));
+    }
+
+    #[test]
+    fn repo_rule_deleted_document_email_only_random_part() {
+        // Full CI `20261227T111441Z`: Email Queue and Communication deleted by `undo_email_send` hold the MIME in the
+        // JSON `data`. What is random per send is equal on both sides after the rules; other content and its domain
+        // stay visible.
+        let cfg: Config =
+            serde_yaml_ng::from_str(include_str!("../../../scenarios/write/dbdiff.yaml")).unwrap();
+        let r = &cfg.tables["tabDeleted Document"];
+        let queue = |boundary: &str, id: &str, date: &str, to: &str, body: &str| {
+            let mime = format!(
+                "Content-Type: multipart/mixed; boundary=\"==============={boundary}==\"\r\nMIME-Version: 1.0\r\n\
+                 Message-Id: <{id}>\r\nTo: {to}\r\nDate: {date}\r\n\r\n--==============={boundary}==\r\n\r\n{body}\r\n\
+                 --==============={boundary}==--\r\n"
+            );
+            json!({"doctype": "Email Queue", "message": mime, "message_id": id}).to_string()
+        };
+        // `frappe.as_json` writes a space after the colon; `serde_json` does not.
+        let queue = |b: &str, id: &str, date: &str, to: &str, body: &str| {
+            queue(b, id, date, to, body).replace("\"message_id\":", "\"message_id\": ")
+        };
+        let base = queue(
+            "2010467769920935561",
+            "179837362175.12.17050497051515451445@situs",
+            "Sun, 27 Dec 2026 12:13:41 +0000",
+            "a@contoh.id",
+            "Isi",
+        );
+        let random_email = |id: &str, to: &str, body: &str| {
+            queue(
+                "5609067158554603417",
+                id,
+                "Sun, 27 Dec 2026 12:13:42 +0000",
+                to,
+                body,
+            )
+        };
+        let id = "179837362172.3596988.11976520189573840740@situs";
+        let mut rows: Vec<DumpRow> = [
+            base,
+            random_email(id, "a@contoh.id", "Isi"),
+            random_email(id, "b@contoh.id", "Isi"),
+            random_email(id, "a@contoh.id", "Lain"),
+            random_email(&id.replace("situs", "lain"), "a@contoh.id", "Isi"),
+            random_email("", "a@contoh.id", "Isi"),
+        ]
+        .iter()
+        .map(|data| row(&[("data", Some(data.as_str()))]))
+        .collect();
+        apply_rule(&mut rows, r, None, |m| panic!("{m}"));
+        assert_eq!(rows[0].values, rows[1].values);
+        for diff in &rows[2..] {
+            assert_ne!(rows[0].values, diff.values);
+        }
     }
 
     fn labels() -> Labels<'static> {
@@ -2183,7 +3500,7 @@ tables:
         let ok = cmp(&da, &db_, &cfg, SideNorm::default(), SideNorm::default());
         assert!(ok.is_empty(), "{ok:?}");
 
-        // Isi berbeda dan tabel yang hanya berubah di satu sisi.
+        // Different content, and a table that changes on only one side.
         db_.tables.get_mut("tabKT Simple").unwrap().added[0]
             .values
             .insert("qty".into(), json!("2"));
@@ -2198,7 +3515,7 @@ tables:
         assert!(
             lines
                 .iter()
-                .any(|l| l == "dbdiff: tabel berubah hanya di oracle: tabVersion"),
+                .any(|l| l == "dbdiff: tables changed only in oracle: tabVersion"),
             "{lines:?}"
         );
         assert!(
@@ -2208,7 +3525,7 @@ tables:
             "{lines:?}"
         );
 
-        // Tabel `exclude` tidak dilaporkan.
+        // An `exclude` table is not reported.
         let cfg: Config =
             serde_yaml_ng::from_str("tables: { tabVersion: { exclude: true, reason: r } }")
                 .unwrap();
@@ -2219,10 +3536,10 @@ tables:
         assert!(lines.is_empty(), "{lines:?}");
     }
 
-    /// Review G2 E-1: nama 10 angka vs 10 hex di kolom `name` hanya dipasangkan untuk baris `tabFile` (kolom
-    /// `file_url`/`file_name`); baris tabel lain tetap dilaporkan berbeda.
+    /// Review G2 E-1: a name of 10 digits vs 10 hex in the `name` column is only paired for `tabFile` rows (columns
+    /// `file_url`/`file_name`); rows of other tables are still reported as different.
     #[test]
-    fn nama_file_angka_hanya_untuk_baris_tabfile() {
+    fn numeric_file_name_only_for_tabfile_rows() {
         let delta = |table: &str, cols: &[(&str, Option<&str>)]| {
             let mut d = Delta::default();
             d.tables.insert(
@@ -2269,8 +3586,110 @@ tables:
         assert!(lines.is_empty(), "{lines:?}");
     }
 
-    /// L7-05: datetime berbeda di posisi sejajar sama-sama menjadi `<TSn>`; pergeserannya tetap dilaporkan dari nilai
-    /// mentah (seperti `expect_same`/`db_check`), dan selisih dalam batas tidak dilaporkan.
+    /// Difference of one table that holds the new rows `rows` (`name`, `creation`, `idx`).
+    fn added(table: &str, rows: &[(String, String)]) -> Delta {
+        let rows = rows.iter().enumerate().map(|(i, (name, creation))| {
+            let idx = i.to_string();
+            row(&[
+                ("name", Some(name)),
+                ("creation", Some(creation)),
+                ("idx", Some(&idx)),
+            ])
+        });
+        let mut d = Delta::default();
+        d.tables.insert(
+            table.into(),
+            TableDelta {
+                removed: vec![],
+                added: rows.collect(),
+            },
+        );
+        d
+    }
+
+    /// Three rows whose names have letters, then one row named `last`, with `creation` rising to `at`.
+    fn named(at: &str, seeds: [&str; 3], last: &str) -> Vec<(String, String)> {
+        let jkt = 7 * 36_000;
+        let early = |i: usize| format!("2026-12-12 17:39:0{i}.100000");
+        let mut v: Vec<(String, String)> = seeds
+            .iter()
+            .enumerate()
+            .map(|(i, r)| (hash_name_at(&early(i), jkt, r), early(i)))
+            .collect();
+        v.push((last.to_owned(), at.to_owned()));
+        v
+    }
+
+    /// An all-digit name whose time prefix matches the `creation` of its row is recognized in the per-scenario dbdiff
+    /// as in the full dbdiff, on either side, without shifting the `<Hn>` numbers of the rows after it.
+    #[test]
+    fn numeric_names_with_time_evidence_paired_per_scenario() {
+        let jkt = 7 * 36_000;
+        let at = digit_prefix_creation(jkt);
+        let digits = hash_name_at(&at, jkt, "1991587");
+        assert!(digits.bytes().all(|b| b.is_ascii_digit()), "{digits}");
+        let after = "2026-12-12 18:59:59.100000";
+        let mut a = named(&at, ["k1m2n3p", "q4r5s6t", "u7v8a9b"], &digits);
+        a.push((hash_name_at(after, jkt, "a1a1a1a"), after.to_owned()));
+        let letters = hash_name_at(&at, jkt, "abcdefg");
+        let mut b = named(&at, ["c1d2e3f", "g4h5i6j", "k7l8m9n"], &letters);
+        b.push((hash_name_at(after, jkt, "b2b2b2b"), after.to_owned()));
+        let cfg = Config::default();
+        let run = |x: &Delta, y: &Delta| cmp(x, y, &cfg, SideNorm::default(), SideNorm::default());
+        let (da, db_) = (added("tabKT Izin", &a), added("tabKT Izin", &b));
+        assert_eq!(run(&da, &db_), Vec::<String>::new());
+        assert_eq!(run(&db_, &da), Vec::<String>::new());
+        // Evidence is computed per side: a side that does not hold the name gets no evidence.
+        let [ea, eb] = delta_timed_digit_evidence([&da, &db_], &cfg);
+        assert_eq!((ea.len(), eb.len()), (1, 0), "{ea:?} {eb:?}");
+    }
+
+    /// A 10-digit number without time evidence stays literal in the per-scenario dbdiff: the prefix does not match,
+    /// there are fewer than three comparison names in the same table (other tables do not count), or the number is also
+    /// on the other side.
+    #[test]
+    fn ten_digit_number_without_evidence_stays_visible_per_scenario() {
+        let jkt = 7 * 36_000;
+        let at = digit_prefix_creation(jkt);
+        let digits = hash_name_at(&at, jkt, "1991587");
+        let letters = hash_name_at(&at, jkt, "abcdefg");
+        let b = named(&at, ["c1d2e3f", "g4h5i6j", "k7l8m9n"], &letters);
+        let cfg = Config::default();
+        let run = |x: &Delta, y: &Delta| cmp(x, y, &cfg, SideNorm::default(), SideNorm::default());
+        let shown = |x: &Delta, y: &Delta, token: &str| {
+            let lines = run(x, y);
+            let literal = |l: &String| l.contains("tabKT Izin") && l.contains(token);
+            assert!(lines.iter().any(literal), "{lines:?}");
+        };
+        // The time prefix does not match `creation`.
+        let first = if digits.starts_with('0') {
+            "999"
+        } else {
+            "000"
+        };
+        let off = format!("{first}{}", &digits[3..]);
+        let a = named(&at, ["k1m2n3p", "q4r5s6t", "u7v8a9b"], &off);
+        shown(&added("tabKT Izin", &a), &added("tabKT Izin", &b), &off);
+        // Two comparison names in its table; names with letters in another table are no comparison.
+        let a = named(&at, ["k1m2n3p", "q4r5s6t", "u7v8a9b"], &digits);
+        let split = |rows: &[(String, String)]| {
+            let mut d = added("tabKT Izin", &rows[1..]);
+            d.tables.extend(added("tabKT Lain", &rows[..1]).tables);
+            d
+        };
+        shown(&split(&a), &split(&b), &digits);
+        // The same token is in the difference of the other side (here a column value of another table): no evidence.
+        let mut other = added("tabKT Izin", &b);
+        let mut mine = added("tabKT Izin", &a);
+        for d in [&mut mine, &mut other] {
+            let note = added("tabKT Catatan", &[(digits.clone(), at.clone())]);
+            d.tables.extend(note.tables);
+        }
+        shown(&mine, &other, &digits);
+    }
+
+    /// L7-05: different datetimes in aligned positions both become `<TSn>`; their drift is still reported from the raw
+    /// values (as in `expect_same`/`db_check`), and a difference within the limit is not reported.
     #[test]
     fn compare_reports_timestamp_drift() {
         let mk = |posting: &str, creation: &str| {
@@ -2290,31 +3709,33 @@ tables:
         };
         let cfg = Config::default();
         let da = mk("2026-12-01 10:00:00", "2026-12-08 10:00:00.000001");
-        // Sisi B menggeser posting_dt 7 jam (mis. konversi zona waktu); creation hanya selisih 2 detik.
+        // Side B shifts posting_dt by 7 hours (e.g. a time zone conversion); creation differs by only 2 seconds.
         let db_ = mk("2026-12-01 17:00:00", "2026-12-08 10:00:02.000001");
         let lines = cmp(&da, &db_, &cfg, SideNorm::default(), SideNorm::default());
         assert!(
             lines
                 .iter()
-                .any(|l| l.contains("posting_dt") && l.contains("timestamp bergeser 25200 detik")),
+                .any(|l| l.contains("posting_dt")
+                    && l.contains("timestamp shifted by 25200 seconds")),
             "{lines:?}"
         );
         assert!(!lines.iter().any(|l| l.contains("creation")), "{lines:?}");
-        // Dalam batas (4 detik): lulus.
+        // Within the limit (4 seconds): passes.
         let db_ = mk("2026-12-01 10:00:04", "2026-12-08 10:00:02.000001");
         let lines = cmp(&da, &db_, &cfg, SideNorm::default(), SideNorm::default());
         assert!(lines.is_empty(), "{lines:?}");
-        // Selisih isi lain dilaporkan apa adanya (tanpa baris pergeseran tambahan).
+        // Other content differences are reported as is (without an extra drift line).
         let mut db_ = mk("2026-12-01 17:00:00", "2026-12-08 10:00:02.000001");
         db_.tables.get_mut("tabKT Validate").unwrap().added[0]
             .values
             .insert("name".into(), json!("tidak-hash"));
         let lines = cmp(&da, &db_, &cfg, SideNorm::default(), SideNorm::default());
         assert!(!lines.is_empty());
-        assert!(!lines.iter().any(|l| l.contains("bergeser")), "{lines:?}");
+        assert!(!lines.iter().any(|l| l.contains("shifted")), "{lines:?}");
     }
 
-    /// L7-05 di dbdiff penuh: `tabUser.last_login` yang bergeser 7 jam terlihat walau token `<TSn>` sama.
+    /// L7-05 in the full dbdiff: a `tabUser.last_login` that is shifted by 7 hours is visible even though the `<TSn>`
+    /// tokens are equal.
     #[test]
     fn full_table_reports_timestamp_drift() {
         let user = |login: &str| {
@@ -2345,15 +3766,15 @@ tables:
         let d = run("2026-12-07 11:39:21", "2026-12-07 04:39:21");
         assert!(
             d.iter()
-                .any(|l| l.starts_with("dbdiff[tabUser][0].last_login: timestamp bergeser")),
+                .any(|l| l.starts_with("dbdiff[tabUser][0].last_login: timestamp shifted")),
             "{d:?}"
         );
         assert!(run("2026-12-07 11:39:21", "2026-12-07 11:39:23").is_empty());
     }
 
-    // --- K-G1-4: bukti nama hash lintas tabel dbdiff penuh (gaya K29) -------------------------------------------
+    // --- K-G1-4: cross-table evidence of hash names in the full dbdiff (K29 style) ---------------------------
 
-    /// Baris Comment `Deleted` (`delete_doc.py: insert_feed`): nama dokumen terhapus hanya di dalam `subject`.
+    /// `Deleted` Comment row (`delete_doc.py: insert_feed`): the name of the deleted document is only inside `subject`.
     fn deleted_comment(name: &str, subject: &str) -> DumpRow {
         row(&[
             ("name", Some(name)),
@@ -2364,7 +3785,7 @@ tables:
         ])
     }
 
-    /// Baris `tabDeleted Document` (`delete_doc.py: add_to_deleted_document`): `deleted_name` = nama utuh.
+    /// `tabDeleted Document` row (`delete_doc.py: add_to_deleted_document`): `deleted_name` = the whole name.
     fn deleted_document(name: &str, deleted: &str) -> DumpRow {
         let data = format!(r#"{{"doctype": "KT Owned", "name": "{deleted}"}}"#);
         row(&[
@@ -2376,7 +3797,7 @@ tables:
         ])
     }
 
-    /// Baris `tabDocField` skema (sama di kedua sisi kecuali `extra`).
+    /// `tabDocField` rows of the schema (equal on both sides except `extra`).
     fn docfields(extra: &str) -> Vec<DumpRow> {
         let f = |name: &str, fieldname: &str| {
             row(&[
@@ -2394,7 +3815,7 @@ tables:
         ]
     }
 
-    /// dbdiff penuh tanpa DB (bukti lintas tabel + [`full_table`] per tabel, urutan `tables` dipertahankan).
+    /// Full dbdiff without a DB (cross-table evidence + [`full_table`] per table, the order of `tables` is kept).
     fn full_run(tables: Vec<(&str, Vec<DumpRow>, Vec<DumpRow>)>) -> FullReport {
         let tables: Vec<(String, [Vec<DumpRow>; 2])> = tables
             .into_iter()
@@ -2414,9 +3835,9 @@ tables:
         rep
     }
 
-    /// (b) Kegagalan CI G1 `20261211T131807Z`: dua nama tanpa angka yang hanya muncul di `tabComment.subject` dikenali
-    /// lewat `tabDeleted Document.deleted_name`, juga bila `tabComment` diproses lebih dulu. Tanpa bukti lintas tabel
-    /// (`full_table` saja) beda palsunya muncul.
+    /// (b) CI G1 failure `20261211T131807Z`: two names without digits that only occur in `tabComment.subject` are
+    /// recognized through `tabDeleted Document.deleted_name`, also when `tabComment` is processed first. Without
+    /// cross-table evidence (`full_table` alone) the false difference shows up.
     #[test]
     fn full_dbdiff_cross_table_evidence_pairs_deleted_names() {
         let comments = |n: &str, d: &str| vec![deleted_comment(n, &format!("KT Owned {d}"))];
@@ -2455,13 +3876,13 @@ tables:
         .unwrap();
         assert!(
             lone.iter().any(|l| l.contains("mrihimbndg")),
-            "tanpa bukti lintas tabel: {lone:?}"
+            "no cross-table evidence: {lone:?}"
         );
     }
 
-    /// (a) Kata skema 10 huruf `a-v` (fieldname `references`/`parameters` di `tabDocField` kedua sisi) bukan bukti:
-    /// "Missing references" vs "Missing parameters" tetap beda, juga bila kata itu menjadi nama baris baru di satu sisi
-    /// (literal di sisi lain).
+    /// (a) A 10-letter schema word of `a-v` (fieldname `references`/`parameters` in `tabDocField` on both sides) is no
+    /// evidence: "Missing references" vs "Missing parameters" stay different, also when the word becomes the name of a
+    /// new row on one side (literal on the other side).
     #[test]
     fn full_dbdiff_schema_words_are_not_evidence() {
         let missing = |n: &str, w: &str| vec![deleted_comment(n, &format!("Missing {w}"))];
@@ -2489,7 +3910,7 @@ tables:
             "{:?}",
             rep.lines
         );
-        // Kata itu menjadi nama utuh baris baru di satu sisi: tetap literal di sisi lain, jadi bukan bukti.
+        // The word becomes the whole name of a new row on one side: still literal on the other side, so no evidence.
         let renamed = |n: &str| {
             vec![row(&[
                 ("name", Some(n)),
@@ -2528,8 +3949,8 @@ tables:
         );
     }
 
-    /// (c) Nama baru hanya di satu sisi, sisi lain punya kata kamus 10 huruf di posisi yang sama (nilai utuh di tabel
-    /// lain, tetapi bukan kolom nama baris baru): bedanya tetap terlihat.
+    /// (c) A new name on only one side, while the other side has a 10-letter dictionary word in the same position (a
+    /// whole value in another table, but not a name column of a new row): the difference stays visible.
     #[test]
     fn full_dbdiff_one_sided_evidence_keeps_dictionary_word() {
         let rep = full_run(vec![
@@ -2558,7 +3979,7 @@ tables:
         );
     }
 
-    /// (d) Angka 10 digit di kolom nama baris baru bukan bukti: tetap literal, bedanya terlihat.
+    /// (d) A 10-digit number in a name column of a new row is no evidence: it stays literal, the difference is visible.
     #[test]
     fn full_dbdiff_ten_digit_numbers_stay_literal() {
         let tables = vec![
@@ -2595,8 +4016,138 @@ tables:
         assert!(!ea.contains("1765400000") && !eb.contains("1765400001"));
     }
 
-    /// Nama `make_autoname("hash")` untuk baris ber-`creation` `c` (jam dinding zona situs, `offset_ds` dari UTC):
-    /// awalan waktu dari epoch seperti `_get_timestamp_prefix`, lalu `rest` (7 karakter).
+    /// A `tabDeleted Document` row of a File named `deleted`, as `delete_doc.py: add_to_deleted_document` writes it.
+    fn deleted_file(name: &str, deleted: &str, doctype: &str, folder: i64) -> DumpRow {
+        let data =
+            json!({"doctype": doctype, "name": deleted, "is_folder": folder, "file_name": "a.txt"});
+        row(&[
+            ("name", Some(name)),
+            ("creation", Some("2026-12-29 09:40:00.000002")),
+            ("deleted_name", Some(deleted)),
+            ("deleted_doctype", Some("File")),
+            ("data", Some(&data.to_string())),
+        ])
+    }
+
+    /// K-M6-147 (CI run `20261229T020019Z`, segment before `write/file/remove_attach_non_str`): both names of a deleted
+    /// File are all digits. The table is the evidence, also for a File that is still there, and the name is recognized
+    /// in the other tables.
+    #[test]
+    fn two_all_digit_file_names_in_a_dbdiff() {
+        let (x, y) = ("9424509454", "1459442450");
+        let deleted = |a: DumpRow, b: DumpRow| vec![("tabDeleted Document", vec![a], vec![b])];
+        let rep = full_run(deleted(
+            deleted_file("1a2b3c4d5e", x, "File", 0),
+            deleted_file("1a2b3c4d6f", y, "File", 0),
+        ));
+        assert!(rep.lines.is_empty(), "{:?}", rep.lines);
+
+        let file = |name: &str, folder: &str| {
+            row(&[
+                ("name", Some(name)),
+                ("is_folder", Some(folder)),
+                ("file_name", Some("a.txt")),
+            ])
+        };
+        let comment = |n: &str, f: &str| deleted_comment(n, &format!("File {f}"));
+        let kept = |folder: &str| {
+            vec![
+                (
+                    "tabComment",
+                    vec![comment("0c1d2e3f4g", x)],
+                    vec![comment("0c1d2e3f5h", y)],
+                ),
+                ("tabFile", vec![file(x, folder)], vec![file(y, folder)]),
+            ]
+        };
+        let rep = full_run(kept("0"));
+        assert!(rep.lines.is_empty(), "{:?}", rep.lines);
+
+        // A folder, another DocType inside `data`, and a number that the other side also holds stay literal.
+        let same = |a: DumpRow, b: DumpRow| {
+            let mut t = deleted(a, b);
+            t.push((
+                "tabKT Note",
+                vec![],
+                vec![row(&[("name", Some("n1")), ("note", Some(x))])],
+            ));
+            t
+        };
+        for (what, tables) in [
+            ("folder", kept("1")),
+            (
+                "deleted folder",
+                deleted(
+                    deleted_file("1a2b3c4d5e", x, "File", 1),
+                    deleted_file("1a2b3c4d6f", y, "File", 1),
+                ),
+            ),
+            (
+                "other data",
+                deleted(
+                    deleted_file("1a2b3c4d5e", x, "KT Series", 0),
+                    deleted_file("1a2b3c4d6f", y, "KT Series", 0),
+                ),
+            ),
+            (
+                "seen on the other side",
+                same(
+                    deleted_file("1a2b3c4d5e", x, "File", 0),
+                    deleted_file("1a2b3c4d6f", y, "File", 0),
+                ),
+            ),
+        ] {
+            let rep = full_run(tables);
+            assert!(
+                rep.lines.iter().any(|l| l.contains(x)),
+                "{what}: {:?}",
+                rep.lines
+            );
+        }
+
+        // The per-scenario dbdiff has the same evidence, for a File that was added and for one that was removed.
+        let delta = |removed: Vec<DumpRow>, added: Vec<DumpRow>| {
+            let mut d = Delta::default();
+            d.tables
+                .insert("tabFile".into(), TableDelta { removed, added });
+            d
+        };
+        let cfg = Config::default();
+        for (a, b) in [
+            (
+                delta(vec![], vec![file(x, "0")]),
+                delta(vec![], vec![file(y, "0")]),
+            ),
+            (
+                delta(vec![file(x, "0")], vec![]),
+                delta(vec![file(y, "0")], vec![]),
+            ),
+        ] {
+            let lines = cmp(&a, &b, &cfg, SideNorm::default(), SideNorm::default());
+            assert_eq!(lines, Vec::<String>::new());
+        }
+    }
+
+    /// The limit of [`refresh_stats`]: more than 10% away from the real number of rows.
+    #[test]
+    fn statistics_are_off_above_ten_percent() {
+        for (real, estimate, off) in [
+            (73, 73, false),
+            (73, 0, true),
+            (73, 51, true),
+            (12, 13, false),
+            (12, 24, true),
+            (1, 0, true),
+            (0, 0, false),
+            (0, 1, true),
+            (4_000, 4_104, false),
+        ] {
+            assert_eq!(stats_off(real, estimate), off, "{real} {estimate}");
+        }
+    }
+
+    /// A `make_autoname("hash")` name for a row with `creation` `c` (wall clock in the site's time zone, `offset_ds`
+    /// from UTC): the time prefix from the epoch as in `_get_timestamp_prefix`, then `rest` (7 characters).
     fn hash_name_at(c: &str, offset_ds: i64, rest: &str) -> String {
         const B32: &[u8] = b"0123456789abcdefghijklmnopqrstuv";
         let v = (creation_ds(c).unwrap() - offset_ds).rem_euclid(32_768);
@@ -2608,9 +4159,21 @@ tables:
         n
     }
 
-    /// Gladi resik G4 (`20261212T173313Z`): nama hash oracle seluruhnya angka (`tabActivity Log` `3902533522`) di dbdiff
-    /// penuh dipasangkan bila awalan waktunya cocok dengan `creation` barisnya seperti nama berhuruf di tabel yang sama
-    /// (Asia/Jakarta, UTC+7); tanpa bukti itu nomor `<Hn>` sesudahnya bergeser.
+    /// The first second after 17.40 whose name time prefix is all digits.
+    fn digit_prefix_creation(offset_ds: i64) -> String {
+        (0..3_600)
+            .map(|i| format!("2026-12-12 17:{:02}:{:02}.100000", 40 + i / 60 % 20, i % 60))
+            .find(|c| {
+                hash_name_at(c, offset_ds, "")
+                    .bytes()
+                    .all(|b| b.is_ascii_digit())
+            })
+            .unwrap()
+    }
+
+    /// G4 dress rehearsal (`20261212T173313Z`): an all-digit oracle hash name (`tabActivity Log` `3902533522`) in the
+    /// full dbdiff is paired when its time prefix matches the `creation` of its row like the names with letters in the
+    /// same table (Asia/Jakarta, UTC+7); without that evidence the `<Hn>` numbers after it shift.
     #[test]
     fn full_dbdiff_timed_digit_hash_name() {
         let jkt = 7 * 36_000;
@@ -2620,11 +4183,7 @@ tables:
             creation_ds("2026-12-12 17:40:01.0")
         );
         assert_eq!(creation_ds("bukan tanggal"), None);
-        // Detik pertama sesudah 17:40 yang awalan waktunya seluruhnya angka.
-        let digit_c = (0..3_600)
-            .map(|i| format!("2026-12-12 17:{:02}:{:02}.100000", 40 + i / 60 % 20, i % 60))
-            .find(|c| hash_name_at(c, jkt, "").bytes().all(|b| b.is_ascii_digit()))
-            .unwrap();
+        let digit_c = digit_prefix_creation(jkt);
         let al = |name: &str, c: &str| {
             row(&[
                 ("name", Some(name)),
@@ -2658,13 +4217,13 @@ tables:
         );
         let [ea, _] = full_timed_digit_evidence(&[[a.as_slice(), b.as_slice()]]);
         assert!(ea.contains(&oracle_digit), "{ea:?}");
-        // Bukti huruf tidak berubah: angka tidak masuk full_hash_evidence.
+        // The letter evidence does not change: digits do not go into full_hash_evidence.
         let [eh, _] = full_hash_evidence(&[[a.as_slice(), b.as_slice()]]);
         assert!(!eh.contains(&oracle_digit), "{eh:?}");
         let rep = full_run(vec![("tabActivity Log", a.clone(), b.clone())]);
         assert!(rep.lines.is_empty(), "{:?}", rep.lines);
 
-        // Awalan tidak cocok dengan creation: tetap literal dan berbeda.
+        // The prefix does not match creation: stays literal and different.
         let off = format!(
             "{}2533522",
             if oracle_digit.starts_with('0') {
@@ -2682,14 +4241,14 @@ tables:
                 .is_empty()
         );
 
-        // Kurang dari tiga nama berhuruf sebagai pembanding: bukan bukti.
+        // Fewer than three names with letters for comparison: no evidence.
         let a3: Vec<DumpRow> = a.iter().skip(1).cloned().collect();
         let b3: Vec<DumpRow> = b.iter().skip(1).cloned().collect();
         let [ea, _] = full_timed_digit_evidence(&[[a3.as_slice(), b3.as_slice()]]);
         assert!(!ea.contains(&oracle_digit), "{ea:?}");
     }
 
-    /// Bukti hanya dari kolom nama baris baru, dikurangi token literal sisi lain.
+    /// Evidence only from name columns of new rows, minus the literal tokens of the other side.
     #[test]
     fn full_hash_evidence_narrows_to_fresh_name_columns() {
         let shared = row(&[
@@ -2713,8 +4272,8 @@ tables:
             ]),
         ];
         let [ea, eb] = full_hash_evidence(&[[a.as_slice(), b.as_slice()]]);
-        // `mrihimbndg` muncul literal di sisi B (subject), jadi bukan bukti di A; `kvjdeghbac` baris yang sama di kedua
-        // sisi; `lonelyword` bukan kolom nama.
+        // `mrihimbndg` occurs literally on side B (subject), so it is no evidence on A; `kvjdeghbac` is the same row on
+        // both sides; `lonelyword` is not in a name column.
         assert!(
             !ea.contains("mrihimbndg") && !ea.contains("kvjdeghbac") && !ea.contains("lonelyword"),
             "{ea:?}"
@@ -2747,6 +4306,28 @@ tables:
         assert!(lines.is_empty(), "{lines:?}");
     }
 
+    /// K-M6-110: the email header `X-Frappe-Site` holds the target's port, which differs between the sides. A link
+    /// without a port is not treated as equal to one with a port.
+    #[test]
+    fn full_host_norm_masks_origin_with_and_without_port() {
+        let sides = [("oracle.localhost", 8020), ("karat.localhost", 8022)].map(|(host, port)| {
+            let n = full_host_norm(host, &format!("http://{host}:{port}"));
+            [
+                format!("X-Frappe-Site: http://{host}:{port}\nMIME-Version: 1.0"),
+                format!("http://{host}/update-password"),
+                format!("http://{host}:{port}1/x"),
+            ]
+            .map(|s| n.mask_str(&s).unwrap_or(s))
+        });
+        assert_eq!(sides[0][..2], sides[1][..2]);
+        assert_eq!(
+            sides[0][0],
+            "X-Frappe-Site: <ORIGIN_PORT>\nMIME-Version: 1.0"
+        );
+        assert_eq!(sides[0][1], "<ORIGIN>/update-password");
+        assert_ne!(sides[0][2], sides[1][2]);
+    }
+
     const SESSIONS_RULE: &str = r#"
 tables:
   tabSessions:
@@ -2757,7 +4338,7 @@ tables:
     reason: r
 "#;
 
-    /// Baris `tabSessions` seperti `sessions.py: Session.insert_session_record` (`frappe.as_json`, pemisah rapat).
+    /// `tabSessions` row as in `sessions.py: Session.insert_session_record` (`frappe.as_json`, compact separators).
     fn session(user: &str, sid: &str, ip: &str, at: &str) -> DumpRow {
         let data = format!(
             r#"{{"creation":"2026-12-08 {at}.000020","full_name":null,"last_updated":"2026-12-08 {at}.000010","session_expiry":"170:00:00","session_ip":"{ip}","user":"{user}","user_agent":null,"user_type":"System User"}}"#
@@ -2777,8 +4358,8 @@ tables:
         assert!(cfg.problems(None).is_empty(), "{:?}", cfg.problems(None));
         let mut norms = [SideNorm::default(), SideNorm::default()];
         let mut notes = Vec::new();
-        // Kedua sisi uji sesi sengaja berselisih 600 detik (geseran nomor <TSn>), jadi cek pergeseran dimatikan di
-        // sini; cek itu diuji `full_table_reports_timestamp_drift`.
+        // The two sides of the session tests differ by 600 seconds on purpose (a shift of <TSn> numbers), so the drift
+        // check is off here; `full_table_reports_timestamp_drift` tests that check.
         let d = full_table(
             "tabSessions",
             [a, b],
@@ -2794,7 +4375,7 @@ tables:
         d
     }
 
-    /// Sid sha256 (64 hex) dengan urutan berlawanan di kedua sisi.
+    /// Sids as sha256 (64 hex) in opposite order on the two sides.
     const SID_A: [&str; 3] = [
         "1111111111111111111111111111111111111111111111111111111111111111",
         "5555555555555555555555555555555555555555555555555555555555555555",
@@ -2815,7 +4396,7 @@ tables:
         ]
     }
 
-    /// Sesi Desk: `csrf_token` (`sessions.py: generate_csrf_token`, 56 hex) dan `lang` setelah `/desk`.
+    /// Desk session: `csrf_token` (`sessions.py: generate_csrf_token`, 56 hex) and `lang` after `/desk`.
     fn desk_session(mut r: DumpRow, csrf: &str) -> DumpRow {
         let sd = r.values["sessiondata"].as_str().unwrap().replace(
             "\"full_name\":null,",
@@ -2829,12 +4410,12 @@ tables:
     fn full_sessions_rule_normalizes_sid_ip_and_timestamps() {
         let mut a = suite_sessions(SID_A, "10.0.2.1", 0);
         let mut b = suite_sessions(SID_B, "127.0.0.1", 600);
-        // Sesi Administrator pertama lewat Desk: isinya beda dari sesi kedua, dan sid sisi B berurutan terbalik, jadi
-        // urutan baris yang ditentukan sid akan memasangkan sesi yang berbeda.
+        // The first Administrator session went through Desk: its content differs from the second session, and the sids
+        // of side B are in reverse order, so a row order decided by the sid would pair different sessions.
         a[0] = desk_session(a[0].clone(), &"ab12".repeat(14));
         b[0] = desk_session(b[0].clone(), &"cd34".repeat(14));
         assert_eq!(full_cmp(SESSIONS_RULE, &a, &b), Vec::<String>::new());
-        // Tanpa aturan full: sid dan session_ip mentah berbeda (temuan Gerbang 2).
+        // Without the full rule: the raw sid and session_ip differ (Gate 2 finding).
         let plain = "tables: { tabSessions: { mask_columns: [status], reason: r } }";
         let d = full_cmp(plain, &a, &b);
         assert!(d.iter().any(|l| l.contains(".sid")), "{d:?}");
@@ -2844,7 +4425,7 @@ tables:
     #[test]
     fn full_sessions_rule_still_detects_extra_session_and_other_user() {
         let a = suite_sessions(SID_A, "10.0.2.1", 0);
-        // Sesi tambahan di satu sisi.
+        // An extra session on one side.
         let mut b = suite_sessions(SID_B, "127.0.0.1", 600);
         b.push(session(
             "Administrator",
@@ -2857,7 +4438,7 @@ tables:
             d.iter().any(|l| l.contains("panjang") || l.contains("[3]")),
             "{d:?}"
         );
-        // User berbeda.
+        // Different user.
         let mut b = suite_sessions(SID_B, "127.0.0.1", 600);
         b[2] = session("user_perm@example.com", SID_B[2], "127.0.0.1", "19:10:03");
         let d = full_cmp(SESSIONS_RULE, &a, &b);
@@ -2865,7 +4446,7 @@ tables:
             d.iter().any(|l| l.contains("user_perm@example.com")),
             "{d:?}"
         );
-        // Status dan key lain sessiondata tetap dibandingkan.
+        // The status and other sessiondata keys are still compared.
         let mut b = suite_sessions(SID_B, "127.0.0.1", 600);
         b[0].values.insert("status".into(), json!("Expired"));
         let d = full_cmp(SESSIONS_RULE, &a, &b);
@@ -2878,12 +4459,12 @@ tables:
         b[1].values.insert("sessiondata".into(), json!(sd));
         let d = full_cmp(SESSIONS_RULE, &a, &b);
         assert!(d.iter().any(|l| l.contains("sessiondata")), "{d:?}");
-        // session_ip kosong tidak disamarkan.
+        // An empty session_ip is not masked.
         let mut b = suite_sessions(SID_B, "127.0.0.1", 600);
         b[1] = session("Administrator", SID_B[1], "", "19:10:07");
         let d = full_cmp(SESSIONS_RULE, &a, &b);
         assert!(d.iter().any(|l| l.contains("sessiondata")), "{d:?}");
-        // Relasi timestamp di sessiondata tetap terlihat (creation = last_updated di satu sisi).
+        // Timestamp relations in sessiondata stay visible (creation = last_updated on one side).
         let mut b = suite_sessions(SID_B, "127.0.0.1", 600);
         let sd = b[0].values["sessiondata"]
             .as_str()
@@ -2892,7 +4473,7 @@ tables:
         b[0].values.insert("sessiondata".into(), json!(sd));
         let d = full_cmp(SESSIONS_RULE, &a, &b);
         assert!(d.iter().any(|l| l.contains("sessiondata")), "{d:?}");
-        // Sid yang sama untuk dua baris di satu sisi (nomor sama) tetap terlihat.
+        // The same sid for two rows on one side (same number) stays visible.
         let mut b = suite_sessions(SID_B, "127.0.0.1", 600);
         b[1].values.insert("sid".into(), json!(SID_B[0]));
         let d = full_cmp(SESSIONS_RULE, &a, &b);
@@ -2901,7 +4482,8 @@ tables:
 
     #[test]
     fn full_rule_only_in_full_dbdiff_and_only_tabsessions() {
-        // dbdiff skenario tidak memakai aturan full: sid acak tetap berbeda (runner memberi <SID_HASH> dari cookie).
+        // The scenario dbdiff does not use the full rule: random sids stay different (the runner gives <SID_HASH> from
+        // the cookie).
         let cfg: Config = serde_yaml_ng::from_str(SESSIONS_RULE).unwrap();
         let mk = |rows: Vec<DumpRow>| {
             let mut d = Delta::default();
@@ -2920,7 +4502,7 @@ tables:
         );
         let lines = cmp(&da, &db_, &cfg, SideNorm::default(), SideNorm::default());
         assert!(lines.iter().any(|l| l.contains(".sid")), "{lines:?}");
-        // Validasi: hanya tabSessions, tidak kosong, nama placeholder.
+        // Validation: only tabSessions, not empty, placeholder names.
         let bad: Config = serde_yaml_ng::from_str(
             r#"
 tables:
@@ -2932,22 +4514,22 @@ tables:
         let p = bad.problems(None);
         let has = |s: &str| p.iter().any(|e| e.contains(s));
         assert!(
-            has("tabUser: aturan full (K14) hanya untuk tabSessions"),
+            has("tabUser: full rule (K14) is only for tabSessions"),
             "{p:?}"
         );
         assert!(
-            has("number_columns.sid `sid` bukan nama placeholder"),
+            has("number_columns.sid `sid` is not a placeholder name"),
             "{p:?}"
         );
-        assert!(has("key `a\"b` tidak valid"), "{p:?}");
-        assert!(has("json_keys.x kosong"), "{p:?}");
+        assert!(has("key `a\"b` is invalid"), "{p:?}");
+        assert!(has("json_keys.x is empty"), "{p:?}");
         let empty: Config =
             serde_yaml_ng::from_str("tables: { tabSessions: { full: {}, reason: r } }").unwrap();
         assert!(
             empty
                 .problems(None)
                 .iter()
-                .any(|e| e.contains("full tanpa aturan")),
+                .any(|e| e.contains("full without a rule")),
             "{:?}",
             empty.problems(None)
         );
@@ -2982,7 +4564,7 @@ tables:
             let (s, _) = l.accept().await.unwrap();
             let mut got = Vec::new();
             let mut tmp = [0u8; 4096];
-            // Dua perintah: balas `:7` untuk EVAL, `:1` untuk PUBLISH.
+            // Two commands: answer `:7` to EVAL, `:1` to PUBLISH.
             for reply in [&b":7\r\n"[..], &b":1\r\n"[..]] {
                 let start = got.len();
                 loop {

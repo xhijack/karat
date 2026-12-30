@@ -1,31 +1,33 @@
-//! Uji integrasi DB dbdiff dan reset (tahap S4, docs/m3/suite.md H6/H8) terhadap MariaDB nyata.
+//! DB integration tests of dbdiff and reset (stage S4, docs/m3/suite.md H6/H8) against a real MariaDB.
 //!
-//! Membuat dua DB kecil sementara di server DB site uji: `<db_name>_s4t` (target) dan `<db_name>_s4p` (pristine),
-//! lalu menghapusnya lagi. Butuh user dengan hak CREATE/DROP DATABASE (bawaan root oracle):
+//! They create two small temporary DBs on the DB server of the test site: `<db_name>_s4t` (target) and
+//! `<db_name>_s4p` (pristine), and drop them afterwards. They need a user with CREATE/DROP DATABASE rights
+//! (default: oracle root):
 //!
 //! ```text
 //! KARAT_TEST_SITES=$PWD/var/sites-karat_m3s04 cargo test -p karat-difftest --test dbdiff_db
 //! ```
 //!
-//! `KARAT_TEST_ADMIN_DB` (bawaan `mysql://root:karat-oracle@<db_host>:<db_port>`) menimpa koneksi admin. Tanpa
-//! `KARAT_TEST_SITES` uji dilewati.
+//! `KARAT_TEST_ADMIN_DB` (default `mysql://root:karat-oracle@<db_host>:<db_port>`) overrides the admin connection.
+//! Without `KARAT_TEST_SITES` the tests are skipped.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use karat_difftest::db::{self, database_name, options_from_site, options_from_url};
 use karat_difftest::dbdiff::{
-    self, DbFacts, ResetError, Snapshot, TableAction, checksum_all, execute_reset, load_pristine,
-    plan_reset, reset_db, verify_reset,
+    self, DbFacts, ResetError, Snapshot, TableAction, check_fresh_pristine, checksum_all,
+    execute_reset, insert_seed, load_pristine, plan_reset, refresh_stats, reset_db, verify_reset,
 };
 use karat_difftest::diff::Labels;
 use karat_difftest::normalize::SideNorm;
+use karat_difftest::scenario::SeedRow;
 use serde_json::json;
 use sqlx::mysql::{MySqlConnectOptions, MySqlConnection};
 use std::path::PathBuf;
 
 const SITE: &str = "karat.localhost";
 
-/// Koneksi admin dan nama dasar DB uji; `None` = dilewati.
+/// Admin connection and base name of the test DBs; `None` = skipped.
 fn admin() -> Option<(MySqlConnectOptions, String)> {
     let sites = PathBuf::from(std::env::var("KARAT_TEST_SITES").ok()?);
     let site = options_from_site(&sites, SITE).unwrap();
@@ -49,7 +51,7 @@ async fn exec(conn: &mut MySqlConnection, sql: &str) {
         .unwrap_or_else(|e| panic!("{sql}: {e}"));
 }
 
-/// Skema kecil: tabel dengan FK, tabel tanpa perubahan, dan SEQUENCE.
+/// Small schema: a table with an FK, a table without changes, and a SEQUENCE.
 async fn create(conn: &mut MySqlConnection, db: &str) {
     exec(conn, &format!("DROP DATABASE IF EXISTS `{db}`")).await;
     exec(conn, &format!("CREATE DATABASE `{db}`")).await;
@@ -76,7 +78,7 @@ async fn create(conn: &mut MySqlConnection, db: &str) {
 #[tokio::test]
 async fn reset_restores_changed_tables_and_sequences() {
     let Some((opts, base)) = admin() else {
-        eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+        eprintln!("KARAT_TEST_SITES is not set, skipped");
         return;
     };
     let (target, pristine) = (format!("{base}_s4t"), format!("{base}_s4p"));
@@ -88,11 +90,11 @@ async fn reset_restores_changed_tables_and_sequences() {
     assert!(p.sums.sequences.contains("kt_seq"));
     assert_eq!(p.seq_next.get("kt_seq").map(String::as_str), Some("1"));
 
-    // Sama persis: tidak ada yang dipulihkan.
+    // Exactly equal: nothing is restored.
     let st = reset_db(&mut conn, &target, &p).await.unwrap();
     assert!(st.tables.is_empty() && st.sequences.is_empty(), "{st:?}");
 
-    // Ubah isi (termasuk baris anak ber-FK dan counter) dan majukan sequence.
+    // Change the contents (including child rows with an FK and a counter) and advance the sequence.
     exec(
         &mut conn,
         &format!(
@@ -116,32 +118,72 @@ async fn reset_restores_changed_tables_and_sequences() {
     .await
     .map(|r| sqlx::Row::get::<i64, _>(&r, 0))
     .unwrap();
-    assert_eq!(next, 1, "sequence dimulai ulang dari nilai pristine");
+    assert_eq!(next, 1, "sequence restarts from the pristine value");
 
-    // DDL (tabel baru) ditolak; target = pristine ditolak.
+    // A new table that does not belong to a DocType is rejected; target = pristine is rejected.
     exec(
         &mut conn,
-        &format!("CREATE TABLE `{target}`.`tabNew` (name VARCHAR(10)) ENGINE=InnoDB"),
+        &format!("CREATE TABLE `{target}`.`__kt_new` (name VARCHAR(10)) ENGINE=InnoDB"),
     )
     .await;
     let e = reset_db(&mut conn, &target, &p)
         .await
         .unwrap_err()
         .to_string();
-    assert!(e.contains("tabNew"), "{e}");
+    assert!(e.contains("__kt_new"), "{e}");
     assert!(reset_db(&mut conn, &pristine, &p).await.is_err());
 
     exec(&mut conn, &format!("DROP DATABASE `{target}`")).await;
     exec(&mut conn, &format!("DROP DATABASE `{pristine}`")).await;
 }
 
-/// Reset sadar-skema (S2, customize.md H-C1, ci.md 7.2 O1): sisip baris, ADD COLUMN, ADD INDEX, dan MODIFY dipulihkan
-/// (DML atau rebuild `CREATE TABLE … LIKE`), tabel ekstra gagal `Plan` (pemanggil jatuh ke pemulihan penuh); uji mutasi:
-/// eksekusi yang melewatkan satu tabel gagal verifikasi dan `verify_reset` (`--verify-only`) menolak DB itu.
+/// K-M6-147: statistics that do not describe the content of a table are calculated again, the others are left alone.
+/// `STATS_AUTO_RECALC=0` keeps the stored estimate of `tabStale` at the empty table, so the test does not depend on
+/// the background thread of InnoDB; a MyISAM table has no stored statistics.
+#[tokio::test]
+async fn refresh_stats_analyzes_only_stale_tables() {
+    let Some((opts, base)) = admin() else {
+        eprintln!("KARAT_TEST_SITES is not set, skipped");
+        return;
+    };
+    let target = format!("{base}_s4st");
+    let mut conn = db::connect(&opts).await.unwrap();
+    exec(
+        &mut conn,
+        &format!(
+            "DROP DATABASE IF EXISTS `{target}`; CREATE DATABASE `{target}`; \
+             CREATE TABLE `{target}`.`tabStale` (name VARCHAR(40) PRIMARY KEY) ENGINE=InnoDB STATS_AUTO_RECALC=0; \
+             CREATE TABLE `{target}`.`tabRight` (name VARCHAR(40) PRIMARY KEY) ENGINE=InnoDB STATS_AUTO_RECALC=0; \
+             CREATE TABLE `{target}`.`tabOther` (name VARCHAR(40) PRIMARY KEY) ENGINE=MyISAM; \
+             INSERT INTO `{target}`.`tabStale` VALUES ('a'), ('b'), ('c'); \
+             INSERT INTO `{target}`.`tabOther` VALUES ('a'), ('b'), ('c');"
+        ),
+    )
+    .await;
+    let tables = ["tabStale", "tabRight", "tabOther", "tabMissing"].map(str::to_owned);
+    let first = refresh_stats(&mut conn, &target, &tables).await.unwrap();
+    assert_eq!(first, ["tabStale"]);
+    let stored: i64 = sqlx::query_scalar(
+        "SELECT CAST(n_rows AS SIGNED) FROM mysql.innodb_table_stats WHERE database_name = ? AND table_name = 'tabStale'",
+    )
+    .bind(&target)
+    .fetch_one(&mut conn)
+    .await
+    .unwrap();
+    assert_eq!(stored, 3);
+    let again = refresh_stats(&mut conn, &target, &tables).await.unwrap();
+    assert!(again.is_empty(), "{again:?}");
+    exec(&mut conn, &format!("DROP DATABASE `{target}`")).await;
+}
+
+/// Schema-aware reset (S2, customize.md H-C1, ci.md 7.2 O1): inserted rows, ADD COLUMN, ADD INDEX, and MODIFY are
+/// restored (DML or a `CREATE TABLE … LIKE` rebuild), objects that do not belong to a DocType fail with `Plan` (the
+/// caller falls back to a full restore); mutation test: an execution that skips one table fails verification and
+/// `verify_reset` (`--verify-only`) rejects that DB.
 #[tokio::test]
 async fn reset_schema_aware_rebuild_and_mutation() {
     let Some((opts, base)) = admin() else {
-        eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+        eprintln!("KARAT_TEST_SITES is not set, skipped");
         return;
     };
     let (target, pristine) = (format!("{base}_s2rt"), format!("{base}_s2rp"));
@@ -183,7 +225,8 @@ async fn reset_schema_aware_rebuild_and_mutation() {
             ("tabSeries".to_owned(), TableAction::Rebuild),
         ]
     );
-    // Uji mutasi: eksekutor yang melewatkan tabQuiet gagal verifikasi akhir, dan --verify-only menolak hasilnya.
+    // Mutation test: an executor that skips tabQuiet fails the final verification, and --verify-only rejects the
+    // result.
     let skip_one: Vec<(String, TableAction)> = plan
         .iter()
         .filter(|(t, _)| t != "tabQuiet")
@@ -205,11 +248,12 @@ async fn reset_schema_aware_rebuild_and_mutation() {
     assert_eq!(after.schema, p.schema);
     assert_eq!(after.sums.tables, p.sums.tables);
 
-    // Tabel ekstra (DocType baru = M6): Plan, DB tidak disentuh.
+    // An extra table next to the table of a new DocType: Plan, the DB is not touched (nor partially DROPped).
     exec(
         &mut conn,
         &format!(
-            "CREATE TABLE `{target}`.`tabExtra` (name VARCHAR(10)) ENGINE=InnoDB; \
+            "CREATE TABLE `{target}`.`extra` (name VARCHAR(10)) ENGINE=InnoDB; \
+             CREATE TABLE `{target}`.`tabKT6 Baru` (name VARCHAR(10)) ENGINE=InnoDB; \
              UPDATE `{target}`.`tabParent` SET qty = 8 WHERE name = 'p2';"
         ),
     )
@@ -217,9 +261,11 @@ async fn reset_schema_aware_rebuild_and_mutation() {
     let e = reset_db(&mut conn, &target, &p).await.unwrap_err();
     assert!(matches!(e, ResetError::Plan { .. }), "{e}");
     assert!(
-        e.to_string().contains("tabExtra: tabel di luar pristine"),
+        e.to_string().contains("extra: table outside pristine") && !e.to_string().contains("KT6"),
         "{e}"
     );
+    let now = DbFacts::load(&mut conn, &target).await.unwrap();
+    assert!(now.schema.tables.contains_key("tabKT6 Baru"));
     let qty: i32 = sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
         "SELECT qty FROM `{target}`.`tabParent` WHERE name = 'p2'"
     )))
@@ -227,23 +273,120 @@ async fn reset_schema_aware_rebuild_and_mutation() {
     .await
     .map(|r| sqlx::Row::get::<i32, _>(&r, 0))
     .unwrap();
-    assert_eq!(qty, 8, "Plan gagal sebelum menulis apa pun");
-    // Pagar oracle hidup: DB bukan karat_* tanpa token jendela.
+    assert_eq!(qty, 8, "Plan fails before anything is written");
+    // Live oracle guard: a DB that is not karat_* without a window token.
     let e = reset_db(&mut conn, "_3e18feedbeef0000", &p)
         .await
         .unwrap_err();
-    assert!(e.to_string().starts_with("TIDAK-DIJALANKAN"), "{e}");
+    assert!(e.to_string().starts_with("NOT-RUN"), "{e}");
 
     exec(&mut conn, &format!("DROP DATABASE `{target}`")).await;
     exec(&mut conn, &format!("DROP DATABASE `{pristine}`")).await;
 }
 
-/// `kill_idle_trx` (S2, plan 3.2 O1): koneksi lain yang tidur dengan transaksi terbuka memegang kunci baris tabel yang
-/// akan dipulihkan; reset memutusnya lebih dulu, jadi `DELETE` tidak menunggu `innodb_lock_wait_timeout`.
+/// M6 V8: tables and sequences of a DocType born after pristine are DROPped, together with DML and rebuilds of
+/// other tables; the final checksums and fingerprints equal pristine. A new table with a foreign key to a pristine
+/// table goes too.
+#[tokio::test]
+async fn reset_drops_born_doctype_tables() {
+    let Some((opts, base)) = admin() else {
+        eprintln!("KARAT_TEST_SITES is not set, skipped");
+        return;
+    };
+    let (target, pristine) = (format!("{base}_v8t"), format!("{base}_v8p"));
+    let mut conn = db::connect(&opts).await.unwrap();
+    create(&mut conn, &pristine).await;
+    create(&mut conn, &target).await;
+    let p = load_pristine(&mut conn, &pristine).await.unwrap();
+    let snap = Snapshot::begin(&opts.clone().database(&target))
+        .await
+        .unwrap();
+    exec(
+        &mut conn,
+        &format!(
+            "CREATE TABLE `{target}`.`tabKT6 Baru` (name VARCHAR(40) PRIMARY KEY, parent VARCHAR(40), \
+             FOREIGN KEY (parent) REFERENCES `{target}`.`tabParent` (name)) ENGINE=InnoDB; \
+             INSERT INTO `{target}`.`tabKT6 Baru` VALUES ('b1', 'p1'); \
+             CREATE TABLE `{target}`.`tabKT6 Kosong` (name VARCHAR(40) PRIMARY KEY) ENGINE=InnoDB; \
+             CREATE SEQUENCE `{target}`.`kt6_baru_id_seq` CACHE 0 ENGINE=InnoDB; \
+             SELECT NEXTVAL(`{target}`.`kt6_baru_id_seq`); \
+             UPDATE `{target}`.`tabSeries` SET current = 9;"
+        ),
+    )
+    .await;
+    // Scenario dbdiff without `ddl: true`: a new table is only `added`, without a snapshot error.
+    let mut after = db::connect(&opts.clone().database(&target)).await.unwrap();
+    let d = snap.finish(&mut after).await.unwrap();
+    let born = &d.tables["tabKT6 Baru"];
+    assert_eq!((born.removed.len(), born.added.len()), (0, 1), "{born:?}");
+    assert_eq!(
+        d.lifecycle.iter().collect::<Vec<_>>(),
+        [
+            "new kt6_baru_id_seq",
+            "new tabKT6 Baru",
+            "new tabKT6 Kosong"
+        ]
+    );
+
+    exec(
+        &mut conn,
+        &format!("ALTER TABLE `{target}`.`tabQuiet` ADD COLUMN custom_x INT"),
+    )
+    .await;
+    let e = verify_reset(&mut conn, &target, &p)
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(e.contains("tabKT6 Baru: Drop"), "{e}");
+    let st = reset_db(&mut conn, &target, &p).await.unwrap();
+    assert_eq!(
+        st.dropped,
+        ["kt6_baru_id_seq", "tabKT6 Baru", "tabKT6 Kosong"]
+    );
+    assert_eq!(st.tables, ["tabSeries"]);
+    assert_eq!(st.rebuilt, ["tabQuiet"]);
+    verify_reset(&mut conn, &target, &p).await.unwrap();
+    let after = DbFacts::load(&mut conn, &target).await.unwrap();
+    assert_eq!(after.schema, p.schema);
+    assert_eq!(after.sums, p.sums);
+    exec(&mut conn, &format!("DROP DATABASE `{target}`")).await;
+    exec(&mut conn, &format!("DROP DATABASE `{pristine}`")).await;
+}
+
+/// Guard for `--site fresh` runs (M6-D11): a pristine DB without `tabDocType` or with fixture DocTypes is rejected.
+#[tokio::test]
+async fn fresh_pristine_rejects_fixture_snapshot() {
+    let Some((opts, base)) = admin() else {
+        eprintln!("KARAT_TEST_SITES is not set, skipped");
+        return;
+    };
+    let db = format!("{base}_v8f");
+    let mut conn = db::connect(&opts).await.unwrap();
+    create(&mut conn, &db).await;
+    let e = check_fresh_pristine(&mut conn, &db).await.unwrap_err();
+    assert!(e.contains("`tabDocType` does not exist"), "{e}");
+    exec(
+        &mut conn,
+        &format!("CREATE TABLE `{db}`.`tabDocType` (name VARCHAR(40) PRIMARY KEY)"),
+    )
+    .await;
+    assert_eq!(check_fresh_pristine(&mut conn, &db).await, Ok(()));
+    exec(
+        &mut conn,
+        &format!("CREATE TABLE `{db}`.`tabKT Simple` (name VARCHAR(40) PRIMARY KEY)"),
+    )
+    .await;
+    let e = check_fresh_pristine(&mut conn, &db).await.unwrap_err();
+    assert!(e.contains("1 fixture DocType tables"), "{e}");
+    exec(&mut conn, &format!("DROP DATABASE `{db}`")).await;
+}
+
+/// `kill_idle_trx` (S2, plan 3.2 O1): another connection that sleeps with an open transaction holds a row lock on a
+/// table that is to be restored; reset kills it first, so `DELETE` does not wait for `innodb_lock_wait_timeout`.
 #[tokio::test]
 async fn reset_kills_idle_transaction_holding_locks() {
     let Some((opts, base)) = admin() else {
-        eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+        eprintln!("KARAT_TEST_SITES is not set, skipped");
         return;
     };
     let (target, pristine) = (format!("{base}_s2kt"), format!("{base}_s2kp"));
@@ -251,7 +394,8 @@ async fn reset_kills_idle_transaction_holding_locks() {
     create(&mut conn, &pristine).await;
     create(&mut conn, &target).await;
     let p = load_pristine(&mut conn, &pristine).await.unwrap();
-    // Perubahan ter-commit (checksum beda -> Dml), lalu koneksi lain mengunci baris lain tabel yang sama dan tidur.
+    // A committed change (different checksum -> Dml), then another connection locks another row of the same table and
+    // sleeps.
     exec(
         &mut conn,
         &format!("INSERT INTO `{target}`.`tabQuiet` VALUES ('q2')"),
@@ -263,34 +407,35 @@ async fn reset_kills_idle_transaction_holding_locks() {
         "START TRANSACTION; UPDATE `tabQuiet` SET name = 'q-terkunci' WHERE name = 'q';",
     )
     .await;
-    // `information_schema.INNODB_TRX` dibaca dari cache InnoDB yang tidak diperbarui bila pembacaan sebelumnya baru
-    // ±100 ms lalu (terukur G3 di MariaDB 11.8 oracle: transaksi berumur 48-79 ms belum terlihat, 200 ms terlihat).
-    // Uji lain di berkas ini memanggil `reset_db` -> `kill_idle_trx` serentak, jadi cache bisa diisi tepat sebelum
-    // transaksi di atas dimulai dan `kill_idle_trx` tidak melihatnya (run `ci.sh full` G3 20261218T165509Z: DELETE
-    // menunggu 1205). Transaksi bocor yang sungguhan berumur paling tidak satu langkah skenario.
+    // `information_schema.INNODB_TRX` is read from an InnoDB cache that is not refreshed when the previous read was
+    // only ±100 ms ago (measured in G3 on the oracle's MariaDB 11.8: a transaction 48-79 ms old is not visible yet, at
+    // 200 ms it is). Other tests in this file call `reset_db` -> `kill_idle_trx` concurrently, so the cache can be
+    // filled right before the transaction above starts and `kill_idle_trx` does not see it (run `ci.sh full` G3
+    // 20261218T165509Z: DELETE waited, 1205). A real leaked transaction is at least one scenario step old.
     tokio::time::sleep(std::time::Duration::from_millis(300)).await;
     let t0 = std::time::Instant::now();
     let st = reset_db(&mut conn, &target, &p).await.unwrap();
     assert_eq!(st.tables, ["tabQuiet"], "{st:?}");
     assert!(
         t0.elapsed() < std::time::Duration::from_secs(20),
-        "reset menunggu kunci {:?}",
+        "reset waited for a lock {:?}",
         t0.elapsed()
     );
-    // Koneksi yang diputus tidak bisa dipakai lagi.
+    // The killed connection can no longer be used.
     assert!(sqlx::raw_sql("SELECT 1").execute(&mut idle).await.is_err());
     verify_reset(&mut conn, &target, &p).await.unwrap();
     exec(&mut conn, &format!("DROP DATABASE `{target}`")).await;
     exec(&mut conn, &format!("DROP DATABASE `{pristine}`")).await;
 }
 
-/// `SchemaDump::load` (S2, M5-D18): dua DB berskema sama memberi dump sama; index baru, `MODIFY`, dan `ADD COLUMN`
-/// terlihat di skema walau `CHECKSUM TABLE` index tidak berubah (customize.md H-C2); MyISAM terdeteksi (W4).
+/// `SchemaDump::load` (S2, M5-D18): two DBs with the same schema give the same dump; a new index, `MODIFY`, and
+/// `ADD COLUMN` are visible in the schema although `CHECKSUM TABLE` does not change for an index (customize.md
+/// H-C2); MyISAM is detected (W4).
 #[tokio::test]
 async fn schema_dump_detects_index_modify_add_column() {
     use karat_difftest::schema::SchemaDump;
     let Some((opts, base)) = admin() else {
-        eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+        eprintln!("KARAT_TEST_SITES is not set, skipped");
         return;
     };
     let (a, b) = (format!("{base}_s2sa"), format!("{base}_s2sb"));
@@ -299,7 +444,7 @@ async fn schema_dump_detects_index_modify_add_column() {
     create(&mut conn, &b).await;
     let da = SchemaDump::load(&mut conn, &a).await.unwrap();
     let db_ = SchemaDump::load(&mut conn, &b).await.unwrap();
-    assert_eq!(da, db_, "nama DB tidak ikut dump");
+    assert_eq!(da, db_, "the DB name is not part of the dump");
     assert_eq!(da.tables.len(), 5);
     assert_eq!(da.tables["kt_seq"].table_type, "SEQUENCE");
     assert!(da.objects.is_empty());
@@ -321,7 +466,7 @@ async fn schema_dump_detects_index_modify_add_column() {
         ),
     )
     .await;
-    // Index saja: checksum tabQuiet tetap, skema berubah.
+    // Index only: the tabQuiet checksum stays, the schema changes.
     let sums2 = checksum_all(&mut conn, Some(&b)).await.unwrap();
     assert_eq!(sums.tables["tabQuiet"], sums2.tables["tabQuiet"]);
     exec(
@@ -332,19 +477,19 @@ async fn schema_dump_detects_index_modify_add_column() {
     let d2 = SchemaDump::load(&mut conn, &b).await.unwrap();
     let text: Vec<String> = da.diff(&d2).iter().map(ToString::to_string).collect();
     assert!(
-        text.iter().any(|t| t == "index `tabQuiet`.`qi` hanya di B"),
+        text.iter().any(|t| t == "index `tabQuiet`.`qi` only in B"),
         "{text:?}"
     );
     assert!(
         text.iter().any(
-            |t| t.starts_with("kolom `tabSeries`.`current`: A `int(11) NOT NULL")
+            |t| t.starts_with("column `tabSeries`.`current`: A `int(11) NOT NULL")
                 && t.contains("B `bigint(20) NOT NULL")
         ),
         "{text:?}"
     );
     assert!(
         text.iter()
-            .any(|t| t.starts_with("tabel `tabQuiet` engine: A `InnoDB`, B `MyISAM`")),
+            .any(|t| t.starts_with("table `tabQuiet` engine: A `InnoDB`, B `MyISAM`")),
         "{text:?}"
     );
     assert_eq!(
@@ -363,7 +508,7 @@ async fn schema_dump_detects_index_modify_add_column() {
 #[tokio::test]
 async fn snapshot_delta_sees_only_changes_since_begin() {
     let Some((opts, base)) = admin() else {
-        eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+        eprintln!("KARAT_TEST_SITES is not set, skipped");
         return;
     };
     let db_name = format!("{base}_s4d");
@@ -392,7 +537,7 @@ async fn snapshot_delta_sees_only_changes_since_begin() {
     assert_eq!(s.added[0].values["current"], json!("3"));
     assert!(!d.tables.contains_key("tabQuiet"));
 
-    // dbdiff penuh: DB uji vs DB segar dari skema yang sama. Yang berbeda hanya tabel yang diubah di atas.
+    // Full dbdiff: the test DB vs a fresh DB from the same schema. Only the tables changed above differ.
     let fresh = format!("{base}_s4e");
     create(&mut admin, &fresh).await;
     let mut other = db::connect(&opts.clone().database(&fresh)).await.unwrap();
@@ -415,7 +560,7 @@ async fn snapshot_delta_sees_only_changes_since_begin() {
     assert_eq!(rep.differing, ["kt_seq", "tabParent", "tabSeries"]);
     let text = rep.lines.join("\n");
     assert!(text.contains("dbdiff[tabSeries]"), "{text}");
-    // Tabel `exclude` tidak dibandingkan isinya, tetapi dicatat.
+    // The contents of `exclude` tables are not compared, but the tables are recorded.
     let cfg: dbdiff::Config = serde_yaml_ng::from_str(
         "tables: { kt_seq: { exclude: true, reason: r }, tabParent: { exclude: true, reason: r }, \
          tabSeries: { exclude_columns: [current], reason: r } }",
@@ -433,7 +578,7 @@ async fn snapshot_delta_sees_only_changes_since_begin() {
     .unwrap();
     assert!(rep.ok(), "{:?}", rep.lines);
     assert_eq!(rep.excluded, ["kt_seq", "tabParent"]);
-    // M5 S2: index saja (checksum sama) tetap terlihat di dbdiff penuh lewat skema.
+    // M5 S2: an index only (same checksum) is still visible in the full dbdiff through the schema.
     exec(
         &mut admin,
         &format!("ALTER TABLE `{fresh}`.`tabQuiet` ADD INDEX `qi` (name)"),
@@ -451,21 +596,22 @@ async fn snapshot_delta_sees_only_changes_since_begin() {
     .unwrap();
     assert_eq!(
         rep.lines,
-        ["dbdiff skema (A = uji, B = segar): index `tabQuiet`.`qi` hanya di B"]
+        ["dbdiff schema (A = uji, B = segar): index `tabQuiet`.`qi` only in B"]
     );
     exec(&mut admin, &format!("DROP DATABASE `{fresh}`")).await;
 
     exec(&mut admin, &format!("DROP DATABASE `{db_name}`")).await;
 }
 
-/// W4 (ci.md 2.4/7.6): tabel MyISAM tidak tunduk ke snapshot konsisten, jadi isi "sebelum"-nya dibaca saat `begin`.
-/// Mode `Report`: selisihnya benar tetapi di `Delta::report` (compare_report memberi baris laporan); mode `Gate`: ikut
-/// `Delta::tables`. Tanpa pembacaan saat `begin` selisih MyISAM selalu kosong (ci.md 3.6).
+/// W4 (ci.md 2.4/7.6): MyISAM tables do not follow the consistent snapshot, so their "before" contents are read at
+/// `begin`. Mode `Report`: the difference is correct but in `Delta::report` (compare_report gives report lines);
+/// mode `Gate`: it is part of `Delta::tables`. Without the read at `begin` a MyISAM difference is always empty
+/// (ci.md 3.6).
 #[tokio::test]
 async fn snapshot_myisam_report_and_gate() {
     use karat_difftest::dbdiff::{Delta, MyisamMode, compare_report};
     let Some((opts, base)) = admin() else {
-        eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+        eprintln!("KARAT_TEST_SITES is not set, skipped");
         return;
     };
     let db_name = format!("{base}_s2my");
@@ -499,12 +645,12 @@ async fn snapshot_myisam_report_and_gate() {
         };
         let e = &inside["tabError Log"];
         assert!(e.removed.is_empty(), "{mode:?}");
-        assert_eq!(e.added.len(), 1, "{mode:?}: baris MyISAM terlihat");
+        assert_eq!(e.added.len(), 1, "{mode:?}: MyISAM row is visible");
         assert_eq!(e.added[0].values["name"], json!(n));
         assert!(!other.contains_key("tabError Log"), "{mode:?}");
         deltas.push(d);
     }
-    // Laporan: dua sisi dengan baris MyISAM berbeda memberi baris `myisam laporan`, sisi sama tidak.
+    // Report: two sides with different MyISAM rows give `myisam report` lines, equal sides do not.
     let mut report = Delta::default();
     report.report = deltas[0].report.clone();
     let mut report_b = Delta::default();
@@ -524,7 +670,7 @@ async fn snapshot_myisam_report_and_gate() {
         karat_difftest::runner::DEFAULT_TS_TOLERANCE as f64,
     );
     assert!(
-        !lines.is_empty() && lines.iter().all(|l| l.starts_with("myisam laporan: ")),
+        !lines.is_empty() && lines.iter().all(|l| l.starts_with("myisam report: ")),
         "{lines:?}"
     );
     let (mut na, mut nb) = (SideNorm::default(), SideNorm::default());
@@ -542,13 +688,13 @@ async fn snapshot_myisam_report_and_gate() {
     exec(&mut admin, &format!("DROP DATABASE `{db_name}`")).await;
 }
 
-/// K14: aturan `full` tabSessions dari `scenarios/write/dbdiff.yaml` lewat jalur dbdiff penuh sungguhan (fetch_rows,
-/// checksum). Dua DB dengan sesi yang sama kecuali sid (sessions.py: hash_sid), session_ip, dan timestamp: lulus.
-/// Sesi tambahan atau user lain tetap terdeteksi.
+/// K14: the `full` rules of tabSessions from `scenarios/write/dbdiff.yaml` through the real full dbdiff path
+/// (fetch_rows, checksum). Two DBs with the same sessions except sid (sessions.py: hash_sid), session_ip, and
+/// timestamps: pass. An extra session or another user is still detected.
 #[tokio::test]
 async fn full_dbdiff_tabsessions_rule_from_dbdiff_yaml() {
     let Some((opts, base)) = admin() else {
-        eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+        eprintln!("KARAT_TEST_SITES is not set, skipped");
         return;
     };
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../scenarios");
@@ -620,8 +766,8 @@ async fn full_dbdiff_tabsessions_rule_from_dbdiff_yaml() {
         b: "karat",
     };
     let run = async |ca: &mut MySqlConnection, cb: &mut MySqlConnection, cfg: &dbdiff::Config| {
-        // Sisi B sengaja 90 menit lebih lambat (normalisasi `<TSn>` K14), jadi cek pergeseran L7-05 dimatikan di
-        // sini; cek itu diuji `dbdiff::tests::full_table_reports_timestamp_drift`.
+        // Side B is deliberately 90 minutes slower (`<TSn>` normalisation K14), so the drift check L7-05 is switched
+        // off here; that check is tested by `dbdiff::tests::full_table_reports_timestamp_drift`.
         dbdiff::full(
             [ca, cb],
             cfg,
@@ -636,11 +782,11 @@ async fn full_dbdiff_tabsessions_rule_from_dbdiff_yaml() {
     let rep = run(&mut ca, &mut cb, &cfg).await;
     assert_eq!(rep.tables, 1);
     assert!(rep.ok(), "{:?}", rep.lines);
-    // Tanpa aturan dbdiff.yaml: sid dan IP membuat tabel berbeda.
+    // Without the dbdiff.yaml rules: sid and IP make the tables differ.
     let rep = run(&mut ca, &mut cb, &dbdiff::Config::default()).await;
     assert_eq!(rep.differing, ["tabSessions"], "{:?}", rep.lines);
 
-    // Sesi tambahan di satu sisi tetap terdeteksi.
+    // An extra session on one side is still detected.
     exec(
         &mut cb,
         &format!(
@@ -657,7 +803,7 @@ async fn full_dbdiff_tabsessions_rule_from_dbdiff_yaml() {
     let rep = run(&mut ca, &mut cb, &cfg).await;
     assert_eq!(rep.differing, ["tabSessions"], "{:?}", rep.lines);
 
-    // Jumlah sama tetapi user lain: tetap terdeteksi.
+    // Same number but another user: still detected.
     exec(
         &mut cb,
         &format!(
@@ -677,4 +823,105 @@ async fn full_dbdiff_tabsessions_rule_from_dbdiff_yaml() {
     drop((ca, cb));
     exec(&mut admin, &format!("DROP DATABASE `{a}`")).await;
     exec(&mut admin, &format!("DROP DATABASE `{b}`")).await;
+}
+
+/// `seed:` (K-M6-13 items 2 and 4): rows are written exactly; an unknown column, a failed INSERT, and a value
+/// changed by the server fail **all** rows; the next reset removes them; the pristine DB and the live oracle are
+/// rejected.
+#[tokio::test]
+async fn seed_planted_exactly_and_gone_on_reset() {
+    let Some((opts, base)) = admin() else {
+        eprintln!("KARAT_TEST_SITES is not set, skipped");
+        return;
+    };
+    let (target, pristine) = (format!("{base}_s3st"), format!("{base}_s3sp"));
+    let mut conn = db::connect(&opts).await.unwrap();
+    create(&mut conn, &pristine).await;
+    create(&mut conn, &target).await;
+    let p = load_pristine(&mut conn, &pristine).await.unwrap();
+    let rows = |yaml: &str| serde_yaml_ng::from_str::<Vec<SeedRow>>(yaml).unwrap();
+    let count = format!(
+        "SELECT CAST(COUNT(*) AS SIGNED) FROM `{target}`.`tabParent` WHERE name LIKE 'seed%'"
+    );
+    let count = || sqlx::query_scalar::<_, i64>(sqlx::AssertSqlSafe(count.clone()));
+
+    let good = rows(
+        r#"
+- { table: tabParent, values: { name: "seed'; --", qty: -3, creation: "2026-01-02 03:04:05.000006" } }
+- { table: tabParent, values: { name: seed-b, qty: null } }
+"#,
+    );
+    assert_eq!(insert_seed(&mut conn, &target, &p, &good).await.unwrap(), 2);
+    let got: Vec<(String, Option<i32>, Option<String>)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT name, qty, CAST(creation AS CHAR) FROM `{target}`.`tabParent` WHERE name LIKE 'seed%' ORDER BY qty IS NULL"
+    )))
+    .fetch_all(&mut conn)
+    .await
+    .unwrap();
+    assert_eq!(
+        got,
+        [
+            (
+                "seed'; --".to_owned(),
+                Some(-3),
+                Some("2026-01-02 03:04:05.000006".to_owned())
+            ),
+            ("seed-b".to_owned(), None, None),
+        ]
+    );
+    let st = reset_db(&mut conn, &target, &p).await.unwrap();
+    assert_eq!(st.tables, ["tabParent"]);
+    assert_eq!(count().fetch_one(&mut conn).await.unwrap(), 0);
+
+    // Empty `sql_mode`: a wrong value gives only a warning, and must still be rejected.
+    for mode in ["STRICT_ALL_TABLES", ""] {
+        exec(&mut conn, &format!("SET SESSION sql_mode = '{mode}'")).await;
+        for (bad, want) in [
+            (
+                "{ name: seed-x, kolom_baru: 1 }",
+                "unknown columns: kolom_baru",
+            ),
+            ("{ name: seed-x, Qty: 1 }", "unknown columns: Qty"),
+            ("{ name: seed-a, qty: 1 }", "Duplicate entry"),
+            ("{ name: seed-x, qty: abc }", "qty"),
+        ] {
+            let all = rows(&format!(
+                "[{{ table: tabParent, values: {{ name: seed-a }} }}, {{ table: tabParent, values: {bad} }}]"
+            ));
+            let e = insert_seed(&mut conn, &target, &p, &all)
+                .await
+                .unwrap_err()
+                .to_string();
+            assert!(e.contains(want), "{mode} {bad}: {e}");
+            assert_eq!(
+                count().fetch_one(&mut conn).await.unwrap(),
+                0,
+                "{mode} {bad}"
+            );
+        }
+    }
+    let e = insert_seed(
+        &mut conn,
+        &target,
+        &p,
+        &rows("[{ table: tabTidakAda, values: { name: a } }]"),
+    )
+    .await
+    .unwrap_err()
+    .to_string();
+    assert!(e.contains("table does not exist"), "{e}");
+    for (db, want) in [
+        (pristine.as_str(), "is the same as the pristine DB"),
+        // Not `karat_…` = a live oracle DB according to the guard; this name deliberately does not exist.
+        ("bukan_karat_s03", "NOT-RUN"),
+    ] {
+        let e = insert_seed(&mut conn, db, &p, &good)
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains(want), "{db}: {e}");
+    }
+
+    exec(&mut conn, &format!("DROP DATABASE `{target}`")).await;
+    exec(&mut conn, &format!("DROP DATABASE `{pristine}`")).await;
 }

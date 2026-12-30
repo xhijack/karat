@@ -1,4 +1,4 @@
-// Kasus vektor emas zxcvbn (scripts/gen-zxcvbn-data.sh --golden); satu objek JSON per baris.
+// Cases of the zxcvbn golden vectors (scripts/gen-zxcvbn-data.sh --golden); one JSON object per line.
 {"password": "admin"}
 {"password": "correct horse battery staple 9"}
 {"password": "Karat#Test1"}

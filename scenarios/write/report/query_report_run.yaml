@@ -1,0 +1,230 @@
+# FR-DESK-12 (S13, M6): a non-standard Query Report made by Administrator (`core/doctype/report/report.py:validate`
+# `only_for("Script Manager")`, `execute_query_report`) run through `desk/query_report.py:run`: columns from
+# `cursor.description` (column names as they are, `fieldname` = scrub) or the `columns` child, MySQLdb cell types
+# (Decimal -> float, time -> `format_timedelta`, NULL), `add_total_row`, columns with the same name (dict: the last
+# value), an empty result, and SHOW/EXPLAIN/WITH/comment prefixes that `check_safe_sql_query` accepts or not.
+name: write/report/query_report_run
+as: Administrator
+milestone: M6
+isolation: reset
+oracle: oe
+headers:
+  Accept: application/json
+vars:
+  r: "e2e-${uniq}-qr"
+steps:
+  - name: create Query Report without child columns
+    request:
+      method: POST
+      path: /api/resource/Report
+      json:
+        report_name: "${r}-a"
+        ref_doctype: KT Simple
+        report_type: Query Report
+        is_standard: "No"
+        query: "select name, title as `Judul KT`, qty, rate, amount, status, posting_date, creation from `tabKT Simple` where name like 'kt-simple-seed%%' order by name"
+        roles: [{ role: KT User }]
+    expect_same: [status, body]
+    db_check:
+      - { table: tabReport, where: "name = '${r}-a'" }
+      - { table: tabHas Role, where: "parent = '${r}-a'" }
+      - { table: tabPermission Log, where: "for_document = '${r}-a'" }
+  - name: run
+    request:
+      method: GET
+      path: /api/method/frappe.desk.query_report.run
+      query: { report_name: "${r}-a" }
+    expect_same: [status, headers.content-type, body]
+  - name: run v2
+    request:
+      method: POST
+      path: /api/v2/method/frappe.desk.query_report.run
+      json: { report_name: "${r}-a", filters: { x: 1 } }
+    expect_same: [status, body]
+  - name: get_script of a report created on the site
+    request:
+      method: GET
+      path: /api/method/frappe.desk.query_report.get_script
+      query: { report_name: "${r}-a" }
+    expect_same: [status, body]
+  - name: create report with javascript, filters, child columns, and a total row
+    request:
+      method: POST
+      path: /api/resource/Report
+      json:
+        report_name: "${r}-b"
+        ref_doctype: KT Simple
+        report_type: Query Report
+        is_standard: "No"
+        add_total_row: 1
+        javascript: "frappe.query_reports['x'] = {};"
+        query: "select name, title, qty, rate, posting_date from `tabKT Simple` where name in ('kt-simple-seed-1', 'kt-simple-seed-2', 'kt-m2-001', 'kt-m2-002') order by name desc"
+        roles: [{ role: KT User }]
+        columns:
+          - { fieldname: name, label: Dokumen, fieldtype: Link, options: KT Simple, width: 200 }
+          - { fieldname: title, label: Judul, fieldtype: Data }
+          - { fieldname: qty, label: Jumlah, fieldtype: Int }
+          - { fieldname: rate, label: Harga, fieldtype: Currency, options: IDR }
+          - { fieldname: posting_date, label: Tanggal, fieldtype: Date }
+        filters:
+          - { fieldname: simple, label: KT Simple, fieldtype: Link, options: KT Simple, mandatory: 1 }
+          - { fieldname: sejak, label: Sejak, fieldtype: Date, default: Today }
+    expect_same: [status, body]
+  - name: run child columns and total
+    request:
+      method: GET
+      path: /api/method/frappe.desk.query_report.run
+      query: { report_name: "${r}-b" }
+    expect_same: [status, body]
+  - name: get_script with javascript and filters
+    request:
+      method: GET
+      path: /api/method/frappe.desk.query_report.get_script
+      query: { report_name: "${r}-b" }
+    expect_same: [status, body]
+  - name: Report Filter Link filter outside the existing documents
+    request:
+      method: GET
+      path: /api/method/frappe.desk.query_report.run
+      query: { report_name: "${r}-b", filters: '{"simple": "tidak-ada"}' }
+    expect_same: [status, error_shape, body]
+  - name: total row with is_tree and parent_field
+    request:
+      method: GET
+      path: /api/method/frappe.desk.query_report.run
+      query: { report_name: "${r}-b", is_tree: 1, parent_field: title }
+    expect_same: [status, body]
+  - name: translate_data
+    request:
+      method: GET
+      path: /api/method/frappe.desk.query_report.run
+      query: { report_name: "${r}-b", filters: '{"translate_data": 1}' }
+    expect_same: [status, body]
+  - name: create report with Link Currency and text that has a translation
+    request:
+      method: POST
+      path: /api/resource/Report
+      json:
+        report_name: "${r}-d"
+        ref_doctype: KT Simple
+        report_type: Query Report
+        is_standard: "No"
+        add_total_row: 1
+        query: "select 'Czech Republic' as teks, 'Korea, Republic of' as uang, 3 as jumlah"
+        columns:
+          - { fieldname: teks, label: Teks, fieldtype: Data }
+          - { fieldname: uang, label: Uang, fieldtype: Link, options: Currency }
+          - { fieldname: jumlah, label: Jumlah, fieldtype: Int }
+    expect_same: [status, body]
+  # The `en` dictionary contains CLDR country names (`geo/country_info.py:get_translated_countries`).
+  # `translate_report_data` runs after `add_total_row`: the data rows are `Czechia` and `South Korea`, the Currency Link
+  # cell of the total row stays `Korea, Republic of`.
+  - name: translate_data does not touch the total row
+    request:
+      method: GET
+      path: /api/method/frappe.desk.query_report.run
+      query: { report_name: "${r}-d", filters: '{"translate_data": 1}' }
+    expect_same: [status, body]
+  # Without a total row and `translate_data` there is no `_()`, so other languages are answered too.
+  - name: language id without translated text
+    request:
+      method: GET
+      path: /api/method/frappe.desk.query_report.run
+      query: { report_name: "${r}-a", _lang: id }
+    expect_same: [status, body]
+  - name: create report over all cell types
+    request:
+      method: POST
+      path: /api/resource/Report
+      json:
+        report_name: "${r}-c"
+        ref_doctype: KT Simple
+        report_type: Query Report
+        is_standard: "No"
+        query: "select 1 as satu, 1.50 as desimal, cast(1.5 as double) as ganda, null as kosong, true as benar, cast('12:30:00' as time) as jam, cast('-01:00:00' as time) as jam_minus, cast('2026-12-22' as date) as tanggal, cast('2026-12-22 10:11:12.5' as datetime(6)) as waktu, 18446744073709551615 as besar, 'teks' as teks, 'dua' as teks, count(*) as `COUNT(*)`, sum(qty) as jumlah, avg(qty) as rata from `tabKT Simple` where name like 'kt-simple-seed-_'"
+    expect_same: [status, body]
+  - name: run all cell types
+    request:
+      method: GET
+      path: /api/method/frappe.desk.query_report.run
+      query: { report_name: "${r}-c" }
+    expect_same: [status, body, raw]
+  - name: empty result still has columns
+    request:
+      method: PUT
+      path: "/api/resource/Report/${r}-c"
+      json: { query: "select name, title, count(*) as jumlah from `tabKT Simple` where 1 = 0 group by name", add_total_row: 1 }
+    expect_same: [status]
+  - name: run empty result
+    request:
+      method: GET
+      path: /api/method/frappe.desk.query_report.run
+      query: { report_name: "${r}-c" }
+    expect_same: [status, body]
+  - name: change to a CTE
+    request:
+      method: PUT
+      path: "/api/resource/Report/${r}-c"
+      json: { query: "with x as (select name, qty from `tabKT Simple` where name like 'kt-simple-seed%%') select ifnull(sum(qty), 0) as total_qty, IFNULL(null, 'pengganti') as p, (select '100%%') as persen from x" }
+    expect_same: [status]
+  - name: run CTE, ifnull, and a double percent sign
+    request:
+      method: GET
+      path: /api/method/frappe.desk.query_report.run
+      query: { report_name: "${r}-c" }
+    expect_same: [status, body]
+  - name: change to old-style text columns
+    request:
+      method: PUT
+      path: "/api/resource/Report/${r}-c"
+      json: { query: "select name as `Dokumen:Link/KT Simple:200`, title as `Judul::60`, qty as `Jumlah:Int`, rate as `Harga:Currency/IDR:90`, title as `Ganda`, name as `ganda` from `tabKT Simple` where name like 'kt-simple-seed-_' order by name", roles: [{ role: KT User }] }
+    expect_same: [status]
+  - name: run old-style text columns with a total
+    request:
+      method: GET
+      path: /api/method/frappe.desk.query_report.run
+      query: { report_name: "${r}-c" }
+    expect_same: [status, body]
+  - name: run old-style text columns as user_perm
+    request:
+      method: GET
+      path: /api/method/frappe.desk.query_report.run
+      headers: { Authorization: "token ktpermkey000001:ktpermsec000001", Cookie: "" }
+      query: { report_name: "${r}-c" }
+    expect_same: [status, body]
+  - name: change to options with a double slash
+    request:
+      method: PUT
+      path: "/api/resource/Report/${r}-c"
+      json: { query: "select name as `Dokumen:Link/KT Simple/x` from `tabKT Simple` limit 1" }
+    expect_same: [status]
+  - name: run options with a double slash (ValueError)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.query_report.run
+      query: { report_name: "${r}-c" }
+    expect_same: [status, error_shape, body]
+  - name: change to fewer child columns
+    request:
+      method: PUT
+      path: "/api/resource/Report/${r}-c"
+      json: { query: "select name, title from `tabKT Simple` where name like 'kt-simple-seed-_' order by name", columns: [{ fieldname: dok, label: Dokumen, fieldtype: Data }] }
+    expect_same: [status]
+  - name: run fewer child columns
+    request:
+      method: GET
+      path: /api/method/frappe.desk.query_report.run
+      query: { report_name: "${r}-c" }
+    expect_same: [status, body]
+  - name: change to EXPLAIN
+    request:
+      method: PUT
+      path: "/api/resource/Report/${r}-c"
+      json: { query: "explain select name from `tabKT Simple` where name = 'kt-m2-001'", add_total_row: 0, columns: [] }
+    expect_same: [status]
+  - name: run EXPLAIN
+    request:
+      method: GET
+      path: /api/method/frappe.desk.query_report.run
+      query: { report_name: "${r}-c" }
+    expect_same: [status, body.message.columns, body.message.result]

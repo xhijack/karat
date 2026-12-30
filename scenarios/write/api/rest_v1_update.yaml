@@ -1,16 +1,16 @@
-# REST v1 update (FR-API-1, FR-API-2 jalur tulis; tahap M3 S13). Upstream `frappe/api/v1.py:update_doc`:
-# `get_request_form_data()`, `frappe.get_doc(doctype, name, for_update=True)`, `check_permission("write")` atas nilai
-# DB, `del data["flags"]`, `doc.update(data)` (`model/document.py:Document.update`: `doctype` dan key cadangan lain
-# diabaikan, `name` menimpa nama di memori), `save()`, lalu induk disimpan ulang bila dokumen child, respons
-# `copy_with_fieldlevel_read_permissions()` (`as_dict(no_nulls=True)`: `_user_tags`/`_liked_by` dari body ikut
-# digaungkan walau kolomnya tidak ditulis `get_valid_dict`).
+# REST v1 update (FR-API-1, FR-API-2 write path; stage M3 S13). Upstream `frappe/api/v1.py:update_doc`:
+# `get_request_form_data()`, `frappe.get_doc(doctype, name, for_update=True)`, `check_permission("write")` on the DB
+# values, `del data["flags"]`, `doc.update(data)` (`model/document.py:Document.update`: `doctype` and other reserved
+# keys are ignored, `name` overwrites the name in memory), `save()`, then the parent is saved again when the document is
+# a child, response `copy_with_fieldlevel_read_permissions()` (`as_dict(no_nulls=True)`: `_user_tags`/`_liked_by` from
+# the body are echoed too although `get_valid_dict` does not write their columns).
 name: write/api/rest_v1_update
 as: Administrator
 milestone: M3
 headers: { Accept: application/json }
 vars: { t: "e2e-${uniq}-v1u" }
 steps:
-  - name: buat dokumen
+  - name: create document
     request:
       method: POST
       path: /api/resource/KT Simple
@@ -18,7 +18,7 @@ steps:
     expect_same: [status, body]
     capture: { n: body.data.name, m: body.data.modified }
 
-  - name: buat dokumen kedua untuk DELETE
+  - name: create second document for DELETE
     request:
       method: POST
       path: /api/resource/KT Simple
@@ -26,7 +26,7 @@ steps:
     expect_same: [status, body]
     capture: { n2: body.data.name }
 
-  - name: PUT sukses, flags dan doctype diabaikan
+  - name: successful PUT, flags and doctype ignored
     request:
       method: PUT
       path: /api/resource/KT Simple/${n}
@@ -36,42 +36,42 @@ steps:
       - { table: tabKT Simple, where: "name = '${n}'" }
       - { table: tabVersion, where: "ref_doctype = 'KT Simple' and docname = '${n}'" }
 
-  - name: PUT name di body (404 nama baru)
+  - name: PUT name in the body (404 new name)
     request:
       method: PUT
       path: /api/resource/KT Simple/${n}
       json: { qty: 6, name: "${t}-zzz" }
     expect_same: [status, error_shape, body]
 
-  - name: PUT modified basi (417 TimestampMismatchError)
+  - name: PUT stale modified (417 TimestampMismatchError)
     request:
       method: PUT
       path: /api/resource/KT Simple/${n}
       json: { qty: 6, modified: "2020-01-01 00:00:00" }
     expect_same: [status, error_shape, body]
 
-  - name: PUT modified dari respons insert juga basi
+  - name: PUT modified from the insert response is also stale
     request:
       method: PUT
       path: /api/resource/KT Simple/${n}
       json: { qty: 6, modified: "${m}" }
     expect_same: [status, error_shape, body]
 
-  - name: PUT dokumen tidak ada (404)
+  - name: PUT document does not exist (404)
     request:
       method: PUT
       path: /api/resource/KT Simple/${t}-tidak-ada
       json: { qty: 1 }
     expect_same: [status, error_shape, body]
 
-  - name: PUT Select tidak sah (417)
+  - name: PUT invalid Select (417)
     request:
       method: PUT
       path: /api/resource/KT Simple/${n}
       json: { status: Bogus }
     expect_same: [status, error_shape, body]
 
-  - name: PUT kolom privat digaungkan tetapi tidak disimpan
+  - name: PUT private column is echoed but not saved
     request:
       method: PUT
       path: /api/resource/KT Simple/${n}
@@ -90,7 +90,7 @@ steps:
       - { table: tabKT Simple, where: "name = '${n}'" }
       - { table: tabVersion, where: "ref_doctype = 'KT Simple' and docname = '${n}'" }
 
-  - name: PUT form data= berisi JSON
+  - name: PUT form data= holding JSON
     request:
       method: PUT
       path: /api/resource/KT Simple/${n}
@@ -104,7 +104,7 @@ steps:
       json: [{ qty: 11 }]
     expect_same: [status, body, raw]
 
-  - name: PUT body text/plain skalar
+  - name: PUT scalar text/plain body
     request:
       method: PUT
       path: /api/resource/KT Simple/${n}
@@ -112,7 +112,7 @@ steps:
       body: '"flags"'
     expect_same: [status, body, raw]
 
-  - name: PUT body text/plain angka
+  - name: PUT text/plain body with a number
     request:
       method: PUT
       path: /api/resource/KT Simple/${n}
@@ -120,7 +120,7 @@ steps:
       body: "12"
     expect_same: [status, body, raw]
 
-  - name: PUT body kosong (simpan ulang tanpa perubahan)
+  - name: PUT empty body (saved again without changes)
     request:
       method: PUT
       path: /api/resource/KT Simple/${n}
@@ -130,7 +130,7 @@ steps:
     db_check:
       - { table: tabVersion, where: "ref_doctype = 'KT Simple' and docname = '${n}'" }
 
-  - name: PUT DocType tak dikenal (500 ImportError)
+  - name: PUT unknown DocType (500 ImportError)
     request:
       method: PUT
       path: /api/resource/KT Tidak Ada/${n}
@@ -146,7 +146,7 @@ steps:
       - { table: tabKT Simple, where: "name = '${n2}'" }
       - { table: tabDeleted Document, where: "deleted_doctype = 'KT Simple' and deleted_name = '${n2}'", columns: [deleted_doctype, deleted_name, owner, restored] }
 
-  - name: user_limited PUT secret_note permlevel 1 tidak berubah
+  - name: user_limited PUT secret_note permlevel 1 unchanged
     request:
       method: PUT
       path: /api/resource/KT Simple/${n}
@@ -156,7 +156,7 @@ steps:
     db_check:
       - { table: tabKT Simple, where: "name = '${n}'", columns: [name, qty, secret_note, modified_by] }
 
-  - name: user_limited PUT KT Owned milik orang lain (403 atas nilai DB)
+  - name: user_limited PUT KT Owned of another user (403 on the DB value)
     request:
       method: PUT
       path: /api/resource/KT Owned/kto-admin-1
@@ -164,14 +164,14 @@ steps:
       json: { owner: user_limited@example.com, qty: 9 }
     expect_same: [status, error_shape, body]
 
-  - name: DELETE tidak ada oleh user_limited (404)
+  - name: DELETE does not exist by user_limited (404)
     request:
       method: DELETE
       path: /api/resource/KT Simple/${n2}
       headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "" }
     expect_same: [status, error_shape, body]
 
-  - name: DELETE oleh Guest (403)
+  - name: DELETE by Guest (403)
     request:
       method: DELETE
       path: /api/resource/KT Simple/${n2}

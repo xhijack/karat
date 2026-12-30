@@ -1,8 +1,8 @@
-# Metode page "Download Backups" untuk user tanpa System Manager dan Guest (S-HTTP-02 method backups, FR-CLI-9;
-# docs/m5/cli.md 2.5 dan 3.9): `frappe.only_for("System Manager")` tanpa `message` -> `raise PermissionError` (403
-# JSON tanpa `_server_messages`) di `get_backup_files`, `fetch_latest_backups`, `get_backup_encryption_key` (sebelum
-# kunci dibangkitkan), dan `schedule_files_backup` (sebelum `enqueue`); Guest ditolak `frappe.handler`
-# (method tanpa `allow_guest`). Tanpa tulisan.
+# Methods of the page "Download Backups" for a user without System Manager and for Guest (S-HTTP-02 backups methods,
+# FR-CLI-9; docs/m5/cli.md 2.5 and 3.9): `frappe.only_for("System Manager")` without `message` ->
+# `raise PermissionError` (403 JSON without `_server_messages`) in `get_backup_files`, `fetch_latest_backups`,
+# `get_backup_encryption_key` (before the key is generated), and `schedule_files_backup` (before `enqueue`); Guest is
+# refused by `frappe.handler` (methods without `allow_guest`). No writes.
 name: desk/backups/page_limited
 milestone: M5
 headers:

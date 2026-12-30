@@ -1,19 +1,20 @@
-# Hook permission Notification Settings dan Event (S-PERM-01, rencana M4 S14, `karat_perm::hooks::misc`):
-# - `desk/doctype/notification_settings/notification_settings.py:has_permission`: Administrator semua; System Manager
-#   semua kecuali dokumen `Administrator`; user lain hanya dokumen bernama dirinya. `get_permission_query_conditions`:
-#   Administrator tanpa kondisi; System Manager `name != 'Administrator'`; lain `name = <user>`.
+# Permission hooks of Notification Settings and Event (S-PERM-01, M4 plan S14, `karat_perm::hooks::misc`):
+# - `desk/doctype/notification_settings/notification_settings.py:has_permission`: Administrator all; System Manager all
+#   except the document `Administrator`; other users only the document named after them.
+#   `get_permission_query_conditions`: Administrator without a condition; System Manager `name != 'Administrator'`;
+#   others `name = <user>`.
 # - `desk/doctype/event/event.py:get_permission_query_conditions`: `event_type = 'Public' or owner = <user>`, plus
-#   Event yang di-share ke user dan `exists` peserta `tabEvent Participants`. Snapshot tanpa Event (seri `EV.#####`
-#   tidak boleh ditulis di oracle hidup), jadi langkah Event hanya melewati kondisi itu; `has_permission` Event diuji
-#   DB Karat-only (`hooks::misc::tests`).
-# user_limited (KT User, bukan System Manager) lewat API key (K-G1-6); langkah Administrator di
-# `read/perm/hooks_misc_admin`. Baca saja.
+#   Events shared with the user and `exists` for the participants in `tabEvent Participants`. The snapshot has no Event
+#   (the series `EV.#####` must not be written on the live oracle), so the Event steps only pass through that condition;
+#   Event `has_permission` is tested on a Karat-only DB (`hooks::misc::tests`).
+# user_limited (KT User, not System Manager) through an API key (K-G1-6); the Administrator steps are in
+# `read/perm/hooks_misc_admin`. Read only.
 name: read/perm/hooks_misc
 milestone: M4
 headers:
   Accept: application/json
 steps:
-  - name: user_limited list Notification Settings (hanya miliknya)
+  - name: user_limited list Notification Settings (only its own)
     request:
       method: GET
       path: /api/resource/Notification Settings
@@ -37,28 +38,28 @@ steps:
       query: { doctype: Notification Settings }
     expect_same: [status, raw]
 
-  - name: user_limited baca Notification Settings miliknya
+  - name: user_limited reads its own Notification Settings
     request:
       method: GET
       path: /api/resource/Notification Settings/user_limited@example.com
       headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001" }
     expect_same: [status, body]
 
-  - name: user_limited baca Notification Settings Administrator 403
+  - name: user_limited reads Notification Settings of Administrator 403
     request:
       method: GET
       path: /api/resource/Notification Settings/Administrator
       headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001" }
     expect_same: [status, body]
 
-  - name: user_limited baca Notification Settings user lain 403
+  - name: user_limited reads Notification Settings of another user 403
     request:
       method: GET
       path: /api/resource/Notification Settings/user_perm@example.com
       headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001" }
     expect_same: [status, body]
 
-  - name: user_limited getdoc Desk Notification Settings miliknya
+  - name: user_limited getdoc Desk its own Notification Settings
     request:
       method: GET
       path: /api/method/frappe.desk.form.load.getdoc
@@ -66,7 +67,7 @@ steps:
       query: { doctype: Notification Settings, name: user_limited@example.com }
     expect_same: [status, "body.docs"]
 
-  - name: user_limited frappe.client.get_list Event (kondisi hook, tanpa baris)
+  - name: user_limited frappe.client.get_list Event (hook condition, no rows)
     request:
       method: GET
       path: /api/method/frappe.client.get_list
@@ -82,7 +83,7 @@ steps:
       query: { doctype: Event }
     expect_same: [status, raw]
 
-  - name: user_limited Event tidak ada 404
+  - name: user_limited Event does not exist 404
     request:
       method: GET
       path: /api/resource/Event/EV-research-m4-s14

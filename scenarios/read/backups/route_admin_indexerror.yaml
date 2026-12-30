@@ -1,8 +1,8 @@
-# Rute `/backups` dan `/backupsx` untuk System Manager (S-HTTP-06 bagian M5, FR-CLI-9; docs/m5/cli.md 2.5 butir 3, 6
-# butir 8, dan 3.9): `utils/response.py:download_backup` lolos `only_for` dan Access Log (antrean Redis), lalu
-# `path.split("/backups/", 1)[1]` melempar `IndexError` karena path tidak memuat `/backups/`. Bug upstream yang terlihat
-# dan ditiru: `app.py:handle_exception` menjawab 500 halaman `Error` "Server Error" (snapshot Error Log lewat
-# `deferred_insert`, antrean Redis, bukan DB). Hanya baca.
+# The routes `/backups` and `/backupsx` for a System Manager (S-HTTP-06 M5 part, FR-CLI-9; docs/m5/cli.md 2.5 item 3, 6
+# item 8, and 3.9): `utils/response.py:download_backup` passes `only_for` and the Access Log (Redis queue), then
+# `path.split("/backups/", 1)[1]` raises `IndexError` because the path does not contain `/backups/`. A visible upstream
+# bug that is replicated: `app.py:handle_exception` answers with the 500 `Error` page "Server Error" (Error Log snapshot
+# through `deferred_insert`, Redis queue, not the DB). Read only.
 name: read/backups/route_admin_indexerror
 as: Administrator
 milestone: M5
@@ -23,6 +23,6 @@ steps:
     request: { method: GET, path: /backups-x }
     expect_same: [status, headers.content-type, headers.x-page-name]
 
-  - name: Administrator POST /backups tanpa CSRF
+  - name: Administrator POST /backups without CSRF
     request: { method: POST, path: /backups, headers: { Accept: application/json } }
     expect_same: [status, headers.content-type, body.exc_type, body.exception]

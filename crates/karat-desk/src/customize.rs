@@ -1,4 +1,5 @@
-//! Endpoint bantu Customize Form dan form Custom Field (M5 S16, FR-DESK-8, docs/m5/customize.md 2.10, 2.11, 3.3).
+//! Helper endpoints of Customize Form and the Custom Field form (M5 S16, FR-DESK-8, docs/m5/customize.md 2.10, 2.11,
+//! 3.3).
 //!
 //! | Method | Upstream |
 //! | --- | --- |
@@ -8,9 +9,9 @@
 //! | `frappe.custom.doctype.customize_form.customize_form.get_orphaned_columns` | `custom/doctype/customize_form/customize_form.py:get_orphaned_columns` 703-707 |
 //! | `frappe.custom.doctype.customize_form.customize_form.get_link_filters_from_doc_without_customisations` | `customize_form.py` 739-747 |
 //!
-//! `get_fields_label` dan `get_link_filters_from_doc_without_customisations` tidak memeriksa izin (U5 K9 tiru:
-//! metadata DocType terbuka untuk semua user yang login). `rename_fieldname` menjalankan `validate_column_name` atas
-//! fieldname baru sebelum DDL (DEV-49, U5 K4).
+//! `get_fields_label` and `get_link_filters_from_doc_without_customisations` do not check permissions (U5 K9,
+//! replicated: DocType metadata is open to every logged-in user). `rename_fieldname` runs `validate_column_name` on the
+//! new fieldname before the DDL (DEV-49, U5 K4).
 
 use karat_core::{BoxFuture, Ctx, ExcType, FrappeError, MsgPrint, Value};
 use karat_doc::num::{RoundingMethod, flt_prec};
@@ -19,16 +20,16 @@ use karat_perm::HasPerm;
 use karat_perm::roles::only_for;
 use serde_json::{Value as Json, json};
 
-/// Modul `custom_field.py`.
+/// Module `custom_field.py`.
 pub const CUSTOM_FIELD: &str = "frappe.custom.doctype.custom_field.custom_field";
-/// Modul `customize_form.py`.
+/// Module `customize_form.py`.
 pub const CUSTOMIZE_FORM: &str = "frappe.custom.doctype.customize_form.customize_form";
-/// Modul `doctype.py`.
+/// Module `doctype.py`.
 pub const DOCTYPE: &str = "frappe.core.doctype.doctype.doctype";
 
-/// `get_row_size_utilization(doctype: str) -> float`: `frappe.has_permission("DocType", throw=True)`, lalu
-/// `flt(frappe.db.get_row_size(doctype) / frappe.db.MAX_ROW_SIZE_LIMIT * 100, 2)`; exception apa pun (tabel tidak
-/// terlihat user DB site -> `int(None)` TypeError, metode pembulatan tidak dikenal) -> `0.0`.
+/// `get_row_size_utilization(doctype: str) -> float`: `frappe.has_permission("DocType", throw=True)`, then
+/// `flt(frappe.db.get_row_size(doctype) / frappe.db.MAX_ROW_SIZE_LIMIT * 100, 2)`; any exception (the site DB user
+/// cannot see the table -> `int(None)` TypeError, unknown rounding method) -> `0.0`.
 fn get_row_size_utilization<'a>(
     ctx: &'a mut Ctx,
     args: karat_http::Args,
@@ -51,10 +52,10 @@ fn get_row_size_utilization<'a>(
     })
 }
 
-/// `get_fields_label(doctype: str | None = None)`: `frappe.get_meta(doctype)` (DocType tidak ada, termasuk `None`
-/// -> "DocType None not found"), DocType inti / kustom -> `msgprint` tanpa `message`, selain itu
-/// `[{"value": fieldname or "", "label": _(label) or ""}]` dalam urutan meta (Property Setter dan Custom Field sudah
-/// diterapkan). Tanpa cek izin (U5 K9).
+/// `get_fields_label(doctype: str | None = None)`: `frappe.get_meta(doctype)` (a DocType that does not exist, including
+/// `None` -> "DocType None not found"), core / custom DocType -> `msgprint` without `message`, otherwise
+/// `[{"value": fieldname or "", "label": _(label) or ""}]` in meta order (Property Setters and Custom Fields already
+/// applied). No permission check (U5 K9).
 fn get_fields_label<'a>(ctx: &'a mut Ctx, args: karat_http::Args) -> BoxFuture<'a, MethodResult> {
     Box::pin(async move {
         let doctype = args.str("doctype").unwrap_or("None").to_owned();
@@ -71,7 +72,7 @@ fn get_fields_label<'a>(ctx: &'a mut Ctx, args: karat_http::Args) -> BoxFuture<'
             ))?;
             return Ok(None);
         }
-        // `_(df.label, context=df.parent)`: Karat tanpa terjemahan (label apa adanya).
+        // `_(df.label, context=df.parent)`: Karat has no translations (the label as it is).
         let out: Vec<Json> = meta
             .fields
             .iter()
@@ -87,8 +88,8 @@ fn get_fields_label<'a>(ctx: &'a mut Ctx, args: karat_http::Args) -> BoxFuture<'
 }
 
 /// `get_orphaned_columns(doctype: str)`: `frappe.only_for("System Manager")`, `frappe.db.begin(read_only=True)`,
-/// lalu `model/meta.py:trim_table(doctype, dry_run=True)` ([`karat_meta::schema::trim_table`]). Transaksi
-/// read-only tidak ditiru: jalur ini tidak menulis apa pun.
+/// then `model/meta.py:trim_table(doctype, dry_run=True)` ([`karat_meta::schema::trim_table`]). The read-only
+/// transaction is not replicated: this path writes nothing.
 fn get_orphaned_columns<'a>(
     ctx: &'a mut Ctx,
     args: karat_http::Args,
@@ -103,10 +104,11 @@ fn get_orphaned_columns<'a>(
     })
 }
 
-/// `get_link_filters_from_doc_without_customisations(doctype: str, fieldname: str)`: `frappe.get_doc("DocType",
-/// doctype)` (tanpa cek izin; tidak ada -> `DoesNotExistError` "DocType <dt> not found"), baris `fields` pertama
-/// yang fieldname-nya sama persis (perbandingan Python, peka huruf) lalu `link_filters`; tidak ada -> `IndexError`.
-/// Baris DocField dibaca langsung dari `tabDocField` (dokumen DocType tanpa Custom Field dan Property Setter).
+/// `get_link_filters_from_doc_without_customisations(doctype: str, fieldname: str)`:
+/// `frappe.get_doc("DocType", doctype)` (no permission check; missing -> `DoesNotExistError` "DocType <dt> not found"),
+/// the first `fields` row whose fieldname is exactly equal (Python comparison, case sensitive), then `link_filters`;
+/// none -> `IndexError`. DocField rows are read directly from `tabDocField` (the DocType document without Custom Fields
+/// and Property Setters).
 fn get_link_filters<'a>(ctx: &'a mut Ctx, args: karat_http::Args) -> BoxFuture<'a, MethodResult> {
     Box::pin(async move {
         let doctype = args.str("doctype").unwrap_or_default().to_owned();
@@ -149,7 +151,8 @@ fn get_link_filters<'a>(ctx: &'a mut Ctx, args: karat_http::Args) -> BoxFuture<'
     })
 }
 
-/// `rename_fieldname(custom_field: str, fieldname: str)` (POST): lihat [`karat_doc::custom::custom_field::rename_fieldname`].
+/// `rename_fieldname(custom_field: str, fieldname: str)` (POST): see
+/// [`karat_doc::custom::custom_field::rename_fieldname`].
 fn rename_fieldname<'a>(ctx: &'a mut Ctx, args: karat_http::Args) -> BoxFuture<'a, MethodResult> {
     Box::pin(async move {
         let custom_field = args.str("custom_field").unwrap_or_default().to_owned();

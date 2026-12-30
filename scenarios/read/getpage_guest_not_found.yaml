@@ -1,8 +1,8 @@
-# getpage Page tidak ada sebagai Guest: oracle menjawab 403 PermissionError, bukan 404, karena
-# app.py:handle_exception dibungkus permissions.py:handle_does_not_exist_error, yang mengganti
-# DoesNotExistError(doctype=Page) dengan PermissionError bila user tidak punya read DocType Page
-# (frappe.has_permission throw=True: msgprint "does not have doctype access", _error_message, tanpa traceback).
-# Butuh mesin permission (FR-PERM, M2); Karat M1 menjawab D-4 untuk user selain Administrator (STUB S-MISC-03).
+# getpage of a missing Page as Guest: the oracle answers 403 PermissionError, not 404, because
+# app.py:handle_exception is wrapped by permissions.py:handle_does_not_exist_error, which replaces
+# DoesNotExistError(doctype=Page) with PermissionError when the user has no read on the DocType Page
+# (frappe.has_permission throw=True: msgprint "does not have doctype access", _error_message, no traceback).
+# Needs the permission engine (FR-PERM, M2); Karat M1 answers D-4 for users other than Administrator (STUB S-MISC-03).
 name: read/getpage_guest_not_found
 milestone: M2
 headers:
@@ -10,6 +10,6 @@ headers:
   X-Frappe-CMD: ""
   X-Requested-With: XMLHttpRequest
 steps:
-  - name: getpage tidak ada Guest 403
+  - name: getpage does not exist Guest 403
     request: { method: GET, path: /api/method/frappe.desk.desk_page.getpage, query: { name: nonexistent-page, _: "1796610073926" } }
     expect_same: [status, headers.content-type, body, raw]

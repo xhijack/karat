@@ -1,15 +1,15 @@
-# Berkas yatim lintas `is_private` dan daftar ulang berkas disk (FR-API-7, M4-D9, S10; docs/m4/files.md J1, J2).
-# - J1: `File._delete_file_on_disk` (file.py 709-724, job after-commit dari `on_trash`) hanya memeriksa File lain
-#   ber-`content_hash` sama (filter `is_private` dikomentari upstream). File privat dan publik berisi sama punya berkas
-#   disk masing-masing (dedup `save_file` per `is_private`); menghapus yang privat lebih dulu tidak menghapus berkas
-#   privatnya karena File publik masih ada, lalu menghapus yang publik hanya menghapus berkas publik. Berkas privat
-#   tertinggal tanpa baris File.
-# - J2: mendaftarkan ulang berkas yatim lewat `upload_file` ber-`file_url` lokal: `File.save_file` (895-975) membaca isi
-#   disk, tidak ada File ber-hash sama, jadi `generate_file_name` (utils.py 219-234) memberi akhiran `content_hash[-6:]`
-#   dan isi ditulis ke salinan baru; `file_url` berpindah ke salinan.
-# Isi berkas memakai `${run_id}` (sama di kedua fase self-check, yang dipisah reset) agar `content_hash` sebanding.
-# `isolation: reset` karena berkas yatim tertinggal di disk sampai pemulihan berkas (`fixtures/files.tar`); di oracle
-# hidup skenario ini tidak dijalankan (M4-D4).
+# Orphaned files across `is_private` and re-registering a file on disk (FR-API-7, M4-D9, S10; docs/m4/files.md J1, J2).
+# - J1: `File._delete_file_on_disk` (file.py 709-724, after-commit job from `on_trash`) only checks for other Files with
+#   the same `content_hash` (the `is_private` filter is commented out upstream). A private and a public File with the
+#   same content each have their own file on disk (`save_file` dedup is per `is_private`); deleting the private one
+#   first does not delete its private file because the public File still exists, and then deleting the public one
+#   deletes only the public file. The private file is left behind without a File row.
+# - J2: registering an orphaned file again through `upload_file` with a local `file_url`: `File.save_file` (895-975)
+#   reads the content from disk, there is no File with the same hash, so `generate_file_name` (utils.py 219-234) adds
+#   the suffix `content_hash[-6:]` and the content is written to a new copy; `file_url` moves to the copy.
+# The file content uses `${run_id}` (the same in both self-check phases, which a reset separates) so that `content_hash`
+# is comparable. `isolation: reset` because the orphaned file stays on disk until the files are restored
+# (`fixtures/files.tar`); on the live oracle this scenario does not run (M4-D4).
 name: write/file/orphan_shared_hash
 as: Administrator
 milestone: M4
@@ -17,7 +17,7 @@ isolation: reset
 vars:
   isi: "isi bersama yatim ${run_id}\n"
 steps:
-  - name: unggah privat
+  - name: private upload
     request:
       method: POST
       path: /api/method/upload_file
@@ -31,7 +31,7 @@ steps:
     fs_check:
       - { path: "private/files/e2e-${uniq}-yatim.txt" }
 
-  - name: unggah publik isi sama menulis berkas sendiri
+  - name: public upload of the same content writes its own file
     request:
       method: POST
       path: /api/method/upload_file
@@ -44,14 +44,14 @@ steps:
     fs_check:
       - { path: "public/files/e2e-${uniq}-yatim.txt" }
 
-  - name: hapus privat dulu, berkas privat tetap
+  - name: delete the private one first, the private file stays
     request: { method: DELETE, path: "/api/resource/File/${fp}" }
     expect_same: [status, body]
     fs_check:
       - { path: "private/files/e2e-${uniq}-yatim.txt" }
       - { path: "public/files/e2e-${uniq}-yatim.txt" }
 
-  - name: hapus publik, berkas privat menjadi yatim
+  - name: delete the public one, the private file becomes an orphan
     request: { method: DELETE, path: "/api/resource/File/${fq}" }
     expect_same: [status, body]
     fs_check:
@@ -60,7 +60,7 @@ steps:
     db_check:
       - { table: tabFile, where: "file_url like '%e2e-${uniq}-yatim%'" }
 
-  - name: daftar ulang berkas yatim menulis salinan berakhiran hash
+  - name: registering the orphan file again writes a copy with a hash suffix
     request:
       method: POST
       path: /api/method/upload_file
@@ -74,7 +74,7 @@ steps:
       - { path: "private/files/e2e-${uniq}-yatim.txt" }
       - { path: "private/files/${salinan}" }
 
-  - name: hapus daftar ulang, berkas yatim asli tetap
+  - name: delete the new registration, the original orphan file stays
     request: { method: DELETE, path: "/api/resource/File/${fr}" }
     expect_same: [status, body]
     fs_check:

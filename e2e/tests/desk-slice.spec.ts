@@ -1,6 +1,6 @@
-// Acceptance M1: login, list KT Simple, buat, simpan, buka lagi, ubah, simpan.
-// Asersi memakai respons kontrak (savedocs) dan URL, bukan class CSS indikator yang berubah
-// antar rilis Desk.
+// M1 acceptance: login, KT Simple list, create, save, open again, change, save.
+// The assertions use the contract responses (savedocs) and the URL, not the CSS class of the indicator, which changes
+// between Desk releases.
 import { expect, test, type Page } from "@playwright/test";
 import { login, watchErrors } from "./helpers";
 
@@ -14,7 +14,7 @@ async function save(page: Page) {
   return (await res.json()).docs[0] as { name: string; title: string; qty: number };
 }
 
-test("slice Desk KT Simple", async ({ page }) => {
+test("Desk slice on KT Simple", async ({ page }) => {
   const errors = watchErrors(page);
   await login(page);
 
@@ -22,14 +22,14 @@ test("slice Desk KT Simple", async ({ page }) => {
   await expect(page.locator(".list-row-container, .no-result").first()).toBeVisible();
 
   await page.goto("/desk/kt-simple/new");
-  // Data uji di oracle hanya KT Simple berjudul research-/e2e- (docs/m1/decisions.md).
+  // Test data on the oracle is only KT Simple with titles research-/e2e- (docs/m1/decisions.md).
   const title = `e2e-${Date.now()}`;
   await page.locator('[data-fieldname="title"] input').fill(title);
   await page.locator('[data-fieldname="qty"] input').fill("3");
   const created = await save(page);
   expect(created.title).toBe(title);
   expect(created.qty).toBe(3);
-  // Setelah dokumen baru tersimpan, route berpindah dari /new ke nama dokumen.
+  // After the new document is saved, the route moves from /new to the document name.
   await page.waitForURL(new RegExp(`/kt-simple/${created.name}$`));
 
   await page.goto(page.url());

@@ -1,33 +1,33 @@
-# order_by /api/resource (tanpa ORDER BY bila tidak dikirim, mode compat: tanpa arah = ASC), field tanpa izin (403),
-# format salah (417), order_by list lewat JSON (TypeError frappe.throw), group_by list.
+# order_by of /api/resource (no ORDER BY when it is not sent, compat mode: no direction = ASC), field without permission
+# (403), wrong format (417), order_by as a list through JSON (TypeError frappe.throw), group_by list.
 name: read/rest_v1/list_order
 as: Administrator
 milestone: M2
 headers:
   Accept: application/json
 steps:
-  - name: asc dan desc beberapa kolom
+  - name: asc and desc several columns
     request:
       method: GET
       path: /api/resource/KT%20Simple
       query: { fields: '["name","status","qty"]', filters: '[["name","like","kt-m2-01%"]]', order_by: 'status desc, qty asc, name asc' }
     expect_same: [status, raw]
 
-  - name: tanpa arah ASC
+  - name: without a direction ASC
     request:
       method: GET
       path: /api/resource/KT%20Simple
       query: { fields: '["name","qty"]', filters: '[["name","like","kt-m2-02%"]]', order_by: qty }
     expect_same: [status, raw]
 
-  - name: field tak dikenal 403
+  - name: unknown field 403
     request:
       method: GET
       path: /api/resource/KT%20Simple
       query: { order_by: nope desc }
     expect_same: [status, body, raw]
 
-  - name: format salah 417
+  - name: wrong format 417
     request:
       method: GET
       path: /api/resource/KT%20Simple
@@ -41,7 +41,7 @@ steps:
       json: { order_by: [name] }
     expect_same: [status, body, raw]
 
-  - name: order_by list angka ditolak pydantic
+  - name: order_by list of numbers rejected by pydantic
     request:
       method: QUERY
       path: /api/resource/KT%20Simple

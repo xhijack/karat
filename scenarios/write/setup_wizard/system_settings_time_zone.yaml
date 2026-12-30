@@ -1,0 +1,24 @@
+# System Settings is saved with a different time zone. `on_update` writes one DefaultValue per changed field, and every
+# write drops the request's copy of System Settings (`cache_manager.py:clear_cache`): the first row uses the clock of
+# the old zone, the following rows and the Version use the clock of the new zone. dbdiff compares the timestamps
+# (tolerance 300 seconds).
+name: write/setup_wizard/system_settings_time_zone
+as: Administrator
+site: fresh
+milestone: M6
+db_diff: auto
+headers:
+  Accept: application/json
+steps:
+  - name: save the time zone and formats
+    request:
+      method: PUT
+      path: /api/resource/System Settings/System Settings
+      json: { language: en, time_zone: America/New_York, date_format: yyyy-mm-dd, number_format: "#.###,##", currency_precision: "3", first_day_of_the_week: Monday }
+    expect_same: [status, body.data.time_zone, body.data.modified]
+    db_check:
+      - { table: tabDefaultValue, where: "parent = '__default'", columns: [defkey, defvalue, creation, modified] }
+      - { table: tabVersion, where: "ref_doctype = 'System Settings'", columns: [docname, creation, modified, data] }
+  - name: the next document uses the new zone
+    request: { method: POST, path: /api/resource/ToDo, json: { description: "Zona ${uniq}" } }
+    expect_same: [status, body]

@@ -1,7 +1,7 @@
-# Login gagal (auth T6/T7, lifecycle §3.3): 401 AuthenticationError, WWW-Authenticate,
-# tanpa Set-Cookie dan tanpa _server_messages. Password salah dipakai pada user_limited,
-# bukan Administrator, supaya penghitung LoginAttemptTracker (10 kali, System Settings)
-# tidak pernah mengunci akun yang dipakai semua skenario.
+# Failed login (auth T6/T7, lifecycle §3.3): 401 AuthenticationError, WWW-Authenticate,
+# no Set-Cookie and no _server_messages. The wrong password is used on user_limited,
+# not Administrator, so that the LoginAttemptTracker counter (10 times, System Settings)
+# never locks the account that every scenario uses.
 name: desk/login_failed
 headers:
   Accept: "application/json, text/javascript, */*; q=0.01"
@@ -9,7 +9,7 @@ headers:
   X-Frappe-CSRF-Token: None
   X-Requested-With: XMLHttpRequest
 steps:
-  - name: password salah
+  - name: wrong password
     request:
       method: POST
       path: /api/method/login
@@ -25,7 +25,7 @@ steps:
       - headers.set-cookie
       - cookies
 
-  - name: user tidak ada
+  - name: user does not exist
     request:
       method: POST
       path: /api/method/login
@@ -38,7 +38,7 @@ steps:
       - headers.www-authenticate
       - headers.set-cookie
 
-  - name: password kosong
+  - name: empty password
     request:
       method: POST
       path: /api/method/login
@@ -51,7 +51,7 @@ steps:
       - headers.www-authenticate
       - headers.set-cookie
 
-  - name: tetap Guest, method Desk ditolak 403
+  - name: still Guest, Desk method rejected 403
     request:
       method: GET
       path: /api/method/frappe.core.doctype.session_default_settings.session_default_settings.get_session_default_values

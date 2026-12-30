@@ -1,9 +1,9 @@
-# Default dinamis dokumen baru (FR-DOC-5; tahap M3 S9), `model/create_new.py`: `get_new_doc` = template statis
-# (`set_user_and_static_default_values`: default user/global untuk Link, `__user`, `Today`, opsi Select pertama)
-# lalu `set_dynamic_default_values`: `:KT Simple` (`get_default_based_on_another_field`: induk memakai
-# `frappe.db.get_default("kt_simple")` = `kt-simple-seed-2`, baris child memakai `parent_doc.kt_simple`), Datetime
-# `now`, Time `Now`, dan `parent`/`parenttype`/`parentfield` baris child. Nilai klien tidak ditimpa
-# (`update_if_missing`), `:` hanya mengisi field kosong.
+# Dynamic defaults of a new document (FR-DOC-5; stage M3 S9), `model/create_new.py`: `get_new_doc` = static template
+# (`set_user_and_static_default_values`: user/global default for Link, `__user`, `Today`, the first Select option)
+# then `set_dynamic_default_values`: `:KT Simple` (`get_default_based_on_another_field`: the parent uses
+# `frappe.db.get_default("kt_simple")` = `kt-simple-seed-2`, a child row uses `parent_doc.kt_simple`), Datetime
+# `now`, Time `Now`, and `parent`/`parenttype`/`parentfield` of child rows. Client values are not overwritten
+# (`update_if_missing`), `:` fills only empty fields.
 name: write/validate/defaults_dynamic
 as: Administrator
 milestone: M3
@@ -14,7 +14,7 @@ headers:
   X-Frappe-CMD: ""
   X-Requested-With: XMLHttpRequest
 steps:
-  - name: insert KT Validate minimal (default global dan :KT Simple)
+  - name: insert minimal KT Validate (global default and :KT Simple)
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -28,7 +28,7 @@ steps:
     db_check:
       - { table: tabKT Validate, where: "name = '${a}'" }
 
-  - name: baris child memakai kt_simple induk, nilai klien dipertahankan
+  - name: child row uses the parent's kt_simple, client values are kept
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -55,7 +55,7 @@ steps:
       - { table: tabKT Validate, where: "name = '${b}'" }
       - { table: tabKT Validate Row, where: "parent = '${b}'" }
 
-  - name: user_limited mendapat requested_by dirinya
+  - name: user_limited gets themselves as requested_by
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs

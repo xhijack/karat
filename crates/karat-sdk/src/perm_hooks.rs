@@ -1,19 +1,21 @@
-//! Registri hook permission Rust (FR-PERM-6, M2-D16, docs/m2/perm.md 2.8 dan 7.2).
+//! Registry of Rust permission hooks (FR-PERM-6, M2-D16, docs/m2/perm.md 2.8 and 7.2).
 //!
-//! Upstream menyimpan path bertitik di `hooks.py` (`has_permission`, `permission_query_conditions`) lalu
-//! memanggilnya lewat `frappe.call` (`permissions.py:has_controller_permissions`,
-//! `database/query.py:Engine.get_permission_query_conditions`). Karat tidak menjalankan Python: path dari manifest
-//! hook ([`crate::hooks`]) dicari di registri ini, yang memetakan path ke fungsi Rust. Port hook frappe sendiri
-//! (User, Notification Log, Kanban Board, ToDo, Note) ada di `karat-perm` (`karat_perm::hooks`) dan selalu dicari
-//! lebih dulu; app Rust lain mendaftarkan implementasinya di sini saat komposisi (`register_*`).
+//! Upstream keeps dotted paths in `hooks.py` (`has_permission`, `permission_query_conditions`) and calls them through
+//! `frappe.call` (`permissions.py:has_controller_permissions`,
+//! `database/query.py:Engine.get_permission_query_conditions`). Karat does not run Python: a path from the hook
+//! manifest ([`crate::hooks`]) is looked up in this registry, which maps paths to Rust functions. The ports of frappe's
+//! own hooks (User, Notification Log, Kanban Board, ToDo, Note) are in `karat-perm` (`karat_perm::hooks`) and are
+//! always looked up first; Rust apps register their implementations as [`crate::app::Callable`] (read through
+//! [`crate::app::site_callable`]), and `register_*` stays available for tests and for Karat's own crates.
 //!
-//! Semantik yang harus diikuti implementasi:
+//! Semantics that implementations must follow:
 //!
-//! - [`HasPermissionHook`] hanya bisa **menolak**: `Ok(false)` padanan semua nilai falsy Python (`None`, `0`, `""`,
-//!   termasuk fungsi yang lupa `return`). Hook dipanggil terbalik dan berhenti di penolakan pertama.
-//! - [`QueryConditionHook`] mengembalikan `Ok(None)` untuk `None`/`""` (tanpa kondisi). Kondisi lain berupa
-//!   [`PermCond`] dengan nilai di-bind (D-6); padanan string SQL mentah upstream yang dibungkus `(...)`.
-//! - Path di manifest tanpa implementasi tidak pernah diam-diam mengizinkan: pemanggil menjawab D-4 (stub
+//! - [`HasPermissionHook`] can only **reject**: `Ok(false)` is the counterpart of every falsy Python value (`None`,
+//!   `0`, `""`, including a function that forgets to `return`). Hooks are called in reverse and stop at the first
+//!   rejection.
+//! - [`QueryConditionHook`] returns `Ok(None)` for `None`/`""` (no condition). Any other condition is a
+//!   [`PermCond`] with bound values (D-6); the counterpart of the raw upstream SQL string wrapped in `(...)`.
+//! - A path in the manifest without an implementation never silently permits: the caller answers D-4 (stub
 //!   S-PERM-01).
 
 use karat_core::{BoxFuture, Ctx, Document, FrappeResult};
@@ -21,8 +23,8 @@ use karat_db::query::plan::PermCond;
 use std::collections::HashMap;
 use std::sync::{LazyLock, RwLock};
 
-/// `has_permission(doc, ptype, user)` (argumen upstream yang tidak ada di signature hook dibuang `frappe.call`).
-/// `ptype` kosong bila upstream memberi `None` (`get_doc_permissions` dari `get_docinfo`).
+/// `has_permission(doc, ptype, user)` (`frappe.call` drops upstream arguments that are not in the hook signature).
+/// `ptype` is empty when upstream passes `None` (`get_doc_permissions` from `get_docinfo`).
 pub type HasPermissionHook =
     for<'a> fn(&'a mut Ctx, &'a Document, &'a str, &'a str) -> BoxFuture<'a, FrappeResult<bool>>;
 
@@ -30,7 +32,7 @@ pub type HasPermissionHook =
 pub type QueryConditionHook =
     for<'a> fn(&'a mut Ctx, &'a str, &'a str) -> BoxFuture<'a, FrappeResult<Option<PermCond>>>;
 
-/// Path bertitik -> implementasi Rust.
+/// Dotted path -> Rust implementation.
 #[derive(Debug, Clone, Default)]
 pub struct PermHookRegistry {
     has_permission: HashMap<String, HasPermissionHook>,
@@ -42,14 +44,14 @@ impl PermHookRegistry {
         Self::default()
     }
 
-    /// Daftarkan implementasi `has_permission` untuk path manifest. Path yang sama didaftarkan ulang: yang
-    /// terakhir menang (padanan modul Python yang dimuat ulang).
+    /// Register a `has_permission` implementation for a manifest path. When the same path is registered again, the
+    /// last one wins (counterpart of a reloaded Python module).
     pub fn register_has_permission(&mut self, path: &str, hook: HasPermissionHook) -> &mut Self {
         self.has_permission.insert(path.to_owned(), hook);
         self
     }
 
-    /// Daftarkan implementasi `permission_query_conditions` untuk path manifest.
+    /// Register a `permission_query_conditions` implementation for a manifest path.
     pub fn register_query_conditions(&mut self, path: &str, hook: QueryConditionHook) -> &mut Self {
         self.query.insert(path.to_owned(), hook);
         self
@@ -64,11 +66,11 @@ impl PermHookRegistry {
     }
 }
 
-/// Registri proses. Isinya data statis (fungsi), diisi saat komposisi sebelum request pertama.
+/// Process registry. Its contents are static data (functions), filled at composition before the first request.
 static REGISTRY: LazyLock<RwLock<PermHookRegistry>> =
     LazyLock::new(|| RwLock::new(PermHookRegistry::new()));
 
-/// Daftarkan hook `has_permission` app Rust ke registri proses.
+/// Register a `has_permission` hook of a Rust app in the process registry.
 pub fn register_has_permission(path: &str, hook: HasPermissionHook) {
     let mut reg = match REGISTRY.write() {
         Ok(g) => g,
@@ -77,7 +79,7 @@ pub fn register_has_permission(path: &str, hook: HasPermissionHook) {
     reg.register_has_permission(path, hook);
 }
 
-/// Daftarkan hook `permission_query_conditions` app Rust ke registri proses.
+/// Register a `permission_query_conditions` hook of a Rust app in the process registry.
 pub fn register_query_conditions(path: &str, hook: QueryConditionHook) {
     let mut reg = match REGISTRY.write() {
         Ok(g) => g,
@@ -86,7 +88,7 @@ pub fn register_query_conditions(path: &str, hook: QueryConditionHook) {
     reg.register_query_conditions(path, hook);
 }
 
-/// Implementasi `has_permission` terdaftar untuk `path`.
+/// The `has_permission` implementation for `path` in the process registry.
 pub fn has_permission_hook(path: &str) -> Option<HasPermissionHook> {
     match REGISTRY.read() {
         Ok(g) => g.has_permission(path),
@@ -94,7 +96,7 @@ pub fn has_permission_hook(path: &str) -> Option<HasPermissionHook> {
     }
 }
 
-/// Implementasi `permission_query_conditions` terdaftar untuk `path`.
+/// The `permission_query_conditions` implementation for `path` in the process registry.
 pub fn query_conditions_hook(path: &str) -> Option<QueryConditionHook> {
     match REGISTRY.read() {
         Ok(g) => g.query_conditions(path),
@@ -124,7 +126,7 @@ mod tests {
     }
 
     #[test]
-    fn registri_lokal_dan_proses() {
+    fn local_and_process_registry() {
         let mut reg = PermHookRegistry::new();
         reg.register_has_permission("app.x.has_permission", deny)
             .register_query_conditions("app.x.get_permission_query_conditions", none);

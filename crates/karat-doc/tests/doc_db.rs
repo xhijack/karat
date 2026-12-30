@@ -1,8 +1,8 @@
-//! Lifecycle dokumen terhadap MariaDB nyata (FR-DOC-1/3/6/9/10): insert KT Simple (nama hash, timestamp, koersi,
-//! tanpa Version), update (Version dengan diff terformat), konflik `modified`, dan `getdoc`-style load. Semua
-//! tulisan di-rollback.
+//! Document lifecycle against a real MariaDB (FR-DOC-1/3/6/9/10): insert of KT Simple (hash name, timestamps, coercion,
+//! no Version), update (Version with a formatted diff), `modified` conflict, and a `getdoc`-style load. All
+//! writes are rolled back.
 //!
-//! Butuh DB pribadi berisi snapshot (`make karat-env`), bukan `karat_dev`:
+//! Needs a private DB with the snapshot (`make karat-env`), not `karat_dev`:
 //!
 //! ```text
 //! KARAT_DB=karat_s8 KARAT_SITES_DIR=var/sites-s8 scripts/karat-env.sh
@@ -32,8 +32,8 @@ async fn ctx() -> Option<Ctx> {
         ss,
     );
     ctx.set_user("Administrator", Some("System User".into()));
-    // M5 S10 (M5-D9 a): `delete_doc` meng-enqueue `delete_dynamic_links` lewat `ctx.enqueue`; antrean uji Inline
-    // berisi job karat-doc (tanpa antrean terpasang enqueue gagal bertipe).
+    // M5 S10 (M5-D9 a): `delete_doc` enqueues `delete_dynamic_links` through `ctx.enqueue`; the Inline test queue
+    // contains the karat-doc jobs (without an installed queue the enqueue fails with a typed error).
     let mut jobs = karat_http::Registry::default();
     karat_doc::delete::register_jobs(&mut jobs);
     karat_jobs::testing::install(&mut ctx, &jobs);
@@ -43,17 +43,17 @@ async fn ctx() -> Option<Ctx> {
 fn obj(v: Json) -> serde_json::Map<String, Json> {
     match v {
         Json::Object(m) => m,
-        _ => panic!("bukan objek"),
+        _ => panic!("not an object"),
     }
 }
 
 #[tokio::test]
-async fn insert_update_version_konflik() {
+async fn insert_update_version_conflict() {
     let Some(mut ctx) = ctx().await else {
-        eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+        eprintln!("KARAT_TEST_SITES is not set, skipped");
         return;
     };
-    // Insert: nilai klien seperti Desk, qty string.
+    // Insert: client values as from Desk, qty as a string.
     let mut st = DocState::from_dict(
         &mut ctx,
         obj(
@@ -86,9 +86,9 @@ async fn insert_update_version_konflik() {
     )
     .await
     .unwrap();
-    assert!(versions.is_empty(), "insert tidak membuat Version");
+    assert!(versions.is_empty(), "insert does not create a Version");
 
-    // Muat ulang lalu update qty 5: Version ["qty","3","5"].
+    // Reload, then update qty to 5: Version ["qty","3","5"].
     let loaded = karat_doc::get_doc(&mut ctx, "KT Simple", &name, false)
         .await
         .unwrap()
@@ -118,7 +118,7 @@ async fn insert_update_version_konflik() {
     );
     assert_eq!(versions[0]["ref_doctype"], Value::from("KT Simple"));
 
-    // Payload lama (modified sebelum update) -> TimestampMismatchError.
+    // Old payload (modified from before the update) -> TimestampMismatchError.
     payload.insert("modified".into(), modified);
     let mut st = DocState::from_dict(&mut ctx, payload).await.unwrap();
     let err = karat_doc::save::save(&mut ctx, &mut st).await.unwrap_err();
@@ -129,9 +129,9 @@ async fn insert_update_version_konflik() {
 }
 
 #[tokio::test]
-async fn single_dan_tidak_ada() {
+async fn single_and_missing() {
     let Some(mut ctx) = ctx().await else {
-        eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+        eprintln!("KARAT_TEST_SITES is not set, skipped");
         return;
     };
     let single = karat_doc::get_doc(&mut ctx, "KT Single", "KT Single", false)
@@ -151,14 +151,14 @@ async fn single_dan_tidak_ada() {
     ctx.db.rollback_and_chain().await.unwrap();
 }
 
-/// Update after submit dengan nilai Time dari klien sebagai teks (`savedocs` action Update): `Document.get_value`
-/// memakai `cast_fieldtype` (`model/document.py` 3656–3663, `utils/data.py:cast_fieldtype` -> `to_timedelta`), jadi
-/// `"10:00:00"` sama dengan timedelta TIME dari DB dan field `allow_on_submit` boleh berubah. Nilai Time yang benar
-/// berubah tetap `UpdateAfterSubmitError` dengan `str(timedelta)` di pesan (`write/validate/sanitize` langkah 9).
+/// Update after submit with a client Time value as text (`savedocs` action Update): `Document.get_value` uses
+/// `cast_fieldtype` (`model/document.py` 3656–3663, `utils/data.py:cast_fieldtype` -> `to_timedelta`), so `"10:00:00"`
+/// equals the timedelta of the TIME from the DB and an `allow_on_submit` field may change. A Time value that really
+/// changes is still `UpdateAfterSubmitError` with `str(timedelta)` in the message (`write/validate/sanitize` step 9).
 #[tokio::test]
-async fn update_after_submit_time_teks_klien() {
+async fn update_after_submit_client_time_text() {
     let Some(mut ctx) = ctx().await else {
-        eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+        eprintln!("KARAT_TEST_SITES is not set, skipped");
         return;
     };
     let mut st = DocState::from_dict(
@@ -176,7 +176,7 @@ async fn update_after_submit_time_teks_klien() {
         .unwrap();
     let name = st.doc.name().unwrap().to_owned();
 
-    // Payload seperti Desk: as_dict dokumen tersimpan, Time sebagai teks, field allow_on_submit diubah.
+    // Payload as from Desk: as_dict of the stored document, Time as text, an allow_on_submit field changed.
     let payload = |ctx_doc: &karat_doc::Loaded, start: &str| {
         let mut p =
             karat_doc::as_dict(&ctx_doc.doc, &ctx_doc.metas, AsDict { no_nulls: true }).unwrap();
@@ -214,9 +214,9 @@ async fn update_after_submit_time_teks_klien() {
     ctx.db.rollback_and_chain().await.unwrap();
 }
 
-/// Jalankan antrean siap transaksi seperti runner karat-http (`after_commit::apply_invalidate`): `Bus` menaikkan
-/// epoch L1 proses ini (publish Redis tidak relevan di uji).
-fn jalankan_siap(ctx: &mut Ctx) {
+/// Runs the transaction's ready queue like the karat-http runner (`after_commit::apply_invalidate`): `Bus` raises
+/// the L1 epoch of this process (the Redis publish does not matter in the tests).
+fn run_ready(ctx: &mut Ctx) {
     for item in ctx.db.take_ready() {
         if let AfterCommit::Invalidate(Invalidate::Bus(m)) = item {
             ctx.site.epochs.bump(m.kind);
@@ -224,22 +224,22 @@ fn jalankan_siap(ctx: &mut Ctx) {
     }
 }
 
-/// L5-02: rollback setelah Single ditulis membuang L1 Single (`database/database.py:Database.rollback` ->
-/// `value_cache.clear()`, `model/document.py:clear_document_cache` -> `after_rollback.add(clear_in_redis)`).
-/// Bacaan `singles::get` lewat transaksi yang sudah menulis mengisi L1 dengan nilai yang belum di-commit; tanpa
-/// invalidasi after-rollback nilai itu tetap dilayani setelah rollback. Jalur `update_single` (save) dan
-/// `delete_from_table` (delete_doc Single).
+/// L5-02: a rollback after a Single was written drops the L1 of the Single (`database/database.py:Database.rollback` ->
+/// `value_cache.clear()`, `model/document.py:clear_document_cache` -> `after_rollback.add(clear_in_redis)`). A
+/// `singles::get` read through a transaction that has written fills L1 with values that are not committed yet; without
+/// the after-rollback invalidation those values would still be served after the rollback. The paths are `update_single`
+/// (save) and `delete_from_table` (delete_doc of a Single).
 #[tokio::test]
-async fn single_rollback_membuang_l1() {
+async fn single_rollback_drops_l1() {
     let Some(mut ctx) = ctx().await else {
-        eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+        eprintln!("KARAT_TEST_SITES is not set, skipped");
         return;
     };
-    let awal = karat_db::singles::get_detached(&ctx.site, "KT Single")
+    let initial = karat_db::singles::get_detached(&ctx.site, "KT Single")
         .await
         .unwrap();
-    let nama_awal = awal.get_str("company_name").map(str::to_owned);
-    assert!(nama_awal.is_some());
+    let initial_name = initial.get_str("company_name").map(str::to_owned);
+    assert!(initial_name.is_some());
 
     // save -> update_single.
     let loaded = karat_doc::get_doc(&mut ctx, "KT Single", "KT Single", true)
@@ -250,19 +250,19 @@ async fn single_rollback_membuang_l1() {
     st.doc
         .set("company_name", Value::from("e2e-l5-02-rollback"));
     karat_doc::lifecycle::save(&mut ctx, &mut st).await.unwrap();
-    let dalam = karat_db::singles::get(&ctx.site, &mut ctx.db, "KT Single")
+    let inner = karat_db::singles::get(&ctx.site, &mut ctx.db, "KT Single")
         .await
         .unwrap();
-    assert_eq!(dalam.get_str("company_name"), Some("e2e-l5-02-rollback"));
+    assert_eq!(inner.get_str("company_name"), Some("e2e-l5-02-rollback"));
     ctx.db.rollback_and_chain().await.unwrap();
-    jalankan_siap(&mut ctx);
-    let sesudah = karat_db::singles::get_detached(&ctx.site, "KT Single")
+    run_ready(&mut ctx);
+    let after = karat_db::singles::get_detached(&ctx.site, "KT Single")
         .await
         .unwrap();
     assert_eq!(
-        sesudah.get_str("company_name").map(str::to_owned),
-        nama_awal,
-        "L1 Single masih memuat nilai yang di-rollback (save)"
+        after.get_str("company_name").map(str::to_owned),
+        initial_name,
+        "the L1 Single still holds the rolled-back value (save)"
     );
 
     // delete_doc Single -> delete_from_table.
@@ -273,18 +273,18 @@ async fn single_rollback_membuang_l1() {
     karat_doc::delete::delete_doc(&mut ctx, "KT Single", &Value::from("KT Single"), &opts)
         .await
         .unwrap();
-    let dalam = karat_db::singles::get(&ctx.site, &mut ctx.db, "KT Single")
+    let inner = karat_db::singles::get(&ctx.site, &mut ctx.db, "KT Single")
         .await
         .unwrap();
-    assert_eq!(dalam.get_str("company_name"), None);
+    assert_eq!(inner.get_str("company_name"), None);
     ctx.db.rollback_and_chain().await.unwrap();
-    jalankan_siap(&mut ctx);
-    let sesudah = karat_db::singles::get_detached(&ctx.site, "KT Single")
+    run_ready(&mut ctx);
+    let after = karat_db::singles::get_detached(&ctx.site, "KT Single")
         .await
         .unwrap();
     assert_eq!(
-        sesudah.get_str("company_name").map(str::to_owned),
-        nama_awal,
-        "L1 Single masih memuat nilai yang di-rollback (delete)"
+        after.get_str("company_name").map(str::to_owned),
+        initial_name,
+        "the L1 Single still holds the rolled-back value (delete)"
     );
 }

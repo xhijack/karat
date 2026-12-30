@@ -1,9 +1,10 @@
-# Temuan review L1d-31 (K30, FR-API-3, FR-DOC-1; tahap S24). `json.loads` stdlib (`frappe/desk/form/save.py:savedocs`,
-# `frappe/client.py:insert/set_value`) tidak punya batas rekursi 128 seperti serde_json: dokumen dengan key tak
-# dikenal berisi list bersarang 128 tingkat atau lebih diterima dan tersimpan (key itu atribut yang tidak ditulis).
-# Teks dikirim mentah (form-urlencoded) supaya `json.loads` yang membacanya. Nilai yang diterima Python tetapi tidak
-# bisa diwakili Karat (NaN, Infinity, 1e400, surrogate tunggal, integer di luar 64-bit, nesting 1025..52145) D-4
-# S-DOC-20 dan diuji unit (`karat_meta::user_settings::json_loads_stdlib`). Dokumen baru dihapus di akhir.
+# Review finding L1d-31 (K30, FR-API-3, FR-DOC-1; stage S24). The stdlib `json.loads`
+# (`frappe/desk/form/save.py:savedocs`, `frappe/client.py:insert/set_value`) has no recursion limit of 128 like
+# serde_json: a document with an unknown key that holds a list nested 128 levels or more is accepted and stored (that
+# key is an attribute that is not written). The text is sent raw (form-urlencoded) so that `json.loads` is what reads
+# it. Values that Python accepts but Karat cannot represent (NaN, Infinity, 1e400, a lone surrogate, integers outside 64
+# bits, nesting 1025..52145) are D-4 S-DOC-20 and are unit tested (`karat_meta::user_settings::json_loads_stdlib`). The
+# new document is deleted at the end.
 name: write/client/review_json_loads_depth
 as: Administrator
 milestone: M3
@@ -11,7 +12,7 @@ isolation: shared
 vars:
   t: "e2e-${uniq}-rjld"
 steps:
-  - name: savedocs Save KT Simple baru dengan key bersarang 130 tingkat
+  - name: savedocs Save new KT Simple with a key nested 130 levels
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -21,7 +22,7 @@ steps:
     expect_same: [status, "body.docs[0].title", "body.docs[0].docstatus"]
     capture: { n1: "body.docs[0].name" }
 
-  - name: frappe.client.insert teks dengan key bersarang 128 tingkat total
+  - name: frappe.client.insert text with a key nested 128 levels in total
     request:
       method: POST
       path: /api/method/frappe.client.insert
@@ -30,7 +31,7 @@ steps:
     expect_same: [status, body.message.title, body.message.qty]
     capture: { n2: body.message.name }
 
-  - name: frappe.client.set_value fieldname teks dengan key bersarang 200 tingkat
+  - name: frappe.client.set_value fieldname text with a key nested 200 levels
     request:
       method: POST
       path: /api/method/frappe.client.set_value
@@ -42,7 +43,7 @@ steps:
     db_check:
       - { table: tabKT Simple, where: "title like '${t}-%'", columns: [title, qty] }
 
-  - name: frappe.client.set_value fieldname teks rusak jatuh ke {fieldname kosong}
+  - name: frappe.client.set_value broken fieldname text falls back to {fieldname empty}
     request:
       method: POST
       path: /api/method/frappe.client.set_value
@@ -52,11 +53,11 @@ steps:
         fieldname: '{"title": '
     expect_same: [status, body.message.title]
 
-  - name: hapus 1
+  - name: delete 1
     request: { method: DELETE, path: "/api/resource/KT Simple/${n1}" }
     expect_same: [status, body]
 
-  - name: hapus 2
+  - name: delete 2
     request: { method: DELETE, path: "/api/resource/KT Simple/${n2}" }
     expect_same: [status, body]
     db_check:

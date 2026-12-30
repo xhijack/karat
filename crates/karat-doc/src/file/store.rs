@@ -1,14 +1,14 @@
-//! Path berkas site: `utils/__init__.py:get_site_path`/`get_files_path`, `utils/file_manager.py:is_safe_path`,
-//! `core/doctype/file/utils.py` (`delete_file`, `generate_file_name`, `get_file_name`, `get_safe_file_name`), dan
-//! `os.path` POSIX yang dipakai di sana. Path Python relatif terhadap direktori `sites` (cwd proses Frappe,
-//! `local.site_path = "./<site>"`), jadi path tampilan (pesan galat) berbentuk `./<site>/public/files/<nama>`;
-//! [`SiteFiles::real`] memetakannya ke path nyata di bawah direktori sites Karat.
+//! Site file paths: `utils/__init__.py:get_site_path`/`get_files_path`, `utils/file_manager.py:is_safe_path`,
+//! `core/doctype/file/utils.py` (`delete_file`, `generate_file_name`, `get_file_name`, `get_safe_file_name`), and
+//! the POSIX `os.path` used there. Python paths are relative to the `sites` directory (cwd of the Frappe process,
+//! `local.site_path = "./<site>"`), so a display path (error message) has the form `./<site>/public/files/<name>`;
+//! [`SiteFiles::real`] maps it to the real path under Karat's sites directory.
 
 use karat_core::{Ctx, ExcType, FrappeError, FrappeResult};
 use std::io::Write;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
-/// Direktori site request ini.
+/// Site directory of this request.
 #[derive(Debug, Clone)]
 pub struct SiteFiles {
     sites: PathBuf,
@@ -23,10 +23,10 @@ impl SiteFiles {
         }
     }
 
-    /// Dari `ServerPaths` request (dipasang pipeline dan runner after-commit).
+    /// From the request's `ServerPaths` (set by the pipeline and the after-commit runner).
     pub fn of(ctx: &Ctx) -> FrappeResult<Self> {
         let paths = karat_http::ServerPaths::of(ctx).ok_or_else(|| {
-            FrappeError::internal("ServerPaths tidak terpasang (berkas site File)")
+            FrappeError::internal("ServerPaths is not installed (File site files)")
         })?;
         Ok(Self::new(paths.sites.clone(), ctx.site.name.clone()))
     }
@@ -46,7 +46,7 @@ impl SiteFiles {
         self.site_path(&all)
     }
 
-    /// Path nyata untuk path Python (relatif terhadap cwd `sites`).
+    /// Real path for a Python path (relative to the cwd `sites`).
     pub fn real(&self, p: &str) -> PathBuf {
         if p.starts_with('/') {
             PathBuf::from(p)
@@ -55,7 +55,7 @@ impl SiteFiles {
         }
     }
 
-    /// `os.path.abspath(p)` dengan cwd = direktori sites.
+    /// `os.path.abspath(p)` with cwd = the sites directory.
     pub fn abspath(&self, p: &str) -> String {
         if p.starts_with('/') {
             normpath(p)
@@ -64,27 +64,21 @@ impl SiteFiles {
         }
     }
 
-    /// `os.path.realpath(p)` (tidak ketat): symlink bagian yang ada diselesaikan, sisanya ditempel.
+    /// `os.path.realpath(p)` (not strict): symlinks of the existing part are resolved, the rest is appended.
     pub fn realpath(&self, p: &str) -> PathBuf {
         let abs = PathBuf::from(self.abspath(p));
-        let mut rest: Vec<std::ffi::OsString> = Vec::new();
-        let mut cur: &Path = &abs;
-        loop {
-            if let Ok(c) = std::fs::canonicalize(cur) {
-                let mut out = c;
-                for part in rest.iter().rev() {
-                    out.push(part);
-                }
-                return out;
-            }
-            match (cur.parent(), cur.file_name()) {
-                (Some(parent), Some(name)) => {
-                    rest.push(name.to_owned());
-                    cur = parent;
-                }
-                _ => return abs,
+        let mut names = abs.iter();
+        let mut out = PathBuf::new();
+        for name in names.by_ref() {
+            out.push(name);
+            match out.canonicalize() {
+                Ok(real) => out = real,
+                // After a component that does not exist, nothing more can be resolved.
+                Err(_) => break,
             }
         }
+        out.extend(names);
+        out
     }
 
     /// `utils/file_manager.py:is_safe_path(path)`.
@@ -123,8 +117,8 @@ impl SiteFiles {
         Ok(candidate)
     }
 
-    /// `core/doctype/file/utils.py:delete_file(path)`: hanya berkas di `public/files` atau `private/files` dengan
-    /// nama dasar `path`; berkas yang tidak ada bukan galat.
+    /// `core/doctype/file/utils.py:delete_file(path)`: only files in `public/files` or `private/files` with the
+    /// base name of `path`; a file that does not exist is not an error.
     pub fn delete_file(&self, ctx: &mut Ctx, path: &str) -> FrappeResult<()> {
         if path.is_empty() {
             return Ok(());
@@ -165,11 +159,11 @@ impl SiteFiles {
     }
 }
 
-/// Galat IO Python (`FileNotFoundError: [Errno 2] No such file or directory: '<path>'`, dst.).
+/// Python IO error (`FileNotFoundError: [Errno 2] No such file or directory: '<path>'`, etc.).
 ///
-/// Path ber-NUL: CPython menolaknya sebelum syscall dengan `ValueError: embedded null byte` tanpa path (`open()`,
-/// `os.unlink`, `Path.read_bytes`; mis. frappe/handler.py:upload_file `temp_path.open("wb")` dengan filename
-/// multipart ber-NUL yang diloloskan Werkzeug dan `get_safe_file_name`; review G2 C-7).
+/// A path with NUL: CPython rejects it before the syscall with `ValueError: embedded null byte` without a path
+/// (`open()`, `os.unlink`, `Path.read_bytes`; e.g. frappe/handler.py:upload_file `temp_path.open("wb")` with a
+/// multipart filename that contains NUL, which Werkzeug and `get_safe_file_name` let through; review G2 C-7).
 pub fn io_error(path: &str, e: &std::io::Error) -> FrappeError {
     if path.contains('\0') {
         return FrappeError::new(ExcType::ValueError, "embedded null byte");
@@ -205,7 +199,7 @@ pub fn py_join(parts: &[&str]) -> String {
     out
 }
 
-/// `os.path.split(p)` POSIX: `(head, tail)`; garis miring di akhir `head` dibuang kecuali seluruhnya garis miring.
+/// POSIX `os.path.split(p)`: `(head, tail)`; slashes at the end of `head` are dropped unless it is all slashes.
 pub fn split(p: &str) -> (&str, &str) {
     let i = p.rfind('/').map_or(0, |i| i + 1);
     let (head, tail) = p.split_at(i);
@@ -241,7 +235,7 @@ pub fn normpath(p: &str) -> String {
     if out.is_empty() { ".".to_owned() } else { out }
 }
 
-/// `os.path.commonpath((base, path)) == base` untuk dua path absolut yang sudah dinormalkan.
+/// `os.path.commonpath((base, path)) == base` for two absolute paths that are already normalised.
 pub fn commonpath_is(base: &str, path: &str) -> bool {
     let comps = |s: &str| -> Vec<String> {
         s.split('/')
@@ -259,8 +253,8 @@ pub fn splitext(p: &str) -> (&str, &str) {
     crate::file::mime::splitext(p)
 }
 
-/// `core/doctype/file/utils.py:get_file_name(fname, optional_suffix)`: `{partial}{suffix}{extn}`, suffix acak
-/// `frappe.generate_hash(length=6)` bila kosong.
+/// `core/doctype/file/utils.py:get_file_name(fname, optional_suffix)`: `{partial}{suffix}{extn}`, random suffix
+/// `frappe.generate_hash(length=6)` when empty.
 pub fn get_file_name(fname: &str, suffix: Option<&str>) -> FrappeResult<String> {
     let (partial, extn) = splitext(fname);
     let suffix = match suffix.filter(|s| !s.is_empty()) {
@@ -283,7 +277,7 @@ pub fn get_safe_file_name(name: &str) -> String {
         .collect()
 }
 
-/// `str(pathlib.Path(p))`: komponen `.` dan garis miring ganda dibuang.
+/// `str(pathlib.Path(p))`: `.` components and double slashes are dropped.
 pub fn pathlib_str(p: &str) -> String {
     let abs = p.starts_with('/');
     let comps: Vec<&str> = p
@@ -304,7 +298,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn io_error_path_nul_valueerror_tanpa_path() {
+    fn io_error_nul_path_valueerror_without_path() {
         let nul = std::fs::File::create("./s/public/files/.temp-a\0b.txt").unwrap_err();
         let e = io_error("./s/public/files/.temp-a\0b.txt", &nul);
         assert_eq!(e.exc, ExcType::ValueError);
@@ -347,8 +341,62 @@ mod tests {
         assert_eq!(get_file_name(".bashrc", Some("x")).unwrap(), ".bashrcx");
     }
 
+    /// `os.path.realpath`: the existing part is resolved, from the first component that does not exist on it is
+    /// appended as is.
     #[test]
-    fn safe_path_dan_nama_bebas_konflik() {
+    fn realpath_from_the_front() {
+        let dir = std::env::temp_dir().join(format!("karat-realpath-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("s1/public/files/a")).unwrap();
+        let dir = dir.canonicalize().unwrap();
+        let files = dir.join("s1/public/files");
+        std::fs::write(files.join("a/x.txt"), "x").unwrap();
+        std::os::unix::fs::symlink("a", files.join("tautan")).unwrap();
+        std::os::unix::fs::symlink("hilang", files.join("putus")).unwrap();
+        std::os::unix::fs::symlink("putar", files.join("putar")).unwrap();
+        let sf = SiteFiles::new(&dir, "s1");
+        for (path, expected) in [
+            ("", ""),
+            ("a/x.txt", "a/x.txt"),
+            ("tautan", "a"),
+            ("tautan/x.txt", "a/x.txt"),
+            ("tautan/b/c", "a/b/c"),
+            ("tautan/../a", "a"),
+            ("putus", "putus"),
+            ("putus/tautan/x", "putus/tautan/x"),
+            ("putar/x", "putar/x"),
+            ("a/x.txt/y", "a/x.txt/y"),
+            ("b/../tautan/x.txt", "a/x.txt"),
+            ("b/tautan/x.txt", "b/tautan/x.txt"),
+        ] {
+            let found = sf.realpath(&sf.files_path(&[path], false));
+            let expected = files.join(expected);
+            assert_eq!(found, expected, "{path}");
+            assert_eq!(found, from_the_back(&sf, path), "{path}");
+        }
+        assert_eq!(sf.realpath("/"), PathBuf::from("/"));
+
+        let start = std::time::Instant::now();
+        let long = "a/".repeat(1_000_000);
+        let found = sf.realpath(&sf.files_path(&[&long], false));
+        assert!(found.starts_with(files.join("a/a")));
+        assert!(start.elapsed().as_secs() < 5, "{:?}", start.elapsed());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// For comparison: the longest prefix that can be resolved, searched from the end.
+    fn from_the_back(sf: &SiteFiles, path: &str) -> PathBuf {
+        let abs = PathBuf::from(sf.abspath(&sf.files_path(&[path], false)));
+        let found = abs.ancestors().find_map(|prefix| {
+            let rest = abs.strip_prefix(prefix).unwrap();
+            let real = prefix.canonicalize().ok()?;
+            Some(real.components().chain(rest.components()).collect())
+        });
+        found.unwrap_or(abs)
+    }
+
+    #[test]
+    fn safe_path_and_conflict_free_name() {
         let dir = std::env::temp_dir().join(format!("karat-s10-store-{}", std::process::id()));
         let site = dir.join("s1/public/files");
         std::fs::create_dir_all(&site).unwrap();

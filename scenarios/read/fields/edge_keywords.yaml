@@ -1,10 +1,11 @@
-# Temuan review M2 QRY2-3: field reportview yang diawali kata kunci SQL. desk/reportview.py:extract_fieldnames
-# (`sql_metadata.Parser(f"select {field} from _dummy").columns`, diverifikasi untuk 700 kata kunci
-# information_schema.KEYWORDS oracle 8 Des 2026): DISTINCT/ALL/CASE/NOT/WHERE/LIKE/... dilewati (kolom sesudahnya
-# divalidasi validate_fields, lalu mesin qb menolak bentuknya: database/query.py:_validate_select_field
-# PermissionError 403); SELECT/FROM/NULL/... memberi `[]` sehingga `extract_fieldnames(field)[0]` IndexError 500;
-# kata kunci lain (INTERVAL, LIMIT; UNIQUE + backtick) dibaca sebagai kolom (DataError 417). Bentuk yang hasil sql_metadata-nya tidak
-# seragam (kata kunci beruntun, BINARY/UNIQUE + backtick, ...) D-4 S-QUERY-03: read/fields/edge_keywords_irregular.
+# M2 review finding QRY2-3: reportview fields that start with an SQL keyword. desk/reportview.py:extract_fieldnames
+# (`sql_metadata.Parser(f"select {field} from _dummy").columns`, verified for the 700 keywords of
+# information_schema.KEYWORDS on the oracle, 8 Dec 2026): DISTINCT/ALL/CASE/NOT/WHERE/LIKE/... are skipped (the column
+# after them is validated by validate_fields, then the qb engine rejects the form:
+# database/query.py:_validate_select_field PermissionError 403); SELECT/FROM/NULL/... give `[]`, so
+# `extract_fieldnames(field)[0]` is IndexError 500; other keywords (INTERVAL, LIMIT; UNIQUE + backtick) are read as
+# columns (DataError 417). Forms whose sql_metadata result is not uniform (consecutive keywords, BINARY/UNIQUE +
+# backtick, ...) are D-4 S-QUERY-03: read/fields/edge_keywords_irregular.
 name: read/fields/edge_keywords
 as: user_limited@example.com
 milestone: M2
@@ -13,14 +14,14 @@ headers:
   X-Frappe-CMD: ""
   X-Requested-With: XMLHttpRequest
 steps:
-  - name: distinct kolom
+  - name: distinct column
     request:
       method: GET
       path: /api/resource/KT%20Simple
       query: { fields: '["distinct status"]', limit_page_length: "1" }
     expect_same: [status, error_shape, body]
 
-  - name: DISTINCT huruf besar
+  - name: uppercase DISTINCT
     request:
       method: GET
       path: /api/resource/KT%20Simple
@@ -34,126 +35,126 @@ steps:
       query: { fields: '["distinct `status`"]', limit_page_length: "1" }
     expect_same: [status, error_shape, body]
 
-  - name: distinct beralias
+  - name: distinct with an alias
     request:
       method: GET
       path: /api/resource/KT%20Simple
       query: { fields: '["distinct status as s"]', limit_page_length: "1" }
     expect_same: [status, error_shape, body]
 
-  - name: distinct spasi ganda beralias
+  - name: distinct double space with an alias
     request:
       method: GET
       path: /api/resource/KT%20Simple
       query: { fields: '["Distinct  title as t"]', limit_page_length: "1" }
     expect_same: [status, error_shape, body]
 
-  - name: distinct daftar berkoma
+  - name: distinct comma-separated list
     request:
       method: GET
       path: /api/resource/KT%20Simple
       query: { fields: '["distinct name, status"]', limit_page_length: "1" }
     expect_same: [status, error_shape, body]
 
-  - name: distinct kolom bertabel
+  - name: distinct column with a table
     request:
       method: GET
       path: /api/resource/KT%20Simple
       query: { fields: '["distinct `tabKT Simple`.title"]', limit_page_length: "1" }
     expect_same: [status, error_shape, body]
 
-  - name: all kolom
+  - name: all column
     request:
       method: GET
       path: /api/resource/KT%20Simple
       query: { fields: '["all status"]', limit_page_length: "1" }
     expect_same: [status, error_shape, body]
 
-  - name: case kolom
+  - name: case column
     request:
       method: GET
       path: /api/resource/KT%20Simple
       query: { fields: '["case status"]', limit_page_length: "1" }
     expect_same: [status, error_shape, body]
 
-  - name: not kolom
+  - name: not column
     request:
       method: GET
       path: /api/resource/KT%20Simple
       query: { fields: '["not status"]', limit_page_length: "1" }
     expect_same: [status, error_shape, body]
 
-  - name: where kolom
+  - name: where column
     request:
       method: GET
       path: /api/resource/KT%20Simple
       query: { fields: '["where status"]', limit_page_length: "1" }
     expect_same: [status, error_shape, body]
 
-  - name: like kolom
+  - name: like column
     request:
       method: GET
       path: /api/resource/KT%20Simple
       query: { fields: '["like status"]', limit_page_length: "1" }
     expect_same: [status, error_shape, body]
 
-  - name: distinct field tak dikenal
+  - name: distinct unknown field
     request:
       method: GET
       path: /api/resource/KT%20Simple
       query: { fields: '["distinct nope"]', limit_page_length: "1" }
     expect_same: [status, error_shape, body]
 
-  - name: distinct fungsi
+  - name: distinct function
     request:
       method: GET
       path: /api/resource/KT%20Simple
       query: { fields: '["distinct sum(qty)"]', limit_page_length: "1" }
     expect_same: [status, error_shape, body]
 
-  - name: select kolom (IndexError)
+  - name: select column (IndexError)
     request:
       method: GET
       path: /api/resource/KT%20Simple
       query: { fields: '["select status"]', limit_page_length: "1" }
     expect_same: [status, error_shape, body]
 
-  - name: from kolom (IndexError)
+  - name: from column (IndexError)
     request:
       method: GET
       path: /api/resource/KT%20Simple
       query: { fields: '["from status"]', limit_page_length: "1" }
     expect_same: [status, error_shape, body]
 
-  - name: null kolom beralias (IndexError)
+  - name: null column with an alias (IndexError)
     request:
       method: GET
       path: /api/resource/KT%20Simple
       query: { fields: '["null status as s"]', limit_page_length: "1" }
     expect_same: [status, error_shape, body]
 
-  - name: kata kunci lain sebagai kolom
+  - name: other keyword as a column
     request:
       method: GET
       path: /api/resource/KT%20Simple
       query: { fields: '["interval status"]', limit_page_length: "1" }
     expect_same: [status, error_shape, body]
 
-  - name: kata kunci lain sebagai kolom 2
+  - name: other keyword as a column 2
     request:
       method: GET
       path: /api/resource/KT%20Simple
       query: { fields: '["limit status"]', limit_page_length: "1" }
     expect_same: [status, error_shape, body]
 
-  - name: unique kolom
+  - name: unique column
     request:
       method: GET
       path: /api/resource/KT%20Simple
       query: { fields: '["unique status"]', limit_page_length: "1" }
     expect_same: [status, error_shape, body]
 
-  - name: unique backtick sebagai kolom
+  - name: unique backtick as a column
     request:
       method: GET
       path: /api/resource/KT%20Simple

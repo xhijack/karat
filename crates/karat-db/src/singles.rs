@@ -1,31 +1,33 @@
-//! Cache Single DocType per site: L1 per proses yang diinvalidasi lintas proses (M2-D4).
+//! Single DocType cache per site: a per-process L1 that is invalidated across processes (M2-D4).
 //!
-//! Upstream membaca System Settings dan OAuth Settings lewat cache Redis (`frappe.get_system_settings` =
-//! `client_cache.get_doc`, `frappe.get_cached_value`: `document_cache::<dt>::<dt>`) yang dibersihkan saat
-//! dokumennya disimpan (`model/document.py:clear_document_cache`). Karat menyimpan `tabSingles` di L1 per proses
-//! ([`EpochMap`] jenis [`CacheKind::Singles`]) yang dianggap kosong begitu epoch `Singles` atau `All` DB ini naik:
-//! saat [`clear_cache`] (atau `karat_meta::clear_doctype_cache`) di proses Karat mana pun mem-publish ke kanal
-//! `<db_name>|karat:invalidate`, atau saat bus pub/sub tersambung ulang. Penyimpan Single (M3) wajib memanggil
-//! [`invalidate`] saat menulis dan [`clear_cache`] setelah commit maupun setelah rollback transaksi yang menulis
-//! `tabSingles` (D-13; upstream `Database.commit`/`rollback` mengosongkan `value_cache`, dan `clear_document_cache`
-//! mendaftarkan `clear_in_redis` ke `after_commit` dan `after_rollback`; Karat:
-//! `karat_doc::single::invalidate_after_tx`, temuan review L5-02).
+//! Upstream reads System Settings and OAuth Settings through the Redis cache (`frappe.get_system_settings` =
+//! `client_cache.get_doc`, `frappe.get_cached_value`: `document_cache::<dt>::<dt>`), which is cleared when the document
+//! is saved (`model/document.py:clear_document_cache`). Karat keeps `tabSingles` in a per-process L1 ([`EpochMap`] of
+//! kind [`CacheKind::Singles`]) that counts as empty as soon as the `Singles` or `All` epoch of this DB rises: when
+//! [`clear_cache`] (or `karat_meta::clear_doctype_cache`) in any Karat process publishes to the channel
+//! `<db_name>|karat:invalidate`, or when the pub/sub bus reconnects. The code that saves a Single (M3) must call
+//! [`invalidate`] when it writes and [`clear_cache`] after the commit and also after a rollback of the transaction that
+//! wrote `tabSingles` (D-13; upstream's `Database.commit`/`rollback` clear `value_cache`, and `clear_document_cache`
+//! registers `clear_in_redis` with `after_commit` and `after_rollback`; Karat:
+//! `karat_doc::single::invalidate_after_tx`, review finding L5-02).
 //!
-//! Sisa L5-02 (M4-D17, tahap S15 M4): transaksi yang sudah menulis ([`Tx::has_writes`], termasuk setiap tulisan
-//! `tabSingles` lewat `karat_db::execute`) tidak membaca dan tidak mengisi L1 bersama; [`get`] memuatnya lewat
-//! transaksi itu sendiri. Tanpa ini nilai yang belum di-commit tersimpan di L1 dan dilayani ke request lain sampai
-//! invalidasi after-commit/after-rollback berjalan, dan request penulis bisa membaca nilai L1 lama yang diisi ulang
-//! request lain setelah `invalidate` lokal. Upstream punya jendela setara: `model/document.py:clear_document_cache`
-//! membersihkan Redis seketika dan lagi di `after_commit`/`after_rollback`, sehingga `frappe.get_cached_doc` di antara
-//! keduanya bisa mengisi cache dari koneksi yang belum commit. Karat memilih tidak meniru jendela itu (tidak terlihat
-//! tanpa request serentak; `docs/m3/report.md` bagian 11). Penanda tulis per transaksi lebih kasar dari "menulis
-//! `tabSingles`": request yang menulis tabel lain juga melewati L1 sampai commit, dengan biaya satu `select` per
-//! bacaan Single (jalur baca murni tidak terdampak).
+//! Rest of L5-02 (M4-D17, stage S15 M4): a transaction that has already written ([`Tx::has_writes`], including every
+//! `tabSingles` write through `karat_db::execute`) neither reads nor fills the shared L1; [`get`] loads the Single
+//! through that transaction itself. Without this, a value that is not committed yet is stored in L1 and served to other
+//! requests until the after-commit/after-rollback invalidation runs, and the writing request can read an old L1 value
+//! that another request refilled after the local `invalidate`. Upstream has an equivalent window:
+//! `model/document.py:clear_document_cache` clears Redis immediately and again in `after_commit`/`after_rollback`, so a
+//! `frappe.get_cached_doc` between the two can fill the cache from a connection that has not committed yet. Karat
+//! chooses not to replicate that window (it is not visible without concurrent requests; `docs/m3/report.md` section
+//! 11). The per-transaction write marker is coarser than "writes `tabSingles`": a request that writes another table
+//! also bypasses L1 until the commit, at the cost of one `select` per Single read (pure read paths are not affected).
 //!
-//! Cache yang dingin dibaca lewat transaksi request ([`Tx`]), seperti `frappe.db.get_singles_dict` yang memakai
-//! koneksi `frappe.db` milik request (`database/database.py:Database.get_singles_dict`). Satu request tidak pernah
-//! memegang dua koneksi pool sekaligus: mengambil koneksi kedua sambil transaksi request terbuka membuat
-//! request-request yang berjalan bersamaan saling menunggu sampai pool habis (hold-and-wait, RF2-1).
+//! A cold cache is read through the request transaction ([`Tx`]), like `frappe.db.get_singles_dict`, which uses the
+//! request's `frappe.db` connection (`database/database.py:Database.get_singles_dict`). One request never holds two
+//! pool connections at once: taking a second connection while the request transaction is open makes requests that run
+//! at the same time wait for each other until the pool is exhausted (hold-and-wait, RF2-1). A value from a transaction
+//! that was already open before the last invalidation is not stored in L1, because its read view can be older than the
+//! announced change ([`karat_core::cache::CacheEpochs::stamp_for`], K-M6-111; DEV-55).
 
 use crate::{Result, Tx, sql};
 use karat_core::cache::{CacheKind, CacheResult, EpochMap, Invalidation};
@@ -48,8 +50,9 @@ fn cached(site: &Site, doctype: &str) -> Option<Arc<SingleDoc>> {
     cache(site).0.get(&site.epochs, doctype)
 }
 
-/// Isi Single `doctype` dari cache site; bila belum ada, dimuat dari `tabSingles` lewat transaksi request `tx`
-/// (tanpa koneksi pool kedua). Transaksi yang sudah menulis membaca lewat `tx` tanpa menyentuh L1 (L5-02, M4-D17).
+/// Content of Single `doctype` from the site cache; if it is not there yet, it is loaded from `tabSingles` through the
+/// request transaction `tx` (no second pool connection). A transaction that has already written reads through `tx`
+/// without touching L1 (L5-02, M4-D17).
 pub async fn get(site: &Site, tx: &mut Tx, doctype: &str) -> Result<Arc<SingleDoc>> {
     if tx.has_writes() {
         return Ok(Arc::new(load(tx, doctype).await?));
@@ -57,18 +60,21 @@ pub async fn get(site: &Site, tx: &mut Tx, doctype: &str) -> Result<Arc<SingleDo
     if let Some(doc) = cached(site, doctype) {
         return Ok(doc);
     }
-    // Penanda diambil sebelum membaca DB: invalidasi yang tiba selama memuat membuat nilai ini tidak disimpan.
-    let stamp = site.epochs.stamp(CacheKind::Singles);
+    // The stamp is taken before the DB is read: an invalidation that arrives during the load keeps this value out of
+    // the cache.
+    let stamp = site.epochs.stamp_for(CacheKind::Singles, tx);
     let doc = Arc::new(load(tx, doctype).await?);
-    cache(site)
-        .0
-        .insert(&site.epochs, stamp, doc.doctype.clone(), doc.clone());
+    if let Some(stamp) = stamp {
+        cache(site)
+            .0
+            .insert(&site.epochs, stamp, doc.doctype.clone(), doc.clone());
+    }
     Ok(doc)
 }
 
-/// [`get`] untuk pemanggil yang **tidak** memegang transaksi request (sebelum `Ctx` dibuat, setelah transaksi
-/// request ditutup, atau di luar siklus HTTP). Cache dingin dibaca lewat transaksi sendiri yang langsung
-/// di-rollback. Jangan dipanggil selama transaksi request masih terbuka (RF2-1).
+/// [`get`] for callers that do **not** hold the request transaction (before `Ctx` is created, after the request
+/// transaction is closed, or outside the HTTP cycle). A cold cache is read through its own transaction, which is rolled
+/// back right away. Do not call it while the request transaction is still open (RF2-1).
 pub async fn get_detached(site: &Site, doctype: &str) -> Result<Arc<SingleDoc>> {
     if let Some(doc) = cached(site, doctype) {
         return Ok(doc);
@@ -79,8 +85,8 @@ pub async fn get_detached(site: &Site, doctype: &str) -> Result<Arc<SingleDoc>> 
     res
 }
 
-/// Isi cache dengan nilai yang sudah diketahui (uji tanpa DB). Ikut terbuang saat epoch naik, seperti nilai yang
-/// dimuat dari DB.
+/// Fill the cache with a value that is already known (tests without a DB). Dropped too when the epoch rises, like a
+/// value loaded from the DB.
 pub fn prime(site: &Site, doc: SingleDoc) {
     let stamp = site.epochs.stamp(CacheKind::Singles);
     cache(site)
@@ -88,15 +94,15 @@ pub fn prime(site: &Site, doc: SingleDoc) {
         .insert(&site.epochs, stamp, doc.doctype.clone(), Arc::new(doc));
 }
 
-/// Buang cache Single `doctype` di proses ini (`clear_document_cache` lokal). Proses lain: [`clear_cache`].
+/// Drop the Single cache of `doctype` in this process (local `clear_document_cache`). Other processes: [`clear_cache`].
 pub fn invalidate(site: &Site, doctype: &str) {
     cache(site).0.remove(doctype);
 }
 
-/// `clear_document_cache(doctype)` untuk Single di semua proses Karat: buang L1 proses ini lalu publish
-/// `{"kind": "singles", "doctype": ...}` ke kanal `<db_name>|karat:invalidate` (M2-D4). Dipanggil setelah commit
-/// transaksi yang mengubah `tabSingles` (D-13); Redis yang tidak terjangkau ditelan (bus proses lain juga putus dan
-/// mengosongkan L1-nya saat tersambung ulang).
+/// `clear_document_cache(doctype)` for a Single in all Karat processes: drop this process's L1, then publish
+/// `{"kind": "singles", "doctype": ...}` to the channel `<db_name>|karat:invalidate` (M2-D4). Called after the commit
+/// of a transaction that changes `tabSingles` (D-13); an unreachable Redis is swallowed (the bus of the other processes
+/// is down too and clears their L1 when it reconnects).
 pub async fn clear_cache(site: &Site, doctype: &str) -> CacheResult<()> {
     invalidate(site, doctype);
     site.cache
@@ -104,7 +110,7 @@ pub async fn clear_cache(site: &Site, doctype: &str) -> CacheResult<()> {
         .await
 }
 
-/// `frappe.db.get_singles_dict(doctype, cast=False)` di dalam transaksi `tx`.
+/// `frappe.db.get_singles_dict(doctype, cast=False)` inside transaction `tx`.
 pub async fn load(tx: &mut Tx, doctype: &str) -> Result<SingleDoc> {
     let rows = sql(
         tx,
@@ -134,15 +140,16 @@ mod tests {
     use crate::Sites;
     use std::path::PathBuf;
 
-    /// Site DB pribadi berisi snapshot (`KARAT_DB=<db> KARAT_SITES_DIR=var/sites-<db> scripts/karat-env.sh`, lalu
-    /// `KARAT_TEST_SITES=$PWD/var/sites-<db> cargo test -p karat-db --lib singles`); tanpa env uji dilewati.
+    /// Site with a private DB that holds the snapshot
+    /// (`KARAT_DB=<db> KARAT_SITES_DIR=var/sites-<db> scripts/karat-env.sh`, then
+    /// `KARAT_TEST_SITES=$PWD/var/sites-<db> cargo test -p karat-db --lib singles`); skipped without the test env.
     async fn site() -> Option<Arc<Site>> {
         let sites = std::env::var("KARAT_TEST_SITES").ok()?;
         let sites = Sites::with_max_connections(PathBuf::from(sites), 4);
         Some(sites.get("karat.localhost").await.unwrap())
     }
 
-    async fn tulis(tx: &mut Tx, value: &str) {
+    async fn write_step(tx: &mut Tx, value: &str) {
         crate::execute(
             tx,
             "delete from `tabSingles` where `doctype` = 'KT Single' and `field` = 'company_name'",
@@ -159,47 +166,47 @@ mod tests {
         .unwrap();
     }
 
-    /// L5-02 (M4-D17): `get` lewat transaksi yang sudah menulis `tabSingles` membaca nilainya sendiri, tetapi request
-    /// lain (L1 bersama, koneksi lain) tetap melihat nilai yang sudah di-commit, sebelum dan sesudah rollback. Tanpa
-    /// cabang `has_writes`, `get` pertama mengisi L1 dengan nilai belum commit dan `get_detached` melayaninya.
+    /// L5-02 (M4-D17): `get` through a transaction that has already written `tabSingles` reads its own value, but other
+    /// requests (shared L1, another connection) keep seeing the committed value, before and after the rollback. Without
+    /// the `has_writes` branch, the first `get` fills L1 with the uncommitted value and `get_detached` serves it.
     #[tokio::test]
-    async fn transaksi_penulis_tidak_mengisi_l1() {
+    async fn writing_transaction_does_not_fill_l1() {
         let Some(site) = site().await else {
-            eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+            eprintln!("KARAT_TEST_SITES is not set, skipped");
             return;
         };
         invalidate(&site, "KT Single");
-        let awal = get_detached(&site, "KT Single").await.unwrap();
-        let nama_awal = awal.get_str("company_name").map(str::to_owned);
-        assert!(nama_awal.is_some());
+        let initial = get_detached(&site, "KT Single").await.unwrap();
+        let initial_name = initial.get_str("company_name").map(str::to_owned);
+        assert!(initial_name.is_some());
         invalidate(&site, "KT Single");
 
         let mut tx = Tx::new(site.pool.clone());
-        tulis(&mut tx, "e2e-l5-02-uncommitted").await;
-        let dalam = get(&site, &mut tx, "KT Single").await.unwrap();
-        assert_eq!(dalam.get_str("company_name"), Some("e2e-l5-02-uncommitted"));
+        write_step(&mut tx, "e2e-l5-02-uncommitted").await;
+        let inner = get(&site, &mut tx, "KT Single").await.unwrap();
+        assert_eq!(inner.get_str("company_name"), Some("e2e-l5-02-uncommitted"));
         assert!(
             cached(&site, "KT Single").is_none(),
-            "L1 bersama terisi dari transaksi yang sudah menulis"
+            "the shared L1 is filled from a transaction that has already written"
         );
-        let lain = get_detached(&site, "KT Single").await.unwrap();
+        let another = get_detached(&site, "KT Single").await.unwrap();
         assert_eq!(
-            lain.get_str("company_name").map(str::to_owned),
-            nama_awal,
-            "request lain melihat nilai yang belum di-commit"
+            another.get_str("company_name").map(str::to_owned),
+            initial_name,
+            "another request sees a value that is not committed yet"
         );
-        // L1 kini berisi nilai commit (diisi request lain); penulis tetap membaca tulisannya sendiri.
+        // L1 now holds the committed value (filled by another request); the writer still reads its own write.
         assert!(cached(&site, "KT Single").is_some());
-        let dalam = get(&site, &mut tx, "KT Single").await.unwrap();
-        assert_eq!(dalam.get_str("company_name"), Some("e2e-l5-02-uncommitted"));
+        let inner = get(&site, &mut tx, "KT Single").await.unwrap();
+        assert_eq!(inner.get_str("company_name"), Some("e2e-l5-02-uncommitted"));
         tx.rollback_and_chain().await.unwrap();
 
-        // Sesudah rollback transaksi bersih lagi: L1 dipakai dan diisi seperti biasa.
+        // After the rollback the transaction is clean again: L1 is used and filled as usual.
         invalidate(&site, "KT Single");
-        let sesudah = get(&site, &mut tx, "KT Single").await.unwrap();
+        let after = get(&site, &mut tx, "KT Single").await.unwrap();
         assert_eq!(
-            sesudah.get_str("company_name").map(str::to_owned),
-            nama_awal
+            after.get_str("company_name").map(str::to_owned),
+            initial_name
         );
         assert!(cached(&site, "KT Single").is_some());
         tx.rollback_and_chain().await.unwrap();

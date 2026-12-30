@@ -1,0 +1,30 @@
+# `frappe/apps.py:get_incomplete_setup_route` while the frappe setup wizard is not complete (K-M6-91 a). Upstream never
+# reaches the route branch:
+# `core/doctype/installed_applications/installed_applications.py:get_setup_wizard_pending_apps` overwrites the `apps`
+# argument with the Installed Applications document, so `a in apps` becomes TypeError 500. The app import error comes
+# first, because `required_apps` is read before that document.
+name: read/m6s21_setup_route_fresh
+as: Administrator
+site: fresh
+milestone: M6
+headers:
+  Accept: application/json
+steps:
+  - name: app frappe
+    request:
+      method: GET
+      path: /api/method/frappe.apps.get_incomplete_setup_route
+      query: { current_app: frappe, app_route: /desk }
+    expect_same: [status, body, error_shape]
+  - name: empty current_app
+    request:
+      method: GET
+      path: /api/method/frappe.apps.get_incomplete_setup_route
+      query: { current_app: "", app_route: /desk }
+    expect_same: [status, body, error_shape]
+  - name: app does not exist
+    request:
+      method: GET
+      path: /api/method/frappe.apps.get_incomplete_setup_route
+      query: { current_app: tidak_ada, app_route: /desk }
+    expect_same: [status, body, error_shape]

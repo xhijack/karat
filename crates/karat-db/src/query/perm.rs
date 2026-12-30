@@ -1,17 +1,17 @@
-//! Bagian permission mesin query yang dihitung dari meta saja.
+//! The permission part of the query engine that is computed from meta only.
 //!
-//! Upstream (`database/query.py`): `_check_field_permission`, `_get_filterable_fields`, dan
+//! Upstream (`database/query.py`): `_check_field_permission`, `_get_filterable_fields`, and
 //! `frappe/model/__init__.py:get_permitted_fields` (`Meta.get_permitted_fieldnames`, `Meta.get_permlevel_access`).
-//! Jawaban permission datang sebagai [`DocPlan`] dari [`super::QueryPermission`] (M2-D6); modul ini memeriksa
-//! field terhadap plan itu dengan teks error upstream.
+//! Permission answers come as a [`DocPlan`] from [`super::QueryPermission`] (M2-D6); this module checks
+//! fields against that plan with upstream's error texts.
 //!
-//! [`administrator_doc_plan`] adalah rencana Administrator yang dihitung dari meta saja, untuk uji mesin query
-//! (`testenv.rs`, `tests/query_db.rs`) tanpa `karat-perm`: `get_role_permissions` memberi semua hak
-//! (`allow_everything`), `get_roles` semua Role, dan `get_user_permissions` kosong, sehingga yang tersisa hanya
-//! penyaringan field menurut permlevel DocPerm (setiap role yang disebut DocPerm dianggap ada di `tabRole`).
-//! Jalur request memakai `karat_perm::PermEnv` (M2 S9), termasuk untuk Administrator.
+//! [`administrator_doc_plan`] is the Administrator plan computed from meta only, for query engine tests
+//! (`testenv.rs`, `tests/query_db.rs`) without `karat-perm`: `get_role_permissions` gives every right
+//! (`allow_everything`), `get_roles` every Role, and `get_user_permissions` is empty, so what remains is only
+//! the field filter by DocPerm permlevel (every role named in a DocPerm is assumed to exist in `tabRole`).
+//! The request path uses `karat_perm::PermEnv` (M2 S9), also for Administrator.
 
-use super::ast::{Criterion, TableRef, Term};
+use super::ast::{Criterion, Render, TableRef, Term};
 use super::plan::{DocPlan, PermCond, PlanType};
 use super::{DEFAULT_FIELDS, MODEL_CORE_DOCTYPES, OPTIONAL_FIELDS, QueryError, QueryResult, bold};
 use karat_core::meta::permlevel_of;
@@ -27,8 +27,8 @@ fn value_fields(meta: &DocMeta) -> impl Iterator<Item = &MetaRow> {
         .filter(|df| !is_no_value_fieldtype(df.fieldtype()) && !df.truthy("is_virtual"))
 }
 
-/// `meta.get_permlevel_access("read", parenttype)` untuk Administrator: permlevel DocPerm yang memberi `read`
-/// (`perms` = `meta.get_permissions(parenttype)`: DocPerm parent untuk child table).
+/// `meta.get_permlevel_access("read", parenttype)` for Administrator: the DocPerm permlevels that give `read`
+/// (`perms` = `meta.get_permissions(parenttype)`: the parent's DocPerm for a child table).
 fn permlevel_access(perms: &[MetaRow]) -> Vec<i64> {
     let mut out: Vec<i64> = Vec::new();
     for perm in perms {
@@ -42,7 +42,7 @@ fn permlevel_access(perms: &[MetaRow]) -> Vec<i64> {
     out
 }
 
-/// `meta.get_permitted_fieldnames(parenttype, permission_type="read", with_virtual_fields=False)` untuk
+/// `meta.get_permitted_fieldnames(parenttype, permission_type="read", with_virtual_fields=False)` for
 /// Administrator.
 fn permitted_fieldnames(meta: &DocMeta, parent: Option<&DocMeta>, access: &[i64]) -> Vec<String> {
     if meta.istable() && parent.is_none() {
@@ -54,7 +54,7 @@ fn permitted_fieldnames(meta: &DocMeta, parent: Option<&DocMeta>, access: &[i64]
             .filter_map(|df| df.fieldname().map(str::to_owned))
             .collect();
     }
-    // `0 not in permlevel_access`: cek dokumen yang di-share tidak relevan untuk Administrator.
+    // `0 not in permlevel_access`: the shared document check does not matter for Administrator.
     value_fields(meta)
         .filter(|df| access.contains(&df.get_int("permlevel")))
         .filter_map(|df| df.fieldname().map(str::to_owned))
@@ -62,12 +62,12 @@ fn permitted_fieldnames(meta: &DocMeta, parent: Option<&DocMeta>, access: &[i64]
 }
 
 /// `frappe.model.get_permitted_fields(doctype, user="Administrator", permission_type="read",
-/// ignore_virtual=True)`: dipakai `reportview` untuk `fields="*"` dan oleh mesin query.
+/// ignore_virtual=True)`: used by `reportview` for `fields="*"` and by the query engine.
 pub fn permitted_fields(meta: &DocMeta, doctype: &str) -> Vec<String> {
     permitted_fields_for(meta, doctype, None)
 }
 
-/// [`permitted_fields`] dengan `parenttype` (child table memakai DocPerm parent, ditambah
+/// [`permitted_fields`] with `parenttype` (a child table uses the parent's DocPerm, plus
 /// `child_table_fields`).
 fn permitted_fields_for(meta: &DocMeta, doctype: &str, parent: Option<&DocMeta>) -> Vec<String> {
     let valid_columns = meta.valid_columns();
@@ -102,14 +102,14 @@ fn permitted_fields_for(meta: &DocMeta, doctype: &str, parent: Option<&DocMeta>)
     result
 }
 
-/// [`DocPlan`] Administrator untuk `doctype` (rencana uji dari meta): `ptype` read, field yang diizinkan =
-/// [`permitted_fields`], filterable = permitted (+ `user_type` untuk User, `_get_filterable_fields`), permlevel
-/// DocPerm ber-`read`, tanpa mask.
+/// Administrator [`DocPlan`] for `doctype` (test plan from meta): `ptype` read, permitted fields =
+/// [`permitted_fields`], filterable = permitted (+ `user_type` for User, `_get_filterable_fields`), the permlevels of
+/// DocPerms with `read`, no masks.
 pub fn administrator_doc_plan(meta: &DocMeta, doctype: &str) -> DocPlan {
     administrator_doc_plan_for(meta, doctype, None)
 }
 
-/// [`administrator_doc_plan`] untuk child table dengan `parenttype` (`parent` = meta parent): DocPerm parent.
+/// [`administrator_doc_plan`] for a child table with `parenttype` (`parent` = the parent's meta): the parent's DocPerm.
 pub fn administrator_doc_plan_for(
     meta: &DocMeta,
     doctype: &str,
@@ -135,14 +135,14 @@ pub fn administrator_doc_plan_for(
     }
 }
 
-/// `Engine._check_field_permission(doctype, fieldname, parent_doctype, for_filtering)` terhadap jawaban
-/// `doc_plan(doctype, parent_doctype)`: `for_filtering` memakai `filterable`, selain itu `permitted`.
+/// `Engine._check_field_permission(doctype, fieldname, parent_doctype, for_filtering)` against the answer of
+/// `doc_plan(doctype, parent_doctype)`: `for_filtering` uses `filterable`, otherwise `permitted`.
 ///
-/// K-M5-6 (DEV-45 diperluas, R0A-2): untuk `for_filtering` (filter, `or_filters`, ORDER BY, GROUP BY), field
-/// ber-mask bagi session user (`DocPlan::masked`, `Meta.get_masked_fields`) diperlakukan seperti field permlevel tak
-/// terbaca: [`no_field_permission`]. Upstream hanya menolak field di luar `_get_filterable_fields`, sehingga
-/// `masked_note like '0812%'` atau ORDER BY atas field ber-mask memulihkan nilai yang dimasker di hasil
-/// (`frappe/model/utils/mask.py`). Select tidak ditolak: nilainya dimasker [`super::exec`] (DEV-45).
+/// K-M5-6 (DEV-45 extended, R0A-2): for `for_filtering` (filters, `or_filters`, ORDER BY, GROUP BY), a field
+/// masked for the session user (`DocPlan::masked`, `Meta.get_masked_fields`) is treated like a field of an unreadable
+/// permlevel: [`no_field_permission`]. Upstream only rejects fields outside `_get_filterable_fields`, so
+/// `masked_note like '0812%'` or ORDER BY on a masked field recovers the value that is masked in the result
+/// (`frappe/model/utils/mask.py`). Select is not rejected: its values are masked by [`super::exec`] (DEV-45).
 pub(crate) fn check_field(
     meta: &DocMeta,
     doctype: &str,
@@ -203,8 +203,8 @@ pub(crate) fn no_field_permission(doctype: &str, fieldname: &str) -> QueryError 
     )
 }
 
-/// K-M5-6: field yang lolos cek permlevel tetapi ber-mask bagi session user tidak boleh dipakai filter, ORDER BY,
-/// atau GROUP BY (DEV-45 diperluas). Select (`for_filtering` false) tidak berubah.
+/// K-M5-6: a field that passes the permlevel check but is masked for the session user must not be used in filters,
+/// ORDER BY, or GROUP BY (DEV-45 extended). Select (`for_filtering` false) does not change.
 fn masked_guard(
     doctype: &str,
     plan: &DocPlan,
@@ -217,7 +217,7 @@ fn masked_guard(
     Ok(())
 }
 
-/// Tabel `PermCond` (nama tabel atau alias SQL) sebagai [`TableRef`] query.
+/// The `PermCond` table (a table name or SQL alias) as the query's [`TableRef`].
 fn table_of(name: &str, tables: &[&TableRef]) -> TableRef {
     tables
         .iter()
@@ -226,7 +226,12 @@ fn table_of(name: &str, tables: &[&TableRef]) -> TableRef {
         .unwrap_or_else(|| TableRef::doctype(name.strip_prefix("tab").unwrap_or(name)))
 }
 
-/// `PermCond` (jawaban `get_permission_conditions`) sebagai kriteria AST (`Engine.get_permission_conditions`,
+/// `Engine.build_match_conditions()`: permission conditions for a query built by hand; its columns are table-qualified.
+pub fn match_condition(c: &PermCond) -> sea_query::Condition {
+    Render { ns: true }.cond(&perm_criterion(c, &[]))
+}
+
+/// `PermCond` (the answer of `get_permission_conditions`) as AST criteria (`Engine.get_permission_conditions`,
 /// `get_user_permission_conditions`, `requires_owner_constraint`, share).
 pub(crate) fn perm_criterion(c: &PermCond, tables: &[&TableRef]) -> Criterion {
     let text = |v: &str| Term::val(v.to_owned());
@@ -290,7 +295,7 @@ pub(crate) mod tests {
         MetaRow::new(doctype, v)
     }
 
-    /// Meta KT Simple seperti oracle: `secret_note` permlevel 1, DocPerm permlevel 0 dan 1.
+    /// Meta of KT Simple as in the oracle: `secret_note` permlevel 1, DocPerm permlevels 0 and 1.
     pub(crate) fn kt_simple() -> DocMeta {
         let mut m = DocMeta::new("KT Simple");
         m.set_attr("sort_field", Value::from("creation"));
@@ -356,7 +361,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn permlevel_tanpa_akses_disaring() {
+    fn inaccessible_permlevel_filtered_out() {
         let mut m = kt_simple();
         m.permissions.retain(|p| p.get_int("permlevel") == 0);
         let p = administrator_doc_plan(&m, "KT Simple");
@@ -370,10 +375,11 @@ pub(crate) mod tests {
         assert!(check_field(&m, "KT Simple", &p, "_assign", true).is_ok());
     }
 
-    /// K-M5-6 (DEV-45 diperluas): field ber-mask bagi session user ditolak untuk filter/ORDER BY/GROUP BY
-    /// (`for_filtering`) dengan teks field permlevel tak terbaca, juga bila DocType tanpa DocPerm; select tetap.
+    /// K-M5-6 (DEV-45 extended): a field masked for the session user is rejected for filters/ORDER BY/GROUP BY
+    /// (`for_filtering`) with the text for an unreadable permlevel, also if the DocType has no DocPerm; select stays
+    /// the same.
     #[test]
-    fn field_bermask_ditolak_hanya_untuk_filter() {
+    fn masked_field_rejected_only_for_filters() {
         let m = kt_simple();
         let mut p = administrator_doc_plan(&m, "KT Simple");
         p.masked = vec![super::super::plan::MaskedField {

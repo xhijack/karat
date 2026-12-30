@@ -1,20 +1,21 @@
-//! Penerbit realtime proses web (FR-RT-3, FR-RT-4; M4-D10): padanan `frappe/realtime/__init__.py`
-//! `publish_realtime` (30-90), `flush_realtime_log` (93-99), dan `emit_via_redis` (106-122).
+//! Realtime publisher of the web process (FR-RT-3, FR-RT-4; M4-D10): the counterpart of `frappe/realtime/__init__.py`
+//! `publish_realtime` (30-90), `flush_realtime_log` (93-99), and `emit_via_redis` (106-122).
 //!
-//! - [`resolve`]: langkah 1-4 `publish_realtime` (resolusi event, `message`, dan room) dihitung saat dipanggil dengan
-//!   session user request (`msgprint` tanpa `user` memakai `frappe.session.user` saat itu).
-//! - [`RedisSink`]: implementasi `karat_http::bridge::RealtimeSink`. `PublishMode::Now` terbit seketika (tetap terkirim
-//!   walau transaksi nanti di-rollback); `PublishMode::AfterCommit` diantre di transaksi `ctx.db` sebagai
-//!   `AfterCommit::Realtime` dengan room teresolusi, lalu diterbitkan runner after-commit `karat-http` (flush per
-//!   commit dan akhir request; dedup `_realtime_log` di sana).
-//! - [`encode_event`]: payload `frappe.as_json({"event", "message", "room", "namespace"})` (`sort_keys=True`) yang
-//!   dibaca server realtime lewat `JSON.parse`, jadi key terurut di setiap level dan angka mengikuti semantik JS
+//! - [`resolve`]: steps 1-4 of `publish_realtime` (resolution of event, `message`, and room) are computed at call time
+//!   with the session user of the request (`msgprint` without `user` uses the `frappe.session.user` of that moment).
+//! - [`RedisSink`]: implementation of `karat_http::bridge::RealtimeSink`. `PublishMode::Now` publishes at once (it is
+//!   still sent when the transaction is rolled back later); `PublishMode::AfterCommit` is queued in the transaction
+//!   `ctx.db` as `AfterCommit::Realtime` with the resolved room, then published by the after-commit runner of
+//!   `karat-http` (flush per commit and at the end of the request; the `_realtime_log` dedup is there).
+//! - [`encode_event`]: payload `frappe.as_json({"event", "message", "room", "namespace"})` (`sort_keys=True`) that the
+//!   realtime server reads through `JSON.parse`, so keys are sorted at every level and numbers follow JS semantics
 //!   ([`canonical_message`]).
 //!
-//! Kanal Redis `<db_name>|events` (M4-D10), bukan `events` global upstream: semua instans Karat di server ini berbagi
-//! Redis 6320 dan menamai site-nya `karat.localhost` (realtime.md jebakan 19), sama dengan kanal invalidasi
-//! `<db_name>|karat:invalidate`. URL Redis = `redis_queue` config site (`get_redis_connection_without_auth`).
-//! Galat koneksi ditelan (`suppress(redis.exceptions.ConnectionError)`): event hilang, request tetap sukses.
+//! The Redis channel is `<db_name>|events` (M4-D10), not the global `events` of upstream: all Karat instances on this
+//! server share Redis 6320 and name their site `karat.localhost` (realtime.md pitfall 19), the same as the invalidation
+//! channel `<db_name>|karat:invalidate`. Redis URL = `redis_queue` of the site config
+//! (`get_redis_connection_without_auth`). Connection errors are swallowed
+//! (`suppress(redis.exceptions.ConnectionError)`): the event is lost, the request still succeeds.
 
 use karat_core::after_commit::{AfterCommit, Realtime};
 use karat_core::cache::CacheBackend;
@@ -26,13 +27,13 @@ use serde_json::{Map, Number, Value as Json};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-/// Akhiran kanal event (`r.publish("events", ...)`); kanal lengkap [`events_channel`].
+/// Suffix of the event channel (`r.publish("events", ...)`); the full channel is [`events_channel`].
 pub const EVENTS_SUFFIX: &str = "|events";
 
-/// Default `redis_queue` upstream (`config.py:_apply_common_env_overrides`) bila config site tidak menyebutnya.
+/// Upstream default of `redis_queue` (`config.py:_apply_common_env_overrides`) when the site config does not name it.
 const DEFAULT_REDIS_QUEUE: &str = "redis://127.0.0.1:11311";
 
-/// Kanal Redis event realtime untuk DB `db_name`.
+/// Redis channel of realtime events for the DB `db_name`.
 pub fn events_channel(db_name: &str) -> String {
     format!("{db_name}{EVENTS_SUFFIX}")
 }
@@ -57,12 +58,12 @@ pub fn task_progress_room(task_id: &str) -> String {
     format!("task_progress:{task_id}")
 }
 
-/// `get_site_room()`: System User site ini.
+/// `get_site_room()`: System Users of this site.
 pub const SITE_ROOM: &str = "all";
 /// `get_website_room()`.
 pub const WEBSITE_ROOM: &str = "website";
 
-/// Hasil resolusi `publish_realtime`: argumen `emit_via_redis` dan apakah ditunda sampai commit.
+/// Result of resolving `publish_realtime`: the arguments of `emit_via_redis` and whether it is deferred until commit.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Resolved {
     pub event: String,
@@ -72,7 +73,7 @@ pub struct Resolved {
 }
 
 impl Resolved {
-    /// Item antrean after-commit dengan room teresolusi (`params = [event, message, room]`).
+    /// After-commit queue item with a resolved room (`params = [event, message, room]`).
     pub fn into_item(self) -> Realtime {
         Realtime {
             event: self.event,
@@ -89,7 +90,7 @@ fn truthy(s: &Option<String>) -> bool {
     s.as_deref().is_some_and(|s| !s.is_empty())
 }
 
-/// f-string Python untuk nilai `message.get("doctype")` (`None` -> `"None"`).
+/// Python f-string for the value of `message.get("doctype")` (`None` -> `"None"`).
 fn py_format(v: Option<&Json>) -> String {
     match v {
         None | Some(Json::Null) => "None".to_owned(),
@@ -100,9 +101,9 @@ fn py_format(v: Option<&Json>) -> String {
     }
 }
 
-/// Langkah 1-4 `publish_realtime(event, message, room, user, doctype, docname, task_id, after_commit)`
-/// (`realtime/__init__.py` 51-79). `frappe.local.task_id` selalu `None` di proses web (`__init__.py:197`), jadi
-/// `task_id` hanya dari argumen.
+/// Steps 1-4 of `publish_realtime(event, message, room, user, doctype, docname, task_id, after_commit)`
+/// (`realtime/__init__.py` 51-79). `frappe.local.task_id` is always `None` in the web process (`__init__.py:197`), so
+/// `task_id` only comes from the argument.
 pub fn resolve(msg: RealtimeMsg, mode: PublishMode, session_user: &str) -> Resolved {
     let RealtimeMsg {
         event,
@@ -122,7 +123,7 @@ pub fn resolve(msg: RealtimeMsg, mode: PublishMode, session_user: &str) -> Resol
             if e == "msgprint" && !truthy(&user) {
                 user = Some(session_user.to_owned());
             } else if e == "list_update" {
-                // `doctype = doctype or message.get("doctype")`; room argumen ditimpa.
+                // `doctype = doctype or message.get("doctype")`; the room argument is overwritten.
                 if !truthy(&doctype) {
                     doctype = Some(py_format(message.get("doctype")));
                 }
@@ -164,8 +165,8 @@ pub fn resolve(msg: RealtimeMsg, mode: PublishMode, session_user: &str) -> Resol
     }
 }
 
-/// Room item antrean yang didorong langsung tanpa resolusi (`room: None`): aturan [`resolve`] tanpa session user
-/// (hanya `msgprint` tanpa `user` yang membutuhkannya; pemanggil seperti itu wajib lewat
+/// Room of a queue item that was pushed directly without resolution (`room: None`): the rules of [`resolve`] without a
+/// session user (only `msgprint` without `user` needs one; such a caller must go through
 /// `karat_http::bridge::publish_realtime`).
 pub fn item_room(item: &Realtime) -> String {
     if let Some(room) = item.room.as_ref().filter(|r| !r.is_empty()) {
@@ -183,13 +184,13 @@ pub fn item_room(item: &Realtime) -> String {
     resolve(msg, PublishMode::AfterCommit, "").room
 }
 
-/// Batas bilangan bulat yang tepat di `Number` JS (2^53).
+/// Limit of integers that are exact in a JS `Number` (2^53).
 const JS_SAFE: u64 = 1 << 53;
-/// `Number.prototype.toString` memakai notasi eksponen mulai 1e21.
+/// `Number.prototype.toString` uses exponent notation from 1e21 on.
 const JS_EXP: f64 = 1e21;
 
-/// Angka setelah `JSON.parse` + `JSON.stringify` Node: semua angka menjadi double; yang bulat dan di bawah 1e21 tampil
-/// tanpa pecahan (`1.0` -> `1`, `-0.0` -> `0`), bilangan bulat di atas 2^53 kehilangan presisi.
+/// A number after `JSON.parse` + `JSON.stringify` in Node: every number becomes a double; whole numbers below 1e21 show
+/// without a fraction (`1.0` -> `1`, `-0.0` -> `0`), integers above 2^53 lose precision.
 fn js_number(n: &Number) -> Number {
     if let Some(i) = n.as_i64() {
         if i.unsigned_abs() <= JS_SAFE {
@@ -214,8 +215,8 @@ fn js_number(n: &Number) -> Number {
     Number::from_f64(f).unwrap_or_else(|| n.clone())
 }
 
-/// `frappe.as_json(message)` (`sort_keys=True`) lalu `JSON.parse` di server realtime: key objek terurut di setiap
-/// level (urutan kode Unicode, sama dengan `sorted` Python atas `str`), angka mengikuti [`js_number`].
+/// `frappe.as_json(message)` (`sort_keys=True`) and then `JSON.parse` in the realtime server: object keys sorted at
+/// every level (Unicode code order, the same as Python `sorted` on `str`), numbers follow [`js_number`].
 pub fn canonical_message(v: &Json) -> Json {
     match v {
         Json::Object(m) => {
@@ -235,7 +236,7 @@ pub fn canonical_message(v: &Json) -> Json {
     }
 }
 
-/// Payload kanal event: `{"event", "message", "namespace", "room"}` terurut (`as_json(sort_keys=True)`).
+/// Event channel payload: `{"event", "message", "namespace", "room"}` sorted (`as_json(sort_keys=True)`).
 pub fn encode_event(event: &str, message: &Json, room: &str, namespace: &str) -> String {
     let mut m = Map::new();
     m.insert("event".to_owned(), Json::String(event.to_owned()));
@@ -245,8 +246,8 @@ pub fn encode_event(event: &str, message: &Json, room: &str, namespace: &str) ->
     Json::Object(m).to_string()
 }
 
-/// `RealtimeSink` Redis (didaftarkan `karat-cli` lewat `Registry::realtime_sink`). Satu klien perintah Redis per URL
-/// `redis_queue` per proses, dibuat saat publish pertama (di dalam runtime tokio).
+/// Redis `RealtimeSink` (`karat-cli` registers it through `Registry::realtime_sink`). One Redis command client per
+/// `redis_queue` URL per process, created on the first publish (inside the tokio runtime).
 #[derive(Default)]
 pub struct RedisSink {
     backends: Mutex<HashMap<String, Arc<RedisBackend>>>,
@@ -269,7 +270,8 @@ impl RedisSink {
             .clone()
     }
 
-    /// `emit_via_redis(event, message, room)`: `PUBLISH <db>|events <payload>` ke `redis_queue` site; galat ditelan.
+    /// `emit_via_redis(event, message, room)`: `PUBLISH <db>|events <payload>` to the site's `redis_queue`; errors are
+    /// swallowed.
     pub async fn emit_via_redis(&self, site: &Site, event: &str, message: &Json, room: &str) {
         let url = site
             .config
@@ -279,7 +281,7 @@ impl RedisSink {
         let channel = events_channel(site.cache.db_name());
         let payload = encode_event(event, message, room, &site.name);
         if let Err(e) = backend.publish(&channel, &payload).await {
-            tracing::debug!(%channel, %event, %room, error = %e, "publish realtime gagal; event dibuang");
+            tracing::debug!(%channel, %event, %room, error = %e, "realtime publish failed; event dropped");
         }
     }
 }
@@ -313,7 +315,7 @@ impl RealtimeSink for RedisSink {
     }
 }
 
-/// [`RedisSink`] untuk `Registry::realtime_sink` (`karat-cli`).
+/// [`RedisSink`] for `Registry::realtime_sink` (`karat-cli`).
 pub fn redis_sink() -> Arc<dyn RealtimeSink> {
     Arc::new(RedisSink::default())
 }
@@ -327,10 +329,10 @@ mod tests {
         resolve(msg, mode, "u@example.com")
     }
 
-    /// Setiap cabang langkah 1-4 `publish_realtime` (realtime.md 2.1).
+    /// Every branch of steps 1-4 of `publish_realtime` (realtime.md 2.1).
     #[test]
-    fn resolusi_room_per_cabang() {
-        // message None -> {}, event None -> global, room kosong -> all.
+    fn room_resolution_per_branch() {
+        // message None -> {}, event None -> global, empty room -> all.
         let x = r(RealtimeMsg::default(), PublishMode::Now);
         assert_eq!(
             (
@@ -341,7 +343,7 @@ mod tests {
             ),
             ("global", &json!({}), "all", false)
         );
-        // event None + task_id -> task_progress, after_commit dipaksa False, task_id disisipkan.
+        // event None + task_id -> task_progress, after_commit forced to False, task_id inserted.
         let x = r(
             RealtimeMsg {
                 message: Some(json!({"progress": 1})),
@@ -354,13 +356,13 @@ mod tests {
         assert_eq!(x.room, "task_progress:t1");
         assert!(!x.after_commit);
         assert_eq!(x.message, json!({"progress": 1, "task_id": "t1"}));
-        // task_id yang sudah ada di message tidak ditimpa.
+        // A task_id already in the message is not overwritten.
         let x = r(
             RealtimeMsg::new("x", json!({"task_id": "lama"})).task_id("t2"),
             PublishMode::Now,
         );
         assert_eq!(x.message, json!({"task_id": "lama"}));
-        // msgprint tanpa user -> session user.
+        // msgprint without user -> session user.
         let x = r(RealtimeMsg::new("msgprint", json!({})), PublishMode::Now);
         assert_eq!(x.room, "user:u@example.com");
         let x = r(
@@ -368,7 +370,7 @@ mod tests {
             PublishMode::Now,
         );
         assert_eq!(x.room, "user:lain@example.com");
-        // list_update: doctype dari message, room argumen ditimpa.
+        // list_update: doctype from the message, the room argument is overwritten.
         let x = r(
             RealtimeMsg::new("list_update", json!({"doctype": "KT Simple", "name": "a"})).room("x"),
             PublishMode::AfterCommit,
@@ -384,7 +386,7 @@ mod tests {
         assert_eq!(x.room, "doctype:File");
         let x = r(RealtimeMsg::new("list_update", json!({})), PublishMode::Now);
         assert_eq!(x.room, "doctype:None");
-        // docinfo_update: room dokumen, menimpa room argumen.
+        // docinfo_update: the document room, overwrites the room argument.
         let x = r(
             RealtimeMsg::new("docinfo_update", json!({}))
                 .doc("KT Simple", "a")
@@ -392,7 +394,7 @@ mod tests {
             PublishMode::AfterCommit,
         );
         assert_eq!(x.room, "doc:KT Simple/a");
-        // room eksplisit menang atas user dan doc.
+        // An explicit room wins over user and doc.
         let x = r(
             RealtimeMsg::new("e", json!({}))
                 .room("website")
@@ -401,7 +403,7 @@ mod tests {
             PublishMode::Now,
         );
         assert_eq!(x.room, "website");
-        // user lalu doctype+docname, nama falsy jatuh ke all.
+        // user, then doctype+docname, a falsy name falls through to all.
         let x = r(
             RealtimeMsg::new("e", json!({})).user("v").doc("A", "b"),
             PublishMode::Now,
@@ -425,7 +427,7 @@ mod tests {
     }
 
     #[test]
-    fn item_tanpa_room_diresolusi_saat_emit() {
+    fn item_without_room_resolved_on_emit() {
         let item = Realtime {
             event: "doc_update".into(),
             message: json!({}),
@@ -450,9 +452,9 @@ mod tests {
         assert_eq!(item_room(&item), "user:x");
     }
 
-    /// `as_json(sort_keys=True)` + `JSON.parse`/`JSON.stringify` Node (realtime.md jebakan 9).
+    /// `as_json(sort_keys=True)` + Node `JSON.parse`/`JSON.stringify` (realtime.md pitfall 9).
     #[test]
-    fn pesan_kanonis_key_terurut_angka_js() {
+    fn canonical_message_sorted_keys_js_numbers() {
         let v = json!({
             "name": "a",
             "doc": {"z": 1, "__unsaved": 1, "a": [{"y": 2.0, "b": -0.0}]},
@@ -473,7 +475,7 @@ mod tests {
     }
 
     #[test]
-    fn payload_terurut_dan_kanal_per_db() {
+    fn sorted_payload_and_channel_per_db() {
         assert_eq!(events_channel("karat_x"), "karat_x|events");
         assert_eq!(
             encode_event(

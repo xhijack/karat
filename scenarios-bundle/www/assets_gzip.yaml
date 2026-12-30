@@ -1,0 +1,56 @@
+# Assets that are stored gzipped in the embedded bundle (FR-CLI-15, DEV-64) are answered as nginx does: compressed if
+# the client accepts gzip, otherwise decompressed while sending, also for a range in the middle of a file. This
+# directory is outside `scenarios/` because it applies only to a binary with the feature `desk-bundle` whose `--assets`
+# contains no `assets.json`; from an asset directory the gzip steps do differ (DEV-10, `scenarios/www/assets.yaml`).
+# There is no `deviation`, so every difference is a FAIL. Run (OE env from scripts/oracle-sandbox.sh serve):
+# karat-difftest scenarios-bundle --karat-url <url of the bundled Karat>
+name: www/assets_gzip
+milestone: M6
+steps:
+  - name: bundle js
+    request:
+      method: GET
+      path: /assets/frappe/dist/js/desk.bundle.IXLOD7NR.js
+      headers: { Accept-Encoding: gzip }
+    expect_same: [status, headers.content-type, headers.content-encoding, headers.content-length, headers.etag, headers.vary, headers.last-modified, headers.accept-ranges]
+
+  - name: bundle js, HEAD
+    request:
+      method: HEAD
+      path: /assets/frappe/dist/js/desk.bundle.IXLOD7NR.js
+      headers: { Accept-Encoding: "gzip, deflate, br" }
+    expect_same: [status, headers.content-type, headers.content-encoding, headers.content-length, headers.etag, headers.vary, headers.last-modified, headers.accept-ranges]
+
+  - name: css
+    request:
+      method: GET
+      path: /assets/frappe/dist/css/website.bundle.KMSTKB73.css
+      headers: { Accept-Encoding: gzip }
+    expect_same: [status, headers.content-type, headers.content-encoding, headers.content-length, headers.etag, headers.vary, headers.last-modified, headers.accept-ranges]
+
+  - name: Range ignored when the response is gzip
+    request:
+      method: GET
+      path: /assets/frappe/dist/css/website.bundle.KMSTKB73.css
+      headers: { Accept-Encoding: gzip, Range: "bytes=0-99" }
+    expect_same: [status, headers.content-encoding, headers.content-length, headers.content-range, headers.etag, headers.vary]
+
+  - name: without gzip, full content
+    request:
+      method: GET
+      path: /assets/frappe/dist/css/website.bundle.KMSTKB73.css
+    expect_same: [status, raw, headers.content-type, headers.content-encoding, headers.content-length, headers.etag, headers.vary, headers.accept-ranges]
+
+  - name: without gzip, range in the middle of the file
+    request:
+      method: GET
+      path: /assets/frappe/dist/js/desk.bundle.IXLOD7NR.js
+      headers: { Range: "bytes=1000000-1000199" }
+    expect_same: [status, raw, headers.content-type, headers.content-length, headers.content-range, headers.etag, headers.vary, headers.accept-ranges]
+
+  - name: type outside gzip_types
+    request:
+      method: GET
+      path: /assets/frappe/css/fonts/fontawesome/fontawesome-webfont.ttf
+      headers: { Accept-Encoding: gzip }
+    expect_same: [status, headers.content-type, headers.content-encoding, headers.content-length, headers.etag, headers.vary, headers.last-modified, headers.accept-ranges]

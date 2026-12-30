@@ -1,0 +1,31 @@
+# Controller class functions of Print Format that are not whitelisted (K-M6-91 b), like `read/m6s21_controller_attrs`:
+# 403 "Function <module>.<function> is not whitelisted." before any of them runs
+# (`printing/doctype/print_format/print_format.py`). The document is sent as a new document because the fixture has
+# none. Read only.
+name: read/m6s21_controller_attrs_print
+as: Administrator
+milestone: M6
+headers:
+  Accept: application/json
+  X-Requested-With: XMLHttpRequest
+vars:
+  format: '{"doctype":"Print Format","name":"new-print-format-e2e","__islocal":1,"doc_type":"KT Simple","print_format_type":"Jinja"}'
+steps:
+  - name: Print Format on_update
+    request:
+      method: POST
+      path: /api/method/run_doc_method
+      form: { docs: "${format}", method: on_update }
+    expect_same: [status, body, error_shape]
+  - name: Print Format get_html
+    request:
+      method: POST
+      path: /api/method/run_doc_method
+      form: { docs: "${format}", method: get_html }
+    expect_same: [status, body, error_shape]
+  - name: Print Format function that does not exist
+    request:
+      method: POST
+      path: /api/method/run_doc_method
+      form: { docs: "${format}", method: nonexistent_xyz }
+    expect_same: [status, body, error_shape]

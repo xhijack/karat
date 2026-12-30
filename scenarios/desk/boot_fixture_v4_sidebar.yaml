@@ -1,13 +1,13 @@
-# Navigasi sidebar boot untuk user_perm2 (fixture v4; FR-DESK-6, S6b N8): boot.py:load_desktop_data ->
-# desk/doctype/sidebar/sidebar.py:get_module_sidebars (Sidebar `KT Sidebar` 16 item, modul Karat Fixtures V4 tanpa
-# dokumen Sidebar = jalur terhitung), lapisan desk/doctype/custom_sidebar (layer situs kt4-layer: relabel KT
-# Simple dan sembunyikan ToDo; layer user_perm2: relabel, hidden, pindah, baris `added`), build_entity_module_map,
-# build_canonical_shells/home_shell, utils/modules.py:get_code_only_module_heirs, serta DeskViews
-# (page_info, allowed_reports, workspaces, dashboards) dengan `block_modules` Website.
+# Sidebar navigation in boot for user_perm2 (fixture v4; FR-DESK-6, S6b N8): boot.py:load_desktop_data ->
+# desk/doctype/sidebar/sidebar.py:get_module_sidebars (Sidebar `KT Sidebar` with 16 items, the module Karat Fixtures V4
+# without a Sidebar document = computed path), the desk/doctype/custom_sidebar layers (site layer kt4-layer: relabel KT
+# Simple and hide ToDo; layer of user_perm2: relabel, hidden, move, `added` rows), build_entity_module_map,
+# build_canonical_shells/home_shell, utils/modules.py:get_code_only_module_heirs, and DeskViews (page_info,
+# allowed_reports, workspaces, dashboards) with `block_modules` Website.
 #
-# Route Desk berbeda (modul yang di-block, DocType yang di-relabel, workspace) memberi boot yang sama; yang
-# dibandingkan header halaman dan key navigasi. Login/logout eksplisit (harness tidak mengenal password user_perm2).
-# Hanya membaca selain sesi login dan token CSRF, aman di oracle hidup.
+# Different Desk routes (a blocked module, a relabelled DocType, a workspace) give the same boot; what is
+# compared is the page header and the navigation keys. Explicit login/logout (the harness does not know the password of
+# user_perm2). Only reads apart from the login session and the CSRF token, safe on the live oracle.
 name: desk/boot_fixture_v4_sidebar
 milestone: M4
 headers:
@@ -23,7 +23,7 @@ steps:
     capture:
       sid: { path: cookies.sid, secret: SIDPDSIDEBAR }
 
-  - name: /desk key navigasi sidebar
+  - name: /desk sidebar navigation keys
     request:
       method: GET
       path: /desk
@@ -33,21 +33,21 @@ steps:
     capture:
       csrf: { path: raw, regex: 'frappe.csrf_token = "([0-9a-f]{56})"', secret: CSRFPDSIDEBAR }
 
-  - name: /desk/website (modul Website di-block)
+  - name: /desk/website (Website module is blocked)
     request:
       method: GET
       path: /desk/website
       headers: { Cookie: "sid=${sid}" }
     expect_same: [status, headers.x-page-name, boot.module_sidebars, boot.canonical_shell, boot.home_shell]
 
-  - name: /desk/kt-simple (DocType yang di-relabel layer)
+  - name: /desk/kt-simple (DocType relabelled by a layer)
     request:
       method: GET
       path: /desk/kt-simple
       headers: { Cookie: "sid=${sid}" }
     expect_same: [status, headers.x-page-name, boot.module_sidebars, boot.entity_module]
 
-  - name: /desk/todo (DocType yang disembunyikan layer situs)
+  - name: /desk/todo (DocType hidden by the site layer)
     request:
       method: GET
       path: /desk/todo

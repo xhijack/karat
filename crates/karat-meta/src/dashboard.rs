@@ -1,13 +1,14 @@
-//! `Meta.get_dashboard_data` dan `Meta.add_doctype_links` (`frappe/model/meta.py`) untuk `__dashboard`.
+//! `Meta.get_dashboard_data` and `Meta.add_doctype_links` (`frappe/model/meta.py`) for `__dashboard`.
 //!
-//! Modul `<doctype>_dashboard.py` upstream adalah kode Python; Karat memakai registry statis hasil port manual
-//! (STUB S-META-06). Di frappe hanya `core/doctype/user_type/user_type_dashboard.py`; karat_fixtures tidak punya.
+//! The upstream `<doctype>_dashboard.py` modules are Python code; Karat uses a static registry of hand-ported modules
+//! (in frappe only `core/doctype/user_type/user_type_dashboard.py`; karat_fixtures has none) and the `dashboards()` of
+//! Rust apps ([`karat_sdk::app::AppDef::dashboards`]). Modules of Python apps: STUB S-META-06.
 
 use crate::error::MetaError;
 use karat_core::{DocMeta, MetaRow, Value};
 use serde_json::{Map, Value as Json, json};
 
-/// `get_data()` modul `<doctype>_dashboard.py` yang sudah di-port, per (app, DocType).
+/// `get_data()` of the ported `<doctype>_dashboard.py` modules, per (app, DocType).
 fn dashboard_module(app: &str, doctype: &str) -> Option<Json> {
     match (app, doctype) {
         // frappe/core/doctype/user_type/user_type_dashboard.py:get_data
@@ -15,14 +16,24 @@ fn dashboard_module(app: &str, doctype: &str) -> Option<Json> {
             "fieldname": "user_type",
             "transactions": [{"label": "Reference", "items": ["User"]}],
         })),
-        _ => None,
+        _ => app_dashboard(app, doctype).map(|get_data| get_data()),
     }
 }
 
-/// `get_dashboard_data()` tanpa hook `override_doctype_dashboards` (diperiksa pemanggil).
+/// `get_data` of a Rust app for this DocType.
+pub fn app_dashboard(app: &str, doctype: &str) -> Option<karat_sdk::app::DashboardFn> {
+    let def = karat_sdk::app::apps().get(app)?;
+    def.dashboards
+        .iter()
+        .find(|(dt, _)| *dt == doctype)
+        .map(|(_, get_data)| *get_data)
+}
+
+/// `get_dashboard_data()` without the hook `override_doctype_dashboards` (checked by the caller).
 ///
-/// `module_file_exists`: file `<scrub(name)>_dashboard.py` ada di direktori DocType (None untuk DocType custom).
-/// Mengubah `meta.links` (atribut `added` per baris, seperti upstream yang memutasi dokumen link).
+/// `module_file_exists`: the file `<scrub(name)>_dashboard.py` exists in the DocType directory, or a Rust app registers
+/// an [`app_dashboard`]. Changes `meta.links` (attribute `added` per row, like upstream, which mutates the link
+/// documents).
 pub fn get_dashboard_data(
     meta: &mut DocMeta,
     app: Option<&str>,
@@ -36,7 +47,7 @@ pub fn get_dashboard_data(
             _ => {
                 // STUB S-META-06
                 return Err(MetaError::Unsupported(format!(
-                    "modul dashboard {}_dashboard.py belum di-port",
+                    "dashboard module {}_dashboard.py not ported yet",
                     crate::modules::scrub(&meta.name)
                 )));
             }
@@ -46,12 +57,12 @@ pub fn get_dashboard_data(
     Ok(data)
 }
 
-/// `bool(x)` untuk nilai JSON (atribut `frappe._dict`, `None` bila tidak ada).
+/// `bool(x)` for a JSON value (an attribute of `frappe._dict`, `None` when absent).
 fn truthy(v: Option<&Json>) -> bool {
     v.is_some_and(karat_core::pystr::truthy)
 }
 
-/// Key dict Python dari nilai sel (orjson `OPT_NON_STR_KEYS`: `None` -> `"null"`).
+/// Python dict key from a cell value (orjson `OPT_NON_STR_KEYS`: `None` -> `"null"`).
 fn key_of(v: Option<&Value>) -> String {
     match v {
         Some(Value::Str(s)) => s.clone(),
@@ -99,7 +110,7 @@ pub fn add_doctype_links(data: &mut Map<String, Json>, links: &mut [MetaRow]) {
         if let Some(Json::Array(groups)) = data.get_mut("transactions") {
             for group in groups.iter_mut() {
                 let Json::Object(group) = group else { continue };
-                // `if link.group and _(group.label) == _(link.group)` (bahasa Inggris: identitas).
+                // `if link.group and _(group.label) == _(link.group)` (English: identity).
                 let label_matches = value_truthy_json(link_group.as_ref())
                     && group.get("label") == Some(&json_of(link_group.as_ref()));
                 if !label_matches {
@@ -111,8 +122,8 @@ pub fn add_doctype_links(data: &mut Map<String, Json>, links: &mut [MetaRow]) {
                     items.push(doctype.clone());
                 }
                 link.set("added", Value::Json(Json::Bool(true)));
-                // `group = frappe._dict(group)` menyalin dict: `group["fieldnames"] = {}` pada salinan hilang,
-                // tetapi dict `fieldnames` yang sudah ada adalah objek yang sama di dict asli.
+                // `group = frappe._dict(group)` copies the dict: `group["fieldnames"] = {}` on the copy is lost,
+                // but a `fieldnames` dict that already exists is the same object in the original dict.
                 if !is_child_table
                     && let Some(Json::Object(fieldnames)) = group.get_mut("fieldnames")
                 {
@@ -173,7 +184,7 @@ mod tests {
     }
 
     #[test]
-    fn kosong_tiga_key() {
+    fn empty_has_three_keys() {
         let mut data = Map::new();
         add_doctype_links(&mut data, &mut []);
         assert_eq!(
@@ -183,8 +194,8 @@ mod tests {
     }
 
     #[test]
-    fn grup_digabung_dan_added() {
-        // Pola meta User (oracle): grup Logs berisi tiga link.
+    fn groups_merged_and_added() {
+        // Pattern of the User meta (oracle): the Logs group holds three links.
         let mut links = vec![
             link("Profile", "Contact", "user"),
             link("Logs", "Access Log", "user"),
@@ -209,7 +220,7 @@ mod tests {
     }
 
     #[test]
-    fn hidden_dan_child_table() {
+    fn hidden_and_child_table() {
         let mut hidden = link("G", "A", "a");
         hidden.set("hidden", Value::Int(1));
         let mut child = link("G", "B", "b");
@@ -227,7 +238,7 @@ mod tests {
     }
 
     #[test]
-    fn modul_user_type() {
+    fn user_type_modules() {
         let mut meta = DocMeta::new("User Type");
         meta.attrs.insert("custom".into(), Value::Int(0));
         let data = get_dashboard_data(&mut meta, Some("frappe"), true).unwrap();

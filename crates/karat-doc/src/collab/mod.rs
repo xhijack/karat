@@ -1,4 +1,4 @@
-//! Kolaborasi dokumen M5 S14 (FR-DESK-7, `docs/m5/plan.md` bagian 3.2 S14, M5-D13):
+//! Document collaboration M5 S14 (FR-DESK-7, `docs/m5/plan.md` section 3.2 S14, M5-D13):
 //!
 //! - [`notification`]: `frappe/desk/doctype/notification_log/notification_log.py` (`enqueue_create_notification`,
 //!   job `make_notification_logs`, `get_title`/`get_title_html`).
@@ -12,10 +12,10 @@ pub mod notification;
 
 use crate::controller::ControllerRegistry;
 
-/// Registrasi status controller timeline I (satu baris di [`ControllerRegistry::builtin`]).
+/// Registration of the timeline I controller statuses (one line in [`ControllerRegistry::builtin`]).
 pub fn register(reg: &mut ControllerRegistry) {
-    // Document Follow `Plain`: kelas `DocumentFollow(Document): pass` (manifest tanpa hook/init/override),
-    // disisipkan `document_follow.py:_follow_document` (M5-D17).
+    // Document Follow `Plain`: class `DocumentFollow(Document): pass` (manifest without hook/init/override),
+    // inserted by `document_follow.py:_follow_document` (M5-D17).
     reg.plain("Document Follow");
     crate::notification_log::register(reg);
     crate::docshare::register(reg);

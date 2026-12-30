@@ -1,11 +1,11 @@
-# getdoc DocType ber-track_seen (ToDo): desk/form/load.py:getdoc -> doc.add_seen() (model/document.py:add_seen
-# 2089-2104): `_seen` JSON (json.dumps, urutan pembaca) ditulis lewat frappe.database.utils.commit_after_response
-# sesudah respons, tanpa mengubah `modified`; dokumen di respons belum memuat user itu (timeline.md 680-682). User
-# yang sudah ada di `_seen` tidak menulis lagi. Karat dulu 501 (STUB S-DOC-10 `track_views/track_seen`, dan
-# onload ToDo lewat status `Unported`); sejak M5 S7 onload didispatch lewat registri (ToDo tanpa hook onload) dan
-# add_seen/add_viewed di-port. `reset` karena menulis `_seen` dokumen seed kt4-todo-*. Notification Log (juga
-# track_seen) tidak punya seed di fixture v4/v5 dan insert-nya butuh controller (S14), jadi hanya cabang
-# DoesNotExist yang dibandingkan.
+# getdoc of a DocType with track_seen (ToDo): desk/form/load.py:getdoc -> doc.add_seen() (model/document.py:add_seen
+# 2089-2104): `_seen` JSON (json.dumps, order of readers) is written through frappe.database.utils.commit_after_response
+# after the response, without changing `modified`; the document in the response does not contain that user yet
+# (timeline.md 680-682). A user who is already in `_seen` does not write again. Karat used to answer 501 (STUB S-DOC-10
+# `track_views/track_seen`, and the ToDo onload through the status `Unported`); since M5 S7 onload is dispatched through
+# the registry (ToDo has no onload hook) and add_seen/add_viewed are ported. `reset` because it writes `_seen` of the
+# seed documents kt4-todo-*. Notification Log (also track_seen) has no seed in fixture v4/v5 and its insert needs a
+# controller (S14), so only the DoesNotExist branch is compared.
 name: write/timeline/getdoc_seen
 as: Administrator
 milestone: M5
@@ -15,7 +15,7 @@ headers:
   X-Frappe-CMD: ""
   X-Requested-With: XMLHttpRequest
 steps:
-  - name: getdoc ToDo kt4-todo-1 (Administrator pertama di _seen)
+  - name: getdoc ToDo kt4-todo-1 (Administrator first in _seen)
     request:
       method: GET
       path: /api/method/frappe.desk.form.load.getdoc
@@ -24,7 +24,7 @@ steps:
     db_check:
       - { table: tabToDo, where: "name in ('kt4-todo-1', 'kt4-todo-2')", columns: [name, _seen, modified, modified_by], settle: 5000 }
 
-  - name: getdoc ToDo kt4-todo-1 lagi (sudah di _seen, tanpa tulis)
+  - name: getdoc ToDo kt4-todo-1 again (already in _seen, no write)
     request:
       method: GET
       path: /api/method/frappe.desk.form.load.getdoc
@@ -33,7 +33,7 @@ steps:
     db_check:
       - { table: tabToDo, where: "name in ('kt4-todo-1', 'kt4-todo-2')", columns: [name, _seen, modified, modified_by], settle: 5000 }
 
-  - name: getdoc ToDo kt4-todo-2 milik user lain (Administrator System Manager)
+  - name: getdoc ToDo kt4-todo-2 owned by another user (Administrator System Manager)
     request:
       method: GET
       path: /api/method/frappe.desk.form.load.getdoc
@@ -42,19 +42,19 @@ steps:
     db_check:
       - { table: tabToDo, where: "name in ('kt4-todo-1', 'kt4-todo-2')", columns: [name, _seen, modified, modified_by], settle: 5000 }
 
-  - name: getdoc ToDo kt4-todo-1 oleh user_limited (has_permission ToDo menolak, tanpa tulis)
+  - name: getdoc ToDo kt4-todo-1 by user_limited (has_permission of ToDo denies, no write)
     request:
       method: GET
       path: /api/method/frappe.desk.form.load.getdoc
       query: { doctype: ToDo, name: kt4-todo-1 }
-      # Header Cookie langkah menggantikan cookie jar Administrator: dengan sesi Administrator token API tidak
-      # dipakai (auth.py:validate_api_key_secret hanya set_user bila login_manager.user Guest).
+      # The step's Cookie header replaces Administrator's cookie jar: with an Administrator session the API token is not
+      # used (auth.py:validate_api_key_secret calls set_user only when login_manager.user is Guest).
       headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "sid=Guest" }
     expect_same: [status, body]
     db_check:
       - { table: tabToDo, where: "name in ('kt4-todo-1', 'kt4-todo-2')", columns: [name, _seen, modified, modified_by], settle: 5000 }
 
-  - name: getdoc Notification Log yang tidak ada ([] lewat check_doctype_permission)
+  - name: getdoc Notification Log that does not exist ([] through check_doctype_permission)
     request:
       method: GET
       path: /api/method/frappe.desk.form.load.getdoc

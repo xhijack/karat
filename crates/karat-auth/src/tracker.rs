@@ -1,53 +1,54 @@
-//! Pembatas percobaan login (FR-AUTH-7, M5-D14, U5 K10): `frappe/auth.py:get_login_attempt_tracker` (516-539) dan
-//! `LoginAttemptTracker` (542-638), serta `frappe/utils/password.py:delete_login_failed_cache` (133-134).
+//! Login attempt limiter (FR-AUTH-7, M5-D14, U5 K10): `frappe/auth.py:get_login_attempt_tracker` (516-539) and
+//! `LoginAttemptTracker` (542-638), and `frappe/utils/password.py:delete_login_failed_cache` (133-134).
 //!
-//! Dua hash Redis per site, `<db>|login_failed_count` dan `<db>|login_failed_time`, field = kunci tracker (IP request
-//! atau nama user), tanpa TTL. Nilai upstream di-pickle (`int` dan `datetime` naif); Karat menyimpan JSON: count
-//! bilangan bulat dan waktu kegagalan **pertama** di jendela sebagai mikrodetik epoch UTC (format internal Karat, tidak
-//! terlihat dari luar karena Karat tidak berbagi Redis dengan Frappe; `docs/m5/auth.md` 7.2). Perintah `hget`/`hset`/
-//! `hdel` fail-open seperti `RedisWrapper` (`SiteCache`).
+//! Two Redis hashes per site, `<db>|login_failed_count` and `<db>|login_failed_time`, field = the tracker key (request
+//! IP or user name), without a TTL. Upstream pickles the values (`int` and naive `datetime`); Karat stores JSON: the
+//! count as an integer and the time of the **first** failure in the window as microseconds since the UTC epoch (Karat's
+//! internal format, not visible from outside because Karat does not share Redis with Frappe; `docs/m5/auth.md` 7.2).
+//! The `hget`/ `hset`/`hdel` commands are fail-open like `RedisWrapper` (`SiteCache`).
 //!
-//! Perilaku yang ditiru (`docs/m5/auth.md` 2.6, 3.3):
+//! Replicated behaviour (`docs/m5/auth.md` 2.6, 3.3):
 //!
-//! - kunci = `count > max` (lebih dari, bukan sama dengan) selama `time + lock_interval > now`, dengan `time` waktu
-//!   kegagalan pertama di jendela; percobaan ke-12 dalam 60 detik ditolak untuk System Settings (10, 60);
-//! - `allow_consecutive_login_attempts` = 0: tracker memakai bawaan kelas (3, 300 detik) dan **tetap menulis**, hanya
-//!   cek kunci yang dilewati;
-//! - percobaan yang ditolak tidak menambah count (pemanggil berhenti di [`get_login_attempt_tracker`]);
-//! - baca-ubah-tulis tidak atomik, seperti upstream (dua proses bisa menghitung satu kegagalan).
+//! - locked = `count > max` (greater than, not equal) while `time + lock_interval > now`, with `time` the time of the
+//!   first failure in the window; the 12th attempt within 60 seconds is rejected for System Settings (10, 60);
+//! - `allow_consecutive_login_attempts` = 0: the tracker uses the class defaults (3, 300 seconds) and **still writes**,
+//!   only the lock check is skipped;
+//! - a rejected attempt does not increase the count (the caller stops at [`get_login_attempt_tracker`]);
+//! - read-modify-write is not atomic, as upstream (two processes can count one failure).
 //!
-//! Cache lokal per request `RedisWrapper.hget` (`frappe.local.cache`) tidak ditiru: dalam satu request login nilai
-//! yang dibaca dua kali sama kecuali proses lain menulis di antaranya, jadi bedanya hanya pada jendela balapan.
+//! The per-request local cache of `RedisWrapper.hget` (`frappe.local.cache`) is not replicated: within one login
+//! request a value read twice is the same unless another process writes in between, so it only differs in a race
+//! window.
 
 use karat_core::{Ctx, ExcType, FrappeResult};
 
-/// Nama hash count (`LoginAttemptTracker.login_failed_count`).
+/// Name of the count hash (`LoginAttemptTracker.login_failed_count`).
 pub const COUNT_HASH: &str = "login_failed_count";
-/// Nama hash waktu kegagalan pertama (`LoginAttemptTracker.login_failed_time`).
+/// Name of the hash with the time of the first failure (`LoginAttemptTracker.login_failed_time`).
 pub const TIME_HASH: &str = "login_failed_time";
-/// Bawaan `LoginAttemptTracker.__init__(max_consecutive_login_attempts=3, ...)`.
+/// Default of `LoginAttemptTracker.__init__(max_consecutive_login_attempts=3, ...)`.
 pub const DEFAULT_MAX_FAILED: i64 = 3;
-/// Bawaan `LoginAttemptTracker.__init__(lock_interval=5 * 60)` (detik).
+/// Default of `LoginAttemptTracker.__init__(lock_interval=5 * 60)` (seconds).
 pub const DEFAULT_LOCK_INTERVAL: i64 = 5 * 60;
 
 /// `auth.py:LoginAttemptTracker`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LoginAttemptTracker {
-    /// `self.key`: IP request atau nama user. `None` (mis. `frappe.local.request_ip` kosong di luar HTTP): baca
-    /// selalu kosong dan tulis no-op seperti `RedisWrapper.hget`/`hset` dengan kunci `None`.
+    /// `self.key`: the request IP or the user name. `None` (e.g. an empty `frappe.local.request_ip` outside HTTP):
+    /// reads are always empty and writes are no-ops, like `RedisWrapper.hget`/`hset` with the key `None`.
     key: Option<String>,
     /// `self.max_failed_logins`.
     max_failed: i64,
-    /// `self.lock_interval` dalam detik.
+    /// `self.lock_interval` in seconds.
     lock_interval: i64,
 }
 
-/// Keadaan satu kunci di kedua hash.
+/// State of one key in both hashes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct AttemptState {
-    /// Kegagalan beruntun (`login_failed_count`).
+    /// Consecutive failures (`login_failed_count`).
     pub count: Option<i64>,
-    /// Waktu kegagalan pertama di jendela, mikrodetik epoch UTC (`login_failed_time`).
+    /// Time of the first failure in the window, microseconds since the UTC epoch (`login_failed_time`).
     pub first_failed_us: Option<i64>,
 }
 
@@ -73,11 +74,11 @@ impl LoginAttemptTracker {
         self.lock_interval
     }
 
-    /// Kontrak `docs/m5/interfaces.md` bagian 6: tracker IP request lalu tracker `user`, keduanya lewat
-    /// [`get_login_attempt_tracker`] (melempar `SecurityException` bila salah satu terkunci, IP lebih dulu seperti
-    /// urutan `LoginManager.authenticate`). Untuk alur yang namanya sudah pasti (mis. `twofactor.py:
-    /// authenticate_for_2factor` memakai tracker user saja); `login.rs:authenticate` memanggil
-    /// [`get_login_attempt_tracker`] langsung karena tracker user baru dibuat sesudah user ditemukan.
+    /// Contract of `docs/m5/interfaces.md` section 6: the request IP tracker and then the `user` tracker, both through
+    /// [`get_login_attempt_tracker`] (raises `SecurityException` if either is locked, the IP first, in the
+    /// order of `LoginManager.authenticate`). For flows where the name is already certain (e.g. `twofactor.py:
+    /// authenticate_for_2factor` uses only the user tracker); `login.rs:authenticate` calls
+    /// [`get_login_attempt_tracker`] directly because the user tracker is only created after the user is found.
     pub async fn for_user_and_ip(
         ctx: &mut Ctx,
         user: &str,
@@ -88,8 +89,8 @@ impl LoginAttemptTracker {
         Ok(vec![ip_tracker, user_tracker])
     }
 
-    /// Baca kedua hash (`login_failed_time`, `login_failed_count`). Kunci `None` atau kosong: `RedisWrapper.hget`
-    /// mengembalikan `None` untuk kunci falsy.
+    /// Reads both hashes (`login_failed_time`, `login_failed_count`). A `None` or empty key: `RedisWrapper.hget`
+    /// returns `None` for a falsy key.
     pub async fn state(&self, ctx: &Ctx) -> FrappeResult<AttemptState> {
         let Some(key) = self.key.as_deref().filter(|k| !k.is_empty()) else {
             return Ok(AttemptState::default());
@@ -114,12 +115,12 @@ impl LoginAttemptTracker {
         ))
     }
 
-    /// `LoginAttemptTracker.add_failure_attempt()` (598-616): count naik bila masih di jendela sejak kegagalan
-    /// pertama, selain itu mulai lagi dari 1 dengan waktu sekarang. Kedua field ditulis.
+    /// `LoginAttemptTracker.add_failure_attempt()` (598-616): the count goes up if still in the window since the first
+    /// failure, otherwise it starts again at 1 with the current time. Both fields are written.
     pub async fn add_failure_attempt(&self, ctx: &mut Ctx) -> FrappeResult<()> {
         let state = self.state(ctx).await?;
         let (first, count) = next_failure(state, now_us(ctx), self.lock_interval);
-        // `RedisWrapper.hset` dengan kunci `None`: no-op (kunci kosong tetap ditulis, seperti upstream).
+        // `RedisWrapper.hset` with the key `None`: a no-op (an empty key is still written, as upstream).
         let Some(key) = self.key.as_deref() else {
             return Ok(());
         };
@@ -129,7 +130,7 @@ impl LoginAttemptTracker {
         Ok(())
     }
 
-    /// `LoginAttemptTracker.add_success_attempt()` (618-621): hapus count lalu waktu.
+    /// `LoginAttemptTracker.add_success_attempt()` (618-621): deletes the count, then the time.
     pub async fn add_success_attempt(&self, ctx: &mut Ctx) -> FrappeResult<()> {
         let Some(key) = self.key.as_deref() else {
             return Ok(());
@@ -141,13 +142,13 @@ impl LoginAttemptTracker {
     }
 }
 
-/// Waktu sekarang dalam mikrodetik epoch UTC dari jam request (D-2; `FixedClock` di uji).
+/// The current time in microseconds since the UTC epoch from the request clock (D-2; `FixedClock` in tests).
 fn now_us(ctx: &Ctx) -> i64 {
     let nanos = ctx.clock.now_utc().unix_timestamp_nanos();
     i64::try_from(nanos.div_euclid(1000)).unwrap_or(i64::MAX)
 }
 
-/// Bagian murni `is_user_allowed`: ditolak bila waktu ada, `time + lock_interval > now`, dan `count > max`.
+/// The pure part of `is_user_allowed`: rejected if there is a time, `time + lock_interval > now`, and `count > max`.
 pub fn is_allowed(
     state: AttemptState,
     now_us: i64,
@@ -162,8 +163,8 @@ pub fn is_allowed(
     !locked
 }
 
-/// Bagian murni `add_failure_attempt`: (waktu kegagalan pertama, count) yang ditulis. `not (time and count)` (count
-/// 0 juga falsy) memulai dari `(now, 0)`.
+/// The pure part of `add_failure_attempt`: the (time of the first failure, count) to write. `not (time and count)` (a
+/// count of 0 is falsy too) starts from `(now, 0)`.
 pub fn next_failure(state: AttemptState, now_us: i64, lock_interval_secs: i64) -> (i64, i64) {
     let (first, count) = match (state.first_failed_us, state.count) {
         (Some(t), Some(c)) if c != 0 => (t, c),
@@ -177,9 +178,9 @@ pub fn next_failure(state: AttemptState, now_us: i64, lock_interval_secs: i64) -
 }
 
 /// `auth.py:get_login_attempt_tracker(key, raise_locked_exception=True)` (516-539). System Settings
-/// `allow_consecutive_login_attempts` > 0 mengaktifkan cek kunci dengan `allow_login_after_fail` detik; selain itu
-/// bawaan kelas (3, 300) tanpa cek kunci. Terkunci: `frappe.throw(..., frappe.SecurityException)`, yaitu HTTP 500
-/// (`SecurityException` tanpa `http_status_code`) dengan `_server_messages`, tanpa Error Log (`skip_error_log`).
+/// `allow_consecutive_login_attempts` > 0 turns on the lock check with `allow_login_after_fail` seconds; otherwise the
+/// class defaults (3, 300) without a lock check. Locked: `frappe.throw(..., frappe.SecurityException)`, i.e. HTTP 500
+/// (`SecurityException` without `http_status_code`) with `_server_messages`, without an Error Log (`skip_error_log`).
 pub async fn get_login_attempt_tracker(
     ctx: &mut Ctx,
     key: Option<&str>,
@@ -204,9 +205,10 @@ pub async fn get_login_attempt_tracker(
     Ok(tracker)
 }
 
-/// `utils/password.py:delete_login_failed_cache(user)`: hanya `hdel login_failed_count` (waktu kegagalan pertama
-/// tetap). Dipanggil `check_password(..., delete_tracker_cache=True)` (`verify_password`, `update_password` dengan
-/// `old_password`; S18). Efeknya sama dengan reset karena [`next_failure`] mulai dari `(now, 0)` bila count kosong.
+/// `utils/password.py:delete_login_failed_cache(user)`: only `hdel login_failed_count` (the time of the first failure
+/// stays). Called by `check_password(..., delete_tracker_cache=True)` (`verify_password`, `update_password` with
+/// `old_password`; S18). The effect equals a reset because [`next_failure`] starts from `(now, 0)` when the count is
+/// empty.
 pub async fn delete_login_failed_cache(ctx: &Ctx, user: &str) -> FrappeResult<()> {
     ctx.site.cache.hdel(COUNT_HASH, &[user]).await?;
     Ok(())
@@ -222,10 +224,11 @@ mod tests {
     use std::sync::Arc;
     use time::macros::datetime;
 
-    /// Aturan A9 (K-M5-9) di jalur gagal (usulan G3-fix-b, review G3 bagian 4.5): saat di-drop, juga ketika uji panik
-    /// sebelum pembersihan biasanya, penjaga menghapus semua kunci `<prefix>|*` di Redis `url` (pola penjaga `Work`
-    /// di `karat-cli/tests/backup_restore.rs`). Klien Redis baru di thread dan runtime sendiri: klien uji terikat ke
-    /// runtime uji, dan runtime `current_thread` itu tertahan sampai drop ini selesai.
+    /// Rule A9 (K-M5-9) on the failure path (proposed by G3-fix-b, review G3 section 4.5): on drop, also when a test
+    /// panics before its normal cleanup, the guard deletes all `<prefix>|*` keys in the Redis at `url` (the pattern of
+    /// the `Work` guard in `karat-cli/tests/backup_restore.rs`). A new Redis client on its own thread and runtime: the
+    /// test's client is bound to the test runtime, and that `current_thread` runtime is blocked until this drop is
+    /// done.
     pub(crate) struct A9Keys {
         url: String,
         prefix: String,
@@ -259,21 +262,25 @@ mod tests {
             })
             .join();
             if !matches!(done, Ok(Ok(_))) {
-                eprintln!("A9: kunci Redis {}|* tidak terhapus: {done:?}", self.prefix);
+                eprintln!(
+                    "A9: Redis keys {}|* were not deleted: {done:?}",
+                    self.prefix
+                );
             }
         }
     }
 
-    /// Uji negatif A9 (usulan G3-fix-b): uji yang panik sesudah menulis kunci berprefiks acak tidak meninggalkan
-    /// kuncinya di Redis Karat bersama bila memegang [`A9Keys`]; tanpa penjaga kuncinya tertinggal (bukti uji ini
-    /// menangkap jalur gagal). Panik terjadi di dalam runtime `current_thread`, sama dengan `#[tokio::test]`.
+    /// Negative test of A9 (proposed by G3-fix-b): a test that panics after writing keys with a random prefix does not
+    /// leave its keys in Karat's shared Redis if it holds [`A9Keys`]; without the guard the keys stay (proof that this
+    /// test catches the failure path). The panic happens inside a `current_thread` runtime, the same as
+    /// `#[tokio::test]`.
     #[test]
-    fn a9_penjaga_membuang_kunci_saat_uji_panik() {
+    fn a9_guard_drops_keys_when_test_panics() {
         let Some(url) = std::env::var("KARAT_TEST_REDIS")
             .ok()
             .filter(|u| !u.is_empty())
         else {
-            eprintln!("KARAT_TEST_REDIS tidak diset, uji A9 dilewati");
+            eprintln!("KARAT_TEST_REDIS is not set, A9 test skipped");
             return;
         };
         let on_runtime = |url: String, prefix: String, guarded: bool, panic: bool| {
@@ -289,7 +296,7 @@ mod tests {
                     let cache = karat_core::cache::SiteCache::new(backend, &prefix);
                     if panic {
                         assert!(cache.raw_set_nx_ex("a9", "1", 300).await.unwrap());
-                        panic!("panik sengaja sebelum pembersihan biasa (uji A9)");
+                        panic!("deliberate panic before the normal cleanup (A9 test)");
                     }
                     cache
                         .backend()
@@ -308,7 +315,7 @@ mod tests {
                 u8::from(guarded)
             );
             let died = on_runtime(url.clone(), prefix.clone(), guarded, true);
-            assert!(died.is_err(), "uji tiruan harus panik");
+            assert!(died.is_err(), "the mock test must panic");
             let left = on_runtime(url.clone(), prefix.clone(), false, false).unwrap();
             assert_eq!(left, usize::from(!guarded), "guarded={guarded}");
             drop(A9Keys::new(&url, &prefix));
@@ -355,24 +362,26 @@ mod tests {
         }
     }
 
-    /// Bukti oracle `docs/m5/auth.md` 3.3: (10, 60) count 10 boleh, 11 terkunci pada 0 dan 59 detik, lepas pada 61.
+    /// Oracle evidence `docs/m5/auth.md` 3.3: (10, 60) count 10 is allowed, 11 is locked at 0 and 59 seconds, released
+    /// at 61.
     #[test]
-    fn ambang_10_11_dan_jendela_59_61() {
+    fn threshold_10_11_and_window_59_61() {
         let t0 = 1_000 * S;
         assert!(is_allowed(st(Some(10), Some(t0)), t0, 10, 60));
         assert!(!is_allowed(st(Some(11), Some(t0)), t0, 10, 60));
         assert!(!is_allowed(st(Some(11), Some(t0)), t0 + 59 * S, 10, 60));
         assert!(is_allowed(st(Some(11), Some(t0)), t0 + 61 * S, 10, 60));
-        // Tepat di batas: `time + interval > now` salah, jadi boleh.
+        // Exactly at the limit: `time + interval > now` is false, so allowed.
         assert!(is_allowed(st(Some(11), Some(t0)), t0 + 60 * S, 10, 60));
-        // Tanpa waktu atau tanpa count: boleh.
+        // Without a time or without a count: allowed.
         assert!(is_allowed(st(Some(99), None), t0, 10, 60));
         assert!(is_allowed(st(None, Some(t0)), t0, 10, 60));
     }
 
-    /// `add_failure_attempt`: count naik di jendela sejak kegagalan pertama (waktu tidak bergeser), reset sesudahnya.
+    /// `add_failure_attempt`: the count goes up in the window since the first failure (the time does not move), reset
+    /// after it.
     #[test]
-    fn kegagalan_berikut_dan_reset_jendela() {
+    fn next_failure_and_window_reset() {
         let t0 = 5_000 * S;
         assert_eq!(next_failure(st(None, None), t0, 60), (t0, 1));
         assert_eq!(
@@ -387,7 +396,7 @@ mod tests {
             next_failure(st(Some(5), Some(t0)), t0 + 61 * S, 60),
             (t0 + 61 * S, 1)
         );
-        // Count kosong atau 0 (falsy) memulai dari sekarang walau waktu lama masih ada.
+        // An empty or 0 (falsy) count starts from now even if an old time is still there.
         assert_eq!(
             next_failure(st(None, Some(t0)), t0 + 10 * S, 60),
             (t0 + 10 * S, 1)
@@ -396,14 +405,14 @@ mod tests {
             next_failure(st(Some(0), Some(t0)), t0 + 10 * S, 60),
             (t0 + 10 * S, 1)
         );
-        // lock_interval 0: setiap kegagalan memulai jendela baru.
+        // lock_interval 0: every failure starts a new window.
         assert_eq!(next_failure(st(Some(3), Some(t0)), t0, 0), (t0, 1));
     }
 
-    /// Alur penuh dengan `FixedClock` dan cache memori: 11 kegagalan dalam 60 detik mengunci, percobaan yang
-    /// ditolak tidak menambah count, jendela lewat membuka, sukses menghapus kedua field.
+    /// The full flow with `FixedClock` and an in-memory cache: 11 failures within 60 seconds lock, a rejected attempt
+    /// does not increase the count, the end of the window unlocks, success deletes both fields.
     #[tokio::test]
-    async fn alur_kunci_fixed_clock() {
+    async fn lockout_flow_fixed_clock() {
         let clock = Arc::new(FixedClock::new(datetime!(2026-12-14 00:00 UTC)));
         let settings = [
             ("allow_consecutive_login_attempts", 10),
@@ -417,7 +426,7 @@ mod tests {
             t.add_failure_attempt(&mut ctx).await.unwrap();
             clock.advance(time::Duration::seconds(1));
         }
-        // Percobaan ke-12 (11 detik sesudah kegagalan pertama): SecurityException 500 dengan pesan Frappe.
+        // The 12th attempt (11 seconds after the first failure): SecurityException 500 with the Frappe message.
         let err = get_login_attempt_tracker(&mut ctx, Some("u@example.com"), true)
             .await
             .err()
@@ -432,19 +441,23 @@ mod tests {
         );
         let tracker = LoginAttemptTracker::new(Some("u@example.com"), 10, 60);
         let state = tracker.state(&ctx).await.unwrap();
-        assert_eq!(state.count, Some(11), "ditolak tidak menambah count");
-        // raise_locked_exception=False tidak melempar.
+        assert_eq!(
+            state.count,
+            Some(11),
+            "a rejected attempt does not increase count"
+        );
+        // raise_locked_exception=False does not raise.
         assert!(
             get_login_attempt_tracker(&mut ctx, Some("u@example.com"), false)
                 .await
                 .is_ok()
         );
-        // 59 detik sejak kegagalan pertama: masih terkunci; 61: lepas.
+        // 59 seconds since the first failure: still locked; 61: released.
         clock.set(datetime!(2026-12-14 00:00:59 UTC));
         assert!(!tracker.is_user_allowed(&mut ctx).await.unwrap());
         clock.set(datetime!(2026-12-14 00:01:01 UTC));
         assert!(tracker.is_user_allowed(&mut ctx).await.unwrap());
-        // Kegagalan sesudah jendela: count kembali 1, waktu = sekarang.
+        // A failure after the window: the count is 1 again, the time = now.
         tracker.add_failure_attempt(&mut ctx).await.unwrap();
         let state = tracker.state(&ctx).await.unwrap();
         assert_eq!(state.count, Some(1));
@@ -452,7 +465,7 @@ mod tests {
             state.first_failed_us,
             Some(datetime!(2026-12-14 00:01:01 UTC).unix_timestamp() * S)
         );
-        // Sukses menghapus kedua field; kunci lain tidak tersentuh.
+        // Success deletes both fields; other keys are not touched.
         let other = LoginAttemptTracker::new(Some("203.0.113.77"), 10, 60);
         other.add_failure_attempt(&mut ctx).await.unwrap();
         tracker.add_success_attempt(&mut ctx).await.unwrap();
@@ -460,9 +473,9 @@ mod tests {
         assert_eq!(other.state(&ctx).await.unwrap().count, Some(1));
     }
 
-    /// `allow_consecutive_login_attempts` = 0: tanpa cek kunci, tetapi tracker tetap menulis dengan bawaan (3, 300).
+    /// `allow_consecutive_login_attempts` = 0: no lock check, but the tracker still writes with the defaults (3, 300).
     #[tokio::test]
-    async fn tracking_mati_tetap_menulis() {
+    async fn disabled_tracking_still_writes() {
         let clock = Arc::new(FixedClock::new(datetime!(2026-12-14 00:00 UTC)));
         let mut ctx = ctx_with(&[("allow_login_after_fail", 60)], clock.clone(), None);
         for _ in 0..20 {
@@ -474,17 +487,17 @@ mod tests {
             clock.advance(time::Duration::seconds(10));
         }
         let t = LoginAttemptTracker::new(Some("x@example.com"), 3, 300);
-        // 20 kegagalan dalam 200 detik (< 300): count 20, tidak pernah ditolak.
+        // 20 failures within 200 seconds (< 300): count 20, never rejected.
         assert_eq!(t.state(&ctx).await.unwrap().count, Some(20));
-        // Jendela bawaan 300 detik: kegagalan pada detik 310 sejak yang pertama memulai ulang.
+        // The default window of 300 seconds: a failure at second 310 since the first one starts over.
         clock.set(datetime!(2026-12-14 00:05:10 UTC));
         t.add_failure_attempt(&mut ctx).await.unwrap();
         assert_eq!(t.state(&ctx).await.unwrap().count, Some(1));
     }
 
-    /// Kunci `None`: baca kosong, tulis no-op; `delete_login_failed_cache` hanya menghapus count.
+    /// Key `None`: reads are empty, writes are no-ops; `delete_login_failed_cache` only deletes the count.
     #[tokio::test]
-    async fn kunci_none_dan_hapus_count_saja() {
+    async fn none_key_and_delete_count_only() {
         let clock = Arc::new(FixedClock::new(datetime!(2026-12-14 00:00 UTC)));
         let mut ctx = ctx_with(&[], clock, None);
         let none = LoginAttemptTracker::new(None, 3, 300);
@@ -492,7 +505,7 @@ mod tests {
         none.add_success_attempt(&mut ctx).await.unwrap();
         assert_eq!(none.state(&ctx).await.unwrap(), AttemptState::default());
         assert!(none.is_user_allowed(&mut ctx).await.unwrap());
-        // Kunci kosong: hget mengembalikan None (kunci falsy) walau hset menulis.
+        // Empty key: hget returns None (falsy key) although hset writes.
         let empty = LoginAttemptTracker::new(Some(""), 3, 300);
         empty.add_failure_attempt(&mut ctx).await.unwrap();
         empty.add_failure_attempt(&mut ctx).await.unwrap();
@@ -504,12 +517,12 @@ mod tests {
             .unwrap();
         let state = u.state(&ctx).await.unwrap();
         assert_eq!(state.count, None);
-        assert!(state.first_failed_us.is_some(), "waktu tidak dihapus");
+        assert!(state.first_failed_us.is_some(), "the time is not deleted");
     }
 
-    /// Kontrak `for_user_and_ip`: IP dicek lebih dulu; IP terkunci melempar walau user bersih.
+    /// The `for_user_and_ip` contract: the IP is checked first; a locked IP raises even if the user is clean.
     #[tokio::test]
-    async fn for_user_and_ip_ip_lebih_dulu() {
+    async fn for_user_and_ip_checks_ip_first() {
         let clock = Arc::new(FixedClock::new(datetime!(2026-12-14 00:00 UTC)));
         let settings = [
             ("allow_consecutive_login_attempts", 2),
@@ -533,16 +546,16 @@ mod tests {
         assert_eq!(err.exc, ExcType::SecurityException);
     }
 
-    /// Redis Karat nyata (`KARAT_TEST_REDIS`): dua `Site` dengan koneksi Redis terpisah (padanan dua proses Karat)
-    /// berbagi hash `login_failed_*` per prefix DB; kegagalan berselang-seling mengunci di keduanya, sukses di satu
-    /// proses membuka di proses lain. Prefix acak per uji, dihapus sesudahnya.
+    /// Karat's real Redis (`KARAT_TEST_REDIS`): two `Site`s with separate Redis connections (the equivalent of two
+    /// Karat processes) share the `login_failed_*` hashes per DB prefix; alternating failures lock in both, a success
+    /// in one process unlocks the other. A random prefix per test, deleted afterwards.
     #[tokio::test]
-    async fn redis_nyata_dua_site_berbagi_tracker() {
+    async fn real_redis_two_sites_share_tracker() {
         let Some(url) = std::env::var("KARAT_TEST_REDIS")
             .ok()
             .filter(|u| !u.is_empty())
         else {
-            eprintln!("KARAT_TEST_REDIS tidak diset, uji Redis dilewati");
+            eprintln!("KARAT_TEST_REDIS is not set, Redis test skipped");
             return;
         };
         let db = format!("karat_test_tracker_{}", std::process::id());
@@ -596,10 +609,11 @@ mod tests {
         sa.cache.delete_pattern("*").await.unwrap();
     }
 
-    /// Dua `Ctx` (dua "proses") yang berbagi backend cache: kegagalan dari keduanya dihitung bersama, dan kunci yang
-    /// dicapai di satu `Ctx` menolak login di `Ctx` lain (uji dua proses nyata: `tests/auth_db.rs`).
+    /// Two `Ctx`s (two "processes") that share a cache backend: failures from both are counted together, and a lock
+    /// reached in one `Ctx` rejects the login in the other `Ctx` (the test with two real processes:
+    /// `tests/auth_db.rs`).
     #[tokio::test]
-    async fn dua_ctx_berbagi_cache() {
+    async fn two_ctx_share_cache() {
         let clock = Arc::new(FixedClock::new(datetime!(2026-12-14 00:00 UTC)));
         let settings = [
             ("allow_consecutive_login_attempts", 10),

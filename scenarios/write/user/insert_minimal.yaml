@@ -1,14 +1,15 @@
-# Insert User minimal (M5 S17, FR-DESK-9; docs/m5/users.md 2.2, plan.md 3.2 S17): frappe.client.insert User dengan
-# email bercampur huruf besar dan spasi (user.py:autoname -> email.strip().lower(), validate_email_address), tanpa
-# role -> Website User (set_system_user), username dari scrub(first_name), full_name, send_welcome_email bawaan 1:
-# tanpa Email Account keluar send_password_notification menangkap OutgoingEmailError -> alert + Error Log "Unable to
-# send new password notification" (reset_password_key tetap ditulis lewat db_set + Version), on_update:
-# share_with_self (DocShare read/write/share), Notification Settings, create_contact lewat antrean
-# (enqueue_after_commit, worker). getdoc sesudahnya: __onload.all_modules, active_sessions kosong (User lain), docinfo.
-# reset_password_key (sha256 kunci acak, user.py:reset_password) dan social_logins[0].userid
-# (set_frappe_social_login_userid, generate_hash(length=39)) acak per run, jadi body dibandingkan per key selain
-# keduanya; dbdiff memaskernya lewat bagian User scenarios/write/dbdiff.yaml. Karat dulu 501 (S-DOC-12 controller
-# User). reset: menulis User, Has Role, DocShare, Notification Settings, Contact, Version, Error Log (MyISAM).
+# Minimal User insert (M5 S17, FR-DESK-9; docs/m5/users.md 2.2, plan.md 3.2 S17): frappe.client.insert User with an
+# email with mixed upper case and spaces (user.py:autoname -> email.strip().lower(), validate_email_address), without
+# roles -> Website User (set_system_user), username from scrub(first_name), full_name, send_welcome_email default 1:
+# without an outgoing Email Account send_password_notification catches OutgoingEmailError -> alert + Error Log "Unable
+# to send new password notification" (reset_password_key is still written through db_set + Version), on_update:
+# share_with_self (DocShare read/write/share), Notification Settings, create_contact through the queue
+# (enqueue_after_commit, worker). getdoc after it: __onload.all_modules, empty active_sessions (another User), docinfo.
+# reset_password_key (sha256 of a random key, user.py:reset_password) and social_logins[0].userid
+# (set_frappe_social_login_userid, generate_hash(length=39)) are random per run, so the body is compared per key except
+# for these two; dbdiff masks them through the User section of scenarios/write/dbdiff.yaml. Karat used to answer 501
+# (S-DOC-12 User controller). reset: writes User, Has Role, DocShare, Notification Settings, Contact, Version, Error Log
+# (MyISAM).
 name: write/user/insert_minimal
 as: Administrator
 milestone: M5
@@ -18,7 +19,7 @@ headers:
   X-Frappe-CMD: ""
   X-Requested-With: XMLHttpRequest
 steps:
-  - name: insert User minimal (email strip lower, Website User, email sambutan gagal)
+  - name: insert minimal User (email strip lower, Website User, welcome email fails)
     request:
       method: POST
       path: /api/method/frappe.client.insert
@@ -26,10 +27,10 @@ steps:
       json:
         doc: { doctype: User, email: "  S17-Min@Example.com ", first_name: "S17 Minimal" }
     expect_same: ["status", "body.message.$keys", "body.message.name", "body.message.owner", "body.message.creation", "body.message.modified", "body.message.modified_by", "body.message.docstatus", "body.message.idx", "body.message.enabled", "body.message.email", "body.message.first_name", "body.message.last_name", "body.message.full_name", "body.message.username", "body.message.language", "body.message.time_zone", "body.message.send_welcome_email", "body.message.unsubscribed", "body.message.mute_sounds", "body.message.desk_theme", "body.message.code_editor_type", "body.message.search_bar", "body.message.notifications", "body.message.show_my_space", "body.message.dock_mode", "body.message.bulk_actions", "body.message.view_switcher", "body.message.form_sidebar", "body.message.form_navigation_buttons", "body.message.timeline", "body.message.dashboard", "body.message.show_absolute_datetime_in_timeline", "body.message.report_split_view", "body.message.new_password", "body.message.logout_all_sessions", "body.message.last_reset_password_key_generated_on", "body.message.document_follow_notify", "body.message.document_follow_frequency", "body.message.follow_created_documents", "body.message.follow_commented_documents", "body.message.follow_liked_documents", "body.message.follow_assigned_documents", "body.message.follow_shared_documents", "body.message.thread_notify", "body.message.send_me_a_copy", "body.message.send_read_receipt", "body.message.allowed_in_mentions", "body.message.simultaneous_sessions", "body.message.login_after", "body.message.user_type", "body.message.login_before", "body.message.bypass_restrict_ip_check_if_2fa_enabled", "body.message.api_key", "body.message.api_secret", "body.message.onboarding_status", "body.message.doctype", "body.message.role_profiles", "body.message.roles", "body.message.block_modules", "body.message.user_emails", "body.message.defaults", "body.message.active_sessions", "body.message.social_logins.$len", "body.message.social_logins[0].$keys", "body.message.social_logins[0].provider", "body.message.social_logins[0].name", "body._server_messages"]
-    # Job create_contact (`user.py:User.on_update`, `frappe.enqueue(..., enqueue_after_commit=True)`) ditunggu di sini:
-    # `settle` menunggu antrean RQ oracle dan antrean Karat idle sesudah request langkah ini
-    # (`runner.rs:wait_oracle_jobs`), sedangkan request langkah berikut tidak menunggu sendiri; tanpa ini GET Contact
-    # berlomba dengan worker (gerbang flake G3, run `full` 20261218T160317Z: oracle 0 baris, Karat 1).
+    # The create_contact job (`user.py:User.on_update`, `frappe.enqueue(..., enqueue_after_commit=True)`) is waited for
+    # here: `settle` waits until the oracle's RQ queue and Karat's queue are idle after the request of this step
+    # (`runner.rs:wait_oracle_jobs`), while the request of the next step does not wait by itself; without this GET
+    # Contact races with the worker (flake gate G3, run `full` 20261218T160317Z: oracle 0 rows, Karat 1).
     db_check:
       - { table: tabContact, where: "user = 's17-min@example.com'", settle: 5000 }
       - table: tabUser
@@ -40,7 +41,7 @@ steps:
       - { table: tabNotification Settings, where: "name = 's17-min@example.com'" }
       - { table: tabError Log, where: "reference_name = 's17-min@example.com'", columns: [method, reference_doctype, reference_name, seen, owner] }
 
-  - name: Contact dari job create_contact
+  - name: Contact from the create_contact job
     request:
       method: GET
       path: /api/method/frappe.client.get_list
@@ -50,7 +51,7 @@ steps:
       - { table: tabContact, where: "user = 's17-min@example.com'", settle: 5000 }
       - { table: tabContact Email, where: "email_id = 's17-min@example.com'", settle: 5000 }
 
-  - name: getdoc User baru (__onload.all_modules, active_sessions kosong)
+  - name: getdoc of the new User (__onload.all_modules, active_sessions empty)
     request:
       method: GET
       path: /api/method/frappe.desk.form.load.getdoc

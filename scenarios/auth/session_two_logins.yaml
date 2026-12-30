@@ -1,13 +1,13 @@
-# Dua sesi user yang sama (sessions.py:Session.start, get_session_data, delete_session; auth.py:
-# LoginManager.clear_active_sessions): deny_multiple_sessions mati di oracle, jadi login kedua tidak menghapus sesi
-# pertama; keduanya dilayani dari hash Redis session (field sha256(sid)) dan logout satu sesi hanya menghapus
-# field dan baris tabSessions miliknya.
+# Two sessions of the same user (sessions.py:Session.start, get_session_data, delete_session; auth.py:
+# LoginManager.clear_active_sessions): deny_multiple_sessions is off on the oracle, so the second login does not delete
+# the first session; both are served from the Redis hash session (field sha256(sid)), and the logout of one session
+# deletes only its own field and tabSessions row.
 name: auth/session_two_logins
 milestone: M2
 headers:
   Accept: application/json
 steps:
-  - name: login pertama user_perm
+  - name: first login user_perm
     request:
       method: POST
       path: /api/method/login
@@ -16,7 +16,7 @@ steps:
     capture:
       sid1: { path: cookies.sid, secret: SIDA }
 
-  - name: login kedua user_perm
+  - name: second login user_perm
     request:
       method: POST
       path: /api/method/login
@@ -25,14 +25,14 @@ steps:
     capture:
       sid2: { path: cookies.sid, secret: SIDB }
 
-  - name: sesi pertama masih hidup
+  - name: first session is still alive
     request:
       method: GET
       path: /api/method/frappe.auth.get_logged_user
       headers: { Cookie: "sid=${sid1}" }
     expect_same: [status, raw, headers.set-cookie]
 
-  - name: logout sesi pertama
+  - name: logout of the first session
     request:
       method: POST
       path: /api/method/logout
@@ -41,21 +41,21 @@ steps:
     db_check:
       - { table: tabSessions, where: "user = 'user_perm@example.com' and sid in (sha2('${sid1}', 256), sha2('${sid2}', 256))", columns: [user, status] }
 
-  - name: sesi pertama sudah kedaluwarsa (session_expired)
+  - name: first session has expired (session_expired)
     request:
       method: GET
       path: /api/method/ping
       headers: { Cookie: "sid=${sid1}" }
     expect_same: [status, raw, headers.set-cookie]
 
-  - name: sesi kedua tetap hidup
+  - name: second session stays alive
     request:
       method: GET
       path: /api/method/frappe.auth.get_logged_user
       headers: { Cookie: "sid=${sid2}" }
     expect_same: [status, raw, headers.set-cookie]
 
-  - name: sid pertama lewat parameter juga kedaluwarsa, method non-guest 401
+  - name: first sid through the parameter has also expired, non-guest method 401
     request:
       method: GET
       path: /api/method/frappe.auth.get_logged_user
@@ -63,7 +63,7 @@ steps:
       headers: { Cookie: "sid=${sid2}" }
     expect_same: [status, raw, headers.set-cookie]
 
-  - name: logout sesi kedua
+  - name: logout of the second session
     request:
       method: POST
       path: /api/method/logout

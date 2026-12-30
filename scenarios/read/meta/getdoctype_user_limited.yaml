@@ -1,7 +1,7 @@
-# getdoctype sebagai user_limited (desk/form/load.py:getdoctype tanpa cek permission, perm.md 2.12): meta bundle
-# sama dengan Administrator kecuali masked_fields (Meta.get_masked_fields per session user, parenttype induk
-# untuk child) dan __kanban_column_fields (FormMeta.load_kanban_column_fields lewat frappe.get_list dengan
-# permission). DocType tanpa hak baca tetap 200.
+# getdoctype as user_limited (desk/form/load.py:getdoctype without a permission check, perm.md 2.12): the meta bundle is
+# the same as for Administrator except masked_fields (Meta.get_masked_fields per session user, parenttype of the parent
+# for a child) and __kanban_column_fields (FormMeta.load_kanban_column_fields through frappe.get_list with
+# permissions). A DocType without read rights is still 200.
 name: read/meta/getdoctype_user_limited
 as: user_limited@example.com
 milestone: M2
@@ -17,21 +17,21 @@ steps:
       query: { doctype: KT Simple }
     expect_same: [status, body.docs]
 
-  - name: KT Types beserta child KT Types Tag (masked_note di-mask untuk KT User)
+  - name: KT Types with child KT Types Tag (masked_note is masked for KT User)
     request:
       method: GET
       path: /api/method/frappe.desk.form.load.getdoctype
       query: { doctype: KT Types }
     expect_same: [status, body.docs]
 
-  - name: KT Parent dengan child KT Child
+  - name: KT Parent with child KT Child
     request:
       method: GET
       path: /api/method/frappe.desk.form.load.getdoctype
       query: { doctype: KT Parent }
     expect_same: [status, body.docs]
 
-  - name: Error Log tanpa hak baca tetap 200
+  - name: Error Log without read permission still 200
     request:
       method: GET
       path: /api/method/frappe.desk.form.load.getdoctype

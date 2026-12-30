@@ -1,0 +1,68 @@
+# FR-DESK-13, S-WWW-12 (b) (S14, M6): `/printview` (`www/printview.py:get_context`) and `/<DocType>/<name>`
+# (`website/page_renderers/print_page.py:PrintPage`). A page that succeeds adds one Access Log through the queue
+# `deferred_insert`, so this file is `isolation: reset` (M6-D5 b).
+name: write/print/printview
+as: Administrator
+milestone: M6
+isolation: reset
+oracle: oe
+headers:
+  Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"
+vars:
+  lim: "token ktlimitedkey001:ktlimitedsec001"
+steps:
+  - name: standard format
+    request: { method: GET, path: /printview, query: { doctype: KT Parent, name: KTP-00005 } }
+    expect_same: [status, raw, headers.content-type, headers.cache-control, headers.x-page-name, headers.x-from-cache, headers.link]
+    redis_check:
+      - { key: "insert_queue_for_Access Log", delta: 1 }
+  - name: all Desk arguments
+    request:
+      method: GET
+      path: /printview
+      query: { doctype: KT Submittable, name: KTS-00004, format: Standard, no_letterhead: "0", letterhead: kt4-letter-head, settings: '{"page_orientation": "Landscape"}', trigger_print: "1", style: Modern, pdf_generator: chrome, _lang: en }
+    expect_same: [status, raw]
+    redis_check:
+      - { key: "insert_queue_for_Access Log", delta: 1 }
+  - name: without arguments
+    request: { method: GET, path: /printview, query: { x: "<b>1</b>" } }
+    expect_same: [status, raw, headers.x-page-name]
+    redis_check:
+      - { key: "insert_queue_for_Access Log", delta: 0 }
+  - name: DocType does not exist
+    request: { method: GET, path: /printview, query: { doctype: Tidak Ada, name: x } }
+    expect_same: [status, headers.x-page-name]
+  - name: DocType name in a different case
+    request: { method: GET, path: /printview, query: { doctype: kt parent, name: KTP-00005 } }
+    expect_same: [status, headers.x-page-name]
+  - name: document does not exist
+    request: { method: GET, path: /printview, query: { doctype: KT Parent, name: tidak-ada } }
+    expect_same: [status, headers.x-page-name]
+  - name: cancelled document
+    request: { method: GET, path: /printview, query: { doctype: KT Submittable, name: KTS-00007 } }
+    expect_same: [status, raw, headers.x-page-name]
+    redis_check:
+      - { key: "insert_queue_for_Access Log", delta: 0 }
+  - name: PrintPage
+    request: { method: GET, path: /KT Simple/kt-m2-003 }
+    expect_same: [status, raw, headers.x-page-name, headers.cache-control]
+    redis_check:
+      - { key: "insert_queue_for_Access Log", delta: 1 }
+  - name: PrintPage document does not exist
+    request: { method: GET, path: /KT Simple/tidak-ada }
+    expect_same: [status, headers.x-page-name]
+  - name: PrintPage with a DocType in different letter case is not a PrintPage
+    request: { method: GET, path: /kt simple/kt-m2-003 }
+    expect_same: [status, headers.x-page-name]
+  - name: KT User
+    request: { method: GET, path: /printview, query: { doctype: KT Submittable, name: KTS-00005 }, headers: { Authorization: "${lim}", Cookie: "" } }
+    expect_same: [status, raw]
+  - name: Guest rejected
+    request: { method: GET, path: /printview, query: { doctype: KT Parent, name: KTP-00005 }, headers: { Cookie: "" } }
+    expect_same: [status, raw, headers.x-page-name]
+  - name: Guest with a wrong key
+    request: { method: GET, path: /printview, query: { doctype: KT Parent, name: KTP-00005, key: salah }, headers: { Cookie: "" } }
+    expect_same: [status, headers.x-page-name]
+  - name: Guest on PrintPage
+    request: { method: GET, path: /KT Parent/KTP-00005, headers: { Cookie: "" } }
+    expect_same: [status, raw, headers.x-page-name]

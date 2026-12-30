@@ -1,0 +1,9 @@
+# `/assets` with double slashes at the start of the path (FR-API-1; M6 S6). nginx selects the location on the normalized
+# URI (`merge_slashes`), so `//assets/...` is still a static file. Separate from `read/sdk/leading_slashes` because
+# nginx answers it, like `www/assets`; the ephemeral oracle is served by the same nginx since M6 S3b (K-M6-22).
+name: read/sdk/leading_slashes_assets
+milestone: M6
+steps:
+  - name: assets file
+    request: { method: GET, path: //assets/frappe/images/settings-gear.svg }
+    expect_same: [status, raw, headers.content-type, headers.etag]

@@ -1,15 +1,16 @@
-# Field Attach/Attach Image dan lampiran dokumen (S-DOC-17, FR-API-7, S10).
-# - `core/doctype/file/utils.py: attach_files_to_document` (339-405, hook `on_update` semua dokumen): nilai field
-#   Attach yang berubah dan berupa URL file; File tak terlampir milik user dipakai ulang lewat `frappe.db.set_value`
-#   (`attached_to_*`, `is_private` dari prefiks URL, `modified`), selain itu File baru `Home/Attachments` di-insert
-#   `ignore_permissions` (URL remote tanpa berkas; URL yang sudah terlampir ke field lain menjadi File kedua ber-
-#   `file_url` sama).
-# - `delete_doc` -> `utils/file_manager.py: remove_all(from_delete=True)` (250-268): setiap File terlampir dihapus
-#   lewat controller File (urut `creation desc`); berkas di disk hilang setelah File terakhir ber-`content_hash` sama
-#   terhapus. File dibaca per nama (daftar REST File butuh hook `get_permission_query_conditions`, S11).
-# - Oracle hidup (M4-D4 b, d): isi memuat `${uniq}` agar self-check tidak berbagi File lewat dedup `content_hash`
-#   (query File tak terlampir tanpa ORDER BY akan memilih File sisi lain); `content_hash` disamarkan `secret`. Semua
-#   dihapus lewat hapus dokumen di akhir.
+# Attach/Attach Image fields and document attachments (S-DOC-17, FR-API-7, S10).
+# - `core/doctype/file/utils.py: attach_files_to_document` (339-405, `on_update` hook of all documents): the value of an
+#   Attach field that changed and is a file URL; an unattached File owned by the user is reused through
+#   `frappe.db.set_value` (`attached_to_*`, `is_private` from the URL prefix, `modified`), otherwise a new File in
+#   `Home/Attachments` is inserted with `ignore_permissions` (a remote URL without a file; a URL that is already
+#   attached to another field becomes a second File with the same `file_url`).
+# - `delete_doc` -> `utils/file_manager.py: remove_all(from_delete=True)` (250-268): every attached File is deleted
+#   through the File controller (order `creation desc`); the file on disk is gone after the last File with the same
+#   `content_hash` is deleted. Files are read by name (the REST list of File needs the hook
+#   `get_permission_query_conditions`, S11).
+# - Live oracle (M4-D4 b, d): the content holds `${uniq}` so that the self-check does not share a File through
+#   `content_hash` dedup (the query for unattached Files without ORDER BY would pick the File of the other side);
+#   `content_hash` is masked with `secret`. All are deleted by deleting the documents at the end.
 name: write/file/attach_field
 as: Administrator
 milestone: M4
@@ -18,7 +19,7 @@ vars:
   fname: "e2e-${uniq}-af.txt"
   remote: "https://example.com/e2e-${uniq}-remote.png"
 steps:
-  - name: unggah berkas publik tanpa dokumen
+  - name: upload a public file without a document
     request:
       method: POST
       path: /api/method/upload_file
@@ -33,7 +34,7 @@ steps:
       hash: { path: body.message.content_hash, secret: HASH }
       disk: { path: body.message.file_url, regex: '^/files/(.+)$' }
 
-  - name: dokumen baru dengan field attach menautkan File tak terlampir
+  - name: new document with an attach field links the unattached File
     request:
       method: POST
       path: /api/resource/KT Attach
@@ -41,32 +42,32 @@ steps:
     expect_same: [status, body]
     capture: { d: body.data.name }
 
-  - name: File kini terlampir ke field attach
+  - name: the File is now attached to the attach field
     request: { method: GET, path: "/api/resource/File/${f}" }
     expect_same: [status, body]
 
-  - name: URL yang sama di attach_image membuat File kedua
+  - name: the same URL in attach_image creates a second File
     request:
       method: PUT
       path: /api/resource/KT Attach/${d}
       json: { attach_image: "${furl}" }
     expect_same: [status, body]
 
-  - name: URL remote di attach membuat File remote
+  - name: remote URL in attach creates a remote File
     request:
       method: PUT
       path: /api/resource/KT Attach/${d}
       json: { attach: "${remote}" }
     expect_same: [status, body]
 
-  - name: simpan ulang tanpa perubahan attach tidak menambah File
+  - name: saving again without attach changes adds no File
     request:
       method: PUT
       path: /api/resource/KT Attach/${d}
       json: { notes: "<p>e2e</p>" }
     expect_same: [status, body]
 
-  - name: getdoc attachments dan attachment_logs
+  - name: getdoc attachments and attachment_logs
     request:
       method: GET
       path: /api/method/frappe.desk.form.load.getdoc
@@ -76,7 +77,7 @@ steps:
       a0: body.docinfo.attachments[0].name
       a1: body.docinfo.attachments[1].name
 
-  - name: File kedua Home/Attachments
+  - name: second File Home/Attachments
     request: { method: GET, path: "/api/resource/File/${a1}" }
     expect_same: [status, body]
 
@@ -84,16 +85,16 @@ steps:
     request: { method: GET, path: "/api/resource/File/${a0}" }
     expect_same: [status, body]
 
-  - name: hapus dokumen menghapus semua File terlampir dan berkas
+  - name: deleting the document deletes all attached Files and the file on disk
     request: { method: DELETE, path: "/api/resource/KT Attach/${d}" }
     expect_same: [status, body]
     fs_check:
       - { path: "public/files/${disk}", absent: true }
 
-  - name: File pertama sudah tidak ada
+  - name: first File no longer exists
     request: { method: GET, path: "/api/resource/File/${f}" }
     expect_same: [status, error_shape, body]
 
-  - name: File remote sudah tidak ada
+  - name: remote File no longer exists
     request: { method: GET, path: "/api/resource/File/${a0}" }
     expect_same: [status, error_shape, body]

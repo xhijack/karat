@@ -1,17 +1,20 @@
-//! Uji integrasi `karat backup`/`restore`/`partial-restore` (FR-CLI-9, M5-D15, S21; cli.md 7.3) lewat biner `karat`.
+//! Integration tests of `karat backup`/`restore`/`partial-restore` (FR-CLI-9, M5-D15, S21; cli.md 7.3) through the
+//! `karat` binary.
 //!
-//! - `validasi_restore_golden` (tanpa DB): penolakan `[C]` cli.md 3.7 (versi header lebih baru tanpa TTY ->
-//!   `Aborted!`, header lama `Frappe 17.0.0`, tanpa `__Auth`, partial, berkas kosong, berkas tidak ada) dengan pesan
-//!   dan exit 1 persis `bench restore`; `--force` melewati konfirmasi dan galat `__Auth` lalu berlanjut ke langkah DB
-//!   (server sengaja tidak terjangkau); `partial-restore` menolak backup penuh dan jalur tidak ada.
-//! - `bolak_balik_db` (butuh `KARAT_TEST_SITES`, root MariaDB `KARAT_TEST_DB_ROOT_PASSWORD` atau
-//!   `ORACLE_DB_ROOT_PASSWORD`, biner client MariaDB, `tar`, `gpg`): backup site sumber `--with-files` -> restore ke DB
-//!   `<db sumber>_a5rt` -> `CHECKSUM TABLE` semua tabel sama kecuali `tabSingles` (cli.md 2.2 butir 5.7), berkas tar
-//!   terurai `--strip 2`; `encrypt_backup` di DB hasil -> backup `--compress` terenkripsi `gpg` (`-enc`, paket
-//!   OpenPGP, `backup_encryption_key` ditulis ke config) -> restore terenkripsi memakai kunci config -> isi sama;
-//!   backup `--include` -> `partial-restore` lulus dan `restore` menolaknya; restore terenkripsi dan `partial-restore`
-//!   membuang `<db>|karat:sched:slot:*` tanpa menyentuh kunci `karat:sched:*` lain (G3D-1, K-M5-53). DB, user (`@'%'`
-//!   dan `@<host>`), kunci Redis prefix DB uji, dan direktori kerja dihapus di awal dan akhir (aturan A9).
+//! - `golden_restore_validation` (without a DB): the rejections `[C]` of cli.md 3.7 (a newer header version without a
+//!   TTY
+//!   -> `Aborted!`, the old header `Frappe 17.0.0`, no `__Auth`, partial, empty file, missing file) with the message
+//!   and exit 1 exactly as `bench restore`; `--force` skips the confirmation and the `__Auth` error and goes on to the
+//!   DB step (the server is unreachable on purpose); `partial-restore` rejects a full backup and a missing path.
+//! - `round_trip_db` (needs `KARAT_TEST_SITES`, the MariaDB root password `KARAT_TEST_DB_ROOT_PASSWORD` or
+//!   `ORACLE_DB_ROOT_PASSWORD`, the MariaDB client binary, `tar`, `gpg`): backup of the source site `--with-files` ->
+//!   restore to the DB `<source db>_a5rt` -> `CHECKSUM TABLE` of all tables is equal except `tabSingles` (cli.md 2.2
+//!   item 5.7), the tar files are extracted with `--strip 2`; `encrypt_backup` on the resulting DB -> a `--compress`
+//!   backup encrypted with `gpg` (`-enc`, OpenPGP packet, `backup_encryption_key` written to the config) -> an
+//!   encrypted restore uses the config key -> same content; a backup with `--include` -> `partial-restore` passes and
+//!   `restore` rejects it; an encrypted restore and `partial-restore` drop `<db>|karat:sched:slot:*` without touching
+//!   other `karat:sched:*` keys (G3D-1, K-M5-53). The DB, users (`@'%'` and `@<host>`), Redis keys with the test DB
+//!   prefix, and working directory are deleted at the start and the end (rule A9).
 //!
 //! ```text
 //! KARAT_TEST_SITES=$PWD/var/sites-karat_m5s21 KARAT_TEST_DB_ROOT_PASSWORD=... \
@@ -38,7 +41,7 @@ fn have(bin: &str) -> bool {
     karat_cli::mariadb::which(bin).is_some()
 }
 
-/// Direktori kerja sementara di bawah `target/` (bukan disk root), dihapus saat drop.
+/// A temporary working directory below `target/` (not the root disk), deleted on drop.
 struct Work(PathBuf);
 
 impl Work {
@@ -86,7 +89,7 @@ fn karat(sites: &Path, site: &str, args: &[&str]) -> Out {
     }
 }
 
-/// Berkas `.sql.gz` dua member (header + isi), seperti `take_dump`.
+/// A two-member `.sql.gz` file (header + content), like `take_dump`.
 fn gz2(path: &Path, header: &str, body: &str) {
     let mut out = Vec::new();
     for part in [header, body] {
@@ -101,15 +104,15 @@ const HEADER: &str = "-- begin frappe metadata\n-- [frappe]\n-- version = 16.63.
                       metadata\n-- \n";
 
 #[test]
-fn validasi_restore_golden() {
+fn golden_restore_validation() {
     if apps().is_none() || !have("mariadb") && !have("mysql") {
-        eprintln!("dilewati: var/apps atau biner client MariaDB tidak ada");
+        eprintln!("skipped: var/apps or the MariaDB client binaries not found");
         return;
     }
     let w = Work::new("val");
     let sites = w.0.join("sites");
     std::fs::create_dir_all(sites.join("val.localhost")).unwrap();
-    // Server sengaja tidak terjangkau: langkah DB sesudah validasi gagal cepat.
+    // The server is unreachable on purpose: the DB step after the validation fails fast.
     std::fs::write(
         sites.join("val.localhost/site_config.json"),
         r#"{"db_name": "karat_s21_val_x", "db_password": "x", "db_host": "127.0.0.1", "db_port": 1}"#,
@@ -183,7 +186,7 @@ fn validasi_restore_golden() {
             )
         )
     );
-    // `--force` (opsi global): tanpa konfirmasi dan tanpa raise `__Auth`, lalu berlanjut ke koneksi root.
+    // `--force` (global option): no confirmation and no `__Auth` raise, then on to the root connection.
     let o = run(&[
         "restore",
         &f("newer.sql.gz"),
@@ -216,14 +219,14 @@ fn validasi_restore_golden() {
         o.stdout
     );
     assert!(!o.stderr.contains("InvalidDatabaseFile"), "{}", o.stderr);
-    // Kunci `locks/site_restore.lock` dan direktori site dibuat `make_site_dirs` sebelum langkah DB.
+    // The lock `locks/site_restore.lock` and the site directories that `make_site_dirs` creates before the DB step.
     assert!(sites.join("val.localhost/private/backups").is_dir());
 
     let o = run(&["partial-restore", &missing]);
     assert_eq!((o.code, o.stdout), (1, format!("Invalid path {missing}\n")));
 }
 
-/// Root MariaDB dan site sumber untuk uji DB.
+/// MariaDB root and source site for the DB tests.
 struct DbEnv {
     sites: PathBuf,
     site: String,
@@ -237,7 +240,7 @@ impl DbEnv {
         run_sql(&self.root, db, sql).unwrap()
     }
 
-    /// `CHECKSUM TABLE` semua tabel dasar (nama -> checksum).
+    /// `CHECKSUM TABLE` of all base tables (name -> checksum).
     fn checksums(&self, db: &str) -> Vec<(String, String)> {
         let names = self.sql(
             None,
@@ -265,7 +268,7 @@ impl DbEnv {
         rows
     }
 
-    /// Hapus DB tujuan, user `@'%'` dan `@<host root>`.
+    /// Deletes the target DB and the users `@'%'` and `@<host root>`.
     fn drop_dst(&self) {
         let who = self.sql(None, "select user();\n");
         let host = who
@@ -285,7 +288,7 @@ impl DbEnv {
 }
 
 fn assert_same_except_singles(a: &[(String, String)], b: &[(String, String)]) {
-    assert_eq!(a.len(), b.len(), "jumlah tabel");
+    assert_eq!(a.len(), b.len(), "number of tables");
     let diff: Vec<&String> = a
         .iter()
         .zip(b)
@@ -294,11 +297,11 @@ fn assert_same_except_singles(a: &[(String, String)], b: &[(String, String)]) {
         .collect();
     assert!(
         diff.iter().all(|t| t.as_str() == "tabSingles"),
-        "tabel beda selain tabSingles: {diff:?}"
+        "tables that differ besides tabSingles: {diff:?}"
     );
 }
 
-/// Buang kunci Redis prefix DB tujuan (aturan A9).
+/// Drops the Redis keys with the target DB prefix (rule A9).
 async fn flush_dst_redis(sites: &Path, site: &str) {
     let s = karat_db::Sites::new(sites.to_owned());
     if let Ok(site) = s.get(site).await {
@@ -306,9 +309,9 @@ async fn flush_dst_redis(sites: &Path, site: &str) {
     }
 }
 
-/// G3D-1 (K-M5-53): tanam kunci slot scheduler dan kunci Karat lain di prefix DB tujuan (lewat cache; config uji
-/// memakai Redis Karat yang sama untuk `redis_cache` dan `redis_queue`, dicek di [`slot_queue_sama`]).
-async fn tanam_slot(sites: &Path, site: &str) {
+/// G3D-1 (K-M5-53): plants a scheduler slot key and another Karat key under the target DB prefix (through the cache;
+/// the test config uses the same Karat Redis for `redis_cache` and `redis_queue`, checked in [`same_slot_queue`]).
+async fn plant_slot(sites: &Path, site: &str) {
     let s = karat_db::Sites::new(sites.to_owned());
     let site = s.get(site).await.unwrap();
     site.cache
@@ -321,8 +324,8 @@ async fn tanam_slot(sites: &Path, site: &str) {
         .unwrap();
 }
 
-/// (slot masih ada, kunci Karat lain masih ada).
-async fn slot_tersisa(sites: &Path, site: &str) -> (bool, bool) {
+/// (the slot still exists, the other Karat key still exists).
+async fn slot_remains(sites: &Path, site: &str) -> (bool, bool) {
     let s = karat_db::Sites::new(sites.to_owned());
     let site = s.get(site).await.unwrap();
     (
@@ -337,8 +340,8 @@ async fn slot_tersisa(sites: &Path, site: &str) -> (bool, bool) {
     )
 }
 
-/// `redis_queue` (tempat `purge_slots`) sama dengan `redis_cache` (tempat [`tanam_slot`] menulis).
-fn slot_queue_sama(sites: &Path, site: &str) -> bool {
+/// `redis_queue` (where `purge_slots` works) is the same as `redis_cache` (where [`plant_slot`] writes).
+fn same_slot_queue(sites: &Path, site: &str) -> bool {
     let c = karat_core::config::site_config(sites, Some(site)).unwrap();
     c.str("redis_queue").is_some() && c.str("redis_queue") == c.str("redis_cache")
 }
@@ -357,20 +360,20 @@ fn find(dir: &Path, suffix: &str) -> String {
         .into_iter()
         .find(|n| n.ends_with(suffix))
         .map(|n| dir.join(n).to_string_lossy().into_owned())
-        .unwrap_or_else(|| panic!("tidak ada *{suffix} di {}", dir.display()))
+        .unwrap_or_else(|| panic!("no *{suffix} in {}", dir.display()))
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn bolak_balik_db() {
+async fn round_trip_db() {
     let Ok(src_sites) = std::env::var("KARAT_TEST_SITES") else {
-        eprintln!("dilewati: KARAT_TEST_SITES tidak diset");
+        eprintln!("skipped: KARAT_TEST_SITES is not set");
         return;
     };
     let Some(root_pw) = std::env::var("KARAT_TEST_DB_ROOT_PASSWORD")
         .or_else(|_| std::env::var("ORACLE_DB_ROOT_PASSWORD"))
         .ok()
     else {
-        eprintln!("dilewati: KARAT_TEST_DB_ROOT_PASSWORD/ORACLE_DB_ROOT_PASSWORD tidak diset");
+        eprintln!("skipped: KARAT_TEST_DB_ROOT_PASSWORD/ORACLE_DB_ROOT_PASSWORD is not set");
         return;
     };
     if apps().is_none()
@@ -378,7 +381,7 @@ async fn bolak_balik_db() {
         || !have("tar")
         || !have("gpg")
     {
-        eprintln!("dilewati: var/apps, mariadb-dump, tar, atau gpg tidak ada");
+        eprintln!("skipped: var/apps, mariadb-dump, tar, or gpg not found");
         return;
     }
     let site = "karat.localhost".to_owned();
@@ -431,7 +434,7 @@ async fn bolak_balik_db() {
     };
     env.drop_dst();
 
-    // 1. Backup sumber.
+    // 1. Backup of the source.
     let bk = w.0.join("bk");
     let o = karat(
         &src_sites,
@@ -467,7 +470,7 @@ async fn bolak_balik_db() {
     assert!(header.starts_with(HEADER), "{header}");
     let before = env.checksums(&src_db);
 
-    // 2. Restore ke DB tujuan.
+    // 2. Restore to the target DB.
     let o = karat(
         &dst_sites,
         &site,
@@ -507,7 +510,7 @@ async fn bolak_balik_db() {
             .exists()
     );
 
-    // 3. Backup terenkripsi (`encrypt_backup` di DB tujuan) + `--compress`, lalu restore dengan kunci config.
+    // 3. Encrypted backup (`encrypt_backup` on the target DB) + `--compress`, then restore with the config key.
     env.sql(
         Some(&dst_db),
         "update tabSingles set value = '1' where doctype = 'System Settings' and field = 'encrypt_backup';\n",
@@ -543,14 +546,14 @@ async fn bolak_balik_db() {
     assert_eq!(
         dst_conf.str("backup_encryption_key").map(str::len),
         Some(44),
-        "backup_encryption_key ditulis ke site_config.json"
+        "backup_encryption_key is written to site_config.json"
     );
     let enc_before = env.checksums(&dst_db);
-    let cek_slot = slot_queue_sama(&dst_sites, &site);
-    if cek_slot {
-        tanam_slot(&dst_sites, &site).await;
+    let check_slot = same_slot_queue(&dst_sites, &site);
+    if check_slot {
+        plant_slot(&dst_sites, &site).await;
     } else {
-        eprintln!("cek slot G3D-1 dilewati: redis_queue beda dengan redis_cache");
+        eprintln!("slot check G3D-1 skipped: redis_queue differs from redis_cache");
     }
     let o = karat(
         &dst_sites,
@@ -574,18 +577,18 @@ async fn bolak_balik_db() {
     assert_same_except_singles(&enc_before, &env.checksums(&dst_db));
     assert!(
         karat_cli::restore::is_encrypted(Path::new(&edb)).unwrap(),
-        "berkas asli dikembalikan"
+        "the original file is put back"
     );
     assert!(!Path::new(&format!("{edb}.gpg")).exists());
-    if cek_slot {
+    if check_slot {
         assert_eq!(
-            slot_tersisa(&dst_sites, &site).await,
+            slot_remains(&dst_sites, &site).await,
             (false, true),
-            "restore membuang <db>|karat:sched:slot:* saja (G3D-1)"
+            "restore drops only <db>|karat:sched:slot:* (G3D-1)"
         );
     }
 
-    // 4. Partial: `--include` -> partial-restore; restore menolak berkas partial, partial-restore menolak penuh.
+    // 4. Partial: `--include` -> partial-restore; restore rejects a partial file, partial-restore rejects a full one.
     env.sql(
         Some(&dst_db),
         "update tabSingles set value = '0' where doctype = 'System Settings' and field = 'encrypt_backup';\n",
@@ -618,16 +621,16 @@ async fn bolak_balik_db() {
         "{ph}"
     );
     let todo_before = env.checksums(&dst_db);
-    if cek_slot {
-        tanam_slot(&dst_sites, &site).await;
+    if check_slot {
+        plant_slot(&dst_sites, &site).await;
     }
     let o = karat(&dst_sites, &site, &["partial-restore", &pdb]);
     assert_eq!((o.code, o.stdout.as_str()), (0, ""), "{}", o.stderr);
-    if cek_slot {
+    if check_slot {
         assert_eq!(
-            slot_tersisa(&dst_sites, &site).await,
+            slot_remains(&dst_sites, &site).await,
             (false, true),
-            "partial-restore membuang <db>|karat:sched:slot:* saja (G3D-1)"
+            "partial-restore drops only <db>|karat:sched:slot:* (G3D-1)"
         );
     }
     assert_same_except_singles(&todo_before, &env.checksums(&dst_db));

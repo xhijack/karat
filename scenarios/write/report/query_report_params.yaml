@@ -1,0 +1,154 @@
+# FR-DESK-12 (S13, M6): filter parameters in the SQL of a Query Report (`frappe.db.sql(self.query, filters)`: `%(name)s`
+# in the pyformat style of MySQLdb). In Karat a filter value becomes a prepared statement parameter. Without filters the
+# argument is `[]`, not None, so MySQLdb still formats the query: a single `%` is always an error and `%%` always
+# becomes `%`.
+name: write/report/query_report_params
+as: Administrator
+milestone: M6
+isolation: reset
+oracle: oe
+headers:
+  Accept: application/json
+vars:
+  r: "e2e-${uniq}-qp"
+steps:
+  - name: create report with parameters
+    request:
+      method: POST
+      path: /api/resource/Report
+      json:
+        report_name: "${r}-a"
+        ref_doctype: KT Simple
+        report_type: Query Report
+        is_standard: "No"
+        query: "select name, title, qty from `tabKT Simple` where title = %(title)s and qty >= %(qty)s order by name"
+        roles: [{ role: KT User }]
+    expect_same: [status]
+  - name: text and int parameters
+    request:
+      method: POST
+      path: /api/method/frappe.desk.query_report.run
+      json: { report_name: "${r}-a", filters: { title: Alpha, qty: -100 } }
+    expect_same: [status, body]
+  - name: parameters from JSON text
+    request:
+      method: GET
+      path: /api/method/frappe.desk.query_report.run
+      query: { report_name: "${r}-a", filters: '{"title": "Beta", "qty": "0", "lebih": "diabaikan"}' }
+    expect_same: [status, body]
+  - name: parameter that holds quotes and SQL
+    request:
+      method: POST
+      path: /api/method/frappe.desk.query_report.run
+      json: { report_name: "${r}-a", filters: { title: "x' or '1'='1", qty: "0 or 1=1" } }
+    expect_same: [status, body]
+  - name: value with quotes that exists in the data
+    request:
+      method: POST
+      path: /api/method/frappe.desk.query_report.run
+      json: { report_name: "${r}-a", filters: { title: "O'Brien", qty: -2147483648 } }
+    expect_same: [status, body]
+  - name: backslash and unicode values
+    request:
+      method: POST
+      path: /api/method/frappe.desk.query_report.run
+      json: { report_name: "${r}-a", filters: { title: 'back\slash', qty: -2147483648 } }
+    expect_same: [status, body]
+  - name: null and bool
+    request:
+      method: POST
+      path: /api/method/frappe.desk.query_report.run
+      json: { report_name: "${r}-a", filters: { title: null, qty: true } }
+    expect_same: [status, body]
+  - name: float
+    request:
+      method: POST
+      path: /api/method/frappe.desk.query_report.run
+      json: { report_name: "${r}-a", filters: { title: Alpha, qty: 0.5 } }
+    expect_same: [status, body]
+  - name: parameter not sent (KeyError)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.query_report.run
+      json: { report_name: "${r}-a", filters: { title: Alpha } }
+    expect_same: [status, error_shape, body]
+    db_check:
+      - { table: tabError Log, where: "method like 'Report execution failed for: ${r}%'", columns: [owner, method, reference_doctype, reference_name, seen], settle: 3000 }
+  - name: without filters (format requires a mapping)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.query_report.run
+      query: { report_name: "${r}-a" }
+    expect_same: [status, error_shape, body]
+  - name: dict value
+    request:
+      method: POST
+      path: /api/method/frappe.desk.query_report.run
+      json: { report_name: "${r}-a", filters: { title: { a: 1 }, qty: 1 } }
+    expect_same: [status, error_shape, body]
+  - name: change to IN with a list
+    request:
+      method: PUT
+      path: "/api/resource/Report/${r}-a"
+      json: { query: "select name, qty from `tabKT Simple` where name in %(names)s order by name" }
+    expect_same: [status]
+  - name: list of three names
+    request:
+      method: POST
+      path: /api/method/frappe.desk.query_report.run
+      json: { report_name: "${r}-a", filters: { names: [kt-m2-001, kt-m2-003, "x') or ('1'='1"] } }
+    expect_same: [status, body]
+  - name: change to LIKE with a single percent sign
+    request:
+      method: PUT
+      path: "/api/resource/Report/${r}-a"
+      json: { query: "select name from `tabKT Simple` where name like 'kt-simple%' order by name" }
+    expect_same: [status]
+  - name: single percent sign without filters
+    request:
+      method: GET
+      path: /api/method/frappe.desk.query_report.run
+      query: { report_name: "${r}-a" }
+    expect_same: [status, body]
+  - name: single percent sign with filters gives a format error
+    request:
+      method: GET
+      path: /api/method/frappe.desk.query_report.run
+      query: { report_name: "${r}-a", filters: '{"a": 1}' }
+    expect_same: [status, error_shape, body]
+  - name: change to a double percent sign
+    request:
+      method: PUT
+      path: "/api/resource/Report/${r}-a"
+      json: { query: "select '50%%' as p, 7 as q /* 100%% */" }
+    expect_same: [status]
+  - name: double percent sign without filters
+    request:
+      method: GET
+      path: /api/method/frappe.desk.query_report.run
+      query: { report_name: "${r}-a" }
+    expect_same: [status, body]
+  - name: double percent sign with filters
+    request:
+      method: GET
+      path: /api/method/frappe.desk.query_report.run
+      query: { report_name: "${r}-a", filters: '{"a": 1}' }
+    expect_same: [status, body]
+  - name: change to positional %s
+    request:
+      method: PUT
+      path: "/api/resource/Report/${r}-a"
+      json: { query: "select %s as p" }
+    expect_same: [status]
+  - name: positional without filters
+    request:
+      method: GET
+      path: /api/method/frappe.desk.query_report.run
+      query: { report_name: "${r}-a" }
+    expect_same: [status, error_shape, body]
+  - name: positional with dict filters
+    request:
+      method: GET
+      path: /api/method/frappe.desk.query_report.run
+      query: { report_name: "${r}-a", filters: '{"a": 1}' }
+    expect_same: [status, error_shape, body]

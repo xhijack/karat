@@ -1,12 +1,12 @@
-# Hapus lewat tiga pintu (FR-DOC-11, FR-API-1/2/3; tahap S12, docs/m3/delete.md 2.12). `api/v1.py: delete_doc` ->
+# Delete through three doors (FR-DOC-11, FR-API-1/2/3; stage S12, docs/m3/delete.md 2.12). `api/v1.py: delete_doc` ->
 # `frappe.delete_doc(doctype, name, ignore_missing=False)`, `http_status_code = 202`, "ok"; `api/v2.py: delete_doc` ->
-# `client.py: delete_doc` (non-child -> `frappe.delete_doc(..., ignore_missing=False)`) lalu 202 "ok";
-# `frappe.client.delete` mengembalikan None (200 `{}`). `model/delete_doc.py: delete_doc`: baris induk dihapus,
+# `client.py: delete_doc` (non-child -> `frappe.delete_doc(..., ignore_missing=False)`) then 202 "ok";
+# `frappe.client.delete` returns None (200 `{}`). `model/delete_doc.py: delete_doc`: the parent row is deleted,
 # `add_to_deleted_document` (Deleted Document, `data` = `frappe.as_json(doc.as_dict())`), `insert_feed` (Comment
-# `Deleted`, `subject` "<doctype> <name>"), job `delete_dynamic_links` setelah commit (worker, M5 S10). Nama tidak ada ->
-# `DoesNotExistError` (404); DocType tidak ada -> `get_meta` `DoesNotExistError` "DocType ... not found".
-# Lewat Karat: v1 memakai `karat_doc::delete::delete_doc` (S13); v2 dan `frappe.client.delete` non-child menunggu
-# sambungan G3 (`client_write::delete_doc`, STUB S-HTTP-02).
+# `Deleted`, `subject` "<doctype> <name>"), job `delete_dynamic_links` after commit (worker, M5 S10). A missing name ->
+# `DoesNotExistError` (404); a missing DocType -> `get_meta` `DoesNotExistError` "DocType ... not found".
+# Through Karat: v1 uses `karat_doc::delete::delete_doc` (S13); v2 and non-child `frappe.client.delete` wait for the
+# G3 connection (`client_write::delete_doc`, STUB S-HTTP-02).
 name: write/delete/rest_basic
 as: Administrator
 milestone: M3
@@ -21,7 +21,7 @@ steps:
     expect_same: [status, body]
     capture: { a: body.data.name }
 
-  - name: v1 DELETE (202 ok), Deleted Document dan feed Comment
+  - name: v1 DELETE (202 ok), Deleted Document and Comment feed
     request: { method: DELETE, path: "/api/resource/KT Simple/${a}" }
     expect_same: [status, body, raw]
     db_check:
@@ -31,26 +31,26 @@ steps:
         where: "comment_type = 'Deleted' and reference_doctype = 'KT Simple' and subject = 'KT Simple ${a}'"
         settle: 5000
 
-  - name: v1 DELETE lagi (404)
+  - name: v1 DELETE again (404)
     request: { method: DELETE, path: "/api/resource/KT Simple/${a}" }
     expect_same: [status, error_shape, body, raw]
 
-  - name: v2 DELETE tidak ada (404)
+  - name: v2 DELETE does not exist (404)
     request: { method: DELETE, path: "/api/v2/document/KT Simple/${a}" }
     expect_same: [status, error_shape, body, raw]
 
-  - name: frappe.client.delete tidak ada (404)
+  - name: frappe.client.delete does not exist (404)
     request:
       method: POST
       path: /api/method/frappe.client.delete
       json: { doctype: KT Simple, name: "${a}" }
     expect_same: [status, error_shape, body, raw]
 
-  - name: v1 DELETE DocType tidak ada (404)
+  - name: v1 DELETE DocType does not exist (404)
     request: { method: DELETE, path: "/api/resource/KT Tidak Ada/${a}" }
     expect_same: [status, error_shape, body, raw]
 
-  - name: v1 insert KT Simple kedua
+  - name: v1 insert second KT Simple
     request:
       method: POST
       path: /api/resource/KT Simple
@@ -58,7 +58,7 @@ steps:
     expect_same: [status, body]
     capture: { b: body.data.name }
 
-  - name: frappe.client.delete (200 kosong)
+  - name: frappe.client.delete (200 empty)
     request:
       method: POST
       path: /api/method/frappe.client.delete
@@ -71,7 +71,7 @@ steps:
         where: "comment_type = 'Deleted' and reference_doctype = 'KT Simple' and subject = 'KT Simple ${b}'"
         settle: 5000
 
-  - name: v1 insert KT Simple ketiga
+  - name: v1 insert third KT Simple
     request:
       method: POST
       path: /api/resource/KT Simple
@@ -89,7 +89,7 @@ steps:
         where: "comment_type = 'Deleted' and reference_doctype = 'KT Simple' and subject = 'KT Simple ${c}'"
         settle: 5000
 
-  - name: frappe.client.delete lewat GET ditolak
+  - name: frappe.client.delete via GET rejected
     request:
       method: GET
       path: /api/method/frappe.client.delete

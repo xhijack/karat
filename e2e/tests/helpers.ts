@@ -1,5 +1,5 @@
-// Helper Playwright bersama (docs/m4/plan.md S4, acceptance.md 7.3). Semua spec dijalankan ke kedua target
-// (TARGET=oracle|karat); ekspektasi literal diambil dari oracle.
+// Shared Playwright helpers (docs/m4/plan.md S4, acceptance.md 7.3). All specs run against both targets
+// (TARGET=oracle|karat); literal expectations come from the oracle.
 import { execFileSync } from "node:child_process";
 import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import {
@@ -10,14 +10,18 @@ import {
   type APIResponse,
   type Browser,
   type BrowserContext,
+  type Locator,
   type Page,
 } from "@playwright/test";
 import {
   assertTargetKind,
   dbQueryArgs,
   dbQueryProblem,
+  describeOePorts,
   effectivePort as targetEffectivePort,
   isLiveOracleUrl,
+  isOePort,
+  OE_SOCKETIO_PORTS,
   targetUrl,
 } from "./target-kind.ts";
 
@@ -25,7 +29,7 @@ export type User = { usr: string; pwd: string };
 
 const TEST_PASSWORD = process.env.E2E_USER_PASSWORD ?? "Karat#Test1";
 export const ADMIN: User = { usr: "Administrator", pwd: process.env.ADMIN_PASSWORD ?? "admin" };
-// User uji fixture (CLAUDE.md): role KT User; user_perm dibatasi User Permission KT Simple.
+// Test users of the fixture (CLAUDE.md): role KT User; user_perm is restricted by a User Permission on KT Simple.
 export const USER_LIMITED: User = { usr: "user_limited@example.com", pwd: TEST_PASSWORD };
 export const USER_PERM: User = { usr: "user_perm@example.com", pwd: TEST_PASSWORD };
 export const USER_WEBSITE: User = { usr: "user_website@example.com", pwd: TEST_PASSWORD };
@@ -34,7 +38,7 @@ export type UserKey = keyof typeof USERS;
 
 export const TARGET = process.env.TARGET ?? "oracle";
 
-/** URL dasar target, sama dengan `use.baseURL` di playwright.config.ts. */
+/** Base URL of the target, the same as `use.baseURL` in playwright.config.ts. */
 export function baseUrlFor(target: string = TARGET): string {
   return targetUrl(process.env, target);
 }
@@ -44,30 +48,31 @@ function effectivePort(u: URL): string {
 }
 
 /**
- * URL browser kedua untuk spec dua proses (M4-D2 butir 2, gaps C6). Oracle: kedua browser satu URL. Karat: proses
- * kedua `KARAT_URL_B` (scripts/e2e-karat.sh, port 8023); gagal bila kosong atau menunjuk proses yang sama dengan
- * `KARAT_URL` (origin sama atau port sama: di server ini semua alias host lokal menuju proses yang sama).
+ * URL of the second browser for two-process specs (M4-D2 item 2, gaps C6). Oracle: both browsers use one URL. Karat:
+ * the second process `KARAT_URL_B` (scripts/e2e-karat.sh, port 8023); fails if it is empty or points to the same
+ * process as `KARAT_URL` (same origin or same port: on this server all local host aliases lead to the same process).
  */
 export function requireSecondProcess(): string {
   if (TARGET !== "karat") return baseUrlFor();
   const a = baseUrlFor("karat");
   const b = (process.env.KARAT_URL_B ?? "").trim();
   if (!b) {
-    throw new Error("TARGET=karat butuh KARAT_URL_B: proses Karat kedua (scripts/e2e-karat.sh, E2E_KARAT_PORT_B)");
+    throw new Error("TARGET=karat needs KARAT_URL_B: a second Karat process (scripts/e2e-karat.sh, E2E_KARAT_PORT_B)");
   }
   const ua = new URL(a);
   const ub = new URL(b);
   if (ua.origin === ub.origin || effectivePort(ua) === effectivePort(ub)) {
-    throw new Error(`KARAT_URL_B (${b}) menunjuk proses yang sama dengan KARAT_URL (${a})`);
+    throw new Error(`KARAT_URL_B (${b}) points to the same process as KARAT_URL (${a})`);
   }
   return b;
 }
 
 /**
- * Oracle hidup = port 8020 (oracle/compose.yaml, CLAUDE.md "Port"), dinilai dari URL lebih dulu (review G1 G1B-2,
- * K-M5-20): `TARGET=karat` atau `E2E_TARGET_KIND=oe` dengan URL berport 8020 tetap oracle hidup. OE
- * (`E2E_TARGET_KIND=oe`, scripts/oracle-sandbox.sh) wajib `ORACLE_URL` eksplisit berport 197NN-199NN; konfigurasi
- * kind yang tidak sah melempar galat (e2e/tests/target-kind.ts). Karat (DB pribadi yang dipulihkan) bukan oracle hidup.
+ * Live oracle = port 8020 (oracle/compose.yaml, CLAUDE.md "Port"), judged from the URL first (review G1 G1B-2,
+ * K-M5-20): `TARGET=karat` or `E2E_TARGET_KIND=oe` with a URL on port 8020 is still the live oracle. OE
+ * (`E2E_TARGET_KIND=oe`, scripts/oracle-sandbox.sh) requires an explicit `ORACLE_URL` with an OE HTTP port (M6-D6:
+ * 207NN, CI 20080 and 20095); an invalid kind configuration throws (e2e/tests/target-kind.ts). Karat (a private,
+ * restored DB) is not the live oracle.
  */
 export function isLiveOracle(url: string = baseUrlFor()): boolean {
   assertTargetKind(process.env);
@@ -75,9 +80,9 @@ export function isLiveOracle(url: string = baseUrlFor()): boolean {
 }
 
 /**
- * Token jendela oracle aktif (docs/m5/plan.md M5-D18 h butir 3, pola `scripts/harness.sh: inside_oracle_window` dan
- * `karat_difftest::fsrestore::inside_oracle_window`): env `KARAT_ORACLE_WINDOW` sama dengan `token=` di
- * `<kunci>.window` (`KARAT_ORACLE_LOCK`, bawaan `/tmp/karat-oracle.lock`) dan proses penahan `pid=` masih hidup.
+ * Active oracle window token (docs/m5/plan.md M5-D18 h item 3, as in `scripts/harness.sh: inside_oracle_window` and
+ * `karat_difftest::fsrestore::inside_oracle_window`): the env `KARAT_ORACLE_WINDOW` equals `token=` in
+ * `<lock>.window` (`KARAT_ORACLE_LOCK`, default `/tmp/karat-oracle.lock`) and the holder process `pid=` is still alive.
  */
 export function insideOracleWindow(env: Record<string, string | undefined> = process.env): boolean {
   const want = env.KARAT_ORACLE_WINDOW ?? "";
@@ -100,27 +105,27 @@ export function insideOracleWindow(env: Record<string, string | undefined> = pro
 }
 
 /**
- * Langkah yang menulis data admin atau seed (M5-D5 c dan i): hanya di run berpemulihan. Karat dan OE selalu boleh.
- * Oracle hidup (`oracle.localhost:8020`) wajib token jendela yang aktif ([`insideOracleWindow`]), bukan hanya env:
- * di luar jendela tes dilewati (`test.skip`), dan `CI=1` tanpa token jendela melempar galat supaya run CI yang mengaku
- * berpemulihan tidak diam-diam melewati langkahnya. Panggil di awal tes (atau sebelum langkah penulis).
+ * Steps that write admin data or seeds (M5-D5 c and i): only in a run with restore. Karat and OE are always allowed.
+ * The live oracle (`oracle.localhost:8020`) requires an active window token ([`insideOracleWindow`]), not just the env:
+ * outside the window the test is skipped (`test.skip`), and `CI=1` without a window token throws, so that a CI run that
+ * claims to have restore does not silently skip the step. Call it at the start of the test (or before the write step).
  */
-export function requireRestoredRun(reason = "menulis data admin (M5-D5 c)"): void {
+export function requireRestoredRun(reason = "writes admin data (M5-D5 c)"): void {
   if (!isLiveOracle()) return;
   if (insideOracleWindow()) return;
   if (process.env.CI === "1") {
     throw new Error(
-      `requireRestoredRun: CI=1 terhadap oracle hidup tanpa token jendela oracle yang aktif (KARAT_ORACLE_WINDOW); ${reason}`,
+      `requireRestoredRun: CI=1 against the live oracle without an active oracle window token (KARAT_ORACLE_WINDOW); ${reason}`,
     );
   }
-  test.skip(true, `oracle hidup di luar jendela berpemulihan: ${reason}`);
+  test.skip(true, `live oracle outside a window with restore: ${reason}`);
 }
 
 /**
- * Browser kedua (konteks baru, `baseURL` = `url`) yang sudah login sebagai `user` lewat form, untuk spec dua proses M5
- * (acceptance 1, 2, 4; docs/m5/plan.md tahap S3). Bawaan `url`: proses Karat kedua (`KARAT_URL_B`,
- * [`requireSecondProcess`]) atau URL target yang sama untuk oracle/OE. `close()` logout ([`closeSession`]) lalu menutup
- * konteks; panggil di `finally`/`afterEach`.
+ * Second browser (new context, `baseURL` = `url`) already logged in as `user` through the form, for the two-process
+ * specs of M5 (acceptance 1, 2, 4; docs/m5/plan.md stage S3). Default `url`: the second Karat process (`KARAT_URL_B`,
+ * [`requireSecondProcess`]) or the same target URL for the oracle/OE. `close()` logs out ([`closeSession`]) and then
+ * closes the context; call it in `finally`/`afterEach`.
  */
 export async function secondBrowser(
   browser: Browser,
@@ -141,10 +146,11 @@ export async function secondBrowser(
 }
 
 /**
- * Ulangi `fn` sampai tidak melempar (asersi di dalamnya lulus) atau `timeout` habis (bawaan 2000 ms, acceptance 2
- * `eventually(2000 ms)`, M5-D2), jeda `interval` (bawaan 50 ms). Latensi (ms sejak panggilan sampai `fn` lulus)
- * dicatat ke `test.info().annotations` jenis `eventually` dengan `label` (dibaca baris acceptance `scripts/ci.sh`);
- * angka tingkat tahap informatif, otoritatif hanya di jendela gerbang atau CI (M5-D11 e). Gagal = galat terakhir `fn`.
+ * Retries `fn` until it does not throw (its assertions pass) or `timeout` runs out (default 2000 ms, acceptance 2
+ * `eventually(2000 ms)`, M5-D2), with a pause of `interval` (default 50 ms). The latency (ms from the call until `fn`
+ * passes) is recorded in `test.info().annotations` with type `eventually` and `label` (read by the acceptance line of
+ * `scripts/ci.sh`); stage-level numbers are informative, authoritative only in the gate window or CI (M5-D11 e).
+ * Failure = the last error of `fn`.
  */
 export async function eventually<T>(
   fn: () => Promise<T> | T,
@@ -164,13 +170,36 @@ export async function eventually<T>(
     if (Date.now() - start >= timeout) break;
     await new Promise((r) => setTimeout(r, interval));
   }
-  test.info().annotations.push({ type: "eventually", description: `${label}\tGAGAL>${timeout}` });
+  test.info().annotations.push({ type: "eventually", description: `${label}\tFAILED>${timeout}` });
   throw last instanceof Error ? last : new Error(`eventually ${label}: ${String(last)}`);
 }
 
 /**
- * Buka list view `doctype` (`/desk/<slug>`) dan tunggu muatan pertama selesai: baris (`.list-row-container`) atau
- * keadaan kosong (`.no-result`) tampil (pola desk-slice/desk-perm-nav M4).
+ * Picks `value` in the dropdown of the Link control `control` (the element with `data-fieldname`).
+ *
+ * The focus on an empty Link control searches with an empty text at once (`form/controls/link.js`: focus handler,
+ * `on_input`), and the callback of a search waits for the filter description before it sets the list. A text typed
+ * meanwhile is searched in parallel, and if the empty search ends last, its list replaces the right one for good. So
+ * the list of the empty search must be open before the text is typed. Upstream race, the same on both targets. A
+ * control that already has a value (for example a default) does not search on focus.
+ */
+export async function pickLink(control: Locator, value: string): Promise<void> {
+  const input = control.locator("input");
+  // `div[role=option]` with `p[title=<label>]` inside (`form/controls/link.js`, Awesomplete `item`).
+  const options = control.locator(".awesomplete [role=option]");
+  const empty = (await input.inputValue()) === "";
+  await input.click();
+  if (empty) await expect(options.first()).toBeVisible();
+  await input.fill(value);
+  await options
+    .filter({ has: control.page().locator(`p[title="${value}"]`) })
+    .first()
+    .click();
+}
+
+/**
+ * Opens the list view of `doctype` (`/desk/<slug>`) and waits for the first load: rows (`.list-row-container`) or the
+ * empty state (`.no-result`) are visible (the pattern of desk-slice/desk-perm-nav of M4).
  */
 export async function waitListLoaded(page: Page, doctype: string, { open = true }: { open?: boolean } = {}) {
   const slug = doctype.toLowerCase().replace(/ /g, "-");
@@ -180,9 +209,9 @@ export async function waitListLoaded(page: Page, doctype: string, { open = true 
 }
 
 /**
- * Pola error yang diizinkan [`watchErrors`] hanya untuk OE tanpa proses socket.io (`E2E_TARGET_KIND=oe`,
- * scripts/oracle-sandbox.sh `serve` tanpa `socketio` atau tanpa `E2E_OE_SOCKETIO_PORT`, [`routeOeSocketIo`]):
- * permintaan `/socket.io/` dijawab 404. Target lain: kosong.
+ * Error patterns that [`watchErrors`] allows only for an OE without a socket.io process (`E2E_TARGET_KIND=oe`,
+ * scripts/oracle-sandbox.sh `serve` without `socketio` or without `E2E_OE_SOCKETIO_PORT`, [`routeOeSocketIo`]):
+ * `/socket.io/` requests are answered with 404. Other targets: empty.
  */
 export function allowSocketIo404(env: Record<string, string | undefined> = process.env): Allow[] {
   if (!oeWithoutSocketIo(env)) return [];
@@ -190,33 +219,38 @@ export function allowSocketIo404(env: Record<string, string | undefined> = proce
 }
 
 /**
- * OE tanpa socket.io satu origin: `E2E_TARGET_KIND=oe` tanpa `E2E_OE_SOCKETIO_PORT` ([`routeOeSocketIo`]). Hanya di
- * keadaan ini spec boleh mengizinkan galat koneksi socket.io di console atau melewati langkah realtime; OE dengan
- * proksi socket.io diperiksa seketat oracle hidup.
+ * OE without same-origin socket.io: `E2E_TARGET_KIND=oe` without `E2E_OE_SOCKETIO_PORT` ([`routeOeSocketIo`]). Only in
+ * this state may a spec allow socket.io connection errors in the console or skip realtime steps; an OE with the
+ * socket.io proxy is checked as strictly as the live oracle.
  */
 export function oeWithoutSocketIo(env: Record<string, string | undefined> = process.env): boolean {
   return env.E2E_TARGET_KIND === "oe" && oeSocketIoPort(env) === undefined;
 }
 
 /**
- * Port socket.io OE untuk [`routeOeSocketIo`]: env `E2E_OE_SOCKETIO_PORT` (port `199NN` tabel M5-D6, yang didengar
- * `scripts/oracle-sandbox.sh socketio` di 127.0.0.1). Hanya untuk `E2E_TARGET_KIND=oe`: env ini di target lain melempar
- * galat, jadi oracle hidup dan Karat tidak pernah diproksi. `undefined` bila env kosong.
+ * OE socket.io port for [`routeOeSocketIo`]: env `E2E_OE_SOCKETIO_PORT` ([`OE_SOCKETIO_PORTS`]: `209NN`, CI 20082 and
+ * 20097, M6-D6; `scripts/oracle-sandbox.sh socketio` listens on it at 127.0.0.1). Only for `E2E_TARGET_KIND=oe`: with
+ * another target this env throws, so the live oracle and Karat are never proxied. `undefined` if the env is empty.
  */
 export function oeSocketIoPort(env: Record<string, string | undefined> = process.env): string | undefined {
   const port = (env.E2E_OE_SOCKETIO_PORT ?? "").trim();
   if (!port) return undefined;
   if (env.E2E_TARGET_KIND !== "oe") {
-    throw new Error(`E2E_OE_SOCKETIO_PORT hanya untuk E2E_TARGET_KIND=oe (dapat '${env.E2E_TARGET_KIND ?? ""}')`);
+    throw new Error(`E2E_OE_SOCKETIO_PORT is only for E2E_TARGET_KIND=oe (got '${env.E2E_TARGET_KIND ?? ""}')`);
   }
-  if (!/^199[0-9]{2}$/.test(port)) {
-    throw new Error(`E2E_OE_SOCKETIO_PORT di luar port socket.io OE 199NN (M5-D6): '${port}'`);
+  if (!/^[0-9]{5}$/.test(port) || !isOePort(OE_SOCKETIO_PORTS, Number(port))) {
+    throw new Error(
+      `E2E_OE_SOCKETIO_PORT is not an OE socket.io port ${describeOePorts(OE_SOCKETIO_PORTS)} (M6-D6): '${port}'`,
+    );
   }
   return port;
 }
 
 const socketIoProxied = new WeakSet<BrowserContext>();
-/** Penyadap bingkai teks websocket proksi OE per konteks: websocket yang di-route tidak memicu `page.on("websocket")`. */
+/**
+ * Taps on the text frames of the OE websocket proxy per context: a routed websocket does not trigger
+ * `page.on("websocket")`.
+ */
 type SocketIoTap = (dir: "in" | "out", payload: string) => void;
 const socketIoTaps = new WeakMap<BrowserContext, Set<SocketIoTap>>();
 function tapsOf(context: BrowserContext): Set<SocketIoTap> {
@@ -229,19 +263,20 @@ function tapsOf(context: BrowserContext): Set<SocketIoTap> {
 }
 
 /**
- * Socket.io satu origin untuk OE (`E2E_TARGET_KIND=oe` dengan `E2E_OE_SOCKETIO_PORT`, [`oeSocketIoPort`]). Klien Desk
- * menyambung ke origin halaman (`frappe/public/js/frappe/socketio_client.js: get_host`, `window.dev_server` mati) dan
- * di oracle hidup nginx frontend meneruskan `location /socket.io` ke proses socketio (image frappe_docker), sedangkan
- * gunicorn OE (`oracle-sandbox.sh serve`) menjawabnya 404, sehingga spec yang bergantung pada realtime (timeline,
- * lonceng) tidak bisa berjalan di OE (handoff-s19, handoff-s24). Peran nginx itu dimainkan di sini: request polling
- * engine.io `/socket.io/` konteks diteruskan ke port socketio OE dengan host yang sama dan cookie halaman, ditambah
- * header yang dipasang blok nginx itu (`proxy_set_header Origin $scheme://<site>`, `X-Frappe-Site-Name <site>`;
- * site = hostname halaman). Tanpa Origin itu handshake polling ditolak "Invalid origin": browser tidak mengirim Origin
- * pada GET satu origin, padahal `realtime/middlewares/authenticate.js` membandingkan hostname Host dan Origin dari
- * request handshake. Upgrade websocket juga diteruskan (sambungan Node ke port socketio dengan header yang sama),
- * sehingga seperti di oracle hidup engine.io naik ke websocket dan long-poll berhenti
- * (`waitForLoadState("networkidle")` tetap bisa tercapai). Klien, server socket.io, dan event yang diterbitkan OE tidak diubah. Target lain atau OE
- * tanpa env: tanpa efek. Idempoten per konteks; dipanggil [`login`].
+ * Same-origin socket.io for OE (`E2E_TARGET_KIND=oe` with `E2E_OE_SOCKETIO_PORT`, [`oeSocketIoPort`]). The Desk client
+ * connects to the page origin (`frappe/public/js/frappe/socketio_client.js: get_host`, `window.dev_server` off). On the
+ * live oracle the frontend nginx forwards `location /socket.io` to the socketio process (frappe_docker image), while
+ * the gunicorn of OE answers it with 404, so specs that depend on realtime (timeline, bell) cannot run on OE
+ * (handoff-s19, handoff-s24). Since M6 S3b OE has its own nginx that forwards `/socket.io`; the forwarding here is kept
+ * because it is proven. It plays the role of that nginx: the engine.io polling requests `/socket.io/` of the context
+ * are forwarded to the socketio port of OE with the same host and the page cookies, plus the headers that the nginx
+ * block sets (`proxy_set_header Origin $scheme://<site>`, `X-Frappe-Site-Name <site>`; site = the page hostname).
+ * Without that Origin the polling handshake is rejected with "Invalid origin": the browser sends no Origin on a
+ * same-origin GET, while `realtime/middlewares/authenticate.js` compares the hostnames of Host and Origin of the
+ * handshake request. The websocket upgrade is forwarded too (a Node connection to the socketio port with the same
+ * headers), so that, as on the live oracle, engine.io moves up to websocket and the long-poll stops
+ * (`waitForLoadState("networkidle")` can still be reached). The client, the socket.io server, and the events that OE
+ * publishes are unchanged. Other targets or OE without the env: no effect. Idempotent per context; called by [`login`].
  */
 export async function routeOeSocketIo(
   context: BrowserContext,
@@ -259,24 +294,26 @@ export async function routeOeSocketIo(
         origin: `${url.protocol}//${url.hostname}`,
         "x-frappe-site-name": url.hostname,
       };
-      // Long-poll GET ditahan server sampai ada paket atau ping (pingInterval socket.io 25 detik): tanpa batas waktu.
+      // A long-poll GET is held by the server until there is a packet or a ping (pingInterval of socket.io 25 seconds):
+      // no time limit.
       const response = await route.fetch({ url: url.toString(), headers, timeout: 0 });
       await route.fulfill({ response });
     } catch {
-      // Konteks ditutup saat long-poll masih menunggu, atau socketio OE mati (halaman lalu melihat galat jaringan).
+      // The context is closed while the long-poll is still waiting, or the socketio of OE is down (the page then sees a
+      // network error).
       await route.abort().catch(() => undefined);
     }
   });
   await context.routeWebSocket(/\/socket\.io\//, async (ws) => {
-    // `connectToServer()` hanya ke URL asli (port HTTP OE), jadi websocket ke port socketio dibuka sendiri dengan
-    // header yang sama seperti nginx (cookie konteks untuk host halaman, Origin, X-Frappe-Site-Name); bingkai
-    // diteruskan dua arah, bingkai halaman sebelum sambungan terbuka ditampung.
+    // `connectToServer()` only goes to the original URL (the HTTP port of OE), so the websocket to the socketio port is
+    // opened here with the same headers as nginx (context cookies for the page host, Origin, X-Frappe-Site-Name);
+    // frames are passed on in both directions, page frames that come before the connection is open are buffered.
     const page = new URL(ws.url());
     const url = new URL(ws.url());
     url.port = port;
     const scheme = page.protocol === "wss:" ? "https:" : "http:";
     const cookie = (await context.cookies(`${scheme}//${page.host}`)).map((c) => `${c.name}=${c.value}`).join("; ");
-    // Node (undici) menerima `WebSocketInit` `{headers}` di argumen kedua; tipe DOM hanya mengenal `protocols`.
+    // Node (undici) accepts `WebSocketInit` `{headers}` as the second argument; the DOM types only know `protocols`.
     const init = { headers: { cookie, origin: `${scheme}//${page.hostname}`, "x-frappe-site-name": page.hostname } };
     const server = new WebSocket(url.toString(), init as unknown as string[]);
     server.binaryType = "arraybuffer";
@@ -285,7 +322,7 @@ export async function routeOeSocketIo(
     const closePage = () => {
       if (closed) return;
       closed = true;
-      ws.close({ code: 1000, reason: "OE: socketio menutup sambungan" });
+      ws.close({ code: 1000, reason: "OE: socketio closed the connection" });
     };
     const taps = tapsOf(context);
     ws.onMessage((m) => {
@@ -311,15 +348,16 @@ export async function routeOeSocketIo(
 }
 
 /**
- * Query baca saja ke DB Karat run ini (hanya `TARGET=karat`; DB `E2E_KARAT_DB` yang diekspor scripts/e2e-karat.sh,
- * MariaDB 127.0.0.1:3320). Baris dipisah TAB seperti `mariadb -N -B`. Review G1 G1B-4 (K-M5-20): satu SELECT saja
- * (`;` di tengah, `INTO OUTFILE`, dan nama ber-kualifikasi DB lain ditolak, `dbQueryProblem`), klien `--no-defaults`
- * (`~/.my.cnf` tidak menimpa `MYSQL_PWD`) dengan sesi `READ ONLY` (DML dan DDL ditolak server, ERROR 1792).
+ * Read-only query on the Karat DB of this run (only `TARGET=karat`; the DB `E2E_KARAT_DB` that scripts/e2e-karat.sh
+ * exports, MariaDB 127.0.0.1:3320). Cells are separated by TAB as with `mariadb -N -B`. Review G1 G1B-4 (K-M5-20): one
+ * SELECT only (`;` in the middle, `INTO OUTFILE`, and names qualified with another DB are rejected, `dbQueryProblem`),
+ * the client with `--no-defaults` (`~/.my.cnf` does not override `MYSQL_PWD`) and a `READ ONLY` session (the server
+ * rejects DML and DDL, ERROR 1792).
  */
 export function dbQuery(sql: string, env: Record<string, string | undefined> = process.env): string[][] {
-  if (TARGET !== "karat") throw new Error("dbQuery hanya untuk TARGET=karat (DB oracle hidup tidak dibaca spec)");
+  if (TARGET !== "karat") throw new Error("dbQuery is only for TARGET=karat (specs do not read the live oracle DB)");
   const db = env.E2E_KARAT_DB ?? "";
-  if (!/^karat_[A-Za-z0-9_]+$/.test(db)) throw new Error(`dbQuery: E2E_KARAT_DB tidak valid: '${db}'`);
+  if (!/^karat_[A-Za-z0-9_]+$/.test(db)) throw new Error(`dbQuery: invalid E2E_KARAT_DB: '${db}'`);
   const problem = dbQueryProblem(sql, db);
   if (problem) throw new Error(`dbQuery: ${problem}`);
   const out = execFileSync(
@@ -339,8 +377,8 @@ export function dbQuery(sql: string, env: Record<string, string | undefined> = p
 }
 
 /**
- * Bagian 2.2 butir 1: form /login lalu tunggu /desk. `user` boleh objek `{usr, pwd}` atau kunci `USERS`. Di OE
- * dengan `E2E_OE_SOCKETIO_PORT` konteks halaman lebih dulu diberi proksi socket.io ([`routeOeSocketIo`]).
+ * Section 2.2 item 1: the /login form, then wait for /desk. `user` may be an object `{usr, pwd}` or a key of `USERS`.
+ * On OE with `E2E_OE_SOCKETIO_PORT` the page context first gets the socket.io proxy ([`routeOeSocketIo`]).
  */
 export async function login(page: Page, user: User | UserKey = ADMIN) {
   const { usr, pwd } = typeof user === "string" ? USERS[user] : user;
@@ -348,21 +386,21 @@ export async function login(page: Page, user: User | UserKey = ADMIN) {
   await page.goto("/login");
   await page.fill("#login_email", usr);
   await page.fill("#login_password", pwd);
-  // v16: tombol submit form login adalah `button.es-button[type=submit]` (frappe/www/login.html),
-  // tidak ada lagi `.btn-login`.
+  // v16: the submit button of the login form is `button.es-button[type=submit]` (frappe/www/login.html),
+  // there is no `.btn-login` any more.
   await page.click('section.for-login .form-login button[type="submit"]');
   await page.waitForURL(/\/desk/);
   await expect(page.locator("body")).toBeVisible();
 }
 
 /**
- * Logout sesi konteks halaman (`POST /api/method/logout`, `frappe/handler.py: logout` ber-`methods=["POST"]` ->
- * `LoginManager.logout`), supaya spec tidak meninggalkan baris `tabSessions` di oracle hidup (K-G1-6, review G1 B-9).
- * Sesi yang sudah membuka Desk menyimpan `csrf_token`, jadi header `X-Frappe-CSRF-Token` wajib
- * (`frappe/auth.py: HTTPRequest.validate_csrf_token`). Tanpa sesi (cookie `sid` kosong atau `Guest`) tidak ada yang
- * dikirim. Tidak pernah melempar: dipakai di `afterEach`, juga sesudah tes yang gagal. Status selain 200 dicetak ke
- * stderr (K-G2-2: sesi yang tidak tertutup terlihat di log run, bukan diam) dan dikembalikan; `null` bila tidak ada
- * sesi atau konteks sudah ditutup. Panggil sebelum `context.close()`.
+ * Logs out the session of the page context (`POST /api/method/logout`, `frappe/handler.py: logout` with
+ * `methods=["POST"]` -> `LoginManager.logout`), so that a spec leaves no `tabSessions` row on the live oracle (K-G1-6,
+ * review G1 B-9). A session that has opened Desk stores a `csrf_token`, so the header `X-Frappe-CSRF-Token` is required
+ * (`frappe/auth.py: HTTPRequest.validate_csrf_token`). Without a session (cookie `sid` empty or `Guest`) nothing is
+ * sent. Never throws: used in `afterEach`, also after a failed test. A status other than 200 is printed to stderr
+ * (K-G2-2: a session that was not closed is visible in the run log, not silent) and returned; `null` if there is no
+ * session or the context is already closed. Call it before `context.close()`.
  */
 export async function logout(page: Page): Promise<number | null> {
   try {
@@ -374,18 +412,18 @@ export async function logout(page: Page): Promise<number | null> {
     if (csrf) headers["X-Frappe-CSRF-Token"] = csrf;
     const res = await context.request.post("/api/method/logout", { headers });
     if (res.status() !== 200) {
-      console.error(`logout: POST /api/method/logout dijawab ${res.status()}; sesi mungkin tertinggal`);
+      console.error(`logout: POST /api/method/logout answered ${res.status()}; a session may be left behind`);
     }
     return res.status();
   } catch {
-    // halaman/konteks sudah ditutup: tidak ada sesi yang tersisa di sisi klien.
+    // the page/context is already closed: no session is left on the client side.
     return null;
   }
 }
 
 /**
- * User sesi konteks menurut server (`frappe.auth.get_logged_user`, `@frappe.whitelist()` tanpa `allow_guest`): null bila
- * sesi sudah tidak berlaku (401 `session_expired`, 403 Guest) atau Guest.
+ * The user of the context session according to the server (`frappe.auth.get_logged_user`, `@frappe.whitelist()` without
+ * `allow_guest`): null if the session is no longer valid (401 `session_expired`, 403 Guest) or is Guest.
  */
 export async function loggedUser(context: BrowserContext): Promise<string | null> {
   const res = await context.request.get("/api/method/frappe.auth.get_logged_user", {
@@ -397,10 +435,10 @@ export async function loggedUser(context: BrowserContext): Promise<string | null
 }
 
 /**
- * Tutup sesi login form di `afterEach`, juga sesudah tes gagal (K-G2-2, review G2 E-2). Sesi yang sudah tidak berlaku
- * dilewati tanpa menunggu token CSRF Desk. Website User tidak punya `/desk` (403) untuk token CSRF, jadi lewat
- * `/logout` (`www/logout.html` -> `frappe.logout()` -> POST `logout` bertoken CSRF halaman); user Desk lewat
- * [`logout`]. Melempar bila sesi masih berlaku sesudahnya.
+ * Closes a form login session in `afterEach`, also after a failed test (K-G2-2, review G2 E-2). A session that is no
+ * longer valid is skipped without waiting for the Desk CSRF token. A Website User has no `/desk` (403) for the CSRF
+ * token, so it goes through `/logout` (`www/logout.html` -> `frappe.logout()` -> POST `logout` with the CSRF token of
+ * the page); a Desk user goes through [`logout`]. Throws if the session is still valid afterwards.
  */
 export async function closeSession(page: Page): Promise<void> {
   const context = page.context();
@@ -409,10 +447,10 @@ export async function closeSession(page: Page): Promise<void> {
   await page.waitForURL(/\/login/, { timeout: 15_000 }).catch(() => undefined);
   if (await loggedUser(context)) await logout(page);
   const left = await loggedUser(context);
-  if (left) throw new Error(`sesi ${left} masih berlaku sesudah logout`);
+  if (left) throw new Error(`session of ${left} is still valid after logout`);
 }
 
-/** Login lewat API (`POST /api/method/login`) untuk konteks pembersihan tanpa form. */
+/** Login through the API (`POST /api/method/login`) for a cleanup context without a form. */
 export async function loginApi(context: BrowserContext, user: User | UserKey = ADMIN) {
   const { usr, pwd } = typeof user === "string" ? USERS[user] : user;
   const res = await context.request.post("/api/method/login", { form: { usr, pwd } });
@@ -420,7 +458,7 @@ export async function loginApi(context: BrowserContext, user: User | UserKey = A
 }
 
 export type Allow = string | RegExp;
-/** Error tak terduga; `allowed` (tidak enumerable, jadi `toEqual([])` tetap berlaku) memuat error yang diizinkan. */
+/** Unexpected errors; `allowed` (not enumerable, so `toEqual([])` still works) holds the allowed errors. */
 export type WatchedErrors = string[] & { readonly allowed: string[] };
 
 function matches(text: string, pattern: Allow): boolean {
@@ -428,10 +466,10 @@ function matches(text: string, pattern: Allow): boolean {
 }
 
 /**
- * Kumpulkan error console, pageerror, dan respons 5xx; acceptance menuntut ketiganya nol. Error console yang cocok
- * dengan `allow` (substring atau RegExp tanpa flag `g`, dicocokkan dengan teks dan URL sumbernya) dipindah ke
- * `.allowed` supaya spec bisa menuntut jumlah tepat (jebakan 8: route tanpa izin = satu error console 403).
- * Respons ≥ 500 tidak pernah diizinkan. Juga merekam method bila `E2E_RECORD_METHODS` diisi (recordMethods).
+ * Collects console errors, pageerrors, and 5xx responses; acceptance requires zero of all three. A console error that
+ * matches `allow` (a substring or a RegExp without the `g` flag, matched against the text and its source URL) moves to
+ * `.allowed`, so that a spec can require an exact count (pitfall 8: route without permission = one 403 console error).
+ * Responses ≥ 500 are never allowed. Also records methods if `E2E_RECORD_METHODS` is set (recordMethods).
  */
 export function watchErrors(page: Page, { allow = [] }: { allow?: Allow[] } = {}): WatchedErrors {
   const errors: string[] = [];
@@ -470,9 +508,9 @@ function cookieValue(header: string | undefined, name: string): string | undefin
 const recorded = new WeakSet<Page>();
 
 /**
- * Rekaman method oracle untuk audit G12 (plan S4): bila env `E2E_RECORD_METHODS` berisi path file, setiap respons
- * `/api/method/<m>` ditambahkan sebagai satu baris JSON `{method, verb, status, user, spec}` (user dari cookie
- * `user_id`). Diringkas `e2e/scripts/aggregate-methods.mjs` menjadi `tests/data/oracle-methods.json`.
+ * Oracle method recording for the G12 audit (plan S4): if the env `E2E_RECORD_METHODS` holds a file path, every
+ * response of `/api/method/<m>` is appended as one JSON line `{method, verb, status, user, spec}` (user from the cookie
+ * `user_id`). `e2e/scripts/aggregate-methods.mjs` summarizes it into `tests/data/oracle-methods.json`.
  */
 export function recordMethods(page: Page) {
   const out = process.env.E2E_RECORD_METHODS;
@@ -492,7 +530,7 @@ export function recordMethods(page: Page) {
 }
 
 export type SocketFrame = {
-  /** ms sejak collectSocketFrames dipanggil */
+  /** ms since collectSocketFrames was called */
   at: number;
   dir: "in" | "out";
   transport: "websocket" | "polling";
@@ -501,7 +539,7 @@ export type SocketFrame = {
   args: unknown[];
 };
 
-/** Satu paket engine.io `4` + socket.io `2` (EVENT): `42/<ns>,<id>[...]`. Paket lain (ping, CONNECT) diabaikan. */
+/** One engine.io `4` + socket.io `2` (EVENT) packet: `42/<ns>,<id>[...]`. Other packets (ping, CONNECT) are ignored. */
 export function parseSocketEvent(packet: string): Omit<SocketFrame, "at" | "dir" | "transport"> | undefined {
   const m = /^42(?:(\/[^,]*),)?\d*(\[[\s\S]*\])$/.exec(packet);
   if (!m || m[2] === undefined) return undefined;
@@ -515,10 +553,11 @@ export function parseSocketEvent(packet: string): Omit<SocketFrame, "at" | "dir"
 }
 
 /**
- * Rekam bingkai EVENT socket.io halaman, baik lewat websocket (`page.on("websocket")`) maupun polling XHR (respons
- * GET dan body POST `/socket.io/`, paket dipisah `\x1e`). Desk mulai dengan polling lalu upgrade ke websocket. Di OE
- * berproksi ([`routeOeSocketIo`]) websocket di-route sehingga `page.on("websocket")` tidak terpicu; bingkainya diambil
- * dari penyadap proksi konteks halaman (semua halaman konteks itu; spec memakai satu halaman per konteks).
+ * Records the socket.io EVENT frames of the page, both over websocket (`page.on("websocket")`) and over XHR polling
+ * (GET responses and POST bodies of `/socket.io/`, packets separated by `\x1e`). Desk starts with polling and then
+ * upgrades to websocket. On OE with the proxy ([`routeOeSocketIo`]) the websocket is routed, so `page.on("websocket")`
+ * does not fire; its frames come from the proxy taps of the page context (all pages of that context; the specs use one
+ * page per context).
  */
 export function collectSocketFrames(page: Page) {
   const frames: SocketFrame[] = [];
@@ -548,7 +587,7 @@ export function collectSocketFrames(page: Page) {
   return {
     frames,
     events: select,
-    /** Tunggu bingkai `event` (arah `dir`, opsional `where`) paling lama `timeout` ms. */
+    /** Waits for a frame `event` (direction `dir`, optional `where`) for at most `timeout` ms. */
     async waitFor(
       event: string,
       {
@@ -561,7 +600,7 @@ export function collectSocketFrames(page: Page) {
       for (;;) {
         const hit = select(event, dir).find((f) => !where || where(f));
         if (hit) return hit;
-        if (Date.now() > deadline) throw new Error(`bingkai socket ${dir} ${event} tidak datang dalam ${timeout} ms`);
+        if (Date.now() > deadline) throw new Error(`socket frame ${dir} ${event} did not arrive within ${timeout} ms`);
         await page.waitForTimeout(100);
       }
     },
@@ -576,7 +615,7 @@ async function csrfFrom(page: Page): Promise<string | undefined> {
   return typeof token === "string" && token !== "" && token !== "None" ? token : undefined;
 }
 
-/** Token CSRF sesi konteks: dari `frappe.csrf_token` halaman Desk yang terbuka, atau halaman /desk sementara. */
+/** CSRF token of the context session: from `frappe.csrf_token` of an open Desk page, or of a temporary /desk page. */
 export async function csrfToken(context: BrowserContext): Promise<string> {
   for (const p of context.pages()) {
     const t = await csrfFrom(p);
@@ -587,7 +626,7 @@ export async function csrfToken(context: BrowserContext): Promise<string> {
     await page.goto("/desk");
     await page.waitForFunction(() => Boolean(frappe?.csrf_token), null, { timeout: 30_000 });
     const t = await csrfFrom(page);
-    if (!t) throw new Error("frappe.csrf_token kosong di /desk");
+    if (!t) throw new Error("frappe.csrf_token is empty on /desk");
     return t;
   } finally {
     await page.close();
@@ -596,16 +635,17 @@ export async function csrfToken(context: BrowserContext): Promise<string> {
 
 export type Api = {
   csrf: string;
-  /** `POST /api/method/<method>` dengan body form (nilai non-string di-JSON-kan seperti `frappe.call`). */
+  /** `POST /api/method/<method>` with a form body (non-string values are sent as JSON, like `frappe.call`). */
   call(method: string, args?: Record<string, unknown>): Promise<APIResponse>;
   get(path: string): Promise<APIResponse>;
-  /** `DELETE /api/resource/<doctype>/<name>`; 404 dianggap sudah terhapus. */
+  /** `DELETE /api/resource/<doctype>/<name>`; 404 counts as already deleted. */
   deleteDoc(doctype: string, name: string): Promise<void>;
 };
 
 /**
- * Klien API bersesi konteks (cookie sama dengan browser) untuk pembersihan `afterAll`. CSRF dari `frappe.csrf_token`
- * (frappe/sessions.py `get_csrf_token`, dicek `frappe.auth.validate_csrf_token` untuk method selain GET).
+ * API client with the context session (same cookies as the browser) for `afterAll` cleanup. CSRF from
+ * `frappe.csrf_token` (frappe/sessions.py `get_csrf_token`, checked by `frappe.auth.validate_csrf_token` for methods
+ * other than GET).
  */
 export async function apiAs(context: BrowserContext): Promise<Api> {
   const csrf = await csrfToken(context);
@@ -622,16 +662,16 @@ export async function apiAs(context: BrowserContext): Promise<Api> {
         headers,
       });
       if (res.status() !== 202 && res.status() !== 200 && res.status() !== 404) {
-        throw new Error(`hapus ${doctype}/${name}: ${res.status()} ${(await res.text()).slice(0, 300)}`);
+        throw new Error(`delete ${doctype}/${name}: ${res.status()} ${(await res.text()).slice(0, 300)}`);
       }
     },
   };
 }
 
 /**
- * API key fixture (CLAUDE.md) untuk pembersihan tanpa sesi: `Authorization: token <key>:<secret>`
- * (`frappe/auth.py: validate_auth` -> `validate_api_key_secret`) tidak membuat baris `tabSessions` dan tidak butuh
- * CSRF (review G1 B-9).
+ * API keys of the fixture (CLAUDE.md) for cleanup without a session: `Authorization: token <key>:<secret>`
+ * (`frappe/auth.py: validate_auth` -> `validate_api_key_secret`) creates no `tabSessions` row and needs no CSRF
+ * (review G1 B-9).
  */
 export const API_KEYS: Readonly<Record<string, string>> = {
   [USER_LIMITED.usr]: "ktlimitedkey001:ktlimitedsec001",
@@ -640,21 +680,22 @@ export const API_KEYS: Readonly<Record<string, string>> = {
 
 export type TokenApi = {
   call(method: string, args?: Record<string, unknown>): Promise<APIResponse>;
-  /** `DELETE /api/resource/<doctype>/<name>`; 404 dianggap sudah terhapus. */
+  /** `DELETE /api/resource/<doctype>/<name>`; 404 counts as already deleted. */
   deleteDoc(doctype: string, name: string): Promise<void>;
   /**
-   * Hapus dokumen submittable: bila masih `docstatus` 1, cancel dulu (`frappe.client.cancel`), karena
-   * `model/delete_doc.py: check_permission_and_not_submitted` menolak menghapus dokumen submitted. 404 = sudah hilang.
+   * Deletes a submittable document: if `docstatus` is still 1, cancels it first (`frappe.client.cancel`), because
+   * `model/delete_doc.py: check_permission_and_not_submitted` refuses to delete a submitted document. 404 = already
+   * gone.
    */
   cancelAndDelete(doctype: string, name: string): Promise<void>;
   dispose(): Promise<void>;
 };
 
-/** Klien API ber-API-key untuk `user` (harus ada di [`API_KEYS`]), tanpa login form dan tanpa sesi. */
+/** API client with an API key for `user` (must be in [`API_KEYS`]), without a form login and without a session. */
 export async function apiToken(user: User | UserKey = USER_LIMITED): Promise<TokenApi> {
   const { usr } = typeof user === "string" ? USERS[user] : user;
   const key = API_KEYS[usr];
-  if (!key) throw new Error(`API key ${usr} tidak ada di fixture`);
+  if (!key) throw new Error(`the fixture has no API key for ${usr}`);
   const req: APIRequestContext = await apiRequest.newContext({
     baseURL: baseUrlFor(),
     extraHTTPHeaders: { Authorization: `token ${key}`, Accept: "application/json" },
@@ -666,7 +707,7 @@ export async function apiToken(user: User | UserKey = USER_LIMITED): Promise<Tok
   const deleteDoc = async (doctype: string, name: string) => {
     const res = await req.delete(path(doctype, name));
     if (res.status() !== 202 && res.status() !== 200 && res.status() !== 404) {
-      throw new Error(`hapus ${doctype}/${name}: ${res.status()} ${(await res.text()).slice(0, 300)}`);
+      throw new Error(`delete ${doctype}/${name}: ${res.status()} ${(await res.text()).slice(0, 300)}`);
     }
   };
   return {
@@ -676,7 +717,7 @@ export async function apiToken(user: User | UserKey = USER_LIMITED): Promise<Tok
       const got = await req.get(path(doctype, name));
       if (got.status() === 404) return;
       if (got.status() !== 200) {
-        throw new Error(`baca ${doctype}/${name}: ${got.status()} ${(await got.text()).slice(0, 300)}`);
+        throw new Error(`read ${doctype}/${name}: ${got.status()} ${(await got.text()).slice(0, 300)}`);
       }
       const docstatus = ((await got.json()) as { data?: { docstatus?: number } }).data?.docstatus;
       if (docstatus === 1) {

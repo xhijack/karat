@@ -1,14 +1,14 @@
-# Routing werkzeug /api/v2 (api/v2.py:url_rules): path tak dikenal 404 format v2, POST/QUERY pada rule dokumen
-# ber-slash = 404 bare, PUT/DELETE .../copy cocok update/delete (rute tulis D-4 sampai M3, di sini hanya metode
-# 405 lain), 405 dengan Allow (himpunan, DEV-18) untuk list/meta/count/mcp, method dokumen
-# (Document.is_whitelisted: atribut tidak ada 404 HTML, method tidak di-whitelist 403).
+# werkzeug routing of /api/v2 (api/v2.py:url_rules): unknown path 404 in v2 format, POST/QUERY on a document rule with a
+# slash = bare 404, PUT/DELETE .../copy matches update/delete (write routes are D-4 until M3, here only the other
+# methods with 405), 405 with Allow (a set, DEV-18) for list/meta/count/mcp, document methods (Document.is_whitelisted:
+# missing attribute 404 HTML, method not whitelisted 403).
 name: read/rest_v2/routing
 as: Administrator
 milestone: M2
 headers:
   Accept: application/json
 steps:
-  - name: v2 saja
+  - name: v2 only
     request: { method: GET, path: /api/v2 }
     expect_same: [status, raw]
 
@@ -16,15 +16,15 @@ steps:
     request: { method: GET, path: /api/v2/nope }
     expect_same: [status, raw]
 
-  - name: document tanpa doctype
+  - name: document without doctype
     request: { method: GET, path: /api/v2/document }
     expect_same: [status, raw]
 
-  - name: method tiga segmen
+  - name: method with three segments
     request: { method: GET, path: /api/v2/method/a/b/c }
     expect_same: [status, raw]
 
-  - name: QUERY dokumen 404 bare
+  - name: QUERY document 404 bare
     request: { method: QUERY, path: /api/v2/document/KT%20Simple/kt-m2-001, json: {} }
     expect_same: [status, raw]
 
@@ -40,22 +40,22 @@ steps:
     request: { method: PUT, path: /api/v2/mcp }
     expect_same: [status, headers.allow, raw]
 
-  - name: method dokumen tidak di-whitelist
+  - name: document method not whitelisted
     request: { method: GET, path: /api/v2/document/KT%20Simple/kt-m2-001/method/get_title }
     expect_same: [status, body, raw]
 
-  - name: method dokumen tidak ada
+  - name: document method does not exist
     request: { method: GET, path: /api/v2/document/KT%20Simple/kt-m2-001/method/nope }
     expect_same: [status, headers.content-type, raw]
 
-  - name: method dokumen QUERY tidak di-whitelist
+  - name: document method QUERY not whitelisted
     request: { method: QUERY, path: /api/v2/document/KT%20Simple/kt-m2-001/method/as_dict/, json: {} }
     expect_same: [status, body, raw]
 
-  - name: method dokumen tidak ada untuk dokumen tidak ada
+  - name: document method does not exist for a document that does not exist
     request: { method: GET, path: /api/v2/document/KT%20Simple/nope-x/method/nope }
     expect_same: [status, raw]
 
-  - name: slash akhir dialihkan nginx
+  - name: trailing slash redirected by nginx
     request: { method: GET, path: /api/v2/document/KT%20Simple/ }
     expect_same: [status, headers.location]

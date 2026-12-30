@@ -1,30 +1,31 @@
-# G2D-3 (K-M5-33, DEV-45 diperluas): `sort_field` meta yang ber-mask bagi user tanpa izin `mask`. Upstream memakai
-# `sort_field` apa adanya untuk urutan bawaan (`frappe/model/db_query.py:get_order_by`, `frappe/database/query.py:
-# Engine._apply_default_order_by` lewat `frappe/database/utils.py:get_doctype_sort_info`, tanpa cek permission) dan
-# untuk `search_widget` (`frappe/desk/search.py`: `idx desc, <get_order_by>, name asc`, ditambah `_relevance desc` bila
-# `txt`), jadi list view (`reportview.get`) dan `search_link` membuka urutan nilai ber-mask walau nilainya dimasker di
-# hasil. `search_widget` mengurutkan ulang hasil di Python (`relevance_sorter`, menurut nama) kecuali `keep_order`, jadi
-# urutan itu terlihat lewat isi halaman (`page_length` lebih kecil dari jumlah yang cocok) dan lewat `keep_order=1`.
-# `frappe.client.get_list` dan `/api/v2/document` tanpa `order_by` meneruskan `None`, dan `Engine.get_query` hanya
-# mengurutkan bila `order_by` truthy (sentinel `DefaultOrderBy` tidak dipakai di sana), jadi `sort_field` tidak dipakai
-# (langkah kontrol, identik). Karat mengganti deklarasi ber-mask diam-diam di tempatnya dengan `creation desc` (urutan
-# upstream untuk DocType tanpa `sort_field`), tanpa 403, sehingga list view dan `search_link` tetap 200
-# (`crates/karat-db/src/query/order.rs:apply_default_order_by`, `apply_order_by`). Langkah user_limited yang membuka
-# urutan ber-`deviation: DEV-45` (oracle urutan `masked_note`, Karat `creation desc`); status `search_link` dibandingkan
-# tegas; user_sysmgr (izin `mask` atas KT Types) dan urutan sesudah Property Setter dihapus identik dengan oracle.
-# Data seed ktt-001..004 (`masked_note` NULL, '', 'catatan rahasia', '0812-3456-7890'; `creation` naik; `posting_dt`
-# 2024, 2025, 1999, 2000) memberi empat urutan yang berbeda: `posting_dt asc` 003,004,001,002; `masked_note asc`
-# 001,002,004,003; `masked_note desc` 003,004,002,001; `creation desc` 004,003,002,001. Untuk `search_link` txt `ktt-00`
-# (ktt-001..009 cocok, `_relevance` dan `idx` sama), halaman 3 baris berurutan `masked_note asc` = NULL lebih dulu
-# (001, 007, 009), sedangkan `creation desc` = 009, 008, 007.
-# Menulis Property Setter KT Types (`frappe.clear_cache(doctype=...)`, meta semua proses), jadi `isolation: reset`
-# (M5-D5 c): hanya OE, jendela gerbang, atau CI. Property Setter dihapus di akhir (Deleted Document ikut dbdiff); langkah
-# token memakai `Cookie: ""` supaya jar sesi Administrator tidak berubah.
+# G2D-3 (K-M5-33, DEV-45 extended): a meta `sort_field` that is masked for a user without the `mask` permission.
+# Upstream uses `sort_field` as it is for the default order (`frappe/model/db_query.py:get_order_by`,
+# `frappe/database/query.py: Engine._apply_default_order_by` through `frappe/database/utils.py:get_doctype_sort_info`,
+# without a permission check) and for `search_widget` (`frappe/desk/search.py`: `idx desc, <get_order_by>, name asc`,
+# plus `_relevance desc` with `txt`), so the list view (`reportview.get`) and `search_link` reveal the order of the
+# masked values although the values are masked in the result. `search_widget` sorts the result again in Python
+# (`relevance_sorter`, by name) unless `keep_order`, so that order is visible through the content of a page
+# (`page_length` smaller than the number of matches) and through `keep_order=1`. `frappe.client.get_list` and
+# `/api/v2/document` without `order_by` pass `None`, and `Engine.get_query` only sorts when `order_by` is truthy (the
+# sentinel `DefaultOrderBy` is not used there), so `sort_field` is not used (control steps, identical). Karat silently
+# replaces a masked declaration in place with `creation desc` (the upstream order for a DocType without `sort_field`),
+# without a 403, so the list view and `search_link` still give 200
+# (`crates/karat-db/src/query/order.rs:apply_default_order_by`, `apply_order_by`). The user_limited steps that reveal
+# the order have `deviation: DEV-45` (oracle order `masked_note`, Karat `creation desc`); the `search_link` status is
+# compared strictly; user_sysmgr (`mask` permission on KT Types) and the order after the Property Setter is deleted are
+# identical to the oracle. Seed data ktt-001..004 (`masked_note` NULL, '', 'catatan rahasia', '0812-3456-7890';
+# `creation` ascending; `posting_dt` 2024, 2025, 1999, 2000) give four different orders: `posting_dt asc`
+# 003,004,001,002; `masked_note asc` 001,002,004,003; `masked_note desc` 003,004,002,001; `creation desc`
+# 004,003,002,001. For `search_link` with txt `ktt-00` (ktt-001..009 match, `_relevance` and `idx` are equal), a page of
+# 3 rows in the order `masked_note asc` = NULL first (001, 007, 009), while `creation desc` = 009, 008, 007. Writes a
+# Property Setter of KT Types (`frappe.clear_cache(doctype=...)`, the meta of all processes), so `isolation: reset`
+# (M5-D5 c): only OE, the gate window, or CI. The Property Setter is deleted at the end (Deleted Document is part of the
+# dbdiff); the token steps use `Cookie: ""` so that the Administrator session jar does not change.
 name: write/perm/mask_sort_field
 as: Administrator
 milestone: M5
 isolation: reset
-# Property Setter dianggap berpotensi DDL oleh pemeriksa (H-C3), walau `sort_field` tidak mengubah skema.
+# The checker treats a Property Setter as possible DDL (H-C3), although `sort_field` does not change the schema.
 ddl: true
 headers:
   Accept: application/json
@@ -33,7 +34,7 @@ vars:
   sysmgr: "token ktsysmgrkey0001:ktsysmgrsec0001"
   names: '[["name", "in", ["ktt-001", "ktt-002", "ktt-003", "ktt-004"]]]'
 steps:
-  - name: kontrol user_limited urutan bawaan posting_dt asc sebelum Property Setter
+  - name: control user_limited default order posting_dt asc before the Property Setter
     request:
       method: GET
       path: /api/method/frappe.desk.reportview.get
@@ -55,7 +56,7 @@ steps:
     db_check:
       - { table: tabProperty Setter, where: "doc_type = 'KT Types'", columns: [name, doctype_or_field, property, property_type, value] }
 
-  - name: user_limited reportview.get urutan bawaan (oracle masked_note asc, Karat creation desc)
+  - name: user_limited reportview.get default order (oracle masked_note asc, Karat creation desc)
     request:
       method: GET
       path: /api/method/frappe.desk.reportview.get
@@ -64,7 +65,7 @@ steps:
     expect_same: [status, body]
     deviation: DEV-45
 
-  - name: kontrol user_limited frappe.client.get_list tanpa order_by (sort_field tidak dipakai upstream)
+  - name: control user_limited frappe.client.get_list without order_by (upstream does not use sort_field)
     request:
       method: GET
       path: /api/method/frappe.client.get_list
@@ -72,7 +73,7 @@ steps:
       query: { doctype: KT Types, filters: '${names}', fields: '["name"]' }
     expect_same: [status, body]
 
-  - name: kontrol user_limited /api/v2/document tanpa order_by (sort_field tidak dipakai upstream)
+  - name: control user_limited /api/v2/document without order_by (upstream does not use sort_field)
     request:
       method: GET
       path: /api/v2/document/KT Types
@@ -80,7 +81,7 @@ steps:
       query: { filters: '${names}', fields: '["name"]' }
     expect_same: [status, body]
 
-  - name: user_limited search_link tetap 200 (status tegas)
+  - name: user_limited search_link still 200 (strict status)
     request:
       method: GET
       path: /api/method/frappe.desk.search.search_link
@@ -88,7 +89,7 @@ steps:
       query: { doctype: KT Types, txt: ktt-00, page_length: 3 }
     expect_same: [status]
 
-  - name: user_limited search_link isi halaman 3 baris (oracle 001,007,009; Karat 007,008,009)
+  - name: user_limited search_link content of a 3-row page (oracle 001,007,009; Karat 007,008,009)
     request:
       method: GET
       path: /api/method/frappe.desk.search.search_link
@@ -97,7 +98,7 @@ steps:
     expect_same: [status, body]
     deviation: DEV-45
 
-  - name: user_limited search_link keep_order=1 (urutan ORDER BY apa adanya)
+  - name: user_limited search_link keep_order=1 (ORDER BY order as is)
     request:
       method: GET
       path: /api/method/frappe.desk.search.search_link
@@ -106,7 +107,7 @@ steps:
     expect_same: [status, body]
     deviation: DEV-45
 
-  - name: user_limited order_by eksplisit masked_note desc (oracle 003,004,002,001; Karat creation desc)
+  - name: user_limited explicit order_by masked_note desc (oracle 003,004,002,001; Karat creation desc)
     request:
       method: GET
       path: /api/resource/KT Types
@@ -115,7 +116,7 @@ steps:
     expect_same: [status, body]
     deviation: DEV-45
 
-  - name: kontrol user_sysmgr reportview.get urutan masked_note asc
+  - name: control user_sysmgr reportview.get order masked_note asc
     request:
       method: GET
       path: /api/method/frappe.desk.reportview.get
@@ -123,7 +124,7 @@ steps:
       query: { doctype: KT Types, filters: '${names}', fields: '["`tabKT Types`.`name`", "`tabKT Types`.`masked_note`"]' }
     expect_same: [status, body]
 
-  - name: kontrol user_sysmgr search_link isi halaman 3 baris masked_note asc
+  - name: control user_sysmgr search_link content of a 3-row page masked_note asc
     request:
       method: GET
       path: /api/method/frappe.desk.search.search_link
@@ -131,7 +132,7 @@ steps:
       query: { doctype: KT Types, txt: ktt-00, page_length: 3 }
     expect_same: [status, body]
 
-  - name: kontrol user_sysmgr search_link keep_order=1 urutan masked_note asc
+  - name: control user_sysmgr search_link keep_order=1 order masked_note asc
     request:
       method: GET
       path: /api/method/frappe.desk.search.search_link
@@ -139,7 +140,7 @@ steps:
       query: { doctype: KT Types, txt: ktt-00, page_length: 4, keep_order: 1 }
     expect_same: [status, body]
 
-  - name: kontrol user_sysmgr order_by eksplisit masked_note desc
+  - name: control user_sysmgr explicit order_by masked_note desc
     request:
       method: GET
       path: /api/resource/KT Types
@@ -147,7 +148,7 @@ steps:
       query: { filters: '${names}', fields: '["name"]', order_by: masked_note desc }
     expect_same: [status, body]
 
-  - name: hapus Property Setter sort_field
+  - name: delete Property Setter sort_field
     request:
       method: DELETE
       path: /api/resource/Property Setter/KT Types-main-sort_field
@@ -155,7 +156,7 @@ steps:
     db_check:
       - { table: tabProperty Setter, where: "doc_type = 'KT Types'", columns: [name, property, value] }
 
-  - name: kontrol user_limited urutan bawaan posting_dt asc sesudah Property Setter dihapus
+  - name: control user_limited default order posting_dt asc after the Property Setter is deleted
     request:
       method: GET
       path: /api/method/frappe.desk.reportview.get

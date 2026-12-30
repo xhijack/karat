@@ -1,193 +1,193 @@
-# Header Authorization yang gagal tanpa sesi cookie (auth.py:validate_auth, validate_oauth,
-# validate_auth_via_api_keys, validate_api_key_secret; app.py:handle_exception; docs/m2/auth.md 2.10, A5', A7,
-# A10/A11, A23). Header dipecah str.split(" ") (spasi tunggal): tepat dua bagian yang tidak menghasilkan user
-# menjadi 401 {"exc_type":"AuthenticationError"} tanpa pesan, cookie Guest di-set lalu enam cookie dihapus
-# (AuthenticationError kelas persis dan login_manager ada). Basic yang gagal base64 (binascii.Error) menjadi 400
-# InvalidAuthorizationToken dengan _server_messages dan tanpa penghapusan cookie. Satu atau tiga bagian diabaikan.
-# OPTIONS tidak punya HTTPRequest/login_manager: 401 tanpa Set-Cookie. Tidak menyentuh LoginAttemptTracker.
-# Header non-ASCII (base64 str non-ASCII -> ValueError ditelan -> 401) tidak bisa dikirim klien harness; diuji
-# unit di crates/karat-auth/src/authz.rs.
+# Authorization headers that fail without a cookie session (auth.py:validate_auth, validate_oauth,
+# validate_auth_via_api_keys, validate_api_key_secret; app.py:handle_exception; docs/m2/auth.md 2.10, A5', A7, A10/A11,
+# A23). The header is split with str.split(" ") (single space): exactly two parts that do not give a user become 401
+# {"exc_type":"AuthenticationError"} without a message, the Guest cookies are set and then six cookies are deleted (the
+# class is exactly AuthenticationError and login_manager exists). Basic with failing base64 (binascii.Error) becomes 400
+# InvalidAuthorizationToken with _server_messages and without cookie deletion. One or three parts are ignored. OPTIONS
+# has no HTTPRequest/login_manager: 401 without Set-Cookie. Does not touch LoginAttemptTracker. A non-ASCII header
+# (base64 of a non-ASCII str -> ValueError is swallowed -> 401) cannot be sent by the harness client; it is unit tested
+# in crates/karat-auth/src/authz.rs.
 name: auth/authorization_errors
 milestone: M2
 headers:
   Accept: application/json
 steps:
-  - name: token key:secret tidak dikenal ke ping (allow_guest)
+  - name: unknown token key:secret to ping (allow_guest)
     request:
       method: GET
       path: /api/method/ping
       headers: { Authorization: "token abc:def" }
     expect_same: [status, raw, headers.content-type, headers.www-authenticate, headers.set-cookie, cookies]
 
-  - name: token tanpa titik dua
+  - name: token without a colon
     request:
       method: GET
       path: /api/method/frappe.auth.get_logged_user
       headers: { Authorization: "token abcdef" }
     expect_same: [status, raw, headers.set-cookie]
 
-  - name: token tiga bagian titik dua
+  - name: token with three colon-separated parts
     request:
       method: GET
       path: /api/method/ping
       headers: { Authorization: "token a:b:c" }
     expect_same: [status, raw, headers.set-cookie]
 
-  - name: token key kosong
+  - name: token with an empty key
     request:
       method: GET
       path: /api/method/ping
       headers: { Authorization: "token :b" }
     expect_same: [status, raw, headers.set-cookie]
 
-  - name: token secret kosong
+  - name: token with an empty secret
     request:
       method: GET
       path: /api/method/ping
       headers: { Authorization: "token ktlimitedkey001:" }
     expect_same: [status, raw, headers.set-cookie]
 
-  - name: token key benar secret salah
+  - name: token with a correct key and wrong secret
     request:
       method: GET
       path: /api/method/frappe.auth.get_logged_user
       headers: { Authorization: "token ktlimitedkey001:ktlimitedsec002" }
     expect_same: [status, raw, headers.set-cookie]
 
-  - name: token secret beda huruf (perbandingan Python peka huruf)
+  - name: token secret in a different case (Python comparison is case-sensitive)
     request:
       method: GET
       path: /api/method/frappe.auth.get_logged_user
       headers: { Authorization: "token ktlimitedkey001:KTLIMITEDSEC001" }
     expect_same: [status, raw, headers.set-cookie]
 
-  - name: token user nonaktif (lookup api_key dengan enabled=1)
+  - name: token of a disabled user (api_key lookup with enabled=1)
     request:
       method: GET
       path: /api/method/frappe.auth.get_logged_user
       headers: { Authorization: "token ktdisabledkey01:ktdisabledsec01" }
     expect_same: [status, raw, headers.set-cookie]
 
-  - name: jenis huruf besar TOKEN tetap token (lower())
+  - name: uppercase type TOKEN is still a token (lower())
     request:
       method: GET
       path: /api/method/ping
       headers: { Authorization: "TOKEN a:b" }
     expect_same: [status, raw, headers.set-cookie]
 
-  - name: Basic base64 a:b tidak dikenal
+  - name: unknown Basic base64 a:b
     request:
       method: GET
       path: /api/method/ping
       headers: { Authorization: "Basic YTpi" }
     expect_same: [status, raw, headers.set-cookie]
 
-  - name: Basic base64 tanpa titik dua
+  - name: Basic base64 without a colon
     request:
       method: GET
       path: /api/method/ping
       headers: { Authorization: "Basic YWI=" }
     expect_same: [status, raw, headers.set-cookie]
 
-  - name: Basic karakter asing dibuang decoder (!!! -> kosong)
+  - name: Basic foreign characters dropped by the decoder (!!! -> empty)
     request:
       method: GET
       path: /api/method/ping
       headers: { Authorization: "Basic !!!" }
     expect_same: [status, raw, headers.set-cookie]
 
-  - name: Basic padding salah 400 InvalidAuthorizationToken
+  - name: Basic wrong padding 400 InvalidAuthorizationToken
     request:
       method: GET
       path: /api/method/ping
       headers: { Authorization: "Basic abc" }
     expect_same: [status, raw, headers.content-type, headers.www-authenticate, headers.set-cookie, cookies]
 
-  - name: Basic dua karakter 400
+  - name: Basic two characters 400
     request:
       method: GET
       path: /api/method/frappe.auth.get_logged_user
       headers: { Authorization: "Basic YQ" }
     expect_same: [status, raw, headers.set-cookie]
 
-  - name: Basic satu karakter data sisa 400
+  - name: Basic one leftover data character 400
     request:
       method: GET
       path: /api/method/ping
       headers: { Authorization: "Basic a" }
     expect_same: [status, raw, headers.set-cookie]
 
-  - name: Basic padding di tengah, decode berlanjut (YQ==YQ== -> a\x06\x10, tanpa titik dua) 401
+  - name: Basic padding in the middle, decoding continues (YQ==YQ== -> a\x06\x10, without a colon) 401
     request:
       method: GET
       path: /api/method/ping
       headers: { Authorization: "Basic YQ==YQ==" }
     expect_same: [status, raw, headers.set-cookie]
 
-  - name: Basic padding di tengah lalu data tanpa padding akhir 400
+  - name: Basic padding in the middle then data without final padding 400
     request:
       method: GET
       path: /api/method/ping
       headers: { Authorization: "Basic YQ==YTpi" }
     expect_same: [status, raw, headers.set-cookie]
 
-  - name: Basic bukan UTF-8 setelah decode (UnicodeDecodeError ditelan) 401
+  - name: Basic not UTF-8 after decoding (UnicodeDecodeError swallowed) 401
     request:
       method: GET
       path: /api/method/ping
       headers: { Authorization: "Basic /w==" }
     expect_same: [status, raw, headers.set-cookie]
 
-  - name: Bearer tidak dikenal tanpa sesi 401
+  - name: unknown Bearer without a session 401
     request:
       method: GET
       path: /api/method/ping
       headers: { Authorization: "Bearer xyz" }
     expect_same: [status, raw, headers.www-authenticate, headers.set-cookie]
 
-  - name: Bearer kosong
+  - name: empty Bearer
     request:
       method: GET
       path: /api/method/ping
       headers: { Authorization: "Bearer " }
     expect_same: [status, raw, headers.set-cookie]
 
-  - name: jenis tak dikenal Foo
+  - name: unknown type Foo
     request:
       method: GET
       path: /api/method/ping
       headers: { Authorization: "Foo bar" }
     expect_same: [status, raw, headers.set-cookie]
 
-  - name: satu bagian diabaikan (ping 200 Guest)
+  - name: one part is ignored (ping 200 Guest)
     request:
       method: GET
       path: /api/method/ping
       headers: { Authorization: "token" }
     expect_same: [status, raw, headers.set-cookie]
 
-  - name: tiga bagian diabaikan (method non-guest 403 seperti Guest)
+  - name: three parts are ignored (non-guest method 403 like Guest)
     request:
       method: GET
       path: /api/method/frappe.auth.get_logged_user
       headers: { Authorization: "token a:b c" }
     expect_same: [status, raw, headers.www-authenticate, headers.set-cookie]
 
-  - name: dua spasi = tiga bagian diabaikan
+  - name: two spaces = three parts, ignored
     request:
       method: GET
       path: /api/method/ping
       headers: { Authorization: "token  ktlimitedkey001:ktlimitedsec001" }
     expect_same: [status, raw, headers.set-cookie]
 
-  - name: tab bukan pemisah (satu bagian)
+  - name: tab is not a separator (one part)
     request:
       method: GET
       path: /api/method/ping
       headers: { Authorization: "token\tktlimitedkey001:ktlimitedsec001" }
     expect_same: [status, raw, headers.set-cookie]
 
-  - name: Frappe-Authorization-Source DocType tidak ada 401
+  - name: Frappe-Authorization-Source DocType does not exist 401
     request:
       method: GET
       path: /api/method/ping
@@ -196,7 +196,7 @@ steps:
         Frappe-Authorization-Source: Nonexistent DocType
     expect_same: [status, raw, headers.set-cookie]
 
-  - name: Frappe-Authorization-Source DocType tanpa kolom api_key 401
+  - name: Frappe-Authorization-Source DocType without an api_key column 401
     request:
       method: GET
       path: /api/method/ping
@@ -205,35 +205,35 @@ steps:
         Frappe-Authorization-Source: KT Simple
     expect_same: [status, raw, headers.set-cookie]
 
-  - name: OPTIONS dengan token salah 401 tanpa Set-Cookie
+  - name: OPTIONS with a wrong token 401 without Set-Cookie
     request:
       method: OPTIONS
       path: /api/method/ping
       headers: { Authorization: "token a:b" }
     expect_same: [status, raw, headers.set-cookie]
 
-  - name: OPTIONS dengan Bearer 401
+  - name: OPTIONS with Bearer 401
     request:
       method: OPTIONS
       path: /api/method/ping
       headers: { Authorization: "Bearer x" }
     expect_same: [status, raw, headers.set-cookie]
 
-  - name: OPTIONS dengan token benar tetap 401 (tanpa login_manager)
+  - name: OPTIONS with a correct token still 401 (without login_manager)
     request:
       method: OPTIONS
       path: /api/method/ping
       headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001" }
     expect_same: [status, raw, headers.set-cookie]
 
-  - name: OPTIONS satu bagian 200
+  - name: OPTIONS one part 200
     request:
       method: OPTIONS
       path: /api/method/ping
       headers: { Authorization: "token" }
     expect_same: [status, raw, headers.set-cookie]
 
-  - name: halaman web dengan token salah 401 HTML
+  - name: web page with a wrong token 401 HTML
     request:
       method: GET
       path: /login

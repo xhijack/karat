@@ -1,11 +1,12 @@
-# Permission create jalur tulis (FR-PERM jalur tulis, FR-DOC-4; tahap M3 S9). `Document.insert`
+# Create permission on the write path (FR-PERM write path, FR-DOC-4; stage M3 S9). `Document.insert`
 # (`model/document.py`): `check_permission("create")` = `permissions.py:has_permission` (role, `has_user_permission`
-# untuk dokumen baru dengan nilai Link-nya) lalu `_handle_permission_failure` -> `raise_no_permission_to`
-# (pesan "You need the 'create' permission ...", `flags.disable_traceback` lewat `check_doctype_permission`).
-# - user_limited (KT User): KT Simple boleh create; `secret_note` (permlevel 1, KT User hanya baca) direset ke
-#   default (`validate_higher_perm_levels`). KT Tree hanya read -> 403.
-# - user_perm: User Permission KT Simple `kt-simple-seed-1` (semua DocType) + `kt-simple-seed-3` (KT Parent) +
-#   `kt-m2-002`; KT Parent dengan `simple` di luar daftar -> 403 sebelum penamaan (counter `''` tidak tersentuh).
+# for a new document with its Link values) and then `_handle_permission_failure` -> `raise_no_permission_to`
+# (message "You need the 'create' permission ...", `flags.disable_traceback` through `check_doctype_permission`).
+# - user_limited (KT User): may create KT Simple; `secret_note` (permlevel 1, KT User only reads it) is reset to its
+#   default (`validate_higher_perm_levels`). KT Tree only read -> 403.
+# - user_perm: User Permissions KT Simple `kt-simple-seed-1` (all DocTypes) + `kt-simple-seed-3` (KT Parent) +
+#   `kt-m2-002`; a KT Parent with a `simple` outside the list -> 403 before the naming (the counter `''` is not
+#   touched).
 name: write/perm/perm_create
 as: user_limited@example.com
 milestone: M3
@@ -18,7 +19,7 @@ headers:
   X-Frappe-CMD: ""
   X-Requested-With: XMLHttpRequest
 steps:
-  - name: user_limited insert KT Simple, secret_note direset
+  - name: user_limited insert KT Simple, secret_note is reset
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -40,7 +41,7 @@ steps:
     db_check:
       - { table: tabKT Simple, where: "name = '${n1}'" }
 
-  - name: user_limited insert KT Tree tanpa hak create
+  - name: user_limited insert KT Tree without create permission
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -58,7 +59,7 @@ steps:
     db_check:
       - { table: tabKT Tree, where: "node_name = '${t2}'" }
 
-  - name: user_perm insert KT Parent dengan Link di luar User Permission
+  - name: user_perm insert KT Parent with a Link outside User Permission
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -77,7 +78,7 @@ steps:
     db_check:
       - { table: tabKT Parent, where: "title = '${t3}'" }
 
-  - name: user_perm insert KT Simple (User Permission atas DocType itu sendiri)
+  - name: user_perm insert KT Simple (User Permission on the DocType itself)
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs

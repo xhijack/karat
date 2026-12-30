@@ -1,0 +1,25 @@
+# FR-DESK-12 (S13, M6): a Query Report with `prepared_report` that is run with `ignore_prepared_report` is still
+# computed directly (`desk/query_report.py:_run`: `sbool(ignore_prepared_report)`). The Prepared Report path itself is
+# D-4 S-DESK-14 and is tested in `crates/karat-desk/tests/m6s13_query_report.rs`, not here.
+name: write/report/prepared_report
+as: Administrator
+milestone: M6
+isolation: reset
+oracle: oe
+headers:
+  Accept: application/json
+vars:
+  r: "e2e-${uniq}-pr"
+steps:
+  - name: create report with prepared_report
+    request:
+      method: POST
+      path: /api/resource/Report
+      json: { report_name: "${r}", ref_doctype: KT Simple, report_type: Query Report, is_standard: "No", prepared_report: 1, query: "select name from `tabKT Simple` where name like 'kt-simple-seed-_' order by name", roles: [{ role: KT User }] }
+    expect_same: [status, body]
+  - name: ignore_prepared_report 1
+    request: { method: GET, path: /api/method/frappe.desk.query_report.run, query: { report_name: "${r}", ignore_prepared_report: 1 } }
+    expect_same: [status, body]
+  - name: ignore_prepared_report true via POST
+    request: { method: POST, path: /api/method/frappe.desk.query_report.run, form: { report_name: "${r}", ignore_prepared_report: "true" } }
+    expect_same: [status, body]

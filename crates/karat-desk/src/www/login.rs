@@ -1,4 +1,4 @@
-//! `GET /login` (www §2.5, §3.1, §3.4): `www/login.py:get_context`, `sanitize_redirect`, lalu `TemplatePage`
+//! `GET /login` (www §2.5, §3.1, §3.4): `www/login.py:get_context`, `sanitize_redirect`, then `TemplatePage`
 //! (`www/login.html` -> `templates/web.html` -> `templates/base.html`).
 
 use super::env::WwwEnv;
@@ -12,8 +12,8 @@ use karat_core::{Ctx, ExcType, FrappeError, FrappeResult};
 use karat_sdk::hooks::Hooks;
 use serde_json::{Map, Value as Json, json};
 
-/// `www/login.py:sanitize_redirect`: hanya domain sendiri. Path relatif diberi scheme dan host request;
-/// netloc asing diganti path `/desk`.
+/// `www/login.py:sanitize_redirect`: only the site's own domain. A relative path gets the scheme and host of the
+/// request; a foreign netloc is replaced by the path `/desk`.
 pub fn sanitize_redirect(
     redirect: &str,
     request_host: &str,
@@ -50,18 +50,18 @@ async fn get_app_logo(
         return Ok(Json::String(logo.to_owned()));
     }
     let logos = hooks.list("app_logo_url");
-    // logos[0] (IndexError bila kosong), logos[1] bila tepat dua.
+    // logos[0] (IndexError if empty), logos[1] if there are exactly two.
     let logo = if logos.len() == 2 {
         logos.get(1)
     } else {
         logos.first()
     };
-    // frappe selalu mendefinisikan app_logo_url, jadi cabang kosong tidak terjangkau.
+    // frappe always defines app_logo_url, so the empty branch cannot be reached.
     logo.cloned()
         .ok_or_else(|| FrappeError::internal("IndexError: list index out of range (app_logo_url)"))
 }
 
-/// `MetaTags(path, context).tags` tanpa Website Route Meta (dicek terpisah).
+/// `MetaTags(path, context).tags` without Website Route Meta (checked separately).
 pub fn metatags(context: &Map<String, Json>, lang: &str) -> IndexMap<String, Json> {
     const METATAGS: [&str; 5] = ["title", "description", "image", "author", "published_on"];
     let mut tags: IndexMap<String, Json> = match context.get("metatags") {
@@ -133,7 +133,7 @@ pub async fn render(ctx: &mut Ctx, endpoint: &str) -> FrappeResult<Page> {
                     .filter(|p| !p.is_empty());
                 match default_path {
                     Some(p) => p,
-                    // www/login.py: Website User -> get_home_page(), selain itu "/desk".
+                    // www/login.py: Website User -> get_home_page(), otherwise "/desk".
                     None if user_type.as_deref() == Some("Website User") => {
                         karat_auth::home::get_home_page(ctx).await?
                     }
@@ -169,7 +169,7 @@ pub async fn render(ctx: &mut Ctx, endpoint: &str) -> FrappeResult<Page> {
     c.insert("build_version".into(), json!(www.manifest.build_version()));
     c.insert("no_cache".into(), json!(true));
 
-    // login.py:get_context (cabang Guest).
+    // login.py:get_context (Guest branch).
     c.insert("no_header".into(), json!(true));
     c.insert("for_test".into(), json!("login.html"));
     c.insert("title".into(), json!("Login"));
@@ -222,13 +222,13 @@ pub async fn render(ctx: &mut Ctx, endpoint: &str) -> FrappeResult<Page> {
     )
     .await?;
     if !social.is_empty() {
-        // STUB S-WWW-11: social login (client_secret terdekripsi, URL otorisasi OAuth2), SPEC M7.
-        return Err(ctx.not_implemented("social login di /login"));
+        // STUB S-WWW-11: social login (decrypted client_secret, OAuth2 authorization URL), SPEC M7.
+        return Err(ctx.not_implemented("social login on /login"));
     }
     let ldap = karat_db::singles::get(&ctx.site, &mut ctx.db, "LDAP Settings").await?;
     if ldap.truthy("enabled") {
         // STUB S-WWW-11: LDAP (SPEC M7).
-        return Err(ctx.not_implemented("LDAP di /login"));
+        return Err(ctx.not_implemented("LDAP on /login"));
     }
     let mut label = vec!["Email"];
     if truthy(&system_setting(&ss, "allow_login_using_mobile_number")) {
@@ -251,7 +251,7 @@ pub async fn render(ctx: &mut Ctx, endpoint: &str) -> FrappeResult<Page> {
             .unwrap_or(Json::Null),
     );
 
-    // BaseTemplatePage.post_process_context: MetaTags termasuk Website Route Meta.
+    // BaseTemplatePage.post_process_context: MetaTags including Website Route Meta.
     let tags = super::template_page::metatags_for(ctx, endpoint, &c).await?;
     c.insert("metatags".into(), Json::Object(tags));
     let base = hooks
@@ -280,15 +280,15 @@ pub async fn render(ctx: &mut Ctx, endpoint: &str) -> FrappeResult<Page> {
     c.insert("docs_base_url".into(), json!("/docs"));
 
     if ctx.lang != "en" {
-        // STUB S-WWW-03: `_()` identitas; teks tetap bahasa Inggris.
-        tracing::warn!(lang = %ctx.lang, "terjemahan template www belum ada, teks bahasa Inggris");
+        // STUB S-WWW-03: `_()` identity; the text stays English.
+        tracing::warn!(lang = %ctx.lang, "www template translations do not exist yet, text is in English");
     }
     let value = template_context(&RenderVars::from_ctx(ctx), &c);
     let (html, preload) = www
         .render("www/login.html", value)
         .map_err(|e| e.into_frappe(ctx))?;
     if html.contains("{index}") || html.contains("{next}") {
-        // STUB S-WWW-12: TemplatePage.update_toc (get_toc/get_next_link, daftar isi halaman web).
+        // STUB S-WWW-12: TemplatePage.update_toc (get_toc/get_next_link, the table of contents of web pages).
         return Err(ctx.not_implemented("update_toc"));
     }
     let html = add_csrf_token(ctx, html);
@@ -308,8 +308,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn sanitize_redirect_seperti_oracle() {
-        // www §3.4: path relatif menjadi URL absolut dengan host request.
+    fn sanitize_redirect_like_oracle() {
+        // www §3.4: a relative path becomes an absolute URL with the request host.
         assert_eq!(
             sanitize_redirect("/desk/kt-simple", "oracle.localhost", "http").unwrap(),
             "http://oracle.localhost/desk/kt-simple"
@@ -318,12 +318,12 @@ mod tests {
             sanitize_redirect("/desk?x=1#f", "127.0.0.1:8021", "http").unwrap(),
             "http://127.0.0.1:8021/desk?x=1#f"
         );
-        // Netloc asing: path diganti /desk.
+        // Foreign netloc: the path is replaced by /desk.
         assert_eq!(
             sanitize_redirect("https://evil.com/steal", "oracle.localhost", "http").unwrap(),
             "http://oracle.localhost/desk"
         );
-        // Netloc sama: path dipertahankan, scheme request.
+        // Same netloc: the path is kept, the scheme is that of the request.
         assert_eq!(
             sanitize_redirect("https://oracle.localhost/x", "oracle.localhost", "http").unwrap(),
             "http://oracle.localhost/x"
@@ -336,7 +336,7 @@ mod tests {
     }
 
     #[test]
-    fn metatags_urutan_login() {
+    fn login_metatags_order() {
         let mut c = Map::new();
         c.insert("title".into(), json!("Login"));
         c.insert("name".into(), json!("login"));

@@ -1,0 +1,56 @@
+# FR-DESK-12 (S13, M6): results above `karat_core::busy::MANY_ROWS` (1,000 rows), which Karat processes outside the
+# async worker (K-M6-67), are the same as upstream: normalization, masked fields, User Permission filtering, the total
+# row, `translate_data`, Link titles (KT Titled), and the JSON.
+name: write/report/query_report_many_rows
+as: Administrator
+milestone: M6
+isolation: reset
+oracle: oe
+headers:
+  Accept: application/json
+vars:
+  r: "e2e-${uniq}-qm"
+  prm: "token ktpermkey000001:ktpermsec000001"
+  lim: "token ktlimitedkey001:ktlimitedsec001"
+steps:
+  - name: report with 1,200 rows
+    request:
+      method: POST
+      path: /api/resource/Report
+      json:
+        report_name: "${r}"
+        ref_doctype: KT Types
+        report_type: Query Report
+        is_standard: "No"
+        add_total_row: 1
+        query: >-
+          select if(mod(seq, 5) = 0, 'Korea, Republic of', concat('baris ', seq)) as teks, seq as jumlah, seq / 8 as nilai,
+          if(mod(seq, 3) = 0, 'kt-simple-seed-3', 'kt-simple-seed-1') as dok,
+          if(seq < 1100, 'kt-titled-1', 'kt-titled-2') as berjudul, concat('rahasia ', seq) as masked_note
+          from seq_1_to_1200 order by seq
+        roles: [{ role: KT User }]
+        columns:
+          - { fieldname: teks, label: Teks, fieldtype: Data }
+          - { fieldname: jumlah, label: Jumlah, fieldtype: Int }
+          - { fieldname: nilai, label: Nilai, fieldtype: Float }
+          - { fieldname: dok, label: Dokumen, fieldtype: Link, options: KT Simple }
+          - { fieldname: berjudul, label: Berjudul, fieldtype: Link, options: KT Titled }
+          - { fieldname: masked_note, label: Catatan, fieldtype: Data }
+    expect_same: [status]
+  - name: Administrator
+    request: { method: GET, path: /api/method/frappe.desk.query_report.run, query: { report_name: "${r}" } }
+    expect_same: [status, body]
+  - name: user_limited (mask) with translate_data
+    request:
+      method: GET
+      path: /api/method/frappe.desk.query_report.run
+      headers: { Authorization: "${lim}", Cookie: "" }
+      query: { report_name: "${r}", filters: '{"translate_data": 1}' }
+    expect_same: [status, body]
+  - name: user_perm (one third of the rows point to documents outside its permissions)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.query_report.run
+      headers: { Authorization: "${prm}", Cookie: "" }
+      query: { report_name: "${r}" }
+    expect_same: [status, body]

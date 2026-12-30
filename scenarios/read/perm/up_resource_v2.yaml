@@ -1,5 +1,5 @@
-# REST v2 sebagai user_perm (api/v2.py): document_list (Engine mode qb, has_next_page), read_doc dengan null,
-# seed-2 403 format errors (traceback disamarkan DEV-1), doctype/<dt>/count lewat reportview.get_count.
+# REST v2 as user_perm (api/v2.py): document_list (Engine qb mode, has_next_page), read_doc with nulls,
+# seed-2 403 in the errors format (traceback masked, DEV-1), doctype/<dt>/count through reportview.get_count.
 name: read/perm/up_resource_v2
 as: user_perm@example.com
 milestone: M2
@@ -13,14 +13,14 @@ steps:
       query: { fields: '["name", "title"]', filters: '[["name", "like", "kt-%"]]', order_by: name asc }
     expect_same: [status, raw]
 
-  - name: list KT Simple start dan limit (has_next_page)
+  - name: list KT Simple start and limit (has_next_page)
     request:
       method: GET
       path: /api/v2/document/KT Simple
       query: { fields: '["name"]', filters: '[["name", "like", "kt-%"]]', order_by: name asc, limit: "1" }
     expect_same: [status, raw]
 
-  - name: read seed-1 dengan null
+  - name: read seed-1 with null
     request:
       method: GET
       path: /api/v2/document/KT Simple/kt-simple-seed-1

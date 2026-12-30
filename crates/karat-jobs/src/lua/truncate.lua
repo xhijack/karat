@@ -1,15 +1,15 @@
--- truncate: padanan frappe/utils/background_jobs.py:truncate_failed_registry (on_failure bawaan enqueue):
--- `limit = (conf.rq_failed_jobs_limit or RQ_FAILED_JOBS_LIMIT) - 1`, lalu untuk setiap antrean
--- `fail_registry.get_job_ids()[limit:]` (urut skor naik) dihapus beserta hash job-nya. `get_job_ids` RQ 2.6.1
--- memanggil `cleanup()` lebih dulu (`cleanup=True` bawaan; `FailedJobRegistry.cleanup`: `zremrangebyscore(key, 0,
--- now)`), jadi entri yang sudah kedaluwarsa dibuang dari registri sebelum dihitung dan tidak memakan jatah `limit`
--- (hash job-nya sudah hilang lewat TTL). Skor Karat dalam ms epoch; job gagal tanpa kedaluwarsa berskor +inf
--- (finish.lua), sama dengan skor negatif RQ yang tidak tersentuh `cleanup`. Quirk upstream ditiru: yang dibuang
--- adalah entri berskor (kedaluwarsa) terbesar, yaitu job gagal terbaru. Per site (antrean RQ upstream dibagi semua
--- site bench).
+-- truncate: counterpart of frappe/utils/background_jobs.py:truncate_failed_registry (the default on_failure of enqueue):
+-- `limit = (conf.rq_failed_jobs_limit or RQ_FAILED_JOBS_LIMIT) - 1`, then for every queue
+-- `fail_registry.get_job_ids()[limit:]` (ascending score) is deleted together with its job hashes. RQ 2.6.1's
+-- `get_job_ids` calls `cleanup()` first (`cleanup=True` by default; `FailedJobRegistry.cleanup`: `zremrangebyscore(key,
+-- 0, now)`), so expired entries leave the registry before counting and do not use up `limit` (their job hashes are
+-- already gone through the TTL). Karat scores are in ms epoch; a failed job without expiry has the score +inf
+-- (finish.lua), equal to RQ's negative score that `cleanup` does not touch. The upstream quirk is replicated: what gets
+-- dropped is the entries with the highest score (expiry), that is the newest failed jobs. Per site (upstream RQ queues
+-- are shared by all sites of a bench).
 --
--- ARGV: 1 prefix, 2 limit-1 (indeks pertama yang dibuang), 3 sekarang (ms epoch), 4.. semua nama antrean.
--- Hasil: jumlah job dibuang (tanpa entri kedaluwarsa yang hanya dibersihkan).
+-- ARGV: 1 prefix, 2 limit-1 (first index to drop), 3 now (ms epoch), 4.. all queue names.
+-- Result: number of jobs dropped (without the expired entries that were only cleaned up).
 local p, from, now = ARGV[1], tonumber(ARGV[2]), ARGV[3]
 local n = 0
 for i = 4, #ARGV do

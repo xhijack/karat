@@ -1,5 +1,5 @@
-//! Nama lama untuk `Document.insert`/`Document.save` (M1/M2). Sejak tahap S1 M3 orkestrasinya ada di
-//! [`crate::lifecycle`]; modul ini hanya mengekspor ulang supaya pemanggil lama (`karat-desk` `savedocs`, Version,
-//! uji) tidak berubah. Pemanggil baru memakai `karat_doc::lifecycle`.
+//! Old name for `Document.insert`/`Document.save` (M1/M2). Since stage S1 of M3 the orchestration is in
+//! [`crate::lifecycle`]; this module only re-exports it so that old callers (`karat-desk` `savedocs`, Version,
+//! tests) do not change. New callers use `karat_doc::lifecycle`.
 
 pub use crate::lifecycle::{insert, save};

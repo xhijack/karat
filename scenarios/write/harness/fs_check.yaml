@@ -1,24 +1,24 @@
-# Self-test harness H2 (tahap S3, docs/m4/plan.md S3, acceptance.md 7.1 H2 dan 7.2): `fs_check` membaca keadaan
-# berkas site kedua sisi (oracle: `docker compose exec -T backend sha256sum`, hanya baca; Karat: `--karat-sites`).
+# Harness self-test H2 (stage S3, docs/m4/plan.md S3, acceptance.md 7.1 H2 and 7.2): `fs_check` reads the state of the
+# site files on both sides (oracle: `docker compose exec -T backend sha256sum`, read only; Karat: `--karat-sites`).
 # - `frappe/handler.py: upload_file` -> `frappe/core/doctype/file/file.py: File.save_file` ->
-#   `save_file_on_filesystem` menulis `sites/<site>/private/files/<nama>` untuk `is_private: 1`, tidak ke
+#   `save_file_on_filesystem` writes `sites/<site>/private/files/<name>` for `is_private: 1`, not to
 #   `public/files`.
-# - `DELETE /api/resource/File/<name>` -> `File.on_trash` mendaftarkan `_delete_file_on_disk` ke
-#   `frappe.db.after_commit`: berkas dihapus setelah commit, sebelum respons, bila tidak ada File lain dengan
-#   `content_hash` sama.
-# - Nama berkas ditangkap dari `file_url` respons (M4-D14). Pada self-check, sisi B mengunggah isi yang sama pada
-#   langkah yang sama, jadi `File.save_file` memakai ulang `file_url` sisi A (duplikat `content_hash`): kedua sisi
-#   memeriksa berkas yang sama, dan berkas baru terhapus setelah File kedua dihapus (`_delete_file_on_disk` melihat
-#   File lain ber-`content_hash` sama saat File pertama dihapus).
-# - Oracle hidup (M4-D4 b, d): File bernama hash, nama `e2e-${uniq}-…`, isi unik per run, dihapus di langkah akhir.
-# Gagal terhadap Karat sampai controller File S10 (S-DOC-12, FR-API-6).
+# - `DELETE /api/resource/File/<name>` -> `File.on_trash` registers `_delete_file_on_disk` in `frappe.db.after_commit`:
+#   the file is deleted after the commit, before the response, when there is no other File with the same `content_hash`.
+# - The file name is captured from the `file_url` of the response (M4-D14). In a self-check, side B uploads the same
+#   content in the same step, so `File.save_file` reuses the `file_url` of side A (duplicate `content_hash`): both sides
+#   check the same file, and the file is deleted only after the second File is deleted (`_delete_file_on_disk` sees the
+#   other File with the same `content_hash` when the first File is deleted).
+# - Live oracle (M4-D4 b, d): Files with a hash name, file names `e2e-${uniq}-…`, content unique per run, deleted in the
+#   last step.
+# Fails against Karat until the File controller of S10 (S-DOC-12, FR-API-6).
 name: write/harness/fs_check
 as: Administrator
 milestone: M4
 vars:
   fname: "e2e-${uniq}-fs.txt"
 steps:
-  - name: upload privat menulis berkas
+  - name: private upload writes the file
     request:
       method: POST
       path: /api/method/upload_file
@@ -38,7 +38,7 @@ steps:
       - { path: "private/files/${disk}" }
       - { path: "public/files/${disk}", absent: true }
 
-  - name: hapus File menghapus berkas setelah commit
+  - name: deleting the File deletes the file on disk after the commit
     request: { method: DELETE, path: "/api/resource/File/${f}" }
     expect_same: [status, body]
     fs_check:

@@ -1,11 +1,11 @@
-# Acceptance 1 pendamping (M5-D2 butir 1, plan.md 3.2 S16): Administrator menambah field Data dan Int ke `KT Customize`
-# lewat Customize Form seperti Desk (`customize_form.js`: baris baru `is_custom_field = 1`), lalu dokumen baru
-# menyimpan nilainya. Upstream `frappe/custom/doctype/customize_form/customize_form.py`: `fetch_to_customize`,
-# `save_customization` (`set_property_setters` -> `update_custom_fields` -> `add_custom_field` -> Custom Field
-# `insert` -> `custom_field.py: CustomField.on_update` -> `frappe.db.updatedb` ADD COLUMN; alert "{0} updated";
-# `frappe.clear_cache(doctype=)`; `fetch_to_customize` ulang), `field_order` Property Setter
-# (`set_property_setter_for_field_order`), Permission Log Custom Field (`get_permission_log_options`).
-# Payload `docs` = respons fetch OE pristine v5 (nama baris fields dibuang, tidak dipakai server).
+# Companion to acceptance 1 (M5-D2 item 1, plan.md 3.2 S16): Administrator adds a Data and an Int field to
+# `KT Customize` through Customize Form as Desk does (`customize_form.js`: new rows have `is_custom_field = 1`), then a
+# new document stores their values. Upstream `frappe/custom/doctype/customize_form/customize_form.py`:
+# `fetch_to_customize`, `save_customization` (`set_property_setters` -> `update_custom_fields` -> `add_custom_field` ->
+# Custom Field `insert` -> `custom_field.py: CustomField.on_update` -> `frappe.db.updatedb` ADD COLUMN; alert "{0}
+# updated"; `frappe.clear_cache(doctype=)`; `fetch_to_customize` again), the `field_order` Property Setter
+# (`set_property_setter_for_field_order`), Permission Log of the Custom Field (`get_permission_log_options`). The `docs`
+# payload = the fetch response of the pristine v5 OE (row names of fields are dropped, the server does not use them).
 name: write/customize/add_field_desk
 as: Administrator
 milestone: M5
@@ -26,7 +26,7 @@ steps:
           {"name": "Customize Form", "doctype": "Customize Form", "__unsaved": 1, "doc_type": "KT Customize"}
     expect_same: [status, body]
 
-  - name: save_customization tambah Data dan Int
+  - name: save_customization adds Data and Int
     request:
       method: POST
       path: /api/method/run_doc_method
@@ -56,13 +56,13 @@ steps:
       - { table: tabProperty Setter, where: "doc_type = 'KT Customize'" }
       - { table: tabPermission Log, where: "for_document = 'KT Customize'" }
 
-  - name: getdoctype KT Customize memuat field baru
+  - name: getdoctype KT Customize holds the new fields
     request:
       method: GET
       path: /api/method/frappe.desk.form.load.getdoctype?doctype=KT%20Customize
     expect_same: [status, body]
 
-  - name: dokumen baru menyimpan nilai field baru
+  - name: new document stores the values of the new fields
     request:
       method: POST
       path: /api/resource/KT Customize
@@ -72,13 +72,13 @@ steps:
     db_check:
       - { table: tabKT Customize, where: "name = '${n}'" }
 
-  - name: getdoc dokumen baru
+  - name: getdoc new document
     request:
       method: GET
       path: "/api/method/frappe.desk.form.load.getdoc?doctype=KT%20Customize&name=${n}"
     expect_same: [status, body]
 
-  - name: fetch_to_customize sesudah simpan (field kustom di urutan Desk)
+  - name: fetch_to_customize after the save (custom fields in Desk order)
     request:
       method: POST
       path: /api/method/run_doc_method

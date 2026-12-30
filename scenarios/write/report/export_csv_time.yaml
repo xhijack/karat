@@ -1,0 +1,66 @@
+# FR-DESK-4, FR-DESK-12 (S13, M6): a Time cell in CSV is written by `csv.writer`, that is `str(timedelta)`
+# (`8:00:00.500000`, `1 day, 2:00:00`, `-1 day, 23:00:00`), not in its JSON form; the same for Report Builder
+# (`desk/reportview.py:export_query`) and Query Report (`desk/query_report.py:export_query`).
+name: write/report/export_csv_time
+as: Administrator
+milestone: M6
+isolation: reset
+oracle: oe
+vars:
+  r: "e2e-${uniq}-et"
+steps:
+  - name: Time with fractional seconds
+    request: { method: POST, path: /api/resource/KT Types, json: { name: "${r}-1", title: T, start_time: "8:00:00.5" } }
+    expect_same: [status]
+  - name: Time longer than 24 hours
+    request: { method: POST, path: /api/resource/KT Types, json: { name: "${r}-2", title: T, start_time: "26:03:04" } }
+    expect_same: [status]
+  - name: Time 48 hours with a fraction
+    request: { method: POST, path: /api/resource/KT Types, json: { name: "${r}-3", title: T, start_time: "48:00:00.000001" } }
+    expect_same: [status]
+  - name: negative Time
+    request: { method: POST, path: /api/resource/KT Types, json: { name: "${r}-4", title: T, start_time: "-01:00:00" } }
+    expect_same: [status]
+  - name: zero and empty Time
+    request: { method: POST, path: /api/resource/KT Types, json: { name: "${r}-5", title: T, start_time: "0:00:00" } }
+    expect_same: [status]
+    db_check:
+      - { table: tabKT Types, where: "name like '${r}%'", columns: [name, start_time] }
+  - name: Report Builder export
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.export_query
+      form:
+        doctype: KT Types
+        fields: '["`tabKT Types`.`name`", "`tabKT Types`.`start_time`"]'
+        filters: '[["KT Types","name","like","${r}%"]]'
+        order_by: "`tabKT Types`.`name` asc"
+        file_format_type: CSV
+        title: KT Types
+        csv_quoting: "2"
+    expect_same: [status, headers.content-type, headers.content-disposition, raw]
+  - name: Query Report with a total row
+    request:
+      method: POST
+      path: /api/resource/Report
+      json:
+        report_name: "${r}"
+        ref_doctype: KT Types
+        report_type: Query Report
+        is_standard: "No"
+        add_total_row: 1
+        query: "select name, start_time from `tabKT Types` where name like '${r}%%' order by name"
+        columns:
+          - { fieldname: name, label: Dokumen, fieldtype: Data }
+          - { fieldname: start_time, label: Jam, fieldtype: Time }
+        roles: [{ role: KT User }]
+    expect_same: [status]
+  - name: run
+    request: { method: GET, path: /api/method/frappe.desk.query_report.run, query: { report_name: "${r}", filters: '{"a": 1}' } }
+    expect_same: [status, body]
+  - name: Query Report export
+    request:
+      method: POST
+      path: /api/method/frappe.desk.query_report.export_query
+      form: { report_name: "${r}", file_format_type: CSV, filters: '{"a": 1}', csv_quoting: "2" }
+    expect_same: [status, headers.content-type, headers.content-disposition, raw]

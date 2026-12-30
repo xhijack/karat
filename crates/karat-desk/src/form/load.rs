@@ -10,16 +10,16 @@ use karat_perm::fields::MaskedNames;
 use serde_json::{Map, Value as Json};
 use std::collections::HashSet;
 
-/// `name: str | int` setelah validasi pydantic ([`ParamType::StrOrInt`]); None bila falsy (`not name`). Int tetap
-/// int sampai ke query: upstream mengikatnya sebagai angka (`WHERE name=3`), sehingga MariaDB membandingkan
-/// secara numerik dan nama seperti `3vgnpo020g` cocok (diamati di oracle).
+/// `name: str | int` after pydantic validation ([`ParamType::StrOrInt`]); None if falsy (`not name`). An int stays an
+/// int up to the query: upstream binds it as a number (`WHERE name=3`), so MariaDB compares
+/// numerically and a name like `3vgnpo020g` matches (observed in the oracle).
 fn name_arg(v: Option<&Json>) -> Option<Value> {
     match v {
         Some(Json::String(s)) if !s.is_empty() => Some(Value::Str(s.clone())),
         Some(Json::Number(n)) => match (n.as_i64(), n.as_u64()) {
             (Some(0), _) => None,
             (Some(i), _) => Some(Value::Int(i)),
-            // Di atas i64: tidak bisa diikat sebagai BIGINT bertanda; dibandingkan sebagai teks digit.
+            // Above i64: cannot be bound as a signed BIGINT; compared as digit text.
             (None, Some(u)) => Some(Value::Str(u.to_string())),
             (None, None) => None,
         },
@@ -27,11 +27,11 @@ fn name_arg(v: Option<&Json>) -> Option<Value> {
     }
 }
 
-/// `run_onload(doc)` (`desk/form/load.py` 413-415): `__onload = _dict()` lalu `doc.run_method("onload")` lewat
-/// registri ([`karat_doc::dispatch::run_method`]): controller Rust yang mengklaim `onload` (`set_onload` = menulis
-/// `__onload`), D-4 (STUB S-DOC-12) bila manifest controller inti mencatat `onload` (atau `__setup__`/kelas dasar)
-/// yang belum di-port, lalu `doc_events` dan pagar konfigurasi (M5-D12, plan S7). Dipanggil `getdoc` dan, sejak
-/// K-M5-43, `savedocs` (`form/save.rs`, `desk/form/save.py:savedocs` -> `run_onload(doc)`).
+/// `run_onload(doc)` (`desk/form/load.py` 413-415): `__onload = _dict()`, then `doc.run_method("onload")` through the
+/// registry ([`karat_doc::dispatch::run_method`]): the Rust controllers that claim `onload` (`set_onload` = write
+/// `__onload`), D-4 (STUB S-DOC-12) if the core controller manifest records an `onload` (or `__setup__`/a base class)
+/// that is not ported yet, then `doc_events` and the configuration guards (M5-D12, plan S7). Called by `getdoc` and,
+/// since K-M5-43, by `savedocs` (`form/save.rs`, `desk/form/save.py:savedocs` -> `run_onload(doc)`).
 pub async fn run_onload_dispatch(ctx: &mut Ctx, st: &mut karat_doc::DocState) -> FrappeResult<()> {
     st.doc
         .set("__onload", Value::Json(Json::Object(Map::new())));
@@ -39,9 +39,9 @@ pub async fn run_onload_dispatch(ctx: &mut Ctx, st: &mut karat_doc::DocState) ->
     Ok(())
 }
 
-/// `get_title_values_for_link_and_dynamic_link_fields(doc)` + child table: `{"<DocType>::<nilai>": judul}` untuk
-/// Link ke DocType dengan `title_field` dan `show_title_field_in_link`.
-async fn link_titles(
+/// `get_title_values_for_link_and_dynamic_link_fields(doc)` + child tables: `{"<DocType>::<value>": title}` for a
+/// Link to a DocType with `title_field` and `show_title_field_in_link`.
+pub(crate) async fn link_titles(
     ctx: &mut Ctx,
     doc: &Document,
     metas: &Metas,
@@ -56,15 +56,19 @@ async fn link_titles(
     }
     for d in docs {
         let m = metas.meta_of(&d.doctype)?.clone();
-        link_titles_of(ctx, d, &m, &mut out).await?;
+        link_titles_of(ctx, d, &m, true, &mut out).await?;
     }
     Ok(out)
 }
 
-async fn link_titles_of(
+/// Link titles of one document or child row. An empty title becomes the document name if `or_name`
+/// (`link_title or doc_fieldvalue`), otherwise it is sent as it is
+/// (`www/printview.py:set_title_values_for_link_and_dynamic_link_fields`).
+pub(crate) async fn link_titles_of(
     ctx: &mut Ctx,
     doc: &Document,
     meta: &DocMeta,
+    or_name: bool,
     out: &mut Map<String, Json>,
 ) -> FrappeResult<()> {
     for df in &meta.fields {
@@ -96,9 +100,9 @@ async fn link_titles_of(
             continue;
         }
         if link_meta.issingle() || !link_meta.has_field(title_field) && title_field != "name" {
-            // STUB S-DOC-10: judul link dari Single atau title_field di luar meta.
+            // STUB S-DOC-10: link title from a Single or a title_field outside the meta.
             return Err(FrappeError::not_implemented(format!(
-                "judul link {target}.{title_field}"
+                "link title {target}.{title_field}"
             )));
         }
         let sql = format!(
@@ -108,11 +112,11 @@ async fn link_titles_of(
         );
         let value_text = pyval::cstr(value);
         let rows = karat_db::sql(&mut ctx.db, &sql, &[Value::from(value_text.as_str())]).await?;
-        let title = rows
-            .first()
-            .and_then(|r| r.get(title_field))
-            .filter(|v| pyval::truthy(v))
-            .map_or_else(|| value.to_json(), Value::to_json);
+        let title = match rows.first().and_then(|r| r.get(title_field)) {
+            Some(title) if !or_name || pyval::truthy(title) => title.to_json(),
+            _ if or_name => value.to_json(),
+            _ => Json::Null,
+        };
         out.insert(format!("{target}::{value_text}"), title);
     }
     Ok(())
@@ -132,9 +136,9 @@ fn getdoc<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
         if let Err(e) = karat_meta::get_meta(ctx, &doctype).await {
             let e: FrappeError = e.into();
             if e.exc == ExcType::DoesNotExistError {
-                // STUB S-DOC-12: DocType tidak dikenal (upstream: ImportError modul controller, 500).
+                // STUB S-DOC-12: unknown DocType (upstream: ImportError of the controller module, 500).
                 return Err(FrappeError::not_implemented(format!(
-                    "getdoc DocType tidak dikenal {doctype}"
+                    "getdoc unknown DocType {doctype}"
                 )));
             }
             return Err(e);
@@ -150,8 +154,8 @@ fn getdoc<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
             ctx.clear_last_message();
             return Ok(Some(Json::Array(Vec::new())));
         };
-        // `doc.check_permission("read")` (Document.check_permission, _handle_permission_failure), sebelum D-4 child
-        // virtual tanpa penyedia (M5-D12: 403 seperti oracle, bukan 501).
+        // `doc.check_permission("read")` (Document.check_permission, _handle_permission_failure), before the D-4 of a
+        // virtual child without a provider (M5-D12: 403 like the oracle, not 501).
         karat_perm::check_permission(ctx, &loaded.doc, "read").await?;
         if let Some(stub) = loaded.virtual_stub {
             return Err(stub);
@@ -160,20 +164,24 @@ fn getdoc<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
         if let controller::Status::Internal(uses) = controller::registry().status(&meta)
             && !uses.contains(&Use::Load)
         {
-            // STUB S-DOC-12: DocType `Internal` tanpa pemakaian `Load` (status sempit, ADR 0004 butir 2).
+            // STUB S-DOC-12: an `Internal` DocType without the `Load` use (narrow status, ADR 0004 item 2).
             return Err(FrappeError::not_implemented(format!(
-                "getdoc {doctype} (onload controller Python)"
+                "getdoc {doctype} (onload Python controller)"
             )));
         }
-        // `frappe.get_doc` -> kelas controller: `__setup__` ([`DocState::from_loaded`]).
+        // `frappe.get_doc` -> controller class: `__setup__` ([`DocState::from_loaded`]).
         let mut st = karat_doc::DocState::from_loaded(loaded.doc, loaded.metas);
-        // K-M5-63 b (aturan ADR 0003 K-M5-52): `ErrorLog.onload` meng-commit `seen=1` di tengah request, jadi D-4
-        // `get_docinfo` sesudahnya (markdown Comment S-DESK-09, hook `additional_timeline_content` S-DOC-10)
-        // diperiksa sebelum commit itu.
-        if meta.name == karat_doc::error_log::DOCTYPE
-            && karat_doc::error_log::onload_commits(ctx, &st.doc)
-        {
-            docinfo::get_docinfo_d4_precheck(ctx, &st.doc).await?;
+        // K-M5-63 b (the rule of ADR 0003 K-M5-52): `ErrorLog.onload` (`seen=1`) and `Communication.onload` (Email Flag
+        // Queue) commit in the middle of the request, so the D-4 of the `get_docinfo` after it (Comment markdown
+        // S-DESK-09, hook `additional_timeline_content` S-DOC-10) is checked before that commit.
+        let mut comments = docinfo::CommentHtml::default();
+        let commits = match meta.name.as_str() {
+            karat_doc::error_log::DOCTYPE => karat_doc::error_log::onload_commits(ctx, &st.doc),
+            karat_doc::communication::DOCTYPE => karat_doc::communication::onload_commits(&st.doc),
+            _ => false,
+        };
+        if commits {
+            comments = docinfo::get_docinfo_d4_precheck(ctx, &st.doc).await?;
         }
         run_onload_dispatch(ctx, &mut st).await?;
         let mut loaded = karat_doc::Loaded {
@@ -181,12 +189,14 @@ fn getdoc<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
             metas: st.metas,
             virtual_stub: None,
         };
-        // `doc.apply_fieldlevel_read_permissions()`: field permlevel tinggi dibuang, field ber-mask diganti.
+        // `doc.apply_fieldlevel_read_permissions()`: fields of a high permlevel are dropped, masked fields are
+        // replaced.
         let masked =
             karat_perm::fields::apply_fieldlevel_read_permissions(ctx, &mut loaded.doc).await?;
-        // `doc.add_viewed()`, `get_docinfo(doc)`, `doc.add_seen()` (S-DOC-10 bagian `track_views`/`track_seen`, S7).
+        // `doc.add_viewed()`, `get_docinfo(doc)`, `doc.add_seen()` (the `track_views`/`track_seen` part of S-DOC-10,
+        // S7).
         add_viewed(ctx, &loaded.doc, &meta).await?;
-        let info = docinfo::get_docinfo(ctx, &loaded.doc, &meta).await?;
+        let info = docinfo::get_docinfo(ctx, &loaded.doc, &meta, comments).await?;
         ctx.set_response("docinfo", info);
         add_seen(ctx, &loaded.doc, &meta)?;
         let titles = link_titles(ctx, &loaded.doc, &loaded.metas).await?;
@@ -198,17 +208,18 @@ fn getdoc<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
     })
 }
 
-/// Metode `commit_after_response` untuk log.
+/// The `commit_after_response` method for logs.
 const COMMIT_AFTER_RESPONSE: &str = "frappe.database.utils.commit_after_response";
 
-/// `frappe.database.utils.commit_after_response(func)` (`database/utils.py` 202-222) di dalam request: `func`
-/// dijalankan sesudah transaksi request selesai di transaksi sendiri, lalu commit; galat callback tidak mengubah
-/// respons (upstream: savepoint, rollback ke savepoint, `log_error`; Karat: rollback dan log, seperti job
-/// after-commit). Karat memakai antrean after-commit ([`AfterCommit::Job`], dijalankan runner `karat-http` sesudah
-/// commit, sebelum respons dikirim; preseden DEV-29) dan menandai request untuk commit (`frappe.local.flags.commit`,
-/// `app.py:sync_database`) supaya antrean itu tidak dibuang oleh rollback akhir request GET. Callback upstream
-/// berjalan sesudah respons dikirim; yang terlihat dari luar sama (dokumen di respons belum memuat tulisan itu).
-fn commit_after_response<F>(ctx: &mut Ctx, run: F)
+/// `frappe.database.utils.commit_after_response(func)` (`database/utils.py` 202-222) inside a request: `func` runs
+/// after the request transaction is finished, in its own transaction, then commits; an error in the callback does not
+/// change the response (upstream: savepoint, rollback to the savepoint, `log_error`; Karat: rollback and log, like an
+/// after-commit job). Karat uses the after-commit queue ([`AfterCommit::Job`], run by the `karat-http` runner after the
+/// commit, before the response is sent; precedent DEV-29) and marks the request for commit
+/// (`frappe.local.flags.commit`, `app.py:sync_database`), so that the final rollback of a GET request does not drop
+/// that queue. Upstream's callback runs after the response is sent; what is visible from outside is the same (the
+/// document in the response does not hold that write yet).
+pub fn commit_after_response<F>(ctx: &mut Ctx, run: F)
 where
     F: for<'a> FnOnce(&'a mut Ctx) -> BoxFuture<'a, FrappeResult<()>> + Send + Sync + 'static,
 {
@@ -217,12 +228,13 @@ where
     ctx.flags.commit = true;
 }
 
-/// `Document.add_viewed(user=None, force=False, unique_views=False)` (`model/document.py` 2106-2132), dari
-/// `getdoc`: hanya DocType `track_views`; `frappe.get_doc({"doctype": "View Log", "viewed_by", "reference_doctype",
-/// "reference_name"})` lalu `commit_after_response(view_log.insert(ignore_permissions=True))`. Maintenance mode
-/// (`frappe.flags.read_only`): `view_log.deferred_insert()` (`model/document.py` 2310-2325, sejak G4-fix-u
-/// handoff-wave4 bagian 10 butir 6): `RPUSH` antrean Redis `insert_queue_for_View Log` lewat
-/// [`karat_doc::error_log::deferred_insert`] (dipindah ke DB oleh job `deferred_insert.save_to_db`), tanpa tulisan DB.
+/// `Document.add_viewed(user=None, force=False, unique_views=False)` (`model/document.py` 2106-2132), from `getdoc`:
+/// only DocTypes with `track_views`;
+/// `frappe.get_doc({"doctype": "View Log", "viewed_by", "reference_doctype", "reference_name"})`, then
+/// `commit_after_response(view_log.insert(ignore_permissions=True))`. Maintenance mode (`frappe.flags.read_only`):
+/// `view_log.deferred_insert()` (`model/document.py` 2310-2325, since G4-fix-u handoff-wave4 section 10 item 6):
+/// `RPUSH` to the Redis queue `insert_queue_for_View Log` through [`karat_doc::error_log::deferred_insert`] (moved to
+/// the DB by the job `deferred_insert.save_to_db`), without a DB write.
 async fn add_viewed(ctx: &mut Ctx, doc: &Document, meta: &DocMeta) -> FrappeResult<()> {
     if !meta.truthy("track_views") {
         return Ok(());
@@ -255,10 +267,11 @@ async fn add_viewed(ctx: &mut Ctx, doc: &Document, meta: &DocMeta) -> FrappeResu
     Ok(())
 }
 
-/// `Document.add_seen(user=None)` (`model/document.py` 2089-2104), dari `getdoc`: DocType `track_seen` bukan Single,
-/// di luar maintenance mode: `_seen = frappe.parse_json(self.get("_seen") or [])`; bila user belum ada, ditambahkan
-/// lalu `commit_after_response(frappe.db.set_value(doctype, name, "_seen", json.dumps(_seen),
-/// update_modified=False))` (read-modify-write; dua pembaca bersamaan bisa saling menimpa, ditiru).
+/// `Document.add_seen(user=None)` (`model/document.py` 2089-2104), from `getdoc`: a `track_seen` DocType that is not a
+/// Single, outside maintenance mode: `_seen = frappe.parse_json(self.get("_seen") or [])`; if the user is not in it
+/// yet, it is added, then
+/// `commit_after_response(frappe.db.set_value(doctype, name, "_seen", json.dumps(_seen), update_modified=False))`
+/// (read-modify-write; two concurrent readers can overwrite each other, replicated).
 fn add_seen(ctx: &mut Ctx, doc: &Document, meta: &DocMeta) -> FrappeResult<()> {
     if !meta.truthy("track_seen") || ctx.flags.read_only || meta.issingle() {
         return Ok(());
@@ -269,9 +282,9 @@ fn add_seen(ctx: &mut Ctx, doc: &Document, meta: &DocMeta) -> FrappeResult<()> {
         Some(v) => match karat_core::json::parse_json(&v.to_json())? {
             Json::Array(items) => items,
             other => {
-                // STUB S-DOC-10: `_seen` berisi JSON bukan list (`in`/`append` atas str/dict/angka Python).
+                // STUB S-DOC-10: `_seen` holds JSON that is not a list (Python's `in`/`append` on str/dict/number).
                 return Err(FrappeError::not_implemented(format!(
-                    "add_seen: _seen bertipe {}",
+                    "add_seen: _seen of type {}",
                     pyval::py_type_name(&Value::Json(other))
                 )));
             }
@@ -294,9 +307,9 @@ fn add_seen(ctx: &mut Ctx, doc: &Document, meta: &DocMeta) -> FrappeResult<()> {
     Ok(())
 }
 
-/// `Document.get_valid_dict`: nilai field ber-mask yang truthy (`flags.masked_fieldnames`) dikirim apa adanya,
-/// tanpa koersi fieldtype (placeholder `XXXXXXXX` field numerik tidak menjadi 0). `as_dict` sudah menulis key-nya
-/// di posisi yang benar (nilai hasil koersi tidak pernah None), jadi cukup ditimpa.
+/// `Document.get_valid_dict`: truthy values of masked fields (`flags.masked_fieldnames`) are sent as they are, without
+/// fieldtype coercion (the placeholder `XXXXXXXX` of a numeric field does not become 0). `as_dict` already wrote the
+/// keys in the right position (a coerced value is never None), so overwriting them is enough.
 pub fn restore_masked(d: &mut Map<String, Json>, doc: &Document, masked: &MaskedNames) {
     let put = |out: &mut Map<String, Json>, row: &Document, names: &HashSet<String>| {
         for name in names {
@@ -344,10 +357,10 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    /// `get_valid_dict`: placeholder mask yang truthy tidak dikoersi fieldtype (Currency tidak menjadi 0.0); nilai
-    /// falsy tetap hasil serializer.
+    /// `get_valid_dict`: a truthy mask placeholder is not coerced by fieldtype (Currency does not become 0.0); a falsy
+    /// value stays the serializer's result.
     #[test]
-    fn nilai_mask_tidak_dikoersi() {
+    fn mask_value_is_not_coerced() {
         let mut doc = Document::new("KT Types");
         doc.set("amount", Value::from("XXXXXXXX"));
         doc.set("note", Value::Null);
@@ -373,7 +386,7 @@ mod tests {
     }
 
     #[test]
-    fn name_dari_argumen() {
+    fn name_from_argument() {
         assert_eq!(name_arg(Some(&json!("x"))), Some("x".into()));
         assert_eq!(name_arg(Some(&json!(""))), None);
         assert_eq!(name_arg(Some(&json!(5))), Some(Value::Int(5)));

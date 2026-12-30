@@ -1,23 +1,26 @@
-// Acceptance navigasi M4 untuk user dengan modul ter-block (FR-DESK-2, FR-DESK-6; docs/m4/plan.md S6b N8, fixture
-// v4): user_perm2 = KT User dengan `User.block_modules` Website, layer Custom Sidebar `KT Sidebar` sendiri, dan Dock
-// sendiri (urutan ulang; Dock situs menyembunyikan Geo).
-// Upstream: frappe/boot.py:load_desktop_data -> desk/doctype/sidebar/sidebar.py:get_module_sidebars (modul dari
-// utils/modules.py:get_visible_modules, yang membuang modul ter-block) beserta lapisan Custom Sidebar (relabel,
-// hidden, baris `added`) dan Dock per app; Desk public/js/frappe/ui/toolbar/search_utils.js (item awesomebar
-// "Open <X> Workspace" dari data boot). Ekspektasi literal dari oracle (12 Des 2026).
+// M4 navigation acceptance for a user with blocked modules (FR-DESK-2, FR-DESK-6; docs/m4/plan.md S6b N8, fixture v4):
+// user_perm2 = KT User with `User.block_modules` Website, its own Custom Sidebar layer of `KT Sidebar`, and its own
+// Dock (reordered; the site Dock hides Geo). Upstream: frappe/boot.py:load_desktop_data ->
+// desk/doctype/sidebar/sidebar.py:get_module_sidebars (modules from utils/modules.py:get_visible_modules, which drops
+// blocked modules) with the Custom Sidebar layers (relabel, hidden, `added` rows) and the Dock per app; Desk
+// public/js/frappe/ui/toolbar/search_utils.js (awesomebar item "Open <X> Workspace" from the boot data). Literal
+// expectations from the oracle (12 Dec 2026).
 //
-// Hanya membaca: login form, desktop, list KT Simple (`user_settings.save` ke Redis, sama dengan spec user_limited),
-// menu header sidebar tanpa memilih item, awesomebar tanpa membuka hasil, lalu /logout. Tidak membuka workspace mana
-// pun (System, Users, dan Website ber-chart; M4-D4 b).
+// Read only: form login, desktop, the KT Simple list (`user_settings.save` to Redis, same as the user_limited spec),
+// the menu of the sidebar header without choosing an item, the awesomebar without opening a result, then /logout. It
+// opens no workspace at all (System, Users and Website have charts; M4-D4 b).
 import { expect, test, type Page } from "@playwright/test";
-import { login, logout, watchErrors, type User } from "./helpers";
+import { login, logout, TARGET, watchErrors, type User } from "./helpers";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 declare const frappe: any;
 
 const USER_PERM2: User = { usr: "user_perm2@example.com", pwd: process.env.E2E_USER_PASSWORD ?? "Karat#Test1" };
 
-/** Item awesomebar tanpa penanda pilihan `↵`. */
+// Karat hides the Studio menu, which is not ported, as long as its look is on (DEV-121).
+const STUDIO = TARGET === "karat" ? [] : ["Studio"];
+
+/** Awesomebar items without the selection marker `↵`. */
 async function awesomebar(page: Page, query: string) {
   const input = page.locator("#navbar-search");
   await input.fill(query);
@@ -26,17 +29,17 @@ async function awesomebar(page: Page, query: string) {
   return (await items.allInnerTexts()).map((t) => t.replace("↵", "").trim());
 }
 
-// Langkah e menutup sesi lewat /logout; bila tes gagal sebelumnya, afterEach menutupnya dengan POST logout bertoken
-// CSRF (K-G2-2, review G1 B-9). Sesudah /logout cookie sid = Guest, jadi afterEach tidak mengirim apa pun.
+// Step e closes the session through /logout; if the test fails before that, afterEach closes it with a POST logout that
+// carries the CSRF token (K-G2-2, review G1 B-9). After /logout the sid cookie = Guest, so afterEach sends nothing.
 test.afterEach(async ({ page }) => {
   await logout(page);
 });
 
-test("user_perm2: modul Website ter-block, layer sidebar dan Dock sendiri", { tag: "@M4" }, async ({ page }) => {
-  // Tanpa error console yang diizinkan: tidak ada route tanpa izin yang dibuka.
+test("user_perm2: module Website blocked, own sidebar layer and Dock", { tag: "@M4" }, async ({ page }) => {
+  // No allowed console errors: no route without permission is opened.
   const errors = watchErrors(page, { allow: [] });
 
-  await test.step("a. boot: Website tidak ada di module_sidebars, Dock user_perm2", async () => {
+  await test.step("a. boot: Website is not in module_sidebars, Dock of user_perm2", async () => {
     await login(page, USER_PERM2);
     await page.waitForLoadState("networkidle");
     const boot = await page.evaluate(() => ({
@@ -57,16 +60,16 @@ test("user_perm2: modul Website ter-block, layer sidebar dan Dock sendiri", { ta
       "Karat Fixtures V5",
       "Printing",
       "Private",
-      "Studio",
+      ...STUDIO,
       "Users",
       "Workflow",
     ]);
     expect(boot.homeShell).toBe("Build");
-    // Dock user_perm2 menaruh System di depan; Dock situs menyembunyikan Geo.
+    // The Dock of user_perm2 puts System first; the site Dock hides Geo.
     expect(boot.dock).toEqual([
       ["System", 0],
       ["Build", 0],
-      ["Studio", 0],
+      ...STUDIO.map((s) => [s, 0]),
       ["Flow", 0],
       ["Users", 0],
       ["Email", 0],
@@ -80,14 +83,14 @@ test("user_perm2: modul Website ter-block, layer sidebar dan Dock sendiri", { ta
     ]);
   });
 
-  await test.step("b. awesomebar: workspace Website tidak ditawarkan, Build tetap", async () => {
+  await test.step("b. awesomebar: the Website workspace is not offered, Build still is", async () => {
     await page.getByRole("button", { name: /Search/ }).first().click();
     expect(await awesomebar(page, "Website")).toEqual(["Search for Website"]);
     expect(await awesomebar(page, "Build")).toEqual(["Open Build Workspace", "Search for Build"]);
     await page.keyboard.press("Escape");
   });
 
-  await test.step("c. sidebar KT Sidebar di /desk/kt-simple memakai layer situs dan layer user_perm2", async () => {
+  await test.step("c. the KT Sidebar on /desk/kt-simple uses the site layer and the user_perm2 layer", async () => {
     await page.goto("/desk/kt-simple");
     await expect(page.locator(".list-row-container, .no-result").first()).toBeVisible();
     const items = page.locator(".body-sidebar .sidebar-items a.item-anchor[href]");
@@ -118,7 +121,7 @@ test("user_perm2: modul Website ter-block, layer sidebar dan Dock sendiri", { ta
     ]);
   });
 
-  await test.step("d. menu header sidebar: modul app Karat Fixtures", async () => {
+  await test.step("d. sidebar header menu: modules of the Karat Fixtures app", async () => {
     await page.locator(".body-sidebar .sidebar-header").click();
     await page.getByRole("menuitem", { name: "Modules" }).hover();
     const menus = page.locator("[role=menu]");
@@ -132,7 +135,7 @@ test("user_perm2: modul Website ter-block, layer sidebar dan Dock sendiri", { ta
     await page.keyboard.press("Escape");
   });
 
-  await test.step("e. /logout ke /login", async () => {
+  await test.step("e. /logout to /login", async () => {
     await page.goto("/logout");
     await page.waitForURL(/\/login/);
   });

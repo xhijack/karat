@@ -1,10 +1,10 @@
-//! Upload berkas (FR-API-7, M4-D9, S10): `frappe/handler.py:upload_file` (v1 `/api/method/upload_file` dan
-//! `frappe.handler.upload_file`; v2 rule `/api/v2/method/upload_file`, S-HTTP-20), `check_write_permission`, dan
+//! File upload (FR-API-7, M4-D9, S10): `frappe/handler.py:upload_file` (v1 `/api/method/upload_file` and
+//! `frappe.handler.upload_file`; v2 rule `/api/v2/method/upload_file`, S-HTTP-20), `check_write_permission`, and
 //! `frappe/core/api/file.py` (`get_max_file_size`, `create_new_folder`, `move_file`, `unzip_file`, `zip_files`).
-//! `get_attached_images`, `get_files_in_folder`, dan `get_files_by_search_text` memakai `frappe.get_list("File")`
-//! yang butuh hook `permission_query_conditions` File (S11), jadi tetap di jalur S-HTTP-02.
+//! `get_attached_images`, `get_files_in_folder`, and `get_files_by_search_text` are in `file_read.rs`.
 
 use indexmap::IndexMap;
+use karat_core::limits::UPLOAD_IMAGE_BYTES;
 use karat_core::{Ctx, ExcType, FrappeError, FrappeResult, Value};
 use karat_doc::DocState;
 use karat_doc::file::{FileContent, SiteFiles, mime, ops, store};
@@ -13,8 +13,9 @@ use karat_http::form::RequestFiles;
 use karat_http::registry::{Args, Atom, MethodResult, MethodSpec, Param, ParamType};
 use karat_http::{Endpoint, Registry};
 use serde_json::Value as Json;
+use std::sync::Arc;
 
-/// `ALLOWED_MIMETYPES` (`handler.py` 28-46): unggahan Guest dan user tanpa akses Desk.
+/// `ALLOWED_MIMETYPES` (`handler.py` 28-46): uploads by Guest and by users without Desk access.
 const ALLOWED_MIMETYPES: [&str; 17] = [
     "image/png",
     "image/jpeg",
@@ -49,7 +50,7 @@ fn form_str(ctx: &Ctx, key: &str) -> Option<String> {
     })
 }
 
-/// `int(x)` Python untuk nilai form.
+/// Python's `int(x)` for form values.
 fn py_int(v: &Json) -> FrappeResult<i64> {
     match v {
         Json::Number(n) => n.as_i64().ok_or_else(|| {
@@ -102,11 +103,11 @@ async fn has_desk_access(ctx: &mut Ctx, user: &str) -> FrappeResult<bool> {
         .is_some_and(|v| karat_doc::num::cint(v) > 0))
 }
 
-async fn system_settings(ctx: &mut Ctx) -> FrappeResult<std::sync::Arc<karat_core::SingleDoc>> {
+async fn system_settings(ctx: &mut Ctx) -> FrappeResult<Arc<karat_core::SingleDoc>> {
     Ok(karat_db::singles::get(&ctx.site, &mut ctx.db, "System Settings").await?)
 }
 
-/// `frappe/handler.py:upload_file()` (132-241). `None` = chunk belum lengkap (`return` tanpa nilai).
+/// `frappe/handler.py:upload_file()` (132-241). `None` = the chunks are not complete yet (`return` without a value).
 pub async fn upload_file(ctx: &mut Ctx) -> FrappeResult<Option<Json>> {
     let ignore_permissions;
     let mut desk_user = true;
@@ -229,16 +230,38 @@ pub async fn upload_file(ctx: &mut Ctx) -> FrappeResult<Option<Json>> {
         );
         let real = sf.real(&temp);
         let total_size = form(ctx, "total_file_size").unwrap_or(Json::from(0));
-        let size = write_chunk(&real, current > 0, offset, &file.bytes)
-            .map_err(|e| store::io_error(&temp, &e))?;
+        let content_type = mime::guess_mimetype(&file.filename);
+        let is_image = matches!(&content_type, Ok(Some(t)) if t.starts_with("image/"));
+        let max = ops::get_max_file_size(ctx).await?;
+        let Ok(offset) = u64::try_from(offset) else {
+            // `f.seek(offset)`.
+            return Err(FrappeError::new(
+                ExcType::OSError,
+                "[Errno 22] Invalid argument",
+            ));
+        };
+        let max = upload_limit(max, is_image, current > 0, offset);
+        let (path, chunk) = (real.clone(), file.bytes.clone());
+        let size = karat_http::tasks::blocking(move || {
+            write_chunk(&path, current > 0, offset, &chunk, max)
+        })
+        .await?
+        .map_err(|e| store::io_error(&temp, &e))?;
+        let Some(size) = size else {
+            return Err(ops::max_file_size_error(ctx, max).await);
+        };
         let total_size = py_int(&total_size)?;
-        if !(i64::try_from(size).unwrap_or(i64::MAX) >= total_size) || current != total - 1 {
+        if size < total_size || current != total - 1 {
             return Ok(None);
         }
-        let bytes = std::fs::read(&real).map_err(|e| store::io_error(&temp, &e))?;
-        std::fs::remove_file(&real).map_err(|e| store::io_error(&temp, &e))?;
-        let content_type = mime::guess_mimetype(&file.filename)?;
-        let mut bytes = bytes;
+        let path = real.clone();
+        let bytes = karat_http::tasks::blocking(move || take_upload(&path, max))
+            .await?
+            .map_err(|e| store::io_error(&temp, &e))?;
+        let Some(mut bytes) = bytes else {
+            return Err(ops::max_file_size_error(ctx, max).await);
+        };
+        let content_type = content_type?;
         if let Some(t) = content_type
             .as_deref()
             .filter(|t| t.starts_with("image/") && form(ctx, "optimize").is_some())
@@ -251,20 +274,16 @@ pub async fn upload_file(ctx: &mut Ctx) -> FrappeResult<Option<Json>> {
                 }
             };
             let (mw, mh) = (dim("max_width", 1024.0)?, dim("max_height", 768.0)?);
-            // CPU-berat: di thread blocking (review G2 C-1).
-            let (input, t_owned) = (std::mem::take(&mut bytes), t.to_owned());
-            let (input, optimized) = karat_http::tasks::blocking(move || {
-                let r = karat_doc::file::image::optimize_image(&input, &t_owned, mw, mh);
-                (input, r)
-            })
-            .await?;
+            let input = Arc::new(bytes);
+            let optimized = karat_doc::file::image::optimize(Arc::clone(&input), t, mw, mh).await?;
             bytes = match optimized {
-                Ok(b) => b,
+                Ok(Some(b)) => b,
+                Ok(None) => Arc::unwrap_or_clone(input),
                 Err(e) => {
                     ctx.msgprint(karat_core::MsgPrint::new(format!(
                         "Failed to optimize image: {e}"
                     )))?;
-                    input
+                    Arc::unwrap_or_clone(input)
                 }
             };
         }
@@ -287,8 +306,8 @@ pub async fn upload_file(ctx: &mut Ctx) -> FrappeResult<Option<Json>> {
         }
     }
     if let Some(m) = method {
-        // STUB S-HTTP-02: `upload_file(method=...)` memanggil method whitelisted lain yang membaca
-        // `frappe.local.uploaded_file` (method unggah app/fitur yang belum di-port).
+        // STUB S-HTTP-02: `upload_file(method=...)` calls another whitelisted method that reads
+        // `frappe.local.uploaded_file` (an upload method of an app/feature that is not ported yet).
         return Err(ctx.not_implemented(format!("upload_file method {m}")));
     }
     let mut values: IndexMap<String, Value> = IndexMap::new();
@@ -314,14 +333,36 @@ pub async fn upload_file(ctx: &mut Ctx) -> FrappeResult<Option<Json>> {
     Ok(Some(Json::Object(out)))
 }
 
-/// `open(temp, "ab" if current_chunk > 0 else "wb")`, `seek(offset)`, `write`, lalu `f.tell()`.
+/// Size limit of one upload. A first chunk at `offset` > 0 fills the start of the file with zeros, so it does not get
+/// the allowance for image files.
+fn upload_limit(max: i64, is_image: bool, append: bool, offset: u64) -> i64 {
+    if is_image && (append || offset == 0) {
+        max.max(UPLOAD_IMAGE_BYTES)
+    } else {
+        max
+    }
+}
+
+/// `open(temp, "ab" if current_chunk > 0 else "wb")`, `seek(offset)`, `write`, then `f.tell()`. The final size is
+/// computed before writing: `None` = above `max`, and the temporary file is discarded.
 fn write_chunk(
     path: &std::path::Path,
     append: bool,
-    offset: i64,
+    offset: u64,
     bytes: &[u8],
-) -> std::io::Result<u64> {
+    max: i64,
+) -> std::io::Result<Option<i64>> {
     use std::io::{Seek, SeekFrom, Write};
+    let start = if append {
+        std::fs::metadata(path).map_or(0, |m| m.len())
+    } else {
+        offset
+    };
+    let end = i64::try_from(start.saturating_add(bytes.len() as u64)).unwrap_or(i64::MAX);
+    if end > max {
+        discard(path)?;
+        return Ok(None);
+    }
     let mut f = if append {
         std::fs::OpenOptions::new()
             .append(true)
@@ -331,10 +372,32 @@ fn write_chunk(
         std::fs::File::create(path)?
     };
     if !append {
-        f.seek(SeekFrom::Start(u64::try_from(offset).unwrap_or(0)))?;
+        f.seek(SeekFrom::Start(offset))?;
     }
     f.write_all(bytes)?;
-    f.stream_position()
+    Ok(Some(
+        i64::try_from(f.stream_position()?).unwrap_or(i64::MAX),
+    ))
+}
+
+/// Read, then delete the temporary file. `None` = larger than `max` (concurrent chunks for the same name).
+fn take_upload(path: &std::path::Path, max: i64) -> std::io::Result<Option<Vec<u8>>> {
+    use std::io::Read;
+    let max = u64::try_from(max).unwrap_or(0);
+    let mut out = Vec::new();
+    std::fs::File::open(path)?
+        .take(max.saturating_add(1))
+        .read_to_end(&mut out)?;
+    std::fs::remove_file(path)?;
+    Ok((out.len() as u64 <= max).then_some(out))
+}
+
+/// Delete the temporary file if it exists.
+fn discard(path: &std::path::Path) -> std::io::Result<()> {
+    match std::fs::remove_file(path) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+        _ => Ok(()),
+    }
 }
 
 fn upload_file_v1(ctx: &mut Ctx, _args: Args) -> karat_core::BoxFuture<'_, MethodResult> {
@@ -350,8 +413,8 @@ fn get_max_file_size(ctx: &mut Ctx, _args: Args) -> karat_core::BoxFuture<'_, Me
     Box::pin(async move { Ok(Some(Json::from(ops::get_max_file_size(ctx).await?))) })
 }
 
-/// `frappe/integrations/doctype/google_settings/google_settings.py:get_file_picker_settings` (28-40): preflight
-/// FileUploader Desk untuk setiap user login. `frappe.get_cached_doc("Google Settings")`: tanpa `enable` dan
+/// `frappe/integrations/doctype/google_settings/google_settings.py:get_file_picker_settings` (28-40): preflight of
+/// Desk's FileUploader for every logged-in user. `frappe.get_cached_doc("Google Settings")`: without `enable` and
 /// `google_drive_picker_enabled` -> `{}`.
 fn get_file_picker_settings(ctx: &mut Ctx, _args: Args) -> karat_core::BoxFuture<'_, MethodResult> {
     Box::pin(async move {
@@ -370,8 +433,8 @@ fn get_file_picker_settings(ctx: &mut Ctx, _args: Args) -> karat_core::BoxFuture
     })
 }
 
-/// `frappe/desk/form/utils.py:remove_attach`: `frappe.delete_doc("File", form_dict.fid)` (izin `delete` File,
-/// `ignore_missing` bawaan; `fid` kosong tidak menghapus apa pun).
+/// `frappe/desk/form/utils.py:remove_attach`: `frappe.delete_doc("File", form_dict.fid)` (`delete` permission on File,
+/// default `ignore_missing`; an empty `fid` deletes nothing).
 fn remove_attach(ctx: &mut Ctx, _args: Args) -> karat_core::BoxFuture<'_, MethodResult> {
     Box::pin(async move {
         let fid = ctx.form_dict.get("fid").cloned().unwrap_or(Json::Null);
@@ -395,9 +458,10 @@ const OPT_STR_INT: ParamType = ParamType::Union(&[Atom::Str, Atom::Int, Atom::No
 const INT_BOOL: ParamType = ParamType::Union(&[Atom::Int, Atom::Bool]);
 const OPT_INT_BOOL: ParamType = ParamType::Union(&[Atom::Int, Atom::Bool, Atom::None]);
 
-/// `frappe/client.py:attach_file` (379-420): `get_lazy_doc(doctype, docname, check_permission=True)`, File baru
-/// (`content` = `filedata` teks, `decode` = `decode_base64`) di-`save()` dengan izin user, lalu bila `docfield`
-/// field dokumen diisi `file_url` dan dokumen di-`save()`. Respons File `as_dict(no_nulls=True)`.
+/// `frappe/client.py:attach_file` (379-420): `get_lazy_doc(doctype, docname, check_permission=True)`, a new File
+/// (`content` = `filedata` text, `decode` = `decode_base64`) is `save()`d with the user's permissions, then if there is
+/// a `docfield` the document field is set to `file_url` and the document is `save()`d. Response: File
+/// `as_dict(no_nulls=True)`.
 fn attach_file(ctx: &mut Ctx, args: Args) -> karat_core::BoxFuture<'_, MethodResult> {
     Box::pin(async move {
         let get = |k: &str| args.get(k).cloned().unwrap_or(Json::Null);
@@ -469,8 +533,8 @@ async fn get_file(ctx: &mut Ctx, name: &str) -> FrappeResult<DocState> {
     Ok(DocState::from_loaded(loaded.doc, loaded.metas))
 }
 
-/// `frappe/core/api/file.py:create_new_folder` (109-117): File `is_folder` baru lewat
-/// `insert(ignore_if_duplicate=True)`; folder yang sudah ada tidak gagal dan responsnya dokumen baru.
+/// `frappe/core/api/file.py:create_new_folder` (109-117): a new `is_folder` File through
+/// `insert(ignore_if_duplicate=True)`; a folder that already exists does not fail and the response is the new document.
 fn create_new_folder(ctx: &mut Ctx, args: Args) -> karat_core::BoxFuture<'_, MethodResult> {
     Box::pin(async move {
         let get = |k: &str| args.get(k).map_or(Value::Null, karat_doc::pyval::from_json);
@@ -484,7 +548,7 @@ fn create_new_folder(ctx: &mut Ctx, args: Args) -> karat_core::BoxFuture<'_, Met
     })
 }
 
-/// `type(x).__name__` untuk pesan `AttributeError`.
+/// `type(x).__name__` for the `AttributeError` message.
 fn py_type_name(v: &Json) -> &'static str {
     match v {
         Json::Null => "NoneType",
@@ -497,8 +561,9 @@ fn py_type_name(v: &Json) -> &'static str {
     }
 }
 
-/// `frappe/core/api/file.py:move_file` (120-131): `file_list` string di-`json.loads`, `setup_folder_path` tiap
-/// `file_obj.get("name")` (izin `write` lewat `save()`), lalu `save()` folder lama dan baru. Tanpa `message`.
+/// `frappe/core/api/file.py:move_file` (120-131): a string `file_list` goes through `json.loads`, `setup_folder_path`
+/// for each `file_obj.get("name")` (`write` permission through `save()`), then `save()` of the old and new folders. No
+/// `message`.
 fn move_file(ctx: &mut Ctx, args: Args) -> karat_core::BoxFuture<'_, MethodResult> {
     Box::pin(async move {
         let new_parent = args.str("new_parent").unwrap_or_default().to_owned();
@@ -507,7 +572,7 @@ fn move_file(ctx: &mut Ctx, args: Args) -> karat_core::BoxFuture<'_, MethodResul
             Json::String(s) => karat_meta::user_settings::json_loads_stdlib(&s)?,
             other => other,
         };
-        // `for file_obj in file_list`: dict diiterasi per key, string per karakter.
+        // `for file_obj in file_list`: a dict is iterated per key, a string per character.
         let items: Vec<Json> = match file_list {
             Json::Array(a) => a,
             Json::Object(m) => m.into_iter().map(|(k, _)| Json::String(k)).collect(),
@@ -553,8 +618,9 @@ fn unzip_file(ctx: &mut Ctx, args: Args) -> karat_core::BoxFuture<'_, MethodResu
     })
 }
 
-/// `frappe/core/api/file.py:zip_files` (134-139): `frappe.response["filename"]` diisi sebelum `File.zip_files`,
-/// jadi galatnya (mis. File tidak ada) tetap membawa key `filename`; sukses -> respons `download` `files.zip`.
+/// `frappe/core/api/file.py:zip_files` (134-139): `frappe.response["filename"]` is set before `File.zip_files`, so its
+/// error (e.g. a File that does not exist) still carries the key `filename`; success -> a `download` response
+/// `files.zip`.
 fn zip_files(ctx: &mut Ctx, args: Args) -> karat_core::BoxFuture<'_, MethodResult> {
     Box::pin(async move {
         let files = karat_core::json::parse_json(args.get("files").unwrap_or(&Json::Null))?;
@@ -615,7 +681,7 @@ pub fn register(reg: &mut Registry) {
     );
     reg.method(
         MethodSpec::new("frappe.core.api.file.move_file", move_file).params(&[
-            // `list[File | dict] | str`: nilai JSON tidak pernah `File`, jadi tidak divalidasi di sini.
+            // `list[File | dict] | str`: a JSON value is never a `File`, so it is not validated here.
             Param::required("file_list", ParamType::Any),
             Param::required("new_parent", ParamType::Str),
             Param::required("old_parent", ParamType::Str),
@@ -644,4 +710,55 @@ pub fn register(reg: &mut Registry) {
                 Param::optional("docfield", OPT_STR),
             ]),
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn image_upload_limits() {
+        assert_eq!(upload_limit(10, true, false, 0), UPLOAD_IMAGE_BYTES);
+        assert_eq!(upload_limit(10, true, true, 5), UPLOAD_IMAGE_BYTES);
+        assert_eq!(upload_limit(10, true, false, 5), 10);
+        assert_eq!(upload_limit(10, false, false, 0), 10);
+        assert_eq!(upload_limit(i64::MAX, true, false, 0), i64::MAX);
+    }
+
+    /// The final size of the temporary file is checked before writing, for a write at `offset` and for a continuation
+    /// chunk.
+    #[test]
+    fn chunk_over_limit_is_not_written() {
+        let dir = std::env::temp_dir().join(format!("karat-k2-chunk-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(".temp-a.txt");
+        // Exactly at the limit.
+        assert_eq!(write_chunk(&path, false, 6, b"abcd", 10).unwrap(), Some(10));
+        assert_eq!(
+            take_upload(&path, 10).unwrap().unwrap(),
+            b"\0\0\0\0\0\0abcd"
+        );
+        assert!(!path.exists());
+        // One byte above it, also for an offset whose sum overflows.
+        for offset in [7, u64::MAX] {
+            assert_eq!(
+                write_chunk(&path, false, offset, b"abcd", 10).unwrap(),
+                None
+            );
+            assert!(!path.exists());
+        }
+        // Continuation: `offset` is not used, the file length counts; rejected means that the file is discarded.
+        assert_eq!(
+            write_chunk(&path, false, 0, b"abcdef", 10).unwrap(),
+            Some(6)
+        );
+        assert_eq!(write_chunk(&path, true, 0, b"ghij", 10).unwrap(), Some(10));
+        assert_eq!(write_chunk(&path, true, 0, b"k", 10).unwrap(), None);
+        assert!(!path.exists());
+        // A file that is already larger than the limit is not read whole.
+        std::fs::write(&path, b"0123456789x").unwrap();
+        assert_eq!(take_upload(&path, 10).unwrap(), None);
+        assert!(!path.exists());
+        std::fs::remove_dir(&dir).unwrap();
+    }
 }

@@ -1,7 +1,7 @@
-# Urutan Document.run_method oracle (frappe v16.63.1), direkam oracle/scripts/record_hook_order.sh.
-# Transaksi bench console di-rollback; hanya DocType berawalan 'KT ' (induk dan child), ditambah Comment dan
-# Deleted Document di bagian hapus (M3 S12, K6).
-# Dibandingkan baris per baris oleh crates/karat-doc/tests/hook_order.rs.
+# Order of the oracle's Document.run_method calls (frappe v16.63.1), recorded by oracle/scripts/record_hook_order.sh.
+# The bench console transaction is rolled back; only DocTypes that start with 'KT ' (parent and child), plus Comment and
+# Deleted Document in the delete section (M3 S12, K6).
+# Compared line by line by crates/karat-doc/tests/hook_order.rs.
 == kt_simple_insert
 KT Simple.before_insert
 KT Simple.before_naming

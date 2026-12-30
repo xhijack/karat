@@ -1,0 +1,210 @@
+# Kanban board (s33, K-M6-115): `desk/doctype/kanban_board/kanban_board.py`. A board over ToDo from `quick_kanban_board`
+# (Karat and Frappe fill in the title, card fields, preview, and the Group field through `before_insert`), cards and
+# counts per column, lanes, columns, the v1 order, and settings. The steps with the token of `user_limited` prove the
+# permissions: a private board of another user is not readable, a public board is readable but cannot be rearranged, and
+# a card moves only through its reference DocType (KT Types may only be read by `user_perm`; `user_limited` has a
+# DocShare `write` there).
+name: write/kanban/board
+as: Administrator
+milestone: M6
+oracle: oe
+vars:
+  t: "e2e-${uniq}-kb"
+  b: "e2e-${uniq}-papan"
+steps:
+  - name: ToDo board
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.kanban_board.kanban_board.quick_kanban_board
+      form: { doctype: ToDo, board_name: "${b}", field_name: status }
+    expect_same: [status, body]
+  - name: column without a name rejected
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.kanban_board.kanban_board.add_column
+      form: { board_name: "${b}", column_title: "" }
+    expect_same: [status, body]
+  - name: card 1
+    request: { method: POST, path: /api/resource/ToDo, json: { description: "${t} satu", priority: High } }
+    expect_same: [status]
+    capture: { c1: body.data.name }
+  - name: card 2
+    request:
+      method: POST
+      path: /api/resource/ToDo
+      json: { description: "${t} dua", priority: Low, role: KT User }
+    expect_same: [status]
+    capture: { c2: body.data.name }
+  - name: card 3, already finished
+    request: { method: POST, path: /api/resource/ToDo, json: { description: "${t} tiga", status: Closed } }
+    expect_same: [status]
+    capture: { c3: body.data.name }
+  - name: board content
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.kanban_board.kanban_board.get_kanban_board_data
+      form:
+        board_name: "${b}"
+        doctype: ToDo
+        fields: ["name", "description", "priority", "role"]
+        filters: [["ToDo", "description", "like", "${t}%"]]
+        order_by: "`tabToDo`.`priority` asc"
+        kanban_page_length: 1
+    expect_same: [status, body]
+  - name: second page of the Open column
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.kanban_board.kanban_board.get_kanban_column_page
+      form:
+        board_name: "${b}"
+        column_name: Open
+        kanban_start: 1
+        doctype: ToDo
+        fields: ["name", "description"]
+        filters: [["ToDo", "description", "like", "${t}%"]]
+        order_by: "`tabToDo`.`priority` asc"
+    expect_same: [status, body]
+  - name: unknown column
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.kanban_board.kanban_board.get_kanban_column_page
+      form: { board_name: "${b}", column_name: Entah, doctype: ToDo, fields: ["name"] }
+    expect_same: [status, body]
+  - name: priority swimlanes
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.kanban_board.kanban_board.get_kanban_group_values
+      form: { board_name: "${b}", group_by: priority, filters: [["ToDo", "description", "like", "${t}%"]] }
+    expect_same: [status, body]
+    unordered: [body.message.lanes]
+  - name: swimlane field outside the board settings
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.kanban_board.kanban_board.get_kanban_group_values
+      form: { board_name: "${b}", group_by: description }
+    expect_same: [status, body]
+  - name: initial v1 order, unknown cards dropped
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.kanban_board.kanban_board.update_order
+      form: { board_name: "${b}", order: { Open: ["${c1}", "${c2}", "${c3}", "tidak-ada"], Closed: ["${c3}"] } }
+    expect_same: [status, body]
+  - name: move a card to Closed
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.kanban_board.kanban_board.update_order_for_single_card
+      form: { board_name: "${b}", docname: "${c1}", from_colname: Open, to_colname: Closed, old_index: 0, new_index: 1 }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabToDo, where: "name = '${c1}'", columns: [status, description] }
+      - { table: tabKanban Board Column, where: "parent = '${b}'" }
+  - name: new card at the top of the column
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.kanban_board.kanban_board.add_card
+      form: { board_name: "${b}", docname: "${c3}", colname: Closed }
+    expect_same: [status, body]
+  - name: add a column
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.kanban_board.kanban_board.add_column
+      form: { board_name: "${b}", column_title: Tunda }
+    expect_same: [status, body]
+  - name: duplicate column rejected
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.kanban_board.kanban_board.add_column
+      form: { board_name: "${b}", column_title: Tunda }
+    expect_same: [status, body]
+  - name: archive a column
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.kanban_board.kanban_board.archive_restore_column
+      form: { board_name: "${b}", column_title: Tunda, status: Archived }
+    expect_same: [status, body]
+  - name: column color
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.kanban_board.kanban_board.set_indicator
+      form: { board_name: "${b}", column_name: Open, indicator: Red }
+    expect_same: [status, body]
+  - name: column order
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.kanban_board.kanban_board.update_column_order
+      form: { board_name: "${b}", order: ["Closed", "Open"] }
+    expect_same: [status, body]
+  - name: v1 settings
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.kanban_board.kanban_board.save_settings
+      form: { board_name: "${b}", settings: { fields: ["description"], show_labels: 1 } }
+    expect_same: [status, body]
+  - name: private board is not readable by another user
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.kanban_board.kanban_board.get_kanban_board_data
+      headers: { Cookie: "", Authorization: "token ktlimitedkey001:ktlimitedsec001" }
+      form: { board_name: "${b}", doctype: ToDo, fields: ["name"] }
+    expect_same: [status, body]
+  - name: board made public
+    request: { method: PUT, path: "/api/resource/Kanban Board/${b}", json: { private: 0 } }
+    expect_same: [status, body]
+  - name: public board in the list of another user
+    request:
+      method: GET
+      path: /api/method/frappe.desk.doctype.kanban_board.kanban_board.get_kanban_boards
+      headers: { Cookie: "", Authorization: "token ktlimitedkey001:ktlimitedsec001" }
+      query: { doctype: ToDo }
+    expect_same: [status, body]
+  - name: another user sees only its own cards
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.kanban_board.kanban_board.get_kanban_board_data
+      headers: { Cookie: "", Authorization: "token ktlimitedkey001:ktlimitedsec001" }
+      form: { board_name: "${b}", doctype: ToDo, fields: ["name"], filters: [["ToDo", "description", "like", "${t}%"]] }
+    expect_same: [status, body]
+  - name: another user cannot add a column, not even an existing one
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.kanban_board.kanban_board.add_column
+      headers: { Cookie: "", Authorization: "token ktlimitedkey001:ktlimitedsec001" }
+      form: { board_name: "${b}", column_title: Open }
+    expect_same: [status, body]
+  - name: public board on a DocType the user may only read
+    request:
+      method: POST
+      path: /api/resource/Kanban Board
+      json: { kanban_board_name: "${b}-baca", reference_doctype: KT Types, field_name: kind, private: 0, columns: [{ column_name: Alpha, order: "[]" }, { column_name: Beta }] }
+    expect_same: [status, body]
+  - name: card does not enter the order without write permission
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.kanban_board.kanban_board.add_card
+      headers: { Cookie: "", Authorization: "token ktpermkey000001:ktpermsec000001" }
+      form: { board_name: "${b}-baca", docname: ktt-002, colname: Alpha }
+    expect_same: [status, body]
+  - name: order does not change without write permission
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.kanban_board.kanban_board.update_order
+      headers: { Cookie: "", Authorization: "token ktpermkey000001:ktpermsec000001" }
+      form: { board_name: "${b}-baca", order: { Alpha: ["ktt-002"] } }
+    expect_same: [status, body]
+  - name: another user cannot move cards of others
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.kanban_board.kanban_board.update_order_for_single_card
+      headers: { Cookie: "", Authorization: "token ktlimitedkey001:ktlimitedsec001" }
+      form: { board_name: "${b}", docname: "${c1}", from_colname: Closed, to_colname: Open, old_index: 0, new_index: 0 }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabToDo, where: "name = '${c1}'", columns: [status] }
+      - { table: tabKanban Board, where: "name = '${b}'" }
+      - { table: tabKanban Board Column, where: "parent like '${b}%'" }
+  - name: board deleted
+    request: { method: DELETE, path: "/api/resource/Kanban Board/${b}" }
+    expect_same: [status, body]
+  - name: second board deleted
+    request: { method: DELETE, path: "/api/resource/Kanban Board/${b}-baca" }
+    expect_same: [status, body]

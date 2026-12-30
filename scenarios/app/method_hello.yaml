@@ -1,0 +1,59 @@
+# `karat_demo.api.hello` (FR-SDK-1, docs/m6/sdk.md 7.5): arguments from query, form, and JSON, missing, extra, and
+# wrongly typed arguments, and Guest (`@frappe.whitelist()` without `allow_guest`). An app function that is not a method
+# is refused by both sides with different errors (DEV-100).
+name: app/method_hello
+as: Administrator
+milestone: M6
+isolation: shared
+oracle: oe
+headers:
+  Accept: application/json
+steps:
+  - name: GET
+    request:
+      method: GET
+      path: /api/method/karat_demo.api.hello
+      query: { name: "dunia é" }
+    expect_same: [status, headers.content-type, body, raw]
+  - name: POST form
+    request:
+      method: POST
+      path: /api/method/karat_demo.api.hello
+      headers: { Origin: "${origin}" }
+      form: { name: form }
+    expect_same: [status, body, raw]
+  - name: POST JSON v2
+    request:
+      method: POST
+      path: /api/v2/method/karat_demo.api.hello
+      json: { name: json }
+    expect_same: [status, body, raw]
+  - name: missing argument
+    request: { method: GET, path: /api/method/karat_demo.api.hello }
+    expect_same: [status, error_shape, body]
+  - name: extra argument dropped
+    request:
+      method: GET
+      path: /api/method/karat_demo.api.hello
+      query: { name: x, lain: y }
+    expect_same: [status, body, raw]
+  - name: argument of the wrong type
+    request:
+      method: POST
+      path: /api/method/karat_demo.api.hello
+      json: { name: { a: 1 } }
+    expect_same: [status, error_shape, body]
+  - name: Guest
+    request:
+      method: GET
+      path: /api/method/karat_demo.api.hello
+      headers: { Cookie: "" }
+      query: { name: x }
+    expect_same: [status, error_shape, body]
+  - name: function that does not exist
+    request: { method: GET, path: /api/method/karat_demo.api.tidak_ada }
+    expect_same: [status, error_shape, body]
+  - name: function that is not registered
+    request: { method: GET, path: /api/method/karat_demo.tasks.daily }
+    expect_same: [status, body]
+    deviation: DEV-100

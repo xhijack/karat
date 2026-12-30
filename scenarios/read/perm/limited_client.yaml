@@ -1,5 +1,5 @@
-# frappe.client sebagai user_limited: has_permission User sendiri (DocShare) true, Administrator false (hook
-# has_permission User), Submit -> perm_type.lower(), get_doc_permissions User sendiri {} (share tidak dihitung),
+# frappe.client as user_limited: has_permission on the own User (DocShare) true, Administrator false (has_permission
+# hook of User), Submit -> perm_type.lower(), get_doc_permissions of the own User {} (shares are not counted),
 # get_value Error Log 403 (frappe.throw "No permission for Error Log"), get_single_value/get KT Single (read).
 name: read/perm/limited_client
 as: user_limited@example.com
@@ -9,7 +9,7 @@ headers:
   X-Frappe-CMD: ""
   X-Requested-With: XMLHttpRequest
 steps:
-  - name: has_permission User sendiri read
+  - name: has_permission own User read
     request:
       method: GET
       path: /api/method/frappe.client.has_permission
@@ -30,28 +30,28 @@ steps:
       query: { doctype: KT Submittable, docname: KTS-00001, perm_type: Submit }
     expect_same: [status, raw]
 
-  - name: has_permission submit KT Simple (tidak submittable)
+  - name: has_permission submit KT Simple (not submittable)
     request:
       method: GET
       path: /api/method/frappe.client.has_permission
       query: { doctype: KT Simple, docname: kt-simple-seed-1, perm_type: submit }
     expect_same: [status, raw]
 
-  - name: has_permission Error Log dokumen tidak ada 403
+  - name: has_permission Error Log document does not exist 403
     request:
       method: GET
       path: /api/method/frappe.client.has_permission
       query: { doctype: Error Log, docname: nope-x, perm_type: read }
     expect_same: [status, raw]
 
-  - name: get_doc_permissions User sendiri {}
+  - name: get_doc_permissions own User {}
     request:
       method: GET
       path: /api/method/frappe.client.get_doc_permissions
       query: { doctype: User, docname: user_limited@example.com }
     expect_same: [status, raw]
 
-  - name: get_doc_permissions KT Owned milik sendiri (if_owner)
+  - name: get_doc_permissions own KT Owned (if_owner)
     request:
       method: GET
       path: /api/method/frappe.client.get_doc_permissions
@@ -93,7 +93,7 @@ steps:
       query: { doctype: KT Owned, fields: '["name", "owner"]', order_by: name asc }
     expect_same: [status, raw]
 
-  - name: get_list User (select saja, field dibuang)
+  - name: get_list User (select only, fields dropped)
     request:
       method: GET
       path: /api/method/frappe.client.get_list

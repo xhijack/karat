@@ -1,5 +1,5 @@
-# DocType submittable (KT Submittable: KT User read/write/create/delete/submit/cancel/amend): docinfo.permissions
-# per docstatus, frappe.client.has_permission submit/cancel/amend, list dengan filter docstatus.
+# Submittable DocType (KT Submittable: KT User read/write/create/delete/submit/cancel/amend): docinfo.permissions
+# per docstatus, frappe.client.has_permission submit/cancel/amend, list with a docstatus filter.
 name: read/perm/submittable_perm
 as: user_limited@example.com
 milestone: M2

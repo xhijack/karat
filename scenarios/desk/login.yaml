@@ -1,9 +1,9 @@
-# Login dari halaman /login seperti Desk (HAR #12, auth §2.2-2.6 dan T8): browser sudah
-# memegang cookie Guest, lalu POST form `cmd=login` dengan token CSRF "None". Karena
-# `user_lang=en` sudah ada di request, respons tidak mengirimnya lagi (dedup cookie).
+# Login from the /login page like Desk (HAR #12, auth §2.2-2.6 and T8): the browser already
+# holds the Guest cookies, then sends the form POST `cmd=login` with CSRF token "None". Because
+# `user_lang=en` is already in the request, the response does not send it again (cookie dedup).
 name: desk/login
 steps:
-  - name: request pertama sebagai Guest memberi cookie Guest
+  - name: first request as Guest gives Guest cookies
     request:
       method: GET
       path: /api/method/ping
@@ -15,7 +15,7 @@ steps:
       - headers.set-cookie
       - cookies
 
-  - name: POST login form cmd=login seperti halaman /login
+  - name: POST login form cmd=login like the /login page
     request:
       method: POST
       path: /api/method/login
@@ -35,7 +35,7 @@ steps:
       - headers.set-cookie
       - cookies
 
-  - name: sesi baru langsung dipakai Desk
+  - name: new session is used by Desk at once
     request:
       method: GET
       path: /api/method/frappe.core.doctype.session_default_settings.session_default_settings.get_session_default_values

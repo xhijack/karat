@@ -1,8 +1,18 @@
-// Self-test pagar target E2E (review G1 G1B-2, G1B-4; K-M5-20): `node e2e/scripts/target-kind-selftest.ts`
-// (node >= 22.18, tipe TypeScript dibuang). Menguji e2e/tests/target-kind.ts dan, lewat impor e2e/tests/helpers.ts,
-// `isLiveOracle`/`requireRestoredRun` dengan env proses yang diubah per kasus. Tanpa jaringan, tanpa DB.
+// Self-test of the E2E target guard (review G1 G1B-2, G1B-4; K-M5-20): `node e2e/scripts/target-kind-selftest.ts` (node
+// >= 22.18, TypeScript types are stripped). Tests e2e/tests/target-kind.ts and, by importing e2e/tests/helpers.ts,
+// `isLiveOracle`/`requireRestoredRun` with a process env that changes per case. No network, no DB.
 import { execFileSync } from "node:child_process";
-import { assertTargetKind, dbQueryArgs, dbQueryProblem, isLiveOracleUrl, targetKindProblem } from "../tests/target-kind.ts";
+import {
+  assertTargetKind,
+  dbQueryArgs,
+  dbQueryProblem,
+  describeOePorts,
+  isLiveOracleUrl,
+  isOePort,
+  OE_HTTP_PORTS,
+  OE_SOCKETIO_PORTS,
+  targetKindProblem,
+} from "../tests/target-kind.ts";
 
 let ok = 0;
 let bad = 0;
@@ -12,7 +22,7 @@ function check(name: string, cond: boolean): void {
     console.log(`ok   - ${name}`);
   } else {
     bad++;
-    console.log(`GAGAL - ${name}`);
+    console.log(`FAILED - ${name}`);
   }
 }
 function throws(f: () => unknown, pattern: RegExp): boolean {
@@ -24,122 +34,186 @@ function throws(f: () => unknown, pattern: RegExp): boolean {
   return false;
 }
 
-// URL dinilai lebih dulu.
-check("oracle.localhost:8020 oracle hidup", isLiveOracleUrl("http://oracle.localhost:8020"));
-check("127.0.0.1:8020 oracle hidup", isLiveOracleUrl("http://127.0.0.1:8020/app"));
-check("karat.localhost:8020 oracle hidup (port sama)", isLiveOracleUrl("http://karat.localhost:8020"));
-check("URL tidak sah dianggap oracle hidup", isLiveOracleUrl("bukan url"));
-check("OE 19701 bukan oracle hidup", !isLiveOracleUrl("http://oracle.localhost:19701"));
-check("Karat 8021 bukan oracle hidup", !isLiveOracleUrl("http://karat.localhost:8021"));
+// The URL is judged first.
+check("oracle.localhost:8020 is the live oracle", isLiveOracleUrl("http://oracle.localhost:8020"));
+check("127.0.0.1:8020 is the live oracle", isLiveOracleUrl("http://127.0.0.1:8020/app"));
+check("karat.localhost:8020 is the live oracle (same port)", isLiveOracleUrl("http://karat.localhost:8020"));
+check("an invalid URL counts as the live oracle", isLiveOracleUrl("not a url"));
+check("OE 20701 is not the live oracle", !isLiveOracleUrl("http://oracle.localhost:20701"));
+check("Karat 8021 is not the live oracle", !isLiveOracleUrl("http://karat.localhost:8021"));
 
 // E2E_TARGET_KIND.
-check("tanpa kind sah", targetKindProblem({}) === null);
-check("kind oe tanpa ORACLE_URL ditolak", /tanpa ORACLE_URL/.test(targetKindProblem({ E2E_TARGET_KIND: "oe" }) ?? ""));
+check("no kind is valid", targetKindProblem({}) === null);
 check(
-  "kind oe ORACLE_URL kosong ditolak",
-  /tanpa ORACLE_URL/.test(targetKindProblem({ E2E_TARGET_KIND: "oe", ORACLE_URL: "  " }) ?? ""),
+  "kind oe without ORACLE_URL is rejected",
+  /without ORACLE_URL/.test(targetKindProblem({ E2E_TARGET_KIND: "oe" }) ?? ""),
 );
 check(
-  "kind oe ORACLE_URL 8020 ditolak",
-  /bukan port OE/.test(targetKindProblem({ E2E_TARGET_KIND: "oe", ORACLE_URL: "http://oracle.localhost:8020" }) ?? ""),
+  "kind oe with an empty ORACLE_URL is rejected",
+  /without ORACLE_URL/.test(targetKindProblem({ E2E_TARGET_KIND: "oe", ORACLE_URL: "  " }) ?? ""),
 );
 check(
-  "kind oe ORACLE_URL 19699 ditolak",
-  /bukan port OE/.test(targetKindProblem({ E2E_TARGET_KIND: "oe", ORACLE_URL: "http://oracle.localhost:19699" }) ?? ""),
+  "kind oe ORACLE_URL 8020 is rejected",
+  /not an OE port/.test(targetKindProblem({ E2E_TARGET_KIND: "oe", ORACLE_URL: "http://oracle.localhost:8020" }) ?? ""),
+);
+// M6-D6: ports forbidden for OE (live oracle and old Karat, host Redis, Karat 203NN/204NN, Karat's CI, OE of M5).
+const FORBIDDEN_PORTS = [
+  6320, 6379, 6380, 8020, 8021, 8022, 8023, 8024, 8025, 11000, 13000, 16398, 19701, 20083, 20084, 20090, 20094, 20241,
+  20303, 20399, 20403, 20499, 20699, 21000,
+];
+for (const port of [...FORBIDDEN_PORTS, 20081, 20082, 20096, 20097, 20800, 20900]) {
+  check(
+    `kind oe ORACLE_URL ${port} is rejected`,
+    /not an OE port 20700-20799, 20080, 20095 /.test(
+      targetKindProblem({ E2E_TARGET_KIND: "oe", ORACLE_URL: `http://oracle.localhost:${port}` }) ?? "",
+    ),
+  );
+}
+for (const host of ["10.0.0.5", "oracle.example.com", "oracle.localhost.example.com", "127.0.0.1@example.com"]) {
+  check(
+    `kind oe ORACLE_URL host ${host} is rejected`,
+    /not a local host/.test(targetKindProblem({ E2E_TARGET_KIND: "oe", ORACLE_URL: `http://${host}:20703` }) ?? ""),
+  );
+}
+check(
+  "OE socket.io ports: 209NN, 20082, 20097 are valid",
+  [20900, 20903, 20951, 20961, 20999, 20082, 20097].every((p) => isOePort(OE_SOCKETIO_PORTS, p)),
 );
 check(
-  "kind oe ORACLE_URL 20000 ditolak",
-  /bukan port OE/.test(targetKindProblem({ E2E_TARGET_KIND: "oe", ORACLE_URL: "http://oracle.localhost:20000" }) ?? ""),
+  "OE socket.io ports: other ports are rejected",
+  [...FORBIDDEN_PORTS, 20080, 20081, 20095, 20096, 20703, 20899].every((p) => !isOePort(OE_SOCKETIO_PORTS, p)),
+);
+check("OE HTTP port table", describeOePorts(OE_HTTP_PORTS) === "20700-20799, 20080, 20095");
+check("a port that is not a number is rejected", !isOePort(OE_HTTP_PORTS, Number("20703x")));
+check(
+  "kind oe ORACLE_URL without a port (80) is rejected",
+  /not an OE port/.test(targetKindProblem({ E2E_TARGET_KIND: "oe", ORACLE_URL: "http://oracle.localhost" }) ?? ""),
 );
 check(
-  "kind oe ORACLE_URL tanpa port (80) ditolak",
-  /bukan port OE/.test(targetKindProblem({ E2E_TARGET_KIND: "oe", ORACLE_URL: "http://oracle.localhost" }) ?? ""),
+  "kind oe ORACLE_URL that is not a URL is rejected",
+  /is not a URL/.test(targetKindProblem({ E2E_TARGET_KIND: "oe", ORACLE_URL: "not a url" }) ?? ""),
 );
 check(
-  "kind oe ORACLE_URL bukan URL ditolak",
-  /bukan URL/.test(targetKindProblem({ E2E_TARGET_KIND: "oe", ORACLE_URL: "bukan url" }) ?? ""),
+  "kind oe ORACLE_URL without an http scheme is rejected",
+  targetKindProblem({ E2E_TARGET_KIND: "oe", ORACLE_URL: "oracle.localhost:20701" }) !== null,
 );
 check(
-  "kind oe ORACLE_URL tanpa skema http ditolak",
-  targetKindProblem({ E2E_TARGET_KIND: "oe", ORACLE_URL: "oracle.localhost:19701" }) !== null,
-);
-check(
-  "kind oe TARGET=karat ditolak",
+  "kind oe TARGET=karat is rejected",
   /TARGET=oracle/.test(
-    targetKindProblem({ E2E_TARGET_KIND: "oe", TARGET: "karat", ORACLE_URL: "http://oracle.localhost:19701" }) ?? "",
+    targetKindProblem({ E2E_TARGET_KIND: "oe", TARGET: "karat", ORACLE_URL: "http://oracle.localhost:20701" }) ?? "",
   ),
 );
-check("kind lain ditolak", /tidak dikenal/.test(targetKindProblem({ E2E_TARGET_KIND: "OE" }) ?? ""));
-for (const port of [19700, 19790, 19861, 19999]) {
+check("another kind is rejected", /unknown/.test(targetKindProblem({ E2E_TARGET_KIND: "OE" }) ?? ""));
+for (const port of [20700, 20751, 20761, 20799, 20080, 20095]) {
   check(
-    `kind oe ORACLE_URL ${port} sah`,
+    `kind oe ORACLE_URL ${port} is valid`,
     targetKindProblem({ E2E_TARGET_KIND: "oe", ORACLE_URL: `http://oracle.localhost:${port}` }) === null,
   );
 }
 check(
-  "assertTargetKind melempar galat bertanda G1B-2",
-  throws(() => assertTargetKind({ E2E_TARGET_KIND: "oe" }), /G1B-2.*tanpa ORACLE_URL/),
+  "assertTargetKind throws an error marked G1B-2",
+  throws(() => assertTargetKind({ E2E_TARGET_KIND: "oe" }), /G1B-2.*without ORACLE_URL/),
 );
 
 // dbQuery.
-const db = "karat_m5s99";
-check("SELECT sah", dbQueryProblem("select name from `tabUser` where name = 'x'", db) === null);
-check("SELECT dengan ; di akhir sah", dbQueryProblem("SELECT 1;  ", db) === null);
-check("alias tabel t.name sah", dbQueryProblem("select t.name from tabUser t", db) === null);
-check("DB run sendiri ber-kualifikasi sah", dbQueryProblem(`select name from ${db}.tabUser`, db) === null);
-check("bukan SELECT ditolak", dbQueryProblem("delete from tabUser", db) === "hanya SELECT");
-check("multi-statement ditolak", /multi-statement/.test(dbQueryProblem("SELECT 1; DELETE FROM tabUser", db) ?? ""));
-check("dua SELECT ditolak", /multi-statement/.test(dbQueryProblem("SELECT 'a'; SELECT 'b'", db) ?? ""));
-check("INTO OUTFILE ditolak", /OUTFILE/.test(dbQueryProblem("select 1 into outfile '/tmp/x'", db) ?? ""));
+const db = "karat_m6s99";
+check("SELECT is valid", dbQueryProblem("select name from `tabUser` where name = 'x'", db) === null);
+check("SELECT with ; at the end is valid", dbQueryProblem("SELECT 1;  ", db) === null);
+check("table alias t.name is valid", dbQueryProblem("select t.name from tabUser t", db) === null);
+check("qualification with the run's own DB is valid", dbQueryProblem(`select name from ${db}.tabUser`, db) === null);
+check("anything but SELECT is rejected", dbQueryProblem("delete from tabUser", db) === "SELECT only");
+check("multi-statement is rejected", /multi-statement/.test(dbQueryProblem("SELECT 1; DELETE FROM tabUser", db) ?? ""));
+check("two SELECTs are rejected", /multi-statement/.test(dbQueryProblem("SELECT 'a'; SELECT 'b'", db) ?? ""));
+check("INTO OUTFILE is rejected", /OUTFILE/.test(dbQueryProblem("select 1 into outfile '/tmp/x'", db) ?? ""));
 check(
-  "DB oracle ber-kualifikasi ditolak",
-  /DB lain/.test(dbQueryProblem("select name from `_3e181f3821d6dfc2`.`tabUser`", db) ?? ""),
+  "qualification with the oracle DB is rejected",
+  /another DB/.test(dbQueryProblem("select name from `_3e181f3821d6dfc2`.`tabUser`", db) ?? ""),
 );
 check(
-  "information_schema ditolak",
-  /DB lain/.test(dbQueryProblem("select schema_name from information_schema.SCHEMATA", db) ?? ""),
+  "information_schema is rejected",
+  /another DB/.test(dbQueryProblem("select schema_name from information_schema.SCHEMATA", db) ?? ""),
 );
-check("DB karat lain ditolak", /DB lain/.test(dbQueryProblem("select 1 from karat_dev.tabUser", db) ?? ""));
+check("another karat DB is rejected", /another DB/.test(dbQueryProblem("select 1 from karat_dev.tabUser", db) ?? ""));
 const args = dbQueryArgs(db, "select 1", { ORACLE_DB_PORT: "3320" });
-check("argumen mariadb diawali --no-defaults", args[0] === "--no-defaults");
-check("argumen mariadb sesi READ ONLY", args.includes("--init-command=SET SESSION TRANSACTION READ ONLY"));
+check("the mariadb arguments start with --no-defaults", args[0] === "--no-defaults");
+check(
+  "the mariadb arguments set a READ ONLY session",
+  args.includes("--init-command=SET SESSION TRANSACTION READ ONLY"),
+);
 
-// helpers.ts: `TARGET` dibaca saat modul dimuat, jadi setiap kasus berjalan di proses node anak dengan env-nya sendiri
-// (impor e2e/tests/helpers.ts apa adanya, seperti probe verifikator G1B-2).
+// helpers.ts: `TARGET` is read when the module loads, so each case runs in a child node process with its own env
+// (imports e2e/tests/helpers.ts as it is, like the probe of the G1B-2 verifier).
 const helpersUrl = new URL("../tests/helpers.ts", import.meta.url).href;
 function probe(env: Record<string, string>, expr: string): string {
   const base: Record<string, string> = {};
   for (const [k, v] of Object.entries(process.env)) {
-    if (v !== undefined && !["TARGET", "ORACLE_URL", "KARAT_URL", "E2E_TARGET_KIND", "KARAT_ORACLE_WINDOW", "CI"].includes(k)) {
+    if (v !== undefined && !["TARGET", "ORACLE_URL", "KARAT_URL", "E2E_TARGET_KIND", "KARAT_ORACLE_WINDOW", "CI", "E2E_OE_SOCKETIO_PORT"].includes(k)) {
       base[k] = v;
     }
   }
   const code =
     `const h = await import(${JSON.stringify(helpersUrl)});` +
-    `try { const r = (() => { ${expr} })(); console.log("HASIL " + JSON.stringify(r ?? null)); }` +
-    ` catch (e) { console.log("GALAT " + e.message); }`;
+    `try { const r = (() => { ${expr} })(); console.log("RESULT " + JSON.stringify(r ?? null)); }` +
+    ` catch (e) { console.log("ERROR " + e.message); }`;
   return execFileSync(process.execPath, ["--input-type=module", "-e", code], {
     env: { ...base, ...env },
     encoding: "utf8",
     stdio: ["ignore", "pipe", "pipe"],
   }).trim();
 }
-const p1 = probe({ E2E_TARGET_KIND: "oe", CI: "1" }, "h.requireRestoredRun(); return 'lolos';");
-check(`requireRestoredRun: kind oe tanpa ORACLE_URL gagal (G1B-2) [${p1}]`, /^GALAT .*tanpa ORACLE_URL/.test(p1));
+const p1 = probe({ E2E_TARGET_KIND: "oe", CI: "1" }, "h.requireRestoredRun(); return 'passed';");
+check(`requireRestoredRun: kind oe without ORACLE_URL fails (G1B-2) [${p1}]`, /^ERROR .*without ORACLE_URL/.test(p1));
 const p2 = probe({ E2E_TARGET_KIND: "oe" }, "return h.isLiveOracle();");
-check(`isLiveOracle: kind oe tanpa ORACLE_URL gagal [${p2}]`, /^GALAT .*tanpa ORACLE_URL/.test(p2));
-const p3 = probe({ E2E_TARGET_KIND: "oe", ORACLE_URL: "http://oracle.localhost:19701", CI: "1" }, "h.requireRestoredRun(); return h.isLiveOracle();");
-check(`requireRestoredRun dan isLiveOracle: OE 19701 lolos, bukan oracle hidup [${p3}]`, p3 === "HASIL false");
-const p4 = probe({ CI: "1" }, "h.requireRestoredRun(); return 'lolos';");
-check(`requireRestoredRun: oracle hidup CI=1 tanpa jendela gagal [${p4}]`, /^GALAT .*tanpa token jendela/.test(p4));
-const p5 = probe({ TARGET: "karat", KARAT_URL: "http://karat.localhost:8020", CI: "1" }, "h.requireRestoredRun(); return 'lolos';");
-check(`requireRestoredRun: TARGET=karat URL 8020 CI=1 gagal [${p5}]`, /^GALAT .*tanpa token jendela/.test(p5));
-const p6 = probe({ TARGET: "karat", KARAT_URL: "http://karat.localhost:19301", CI: "1" }, "h.requireRestoredRun(); return h.isLiveOracle();");
-check(`requireRestoredRun dan isLiveOracle: Karat pribadi lolos [${p6}]`, p6 === "HASIL false");
+check(`isLiveOracle: kind oe without ORACLE_URL fails [${p2}]`, /^ERROR .*without ORACLE_URL/.test(p2));
+const p3 = probe({ E2E_TARGET_KIND: "oe", ORACLE_URL: "http://oracle.localhost:20701", CI: "1" }, "h.requireRestoredRun(); return h.isLiveOracle();");
+check(`requireRestoredRun and isLiveOracle: OE 20701 passes, is not the live oracle [${p3}]`, p3 === "RESULT false");
+const p4 = probe({ CI: "1" }, "h.requireRestoredRun(); return 'passed';");
+check(
+  `requireRestoredRun: live oracle with CI=1 without a window fails [${p4}]`,
+  /^ERROR .*without an active oracle window token/.test(p4),
+);
+const p5 = probe({ TARGET: "karat", KARAT_URL: "http://karat.localhost:8020", CI: "1" }, "h.requireRestoredRun(); return 'passed';");
+check(
+  `requireRestoredRun: TARGET=karat URL 8020 CI=1 fails [${p5}]`,
+  /^ERROR .*without an active oracle window token/.test(p5),
+);
+const p6 = probe({ TARGET: "karat", KARAT_URL: "http://karat.localhost:20301", CI: "1" }, "h.requireRestoredRun(); return h.isLiveOracle();");
+check(`requireRestoredRun and isLiveOracle: a private Karat passes [${p6}]`, p6 === "RESULT false");
 const p7 = probe({ TARGET: "karat", E2E_KARAT_DB: db }, "return h.dbQuery('SELECT 1; DELETE FROM tabUser');");
-check(`dbQuery: multi-statement ditolak sebelum klien dipanggil [${p7}]`, /^GALAT dbQuery: multi-statement/.test(p7));
+check(
+  `dbQuery: multi-statement is rejected before the client is called [${p7}]`,
+  /^ERROR dbQuery: multi-statement/.test(p7),
+);
 const p8 = probe({ TARGET: "oracle", E2E_TARGET_KIND: "oe", ORACLE_URL: "http://oracle.localhost:8020" }, "return h.isLiveOracle();");
-check(`isLiveOracle: kind oe dengan URL 8020 gagal [${p8}]`, /^GALAT .*bukan port OE/.test(p8));
+check(`isLiveOracle: kind oe with URL 8020 fails [${p8}]`, /^ERROR .*not an OE port/.test(p8));
+// oeSocketIoPort (M6-D6): only the OE socket.io port; the M5 OE ports 199NN, Karat 203NN/204NN and 8020-8025 are
+// rejected.
+const p9 = probe(
+  { E2E_TARGET_KIND: "oe", ORACLE_URL: "http://oracle.localhost:20701" },
+  `const attempt = (p, kind = "oe") => {
+     try { return h.oeSocketIoPort({ E2E_OE_SOCKETIO_PORT: p, E2E_TARGET_KIND: kind }) ?? "empty"; }
+     catch (e) { return /not an OE socket.io port 20900-20999, 20082, 20097 /.test(e.message) ? "port" : /only for E2E_TARGET_KIND=oe/.test(e.message) ? "kind" : e.message; }
+   };
+   return {
+     valid: ["20900", "20903", "20951", "20961", "20999", "20082", "20097"].map((p) => attempt(p)),
+     rejected: ["19900", "19903", "19999", "20303", "20403", "8020", "8021", "8022", "8023", "8024", "8025", "16398",
+       "20703", "20803", "20081", "20096", "20899", "21000", "20903x", "0x51a7", "2.0903e4", "209030"].map((p) => attempt(p)),
+     other: [attempt(""), attempt("  "), attempt("20903", "live"), attempt("20903", "")],
+   };`,
+);
+const r9 = JSON.parse(p9.replace(/^RESULT /, "")) as { valid: string[]; rejected: string[]; other: string[] };
+check(
+  `oeSocketIoPort: valid OE socket.io ports [${r9.valid.join(" ")}]`,
+  r9.valid.join() === "20900,20903,20951,20961,20999,20082,20097",
+);
+check(
+  `oeSocketIoPort: 22 other ports are rejected [${r9.rejected.join(" ")}]`,
+  r9.rejected.length === 22 && r9.rejected.every((x) => x === "port"),
+);
+check(
+  `oeSocketIoPort: empty and a kind other than oe [${r9.other.join(" ")}]`,
+  r9.other.join() === "empty,empty,kind,kind",
+);
 
-console.log(`target-kind-selftest: ${ok} lulus, ${bad} gagal`);
+console.log(`target-kind-selftest: ${ok} passed, ${bad} failed`);
 process.exit(bad === 0 ? 0 : 1);

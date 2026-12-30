@@ -1,8 +1,8 @@
-# Kolom agregat sidebar Desk (`desk/reportview.py:setup_group_by`, FR-DB-2, FR-DESK-4): `group_by` +
-# `aggregate_function` (`count`/`sum`/`avg`, tidak peka huruf) + `aggregate_on_doctype` + `aggregate_on_field`
-# menambah field `{FUNC: "`tabX`.`f`", "as": "_aggregate_column"}`; fungsi lain 417 `Invalid aggregate function`,
-# kolom tidak ada `DataError` (`frappe.db.has_column`), tanpa `group_by` argumennya tidak dibuang (`TypeError`
-# `DatabaseQuery.execute`), dan `reportview.get_count` tanpa `fields` (`AttributeError` `None.append`).
+# Aggregate column of the Desk sidebar (`desk/reportview.py:setup_group_by`, FR-DB-2, FR-DESK-4): `group_by` +
+# `aggregate_function` (`count`/`sum`/`avg`, case-insensitive) + `aggregate_on_doctype` + `aggregate_on_field`
+# add the field `{FUNC: "`tabX`.`f`", "as": "_aggregate_column"}`; another function 417 `Invalid aggregate function`,
+# missing column `DataError` (`frappe.db.has_column`), without `group_by` the arguments are not dropped (`TypeError`
+# `DatabaseQuery.execute`), and `reportview.get_count` without `fields` (`AttributeError` `None.append`).
 name: read/agg/aggregate_function
 milestone: M2
 as: Administrator
@@ -26,7 +26,7 @@ steps:
         aggregate_on_field: name
     expect_same: [status, body]
 
-  - name: sum huruf besar per user
+  - name: uppercase sum per user
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.get_list
@@ -58,7 +58,7 @@ steps:
         aggregate_on_field: rate
     expect_same: [status, body]
 
-  - name: fungsi agregat lain ditolak
+  - name: other aggregate functions rejected
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.get_list
@@ -72,7 +72,7 @@ steps:
         aggregate_on_field: qty
     expect_same: [status, body]
 
-  - name: kolom agregat tidak ada
+  - name: aggregate column does not exist
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.get_list
@@ -86,7 +86,7 @@ steps:
         aggregate_on_field: nope
     expect_same: [status, body]
 
-  - name: tanpa group_by argumen agregat sampai ke DatabaseQuery.execute
+  - name: without group_by the aggregate argument reaches DatabaseQuery.execute
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.get_list
@@ -101,7 +101,7 @@ steps:
         aggregate_on_field: name
     expect_same: [status, body]
 
-  - name: get_count tanpa fields gagal menambah kolom agregat
+  - name: get_count without fields fails to add the aggregate column
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.get_count

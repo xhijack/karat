@@ -1,23 +1,23 @@
-//! `ignore` per langkah: key body yang dibuang dari KEDUA sisi sebelum perbandingan, juga pada self-check.
+//! `ignore` per step: body keys that are dropped from BOTH sides before the comparison, also in a self-check.
 //!
-//! Dipakai hanya untuk ketidakdeterministikan oracle yang terbukti dan terdaftar di docs/deviations.md (mis.
-//! DEV-22: `links[*].added` di v2 meta hanya dari worker yang baru membangun FormMeta). Berbeda dengan `deviation`
-//! yang memaafkan seluruh selisih langkah, `ignore` hanya menghapus path yang disebut; sisa `body` dan `raw`
-//! tetap dibandingkan ketat (temuan review M2 RULE2-0, RULE2-2).
+//! Used only for proven non-determinism of the oracle that is registered in docs/deviations.md (e.g. DEV-22:
+//! `links[*].added` in the v2 meta, only from a worker that has just built the FormMeta). Unlike `deviation`, which
+//! forgives all differences of a step, `ignore` only removes the paths that are named; the rest of `body` and `raw`
+//! is still compared strictly (M2 review findings RULE2-0, RULE2-2).
 //!
-//! Path wajib berakar `body` dan berakhir di key objek (`[*]` boleh di tengah). `raw` ikut dibersihkan: member
-//! JSON yang cocok dipotong dari teks asli beserta pemisah komanya, sehingga format byte lain (spasi, escape,
-//! urutan key) tetap dibandingkan apa adanya.
+//! A path must be rooted at `body` and end in an object key (`[*]` is allowed in the middle). `raw` is cleaned too:
+//! the matching JSON members are cut from the original text together with their comma separator, so that the rest
+//! of the byte format (spaces, escapes, key order) is still compared as is.
 
 use crate::path::{ExpectPath, Root, Seg};
 use serde_json::Value;
 
-/// Path `ignore` yang sah: akar `body`, segmen terakhir key objek, tanpa `$keys`/`$len`.
+/// Valid `ignore` path: rooted at `body`, last segment an object key, without `$keys`/`$len`.
 pub fn valid_path(p: &ExpectPath) -> bool {
     p.root == Root::Body && !p.is_derived() && matches!(p.segs.last(), Some(Seg::Key(_)))
 }
 
-/// Hapus semua `paths` (berakar `body`, berakhir `Seg::Key`) dari `doc["body"]` dan `doc["raw"]`.
+/// Remove all `paths` (rooted at `body`, ending in `Seg::Key`) from `doc["body"]` and `doc["raw"]`.
 pub fn apply(doc: &mut Value, paths: &[ExpectPath]) {
     if paths.is_empty() {
         return;
@@ -45,7 +45,7 @@ pub fn apply(doc: &mut Value, paths: &[ExpectPath]) {
     }
 }
 
-/// Segmen lokasi di teks JSON.
+/// Segment of a location in JSON text.
 #[derive(Debug, Clone)]
 enum Loc {
     Key(String),
@@ -62,8 +62,8 @@ fn matches(pat: &[Seg], loc: &[Loc]) -> bool {
         })
 }
 
-/// Potong member objek yang cocok dengan salah satu `pats` dari teks JSON `raw`. `None` bila `raw` bukan satu
-/// nilai JSON utuh (body HTML, teks terpotong): teksnya dibiarkan.
+/// Cut the object members that match one of `pats` from the JSON text `raw`. `None` when `raw` is not one
+/// complete JSON value (an HTML body, truncated text): the text is left alone.
 pub fn strip_raw(raw: &str, pats: &[&[Seg]]) -> Option<String> {
     let mut sc = Scan {
         b: raw.as_bytes(),
@@ -99,7 +99,7 @@ struct Scan<'a, 'p> {
     b: &'a [u8],
     i: usize,
     pats: &'p [&'p [Seg]],
-    /// Rentang byte `[start, end)` yang dibuang.
+    /// Byte ranges `[start, end)` that are removed.
     cuts: Vec<(usize, usize)>,
     loc: Vec<Loc>,
 }
@@ -134,7 +134,7 @@ impl Scan<'_, '_> {
                     }
                     self.i += 1;
                 }
-                // Hanya literal JSON (angka, true, false, null).
+                // JSON literals only (numbers, true, false, null).
                 let tok = std::str::from_utf8(self.b.get(start..self.i)?).ok()?;
                 serde_json::from_str::<Value>(tok)
                     .ok()
@@ -144,7 +144,7 @@ impl Scan<'_, '_> {
         }
     }
 
-    /// String JSON mulai `"`; kembalikan teks mentah termasuk tanda kutip.
+    /// JSON string that starts at `"`; returns the raw text including the quotes.
     fn string(&mut self) -> Option<&str> {
         let start = self.i;
         self.i += 1;
@@ -168,7 +168,7 @@ impl Scan<'_, '_> {
             self.i += 1;
             return Some(());
         }
-        // (awal key, akhir nilai, dibuang)
+        // (key start, value end, removed)
         let mut members: Vec<(usize, usize, bool)> = Vec::new();
         loop {
             self.ws();
@@ -199,11 +199,11 @@ impl Scan<'_, '_> {
                 self.cuts.push((first.0, last.1));
             }
             Some(k) => {
-                // Member terbuang sebelum member pertama yang dipertahankan: potong sampai key-nya.
+                // Removed members before the first member that is kept: cut up to its key.
                 if k > 0 {
                     self.cuts.push((members[0].0, members[k].0));
                 }
-                // Sesudahnya: potong dari akhir nilai sebelumnya (koma ikut terbuang).
+                // After that: cut from the end of the previous value (the comma goes too).
                 for j in k + 1..members.len() {
                     if members[j].2 {
                         self.cuts.push((members[j - 1].1, members[j].1));
@@ -259,7 +259,7 @@ mod tests {
     #[test]
     fn strips_member_with_separators() {
         let p = ["body.data.links[*].added"];
-        // Di tengah, di awal, di akhir, satu-satunya; spasi Python (`", "`, `": "`) ikut.
+        // In the middle, at the start, at the end, the only one; Python spaces (`", "`, `": "`) go with it.
         assert_eq!(
             strip(
                 r#"{"data":{"links":[{"a":1,"added":false,"b":2},{"added":true,"b":3},{"b":4,"added":0},{"added":1}]}}"#,
@@ -276,7 +276,7 @@ mod tests {
             .unwrap(),
             "{\"data\": {\"links\": [{\"b\": \"x\\\"}\"}]}}"
         );
-        // Key lain bernama sama di luar path tidak tersentuh; escape di key dikenali.
+        // Other keys of the same name outside the path are not touched; escapes in keys are recognized.
         assert_eq!(
             strip(
                 r#"{"added":1,"data":{"links":[{"added":[1,{"x":2}],"z":null}],"added":2}}"#,
@@ -297,7 +297,7 @@ mod tests {
             r#"{"z":3,"w":4}"#
         );
         assert_eq!(strip(r#"{ "x":1 , "y":2 }"#, &p).unwrap(), r#"{  }"#);
-        // Bukan JSON utuh: dibiarkan.
+        // Not complete JSON: left alone.
         assert_eq!(strip("<html>", &p), None);
         assert_eq!(strip(r#"{"x":1"#, &p), None);
         assert_eq!(strip(r#"{"x":1} x"#, &p), None);

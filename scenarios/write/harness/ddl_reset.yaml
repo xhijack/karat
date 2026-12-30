@@ -1,13 +1,15 @@
-# Harness M5 (tahap S2, docs/m5/plan.md 3.2 S2, customize.md H-C1/H-C3, acceptance.md 7.2): skenario `ddl: true`
-# menjalankan DDL sungguhan lalu `isolation: reset` skenario berikutnya (`write/harness/ddl_reset_after`) memulihkan
-# tabel yang skemanya berubah (reset sadar-skema, `dbdiff::plan_reset` aksi `Rebuild`).
-# - Custom Field Data pada KT V4 Misc (DocType v4 bernama hash; KT Customize fixture v5 menggantikannya sesudah G1):
+# M5 harness (stage S2, docs/m5/plan.md 3.2 S2, customize.md H-C1/H-C3, acceptance.md 7.2): a `ddl: true` scenario
+# runs real DDL and then the `isolation: reset` of the next scenario (`write/harness/ddl_reset_after`) restores
+# the table whose schema changed (schema-aware reset, `dbdiff::plan_reset` action `Rebuild`).
+# - A Data Custom Field on KT V4 Misc (a hash-named v4 DocType; KT Customize of fixture v5 replaces it after G1):
 #   `custom_field.py: CustomField.on_update` -> `frappe.db.updatedb(dt)` -> `mariadb/schema.py: MariaDBTable.alter`
-#   `ALTER TABLE tabKT V4 Misc ADD COLUMN custom_e2e_ddl varchar(140)`; nama `<dt>-<fieldname>`
-#   (`CustomField.autoname`), fieldname diberikan klien sehingga tidak diberi awalan `custom_` lagi (`set_fieldname`).
-# - Dokumen baru memuat nilai kolom baru (meta segar sesudah `frappe.clear_cache(doctype=dt)`).
-# - Runner (S3) menambah langkah `dbdiff (skema)` untuk `ddl: true`: delta skema terhadap DB pristine kedua sisi sama.
-# Hanya di OE, run berpemulihan, atau jendela gerbang (M5-D5 c): DDL tidak pernah di oracle hidup.
+#   `ALTER TABLE tabKT V4 Misc ADD COLUMN custom_e2e_ddl varchar(140)`; name `<dt>-<fieldname>`
+#   (`CustomField.autoname`), the client gives the fieldname, so it does not get the prefix `custom_` again
+#   (`set_fieldname`).
+# - A new document holds the value of the new column (fresh meta after `frappe.clear_cache(doctype=dt)`).
+# - The runner (S3) adds a step `dbdiff (schema)` for `ddl: true`: the schema delta against the pristine DB is the same
+#   on both sides.
+# Only on the OE, in a run with a restore, or in the gate window (M5-D5 c): never DDL on the live oracle.
 name: write/harness/ddl_reset
 as: Administrator
 milestone: M5
@@ -16,7 +18,7 @@ ddl: true
 db_diff: auto
 vars: { t: "e2e-${uniq}-ddl" }
 steps:
-  - name: Custom Field Data menambah kolom (ADD COLUMN)
+  - name: Custom Field Data adds a column (ADD COLUMN)
     request:
       method: POST
       path: /api/resource/Custom Field
@@ -30,7 +32,7 @@ steps:
     db_check:
       - { table: tabCustom Field, where: "name = 'KT V4 Misc-custom_e2e_ddl'" }
 
-  - name: dokumen baru menyimpan kolom kustom
+  - name: new document stores the custom column
     request:
       method: POST
       path: /api/resource/KT V4 Misc
@@ -40,15 +42,15 @@ steps:
     db_check:
       - { table: tabKT V4 Misc, where: "name = '${n}'" }
 
-  - name: baca dokumen dengan kolom kustom
+  - name: read the document with the custom column
     request: { method: GET, path: "/api/resource/KT V4 Misc/${n}" }
     expect_same: [status, body]
 
-  - name: Custom Field terbaca
+  - name: Custom Field is readable
     request: { method: GET, path: "/api/resource/Custom Field/KT V4 Misc-custom_e2e_ddl" }
     expect_same: [status, body]
 
-  - name: meta memuat field kustom (getdoctype)
+  - name: meta holds the custom field (getdoctype)
     request:
       method: GET
       path: /api/method/frappe.desk.form.load.getdoctype

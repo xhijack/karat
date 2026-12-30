@@ -1,8 +1,9 @@
-//! Jembatan worker antrean Redis (M5-D9 c, tahap S10): `Ctx` job dari `AppState` (port bagian awal
-//! `utils/background_jobs.py:execute_job`: `frappe.init(site, force=True, is_job=True)`, `frappe.connect()`,
-//! `frappe.set_user(user)`, `frappe.local.job`), runner after-commit `Ctx` job dengan jembatan pipeline, dan kait
-//! penulis Error Log ([`JobErrorLog`]) yang diimplementasikan komposisi (`karat-cli` lewat `karat-doc`), supaya
-//! `karat-jobs` tidak bergantung pada `karat-doc` (tanpa siklus crate: `karat-doc` boleh memakai `karat-jobs`).
+//! Bridge for the worker of the Redis queue (M5-D9 c, stage S10): a job `Ctx` from the `AppState` (port of the first
+//! part of `utils/background_jobs.py:execute_job`: `frappe.init(site, force=True, is_job=True)`, `frappe.connect()`,
+//! `frappe.set_user(user)`, `frappe.local.job`), the after-commit runner of the job `Ctx` with the pipeline bridges,
+//! and the hook for the Error Log writer ([`JobErrorLog`]) that the composition implements (`karat-cli` through
+//! `karat-doc`), so that `karat-jobs` does not depend on `karat-doc` (no crate cycle: `karat-doc` may use
+//! `karat-jobs`).
 
 use crate::AppState;
 use karat_core::ctx::GUEST;
@@ -10,8 +11,9 @@ use karat_core::jobs::JobEnvelope;
 use karat_core::{BoxFuture, Ctx, FrappeError, FrappeResult, RequestHead, Site};
 use std::sync::Arc;
 
-/// Penulis Error Log job gagal (`frappe.log_error(title=method_name)` di `execute_job`; metadata `background_job`
-/// diisi penulisnya dari [`Ctx::job`], DEV-37). Dipanggil sesudah rollback job, di transaksi `Ctx` job.
+/// Error Log writer for failed jobs (`frappe.log_error(title=method_name)` in `execute_job`; the writer fills in the
+/// `background_job` metadata from [`Ctx::job`], DEV-37). Called after the job rollback, in the transaction of the job
+/// `Ctx`.
 pub trait JobErrorLog: Send + Sync + 'static {
     fn log_error<'a>(
         &'a self,
@@ -21,7 +23,8 @@ pub trait JobErrorLog: Send + Sync + 'static {
     ) -> BoxFuture<'a, FrappeResult<()>>;
 }
 
-/// Penulis cadangan tanpa DB (uji dan komposisi tanpa `karat-doc`): galat job hanya dicatat ke log proses.
+/// Fallback writer without a DB (tests and compositions without `karat-doc`): the job error is only written to the
+/// process log.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct TracingErrorLog;
 
@@ -33,13 +36,13 @@ impl JobErrorLog for TracingErrorLog {
         err: &'a FrappeError,
     ) -> BoxFuture<'a, FrappeResult<()>> {
         let job_id = ctx.job().map(|j| j.id.to_string()).unwrap_or_default();
-        tracing::error!(%title, %job_id, error = %err, "job gagal (tanpa penulis Error Log)");
+        tracing::error!(%title, %job_id, error = %err, "job failed (no Error Log writer)");
         Box::pin(async { Ok(()) })
     }
 }
 
-/// `User.user_type` peng-enqueue (`frappe.set_user(user)`; `is_system_user` membaca `get_cached_value("User", user,
-/// "user_type")`). `None` bila user tidak ada.
+/// The `User.user_type` of the enqueuer (`frappe.set_user(user)`; `is_system_user` reads
+/// `get_cached_value("User", user, "user_type")`). `None` if the user does not exist.
 async fn user_type(ctx: &mut Ctx, user: &str) -> FrappeResult<Option<String>> {
     let conn = ctx.db.conn().await.map_err(db_err)?;
     let t =
@@ -51,14 +54,14 @@ async fn user_type(ctx: &mut Ctx, user: &str) -> FrappeResult<Option<String>> {
     Ok(t.flatten())
 }
 
-/// Galat sqlx sebagai exception Frappe (deadlock/lock wait/baca-saja dipetakan seperti `execute_job`).
+/// An sqlx error as a Frappe exception (deadlock/lock wait/read-only are mapped as in `execute_job`).
 pub fn db_err(e: sqlx::Error) -> FrappeError {
     FrappeError::from_db_error(&e).unwrap_or_else(|| FrappeError::internal(e))
 }
 
-/// `Ctx` job `env` di site `site` (proses worker): request `None` ([`RequestHead::none`]), jam dan System Settings
-/// site, user peng-enqueue dengan `user_type` dari DB, jembatan pipeline
-/// ([`crate::after_commit_jobs::install_background`]: antrean job, realtime, Dispatcher), lalu `frappe.local.job`
+/// The `Ctx` of job `env` on site `site` (worker process): request `None` ([`RequestHead::none`]), the site's clock and
+/// System Settings, the enqueuing user with `user_type` from the DB, the pipeline bridges
+/// ([`crate::after_commit_jobs::install_background`]: job queue, realtime, Dispatcher), then `frappe.local.job`
 /// ([`crate::after_commit_jobs::as_job_ctx`]).
 pub async fn job_ctx(state: &AppState, site: Arc<Site>, env: &JobEnvelope) -> FrappeResult<Ctx> {
     let system_settings = karat_db::singles::get_detached(&site, "System Settings").await?;
@@ -72,7 +75,7 @@ pub async fn job_ctx(state: &AppState, site: Arc<Site>, env: &JobEnvelope) -> Fr
         None
     } else {
         let t = user_type(&mut ctx, &env.user).await?;
-        // Bacaan user_type tidak boleh membuka transaksi job (handler mulai di transaksi bersih).
+        // Reading user_type must not open the job transaction (the handler starts in a clean transaction).
         ctx.db.rollback_and_chain().await.map_err(db_err)?;
         t
     };
@@ -82,9 +85,16 @@ pub async fn job_ctx(state: &AppState, site: Arc<Site>, env: &JobEnvelope) -> Fr
     Ok(ctx)
 }
 
-/// Jalankan antrean after-commit `Ctx` job yang sudah siap (realtime, invalidasi cache, `enqueue_after_commit`
-/// bertingkat, callback `frappe.db.after_commit` seperti `File._delete_file_on_disk`) dengan `Ctx` berjembatan
-/// pipeline, sama dengan runner request (`after_commit::run_ready_in`).
+/// End `connection` of a job that a user stopped, together with its running query.
+pub async fn kill_connection(site: &Site, connection: u64) -> FrappeResult<()> {
+    karat_db::detached::kill(site, connection)
+        .await
+        .map_err(FrappeError::from)
+}
+
+/// Run the after-commit queue of the job `Ctx` that is ready (realtime, cache invalidation, nested
+/// `enqueue_after_commit`, `frappe.db.after_commit` callbacks such as `File._delete_file_on_disk`) with a `Ctx` that
+/// has the pipeline bridges, same as the request runner (`after_commit::run_ready_in`).
 pub async fn run_after_commit(state: &AppState, ctx: &mut Ctx) {
     crate::after_commit::run_ready_in(state, ctx).await;
 }
@@ -96,9 +106,9 @@ mod tests {
     use karat_core::jobs::{JobId, QueueName};
     use serde_json::Map;
 
-    /// Penulis cadangan tidak pernah gagal dan tidak menyentuh DB.
+    /// The fallback writer never fails and does not touch the DB.
     #[tokio::test]
-    async fn penulis_cadangan_hanya_log() {
+    async fn fallback_writer_only_logs() {
         let opts = sqlx::mysql::MySqlConnectOptions::new()
             .host("127.0.0.1")
             .port(1);
@@ -125,6 +135,7 @@ mod tests {
             is_async: true,
             at_front: false,
             user: "Administrator".into(),
+            max_attempts: None,
             kwargs: Map::new(),
         };
         crate::after_commit_jobs::as_job_ctx(&mut ctx, &env);

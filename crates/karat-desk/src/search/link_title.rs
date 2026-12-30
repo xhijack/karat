@@ -1,8 +1,11 @@
-//! `frappe/desk/link_title.py` (FR-DESK-4, S8 W4): judul `show_title_field_in_link` untuk kumpulan nilai Link,
-//! dipakai `reportview.get` dengan `with_link_titles` (`send_compressed_link_titles`, kunci respons `_link_titles`).
+//! `frappe/desk/link_title.py` (FR-DESK-4, S8 W4): the `show_title_field_in_link` titles for a set of Link values,
+//! used by `reportview.get` with `with_link_titles` (`send_compressed_link_titles`, response key `_link_titles`).
 
 use super::pyfn::Cell;
+use indexmap::{IndexMap, IndexSet};
+use karat_core::busy::{MANY_ROWS, in_place};
 use karat_core::{Ctx, FrappeResult};
+use karat_db::Row;
 use karat_db::query::{QueryOutput, py};
 use karat_perm::HasPerm;
 use serde_json::{Map, Value as Json, json};
@@ -10,8 +13,8 @@ use serde_json::{Map, Value as Json, json};
 /// `TITLE_BATCH_SIZE`.
 pub const TITLE_BATCH_SIZE: usize = 500;
 
-/// Bagian `get_field_info` yang dibaca `get_link_names_by_doctype`: kolom Link beserta DocType tujuan dan
-/// `ignore_user_permissions`.
+/// The part of `get_field_info` that `get_link_names_by_doctype` reads: the Link columns with their target DocType
+/// and `ignore_user_permissions`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct LinkColumn {
     pub fieldname: String,
@@ -20,8 +23,8 @@ pub struct LinkColumn {
     pub ignore_user_permissions: bool,
 }
 
-/// `get_link_title_field(doctype)`: `title_field` bila `show_title_field_in_link`, bukan `name`, user punya
-/// `select` (`frappe.has_permission`, `print_logs=False`), dan field itu ada di `get_permitted_fields(doctype,
+/// `get_link_title_field(doctype)`: `title_field` if `show_title_field_in_link`, not `name`, the user has
+/// `select` (`frappe.has_permission`, `print_logs=False`), and the field is in `get_permitted_fields(doctype,
 /// ignore_virtual=True)`.
 pub async fn get_link_title_field(ctx: &mut Ctx, doctype: &str) -> FrappeResult<Option<String>> {
     let meta = karat_meta::get_meta(ctx, doctype).await?;
@@ -44,9 +47,10 @@ pub async fn get_link_title_field(ctx: &mut Ctx, doctype: &str) -> FrappeResult<
     Ok(Some(title_field))
 }
 
-/// `get_link_titles(doctype, title_field, names, ignore_user_permissions=...)`: per batch 500 nama,
+/// `get_link_titles(doctype, title_field, names, ignore_user_permissions=...)`: per batch of 500 names,
 /// `frappe.get_list(doctype, filters={"name": ("in", batch)}, fields=["name", title_field], limit=len(batch))`;
-/// kunci hasil = `row.name` dari database (bisa beda huruf dengan nilai Link, collation case-insensitive).
+/// the result key = `row.name` from the database (its letter case can differ from the Link value, case-insensitive
+/// collation).
 pub async fn get_link_titles(
     ctx: &mut Ctx,
     doctype: &str,
@@ -54,7 +58,7 @@ pub async fn get_link_titles(
     names: &[Json],
     ignore_user_permissions: bool,
 ) -> FrappeResult<Vec<(String, Json)>> {
-    let mut titles: Vec<(String, Json)> = Vec::new();
+    let mut titles = IndexMap::new();
     for batch in names.chunks(TITLE_BATCH_SIZE) {
         let mut kwargs = Map::new();
         kwargs.insert("filters".into(), json!({ "name": ["in", batch] }));
@@ -68,22 +72,27 @@ pub async fn get_link_titles(
             QueryOutput::Dicts(rows) => rows,
             _ => Vec::new(),
         };
-        for row in rows {
-            let name = row
-                .get("name")
-                .map(|v| Cell::plain(v.clone()).cstr())
-                .unwrap_or_default();
-            let title = row.get(title_field).map_or(Json::Null, |v| v.to_json());
-            match titles.iter_mut().find(|(k, _)| *k == name) {
-                Some(slot) => slot.1 = title,
-                None => titles.push((name, title)),
-            }
-        }
+        update_titles(&mut titles, &rows, title_field);
     }
-    Ok(titles)
+    Ok(in_place(titles.len() >= MANY_ROWS, || {
+        titles.into_iter().collect()
+    }))
 }
 
-/// `send_link_titles(link_titles)`: `frappe.local.response["_link_titles"]` dibuat bila belum ada lalu di-`update`.
+/// `titles.update({row.name: row.get(title_field) for row in rows})`: a name that is already there keeps its place.
+fn update_titles(titles: &mut IndexMap<String, Json>, rows: &[Row], title_field: &str) {
+    for row in rows {
+        let name = row
+            .get("name")
+            .map(|v| Cell::plain(v.clone()).cstr())
+            .unwrap_or_default();
+        let title = row.get(title_field).map_or(Json::Null, |v| v.to_json());
+        titles.insert(name, title);
+    }
+}
+
+/// `send_link_titles(link_titles)`: `frappe.local.response["_link_titles"]` is created if it does not exist, then
+/// `update`d.
 pub fn send_link_titles(ctx: &mut Ctx, link_titles: Map<String, Json>) {
     let slot = ctx
         .response
@@ -93,13 +102,13 @@ pub fn send_link_titles(ctx: &mut Ctx, link_titles: Map<String, Json>) {
         *slot = Json::Object(Map::new());
     }
     if let Json::Object(m) = slot {
-        m.extend(link_titles);
+        in_place(link_titles.len() >= MANY_ROWS, || m.extend(link_titles));
     }
 }
 
-/// `get_link_names_by_doctype(columns, rows)`: nilai truthy unik tiap kolom Link (dict dengan `fieldtype` Link,
-/// `fieldname` dan `options` truthy), dikelompokkan per `(options, bool(ignore_user_permissions))` dalam urutan
-/// kemunculan pertama. Baris list (`compress`): `row[index]` bila ada.
+/// `get_link_names_by_doctype(columns, rows)`: the unique truthy values of each Link column (a dict with
+/// `fieldtype` Link, truthy `fieldname` and `options`), grouped by `(options, bool(ignore_user_permissions))` in
+/// order of first appearance. List rows (`compress`): `row[index]` if there is one.
 pub fn get_link_names_by_doctype(
     columns: &[Option<LinkColumn>],
     rows: &[Json],
@@ -114,51 +123,48 @@ pub fn get_link_names_by_doctype(
                 .then(|| (i, (options.to_owned(), c.ignore_user_permissions)))
         })
         .collect();
-    let mut out: Vec<((String, bool), Vec<Json>)> = Vec::new();
+    // There can be as many unique values as result rows: looked up by hash, not by scanning a list (K-M6-36).
+    let mut out: IndexMap<&(String, bool), IndexSet<&Json>> = IndexMap::new();
     for row in rows {
         for (index, key) in &link_columns {
             let name = match row {
-                Json::Array(cells) => cells.get(*index).cloned().unwrap_or(Json::Null),
-                Json::Object(m) => columns[*index]
-                    .as_ref()
-                    .and_then(|c| m.get(&c.fieldname))
-                    .cloned()
-                    .unwrap_or(Json::Null),
-                _ => Json::Null,
+                Json::Array(cells) => cells.get(*index),
+                Json::Object(m) => columns[*index].as_ref().and_then(|c| m.get(&c.fieldname)),
+                _ => None,
             };
-            if !py::truthy(&name) {
-                continue;
-            }
-            match out.iter_mut().find(|(k, _)| k == key) {
-                Some((_, names)) => {
-                    if !names.contains(&name) {
-                        names.push(name);
-                    }
-                }
-                None => out.push((key.clone(), vec![name])),
+            if let Some(name) = name.filter(|n| py::truthy(n)) {
+                out.entry(key).or_default().insert(name);
             }
         }
     }
-    out
+    out.into_iter()
+        .map(|(key, names)| (key.clone(), names.into_iter().cloned().collect()))
+        .collect()
 }
 
-/// `get_report_link_titles(columns, rows)`: `{"<doctype>::<name>": judul}` untuk DocType tujuan yang punya judul
-/// tampil (`get_link_title_field`).
+/// `get_report_link_titles(columns, rows)`: `{"<doctype>::<name>": title}` for target DocTypes that have a visible
+/// title (`get_link_title_field`).
 pub async fn get_report_link_titles(
     ctx: &mut Ctx,
     columns: &[Option<LinkColumn>],
     rows: &[Json],
 ) -> FrappeResult<Map<String, Json>> {
     let mut titles = Map::new();
-    for ((doctype, ignore_user_permissions), names) in get_link_names_by_doctype(columns, rows) {
+    let names = in_place(rows.len() >= MANY_ROWS, || {
+        get_link_names_by_doctype(columns, rows)
+    });
+    for ((doctype, ignore_user_permissions), names) in names {
         let Some(title_field) = get_link_title_field(ctx, &doctype).await? else {
             continue;
         };
-        for (name, title) in
-            get_link_titles(ctx, &doctype, &title_field, &names, ignore_user_permissions).await?
-        {
-            titles.insert(format!("{doctype}::{name}"), title);
-        }
+        let found =
+            get_link_titles(ctx, &doctype, &title_field, &names, ignore_user_permissions).await?;
+        in_place(names.len() >= MANY_ROWS, || {
+            for (name, title) in found {
+                titles.insert(format!("{doctype}::{name}"), title);
+            }
+            drop(names);
+        });
     }
     Ok(titles)
 }
@@ -166,6 +172,7 @@ pub async fn get_report_link_titles(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use karat_core::Value;
 
     fn col(
         fieldname: &str,
@@ -182,7 +189,7 @@ mod tests {
     }
 
     #[test]
-    fn nama_per_doctype_urutan_kemunculan() {
+    fn names_per_doctype_in_order_of_appearance() {
         let columns = vec![
             col("name", "Data", None, false),
             col("titled", "Link", Some("KT Titled"), false),
@@ -206,5 +213,57 @@ mod tests {
             ]
         );
         assert!(get_link_names_by_doctype(&columns, &[]).is_empty());
+    }
+
+    /// The same name in two DocTypes stands on its own in each, and names that differ only in letter case stay two
+    /// names; the order is that of first appearance.
+    #[test]
+    fn duplicate_names_and_case_differences() {
+        let columns = vec![
+            col("a", "Link", Some("KT Titled"), false),
+            col("b", "Link", Some("KT Link V4"), false),
+            col("c", "Link", Some("KT Titled"), false),
+        ];
+        let rows = vec![
+            json!({"a": "Satu", "b": "Satu", "c": "dua"}),
+            json!({"a": "satu", "b": "SATU", "c": "Satu"}),
+            json!({"a": "dua", "b": "satu", "c": "Dua"}),
+            json!(["Satu", "Satu", "tiga"]),
+        ];
+        assert_eq!(
+            get_link_names_by_doctype(&columns, &rows),
+            vec![
+                (
+                    ("KT Titled".into(), false),
+                    ["Satu", "dua", "satu", "Dua", "tiga"]
+                        .map(Json::from)
+                        .to_vec()
+                ),
+                (
+                    ("KT Link V4".into(), false),
+                    ["Satu", "SATU", "satu"].map(Json::from).to_vec()
+                ),
+            ]
+        );
+    }
+
+    /// `dict.update`: a name that appears again in a later batch updates the title without moving.
+    #[test]
+    fn titles_by_first_appearance() {
+        let row = |name: &str, title: &str| -> Row {
+            [
+                ("name".to_owned(), Value::from(name)),
+                ("title".to_owned(), Value::from(title)),
+            ]
+            .into_iter()
+            .collect()
+        };
+        let mut titles = IndexMap::new();
+        update_titles(&mut titles, &[row("Satu", "A"), row("satu", "B")], "title");
+        update_titles(&mut titles, &[row("dua", "C"), row("Satu", "D")], "title");
+        assert_eq!(
+            titles.into_iter().collect::<Vec<_>>(),
+            [("Satu", "D"), ("satu", "B"), ("dua", "C")].map(|(k, v)| (k.to_owned(), json!(v)))
+        );
     }
 }

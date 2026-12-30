@@ -1,10 +1,12 @@
-//! Langganan pola pub/sub Redis generik (M4-D10, FR-RT-1): koneksi `PubSub` sendiri dengan `PSUBSCRIBE <pola>`,
-//! sambung ulang dengan backoff, dan keepalive `PING`, sama dengan bus invalidasi ([`super::bus`]). Pemakai pertama:
-//! bridge event realtime `karat-realtime` (`PSUBSCRIBE *|events`, padanan `subscriber.subscribe("events", ...)`
-//! `realtime/index.js`), supaya crate `redis` tetap hanya di karat-db (realtime.md 7.1).
+//! Generic Redis pub/sub pattern subscription (M4-D10, FR-RT-1): its own `PubSub` connection with
+//! `PSUBSCRIBE <pattern>`, reconnect with backoff, and a `PING` keepalive, the same as the invalidation bus
+//! ([`super::bus`]). First user: the realtime event bridge of `karat-realtime` (`PSUBSCRIBE *|events`, the counterpart
+//! of `subscriber.subscribe("events", ...)` in `realtime/index.js`), so that the `redis` crate stays only in karat-db
+//! (realtime.md 7.1).
 //!
-//! Pesan diteruskan berurutan lewat kanal tokio berbatas; pesan selama koneksi putus hilang, sama dengan klien
-//! `redis` Node (pub/sub tanpa antrean). Task berhenti saat [`PatternSubscriber`] di-drop.
+//! Messages are forwarded in order through a bounded tokio channel; messages sent while the connection is down are
+//! lost, the same as Node's `redis` client (pub/sub has no queue). The task stops when [`PatternSubscriber`] is
+//! dropped.
 
 use futures_util::StreamExt;
 use std::sync::Arc;
@@ -14,22 +16,22 @@ use tokio::sync::mpsc;
 
 use super::backend::{CONNECT_TIMEOUT, RESPONSE_TIMEOUT, redact_url};
 
-/// Jeda sambung ulang awal dan maksimum.
+/// Initial and maximum reconnect delay.
 const BACKOFF_MIN: Duration = Duration::from_millis(200);
 const BACKOFF_MAX: Duration = Duration::from_secs(5);
-/// Interval `PING` di koneksi langganan.
+/// `PING` interval on the subscription connection.
 const KEEPALIVE: Duration = Duration::from_secs(30);
-/// Kapasitas kanal pesan: penerima yang lambat menahan pembacaan (Redis menampung di buffer klien).
+/// Capacity of the message channel: a slow receiver holds back reading (Redis keeps the rest in the client buffer).
 const CHANNEL_CAPACITY: usize = 4096;
 
-/// Satu pesan `pmessage`.
+/// One `pmessage` message.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PubMessage {
     pub channel: String,
     pub payload: Vec<u8>,
 }
 
-/// Pegangan task langganan; task di-abort saat di-drop.
+/// Handle of the subscription task; the task is aborted on drop.
 #[derive(Debug)]
 pub struct PatternSubscriber {
     task: tokio::task::JoinHandle<()>,
@@ -37,7 +39,7 @@ pub struct PatternSubscriber {
 }
 
 impl PatternSubscriber {
-    /// Berapa kali `PSUBSCRIBE` berhasil (uji menunggu langganan aktif sebelum menerbitkan).
+    /// How many times `PSUBSCRIBE` succeeded (tests wait for an active subscription before they publish).
     pub fn connects(&self) -> u64 {
         self.connects.load(Ordering::Acquire)
     }
@@ -49,8 +51,9 @@ impl Drop for PatternSubscriber {
     }
 }
 
-/// Mulai `PSUBSCRIBE pattern` di `url` (task latar; wajib di dalam runtime tokio). `tag` = `lib-ver` koneksi
-/// (`CLIENT LIST`, `lib-name` [`super::BUS_LIB_NAME`]). URL tidak sah dicatat dan menghasilkan langganan kosong.
+/// Start `PSUBSCRIBE pattern` on `url` (background task; must run inside the tokio runtime). `tag` = the connection's
+/// `lib-ver` (`CLIENT LIST`, `lib-name` [`super::BUS_LIB_NAME`]). An invalid URL is logged and gives an empty
+/// subscription.
 pub fn psubscribe(
     url: &str,
     pattern: &str,
@@ -61,7 +64,7 @@ pub fn psubscribe(
     let client = match super::bus::client(url, tag) {
         Ok(c) => Some(c),
         Err(e) => {
-            tracing::error!(url = %redact_url(url), error = %e, "URL Redis pub/sub tidak sah; langganan dilewati");
+            tracing::error!(url = %redact_url(url), error = %e, "invalid pub/sub Redis URL; the subscription is skipped");
             None
         }
     };
@@ -78,11 +81,11 @@ pub fn psubscribe(
 async fn subscribe(client: &redis::Client, pattern: &str) -> Result<redis::aio::PubSub, String> {
     let mut pubsub = tokio::time::timeout(CONNECT_TIMEOUT, client.get_async_pubsub())
         .await
-        .map_err(|_| "batas waktu sambung habis".to_owned())?
+        .map_err(|_| "connect timed out".to_owned())?
         .map_err(|e| e.to_string())?;
     tokio::time::timeout(RESPONSE_TIMEOUT, pubsub.psubscribe(pattern))
         .await
-        .map_err(|_| "batas waktu PSUBSCRIBE habis".to_owned())?
+        .map_err(|_| "PSUBSCRIBE timed out".to_owned())?
         .map_err(|e| e.to_string())?;
     Ok(pubsub)
 }
@@ -105,17 +108,17 @@ async fn run(
                 backoff = BACKOFF_MIN;
                 connects.fetch_add(1, Ordering::AcqRel);
                 if warned {
-                    tracing::info!(%url, %pattern, "langganan pub/sub tersambung lagi");
+                    tracing::info!(%url, %pattern, "the pub/sub subscription is connected again");
                 }
                 if !listen(pubsub, &tx).await {
                     return;
                 }
-                tracing::warn!(%url, %pattern, "langganan pub/sub putus; sambung ulang");
+                tracing::warn!(%url, %pattern, "the pub/sub subscription was disconnected; reconnecting");
                 warned = true;
             }
             Err(e) => {
                 if !warned {
-                    tracing::warn!(%url, %pattern, error = %e, "langganan pub/sub tidak tersambung; dicoba lagi");
+                    tracing::warn!(%url, %pattern, error = %e, "the pub/sub subscription is not connected; retrying");
                     warned = true;
                 }
             }
@@ -125,7 +128,7 @@ async fn run(
     }
 }
 
-/// Teruskan pesan sampai koneksi putus (`true`, sambung ulang) atau penerima ditutup (`false`, berhenti).
+/// Forward messages until the connection drops (`true`, reconnect) or the receiver is closed (`false`, stop).
 async fn listen(pubsub: redis::aio::PubSub, tx: &mpsc::Sender<PubMessage>) -> bool {
     let (mut sink, mut stream) = pubsub.split();
     let mut keepalive = tokio::time::interval(KEEPALIVE);
@@ -158,9 +161,9 @@ mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
 
-    /// URL tidak sah: langganan kosong, kanal tertutup tanpa pesan, tanpa panik.
+    /// Invalid URL: empty subscription, the channel closes without a message, no panic.
     #[tokio::test]
-    async fn url_tidak_sah_kanal_tertutup() {
+    async fn invalid_url_closed_channel() {
         let (sub, mut rx) = psubscribe("bukan-url", "*|events", "uji");
         assert_eq!(rx.recv().await, None);
         assert_eq!(sub.connects(), 0);

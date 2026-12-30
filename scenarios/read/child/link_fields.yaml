@@ -1,7 +1,8 @@
-# Field link di SELECT (`database/query.py:LinkTableField`, `Engine.link_table_aliases`, FR-DB-2): `link.f` menjadi
-# LEFT JOIN `tab<target>` AS `tab_<target>_<n>` ON `alias`.`name` = `link`, alias field, NULL bila link kosong, satu
-# join per pasangan (DocType, field link) dipakai ulang, beberapa field link ke DocType berbeda dan ke DocType sama
-# (alias bernomor), link DocType inti, field link tidak dikenal (403) dan field standar `owner` (bukan DocField: 417).
+# Link fields in SELECT (`database/query.py:LinkTableField`, `Engine.link_table_aliases`, FR-DB-2): `link.f` becomes
+# LEFT JOIN `tab<target>` AS `tab_<target>_<n>` ON `alias`.`name` = `link`, field alias, NULL when the link is empty,
+# one join per pair (DocType, link field) is reused, several link fields to different DocTypes and to the same DocType
+# (numbered aliases), a link of a core DocType, an unknown link field (403) and the standard field `owner` (not a
+# DocField: 417).
 name: read/child/link_fields
 milestone: M2
 as: Administrator
@@ -9,7 +10,7 @@ headers:
   Accept: application/json
   X-Requested-With: XMLHttpRequest
 steps:
-  - name: field link dengan dan tanpa alias
+  - name: link field with and without an alias
     request:
       method: GET
       path: /api/method/frappe.desk.reportview.get_list
@@ -20,7 +21,7 @@ steps:
         order_by: name asc
     expect_same: [status, body]
 
-  - name: beberapa field link KT Types
+  - name: several link fields KT Types
     request:
       method: GET
       path: /api/method/frappe.desk.reportview.get_list
@@ -31,7 +32,7 @@ steps:
         order_by: name asc
     expect_same: [status, body]
 
-  - name: field link child lewat KT Parent
+  - name: child link field through KT Parent
     request:
       method: GET
       path: /api/method/frappe.desk.reportview.get_list
@@ -42,7 +43,7 @@ steps:
         page_length: "6"
     expect_same: [status, body]
 
-  - name: reportview.get field link memakai nama kolom target
+  - name: reportview.get link field uses the target column name
     request:
       method: GET
       path: /api/method/frappe.desk.reportview.get
@@ -53,7 +54,7 @@ steps:
         order_by: "`tabKT Simple`.`name` asc"
     expect_same: [status, body]
 
-  - name: link DocType inti
+  - name: link to a core DocType
     request:
       method: GET
       path: /api/method/frappe.desk.reportview.get_list
@@ -64,7 +65,7 @@ steps:
         order_by: name asc
     expect_same: [status, body]
 
-  - name: field link tidak dikenal ditolak validate_fields
+  - name: unknown link field rejected by validate_fields
     request:
       method: GET
       path: /api/method/frappe.desk.reportview.get_list
@@ -73,7 +74,7 @@ steps:
         fields: '["name", "user.nope"]'
     expect_same: [status, body]
 
-  - name: field standar owner bertitik
+  - name: dotted standard field owner
     request:
       method: GET
       path: /api/method/frappe.desk.reportview.get_list

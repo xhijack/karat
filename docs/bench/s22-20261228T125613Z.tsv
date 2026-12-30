@@ -1,0 +1,78 @@
+# stamp: s22-20261228T125613Z
+# git_rev: 8b707763cb586ca319f77c666c31ac049dee925f
+# binary_rev: 
+# binary_sha256: f0c4b4195b682509793ba77c7d487b39c5e7cb2c2b0c3900c00474cf92d0f47f
+# topology: a (DB FRAPPE_DB_HOST=10.0.2.2 FRAPPE_DB_PORT=3306, Redis 127.0.0.1:6320 docker-proxy)
+# polite: 0
+# rounds: 3
+# duration: 10s
+# pool: 8
+point	c	side	n_runs	rps_median	rps_min	rps_max	ratio_k_o	p50_ms_median	p99_ms_median	p99_ms_of_median_run	p99_ratio_k_o	app_cpu_ms	mariadbd_cpu_ms	stack_cpu_ms	req_per_cpu_s	non2xx	errors	load1_median
+T1	1	oracle	3	287.63	270.69	304.37	1.08	3.24	9.51	9.51	0.69	2.92	0.41	3.76	265.74	0	0	2.08
+T1	1	karat	3	312.00	301.44	332.33	1.08	2.02	6.61	6.63	0.69	2.06	0.53	3.71	269.28	0	0	2.13
+T1	8	oracle	3	724.91	723.93	725.28	5.86	10.60	19.95	19.85	0.15	3.49	0.43	4.36	229.32	0	0	1.96
+T1	8	karat	3	4250.01	3986.19	4263.31	5.86	1.81	3.05	3.05	0.15	0.79	0.21	1.21	827.06	0	0	2.57
+T1	32	oracle	3	467.93	448.86	478.80	11.54	67.31	129.70	129.70	0.07	8.44	0.53	13.14	76.12	0	0	3.24
+T1	32	karat	3	5401.54	5379.91	5432.62	11.54	5.79	8.50	8.50	0.07	0.80	0.22	1.16	859.25	0	0	3.90
+T2	8	oracle	3	458.90	457.37	467.35	6.37	16.97	32.69	32.66	0.13	6.13	0.60	9.04	110.67	0	0	5.53
+T2	8	karat	3	2923.40	2882.10	2923.43	6.37	2.66	4.19	4.19	0.13	1.37	0.31	1.93	517.58	0	0	5.81
+T3	8	oracle	3	129.93	127.55	130.46	1.78	59.41	114.33	114.12	0.42	16.78	2.97	21.00	47.61	0	0	6.50
+T3	8	karat	3	231.76	226.61	232.87	1.78	33.99	48.42	47.18	0.42	25.28	2.66	28.57	35.01	0	0	6.18
+T4	8	oracle	3	662.85	661.34	666.64	5.77	11.61	21.76	22.02	0.15	3.87	0.43	4.82	207.45	0	0	6.10
+T4	8	karat	3	3822.21	3819.80	3831.71	5.77	2.03	3.19	3.30	0.15	0.87	0.21	1.34	747.34	0	0	5.77
+T5	8	oracle	3	481.32	442.44	481.78	6.65	15.57	32.77	32.77	0.12	5.81	0.67	7.89	126.77	0	0	5.73
+T5	8	karat	3	3199.19	2837.13	3216.63	6.65	2.42	3.98	3.98	0.12	0.96	0.39	1.64	610.96	0	0	6.60
+T6	8	oracle	3	246.44	235.92	250.67	1.52	32.13	70.93	70.93	0.43	8.72	1.29	12.88	77.63	0	0	6.08
+T6	8	karat	3	374.57	352.38	379.35	1.52	21.37	30.69	30.69	0.43	3.08	2.10	6.20	161.34	0	0	6.31
+T7	1	oracle	3	45.34	44.73	45.59	2.30	14.21	44.55	44.17	0.43	15.06	6.63	22.80	43.85	0	0	5.80
+T7	1	karat	3	104.27	98.37	106.85	2.30	6.33	18.98	18.92	0.43	3.44	6.07	10.24	97.61	0	0	3.93
+T7	8	oracle	3	270.83	269.78	272.39	4.40	28.31	52.86	52.86	0.19	8.48	3.37	12.34	81.07	0	0	3.43
+T7	8	karat	3	1190.36	981.02	1203.29	4.40	6.56	9.94	9.65	0.19	1.51	3.31	5.01	199.44	0	0	3.76
+T8	1	oracle	3	49.35	45.18	52.13	1.95	13.09	43.53	43.36	0.45	13.79	6.17	20.98	47.67	0	0	4.89
+T8	1	karat	3	96.46	90.97	98.65	1.95	7.89	19.70	19.70	0.45	3.89	6.39	11.07	90.36	0	0	4.29
+T8	8	oracle	3	273.93	273.10	274.45	4.23	27.88	53.20	53.20	0.18	8.36	3.40	12.25	81.65	0	0	3.80
+T8	8	karat	3	1157.70	1153.08	1164.37	4.23	6.77	9.64	9.64	0.18	1.67	3.34	5.20	192.43	0	0	4.26
+T9	1	oracle	3	41.38	41.18	47.07	2.28	18.08	46.58	46.93	0.45	16.65	6.89	24.94	40.10	0	0	4.99
+T9	1	karat	3	94.41	92.88	95.44	2.28	6.86	21.16	21.02	0.45	3.88	6.03	11.44	87.38	0	0	4.72
+T9	8	oracle	3	259.67	259.66	260.09	4.22	29.53	55.68	55.87	0.19	8.88	3.35	12.81	78.09	0	0	4.22
+T9	8	karat	3	1095.85	1092.13	1101.03	4.22	7.13	10.40	10.53	0.19	1.65	3.32	5.33	187.66	0	0	4.19
+T10	8	oracle	3	937.45	924.77	956.54	16.45	6.76	30.19	37.47	0.03	3.03	0.32	4.21	237.44	0	0	4.61
+T10	8	karat	3	15419.28	13746.72	15469.78	16.45	0.49	0.97	0.97	0.03	0.27	0.00	0.32	3156.36	0	0	5.02
+T11	1	oracle	3	42.65	42.22	44.68	2.33	18.22	58.23	43.54	0.34	15.77	6.81	24.49	40.83	0	0	5.70
+T11	1	karat	3	99.46	98.14	108.28	2.33	7.07	19.65	19.65	0.34	3.69	6.27	10.72	93.28	0	0	5.21
+T11	8	oracle	3	273.65	271.99	274.67	4.30	27.79	51.77	51.77	0.18	8.54	3.41	12.70	78.75	0	0	4.56
+T11	8	karat	3	1177.62	1168.72	1188.74	4.30	6.65	9.47	9.47	0.18	1.58	3.35	5.12	195.31	0	0	4.61
+T12	8	oracle	3	649.59	647.23	652.51	6.23	11.83	22.88	22.65	0.14	3.82	0.48	4.74	210.93	0	0	5.45
+T12	8	karat	3	4048.78	4036.98	4055.68	6.23	1.90	3.16	3.16	0.14	0.86	0.24	1.31	762.73	0	0	5.07
+T13	1	karat	3	294.02	291.70	299.29		2.81	7.07	7.18		2.19	0.56	3.94	253.56	0	0	5.56
+T13	8	karat	3	4233.71	4232.17	4272.62		1.81	3.02	3.09		0.79	0.21	1.21	827.04	0	0	4.96
+T14	1	karat	3	112.49	104.32	130.03		5.08	18.84	19.06		3.22	5.55	9.48	105.54	0	0	5.86
+T14	8	karat	3	1246.08	1220.63	1255.11		6.25	9.48	9.48		1.45	3.11	4.75	210.48	0	0	4.86
+
+# pair (Karat only, indicative)	comparison	c	rps	comparison_rps	ratio	p99_ms	comparison_p99_ms	app_cpu_ms	comparison_app_cpu_ms
+pair	T13	T1	1	294.0	312.0	0.94	7.07	6.61	2.19	2.06
+pair	T13	T1	8	4233.7	4250.0	1.00	3.02	3.05	0.79	0.79
+pair	T14	T7	1	112.5	104.3	1.08	18.84	18.98	3.22	3.44
+pair	T14	T7	8	1246.1	1190.4	1.05	9.48	9.94	1.45	1.51
+
+# memory	point	proc	pid	vmrss_kb	vmhwm_kb	rssanon_kb	vmswap_kb	cpu_ms	window_s	note	lt_150mb
+mem	M1	karat	1257966	32712	32712	5020	0			just started + ping	
+mem	M1	gunicorn	25621	2504	96136	832	70928			before the points	
+mem	M1	gunicorn	26009	226708	493640	220528	200372			before the points	
+mem	M1	gunicorn	26014	337472	531072	330604	115636			before the points	
+mem	M2	karat	1257966	115144	140204	75940	0			after all points	
+mem	M2	gunicorn	25621	2504	96136	832	70928			after all points	
+mem	M2	gunicorn	26009	233576	493640	225888	195732			after all points	
+mem	M2	gunicorn	26014	388536	531072	379652	66588			after all points	
+mem	idle	karat	1257966	115144	140204	75940	0			after the points and 60 s without load (idle definition M4-D15 without E2E)	yes
+mem	M5a	worker	1313606	26884	26884	4188	0	550	60	karat worker idle (queues short,default,long empty, concurrency 1); idle 5 + 60 s	yes
+mem	M5b	schedule	1313608	24076	24076	3420	0	0	60	karat schedule idle (enable_scheduler 0 from the snapshot; default tick 60 s); idle 5 + 60 s	yes
+mem	M5d-pre	karat	1257966	115208	140204	75940	0			serve before the Custom Field cycles (after one getdoc of KT Customized)	
+mem	M5d-1	karat	1257966	118788	140204	75768	0			serve after cycle 1 (warm-up of the Custom Field path)	
+mem	M5d	karat	1257966	124636	140204	81616	0			serve after 50 add/delete cycles of the Custom Field KT Customized-bench_m5d (201/201 responses 2xx)	yes
+mem	M5c	dev	1316236	34800	34800	5560	0	330	60	karat dev idle alone (web + worker + scheduler in one process, port 19422, after a ping); idle 5 + 60 s	yes
+mem	M6a	bundle	1317680	99996	99996	28152	0	0	60	serve with a bundle after each of 2331 embedded assets was requested once; idle 5 + 60 s	yes
+mem	M6b	app	1258046	91160	91160	44808	0	0	60	karat-demo serve with karat_demo installed, after all points; idle 5 + 60 s	yes
+mem	M6c	two	1317839	90216	90216	45704	0	0	60	one karat-demo serve with two warm sites; idle 5 + 60 s	yes
+mem	M3	karat	1257966	143792	143792	87212	0			E2E desk-user-limited passed, then 60 s without load	
+mem	M4	karat	1257966	194084	194084	137504	0			after getdoctype of 251 non-child DocTypes (251 x 200)	

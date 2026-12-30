@@ -1,7 +1,7 @@
 # `group_by` (`database/query.py:Engine.apply_group_by`, `_validate_group_by`, `_validate_and_parse_field_for_clause`,
-# FR-DB-5) lewat `frappe.desk.reportview.get_list`: satu dan beberapa kolom, backtick tabel utama, alias field dan
-# alias fungsi, ORDER BY alias agregat, spasi dan koma kosong di daftar, `group_by` dengan `distinct`, dan kolom
-# tanpa agregat (MariaDB tanpa ONLY_FULL_GROUP_BY memberi satu baris per grup). Data `kt-m2-%`.
+# FR-DB-5) through `frappe.desk.reportview.get_list`: one and several columns, main table backticks, field aliases and
+# function aliases, ORDER BY an aggregate alias, empty spaces and commas in the list, `group_by` with `distinct`, and
+# columns without an aggregate (MariaDB without ONLY_FULL_GROUP_BY gives one row per group). Data `kt-m2-%`.
 name: read/agg/group_by
 milestone: M2
 as: Administrator
@@ -9,7 +9,7 @@ headers:
   Accept: application/json
   X-Requested-With: XMLHttpRequest
 steps:
-  - name: satu kolom dengan COUNT dan ORDER BY alias fungsi
+  - name: one column with COUNT and ORDER BY function alias
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.get_list
@@ -22,7 +22,7 @@ steps:
         order_by: n desc, status asc
     expect_same: [status, body]
 
-  - name: beberapa kolom dengan backtick dan koma kosong
+  - name: several columns with backticks and an empty comma
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.get_list
@@ -48,7 +48,7 @@ steps:
         order_by: st asc
     expect_same: [status, body]
 
-  - name: group_by alias fungsi
+  - name: group_by function alias
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.get_list
@@ -61,7 +61,7 @@ steps:
         order_by: tahun asc
     expect_same: [status, body]
 
-  - name: kolom tanpa agregat memberi satu baris per grup
+  - name: column without an aggregate gives one row per group
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.get_list
@@ -75,7 +75,7 @@ steps:
         as_list: 1
     expect_same: [status, body]
 
-  - name: distinct bersama group_by
+  - name: distinct together with group_by
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.get_list
@@ -89,7 +89,7 @@ steps:
         order_by: status asc
     expect_same: [status, body]
 
-  - name: group_by tanpa agregat dengan reportview.get
+  - name: group_by without an aggregate with reportview.get
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.get

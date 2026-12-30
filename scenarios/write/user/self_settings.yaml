@@ -1,10 +1,11 @@
-# Jalur dialog My Settings (M5 S18, FR-DESK-9, K-G2-8; docs/m5/users.md 2.1 G, J20): user_limited mengubah User
-# dirinya (izin write lewat DocShare share_with_self): frappe.client.set_value field tunggal dan dict profil; REST PUT
-# yang mencoba roles System Manager, user_type, dan api_key (permlevel 1) dikembalikan (User.validate_roles /
-# permlevel; J20 eskalasi lewat simpan diri sendiri); switch_theme (user.py:switch_theme: hanya Dark/Light/Automatic);
-# set_session_default_values (session_default_settings.py: frappe.defaults.set_user_default per entri ->
-# "success"); change_password diri sendiri dengan logout_all_sessions 1 (clear_sessions keep_current: sesi lain
-# terhapus, sesi sekarang bertahan). reset: menulis User, DefaultValue, Version, __Auth, Sessions, Activity Log.
+# Paths of the My Settings dialog (M5 S18, FR-DESK-9, K-G2-8; docs/m5/users.md 2.1 G, J20): user_limited changes their
+# own User (write permission through DocShare share_with_self): frappe.client.set_value with a single field and with a
+# profile dict; a REST PUT that tries the System Manager role, user_type, and api_key (permlevel 1) is reverted
+# (User.validate_roles / permlevel; J20 escalation through saving oneself); switch_theme (user.py:switch_theme: only
+# Dark/Light/Automatic); set_session_default_values (session_default_settings.py: frappe.defaults.set_user_default per
+# entry -> "success"); change_password of oneself with logout_all_sessions 1 (clear_sessions keep_current: the other
+# sessions are deleted, the current session survives). reset: writes User, DefaultValue, Version, __Auth, Sessions,
+# Activity Log.
 name: write/user/self_settings
 as: user_limited@example.com
 milestone: M5
@@ -14,7 +15,7 @@ headers:
   X-Frappe-CMD: ""
   X-Requested-With: XMLHttpRequest
 steps:
-  - name: set_value nama depan
+  - name: set_value first name
     request:
       method: POST
       path: /api/method/frappe.client.set_value
@@ -22,7 +23,7 @@ steps:
       json: { doctype: User, name: user_limited@example.com, fieldname: first_name, value: "S18 Limited" }
     expect_same: [status, "body.message.name", "body.message.first_name", "body.message.full_name", "body.message.roles", "body.message.user_type", "body.message.api_key", "body.message.active_sessions.$len"]
 
-  - name: set_value dict profil
+  - name: set_value profile dict
     request:
       method: POST
       path: /api/method/frappe.client.set_value
@@ -32,7 +33,7 @@ steps:
     db_check:
       - { table: tabUser, where: "name = 'user_limited@example.com'", columns: [name, first_name, last_name, full_name, bio, mobile_no, language, user_type, api_key] }
 
-  - name: PUT eskalasi role dan user_type dikembalikan
+  - name: PUT with role and user_type escalation is reverted
     request:
       method: PUT
       path: /api/resource/User/user_limited@example.com
@@ -53,7 +54,7 @@ steps:
     db_check:
       - { table: tabUser, where: "name = 'user_limited@example.com'", columns: [name, desk_theme] }
 
-  - name: switch_theme nilai lain diabaikan
+  - name: switch_theme ignores any other value
     request:
       method: POST
       path: /api/method/frappe.core.doctype.user.user.switch_theme
@@ -63,15 +64,16 @@ steps:
     db_check:
       - { table: tabUser, where: "name = 'user_limited@example.com'", columns: [name, desk_theme] }
 
-  # G4-C (K-M5-82 b, handoff-wave4 13.10 dan 13.14 butir 2): langkah 1-3 menyimpan User, dan setiap simpan
-  # meng-enqueue job create_contact (frappe/core/doctype/user/user.py:User.on_update -> frappe.enqueue(create_contact,
-  # enqueue_after_commit=True)) yang menyunting Contact user_limited. Job itu membaca default user
+  # G4-C (K-M5-82 b, handoff-wave4 13.10 and 13.14 item 2): steps 1-3 save the User, and every save enqueues the
+  # create_contact job (frappe/core/doctype/user/user.py:User.on_update -> frappe.enqueue(create_contact,
+  # enqueue_after_commit=True)), which edits user_limited's Contact. That job reads the user defaults
   # (frappe/model/document.py:_set_defaults -> frappe/model/create_new.py:set_user_and_static_default_values ->
-  # frappe.defaults.get_defaults) dan mengisi client_cache defaults::<user>. Bila job berjalan bersamaan dengan langkah 7
-  # (frappe/defaults.py:set_default -> add_default -> _clear_cache sebelum request commit), cache oracle terisi lagi
-  # dengan nilai lama dan langkah 8 membaca default global (ras upstream, gagal W7b dan R3). db_check ber-settle di bawah
-  # menunggu antrean job kedua sisi idle (docs/difftest.md bagian settle) sebelum langkah 7, sekaligus membandingkan
-  # Contact hasil job; pola write/user/savedocs_onload langkah 2. Asersi langkah lain tidak berubah.
+  # frappe.defaults.get_defaults) and fills client_cache defaults::<user>. If the job runs at the same time as step 7
+  # (frappe/defaults.py:set_default -> add_default -> _clear_cache before the request commits), the oracle's cache is
+  # filled again with the old value and step 8 reads the global default (an upstream race, the failures in W7b and R3).
+  # The db_check with settle below waits until the job queues of both sides are idle (docs/difftest.md, the settle
+  # section) before step 7, and also compares the Contact that the job produced; pattern of write/user/savedocs_onload
+  # step 2. The assertions of the other steps do not change.
   - name: get_session_default_values
     request:
       method: GET
@@ -90,13 +92,13 @@ steps:
     db_check:
       - { table: tabDefaultValue, where: "parent = 'user_limited@example.com'", columns: [parent, parenttype, parentfield, defkey, defvalue] }
 
-  - name: get_session_default_values sesudah
+  - name: get_session_default_values after
     request:
       method: GET
       path: /api/method/frappe.core.doctype.session_default_settings.session_default_settings.get_session_default_values
     expect_same: [status, body]
 
-  - name: login user_limited (sesi lain)
+  - name: login user_limited (another session)
     request:
       method: POST
       path: /api/method/login
@@ -106,7 +108,7 @@ steps:
     capture:
       osid: { path: cookies.sid, secret: OSID }
 
-  - name: change_password diri sendiri
+  - name: change_password of oneself
     request:
       method: POST
       path: /api/method/frappe.core.doctype.user.user.change_password
@@ -116,14 +118,14 @@ steps:
     db_check:
       - { table: tabSessions, where: "user = 'user_limited@example.com'", columns: [user, status] }
 
-  - name: sesi lain terhapus
+  - name: the other session is deleted
     request:
       method: GET
       path: /api/method/frappe.auth.get_logged_user
       headers: { Cookie: "sid=${osid}" }
     expect_same: [status, body]
 
-  - name: sesi sekarang bertahan
+  - name: the current session survives
     request:
       method: GET
       path: /api/method/frappe.auth.get_logged_user

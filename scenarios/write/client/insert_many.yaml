@@ -1,15 +1,15 @@
-# `frappe.client.insert_many` (FR-API-3, tahap S14). Upstream `client.py: insert_many` (`methods=["POST", "PUT"]`,
-# `docs: str | list[dict[str, Any]] | None`; str -> `json.loads`): `len(docs) > 200` -> 417 sebelum insert apa pun, lalu
-# `[insert_doc(doc).name for doc in docs]` dalam satu transaksi (error di tengah -> rollback seluruhnya). Child lewat
-# induknya (nama induk dikembalikan). Jalur error: tanpa `docs` (`len(None)`), angka, elemen bukan dict (pydantic 417
-# untuk list JSON; `frappe._dict` untuk string JSON), GET 403.
+# `frappe.client.insert_many` (FR-API-3, stage S14). Upstream `client.py: insert_many` (`methods=["POST", "PUT"]`,
+# `docs: str | list[dict[str, Any]] | None`; str -> `json.loads`): `len(docs) > 200` -> 417 before any insert, then
+# `[insert_doc(doc).name for doc in docs]` in one transaction (an error halfway -> everything is rolled back). Children
+# go through their parent (the parent name is returned). Error paths: no `docs` (`len(None)`), a number, an element that
+# is not a dict (pydantic 417 for a JSON list; `frappe._dict` for a JSON string), GET 403.
 name: write/client/insert_many
 as: Administrator
 milestone: M3
 vars:
   t: "e2e-${uniq}-cim"
 steps:
-  - name: dua KT Simple lewat list JSON
+  - name: two KT Simple via a JSON list
     request:
       method: POST
       path: /api/method/frappe.client.insert_many
@@ -20,7 +20,7 @@ steps:
     db_check:
       - { table: tabKT Simple, where: "name in ('${a}', '${b}')" }
 
-  - name: induk KT Ref Doc lalu baris child lewat string JSON (form)
+  - name: parent KT Ref Doc then a child row via a JSON string (form)
     request:
       method: POST
       path: /api/method/frappe.client.insert_many
@@ -29,7 +29,7 @@ steps:
     expect_same: [status, body, raw]
     capture: { r: "body.message[0]" }
 
-  - name: baris child disisipkan lewat induk, nama induk dikembalikan
+  - name: child row inserted through the parent, the parent name is returned
     request:
       method: PUT
       path: /api/method/frappe.client.insert_many
@@ -39,7 +39,7 @@ steps:
     db_check:
       - { table: tabKT Ref Doc Item, where: "parent = '${r}'" }
 
-  - name: dokumen kedua gagal mandatory, yang pertama ikut di-rollback
+  - name: second document fails mandatory, the first is rolled back too
     request:
       method: POST
       path: /api/method/frappe.client.insert_many
@@ -49,7 +49,7 @@ steps:
     db_check:
       - { table: tabKT Simple, where: "title = '${t}-rb'" }
 
-  - name: lebih dari 200 dokumen ditolak sebelum insert
+  - name: more than 200 documents rejected before the insert
     request:
       method: POST
       path: /api/method/frappe.client.insert_many
@@ -57,35 +57,35 @@ steps:
         docs: '[{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"},{"doctype": "KT Simple"}]'
     expect_same: [status, body.exc_type, body.exception, body._server_messages]
 
-  - name: tanpa docs
+  - name: without docs
     request:
       method: POST
       path: /api/method/frappe.client.insert_many
       json: {}
     expect_same: [status, body.exc_type, body.exception, body._server_messages]
 
-  - name: docs angka lewat form
+  - name: docs is a number via form
     request:
       method: POST
       path: /api/method/frappe.client.insert_many
       form: { docs: "5" }
     expect_same: [status, body.exc_type, body.exception, body._server_messages]
 
-  - name: elemen list JSON bukan dict ditolak pydantic
+  - name: JSON list element that is not a dict rejected by pydantic
     request:
       method: POST
       path: /api/method/frappe.client.insert_many
       json: { docs: [1] }
     expect_same: [status, body]
 
-  - name: elemen string JSON bukan dict (frappe._dict)
+  - name: JSON string element that is not a dict (frappe._dict)
     request:
       method: POST
       path: /api/method/frappe.client.insert_many
       form: { docs: "[\"ab\"]" }
     expect_same: [status, body.exc_type, body.exception, body._server_messages]
 
-  - name: GET ditolak
+  - name: GET rejected
     request:
       method: GET
       path: /api/method/frappe.client.insert_many

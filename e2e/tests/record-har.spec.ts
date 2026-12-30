@@ -1,9 +1,9 @@
-// M0: rekam HAR alur login, /desk, list, form, save terhadap oracle.
-// Keluaran: e2e/har/desk-flow.har (di-gitignore), lalu diolah scripts/har-to-contract.py.
+// M0: records a HAR of the flow login, /desk, list, form, save against the oracle.
+// Output: e2e/har/desk-flow.har (in .gitignore), then processed by scripts/har-to-contract.py.
 import { test } from "@playwright/test";
 import { login } from "./helpers";
 
-test("rekam alur Desk", async ({ browser }) => {
+test("record the Desk flow", async ({ browser }) => {
   const context = await browser.newContext({
     recordHar: { path: "har/desk-flow.har", content: "embed", mode: "full" },
   });

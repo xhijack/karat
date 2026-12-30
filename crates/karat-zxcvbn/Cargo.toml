@@ -1,6 +1,6 @@
 [package]
 name = "karat-zxcvbn"
-description = "Port zxcvbn-python 4.5.0 (kekuatan password, FR-AUTH-6)"
+description = "Port of zxcvbn-python 4.5.0 (password strength, FR-AUTH-6)"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -10,7 +10,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
-# G1D-3: `karat_core::json::py_float_repr` (satu implementasi repr float terpendek setengah-ke-genap).
+# G1D-3: `karat_core::json::py_float_repr` (one implementation of the shortest float repr, half to even).
 karat-core = { path = "../karat-core" }
 serde_json.workspace = true
 thiserror.workspace = true

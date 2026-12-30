@@ -1,7 +1,7 @@
-# savedocs dengan nilai yang menguji koersi, default, kanonisasi Link, dan format Version (document.md §2.2,
-# §2.6-2.10, §6): qty string, rate float tanpa pembulatan, status "" tetap "", owner/docstatus/__newname klien
-# diabaikan, user huruf kecil -> nama DB, lalu dua update yang menghasilkan Version dengan Int, Currency
-# (fmt_money "Rp 1.000,50"), Date (dd-mm-yyyy), Link, Select, dan Text Editor mentah. Tahap S8 (FR-DESK-3, FR-DOC-1/6/7/10).
+# savedocs with values that test coercion, defaults, Link canonicalization, and the Version format (document.md §2.2,
+# §2.6-2.10, §6): qty as a string, rate as an unrounded float, status "" stays "", client owner/docstatus/__newname
+# ignored, lowercase user -> DB name, then two updates that produce a Version with Int, Currency (fmt_money "Rp
+# 1.000,50"), Date (dd-mm-yyyy), Link, Select, and raw Text Editor. Stage S8 (FR-DESK-3, FR-DOC-1/6/7/10).
 name: desk/savedocs_values
 as: Administrator
 vars:
@@ -11,7 +11,7 @@ headers:
   X-Frappe-CMD: ""
   X-Requested-With: XMLHttpRequest
 steps:
-  - name: insert dengan nilai campuran
+  - name: insert with mixed values
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -39,8 +39,8 @@ steps:
     capture:
       docname: body.docs[0].name
 
-  # db_check baris hasil insert di langkah baca berikutnya (`where` memakai capture langkah sebelumnya).
-  - name: getdoc setelah insert
+  # db_check of the inserted rows is in the next read step (`where` uses the capture of the previous step).
+  - name: getdoc after insert
     request:
       method: GET
       path: /api/method/frappe.desk.form.load.getdoc
@@ -54,7 +54,7 @@ steps:
       - { table: tabKT Simple, where: "name = '${docname}'" }
       - { table: tabVersion, where: "docname = '${docname}'" }
 
-  - name: update banyak field (Version Int, Currency, Date, Link, Select, Text Editor)
+  - name: update many fields (Version Int, Currency, Date, Link, Select, Text Editor)
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -85,7 +85,7 @@ steps:
       - { table: tabKT Simple, where: "name = '${docname}'" }
       - { table: tabVersion, where: "docname = '${docname}'" }
 
-  - name: getdoc memuat Version pertama
+  - name: getdoc holds the first Version
     request:
       method: GET
       path: /api/method/frappe.desk.form.load.getdoc
@@ -95,7 +95,7 @@ steps:
     capture:
       modified2: body.docs[0].modified
 
-  - name: update rate presisi tinggi, status ber-spasi, Link dikosongkan
+  - name: update high-precision rate, status with spaces, Link cleared
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -123,7 +123,7 @@ steps:
       - { table: tabKT Simple, where: "name = '${docname}'" }
       - { table: tabVersion, where: "docname = '${docname}'" }
 
-  - name: getdoc mengikuti nilai DB (decimal 21,9) dan dua Version terbaru dulu
+  - name: getdoc follows the DB value (decimal 21,9) and two Versions, newest first
     request:
       method: GET
       path: /api/method/frappe.desk.form.load.getdoc

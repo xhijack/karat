@@ -1,16 +1,17 @@
-# Batas ukuran ekstrak ZIP (FR-API-7, U5 c, DEV-36; review G2 C-2).
-# - `core/doctype/file/file.py: File.unzip` (756-763) menolak arsip lewat ukuran deklarasi central directory sebelum
-#   membaca anggota: `sum(file.file_size for file in members)` (int Python tak terbatas) > `get_max_extract_size`
-#   (25 MiB) -> ValidationError 417 "Zip file extracts to more than the maximum allowed size of 25 MB".
-# - Arsip ZIP64 rakitan reviewer G2 (`mkzip64.py`): anggota `e2e-r03-a.txt` berdeklarasi 2^64-1000 byte dan
-#   `e2e-r03-b.txt` 2000 byte (data stored 10 byte). Karat dulu menjumlah u64: panic 500 di debug, wrap ke 1000 di
-#   release sehingga cek deklarasi terlewati.
-# Oracle hidup (M4-D4 b, d): File ZIP `e2e-${uniq}-ovf.zip` dihapus di akhir; unzip gagal tidak membuat File.
+# Size limit of ZIP extraction (FR-API-7, U5 c, DEV-36; review G2 C-2).
+# - `core/doctype/file/file.py: File.unzip` (756-763) rejects an archive by the size declared in the central directory
+#   before reading the members: `sum(file.file_size for file in members)` (unbounded Python int) >
+#   `get_max_extract_size` (25 MiB) -> ValidationError 417 "Zip file extracts to more than the maximum allowed size of
+#   25 MB".
+# - ZIP64 archive built by the G2 reviewer (`mkzip64.py`): member `e2e-r03-a.txt` declares 2^64-1000 bytes and
+#   `e2e-r03-b.txt` 2000 bytes (stored data 10 bytes). Karat used to add with u64: a 500 panic in debug, a wrap to 1000
+#   in release so that the declaration check was passed.
+# Live oracle (M4-D4 b, d): the ZIP File `e2e-${uniq}-ovf.zip` is deleted at the end; a failed unzip creates no File.
 name: write/file/zip_limits
 as: Administrator
 milestone: M4
 steps:
-  - name: unggah ZIP64 berdeklarasi raksasa
+  - name: upload a ZIP64 that declares a huge size
     request:
       method: POST
       path: /api/method/upload_file
@@ -27,7 +28,7 @@ steps:
     fs_check:
       - { path: "public/files/${zdisk}" }
 
-  - name: unzip ditolak dari ukuran deklarasi
+  - name: unzip rejected from the declared size
     request:
       method: POST
       path: /api/method/frappe.core.api.file.unzip_file
@@ -37,7 +38,7 @@ steps:
       - { path: "public/files/${zdisk}" }
       - { path: "public/files/e2e-r03-b.txt", absent: true }
 
-  - name: hapus ZIP
+  - name: delete the ZIP
     request: { method: DELETE, path: "/api/resource/File/${z}" }
     expect_same: [status, body]
     fs_check:

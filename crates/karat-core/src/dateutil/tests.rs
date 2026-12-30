@@ -1,6 +1,6 @@
-//! Korpus emas `tests/data/dateutil_corpus.jsonl` (`oracle/scripts/gen_dateutil_corpus.py`, image oracle
-//! `karat-oracle:v16.63.1`, python-dateutil 2.9.0.post0, Python 3.14.8): setiap baris `parse` dan `frappe` harus
-//! sama persis (nilai, zona, kelas exception, modul, dan `str(e)`).
+//! Golden corpus `tests/data/dateutil_corpus.jsonl` (`oracle/scripts/gen_dateutil_corpus.py`, oracle image
+//! `karat-oracle:v16.63.1`, python-dateutil 2.9.0.post0, Python 3.14.8): every `parse` and `frappe` line must be
+//! exactly equal (value, zone, exception class, module, and `str(e)`).
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
@@ -74,12 +74,12 @@ fn enc_time(t: &PyTime) -> Json {
     })
 }
 
-/// `td` sebagai teks: timedelta besar (999999999 hari) melewati `i64`/`u64` mikrodetik.
+/// `td` as text: a large timedelta (999999999 days) exceeds `i64`/`u64` microseconds.
 fn enc_td(td: Duration) -> Json {
     json!({"td": td.whole_microseconds().to_string()})
 }
 
-/// Ubah `"td": <angka>` di baris korpus menjadi teks sebelum diurai (lihat [`enc_td`]).
+/// Turn `"td": <number>` in a corpus line into text before it is parsed (see [`enc_td`]).
 fn quote_td(line: &str) -> String {
     const KEY: &str = "{\"td\": ";
     let Some(i) = line.find(KEY) else {
@@ -97,7 +97,7 @@ fn none() -> Json {
     json!({"none": true})
 }
 
-/// Hasil Karat dalam bentuk `r` korpus.
+/// Karat's result in the `r` form of the corpus.
 fn enc_err(e: &FrappeError) -> Json {
     let title = e.pending_message.as_ref().map(|m| m.title.clone());
     if title.as_deref() == Some("Invalid Date") {
@@ -110,7 +110,7 @@ fn enc_dateutil_err(e: &DateutilError) -> Json {
     enc_err(&e.to_frappe())
 }
 
-/// Ringkas `r` oracle: exception -> kelas, modul, `str(e)`.
+/// Condense the oracle's `r`: exception -> class, module, `str(e)`.
 fn expected(r: &Json) -> Json {
     if let Some(ok) = r.get("ok") {
         return ok.clone();
@@ -164,12 +164,12 @@ fn run_frappe(fname: &str, s: &str, env: &ParseEnv) -> Option<Json> {
             )
             .map(|d| d.as_ref().map_or_else(none, enc_parsed)))
         }
-        other => panic!("fungsi korpus tak dikenal {other}"),
+        other => panic!("unknown corpus function {other}"),
     })
 }
 
 #[test]
-fn korpus_dateutil_sama_dengan_oracle() {
+fn dateutil_corpus_matches_oracle() {
     let mut lines = CORPUS.lines();
     let meta: Json = serde_json::from_str(lines.next().unwrap()).unwrap();
     assert_eq!(meta["kind"], "meta");
@@ -211,35 +211,35 @@ fn korpus_dateutil_sama_dengan_oracle() {
                     }
                 }
             }
-            other => panic!("baris korpus tak dikenal {other}"),
+            other => panic!("unknown corpus line {other}"),
         };
         total += 1;
         if got != want {
             bad.push(format!("{label} {s:?}\n  oracle {want}\n  karat  {got}"));
         }
     }
-    eprintln!("korpus dateutil: {total} baris dibandingkan, {skipped} dilewati");
+    eprintln!("dateutil corpus: {total} lines compared, {skipped} skipped");
     for b in bad.iter().take(60) {
         eprintln!("{b}");
     }
-    assert!(total > 11_000, "korpus terlalu kecil: {total}");
-    assert!(skipped <= 3, "baris dilewati {skipped}");
+    assert!(total > 11_000, "corpus too small: {total}");
+    assert!(skipped <= 3, "lines skipped {skipped}");
     assert!(
         bad.is_empty(),
-        "{} dari {total} baris korpus berbeda",
+        "{} of {total} corpus lines differ",
         bad.len()
     );
 }
 
 #[test]
-fn utcoffset_dan_str_seperti_cpython() {
+fn utcoffset_and_str_like_cpython() {
     let env = ParseEnv {
         default: iso::datetime_fromisoformat("2026-12-19T00:00:00")
             .unwrap()
             .0,
         current_year: 2026,
     };
-    // Diamati di image oracle (Python 3.14.8, dateutil 2.9.0.post0).
+    // Observed in the oracle image (Python 3.14.8, dateutil 2.9.0.post0).
     let e = parse("10:00 +9999999:00", &env, false)
         .unwrap()
         .py_str()
@@ -276,7 +276,7 @@ fn utcoffset_dan_str_seperti_cpython() {
 }
 
 #[test]
-fn parse_timedelta_float_seperti_cpython() {
+fn parse_timedelta_float_like_cpython() {
     let us = |s: &str| data::parse_timedelta(s).map(|d| d.whole_microseconds());
     assert_eq!(
         us("1 day, 2:03:04.5").unwrap(),
@@ -284,7 +284,7 @@ fn parse_timedelta_float_seperti_cpython() {
     );
     assert_eq!(us("-1 days, 23:59:59").unwrap(), -1_000_000);
     assert_eq!(us("25:00:00").unwrap(), 90_000_000_000);
-    // Pecahan detik di luar presisi mikrodetik dibulatkan half-even.
+    // Fractional seconds beyond microsecond precision are rounded half-even.
     assert_eq!(us("0:0:0.0000005").unwrap(), 0);
     assert_eq!(us("0:0:0.0000015").unwrap(), 2);
     let e = data::parse_timedelta("x").unwrap_err();

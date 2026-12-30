@@ -1,5 +1,5 @@
-//! Uji router (tower oneshot) untuk siklus request tanpa DB: resolusi site, form_dict, registry, amplop,
-//! error, cookie. Bentuk yang diharapkan diambil dari oracle (docs/m1/lifecycle.md §2–3).
+//! Router tests (tower oneshot) for the request cycle without a DB: site resolution, form_dict, registry, envelope,
+//! errors, cookies. The expected shapes come from the oracle (docs/m1/lifecycle.md §2–3).
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -39,7 +39,7 @@ async fn ping_get_post_query() {
 }
 
 #[tokio::test]
-async fn site_tidak_dikenal_404_werkzeug() {
+async fn unknown_site_404_werkzeug() {
     let r = common::router("site404").await;
     let res = send(
         &r,
@@ -63,7 +63,7 @@ async fn site_tidak_dikenal_404_werkzeug() {
         Some("no-store,no-cache,must-revalidate,max-age=0")
     );
 
-    // X-Frappe-Site-Name tidak kosong menang atas Host; kosong jatuh ke Host.
+    // A non-empty X-Frappe-Site-Name wins over Host; an empty one falls back to Host.
     let res = send(
         &r,
         axum::http::Request::get("/api/method/ping")
@@ -93,7 +93,7 @@ async fn site_tidak_dikenal_404_werkzeug() {
     )
     .await;
     assert!(res.body.contains("<p>nope.localhost does not exist.</p>"));
-    // Nama ilegal: 404 yang sama (DEV-6).
+    // Illegal name: the same 404 (DEV-6).
     let res = send(
         &r,
         axum::http::Request::get("/api/method/ping")
@@ -151,7 +151,7 @@ async fn form_dict_query_form_json() {
 }
 
 #[tokio::test]
-async fn json_rusak_dan_skalar_417() {
+async fn malformed_json_and_scalar_417() {
     let r = common::router("badjson").await;
     let res = send(
         &r,
@@ -164,7 +164,7 @@ async fn json_rusak_dan_skalar_417() {
     .await;
     assert_eq!(res.status, 417);
     let j = res.json();
-    // Error terjadi sebelum HTTPRequest: masih Guest, tanpa traceback dan tanpa cookie.
+    // The error happens before HTTPRequest: still Guest, without a traceback and without cookies.
     assert_eq!(
         j.as_object().unwrap().keys().collect::<Vec<_>>(),
         ["exc_type", "_server_messages"]
@@ -195,7 +195,7 @@ async fn json_rusak_dan_skalar_417() {
 }
 
 #[tokio::test]
-async fn method_tidak_dikenal() {
+async fn unknown_method() {
     let r = common::router("unknown").await;
     let cases = [
         (
@@ -234,7 +234,7 @@ async fn method_tidak_dikenal() {
         assert_eq!(res.status, 417, "{path}");
         let j = res.json();
         assert_eq!(j["exc_type"], "ValidationError");
-        assert!(j.get("exception").is_none(), "Guest tanpa traceback");
+        assert!(j.get("exception").is_none(), "Guest gets no traceback");
         let got: Vec<Json> = res
             .server_messages()
             .iter()
@@ -257,11 +257,11 @@ async fn method_tidak_dikenal() {
                 "__frappe_exc_id"
             ]
         );
-        // Cookie sesi tetap di-flush pada respons error.
+        // Session cookies are still flushed on error responses.
         assert_eq!(res.cookies().len(), 1);
     }
 
-    // Fungsi ada tetapi tidak whitelisted -> 403 dengan title Method Not Allowed.
+    // The function exists but is not whitelisted -> 403 with the title Method Not Allowed.
     let res = send(
         &r,
         req("GET", "/api/method/frappe.client.helper")
@@ -284,7 +284,7 @@ async fn method_tidak_dikenal() {
         )
     );
 
-    // Whitelisted di upstream tetapi belum di-port: cek guest dan method HTTP dari dekorator dulu, lalu D-4.
+    // Whitelisted upstream but not ported yet: check guest and the HTTP method of the decorator first, then D-4.
     for (path, user, method, status) in [
         ("frappe.client.get_list", None, "GET", 403),
         ("frappe.client.get_list", Some("Administrator"), "GET", 501),
@@ -301,11 +301,22 @@ async fn method_tidak_dikenal() {
         assert_eq!(res.status, status, "{path} {user:?} {method}");
         if status == 501 {
             assert_eq!(res.json()["exc_type"], "NotImplementedError");
-            let cmd = path;
+            // The dialog is for the user; `exception` stays the text that the harness and the log read.
+            let detail = format!("Karat M1: method {path}");
+            let dialog = &res.server_messages()[0];
+            assert_eq!(dialog["title"], "Not supported by Karat yet");
             assert_eq!(
-                res.server_messages()[0]["message"],
-                format!("Karat M1: method {cmd}")
+                dialog["message"],
+                format!(
+                    "This action is not available in Karat yet.<br><small class=\"text-muted\">{detail}</small>"
+                )
             );
+            if user.is_some() {
+                assert_eq!(
+                    res.json()["exception"],
+                    format!("NotImplementedError: {detail}")
+                );
+            }
         }
     }
     let res = send(
@@ -319,7 +330,7 @@ async fn method_tidak_dikenal() {
 }
 
 #[tokio::test]
-async fn method_http_dan_guest() {
+async fn http_method_and_guest() {
     let r = common::router("httpmethod").await;
     let res = send(
         &r,
@@ -334,7 +345,7 @@ async fn method_http_dan_guest() {
         let res = send(&r, req(m, "/api/method/ping").body(Body::empty()).unwrap()).await;
         assert_eq!(res.status, 403, "{m}");
     }
-    // Guest ke method non-guest -> 403 not whitelisted; dengan session_expired -> 401.
+    // Guest on a non-guest method -> 403 not whitelisted; with session_expired -> 401.
     let res = send(
         &r,
         req("GET", "/api/method/frappe.test.private")
@@ -356,7 +367,8 @@ async fn method_http_dan_guest() {
         res.body,
         r#"{"session_expired":1,"exc_type":"SessionExpired"}"#
     );
-    // Guest dengan tag HTML di argumen method guest non-xss_safe: `sanitize_html` sebelum handler (K7, M3 S13).
+    // Guest with HTML tags in an argument of a non-xss_safe guest method: `sanitize_html` before the handler (K7, M3
+    // S13).
     let res = send(
         &r,
         req(
@@ -375,7 +387,7 @@ async fn method_http_dan_guest() {
 }
 
 #[tokio::test]
-async fn options_api_route_dan_v2() {
+async fn options_api_route_and_v2() {
     let r = common::router("options").await;
     let res = send(
         &r,
@@ -390,7 +402,7 @@ async fn options_api_route_dan_v2() {
         res.header("content-type"),
         Some("text/plain; charset=utf-8")
     );
-    assert!(res.cookies().is_empty(), "OPTIONS tanpa HTTPRequest");
+    assert!(res.cookies().is_empty(), "OPTIONS without HTTPRequest");
     assert_eq!(
         res.header("cache-control"),
         Some("no-store,no-cache,must-revalidate,max-age=0")
@@ -404,7 +416,7 @@ async fn options_api_route_dan_v2() {
     assert_eq!(res.status, 404);
     assert_eq!(res.body, r#"{"exc_type":"DoesNotExistError"}"#);
 
-    // `/api/v2/method/ping` memanggil `frappe.ping` langsung, metode apa pun (api/v2.py:url_rules).
+    // `/api/v2/method/ping` calls `frappe.ping` directly, with any HTTP method (api/v2.py:url_rules).
     let res = send(
         &r,
         req("PATCH", "/api/v2/method/ping")
@@ -415,7 +427,7 @@ async fn options_api_route_dan_v2() {
     assert_eq!(res.status, 200);
     assert_eq!(res.body, r#"{"data":"pong"}"#);
 
-    // Rute tanpa slash akhir dengan metode salah: 405 werkzeug dengan `Allow`.
+    // A route without a trailing slash and with the wrong method: werkzeug 405 with `Allow`.
     let res = send(
         &r,
         req("PUT", "/api/resource/KT%20Simple")
@@ -427,12 +439,12 @@ async fn options_api_route_dan_v2() {
     assert_eq!(res.header("allow"), Some("GET, QUERY, HEAD, POST"));
     assert_eq!(res.header("content-type"), Some("text/html; charset=utf-8"));
 
-    // Path v2 tak dikenal: DoesNotExistError format v2.
+    // Unknown v2 path: DoesNotExistError in the v2 format.
     let res = send(&r, req("GET", "/api/v2/nope").body(Body::empty()).unwrap()).await;
     assert_eq!(res.status, 404);
     assert_eq!(res.body, r#"{"errors":[{"type":"DoesNotExistError"}]}"#);
 
-    // `/api/v2/mcp`: D-4 (S-HTTP-19) dalam format error v2.
+    // `/api/v2/mcp`: D-4 (S-HTTP-19) in the v2 error format.
     let res = send(&r, req("POST", "/api/v2/mcp").body(Body::empty()).unwrap()).await;
     assert_eq!(res.status, 501);
     assert_eq!(res.json()["errors"][0]["type"], "NotImplementedError");
@@ -447,12 +459,12 @@ async fn options_api_route_dan_v2() {
     assert_eq!(
         res.cookies().len(),
         1,
-        "NotFound setelah HTTPRequest tetap membawa cookie"
+        "NotFound after HTTPRequest still carries the cookie"
     );
 }
 
 #[tokio::test]
-async fn cabang_cmd() {
+async fn cmd_branch() {
     let r = common::router("cmd").await;
     let res = send(
         &r,
@@ -473,7 +485,7 @@ async fn cabang_cmd() {
 }
 
 #[tokio::test]
-async fn amplop_docs_dan_pesan() {
+async fn docs_and_messages_envelope() {
     let r = common::router("envelope").await;
     let res = send(
         &r,
@@ -520,7 +532,7 @@ async fn amplop_docs_dan_pesan() {
 }
 
 #[tokio::test]
-async fn body_error_dan_traceback() {
+async fn error_body_and_traceback() {
     let r = common::router("errors").await;
     // Administrator (System User): exception, exc_type, exc, _server_messages.
     let res = send(
@@ -545,7 +557,7 @@ async fn body_error_dan_traceback() {
     let exc: Vec<String> = serde_json::from_str(j["exc"].as_str().unwrap()).unwrap();
     assert_eq!(exc.len(), 1);
 
-    // Guest: tanpa exception/exc.
+    // Guest: without exception/exc.
     let res = send(
         &r,
         req("POST", "/api/method/frappe.test.throw")
@@ -558,7 +570,7 @@ async fn body_error_dan_traceback() {
         ["exc_type", "_server_messages"]
     );
 
-    // 404 tanpa traceback walau Administrator.
+    // 404 without a traceback even for Administrator.
     let res = send(
         &r,
         req("GET", "/api/method/frappe.test.not_found")
@@ -573,7 +585,7 @@ async fn body_error_dan_traceback() {
         ["exc_type", "_server_messages"]
     );
 
-    // Argumen wajib hilang -> 500 TypeError tanpa _server_messages; tipe salah -> 417 FrappeTypeError.
+    // A missing required argument -> 500 TypeError without _server_messages; a wrong type -> 417 FrappeTypeError.
     let res = send(
         &r,
         req("GET", "/api/method/frappe.client.get_count")
@@ -603,9 +615,9 @@ async fn body_error_dan_traceback() {
         "frappe.exceptions.FrappeTypeError: Argument 'doctype' in 'frappe.client.get_count' should be of type 'str' but got 'list' instead."
     );
 
-    // Accept text/html di /api -> `ErrorPage` dirender renderer website (`app.py:handle_exception`, sejak M4 S7).
-    // Renderer website uji menjawab D-4, jadi halaman 501 minimal `Karat M1:` (`response::not_implemented_page`);
-    // halaman `ErrorPage` sendiri diuji skenario `www/error_page`.
+    // Accept text/html on /api -> `ErrorPage` is rendered by the website renderer (`app.py:handle_exception`, since M4
+    // S7). The test website renderer answers D-4, so this gives the minimal 501 page `Karat M1:`
+    // (`response::not_implemented_page`); the `ErrorPage` page itself is tested by the scenario `www/error_page`.
     let res = send(
         &r,
         req("GET", "/api/method/frappe.nope.x")
@@ -616,11 +628,11 @@ async fn body_error_dan_traceback() {
     .await;
     assert_eq!(res.status, 501);
     assert_eq!(res.header("content-type"), Some("text/html; charset=utf-8"));
-    assert!(res.body.contains("Karat M1: halaman web uji"));
+    assert!(res.body.contains("Karat M1: test web page"));
 }
 
 #[tokio::test]
-async fn registry_wajib_sesi_dan_renderer_website() {
+async fn registry_requires_session_and_website_renderer() {
     use karat_http::{AppConfig, AppState, Registry, RegistryError};
     let errors = AppState::new(AppConfig::default(), Registry::new())
         .err()
@@ -634,9 +646,9 @@ async fn registry_wajib_sesi_dan_renderer_website() {
     );
 }
 
-/// Error D-4 dari renderer website (uji) memakai halaman HTML 501 minimal atau JSON (`respond_as_json`).
+/// A D-4 error from the (test) website renderer uses the minimal 501 HTML page or JSON (`respond_as_json`).
 #[tokio::test]
-async fn halaman_web_error_d4() {
+async fn web_error_page_d4() {
     let r = common::router("web").await;
     let res = send(&r, req("GET", "/login").body(Body::empty()).unwrap()).await;
     assert_eq!(res.status, 501);
@@ -654,7 +666,7 @@ async fn halaman_web_error_d4() {
 }
 
 #[tokio::test]
-async fn body_terlalu_besar_413() {
+async fn too_large_body_413() {
     let (_, r) = common::setup(
         "toolarge",
         r#"{"db_name":"karat_nodb","db_password":"x","max_file_size":10}"#,
@@ -676,12 +688,13 @@ async fn body_terlalu_besar_413() {
     assert!(res.cookies().is_empty());
 }
 
-/// K-G3-8: nginx oracle `client_max_body_size 50m` (`frappe.conf`). `Content-Length` > 52.428.800 dijawab 413
-/// halaman nginx (176 byte, `text/html`, `Connection: close`, header keamanan) di semua location kecuali
-/// `/protected` (404 lebih dulu), sebelum rewrite 301 dan aset; tepat 50 MiB lolos. Body chunked > 50 MiB dengan
-/// `max_file_size` site 100 MiB: 413 nginx, bukan Werkzeug. Bentuk dari oracle hidup (POST tanpa sesi).
+/// K-G3-8: the oracle's nginx `client_max_body_size 50m` (`frappe.conf`). `Content-Length` > 52,428,800 is answered
+/// with the nginx 413 page (176 bytes, `text/html`, `Connection: close`, security headers) in all locations except
+/// `/protected` (404 first), before the 301 rewrites and assets; exactly 50 MiB passes. A chunked body > 50 MiB with a
+/// site `max_file_size` of 100 MiB: nginx 413, not Werkzeug. The shapes come from the live oracle (POST without a
+/// session).
 #[tokio::test]
-async fn body_melebihi_batas_nginx_50m_413() {
+async fn body_over_nginx_limit_50m_413() {
     let (_, r) = common::setup(
         "nginx413",
         r#"{"db_name":"karat_nodb","db_password":"x","max_file_size":104857600}"#,
@@ -722,7 +735,7 @@ async fn body_melebihi_batas_nginx_50m_413() {
     )
     .await;
     assert_eq!(res.status, 404);
-    // Tepat 50 MiB: lolos lapisan nginx (body kosong di uji ini, jadi ping dijawab biasa).
+    // Exactly 50 MiB: passes the nginx layer (the body is empty in this test, so ping is answered as usual).
     let res = send(
         &r,
         req("GET", "/api/method/ping")
@@ -732,7 +745,7 @@ async fn body_melebihi_batas_nginx_50m_413() {
     )
     .await;
     assert_ne!(res.status, 413, "{}", res.body);
-    // Body tanpa header Content-Length (chunked) 51 MiB, batas Werkzeug 100 MiB: nginx menolak lebih dulu.
+    // A body without a Content-Length header (chunked) of 51 MiB, Werkzeug limit 100 MiB: nginx rejects it first.
     let res = send(
         &r,
         req("POST", "/api/method/ping")
@@ -747,7 +760,7 @@ async fn body_melebihi_batas_nginx_50m_413() {
 }
 
 #[tokio::test]
-async fn now_di_zona_system_settings() {
+async fn now_in_system_settings_time_zone() {
     let r = common::router("now").await;
     let res = send(
         &r,
@@ -759,31 +772,35 @@ async fn now_di_zona_system_settings() {
     assert_eq!(res.body, r#"{"message":"2026-12-07 12:01:37.123456"}"#);
 }
 
-/// RULE-DOC-4, M5 S8 (FR-AUTH-7): `rate_limit` di config site memasang `frappe.rate_limiter.apply` (hook
-/// `before_request`, `crates/karat-http/src/rate_limiter.rs`). Tanpa Redis yang terjangkau (`redis_cache` bawaan
-/// 127.0.0.1:13311 tidak ada) `frappe.cache.get` mentah gagal dan request menjadi 500 (redis-py `ConnectionError` tidak
-/// ditelan), bukan dilayani tanpa batas. Jalur Redis (header `X-RateLimit-*`, 429 `TooManyRequestsError` +
-/// `Retry-After`, `Too Many Requests` non-JSON) diuji unit di `rate_limiter.rs` dan
-/// `pipeline::tests::before_request_conf_rate_limit` dengan cache memori: Redis nyata di uji router ini memasang bus
-/// invalidasi yang membuang cache System Settings yang di-prime, lalu request menyentuh DB yang sengaja tidak ada.
+/// RULE-DOC-4, M5 S8 (FR-AUTH-7): `rate_limit` in the site config installs `frappe.rate_limiter.apply` (hook
+/// `before_request`, `crates/karat-http/src/rate_limiter.rs`). Without a reachable Redis the raw `frappe.cache.get`
+/// fails and the request becomes a 500 (redis-py `ConnectionError` is not swallowed), instead of being served without a
+/// limit. The second site uses the test `redis_cache` that is not a URL, so that its 500 certainly does not come from
+/// an L1 dropped by the bus and then a DB that does not exist. The Redis path (headers `X-RateLimit-*`, 429
+/// `TooManyRequestsError` + `Retry-After`, non-JSON `Too Many Requests`) is unit tested in `rate_limiter.rs` and
+/// `pipeline::tests::before_request_conf_rate_limit` with a memory cache: a real Redis in this router test would
+/// install the invalidation bus, which drops the primed System Settings cache, and then the request would touch the DB
+/// that deliberately does not exist.
 #[tokio::test]
-async fn rate_limit_di_config_tanpa_redis_500() {
-    let (_s, r) = common::setup(
-        "ratelimit",
-        r#"{"db_name":"karat_nodb","db_password":"x","rate_limit":{"limit":0.000001,"window":60}}"#,
-    )
-    .await;
-    let res = send(
-        &r,
-        req("GET", "/api/method/ping")
-            .header("accept", "application/json")
-            .body(Body::empty())
-            .unwrap(),
-    )
-    .await;
-    assert_eq!(res.status, 500, "{}", res.body);
-    assert!(!res.headers.contains_key("x-ratelimit-limit"));
-    // Nilai falsy (`{}`) tidak memasang rate limiter, seperti `if rate_limit:` upstream.
+async fn rate_limit_in_config_without_redis_500() {
+    for (name, redis) in [
+        ("ratelimit", r#""redis_cache":"redis://127.0.0.1:1","#),
+        ("ratelimit-tanpa-bus", ""),
+    ] {
+        let config = r#""db_name":"karat_nodb","db_password":"x","rate_limit":{"limit":0.000001,"window":60}"#;
+        let (_s, r) = common::setup(name, &format!("{{{redis}{config}}}")).await;
+        let res = send(
+            &r,
+            req("GET", "/api/method/ping")
+                .header("accept", "application/json")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(res.status, 500, "{name}: {}", res.body);
+        assert!(!res.headers.contains_key("x-ratelimit-limit"), "{name}");
+    }
+    // A falsy value (`{}`) does not install the rate limiter, like upstream's `if rate_limit:`.
     let (_s, r) = common::setup(
         "ratelimit-empty",
         r#"{"db_name":"karat_nodb","db_password":"x","rate_limit":{}}"#,

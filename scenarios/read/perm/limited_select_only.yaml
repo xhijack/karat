@@ -1,7 +1,7 @@
-# DocType dengan hak select saja (User, Role untuk Desk User): Engine.get_permission_type = select,
-# get_permitted_fields(select) = default + search fields; field lain dibuang diam-diam
-# (Engine.apply_field_permissions), filter field di luar filterable 403 (check_filter_field_permission),
-# hook permission_query_conditions User (core/doctype/user/user.py:get_permission_query_conditions).
+# DocTypes with only the select right (User, Role for Desk User): Engine.get_permission_type = select,
+# get_permitted_fields(select) = default + search fields; other fields are dropped silently
+# (Engine.apply_field_permissions), a filter on a field that is not filterable 403 (check_filter_field_permission),
+# permission_query_conditions hook of User (core/doctype/user/user.py:get_permission_query_conditions).
 name: read/perm/limited_select_only
 as: user_limited@example.com
 milestone: M2
@@ -10,7 +10,7 @@ headers:
   X-Frappe-CMD: ""
   X-Requested-With: XMLHttpRequest
 steps:
-  - name: User field non-select dibuang
+  - name: User non-select fields dropped
     request:
       method: GET
       path: /api/method/frappe.desk.reportview.get
@@ -21,7 +21,7 @@ steps:
         order_by: name asc
     expect_same: [status, raw]
 
-  - name: User filter user_type boleh
+  - name: User filter user_type allowed
     request:
       method: GET
       path: /api/method/frappe.desk.reportview.get_count
@@ -38,7 +38,7 @@ steps:
         filters: '[["role_profile_name", "=", "x"]]'
     expect_same: [status, body]
 
-  - name: User order_by field tidak terfilter 403
+  - name: User order_by unfiltered field 403
     request:
       method: GET
       path: /api/method/frappe.desk.reportview.get

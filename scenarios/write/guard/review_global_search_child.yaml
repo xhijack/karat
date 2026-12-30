@@ -1,14 +1,14 @@
-# Temuan review L1a-21 (gelombang 5, K26; skenario end-to-end K32, fixture v4 F11; FR-DOC-5): child ber-global search.
-# `utils/global_search.py:update_global_search` (dari `model/document.py:run_post_save_methods`) mengumpulkan field
-# global search induk dan setiap baris child (`for child in doc.meta.get_table_fields(): ...
-# get_global_search_fields()`), lalu mengantrekan `global_search_queue` (Redis). KT Search Parent (`title`
-# `in_global_search`) + KT Search Row (`note` `in_global_search`). Sejak M5 S9 (M5-D16 b, FR-JOB-1) Karat meng-port
-# `update_global_search` (pagar D-4 S-DOC-08 `guard::check_global_search` dicabut), jadi kedua sisi 200. Isi antrean
-# (`"Title : <t>-a ||| Note : <t>-n1"`, lalu `n2` sesudah update; LPUSH sebelum commit) dibandingkan manual OE vs
-# Karat (handoff-s09 bagian 3; runner belum punya langkah baca Redis) dan uji DB
-# `global_search::tests::update_global_search_antre_sebelum_commit_db`; isi `__global_search` sesudah
-# `sync_global_search` diuji `write/global_search/sync` (jendela G2). Dokumen KT Search Parent (hash) dibuat dan dihapus
-# di sini.
+# Review finding L1a-21 (wave 5, K26; end-to-end scenario K32, fixture v4 F11; FR-DOC-5): a child with global search.
+# `utils/global_search.py:update_global_search` (from `model/document.py:run_post_save_methods`) collects the global
+# search fields of the parent and of every child row
+# (`for child in doc.meta.get_table_fields(): ... get_global_search_fields()`), then enqueues `global_search_queue`
+# (Redis). KT Search Parent (`title` `in_global_search`) + KT Search Row (`note` `in_global_search`). Since M5 S9
+# (M5-D16 b, FR-JOB-1) Karat ports `update_global_search` (the D-4 guard S-DOC-08 `guard::check_global_search` was
+# removed), so both sides give 200. The queue content (`"Title : <t>-a ||| Note : <t>-n1"`, then `n2` after the update;
+# LPUSH before the commit) is compared by hand OE vs Karat (handoff-s09 section 3; the runner has no Redis read step
+# yet) and by the DB test `global_search::tests::update_global_search_queued_before_commit_db`; the content of
+# `__global_search` after `sync_global_search` is tested by `write/global_search/sync` (G2 window). The KT Search Parent
+# document (hash) is created and deleted here.
 name: write/guard/review_global_search_child
 as: Administrator
 milestone: M5
@@ -16,7 +16,7 @@ isolation: shared
 vars:
   t: "e2e-${uniq}-rgsc"
 steps:
-  - name: insert induk dengan baris child ber-global search
+  - name: insert parent with a child row in global search
     request:
       method: POST
       path: /api/resource/KT Search Parent
@@ -24,7 +24,7 @@ steps:
     expect_same: [status, body]
     capture: { a: body.data.name }
 
-  - name: update baris child
+  - name: update the child row
     request:
       method: PUT
       path: "/api/resource/KT Search Parent/${a}"
@@ -33,7 +33,7 @@ steps:
     db_check:
       - { table: tabKT Search Row, where: "note like '${t}-%'", columns: [note, idx] }
 
-  - name: hapus
+  - name: delete
     request: { method: DELETE, path: "/api/resource/KT Search Parent/${a}" }
     expect_same: [status, body]
     db_check:

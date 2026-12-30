@@ -1,5 +1,5 @@
-# Endpoint meta tanpa login (meta §3.5): whitelist non-Guest -> 403 PermissionError "Method Not Allowed",
-# WWW-Authenticate, cookie Guest. Tahap S4.
+# Meta endpoints without login (meta §3.5): non-Guest whitelist -> 403 PermissionError "Method Not Allowed",
+# WWW-Authenticate, Guest cookies. Stage S4.
 name: read/meta_guest
 headers:
   Accept: application/json

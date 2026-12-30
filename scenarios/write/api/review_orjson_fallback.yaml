@@ -1,12 +1,12 @@
-# Temuan review L1d-32 (K30, FR-API-1; tahap S24). `frappe/utils/data.py:orjson_dumps` menangkap
-# `orjson.JSONEncodeError` (orjson 3.11.9: lebih dari 254 kontainer bersarang) lalu memakai `json.dumps(obj,
-# default=default)`: pemisah `", "`/`": "`, `ensure_ascii`, `repr` float. `Document.as_dict` menggemakan
-# `__run_link_triggers` yang truthy, jadi body REST v1 `{"data": {..., "__run_link_triggers": <253 list>}}` (255
-# kontainer) dikirim gaya `json.dumps`; 252 list (254 kontainer) tetap kompak. Hasil parse JSON sama, jadi `raw` dan
-# `headers.content-length` yang membedakan. Sisa review L1d-4 (K32, tahap S15 M4): sejak perbaikan harness H6
-# (`Deserializer::disable_recursion_limit`, M4-D12) body sedalam itu di-parse runner, jadi kedua langkah kini juga
-# membandingkan `body` dan `raw` dan nama diambil langsung dari `body.data.name` (gema `__run_link_triggers` dari
-# `Document.as_dict` ikut dibandingkan). Langkah list tetap sebagai kunci. KT Simple baru dihapus di akhir.
+# Review finding L1d-32 (K30, FR-API-1; stage S24). `frappe/utils/data.py:orjson_dumps` catches `orjson.JSONEncodeError`
+# (orjson 3.11.9: more than 254 nested containers) and then uses `json.dumps(obj, default=default)`: separators
+# `", "`/`": "`, `ensure_ascii`, float `repr`. `Document.as_dict` echoes a truthy `__run_link_triggers`, so a REST v1
+# body `{"data": {..., "__run_link_triggers": <253 list>}}` (255 containers) is sent in `json.dumps` style; 252 lists
+# (254 containers) stay compact. The parsed JSON is the same, so `raw` and `headers.content-length` make the difference.
+# Rest of review L1d-4 (K32, stage S15 M4): since the harness fix H6 (`Deserializer::disable_recursion_limit`, M4-D12)
+# the runner parses a body this deep, so both steps now also compare `body` and `raw`, and the name is taken directly
+# from `body.data.name` (the `__run_link_triggers` echo of `Document.as_dict` is compared too). The list step stays as a
+# pin. The new KT Simple documents are deleted at the end.
 name: write/api/review_orjson_fallback
 as: Administrator
 milestone: M3
@@ -14,7 +14,7 @@ isolation: shared
 vars:
   t: "e2e-${uniq}-rof"
 steps:
-  - name: v1 create dengan __run_link_triggers 253 tingkat (json.dumps)
+  - name: v1 create with __run_link_triggers 253 levels (json.dumps)
     request:
       method: POST
       path: /api/resource/KT Simple
@@ -23,7 +23,7 @@ steps:
     expect_same: [status, headers.content-type, headers.content-length, body, raw]
     capture: { n1: body.data.name }
 
-  - name: v1 create dengan __run_link_triggers 252 tingkat (orjson kompak)
+  - name: v1 create with __run_link_triggers 252 levels (compact orjson)
     request:
       method: POST
       path: /api/resource/KT Simple
@@ -32,18 +32,18 @@ steps:
     expect_same: [status, headers.content-type, headers.content-length, body, raw]
     capture: { n2: body.data.name }
 
-  - name: nama dokumen baru
+  - name: name of the new document
     request:
       method: GET
       path: /api/resource/KT Simple
       query: { filters: '[["title", "like", "${t}-%"]]', fields: '["name", "title"]', order_by: "title asc" }
     expect_same: [status, body]
 
-  - name: hapus 1
+  - name: delete 1
     request: { method: DELETE, path: "/api/resource/KT Simple/${n1}" }
     expect_same: [status, body]
 
-  - name: hapus 2
+  - name: delete 2
     request: { method: DELETE, path: "/api/resource/KT Simple/${n2}" }
     expect_same: [status, body]
     db_check:

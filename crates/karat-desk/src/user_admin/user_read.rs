@@ -1,17 +1,18 @@
-//! Method baca modul `frappe/core/doctype/user/user.py` dan `frappe/apps.py:get_apps` (M5 S15, FR-DESK-9,
-//! docs/m5/users.md 1.1 dan 2.1): dipanggil form User (`user.js` `before_load`/`refresh`), RoleEditor
-//! (`roles_editor.js`), dan dialog My Settings.
+//! Read methods of the modules `frappe/core/doctype/user/user.py` and `frappe/apps.py` (M5 S15, FR-DESK-9,
+//! docs/m5/users.md 1.1 and 2.1): called by the User form (`user.js` `before_load`/`refresh`), the RoleEditor
+//! (`roles_editor.js`), and the My Settings dialog.
 //!
 //! | Method | Upstream |
 //! | --- | --- |
-//! | `get_timezones` | `user.py:get_timezones` 1075-1084 (data `pytz.common_timezones` terbangkit) |
+//! | `get_timezones` | `user.py:get_timezones` 1075-1084 (generated `pytz.common_timezones` data) |
 //! | `get_all_roles` | `user.py:get_all_roles` 1087-1108 |
 //! | `get_current_user_roles` | `user.py:get_current_user_roles` 1111-1118 |
-//! | `get_perm_info` | `user.py:get_perm_info` 1121-1126 (tanpa cek izin, U5 K5 ditiru) |
+//! | `get_perm_info` | `user.py:get_perm_info` 1121-1126 (U5 K5) |
 //! | `has_email_account` | `user.py:has_email_account` 1224-1226 |
 //! | `get_email_awaiting` | `user.py:get_email_awaiting` 1229-1238 |
 //! | `get_module_profile` | `user.py:get_module_profile` 1619-1623 |
-//! | `frappe.apps.get_apps` | `apps.py:get_apps` 36-73 (port `karat_auth::apps::get_apps`) |
+//! | `frappe.apps.get_apps` | `apps.py:get_apps` 36-73 (port in `karat_auth::apps::get_apps`) |
+//! | `frappe.apps.get_incomplete_setup_route` | `apps.py:get_incomplete_setup_route` 128-145 (port in `karat_auth::apps`) |
 
 use crate::boot::query::row_json;
 use crate::rest::{self, DocTarget};
@@ -22,13 +23,13 @@ use karat_meta::query_env::CtxEnv;
 use karat_perm::check::HasPerm;
 use serde_json::{Map, Value as Json, json};
 
-/// Prefix path method modul `user.py`.
+/// The path prefix of the `user.py` module's methods.
 const USER_PY: &str = "frappe.core.doctype.user.user";
 
-/// `sorted(pytz.common_timezones)` dari pytz image oracle (`oracle/scripts/gen_common_timezones.py`).
+/// `sorted(pytz.common_timezones)` from pytz of the oracle image (`oracle/scripts/gen_common_timezones.py`).
 const COMMON_TIMEZONES: &str = include_str!("../../data/common_timezones.txt");
 
-/// Daftar zona (`_get_timezones`, `lru_cache`): satu nama per baris.
+/// The list of zones (`_get_timezones`, `lru_cache`): one name per line.
 pub fn common_timezones() -> Vec<&'static str> {
     COMMON_TIMEZONES.lines().filter(|l| !l.is_empty()).collect()
 }
@@ -45,8 +46,8 @@ fn get_timezones<'a>(_ctx: &'a mut Ctx, _args: Args) -> BoxFuture<'a, MethodResu
 }
 
 /// `get_all_roles()`: `Role.name NOT IN AUTOMATIC_ROLES AND disabled = 0 AND (restrict_to_domain IS NULL OR = ''
-/// OR IN active_domains) ORDER BY name`, lalu `sorted()` Python (urutan titik kode). `frappe.get_active_domains()`
-/// selalu memuat `""`, jadi cabang `isin` selalu aktif. Tanpa cek izin selain login (U5 K5, ditiru).
+/// OR IN active_domains) ORDER BY name`, then Python `sorted()` (code point order). `frappe.get_active_domains()`
+/// always contains `""`, so the `isin` branch is always active (U5 K5).
 pub async fn all_roles(ctx: &mut Ctx) -> FrappeResult<Vec<String>> {
     let domains = karat_perm::boot::active_domains(ctx).await?;
     let mut sql = String::from(
@@ -92,8 +93,7 @@ fn get_current_user_roles<'a>(ctx: &'a mut Ctx, _args: Args) -> BoxFuture<'a, Me
     })
 }
 
-/// `get_perm_info(role: str)`: `permissions.get_all_perms(role)` tanpa cek izin (U5 K5, docs/m5/users.md J8:
-/// semua user login membaca matriks DocPerm role apa pun; ditiru, kandidat GHSA).
+/// `get_perm_info(role: str)`: `permissions.get_all_perms(role)` (U5 K5).
 fn get_perm_info<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
     Box::pin(async move {
         let role = args.str("role").unwrap_or_default().to_owned();
@@ -104,7 +104,8 @@ fn get_perm_info<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult
     })
 }
 
-/// `has_email_account(email: str)`: `frappe.get_list("Email Account", filters={"email_id": email})` (ber-izin).
+/// `has_email_account(email: str)`: `frappe.get_list("Email Account", filters={"email_id": email})`
+/// (permission-checked).
 fn has_email_account<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
     Box::pin(async move {
         let email = args.get("email").cloned().unwrap_or(Json::Null);
@@ -115,8 +116,8 @@ fn has_email_account<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodRe
     })
 }
 
-/// `get_email_awaiting(user: str)`: user lain -> `frappe.has_permission("User", "read", doc=user, throw=True)`,
-/// lalu `frappe.get_all("User Email", fields=["email_account", "email_id"], filters={"awaiting_password": 1,
+/// `get_email_awaiting(user: str)`: another user -> `frappe.has_permission("User", "read", doc=user, throw=True)`,
+/// then `frappe.get_all("User Email", fields=["email_account", "email_id"], filters={"awaiting_password": 1,
 /// "parent": user, "used_oauth": 0})`.
 fn get_email_awaiting<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
     Box::pin(async move {
@@ -138,9 +139,9 @@ fn get_email_awaiting<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodR
     })
 }
 
-/// `get_module_profile(module_profile: str)`: `frappe.has_permission("Module Profile", "read", throw=True)`, lalu
-/// `frappe.get_doc("Module Profile", {"module_profile_name": module_profile}).get("block_modules")` (list dokumen
-/// child, diserialkan `Document.__json__` = `as_dict(no_nulls=True)`).
+/// `get_module_profile(module_profile: str)`: `frappe.has_permission("Module Profile", "read", throw=True)`, then
+/// `frappe.get_doc("Module Profile", {"module_profile_name": module_profile}).get("block_modules")` (a list of
+/// child documents, serialized with `Document.__json__` = `as_dict(no_nulls=True)`).
 fn get_module_profile<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
     Box::pin(async move {
         let name = args.get("module_profile").cloned().unwrap_or(Json::Null);
@@ -177,9 +178,20 @@ fn get_apps<'a>(ctx: &'a mut Ctx, _args: Args) -> BoxFuture<'a, MethodResult> {
     })
 }
 
+/// `frappe.apps.get_incomplete_setup_route(current_app: str, app_route: str)` (`@frappe.whitelist()`).
+fn get_incomplete_setup_route<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
+    Box::pin(async move {
+        let arg = |name: &str| args.str(name).unwrap_or_default();
+        let route =
+            karat_auth::apps::get_incomplete_setup_route(ctx, arg("current_app"), arg("app_route"))
+                .await?;
+        Ok(Some(Json::String(route)))
+    })
+}
+
 pub fn register(reg: &mut Registry) {
     let p = |name: &str| format!("{USER_PY}.{name}");
-    // Semua `@frappe.whitelist()` tanpa batasan method HTTP dan tanpa allow_guest.
+    // All are `@frappe.whitelist()` without an HTTP method restriction and without allow_guest.
     reg.method(MethodSpec::new(&p("get_timezones"), get_timezones));
     reg.method(MethodSpec::new(&p("get_all_roles"), get_all_roles));
     reg.method(MethodSpec::new(
@@ -203,6 +215,16 @@ pub fn register(reg: &mut Registry) {
             .params(&[Param::required("module_profile", ParamType::Str)]),
     );
     reg.method(MethodSpec::new("frappe.apps.get_apps", get_apps));
+    reg.method(
+        MethodSpec::new(
+            "frappe.apps.get_incomplete_setup_route",
+            get_incomplete_setup_route,
+        )
+        .params(&[
+            Param::required("current_app", ParamType::Str),
+            Param::required("app_route", ParamType::Str),
+        ]),
+    );
 }
 
 #[cfg(test)]
@@ -210,10 +232,10 @@ mod tests {
     use super::*;
     use sha2::{Digest, Sha256};
 
-    /// Data terbangkit tidak berubah diam-diam: jumlah dan sha256 berkas sama dengan keluaran generator untuk pytz
-    /// 2025.2 di image `karat-oracle:v16.63.1` (docs/m5/handoff-s15.md bagian Notice).
+    /// The generated data does not change silently: the count and the sha256 of the file equal the generator output for
+    /// pytz 2025.2 in the image `karat-oracle:v16.63.1` (docs/m5/handoff-s15.md, section Notice).
     #[test]
-    fn common_timezones_jumlah_dan_sha256() {
+    fn common_timezones_count_and_sha256() {
         let zones = common_timezones();
         assert_eq!(zones.len(), 433);
         let digest = Sha256::digest(COMMON_TIMEZONES.as_bytes());
@@ -222,7 +244,7 @@ mod tests {
             hex,
             "f6b96f9e47cb7b5f113dfdbc5f687d42cb0f72eadb3239080a54ecef90fac2cb"
         );
-        // `sorted()` Python atas str = urutan titik kode = urutan byte UTF-8.
+        // Python `sorted()` on str = code point order = UTF-8 byte order.
         let mut sorted = zones.clone();
         sorted.sort_unstable();
         assert_eq!(sorted, zones);

@@ -1,14 +1,15 @@
-# Nilai list/dict sebagai nilai kolom (FR-DOC-1, FR-DOC-6, K13; sisa S-DOC-07). Upstream meneruskan nilai apa adanya ke
-# mysqlclient 2.2.7 (`model/document.py:db_insert`/`db_update`/`update_child_table`, `database/database.py:Database.sql`):
-# `connection.literal` merender list `(a,b)` (`_tuple_literal`) dan menolak dict (`database/mariadb/mysqlclient.py:
-# escape_dict`: `TypeError: dict can not be used as parameter`). List satu elemen `(x)` = `x` (tersimpan, dokumen di
-# memori tetap list), list kosong `()` 1064 dengan teks `near` MariaDB (`%-.80T`) dan log `Syntax error in query` di
-# `_debug_messages`, list banyak elemen 1241. Field DocField list ditolak lebih dulu oleh `get_valid_dict` (`Value for
-# X cannot be a list`), jadi list lewat kolom standar `idx` dan nama baris. Nama baris child list/dict masuk query
-# DELETE pypika (`notin`: list `[a,b]`, dict `str(dict)` inline) lalu `cursors.py:_mogrify` (`query % params` CPython):
-# 1064, `not enough arguments for format string`, `KeyError`, `%d format`, `OverflowError`. Nama baris `[]` falsy
-# (`_init_child` memberi `__islocal`): baris lama dihapus dan diinsert ulang dengan nama hash baru. KT Single tidak
-# di sini (butuh `isolation: reset`); diuji `crates/karat-doc/tests/list_dict_db.rs`.
+# A list/dict value as a column value (FR-DOC-1, FR-DOC-6, K13; the rest of S-DOC-07). Upstream passes the value as it
+# is to mysqlclient 2.2.7 (`model/document.py:db_insert`/`db_update`/`update_child_table`,
+# `database/database.py:Database.sql`): `connection.literal` renders a list as `(a,b)` (`_tuple_literal`) and rejects a
+# dict (`database/mariadb/mysqlclient.py: escape_dict`: `TypeError: dict can not be used as parameter`). A list with one
+# element `(x)` = `x` (stored, the document in memory keeps the list), an empty list `()` 1064 with MariaDB's `near`
+# text (`%-.80T`) and the log `Syntax error in query` in `_debug_messages`, a list with several elements 1241. A list in
+# a DocField field is rejected earlier by `get_valid_dict` (`Value for X cannot be a list`), so the lists go through the
+# standard column `idx` and the row name. A list/dict child row name goes into the pypika DELETE query (`notin`: list
+# `[a,b]`, dict `str(dict)` inline) then `cursors.py:_mogrify` (CPython `query % params`): 1064,
+# `not enough arguments for format string`, `KeyError`, `%d format`, `OverflowError`. The row name `[]` is falsy
+# (`_init_child` sets `__islocal`): the old row is deleted and inserted again with a new hash name. KT Single is not
+# here (it needs `isolation: reset`); it is tested in `crates/karat-doc/tests/list_dict_db.rs`.
 name: write/validate/list_dict
 as: Administrator
 milestone: M3
@@ -19,7 +20,7 @@ headers:
   X-Frappe-CMD: ""
   X-Requested-With: XMLHttpRequest
 steps:
-  - name: KT Simple idx [5] tersimpan 5
+  - name: KT Simple idx [5] stored as 5
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -31,7 +32,7 @@ steps:
     db_check:
       - { table: tabKT Simple, where: "title = '${t}-1'", columns: [name, idx, title, notes] }
 
-  - name: KT Simple idx [] 1064 dengan log Syntax error in query
+  - name: KT Simple idx [] 1064 with log Syntax error in query
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -63,7 +64,7 @@ steps:
         action: Save
     expect_same: [status, body]
 
-  - name: KT Simple idx [] dengan emoji dan karakter kontrol di teks near
+  - name: KT Simple idx [] with emoji and control characters in the near text
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -81,7 +82,7 @@ steps:
         action: Save
     expect_same: [status, body]
 
-  - name: KT Simple dict mendahului list kosong
+  - name: KT Simple dict comes before an empty list
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -91,7 +92,7 @@ steps:
         action: Save
     expect_same: [status, body]
 
-  - name: KT Ref Doc baris idx [4] tersimpan 4
+  - name: KT Ref Doc row idx [4] stored as 4
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -118,7 +119,7 @@ steps:
     db_check:
       - { table: tabKT Ref Doc Item, where: "parent = '${n}'", columns: [name, idx, note, parent, parentfield] }
 
-  - name: KT Ref Doc baris note dict TypeError
+  - name: KT Ref Doc row note dict TypeError
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -138,7 +139,7 @@ steps:
     db_check:
       - { table: tabKT Ref Doc, where: "title = '${t}-r2'" }
 
-  - name: nama baris list di DELETE pypika 1064
+  - name: list row name in the pypika DELETE 1064
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -161,7 +162,7 @@ steps:
         action: Save
     expect_same: [status, body]
 
-  - name: nama baris dict dengan persen tunggal
+  - name: dict row name with a single percent sign
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -184,7 +185,7 @@ steps:
         action: Save
     expect_same: [status, body]
 
-  - name: nama baris dict dengan kunci format param1
+  - name: dict row name with format key param1
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -207,7 +208,7 @@ steps:
         action: Save
     expect_same: [status, body]
 
-  - name: nama baris dict dengan kunci format tak dikenal KeyError
+  - name: dict row name with an unknown format key KeyError
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -230,7 +231,7 @@ steps:
         action: Save
     expect_same: [status, body]
 
-  - name: nama baris dict %(param1)d
+  - name: dict row name %(param1)d
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -253,7 +254,7 @@ steps:
         action: Save
     expect_same: [status, body]
 
-  - name: nama baris dict dengan konversi byte non-ASCII OverflowError
+  - name: dict row name with a non-ASCII byte conversion OverflowError
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -276,11 +277,11 @@ steps:
         action: Save
     expect_same: [status, body]
 
-  # Temuan review L1e-31/L1e-32/L1e-33/L1e-41 (K30, tahap S24): byte non-ASCII sesudah digit lebar/presisi
-  # (`Py_CHARMASK`, ValueError), presisi di atas INT_MAX (`prec too big`), lebar raksasa (MemoryError), dan lebar
-  # menengah yang membuat statement teks lebih besar dari `max_allowed_packet` (1153, koneksi putus, rollback gagal,
-  # 500 HTML gunicorn). Tidak ada yang tersimpan.
-  - name: nama baris dict lebar lalu byte non-ASCII ValueError
+  # Review findings L1e-31/L1e-32/L1e-33/L1e-41 (K30, stage S24): a non-ASCII byte after width/precision digits
+  # (`Py_CHARMASK`, ValueError), a precision above INT_MAX (`prec too big`), a huge width (MemoryError), and a medium
+  # width that makes the statement text larger than `max_allowed_packet` (1153, the connection drops, the rollback
+  # fails, 500 HTML from gunicorn). Nothing is stored.
+  - name: dict row name width then a non-ASCII byte ValueError
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -303,7 +304,7 @@ steps:
         action: Save
     expect_same: [status, body]
 
-  - name: nama baris dict presisi lalu byte non-ASCII ValueError
+  - name: dict row name precision then a non-ASCII byte ValueError
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -326,7 +327,7 @@ steps:
         action: Save
     expect_same: [status, body]
 
-  - name: nama baris dict presisi di atas INT_MAX
+  - name: dict row name precision above INT_MAX
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -349,7 +350,7 @@ steps:
         action: Save
     expect_same: [status, body]
 
-  - name: nama baris dict lebar raksasa MemoryError
+  - name: dict row name huge width MemoryError
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -372,7 +373,7 @@ steps:
         action: Save
     expect_same: [status, body]
 
-  - name: nama baris dict lebar 17 juta melewati max_allowed_packet
+  - name: dict row name width 17 million exceeds max_allowed_packet
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -395,7 +396,7 @@ steps:
         action: Save
     expect_same: [status, headers.content-type, raw]
 
-  - name: nama baris dict lebar 16,5 juta masih 1064
+  - name: dict row name width 16.5 million still 1064
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -420,7 +421,7 @@ steps:
     db_check:
       - { table: tabKT Ref Doc Item, where: "parent = '${n}'", columns: [name, idx, note] }
 
-  - name: baris idx [1, 2] di UPDATE baris 1241
+  - name: row idx [1, 2] in the row UPDATE 1241
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -443,7 +444,7 @@ steps:
         action: Save
     expect_same: [status, body]
 
-  - name: induk idx [] di UPDATE induk 1064
+  - name: parent idx [] in the parent UPDATE 1064
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -468,7 +469,7 @@ steps:
     db_check:
       - { table: tabKT Ref Doc Item, where: "parent = '${n}'", columns: [name, idx, note] }
 
-  - name: baris idx [7] tersimpan 7
+  - name: row idx [7] stored as 7
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -494,7 +495,7 @@ steps:
     db_check:
       - { table: tabKT Ref Doc Item, where: "parent = '${n}'", columns: [name, idx, note] }
 
-  - name: nama baris [] falsy diinsert ulang dengan nama baru
+  - name: row name [] is falsy and inserted again with a new name
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs

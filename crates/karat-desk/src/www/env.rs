@@ -1,48 +1,51 @@
-//! Lingkungan Jinja Frappe di minijinja (www §2.8, §5.4, §7.2; D-10 SPEC).
+//! Frappe's Jinja environment in minijinja (www §2.8, §5.4, §7.2; D-10 SPEC).
 //!
-//! Padanan `frappe/utils/jinja.py:_get_jenv` + `get_jenv`:
+//! The counterpart of `frappe/utils/jinja.py:_get_jenv` + `get_jenv`:
 //!
-//! - template upstream dibaca dari source app (`KARAT_APPS`, D-3) dengan loader seperti `_get_jloader`:
-//!   `PrefixLoader({app: PackageLoader(app, ".")})` lalu `PackageLoader` per app, app terpasang dari belakang
-//!   (karat_fixtures, lalu frappe);
-//! - tanpa autoescape (Jinja2 `autoescape=False`), undefined lunak (`DebugUndefined` hanya beda saat
-//!   mencetak variabel yang hilang; HTML M1 tidak pernah begitu), `keep_trailing_newline=False`;
-//! - method Python (`.lower()`, `.format()`, `.get()`, ...) lewat `minijinja_contrib::pycompat`;
-//! - filter Frappe (`set_filters`: `json`, `len`, `int`, `str`, `flt`; hook `jinja`: `abs_url`) dan fungsi
-//!   `frappe.utils.jinja_globals` (`include_script`, `include_style`, `include_icons`, `bundled_asset`,
+//! - upstream templates are read from the app source (`KARAT_APPS`, D-3) with a loader like `_get_jloader`:
+//!   `PrefixLoader({app: PackageLoader(app, ".")})`, then a `PackageLoader` per app, installed apps from the back
+//!   (karat_fixtures, then frappe);
+//! - no autoescape (Jinja2 `autoescape=False`), soft undefined (`DebugUndefined` only differs when
+//!   printing a missing variable; the M1 HTML never does), `keep_trailing_newline=False`;
+//! - Python methods (`.lower()`, `.format()`, `.get()`, ...) through `minijinja_contrib::pycompat`;
+//! - Frappe filters (`set_filters`: `json`, `len`, `int`, `str`, `flt`; the `jinja` hook: `abs_url`) and the
+//!   `frappe.utils.jinja_globals` functions (`include_script`, `include_style`, `include_icons`, `bundled_asset`,
 //!   `is_rtl`, `resolve_class`, `web_block`), `_` (`frappe._`).
 //!
-//! Satu override: `templates/web.html` (macro yang berisi `{% block %}` di-inline, ditolak minijinja).
-//! State per render (`frappe.local.preload_assets`) disimpan sebagai extension `State`, bukan global.
+//! One override: `templates/web.html` (a macro that contains `{% block %}` is inlined, minijinja rejects it).
+//! The state per render (`frappe.local.preload_assets`) is kept as a `State` extension, not as a global.
 //!
-//! Lingkungan di-cache per site per proses ([`WwwEnv::for_ctx`]) dan dibangun ulang bila salah satu berubah
-//! (S-WWW-13 dihapus): mtime `assets.json`/`assets-rtl.json` (upstream: `client_cache` `assets_json` yang
-//! dibersihkan `bench build`/`clear_cache`), mtime file template yang pernah dimuat (Jinja2 `auto_reload`, cache
-//! template diperiksa `uptodate()` setiap `get_template`), urutan app terpasang (`_get_jloader`), atau epoch
-//! `Www`/`All` DB ini (pesan invalidasi lintas proses dan sambung ulang bus pub/sub, M2-D4).
+//! The environment is cached per site per process ([`WwwEnv::for_ctx`]) and rebuilt if one of these changes
+//! (S-WWW-13 removed): the mtime of `assets.json`/`assets-rtl.json` (upstream: `client_cache` `assets_json`, which
+//! `bench build`/`clear_cache` clears), the mtime of template files that have been loaded (Jinja2 `auto_reload`,
+//! the template cache is checked with `uptodate()` on every `get_template`), the order of installed apps
+//! (`_get_jloader`), or the `Www`/`All` epoch of this DB (cross-process invalidation messages and reconnects of the
+//! pub/sub bus, M2-D4).
 
 use super::assets::{AssetManifest, RTL_LANGUAGES};
 use super::page::PreloadAssets;
 use indexmap::IndexMap;
 use karat_core::cache::{CacheKind, EpochMap};
-use karat_core::{AppFiles, Ctx, FrappeError};
-use minijinja::value::{Kwargs, Object, Rest, Serde, Value};
+use karat_core::{AppFiles, AppSource, Ctx, FrappeError};
+use karat_http::AssetSource;
+use minijinja::value::{Kwargs, Object, Rest, Serde, Value, ValueKind};
 use minijinja::{AutoEscape, Environment, Error, ErrorKind, State, UndefinedBehavior};
 use serde_json::Value as Json;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::SystemTime;
 
-/// Override Karat untuk `templates/web.html` (docs/m1/www.md §5.4).
+/// Karat's override of `templates/web.html` (docs/m1/www.md §5.4).
 const WEB_HTML: &str = include_str!("../../templates/web.html");
 
-/// Awalan detail error minijinja untuk fitur yang belum didukung (diterjemahkan ke D-4).
+/// The prefix of the minijinja error detail for a feature that is not supported yet (translated to D-4).
 const UNSUPPORTED: &str = "karat-unsupported:";
 
-/// Nama variabel konteks tersembunyi berisi `frappe.local.lang` (dibaca `is_rtl`, `bundled_asset`).
+/// The name of the hidden context variable that holds `frappe.local.lang` (read by `is_rtl`, `bundled_asset`).
 pub const LANG_VAR: &str = "__karat_lang";
 
-/// Template yang dipakai halaman M1; dikompilasi saat lingkungan dibuat supaya rusak terdeteksi lebih awal.
+/// The templates used by the M1 pages; compiled when the environment is created, so that a broken one is found
+/// earlier.
 pub const M1_TEMPLATES: [&str; 6] = [
     "www/desk.html",
     "www/login.html",
@@ -63,14 +66,14 @@ pub enum WwwError {
 }
 
 impl WwwError {
-    /// Error render menjadi exception request: fitur yang belum didukung -> D-4 (501), selain itu 500.
+    /// A render error becomes a request exception: a feature that is not supported yet -> D-4 (501), otherwise 500.
     pub fn into_frappe(self, ctx: &mut Ctx) -> FrappeError {
         match self {
             WwwError::Unsupported(feature) => ctx.not_implemented(feature),
             WwwError::Template(e) => match unsupported_feature(&e) {
                 Some(feature) => ctx.not_implemented(feature),
                 None => {
-                    tracing::error!(error = %format!("{e:#}"), "render template gagal");
+                    tracing::error!(error = %format!("{e:#}"), "template render failed");
                     FrappeError::internal(format!("{e:#}"))
                 }
             },
@@ -79,8 +82,8 @@ impl WwwError {
     }
 }
 
-/// Fitur D-4 yang dilempar fungsi template ([`unsupported`]), dicari di rantai error minijinja.
-fn unsupported_feature(err: &minijinja::Error) -> Option<String> {
+/// The D-4 feature raised by a template function ([`unsupported`]), looked up in the minijinja error chain.
+pub(crate) fn unsupported_feature(err: &minijinja::Error) -> Option<String> {
     let mut cur: Option<&(dyn std::error::Error + 'static)> = Some(err);
     while let Some(e) = cur {
         if let Some(mj) = e.downcast_ref::<minijinja::Error>()
@@ -94,7 +97,7 @@ fn unsupported_feature(err: &minijinja::Error) -> Option<String> {
     None
 }
 
-/// Error minijinja untuk fitur yang belum didukung Karat M1.
+/// The minijinja error for a feature that Karat M1 does not support yet.
 pub fn unsupported(feature: impl std::fmt::Display) -> Error {
     Error::new(
         ErrorKind::InvalidOperation,
@@ -102,13 +105,13 @@ pub fn unsupported(feature: impl std::fmt::Display) -> Error {
     )
 }
 
-/// Lingkungan Jinja satu site.
+/// The Jinja environment of one site.
 pub struct WwwEnv {
     env: Environment<'static>,
     pub manifest: Arc<AssetManifest>,
-    /// Urutan app loader ([`template_apps`]).
+    /// The app order of the loader ([`template_apps`]).
     apps: Vec<String>,
-    /// Template yang sudah dimuat loader.
+    /// The templates that the loader has loaded.
     sources: Arc<SourceFiles>,
 }
 
@@ -118,8 +121,8 @@ impl std::fmt::Debug for WwwEnv {
     }
 }
 
-/// `_get_jloader`: urutan app untuk mencari template (`template_apps` hook kosong -> app terpasang dari
-/// belakang, frappe dijamin ada).
+/// `_get_jloader`: the app order for finding templates (empty `template_apps` hook -> installed apps from
+/// the back, frappe is guaranteed to be there).
 pub fn template_apps(installed: &[String]) -> Vec<String> {
     let mut apps: Vec<String> = installed.iter().rev().cloned().collect();
     if !apps.iter().any(|a| a == "frappe") {
@@ -128,12 +131,13 @@ pub fn template_apps(installed: &[String]) -> Vec<String> {
     apps
 }
 
-/// mtime file (None bila tidak ada atau tidak terbaca).
-pub(crate) fn mtime(path: &Path) -> Option<SystemTime> {
+/// The file mtime (None if it is missing or cannot be read).
+fn mtime(path: &Path) -> Option<SystemTime> {
     std::fs::metadata(path).and_then(|m| m.modified()).ok()
 }
 
-/// File sumber yang sudah dimuat lingkungan beserta mtime-nya saat dimuat (padanan `uptodate()` Jinja2).
+/// The source files that the environment has loaded, with their mtime when loaded (counterpart of Jinja2
+/// `uptodate()`).
 #[derive(Debug, Default)]
 pub struct SourceFiles(Mutex<Vec<(PathBuf, Option<SystemTime>)>>);
 
@@ -148,7 +152,7 @@ impl SourceFiles {
         }
     }
 
-    /// Semua file yang tercatat masih punya mtime yang sama.
+    /// All recorded files still have the same mtime.
     pub fn is_fresh(&self) -> bool {
         let g = match self.0.lock() {
             Ok(g) => g,
@@ -169,8 +173,8 @@ impl SourceFiles {
     }
 }
 
-/// `jinja2.loaders.split_template_path` lalu baca dari paket app. Path dengan `..` tidak ditemukan. File yang
-/// ditemukan dicatat di `sources`.
+/// `jinja2.loaders.split_template_path`, then a read from the app package. A path with `..` is not found. A file
+/// that is found is recorded in `sources`.
 fn read_template(
     files: &AppFiles,
     sources: &SourceFiles,
@@ -188,8 +192,13 @@ fn read_template(
         return Ok(None);
     }
     let rel = rel.join("/");
-    // mtime diambil sebelum membaca: perubahan di antara keduanya membuat lingkungan dibangun ulang lagi.
-    let path = files.app_path(app, &rel).ok();
+    // The mtime is taken before reading: a change between the two makes the environment rebuild once more. An embedded
+    // template cannot change while the process lives, so only `Dir` sources are recorded. The full resolution of
+    // `SystemTime` (not `AppFiles::mtime` in seconds) is used so that two edits in the same second are visible.
+    let path = match files.source(app) {
+        Some(AppSource::Dir(_)) => files.app_path(app, &rel).ok(),
+        _ => None,
+    };
     let modified = path.as_deref().and_then(mtime);
     match files.read_to_string(app, &rel) {
         Ok(Some(src)) => {
@@ -205,7 +214,7 @@ fn read_template(
 }
 
 /// Loader `ChoiceLoader([PrefixLoader, PackageLoader...])`.
-fn load(
+pub(crate) fn load(
     files: &AppFiles,
     sources: &SourceFiles,
     apps: &[String],
@@ -225,7 +234,7 @@ fn load(
     Ok(None)
 }
 
-/// `frappe.local.lang` dari konteks render.
+/// `frappe.local.lang` from the render context.
 fn render_lang(state: &State) -> String {
     state
         .lookup(LANG_VAR)
@@ -234,17 +243,17 @@ fn render_lang(state: &State) -> String {
 }
 
 /// `jinja_globals.is_rtl(rtl=None)`.
-fn is_rtl_lang(lang: &str) -> bool {
+pub(crate) fn is_rtl_lang(lang: &str) -> bool {
     RTL_LANGUAGES.contains(&lang)
 }
 
-/// Argumen `preload` (posisional atau kata kunci), default True.
+/// The `preload` argument (positional or keyword), default True.
 fn preload_arg(positional: Option<Value>, kwargs: &Kwargs) -> Result<bool, Error> {
     let kw: Option<Value> = kwargs.get("preload")?;
     Ok(positional.or(kw).is_none_or(|v| v.is_true()))
 }
 
-/// `include_icons`: satu baris persis seperti `jinja_globals.py` (penggabungan string, bukan f-string).
+/// `include_icons`: one line exactly as in `jinja_globals.py` (string concatenation, not an f-string).
 pub fn icons_html(path: &str) -> String {
     let mut s = String::from("<script type=\"text/javascript\">fetch(`");
     s.push_str(path);
@@ -252,8 +261,8 @@ pub fn icons_html(path: &str) -> String {
     s
 }
 
-/// `frappe.utils.orjson_dumps(obj, default=frappe.json_handler)` untuk template: [`BootJson`] ditulis langsung
-/// (tipe int/float/null dan urutan key terjaga), nilai lain lewat serialisasi minijinja.
+/// `frappe.utils.orjson_dumps(obj, default=frappe.json_handler)` for templates: [`BootJson`] is written directly
+/// (int/float/null types and key order are kept), other values go through minijinja serialization.
 pub fn orjson_dumps_value(v: &Value) -> Result<Value, Error> {
     if let Some(boot) = v.downcast_object_ref::<BootJson>() {
         return Ok(Value::from_safe_string(karat_core::json::orjson_dumps(
@@ -263,7 +272,7 @@ pub fn orjson_dumps_value(v: &Value) -> Result<Value, Error> {
     let json: Json = serde_json::to_value(v).map_err(|e| {
         Error::new(
             ErrorKind::InvalidOperation,
-            "orjson_dumps: nilai tidak bisa diserialisasi",
+            "orjson_dumps: value cannot be serialized",
         )
         .with_source(e)
     })?;
@@ -272,7 +281,7 @@ pub fn orjson_dumps_value(v: &Value) -> Result<Value, Error> {
     )))
 }
 
-/// Boot (`frappe.boot`) sebagai objek template tanpa konversi bolak-balik (www §7.3).
+/// The boot (`frappe.boot`) as a template object without a round-trip conversion (www §7.3).
 #[derive(Debug)]
 pub struct BootJson(pub Json);
 
@@ -288,7 +297,7 @@ impl Object for BootJson {
 }
 
 impl WwwEnv {
-    /// Bangun lingkungan untuk source app `files` dengan urutan app `apps` (lihat [`template_apps`]).
+    /// Builds the environment for the app source `files` with the app order `apps` (see [`template_apps`]).
     pub fn new(
         files: AppFiles,
         apps: Vec<String>,
@@ -340,7 +349,7 @@ impl WwwEnv {
                 let _: Option<Value> = kwargs.get("rtl")?;
                 let preload = preload_arg(preload, &kwargs)?;
                 kwargs.assert_all_used()?;
-                // include_style memanggil bundled_asset(path) tanpa rtl: is_rtl(None) membaca bahasa request.
+                // include_style calls bundled_asset(path) without rtl: is_rtl(None) reads the request language.
                 let path = m.bundled_asset(&path, is_rtl_lang(&render_lang(state)));
                 if preload {
                     state
@@ -390,7 +399,7 @@ impl WwwEnv {
                 _ => Value::from(is_rtl_lang(&render_lang(state))),
             }
         });
-        // frappe._ : identitas untuk bahasa tanpa katalog (STUB S-WWW-03).
+        // frappe._ : identity for languages without a catalog (STUB S-WWW-03).
         env.add_function(
             "_",
             |msg: Value, _rest: Rest<Value>, kwargs: Kwargs| -> Result<Value, Error> {
@@ -430,7 +439,7 @@ impl WwwEnv {
         env.add_filter("abs_url", |path: Value| -> Value {
             match path.as_str() {
                 Some(s) if !s.is_empty() => Value::from(super::assets::abs_url(s)),
-                // abs_url(None/"") mengembalikan None.
+                // abs_url(None/"") returns None.
                 _ => Value::from(()),
             }
         });
@@ -443,14 +452,27 @@ impl WwwEnv {
             let json: Json = serde_json::to_value(&v).map_err(|e| {
                 Error::new(
                     ErrorKind::InvalidOperation,
-                    "json: nilai tidak bisa diserialisasi",
+                    "json: value cannot be serialized",
                 )
                 .with_source(e)
             })?;
             Ok(Value::from(karat_core::json::as_json(&json)))
         });
-        // markupsafe.escape (Jinja2 `e`/`escape`): None -> "None", True/False, `&#34;`/`&#39;`; nilai aman
-        // diteruskan. Escape bawaan minijinja berbeda (`&quot;`, `&#x27;`, `/` -> `&#x2f;`, `none`).
+        // markupsafe.escape (Jinja2 `e`/`escape`): None -> "None", True/False, `&#34;`/`&#39;`; safe values are
+        // passed on. The built-in minijinja escape differs (`&quot;`, `&#x27;`, `/` -> `&#x2f;`, `none`).
+        // Jinja2 `do_urlencode` for text and dicts of text (`print_action_banner.html`).
+        env.add_filter("urlencode", |v: Value| {
+            let part = |v: &Value| karat_core::urls::quote(&v.to_string(), "").replace("%20", "+");
+            match v.kind() {
+                ValueKind::Undefined => Ok(String::new()),
+                ValueKind::Map => {
+                    let pair = |k: Value| Ok(format!("{}={}", part(&k), part(&v.get_item(&k)?)));
+                    let pairs = v.try_iter()?.map(pair);
+                    Ok(pairs.collect::<Result<Vec<_>, Error>>()?.join("&"))
+                }
+                _ => Ok(karat_core::urls::quote(&v.to_string(), "/")),
+            }
+        });
         env.add_filter("e", markup_escape);
         env.add_filter("escape", markup_escape);
         env.add_filter("int", |v: Value| -> i64 {
@@ -484,18 +506,18 @@ impl WwwEnv {
         Ok(www)
     }
 
-    /// Sumber lingkungan ini belum berubah: `assets.json`/`assets-rtl.json` dan semua template yang sudah dimuat
-    /// masih ber-mtime sama, dan urutan app loader masih `apps`.
+    /// The sources of this environment have not changed: `assets.json`/`assets-rtl.json` and all loaded templates
+    /// still have the same mtime, and the app order of the loader is still `apps`.
     pub fn is_fresh(&self, apps: &[String]) -> bool {
         self.apps == apps && self.manifest.is_fresh() && self.sources.is_fresh()
     }
 
-    /// Template yang sudah dimuat loader beserta mtime-nya.
+    /// The templates that the loader has loaded, with their mtime.
     pub fn sources(&self) -> &SourceFiles {
         &self.sources
     }
 
-    /// Render template `name` dengan konteks `ctx`; kembalikan HTML dan `preload_assets`.
+    /// Renders the template `name` with the context `ctx`; returns the HTML and `preload_assets`.
     pub fn render(&self, name: &str, ctx: Value) -> Result<(String, PreloadAssets), WwwError> {
         let tmpl = self.env.get_template(name)?;
         let captured = tmpl.render_captured(ctx)?;
@@ -507,19 +529,19 @@ impl WwwEnv {
         Ok((captured.output().to_owned(), preload))
     }
 
-    /// `frappe.get_template(path).render()` tanpa konteks (mis. `signup_form_template` di `login.py`).
+    /// `frappe.get_template(path).render()` without a context (e.g. `signup_form_template` in `login.py`).
     pub fn render_bare(&self, name: &str, lang: &str) -> Result<String, WwwError> {
         let tmpl = self.env.get_template(name)?;
         Ok(tmpl.render(minijinja::context! { __karat_lang => lang })?)
     }
 
-    /// Lingkungan untuk site request ini: dari cache per site per proses selama sumbernya tidak berubah
-    /// ([`WwwEnv::is_fresh`]) dan epoch `Www`/`All` tidak naik; selain itu dibangun ulang.
+    /// The environment for the site of this request: from the cache per site per process as long as its sources have
+    /// not changed ([`WwwEnv::is_fresh`]) and the `Www`/`All` epoch has not gone up; otherwise it is rebuilt.
     pub async fn for_ctx(ctx: &mut Ctx) -> Result<Arc<WwwEnv>, FrappeError> {
         let slot = ctx.site.ext.get_or_default::<WwwSlot>();
         let epochs = ctx.site.epochs.clone();
         let Some(paths) = karat_http::ServerPaths::of(ctx) else {
-            return Err(FrappeError::internal("ServerPaths tidak ada di ctx.ext"));
+            return Err(FrappeError::internal("ServerPaths is missing from ctx.ext"));
         };
         let installed = karat_db::globals::installed_apps(&ctx.site, &mut ctx.db).await?;
         let apps = template_apps(&installed);
@@ -529,11 +551,11 @@ impl WwwEnv {
             return Ok(env);
         }
         let stamp = epochs.stamp(CacheKind::Www);
-        let built = build(paths.apps.clone(), paths.assets.clone(), &installed);
+        let built = build(paths.apps.clone(), &paths.assets, &installed);
         let env = match built {
             Ok(env) => Arc::new(env),
             Err(e) => {
-                tracing::error!(error = %e, "lingkungan template www gagal dibuat");
+                tracing::error!(error = %e, "failed to create the www template environment");
                 return Err(e.into_frappe(ctx));
             }
         };
@@ -543,16 +565,20 @@ impl WwwEnv {
     }
 }
 
-/// Bangun [`WwwEnv`] dari direktori proses.
-pub fn build(apps: AppFiles, assets: PathBuf, installed: &[String]) -> Result<WwwEnv, WwwError> {
-    let manifest = Arc::new(AssetManifest::load(&assets)?);
+/// Builds a [`WwwEnv`] from the process sources.
+pub fn build(
+    apps: AppFiles,
+    assets: &AssetSource,
+    installed: &[String],
+) -> Result<WwwEnv, WwwError> {
+    let manifest = Arc::new(AssetManifest::load(assets)?);
     WwwEnv::new(apps, template_apps(installed), manifest)
 }
 
-/// Key tunggal lingkungan di [`WwwSlot`].
+/// The single key of the environment in [`WwwSlot`].
 const WWW_ENV: &str = "www_env";
 
-/// Lingkungan per site (`Site::ext`), L1 ber-epoch [`CacheKind::Www`].
+/// The environment per site (`Site::ext`), an L1 with the epoch [`CacheKind::Www`].
 struct WwwSlot(EpochMap<Arc<WwwEnv>>);
 
 impl Default for WwwSlot {
@@ -561,7 +587,7 @@ impl Default for WwwSlot {
     }
 }
 
-/// `markupsafe.escape(value)`: `str(value)` lalu `& < > " '` di-escape; `Markup` (nilai aman) apa adanya.
+/// `markupsafe.escape(value)`: `str(value)`, then `& < > " '` are escaped; `Markup` (a safe value) stays as it is.
 pub fn markup_escape(v: Value) -> Value {
     if v.is_safe() {
         return v;
@@ -570,7 +596,7 @@ pub fn markup_escape(v: Value) -> Value {
         String::new()
     } else if v.is_none() {
         "None".to_owned()
-    } else if v.kind() == minijinja::value::ValueKind::Bool {
+    } else if v.kind() == ValueKind::Bool {
         if v.is_true() { "True" } else { "False" }.to_owned()
     } else {
         v.to_string()
@@ -579,7 +605,7 @@ pub fn markup_escape(v: Value) -> Value {
 }
 
 /// `jinja_globals.resolve_class(*classes)`.
-fn resolve_class(args: Rest<Value>) -> Value {
+pub(crate) fn resolve_class(args: Rest<Value>) -> Result<Value, Error> {
     let classes: Value = if args.len() == 1 {
         args[0].clone()
     } else {
@@ -588,56 +614,55 @@ fn resolve_class(args: Rest<Value>) -> Value {
     resolve_class_value(&classes)
 }
 
-fn resolve_class_value(classes: &Value) -> Value {
-    if classes.is_none() || classes.is_undefined() {
-        return Value::from("");
-    }
-    if classes.kind() == minijinja::value::ValueKind::Bool && !classes.is_true() {
-        return Value::from("");
-    }
+fn resolve_class_value(classes: &Value) -> Result<Value, Error> {
+    let mut parts = Vec::new();
     match classes.kind() {
-        minijinja::value::ValueKind::Seq => {
-            let parts: Vec<String> = classes
-                .try_iter()
-                .map(|it| it.map(|c| resolve_class_value(&c).to_string()).collect())
-                .unwrap_or_default();
-            Value::from(parts.join(" ").trim().to_owned())
+        ValueKind::None | ValueKind::Undefined => {}
+        ValueKind::Bool if !classes.is_true() => {}
+        ValueKind::Seq => {
+            for class in classes.try_iter()? {
+                parts.push(class_text(&resolve_class_value(&class)?)?);
+            }
         }
-        minijinja::value::ValueKind::Map => {
-            let mut parts = Vec::new();
-            if let Ok(it) = classes.try_iter() {
-                for k in it {
-                    if classes.get_item(&k).is_ok_and(|v| v.is_true()) {
-                        parts.push(k.to_string());
-                    }
+        ValueKind::Map => {
+            for class in classes.try_iter()? {
+                if classes.get_item(&class)?.is_true() {
+                    parts.push(class_text(&class)?);
                 }
             }
-            Value::from(parts.join(" ").trim().to_owned())
         }
-        _ => classes.clone(),
+        _ => return Ok(classes.clone()),
+    }
+    Ok(Value::from(parts.join(" ").trim().to_owned()))
+}
+
+fn class_text(class: &Value) -> Result<String, Error> {
+    match class.as_str() {
+        Some(class) => Ok(class.to_owned()),
+        None => Err(unsupported("resolve_class on content that is not text")),
     }
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// web_block (U4a, rencana M4 S14): `utils/jinja_globals.py:web_block`/`web_blocks` ->
+// web_block (U4a, plan M4 S14): `utils/jinja_globals.py:web_block`/`web_blocks` ->
 // `website/doctype/web_page/web_page.py:get_web_blocks_html` -> `extract_script_and_style_tags`.
 
-/// Template Web Template "Standard Footer" (`website/web_template/standard_footer`, `standard=1`, `type` Footer):
-/// `WebTemplate.get_template(standard=True)` membaca file ini.
+/// The template of the Web Template "Standard Footer" (`website/web_template/standard_footer`, `standard=1`, `type`
+/// Footer): `WebTemplate.get_template(standard=True)` reads this file.
 const STANDARD_FOOTER_TEMPLATE: &str =
     "frappe/website/web_template/standard_footer/standard_footer.html";
 
-/// Script dan style yang sudah dicetak per Web Template selama satu render (`frappe.flags.web_block_scripts` dan
-/// `web_block_styles`, deduplikasi lintas pemanggilan `web_block`).
+/// The scripts and styles already printed per Web Template during one render (`frappe.flags.web_block_scripts` and
+/// `web_block_styles`, deduplicated across `web_block` calls).
 #[derive(Debug, Default)]
 struct WebBlockFlags {
     scripts: Vec<String>,
     styles: Vec<String>,
 }
 
-/// `jinja_globals.web_block(template, values=None, **kwargs)` untuk satu blok. Hanya Web Template "Standard Footer"
-/// (blok `footer` `templates/base.html`) yang di-port; "Standard Navbar" (blok `navbar`, `/login` hanya bila
-/// `show_language_picker`) dan Web Template lain sebagai `navbar_template`/`footer_template` dijawab D-4
+/// `jinja_globals.web_block(template, values=None, **kwargs)` for one block. Only the Web Template "Standard
+/// Footer" (block `footer` of `templates/base.html`) is ported; "Standard Navbar" (block `navbar`, on `/login` only
+/// if `show_language_picker`) and other Web Templates as `navbar_template`/`footer_template` are answered with D-4
 /// (STUB S-WWW-02).
 fn web_block(
     state: &mut State,
@@ -646,11 +671,11 @@ fn web_block(
     kwargs: &[(String, Value)],
 ) -> Result<Value, Error> {
     if template != "Standard Footer" {
-        // STUB S-WWW-02: Web Template selain Standard Footer (Standard Navbar, template kustom).
+        // STUB S-WWW-02: Web Templates other than Standard Footer (Standard Navbar, custom templates).
         return Err(unsupported(format!("web_block {template}")));
     }
-    // `options = {"template": template, "values": values}; options.update(kwargs)`; `doc` Web Page Block dengan
-    // bawaan lalu `doc.update(block)`.
+    // `options = {"template": template, "values": values}; options.update(kwargs)`; `doc` is a Web Page Block with
+    // defaults, then `doc.update(block)`.
     let values = match values {
         Some(v) if !v.is_none() && !v.is_undefined() => v,
         _ => Value::from(IndexMap::<Value, Value>::new()),
@@ -673,8 +698,8 @@ fn web_block(
     for (k, v) in kwargs {
         block.insert(Value::from(k.as_str()), v.clone());
     }
-    // `WebTemplate.render(values)`: `values.update({"values": values})` lalu `frappe.render_template`. Global
-    // Jinja upstream (`frappe`, bahasa render) ikut dari konteks halaman.
+    // `WebTemplate.render(values)`: `values.update({"values": values})`, then `frappe.render_template`. Upstream's
+    // Jinja globals (`frappe`, the render language) come along from the page context.
     let mut ctx: IndexMap<Value, Value> = IndexMap::new();
     if let Ok(it) = values.try_iter() {
         for k in it {
@@ -732,17 +757,17 @@ fn web_block(
     Ok(Value::from(html))
 }
 
-/// `website_settings.py:modify_header_footer_items(items)`: setiap baris Top Bar Item (`top_bar_items` atau
-/// `footer_items`, urut `idx`) diberi `child_items` kosong, lalu setiap baris ber-`parent_label` ditambahkan ke
-/// `child_items` baris pertama (urutan daftar, termasuk baris anak) yang `label`-nya sama. Daftar yang dikembalikan
-/// tetap memuat semua baris. Upstream menautkan objek yang sama (bisa siklus bila `label == parent_label`); di sini
-/// `child_items` anak dipotong di tingkat kedua, cukup untuk template footer dan navbar yang hanya membaca satu dan
-/// dua tingkat.
+/// `website_settings.py:modify_header_footer_items(items)`: every Top Bar Item row (`top_bar_items` or
+/// `footer_items`, ordered by `idx`) gets empty `child_items`, then every row with a `parent_label` is added to
+/// the `child_items` of the first row (list order, child rows included) that has the same `label`. The returned
+/// list still contains all rows. Upstream links the same object (which can be a cycle if `label == parent_label`);
+/// here the `child_items` of a child are cut at the second level, enough for the footer and navbar templates, which
+/// only read one and two levels.
 pub fn modify_header_footer_items(items: &[serde_json::Map<String, Json>]) -> Vec<Json> {
     let label = |m: &serde_json::Map<String, Json>, k: &str| -> Option<Json> {
         m.get(k).filter(|v| !v.is_null()).cloned()
     };
-    // Indeks induk per baris (baris pertama yang label-nya sama dengan parent_label).
+    // The parent index per row (the first row whose label equals parent_label).
     let parent_of: Vec<Option<usize>> = items
         .iter()
         .map(|item| {
@@ -785,7 +810,7 @@ use karat_core::html::soup;
 mod tests {
     use super::*;
 
-    /// Baris Top Bar Item uji (bentuk dict dokumen child upstream).
+    /// A Top Bar Item row for tests (the dict shape of an upstream child document).
     fn tbi(
         i: i64,
         label: &str,
@@ -802,10 +827,10 @@ mod tests {
         v.as_object().cloned().unwrap_or_default()
     }
 
-    /// U4a (S14): `web_block("Standard Footer", values=..., add_container=0, ...)` untuk konteks Website Settings
-    /// berisi (copyright, alamat, logo, `footer_powered`, `footer_items` bergrup, kiri/kanan, induk hilang, tanpa
-    /// URL, label kosong, tujuh anak) sama byte demi byte dengan oracle. Golden: `jinja_globals.web_block` di
-    /// container oracle dengan `modify_header_footer_items` atas `frappe._dict` yang sama (tanpa menulis DB).
+    /// U4a (S14): `web_block("Standard Footer", values=..., add_container=0, ...)` for a filled Website Settings
+    /// context (copyright, address, logo, `footer_powered`, grouped `footer_items`, left/right, missing parent, no
+    /// URL, empty label, seven children) is byte for byte the same as the oracle. Golden: `jinja_globals.web_block` in
+    /// the oracle container with `modify_header_footer_items` on the same `frappe._dict` (without writing to the DB).
     #[test]
     fn web_block_footer_golden_oracle() {
         let apps = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../var/apps");
@@ -815,12 +840,12 @@ mod tests {
             .is_file()
             || !assets.join("assets.json").is_file()
         {
-            eprintln!("var/apps atau var/assets tidak ada (make karat-env), dilewati");
+            eprintln!("var/apps or var/assets does not exist (make karat-env), skipped");
             return;
         }
         let www = build(
             AppFiles::new(apps),
-            assets,
+            &assets.into(),
             &["frappe".into(), "karat_fixtures".into()],
         )
         .unwrap();
@@ -936,10 +961,11 @@ mod tests {
         }
     }
 
-    /// Review G3 C-1: web block Standard Footer dengan `footer_address` bersarang 20.000 tingkat (Website Settings
-    /// `address`) dirender di thread bertumpukan 2 MiB (worker tokio bawaan; sebelum perbaikan abort pada 5.000).
+    /// Review G3 C-1: the Standard Footer web block with a `footer_address` nested 20,000 levels deep (Website Settings
+    /// `address`) is rendered in a thread with a 2 MiB stack (the tokio worker default; before the fix it aborted at
+    /// 5,000).
     #[test]
-    fn web_block_footer_alamat_bersarang_dalam() {
+    fn web_block_footer_deeply_nested_address() {
         let apps = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../var/apps");
         let assets = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../var/assets");
         if !apps
@@ -947,7 +973,7 @@ mod tests {
             .is_file()
             || !assets.join("assets.json").is_file()
         {
-            eprintln!("var/apps atau var/assets tidak ada (make karat-env), dilewati");
+            eprintln!("var/apps or var/assets does not exist (make karat-env), skipped");
             return;
         }
         let html = std::thread::Builder::new()
@@ -955,7 +981,7 @@ mod tests {
             .spawn(move || {
                 let www = build(
                     AppFiles::new(apps),
-                    assets,
+                    &assets.into(),
                     &["frappe".into(), "karat_fixtures".into()],
                 )
                 .unwrap();
@@ -990,10 +1016,10 @@ mod tests {
         assert!(html.ends_with("</footer>"));
     }
 
-    /// `modify_header_footer_items`: anak ditautkan ke baris pertama berlabel sama (termasuk baris anak lain),
-    /// semua baris tetap di daftar, `child_items` kosong untuk baris tanpa anak.
+    /// `modify_header_footer_items`: children are linked to the first row with the same label (other child rows
+    /// included), all rows stay in the list, `child_items` is empty for rows without children.
     #[test]
-    fn header_footer_items_bertingkat() {
+    fn nested_header_footer_items() {
         let rows = vec![
             tbi(1, "A", None, None, 0, 0),
             tbi(2, "B", Some("A"), None, 0, 0),
@@ -1010,7 +1036,7 @@ mod tests {
     }
 
     #[test]
-    fn icons_html_persis() {
+    fn icons_html_exact() {
         assert_eq!(
             icons_html("/a.svg"),
             "<script type=\"text/javascript\">fetch(`/a.svg?v=${window._version_number}`, {credentials: \"same-origin\"}).then((r) => r.text()).then((svg) => {let c = document.getElementById(\"all-symbols\"); c.insertAdjacentHTML(\"beforeend\", svg);});</script>"
@@ -1018,19 +1044,20 @@ mod tests {
     }
 
     #[test]
-    fn resolve_class_seperti_jinja_globals() {
+    fn resolve_class_like_jinja_globals() {
         let v = Value::from(Serde(
             serde_json::json!([{"a": true, "b": false, "c": 1}, "x"]),
         ));
-        assert_eq!(resolve_class(Rest(vec![v])).to_string(), "a c x");
-        assert_eq!(resolve_class(Rest(vec![Value::from(())])).to_string(), "");
-        assert_eq!(resolve_class(Rest(vec![Value::from("k")])).to_string(), "k");
+        let text = |v: Value| resolve_class(Rest(vec![v])).map(|v| v.to_string());
+        assert_eq!(text(v).unwrap(), "a c x");
+        assert_eq!(text(Value::from(())).unwrap(), "");
+        assert_eq!(text(Value::from("k")).unwrap(), "k");
     }
 
-    /// Template yang sudah dimuat dicatat beserta mtime-nya; mtime berubah atau file hilang = tidak segar
-    /// (padanan `uptodate()` Jinja2 `auto_reload`).
+    /// Loaded templates are recorded with their mtime; a changed mtime or a missing file = not fresh
+    /// (counterpart of `uptodate()` of Jinja2 `auto_reload`).
     #[test]
-    fn sumber_template_dicatat_dan_diperiksa() {
+    fn template_sources_recorded_and_checked() {
         let root = std::env::temp_dir().join(format!("karat-www-src-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let dir = root.join("app_x/app_x/templates");
@@ -1052,7 +1079,7 @@ mod tests {
             load(&files, &sources, &apps, "templates/nope.html").unwrap(),
             None
         );
-        assert_eq!(sources.len(), 1, "path sama dicatat sekali");
+        assert_eq!(sources.len(), 1, "the same path is recorded once");
         assert!(sources.is_fresh());
         std::fs::File::options()
             .write(true)
@@ -1065,7 +1092,7 @@ mod tests {
     }
 
     #[test]
-    fn template_apps_dari_belakang() {
+    fn template_apps_from_the_back() {
         assert_eq!(
             template_apps(&["frappe".into(), "karat_fixtures".into()]),
             ["karat_fixtures", "frappe"]

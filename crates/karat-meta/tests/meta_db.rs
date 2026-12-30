@@ -1,14 +1,14 @@
-//! Meta dari DB nyata dibandingkan byte demi byte dengan keluaran oracle (`get_meta_bundle`, orjson), plus
-//! `get_parent_dt` dan user settings (FR-META-1, FR-META-4).
+//! Meta from a real DB compared byte for byte with the oracle output (`get_meta_bundle`, orjson), plus
+//! `get_parent_dt` and user settings (FR-META-1, FR-META-4).
 //!
-//! Butuh DB pribadi berisi snapshot dan source app di `var/apps` (`make karat-env`), bukan `karat_dev`:
+//! Needs a private DB with the snapshot and the app sources in `var/apps` (`make karat-env`), not `karat_dev`:
 //!
 //! ```text
 //! KARAT_DB=karat_s4 KARAT_SITES_DIR=var/sites-s4 scripts/karat-env.sh
 //! KARAT_TEST_SITES=$PWD/var/sites-s4 cargo test -p karat-meta --test meta_db
 //! ```
 //!
-//! Tanpa `KARAT_TEST_SITES` (atau tanpa `var/apps`) uji ini dilewati. Fixture dibangkitkan dengan
+//! Without `KARAT_TEST_SITES` (or without `var/apps`) these tests are skipped. The fixtures are generated with
 //! `tests/data/gen_bundle_fixtures.py`.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
@@ -30,7 +30,7 @@ async fn ctx() -> Option<Ctx> {
     let sites = std::env::var("KARAT_TEST_SITES").ok()?;
     let apps = repo_root().join("var/apps");
     if !apps.join("frappe/frappe/modules.txt").exists() {
-        eprintln!("var/apps tidak ada, dilewati");
+        eprintln!("var/apps does not exist, skipped");
         return None;
     }
     let sites = karat_db::Sites::new(PathBuf::from(sites));
@@ -45,12 +45,12 @@ async fn ctx() -> Option<Ctx> {
         ss,
     );
     ctx.set_user("Administrator", Some("System User".into()));
-    // Kanban dan `masked_fields` form meta lewat `PermBridge` (dipasang pipeline di produksi).
+    // Kanban and `masked_fields` of form meta through `PermBridge` (installed by the pipeline in production).
     ctx.ext
         .insert(Arc::new(karat_perm::Bridge) as Arc<dyn karat_http::PermBridge>);
     ctx.ext.insert(Arc::new(ServerPaths {
         apps: AppFiles::new(apps),
-        assets: repo_root().join("var/assets"),
+        assets: repo_root().join("var/assets").into(),
         sites: PathBuf::new(),
     }));
     Some(ctx)
@@ -64,9 +64,9 @@ fn fixture(name: &str) -> String {
 }
 
 #[tokio::test]
-async fn meta_bundle_sama_dengan_oracle() {
+async fn meta_bundle_matches_oracle() {
     let Some(mut ctx) = ctx().await else {
-        eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+        eprintln!("KARAT_TEST_SITES is not set, skipped");
         return;
     };
     for name in [
@@ -88,25 +88,29 @@ async fn meta_bundle_sama_dengan_oracle() {
                 .unwrap_or(got.len().min(want.len()));
             let lo = at.saturating_sub(80);
             panic!(
-                "{name}: beda di byte {at}\nkarat:  {}\noracle: {}",
+                "{name}: differs at byte {at}\nkarat:  {}\noracle: {}",
                 got.get(lo..(at + 80).min(got.len())).unwrap_or(""),
                 want.get(lo..(at + 80).min(want.len())).unwrap_or("")
             );
         }
-        // Kedua kalinya dari cache form meta: hasil sama.
+        // The second time from the form meta cache: same result.
         let again = karat_meta::get_meta_bundle(&mut ctx, name).await.unwrap();
-        assert_eq!(orjson_dumps(&Json::Array(again)), want, "{name} dari cache");
+        assert_eq!(
+            orjson_dumps(&Json::Array(again)),
+            want,
+            "{name} from the cache"
+        );
     }
     ctx.db.rollback_and_chain().await.unwrap();
 }
 
 #[tokio::test]
-async fn meta_dan_parent_dt() {
+async fn meta_and_parent_dt() {
     let Some(mut ctx) = ctx().await else {
         return;
     };
     let meta = karat_meta::get_meta(&mut ctx, "kt simple").await.unwrap();
-    // Nama dari DB (kolasi tidak peka huruf).
+    // Name from the DB (case-insensitive collation).
     assert_eq!(meta.name, "KT Simple");
     assert_eq!(meta.fields.len(), 10);
     assert_eq!(
@@ -126,7 +130,7 @@ async fn meta_dan_parent_dt() {
             .unwrap(),
         "KT Parent"
     );
-    // DocField Table terbaru yang menunjuk Has Role (creation DESC).
+    // The newest Table DocField that points to Has Role (creation DESC).
     assert_eq!(
         karat_meta::get_parent_dt(&mut ctx, "Has Role")
             .await
@@ -143,7 +147,7 @@ async fn meta_dan_parent_dt() {
     let err = karat_meta::get_meta(&mut ctx, "KT Nope").await.unwrap_err();
     assert_eq!(err.to_string(), "DocType KT Nope not found");
 
-    // Special doctype: tanpa is_large_table, custom field DocPerm-impersonate tetap ada.
+    // Special doctype: without is_large_table, the custom field DocPerm-impersonate is still there.
     let docperm = karat_meta::get_meta(&mut ctx, "DocPerm").await.unwrap();
     assert_eq!(docperm.is_large_table, None);
     assert!(docperm.get_field("impersonate").unwrap().is_custom_field());
@@ -157,7 +161,7 @@ async fn user_settings_merge_in_process() {
     };
     use karat_meta::user_settings::{HASH, get_user_settings, save};
     let dt = "karat-meta-uji-user-settings";
-    // Hash `_user_settings` ada di Redis Karat (S13): buang sisa run sebelumnya.
+    // The hash `_user_settings` is in the Karat Redis (S13): drop what an earlier run left.
     let field = format!("{dt}::Administrator");
     ctx.site.cache.hdel(HASH, &[&field]).await.unwrap();
     assert_eq!(get_user_settings(&mut ctx, dt, false).await.unwrap(), "{}");
@@ -185,11 +189,11 @@ async fn user_settings_merge_in_process() {
     ctx.db.rollback_and_chain().await.unwrap();
 }
 
-/// Kustomisasi (Custom Field, Property Setter, Custom DocPerm) di dalam transaksi uji yang di-rollback: tidak
-/// ada perubahan permanen di DB. Oracle tidak punya baris kustomisasi, jadi hasilnya diperiksa terhadap aturan
-/// `Meta.process` (meta §2.1-§2.2), bukan fixture.
+/// Customisations (Custom Field, Property Setter, Custom DocPerm) inside a test transaction that is rolled back: no
+/// permanent change in the DB. The oracle has no customisation rows, so the result is checked against the rules of
+/// `Meta.process` (meta §2.1-§2.2), not against a fixture.
 #[tokio::test]
-async fn kustomisasi_dalam_transaksi() {
+async fn customization_in_transaction() {
     let Some(mut ctx) = ctx().await else {
         return;
     };
@@ -231,7 +235,7 @@ async fn kustomisasi_dalam_transaksi() {
     let keys: Vec<&str> = cf_json.keys().map(String::as_str).collect();
     assert_eq!(keys.first(), Some(&"doctype"));
     assert_eq!(cf_json["doctype"], "DocField");
-    // Kolom khusus DocField (mis. `in_filter`) tidak ada di Custom Field: diisi None lalu absen.
+    // Columns that only DocField has (e.g. `in_filter`) do not exist in Custom Field: filled with None and then absent.
     assert!(!cf_json.contains_key("in_filter"));
     assert_eq!(
         &keys[keys.len() - 4..],
@@ -242,7 +246,7 @@ async fn kustomisasi_dalam_transaksi() {
         meta.get_field("title").unwrap().get_str("label"),
         Some("Judul")
     );
-    // Property Setter level DocType pada kolom yang ada: diganti di tempat, tipe dari `cast`.
+    // DocType-level Property Setter on an existing column: replaced in place, type from `cast`.
     assert_eq!(meta.get_str("sort_order"), Some("ASC"));
     assert_eq!(
         meta.attrs.get("quick_entry"),
@@ -250,12 +254,12 @@ async fn kustomisasi_dalam_transaksi() {
     );
     assert!(meta.extra_attrs.is_empty());
 
-    // Custom DocPerm mengganti seluruh permissions.
+    // Custom DocPerm replaces all permissions.
     assert_eq!(meta.permissions.len(), 1);
     assert_eq!(meta.permissions[0].doctype, "Custom DocPerm");
     assert_eq!(meta.permissions[0].get_str("role"), Some("KT User"));
 
     ctx.db.rollback_and_chain().await.unwrap();
-    // Cache diisi meta kustom oleh `get_meta_uncached`; bersihkan supaya uji lain melihat meta asli.
+    // `get_meta_uncached` filled the cache with customised meta; clear it so that other tests see the original meta.
     karat_meta::clear_cache(&ctx.site, None);
 }

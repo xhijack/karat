@@ -1,7 +1,7 @@
-# Pasangan read/fields/edge_keywords (temuan review M2 QRY2-3): field diawali kata kunci SQL yang hasil
-# `sql_metadata.Parser(...).columns`-nya tidak seragam (oracle 8 Des 2026: kata kunci beruntun dan SELECT di depan
-# fungsi/daftar berkoma, BINARY/XOR + backtick, kata kunci sendirian berspasi, FETCH + alias, STRAIGHT_JOIN AttributeError). Karat
-# menjawab D-4 S-QUERY-03 (M4) alih-alih error karangan; skenario ini merekam cabang oracle.
+# Counterpart of read/fields/edge_keywords (M2 review finding QRY2-3): fields that start with an SQL keyword whose
+# `sql_metadata.Parser(...).columns` result is not uniform (oracle 8 Dec 2026: consecutive keywords and SELECT before a
+# function/comma list, BINARY/XOR + backtick, a lone keyword with spaces, FETCH + alias, STRAIGHT_JOIN AttributeError).
+# Karat answers D-4 S-QUERY-03 (M4) instead of a made-up error; this scenario records the oracle branches.
 name: read/fields/edge_keywords_irregular
 as: user_limited@example.com
 milestone: M4
@@ -10,14 +10,14 @@ headers:
   X-Frappe-CMD: ""
   X-Requested-With: XMLHttpRequest
 steps:
-  - name: kata kunci beruntun
+  - name: consecutive keywords
     request:
       method: GET
       path: /api/resource/KT%20Simple
       query: { fields: '["distinct distinct status"]', limit_page_length: "1" }
     expect_same: [status, error_shape, body]
 
-  - name: distinct lalu select
+  - name: distinct then select
     request:
       method: GET
       path: /api/resource/KT%20Simple
@@ -31,7 +31,7 @@ steps:
       query: { fields: '["binary `status`"]', limit_page_length: "1" }
     expect_same: [status, error_shape, body]
 
-  - name: distinct sendirian berspasi
+  - name: distinct alone with a space
     request:
       method: GET
       path: /api/resource/KT%20Simple
@@ -45,21 +45,21 @@ steps:
       query: { fields: '["xor `status`"]', limit_page_length: "1" }
     expect_same: [status, error_shape, body]
 
-  - name: fetch beralias
+  - name: fetch with an alias
     request:
       method: GET
       path: /api/resource/KT%20Simple
       query: { fields: '["fetch status as s"]', limit_page_length: "1" }
     expect_same: [status, error_shape, body]
 
-  - name: select fungsi
+  - name: select function
     request:
       method: GET
       path: /api/resource/KT%20Simple
       query: { fields: '["select sum(qty)"]', limit_page_length: "1" }
     expect_same: [status, error_shape, body]
 
-  - name: select di daftar berkoma
+  - name: select in a comma-separated list
     request:
       method: GET
       path: /api/resource/KT%20Simple

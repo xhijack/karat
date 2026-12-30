@@ -1,8 +1,9 @@
-# Customize Form atas DocType child (plan.md 3.2 S16): `fetch_to_customize` `istable` (`KT Customize Row`), Custom
-# Field di child (`add_custom_field`, `updatedb` tabel child), Property Setter `in_list_view`/`columns`/`reqd` dan
-# `editable_grid` (properti DocType), dokumen induk `KT Customize` dengan baris yang memakai field baru dan `reqd` baru,
-# lalu Custom Field fixture `custom_row_note` di `KT Customized Row`: ubah label dan bold (`update_in_custom_field`:
-# `custom_field.db_update()`, `insert_after`), lalu dibuang (`delete_custom_fields`, Permission Log "Removed").
+# Customize Form on a child DocType (plan.md 3.2 S16): `fetch_to_customize` `istable` (`KT Customize Row`), a Custom
+# Field in the child (`add_custom_field`, `updatedb` of the child table), Property Setters
+# `in_list_view`/`columns`/`reqd` and `editable_grid` (a DocType property), a parent document `KT Customize` with rows
+# that use the new field and the new `reqd`, then the fixture Custom Field `custom_row_note` in `KT Customized Row`:
+# change the label and bold (`update_in_custom_field`: `custom_field.db_update()`, `insert_after`), then remove it
+# (`delete_custom_fields`, Permission Log "Removed").
 name: write/customize/child_table
 as: Administrator
 milestone: M5
@@ -23,7 +24,7 @@ steps:
           {"name": "Customize Form", "doctype": "Customize Form", "__unsaved": 1, "doc_type": "KT Customize Row"}
     expect_same: [status, body]
 
-  - name: "KT Customize Row: Custom Field dan Property Setter"
+  - name: "KT Customize Row: Custom Field and Property Setter"
     request:
       method: POST
       path: /api/method/run_doc_method
@@ -42,13 +43,13 @@ steps:
       - { table: tabProperty Setter, where: "doc_type = 'KT Customize Row'" }
       - { table: tabPermission Log, where: "for_document = 'KT Customize Row'" }
 
-  - name: getdoctype KT Customize dengan child ber-Custom Field
+  - name: getdoctype KT Customize with a child that has a Custom Field
     request:
       method: GET
       path: "/api/method/frappe.desk.form.load.getdoctype?doctype=KT%20Customize"
     expect_same: [status, body]
 
-  - name: induk dengan baris memakai field baru
+  - name: parent with a row that uses the new field
     request:
       method: POST
       path: "/api/resource/KT Customize"
@@ -59,7 +60,7 @@ steps:
     db_check:
       - { table: tabKT Customize Row, where: "parent = '${n}'" }
 
-  - name: baris tanpa item ditolak (reqd Property Setter)
+  - name: row without item rejected (reqd Property Setter)
     request:
       method: POST
       path: "/api/resource/KT Customize"
@@ -67,13 +68,13 @@ steps:
       json: { title: "${t}-2", rows: [{ qty: 1 }] }
     expect_same: [status, body]
 
-  - name: getdoc induk
+  - name: getdoc parent
     request:
       method: GET
       path: "/api/method/frappe.desk.form.load.getdoc?doctype=KT%20Customize&name=${n}"
     expect_same: [status, body]
 
-  - name: "KT Customized Row: ubah Custom Field custom_row_note"
+  - name: "KT Customized Row: change Custom Field custom_row_note"
     request:
       method: POST
       path: /api/method/run_doc_method
@@ -91,7 +92,7 @@ steps:
       - { table: tabCustom Field, where: "dt = 'KT Customized Row'" }
       - { table: tabPermission Log, where: "for_document = 'KT Customized Row'" }
 
-  - name: "KT Customized Row: buang custom_row_note"
+  - name: "KT Customized Row: remove custom_row_note"
     request:
       method: POST
       path: /api/method/run_doc_method
@@ -108,7 +109,7 @@ steps:
       - { table: tabCustom Field, where: "dt = 'KT Customized Row'" }
       - { table: tabPermission Log, where: "for_document = 'KT Customized Row'" }
 
-  - name: getdoc kt5-customized-1 tanpa custom_row_note
+  - name: getdoc kt5-customized-1 without custom_row_note
     request:
       method: GET
       path: "/api/method/frappe.desk.form.load.getdoc?doctype=KT%20Customized&name=kt5-customized-1"

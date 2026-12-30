@@ -1,22 +1,22 @@
-//! Antrean efek setelah commit/rollback (M3-D4, gaps G7): padanan `frappe.db.after_commit`/`after_rollback`
-//! (`database/database.py` 132–133, `commit` 1232–1279, `utils/callbacks.py:CallbackManager`) dan
+//! Queue of effects after commit/rollback (M3-D4, gaps G7): the equivalent of `frappe.db.after_commit`/`after_rollback`
+//! (`database/database.py` 132–133, `commit` 1232–1279, `utils/callbacks.py:CallbackManager`) and
 //! `frappe.enqueue(..., enqueue_after_commit=True)`.
 //!
-//! Antrean menempel ke [`crate::Tx`]: [`crate::Tx::commit_and_chain`] memindahkan antrean tertunda ke daftar "siap",
-//! [`crate::Tx::rollback_and_chain`] membuangnya (dan menyiapkan item [`AfterRollback`]). Akibatnya commit/rollback di
-//! tengah handler (`delete_bulk`, login, CSRF `/desk`) otomatis benar: item yang sudah commit tetap jalan, item yang
-//! di-rollback hilang. Daftar siap dijalankan runner `karat-http` (`after_commit.rs`) sebelum respons dikirim:
-//! `Invalidate` dan `Job` (DEV-29), aksi berkas `Fs` (M4-D9), `Realtime` lewat `RealtimeSink` (penerbit Redis
-//! `karat-realtime` S12; tanpa pendaftaran, di uji, dibuang).
+//! The queue is attached to [`crate::Tx`]: [`crate::Tx::commit_and_chain`] moves the pending queue to the "ready" list,
+//! [`crate::Tx::rollback_and_chain`] discards it (and readies the [`AfterRollback`] items). So a commit/rollback in the
+//! middle of a handler (`delete_bulk`, login, CSRF `/desk`) is correct by itself: items already committed still run,
+//! items rolled back are gone. The `karat-http` runner (`after_commit.rs`) runs the ready list before the response is
+//! sent: `Invalidate` and `Job` (DEV-29), file actions `Fs` (M4-D9), `Realtime` through `RealtimeSink` (the Redis
+//! publisher of `karat-realtime`, S12; dropped when none is registered, as in tests).
 //!
-//! Kontrak M4 (M4-D1, rencana M4 S1):
+//! M4 contract (M4-D1, M4 plan S1):
 //!
-//! - [`FsUndo`]: aksi berkas `File.on_rollback` (`core/doctype/file/file.py` 328-360) sebagai
-//!   [`AfterRollback::Fs`]; saat rollback menjadi [`AfterCommit::Fs`] yang dijalankan runner. Juga boleh diantre
-//!   langsung sebagai [`AfterCommit::Fs`] untuk aksi berkas setelah commit yang tidak butuh DB.
-//! - [`AfterCommitFlush`] dan `Ctx::flush_after_commit` (M4-D10): titik flush item siap di setiap commit tengah
-//!   handler (`database.py:Database.commit` 1224-1243 menjalankan `after_commit` di setiap commit). Bawaan no-op; S12
-//!   mengisi badannya, S9 memanggilnya di `delete_bulk`.
+//! - [`FsUndo`]: the file actions of `File.on_rollback` (`core/doctype/file/file.py` 328-360) as
+//!   [`AfterRollback::Fs`]; on rollback they become [`AfterCommit::Fs`], which the runner runs. May also be queued
+//!   directly as [`AfterCommit::Fs`] for file actions after commit that do not need the DB.
+//! - [`AfterCommitFlush`] and `Ctx::flush_after_commit` (M4-D10): the point that flushes ready items at every commit in
+//!   the middle of a handler (`database.py:Database.commit` 1224-1243 runs `after_commit` at every commit),
+//!   called for example in `delete_bulk`.
 
 use crate::BoxFuture;
 use crate::cache::Invalidation;
@@ -28,12 +28,12 @@ use std::borrow::Cow;
 use std::fmt;
 use std::path::PathBuf;
 
-/// Badan job: berjalan dengan `Ctx` baru (transaksi baru) milik runner.
+/// Job body: runs with a new `Ctx` (new transaction) owned by the runner.
 pub type JobFn =
     Box<dyn for<'a> FnOnce(&'a mut Ctx) -> BoxFuture<'a, FrappeResult<()>> + Send + Sync>;
 
-/// Job yang upstream enqueue setelah commit (mis. `frappe.model.delete_doc.delete_dynamic_links`). Karat
-/// menjalankannya sinkron setelah commit, sebelum respons, di transaksi baru (DEV-29).
+/// A job that upstream enqueues after commit (e.g. `frappe.model.delete_doc.delete_dynamic_links`). Karat runs it
+/// synchronously after commit, before the response, in a new transaction (DEV-29).
 pub struct Job {
     method: Cow<'static, str>,
     user: String,
@@ -41,8 +41,8 @@ pub struct Job {
 }
 
 impl Job {
-    /// `method`: path upstream (untuk log); `user`: user yang meng-enqueue (`frappe.enqueue(..., user=
-    /// frappe.session.user)`), job berjalan sebagai user ini.
+    /// `method`: the upstream path (for logs); `user`: the user who enqueues (`frappe.enqueue(..., user=
+    /// frappe.session.user)`), the job runs as this user.
     pub fn new<F>(method: impl Into<Cow<'static, str>>, user: impl Into<String>, run: F) -> Self
     where
         F: for<'a> FnOnce(&'a mut Ctx) -> BoxFuture<'a, FrappeResult<()>> + Send + Sync + 'static,
@@ -76,8 +76,8 @@ impl fmt::Debug for Job {
     }
 }
 
-/// `frappe.publish_realtime(..., after_commit=True)` (`realtime/__init__.py`). Diterbitkan runner lewat
-/// `karat_http::bridge::RealtimeSink::emit` (penerbit Redis S12; tanpa pendaftaran dibuang).
+/// `frappe.publish_realtime(..., after_commit=True)` (`realtime/__init__.py`). The runner publishes it through
+/// `karat_http::bridge::RealtimeSink::emit` (Redis publisher S12; dropped when none is registered).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Realtime {
     pub event: String,
@@ -88,56 +88,56 @@ pub struct Realtime {
     pub docname: Option<String>,
 }
 
-/// Invalidasi cache setelah transaksi selesai.
+/// Cache invalidation after the transaction ends.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Invalidate {
-    /// M2-D4: naikkan epoch L1 jenis ini di proses ini, lalu publish ke kanal `<db>|karat:invalidate`.
+    /// M2-D4: bump the L1 epoch of this kind in this process, then publish to the channel `<db>|karat:invalidate`.
     Bus(Invalidation),
-    /// `frappe.cache.delete_value(keys)`: hapus kunci Redis site (tanpa prefix `<db>|`).
+    /// `frappe.cache.delete_value(keys)`: delete Redis keys of the site (without the `<db>|` prefix).
     Keys(Vec<String>),
-    /// Pengulangan `frappe.cache_manager.clear_user_cache(user)` (`cache_manager.py` 92-106) sesudah commit dan
-    /// sesudah rollback (M5-D11 a); `None` = semua user (`clear_user_cache()` tanpa argumen, `clear_user_cache_all`).
-    /// Dijalankan runner `karat-http` lewat `after_commit_cache::clear_user_cache` (badan S7).
+    /// Repeat of `frappe.cache_manager.clear_user_cache(user)` (`cache_manager.py` 92-106) after commit and
+    /// after rollback (M5-D11 a); `None` = all users (`clear_user_cache()` without arguments, `clear_user_cache_all`).
+    /// The `karat-http` runner runs it through `after_commit_cache::clear_user_cache` (body in S7).
     UserCache(Option<String>),
-    /// Pengulangan `frappe.cache_manager.clear_doctype_cache(doctype)` (`cache_manager.py` 132-144) sesudah commit
-    /// dan sesudah rollback (M5-D11 a); `None` = semua DocType. Lewat `after_commit_cache::clear_doctype_cache`
-    /// (badan S7).
+    /// Repeat of `frappe.cache_manager.clear_doctype_cache(doctype)` (`cache_manager.py` 132-144) after commit
+    /// and after rollback (M5-D11 a); `None` = all DocTypes. Through `after_commit_cache::clear_doctype_cache`
+    /// (body in S7).
     DoctypeCache(Option<String>),
 }
 
-/// Aksi berkas yang mengembalikan disk ke keadaan sebelum transaksi (`File.on_rollback`,
-/// `core/doctype/file/file.py` 328-360; M4-D9, files.md 7.1 butir 5). Dijalankan runner `karat-http` secara sinkron
-/// sebelum respons, urut antrean; kegagalan hanya dicatat, seperti callback yang gagal di
-/// `database.py:run_after_transaction_callbacks` (transaksi sudah selesai, respons tidak berubah).
+/// File action that puts the disk back to its state before the transaction (`File.on_rollback`,
+/// `core/doctype/file/file.py` 328-360; M4-D9, files.md 7.1 item 5). The `karat-http` runner runs it synchronously
+/// before the response, in queue order; a failure is only logged, like a failed callback in
+/// `database.py:run_after_transaction_callbacks` (the transaction is over, the response does not change).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FsUndo {
-    /// `flags.new_file`: berkas yang baru ditulis dihapus (`_delete_file_on_disk` -> `delete_file`: hanya bila ada,
-    /// berkas yang sudah hilang bukan galat).
+    /// `flags.new_file`: the file just written is deleted (`_delete_file_on_disk` -> `delete_file`: only if it exists,
+    /// a file that is already gone is not an error).
     Remove(PathBuf),
-    /// `flags.original_content`: isi lama ditulis ulang (`open(path, "wb+")`, `write`, `os.fsync`).
+    /// `flags.original_content`: the old content is written back (`open(path, "wb+")`, `write`, `os.fsync`).
     Restore { path: PathBuf, bytes: Vec<u8> },
-    /// `flags.original_path`: pemindahan publik/privat dibatalkan, `shutil.move(new, old)` (`from` = path baru,
-    /// `to` = path lama).
+    /// `flags.original_path`: the public/private move is undone, `shutil.move(new, old)` (`from` = new path,
+    /// `to` = old path).
     Move { from: PathBuf, to: PathBuf },
 }
 
-/// Item yang dijalankan setelah commit.
+/// Item that runs after commit.
 #[derive(Debug)]
 pub enum AfterCommit {
     Realtime(Realtime),
-    /// Callback in-process sesudah commit (DEV-29; `frappe.db.after_commit.add(fn)`). Tetap ada di M5 supaya
-    /// pemakainya tidak disentuh di gelombang 1 (M5-D1 a); job antrean nyata memakai [`AfterCommit::Enqueue`].
+    /// In-process callback after commit (DEV-29; `frappe.db.after_commit.add(fn)`). Still present in M5 so that
+    /// its users are not touched in wave 1 (M5-D1 a); real queue jobs use [`AfterCommit::Enqueue`].
     Job(Job),
-    /// `frappe.enqueue(..., enqueue_after_commit=True)` (`background_jobs.py:enqueue` langkah 13, M5-D1 a): envelope
-    /// yang sudah divalidasi saat enqueue dipanggil, didorong ke antrean sesudah commit tanpa cek ulang (V1); dibuang
-    /// saat rollback. Runner `karat-http` meneruskannya ke `after_commit_jobs::push_after_commit` (badan S5).
+    /// `frappe.enqueue(..., enqueue_after_commit=True)` (`background_jobs.py:enqueue` step 13, M5-D1 a): an envelope
+    /// that was validated when enqueue was called, pushed to the queue after commit without another check (V1); dropped
+    /// on rollback. The `karat-http` runner passes it to `after_commit_jobs::push_after_commit` (body in S5).
     Enqueue(JobEnvelope),
     Invalidate(Invalidate),
-    /// Aksi berkas (M4-D9): hasil [`AfterRollback::Fs`] saat rollback, atau aksi berkas setelah commit.
+    /// File action (M4-D9): the result of [`AfterRollback::Fs`] on rollback, or a file action after commit.
     Fs(FsUndo),
 }
 
-/// Item yang dijalankan setelah rollback (`frappe.db.after_rollback`, mis. `cache_manager.clear_doctype_cache`,
+/// Item that runs after rollback (`frappe.db.after_rollback`, e.g. `cache_manager.clear_doctype_cache`,
 /// `File.on_rollback`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AfterRollback {
@@ -155,20 +155,19 @@ impl From<AfterRollback> for AfterCommit {
     }
 }
 
-/// Penjalan item siap di setiap commit tengah handler (M4-D10): `database.py:Database.commit` (1224-1243) menjalankan
-/// `after_commit` tepat setelah `COMMIT`, sehingga `progress` dan `list_update` `delete_bulk` berselang-seling seperti
-/// oracle. Dipasang pipeline `karat-http` di `ctx.ext` sebagai `Arc<dyn AfterCommitFlush>` dan dipanggil lewat
-/// `Ctx::flush_after_commit` sesudah `ctx.db.commit_and_chain()`.
+/// Runner of ready items at every commit in the middle of a handler (M4-D10): `database.py:Database.commit` (1224-1243)
+/// runs `after_commit` right after `COMMIT`, so the `progress` and `list_update` events of `delete_bulk` alternate as
+/// on the oracle. The `karat-http` pipeline installs it in `ctx.ext` as `Arc<dyn AfterCommitFlush>`, and it is called
+/// through `Ctx::flush_after_commit` after `ctx.db.commit_and_chain()`.
 ///
-/// Implementasi bawaan (`karat_http::after_commit::CommitFlush`, gelombang 1) no-op: item siap tetap dijalankan
-/// runner di akhir request. S12 mengisi badannya (item `Realtime` dan `Invalidate` yang sudah siap diterbitkan saat
-/// itu; `Job` tetap di akhir request, DEV-29). Kegagalan dicatat, tidak dilempar
+/// The implementation is `karat_http::after_commit::CommitFlush`: every ready item runs at that moment, except that
+/// `Job` stays at the end of the request (DEV-29; in a job `Ctx` it runs too). Failures are logged, not raised
 /// (`database.py:run_after_transaction_callbacks`).
 pub trait AfterCommitFlush: Send + Sync + 'static {
     fn flush<'a>(&'a self, ctx: &'a mut Ctx) -> BoxFuture<'a, ()>;
 }
 
-/// Antrean per transaksi request: tertunda (menunggu commit/rollback) dan siap (menunggu runner).
+/// Queue per request transaction: pending (waiting for commit/rollback) and ready (waiting for the runner).
 #[derive(Debug, Default)]
 pub struct AfterCommitQueue {
     pending: Vec<AfterCommit>,
@@ -177,35 +176,36 @@ pub struct AfterCommitQueue {
 }
 
 impl AfterCommitQueue {
-    /// `frappe.db.after_commit.add(..)`: tertunda sampai commit berikutnya.
+    /// `frappe.db.after_commit.add(..)`: pending until the next commit.
     pub fn push(&mut self, item: AfterCommit) {
         self.pending.push(item);
     }
 
-    /// `frappe.db.after_rollback.add(..)`: tertunda sampai rollback berikutnya.
+    /// `frappe.db.after_rollback.add(..)`: pending until the next rollback.
     pub fn push_rollback(&mut self, item: AfterRollback) {
         self.pending_rollback.push(item);
     }
 
-    /// Commit berhasil: tertunda menjadi siap (urutan sisip), callback rollback dibuang (`after_rollback.reset()`).
+    /// Commit succeeded: pending becomes ready (insertion order), rollback callbacks are discarded
+    /// (`after_rollback.reset()`).
     pub fn on_commit(&mut self) {
         self.ready.append(&mut self.pending);
         self.pending_rollback.clear();
     }
 
-    /// Rollback (atau commit gagal): tertunda dibuang (`after_commit.reset()`), callback rollback menjadi siap.
+    /// Rollback (or failed commit): pending is discarded (`after_commit.reset()`), rollback callbacks become ready.
     pub fn on_rollback(&mut self) {
         self.pending.clear();
         self.ready
             .extend(self.pending_rollback.drain(..).map(AfterCommit::from));
     }
 
-    /// Ambil semua item siap (FIFO).
+    /// Take all ready items (FIFO).
     pub fn take_ready(&mut self) -> Vec<AfterCommit> {
         std::mem::take(&mut self.ready)
     }
 
-    /// Item tertunda (commit dan rollback).
+    /// Pending items (commit and rollback).
     pub fn pending_len(&self) -> usize {
         self.pending.len() + self.pending_rollback.len()
     }
@@ -249,7 +249,7 @@ mod tests {
     }
 
     #[test]
-    fn commit_memindah_tertunda_ke_siap() {
+    fn commit_moves_pending_to_ready() {
         let mut q = AfterCommitQueue::default();
         q.push(job("a"));
         q.push(AfterCommit::Invalidate(Invalidate::Keys(vec!["k".into()])));
@@ -264,7 +264,7 @@ mod tests {
     }
 
     #[test]
-    fn rollback_membuang_tertunda_dan_menyiapkan_after_rollback() {
+    fn rollback_drops_pending_and_readies_after_rollback() {
         let mut q = AfterCommitQueue::default();
         q.push(job("a"));
         q.push_rollback(AfterRollback::Invalidate(Invalidate::Bus(
@@ -275,9 +275,10 @@ mod tests {
         assert_eq!(q.pending_len(), 0);
     }
 
-    /// Commit di tengah handler: item sebelum commit tetap siap walau rollback akhir membuang item sesudahnya.
+    /// Commit in the middle of a handler: items from before the commit stay ready even if a final rollback discards
+    /// later ones.
     #[test]
-    fn commit_di_tengah_lalu_rollback() {
+    fn commit_midway_then_rollback() {
         let mut q = AfterCommitQueue::default();
         q.push(job("a"));
         q.on_commit();
@@ -299,10 +300,10 @@ mod tests {
         assert_eq!(names(&q.take_ready()), ["c", "d"]);
     }
 
-    /// `File.on_rollback` (M4-D9): aksi berkas hanya siap saat rollback (urutan antrean, bersama invalidasi), dibuang
-    /// saat commit; [`AfterCommit::Fs`] langsung siap saat commit.
+    /// `File.on_rollback` (M4-D9): file actions only become ready on rollback (in queue order, together with
+    /// invalidations) and are discarded on commit; a direct [`AfterCommit::Fs`] is ready on commit.
     #[test]
-    fn aksi_berkas_saat_rollback() {
+    fn file_actions_on_rollback() {
         let mut q = AfterCommitQueue::default();
         q.push_rollback(AfterRollback::Fs(FsUndo::Remove(
             "/s/public/files/a.txt".into(),
@@ -340,10 +341,10 @@ mod tests {
         assert_eq!(q.pending_len(), 0);
     }
 
-    /// M5-D1 a, M5-D11 a: `Enqueue` ikut aturan `after_commit` (siap saat commit, dibuang saat rollback);
-    /// `UserCache`/`DoctypeCache` boleh diantre untuk kedua sisi.
+    /// M5-D1 a, M5-D11 a: `Enqueue` follows the `after_commit` rules (ready on commit, discarded on rollback);
+    /// `UserCache`/`DoctypeCache` may be queued for both sides.
     #[test]
-    fn enqueue_dan_invalidasi_cache_m5() {
+    fn enqueue_and_cache_invalidation_m5() {
         use crate::jobs::{JobId, QueueName};
         let env = || JobEnvelope {
             id: JobId("s||j".into()),
@@ -356,6 +357,7 @@ mod tests {
             is_async: true,
             at_front: false,
             user: "Administrator".into(),
+            max_attempts: None,
             kwargs: serde_json::Map::new(),
         };
         let mut q = AfterCommitQueue::default();
@@ -378,7 +380,7 @@ mod tests {
     }
 
     #[test]
-    fn job_debug_tanpa_badan() {
+    fn job_debug_without_body() {
         let j = Job::new("frappe.x.y", "u@example.com", |_ctx| {
             Box::pin(async { Ok(()) })
         });

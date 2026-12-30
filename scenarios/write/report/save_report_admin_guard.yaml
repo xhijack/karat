@@ -1,8 +1,9 @@
-# W8 (S9, M4; FR-DESK-4, K-1): jalur tolak Administrator yang di oracle gagal di dalam `report.save` sebelum menulis
-# (isolation shared): `insert` -> `_validate_links` (sebelum `before_insert`/`set_doctype_roles`) untuk `doctype` yang
-# tidak ada, dan `Report.validate` -> `validate_standard_report` (developer_mode 0) untuk `frappe.client.insert` Report
-# `is_standard: Yes`. Di Karat keduanya baru tercapai bila pagar `guard.rs:check_global_search` melewatkan Report
-# (`show_name_in_global_search`; permintaan 4 docs/m4/handoff-s09.md, diterapkan G3); sebelum itu D-4 S-DOC-08.
+# W8 (S9, M4; FR-DESK-4, K-1): the reject path for Administrator that fails in the oracle inside `report.save` before
+# writing (isolation shared): `insert` -> `_validate_links` (before `before_insert`/`set_doctype_roles`) for a `doctype`
+# that does not exist, and `Report.validate` -> `validate_standard_report` (developer_mode 0) for `frappe.client.insert`
+# of a Report with `is_standard: Yes`. In Karat both are reached only when the guard `guard.rs:check_global_search` lets
+# Report through (`show_name_in_global_search`; request 4 of docs/m4/handoff-s09.md, applied in G3); before that D-4
+# S-DOC-08.
 name: write/report/save_report_admin_guard
 as: Administrator
 milestone: M4
@@ -11,7 +12,7 @@ headers:
 vars:
   n: "e2e-${uniq}-rep"
 steps:
-  - name: DocType rujukan tidak ada (LinkValidationError sebelum before_insert)
+  - name: reference DocType does not exist (LinkValidationError before before_insert)
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.save_report
@@ -20,7 +21,7 @@ steps:
     db_check:
       - { table: tabReport, where: "name = '${n}'", columns: [name] }
       - { table: tabPermission Log, where: "for_document = '${n}'", columns: [name] }
-  - name: insert Report standar di luar developer_mode
+  - name: insert standard Report outside developer_mode
     request:
       method: POST
       path: /api/method/frappe.client.insert

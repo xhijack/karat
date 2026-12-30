@@ -1,17 +1,17 @@
-//! K-M5-63 c (lajur G4-fix-j): field Check berisi teks bilangan bulat sah 310..4.300 digit. Upstream
-//! `model/document.py:get_valid_dict` menulis `1 if cint(value) else 0`, dan `frappe/utils/data.py:cint('1'*400)` adalah
-//! `int` Python besar bukan nol, jadi oracle menyimpan 1. Sebelum G4-fix-j `cint` i64 Karat memberi 0 diam (`int()`
-//! gagal di i64 lalu `float(s)` = inf). Kini `cint` jenuh dengan tanda yang sama (S-DOC-20); teks lebih dari 4.300 digit
-//! bukan `int` Python dan tetap 0 (G3A-1).
+//! K-M5-63 c (lane G4-fix-j): a Check field with valid integer text of 310..4,300 digits. Upstream
+//! `model/document.py:get_valid_dict` writes `1 if cint(value) else 0`, and `frappe/utils/data.py:cint('1'*400)` is a
+//! large non-zero Python `int`, so the oracle stores 1. Before G4-fix-j Karat's i64 `cint` silently gave 0 (`int()`
+//! fails in i64, then `float(s)` = inf). Now `cint` saturates with the same sign (S-DOC-20); text of more than 4,300
+//! digits is not a Python `int` and stays 0 (G3A-1).
 //!
-//! Semua uji di transaksi request yang di-rollback saat `Ctx` di-drop (tanpa commit). Nama dokumen unik per kasus
-//! dan tidak ada kunci cache bersama yang diisi dari transaksi yang belum commit (aturan A9, K-M5-9).
+//! All tests run in a request transaction that is rolled back when the `Ctx` is dropped (no commit). The document name
+//! is unique per case and no shared cache key is filled from an uncommitted transaction (rule A9, K-M5-9).
 //!
 //! ```sh
 //! KARAT_TEST_SITES=$PWD/var/sites-karat_m5g42 cargo test -p karat-doc --test g4fixj_cint_check
 //! ```
 //!
-//! Tanpa `KARAT_TEST_SITES` uji dilewati.
+//! Without `KARAT_TEST_SITES` the tests are skipped.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -44,7 +44,7 @@ macro_rules! db_ctx {
         match ctx().await {
             Some(c) => c,
             None => {
-                eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+                eprintln!("KARAT_TEST_SITES is not set, skipped");
                 return;
             }
         }
@@ -54,7 +54,7 @@ macro_rules! db_ctx {
 fn obj(v: Json) -> Map<String, Json> {
     match v {
         Json::Object(m) => m,
-        _ => panic!("bukan objek"),
+        _ => panic!("not an object"),
     }
 }
 
@@ -62,7 +62,7 @@ fn ones(n: usize) -> String {
     "1".repeat(n)
 }
 
-/// Kasus Check: teks dan nilai `1 if cint(value) else 0` Python.
+/// Check cases: the text and the value of Python `1 if cint(value) else 0`.
 fn cases() -> Vec<(String, i64)> {
     vec![
         (ones(400), 1),
@@ -77,19 +77,19 @@ fn cases() -> Vec<(String, i64)> {
 
 /// `as_dict` (`get_valid_dict`) KT Types `flag` (Check).
 #[tokio::test]
-async fn as_dict_check_int_besar() {
+async fn as_dict_large_int_check() {
     let mut ctx = db_ctx!();
     for (i, (flag, want)) in cases().into_iter().enumerate() {
         let doc = json!({"doctype": "KT Types", "title": "g4fixj-cint", "flag": flag});
         let st = DocState::from_dict(&mut ctx, obj(doc)).await.unwrap();
         let d = karat_doc::as_dict(&st.doc, &st.metas, AsDict::default()).unwrap();
-        assert_eq!(d.get("flag"), Some(&json!(want)), "kasus {i}");
+        assert_eq!(d.get("flag"), Some(&json!(want)), "case {i}");
     }
 }
 
-/// Insert lewat `lifecycle::insert` (jalur `POST /api/resource`): nilai `flag` di DB sama dengan oracle.
+/// Insert through `lifecycle::insert` (the `POST /api/resource` path): the value of `flag` in the DB equals the oracle.
 #[tokio::test]
-async fn insert_check_int_besar() {
+async fn insert_large_int_check() {
     let mut ctx = db_ctx!();
     for (i, (flag, want)) in cases().into_iter().enumerate() {
         let name = format!("g4fixj-cint-check-{i}");
@@ -101,7 +101,7 @@ async fn insert_check_int_besar() {
         .unwrap();
         lifecycle::insert(&mut ctx, &mut st)
             .await
-            .unwrap_or_else(|e| panic!("kasus {i}: {e:?}"));
+            .unwrap_or_else(|e| panic!("case {i}: {e:?}"));
         let rows = karat_db::sql(
             &mut ctx.db,
             "SELECT `flag` FROM `tabKT Types` WHERE `name` = ?",
@@ -113,15 +113,15 @@ async fn insert_check_int_besar() {
             .first()
             .and_then(|r| r.get("flag"))
             .and_then(Value::as_i64);
-        assert_eq!(got, Some(want), "kasus {i} DB");
+        assert_eq!(got, Some(want), "case {i} DB");
     }
 }
 
-/// K-M5-82 d: `validate::cast_fieldtype` Int/Check (`_sync_autoname_field`, `Document.get_value` di update after
-/// submit) = `cint(value)` Python tanpa batas. Hasil di luar i64 D-4 S-DOC-20 (sebelumnya jenuh diam ke `i64::MAX`);
-/// teks lebih dari 4.300 digit bukan `int` Python, `float` inf, jadi 0 seperti oracle.
+/// K-M5-82 d: `validate::cast_fieldtype` for Int/Check (`_sync_autoname_field`, `Document.get_value` in update after
+/// submit) = Python's unbounded `cint(value)`. A result outside i64 is D-4 S-DOC-20 (previously it saturated silently
+/// to `i64::MAX`); text of more than 4,300 digits is not a Python `int`, `float` gives inf, so 0 like the oracle.
 #[tokio::test]
-async fn cast_fieldtype_int_check_di_luar_i64() {
+async fn cast_fieldtype_int_check_outside_i64() {
     let ctx = db_ctx!();
     for ft in ["Int", "Check"] {
         for v in [
@@ -138,7 +138,7 @@ async fn cast_fieldtype_int_check_di_luar_i64() {
                 "{ft} {err:?}"
             );
             assert!(
-                err.message.contains("S-DOC-20") || err.message.contains("di luar i64"),
+                err.message.contains("S-DOC-20") || err.message.contains("outside i64"),
                 "{err:?}"
             );
         }

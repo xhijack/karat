@@ -1,8 +1,8 @@
-# IFNULL mode compat dan nilai None (database/query.py:_should_apply_ifnull, _is_field_nullable,
-# _get_ifnull_fallback, cabang `_value is None`): `= ""` mencakup NULL, `!=` mencakup NULL (IFNULL), Date `<`
-# dengan fallback 0001-01-01, `>` pada Date tanpa IFNULL, None `=` (IS NULL) dan `!=` (fallback), field
-# ber-backtick (meta tidak ketemu: fallback ''), dan `_assign`/`_liked_by` (=, !=, in, not in, like; semua seed
-# kosong, jalur SQL tetap teruji).
+# Compat mode IFNULL and None values (database/query.py:_should_apply_ifnull, _is_field_nullable,
+# _get_ifnull_fallback, branch `_value is None`): `= ""` includes NULL, `!=` includes NULL (IFNULL), Date `<`
+# with the fallback 0001-01-01, `>` on Date without IFNULL, None `=` (IS NULL) and `!=` (fallback), a field
+# with backticks (meta not found: fallback ''), and `_assign`/`_liked_by` (=, !=, in, not in, like; all seeds are
+# empty, the SQL path is still tested).
 name: read/filter_shape/ifnull_values
 as: Administrator
 milestone: M2
@@ -12,7 +12,7 @@ headers:
   X-Requested-With: XMLHttpRequest
   X-Frappe-Doctype: KT%20Simple
 steps:
-  - name: sama dengan kosong mencakup NULL
+  - name: equal to empty includes NULL
     request:
       method: QUERY
       path: /api/method/frappe.desk.reportview.get_list
@@ -20,7 +20,7 @@ steps:
       form: { doctype: KT Simple, fields: [name, status], filters: [[name, like, kt-m2-0%], [status, "=", ""]], order_by: name asc }
     expect_same: [status, body, raw]
 
-  - name: tidak sama dengan mencakup NULL
+  - name: not equal includes NULL
     request:
       method: QUERY
       path: /api/method/frappe.desk.reportview.get_list
@@ -28,7 +28,7 @@ steps:
       form: { doctype: KT Simple, fields: [name, status, user], filters: [[name, like, kt-m2-0%], [status, "!=", Open], [user, "!=", ""]], order_by: name asc }
     expect_same: [status, body, raw]
 
-  - name: Date lebih kecil dan lebih besar
+  - name: Date less than and greater than
     request:
       method: QUERY
       path: /api/method/frappe.desk.reportview.get_list
@@ -36,7 +36,7 @@ steps:
       form: { doctype: KT Simple, fields: [name, posting_date], or_filters: [[posting_date, "<", "2000-01-01"], [posting_date, ">", "2099-01-01"], [posting_date, "<=", "0001-01-01"]], filters: [[name, like, kt-m2-%]], order_by: name asc }
     expect_same: [status, body, raw]
 
-  - name: None sama dengan dan tidak sama dengan
+  - name: None equal and not equal
     request:
       method: QUERY
       path: /api/method/frappe.desk.reportview.get_list
@@ -44,7 +44,7 @@ steps:
       form: { doctype: KT Simple, fields: [name, posting_date, secret_note], filters: [[name, like, kt-m2-0%], [posting_date, "=", null], [secret_note, "!=", null]], order_by: name asc }
     expect_same: [status, body, raw]
 
-  - name: None untuk in dan not in
+  - name: None for in and not in
     request:
       method: QUERY
       path: /api/method/frappe.desk.reportview.get_list
@@ -52,7 +52,7 @@ steps:
       form: { doctype: KT Simple, fields: [name, user], filters: [[name, like, kt-m2-00%], [user, not in, null], [status, in, null]], order_by: name asc }
     expect_same: [status, body, raw]
 
-  - name: field ber-backtick memakai fallback teks
+  - name: field with backticks uses the text fallback
     request:
       method: QUERY
       path: /api/method/frappe.desk.reportview.get_list
@@ -60,7 +60,7 @@ steps:
       form: { doctype: KT Simple, fields: [name, qty], filters: [[name, like, kt-m2-0%], ["`tabKT Simple`.`_assign`", "!=", x], ["`tabKT Simple`.name", "!=", kt-m2-002], ["`tabKT Simple`.`modified`", ">", "2026-11-30"]], order_by: name asc }
     expect_same: [status, body, raw]
 
-  - name: field ber-backtick bukan standar ditolak validate_filters
+  - name: non-standard field with backticks rejected by validate_filters
     request:
       method: QUERY
       path: /api/method/frappe.desk.reportview.get_list
@@ -68,7 +68,7 @@ steps:
       form: { doctype: KT Simple, fields: [name], filters: [["`tabKT Simple`.`qty`", "!=", 0]] }
     expect_same: [status, body, raw]
 
-  - name: Text Editor dan Data permlevel 1
+  - name: Text Editor and Data permlevel 1
     request:
       method: QUERY
       path: /api/method/frappe.desk.reportview.get_list
@@ -76,7 +76,7 @@ steps:
       form: { doctype: KT Simple, fields: [name], filters: [[name, like, kt-m2-0%], [notes, not like, "%b%"], [secret_note, not in, [rahasia-001]]], order_by: name asc }
     expect_same: [status, body, raw]
 
-  - name: assign sama dengan dan in
+  - name: assign equal and in
     request:
       method: QUERY
       path: /api/method/frappe.desk.reportview.get_list
@@ -84,7 +84,7 @@ steps:
       form: { doctype: KT Simple, fields: [name], or_filters: [[_assign, "=", "a_b%c!"], [_assign, in, "Administrator,,x@y.z"], [_liked_by, like, "%x%"]], filters: [[name, like, kt-m2-00%]], order_by: name asc }
     expect_same: [status, body, raw]
 
-  - name: assign tidak sama dengan dan not in
+  - name: assign not equal and not in
     request:
       method: QUERY
       path: /api/method/frappe.desk.reportview.get_list
@@ -92,7 +92,7 @@ steps:
       form: { doctype: KT Simple, fields: [name], filters: [[name, like, kt-m2-00%], [_assign, "!=", Administrator], [_liked_by, not in, [null, Administrator]], [_assign, "=", ""]], order_by: name asc }
     expect_same: [status, body, raw]
 
-  - name: assign dengan nilai bukan teks
+  - name: assign with a value that is not text
     request:
       method: QUERY
       path: /api/method/frappe.desk.reportview.get_list

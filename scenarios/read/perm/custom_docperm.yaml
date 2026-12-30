@@ -1,5 +1,5 @@
-# Custom DocPerm menggantikan DocPerm (permissions.py:get_valid_perms, get_role_permissions): KT Series untuk
-# KT User hanya read (tanpa report/export/print).
+# Custom DocPerm replaces DocPerm (permissions.py:get_valid_perms, get_role_permissions): KT Series for
+# KT User is read only (no report/export/print).
 name: read/perm/custom_docperm
 as: user_limited@example.com
 milestone: M2
@@ -15,7 +15,7 @@ steps:
       query: { doctype: KT Series, fields: '["name", "title"]', order_by: name asc }
     expect_same: [status, raw]
 
-  - name: getdoc KT Series permissions read saja
+  - name: getdoc KT Series permissions read only
     request:
       method: GET
       path: /api/method/frappe.desk.form.load.getdoc

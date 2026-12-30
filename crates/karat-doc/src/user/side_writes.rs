@@ -1,39 +1,44 @@
-//! Prapemeriksaan "tulisan sampingan simpan User" tanpa dokumen (K-M5-84; review G4 bagian 6 VP-1, VP-2, VP-SK-1;
-//! ADR 0003 bagian "Perluasan K-M5-70"; G4-fix-u gelombang 5b).
+//! Precheck of the "side writes of a User save" without the documents (K-M5-84; review G4 section 6 VP-1, VP-2,
+//! VP-SK-1; ADR 0003 section "Perluasan K-M5-70"; G4-fix-u wave 5b).
 //!
-//! Simpan User (`frappe/core/doctype/user/user.py`) menulis dokumen DocType lain lewat lifecycle penuh, dan pagar
-//! S-DOC-08 berbasis konfigurasi ([`crate::guard::GUARD_SQL`]: Notification, Webhook, Server Script, Automation Flow,
-//! Assignment Rule, Milestone Tracker, Workflow, Flow Trigger, User Type non-standar) atas DocType itu dijawab D-4 saat
-//! tulisan itu terjadi. Jalur simpan User punya titik commit tengah (J1, ADR 0003):
+//! Saving a User (`frappe/core/doctype/user/user.py`) writes documents of other DocTypes through the full lifecycle,
+//! and a configuration based S-DOC-08 guard ([`crate::guard::GUARD_SQL`]: Notification, Webhook, Automation Flow,
+//! Assignment Rule, Milestone Tracker, Workflow, Flow Trigger, non-standard User Type) on those DocTypes is answered
+//! with D-4 when the write happens, and a DocType Event Server Script on them is answered with 403
+//! ([`crate::server_script::doc_event_gate`], M6 S2). The User save path has commit points in the middle (J1, ADR
+//! 0003):
 //!
 //! 1. `User.validate` -> `check_enable_disable` (395-405) -> `login_manager.logout(user)` -> `frappe/sessions.py:
 //!    clear_sessions`/`delete_session` (commit `chain=True`);
 //! 2. `User.on_update` -> `send_password_notification` -> `set_new_password` (407-412) -> `_update_password`
 //!    (`frappe/utils/password.py:update_password` -> `clear_sessions(force=True)`);
-//! 3. `User.on_update` (341-380) dengan `user_type` berubah -> `clear_sessions(user, force=True)`;
-//! 4. endpoint `update_password` (1130-1182): `_update_password` lalu `reset_user_data` -> `user_doc.save()`.
+//! 3. `User.on_update` (341-380) with a changed `user_type` -> `clear_sessions(user, force=True)`;
+//! 4. the `update_password` endpoint (1130-1182): `_update_password`, then `reset_user_data` -> `user_doc.save()`.
 //!
-//! Tulisan sampingan yang jatuh sesudah titik itu, dengan urutan jalur nyata:
+//! Side writes that fall after those points, in the order of the real path:
 //!
-//! - Notification Settings: `check_enable_disable` -> `frappe/desk/doctype/notification_settings/
-//!   notification_settings.py:toggle_notifications` (132-141) menyimpan dokumen yang ada bila `enabled`-nya berbeda dari
-//!   `cint(User.enabled)`;
-//! - DocShare: `on_update` -> `share_with_self` (484-490) -> `frappe/share.py:add_docshare` (`DocShare.save`, insert
-//!   bila self-share belum ada), dan insert itu -> `DocShare.after_insert` (`docshare.py` 72-80) -> Comment "Shared"
-//!   (`Document.add_comment`, insert internal);
+//! - Notification Settings: `check_enable_disable` ->
+//!   `frappe/desk/doctype/notification_settings/ notification_settings.py:toggle_notifications` (132-141) saves the
+//!   existing document when its `enabled` differs from `cint(User.enabled)`;
+//! - DocShare: `on_update` -> `share_with_self` (484-490) -> `frappe/share.py:add_docshare` (`DocShare.save`, an insert
+//!   when there is no self-share yet), and that insert -> `DocShare.after_insert` (`docshare.py` 72-80) -> the Comment
+//!   "Shared" (`Document.add_comment`, internal insert);
 //! - File: `Document._validate` -> `_extract_images_from_text_editor` (`frappe/utils/file_manager.py`/
-//!   `frappe/core/doctype/file/utils.py:extract_images_from_html` 255-312) untuk field Text Editor (`email_signature`)
-//!   yang memuat `<img src="data:...">` (insert File di `run_validate`, sesudah titik 1; temuan sapuan jalur simpan User
-//!   umum), dan `doc_events["*"]["on_update"]` `frappe/core/doctype/file/utils.py:attach_files_to_document` (339-405)
-//!   untuk field Attach/Attach Image yang berubah ke URL file (insert File; galatnya `log_error` -> insert Error Log);
-//! - Version: `Document.run_post_save_methods` -> `save_version` (User `track_changes`, juga Version Notification
-//!   Settings dan DocShare yang tersimpan ulang).
+//!   `frappe/core/doctype/file/utils.py:extract_images_from_html` 255-312) for a Text Editor field (`email_signature`)
+//!   that contains `<img src="data:...">` (File insert in `run_validate`, after point 1; found in the sweep of the
+//!   general User save path), and `doc_events["*"]["on_update"]`
+//!   `frappe/core/doctype/file/utils.py:attach_files_to_document` (339-405) for an Attach/Attach Image field that
+//!   changed to a file URL (File insert; its error goes to `log_error` -> Error Log insert);
+//! - Version: `Document.run_post_save_methods` -> `save_version` (User has `track_changes`, also the Version of the
+//!   Notification Settings and DocShare that are saved again);
+//! - Workflow Action: `doc_events["*"]["on_update"]` `process_workflow_actions` when there is an active Workflow for
+//!   User (M6 S15; internal insert, K-M6-86).
 //!
-//! [`precheck`] menjalankan [`crate::guard::precheck_save`] (status controller dan semua sumber `GUARD_SQL`) untuk
-//! setiap tulisan itu sebelum titik commit pertama, sehingga 501 tidak lagi menyusul sesi yang terhapus, sandi yang
-//! berganti, atau baris User/Has Role yang ter-commit. Syarat Version dan File sengaja lebih kasar dari jalur nyata
-//! (diff Version baru diketahui sesudah simpan; File yang sudah terlampir dilewati handler): aturan ADR 0003 memakai
-//! prasyarat yang lebih kasar bila syarat persisnya baru diketahui sesudah commit.
+//! [`precheck`] runs [`crate::guard::precheck_save`] (controller status, all `GUARD_SQL` sources, and Server Scripts)
+//! for each of those writes before the first commit point, so a 501 or 403 no longer comes after deleted sessions, a
+//! changed password, or committed User/Has Role rows. The conditions for Version and File are deliberately coarser than
+//! the real path (the Version diff is only known after the save; the handler skips a File that is already attached):
+//! the rule of ADR 0003 uses a coarser precondition when the exact condition is only known after a commit.
 
 use super::is_standard_user;
 use crate::controller::Use;
@@ -41,18 +46,20 @@ use crate::{guard, pyval};
 use karat_core::{Ctx, DocMeta, FrappeResult, Value};
 use std::sync::Arc;
 
-/// Tulisan sampingan satu simpan User.
+/// Side writes of one User save.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SideWrites<'a> {
-    /// Nama User yang disimpan.
+    /// Name of the User being saved.
     pub user: &'a str,
-    /// `cint(self.enabled)` yang dipakai `toggle_notifications`.
+    /// The `cint(self.enabled)` that `toggle_notifications` uses.
     pub enabled: i64,
-    /// Dokumen User sudah tersimpan (`_doc_before_save` ada): `save_version` menulis Version bila ada diff.
+    /// The User document is already stored (`_doc_before_save` exists): `save_version` writes a Version when there is a
+    /// diff.
     pub update: bool,
-    /// Ada field Attach/Attach Image yang berubah ke URL file (`attach_files_to_document` meng-insert File).
+    /// There is an Attach/Attach Image field that changed to a file URL (`attach_files_to_document` inserts a File).
     pub attach_files: bool,
-    /// Ada field Text Editor yang memuat `<img src="data:...">` (`_extract_images_from_text_editor` meng-insert File).
+    /// There is a Text Editor field that contains `<img src="data:...">` (`_extract_images_from_text_editor` inserts a
+    /// File).
     pub extract_images: bool,
 }
 
@@ -60,7 +67,8 @@ async fn meta(ctx: &mut Ctx, doctype: &str) -> FrappeResult<Arc<DocMeta>> {
     Ok(karat_meta::get_meta(ctx, doctype).await?)
 }
 
-/// `enabled` Notification Settings `user` (None bila dokumennya tidak ada; `toggle_notifications` lalu keluar).
+/// `enabled` of the Notification Settings of `user` (None when the document does not exist; `toggle_notifications` then
+/// returns).
 async fn notification_settings_enabled(ctx: &mut Ctx, user: &str) -> FrappeResult<Option<Value>> {
     let rows = karat_db::sql(
         &mut ctx.db,
@@ -73,13 +81,13 @@ async fn notification_settings_enabled(ctx: &mut Ctx, user: &str) -> FrappeResul
         .map(|r| r.get("enabled").cloned().unwrap_or(Value::Null)))
 }
 
-/// Prapemeriksaan D-4 S-DOC-08 untuk semua tulisan sampingan simpan User `w` (lihat dokumentasi modul), tanpa efek
-/// samping. Dipanggil `User.validate` sebelum `check_enable_disable` bila simpan itu bisa mencapai titik commit tengah
-/// ([`super::validate`]) dan endpoint `update_password` sebelum `_update_password`
-/// (`karat-desk` `user_admin/account.rs:update_password_d4_precheck`).
+/// D-4 S-DOC-08 precheck for all side writes of the User save `w` (see the module documentation), without side effects.
+/// Called by `User.validate` before `check_enable_disable` when the save can reach a commit point in the middle
+/// ([`super::validate`]), and by the `update_password` endpoint before `_update_password` (`karat-desk`
+/// `user_admin/account.rs:update_password_d4_precheck`).
 pub async fn precheck(ctx: &mut Ctx, w: SideWrites<'_>) -> FrappeResult<()> {
     let mut version = false;
-    // `toggle_notifications(self.name, enable=cint(self.enabled))`: simpan hanya bila nilainya berbeda.
+    // `toggle_notifications(self.name, enable=cint(self.enabled))`: saves only when the value differs.
     if let Some(cur) = notification_settings_enabled(ctx, w.user).await?
         && !pyval::py_eq(&cur, &Value::Int(w.enabled))
     {
@@ -104,13 +112,13 @@ pub async fn precheck(ctx: &mut Ctx, w: SideWrites<'_>) -> FrappeResult<()> {
         }
     }
     if w.extract_images || w.attach_files {
-        // `_save_file` / `attach_files_to_document`: `File.save(ignore_permissions=True)` atas dokumen baru.
+        // `_save_file` / `attach_files_to_document`: `File.save(ignore_permissions=True)` on a new document.
         let file = meta(ctx, "File").await?;
         guard::precheck_save(ctx, &file, Use::Save).await?;
     }
     if w.attach_files {
-        // `except Exception: doc.log_error("Error Attaching File")`; di mode baca-saja `log_error` lewat
-        // `deferred_insert` tanpa pagar.
+        // `except Exception: doc.log_error("Error Attaching File")`; in read-only mode `log_error` goes through
+        // `deferred_insert` without a guard.
         if !ctx.flags.read_only {
             let error_log = meta(ctx, crate::error_log::DOCTYPE).await?;
             guard::precheck_save(ctx, &error_log, Use::InternalInsert).await?;
@@ -120,6 +128,13 @@ pub async fn precheck(ctx: &mut Ctx, w: SideWrites<'_>) -> FrappeResult<()> {
         let user = meta(ctx, super::DOCTYPE).await?;
         version |= user.truthy("track_changes");
     }
+    if crate::workflow::active(ctx, super::DOCTYPE)
+        .await?
+        .is_some()
+    {
+        let action = meta(ctx, crate::workflow::action::DOCTYPE).await?;
+        guard::precheck_save(ctx, &action, Use::InternalInsert).await?;
+    }
     if version {
         let v = meta(ctx, "Version").await?;
         guard::precheck_save(ctx, &v, Use::InternalInsert).await?;
@@ -127,9 +142,9 @@ pub async fn precheck(ctx: &mut Ctx, w: SideWrites<'_>) -> FrappeResult<()> {
     Ok(())
 }
 
-/// Nilai Attach/Attach Image yang membuat `attach_files_to_document` menautkan File (`utils.py` 353-358):
-/// `value.startswith(("/files", "/private/files", "http://", "https://"))`. Nilai bukan str ditolak handler dengan
-/// `AttributeError` seperti upstream (bukan D-4), jadi tidak dihitung di sini.
+/// Attach/Attach Image value that makes `attach_files_to_document` link a File (`utils.py` 353-358):
+/// `value.startswith(("/files", "/private/files", "http://", "https://"))`. The handler rejects a value that is not a
+/// str with `AttributeError` as upstream (not D-4), so it does not count here.
 pub fn attach_url(value: &Value) -> bool {
     pyval::truthy(value)
         && pyval::as_str(value).is_some_and(|s| {
@@ -139,15 +154,15 @@ pub fn attach_url(value: &Value) -> bool {
         })
 }
 
-/// Tag `<img ... src="data:...">` yang dicari `extract_images_from_html` (`utils.py` 255-312, regex
-/// `<img[^>]*src\s*=\s*["'](?=data:)(.*?)["']`, sama dengan `crate::file::attach`). Lebih kasar dari jalur nyata: data
-/// URL dengan base64 kosong (dibiarkan upstream) atau rusak (`#broken-image`, tanpa File) ikut dihitung.
+/// The tag `<img ... src="data:...">` that `extract_images_from_html` looks for (`utils.py` 255-312, regex
+/// `<img[^>]*src\s*=\s*["'](?=data:)(.*?)["']`, the same as `crate::file::attach`). Coarser than the real path: a data
+/// URL with empty base64 (upstream leaves it alone) or broken base64 (`#broken-image`, no File) counts too.
 static DATA_URL_IMG: std::sync::LazyLock<Option<regex::Regex>> = std::sync::LazyLock::new(|| {
     regex::Regex::new(r#"<img[^>]*src[\s\x1c-\x1f]*=[\s\x1c-\x1f]*["']data:"#).ok()
 });
 
-/// Nilai Text Editor yang membuat `_extract_images_from_text_editor` meng-insert File (lihat [`DATA_URL_IMG`]). Regex
-/// yang gagal dibangun dihitung "ya" (prasyarat lebih kasar, fail-closed).
+/// Text Editor value that makes `_extract_images_from_text_editor` insert a File (see [`DATA_URL_IMG`]). A regex
+/// that cannot be built counts as "yes" (coarser precondition, fail-closed).
 pub fn text_editor_data_url(value: &Value) -> bool {
     pyval::as_str(value)
         .is_some_and(|s| !s.is_empty() && DATA_URL_IMG.as_ref().is_none_or(|re| re.is_match(s)))
@@ -158,7 +173,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn data_url_seperti_extract_images_from_html() {
+    fn data_url_like_extract_images_from_html() {
         for (v, want) in [
             (
                 Value::from(r#"<p><img src="data:image/png;base64,iVBORw0KGgo="></p>"#),
@@ -178,7 +193,7 @@ mod tests {
     }
 
     #[test]
-    fn url_lampiran_seperti_attach_files_to_document() {
+    fn attachment_url_like_attach_files_to_document() {
         for (v, want) in [
             (Value::from("/files/a.png"), true),
             (Value::from("/private/files/a.png"), true),

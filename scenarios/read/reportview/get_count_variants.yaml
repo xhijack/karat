@@ -1,8 +1,9 @@
-# reportview.get_count (desk/reportview.py:get_count): fields dan order_by diganti, distinct lewat sbool (teks lain
-# tetap truthy), limit lewat cint (teks pecahan, bukan angka, negatif), Cache-Control bila hitungan = limit, filter
-# field child dengan dan tanpa distinct, or_filters, DocType Single (tanpa tabel; MySQLdb.ProgrammingError), lalu
-# user_perm dan user_limited lewat token di langkah terakhir (Cookie sid=Guest: token diabaikan bila sesi sudah login,
-# auth.py:validate_api_key_secret): User Permission KT Parent (Link simple), KT Tree (turunan), KT Owned if_owner.
+# reportview.get_count (desk/reportview.py:get_count): fields and order_by are replaced, distinct through sbool (other
+# text stays truthy), limit through cint (fractional text, not a number, negative), Cache-Control when count = limit, a
+# filter on a child field with and without distinct, or_filters, Single DocType (no table; MySQLdb.ProgrammingError),
+# then user_perm and user_limited through a token in the last steps (Cookie sid=Guest: the token is ignored when the
+# session is already logged in, auth.py:validate_api_key_secret): User Permission KT Parent (Link simple), KT Tree
+# (descendants), KT Owned if_owner.
 name: read/reportview/get_count_variants
 as: Administrator
 milestone: M2
@@ -11,56 +12,56 @@ headers:
   X-Frappe-CMD: ""
   X-Requested-With: XMLHttpRequest
 steps:
-  - name: fields dan order_by diabaikan
+  - name: fields and order_by ignored
     request:
       method: GET
       path: /api/method/frappe.desk.reportview.get_count
       query: { doctype: KT Simple, filters: '[["name", "like", "kt-m2-%"]]', fields: '["title", "qty"]', order_by: qty desc }
     expect_same: [status, headers.cache-control, body, raw]
 
-  - name: distinct teks yes tetap truthy
+  - name: distinct text yes is still truthy
     request:
       method: GET
       path: /api/method/frappe.desk.reportview.get_count
       query: { doctype: KT Simple, filters: '[["name", "like", "kt-m2-%"]]', distinct: "yes" }
     expect_same: [status, body, raw]
 
-  - name: limit teks pecahan dipotong cint dan tercapai
+  - name: limit fraction text truncated by cint and reached
     request:
       method: GET
       path: /api/method/frappe.desk.reportview.get_count
       query: { doctype: KT Simple, filters: '[["name", "like", "kt-m2-%"]]', limit: "5.9" }
     expect_same: [status, headers.cache-control, body, raw]
 
-  - name: limit bukan angka menjadi 0 (hitungan akurat)
+  - name: limit is not a number and becomes 0 (exact count)
     request:
       method: GET
       path: /api/method/frappe.desk.reportview.get_count
       query: { doctype: KT Simple, filters: '[["name", "like", "kt-m2-%"]]', limit: "abc" }
     expect_same: [status, headers.cache-control, body, raw]
 
-  - name: limit negatif ditolak engine
+  - name: negative limit rejected by the engine
     request:
       method: GET
       path: /api/method/frappe.desk.reportview.get_count
       query: { doctype: KT Simple, filters: '[["name", "like", "kt-m2-%"]]', limit: "-1" }
     expect_same: [status, body, raw]
 
-  - name: limit lebih besar dari hitungan tanpa Cache-Control
+  - name: limit larger than the count without Cache-Control
     request:
       method: GET
       path: /api/method/frappe.desk.reportview.get_count
       query: { doctype: KT Simple, filters: '[["name", "like", "kt-m2-%"]]', limit: "1000" }
     expect_same: [status, headers.cache-control, body, raw]
 
-  - name: filter field child tanpa distinct menghitung baris join
+  - name: child field filter without distinct counts the join rows
     request:
       method: GET
       path: /api/method/frappe.desk.reportview.get_count
       query: { doctype: KT Parent, filters: '[["KT Child", "qty", ">", 0]]', distinct: "false" }
     expect_same: [status, body, raw]
 
-  - name: filter field child dengan distinct
+  - name: child field filter with distinct
     request:
       method: GET
       path: /api/method/frappe.desk.reportview.get_count
@@ -74,14 +75,14 @@ steps:
       query: { doctype: KT Simple, filters: '[["name", "like", "kt-m2-%"]]', or_filters: '[["status", "=", "Open"], ["qty", "<", 0]]' }
     expect_same: [status, body, raw]
 
-  - name: DocType Single tanpa tabel
+  - name: Single DocType without a table
     request:
       method: GET
       path: /api/method/frappe.desk.reportview.get_count
       query: { doctype: KT Single }
     expect_same: [status, body, raw]
 
-  - name: user_perm KT Parent dibatasi User Permission lewat Link simple
+  - name: user_perm KT Parent limited by User Permission through Link simple
     request:
       method: GET
       path: /api/method/frappe.desk.reportview.get_count
@@ -89,7 +90,7 @@ steps:
       query: { doctype: KT Parent, filters: "[]" }
     expect_same: [status, body, raw]
 
-  - name: user_perm KT Tree dibatasi turunan
+  - name: user_perm KT Tree limited to descendants
     request:
       method: GET
       path: /api/method/frappe.desk.reportview.get_count

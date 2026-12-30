@@ -1,8 +1,8 @@
-# Temuan review M2 PERM-1: frappe.client.has_permission dengan docname falsy ("" atau int 0). permissions.py:
-# has_permission memakai truthiness: `if not doc and meta.issingle and not meta.is_virtual: doc = meta.name` lalu
-# `if doc:`, jadi docname falsy berarti tanpa dokumen (Single memakai meta.name, DocType biasa cek tingkat DocType
-# role + share). String "0" truthy: dokumen "0" dicari (tidak ada -> 404). Child: has_child_permission tanpa
-# child_doc ("" falsy) -> parent_doctype None -> false.
+# M2 review finding PERM-1: frappe.client.has_permission with a falsy docname ("" or int 0). permissions.py:
+# has_permission uses truthiness: `if not doc and meta.issingle and not meta.is_virtual: doc = meta.name`, then
+# `if doc:`, so a falsy docname means no document (a Single uses meta.name, an ordinary DocType is checked at DocType
+# level: role + share). The string "0" is truthy: document "0" is looked up (missing -> 404). Child:
+# has_child_permission without child_doc ("" falsy) -> parent_doctype None -> false.
 name: read/perm/has_permission_falsy_name
 as: user_limited@example.com
 milestone: M2
@@ -11,49 +11,49 @@ headers:
   X-Frappe-CMD: ""
   X-Requested-With: XMLHttpRequest
 steps:
-  - name: KT Simple kosong read
+  - name: KT Simple empty read
     request:
       method: GET
       path: /api/method/frappe.client.has_permission
       query: { doctype: KT Simple, docname: "", perm_type: read }
     expect_same: [status, body, raw]
 
-  - name: KT Simple kosong delete ditolak
+  - name: KT Simple empty delete rejected
     request:
       method: GET
       path: /api/method/frappe.client.has_permission
       query: { doctype: KT Simple, docname: "", perm_type: delete }
     expect_same: [status, body, raw]
 
-  - name: KT Owned kosong write (if_owner)
+  - name: KT Owned empty write (if_owner)
     request:
       method: GET
       path: /api/method/frappe.client.has_permission
       query: { doctype: KT Owned, docname: "", perm_type: write }
     expect_same: [status, body, raw]
 
-  - name: KT Owned kosong read
+  - name: KT Owned empty read
     request:
       method: GET
       path: /api/method/frappe.client.has_permission
       query: { doctype: KT Owned, docname: "", perm_type: read }
     expect_same: [status, body, raw]
 
-  - name: KT Single kosong
+  - name: KT Single empty
     request:
       method: GET
       path: /api/method/frappe.client.has_permission
       query: { doctype: KT Single, docname: "", perm_type: read }
     expect_same: [status, body, raw]
 
-  - name: KT Child kosong
+  - name: KT Child empty
     request:
       method: GET
       path: /api/method/frappe.client.has_permission
       query: { doctype: KT Child, docname: "", perm_type: read }
     expect_same: [status, body, raw]
 
-  - name: teks 0 truthy tidak ada
+  - name: text 0 truthy does not exist
     request:
       method: GET
       path: /api/method/frappe.client.has_permission
@@ -81,15 +81,15 @@ steps:
       json: { doctype: KT Owned, docname: 0, perm_type: write }
     expect_same: [status, body, raw]
 
-  - name: JSON kosong KT Simple
+  - name: JSON empty KT Simple
     request:
       method: POST
       path: /api/method/frappe.client.has_permission
       json: { doctype: KT Simple, docname: "", perm_type: read }
     expect_same: [status, body, raw]
 
-  # SEC2-3 (duplikat PERM-1): bentuk JSON lain yang dikonversi pydantic `str | int` (lax: bool dan float bulat ke
-  # int) sebelum truthiness `if doc:`. false/0.0 -> 0 falsy (tingkat DocType), true -> 1 truthy (dokumen "1").
+  # SEC2-3 (duplicate of PERM-1): other JSON forms that pydantic converts with `str | int` (lax: bool and whole float to
+  # int) before the truthiness of `if doc:`. false/0.0 -> 0 falsy (DocType level), true -> 1 truthy (document "1").
   - name: JSON false KT Simple
     request:
       method: POST
@@ -104,7 +104,7 @@ steps:
       json: { doctype: KT Single, docname: 0.0, perm_type: read }
     expect_same: [status, body, raw]
 
-  - name: JSON true truthy tidak ada
+  - name: JSON true truthy does not exist
     request:
       method: POST
       path: /api/method/frappe.client.has_permission

@@ -1,20 +1,21 @@
-# Penelusuran jalur `/backups/..` (S-HTTP-06 bagian M5, FR-CLI-9; docs/m5/cli.md 2.5 butir 4, 6 butir 9, 3.9):
+# Path traversal `/backups/..` (S-HTTP-06 M5 part, FR-CLI-9; docs/m5/cli.md 2.5 item 4, 6 item 9, 3.9):
 # `utils/response.py:download_backup` -> `core/doctype/file/utils.py:check_path_safety(base_path, requested_path)`
-# membandingkan `os.path.realpath` dengan `os.path.commonpath`; di luar `private/backups` ->
-# `frappe.log_error(title="Attempted Unauthorized File Access", message="Blocked access to: <realpath>")` (Error Log
-# di-insert, tabel MyISAM sehingga bertahan walau request di-rollback) lalu `frappe.throw("Invalid backup path",
-# PermissionError)` -> 403 halaman `Error` "Not Permitted" (`app.py:handle_exception`) atau JSON. nginx menormalkan URI
-# hanya untuk pemilihan location dan meneruskan URI mentah; Werkzeug mendekode `%2e%2e`. Kolom `error` memuat jalur
-# absolut site dan dimasker aturan `scenarios/write/dbdiff.yaml` `tabError Log` (DEV-37); `metadata` (`http_request`,
-# `path` = path request terdekode) dibandingkan. `isolation: reset` karena Error Log menulis DB (insiden probe riset
-# cli.md 3.9). `..` yang keluar dari akar (`/backups/../../../x`) ditolak nginx 400 sebelum Frappe di oracle hidup (OE
-# tanpa nginx menjawab 403 + Error Log), jadi kasus itu ada di `read/backups/route_admin_missing`.
+# compares `os.path.realpath` with `os.path.commonpath`; outside `private/backups` ->
+# `frappe.log_error(title="Attempted Unauthorized File Access", message="Blocked access to: <realpath>")` (the Error Log
+# is inserted; the table is MyISAM, so it survives the rollback of the request), then
+# `frappe.throw("Invalid backup path", PermissionError)` -> 403 `Error` page "Not Permitted" (`app.py:handle_exception`)
+# or JSON. nginx normalizes the URI only for location selection and passes on the raw URI; Werkzeug decodes `%2e%2e`.
+# The column `error` contains the absolute path of the site and is masked by the `scenarios/write/dbdiff.yaml` rule
+# `tabError Log` (DEV-37); `metadata` (`http_request`, `path` = the decoded request path) is compared.
+# `isolation: reset` because the Error Log writes to the DB (research probe incident, cli.md 3.9). A `..` that leaves
+# the root (`/backups/../../../x`) is rejected by nginx with 400 before Frappe, so that case is in
+# `read/backups/route_admin_missing`.
 name: write/backups/route_traversal
 as: Administrator
 milestone: M5
 isolation: reset
 steps:
-  - name: dot-dot mentah ke site_config.json
+  - name: raw dot-dot to site_config.json
     request: { method: GET, path: /backups/../site_config.json }
     expect_same: [status, headers.content-type, headers.x-page-name, headers.cache-control]
     db_check:
@@ -22,7 +23,7 @@ steps:
         where: "method = 'Attempted Unauthorized File Access'"
         columns: [method, reference_doctype, reference_name, owner, seen, metadata]
 
-  - name: dot-dot ter-encode ke site_config.json
+  - name: encoded dot-dot to site_config.json
     request: { method: GET, path: /backups/%2e%2e/site_config.json }
     expect_same: [status, headers.content-type, headers.x-page-name]
     db_check:
@@ -30,7 +31,7 @@ steps:
         where: "method = 'Attempted Unauthorized File Access'"
         columns: [method, reference_doctype, reference_name, owner, seen, metadata]
 
-  - name: dot-dot ke berkas privat dengan Accept JSON
+  - name: dot-dot to a private file with Accept JSON
     request:
       method: GET
       path: /backups/x/../../files/kt4-private.txt

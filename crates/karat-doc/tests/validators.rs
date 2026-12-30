@@ -1,9 +1,9 @@
-//! Corpus golden validator Data (FR-DOC-3, M3 S10) terhadap keluaran interpreter oracle (Python 3.14, frappe
-//! v16.63.1): `email.utils.getaddresses` strict, `split_emails`, `validate_email_address`, `validate_name`,
-//! `validate_phone_number`, `urllib.parse.urlparse`, `validate_url`, `is_valid_iban`, `validate_iban`, dan tabel
-//! karakter (`\w`, IGNORECASE, NFKC).
+//! Golden corpus of the Data validators (FR-DOC-3, M3 S10) against the output of the oracle interpreter (Python 3.14,
+//! frappe v16.63.1): `email.utils.getaddresses` strict, `split_emails`, `validate_email_address`, `validate_name`,
+//! `validate_phone_number`, `urllib.parse.urlparse`, `validate_url`, `is_valid_iban`, `validate_iban`, and the
+//! character tables (`\w`, IGNORECASE, NFKC).
 //!
-//! Corpus dibangkitkan ulang dengan (hanya baca, tanpa site/DB):
+//! Regenerate the corpus with (read only, without a site/DB):
 //!
 //! ```text
 //! docker compose -p karat-oracle exec -T backend bash -lc \
@@ -30,7 +30,7 @@ fn input(case: &Json) -> &str {
     case["in"].as_str().unwrap()
 }
 
-/// Bandingkan hasil `run()` generator (`ok`, `throw` + `exc`, atau `error` + `message`) dengan hasil Rust.
+/// Compare the result of the generator's `run()` (`ok`, `throw` + `exc`, or `error` + `message`) with the Rust result.
 fn check_outcome<T: Into<Json> + std::fmt::Debug>(
     what: &str,
     case: &Json,
@@ -54,7 +54,7 @@ fn check_outcome<T: Into<Json> + std::fmt::Debug>(
                 ));
             }
             if e.exception_line().is_empty() {
-                failures.push(format!("{what}({input:?}): exception kosong"));
+                failures.push(format!("{what}({input:?}): empty exception"));
             }
         }
         (None, None, Err(e)) => {
@@ -75,14 +75,14 @@ fn check_outcome<T: Into<Json> + std::fmt::Debug>(
 fn assert_no_failures(failures: Vec<String>) {
     assert!(
         failures.is_empty(),
-        "{} kasus beda:\n{}",
+        "{} cases differ:\n{}",
         failures.len(),
         failures.join("\n")
     );
 }
 
 #[test]
-fn versi_interpreter() {
+fn interpreter_version() {
     let c = corpus();
     assert_eq!(c["python"], "3.14.8");
     assert_eq!(c["unicode"], "16.0.0");
@@ -233,9 +233,9 @@ fn ranges_json(r: &[(u32, u32)]) -> Json {
     r.iter().map(|(a, b)| json!([a, b])).collect()
 }
 
-/// Tabel `\w` dan NFKC di `validators.rs` sama dengan tabel interpreter oracle.
+/// The `\w` and NFKC tables in `validators.rs` equal the tables of the oracle interpreter.
 #[test]
-fn tabel_karakter() {
+fn character_tables() {
     let c = corpus();
     assert_eq!(ranges_json(PY_WORD_RANGES), c["word_ranges"]);
     assert_eq!(ranges_json(NFKC_NETLOC_DANGER), c["nfkc_netloc_danger"]);
@@ -248,10 +248,10 @@ fn tabel_karakter() {
     assert_eq!(c["email_alnum_non_ascii"], extra);
 }
 
-/// Nilai bukan `str` di field Data ber-opsi: `AttributeError` di method `str` yang dipanggil upstream
-/// (`name.strip`, `x.decode` di `urllib.parse._coerce_args`, `iban.replace`), `str()` untuk Phone.
+/// A value that is not a `str` in a Data field with options: `AttributeError` at the `str` method that upstream calls
+/// (`name.strip`, `x.decode` in `urllib.parse._coerce_args`, `iban.replace`), `str()` for Phone.
 #[test]
-fn nilai_bukan_teks() {
+fn non_text_values() {
     let err = |r: FrappeResult<bool>| -> FrappeError { r.unwrap_err() };
     let e = err(validators::validate_name(&Value::Int(5)));
     assert_eq!(e.exc, ExcType::AttributeError);

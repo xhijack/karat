@@ -1,13 +1,13 @@
-# Comment lewat kotak komentar Desk (FR-DESK-7, M5 S19, M5-D13; frappe/desk/form/utils.py add_comment 28-50,
+# Comments through the Desk comment box (FR-DESK-7, M5 S19, M5-D13; frappe/desk/form/utils.py add_comment 28-50,
 # update_comment 53-68, update_comment_publicity 71-77; frappe/core/doctype/comment/comment.py Comment.validate
 # (sanitize_html always_sanitize, disallowed_tags form/input/button), Comment.on_update -> update_comment_in_doc
-# (`_comments` dokumen rujukan), Comment.after_insert notify_mentions/notify_change; timeline.md 7.2). KT Simple
-# e2e- milik Administrator: komentar HTML Quill, teks biasa, markdown (disimpan apa adanya, dirender docinfo), skrip
-# dan form yang disaring; comment_email/comment_by dari klien diabaikan (sesi dan fullname); user_limited (KT User,
-# read KT Simple) berkomentar lewat token; update_comment pemilik, Administrator, dan bukan pemilik (403);
-# publicity bool, nilai bukan bool (FrappeTypeError), dan bukan pemilik tanpa System Manager; GET ditolak (methods
-# POST/PUT); argumen kurang; user_perm tanpa read (User Permission KT Simple) 403. Dokumen dihapus di akhir (Comment
-# ikut terhapus lewat delete_dynamic_links, settle).
+# (`_comments` of the reference document), Comment.after_insert notify_mentions/notify_change; timeline.md 7.2). A KT
+# Simple e2e- owned by Administrator: Quill HTML comment, plain text, markdown (stored as it is, rendered by docinfo),
+# scripts and forms that are filtered out; comment_email/comment_by from the client are ignored (session and fullname);
+# user_limited (KT User, read on KT Simple) comments with a token; update_comment by the owner, by Administrator, and by
+# a non-owner (403); publicity bool, a value that is not a bool (FrappeTypeError), and a non-owner without System
+# Manager; GET is rejected (methods POST/PUT); missing arguments; user_perm without read (User Permission on KT Simple)
+# 403. The document is deleted at the end (Comments are deleted too through delete_dynamic_links, settle).
 name: write/timeline/comment
 as: Administrator
 milestone: M5
@@ -16,7 +16,7 @@ headers:
 vars:
   title: "e2e-${uniq}-comment"
 steps:
-  - name: dokumen KT Simple
+  - name: KT Simple document
     request:
       method: POST
       path: /api/resource/KT Simple
@@ -24,7 +24,7 @@ steps:
     expect_same: [status]
     capture: { n: body.data.name }
 
-  - name: komentar HTML Quill Administrator (comment_email/comment_by klien diabaikan)
+  - name: Quill HTML comment by Administrator (client comment_email/comment_by ignored)
     request:
       method: POST
       path: /api/method/frappe.desk.form.utils.add_comment
@@ -40,7 +40,7 @@ steps:
       - { table: tabComment, where: "name = '${c1}'", columns: [comment_type, comment_email, subject, comment_by, published, seen, reference_doctype, reference_name, reference_owner, content, owner] }
       - { table: tabKT Simple, where: "name = '${n}'", columns: [_comments, _liked_by, modified_by] }
 
-  - name: komentar dengan skrip, form, input, dan atribut on* disaring
+  - name: comment with script, form, input, and on* attributes is filtered
     request:
       method: POST
       path: /api/method/frappe.desk.form.utils.add_comment
@@ -55,7 +55,7 @@ steps:
     db_check:
       - { table: tabComment, where: "name = '${c2}'", columns: [content] }
 
-  - name: komentar teks biasa dan markdown disimpan apa adanya
+  - name: plain text and markdown comments are saved as is
     request:
       method: POST
       path: /api/method/frappe.desk.form.utils.add_comment
@@ -70,7 +70,7 @@ steps:
     db_check:
       - { table: tabComment, where: "name = '${c3}'", columns: [content] }
 
-  - name: user_limited berkomentar lewat PUT
+  - name: user_limited comments via PUT
     request:
       method: PUT
       path: /api/method/frappe.desk.form.utils.add_comment
@@ -87,14 +87,14 @@ steps:
       - { table: tabComment, where: "reference_name = '${n}'", columns: [comment_type, comment_email, comment_by, content, owner] }
       - { table: tabKT Simple, where: "name = '${n}'", columns: [_comments] }
 
-  - name: docinfo memuat keempat komentar (markdown dirender)
+  - name: docinfo holds all four comments (markdown is rendered)
     request:
       method: GET
       path: /api/method/frappe.desk.form.load.get_docinfo
       query: { doctype: KT Simple, name: "${n}" }
     expect_same: [status, body]
 
-  - name: user_limited mengubah komentar Administrator ditolak
+  - name: user_limited changing a comment of Administrator rejected
     request:
       method: POST
       path: /api/method/frappe.desk.form.utils.update_comment
@@ -104,7 +104,7 @@ steps:
     db_check:
       - { table: tabComment, where: "name = '${c1}'", columns: [content, modified_by] }
 
-  - name: user_limited mengubah komentarnya sendiri
+  - name: user_limited changes its own comment
     request:
       method: POST
       path: /api/method/frappe.desk.form.utils.update_comment
@@ -115,7 +115,7 @@ steps:
       - { table: tabComment, where: "name = '${c4}'", columns: [content, modified_by] }
       - { table: tabKT Simple, where: "name = '${n}'", columns: [_comments] }
 
-  - name: Administrator mengubah komentar user_limited
+  - name: Administrator changes a comment of user_limited
     request:
       method: POST
       path: /api/method/frappe.desk.form.utils.update_comment
@@ -124,14 +124,14 @@ steps:
     db_check:
       - { table: tabComment, where: "name = '${c4}'", columns: [content, owner, modified_by] }
 
-  - name: update_comment nama tidak ada
+  - name: update_comment name does not exist
     request:
       method: POST
       path: /api/method/frappe.desk.form.utils.update_comment
       form: { name: "e2e-${uniq}-tidak-ada", content: "<p>x</p>" }
     expect_same: [status, body.exc_type, body._server_messages]
 
-  - name: publicity publish=1 oleh pemilik
+  - name: publicity publish=1 by the owner
     request:
       method: POST
       path: /api/method/frappe.desk.form.utils.update_comment_publicity
@@ -149,14 +149,14 @@ steps:
     db_check:
       - { table: tabComment, where: "name = '${c1}'", columns: [published] }
 
-  - name: publicity nilai bukan bool ditolak validasi tipe
+  - name: publicity non-bool value rejected by type validation
     request:
       method: POST
       path: /api/method/frappe.desk.form.utils.update_comment_publicity
       form: { name: "${c1}", publish: abc }
     expect_same: [status, body.exc_type, body._server_messages]
 
-  - name: publicity oleh bukan pemilik tanpa System Manager
+  - name: publicity by a user who is not the owner and has no System Manager
     request:
       method: POST
       path: /api/method/frappe.desk.form.utils.update_comment_publicity
@@ -166,28 +166,28 @@ steps:
     db_check:
       - { table: tabComment, where: "name = '${c1}'", columns: [published] }
 
-  - name: add_comment lewat GET ditolak
+  - name: add_comment via GET rejected
     request:
       method: GET
       path: /api/method/frappe.desk.form.utils.add_comment
       query: { reference_doctype: KT Simple, reference_name: "${n}", content: "<p>x</p>", comment_email: a, comment_by: b }
     expect_same: [status, body.exc_type]
 
-  - name: add_comment tanpa content
+  - name: add_comment without content
     request:
       method: POST
       path: /api/method/frappe.desk.form.utils.add_comment
       form: { reference_doctype: KT Simple, reference_name: "${n}", comment_email: a, comment_by: b }
     expect_same: [status, body.exc_type, body._server_messages]
 
-  - name: add_comment dokumen tidak ada
+  - name: add_comment document does not exist
     request:
       method: POST
       path: /api/method/frappe.desk.form.utils.add_comment
       form: { reference_doctype: KT Simple, reference_name: "e2e-${uniq}-tidak-ada", content: "<p>x</p>", comment_email: a, comment_by: b }
     expect_same: [status, body.exc_type, body._server_messages]
 
-  - name: user_perm tanpa read (User Permission KT Simple) ditolak
+  - name: user_perm without read (User Permission KT Simple) rejected
     request:
       method: POST
       path: /api/method/frappe.desk.form.utils.add_comment
@@ -197,7 +197,7 @@ steps:
     db_check:
       - { table: tabComment, where: "reference_name = '${n}' and owner = 'user_perm@example.com'", columns: [name] }
 
-  - name: hapus dokumen (Comment ikut terhapus)
+  - name: delete the document (the Comments are deleted too)
     request:
       method: DELETE
       path: "/api/resource/KT Simple/${n}"

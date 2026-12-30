@@ -1,5 +1,5 @@
-# user_permission.py:get_current_user_permissions (struktur get_user_permissions: entri asli 0/1, turunan
-# nested set ber-bool, perm.md jebakan 13) dan session_default_settings.get_session_default_values.
+# user_permission.py:get_current_user_permissions (structure of get_user_permissions: original entries 0/1, nested set
+# descendants as bool, perm.md pitfall 13) and session_default_settings.get_session_default_values.
 name: read/perm/up_user_permissions
 as: user_perm@example.com
 milestone: M2

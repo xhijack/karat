@@ -1,6 +1,6 @@
-# Website User (user_website, tanpa role selain All/Guest): reportview hanya melihat dokumen share everyone
-# (Engine: share OR tanpa hak role), getdoc dokumen ter-share dan User sendiri (share.py), DocType lain 403,
-# getdoctype tanpa cek permission.
+# Website User (user_website, no role except All/Guest): reportview only sees documents shared with everyone (Engine:
+# share OR without role rights), getdoc of the shared documents and of the own User (share.py), other DocTypes 403,
+# getdoctype without a permission check.
 name: read/perm/website_user
 as: user_website@example.com
 milestone: M2
@@ -9,7 +9,7 @@ headers:
   X-Frappe-CMD: ""
   X-Requested-With: XMLHttpRequest
 steps:
-  - name: reportview.get KT Owned hanya share everyone
+  - name: reportview.get KT Owned only the ones shared with everyone
     request:
       method: GET
       path: /api/method/frappe.desk.reportview.get
@@ -30,14 +30,14 @@ steps:
       query: { doctype: KT Owned, name: kto-admin-1 }
     expect_same: [status, body]
 
-  - name: getdoctype KT Owned (tanpa cek permission)
+  - name: getdoctype KT Owned (without a permission check)
     request:
       method: GET
       path: /api/method/frappe.desk.form.load.getdoctype
       query: { doctype: KT Owned }
     expect_same: [status, "body.docs[0].name", "body.docs[0].masked_fields"]
 
-  - name: get_current_user_permissions kosong
+  - name: get_current_user_permissions empty
     request:
       method: GET
       path: /api/method/frappe.core.doctype.user_permission.user_permission.get_current_user_permissions

@@ -1,8 +1,8 @@
-//! `dateutil/parser/_parser.py:parser._parse` dan `_build_naive`/`_build_tzaware` (python-dateutil 2.9.0.post0)
-//! dengan `parserinfo` bawaan, tanpa `tzinfos`, `fuzzy` mati, `ignoretz` mati.
+//! `dateutil/parser/_parser.py:parser._parse` and `_build_naive`/`_build_tzaware` (python-dateutil 2.9.0.post0)
+//! with the default `parserinfo`, without `tzinfos`, `fuzzy` off, `ignoretz` off.
 //!
-//! Nama fungsi dan cabang mengikuti upstream supaya mudah dicocokkan baris per baris. Galat `ValueError` dan
-//! `IndexError` di dalam `_parse` membuat hasil None (`Unknown string format`); `decimal.InvalidOperation` lolos.
+//! Function names and branches follow upstream so that they are easy to match line by line. `ValueError` and
+//! `IndexError` inside `_parse` make the result None (`Unknown string format`); `decimal.InvalidOperation` escapes.
 
 use super::lex;
 use super::num::{Dec, DivisionImpossible, PyInt, py_float_ok, py_int};
@@ -11,12 +11,12 @@ use crate::pystr::py_str_isdigit;
 use std::cmp::Ordering;
 use time::{Date, Duration, Month, PrimitiveDateTime, Time};
 
-/// Kegagalan di dalam `_parse`.
+/// Failure inside `_parse`.
 #[derive(Debug)]
 enum Fail {
-    /// `ValueError`/`IndexError` (ditangkap `_parse`, hasil None).
+    /// `ValueError`/`IndexError` (caught by `_parse`, result None).
     Value,
-    /// `decimal.InvalidOperation` (lolos dari `parse`).
+    /// `decimal.InvalidOperation` (escapes from `parse`).
     Invalid,
 }
 
@@ -28,7 +28,7 @@ impl From<DivisionImpossible> for Fail {
 
 type R<T> = Result<T, Fail>;
 
-/// `parserinfo` bawaan (tabel `JUMP`, `WEEKDAYS`, `MONTHS`, `HMS`, `AMPM`, `UTCZONE`, `PERTAIN`), pencarian
+/// The default `parserinfo` (tables `JUMP`, `WEEKDAYS`, `MONTHS`, `HMS`, `AMPM`, `UTCZONE`, `PERTAIN`), looked up by
 /// `name.lower()`.
 mod info {
     fn lower(name: &str) -> String {
@@ -114,18 +114,18 @@ mod info {
         matches!(lower(name).as_str(), "utc" | "gmt" | "z")
     }
 
-    /// `parserinfo.tzoffset(name)`: `name in self._utczone` (kunci huruf kecil, tanpa `lower()`), lalu
-    /// `TZOFFSET.get(name)` (kosong).
+    /// `parserinfo.tzoffset(name)`: `name in self._utczone` (lower-case keys, without `lower()`), then
+    /// `TZOFFSET.get(name)` (empty).
     pub(super) fn tzoffset(name: &str) -> Option<i64> {
         matches!(name, "utc" | "gmt" | "z").then_some(0)
     }
 
-    /// `parserinfo.UTCZONE` (pembanding `token in self.info.UTCZONE`, peka huruf).
+    /// `parserinfo.UTCZONE` (the comparison `token in self.info.UTCZONE`, case-sensitive).
     pub(super) const UTCZONE: [&str; 4] = ["UTC", "GMT", "Z", "z"];
 }
 
-/// Label `_ymd.append` (`'Y'`, `'M'`; `_parse` tidak pernah memberi `'D'`, jadi `dstridx` selalu None seperti
-/// di upstream).
+/// Label of `_ymd.append` (`'Y'`, `'M'`; `_parse` never passes `'D'`, so `dstridx` is always None, as
+/// upstream).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Label {
     Y,
@@ -142,7 +142,7 @@ struct Ymd {
     ystridx: Option<usize>,
 }
 
-/// `calendar.monthrange(year, month)[1]` untuk bulan 1..12; tahun di luar 1..9999 tetap memakai `isleap(year)`.
+/// `calendar.monthrange(year, month)[1]` for months 1..12; a year outside 1..9999 still uses `isleap(year)`.
 fn days_in_month(year: &PyInt, month: i128) -> R<i128> {
     let leap = {
         let r4 = year.rem_euclid(4);
@@ -188,7 +188,7 @@ impl Ymd {
         Ok(in_range(hi))
     }
 
-    /// `append(val, label)` untuk teks (`hasattr(val, '__len__')`).
+    /// `append(val, label)` for text (`hasattr(val, '__len__')`).
     fn append_str(&mut self, val: &str, label: Option<Label>) -> R<()> {
         let mut label = label;
         if py_str_isdigit(val) && val.chars().count() > 2 {
@@ -202,7 +202,7 @@ impl Ymd {
         self.push(n, label)
     }
 
-    /// `append(val, label)` untuk `int` (bulan dari nama).
+    /// `append(val, label)` for `int` (month from its name).
     fn append_int(&mut self, val: i64, label: Option<Label>) -> R<()> {
         let mut label = label;
         if val > 100 {
@@ -215,7 +215,7 @@ impl Ymd {
         self.push(PyInt::small(val), label)
     }
 
-    /// `append(val, label)` untuk `Decimal`.
+    /// `append(val, label)` for `Decimal`.
     fn append_dec(&mut self, val: &Dec, label: Option<Label>) -> R<()> {
         let mut label = label;
         if val.cmp_i(100) == Ordering::Greater {
@@ -294,7 +294,7 @@ impl Ymd {
             let other;
             if let Some(mi) = mstridx {
                 month = Some(self.at(mi)?);
-                // `self[mstridx - 1]`: indeks -1 = elemen terakhir.
+                // `self[mstridx - 1]`: index -1 = the last element.
                 other = self.at(if mi == 0 { len_ymd - 1 } else { mi - 1 })?;
             } else {
                 other = self.at(0)?;
@@ -385,7 +385,7 @@ pub(crate) struct Res {
 }
 
 impl Res {
-    /// `len(res)`: jumlah atribut `__slots__` yang bukan None.
+    /// `len(res)`: the number of `__slots__` attributes that are not None.
     fn len(&self) -> usize {
         [
             self.year.is_some(),
@@ -410,7 +410,7 @@ fn tok(l: &[String], i: usize) -> R<&str> {
     l.get(i).map(String::as_str).ok_or(Fail::Value)
 }
 
-/// Irisan `s[a:b]` per code point (`b` None = sampai akhir).
+/// Slice `s[a:b]` by code point (`b` None = to the end).
 fn sl(s: &str, a: usize, b: Option<usize>) -> String {
     let it = s.chars().skip(a);
     match b {
@@ -535,7 +535,7 @@ fn parse_numeric_token(tokens: &[String], idx: usize, ymd: &mut Ymd, res: &mut R
             res.minute = Some(int_of(&sl(s, 2, None))?);
         }
     } else if len_li == 6 || (len_li > 6 && s.chars().position(|c| c == '.') == Some(6)) {
-        // YYMMDD atau HHMMSS[.ss]
+        // YYMMDD or HHMMSS[.ss]
         if ymd.len() == 0 && !s.contains('.') {
             ymd.append_str(&sl(s, 0, Some(2)), None)?;
             ymd.append_str(&sl(s, 2, Some(4)), None)?;
@@ -560,7 +560,7 @@ fn parse_numeric_token(tokens: &[String], idx: usize, ymd: &mut Ymd, res: &mut R
             }
         }
     } else if let Some(hms_idx) = find_hms_idx(idx, tokens) {
-        // HH[ ]h atau MM[ ]m atau SS[.ss][ ]s (`_parse_hms`)
+        // HH[ ]h or MM[ ]m or SS[.ss][ ]s (`_parse_hms`)
         let label = info::hms(&tokens[hms_idx]).ok_or(Fail::Value)?;
         let hms = if hms_idx > idx {
             idx = hms_idx;
@@ -633,7 +633,7 @@ fn parse_numeric_token(tokens: &[String], idx: usize, ymd: &mut Ymd, res: &mut R
     Ok(idx)
 }
 
-/// `parserinfo.convertyear(year, century_specified)` dengan `_year` = `current_year`.
+/// `parserinfo.convertyear(year, century_specified)` with `_year` = `current_year`.
 fn convertyear(year: PyInt, century_specified: bool, current_year: i32) -> PyInt {
     let cy = i128::from(current_year);
     let century = cy.div_euclid(100) * 100;
@@ -716,7 +716,7 @@ fn parse_res(timestr: &str, dayfirst: bool, yearfirst: bool, current_year: i32) 
         } else if could_be_tzname(&res.hour, &res.tzname, &res.tzoffset, &l[i]) {
             res.tzname = Some(l[i].clone());
             res.tzoffset = info::tzoffset(&l[i]).map(PyInt::small);
-            // "GMT+3" = UTC-3 (POSIX): tanda dibalik.
+            // "GMT+3" = UTC-3 (POSIX): the sign is reversed.
             if i + 1 < len_l && (l[i + 1] == "+" || l[i + 1] == "-") {
                 l[i + 1] = if l[i + 1] == "+" { "-" } else { "+" }.to_owned();
                 res.tzoffset = None;
@@ -747,7 +747,7 @@ fn parse_res(timestr: &str, dayfirst: bool, yearfirst: bool, current_year: i32) 
             }
             let total = hour_offset.mul(3600).add(min_offset.mul(60).get());
             res.tzoffset = Some(total.mul(signal));
-            // Cari nama zona sesudah offset, mis. "-03 (BRST)".
+            // Look for a zone name after the offset, e.g. "-03 (BRST)".
             if i + 5 < len_l
                 && info::jump(&l[i + 2])
                 && l[i + 3] == "("
@@ -793,11 +793,11 @@ fn parse_res(timestr: &str, dayfirst: bool, yearfirst: bool, current_year: i32) 
     Ok(res)
 }
 
-/// Galat `datetime.replace`/`calendar.monthrange` di `_build_naive`.
+/// Errors of `datetime.replace`/`calendar.monthrange` in `_build_naive`.
 enum BuildErr {
-    /// `ValueError` (dibungkus `ParserError(str(e) + ": %s", timestr)`).
+    /// `ValueError` (wrapped as `ParserError(str(e) + ": %s", timestr)`).
     Value(String),
-    /// `OverflowError` (lolos).
+    /// `OverflowError` (escapes).
     Overflow(String),
 }
 
@@ -823,7 +823,7 @@ fn build_naive(res: &Res, default: PrimitiveDateTime) -> Result<PrimitiveDateTim
             day = Some(PyInt::small(i64::try_from(dim).unwrap_or(31)));
         }
     }
-    // Konversi argumen `int` C (urutan year, month, day, hour, minute, second, microsecond).
+    // Conversion of the C `int` arguments (order year, month, day, hour, minute, second, microsecond).
     let pick = |v: &Option<PyInt>, d: i64| -> Result<i32, BuildErr> {
         match v {
             None => Ok(i32::try_from(d).unwrap_or(0)),
@@ -839,7 +839,7 @@ fn build_naive(res: &Res, default: PrimitiveDateTime) -> Result<PrimitiveDateTim
     let minute = pick(&res.minute, i64::from(default.minute()))?;
     let second = pick(&res.second, i64::from(default.second()))?;
     let micro = pick(&res.microsecond, i64::from(default.microsecond()))?;
-    // `check_date_args` lalu `check_time_args` (CPython 3.14).
+    // `check_date_args` and then `check_time_args` (CPython 3.14).
     if !(1..=9999).contains(&year) {
         return Err(BuildErr::Value(format!(
             "year must be in 1..9999, not {year}"
@@ -889,7 +889,7 @@ fn build_naive(res: &Res, default: PrimitiveDateTime) -> Result<PrimitiveDateTim
     )
     .map_err(|e| BuildErr::Value(e.to_string()))?;
     let mut naive = PrimitiveDateTime::new(date, t);
-    // `naive + relativedelta(weekday=res.weekday)` bila hari tidak disebut (`not res.day`).
+    // `naive + relativedelta(weekday=res.weekday)` if no day is given (`not res.day`).
     if let Some(wd) = res.weekday
         && res
             .day
@@ -906,7 +906,7 @@ fn build_naive(res: &Res, default: PrimitiveDateTime) -> Result<PrimitiveDateTim
     Ok(naive)
 }
 
-/// `_build_tzaware(naive, res, tzinfos=None)` dengan `time.tzname == ('UTC', 'UTC')` (proses oracle tanpa `TZ`).
+/// `_build_tzaware(naive, res, tzinfos=None)` with `time.tzname == ('UTC', 'UTC')` (oracle process without `TZ`).
 fn build_tzaware(res: &Res) -> Result<TzInfo, DateutilError> {
     let name = res.tzname.as_deref().filter(|n| !n.is_empty());
     let off = res.tzoffset.as_ref();
@@ -936,7 +936,7 @@ fn build_tzaware(res: &Res) -> Result<TzInfo, DateutilError> {
             name: name.map(str::to_owned),
         });
     }
-    // Tanpa zona, atau nama zona tak dikenal (`UnknownTimezoneWarning`): naif.
+    // No zone, or an unknown zone name (`UnknownTimezoneWarning`): naive.
     Ok(TzInfo::Naive)
 }
 

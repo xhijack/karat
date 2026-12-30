@@ -1,16 +1,17 @@
-//! Port hook permission User Invitation M5 S17 (S-PERM-01, FR-DESK-9, `docs/m5/plan.md` bagian 3.2 S17):
+//! Port of the User Invitation permission hooks of M5 S17 (S-PERM-01, FR-DESK-9, `docs/m5/plan.md` part 3.2 S17):
 //! `frappe/core/doctype/user_invitation/user_invitation.py` `get_allowed_apps` (231-241),
-//! `get_permission_query_conditions` (244-253), dan `has_permission` (256-259), terdaftar di
-//! `frappe/hooks.py:has_permission`/`permission_query_conditions` untuk `User Invitation`.
+//! `get_permission_query_conditions` (244-253), and `has_permission` (256-259), registered in
+//! `frappe/hooks.py:has_permission`/`permission_query_conditions` for `User Invitation`.
 //!
-//! App yang boleh mengundang ditentukan hook dict `user_invitation` per app terpasang (`frappe.get_hooks(
-//! "user_invitation", app_name=app)`): app masuk bila kunci `allowed_roles`-nya beririsan dengan role user. Di
-//! manifest frappe hanya `System Manager` (`hooks.py` 633-637); `karat_fixtures` tidak punya hook ini.
+//! The apps that may invite are determined by the dict hook `user_invitation` per installed app
+//! (`frappe.get_hooks( "user_invitation", app_name=app)`): an app is included when its `allowed_roles` keys intersect
+//! with the user's roles. The frappe manifest only has `System Manager` (`hooks.py` 633-637); `karat_fixtures` does not
+//! have this hook.
 //!
-//! Bug upstream yang ditiru: `has_permission(doc, user=None, permission_type=None)` dipanggil
-//! `permissions.py:has_controller_permissions` lewat `frappe.call(method, doc=doc, ptype=ptype, user=user,
-//! debug=debug)`, dan `frappe.get_newargs` membuang kwarg yang tidak ada di signature. `permission_type` selalu
-//! None, jadi syarat `permission_type != "delete"` selalu benar dan `ptype` tidak memengaruhi hasil.
+//! Replicated upstream bug: `has_permission(doc, user=None, permission_type=None)` is called by
+//! `permissions.py:has_controller_permissions` through `frappe.call(method, doc=doc, ptype=ptype, user=user,
+//! debug=debug)`, and `frappe.get_newargs` drops kwargs that are not in the signature. `permission_type` is always
+//! None, so the condition `permission_type != "delete"` is always true and `ptype` does not affect the result.
 
 use super::{col, text};
 use crate::roles;
@@ -23,18 +24,19 @@ const HAS_PERMISSION: &str = "frappe.core.doctype.user_invitation.user_invitatio
 const QUERY: &str =
     "frappe.core.doctype.user_invitation.user_invitation.get_permission_query_conditions";
 
-/// Path manifest `has_permission` yang di-port submodul ini.
+/// Manifest paths of `has_permission` ported by this submodule.
 pub const PORTED_HAS_PERMISSION: [&str; 1] = [HAS_PERMISSION];
 
-/// Path manifest `permission_query_conditions` yang di-port submodul ini.
+/// Manifest paths of `permission_query_conditions` ported by this submodule.
 pub const PORTED_QUERY: [&str; 1] = [QUERY];
 
-/// Implementasi `has_permission` submodul ini untuk `path` manifest (None = bukan milik submodul ini).
+/// This submodule's `has_permission` implementation for the manifest `path` (None = not owned by this submodule).
 pub fn has_permission_hook(path: &str) -> Option<HasPermissionHook> {
     (path == HAS_PERMISSION).then_some(user_invitation_has_permission as HasPermissionHook)
 }
 
-/// Implementasi `permission_query_conditions` submodul ini untuk `path` manifest (None = bukan milik submodul ini).
+/// This submodule's `permission_query_conditions` implementation for the manifest `path` (None = not owned by this
+/// submodule).
 pub fn query_conditions_hook(path: &str) -> Option<QueryConditionHook> {
     (path == QUERY).then_some(user_invitation_query as QueryConditionHook)
 }
@@ -48,9 +50,9 @@ fn user_or_session(ctx: &Ctx, user: &str) -> String {
     }
 }
 
-/// `get_allowed_apps(user)` atas daftar app terpasang (urutan `frappe.get_installed_apps()`) dan role user: app yang
-/// hook dict `user_invitation`-nya punya kunci `allowed_roles` beririsan dengan `user_roles`. Hook yang bukan dict
-/// (app tanpa hook ini memberi `[]`) dilewati.
+/// `get_allowed_apps(user)` on the list of installed apps (`frappe.get_installed_apps()` order) and the user's roles:
+/// apps whose dict hook `user_invitation` has `allowed_roles` keys that intersect with `user_roles`. A hook that is not
+/// a dict (an app without this hook gives `[]`) is skipped.
 pub fn allowed_apps(installed: &[String], user_roles: &[String]) -> FrappeResult<Vec<String>> {
     let mut out = Vec::new();
     for app in installed {
@@ -78,8 +80,8 @@ async fn user_allowed_apps(ctx: &mut Ctx, user: &str) -> FrappeResult<(bool, Vec
     Ok((system_manager, allowed_apps(&installed, &user_roles)?))
 }
 
-/// `has_permission(doc, user, permission_type)`: `doc.app_name in get_allowed_apps(user)` (`permission_type` selalu
-/// None, lihat dokumen modul; `app_name` None tidak pernah ada di daftar).
+/// `has_permission(doc, user, permission_type)`: `doc.app_name in get_allowed_apps(user)` (`permission_type` is always
+/// None, see the module docs; an `app_name` of None is never in the list).
 pub fn user_invitation_allows(doc: &Document, allowed: &[String]) -> bool {
     text(doc, "app_name").is_some_and(|app| allowed.contains(&app))
 }
@@ -97,9 +99,9 @@ fn user_invitation_has_permission<'a>(
     })
 }
 
-/// `get_permission_query_conditions(user)`: System Manager tanpa kondisi; tanpa app yang diizinkan `"false"`; selain
-/// itu `` `tabUser Invitation`.app_name IN ("<app>", ...) `` (string bertanda kutip ganda adalah literal string di
-/// MariaDB tanpa `ANSI_QUOTES`, sama dengan nilai bind).
+/// `get_permission_query_conditions(user)`: System Manager without a condition; without permitted apps `"false"`;
+/// otherwise `` `tabUser Invitation`.app_name IN ("<app>", ...) `` (a double-quoted string is a string literal in
+/// MariaDB without `ANSI_QUOTES`, the same as a bind value).
 pub fn user_invitation_condition(system_manager: bool, allowed: &[String]) -> Option<PermCond> {
     if system_manager {
         return None;
@@ -137,7 +139,7 @@ mod tests {
 
     fn render(cond: &PermCond) -> String {
         let PermCond::Expr(c) = cond else {
-            panic!("bukan Expr");
+            panic!("not an Expr");
         };
         Query::select()
             .column(Alias::new("name"))
@@ -151,16 +153,16 @@ mod tests {
     }
 
     #[test]
-    fn app_diizinkan_menurut_allowed_roles() {
+    fn app_allowed_by_allowed_roles() {
         let sm = vec!["All".to_owned(), "System Manager".to_owned()];
         assert_eq!(allowed_apps(&apps(), &sm).unwrap(), vec!["frappe"]);
-        let biasa = vec!["All".to_owned(), "KT User".to_owned()];
-        assert!(allowed_apps(&apps(), &biasa).unwrap().is_empty());
+        let regular = vec!["All".to_owned(), "KT User".to_owned()];
+        assert!(allowed_apps(&apps(), &regular).unwrap().is_empty());
         assert!(allowed_apps(&[], &sm).unwrap().is_empty());
     }
 
     #[test]
-    fn kondisi_query() {
+    fn query_conditions() {
         assert!(user_invitation_condition(true, &[]).is_none());
         assert_eq!(
             render(&user_invitation_condition(false, &[]).unwrap()),
@@ -173,7 +175,7 @@ mod tests {
     }
 
     #[test]
-    fn has_permission_hanya_app_name_terdaftar() {
+    fn has_permission_only_registered_app_name() {
         let mut doc = Document::new("User Invitation");
         let allowed = vec!["frappe".to_owned()];
         assert!(!user_invitation_allows(&doc, &allowed));
@@ -185,7 +187,7 @@ mod tests {
     }
 
     #[test]
-    fn registri_path() {
+    fn path_registry() {
         assert!(has_permission_hook(HAS_PERMISSION).is_some());
         assert!(query_conditions_hook(QUERY).is_some());
         assert!(has_permission_hook(QUERY).is_none());

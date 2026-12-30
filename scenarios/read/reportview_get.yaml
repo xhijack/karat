@@ -1,5 +1,5 @@
-# QUERY frappe.desk.reportview.get dengan body list view Desk, filter dipersempit ke seed
-# supaya nilainya stabil (reportview §3.1), plus hasil kosong (§3.2).
+# QUERY frappe.desk.reportview.get with the body of the Desk list view, filters narrowed to the seeds
+# so that the values are stable (reportview §3.1), plus an empty result (§3.2).
 name: read/reportview_get
 as: Administrator
 headers:
@@ -39,7 +39,7 @@ steps:
         with_comment_count: 1
     expect_same: [status, headers.content-type, headers.cache-control, body, raw]
 
-  - name: hasil kosong
+  - name: empty result
     request:
       method: QUERY
       path: /api/method/frappe.desk.reportview.get

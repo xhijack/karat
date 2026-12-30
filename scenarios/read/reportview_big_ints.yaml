@@ -1,7 +1,7 @@
-# `frappe/desk/reportview.py:get_form_params` (`cint` start/page_length, `utils/data.py:cint` = `int(s)` lalu
-# `int(float(s))`) dan nilai filter integer 2^63..2^64-1 yang ditulis pypika sebagai literal (temuan review QRY-3,
-# QRY-5). Nilai di atas 2^64-1 (oracle: MariaDB 1064 `ProgrammingError`) diuji `read/query_exec_options`. Semua
-# dibatasi ke seed.
+# `frappe/desk/reportview.py:get_form_params` (`cint` of start/page_length, `utils/data.py:cint` = `int(s)`, then
+# `int(float(s))`) and integer filter values 2^63..2^64-1 that pypika writes as literals (review findings QRY-3,
+# QRY-5). Values above 2^64-1 (oracle: MariaDB 1064 `ProgrammingError`) are tested in `read/query_exec_options`. All
+# are limited to the seeds.
 name: read/reportview_big_ints
 as: Administrator
 headers:
@@ -10,7 +10,7 @@ headers:
   X-Requested-With: XMLHttpRequest
   X-Frappe-Doctype: KT%20Simple
 steps:
-  - name: page_length dengan underscore (int('0_1') = 1)
+  - name: page_length with an underscore (int('0_1') = 1)
     request:
       method: QUERY
       path: /api/method/frappe.desk.reportview.get
@@ -22,7 +22,7 @@ steps:
         page_length: '0_1'
     expect_same: [status, body, raw]
 
-  - name: start dengan underscore
+  - name: start with an underscore
     request:
       method: QUERY
       path: /api/method/frappe.desk.reportview.get
@@ -35,7 +35,7 @@ steps:
         page_length: 20
     expect_same: [status, body, raw]
 
-  - name: page_length digit Arab-Indic
+  - name: page_length Arabic-Indic digits
     request:
       method: QUERY
       path: /api/method/frappe.desk.reportview.get
@@ -47,7 +47,7 @@ steps:
         page_length: '١'
     expect_same: [status, body, raw]
 
-  - name: page_length 2^64-1 (MariaDB menerima)
+  - name: page_length 2^64-1 (MariaDB accepts)
     request:
       method: QUERY
       path: /api/method/frappe.desk.reportview.get
@@ -59,7 +59,7 @@ steps:
         page_length: '18446744073709551615'
     expect_same: [status, body, raw]
 
-  - name: start 2^63 dengan page_length 1
+  - name: start 2^63 with page_length 1
     request:
       method: QUERY
       path: /api/method/frappe.desk.reportview.get

@@ -1,7 +1,7 @@
-# `frappe.get_doc(doctype, name)` memanggil `model/document.py:get_controller` -> `import_controller` dengan nama
-# DocType persis dari klien: kolasi MariaDB menemukan baris DocType walau beda huruf atau spasi di akhir, tetapi
-# modul (`load_doctype_module`, `scrub`) atau kelas (`doctype.replace(" ", "")`) tidak ditemukan -> ImportError 500
-# (temuan review DOC-2). FR-DESK-3.
+# `frappe.get_doc(doctype, name)` calls `model/document.py:get_controller` -> `import_controller` with the DocType name
+# exactly as the client sent it: the MariaDB collation finds the DocType row even with different case or trailing
+# spaces, but the module (`load_doctype_module`, `scrub`) or the class (`doctype.replace(" ", "")`) is not found ->
+# ImportError 500 (review finding DOC-2). FR-DESK-3.
 name: read/getdoc_doctype_case
 as: Administrator
 headers:
@@ -9,35 +9,35 @@ headers:
   X-Frappe-CMD: ""
   X-Requested-With: XMLHttpRequest
 steps:
-  - name: huruf kecil (kelas ktsimple tidak ada)
+  - name: lowercase (class ktsimple does not exist)
     request:
       method: GET
       path: /api/method/frappe.desk.form.load.getdoc
       query: { doctype: kt simple, name: kt-simple-seed-1 }
     expect_same: [status, body.exception, body.exc_type, body._server_messages, body.docs]
 
-  - name: huruf besar semua, dokumen tidak ada (ImportError lebih dulu)
+  - name: all uppercase, document does not exist (ImportError first)
     request:
       method: GET
       path: /api/method/frappe.desk.form.load.getdoc
       query: { doctype: KT SIMPLE, name: tidak-ada }
     expect_same: [status, body.exception, body.exc_type, body._server_messages]
 
-  - name: spasi di akhir (modul kt_simple_ tidak ada)
+  - name: trailing space (module kt_simple_ does not exist)
     request:
       method: GET
       path: /api/method/frappe.desk.form.load.getdoc
       query: { doctype: "KT Simple ", name: kt-simple-seed-1 }
     expect_same: [status, body.exception, body.exc_type, body._server_messages]
 
-  - name: doctype huruf kecil untuk DocType inti
+  - name: lowercase doctype for a core DocType
     request:
       method: GET
       path: /api/method/frappe.desk.form.load.getdoc
       query: { doctype: doctype, name: tidak-ada }
     expect_same: [status, body.exception, body.exc_type, body._server_messages]
 
-  - name: nama kanonis tetap jalan
+  - name: canonical name still works
     request:
       method: GET
       path: /api/method/frappe.desk.form.load.getdoc

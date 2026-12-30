@@ -1,15 +1,15 @@
-# Commit dan rollback per request (FR-API-1, FR-API-3, FR-DOC-1; tahap M3 S13). Upstream `frappe/app.py:
-# sync_database` (commit hanya untuk POST/PUT/DELETE/PATCH atau `flags.commit`, selain itu rollback) dan cabang
-# `except` `application` (`frappe.db.rollback()` saat error, termasuk tulisan sebelum error di request yang sama:
-# `frappe/client.py:insert_many` yang gagal di dokumen kedua). GET yang menjalankan method dokumen tetap menjawab
-# hasilnya tetapi tidak meninggalkan apa pun di DB.
+# Commit and rollback per request (FR-API-1, FR-API-3, FR-DOC-1; stage M3 S13). Upstream `frappe/app.py: sync_database`
+# (commit only for POST/PUT/DELETE/PATCH or `flags.commit`, otherwise rollback) and the `except` branch of `application`
+# (`frappe.db.rollback()` on an error, including writes before the error in the same request:
+# `frappe/client.py:insert_many` that fails on the second document). A GET that runs a document method still answers
+# with its result but leaves nothing in the DB.
 name: write/api/commit_rollback
 as: Administrator
 milestone: M3
 headers: { Accept: application/json }
 vars: { t: "e2e-${uniq}-cr" }
 steps:
-  - name: POST sukses ter-commit
+  - name: successful POST is committed
     request:
       method: POST
       path: /api/resource/KT Simple
@@ -19,7 +19,7 @@ steps:
     db_check:
       - { table: tabKT Simple, where: "name = '${s}'", columns: [name, title, qty] }
 
-  - name: buat draft KT Ref Doc
+  - name: create draft KT Ref Doc
     request:
       method: POST
       path: /api/v2/document/KT Ref Doc
@@ -27,7 +27,7 @@ steps:
     expect_same: [status, body]
     capture: { r: body.data.name }
 
-  - name: GET method submit v2 di-rollback
+  - name: GET method submit v2 is rolled back
     request:
       method: GET
       path: /api/v2/document/KT Ref Doc/${r}/method/submit
@@ -35,7 +35,7 @@ steps:
     db_check:
       - { table: tabKT Ref Doc, where: "name = '${r}'", columns: [name, docstatus, modified] }
 
-  - name: GET run_method submit v1 di-rollback
+  - name: GET run_method submit v1 is rolled back
     request:
       method: GET
       path: /api/resource/KT Ref Doc/${r}
@@ -44,7 +44,7 @@ steps:
     db_check:
       - { table: tabKT Ref Doc, where: "name = '${r}'", columns: [name, docstatus, modified] }
 
-  - name: GET run_doc_method submit di-rollback
+  - name: GET run_doc_method submit is rolled back
     request:
       method: GET
       path: /api/method/run_doc_method
@@ -53,7 +53,7 @@ steps:
     db_check:
       - { table: tabKT Ref Doc, where: "name = '${r}'", columns: [name, docstatus, modified] }
 
-  - name: insert_many gagal di dokumen kedua (insert pertama di-rollback)
+  - name: insert_many fails on the second document (first insert is rolled back)
     request:
       method: POST
       path: /api/method/frappe.client.insert_many
@@ -65,7 +65,7 @@ steps:
     db_check:
       - { table: tabKT Simple, where: "title like '${t}-m%'", columns: [name, title] }
 
-  - name: PUT gagal validasi tidak mengubah apa pun
+  - name: PUT that fails validation changes nothing
     request:
       method: PUT
       path: /api/resource/KT Simple/${s}
@@ -74,7 +74,7 @@ steps:
     db_check:
       - { table: tabKT Simple, where: "name = '${s}'", columns: [name, title, qty, status] }
 
-  - name: PUT sukses ter-commit
+  - name: successful PUT is committed
     request:
       method: PUT
       path: /api/resource/KT Simple/${s}
@@ -83,7 +83,7 @@ steps:
     db_check:
       - { table: tabKT Simple, where: "name = '${s}'", columns: [name, title, qty] }
 
-  - name: POST submit lalu ter-commit
+  - name: POST submit is then committed
     request:
       method: POST
       path: /api/v2/document/KT Ref Doc/${r}/method/submit

@@ -1,8 +1,8 @@
-//! Uji DB controller User (M5 S17, syarat selesai plan 3.2 S17): username retry, nonaktifkan User bersesi (J1), eskalasi
-//! role lewat simpan diri sendiri ditolak (J20), dan `active_sessions` User lain kosong (J21). Jalan hanya dengan
-//! `KARAT_TEST_SITES` (DB pribadi). Cache Redis bersama hanya dibuang, tidak pernah ditulis (aturan A9, K-M5-9).
-//! Uji yang memanggil `delete_session` (commit di tengah, seperti upstream) memakai User buangan yang dibersihkan
-//! sebelum dan sesudah uji.
+//! DB tests of the User controller (M5 S17, completion criteria of plan 3.2 S17): username retry, disabling a User with
+//! sessions (J1), role escalation through saving oneself is rejected (J20), and `active_sessions` of another User is
+//! empty (J21). They only run with `KARAT_TEST_SITES` (private DB). The shared Redis cache is only dropped, never
+//! written (rule A9, K-M5-9). Tests that call `delete_session` (a commit in the middle, as upstream) use a throwaway
+//! User that is cleaned up before and after the test.
 
 use super::*;
 use crate::lifecycle;
@@ -10,10 +10,11 @@ use karat_auth::login::LoginManager;
 use karat_core::ExcType;
 use serde_json::json;
 
-/// Uji di modul ini saling mengunci `tabUser` (indeks unik `username`, gap lock insert), jadi dijalankan berurutan.
+/// The tests in this module lock `tabUser` against each other (unique index `username`, insert gap locks), so they run
+/// in order.
 static SERIAL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
-/// Ctx atas DB pribadi (`KARAT_TEST_SITES`) sebagai `user`; None = dilewati.
+/// A Ctx on a private DB (`KARAT_TEST_SITES`) as `user`; None = skipped.
 async fn db_ctx(user: &str, user_type: &str) -> Option<Ctx> {
     let sites = std::env::var("KARAT_TEST_SITES").ok()?;
     let sites = karat_db::Sites::new(std::path::PathBuf::from(sites));
@@ -28,8 +29,8 @@ async fn db_ctx(user: &str, user_type: &str) -> Option<Ctx> {
         ss,
     );
     ctx.set_user(user, Some(user_type.into()));
-    // `on_update` meng-enqueue `create_contact` sesudah commit; antrean uji Inline tanpa handler cukup karena uji
-    // yang meng-commit memeriksa DB sebelum commit atau membersihkan Contact-nya.
+    // `on_update` enqueues `create_contact` after commit; an Inline test queue without a handler is enough because the
+    // tests that commit check the DB before the commit or clean up their Contact.
     karat_jobs::testing::install(&mut ctx, &karat_http::Registry::default());
     Some(ctx)
 }
@@ -56,7 +57,7 @@ fn obj(v: Json) -> serde_json::Map<String, Json> {
     }
 }
 
-/// Hapus jejak User buangan lewat SQL (hapus User sendiri D-4, baris registri S-DOC-21).
+/// Delete the traces of a throwaway User with SQL (deleting a User is itself D-4, registry row S-DOC-21).
 async fn purge_user(ctx: &mut Ctx, name: &str) {
     let p = [Value::from(name)];
     for sql in [
@@ -75,18 +76,18 @@ async fn purge_user(ctx: &mut Ctx, name: &str) {
     ctx.db.commit_and_chain().await.unwrap();
 }
 
-/// Insert minimal: nama dari email (strip, lower), username dari `scrub(first_name)`, `full_name`, User tanpa role ->
-/// Website User, DocShare ke diri sendiri (read/write/share), Notification Settings, `active_sessions` terhitung
-/// kosong (User lain), dan tanpa akun email keluar `send_welcome_email` berakhir di alert + Error Log "Unable to send
-/// new password notification" (`send_password_notification`). Transaksi di-rollback.
+/// Minimal insert: name from the email (strip, lower), username from `scrub(first_name)`, `full_name`, a User without
+/// roles -> Website User, a DocShare to oneself (read/write/share), Notification Settings, `active_sessions` computed
+/// as empty (another User), and without an outgoing email account `send_welcome_email` ends in an alert + the Error Log
+/// "Unable to send new password notification" (`send_password_notification`). The transaction is rolled back.
 #[tokio::test]
 async fn insert_minimal_db() {
     let _serial = SERIAL.lock().await;
     let Some(mut ctx) = db_ctx("Administrator", "System User").await else {
-        eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+        eprintln!("KARAT_TEST_SITES is not set, skipped");
         return;
     };
-    // `tabError Log` MyISAM (M5-D5 b): baris Error Log tidak ikut rollback, jadi dibersihkan sebelum dan sesudah.
+    // `tabError Log` is MyISAM (M5-D5 b): Error Log rows are not rolled back, so they are cleaned up before and after.
     let error_logs =
         "DELETE FROM `tabError Log` WHERE `reference_doctype` = 'User' AND `reference_name` = ?";
     let p = [Value::from("s17-insert-min@example.com")];
@@ -137,11 +138,7 @@ async fn insert_minimal_db() {
         Some(0)
     );
     let welcome = karat_core::meta::value_cint(st.doc.get("send_welcome_email"));
-    if welcome == 1
-        && !update::outgoing_email_account_exists(&mut ctx)
-            .await
-            .unwrap()
-    {
+    if welcome == 1 {
         assert_eq!(
             count(
                 &mut ctx,
@@ -152,7 +149,7 @@ async fn insert_minimal_db() {
             .await,
             1
         );
-        // `reset_password` menulis kunci reset (hash sha256) sebelum email gagal.
+        // `reset_password` writes the reset key (sha256 hash) before the email fails.
         let key = value(
             &mut ctx,
             "SELECT `reset_password_key` FROM `tabUser` WHERE `name` = ?",
@@ -168,14 +165,14 @@ async fn insert_minimal_db() {
     ctx.db.commit_and_chain().await.unwrap();
 }
 
-/// `User.db_insert` (892-910): username dari `first_name` yang bertabrakan saat `INSERT` (balapan dengan insert lain
-/// sesudah `validate_username`) dinaikkan ke `base-1` lewat savepoint `user_username`; tanpa flag
-/// `username_from_first_name` `UniqueValidationError` diteruskan. Transaksi di-rollback.
+/// `User.db_insert` (892-910): a username from `first_name` that collides at `INSERT` time (a race with another insert
+/// after `validate_username`) is raised to `base-1` through the savepoint `user_username`; without the flag
+/// `username_from_first_name` the `UniqueValidationError` is passed on. The transaction is rolled back.
 #[tokio::test]
 async fn username_retry_db() {
     let _serial = SERIAL.lock().await;
     let Some(mut ctx) = db_ctx("Administrator", "System User").await else {
-        eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+        eprintln!("KARAT_TEST_SITES is not set, skipped");
         return;
     };
     karat_db::execute(
@@ -193,7 +190,7 @@ async fn username_retry_db() {
             "modified": "2026-12-15 00:00:00", "owner": "Administrator",
             "modified_by": "Administrator", "docstatus": 0, "idx": 0})
     };
-    // Tanpa flag: galat unik diteruskan.
+    // Without the flag: the unique error is passed on.
     let mut plain = DocState::from_dict(&mut ctx, obj(build("s17-race-b@example.com")))
         .await
         .unwrap();
@@ -209,7 +206,7 @@ async fn username_retry_db() {
         err.message
     );
     ctx.db.rollback_to("s17_plain").await.unwrap();
-    // Dengan flag: percobaan kedua `s17race-1`.
+    // With the flag: second attempt `s17race-1`.
     let mut st = DocState::from_dict(&mut ctx, obj(build("s17-race-c@example.com")))
         .await
         .unwrap();
@@ -233,15 +230,16 @@ async fn username_retry_db() {
     ctx.db.rollback_and_chain().await.unwrap();
 }
 
-/// J1 (`check_enable_disable`): menonaktifkan User lain saat ada login manager memanggil `logout(user=...)` ->
-/// `clear_sessions(user)` (`force=False`, tetapi offset `simultaneous_sessions` hanya untuk user sesi sendiri
-/// (`sessions.py:get_sessions_to_clear` 78-81), jadi semua sesi User lain dihapus dan di-commit oleh `delete_session` di
-/// tengah simpan), lalu `toggle_notifications` mematikan Notification Settings. Tanpa login manager (job) sesi tidak disentuh. User buangan dibersihkan sebelum dan sesudah uji.
+/// J1 (`check_enable_disable`): disabling another User while there is a login manager calls `logout(user=...)` ->
+/// `clear_sessions(user)` (`force=False`, but the `simultaneous_sessions` offset only applies to the session user
+/// itself (`sessions.py:get_sessions_to_clear` 78-81), so all sessions of the other User are deleted and committed by
+/// `delete_session` in the middle of the save), then `toggle_notifications` turns Notification Settings off. Without a
+/// login manager (job) the sessions are not touched. The throwaway User is cleaned up before and after the test.
 #[tokio::test]
 async fn disable_user_with_sessions_db() {
     let _serial = SERIAL.lock().await;
     let Some(mut ctx) = db_ctx("Administrator", "System User").await else {
-        eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+        eprintln!("KARAT_TEST_SITES is not set, skipped");
         return;
     };
     let name = "s17-disable-db@example.com";
@@ -264,7 +262,7 @@ async fn disable_user_with_sessions_db() {
     let p = [Value::from(name)];
     let sessions = "SELECT COUNT(*) FROM `tabSessions` WHERE `user` = ?";
 
-    // Tanpa login manager: sesi tetap.
+    // Without a login manager: the sessions stay.
     let loaded = crate::load::get_doc(&mut ctx, "User", name, false)
         .await
         .unwrap()
@@ -275,7 +273,7 @@ async fn disable_user_with_sessions_db() {
     assert_eq!(count(&mut ctx, sessions, &p).await, 3);
     ctx.db.rollback_and_chain().await.unwrap();
 
-    // Dengan login manager: `clear_sessions` menghapus semua sesi dan sudah di-commit sebelum simpan selesai.
+    // With a login manager: `clear_sessions` deletes all sessions, already committed before the save is finished.
     ctx.ext.insert(LoginManager {
         user: Some("Administrator".into()),
         ..LoginManager::default()
@@ -298,7 +296,7 @@ async fn disable_user_with_sessions_db() {
     );
     ctx.db.rollback_and_chain().await.unwrap();
     assert_eq!(count(&mut ctx, sessions, &p).await, 0);
-    // Simpan di-rollback: User tetap aktif.
+    // The save is rolled back: the User stays enabled.
     assert_eq!(
         value(
             &mut ctx,
@@ -311,14 +309,15 @@ async fn disable_user_with_sessions_db() {
     purge_user(&mut ctx, name).await;
 }
 
-/// J20: User tanpa akses permlevel 1 (`user_limited`, KT User) menyimpan dokumen User-nya sendiri (hak tulis lewat
-/// DocShare `share_with_self`) dengan role System Manager ditambahkan: tabel `roles` (permlevel 1) dikembalikan ke
-/// nilai sebelum simpan (`reset_values_if_no_permlevel_access`), jadi tidak ada eskalasi. Transaksi di-rollback.
+/// J20: a User without permlevel 1 access (`user_limited`, KT User) saves their own User document (write permission
+/// through the DocShare of `share_with_self`) with the role System Manager added: the `roles` table (permlevel 1) is
+/// reset to its value before the save (`reset_values_if_no_permlevel_access`), so there is no escalation. The
+/// transaction is rolled back.
 #[tokio::test]
-async fn self_save_role_escalation_ditolak_db() {
+async fn self_save_role_escalation_rejected_db() {
     let _serial = SERIAL.lock().await;
     let Some(mut ctx) = db_ctx("user_limited@example.com", "System User").await else {
-        eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+        eprintln!("KARAT_TEST_SITES is not set, skipped");
         return;
     };
     let name = "user_limited@example.com";
@@ -358,13 +357,13 @@ async fn self_save_role_escalation_ditolak_db() {
     ctx.db.rollback_and_chain().await.unwrap();
 }
 
-/// J21: dokumen User lain yang disimpan dari dict (tanpa `get_doc`) tetap membawa `active_sessions` kosong walau User
-/// itu punya sesi (`cached_property` hanya untuk `frappe.session.user`). Transaksi di-rollback.
+/// J21: another User's document saved from a dict (without `get_doc`) still carries an empty `active_sessions` even
+/// though that User has sessions (`cached_property` only for `frappe.session.user`). The transaction is rolled back.
 #[tokio::test]
-async fn active_sessions_user_lain_kosong_db() {
+async fn active_sessions_of_other_user_empty_db() {
     let _serial = SERIAL.lock().await;
     let Some(mut ctx) = db_ctx("Administrator", "System User").await else {
-        eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+        eprintln!("KARAT_TEST_SITES is not set, skipped");
         return;
     };
     let name = "s17-j21@example.com";
@@ -380,7 +379,7 @@ async fn active_sessions_user_lain_kosong_db() {
     )
     .await
     .unwrap();
-    // Klien mengirim dokumen utuh (`frappe.client.save`); baris virtual klien diabaikan saat simpan.
+    // The client sends the whole document (`frappe.client.save`); the client's virtual rows are ignored on save.
     let mut sent = crate::serialize::as_dict(&st.doc, &st.metas, Default::default()).unwrap();
     sent.insert("first_name".into(), json!("S17 J21b"));
     let mut again = DocState::from_dict(&mut ctx, sent).await.unwrap();
@@ -394,15 +393,15 @@ async fn active_sessions_user_lain_kosong_db() {
     ctx.db.rollback_and_chain().await.unwrap();
 }
 
-/// Job `create_contact` (`user.py` 1626-1689): Contact baru bernama `get_full_name` dengan email primer, telepon
-/// (`is_primary_phone`) dan ponsel (`is_primary_mobile_no`), `user` tertaut, `full_name`/`email_id`/`phone`/`mobile_no`
-/// dari `validate`; panggilan kedua memakai Contact yang sama (`get_contact_name`) tanpa baris ganda. Transaksi
-/// di-rollback.
+/// Job `create_contact` (`user.py` 1626-1689): a new Contact named after `get_full_name` with the primary email, phone
+/// (`is_primary_phone`) and mobile number (`is_primary_mobile_no`), a linked `user`, and
+/// `full_name`/`email_id`/`phone`/`mobile_no` from `validate`; the second call uses the same Contact
+/// (`get_contact_name`) without duplicate rows. The transaction is rolled back.
 #[tokio::test]
 async fn create_contact_db() {
     let _serial = SERIAL.lock().await;
     let Some(mut ctx) = db_ctx("Administrator", "System User").await else {
-        eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+        eprintln!("KARAT_TEST_SITES is not set, skipped");
         return;
     };
     let name = "s17-contact-db@example.com";
@@ -458,7 +457,7 @@ async fn create_contact_db() {
     ctx.db.rollback_and_chain().await.unwrap();
 }
 
-/// Muat dokumen untuk disimpan ulang.
+/// Load the document to save it again.
 async fn load_st(ctx: &mut Ctx, doctype: &str, name: &str) -> DocState {
     let loaded = crate::load::get_doc(ctx, doctype, name, false)
         .await
@@ -467,7 +466,7 @@ async fn load_st(ctx: &mut Ctx, doctype: &str, name: &str) -> DocState {
     DocState::from_loaded(loaded.doc, loaded.metas)
 }
 
-/// Insert Role lalu User tanpa email sambutan yang memegang role itu.
+/// Insert a Role and then a User without a welcome email that holds that role.
 async fn role_and_user(ctx: &mut Ctx, role: &str, desk_access: i64, email: &str) {
     let doc = json!({"doctype": "Role", "role_name": role, "desk_access": desk_access});
     let mut st = DocState::from_dict(ctx, obj(doc)).await.unwrap();
@@ -478,14 +477,14 @@ async fn role_and_user(ctx: &mut Ctx, role: &str, desk_access: i64, email: &str)
     lifecycle::insert(ctx, &mut st).await.unwrap();
 }
 
-/// Role (`role.py`): `disable_role` membuang Has Role role itu (semua `parenttype`), role standar tidak bisa
-/// dinonaktifkan, dan Has Role yang di-insert sendiri dengan pasangan `(parent, role)` yang sudah ada ditolak
-/// (`has_role.py:before_insert`). Transaksi di-rollback.
+/// Role (`role.py`): `disable_role` drops the Has Role rows of the role (every `parenttype`), a standard role cannot be
+/// disabled, and a Has Role inserted on its own with an existing `(parent, role)` pair is rejected
+/// (`has_role.py:before_insert`). The transaction is rolled back.
 #[tokio::test]
-async fn role_disable_dan_has_role_db() {
+async fn role_disable_and_has_role_db() {
     let _serial = SERIAL.lock().await;
     let Some(mut ctx) = db_ctx("Administrator", "System User").await else {
-        eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+        eprintln!("KARAT_TEST_SITES is not set, skipped");
         return;
     };
     let role = "S17 Role Disable";
@@ -521,13 +520,13 @@ async fn role_disable_dan_has_role_db() {
     ctx.db.rollback_and_chain().await.unwrap();
 }
 
-/// Role `on_update` -> `update_user_type_on_change`: mencabut `desk_access` role satu-satunya membuat pemegangnya
-/// Website User. Transaksi di-rollback.
+/// Role `on_update` -> `update_user_type_on_change`: revoking the `desk_access` of the only role makes its holder a
+/// Website User. The transaction is rolled back.
 #[tokio::test]
 async fn role_desk_access_change_db() {
     let _serial = SERIAL.lock().await;
     let Some(mut ctx) = db_ctx("Administrator", "System User").await else {
-        eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+        eprintln!("KARAT_TEST_SITES is not set, skipped");
         return;
     };
     let role = "S17 Role Desk";
@@ -547,13 +546,13 @@ async fn role_desk_access_change_db() {
     ctx.db.rollback_and_chain().await.unwrap();
 }
 
-/// `replicate_role(cur_role, new_role)`: role baru + salinan Custom DocPerm setiap aturan `get_all_perms(cur_role)`;
-/// role yang sudah ada -> `errprint` dan hasil None. Transaksi di-rollback.
+/// `replicate_role(cur_role, new_role)`: the new role + a Custom DocPerm copy of every rule in
+/// `get_all_perms(cur_role)`; a role that already exists -> `errprint` and result None. The transaction is rolled back.
 #[tokio::test]
 async fn replicate_role_db() {
     let _serial = SERIAL.lock().await;
     let Some(mut ctx) = db_ctx("Administrator", "System User").await else {
-        eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+        eprintln!("KARAT_TEST_SITES is not set, skipped");
         return;
     };
     let expected = karat_perm::perm_list::get_all_perms(&mut ctx, "KT User")
@@ -579,8 +578,8 @@ async fn replicate_role_db() {
 }
 
 tokio::task_local! {
-    /// Rekaman urutan hook milik task uji [`hook_order_user_db`] (tracer global dipanggil juga oleh uji lain yang
-    /// berjalan paralel di biner ini; hanya event dari task ini yang dicatat).
+    /// Recording of the hook order that belongs to the test task [`hook_order_user_db`] (the global tracer is also
+    /// called by other tests running in parallel in this binary; only events from this task are recorded).
     static HOOKS: std::cell::RefCell<Vec<String>>;
 }
 
@@ -594,14 +593,14 @@ fn hook_section(name: &str) {
     let _ = HOOKS.try_with(|h| h.borrow_mut().push(format!("== {name}")));
 }
 
-/// Syarat selesai plan bagian 3.2 S17: urutan `run_method` insert dan simpan User (semua DocType kecuali Version)
-/// sama dengan rekaman OE `hook_order_user.oracle.txt` (`oracle/scripts/record_hook_order_user.sh`, operasi yang sama
-/// di `bench console`, di-rollback). Transaksi di-rollback.
+/// Completion criterion of plan section 3.2 S17: the `run_method` order of inserting and saving a User (all DocTypes
+/// except Version) equals the OE recording `hook_order_user.oracle.txt` (`oracle/scripts/record_hook_order_user.sh`,
+/// the same operations in `bench console`, rolled back). The transaction is rolled back.
 #[tokio::test]
 async fn hook_order_user_db() {
     let _serial = SERIAL.lock().await;
     let Some(mut ctx) = db_ctx("Administrator", "System User").await else {
-        eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+        eprintln!("KARAT_TEST_SITES is not set, skipped");
         return;
     };
     crate::dispatch::set_tracer(hook_tracer);
@@ -629,16 +628,19 @@ async fn hook_order_user_db() {
     assert_eq!(
         outside,
         vec!["User.validate_share"; 3],
-        "method di luar Event muncul di rekaman OE"
+        "a method outside Event appears in the OE recording"
     );
-    assert_eq!(got, want, "urutan hook User berbeda dari rekaman OE");
+    assert_eq!(
+        got, want,
+        "the User hook order differs from the OE recording"
+    );
 }
 
-/// Baris rekaman OE dipisah menjadi (baris yang bisa diamati tracer, baris method di luar [`Event`]). Tracer
-/// `dispatch::set_tracer` hanya melihat event lifecycle; `DocShare.validate` upstream memanggil
-/// `get_doc().run_method("validate_share", self)` (`share/doctype/docshare/docshare.py:validate`), yang di Karat
-/// dievaluasi langsung oleh `docshare.rs:run_validate_share` (User tanpa method `validate_share` dan tanpa
-/// `doc_events`, jadi tanpa efek) di luar dispatch. Uji memastikan hanya baris itu yang dibuang.
+/// The lines of the OE recording are split into (lines the tracer can observe, lines of methods outside [`Event`]). The
+/// tracer of `dispatch::set_tracer` only sees lifecycle events; upstream's `DocShare.validate` calls
+/// `get_doc().run_method("validate_share", self)` (`share/doctype/docshare/docshare.py:validate`), which in Karat is
+/// evaluated directly by `docshare.rs:run_validate_share` (User has no `validate_share` method and no `doc_events`, so
+/// no effect) outside the dispatch. The test makes sure that only that line is dropped.
 fn oracle_hook_lines(raw: &str) -> (Vec<&str>, Vec<&str>) {
     raw.lines()
         .filter(|l| !l.starts_with('#') && !l.trim().is_empty())
@@ -653,16 +655,20 @@ fn oracle_hook_lines(raw: &str) -> (Vec<&str>, Vec<&str>) {
 }
 
 #[test]
-fn oracle_hook_lines_memisah_method_di_luar_event() {
+fn oracle_hook_lines_separates_methods_outside_events() {
     let (obs, outside) =
         oracle_hook_lines("# k\n== a\nDocShare.validate\nUser.validate_share\nUser.on_change\n");
     assert_eq!(obs, vec!["== a", "DocShare.validate", "User.on_change"]);
     assert_eq!(outside, vec!["User.validate_share"]);
 }
 
-/// Baris Email Account keluar penanda (`default_outgoing=1`, `enable_outgoing=1`, `awaiting_password=0`) yang
-/// disisipkan di transaksi uji TANPA commit: bila jalur simpan meng-commit di tengah, baris ini ikut ter-commit dan
-/// tetap ada sesudah rollback. Jadi "tidak ada baris sesudah rollback" = tidak ada commit tengah sebelum D-4.
+/// The email of a User save is rejected here without any configuration: the Email Queue controller is in `karat-email`,
+/// which is not installed in the tests of this crate.
+const EMAIL_QUEUE_GUARD: &str = "saving Email Queue";
+
+/// A marker row of an outgoing Email Account (`default_outgoing=1`, `enable_outgoing=1`, `awaiting_password=0`) that is
+/// inserted in the test transaction WITHOUT a commit: when the save path commits in the middle, this row is committed
+/// too and is still there after the rollback. So "no row after the rollback" = no commit in the middle before the D-4.
 const G3FIXU_EMAIL_ACCOUNT: &str = "g3fixu-outgoing-db";
 
 async fn insert_outgoing_email_account(ctx: &mut Ctx) {
@@ -687,7 +693,7 @@ async fn purge_email_account(ctx: &mut Ctx) {
     ctx.db.commit_and_chain().await.unwrap();
 }
 
-/// User buangan ber-password dengan tiga sesi ter-commit (pola `disable_user_with_sessions_db`).
+/// A throwaway User with a password and three committed sessions (the pattern of `disable_user_with_sessions_db`).
 async fn g3fixu_user_with_sessions(ctx: &mut Ctx, name: &str) {
     purge_user(ctx, name).await;
     let doc = json!({"doctype": "User", "email": name, "first_name": "G3fixu Pwd",
@@ -716,18 +722,19 @@ async fn auth_hash(ctx: &mut Ctx, name: &str) -> Value {
     .await
 }
 
-/// G3B-2 (review G3, K-M5-52): simpan User dengan `new_password` saat Email Account keluar ada menjawab D-4 Security
-/// Alert SEBELUM commit tengah apa pun. Tiga jalur: (a) Administrator mengganti sandi User lain dengan
-/// `logout_all_sessions=1` (`_update_password` -> `clear_sessions` commit per sesi); (b) simpan gabungan `enabled=0` +
-/// `new_password` dengan login manager (`check_enable_disable` -> `logout_user` commit); (c) User mengganti sandinya
-/// sendiri (`frappe.client.set_value` -> simpan) dengan `logout_all_sessions=1`. Sesudah 501 dan rollback: `__Auth`
-/// tetap, tiga sesi tetap, dan baris Email Account penanda (tidak pernah di-commit uji) tidak ada. Dengan kode lama
-/// (D-4 di akhir `set_new_password`) sesi terhapus dan penanda ter-commit.
+/// G3B-2 (review G3, K-M5-52): saving a User with `new_password` while the Email Queue guard rejects the Security Alert
+/// email answers D-4 BEFORE any commit in the middle. Three paths: (a) Administrator changes another User's password
+/// with `logout_all_sessions=1` (`_update_password` -> `clear_sessions` commits per session); (b) a combined save of
+/// `enabled=0` + `new_password` with a login manager (`check_enable_disable` -> `logout_user` commits); (c) a User
+/// changes their own password (`frappe.client.set_value` -> save) with `logout_all_sessions=1`. After the 501 and the
+/// rollback: `__Auth` is unchanged, the three sessions are still there, and the marker Email Account row (never
+/// committed by the test) does not exist. With the old code (D-4 at the end of `set_new_password`) the sessions were
+/// deleted and the marker was committed.
 #[tokio::test]
-async fn g3fixu_security_alert_d4_sebelum_commit_tengah_db() {
+async fn g3fixu_security_alert_d4_before_mid_commit_db() {
     let _serial = SERIAL.lock().await;
     let Some(mut ctx) = db_ctx("Administrator", "System User").await else {
-        eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+        eprintln!("KARAT_TEST_SITES is not set, skipped");
         return;
     };
     let name = "g3fixu-pwd-db@example.com";
@@ -773,7 +780,7 @@ async fn g3fixu_security_alert_d4_sebelum_commit_tengah_db() {
         let err = lifecycle::save(&mut ctx, &mut st).await.unwrap_err();
         assert_eq!(err.exc, ExcType::NotImplementedError, "{case}: {err:?}");
         assert!(
-            err.message.contains("Security Alert"),
+            err.message.contains(EMAIL_QUEUE_GUARD),
             "{case}: {}",
             err.message
         );
@@ -782,22 +789,22 @@ async fn g3fixu_security_alert_d4_sebelum_commit_tengah_db() {
         assert_eq!(
             count(&mut ctx, marker, &mp).await,
             0,
-            "{case}: commit tengah sebelum D-4"
+            "{case}: a commit in the middle before D-4"
         );
         assert_eq!(
             count(&mut ctx, sessions, &p).await,
             3,
-            "{case}: sesi terhapus"
+            "{case}: the session was deleted"
         );
         assert_eq!(
             auth_hash(&mut ctx, name).await,
             hash_before,
-            "{case}: sandi berganti"
+            "{case}: the password changed"
         );
         purge_email_account(&mut ctx).await;
     }
 
-    // Kontrol: tanpa Email Account keluar simpan yang sama lulus (sandi berganti, sesi dibuang).
+    // Control: without an outgoing Email Account the same save passes (the password changes, the sessions are dropped).
     ctx.set_user("Administrator", Some("System User".into()));
     let loaded = crate::load::get_doc(&mut ctx, "User", name, false)
         .await
@@ -814,15 +821,15 @@ async fn g3fixu_security_alert_d4_sebelum_commit_tengah_db() {
     purge_user(&mut ctx, name).await;
 }
 
-/// K-M5-52 (sapuan G3-fix-u): insert User ber-`new_password` dan `send_welcome_email` saat Email Account keluar ada
-/// menjawab D-4 email selamat datang sebelum `_update_password` (yang meng-commit bila tabSessions masih memuat
-/// sesi bernama user itu). Sesi yatim disisipkan dan di-commit lebih dulu; sesudah 501 dan rollback sesi tetap dan
-/// penanda tidak ter-commit.
+/// K-M5-52 (sweep of G3-fix-u): inserting a User with `new_password` and `send_welcome_email` while the Email Queue
+/// guard rejects the welcome email answers D-4 before `_update_password` (which commits when tabSessions still holds a
+/// session under that user name). An orphan session is inserted and committed first; after the 501 and the rollback the
+/// session is still there and the marker is not committed.
 #[tokio::test]
-async fn g3fixu_welcome_d4_sebelum_commit_tengah_db() {
+async fn g3fixu_welcome_d4_before_mid_commit_db() {
     let _serial = SERIAL.lock().await;
     let Some(mut ctx) = db_ctx("Administrator", "System User").await else {
-        eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+        eprintln!("KARAT_TEST_SITES is not set, skipped");
         return;
     };
     let name = "g3fixu-welcome-db@example.com";
@@ -843,7 +850,7 @@ async fn g3fixu_welcome_d4_sebelum_commit_tengah_db() {
     let mut st = DocState::from_dict(&mut ctx, obj(doc)).await.unwrap();
     let err = lifecycle::insert(&mut ctx, &mut st).await.unwrap_err();
     assert_eq!(err.exc, ExcType::NotImplementedError, "{err:?}");
-    assert!(err.message.contains("selamat datang"), "{}", err.message);
+    assert!(err.message.contains(EMAIL_QUEUE_GUARD), "{}", err.message);
     ctx.db.rollback_and_chain().await.unwrap();
     let p = [Value::from(name)];
     assert_eq!(

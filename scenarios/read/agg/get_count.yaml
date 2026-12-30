@@ -1,7 +1,7 @@
-# `frappe.desk.reportview.get_count` (`desk/reportview.py:get_count`, FR-DB-1, FR-DB-5): `SELECT COUNT(*) FROM
-# (<query fields name>) AS sq0`, jadi `group_by` menghitung grup dan `distinct` menghitung nama unik; `limit`
-# membatasi hitungan (Cache-Control bila tercapai); field agregat diganti `name`; argumen `run` ganda (`TypeError`
-# `execute(**args, run=0)`).
+# `frappe.desk.reportview.get_count` (`desk/reportview.py:get_count`, FR-DB-1, FR-DB-5):
+# `SELECT COUNT(*) FROM (<query fields name>) AS sq0`, so `group_by` counts groups and `distinct` counts unique names;
+# `limit` caps the count (Cache-Control when it is reached); aggregate fields are replaced by `name`; a duplicate `run`
+# argument (`TypeError` `execute(**args, run=0)`).
 name: read/agg/get_count
 milestone: M2
 as: Administrator
@@ -9,7 +9,7 @@ headers:
   Accept: application/json
   X-Requested-With: XMLHttpRequest
 steps:
-  - name: hitung grup dengan group_by
+  - name: count groups with group_by
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.get_count
@@ -20,7 +20,7 @@ steps:
         group_by: status
     expect_same: [status, body]
 
-  - name: hitung grup field link
+  - name: count groups of a link field
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.get_count
@@ -30,7 +30,7 @@ steps:
         group_by: simple
     expect_same: [status, body]
 
-  - name: hitung grup field child lewat join
+  - name: count groups of a child field through a join
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.get_count
@@ -40,7 +40,7 @@ steps:
         group_by: items.qty
     expect_same: [status, body]
 
-  - name: distinct teks false lewat sbool
+  - name: distinct text false through sbool
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.get_count
@@ -51,7 +51,7 @@ steps:
         distinct: "false"
     expect_same: [status, body]
 
-  - name: field agregat diganti name
+  - name: aggregate field replaced by name
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.get_count
@@ -62,7 +62,7 @@ steps:
         filters: [[name, like, kt-simple-seed-%]]
     expect_same: [status, body]
 
-  - name: limit tercapai memberi Cache-Control
+  - name: limit reached gives Cache-Control
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.get_count
@@ -74,7 +74,7 @@ steps:
         limit: 2
     expect_same: [status, body, headers.cache-control]
 
-  - name: argumen run ganda TypeError
+  - name: duplicate run argument TypeError
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.get_count

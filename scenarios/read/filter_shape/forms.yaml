@@ -1,7 +1,7 @@
-# Bentuk filter (database/query.py:Engine.apply_filters, apply_dict_filters, apply_list_filters, mode compat lewat
-# frappe.desk.reportview.get_list): dict skalar, dict berpasangan operator, list 3/4/5 elemen, nilai bool -> 1,
-# dict -> frappe.as_json, angka teks, float, filters kosong dengan or_filters, get_count berfilter. Dibatasi data
-# fixture v2 `kt-m2-%` dan seed (docs/difftest.md "Data fixture").
+# Filter shapes (database/query.py:Engine.apply_filters, apply_dict_filters, apply_list_filters, compat mode through
+# frappe.desk.reportview.get_list): scalar dict, dict with operator pairs, lists of 3/4/5 elements, bool value -> 1,
+# dict -> frappe.as_json, numbers as text, float, empty filters with or_filters, get_count with filters. Limited to the
+# fixture v2 data `kt-m2-%` and the seeds (docs/difftest.md "Data fixture").
 name: read/filter_shape/forms
 as: Administrator
 milestone: M2
@@ -11,7 +11,7 @@ headers:
   X-Requested-With: XMLHttpRequest
   X-Frappe-Doctype: KT%20Simple
 steps:
-  - name: dict skalar dan dict operator
+  - name: scalar dict and operator dict
     request:
       method: QUERY
       path: /api/method/frappe.desk.reportview.get_list
@@ -23,7 +23,7 @@ steps:
         order_by: name asc
     expect_same: [status, body, raw]
 
-  - name: list tiga, empat, dan lima elemen
+  - name: list of three, four, and five elements
     request:
       method: QUERY
       path: /api/method/frappe.desk.reportview.get_list
@@ -38,7 +38,7 @@ steps:
         order_by: name asc
     expect_same: [status, body, raw]
 
-  - name: nilai bool menjadi 1
+  - name: bool value becomes 1
     request:
       method: QUERY
       path: /api/method/frappe.desk.reportview.get_list
@@ -50,7 +50,7 @@ steps:
         order_by: name asc
     expect_same: [status, body, raw]
 
-  - name: nilai dict menjadi teks JSON
+  - name: dict value becomes JSON text
     request:
       method: QUERY
       path: /api/method/frappe.desk.reportview.get_list
@@ -61,7 +61,7 @@ steps:
         filters: { name: [like, kt-m2-%], title: { a: 1 } }
     expect_same: [status, body, raw]
 
-  - name: angka teks, float, dan bilangan besar
+  - name: text number, float, and big integer
     request:
       method: QUERY
       path: /api/method/frappe.desk.reportview.get_list
@@ -74,7 +74,7 @@ steps:
         order_by: name asc
     expect_same: [status, body, raw]
 
-  - name: filters kosong dengan or_filters
+  - name: empty filters with or_filters
     request:
       method: QUERY
       path: /api/method/frappe.desk.reportview.get_list
@@ -87,7 +87,7 @@ steps:
         order_by: name asc
     expect_same: [status, body, raw]
 
-  - name: dict kosong dan or_filters dict
+  - name: empty dict and or_filters dict
     request:
       method: QUERY
       path: /api/method/frappe.desk.reportview.get_list
@@ -100,7 +100,7 @@ steps:
         order_by: name asc
     expect_same: [status, body, raw]
 
-  - name: teks unicode, kutip, dan persen
+  - name: unicode text, quotes, and percent signs
     request:
       method: QUERY
       path: /api/method/frappe.desk.reportview.get_list
@@ -113,7 +113,7 @@ steps:
         order_by: name asc
     expect_same: [status, body, raw]
 
-  - name: get_count berfilter
+  - name: get_count with filters
     request:
       method: QUERY
       path: /api/method/frappe.desk.reportview.get_count
@@ -123,7 +123,7 @@ steps:
         filters: [[name, like, kt-m2-%], [status, "in", [Open, Closed]]]
     expect_same: [status, body, raw]
 
-  - name: get_count dengan or_filters dan distinct
+  - name: get_count with or_filters and distinct
     request:
       method: QUERY
       path: /api/method/frappe.desk.reportview.get_count

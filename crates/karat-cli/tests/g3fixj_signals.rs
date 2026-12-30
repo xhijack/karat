@@ -1,18 +1,18 @@
-//! Uji integrasi G3E-3 dan G3E-1 (K-M5-53; review-g3 butir E3, E6) lewat biner `karat` dengan biner client palsu di
-//! `PATH` (`mariadb`/`mariadb-dump` yang mencatat argv lalu `exec sleep`), jadi child yang harus dimatikan nyata.
+//! Integration tests of G3E-3 and G3E-1 (K-M5-53; review-g3 items E3, E6) through the `karat` binary with fake client
+//! binaries in `PATH` (`mariadb`/`mariadb-dump` that record argv and then `exec sleep`), so the child to kill is real.
 //!
-//! - `restore_terenkripsi_sinyal` (tanpa DB; butuh `gpg`): `karat restore <f>-enc.sql.gz --force` dengan password DB
-//!   `kt"#pw'#x`; selama child `mariadb` pertama (`_is_scheduler_enabled`) berjalan, plaintext ada di `<f>` dan aslinya
-//!   di `<f>.gpg`, berkas opsi `<TMPDIR>/karat-my-<acak>/my.cnf` (direktori 0700, berkas 0600, di luar direktori site)
-//!   memuat password ter-escape yang dibaca `my_print_defaults` utuh (bila ada). Lalu SIGINT/SIGTERM/SIGHUP ke `karat`:
-//!   exit 1 + `\nAborted!` di stderr (click) / 143 / 129, child mati, `<f>` kembali terenkripsi (8c0d), tanpa `<f>.gpg`
-//!   dan plaintext, direktori opsi terhapus.
-//! - `backup_dan_partial_restore_sinyal` (butuh `KARAT_TEST_SITES` dan `gpg`): `karat backup` dengan `mariadb-dump`
-//!   palsu + SIGTERM (child mati, berkas opsi terhapus, berkas backup parsial tetap seperti upstream), dan
-//!   `partial-restore` terenkripsi dengan `mariadb` palsu di langkah impor + SIGHUP (berkas `.gpg` dikembalikan).
+//! - `encrypted_restore_signals` (without a DB; needs `gpg`): `karat restore <f>-enc.sql.gz --force` with the DB
+//!   password `kt"#pw'#x`; while the first `mariadb` child (`_is_scheduler_enabled`) runs, the plaintext is in `<f>`
+//!   and the original in `<f>.gpg`, and the option file `<TMPDIR>/karat-my-<random>/my.cnf` (directory 0700, file 0600,
+//!   outside the site directory) holds the escaped password, which `my_print_defaults` reads intact (if it exists).
+//!   Then SIGINT/SIGTERM/SIGHUP to `karat`: exit 1 + `\nAborted!` on stderr (click) / 143 / 129, the child is dead,
+//!   `<f>` is encrypted again (8c0d), without `<f>.gpg` and plaintext, the option directory is deleted.
+//! - `backup_and_partial_restore_signals` (needs `KARAT_TEST_SITES` and `gpg`): SIGTERM to `karat backup` with a fake
+//!   `mariadb-dump` (child dead, option file deleted, the partial backup file stays as upstream), and SIGHUP to an
+//!   encrypted `partial-restore` with a fake `mariadb` in the import step (the `.gpg` file is put back).
 //!
-//! Sinyal dikirim dengan biner `kill`; `karat` dijalankan lewat `env --default-signal=INT,TERM,HUP` bila tersedia,
-//! karena shell latar mewariskan SIGINT yang diabaikan (dan `karat` menghormatinya seperti Python).
+//! Signals are sent with the `kill` binary; `karat` runs through `env --default-signal=INT,TERM,HUP,QUIT` if available,
+//! because a background shell passes on an ignored SIGINT (and `karat` respects that, like Python).
 //!
 //! ```text
 //! cargo test -p karat-cli --test g3fixj_signals
@@ -34,7 +34,7 @@ fn have(bin: &str) -> bool {
     karat_cli::mariadb::which(bin).is_some()
 }
 
-/// Direktori kerja; dihapus saat drop beserta child palsu yang tersisa.
+/// A working directory; deleted on drop, along with any fake child that is left.
 struct Work(PathBuf);
 
 impl Work {
@@ -64,7 +64,7 @@ impl Drop for Work {
     }
 }
 
-/// Biner palsu: catat `<pid> <argv>` lalu menjadi `sleep 120` (pid sama).
+/// Fake binary: records `<pid> <argv>` and then becomes `sleep 120` (same pid).
 fn fake(w: &Work, name: &str) {
     let p = w.0.join("bin").join(name);
     std::fs::write(
@@ -89,7 +89,7 @@ fn marks(path: &Path) -> Vec<(u32, String)> {
         .collect()
 }
 
-/// Proses `karat` yang dimatikan saat drop bila uji gagal sebelum sinyal (tidak ada `karat` yatim).
+/// A `karat` process that is killed on drop if the test fails before the signal (no orphaned `karat`).
 struct Karat(Option<Child>);
 
 impl Drop for Karat {
@@ -113,26 +113,27 @@ fn wait_mark(w: &Work, k: &mut Karat) -> (u32, String) {
             if let Some(mut o) = child.stdout.take() {
                 let _ = std::io::Read::read_to_string(&mut o, &mut out);
             }
-            panic!("karat selesai sebelum child palsu jalan: {status}\n{out}");
+            panic!("karat finished before the fake child ran: {status}\n{out}");
         }
         assert!(
             start.elapsed() < Duration::from_secs(120),
-            "child palsu tidak jalan"
+            "the fake child did not run"
         );
         std::thread::sleep(Duration::from_millis(50));
     }
 }
 
-/// `karat` dengan `PATH` diawali `bin/` palsu dan `TMPDIR` kerja; sinyal kembali bawaan bila `env` mendukungnya.
+/// `karat` with the fake `bin/` first in `PATH` and the working `TMPDIR`; signals are back to default if `env` supports
+/// it.
 fn karat(w: &Work, sites: &Path, apps: &Path, args: &[&str]) -> Karat {
     let bin = env!("CARGO_BIN_EXE_karat");
     let default_signal = Command::new("env")
-        .args(["--default-signal=INT,TERM,HUP", "true"])
+        .args(["--default-signal=INT,TERM,HUP,QUIT", "true"])
         .status()
         .is_ok_and(|s| s.success());
     let mut cmd = if default_signal {
         let mut c = Command::new("env");
-        c.args(["--default-signal=INT,TERM,HUP", bin]);
+        c.args(["--default-signal=INT,TERM,HUP,QUIT", bin]);
         c
     } else {
         Command::new(bin)
@@ -157,7 +158,7 @@ fn karat(w: &Work, sites: &Path, apps: &Path, args: &[&str]) -> Karat {
     Karat(Some(cmd.spawn().unwrap()))
 }
 
-/// Kirim sinyal lalu tunggu `karat` keluar: (kode, stdout, stderr).
+/// Sends a signal and waits until `karat` exits: (code, stdout, stderr).
 fn signal_and_wait(mut k: Karat, sig: &str) -> (Option<i32>, String, String) {
     let mut child = k.0.take().unwrap();
     let st = Command::new("kill")
@@ -172,7 +173,7 @@ fn signal_and_wait(mut k: Karat, sig: &str) -> (Option<i32>, String, String) {
         }
         if start.elapsed() > Duration::from_secs(60) {
             let _ = child.kill();
-            panic!("karat tidak keluar sesudah SIG{sig}");
+            panic!("karat did not exit after SIG{sig}");
         }
         std::thread::sleep(Duration::from_millis(20));
     }
@@ -184,7 +185,7 @@ fn signal_and_wait(mut k: Karat, sig: &str) -> (Option<i32>, String, String) {
     )
 }
 
-/// Child sudah mati (proses hilang atau zombie).
+/// The child is dead (the process is gone or a zombie).
 fn gone(pid: u32) -> bool {
     let start = Instant::now();
     loop {
@@ -204,7 +205,7 @@ fn gone(pid: u32) -> bool {
     }
 }
 
-/// `gpg -c` dengan [`KEY`]: `plain` -> `dest` (terenkripsi), `plain` dihapus.
+/// `gpg -c` with [`KEY`]: `plain` -> `dest` (encrypted), `plain` is deleted.
 fn encrypt(plain: &Path, dest: &Path) {
     let mut c = Command::new("gpg")
         .args([
@@ -248,13 +249,13 @@ fn magic(path: &Path) -> [u8; 2] {
     [b[0], b[1]]
 }
 
-/// Berkas opsi dari argv child palsu: diperiksa mode, lokasi, dan isinya; dikembalikan direktorinya.
+/// The option file from the argv of the fake child: its mode, location, and content are checked; returns its directory.
 fn check_defaults(w: &Work, args: &str, site_dir: &Path) -> PathBuf {
     let file = PathBuf::from(
         args.split(' ')
             .next()
             .and_then(|a| a.strip_prefix("--defaults-file="))
-            .unwrap_or_else(|| panic!("--defaults-file bukan argumen pertama: {args}")),
+            .unwrap_or_else(|| panic!("--defaults-file is not the first argument: {args}")),
     );
     let dir = file.parent().unwrap().to_owned();
     assert_eq!(dir.parent(), Some(w.0.join("tmp").as_path()), "{file:?}");
@@ -262,7 +263,7 @@ fn check_defaults(w: &Work, args: &str, site_dir: &Path) -> PathBuf {
     let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
     assert_eq!(mode(&dir), 0o700);
     assert_eq!(mode(&file), 0o600);
-    assert!(!args.contains("pw'#x"), "password di argv: {args}");
+    assert!(!args.contains("pw'#x"), "password in argv: {args}");
     if have("my_print_defaults") {
         let out = Command::new("my_print_defaults")
             .arg(format!("--defaults-file={}", file.display()))
@@ -282,19 +283,19 @@ fn check_defaults(w: &Work, args: &str, site_dir: &Path) -> PathBuf {
 }
 
 #[test]
-fn restore_terenkripsi_sinyal() {
+fn encrypted_restore_signals() {
     if !have("gpg") {
-        eprintln!("dilewati: gpg tidak ada");
+        eprintln!("skipped: gpg not found");
         return;
     }
-    for (sig, code) in [("INT", 1), ("TERM", 143), ("HUP", 129)] {
+    for (sig, code) in [("INT", 1), ("TERM", 143), ("HUP", 129), ("QUIT", 131)] {
         let w = Work::new(&format!("restore-{sig}"));
         fake(&w, "mariadb");
         let sites = w.0.join("sites");
         let site_dir = sites.join("s.local");
         std::fs::create_dir_all(&site_dir).unwrap();
         std::fs::write(sites.join("common_site_config.json"), "{}").unwrap();
-        // `db_password` = [`DB_PASSWORD`] dalam JSON.
+        // `db_password` = [`DB_PASSWORD`] in JSON.
         std::fs::write(
             site_dir.join("site_config.json"),
             r##"{"db_name": "kt_g3fixj_sig", "db_password": "kt\"#pw'#x"}"##,
@@ -335,7 +336,7 @@ fn restore_terenkripsi_sinyal() {
         let (pid, args) = wait_mark(&w, &mut child);
         let opt_dir = check_defaults(&w, &args, &site_dir);
         assert!(args.contains("--user=kt_g3fixj_sig"), "{args}");
-        assert_eq!(magic(&f), [0x1f, 0x8b], "plaintext selama restore");
+        assert_eq!(magic(&f), [0x1f, 0x8b], "plaintext during restore");
         assert!(karat_cli::restore::is_encrypted(&gpg_path).unwrap());
 
         let (got, stdout, stderr) = signal_and_wait(child, sig);
@@ -344,23 +345,23 @@ fn restore_terenkripsi_sinyal() {
             assert!(stderr.ends_with("\nAborted!\n"), "{stderr:?}");
         }
         assert!(!stdout.contains("Command failed"), "{stdout}");
-        assert!(gone(pid), "child mariadb palsu masih hidup (SIG{sig})");
+        assert!(gone(pid), "fake mariadb child still alive (SIG{sig})");
         assert!(
             karat_cli::restore::is_encrypted(&f).unwrap(),
-            "berkas asli dikembalikan (SIG{sig})"
+            "original file put back (SIG{sig})"
         );
         assert!(!gpg_path.exists());
         assert!(!stripped.exists());
-        assert!(!opt_dir.exists(), "direktori opsi terhapus (SIG{sig})");
+        assert!(!opt_dir.exists(), "options directory removed (SIG{sig})");
         assert_eq!(
             std::fs::read_dir(w.0.join("tmp")).unwrap().count(),
             0,
-            "TMPDIR bersih (SIG{sig})"
+            "TMPDIR clean (SIG{sig})"
         );
     }
 }
 
-/// Salinan sites dari `KARAT_TEST_SITES` (config saja) di direktori kerja.
+/// A copy of the sites from `KARAT_TEST_SITES` (config only) in the working directory.
 fn copy_sites(w: &Work, src: &Path) -> (PathBuf, String) {
     let common = std::fs::read_to_string(src.join("common_site_config.json")).unwrap();
     let v = karat_core::json::orjson_loads(&common).unwrap();
@@ -381,19 +382,19 @@ fn copy_sites(w: &Work, src: &Path) -> (PathBuf, String) {
 }
 
 #[test]
-fn backup_dan_partial_restore_sinyal() {
+fn backup_and_partial_restore_signals() {
     let Ok(src) = std::env::var("KARAT_TEST_SITES") else {
-        eprintln!("dilewati: KARAT_TEST_SITES tidak diset");
+        eprintln!("skipped: KARAT_TEST_SITES is not set");
         return;
     };
     let apps = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../var/apps");
     if !have("gpg") || !apps.join("frappe").is_dir() {
-        eprintln!("dilewati: gpg atau var/apps tidak ada");
+        eprintln!("skipped: gpg or var/apps not found");
         return;
     }
     let src = PathBuf::from(src);
 
-    // backup + SIGTERM saat `mariadb-dump` berjalan.
+    // backup + SIGTERM while `mariadb-dump` runs.
     let w = Work::new("backup");
     fake(&w, "mariadb-dump");
     fake(&w, "mysqldump");
@@ -427,19 +428,19 @@ fn backup_dan_partial_restore_sinyal() {
     let (c, pid, dir) = child;
     let (got, stdout, stderr) = signal_and_wait(c, "TERM");
     assert_eq!(got, Some(143), "{stdout}\n{stderr}");
-    assert!(gone(pid), "mariadb-dump palsu masih hidup");
-    assert!(!dir.exists(), "direktori opsi terhapus");
+    assert!(gone(pid), "fake mariadb-dump still alive");
+    assert!(!dir.exists(), "options directory removed");
     let left: Vec<String> = std::fs::read_dir(&bk)
         .unwrap()
         .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
         .collect();
     assert!(
         left.iter().any(|n| n.ends_with("-database.sql.gz")),
-        "berkas dump parsial tetap seperti upstream: {left:?}"
+        "the partial dump file stays, as upstream: {left:?}"
     );
     drop(w);
 
-    // partial-restore terenkripsi + SIGHUP saat impor.
+    // Encrypted partial-restore + SIGHUP during the import.
     let w = Work::new("partial");
     fake(&w, "mariadb");
     fake(&w, "mysql");
@@ -477,11 +478,11 @@ fn backup_dan_partial_restore_sinyal() {
     .parent()
     .unwrap()
     .to_owned();
-    assert!(args.contains("--safe-updates"), "langkah impor: {args}");
+    assert!(args.contains("--safe-updates"), "import step: {args}");
     assert_eq!(magic(&f), [0x1f, 0x8b]);
     let (got, stdout, stderr) = signal_and_wait(c, "HUP");
     assert_eq!(got, Some(129), "{stdout}\n{stderr}");
-    assert!(gone(pid), "mariadb palsu masih hidup");
+    assert!(gone(pid), "fake mariadb still alive");
     assert!(karat_cli::restore::is_encrypted(&f).unwrap());
     assert!(!gpg_path.exists());
     assert!(!dir.exists());

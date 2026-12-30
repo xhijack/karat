@@ -1,7 +1,8 @@
-# Filter yang pypika tulis apa adanya sehingga MariaDB menolaknya 1064 (database/operator_map.py:func_regex, ilike;
-# nilai list untuk operator skalar, list bersarang di `in`): status, exc_type, kelas MySQLdb.ProgrammingError,
-# urutan key, dan jumlah `_debug_messages` ("Syntax error in query") sama dengan oracle; teks `near '...'` memuat
-# SQL masing-masing (Tier B ADR 0002, DEV-23). Setiap titik punya langkah kasus umum yang identik.
+# Filters that pypika writes as is, so that MariaDB rejects them with 1064 (database/operator_map.py:func_regex, ilike;
+# list values for scalar operators, a nested list in `in`): status, exc_type, class MySQLdb.ProgrammingError, key order,
+# and the number of `_debug_messages` ("Syntax error in query") are the same as on the oracle; the `near '...'` text
+# holds each side's own SQL (Tier B ADR 0002, DEV-23). Every point has a step with the ordinary case, which is
+# identical.
 name: read/filter_shape/tier_b
 as: Administrator
 milestone: M2
@@ -11,7 +12,7 @@ headers:
   X-Requested-With: XMLHttpRequest
   X-Frappe-Doctype: KT%20Simple
 steps:
-  - name: regex ditolak MariaDB
+  - name: regex rejected by MariaDB
     request:
       method: QUERY
       path: /api/method/frappe.desk.reportview.get_list
@@ -20,7 +21,7 @@ steps:
     expect_same: [error_shape, body]
     deviation: DEV-23
 
-  - name: ilike ditolak MariaDB
+  - name: ilike rejected by MariaDB
     request:
       method: QUERY
       path: /api/method/frappe.desk.reportview.get_list
@@ -29,7 +30,7 @@ steps:
     expect_same: [error_shape, body]
     deviation: DEV-23
 
-  - name: kasus umum like teks
+  - name: common case like text
     request:
       method: QUERY
       path: /api/method/frappe.desk.reportview.get_list
@@ -37,7 +38,7 @@ steps:
       form: { doctype: KT Simple, fields: [name], filters: [[name, like, kt-m2-%], [title, like, "a%"]], order_by: name asc }
     expect_same: [status, body, raw]
 
-  - name: list untuk operator sama dengan
+  - name: list for the equal operator
     request:
       method: QUERY
       path: /api/method/frappe.desk.reportview.get_list
@@ -46,7 +47,7 @@ steps:
     expect_same: [error_shape, body]
     deviation: DEV-23
 
-  - name: list teks untuk like
+  - name: text list for like
     request:
       method: QUERY
       path: /api/method/frappe.desk.reportview.get_list
@@ -55,7 +56,7 @@ steps:
     expect_same: [error_shape, body]
     deviation: DEV-23
 
-  - name: list bersarang di in
+  - name: nested list in in
     request:
       method: QUERY
       path: /api/method/frappe.desk.reportview.get_list
@@ -64,7 +65,7 @@ steps:
     expect_same: [error_shape, body]
     deviation: DEV-23
 
-  - name: list untuk aritmetika
+  - name: list for arithmetic
     request:
       method: QUERY
       path: /api/method/frappe.desk.reportview.get_list
@@ -73,7 +74,7 @@ steps:
     expect_same: [error_shape, body]
     deviation: DEV-23
 
-  - name: kasus umum list kosong pada operator skalar
+  - name: common case empty list on a scalar operator
     request:
       method: QUERY
       path: /api/method/frappe.desk.reportview.get_list

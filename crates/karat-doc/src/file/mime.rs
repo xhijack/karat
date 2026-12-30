@@ -1,20 +1,21 @@
-//! Tabel dan algoritma modul `mimetypes` Python 3.14 di image oracle (`mimetypes.MimeTypes.guess_type`,
-//! `guess_file_type`, `_guess_file_type`, `guess_all_extensions`, `guess_extension`, `genericpath._splitext`,
-//! `urllib.parse.urlparse`), dipakai controller File (`file.py:File.set_file_type`, `save_file`), `upload_file`
-//! (`ALLOWED_MIMETYPES`), dan penyaji berkas privat (S11, lewat `karat_doc::file::mime`).
+//! Tables and algorithm of the Python 3.14 module `mimetypes` in the oracle image
+//! (`mimetypes.MimeTypes.guess_type`, `guess_file_type`, `_guess_file_type`, `guess_all_extensions`,
+//! `guess_extension`, `genericpath._splitext`, `urllib.parse.urlparse`), used by the File controller
+//! (`file.py:File.set_file_type`, `save_file`), `upload_file` (`ALLOWED_MIMETYPES`), and the server of private
+//! files (S11, through `karat_doc::file::mime`).
 //!
-//! Isi tabel bergantung container (`/etc/mime.types`, files.md J17): `py_mimetypes.json` dibangkitkan
-//! `gen_py_mimetypes.py` di Python container backend oracle (hanya baca). Naik image berarti bangkitkan ulang.
-//! `types_map_inv` dipakai apa adanya karena urutan ekstensi per tipe menentukan `guess_extension` (`.exe` ->
-//! `application/x-msdos-program` -> `.com`) dan key-nya tidak di-lowercase (`guess_all_extensions` me-lowercase
-//! kueri, jadi tipe berhuruf besar seperti `chemical/x-molconn-Z` tidak pernah punya ekstensi).
+//! The table contents depend on the container (`/etc/mime.types`, files.md J17): `py_mimetypes.json` is generated
+//! by `gen_py_mimetypes.py` in the Python of the oracle backend container (read only). A new image means generating
+//! it again. `types_map_inv` is used as is because the order of extensions per type decides `guess_extension`
+//! (`.exe` -> `application/x-msdos-program` -> `.com`) and its keys are not lowercased (`guess_all_extensions`
+//! lowercases the query, so a type with capitals such as `chemical/x-molconn-Z` never has an extension).
 
 use karat_core::{ExcType, FrappeError, FrappeResult};
 use serde_json::{Map, Value as Json};
 use std::collections::HashMap;
 use std::sync::LazyLock;
 
-/// Data `mimetypes._db` (strict) dari container oracle.
+/// The `mimetypes._db` data (strict) from the oracle container.
 const DATA: &str = include_str!("py_mimetypes.json");
 
 #[derive(Debug, Default)]
@@ -27,12 +28,12 @@ struct Tables {
 
 fn str_map(root: &Map<String, Json>, key: &str) -> Result<HashMap<String, String>, String> {
     let Some(Json::Object(m)) = root.get(key) else {
-        return Err(format!("{key}: bukan objek"));
+        return Err(format!("{key}: not an object"));
     };
     m.iter()
         .map(|(k, v)| match v {
             Json::String(s) => Ok((k.clone(), s.clone())),
-            other => Err(format!("{key}.{k}: bukan string: {other}")),
+            other => Err(format!("{key}.{k}: not a string: {other}")),
         })
         .collect()
 }
@@ -40,12 +41,12 @@ fn str_map(root: &Map<String, Json>, key: &str) -> Result<HashMap<String, String
 fn load() -> Result<Tables, String> {
     let root: Map<String, Json> = serde_json::from_str(DATA).map_err(|e| e.to_string())?;
     let Some(Json::Object(inv)) = root.get("types_map_inv") else {
-        return Err("types_map_inv: bukan objek".into());
+        return Err("types_map_inv: not an object".into());
     };
     let mut types_map_inv = HashMap::with_capacity(inv.len());
     for (k, v) in inv {
         let Json::Array(items) = v else {
-            return Err(format!("types_map_inv.{k}: bukan list"));
+            return Err(format!("types_map_inv.{k}: not a list"));
         };
         let exts = items
             .iter()
@@ -73,8 +74,8 @@ fn tables() -> FrappeResult<&'static Tables> {
         .map_err(|e| FrappeError::internal(format!("py_mimetypes.json: {e}")))
 }
 
-/// `genericpath._splitext(p, "/", None, ".")` (`posixpath.splitext`): ekstensi dari titik terakhir sesudah `/`
-/// terakhir, titik di awal nama diabaikan.
+/// `genericpath._splitext(p, "/", None, ".")` (`posixpath.splitext`): the extension from the last dot after the
+/// last `/`, dots at the start of the name are ignored.
 pub fn splitext(p: &str) -> (&str, &str) {
     let sep = p.rfind('/').map_or(0, |i| i + 1);
     if let Some(dot) = p.rfind('.')
@@ -96,7 +97,7 @@ fn guess_file_type(t: &Tables, path: &str) -> (Option<String>, Option<String>) {
         let (b, e) = splitext(&joined);
         (base, ext) = (b.to_owned(), e.to_owned());
     }
-    // `encodings_map` peka huruf.
+    // `encodings_map` is case-sensitive.
     let encoding = match t.encodings_map.get(&ext) {
         Some(enc) => {
             let (_, e) = splitext(&base);
@@ -142,7 +143,7 @@ fn urlparse(url: &str) -> FrappeResult<(String, String)> {
         rest = &url[i + 1..];
     }
     if let Some(after) = rest.strip_prefix("//") {
-        // `_splitnetloc(url, 2)`: netloc berakhir di `/`, `?`, atau `#` pertama.
+        // `_splitnetloc(url, 2)`: the netloc ends at the first `/`, `?`, or `#`.
         let end = after.find(['/', '?', '#']).unwrap_or(after.len());
         let netloc = &after[..end];
         if netloc.contains('[') != netloc.contains(']') {
@@ -159,7 +160,7 @@ fn urlparse(url: &str) -> FrappeResult<(String, String)> {
     }
     let mut path = path.to_owned();
     if USES_PARAMS.contains(&scheme.as_str()) && path.contains(';') {
-        // `_splitparams`: `;` sesudah `/` terakhir, atau `;` pertama bila tanpa `/`.
+        // `_splitparams`: the `;` after the last `/`, or the first `;` when there is no `/`.
         let cut = match path.rfind('/') {
             Some(slash) => path[slash..].find(';').map(|i| slash + i),
             None => path.find(';'),
@@ -202,7 +203,7 @@ pub fn guess_mimetype(url: &str) -> FrappeResult<Option<String>> {
     Ok(guess_type(url)?.0)
 }
 
-/// `mimetypes.guess_extension(type)` (strict): ekstensi pertama `types_map_inv[type.lower()]`.
+/// `mimetypes.guess_extension(type)` (strict): the first extension of `types_map_inv[type.lower()]`.
 pub fn guess_extension(typ: &str) -> FrappeResult<Option<String>> {
     let t = tables()?;
     Ok(t.types_map_inv
@@ -218,9 +219,9 @@ mod tests {
 
     type Golden<'a> = (&'a str, Option<&'a str>, Option<&'a str>, Option<&'a str>);
 
-    /// Golden dari Python 3.14.8 container oracle (`mimetypes.guess_type`, `guess_extension`).
+    /// Golden from Python 3.14.8 in the oracle container (`mimetypes.guess_type`, `guess_extension`).
     #[test]
-    fn sama_dengan_python_oracle() {
+    fn matches_python_oracle() {
         let cases: &[Golden] = &[
             ("a.txt", Some("text/plain"), None, Some(".txt")),
             ("X.PNG", Some("image/png"), None, Some(".png")),

@@ -1,0 +1,22 @@
+# getdoc of Module Def for an ordinary user: the `All` DocPerm gives read; Installed Applications is System Manager only
+# (403). M6 S7a, FR-DESK-3.
+name: read/getdoc_app_module_limited
+as: user_limited@example.com
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: Module Def readable by role All
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      query: { doctype: Module Def, name: Core, _: "1" }
+    expect_same: [status, headers.content-type, body, raw]
+
+  - name: Installed Applications rejected
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      query: { doctype: Installed Applications, name: Installed Applications, _: "1" }
+    expect_same: [status, headers.content-type, body]

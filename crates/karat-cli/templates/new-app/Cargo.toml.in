@@ -1,0 +1,12 @@
+[package]
+name = "{{name}}"
+version = "0.1.0"
+edition = "2024"
+license = {{license}}
+publish = false
+
+[dependencies]
+karat.workspace = true
+
+[build-dependencies]
+karat-upstream.workspace = true

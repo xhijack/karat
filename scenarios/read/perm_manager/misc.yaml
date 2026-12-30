@@ -1,7 +1,7 @@
-# Role Permission Manager: permission_manager.py:get_standard_permissions (DocType tidak kustom -> key apa adanya
-# dari JSON DocType di disk, modules/import_file.py:read_doc_from_file) dan get_users_with_role
-# (utils/user.py:get_users_with_role: DISTINCT tanpa ORDER BY dan tanpa saringan parenttype, J14 -> unordered).
-# M5 S15, FR-DESK-9; docs/m5/users.md 2.5. Karat dulu 501 (S-HTTP-02). Baca saja.
+# Role Permission Manager: permission_manager.py:get_standard_permissions (DocType that is not custom -> the keys as
+# they are in the DocType JSON on disk, modules/import_file.py:read_doc_from_file) and get_users_with_role
+# (utils/user.py:get_users_with_role: DISTINCT without ORDER BY and without a parenttype filter, J14 -> unordered). M5
+# S15, FR-DESK-9; docs/m5/users.md 2.5. Karat used to answer 501 (S-HTTP-02). Read only.
 name: read/perm_manager/misc
 as: Administrator
 milestone: M5
@@ -31,14 +31,14 @@ steps:
       query: { doctype: KT Perm Target }
     expect_same: [status, body]
 
-  - name: get_standard_permissions DocType tidak ada
+  - name: get_standard_permissions DocType does not exist
     request:
       method: GET
       path: /api/method/frappe.core.page.permission_manager.permission_manager.get_standard_permissions
       query: { doctype: Tidak Ada S15 }
     expect_same: [status, body]
 
-  - name: get_standard_permissions user_limited ditolak
+  - name: get_standard_permissions user_limited rejected
     request:
       method: GET
       path: /api/method/frappe.core.page.permission_manager.permission_manager.get_standard_permissions
@@ -46,7 +46,7 @@ steps:
       headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "sid=Guest" }
     expect_same: [status, body]
 
-  - name: get_users_with_role KT User (tanpa user nonaktif)
+  - name: get_users_with_role KT User (without disabled users)
     request:
       method: POST
       path: /api/method/frappe.core.page.permission_manager.permission_manager.get_users_with_role
@@ -63,7 +63,7 @@ steps:
     expect_same: [status, body]
     unordered: [body.message]
 
-  - name: get_users_with_role role tanpa user
+  - name: get_users_with_role role without users
     request:
       method: GET
       path: /api/method/frappe.core.page.permission_manager.permission_manager.get_users_with_role
@@ -79,7 +79,7 @@ steps:
     expect_same: [status, body]
     unordered: [body.message]
 
-  - name: get_users_with_role user_limited ditolak
+  - name: get_users_with_role user_limited rejected
     request:
       method: GET
       path: /api/method/frappe.core.page.permission_manager.permission_manager.get_users_with_role
@@ -87,7 +87,7 @@ steps:
       headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "sid=Guest" }
     expect_same: [status, body]
 
-  - name: get_users_with_role tanpa role
+  - name: get_users_with_role without role
     request:
       method: GET
       path: /api/method/frappe.core.page.permission_manager.permission_manager.get_users_with_role

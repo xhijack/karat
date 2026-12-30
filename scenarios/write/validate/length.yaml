@@ -1,9 +1,10 @@
-# Panjang nilai (FR-DOC-3; tahap M3 S10). Upstream `model/document.py:_validate_length` sesudah `_sanitize_content`,
-# atas `get_valid_dict(ignore_virtual=True)`: kolom varchar `len(cstr(v)) > (df.length or 140)` dalam karakter (bukan
-# byte); kolom int `abs(cint(v)) > max_positive_value` (int 2^31-1; `length` > 11 -> bigint 2^63-1). Galat
-# `CharacterLengthExceededError` judul `Value too big`, pesan `{ref}: '{label}' ({value}) will get truncated, as max
-# characters allowed is N`; baris child memakai `"{doctype}, Row {idx}"`. Nilai bertag dihitung sesudah `sanitize_html`
-# (`&` -> `&amp;`). Angka di luar i64 (S-DOC-20) tidak diuji di sini.
+# Value length (FR-DOC-3; stage M3 S10). Upstream `model/document.py:_validate_length` after `_sanitize_content`, on
+# `get_valid_dict(ignore_virtual=True)`: varchar column `len(cstr(v)) > (df.length or 140)` in characters (not bytes);
+# int column `abs(cint(v)) > max_positive_value` (int 2^31-1; `length` > 11 -> bigint 2^63-1). Error
+# `CharacterLengthExceededError` title `Value too big`, message
+# `{ref}: '{label}' ({value}) will get truncated, as max characters allowed is N`; a child row uses
+# `"{doctype}, Row {idx}"`. A value with tags is counted after `sanitize_html` (`&` -> `&amp;`). Numbers outside i64
+# (S-DOC-20) are not tested here.
 name: write/validate/length
 as: Administrator
 milestone: M3
@@ -14,7 +15,7 @@ headers:
   X-Frappe-CMD: ""
   X-Requested-With: XMLHttpRequest
 steps:
-  - name: Data 141 karakter non-ASCII
+  - name: Data 141 non-ASCII characters
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -24,7 +25,7 @@ steps:
         action: Save
     expect_same: [status, error_shape, body, raw]
 
-  - name: Data 140 karakter non-ASCII lolos
+  - name: Data 140 non-ASCII characters pass
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -41,7 +42,7 @@ steps:
     db_check:
       - { table: tabKT Simple, where: "name = '${a}'", columns: [name, title, notes] }
 
-  - name: panjang dihitung sesudah sanitasi
+  - name: length is counted after sanitizing
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -51,7 +52,7 @@ steps:
         action: Save
     expect_same: [status, error_shape, body, raw]
 
-  - name: bigint maksimum lolos, Int baris child -2^31 ditolak
+  - name: bigint maximum passes, Int child row -2^31 rejected
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -74,7 +75,7 @@ steps:
         action: Save
     expect_same: [status, error_shape, body, raw]
 
-  - name: Int length 12 dengan 12 digit lolos
+  - name: Int length 12 with 12 digits passes
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -101,7 +102,7 @@ steps:
     db_check:
       - { table: tabKT Validate, where: "name = '${b}'", columns: [name, title, big_count] }
 
-  - name: Int 12 digit di kolom int(11)
+  - name: Int 12 digits in an int(11) column
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -111,7 +112,7 @@ steps:
         action: Save
     expect_same: [status, error_shape, body, raw]
 
-  - name: baris child Data 141 karakter
+  - name: child row Data 141 characters
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs

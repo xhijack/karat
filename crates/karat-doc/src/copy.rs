@@ -1,5 +1,5 @@
-//! `frappe/__init__.py:copy_doc` dan `frappe.get_doc(doctype, filters)` (`Document.load_from_db` cabang
-//! `frappe.db.get_value(doctype, filters, "*")`), dipakai REST API baca (tahap S11).
+//! `frappe/__init__.py:copy_doc` and `frappe.get_doc(doctype, filters)` (the `Document.load_from_db` branch
+//! `frappe.db.get_value(doctype, filters, "*")`), used by the read REST API (stage S11).
 
 use crate::load::Loaded;
 use karat_core::{Ctx, Document, FrappeResult, Value};
@@ -7,7 +7,7 @@ use karat_db::query::QueryOutput;
 use karat_db::query::dbutil::{self, Values, ValuesOpts};
 use serde_json::Value as Json;
 
-/// `fields_to_clear` `copy_doc` (bukan uji: `docstatus` ikut dikosongkan).
+/// `fields_to_clear` of `copy_doc` (not in tests: `docstatus` is cleared too).
 const FIELDS_TO_CLEAR: [&str; 6] = [
     "name",
     "owner",
@@ -17,11 +17,11 @@ const FIELDS_TO_CLEAR: [&str; 6] = [
     "docstatus",
 ];
 
-/// `frappe.copy_doc(doc, ignore_no_copy=True)`: salinan dengan `name`, `owner`, `creation`, `modified`,
-/// `modified_by`, `docstatus`, `amended_from`, `amendment_date` = None; baris child kehilangan
-/// `fields_to_clear` tetapi `parent`/`parentfield`/`parenttype`/`idx` tetap. `__islocal` tidak dipasang (selalu
-/// dibuang `as_dict(no_private_properties=True)` pemanggil). `ignore_no_copy=False` tidak bisa dikirim lewat REST
-/// v2 (argumen hanya dari URL), jadi tidak di-port.
+/// `frappe.copy_doc(doc, ignore_no_copy=True)`: a copy with `name`, `owner`, `creation`, `modified`,
+/// `modified_by`, `docstatus`, `amended_from`, `amendment_date` = None; child rows lose
+/// `fields_to_clear` but keep `parent`/`parentfield`/`parenttype`/`idx`. `__islocal` is not set (the caller's
+/// `as_dict(no_private_properties=True)` always drops it). `ignore_no_copy=False` cannot be sent through REST
+/// v2 (arguments come only from the URL), so it is not ported.
 pub fn copy_doc(doc: &Document) -> Document {
     let mut newdoc = doc.clone();
     for f in FIELDS_TO_CLEAR
@@ -44,9 +44,10 @@ pub fn copy_doc(doc: &Document) -> Document {
     newdoc
 }
 
-/// `frappe.get_doc(doctype, filters)` untuk DocType bukan Single: `frappe.db.get_value(doctype, filters, "*",
-/// as_dict=True)` (`ORDER BY creation DESC LIMIT 1`, tanpa permission), lalu dokumen dimuat ulang lewat nama baris
-/// itu (anak lewat `self.name`). `None` bila tidak ada baris.
+/// `frappe.get_doc(doctype, filters)` for a non-Single DocType:
+/// `frappe.db.get_value(doctype, filters, "*", as_dict=True)` (`ORDER BY creation DESC LIMIT 1`, without
+/// permission), then the document is loaded again by the name of that row (children through `self.name`). `None`
+/// when there is no row.
 pub async fn get_doc_by_filters(
     ctx: &mut Ctx,
     doctype: &str,
@@ -87,7 +88,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn copy_mengosongkan_field_standar() {
+    fn copy_clears_standard_fields() {
         let mut d = Document::new("KT Parent");
         for (k, v) in [
             ("name", Value::from("KTP-1")),

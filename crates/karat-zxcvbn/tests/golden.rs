@@ -1,6 +1,6 @@
-//! Vektor emas zxcvbn-python 4.5.0 dari Python image oracle (`scripts/gen-zxcvbn-data.sh --golden`): teks
-//! `json.dumps` hasil (tanpa `calc_time`/`password`) dibandingkan persis, termasuk tipe angka, repr float, int besar,
-//! dan urutan key; exception upstream (`IndexError`, `ValueError`) dibandingkan sebagai teks.
+//! Golden vectors of zxcvbn-python 4.5.0 from the Python of the oracle image (`scripts/gen-zxcvbn-data.sh --golden`):
+//! the `json.dumps` text of the results (without `calc_time`/`password`) is compared exactly, including number types,
+//! float repr, big ints, and key order; upstream exceptions (`IndexError`, `ValueError`) are compared as text.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -17,18 +17,18 @@ fn first_diff(a: &str, b: &str) -> String {
             .take(200)
             .collect::<String>()
     };
-    format!("posisi {pos}\n  karat:  {}\n  python: {}", ctx(a), ctx(b))
+    format!("position {pos}\n  karat:  {}\n  python: {}", ctx(a), ctx(b))
 }
 
 #[test]
-fn vektor_emas() {
+fn golden_vectors() {
     let mut failures = Vec::new();
     let mut total = 0;
     for line in GOLDEN.lines().filter(|l| !l.trim().is_empty()) {
         total += 1;
         let case: Value = serde_json::from_str(line).unwrap();
         let pw = case["password"].as_str().unwrap();
-        // `password_strength.py:test_password_strength`: potong 128 karakter sebelum zxcvbn.
+        // `password_strength.py:test_password_strength`: cut to 128 characters before zxcvbn.
         let pw: String = pw.chars().take(MAX_LENGTH).collect();
         let inputs: Vec<String> = case["user_inputs"]
             .as_array()
@@ -43,8 +43,10 @@ fn vektor_emas() {
                     failures.push(format!("{pw:?}: exception {e} != {err}"));
                 }
             }
-            (Some(err), Ok(_)) => failures.push(format!("{pw:?}: Karat tidak gagal, Python {err}")),
-            (None, Err(e)) => failures.push(format!("{pw:?}: Karat gagal {e}")),
+            (Some(err), Ok(_)) => {
+                failures.push(format!("{pw:?}: Karat did not fail, Python {err}"))
+            }
+            (None, Err(e)) => failures.push(format!("{pw:?}: Karat failed {e}")),
             (None, Ok(s)) => {
                 let mut v = s.to_py_value();
                 v.dict_remove("calc_time");
@@ -56,10 +58,10 @@ fn vektor_emas() {
             }
         }
     }
-    assert!(total >= 150, "vektor emas terlalu sedikit: {total}");
+    assert!(total >= 150, "too few golden vectors: {total}");
     assert!(
         failures.is_empty(),
-        "{} dari {total} kasus beda:\n{}",
+        "{} of {total} cases differ:\n{}",
         failures.len(),
         failures.join("\n")
     );

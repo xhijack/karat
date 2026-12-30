@@ -1,0 +1,80 @@
+# System Health Report (`desk/doctype/system_health_report/system_health_report.py`, K-M6-128): a virtual Single DocType
+# that is computed when it is loaded. Only measures of the machine state of each side are left out of the comparison:
+# queues and worker/ scheduler processes (DEV-119), cache content, file and table sizes, sessions, and DB age. Read only
+# (the `frappe.ping` test job does not write to the DB); API token.
+name: read/misc/system_health_report
+milestone: M6
+headers:
+  Accept: application/json
+steps:
+  - name: getdoc System Manager
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      query: { doctype: System Health Report, name: System Health Report }
+      headers: { Authorization: "token ktsysmgrkey0001:ktsysmgrsec0001" }
+    expect_same: [status, headers.content-type, body]
+    ignore:
+      - { path: "body.docs[0].test_job_id", deviation: DEV-119 }
+      - { path: "body.docs[0].total_background_workers", deviation: DEV-119 }
+      - { path: "body.docs[0].background_workers", deviation: DEV-119 }
+      - { path: "body.docs[0].queue_status[*].pending_jobs", deviation: DEV-119 }
+      - { path: "body.docs[0].scheduler_status", deviation: DEV-119 }
+      - { path: "body.docs[0].oldest_unscheduled_job", deviation: DEV-119 }
+      - { path: "body.docs[0].failing_scheduled_jobs", deviation: DEV-119 }
+      - { path: "body.docs[0].total_errors", deviation: DEV-119 }
+      - { path: "body.docs[0].top_errors", deviation: DEV-119 }
+      - { path: "body.docs[0].db_storage_usage", deviation: DEV-119 }
+      - { path: "body.docs[0].top_db_tables", deviation: DEV-119 }
+      - { path: "body.docs[0].cache_keys", deviation: DEV-119 }
+      - { path: "body.docs[0].cache_memory_usage", deviation: DEV-119 }
+      - { path: "body.docs[0].public_files_size", deviation: DEV-119 }
+      - { path: "body.docs[0].private_files_size", deviation: DEV-119 }
+      - { path: "body.docs[0].backups_size", deviation: DEV-119 }
+      - { path: "body.docs[0].active_sessions", deviation: DEV-119 }
+      - { path: "body.docs[0].last_10_active_users", deviation: DEV-119 }
+
+  - name: resource System Manager
+    request:
+      method: GET
+      path: /api/resource/System Health Report/System Health Report
+      headers: { Authorization: "token ktsysmgrkey0001:ktsysmgrsec0001" }
+    expect_same: [status, headers.content-type, body.data.name, body.data.doctype, body.data.database_version, body.data.total_users]
+
+  - name: getdoc user without role System Manager
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      query: { doctype: System Health Report, name: System Health Report }
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001" }
+    expect_same: [status, body]
+
+  - name: getdoc Guest
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      query: { doctype: System Health Report, name: System Health Report }
+    expect_same: [status, body]
+
+  - name: get_job_status unknown job
+    request:
+      method: GET
+      path: /api/method/frappe.desk.doctype.system_health_report.system_health_report.get_job_status
+      query: { job_id: tidak-ada }
+      headers: { Authorization: "token ktsysmgrkey0001:ktsysmgrsec0001" }
+    expect_same: [status, headers.content-type, body]
+
+  - name: get_job_status without job_id
+    request:
+      method: GET
+      path: /api/method/frappe.desk.doctype.system_health_report.system_health_report.get_job_status
+      headers: { Authorization: "token ktsysmgrkey0001:ktsysmgrsec0001" }
+    expect_same: [status, headers.content-type, body]
+
+  - name: get_job_status user without role System Manager
+    request:
+      method: GET
+      path: /api/method/frappe.desk.doctype.system_health_report.system_health_report.get_job_status
+      query: { job_id: tidak-ada }
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001" }
+    expect_same: [status, body]

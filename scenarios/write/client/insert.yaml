@@ -1,10 +1,10 @@
-# `frappe.client.insert` (FR-API-3, tahap S14). Upstream `client.py: insert` (`methods=["POST", "PUT"]`, `doc: str |
-# dict[str, Any] | None`; str -> `json.loads`) -> `insert_doc`: `frappe._dict(doc)`, DocType child wajib
-# parenttype/parent/parentfield (417), selain itu `frappe.get_doc(doc).insert()` (`name` klien dibuang untuk autoname
-# hash, `docstatus: 1` = submit saat insert); respons `copy_with_fieldlevel_read_permissions().as_dict()` dengan null.
-# Jalur error: GET (403 `Not permitted`), tanpa `doc` (`frappe._dict(None)` -> 500 `TypeError`), tipe pydantic (417),
-# tanpa `doctype` (500 `ValueError`), JSON rusak (500), mandatory (417), izin user terbatas lewat token (403, reset
-# permlevel `secret_note`).
+# `frappe.client.insert` (FR-API-3, stage S14). Upstream `client.py: insert` (`methods=["POST", "PUT"]`,
+# `doc: str | dict[str, Any] | None`; str -> `json.loads`) -> `insert_doc`: `frappe._dict(doc)`, a child DocType
+# requires parenttype/parent/parentfield (417), otherwise `frappe.get_doc(doc).insert()` (the client `name` is dropped
+# for autoname hash, `docstatus: 1` = submit on insert); the response is
+# `copy_with_fieldlevel_read_permissions().as_dict()` with nulls. Error paths: GET (403 `Not permitted`), no `doc`
+# (`frappe._dict(None)` -> 500 `TypeError`), pydantic type (417), no `doctype` (500 `ValueError`), broken JSON (500),
+# mandatory (417), permission of a restricted user through a token (403, permlevel reset of `secret_note`).
 name: write/client/insert
 as: Administrator
 milestone: M3
@@ -23,7 +23,7 @@ steps:
       - { table: tabKT Simple, where: "name = '${n1}'" }
       - { table: tabVersion, where: "docname = '${n1}'" }
 
-  - name: insert string JSON lewat form, name klien dibuang (autoname hash)
+  - name: insert JSON string via form, client name dropped (autoname hash)
     request:
       method: POST
       path: /api/method/frappe.client.insert
@@ -34,7 +34,7 @@ steps:
     db_check:
       - { table: tabKT Simple, where: "title = '${t}-2'" }
 
-  - name: PUT juga diizinkan
+  - name: PUT is also allowed
     request:
       method: PUT
       path: /api/method/frappe.client.insert
@@ -43,7 +43,7 @@ steps:
     expect_same: [status, body, raw]
     capture: { n3: body.message.name }
 
-  - name: insert KT Ref Doc docstatus 1 langsung submit
+  - name: insert KT Ref Doc docstatus 1 submits directly
     request:
       method: POST
       path: /api/method/frappe.client.insert
@@ -55,35 +55,35 @@ steps:
       - { table: tabKT Ref Doc, where: "name = '${r}'" }
       - { table: tabKT Ref Doc Item, where: "parent = '${r}'" }
 
-  - name: GET ditolak
+  - name: GET rejected
     request:
       method: GET
       path: /api/method/frappe.client.insert
       query: { doc: "{}" }
     expect_same: [status, body]
 
-  - name: tanpa doc
+  - name: without doc
     request:
       method: POST
       path: /api/method/frappe.client.insert
       json: {}
     expect_same: [status, body.exc_type, body.exception, body._server_messages]
 
-  - name: doc list ditolak validasi tipe
+  - name: list doc rejected by type validation
     request:
       method: POST
       path: /api/method/frappe.client.insert
       json: { doc: [1] }
     expect_same: [status, body]
 
-  - name: doc tanpa doctype
+  - name: doc without doctype
     request:
       method: POST
       path: /api/method/frappe.client.insert
       json: { doc: { title: "${t}-x" } }
     expect_same: [status, body.exc_type, body.exception, body._server_messages]
 
-  - name: doc string bukan JSON
+  - name: doc string that is not JSON
     request:
       method: POST
       path: /api/method/frappe.client.insert
@@ -97,7 +97,7 @@ steps:
       form: { doc: "[1]" }
     expect_same: [status, body.exc_type, body.exception, body._server_messages]
 
-  - name: child tanpa parent
+  - name: child without parent
     request:
       method: POST
       path: /api/method/frappe.client.insert
@@ -105,7 +105,7 @@ steps:
         doc: { doctype: KT Ref Doc Item, parenttype: KT Ref Doc, parentfield: items, note: x }
     expect_same: [status, body]
 
-  - name: mandatory kosong
+  - name: mandatory empty
     request:
       method: POST
       path: /api/method/frappe.client.insert
@@ -113,7 +113,7 @@ steps:
         doc: { doctype: KT Simple, qty: 1 }
     expect_same: [status, error_shape, body._server_messages, body.exc_type, body.exception]
 
-  - name: DocType tidak dikenal
+  - name: unknown DocType
     request:
       method: POST
       path: /api/method/frappe.client.insert
@@ -121,7 +121,7 @@ steps:
         doc: { doctype: KT Nope, title: "${t}-nope" }
     expect_same: [status, body.exc_type, body.exception, body._server_messages]
 
-  - name: user terbatas insert KT Simple, secret_note permlevel 1 direset
+  - name: restricted user inserts KT Simple, secret_note permlevel 1 is reset
     request:
       method: POST
       path: /api/method/frappe.client.insert
@@ -133,7 +133,7 @@ steps:
     db_check:
       - { table: tabKT Simple, where: "name = '${nl}'" }
 
-  - name: user terbatas insert KT Series ditolak
+  - name: restricted user insert KT Series rejected
     request:
       method: POST
       path: /api/method/frappe.client.insert

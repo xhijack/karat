@@ -1,20 +1,20 @@
 #!/usr/bin/env bash
-# Build image oracle dalam dua lapis:
-#   1. karat-oracle-base:<tag>  bench berisi frappe saja pada tag di UPSTREAM.md
-#   2. karat-oracle:<tag>       + app karat_fixtures (oracle/Containerfile)
+# Builds the oracle image in two layers:
+#   1. karat-oracle-base:<tag>  a bench with only frappe at the tag in UPSTREAM.md
+#   2. karat-oracle:<tag>       + the app karat_fixtures (oracle/Containerfile)
 #
-# Mode lapis 1 (ORACLE_BASE):
-#   workdir  default bila ORACLE_BUILD_DIR di-set. Clone, yarn install, dan bench build
-#            dikerjakan lewat `docker run` di ORACLE_BUILD_DIR (boleh disk lain), lalu
-#            oracle/Containerfile.base-workdir hanya meng-COPY hasilnya. Disk root ~2 GB.
-#   reuse    default bila ORACLE_BUILD_DIR kosong. Semua di dalam satu RUN
-#            (oracle/Containerfile.base-reuse). Butuh ~9 GB build cache sementara.
-#   clean    resep reference/frappe_docker/images/custom. Butuh ~9 GB juga.
-# Dua mode pertama memakai ulang image frappe/erpnext v16 (ORACLE_REUSE_IMAGE) supaya
-# Python 3.14, Node 24, dan dependency sistem tidak diunduh ulang.
+# Modes of layer 1 (ORACLE_BASE):
+#   workdir  default if ORACLE_BUILD_DIR is set. Clone, yarn install and bench build
+#            run through `docker run` in ORACLE_BUILD_DIR (may be another disk), then
+#            oracle/Containerfile.base-workdir only COPYs the result. Root disk ~2 GB.
+#   reuse    default if ORACLE_BUILD_DIR is empty. Everything inside one RUN
+#            (oracle/Containerfile.base-reuse). Needs ~9 GB of temporary build cache.
+#   clean    the recipe reference/frappe_docker/images/custom. Needs ~9 GB too.
+# The first two modes reuse the image frappe/erpnext v16 (ORACLE_REUSE_IMAGE) so that
+# Python 3.14, Node 24 and the system dependencies are not downloaded again.
 #
-# Setelan per mesin dibaca dari oracle/local.env (di-gitignore) bila ada.
-# Build dibatalkan bila sisa disk root < ORACLE_MIN_FREE_GB (default 3).
+# Settings per machine are read from oracle/local.env (in .gitignore) if it exists.
+# The build is cancelled if the free space of the root disk is < ORACLE_MIN_FREE_GB (default 3).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 [ -f oracle/local.env ] && . oracle/local.env
@@ -28,14 +28,14 @@ MIN_FREE_KB=$(( ${ORACLE_MIN_FREE_GB:-3} * 1024 * 1024 ))
 
 free_kb() { df --output=avail -k / | tail -1; }
 
-# Jalankan perintah (docker build/run) dengan penjaga disk: bila sisa ruang root di bawah
-# batas, perintah dihentikan dan build cache dibersihkan.
+# Runs a command (docker build/run) with a disk guard: if the free space of root falls below the
+# limit, the command is stopped and the build cache is cleaned.
 guarded() {
   "$@" >&2 &
   local pid=$!
   while kill -0 "$pid" 2>/dev/null; do
     if [ "$(free_kb)" -lt "$MIN_FREE_KB" ]; then
-      echo "disk root tinggal $(( $(free_kb) / 1024 )) MB, dihentikan" >&2
+      echo "root disk has $(( $(free_kb) / 1024 )) MB left, stopped" >&2
       kill "$pid" 2>/dev/null || true
       docker rm -f karat-oracle-workdir >/dev/null 2>&1 || true
       wait "$pid" 2>/dev/null || true
@@ -75,7 +75,7 @@ build_base_workdir() {
       "$REUSE_IMAGE" /workdir-build.sh
     touch "$w/.built"
   fi
-  # Yang tidak dibutuhkan saat runtime tidak ikut ke image.
+  # What is not needed at runtime does not go into the image.
   cat > "$w/.dockerignore" <<'IGN'
 yarn-cache
 .built
@@ -90,13 +90,13 @@ IGN
     --build-arg FRAPPE_TAG="$TAG" -t "$BASE" -f oracle/Containerfile.base-workdir "$w"
 }
 
-[ "$(free_kb)" -ge "$MIN_FREE_KB" ] || { echo "disk root kurang dari ${ORACLE_MIN_FREE_GB:-3} GB" >&2; exit 1; }
+[ "$(free_kb)" -ge "$MIN_FREE_KB" ] || { echo "root disk has less than ${ORACLE_MIN_FREE_GB:-3} GB free" >&2; exit 1; }
 
-# --network host: bridge Docker di sebagian server tidak punya DNS.
+# --network host: the Docker bridge on some servers has no DNS.
 if ! docker image inspect "$BASE" >/dev/null 2>&1; then
   case "$MODE" in
     workdir)
-      [ -n "$BUILD_DIR" ] || { echo "ORACLE_BUILD_DIR wajib untuk mode workdir" >&2; exit 1; }
+      [ -n "$BUILD_DIR" ] || { echo "ORACLE_BUILD_DIR is required for mode workdir" >&2; exit 1; }
       ensure_reuse_image
       build_base_workdir ;;
     reuse)
@@ -109,11 +109,11 @@ if ! docker image inspect "$BASE" >/dev/null 2>&1; then
         --build-arg INSTALL_CHROMIUM=false \
         --build-arg INSTALL_WKHTMLTOPDF=false \
         -t "$BASE" -f reference/frappe_docker/images/custom/Containerfile reference/frappe_docker ;;
-    *) echo "ORACLE_BASE tidak dikenal: $MODE" >&2; exit 1 ;;
+    *) echo "unknown ORACLE_BASE: $MODE" >&2; exit 1 ;;
   esac
 fi
-# Lapis fixture hanya di-build ulang bila base atau isi oracle/ (app, Containerfile) berubah,
-# supaya `make oracle-up` berikutnya tidak me-recreate container tanpa alasan.
+# The fixture layer is only built again if the base or the content of oracle/ (app, Containerfile) changes,
+# so that the next `make oracle-up` does not recreate the containers for no reason.
 FIXTURE_HASH="$( { docker image inspect -f '{{.Id}}' "$BASE"; \
   find oracle/Containerfile oracle/apps -type f ! -path '*/__pycache__/*' -print0 | sort -z | xargs -0 sha256sum; } \
   | sha256sum | cut -c1-16)"
@@ -121,5 +121,5 @@ if [ "$(docker image inspect -f '{{index .Config.Labels "karat.fixture-hash"}}' 
   guarded docker build --network host --build-arg BASE_IMAGE="$BASE" \
     --label karat.fixture-hash="$FIXTURE_HASH" -t "$IMAGE" -f oracle/Containerfile oracle
 fi
-docker builder prune -af >/dev/null 2>&1 || true  # cache COPY dari workdir bisa ~7 GB
+docker builder prune -af >/dev/null 2>&1 || true  # the cache of the workdir COPY can be ~7 GB
 echo "$IMAGE"

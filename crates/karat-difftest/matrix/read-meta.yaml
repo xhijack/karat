@@ -1,16 +1,17 @@
-# Meta semua DocType snapshot untuk scenarios/read/meta/ (M2, docs/m2/plan.md S14 dan bagian 5).
-# `cargo run -q -p karat-difftest -- gen` menulis satu langkah per DocType per file (berkepala "# DIHASILKAN");
-# `gen --check` (tahap CI rust) gagal bila file yang ter-commit berbeda. Jangan edit file hasil: ubah spesifikasi
-# ini, jalankan gen, lalu self-check --only read/meta/ --repeat 2.
+# Meta of all snapshot DocTypes for scenarios/read/meta/ (M2, docs/m2/plan.md S14 and section 5).
+# `cargo run -q -p karat-difftest -- gen` writes one step per DocType per file (with the header "# GENERATED");
+# `gen --check` (CI stage rust) fails if a committed file differs. Do not edit the generated files: change this
+# specification, run gen, then self-check --only read/meta/ --repeat 2.
 #
-# - getdoctype: frappe.desk.form.load.getdoctype (desk/form/load.py:getdoctype -> get_meta_bundle, FormMeta.as_dict
-#   dengan aset JS/CSS/template, dashboard, print format, workflow, kanban, masked_fields) untuk DocType dan child-nya.
+# - getdoctype: frappe.desk.form.load.getdoctype (desk/form/load.py:getdoctype -> get_meta_bundle, FormMeta.as_dict with
+#   JS/CSS/template assets, dashboard, print format, workflow, kanban, masked_fields) for the DocType and its children.
 # - v2_meta: GET /api/v2/doctype/<dt>/meta (api/v2.py:get_meta, frappe.only_for("All"), Meta.as_dict(no_nulls=True)).
-#   DocType ber-links dipisah ke meta_v2_links: langkah ketat kecuali key `added` di baris links yang dibuang dari
-#   kedua sisi lewat `ignore` (DEV-22, juga pada self-check); sisanya meta_v2_all ketat tanpa ignore.
+#   DocTypes with links are split off into meta_v2_links: a strict step except for the key `added` in the links rows,
+#   which is dropped from both sides through `ignore` (DEV-22, also in the self-check); the rest, meta_v2_all, is strict
+#   without ignore.
 #
-# `doctypes` = semua baris tabDocType snapshot v5 (fixtures/snapshot.sql.gz, G1 M5), urut code point. Bila snapshot
-# berubah, bangun ulang daftar dari DB yang dipulihkan: SELECT name FROM tabDocType (lalu urutkan).
+# `doctypes` = all tabDocType rows of snapshot v5 (fixtures/snapshot.sql.gz, G1 M5), in code point order. If the
+# snapshot changes, rebuild the list from the restored DB: SELECT name FROM tabDocType (then sort).
 kind: meta
 out: read/meta
 milestone: M2
@@ -22,10 +23,11 @@ files:
   - stem: getdoctype_all
     endpoint: getdoctype
     parts: 4
-    # K12 (docs/difftest.md "Normalisasi lingkungan"): urutan key `__templates` = urutan `os.listdir` direktori
-    # DocType (desk/form/meta.py:FormMeta.add_html_templates), yaitu urutan hash htree ext4 filesystem tempat app
-    # dibaca, bukan perilaku Frappe. Hanya DocType yang direktorinya punya dua template HTML atau lebih di snapshot
-    # v3 (diperiksa di container oracle: core/doctype/audit_trail); isi dan himpunan template tetap dibandingkan.
+    # K12 (docs/difftest.md "Normalisasi lingkungan"): the key order of `__templates` = the `os.listdir` order of the
+    # DocType directory (desk/form/meta.py:FormMeta.add_html_templates), that is the ext4 htree hash order of the
+    # filesystem where the app is read, not Frappe behaviour. Only DocTypes whose directory has two or more HTML
+    # templates in snapshot v3 (checked in the oracle container: core/doctype/audit_trail); the content and the set of
+    # templates are still compared.
     listdir_order:
       Audit Trail:
         - { path: "body.docs[0].__templates", form: keys, source: "desk/form/meta.py:FormMeta.add_html_templates" }
@@ -36,12 +38,12 @@ files:
     ignore:
       - { path: "body.data.links[*].added", deviation: DEV-22 }
     note: >-
-      Baris links: oracle mengirim `added` di worker yang membangun FormMeta paling lama 600 detik sebelumnya (L1
-      ClientCache memegang baris yang dimutasi load_dashboard), worker lain dan perilaku tunak tanpa `added`; Karat
-      selalu tanpa `added` (DEV-22). Karena itu hanya `body.data.links[*].added` yang dibuang dari kedua sisi
-      (`ignore`, juga pada self-check); status, sisa body, dan raw dibandingkan ketat. Isi links dengan `added`
-      dibandingkan ketat di getdoctype_all.
-# DocType yang punya baris `links` (tabDocType Link): SELECT DISTINCT parent FROM `tabDocType Link`.
+      Rows of links: the oracle sends `added` from a worker that built the FormMeta at most 600 seconds earlier (its L1
+      ClientCache holds the rows changed by load_dashboard); other workers and the steady state have no `added`, and
+      Karat never sends it (DEV-22). So only `body.data.links[*].added` is dropped from both sides (`ignore`, also in
+      the self-check); the status, the rest of the body, and raw are compared strictly. The content of links with
+      `added` is compared strictly in getdoctype_all.
+# DocTypes that have `links` rows (tabDocType Link): SELECT DISTINCT parent FROM `tabDocType Link`.
 groups:
   links:
     - Connected App

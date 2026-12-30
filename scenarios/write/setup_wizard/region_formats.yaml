@@ -1,0 +1,20 @@
+# The number format of a country without fractions is replaced by a format with fractions (`update_system_settings`),
+# values with HTML tags and spaces are cleaned, and the first session recording notes the start time.
+name: write/setup_wizard/region_formats
+as: Administrator
+site: fresh
+milestone: M6
+db_diff: auto
+headers:
+  Accept: application/json
+steps:
+  - name: submit
+    request:
+      method: POST
+      path: /api/method/frappe.desk.page.setup_wizard.setup_wizard.setup_complete
+      json:
+        args: { currency: JPY, country: " <b>Japan</b> ", timezone: Asia/Tokyo, language: English, enable_telemetry: 1, allow_recording_first_session: 1 }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabSingles, where: "doctype = 'System Settings' and field in ('country', 'number_format', 'date_format', 'time_format', 'time_zone', 'enable_telemetry')", settle: 5000 }
+      - { table: tabDefaultValue, where: "defkey = 'session_recording_start'", columns: [parent, defkey, defvalue] }

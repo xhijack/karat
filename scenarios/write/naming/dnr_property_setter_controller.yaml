@@ -1,0 +1,216 @@
+# Document Naming Rule controller (C-M5-2 #10, FR-DOC-7): `core/doctype/document_naming_rule/document_naming_rule.py`
+# `validate_fields_in_conditions` (only when `document_type` changed), `validate_duplicate` (same priority and
+# conditions, disabled rules are skipped), and `on_update`/`on_trash` -> `cache_manager.py:clear_doctype_map`. That the
+# cache is dropped is proven through the names of KT Simple documents after a rule is created, changed, disabled, and
+# deleted: without the drop, the next document still uses the old rule.
+name: write/naming/dnr_property_setter_controller
+as: Administrator
+milestone: M6
+isolation: reset
+db_diff: auto
+headers:
+  Accept: "application/json"
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+  Origin: "${origin}"
+steps:
+  - name: "before any rule exists (fills the rule list cache)"
+    request: { method: POST, path: "/api/resource/KT Simple", json: { title: KT6 a } }
+    expect_same: [status, body]
+    capture:
+      n0: { path: body.data.name, regex: "^([a-z0-9]{10})$" }
+
+  - name: condition on a field that does not exist
+    request:
+      method: POST
+      path: "/api/method/frappe.client.insert"
+      json:
+        doc:
+          doctype: Document Naming Rule
+          document_type: KT Simple
+          prefix: "KT6D-"
+          prefix_digits: 3
+          priority: 0
+          conditions: [{ field: tidak_ada, condition: "=", value: x }]
+    expect_same: [status, headers.content-type, body]
+
+  - name: first rule
+    request:
+      method: POST
+      path: "/api/method/frappe.client.insert"
+      json:
+        doc:
+          doctype: Document Naming Rule
+          document_type: KT Simple
+          prefix: "KT6D-"
+          prefix_digits: 3
+          priority: 0
+          conditions: [{ field: title, condition: "=", value: KT6 cocok }]
+    expect_same: [status, headers.content-type, body]
+    capture:
+      r1: { path: body.message.name, regex: "^([a-z0-9]{10})$" }
+    db_check:
+      - { table: tabDocument Naming Rule, where: "document_type = 'KT Simple'" }
+
+  - name: matching document is named by the rule
+    request: { method: POST, path: "/api/resource/KT Simple", json: { title: KT6 cocok } }
+    expect_same: [status, body]
+    capture:
+      d1: { path: body.data.name, regex: "^(KT6D-001)$" }
+    db_check:
+      - { table: tabDocument Naming Rule, where: "document_type = 'KT Simple'" }
+
+  - name: another document gets a hash name
+    request: { method: POST, path: "/api/resource/KT Simple", json: { title: KT6 b } }
+    expect_same: [status, body]
+    capture:
+      n1: { path: body.data.name, regex: "^([a-z0-9]{10})$" }
+
+  - name: duplicate rule rejected
+    request:
+      method: POST
+      path: "/api/method/frappe.client.insert"
+      json:
+        doc:
+          doctype: Document Naming Rule
+          document_type: KT Simple
+          prefix: "KT6E-"
+          prefix_digits: 3
+          priority: 0
+          conditions: [{ field: title, condition: "=", value: KT6 cocok }]
+    expect_same: [status, headers.content-type, body]
+
+  - name: disabled duplicate rule accepted
+    request:
+      method: POST
+      path: "/api/method/frappe.client.insert"
+      json:
+        doc:
+          doctype: Document Naming Rule
+          document_type: KT Simple
+          prefix: "KT6E-"
+          prefix_digits: 3
+          priority: 0
+          disabled: 1
+          conditions: [{ field: title, condition: "=", value: KT6 cocok }]
+    expect_same: [status, headers.content-type, body]
+    capture:
+      r2: body.message.name
+
+  - name: same condition with another priority accepted
+    request:
+      method: POST
+      path: "/api/method/frappe.client.insert"
+      json:
+        doc:
+          doctype: Document Naming Rule
+          document_type: KT Simple
+          prefix: "KT6F-"
+          prefix_digits: 3
+          priority: 2
+          conditions: [{ field: title, condition: "=", value: KT6 cocok }]
+    expect_same: [status, headers.content-type, body]
+    capture:
+      r3: body.message.name
+
+  - name: the highest priority wins
+    request: { method: POST, path: "/api/resource/KT Simple", json: { title: KT6 cocok } }
+    expect_same: [status, body]
+    capture:
+      d2: { path: body.data.name, regex: "^(KT6F-001)$" }
+
+  - name: enabling the second rule rejected because it is a duplicate
+    request:
+      method: PUT
+      path: "/api/resource/Document Naming Rule/${r2}"
+      json: { disabled: 0 }
+    expect_same: [status, body]
+
+  - name: prefix of the rule changed
+    request:
+      method: PUT
+      path: "/api/resource/Document Naming Rule/${r3}"
+      json: { prefix: "KT6G-.YY.-", prefix_digits: 5 }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabDocument Naming Rule, where: "document_type = 'KT Simple'" }
+
+  - name: "new prefix used, counter continues"
+    request: { method: POST, path: "/api/resource/KT Simple", json: { title: KT6 cocok } }
+    expect_same: [status, body]
+    capture:
+      d3: { path: body.data.name, regex: "^(KT6G-[0-9]{2}-00002)$" }
+
+  - name: unknown condition on an existing rule is not checked
+    request:
+      method: PUT
+      path: "/api/resource/Document Naming Rule/${r3}"
+      json: { conditions: [{ field: tidak_ada, condition: "=", value: x }] }
+    expect_same: [status, body]
+
+  - name: "condition on an unknown field does not match, first rule used"
+    request: { method: POST, path: "/api/resource/KT Simple", json: { title: KT6 cocok } }
+    expect_same: [status, body]
+    capture:
+      d4: { path: body.data.name, regex: "^(KT6D-002)$" }
+
+  - name: first rule deleted
+    request:
+      method: POST
+      path: "/api/method/frappe.client.delete"
+      json: { doctype: Document Naming Rule, name: "${r1}" }
+    expect_same: [status, headers.content-type, body]
+    db_check:
+      - { table: tabDocument Naming Rule, where: "document_type = 'KT Simple'" }
+
+  - name: back to hash after the rule is deleted
+    request: { method: POST, path: "/api/resource/KT Simple", json: { title: KT6 cocok } }
+    expect_same: [status, body]
+    capture:
+      n2: { path: body.data.name, regex: "^([a-z0-9]{10})$" }
+
+  - name: changing document_type checks the conditions again
+    request:
+      method: PUT
+      path: "/api/resource/Document Naming Rule/${r2}"
+      json: { document_type: KT Submittable, conditions: [{ field: tidak_ada, condition: "=", value: x }] }
+    expect_same: [status, body]
+
+  - name: rule without conditions
+    request:
+      method: POST
+      path: "/api/method/frappe.client.insert"
+      json:
+        doc:
+          doctype: Document Naming Rule
+          document_type: KT Simple
+          prefix: "KT6H-"
+          prefix_digits: 3
+          priority: 0
+    expect_same: [status, headers.content-type, body]
+
+  - name: duplicate rule without conditions
+    request:
+      method: POST
+      path: "/api/method/frappe.client.insert"
+      json:
+        doc:
+          doctype: Document Naming Rule
+          document_type: KT Simple
+          prefix: "KT6I-"
+          prefix_digits: 3
+          priority: 0
+    expect_same: [status, headers.content-type, body]
+
+  - name: document uses the rule without conditions
+    request: { method: POST, path: "/api/resource/KT Simple", json: { title: KT6 c } }
+    expect_same: [status, body]
+    capture:
+      d5: { path: body.data.name, regex: "^(KT6H-001)$" }
+
+  - name: empty prefix
+    request:
+      method: POST
+      path: "/api/method/frappe.client.insert"
+      json: { doc: { doctype: Document Naming Rule, document_type: KT Simple, prefix_digits: 3 } }
+    expect_same: [status, headers.content-type, body]

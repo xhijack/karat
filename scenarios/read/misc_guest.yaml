@@ -1,6 +1,6 @@
-# Endpoint pendukung Desk tanpa sesi (misc §2.1-2.3, §3): get_session_default_values dan get_notification_logs
-# @whitelist() -> 403 PermissionError; getpage allow_guest: page ber-role ditolak 403 dengan key "403": 1
-# (desk_page.py:get), page tanpa Has Role (notifications) boleh dibaca Guest.
+# Desk support endpoints without a session (misc §2.1-2.3, §3): get_session_default_values and get_notification_logs
+# @whitelist() -> 403 PermissionError; getpage allow_guest: a page with roles is rejected with 403 and the key "403": 1
+# (desk_page.py:get), a page without Has Role (notifications) may be read by Guest.
 name: read/misc_guest
 headers:
   Accept: application/json
@@ -25,10 +25,10 @@ steps:
   - name: getpage backups Guest 403
     request: { method: GET, path: /api/method/frappe.desk.desk_page.getpage, query: { name: backups, _: "1796610073924" } }
     expect_same: [status, headers.content-type, body, raw]
-  - name: getpage notifications Guest 200 (tanpa Has Role)
+  - name: getpage notifications Guest 200 (without Has Role)
     request: { method: GET, path: /api/method/frappe.desk.desk_page.getpage, query: { name: notifications, _: "1796610073925" } }
     expect_same: [status, headers.content-type, body, raw]
-  - name: route_history deferred_insert Guest 403 (tahap S9)
+  - name: route_history deferred_insert Guest 403 (stage S9)
     request:
       method: POST
       path: /api/method/frappe.desk.doctype.route_history.route_history.deferred_insert

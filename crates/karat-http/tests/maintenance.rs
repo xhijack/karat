@@ -1,24 +1,25 @@
-//! Mode maintenance (S-HTTP-05 bagian M5, FR-CLI-10; M5 S21): `frappe/app.py:init_request` 203-207 dan
-//! `setup_read_only_mode` 224-239. Golden [C] `docs/m5/cli.md` bagian 3.8 (WSGI in-process di container image oracle,
-//! site hasil restore backup oracle, `set-config maintenance_mode 1`):
+//! Maintenance mode (the M5 part of S-HTTP-05, FR-CLI-10; M5 S21): `frappe/app.py:init_request` 203-207 and
+//! `setup_read_only_mode` 224-239. Golden [C] `docs/m5/cli.md` section 3.8 (in-process WSGI in a container of the
+//! oracle image, a site restored from the oracle backup, `set-config maintenance_mode 1`):
 //!
 //! - `GET /api/method/ping` 200 `{"message":"pong"}`, `GET /api/resource/KT Simple` (token `user_limited`) 200;
-//! - `POST /api/resource/KT Simple` 503 `InReadOnlyMode` (`exception`, `exc_type`, `_server_messages` ber-judul
-//!   `In Read Only Mode`, indikator merah, `raise_exception` 1), `POST /api/method/login` 503 `InReadOnlyMode`;
+//! - `POST /api/resource/KT Simple` 503 `InReadOnlyMode` (`exception`, `exc_type`, `_server_messages` with the title
+//!   `In Read Only Mode`, red indicator, `raise_exception` 1), `POST /api/method/login` 503 `InReadOnlyMode`;
 //! - `allow_reads_during_maintenance` 0: 503 `{"exc_type": "SessionStopped"}`.
 //!
-//! Uji tanpa DB (`setup_maintenance` atas config) selalu jalan. Uji DB butuh DB pribadi (bukan `karat_dev`):
+//! The test without a DB (`setup_maintenance` on a config) always runs. The DB test needs a private DB (not
+//! `karat_dev`):
 //!
 //! ```text
 //! KARAT_DB=karat_m5s21 KARAT_SITES_DIR=var/sites-karat_m5s21 scripts/karat-env.sh
 //! KARAT_TEST_SITES=$PWD/var/sites-karat_m5s21 cargo test -p karat-http --test maintenance
 //! ```
 //!
-//! Uji DB menyalin direktori sites ke direktori sementara dengan `maintenance_mode` di `site_config.json` (config site
-//! asli tidak disentuh), memakai registri produksi `karat_cli::registry()`, dan memeriksa bahwa tidak ada baris yang
-//! tertulis. Error Log 5xx dalam mode baca-saja ditunda ke antrean Redis `insert_queue_for_Error Log`
-//! (`utils/error.py:log_error` 87-90); entri milik uji ini (exc `InReadOnlyMode`/`SessionStopped` dengan penanda uji)
-//! dibuang di akhir (aturan A9, K-M5-9).
+//! The DB test copies the sites directory to a temporary directory with `maintenance_mode` in `site_config.json` (the
+//! original site config is untouched), uses the production registry `karat_cli::registry()`, and checks that no row is
+//! written. In read-only mode the Error Log of a 5xx is deferred to the Redis queue `insert_queue_for_Error Log`
+//! (`utils/error.py:log_error` 87-90); the entries of this test (exc `InReadOnlyMode`/`SessionStopped` with the test
+//! marker) are removed at the end (rule A9, K-M5-9).
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -38,7 +39,7 @@ const SITE: &str = "karat.localhost";
 const LIMITED_TOKEN: &str = "ktlimitedkey001:ktlimitedsec001";
 const READ_ONLY_MESSAGE: &str = "Site is running in read only mode for maintenance or site update, this action can not be performed right now. Please try again later.";
 
-/// `Ctx` tanpa DB: pool lazy yang tidak pernah tersambung; config site `conf`.
+/// A `Ctx` without a DB: a lazy pool that never connects; site config `conf`.
 fn ctx_with(conf: Json) -> Ctx {
     let opts = sqlx::mysql::MySqlConnectOptions::new()
         .host("127.0.0.1")
@@ -61,10 +62,10 @@ fn ctx_with(conf: Json) -> Ctx {
 }
 
 /// `if conf.maintenance_mode: if conf.get("allow_reads_during_maintenance", True): setup_read_only_mode() else:
-/// raise SessionStopped`: truthiness Python untuk kedua kunci; kunci izin baca yang tidak ada = True.
-#[test]
-fn setup_maintenance_mengikuti_init_request() {
-    // (config, hasil): None = tanpa maintenance, Some(true) = baca-saja, Some(false) = SessionStopped.
+/// raise SessionStopped`: Python truthiness for both keys; an absent key for allowing reads = True.
+#[tokio::test]
+async fn setup_maintenance_follows_init_request() {
+    // (config, result): None = no maintenance, Some(true) = read-only, Some(false) = SessionStopped.
     let cases: Vec<(Json, Option<bool>)> = vec![
         (json!({}), None),
         (json!({"maintenance_mode": 0}), None),
@@ -117,7 +118,7 @@ fn setup_maintenance_mengikuti_init_request() {
     ];
     for (conf, want) in cases {
         let mut ctx = ctx_with(conf.clone());
-        let res = setup_maintenance(&mut ctx);
+        let res = setup_maintenance(&mut ctx).await;
         match want {
             None => {
                 assert!(res.is_ok(), "{conf}");
@@ -138,10 +139,10 @@ fn setup_maintenance_mengikuti_init_request() {
     }
 }
 
-/// `Ctx` turunan request mode baca-saja (after-commit `job_ctx`, job Inline `job_ctx_for`) ikut baca-saja; turunan
-/// `Ctx` biasa tidak.
+/// A `Ctx` derived from a request in read-only mode (after-commit `job_ctx`, Inline job `job_ctx_for`) is read-only
+/// too; one derived from a normal `Ctx` is not.
 #[test]
-fn ctx_turunan_mewarisi_baca_saja() {
+fn derived_ctx_inherits_read_only() {
     let mut parent = ctx_with(json!({}));
     parent.set_user("Administrator", Some("System User".into()));
     let job = karat_http::after_commit::job_ctx(&parent, "Administrator");
@@ -157,6 +158,7 @@ fn ctx_turunan_mewarisi_baca_saja() {
         is_async: false,
         at_front: false,
         user: "Administrator".into(),
+        max_attempts: None,
         kwargs: serde_json::Map::new(),
     };
     let inline = karat_http::after_commit_jobs::job_ctx_for(&parent, &env);
@@ -170,7 +172,7 @@ fn ctx_turunan_mewarisi_baca_saja() {
     let inline = karat_http::after_commit_jobs::job_ctx_for(&parent, &env);
     assert!(inline.flags.read_only && inline.db.is_read_only());
 
-    // Hanya `Tx` yang baca-saja (mis. dipasang langsung) juga diwariskan.
+    // Only the `Tx` being read-only (e.g. set directly) is inherited too.
     let mut only_tx = ctx_with(json!({}));
     only_tx.db.set_read_only(true);
     let mut to = ctx_with(json!({}));
@@ -178,7 +180,7 @@ fn ctx_turunan_mewarisi_baca_saja() {
     assert!(to.flags.read_only && to.db.is_read_only());
 }
 
-/// Salinan direktori sites uji dengan `extra` digabung ke `site_config.json` site; dihapus saat drop.
+/// A copy of the test sites directory with `extra` merged into the site's `site_config.json`; deleted on drop.
 struct MaintSites {
     dir: PathBuf,
     apps: PathBuf,
@@ -221,7 +223,7 @@ impl MaintSites {
             AppConfig {
                 sites: self.dir.clone(),
                 apps: self.apps.clone(),
-                assets: self.assets.clone(),
+                assets: self.assets.clone().into(),
                 db_max_connections: 4,
                 ..AppConfig::default()
             },
@@ -237,7 +239,7 @@ impl Drop for MaintSites {
     }
 }
 
-/// Request ke router: (status, body JSON).
+/// A request to the router: (status, JSON body).
 async fn call(
     router: &axum::Router,
     method: &str,
@@ -276,16 +278,16 @@ async fn count(site: &Arc<Site>, sql: &str, params: &[Value]) -> i64 {
         .map_or(0, |r| karat_core::meta::value_cint(r.get("n")))
 }
 
-/// Antrean `deferred_insert` Error Log (`deferred_insert.py:queue_prefix` + doctype).
+/// The `deferred_insert` queue of Error Log (`deferred_insert.py:queue_prefix` + doctype).
 const ERROR_LOG_QUEUE: &str = "insert_queue_for_Error Log";
 
 async fn deferred_len(site: &Arc<Site>) -> u64 {
     site.cache.llen(ERROR_LOG_QUEUE).await.unwrap_or(0)
 }
 
-/// Buang entri antrean deferred Error Log yang ditambah uji ini sejak panjang `before` (`rpush` di ujung kanan, satu
-/// biner uji berjalan serial): `rpop` selama entri ber-exc `InReadOnlyMode`/`SessionStopped`; entri lain dikembalikan
-/// dan pembuangan berhenti. Jumlah entri milik uji yang dibuang.
+/// Remove the entries this test added to the deferred Error Log queue since the length `before` (`rpush` at the right
+/// end, one test binary runs serially): `rpop` while the entry has the exc `InReadOnlyMode`/`SessionStopped`; another
+/// entry is put back and the removal stops. Returns the number of test entries removed.
 async fn drop_own_deferred(site: &Arc<Site>, before: u64) -> u64 {
     let mut dropped = 0;
     let added = deferred_len(site).await.saturating_sub(before);
@@ -308,21 +310,22 @@ async fn drop_own_deferred(site: &Arc<Site>, before: u64) -> u64 {
 
 const MARK: &str = "s21-maint-probe";
 
-/// Uji DB berjalan berurutan dalam satu `#[tokio::test]` (pembersihan antrean deferred Error Log mengandalkan tidak
-/// ada penulis lain selama uji, aturan A9).
+/// The DB tests run in order in one `#[tokio::test]` (cleaning up the deferred Error Log queue relies on there being
+/// no other writer during the test, rule A9).
 #[tokio::test]
 async fn maintenance_db() {
     let Ok(src) = std::env::var("KARAT_TEST_SITES") else {
         return;
     };
     let src = PathBuf::from(src);
-    baca_saja_golden(&src).await;
-    tanpa_baca_session_stopped(&src).await;
-    tx_baca_saja_bertahan_lintas_commit(&src).await;
+    read_only_golden(&src).await;
+    without_read_session_stopped(&src).await;
+    read_only_tx_persists_across_commit(&src).await;
 }
 
-/// Golden [C] 3.8: baca jalan, tulis dan login 503 `InReadOnlyMode`, tanpa baris tertulis; Error Log 5xx ditunda.
-async fn baca_saja_golden(src: &Path) {
+/// Golden [C] 3.8: reads work, writes and login give 503 `InReadOnlyMode`, no row is written; the Error Log of a 5xx is
+/// deferred.
+async fn read_only_golden(src: &Path) {
     let sites = MaintSites::new(src, "ro", &json!({"maintenance_mode": 1}));
     let state = sites.state();
     let router = karat_http::app(state.clone(), Vec::new());
@@ -397,16 +400,16 @@ async fn baca_saja_golden(src: &Path) {
     assert_eq!(login_status, 503, "{login_body}");
     assert_eq!(login_body["exc_type"], "InReadOnlyMode", "{login_body}");
 
-    // Tidak ada yang tertulis: dokumen, sesi, Error Log. `InReadOnlyMode.skip_error_log = True`
-    // (`exceptions.py` 264-266), jadi `log_error_snapshot` tidak mengantre apa pun.
+    // Nothing is written: documents, sessions, Error Log. `InReadOnlyMode.skip_error_log = True`
+    // (`exceptions.py` 264-266), so `log_error_snapshot` queues nothing.
     assert_eq!(written, 0);
     assert_eq!(sessions_after, sessions_before);
     assert_eq!(errors_after, errors_before);
-    assert_eq!(dropped, 0, "InReadOnlyMode tidak di-snapshot");
+    assert_eq!(dropped, 0, "InReadOnlyMode is not snapshotted");
 }
 
-/// `allow_reads_during_maintenance` falsy: semua request 503 `SessionStopped` (baca pun).
-async fn tanpa_baca_session_stopped(src: &Path) {
+/// `allow_reads_during_maintenance` falsy: all requests give 503 `SessionStopped` (even reads).
+async fn without_read_session_stopped(src: &Path) {
     for (tag, allow) in [("s0", json!(0)), ("sf", json!(false)), ("sn", json!(null))] {
         let sites = MaintSites::new(
             src,
@@ -429,7 +432,7 @@ async fn tanpa_baca_session_stopped(src: &Path) {
             let (status, res) = call(&router, method, path, Some(LIMITED_TOKEN), body).await;
             got.push((method, status, res));
         }
-        // `SessionStopped` tanpa `skip_error_log`: snapshot 5xx `log_error(defer_insert=True)` per request.
+        // `SessionStopped` without `skip_error_log`: a 5xx snapshot `log_error(defer_insert=True)` per request.
         let dropped = drop_own_deferred(&site, deferred_before).await;
         assert_eq!(dropped, 2, "{tag}");
         for (method, status, res) in got {
@@ -443,10 +446,10 @@ async fn tanpa_baca_session_stopped(src: &Path) {
     }
 }
 
-/// `Tx` baca-saja: tulisan ditolak MariaDB 1792 (`InReadOnlyMode`) di transaksi pertama dan juga sesudah
-/// `commit_and_chain`/`rollback_and_chain` (`database.py:Database.begin` membaca `flags.read_only` setiap kali);
-/// baca tetap jalan. Kontrol: `Tx` biasa menulis. Tabel uji dibuat dan dibuang sendiri.
-async fn tx_baca_saja_bertahan_lintas_commit(src: &Path) {
+/// Read-only `Tx`: writes are rejected by MariaDB with 1792 (`InReadOnlyMode`) in the first transaction and also after
+/// `commit_and_chain`/`rollback_and_chain` (`database.py:Database.begin` reads `flags.read_only` every time);
+/// reads still work. Control: a normal `Tx` writes. The test creates and drops its own table.
+async fn read_only_tx_persists_across_commit(src: &Path) {
     let sites = MaintSites::new(src, "tx", &json!({}));
     let state = sites.state();
     let site = state.sites.get(SITE).await.unwrap();

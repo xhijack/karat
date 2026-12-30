@@ -1,15 +1,16 @@
-# W6 (S9, M4; FR-DESK-4 "list settings"): desk/listview.py:set_list_settings (frappe.get_doc List View Settings atau
-# new_doc bernama `doctype` + clear_messages, doc.update(frappe.parse_json(values)) -> AttributeError `.items` untuk
-# nilai bukan dict, doc.save() -> insert/izin create untuk dokumen baru, izin write + Version track_changes untuk yang
-# ada) dan get_list_settings (get_cached_doc tanpa cek izin). Controller ListViewSettings `pass` (Plain, M4-D18).
-# List View Settings ber-autoname Prompt: nama `e2e-${uniq}-lvs` (M4-D4 b), dihapus di langkah terakhir.
+# W6 (S9, M4; FR-DESK-4 "list settings"): desk/listview.py:set_list_settings (frappe.get_doc List View Settings or
+# new_doc named `doctype` + clear_messages, doc.update(frappe.parse_json(values)) -> AttributeError `.items` for a value
+# that is not a dict, doc.save() -> insert/create permission for a new document, write permission + Version
+# track_changes for an existing one) and get_list_settings (get_cached_doc without a permission check). Controller
+# ListViewSettings `pass` (Plain, M4-D18). List View Settings has autoname Prompt: name `e2e-${uniq}-lvs` (M4-D4 b),
+# deleted in the last step.
 name: write/list/set_list_settings
 as: Administrator
 milestone: M4
 headers: { Accept: application/json }
 vars: { n: "e2e-${uniq}-lvs" }
 steps:
-  - name: get_list_settings belum ada (clear_messages, tanpa message)
+  - name: get_list_settings does not exist yet (clear_messages, no message)
     request:
       method: POST
       path: /api/method/frappe.desk.listview.get_list_settings
@@ -33,7 +34,7 @@ steps:
       path: /api/method/frappe.desk.listview.set_list_settings
       form: { doctype: "${n}", values: '"abc"' }
     expect_same: [status, error_shape, body]
-  - name: dokumen baru dari values str
+  - name: new document from str values
     request:
       method: POST
       path: /api/method/frappe.desk.listview.set_list_settings
@@ -41,13 +42,13 @@ steps:
     expect_same: [status, body]
     db_check:
       - { table: tabList View Settings, where: "name = '${n}'", columns: [name, owner, disable_count, show_tags, fields, disable_sidebar_stats] }
-  - name: get_list_settings sesudah insert
+  - name: get_list_settings after the insert
     request:
       method: POST
       path: /api/method/frappe.desk.listview.get_list_settings
       form: { doctype: "${n}" }
     expect_same: [status, body]
-  - name: perbarui dari values dict (body JSON), key tak dikenal diabaikan
+  - name: update from dict values (JSON body), unknown keys ignored
     request:
       method: POST
       path: /api/method/frappe.desk.listview.set_list_settings
@@ -56,19 +57,19 @@ steps:
     db_check:
       - { table: tabList View Settings, where: "name = '${n}'", columns: [name, disable_count, show_tags, fields] }
       - { table: tabVersion, where: "ref_doctype = 'List View Settings' and docname = '${n}'", columns: [docname, data] }
-  - name: values bertipe int (validasi tipe argumen)
+  - name: int values (argument type validation)
     request:
       method: POST
       path: /api/method/frappe.desk.listview.set_list_settings
       json: { doctype: "${n}", values: 5 }
     expect_same: [status, error_shape, body]
-  - name: get_list_settings sesudah update
+  - name: get_list_settings after the update
     request:
       method: GET
       path: /api/method/frappe.desk.listview.get_list_settings
       query: { doctype: "${n}" }
     expect_same: [status, body]
-  - name: hapus List View Settings uji
+  - name: delete the test List View Settings
     request:
       method: DELETE
       path: "/api/resource/List View Settings/${n}"

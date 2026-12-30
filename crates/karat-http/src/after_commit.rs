@@ -1,34 +1,34 @@
-//! Runner antrean after-commit (M3-D4): menjalankan item [`AfterCommit`] yang sudah "siap" di `ctx.db` (lihat
-//! `karat_core::after_commit`) setelah commit/rollback akhir request, sebelum respons dikirim.
+//! After-commit queue runner (M3-D4): runs the [`AfterCommit`] items in `ctx.db` that are "ready" (see
+//! `karat_core::after_commit`) after the final commit/rollback of the request, before the response is sent.
 //!
-//! Upstream menjalankan `frappe.db.after_commit` tepat di setiap commit, dan job `enqueue_after_commit` di worker RQ
-//! (`utils/background_jobs.py:enqueue`) beberapa saat setelah respons. Karat menjalankan semuanya di sini, sinkron,
-//! dengan transaksi baru per job (DEV-29): isi DB akhirnya sama, yang berbeda hanya waktu. Job yang gagal hanya
-//! dicatat dan tidak mengubah respons, sama dengan job RQ yang gagal di worker.
+//! Upstream runs `frappe.db.after_commit` right at every commit, and `enqueue_after_commit` jobs in an RQ worker
+//! (`utils/background_jobs.py:enqueue`) shortly after the response. Karat runs all of it here, synchronously, with a
+//! new transaction per job (DEV-29): the final DB content is the same, only the timing differs. A job that fails is
+//! only logged and does not change the response, same as an RQ job that fails in the worker.
 //!
-//! - `Invalidate::Bus`: naikkan epoch L1 proses ini lalu publish ke `<db>|karat:invalidate` (M2-D4).
-//! - `Invalidate::Keys`: hapus kunci Redis site (`frappe.cache.delete_value`).
-//! - `Realtime`: [`crate::bridge::RealtimeSink::emit`] request ini (`flush_realtime_log` -> `emit_via_redis`,
-//!   penerbit Redis `karat-realtime` yang didaftarkan `karat-cli`). Item yang sama persis dalam satu batch dibuang
-//!   ([`dedup_realtime`], `_realtime_log` per transaksi `realtime/__init__.py:publish_realtime` 81-88).
-//! - `Fs`: aksi berkas [`FsUndo`] (`File.on_rollback`, M4-D9), sinkron di thread blocking sebelum respons
-//!   ([`apply_fs`]); kegagalan dicatat ke log dan Error Log deferred "Failed to run after transaction callback"
-//!   ([`callback_failed`], G2A-3).
-//! - `Job`: `Ctx` baru ([`job_ctx`]) sebagai user yang meng-enqueue, commit bila sukses, rollback bila gagal; antrean
-//!   siap milik `Ctx` job ikut diproses (FIFO), dibatasi [`MAX_ITEMS`].
-//! - `Enqueue` (M5-D1 a): envelope `enqueue_after_commit` didorong ke antrean lewat
-//!   [`crate::after_commit_jobs::push_after_commit`] (badan S5/S10); seperti `Invalidate`, dijalankan juga di flush per
-//!   commit ([`CommitFlush`]), sama dengan callback `frappe.db.after_commit` upstream. Push yang gagal menulis Error
-//!   Log deferred "Failed to run after transaction callback" ([`callback_failed`], G2A-3).
-//! - `Invalidate::UserCache`/`DoctypeCache` (M5-D11 a): pengulangan pembuangan cache sesudah commit/rollback lewat
-//!   [`crate::after_commit_cache`] (badan S7).
+//! - `Invalidate::Bus`: raise the L1 epoch of this process, then publish to `<db>|karat:invalidate` (M2-D4).
+//! - `Invalidate::Keys`: delete Redis keys of the site (`frappe.cache.delete_value`).
+//! - `Realtime`: the [`crate::bridge::RealtimeSink::emit`] of this request (`flush_realtime_log` -> `emit_via_redis`,
+//!   the `karat-realtime` Redis publisher registered by `karat-cli`). Items that are exactly the same in one batch are
+//!   dropped ([`dedup_realtime`], `_realtime_log` per transaction, `realtime/__init__.py:publish_realtime` 81-88).
+//! - `Fs`: the file action [`FsUndo`] (`File.on_rollback`, M4-D9), synchronous on a blocking thread before the response
+//!   ([`apply_fs`]); a failure is written to the log and a deferred Error Log "Failed to run after transaction
+//!   callback" ([`callback_failed`], G2A-3).
+//! - `Job`: a new `Ctx` ([`job_ctx`]) as the user that enqueued it, commit on success, rollback on failure; the ready
+//!   queue of the job's `Ctx` is processed too (FIFO), limited by [`MAX_ITEMS`].
+//! - `Enqueue` (M5-D1 a): the `enqueue_after_commit` envelope is pushed to the queue through
+//!   [`crate::after_commit_jobs::push_after_commit`] (body S5/S10); like `Invalidate`, it also runs in the flush per
+//!   commit ([`CommitFlush`]), same as the upstream callback `frappe.db.after_commit`. A failed push writes a deferred
+//!   Error Log "Failed to run after transaction callback" ([`callback_failed`], G2A-3).
+//! - `Invalidate::UserCache`/`DoctypeCache` (M5-D11 a): repeats the cache drop after commit/rollback through
+//!   [`crate::after_commit_cache`] (body S7).
 //!
-//! Juga implementasi bawaan dua kontrak M4 (M4-D1, M4-D10) yang dipasang [`crate::bridge::install`]: [`CommitFlush`]
-//! (`Ctx::flush_after_commit`: item siap selain `Job` dijalankan saat commit itu, seperti
-//! `database.py:Database.commit` 1224-1243 yang memanggil `after_commit.run()` dan `flush_realtime_log` tepat setelah
-//! `COMMIT`; `Job` ditunda ke akhir request, DEV-29, kecuali di `Ctx` job yang menjalankan `Job` di commit itu juga,
-//! G2A-1/K-M5-34) dan [`DiscardSink`] (`RealtimeSink` bila komposisi tidak mendaftarkan penerbit, mis. uji di luar
-//! `karat-cli`).
+//! Also the default implementations of two M4 contracts (M4-D1, M4-D10) installed by [`crate::bridge::install`]:
+//! [`CommitFlush`] (`Ctx::flush_after_commit`: ready items other than `Job` run at that commit, like
+//! `database.py:Database.commit` 1224-1243, which calls `after_commit.run()` and `flush_realtime_log` right after
+//! `COMMIT`; `Job` is postponed to the end of the request, DEV-29, except in a job `Ctx`, which runs `Job` at that
+//! commit too, G2A-1/K-M5-34) and [`DiscardSink`] (the `RealtimeSink` when the composition registers no publisher, e.g.
+//! tests outside `karat-cli`).
 
 use crate::bridge::RealtimeSink;
 use crate::state::AppState;
@@ -39,11 +39,11 @@ use std::collections::VecDeque;
 use std::path::Path;
 use std::sync::{Arc, LazyLock, OnceLock};
 
-/// Batas item per request (job yang terus meng-enqueue job lain tidak boleh berputar tanpa akhir).
+/// Item limit per request (jobs that keep enqueueing other jobs must not loop without end).
 pub const MAX_ITEMS: usize = 1000;
 
-/// `Ctx` job: site, request, jam, System Settings, bahasa, dan IP dari request; user = user yang meng-enqueue
-/// (`user_type` request dipakai bila user sama); transaksi dan pesan baru.
+/// Job `Ctx`: site, request, clock, System Settings, language, and IP from the request; user = the user that enqueued
+/// it (the request's `user_type` is used if the user is the same); new transaction and messages.
 pub fn job_ctx(ctx: &Ctx, user: &str) -> Ctx {
     let mut job = Ctx::new(
         ctx.site.clone(),
@@ -59,17 +59,18 @@ pub fn job_ctx(ctx: &Ctx, user: &str) -> Ctx {
         None
     };
     job.set_user(user, user_type);
-    // Mode maintenance baca-saja (S21, `app.py:setup_read_only_mode`): callback upstream berjalan di koneksi request
-    // yang transaksinya tetap baca-saja.
+    // Read-only maintenance mode (S21, `app.py:setup_read_only_mode`): upstream callbacks run on the request
+    // connection, whose transaction stays read-only.
     crate::pipeline::inherit_read_only(ctx, &mut job);
     job
 }
 
-/// `Job` siap yang ditunda [`CommitFlush`] ke akhir request (DEV-29), disimpan di `ctx.ext` sampai [`run_ready`].
+/// Ready `Job`s that [`CommitFlush`] postponed to the end of the request (DEV-29), kept in `ctx.ext` until
+/// [`run_ready`].
 #[derive(Debug, Default)]
 struct DeferredJobs(Vec<AfterCommit>);
 
-/// Ambil `Job` yang ditunda [`CommitFlush`] di `ctx` (urutan sisip).
+/// Take the `Job`s that [`CommitFlush`] postponed in `ctx` (insertion order).
 fn take_deferred(ctx: &mut Ctx) -> Vec<AfterCommit> {
     ctx.ext
         .remove::<DeferredJobs>()
@@ -77,14 +78,16 @@ fn take_deferred(ctx: &mut Ctx) -> Vec<AfterCommit> {
         .unwrap_or_default()
 }
 
-/// Dedup `_realtime_log` (`realtime/__init__.py:publish_realtime` 81-88: `params = [event, message, room]`, ditambah
-/// hanya bila belum ada; log dikosongkan setiap commit dan rollback). Satu batch = item yang menjadi siap sejak flush
-/// terakhir; item `Realtime` yang sama persis dengan item sebelumnya di batch dibuang, item lain tidak tersentuh.
-/// Item dari `karat-realtime` sudah ber-room teresolusi (`user`/`doctype`/`docname` kosong), jadi kesamaan struct
-/// sama dengan kesamaan `[event, message, room]` (`dict ==` Python tidak peduli urutan key, begitu juga `Map`).
+/// The `_realtime_log` dedup (`realtime/__init__.py:publish_realtime` 81-88: `params = [event, message, room]`, added
+/// only if not present yet; the log is emptied at every commit and rollback). One batch = the items that became ready
+/// since the last flush; a `Realtime` item exactly equal to an earlier item in the batch is dropped, other items are
+/// untouched. Items from `karat-realtime` already have a resolved room (`user`/`doctype`/`docname` empty), so equality
+/// of the struct is the same as equality of `[event, message, room]` (Python's `dict ==` ignores the key order, and so
+/// does `Map`).
 ///
-/// Pendekatan: commit tengah request yang tidak disusul `Ctx::flush_after_commit` menggabungkan batch-nya dengan
-/// batch berikutnya, sehingga event identik dari dua transaksi berbeda hanya terbit sekali (upstream dua kali).
+/// Approximation: a commit in the middle of a request that is not followed by `Ctx::flush_after_commit` merges its
+/// batch with the next batch, so that identical events from two different transactions are published only once
+/// (upstream twice).
 pub fn dedup_realtime(items: Vec<AfterCommit>) -> Vec<AfterCommit> {
     let mut seen: Vec<Realtime> = Vec::new();
     items
@@ -103,7 +106,7 @@ pub fn dedup_realtime(items: Vec<AfterCommit>) -> Vec<AfterCommit> {
         .collect()
 }
 
-/// Jalankan satu item selain `Job`.
+/// Run one item other than `Job`.
 async fn run_item(ctx: &mut Ctx, item: AfterCommit) {
     match item {
         AfterCommit::Invalidate(inv) => apply_invalidate(ctx, inv).await,
@@ -114,13 +117,13 @@ async fn run_item(ctx: &mut Ctx, item: AfterCommit) {
         }
         AfterCommit::Fs(undo) => apply_fs_logged(ctx, undo).await,
         AfterCommit::Job(job) => {
-            tracing::error!(method = %job.method(), "job after-commit di luar runner dibuang");
+            tracing::error!(method = %job.method(), "after-commit job outside the runner dropped");
         }
     }
 }
 
-/// Jalankan antrean siap `ctx.db` sampai habis, didahului `Job` yang ditunda [`CommitFlush`]. `make_ctx(ctx, user)`
-/// membangun `Ctx` untuk setiap job.
+/// Run the ready queue of `ctx.db` until it is empty, preceded by the `Job`s that [`CommitFlush`] postponed.
+/// `make_ctx(ctx, user)` builds the `Ctx` for each job.
 pub async fn run_ready(ctx: &mut Ctx, make_ctx: &(dyn Fn(&Ctx, &str) -> Ctx + Send + Sync)) {
     let mut queue: VecDeque<AfterCommit> = take_deferred(ctx).into();
     queue.extend(dedup_realtime(ctx.db.take_ready()));
@@ -129,7 +132,7 @@ pub async fn run_ready(ctx: &mut Ctx, make_ctx: &(dyn Fn(&Ctx, &str) -> Ctx + Se
         if done >= MAX_ITEMS {
             tracing::error!(
                 dropped = queue.len() + 1,
-                "antrean after-commit melewati batas {MAX_ITEMS} item; sisanya dibuang"
+                "after-commit queue exceeds the limit of {MAX_ITEMS} items; the rest is dropped"
             );
             break;
         }
@@ -142,7 +145,7 @@ pub async fn run_ready(ctx: &mut Ctx, make_ctx: &(dyn Fn(&Ctx, &str) -> Ctx + Se
                 match run(&mut jctx).await {
                     Ok(()) => {
                         if let Err(e) = jctx.db.commit_and_chain().await {
-                            tracing::error!(method = %method, error = %e, "commit job after-commit gagal");
+                            tracing::error!(method = %method, error = %e, "after-commit job commit failed");
                         }
                     }
                     Err(err) => {
@@ -150,10 +153,10 @@ pub async fn run_ready(ctx: &mut Ctx, make_ctx: &(dyn Fn(&Ctx, &str) -> Ctx + Se
                             method = %method,
                             exc_type = err.exc.name(),
                             error = %err,
-                            "job after-commit gagal"
+                            "after-commit job failed"
                         );
                         if let Err(e) = jctx.db.rollback_and_chain().await {
-                            tracing::error!(method = %method, error = %e, "rollback job after-commit gagal");
+                            tracing::error!(method = %method, error = %e, "after-commit job rollback failed");
                         }
                     }
                 }
@@ -165,15 +168,16 @@ pub async fn run_ready(ctx: &mut Ctx, make_ctx: &(dyn Fn(&Ctx, &str) -> Ctx + Se
     }
 }
 
-/// [`job_ctx`] dengan jembatan `parent` diwarisi ([`crate::after_commit_jobs::inherit_bridges`]): pembangun `Ctx`
-/// item `Job` bagi pemanggil tanpa `AppState` ([`CommitFlush`] di `Ctx` job), setara pembangun [`run_ready_in`].
+/// [`job_ctx`] with the bridges of `parent` inherited ([`crate::after_commit_jobs::inherit_bridges`]): the `Ctx`
+/// builder of `Job` items for callers without an `AppState` ([`CommitFlush`] in a job `Ctx`), equivalent to the builder
+/// in [`run_ready_in`].
 pub fn bridged_job_ctx(parent: &Ctx, user: &str) -> Ctx {
     let mut job = job_ctx(parent, user);
     crate::after_commit_jobs::inherit_bridges(parent, &mut job);
     job
 }
 
-/// [`run_ready`] dengan `Ctx` job berjembatan `karat-http` (sama dengan `pipeline.rs:cycle`).
+/// [`run_ready`] with a job `Ctx` that has the `karat-http` bridges (same as `pipeline.rs:cycle`).
 pub(crate) async fn run_ready_in(state: &AppState, ctx: &mut Ctx) {
     if ctx.db.after_commit_queue().ready_len() == 0 && ctx.ext.get::<DeferredJobs>().is_none() {
         return;
@@ -188,12 +192,13 @@ pub(crate) async fn run_ready_in(state: &AppState, ctx: &mut Ctx) {
     run_ready(ctx, &make).await;
 }
 
-/// Jalankan satu [`FsUndo`] dengan I/O blocking (`File.on_rollback`, `core/doctype/file/file.py` 328-360):
+/// Run one [`FsUndo`] with blocking I/O (`File.on_rollback`, `core/doctype/file/file.py` 328-360):
 ///
 /// - `Remove`: `_delete_file_on_disk` -> `delete_file_from_filesystem` (`file.py` 709-724, 1009-1015) ->
-///   `core/doctype/file/utils.py:delete_file` (`os.path.exists` lalu `os.remove`); berkas yang sudah hilang bukan galat.
-/// - `Restore`: `open(path, "wb+")`, tulis isi lama, `os.fsync`.
-/// - `Move`: `shutil.move(new, old)`: `rename`, atau salin lalu hapus bila beda filesystem.
+///   `core/doctype/file/utils.py:delete_file` (`os.path.exists` then `os.remove`); a file that is already gone is not
+///   an error.
+/// - `Restore`: `open(path, "wb+")`, write the old content, `os.fsync`.
+/// - `Move`: `shutil.move(new, old)`: `rename`, or copy then delete across filesystems.
 pub fn apply_fs(undo: &FsUndo) -> std::io::Result<()> {
     use std::io::Write;
     match undo {
@@ -210,7 +215,7 @@ pub fn apply_fs(undo: &FsUndo) -> std::io::Result<()> {
     }
 }
 
-/// `shutil.move(src, dst)` untuk berkas biasa: `os.rename`, cadangan `copy2` + `unlink` lintas filesystem.
+/// `shutil.move(src, dst)` for a regular file: `os.rename`, with `copy2` + `unlink` as fallback across filesystems.
 fn move_file(from: &Path, to: &Path) -> std::io::Result<()> {
     match std::fs::rename(from, to) {
         Err(e) if e.kind() == std::io::ErrorKind::CrossesDevices => {
@@ -221,15 +226,15 @@ fn move_file(from: &Path, to: &Path) -> std::io::Result<()> {
     }
 }
 
-/// [`apply_fs`] di thread blocking; kegagalan dicatat ke log dan Error Log deferred ([`callback_failed`]; callback
-/// yang gagal tidak mengubah respons, `database.py:run_after_transaction_callbacks`).
+/// [`apply_fs`] on a blocking thread; a failure is written to the log and a deferred Error Log ([`callback_failed`]; a
+/// callback that fails does not change the response, `database.py:run_after_transaction_callbacks`).
 async fn apply_fs_logged(ctx: &mut Ctx, undo: FsUndo) {
     let shown = format!("{undo:?}");
     let shown = shown.chars().take(300).collect::<String>();
     let err = match tokio::task::spawn_blocking(move || apply_fs(&undo)).await {
         Ok(Ok(())) => return,
         Ok(Err(e)) => {
-            tracing::error!(error = %e, aksi = %shown, "aksi berkas after-rollback gagal");
+            tracing::error!(error = %e, action = %shown, "after-rollback file action failed");
             let exc = if e.kind() == std::io::ErrorKind::NotFound {
                 ExcType::FileNotFoundError
             } else {
@@ -238,52 +243,54 @@ async fn apply_fs_logged(ctx: &mut Ctx, undo: FsUndo) {
             FrappeError::new(exc, format!("{e}: {shown}"))
         }
         Err(e) => {
-            tracing::error!(error = %e, aksi = %shown, "aksi berkas after-rollback gagal (task)");
+            tracing::error!(error = %e, action = %shown, "after-rollback file action failed (task)");
             FrappeError::internal(e)
         }
     };
     callback_failed(ctx, &err).await;
 }
 
-/// Judul Error Log callback after-commit/after-rollback yang gagal (`database.py:run_after_transaction_callbacks`
-/// 1246-1258: `frappe.log_error("Failed to run after transaction callback", defer_insert=True)`).
+/// The title of the Error Log of a failed after-commit/after-rollback callback
+/// (`database.py:run_after_transaction_callbacks` 1246-1258:
+/// `frappe.log_error("Failed to run after transaction callback", defer_insert=True)`).
 pub const CALLBACK_ERROR_TITLE: &str = "Failed to run after transaction callback";
 
-/// Penulis Error Log deferred [`CALLBACK_ERROR_TITLE`] milik `karat-doc` (penulis Error Log tunggal, M5-D16 a),
-/// didaftarkan komposisi lewat [`register_callback_error_log`] (`karat_doc::error_log::register`): `karat-doc`
-/// bergantung pada crate ini, jadi tidak bisa dipanggil langsung (pola `pipeline::register_error_snapshot`).
+/// The writer of the deferred Error Log [`CALLBACK_ERROR_TITLE`], owned by `karat-doc` (the single Error Log writer,
+/// M5-D16 a), registered by the composition through [`register_callback_error_log`] (`karat_doc::error_log::register`):
+/// `karat-doc` depends on this crate, so it cannot be called directly (the pattern of
+/// `pipeline::register_error_snapshot`).
 pub type CallbackErrorLogFn = for<'a> fn(&'a mut Ctx, &'a FrappeError) -> BoxFuture<'a, ()>;
 
 static CALLBACK_ERROR_LOG: OnceLock<CallbackErrorLogFn> = OnceLock::new();
 
-/// Daftarkan penulis Error Log callback yang gagal (sekali per proses; panggilan berikutnya diabaikan).
+/// Register the Error Log writer for failed callbacks (once per process; later calls are ignored).
 pub fn register_callback_error_log(f: CallbackErrorLogFn) {
     let _ = CALLBACK_ERROR_LOG.set(f);
 }
 
-/// Callback after-commit/after-rollback yang gagal (G2A-3, K-M5-34): Error Log deferred [`CALLBACK_ERROR_TITLE`]
-/// lewat penulis terdaftar, di `Ctx` yang menjalankan antrean (metadata `http_request` atau `background_job`).
-/// Dipakai lengan `Enqueue` (push `enqueue_after_commit` gagal) dan `Fs` (`File.on_rollback`); lengan `Job` tetap
-/// hanya log (DEV-29), lengan `Invalidate` hanya WARN, `Realtime` ditelan seperti `emit_via_redis`. Tanpa penulis
-/// terdaftar (uji crate ini tanpa komposisi) hanya log tracing pemanggil.
+/// A failed after-commit/after-rollback callback (G2A-3, K-M5-34): the deferred Error Log [`CALLBACK_ERROR_TITLE`]
+/// through the registered writer, in the `Ctx` that runs the queue (metadata `http_request` or `background_job`).
+/// Used by the arms `Enqueue` (a failed `enqueue_after_commit` push) and `Fs` (`File.on_rollback`); the `Job` arm stays
+/// log-only (DEV-29), the `Invalidate` arm only gives a WARN, `Realtime` is swallowed like `emit_via_redis`. Without a
+/// registered writer (tests of this crate without the composition) there is only the caller's tracing log.
 pub async fn callback_failed(ctx: &mut Ctx, err: &FrappeError) {
     if let Some(f) = CALLBACK_ERROR_LOG.get().copied() {
         f(ctx, err).await;
     }
 }
 
-/// Penjalan flush per commit (`Ctx::flush_after_commit`, M4-D10): `database.py:Database.commit` (1224-1243) memanggil
-/// `after_commit.run()` lalu `flush_realtime_log()` tepat setelah `COMMIT`, sehingga `progress` (langsung) dan
-/// `list_update` (after-commit) `delete_bulk` berselang-seling. Item siap batch ini di-dedup ([`dedup_realtime`]);
-/// `Realtime`, `Invalidate`, `Enqueue`, dan `Fs` dijalankan saat itu, `Job` ditunda ke [`run_ready`] di akhir request
-/// (DEV-29).
+/// Runner of the flush per commit (`Ctx::flush_after_commit`, M4-D10): `database.py:Database.commit` (1224-1243) calls
+/// `after_commit.run()` and then `flush_realtime_log()` right after `COMMIT`, so that the `progress` (immediate) and
+/// `list_update` (after-commit) events of `delete_bulk` alternate. The ready items of this batch are deduplicated
+/// ([`dedup_realtime`]); `Realtime`, `Invalidate`, `Enqueue`, and `Fs` run at that moment, `Job` is postponed to
+/// [`run_ready`] at the end of the request (DEV-29).
 ///
-/// Di `Ctx` job (`Ctx::job` terisi: worker `karat worker` dan job antrean Inline) `Job` ikut dijalankan saat commit itu
-/// lewat [`run_ready`] dengan [`bridged_job_ctx`] (G2A-1, K-M5-34): upstream menjalankan callback
-/// `frappe.db.after_commit` (`File._delete_file_on_disk`) di setiap `frappe.db.commit()` job, dan `Ctx` job tidak
-/// punya "akhir request" yang pasti tercapai. Tanpa ini berkas dokumen yang sudah ter-commit `delete_bulk` tertinggal
-/// di disk (yatim) bila job terputus sesudah commit tengah: diulang reaper, `delete_doc` atas nama yang sudah terhapus
-/// tidak memanggil `on_trash` lagi.
+/// In a job `Ctx` (`Ctx::job` is set: the worker `karat worker` and jobs of the Inline queue) `Job` also runs at that
+/// commit through [`run_ready`] with [`bridged_job_ctx`] (G2A-1, K-M5-34): upstream runs the callbacks of
+/// `frappe.db.after_commit` (`File._delete_file_on_disk`) at every `frappe.db.commit()` of the job, and a job `Ctx` has
+/// no "end of request" that is certain to be reached. Without this, files of documents that `delete_bulk` has already
+/// committed are left on disk (orphans) if the job is interrupted after a mid-way commit: when the reaper repeats it,
+/// `delete_doc` on a name that is already deleted does not call `on_trash` again.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct CommitFlush;
 
@@ -316,14 +323,14 @@ impl AfterCommitFlush for CommitFlush {
 
 static COMMIT_FLUSH: LazyLock<Arc<dyn AfterCommitFlush>> = LazyLock::new(|| Arc::new(CommitFlush));
 
-/// [`CommitFlush`] bersama (dipasang [`crate::bridge::install`] di setiap request tanpa alokasi baru).
+/// The shared [`CommitFlush`] (installed by [`crate::bridge::install`] in every request without a new allocation).
 pub fn commit_flush() -> Arc<dyn AfterCommitFlush> {
     COMMIT_FLUSH.clone()
 }
 
-/// [`RealtimeSink`] bawaan bila komposisi tidak mendaftarkan penerbit: semua penerbitan dibuang. Hanya terjangkau
-/// uji dan router yang dirakit tanpa `karat-cli`; `karat-cli` selalu mendaftarkan penerbit Redis `karat-realtime`
-/// lewat `Registry::realtime_sink` (FR-RT-3), jadi bukan stub perilaku upstream.
+/// The default [`RealtimeSink`] when the composition registers no publisher: everything published is dropped. Only
+/// reachable by tests and routers assembled without `karat-cli`; `karat-cli` always registers the `karat-realtime`
+/// Redis publisher through `Registry::realtime_sink` (FR-RT-3), so this is not a stub of upstream behaviour.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct DiscardSink;
 
@@ -335,20 +342,20 @@ impl RealtimeSink for DiscardSink {
         mode: PublishMode,
     ) -> BoxFuture<'a, ()> {
         Box::pin(async move {
-            tracing::debug!(event = ?msg.event, room = ?msg.room, ?mode, "publish_realtime dibuang");
+            tracing::debug!(event = ?msg.event, room = ?msg.room, ?mode, "publish_realtime dropped");
         })
     }
 
     fn emit<'a>(&'a self, _site: &'a Site, item: Realtime) -> BoxFuture<'a, ()> {
         Box::pin(async move {
-            tracing::debug!(event = %item.event, doctype = ?item.doctype, "realtime after-commit dibuang");
+            tracing::debug!(event = %item.event, doctype = ?item.doctype, "after-commit realtime dropped");
         })
     }
 }
 
 static DISCARD_SINK: LazyLock<Arc<dyn RealtimeSink>> = LazyLock::new(|| Arc::new(DiscardSink));
 
-/// [`DiscardSink`] bersama.
+/// The shared [`DiscardSink`].
 pub fn discard_sink() -> Arc<dyn RealtimeSink> {
     DISCARD_SINK.clone()
 }
@@ -365,13 +372,13 @@ async fn apply_invalidate(ctx: &mut Ctx, inv: Invalidate) {
         Invalidate::Bus(msg) => {
             site.epochs.bump(msg.kind);
             if let Err(e) = site.cache.publish_invalidate(&msg).await {
-                tracing::warn!(error = %e, kind = ?msg.kind, "publish invalidasi after-commit gagal");
+                tracing::warn!(error = %e, kind = ?msg.kind, "after-commit invalidation publish failed");
             }
         }
         Invalidate::Keys(keys) => {
             let refs: Vec<&str> = keys.iter().map(String::as_str).collect();
             if let Err(e) = site.cache.delete(&refs).await {
-                tracing::warn!(error = %e, "hapus kunci cache after-commit gagal");
+                tracing::warn!(error = %e, "after-commit cache key deletion failed");
             }
         }
     }
@@ -386,7 +393,7 @@ mod tests {
     use std::path::PathBuf;
 
     fn ctx() -> Ctx {
-        // Pool lazy tidak pernah tersambung: commit/rollback tanpa transaksi terbuka tidak menyentuh DB.
+        // A lazy pool never connects: commit/rollback without an open transaction does not touch the DB.
         let opts = sqlx::mysql::MySqlConnectOptions::new()
             .host("127.0.0.1")
             .port(1);
@@ -404,7 +411,7 @@ mod tests {
         )
     }
 
-    /// Direktori sementara per uji, dihapus saat drop.
+    /// A temporary directory per test, deleted on drop.
     struct TempDir(PathBuf);
 
     impl TempDir {
@@ -426,13 +433,13 @@ mod tests {
     }
 
     #[test]
-    fn apply_fs_hapus_pulihkan_pindah() {
+    fn apply_fs_delete_restore_move() {
         let dir = TempDir::new("apply");
         let new_file = dir.0.join("baru.txt");
         std::fs::write(&new_file, b"isi baru").unwrap();
         apply_fs(&FsUndo::Remove(new_file.clone())).unwrap();
         assert!(!new_file.exists());
-        // Berkas yang sudah hilang bukan galat (`delete_file` memeriksa `os.path.exists`).
+        // A file that is already gone is not an error (`delete_file` checks `os.path.exists`).
         apply_fs(&FsUndo::Remove(new_file.clone())).unwrap();
 
         let edited = dir.0.join("lama.txt");
@@ -461,9 +468,9 @@ mod tests {
         assert_eq!(missing.kind(), std::io::ErrorKind::NotFound);
     }
 
-    /// `AfterRollback::Fs` dijalankan runner setelah rollback dan dibuang saat commit; kegagalan hanya dicatat.
+    /// `AfterRollback::Fs` is run by the runner after a rollback and dropped on commit; a failure is only logged.
     #[tokio::test]
-    async fn run_ready_menjalankan_aksi_berkas_setelah_rollback() {
+    async fn run_ready_runs_file_actions_after_rollback() {
         let dir = TempDir::new("run");
         let rolled_back = dir.0.join("rollback.txt");
         let committed = dir.0.join("commit.txt");
@@ -474,7 +481,7 @@ mod tests {
         c.db.after_rollback(AfterRollback::Fs(FsUndo::Remove(committed.clone())));
         c.db.commit_and_chain().await.unwrap();
         c.db.after_rollback(AfterRollback::Fs(FsUndo::Remove(rolled_back.clone())));
-        // Aksi yang gagal (sumber tidak ada) tidak menghentikan item berikutnya.
+        // An action that fails (the source does not exist) does not stop the next item.
         c.db.after_rollback(AfterRollback::Fs(FsUndo::Move {
             from: dir.0.join("tidak-ada.txt"),
             to: dir.0.join("tujuan.txt"),
@@ -503,7 +510,8 @@ mod tests {
         })
     }
 
-    /// `_realtime_log`: item `Realtime` yang sama persis dalam satu batch hanya sekali; item lain dan urutan tetap.
+    /// `_realtime_log`: `Realtime` items that are exactly the same in one batch appear only once; other items and the
+    /// order stay.
     #[test]
     fn dedup_realtime_per_batch() {
         let out = dedup_realtime(vec![
@@ -533,10 +541,11 @@ mod tests {
         );
     }
 
-    /// M4-D10: `CommitFlush` menerbitkan item `Realtime` siap saat commit itu (dedup), menunda `Job` ke `run_ready`
-    /// akhir request (DEV-29); batch berikutnya di-dedup terpisah (log dikosongkan setiap commit).
+    /// M4-D10: `CommitFlush` publishes the ready `Realtime` items at that commit (dedup), postpones `Job` to
+    /// `run_ready` at the end of the request (DEV-29); the next batch is deduplicated separately (the log is emptied at
+    /// every commit).
     #[tokio::test]
-    async fn commit_flush_menerbitkan_realtime_dan_menunda_job() {
+    async fn commit_flush_publishes_realtime_and_defers_jobs() {
         let mut c = ctx();
         let sink = Arc::new(crate::bridge::tests::CountSink::default());
         c.ext.insert::<Arc<dyn RealtimeSink>>(sink.clone());
@@ -568,11 +577,11 @@ mod tests {
         assert!(c.ext.get::<DeferredJobs>().is_none());
     }
 
-    /// G2A-1 (K-M5-34): di `Ctx` job `CommitFlush` menjalankan `Job` saat commit itu juga (callback
-    /// `frappe.db.after_commit` upstream per `frappe.db.commit()`), termasuk `Job` yang didaftarkan `Job` itu dan
-    /// di-commit runner; tidak ada `DeferredJobs` yang menunggu akhir job.
+    /// G2A-1 (K-M5-34): in a job `Ctx`, `CommitFlush` also runs `Job` at that commit (upstream's
+    /// `frappe.db.after_commit` callbacks per `frappe.db.commit()`), including a `Job` that the `Job` itself registers
+    /// and that the runner commits; there are no `DeferredJobs` waiting for the end of the job.
     #[tokio::test]
-    async fn commit_flush_di_ctx_job_menjalankan_job_saat_commit() {
+    async fn commit_flush_in_job_ctx_runs_jobs_on_commit() {
         use karat_core::jobs::{JobEnvelope, JobId, QueueName};
         let mut c = ctx();
         let env = JobEnvelope {
@@ -586,13 +595,14 @@ mod tests {
             is_async: true,
             at_front: false,
             user: "Administrator".into(),
+            max_attempts: None,
             kwargs: serde_json::Map::new(),
         };
         crate::after_commit_jobs::as_job_ctx(&mut c, &env);
         let order = Arc::new(std::sync::Mutex::new(Vec::<&str>::new()));
         let outer = order.clone();
         c.db.after_commit(AfterCommit::Job(karat_core::after_commit::Job::new(
-            "frappe.karat_test.satu",
+            "frappe.karat_test.one",
             "Administrator",
             move |jctx: &mut Ctx| {
                 Box::pin(async move {
@@ -600,7 +610,7 @@ mod tests {
                     let inner = outer.clone();
                     jctx.db
                         .after_commit(AfterCommit::Job(karat_core::after_commit::Job::new(
-                            "frappe.karat_test.dua",
+                            "frappe.karat_test.two",
                             "Administrator",
                             move |_ctx: &mut Ctx| {
                                 Box::pin(async move {
@@ -620,9 +630,10 @@ mod tests {
         assert_eq!(c.db.after_commit_queue().ready_len(), 0);
     }
 
-    /// Item `Realtime` siap diteruskan ke `RealtimeSink` request; tanpa sink terpasang dibuang tanpa galat.
+    /// Ready `Realtime` items are passed to the request's `RealtimeSink`; without an installed sink they are dropped
+    /// without an error.
     #[tokio::test]
-    async fn run_ready_meneruskan_realtime_ke_sink() {
+    async fn run_ready_forwards_realtime_to_sink() {
         let item = || {
             AfterCommit::Realtime(Realtime {
                 event: "doc_update".to_owned(),

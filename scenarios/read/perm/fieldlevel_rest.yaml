@@ -1,7 +1,7 @@
-# Permission tingkat field di frappe.client dan REST (user_limited, KT Types): field permlevel 2 dibuang
-# (Engine.apply_field_permissions diam-diam; get/read: Document.apply_fieldlevel_read_permissions sehingga
-# Currency bocor 0.0), field mask=1 di-mask (query_builder/utils.py:execute_query, Document.mask_fields), filter
-# field permlevel tinggi 403.
+# Field-level permission in frappe.client and REST (user_limited, KT Types): fields at permlevel 2 are dropped (silently
+# in Engine.apply_field_permissions; get/read: Document.apply_fieldlevel_read_permissions, so a Currency leaks as 0.0),
+# fields with mask=1 are masked (query_builder/utils.py:execute_query, Document.mask_fields), filtering on a field with
+# a high permlevel 403.
 name: read/perm/fieldlevel_rest
 as: user_limited@example.com
 milestone: M2
@@ -10,7 +10,7 @@ headers:
   X-Frappe-CMD: ""
   X-Requested-With: XMLHttpRequest
 steps:
-  - name: frappe.client.get_list hidden_amount dibuang, masked_note di-mask
+  - name: frappe.client.get_list hidden_amount dropped, masked_note masked
     request:
       method: GET
       path: /api/method/frappe.client.get_list

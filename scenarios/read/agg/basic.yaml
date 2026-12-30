@@ -1,8 +1,8 @@
-# Agregat tanpa `group_by` (`database/query.py:SQLFunctionParser.parse_function`, pypika `AggregateFunction`,
-# FR-DB-2) lewat `frappe.desk.reportview.get_list`: COUNT/SUM/AVG/MAX/MIN dengan dan tanpa alias (nama kolom =
-# teks SQL, `database/database.py:Database.sql`), tipe hasil (COUNT int, SUM/AVG DECIMAL -> float, MAX/MIN
-# mengikuti kolom), agregat atas hasil kosong (NULL), `COUNT` kolom ber-NULL, dan agregat bersama kolom biasa
-# (MariaDB tanpa ONLY_FULL_GROUP_BY). Data `kt-simple-seed-%` dan `kt-m2-%`.
+# Aggregates without `group_by` (`database/query.py:SQLFunctionParser.parse_function`, pypika `AggregateFunction`,
+# FR-DB-2) through `frappe.desk.reportview.get_list`: COUNT/SUM/AVG/MAX/MIN with and without an alias (column name = SQL
+# text, `database/database.py:Database.sql`), result type (COUNT int, SUM/AVG DECIMAL -> float, MAX/MIN follow the
+# column), aggregates over an empty result (NULL), `COUNT` of a column with NULLs, and aggregates next to plain columns
+# (MariaDB without ONLY_FULL_GROUP_BY). Data `kt-simple-seed-%` and `kt-m2-%`.
 name: read/agg/basic
 milestone: M2
 as: Administrator
@@ -10,7 +10,7 @@ headers:
   Accept: application/json
   X-Requested-With: XMLHttpRequest
 steps:
-  - name: agregat tanpa alias memakai teks SQL sebagai key
+  - name: aggregate without an alias uses the SQL text as the key
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.get_list
@@ -27,7 +27,7 @@ steps:
         filters: [[name, like, kt-m2-%]]
     expect_same: [status, body]
 
-  - name: agregat atas hasil kosong
+  - name: aggregate over an empty result
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.get_list
@@ -42,7 +42,7 @@ steps:
         filters: [[name, "=", tidak-ada]]
     expect_same: [status, body]
 
-  - name: COUNT kolom ber-NULL dan COUNT bintang
+  - name: COUNT of a column with NULL and COUNT star
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.get_list
@@ -57,7 +57,7 @@ steps:
         filters: [[name, like, kt-m2-%]]
     expect_same: [status, body]
 
-  - name: agregat bersama kolom biasa tanpa group_by
+  - name: aggregate with an ordinary column without group_by
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.get_list
@@ -69,7 +69,7 @@ steps:
         order_by: ""
     expect_same: [status, body]
 
-  - name: agregat di dalam operator dan fungsi
+  - name: aggregate inside an operator and a function
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.get_list
@@ -84,7 +84,7 @@ steps:
         filters: [[name, like, kt-m2-%]]
     expect_same: [status, body]
 
-  - name: argumen fungsi berupa dict tunggal ditolak
+  - name: function argument as a single dict rejected
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.get_list
@@ -95,7 +95,7 @@ steps:
         filters: [[name, like, kt-m2-%]]
     expect_same: [status, body]
 
-  - name: reportview.get dengan agregat memakai keys dan values
+  - name: reportview.get with an aggregate uses keys and values
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.get

@@ -1,25 +1,25 @@
-//! Titik pasang sesi dan cookie (dipasang `karat-auth`). Memetakan bagian `frappe/auth.py` dan
-//! `frappe/app.py` yang dijalankan lapisan HTTP pada titik tertentu:
+//! Mounting point for sessions and cookies (installed by `karat-auth`). Maps the parts of `frappe/auth.py` and
+//! `frappe/app.py` that the HTTP layer runs at certain points:
 //!
-//! | Hook | Upstream | Kapan dipanggil `karat-http` |
+//! | Hook | Upstream | When `karat-http` calls it |
 //! | --- | --- | --- |
-//! | [`SessionLayer::resume`] | `auth.py:HTTPRequest.__init__` (request_ip, `LoginManager` login/resume, `set_lang`, `validate_csrf_token`, `init_cookies`) | setelah `form_dict` jadi, kecuali OPTIONS |
-//! | [`SessionLayer::validate_auth`] | `auth.py:validate_auth` (header `Authorization`) | setelah `resume`, semua method |
-//! | [`SessionLayer::on_error`] | `app.py:handle_exception` (`AuthenticationError` -> `login_manager.clear_cookies()`) | setiap exception, sebelum body error dibangun |
-//! | [`SessionLayer::finish`] | `app.py:sync_database` (`request.after_response.add(session.update)`) | jalur sukses setelah commit/rollback; future dijalankan setelah respons dibangun |
+//! | [`SessionLayer::resume`] | `auth.py:HTTPRequest.__init__` (request_ip, `LoginManager` login/resume, `set_lang`, `validate_csrf_token`, `init_cookies`) | after `form_dict` is ready, except OPTIONS |
+//! | [`SessionLayer::validate_auth`] | `auth.py:validate_auth` (the `Authorization` header) | after `resume`, all methods |
+//! | [`SessionLayer::on_error`] | `app.py:handle_exception` (`AuthenticationError` -> `login_manager.clear_cookies()`) | every exception, before the error body is built |
+//! | [`SessionLayer::finish`] | `app.py:sync_database` (`request.after_response.add(session.update)`) | the success path after commit/rollback; the future runs after the response is built |
 //!
-//! Lapisan ini wajib: [`crate::AppState::new`] menolak registry tanpa `SessionLayer`
-//! ([`crate::RegistryError::MissingSessionLayer`]). `karat serve` memasang `karat_auth::AuthLayer`; uji memasang
-//! lapisan uji sendiri.
+//! This layer is required: [`crate::AppState::new`] rejects a registry without a `SessionLayer`
+//! ([`crate::RegistryError::MissingSessionLayer`]). `karat serve` installs `karat_auth::AuthLayer`; tests install
+//! their own test layer.
 //!
-//! Cookie ditulis ke `ctx.cookies`; `karat-http` mem-flush-nya di `process_response`, juga pada respons error.
-//! Untuk login (`/api/method/login` atau `cmd=login`), `resume` mengisi `ctx.response` (`message`,
-//! `home_page`, `full_name`); dispatch tidak mengeksekusi apa pun untuk `cmd == "login"`.
+//! Cookies are written to `ctx.cookies`; `karat-http` flushes them in `process_response`, also on error responses.
+//! For login (`/api/method/login` or `cmd=login`), `resume` fills `ctx.response` (`message`,
+//! `home_page`, `full_name`); the dispatch executes nothing for `cmd == "login"`.
 
 use karat_core::{BoxFuture, Ctx, FrappeError, FrappeResult};
 
 pub trait SessionLayer: Send + Sync + 'static {
-    /// `HTTPRequest.__init__`. Error di sini (mis. CSRF 400, login gagal 401) menjadi respons error biasa.
+    /// `HTTPRequest.__init__`. An error here (e.g. CSRF 400, failed login 401) becomes a normal error response.
     fn resume<'a>(&'a self, ctx: &'a mut Ctx) -> BoxFuture<'a, FrappeResult<()>>;
 
     /// `frappe.auth.validate_auth()`.
@@ -27,10 +27,10 @@ pub trait SessionLayer: Send + Sync + 'static {
         Box::pin(async { Ok(()) })
     }
 
-    /// Dipanggil untuk setiap exception yang ditangani `handle_exception`.
+    /// Called for every exception that `handle_exception` handles.
     fn on_error(&self, _ctx: &mut Ctx, _err: &FrappeError) {}
 
-    /// Jalur sukses: kembalikan pekerjaan setelah respons (mis. `Session.update` dengan koneksi pool sendiri).
+    /// Success path: return the work for after the response (e.g. `Session.update` with its own pool connection).
     fn finish(&self, _ctx: &mut Ctx) -> Option<BoxFuture<'static, ()>> {
         None
     }

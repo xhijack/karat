@@ -1,10 +1,11 @@
-# Role insert dan nonaktif (M5 S17, FR-DESK-9; docs/m5/users.md W5): frappe.client.insert Role (autoname
-# field:role_name, after_insert hdel roles Administrator), User ber-role itu, lalu set_value disabled 1:
-# role.py:validate -> disable_role -> remove_roles (DELETE Has Role semua parenttype + frappe.clear_cache()).
-# Role standar tidak bisa dinonaktifkan; Guest desk_access 1 dikembalikan 0 (set_desk_properties). Has Role tidak bisa
-# di-insert berdiri sendiri lewat HTTP (frappe.client.insert child tanpa parenttype/parentfield ditolak; dengan
-# parenttype baris ditambahkan ke induk tanpa before_insert), jadi has_role.py:before_insert hanya diuji DB
-# (karat_doc user/db_tests.rs:role_disable_dan_has_role_db). Karat dulu 501 (S-DOC-12 controller Role). reset: menulis Role, User, Has Role, DocShare, Notification Settings, Contact.
+# Role insert and disable (M5 S17, FR-DESK-9; docs/m5/users.md W5): frappe.client.insert Role (autoname field:role_name,
+# after_insert hdel roles Administrator), a User with that role, then set_value disabled 1: role.py:validate ->
+# disable_role -> remove_roles (DELETE Has Role of all parenttypes + frappe.clear_cache()). A standard Role cannot be
+# disabled; Guest desk_access 1 is set back to 0 (set_desk_properties). Has Role cannot be inserted on its own over HTTP
+# (frappe.client.insert of a child without parenttype/parentfield is rejected; with parenttype the row is added to the
+# parent without before_insert), so has_role.py:before_insert is tested only in the DB (karat_doc
+# user/db_tests.rs:role_disable_and_has_role_db). Karat used to answer 501 (S-DOC-12 Role controller). reset: writes
+# Role, User, Has Role, DocShare, Notification Settings, Contact.
 name: write/role/insert_and_disable
 as: Administrator
 milestone: M5
@@ -14,7 +15,7 @@ headers:
   X-Frappe-CMD: ""
   X-Requested-With: XMLHttpRequest
 steps:
-  - name: insert Role baru
+  - name: insert new Role
     request:
       method: POST
       path: /api/method/frappe.client.insert
@@ -25,7 +26,7 @@ steps:
     db_check:
       - { table: tabRole, where: "name = 'S17 Role Nonaktif'" }
 
-  - name: User ber-role baru
+  - name: User with the new role
     request:
       method: POST
       path: /api/method/frappe.client.insert
@@ -34,7 +35,7 @@ steps:
         doc: { doctype: User, email: s17-rdis@example.com, first_name: "S17 Rdis", send_welcome_email: 0, roles: [{ role: S17 Role Nonaktif }, { role: KT User }] }
     expect_same: [status, "body.message.name", "body.message.roles", "body.message.user_type"]
 
-  - name: get_users_with_role (pemegang terlihat)
+  - name: get_users_with_role (the holder is visible)
     request:
       method: POST
       path: /api/method/frappe.core.page.permission_manager.permission_manager.get_users_with_role
@@ -42,7 +43,7 @@ steps:
       form: { role: S17 Role Nonaktif }
     expect_same: [status, body]
 
-  - name: nonaktifkan Role (Has Role dibuang)
+  - name: disable the Role (Has Role dropped)
     request:
       method: POST
       path: /api/method/frappe.client.set_value
@@ -53,7 +54,7 @@ steps:
       - { table: tabHas Role, where: "role = 'S17 Role Nonaktif'" }
       - { table: tabHas Role, where: "parent = 's17-rdis@example.com'", columns: [role, parenttype] }
 
-  - name: get_users_with_role sesudah nonaktif (kosong)
+  - name: get_users_with_role after disabling (empty)
     request:
       method: POST
       path: /api/method/frappe.core.page.permission_manager.permission_manager.get_users_with_role
@@ -61,7 +62,7 @@ steps:
       form: { role: S17 Role Nonaktif }
     expect_same: [status, body]
 
-  - name: Role standar tidak bisa dinonaktifkan
+  - name: standard Role cannot be disabled
     request:
       method: POST
       path: /api/method/frappe.client.set_value
@@ -69,7 +70,7 @@ steps:
       json: { doctype: Role, name: System Manager, fieldname: disabled, value: 1 }
     expect_same: [status, body]
 
-  - name: Guest desk_access dikembalikan 0
+  - name: Guest desk_access is set back to 0
     request:
       method: POST
       path: /api/method/frappe.client.set_value
@@ -79,7 +80,7 @@ steps:
     db_check:
       - { table: tabRole, where: "name = 'Guest'", columns: [name, desk_access, disabled] }
 
-  - name: Has Role tanpa parenttype lewat frappe.client.insert ditolak (child)
+  - name: Has Role without parenttype via frappe.client.insert rejected (child)
     request:
       method: POST
       path: /api/method/frappe.client.insert

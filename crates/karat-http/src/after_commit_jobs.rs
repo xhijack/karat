@@ -1,73 +1,76 @@
-//! Lengan [`AfterCommit::Enqueue`](karat_core::after_commit::AfterCommit::Enqueue) runner after-commit (M5-D1 a):
-//! `frappe.enqueue(..., enqueue_after_commit=True)` (`utils/background_jobs.py:enqueue` langkah 13) mendorong job ke
-//! antrean tepat sesudah commit (`frappe.db.after_commit.add(enqueue_call)`), tanpa cek dedup/ukuran antrean ulang.
+//! The [`AfterCommit::Enqueue`](karat_core::after_commit::AfterCommit::Enqueue) arm of the after-commit runner (M5-D1
+//! a): `frappe.enqueue(..., enqueue_after_commit=True)` (`utils/background_jobs.py:enqueue` step 13) pushes the job to
+//! the queue right after the commit (`frappe.db.after_commit.add(enqueue_call)`), without checking dedup/queue size
+//! again.
 //!
-//! Badan S5 (gelombang 1; antrean Redis S10): envelope didorong ke [`JobQueue`] di `ctx.ext` (dipasang
-//! [`crate::bridge::install`] dari [`crate::Registry::job_queue`]), lalu [`JobQueue::after_push`] memberi antrean
-//! kesempatan menjalankan job in-process (antrean Inline `KARAT_JOBS_BACKEND=inline`, perilaku DEV-29; antrean Redis:
-//! no-op, worker yang menjalankan). Kegagalan dicatat, tidak dilempar, seperti callback after-commit lain
-//! (`database.py:run_after_transaction_callbacks`), termasuk Error Log deferred "Failed to run after transaction
+//! Body S5 (wave 1; the Redis queue is S10): the envelope is pushed to the [`JobQueue`] in `ctx.ext` (installed by
+//! [`crate::bridge::install`] from [`crate::Registry::job_queue`]), then [`JobQueue::after_push`] gives the queue
+//! a chance to run the job in-process (the Inline queue `KARAT_JOBS_BACKEND=inline`, behaviour DEV-29; the Redis queue:
+//! no-op, the worker runs it). A failure is logged, not thrown, like other after-commit callbacks
+//! (`database.py:run_after_transaction_callbacks`), including the deferred Error Log "Failed to run after transaction
 //! callback" ([`crate::after_commit::callback_failed`], G2A-3).
 //!
-//! Juga pembangun `Ctx` job tanpa request ([`job_ctx_for`], padanan `execute_job` 179-261: `frappe.init(site,
-//! is_job=True)`, `frappe.connect()`, `frappe.set_user(user)`, `frappe.local.job`) beserta pewarisan jembatan
-//! ([`inherit_bridges`]), dipakai antrean Inline `karat-jobs`.
+//! Also the builder of a job `Ctx` without a request ([`job_ctx_for`], counterpart of `execute_job` 179-261:
+//! `frappe.init(site, is_job=True)`, `frappe.connect()`, `frappe.set_user(user)`, `frappe.local.job`) with the bridge
+//! inheritance ([`inherit_bridges`]), used by the Inline queue of `karat-jobs`.
 
-use crate::bridge::{AuthEvents, MethodCaller, PermBridge, RealtimeSink};
+use crate::bridge::{AuthEvents, MethodCaller, MigrationGate, PermBridge, RealtimeSink};
 use crate::state::ServerPaths;
 use karat_core::after_commit::AfterCommitFlush;
 use karat_core::jobs::{JobEnvelope, JobInfo, JobQueue};
 use karat_core::{Ctx, RequestHead};
 use std::sync::Arc;
 
-/// Dorong `env` ke antrean site `ctx` (dipanggil runner [`crate::after_commit`] saat item menjadi siap), lalu
-/// [`JobQueue::after_push`].
+/// Push `env` to the queue of the site of `ctx` (called by the runner [`crate::after_commit`] when the item becomes
+/// ready), then [`JobQueue::after_push`].
 pub async fn push_after_commit(ctx: &mut Ctx, env: JobEnvelope) {
     let queue = ctx.ext.get::<Arc<dyn JobQueue>>().cloned();
     let Some(queue) = queue else {
         tracing::error!(
             method = %env.method,
             job_id = %env.id,
-            "enqueue_after_commit tanpa JobQueue terpasang; job dibuang"
+            "enqueue_after_commit without an installed JobQueue; job dropped"
         );
         return;
     };
     let method = env.method.clone();
     if let Err(e) = queue.push(&ctx.site, env).await {
-        // `database.py:run_after_transaction_callbacks`: `enqueue_call` yang gagal -> `frappe.log_error("Failed to run
-        // after transaction callback", defer_insert=True)`, callback berikutnya tetap jalan (G2A-3, K-M5-34).
-        tracing::error!(method = %method, error = %e, "dorong job enqueue_after_commit gagal");
+        // `database.py:run_after_transaction_callbacks`: an `enqueue_call` that fails ->
+        // `frappe.log_error("Failed to run after transaction callback", defer_insert=True)`, the next callbacks still
+        // run (G2A-3, K-M5-34).
+        tracing::error!(method = %method, error = %e, "enqueue_after_commit job push failed");
         crate::after_commit::callback_failed(ctx, &e).await;
         return;
     }
     queue.after_push(ctx).await;
 }
 
-/// Salin `v` bertipe `T` dari `from.ext` ke `to.ext` bila ada.
+/// Copy the `v` of type `T` from `from.ext` to `to.ext` if present.
 fn copy_ext<T: Clone + Send + Sync + 'static>(from: &Ctx, to: &mut Ctx) {
     if let Some(v) = from.ext.get::<T>() {
         to.ext.insert(v.clone());
     }
 }
 
-/// Wariskan jembatan `from` ke `to`: semua yang dipasang [`crate::bridge::install`] (PermBridge, AuthEvents,
-/// RealtimeSink, AfterCommitFlush, JobQueue), `api::Dispatcher::install` (MethodCaller, Dispatcher), dan
-/// `ServerPaths` pipeline. Padanan `Ctx` job berjembatan di `after_commit::run_ready_in` untuk pemanggil yang tidak
-/// memegang `AppState` (antrean Inline). Jembatan baru di `bridge::install` wajib ditambahkan di sini juga
-/// (dijaga uji `inherit_bridges_menyalin_semua_jembatan`).
+/// Inherit the bridges of `from` into `to`: everything installed by [`crate::bridge::install`] (PermBridge, AuthEvents,
+/// RealtimeSink, AfterCommitFlush, JobQueue, MigrationGate), `api::Dispatcher::install` (MethodCaller, Dispatcher), and
+/// the pipeline's `ServerPaths`. Counterpart of the job `Ctx` with bridges in `after_commit::run_ready_in` for callers
+/// that do not hold an `AppState` (the Inline queue). A new bridge in `bridge::install` must be added here too (guarded
+/// by the test `inherit_bridges_copies_every_bridge`).
 pub fn inherit_bridges(from: &Ctx, to: &mut Ctx) {
     copy_ext::<Arc<dyn PermBridge>>(from, to);
     copy_ext::<Arc<dyn AuthEvents>>(from, to);
     copy_ext::<Arc<dyn RealtimeSink>>(from, to);
     copy_ext::<Arc<dyn AfterCommitFlush>>(from, to);
     copy_ext::<Arc<dyn JobQueue>>(from, to);
+    copy_ext::<Arc<dyn MigrationGate>>(from, to);
     copy_ext::<Arc<dyn MethodCaller>>(from, to);
     copy_ext::<Arc<crate::api::Dispatcher>>(from, to);
     copy_ext::<Arc<ServerPaths>>(from, to);
 }
 
-/// Pasang jembatan pipeline ke `Ctx` latar yang dibangun di luar siklus request (`karat_cli::SiteRunner`, worker
-/// S10): `ServerPaths`, [`crate::bridge::install`], dan `api::Dispatcher::install`, sama dengan `pipeline.rs` dan
+/// Install the pipeline bridges into a background `Ctx` built outside the request cycle (`karat_cli::SiteRunner`,
+/// worker S10): `ServerPaths`, [`crate::bridge::install`], and `api::Dispatcher::install`, same as `pipeline.rs` and
 /// `after_commit::run_ready_in`.
 pub fn install_background(state: &crate::AppState, ctx: &mut Ctx) {
     ctx.ext.insert(state.paths.clone());
@@ -75,9 +78,10 @@ pub fn install_background(state: &crate::AppState, ctx: &mut Ctx) {
     crate::api::Dispatcher::install(state, ctx);
 }
 
-/// `Ctx` job untuk `env` (port bagian awal `execute_job`): site, jam, dan System Settings dari `parent`; user =
-/// peng-enqueue (`frappe.set_user(user)`), `user_type` disalin dari `parent` bila user sama (selain itu `None`, dibaca
-/// pelaksana dari DB); jembatan diwarisi ([`inherit_bridges`]); lalu [`as_job_ctx`].
+/// The job `Ctx` for `env` (port of the first part of `execute_job`): site, clock, and System Settings from `parent`;
+/// user = the enqueuer (`frappe.set_user(user)`), `user_type` is copied from `parent` if the user is the same
+/// (otherwise `None`, read from the DB by the executor); bridges are inherited ([`inherit_bridges`]); then
+/// [`as_job_ctx`].
 pub fn job_ctx_for(parent: &Ctx, env: &JobEnvelope) -> Ctx {
     let mut job = Ctx::new(
         parent.site.clone(),
@@ -92,17 +96,17 @@ pub fn job_ctx_for(parent: &Ctx, env: &JobEnvelope) -> Ctx {
     };
     job.set_user(env.user.clone(), user_type);
     inherit_bridges(parent, &mut job);
-    // Job Inline in-process dari request mode maintenance baca-saja tetap baca-saja (S21); worker Redis membangun
-    // `parent` sendiri tanpa mode itu, seperti `execute_job` RQ.
+    // An in-process Inline job from a request in read-only maintenance mode stays read-only (S21); the Redis worker
+    // builds its own `parent` without that mode, like RQ's `execute_job`.
     crate::pipeline::inherit_read_only(parent, &mut job);
     as_job_ctx(&mut job, env);
     job
 }
 
-/// Jadikan `job` (`Ctx` baru, mis. buatan runner `after_commit::run_ready`) `Ctx` job `env` seperti `execute_job`:
-/// request `None` ([`RequestHead::none`]: `frappe.request` tidak ada), `form_dict` kosong, IP kosong, bahasa
-/// `conf.lang or "en"` (`frappe.init`; bahasa user job M7, S-MISC-05), dan `frappe.local.job` ([`JobInfo`], dibaca
-/// `Ctx::job`). User tidak diubah.
+/// Turn `job` (a new `Ctx`, e.g. made by the runner `after_commit::run_ready`) into the job `Ctx` of `env` like
+/// `execute_job`: request `None` ([`RequestHead::none`]: there is no `frappe.request`), empty `form_dict`, empty IP,
+/// language `conf.lang or "en"` (`frappe.init`; the language of the job's user is M7, S-MISC-05), and
+/// `frappe.local.job` ([`JobInfo`], read by `Ctx::job`). The user is not changed.
 pub fn as_job_ctx(job: &mut Ctx, env: &JobEnvelope) {
     job.request = RequestHead::none();
     job.form_dict.clear();
@@ -137,7 +141,7 @@ mod tests {
     use std::sync::Mutex;
 
     fn ctx(user: &str) -> Ctx {
-        // Pool lazy tidak pernah tersambung dalam uji ini.
+        // The lazy pool never connects in this test.
         let opts = sqlx::mysql::MySqlConnectOptions::new()
             .host("127.0.0.1")
             .port(1);
@@ -170,7 +174,7 @@ mod tests {
         Box::pin(async move { Err(ctx.not_implemented("uji")) })
     }
 
-    /// Antrean uji: mencatat push dan panggilan `after_push`.
+    /// Test queue: records the pushes and the `after_push` calls.
     #[derive(Default)]
     struct Rec {
         pushed: Mutex<Vec<String>>,
@@ -193,7 +197,7 @@ mod tests {
         ) -> BoxFuture<'a, FrappeResult<()>> {
             Box::pin(async move {
                 if self.fail_push {
-                    return Err(FrappeError::internal("redis mati"));
+                    return Err(FrappeError::internal("redis is down"));
                 }
                 self.pushed.lock().unwrap().push(env.method);
                 Ok(())
@@ -202,6 +206,22 @@ mod tests {
         fn after_push<'a>(&'a self, _ctx: &'a mut Ctx) -> BoxFuture<'a, ()> {
             *self.after.lock().unwrap() += 1;
             Box::pin(async {})
+        }
+    }
+
+    struct Closed;
+    impl MigrationGate for Closed {
+        fn check<'a>(
+            &'a self,
+            _ctx: &'a mut Ctx,
+        ) -> BoxFuture<'a, karat_core::FrappeResult<crate::GateState>> {
+            Box::pin(async { Ok(crate::GateState::Held) })
+        }
+        fn state<'a>(
+            &'a self,
+            _ctx: &'a mut Ctx,
+        ) -> BoxFuture<'a, Arc<karat_core::patch_state::MigrationState>> {
+            Box::pin(async { Arc::default() })
         }
     }
 
@@ -219,24 +239,26 @@ mod tests {
             is_async: true,
             at_front: false,
             user: user.into(),
+            max_attempts: None,
             kwargs,
         }
     }
 
-    /// Jembatan pipeline (`bridge::install`, `Dispatcher::install`, `ServerPaths`) diwarisi utuh oleh `Ctx` job;
-    /// jembatan baru di `install` tanpa baris di `inherit_bridges` menggagalkan uji ini.
+    /// The pipeline bridges (`bridge::install`, `Dispatcher::install`, `ServerPaths`) are inherited completely by the
+    /// job `Ctx`; a new bridge in `install` without a line in `inherit_bridges` fails this test.
     #[tokio::test]
-    async fn inherit_bridges_menyalin_semua_jembatan() {
+    async fn inherit_bridges_copies_every_bridge() {
         let mut reg = Registry::new();
         reg.session_layer(Arc::new(Guest));
         reg.web(WebMatch::Any, web_any);
         reg.realtime_sink(crate::after_commit::discard_sink());
         reg.job_queue(Arc::new(Rec::default()));
+        reg.migration_gate(Arc::new(Closed));
         let state = AppState::new(AppConfig::default(), reg).unwrap();
         let mut parent = ctx("Administrator");
         install_background(&state, &mut parent);
         let job = job_ctx_for(&parent, &env("Administrator"));
-        // Satu tambahan di Ctx job: JobInfo.
+        // One addition in the job Ctx: JobInfo.
         assert_eq!(
             format!("{:?}", job.ext),
             format!("RequestExt {{ len: {} }}", parent_len(&parent) + 1)
@@ -245,6 +267,7 @@ mod tests {
         assert!(job.ext.get::<Arc<dyn MethodCaller>>().is_some());
         assert!(job.ext.get::<Arc<ServerPaths>>().is_some());
         assert!(job.ext.get::<Arc<dyn AfterCommitFlush>>().is_some());
+        assert!(job.ext.get::<Arc<dyn MigrationGate>>().is_some());
     }
 
     fn parent_len(c: &Ctx) -> usize {
@@ -255,9 +278,10 @@ mod tests {
             .unwrap()
     }
 
-    /// `execute_job`: tanpa request, user peng-enqueue (`user_type` hanya disalin bila user sama), `frappe.local.job`.
+    /// `execute_job`: no request, the enqueuing user (`user_type` is only copied if the user is the same),
+    /// `frappe.local.job`.
     #[tokio::test]
-    async fn job_ctx_tanpa_request_dan_job_info() {
+    async fn job_ctx_without_request_and_job_info() {
         let parent = ctx("Administrator");
         let job = job_ctx_for(&parent, &env("Administrator"));
         assert!(job.request.is_none());
@@ -270,7 +294,8 @@ mod tests {
         assert_eq!(info.queue, QueueName::Short);
         assert_eq!(info.kwargs["doctype"], "KT Simple");
         assert_eq!(info.id.as_str(), "test.localhost||x");
-        // `Ctx` buatan runner (`after_commit::job_ctx` menyalin request, IP, bahasa) dijadikan `Ctx` job.
+        // A `Ctx` made by the runner (`after_commit::job_ctx` copies the request, IP, language) is turned into a job
+        // `Ctx`.
         let mut runner = crate::after_commit::job_ctx(&parent, "Administrator");
         runner.request_ip = Some("10.0.0.1".into());
         runner.lang = "id".into();
@@ -286,10 +311,10 @@ mod tests {
         assert!(parent.job().is_none());
     }
 
-    /// `push_after_commit`: dorong lalu `after_push`; tanpa antrean dibuang dengan log; push gagal = tanpa
-    /// `after_push`, tidak dilempar.
+    /// `push_after_commit`: push, then `after_push`; without a queue it is dropped with a log; a failed push = no
+    /// `after_push`, not thrown.
     #[tokio::test]
-    async fn push_after_commit_mendorong_lalu_after_push() {
+    async fn push_after_commit_pushes_then_after_push() {
         let mut c = ctx("Administrator");
         push_after_commit(&mut c, env("Administrator")).await;
         let q = Arc::new(Rec::default());

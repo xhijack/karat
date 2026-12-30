@@ -1,0 +1,24 @@
+[package]
+name = "karat"
+description = "Facade for Rust apps on Karat: the App trait, registration, and the types app authors use"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+desk-bundle = ["karat-cli/desk-bundle"]
+
+[dependencies]
+karat-cli = { path = "../../karat-cli" }
+karat-core = { path = "../../karat-core" }
+karat-db = { path = "../../karat-db" }
+karat-doc = { path = "../../karat-doc" }
+karat-http = { path = "../../karat-http" }
+karat-macros = { path = "../../karat-macros" }
+karat-sdk = { path = ".." }
+karat-upstream = { path = "../../karat-upstream" }
+serde_json.workspace = true

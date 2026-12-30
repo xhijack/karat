@@ -1,7 +1,8 @@
-# Agregat dan `group_by` atas join link/child (`database/query.py:DynamicTableField`, `LinkTableField`,
-# `ChildTableField`, `Engine._validate_and_parse_field_for_clause`, FR-DB-2, FR-DB-5) dan pemeriksaan
-# `_name_field_injected` (child query tanpa `name` bersama `distinct`/`group_by`/agregat: 417 `Child table fields
-# need 'name'`). KT Parent `KTP-%` dengan anak `items` (KT Child) dan link `simple` (KT Simple).
+# Aggregates and `group_by` over link/child joins (`database/query.py:DynamicTableField`, `LinkTableField`,
+# `ChildTableField`, `Engine._validate_and_parse_field_for_clause`, FR-DB-2, FR-DB-5) and the `_name_field_injected`
+# check (a child query without `name` together with `distinct`/`group_by`/an aggregate: 417
+# `Child table fields need 'name'`). KT Parent `KTP-%` with the child `items` (KT Child) and the link `simple` (KT
+# Simple).
 name: read/agg/child_and_link
 milestone: M2
 as: Administrator
@@ -9,7 +10,7 @@ headers:
   Accept: application/json
   X-Requested-With: XMLHttpRequest
 steps:
-  - name: group_by field link dengan COUNT
+  - name: group_by link field with COUNT
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.get_list
@@ -21,7 +22,7 @@ steps:
         order_by: judul asc
     expect_same: [status, body]
 
-  - name: SUM kolom child lewat join field child
+  - name: SUM child column through a child field join
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.get_list
@@ -33,7 +34,7 @@ steps:
         order_by: name asc
     expect_same: [status, body]
 
-  - name: SUM kolom child tanpa join dicari di tabel utama
+  - name: SUM child column without a join is looked up in the main table
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.get_list
@@ -44,7 +45,7 @@ steps:
         group_by: name
     expect_same: [status, body]
 
-  - name: argumen fungsi bertitik ditolak
+  - name: dotted function argument rejected
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.get_list
@@ -54,7 +55,7 @@ steps:
         fields: [name, { COUNT: items.name, as: n }]
     expect_same: [status, body]
 
-  - name: COUNT field child bertitik tanpa alias
+  - name: COUNT dotted child field without an alias
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.get_list
@@ -66,7 +67,7 @@ steps:
         order_by: items.qty asc
     expect_same: [status, body]
 
-  - name: child query dengan agregat tanpa name 417
+  - name: child query with an aggregate without name 417
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.get_list
@@ -76,7 +77,7 @@ steps:
         fields: [{ COUNT: "*", as: n }, { items: [item] }]
     expect_same: [status, body]
 
-  - name: child query dengan group_by tanpa name 417
+  - name: child query with group_by without name 417
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.get_list
@@ -87,7 +88,7 @@ steps:
         group_by: simple
     expect_same: [status, body]
 
-  - name: child query dengan distinct tanpa name 417
+  - name: child query with distinct without name 417
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.get_list
@@ -98,7 +99,7 @@ steps:
         distinct: 1
     expect_same: [status, body]
 
-  - name: child query dengan agregat dan name tetap jalan
+  - name: child query with an aggregate and name still runs
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.get_list

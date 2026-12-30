@@ -1,0 +1,38 @@
+site	100	count
+binary	5c80256945d1	/mnt/01DBBA1D2B3C1F60/karat-release/release/karat, 138603912 byte
+rev	5c78f98b	git
+mariadbd	--max-connections=400	extra arguments
+mariadb.table_definition_cache	400	variable
+mariadb.table_open_cache	2000	variable
+mariadb.innodb_buffer_pool_size	536870912	variable
+mariadb.max_connections	400	variable
+new_site	35	seconds
+copy	2327	seconds for 99 sites
+datadir	4216	MB (295 tables and sequences per site)
+vmrss_start	27628	kB before the first request
+vmrss_1_site	45840	kB
+vmrss_10_site	61880	kB
+vmrss_25_site	87520	kB
+vmrss_50_site	131160	kB
+vmrss_100_site	216820	kB
+first_login_p50	91.0	ms per site
+first_login_max	255.3	ms per site
+first_list_p50	12.4	ms per site
+first_list_max	32.9	ms per site
+cross_sessions_rejected	100	of 100 sites
+round_robin_rps	2689.6	requests per second, 8 clients
+round_robin_p50	2.7	ms
+round_robin_p99	6.24	ms
+one_site_rps	2696.9	requests per second, 8 clients
+one_site_p50	2.66	ms
+one_site_p99	6.54	ms
+vmrss_load	226000	kB after the load
+wrong_answers	0	requests
+db_connections_peak	400	connections
+vmhwm	226156	kB
+vmrss_idle	226156	kB after the idle time
+thread	10	count
+open_files	13	count
+db_connections_idle	1	connections
+tables_opened	33323	times since MariaDB started
+log_error	0	ERROR lines in the serve log

@@ -1,31 +1,31 @@
-# msgprint menyaring setiap pesan lewat clean_html (frappe/utils/messages.py:msgprint 70-77,
-# frappe/utils/html_utils.py:clean_html = nh3.clean, ammonia di Karat sejak M3 S5, M3-D8). Masukan user masuk ke
-# pesan lewat `frappe.client.get_list` dengan DocType tak dikenal (model/meta.py:Meta.load_from_db ->
-# model/document.py:Document.load_from_db 533-537, `_("{0} {1} not found")` + DoesNotExistError, 404). Sebelum M3 Karat meng-escape tag di luar daftar izin (S-HTTP-15);
-# oracle membuang `<script>`/`<style>` beserta isinya, membuang tag lain tanpa isinya, membuang komentar, mengganti
-# `\r\n` dengan `\n`, meng-escape `&`, `<`, `>`, menambah `rel="noopener noreferrer"` pada `<a>`, dan menyusun ulang
-# tabel (`<tbody>`).
+# msgprint filters every message through clean_html (frappe/utils/messages.py:msgprint 70-77,
+# frappe/utils/html_utils.py:clean_html = nh3.clean, ammonia in Karat since M3 S5, M3-D8). User input gets into the
+# message through `frappe.client.get_list` with an unknown DocType (model/meta.py:Meta.load_from_db ->
+# model/document.py:Document.load_from_db 533-537, `_("{0} {1} not found")` + DoesNotExistError, 404). Before M3 Karat
+# escaped tags outside the allowlist (S-HTTP-15); the oracle drops `<script>`/`<style>` with their content, drops other
+# tags but keeps their content, drops comments, replaces `\r\n` with `\n`, escapes `&`, `<`, `>`, adds
+# `rel="noopener noreferrer"` to `<a>`, and rebuilds tables (`<tbody>`).
 name: read/msgprint_clean_html
 as: Administrator
 milestone: M3
 headers:
   Accept: application/json
 steps:
-  - name: script dibuang beserta isinya, ampersand di-escape
+  - name: script dropped with its content, ampersand escaped
     request:
       method: GET
       path: /api/method/frappe.client.get_list
       query: { doctype: "KT <script>alert(1)</script><i>x</i> & y" }
     expect_same: [status, body, raw]
 
-  - name: CRLF menjadi LF, tag izin tetap
+  - name: CRLF becomes LF, allowed tags stay
     request:
       method: GET
       path: /api/method/frappe.client.get_list
       query: { doctype: "a\r\nb <b>c</b>" }
     expect_same: [status, body, raw]
 
-  - name: tag di luar daftar dibuang tanpa isi, atribut a disaring dan rel ditambah
+  - name: tags outside the list dropped without content, a attributes filtered and rel added
     request:
       method: GET
       path: /api/method/frappe.client.get_list
@@ -33,21 +33,21 @@ steps:
         doctype: 'x <span class="z">s</span> <a href="javascript:x" onclick="y">l</a> <a href="https://e.com" target="_blank">m</a>'
     expect_same: [status, body, raw]
 
-  - name: komentar dibuang, entitas dan kurung sudut lepas
+  - name: comments dropped, stray entities and angle brackets
     request:
       method: GET
       path: /api/method/frappe.client.get_list
       query: { doctype: "q <!-- c --> &nbsp; &amp; &lt;b&gt; 1 < 2 > 0" }
     expect_same: [status, body, raw]
 
-  - name: style dibuang, tabel disusun ulang dengan tbody
+  - name: style dropped, table rebuilt with tbody
     request:
       method: GET
       path: /api/method/frappe.client.get_list
       query: { doctype: '<style>p{}</style><table><tr><td colspan="2">t</td></tr></table>' }
     expect_same: [status, body, raw]
 
-  - name: teks non-ASCII dan tag blok
+  - name: non-ASCII text and block tags
     request:
       method: GET
       path: /api/method/frappe.client.get_list

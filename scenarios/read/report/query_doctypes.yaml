@@ -1,0 +1,77 @@
+# S-DESK-02 Report part (S13, M6): the `search_link` query of the DocType filter of the reports Permitted Documents For
+# User and User Doctype Permissions
+# (`core/report/permitted_documents_for_user/permitted_documents_for_user.py:query_doctypes`):
+# `utils/user.py:UserPermissions(user).build_permissions().can_read`, Single only with `include_single_doctypes`. The
+# list is the permissions of the session user (`get_valid_perms()` without a user) plus DocTypes shared with
+# `filters.user`, not the permissions of `filters.user`.
+name: read/report/query_doctypes
+as: Administrator
+milestone: M6
+headers:
+  Accept: application/json
+vars:
+  q: frappe.core.report.permitted_documents_for_user.permitted_documents_for_user.query_doctypes
+steps:
+  - name: user_limited with txt
+    request:
+      method: GET
+      path: /api/method/frappe.desk.search.search_link
+      query: { doctype: DocType, txt: KT, query: "${q}", filters: '{"user":"user_limited@example.com"}' }
+    expect_same: [status, body]
+  - name: user_limited without txt
+    request:
+      method: GET
+      path: /api/method/frappe.desk.search.search_link
+      query: { doctype: DocType, txt: "", query: "${q}", filters: '{"user":"user_limited@example.com"}', page_length: 5 }
+    expect_same: [status, body]
+  - name: include_single_doctypes
+    request:
+      method: GET
+      path: /api/method/frappe.desk.search.search_link
+      query: { doctype: DocType, txt: single, query: "${q}", filters: '{"user":"user_limited@example.com","include_single_doctypes":1}' }
+    expect_same: [status, body]
+  - name: txt with a percent sign and uppercase
+    request:
+      method: GET
+      path: /api/method/frappe.desk.search.search_link
+      query: { doctype: DocType, txt: "%SIMP%", query: "${q}", filters: '{"user":"user_perm@example.com"}' }
+    expect_same: [status, body]
+  - name: Administrator as the checked user
+    request:
+      method: GET
+      path: /api/method/frappe.desk.search.search_link
+      query: { doctype: DocType, txt: Restr, query: "${q}", filters: '{"user":"Administrator"}' }
+    expect_same: [status, body]
+  - name: without the user filter
+    request:
+      method: GET
+      path: /api/method/frappe.desk.search.search_link
+      query: { doctype: DocType, txt: KT, query: "${q}" }
+    expect_same: [status, error_shape, body]
+  - name: direct call
+    request:
+      method: GET
+      path: "/api/method/${q}"
+      query: { doctype: DocType, txt: Titled, searchfield: name, start: 0, page_len: 20, filters: '{"user":"user_limited@example.com"}' }
+    expect_same: [status, error_shape, body]
+  - name: KT User may call it
+    request:
+      method: GET
+      path: /api/method/frappe.desk.search.search_link
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "" }
+      query: { doctype: DocType, txt: Titled, query: "${q}", filters: '{"user":"user_perm@example.com"}' }
+    expect_same: [status, body]
+  - name: list follows the permissions of the session, not of the checked user
+    request:
+      method: GET
+      path: /api/method/frappe.desk.search.search_link
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "" }
+      query: { doctype: DocType, txt: "", query: "${q}", filters: '{"user":"Administrator"}', page_length: 200 }
+    expect_same: [status, body]
+  - name: DocShare of the checked user is included
+    request:
+      method: GET
+      path: /api/method/frappe.desk.search.search_link
+      headers: { Authorization: "token ktpermkey000001:ktpermsec000001", Cookie: "" }
+      query: { doctype: DocType, txt: KT, query: "${q}", filters: '{"user":"user_limited@example.com"}', page_length: 200 }
+    expect_same: [status, body]

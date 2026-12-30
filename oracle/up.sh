@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# make oracle-up: siapkan oracle dari nol dengan satu perintah.
+# make oracle-up: prepares the oracle from zero with one command.
 #   build image -> compose up -> new-site oracle.localhost + karat_fixtures -> snapshot
-# Idempoten: site dianggap siap hanya bila penanda .karat-ready ada (ditulis paling akhir).
-# Site setengah jadi dari run yang gagal dibuat ulang dengan --force.
+# Idempotent: the site counts as ready only if the marker .karat-ready exists (written last of all).
+# A half-finished site of a failed run is created again with --force.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 IMG="$(oracle/build.sh | tail -1)"
-[ -n "$IMG" ] || { echo "build image oracle gagal" >&2; exit 1; }
+[ -n "$IMG" ] || { echo "building the oracle image failed" >&2; exit 1; }
 export ORACLE_IMAGE="$IMG"
 export ORACLE_DB_ROOT_PASSWORD="${ORACLE_DB_ROOT_PASSWORD:-karat-oracle}"
 SITE=oracle.localhost
@@ -26,7 +26,7 @@ if ! "${DC[@]}" exec -T backend test -f "$READY"; then
     --admin-password "$ADMIN_PASSWORD" \
     --install-app karat_fixtures
   "${BENCH[@]}" --site "$SITE" set-config developer_mode 0
-  # setup_complete (karat_fixtures after_install) menyalakan scheduler; matikan sesudahnya.
+  # setup_complete (karat_fixtures after_install) turns on the scheduler; turn it off afterwards.
   "${BENCH[@]}" --site "$SITE" scheduler disable
   "${BENCH[@]}" use "$SITE"
   "${DC[@]}" restart backend websocket queue scheduler frontend
@@ -37,9 +37,9 @@ else
 fi
 for _ in $(seq 60); do
   if curl -fs "http://127.0.0.1:${ORACLE_HTTP_PORT:-8020}/api/method/ping"; then
-    echo; echo "oracle siap: http://$SITE:${ORACLE_HTTP_PORT:-8020} (Administrator / $ADMIN_PASSWORD)"
+    echo; echo "oracle ready: http://$SITE:${ORACLE_HTTP_PORT:-8020} (Administrator / $ADMIN_PASSWORD)"
     exit 0
   fi
   sleep 2
 done
-echo "oracle tidak menjawab ping" >&2; exit 1
+echo "the oracle does not answer ping" >&2; exit 1

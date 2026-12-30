@@ -1,21 +1,21 @@
-# Pembangkit corpus golden `karat_doc::validators` (FR-DOC-3, tahap S10 M3; validation.md 2.3).
+# Generator of the golden corpus for `karat_doc::validators` (FR-DOC-3, stage S10 M3; validation.md 2.3).
 #
-# Dijalankan di container backend oracle (hanya baca, tanpa site dan tanpa DB):
+# Run in the oracle backend container (read only, without a site and without a DB):
 #
 #   docker compose -p karat-oracle exec -T backend bash -lc \
 #     'cd /home/frappe/frappe-bench/sites && ../env/bin/python -I - 2>/dev/null' \
 #     < crates/karat-doc/tests/data/validators_gen.py \
 #     > crates/karat-doc/tests/data/validators.oracle.json
 #
-# Isinya keluaran asli interpreter oracle (Python 3.14, frappe v16.63.1):
+# Content: the real output of the oracle interpreter (Python 3.14, frappe v16.63.1):
 # - `email.utils.getaddresses([s])` (strict), `frappe.utils.split_emails`, `validate_email_address(s, throw=True)`;
 # - `frappe.utils.validate_name`, `validate_phone_number`, `validate_url` (+ `urllib.parse.urlparse`),
-#   `is_valid_iban`, masing-masing hasil atau pesan `frappe.throw`/exception;
-# - tabel karakter: `re` `\w` (str, Unicode), kelas `[a-z0-9...]` `EMAIL_MATCH_PATTERN` dengan `re.IGNORECASE`,
-#   dan karakter non-ASCII yang NFKC-nya memuat `/?#@:` (`urllib.parse._checknetloc`).
+#   `is_valid_iban`, each with the result or the message of `frappe.throw`/the exception;
+# - character tables: `re` `\w` (str, Unicode), the class `[a-z0-9...]` of `EMAIL_MATCH_PATTERN` with `re.IGNORECASE`,
+#   and non-ASCII characters whose NFKC contains `/?#@:` (`urllib.parse._checknetloc`).
 #
-# Uji `crates/karat-doc/tests/validators.rs` membandingkan port Rust dengan JSON ini dan memastikan tabel karakter di
-# `crates/karat-doc/src/validators.rs` sama dengan tabel di sini.
+# The test `crates/karat-doc/tests/validators.rs` compares the Rust port with this JSON and makes sure that the
+# character tables in `crates/karat-doc/src/validators.rs` are the same as the tables here.
 
 import json
 import re
@@ -445,7 +445,7 @@ out = {
 	"email_atom_non_ascii": [cp for cp in range(0x80, 0x110000) if EMAIL_ATOM.fullmatch(chr(cp))],
 	"email_alnum_non_ascii": [cp for cp in range(0x80, 0x110000) if EMAIL_ALNUM.fullmatch(chr(cp))],
 	"nfkc_netloc_danger": table_ranges(nfkc_dangerous),
-	# Sanity: komposisi kanonis NFKC tidak pernah menelan `/?#@:` (prediksi per karakter cukup).
+	# Sanity: canonical NFKC composition never swallows `/?#@:` (a prediction per character is enough).
 	"nfkc_compose_danger": [
 		cp
 		for cp in range(0x110000)

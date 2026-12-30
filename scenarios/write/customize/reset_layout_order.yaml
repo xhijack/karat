@@ -1,0 +1,50 @@
+# `CustomizeForm.reset_layout` (`custom/doctype/customize_form/customize_form.py`) on a Property Setter `field_order`
+# that moves standard fields. The response of the request that deletes it must already hold the standard order, not the
+# order from the meta cache (K-M6-98); in `write/customize/remove_reset_trim` both orders are the same.
+name: write/customize/reset_layout_order
+as: Administrator
+milestone: M6
+isolation: reset
+db_diff: auto
+steps:
+  - name: field_order amount before title
+    request:
+      method: POST
+      path: /api/resource/Property Setter
+      json:
+        doctype_or_field: DocType
+        doc_type: KT Sub Hash
+        property: field_order
+        property_type: Data
+        value: '["amount", "title", "amended_from"]'
+    expect_same: [status, body]
+
+  - name: fetch_to_customize uses field_order
+    request:
+      method: POST
+      path: /api/method/run_doc_method
+      headers: { Origin: "${origin}" }
+      form:
+        method: fetch_to_customize
+        docs:
+          {"name": "Customize Form", "doctype": "Customize Form", "__unsaved": 1, "doc_type": "KT Sub Hash"}
+    expect_same: [status, body]
+
+  - name: reset_layout returns the standard order
+    request:
+      method: POST
+      path: /api/method/run_doc_method
+      headers: { Origin: "${origin}" }
+      form:
+        method: reset_layout
+        docs:
+          {"name": "Customize Form", "doctype": "Customize Form", "__unsaved": 1, "doc_type": "KT Sub Hash"}
+    expect_same: [status, body]
+    db_check:
+      - { table: tabProperty Setter, where: "doc_type = 'KT Sub Hash'" }
+
+  - name: getdoctype after reset_layout
+    request:
+      method: GET
+      path: "/api/method/frappe.desk.form.load.getdoctype?doctype=KT%20Sub%20Hash"
+    expect_same: [status, body]

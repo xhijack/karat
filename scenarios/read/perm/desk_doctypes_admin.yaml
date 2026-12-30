@@ -1,7 +1,8 @@
-# Pembanding Administrator untuk tujuh DocType navigasi Desk (S5a N1): PQC Workspace/Dock/Custom Sidebar/Dashboard/
-# Dashboard Chart/Number Card menjawab "" atau None untuk Administrator (tanpa kondisi), PQC Dashboard Settings
-# tetap `name = 'Administrator'` (dashboard_settings.py:get_permission_query_conditions), hook has_permission
-# Administrator selalu lolos (permissions.py:has_permission tidak memanggil hook untuk Administrator).
+# Administrator baseline for the seven Desk navigation DocTypes (S5a N1): the PQC of Workspace/Dock/Custom
+# Sidebar/Dashboard/ Dashboard Chart/Number Card returns "" or None for Administrator (no condition), the PQC of
+# Dashboard Settings is still `name = 'Administrator'` (dashboard_settings.py:get_permission_query_conditions), the
+# has_permission hook always passes for Administrator (permissions.py:has_permission does not call hooks for
+# Administrator).
 name: read/perm/desk_doctypes_admin
 as: Administrator
 milestone: M4
@@ -10,21 +11,21 @@ headers:
   X-Frappe-CMD: ""
   X-Requested-With: XMLHttpRequest
 steps:
-  - name: Number Card semua
+  - name: Number Card all
     request:
       method: GET
       path: /api/resource/Number Card
       query: { fields: '["name", "type", "document_type"]', order_by: name asc }
     expect_same: [status, raw]
 
-  - name: Dashboard Chart semua
+  - name: Dashboard Chart all
     request:
       method: GET
       path: /api/resource/Dashboard Chart
       query: { fields: '["name", "chart_type"]', order_by: name asc }
     expect_same: [status, raw]
 
-  - name: Dock semua
+  - name: Dock all
     request:
       method: GET
       path: /api/resource/Dock

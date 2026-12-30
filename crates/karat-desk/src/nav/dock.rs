@@ -1,16 +1,16 @@
-//! Dock (rail per app), jalur baca boot (FR-DESK-6; docs/m4/boot.md 2.5 butir 4-5 dan 2.6, rencana M4 S6b N4).
+//! The dock (rail per app), boot read path (FR-DESK-6; docs/m4/boot.md 2.5 items 4-5 and 2.6, plan M4 S6b N4).
 //!
 //! Upstream `desk/doctype/dock/dock.py`: `dock_records`, `get_dock_layers`, `mounted_apps`, `get_dock`,
 //! `stored_row`, `points_somewhere`, `dock_rows`, `get_app_dock`/`build_app_dock`, `get_app_base`,
 //! `get_app_entry_set`, `apps_screen_sort_key`, `get_site_dock`, `get_user_dock`, `resolve_dock`, `docked_apps`,
 //! `resolve_app_dock`, `dock_key`, `apply_dock_row`, `rail_entry`, `overrides`, `shell_exists`, `is_reachable`,
-//! `permitted_workspaces`; plus `sidebar.py:module_of_shell` dan `boot.py:get_app_rail_host_map`.
+//! `permitted_workspaces`; plus `sidebar.py:module_of_shell` and `boot.py:get_app_rail_host_map`.
 //!
-//! Penggabung lapisannya sama dengan sidebar ([`super::keys::resolve_layers`], `keep_unnamed=False`). Cache Redis
-//! `dock_layers` dan memo per request (`request_cache_for_docks`) diganti [`DockCtx`] yang hidup selama satu boot:
-//! isinya sama dengan jawaban query langsung, karena cache upstream hanya menyimpan alamat dokumen dan dibuang
-//! setiap kali Dock ditulis (`drop_dock_caches`). Jalur tulis (`save_*`, `mark_as_standard`, manager) tidak di-port
-//! (S-HTTP-02).
+//! The layers are merged by the same code as the sidebar ([`super::keys::resolve_layers`], `keep_unnamed=False`).
+//! The Redis cache `dock_layers` and the per-request memo (`request_cache_for_docks`) are replaced by [`DockCtx`],
+//! which lives for one boot: its content equals the answer of a direct query, because the upstream cache only
+//! stores document addresses and is dropped every time a Dock is written (`drop_dock_caches`). The write path
+//! (`save_*`, `mark_as_standard`, the manager) is not ported (S-HTTP-02).
 
 use indexmap::IndexMap;
 use karat_core::{Ctx, FrappeResult, Value};
@@ -36,18 +36,18 @@ pub const REFERENCE_FIELDS: [&str; 2] = ["icon", "title"];
 /// `boot.py:DEFAULT_APP_SEQUENCE_ID`.
 pub const DEFAULT_APP_SEQUENCE_ID: i64 = 100;
 
-/// Satu baris `dock_records()`.
+/// One row of `dock_records()`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct DockRecord {
     pub name: String,
     pub app: String,
-    /// Kosong ([`SITE_LAYER`]) untuk lapisan situs dan dock bawaan app.
+    /// Empty ([`SITE_LAYER`]) for the site layer and the app's default dock.
     pub user: String,
     pub standard: i64,
     pub mount_on: Option<String>,
 }
 
-/// Memo dock satu boot (`request_cache_for_docks`, plus cache `dock_layers` dan dokumen Dock).
+/// The dock memo of one boot (`request_cache_for_docks`, plus the `dock_layers` cache and the Dock documents).
 pub struct DockCtx {
     records: Vec<DockRecord>,
     installed: Arc<Vec<String>>,
@@ -67,7 +67,7 @@ fn text(v: Option<&Value>) -> Option<String> {
     }
 }
 
-/// `row.get(field) or None` untuk kolom teks.
+/// `row.get(field) or None` for a text column.
 fn or_none(v: Option<&Json>) -> Json {
     if json_truthy(v) {
         v.cloned().unwrap_or(Json::Null)
@@ -122,7 +122,7 @@ pub fn dock_key(entry: &Item) -> String {
         .join("|")
 }
 
-/// `dock.py:rail_entry(entry)`. `_()` untuk `en` adalah identitas (S-MISC-05).
+/// `dock.py:rail_entry(entry)`. `_()` for `en` is the identity (S-MISC-05).
 pub fn rail_entry(entry: &Item) -> Item {
     let mut out = Map::new();
     for f in DESTINATION_FIELDS.iter().chain(REFERENCE_FIELDS.iter()) {
@@ -131,7 +131,7 @@ pub fn rail_entry(entry: &Item) -> Item {
     out
 }
 
-/// `dock.py:overrides(row)`: kolom rujukan yang tidak kosong.
+/// `dock.py:overrides(row)`: the reference columns that are not empty.
 fn overrides(row: &Item) -> Item {
     REFERENCE_FIELDS
         .iter()
@@ -152,8 +152,8 @@ pub fn apply_dock_row(row: &Item, entry: Option<&Item>) -> Option<Item> {
     Some(out)
 }
 
-/// `apps_screen_sort_key()` untuk satu app: `sequence_id` `add_to_apps_screen` (atau
-/// [`DEFAULT_APP_SEQUENCE_ID`]), indeks `installed_apps`, nama.
+/// `apps_screen_sort_key()` for one app: `sequence_id` of `add_to_apps_screen` (or
+/// [`DEFAULT_APP_SEQUENCE_ID`]), index in `installed_apps`, name.
 fn app_sequence(app: &str) -> FrappeResult<f64> {
     let hooks = karat_sdk::hooks::app_hooks(app).map_err(karat_core::FrappeError::internal)?;
     let declared = hooks.list("add_to_apps_screen").first();
@@ -165,7 +165,7 @@ fn app_sequence(app: &str) -> FrappeResult<f64> {
 }
 
 impl DockCtx {
-    /// `dock_records()` dan `frappe.get_installed_apps()`.
+    /// `dock_records()` and `frappe.get_installed_apps()`.
     pub async fn load(ctx: &mut Ctx) -> FrappeResult<Self> {
         let args = ExecuteArgs::new()
             .set(
@@ -203,7 +203,7 @@ impl DockCtx {
         &self.records
     }
 
-    /// `get_dock(app, user, standard)`: nama dokumen lapisan (`get_dock_layers`, entri terakhir menang).
+    /// `get_dock(app, user, standard)`: the name of the layer document (`get_dock_layers`, the last entry wins).
     fn get_dock(&self, app: &str, user: &str, standard: i64) -> Option<String> {
         self.records
             .iter()
@@ -212,7 +212,7 @@ impl DockCtx {
             .map(|r| r.name.clone())
     }
 
-    /// `dock_rows(get_dock(...))`: baris tersimpan urut `idx`, tanpa baris yang tidak menunjuk ke mana pun.
+    /// `dock_rows(get_dock(...))`: the stored rows in `idx` order, without rows that point nowhere.
     async fn dock_rows(&mut self, ctx: &mut Ctx, name: Option<String>) -> FrappeResult<Vec<Item>> {
         let Some(name) = name else {
             return Ok(Vec::new());
@@ -239,7 +239,7 @@ impl DockCtx {
         Ok(rows)
     }
 
-    /// `get_app_dock(app)` (`build_app_dock`): baris dock bawaan app, tanpa duplikat kunci.
+    /// `get_app_dock(app)` (`build_app_dock`): the rows of the app's default dock, without duplicate keys.
     pub async fn get_app_dock(&mut self, ctx: &mut Ctx, app: &str) -> FrappeResult<Vec<Item>> {
         if let Some(rows) = self.app_dock.get(app) {
             return Ok(rows.clone());
@@ -256,12 +256,13 @@ impl DockCtx {
         Ok(rows)
     }
 
-    /// `mounted_apps()` (= `boot.py:get_app_rail_host_map()`): app pendamping ke host yang rail-nya ia tumpangi.
+    /// `mounted_apps()` (= `boot.py:get_app_rail_host_map()`): companion app to the host whose rail it is mounted on.
     pub async fn mounted_apps(&mut self, ctx: &mut Ctx) -> FrappeResult<IndexMap<String, String>> {
         if let Some(m) = &self.mounts {
             return Ok(m.clone());
         }
-        // `{row["app"]: row for row in dock_records() if row["standard"]}`: posisi kunci pertama, nilai terakhir.
+        // `{row["app"]: row for row in dock_records() if row["standard"]}`: position of the first key, value of the
+        // last.
         let mut shipped: IndexMap<String, DockRecord> = IndexMap::new();
         for r in self.records.iter().filter(|r| r.standard != 0) {
             shipped.insert(r.app.clone(), r.clone());
@@ -287,7 +288,7 @@ impl DockCtx {
         Ok(mounts)
     }
 
-    /// `get_app_base(app)`: dock app sendiri ditambah baris setiap pendamping yang menumpang padanya.
+    /// `get_app_base(app)`: the app's own dock plus the rows of each companion mounted on it.
     pub async fn get_app_base(&mut self, ctx: &mut Ctx, app: &str) -> FrappeResult<Vec<Item>> {
         let own = self.get_app_dock(ctx, app).await?;
         let mounts = self.mounted_apps(ctx).await?;
@@ -298,7 +299,7 @@ impl DockCtx {
         let mut rows = own;
         let installed = Arc::clone(&self.installed);
         let mut companions: Vec<&String> = mounts.keys().collect();
-        // `sorted(mounts, key=installed.index)`: pendamping selalu terpasang (syarat `mounted_apps`).
+        // `sorted(mounts, key=installed.index)`: a companion is always installed (a condition of `mounted_apps`).
         companions.sort_by_key(|c| installed.iter().position(|a| a == *c).unwrap_or(usize::MAX));
         for companion in companions {
             if mounts.get(companion).map(String::as_str) != Some(app) {
@@ -313,7 +314,7 @@ impl DockCtx {
         Ok(rows)
     }
 
-    /// `get_app_entry_set(app)`: entri dock app yang bisa dijangkau session user (`app_data[].dock`).
+    /// `get_app_entry_set(app)`: the app dock entries that the session user can reach (`app_data[].dock`).
     pub async fn get_app_entry_set(
         &mut self,
         ctx: &mut Ctx,
@@ -329,7 +330,7 @@ impl DockCtx {
         Ok(out)
     }
 
-    /// `docked_apps()`: app terpasang yang punya rekaman Dock, tanpa pendamping, urut layar apps.
+    /// `docked_apps()`: installed apps that have a Dock record, without companions, in apps screen order.
     pub async fn docked_apps(&mut self, ctx: &mut Ctx) -> FrappeResult<Vec<String>> {
         let mounted = self.mounted_apps(ctx).await?;
         let mut apps: Vec<String> = Vec::new();
@@ -359,7 +360,7 @@ impl DockCtx {
         Ok(keyed.into_iter().map(|(_, _, app)| app).collect())
     }
 
-    /// `resolve_app_dock(app)` (upto `user`, gated): dock app, lalu lapisan situs, lalu lapisan session user.
+    /// `resolve_app_dock(app)` (upto `user`, gated): the app dock, then the site layer, then the session user's layer.
     pub async fn resolve_app_dock(
         &mut self,
         ctx: &mut Ctx,
@@ -386,7 +387,7 @@ impl DockCtx {
         Ok(out)
     }
 
-    /// `resolve_dock()`: rail setiap app untuk session user; app yang rail-nya kosong tidak dimuat.
+    /// `resolve_dock()`: the rail of each app for the session user; an app with an empty rail is not included.
     pub async fn resolve_dock(
         &mut self,
         ctx: &mut Ctx,
@@ -405,8 +406,8 @@ impl DockCtx {
         Ok(out)
     }
 
-    /// Modul shell: `sidebar.py:module_of_shell(shell)`, dengan `shell_exists` di luar (`None` bila shell tidak
-    /// ada sebagai Module Def maupun Sidebar).
+    /// The module of a shell: `sidebar.py:module_of_shell(shell)`, with `shell_exists` on the outside (`None` if the
+    /// shell exists neither as a Module Def nor as a Sidebar).
     async fn shell_module(
         &mut self,
         ctx: &mut Ctx,
@@ -438,7 +439,7 @@ impl DockCtx {
         Ok(found)
     }
 
-    /// `dock.py:is_reachable(entry)` untuk session user.
+    /// `dock.py:is_reachable(entry)` for the session user.
     pub async fn is_reachable(
         &mut self,
         ctx: &mut Ctx,
@@ -477,7 +478,7 @@ mod tests {
     }
 
     #[test]
-    fn stored_row_dan_kunci() {
+    fn stored_row_and_key() {
         let row = obj(json!({
             "link_type": "Sidebar", "link_to": "Build", "url": "", "icon": "", "title": null,
             "added": 0, "hidden": "1"
@@ -497,20 +498,20 @@ mod tests {
     }
 
     #[test]
-    fn baris_rujukan_dan_tambahan() {
+    fn reference_and_added_rows() {
         let entry = stored_row(&obj(json!({
             "link_type": "Sidebar", "link_to": "Geo", "icon": "geo-pin-soft", "title": "Geo"
         })));
-        // Rujukan: hanya kolom tampilan yang tidak kosong menimpa.
+        // Reference: only display columns that are not empty override.
         let row = stored_row(&obj(
             json!({"link_type": "Sidebar", "link_to": "Geo", "title": "Peta", "hidden": 1}),
         ));
         let got = apply_dock_row(&row, Some(&entry)).unwrap();
         assert_eq!(got["title"], json!("Peta"));
         assert_eq!(got["icon"], json!("geo-pin-soft"));
-        // Rujukan ke entri yang tidak ada dilewati.
+        // A reference to an entry that does not exist is skipped.
         assert!(apply_dock_row(&row, None).is_none());
-        // Baris tambahan menjadi entri rail apa adanya.
+        // An added row becomes a rail entry as it is.
         let added = stored_row(&obj(json!({
             "link_type": "URL", "url": "https://example.com", "icon": "link", "title": "Contoh", "added": 1
         })));
@@ -523,7 +524,7 @@ mod tests {
     }
 
     #[test]
-    fn lapisan_dock_membuang_yang_tidak_disebut() {
+    fn dock_layer_drops_what_is_not_mentioned() {
         let base: Vec<Item> = ["A", "B", "C"]
             .iter()
             .map(|m| {

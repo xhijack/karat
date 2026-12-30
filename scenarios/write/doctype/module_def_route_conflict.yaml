@@ -1,0 +1,69 @@
+# Route conflicts between Module Def, Workspace, and DocType (doctype.md 2.10): the Workspace of a custom module uses
+# the module name, so a DocType with the same name is rejected by `desk/utils.py:validate_route_conflict`; the other way
+# round, a Module Def named like an existing DocType fails while creating the Workspace.
+name: write/doctype/module_def_route_conflict
+as: Administrator
+milestone: M6
+isolation: reset
+ddl: true
+db_diff: auto
+headers:
+  Accept: "application/json"
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+  Origin: "${origin}"
+steps:
+  - name: Module Def
+    request:
+      method: POST
+      path: "/api/method/frappe.client.insert"
+      json: { doc: { doctype: Module Def, module_name: KT6 Bentrok, custom: 1 } }
+    expect_same: [status, headers.content-type, body]
+
+  - name: DocType with the same name
+    request:
+      method: POST
+      path: "/api/method/frappe.client.insert"
+      json:
+        doc:
+          doctype: DocType
+          name: KT6 Bentrok
+          module: Karat Fixtures V4
+          custom: 1
+          naming_rule: Random
+          autoname: hash
+          fields: [{ fieldname: title, label: Title, fieldtype: Data }]
+    expect_same: [status, headers.content-type, body]
+
+  - name: DocType that differs in letter case
+    request:
+      method: POST
+      path: "/api/method/frappe.client.insert"
+      json:
+        doc:
+          doctype: DocType
+          name: KT6 bentrok
+          module: Karat Fixtures V4
+          custom: 1
+          naming_rule: Random
+          autoname: hash
+          fields: [{ fieldname: title, label: Title, fieldtype: Data }]
+    expect_same: [status, headers.content-type, body]
+
+  - name: Module Def with the name of a DocType
+    request:
+      method: POST
+      path: "/api/method/frappe.client.insert"
+      json: { doc: { doctype: Module Def, module_name: KT Simple, custom: 1 } }
+    expect_same: [status, headers.content-type, body]
+    db_check:
+      - { table: tabModule Def, where: "name = 'KT Simple'" }
+
+  - name: Module Def with the name of a Page
+    request:
+      method: POST
+      path: "/api/method/frappe.client.insert"
+      json: { doc: { doctype: Module Def, module_name: Setup Wizard, custom: 1 } }
+    expect_same: [status, headers.content-type, body]
+    db_check:
+      - { table: tabModule Def, where: "name = 'Setup Wizard'" }

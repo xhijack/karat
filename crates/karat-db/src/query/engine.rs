@@ -1,6 +1,6 @@
-//! `database/query.py:Engine.get_query` untuk SELECT satu tabel.
+//! `database/query.py:Engine.get_query` for a single-table SELECT.
 
-use super::ast::{Join, JoinKind, Select, Selected, TableRef, Term};
+use super::ast::{Criterion, Join, JoinKind, Render, Select, Selected, TableRef, Term};
 use super::child_query::ChildSlot;
 use super::dynamic::LinkAliases;
 use super::env::QueryEnv;
@@ -19,7 +19,7 @@ use sea_query::{Alias, Asterisk, Expr, Func, Query, SelectStatement};
 use serde_json::Value as Json;
 use std::sync::Arc;
 
-/// `DefaultOrderBy` (`database/utils.py`): sentinel "pakai urutan meta".
+/// `DefaultOrderBy` (`database/utils.py`): sentinel "use the order of the meta".
 pub const DEFAULT_ORDER_BY: &str = "KEEP_DEFAULT_ORDERING";
 
 /// `ignore_permissions` Engine (M2-D6).
@@ -27,40 +27,41 @@ pub const DEFAULT_ORDER_BY: &str = "KEEP_DEFAULT_ORDERING";
 pub enum Access {
     /// `ignore_permissions=True` (`frappe.get_all`, query internal).
     Ignore,
-    /// Permission diterapkan untuk `QueryPermission::user` (juga Administrator); `env.perm()` wajib berisi.
+    /// Permissions are applied for `QueryPermission::user` (also Administrator); `env.perm()` must be set.
     Perm,
 }
 
-/// Argumen `Engine.get_query(...)` untuk SELECT.
+/// Arguments of `Engine.get_query(...)` for SELECT.
 #[derive(Debug, Clone)]
 pub struct GetQuery<'a> {
-    /// Nama DocType seperti diminta (nama tabel `tab<doctype>`).
+    /// DocType name as requested (table name `tab<doctype>`).
     pub doctype: &'a str,
-    /// `fields` (str, list, atau falsy = `name`).
+    /// `fields` (str, list, or falsy = `name`).
     pub fields: &'a Json,
-    /// `filters` (`None`/`null` = tanpa filter).
+    /// `filters` (`None`/`null` = no filter).
     pub filters: Option<&'a Json>,
     pub or_filters: Option<&'a Json>,
-    /// `order_by`: `None` = argumen absen (`DefaultOrderBy`); nilai falsy = tanpa `ORDER BY`.
+    /// `order_by`: `None` = the argument is absent (`DefaultOrderBy`); a falsy value = no `ORDER BY`.
     pub order_by: Option<&'a Json>,
     pub group_by: Option<&'a Json>,
-    /// Sudah `cint`; 0 = tanpa LIMIT.
+    /// Already `cint`; 0 = no LIMIT.
     pub limit: i64,
     pub offset: i64,
-    /// Kebenaran Python argumen `distinct` (tidak di-`sbool`).
+    /// Python truth value of the `distinct` argument (no `sbool`).
     pub distinct: bool,
     pub access: Access,
     pub mode: QueryMode,
-    /// Argumen `parent_doctype` (None = absen). Upstream hanya memakainya bila truthy dan DocType child table.
+    /// The `parent_doctype` argument (None = absent). Upstream only uses it if it is truthy and the DocType is a child
+    /// table.
     pub parent_doctype: Option<&'a Json>,
-    /// `reference_doctype` (User Permission `applicable_for` untuk field `name`).
+    /// `reference_doctype` (User Permission `applicable_for` for the `name` field).
     pub reference_doctype: Option<&'a str>,
-    /// Argumen `ignore_user_permissions`.
+    /// The `ignore_user_permissions` argument.
     pub ignore_user_permissions: bool,
 }
 
 impl<'a> GetQuery<'a> {
-    /// Argumen default Engine untuk `doctype` (`fields` = `name`, tanpa filter, permission diterapkan, compat).
+    /// Default Engine arguments for `doctype` (`fields` = `name`, no filter, permissions applied, compat).
     pub fn new(doctype: &'a str, fields: &'a Json) -> Self {
         Self {
             doctype,
@@ -81,44 +82,44 @@ impl<'a> GetQuery<'a> {
     }
 }
 
-/// Query SELECT yang sudah dibangun (`frappe.qb` immutable query).
+/// SELECT query that is already built (`frappe.qb` immutable query).
 #[derive(Debug, Clone)]
 pub struct SelectQuery {
     ast: Select,
-    /// Kolom tabel di FROM/JOIN (allowlist FR-DB-4).
+    /// Columns of the tables in FROM/JOIN (FR-DB-4 allowlist).
     columns: TableColumns,
-    /// `query._selects_own_name`: kolom `name` tabel utama (atau `*`) ikut di-SELECT.
+    /// `query._selects_own_name`: the `name` column of the main table (or `*`) is in the SELECT.
     pub selects_own_name: bool,
-    /// `query._name_field_injected`: `name` disisipkan untuk child query lalu dibuang dari hasil.
+    /// `query._name_field_injected`: `name` was injected for a child query and is dropped from the result.
     pub name_field_injected: bool,
-    /// `query._doctype` (hanya bila permission diterapkan): DocType untuk `mask_fields`.
+    /// `query._doctype` (only if permissions are applied): DocType for `mask_fields`.
     pub mask_doctype: Option<String>,
-    /// `meta.get_masked_fields(parenttype)` untuk user sesi (dari `DocPlan.masked`).
+    /// `meta.get_masked_fields(parenttype)` for the session user (from `DocPlan.masked`).
     pub masked: Vec<super::plan::MaskedField>,
-    /// LIMIT/OFFSET di luar `BIGINT UNSIGNED` sebagai literal teks (pypika menulisnya apa adanya; MariaDB
-    /// menolaknya dengan 1064, QRY-3).
+    /// LIMIT/OFFSET outside `BIGINT UNSIGNED` as literal text (pypika writes it as it is; MariaDB
+    /// rejects it with 1064, QRY-3).
     literal_limit: Option<(String, Option<String>)>,
-    /// `query._child_queries` (`{table_field: [fields]}`), dijalankan setelah query utama (`exec::run`).
+    /// `query._child_queries` (`{table_field: [fields]}`), run after the main query (`exec::run`).
     pub child_queries: Vec<ChildSlot>,
-    /// Error Python saat pypika merender SQL (`query.get_sql()` di `execute_query`), mis. `EXTRACT` dengan
-    /// argumen bukan field: dilempar sebelum SQL dikirim.
+    /// Python error while pypika renders the SQL (`query.get_sql()` in `execute_query`), e.g. `EXTRACT` with an
+    /// argument that is not a field: raised before the SQL is sent.
     deferred: Option<(ExcType, String)>,
 }
 
 impl SelectQuery {
-    /// LIMIT dan OFFSET ditulis sebagai literal desimal (`LIMIT <l> [OFFSET <o>]`) menggantikan bind, untuk
-    /// bilangan Python di atas 2^64-1 yang upstream teruskan ke MariaDB (pypika `LIMIT n OFFSET m`).
+    /// LIMIT and OFFSET are written as decimal literals (`LIMIT <l> [OFFSET <o>]`) instead of binds, for Python
+    /// numbers above 2^64-1 that upstream passes on to MariaDB (pypika `LIMIT n OFFSET m`).
     pub fn set_literal_limit(&mut self, limit: String, offset: Option<String>) {
         self.ast.limit = None;
         self.ast.offset = None;
         self.literal_limit = Some((limit, offset));
     }
 
-    /// Teks SQL dan parameter bind untuk eksekusi (termasuk LIMIT literal).
+    /// SQL text and bind parameters to execute (including a literal LIMIT).
     pub fn sql(&self) -> Result<(String, Vec<Value>), DbError> {
         let (mut sql, params) = self.build()?;
         if let Some((l, o)) = &self.literal_limit {
-            // D-6: hanya digit hasil `cint` Python, bukan teks klien.
+            // D-6: only digits from Python's `cint`, not client text.
             sql.push_str(&format!(" LIMIT {l}"));
             if let Some(o) = o {
                 sql.push_str(&format!(" OFFSET {o}"));
@@ -127,10 +128,17 @@ impl SelectQuery {
         Ok((sql, params))
     }
 
-    /// `query.select(DocType(dt)._comments)`: kolom tambahan di akhir SELECT.
+    /// `query.select(DocType(dt)._comments)`: an extra column at the end of the SELECT.
     pub fn select_column(&mut self, column: &str) {
         let term = Term::col(&self.ast.from, column);
         self.ast.select.push(Selected { term, alias: None });
+    }
+
+    /// `query.where(criterion)` on a finished query (`desk/treeview.py:_get_children`, `desk/calendar.py:get_events`).
+    /// Its columns still go through [`Self::check_columns`]; the caller checks the field permission
+    /// ([`check_filter_field`]).
+    pub fn and_where(&mut self, criterion: Criterion) {
+        self.ast.wheres.push(criterion);
     }
 
     /// AST query.
@@ -143,8 +151,8 @@ impl SelectQuery {
         self.ast.statement()
     }
 
-    /// Allowlist kolom sebelum SQL dikirim: tiruan error 1054 MariaDB (FR-DB-4, M2-D8). Error render pypika
-    /// (SQL belum terbentuk) didahulukan.
+    /// Column allowlist before the SQL is sent: an imitation of MariaDB error 1054 (FR-DB-4, M2-D8). A pypika render
+    /// error (the SQL does not exist yet) goes first.
     pub fn check_columns(&self) -> QueryResult<()> {
         if let Some((exc, message)) = &self.deferred {
             return Err(QueryError::raise(*exc, message.clone()));
@@ -152,7 +160,7 @@ impl SelectQuery {
         mysqldb::check_columns(&self.ast, &self.columns)
     }
 
-    /// Teks SQL dan parameter bind.
+    /// SQL text and bind parameters.
     pub fn build(&self) -> Result<(String, Vec<Value>), DbError> {
         qb::build(&self.statement())
     }
@@ -167,13 +175,13 @@ impl SelectQuery {
     }
 }
 
-/// Permission yang diterapkan pada satu pemanggilan (`apply_permissions`).
+/// Permissions applied to one call (`apply_permissions`).
 pub(crate) struct Applied {
     pub(crate) plan: PermPlan,
     /// `_get_cached_permitted_fields(doctype, parent_doctype, get_permission_type(doctype))`
     /// (`apply_field_permissions`).
     pub(crate) select: Arc<DocPlan>,
-    /// `doc_plan(doctype)` tanpa parent: `check_filter_field_permission(self.doctype, f)`.
+    /// `doc_plan(doctype)` without a parent: `check_filter_field_permission(self.doctype, f)`.
     pub(crate) filter: Arc<DocPlan>,
 }
 
@@ -184,23 +192,24 @@ pub(crate) struct Engine<'a> {
     pub(crate) field_aliases: Vec<String>,
     pub(crate) table: TableRef,
     pub(crate) sel: Select,
-    /// `query._name_field_injected` (child query tanpa `name` di fields; diisi bersama `ChildQuery`).
+    /// `query._name_field_injected` (child query without `name` in fields; set together with `ChildQuery`).
     pub(crate) name_field_injected: bool,
-    /// `Engine.link_table_aliases`/`link_table_counts`: alias join link dipakai bersama field, filter, dan klausa.
+    /// `Engine.link_table_aliases`/`link_table_counts`: the link join aliases are shared by fields, filters, and
+    /// clauses.
     pub(crate) link_aliases: LinkAliases,
-    /// `Engine.function_aliases` (alias `as` fungsi/operator, dipakai ORDER BY/GROUP BY).
+    /// `Engine.function_aliases` (the `as` aliases of functions/operators, used by ORDER BY/GROUP BY).
     pub(crate) function_aliases: Vec<String>,
     /// `query._child_queries`.
     pub(crate) child_queries: Vec<ChildSlot>,
-    /// Tabel yang sudah `tabel.*` (`QueryBuilder._select_star_tables`).
+    /// Tables that already have `table.*` (`QueryBuilder._select_star_tables`).
     pub(crate) star_tables: Vec<TableRef>,
     /// `any(getattr(f, "is_aggregate", False) for f in self.fields)`.
     pub(crate) aggregate: bool,
-    /// Error render pypika pertama dari field SELECT.
+    /// First pypika render error of the SELECT fields.
     pub(crate) deferred: Option<(ExcType, String)>,
 }
 
-/// `frappe.get_meta(doctype)` lewat lingkungan; DocType tidak ada -> `DoesNotExistError` seperti
+/// `frappe.get_meta(doctype)` through the environment; a missing DocType -> `DoesNotExistError` like
 /// `model/meta.py:load_doctype_from_file`/`get_meta`.
 pub(crate) async fn require_meta(
     env: &mut dyn QueryEnv,
@@ -227,14 +236,32 @@ pub(crate) fn insufficient_permission(doctype: &str) -> QueryError {
     )
 }
 
-/// `env.perm()` wajib ada untuk [`Access::Perm`].
+/// `env.perm()` must exist for [`Access::Perm`].
 pub(crate) fn perm_of(env: &mut dyn QueryEnv) -> QueryResult<&mut dyn super::QueryPermission> {
     env.perm().ok_or_else(|| {
-        QueryError::unsupported("mesin query dengan permission tanpa penyedia permission")
+        QueryError::unsupported("query engine with permission but without a permission provider")
     })
 }
 
-/// Awal `Engine.get_query` dengan permission: `parent_doctype`, `check_select_permission`, dan rencana field.
+/// The query engine's filter field check (`check_filter_field_permission`: permlevel and mask, [`perm::check_field`])
+/// for callers that add their own condition through [`SelectQuery::and_where`].
+pub async fn check_filter_field(
+    doctype: &str,
+    fieldname: &str,
+    env: &mut dyn QueryEnv,
+) -> QueryResult<()> {
+    let meta = require_meta(env, doctype).await?;
+    let plan = perm_of(env)?
+        .doc_plan(DocPlanRequest {
+            doctype,
+            parenttype: None,
+            ptype: None,
+        })
+        .await?;
+    perm::check_field(&meta, doctype, &plan, fieldname, true)
+}
+
+/// Start of `Engine.get_query` with permissions: `parent_doctype`, `check_select_permission`, and the field plan.
 async fn apply_permissions(q: &GetQuery<'_>, env: &mut dyn QueryEnv) -> QueryResult<Applied> {
     let parent = q.parent_doctype.filter(|p| py::truthy(p)).map(py::str_of);
     let plan = perm_of(env)?
@@ -269,11 +296,11 @@ async fn apply_permissions(q: &GetQuery<'_>, env: &mut dyn QueryEnv) -> QueryRes
     })
 }
 
-/// G2D-2 (K-M5-33, DEV-45): `SELECT DISTINCT` yang memuat kolom ber-mask bagi session user ditolak seperti GROUP BY
-/// atas field itu (`You do not have permission to access field`, 403). Nilai ber-mask memang dimasker sesudah query,
-/// tetapi DISTINCT menggabungkan baris menurut nilai asli, sehingga jumlah baris membuka kesamaan nilai dua dokumen.
-/// Upstream (`database/query.py:Engine._check_field_permission`) mengizinkannya. `SELECT *` tidak diperiksa: kolom
-/// `name` ikut terpilih sehingga DISTINCT tidak pernah menggabungkan baris.
+/// G2D-2 (K-M5-33, DEV-45): a `SELECT DISTINCT` that contains a column masked for the session user is rejected like a
+/// GROUP BY on that field (`You do not have permission to access field`, 403). Masked values are masked after the
+/// query, but DISTINCT merges rows by the original value, so the row count reveals that two documents have equal
+/// values. Upstream (`database/query.py:Engine._check_field_permission`) allows it. `SELECT *` is not checked: the
+/// `name` column is selected too, so DISTINCT never merges rows.
 async fn reject_masked_distinct(e: &Engine<'_>, env: &mut dyn QueryEnv) -> QueryResult<()> {
     if e.applied.is_none() {
         return Ok(());
@@ -293,28 +320,9 @@ async fn reject_masked_distinct(e: &Engine<'_>, env: &mut dyn QueryEnv) -> Query
     Ok(())
 }
 
-/// `Engine.get_query(table, fields, filters, ..., db_query_compat)` untuk SELECT.
+/// `Engine.get_query(table, fields, filters, ..., db_query_compat)` for SELECT.
 pub async fn get_query(q: &GetQuery<'_>, env: &mut dyn QueryEnv) -> QueryResult<SelectQuery> {
-    let applied = match q.access {
-        Access::Ignore => None,
-        Access::Perm => Some(apply_permissions(q, env).await?),
-    };
-    let meta = require_meta(env, q.doctype).await?;
-    let mut e = Engine {
-        q,
-        meta,
-        applied,
-        field_aliases: Vec::new(),
-        table: TableRef::doctype(q.doctype),
-        sel: Select::new(q.doctype),
-        name_field_injected: false,
-        link_aliases: LinkAliases::default(),
-        function_aliases: Vec::new(),
-        child_queries: Vec::new(),
-        star_tables: Vec::new(),
-        aggregate: false,
-        deferred: None,
-    };
+    let mut e = Engine::new(q, env).await?;
     let selects_own_name = fields::apply_fields(&mut e, env).await?;
     e.apply_where(env).await?;
 
@@ -335,8 +343,8 @@ pub async fn get_query(q: &GetQuery<'_>, env: &mut dyn QueryEnv) -> QueryResult<
             ));
         }
         if q.limit == 0 {
-            // MariaDB butuh LIMIT sebelum OFFSET. Upstream memakai MAX_LIMIT (2^64 - 1); nilai bind Karat
-            // bertipe i64, jadi dipakai i64::MAX. Tidak ada tabel sebesar itu, hasilnya sama.
+            // MariaDB needs LIMIT before OFFSET. Upstream uses MAX_LIMIT (2^64 - 1); Karat's bind value is of type i64,
+            // so i64::MAX is used. No table is that large, so the result is the same.
             e.sel.limit = Some(i64::MAX.unsigned_abs());
         }
         e.sel.offset = Some(q.offset.unsigned_abs());
@@ -355,20 +363,21 @@ pub async fn get_query(q: &GetQuery<'_>, env: &mut dyn QueryEnv) -> QueryResult<
         Some(o) => order::apply_order_by(&mut e, env, o).await?,
     }
     add_permission_conditions(&mut e, env).await?;
-    // `_name_field_injected` dengan distinct/group_by/agregat: baris tanpa `name` tidak bisa dipetakan ke child.
+    // `_name_field_injected` with distinct/group_by/an aggregate: rows without `name` cannot be mapped to children.
     if e.name_field_injected && (q.distinct || q.group_by.is_some_and(py::truthy) || e.aggregate) {
         return Err(QueryError::throw(
             ExcType::ValidationError,
             "Child table fields need 'name' in `fields` when using distinct or aggregate queries.",
         ));
     }
-    // Nama kolom ekspresi tanpa alias = teks SQL pypika (namespace final setelah semua join).
+    // Column name of an expression without an alias = the pypika SQL text (the namespace is final after all joins).
     let ns = e.sel.with_namespace();
     for s in &mut e.sel.select {
         if s.alias.is_none() && !matches!(s.term, Term::Col(_) | Term::Star(_)) {
             s.alias = Some(labels::label(&s.term, ns));
         }
     }
+    e.sel.check_depth()?;
     let columns = table_columns(env, &e.sel).await?;
     let (mask_doctype, masked) = match &e.applied {
         Some(a) => (Some(q.doctype.to_owned()), a.select.masked.clone()),
@@ -387,9 +396,59 @@ pub async fn get_query(q: &GetQuery<'_>, env: &mut dyn QueryEnv) -> QueryResult<
     })
 }
 
-/// `Engine.add_permission_conditions`: kondisi permission sebagai satu kriteria yang di-AND setelah
-/// `filters`/`or_filters`. Child dengan parent bukan Single: `JOIN tab<parent> ON child.parent = parent.name`
-/// dan kondisi atas tabel parent; parent Single: tanpa join dan kondisi (`has_permission` sudah memeriksa).
+/// Result of [`filter_conditions`].
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct FilterConditions {
+    /// Conditions ready to combine, their columns with a table; empty = no conditions.
+    pub sql: String,
+    pub params: Vec<Value>,
+    /// Tables (`tab...`) that the conditions refer to, without the main table.
+    pub tables: Vec<String>,
+}
+
+/// `Engine.build_filter_conditions` after `Engine.get_query(doctype, db_query_compat=True)`
+/// (`desk/reportview.py:get_filters_cond` without a match condition): the DocType permission and the filter fields are
+/// checked, but the row permission conditions are not included. The caller adds its own tables and row permissions.
+pub async fn filter_conditions(
+    doctype: &str,
+    filters: &Json,
+    env: &mut dyn QueryEnv,
+) -> QueryResult<FilterConditions> {
+    let fields = Json::from("name");
+    let mut q = GetQuery::new(doctype, &fields);
+    get_query(&q, env).await?;
+    q.filters = Some(filters);
+    let mut e = Engine::new(&q, env).await?;
+    e.apply_where(env).await?;
+    e.sel.check_depth()?;
+    let columns = table_columns(env, &e.sel).await?;
+    mysqldb::check_columns(&e.sel, &columns)?;
+    let mut out = FilterConditions::default();
+    let mut refs = Vec::new();
+    for w in &e.sel.wheres {
+        w.tables(&mut refs);
+    }
+    for table in refs.into_iter().filter(|t| **t != e.table) {
+        let name = table.sql_name();
+        if !out.tables.contains(&name) {
+            out.tables.push(name);
+        }
+    }
+    let mut stmt = Query::select().expr(Expr::cust("1")).to_owned();
+    for cond in (Render { ns: true }).wheres(&e.sel.wheres) {
+        stmt.cond_where(cond);
+    }
+    let (sql, params) = qb::build(&stmt)?;
+    if let Some(cond) = sql.strip_prefix("SELECT 1 WHERE ") {
+        out.sql = format!("({cond})");
+        out.params = params;
+    }
+    Ok(out)
+}
+
+/// `Engine.add_permission_conditions`: the permission conditions as one criterion joined with AND after
+/// `filters`/`or_filters`. Child with a parent that is not Single: `JOIN tab<parent> ON child.parent = parent.name`
+/// and conditions on the parent table; Single parent: no join and no conditions (`has_permission` already checked).
 async fn add_permission_conditions(e: &mut Engine<'_>, env: &mut dyn QueryEnv) -> QueryResult<()> {
     let Some(plan) = e.applied.as_ref().map(|a| a.plan.clone()) else {
         return Ok(());
@@ -407,7 +466,7 @@ async fn add_permission_conditions(e: &mut Engine<'_>, env: &mut dyn QueryEnv) -
             parent
         }
     };
-    // `get_queried_tables` tanpa tabel utama (argumen Server Script Permission Query).
+    // `get_queried_tables` without the main table (argument of the Server Script Permission Query).
     let main = crate::table_name(e.q.doctype);
     let other_tables: Vec<String> = e
         .sel
@@ -438,7 +497,7 @@ async fn add_permission_conditions(e: &mut Engine<'_>, env: &mut dyn QueryEnv) -
     Ok(())
 }
 
-/// Kolom setiap tabel di FROM/JOIN (`frappe.db.get_table_columns`); tabel yang tidak ada dilewati.
+/// Columns of every table in FROM/JOIN (`frappe.db.get_table_columns`); missing tables are skipped.
 async fn table_columns(env: &mut dyn QueryEnv, sel: &Select) -> QueryResult<TableColumns> {
     let mut out = TableColumns::new();
     for t in sel.known_tables() {
@@ -449,8 +508,31 @@ async fn table_columns(env: &mut dyn QueryEnv, sel: &Select) -> QueryResult<Tabl
     Ok(out)
 }
 
-impl Engine<'_> {
-    /// `apply_filters(filters)` lalu `apply_or_filters(or_filters)` (filters.rs, tahap S7).
+impl<'a> Engine<'a> {
+    /// Start of `Engine.get_query`: DocType permission and meta, before fields and filters.
+    async fn new(q: &'a GetQuery<'a>, env: &mut dyn QueryEnv) -> QueryResult<Self> {
+        let applied = match q.access {
+            Access::Ignore => None,
+            Access::Perm => Some(apply_permissions(q, env).await?),
+        };
+        Ok(Self {
+            q,
+            meta: require_meta(env, q.doctype).await?,
+            applied,
+            field_aliases: Vec::new(),
+            table: TableRef::doctype(q.doctype),
+            sel: Select::new(q.doctype),
+            name_field_injected: false,
+            link_aliases: LinkAliases::default(),
+            function_aliases: Vec::new(),
+            child_queries: Vec::new(),
+            star_tables: Vec::new(),
+            aggregate: false,
+            deferred: None,
+        })
+    }
+
+    /// `apply_filters(filters)`, then `apply_or_filters(or_filters)` (filters.rs, stage S7).
     async fn apply_where(&mut self, env: &mut dyn QueryEnv) -> QueryResult<()> {
         let parent = self
             .applied
@@ -499,7 +581,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn query_har_list_view() {
+    async fn har_list_view_query() {
         let mut env = env();
         let f = json!([
             "`tabKT Simple`.`name`",
@@ -524,7 +606,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn urutan_default_dan_kosong() {
+    async fn default_and_empty_order() {
         let mut env = env();
         let f = json!(["name"]);
         let q = args(&f);
@@ -587,7 +669,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn field_tanpa_izin_dibuang_dan_kosong_jadi_name() {
+    async fn unpermitted_fields_dropped_and_empty_becomes_name() {
         let mut m = kt_simple();
         m.permissions.retain(|p| p.get_int("permlevel") == 0);
         let mut env = TestEnv::new(vec![m]);
@@ -602,7 +684,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn order_by_tanpa_izin_403() {
+    async fn order_by_without_permission_403() {
         let mut env = env();
         let f = json!(["name"]);
         let o = json!("nope asc");
@@ -616,7 +698,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn get_all_tanpa_permission() {
+    async fn get_all_without_permission() {
         let mut env = env().ignore();
         let f = json!(["name", "title"]);
         let filters = json!({"name": ["in", ["a", "b"]]});
@@ -627,7 +709,8 @@ mod tests {
             sql(&q, &mut env).await.0,
             "SELECT `name`, `title` FROM `tabKT Simple` WHERE `name` IN (?, ?) ORDER BY `creation` DESC"
         );
-        // Kolom tak dikenal lolos build; allowlist menolaknya sebelum SQL dikirim (tiruan 1054 MariaDB).
+        // An unknown column passes the build; the allowlist rejects it before the SQL is sent (imitation of MariaDB
+        // 1054).
         let bad = json!(["nope"]);
         let o = json!("Title desc");
         let q2 = GetQuery {
@@ -644,9 +727,9 @@ mod tests {
         assert!(e.pending_message.is_none());
     }
 
-    /// `Access::Perm` tanpa penyedia permission bukan `ignore_permissions` diam-diam.
+    /// `Access::Perm` without a permission provider is not a silent `ignore_permissions`.
     #[tokio::test]
-    async fn perm_tanpa_penyedia_d4() {
+    async fn perm_without_provider_d4() {
         let mut env = env().ignore();
         let f = json!(["name"]);
         let q = args(&f);
@@ -656,9 +739,9 @@ mod tests {
         ));
     }
 
-    /// `check_select_permission` dari plan: `has_select` false -> 403 berjudul `Permission Error` sebelum field.
+    /// `check_select_permission` from the plan: `has_select` false -> 403 titled `Permission Error` before the fields.
     #[tokio::test]
-    async fn plan_tanpa_select_403() {
+    async fn plan_without_select_403() {
         use super::super::env::FixedPermission;
         use super::super::plan::{PermTable, PlanType};
         let fixed = FixedPermission {
@@ -689,7 +772,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn doctype_tidak_ada_404() {
+    async fn missing_doctype_404() {
         let mut env = env().ignore();
         let f = json!(["name"]);
         let mut q = GetQuery::new("Nope", &f);
@@ -723,7 +806,7 @@ mod tests {
     use super::super::plan::{MaskedField, PermCond, PlanType};
     use std::collections::HashMap;
 
-    /// Meta KT Parent (Link `simple` ke KT Simple, Table `items`) dan child KT Child.
+    /// Meta of KT Parent (Link `simple` to KT Simple, Table `items`) and its child KT Child.
     fn kt_parent_child() -> (DocMeta, DocMeta) {
         use indexmap::IndexMap;
         let row = |pairs: &[(&str, V)]| {
@@ -773,7 +856,7 @@ mod tests {
         })
     }
 
-    /// `FixedPermission` user_perm: field yang diizinkan dan kondisi untuk tabel `table`.
+    /// `FixedPermission` of user_perm: the permitted fields and the conditions for table `table`.
     fn user_perm(
         doctype: &str,
         parent: Option<&str>,
@@ -828,9 +911,9 @@ mod tests {
         }
     }
 
-    /// perm.md 4: user_perm KT Simple, UP non-strict pada `name`.
+    /// perm.md 4: user_perm on KT Simple, non-strict UP on `name`.
     #[tokio::test]
-    async fn kondisi_user_permission_tabel_utama() {
+    async fn main_table_user_permission_condition() {
         let fixed = user_perm(
             "KT Simple",
             None,
@@ -849,9 +932,9 @@ mod tests {
         );
     }
 
-    /// perm.md 4: filter + or_filters + UP dua dokumen: kondisi permission di-AND terakhir, berkurung.
+    /// perm.md 4: filters + or_filters + UP on two documents: the permission conditions are ANDed last, in parentheses.
     #[tokio::test]
-    async fn kondisi_setelah_filters_dan_or_filters() {
+    async fn conditions_after_filters_and_or_filters() {
         let (parent, child) = kt_parent_child();
         let fixed = user_perm(
             "KT Parent",
@@ -879,9 +962,10 @@ mod tests {
         );
     }
 
-    /// perm.md 4: KT Child dengan `parent_doctype`: `JOIN tab<parent>`, kondisi atas parent, kolom ber-namespace.
+    /// perm.md 4: KT Child with `parent_doctype`: `JOIN tab<parent>`, conditions on the parent, columns with a
+    /// namespace.
     #[tokio::test]
-    async fn child_join_parent_dan_kondisi_parent() {
+    async fn child_joins_parent_and_parent_conditions() {
         let (parent, child) = kt_parent_child();
         let fixed = user_perm(
             "KT Child",
@@ -904,10 +988,10 @@ mod tests {
         );
     }
 
-    /// perm.md 4 simulasi S1: owner constraint lalu share; hook sebagai kondisi Rust; tanpa role -> share saja;
-    /// tanpa role dan tanpa share -> 403 untuk `permission_doctype`.
+    /// perm.md 4 simulation S1: owner constraint, then share; a hook as a Rust condition; without a role -> share only;
+    /// without a role and without a share -> 403 for `permission_doctype`.
     #[tokio::test]
-    async fn owner_share_hook_dan_denied() {
+    async fn owner_share_hook_and_denied() {
         let owner_or_share = PermCond::Any(vec![
             PermCond::All(vec![PermCond::OwnerEq {
                 table: "tabKT Simple".into(),
@@ -978,9 +1062,9 @@ mod tests {
         );
     }
 
-    /// Hook untuk tabel ber-alias: `alias.name IN (SELECT name FROM tab<dt> WHERE ...)` tanpa namespace di dalam.
+    /// Hook for an aliased table: `alias.name IN (SELECT name FROM tab<dt> WHERE ...)` without a namespace inside.
     #[tokio::test]
-    async fn name_in_select_untuk_tabel_alias() {
+    async fn name_in_select_for_aliased_table() {
         let t = TableRef::aliased("User", "tab_User_1");
         let c = PermCond::NameInSelect {
             table: "tab_User_1".into(),

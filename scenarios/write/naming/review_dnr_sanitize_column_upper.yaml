@@ -1,10 +1,10 @@
-# Temuan review L1c-41 (gelombang 6, K30; fixture v4 F7; FR-DOC-7), bagian huruf besar: kondisi DNR `kt4-dnr-upper`
-# atas field `Category`. Oracle: `sanitize_column` (`sqlparse.format(keyword_case="lower")`) tidak mengubah nama itu,
-# meta tidak punya field `Category`, `doc.get("Category")` = None, kondisi tidak cocok, dan KT Rule Col bernama hash
-# (200). Sampai M5 Karat menjawab D-4 S-META-09 (lexer dan tabel kata kunci sqlparse belum di-port, `naming/rule.rs:
-# sanitize_column`), jadi skenario ini berlabel M5 (plan M4 bagian 7). M5 S23 (U3, K-M5-39) mem-port
-# `sqlparse.format` 0.6.0 (`karat_core::sqlparse`) dan menghapus baris S-META-09; lulus OE vs Karat 19 Des 2026.
-# `isolation: reset` karena KT Rule Col ber-DNR (M4-D21 d).
+# Review finding L1c-41 (wave 6, K30; fixture v4 F7; FR-DOC-7), the uppercase part: the condition of DNR `kt4-dnr-upper`
+# on the field `Category`. Oracle: `sanitize_column` (`sqlparse.format(keyword_case="lower")`) does not change that
+# name, the meta has no field `Category`, `doc.get("Category")` = None, the condition does not match, and KT Rule Col
+# gets a hash name (200). Until M5 Karat answered D-4 S-META-09 (the sqlparse lexer and keyword table were not ported
+# yet, `naming/rule.rs: sanitize_column`), so this scenario is labelled M5 (plan M4 section 7). M5 S23 (U3, K-M5-39)
+# ported `sqlparse.format` 0.6.0 (`karat_core::sqlparse`) and removed the S-META-09 row; passed OE vs Karat on 19 Dec
+# 2026. `isolation: reset` because KT Rule Col has a DNR (M4-D21 d).
 name: write/naming/review_dnr_sanitize_column_upper
 as: Administrator
 milestone: M5
@@ -12,7 +12,7 @@ isolation: reset
 vars:
   t: "e2e-${uniq}-rdsu"
 steps:
-  - name: insert KT Rule Col kategori Upper
+  - name: insert KT Rule Col category Upper
     request:
       method: POST
       path: /api/resource/KT Rule Col

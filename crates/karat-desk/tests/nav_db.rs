@@ -1,16 +1,16 @@
-//! Navigasi Desk dari DB nyata (FR-DESK-2/6, rencana M4 S5a): `DeskViews` (`page_info`, `allowed_reports`,
-//! `workspaces`, `dashboards`) dan `get_desktop_page` per workspace untuk Administrator, user_limited, dan user_perm
-//! dibandingkan dengan korpus oracle v3 `tests/data/{perm_deskviews,desktop_page}_<user>.json`
+//! Desk navigation from a real DB (FR-DESK-2/6, plan M4 S5a): `DeskViews` (`page_info`, `allowed_reports`,
+//! `workspaces`, `dashboards`) and `get_desktop_page` per workspace for Administrator, user_limited, and user_perm
+//! are compared with the oracle corpus v3 `tests/data/{perm_deskviews,desktop_page}_<user>.json`
 //! (`scripts/record-nav-corpus.sh`).
 //!
-//! Butuh DB pribadi berisi snapshot dan `var/apps` (`make karat-env`), bukan `karat_dev`:
+//! Needs a private DB with the snapshot and `var/apps` (`make karat-env`), not `karat_dev`:
 //!
 //! ```text
 //! KARAT_DB=karat_x KARAT_SITES_DIR=var/sites-x scripts/karat-env.sh
 //! KARAT_TEST_SITES=$PWD/var/sites-x cargo test -p karat-desk --test nav_db
 //! ```
 //!
-//! Hanya membaca; transaksi uji di-rollback. Tanpa `KARAT_TEST_SITES` uji dilewati.
+//! Read only; test transactions are rolled back. Without `KARAT_TEST_SITES` the tests are skipped.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -23,7 +23,7 @@ use std::sync::Arc;
 
 const SITE: &str = "karat.localhost";
 
-/// (berkas korpus, user).
+/// (corpus file, user).
 const USERS: [(&str, &str); 3] = [
     ("administrator", "Administrator"),
     ("user_limited", "user_limited@example.com"),
@@ -58,13 +58,13 @@ async fn ctx(user: &str) -> Option<Ctx> {
     ctx.set_user(user, Some("System User".into()));
     ctx.ext.insert(Arc::new(ServerPaths {
         apps: AppFiles::new(repo_root().join("var/apps")),
-        assets: repo_root().join("var/assets"),
+        assets: repo_root().join("var/assets").into(),
         sites: PathBuf::new(),
     }));
     Some(ctx)
 }
 
-/// Selisih pertama dua nilai JSON, termasuk urutan key objek (boot dan respons dikirim apa adanya).
+/// The first difference between two JSON values, including object key order (boot and responses are sent as is).
 fn first_diff(path: &str, a: &Json, b: &Json) -> Option<String> {
     match (a, b) {
         (Json::Object(x), Json::Object(y)) => {
@@ -78,7 +78,7 @@ fn first_diff(path: &str, a: &Json, b: &Json) -> Option<String> {
         }
         (Json::Array(x), Json::Array(y)) => {
             if x.len() != y.len() {
-                return Some(format!("{path}: panjang {} != {}", x.len(), y.len()));
+                return Some(format!("{path}: length {} != {}", x.len(), y.len()));
             }
             x.iter()
                 .zip(y)
@@ -92,10 +92,10 @@ fn first_diff(path: &str, a: &Json, b: &Json) -> Option<String> {
 }
 
 #[tokio::test]
-async fn deskviews_sama_dengan_korpus() {
+async fn deskviews_match_corpus() {
     for (file, user) in USERS {
         let Some(mut ctx) = ctx(user).await else {
-            eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+            eprintln!("KARAT_TEST_SITES is not set, skipped");
             return;
         };
         let expected = corpus(&format!("perm_deskviews_{file}.json"));
@@ -111,24 +111,24 @@ async fn deskviews_sama_dengan_korpus() {
 }
 
 #[tokio::test]
-async fn desktop_page_sama_dengan_korpus() {
+async fn desktop_page_matches_corpus() {
     for (file, user) in USERS {
         let Some(mut ctx) = ctx(user).await else {
-            eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+            eprintln!("KARAT_TEST_SITES is not set, skipped");
             return;
         };
         let expected = corpus(&format!("desktop_page_{file}.json"));
         let Json::Object(pages) = &expected["pages"] else {
-            panic!("korpus {file} tanpa pages");
+            panic!("corpus {file} without pages");
         };
         assert!(!pages.is_empty());
         for (name, exp) in pages {
             let page = json!({"name": name, "title": name, "public": 1});
             let got = desktop_page::desktop_page(&mut ctx, &page).await;
             if exp["status"] != json!(200) {
-                // Workspace privat user lain (fixture v4 `KT Private-user_limited@example.com` untuk user_perm):
+                // Private workspace of another user (fixture v4 `KT Private-user_limited@example.com` for user_perm):
                 // `desktop.py:get_desktop_page` -> `workspace.py:has_permission` False -> `frappe.throw(...,
-                // PermissionError)`; korpus merekam status dan `exc_type`.
+                // PermissionError)`; the corpus records the status and `exc_type`.
                 let err = got.expect_err(&format!("{file} {name}: oracle {}", exp["status"]));
                 assert_eq!(
                     json!(err.http_status_code()),
@@ -151,14 +151,14 @@ async fn desktop_page_sama_dengan_korpus() {
 }
 
 #[tokio::test]
-async fn is_item_allowed_per_jenis() {
+async fn is_item_allowed_per_kind() {
     let Some(mut ctx) = ctx("user_limited@example.com").await else {
-        eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+        eprintln!("KARAT_TEST_SITES is not set, skipped");
         return;
     };
     let mut nav = NavCtx::new(&ctx);
-    // `desk/utils.py:is_item_allowed`: workspace lewat get_workspaces, page lewat allowed_pages dan
-    // restricted_pages, help/url selalu, jenis lain tidak.
+    // `desk/utils.py:is_item_allowed`: workspaces through get_workspaces, pages through allowed_pages and
+    // restricted_pages, help/url always, other kinds never.
     let cases = [
         ("Build", "Workspace", true),
         ("Users", "workspace", false),
@@ -179,7 +179,7 @@ async fn is_item_allowed_per_jenis() {
             "{name} {ty}"
         );
     }
-    // Administrator: workspace tetap disaring, jenis lain selalu boleh.
+    // Administrator: workspaces are still filtered, other kinds are always allowed.
     let Some(mut admin) = self::ctx("Administrator").await else {
         return;
     };
@@ -196,18 +196,18 @@ async fn is_item_allowed_per_jenis() {
     );
 }
 
-/// Review G1 D-2: `desktop.py:get_workspaces` tanpa N+1 per halaman. Upstream membaca dokumen Workspace lewat
-/// `get_cached_doc`; Karat membaca role child semua workspace dalam satu query dan `get_blocked_modules` sekali, jadi
-/// jumlah query tidak tumbuh dengan jumlah halaman. Sisa yang per item hanya `get_shown_customization` (4 query per
-/// Custom Workspace, bukan per halaman). Sebelum perbaikan: ±10 query per halaman (`get_doc` induk + 7 child table,
-/// `blocked_modules`, `Custom Role`).
-/// Review G2 A-5: workspace bermodul kustom (`Module Def` di luar `modules.txt`) tidak menambah satu query
-/// `Module Def` per halaman; `get_module_placement` memakai `get_value(cache=True)` (sekali per modul per request).
-/// Satu workspace bermodul kustom vs semua workspace bermodul kustom lain: jumlah query sama.
+/// Review G1 D-2: `desktop.py:get_workspaces` without N+1 per page. Upstream reads Workspace documents through
+/// `get_cached_doc`; Karat reads the role children of all workspaces in one query and `get_blocked_modules` once,
+/// so the number of queries does not grow with the number of pages. The only per-item part left is
+/// `get_shown_customization` (4 queries per Custom Workspace, not per page). Before the fix: ±10 queries per page
+/// (`get_doc` of the parent + 7 child tables, `blocked_modules`, `Custom Role`). Review G2 A-5: a workspace with a
+/// custom module (a `Module Def` outside `modules.txt`) does not add one `Module Def` query per page;
+/// `get_module_placement` uses `get_value(cache=True)` (once per module per request). One workspace with a custom
+/// module vs all other workspaces with a custom module: the number of queries is the same.
 #[tokio::test]
-async fn get_workspaces_modul_kustom_tanpa_query_per_halaman() {
+async fn get_workspaces_custom_modules_without_query_per_page() {
     let Some(mut ctx) = ctx("Administrator").await else {
-        eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+        eprintln!("KARAT_TEST_SITES is not set, skipped");
         return;
     };
     NavCtx::new(&ctx).workspaces(&mut ctx).await.unwrap();
@@ -250,24 +250,24 @@ async fn get_workspaces_modul_kustom_tanpa_query_per_halaman() {
     )
     .await;
     ctx.db.rollback_and_chain().await.unwrap();
-    eprintln!("satu modul kustom {one:?}, semua {all:?}");
+    eprintln!("one custom module {one:?}, all {all:?}");
     assert!(all.2 >= 10, "{all:?}");
-    assert_eq!(one.1, 1, "Module Def dibaca sekali: {one:?}");
-    assert_eq!(all.1, 1, "Module Def dibaca sekali per modul: {all:?}");
+    assert_eq!(one.1, 1, "Module Def is read once: {one:?}");
+    assert_eq!(all.1, 1, "Module Def is read once per module: {all:?}");
     assert_eq!(
         one.0, all.0,
-        "jumlah query tumbuh dengan jumlah workspace: {one:?} vs {all:?}"
+        "the number of queries grows with the number of workspaces: {one:?} vs {all:?}"
     );
 }
 
 #[tokio::test]
-async fn get_workspaces_tanpa_query_per_halaman() {
+async fn get_workspaces_without_query_per_page() {
     for (_, user) in USERS {
         let Some(mut ctx) = ctx(user).await else {
-            eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+            eprintln!("KARAT_TEST_SITES is not set, skipped");
             return;
         };
-        // Panaskan cache situs yang tidak bergantung halaman (meta, installed_apps, domain aktif).
+        // Warm the site caches that do not depend on the page (meta, installed_apps, active domains).
         NavCtx::new(&ctx).workspaces(&mut ctx).await.unwrap();
         let mut counts = Vec::new();
         for table in ["tabWorkspace", "tabCustom Workspace"] {
@@ -299,20 +299,20 @@ async fn get_workspaces_tanpa_query_per_halaman() {
             .collect();
         let n = i64::try_from(counter.get()).unwrap();
         eprintln!(
-            "{user}: {n} query, {total} workspace, {customized} Custom Workspace, {} halaman",
+            "{user}: {n} queries, {total} workspaces, {customized} Custom Workspaces, {} pages",
             w.pages.len()
         );
         assert!(
             total >= 10,
-            "fixture v4 punya >= 10 workspace, dapat {total}"
+            "the v4 fixture has >= 10 workspaces, got {total}"
         );
-        // Domain aktif, `get_all("Workspace")`, nama Custom Workspace, role semua workspace, `block_modules`,
-        // cek `Custom Role` ber-`page`; ditambah 4 per Custom Workspace.
+        // Active domains, `get_all("Workspace")`, names of Custom Workspaces, roles of all workspaces, `block_modules`,
+        // the check for `Custom Role` with `page`; plus 4 per Custom Workspace.
         let bound = 6 + 4 * customized;
         let dump = statements.join("\n");
         assert!(
             n <= bound,
-            "{user}: {n} query > {bound} untuk {total} workspace (N+1 per halaman kembali?):\n{dump}"
+            "{user}: {n} queries > {bound} for {total} workspaces (is the N+1 per page back?):\n{dump}"
         );
         let blocked = statements
             .iter()
@@ -320,7 +320,7 @@ async fn get_workspaces_tanpa_query_per_halaman() {
             .count();
         assert!(
             blocked <= 1,
-            "{user}: block_modules dibaca {blocked} kali:\n{dump}"
+            "{user}: block_modules read {blocked} times:\n{dump}"
         );
     }
 }

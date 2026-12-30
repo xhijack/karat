@@ -1,11 +1,13 @@
-//! Handler `doc_events["*"]` bawaan frappe (`frappe/hooks.py:doc_events` 220–259) sebagai tabel no-op bersyarat
-//! (M3-D3). Setiap baris [`STAR`] menyebut path handler, `path:baris` upstream, dan syarat yang membuatnya no-op.
-//! Syarat berupa konfigurasi DB (Workflow, Assignment Rule, Flow Trigger, ...) dibaca dari hasil [`guard`] yang
-//! di-cache; syarat lain (field Attach, hook `sqlite_search`, `get_permission_log_options`) diperiksa di sini.
-//! Bila syaratnya tidak terpenuhi, handler menjawab D-4 alih-alih diam-diam melewati efek sampingnya.
+//! Frappe's built-in `doc_events["*"]` handlers (`frappe/hooks.py:doc_events` 220–259) as a table of conditional
+//! no-ops (M3-D3). Every [`STAR`] row names the handler path, the upstream `path:line`, and the condition that
+//! makes it a no-op. Conditions on DB configuration (Workflow, Assignment Rule, Flow Trigger, ...) are read from
+//! the cached [`guard`] result; other conditions (Attach fields, the `sqlite_search` hook,
+//! `get_permission_log_options`) are checked here. When its condition is not met, a handler answers with D-4
+//! instead of silently skipping its side effects.
 //!
-//! Handler didaftarkan ke registri ([`register`], dipanggil [`crate::controller::ControllerRegistry::builtin`]);
-//! [`crate::dispatch::run_method`] memanggilnya dalam urutan manifest hooks.
+//! The handlers are registered in the registry ([`register`], called by
+//! [`crate::controller::ControllerRegistry::builtin`]); [`crate::dispatch::run_method`] calls them in the order of
+//! the hooks manifest.
 
 use crate::DocState;
 use crate::controller::{ControllerRegistry, DocEventHandler, Event};
@@ -14,14 +16,14 @@ use crate::pyval;
 use karat_core::{BoxFuture, Ctx, ExcType, FrappeError, FrappeResult};
 use serde_json::Value as Json;
 
-/// Satu baris tabel handler `*`.
+/// One row of the `*` handler table.
 #[derive(Debug, Clone, Copy)]
 pub struct StarHandler {
-    /// Path bertitik di `hooks.py`.
+    /// Dotted path in `hooks.py`.
     pub path: &'static str,
-    /// `file:baris` definisi fungsi upstream (relatif paket `frappe/`).
+    /// `file:line` of the upstream function definition (relative to the `frappe/` package).
     pub upstream: &'static str,
-    /// Syarat no-op (dokumentasi).
+    /// No-op condition (documentation).
     pub noop_when: &'static str,
     pub handler: DocEventHandler,
 }
@@ -44,106 +46,137 @@ const LOG_TYPES: [&str; 14] = [
     "Console Log",
 ];
 
-/// Tabel handler `*` frappe v16.63.1.
+/// Table of the `*` handlers of frappe v16.63.1.
 pub const STAR: [StarHandler; 12] = [
     StarHandler {
         path: "frappe.flow.triggers.dispatch",
         upstream: "flow/triggers/triggers.py:20",
-        noop_when: "event di luar DOC_EVENTS, DocType Flow, atau tanpa Flow Trigger aktif (guard)",
+        noop_when: "event outside DOC_EVENTS, a Flow DocType, or no active Flow Trigger (guard)",
         handler: flow_dispatch,
     },
     StarHandler {
         path: "frappe.desk.notifications.clear_doctype_notifications",
         upstream: "desk/notifications.py:165",
-        noop_when: "DocType tidak ada di notification_config.for_doctype",
+        noop_when: "the DocType is not in notification_config.for_doctype",
         handler: clear_doctype_notifications,
     },
     StarHandler {
         path: "frappe.workflow.doctype.workflow_action.workflow_action.process_workflow_actions",
         upstream: "workflow/doctype/workflow_action/workflow_action.py:92",
-        noop_when: "tanpa Workflow aktif untuk DocType (guard)",
+        noop_when: "no active Workflow for the DocType (guard)",
         handler: process_workflow_actions,
     },
     StarHandler {
         path: "frappe.core.doctype.file.utils.attach_files_to_document",
         upstream: "core/doctype/file/utils.py:339",
-        noop_when: "tidak ada field Attach/Attach Image yang berubah dengan nilai /files, /private/files, http(s)://",
+        noop_when: "no Attach/Attach Image field changed with a value of /files, /private/files, http(s)://",
         handler: attach_files_to_document,
     },
     StarHandler {
         path: "frappe.automation.doctype.assignment_rule.assignment_rule.apply",
         upstream: "automation/doctype/assignment_rule/assignment_rule.py:278",
-        noop_when: "log_types, atau tanpa Assignment Rule aktif (guard)",
+        noop_when: "log_types, or no active Assignment Rule (guard)",
         handler: assignment_rule_apply,
     },
     StarHandler {
         path: "frappe.automation.doctype.assignment_rule.assignment_rule.update_due_date",
         upstream: "automation/doctype/assignment_rule/assignment_rule.py:378",
-        noop_when: "tanpa Assignment Rule aktif (guard)",
+        noop_when: "no active Assignment Rule (guard)",
         handler: assignment_rule_update_due_date,
     },
     StarHandler {
         path: "frappe.core.doctype.user_type.user_type.apply_permissions_for_non_standard_user_type",
         upstream: "core/doctype/user_type/user_type.py:264",
-        noop_when: "tanpa User Type non-standar (guard)",
+        noop_when: "no non-standard User Type (guard)",
         handler: apply_permissions_for_non_standard_user_type,
     },
     StarHandler {
         path: "frappe.core.doctype.permission_log.permission_log.make_perm_log",
         upstream: "core/doctype/permission_log/permission_log.py:34",
-        noop_when: "dokumen tanpa atribut get_permission_log_options",
+        noop_when: "document without the get_permission_log_options attribute",
         handler: make_perm_log,
     },
     StarHandler {
         path: "frappe.search.sqlite_search.update_doc_index",
         upstream: "search/sqlite_search.py:1954",
-        noop_when: "hook sqlite_search kosong",
+        noop_when: "the sqlite_search hook is empty",
         handler: sqlite_search_index,
     },
     StarHandler {
         path: "frappe.search.sqlite_search.delete_doc_index",
         upstream: "search/sqlite_search.py:1983",
-        noop_when: "hook sqlite_search kosong",
+        noop_when: "the sqlite_search hook is empty",
         handler: sqlite_search_index,
     },
     StarHandler {
         path: "frappe.core.doctype.attachment_queue.attachment_queue.unlink_deleted_document",
         upstream: "core/doctype/attachment_queue/attachment_queue.py:129",
-        noop_when: "meta tanpa enable_upload_first_workflow",
+        noop_when: "meta without enable_upload_first_workflow",
         handler: unlink_deleted_document,
     },
     StarHandler {
         path: "frappe.automation.doctype.milestone_tracker.milestone_tracker.evaluate_milestone",
         upstream: "automation/doctype/milestone_tracker/milestone_tracker.py:45",
-        noop_when: "log_types, atau tanpa Milestone Tracker aktif (guard)",
+        noop_when: "log_types, or no active Milestone Tracker (guard)",
         handler: evaluate_milestone,
     },
 ];
 
-/// Handler `doc_events` khusus DocType frappe (`hooks.py:doc_events` "Contact", "DocShare") yang dipagari M5 S7
-/// (plan S7 "Pagar `doc_events` DocType M5"): no-op bersyarat seperti [`STAR`]; di luar syaratnya D-4.
-pub const DOCTYPE_HANDLERS: [StarHandler; 3] = [
+/// Frappe's DocType-specific `doc_events` handlers (`hooks.py:doc_events` "Contact", "DocShare", "Event") guarded
+/// in M5 S7 (plan S7 "Pagar `doc_events` DocType M5"): conditional no-ops like [`STAR`]; outside their condition
+/// D-4.
+pub const DOCTYPE_HANDLERS: [StarHandler; 8] = [
+    StarHandler {
+        path: "frappe.cache_manager.build_domain_restricted_doctype_cache",
+        upstream: "cache_manager.py:263",
+        noop_when: "always: Karat does not read the `domain_restricted_doctypes` key (the list is computed per request)",
+        handler: build_domain_restricted_cache,
+    },
+    StarHandler {
+        path: "frappe.cache_manager.build_domain_restricted_page_cache",
+        upstream: "cache_manager.py:280",
+        noop_when: "always: Karat does not read the `domain_restricted_pages` key (the list is computed per request)",
+        handler: build_domain_restricted_cache,
+    },
     StarHandler {
         path: "frappe.integrations.doctype.google_contacts.google_contacts.insert_contacts_to_google_contacts",
         upstream: "integrations/doctype/google_contacts/google_contacts.py:213",
-        noop_when: "Google Contacts doc.google_contacts tidak ada, pulled_from_google_contacts, atau sync_with_google_contacts falsy",
+        noop_when: "Google Contacts doc.google_contacts does not exist, pulled_from_google_contacts, or sync_with_google_contacts falsy",
         handler: insert_contacts_to_google_contacts,
     },
     StarHandler {
         path: "frappe.integrations.doctype.google_contacts.google_contacts.update_contacts_to_google_contacts",
         upstream: "integrations/doctype/google_contacts/google_contacts.py:256",
-        noop_when: "Google Contacts doc.google_contacts tidak ada, modified == creation, atau sync_with_google_contacts falsy",
+        noop_when: "Google Contacts doc.google_contacts does not exist, modified == creation, or sync_with_google_contacts falsy",
         handler: update_contacts_to_google_contacts,
     },
     StarHandler {
         path: "frappe.flow.doctype.flow_session.flow_session.on_share_removed",
         upstream: "flow/doctype/flow_session/flow_session.py:466",
-        noop_when: "share_doctype bukan Flow Session",
+        noop_when: "share_doctype is not Flow Session",
         handler: flow_session_on_share_removed,
+    },
+    StarHandler {
+        path: "frappe.integrations.doctype.google_calendar.google_calendar.insert_event_in_google_calendar",
+        upstream: "integrations/doctype/google_calendar/google_calendar.py:445",
+        noop_when: "Google Calendar doc.google_calendar does not exist, pulled_from_google_calendar, or sync_with_google_calendar falsy",
+        handler: google_calendar,
+    },
+    StarHandler {
+        path: "frappe.integrations.doctype.google_calendar.google_calendar.update_event_in_google_calendar",
+        upstream: "integrations/doctype/google_calendar/google_calendar.py:509",
+        noop_when: "Google Calendar doc.google_calendar does not exist, modified == creation, or sync_with_google_calendar falsy",
+        handler: google_calendar,
+    },
+    StarHandler {
+        path: "frappe.integrations.doctype.google_calendar.google_calendar.delete_event_from_google_calendar",
+        upstream: "integrations/doctype/google_calendar/google_calendar.py:595",
+        noop_when: "Google Calendar doc.google_calendar does not exist or has no push_to_google_calendar",
+        handler: google_calendar,
     },
 ];
 
-/// Daftarkan [`STAR`] dan [`DOCTYPE_HANDLERS`] ke registri.
+/// Register [`STAR`] and [`DOCTYPE_HANDLERS`] in the registry.
 pub fn register(reg: &mut ControllerRegistry) {
     for row in STAR.into_iter().chain(DOCTYPE_HANDLERS) {
         reg.doc_event(row.path, row.handler);
@@ -152,8 +185,23 @@ pub fn register(reg: &mut ControllerRegistry) {
 
 type Out<'a> = BoxFuture<'a, FrappeResult<Option<Json>>>;
 
-/// Handler no-op selama sumber konfigurasi `src` tidak aktif untuk DocType ini.
+/// `cache_manager.py:build_domain_restricted_doctype_cache`/`..._page_cache` (`DocType.on_update`,
+/// `Page.on_update`): upstream refills the Redis keys that `desk/desk_views.py` reads; Karat computes those lists
+/// per request (`karat_desk::nav`) and does not read the keys, so there is nothing to build.
+fn build_domain_restricted_cache<'a>(
+    _ctx: &'a mut Ctx,
+    _st: &'a mut DocState,
+    _ev: Event,
+) -> Out<'a> {
+    Box::pin(async { Ok(None) })
+}
+
+/// A no-op handler while configuration source `src` is not active for this DocType or is silenced by a process flag
+/// ([`crate::dispatch::muted`]).
 async fn guarded(ctx: &mut Ctx, st: &DocState, src: Source) -> FrappeResult<Option<Json>> {
+    if crate::dispatch::muted(&ctx.flags, src) {
+        return Ok(None);
+    }
     let doctype = st.doc.doctype.clone();
     let config = guard::active_config(ctx, &doctype).await?;
     if config.has(src) {
@@ -184,7 +232,7 @@ fn flow_dispatch<'a>(ctx: &'a mut Ctx, st: &'a mut DocState, ev: Event) -> Out<'
     })
 }
 
-/// `frappe.core.notifications.get_notification_config` (satu-satunya `notification_config` frappe).
+/// `frappe.core.notifications.get_notification_config` (frappe's only `notification_config`).
 const NOTIFICATION_FOR_DOCTYPE: [&str; 5] = [
     "Error Log",
     "Communication",
@@ -193,9 +241,10 @@ const NOTIFICATION_FOR_DOCTYPE: [&str; 5] = [
     "Workflow Action",
 ];
 
-/// `desk/notifications.py:get_filters_for(doctype)` (234-238) atas `get_notification_config()` frappe
-/// (`frappe/core/notifications.py` 7-16): filter "open" per DocType; nilai string (nama fungsi) -> None. Hook
-/// `notification_config` app lain (digabung upstream) dijawab D-4. Dipakai `get_open_count` (M5 S7).
+/// `desk/notifications.py:get_filters_for(doctype)` (234-238) over frappe's `get_notification_config()`
+/// (`frappe/core/notifications.py` 7-16): the "open" filter per DocType; a string value (function name) -> None. A
+/// `notification_config` hook of another app (merged upstream) is answered with D-4. Used by `get_open_count` (M5
+/// S7).
 pub async fn notification_filters_for(
     ctx: &mut Ctx,
     doctype: &str,
@@ -206,9 +255,9 @@ pub async fn notification_filters_for(
         .into_iter()
         .any(|p| p != "frappe.core.notifications.get_notification_config")
     {
-        // STUB S-DOC-12: `notification_config` app lain (`get_notification_config` menggabungkan hook semua app).
+        // STUB S-DOC-12: `notification_config` of another app (`get_notification_config` merges the hooks of all apps).
         return Err(FrappeError::not_implemented(format!(
-            "get_filters_for {doctype}: notification_config app lain"
+            "get_filters_for {doctype}: notification_config of another app"
         )));
     }
     Ok(match doctype {
@@ -217,22 +266,18 @@ pub async fn notification_filters_for(
             Some(serde_json::json!({"status": "Open", "communication_type": "Communication"}))
         }
         "Workflow Action" => Some(serde_json::json!({"status": "Open"})),
-        // ToDo/Event: nama fungsi (`get_things_todo`, `get_todays_events`) -> None; DocType lain: `{}` -> falsy.
+        // ToDo/Event: a function name (`get_things_todo`, `get_todays_events`) -> None; other DocTypes: `{}` -> falsy.
         _ => None,
     }
     .and_then(|v| v.as_object().cloned()))
 }
 
-/// DocType `for_doctype` yang cabang `delete_notification_count_for`-nya di-port (G3, permintaan 1 S9: insert Error Log
-/// aksi massal K-2; M5 S7: ToDo, pagar `doc_events` DocType M5). Communication, Event, dan Workflow Action tetap D-4
-/// S-DOC-12 (controller M6).
-const NOTIFICATION_COUNT_PORTED: [&str; 2] = ["Error Log", "ToDo"];
-
-/// `desk/notifications.py:clear_doctype_notifications` (165-176): DocType di `get_notification_config().for_doctype`
-/// -> `delete_notification_count_for` (161-162) = `frappe.cache.delete_key("notification_count:<dt>")`, kunci yang
-/// ditulis `get_notification_info` (M5 S14) per grup [`karat_core::cache::NOTIFICATION_COUNT_GROUPS`]. Saringan
-/// `subscribed_documents` (`get_notification_config` user sesi) upstream hanya menentukan apakah kunci dihapus; Karat
-/// menghapusnya untuk DocType [`NOTIFICATION_COUNT_PORTED`] tanpa melihat langganan (hanya lebih segar).
+/// `desk/notifications.py:clear_doctype_notifications` (165-176): a DocType in
+/// `get_notification_config().for_doctype` -> `delete_notification_count_for` (161-162) =
+/// `frappe.cache.delete_key("notification_count:<dt>")`, the key that `get_notification_info` (M5 S14) writes per
+/// group in [`karat_core::cache::NOTIFICATION_COUNT_GROUPS`]. Upstream's `subscribed_documents` filter
+/// (`get_notification_config` of the session user) only decides whether the key is deleted; Karat deletes it for
+/// DocTypes in [`NOTIFICATION_FOR_DOCTYPE`] regardless of the subscription (only fresher).
 fn clear_doctype_notifications<'a>(ctx: &'a mut Ctx, st: &'a mut DocState, _ev: Event) -> Out<'a> {
     Box::pin(async move {
         let hooks = guard::hooks(ctx).await?;
@@ -241,14 +286,13 @@ fn clear_doctype_notifications<'a>(ctx: &'a mut Ctx, st: &'a mut DocState, _ev: 
             .into_iter()
             .any(|p| p != "frappe.core.notifications.get_notification_config");
         let doctype = st.doc.doctype.as_str();
-        if !foreign && NOTIFICATION_COUNT_PORTED.contains(&doctype) {
+        if !foreign && NOTIFICATION_FOR_DOCTYPE.contains(&doctype) {
             let key = format!("notification_count:{doctype}");
-            ctx.site.cache.delete(&[key.as_str()]).await?;
+            crate::cache_keys::delete(ctx, &[key.as_str()]).await?;
             return Ok(None);
         }
-        if foreign || NOTIFICATION_FOR_DOCTYPE.contains(&doctype) {
-            // STUB S-DOC-12: `delete_notification_count_for` (Redis `notification_count:<dt>`) dan
-            // `notification_config` app lain.
+        if foreign {
+            // STUB S-DOC-12: `notification_config` of another app.
             return Err(FrappeError::not_implemented(format!(
                 "clear_doctype_notifications {}",
                 st.doc.doctype
@@ -258,8 +302,11 @@ fn clear_doctype_notifications<'a>(ctx: &'a mut Ctx, st: &'a mut DocState, _ev: 
     })
 }
 
-fn process_workflow_actions<'a>(ctx: &'a mut Ctx, st: &'a mut DocState, _ev: Event) -> Out<'a> {
-    Box::pin(async move { guarded(ctx, st, Source::Workflow).await })
+fn process_workflow_actions<'a>(ctx: &'a mut Ctx, st: &'a mut DocState, ev: Event) -> Out<'a> {
+    Box::pin(async move {
+        crate::workflow::action::process_workflow_actions(ctx, st, ev).await?;
+        Ok(None)
+    })
 }
 
 /// `attach_files_to_document` (`core/doctype/file/utils.py` 339–405): [`crate::file::attach`].
@@ -284,7 +331,13 @@ fn assignment_rule_update_due_date<'a>(
     st: &'a mut DocState,
     _ev: Event,
 ) -> Out<'a> {
-    Box::pin(async move { guarded(ctx, st, Source::AssignmentRule).await })
+    Box::pin(async move {
+        // `assignment_rule.py:update_due_date` 380-389 (`in_patch`, `in_install`, `in_setup_wizard`: `guarded`).
+        if ctx.flags.in_migrate || ctx.flags.in_import {
+            return Ok(None);
+        }
+        guarded(ctx, st, Source::AssignmentRule).await
+    })
 }
 
 fn apply_permissions_for_non_standard_user_type<'a>(
@@ -295,10 +348,11 @@ fn apply_permissions_for_non_standard_user_type<'a>(
     Box::pin(async move { guarded(ctx, st, Source::UserType).await })
 }
 
-/// `make_perm_log` (`permission_log.py` 34-40, `on_update` dan `after_delete`): `hasattr(doc,
-/// "get_permission_log_options")`. Key klien bernama sama ada di `__dict__`, jadi `hasattr` benar dan pemanggilannya
-/// `TypeError`. Kelas controller Rust -> [`crate::perm_log::make_perm_log`]; kelas inti tanpa controller Rust yang
-/// punya method itu (manifest `perm_log`) atau kelas dasar lain: D-4.
+/// `make_perm_log` (`permission_log.py` 34-40, `on_update` and `after_delete`):
+/// `hasattr(doc, "get_permission_log_options")`. A client key with the same name is in `__dict__`, so `hasattr` is
+/// true and calling it is a `TypeError`. A Rust controller class -> [`crate::perm_log::make_perm_log`]; a core
+/// class without a Rust controller that has the method (`perm_log` in the manifest) or another base class: D-4.
+/// During app installation and migration `insert_perm_log` (50-52) writes nothing for any DocType.
 fn make_perm_log<'a>(ctx: &'a mut Ctx, st: &'a mut DocState, ev: Event) -> Out<'a> {
     Box::pin(async move {
         if let Some(v) = st.doc.fields.get("get_permission_log_options") {
@@ -307,8 +361,11 @@ fn make_perm_log<'a>(ctx: &'a mut Ctx, st: &'a mut DocState, ev: Event) -> Out<'
                 format!("'{}' object is not callable", pyval::py_type_name(v)),
             ));
         }
-        // Kelas controller Rust: `get_permission_log_options` lewat `DocController::perm_log_options` (Report K-1;
-        // controller M5 lain), jalur umum `crate::perm_log` (M5 S7).
+        if ctx.flags.in_install.is_some() || ctx.flags.in_migrate {
+            return Ok(None);
+        }
+        // Rust controller class: `get_permission_log_options` through `DocController::perm_log_options` (Report K-1;
+        // other M5 controllers), the general path `crate::perm_log` (M5 S7).
         if crate::perm_log::make_perm_log(ctx, st, ev).await? {
             return Ok(None);
         }
@@ -317,7 +374,7 @@ fn make_perm_log<'a>(ctx: &'a mut Ctx, st: &'a mut DocState, ev: Event) -> Out<'
             .get(&st.doc.doctype)
             .is_some_and(|c| c.perm_log || c.bases.iter().any(|b| b != "Document"))
         {
-            // STUB S-DOC-12: Permission Log untuk DocType inti (`get_permission_log_options`).
+            // STUB S-DOC-12: Permission Log for a core DocType (`get_permission_log_options`).
             return Err(FrappeError::not_implemented(format!(
                 "make_perm_log {}",
                 st.doc.doctype
@@ -327,8 +384,8 @@ fn make_perm_log<'a>(ctx: &'a mut Ctx, st: &'a mut DocState, ev: Event) -> Out<'
     })
 }
 
-/// `frappe.db.exists("Google Contacts", {"name": doc.google_contacts})`: nilai None/kosong tidak pernah cocok (`name`
-/// tidak pernah NULL/kosong), jadi tanpa query; selain itu satu `SELECT` baca saja.
+/// `frappe.db.exists("Google Contacts", {"name": doc.google_contacts})`: a None/empty value never matches (`name`
+/// is never NULL/empty), so no query; otherwise one read-only `SELECT`.
 async fn google_contacts_exists(ctx: &mut Ctx, st: &DocState) -> FrappeResult<bool> {
     let Some(name) = st
         .doc
@@ -347,9 +404,9 @@ async fn google_contacts_exists(ctx: &mut Ctx, st: &DocState) -> FrappeResult<bo
     Ok(!rows.is_empty())
 }
 
-/// `google_contacts.py:insert_contacts_to_google_contacts` (213-253): keluar bila `not exists(Google Contacts) or
-/// doc.pulled_from_google_contacts or not doc.sync_with_google_contacts`; selain itu sinkron ke Google API (D-4).
-/// Tanpa pagar ini job `create_contact` sesudah setiap insert User gagal D-4 di worker (plan S7).
+/// `google_contacts.py:insert_contacts_to_google_contacts` (213-253): returns when `not exists(Google Contacts) or
+/// doc.pulled_from_google_contacts or not doc.sync_with_google_contacts`; otherwise syncs to the Google API (D-4).
+/// Without this guard the job `create_contact` after every User insert fails with D-4 in the worker (plan S7).
 fn insert_contacts_to_google_contacts<'a>(
     ctx: &'a mut Ctx,
     st: &'a mut DocState,
@@ -362,15 +419,15 @@ fn insert_contacts_to_google_contacts<'a>(
         {
             return Ok(None);
         }
-        // STUB S-DOC-12: sinkron Contact ke Google Contacts (googleapiclient `people().createContact`).
+        // STUB S-DOC-12: sync of a Contact to Google Contacts (googleapiclient `people().createContact`).
         Err(FrappeError::not_implemented(
-            "insert_contacts_to_google_contacts (sinkron Google Contacts)",
+            "insert_contacts_to_google_contacts (Google Contacts sync)",
         ))
     })
 }
 
-/// `google_contacts.py:update_contacts_to_google_contacts` (256-300): keluar bila `not exists(Google Contacts) or
-/// doc.modified == doc.creation or not doc.sync_with_google_contacts`; selain itu sinkron (D-4).
+/// `google_contacts.py:update_contacts_to_google_contacts` (256-300): returns when `not exists(Google Contacts) or
+/// doc.modified == doc.creation or not doc.sync_with_google_contacts`; otherwise syncs (D-4).
 fn update_contacts_to_google_contacts<'a>(
     ctx: &'a mut Ctx,
     st: &'a mut DocState,
@@ -384,15 +441,55 @@ fn update_contacts_to_google_contacts<'a>(
         {
             return Ok(None);
         }
-        // STUB S-DOC-12: sinkron Contact ke Google Contacts (googleapiclient `people().updateContact`).
+        // STUB S-DOC-12: sync of a Contact to Google Contacts (googleapiclient `people().updateContact`).
         Err(FrappeError::not_implemented(
-            "update_contacts_to_google_contacts (sinkron Google Contacts)",
+            "update_contacts_to_google_contacts (Google Contacts sync)",
         ))
     })
 }
 
-/// `flow_session.py:on_share_removed` (466-469): hanya untuk DocShare atas `Flow Session` (`recheck_live_access`,
-/// relay realtime Flow); selain itu no-op.
+/// `google_calendar.py:insert_event_in_google_calendar`, `update_event_in_google_calendar`, and
+/// `delete_event_from_google_calendar`: only the branch without sync.
+fn google_calendar<'a>(ctx: &'a mut Ctx, st: &'a mut DocState, ev: Event) -> Out<'a> {
+    Box::pin(async move {
+        let synced = match ev {
+            Event::OnTrash => true,
+            Event::AfterInsert => {
+                dispatch_flag(st, "sync_with_google_calendar")
+                    && !dispatch_flag(st, "pulled_from_google_calendar")
+            }
+            _ => {
+                dispatch_flag(st, "sync_with_google_calendar")
+                    && st.doc.get("modified") != st.doc.get("creation")
+            }
+        };
+        let Some(calendar) = st.doc.get("google_calendar").filter(|v| pyval::truthy(v)) else {
+            return Ok(None);
+        };
+        if !synced {
+            return Ok(None);
+        }
+        let push = match ev {
+            Event::OnTrash => " AND `push_to_google_calendar`=1",
+            _ => "",
+        };
+        let sql = format!("SELECT `name` FROM `tabGoogle Calendar` WHERE `name`=?{push} LIMIT 1");
+        let calendar = calendar.clone();
+        if karat_db::sql(&mut ctx.db, &sql, &[calendar])
+            .await?
+            .is_empty()
+        {
+            return Ok(None);
+        }
+        // STUB S-DOC-12: sync of an Event to Google Calendar (googleapiclient `events()`).
+        Err(FrappeError::not_implemented(
+            "Event sync to Google Calendar",
+        ))
+    })
+}
+
+/// `flow_session.py:on_share_removed` (466-469): only for a DocShare on `Flow Session` (`recheck_live_access`,
+/// Flow realtime relay); otherwise a no-op.
 fn flow_session_on_share_removed<'a>(
     _ctx: &'a mut Ctx,
     st: &'a mut DocState,
@@ -404,7 +501,8 @@ fn flow_session_on_share_removed<'a>(
             .get("share_doctype")
             .is_some_and(|v| pyval::as_str(v) == Some("Flow Session"));
         if is_flow {
-            // STUB S-DOC-08: `recheck_live_access` relay Flow Session (Flow Permanen (SPEC.md:73), non-goal Studio/Flow).
+            // STUB S-DOC-08: `recheck_live_access` of the Flow Session relay (Flow is Permanen (SPEC.md:73), a
+            // Studio/Flow non-goal).
             return Err(FrappeError::not_implemented(
                 "on_share_removed Flow Session (recheck_live_access)",
             ));
@@ -422,7 +520,7 @@ fn sqlite_search_index<'a>(ctx: &'a mut Ctx, st: &'a mut DocState, _ev: Event) -
     Box::pin(async move {
         let hooks = guard::hooks(ctx).await?;
         if !hooks.list("sqlite_search").is_empty() {
-            // STUB S-DOC-08: indeks SQLite search (hook `sqlite_search` app).
+            // STUB S-DOC-08: SQLite search index (the `sqlite_search` hook of an app).
             return Err(FrappeError::not_implemented(format!(
                 "sqlite_search {}",
                 st.doc.doctype
@@ -459,9 +557,9 @@ mod tests {
     use super::*;
     use std::collections::HashSet;
 
-    /// Setiap path `*` di hooks frappe punya baris, dan tidak ada baris ganda.
+    /// Every `*` path in frappe's hooks has a row, and there are no duplicate rows.
     #[test]
-    fn tabel_lengkap_dan_unik() {
+    fn table_is_complete_and_unique() {
         let mut seen = HashSet::new();
         for row in STAR {
             assert!(seen.insert(row.path), "{}", row.path);
@@ -472,7 +570,7 @@ mod tests {
         for row in STAR {
             assert!(reg.doc_event_handler(row.path).is_some(), "{}", row.path);
         }
-        // Sama dengan manifest hooks frappe (D-12): setiap path di `doc_events["*"]` ada di tabel dan sebaliknya.
+        // Same as frappe's hooks manifest (D-12): every path in `doc_events["*"]` is in the table and vice versa.
         let hooks = karat_sdk::hooks::app_hooks("frappe").expect("hooks frappe");
         let star = hooks
             .dict("doc_events")
@@ -490,7 +588,7 @@ mod tests {
             paths.extend(items);
         }
         assert_eq!(paths, seen);
-        // Handler khusus DocType: path ada di `doc_events[<DocType>]` frappe.
+        // DocType-specific handlers: the path is in frappe's `doc_events[<DocType>]`.
         let all = hooks.dict("doc_events").expect("doc_events");
         for row in DOCTYPE_HANDLERS {
             assert!(reg.doc_event_handler(row.path).is_some(), "{}", row.path);
@@ -510,7 +608,7 @@ mod tests {
         }
     }
 
-    /// Ctx uji atas DB pribadi (`KARAT_TEST_SITES`) sebagai Administrator; `None` bila env tidak ada.
+    /// Test Ctx on a private DB (`KARAT_TEST_SITES`) as Administrator; `None` when the env is not set.
     async fn db_ctx() -> Option<Ctx> {
         let sites = std::env::var("KARAT_TEST_SITES").ok()?;
         let sites = karat_db::Sites::new(std::path::PathBuf::from(sites));
@@ -541,14 +639,14 @@ mod tests {
     fn d4(r: FrappeResult<Option<Json>>) -> String {
         match r {
             Err(e) if e.exc == ExcType::NotImplementedError => e.message.clone(),
-            other => panic!("harus D-4: {other:?}"),
+            other => panic!("must be D-4: {other:?}"),
         }
     }
 
-    /// Pagar ToDo (`desk/notifications.py:clear_doctype_notifications` -> `delete_notification_count_for`): kunci
-    /// `notification_count:ToDo` site dihapus, tanpa D-4 (insert/simpan/hapus/rename ToDo).
+    /// ToDo guard (`desk/notifications.py:clear_doctype_notifications` -> `delete_notification_count_for`): the site
+    /// key `notification_count:ToDo` is deleted, without D-4 (insert/save/delete/rename of ToDo).
     #[tokio::test]
-    async fn todo_notification_count_dihapus() {
+    async fn todo_notification_count_deleted() {
         let Some(mut ctx) = db_ctx().await else {
             return;
         };
@@ -565,19 +663,14 @@ mod tests {
             assert!(matches!(out, Ok(None)), "{ev:?}: {out:?}");
         }
         assert!(!ctx.site.cache.exists(key).await.expect("exists"));
-        // Communication tetap D-4 (controller M6).
-        let mut st = state(&mut ctx, "Communication", &[]).await;
-        assert!(
-            d4(clear_doctype_notifications(&mut ctx, &mut st, Event::OnUpdate).await)
-                .contains("Communication")
-        );
     }
 
-    /// Pagar Google Contacts (`google_contacts.py:insert_contacts_to_google_contacts`/`update_...`): no-op tanpa
-    /// Google Contacts yang ada, bila `pulled_from_google_contacts`, bila `modified == creation` (update), atau tanpa
-    /// `sync_with_google_contacts`; selain itu D-4. Baris Google Contacts uji di transaksi yang di-rollback.
+    /// Google Contacts guard (`google_contacts.py:insert_contacts_to_google_contacts`/`update_...`): a no-op without an
+    /// existing Google Contacts, with `pulled_from_google_contacts`, with `modified == creation` (update), or without
+    /// `sync_with_google_contacts`; otherwise D-4. The test Google Contacts row lives in a transaction that is rolled
+    /// back.
     #[tokio::test]
-    async fn google_contacts_no_op_bersyarat() {
+    async fn google_contacts_conditional_no_op() {
         let Some(mut ctx) = db_ctx().await else {
             return;
         };
@@ -591,7 +684,7 @@ mod tests {
             update_contacts_to_google_contacts(&mut ctx, &mut plain, Event::OnUpdate).await,
             Ok(None)
         ));
-        // Google Contacts tidak ada: no-op walau sync menyala.
+        // Google Contacts does not exist: a no-op even when sync is on.
         let mut missing = state(
             &mut ctx,
             "Contact",
@@ -628,7 +721,7 @@ mod tests {
             d4(insert_contacts_to_google_contacts(&mut ctx, &mut synced, Event::AfterInsert).await)
                 .contains("Google Contacts")
         );
-        // update: modified == creation (insert) -> no-op; sesudahnya D-4.
+        // update: modified == creation (insert) -> no-op; afterwards D-4.
         assert!(matches!(
             update_contacts_to_google_contacts(&mut ctx, &mut synced, Event::OnUpdate).await,
             Ok(None)
@@ -653,7 +746,8 @@ mod tests {
         ctx.db.rollback_and_chain().await.expect("rollback");
     }
 
-    /// Pagar Flow Session (`flow_session.py:on_share_removed`): hapus DocShare selain Flow Session no-op.
+    /// Flow Session guard (`flow_session.py:on_share_removed`): deleting a DocShare of anything but Flow Session is a
+    /// no-op.
     #[tokio::test]
     async fn flow_session_share_removed() {
         let Some(mut ctx) = db_ctx().await else {

@@ -1,0 +1,409 @@
+# DEV-80 (K-M6-32): a chain of 30 Files, each attached to the previous File, longer than Karat's limit
+# (`karat_core::ctx::MAX_NESTED`). Reading its end as another user follows the chain through `has_permission`, and
+# deleting its start follows it through `utils/file_manager.py:remove_all`. Upstream only stops at Python's recursion
+# depth (measured: a delete passes with 318 Files, `RecursionError` at 321); Karat answers 500 `RecursionError` earlier,
+# cancels its transaction, and stays alive. A shorter chain is exactly the same. The final DB content differs because of
+# the delete, so dbdiff is turned off with that reference.
+name: write/file/nested_chain
+milestone: M6
+isolation: reset
+db_diff: { mode: "off", deviation: DEV-80 }
+full_dbdiff:
+  isolate: DEV-80
+  reason: >-
+    deleting the chain with DEV-80 is rolled back by Karat, so the tabFile rows of that chain disappear only on
+    the oracle, together with their tabDeleted Document and tabComment rows
+headers:
+  Accept: "application/json"
+  Authorization: "token ktlimitedkey001:ktlimitedsec001"
+steps:
+  - name: File 1
+    request:
+      method: POST
+      path: /api/method/upload_file
+      multipart:
+        files:
+          - { field: file, filename: "kt6-rantai-01.txt", content: "kt6-rantai-01 ${run_id}\n", content_type: text/plain }
+        fields: { is_private: 1 }
+    expect_same: [status, body]
+    capture: { f1: body.message.name }
+
+  - name: File 2
+    request:
+      method: POST
+      path: /api/method/upload_file
+      multipart:
+        files:
+          - { field: file, filename: "kt6-rantai-02.txt", content: "kt6-rantai-02 ${run_id}\n", content_type: text/plain }
+        fields: { doctype: File, docname: "${f1}", is_private: 1 }
+    expect_same: [status, body]
+    capture: { f2: body.message.name }
+
+  - name: File 3
+    request:
+      method: POST
+      path: /api/method/upload_file
+      multipart:
+        files:
+          - { field: file, filename: "kt6-rantai-03.txt", content: "kt6-rantai-03 ${run_id}\n", content_type: text/plain }
+        fields: { doctype: File, docname: "${f2}", is_private: 1 }
+    expect_same: [status, body]
+    capture: { f3: body.message.name }
+
+  - name: File 4
+    request:
+      method: POST
+      path: /api/method/upload_file
+      multipart:
+        files:
+          - { field: file, filename: "kt6-rantai-04.txt", content: "kt6-rantai-04 ${run_id}\n", content_type: text/plain }
+        fields: { doctype: File, docname: "${f3}", is_private: 1 }
+    expect_same: [status, body]
+    capture: { f4: body.message.name }
+
+  - name: File 5
+    request:
+      method: POST
+      path: /api/method/upload_file
+      multipart:
+        files:
+          - { field: file, filename: "kt6-rantai-05.txt", content: "kt6-rantai-05 ${run_id}\n", content_type: text/plain }
+        fields: { doctype: File, docname: "${f4}", is_private: 1 }
+    expect_same: [status, body]
+    capture: { f5: body.message.name }
+
+  - name: File 6
+    request:
+      method: POST
+      path: /api/method/upload_file
+      multipart:
+        files:
+          - { field: file, filename: "kt6-rantai-06.txt", content: "kt6-rantai-06 ${run_id}\n", content_type: text/plain }
+        fields: { doctype: File, docname: "${f5}", is_private: 1 }
+    expect_same: [status, body]
+    capture: { f6: body.message.name }
+
+  - name: File 7
+    request:
+      method: POST
+      path: /api/method/upload_file
+      multipart:
+        files:
+          - { field: file, filename: "kt6-rantai-07.txt", content: "kt6-rantai-07 ${run_id}\n", content_type: text/plain }
+        fields: { doctype: File, docname: "${f6}", is_private: 1 }
+    expect_same: [status, body]
+    capture: { f7: body.message.name }
+
+  - name: File 8
+    request:
+      method: POST
+      path: /api/method/upload_file
+      multipart:
+        files:
+          - { field: file, filename: "kt6-rantai-08.txt", content: "kt6-rantai-08 ${run_id}\n", content_type: text/plain }
+        fields: { doctype: File, docname: "${f7}", is_private: 1 }
+    expect_same: [status, body]
+    capture: { f8: body.message.name }
+
+  - name: File 9
+    request:
+      method: POST
+      path: /api/method/upload_file
+      multipart:
+        files:
+          - { field: file, filename: "kt6-rantai-09.txt", content: "kt6-rantai-09 ${run_id}\n", content_type: text/plain }
+        fields: { doctype: File, docname: "${f8}", is_private: 1 }
+    expect_same: [status, body]
+    capture: { f9: body.message.name }
+
+  - name: File 10
+    request:
+      method: POST
+      path: /api/method/upload_file
+      multipart:
+        files:
+          - { field: file, filename: "kt6-rantai-10.txt", content: "kt6-rantai-10 ${run_id}\n", content_type: text/plain }
+        fields: { doctype: File, docname: "${f9}", is_private: 1 }
+    expect_same: [status, body]
+    capture: { f10: body.message.name }
+
+  - name: File 11
+    request:
+      method: POST
+      path: /api/method/upload_file
+      multipart:
+        files:
+          - { field: file, filename: "kt6-rantai-11.txt", content: "kt6-rantai-11 ${run_id}\n", content_type: text/plain }
+        fields: { doctype: File, docname: "${f10}", is_private: 1 }
+    expect_same: [status, body]
+    capture: { f11: body.message.name }
+
+  - name: File 12
+    request:
+      method: POST
+      path: /api/method/upload_file
+      multipart:
+        files:
+          - { field: file, filename: "kt6-rantai-12.txt", content: "kt6-rantai-12 ${run_id}\n", content_type: text/plain }
+        fields: { doctype: File, docname: "${f11}", is_private: 1 }
+    expect_same: [status, body]
+    capture: { f12: body.message.name }
+
+  - name: File 13
+    request:
+      method: POST
+      path: /api/method/upload_file
+      multipart:
+        files:
+          - { field: file, filename: "kt6-rantai-13.txt", content: "kt6-rantai-13 ${run_id}\n", content_type: text/plain }
+        fields: { doctype: File, docname: "${f12}", is_private: 1 }
+    expect_same: [status, body]
+    capture: { f13: body.message.name }
+
+  - name: File 14
+    request:
+      method: POST
+      path: /api/method/upload_file
+      multipart:
+        files:
+          - { field: file, filename: "kt6-rantai-14.txt", content: "kt6-rantai-14 ${run_id}\n", content_type: text/plain }
+        fields: { doctype: File, docname: "${f13}", is_private: 1 }
+    expect_same: [status, body]
+    capture: { f14: body.message.name }
+
+  - name: File 15
+    request:
+      method: POST
+      path: /api/method/upload_file
+      multipart:
+        files:
+          - { field: file, filename: "kt6-rantai-15.txt", content: "kt6-rantai-15 ${run_id}\n", content_type: text/plain }
+        fields: { doctype: File, docname: "${f14}", is_private: 1 }
+    expect_same: [status, body]
+    capture: { f15: body.message.name }
+
+  - name: File 16
+    request:
+      method: POST
+      path: /api/method/upload_file
+      multipart:
+        files:
+          - { field: file, filename: "kt6-rantai-16.txt", content: "kt6-rantai-16 ${run_id}\n", content_type: text/plain }
+        fields: { doctype: File, docname: "${f15}", is_private: 1 }
+    expect_same: [status, body]
+    capture: { f16: body.message.name }
+
+  - name: File 17
+    request:
+      method: POST
+      path: /api/method/upload_file
+      multipart:
+        files:
+          - { field: file, filename: "kt6-rantai-17.txt", content: "kt6-rantai-17 ${run_id}\n", content_type: text/plain }
+        fields: { doctype: File, docname: "${f16}", is_private: 1 }
+    expect_same: [status, body]
+    capture: { f17: body.message.name }
+
+  - name: File 18
+    request:
+      method: POST
+      path: /api/method/upload_file
+      multipart:
+        files:
+          - { field: file, filename: "kt6-rantai-18.txt", content: "kt6-rantai-18 ${run_id}\n", content_type: text/plain }
+        fields: { doctype: File, docname: "${f17}", is_private: 1 }
+    expect_same: [status, body]
+    capture: { f18: body.message.name }
+
+  - name: File 19
+    request:
+      method: POST
+      path: /api/method/upload_file
+      multipart:
+        files:
+          - { field: file, filename: "kt6-rantai-19.txt", content: "kt6-rantai-19 ${run_id}\n", content_type: text/plain }
+        fields: { doctype: File, docname: "${f18}", is_private: 1 }
+    expect_same: [status, body]
+    capture: { f19: body.message.name }
+
+  - name: File 20
+    request:
+      method: POST
+      path: /api/method/upload_file
+      multipart:
+        files:
+          - { field: file, filename: "kt6-rantai-20.txt", content: "kt6-rantai-20 ${run_id}\n", content_type: text/plain }
+        fields: { doctype: File, docname: "${f19}", is_private: 1 }
+    expect_same: [status, body]
+    capture: { f20: body.message.name }
+
+  - name: File 21
+    request:
+      method: POST
+      path: /api/method/upload_file
+      multipart:
+        files:
+          - { field: file, filename: "kt6-rantai-21.txt", content: "kt6-rantai-21 ${run_id}\n", content_type: text/plain }
+        fields: { doctype: File, docname: "${f20}", is_private: 1 }
+    expect_same: [status, body]
+    capture: { f21: body.message.name }
+
+  - name: File 22
+    request:
+      method: POST
+      path: /api/method/upload_file
+      multipart:
+        files:
+          - { field: file, filename: "kt6-rantai-22.txt", content: "kt6-rantai-22 ${run_id}\n", content_type: text/plain }
+        fields: { doctype: File, docname: "${f21}", is_private: 1 }
+    expect_same: [status, body]
+    capture: { f22: body.message.name }
+
+  - name: File 23
+    request:
+      method: POST
+      path: /api/method/upload_file
+      multipart:
+        files:
+          - { field: file, filename: "kt6-rantai-23.txt", content: "kt6-rantai-23 ${run_id}\n", content_type: text/plain }
+        fields: { doctype: File, docname: "${f22}", is_private: 1 }
+    expect_same: [status, body]
+    capture: { f23: body.message.name }
+
+  - name: File 24
+    request:
+      method: POST
+      path: /api/method/upload_file
+      multipart:
+        files:
+          - { field: file, filename: "kt6-rantai-24.txt", content: "kt6-rantai-24 ${run_id}\n", content_type: text/plain }
+        fields: { doctype: File, docname: "${f23}", is_private: 1 }
+    expect_same: [status, body]
+    capture: { f24: body.message.name }
+
+  - name: File 25
+    request:
+      method: POST
+      path: /api/method/upload_file
+      multipart:
+        files:
+          - { field: file, filename: "kt6-rantai-25.txt", content: "kt6-rantai-25 ${run_id}\n", content_type: text/plain }
+        fields: { doctype: File, docname: "${f24}", is_private: 1 }
+    expect_same: [status, body]
+    capture: { f25: body.message.name }
+
+  - name: File 26
+    request:
+      method: POST
+      path: /api/method/upload_file
+      multipart:
+        files:
+          - { field: file, filename: "kt6-rantai-26.txt", content: "kt6-rantai-26 ${run_id}\n", content_type: text/plain }
+        fields: { doctype: File, docname: "${f25}", is_private: 1 }
+    expect_same: [status, body]
+    capture: { f26: body.message.name }
+
+  - name: File 27
+    request:
+      method: POST
+      path: /api/method/upload_file
+      multipart:
+        files:
+          - { field: file, filename: "kt6-rantai-27.txt", content: "kt6-rantai-27 ${run_id}\n", content_type: text/plain }
+        fields: { doctype: File, docname: "${f26}", is_private: 1 }
+    expect_same: [status, body]
+    capture: { f27: body.message.name }
+
+  - name: File 28
+    request:
+      method: POST
+      path: /api/method/upload_file
+      multipart:
+        files:
+          - { field: file, filename: "kt6-rantai-28.txt", content: "kt6-rantai-28 ${run_id}\n", content_type: text/plain }
+        fields: { doctype: File, docname: "${f27}", is_private: 1 }
+    expect_same: [status, body]
+    capture: { f28: body.message.name }
+
+  - name: File 29
+    request:
+      method: POST
+      path: /api/method/upload_file
+      multipart:
+        files:
+          - { field: file, filename: "kt6-rantai-29.txt", content: "kt6-rantai-29 ${run_id}\n", content_type: text/plain }
+        fields: { doctype: File, docname: "${f28}", is_private: 1 }
+    expect_same: [status, body]
+    capture: { f29: body.message.name }
+
+  - name: File 30
+    request:
+      method: POST
+      path: /api/method/upload_file
+      multipart:
+        files:
+          - { field: file, filename: "kt6-rantai-30.txt", content: "kt6-rantai-30 ${run_id}\n", content_type: text/plain }
+        fields: { doctype: File, docname: "${f29}", is_private: 1 }
+    expect_same: [status, body]
+    capture: { f30: body.message.name }
+
+  - name: another user reads the 10th File
+    request:
+      method: GET
+      path: "/api/resource/File/${f10}"
+      headers: { Authorization: "token ktsysmgrkey0001:ktsysmgrsec0001" }
+    expect_same: [status, headers.content-type, body]
+
+  - name: another user reads the 30th File (DEV-80)
+    request:
+      method: GET
+      path: "/api/resource/File/${f30}"
+      headers: { Authorization: "token ktsysmgrkey0001:ktsysmgrsec0001" }
+    expect_same: [status, headers.content-type, body]
+    deviation: DEV-80
+
+  - name: the server still responds after the permission check
+    request:
+      method: GET
+      path: "/api/method/frappe.auth.get_logged_user"
+    expect_same: [status, body]
+
+  - name: delete the first File with its chain (DEV-80)
+    request: { method: DELETE, path: "/api/resource/File/${f1}" }
+    expect_same: [status, body]
+    deviation: DEV-80
+
+  - name: the server still responds after the delete
+    request:
+      method: GET
+      path: "/api/method/frappe.auth.get_logged_user"
+    expect_same: [status, body]
+
+  # More than 10 items = the job `frappe.desk.reportview.delete_bulk` in a worker. In Karat the chain is still there and
+  # exceeds the limit again there.
+  - name: chain deleted in bulk via the worker
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.delete_items
+      form: { doctype: File, items: ["${f1}", tidak-ada-1, tidak-ada-2, tidak-ada-3, tidak-ada-4, tidak-ada-5, tidak-ada-6, tidak-ada-7, tidak-ada-8, tidak-ada-9, tidak-ada-10] }
+    expect_same: [status, body]
+
+  - name: unattached File
+    request:
+      method: POST
+      path: /api/method/upload_file
+      multipart:
+        files:
+          - { field: file, filename: "kt6-lepas.txt", content: "kt6-lepas ${run_id}\n", content_type: text/plain }
+        fields: { is_private: 1 }
+    expect_same: [status, body]
+    capture: { g: body.message.name }
+
+  - name: the worker still runs the next job
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.delete_items
+      form: { doctype: File, items: ["${g}", tidak-ada-1, tidak-ada-2, tidak-ada-3, tidak-ada-4, tidak-ada-5, tidak-ada-6, tidak-ada-7, tidak-ada-8, tidak-ada-9, tidak-ada-10] }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabFile, where: "name = '${g}'", settle: 5000 }

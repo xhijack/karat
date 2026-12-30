@@ -1,17 +1,17 @@
-// Acceptance 1 M4, varian User Permission (docs/m4/acceptance.md 2.6 dan 7.3 butir 2; gaps V6): Link autocomplete
-// KT Simple untuk user_perm terfilter User Permission per `reference_doctype`. Fixture: kt-simple-seed-1 dan
-// kt-m2-002 (`is_default`) untuk semua DocType, kt-simple-seed-3 hanya untuk KT Parent (`applicable_for`).
-// Upstream: frappe/desk/search.py `search_link` (filter `reference_doctype`), frappe/client.py
-// `validate_link_and_fetch` (`{}` bila search_widget tidak memberi hasil), Desk link.js (nilai tidak sah dikosongkan),
-// public/js/frappe/model/create_new.js `get_default_value` (default dari User Permission `is_default`).
-// Hanya membuka form baru tanpa menyimpan: tidak menulis ke oracle.
+// Acceptance 1 M4, the User Permission variant (docs/m4/acceptance.md 2.6 and 7.3 item 2; gaps V6): the Link
+// autocomplete of KT Simple for user_perm is filtered by User Permission per `reference_doctype`. Fixture:
+// kt-simple-seed-1 and kt-m2-002 (`is_default`) for all DocTypes, kt-simple-seed-3 only for KT Parent
+// (`applicable_for`). Upstream: frappe/desk/search.py `search_link` (filter `reference_doctype`), frappe/client.py
+// `validate_link_and_fetch` (`{}` if search_widget gives no result), Desk link.js (an invalid value is emptied),
+// public/js/frappe/model/create_new.js `get_default_value` (default from a User Permission with `is_default`). Only
+// opens new forms without saving: writes nothing to the oracle.
 import { expect, test, type Page, type Request } from "@playwright/test";
 import { login, logout, USER_PERM, watchErrors } from "./helpers";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 declare const cur_frm: any;
 
-/** Parameter request Frappe: query string ditambah body form (GET maupun QUERY/POST). */
+/** Frappe request parameters: query string plus form body (GET as well as QUERY/POST). */
 function params(req: Request): URLSearchParams {
   const p = new URL(req.url()).searchParams;
   const body = req.postData();
@@ -26,7 +26,7 @@ async function openNew(page: Page, route: string, doctype: string) {
   await expect.poll(() => page.evaluate(() => cur_frm?.doctype)).toBe(doctype);
 }
 
-/** Kosongkan Link, tunggu `search_link` dengan reference_doctype yang diharapkan, kembalikan nilai respons dan opsi. */
+/** Clears the Link, waits for `search_link` with the expected reference_doctype, returns its values and options. */
 async function linkOptions(page: Page, fieldname: string, referenceDoctype: string) {
   const input = page.locator(`input[data-fieldname="${fieldname}"]`).first();
   const searched = page.waitForResponse((r) => {
@@ -52,24 +52,27 @@ async function linkOptions(page: Page, fieldname: string, referenceDoctype: stri
   return values;
 }
 
-// Sesi login form user_perm ditutup juga sesudah tes yang gagal (K-G2-2, review G1 B-9): POST logout bertoken CSRF.
+// The form login session of user_perm is closed also after a failed test (K-G2-2, review G1 B-9): POST logout with the
+// CSRF token.
 test.afterEach(async ({ page }) => {
   await logout(page);
 });
 
-test("user_perm: Link KT Simple terfilter User Permission per reference_doctype", { tag: "@M4" }, async ({ page }) => {
-  // Tanpa error console yang diizinkan: nilai Link yang ditolak dikosongkan tanpa error (link.js).
+test("user_perm: KT Simple Link is limited by User Permission per reference_doctype", { tag: "@M4" }, async ({
+  page,
+}) => {
+  // No allowed console errors: a rejected Link value is emptied without an error (link.js).
   const errors = watchErrors(page, { allow: [] });
   await login(page, USER_PERM);
 
-  await test.step("KT Validate: default kt-m2-002, opsi hanya kt-m2-002 dan kt-simple-seed-1", async () => {
+  await test.step("KT Validate: default kt-m2-002, the only options are kt-m2-002 and kt-simple-seed-1", async () => {
     await openNew(page, "kt-validate", "KT Validate");
-    // `is_default` User Permission mengisi Link form baru (create_new.js `get_default_value`).
+    // A User Permission with `is_default` fills the Link of a new form (create_new.js `get_default_value`).
     await expect(page.locator('input[data-fieldname="kt_simple"]')).toHaveValue("kt-m2-002");
     expect(await linkOptions(page, "kt_simple", "KT Validate")).toEqual(["kt-m2-002", "kt-simple-seed-1"]);
   });
 
-  await test.step("KT Validate: kt-simple-seed-2 yang diketik ditolak dan dikosongkan", async () => {
+  await test.step("KT Validate: a typed kt-simple-seed-2 is rejected and cleared", async () => {
     const input = page.locator('input[data-fieldname="kt_simple"]');
     const validated = page.waitForResponse(
       (r) =>
@@ -86,7 +89,7 @@ test("user_perm: Link KT Simple terfilter User Permission per reference_doctype"
     await expect.poll(() => page.evaluate(() => cur_frm.doc.kt_simple ?? null)).toBeNull();
   });
 
-  await test.step("KT Parent: applicable_for menambah kt-simple-seed-3", async () => {
+  await test.step("KT Parent: applicable_for adds kt-simple-seed-3", async () => {
     await openNew(page, "kt-parent", "KT Parent");
     expect(await linkOptions(page, "simple", "KT Parent")).toEqual([
       "kt-m2-002",

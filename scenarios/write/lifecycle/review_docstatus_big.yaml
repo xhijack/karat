@@ -1,8 +1,9 @@
-# Temuan review L1a-22 (K26, FR-DOC-1, FR-DOC-3, M3-D6; tahap S22). `frappe/model/docstatus.py:DocStatus` subkelas
-# `int` tanpa batas, jadi `set_docstatus` menerima `DocStatus(10**20)` dan `ValidationError(("Invalid docstatus",
-# n))` baru dilempar `check_docstatus_transition` di dalam `check_if_latest`. `model/document.py:_save`: modified
-# usang -> TimestampMismatchError lebih dulu; nama tidak ada -> DoesNotExistError lebih dulu. Body JSON mentah
-# supaya angka besar tidak dinormalkan. KT Simple baru (v2 ber-`name`) dihapus di akhir.
+# Review finding L1a-22 (K26, FR-DOC-1, FR-DOC-3, M3-D6; stage S22). `frappe/model/docstatus.py:DocStatus` is a subclass
+# of `int` without a limit, so `set_docstatus` accepts `DocStatus(10**20)` and
+# `ValidationError(("Invalid docstatus", n))` is raised only by `check_docstatus_transition` inside `check_if_latest`.
+# `model/document.py:_save`: a stale modified -> TimestampMismatchError first; a missing name -> DoesNotExistError
+# first. The JSON body is raw so that the big number is not normalised. The new KT Simple (v2 with a `name`) is deleted
+# at the end.
 name: write/lifecycle/review_docstatus_big
 as: Administrator
 milestone: M3
@@ -10,14 +11,14 @@ isolation: shared
 vars:
   t: "e2e-${uniq}-rdb"
 steps:
-  - name: KT Simple baru
+  - name: new KT Simple
     request:
       method: POST
       path: /api/v2/document/KT Simple
       json: { name: "${t}-1", title: "${t}-1" }
     expect_same: [status, body]
 
-  - name: save modified usang dan docstatus teks besar (TimestampMismatchError)
+  - name: save outdated modified and large docstatus text (TimestampMismatchError)
     request:
       method: POST
       path: /api/method/frappe.client.save
@@ -25,7 +26,7 @@ steps:
       headers: { Content-Type: application/json }
     expect_same: [status, body]
 
-  - name: save nama tidak ada dan docstatus besar (DoesNotExistError)
+  - name: save name does not exist and large docstatus (DoesNotExistError)
     request:
       method: POST
       path: /api/method/frappe.client.save
@@ -33,7 +34,7 @@ steps:
       headers: { Content-Type: application/json }
     expect_same: [status, body]
 
-  - name: save modified benar dan docstatus besar (Invalid docstatus dari transisi)
+  - name: save correct modified and large docstatus (Invalid docstatus from the transition)
     request:
       method: POST
       path: /api/method/frappe.client.save
@@ -41,7 +42,7 @@ steps:
       headers: { Content-Type: application/json }
     expect_same: [status, body]
 
-  - name: insert docstatus 1e20 (Invalid docstatus dari transisi insert)
+  - name: insert docstatus 1e20 (Invalid docstatus from the insert transition)
     request:
       method: POST
       path: /api/method/frappe.client.insert
@@ -51,7 +52,7 @@ steps:
     db_check:
       - { table: tabKT Simple, where: "title like '${t}-%'", columns: [name, title, docstatus] }
 
-  - name: hapus KT Simple
+  - name: delete KT Simple
     request: { method: DELETE, path: "/api/resource/KT Simple/${t}-1" }
     expect_same: [status, body]
     db_check:

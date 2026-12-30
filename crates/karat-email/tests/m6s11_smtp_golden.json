@@ -1,0 +1,640 @@
+[
+ {
+  "name": "greeting rejected",
+  "script": {
+   "greeting": "554 5.7.1 pergi"
+  },
+  "error": "smtplib.SMTPConnectError: (554, b'5.7.1 pergi')",
+  "alive": false,
+  "lines": []
+ },
+ {
+  "name": "greeting disconnected",
+  "script": {
+   "greeting": "CLOSE"
+  },
+  "error": "smtplib.SMTPServerDisconnected: Connection unexpectedly closed",
+  "alive": false,
+  "lines": []
+ },
+ {
+  "name": "greeting silent",
+  "script": {
+   "greeting": "HANG"
+  },
+  "error": "smtplib.SMTPServerDisconnected: Connection unexpectedly closed: timed out",
+  "alive": false,
+  "lines": []
+ },
+ {
+  "name": "STARTTLS not offered",
+  "script": {
+   "tls": true
+  },
+  "error": "smtplib.SMTPNotSupportedError: STARTTLS extension not supported by server.",
+  "alive": true,
+  "lines": [
+   "EHLO"
+  ]
+ },
+ {
+  "name": "AUTH not offered",
+  "script": {
+   "EHLO": "250 uji",
+   "auth": true
+  },
+  "error": "smtplib.SMTPNotSupportedError: SMTP AUTH extension not supported by server.",
+  "alive": true,
+  "lines": [
+   "EHLO"
+  ]
+ },
+ {
+  "name": "password rejected",
+  "script": {
+   "EHLO": "250-uji\r\n250 AUTH PLAIN",
+   "auth": true,
+   "AUTH PLAIN": "535 5.7.8 salah"
+  },
+  "error": "smtplib.SMTPAuthenticationError: (535, b'5.7.8 salah')",
+  "alive": true,
+  "lines": [
+   "EHLO",
+   "AUTH PLAIN AHVzZXIAc2FuZGktdWpp"
+  ]
+ },
+ {
+  "name": "password rejected by both mechanisms",
+  "script": {
+   "EHLO": "250-uji\r\n250 AUTH LOGIN PLAIN",
+   "auth": true,
+   "AUTH PLAIN": "535 satu",
+   "AUTH LOGIN": "535 dua"
+  },
+  "error": "smtplib.SMTPAuthenticationError: (535, b'dua')",
+  "alive": true,
+  "lines": [
+   "EHLO",
+   "AUTH PLAIN AHVzZXIAc2FuZGktdWpp",
+   "AUTH LOGIN dXNlcg==",
+   "c2FuZGktdWpp"
+  ]
+ },
+ {
+  "name": "login through LOGIN",
+  "script": {
+   "EHLO": "250-uji\r\n250 AUTH LOGIN PLAIN",
+   "auth": true,
+   "AUTH PLAIN": "504 tidak",
+   "AUTH LOGIN": "235 ok"
+  },
+  "error": null,
+  "alive": true,
+  "lines": [
+   "EHLO",
+   "AUTH PLAIN AHVzZXIAc2FuZGktdWpp",
+   "AUTH LOGIN dXNlcg==",
+   "c2FuZGktdWpp",
+   "MAIL FROM:<a@contoh.id>",
+   "RCPT TO:<b@contoh.id>",
+   "DATA"
+  ]
+ },
+ {
+  "name": "password rejected with 421",
+  "script": {
+   "EHLO": "250-uji\r\n250 AUTH PLAIN",
+   "auth": true,
+   "AUTH PLAIN": "421 sibuk"
+  },
+  "error": "smtplib.SMTPAuthenticationError: (421, b'sibuk')",
+  "alive": true,
+  "lines": [
+   "EHLO",
+   "AUTH PLAIN AHVzZXIAc2FuZGktdWpp"
+  ]
+ },
+ {
+  "name": "AUTH disconnected",
+  "script": {
+   "EHLO": "250-uji\r\n250 AUTH PLAIN",
+   "auth": true,
+   "AUTH PLAIN": "CLOSE"
+  },
+  "error": "smtplib.SMTPServerDisconnected: Connection unexpectedly closed",
+  "alive": false,
+  "lines": [
+   "EHLO",
+   "AUTH PLAIN AHVzZXIAc2FuZGktdWpp"
+  ]
+ },
+ {
+  "name": "sent",
+  "script": {},
+  "error": null,
+  "alive": true,
+  "lines": [
+   "EHLO",
+   "MAIL FROM:<a@contoh.id>",
+   "RCPT TO:<b@contoh.id>",
+   "DATA"
+  ]
+ },
+ {
+  "name": "recipient 251",
+  "script": {
+   "RCPT": "251 diteruskan"
+  },
+  "error": null,
+  "alive": true,
+  "lines": [
+   "EHLO",
+   "MAIL FROM:<a@contoh.id>",
+   "RCPT TO:<b@contoh.id>",
+   "DATA"
+  ]
+ },
+ {
+  "name": "sender rejected",
+  "script": {
+   "MAIL": "550 5.1.0 pengirim"
+  },
+  "error": "smtplib.SMTPSenderRefused: (550, b'5.1.0 pengirim', 'a@contoh.id')",
+  "alive": true,
+  "lines": [
+   "EHLO",
+   "MAIL FROM:<a@contoh.id>",
+   "RSET"
+  ]
+ },
+ {
+  "name": "sender disconnected",
+  "script": {
+   "MAIL": "CLOSE"
+  },
+  "error": "smtplib.SMTPServerDisconnected: Connection unexpectedly closed",
+  "alive": false,
+  "lines": [
+   "EHLO",
+   "MAIL FROM:<a@contoh.id>"
+  ]
+ },
+ {
+  "name": "recipient rejected",
+  "script": {
+   "RCPT": "550 5.1.1 tidak ada"
+  },
+  "error": "smtplib.SMTPRecipientsRefused: {'b@contoh.id': (550, b'5.1.1 tidak ada')}",
+  "alive": true,
+  "lines": [
+   "EHLO",
+   "MAIL FROM:<a@contoh.id>",
+   "RCPT TO:<b@contoh.id>",
+   "RSET"
+  ]
+ },
+ {
+  "name": "recipient deferred",
+  "script": {
+   "RCPT": "452 4.2.2 penuh"
+  },
+  "error": "smtplib.SMTPRecipientsRefused: {'b@contoh.id': (452, b'4.2.2 penuh')}",
+  "alive": true,
+  "lines": [
+   "EHLO",
+   "MAIL FROM:<a@contoh.id>",
+   "RCPT TO:<b@contoh.id>",
+   "RSET"
+  ]
+ },
+ {
+  "name": "recipient rejected with 421",
+  "script": {
+   "RCPT": "421 4.7.0 terlalu banyak"
+  },
+  "error": "smtplib.SMTPRecipientsRefused: {'b@contoh.id': (421, b'4.7.0 terlalu banyak')}",
+  "alive": false,
+  "lines": [
+   "EHLO",
+   "MAIL FROM:<a@contoh.id>",
+   "RCPT TO:<b@contoh.id>"
+  ]
+ },
+ {
+  "name": "quotes in the reply",
+  "script": {
+   "RCPT": "550 can't \"do\" it\\"
+  },
+  "error": "smtplib.SMTPRecipientsRefused: {'b@contoh.id': (550, b'can\\'t \"do\" it\\\\')}",
+  "alive": true,
+  "lines": [
+   "EHLO",
+   "MAIL FROM:<a@contoh.id>",
+   "RCPT TO:<b@contoh.id>",
+   "RSET"
+  ]
+ },
+ {
+  "name": "non-ASCII character",
+  "script": {
+   "RCPT": "550 tidak é"
+  },
+  "error": "smtplib.SMTPRecipientsRefused: {'b@contoh.id': (550, b'tidak \\xc3\\xa9')}",
+  "alive": true,
+  "lines": [
+   "EHLO",
+   "MAIL FROM:<a@contoh.id>",
+   "RCPT TO:<b@contoh.id>",
+   "RSET"
+  ]
+ },
+ {
+  "name": "DATA rejected",
+  "script": {
+   "DATA": "554 5.5.1 jangan"
+  },
+  "error": "smtplib.SMTPDataError: (554, b'5.5.1 jangan')",
+  "alive": true,
+  "lines": [
+   "EHLO",
+   "MAIL FROM:<a@contoh.id>",
+   "RCPT TO:<b@contoh.id>",
+   "DATA"
+  ]
+ },
+ {
+  "name": "content rejected",
+  "script": {
+   ".": "552 5.3.4 terlalu besar"
+  },
+  "error": "smtplib.SMTPDataError: (552, b'5.3.4 terlalu besar')",
+  "alive": true,
+  "lines": [
+   "EHLO",
+   "MAIL FROM:<a@contoh.id>",
+   "RCPT TO:<b@contoh.id>",
+   "DATA",
+   "RSET"
+  ]
+ },
+ {
+  "name": "content disconnected",
+  "script": {
+   ".": "CLOSE"
+  },
+  "error": "smtplib.SMTPServerDisconnected: Connection unexpectedly closed",
+  "alive": false,
+  "lines": [
+   "EHLO",
+   "MAIL FROM:<a@contoh.id>",
+   "RCPT TO:<b@contoh.id>",
+   "DATA"
+  ]
+ },
+ {
+  "name": "greeting without a code",
+  "script": {
+   "greeting": "halo dunia"
+  },
+  "error": "smtplib.SMTPConnectError: (-1, b'dunia')",
+  "alive": false,
+  "lines": []
+ },
+ {
+  "name": "greeting reset",
+  "script": {
+   "greeting": "RESET"
+  },
+  "error": "smtplib.SMTPServerDisconnected: Connection unexpectedly closed: [Errno 104] Connection reset by peer",
+  "alive": false,
+  "lines": []
+ },
+ {
+  "name": "recipient rejected, Latin-1 reply",
+  "script": {
+   "latin1": true,
+   "RCPT": "550 tidak dikenal: é"
+  },
+  "error": "smtplib.SMTPRecipientsRefused: {'b@contoh.id': (550, b'tidak dikenal: \\xe9')}",
+  "alive": true,
+  "lines": [
+   "EHLO",
+   "MAIL FROM:<a@contoh.id>",
+   "RCPT TO:<b@contoh.id>",
+   "RSET"
+  ]
+ },
+ {
+  "name": "sent, Latin-1 reply",
+  "script": {
+   "latin1": true,
+   ".": "250 diterima é"
+  },
+  "error": null,
+  "alive": true,
+  "lines": [
+   "EHLO",
+   "MAIL FROM:<a@contoh.id>",
+   "RCPT TO:<b@contoh.id>",
+   "DATA"
+  ]
+ },
+ {
+  "name": "password rejected, Latin-1 reply",
+  "script": {
+   "latin1": true,
+   "EHLO": "250-uji\r\n250 AUTH PLAIN",
+   "auth": true,
+   "AUTH PLAIN": "535 ditolak é"
+  },
+  "error": "smtplib.SMTPAuthenticationError: (535, b'ditolak \\xe9')",
+  "alive": true,
+  "lines": [
+   "EHLO",
+   "AUTH PLAIN AHVzZXIAc2FuZGktdWpp"
+  ]
+ },
+ {
+  "name": "multi-line reply",
+  "script": {
+   "RCPT": "550-5.1.1 satu \r\n550-\r\n550 5.1.1 dua"
+  },
+  "error": "smtplib.SMTPRecipientsRefused: {'b@contoh.id': (550, b'5.1.1 satu\\n\\n5.1.1 dua')}",
+  "alive": true,
+  "lines": [
+   "EHLO",
+   "MAIL FROM:<a@contoh.id>",
+   "RCPT TO:<b@contoh.id>",
+   "RSET"
+  ]
+ },
+ {
+  "name": "reply cut off in the middle",
+  "script": {
+   "RCPT": "550-5.1.1 satu\r\nCLOSE"
+  },
+  "error": "smtplib.SMTPServerDisconnected: Connection unexpectedly closed",
+  "alive": false,
+  "lines": [
+   "EHLO",
+   "MAIL FROM:<a@contoh.id>",
+   "RCPT TO:<b@contoh.id>"
+  ]
+ },
+ {
+  "name": "reply without a line ending",
+  "script": {
+   "RCPT": "550 5.1.1 satuCLOSE"
+  },
+  "error": "smtplib.SMTPRecipientsRefused: {'b@contoh.id': (550, b'5.1.1 satu')}",
+  "alive": false,
+  "lines": [
+   "EHLO",
+   "MAIL FROM:<a@contoh.id>",
+   "RCPT TO:<b@contoh.id>"
+  ]
+ },
+ {
+  "name": "reply without a code",
+  "script": {
+   "RCPT": "apa ini"
+  },
+  "error": "smtplib.SMTPRecipientsRefused: {'b@contoh.id': (-1, b'ini')}",
+  "alive": true,
+  "lines": [
+   "EHLO",
+   "MAIL FROM:<a@contoh.id>",
+   "RCPT TO:<b@contoh.id>",
+   "RSET"
+  ]
+ },
+ {
+  "name": "reply too long",
+  "script": {
+   "RCPT": "LONG"
+  },
+  "error": "smtplib.SMTPResponseException: (500, 'Line too long.')",
+  "alive": false,
+  "lines": [
+   "EHLO",
+   "MAIL FROM:<a@contoh.id>",
+   "RCPT TO:<b@contoh.id>"
+  ]
+ },
+ {
+  "name": "content reset",
+  "script": {
+   ".": "RESET"
+  },
+  "error": "smtplib.SMTPServerDisconnected: Connection unexpectedly closed: [Errno 104] Connection reset by peer",
+  "alive": false,
+  "lines": [
+   "EHLO",
+   "MAIL FROM:<a@contoh.id>",
+   "RCPT TO:<b@contoh.id>",
+   "DATA"
+  ]
+ },
+ {
+  "name": "old-style AUTH",
+  "script": {
+   "EHLO": "250-uji\r\n250 AUTH=LOGIN PLAIN",
+   "auth": true,
+   "AUTH PLAIN": "235 ok"
+  },
+  "error": null,
+  "alive": true,
+  "lines": [
+   "EHLO",
+   "AUTH PLAIN AHVzZXIAc2FuZGktdWpp",
+   "MAIL FROM:<a@contoh.id>",
+   "RCPT TO:<b@contoh.id>",
+   "DATA"
+  ]
+ },
+ {
+  "name": "old-style AUTH rejected",
+  "script": {
+   "EHLO": "250-uji\r\n250 AUTH=LOGIN PLAIN",
+   "auth": true,
+   "AUTH PLAIN": "535 satu",
+   "AUTH LOGIN": "535 dua"
+  },
+  "error": "smtplib.SMTPAuthenticationError: (535, b'dua')",
+  "alive": true,
+  "lines": [
+   "EHLO",
+   "AUTH PLAIN AHVzZXIAc2FuZGktdWpp",
+   "AUTH LOGIN dXNlcg==",
+   "c2FuZGktdWpp"
+  ]
+ },
+ {
+  "name": "PLAIN rejected with 421, LOGIN tried",
+  "script": {
+   "EHLO": "250-uji\r\n250 AUTH LOGIN PLAIN",
+   "auth": true,
+   "AUTH PLAIN": "421 satu",
+   "AUTH LOGIN": "535 dua"
+  },
+  "error": "smtplib.SMTPAuthenticationError: (535, b'dua')",
+  "alive": true,
+  "lines": [
+   "EHLO",
+   "AUTH PLAIN AHVzZXIAc2FuZGktdWpp",
+   "AUTH LOGIN dXNlcg==",
+   "c2FuZGktdWpp"
+  ]
+ },
+ {
+  "name": "PLAIN with challenges",
+  "script": {
+   "EHLO": "250-uji\r\n250 AUTH PLAIN",
+   "auth": true,
+   "AUTH PLAIN": [
+    "334 ",
+    "334 lagi",
+    "235 ok"
+   ]
+  },
+  "error": null,
+  "alive": true,
+  "lines": [
+   "EHLO",
+   "AUTH PLAIN AHVzZXIAc2FuZGktdWpp",
+   "AHVzZXIAc2FuZGktdWpp",
+   "AHVzZXIAc2FuZGktdWpp",
+   "MAIL FROM:<a@contoh.id>",
+   "RCPT TO:<b@contoh.id>",
+   "DATA"
+  ]
+ },
+ {
+  "name": "LOGIN with two challenges",
+  "script": {
+   "EHLO": "250-uji\r\n250 AUTH LOGIN",
+   "auth": true,
+   "AUTH LOGIN": [
+    "334 VXNlcm5hbWU6",
+    "334 UGFzc3dvcmQ6",
+    "235 ok"
+   ]
+  },
+  "error": null,
+  "alive": true,
+  "lines": [
+   "EHLO",
+   "AUTH LOGIN dXNlcg==",
+   "c2FuZGktdWpp",
+   "c2FuZGktdWpp",
+   "MAIL FROM:<a@contoh.id>",
+   "RCPT TO:<b@contoh.id>",
+   "DATA"
+  ]
+ },
+ {
+  "name": "endless challenges",
+  "script": {
+   "EHLO": "250-uji\r\n250 AUTH PLAIN",
+   "auth": true,
+   "AUTH PLAIN": [
+    "334 ",
+    "334 ",
+    "334 ",
+    "334 ",
+    "334 ",
+    "334 ",
+    "334 "
+   ]
+  },
+  "error": "smtplib.SMTPException: Server AUTH mechanism infinite loop. Last response: (334, b'')",
+  "alive": false,
+  "lines": [
+   "EHLO",
+   "AUTH PLAIN AHVzZXIAc2FuZGktdWpp",
+   "AHVzZXIAc2FuZGktdWpp",
+   "AHVzZXIAc2FuZGktdWpp",
+   "AHVzZXIAc2FuZGktdWpp",
+   "AHVzZXIAc2FuZGktdWpp",
+   "AHVzZXIAc2FuZGktdWpp"
+  ]
+ },
+ {
+  "name": "accepted after the fifth challenge",
+  "script": {
+   "EHLO": "250-uji\r\n250 AUTH PLAIN",
+   "auth": true,
+   "AUTH PLAIN": [
+    "334 ",
+    "334 ",
+    "334 ",
+    "334 ",
+    "334 ",
+    "235 ok"
+   ]
+  },
+  "error": "smtplib.SMTPException: Server AUTH mechanism infinite loop. Last response: (235, b'ok')",
+  "alive": true,
+  "lines": [
+   "EHLO",
+   "AUTH PLAIN AHVzZXIAc2FuZGktdWpp",
+   "AHVzZXIAc2FuZGktdWpp",
+   "AHVzZXIAc2FuZGktdWpp",
+   "AHVzZXIAc2FuZGktdWpp",
+   "AHVzZXIAc2FuZGktdWpp",
+   "AHVzZXIAc2FuZGktdWpp"
+  ]
+ },
+ {
+  "name": "STARTTLS rejected",
+  "script": {
+   "EHLO": "250-uji\r\n250 STARTTLS",
+   "tls": true,
+   "STARTTLS": "454 4.7.0 nanti"
+  },
+  "error": "smtplib.SMTPResponseException: (454, b'4.7.0 nanti')",
+  "alive": true,
+  "lines": [
+   "EHLO",
+   "STARTTLS"
+  ]
+ },
+ {
+  "name": "STARTTLS unknown",
+  "script": {
+   "EHLO": "250-uji\r\n250 STARTTLS",
+   "tls": true,
+   "STARTTLS": "502 5.5.2 apa"
+  },
+  "error": "smtplib.SMTPResponseException: (502, b'5.5.2 apa')",
+  "alive": true,
+  "lines": [
+   "EHLO",
+   "STARTTLS"
+  ]
+ },
+ {
+  "name": "TLS greeting silent",
+  "script": {
+   "ssl": true,
+   "greeting": "HANG"
+  },
+  "error": "smtplib.SMTPServerDisconnected: Connection unexpectedly closed: The read operation timed out",
+  "alive": false,
+  "lines": []
+ },
+ {
+  "name": "TLS reply silent",
+  "script": {
+   "ssl": true,
+   "RCPT": "HANG"
+  },
+  "error": "smtplib.SMTPServerDisconnected: Connection unexpectedly closed: The read operation timed out",
+  "alive": false,
+  "lines": [
+   "EHLO",
+   "MAIL FROM:<a@contoh.id>",
+   "RCPT TO:<b@contoh.id>"
+  ]
+ }
+]

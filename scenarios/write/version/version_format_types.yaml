@@ -1,12 +1,13 @@
-# Diff Version field skalar fixture v3 (FR-DOC-9; tahap M3 S11, gaps G6). Upstream `model/document.py:save_version` ->
-# `core/doctype/version/version.py:get_diff`: nilai lama dari `_doc_before_save` (DB, bertipe) dan nilai baru dari
-# klien (teks); bila `!=`, sisi yang truthy diganti `Document.get_formatted` (`utils/formatters.py:format_value`):
-# Datetime `format_datetime` (`dd-mm-yyyy HH:mm:ss`, babel), Time `format_time` (`get_time`), Duration
-# `format_duration`, Currency ber-`options` (`get_formatted` -> `frappe.db.get_value("Currency", ...)`, simbol mata
-# uang dokumen; presisi dari `get_field_currency` yang di-cache `frappe.local.field_currency`), Float (presisi 0 bila
-# desimal nol), Int, Select, Small Text (`\n` -> `<br>`), Markdown Editor (daftar hitam: mentah), Link ke DocType
-# ber-`show_title_field_in_link` (KT Titled: judul dari `frappe.db.get_values`). Nilai yang sama setelah format tidak
-# masuk diff; diff kosong tidak membuat Version. Teks non-ASCII di `data` di-escape `\uXXXX` (`frappe.as_json`).
+# Version diff of the scalar fields of fixture v3 (FR-DOC-9; stage M3 S11, gaps G6). Upstream
+# `model/document.py:save_version` -> `core/doctype/version/version.py:get_diff`: the old value comes from
+# `_doc_before_save` (DB, typed) and the new value from the client (text); when `!=`, a truthy side is replaced by
+# `Document.get_formatted` (`utils/formatters.py:format_value`): Datetime `format_datetime` (`dd-mm-yyyy HH:mm:ss`,
+# babel), Time `format_time` (`get_time`), Duration `format_duration`, Currency with `options` (`get_formatted` ->
+# `frappe.db.get_value("Currency", ...)`, symbol of the document's currency; precision from `get_field_currency`, cached
+# in `frappe.local.field_currency`), Float (precision 0 when the decimals are zero), Int, Select, Small Text (`\n` ->
+# `<br>`), Markdown Editor (blocklist: raw), Link to a DocType with `show_title_field_in_link` (KT Titled: title from
+# `frappe.db.get_values`). Values that are equal after formatting do not enter the diff; an empty diff creates no
+# Version. Non-ASCII text in `data` is escaped as `\uXXXX` (`frappe.as_json`).
 name: write/version/version_format_types
 as: Administrator
 milestone: M3
@@ -17,7 +18,7 @@ headers:
   X-Frappe-CMD: ""
   X-Requested-With: XMLHttpRequest
 steps:
-  - name: insert KT Validate dengan semua field skalar (tanpa Version)
+  - name: insert KT Validate with all scalar fields (no Version)
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -55,7 +56,7 @@ steps:
     db_check:
       - { table: tabVersion, where: "docname = '${n}'" }
 
-  - name: ubah semua field skalar
+  - name: change all scalar fields
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -93,7 +94,7 @@ steps:
     db_check:
       - { table: tabVersion, where: "docname = '${n}'" }
 
-  - name: nilai sama dalam bentuk teks lain (tanpa Version baru)
+  - name: same values in another text form (no new Version)
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -130,7 +131,7 @@ steps:
     db_check:
       - { table: tabVersion, where: "docname = '${n}'" }
 
-  - name: kosongkan field (nilai lama diformat, nilai baru mentah)
+  - name: empty the fields (old values formatted, new values raw)
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -162,7 +163,7 @@ steps:
     db_check:
       - { table: tabVersion, where: "docname = '${n}'" }
 
-  - name: isi kembali dari kosong (mata uang default, judul Link baru)
+  - name: fill again from empty (default currency, new Link title)
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -193,7 +194,7 @@ steps:
     db_check:
       - { table: tabVersion, where: "docname = '${n}'" }
 
-  - name: mata uang dari dokumen untuk Currency ber-options (lama kosong -> mata uang default)
+  - name: currency from the document for Currency with options (old empty -> default currency)
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs

@@ -1,4 +1,4 @@
-# getdoctype sebagai user_perm (User Permission tidak memengaruhi meta): KT Types masked_fields per user, KT Tree.
+# getdoctype as user_perm (User Permission does not affect the meta): KT Types masked_fields per user, KT Tree.
 name: read/meta/getdoctype_user_perm
 as: user_perm@example.com
 milestone: M2

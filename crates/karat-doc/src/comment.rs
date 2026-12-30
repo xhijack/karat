@@ -1,28 +1,30 @@
-//! Controller Comment `Ported` (M5 S19, FR-DESK-7, `docs/m5/timeline.md` 2.3-2.4; `core/doctype/comment/comment.py`).
-//! Sebelumnya controller sempit `Internal` (ADR 0004 varian D+ butir 1, K6; M4 S10 lampiran; M5 S14 `key_map`).
+//! Comment controller `Ported` (M5 S19, FR-DESK-7, `docs/m5/timeline.md` 2.3-2.4;
+//! `core/doctype/comment/comment.py`). Formerly a narrow `Internal` controller (ADR 0004 variant D+ item 1, K6; M4
+//! S10 attachments; M5 S14 `key_map`).
 //!
-//! Event yang diklaim = hook manifest (`after_insert`, `on_trash`, `on_update`, `validate`; sidik jari di-pin
+//! Claimed events = the manifest hooks (`after_insert`, `on_trash`, `on_update`, `validate`; fingerprints pinned in
 //! `tests/core_controllers.rs`):
 //!
-//! - `validate` (69-74): `comment_email` = user sesi bila kosong; `content` = `sanitize_html(content,
-//!   always_sanitize=True, disallowed_tags=["form", "input", "button"])` (nilai bukan string apa adanya).
+//! - `validate` (69-74): `comment_email` = session user when empty; `content` = `sanitize_html(content,
+//!   always_sanitize=True, disallowed_tags=["form", "input", "button"])` (a non-string value as is).
 //! - `after_insert` (59-67): `notify_mentions(reference_doctype, reference_name, content, source_doctype="Comment",
-//!   source_name=name)` ([`crate::collab::mentions`]) lalu `notify_change("add")`.
-//! - `on_update` (76-89; insert juga): [`update_comment_in_doc`], `notify_change("update")` (`is_new()` selalu False
-//!   sesudah `db_insert`, jadi insert menerbitkan `add` lalu `update`), lalu `notify_mentions` dengan
-//!   `previous_content` bila `get_doc_before_save()` ada dan `content` berubah (hanya mention baru).
-//! - `on_trash` (91-93): `remove_comment_from_cache` (tulis ulang `_comments` induk tanpa nama ini, semua tipe) lalu
-//!   `notify_change("delete")`. `no_feed_on_delete = True` (tanpa feed `Deleted`).
+//!   source_name=name)` ([`crate::collab::mentions`]), then `notify_change("add")`.
+//! - `on_update` (76-89; insert too): [`update_comment_in_doc`], `notify_change("update")` (`is_new()` is always
+//!   False after `db_insert`, so an insert publishes `add`, then `update`), then `notify_mentions` with
+//!   `previous_content` when `get_doc_before_save()` exists and `content` changed (new mentions only).
+//! - `on_trash` (91-93): `remove_comment_from_cache` (rewrite the parent's `_comments` without this name, all
+//!   types), then `notify_change("delete")`. `no_feed_on_delete = True` (no `Deleted` feed).
 //!
 //! `notify_change(action)` (94-113): `key_map` (`Like` -> `like_logs`, `Assigned`/`Assignment Completed` ->
-//! `assignment_logs`, `Comment` -> `comments`, `Attachment`/`Attachment Removed` -> `attachment_logs`), tipe lain
-//! tanpa event; `docinfo_update` membawa isi Comment ke room dokumen tanpa cek ulang keanggotaan, seperti upstream
-//! (K-M5-7, perluasan risiko K-GATE2-8). [`add_comment`] generik = `Document.add_comment(comment_type, text,
-//! comment_email, comment_by)` (`model/document.py` 2065-2087), dipakai ToDo, DocShare, lampiran, Like, dan
-//! `run_doc_method` `add_comment`.
+//! `assignment_logs`, `Comment` -> `comments`, `Attachment`/`Attachment Removed` -> `attachment_logs`), other types
+//! without an event; `docinfo_update` carries the Comment contents to the document room without checking membership
+//! again, like upstream (K-M5-7, an extension of risk K-GATE2-8). The generic [`add_comment`] =
+//! `Document.add_comment(comment_type, text, comment_email, comment_by)` (`model/document.py` 2065-2087), used by
+//! ToDo, DocShare, attachments, Like, and `run_doc_method` `add_comment`.
 //!
-//! Sisa D-4 (STUB S-DOC-12): kolom `_comments` dokumen rujukan yang berisi JSON sah tetapi bukan list dict (upstream
-//! `AttributeError`/`TypeError` 500 di `update_comment_in_doc`/`remove_comment_from_cache`).
+//! Remaining D-4 (STUB S-DOC-12): a `_comments` column of the referenced document that holds valid JSON but not a
+//! list of dicts (upstream `AttributeError`/`TypeError` 500 in
+//! `update_comment_in_doc`/`remove_comment_from_cache`).
 
 use crate::DocState;
 use crate::collab::mentions::{MentionSource, notify_mentions};
@@ -35,10 +37,11 @@ use karat_core::{BoxFuture, Ctx, ExcType, FrappeError, FrappeResult, Value};
 use serde_json::{Value as Json, json};
 use std::sync::Arc;
 
-/// Nama DocType.
+/// DocType name.
 pub const DOCTYPE: &str = "Comment";
 
-/// Kunci `key_map` di `Comment.notify_change` (`comment.py` 95-102): tipe yang mengirim realtime `docinfo_update`.
+/// Keys of `key_map` in `Comment.notify_change` (`comment.py` 95-102): the types that send realtime
+/// `docinfo_update`.
 pub const NOTIFY_CHANGE_TYPES: [&str; 6] = [
     "Like",
     "Assigned",
@@ -59,11 +62,11 @@ pub fn notify_change_key(comment_type: &str) -> Option<&'static str> {
     })
 }
 
-/// Controller Comment (lihat dokumentasi modul).
+/// Comment controller (see the module documentation).
 #[derive(Debug, Default, Clone, Copy)]
 pub struct CommentController;
 
-/// Event yang diklaim [`CommentController`] (= hook manifest).
+/// Events claimed by [`CommentController`] (= the manifest hooks).
 pub const EVENTS: &[Event] = &[
     Event::Validate,
     Event::AfterInsert,
@@ -71,7 +74,7 @@ pub const EVENTS: &[Event] = &[
     Event::OnTrash,
 ];
 
-/// Registrasi status `Ported` (satu baris di [`ControllerRegistry::builtin`]).
+/// Registration of status `Ported` (one line in [`ControllerRegistry::builtin`]).
 pub fn register(reg: &mut ControllerRegistry) {
     reg.port(DOCTYPE, Arc::new(CommentController));
 }
@@ -85,7 +88,7 @@ fn validate(ctx: &Ctx, st: &mut DocState) -> FrappeResult<()> {
     if !st.doc.get("comment_email").is_some_and(pyval::truthy) {
         st.doc.set("comment_email", Value::from(ctx.user.as_str()));
     }
-    // `sanitize_html` mengembalikan nilai bukan string apa adanya.
+    // `sanitize_html` returns a non-string value as is.
     if let Some(Value::Str(content)) = st.doc.get("content") {
         let clean = sanitize_html_with(
             content,
@@ -99,7 +102,7 @@ fn validate(ctx: &Ctx, st: &mut DocState) -> FrappeResult<()> {
     Ok(())
 }
 
-/// Tipe Comment lampiran yang dibuat controller File.
+/// Attachment Comment types created by the File controller.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AttachmentComment {
     Attachment,
@@ -116,8 +119,8 @@ impl AttachmentComment {
 }
 
 /// `file.py:File.add_comment_in_reference_doc(comment_type, text)` (1034-1040) -> `Document.add_comment`
-/// (`model/document.py` 2066-2087): dokumen yang tidak ada ditelan (`frappe.clear_messages()`); `reference_doctype`/
-/// `reference_name` diambil dari dokumen yang dimuat.
+/// (`model/document.py` 2066-2087): a document that does not exist is swallowed (`frappe.clear_messages()`);
+/// `reference_doctype`/`reference_name` are taken from the loaded document.
 pub async fn add_attachment_comment(
     ctx: &mut Ctx,
     attached_to_doctype: &str,
@@ -154,11 +157,11 @@ pub async fn add_attachment_comment(
 }
 
 /// `Document.add_comment(comment_type="Comment", text=None, comment_email=None, comment_by=None)`
-/// (`model/document.py` 2065-2087) untuk dokumen `reference_doctype`/`reference_name` yang sudah dimuat pemanggil:
-/// `frappe.get_doc({"doctype": "Comment", "comment_type", "comment_email": comment_email or frappe.session.user,
-/// "comment_by", "reference_doctype", "reference_name", "content": text or comment_type}).insert(
-/// ignore_permissions=True)`. Insert lewat jalur internal (`Use::InternalInsert`; sejak M5 S19 Comment `Ported`, penanda
-/// tetap dipasang untuk pelacakan).
+/// (`model/document.py` 2065-2087) for the document `reference_doctype`/`reference_name` that the caller already
+/// loaded: `frappe.get_doc({"doctype": "Comment", "comment_type", "comment_email": comment_email or
+/// frappe.session.user, "comment_by", "reference_doctype", "reference_name", "content": text or
+/// comment_type}).insert( ignore_permissions=True)`. The insert uses the internal path (`Use::InternalInsert`;
+/// since M5 S19 Comment is `Ported`, the marker is still set for tracing).
 pub async fn add_comment(
     ctx: &mut Ctx,
     reference_doctype: &str,
@@ -192,8 +195,9 @@ pub async fn add_comment(
     Ok(st)
 }
 
-/// `Comment.notify_change(action)` (94-113): `docinfo_update` `{"doc": as_dict(), "key": key_map[comment_type],
-/// "action": action}` ke room dokumen rujukan, `after_commit=True`; tipe di luar `key_map` tidak menerbitkan apa pun.
+/// `Comment.notify_change(action)` (94-113): `docinfo_update`
+/// `{"doc": as_dict(), "key": key_map[comment_type], "action": action}` to the room of the referenced document,
+/// `after_commit=True`; types outside `key_map` publish nothing.
 async fn notify_change(ctx: &mut Ctx, st: &DocState, action: &str) -> FrappeResult<()> {
     let typ = st
         .doc
@@ -204,7 +208,7 @@ async fn notify_change(ctx: &mut Ctx, st: &DocState, action: &str) -> FrappeResu
         return Ok(());
     };
     let mut doc = crate::as_dict(&st.doc, &st.metas, crate::AsDict::default())?;
-    // `__islocal` sudah False setelah `db_insert` (`as_dict` hanya menyalin properti privat yang truthy).
+    // `__islocal` is already False after `db_insert` (`as_dict` copies only private properties that are truthy).
     doc.shift_remove("__islocal");
     let msg = RealtimeMsg::new(
         "docinfo_update",
@@ -224,15 +228,15 @@ async fn notify_change(ctx: &mut Ctx, st: &DocState, action: &str) -> FrappeResu
     Ok(())
 }
 
-/// `get_comments_from_parent(doc)` (240-263): `_comments` dokumen rujukan sebagai list (`"[]"` untuk DocType virtual,
-/// tabel atau kolom yang tidak ada, nilai kosong, dan JSON tidak sah). JSON sah yang bukan list dict: D-4 (lihat
-/// dokumentasi modul).
+/// `get_comments_from_parent(doc)` (240-263): `_comments` of the referenced document as a list (`"[]"` for a
+/// virtual DocType, a table or column that does not exist, an empty value, and invalid JSON). Valid JSON that is
+/// not a list of dicts: D-4 (see the module documentation).
 pub async fn get_comments_from_parent(
     ctx: &mut Ctx,
     reference_doctype: &Value,
     reference_name: &Value,
 ) -> FrappeResult<Vec<Json>> {
-    // `frappe.db.get_value(None/"", ...)` dan nama falsy tidak menemukan baris (jalur Single tanpa field).
+    // `frappe.db.get_value(None/"", ...)` and a falsy name find no row (the Single path without a field).
     if !pyval::truthy(reference_doctype) || !pyval::truthy(reference_name) {
         return Ok(Vec::new());
     }
@@ -257,31 +261,31 @@ pub async fn get_comments_from_parent(
     let Some(raw) = raw else {
         return Ok(Vec::new());
     };
-    // `json.loads` gagal (`ValueError`) -> `[]`.
+    // `json.loads` fails (`ValueError`) -> `[]`.
     let Ok(parsed) = serde_json::from_str::<Json>(&raw) else {
         return Ok(Vec::new());
     };
     match parsed {
         Json::Array(items) if items.iter().all(Json::is_object) => Ok(items),
         other => {
-            // STUB S-DOC-12: `_comments` berisi JSON sah yang bukan list dict (upstream `AttributeError`/`TypeError`
-            // 500 saat `c.get("name")`/`list(None)`).
+            // STUB S-DOC-12: `_comments` holds valid JSON that is not a list of dicts (upstream
+            // `AttributeError`/`TypeError` 500 at `c.get("name")`/`list(None)`).
             Err(FrappeError::not_implemented(format!(
-                "Comment: _comments {dt} bukan list dict ({})",
+                "Comment: _comments {dt} is not a list of dicts ({})",
                 match other {
-                    Json::Array(_) => "list berisi bukan dict",
+                    Json::Array(_) => "list with an element that is not a dict",
                     Json::Object(_) => "dict",
                     Json::String(_) => "str",
                     Json::Null => "None",
-                    _ => "angka/bool",
+                    _ => "number/bool",
                 }
             )))
         }
     }
 }
 
-/// `frappe.db.get_value("DocType", dt, ["issingle", "is_virtual"])` (`is_virtual_doctype` di-cache upstream; DocType
-/// yang tidak ada -> keduanya salah).
+/// `frappe.db.get_value("DocType", dt, ["issingle", "is_virtual"])` (`is_virtual_doctype` is cached upstream; a
+/// DocType that does not exist -> both false).
 async fn doctype_flags(ctx: &mut Ctx, dt: &str) -> FrappeResult<(bool, bool)> {
     let rows = karat_db::sql(
         &mut ctx.db,
@@ -297,10 +301,11 @@ async fn doctype_flags(ctx: &mut Ctx, dt: &str) -> FrappeResult<(bool, bool)> {
     Ok((flag("issingle"), flag("is_virtual")))
 }
 
-/// `update_comments_in_parent(reference_doctype, reference_name, _comments)` (266-301): dilewati tanpa rujukan, untuk
-/// DocType Single dan virtual; 100 entri terakhir yang `name`-nya truthy menjadi `[{"name": ...}]` (`json.dumps`
-/// bawaan), `frappe.db.set_value(..., update_modified=False)`. Kolom yang tidak ada di dalam request ditelan
-/// (`is_missing_column(e) and frappe.local.request`). Lalu `clear_cache(route)` bila dokumen punya `route`.
+/// `update_comments_in_parent(reference_doctype, reference_name, _comments)` (266-301): skipped without a
+/// reference, and for Single and virtual DocTypes; the last 100 entries whose `name` is truthy become
+/// `[{"name": ...}]` (default `json.dumps`), `frappe.db.set_value(..., update_modified=False)`. A missing column
+/// inside a request is swallowed (`is_missing_column(e) and frappe.local.request`). Then `clear_cache(route)` when
+/// the document has a `route`.
 pub async fn update_comments_in_parent(
     ctx: &mut Ctx,
     reference_doctype: &Value,
@@ -353,9 +358,9 @@ pub fn trim_comments(comments: &[Json]) -> Vec<Json> {
         .collect()
 }
 
-/// `if route := frappe.get_cached_value(dt, dn, "route"): clear_cache(route)` (`website/utils.py:clear_cache(path)`:
-/// kunci website umum, `website_redirects[path]`, `website_page::<path>`). Dokumen yang tidak ada atau DocType tanpa
-/// field `route` -> None.
+/// `if route := frappe.get_cached_value(dt, dn, "route"): clear_cache(route)`
+/// (`website/utils.py:clear_cache(path)`: the general website keys, `website_redirects[path]`,
+/// `website_page::<path>`). A document that does not exist or a DocType without a `route` field -> None.
 async fn clear_route_cache(ctx: &mut Ctx, dt: &str, dn: &Value) -> FrappeResult<()> {
     let meta = match karat_meta::get_meta(ctx, dt).await {
         Ok(m) => m,
@@ -380,30 +385,32 @@ async fn clear_route_cache(ctx: &mut Ctx, dt: &str, dn: &Value) -> FrappeResult<
     };
     let cache = ctx.site.cache.clone();
     let page_key = format!("website_page::{route}");
+    // `clear_routing_cache()` (`home_page`), then the general keys of `clear_cache(path)`.
+    let keys = [
+        "home_page",
+        "website_generator_routes",
+        "website_pages",
+        "website_full_index",
+        "languages_with_name",
+        "languages",
+        "website_404",
+        page_key.as_str(),
+    ];
     let res = async {
-        // `clear_routing_cache()` (`home_page`) lalu kunci umum `clear_cache(path)`.
-        cache
-            .delete(&[
-                "home_page",
-                "website_generator_routes",
-                "website_pages",
-                "website_full_index",
-                "languages_with_name",
-                "languages",
-                "website_404",
-                page_key.as_str(),
-            ])
-            .await?;
+        cache.delete(&keys).await?;
         cache.hdel_names(&["website_redirects"], &route).await
     }
     .await;
-    res.map_err(|e| FrappeError::internal(format!("cache website: {e}")))
+    res.map_err(|e| FrappeError::internal(format!("cache website: {e}")))?;
+    crate::cache_keys::repeat(ctx, &keys);
+    crate::cache_keys::repeat(ctx, &["website_redirects"]);
+    Ok(())
 }
 
-/// `update_comment_in_doc(doc)` (217-237): hanya Comment tipe `Comment` dengan rujukan dan isi; nama yang sudah
-/// tercatat tidak ditulis ulang.
+/// `update_comment_in_doc(doc)` (217-237): Communication, and Comment of type `Comment`, with a reference and
+/// content; a name that is already recorded is not written again.
 pub async fn update_comment_in_doc(ctx: &mut Ctx, st: &DocState) -> FrappeResult<()> {
-    if pyval::cstr(&fv(st, "comment_type")) != "Comment" {
+    if st.doc.doctype == DOCTYPE && pyval::cstr(&fv(st, "comment_type")) != "Comment" {
         return Ok(());
     }
     let (rdt, rdn, content) = (
@@ -428,12 +435,12 @@ async fn remove_comment_from_cache(ctx: &mut Ctx, st: &DocState) -> FrappeResult
     let (rdt, rdn) = (fv(st, "reference_doctype"), fv(st, "reference_name"));
     let mut comments = get_comments_from_parent(ctx, &rdt, &rdn).await?;
     let name = fv(st, "name").to_json();
-    // `_comments.remove(c)` untuk setiap entri bernama sama (salinan list diiterasi).
+    // `_comments.remove(c)` for every entry with the same name (a copy of the list is iterated).
     comments.retain(|c| c.get("name") != Some(&name));
     update_comments_in_parent(ctx, &rdt, &rdn, &comments).await
 }
 
-/// Sumber mention Notification Log (`source_doctype=self.doctype`, `source_name=self.name`).
+/// Mention source for Notification Log (`source_doctype=self.doctype`, `source_name=self.name`).
 async fn mentions(ctx: &mut Ctx, st: &DocState, previous: Option<&Value>) -> FrappeResult<()> {
     let name = fv(st, "name");
     notify_mentions(
@@ -453,8 +460,8 @@ async fn mentions(ctx: &mut Ctx, st: &DocState, previous: Option<&Value>) -> Fra
 /// `Comment.on_update()`.
 async fn on_update(ctx: &mut Ctx, st: &DocState) -> FrappeResult<()> {
     update_comment_in_doc(ctx, st).await?;
-    // `if not self.is_new()`: `db_insert` sudah mengosongkan `__islocal` upstream, jadi selalu benar di sini (Karat
-    // baru membuang `__islocal` di akhir `insert`).
+    // `if not self.is_new()`: upstream `db_insert` has already cleared `__islocal`, so it is always true here (Karat
+    // drops `__islocal` only at the end of `insert`).
     notify_change(ctx, st, "update").await?;
     if let Some(prev) = &st.doc_before_save {
         let previous = prev.get("content").cloned().unwrap_or(Value::Null);
@@ -490,7 +497,7 @@ impl DocController for CommentController {
                 }
                 other => {
                     return Err(FrappeError::internal(format!(
-                        "CommentController tidak mengklaim {}",
+                        "CommentController does not claim {}",
                         other.as_str()
                     )));
                 }
@@ -519,9 +526,9 @@ mod tests {
         }
     }
 
-    /// `_comments[-100:]`, entri tanpa `name` truthy dibuang, key lain dibuang, nilai `name` apa adanya.
+    /// `_comments[-100:]`, entries without a truthy `name` are dropped, other keys are dropped, the `name` value as is.
     #[test]
-    fn trim_comments_100_terakhir_hanya_name() {
+    fn trim_comments_last_100_only_name() {
         let mut list: Vec<Json> = (0..105)
             .map(|i| json!({"name": format!("c{i}"), "comment": "x"}))
             .collect();
@@ -540,7 +547,7 @@ mod tests {
     }
 
     #[test]
-    fn klaim_event_sesuai_manifest() {
+    fn claimed_events_match_manifest() {
         let c = CommentController;
         assert_eq!(
             c.events(),

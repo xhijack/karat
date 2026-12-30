@@ -1,12 +1,13 @@
-//! Validasi sebelum simpan: port `model/document.py:Document._validate` (1072–1102) dan pembantunya
+//! Validation before a save: port of `model/document.py:Document._validate` (1072–1102) and its helpers
 //! (`_get_missing_mandatory_fields`, `_validate_data_fields`, `_validate_selects`, `_validate_non_negative`,
 //! `_fix_rating_value`, `_validate_code_fields`, `_sync_autoname_field`, `_extract_images_from_text_editor`,
 //! `_sanitize_content`, `_save_passwords`, `_validate_length`, `validate_set_only_once`, `is_child_table_same`)
 //! (FR-DOC-3, FR-DOC-6, FR-DOC-7, FR-DOC-10; docs/m3/validation.md 2.1–2.8).
 //!
-//! Urutan upstream: mandatory induk dan semua child, lalu langkah data induk sampai `_validate_length`, lalu tiap baris
-//! child (`get_all_children()`: field Table non-computed dalam urutan meta) dengan langkah yang sama tanpa mandatory,
-//! lalu `optional_fields` (dokumen baru) atau `validate_set_only_once`. Validator nilai Data ada di [`validators`].
+//! Upstream order: mandatory of the parent and all children, then the data steps of the parent up to
+//! `_validate_length`, then every child row (`get_all_children()`: non-computed Table fields in meta order) with the
+//! same steps without mandatory, then `optional_fields` (new document) or `validate_set_only_once`. The validators for
+//! Data values are in [`validators`].
 
 use crate::flags::IgnoreSavePasswords;
 use crate::serialize::{ValidDict, get_valid_dict};
@@ -25,15 +26,15 @@ pub fn bold(text: &str) -> String {
     format!("<strong>{text}</strong>")
 }
 
-/// `_(df.label)` untuk teks pesan: label NULL menjadi `"None"` (`frappe.utils.translations._` mengembalikan
-/// `None` apa adanya, lalu `str.format`/`frappe.bold` mencetak `None`); label kosong tetap `""` (temuan review
+/// `_(df.label)` for message text: a NULL label becomes `"None"` (`frappe.utils.translations._` returns
+/// `None` as is, then `str.format`/`frappe.bold` print `None`); an empty label stays `""` (review finding
 /// L1b-03).
 pub fn df_label(df: &karat_core::MetaRow) -> &str {
     df.get_str("label").unwrap_or("None")
 }
 
-/// Label field (`_(meta.get_label(f))`: `df.get("label")`, NULL -> `"None"`), atau label bawaan
-/// (`DEFAULT_FIELD_LABELS`) untuk kolom standar, atau `"No Label"` (`Meta.get_label`).
+/// Field label (`_(meta.get_label(f))`: `df.get("label")`, NULL -> `"None"`), or the default label
+/// (`DEFAULT_FIELD_LABELS`) for standard columns, or `"No Label"` (`Meta.get_label`).
 pub fn get_label(meta: &karat_core::DocMeta, fieldname: &str) -> String {
     if let Some(df) = meta.get_field(fieldname) {
         return df_label(df).to_owned();
@@ -54,12 +55,12 @@ pub fn get_label(meta: &karat_core::DocMeta, fieldname: &str) -> String {
     .to_owned()
 }
 
-/// `self.get("parentfield")` truthy: dokumen adalah baris child (pesan memakai bentuk `Row #idx`).
+/// `self.get("parentfield")` is truthy: the document is a child row (messages use the form `Row #idx`).
 fn is_child_row(doc: &Document) -> bool {
     doc.get("parentfield").is_some_and(pyval::truthy)
 }
 
-/// `str(self.idx)` untuk pesan.
+/// `str(self.idx)` for messages.
 fn idx_str(doc: &Document) -> String {
     py_str(doc.get("idx").unwrap_or(&Value::Null))
 }
@@ -69,7 +70,7 @@ fn doc_is_new(doc: &Document) -> bool {
     doc.get("__islocal").is_some_and(pyval::truthy)
 }
 
-/// Baris child `get_all_children()`: field Table non-computed dalam urutan meta, baris dalam urutan list.
+/// Child rows of `get_all_children()`: non-computed Table fields in meta order, rows in list order.
 fn child_rows(st: &DocState) -> Vec<(String, usize)> {
     let mut out = Vec::new();
     for df in st.meta().table_fields(false) {
@@ -84,7 +85,7 @@ fn child_rows(st: &DocState) -> Vec<(String, usize)> {
     out
 }
 
-/// `_get_missing_mandatory_fields()` satu dokumen: `(fieldname, pesan)`.
+/// `_get_missing_mandatory_fields()` of one document: `(fieldname, message)`.
 fn missing_mandatory_fields(doc: &Document, meta: &DocMeta) -> Vec<(String, String)> {
     let row_msg = |label: &str| {
         format!(
@@ -101,13 +102,13 @@ fn missing_mandatory_fields(doc: &Document, meta: &DocMeta) -> Vec<(String, Stri
         let fieldtype = df.fieldtype();
         let label = df_label(df);
         let is_missing = if is_table_fieldtype(fieldtype) {
-            // `self.get(table)` adalah list baris (`doc.children`).
+            // `self.get(table)` is a list of rows (`doc.children`).
             doc.children.get(fieldname).is_none_or(Vec::is_empty)
         } else {
             let value = doc.get(fieldname).cloned().unwrap_or(Value::Null);
             let empty_list = matches!(&value, Value::Json(Json::Array(a)) if a.is_empty());
             let text = py_cstr(&value);
-            // `strip_html(value).strip()`: `str.strip()` Python juga memangkas `\x1c`-`\x1f` (DOC-4).
+            // `strip_html(value).strip()`: Python `str.strip()` also trims `\x1c`-`\x1f` (DOC-4).
             let has_text = !py_strip(&strip_html(&text)).is_empty();
             let has_text_or_img = has_text || text.contains("<img");
             let has_content = match fieldtype {
@@ -132,7 +133,7 @@ fn missing_mandatory_fields(doc: &Document, meta: &DocMeta) -> Vec<(String, Stri
             missing.push((fieldname.to_owned(), msg));
         }
     }
-    // `if self.meta.istable`: `parent` dan `parenttype` wajib (label = fieldname).
+    // `if self.meta.istable`: `parent` and `parenttype` are required (label = fieldname).
     if meta.istable() {
         for fieldname in ["parent", "parenttype"] {
             if !doc.get(fieldname).is_some_and(pyval::truthy) {
@@ -148,8 +149,8 @@ fn missing_mandatory_fields(doc: &Document, meta: &DocMeta) -> Vec<(String, Stri
     missing
 }
 
-/// `_validate_mandatory()`: field `reqd` kosong di induk lalu setiap baris child -> `msgprint(msg)` per field, lalu
-/// `MandatoryError("[doctype, name]: fieldnames")` tanpa pesan tambahan.
+/// `_validate_mandatory()`: empty `reqd` fields in the parent and then in every child row -> `msgprint(msg)` per field,
+/// then `MandatoryError("[doctype, name]: fieldnames")` without an extra message.
 pub fn validate_mandatory(ctx: &mut Ctx, st: &DocState) -> FrappeResult<()> {
     if st.flags.ignore_mandatory {
         return Ok(());
@@ -180,13 +181,13 @@ pub fn validate_mandatory(ctx: &mut Ctx, st: &DocState) -> FrappeResult<()> {
     ))
 }
 
-/// `_validate_data_fields()` untuk [`DocState`] induk.
+/// `_validate_data_fields()` for the parent [`DocState`].
 pub fn validate_data_fields(st: &DocState) -> FrappeResult<()> {
     validate_data_fields_doc(&st.doc, st.meta(), st.email_frames)
 }
 
-/// `_validate_data_fields()` satu dokumen: fieldtype Phone dulu (`validate_phone_number_with_country_code`), lalu
-/// field Data dengan opsi Email/Name/Phone/URL/IBAN ([`validators`]).
+/// `_validate_data_fields()` of one document: the fieldtype Phone first (`validate_phone_number_with_country_code`),
+/// then Data fields with the option Email/Name/Phone/URL/IBAN ([`validators`]).
 pub fn validate_data_fields_doc(
     doc: &Document,
     meta: &DocMeta,
@@ -197,9 +198,9 @@ pub fn validate_data_fields_doc(
             continue;
         };
         if doc.get(fieldname).is_some_and(pyval::truthy) {
-            // STUB S-DOC-13: `validate_phone_number_with_country_code` (pustaka `phonenumbers`).
+            // STUB S-DOC-13: `validate_phone_number_with_country_code` (`phonenumbers` library).
             return Err(FrappeError::not_implemented(format!(
-                "validasi fieldtype Phone {fieldname} (phonenumbers)"
+                "validation of fieldtype Phone {fieldname} (phonenumbers)"
             )));
         }
     }
@@ -247,15 +248,15 @@ pub fn validate_data_fields_doc(
     Ok(())
 }
 
-/// `_validate_selects()` untuk [`DocState`] induk.
+/// `_validate_selects()` for the parent [`DocState`].
 pub fn validate_selects(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
     let meta = st.metas.parent.clone();
     validate_selects_doc(ctx, &mut st.doc, &meta)
 }
 
-/// `_validate_selects()` satu dokumen: nilai truthy di-`cstr().strip()` lalu harus ada di opsi. `if not
-/// filter(None, options)` upstream tidak pernah benar (objek `filter` selalu truthy), jadi opsi yang semuanya kosong
-/// tetap diperiksa.
+/// `_validate_selects()` of one document: a truthy value goes through `cstr().strip()` and must then be in the options.
+/// Upstream's `if not filter(None, options)` is never true (a `filter` object is always truthy), so options that are
+/// all empty are still checked.
 pub fn validate_selects_doc(ctx: &mut Ctx, doc: &mut Document, meta: &DocMeta) -> FrappeResult<()> {
     for df in meta.fields.iter().filter(|f| f.fieldtype() == "Select") {
         let (Some(fieldname), Some(options)) = (df.fieldname(), df.options()) else {
@@ -290,7 +291,7 @@ pub fn validate_selects_doc(ctx: &mut Ctx, doc: &mut Document, meta: &DocMeta) -
     Ok(())
 }
 
-/// `_validate_non_negative()` satu dokumen.
+/// `_validate_non_negative()` of one document.
 fn validate_non_negative_doc(ctx: &mut Ctx, doc: &Document, meta: &DocMeta) -> FrappeResult<()> {
     for df in &meta.fields {
         if df.get_int("non_negative") != 1
@@ -327,20 +328,20 @@ fn validate_non_negative_doc(ctx: &mut Ctx, doc: &Document, meta: &DocMeta) -> F
     Ok(())
 }
 
-/// `_validate_non_negative()` induk.
+/// `_validate_non_negative()` of the parent.
 pub fn validate_non_negative(ctx: &mut Ctx, st: &DocState) -> FrappeResult<()> {
     validate_non_negative_doc(ctx, &st.doc, st.meta())
 }
 
-/// `_fix_rating_value()` satu dokumen: Rating di-`flt` lalu dijepit ke 0..1.
+/// `_fix_rating_value()` of one document: a Rating goes through `flt` and is then clamped to 0..1.
 fn fix_rating_value_doc(doc: &mut Document, meta: &DocMeta) {
     for df in meta.fields.iter().filter(|f| f.fieldtype() == "Rating") {
         let Some(fieldname) = df.fieldname() else {
             continue;
         };
         let f = num::flt(&doc.get(fieldname).cloned().unwrap_or(Value::Null));
-        // `max(0, min(value, 1))`: hasil int 0/1 bila batasnya yang menang (termasuk 0.0 dan NaN, karena
-        // `max` mengembalikan argumen pertama bila tidak ada yang lebih besar).
+        // `max(0, min(value, 1))`: the result is int 0/1 when the limit wins (including 0.0 and NaN, because
+        // `max` returns its first argument when nothing is greater).
         let clamped = if f > 1.0 {
             Value::Int(1)
         } else if f > 0.0 {
@@ -352,13 +353,13 @@ fn fix_rating_value_doc(doc: &mut Document, meta: &DocMeta) {
     }
 }
 
-/// `_fix_rating_value()` induk.
+/// `_fix_rating_value()` of the parent.
 pub fn fix_rating_value(st: &mut DocState) {
     let meta = st.metas.parent.clone();
     fix_rating_value_doc(&mut st.doc, &meta);
 }
 
-/// `_validate_code_fields()` satu dokumen: Code berbahasa Python yang terisi butuh `validate_python_code` (D-4).
+/// `_validate_code_fields()` of one document: a non-empty Code field in Python needs `validate_python_code` (D-4).
 fn validate_code_fields_doc(doc: &Document, meta: &DocMeta) -> FrappeResult<()> {
     for df in meta.fields.iter().filter(|f| f.fieldtype() == "Code") {
         let Some(fieldname) = df.fieldname() else {
@@ -367,28 +368,30 @@ fn validate_code_fields_doc(doc: &Document, meta: &DocMeta) -> FrappeResult<()> 
         if matches!(df.options(), Some("Python" | "PythonExpression"))
             && doc.get(fieldname).is_some_and(pyval::truthy)
         {
-            // STUB S-DOC-14: `validate_python_code` (compile CPython, posisi error).
+            // STUB S-DOC-14: `validate_python_code` (CPython compile, error position). Not a Server Script: upstream
+            // validates it without looking at `server_script_enabled`, so it is never 403 (gaps V11).
             return Err(FrappeError::not_implemented(format!(
-                "validasi kode Python {fieldname}"
+                "validation of Python code {fieldname}"
             )));
         }
     }
     Ok(())
 }
 
-/// `_validate_code_fields()` induk.
+/// `_validate_code_fields()` of the parent.
 pub fn validate_code_fields(st: &DocState) -> FrappeResult<()> {
     validate_code_fields_doc(&st.doc, st.meta())
 }
 
-/// Lingkungan `dateutil.parser.parse` dari jam `Ctx` (hari ini UTC proses oracle, bukan zona System Settings).
+/// Environment of `dateutil.parser.parse` from the clock of `Ctx` (today in the UTC of the oracle process, not the
+/// System Settings time zone).
 fn parse_env(ctx: &Ctx) -> ParseEnv {
     ParseEnv::from_clock(ctx.clock.as_ref())
 }
 
-/// `getdate(value)` (`utils/data.py`) untuk `cast_fieldtype`: falsy -> hari ini, date/datetime -> date, bukan teks
-/// -> None (`is_invalid_date_string`), teks lewat `date.fromisoformat` lalu `dateutil.parser.parse(dayfirst)`
-/// ([`crate::format::getdate`]; teks rusak `ValidationError` "... is not a valid date string.", temuan review
+/// `getdate(value)` (`utils/data.py`) for `cast_fieldtype`: falsy -> today, date/datetime -> date, not text
+/// -> None (`is_invalid_date_string`), text through `date.fromisoformat` and then `dateutil.parser.parse(dayfirst)`
+/// ([`crate::format::getdate`]; malformed text `ValidationError` "... is not a valid date string.", review finding
 /// L1b-42).
 fn getdate(ctx: &Ctx, value: &Value) -> FrappeResult<Value> {
     if !pyval::truthy(value) {
@@ -400,9 +403,9 @@ fn getdate(ctx: &Ctx, value: &Value) -> FrappeResult<Value> {
     })
 }
 
-/// `to_timedelta(value)`: teks lewat `dateutil.parser.parse(value)` lalu jam/menit/detik/mikrodetik hasilnya
-/// ([`data::to_timedelta`]; `ParserError`, `OverflowError`, `InvalidOperation` lolos), nilai lain (timedelta,
-/// None, angka) apa adanya.
+/// `to_timedelta(value)`: text through `dateutil.parser.parse(value)`, then the hours/minutes/seconds/microseconds of
+/// the result ([`data::to_timedelta`]; `ParserError`, `OverflowError`, `InvalidOperation` escape), any other value
+/// (timedelta, None, number) as is.
 pub(crate) fn to_timedelta(ctx: &Ctx, value: &Value) -> FrappeResult<Value> {
     let Some(s) = pyval::as_str(value) else {
         return Ok(value.clone());
@@ -410,9 +413,10 @@ pub(crate) fn to_timedelta(ctx: &Ctx, value: &Value) -> FrappeResult<Value> {
     Ok(Value::Time(data::to_timedelta(s, &parse_env(ctx))?))
 }
 
-/// `cast_fieldtype(fieldtype, value)` (`utils/data.py`). Dipakai `_sync_autoname_field` dan update after submit
-/// (`Document.get_value` -> `Document.cast`, [`crate::docstatus`]). Int/Check = `cint(value)`, `int` Python tanpa
-/// batas: hasil di luar i64 D-4 S-DOC-20 lewat [`num::cint_checked`] (K-M5-82 d), bukan nilai jenuh diam.
+/// `cast_fieldtype(fieldtype, value)` (`utils/data.py`). Used by `_sync_autoname_field` and update after submit
+/// (`Document.get_value` -> `Document.cast`, [`crate::docstatus`]). Int/Check = `cint(value)`, Python's unbounded
+/// `int`: a result outside i64 is D-4 S-DOC-20 through [`num::cint_checked`] (K-M5-82 d), not a silently saturated
+/// value.
 pub fn cast_fieldtype(ctx: &Ctx, fieldtype: &str, value: &Value) -> FrappeResult<Value> {
     Ok(match fieldtype {
         "Currency" | "Float" | "Percent" => Value::Float(num::flt(value)),
@@ -429,19 +433,19 @@ pub fn cast_fieldtype(ctx: &Ctx, fieldtype: &str, value: &Value) -> FrappeResult
     })
 }
 
-/// Cabang Datetime [`cast_fieldtype`] = `get_datetime(value)`: `None` hasilnya waktu sekarang (dikembalikan sebagai
-/// `None` di sini, pemanggil membaca jam `Ctx`); `""` dan nilai bukan teks (`0`, `False`, dict) lewat
-/// `is_invalid_date_string` menjadi None (temuan review L1b-21/L1d-01); timedelta apa adanya. Beda dengan `getdate`
-/// yang memberi hari ini untuk setiap nilai falsy. Datetime ber-zona menjadi teks `str(dt)`: kedua pemakainya
-/// (`Document.get_value` di update after submit: `!=` dengan nilai DB naif selalu benar lalu pesan memakai
-/// `str`; `_sync_autoname_field`: nilai dokumen yang ditulis lewat `get_valid_dict(convert_dates_to_str=True)` dan
-/// `json_handler`) hanya membaca `str(dt)`; offset `tzoffset` di luar 24 jam menjadi `ValueError` `utcoffset` saat
-/// itu, seperti upstream.
+/// Datetime branch of [`cast_fieldtype`] = `get_datetime(value)`: `None` gives the current time (returned as `None`
+/// here, the caller reads the clock of `Ctx`); `""` and values that are not text (`0`, `False`, dict) become None
+/// through `is_invalid_date_string` (review findings L1b-21/L1d-01); a timedelta is returned as is. This differs from
+/// `getdate`, which gives today for every falsy value. A zoned Datetime becomes the text `str(dt)`: both of its users
+/// (`Document.get_value` in update after submit: `!=` with a naive DB value is always true and the message then uses
+/// `str`; `_sync_autoname_field`: a document value written through `get_valid_dict(convert_dates_to_str=True)` and
+/// `json_handler`) only read `str(dt)`; a `tzoffset` offset beyond 24 hours becomes the `ValueError` of `utcoffset` at
+/// that point, as upstream.
 fn cast_datetime(ctx: &Ctx, value: &Value) -> FrappeResult<Option<Value>> {
     cast_datetime_env(value, &parse_env(ctx))
 }
 
-/// [`cast_datetime`] dengan [`ParseEnv`] eksplisit (tanggal bawaan `dateutil` dari jam `Ctx`).
+/// [`cast_datetime`] with an explicit [`ParseEnv`] (the default date of `dateutil` from the clock of `Ctx`).
 fn cast_datetime_env(value: &Value, env: &ParseEnv) -> FrappeResult<Option<Value>> {
     if matches!(value, Value::Null | Value::Json(Json::Null)) {
         return Ok(None);
@@ -456,7 +460,7 @@ fn cast_datetime_env(value: &Value, env: &ParseEnv) -> FrappeResult<Option<Value
     }))
 }
 
-/// `_sync_autoname_field()`: autoname `field:<f>` dan `name` terisi -> `<f>` = `cast(name, df)` bila berbeda.
+/// `_sync_autoname_field()`: autoname `field:<f>` and `name` is set -> `<f>` = `cast(name, df)` when it differs.
 fn sync_autoname_field_doc(ctx: &Ctx, doc: &mut Document, meta: &DocMeta) -> FrappeResult<()> {
     let autoname = meta
         .attrs
@@ -480,10 +484,10 @@ fn sync_autoname_field_doc(ctx: &Ctx, doc: &mut Document, meta: &DocMeta) -> Fra
     Ok(())
 }
 
-/// `_extract_images_from_text_editor()` (document.py 3665–3670) -> `extract_images_from_doc` (utils.py 246–252):
-/// setiap field Text Editor lewat [`crate::file::attach::extract_images_from_html`] (privat kecuali
-/// `make_attachments_public` meta dokumen/baris; baris child terlampir ke `parenttype`/`parent`), nilai di-`set` bila
-/// ada data URL.
+/// `_extract_images_from_text_editor()` (document.py 3665–3670) -> `extract_images_from_doc` (utils.py 246–252): every
+/// Text Editor field goes through [`crate::file::attach::extract_images_from_html`] (private unless the meta of the
+/// document/row has `make_attachments_public`; child rows are attached to `parenttype`/`parent`), and the value is
+/// `set` when there is a data URL.
 async fn extract_images_from_text_editor_doc(
     ctx: &mut Ctx,
     doc: &mut Document,
@@ -536,11 +540,12 @@ async fn extract_images_from_text_editor_doc(
     Ok(())
 }
 
-/// `_sanitize_content(action)` satu dokumen: setiap nilai `str` valid dict (tanpa field virtual) yang memuat `<` atau
-/// `>` dilewatkan `sanitize_html` lalu di-`set`, kecuali penanda markdown tanpa tag dan field yang dikecualikan
-/// (`ignore_xss_filter`, Data/Small Text/Text ber-opsi Email, Attach/Attach Image/Barcode/Code/JSON, dokumen
-/// cancelled, atau `update_after_submit` untuk field tanpa `allow_on_submit` di dokumen lama). Kolom standar tanpa
-/// DocField tetap disanitasi. `linkify` tidak berefek sejak upstream memakai nh3.
+/// `_sanitize_content(action)` of one document: every `str` value of the valid dict (without virtual fields) that
+/// contains `<` or `>` goes through `sanitize_html` and is then `set`, except for a markdown marker without tags and
+/// for excluded fields (`ignore_xss_filter`, Data/Small Text/Text with the option Email, Attach/Attach
+/// Image/Barcode/Code/JSON, a cancelled document, or `update_after_submit` for a field without `allow_on_submit` in an
+/// existing document). Standard columns without a DocField are still sanitised. `linkify` has no effect since upstream
+/// uses nh3.
 fn sanitize_content_doc(
     doc: &mut Document,
     meta: &DocMeta,
@@ -585,13 +590,13 @@ fn sanitize_content_doc(
     Ok(())
 }
 
-/// `_sanitize_content()` induk (`action` = `self._action`).
+/// `_sanitize_content()` of the parent (`action` = `self._action`).
 pub fn sanitize_content(st: &mut DocState) -> FrappeResult<()> {
     let meta = st.metas.parent.clone();
     sanitize_content_doc(&mut st.doc, &meta, st.action)
 }
 
-/// Nomor error server MariaDB dari error DB.
+/// MariaDB server error number of a DB error.
 fn server_errno(e: &karat_db::DbError) -> Option<u16> {
     match e {
         karat_db::DbError::Sqlx(sqlx::Error::Database(d)) => d
@@ -601,8 +606,8 @@ fn server_errno(e: &karat_db::DbError) -> Option<u16> {
     }
 }
 
-/// `TypeError` yang dilempar `is_dummy_password(pwd)` (`"".join(set(pwd))`) atau `encrypt(pwd)` untuk nilai
-/// Password bukan `str`; `Ok(true)` bila nilainya dummy (`set(pwd) == {"*"}`, mis. `["*"]`).
+/// The `TypeError` raised by `is_dummy_password(pwd)` (`"".join(set(pwd))`) or `encrypt(pwd)` for a
+/// Password value that is not a `str`; `Ok(true)` when the value is a dummy (`set(pwd) == {"*"}`, e.g. `["*"]`).
 fn non_str_password(value: &Value) -> FrappeResult<bool> {
     let type_error = |m: String| FrappeError::new(ExcType::TypeError, m);
     let items: Vec<Json> = match value {
@@ -640,13 +645,13 @@ fn non_str_password(value: &Value) -> FrappeResult<bool> {
     Err(type_error("data must be bytes".to_owned()))
 }
 
-/// `_save_passwords()` satu dokumen (U4, M3-D17): Password kosong -> `remove_encrypted_password`; terisi dan bukan
-/// dummy (`*` semua) -> `set_encrypted_password` (`INSERT ... ON DUPLICATE KEY UPDATE password=VALUES(password)`,
-/// token Fernet acak, DEV-2) lalu field diganti `"*" * len(pwd)`.
+/// `_save_passwords()` of one document (U4, M3-D17): empty Password -> `remove_encrypted_password`; set and not a
+/// dummy (all `*`) -> `set_encrypted_password` (`INSERT ... ON DUPLICATE KEY UPDATE password=VALUES(password)`,
+/// random Fernet token, DEV-2), then the field is replaced by `"*" * len(pwd)`.
 ///
-/// `write_auth` false (baris child asing, K2/DEV-25, lihat [`foreign_child_rows`]): `__Auth` tidak ditulis maupun
-/// dihapus, tetapi error `TypeError`/kunci enkripsi dan bintang di memori tetap sama dengan upstream supaya respons
-/// identik.
+/// `write_auth` false (foreign child row, K2/DEV-25, see [`foreign_child_rows`]): `__Auth` is neither written nor
+/// deleted, but the `TypeError`/encryption key errors and the asterisks in memory stay the same as upstream so that the
+/// response is identical.
 async fn save_passwords_doc(
     ctx: &mut Ctx,
     doc: &mut Document,
@@ -663,7 +668,8 @@ async fn save_passwords_doc(
             continue;
         };
         // `if self.flags.ignore_save_passwords and df.fieldname in self.flags.ignore_save_passwords: continue`
-        // (`User.__setup__`: `["new_password"]`, karena `new_password` di-hash controller lewat `update_password`).
+        // (`User.__setup__`: `["new_password"]`, because the controller hashes `new_password` through
+        // `update_password`).
         if let IgnoreSavePasswords::Fields(skip) = ignore
             && skip.iter().any(|f| f == fieldname)
         {
@@ -675,8 +681,8 @@ async fn save_passwords_doc(
             if !write_auth {
                 continue;
             }
-            // `remove_encrypted_password` = `frappe.db.delete("__Auth", {...})`. DEV-46: nama angka pada DocType
-            // ber-`name` teks diikat sebagai teks (upstream mengikat angka, MariaDB membandingkan numerik).
+            // `remove_encrypted_password` = `frappe.db.delete("__Auth", {...})`. DEV-46: a numeric name on a DocType
+            // with a text `name` is bound as text (upstream binds the number, MariaDB compares numerically).
             karat_db::execute(
                 &mut ctx.db,
                 "delete from `__Auth` where `doctype` = ? and `name` = ? and `fieldname` = ?",
@@ -690,7 +696,7 @@ async fn save_passwords_doc(
             continue;
         }
         let Some(pwd) = pyval::as_str(&value) else {
-            // Bukan `str`: dummy (`set(pwd) == {"*"}`) dilewati, selain itu TypeError.
+            // Not a `str`: a dummy (`set(pwd) == {"*"}`) is skipped, otherwise TypeError.
             non_str_password(&value)?;
             continue;
         };
@@ -698,7 +704,7 @@ async fn save_passwords_doc(
             // `is_dummy_password`: `"".join(set(pwd)) == "*"`.
             continue;
         }
-        let token = encrypt(ctx, pwd)?;
+        let token = encrypt(ctx, pwd).await?;
         if !write_auth {
             let stars = "*".repeat(pyval::py_len(pwd));
             doc.set(fieldname, Value::Str(stars));
@@ -718,8 +724,8 @@ async fn save_passwords_doc(
         .await;
         if let Err(e) = res {
             if server_errno(&e) == Some(1406) {
-                // `frappe.throw(_("Most probably your password is too long."), exc=e)`: instance DataError
-                // dengan `args` diganti pesan.
+                // `frappe.throw(_("Most probably your password is too long."), exc=e)`: a DataError instance
+                // whose `args` are replaced by the message.
                 return Err(ctx.throw_with(
                     MsgPrint::new("Most probably your password is too long.")
                         .raise(ExcType::MySqlDataError)
@@ -734,18 +740,14 @@ async fn save_passwords_doc(
     Ok(())
 }
 
-/// `utils/password.py:encrypt(pwd)`: `Fernet(get_encryption_key())`, `int(time.time())`.
-fn encrypt(ctx: &mut Ctx, pwd: &str) -> FrappeResult<String> {
-    let key = match ctx.site.config.get("encryption_key") {
-        Some(Json::String(k)) => k.clone(),
-        // Nilai bukan str: `Fernet(encode(x))` gagal -> pesan format.
-        Some(v) if !v.is_null() => String::new(),
-        _ => {
-            // get_encryption_key() upstream membuat key baru dan menulis site_config; Karat tidak pernah menulis
-            // config site (DEV-21).
-            return Err(FrappeError::internal(
-                "encryption_key tidak ada di site_config (Karat tidak membuat key, DEV-21)",
-            ));
+/// `utils/password.py:encrypt(pwd)`: `Fernet(get_encryption_key())`, `int(time.time())`. A failure to read or
+/// write the key is answered the same way as a malformed key (`except Exception`).
+async fn encrypt(ctx: &mut Ctx, pwd: &str) -> FrappeResult<String> {
+    let key = match karat_auth::crypto::get_encryption_key(ctx).await {
+        Ok(key) => key,
+        Err(e) => {
+            tracing::error!(error = %e, "cannot read or create the site encryption_key");
+            String::new()
         }
     };
     let ts = u64::try_from(ctx.clock.now_utc().unix_timestamp()).unwrap_or_default();
@@ -759,15 +761,15 @@ fn encrypt(ctx: &mut Ctx, pwd: &str) -> FrappeResult<String> {
     }
 }
 
-/// `_save_passwords()` induk.
+/// `_save_passwords()` of the parent.
 pub async fn save_passwords(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
     let meta = st.metas.parent.clone();
     let ignore = st.flags.ignore_save_passwords.clone();
     save_passwords_doc(ctx, &mut st.doc, &meta, true, &ignore).await
 }
 
-/// `name` baris child sebagai nilai bind untuk [`foreign_child_rows`]: teks atau int (diikat apa adanya, sama dengan
-/// `__Auth` `DELETE`/`INSERT`); nama kosong atau bentuk lain tidak diperiksa.
+/// `name` of a child row as a bind value for [`foreign_child_rows`]: text or int (bound as is, the same as the
+/// `__Auth` `DELETE`/`INSERT`); an empty name or any other shape is not checked.
 fn guard_name(row: &Document) -> Option<Value> {
     let name = row.get("name")?;
     if !pyval::truthy(name) {
@@ -783,18 +785,20 @@ fn guard_name(row: &Document) -> Option<Value> {
     }
 }
 
-/// K2 (U5, DEV-25): baris child `(fieldname, posisi)` yang `name`-nya di DB sudah milik induk lain atau field Table
-/// lain. `_save_passwords` baris itu (`model/document.py:_save_passwords` 3475–3496, dipanggil untuk child di
-/// `_validate` :1095) tidak menyentuh `__Auth`: upstream menulis/menghapus `__Auth` milik baris asing (bug
-/// `update_child_table` yang tidak ditiru, DEV-25), termasuk baris `__islocal` yang `name` kiriman klien bertabrakan.
+/// K2 (U5, DEV-25): child rows `(fieldname, position)` whose `name` in the DB already belongs to another parent or
+/// another Table field. `_save_passwords` of such a row (`model/document.py:_save_passwords` 3475–3496, called for
+/// children in `_validate` :1095) does not touch `__Auth`: upstream writes/deletes the `__Auth` of the foreign row (an
+/// `update_child_table` bug that is not replicated, DEV-25), including `__islocal` rows whose client-sent `name`
+/// collides.
 ///
-/// Hanya field Table non-computed yang meta child-nya punya field Password; tanpa itu tidak ada query. Satu query per
-/// field: `SELECT FIELD(name, <nama..>) FROM tab<child> WHERE name IN (<nama..>) AND NOT (parent=? AND parenttype=?
-/// AND parentfield=?)`. `FIELD` memetakan baris DB kembali ke nama baris dokumen dengan collation kolom (nama beda
-/// huruf yang dianggap sama oleh MariaDB juga asing). Bila ada temuan, query diulang tanpa nama yang sudah terpetakan
-/// sampai tidak ada temuan baru (dua baris dokumen yang sama-sama bertabrakan dengan satu baris asing); hasil `FIELD`
-/// 0 (tidak terpetakan) membuat semua nama yang tersisa dianggap asing (arah aman). Berjalan di transaksi request
-/// setelah `set_new_name`/`set_name_in_children` (bukan bacaan cache, M3-D5).
+/// Only non-computed Table fields whose child meta has a Password field; without one there is no query. One query per
+/// field:
+/// `SELECT FIELD(name, <names..>) FROM tab<child> WHERE name IN (<names..>) AND NOT (parent=? AND parenttype=? AND
+/// parentfield=?)`. `FIELD` maps a DB row back to the name of the document row with the column's collation (names that
+/// differ in letter case and that MariaDB treats as equal are foreign too). When something is found, the query is
+/// repeated without the names already mapped until nothing new is found (two document rows that both collide with one
+/// foreign row); a `FIELD` result of 0 (not mapped) makes all remaining names count as foreign (the safe direction).
+/// Runs in the request transaction after `set_new_name`/`set_name_in_children` (not a cache read, M3-D5).
 async fn foreign_child_rows(
     ctx: &mut Ctx,
     st: &DocState,
@@ -866,7 +870,7 @@ async fn foreign_child_rows(
     Ok(out)
 }
 
-/// Tipe kolom `frappe.db.type_map[fieldtype]` (MariaDB) yang relevan untuk `_validate_length`.
+/// The column types of `frappe.db.type_map[fieldtype]` (MariaDB) that matter for `_validate_length`.
 fn column_type(fieldtype: &str) -> Option<(&'static str, i64)> {
     match fieldtype {
         "Data" | "Link" | "Dynamic Link" | "Select" | "Read Only" | "Color" | "Icon" | "Phone"
@@ -877,8 +881,8 @@ fn column_type(fieldtype: &str) -> Option<(&'static str, i64)> {
     }
 }
 
-/// `abs(cint(value)) > max` dengan `int` Python tak terbatas. Float sebesar 2^63 atau lebih tidak bisa dibedakan dari
-/// literal bilangan bulat JSON yang di-parse sebagai float (D-4, S-DOC-20).
+/// `abs(cint(value)) > max` with Python's unbounded `int`. A float of 2^63 or more cannot be told apart from a
+/// JSON integer literal that was parsed as a float (D-4, S-DOC-20).
 fn int_abs_exceeds(value: &Value, max: i64) -> FrappeResult<bool> {
     let max = max.unsigned_abs();
     Ok(match value {
@@ -890,21 +894,21 @@ fn int_abs_exceeds(value: &Value, max: i64) -> FrappeResult<bool> {
             )
         }
         Value::Float(f) if f.is_finite() && f.trunc().abs() >= 9_223_372_036_854_775_808.0 => {
-            // STUB S-DOC-20: bilangan di luar i64 (literal int atau float tidak bisa dibedakan).
+            // STUB S-DOC-20: a number outside i64 (int or float literal cannot be told apart).
             return Err(FrappeError::not_implemented(
-                "nilai Int/Long Int di luar i64",
+                "Int/Long Int value outside i64",
             ));
         }
         Value::Str(s) | Value::Json(Json::String(s)) => match cint_str_big(s) {
             PyInt::Small(i) => i.unsigned_abs() > max,
-            // Di luar i64: |n| >= 2^63 > batas mana pun.
+            // Outside i64: |n| >= 2^63 > any limit.
             PyInt::Big(_) => true,
         },
         other => num::cint(other).unsigned_abs() > max,
     })
 }
 
-/// `_validate_length()` satu dokumen (sesudah sanitasi): varchar `len(cstr(value)) > (df.length or 140)`, int
+/// `_validate_length()` of one document (after sanitising): varchar `len(cstr(value)) > (df.length or 140)`, int
 /// `abs(cint(value)) > max`.
 fn validate_length_doc(ctx: &mut Ctx, doc: &Document, meta: &DocMeta) -> FrappeResult<()> {
     if meta.issingle() {
@@ -969,36 +973,36 @@ fn validate_length_doc(ctx: &mut Ctx, doc: &Document, meta: &DocMeta) -> FrappeR
     Ok(())
 }
 
-/// `_validate_length()` induk.
+/// `_validate_length()` of the parent.
 pub fn validate_length(ctx: &mut Ctx, st: &DocState) -> FrappeResult<()> {
     validate_length_doc(ctx, &st.doc, st.meta())
 }
 
-/// Hasil `get_datetime(value)` untuk perbandingan: naive, atau ber-zona (tidak pernah sama dengan naive).
+/// Result of `get_datetime(value)` for comparison: naive, or zoned (never equal to a naive one).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PyDatetime {
     Naive(PrimitiveDateTime),
     Aware(PrimitiveDateTime, i32),
 }
 
-/// `get_datetime(value)` (`utils/data.py`) untuk nilai truthy dengan jam proses ([`ParseEnv::process`]; pemanggil
-/// tanpa `Ctx`). Lihat [`get_datetime_env`].
+/// `get_datetime(value)` (`utils/data.py`) for a truthy value with the process clock ([`ParseEnv::process`]; callers
+/// without a `Ctx`). See [`get_datetime_env`].
 pub fn get_datetime(value: &Value) -> FrappeResult<Option<PyDatetime>> {
     get_datetime_env(value, &ParseEnv::process())
 }
 
-/// `get_datetime(value)` (`utils/data.py`) untuk nilai truthy (pemanggil memeriksa `if value`, jadi cabang
-/// `None -> now_datetime()` tidak terjangkau): datetime/date dari DB, list -> `datetime.datetime(list)`
-/// (`TypeError`), nilai bukan str lain (int, float, bool, dict) -> `is_invalid_date_string` -> None (DOC-6), teks
-/// lewat `datetime.fromisoformat` lalu `dateutil.parser.parse` ([`data::get_datetime`]; `ParserError` 500 lolos).
-/// Offset zona di luar 24 jam (`tzoffset` dateutil) menjadi `ValueError` `utcoffset` seperti pemakaian pertama di
-/// upstream (perbandingan, `str`, `astimezone`). Timedelta (upstream: dikembalikan apa adanya) tidak diwakili
-/// [`PyDatetime`]: satu-satunya pemanggil yang bisa menerimanya, `cast_fieldtype` Datetime, menanganinya sendiri;
-/// `has_value_changed` menganggap galat sebagai berubah (`datetime != timedelta` upstream).
+/// `get_datetime(value)` (`utils/data.py`) for a truthy value (the caller checks `if value`, so the branch
+/// `None -> now_datetime()` is not reachable): datetime/date from the DB, list -> `datetime.datetime(list)`
+/// (`TypeError`), another value that is not a str (int, float, bool, dict) -> `is_invalid_date_string` -> None (DOC-6),
+/// text through `datetime.fromisoformat` and then `dateutil.parser.parse` ([`data::get_datetime`]; the `ParserError`
+/// 500 escapes). A zone offset beyond 24 hours (dateutil's `tzoffset`) becomes the `ValueError` of `utcoffset`, like
+/// its first use upstream (comparison, `str`, `astimezone`). A timedelta (upstream: returned as is) is not represented
+/// by [`PyDatetime`]: the only caller that can receive one, `cast_fieldtype` Datetime, handles it itself;
+/// `has_value_changed` treats an error as changed (upstream `datetime != timedelta`).
 pub fn get_datetime_env(value: &Value, env: &ParseEnv) -> FrappeResult<Option<PyDatetime>> {
     if let Value::Time(_) = value {
         return Err(FrappeError::internal(
-            "get_datetime(timedelta) tidak diwakili PyDatetime",
+            "PyDatetime does not represent get_datetime(timedelta)",
         ));
     }
     match get_datetime_parsed(value, env)? {
@@ -1007,7 +1011,7 @@ pub fn get_datetime_env(value: &Value, env: &ParseEnv) -> FrappeResult<Option<Py
     }
 }
 
-/// [`Parsed`] -> [`PyDatetime`] (offset dalam detik).
+/// [`Parsed`] -> [`PyDatetime`] (offset in seconds).
 fn py_datetime(p: &Parsed) -> FrappeResult<PyDatetime> {
     match p.utcoffset()? {
         None => Ok(PyDatetime::Naive(p.naive)),
@@ -1015,16 +1019,16 @@ fn py_datetime(p: &Parsed) -> FrappeResult<PyDatetime> {
             p.naive,
             karat_core::dateutil::iso::offset_floor_seconds(us),
         )),
-        // STUB S-DOC-22: offset zona berpecahan detik (`datetime.fromisoformat`, mis. `+05:30:15.5`) tidak diwakili
-        // `PyDatetime` (offset detik) yang dipakai `lifecycle.rs`/`scheduled_job_type.rs`.
+        // STUB S-DOC-22: a zone offset with fractional seconds (`datetime.fromisoformat`, e.g. `+05:30:15.5`) is not
+        // represented by `PyDatetime` (offset in seconds), which `lifecycle.rs`/`scheduled_job_type.rs` use.
         Some(_) => Err(FrappeError::not_implemented(format!(
-            "get_datetime ber-offset pecahan detik {}",
+            "get_datetime with a fractional-second offset {}",
             p.py_str()?
         ))),
     }
 }
 
-/// `get_datetime(value)` sebagai [`Parsed`] untuk nilai selain timedelta.
+/// `get_datetime(value)` as [`Parsed`] for values other than a timedelta.
 fn get_datetime_parsed(value: &Value, env: &ParseEnv) -> FrappeResult<Option<Parsed>> {
     let naive = |naive| {
         Some(Parsed {
@@ -1048,8 +1052,8 @@ fn get_datetime_parsed(value: &Value, env: &ParseEnv) -> FrappeResult<Option<Par
     })
 }
 
-/// `datetime.datetime.fromisoformat(s)` ([`karat_core::dateutil::iso::datetime_fromisoformat_us`], port CPython
-/// 3.14; temuan review L1b-32, L1b-41, L1b-42). None = `ValueError` (upstream lalu `dateutil`).
+/// `datetime.datetime.fromisoformat(s)` ([`karat_core::dateutil::iso::datetime_fromisoformat_us`], port of CPython
+/// 3.14; review findings L1b-32, L1b-41, L1b-42). None = `ValueError` (upstream then uses `dateutil`).
 pub fn parse_iso_datetime(s: &str) -> Option<PyDatetime> {
     let (naive, off) = karat_core::dateutil::iso::datetime_fromisoformat_us(s)?;
     py_datetime(&Parsed {
@@ -1059,8 +1063,8 @@ pub fn parse_iso_datetime(s: &str) -> Option<PyDatetime> {
     .ok()
 }
 
-/// `a == b` Python untuk nilai dict `as_dict`: bilangan (int/float/bool) dibanding secara numerik, list/dict secara
-/// rekursif, tipe lain harus sama.
+/// Python `a == b` for `as_dict` values: numbers (int/float/bool) are compared numerically, list/dict
+/// recursively, other types must be equal.
 fn py_eq_deep(a: &Value, b: &Value) -> bool {
     match (a, b) {
         (Value::Json(x), Value::Json(y)) => json_py_eq(x, y),
@@ -1090,7 +1094,7 @@ fn json_py_eq(a: &Json, b: &Json) -> bool {
     }
 }
 
-/// `row.as_dict(convert_dates_to_str=True)` tanpa `modified`, `modified_by`, `creation` (`is_child_table_same`).
+/// `row.as_dict(convert_dates_to_str=True)` without `modified`, `modified_by`, `creation` (`is_child_table_same`).
 fn child_compare_dict(
     row: &Document,
     meta: &DocMeta,
@@ -1117,8 +1121,8 @@ fn child_compare_dict(
     Ok(d)
 }
 
-/// `is_child_table_same(fieldname)`: jumlah baris sama dan setiap pasangan baris `as_dict(convert_dates_to_str=True)`
-/// sama kecuali `modified`, `modified_by`, `creation`.
+/// `is_child_table_same(fieldname)`: the number of rows is equal and each pair of rows
+/// `as_dict(convert_dates_to_str=True)` is equal except for `modified`, `modified_by`, `creation`.
 fn is_child_table_same(st: &DocState, before: &Document, fieldname: &str) -> FrappeResult<bool> {
     let empty: Vec<Document> = Vec::new();
     let value = st.doc.children.get(fieldname).unwrap_or(&empty);
@@ -1140,7 +1144,7 @@ fn is_child_table_same(st: &DocState, before: &Document, fieldname: &str) -> Fra
     Ok(true)
 }
 
-/// `validate_set_only_once()`: field `set_only_once` + `creation` (Datetime) dan `owner` (Data); Table lewat
+/// `validate_set_only_once()`: `set_only_once` fields + `creation` (Datetime) and `owner` (Data); Table through
 /// [`is_child_table_same`].
 pub fn validate_set_only_once(ctx: &mut Ctx, st: &DocState) -> FrappeResult<()> {
     let Some(before) = &st.doc_before_save else {
@@ -1188,13 +1192,13 @@ pub fn validate_set_only_once(ctx: &mut Ctx, st: &DocState) -> FrappeResult<()> 
     Ok(())
 }
 
-/// Fieldtype yang dilewati `get_diff` dan tidak punya nilai.
+/// Fieldtypes that `get_diff` skips and that have no value.
 pub fn is_no_value(fieldtype: &str) -> bool {
     NO_VALUE_FIELDS.contains(&fieldtype)
 }
 
-/// Langkah data satu baris child (`_validate` 1086–1096): data fields, selects, non-negative, rating, code,
-/// autoname, gambar Text Editor, sanitasi (`action` induk), Password, panjang.
+/// Data steps of one child row (`_validate` 1086–1096): data fields, selects, non-negative, rating, code,
+/// autoname, Text Editor images, sanitising (the parent's `action`), Password, length.
 async fn validate_child_row(
     ctx: &mut Ctx,
     st: &mut DocState,
@@ -1223,31 +1227,42 @@ async fn validate_child_row(
         return Ok(());
     };
     validate_data_fields_doc(row, &meta, email_frames)?;
-    validate_selects_doc(ctx, row, &meta)?;
+    if !ctx.flags.in_import {
+        validate_selects_doc(ctx, row, &meta)?;
+    }
     validate_non_negative_doc(ctx, row, &meta)?;
     fix_rating_value_doc(row, &meta);
     validate_code_fields_doc(row, &meta)?;
     sync_autoname_field_doc(ctx, row, &meta)?;
     extract_images_from_text_editor_doc(ctx, row, &meta).await?;
-    sanitize_content_doc(row, &meta, action)?;
-    // Baris child memakai `flags` miliknya sendiri (`d._save_passwords()`), bukan flag induk: Karat tidak punya flag per
-    // baris, jadi tidak ada field yang dilewati (bawaan upstream).
+    if ctx.flags.in_install.is_none() {
+        sanitize_content_doc(row, &meta, action)?;
+    }
+    // A child row uses its own `flags` (`d._save_passwords()`), not those of the parent: Karat has no flags per
+    // row, so no field is skipped (the upstream default).
     save_passwords_doc(ctx, row, &meta, write_auth, &IgnoreSavePasswords::No).await?;
+    if ctx.flags.in_install.is_some() {
+        return Ok(());
+    }
     validate_length_doc(ctx, row, &meta)
 }
 
-/// `Document._validate()` (`model/document.py` 1072–1102): induk lalu tiap baris child (`get_all_children`), lalu
-/// `optional_fields` = None untuk dokumen baru atau `validate_set_only_once` (docs/m3/interfaces.md bagian 9).
+/// `Document._validate()` (`model/document.py` 1072–1102): the parent, then every child row (`get_all_children`), then
+/// `optional_fields` = None for a new document or `validate_set_only_once` (docs/m3/interfaces.md section 9).
+/// `_validate_selects` (3225) is skipped with `in_import`; `_validate_length` (3325) and `_sanitize_content` (3438)
+/// with `in_install`.
 pub async fn run_validate(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
     let meta = st.metas.parent.clone();
-    // `shadow::reach` sebelum setiap langkah yang bisa gagal: key klien yang menutupi method dijawab TypeError di
-    // posisi panggilan upstream (DOC-9).
+    // `shadow::reach` before every step that can fail: a client key that shadows a method is answered with TypeError at
+    // the position of the upstream call (DOC-9).
     shadow::reach(st, "_get_missing_mandatory_fields")?;
     validate_mandatory(ctx, st)?;
     shadow::reach(st, "_validate_data_fields")?;
     validate_data_fields_doc(&st.doc, &meta, st.email_frames)?;
     shadow::reach(st, "_validate_selects")?;
-    validate_selects_doc(ctx, &mut st.doc, &meta)?;
+    if !ctx.flags.in_import {
+        validate_selects_doc(ctx, &mut st.doc, &meta)?;
+    }
     shadow::reach(st, "_validate_non_negative")?;
     validate_non_negative_doc(ctx, &st.doc, &meta)?;
     shadow::reach(st, "_fix_rating_value")?;
@@ -1259,14 +1274,19 @@ pub async fn run_validate(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> 
     shadow::reach(st, "_extract_images_from_text_editor")?;
     extract_images_from_text_editor_doc(ctx, &mut st.doc, &meta).await?;
     shadow::reach(st, "_sanitize_content")?;
-    shadow::reach(st, "get_valid_dict")?;
-    sanitize_content_doc(&mut st.doc, &meta, st.action)?;
+    if ctx.flags.in_install.is_none() {
+        shadow::reach(st, "get_valid_dict")?;
+        sanitize_content_doc(&mut st.doc, &meta, st.action)?;
+    }
     shadow::reach(st, "_save_passwords")?;
     let ignore = st.flags.ignore_save_passwords.clone();
     save_passwords_doc(ctx, &mut st.doc, &meta, true, &ignore).await?;
-    // validate_workflow: Workflow aktif ditolak guard (S-DOC-08).
+    shadow::reach(st, "validate_workflow")?;
+    crate::workflow::transition::validate_workflow(ctx, st).await?;
     shadow::reach(st, "_validate_length")?;
-    validate_length_doc(ctx, &st.doc, &meta)?;
+    if ctx.flags.in_install.is_none() {
+        validate_length_doc(ctx, &st.doc, &meta)?;
+    }
     let foreign = foreign_child_rows(ctx, st).await?;
     for (fieldname, i) in child_rows(st) {
         let write_auth = !foreign.contains(&(fieldname.clone(), i));
@@ -1309,11 +1329,11 @@ mod tests {
         assert_eq!(parse_iso_datetime("07-12-2026"), None);
     }
 
-    /// DOC-6: `is_invalid_date_string` (bukan str -> None) dan `datetime.datetime(list)` (TypeError), seperti
-    /// `utils/data.py:get_datetime` di oracle (savedocs `modified=5` -> TimestampMismatchError,
+    /// DOC-6: `is_invalid_date_string` (not a str -> None) and `datetime.datetime(list)` (TypeError), like
+    /// `utils/data.py:get_datetime` on the oracle (savedocs `modified=5` -> TimestampMismatchError,
     /// `creation=true` -> CannotChangeConstantError, `modified=[1]` -> TypeError).
     #[test]
-    fn get_datetime_nilai_bukan_teks() {
+    fn get_datetime_non_text_values() {
         use serde_json::json;
         for v in [
             Value::Int(5),
@@ -1333,10 +1353,10 @@ mod tests {
         assert_eq!(get_datetime(&Value::from("")).unwrap(), None);
     }
 
-    /// L1b-21/L1d-01: `cast_fieldtype("Datetime", v)` = `get_datetime(v)`: hanya None menjadi waktu sekarang;
-    /// `""`, `0`, `False`, dict -> None (oracle: `cast_fieldtype('Datetime', '')` dan `(..., 0)` -> None).
+    /// L1b-21/L1d-01: `cast_fieldtype("Datetime", v)` = `get_datetime(v)`: only None becomes the current time;
+    /// `""`, `0`, `False`, dict -> None (oracle: `cast_fieldtype('Datetime', '')` and `(..., 0)` -> None).
     #[test]
-    fn cast_datetime_falsy_bukan_none() {
+    fn cast_datetime_falsy_not_none() {
         use serde_json::json;
         use time::macros::datetime;
         let env = ParseEnv::at(datetime!(2026-12-07 00:00 UTC));
@@ -1360,9 +1380,9 @@ mod tests {
         );
     }
 
-    /// `abs(cint(value)) > max` tanpa saturasi i64.
+    /// `abs(cint(value)) > max` without i64 saturation.
     #[test]
-    fn batas_int_python() {
+    fn python_int_limits() {
         use serde_json::json;
         let max = i64::from(i32::MAX);
         assert!(!int_abs_exceeds(&Value::Int(max), max).unwrap());
@@ -1380,10 +1400,10 @@ mod tests {
         );
     }
 
-    /// `"".join(set(pwd))` dan `Fernet.encrypt(list)` untuk nilai Password bukan `str` (pesan diverifikasi di
-    /// interpreter oracle).
+    /// `"".join(set(pwd))` and `Fernet.encrypt(list)` for a Password value that is not a `str` (messages verified in
+    /// the oracle's interpreter).
     #[test]
-    fn password_bukan_str() {
+    fn password_is_not_str() {
         use serde_json::json;
         let msg = |v: Value| non_str_password(&v).unwrap_err().message;
         assert_eq!(msg(Value::Int(5)), "'int' object is not iterable");
@@ -1404,23 +1424,23 @@ mod tests {
         assert!(non_str_password(&Value::Json(json!(["*", "*"]))).unwrap());
     }
 
-    /// L1b-03: label NULL dicetak `None` seperti `_(df.label)` upstream (oracle: `frappe._(None)` -> None;
-    /// `Success Action._validate_length` -> `'<strong>None</strong>'`), label kosong tetap kosong.
+    /// L1b-03: a NULL label prints as `None` like upstream's `_(df.label)` (oracle: `frappe._(None)` -> None;
+    /// `Success Action._validate_length` -> `'<strong>None</strong>'`), an empty label stays empty.
     #[test]
-    fn label_null_menjadi_none() {
+    fn null_label_becomes_none() {
         let mut v = indexmap::IndexMap::new();
         v.insert("fieldname".to_owned(), Value::from("nolabel"));
         v.insert("fieldtype".to_owned(), Value::from("Data"));
         v.insert("reqd".to_owned(), Value::Int(1));
         v.insert("parent".to_owned(), Value::from("KT Uji"));
-        let tanpa_label = karat_core::MetaRow::new("DocField", v.clone());
+        let no_label = karat_core::MetaRow::new("DocField", v.clone());
         v.insert("label".to_owned(), Value::from(""));
         v.insert("fieldname".to_owned(), Value::from("kosong"));
-        let label_kosong = karat_core::MetaRow::new("DocField", v);
-        assert_eq!(df_label(&tanpa_label), "None");
-        assert_eq!(df_label(&label_kosong), "");
+        let empty_label = karat_core::MetaRow::new("DocField", v);
+        assert_eq!(df_label(&no_label), "None");
+        assert_eq!(df_label(&empty_label), "");
         let mut m = DocMeta::new("KT Uji");
-        m.fields = vec![tanpa_label.clone(), label_kosong];
+        m.fields = vec![no_label.clone(), empty_label];
         assert_eq!(get_label(&m, "nolabel"), "None");
         assert_eq!(get_label(&m, "kosong"), "");
         let doc = Document::new("KT Uji");
@@ -1429,12 +1449,12 @@ mod tests {
             missing[0].1, "Error: Value missing for KT Uji: None",
             "{missing:?}"
         );
-        let e = crate::serialize::cast_valid(&tanpa_label, Value::Json(serde_json::json!([1])))
+        let e = crate::serialize::cast_valid(&no_label, Value::Json(serde_json::json!([1])))
             .unwrap_err();
         assert_eq!(e.message, "Value for None cannot be a list");
     }
 
-    /// Meta uji `_sanitize_content`: satu field per cabang pengecualian upstream.
+    /// Test meta for `_sanitize_content`: one field per upstream exception branch.
     fn sanitize_meta() -> DocMeta {
         let df = |fieldname: &str, fieldtype: &str, extra: &[(&str, Value)]| {
             let mut v = indexmap::IndexMap::new();
@@ -1504,10 +1524,11 @@ mod tests {
         d.get(f).map(py_str).unwrap_or_default()
     }
 
-    /// `_sanitize_content` draft: field biasa dan kolom standar tanpa DocField disanitasi, pengecualian upstream
-    /// (`ignore_xss_filter`, opsi Email pada Data/Small Text, Attach/Attach Image/Barcode/Code/JSON) dibiarkan.
+    /// `_sanitize_content` of a draft: ordinary fields and standard columns without a DocField are sanitised, the
+    /// upstream exceptions (`ignore_xss_filter`, the option Email on Data/Small Text, Attach/Attach
+    /// Image/Barcode/Code/JSON) are left alone.
     #[test]
-    fn sanitize_pengecualian_draft() {
+    fn sanitize_draft_exceptions() {
         let meta = sanitize_meta();
         let mut d = sanitize_doc(&[("docstatus", Value::Int(0)), ("__islocal", Value::Int(1))]);
         sanitize_content_doc(&mut d, &meta, None).unwrap();
@@ -1529,10 +1550,10 @@ mod tests {
         assert_eq!(d.get("qty"), Some(&Value::Int(3)));
     }
 
-    /// Penanda `<!-- markdown -->` tanpa tag dilewati; dengan tag tetap disanitasi. JSON valid dan teks tanpa tag
-    /// dikembalikan `sanitize_html` apa adanya.
+    /// A `<!-- markdown -->` marker without tags is skipped; with tags it is still sanitised. `sanitize_html` returns
+    /// valid JSON and text without tags as is.
     #[test]
-    fn sanitize_markdown_dan_json() {
+    fn sanitize_markdown_and_json() {
         let meta = sanitize_meta();
         let mut d = Document::new("KT Uji");
         d.set("title", Value::from("<!-- markdown -->\n**a** > b"));
@@ -1552,8 +1573,8 @@ mod tests {
         assert_eq!(field(&d, "title"), "1 <2 dan 3> x");
     }
 
-    /// Dokumen cancelled (`docstatus` 2): field ber-DocField tidak disanitasi; kolom standar tanpa DocField tetap
-    /// disanitasi karena syarat pengecualian upstream ada di dalam `if df and (...)`.
+    /// Cancelled document (`docstatus` 2): fields with a DocField are not sanitised; standard columns without a
+    /// DocField still are, because upstream's exception conditions are inside `if df and (...)`.
     #[test]
     fn sanitize_cancelled() {
         let meta = sanitize_meta();
@@ -1565,8 +1586,8 @@ mod tests {
         assert_eq!(field(&d, "owner"), CLEAN);
     }
 
-    /// `update_after_submit` pada dokumen lama: hanya field `allow_on_submit` disanitasi; kolom standar tanpa DocField
-    /// tetap disanitasi. Baris baru (`__islocal`) disanitasi penuh.
+    /// `update_after_submit` on an existing document: only `allow_on_submit` fields are sanitised; standard columns
+    /// without a DocField are still sanitised. A new row (`__islocal`) is fully sanitised.
     #[test]
     fn sanitize_update_after_submit() {
         let meta = sanitize_meta();
@@ -1587,7 +1608,7 @@ mod tests {
         assert_eq!(field(&d, "title"), CLEAN);
     }
 
-    /// Uji DB S15 M4 (K32): `Ctx` Administrator atas DB pribadi (`KARAT_TEST_SITES`, snapshot v4); None = dilewati.
+    /// DB test S15 M4 (K32): an Administrator `Ctx` on a private DB (`KARAT_TEST_SITES`, snapshot v4); None = skipped.
     async fn db_ctx() -> Option<Ctx> {
         let sites = std::env::var("KARAT_TEST_SITES").ok()?;
         let sites = karat_db::Sites::new(std::path::PathBuf::from(sites));
@@ -1608,7 +1629,7 @@ mod tests {
     fn obj(v: Json) -> serde_json::Map<String, Json> {
         match v {
             Json::Object(m) => m,
-            _ => panic!("bukan objek"),
+            _ => panic!("not an object"),
         }
     }
 
@@ -1623,16 +1644,17 @@ mod tests {
         .len()
     }
 
-    /// K32 L1b-1 (S15 M4): `frappe/handler.py:run_doc_method` (`docs`) dan `frappe/api/v2.py:run_doc_method`
-    /// (`document`) dengan `submit` lewat jalur submit Karat sungguhan (`ops::run_method_on` -> `lifecycle::submit`
-    /// -> `_validate`): ambang `RecursionError` parser email sama dengan oracle (12 Des 2026: 483/483 dan 484/484),
-    /// n-1 jatuh ke `CharacterLengthExceededError`. Titik panggil `email_frames` di handler `run_doc_method` milik
-    /// `karat-desk/src/handler.rs` (permintaan di docs/m4/handoff-s15.md). Transaksi di-rollback.
+    /// K32 L1b-1 (S15 M4): `frappe/handler.py:run_doc_method` (`docs`) and `frappe/api/v2.py:run_doc_method`
+    /// (`document`) with `submit` through Karat's real submit path (`ops::run_method_on` -> `lifecycle::submit` ->
+    /// `_validate`): the `RecursionError` threshold of the email parser equals the oracle's (12 Dec 2026: 483/483 and
+    /// 484/484), n-1 falls through to `CharacterLengthExceededError`. The call sites of `email_frames` in the
+    /// `run_doc_method` handler belong to `karat-desk/src/handler.rs` (request in docs/m4/handoff-s15.md). The
+    /// transaction is rolled back.
     #[tokio::test]
-    async fn email_rekursi_run_doc_method_db() {
+    async fn email_recursion_run_doc_method_db() {
         use serde_json::json;
         let Some(mut ctx) = db_ctx().await else {
-            eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+            eprintln!("KARAT_TEST_SITES is not set, skipped");
             return;
         };
         let base = json!({"doctype": "KT Validate", "title": "e2e-s15-l1b1", "posting_date": "2026-12-01",
@@ -1674,22 +1696,22 @@ mod tests {
                     )
                     .await
                     .err()
-                    .unwrap_or_else(|| panic!("{frames:?} bentuk {shape} n={n} lolos"));
-                    assert_eq!(err.exc, want, "{frames:?} bentuk {shape} n={n}");
+                    .unwrap_or_else(|| panic!("{frames:?} shape {shape} n={n} passed"));
+                    assert_eq!(err.exc, want, "{frames:?} shape {shape} n={n}");
                 }
             }
         }
         ctx.db.rollback_and_chain().await.unwrap();
     }
 
-    /// K32 L1a-4 (S15 M4, butir M7: bukti fail-closed): `frappe.client.insert` dengan baris child yang memuat key
-    /// bernama method `Document` (`save`) berhenti di `shadow::reach` (D-4 S-HTTP-21, temuan L1a-31) sebelum tulisan
-    /// apa pun, termasuk untuk jalur `ClientInsert`.
+    /// K32 L1a-4 (S15 M4, item M7: proof of fail-closed): `frappe.client.insert` with a child row that contains a key
+    /// named like a `Document` method (`save`) stops at `shadow::reach` (D-4 S-HTTP-21, finding L1a-31) before anything
+    /// is written, also on the `ClientInsert` path.
     #[tokio::test]
     async fn client_insert_child_key_method_fail_closed_db() {
         use serde_json::json;
         let Some(mut ctx) = db_ctx().await else {
-            eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+            eprintln!("KARAT_TEST_SITES is not set, skipped");
             return;
         };
         for key in ["save", "insert", "run_method"] {
@@ -1708,7 +1730,7 @@ mod tests {
             };
             assert_eq!(err.exc, ExcType::NotImplementedError, "{key}");
             assert!(
-                err.message.contains("menutupi method Document"),
+                err.message.contains("hides a Document method"),
                 "{key}: {}",
                 err.message
             );

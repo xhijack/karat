@@ -1,10 +1,10 @@
-//! Allowlist sanitasi HTML, dibangkitkan dari interpreter oracle oleh `tests/gen_html_oracle.py emit`.
-//! Jangan diedit manual; `tests/html_oracle.rs` membandingkannya dengan `tests/data/html.oracle.json`.
+//! HTML sanitising allowlists, generated from the oracle interpreter by `tests/gen_html_oracle.py emit`.
+//! Do not edit by hand; `tests/html_oracle.rs` compares them with `tests/data/html.oracle.json`.
 //!
-//! Sumber: `frappe/utils/html_utils.py` (`acceptable_elements`, `svg_elements`, `mathml_elements`,
-//! `acceptable_attributes`, `svg_attributes`), diadaptasi upstream dari html5lib `sanitizer.py` (MIT);
-//! `bleach_allowlist.all_styles` (bleach-allowlist 1.0.3, BSD-2-Clause, lihat THIRD_PARTY_NOTICES.md); dan
-//! `nh3.ALLOWED_URL_SCHEMES` (= `ammonia::Builder::default` url_schemes).
+//! Sources: `frappe/utils/html_utils.py` (`acceptable_elements`, `svg_elements`, `mathml_elements`,
+//! `acceptable_attributes`, `svg_attributes`), which upstream adapted from html5lib's `sanitizer.py` (MIT);
+//! `bleach_allowlist.all_styles` (bleach-allowlist 1.0.3, BSD-2-Clause, see THIRD_PARTY_NOTICES.md); and
+//! `nh3.ALLOWED_URL_SCHEMES` (= url_schemes of `ammonia::Builder::default`).
 
 /// `html_utils.acceptable_elements`.
 pub const ACCEPTABLE_ELEMENTS: &[&str] = &[
@@ -181,10 +181,10 @@ pub const MATHML_ELEMENTS: &[&str] = &[
     "none",
 ];
 
-/// Tambahan `sanitize_html`: `["html", "head", "meta", "link", "body", "o:p"]`.
+/// Additions of `sanitize_html`: `["html", "head", "meta", "link", "body", "o:p"]`.
 pub const EXTRA_TAGS: &[&str] = &["body", "head", "html", "link", "meta", "o:p"];
 
-/// `html_utils.acceptable_attributes` (atribut generik `*`).
+/// `html_utils.acceptable_attributes` (generic attributes `*`).
 pub const ACCEPTABLE_ATTRIBUTES: &[&str] = &[
     "abbr",
     "accept",

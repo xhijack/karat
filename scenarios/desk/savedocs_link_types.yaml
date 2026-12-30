@@ -1,6 +1,7 @@
-# savedocs dengan nilai Link bukan `str | int` (`model/document.py:get_invalid_links`: `assert isinstance(docname,
-# str | int), f"Unexpected value for field {df.fieldname}: {docname}"` -> AssertionError 500, temuan review DOC-7)
-# dan DocType beda huruf (`get_doc(dict)` -> `import_controller` -> ImportError, DOC-2). FR-DOC-6, FR-DESK-3.
+# savedocs with Link values that are not `str | int` (`model/document.py:get_invalid_links`:
+# `assert isinstance(docname, str | int), f"Unexpected value for field {df.fieldname}: {docname}"` -> AssertionError
+# 500, review finding DOC-7) and a DocType with different letter case (`get_doc(dict)` -> `import_controller` ->
+# ImportError, DOC-2). FR-DOC-6, FR-DESK-3.
 name: desk/savedocs_link_types
 as: Administrator
 headers:
@@ -18,7 +19,7 @@ steps:
         action: Save
     expect_same: [status, body]
 
-  - name: Link list dan dict bersarang (repr Python)
+  - name: Link nested list and dict (Python repr)
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -38,7 +39,7 @@ steps:
         action: Save
     expect_same: [status, body]
 
-  - name: Link bool dan int tetap dicari (LinkValidationError)
+  - name: Link bool and int are still looked up (LinkValidationError)
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -48,7 +49,7 @@ steps:
         action: Save
     expect_same: [status, body]
 
-  - name: Link list kosong dilewati (falsy)
+  - name: Link empty list skipped (falsy)
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -58,7 +59,7 @@ steps:
         action: Save
     expect_same: [status, body.exc_type, body.exception]
 
-  - name: doctype huruf kecil (ImportError, tidak tersimpan)
+  - name: lowercase doctype (ImportError, not saved)
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs

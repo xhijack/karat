@@ -1,0 +1,47 @@
+# NFR-2 measurement point M6 T14 (docs/bench.md section 12, scripts/bench.sh): `getdoc` of a document of a DocType made
+# in Desk, that is, meta from tabDocType and tabDocField without an app JSON file (`frappe/desk/form/load.py:getdoc`,
+# `frappe/model/meta.py:Meta`). The fields, permissions, and document content are the same as KT Simple
+# `kt-simple-seed-1`, so that T14 can be compared with T7.
+#
+# bench.sh reads the two `json:` lines below to create the DocType and its document, so each must stay on one JSON line.
+# `raw` is not compared because `creation` and `modified` differ. The second getdoc uses the meta from the cache, as in
+# the measurement.
+name: read/bench/t14_getdoc_desk_doctype
+as: Administrator
+milestone: M6
+isolation: reset
+ddl: true
+db_diff: auto
+headers:
+  Accept: "application/json"
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+  Origin: "${origin}"
+steps:
+  - name: DocType created in Desk
+    request:
+      method: POST
+      path: "/api/resource/DocType"
+      json: {"doctype": "DocType", "name": "KT6 Bench", "module": "Karat Fixtures V4", "custom": 1, "naming_rule": "Set by user", "autoname": "Prompt", "search_fields": "title,status", "title_field": "title", "sort_field": "creation", "sort_order": "DESC", "track_changes": 1, "fields": [{"fieldname": "title", "fieldtype": "Data", "in_list_view": 1, "in_standard_filter": 1, "label": "Title", "reqd": 1}, {"fieldname": "qty", "fieldtype": "Int", "in_list_view": 1, "label": "Qty"}, {"fieldname": "rate", "fieldtype": "Currency", "in_list_view": 1, "label": "Rate"}, {"fieldname": "amount", "fieldtype": "Currency", "label": "Amount", "read_only": 1}, {"default": "Open", "fieldname": "status", "fieldtype": "Select", "in_standard_filter": 1, "label": "Status", "options": "Open\nClosed"}, {"fieldname": "posting_date", "fieldtype": "Date", "label": "Posting Date"}, {"fieldname": "user", "fieldtype": "Link", "label": "User", "options": "User"}, {"fieldname": "column_break_1", "fieldtype": "Column Break", "label": "Column Break 1"}, {"fieldname": "notes", "fieldtype": "Text Editor", "label": "Notes"}, {"fieldname": "secret_note", "fieldtype": "Data", "label": "Secret Note", "permlevel": 1}], "permissions": [{"role": "System Manager", "permlevel": 0, "read": 1, "write": 1, "create": 1, "delete": 1, "email": 1, "export": 1, "print": 1, "report": 1, "share": 1}, {"role": "System Manager", "permlevel": 1, "read": 1, "write": 1}, {"role": "KT User", "permlevel": 0, "read": 1, "write": 1, "create": 1, "delete": 1, "email": 1, "export": 1, "print": 1, "report": 1, "share": 1}, {"role": "KT User", "permlevel": 1, "read": 1}]}
+    expect_same: [status, body]
+
+  - name: its document
+    request:
+      method: POST
+      path: "/api/resource/KT6 Bench"
+      json: {"doctype": "KT6 Bench", "name": "kt6-bench-1", "title": "Alpha", "qty": 1, "rate": 1000.5, "status": "Open"}
+    expect_same: [status, body]
+
+  - name: T14 getdoc KT6 Bench kt6-bench-1
+    request:
+      method: GET
+      path: "/api/method/frappe.desk.form.load.getdoc"
+      query: { doctype: KT6 Bench, name: kt6-bench-1 }
+    expect_same: [status, headers.content-type, body]
+
+  - name: T14 with meta from the cache
+    request:
+      method: GET
+      path: "/api/method/frappe.desk.form.load.getdoc"
+      query: { doctype: KT6 Bench, name: kt6-bench-1 }
+    expect_same: [status, headers.content-type, body]

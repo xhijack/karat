@@ -1,16 +1,16 @@
-# Form Desk `user_limited` (KT User) dengan realtime (FR-RT-1..3, docs/m4/realtime.md 2.3-2.5,
-# `public/js/frappe/form/form.js`): form mengirim `doc_subscribe` dan `doc_open`; `doc_update` dari penyimpanan
-# memicu `getdoc` ulang bila form bersih. `doc_open` oleh satu-satunya penonton tidak mengirim `doc_viewers`
-# ("dont send update to self", `realtime/handlers.js:notify_subscribed_doc_users`); `doc_close` juga tidak.
-# Dokumen yang tidak boleh dibaca (`KT Owned` milik Administrator tanpa share, `if_owner`) ditolak saat
-# `doc_subscribe` lewat loopback `frappe.realtime.has_permission`, walau `doctype_subscribe` lolos level DocType
-# (kebocoran `list_update` ditiru, U6). `match` menyaring event agen lain di oracle hidup (M4-D14).
+# Desk form of `user_limited` (KT User) with realtime (FR-RT-1..3, docs/m4/realtime.md 2.3-2.5,
+# `public/js/frappe/form/form.js`): the form sends `doc_subscribe` and `doc_open`; the `doc_update` of a save triggers
+# `getdoc` again if the form is clean. A `doc_open` by the only viewer does not send `doc_viewers` ("dont send update to
+# self", `realtime/handlers.js:notify_subscribed_doc_users`); neither does `doc_close`. A document that must not be read
+# (`KT Owned` of Administrator without a share, `if_owner`) is refused at `doc_subscribe` through the loopback
+# `frappe.realtime.has_permission`, although `doctype_subscribe` passes at DocType level (the `list_update` leak is
+# replicated, U6). `match` filters out events of other agents on the live oracle (M4-D14).
 name: desk/limited/realtime_doc
 as: user_limited@example.com
 milestone: M4
 vars: { title: "e2e-${uniq}-rtd" }
 steps:
-  - name: insert KT Simple oleh user_limited
+  - name: insert KT Simple by user_limited
     request:
       method: POST
       path: /api/resource/KT Simple
@@ -18,7 +18,7 @@ steps:
     expect_same: [status, body.data.title]
     capture: { n: body.data.name }
 
-  - name: form terbuka menerima doc_update simpan, tanpa doc_viewers diri sendiri
+  - name: open form receives doc_update of the save, without doc_viewers for itself
     request:
       method: PUT
       path: "/api/resource/KT Simple/${n}"
@@ -31,17 +31,17 @@ steps:
       match: ["${n}"]
       within_ms: 3000
       require: [doc_update]
-      forbid: [doc_viewers]  # penonton tunggal tidak menerima doc_viewers (K-G3-7)
+      forbid: [doc_viewers]  # a single viewer does not receive doc_viewers (K-G3-7)
     expect_same: [status, realtime]
 
-  - name: form memuat ulang dokumen (getdoc)
+  - name: form reloads the document (getdoc)
     request:
       method: GET
       path: /api/method/frappe.desk.form.load.getdoc
       query: { doctype: KT Simple, name: "${n}", _: "1" }
     expect_same: [status, body.docs.0.qty, body.docs.0.title, body.docs.0.owner]
 
-  - name: doc_close lalu simpan tetap doc_update (room doc tidak ditinggalkan)
+  - name: doc_close then save still doc_update (the doc room is not left)
     request:
       method: PUT
       path: "/api/resource/KT Simple/${n}"
@@ -58,21 +58,21 @@ steps:
       forbid: [doc_viewers]  # doc_open/doc_close penonton tunggal (K-G3-7)
     expect_same: [status, realtime]
 
-  - name: has_permission dokumen sendiri
+  - name: has_permission own document
     request:
       method: GET
       path: /api/method/frappe.realtime.has_permission
       query: { doctype: KT Simple, name: "${n}" }
     expect_same: [status, body]
 
-  - name: has_permission KT Owned milik Administrator tanpa share ditolak
+  - name: has_permission KT Owned of Administrator without share rejected
     request:
       method: GET
       path: /api/method/frappe.realtime.has_permission
       query: { doctype: KT Owned, name: kto-admin-3 }
     expect_same: [status, body.exc_type, body._error_message]
 
-  - name: hapus dokumen dari form
+  - name: delete the document from the form
     request:
       method: DELETE
       path: "/api/resource/KT Simple/${n}"

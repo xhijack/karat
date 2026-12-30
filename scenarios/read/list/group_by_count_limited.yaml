@@ -1,13 +1,13 @@
-# W5 (S9, M4): get_group_by_count sebagai user_limited (token). Reorder owner (`if owner_idx:` indeks > 0: user sesi
-# dipindah ke depan), PermissionError KT Restricted di cabang assigned_to (subquery ignore_permissions=False) dan
-# cabang get_list.
+# W5 (S9, M4): get_group_by_count as user_limited (token). Owner reorder (`if owner_idx:` index > 0: the session user is
+# moved to the front), PermissionError for KT Restricted in the assigned_to branch (subquery ignore_permissions=False)
+# and the get_list branch.
 name: read/list/group_by_count_limited
 milestone: M4
 headers:
   Accept: application/json
   Authorization: "token ktlimitedkey001:ktlimitedsec001"
 steps:
-  - name: owner seed KT Simple (user sesi dipindah ke depan)
+  - name: owner seed KT Simple (session user moved to the front)
     request:
       method: QUERY
       path: /api/method/frappe.desk.listview.get_group_by_count
@@ -19,13 +19,13 @@ steps:
       path: /api/method/frappe.desk.listview.get_group_by_count
       form: { doctype: KT Simple, current_filters: '[["KT Simple","name","like","kt4-simple%"]]', field: assigned_to }
     expect_same: [status, body]
-  - name: assigned_to KT Restricted tanpa izin
+  - name: assigned_to KT Restricted without permission
     request:
       method: POST
       path: /api/method/frappe.desk.listview.get_group_by_count
       form: { doctype: KT Restricted, current_filters: "[]", field: assigned_to }
     expect_same: [status, error_shape, body]
-  - name: owner KT Restricted tanpa izin
+  - name: owner KT Restricted without permission
     request:
       method: POST
       path: /api/method/frappe.desk.listview.get_group_by_count

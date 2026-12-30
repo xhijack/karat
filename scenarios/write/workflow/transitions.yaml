@@ -1,0 +1,361 @@
+# FR-DESK-11 (S15, M6): the Workflow cycle on KT Submittable, from creation in Desk to deleting the documents.
+#   workflow/doctype/workflow/workflow.py: Workflow.validate (set_active), on_update
+#     (create_custom_field_for_workflow_state: Custom Field + DDL + msgprint; update_default_workflow_status per docstatus)
+#   desk/form/meta.py: FormMeta.load_workflows (`__workflow_docs`)
+#   model/workflow.py: get_transitions, apply_workflow/run_workflow_transition, can_cancel_document, validate_workflow,
+#     set_workflow_state_on_action, has_approval_access
+#   workflow/doctype/workflow_action/workflow_action.py: process_workflow_actions (create, complete, delete),
+#   has_permission,
+#     get_permission_query_conditions
+#   desk/form/save.py: cancel (`workflow_state_fieldname`, `workflow_state`)
+# The permission branches are combined here so that there is only one reset: a role without a transition, approving
+# one's own document, a state changed through an ordinary save, and a new document that starts in another state.
+name: write/workflow/transitions
+as: Administrator
+milestone: M6
+isolation: reset
+oracle: oe
+ddl: true
+headers:
+  Accept: application/json
+vars:
+  sys: "token ktsysmgrkey0001:ktsysmgrsec0001"
+  lim: "token ktlimitedkey001:ktlimitedsec001"
+steps:
+  - name: Workflow State Archived
+    request: { method: POST, path: /api/resource/Workflow State, json: { workflow_state_name: Archived, style: Inverse } }
+    expect_same: [status, body]
+  - name: Workflow State Cancelled
+    request: { method: POST, path: /api/resource/Workflow State, json: { workflow_state_name: Cancelled } }
+    expect_same: [status, body]
+  - name: Workflow Action Master Archive
+    request: { method: POST, path: /api/resource/Workflow Action Master, json: { workflow_action_name: Archive } }
+    expect_same: [status, body]
+  - name: Workflow Action Master Cancel
+    request: { method: POST, path: /api/resource/Workflow Action Master, json: { workflow_action_name: Cancel } }
+    expect_same: [status, body]
+
+  - name: savedocs active Workflow (Custom Field and initial state of old documents)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc:
+          docstatus: 0
+          doctype: Workflow
+          name: new-workflow-e2e1
+          __islocal: 1
+          __unsaved: 1
+          owner: Administrator
+          workflow_name: KT Persetujuan
+          document_type: KT Submittable
+          is_active: 1
+          override_status: 0
+          send_email_alert: 0
+          enable_action_confirmation: 0
+          workflow_state_field: workflow_state
+          states:
+            - { doctype: Workflow Document State, name: new-wds-1, __islocal: 1, idx: 1, state: Pending, doc_status: "0", allow_edit: System Manager, send_email: 1 }
+            - { doctype: Workflow Document State, name: new-wds-2, __islocal: 1, idx: 2, state: Rejected, doc_status: "0", allow_edit: KT User, update_field: amount, update_value: "5", send_email: 1 }
+            - { doctype: Workflow Document State, name: new-wds-3, __islocal: 1, idx: 3, state: Approved, doc_status: "1", allow_edit: System Manager, update_field: title, update_value: Disetujui, send_email: 1 }
+            - { doctype: Workflow Document State, name: new-wds-4, __islocal: 1, idx: 4, state: Archived, doc_status: "1", allow_edit: System Manager, is_optional_state: 1, send_email: 1 }
+            - { doctype: Workflow Document State, name: new-wds-5, __islocal: 1, idx: 5, state: Cancelled, doc_status: "2", allow_edit: System Manager, send_email: 1 }
+          transitions:
+            - { doctype: Workflow Transition, name: new-wt-1, __islocal: 1, idx: 1, state: Pending, action: Approve, next_state: Approved, allowed: System Manager, allow_self_approval: 0 }
+            - { doctype: Workflow Transition, name: new-wt-2, __islocal: 1, idx: 2, state: Pending, action: Reject, next_state: Rejected, allowed: System Manager, allow_self_approval: 1 }
+            - { doctype: Workflow Transition, name: new-wt-3, __islocal: 1, idx: 3, state: Rejected, action: Review, next_state: Pending, allowed: KT User, allow_self_approval: 1 }
+            - { doctype: Workflow Transition, name: new-wt-4, __islocal: 1, idx: 4, state: Approved, action: Archive, next_state: Archived, allowed: System Manager, allow_self_approval: 1 }
+            - { doctype: Workflow Transition, name: new-wt-5, __islocal: 1, idx: 5, state: Approved, action: Cancel, next_state: Cancelled, allowed: System Manager, allow_self_approval: 1 }
+            - { doctype: Workflow Transition, name: new-wt-6, __islocal: 1, idx: 6, state: Archived, action: Cancel, next_state: Cancelled, allowed: System Manager, allow_self_approval: 1 }
+        action: Save
+    expect_same: [status, body]
+    db_check:
+      - tabWorkflow
+      - tabWorkflow Document State
+      - tabWorkflow Transition
+      - { table: tabCustom Field, where: "dt = 'KT Submittable'" }
+      - tabKT Submittable
+  - name: getdoctype KT Submittable contains __workflow_docs
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      headers: { Authorization: "${lim}", Cookie: "" }
+      query: { doctype: KT Submittable }
+    expect_same: [status, body]
+  - name: can_cancel_document false because there is a transition to a cancelled state
+    request:
+      method: GET
+      path: /api/method/frappe.model.workflow.can_cancel_document
+      headers: { Authorization: "${lim}", Cookie: "" }
+      query: { doctype: KT Submittable }
+    expect_same: [status, body]
+
+  # Document A: created by a KT User, approved by another System Manager.
+  - name: user_limited creates a document (initial state, Workflow Action)
+    request:
+      method: POST
+      path: /api/resource/KT Submittable
+      headers: { Authorization: "${lim}", Cookie: "" }
+      json: { title: dokumen A }
+    expect_same: [status, body]
+    capture: { a: body.data.name }
+    db_check:
+      - { table: tabWorkflow Action, where: "reference_name = '${a}'" }
+      - { table: tabWorkflow Action Permitted Role, where: "parent in (select name from `tabWorkflow Action` where reference_name = '${a}')" }
+  - name: get_transitions of user_limited is empty
+    request:
+      method: POST
+      path: /api/method/frappe.model.workflow.get_transitions
+      headers: { Authorization: "${lim}", Cookie: "" }
+      form: { doc: { doctype: KT Submittable, name: "${a}" } }
+    expect_same: [status, body]
+  - name: get_transitions user_sysmgr
+    request:
+      method: POST
+      path: /api/method/frappe.model.workflow.get_transitions
+      headers: { Authorization: "${sys}", Cookie: "" }
+      form: { doc: { doctype: KT Submittable, name: "${a}", workflow_state: Approved } }
+    expect_same: [status, body]
+  - name: user_limited approving is rejected
+    request:
+      method: POST
+      path: /api/method/frappe.model.workflow.apply_workflow
+      headers: { Authorization: "${lim}", Cookie: "" }
+      form: { doc: { doctype: KT Submittable, name: "${a}" }, action: Approve }
+    expect_same: [status, error_shape, body]
+  - name: user_limited changing the state through a save is rejected
+    request:
+      method: PUT
+      path: "/api/resource/KT Submittable/${a}"
+      headers: { Authorization: "${lim}", Cookie: "" }
+      json: { workflow_state: Rejected }
+    expect_same: [status, error_shape, body]
+  - name: user_limited saves without changing the state (allow_edit is client-side only)
+    request:
+      method: PUT
+      path: "/api/resource/KT Submittable/${a}"
+      headers: { Authorization: "${lim}", Cookie: "" }
+      json: { amount: 12.5 }
+    expect_same: [status, body]
+  - name: Workflow Action visible to System Manager
+    request:
+      method: GET
+      path: /api/resource/Workflow Action
+      headers: { Authorization: "${sys}", Cookie: "" }
+      query: { fields: '["name","status","reference_name","workflow_state"]' }
+    expect_same: [status, body]
+    capture: { wa: "body.data[0].name" }
+  - name: Workflow Action opened by System Manager
+    request:
+      method: GET
+      path: "/api/resource/Workflow Action/${wa}"
+      headers: { Authorization: "${sys}", Cookie: "" }
+    expect_same: [status, body]
+  - name: Workflow Action not visible to KT User
+    request:
+      method: GET
+      path: /api/resource/Workflow Action
+      headers: { Authorization: "${lim}", Cookie: "" }
+    expect_same: [status, body]
+  - name: Workflow Action rejected for KT User
+    request:
+      method: GET
+      path: "/api/resource/Workflow Action/${wa}"
+      headers: { Authorization: "${lim}", Cookie: "" }
+    expect_same: [status, error_shape, body]
+  - name: user_sysmgr rejects through an ordinary save (their own transition)
+    request:
+      method: PUT
+      path: "/api/resource/KT Submittable/${a}"
+      headers: { Authorization: "${sys}", Cookie: "" }
+      json: { workflow_state: Rejected }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabWorkflow Action, where: "reference_name = '${a}'" }
+  - name: action that does not belong to the current state
+    request:
+      method: POST
+      path: /api/method/frappe.model.workflow.apply_workflow
+      headers: { Authorization: "${sys}", Cookie: "" }
+      form: { doc: { doctype: KT Submittable, name: "${a}" }, action: Approve }
+    expect_same: [status, error_shape, body]
+  - name: user_limited Review back to Pending
+    request:
+      method: POST
+      path: /api/method/frappe.model.workflow.apply_workflow
+      headers: { Authorization: "${lim}", Cookie: "" }
+      form: { doc: { doctype: KT Submittable, name: "${a}" }, action: Review }
+    expect_same: [status, body]
+  - name: user_sysmgr Reject fills update_field
+    request:
+      method: POST
+      path: /api/method/frappe.model.workflow.apply_workflow
+      headers: { Authorization: "${sys}", Cookie: "" }
+      form: { doc: { doctype: KT Submittable, name: "${a}" }, action: Reject }
+    expect_same: [status, body]
+  - name: user_limited Review once more with the form document (__onload returned, the title sent is not used)
+    request:
+      method: POST
+      path: /api/method/frappe.model.workflow.apply_workflow
+      headers: { Authorization: "${lim}", Cookie: "" }
+      form: { doc: { doctype: KT Submittable, name: "${a}", title: dari klien, __onload: { all_modules: [Core, Desk] } }, action: Review }
+    expect_same: [status, body]
+  - name: user_sysmgr Approve (draft becomes submitted)
+    request:
+      method: POST
+      path: /api/method/frappe.model.workflow.apply_workflow
+      headers: { Authorization: "${sys}", Cookie: "" }
+      form: { doc: { doctype: KT Submittable, name: "${a}" }, action: Approve }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabKT Submittable, where: "name = '${a}'" }
+      - { table: tabComment, where: "reference_name = '${a}'" }
+      - { table: tabWorkflow Action, where: "reference_name = '${a}'" }
+  - name: user_sysmgr Archive (submitted to submitted, optional state)
+    request:
+      method: POST
+      path: /api/method/frappe.model.workflow.apply_workflow
+      headers: { Authorization: "${sys}", Cookie: "" }
+      form: { doc: { doctype: KT Submittable, name: "${a}" }, action: Archive }
+    expect_same: [status, body]
+  - name: getdoc document A (workflow_logs in docinfo)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      headers: { Authorization: "${sys}", Cookie: "" }
+      query: { doctype: KT Submittable, name: "${a}" }
+    expect_same: [status, body]
+  - name: user_sysmgr Cancel through the action
+    request:
+      method: POST
+      path: /api/method/frappe.model.workflow.apply_workflow
+      headers: { Authorization: "${sys}", Cookie: "" }
+      form: { doc: { doctype: KT Submittable, name: "${a}" }, action: Cancel }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabWorkflow Action, where: "reference_name = '${a}'" }
+
+  # Document B: its creator has the approver role.
+  - name: user_sysmgr creates their own document
+    request:
+      method: POST
+      path: /api/resource/KT Submittable
+      headers: { Authorization: "${sys}", Cookie: "" }
+      json: { title: dokumen B }
+    expect_same: [status, body]
+    capture: { b: body.data.name }
+  - name: approving one's own document is rejected
+    request:
+      method: POST
+      path: /api/method/frappe.model.workflow.apply_workflow
+      headers: { Authorization: "${sys}", Cookie: "" }
+      form: { doc: { doctype: KT Submittable, name: "${b}", owner: user_limited@example.com }, action: Approve }
+    expect_same: [status, error_shape, body]
+  - name: common actions of one's own document without Approve
+    request:
+      method: POST
+      path: /api/method/frappe.model.workflow.get_common_transition_actions
+      headers: { Authorization: "${sys}", Cookie: "" }
+      form: { doctype: KT Submittable, docs: [{ name: "${b}", owner: user_sysmgr@example.com }] }
+    expect_same: [status, body]
+  - name: Administrator Approve
+    request:
+      method: POST
+      path: /api/method/frappe.model.workflow.apply_workflow
+      form: { doc: { doctype: KT Submittable, name: "${b}" }, action: Approve }
+    expect_same: [status, body]
+  - name: Desk cancel with a state from the client
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.cancel
+      headers: { Origin: "${origin}" }
+      form: { doctype: KT Submittable, name: "${b}", workflow_state_fieldname: workflow_state, workflow_state: Cancelled }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabKT Submittable, where: "name = '${b}'" }
+
+  # Save without an action: a new document in another state, ordinary submit, ordinary cancel.
+  - name: new document directly in Approved is rejected
+    request:
+      method: POST
+      path: /api/resource/KT Submittable
+      headers: { Authorization: "${sys}", Cookie: "" }
+      json: { title: dokumen X, workflow_state: Approved }
+    expect_same: [status, error_shape, body]
+  - name: new document with a state that does not exist
+    request:
+      method: POST
+      path: /api/resource/KT Submittable
+      json: { title: dokumen X, workflow_state: Tidak Ada }
+    expect_same: [status, error_shape, body]
+  - name: user_limited creates document C
+    request:
+      method: POST
+      path: /api/resource/KT Submittable
+      headers: { Authorization: "${lim}", Cookie: "" }
+      json: { title: dokumen C }
+    expect_same: [status, body]
+    capture: { c: body.data.name }
+  - name: user_sysmgr ordinary submit sets the first docstatus 1 state
+    request:
+      method: PUT
+      path: "/api/resource/KT Submittable/${c}"
+      headers: { Authorization: "${sys}", Cookie: "" }
+      json: { docstatus: 1 }
+    expect_same: [status, body]
+  - name: user_sysmgr ordinary cancel
+    request:
+      method: PUT
+      path: "/api/resource/KT Submittable/${c}"
+      headers: { Authorization: "${sys}", Cookie: "" }
+      json: { docstatus: 2 }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabKT Submittable, where: "name = '${c}'" }
+
+  - name: document D created, then deleted (Workflow Action deleted too)
+    request:
+      method: POST
+      path: /api/resource/KT Submittable
+      headers: { Authorization: "${lim}", Cookie: "" }
+      json: { title: dokumen D }
+    expect_same: [status, body]
+    capture: { d: body.data.name }
+  - name: delete document D
+    request:
+      method: DELETE
+      path: "/api/resource/KT Submittable/${d}"
+      headers: { Authorization: "${lim}", Cookie: "" }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabWorkflow Action, where: "reference_name = '${d}'", settle: 5000 }
+
+  - name: Workflow disabled
+    request: { method: PUT, path: /api/resource/Workflow/KT Persetujuan, json: { is_active: 0 } }
+    expect_same: [status, body]
+  - name: document after disabling has no state and no Workflow Action
+    request:
+      method: POST
+      path: /api/resource/KT Submittable
+      headers: { Authorization: "${lim}", Cookie: "" }
+      json: { title: dokumen E }
+    expect_same: [status, body]
+    capture: { e: body.data.name }
+    db_check:
+      - { table: tabWorkflow Action, where: "reference_name = '${e}'" }
+  - name: apply_workflow without an active Workflow
+    request:
+      method: POST
+      path: /api/method/frappe.model.workflow.apply_workflow
+      form: { doc: { doctype: KT Submittable, name: "${e}" }, action: Approve }
+    expect_same: [status, error_shape, body]
+  - name: getdoctype without an active Workflow
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: { doctype: KT Submittable }
+    expect_same: [status, "body.docs[0].__workflow_docs"]
+  - name: delete the Workflow
+    request: { method: DELETE, path: /api/resource/Workflow/KT Persetujuan }
+    expect_same: [status, body]

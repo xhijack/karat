@@ -1,34 +1,37 @@
-//! Controller User `Ported` (M5 S17, FR-DESK-9, M5-D12; ADR 0004 varian D+): `frappe/core/doctype/user/user.py`
-//! (kelas `User`, v16.63.1).
+//! `Ported` User controller (M5 S17, FR-DESK-9, M5-D12; ADR 0004 variant D+): `frappe/core/doctype/user/user.py`
+//! (class `User`, v16.63.1).
 //!
-//! - `__setup__` (197-199): [`DocController::init`] memasang `flags.ignore_save_passwords = ["new_password"]`
-//!   (`validate.rs:save_passwords_doc` melewati `new_password`; `api_secret` tetap dienkripsi ke `__Auth`).
-//! - Hook insert/simpan di [`validate`] (`before_naming`, `autoname`, `before_insert`, `validate`) dan [`update`]
-//!   (`after_insert`, `on_update`, `send_password_notification`, `set_new_password`, `_reset_password`).
-//! - `db_insert` override (892-910): [`DocController::db_insert`] dengan savepoint `user_username` dan 5 percobaan bila
-//!   username diturunkan dari `first_name`.
-//! - `onload` (214-222): `__onload.all_modules` bila user sesi punya hak tulis permlevel field `block_modules`.
-//! - `get_permission_log_options` (1053-1054): Permission Log untuk `role_profile_name`, `roles`, `module_profile`,
+//! - `__setup__` (197-199): [`DocController::init`] sets `flags.ignore_save_passwords = ["new_password"]`
+//!   (`validate.rs:save_passwords_doc` skips `new_password`; `api_secret` is still encrypted into `__Auth`).
+//! - The insert/save hooks are in [`validate`] (`before_naming`, `autoname`, `before_insert`, `validate`) and
+//!   [`update`] (`after_insert`, `on_update`, `send_password_notification`, `set_new_password`); their emails in
+//!   [`mail`].
+//! - `db_insert` override (892-910): [`DocController::db_insert`] with the savepoint `user_username` and 5 attempts
+//!   when the username is derived from `first_name`.
+//! - `onload` (214-222): `__onload.all_modules` when the session user has write permission at the permlevel of
 //!   `block_modules`.
-//! - Method kelas `populate_role_profile_roles` (287-302) dan metode `add_roles`/`remove_roles` (826-838, dipakai
-//!   `bulk_add_roles`/`bulk_remove_roles`, [`roles`]).
-//! - `on_trash` (640-721): hapus User menyeret DocType M6/M7 (Event, OAuth, Token Cache, Workflow Action, List Filter,
-//!   Custom Sidebar, Dock, Note, User Invitation) dan antrean RQ `long`; D-4 (STUB S-DOC-21, U4 a) sesudah pemeriksaan
-//!   `STANDARD_USERS`, sebelum efek samping apa pun.
-//! - Rename (`before_rename`, `after_rename`) tidak diklaim: D-4 lewat dispatcher (rename M7).
+//! - `get_permission_log_options` (1053-1054): Permission Log for `role_profile_name`, `roles`, `module_profile`,
+//!   `block_modules`.
+//! - The class method `populate_role_profile_roles` (287-302) and the methods `add_roles`/`remove_roles` (826-838, used
+//!   by `bulk_add_roles`/`bulk_remove_roles`, [`roles`]).
+//! - `on_trash` (640-721): deleting a User pulls in M6/M7 DocTypes (Event, OAuth, Token Cache, Workflow Action, List
+//!   Filter, Custom Sidebar, Dock, Note, User Invitation) and the RQ queue `long`; D-4 (STUB S-DOC-21, U4 a) after the
+//!   `STANDARD_USERS` check, before any side effect.
+//! - Rename (`before_rename`, `after_rename`) is not claimed: D-4 through the dispatcher (rename M7).
 //!
-//! Karena `__setup__` tidak kosong, manifest menganggap semua event ber-hook (varian D+); controller ini mengklaim semua
-//! event kecuali rename, dan event yang tidak didefinisikan kelas `User` tidak melakukan apa pun (pola File, M4-D18).
+//! Because `__setup__` is not empty, the manifest treats every event as hooked (variant D+); this controller claims all
+//! events except rename, and events that the `User` class does not define do nothing (the File pattern, M4-D18).
 //!
-//! State antarhook dokumen: `self.__new_password` disimpan di key privat `_User__new_password` (nama atribut Python
-//! hasil name mangling; key di luar meta tidak pernah masuk `get_valid_dict`/`as_dict`, sama seperti atribut upstream
-//! yang juga bisa diisi `Document.update` klien), `flags.username_from_first_name` dan `flags.email_sent` di key privat
-//! bergaya `__karat_*`. Flag yang menyangkut keamanan (`flags.ignore_password_policy`, `flags.no_welcome_mail`,
-//! `flags.skip_email_from_name`) hanya bisa dipasang kode lewat [`UserSaveFlags`] di `ctx.ext`, tidak pernah dari
-//! klien.
+//! State between the hooks of a document: `self.__new_password` is stored in the private key `_User__new_password` (the
+//! Python attribute name after name mangling; a key outside the meta never goes into `get_valid_dict`/`as_dict`, the
+//! same as the upstream attribute, which a client's `Document.update` can also fill), `flags.username_from_first_name`
+//! and `flags.email_sent` in private keys of the form `__karat_*`. Flags related to security
+//! (`flags.ignore_password_policy`, `flags.no_welcome_mail`, `flags.skip_email_from_name`) can only be set by code
+//! through [`UserSaveFlags`] in `ctx.ext`, never by the client.
 
 #[cfg(test)]
 mod db_tests;
+pub mod mail;
 pub mod roles;
 pub mod side_writes;
 pub mod update;
@@ -46,16 +49,16 @@ pub const DOCTYPE: &str = "User";
 /// `frappe.STANDARD_USERS`.
 pub const STANDARD_USERS: [&str; 2] = ["Guest", "Administrator"];
 
-/// Key privat `self.__new_password` (`_User__new_password`).
+/// Private key of `self.__new_password` (`_User__new_password`).
 pub const NEW_PASSWORD_KEY: &str = "_User__new_password";
 
-/// Key privat `self.flags.username_from_first_name`.
+/// Private key of `self.flags.username_from_first_name`.
 pub const USERNAME_FROM_FIRST_NAME_KEY: &str = "__karat_username_from_first_name";
 
-/// Key privat `self.flags.email_sent`.
+/// Private key of `self.flags.email_sent`.
 pub const EMAIL_SENT_KEY: &str = "__karat_email_sent";
 
-/// Semua event kecuali rename (lihat dokumentasi modul).
+/// All events except rename (see the module documentation).
 pub const EVENTS: &[Event] = &[
     Event::BeforeInsert,
     Event::BeforeNaming,
@@ -80,15 +83,15 @@ pub const EVENTS: &[Event] = &[
     Event::Onload,
 ];
 
-/// Method kelas `@frappe.whitelist()` yang di-port (`run_doc_method`).
+/// The ported `@frappe.whitelist()` methods of the class (`run_doc_method`).
 pub const METHODS: &[(&str, DocMethod)] = &[(
     "populate_role_profile_roles",
     populate_role_profile_roles_method,
 )];
 
-/// Flag simpan User yang hanya dipasang kode Rust (padanan `user.flags.ignore_password_policy`,
-/// `user.flags.no_welcome_mail`, `user.flags.skip_email_from_name` di upstream), disimpan di `ctx.ext` selama satu
-/// panggilan simpan lewat [`with_save_flags`].
+/// User save flags that only Rust code sets (the equivalent of `user.flags.ignore_password_policy`,
+/// `user.flags.no_welcome_mail`, `user.flags.skip_email_from_name` upstream), kept in `ctx.ext` during one
+/// save call through [`with_save_flags`].
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct UserSaveFlags {
     pub ignore_password_policy: bool,
@@ -96,13 +99,13 @@ pub struct UserSaveFlags {
     pub skip_email_from_name: bool,
 }
 
-/// Flag simpan User yang aktif (bawaan semua `false`).
+/// The active User save flags (all `false` by default).
 pub fn save_flags(ctx: &Ctx) -> UserSaveFlags {
     ctx.ext.get::<UserSaveFlags>().copied().unwrap_or_default()
 }
 
-/// Simpan (`insert` bila baru, selain itu `save`) dokumen User dengan [`UserSaveFlags`] terpasang, lalu kembalikan
-/// flag sebelumnya (juga saat galat).
+/// Save a User document (`insert` when new, otherwise `save`) with [`UserSaveFlags`] set, then restore the
+/// previous flags (also on error).
 pub async fn with_save_flags(
     ctx: &mut Ctx,
     st: &mut DocState,
@@ -129,12 +132,12 @@ pub async fn with_save_flags(
 #[derive(Debug, Default, Clone, Copy)]
 pub struct UserController;
 
-/// Daftarkan User `Ported` di registri bawaan.
+/// Register User as `Ported` in the built-in registry.
 pub fn register(reg: &mut ControllerRegistry) {
     reg.port(DOCTYPE, Arc::new(UserController));
 }
 
-/// `self.get(field)` sebagai teks (`None` bila None atau bukan str).
+/// `self.get(field)` as text (`None` when None or not a str).
 pub(crate) fn doc_str(st: &DocState, field: &str) -> Option<String> {
     match st.doc.get(field) {
         Some(Value::Str(s)) => Some(s.clone()),
@@ -143,7 +146,7 @@ pub(crate) fn doc_str(st: &DocState, field: &str) -> Option<String> {
     }
 }
 
-/// `self.name` sebagai teks (kosong bila None).
+/// `self.name` as text (empty when None).
 pub(crate) fn doc_name(st: &DocState) -> String {
     st.doc
         .get("name")
@@ -156,7 +159,7 @@ pub(crate) fn is_standard_user(name: &str) -> bool {
     STANDARD_USERS.contains(&name)
 }
 
-/// Nilai baris child `field` sebagai teks (None bila None/bukan str).
+/// Value of `field` of a child row as text (None when None/not a str).
 pub(crate) fn row_str(row: &karat_core::Document, field: &str) -> Option<String> {
     match row.get(field) {
         Some(Value::Str(s)) => Some(s.clone()),
@@ -212,21 +215,21 @@ impl DocController for UserController {
                 Event::OnTrash => on_trash(ctx, st).await?,
                 Event::BeforeRename | Event::AfterRename => {
                     return Err(FrappeError::internal(format!(
-                        "UserController tidak mengklaim {}",
+                        "UserController does not claim {}",
                         ev.as_str()
                     )));
                 }
-                // Tanpa badan di kelas `User` (hanya `__setup__`, varian D+).
+                // No body in the `User` class (only `__setup__`, variant D+).
                 _ => {}
             }
             Ok(None)
         })
     }
 
-    /// `User.db_insert(ignore_if_duplicate)` (892-910): tanpa `flags.username_from_first_name` sama dengan
-    /// `Document.db_insert`; selain itu sampai 5 percobaan dengan savepoint `user_username`: `UniqueValidationError`
-    /// yang `str(e.args[-1])`-nya memuat `username` (bukan percobaan terakhir) -> rollback ke savepoint, pesan baru
-    /// dibuang (`del frappe.message_log[messages:]`), username dinaikkan (`base-1`, `base-2`, ...).
+    /// `User.db_insert(ignore_if_duplicate)` (892-910): without `flags.username_from_first_name` the same as
+    /// `Document.db_insert`; otherwise up to 5 attempts with the savepoint `user_username`: a `UniqueValidationError`
+    /// whose `str(e.args[-1])` contains `username` (not the last attempt) -> rollback to the savepoint, the new
+    /// messages are dropped (`del frappe.message_log[messages:]`), the username is raised (`base-1`, `base-2`, ...).
     fn db_insert<'a>(
         &'a self,
         ctx: &'a mut Ctx,
@@ -276,9 +279,10 @@ impl DocController for UserController {
     }
 }
 
-/// `"username" in str(e.args[-1])`: argumen terakhir `UniqueValidationError(doctype, name, e)` adalah
-/// `IntegrityError(errno, pesan)`; pesan galat Karat adalah repr tuple ketiganya (`db.rs:exc_args`), jadi pencarian
-/// dibatasi ke bagian `IntegrityError(...)` supaya nama dokumen yang memuat "username" tidak ikut dihitung.
+/// `"username" in str(e.args[-1])`: the last argument of `UniqueValidationError(doctype, name, e)` is
+/// `IntegrityError(errno, message)`; Karat's error message is the repr of the tuple of the three (`db.rs:exc_args`), so
+/// the search is limited to the `IntegrityError(...)` part so that a document name containing "username" does not
+/// count.
 fn integrity_part_mentions_username(message: &str) -> bool {
     message
         .find("IntegrityError(")
@@ -286,8 +290,8 @@ fn integrity_part_mentions_username(message: &str) -> bool {
 }
 
 /// `base, sep, number = self.username.rpartition("-")`; `f"{base}-{int(number) + 1}" if sep else
-/// f"{self.username}-1"`. `int(number)` yang gagal (`ValueError`) tidak mungkin di jalur ini karena username dari
-/// `free_username` selalu `base` atau `base-<angka>`; bila terjadi, Karat memakai cabang tanpa angka.
+/// f"{self.username}-1"`. A failing `int(number)` (`ValueError`) is impossible on this path because the username from
+/// `free_username` is always `base` or `base-<number>`; if it happens, Karat uses the branch without a number.
 pub fn next_username(username: &str) -> String {
     match username.rsplit_once('-') {
         Some((base, number)) => match karat_core::pystr::py_int_str(number) {
@@ -298,7 +302,7 @@ pub fn next_username(username: &str) -> String {
     }
 }
 
-/// `User.onload` (214-222): bila `has_permlevel_access_to("block_modules", permission_type="write")`,
+/// `User.onload` (214-222): when `has_permlevel_access_to("block_modules", permission_type="write")`,
 /// `set_onload("all_modules", get_blockable_module_names(blocked=[d.module for d in self.block_modules]))`.
 async fn onload(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
     let meta = st.metas.parent.clone();
@@ -339,9 +343,9 @@ pub(crate) fn set_onload(st: &mut DocState, key: &str, value: Json) {
     st.doc.set("__onload", Value::Json(Json::Object(onload)));
 }
 
-/// `utils/modules.py:get_blockable_module_names(blocked)` (135-144): `set(blocked)` ditambah `module_name`
-/// `get_modules_from_all_apps()` dan Module Def `custom=1`, lalu `sorted` (urutan titik kode, sama dengan urutan byte
-/// UTF-8).
+/// `utils/modules.py:get_blockable_module_names(blocked)` (135-144): `set(blocked)` plus the `module_name` of
+/// `get_modules_from_all_apps()` and Module Def with `custom=1`, then `sorted` (code point order, the same as UTF-8
+/// byte order).
 pub async fn get_blockable_module_names(
     ctx: &mut Ctx,
     blocked: &[String],
@@ -365,8 +369,8 @@ pub async fn get_blockable_module_names(
 }
 
 /// `User.on_trash` (640-721): `frappe.clear_cache(user=self.name)`, `STANDARD_USERS` -> `User {0} cannot be deleted`,
-/// lalu D-4 sebelum efek samping lain (logout dengan commit per sesi, hapus ToDo/Event/DocShare/OAuth/List Filter,
-/// Custom Sidebar/Dock/Note/User Invitation, antrean RQ `long` di `validate_no_pending_owner_sweep`).
+/// then D-4 before any other side effect (logout with a commit per session, deleting ToDo/Event/DocShare/OAuth/List
+/// Filter, Custom Sidebar/Dock/Note/User Invitation, the RQ queue `long` in `validate_no_pending_owner_sweep`).
 async fn on_trash(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
     let name = doc_name(st);
     karat_auth::session::clear_user_cache(ctx, &name).await?;
@@ -376,12 +380,14 @@ async fn on_trash(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
             format!("User {name} cannot be deleted"),
         ));
     }
-    // STUB S-DOC-21: hapus User (`User.on_trash`) menyeret DocType M6/M7 dan antrean RQ `long` (U4 a,
-    // pengecualian biaya bernama M6); D-4 sebelum logout dan penghapusan apa pun.
-    Err(FrappeError::not_implemented("hapus User (User.on_trash)"))
+    // STUB S-DOC-21: deleting a User (`User.on_trash`) pulls in M6/M7 DocTypes and the RQ queue `long` (U4 a,
+    // named cost exception of M6); D-4 before the logout and any deletion.
+    Err(FrappeError::not_implemented(
+        "deleting User (User.on_trash)",
+    ))
 }
 
-/// `@frappe.whitelist() populate_role_profile_roles` lewat `run_doc_method`.
+/// `@frappe.whitelist() populate_role_profile_roles` through `run_doc_method`.
 fn populate_role_profile_roles_method<'a>(
     ctx: &'a mut Ctx,
     st: &'a mut DocState,
@@ -398,7 +404,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn username_dinaikkan_seperti_rpartition() {
+    fn username_incremented_like_rpartition() {
         assert_eq!(next_username("john"), "john-1");
         assert_eq!(next_username("john-1"), "john-2");
         assert_eq!(next_username("john-doe"), "john-doe-1");
@@ -407,7 +413,7 @@ mod tests {
     }
 
     #[test]
-    fn username_hanya_dicari_di_bagian_integrity_error() {
+    fn username_searched_only_in_integrity_error_part() {
         let m = "('User', 'username@example.com', IntegrityError(1062, \"Duplicate entry 'x' for key 'email'\"))";
         assert!(!integrity_part_mentions_username(m));
         let m = "('User', 'a@example.com', IntegrityError(1062, \"Duplicate entry 'jo' for key 'username'\"))";
@@ -416,7 +422,7 @@ mod tests {
     }
 
     #[test]
-    fn terdaftar_ported_tanpa_rename() {
+    fn ported_is_registered_without_rename() {
         let mut reg = ControllerRegistry::default();
         register(&mut reg);
         let events = reg.ported_events();
@@ -428,7 +434,7 @@ mod tests {
     }
 
     #[test]
-    fn init_melewati_new_password() {
+    fn init_skips_new_password() {
         let mut st = DocState::from_loaded(
             karat_core::Document::new(DOCTYPE),
             crate::Metas::single(karat_core::DocMeta::new(DOCTYPE)),

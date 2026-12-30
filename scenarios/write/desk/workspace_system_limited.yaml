@@ -1,15 +1,16 @@
-# Workspace System sebagai user biasa (FR-DESK-2, FR-DESK-6, M4-D6; S5b N7/N8). user_limited (KT User) membuka
-# `System`: `desk/desktop.py:get_desktop_page` hanya menyisakan chart yang DocType-nya terbaca ("Notifications By Type"
-# atas Notification Log), lalu Desk membaca Dashboard Settings (`dashboard_utils.js:get_dashboard_settings`), membuat
-# miliknya (`dashboard_settings.py:create_dashboard_settings`), dan memuat chart lewat
-# `frappe.desk.doctype.dashboard_chart.dashboard_chart.get` (QUERY form, `refresh: 1`). Inilah jalur yang memicu
-# widget K-a untuk user biasa (M4-D6, koreksi boot.md K-a).
-# - `utils/dashboard.py:cache_source` memuat chart tanpa cek izin; `frappe.get_list` di
-#   `get_group_by_chart_config`/`get_chart_config` memakai izin user: Notification Log tersaring `for_user` (snapshot
-#   kosong -> `None`, badan `{}`), KT Simple terbaca, Scheduled Job Type ditolak `PermissionError` 403 sebelum enqueue.
-# - Enqueue `update_last_synced_on` per chart yang berhasil (oracle: worker RQ; Karat: `karat worker` sejak M5 S10);
-#   `last_synced_on` dimasker di dbdiff.
-# Menulis Dashboard Settings user_limited dan `last_synced_on` (M4-D4 b), jadi `isolation: reset`.
+# The System workspace as a normal user (FR-DESK-2, FR-DESK-6, M4-D6; S5b N7/N8). user_limited (KT User) opens
+# `System`: `desk/desktop.py:get_desktop_page` keeps only the charts whose DocType is readable ("Notifications By Type"
+# over Notification Log), then Desk reads Dashboard Settings (`dashboard_utils.js:get_dashboard_settings`), creates
+# its own (`dashboard_settings.py:create_dashboard_settings`), and loads the chart through
+# `frappe.desk.doctype.dashboard_chart.dashboard_chart.get` (QUERY form, `refresh: 1`). This is the path that triggers
+# widget K-a for a normal user (M4-D6, correction of boot.md K-a).
+# - `utils/dashboard.py:cache_source` loads the chart without a permission check; `frappe.get_list` in
+#   `get_group_by_chart_config`/`get_chart_config` uses the user's permissions: Notification Log is filtered by
+#   `for_user` (empty in the snapshot -> `None`, body `{}`), KT Simple is readable, Scheduled Job Type is rejected with
+#   `PermissionError` 403 before the enqueue.
+# - Enqueue of `update_last_synced_on` per successful chart (oracle: RQ worker; Karat: `karat worker` since M5 S10);
+#   `last_synced_on` is masked in dbdiff.
+# Writes the Dashboard Settings of user_limited and `last_synced_on` (M4-D4 b), so `isolation: reset`.
 name: write/desk/workspace_system_limited
 as: user_limited@example.com
 milestone: M4
@@ -26,7 +27,7 @@ steps:
       query: { page: "{\"name\":\"System\",\"title\":\"System\",\"public\":1}" }
     expect_same: [status, body]
 
-  - name: get_list Dashboard Settings kosong
+  - name: get_list Dashboard Settings empty
     request:
       method: GET
       path: /api/method/frappe.desk.reportview.get_list
@@ -47,7 +48,7 @@ steps:
       - { table: tabDashboard Settings, where: "name = 'user_limited@example.com'" }
       - { table: tabVersion, where: "ref_doctype = 'Dashboard Settings' and docname = 'user_limited@example.com'" }
 
-  - name: get_list Dashboard Settings berisi
+  - name: get_list Dashboard Settings has rows
     request:
       method: GET
       path: /api/method/frappe.desk.reportview.get_list
@@ -58,7 +59,7 @@ steps:
         limit: "20"
     expect_same: [status, body]
 
-  - name: chart Notifications By Type (Group By tersaring for_user)
+  - name: chart Notifications By Type (Group By filtered by for_user)
     request:
       method: QUERY
       path: /api/method/frappe.desk.doctype.dashboard_chart.dashboard_chart.get
@@ -73,14 +74,14 @@ steps:
         heatmap_year: ""
     expect_same: [status, raw]
 
-  - name: chart Notifications By Type tanpa refresh
+  - name: chart Notifications By Type without refresh
     request:
       method: QUERY
       path: /api/method/frappe.desk.doctype.dashboard_chart.dashboard_chart.get
       form: { chart_name: Notifications By Type, refresh: "0" }
     expect_same: [status, raw]
 
-  - name: chart Group By KT Simple terbaca
+  - name: chart Group By KT Simple is readable
     request:
       method: QUERY
       path: /api/method/frappe.desk.doctype.dashboard_chart.dashboard_chart.get
@@ -93,30 +94,30 @@ steps:
         from_date: ""
         to_date: ""
         heatmap_year: ""
-    # Kelompok ber-count sama (urutan tie `order by count desc` MariaDB tidak stabil sesudah reset).
+    # Groups with the same count (the MariaDB tie order of `order by count desc` is not stable after a reset).
     expect_same: [status, body]
     unordered: [body.message.labels, "body.message.datasets[*].values"]
 
-  - name: chart Background Job Activity ditolak 403
+  - name: chart Background Job Activity rejected 403
     request:
       method: QUERY
       path: /api/method/frappe.desk.doctype.dashboard_chart.dashboard_chart.get
       form: { chart_name: Background Job Activity, refresh: "1" }
     expect_same: [status, body]
 
-  - name: create_dashboard_settings kedua tidak menyisip
+  - name: second create_dashboard_settings does not insert
     request:
       method: POST
       path: /api/method/frappe.desk.doctype.dashboard_settings.dashboard_settings.create_dashboard_settings
       form: { user: user_limited@example.com }
     expect_same: [status, body]
 
-  - name: user_perm chart Group By dibatasi User Permission
+  - name: user_perm chart Group By restricted by User Permission
     request:
       method: QUERY
       path: /api/method/frappe.desk.doctype.dashboard_chart.dashboard_chart.get
       headers: { Authorization: "token ktpermkey000001:ktpermsec000001", Cookie: "" }
       form: { chart_name: kt4-chart-simple, refresh: "1" }
-    # Kelompok ber-count sama (urutan tie `order by count desc` MariaDB tidak stabil sesudah reset).
+    # Groups with the same count (the MariaDB tie order of `order by count desc` is not stable after a reset).
     expect_same: [status, body]
     unordered: [body.message.labels, "body.message.datasets[*].values"]

@@ -1,9 +1,9 @@
-# Autoname `field:node_name` (FR-DOC-7, FR-DOC-3 duplikat; tahap S7). `model/naming.py: _field_autoname` =
-# `cstr(doc.get(fieldname)).strip()`, `name` klien diabaikan (`set_new_name` mengosongkannya); kosong -> "{label} is
-# required" 417 (`set_name_from_naming_options`, sebelum `_validate_mandatory`). Nama ganda -> `db_insert` tabrakan PK
-# -> msgprint "Duplicate Name" merah tanpa `raise_exception` + `DuplicateEntryError` 409 dengan repr tuple
-# `('KT Tree', '<name>', IntegrityError(1062, "..."))` (M3-D9). Collation `utf8mb4_unicode_ci`: beda huruf juga ganda,
-# pesan memakai nama kiriman. KT Tree hanya bisa dibuat System Manager.
+# Autoname `field:node_name` (FR-DOC-7, FR-DOC-3 duplicates; stage S7). `model/naming.py: _field_autoname` =
+# `cstr(doc.get(fieldname)).strip()`, the client `name` is ignored (`set_new_name` empties it); empty -> "{label} is
+# required" 417 (`set_name_from_naming_options`, before `_validate_mandatory`). Duplicate name -> `db_insert` PK
+# collision -> red msgprint "Duplicate Name" without `raise_exception` + `DuplicateEntryError` 409 with the tuple repr
+# `('KT Tree', '<name>', IntegrityError(1062, "..."))` (M3-D9). Collation `utf8mb4_unicode_ci`: a difference in case is
+# a duplicate too, the message uses the name that was sent. Only System Manager can create KT Tree.
 name: write/naming/field_autoname
 as: Administrator
 milestone: M3
@@ -14,7 +14,7 @@ headers:
 vars:
   node: "e2e-${uniq}-node"
 steps:
-  - name: nama dari node_name, spasi dibuang, nama klien diabaikan
+  - name: name from node_name, spaces dropped, client name ignored
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -32,7 +32,7 @@ steps:
     db_check:
       - { table: tabKT Tree, where: "name like 'e2e-${uniq}-%'" }
 
-  - name: nama ganda 409 DuplicateEntryError
+  - name: duplicate name 409 DuplicateEntryError
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -50,7 +50,7 @@ steps:
     db_check:
       - { table: tabKT Tree, where: "name like 'e2e-${uniq}-%'" }
 
-  - name: beda huruf tetap ganda
+  - name: different letter case is still a duplicate
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -66,7 +66,7 @@ steps:
         action: Save
     expect_same: [status, headers.content-type, error_shape, body]
 
-  - name: node_name kosong 417
+  - name: empty node_name 417
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs

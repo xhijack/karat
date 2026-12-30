@@ -1,11 +1,11 @@
-# Urutan request Desk saat membuka workspace `/desk/build` (S5a, boot.md 7.5), tanpa boot (boot user ber-guard,
-# ditangani S6b dan `www/desk_boot`): `views/workspace/workspace.js` memanggil `frappe.desk.desktop.get_desktop_page`
-# (desk/desktop.py:get_desktop_page), lalu setiap shortcut DocType memanggil `frappe.db.count` ->
-# POST `frappe.desk.reportview.get_count` dengan `stats_filter` shortcut (`widgets/shortcut_widget.js:set_actions`,
-# `utils.js:process_filter_expression`; `fields` `[]`, `distinct` false). Build Administrator: shortcut DocType
-# (`[["DocType","name","like","%Sales%"],["DocType","name","like","%Item%"]]`) dan Module Def (`[]`); user_limited
-# dan user_perm: hanya Module Def (DocType disaring desk/utils.py:is_item_allowed). Workspace Build tanpa chart, jadi
-# aman dibuka (M4-D4 b). Hanya membaca.
+# Desk request order when opening the workspace `/desk/build` (S5a, boot.md 7.5), without boot (the guarded user boot is
+# handled by S6b and `www/desk_boot`): `views/workspace/workspace.js` calls `frappe.desk.desktop.get_desktop_page`
+# (desk/desktop.py:get_desktop_page), then every DocType shortcut calls `frappe.db.count` -> POST
+# `frappe.desk.reportview.get_count` with the `stats_filter` of the shortcut (`widgets/shortcut_widget.js:set_actions`,
+# `utils.js:process_filter_expression`; `fields` `[]`, `distinct` false). Build for Administrator: the DocType
+# (`[["DocType","name","like","%Sales%"],["DocType","name","like","%Item%"]]`) and Module Def (`[]`) shortcuts;
+# user_limited and user_perm: only Module Def (DocType is filtered out by desk/utils.py:is_item_allowed). The Build
+# workspace has no chart, so it is safe to open (M4-D4 b). Read only.
 name: desk/workspace_navigation
 as: Administrator
 milestone: M4

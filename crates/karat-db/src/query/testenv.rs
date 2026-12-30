@@ -1,5 +1,5 @@
-//! [`QueryEnv`] palsu untuk uji unit mesin query: meta dan kolom tabel dari memori, permission dari
-//! [`FixedPermission`] atau jawaban Administrator, transaksi pada pool lazy yang tidak pernah tersambung.
+//! Fake [`QueryEnv`] for query engine unit tests: meta and table columns from memory, permissions from
+//! [`FixedPermission`] or the Administrator answers, a transaction on a lazy pool that never connects.
 
 use super::env::{FixedPermission, QueryEnv, QueryPermission};
 use super::perm::administrator_doc_plan_for;
@@ -12,9 +12,9 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use time::{Date, Month, PrimitiveDateTime, Time, Weekday};
 
-/// Penyedia permission uji.
+/// Test permission provider.
 pub(crate) enum TestPerm {
-    /// Jawaban Administrator dari meta ([`administrator_doc_plan_for`]).
+    /// Administrator answers from meta ([`administrator_doc_plan_for`]).
     Admin,
     Fixed(Box<FixedPermission>),
 }
@@ -23,9 +23,9 @@ pub(crate) struct TestEnv {
     pub metas: HashMap<String, Arc<DocMeta>>,
     pub columns: HashMap<String, Arc<Vec<String>>>,
     pub perm: Option<TestPerm>,
-    /// Pesan [`QueryEnv::log_message`] (padanan `message_log`).
+    /// Messages of [`QueryEnv::log_message`] (the counterpart of `message_log`).
     pub messages: Vec<karat_core::Message>,
-    /// "Hari ini" (`getdate()`), default 7 Des 2026.
+    /// "Today" (`getdate()`), default 7 Dec 2026.
     pub today: Date,
     tx: Tx,
 }
@@ -157,7 +157,7 @@ impl QueryPermission for TestEnv {
                 .metas
                 .get(req.doctype)
                 .cloned()
-                .ok_or_else(|| QueryError::unsupported(format!("meta uji {}", req.doctype)))?;
+                .ok_or_else(|| QueryError::unsupported(format!("test meta {}", req.doctype)))?;
             let parent = req.parenttype.and_then(|p| self.metas.get(p).cloned());
             let mut plan = administrator_doc_plan_for(&meta, req.doctype, parent.as_deref());
             plan.parenttype = req.parenttype.map(str::to_owned);
@@ -168,4 +168,36 @@ impl QueryPermission for TestEnv {
     fn conditions<'a>(&'a mut self, _req: CondRequest<'a>) -> BoxFuture<'a, QueryResult<CondPlan>> {
         Box::pin(async move { Ok(CondPlan::Unrestricted) })
     }
+}
+
+/// Run `body` in a thread with stack `stack` in a separate test process (the test named `name`, full path): a stack
+/// that runs out kills only that process, and this test fails with its signal.
+#[track_caller]
+pub(crate) fn isolated(name: &str, stack: usize, body: fn()) {
+    const CHILD: &str = "KARAT_TEST_ISOLATED";
+    if std::env::var(CHILD).is_ok_and(|v| v == name) {
+        let run = std::thread::Builder::new()
+            .stack_size(stack)
+            .spawn(body)
+            .and_then(|t| t.join().map_err(|_| std::io::Error::other("panic")));
+        assert!(run.is_ok(), "{run:?}");
+        return;
+    }
+    let out = std::env::current_exe().and_then(|exe| {
+        std::process::Command::new(exe)
+            .args([name, "--exact", "--nocapture", "--test-threads=1"])
+            .env(CHILD, name)
+            .output()
+    });
+    let Ok(out) = out else {
+        panic!("cannot run the test process {name}: {out:?}");
+    };
+    let text = |b: &[u8]| String::from_utf8_lossy(b).into_owned();
+    assert!(
+        out.status.success() && text(&out.stdout).contains("1 passed"),
+        "{name}: {}\n{}\n{}",
+        out.status,
+        text(&out.stdout),
+        text(&out.stderr)
+    );
 }

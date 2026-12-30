@@ -1,18 +1,18 @@
-//! Dokumen untuk boot: `frappe.get_cached_doc(...)` / `client_cache.get_doc(...)` lalu `__json__` =
+//! Documents for the boot: `frappe.get_cached_doc(...)` / `client_cache.get_doc(...)`, then `__json__` =
 //! `Document.as_dict(no_nulls=True)` (`model/document.py:load_from_db`, `load_children_from_db`,
-//! `_fix_numeric_types`, `get_valid_dict`, `as_dict`), dan `frappe.db.get_singles_dict` mentah.
+//! `_fix_numeric_types`, `get_valid_dict`, `as_dict`), and the raw `frappe.db.get_singles_dict`.
 //!
-//! Dipakai untuk `navbar_settings` (Single + child), `notification_settings`, dan doc `Country` di `docs`, lewat
-//! serializer dokumen umum `karat-doc` (tahap S9 menggantikan serializer sempit S-BOOT-21). [`cast_valid`] dipakai
-//! `misc::desk_page` untuk baris Page yang dibaca langsung.
+//! Used for `navbar_settings` (Single + children), `notification_settings`, and the `Country` doc in `docs`, through
+//! the general document serialiser of `karat-doc` (stage S9 replaced the narrow serialiser S-BOOT-21). [`cast_valid`]
+//! is used by `misc::desk_page` for Page rows that are read directly.
 
 use karat_core::meta::value_cint;
 use karat_core::{Ctx, FrappeResult, Value};
 use karat_doc::AsDict;
 use serde_json::{Map, Value as Json};
 
-/// `frappe.db.get_singles_dict(doctype)` tanpa cast: `(field, value)` dari `tabSingles` dalam urutan baris (indeks
-/// primer `doctype, field`), semua nilai teks atau None.
+/// `frappe.db.get_singles_dict(doctype)` without a cast: `(field, value)` from `tabSingles` in row order (the primary
+/// index `doctype, field`), all values text or None.
 pub async fn singles_dict(ctx: &mut Ctx, doctype: &str) -> FrappeResult<Map<String, Json>> {
     let rows = karat_db::sql(
         &mut ctx.db,
@@ -32,9 +32,9 @@ pub async fn singles_dict(ctx: &mut Ctx, doctype: &str) -> FrappeResult<Map<Stri
     Ok(out)
 }
 
-/// Dokumen sebagai `as_dict(no_nulls=True)`, atau `None` bila tidak ada (`DoesNotExistError` upstream): serializer
-/// dokumen umum `karat_doc::get_doc` + `karat_doc::as_dict` (Single dari `tabSingles` atau template `new_doc`,
-/// child table urut `idx`, `_fix_numeric_types`, properti privat). Field virtual: D-4 (S-DOC-07).
+/// Document as `as_dict(no_nulls=True)`, or `None` if it does not exist (upstream `DoesNotExistError`): the general
+/// document serialiser `karat_doc::get_doc` + `karat_doc::as_dict` (Single from `tabSingles` or the `new_doc` template,
+/// child tables ordered by `idx`, `_fix_numeric_types`, private properties). Virtual fields: D-4 (S-DOC-07).
 pub async fn get_doc_as_dict(
     ctx: &mut Ctx,
     doctype: &str,
@@ -50,7 +50,7 @@ pub async fn get_doc_as_dict(
     }
 }
 
-/// Cast per fieldtype di `get_valid_dict`.
+/// Cast per fieldtype in `get_valid_dict`.
 pub fn cast_valid(fieldtype: &str, unique: bool, value: Value) -> Value {
     match fieldtype {
         "Check" => Value::Int(i64::from(value_cint(Some(&value)) != 0)),
@@ -77,7 +77,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn cast_valid_seperti_get_valid_dict() {
+    fn cast_valid_like_get_valid_dict() {
         assert_eq!(cast_valid("Check", false, Value::Null), Value::Int(0));
         assert_eq!(cast_valid("Check", false, Value::Int(5)), Value::Int(1));
         assert_eq!(cast_valid("Int", false, Value::from("3")), Value::Int(3));

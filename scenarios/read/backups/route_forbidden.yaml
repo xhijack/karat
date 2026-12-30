@@ -1,18 +1,18 @@
-# Rute `/backups*` (S-HTTP-06 bagian M5, FR-CLI-9; docs/m5/cli.md 2.5 butir 1 dan 3.9): `frappe/app.py:application`
-# 136-137 meneruskan setiap path berawalan `/backups` (juga `/backupsx`, semua method) ke
-# `utils/response.py:download_backup`. `frappe.only_for(("System Manager", "Administrator"))` gagal untuk Guest dan
-# user tanpa role itu -> `werkzeug.exceptions.Forbidden` (halaman HTML Werkzeug 403 dengan pesan System Manager),
-# sebelum `split("/backups/")`, `check_path_safety`, atau Access Log. Hanya baca: tidak ada tulisan DB maupun Redis.
+# The routes `/backups*` (S-HTTP-06 M5 part, FR-CLI-9; docs/m5/cli.md 2.5 item 1 and 3.9): `frappe/app.py:application`
+# 136-137 passes every path that starts with `/backups` (also `/backupsx`, all methods) to
+# `utils/response.py:download_backup`. `frappe.only_for(("System Manager", "Administrator"))` fails for Guest and for a
+# user without those roles -> `werkzeug.exceptions.Forbidden` (Werkzeug HTML page 403 with the System Manager message),
+# before `split("/backups/")`, `check_path_safety`, or the Access Log. Read only: no write to the DB or to Redis.
 name: read/backups/route_forbidden
 milestone: M5
 vars:
   limited: "token ktlimitedkey001:ktlimitedsec001"
 steps:
-  - name: Guest berkas backup
+  - name: Guest backup file
     request: { method: GET, path: /backups/20990101_000000-x-database.sql.gz, headers: { Cookie: "" } }
     expect_same: [status, raw, headers.content-type, headers.cache-control, headers.x-accel-redirect]
 
-  - name: Guest tanpa nama berkas
+  - name: Guest without a file name
     request: { method: GET, path: /backups, headers: { Cookie: "" } }
     expect_same: [status, raw, headers.content-type]
 
@@ -20,7 +20,7 @@ steps:
     request: { method: GET, path: /backupsx, headers: { Cookie: "" } }
     expect_same: [status, raw, headers.content-type]
 
-  - name: Guest dot-dot mentah
+  - name: Guest raw dot-dot
     request: { method: GET, path: /backups/../site_config.json, headers: { Cookie: "" } }
     expect_same: [status, raw, headers.content-type]
 
@@ -28,15 +28,15 @@ steps:
     request: { method: HEAD, path: /backups/20990101_000000-x-files.tar, headers: { Cookie: "" } }
     expect_same: [status, headers.content-type]
 
-  - name: user_limited berkas backup
+  - name: user_limited backup file
     request: { method: GET, path: /backups/20990101_000000-x-database.sql.gz, headers: { Authorization: "${limited}" } }
     expect_same: [status, raw, headers.content-type, headers.cache-control, headers.x-accel-redirect]
 
-  - name: user_limited tanpa nama berkas
+  - name: user_limited without a file name
     request: { method: GET, path: /backups, headers: { Authorization: "${limited}" } }
     expect_same: [status, raw, headers.content-type]
 
-  - name: user_limited dot-dot ter-encode
+  - name: user_limited encoded dot-dot
     request: { method: GET, path: /backups/%2e%2e/site_config.json, headers: { Authorization: "${limited}" } }
     expect_same: [status, raw, headers.content-type]
 

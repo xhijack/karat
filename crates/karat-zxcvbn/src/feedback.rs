@@ -1,6 +1,5 @@
-//! Port `zxcvbn/feedback.py` (zxcvbn-python 4.5.0). `gettext` tanpa katalog = identitas. Frappe mengganti hasil ini
-//! dengan `frappe/utils/password_strength.py:get_feedback` (crate `karat-auth`), tetapi `zxcvbn()` tetap
-//! mengembalikannya.
+//! Port of `zxcvbn/feedback.py` (zxcvbn-python 4.5.0). `gettext` without a catalogue = identity. Frappe replaces this
+//! result with `frappe/utils/password_strength.py:get_feedback` (crate `karat-auth`), but `zxcvbn()` still returns it.
 
 use crate::data::Data;
 use crate::matching::{Kind, Match};

@@ -1,0 +1,56 @@
+# FR-DESK-12 (S13, M6): a Custom Role on a report replaces its Has Role roles
+# (`core/doctype/report/report.py:is_permitted`, `core/doctype/custom_role/custom_role.py:get_custom_allowed_roles`).
+# milestone M7: in Karat saving a Custom Role is still D-4 S-DOC-12 (Python controller; its Desk tool, Role Permission
+# for Page and Report, too), so the Karat side does not have the row and the steps after it differ. The guard itself is
+# proven by a DB test with a direct `tabCustom Role` row (`crates/karat-desk/tests/m6s13_query_report_db.rs`). This
+# label is not a relaxation: the steps still run and are reported, they do not gate.
+name: write/report/custom_role
+as: Administrator
+milestone: M7
+isolation: reset
+oracle: oe
+headers:
+  Accept: application/json
+vars:
+  r: "e2e-${uniq}-cr"
+  lim: "token ktlimitedkey001:ktlimitedsec001"
+steps:
+  - name: report KT Simple with role KT User
+    request:
+      method: POST
+      path: /api/resource/Report
+      json:
+        report_name: "${r}"
+        ref_doctype: KT Simple
+        report_type: Query Report
+        is_standard: "No"
+        query: "select name from `tabKT Simple` order by name limit 2"
+        roles: [{ role: KT User }]
+    expect_same: [status]
+  - name: user_limited before the Custom Role
+    request:
+      method: GET
+      path: /api/method/frappe.desk.query_report.run
+      headers: { Authorization: "${lim}", Cookie: "" }
+      query: { report_name: "${r}" }
+    expect_same: [status, body]
+  - name: Custom Role replaces the report roles
+    request:
+      method: POST
+      path: /api/resource/Custom Role
+      json: { report: "${r}", roles: [{ role: System Manager }] }
+    expect_same: [status]
+  - name: user_limited rejected by the Custom Role
+    request:
+      method: GET
+      path: /api/method/frappe.desk.query_report.run
+      headers: { Authorization: "${lim}", Cookie: "" }
+      query: { report_name: "${r}" }
+    expect_same: [status, error_shape, body]
+  - name: user_sysmgr accepted by the Custom Role
+    request:
+      method: GET
+      path: /api/method/frappe.desk.query_report.run
+      headers: { Authorization: "token ktsysmgrkey0001:ktsysmgrsec0001", Cookie: "" }
+      query: { report_name: "${r}" }
+    expect_same: [status, body]

@@ -1,11 +1,12 @@
-# Opsi Data Name, Phone, URL, IBAN (FR-DOC-3; tahap M3 S10; fixture v3 KT Validate). Upstream
-# `model/base_document.py:_validate_data_fields`: field Data truthy dalam urutan meta (`email`, `person_name`, `phone`,
-# `website`, `iban`), galat pertama menang. Validator `utils/__init__.py`: `validate_name` (`PERSON_NAME_PATTERN`, `\w`
-# Unicode, `InvalidNameError`), `validate_phone_number` (`PHONE_NUMBER_PATTERN` 1-20 karakter, `InvalidPhoneNumberError`),
-# `validate_url` (`urllib.parse.urlparse`: skema dan netloc/path, atau diawali `/`; `ValidationError`),
-# `validate_iban` (`is_valid_iban` mod 97; `ValidationError`). Nilai bukan str -> `AttributeError` 500 dari method str
-# yang dipanggil validator. Validasi berjalan sebelum `_sanitize_content`, jadi URL sah yang bertag tersimpan sesudah
-# disanitasi. Fieldtype Phone (`phonenumbers`) adalah D-4 S-DOC-13 dan tidak diuji di sini.
+# Data options Name, Phone, URL, IBAN (FR-DOC-3; stage M3 S10; fixture v3 KT Validate). Upstream
+# `model/base_document.py:_validate_data_fields`: truthy Data fields in meta order (`email`, `person_name`, `phone`,
+# `website`, `iban`), the first error wins. Validators in `utils/__init__.py`: `validate_name` (`PERSON_NAME_PATTERN`,
+# `\w` Unicode, `InvalidNameError`), `validate_phone_number` (`PHONE_NUMBER_PATTERN` 1-20 characters,
+# `InvalidPhoneNumberError`), `validate_url` (`urllib.parse.urlparse`: scheme and netloc/path, or starts with `/`;
+# `ValidationError`), `validate_iban` (`is_valid_iban` mod 97; `ValidationError`). A value that is not a str ->
+# `AttributeError` 500 from the str method that the validator calls. Validation runs before `_sanitize_content`, so a
+# valid URL with tags is stored after it is sanitized. The fieldtype Phone (`phonenumbers`) is D-4 S-DOC-13 and is not
+# tested here.
 name: write/validate/data_options
 as: Administrator
 milestone: M3
@@ -16,7 +17,7 @@ headers:
   X-Frappe-CMD: ""
   X-Requested-With: XMLHttpRequest
 steps:
-  - name: semua opsi sah, URL bertag disanitasi
+  - name: all options valid, URL with tags is sanitized
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -38,7 +39,7 @@ steps:
     db_check:
       - { table: tabKT Validate, where: "name = '${a}'", columns: [name, title, person_name, phone, website, iban] }
 
-  - name: URL relatif, telepon tanpa kode negara, dan nama Unicode lolos
+  - name: relative URL, phone without a country code, and Unicode name pass
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -56,7 +57,7 @@ steps:
     db_check:
       - { table: tabKT Validate, where: "name = '${b}'", columns: [name, title, person_name, phone, website, iban] }
 
-  - name: nama dengan spasi ganda
+  - name: name with double spaces
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -66,7 +67,7 @@ steps:
         action: Save
     expect_same: [status, error_shape, body._server_messages, body.exc_type, body.exception]
 
-  - name: telepon huruf
+  - name: phone with letters
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -76,7 +77,7 @@ steps:
         action: Save
     expect_same: [status, error_shape, body._server_messages, body.exc_type, body.exception]
 
-  - name: telepon 21 karakter
+  - name: phone with 21 characters
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -86,7 +87,7 @@ steps:
         action: Save
     expect_same: [status, error_shape, body._server_messages, body.exc_type, body.exception]
 
-  - name: URL tanpa skema
+  - name: URL without a scheme
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -96,7 +97,7 @@ steps:
         action: Save
     expect_same: [status, error_shape, body._server_messages, body.exc_type, body.exception]
 
-  - name: URL skema tanpa netloc dan path
+  - name: URL with a scheme but no netloc and path
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -106,7 +107,7 @@ steps:
         action: Save
     expect_same: [status, error_shape, body._server_messages, body.exc_type, body.exception]
 
-  - name: URL bracket IPv6 tidak sah ValueError
+  - name: URL with an invalid IPv6 bracket ValueError
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -116,7 +117,7 @@ steps:
         action: Save
     expect_same: [status, error_shape, body._server_messages, body.exc_type, body.exception]
 
-  - name: IBAN checksum salah
+  - name: IBAN with a wrong checksum
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -126,7 +127,7 @@ steps:
         action: Save
     expect_same: [status, error_shape, body._server_messages, body.exc_type, body.exception]
 
-  - name: IBAN karakter non-alfanumerik
+  - name: IBAN with non-alphanumeric characters
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -136,7 +137,7 @@ steps:
         action: Save
     expect_same: [status, error_shape, body._server_messages, body.exc_type, body.exception]
 
-  - name: nama angka AttributeError
+  - name: numeric name AttributeError
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -146,7 +147,7 @@ steps:
         action: Save
     expect_same: [status, error_shape, body._server_messages, body.exc_type, body.exception]
 
-  - name: URL angka AttributeError
+  - name: numeric URL AttributeError
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -156,7 +157,7 @@ steps:
         action: Save
     expect_same: [status, error_shape, body._server_messages, body.exc_type, body.exception]
 
-  - name: update dengan telepon tidak sah
+  - name: update with an invalid phone
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs

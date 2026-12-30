@@ -1,0 +1,222 @@
+# K-M6-115 (S32, M6): custom DocType with `is_tree` and the tree view.
+#   utils/nestedset.py: NestedSet (insert, move, new root, cycle, delete a group with content, a leaf that has
+#   children),
+#     rebuild_tree_for_doctype
+#   desk/treeview.py: get_children, get_all_nodes, add_node (root and child nodes, name already exists) permissions.py:
+#   has_user_permission when creating a node (nsm_parent_field, ancestors) core/doctype/doctype/doctype.py: the fields
+#   `is_group`, `lft`, `rgt`, `old_parent`, and `parent_<doctype>` are created by itself
+name: write/doctype/tree_nodes
+as: Administrator
+milestone: M6
+isolation: reset
+oracle: oe
+ddl: true
+db_diff: auto
+headers:
+  Accept: "application/json"
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+  Origin: "${origin}"
+steps:
+  - name: tree
+    request:
+      method: POST
+      path: "/api/method/frappe.client.insert"
+      json:
+        doc:
+          doctype: DocType
+          name: KT6 Pohon
+          module: Karat Fixtures V4
+          custom: 1
+          naming_rule: By fieldname
+          autoname: "field:tname"
+          is_tree: 1
+          fields: [{ fieldname: tname, label: Tname, fieldtype: Data, reqd: 1 }]
+          permissions:
+            - { role: System Manager, read: 1, write: 1, create: 1, delete: 1 }
+            - { role: KT User, read: 1, write: 1, create: 1 }
+    expect_same: [status, headers.content-type, body]
+    db_check:
+      - { table: tabDocType, where: "name = 'KT6 Pohon'" }
+      - { table: tabDocField, where: "parent = 'KT6 Pohon'" }
+
+  - name: root
+    request:
+      method: POST
+      path: "/api/resource/KT6 Pohon"
+      json: { tname: akar, is_group: 1 }
+    expect_same: [status, body]
+
+  - name: leaf
+    request:
+      method: POST
+      path: "/api/resource/KT6 Pohon"
+      json: { tname: daun, parent_kt6_pohon: akar }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabKT6 Pohon, where: "1 = 1" }
+
+  - name: group via the tree view
+    request:
+      method: POST
+      path: /api/method/frappe.desk.treeview.add_node
+      form: { doctype: KT6 Pohon, parent: akar, parent_kt6_pohon: akar, is_root: "false", tname: grup, is_group: "1" }
+    expect_same: [status, body]
+
+  - name: second root via the tree view
+    request:
+      method: POST
+      path: /api/method/frappe.desk.treeview.add_node
+      form: { doctype: KT6 Pohon, parent: KT6 Pohon, is_root: "true", tname: lain, is_group: "1" }
+    expect_same: [status, body]
+
+  - name: leaf via the tree view
+    request:
+      method: POST
+      path: /api/method/frappe.desk.treeview.add_node
+      form: { doctype: KT6 Pohon, parent: grup, parent_kt6_pohon: grup, is_root: "false", tname: ranting, is_group: "0" }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabKT6 Pohon, where: "1 = 1" }
+
+  - name: tree numbers sent by the client are ignored
+    request:
+      method: POST
+      path: "/api/resource/KT6 Pohon"
+      json: { tname: daun2, parent_kt6_pohon: akar, lft: 1, rgt: 50, old_parent: lain }
+    expect_same: [status, body]
+
+  - name: name already exists
+    request:
+      method: POST
+      path: /api/method/frappe.desk.treeview.add_node
+      form: { doctype: KT6 Pohon, parent: akar, parent_kt6_pohon: akar, is_root: "false", tname: daun }
+    expect_same: [status, error_shape, body]
+
+  - name: parent does not exist
+    request:
+      method: POST
+      path: "/api/resource/KT6 Pohon"
+      json: { tname: salah, parent_kt6_pohon: tidak-ada }
+    expect_same: [status, error_shape, body]
+
+  - name: root nodes
+    request:
+      method: GET
+      path: /api/method/frappe.desk.treeview.get_children
+      query: { doctype: KT6 Pohon, parent: KT6 Pohon, is_root: "true", tree_method: frappe.desk.treeview.get_children }
+    expect_same: [status, body]
+
+  - name: children of the root
+    request:
+      method: GET
+      path: /api/method/frappe.desk.treeview.get_children
+      query: { doctype: KT6 Pohon, parent: akar }
+    expect_same: [status, body]
+
+  - name: read-only user
+    request:
+      method: GET
+      path: /api/method/frappe.desk.treeview.get_children
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "" }
+      query: { doctype: KT6 Pohon, parent: akar }
+    expect_same: [status, body]
+
+  - name: User Permission on a group
+    request:
+      method: POST
+      path: /api/resource/User Permission
+      json: { user: user_limited@example.com, allow: KT6 Pohon, for_value: grup, apply_to_all_doctypes: 1 }
+    expect_same: [status, body]
+
+  - name: user adds below an allowed node
+    request:
+      method: POST
+      path: /api/method/frappe.desk.treeview.add_node
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "" }
+      form: { doctype: KT6 Pohon, parent: grup, parent_kt6_pohon: grup, is_root: "false", tname: daun3, is_group: "0" }
+    expect_same: [status, body]
+
+  - name: user adds outside the allowed nodes
+    request:
+      method: POST
+      path: /api/method/frappe.desk.treeview.add_node
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "" }
+      form: { doctype: KT6 Pohon, parent: akar, parent_kt6_pohon: akar, is_root: "false", tname: daun4, is_group: "0" }
+    expect_same: [status, error_shape, body]
+
+  - name: user adds below a parent that does not exist
+    request:
+      method: POST
+      path: "/api/resource/KT6 Pohon"
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "" }
+      json: { tname: daun5, parent_kt6_pohon: tidak-ada }
+    expect_same: [status, error_shape, body]
+
+  - name: allowed nodes
+    request:
+      method: GET
+      path: /api/resource/KT6 Pohon
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "" }
+      query: { order_by: name }
+    expect_same: [status, body]
+
+  - name: all nodes
+    request:
+      method: GET
+      path: /api/method/frappe.desk.treeview.get_all_nodes
+      query: { doctype: KT6 Pohon, label: KT6 Pohon, parent: KT6 Pohon, is_root: "true", tree_method: frappe.desk.treeview.get_children }
+    expect_same: [status, body]
+
+  - name: tree_method that is not whitelisted
+    request:
+      method: GET
+      path: /api/method/frappe.desk.treeview.get_all_nodes
+      query: { doctype: KT6 Pohon, label: KT6 Pohon, parent: KT6 Pohon, is_root: "true", tree_method: frappe.desk.treeview.make_tree_args }
+    expect_same: [status, error_shape, body]
+
+  - name: group moves to the second root
+    request: { method: PUT, path: "/api/resource/KT6 Pohon/grup", json: { parent_kt6_pohon: lain } }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabKT6 Pohon, where: "1 = 1" }
+
+  - name: group becomes a root
+    request: { method: PUT, path: "/api/resource/KT6 Pohon/grup", json: { parent_kt6_pohon: "" } }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabKT6 Pohon, where: "1 = 1" }
+
+  - name: move to its own descendant
+    request: { method: PUT, path: "/api/resource/KT6 Pohon/grup", json: { parent_kt6_pohon: ranting } }
+    expect_same: [status, error_shape, body]
+
+  - name: group with children becomes a leaf
+    request: { method: PUT, path: "/api/resource/KT6 Pohon/grup", json: { is_group: 0 } }
+    expect_same: [status, error_shape, body]
+
+  - name: delete a group with children
+    request: { method: DELETE, path: "/api/resource/KT6 Pohon/grup" }
+    expect_same: [status, error_shape, body]
+
+  - name: delete a leaf
+    request: { method: DELETE, path: "/api/resource/KT6 Pohon/ranting" }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabKT6 Pohon, where: "1 = 1" }
+
+  - name: rebuild
+    request:
+      method: POST
+      path: /api/method/frappe.utils.nestedset.rebuild_tree_for_doctype
+      form: { doctype: KT6 Pohon }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabKT6 Pohon, where: "1 = 1" }
+
+  - name: rebuild a DocType that is not a tree
+    request:
+      method: POST
+      path: /api/method/frappe.utils.nestedset.rebuild_tree_for_doctype
+      form: { doctype: ToDo }
+    expect_same: [status, error_shape, body]

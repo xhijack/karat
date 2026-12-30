@@ -1,27 +1,34 @@
-//! Validasi meta DocType (FR-DESK-8 prasyarat, dipakai ulang M6 FR-DESK-10; plan M5 bagian 3.2 S13, M5-D10 d).
+//! DocType meta validation (prerequisite of FR-DESK-8, reused in M6 FR-DESK-10; plan M5 section 3.2 S13, M5-D10 d).
 //!
-//! Port `frappe/core/doctype/doctype/doctype.py` (v16.63.1):
+//! Port of `frappe/core/doctype/doctype/doctype.py` (v16.63.1):
 //!
-//! - [`validate_fields_for_doctype`] (1349-1352): meta segar lalu [`validate_links_table_fieldnames`] dan
+//! - [`validate_fields_for_doctype`] (1349-1352): fresh meta, then [`validate_links_table_fieldnames`] and
 //!   [`validate_fields`].
-//! - [`validate_fields`] (1375-1938): 31 pemeriksaan bersarang yang dipanggil (`check_width` dan `check_precision`
-//!   didefinisikan upstream tetapi tidak pernah dipanggil, jadi tidak di-port), urutan dan mutasi sama: `permlevel`
-//!   0, `allow_bulk_edit` 0, opsi Select dirapikan, `fetch_from` dipangkas, default Check `"0"`, `unique` dan
-//!   `search_index` 0 untuk Single. Pemeriksaan murni mengembalikan [`Fail`] (pesan persis, diuji per pemeriksaan);
-//!   yang butuh DB/meta memakai `Ctx`.
-//! - Pendamping: [`validate_series`] (1172-1220, `validate_empty_name` 1223-1234),
+//! - [`validate_fields`] (1375-1938): the 31 nested checks that are called (`check_width` and `check_precision`
+//!   are defined upstream but never called, so they are not ported), same order and mutations: `permlevel`
+//!   0, `allow_bulk_edit` 0, Select options tidied, `fetch_from` stripped, Check default `"0"`, `unique` and
+//!   `search_index` 0 for Single. Pure checks return [`Fail`] (exact message, tested per check);
+//!   those that need DB/meta use `Ctx`.
+//! - Companions: [`validate_series`] (1172-1220, `validate_empty_name` 1223-1234),
 //!   [`validate_autoincrement_autoname`] (1237-1275), [`validate_decimal_length`] (1355-1371),
-//!   [`get_fields_not_allowed_in_list_view`] (1941-1946), [`check_fieldname_conflicts`] (2140-2149, manifest atribut
-//!   kelas `dir()` di `data/core_controllers.v16.63.1.json`), [`check_email_append_to`] (2156-2184).
+//!   [`get_fields_not_allowed_in_list_view`] (1941-1946), [`check_fieldname_conflicts`] (2140-2149, manifest of
+//!   class attributes `dir()` in `data/core_controllers.v16.63.1.json`), [`check_email_append_to`] (2156-2184).
 //!
-//! Pemakai: S16 (Custom Field, Property Setter, Customize Form; `docs/m5/interfaces.md` bagian 10) dan M6 (controller
-//! DocType). `frappe.flags.in_patch`, `in_fixtures`, `in_install`, dan `in_migrate` tidak pernah benar di Karat
-//! (tanpa jalur patch/fixture/install/migrate), jadi cabang `if not frappe.flags.in_migrate or in_ci` selalu jalan.
+//! - Other `DocType.validate` steps (215-260, 307-1130, FR-DESK-10 M6 S9): [`validate_doctype_head`] and
+//!   [`validate_doctype_tail`] assemble them in upstream order; every step also stands alone so that its message
+//!   can be tested. `before_insert` = [`default_permission_row`].
 //!
-//! Beda yang disengaja dari objek Python: `validate_fields_for_doctype` memutasi salinan meta, bukan objek yang juga
-//! disimpan di `client_cache` proses (upstream: mutasi di atas terlihat oleh `get_meta` berikutnya di proses yang
-//! sama sampai cache dibuang; semua pemanggil upstream membuang cache DocType itu sesudahnya).
+//! Users: S16 (Custom Field, Property Setter, Customize Form; `docs/m5/interfaces.md` section 10) and M6 (the
+//! DocType controller). `frappe.flags.in_patch`, `in_fixtures`, `in_install`, and `in_migrate` are read from
+//! `ctx.flags` (`RequestFlags`) with the complete upstream conditions. `in_ci` (`os.environ["CI"]`, Frappe CI only:
+//! the checks still run during `in_migrate`) is not read.
+//!
+//! Deliberate difference from Python objects: `validate_fields_for_doctype` mutates a copy of the meta, not the
+//! object that is also kept in the process's `client_cache` (upstream: the mutations above are visible to the next
+//! `get_meta` in the same process until the cache is dropped; all upstream callers drop the cache of that DocType
+//! afterwards).
 
+use crate::controller::{ControllerRegistry, DocController, Status, registry};
 use crate::pyval::{self, py_type_name};
 use indexmap::IndexMap;
 use karat_core::meta::{MetaRow, value_cint, value_truthy};
@@ -39,29 +46,29 @@ use karat_db::schema::type_map::{
 use karat_meta::query_env::CtxEnv;
 use serde_json::{Map, Value as Json, json};
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
-/// Satu atribut dokumen/baris (`__dict__`).
+/// One document/row attribute (`__dict__`).
 pub type Row = IndexMap<String, Value>;
 
-// --- Kegagalan ---
+// --- Failures ---
 
-/// Kegagalan pemeriksaan sebelum dilempar lewat `Ctx` (uji murni membandingkan kelas, pesan, dan judul persis).
+/// Failure of a check before it is raised through `Ctx` (pure tests compare the exact class, message, and title).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Fail {
-    /// `frappe.throw(message, exc, title=title)`: pesan merah di `message_log`, lalu exception.
+    /// `frappe.throw(message, exc, title=title)`: a red message in `message_log`, then the exception.
     Throw {
         exc: ExcType,
         message: String,
         title: Option<&'static str>,
     },
-    /// Exception Python biasa tanpa `msgprint` (`TypeError`, `ValueError`, `IndexError`, `AttributeError`,
-    /// `ProgrammingError` mysqlclient).
+    /// A normal Python exception without `msgprint` (`TypeError`, `ValueError`, `IndexError`, `AttributeError`,
+    /// mysqlclient's `ProgrammingError`).
     Raise { exc: ExcType, message: String },
 }
 
 impl Fail {
-    /// `frappe.throw(message)` (`ValidationError`, tanpa judul).
+    /// `frappe.throw(message)` (`ValidationError`, without a title).
     fn throw(message: impl Into<String>) -> Self {
         Self::Throw {
             exc: ExcType::ValidationError,
@@ -95,7 +102,7 @@ impl Fail {
         }
     }
 
-    /// `FrappeError` bertipe dari validator lain (mis. `validate_column_name` S12) yang dibuat
+    /// A typed `FrappeError` from another validator (e.g. `validate_column_name` S12) created with
     /// `FrappeError::throw`.
     fn from_thrown(e: FrappeError) -> Self {
         Self::Throw {
@@ -105,7 +112,7 @@ impl Fail {
         }
     }
 
-    /// Kelas exception.
+    /// Exception class.
     pub fn exc_type(&self) -> ExcType {
         match self {
             Self::Throw { exc, .. } | Self::Raise { exc, .. } => *exc,
@@ -119,7 +126,8 @@ impl Fail {
         }
     }
 
-    /// Lempar lewat `Ctx`: `Throw` menulis pesan merah ke `message_log` seperti `frappe.throw`; `Raise` tanpa pesan.
+    /// Raise through `Ctx`: `Throw` writes the red message to `message_log` like `frappe.throw`; `Raise` has no
+    /// message.
     pub fn into_error(self, ctx: &mut Ctx) -> FrappeError {
         match self {
             Self::Throw {
@@ -138,14 +146,15 @@ impl Fail {
     }
 }
 
-/// `Result<T, Fail>` -> `FrappeResult<T>` lewat `Ctx`.
+/// `Result<T, Fail>` -> `FrappeResult<T>` through `Ctx`.
 fn lift<T>(ctx: &mut Ctx, r: Result<T, Fail>) -> FrappeResult<T> {
     r.map_err(|f| f.into_error(ctx))
 }
 
-// --- Objek yang divalidasi ---
+// --- Validated objects ---
 
-/// Baris field atau link (`DocField`/`DocType Link` di meta, atau dokumen child di dokumen DocType/Customize Form).
+/// A field or link row (`DocField`/`DocType Link` in meta, or a child document in a DocType/Customize Form
+/// document).
 pub trait FieldRow: Send + Sync {
     fn values(&self) -> &Row;
     fn values_mut(&mut self) -> &mut Row;
@@ -169,9 +178,9 @@ impl FieldRow for Document {
     }
 }
 
-/// Objek `meta` yang diterima `validate_fields(meta)`: `Meta` dari `validate_fields_for_doctype` ([`DocMeta`]) atau
-/// dokumen DocType sendiri (`DocType.validate` memanggil `validate_fields(self)`, M6; [`Document`] ber-child
-/// `fields`/`links`).
+/// The `meta` object that `validate_fields(meta)` accepts: the `Meta` of `validate_fields_for_doctype`
+/// ([`DocMeta`]) or the DocType document itself (`DocType.validate` calls `validate_fields(self)`, M6; a
+/// [`Document`] with children `fields`/`links`).
 pub trait FieldsHost: Send {
     type Row: FieldRow;
     /// `meta.get("name")`.
@@ -226,7 +235,7 @@ impl FieldsHost for Document {
     }
 }
 
-// --- Semantik nilai Python ---
+// --- Python value semantics ---
 
 fn get<'a>(r: &'a Row, key: &str) -> Option<&'a Value> {
     r.get(key)
@@ -248,6 +257,9 @@ fn cint(r: &Row, key: &str) -> i64 {
 fn py_str(v: Option<&Value>) -> String {
     match v {
         None | Some(Value::Null) | Some(Value::Json(Json::Null)) => "None".to_owned(),
+        Some(v @ Value::Json(j @ (Json::Array(_) | Json::Object(_)))) => {
+            pyval::py_repr_json(j).unwrap_or_else(|| pyval::cstr(v))
+        }
         Some(v) => pyval::cstr(v),
     }
 }
@@ -257,7 +269,7 @@ fn s(r: &Row, key: &str) -> String {
     py_str(r.get(key))
 }
 
-/// `a or b` lalu `str()`: `docfield.label or docfield.fieldname`.
+/// `a or b`, then `str()`: `docfield.label or docfield.fieldname`.
 fn label_or_fieldname(r: &Row) -> String {
     if truthy(r, "label") {
         s(r, "label")
@@ -266,9 +278,57 @@ fn label_or_fieldname(r: &Row) -> String {
     }
 }
 
-/// `a == b` Python untuk atribut yang mungkin tidak ada (`None`).
+/// Python's `a == b` for attributes that may not exist (`None`).
 fn py_eq_opt(a: Option<&Value>, b: Option<&Value>) -> bool {
     pyval::py_eq(a.unwrap_or(&Value::Null), b.unwrap_or(&Value::Null))
+}
+
+/// `v.<attr>` that the type of `v` does not have: Python `AttributeError`.
+fn no_attr(v: &Value, attr: &str) -> Fail {
+    Fail::raise(
+        ExcType::AttributeError,
+        format!("'{}' object has no attribute '{attr}'", py_type_name(v)),
+    )
+}
+
+/// `v` as a `str` for a call of the `str` method `<attr>` (`split`, `strip`, `startswith`); other JSON values do
+/// not have that method ([`no_attr`]).
+fn str_of<'a>(v: &'a Value, attr: &str) -> Result<&'a str, Fail> {
+    pyval::as_str(v).ok_or_else(|| no_attr(v, attr))
+}
+
+/// An `re` function on a value that is not a `str`: Python `TypeError`.
+fn not_string(v: &Value) -> Fail {
+    Fail::raise(
+        ExcType::TypeError,
+        format!(
+            "expected string or bytes-like object, got '{}'",
+            py_type_name(v)
+        ),
+    )
+}
+
+/// `needle in v`: part of a `str`, member of a list, key of a dict; other types -> `TypeError` (Python 3.14 text).
+fn py_contains(v: &Value, needle: &str) -> Result<bool, Fail> {
+    match v {
+        Value::Json(Json::Array(items)) => Ok(items.iter().any(|i| i.as_str() == Some(needle))),
+        Value::Json(Json::Object(map)) => Ok(map.contains_key(needle)),
+        _ => match pyval::as_str(v) {
+            Some(s) => Ok(s.contains(needle)),
+            None => Err(Fail::raise(
+                ExcType::TypeError,
+                format!(
+                    "argument of type '{}' is not a container or iterable",
+                    py_type_name(v)
+                ),
+            )),
+        },
+    }
+}
+
+/// `d.<key>` when truthy.
+fn truthy_value<'a>(r: &'a Row, key: &str) -> Option<&'a Value> {
+    r.get(key).filter(|v| value_truthy(Some(v)))
 }
 
 /// `frappe.bold(text)`.
@@ -291,18 +351,29 @@ fn ft_table(r: &Row) -> bool {
     text(r, "fieldtype").is_some_and(is_table_fieldtype)
 }
 
-/// `meta.<key>` sebagai nilai Python.
+/// `meta.<key>` as a Python value.
 fn attr_truthy<H: FieldsHost + ?Sized>(h: &H, key: &str) -> bool {
     value_truthy(h.attr(key))
 }
 
-/// `meta.get(key)` bila truthy, sebagai `str()`.
+/// `meta.get(key)` when truthy, as `str()`.
 fn attr_text<H: FieldsHost + ?Sized>(h: &H, key: &str) -> Option<String> {
     let v = h.attr(key)?;
     value_truthy(Some(v)).then(|| pyval::cstr(v))
 }
 
-/// `[d.fieldname for d in fields]` (nilai non-str dicatat `None`: tidak pernah sama dengan teks).
+/// `meta.<key>` when truthy.
+fn attr_value<'a, H: FieldsHost + ?Sized>(h: &'a H, key: &str) -> Option<&'a Value> {
+    h.attr(key).filter(|v| value_truthy(Some(v)))
+}
+
+/// `value` when it is in `fieldname_list`. A value that is not a `str` is never in it: a fieldname is always a
+/// `str` after `check_illegal_characters`.
+fn known_field<'a>(names: &[Option<String>], value: &'a Value) -> Option<&'a str> {
+    pyval::as_str(value).filter(|f| in_list(names, f))
+}
+
+/// `[d.fieldname for d in fields]` (non-str values are recorded as `None`: never equal to text).
 fn fieldname_list<H: FieldsHost + ?Sized>(h: &H) -> Vec<Option<String>> {
     h.rows()
         .iter()
@@ -314,8 +385,8 @@ fn in_list(list: &[Option<String>], x: &str) -> bool {
     list.iter().any(|f| f.as_deref() == Some(x))
 }
 
-/// `meta.get("fields", {"fieldname": value})` (`model/document.py:_filter`): teks berawalan `^` dicocokkan
-/// `startswith`, selain itu `==`.
+/// `meta.get("fields", {"fieldname": value})` (`model/document.py:_filter`): text that starts with `^` is matched
+/// with `startswith`, otherwise `==`.
 fn filter_by_fieldname<'a, R: FieldRow>(rows: &'a [R], value: &str) -> Vec<&'a Row> {
     rows.iter()
         .map(FieldRow::values)
@@ -326,16 +397,16 @@ fn filter_by_fieldname<'a, R: FieldRow>(rows: &'a [R], value: &str) -> Vec<&'a R
         .collect()
 }
 
-// --- Konstanta upstream ---
+// --- Upstream constants ---
 
 /// `check_invalid_fieldnames.RESERVED_DOCFIELD_NAMES`.
 const RESERVED_DOCFIELD_NAMES: [&str; 1] = ["autoname"];
-/// `check_unique_and_text`: fieldtype yang boleh `unique`.
+/// `check_unique_and_text`: fieldtypes that may be `unique`.
 const UNIQUE_FIELDTYPES: [&str; 4] = ["Data", "Link", "Read Only", "Int"];
-/// `check_unique_and_text`: fieldtype teks yang tidak boleh `search_index`.
+/// `check_unique_and_text`: text fieldtypes that may not have `search_index`.
 const UNINDEXABLE_FIELDTYPES: [&str; 5] =
     ["Text", "Long Text", "Small Text", "Code", "Text Editor"];
-/// `check_illegal_depends_on_conditions.depends_on_fields` dan `frappe.unscrub(field)`.
+/// `check_illegal_depends_on_conditions.depends_on_fields` and `frappe.unscrub(field)`.
 const DEPENDS_ON_FIELDS: [(&str, &str); 4] = [
     ("depends_on", "Depends On"),
     ("collapsible_depends_on", "Collapsible Depends On"),
@@ -345,23 +416,17 @@ const DEPENDS_ON_FIELDS: [(&str, &str); 4] = [
 /// `check_email_append_to`: fieldtype Subject Field.
 const SUBJECT_FIELDTYPES: [&str; 5] = ["Data", "Text", "Long Text", "Small Text", "Text Editor"];
 
-// --- Pemeriksaan per field (validate_fields, bagian pertama) ---
+// --- Checks per field (validate_fields, first part) ---
 
 /// `check_illegal_characters(fieldname)` = `database/schema.py:validate_column_name` (S12,
-/// `karat_db::schema::validate_column_name`); fieldname bukan teks -> `TypeError` `re.findall`. Mengembalikan
-/// fieldname yang lolos.
+/// `karat_db::schema::validate_column_name`); a fieldname that is not text -> `TypeError` of `re.findall`. Returns
+/// the fieldname that passed.
 fn check_illegal_characters(fieldname: Option<&Value>) -> Result<String, Fail> {
     match fieldname.and_then(pyval::as_str) {
         Some(f) => karat_db::schema::validate_column_name(f)
             .map(str::to_owned)
             .map_err(Fail::from_thrown),
-        None => Err(Fail::raise(
-            ExcType::TypeError,
-            format!(
-                "expected string or bytes-like object, got '{}'",
-                py_type_name(fieldname.unwrap_or(&Value::Null))
-            ),
-        )),
+        None => Err(not_string(fieldname.unwrap_or(&Value::Null))),
     }
 }
 
@@ -404,9 +469,9 @@ fn check_fieldname_length(fieldname: &str) -> Result<(), Fail> {
     Ok(())
 }
 
-/// `check_hidden_and_mandatory(docname, d)` (`in_migrate` tidak pernah benar).
-fn check_hidden_and_mandatory(docname: &str, d: &Row) -> Result<(), Fail> {
-    if truthy(d, "hidden") && truthy(d, "reqd") && !truthy(d, "default") {
+/// `check_hidden_and_mandatory(docname, d)`; `in_migrate` = `frappe.flags.in_migrate`.
+fn check_hidden_and_mandatory(docname: &str, d: &Row, in_migrate: bool) -> Result<(), Fail> {
+    if truthy(d, "hidden") && truthy(d, "reqd") && !truthy(d, "default") && !in_migrate {
         return Err(Fail::exc(
             ExcType::HiddenAndMandatoryWithoutDefaultError,
             format!(
@@ -419,8 +484,8 @@ fn check_hidden_and_mandatory(docname: &str, d: &Row) -> Result<(), Fail> {
     Ok(())
 }
 
-/// Bagian murni `check_unique_and_text(docname, d)` sebelum query nilai ganda: mutasi Single, lalu fieldtype yang
-/// tidak boleh unik. Mengembalikan `true` bila query nilai ganda perlu dijalankan (`unique` dan bukan
+/// The pure part of `check_unique_and_text(docname, d)` before the duplicate value query: the Single mutation, then
+/// the fieldtypes that may not be unique. Returns `true` when the duplicate value query must run (`unique` and not
 /// `__islocal`).
 fn unique_and_text_pre(
     docname: &str,
@@ -451,7 +516,7 @@ fn unique_and_text_pre(
     Ok(false)
 }
 
-/// Ekor `check_unique_and_text`: fieldtype teks ber-`search_index`.
+/// The tail of `check_unique_and_text`: a text fieldtype with `search_index`.
 fn unique_and_text_post(docname: &str, d: &Row, is_virtual: bool) -> Result<(), Fail> {
     if is_virtual {
         return Ok(());
@@ -471,12 +536,12 @@ fn unique_and_text_post(docname: &str, d: &Row, is_virtual: bool) -> Result<(), 
     Ok(())
 }
 
-/// Query nilai ganda `check_unique_and_text`: `frappe.db.has_column(d.parent, d.fieldname)` (tabel tidak ada ->
-/// `TableMissingError("DocType", parent)`), lalu `select <f>, count(*) from tab<parent> where ifnull(<f>, '') != ''
-/// group by <f> having count(*) > 1 limit 1`; nilai pertama truthy -> `NonUniqueError`.
+/// The duplicate value query of `check_unique_and_text`: `frappe.db.has_column(d.parent, d.fieldname)` (no table ->
+/// `TableMissingError("DocType", parent)`), then `select <f>, count(*) from tab<parent> where ifnull(<f>, '') != ''
+/// group by <f> having count(*) > 1 limit 1`; a truthy first value -> `NonUniqueError`.
 async fn unique_values_check(ctx: &mut Ctx, docname: &str, d: &Row) -> FrappeResult<()> {
     let Some(parent) = text(d, "parent").map(str::to_owned) else {
-        // `"tab" + doctype` dengan `None` di `get_table_columns`.
+        // `"tab" + doctype` with `None` in `get_table_columns`.
         return Err(FrappeError::new(
             ExcType::TypeError,
             format!(
@@ -519,8 +584,8 @@ async fn unique_values_check(ctx: &mut Ctx, docname: &str, d: &Row) -> FrappeRes
     Ok(())
 }
 
-/// `check_table_multiselect_option(docfield)`: DocType opsi Table MultiSelect harus punya field Link
-/// (`frappe.get_meta(doctype)`; DocType tidak ada -> `DoesNotExistError` meta).
+/// `check_table_multiselect_option(docfield)`: the options DocType of a Table MultiSelect must have a Link field
+/// (`frappe.get_meta(doctype)`; the DocType does not exist -> `DoesNotExistError` from meta).
 async fn check_table_multiselect_option(ctx: &mut Ctx, d: &Row) -> FrappeResult<()> {
     if !ft_is(d, "Table MultiSelect") {
         return Ok(());
@@ -539,16 +604,19 @@ async fn check_table_multiselect_option(ctx: &mut Ctx, d: &Row) -> FrappeResult<
     Ok(())
 }
 
-/// `scrub_options_in_select(field)`: setiap baris opsi Select dipangkas (`str.strip`); baris kosong dibuang kecuali
-/// yang pertama.
-fn scrub_options_in_select(d: &mut Row) {
+/// `scrub_options_in_select(field)`: every line of the Select options is stripped (`str.strip`); empty lines are
+/// dropped except the first. Only `None` is skipped: other values that are not a `str`, falsy ones included, ->
+/// `AttributeError`.
+fn scrub_options_in_select(d: &mut Row) -> Result<(), Fail> {
     if !ft_is(d, "Select") {
-        return;
+        return Ok(());
     }
-    let Some(options) = text(d, "options") else {
-        return;
+    let Some(options) =
+        get(d, "options").filter(|v| !matches!(v, Value::Null | Value::Json(Json::Null)))
+    else {
+        return Ok(());
     };
-    let scrubbed: Vec<&str> = options
+    let scrubbed: Vec<&str> = str_of(options, "split")?
         .split('\n')
         .enumerate()
         .filter_map(|(i, o)| {
@@ -558,22 +626,21 @@ fn scrub_options_in_select(d: &mut Row) {
         .collect();
     let joined = scrubbed.join("\n");
     d.insert("options".into(), Value::Str(joined));
+    Ok(())
 }
 
-/// `validate_fetch_from(field)`: `fetch_from` dipangkas; sumber sama dengan fieldname sendiri ditolak.
+/// `validate_fetch_from(field)`: `fetch_from` is stripped; a source equal to its own fieldname is rejected.
 fn validate_fetch_from(d: &mut Row) -> Result<(), Fail> {
-    if !truthy(d, "fetch_from") {
-        return Ok(());
-    }
-    let Some(fetch_from) = text(d, "fetch_from").map(|f| py_strip(f).to_owned()) else {
+    let Some(fetch_from) = truthy_value(d, "fetch_from") else {
         return Ok(());
     };
+    let fetch_from = py_strip(str_of(fetch_from, "strip")?).to_owned();
     d.insert("fetch_from".into(), Value::Str(fetch_from.clone()));
     let Some((source, _)) = fetch_from.split_once('.') else {
         return Ok(());
     };
     if text(d, "fieldname") == Some(source) {
-        // `_(field.label, context=field.parent)`: tanpa terjemahan, label apa adanya (`None` -> "None").
+        // `_(field.label, context=field.parent)`: without a translation, the label as is (`None` -> "None").
         return Err(Fail::titled(
             format!(
                 "{} contains an invalid Fetch From expression, Fetch From can't be self-referential.",
@@ -585,7 +652,7 @@ fn validate_fetch_from(d: &mut Row) -> Result<(), Fail> {
     Ok(())
 }
 
-/// `validate_data_field_type(docfield)`: opsi Data di luar `data_field_options` hanya diberi `msgprint` alert.
+/// `validate_data_field_type(docfield)`: Data options outside `data_field_options` only give a `msgprint` alert.
 fn validate_data_field_type(d: &Row) -> Option<MsgPrint> {
     if truthy(d, "is_virtual") {
         return None;
@@ -609,7 +676,7 @@ fn validate_data_field_type(d: &Row) -> Option<MsgPrint> {
     )
 }
 
-/// `check_decimal_config(docfield)`: presisi Currency/Float/Percent tidak boleh melebihi `length`.
+/// `check_decimal_config(docfield)`: the precision of Currency/Float/Percent may not exceed `length`.
 fn check_decimal_config(d: &Row) -> Result<(), Fail> {
     if !text(d, "fieldtype").is_some_and(|ft| ["Currency", "Float", "Percent"].contains(&ft)) {
         return Ok(());
@@ -625,14 +692,14 @@ fn check_decimal_config(d: &Row) -> Result<(), Fail> {
     Ok(())
 }
 
-/// `validate_link_filters(docfield)`: `link_filters` harus JSON (`json.loads`) berupa list filter empat elemen;
-/// Attachment Gallery hanya boleh memfilter File.
+/// `validate_link_filters(docfield)`: `link_filters` must be JSON (`json.loads`) that is a list of four-element
+/// filters; Attachment Gallery may filter only on File.
 fn validate_link_filters(d: &Row) -> Result<(), Fail> {
     if !truthy(d, "link_filters") {
         return Ok(());
     }
     let who = bold(&label_or_fieldname(d));
-    // `json.loads` atas nilai bukan str -> `TypeError`, ditangkap bersama `ValueError`.
+    // `json.loads` of a non-str value -> `TypeError`, caught together with `ValueError`.
     let parsed = match text(d, "link_filters") {
         Some(t) => py_json::shape(t)?,
         None => None,
@@ -670,9 +737,9 @@ fn validate_link_filters(d: &Row) -> Result<(), Fail> {
     Ok(())
 }
 
-// --- Pemeriksaan per field (bagian kedua, `if not frappe.flags.in_migrate or in_ci`) ---
+// --- Checks per field (second part, `if not frappe.flags.in_migrate`) ---
 
-/// `check_unique_fieldname(docname, fieldname)`: `str(df.idx)` semua baris ber-fieldname sama.
+/// `check_unique_fieldname(docname, fieldname)`: `str(df.idx)` of all rows with the same fieldname.
 fn check_unique_fieldname<R: FieldRow>(
     docname: &str,
     fieldname: &str,
@@ -697,8 +764,9 @@ fn check_unique_fieldname<R: FieldRow>(
     Ok(())
 }
 
-/// Bagian murni `check_link_table_options`: opsi wajib untuk Link/Table/Table MultiSelect; `Ok(Some(options))` bila
-/// opsi perlu dicari di `tabDocType` (bukan `[Select]` dan bukan DocType induk).
+/// The pure part of `check_link_table_options`: options are mandatory for Link/Table/Table MultiSelect;
+/// `Ok(Some(options))` when the options must be looked up in `tabDocType` (not `[Select]` and not the parent
+/// DocType).
 fn link_table_options_pre(docname: &str, d: &Row) -> Result<Option<String>, Fail> {
     let is_link_or_table = ft_is(d, "Link") || ft_table(d);
     if !is_link_or_table {
@@ -721,9 +789,9 @@ fn link_table_options_pre(docname: &str, d: &Row) -> Result<Option<String>, Fail
     Ok(Some(options))
 }
 
-/// Ekor `check_link_table_options`: `frappe.db.get_value("DocType", d.options, "name")` (collation tanpa beda huruf)
-/// tidak ada -> `WrongOptionsDoctypeLinkError`; beda huruf -> `DoctypeLinkError` (upstream melempar sebelum cabang
-/// "fix case" sempat mengubah opsi).
+/// The tail of `check_link_table_options`: `frappe.db.get_value("DocType", d.options, "name")` (case-insensitive
+/// collation) does not exist -> `WrongOptionsDoctypeLinkError`; different case -> `DoctypeLinkError` (upstream
+/// raises before the "fix case" branch gets to change the options).
 fn link_table_options_post(
     docname: &str,
     d: &Row,
@@ -787,7 +855,7 @@ fn check_illegal_mandatory(docname: &str, d: &Row) -> Result<(), Fail> {
     Ok(())
 }
 
-/// `check_dynamic_link_options(d)`: opsi Dynamic Link menunjuk field Link ber-opsi `DocType` atau Select.
+/// `check_dynamic_link_options(d)`: Dynamic Link options point to a Link field with options `DocType` or a Select.
 fn check_dynamic_link_options<R: FieldRow>(d: &Row, rows: &[R]) -> Result<(), Fail> {
     if !ft_is(d, "Dynamic Link") {
         return Ok(());
@@ -839,9 +907,9 @@ fn check_in_global_search(d: &Row) -> Result<(), Fail> {
     Ok(())
 }
 
-/// `DEPENDS_ON_PATTERN.match(s)` dengan `DEPENDS_ON_PATTERN = r'[\w\.:_]+\s*={1}\s*[\w\.@\'"]+'` (`\w`/`\s` pola
-/// `str` Unicode: [`py_word_char`], [`is_py_space`]). Kelas pertama tidak memuat `=` maupun spasi, jadi pencocokan
-/// rakus tanpa backtracking setara.
+/// `DEPENDS_ON_PATTERN.match(s)` with `DEPENDS_ON_PATTERN = r'[\w\.:_]+\s*={1}\s*[\w\.@\'"]+'` (`\w`/`\s` of a
+/// Unicode `str` pattern: [`py_word_char`], [`is_py_space`]). The first class contains neither `=` nor spaces, so
+/// greedy matching without backtracking is equivalent.
 fn depends_on_matches(s: &str) -> bool {
     let mut it = s.chars().peekable();
     let mut n = 0;
@@ -868,13 +936,14 @@ fn depends_on_matches(s: &str) -> bool {
         .is_some_and(|c| py_word_char(c) || matches!(c, '.' | '@' | '\'' | '"'))
 }
 
-/// `check_illegal_depends_on_conditions(docfield)`: penugasan di kondisi `*depends_on` ditolak.
+/// `check_illegal_depends_on_conditions(docfield)`: an assignment in a `*depends_on` condition is rejected.
 fn check_illegal_depends_on_conditions(d: &Row) -> Result<(), Fail> {
     for (field, label) in DEPENDS_ON_FIELDS {
-        if let Some(v) = text(d, field)
-            && !v.is_empty()
-            && v.contains('=')
-            && depends_on_matches(v)
+        let Some(v) = truthy_value(d, field) else {
+            continue;
+        };
+        if py_contains(v, "=")?
+            && depends_on_matches(pyval::as_str(v).ok_or_else(|| not_string(v))?)
         {
             return Err(Fail::throw(format!("Invalid {label} condition")));
         }
@@ -882,8 +951,8 @@ fn check_illegal_depends_on_conditions(d: &Row) -> Result<(), Fail> {
     Ok(())
 }
 
-/// `check_illegal_default(d)`: default Check kosong menjadi `"0"`, harus `"0"`/`"1"` sesudah dipangkas (lalu disimpan
-/// terpangkas); default Select harus salah satu baris opsi.
+/// `check_illegal_default(d)`: an empty Check default becomes `"0"`, it must be `"0"`/`"1"` after stripping (and is
+/// then stored stripped); a Select default must be one of the option lines.
 fn check_illegal_default(d: &mut Row) -> Result<(), Fail> {
     if ft_is(d, "Check") {
         if !truthy(d, "default") {
@@ -899,16 +968,18 @@ fn check_illegal_default(d: &mut Row) -> Result<(), Fail> {
         }
         d.insert("default".into(), Value::Str(default_value));
     }
-    if ft_is(d, "Select") && truthy(d, "default") {
-        if !truthy(d, "options") {
+    if ft_is(d, "Select")
+        && let Some(default) = truthy_value(d, "default")
+    {
+        let Some(options) = truthy_value(d, "options") else {
             return Err(Fail::throw(format!(
                 "Options for {} must be set before setting the default value.",
                 bold(&s(d, "fieldname"))
             )));
-        }
-        let default = s(d, "default");
-        let in_options = text(d, "options").is_some_and(|o| o.split('\n').any(|x| x == default));
-        if !in_options {
+        };
+        let mut options = str_of(options, "split")?.split('\n');
+        // A default that is not a `str` never equals an option line.
+        if !pyval::as_str(default).is_some_and(|x| options.any(|o| o == x)) {
             return Err(Fail::throw(format!(
                 "Default value for {} must be in the list of options.",
                 bold(&s(d, "fieldname"))
@@ -918,7 +989,8 @@ fn check_illegal_default(d: &mut Row) -> Result<(), Fail> {
     Ok(())
 }
 
-/// `check_child_table_option(docfield)`: opsi Table/Table MultiSelect harus child table (virtual mengikuti induk).
+/// `check_child_table_option(docfield)`: Table/Table MultiSelect options must be a child table (virtual follows the
+/// parent).
 async fn check_child_table_option(
     ctx: &mut Ctx,
     host_name: &str,
@@ -981,20 +1053,31 @@ async fn check_child_table_option(
     }
 }
 
-/// `check_max_height(docfield)`: dua karakter terakhir `max_height` harus `px` atau `em` (pesan tanpa terjemahan
-/// menyebut juga `rem`).
+/// `check_max_height(docfield)`: the last two characters of `max_height` must be `px` or `em` (the untranslated
+/// message also names `rem`). `max_height[-2:]` of a value that is not a `str`: a list slice is never equal, a dict
+/// looks up the key `slice` (`KeyError`), numbers and bools cannot be sliced (`TypeError`).
 fn check_max_height(d: &Row) -> Result<(), Fail> {
-    if !truthy(d, "max_height") {
-        return Ok(());
-    }
-    let Some(h) = text(d, "max_height") else {
+    let Some(v) = truthy_value(d, "max_height") else {
         return Ok(());
     };
-    let tail: String = {
-        let chars: Vec<char> = h.chars().collect();
-        chars[chars.len().saturating_sub(2)..].iter().collect()
+    let ok = match pyval::as_str(v) {
+        Some(h) => {
+            let chars: Vec<char> = h.chars().collect();
+            let tail: String = chars[chars.len().saturating_sub(2)..].iter().collect();
+            tail == "px" || tail == "em"
+        }
+        None if pyval::is_list(v) => false,
+        None if pyval::is_dict(v) => {
+            return Err(Fail::raise(ExcType::KeyError, "slice(-2, None, None)"));
+        }
+        None => {
+            return Err(Fail::raise(
+                ExcType::TypeError,
+                format!("'{}' object is not subscriptable", py_type_name(v)),
+            ));
+        }
     };
-    if tail != "px" && tail != "em" {
+    if !ok {
         return Err(Fail::throw(format!(
             "Max for {} height must be in px, em, rem",
             bold(&s(d, "fieldname"))
@@ -1003,8 +1086,8 @@ fn check_max_height(d: &Row) -> Result<(), Fail> {
     Ok(())
 }
 
-/// `int(s)` Python (basis 10) untuk perbandingan: nilai di luar i64 dijenuhkan menurut tanda; `None` bila bukan
-/// literal int (`ValueError`).
+/// Python's `int(s)` (base 10) for comparison: a value outside i64 is saturated by its sign; `None` when it is not
+/// an int literal (`ValueError`).
 fn py_int_saturating(s: &str) -> Option<i64> {
     if let Some(n) = py_int_str(s) {
         return Some(n);
@@ -1030,22 +1113,45 @@ fn py_int_saturating(s: &str) -> Option<i64> {
     valid.then_some(if neg { i64::MIN } else { i64::MAX })
 }
 
-/// `check_no_of_ratings(docfield)`: opsi Rating 3..10 (`int(options)`; bukan angka -> `ValueError`).
+/// Python's `int(v)` for a JSON value, saturated to i64: `str` through [`py_int_saturating`] (not an int literal ->
+/// `ValueError`), a float loses its fraction, bool 0/1, list and dict `TypeError`.
+fn py_int_value(v: &Value) -> Result<i64, Fail> {
+    if let Some(raw) = pyval::as_str(v) {
+        return py_int_saturating(raw).ok_or_else(|| {
+            Fail::raise(
+                ExcType::ValueError,
+                format!(
+                    "invalid literal for int() with base 10: {}",
+                    karat_core::pyrepr::py_repr_str(raw)
+                ),
+            )
+        });
+    }
+    match v {
+        Value::Int(i) => Ok(*i),
+        // `as` saturates at the i64 limits.
+        Value::Float(f) => Ok(*f as i64),
+        Value::Json(Json::Bool(b)) => Ok(i64::from(*b)),
+        Value::Json(Json::Number(n)) => Ok(n.as_i64().unwrap_or(i64::MAX)),
+        _ => Err(Fail::raise(
+            ExcType::TypeError,
+            format!(
+                "int() argument must be a string, a bytes-like object or a real number, not '{}'",
+                py_type_name(v)
+            ),
+        )),
+    }
+}
+
+/// `check_no_of_ratings(docfield)`: Rating options 3..10 (`int(options)`).
 fn check_no_of_ratings(d: &Row) -> Result<(), Fail> {
-    if !ft_is(d, "Rating") || !truthy(d, "options") {
+    if !ft_is(d, "Rating") {
         return Ok(());
     }
-    let raw = s(d, "options");
-    let Some(n) = py_int_saturating(&raw) else {
-        return Err(Fail::raise(
-            ExcType::ValueError,
-            format!(
-                "invalid literal for int() with base 10: {}",
-                karat_core::pyrepr::py_repr_str(&raw)
-            ),
-        ));
+    let Some(options) = truthy_value(d, "options") else {
+        return Ok(());
     };
-    if !(3..=10).contains(&n) {
+    if !(3..=10).contains(&py_int_value(options)?) {
         return Err(Fail::throw(
             "Options for Rating field can range from 3 to 10",
         ));
@@ -1053,7 +1159,8 @@ fn check_no_of_ratings(d: &Row) -> Result<(), Fail> {
     Ok(())
 }
 
-/// Bagian murni `check_vue_component_options(docfield)`: opsi wajib. `Ok(Some(island))` bila island perlu dicek.
+/// The pure part of `check_vue_component_options(docfield)`: options are mandatory. `Ok(Some(island))` when the
+/// island must be checked.
 fn vue_component_pre(d: &Row) -> Result<Option<String>, Fail> {
     if !ft_is(d, "Vue Component") {
         return Ok(None);
@@ -1070,7 +1177,7 @@ fn vue_component_pre(d: &Row) -> Result<Option<String>, Fail> {
     Ok(Some(s(d, "options")))
 }
 
-/// Ekor `check_vue_component_options`: island harus ada di `get_ui_islands()`.
+/// The tail of `check_vue_component_options`: the island must be in `get_ui_islands()`.
 fn vue_component_post(island: &str, islands: &HashSet<String>) -> Result<(), Fail> {
     if !islands.contains(island) {
         return Err(Fail::titled(
@@ -1081,31 +1188,28 @@ fn vue_component_post(island: &str, islands: &HashSet<String>) -> Result<(), Fai
     Ok(())
 }
 
-/// `utils/island.py:get_ui_islands()` (`functools.cache` per pemanggilan `validate_fields`): key `assets.json` (lalu
-/// `assets-rtl.json`) berakhiran `.island.js` yang app-nya terpasang (`<app>.page.<page>` atau URL
-/// `/assets/<app>/`). Logika sama dengan `karat_desk::boot::keys::ui_islands` (karat-desk tidak bisa dipakai dari
+/// `utils/island.py:get_ui_islands()` (`functools.cache` per `validate_fields` call): the `assets.json` (then
+/// `assets-rtl.json`) keys that end in `.island.js` and whose app is installed (`<app>.page.<page>` or the URL
+/// `/assets/<app>/`). Same logic as `karat_desk::boot::keys::ui_islands` (karat-desk cannot be used from
 /// karat-doc).
 async fn get_islands_on_site(ctx: &mut Ctx) -> FrappeResult<HashSet<String>> {
     let Some(paths) = karat_http::ServerPaths::of(ctx) else {
         return Err(FrappeError::internal(
-            "ServerPaths tidak ada di ctx.ext (get_ui_islands)",
+            "ServerPaths is missing from ctx.ext (get_ui_islands)",
         ));
     };
     let installed = karat_db::globals::installed_apps(&ctx.site, &mut ctx.db).await?;
     let mut assets: Map<String, Json> = Map::new();
     for f in ["assets.json", "assets-rtl.json"] {
-        let path = paths.assets.join(f);
-        let raw = match std::fs::read_to_string(&path) {
-            Ok(raw) => raw,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
-            Err(e) => {
-                return Err(FrappeError::internal(format!(
-                    "gagal membaca {}: {e}",
-                    path.display()
-                )));
-            }
-        };
-        if let Ok(Json::Object(m)) = serde_json::from_str::<Json>(&raw) {
+        let raw = paths.assets.read(f).map_err(|e| {
+            FrappeError::internal(format!(
+                "failed to read {}: {e}",
+                paths.assets.locate(f).display()
+            ))
+        })?;
+        if let Some(raw) = raw
+            && let Ok(Json::Object(m)) = serde_json::from_slice::<Json>(&raw)
+        {
             assets.extend(m);
         }
     }
@@ -1126,7 +1230,7 @@ async fn get_islands_on_site(ctx: &mut Ctx) -> FrappeResult<HashSet<String>> {
         .collect())
 }
 
-// --- Pemeriksaan tingkat meta (sesudah loop) ---
+// --- Meta-level checks (after the loop) ---
 
 /// `check_fold(fields)`.
 fn check_fold<R: FieldRow>(rows: &[R]) -> Result<(), Fail> {
@@ -1156,10 +1260,10 @@ fn check_search_fields<H: FieldsHost + ?Sized>(
     h: &H,
     names: &[Option<String>],
 ) -> Result<(), Fail> {
-    let Some(sf) = attr_text(h, "search_fields") else {
+    let Some(sf) = attr_value(h, "search_fields") else {
         return Ok(());
     };
-    let search_fields: Vec<&str> = sf.split(',').map(py_strip).collect();
+    let search_fields: Vec<&str> = str_of(sf, "split")?.split(',').map(py_strip).collect();
     let mut mapper: HashMap<&str, Option<&str>> = HashMap::new();
     for r in h.rows() {
         let r = r.values();
@@ -1184,8 +1288,8 @@ fn check_search_fields<H: FieldsHost + ?Sized>(
     Ok(())
 }
 
-/// `FIELD_PATTERN.findall(pattern)` dengan `FIELD_PATTERN = re.compile("{(.*?)}")`: isi kurung kurawal terdekat, `.`
-/// tanpa `\n`.
+/// `FIELD_PATTERN.findall(pattern)` with `FIELD_PATTERN = re.compile("{(.*?)}")`: the contents of the nearest curly
+/// braces, `.` without `\n`.
 fn field_pattern_findall(s: &str) -> Vec<&str> {
     let mut out = Vec::new();
     let mut i = 0;
@@ -1208,25 +1312,26 @@ fn field_pattern_findall(s: &str) -> Vec<&str> {
     out
 }
 
-/// `check_title_field(meta)` dan `_validate_title_field_pattern` atas `options`/`default` field judul.
+/// `check_title_field(meta)` and `_validate_title_field_pattern` over `options`/`default` of the title field.
 fn check_title_field<H: FieldsHost + ?Sized>(h: &H, names: &[Option<String>]) -> Result<(), Fail> {
-    let Some(title_field) = attr_text(h, "title_field") else {
+    let Some(title_field) = attr_value(h, "title_field") else {
         return Ok(());
     };
-    if !in_list(names, &title_field) {
+    let Some(title_field) = known_field(names, title_field) else {
         return Err(Fail::exc(
             ExcType::InvalidFieldNameError,
             "Title field must be a valid fieldname",
         ));
-    }
-    let matches = filter_by_fieldname(h.rows(), &title_field);
+    };
+    let matches = filter_by_fieldname(h.rows(), title_field);
     let Some(df) = matches.first() else {
         return Err(Fail::raise(ExcType::IndexError, "list index out of range"));
     };
     for key in ["options", "default"] {
-        let Some(pattern) = text(df, key).filter(|p| !p.is_empty()) else {
+        let Some(pattern) = truthy_value(df, key) else {
             continue;
         };
+        let pattern = pyval::as_str(pattern).ok_or_else(|| not_string(pattern))?;
         for fieldname in field_pattern_findall(pattern) {
             if fieldname.starts_with('{') {
                 continue;
@@ -1249,16 +1354,16 @@ fn check_timeline_field<H: FieldsHost + ?Sized>(
     h: &H,
     names: &[Option<String>],
 ) -> Result<(), Fail> {
-    let Some(tf) = attr_text(h, "timeline_field") else {
+    let Some(tf) = attr_value(h, "timeline_field") else {
         return Ok(());
     };
-    if !in_list(names, &tf) {
+    let Some(tf) = known_field(names, tf) else {
         return Err(Fail::exc(
             ExcType::InvalidFieldNameError,
             "Timeline field must be a valid fieldname",
         ));
-    }
-    let matches = filter_by_fieldname(h.rows(), &tf);
+    };
+    let matches = filter_by_fieldname(h.rows(), tf);
     let Some(df) = matches.first() else {
         return Err(Fail::raise(ExcType::IndexError, "list index out of range"));
     };
@@ -1276,8 +1381,8 @@ fn check_is_published_field<H: FieldsHost + ?Sized>(
     h: &H,
     names: &[Option<String>],
 ) -> Result<(), Fail> {
-    match attr_text(h, "is_published_field") {
-        Some(f) if !in_list(names, &f) => Err(Fail::exc(
+    match attr_value(h, "is_published_field") {
+        Some(f) if known_field(names, f).is_none() => Err(Fail::exc(
             ExcType::InvalidFieldNameError,
             "Is Published Field must be a valid fieldname",
         )),
@@ -1290,10 +1395,10 @@ fn check_website_search_field<H: FieldsHost + ?Sized>(
     h: &H,
     names: &[Option<String>],
 ) -> Result<(), Fail> {
-    let Some(f) = attr_text(h, "website_search_field") else {
+    let Some(f) = attr_value(h, "website_search_field") else {
         return Ok(());
     };
-    if !in_list(names, &f) {
+    if known_field(names, f).is_none() {
         return Err(Fail::exc(
             ExcType::InvalidFieldNameError,
             "Website Search Field must be a valid fieldname",
@@ -1308,13 +1413,27 @@ fn check_website_search_field<H: FieldsHost + ?Sized>(
     Ok(())
 }
 
-/// `check_sort_field(meta)`: setiap bagian `sort_field` (dipisah koma, kata pertama) harus fieldname, `default_fields`,
-/// atau `child_table_fields`; bagian kosong -> `IndexError` sebelum pemeriksaan apa pun (list comprehension).
+/// `check_sort_field(meta)`: every part of `sort_field` (split on commas, first word) must be a fieldname, in
+/// `default_fields`, or in `child_table_fields`; an empty part -> `IndexError` before any check (list
+/// comprehension). A value that is not a `str`: `"," in x`, then `.split`; a list and dict without the member `","`
+/// fall to the last message.
 fn check_sort_field<H: FieldsHost + ?Sized>(h: &H, names: &[Option<String>]) -> Result<(), Fail> {
-    let Some(sort_field) = attr_text(h, "sort_field") else {
+    let Some(v) = attr_value(h, "sort_field") else {
         return Ok(());
     };
-    let sort_fields: Vec<&str> = if sort_field.contains(',') {
+    let unknown = |fieldname: &str| {
+        Fail::exc(
+            ExcType::InvalidFieldNameError,
+            format!("Sort field {fieldname} must be a valid fieldname"),
+        )
+    };
+    let has_comma = py_contains(v, ",")?;
+    let sort_field = match pyval::as_str(v) {
+        Some(f) => f,
+        None if has_comma => return Err(no_attr(v, "split")),
+        None => return Err(unknown(&py_str(Some(v)))),
+    };
+    let sort_fields: Vec<&str> = if has_comma {
         let mut out = Vec::new();
         for part in sort_field.split(',') {
             match part.split(is_py_space).find(|t| !t.is_empty()) {
@@ -1324,28 +1443,28 @@ fn check_sort_field<H: FieldsHost + ?Sized>(h: &H, names: &[Option<String>]) -> 
         }
         out
     } else {
-        vec![sort_field.as_str()]
+        vec![sort_field]
     };
     for fieldname in sort_fields {
         let known = in_list(names, fieldname)
             || DEFAULT_FIELDS.contains(&fieldname)
             || CHILD_TABLE_FIELDS.contains(&fieldname);
         if !known {
-            return Err(Fail::exc(
-                ExcType::InvalidFieldNameError,
-                format!("Sort field {fieldname} must be a valid fieldname"),
-            ));
+            return Err(unknown(fieldname));
         }
     }
     Ok(())
 }
 
-/// `check_image_field(meta)`.
+/// `check_image_field(meta)`. A value that is not a `str` matches no fieldname (the filter forms `True` and
+/// `[operator, value]` of `_filter` are not replicated).
 fn check_image_field<H: FieldsHost + ?Sized>(h: &H) -> Result<(), Fail> {
-    let Some(image_field) = attr_text(h, "image_field") else {
+    let Some(image_field) = attr_value(h, "image_field") else {
         return Ok(());
     };
-    let matches = filter_by_fieldname(h.rows(), &image_field);
+    let matches = pyval::as_str(image_field)
+        .map(|f| filter_by_fieldname(h.rows(), f))
+        .unwrap_or_default();
     let Some(df) = matches.first() else {
         return Err(Fail::exc(
             ExcType::InvalidFieldNameError,
@@ -1363,7 +1482,7 @@ fn check_image_field<H: FieldsHost + ?Sized>(h: &H) -> Result<(), Fail> {
 
 // --- validate_fields ---
 
-/// `get_fields_not_allowed_in_list_view(meta)`: `no_value_fields` tanpa `Button` dan `HTML` untuk child table.
+/// `get_fields_not_allowed_in_list_view(meta)`: `no_value_fields` without `Button` and `HTML` for a child table.
 pub fn get_fields_not_allowed_in_list_view<H: FieldsHost + ?Sized>(meta: &H) -> Vec<&'static str> {
     not_allowed_in_list_view(attr_truthy(meta, "istable"))
 }
@@ -1376,17 +1495,17 @@ fn not_allowed_in_list_view(istable: bool) -> Vec<&'static str> {
         .collect()
 }
 
-/// Bagian satu baris loop `validate_fields` yang tidak butuh DB, antara `check_unique_and_text` dan
+/// The part of one iteration of the `validate_fields` loop that needs no DB, between `check_unique_and_text` and
 /// `check_unique_fieldname`.
 fn row_part_one_tail(d: &mut Row) -> Result<Option<MsgPrint>, Fail> {
-    scrub_options_in_select(d);
+    scrub_options_in_select(d)?;
     validate_fetch_from(d)?;
     let msg = validate_data_field_type(d);
     Ok(msg)
 }
 
-/// `doctype.py:validate_fields(meta)`: 31 pemeriksaan dalam urutan upstream (lihat dokumentasi modul). Field dan
-/// atribut meta yang diubah upstream juga diubah di `meta`.
+/// `doctype.py:validate_fields(meta)`: 31 checks in upstream order (see the module documentation). Fields and
+/// meta attributes that upstream changes are changed in `meta` too.
 pub async fn validate_fields<H: FieldsHost>(ctx: &mut Ctx, meta: &mut H) -> FrappeResult<()> {
     let docname_opt = meta.host_name().map(str::to_owned);
     let docname = docname_opt.clone().unwrap_or_else(|| "None".to_owned());
@@ -1396,9 +1515,13 @@ pub async fn validate_fields<H: FieldsHost>(ctx: &mut Ctx, meta: &mut H) -> Frap
     let names = fieldname_list(meta);
     let not_allowed = not_allowed_in_list_view(istable);
     let mut islands: Option<HashSet<String>> = None;
+    let in_migrate = ctx.flags.in_migrate;
+    let in_patch = ctx.flags.in_patch;
+    let in_fixtures = ctx.flags.in_fixtures;
+    let in_install = ctx.flags.in_install.is_some();
     let n = meta.rows().len();
     for i in 0..n {
-        // Bagian pertama (selalu).
+        // First part (always).
         let fieldname = {
             let Some(row) = meta.rows_mut().get_mut(i) else {
                 break;
@@ -1423,7 +1546,7 @@ pub async fn validate_fields<H: FieldsHost>(ctx: &mut Ctx, meta: &mut H) -> Frap
                 break;
             };
             let d = row.values_mut();
-            check_hidden_and_mandatory(&docname, d)
+            check_hidden_and_mandatory(&docname, d, in_migrate)
                 .and_then(|()| unique_and_text_pre(&docname, d, is_virtual, issingle))
         };
         if lift(ctx, pre)? {
@@ -1446,18 +1569,27 @@ pub async fn validate_fields<H: FieldsHost>(ctx: &mut Ctx, meta: &mut H) -> Frap
         lift(ctx, check_decimal_config(&d))?;
         lift(ctx, validate_link_filters(&d))?;
 
-        // Bagian kedua (`if not frappe.flags.in_migrate or in_ci`: selalu di Karat).
+        // Second part (`if not frappe.flags.in_migrate or in_ci`).
+        if in_migrate {
+            continue;
+        }
         lift(
             ctx,
             check_unique_fieldname(&docname, &fieldname, meta.rows()),
         )?;
-        if let Some(options) = lift(ctx, link_table_options_pre(&docname, &d))? {
+        // `check_link_table_options`: `if frappe.flags.in_patch or frappe.flags.in_fixtures: return`.
+        let options = if in_patch || in_fixtures {
+            None
+        } else {
+            lift(ctx, link_table_options_pre(&docname, &d))?
+        };
+        if let Some(options) = options {
             let found = doctype_name(ctx, &options).await?;
             lift(
                 ctx,
                 link_table_options_post(&docname, &d, &options, found.as_deref()),
             )?;
-            // Cabang "fix case" upstream (`d.options = options`) hanya tercapai bila nilainya sama persis.
+            // Upstream's "fix case" branch (`d.options = options`) is reached only when the values are exactly equal.
         }
         lift(ctx, check_illegal_mandatory(&docname, &d))?;
         lift(ctx, check_dynamic_link_options(&d, meta.rows()))?;
@@ -1472,10 +1604,18 @@ pub async fn validate_fields<H: FieldsHost>(ctx: &mut Ctx, meta: &mut H) -> Frap
             (check_illegal_default(d), d.clone())
         };
         lift(ctx, default_res)?;
-        check_child_table_option(ctx, &docname, istable, is_virtual, &d).await?;
+        if !in_fixtures {
+            check_child_table_option(ctx, &docname, istable, is_virtual, &d).await?;
+        }
         lift(ctx, check_max_height(&d))?;
         lift(ctx, check_no_of_ratings(&d))?;
-        if let Some(island) = lift(ctx, vue_component_pre(&d))? {
+        // `check_vue_component_options`: skipped during patch, fixtures, and install.
+        let island = if in_patch || in_fixtures || in_install {
+            None
+        } else {
+            lift(ctx, vue_component_pre(&d))?
+        };
+        if let Some(island) = island {
             let set = match islands.take() {
                 Some(set) => set,
                 None => get_islands_on_site(ctx).await?,
@@ -1486,6 +1626,9 @@ pub async fn validate_fields<H: FieldsHost>(ctx: &mut Ctx, meta: &mut H) -> Frap
         }
     }
 
+    if in_migrate {
+        return Ok(());
+    }
     lift(ctx, check_fold(meta.rows()))?;
     lift(ctx, check_search_fields(meta, &names))?;
     lift(ctx, check_title_field(meta, &names))?;
@@ -1499,8 +1642,8 @@ pub async fn validate_fields<H: FieldsHost>(ctx: &mut Ctx, meta: &mut H) -> Frap
 
 // --- validate_links_table_fieldnames ---
 
-/// Bagian murni `validate_links_table_fieldnames` sesudah `_test_connection_query` untuk satu baris link
-/// (`index` mulai 1). `field_exists` = `link.table_fieldname` ada di meta `parent_doctype`.
+/// The pure part of `validate_links_table_fieldnames` after `_test_connection_query` for one link row
+/// (`index` starts at 1). `field_exists` = `link.table_fieldname` is in the meta of `parent_doctype`.
 fn link_row_check(index: usize, link: &Row, field_exists: Option<bool>) -> Result<(), Fail> {
     if !truthy(link, "is_child_table") {
         return Ok(());
@@ -1531,7 +1674,7 @@ fn link_row_check(index: usize, link: &Row, field_exists: Option<bool>) -> Resul
 }
 
 /// `_test_connection_query(doctype, field, idx)`: `frappe.get_all(doctype, filters={**get_filters_for(doctype),
-/// field: ""}, limit=1, distinct=True, ignore_ifnull=True)`; exception apa pun -> `clear_last_message()` lalu
+/// field: ""}, limit=1, distinct=True, ignore_ifnull=True)`; any exception -> `clear_last_message()`, then
 /// `InvalidFieldNameError` "Document Links Row #idx: Invalid doctype or fieldname.<br>str(e)".
 async fn test_connection_query(
     ctx: &mut Ctx,
@@ -1557,8 +1700,9 @@ async fn test_connection_query(
     let Err(e) = result else {
         return Ok(());
     };
-    // `frappe.clear_last_message()`: pesan exception yang sudah masuk `message_log` (atau pesan sebelumnya bila
-    // exception tanpa msgprint) dibuang; pesan yang masih ditahan error (`FrappeError::throw`) tidak pernah masuk.
+    // `frappe.clear_last_message()`: the exception message that is already in `message_log` (or the previous message
+    // when the exception has no msgprint) is dropped; a message still held by the error (`FrappeError::throw`) never
+    // enters.
     if e.pending_message.is_none() {
         ctx.clear_last_message();
     }
@@ -1574,13 +1718,17 @@ async fn test_connection_query(
     )
 }
 
-/// `doctype.py:validate_links_table_fieldnames(meta)` (1290-1323): per baris Document Links, query koneksi lalu
-/// pemeriksaan link internal (`is_child_table`).
+/// `doctype.py:validate_links_table_fieldnames(meta)` (1290-1323): per Document Links row, the connection query,
+/// then the check of internal links (`is_child_table`).
 pub async fn validate_links_table_fieldnames<H: FieldsHost>(
     ctx: &mut Ctx,
     meta: &H,
 ) -> FrappeResult<()> {
-    if meta.links().is_empty() {
+    if meta.links().is_empty()
+        || ctx.flags.in_patch
+        || ctx.flags.in_fixtures
+        || ctx.flags.in_migrate
+    {
         return Ok(());
     }
     let names = fieldname_list(meta);
@@ -1615,8 +1763,8 @@ pub async fn validate_links_table_fieldnames<H: FieldsHost>(
     Ok(())
 }
 
-/// `doctype.py:validate_fields_for_doctype(doctype)`: `frappe.get_meta(doctype, cached=False)`, lalu
-/// [`validate_links_table_fieldnames`] dan [`validate_fields`] atas salinan meta itu.
+/// `doctype.py:validate_fields_for_doctype(doctype)`: `frappe.get_meta(doctype, cached=False)`, then
+/// [`validate_links_table_fieldnames`] and [`validate_fields`] on a copy of that meta.
 pub async fn validate_fields_for_doctype(ctx: &mut Ctx, doctype: &str) -> FrappeResult<()> {
     let meta = karat_meta::get_meta_uncached(ctx, doctype).await?;
     let mut meta = DocMeta::clone(&meta);
@@ -1624,12 +1772,22 @@ pub async fn validate_fields_for_doctype(ctx: &mut Ctx, doctype: &str) -> Frappe
     validate_fields(ctx, &mut meta).await
 }
 
-// --- Pendamping ---
+// --- Companions ---
 
-/// `doctype.py:validate_decimal_length(df, old_df=None)`: `length` Currency/Float/Percent yang diubah harus di antara
-/// `DEFAULT_DECIMAL_LENGTH` (21) dan `MAX_DECIMAL_LENGTH` (65). `df`/`old_df`: atribut field (Custom Field,
-/// `frappe._dict(df.as_dict(), length=value)` Property Setter, baris Customize Form Field).
-pub fn validate_decimal_length(df: &Row, old_df: Option<&Row>) -> Result<(), Fail> {
+/// `doctype.py:validate_decimal_length(df, old_df=None)` (1355-1371) for all callers: Custom Field, Property Setter
+/// (`frappe._dict(df.as_dict(), length=value)`), Customize Form Field rows, and `DocType.validate_decimal_lengths`.
+/// `if frappe.flags.in_install or frappe.flags.in_migrate: return` (1362-1363) is checked here so that a new caller
+/// cannot miss it; the check itself is in [`decimal_length`].
+pub fn validate_decimal_length(ctx: &mut Ctx, df: &Row, old_df: Option<&Row>) -> FrappeResult<()> {
+    if ctx.flags.in_install.is_some() || ctx.flags.in_migrate {
+        return Ok(());
+    }
+    lift(ctx, decimal_length(df, old_df))
+}
+
+/// The pure part of [`validate_decimal_length`]: a changed `length` of Currency/Float/Percent must be between
+/// `DEFAULT_DECIMAL_LENGTH` (21) and `MAX_DECIMAL_LENGTH` (65).
+fn decimal_length(df: &Row, old_df: Option<&Row>) -> Result<(), Fail> {
     let decimal = text(df, "fieldtype").is_some_and(|ft| CONFIGURABLE_DECIMAL_TYPES.contains(&ft));
     if !decimal || cint(df, "length") == 0 {
         return Ok(());
@@ -1653,20 +1811,20 @@ pub fn validate_decimal_length(df: &Row, old_df: Option<&Row>) -> Result<(), Fai
     Ok(())
 }
 
-/// `dt.get("fields", {"fieldname": value})` tidak kosong.
+/// `dt.get("fields", {"fieldname": value})` is not empty.
 fn doc_has_field(dt: &Document, value: &str) -> bool {
     !filter_by_fieldname(FieldsHost::rows(dt), value).is_empty()
 }
 
-/// Bagian murni `validate_series` sebelum query seri: `autoname` efektif (argumen atau `dt.autoname`), mutasi
-/// `dt.autoname = "naming_series:"` dan `df.unique = 1` untuk `field:<fieldname>`. Mengembalikan prefix seri yang
-/// harus dicek di `tabDocType` (`None` bila autoname bukan pola seri).
+/// The pure part of `validate_series` before the series query: the effective `autoname` (argument or
+/// `dt.autoname`), the mutations `dt.autoname = "naming_series:"` and `df.unique = 1` for `field:<fieldname>`.
+/// Returns the series prefix that must be checked in `tabDocType` (`None` when autoname is not a series pattern). A
+/// truthy `dt.autoname` that is not a `str` always reaches `dt.autoname.startswith` (`AttributeError`): callers
+/// only pass an `autoname` equal to it.
 fn series_pre(dt: &mut Document, autoname: Option<&str>) -> Result<Option<String>, Fail> {
-    let dt_autoname = dt
-        .fields
-        .get("autoname")
-        .and_then(pyval::as_str)
-        .map(str::to_owned);
+    let dt_autoname = attr_value(dt, "autoname")
+        .map(|v| str_of(v, "startswith").map(str::to_owned))
+        .transpose()?;
     let autoname = autoname
         .filter(|a| !a.is_empty())
         .map(str::to_owned)
@@ -1677,7 +1835,7 @@ fn series_pre(dt: &mut Document, autoname: Option<&str>) -> Result<Option<String
         .as_deref()
         .is_some_and(|a| !a.is_empty() && a.starts_with("naming_series:"))
     {
-        // `dt.autoname.split("naming_series:", 1)[0] or "naming_series"`: bagian sebelum awalan selalu kosong.
+        // `dt.autoname.split("naming_series:", 1)[0] or "naming_series"`: the part before the prefix is always empty.
         let fieldname = "naming_series";
         if !doc_has_field(dt, fieldname) {
             return Err(Fail::titled(
@@ -1724,9 +1882,9 @@ fn series_pre(dt: &mut Document, autoname: Option<&str>) -> Result<Option<String
     Ok(is_series.then(|| autoname.split('.').next().unwrap_or_default().to_owned()))
 }
 
-/// `doctype.py:validate_series(dt, autoname=None, name=None)`: `dt` dokumen DocType atau Customize Form (child
-/// `fields`). Prefix seri yang sudah dipakai DocType lain (`autoname LIKE CONCAT(prefix, '.%')`, tanpa escape
-/// wildcard seperti upstream) ditolak; lalu `validate_empty_name`.
+/// `doctype.py:validate_series(dt, autoname=None, name=None)`: `dt` is a DocType or Customize Form document (child
+/// `fields`). A series prefix that another DocType already uses (`autoname LIKE CONCAT(prefix, '.%')`, without
+/// escaping wildcards, like upstream) is rejected; then `validate_empty_name`.
 pub async fn validate_series(
     ctx: &mut Ctx,
     dt: &mut Document,
@@ -1771,10 +1929,11 @@ pub async fn validate_series(
     validate_empty_name(ctx, dt, effective.as_deref()).await
 }
 
-/// `doctype.py:validate_empty_name(dt, autoname)`: DocType tanpa autoname (bukan Single/child) yang controller-nya
-/// tidak punya atribut `autoname` diberi toast kuning "Warning: Naming is not set". Kelas controller dari manifest
-/// `dir()` ([`controller_dir`]); DocType di luar manifest (kustom, fixture `pass`, atau belum ada) memakai
-/// `Document`/`NestedSet` yang tidak punya `autoname`.
+/// `doctype.py:validate_empty_name(dt, autoname)`: a DocType without autoname (not Single/child) whose controller
+/// has no `autoname` attribute gets the yellow toast "Warning: Naming is not set". The controller class comes from
+/// the `dir()` manifest ([`controller_dir`]) or a Rust app controller that claims `autoname`; other DocTypes
+/// outside the manifest (custom, a `pass` fixture, or not existing yet) use `Document`/`NestedSet`, which has no
+/// `autoname`.
 async fn validate_empty_name(
     ctx: &mut Ctx,
     dt: &Document,
@@ -1788,14 +1947,11 @@ async fn validate_empty_name(
     if autoname.is_some() || single_or_table {
         return Ok(());
     }
-    let has_autoname = dt
+    let custom = value_truthy(dt.fields.get("custom"));
+    if !dt
         .name()
-        .and_then(|n| dir_manifest().ok()?.doctypes.get(n))
-        .is_some_and(|e| {
-            e.error.is_none()
-                && (e.delta.contains_key("autoname") || e.class_attrs.contains("autoname"))
-        });
-    if !has_autoname {
+        .is_some_and(|n| has_autoname(n, custom, registry()))
+    {
         ctx.msgprint(
             MsgPrint::new("Warning: Naming is not set")
                 .indicator("yellow")
@@ -1805,9 +1961,22 @@ async fn validate_empty_name(
     Ok(())
 }
 
-/// `doctype.py:validate_autoincrement_autoname(dt)`: `dt` dokumen DocType (dengan `doc_before_save`) atau Customize
-/// Form (autoname sebelum simpan dari Property Setter `autoname`, lalu `tabDocType`). Peralihan ke/dari
-/// `autoincrement` hanya boleh di DocType tanpa data; `Ok(true)` = kolom `name` perlu diubah tipenya.
+/// `hasattr(controller, "autoname")` for DocType `name`.
+fn has_autoname(name: &str, custom: bool, reg: &ControllerRegistry) -> bool {
+    if let Some(e) = dir_manifest().ok().and_then(|m| m.doctypes.get(name)) {
+        return e.error.is_none()
+            && (e.delta.contains_key("autoname") || e.class_attrs.contains("autoname"));
+    }
+    match reg.status(&DocMeta::new(name)) {
+        Status::Ported(c) if !custom => app_method(c.as_ref(), "autoname"),
+        _ => false,
+    }
+}
+
+/// `doctype.py:validate_autoincrement_autoname(dt)`: `dt` is a DocType document (with `doc_before_save`) or
+/// Customize Form (the autoname before the save comes from Property Setter `autoname`, then `tabDocType`). A switch
+/// to/from `autoincrement` is allowed only for a DocType without data; `Ok(true)` = the type of column `name` must
+/// change.
 pub async fn validate_autoincrement_autoname(
     ctx: &mut Ctx,
     dt: &Document,
@@ -1873,7 +2042,7 @@ pub async fn validate_autoincrement_autoname(
     )
 }
 
-/// `frappe.db.get_value(doctype, filters, fieldname)` satu kolom.
+/// `frappe.db.get_value(doctype, filters, fieldname)` for one column.
 async fn db_get_value(
     ctx: &mut Ctx,
     doctype: &str,
@@ -1900,8 +2069,8 @@ async fn db_get_value(
     })
 }
 
-/// `doctype.py:get_field(doc, fieldname)`: baris `doc.fields` pertama yang `fieldname == fieldname` (`None` cocok
-/// dengan fieldname `None`).
+/// `doctype.py:get_field(doc, fieldname)`: the first `doc.fields` row with `fieldname == fieldname` (`None` matches
+/// the fieldname `None`).
 fn get_field<'a>(doc: &'a Document, fieldname: Option<&Value>) -> Option<&'a Row> {
     FieldsHost::rows(doc)
         .iter()
@@ -1910,26 +2079,22 @@ fn get_field<'a>(doc: &'a Document, fieldname: Option<&Value>) -> Option<&'a Row
 }
 
 /// `doc.<key> = doc.<key>.strip() if doc.<key> else None`.
-fn strip_or_none(doc: &mut Document, key: &str) -> Option<Value> {
-    let v = if value_truthy(doc.fields.get(key)) {
-        doc.fields
-            .get(key)
-            .and_then(pyval::as_str)
-            .map_or(Value::Null, |s| Value::Str(py_strip(s).to_owned()))
-    } else {
-        Value::Null
-    };
-    doc.fields.insert(key.to_owned(), v.clone());
-    (!matches!(v, Value::Null)).then_some(v)
+fn strip_or_none(doc: &mut Document, key: &str) -> Result<Option<Value>, Fail> {
+    let v = truthy_value(&doc.fields, key)
+        .map(|v| str_of(v, "strip").map(|s| Value::Str(py_strip(s).to_owned())))
+        .transpose()?;
+    doc.fields
+        .insert(key.to_owned(), v.clone().unwrap_or(Value::Null));
+    Ok(v)
 }
 
-/// `doctype.py:check_email_append_to(doc)` (DocType atau Customize Form): Subject Field dan Sender Field dipangkas
-/// lalu harus field yang sesuai. Sender Field kosong -> `AttributeError` upstream (`None.options`).
+/// `doctype.py:check_email_append_to(doc)` (DocType or Customize Form): Subject Field and Sender Field are
+/// stripped, then must be suitable fields. An empty Sender Field -> `AttributeError` upstream (`None.options`).
 pub fn check_email_append_to(doc: &mut Document) -> Result<(), Fail> {
     if !value_truthy(doc.fields.get("email_append_to")) {
         return Ok(());
     }
-    let subject = strip_or_none(doc, "subject_field");
+    let subject = strip_or_none(doc, "subject_field")?;
     let subject_row = get_field(doc, subject.as_ref());
     if value_truthy(subject.as_ref()) && subject_row.is_none() {
         return Err(Fail::throw(
@@ -1943,7 +2108,7 @@ pub fn check_email_append_to(doc: &mut Document) -> Result<(), Fail> {
             "Subject Field type should be Data, Text, Long Text, Small Text, Text Editor",
         ));
     }
-    let sender = strip_or_none(doc, "sender_field");
+    let sender = strip_or_none(doc, "sender_field")?;
     let sender_row = get_field(doc, sender.as_ref());
     if value_truthy(sender.as_ref()) && sender_row.is_none() {
         return Err(Fail::throw(
@@ -1962,18 +2127,18 @@ pub fn check_email_append_to(doc: &mut Document) -> Result<(), Fail> {
     Ok(())
 }
 
-// --- check_fieldname_conflicts: manifest atribut kelas dir() ---
+// --- check_fieldname_conflicts: manifest of class attributes dir() ---
 
-/// Klasifikasi satu nama `dir(cls)` (`gen_core_controllers.py:classify`).
+/// Classification of one `dir(cls)` name (`gen_core_controllers.py:classify`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Kind {
     /// `property`/`cached_property`.
     Property,
-    /// `callable(getattr(cls, x))`, bukan property.
+    /// `callable(getattr(cls, x))`, not a property.
     Callable,
-    /// Ada tetapi bukan keduanya (delta `"-"`), atau tidak ada.
+    /// Exists but is neither (delta `"-"`), or does not exist.
     Neither,
-    /// `getattr` melempar saat manifest dibangkitkan (`"?"`): Karat fail-closed.
+    /// `getattr` raised while the manifest was generated (`"?"`): Karat is fail-closed.
     Unknown,
 }
 
@@ -1986,7 +2151,7 @@ fn kind_of(code: &str) -> Kind {
     }
 }
 
-/// Satu DocType di manifest: `dir_delta`, `dir_init_attrs`, `dir_error`, nama `class_attrs`.
+/// One DocType in the manifest: `dir_delta`, `dir_init_attrs`, `dir_error`, the names of `class_attrs`.
 #[derive(Debug, Default)]
 struct DirEntry {
     delta: BTreeMap<String, Kind>,
@@ -1995,7 +2160,7 @@ struct DirEntry {
     class_attrs: HashSet<String>,
 }
 
-/// Kunci `dir_*` manifest controller inti (`data/core_controllers.v16.63.1.json`, M5 S13).
+/// The `dir_*` keys of the core controller manifest (`data/core_controllers.v16.63.1.json`, M5 S13).
 #[derive(Debug, Default)]
 struct DirManifest {
     base: HashMap<String, Kind>,
@@ -2019,12 +2184,12 @@ fn kind_map(v: Option<&Json>) -> Result<BTreeMap<String, Kind>, String> {
     let Some(m) = v else {
         return Ok(BTreeMap::new());
     };
-    let m = m.as_object().ok_or("delta bukan objek")?;
+    let m = m.as_object().ok_or("delta is not an object")?;
     m.iter()
         .map(|(k, c)| {
             c.as_str()
                 .map(|c| (k.clone(), kind_of(c)))
-                .ok_or_else(|| format!("{k}: klasifikasi bukan string"))
+                .ok_or_else(|| format!("{k}: classification is not a string"))
         })
         .collect()
 }
@@ -2033,7 +2198,7 @@ fn parse_dir_manifest(raw: &str) -> Result<DirManifest, String> {
     let root: Json = serde_json::from_str(raw).map_err(|e| e.to_string())?;
     let base = root
         .pointer("/dir_base/Document")
-        .ok_or("manifest tanpa dir_base.Document")?;
+        .ok_or("manifest without dir_base.Document")?;
     let mut out = DirManifest::default();
     for (key, kind) in [
         ("properties", Kind::Property),
@@ -2049,7 +2214,7 @@ fn parse_dir_manifest(raw: &str) -> Result<DirManifest, String> {
     let dts = root
         .get("doctypes")
         .and_then(Json::as_object)
-        .ok_or("manifest tanpa doctypes")?;
+        .ok_or("manifest without doctypes")?;
     for (name, e) in dts {
         let entry = DirEntry {
             delta: kind_map(e.get("dir_delta")).map_err(|m| format!("{name}: {m}"))?,
@@ -2070,83 +2235,108 @@ fn dir_manifest() -> Result<&'static DirManifest, FrappeError> {
     static M: OnceLock<Result<DirManifest, String>> = OnceLock::new();
     M.get_or_init(|| parse_dir_manifest(crate::controller::CORE_MANIFEST_JSON))
         .as_ref()
-        .map_err(|e| FrappeError::internal(format!("manifest dir() controller rusak: {e}")))
+        .map_err(|e| {
+            FrappeError::internal(format!("the controller dir() manifest is corrupt: {e}"))
+        })
 }
 
-/// Kelas controller `get_controller(dt)` sebagai delta terhadap `Document` beserta atribut instans
+/// Controller class `get_controller(dt)` as a delta against `Document`, with the instance attributes of
 /// `__init__`/`__setup__`.
 struct ControllerDir<'m> {
     delta: Option<&'m BTreeMap<String, Kind>>,
     init_attrs: &'m [String],
+    /// Rust app controller: the methods it registers and the events it claims are the methods of its class, same as
+    /// `app_class` in `crates/karat-desk/src/rest/mod.rs`.
+    app: Option<Arc<dyn DocController>>,
 }
 
-/// `frappe.model.base_document.import_controller(dt)`: DocType inti dari manifest; DocType kustom `Document` atau
-/// `NestedSet` (`is_tree`); DocType app fixture (`Karat Fixtures`, `V4`, `V5`: kelas `pass`, sama dengan aturan
-/// `Plain` [`crate::controller::ControllerRegistry::status`]) `Document`. Selain itu (modul gagal di-import saat
-/// manifest dibangkitkan, atau app lain) tidak dikenal: error internal, bukan tebakan.
+/// Class method named `name` on a Rust app controller.
+fn app_method(c: &dyn DocController, name: &str) -> bool {
+    c.methods().iter().any(|(n, _)| *n == name) || c.events().iter().any(|ev| ev.as_str() == name)
+}
+
+impl ControllerDir<'_> {
+    /// Kind of attribute `name` in this class, or in `Document` when the class does not add it.
+    fn kind(&self, m: &DirManifest, name: &str) -> Kind {
+        if self.app.as_deref().is_some_and(|c| app_method(c, name)) {
+            return Kind::Callable;
+        }
+        self.delta
+            .and_then(|delta| delta.get(name))
+            .or_else(|| m.base.get(name))
+            .copied()
+            .unwrap_or(Kind::Neither)
+    }
+}
+
+/// `frappe.model.base_document.import_controller(dt)`: core DocTypes from the manifest; a custom DocType is
+/// `Document` or `NestedSet` (`is_tree`); an app DocType by [`ControllerRegistry::status`] (K-M6-82): `Plain` =
+/// `Document`, `Ported` = `Document` or `NestedSet` plus its controller methods. Other methods of the Rust struct
+/// are not visible (DEV-100). Otherwise D-4 S-DOC-12; an attribute that could not be read when the manifest was
+/// generated stays an internal error.
 fn controller_dir<'m>(
     meta: &DocMeta,
     m: &'m DirManifest,
+    reg: &ControllerRegistry,
 ) -> Result<ControllerDir<'m>, FrappeError> {
     static NONE: Vec<String> = Vec::new();
     if let Some(e) = m.doctypes.get(&meta.name) {
         if let Some(err) = &e.error {
             return Err(FrappeError::internal(format!(
-                "atribut kelas controller {} tidak ada di manifest dir() ({err})",
+                "attributes of controller class {} are not in the dir() manifest ({err})",
                 meta.name
             )));
         }
         return Ok(ControllerDir {
             delta: Some(&e.delta),
             init_attrs: &e.init_attrs,
+            app: None,
         });
     }
-    if meta.custom() {
-        return Ok(if meta.truthy("is_tree") {
-            ControllerDir {
-                delta: Some(&m.nested_delta),
-                init_attrs: &m.nested_init,
-            }
-        } else {
-            ControllerDir {
-                delta: None,
-                init_attrs: &NONE,
-            }
-        });
-    }
-    if matches!(
-        meta.module(),
-        Some("Karat Fixtures" | "Karat Fixtures V4" | "Karat Fixtures V5")
-    ) {
-        return Ok(ControllerDir {
+    let is_tree = meta.truthy("is_tree");
+    let (app, is_tree) = match reg.status(meta) {
+        _ if meta.custom() => (None, is_tree),
+        Status::Plain => (None, false),
+        Status::Ported(c) => (Some(c), is_tree),
+        // STUB S-DOC-12: the controller class of an app that is not ported yet is not known.
+        Status::Internal(_) | Status::Unported => {
+            return Err(FrappeError::not_implemented(format!(
+                "attributes of controller class {} (module {})",
+                meta.name,
+                meta.module().unwrap_or("None")
+            )));
+        }
+    };
+    Ok(if is_tree {
+        ControllerDir {
+            delta: Some(&m.nested_delta),
+            init_attrs: &m.nested_init,
+            app,
+        }
+    } else {
+        ControllerDir {
             delta: None,
             init_attrs: &NONE,
-        });
-    }
-    Err(FrappeError::internal(format!(
-        "kelas controller {} (modul {}) tidak dikenal manifest dir()",
-        meta.name,
-        meta.module().unwrap_or("None")
-    )))
+            app,
+        }
+    })
 }
 
-/// Inti `check_fieldname_conflicts`: `fieldname` ada di `property_list` (property kelas, termasuk property field
-/// Table virtual dari `_update_computed_ct_props`) atau `method_list` (callable kelas yang tidak tertutup atribut
-/// instans `frappe.get_doc({"doctype": dt})`: `doctype`, `name`, `flags`, `dont_update_if_missing`, `docstatus`,
-/// `idx`, kolom valid bernilai `None`, field Table non-computed `[]`, atribut `__init__`/`__setup__`).
+/// Core of `check_fieldname_conflicts`: `fieldname` is in `property_list` (class properties, including the
+/// properties of virtual Table fields from `_update_computed_ct_props`) or `method_list` (class callables that are
+/// not covered by instance attributes of `frappe.get_doc({"doctype": dt})`: `doctype`, `name`, `flags`,
+/// `dont_update_if_missing`, `docstatus`, `idx`, valid columns with value `None`, non-computed Table fields `[]`,
+/// `__init__`/`__setup__` attributes).
 fn fieldname_conflicts(
     meta: &DocMeta,
     m: &DirManifest,
     fieldname: &str,
 ) -> Result<bool, FrappeError> {
-    let cls = controller_dir(meta, m)?;
-    let kind = match cls.delta.and_then(|d| d.get(fieldname)) {
-        Some(k) => *k,
-        None => m.base.get(fieldname).copied().unwrap_or(Kind::Neither),
-    };
+    let cls = controller_dir(meta, m, registry())?;
+    let kind = cls.kind(m, fieldname);
     if kind == Kind::Unknown {
         return Err(FrappeError::internal(format!(
-            "klasifikasi atribut {fieldname} kelas controller {} tidak diketahui manifest dir()",
+            "the dir() manifest does not know the classification of attribute {fieldname} of controller class {}",
             meta.name
         )));
     }
@@ -2176,9 +2366,9 @@ fn fieldname_conflicts(
     Ok(!shadowed)
 }
 
-/// `doctype.py:check_fieldname_conflicts(docfield)`: fieldname yang bentrok dengan method/property objek controller
-/// `docfield.dt` -> "Fieldname {0} conflicting with meta object" (`msgprint` dengan `raise_exception` kecuali field
-/// virtual).
+/// `doctype.py:check_fieldname_conflicts(docfield)`: a fieldname that conflicts with a method/property of the
+/// controller object of `docfield.dt` -> "Fieldname {0} conflicting with meta object" (`msgprint` with
+/// `raise_exception` except for a virtual field).
 pub async fn check_fieldname_conflicts(
     ctx: &mut Ctx,
     dt: &str,
@@ -2202,15 +2392,795 @@ pub async fn check_fieldname_conflicts(
     }
 }
 
-// --- json.loads Python (bentuk saja) ---
+// --- DocType.validate (FR-DESK-10, M6 S9) ---
 
-/// `json.loads` CPython (`json/decoder.py`, scanner C `_json.c`) sebatas bentuk yang dibaca
-/// `validate_link_filters`: list, teks, atau nilai lain. Menerima `NaN`, `Infinity`, `-Infinity`, surrogate tunggal
-/// di escape, dan angka di luar jangkauan f64 seperti CPython; menolak karakter kontrol di string (`strict=True`).
+/// `validate_field_name_conflicts.core_doctypes`: DocTypes whose fields may have the same name as a class
+/// attribute.
+const NAME_CONFLICT_SKIP: [&str; 6] = [
+    "Custom DocPerm",
+    "DocPerm",
+    "Custom Field",
+    "Customize Form Field",
+    "Web Form Field",
+    "DocField",
+];
+/// `scrub_field_names.restricted`.
+const RESTRICTED_FIELDNAMES: [&str; 11] = [
+    "name",
+    "parent",
+    "creation",
+    "owner",
+    "modified",
+    "modified_by",
+    "parentfield",
+    "parenttype",
+    "file_list",
+    "flags",
+    "docstatus",
+];
+/// `ILLEGAL_FIELDNAME_PATTERN` = `['",./%@()<>{}]`.
+const ILLEGAL_FIELDNAME_CHARS: [char; 13] = [
+    '\'', '"', ',', '.', '/', '%', '@', '(', ')', '<', '>', '{', '}',
+];
+/// `frappe.db.MAX_COLUMN_LENGTH - 3`: `len("tab" + name)` at most 64.
+const MAX_DOCTYPE_NAME_LENGTH: usize = MAX_COLUMN_LENGTH - 3;
+
+/// A child row that `self.append(<table>, {...})` will add; the caller adds it through
+/// [`crate::child::append`] so that `parent`, `idx`, and `__islocal` are the same as from `_init_child`.
+pub type NewRow = Map<String, Json>;
+
+fn new_row(v: Json) -> NewRow {
+    match v {
+        Json::Object(m) => m,
+        _ => NewRow::new(),
+    }
+}
+
+/// `DocType.before_insert`: a non-child DocType without permissions gets one System Manager row.
+pub fn default_permission_row(dt: &Document) -> Option<NewRow> {
+    let empty = dt.children.get("permissions").is_none_or(Vec::is_empty);
+    if attr_truthy(dt, "istable") || !empty {
+        return None;
+    }
+    Some(new_row(json!({
+        "role": "System Manager",
+        "read": 1,
+        "write": 1,
+        "create": 1,
+        "delete": 1,
+        "report": 1,
+        "export": 1,
+        "share": 1,
+        "print": 1,
+        "email": 1,
+        "submit": i64::from(attr_truthy(dt, "is_submittable")),
+    })))
+}
+
+/// `DocType.check_developer_mode` (`frappe.in_test` is true only in Python tests). `in_patch` =
+/// `frappe.flags.in_patch`, `developer_mode` = `frappe.conf.developer_mode`. An import of app JSON does not get
+/// here: `import_doc` sets `flags.ignore_validate`, so `validate` does not run.
+pub fn check_developer_mode(
+    dt: &Document,
+    in_patch: bool,
+    developer_mode: bool,
+) -> Result<(), Fail> {
+    if in_patch {
+        return Ok(());
+    }
+    if !developer_mode && !attr_truthy(dt, "custom") {
+        return Err(Fail::exc(
+            ExcType::CannotCreateStandardDoctypeError,
+            "Not in Developer Mode! Set in site_config.json or make 'Custom' DocType.",
+        ));
+    }
+    if attr_truthy(dt, "is_virtual") && attr_truthy(dt, "custom") {
+        return Err(Fail::exc(
+            ExcType::CannotCreateStandardDoctypeError,
+            "Not allowed to create custom Virtual DocType.",
+        ));
+    }
+    Ok(())
+}
+
+/// The pure part of `DocType.validate_name(name)`: length, surrounding spaces (`WHITESPACE_PADDING_PATTERN`), then
+/// `START_WITH_LETTERS_PATTERN` (`^(?![\W])[^\d_\s][\w -]+$`, ASCII). Python's `$` also matches before a final
+/// `\n`, but such a name is already rejected by the check for surrounding spaces.
+pub fn check_doctype_name(name: &str) -> Result<(), Fail> {
+    if name.chars().count() > MAX_DOCTYPE_NAME_LENGTH {
+        return Err(Fail::exc(
+            ExcType::NameError,
+            format!("Doctype name is limited to {MAX_DOCTYPE_NAME_LENGTH} characters ({name})"),
+        ));
+    }
+    let padding = [' ', '\t', '\n', '\r'];
+    if name.starts_with(padding) || name.ends_with(padding) {
+        return Err(Fail::exc(
+            ExcType::NameError,
+            "DocType's name should not start or end with whitespace",
+        ));
+    }
+    let mut chars = name.chars();
+    let first = chars.next().is_some_and(|c| c.is_ascii_alphabetic());
+    let rest = chars.as_str();
+    let rest_ok = !rest.is_empty()
+        && rest
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | ' ' | '-'));
+    if !(first && rest_ok) {
+        return Err(Fail::Throw {
+            exc: ExcType::NameError,
+            message: "A DocType's name should start with a letter and can only consist of letters, numbers, \
+                      spaces, underscores and hyphens"
+                .to_owned(),
+            title: Some("Invalid Name"),
+        });
+    }
+    Ok(())
+}
+
+/// Core of `desk/utils.py:validate_route_conflict`: `slug(name)` equals the slug of another `(doctype, name)`.
+fn route_taken(doctype: &str, name: &str, names: &[(&str, String)]) -> bool {
+    let want = karat_core::urls::slug(name);
+    names
+        .iter()
+        .filter(|(dt, n)| !(*dt == doctype && n == name))
+        .any(|(_, n)| karat_core::urls::slug(n) == want)
+}
+
+/// `desk/utils.py:validate_route_conflict(doctype, name)`: the slug of `name` may not equal that of another Page,
+/// Workspace, or DocType. Its message is a plain `msgprint` (without `raise_exception`), then
+/// `raise frappe.NameError` without a message. Also used by Workspace (`workspace.py:validate`).
+pub async fn validate_route_conflict(ctx: &mut Ctx, doctype: &str, name: &str) -> FrappeResult<()> {
+    if ctx.flags.in_migrate {
+        return Ok(());
+    }
+    let mut names: Vec<(&str, String)> = Vec::new();
+    for dt in ["Page", "Workspace", "DocType"] {
+        let sql = format!(
+            "SELECT `name` FROM {}",
+            karat_db::quote_ident(&karat_db::table_name(dt))
+        );
+        let rows = karat_db::sql(&mut ctx.db, &sql, &[]).await?;
+        names.extend(
+            rows.iter()
+                .filter_map(|r| r.get("name").map(|n| (dt, pyval::cstr(n)))),
+        );
+    }
+    if route_taken(doctype, name, &names) {
+        ctx.msgprint(MsgPrint::new("Name already taken, please set a new name"))?;
+        return Err(FrappeError::new(ExcType::NameError, ""));
+    }
+    Ok(())
+}
+
+/// `DocType.set_defaults_for_single_and_table`.
+pub fn set_defaults_for_single_and_table(dt: &mut Document) {
+    if attr_truthy(dt, "issingle") {
+        for key in ["allow_import", "allow_rename", "is_submittable", "istable"] {
+            dt.set(key, Value::Int(0));
+        }
+    } else if attr_truthy(dt, "istable") {
+        dt.set("allow_import", Value::Int(0));
+        dt.children.insert("permissions".to_owned(), Vec::new());
+    }
+}
+
+/// `frappe.utils.random_string(4)` after `ILLEGAL_FIELDNAME_PATTERN.sub` and `.lower()`: four characters `[a-z0-9]`
+/// from the OS CSPRNG, with letters twice as likely as digits (original alphabet `ascii_letters + digits`, 62
+/// symbols).
+fn random_break_suffix() -> FrappeResult<String> {
+    const ALPHABET: &[u8; 62] = b"abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyz0123456789";
+    let mut out = String::with_capacity(4);
+    while out.len() < 4 {
+        let hex = karat_core::random::generate_hash(16).map_err(FrappeError::internal)?;
+        for pair in hex.as_bytes().as_chunks::<2>().0 {
+            let byte = std::str::from_utf8(pair)
+                .ok()
+                .and_then(|p| usize::from_str_radix(p, 16).ok());
+            // 248 = 4 * 62: bytes above that are dropped so that the distribution is even.
+            if let Some(b) = byte.filter(|b| *b < 248)
+                && out.len() < 4
+            {
+                out.push(char::from(ALPHABET[b % 62]));
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// `DocType.scrub_field_names`: fieldname from the label (suffix `_section`/`_column`/`_tab`, a restricted name
+/// gets `1`), a random fieldname for a break without a label (`random`), an explicit restricted fieldname is
+/// rejected, illegal characters are dropped, lower case, and `unique` switches off `search_index`.
+pub fn scrub_field_names<R: FieldRow>(
+    rows: &mut [R],
+    random: &mut dyn FnMut() -> FrappeResult<String>,
+) -> FrappeResult<Result<(), Fail>> {
+    for row in rows {
+        let d = row.values_mut();
+        if truthy(d, "fieldtype") {
+            let ft = text(d, "fieldtype").unwrap_or_default().to_owned();
+            let fieldname = if truthy(d, "fieldname") {
+                let Some(name) = text(d, "fieldname").map(str::to_owned) else {
+                    return Ok(Err(not_string(get(d, "fieldname").unwrap_or(&Value::Null))));
+                };
+                if RESTRICTED_FIELDNAMES.contains(&name.as_str()) {
+                    return Ok(Err(Fail::exc(
+                        ExcType::InvalidFieldNameError,
+                        format!("Fieldname {name} is restricted"),
+                    )));
+                }
+                name
+            } else if truthy(d, "label") {
+                let Some(label) = text(d, "label") else {
+                    return Ok(Err(no_attr(
+                        get(d, "label").unwrap_or(&Value::Null),
+                        "strip",
+                    )));
+                };
+                let scrubbed = py_strip(label).to_lowercase().replace(' ', "_");
+                let mut name = scrubbed.trim_matches('?').to_owned();
+                if RESTRICTED_FIELDNAMES.contains(&name.as_str()) {
+                    name.push('1');
+                }
+                name.push_str(match ft.as_str() {
+                    "Section Break" => "_section",
+                    "Column Break" => "_column",
+                    "Tab Break" => "_tab",
+                    _ => "",
+                });
+                name
+            } else if matches!(ft.as_str(), "Section Break" | "Column Break" | "Tab Break") {
+                format!("{}_{}", ft.to_lowercase().replace(' ', "_"), random()?)
+            } else {
+                return Ok(Err(Fail::titled(
+                    format!("Row #{}: Fieldname is required", s(d, "idx")),
+                    "Missing Fieldname",
+                )));
+            };
+            let clean: String = fieldname
+                .chars()
+                .filter(|c| !ILLEGAL_FIELDNAME_CHARS.contains(c))
+                .collect();
+            d.insert("fieldname".into(), Value::Str(clean.to_lowercase()));
+        }
+        if truthy(d, "unique") {
+            d.insert("search_index".into(), Value::Int(0));
+        }
+    }
+    Ok(Ok(()))
+}
+
+/// `DocType.set_default_in_list_view`: without any `in_list_view`, it is switched on for the first four mandatory
+/// fields that are visible and allowed in the list. `self.meta` = the meta of DocType "DocType", so `Button`/`HTML`
+/// stay forbidden even when the document is a child table.
+pub fn set_default_in_list_view<R: FieldRow>(rows: &mut [R]) {
+    if rows.iter().any(|r| truthy(r.values(), "in_list_view")) {
+        return;
+    }
+    let not_allowed = not_allowed_in_list_view(false);
+    rows.iter_mut()
+        .map(FieldRow::values_mut)
+        .filter(|d| {
+            truthy(d, "reqd")
+                && !truthy(d, "hidden")
+                && !text(d, "fieldtype").is_some_and(|ft| not_allowed.contains(&ft))
+        })
+        .take(4)
+        .for_each(|d| {
+            d.insert("in_list_view".into(), Value::Int(1));
+        });
+}
+
+/// `DocType.set_default_translatable`: `translatable` 0 for fieldtypes that cannot be translated.
+pub fn set_default_translatable<R: FieldRow>(rows: &mut [R]) {
+    for d in rows.iter_mut().map(FieldRow::values_mut) {
+        if truthy(d, "translatable")
+            && !text(d, "fieldtype").is_some_and(crate::custom::custom_field::supports_translation)
+        {
+            d.insert("translatable".into(), Value::Int(0));
+        }
+    }
+}
+
+/// `DocType.validate_document_type`: the old values `Transaction`/`Master`.
+pub fn validate_document_type(dt: &mut Document) {
+    let new = match dt.fields.get("document_type").and_then(pyval::as_str) {
+        Some("Transaction") => "Document",
+        Some("Master") => "Setup",
+        _ => return,
+    };
+    dt.set("document_type", new);
+}
+
+/// `DocType.validate_decimal_lengths`: [`validate_decimal_length`] per field against the field with the same name
+/// in `get_doc_before_save()` (the last row wins, like a dict comprehension).
+pub fn validate_decimal_lengths<R: FieldRow>(
+    ctx: &mut Ctx,
+    rows: &[R],
+    before: Option<&Document>,
+) -> FrappeResult<()> {
+    let old: &[Document] = before.map_or(&[], FieldsHost::rows);
+    for d in rows.iter().map(FieldRow::values) {
+        let previous = old
+            .iter()
+            .rev()
+            .map(|r| &r.fields)
+            .find(|r| py_eq_opt(get(r, "fieldname"), get(d, "fieldname")));
+        validate_decimal_length(ctx, d, previous)?;
+    }
+    Ok(())
+}
+
+/// Message of `DocType.check_indexing_for_dashboard_links` for one field.
+fn dashboard_index_message(d: &Row) -> MsgPrint {
+    MsgPrint::new(format!(
+        "{} should be indexed because it's referred in dashboard connections",
+        s(d, "label")
+    ))
+    .alert()
+    .indicator("orange")
+}
+
+/// `DocType.check_indexing_for_dashboard_links`: a Link without `unique`/`search_index` that Document Links of its
+/// target DocType point to gets an index suggestion (message only).
+async fn check_indexing_for_dashboard_links(ctx: &mut Ctx, dt: &Document) -> FrappeResult<()> {
+    let name = dt.fields.get("name").cloned().unwrap_or(Value::Null);
+    let rows: Vec<Row> = FieldsHost::rows(dt)
+        .iter()
+        .map(|r| r.fields.clone())
+        .filter(|d| ft_is(d, "Link") && !truthy(d, "unique") && !truthy(d, "search_index"))
+        .collect();
+    for d in rows {
+        let col = |key: &str| d.get(key).cloned().unwrap_or(Value::Null);
+        let found = karat_db::sql(
+            &mut ctx.db,
+            "SELECT `name` FROM `tabDocType Link` WHERE `parent` = ? AND `link_doctype` = ? AND \
+             `link_fieldname` = ? LIMIT 1",
+            &[col("options"), name.clone(), col("fieldname")],
+        )
+        .await?;
+        if !found.is_empty() {
+            ctx.msgprint(dashboard_index_message(&d))?;
+        }
+    }
+    Ok(())
+}
+
+/// Failure of [`crate::perm_admin::validate_permissions`]: its msgprint message and title.
+type PermissionFail = (String, Option<String>);
+
+/// `validate_permissions(self)` for a DocType document: [`crate::perm_admin::validate_permissions`] over the child
+/// rows `permissions`. Returns the messages that appear (also those before a failure: `remove_rights_for_single` of
+/// an earlier row has already written its message before the next row raises).
+fn doctype_permissions(
+    dt: &mut Document,
+    env: &crate::perm_admin::ValidateEnv,
+) -> (Vec<MsgPrint>, Result<(), PermissionFail>) {
+    let header = crate::perm_admin::DocTypeHeader {
+        name: py_str(dt.fields.get("name")),
+        issingle: value_cint(dt.fields.get("issingle")) != 0,
+        is_submittable: value_cint(dt.fields.get("is_submittable")) != 0,
+        allow_import: value_cint(dt.fields.get("allow_import")) != 0,
+        custom: attr_truthy(dt, "custom"),
+    };
+    let Some(children) = dt.children.get_mut("permissions") else {
+        return (Vec::new(), Ok(()));
+    };
+    let before: Vec<bool> = children
+        .iter()
+        .map(|c| truthy(&c.fields, "report"))
+        .collect();
+    let mut rows: Vec<Row> = children.iter().map(|c| c.fields.clone()).collect();
+    let result = crate::perm_admin::validate_permissions(&header, &mut rows, false, false, env);
+    let removed = before
+        .iter()
+        .zip(&rows)
+        .filter(|(had, r)| **had && !truthy(r, "report"))
+        .count();
+    for (child, row) in children.iter_mut().zip(rows) {
+        child.fields = row;
+    }
+    match result {
+        Ok(v) => (v.messages, Ok(())),
+        Err(e) => (
+            vec![MsgPrint::new("Report cannot be set for Single types"); removed],
+            Err(e),
+        ),
+    }
+}
+
+/// `if not self.istable: validate_permissions(self)`.
+async fn validate_doctype_permissions(ctx: &mut Ctx, dt: &mut Document) -> FrappeResult<()> {
+    let is_administrator = ctx.user == "Administrator";
+    let has_rows = dt
+        .children
+        .get("permissions")
+        .is_some_and(|p| !p.is_empty());
+    let custom_roles = if !is_administrator && attr_truthy(dt, "custom") && has_rows {
+        karat_db::sql(
+            &mut ctx.db,
+            "SELECT `name` FROM `tabRole` WHERE `is_custom` = 1",
+            &[],
+        )
+        .await?
+        .iter()
+        .filter_map(|r| r.get("name").map(pyval::cstr))
+        .collect()
+    } else {
+        Vec::new()
+    };
+    let env = crate::perm_admin::ValidateEnv {
+        is_administrator,
+        custom_roles,
+    };
+    let (messages, result) = doctype_permissions(dt, &env);
+    for m in messages {
+        ctx.msgprint(m)?;
+    }
+    result.map_err(|(message, title)| {
+        let mut m = MsgPrint::new(message)
+            .raise(ExcType::ValidationError)
+            .indicator("red");
+        if let Some(t) = title {
+            m = m.title(t);
+        }
+        ctx.throw_with(m)
+    })
+}
+
+/// `DocType.make_amendable`: a submittable DocType must have `amended_from`. An existing row only gets its
+/// `options` corrected; without the row, a new row is returned for the caller to add.
+pub fn make_amendable(dt: &mut Document) -> Option<NewRow> {
+    if !attr_truthy(dt, "is_submittable") {
+        return None;
+    }
+    let name = dt.fields.get("name").cloned().unwrap_or(Value::Null);
+    let existing = FieldsHost::rows_mut(dt)
+        .iter_mut()
+        .find(|r| text(&r.fields, "fieldname") == Some("amended_from"));
+    if let Some(row) = existing {
+        row.set("options", name);
+        return None;
+    }
+    Some(new_row(json!({
+        "label": "Amended From",
+        "fieldtype": "Link",
+        "fieldname": "amended_from",
+        "options": name.to_json(),
+        "read_only": 1,
+        "print_hide": 1,
+        "no_copy": 1,
+        "search_index": 1,
+    })))
+}
+
+/// `DocType.add_nestedset_fields`: five tree fields when `lft` does not exist yet, and `nsm_parent_field` =
+/// `parent_<name>`.
+pub fn add_nestedset_fields(dt: &mut Document) -> Vec<NewRow> {
+    if in_list(&fieldname_list(dt), "lft") {
+        return Vec::new();
+    }
+    let name = dt.name().unwrap_or("None").to_owned();
+    let parent_label = format!("Parent {name}");
+    let parent_field = karat_meta::modules::scrub(&parent_label);
+    dt.set("nsm_parent_field", parent_field.as_str());
+    [
+        json!({"label": "Left", "fieldtype": "Int", "fieldname": "lft", "read_only": 1, "hidden": 1, "no_copy": 1}),
+        json!({"label": "Right", "fieldtype": "Int", "fieldname": "rgt", "read_only": 1, "hidden": 1, "no_copy": 1}),
+        json!({"label": "Is Group", "fieldtype": "Check", "fieldname": "is_group"}),
+        json!({"label": "Old Parent", "fieldtype": "Link", "options": name, "fieldname": "old_parent", "hidden": 1}),
+        json!({"label": parent_label, "fieldtype": "Link", "options": name, "fieldname": parent_field,
+               "ignore_user_permissions": 1}),
+    ]
+    .into_iter()
+    .map(new_row)
+    .collect()
+}
+
+/// The tail of `DocType.validate_nestedset` after [`add_nestedset_fields`]: `nsm_parent_field` is mandatory and
+/// must be an existing fieldname.
+pub fn check_nsm_parent_field(dt: &Document) -> Result<(), Fail> {
+    let Some(parent_field) = attr_value(dt, "nsm_parent_field") else {
+        return Err(Fail::exc(
+            ExcType::MandatoryError,
+            format!("{} is a mandatory field", bold("Parent Field (Tree)")),
+        ));
+    };
+    if known_field(&fieldname_list(dt), parent_field).is_none() {
+        return Err(Fail::exc(
+            ExcType::InvalidFieldNameError,
+            "Parent Field must be a valid fieldname",
+        ));
+    }
+    Ok(())
+}
+
+/// The three DDLs of `DocType.add_child_table_fields` (`database/schema.py:add_column(doctype, column, "Data")`).
+fn child_table_ddl(doctype: &str) -> Vec<String> {
+    let table = karat_db::quote_ident(&karat_db::table_name(doctype));
+    ["parent", "parenttype", "parentfield"]
+        .iter()
+        .map(|c| format!("alter table {table} add column if not exists {c} varchar(140)")) // ddl: via sql_ddl
+        .collect()
+}
+
+/// `DocType.validate_child_table`: a DocType that already exists and is (or becomes) a child gets the `parent*`
+/// columns. Every `add_column` commits the running transaction and then runs the DDL (doctype.md J7), so a later
+/// failure does not take the column back; the D-4 pre-check must be complete before this function.
+async fn validate_child_table(ctx: &mut Ctx, dt: &Document) -> FrappeResult<()> {
+    if !attr_truthy(dt, "istable") || crate::child::is_new(dt) || attr_truthy(dt, "is_virtual") {
+        return Ok(());
+    }
+    let name = dt.name().unwrap_or("None").to_owned();
+    for sql in child_table_ddl(&name) {
+        karat_db::schema::sql_ddl(ctx, &sql).await?;
+    }
+    karat_meta::schema::delete_table_columns(ctx, &name);
+    Ok(())
+}
+
+/// `DocType.validate_website` without clearing the website cache (`frappe.website.utils.clear_cache`, the caller's
+/// job): `route` without surrounding `/`, and a web view must have a `route` field.
+pub fn validate_website(dt: &mut Document) -> Result<(), Fail> {
+    if let Some(route) = attr_value(dt, "route") {
+        let route = str_of(route, "strip")?.trim_matches('/').to_owned();
+        dt.set("route", route);
+    }
+    if attr_truthy(dt, "has_web_view") && !in_list(&fieldname_list(dt), "route") {
+        return Err(Fail::titled(
+            "Field \"route\" is mandatory for Web Views",
+            "Missing Field",
+        ));
+    }
+    Ok(())
+}
+
+/// `DocType.ensure_minimum_max_attachment_limit`: a `max_attachments` that is set may not be less than the number
+/// of attachment fields. `total > self.max_attachments` compares the value as is: a float is not rounded, `str`,
+/// list, and dict -> `TypeError`.
+pub fn ensure_minimum_max_attachment_limit(dt: &mut Document) -> Result<Option<MsgPrint>, Fail> {
+    let Some(limit) = attr_value(dt, "max_attachments") else {
+        return Ok(None);
+    };
+    let total = FieldsHost::rows(dt)
+        .iter()
+        .filter(|r| {
+            text(&r.fields, "fieldtype")
+                .is_some_and(|ft| karat_core::model::ATTACHMENT_FIELDTYPES.contains(&ft))
+        })
+        .count();
+    let total = i64::try_from(total).unwrap_or(i64::MAX);
+    let exceeded = match limit {
+        Value::Int(n) => total > *n,
+        Value::Float(f) => total as f64 > *f,
+        Value::Json(Json::Bool(b)) => total > i64::from(*b),
+        // Integer outside i64 (positive, `from_json`).
+        Value::Json(Json::Number(_)) => false,
+        other => {
+            return Err(Fail::raise(
+                ExcType::TypeError,
+                format!(
+                    "'>' not supported between instances of 'int' and '{}'",
+                    py_type_name(other)
+                ),
+            ));
+        }
+    };
+    if !exceeded {
+        return Ok(None);
+    }
+    dt.set("max_attachments", Value::Int(total));
+    Ok(Some(
+        MsgPrint::new(format!(
+            "Number of attachment fields are more than {}, limit updated to {total}.",
+            bold("Max Attachments")
+        ))
+        .title("Insufficient attachment limit")
+        .alert(),
+    ))
+}
+
+/// `DocType.patch_old_naming_expressions`: `format:` uses "Expression (old style)" with a toast, otherwise
+/// "Expression (old style)" becomes "Expression".
+pub fn patch_old_naming_expressions(dt: &mut Document) -> Option<MsgPrint> {
+    let autoname = attr_text(dt, "autoname")?;
+    if autoname.starts_with("format:") {
+        dt.set("naming_rule", "Expression (old style)");
+        return Some(
+            MsgPrint::new("Warning: Usage of 'format:' is discouraged.")
+                .indicator("yellow")
+                .alert(),
+        );
+    }
+    if dt.fields.get("naming_rule").and_then(pyval::as_str) == Some("Expression (old style)") {
+        dt.set("naming_rule", "Expression");
+    }
+    None
+}
+
+/// `DocType.setup_fields_to_fetch`, MariaDB branch: one `UPDATE ... INNER JOIN` per field that has just got a
+/// `fetch_from`. `old`/`new`: the DocType meta in the DB and the meta of the document being saved, both already
+/// with Custom Fields and Property Setters. All identifiers are quoted.
+pub fn setup_fields_to_fetch(old: &DocMeta, new: &DocMeta) -> Vec<String> {
+    let names = |m: &DocMeta| -> Vec<String> {
+        m.fields_to_fetch(None)
+            .into_iter()
+            .map(|d| d.fieldname().unwrap_or_default().to_owned())
+            .collect()
+    };
+    let old_names = names(old);
+    let q = karat_db::quote_ident;
+    let mut out = Vec::new();
+    for df in new.fields_to_fetch(None) {
+        let fieldname = df.fieldname().unwrap_or_default();
+        if old_names.iter().any(|o| o == fieldname) {
+            continue;
+        }
+        let Some((link, source)) = df.get_str("fetch_from").and_then(|f| f.split_once('.')) else {
+            continue;
+        };
+        if source.is_empty() {
+            continue;
+        }
+        // `fields_to_fetch` holds only `fetch_from` through a Link field; a Link without options is already rejected by
+        // `validate_fields`.
+        let Some(link_doctype) = new.get_field(link).and_then(|l| l.options()) else {
+            continue;
+        };
+        let target = q(fieldname);
+        let guard = if df.get_int("not_nullable") != 0 {
+            format!("`target`.{target}=''")
+        } else {
+            format!("ifnull(`target`.{target}, '')=''")
+        };
+        out.push(format!(
+            "UPDATE {} as target INNER JOIN {} as source ON `target`.{} = `source`.`name` SET `target`.{target} = \
+             `source`.{} WHERE {guard}",
+            q(&karat_db::table_name(&new.name)),
+            q(&karat_db::table_name(link_doctype)),
+            q(link),
+            q(source),
+        ));
+    }
+    out
+}
+
+/// Core of `DocType.validate_field_name_conflicts`: `dir(get_controller(self.name))`. `class` = the DocType row in
+/// the DB (`import_controller` reads the stored `module`, `custom`, `is_tree`, not the values being saved).
+fn field_name_conflicts<R: FieldRow>(
+    class: &DocMeta,
+    m: &DirManifest,
+    rows: &[R],
+) -> Result<Result<(), Fail>, FrappeError> {
+    if NAME_CONFLICT_SKIP.contains(&class.name.as_str()) {
+        return Ok(Ok(()));
+    }
+    let cls = controller_dir(class, m, registry())?;
+    for d in rows
+        .iter()
+        .map(FieldRow::values)
+        .filter(|d| !ft_no_value(d))
+    {
+        let Some(field) = text(d, "fieldname") else {
+            continue;
+        };
+        let conflict = match cls.kind(m, field) {
+            Kind::Callable => "controller method",
+            Kind::Property if !truthy(d, "is_virtual") => "class property",
+            Kind::Property | Kind::Neither => continue,
+            Kind::Unknown => {
+                return Err(FrappeError::internal(format!(
+                    "the dir() manifest does not know the classification of attribute {field} of controller class {}",
+                    class.name
+                )));
+            }
+        };
+        return Ok(Err(Fail::throw(format!(
+            "Fieldname '{}' conflicting with a {conflict} of the name {field} in {}",
+            label_or_fieldname(d),
+            class.name
+        ))));
+    }
+    Ok(Ok(()))
+}
+
+/// `if self.default_print_format and not self.custom`.
+pub fn check_default_print_format(dt: &Document) -> Result<(), Fail> {
+    if attr_truthy(dt, "default_print_format") && !attr_truthy(dt, "custom") {
+        return Err(Fail::throw(
+            "Standard DocType cannot have default print format, use Customize Form",
+        ));
+    }
+    Ok(())
+}
+
+/// `DocType.validate` from the start to `validate_links_table_fieldnames` (`doctype.py` 226-250), in upstream
+/// order. `Ok(true)` = `can_change_name_type`. `before` = `get_doc_before_save()`. `append` adds a row to the child
+/// `fields` ([`crate::child::append`] with the document's [`crate::Metas`]).
+///
+/// Not done here because it needs a decision before the first write (the caller's D-4 pre-check): the effects of
+/// `developer_mode`, the website cache of `has_web_view`, and `validate_virtual_doctype_methods` (a custom virtual
+/// one is already rejected by [`check_developer_mode`], a standard virtual one needs `developer_mode`).
+pub async fn validate_doctype_head(
+    ctx: &mut Ctx,
+    dt: &mut Document,
+    before: Option<&Document>,
+    append: &mut (dyn FnMut(&mut Document, NewRow) -> FrappeResult<()> + Send),
+) -> FrappeResult<bool> {
+    let developer_mode = ctx.site.config.truthy("developer_mode");
+    let in_patch = ctx.flags.in_patch;
+    lift(ctx, check_developer_mode(dt, in_patch, developer_mode))?;
+    let name = py_str(dt.fields.get("name"));
+    lift(ctx, check_doctype_name(&name))?;
+    validate_route_conflict(ctx, "DocType", &name).await?;
+
+    set_defaults_for_single_and_table(dt);
+    let scrubbed = scrub_field_names(FieldsHost::rows_mut(dt), &mut random_break_suffix)?;
+    lift(ctx, scrubbed)?;
+    set_default_in_list_view(FieldsHost::rows_mut(dt));
+    set_default_translatable(FieldsHost::rows_mut(dt));
+    validate_series(ctx, dt, None, None).await?;
+    let can_change_name_type = validate_autoincrement_autoname(ctx, dt, before).await?;
+    validate_document_type(dt);
+    validate_fields(ctx, dt).await?;
+    validate_decimal_lengths(ctx, FieldsHost::rows(dt), before)?;
+    check_indexing_for_dashboard_links(ctx, dt).await?;
+    if !attr_truthy(dt, "istable") {
+        validate_doctype_permissions(ctx, dt).await?;
+    }
+
+    if let Some(row) = make_amendable(dt) {
+        append(dt, row)?;
+    }
+    if attr_truthy(dt, "is_tree") {
+        for row in add_nestedset_fields(dt) {
+            append(dt, row)?;
+        }
+        lift(ctx, check_nsm_parent_field(dt))?;
+    }
+    validate_child_table(ctx, dt).await?;
+    lift(ctx, validate_website(dt))?;
+    let limit = lift(ctx, ensure_minimum_max_attachment_limit(dt))?;
+    for m in [limit, patch_old_naming_expressions(dt)]
+        .into_iter()
+        .flatten()
+    {
+        ctx.msgprint(m)?;
+    }
+    validate_links_table_fieldnames(ctx, dt).await?;
+    Ok(can_change_name_type)
+}
+
+/// The tail of `DocType.validate` (`doctype.py` 252-260). `metas` = (the DocType meta in the DB, the meta of this
+/// document) for a DocType that already exists, `None` for `is_new()`. Returns
+/// `flags.update_fields_to_fetch_queries`.
+pub fn validate_doctype_tail(
+    ctx: &mut Ctx,
+    dt: &mut Document,
+    metas: Option<(&DocMeta, &DocMeta)>,
+) -> FrappeResult<Vec<String>> {
+    let mut queries = Vec::new();
+    if let Some((old, new)) = metas {
+        queries = setup_fields_to_fetch(old, new);
+        let conflicts = field_name_conflicts(old, dir_manifest()?, FieldsHost::rows(dt))?;
+        lift(ctx, conflicts)?;
+    }
+    lift(ctx, check_email_append_to(dt))?;
+    lift(ctx, check_default_print_format(dt))?;
+    Ok(queries)
+}
+
+// --- Python json.loads (shape only) ---
+
+/// CPython's `json.loads` (`json/decoder.py`, the C scanner `_json.c`), limited to the shapes that
+/// `validate_link_filters` reads: list, text, or another value. Accepts `NaN`, `Infinity`, `-Infinity`, a lone
+/// surrogate in an escape, and numbers outside the f64 range like CPython; rejects control characters in strings
+/// (`strict=True`).
 mod py_json {
     use super::{ExcType, Fail};
 
-    /// Bentuk nilai hasil parse.
+    /// Shape of the parsed value.
     #[derive(Debug, Clone, PartialEq)]
     pub enum Shape {
         List(Vec<Shape>),
@@ -2218,11 +3188,11 @@ mod py_json {
         Other,
     }
 
-    /// Batas kedalaman sebelum `RecursionError` (CPython 3.14 memeriksa batas stack C; ambang persisnya bergantung
-    /// stack proses, jadi hanya didekati).
+    /// Depth limit before `RecursionError` (CPython 3.14 checks the C stack limit; the exact threshold depends on
+    /// the process stack, so it is only approximated).
     const MAX_DEPTH: usize = 1000;
 
-    /// `Ok(Some(shape))` valid; `Ok(None)` `JSONDecodeError` (`ValueError`); `Err` `RecursionError` (tidak ditangkap
+    /// `Ok(Some(shape))` valid; `Ok(None)` `JSONDecodeError` (`ValueError`); `Err` `RecursionError` (not caught by
     /// `except (TypeError, ValueError)`).
     pub fn shape(s: &str) -> Result<Option<Shape>, Fail> {
         let mut p = Parser {
@@ -2360,8 +3330,8 @@ mod py_json {
             }
         }
 
-        /// `-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][-+]?[0-9]+)?` (digit ASCII); pecahan/eksponen tanpa digit tidak
-        /// dikonsumsi (sisa teks lalu gagal di pemanggil, seperti CPython).
+        /// `-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][-+]?[0-9]+)?` (ASCII digits); a fraction/exponent without digits is not
+        /// consumed (the rest of the text then fails in the caller, like CPython).
         fn number(&mut self) -> bool {
             let start = self.i;
             let mut j = self.i;
@@ -2402,7 +3372,7 @@ mod py_json {
             true
         }
 
-        /// String JSON (posisi di `"`): escape `\" \\ \/ \b \f \n \r \t \uXXXX`; karakter < U+0020 ditolak.
+        /// JSON string (position at `"`): escapes `\" \\ \/ \b \f \n \r \t \uXXXX`; characters < U+0020 are rejected.
         fn string(&mut self) -> Result<String, Stop> {
             self.i += 1;
             let mut out = String::new();
@@ -2434,8 +3404,8 @@ mod py_json {
                                 }
                                 let cp = u32::from_str_radix(hex, 16).map_err(|_| Stop::Invalid)?;
                                 self.i += 4;
-                                // Surrogate (berpasangan atau tunggal) diterima CPython; bentuk teksnya tidak
-                                // dipakai pemanggil selain perbandingan dengan "File".
+                                // CPython accepts surrogates (paired or lone); callers do not use the text form
+                                // except to compare it with "File".
                                 out.push(char::from_u32(cp).unwrap_or('\u{fffd}'));
                             }
                             _ => return Err(Stop::Invalid),
@@ -2524,8 +3494,37 @@ mod tests {
         }
     }
 
-    /// Pemeriksaan 1: `check_illegal_characters` = `validate_column_name` S12 (`InvalidColumnName`, karakter `[\W]` berurutan
-    /// dengan duplikat) dan `TypeError` untuk fieldname bukan teks.
+    /// Python 3.14 exception text for a JSON value that is not a `str`.
+    fn attr_error(type_name: &str, attr: &str) -> Fail {
+        Fail::raise(
+            ExcType::AttributeError,
+            format!("'{type_name}' object has no attribute '{attr}'"),
+        )
+    }
+
+    fn not_container(type_name: &str) -> Fail {
+        Fail::raise(
+            ExcType::TypeError,
+            format!("argument of type '{type_name}' is not a container or iterable"),
+        )
+    }
+
+    fn not_subscriptable(type_name: &str) -> Fail {
+        Fail::raise(
+            ExcType::TypeError,
+            format!("'{type_name}' object is not subscriptable"),
+        )
+    }
+
+    fn not_str(type_name: &str) -> Fail {
+        Fail::raise(
+            ExcType::TypeError,
+            format!("expected string or bytes-like object, got '{type_name}'"),
+        )
+    }
+
+    /// Check 1: `check_illegal_characters` = `validate_column_name` S12 (`InvalidColumnName`, `[\W]` characters in
+    /// order with duplicates) and `TypeError` for a fieldname that is not text.
     #[test]
     fn p01_check_illegal_characters() {
         assert_eq!(
@@ -2555,8 +3554,8 @@ mod tests {
         );
     }
 
-    /// Pemeriksaan 2: `check_invalid_fieldnames`: `RESERVED_KEYWORDS` (judul "Invalid Fieldname") dan `autoname` di luar DocType/
-    /// Customize Form.
+    /// Check 2: `check_invalid_fieldnames`: `RESERVED_KEYWORDS` (title "Invalid Fieldname") and `autoname` outside
+    /// DocType/ Customize Form.
     #[test]
     fn p02_check_invalid_fieldnames() {
         assert_eq!(
@@ -2576,7 +3575,7 @@ mod tests {
         assert!(check_invalid_fieldnames(Some("DocType"), "autoname").is_ok());
         assert!(check_invalid_fieldnames(Some("Customize Form"), "autoname").is_ok());
         assert!(check_invalid_fieldnames(Some("KT Uji"), "meta_x").is_ok());
-        // `meta` termasuk RESERVED_KEYWORDS (CACHED_PROPERTIES).
+        // `meta` is in RESERVED_KEYWORDS (CACHED_PROPERTIES).
         assert!(
             check_invalid_fieldnames(None, "meta")
                 .unwrap_err()
@@ -2585,7 +3584,7 @@ mod tests {
         );
     }
 
-    /// Pemeriksaan 3: `check_fieldname_length`: 64 code point lolos, 65 ditolak.
+    /// Check 3: `check_fieldname_length`: 64 code points pass, 65 are rejected.
     #[test]
     fn p03_check_fieldname_length() {
         let ok = "é".repeat(64);
@@ -2597,7 +3596,7 @@ mod tests {
         );
     }
 
-    /// Pemeriksaan 4: `check_hidden_and_mandatory` (`HiddenAndMandatoryWithoutDefaultError`, label `None` -> "None").
+    /// Check 4: `check_hidden_and_mandatory` (`HiddenAndMandatoryWithoutDefaultError`, label `None` -> "None").
     #[test]
     fn p04_check_hidden_and_mandatory() {
         let d = row(&[
@@ -2607,18 +3606,18 @@ mod tests {
             ("idx", int(3)),
         ]);
         assert_eq!(
-            check_hidden_and_mandatory("KT Uji", &d).unwrap_err(),
+            check_hidden_and_mandatory("KT Uji", &d, false).unwrap_err(),
             thrown(
                 ExcType::HiddenAndMandatoryWithoutDefaultError,
                 "KT Uji: Field None in row 3 cannot be hidden and mandatory without default"
             )
         );
         let with_default = row(&[("hidden", int(1)), ("reqd", int(1)), ("default", st("x"))]);
-        assert!(check_hidden_and_mandatory("KT Uji", &with_default).is_ok());
+        assert!(check_hidden_and_mandatory("KT Uji", &with_default, false).is_ok());
     }
 
-    /// Pemeriksaan 5: `check_unique_and_text`: fieldtype yang tidak boleh unik, Single mereset `unique`/`search_index`, virtual
-    /// dilewati, teks ber-index ditolak (tanpa spasi sesudah titik dua, seperti upstream).
+    /// Check 5: `check_unique_and_text`: fieldtypes that may not be unique, Single resets `unique`/`search_index`,
+    /// virtual is skipped, text with an index is rejected (no space after the colon, like upstream).
     #[test]
     fn p05_check_unique_and_text() {
         let mut d = row(&[
@@ -2661,22 +3660,50 @@ mod tests {
         assert!(unique_and_text_post("KT Uji", &idx, true).is_ok());
     }
 
-    /// Pemeriksaan 7: `scrub_options_in_select`: baris dipangkas, kosong dibuang kecuali baris pertama; bukan Select tidak
-    /// diubah.
+    /// Check 7: `scrub_options_in_select`: lines are stripped, empty ones dropped except the first line; a field that
+    /// is not Select is not changed.
     #[test]
     fn p07_scrub_options_in_select() {
         let mut d = row(&[
             ("fieldtype", st("Select")),
             ("options", st("\n  A \n\n B\u{1c}\n ")),
         ]);
-        scrub_options_in_select(&mut d);
+        scrub_options_in_select(&mut d).unwrap();
         assert_eq!(d.get("options"), Some(&st("\nA\nB")));
         let mut data = row(&[("fieldtype", st("Data")), ("options", st(" Email "))]);
-        scrub_options_in_select(&mut data);
+        scrub_options_in_select(&mut data).unwrap();
         assert_eq!(data.get("options"), Some(&st(" Email ")));
+        // `field.options is not None`: only `None` is skipped, other falsy values still hit `.split`.
+        for empty in [Value::Null, Value::Json(Json::Null)] {
+            let mut d = row(&[("fieldtype", st("Select")), ("options", empty)]);
+            scrub_options_in_select(&mut d).unwrap();
+        }
+        for (options, type_name) in [
+            (json!(5), "int"),
+            (json!(0), "int"),
+            (json!(1.5), "float"),
+            (json!(true), "bool"),
+            (json!(["A", "B"]), "list"),
+            (json!([]), "list"),
+            (json!({"A": 1}), "dict"),
+        ] {
+            let mut d = row(&[
+                ("fieldtype", st("Select")),
+                ("options", pyval::from_json(&options)),
+            ]);
+            assert_eq!(
+                scrub_options_in_select(&mut d).unwrap_err(),
+                attr_error(type_name, "split"),
+                "{options}"
+            );
+        }
+        // Not Select: options that are not text are not touched.
+        let mut d = row(&[("fieldtype", st("Data")), ("options", int(5))]);
+        scrub_options_in_select(&mut d).unwrap();
+        assert_eq!(d.get("options"), Some(&int(5)));
     }
 
-    /// Pemeriksaan 8: `validate_fetch_from`: dipangkas, rujukan diri ditolak (judul "Recursive Fetch From").
+    /// Check 8: `validate_fetch_from`: stripped, a reference to itself is rejected (title "Recursive Fetch From").
     #[test]
     fn p08_validate_fetch_from() {
         let mut d = row(&[
@@ -2701,9 +3728,26 @@ mod tests {
         let mut nodot = row(&[("fieldname", st("kode")), ("fetch_from", st(" kode "))]);
         assert!(validate_fetch_from(&mut nodot).is_ok());
         assert_eq!(nodot.get("fetch_from"), Some(&st("kode")));
+        for (value, type_name) in [
+            (json!(5), "int"),
+            (json!(true), "bool"),
+            (json!(["kode.nama"]), "list"),
+            (json!({"a": 1}), "dict"),
+        ] {
+            let mut d = row(&[("fetch_from", pyval::from_json(&value))]);
+            assert_eq!(
+                validate_fetch_from(&mut d).unwrap_err(),
+                attr_error(type_name, "strip"),
+                "{value}"
+            );
+        }
+        for empty in [json!(0), json!(false), json!([])] {
+            let mut d = row(&[("fetch_from", pyval::from_json(&empty))]);
+            assert!(validate_fetch_from(&mut d).is_ok(), "{empty}");
+        }
     }
 
-    /// Pemeriksaan 9: `validate_data_field_type`: hanya alert (tanpa exception), teks HTML persis.
+    /// Check 9: `validate_data_field_type`: only an alert (no exception), exact HTML text.
     #[test]
     fn p09_validate_data_field_type() {
         let d = row(&[
@@ -2712,13 +3756,13 @@ mod tests {
             ("options", st("Mail")),
         ]);
         let mp = validate_data_field_type(&d).unwrap();
-        // Teks argumen `msgprint` persis upstream (`<li>` terakhir tanpa penutup) ...
+        // The `msgprint` argument text is exactly upstream's (the last `<li>` without a closing tag) ...
         assert_eq!(
             mp.message_text(),
             "<strong>Surel</strong> is an invalid Data field.<br><br>Only Options allowed for Data field are:<br>\
              <ul><li>Email</li><li>Name</li><li>Phone</li><li>URL</li><li>Barcode</li><li>IBAN</ul>"
         );
-        // ... lalu `clean_html` `msgprint` (nh3/ammonia) menutup `<li>` di entri `message_log`.
+        // ... then `clean_html` in `msgprint` (nh3/ammonia) closes the `<li>` in the `message_log` entry.
         let m = mp.build();
         assert_eq!(
             m.message,
@@ -2754,7 +3798,7 @@ mod tests {
         assert!(validate_data_field_type(&old_data).is_some());
     }
 
-    /// Pemeriksaan 10: `check_decimal_config`: presisi > length.
+    /// Check 10: `check_decimal_config`: precision > length.
     #[test]
     fn p10_check_decimal_config() {
         let d = row(&[
@@ -2781,8 +3825,8 @@ mod tests {
         assert!(check_decimal_config(&int_field).is_ok());
     }
 
-    /// Pemeriksaan 11: `validate_link_filters`: JSON tidak valid, bentuk bukan list empat elemen, Attachment Gallery bukan File;
-    /// `NaN`/`Infinity` diterima seperti `json.loads`.
+    /// Check 11: `validate_link_filters`: invalid JSON, a shape that is not a list of four elements, Attachment Gallery
+    /// not on File; `NaN`/`Infinity` are accepted like `json.loads`.
     #[test]
     fn p11_validate_link_filters() {
         let f = |lf: Value, ft: &str| {
@@ -2835,7 +3879,7 @@ mod tests {
         );
     }
 
-    /// Pemeriksaan 12: `check_unique_fieldname` (`UniqueFieldnameError`, `str(idx)` semua baris).
+    /// Check 12: `check_unique_fieldname` (`UniqueFieldnameError`, `str(idx)` of all rows).
     #[test]
     fn p12_check_unique_fieldname() {
         let rows = vec![
@@ -2853,7 +3897,8 @@ mod tests {
         assert!(check_unique_fieldname("KT Uji", "nama", &rows).is_ok());
     }
 
-    /// Pemeriksaan 13: `check_link_table_options`: opsi wajib, `[Select]`/DocType induk dilewati, tidak ada, beda huruf.
+    /// Check 13: `check_link_table_options`: mandatory options, `[Select]`/parent DocType skipped, does not exist,
+    /// different case.
     #[test]
     fn p13_check_link_table_options() {
         let no_opt = row(&[
@@ -2908,7 +3953,7 @@ mod tests {
         );
     }
 
-    /// Pemeriksaan 14: `check_illegal_mandatory`: no-value bukan Table yang `reqd`.
+    /// Check 14: `check_illegal_mandatory`: a no-value field other than Table with `reqd`.
     #[test]
     fn p14_check_illegal_mandatory() {
         let d = row(&[
@@ -2927,7 +3972,7 @@ mod tests {
         assert!(check_illegal_mandatory("KT Uji", &table).is_ok());
     }
 
-    /// Pemeriksaan 15: `check_dynamic_link_options`.
+    /// Check 15: `check_dynamic_link_options`.
     #[test]
     fn p15_check_dynamic_link_options() {
         let rows = vec![
@@ -2950,9 +3995,10 @@ mod tests {
         }
     }
 
-    /// Pemeriksaan 16: `check_in_list_view` (child table: "In Grid View", Button/HTML boleh) dan 17. `check_in_global_search`.
+    /// Check 16: `check_in_list_view` (child table: "In Grid View", Button/HTML allowed) and 17.
+    /// `check_in_global_search`.
     #[test]
-    fn p16_p17_list_view_dan_global_search() {
+    fn p16_p17_list_view_and_global_search() {
         let d = row(&[
             ("fieldtype", st("HTML")),
             ("in_list_view", int(1)),
@@ -2985,7 +4031,7 @@ mod tests {
         );
     }
 
-    /// Pemeriksaan 18: `check_illegal_depends_on_conditions`: pola `DEPENDS_ON_PATTERN.match` (`\w` Unicode Python).
+    /// Check 18: `check_illegal_depends_on_conditions`: the pattern `DEPENDS_ON_PATTERN.match` (Python's Unicode `\w`).
     #[test]
     fn p18_check_illegal_depends_on_conditions() {
         for (s, m) in [
@@ -3022,9 +4068,27 @@ mod tests {
         );
         let d = row(&[("depends_on", st("eval:doc.a"))]);
         assert!(check_illegal_depends_on_conditions(&d).is_ok());
+        // `"=" in x`, then `DEPENDS_ON_PATTERN.match(x)`.
+        for (value, want) in [
+            (json!(5), Some(not_container("int"))),
+            (json!(1.5), Some(not_container("float"))),
+            (json!(true), Some(not_container("bool"))),
+            (json!(["a=b"]), None),
+            (json!({"a": "="}), None),
+            (json!(["="]), Some(not_str("list"))),
+            (json!({"=": 1}), Some(not_str("dict"))),
+            (json!(0), None),
+        ] {
+            let d = row(&[("mandatory_depends_on", pyval::from_json(&value))]);
+            assert_eq!(
+                check_illegal_depends_on_conditions(&d).err(),
+                want,
+                "{value}"
+            );
+        }
     }
 
-    /// Pemeriksaan 19: `check_illegal_default`: default Check, Select tanpa opsi, default di luar opsi.
+    /// Check 19: `check_illegal_default`: Check default, Select without options, a default outside the options.
     #[test]
     fn p19_check_illegal_default() {
         let mut d = row(&[("fieldtype", st("Check"))]);
@@ -3070,11 +4134,34 @@ mod tests {
             ("options", st("A\nB")),
         ]);
         assert!(check_illegal_default(&mut d).is_ok());
+        // `5 not in ["5", "6"]`: a default that is not text never equals an option line.
+        for value in [json!(5), json!(true), json!(["5"]), json!({"5": 1})] {
+            let mut d = row(&[
+                ("fieldtype", st("Select")),
+                ("fieldname", st("status")),
+                ("default", pyval::from_json(&value)),
+                ("options", st("5\nTrue")),
+            ]);
+            assert_eq!(
+                check_illegal_default(&mut d).unwrap_err(),
+                v("Default value for <strong>status</strong> must be in the list of options."),
+                "{value}"
+            );
+        }
+        let mut d = row(&[
+            ("fieldtype", st("Select")),
+            ("default", st("A")),
+            ("options", int(5)),
+        ]);
+        assert_eq!(
+            check_illegal_default(&mut d).unwrap_err(),
+            attr_error("int", "split")
+        );
     }
 
-    /// Pemeriksaan 21: `check_max_height` dan 22. `check_no_of_ratings`.
+    /// Check 21: `check_max_height` and 22. `check_no_of_ratings`.
     #[test]
-    fn p21_p22_max_height_dan_rating() {
+    fn p21_p22_max_height_and_rating() {
         for (h, ok) in [
             ("200px", true),
             ("3em", true),
@@ -3090,6 +4177,59 @@ mod tests {
             check_max_height(&d).unwrap_err(),
             v("Max for <strong>isi</strong> height must be in px, em, rem")
         );
+        for (value, want) in [
+            (json!(200), Some(not_subscriptable("int"))),
+            (json!(2.5), Some(not_subscriptable("float"))),
+            (json!(true), Some(not_subscriptable("bool"))),
+            (
+                json!(["px"]),
+                Some(v(
+                    "Max for <strong>isi</strong> height must be in px, em, rem",
+                )),
+            ),
+            (
+                json!({"px": 1}),
+                Some(Fail::raise(ExcType::KeyError, "slice(-2, None, None)")),
+            ),
+            (json!(0), None),
+        ] {
+            let d = row(&[
+                ("fieldname", st("isi")),
+                ("max_height", pyval::from_json(&value)),
+            ]);
+            assert_eq!(check_max_height(&d).err(), want, "{value}");
+        }
+        let range_error = || v("Options for Rating field can range from 3 to 10");
+        for (value, want) in [
+            (json!(5), None),
+            (json!(10.9), None),
+            (json!(0), None),
+            (json!(2), Some(range_error())),
+            (json!(2.9), Some(range_error())),
+            (json!(1e300), Some(range_error())),
+            (json!(true), Some(range_error())),
+            (json!(u64::MAX), Some(range_error())),
+            (
+                json!([5]),
+                Some(Fail::raise(
+                    ExcType::TypeError,
+                    "int() argument must be a string, a bytes-like object or a real number, not 'list'",
+                )),
+            ),
+            (
+                json!({"a": 1}),
+                Some(Fail::raise(
+                    ExcType::TypeError,
+                    "int() argument must be a string, a bytes-like object or a real number, not 'dict'",
+                )),
+            ),
+        ] {
+            let d = row(&[
+                ("fieldtype", st("Rating")),
+                ("options", pyval::from_json(&value)),
+            ]);
+            assert_eq!(check_no_of_ratings(&d).err(), want, "{value}");
+        }
         let r =
             |o: &str| check_no_of_ratings(&row(&[("fieldtype", st("Rating")), ("options", st(o))]));
         assert!(r("5").is_ok() && r(" 10 ").is_ok() && r("3").is_ok() && r("1_0").is_ok());
@@ -3114,7 +4254,7 @@ mod tests {
         );
     }
 
-    /// Pemeriksaan 23: `check_vue_component_options`.
+    /// Check 23: `check_vue_component_options`.
     #[test]
     fn p23_check_vue_component_options() {
         let d = row(&[("fieldtype", st("Vue Component")), ("label", st("Grafik"))]);
@@ -3141,7 +4281,7 @@ mod tests {
         );
     }
 
-    /// Pemeriksaan 24: `check_fold`.
+    /// Check 24: `check_fold`.
     #[test]
     fn p24_check_fold() {
         let ok = vec![
@@ -3171,9 +4311,9 @@ mod tests {
         );
     }
 
-    /// Pemeriksaan 25-31: Pemeriksaan tingkat meta.
+    /// Checks 25-31: meta-level checks.
     #[test]
-    fn p25_p31_pemeriksaan_meta() {
+    fn p25_p31_meta_checks() {
         let fields = vec![
             field("title", "Data", 1, &[("options", st("{kode} - {{x}}"))]),
             field("kode", "Data", 2, &[]),
@@ -3194,7 +4334,7 @@ mod tests {
             check_search_fields(&m(&[("search_fields", st("kode,"))]), &names).unwrap_err(),
             v("Search field  is not valid")
         );
-        // 26 title_field dan pola
+        // 26 title_field and its pattern
         assert!(check_title_field(&m(&[("title_field", st("title"))]), &names).is_ok());
         assert_eq!(
             check_title_field(&m(&[("title_field", st("judul"))]), &names).unwrap_err(),
@@ -3250,11 +4390,11 @@ mod tests {
                 "Website Search Field must be a valid fieldname"
             )
         );
-        let tanpa_title = vec![field("kode", "Data", 1, &[])];
-        let n2 = fieldname_list(&meta(tanpa_title.clone(), &[]));
+        let without_title = vec![field("kode", "Data", 1, &[])];
+        let n2 = fieldname_list(&meta(without_title.clone(), &[]));
         assert_eq!(
             check_website_search_field(
-                &meta(tanpa_title, &[("website_search_field", st("kode"))]),
+                &meta(without_title, &[("website_search_field", st("kode"))]),
                 &n2
             )
             .unwrap_err(),
@@ -3298,9 +4438,10 @@ mod tests {
         assert!(check_image_field(&m(&[("image_field", st("^fo"))])).is_ok());
     }
 
-    /// Document Links: link internal tanpa `parent_doctype`, tanpa `table_fieldname`, atau field tidak ada.
+    /// Document Links: an internal link without `parent_doctype`, without `table_fieldname`, or with a field that does
+    /// not exist.
     #[test]
-    fn links_table_baris_internal() {
+    fn links_table_internal_rows() {
         let l = row(&[("is_child_table", int(1))]);
         assert_eq!(
             link_row_check(2, &l, None).unwrap_err(),
@@ -3336,24 +4477,24 @@ mod tests {
         assert!(link_row_check(1, &row(&[]), None).is_ok());
     }
 
-    /// `validate_decimal_length`: hanya tipe decimal yang bisa dikonfigurasi, `length` berubah, 21..65.
+    /// `validate_decimal_length`: only the configurable decimal types, a changed `length`, 21..65.
     #[test]
-    fn validate_decimal_length_batas() {
+    fn validate_decimal_length_limits() {
         let df = row(&[
             ("fieldtype", st("Currency")),
             ("label", st("Harga")),
             ("length", int(20)),
         ]);
         assert_eq!(
-            validate_decimal_length(&df, None).unwrap_err(),
+            decimal_length(&df, None).unwrap_err(),
             titled(
                 "Length of <strong>Harga</strong> must be between 21 and 65",
                 "Invalid Length"
             )
         );
-        assert!(validate_decimal_length(&df, Some(&df)).is_ok());
+        assert!(decimal_length(&df, Some(&df)).is_ok());
         let old = row(&[("fieldtype", st("Float")), ("length", int(20))]);
-        assert!(validate_decimal_length(&df, Some(&old)).is_err());
+        assert!(decimal_length(&df, Some(&old)).is_err());
         for (ft, len, ok) in [
             ("Float", 21, true),
             ("Percent", 65, true),
@@ -3366,7 +4507,7 @@ mod tests {
                 ("fieldname", st("x")),
                 ("length", int(len)),
             ]);
-            assert_eq!(validate_decimal_length(&d, None).is_ok(), ok, "{ft} {len}");
+            assert_eq!(decimal_length(&d, None).is_ok(), ok, "{ft} {len}");
         }
     }
 
@@ -3387,9 +4528,111 @@ mod tests {
         d
     }
 
-    /// `check_email_append_to`: pangkas, Subject/Sender tidak ada atau salah tipe, Sender kosong -> AttributeError.
+    /// DocType properties that are not text (a document from the client, not meta from the DB): every check uses the
+    /// upstream exception or message. A fieldname equal to `str(value)` exists on purpose, so that a coercion to text
+    /// is noticed.
     #[test]
-    fn check_email_append_to_kasus() {
+    fn non_text_doctype_properties() {
+        let fields = || {
+            vec![
+                form_field(Some("5"), "Attach Image", None),
+                form_field(Some("title"), "Data", None),
+            ]
+        };
+        let bad = |key: &'static str, value: &Json| {
+            let d = form(fields(), &[(key, pyval::from_json(value))]);
+            let names = fieldname_list(&d);
+            (d, names)
+        };
+        let field = |m: &str| thrown(ExcType::InvalidFieldNameError, m);
+        for value in [json!(5), json!(true), json!(["5"]), json!({"5": 1})] {
+            let (d, names) = bad("title_field", &value);
+            assert_eq!(
+                check_title_field(&d, &names).unwrap_err(),
+                field("Title field must be a valid fieldname"),
+                "{value}"
+            );
+            let (d, names) = bad("timeline_field", &value);
+            assert_eq!(
+                check_timeline_field(&d, &names).unwrap_err(),
+                field("Timeline field must be a valid fieldname"),
+                "{value}"
+            );
+            let (d, names) = bad("is_published_field", &value);
+            assert_eq!(
+                check_is_published_field(&d, &names).unwrap_err(),
+                field("Is Published Field must be a valid fieldname"),
+                "{value}"
+            );
+            let (d, names) = bad("website_search_field", &value);
+            assert_eq!(
+                check_website_search_field(&d, &names).unwrap_err(),
+                field("Website Search Field must be a valid fieldname"),
+                "{value}"
+            );
+            let (d, _) = bad("nsm_parent_field", &value);
+            assert_eq!(
+                check_nsm_parent_field(&d).unwrap_err(),
+                field("Parent Field must be a valid fieldname"),
+                "{value}"
+            );
+        }
+        let (d, _) = bad("image_field", &json!(5));
+        assert_eq!(
+            check_image_field(&d).unwrap_err(),
+            field("Image field must be a valid fieldname")
+        );
+        for (value, type_name) in [(json!(5), "int"), (json!(["5"]), "list")] {
+            let (d, names) = bad("search_fields", &value);
+            assert_eq!(
+                check_search_fields(&d, &names).unwrap_err(),
+                attr_error(type_name, "split"),
+                "{value}"
+            );
+        }
+        for (value, want) in [
+            (json!(5), not_container("int")),
+            (json!(true), not_container("bool")),
+            (json!(["a", ","]), attr_error("list", "split")),
+            (json!({",": 1}), attr_error("dict", "split")),
+            (
+                json!(["title"]),
+                field("Sort field ['title'] must be a valid fieldname"),
+            ),
+            (
+                json!({"title": 1}),
+                field("Sort field {'title': 1} must be a valid fieldname"),
+            ),
+        ] {
+            let (d, names) = bad("sort_field", &value);
+            assert_eq!(check_sort_field(&d, &names).unwrap_err(), want, "{value}");
+        }
+        // `_validate_title_field_pattern(df.options)` and `(df.default)`.
+        for key in ["options", "default"] {
+            let mut d = form(fields(), &[("title_field", st("title"))]);
+            d.children.get_mut("fields").unwrap()[1].set(key, int(5));
+            let names = fieldname_list(&d);
+            assert_eq!(
+                check_title_field(&d, &names).unwrap_err(),
+                not_str("int"),
+                "{key}"
+            );
+        }
+        // A falsy value that is not text is the same as empty.
+        for value in [json!(0), json!(false), json!([]), json!({})] {
+            for key in ["title_field", "search_fields", "sort_field", "image_field"] {
+                let (d, names) = bad(key, &value);
+                check_title_field(&d, &names).unwrap();
+                check_search_fields(&d, &names).unwrap();
+                check_sort_field(&d, &names).unwrap();
+                check_image_field(&d).unwrap();
+            }
+        }
+    }
+
+    /// `check_email_append_to`: strip, Subject/Sender missing or of the wrong type, empty Sender -> AttributeError.
+    #[test]
+    fn check_email_append_to_cases() {
         let fields = || {
             vec![
                 form_field(Some("judul"), "Data", None),
@@ -3441,12 +4684,30 @@ mod tests {
         }
         let mut off = form(fields(), &[("subject_field", st("x"))]);
         assert!(check_email_append_to(&mut off).is_ok());
+        // `doc.subject_field.strip()` on a value that is not text.
+        for key in ["subject_field", "sender_field"] {
+            for (value, type_name) in [
+                (json!(5), "int"),
+                (json!(true), "bool"),
+                (json!(["surel"]), "list"),
+            ] {
+                let mut d = form(
+                    fields(),
+                    &[("email_append_to", int(1)), (key, pyval::from_json(&value))],
+                );
+                assert_eq!(
+                    check_email_append_to(&mut d).unwrap_err(),
+                    attr_error(type_name, "strip"),
+                    "{key} {value}"
+                );
+            }
+        }
     }
 
-    /// Bagian murni `validate_series`: `naming_series:` otomatis, field `naming_series` wajib, `field:` menandai
-    /// unik, prefix seri.
+    /// The pure part of `validate_series`: automatic `naming_series:`, mandatory `naming_series` field, `field:` marks
+    /// as unique, series prefix.
     #[test]
-    fn validate_series_murni() {
+    fn validate_series_pure() {
         let mut d = form(vec![form_field(Some("naming_series"), "Select", None)], &[]);
         d.doctype = "DocType".into();
         assert_eq!(series_pre(&mut d, None).unwrap(), None);
@@ -3488,15 +4749,41 @@ mod tests {
             let mut d = form(vec![], &[]);
             assert_eq!(series_pre(&mut d, Some(a)).unwrap().as_deref(), want, "{a}");
         }
+        // `dt.autoname.startswith` on a value that is not text, also through Customize Form (where `autoname` becomes
+        // `None` too).
+        for (value, type_name) in [
+            (json!(5), "int"),
+            (json!(1.5), "float"),
+            (json!(true), "bool"),
+            (json!(["field:kode"]), "list"),
+            (json!({"a": 1}), "dict"),
+        ] {
+            let mut d = form(
+                vec![form_field(Some("naming_series"), "Select", None)],
+                &[("autoname", pyval::from_json(&value))],
+            );
+            assert_eq!(
+                series_pre(&mut d, None).unwrap_err(),
+                attr_error(type_name, "startswith"),
+                "{value}"
+            );
+        }
+        // Falsy but not text is the same as empty.
+        let mut d = form(
+            vec![form_field(Some("naming_series"), "Select", None)],
+            &[("autoname", int(0))],
+        );
+        assert_eq!(series_pre(&mut d, None).unwrap(), None);
+        assert_eq!(d.get("autoname"), Some(&st("naming_series:")));
     }
 
-    /// `check_fieldname_conflicts`: property dan callable kelas dari manifest, ditutup atribut instans.
+    /// `check_fieldname_conflicts`: class properties and callables from the manifest, covered by instance attributes.
     #[test]
     fn fieldname_conflicts_manifest() {
         let m = dir_manifest().unwrap();
         let mut custom = meta(vec![field("kode", "Data", 1, &[])], &[("custom", int(1))]);
         custom.name = "KT Kustom".into();
-        // Callable `Document`: bentrok kecuali tertutup kolom valid.
+        // `Document` callables: a conflict unless covered by a valid column.
         assert!(fieldname_conflicts(&custom, m, "save").unwrap());
         assert!(fieldname_conflicts(&custom, m, "meta").unwrap());
         assert!(fieldname_conflicts(&custom, m, "is_locked").unwrap());
@@ -3504,12 +4791,12 @@ mod tests {
         assert!(!fieldname_conflicts(&custom, m, "name").unwrap());
         custom.fields.push(field("submit", "Data", 2, &[]));
         assert!(!fieldname_conflicts(&custom, m, "submit").unwrap());
-        // Tree kustom: delta NestedSet.
+        // Custom tree: the NestedSet delta.
         let mut tree = custom.clone();
         tree.attrs.insert("is_tree".into(), int(1));
         assert!(fieldname_conflicts(&tree, m, "get_children").unwrap());
         assert!(!fieldname_conflicts(&custom, m, "get_children").unwrap());
-        // Field Table virtual menjadi property.
+        // A virtual Table field becomes a property.
         let mut vt = custom.clone();
         vt.fields.push(field(
             "baris_virtual",
@@ -3518,24 +4805,105 @@ mod tests {
             &[("is_virtual", int(1)), ("options", st("KT Child"))],
         ));
         assert!(fieldname_conflicts(&vt, m, "baris_virtual").unwrap());
-        // DocType inti: delta User.
+        // Core DocType: the User delta.
         let mut user = DocMeta::new("User");
         user.attrs.insert("module".into(), st("Core"));
         assert!(fieldname_conflicts(&user, m, "add_roles").unwrap());
         assert!(fieldname_conflicts(&user, m, "active_sessions").unwrap());
         assert!(!fieldname_conflicts(&custom, m, "add_roles").unwrap());
-        // Fixture `pass` dan DocType tak dikenal.
+        // A `pass` fixture and an unknown DocType.
         let mut fx = DocMeta::new("KT Simple");
         fx.attrs.insert("module".into(), st("Karat Fixtures"));
         assert!(fieldname_conflicts(&fx, m, "save").unwrap());
-        let mut lain = DocMeta::new("App Lain");
-        lain.attrs.insert("module".into(), st("Lain"));
-        assert!(fieldname_conflicts(&lain, m, "save").is_err());
+        let mut another = DocMeta::new("App Lain");
+        another.attrs.insert("module".into(), st("Lain"));
+        assert!(fieldname_conflicts(&another, m, "save").is_err());
     }
 
-    /// Manifest `dir()`: `Document` punya property `docstatus`/`meta` dan callable `save`, tanpa `autoname`.
+    struct Fixture;
+
+    fn test_close<'a>(
+        _: &'a mut Ctx,
+        _: &'a mut crate::DocState,
+        _: Map<String, Json>,
+    ) -> karat_core::BoxFuture<'a, FrappeResult<Option<Json>>> {
+        Box::pin(async { Ok(None) })
+    }
+
+    impl DocController for Fixture {
+        fn events(&self) -> &'static [crate::controller::Event] {
+            &[
+                crate::controller::Event::Validate,
+                crate::controller::Event::Autoname,
+            ]
+        }
+        fn run<'a>(
+            &'a self,
+            _: &'a mut Ctx,
+            _: &'a mut crate::DocState,
+            _: crate::controller::Event,
+        ) -> karat_core::BoxFuture<'a, FrappeResult<Option<Json>>> {
+            Box::pin(async { Ok(None) })
+        }
+        fn methods(&self) -> &'static [(&'static str, crate::controller::DocMethod)] {
+            &[("tutup", test_close)]
+        }
+    }
+
+    /// DocType of a Rust app (K-M6-82): class `Document` or `NestedSet` plus the events and methods of its controller;
+    /// without a registered controller D-4.
     #[test]
-    fn manifest_dir_dasar() {
+    fn app_controller_attributes() {
+        let m = dir_manifest().unwrap();
+        let mut reg = ControllerRegistry::builtin();
+        reg.port("App Satu", Arc::new(Fixture)).plain("App Dua");
+        let app = |name: &str| {
+            let mut meta = DocMeta::new(name);
+            meta.attrs.insert("module".into(), st("App"));
+            meta
+        };
+        let kind =
+            |meta: &DocMeta, name: &str| controller_dir(meta, m, &reg).map(|cls| cls.kind(m, name));
+        let (one, two) = (app("App Satu"), app("App Dua"));
+        assert_eq!(kind(&one, "validate").unwrap(), Kind::Callable);
+        assert_eq!(kind(&one, "tutup").unwrap(), Kind::Callable);
+        assert_eq!(kind(&one, "save").unwrap(), Kind::Callable);
+        assert_eq!(kind(&one, "docstatus").unwrap(), Kind::Property);
+        assert_eq!(kind(&one, "before_insert").unwrap(), Kind::Neither);
+        assert_eq!(kind(&one, "workflow_state").unwrap(), Kind::Neither);
+        assert_eq!(kind(&two, "validate").unwrap(), Kind::Neither);
+        assert_eq!(kind(&two, "tutup").unwrap(), Kind::Neither);
+        assert_eq!(kind(&two, "save").unwrap(), Kind::Callable);
+        // `is_tree`: `NestedSet` for a registered controller; `Plain` stays `Document` (KT Tree).
+        assert_eq!(kind(&one, "get_children").unwrap(), Kind::Neither);
+        for (mut meta, want) in [(one.clone(), Kind::Callable), (two, Kind::Neither)] {
+            meta.attrs.insert("is_tree".into(), int(1));
+            assert_eq!(kind(&meta, "get_children").unwrap(), want);
+        }
+        // A custom DocType with the same name does not use the app controller (`import_controller`).
+        let mut custom = one;
+        custom.attrs.insert("custom".into(), int(1));
+        assert_eq!(kind(&custom, "tutup").unwrap(), Kind::Neither);
+        let err = kind(&app("App Tiga"), "save").unwrap_err();
+        assert_eq!(err.http_status_code(), 501, "{err}");
+    }
+
+    /// `validate_empty_name`: an app controller that claims `autoname` gets no warning.
+    #[test]
+    fn autoname_controller_app() {
+        let mut reg = ControllerRegistry::builtin();
+        reg.port("App Satu", Arc::new(Fixture)).plain("App Dua");
+        assert!(has_autoname("App Satu", false, &reg));
+        assert!(!has_autoname("App Satu", true, &reg));
+        assert!(!has_autoname("App Dua", false, &reg));
+        assert!(!has_autoname("App Tiga", false, &reg));
+        assert!(has_autoname("User", false, &reg));
+        assert!(!has_autoname("Role", false, &reg));
+    }
+
+    /// `dir()` manifest: `Document` has the properties `docstatus`/`meta` and the callable `save`, no `autoname`.
+    #[test]
+    fn base_dir_manifest() {
         let m = dir_manifest().unwrap();
         assert_eq!(m.base.get("docstatus"), Some(&Kind::Property));
         assert_eq!(m.base.get("save"), Some(&Kind::Callable));
@@ -3544,10 +4912,10 @@ mod tests {
         assert!(!m.nested_delta.is_empty());
     }
 
-    /// `validate_fields` atas meta sintetis lewat `Ctx` tanpa DB tidak dibutuhkan: urutan dan mutasi bagian murni
-    /// diuji lewat fungsi gabungan bagian pertama.
+    /// `validate_fields` on synthetic meta through a `Ctx` without a DB is not needed: the order and mutations of the
+    /// pure part are tested through the combined function of the first part.
     #[test]
-    fn mutasi_bagian_pertama() {
+    fn first_part_mutations() {
         let mut d = row(&[
             ("fieldtype", st("Select")),
             ("options", st(" A\n\nB ")),
@@ -3559,11 +4927,11 @@ mod tests {
         assert_eq!(d.get("fetch_from"), Some(&st("x.y")));
     }
 
-    // --- Uji DB: kasus yang sama dengan verifikasi oracle (handoff-s13 bagian 2) ---
+    // --- DB tests: the same cases as the oracle verification (handoff-s13 section 2) ---
 
-    /// Kasus verifikasi: DocType fixture v5, mutasi atribut meta (`attrs`), atribut field per fieldname (`fields`),
-    /// dan baris Document Links tambahan (`links`), lalu `validate_links_table_fieldnames` + `validate_fields`.
-    /// Skrip oracle (handoff-s13 bagian 2) membaca blok di antara penanda di bawah.
+    /// Verification case: a v5 fixture DocType, mutations of meta attributes (`attrs`), field attributes per fieldname
+    /// (`fields`), and extra Document Links rows (`links`), then `validate_links_table_fieldnames` + `validate_fields`.
+    /// The oracle script (handoff-s13 section 2) reads the block between the markers below.
     // CASES-BEGIN
     const CASES: &str = r#"[
  {"id": "customize_utuh", "dt": "KT Customize"},
@@ -3685,8 +5053,8 @@ mod tests {
 ]"#;
     // CASES-END
 
-    /// Ctx Administrator atas DB pribadi (`KARAT_TEST_SITES`) dengan `ServerPaths` (`var/assets` untuk
-    /// `get_ui_islands`); None = dilewati.
+    /// Administrator Ctx on a private DB (`KARAT_TEST_SITES`) with `ServerPaths` (`var/assets` for
+    /// `get_ui_islands`); None = skipped.
     async fn db_ctx() -> Option<Ctx> {
         let sites = std::env::var("KARAT_TEST_SITES").ok()?;
         let sites = karat_db::Sites::new(std::path::PathBuf::from(sites));
@@ -3704,7 +5072,7 @@ mod tests {
         let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../var");
         ctx.ext.insert(std::sync::Arc::new(karat_http::ServerPaths {
             apps: karat_core::AppFiles::new(root.join("apps")),
-            assets: root.join("assets"),
+            assets: root.join("assets").into(),
             sites: std::path::PathBuf::new(),
         }));
         Some(ctx)
@@ -3722,8 +5090,8 @@ mod tests {
                     .fields
                     .iter_mut()
                     .find(|f| f.fieldname() == Some(fieldname.as_str()))
-                    .expect("field kasus");
-                for (k, v) in changes.as_object().expect("objek") {
+                    .expect("case field");
+                for (k, v) in changes.as_object().expect("an object") {
                     df.set(k.clone(), pyval::from_json(v));
                 }
             }
@@ -3732,7 +5100,7 @@ mod tests {
             for l in links {
                 let mut values: Row = l
                     .as_object()
-                    .expect("objek")
+                    .expect("an object")
                     .iter()
                     .map(|(k, v)| (k.clone(), pyval::from_json(v)))
                     .collect();
@@ -3744,16 +5112,16 @@ mod tests {
         }
     }
 
-    /// Hasil satu pemanggilan seperti skrip oracle: `{"ok": true}` atau kelas dan `str(e)`, ditambah entri
-    /// `message_log` (tanpa `__frappe_exc_id`).
+    /// Result of one call, like the oracle script: `{"ok": true}` or the class and `str(e)`, plus the
+    /// `message_log` entries (without `__frappe_exc_id`).
     fn outcome(ctx: &mut Ctx, r: FrappeResult<Option<bool>>) -> Json {
         let mut pending = None;
         let mut out = match r {
             Ok(None) => json!({"ok": true}),
             Ok(Some(ret)) => json!({"ok": true, "ret": ret}),
             Err(e) => {
-                // Pesan `FrappeError::throw` yang masih ditahan error masuk `message_log` di lapisan HTTP (sesudah
-                // pesan yang sudah ada), seperti `frappe.throw` upstream.
+                // `FrappeError::throw` messages still held by the error enter `message_log` in the HTTP layer (after
+                // the messages that are already there), like upstream `frappe.throw`.
                 pending = e.pending_message;
                 json!({"exc": e.exc.name(), "message": e.message})
             }
@@ -3774,8 +5142,8 @@ mod tests {
         out
     }
 
-    /// `frappe.get_doc("DocType", dt)` sebatas yang dibaca pendamping: kolom `name`, `autoname`, `issingle`,
-    /// `istable` dan child `fields` (fieldname, fieldtype, options).
+    /// `frappe.get_doc("DocType", dt)`, limited to what the companions read: the columns `name`, `autoname`,
+    /// `issingle`, `istable` and the child `fields` (fieldname, fieldtype, options).
     async fn doctype_doc(ctx: &mut Ctx, dt: &str) -> Document {
         let mut doc = Document::new("DocType");
         let rows = karat_db::sql(
@@ -3810,7 +5178,7 @@ mod tests {
 
     fn json_doc(doctype: &str, v: &Json) -> Document {
         let mut doc = Document::new(doctype);
-        for (k, x) in v.as_object().expect("objek") {
+        for (k, x) in v.as_object().expect("an object") {
             doc.set(k.clone(), pyval::from_json(x));
         }
         doc
@@ -3859,9 +5227,8 @@ mod tests {
             "decimal" => {
                 let df = json_doc("DocField", &case["df"]);
                 let old = case.get("old").map(|o| json_doc("DocField", o));
-                validate_decimal_length(&df.fields, old.as_ref().map(|o| &o.fields))
+                validate_decimal_length(ctx, &df.fields, old.as_ref().map(|o| &o.fields))
                     .map(|()| None)
-                    .map_err(|f| f.into_error(ctx))
             }
             "email" => {
                 let mut doc = json_doc("Customize Form", &case["doc"]);
@@ -3881,7 +5248,7 @@ mod tests {
                     .map(|()| None)
                     .map_err(|f| f.into_error(ctx))
             }
-            other => panic!("jenis kasus {other}"),
+            other => panic!("case kind {other}"),
         }
     }
 
@@ -3892,23 +5259,23 @@ mod tests {
         out
     }
 
-    /// Semua kasus terhadap DB pribadi: hasil (kelas, `str(e)`, `message_log`) sama dengan oracle. Hanya baca; meta
-    /// yang dimutasi adalah salinan (tidak masuk cache, aturan A9).
+    /// All cases against a private DB: the results (class, `str(e)`, `message_log`) equal the oracle. Read only; the
+    /// mutated meta is a copy (does not enter the cache, rule A9).
     #[tokio::test]
-    async fn kasus_sama_dengan_oracle_db() {
+    async fn cases_match_oracle_db() {
         let Some(mut ctx) = db_ctx().await else {
-            eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+            eprintln!("KARAT_TEST_SITES is not set, skipped");
             return;
         };
         let cases: Vec<Json> = serde_json::from_str(CASES).unwrap();
         let oracle: Json = serde_json::from_str(ORACLE).unwrap();
-        let mut beda = Vec::new();
+        let mut diff = Vec::new();
         let mut got = Map::new();
         for case in &cases {
             let id = case["id"].as_str().unwrap();
             let out = run_case(&mut ctx, case).await;
             if oracle["cases"].get(id) != Some(&out) {
-                beda.push(format!(
+                diff.push(format!(
                     "{id}:\n  karat  {out}\n  oracle {}",
                     oracle["cases"].get(id).unwrap_or(&Json::Null)
                 ));
@@ -3919,19 +5286,19 @@ mod tests {
             println!("{}", serde_json::to_string_pretty(&got).unwrap());
         }
         assert!(
-            beda.is_empty(),
-            "{} kasus beda:\n{}",
-            beda.len(),
-            beda.join("\n")
+            diff.is_empty(),
+            "{} cases differ:\n{}",
+            diff.len(),
+            diff.join("\n")
         );
     }
 
-    /// `validate_fields_for_doctype` atas semua DocType di snapshot: DocType yang gagal atau memberi pesan sama dengan
-    /// oracle (kelas, `str(e)`, `message_log`).
+    /// `validate_fields_for_doctype` on all DocTypes in the snapshot: the DocTypes that fail or give messages equal the
+    /// oracle (class, `str(e)`, `message_log`).
     #[tokio::test]
-    async fn semua_doctype_sama_dengan_oracle_db() {
+    async fn all_doctypes_match_oracle_db() {
         let Some(mut ctx) = db_ctx().await else {
-            eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+            eprintln!("KARAT_TEST_SITES is not set, skipped");
             return;
         };
         let oracle: Json = serde_json::from_str(ORACLE).unwrap();
@@ -3964,7 +5331,7 @@ mod tests {
         assert_eq!(Json::Object(got), oracle["all_doctypes"]);
     }
 
-    /// Keluaran skrip oracle (OE, handoff-s13 bagian 2) untuk [`CASES`] dan semua DocType.
+    /// Output of the oracle script (OE, handoff-s13 section 2) for [`CASES`] and all DocTypes.
     const ORACLE: &str = r#"{"cases": {
  "customize_utuh": {"ok": true, "log": []},
  "types_utuh": {"ok": true, "log": []},
@@ -4087,4 +5454,682 @@ mod tests {
  "Data Import Value Mapping": {"exc": "HiddenAndMandatoryWithoutDefaultError", "message": "Data Import Value Mapping: Field Column in row 8 cannot be hidden and mandatory without default", "log": [{"message": "Data Import Value Mapping: Field Column in row 8 cannot be hidden and mandatory without default", "as_table": false, "title": "Message", "indicator": "red", "raise_exception": 1}]},
  "Flow Provider": {"exc": "NonUniqueError", "message": "Flow Provider: Fieldtype Autocomplete for Provider cannot be unique", "log": [{"message": "Flow Provider: Fieldtype Autocomplete for Provider cannot be unique", "as_table": false, "title": "Message", "indicator": "red", "raise_exception": 1}]}
 }}"#;
+}
+
+/// Tests of the `DocType.validate` steps (FR-DESK-10, M6 S9). Messages marked "OE" were measured in the ephemeral
+/// oracle of this stage (22 Dec 2026, scenarios `write/doctype/*`, `docs/m6/handoff-s09.md`); the others come from
+/// the source.
+#[cfg(test)]
+mod doctype_validate_tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
+
+    use super::*;
+
+    fn docs(doctype: &str, rows: Json) -> Vec<Document> {
+        rows.as_array()
+            .expect("list")
+            .iter()
+            .enumerate()
+            .map(|(i, r)| {
+                let mut d = Document::new(doctype);
+                d.set("idx", Value::Int(i as i64 + 1));
+                d.set("parent", "KT Uji");
+                for (k, v) in r.as_object().expect("an object") {
+                    d.set(k.clone(), pyval::from_json(v));
+                }
+                d
+            })
+            .collect()
+    }
+
+    /// DocType document `KT Uji` (`custom` 1); `fields` and `permissions` become children.
+    fn dt(v: Json) -> Document {
+        let mut doc = Document::new("DocType");
+        doc.set("name", "KT Uji");
+        doc.set("custom", Value::Int(1));
+        doc.children.insert("fields".into(), Vec::new());
+        doc.children.insert("permissions".into(), Vec::new());
+        for (k, x) in v.as_object().expect("an object") {
+            match k.as_str() {
+                "fields" => doc.children.insert(k.clone(), docs("DocField", x.clone())),
+                "permissions" => doc.children.insert(k.clone(), docs("DocPerm", x.clone())),
+                _ => {
+                    doc.set(k.clone(), pyval::from_json(x));
+                    None
+                }
+            };
+        }
+        doc
+    }
+
+    fn names(d: &Document) -> Vec<String> {
+        d.children["fields"]
+            .iter()
+            .map(|r| s(&r.fields, "fieldname"))
+            .collect()
+    }
+
+    fn scrub(d: &mut Document) -> Result<(), Fail> {
+        let mut n = 0;
+        let mut random = || {
+            n += 1;
+            Ok(format!("ab{n:02}"))
+        };
+        scrub_field_names(FieldsHost::rows_mut(d), &mut random).unwrap()
+    }
+
+    fn thrown(r: Result<(), Fail>, exc: ExcType, message: &str, title: Option<&'static str>) {
+        assert_eq!(
+            r.unwrap_err(),
+            Fail::Throw {
+                exc,
+                message: message.to_owned(),
+                title
+            }
+        );
+    }
+
+    #[test]
+    fn default_permission_rows() {
+        let row = default_permission_row(&dt(json!({}))).unwrap();
+        assert_eq!(row["role"], json!("System Manager"));
+        assert_eq!(row["submit"], json!(0));
+        assert_eq!(row.len(), 11);
+        assert!(!row.contains_key("import") && !row.contains_key("cancel"));
+        let row = default_permission_row(&dt(json!({"is_submittable": 1}))).unwrap();
+        assert_eq!(row["submit"], json!(1));
+        assert!(default_permission_row(&dt(json!({"istable": 1}))).is_none());
+        let present = dt(json!({"permissions": [{"role": "KT User", "read": 1}]}));
+        assert!(default_permission_row(&present).is_none());
+    }
+
+    /// OE messages. `in_patch` skips both checks (K-M6-18 item 1).
+    #[test]
+    fn developer_mode() {
+        let standard = dt(json!({"custom": 0}));
+        thrown(
+            check_developer_mode(&standard, false, false),
+            ExcType::CannotCreateStandardDoctypeError,
+            "Not in Developer Mode! Set in site_config.json or make 'Custom' DocType.",
+            None,
+        );
+        assert!(check_developer_mode(&standard, false, true).is_ok());
+        assert!(check_developer_mode(&standard, true, false).is_ok());
+        let custom_virtual = dt(json!({"is_virtual": 1}));
+        for dev in [false, true] {
+            thrown(
+                check_developer_mode(&custom_virtual, false, dev),
+                ExcType::CannotCreateStandardDoctypeError,
+                "Not allowed to create custom Virtual DocType.",
+                None,
+            );
+        }
+        assert!(check_developer_mode(&custom_virtual, true, false).is_ok());
+        assert!(check_developer_mode(&dt(json!({})), false, false).is_ok());
+    }
+
+    /// OE messages; naming strips surrounding spaces before `validate`, so that message comes only from the source.
+    #[test]
+    fn doctype_names() {
+        const PATTERN: &str = "A DocType's name should start with a letter and can only consist of letters, numbers, \
+                            spaces, underscores and hyphens";
+        for ok in ["KT Uji", "Ab", "a-b_c 9", &"K".repeat(61)] {
+            assert!(check_doctype_name(ok).is_ok(), "{ok}");
+        }
+        for bad in [
+            "9 KT", "_KT", "-KT", "KT/Uji", "KT`Uji", "KT\u{e9}", "\u{e9}KT", "K", "",
+        ] {
+            thrown(
+                check_doctype_name(bad),
+                ExcType::NameError,
+                PATTERN,
+                Some("Invalid Name"),
+            );
+        }
+        for bad in [" KT Uji", "KT Uji ", "KT Uji\n", "\tKT Uji"] {
+            thrown(
+                check_doctype_name(bad),
+                ExcType::NameError,
+                "DocType's name should not start or end with whitespace",
+                None,
+            );
+        }
+        let long = "K".repeat(62);
+        thrown(
+            check_doctype_name(&long),
+            ExcType::NameError,
+            &format!("Doctype name is limited to 61 characters ({long})"),
+            None,
+        );
+    }
+
+    /// The same slug is rejected across Page, Workspace, and DocType, except for the document itself.
+    #[test]
+    fn route_conflict() {
+        let n = |v: &[(&'static str, &str)]| -> Vec<(&'static str, String)> {
+            v.iter().map(|(a, b)| (*a, (*b).to_owned())).collect()
+        };
+        let present = n(&[
+            ("Page", "print-format-builder"),
+            ("Workspace", "KT Meja"),
+            ("DocType", "KT Uji"),
+        ]);
+        assert!(!route_taken("DocType", "KT Uji", &present));
+        assert!(route_taken("DocType", "KT uji", &present));
+        assert!(route_taken("DocType", "KT-Uji", &present));
+        assert!(route_taken("DocType", "KT Meja", &present));
+        assert!(route_taken("Workspace", "KT Uji", &present));
+        assert!(route_taken("DocType", "Print Format Builder", &present));
+        assert!(!route_taken("DocType", "KT Lain", &present));
+    }
+
+    #[test]
+    fn single_and_child_defaults() {
+        let permission = json!([{"role": "KT User", "read": 1}]);
+        let all = json!({"issingle": 1, "istable": 1, "allow_import": 1, "allow_rename": 1, "is_submittable": 1,
+                           "permissions": permission});
+        let mut d = dt(all);
+        set_defaults_for_single_and_table(&mut d);
+        for k in ["istable", "allow_import", "allow_rename", "is_submittable"] {
+            assert!(!attr_truthy(&d, k), "{k}");
+        }
+        assert_eq!(d.children["permissions"].len(), 1);
+
+        let mut d = dt(
+            json!({"istable": 1, "allow_import": 1, "allow_rename": 1, "permissions": permission}),
+        );
+        set_defaults_for_single_and_table(&mut d);
+        assert!(!attr_truthy(&d, "allow_import") && attr_truthy(&d, "allow_rename"));
+        assert!(d.children["permissions"].is_empty());
+
+        let mut d = dt(json!({"allow_import": 1, "permissions": permission}));
+        set_defaults_for_single_and_table(&mut d);
+        assert!(attr_truthy(&d, "allow_import") && d.children["permissions"].len() == 1);
+    }
+
+    #[test]
+    fn fieldname_from_label() {
+        let mut d = dt(json!({"fields": [
+            {"label": " Nama Lengkap? ", "fieldtype": "Data", "unique": 1, "search_index": 1},
+            {"label": "Alamat", "fieldtype": "Section Break"},
+            {"label": "Kanan", "fieldtype": "Column Break"},
+            {"label": "Lain", "fieldtype": "Tab Break"},
+            {"label": "Name", "fieldtype": "Data"},
+            {"fieldtype": "Section Break"},
+            {"fieldtype": "Tab Break"},
+            {"fieldname": "Harga (Rp)", "fieldtype": "Currency", "search_index": 1},
+            {"label": "Tanpa Tipe"},
+        ]}));
+        scrub(&mut d).unwrap();
+        assert_eq!(
+            names(&d),
+            [
+                "nama_lengkap",
+                "alamat_section",
+                "kanan_column",
+                "lain_tab",
+                "name1",
+                "section_break_ab01",
+                "tab_break_ab02",
+                "harga rp",
+                "None",
+            ]
+        );
+        let f = &d.children["fields"];
+        assert!(!truthy(&f[0].fields, "search_index"));
+        assert!(truthy(&f[7].fields, "search_index"));
+    }
+
+    /// OE messages.
+    #[test]
+    fn forbidden_and_empty_fieldname() {
+        for name in RESTRICTED_FIELDNAMES {
+            let mut d = dt(json!({"fields": [{"fieldname": name, "fieldtype": "Data"}]}));
+            thrown(
+                scrub(&mut d),
+                ExcType::InvalidFieldNameError,
+                &format!("Fieldname {name} is restricted"),
+                None,
+            );
+        }
+        let mut d = dt(json!({"fields": [
+            {"fieldname": "a", "fieldtype": "Data"}, {"fieldtype": "Data"},
+        ]}));
+        thrown(
+            scrub(&mut d),
+            ExcType::ValidationError,
+            "Row #2: Fieldname is required",
+            Some("Missing Fieldname"),
+        );
+    }
+
+    /// `random_string(4)` after `.lower()`: four characters `[a-z0-9]`.
+    #[test]
+    fn random_suffix() {
+        let mut seen = std::collections::HashSet::new();
+        for _ in 0..200 {
+            let r = random_break_suffix().unwrap();
+            assert_eq!(r.len(), 4, "{r}");
+            assert!(
+                r.bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit()),
+                "{r}"
+            );
+            seen.insert(r);
+        }
+        assert!(seen.len() > 190, "{}", seen.len());
+    }
+
+    #[test]
+    fn in_list_view_first_four_mandatory_fields() {
+        let f = |n: &str, extra: Json| {
+            let mut v = json!({"fieldname": n, "fieldtype": "Data", "reqd": 1});
+            for (k, x) in extra.as_object().unwrap() {
+                v[k] = x.clone();
+            }
+            v
+        };
+        let fields = json!([
+            f("a", json!({})),
+            f("sembunyi", json!({"hidden": 1})),
+            f("table", json!({"fieldtype": "Table"})),
+            f("opsional", json!({"reqd": 0})),
+            f("b", json!({})),
+            f("c", json!({})),
+            f("d", json!({})),
+            f("e", json!({})),
+        ]);
+        let shown = |d: &Document| -> Vec<String> {
+            d.children["fields"]
+                .iter()
+                .filter(|r| truthy(&r.fields, "in_list_view"))
+                .map(|r| s(&r.fields, "fieldname"))
+                .collect()
+        };
+        let mut d = dt(json!({"fields": fields}));
+        set_default_in_list_view(FieldsHost::rows_mut(&mut d));
+        assert_eq!(shown(&d), ["a", "b", "c", "d"]);
+
+        let mut d = dt(json!({"fields": fields}));
+        d.children.get_mut("fields").unwrap()[3].set("in_list_view", Value::Int(1));
+        set_default_in_list_view(FieldsHost::rows_mut(&mut d));
+        assert_eq!(shown(&d), ["opsional"]);
+    }
+
+    #[test]
+    fn translatable_by_fieldtype() {
+        let mut d = dt(json!({"fields": [
+            {"fieldname": "a", "fieldtype": "Data", "translatable": 1},
+            {"fieldname": "b", "fieldtype": "Int", "translatable": 1},
+        ]}));
+        set_default_translatable(FieldsHost::rows_mut(&mut d));
+        let f = &d.children["fields"];
+        assert!(truthy(&f[0].fields, "translatable") && !truthy(&f[1].fields, "translatable"));
+    }
+
+    #[test]
+    fn old_document_type() {
+        for (old, new) in [
+            ("Transaction", "Document"),
+            ("Master", "Setup"),
+            ("Other", "Other"),
+        ] {
+            let mut d = dt(json!({"document_type": old}));
+            validate_document_type(&mut d);
+            assert_eq!(attr_text(&d, "document_type").as_deref(), Some(new));
+        }
+    }
+
+    /// OE messages.
+    #[test]
+    fn dashboard_index_suggestion() {
+        let mut d = Row::new();
+        d.insert("label".into(), Value::from("T"));
+        assert_eq!(
+            dashboard_index_message(&d).message_text(),
+            "T should be indexed because it's referred in dashboard connections"
+        );
+    }
+
+    /// OE messages; order: the `Single` message of an earlier row appears before the failure of the next row.
+    #[test]
+    fn doctype_permission_checks() {
+        let env = |admin: bool| crate::perm_admin::ValidateEnv {
+            is_administrator: admin,
+            custom_roles: vec!["KT Custom Role".into()],
+        };
+        let run = |v: Json, admin: bool| {
+            let mut d = dt(v);
+            let (m, r) = doctype_permissions(&mut d, &env(admin));
+            let m: Vec<String> = m.iter().map(MsgPrint::message_text).collect();
+            (d, m, r.map_err(|e| e.0))
+        };
+        let (_, _, r) = run(json!({"permissions": [{"role": "KT User"}]}), true);
+        assert_eq!(
+            r.unwrap_err(),
+            "For KT User at level 0 in KT Uji in row 1: No basic permissions set"
+        );
+        let sm = json!({"role": "System Manager", "read": 1});
+        let (_, _, r) = run(json!({"permissions": [sm, sm]}), true);
+        assert_eq!(
+            r.unwrap_err(),
+            "For System Manager at level 0 in KT Uji in row 1: Only one rule allowed with the same Role, Level and If \
+             Owner"
+        );
+        let (d, m, r) = run(
+            json!({"issingle": 1, "permissions": [
+                {"role": "System Manager", "read": 1, "report": 1}, {"role": "KT User", "report": 0},
+            ]}),
+            true,
+        );
+        assert_eq!(m, ["Report cannot be set for Single types"]);
+        assert_eq!(
+            r.unwrap_err(),
+            "For KT User at level 0 in KT Uji in row 2: No basic permissions set"
+        );
+        assert!(!truthy(&d.children["permissions"][0].fields, "report"));
+
+        let custom = json!({"permissions": [{"role": "KT Custom Role", "read": 1}]});
+        let (_, _, admin) = run(custom.clone(), true);
+        let (_, _, sysmgr) = run(custom, false);
+        assert!(admin.is_ok(), "{admin:?}");
+        assert!(sysmgr.is_err());
+        // Without permission rows: not an error.
+        assert!(run(json!({}), true).2.is_ok());
+    }
+
+    #[test]
+    fn amended_from() {
+        assert!(make_amendable(&mut dt(json!({}))).is_none());
+        let row = make_amendable(&mut dt(json!({"is_submittable": 1}))).unwrap();
+        assert_eq!(row["fieldname"], json!("amended_from"));
+        assert_eq!(row["options"], json!("KT Uji"));
+        assert_eq!(row["search_index"], json!(1));
+        let mut present = dt(json!({"is_submittable": 1, "fields": [
+            {"fieldname": "amended_from", "fieldtype": "Link", "options": "KT Lama"},
+        ]}));
+        assert!(make_amendable(&mut present).is_none());
+        assert_eq!(
+            text(&present.children["fields"][0].fields, "options"),
+            Some("KT Uji")
+        );
+    }
+
+    /// Five tree fields and `nsm_parent_field`; both `check_nsm_parent_field` messages are from OE
+    /// (`tree_submittable`).
+    #[test]
+    fn field_tree() {
+        let mut d = dt(json!({"is_tree": 1, "nsm_parent_field": "lama"}));
+        let rows = add_nestedset_fields(&mut d);
+        let got: Vec<_> = rows
+            .iter()
+            .map(|r| r["fieldname"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            got,
+            ["lft", "rgt", "is_group", "old_parent", "parent_kt_uji"]
+        );
+        assert_eq!(
+            attr_text(&d, "nsm_parent_field").as_deref(),
+            Some("parent_kt_uji")
+        );
+        thrown(
+            check_nsm_parent_field(&d),
+            ExcType::InvalidFieldNameError,
+            "Parent Field must be a valid fieldname",
+            None,
+        );
+        let mut present = dt(json!({"nsm_parent_field": "induk", "fields": [
+            {"fieldname": "lft", "fieldtype": "Int"}, {"fieldname": "induk", "fieldtype": "Link"},
+        ]}));
+        assert!(add_nestedset_fields(&mut present).is_empty());
+        assert!(check_nsm_parent_field(&present).is_ok());
+        present.set("nsm_parent_field", "");
+        thrown(
+            check_nsm_parent_field(&present),
+            ExcType::MandatoryError,
+            "<strong>Parent Field (Tree)</strong> is a mandatory field",
+            None,
+        );
+    }
+
+    #[test]
+    fn child_column_ddl() {
+        assert_eq!(
+            child_table_ddl("KT Uji"),
+            [
+                "alter table `tabKT Uji` add column if not exists parent varchar(140)",
+                "alter table `tabKT Uji` add column if not exists parenttype varchar(140)",
+                "alter table `tabKT Uji` add column if not exists parentfield varchar(140)",
+            ]
+        );
+    }
+
+    /// OE messages.
+    #[test]
+    fn web_view_needs_route() {
+        let mut d = dt(json!({"route": "/a/b/", "has_web_view": 1}));
+        thrown(
+            validate_website(&mut d),
+            ExcType::ValidationError,
+            "Field \"route\" is mandatory for Web Views",
+            Some("Missing Field"),
+        );
+        assert_eq!(attr_text(&d, "route").as_deref(), Some("a/b"));
+        let mut d =
+            dt(json!({"has_web_view": 1, "fields": [{"fieldname": "route", "fieldtype": "Data"}]}));
+        assert!(validate_website(&mut d).is_ok());
+        for (route, type_name) in [
+            (json!(5), "int"),
+            (json!(true), "bool"),
+            (json!(["/a/"]), "list"),
+        ] {
+            let mut d = dt(json!({"route": route}));
+            assert_eq!(
+                validate_website(&mut d).unwrap_err(),
+                Fail::raise(
+                    ExcType::AttributeError,
+                    format!("'{type_name}' object has no attribute 'strip'")
+                )
+            );
+        }
+        assert!(validate_website(&mut dt(json!({"route": 0}))).is_ok());
+    }
+
+    /// OE messages.
+    #[test]
+    fn attachment_limit() {
+        let fields = json!([
+            {"fieldname": "a", "fieldtype": "Attach"},
+            {"fieldname": "b", "fieldtype": "Attach Image"},
+            {"fieldname": "c", "fieldtype": "Attach"},
+            {"fieldname": "d", "fieldtype": "Data"},
+        ]);
+        let mut d = dt(json!({"max_attachments": 1, "fields": fields}));
+        let m = ensure_minimum_max_attachment_limit(&mut d)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            m.message_text(),
+            "Number of attachment fields are more than <strong>Max Attachments</strong>, limit updated to 3."
+        );
+        assert_eq!(value_cint(d.fields.get("max_attachments")), 3);
+        for limit in [0, 3, 9] {
+            let mut d = dt(json!({"max_attachments": limit, "fields": fields}));
+            assert!(
+                ensure_minimum_max_attachment_limit(&mut d)
+                    .unwrap()
+                    .is_none()
+            );
+            assert_eq!(value_cint(d.fields.get("max_attachments")), limit);
+        }
+        // Python comparison as is: `3 > 2.5`, `3 > True`, but not `3 > 3.0`.
+        for (limit, raised) in [
+            (json!(2.5), true),
+            (json!(3.0), false),
+            (json!(3.5), false),
+            (json!(true), true),
+            (json!(-1), true),
+            (json!(u64::MAX), false),
+            (json!(false), false),
+            (json!(""), false),
+        ] {
+            let mut d = dt(json!({"max_attachments": limit, "fields": fields}));
+            let m = ensure_minimum_max_attachment_limit(&mut d).unwrap();
+            assert_eq!(m.is_some(), raised, "{limit}");
+        }
+        for (limit, type_name) in [
+            (json!("9"), "str"),
+            (json!([9]), "list"),
+            (json!({"a": 1}), "dict"),
+        ] {
+            let mut d = dt(json!({"max_attachments": limit, "fields": fields}));
+            assert_eq!(
+                ensure_minimum_max_attachment_limit(&mut d).unwrap_err(),
+                Fail::raise(
+                    ExcType::TypeError,
+                    format!("'>' not supported between instances of 'int' and '{type_name}'")
+                )
+            );
+        }
+    }
+
+    #[test]
+    fn old_naming_expressions() {
+        let mut d = dt(json!({"autoname": "format:A-{#}", "naming_rule": "Expression"}));
+        let m = patch_old_naming_expressions(&mut d).unwrap();
+        assert_eq!(
+            m.message_text(),
+            "Warning: Usage of 'format:' is discouraged."
+        );
+        assert_eq!(
+            attr_text(&d, "naming_rule").as_deref(),
+            Some("Expression (old style)")
+        );
+        for (autoname, rule, want) in [
+            ("A-.#", "Expression (old style)", "Expression"),
+            ("hash", "Random", "Random"),
+        ] {
+            let mut d = dt(json!({"autoname": autoname, "naming_rule": rule}));
+            assert!(patch_old_naming_expressions(&mut d).is_none());
+            assert_eq!(attr_text(&d, "naming_rule").as_deref(), Some(want));
+        }
+        let mut d = dt(json!({"naming_rule": "Expression (old style)"}));
+        assert!(patch_old_naming_expressions(&mut d).is_none());
+        assert_eq!(
+            attr_text(&d, "naming_rule").as_deref(),
+            Some("Expression (old style)")
+        );
+    }
+
+    /// OE messages. A `Section Break` named like a method is accepted; a virtual field may override a class property.
+    #[test]
+    fn field_names_clash_with_class() {
+        let m = dir_manifest().unwrap();
+        let run = |class: &str, v: Json| {
+            let mut meta = DocMeta::new(class);
+            meta.attrs.insert("custom".into(), Value::Int(1));
+            field_name_conflicts(&meta, m, &docs("DocField", v)).unwrap()
+        };
+        thrown(
+            run(
+                "KT Uji",
+                json!([{"fieldname": "save", "label": "Save", "fieldtype": "Data"}]),
+            ),
+            ExcType::ValidationError,
+            "Fieldname 'Save' conflicting with a controller method of the name save in KT Uji",
+            None,
+        );
+        thrown(
+            run(
+                "KT Uji",
+                json!([{"fieldname": "is_locked", "fieldtype": "Check"}]),
+            ),
+            ExcType::ValidationError,
+            "Fieldname 'is_locked' conflicting with a class property of the name is_locked in KT Uji",
+            None,
+        );
+        for ok in [
+            json!([{"fieldname": "is_locked", "fieldtype": "Check", "is_virtual": 1}]),
+            json!([{"fieldname": "save", "fieldtype": "Section Break"}]),
+            json!([{"fieldname": "judul", "fieldtype": "Data"}]),
+        ] {
+            assert!(run("KT Uji", ok.clone()).is_ok(), "{ok}");
+        }
+        assert!(
+            run(
+                "DocField",
+                json!([{"fieldname": "save", "fieldtype": "Data"}])
+            )
+            .is_ok()
+        );
+    }
+
+    /// Message from the source: this branch is reached only with `developer_mode` (standard DocType).
+    #[test]
+    fn default_print_format() {
+        let mut d = dt(json!({"default_print_format": "KT Cetak"}));
+        assert!(check_default_print_format(&d).is_ok());
+        d.set("custom", Value::Int(0));
+        thrown(
+            check_default_print_format(&d),
+            ExcType::ValidationError,
+            "Standard DocType cannot have default print format, use Customize Form",
+            None,
+        );
+    }
+
+    fn meta_of(fields: Json) -> DocMeta {
+        let mut m = DocMeta::new("KT Uji");
+        m.fields = docs("DocField", fields)
+            .into_iter()
+            .map(|d| MetaRow::new("DocField", d.fields))
+            .collect();
+        m
+    }
+
+    /// `UPDATE` only for a new `fetch_from`; an identifier with a backtick is quoted.
+    #[test]
+    fn refill_fetch_from() {
+        let link = json!({"fieldname": "ref", "fieldtype": "Link", "options": "KT `Lain"});
+        let title = json!({"fieldname": "judul", "fieldtype": "Data", "fetch_from": "ref.title"});
+        let mut empty = title.clone();
+        empty["fetch_from"] = json!("");
+        let new = meta_of(json!([link, title]));
+        let sql = setup_fields_to_fetch(&meta_of(json!([link, empty])), &new);
+        assert_eq!(
+            sql,
+            [
+                "UPDATE `tabKT Uji` as target INNER JOIN `tabKT ``Lain` as source ON `target`.`ref` = `source`.`name` \
+                 SET `target`.`judul` = `source`.`title` WHERE ifnull(`target`.`judul`, '')=''"
+            ]
+        );
+        assert!(setup_fields_to_fetch(&new, &new).is_empty());
+
+        let mut mandatory = title.clone();
+        mandatory["not_nullable"] = json!(1);
+        let sql =
+            setup_fields_to_fetch(&meta_of(json!([link])), &meta_of(json!([link, mandatory])));
+        assert!(sql[0].ends_with("WHERE `target`.`judul`=''"), "{}", sql[0]);
+
+        // A `fetch_from` that does not go through a Link field is not refilled (`Meta.get_fields_to_fetch`).
+        let orphan = meta_of(json!([title]));
+        assert!(setup_fields_to_fetch(&meta_of(json!([])), &orphan).is_empty());
+    }
+
+    /// The `in_migrate` condition in `check_hidden_and_mandatory` (`doctype.py:validate_fields`).
+    #[test]
+    fn hidden_mandatory_check_skipped_during_migrate() {
+        let mut d = Row::new();
+        for (k, v) in [
+            ("fieldname", Value::from("a")),
+            ("fieldtype", Value::from("Data")),
+            ("hidden", Value::Int(1)),
+            ("reqd", Value::Int(1)),
+        ] {
+            d.insert(k.into(), v);
+        }
+        assert!(check_hidden_and_mandatory("KT Uji", &d, false).is_err());
+        assert!(check_hidden_and_mandatory("KT Uji", &d, true).is_ok());
+    }
 }

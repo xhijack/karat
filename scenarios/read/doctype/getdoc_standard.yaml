@@ -1,0 +1,99 @@
+# Loads a document of DocType "DocType" (FR-DESK-10, doctype.md N1): `frappe/model/document.py:Document.load_from_db`
+# branch `self.doctype == "DocType"` (row from `frappe.db.get_value(..., "*")`, children through `load_children_from_db`
+# -> `get_values(..., order_by="idx asc")` for the five `DOCTYPE_TABLE_FIELDS` children), used by
+# `desk/form/load.py:getdoc`, `frappe.client.get`, REST v1, and `handler.py:run_doc_method`. `check_pending_migration`
+# (`core/doctype/doctype/doctype.py:DocType.check_pending_migration`): a standard DocType reads the app JSON and
+# compares `modified` (equal in the fixture, so no message). Read only (DocType `track_views`/`track_seen` are 0), so
+# `shared`.
+name: read/doctype/getdoc_standard
+as: Administrator
+milestone: M6
+headers:
+  Accept: "application/json"
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: getdoc DocType KT Simple
+    request:
+      method: GET
+      path: "/api/method/frappe.desk.form.load.getdoc"
+      query: { doctype: DocType, name: KT Simple }
+    expect_same: [status, headers.content-type, body]
+    capture:
+      simple: "body.docs[0]"
+
+  - name: "getdoc DocType ToDo (app frappe)"
+    request:
+      method: GET
+      path: "/api/method/frappe.desk.form.load.getdoc"
+      query: { doctype: DocType, name: ToDo }
+    expect_same: [status, headers.content-type, body]
+    capture:
+      todo: "body.docs[0]"
+
+  - name: getdoc DocType DocType
+    request:
+      method: GET
+      path: "/api/method/frappe.desk.form.load.getdoc"
+      query: { doctype: DocType, name: DocType }
+    expect_same: [status, headers.content-type, body]
+
+  - name: getdoc DocType child KT Child
+    request:
+      method: GET
+      path: "/api/method/frappe.desk.form.load.getdoc"
+      query: { doctype: DocType, name: KT Child }
+    expect_same: [status, headers.content-type, body]
+
+  - name: "getdoc DocType with actions, links, and states"
+    request:
+      method: GET
+      path: "/api/method/frappe.desk.form.load.getdoc"
+      query: { doctype: DocType, name: KT Customized }
+    expect_same: [status, headers.content-type, body]
+
+  - name: DocType does not exist
+    request:
+      method: GET
+      path: "/api/method/frappe.desk.form.load.getdoc"
+      query: { doctype: DocType, name: KT6 Tidak Ada }
+    expect_same: [status, headers.content-type, body]
+
+  - name: name in a different case
+    request:
+      method: GET
+      path: "/api/method/frappe.desk.form.load.getdoc"
+      query: { doctype: DocType, name: kt simple }
+    expect_same: [status, headers.content-type, body]
+
+  - name: frappe.client.get DocType
+    request:
+      method: GET
+      path: "/api/method/frappe.client.get"
+      query: { doctype: DocType, name: KT Submittable }
+    expect_same: [status, headers.content-type, body]
+
+  - name: REST v1 DocType
+    request: { method: GET, path: "/api/resource/DocType/KT Submittable" }
+    expect_same: [status, headers.content-type, body]
+
+  - name: check_pending_migration DocType fixture
+    request:
+      method: POST
+      path: "/api/method/run_doc_method"
+      form: { docs: "${simple}", method: check_pending_migration }
+    expect_same: [status, headers.content-type, body]
+
+  - name: check_pending_migration ToDo
+    request:
+      method: POST
+      path: "/api/method/run_doc_method"
+      form: { docs: "${todo}", method: check_pending_migration }
+    expect_same: [status, headers.content-type, body]
+
+  - name: DocType method that is not whitelisted
+    request:
+      method: POST
+      path: "/api/method/run_doc_method"
+      form: { docs: "${simple}", method: make_amendable }
+    expect_same: [status, headers.content-type, body]

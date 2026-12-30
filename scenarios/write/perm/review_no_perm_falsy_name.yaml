@@ -1,8 +1,8 @@
-# Temuan review L1a-23 (K26, FR-DOC-6; tahap S22). `frappe/model/document.py:raise_no_permission_to` mengisi
-# `frappe.flags.error_message` dengan `.format(_(perm_type), frappe.bold(_(doctype)), name or "")`
-# (`utils/response.py` menyalinnya ke `_error_message`), jadi nama falsy (`0`, `0.0`, `False`) tidak tercetak. Nama
-# falsy membuat `_save` jatuh ke `insert`; user_perm (User Permission KT Simple) gagal `check_permission("create")`
-# di `has_user_permission` (`permissions.py`: `not docname`), 403 tanpa dokumen baru.
+# Review finding L1a-23 (K26, FR-DOC-6; stage S22). `frappe/model/document.py:raise_no_permission_to` fills
+# `frappe.flags.error_message` with `.format(_(perm_type), frappe.bold(_(doctype)), name or "")`
+# (`utils/response.py` copies it to `_error_message`), so a falsy name (`0`, `0.0`, `False`) is not printed. A falsy
+# name makes `_save` fall to `insert`; user_perm (User Permission KT Simple) fails `check_permission("create")`
+# in `has_user_permission` (`permissions.py`: `not docname`), 403 without a new document.
 name: write/perm/review_no_perm_falsy_name
 as: user_perm@example.com
 milestone: M3

@@ -1,0 +1,306 @@
+# S36 (M6, K-M6-115): the Document Naming Settings page,
+# `core/doctype/document_naming_settings/document_naming_settings.py` through `run_doc_method` as Desk does: list of
+# transactions and prefixes, change the series (Property Setter), counters (`tabSeries`, Version), preview, amendment
+# rules, and `only_for` for a user without System Manager.
+#
+# Then Role Profile and Module Profile and their effect on User through the job `execute_action`
+# (`core/doctype/role_profile/role_profile.py`, `core/doctype/module_profile/module_profile.py`,
+# `core/doctype/user/user.py`), Custom Role (`core/doctype/custom_role/custom_role.py`) and the page Role Permission for
+# Page and Report (`core/doctype/role_permission_for_page_and_report/role_permission_for_page_and_report.py`). The
+# effect of the last job (Module Profile) on User is checked by the final dbdiff. `expect_mail: { count: 0 }` waits
+# until the job of each profile is finished: a job that only runs after its profile was set on the User saves that User
+# once more, and its lock rejects the next profile change.
+name: write/m6s36/naming_roles
+as: Administrator
+milestone: M6
+isolation: reset
+oracle: oe
+headers: { Accept: application/json, X-Requested-With: XMLHttpRequest }
+vars:
+  lim: "token ktlimitedkey001:ktlimitedsec001"
+  dt: KT Series
+  m: "2026-12-07 07:49:39.125689" # `tabSingles` of the fixture; `run_doc_method` calls `check_if_latest`
+  mr: "2026-12-07 07:49:39.531632"
+steps:
+  - name: transactions and prefixes
+    request:
+      method: POST
+      path: /api/method/run_doc_method
+      form: { docs: { doctype: Document Naming Settings, name: Document Naming Settings, modified: "${m}" }, method: get_transactions_and_prefixes }
+    expect_same: [status, body]
+  - name: transactions user_limited
+    request:
+      method: POST
+      path: /api/method/run_doc_method
+      form: { docs: { doctype: Document Naming Settings, name: Document Naming Settings, modified: "${m}" }, method: get_transactions_and_prefixes }
+      headers: { Authorization: "${lim}", Cookie: "sid=Guest" }
+    expect_same: [status, body]
+  - name: series options
+    request:
+      method: POST
+      path: /api/method/run_doc_method
+      form: { docs: { doctype: Document Naming Settings, name: Document Naming Settings, modified: "${m}", transaction_type: "${dt}" }, method: get_options }
+    expect_same: [status, body]
+  - name: change the series without options
+    request:
+      method: POST
+      path: /api/method/run_doc_method
+      form: { docs: { doctype: Document Naming Settings, name: Document Naming Settings, modified: "${m}", transaction_type: "${dt}" }, method: update_series }
+    expect_same: [status, body]
+  - name: invalid series
+    request:
+      method: POST
+      path: /api/method/run_doc_method
+      form:
+        docs: { doctype: Document Naming Settings, name: Document Naming Settings, modified: "${m}", transaction_type: "${dt}", naming_series_options: "S36$-.####" }
+        method: update_series
+    expect_same: [status, body]
+  - name: series field hidden
+    request:
+      method: POST
+      path: /api/resource/Property Setter
+      json: { doctype_or_field: DocField, doc_type: "${dt}", field_name: naming_series, property: hidden, property_type: Check, value: "1" }
+    expect_same: [status, body]
+  # The default is emptied first, so a hidden mandatory field is left without a default.
+  - name: change the series on a hidden required field
+    request:
+      method: POST
+      path: /api/method/run_doc_method
+      form:
+        docs: { doctype: Document Naming Settings, name: Document Naming Settings, modified: "${m}", transaction_type: "${dt}", naming_series_options: "S36-.####" }
+        method: update_series
+    expect_same: [status, body]
+  - name: series field shown again
+    request: { method: PUT, path: "/api/resource/Property Setter/${dt}-naming_series-hidden", json: { property: hidden, value: "0" } }
+    expect_same: [status, body]
+  - name: change the series
+    request:
+      method: POST
+      path: /api/method/run_doc_method
+      form:
+        docs:
+          doctype: Document Naming Settings
+          name: Document Naming Settings
+          modified: "${m}"
+          transaction_type: "${dt}"
+          user_must_always_select: 1
+          naming_series_options: "S36-.####\n\n S36B-.YYYY.-.### "
+        method: update_series
+    expect_same: [status, body]
+    db_check: [{ table: tabProperty Setter, where: "doc_type = '${dt}' and field_name = 'naming_series'" }]
+  - name: document uses the new series
+    request: { method: POST, path: "/api/resource/${dt}", json: { naming_series: "S36-.####", title: a } }
+    expect_same: [status, body]
+  - name: a series must be selected
+    request: { method: POST, path: "/api/resource/${dt}", json: { title: a } }
+    expect_same: [status, body]
+  - name: current counter
+    request:
+      method: POST
+      path: /api/method/run_doc_method
+      form: { docs: { doctype: Document Naming Settings, name: Document Naming Settings, modified: "${m}", prefix: "S36-" }, method: get_current }
+    expect_same: [status, body]
+  - name: counter changed
+    request:
+      method: POST
+      path: /api/method/run_doc_method
+      form: { docs: { doctype: Document Naming Settings, name: Document Naming Settings, modified: "${m}", prefix: "S36-", current_value: 41 }, method: update_series_start }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabSeries, where: "name like 'S36%'" }
+      - { table: tabVersion, where: "ref_doctype = 'Series'", columns: [ref_doctype, docname, data, owner] }
+  - name: empty prefix
+    request:
+      method: POST
+      path: /api/method/run_doc_method
+      form: { docs: { doctype: Document Naming Settings, name: Document Naming Settings, modified: "${m}", current_value: 41 }, method: update_series_start }
+    expect_same: [status, body]
+  - name: counter user_limited
+    request:
+      method: POST
+      path: /api/method/run_doc_method
+      form: { docs: { doctype: Document Naming Settings, name: Document Naming Settings, modified: "${m}", prefix: "S36-", current_value: 1 }, method: update_series_start }
+      headers: { Authorization: "${lim}", Cookie: "sid=Guest" }
+    expect_same: [status, body]
+  - name: document after the counter change
+    request: { method: POST, path: "/api/resource/${dt}", json: { naming_series: "S36-.####", title: b } }
+    expect_same: [status, body]
+  - name: preview
+    request:
+      method: POST
+      path: /api/method/run_doc_method
+      form: { docs: { doctype: Document Naming Settings, name: Document Naming Settings, modified: "${m}", transaction_type: "${dt}", try_naming_series: "S36-.{title}.-.###" }, method: preview_series }
+    expect_same: [status, body]
+  - name: preview of a broken series
+    request:
+      method: POST
+      path: /api/method/run_doc_method
+      form: { docs: { doctype: Document Naming Settings, name: Document Naming Settings, modified: "${m}", transaction_type: "${dt}", try_naming_series: "S36%-.###" }, method: preview_series }
+    expect_same: [status, body]
+  - name: amend rule
+    request:
+      method: POST
+      path: /api/method/run_doc_method
+      form:
+        docs:
+          doctype: Document Naming Settings
+          name: Document Naming Settings
+          modified: "${m}"
+          default_amend_naming: Default Naming
+          amend_naming_override:
+            - { doctype: Amended Document Naming Settings, name: new-1, __islocal: 1, parent: Document Naming Settings, parentfield: amend_naming_override, parenttype: Document Naming Settings, idx: 1, document_type: KT Submittable, action: Amend Counter }
+        method: update_amendment_rule
+    expect_same: [status, body]
+    db_check:
+      - { table: tabSingles, where: "doctype = 'Document Naming Settings'" }
+      - { table: tabAmended Document Naming Settings, columns: [document_type, action, parent, parentfield, parenttype, idx] }
+  - name: Role Profile
+    request:
+      method: POST
+      path: /api/resource/Role Profile
+      json: { role_profile: S36 Profil, roles: [{ role: KT User }, { role: Script Manager }] }
+    expect_same: [status, body]
+    expect_mail: { count: 0, settle_ms: 15000 }
+  - name: Module Profile
+    request:
+      method: POST
+      path: /api/resource/Module Profile
+      json: { module_profile_name: S36 Modul, block_modules: [{ module: Workflow }] }
+    expect_same: [status, body]
+    expect_mail: { count: 0, settle_ms: 15000 }
+  - name: load Module Profile in the form
+    request: { method: GET, path: /api/method/frappe.desk.form.load.getdoc, query: { doctype: Module Profile, name: S36 Modul } }
+    expect_same: [status, "body.docs[0]"]
+  - name: assign to a User
+    request:
+      method: PUT
+      path: /api/resource/User/user_perm2@example.com
+      json: { role_profiles: [{ role_profile: S36 Profil }], module_profile: S36 Modul }
+    expect_same: [status, "body.data.roles", "body.data.block_modules", "body.data.user_type"]
+    db_check:
+      - { table: tabHas Role, where: "parent = 'user_perm2@example.com'", settle: 5000 }
+      - { table: tabBlock Module, where: "parent = 'user_perm2@example.com'" }
+  - name: Role Profile changed, the User follows
+    request:
+      method: PUT
+      path: /api/resource/Role Profile/S36 Profil
+      json: { roles: [{ role: KT User }, { role: Report Manager }] }
+    expect_same: [status, body]
+    expect_mail: { count: 0, settle_ms: 15000 }
+    db_check:
+      - { table: tabHas Role, where: "parent = 'user_perm2@example.com'", settle: 5000 }
+      - { table: tabRole Profile, where: "name = 'S36 Profil'", settle: 5000 }
+  - name: Role Profile by user_limited
+    request:
+      method: PUT
+      path: /api/resource/Role Profile/S36 Profil
+      json: { roles: [] }
+      headers: { Authorization: "${lim}", Cookie: "sid=Guest" }
+    expect_same: [status, body]
+  - name: Custom Role without a page and a report
+    request: { method: POST, path: /api/resource/Custom Role, json: { roles: [{ role: KT User }] } }
+    expect_same: [status, body]
+  - name: default roles of the page
+    request:
+      method: POST
+      path: /api/method/run_doc_method
+      form:
+        docs: { doctype: Role Permission for Page and Report, name: Role Permission for Page and Report, modified: "${mr}", set_role_for: Page, page: backups }
+        method: set_report_page_data
+    expect_same: [status, body]
+  - name: page roles changed
+    request:
+      method: POST
+      path: /api/method/run_doc_method
+      form:
+        docs:
+          doctype: Role Permission for Page and Report
+          name: Role Permission for Page and Report
+          modified: "${mr}"
+          set_role_for: Page
+          page: backups
+          roles: [{ doctype: Has Role, role: KT User, idx: 1 }, { doctype: Has Role, role: All, idx: 2 }]
+        method: update_report_page_data
+    expect_same: [status, body]
+    db_check:
+      - { table: tabCustom Role, columns: [page, report, ref_doctype] }
+      - { table: tabHas Role, where: "parenttype = 'Custom Role'", columns: [parentfield, parenttype, idx, role] }
+  - name: page roles while the report field is also filled in
+    request:
+      method: POST
+      path: /api/method/run_doc_method
+      form:
+        docs:
+          doctype: Role Permission for Page and Report
+          name: Role Permission for Page and Report
+          modified: "${mr}"
+          set_role_for: Page
+          page: permission-manager
+          report: Addresses And Contacts
+          enable_prepared_report: 0
+          roles: [{ doctype: Has Role, role: KT User, idx: 1 }]
+        method: update_report_page_data
+    expect_same: [status, body]
+    db_check: [{ table: tabCustom Role, columns: [page, report, ref_doctype] }]
+  - name: report roles and prepared report
+    request:
+      method: POST
+      path: /api/method/run_doc_method
+      form:
+        docs:
+          doctype: Role Permission for Page and Report
+          name: Role Permission for Page and Report
+          modified: "${mr}"
+          set_role_for: Report
+          report: Addresses And Contacts
+          enable_prepared_report: 1
+          roles: [{ doctype: Has Role, role: KT User, idx: 1 }]
+        method: update_report_page_data
+    expect_same: [status, body]
+    db_check: [{ table: tabReport, where: "name = 'Addresses And Contacts'", columns: [name, prepared_report] }]
+  - name: report roles read back
+    request:
+      method: POST
+      path: /api/method/run_doc_method
+      form:
+        docs: { doctype: Role Permission for Page and Report, name: Role Permission for Page and Report, modified: "${mr}", set_role_for: Report, report: Addresses And Contacts }
+        method: set_report_page_data
+    expect_same: [status, body]
+  - name: page roles restored
+    request:
+      method: POST
+      path: /api/method/run_doc_method
+      form:
+        docs: { doctype: Role Permission for Page and Report, name: Role Permission for Page and Report, modified: "${mr}", set_role_for: Page, page: backups }
+        method: reset_roles
+    expect_same: [status, body]
+  - name: this page by user_limited
+    request:
+      method: POST
+      path: /api/method/run_doc_method
+      form:
+        docs: { doctype: Role Permission for Page and Report, name: Role Permission for Page and Report, modified: "${mr}", set_role_for: Page, page: backups }
+        method: reset_roles
+      headers: { Authorization: "${lim}", Cookie: "sid=Guest" }
+    expect_same: [status, body]
+  - name: list Prepared Report user_limited
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get
+      form: { doctype: Prepared Report, fields: '["name"]' }
+      headers: { Authorization: "${lim}", Cookie: "sid=Guest" }
+    expect_same: [status, body]
+  - name: list Attachment Queue user_limited
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get
+      form: { doctype: Attachment Queue, fields: '["name"]' }
+      headers: { Authorization: "${lim}", Cookie: "sid=Guest" }
+    expect_same: [status, body]
+  - name: Module Profile changed, the User follows
+    request:
+      method: PUT
+      path: /api/resource/Module Profile/S36 Modul
+      json: { block_modules: [{ module: Geo }, { module: Email }] }
+    expect_same: [status, body]
+    expect_mail: { count: 0, settle_ms: 15000 }

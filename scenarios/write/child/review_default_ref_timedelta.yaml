@@ -1,10 +1,10 @@
-# Temuan review L1d-42 (gelombang 6, K30; skenario end-to-end K32 di M4, fixture v4 F8; FR-DOC-3, FR-DOC-4): default
-# `:KT Simple` pada child KT Time Row (`model/create_new.py:get_default_based_on_another_field` -> `frappe.db.get_value(
-# "KT Simple", parent_doc.get("kt_simple"), "title")`) dengan `kt_simple` induk bertipe **Time**. Dokumen yang dimuat
-# dari DB membawa `datetime.timedelta`, dan `database/query.py:Engine.apply_filters` melempar `ValueError:
-# Unsupported filters type: timedelta`, padahal nilai dari klien (str) lolos. `model/document.py:_set_defaults`
-# menghitung template child untuk setiap field tabel saat save. Sebelumnya hanya uji DB (`783871a`). Dokumen KT Time
-# Parent (hash) dibuat dan dihapus di skenario ini.
+# Review finding L1d-42 (wave 6, K30; end-to-end scenario K32 in M4, fixture v4 F8; FR-DOC-3, FR-DOC-4): the default
+# `:KT Simple` on the child KT Time Row (`model/create_new.py:get_default_based_on_another_field` ->
+# `frappe.db.get_value( "KT Simple", parent_doc.get("kt_simple"), "title")`) with the parent's `kt_simple` of type
+# **Time**. A document loaded from the DB carries a `datetime.timedelta`, and `database/query.py:Engine.apply_filters`
+# raises `ValueError: Unsupported filters type: timedelta`, while a value from the client (str) passes.
+# `model/document.py:_set_defaults` computes the child template for every table field on save. Before this there was
+# only a DB test (`783871a`). The KT Time Parent document (hash) is created and deleted in this scenario.
 name: write/child/review_default_ref_timedelta
 as: Administrator
 milestone: M4
@@ -12,7 +12,7 @@ isolation: shared
 vars:
   t: "e2e-${uniq}-rdrt"
 steps:
-  - name: insert dengan Time dari klien (str)
+  - name: insert with Time from the client (str)
     request:
       method: POST
       path: /api/resource/KT Time Parent
@@ -20,21 +20,21 @@ steps:
     expect_same: [status, body]
     capture: { a: body.data.name, m: body.data.modified, c: body.data.creation }
 
-  - name: PUT menambah baris, Time dimuat dari DB (timedelta)
+  - name: PUT adds a row, Time is loaded from the DB (timedelta)
     request:
       method: PUT
       path: "/api/resource/KT Time Parent/${a}"
       json: { rows: [{ note: "${t}-r1" }] }
     expect_same: [status, body]
 
-  - name: PUT tanpa baris tetap menghitung template child
+  - name: PUT without rows still computes the child template
     request:
       method: PUT
       path: "/api/resource/KT Time Parent/${a}"
       json: { title: "${t}-a2" }
     expect_same: [status, body]
 
-  - name: savedocs dengan Time str dari form (dokumen klien, bukan muatan DB)
+  - name: savedocs with a str Time from the form (client document, not loaded from the DB)
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -43,7 +43,7 @@ steps:
         action: Save
     expect_same: [status, body]
 
-  - name: insert dengan baris sekaligus
+  - name: insert together with rows
     request:
       method: POST
       path: /api/resource/KT Time Parent
@@ -51,7 +51,7 @@ steps:
     expect_same: [status, body]
     capture: { b: body.data.name }
 
-  - name: Time kosong lalu tambah baris
+  - name: empty Time then add a row
     request:
       method: PUT
       path: "/api/resource/KT Time Parent/${b}"
@@ -61,10 +61,10 @@ steps:
       - { table: tabKT Time Parent, where: "title like '${t}-%'", columns: [title, kt_simple] }
       - { table: tabKT Time Row, where: "note like '${t}-%'", columns: [title, note, idx] }
 
-  - name: hapus a
+  - name: delete a
     request: { method: DELETE, path: "/api/resource/KT Time Parent/${a}" }
     expect_same: [status, body]
-  - name: hapus b
+  - name: delete b
     request: { method: DELETE, path: "/api/resource/KT Time Parent/${b}" }
     expect_same: [status, body]
     db_check:

@@ -1,4 +1,4 @@
-# Guest pada method baca non-allow_guest (handler.py:is_whitelisted): 403 "not whitelisted" sebelum permission.
+# Guest on read methods without allow_guest (handler.py:is_whitelisted): 403 "not whitelisted" before permissions.
 name: read/perm/guest_methods
 milestone: M2
 headers:

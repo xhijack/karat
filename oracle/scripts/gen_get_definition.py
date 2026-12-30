@@ -1,7 +1,7 @@
-"""Pembangkit golden schema sync Frappe v16 untuk Karat (FR-DB-8, docs/m5/plan.md S12, M5-D10 a-b).
+"""Generator of the Frappe v16 schema sync golden files for Karat (FR-DB-8, docs/m5/plan.md S12, M5-D10 a-b).
 
-Dijalankan di oracle efemeral (OE, scripts/oracle-sandbox.sh; container dari image oracle yang sama, bukan oracle
-hidup) karena bagian `--ddl` menjalankan DDL atas tabel probe di DB OE dan `get_definition` Link membaca tabDocType:
+Run on an ephemeral oracle (OE, scripts/oracle-sandbox.sh; a container of the same oracle image, not the live oracle)
+because the `--ddl` part runs DDL on probe tables in the OE DB and `get_definition` of a Link reads tabDocType:
 
     export SANDBOX_STAGE=s12 SANDBOX_DB=karat_m5s12_oe SANDBOX_HTTP_PORT=19712 SANDBOX_REDIS_PORT=19812
     scripts/oracle-sandbox.sh serve
@@ -10,23 +10,25 @@ hidup) karena bagian `--ddl` menjalankan DDL atas tabel probe di DB OE dan `get_
     scripts/oracle-sandbox.sh exec env/bin/python -I - ddl < oracle/scripts/gen_get_definition.py \
       > crates/karat-db/tests/data/get_definition.ddl.v16.63.1.json
 
-Golden v16.63.1 di repo dibangkitkan 14 Des 2026 dengan cara kedua yang setara (kedua slot OE dipegang tahap lain):
-container sekali pakai `docker run --rm --network host` dari image `karat-oracle:v16.63.1` dengan direktori sites
-sementara (`apps.txt` frappe + karat_fixtures, site `oracle.localhost` ber-`db_name`/`db_user`/`db_password`/
-`encryption_key` dari config Karat pribadi S12 `var/sites-karat_m5s12`, DB `karat_m5s12` hasil
-`scripts/karat-env.sh` dari snapshot yang sama, `db_host` 127.0.0.1:3320) dan Redis sementara `redis:7.2 --rm` di
-127.0.0.1:19812 (port OE S12, berhenti sendiri <= 900 detik); perintahnya `env/bin/python -I - <mode>` dengan
-`-w /home/frappe/frappe-bench` dan stdin skrip ini. Tabel probe dibuat dan di-DROP di DB pribadi itu.
+The v16.63.1 golden files in the repo were generated on 14 Dec 2026 in a second, equivalent way (both OE slots were
+held by other stages): a throw-away container `docker run --rm --network host` of the image `karat-oracle:v16.63.1`
+with a temporary sites directory (`apps.txt` frappe + karat_fixtures, site `oracle.localhost` with
+`db_name`/`db_user`/`db_password`/`encryption_key` from the private Karat config of S12 `var/sites-karat_m5s12`, the
+DB `karat_m5s12` made by `scripts/karat-env.sh` from the same snapshot, `db_host` 127.0.0.1:3320) and a temporary Redis
+`redis:7.2 --rm` on 127.0.0.1:19812 (OE port of S12, stops by itself after <= 900 seconds); the command is
+`env/bin/python -I - <mode>` with `-w /home/frappe/frappe-bench` and this script as stdin. The probe tables are created
+and DROPped in that private DB.
 
-Mode `unit` (tanpa tulisan): matriks `get_definition(fieldtype, precision, length)` 37 fieldtype x 10 length x 4
-precision (1.480 kasus), Link dengan `options` (UUID lewat tabDocType), `DbColumn.get_definition(for_modification)`,
-`frappe.db.escape`, `DbColumn.default_changed` (termasuk decimal dan Time), dan `validate_column_name`.
+Mode `unit` (no writes): the matrix `get_definition(fieldtype, precision, length)` of 37 fieldtypes x 10 lengths x 4
+precisions (1,480 cases), Link with `options` (UUID through tabDocType), `DbColumn.get_definition(for_modification)`,
+`frappe.db.escape`, `DbColumn.default_changed` (including decimal and Time), and `validate_column_name`.
 
-Mode `ddl`: tabel probe `tabKarat Schema Probe` dibuat `MariaDBTable.create` dari meta tiruan, lalu fase-fase
-`MariaDBTable(doctype, meta).validate(); sync(); frappe.db.commit()` (badan `updatedb` tanpa cek tabDocType). Per fase
-dicatat: DDL (`frappe.db.sql_ddl` dibungkus perekam), pesan `message_log`, exception, dan `information_schema`
-(COLUMNS, STATISTICS) sesudahnya. Tabel probe kedua `tabKarat Schema Probe Err` untuk galat yang bergantung data.
-Kedua tabel di-DROP di akhir. Data uji Karat membaca spesifikasi fase dari keluaran ini (satu sumber).
+Mode `ddl`: the probe table `tabKarat Schema Probe` is created by `MariaDBTable.create` from a fake meta, then the
+phases `MariaDBTable(doctype, meta).validate(); sync(); frappe.db.commit()` (the body of `updatedb` without the
+tabDocType check). Recorded per phase: the DDL (`frappe.db.sql_ddl` wrapped by a recorder), the `message_log` messages,
+the exception, and `information_schema` (COLUMNS, STATISTICS) afterwards. The second probe table `tabKarat Schema Probe
+Err` is for errors that depend on the data. Both tables are DROPped at the end. The Karat test data reads the phase
+specification from this output (a single source).
 """
 
 import json
@@ -36,7 +38,8 @@ import frappe
 
 MODE = sys.argv[1] if len(sys.argv) > 1 else "unit"
 SITE = "oracle.localhost"
-# `MariaDBTable.run_alter` mencetak "Failed to alter schema ..." ke stdout: keluaran JSON ditulis ke stdout asli.
+# `MariaDBTable.run_alter` prints "Failed to alter schema ..." to stdout: the JSON output is written to the original
+# stdout.
 OUT = sys.stdout
 sys.stdout = sys.stderr
 
@@ -221,10 +224,10 @@ def unit():
 
 
 class FakeMeta(frappe._dict):
-    """Meta tiruan untuk MariaDBTable: field dict, `get_fieldnames_with_value(with_field_meta=True)`."""
+    """Fake meta for MariaDBTable: field dicts, `get_fieldnames_with_value(with_field_meta=True)`."""
 
     def get(self, key, default=None):
-        # `Document.get(key, default=...)` (MariaDBTable.create memakai argumen kata kunci).
+        # `Document.get(key, default=...)` (MariaDBTable.create uses the keyword argument).
         return dict.get(self, key, default)
 
     def get_fieldnames_with_value(self, with_field_meta=False, with_virtual_fields=False):
@@ -335,8 +338,8 @@ P2 = modify(
     add=[F("n_new", "Data", unique=1), F("n_clash", "Data")],
 )
 P3 = modify(P2, {"n_clash": {"unique": 1}}, drop=("sel", "i_uniq_idx"))
-# Index plain bernama sama dengan kolom (bentrok nama saat unique ditambah) dan index gabungan (get_column_index
-# melewatinya; `i_def` tidak ber-search_index tetapi menjadi kolom pertama index gabungan).
+# A plain index with the same name as the column (name clash when a unique one is added) and a composite index
+# (get_column_index skips it; `i_def` has no search_index but is the first column of the composite index).
 P3_SETUP = [
     "ALTER TABLE `tabKarat Schema Probe` ADD INDEX `n_clash` (`n_clash`)",
     "ALTER TABLE `tabKarat Schema Probe` ADD INDEX `comp_idx` (`i_def`, `i_len5`)",

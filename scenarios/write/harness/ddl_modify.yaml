@@ -1,14 +1,14 @@
-# Harness M5 (tahap S2, acceptance.md 7.2 dan 3.4): `MODIFY` yang membangun ulang tabel. Pembaca transaksi
-# `WITH CONSISTENT SNAPSHOT` atas tabel yang definisinya berubah mendapat ERROR 1412 ("Table definition has changed"),
-# jadi runner (S3) membaca isi "sebelum" skenario `ddl: true` dari DB pristine; dbdiff skema dan reset sadar-skema
-# (`Rebuild`) menutupnya.
-# - Property Setter `length = 200` untuk `title` (Data, varchar(140)) dan `fieldtype = Small Text` untuk `company_name`
-#   (Data -> Small Text termasuk perubahan yang diizinkan, `customize_form.py: ALLOWED_FIELDTYPE_CHANGE`; Property
-#   Setter sendiri hanya memeriksa `not_allowed_fieldtype_change`), lalu Custom Field Column Break memicu
-#   `frappe.db.updatedb(dt)`: `MODIFY title varchar(200)` dan `MODIFY company_name text` (`mariadb/schema.py:
-#   MariaDBTable.alter`, `change_type`; varchar -> text membangun ulang tabel).
-# - Dokumen dengan judul 141-200 karakter sesudahnya diterima (`model/base_document.py: _validate_length` memakai
-#   panjang meta ber-Property Setter).
+# M5 harness (stage S2, acceptance.md 7.2 and 3.4): a `MODIFY` that rebuilds the table. A reader in a
+# `WITH CONSISTENT SNAPSHOT` transaction gets ERROR 1412 ("Table definition has changed") on a table whose definition
+# changed, so the runner (S3) reads the "before" content of a `ddl: true` scenario from the pristine DB; the schema
+# dbdiff and the schema-aware reset (`Rebuild`) cover it.
+# - Property Setter `length = 200` for `title` (Data, varchar(140)) and `fieldtype = Small Text` for `company_name`
+#   (Data -> Small Text is one of the allowed changes, `customize_form.py: ALLOWED_FIELDTYPE_CHANGE`; the Property
+#   Setter itself only checks `not_allowed_fieldtype_change`), then a Column Break Custom Field triggers
+#   `frappe.db.updatedb(dt)`: `MODIFY title varchar(200)` and `MODIFY company_name text` (`mariadb/schema.py:
+#   MariaDBTable.alter`, `change_type`; varchar -> text rebuilds the table).
+# - Documents with a title of 141-200 characters are accepted after it (`model/base_document.py: _validate_length` uses
+#   the length of the meta with the Property Setter).
 name: write/harness/ddl_modify
 as: Administrator
 milestone: M5
@@ -46,7 +46,7 @@ steps:
     db_check:
       - { table: tabProperty Setter, where: "doc_type = 'KT V4 Misc'" }
 
-  - name: Custom Field Column Break memicu updatedb (MODIFY, bangun ulang)
+  - name: Custom Field Column Break triggers updatedb (MODIFY, rebuild)
     request:
       method: POST
       path: /api/resource/Custom Field
@@ -58,7 +58,7 @@ steps:
         insert_after: company_name
     expect_same: [status, body]
 
-  - name: judul lebih dari 140 karakter diterima sesudah MODIFY
+  - name: title longer than 140 characters accepted after the MODIFY
     request:
       method: POST
       path: /api/resource/KT V4 Misc

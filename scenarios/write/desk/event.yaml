@@ -1,0 +1,390 @@
+# K-M6-115 (S32, M6): Event, calendar, gantt, Note, and Reminder through Desk. One file so that a single DB reset is
+# enough.
+#   desk/doctype/event/event.py: Event.validate, set_participants_email, sync_communication, update_communication,
+#   on_trash,
+#     has_permission, get_permission_query_conditions, get_events (filters), update_attending_status, delete_communication
+#   core/doctype/communication/communication.py: the path of Communications with status `Linked` that an Event creates
+#   desk/calendar.py: get_events (field_map, filters, fields, colour, permissions), update_event; desk/gantt.py:
+#   update_task;
+#     desk/doctype/calendar_view: empty class. Without `order_by`, get_events does not define a row order.
+#   desk/doctype/note/note.py: validate, has_permission, get_permission_query_conditions, mark_as_seen, reset_notes
+#   automation/doctype/reminder/reminder.py: validate, has_permission, get_permission_query_conditions,
+#   create_new_reminder
+name: write/desk/event
+as: Administrator
+milestone: M6
+isolation: reset
+oracle: oe
+db_diff: auto
+headers:
+  Accept: application/json
+vars:
+  sys: "token ktsysmgrkey0001:ktsysmgrsec0001"
+  lim: "token ktlimitedkey001:ktlimitedsec001"
+  peta: '{"id": "name", "start": "posting_dt", "end": "end_dt", "title": "title", "allDay": "allDay"}'
+steps:
+  - name: event with participants
+    request:
+      method: POST
+      path: /api/resource/Event
+      json:
+        subject: Rapat
+        event_category: Meeting
+        event_type: Private
+        starts_on: "2027-01-04 09:00:00"
+        ends_on: "2027-01-04 10:30:00"
+        description: "<p>Isi <b>rapat</b></p>"
+        google_meet_link: "http://contoh.test"
+        add_video_conferencing: 1
+        event_participants:
+          - { reference_doctype: Contact, reference_docname: User Terbatas }
+          - { reference_doctype: Contact, reference_docname: User Permission }
+          - { reference_doctype: User, reference_docname: user_follow@example.com }
+    expect_same: [status, body]
+    capture: { acara: body.data.name, baris: "body.data.event_participants[1].name" }
+    db_check:
+      - { table: tabCommunication, where: "reference_doctype = 'Event'" }
+      - { table: tabCommunication Link, where: "link_doctype = 'Contact'" }
+
+  - name: recurring public event
+    request:
+      method: POST
+      path: /api/resource/Event
+      json: { subject: Pekanan, event_type: Public, starts_on: "2027-01-01 08:00:00", repeat_this_event: 1, repeat_on: Weekly, friday: 1, color: "#29CD42", event_participants: [{ reference_doctype: User, reference_docname: user_follow@example.com }] }
+    expect_same: [status, body]
+    capture: { acara_umum: body.data.name }
+
+  - name: contact timeline
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      query: { doctype: Contact, name: User Terbatas }
+    expect_same: [status, body.docinfo.communications, body.docinfo.automated_messages]
+
+  - name: participant reads the event
+    request: { method: GET, path: "/api/resource/Event/${acara}", headers: { Authorization: "${lim}", Cookie: "" } }
+    expect_same: [status, body]
+
+  - name: not a participant
+    request: { method: GET, path: "/api/resource/Event/${acara}", headers: { Authorization: "${sys}", Cookie: "" } }
+    expect_same: [status, error_shape, body]
+
+  - name: event list of a participant
+    request:
+      method: GET
+      path: /api/resource/Event
+      headers: { Authorization: "${lim}", Cookie: "" }
+      query: { fields: '["subject", "event_type"]', order_by: subject }
+    expect_same: [status, body]
+
+  - name: participant may not change it
+    request:
+      method: PUT
+      path: "/api/resource/Event/${acara}"
+      headers: { Authorization: "${lim}", Cookie: "" }
+      json: { subject: Diubah }
+    expect_same: [status, error_shape, body]
+
+  - name: participant answers attending
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.event.event.update_attending_status
+      headers: { Authorization: "${lim}", Cookie: "" }
+      form: { event_name: "${acara}", attendee: user_limited@example.com, status: "Yes" }
+    expect_same: [status, body]
+
+  - name: participant answers for another user
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.event.event.update_attending_status
+      headers: { Authorization: "${lim}", Cookie: "" }
+      form: { event_name: "${acara}", attendee: user_perm@example.com, status: "No" }
+    expect_same: [status, error_shape, body]
+
+  - name: non-participant answers
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.event.event.update_attending_status
+      headers: { Authorization: "${sys}", Cookie: "" }
+      form: { event_name: "${acara}", attendee: user_sysmgr@example.com, status: Maybe }
+    expect_same: [status, error_shape, body]
+
+  - name: participant without an email does not match empty text
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.event.event.update_attending_status
+      headers: { Authorization: "${lim}", Cookie: "" }
+      form: { event_name: "${acara_umum}", attendee: "", status: "Yes" }
+    expect_same: [status, error_shape, body]
+
+  - name: owner answers
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.event.event.update_attending_status
+      form: { event_name: "${acara}", attendee: Administrator, status: Maybe }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabEvent Participants, where: "1 = 1" }
+
+  - name: change title and category
+    request: { method: PUT, path: "/api/resource/Event/${acara}", json: { subject: Telepon, event_category: Call, description: "" } }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabCommunication, where: "reference_doctype = 'Event'" }
+
+  - name: delete one participant
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.event.event.delete_communication
+      form: { event: { doctype: Event, name: "${acara}" }, reference_doctype: Event Participants, reference_docname: "${baris}" }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabCommunication, where: "reference_doctype = 'Event'" }
+
+  - name: end before start
+    request:
+      method: POST
+      path: /api/resource/Event
+      json: { subject: Salah, event_type: Private, starts_on: "2027-01-04 09:00:00", ends_on: "2027-01-03 09:00:00" }
+    expect_same: [status, error_shape, body]
+
+  - name: calendar with list filters
+    request:
+      method: GET
+      path: /api/method/frappe.desk.doctype.event.event.get_events
+      query: { start: "2027-01-01", end: "2027-01-31", filters: '[["Event", "subject", "!=", "Telepon"]]' }
+    expect_same: [status, body]
+
+  - name: calendar with object filters in JSON text
+    request:
+      method: GET
+      path: /api/method/frappe.desk.doctype.event.event.get_events
+      query: { start: "2027-01-01", end: "2027-01-31", filters: '"{\"event_type\": \"Public\", \"subject\": [\"!=\", \"x\"]}"' }
+    expect_same: [status, body]
+
+  - name: calendar with a participant filter
+    request:
+      method: GET
+      path: /api/method/frappe.desk.doctype.event.event.get_events
+      query: { start: "2027-01-01", end: "2027-01-31", filters: '[["Event Participants", "email", "=", "user_limited@example.com"]]' }
+    expect_same: [status, body]
+
+  - name: delete the event
+    request: { method: DELETE, path: "/api/resource/Event/${acara}" }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabCommunication, where: "reference_doctype = 'Event'" }
+
+  - name: Calendar View
+    request:
+      method: POST
+      path: /api/resource/Calendar View
+      json: { name: Jadwal, reference_doctype: KT Types, subject_field: title, start_date_field: posting_dt, end_date_field: end_dt }
+    expect_same: [status, body]
+
+  - name: calendar content with a color and an empty end
+    request:
+      method: GET
+      path: /api/method/frappe.desk.calendar.get_events
+      headers: { Authorization: "${lim}", Cookie: "" }
+      query: { doctype: KT Types, start: "2025-01-10", end: "2025-01-20", field_map: "${peta}", filters: "[]", order_by: name }
+    expect_same: [status, body]
+    unordered_keys: ["body.message[*]"]
+
+  - name: filters, fields, and order
+    request:
+      method: POST
+      path: /api/method/frappe.desk.calendar.get_events
+      json:
+        doctype: KT Types
+        start: "2025-01-10"
+        end: "2025-01-20"
+        field_map: "${peta}"
+        filters: '[["KT Types", "name", "!=", "ktt-012"]]'
+        fields: [name, end_dt]
+        order_by: "name desc"
+    expect_same: [status, body]
+    unordered_keys: ["body.message[*]"]
+
+  - name: ToDo calendar holds only the tasks of the session user
+    request:
+      method: GET
+      path: /api/method/frappe.desk.calendar.get_events
+      headers: { Authorization: "${lim}", Cookie: "" }
+      query: { doctype: ToDo, start: "2020-01-01", end: "2030-01-31", field_map: '{"start": "date", "end": "date", "id": "name", "title": "description", "allDay": "allDay", "progress": "progress"}' }
+    expect_same: [status, body]
+    unordered_keys: ["body.message[*]"]
+
+  - name: calendar field is not a column
+    request:
+      method: GET
+      path: /api/method/frappe.desk.calendar.get_events
+      query: { doctype: KT Types, start: "2027-01-01", end: "2027-01-31", field_map: '{"start": "posting_dt", "end": "tidak_ada"}' }
+    expect_same: [status, error_shape, body]
+
+  - name: calendar of a DocType without permission
+    request:
+      method: GET
+      path: /api/method/frappe.desk.calendar.get_events
+      headers: { Authorization: "${lim}", Cookie: "" }
+      query: { doctype: KT Restricted, start: "2027-01-01", end: "2027-01-31", field_map: '{"start": "creation", "end": "modified"}' }
+    expect_same: [status, error_shape]
+
+  - name: move
+    request:
+      method: POST
+      path: /api/method/frappe.desk.calendar.update_event
+      form:
+        args: { name: ktt-044, doctype: KT Types, posting_dt: "2027-01-11 09:00:00", end_dt: "2027-01-12 09:00:00" }
+        field_map: "${peta}"
+    expect_same: [status, body]
+
+  - name: change the duration via gantt
+    request:
+      method: POST
+      path: /api/method/frappe.desk.gantt.update_task
+      form:
+        args: { name: ktt-044, doctype: KT Types, start: "2027-01-11", end: "2027-01-15" }
+        field_map: "${peta}"
+    expect_same: [status, body]
+    db_check:
+      - { table: tabKT Types, where: "name = 'ktt-044'" }
+
+  - name: move a task of another user
+    request:
+      method: POST
+      path: /api/method/frappe.desk.calendar.update_event
+      headers: { Authorization: "${lim}", Cookie: "" }
+      form: { args: { name: kt4-todo-1, doctype: ToDo, date: "2027-02-01" }, field_map: '{"start": "date", "end": "date"}' }
+    expect_same: [status, error_shape, body]
+
+  - name: move without an end date
+    request:
+      method: POST
+      path: /api/method/frappe.desk.calendar.update_event
+      form: { args: { name: ktt-044, doctype: KT Types, posting_dt: "2027-01-20 09:00:00" }, field_map: "${peta}" }
+    expect_same: [status, body]
+
+  - name: move without a start field
+    request:
+      method: POST
+      path: /api/method/frappe.desk.calendar.update_event
+      form: { args: { name: ktt-044, doctype: KT Types }, field_map: '{"end": "end_dt"}' }
+    expect_same: [status, error_shape, body]
+
+  - name: broken date
+    request:
+      method: POST
+      path: /api/method/frappe.desk.calendar.update_event
+      form: { args: { name: ktt-044, doctype: KT Types, posting_dt: "bukan tanggal" }, field_map: "${peta}" }
+    expect_same: [status, error_shape]
+
+  - name: move a document that does not exist
+    request:
+      method: POST
+      path: /api/method/frappe.desk.gantt.update_task
+      form: { args: { name: hilang, doctype: KT Types, start: "2027-01-11", end: "2027-01-15" }, field_map: "${peta}" }
+    expect_same: [status, error_shape, body]
+
+  - name: note for all users
+    request:
+      method: POST
+      path: /api/resource/Note
+      json: { title: Pengumuman, public: 1, notify_on_login: 1, notify_on_every_login: 1, content: "<p onclick=\"x()\">Libur</p><script>x</script>" }
+    expect_same: [status, body]
+    capture: { umum: body.data.name }
+
+  - name: private note
+    request: { method: POST, path: /api/resource/Note, json: { title: Pribadi, notify_on_login: 1 } }
+    expect_same: [status, body]
+    capture: { pribadi: body.data.name }
+
+  - name: note owned by the restricted user
+    request:
+      method: POST
+      path: /api/resource/Note
+      headers: { Authorization: "${lim}", Cookie: "" }
+      json: { title: Milikku, content: isi }
+    expect_same: [status, body]
+
+  - name: note list of the restricted user
+    request:
+      method: GET
+      path: /api/resource/Note
+      headers: { Authorization: "${lim}", Cookie: "" }
+      query: { fields: '["title"]', order_by: title }
+    expect_same: [status, body]
+
+  - name: private note of another user
+    request: { method: GET, path: "/api/resource/Note/${pribadi}", headers: { Authorization: "${lim}", Cookie: "" } }
+    expect_same: [status, error_shape, body]
+
+  - name: marked as seen
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.note.note.mark_as_seen
+      headers: { Authorization: "${lim}", Cookie: "" }
+      form: { note: "${umum}" }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabNote, where: "1 = 1" }
+      - { table: tabNote Seen By, where: "1 = 1" }
+
+  - name: mark a note that is not accessible
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.note.note.mark_as_seen
+      headers: { Authorization: "${lim}", Cookie: "" }
+      form: { note: "${pribadi}" }
+    expect_same: [status, error_shape, body]
+
+  - name: mark via GET
+    request: { method: GET, path: /api/method/frappe.desk.doctype.note.note.mark_as_seen, query: { note: "${umum}" } }
+    expect_same: [status, error_shape]
+
+  - name: list of unseen notes is emptied
+    request: { method: POST, path: /api/method/frappe.desk.doctype.note.note.reset_notes, form: {} }
+    expect_same: [status, body]
+
+  - name: document reminder
+    request:
+      method: POST
+      path: /api/method/frappe.automation.doctype.reminder.reminder.create_new_reminder
+      headers: { Authorization: "${lim}", Cookie: "" }
+      form: { remind_at: "2099-01-01 09:00:00", description: Ingat, reminder_doctype: KT Simple, reminder_docname: kt-simple-seed-1 }
+    expect_same: [status, body]
+    capture: { ingat: body.message.name }
+
+  - name: reminder in the past
+    request:
+      method: POST
+      path: /api/method/frappe.automation.doctype.reminder.reminder.create_new_reminder
+      form: { remind_at: "2020-01-01 09:00:00", description: Lewat }
+    expect_same: [status, error_shape, body]
+
+  - name: reminder without content
+    request:
+      method: POST
+      path: /api/method/frappe.automation.doctype.reminder.reminder.create_new_reminder
+      form: { remind_at: "2099-01-01 09:00:00", description: "" }
+    expect_same: [status, error_shape, body]
+
+  - name: the reminder user is always the session user
+    request:
+      method: POST
+      path: /api/resource/Reminder
+      headers: { Authorization: "${lim}", Cookie: "" }
+      json: { description: Titip, remind_at: "2099-01-01 09:00:00", user: Administrator }
+    expect_same: [status, body]
+
+  - name: reminder list of the restricted user
+    request:
+      method: GET
+      path: /api/resource/Reminder
+      headers: { Authorization: "${lim}", Cookie: "" }
+      query: { fields: '["description", "user"]', order_by: description }
+    expect_same: [status, body]
+
+  - name: reminder of another user
+    request: { method: GET, path: "/api/resource/Reminder/${ingat}" }
+    expect_same: [status, error_shape, body]

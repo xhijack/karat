@@ -1,10 +1,12 @@
-//! `frappe/desk/form/utils.py` method whitelisted timeline II (M5 S19, FR-DESK-7, `docs/m5/timeline.md` 2.2, 2.3,
-//! 2.12): `add_comment`, `update_comment`, `update_comment_publicity`, `get_next` (`_sort_field_fallback`).
-//! Controller Comment ([`karat_doc::comment`]) menjalankan `validate`, `after_insert`, dan `on_update`.
+//! The whitelisted timeline II methods of `frappe/desk/form/utils.py` (M5 S19, FR-DESK-7, `docs/m5/timeline.md`
+//! 2.2, 2.3, 2.12): `add_comment`, `update_comment`, `update_comment_publicity`, `get_next`
+//! (`_sort_field_fallback`). The Comment controller ([`karat_doc::comment`]) runs `validate`, `after_insert`, and
+//! `on_update`.
 //!
-//! Bug upstream yang ditiru: `add_comment` mewajibkan `comment_email`/`comment_by` (500 `TypeError` bila kurang)
-//! tetapi mengabaikan nilainya (T-10); `update_comment` bukan pemilik 403, `update_comment_publicity` bukan pemilik
-//! 417 `ValidationError` (T-11); `get_next` tanpa hasil hanya `_server_messages` "No further records" (T-17).
+//! Upstream bugs that are replicated: `add_comment` requires `comment_email`/`comment_by` (500 `TypeError` if
+//! missing) but ignores their values (T-10); `update_comment` gives 403 to a non-owner, `update_comment_publicity`
+//! gives a non-owner 417 `ValidationError` (T-11); `get_next` without a result only has the `_server_messages` "No
+//! further records" (T-17).
 
 use karat_core::{BoxFuture, Ctx, ExcType, FrappeError, FrappeResult, MsgPrint, Value};
 use karat_db::query::{Access, GetQuery, QueryMode};
@@ -35,7 +37,7 @@ async fn user_flag(ctx: &mut Ctx, user: &str, field: &str) -> FrappeResult<bool>
         .is_some_and(pyval::truthy))
 }
 
-/// `frappe.get_lazy_doc(dt, dn, check_permission=True)` lalu `extract_images_from_html(reference_doc, content,
+/// `frappe.get_lazy_doc(dt, dn, check_permission=True)`, then `extract_images_from_html(reference_doc, content,
 /// is_private=True)`.
 async fn content_with_images(
     ctx: &mut Ctx,
@@ -55,9 +57,9 @@ async fn content_with_images(
 }
 
 /// `add_comment(reference_doctype, reference_name, content, comment_email, comment_by)` (29-52), `methods=["POST",
-/// "PUT"]`: Comment `comment_type="Comment"` dengan `comment_email` = user sesi dan `comment_by` = `get_fullname()`
-/// (argumen klien diabaikan), `insert(ignore_permissions=True)`, follow bila `follow_commented_documents`; respons
-/// `Comment.as_dict()` tanpa nilai None.
+/// "PUT"]`: a Comment with `comment_type="Comment"`, `comment_email` = the session user and `comment_by` =
+/// `get_fullname()` (the client's arguments are ignored), `insert(ignore_permissions=True)`, follow if
+/// `follow_commented_documents`; the response is `Comment.as_dict()` without None values.
 fn add_comment<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
     Box::pin(async move {
         let reference_doctype = arg_str(&args, "reference_doctype");
@@ -106,7 +108,7 @@ fn add_comment<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> 
     })
 }
 
-/// `frappe.get_doc("Comment", name)` (tidak ada: 404 `DoesNotExistError`), tanpa cek izin Comment.
+/// `frappe.get_doc("Comment", name)` (missing: 404 `DoesNotExistError`), without a permission check on Comment.
 async fn load_comment(ctx: &mut Ctx, name: &Json) -> FrappeResult<DocState> {
     let key = pyval::from_json(name);
     match karat_doc::load::get_doc_by(ctx, "Comment", &key, false).await? {
@@ -123,9 +125,9 @@ fn owner_of(st: &DocState) -> String {
     st.doc.get("owner").map(pyval::cstr).unwrap_or_default()
 }
 
-/// `update_comment(name: str | int, content: str)` (55-70): hanya `Administrator` atau pemilik (selain itu 403
-/// `PermissionError`); isi lewat `extract_images_from_html` bila ada dokumen rujukan (dengan cek read), lalu
-/// `save(ignore_permissions=True)`; respons `{}`.
+/// `update_comment(name: str | int, content: str)` (55-70): only `Administrator` or the owner (otherwise 403
+/// `PermissionError`); the content goes through `extract_images_from_html` if there is a reference document (with a
+/// read check), then `save(ignore_permissions=True)`; response `{}`.
 fn update_comment<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
     Box::pin(async move {
         let name = args.get("name").cloned().unwrap_or(Json::Null);
@@ -153,13 +155,13 @@ fn update_comment<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResul
     })
 }
 
-/// `int(publish)` untuk nilai hasil validasi `bool` (pydantic `int | bool | float`).
+/// `int(publish)` for a value from `bool` validation (pydantic `int | bool | float`).
 fn py_int_of_bool_arg(v: &Json) -> FrappeResult<i64> {
     match v {
         Json::Bool(b) => Ok(i64::from(*b)),
         Json::Number(n) => match (n.as_i64(), n.as_f64()) {
             (Some(i), _) => Ok(i),
-            // `int(float)` memotong ke arah nol.
+            // `int(float)` truncates toward zero.
             (None, Some(f)) if f.is_finite() && f.abs() < 9.2e18 => Ok(f.trunc() as i64),
             _ => Err(FrappeError::new(
                 ExcType::OverflowError,
@@ -175,8 +177,8 @@ fn py_int_of_bool_arg(v: &Json) -> FrappeResult<i64> {
     }
 }
 
-/// `update_comment_publicity(name: str, publish: bool)` (73-80): bukan pemilik dan tanpa role System Manager -> 417
-/// `ValidationError`; `published = int(publish)`, `save(ignore_permissions=True)`; respons `{}`.
+/// `update_comment_publicity(name: str, publish: bool)` (73-80): not the owner and without the System Manager role
+/// -> 417 `ValidationError`; `published = int(publish)`, `save(ignore_permissions=True)`; response `{}`.
 fn update_comment_publicity<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
     Box::pin(async move {
         let name = args.get("name").cloned().unwrap_or(Json::Null);
@@ -201,7 +203,7 @@ fn update_comment_publicity<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, M
     })
 }
 
-/// Kolom standar tanpa fallback `IFNULL` (`_sort_field_fallback`).
+/// Standard columns without an `IFNULL` fallback (`_sort_field_fallback`).
 const NO_FALLBACK_FIELDS: &[&str] = &[
     "name",
     "modified",
@@ -212,7 +214,7 @@ const NO_FALLBACK_FIELDS: &[&str] = &[
     "docstatus",
 ];
 
-/// `_sort_field_fallback(doctype, fieldname)` (149-163): None = tanpa `IFNULL`.
+/// `_sort_field_fallback(doctype, fieldname)` (149-163): None = without `IFNULL`.
 fn sort_field_fallback(meta: &karat_core::DocMeta, fieldname: &str) -> Option<&'static str> {
     if NO_FALLBACK_FIELDS.contains(&fieldname) {
         return None;
@@ -237,8 +239,8 @@ fn sort_field_fallback(meta: &karat_core::DocMeta, fieldname: &str) -> Option<&'
     }
 }
 
-/// Arah `get_next`: `prev == is_ascending` (int Python dibandingkan dengan bool: hanya 0/1 yang bisa sama) memilih
-/// `<` dengan urutan turun; selain itu `>` dengan urutan naik.
+/// The direction of `get_next`: `prev == is_ascending` (a Python int compared with a bool: only 0/1 can be equal)
+/// selects `<` with descending order; otherwise `>` with ascending order.
 fn get_next_direction(prev: i64, sort_order: &str) -> (&'static str, &'static str) {
     let is_ascending = sort_order.to_lowercase() == "asc";
     if prev == i64::from(is_ascending) {
@@ -248,7 +250,7 @@ fn get_next_direction(prev: i64, sort_order: &str) -> (&'static str, &'static st
     }
 }
 
-/// `filters`: falsy -> `[]`; teks -> `json.loads`.
+/// `filters`: falsy -> `[]`; text -> `json.loads`.
 fn get_next_filters(v: Option<&Json>) -> FrappeResult<Json> {
     match v {
         None | Some(Json::Null) => Ok(json!([])),
@@ -258,8 +260,8 @@ fn get_next_filters(v: Option<&Json>) -> FrappeResult<Json> {
     }
 }
 
-/// Kolom standar tabel DocType (`model/base_document.py`/`DEFAULT_FIELDS`, `_comments`/`_assign`/`_liked_by`/
-/// `_user_tags`, kolom child): bukan field meta, tidak pernah ber-mask/permlevel.
+/// Standard columns of a DocType table (`model/base_document.py`/`DEFAULT_FIELDS`,
+/// `_comments`/`_assign`/`_liked_by`/ `_user_tags`, child columns): not meta fields, never have a mask/permlevel.
 const STANDARD_COLUMNS: [&str; 14] = [
     "name",
     "owner",
@@ -277,19 +279,18 @@ const STANDARD_COLUMNS: [&str; 14] = [
     "parenttype",
 ];
 
-/// G3C-1 (K-M5-49, DEV-45 diperluas; review G3 C8): `sort_field` yang tidak boleh dibaca utuh oleh session user,
-/// yaitu field ber-mask tanpa izin unmask (`meta.get_masked_fields`) atau field yang tidak ada di
-/// `Engine._get_filterable_fields` (permlevel tak terbaca), diganti diam-diam dengan `creation` (arah `sort_order`
-/// tetap), selaras dengan ORDER BY ber-mask list view (K-M5-33). Upstream (`desk/form/utils.py:get_next` 95-146)
-/// memakai `table[sort_field]` tanpa cek izin field, sehingga urutan nilai asli bocor lewat navigasi prev/next. Kolom
-/// standar tetap jalur upstream (tidak pernah ber-mask/permlevel).
+/// G3C-1 (K-M5-49, DEV-45 extended; review G3 C8): a `sort_field` that the session user may not read in full,
+/// i.e. a masked field without unmask permission (`meta.get_masked_fields`) or a field that is not in
+/// `Engine._get_filterable_fields` (unreadable permlevel), is silently replaced by `creation` (the `sort_order`
+/// direction stays), in line with the masked ORDER BY of the list view (K-M5-33). Standard columns keep the
+/// `table[sort_field]` of `desk/form/utils.py:get_next` 95-146 (never have a mask/permlevel).
 ///
-/// G4B-3 (K-M5-69, review G4): `table[sort_field]` dikirim ke MariaDB sebagai identifier, dan MariaDB mencocokkan
-/// identifier kolom tanpa peka huruf menurut lipatan Unicode-nya sendiri (11.8: `utf8mb3_general1400_as_ci`;
-/// `MASKED_NOTE`, `maſked_note` U+017F, dan `hıdden_amount` U+0131 jatuh ke `masked_note`/`hidden_amount`, sedangkan
-/// `másked_note`, Kelvin U+212A, dan spasi di akhir tidak). Jadi `sort_field` dikanonikalisasi ke field meta lewat
-/// pencocokan identifier MariaDB itu sendiri ([`hidden_identifier_match`]) sebelum aturan di atas, bukan lewat
-/// perbandingan persis atau lipatan ASCII.
+/// G4B-3 (K-M5-69, review G4): `table[sort_field]` is sent to MariaDB as an identifier, and MariaDB matches
+/// column identifiers case-insensitively with its own Unicode folding (11.8: `utf8mb3_general1400_as_ci`;
+/// `MASKED_NOTE`, `maſked_note` U+017F, and `hıdden_amount` U+0131 resolve to `masked_note`/`hidden_amount`, while
+/// `másked_note`, Kelvin U+212A, and a trailing space do not). So `sort_field` is canonicalized to a meta field
+/// through MariaDB's own identifier matching ([`hidden_identifier_match`]) before the rule above, not through an
+/// exact comparison or ASCII folding.
 async fn readable_sort_field(
     ctx: &mut Ctx,
     meta: &karat_core::DocMeta,
@@ -315,7 +316,7 @@ async fn readable_sort_field(
     let hidden = if exact {
         is_hidden(&sort_field)
     } else {
-        // Nama yang tidak sama persis: field meta tersembunyi yang identifier-nya sama menurut MariaDB.
+        // A name that is not exactly equal: a hidden meta field whose identifier is the same according to MariaDB.
         let mut names: Vec<&str> = Vec::new();
         for f in meta.fields.iter().filter_map(|f| f.fieldname()) {
             if is_hidden(f) && !names.contains(&f) {
@@ -331,11 +332,11 @@ async fn readable_sort_field(
     })
 }
 
-/// Apakah identifier `ident` menunjuk salah satu nama di `names` menurut pencocokan identifier kolom MariaDB (G4B-3):
-/// MariaDB sendiri yang menyelesaikan `ident` terhadap tabel turunan yang kolomnya bernama `names`
-/// (`SELECT <ident> FROM (SELECT 1 AS <n1>, ...) t LIMIT 0`), tanpa membaca tabel. Kolom tak dikenal (1054; 1146 tidak
-/// mungkin karena tanpa tabel) berarti tidak cocok; galat lain diteruskan (identifier yang sama juga gagal di query
-/// upstream).
+/// Whether the identifier `ident` refers to one of the names in `names` according to MariaDB's column identifier
+/// matching (G4B-3): MariaDB itself resolves `ident` against a derived table whose columns are named `names`
+/// (`SELECT <ident> FROM (SELECT 1 AS <n1>, ...) t LIMIT 0`), without reading a table. An unknown column (1054;
+/// 1146 is not possible because there is no table) means no match; other errors are passed on (the same identifier
+/// also fails in the upstream query).
 async fn hidden_identifier_match(ctx: &mut Ctx, ident: &str, names: &[&str]) -> FrappeResult<bool> {
     if names.is_empty() {
         return Ok(false);
@@ -356,11 +357,12 @@ async fn hidden_identifier_match(ctx: &mut Ctx, ident: &str, names: &[&str]) -> 
     }
 }
 
-/// `get_next(doctype, value, prev, filters=None, sort_order="desc", sort_field="creation")` (83-146): nilai sort
-/// dokumen `value` dibaca tanpa cek izin; query `frappe.qb.get_query(doctype, filters, fields=["name"],
-/// ignore_permissions=False)` ditambah kondisi komposit (sort, lalu `name`), `ORDER BY` sort dan `name`, `LIMIT 1`.
-/// Query izin dibungkus sebagai subquery `name IN (...)` atas tabel yang sama (baris dan urutan sama dengan
-/// `.where()`/`.orderby()` pypika di atas query tanpa `ORDER BY`).
+/// `get_next(doctype, value, prev, filters=None, sort_order="desc", sort_field="creation")` (83-146): the sort
+/// value of the document `value` is read without a permission check; the query
+/// `frappe.qb.get_query(doctype, filters, fields=["name"], ignore_permissions=False)` plus the composite condition
+/// (sort, then `name`), `ORDER BY` sort and `name`, `LIMIT 1`. The permission query is wrapped as a subquery
+/// `name IN (...)` on the same table (same rows and order as pypika's `.where()`/`.orderby()` on a query without
+/// `ORDER BY`).
 fn get_next<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
     Box::pin(async move {
         let doctype = arg_str(&args, "doctype");
@@ -407,7 +409,7 @@ fn get_next<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
         };
         sub.check_columns()?;
         let (sub_sql, sub_params) = sub.sql()?;
-        // D-6: hanya SQL buatan mesin query dan identifier ber-quote; nilai klien terikat sebagai parameter.
+        // D-6: only SQL made by the query engine and quoted identifiers; client values are bound as parameters.
         let sql = format!(
             "SELECT {table}.`name` FROM {table} WHERE {table}.`name` IN (SELECT `name` FROM ({sub_sql}) `p`) \
              AND ({sort_expr}{cmp}? OR ({sort_expr}=? AND {table}.`name`{cmp}?)) \
@@ -477,8 +479,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn arah_get_next_seperti_python() {
-        // prev == is_ascending: 1 == True, 0 == False; nilai lain tidak pernah sama.
+    fn get_next_direction_like_python() {
+        // prev == is_ascending: 1 == True, 0 == False; other values are never equal.
         assert_eq!(get_next_direction(1, "asc"), ("<", "DESC"));
         assert_eq!(get_next_direction(0, "desc"), ("<", "DESC"));
         assert_eq!(get_next_direction(0, "ASC"), (">", "ASC"));

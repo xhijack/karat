@@ -1,4 +1,4 @@
-//! Perlengkapan uji router: direktori sites/apps sementara, registry uji, dan lapisan sesi uji.
+//! Router test equipment: temporary sites/apps directories, the test registry, and the test session layer.
 
 #![allow(dead_code, clippy::unwrap_used, clippy::expect_used)]
 
@@ -18,8 +18,8 @@ use tower::ServiceExt;
 
 pub const SITE: &str = "test.localhost";
 
-/// Sesi uji: header `x-test-user: Administrator` menjadikan request System User; setiap request ber-sesi
-/// menulis cookie `sid` agar flush cookie bisa diamati.
+/// Test session: the header `x-test-user: Administrator` makes the request a System User; every request with a session
+/// writes a `sid` cookie so that the cookie flush can be observed.
 pub struct TestSession;
 
 impl SessionLayer for TestSession {
@@ -104,10 +104,10 @@ fn now<'a>(ctx: &'a mut Ctx, _args: Args) -> BoxFuture<'a, MethodResult> {
     })
 }
 
-/// Tag request `frappe.test.slow` yang sudah selesai sampai akhir handler.
+/// Tags of `frappe.test.slow` requests that have run to the end of the handler.
 pub static SLOW_DONE: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
 
-/// `frappe.test.slow?ms=..&tag=..`: tidur `ms` milidetik lalu mencatat `tag` di [`SLOW_DONE`].
+/// `frappe.test.slow?ms=..&tag=..`: sleep `ms` milliseconds, then record `tag` in [`SLOW_DONE`].
 fn slow<'a>(_ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
     Box::pin(async move {
         let ms = args
@@ -121,7 +121,7 @@ fn slow<'a>(_ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
     })
 }
 
-/// `tag` sudah dicatat [`slow`] dalam `within`.
+/// [`slow`] recorded `tag` within `within`.
 pub async fn slow_done(tag: &str, within: std::time::Duration) -> bool {
     let started = std::time::Instant::now();
     while started.elapsed() < within {
@@ -167,11 +167,11 @@ pub fn registry() -> Registry {
     reg
 }
 
-/// Renderer website uji (`WebMatch::Any` wajib, `RegistryError::MissingWebRenderer`): halaman web D-4.
+/// Test website renderer (`WebMatch::Any` is required, `RegistryError::MissingWebRenderer`): D-4 web pages.
 fn web_any<'a>(
     ctx: &'a mut Ctx,
 ) -> BoxFuture<'a, Result<axum::response::Response, karat_core::FrappeError>> {
-    Box::pin(async move { Err(ctx.not_implemented("halaman web uji")) })
+    Box::pin(async move { Err(ctx.not_implemented("test web page")) })
 }
 
 fn write(path: PathBuf, text: &str) {
@@ -179,13 +179,13 @@ fn write(path: PathBuf, text: &str) {
     std::fs::write(path, text).unwrap();
 }
 
-/// Sites + apps sementara. DB tidak bisa dihubungi (port 1); cache System Settings, OAuth Settings, dan
-/// `installed_apps` diisi lebih dulu, sehingga request tanpa query tidak menyentuh DB.
+/// Temporary sites + apps. The DB cannot be reached (port 1); the caches of System Settings, OAuth Settings, and
+/// `installed_apps` are filled first, so that requests without queries do not touch the DB.
 pub async fn setup(name: &str, site_config: &str) -> (AppState, Router) {
     setup_with(name, site_config, karat_http::Timeouts::default()).await
 }
 
-/// [`setup`] dengan batas waktu transport sendiri.
+/// [`setup`] with its own transport timeouts.
 pub async fn setup_with(
     name: &str,
     site_config: &str,
@@ -195,7 +195,9 @@ pub async fn setup_with(
     let _ = std::fs::remove_dir_all(&dir);
     write(
         dir.join("sites/common_site_config.json"),
-        r#"{"db_host":"127.0.0.1","db_port":1,"default_site":"test.localhost"}"#,
+        // `redis_cache` is not a URL: without an invalidation bus, which would drop the L1 the test filled each time it
+        // fails to connect.
+        r#"{"db_host":"127.0.0.1","db_port":1,"default_site":"test.localhost","redis_cache":"tanpa-bus"}"#,
     );
     write(
         dir.join(format!("sites/{SITE}/site_config.json")),
@@ -216,7 +218,7 @@ pub async fn setup_with(
     );
     let config = AppConfig {
         sites: dir.join("sites"),
-        assets: dir.join("assets"),
+        assets: dir.join("assets").into(),
         apps: dir.join("apps"),
         server_name: "127.0.0.1".into(),
         timeouts,
@@ -269,7 +271,7 @@ impl Res {
             .map(|v| v.to_str().unwrap().to_owned())
             .collect()
     }
-    /// `_server_messages` didekode menjadi list objek.
+    /// `_server_messages` decoded into a list of objects.
     pub fn server_messages(&self) -> Vec<Json> {
         let outer: Vec<String> =
             serde_json::from_str(self.json()["_server_messages"].as_str().unwrap()).unwrap();
@@ -292,7 +294,7 @@ pub async fn send(router: &Router, req: Request<Body>) -> Res {
     }
 }
 
-/// Request ke site uji.
+/// A request to the test site.
 pub fn req(method: &str, uri: &str) -> axum::http::request::Builder {
     Request::builder()
         .method(method)
@@ -300,10 +302,10 @@ pub fn req(method: &str, uri: &str) -> axum::http::request::Builder {
         .header("host", "test.localhost:8021")
 }
 
-/// Log JSON (`tracing_subscriber::fmt().json()`, format `karat serve`) dari semua uji di binary ini. Dipasang
-/// sebagai subscriber global sekali per binary: subscriber per thread (`set_default`) tidak andal bila uji lain
-/// di binary yang sama mendaftarkan callsite lebih dulu tanpa subscriber (cache `Interest` callsite `tracing`).
-/// Uji memilah baris menurut `path` span atau nama span miliknya sendiri.
+/// The JSON log (`tracing_subscriber::fmt().json()`, the format of `karat serve`) of all tests in this binary.
+/// Installed as the global subscriber once per binary: a subscriber per thread (`set_default`) is not reliable if
+/// another test in the same binary registers a callsite first without a subscriber (`tracing`'s callsite `Interest`
+/// cache). Tests pick out lines by the span's `path` or by the name of their own span.
 #[derive(Clone, Default)]
 pub struct LogCapture(Arc<std::sync::Mutex<Vec<u8>>>);
 
@@ -320,7 +322,7 @@ impl std::io::Write for LogCapture {
 static LOGS: std::sync::OnceLock<LogCapture> = std::sync::OnceLock::new();
 
 impl LogCapture {
-    /// Penangkap global (subscriber JSON level INFO dipasang pada panggilan pertama).
+    /// The global capture (a JSON subscriber at level INFO is installed at the first call).
     pub fn global() -> Self {
         LOGS.get_or_init(|| {
             let cap = Self::default();
@@ -336,7 +338,7 @@ impl LogCapture {
         .clone()
     }
 
-    /// Semua baris log sebagai JSON.
+    /// All log lines as JSON.
     pub fn lines(&self) -> Vec<Json> {
         let text = String::from_utf8(self.0.lock().unwrap().clone()).unwrap();
         text.lines()
@@ -344,7 +346,7 @@ impl LogCapture {
             .collect()
     }
 
-    /// Field span baris log ber-`message` itu (mis. `request`) yang span-nya memenuhi `pred`.
+    /// The span fields of a log line with that `message` (e.g. `request`) whose span satisfies `pred`.
     pub fn spans(&self, message: &str, pred: impl Fn(&Json) -> bool) -> Vec<Json> {
         self.lines()
             .into_iter()

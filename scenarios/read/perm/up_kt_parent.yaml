@@ -1,6 +1,6 @@
-# User Permission lewat field Link (permissions.py:get_user_permissions, Engine.get_user_permission_conditions
-# per get_doctype_link_fields): KT Parent.simple dibatasi KT Simple yang diizinkan untuk KT Parent
-# (seed-1, kt-m2-002, dan seed-3 applicable_for KT Parent) atau kosong; child KT Child mengikuti parent.
+# User Permission through a Link field (permissions.py:get_user_permissions, Engine.get_user_permission_conditions
+# per get_doctype_link_fields): KT Parent.simple is limited to the KT Simple permitted for KT Parent
+# (seed-1, kt-m2-002, and seed-3 applicable_for KT Parent) or empty; the child KT Child follows its parent.
 name: read/perm/up_kt_parent
 as: user_perm@example.com
 milestone: M2
@@ -9,7 +9,7 @@ headers:
   X-Frappe-CMD: ""
   X-Requested-With: XMLHttpRequest
 steps:
-  - name: reportview.get KT Parent (kondisi Link simple)
+  - name: reportview.get KT Parent (Link condition simple)
     request:
       method: GET
       path: /api/method/frappe.desk.reportview.get
@@ -26,7 +26,7 @@ steps:
       query: { doctype: KT Parent }
     expect_same: [status, raw]
 
-  - name: field child dari parent yang diizinkan
+  - name: child field of an allowed parent
     request:
       method: GET
       path: /api/method/frappe.desk.reportview.get
@@ -36,7 +36,7 @@ steps:
         order_by: name asc
     expect_same: [status, raw]
 
-  - name: KT Child dengan parent_doctype (JOIN tabKT Parent, kondisi permission parent)
+  - name: KT Child with parent_doctype (JOIN tabKT Parent, parent permission condition)
     request:
       method: GET
       path: /api/method/frappe.desk.reportview.get
@@ -48,7 +48,7 @@ steps:
     unordered: [body.message.values]
     expect_same: [status, body.message.keys, body.message.values]
 
-  - name: reference_doctype KT Parent memakai UP applicable_for KT Parent
+  - name: reference_doctype KT Parent uses the UP applicable_for KT Parent
     request:
       method: GET
       path: /api/method/frappe.desk.reportview.get

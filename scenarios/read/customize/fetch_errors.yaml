@@ -1,10 +1,10 @@
-# Cabang galat dan kosong Customize Form (M5 S16, FR-DESK-8, docs/m5/customize.md 2.2, 2.7):
+# Error and empty branches of Customize Form (M5 S16, FR-DESK-8, docs/m5/customize.md 2.2, 2.7):
 # `customize_form.py:CustomizeForm.validate_doctype` ("Core DocTypes cannot be customized.", "Single DocTypes cannot be
-# customized."), `fetch_to_customize` tanpa `doc_type` (dokumen dikosongkan, tanpa galat), DocType tidak ada
-# (`get_meta` DoesNotExistError), serta method tulis tanpa `doc_type` (`save_customization`, `reset_to_defaults`,
-# `reset_layout`, `trim_table`: `return` lebih dulu, dokumen dikembalikan apa adanya) dan method yang tidak ada.
-# `isolation: reset` + `ddl: true`: `scenario.rs:step_risks` memperlakukan `run_doc_method` Customize Form sebagai
-# tulisan berisiko DDL (`save_customization`/`trim_table`), walau tidak ada tulisan nyata di skenario ini.
+# customized."), `fetch_to_customize` without `doc_type` (the document is cleared, no error), missing DocType
+# (`get_meta` DoesNotExistError), and the write methods without `doc_type` (`save_customization`, `reset_to_defaults`,
+# `reset_layout`, `trim_table`: early `return`, the document is returned as is) and a method that does not exist.
+# `isolation: reset` + `ddl: true`: `scenario.rs:step_risks` treats a Customize Form `run_doc_method` as a
+# write with DDL risk (`save_customization`/`trim_table`), although this scenario has no real write.
 name: read/customize/fetch_errors
 as: Administrator
 milestone: M5
@@ -15,7 +15,7 @@ headers:
   X-Frappe-CMD: ""
   X-Requested-With: XMLHttpRequest
 steps:
-  - name: fetch User (DocType inti ditolak)
+  - name: fetch User (core DocType rejected)
     request:
       method: POST
       path: /api/method/run_doc_method
@@ -24,7 +24,7 @@ steps:
         method: fetch_to_customize
         docs: '{"name":"Customize Form","doctype":"Customize Form","__unsaved":1,"doc_type":"User"}'
     expect_same: [status, body]
-  - name: fetch Customize Form (DocType inti ditolak)
+  - name: fetch Customize Form (core DocType rejected)
     request:
       method: POST
       path: /api/method/run_doc_method
@@ -33,7 +33,7 @@ steps:
         method: fetch_to_customize
         docs: '{"name":"Customize Form","doctype":"Customize Form","__unsaved":1,"doc_type":"Customize Form"}'
     expect_same: [status, body]
-  - name: fetch KT Single (Single ditolak)
+  - name: fetch KT Single (Single rejected)
     request:
       method: POST
       path: /api/method/run_doc_method
@@ -42,7 +42,7 @@ steps:
         method: fetch_to_customize
         docs: '{"name":"Customize Form","doctype":"Customize Form","__unsaved":1,"doc_type":"KT Single"}'
     expect_same: [status, body]
-  - name: fetch DocType tidak ada
+  - name: fetch DocType does not exist
     request:
       method: POST
       path: /api/method/run_doc_method
@@ -51,7 +51,7 @@ steps:
         method: fetch_to_customize
         docs: '{"name":"Customize Form","doctype":"Customize Form","__unsaved":1,"doc_type":"KT Nope"}'
     expect_same: [status, body]
-  - name: fetch tanpa doc_type
+  - name: fetch without doc_type
     request:
       method: POST
       path: /api/method/run_doc_method
@@ -60,7 +60,7 @@ steps:
         method: fetch_to_customize
         docs: '{"name":"Customize Form","doctype":"Customize Form","__unsaved":1}'
     expect_same: [status, body]
-  - name: fetch doc_type kosong
+  - name: fetch empty doc_type
     request:
       method: POST
       path: /api/method/run_doc_method
@@ -69,7 +69,7 @@ steps:
         method: fetch_to_customize
         docs: '{"name":"Customize Form","doctype":"Customize Form","__unsaved":1,"doc_type":""}'
     expect_same: [status, body]
-  - name: save_customization tanpa doc_type
+  - name: save_customization without doc_type
     request:
       method: POST
       path: /api/method/run_doc_method
@@ -78,7 +78,7 @@ steps:
         method: save_customization
         docs: '{"name":"Customize Form","doctype":"Customize Form","__unsaved":1}'
     expect_same: [status, body]
-  - name: reset_to_defaults tanpa doc_type
+  - name: reset_to_defaults without doc_type
     request:
       method: POST
       path: /api/method/run_doc_method
@@ -87,7 +87,7 @@ steps:
         method: reset_to_defaults
         docs: '{"name":"Customize Form","doctype":"Customize Form","__unsaved":1}'
     expect_same: [status, body]
-  - name: reset_layout tanpa doc_type
+  - name: reset_layout without doc_type
     request:
       method: POST
       path: /api/method/run_doc_method
@@ -96,7 +96,7 @@ steps:
         method: reset_layout
         docs: '{"name":"Customize Form","doctype":"Customize Form","__unsaved":1}'
     expect_same: [status, body]
-  - name: trim_table tanpa doc_type
+  - name: trim_table without doc_type
     request:
       method: POST
       path: /api/method/run_doc_method
@@ -105,7 +105,7 @@ steps:
         method: trim_table
         docs: '{"name":"Customize Form","doctype":"Customize Form","__unsaved":1}'
     expect_same: [status, body]
-  - name: reset_layout KT Simple tanpa Property Setter layout (return tanpa fetch)
+  - name: reset_layout KT Simple without layout Property Setters (returns without fetch)
     request:
       method: POST
       path: /api/method/run_doc_method
@@ -114,9 +114,9 @@ steps:
         method: reset_layout
         docs: '{"name":"Customize Form","doctype":"Customize Form","__unsaved":1,"doc_type":"KT Simple"}'
     expect_same: [status, body]
-  # Nama tanpa kandidat saran CPython (`Did you mean: ...?` atas `dir(doc)` belum ditiru Karat untuk kelas
-  # controller mana pun, lihat docs/m5/handoff-s16.md bagian Permintaan).
-  - name: method tidak ada
+  # A name without a CPython suggestion candidate (`Did you mean: ...?` over `dir(doc)` is not replicated by Karat yet
+  # for any controller class, see docs/m5/handoff-s16.md section Permintaan).
+  - name: method does not exist
     request:
       method: POST
       path: /api/method/run_doc_method
@@ -125,7 +125,7 @@ steps:
         method: nope
         docs: '{"name":"Customize Form","doctype":"Customize Form","__unsaved":1,"doc_type":"KT Simple"}'
     expect_same: [status, body]
-  - name: method bukan whitelist (load_properties)
+  - name: method is not whitelisted (load_properties)
     request:
       method: POST
       path: /api/method/run_doc_method

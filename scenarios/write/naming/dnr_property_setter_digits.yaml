@@ -1,0 +1,94 @@
+# `prefix_digits` of a Document Naming Rule is an unbounded Int: `document_naming_rule.py:DocumentNamingRule.apply`
+# makes the name `"%0<digit>d" % counter` with that width. A name of 140 characters is still accepted; a longer one
+# (including a width above 65,535) is rejected by the `name` column varchar(140), and the counter does not go up because
+# the transaction is cancelled.
+name: write/naming/dnr_property_setter_digits
+as: Administrator
+milestone: M6
+isolation: reset
+db_diff: auto
+headers:
+  Accept: "application/json"
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+  Origin: "${origin}"
+steps:
+  - name: "rule with 135 digits"
+    request:
+      method: POST
+      path: "/api/method/frappe.client.insert"
+      json:
+        doc:
+          doctype: Document Naming Rule
+          document_type: KT Simple
+          prefix: "KT6W-"
+          prefix_digits: 135
+          priority: 0
+    expect_same: [status, headers.content-type, body]
+    capture:
+      r: { path: body.message.name, regex: "^([a-z0-9]{10})$" }
+
+  - name: "name of exactly 140 characters"
+    request: { method: POST, path: "/api/resource/KT Simple", json: { title: KT6 lebar } }
+    expect_same: [status, headers.content-type, body]
+    db_check:
+      - { table: tabDocument Naming Rule, where: "document_type = 'KT Simple'" }
+
+  - name: "136 digit"
+    request:
+      method: PUT
+      path: "/api/resource/Document Naming Rule/${r}"
+      json: { prefix_digits: 136 }
+    expect_same: [status, body]
+
+  - name: "141-character name refused"
+    request: { method: POST, path: "/api/resource/KT Simple", json: { title: KT6 lebar } }
+    expect_same: [status, headers.content-type, body]
+    db_check:
+      - { table: tabDocument Naming Rule, where: "document_type = 'KT Simple'" }
+
+  - name: "65535 digit"
+    request:
+      method: PUT
+      path: "/api/resource/Document Naming Rule/${r}"
+      json: { prefix_digits: 65535 }
+    expect_same: [status, body]
+
+  - name: "65535-digit name refused"
+    request: { method: POST, path: "/api/resource/KT Simple", json: { title: KT6 lebar } }
+    expect_same: [status, headers.content-type, body]
+    db_check:
+      - { table: tabDocument Naming Rule, where: "document_type = 'KT Simple'" }
+
+  - name: "70000 digit"
+    request:
+      method: PUT
+      path: "/api/resource/Document Naming Rule/${r}"
+      json: { prefix_digits: 70000 }
+    expect_same: [status, body]
+
+  - name: "70000-digit name refused"
+    request: { method: POST, path: "/api/resource/KT Simple", json: { title: KT6 lebar } }
+    expect_same: [status, headers.content-type, body]
+    db_check:
+      - { table: tabDocument Naming Rule, where: "document_type = 'KT Simple'" }
+
+  - name: "0 digit"
+    request:
+      method: PUT
+      path: "/api/resource/Document Naming Rule/${r}"
+      json: { prefix_digits: 0 }
+    expect_same: [status, body]
+
+  - name: "name without leading zeros"
+    request: { method: POST, path: "/api/resource/KT Simple", json: { title: KT6 lebar } }
+    expect_same: [status, headers.content-type, body]
+    db_check:
+      - { table: tabDocument Naming Rule, where: "document_type = 'KT Simple'" }
+
+  - name: rule deleted
+    request:
+      method: POST
+      path: "/api/method/frappe.client.delete"
+      json: { doctype: Document Naming Rule, name: "${r}" }
+    expect_same: [status, headers.content-type, body]

@@ -1,26 +1,28 @@
-// Acceptance 4 M5 dua proses (docs/m5/decisions.md M5-D2 butir 4; docs/m5/plan.md bagian 3.2 S19 dan tabel spec
-// `desk-timeline-two`; timeline.md 7.3). A = Administrator di URL target, B = user_limited di URL proses kedua
-// (`secondBrowser`/`requireSecondProcess()`: oracle satu URL, Karat `KARAT_URL_B`), sehingga event timeline dan
-// notifikasi lintas proses lewat Redis `<db>|events` (M4-D10).
-// Tes 1 (aman di oracle hidup: dokumen `e2e-` KT Simple ber-nama hash; Comment, ToDo, dan Notification Log ikut
-// terhapus bersama dokumen lewat `delete_doc.py:delete_dynamic_links`):
-// - comment A lewat Quill muncul di timeline B tanpa reload (`docinfo_update` `comments` `add`,
+// Acceptance 4 M5 with two processes (docs/m5/decisions.md M5-D2 item 4; docs/m5/plan.md section 3.2 S19 and the spec
+// table `desk-timeline-two`; timeline.md 7.3). A = Administrator at the target URL, B = user_limited at the URL of the
+// second process (`secondBrowser`/`requireSecondProcess()`: the oracle has one URL, Karat `KARAT_URL_B`), so timeline
+// events and notifications cross processes through Redis `<db>|events` (M4-D10). Test 1 (safe on the live oracle:
+// `e2e-` documents of KT Simple with hash names; Comment, ToDo and Notification Log are deleted with the document
+// through `delete_doc.py:delete_dynamic_links`):
+// - A's comment through Quill appears in B's timeline without a reload (`docinfo_update` `comments` `add`,
 //   comment.py:Comment.notify_change);
-// - B mengetik `@` di kotak komentar: Quill mention memanggil `frappe.desk.search.get_names_for_mentions`
-//   (form/controls/text_editor.js get_mention_options, desk/search.py:564-600), daftar mention tampil, mention dipilih
-//   (mention diri sendiri: `make_notification_logs` tidak menulis Notification Log bila `for_user == from_user`), dan
-//   comment B muncul di timeline A tanpa reload;
-// - A meng-assign ke user_limited lewat dialog "Add to ToDo" (`frappe.desk.form.assign_to.add`): baris assignment di
-//   timeline B tanpa reload (`docinfo_update` `assignment_logs`), event `notification` ke B (Notification Log dari job
-//   `make_notification_logs`) menaikkan hitungan lonceng B (notifications.js setup_notification_listeners), ToDo Open;
-// - B menutup assignment-nya dari sidebar (`.complete-btn`, form/sidebar/assign_to.js close_assignment ->
-//   `frappe.desk.form.assign_to.close`): ToDo Closed dan baris "removed their assignment" di timeline A tanpa reload.
-// Tes 2 (lonceng): B membuka panel lonceng (`set_seen_value`, `trigger_indicator_hide`, `get_notification_logs`,
-// `get_events`; notifications.js on_open) lalu "Mark all as read" (`mark_all_as_read`). Langkah ini menulis
-// Notification Settings dan Notification Log user seed, jadi di oracle hidup hanya di run berpemulihan
+// - B types `@` in the comment box: Quill mention calls `frappe.desk.search.get_names_for_mentions`
+//   (form/controls/text_editor.js get_mention_options, desk/search.py:564-600), the mention list shows, a mention is
+//   chosen (a mention of oneself: `make_notification_logs` writes no Notification Log if `for_user == from_user`), and
+//   B's comment appears in A's timeline without a reload;
+// - A assigns to user_limited through the dialog "Add to ToDo" (`frappe.desk.form.assign_to.add`): the assignment row
+//   in B's timeline without a reload (`docinfo_update` `assignment_logs`), the `notification` event to B (Notification
+//   Log from the job `make_notification_logs`) raises the count on B's bell (notifications.js
+//   setup_notification_listeners), ToDo Open;
+// - B closes its assignment from the sidebar (`.complete-btn`, form/sidebar/assign_to.js close_assignment ->
+//   `frappe.desk.form.assign_to.close`): ToDo Closed and the row "removed their assignment" in A's timeline without a
+//   reload.
+// Test 2 (bell): B opens the bell panel (`set_seen_value`, `trigger_indicator_hide`, `get_notification_logs`,
+// `get_events`; notifications.js on_open) and then "Mark all as read" (`mark_all_as_read`). This step writes the
+// Notification Settings and Notification Logs of a seed user, so on the live oracle only in a run with a restore
 // (`requireRestoredRun()`, M5-D5 c).
-// OE (E2E_TARGET_KIND=oe) butuh `scripts/oracle-sandbox.sh socketio` dan `E2E_OE_SOCKETIO_PORT` (proksi socket.io
-// helpers.ts routeOeSocketIo, S24) karena timeline dan lonceng bergantung pada realtime.
+// OE (E2E_TARGET_KIND=oe) needs `scripts/oracle-sandbox.sh socketio` and `E2E_OE_SOCKETIO_PORT` (the socket.io proxy of
+// helpers.ts routeOeSocketIo, S24) because the timeline and the bell depend on realtime.
 import { expect, test, type Browser, type BrowserContext, type Page } from "@playwright/test";
 import {
   apiAs,
@@ -42,7 +44,8 @@ const DT = "KT Simple";
 const SLUG = "kt-simple";
 const LIMITED = USER_LIMITED.usr;
 
-// Dokumen yang dibuat spec ini (dihapus di afterAll lewat sesi Administrator) dan sesi yang ditutup sesudahnya.
+// Documents created by this spec (deleted in afterAll through the Administrator session) and the sessions closed after
+// that.
 const created: string[] = [];
 let admin: BrowserContext | undefined;
 const closers: (() => Promise<void>)[] = [];
@@ -56,7 +59,7 @@ test.afterAll(async () => {
   admin = undefined;
 });
 
-/** Konteks A (Administrator) di URL target; sesinya ditutup di afterAll sesudah dokumen dihapus. */
+/** Context A (Administrator) on the target URL; its session is closed in afterAll after the documents are deleted. */
 async function openA(browser: Browser): Promise<Page> {
   const context = await browser.newContext({ baseURL: baseUrlFor() });
   const page = await context.newPage();
@@ -69,7 +72,7 @@ async function openA(browser: Browser): Promise<Page> {
   return page;
 }
 
-/** Konteks B (user_limited) di proses kedua. */
+/** Context B (user_limited) on the second process. */
 async function openB(browser: Browser): Promise<Page> {
   const b = await secondBrowser(browser, USER_LIMITED);
   closers.unshift(b.close);
@@ -82,35 +85,35 @@ async function openForm(page: Page, name: string) {
   await page.waitForFunction(() => frappe?.realtime?.socket?.connected === true, null, { timeout: 20_000 });
 }
 
-/** Item timeline form yang terlihat (form/footer/base_timeline.js), tanpa baris tombol aksi. */
+/** Visible items of the form timeline (form/footer/base_timeline.js), without the row of action buttons. */
 function timeline(page: Page) {
   return page.locator(".new-timeline .timeline-items:not(.timeline-actions) > .timeline-item:visible");
 }
 
-/** Kirim komentar dari kotak komentar Quill yang sudah berisi teks; kembalikan status `add_comment`. */
+/** Sends the comment from the Quill comment box that already holds text; returns the `add_comment` status. */
 async function submitComment(page: Page): Promise<number> {
   const added = page.waitForResponse((r) => r.url().includes("frappe.desk.form.utils.add_comment"));
   await page.locator(".comment-box .btn-comment").click();
   return (await added).status();
 }
 
-/** Hitungan lonceng di boot (notifications.js update_count_badge menulis `frappe.boot.notification_unread_count`). */
+/** Bell count in the boot (notifications.js update_count_badge writes `frappe.boot.notification_unread_count`). */
 async function unreadCount(page: Page): Promise<number> {
   return page.evaluate(() => Number(frappe.boot.notification_unread_count || 0));
 }
 
-/** A meng-assign dokumen terbuka ke user_limited lewat dialog sidebar "Add to ToDo". */
+/** A assigns the open document to user_limited through the sidebar dialog "Add to ToDo". */
 async function assignToLimited(page: Page) {
   await page.locator(".form-sidebar .add-assignment-btn").first().click();
   await expect(page.locator(".modal:visible .modal-title")).toHaveText("Add to ToDo");
-  // `cur_dialog` baru diisi pada `shown.bs.modal` (ui/dialog.js), jadi dialog diambil dari AssignTo milik form.
+  // `cur_dialog` is only set at `shown.bs.modal` (ui/dialog.js), so the dialog is taken from the AssignTo of the form.
   await page.evaluate((u) => cur_frm.assign_to.assign_to.dialog.set_value("assign_to", [u]), LIMITED);
   const assigned = page.waitForResponse((r) => r.url().includes("frappe.desk.form.assign_to.add"));
   await page.locator(".modal:visible .modal-footer .btn-modal-primary").click();
   expect((await assigned).status()).toBe(200);
 }
 
-test("dua proses: comment, mention @, assign dengan notifikasi dan ToDo, assign_to.close", { tag: "@M5" }, async ({
+test("two processes: comment, @ mention, assign with notification and ToDo, assign_to.close", { tag: "@M5" }, async ({
   browser,
 }) => {
   test.setTimeout(120_000);
@@ -130,26 +133,26 @@ test("dua proses: comment, mention @, assign dengan notifikasi dan ToDo, assign_
   await openForm(pageA, name);
   await openForm(pageB, name);
 
-  await test.step("comment A lewat Quill muncul di timeline B tanpa reload", async () => {
-    const text = `e2e komentar A ${uniq}`;
+  await test.step("a comment by A through Quill appears in the timeline of B without a reload", async () => {
+    const text = `e2e comment A ${uniq}`;
     const editor = pageA.locator(".comment-box .ql-editor");
     await editor.click();
     await editor.fill(text);
     expect(await submitComment(pageA)).toBe(200);
     await eventually(() => expect(timeline(pageA).filter({ hasText: text })).toHaveCount(1), {
       timeout: 5000,
-      label: "timeline comment A di A",
+      label: "timeline comment A on A",
     });
     await eventually(() => expect(timeline(pageB).filter({ hasText: text })).toHaveCount(1), {
       timeout: 15_000,
-      label: "timeline comment A di B",
+      label: "timeline comment A on B",
     });
   });
 
-  await test.step("B mengetik @ di kotak komentar: get_names_for_mentions, pilih mention, comment muncul di A", async () => {
+  await test.step("B types @ in the comment box: get_names_for_mentions, pick the mention, the comment appears on A", async () => {
     const editor = pageB.locator(".comment-box .ql-editor");
     await editor.click();
-    // `source` mention di-debounce 300 ms (text_editor.js), jadi permintaan memuat istilah lengkap.
+    // The mention `source` is debounced by 300 ms (text_editor.js), so the request has the complete term.
     const searched = pageB.waitForResponse(
       (r) =>
         r.url().includes("frappe.desk.search.get_names_for_mentions") &&
@@ -169,24 +172,24 @@ test("dua proses: comment, mention @, assign dengan notifikasi dan ToDo, assign_
     expect(await submitComment(pageB)).toBe(200);
     await eventually(() => expect(timeline(pageA).filter({ hasText: text })).toHaveCount(1), {
       timeout: 15_000,
-      label: "timeline comment mention B di A",
+      label: "timeline comment mention B on A",
     });
     await expect(timeline(pageA).filter({ hasText: text })).toContainText("User Terbatas");
   });
 
-  await test.step("A meng-assign ke B: baris timeline dan notifikasi di B tanpa reload, ToDo Open", async () => {
+  await test.step("A assigns to B: timeline row and notification on B without a reload, ToDo Open", async () => {
     const before = await unreadCount(pageB);
     await assignToLimited(pageA);
     await expect(pageA.locator(".form-sidebar .assignments .avatar").first()).toBeVisible();
     await eventually(() => expect(timeline(pageB).filter({ hasText: /assigned/i })).not.toHaveCount(0), {
       timeout: 15_000,
-      label: "timeline assignment di B",
+      label: "timeline assignment on B",
     });
-    // Notification Log dibuat job `make_notification_logs` (assign_to.py notify_assignment ->
-    // enqueue_create_notification); `after_insert` mengirim `notification` ke user B.
+    // The Notification Log is created by the job `make_notification_logs` (assign_to.py notify_assignment ->
+    // enqueue_create_notification); `after_insert` sends `notification` to user B.
     await eventually(async () => expect(await unreadCount(pageB)).toBeGreaterThan(before), {
       timeout: 20_000,
-      label: "notifikasi assignment di B",
+      label: "assignment notification on B",
     });
     await expect(pageB.locator(".notification-count").first()).not.toHaveClass(/hidden/);
     const todo = await apiA.call("frappe.client.get_list", {
@@ -197,9 +200,9 @@ test("dua proses: comment, mention @, assign dengan notifikasi dan ToDo, assign_
     expect((await todo.json()).message).toEqual([{ allocated_to: LIMITED, status: "Open" }]);
   });
 
-  await test.step("B menutup assignment-nya dari sidebar (assign_to.close): ToDo Closed, baris di timeline A", async () => {
-    // Sidebar assignment B tidak diperbarui lewat realtime (docinfo `assignments` hanya dari getdoc), jadi form B
-    // dimuat ulang lebih dulu.
+  await test.step("B closes its assignment from the sidebar (assign_to.close): ToDo Closed, row in the timeline of A", async () => {
+    // B's assignment sidebar is not updated through realtime (docinfo `assignments` comes only from getdoc), so B's
+    // form is reloaded first.
     await openForm(pageB, name);
     const row = pageB.locator(`.form-sidebar .assignments .dialog-assignment-row[data-user="${LIMITED}"]`);
     await expect(row).toBeVisible();
@@ -209,7 +212,7 @@ test("dua proses: comment, mention @, assign dengan notifikasi dan ToDo, assign_
     await expect(row).toHaveCount(0);
     await eventually(() => expect(timeline(pageA).filter({ hasText: /removed their assignment/ })).toHaveCount(1), {
       timeout: 15_000,
-      label: "timeline assignment close di A",
+      label: "timeline assignment close on A",
     });
     const todo = await apiB.call("frappe.client.get_list", {
       doctype: "ToDo",
@@ -223,10 +226,10 @@ test("dua proses: comment, mention @, assign dengan notifikasi dan ToDo, assign_
   expect(errorsB).toEqual([]);
 });
 
-test("lonceng B: panel notifikasi (set_seen_value, trigger_indicator_hide, get_events) dan mark all as read", {
+test("bell of B: notification panel (set_seen_value, trigger_indicator_hide, get_events) and mark all as read", {
   tag: "@M5",
 }, async ({ browser }) => {
-  requireRestoredRun("lonceng dan mark_all_as_read menulis Notification Settings/Log user seed (M5-D5 c)");
+  requireRestoredRun("the bell and mark_all_as_read write Notification Settings/Log of a seed user (M5-D5 c)");
   test.setTimeout(120_000);
   const uniq = `${Date.now()}`;
   const pageA = await openA(browser);
@@ -244,17 +247,17 @@ test("lonceng B: panel notifikasi (set_seen_value, trigger_indicator_hide, get_e
   await openForm(pageA, name);
   await openForm(pageB, name);
 
-  await test.step("assign dari A menaikkan hitungan lonceng B lewat event notification", async () => {
+  await test.step("an assign by A raises the bell count of B through the notification event", async () => {
     const before = await unreadCount(pageB);
     await assignToLimited(pageA);
     await eventually(async () => expect(await unreadCount(pageB)).toBeGreaterThan(before), {
       timeout: 20_000,
-      label: "notifikasi assignment di B (lonceng)",
+      label: "assignment notification on B (bell)",
     });
     await expect(pageB.locator(".notification-count").first()).not.toHaveClass(/hidden/);
   });
 
-  await test.step("B membuka panel lonceng: set_seen_value, trigger_indicator_hide, get_events, item unread", async () => {
+  await test.step("B opens the bell panel: set_seen_value, trigger_indicator_hide, get_events, unread item", async () => {
     const seen = pageB.waitForResponse((r) =>
       r.url().includes("frappe.desk.doctype.notification_settings.notification_settings.set_seen_value"),
     );
@@ -277,7 +280,7 @@ test("lonceng B: panel notifikasi (set_seen_value, trigger_indicator_hide, get_e
     expect((await settings.json()).message).toEqual({ seen: 1 });
   });
 
-  await test.step("Mark all as read: hitungan lonceng hilang, Notification Log dibaca", async () => {
+  await test.step("Mark all as read: the bell count disappears, the Notification Log is read", async () => {
     const marked = pageB.waitForResponse((r) =>
       r.url().includes("frappe.desk.doctype.notification_log.notification_log.mark_all_as_read"),
     );

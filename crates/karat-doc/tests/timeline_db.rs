@@ -1,11 +1,11 @@
-//! Uji DB timeline I (M5 S14, `docs/m5/plan.md` bagian 3.2 S14 syarat selesai): alur assign -> ToDo -> Comment ->
-//! `_assign` -> job notifikasi dalam satu transaksi (`frappe/desk/form/assign_to.py:_add`,
+//! DB tests of timeline I (M5 S14, `docs/m5/plan.md` section 3.2 S14 completion criteria): the flow assign -> ToDo ->
+//! Comment -> `_assign` -> notification job in one transaction (`frappe/desk/form/assign_to.py:_add`,
 //! `frappe/desk/doctype/todo/todo.py:ToDo.on_update`, `notification_log.py:enqueue_create_notification` ->
-//! `make_notification_logs` sesudah commit), rollback membuang job, dan Notification Log `Share` dari
-//! `frappe/share.py:add_docshare`. Job dijalankan lewat antrean Inline `karat_jobs::testing::drain` (Ctx job baru,
-//! transaksi baru, seperti worker upstream), jadi data uji di-commit lalu dibersihkan dengan SQL mentah di akhir.
-//! Nama dokumen uji unik per uji (aturan A9, K-M5-9: tidak ada kunci cache bersama yang diisi dari transaksi yang
-//! belum commit).
+//! `make_notification_logs` after commit), a rollback drops the job, and the `Share` Notification Log from
+//! `frappe/share.py:add_docshare`. Jobs run through the Inline queue `karat_jobs::testing::drain` (a new job Ctx, a new
+//! transaction, like the upstream worker), so the test data is committed and then cleaned up with raw SQL at the end.
+//! Test document names are unique per test (rule A9, K-M5-9: no shared cache key is filled from a transaction that is
+//! not committed yet).
 //!
 //! ```sh
 //! KARAT_DB=karat_m5s14 KARAT_SITES_DIR=var/sites-karat_m5s14 scripts/karat-env.sh
@@ -22,10 +22,11 @@ use serde_json::{Map, Value as Json, json};
 use std::path::PathBuf;
 use std::sync::Arc;
 
-/// Uji di file ini berjalan berurutan: semuanya meng-commit dokumen uji lalu membersihkannya dengan `DELETE ... IN
-/// (SELECT ...)` atas `tabVersion`/`tabToDo`, dan `update_in_reference` membaca ToDo `FOR UPDATE`; gap lock
-/// antartransaksi serentak berakhir 1213 (deadlock) atau 1020 (record has changed). Pola `child_db.rs:serial`: setiap
-/// uji memakai runtime tokio di thread-nya sendiri, jadi menunggu kunci std tidak memblokir pemegangnya.
+/// The tests in this file run in order: all of them commit test documents and then clean them up with
+/// `DELETE ... IN (SELECT ...)` on `tabVersion`/`tabToDo`, and `update_in_reference` reads ToDo `FOR UPDATE`; gap locks
+/// between concurrent transactions end in 1213 (deadlock) or 1020 (record has changed). The pattern of
+/// `child_db.rs:serial`: every test uses a tokio runtime on its own thread, so waiting for the std lock does not block
+/// its holder.
 static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 fn serial() -> std::sync::MutexGuard<'static, ()> {
@@ -71,7 +72,7 @@ macro_rules! db_ctx {
         match ctx().await {
             Some(c) => c,
             None => {
-                eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+                eprintln!("KARAT_TEST_SITES is not set, skipped");
                 return;
             }
         }
@@ -99,7 +100,7 @@ async fn rows(ctx: &mut Ctx, sql: &str, p: &[Value]) -> Vec<karat_db::Row> {
     karat_db::sql(&mut ctx.db, sql, p).await.unwrap()
 }
 
-/// Hapus semua jejak dokumen uji (SQL mentah, lalu commit).
+/// Delete all traces of the test documents (raw SQL, then commit).
 async fn cleanup(ctx: &mut Ctx, name: &str) {
     let p = [Value::from(name)];
     for sql in [
@@ -118,10 +119,10 @@ async fn cleanup(ctx: &mut Ctx, name: &str) {
     ctx.db.commit_and_chain().await.unwrap();
 }
 
-/// Syarat selesai S14: assign -> ToDo -> Comment `Assigned` -> `_assign` di transaksi yang sama; job notifikasi baru
-/// berjalan sesudah commit dan membuat Notification Log `Assignment` untuk assignee (email = name).
+/// S14 completion criteria: assign -> ToDo -> `Assigned` Comment -> `_assign` in the same transaction; the notification
+/// job only runs after the commit and creates the `Assignment` Notification Log for the assignee (email = name).
 #[tokio::test]
-async fn assign_todo_comment_assign_job_satu_transaksi() {
+async fn assign_todo_comment_assign_job_in_one_transaction() {
     let _serial = serial();
     let mut ctx = db_ctx!();
     let title = uniq("assign");
@@ -136,7 +137,7 @@ async fn assign_todo_comment_assign_job_satu_transaksi() {
         .unwrap();
     assert_eq!(out.len(), 1);
     assert_eq!(out[0]["owner"], json!("user_limited@example.com"));
-    // T-14: deskripsi kosong diganti di args.
+    // T-14: an empty description is replaced in args.
     assert_eq!(
         args["description"],
         json!(format!("Assignment for KT Simple {name}"))
@@ -183,7 +184,7 @@ async fn assign_todo_comment_assign_job_satu_transaksi() {
         assign[0].get("_assign"),
         Some(&Value::from("[\"user_limited@example.com\"]"))
     );
-    // Sebelum commit tidak ada job yang berjalan dan Notification Log belum ada.
+    // Before the commit no job has run and the Notification Log does not exist yet.
     let nl = "SELECT `type`, `for_user`, `from_user`, `subject`, `email_content`, `app` FROM `tabNotification Log` WHERE `document_name` = ?";
     assert!(rows(&mut ctx, nl, &p).await.is_empty());
     ctx.db.commit_and_chain().await.unwrap();
@@ -220,9 +221,9 @@ async fn assign_todo_comment_assign_job_satu_transaksi() {
     cleanup(&mut ctx, &name).await;
 }
 
-/// Rollback membuang job after-commit (`frappe.db.after_commit` tidak pernah dipanggil): tanpa Notification Log.
+/// A rollback drops the after-commit job (`frappe.db.after_commit` is never called): no Notification Log.
 #[tokio::test]
-async fn assign_rollback_tanpa_job() {
+async fn assign_rollback_without_job() {
     let _serial = serial();
     let mut ctx = db_ctx!();
     let name = insert_simple(&mut ctx, &uniq("rollback")).await;
@@ -260,10 +261,36 @@ async fn assign_rollback_tanpa_job() {
     cleanup(&mut ctx, &name).await;
 }
 
-/// `add_docshare(..., notify=1)`: DocShare, Comment `Shared` (fullname owner), dan Notification Log `Share` sesudah
-/// commit; `set_docshare_permission` read 0 menghapus share dan menulis Comment `Unshared`.
+/// `enqueue_create_notification` queues nothing while an app is being installed (`frappe.flags.in_install`).
 #[tokio::test]
-async fn share_notify_lalu_unshare() {
+async fn install_queues_no_notification() {
+    let _serial = serial();
+    let mut ctx = db_ctx!();
+    let name = insert_simple(&mut ctx, &uniq("install")).await;
+    let users = ["user_perm@example.com".to_owned()];
+    let doc = json!({
+        "type": "Alert",
+        "document_type": "KT Simple",
+        "document_name": name,
+        "subject": "install",
+        "from_user": "Administrator",
+    });
+    for (in_install, jobs) in [(Some("frappe".to_owned()), 0), (None, 1)] {
+        ctx.flags.in_install = in_install;
+        karat_doc::collab::notification::enqueue_create_notification(&mut ctx, &users, &doc)
+            .await
+            .unwrap();
+        ctx.flags.in_install = None;
+        ctx.db.commit_and_chain().await.unwrap();
+        assert_eq!(karat_jobs::testing::drain(&mut ctx).await.unwrap(), jobs);
+    }
+    cleanup(&mut ctx, &name).await;
+}
+
+/// `add_docshare(..., notify=1)`: DocShare, the `Shared` Comment (fullname of the owner), and the `Share` Notification
+/// Log after the commit; `set_docshare_permission` read 0 deletes the share and writes an `Unshared` Comment.
+#[tokio::test]
+async fn share_notify_then_unshare() {
     let _serial = serial();
     let mut ctx = db_ctx!();
     let title = uniq("share");

@@ -1,0 +1,143 @@
+# FR-JOB-4 (M6 S12): emails from the work of a logged-in user: welcome (`user.py:send_welcome_mail_to_user`,
+# also with an Email Template), Security Alert (`set_new_password`, `impersonate`), and the assignment Notification Log
+# (`notification_log.py:send_notification_email`). An email without `now` is only queued; the scenario sends it with
+# `send_now` so that its content is compared.
+# reset: writes Email Account, Email Queue, Email Template, User, ToDo, Notification Log, Sessions, Singles.
+name: write/email/user_mails
+as: Administrator
+milestone: M6
+isolation: reset
+headers:
+  Accept: application/json
+  Origin: "${origin}"
+  X-Requested-With: XMLHttpRequest
+vars:
+  terakhir: frappe.client.get_list
+  kirim: frappe.email.doctype.email_queue.email_queue.send_now
+steps:
+  - name: outgoing account
+    request:
+      method: POST
+      path: /api/method/frappe.client.insert
+      json:
+        doc:
+          doctype: Email Account
+          email_account_name: KT S12
+          email_id: kt-s12@example.com
+          enable_outgoing: 1
+          default_outgoing: 1
+          password: "Karat#Sink1"
+          smtp_server: "${smtp_host}"
+          smtp_port: "${smtp_port}"
+          always_bcc: arsip-s12@example.com
+          footer: "<p>Kaki akun</p>"
+    expect_same: [status]
+
+  - name: new User gets a welcome email
+    request:
+      method: POST
+      path: /api/method/frappe.client.insert
+      json: { doc: { doctype: User, email: kt-s12-baru@example.com, first_name: Baru, last_name: "S & 12", send_welcome_email: 1 } }
+    expect_mail: { count: 2, settle_ms: 3000 }
+    expect_same: [status, "body._server_messages", mail]
+    db_check:
+      - { table: tabEmail Queue, columns: [status, retry, error, sender, priority, redact_message_after_send] }
+
+  - name: queue content is masked after it is sent
+    request:
+      method: POST
+      path: "/api/method/${terakhir}"
+      json: { doctype: Email Queue, fields: [name, status, sender, message], limit_page_length: 5 }
+    expect_same: [status, "body.message.$len", "body.message[0].status", "body.message[0].sender"]
+
+  - name: welcome Email Template
+    request:
+      method: POST
+      path: /api/method/frappe.client.insert
+      json:
+        doc:
+          doctype: Email Template
+          name: KT S12 Selamat Datang
+          subject: "Halo {{ first_name }}"
+          use_html: 1
+          response_html: "<p>Selamat datang, {{ user }}. Buka <a href=\"{{ link }}\">tautan ini</a>.</p>"
+    expect_same: [status, "body.message.name"]
+
+  - name: set in System Settings
+    request:
+      method: POST
+      path: /api/method/frappe.client.set_value
+      json: { doctype: System Settings, name: System Settings, fieldname: welcome_email_template, value: KT S12 Selamat Datang }
+    expect_same: [status]
+
+  - name: new User with the template
+    request:
+      method: POST
+      path: /api/method/frappe.client.insert
+      json: { doc: { doctype: User, email: kt-s12-templat@example.com, first_name: Templat, send_welcome_email: 1 } }
+    expect_mail: { count: 2, settle_ms: 3000 }
+    expect_same: [status, "body._server_messages", mail]
+
+  - name: password changed by another user
+    request:
+      method: POST
+      path: /api/method/frappe.core.doctype.user.user.change_password
+      form: { user: user_perm@example.com, new_password: "S12-Ganti#Kuat-84k" }
+    expect_mail: { count: 0 }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabEmail Queue, columns: [status, retry, error, sender, priority] }
+
+  - name: Security Alert queue
+    request:
+      method: POST
+      path: "/api/method/${terakhir}"
+      json: { doctype: Email Queue, filters: { status: Not Sent }, fields: [name] }
+    expect_same: [status, "body.message.$len"]
+    capture:
+      waspada: { path: "body.message[0].name" }
+
+  - name: Security Alert sent
+    request:
+      method: POST
+      path: "/api/method/${kirim}"
+      json: { name: "${waspada}" }
+    expect_mail: { count: 2 }
+    expect_same: [status, body, mail]
+
+  - name: assignment
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.assign_to.add
+      form: { doctype: KT Timeline, name: kt5-timeline-2, assign_to: ["user_sysmgr@example.com"], description: "<p>Tolong <b>cek</b></p>" }
+    expect_mail: { count: 0 }
+    expect_same: [status]
+    db_check:
+      - { table: tabEmail Queue, columns: [status, retry, error, sender, priority], settle: 5000 }
+
+  - name: assignment queue
+    request:
+      method: POST
+      path: "/api/method/${terakhir}"
+      json: { doctype: Email Queue, filters: { status: Not Sent }, fields: [name] }
+    expect_same: [status, "body.message.$len"]
+    capture:
+      tugas: { path: "body.message[0].name" }
+
+  - name: assignment email sent
+    request:
+      method: POST
+      path: "/api/method/${kirim}"
+      json: { name: "${tugas}" }
+    expect_mail: { count: 2 }
+    expect_same: [status, body, mail]
+
+  - name: impersonate
+    request:
+      method: POST
+      path: /api/method/frappe.core.doctype.user.user.impersonate
+      form: { user: user_perm@example.com, reason: "Uji S12" }
+    expect_mail: { count: 0 }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabEmail Queue, columns: [status, retry, error, sender, priority], settle: 5000 }

@@ -1,47 +1,48 @@
-# Paging /api/resource: limit_start + limit_page_length (api/v1.py:document_list, qb_query.DatabaseQuery.execute
-# limit_start/limit_page_length/start/page_length), alias start/page_length dibuang get_newargs frappe.client.get_list.
+# Paging of /api/resource: limit_start + limit_page_length (api/v1.py:document_list, qb_query.DatabaseQuery.execute
+# limit_start/limit_page_length/start/page_length), the aliases start/page_length are dropped by get_newargs of
+# frappe.client.get_list.
 name: read/paging/v1_resource
 as: Administrator
 milestone: M2
 headers:
   Accept: application/json
 steps:
-  - name: halaman 1
+  - name: page 1
     request:
       method: GET
       path: /api/resource/KT%20Simple
       query: { fields: '["name"]', filters: '[["name","like","kt-m2-0%"]]', order_by: name asc, limit_start: "0", limit_page_length: "4" }
     expect_same: [status, raw]
 
-  - name: halaman 2
+  - name: page 2
     request:
       method: GET
       path: /api/resource/KT%20Simple
       query: { fields: '["name"]', filters: '[["name","like","kt-m2-0%"]]', order_by: name asc, limit_start: "4", limit_page_length: "4" }
     expect_same: [status, raw]
 
-  - name: halaman terakhir parsial
+  - name: last partial page
     request:
       method: GET
       path: /api/resource/KT%20Simple
       query: { fields: '["name"]', filters: '[["name","like","kt-m2-0%"]]', order_by: name asc, limit_start: "8", limit_page_length: "4" }
     expect_same: [status, raw]
 
-  - name: di luar akhir
+  - name: past the end
     request:
       method: GET
       path: /api/resource/KT%20Simple
       query: { fields: '["name"]', filters: '[["name","like","kt-m2-0%"]]', order_by: name asc, limit_start: "20", limit_page_length: "4" }
     expect_same: [status, raw]
 
-  - name: start dan page_length dibuang
+  - name: start and page_length dropped
     request:
       method: GET
       path: /api/resource/KT%20Simple
       query: { fields: '["name"]', filters: '[["name","like","kt-m2-0%"]]', order_by: name asc, start: "3", page_length: "2", limit: "3" }
     expect_same: [status, raw]
 
-  - name: JSON limit_start angka
+  - name: JSON limit_start number
     request:
       method: QUERY
       path: /api/resource/KT%20Simple

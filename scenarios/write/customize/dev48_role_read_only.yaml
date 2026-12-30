@@ -1,0 +1,188 @@
+# DEV-48 against the OE (C-M5-2 #8): a role that was given only `read` on Customize Form through
+# `permission_manager.add` (Custom DocPerm) runs the write methods of Customize Form. Upstream
+# `handler.py:run_doc_method` checks only `read`: `trim_table` DROPs orphaned columns, `reset_layout` deletes the
+# Property Setter `field_order`, and `save_customization` runs (200); only the steps that delete or insert a Property
+# Setter document are held by the permission of that DocType (403). Karat gives 403 on Customize Form before the first
+# step for all four (`custom/customize_form.rs:require_write`). `fetch_to_customize` is the same on both sides. The DB
+# content differs because of DEV-48, so dbdiff is turned off with that reference; the reset restores everything.
+name: write/customize/dev48_role_read_only
+milestone: M6
+isolation: reset
+ddl: true
+db_diff: { mode: "off", deviation: DEV-48 }
+full_dbdiff:
+  isolate: DEV-48
+  reason: >-
+    steps with DEV-48 are refused by Karat before writing, while the oracle writes a Property Setter; that row and
+    the record of its deletion are stored in tabProperty Setter, tabDeleted Document, and tabComment
+headers:
+  Accept: "application/json"
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+  Origin: "${origin}"
+steps:
+  - name: before the permission is granted
+    request:
+      method: POST
+      path: "/api/method/run_doc_method"
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001" }
+      form:
+        docs: { doctype: Customize Form, name: Customize Form, __unsaved: 1, doc_type: KT Public }
+        method: fetch_to_customize
+    expect_same: [status, headers.content-type, body]
+
+  - name: role KT User gets read on Customize Form
+    request:
+      method: POST
+      path: "/api/method/frappe.core.page.permission_manager.permission_manager.add"
+      headers: { Authorization: "token ktsysmgrkey0001:ktsysmgrsec0001" }
+      json: { parent: Customize Form, role: KT User, permlevel: 0 }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabCustom DocPerm, where: "parent = 'Customize Form'" }
+
+  - name: Property Setter owned by System Manager
+    request:
+      method: POST
+      path: "/api/resource/Property Setter"
+      headers: { Authorization: "token ktsysmgrkey0001:ktsysmgrsec0001" }
+      json:
+        doctype_or_field: DocField
+        doc_type: KT Public
+        field_name: title
+        property: label
+        property_type: Data
+        value: KT6 Judul
+    expect_same: [status, body]
+
+  - name: Custom Field that will be orphaned
+    request:
+      method: POST
+      path: "/api/resource/Custom Field"
+      headers: { Authorization: "token ktsysmgrkey0001:ktsysmgrsec0001" }
+      json: { dt: KT Public, fieldname: kt6_yatim, label: Yatim, fieldtype: Data, insert_after: title }
+    expect_same: [status, body]
+
+  - name: "Custom Field deleted, column left behind"
+    request:
+      method: DELETE
+      path: "/api/resource/Custom Field/KT Public-kt6_yatim"
+      headers: { Authorization: "token ktsysmgrkey0001:ktsysmgrsec0001" }
+    expect_same: [status, body]
+
+  - name: field order owned by System Manager
+    request:
+      method: POST
+      path: "/api/resource/Property Setter"
+      headers: { Authorization: "token ktsysmgrkey0001:ktsysmgrsec0001" }
+      json:
+        doctype_or_field: DocType
+        doc_type: KT Public
+        property: field_order
+        property_type: Data
+        value: "[\"title\", \"body\"]"
+    expect_same: [status, body]
+
+  - name: document with an orphaned column
+    request:
+      method: POST
+      path: "/api/resource/KT Public"
+      headers: { Authorization: "token ktsysmgrkey0001:ktsysmgrsec0001" }
+      json: { title: KT6 kolom }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabKT Public, where: "title = 'KT6 kolom'" }
+
+  - name: fetch_to_customize with read
+    request:
+      method: POST
+      path: "/api/method/run_doc_method"
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001" }
+      form:
+        docs: { doctype: Customize Form, name: Customize Form, __unsaved: 1, doc_type: KT Public }
+        method: fetch_to_customize
+    expect_same: [status, headers.content-type, body]
+    capture:
+      d: "body.docs[0]"
+
+  - name: "trim_table (DEV-48)"
+    request:
+      method: POST
+      path: "/api/method/run_doc_method"
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001" }
+      form: { docs: "${d}", method: trim_table }
+    expect_same: [status, headers.content-type, body]
+    db_check:
+      - { table: tabKT Public, where: "title = 'KT6 kolom'" }
+    deviation: DEV-48
+
+  - name: "reset_to_defaults (DEV-48)"
+    request:
+      method: POST
+      path: "/api/method/run_doc_method"
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001" }
+      form: { docs: "${d}", method: reset_to_defaults }
+    expect_same: [status, headers.content-type, body]
+    db_check:
+      - { table: tabProperty Setter, where: "doc_type = 'KT Public'" }
+    deviation: DEV-48
+
+  - name: "save_customization (DEV-48)"
+    request:
+      method: POST
+      path: "/api/method/run_doc_method"
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001" }
+      form: { docs: "${d}", method: save_customization }
+    expect_same: [status, headers.content-type, body]
+    db_check:
+      - { table: tabProperty Setter, where: "doc_type = 'KT Public'" }
+    deviation: DEV-48
+
+  - name: label Property Setter deleted by System Manager
+    request:
+      method: DELETE
+      path: "/api/resource/Property Setter/KT Public-title-label"
+      headers: { Authorization: "token ktsysmgrkey0001:ktsysmgrsec0001" }
+    expect_same: [status, body]
+
+  - name: "save_customization that needs a new Property Setter (DEV-48)"
+    request:
+      method: POST
+      path: "/api/method/run_doc_method"
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001" }
+      form: { docs: "${d}", method: save_customization }
+    expect_same: [status, headers.content-type, body]
+    db_check:
+      - { table: tabProperty Setter, where: "doc_type = 'KT Public'" }
+    deviation: DEV-48
+
+  - name: "reset_layout (DEV-48)"
+    request:
+      method: POST
+      path: "/api/method/run_doc_method"
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001" }
+      form: { docs: "${d}", method: reset_layout }
+    expect_same: [status, headers.content-type, body]
+    db_check:
+      - { table: tabProperty Setter, where: "doc_type = 'KT Public'" }
+    deviation: DEV-48
+
+  - name: fetch_to_customize of a core DocType rejected
+    request:
+      method: POST
+      path: "/api/method/run_doc_method"
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001" }
+      form:
+        docs: { doctype: Customize Form, name: Customize Form, __unsaved: 1, doc_type: DocType }
+        method: fetch_to_customize
+    expect_same: [status, headers.content-type, body]
+
+  # In the oracle the column was already dropped by the DEV-48 trim_table step; in Karat only here, so the final schema
+  # of both sides is the same.
+  - name: orphaned column dropped by System Manager
+    request:
+      method: POST
+      path: "/api/method/run_doc_method"
+      headers: { Authorization: "token ktsysmgrkey0001:ktsysmgrsec0001" }
+      form: { docs: "${d}", method: trim_table }
+    expect_same: [status, headers.content-type]

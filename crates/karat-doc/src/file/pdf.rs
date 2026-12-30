@@ -1,31 +1,32 @@
-//! `utils/pdf.py:pdf_contains_js` (486-541) tanpa pypdf (U5 b, DEV-36): pemindai token PDF minimal. Kunci `/JS`
-//! di objek mana pun di luar string dan stream dianggap JavaScript; token nama didekode `#xx` dulu seperti
+//! `utils/pdf.py:pdf_contains_js` (486-541) without pypdf (U5 b, DEV-36): a minimal PDF token scanner. A `/JS` key
+//! in any object outside strings and streams counts as JavaScript; name tokens are first `#xx`-decoded like
 //! `pypdf.generic.NameObject.unnumber` (`/J#53`, `/#4AS` = `/JS`, review G2 C-3).
 //!
-//! Object stream (`/Type /ObjStm`, PDF 1.5+; K-G3-1, review G3 B-4): pypdf me-resolve objek di dalamnya lewat
-//! `_reader.py:_get_object_from_stream` → `StreamObject.get_data` → `filters.py:decode_stream_data`, jadi isinya
-//! didekode menurut `/Filter` lalu dipindai dengan pemindai yang sama. Filter yang didekode seperti pypdf 6.21.4
-//! (container oracle): tanpa filter, `FlateDecode`/`Fl` (termasuk `/DecodeParms` predictor TIFF 2 dan PNG 10-15),
-//! `ASCIIHexDecode`/`AHx`, `ASCII85Decode`/`A85`, `RunLengthDecode`/`RL`, `LZWDecode`/`LZW`, `/Crypt` tanpa
-//! `/Name`/`/Type` (identitas), `DCTDecode`/`DCT` dan `JPXDecode` (identitas di pypdf), dalam rantai sampai 16
-//! filter. Batas keluaran dan kerja mengikuti `pypdf/_configuration.py:Configuration` (lihat konstanta) dan
-//! dilaporkan sebagai `pypdf.errors.LimitReachedError` (anti bom dekompresi, perilaku pypdf). Filter lain
-//! (`CCITTFaxDecode`, `JBIG2Decode`, `BrotliDecode`, nama tak dikenal), data yang gagal didekode, dan kamus object
-//! stream yang tidak bisa dibaca dianggap memuat JavaScript (fail-closed, DEV-36): setiap token nama `/ObjStm` di
-//! luar string dan stream harus cocok dengan satu object stream yang berhasil didekode dan dipindai.
+//! Object streams (`/Type /ObjStm`, PDF 1.5+; K-G3-1, review G3 B-4): pypdf resolves the objects inside them
+//! through `_reader.py:_get_object_from_stream` → `StreamObject.get_data` → `filters.py:decode_stream_data`, so
+//! their contents are decoded by `/Filter` and then scanned with the same scanner. Filters decoded like pypdf
+//! 6.21.4 (oracle container): no filter, `FlateDecode`/`Fl` (including `/DecodeParms` with predictor TIFF 2 and PNG
+//! 10-15), `ASCIIHexDecode`/`AHx`, `ASCII85Decode`/`A85`, `RunLengthDecode`/`RL`, `LZWDecode`/`LZW`, `/Crypt`
+//! without `/Name`/`/Type` (identity), `DCTDecode`/`DCT` and `JPXDecode` (identity in pypdf), in chains of up to 16
+//! filters. The output and work limits follow `pypdf/_configuration.py:Configuration` (see the constants) and are
+//! reported as `pypdf.errors.LimitReachedError` (against decompression bombs, pypdf behaviour). Other filters
+//! (`CCITTFaxDecode`, `JBIG2Decode`, `BrotliDecode`, unknown names), data that fails to decode, and an object
+//! stream dictionary that cannot be read count as containing JavaScript (fail-closed, DEV-36): every `/ObjStm` name
+//! token outside strings and streams must match one object stream that was decoded and scanned.
 //!
-//! Beda lain dari pypdf (DEV-36): pemindai tidak mengikuti xref, jadi objek (dan object stream) yang tidak terjangkau
-//! dari `/Root` atau halaman ikut dipindai; pengecualian `/Parent` tidak berlaku; PDF terenkripsi tidak dikenali;
-//! xref stream (`/Type /XRef`) tidak didekode. Karena pypdf membaca objek di offset xref, struktur yang bisa
-//! menyembunyikan objek dari pemindaian linear (string tak tertutup, `stream` di luar objek, kepala objek `n g obj` di
-//! dalam data stream/komentar/string, `/Type` stream tak langsung, kata kunci objek/stream di isi object stream)
-//! dijawab fail-closed (review G4 B-1; rincian di [`scan`]). Pemindaian linear terhadap ukuran berkas (review G4 B-2).
-//! Pemindai per objek dari xref tetap rencana M7 (`docs/m4/interfaces.md` bagian 14).
+//! Other differences from pypdf (DEV-36): the scanner does not follow the xref, so objects (and object streams)
+//! that are not reachable from `/Root` or a page are scanned too; the `/Parent` exception does not apply; encrypted
+//! PDFs are not recognised; xref streams (`/Type /XRef`) are not decoded. Because pypdf reads objects at xref
+//! offsets, structures that can hide objects from a linear scan (an unclosed string, `stream` outside an object, an
+//! object header `n g obj` inside stream data/comments/strings, an indirect `/Type` of a stream, object/stream
+//! keywords in the contents of an object stream) are answered fail-closed (review G4 B-1; details in [`scan`]). The
+//! scan is linear in the size of the file (review G4 B-2). A scanner per object from the xref remains an M7 plan
+//! (`docs/m4/interfaces.md` section 14).
 
 use karat_core::{ExcType, FrappeError, FrappeResult};
 
-/// `Configuration.zlib_maximum_output_length` (`pypdf/_configuration.py`, pypdf 6.21.4 di container oracle; juga
-/// `filters.py:ZLIB_MAX_OUTPUT_LENGTH`): keluaran `FlateDecode` per stream.
+/// `Configuration.zlib_maximum_output_length` (`pypdf/_configuration.py`, pypdf 6.21.4 in the oracle container;
+/// also `filters.py:ZLIB_MAX_OUTPUT_LENGTH`): `FlateDecode` output per stream.
 const ZLIB_MAXIMUM_OUTPUT_LENGTH: usize = 75_000_000;
 /// `Configuration.lzw_maximum_output_length` (`_codecs/_codecs.py:LzwCodec.max_output_length`).
 const LZW_MAXIMUM_OUTPUT_LENGTH: usize = 75_000_000;
@@ -34,30 +35,30 @@ const RUN_LENGTH_MAXIMUM_OUTPUT_LENGTH: usize = 75_000_000;
 /// `Configuration.stream_filters_maximum_length` (`filters.py:decode_stream_data`).
 const STREAM_FILTERS_MAXIMUM_LENGTH: usize = 16;
 /// `Configuration.stream_decoding_work_maximum_length` (`filters.py:decode_stream_data._check_decoding_work`):
-/// jumlah panjang masukan dan keluaran setiap filter dalam satu stream.
+/// the sum of the input and output lengths of every filter in one stream.
 const STREAM_DECODING_WORK_MAXIMUM_LENGTH: usize = 300_000_000;
 /// `Configuration.flate_maximum_columns` (`FlateDecode._get_parameters`).
 const FLATE_MAXIMUM_COLUMNS: i64 = 250_000;
 /// `Configuration.flate_maximum_row_length` (`FlateDecode.decode`).
 const FLATE_MAXIMUM_ROW_LENGTH: i64 = 4_000_000;
-/// `filters.py:decompress` `max_tail_cut_off_bytes`: zlib gagal → potong ekor 1..8 byte lalu coba lagi.
+/// `filters.py:decompress` `max_tail_cut_off_bytes`: zlib fails → cut a tail of 1..8 bytes and try again.
 const ZLIB_MAX_TAIL_CUT_OFF: usize = 8;
 
 /// `pypdf/_utils.py:WHITESPACES_AS_BYTES`.
 const PDF_WS: &[u8] = b"\x00\t\n\x0c\r ";
 
-/// Kegagalan dekode object stream.
+/// Failure to decode an object stream.
 #[derive(Debug, PartialEq, Eq)]
 enum Fail {
-    /// `pypdf.errors.LimitReachedError` (pesan pypdf).
+    /// `pypdf.errors.LimitReachedError` (pypdf message).
     Limit(String),
-    /// Filter/kamus yang tidak didukung atau data rusak: fail-closed (dianggap memuat JavaScript, DEV-36).
+    /// Unsupported filter/dictionary or broken data: fail-closed (counts as containing JavaScript, DEV-36).
     Unsupported,
 }
 
-/// True bila ada kunci `/JS` (token nama persis sesudah dekode `#xx`, bukan awalan `/JSON`), termasuk di dalam
-/// object stream. `LimitReachedError` bila dekode object stream melewati batas pypdf. CPU-berat untuk berkas besar:
-/// pemanggil async menjalankannya di thread blocking.
+/// True when there is a `/JS` key (exactly that name token after `#xx` decoding, not the prefix of `/JSON`),
+/// including inside object streams. `LimitReachedError` when decoding an object stream exceeds pypdf's limits.
+/// CPU-heavy for large files: async callers run it in a blocking thread.
 pub fn pdf_contains_js(bytes: &[u8]) -> FrappeResult<bool> {
     match scan(bytes, true) {
         Ok(found) => Ok(found),
@@ -66,32 +67,31 @@ pub fn pdf_contains_js(bytes: &[u8]) -> FrappeResult<bool> {
     }
 }
 
-/// Pemindai token. `top`: tingkat berkas (melacak objek `obj` .. `endobj`, mendekode object stream); `false` untuk isi
-/// object stream yang sudah didekode (tanpa object stream bersarang, jadi kedalaman pemanggilan paling banyak 2).
+/// Token scanner. `top`: file level (tracks `obj` .. `endobj` objects, decodes object streams); `false` for the
+/// contents of a decoded object stream (without nested object streams, so the call depth is at most 2).
 ///
-/// Pemindai ini linear, tidak mengikuti xref seperti pypdf (`_reader.py:PdfReader.get_object` membaca objek di offset
-/// xref). Supaya tidak ada objek yang terlihat oleh pypdf tetapi tersembunyi dari pemindai (negatif palsu, review G4
-/// B-1), struktur yang bisa menyembunyikan teks dari pemindaian linear dijawab fail-closed (`Fail::Unsupported`,
-/// DEV-36):
-/// - string literal `(` yang tidak tertutup sampai akhir data (kedua tingkat);
-/// - kata kunci `stream` di luar objek, stream kedua dalam satu objek, atau kamus stream yang tidak terbaca utuh
-///   (ada token selain whitespace/komentar antara `>>` dan `stream`);
-/// - `stream` tanpa `endstream`;
-/// - data stream biasa (bukan object stream), komentar, atau string literal yang memuat kepala objek `n g obj`: pypdf
-///   bisa membaca objek di offset xref yang menunjuk ke dalamnya; di isi object stream (objek tanpa kepala, ditemukan
-///   lewat offset) token `/JS` di dalam komentar/string dianggap JavaScript;
-/// - `/Type` kamus stream berupa referensi tak langsung atau bukan nama (pypdf me-resolve `obj_stm["/Type"]`, jadi
-///   bisa saja object stream);
-/// - di isi object stream: kata kunci `obj`, `endobj`, `stream`, `endstream`, atau nama `/ObjStm` (object stream tidak
-///   boleh memuat stream, dan isi bersarang tidak didekode).
+/// This scanner is linear and does not follow the xref like pypdf (`_reader.py:PdfReader.get_object` reads objects
+/// at xref offsets). So that no object is visible to pypdf but hidden from the scanner (false negative, review G4
+/// B-1), structures that can hide text from a linear scan are answered fail-closed (`Fail::Unsupported`, DEV-36):
+/// - a string literal `(` that is not closed before the end of the data (both levels);
+/// - the keyword `stream` outside an object, a second stream in one object, or a stream dictionary that cannot be
+///   read completely (there is a token other than whitespace/comments between `>>` and `stream`);
+/// - `stream` without `endstream`;
+/// - normal stream data (not an object stream), a comment, or a string literal that contains an object header
+///   `n g obj`: pypdf can read an object at an xref offset that points into it; in the contents of an object stream
+///   (objects without a header, found by offset) a `/JS` token inside a comment/string counts as JavaScript;
+/// - a stream dictionary `/Type` that is an indirect reference or not a name (pypdf resolves `obj_stm["/Type"]`, so
+///   it may be an object stream);
+/// - in the contents of an object stream: the keywords `obj`, `endobj`, `stream`, `endstream`, or the name
+///   `/ObjStm` (an object stream may not contain a stream, and nested contents are not decoded).
 ///
-/// Biaya linear terhadap ukuran berkas (review G4 B-2): kamus objek di-parse paling banyak sekali, yaitu oleh `stream`
-/// pertama sesudah `obj` (sebelumnya setiap `stream` mem-parse ulang region dari `obj` terakhir, kuadratik untuk kamus
-/// yang tidak tertutup).
+/// The cost is linear in the size of the file (review G4 B-2): an object dictionary is parsed at most once, by the
+/// first `stream` after `obj` (before, every `stream` parsed the region from the last `obj` again, quadratic for a
+/// dictionary that is not closed).
 fn scan(b: &[u8], top: bool) -> Result<bool, Fail> {
     let n = b.len();
     let mut i = 0usize;
-    // Di dalam objek tingkat berkas (`obj` .. `endobj`), dan awal kamusnya selama belum dipakai `stream`.
+    // Inside a file-level object (`obj` .. `endobj`), and the start of its dictionary while no `stream` has used it.
     let mut in_obj = false;
     let mut dict_start: Option<usize> = None;
     let mut objstm_names = 0usize;
@@ -112,7 +112,7 @@ fn scan(b: &[u8], top: bool) -> Result<bool, Fail> {
                 }
             }
             b'(' => {
-                // Tanpa `i += 1` sesudahnya: karakter tepat sesudah `)` (mis. `/` dari `(x)/JS`) ikut dipindai.
+                // No `i += 1` afterwards: the character right after `)` (e.g. the `/` of `(x)/JS`) is scanned too.
                 let e = skip_string(b, i).ok_or(Fail::Unsupported)?;
                 if hidden_region(&b[i..e], top) {
                     return if top {
@@ -180,7 +180,7 @@ fn scan(b: &[u8], top: bool) -> Result<bool, Fail> {
                 } else if has_object_header(data) {
                     return Err(Fail::Unsupported);
                 }
-                // Lompati isi stream sampai sesudah `endstream`.
+                // Jump over the stream contents to just after `endstream`.
                 let e = find(b, data_end, b"endstream").ok_or(Fail::Unsupported)?;
                 i = e + 9;
                 continue;
@@ -192,11 +192,12 @@ fn scan(b: &[u8], top: bool) -> Result<bool, Fail> {
     Ok(objstm_names > objstm_scanned)
 }
 
-/// Komentar atau string literal yang dilompati pemindai tetapi bisa dibaca pypdf sebagai objek, karena pypdf membaca
-/// objek di offset (xref di tingkat berkas, `/First` + offset di header object stream) tanpa peduli bahwa offset itu
-/// jatuh di dalam komentar/string (review G4 B-1, kelas overlap c4). Tingkat berkas: objek butuh kepala `n g obj`, jadi
-/// region yang memuat kepala objek fail-closed (string berisi teks `/JS` tanpa kepala objek tetap bukan kunci, seperti
-/// pypdf). Isi object stream: objek tidak berkepala, jadi token nama `/JS` di dalam komentar/string dianggap JavaScript.
+/// A comment or string literal that the scanner jumps over but that pypdf can read as an object, because pypdf
+/// reads objects at an offset (xref at file level, `/First` + the offset in the object stream header) no matter
+/// whether that offset falls inside a comment/string (review G4 B-1, overlap class c4). File level: an object needs
+/// the header `n g obj`, so a region that contains an object header is fail-closed (a string with the text `/JS`
+/// but no object header is still not a key, like pypdf). Contents of an object stream: objects have no header, so a
+/// `/JS` name token inside a comment/string counts as JavaScript.
 fn hidden_region(region: &[u8], top: bool) -> bool {
     if top {
         return has_object_header(region);
@@ -216,10 +217,10 @@ fn hidden_region(region: &[u8], top: bool) -> bool {
     false
 }
 
-/// Kepala objek `n g obj` (`_reader.py:PdfReader.read_object_header`: bilangan, whitespace, bilangan, lalu `obj`) di
-/// mana pun di `data`. Superset yang longgar: tanpa syarat pembatas sebelum bilangan atau sesudah `obj`, karena pypdf
-/// membaca dari offset xref persis. Linear: setiap kemunculan `obj` hanya memeriksa run whitespace/digit tepat
-/// sebelumnya.
+/// An object header `n g obj` (`_reader.py:PdfReader.read_object_header`: number, whitespace, number, then `obj`)
+/// anywhere in `data`. A loose superset: no delimiter is required before the number or after `obj`, because pypdf
+/// reads from the exact xref offset. Linear: every occurrence of `obj` only checks the whitespace/digit run right
+/// before it.
 fn has_object_header(data: &[u8]) -> bool {
     let mut from = 0usize;
     while let Some(p) = find(data, from, b"obj") {
@@ -249,14 +250,14 @@ fn has_object_header(data: &[u8]) -> bool {
     false
 }
 
-/// Kata kunci `kw` di `i` dengan pembatas di kedua sisinya.
+/// Keyword `kw` at `i` with delimiters on both sides.
 fn is_keyword(b: &[u8], i: usize, kw: &[u8]) -> bool {
     b[i..].starts_with(kw)
         && (i == 0 || is_delim(b[i - 1]))
         && b.get(i + kw.len()).is_none_or(|c| is_delim(*c))
 }
 
-/// Indeks awal data stream: sesudah `stream` lalu `\r\n`, `\n`, atau `\r`.
+/// Start index of the stream data: after `stream`, then `\r\n`, `\n`, or `\r`.
 fn after_eol(b: &[u8], i: usize) -> usize {
     if b[i.min(b.len())..].starts_with(b"\r\n") {
         i + 2
@@ -267,8 +268,8 @@ fn after_eol(b: &[u8], i: usize) -> usize {
     }
 }
 
-/// Akhir data stream: `/Length` langsung bila sesudahnya (lewat spasi) ada `endstream`, selain itu posisi
-/// `endstream` dikurangi satu EOL (`\r\n`, `\n`, `\r`). None bila `endstream` tidak ada.
+/// End of the stream data: a direct `/Length` when `endstream` follows it (after spaces), otherwise the position of
+/// `endstream` minus one EOL (`\r\n`, `\n`, `\r`). None when there is no `endstream`.
 fn stream_end(b: &[u8], data_start: usize, dict: Option<&StreamDict<'_>>) -> Option<usize> {
     if let Some(len) = dict.and_then(StreamDict::length) {
         let end = data_start.checked_add(len)?;
@@ -293,27 +294,28 @@ fn stream_end(b: &[u8], data_start: usize, dict: Option<&StreamDict<'_>>) -> Opt
     Some(end)
 }
 
-/// Kunci tingkat atas kamus stream yang dipakai (`/Type`, `/Filter`, `/DecodeParms`, `/Length`; nilai mentah).
+/// The top-level stream dictionary keys that are used (`/Type`, `/Filter`, `/DecodeParms`, `/Length`; raw values).
 #[derive(Debug, Default)]
 struct StreamDict<'a> {
     ty: Option<&'a [u8]>,
     filter: Option<&'a [u8]>,
     parms: Option<&'a [u8]>,
     length: Option<&'a [u8]>,
-    /// Kunci yang dipakai muncul lebih dari sekali: fail-closed.
+    /// A used key appears more than once: fail-closed.
     duplicate: bool,
 }
 
 impl<'a> StreamDict<'a> {
-    /// Kamus `<< ... >>` yang mengisi seluruh `region` (teks antara `obj` dan `stream`; sesudah `>>` hanya
-    /// whitespace dan komentar). None bila bukan kamus yang terbaca utuh (review G4 B-1: token di antara `>>` dan
-    /// `stream` bisa menyembunyikan teks dari pemindai linear).
+    /// A `<< ... >>` dictionary that fills the whole `region` (the text between `obj` and `stream`; after `>>` only
+    /// whitespace and comments). None when it is not a completely readable dictionary (review G4 B-1: a token between
+    /// `>>` and `stream` can hide text from the linear scanner).
     fn parse_whole(region: &'a [u8]) -> Option<Self> {
         let (d, end) = Self::parse(region)?;
         (skip_ws(region, end) == region.len()).then_some(d)
     }
 
-    /// Kamus `<< ... >>` di awal `region` beserta indeks sesudah `>>`. None bila bukan kamus yang terbaca.
+    /// A `<< ... >>` dictionary at the start of `region` with the index after `>>`. None when it is not a readable
+    /// dictionary.
     fn parse(region: &'a [u8]) -> Option<(Self, usize)> {
         let mut i = skip_ws(region, 0);
         if !region[i..].starts_with(b"<<") {
@@ -333,12 +335,12 @@ impl<'a> StreamDict<'a> {
                 return None;
             }
             let ks = i + 1;
-            let mut ke = ks;
-            while ke < region.len() && !is_delim(region[ke]) {
-                ke += 1;
+            let mut key_end = ks;
+            while key_end < region.len() && !is_delim(region[key_end]) {
+                key_end += 1;
             }
-            let key = unnumber(&region[ks..ke]);
-            let vs = skip_ws(region, ke);
+            let key = unnumber(&region[ks..key_end]);
+            let vs = skip_ws(region, key_end);
             let ve = skip_value(region, vs)?;
             let slot = match key.as_slice() {
                 b"Type" => Some(&mut d.ty),
@@ -357,9 +359,9 @@ impl<'a> StreamDict<'a> {
         }
     }
 
-    /// `/Type /ObjStm` (nama sesudah `unnumber`). `/Type` yang bukan satu token nama (referensi tak langsung `n g R`,
-    /// larik, dll.) fail-closed: pypdf me-resolve `obj_stm["/Type"]` (`_reader.py:_get_object_from_stream`), jadi stream
-    /// itu bisa saja object stream (review G4 B-1, kasus c5).
+    /// `/Type /ObjStm` (name after `unnumber`). A `/Type` that is not a single name token (an indirect reference
+    /// `n g R`, an array, etc.) is fail-closed: pypdf resolves `obj_stm["/Type"]`
+    /// (`_reader.py:_get_object_from_stream`), so the stream may be an object stream (review G4 B-1, case c5).
     fn is_objstm(&self) -> Result<bool, Fail> {
         match self.ty {
             None => Ok(false),
@@ -367,7 +369,7 @@ impl<'a> StreamDict<'a> {
         }
     }
 
-    /// `/Length` bilangan bulat langsung (bukan referensi tak langsung).
+    /// `/Length` as a direct integer (not an indirect reference).
     fn length(&self) -> Option<usize> {
         let v = self.length?;
         let v = trim_ws(v);
@@ -379,10 +381,10 @@ impl<'a> StreamDict<'a> {
     }
 }
 
-/// Parameter `/DecodeParms` satu filter.
+/// `/DecodeParms` parameters of one filter.
 #[derive(Debug, Default, Clone)]
 struct Parms {
-    /// Entri kamus (kunci sesudah `unnumber`, nilai mentah); kosong untuk `null`/bukan kamus.
+    /// Dictionary entries (key after `unnumber`, raw value); empty for `null`/not a dictionary.
     entries: Vec<(Vec<u8>, Vec<u8>)>,
 }
 
@@ -395,8 +397,8 @@ impl Parms {
             .map(|(_, v)| v.as_slice())
     }
 
-    /// `parameters.get(key, NumberObject(default)).get_object()` yang wajib bilangan bulat ≥ 1
-    /// (`FlateDecode._get_parameters`); selain itu `PdfReadError` (fail-closed).
+    /// `parameters.get(key, NumberObject(default)).get_object()`, which must be an integer ≥ 1
+    /// (`FlateDecode._get_parameters`); otherwise `PdfReadError` (fail-closed).
     fn positive(&self, key: &[u8], default: i64) -> Result<i64, Fail> {
         match self.get(key) {
             None => Ok(default),
@@ -407,7 +409,7 @@ impl Parms {
         }
     }
 
-    /// Kamus `<< ... >>` mentah; None bila bukan kamus.
+    /// A raw `<< ... >>` dictionary; None when it is not a dictionary.
     fn from_dict(v: &[u8]) -> Option<Parms> {
         let v = trim_ws(v);
         if !v.starts_with(b"<<") {
@@ -427,19 +429,20 @@ impl Parms {
                 return None;
             }
             let ks = i + 1;
-            let mut ke = ks;
-            while ke < v.len() && !is_delim(v[ke]) {
-                ke += 1;
+            let mut key_end = ks;
+            while key_end < v.len() && !is_delim(v[key_end]) {
+                key_end += 1;
             }
-            let vs = skip_ws(v, ke);
+            let vs = skip_ws(v, key_end);
             let ve = skip_value(v, vs)?;
-            out.entries.push((unnumber(&v[ks..ke]), v[vs..ve].to_vec()));
+            out.entries
+                .push((unnumber(&v[ks..key_end]), v[vs..ve].to_vec()));
             i = ve;
         }
     }
 }
 
-/// Bilangan bulat PDF (`NumberObject`; real seperti `12.0` bukan bilangan bulat).
+/// PDF integer (`NumberObject`; a real such as `12.0` is not an integer).
 fn int_of(v: &[u8]) -> Option<i64> {
     let v = trim_ws(v);
     let digits = v
@@ -452,7 +455,7 @@ fn int_of(v: &[u8]) -> Option<i64> {
     std::str::from_utf8(v).ok()?.parse().ok()
 }
 
-/// Nama (`/X`, sesudah `unnumber`) bila nilainya satu token nama.
+/// Name (`/X`, after `unnumber`) when the value is a single name token.
 fn name_of(v: &[u8]) -> Option<Vec<u8>> {
     let v = trim_ws(v);
     let rest = v.strip_prefix(b"/")?;
@@ -462,9 +465,9 @@ fn name_of(v: &[u8]) -> Option<Vec<u8>> {
     Some(unnumber(rest))
 }
 
-/// Daftar filter dan parameternya seperti `decode_stream_data`: `/Filter` nama atau larik nama;
-/// `/DecodeParms` kamus, `null`, atau larik (kamus/`null`); bila tidak ada, satu parameter kosong per filter.
-/// `zip(filters, decode_parms)` Python memotong ke yang lebih pendek. Referensi tak langsung: fail-closed.
+/// List of filters and their parameters like `decode_stream_data`: `/Filter` is a name or an array of names;
+/// `/DecodeParms` is a dictionary, `null`, or an array (dictionary/`null`); when absent, one empty parameter per
+/// filter. Python's `zip(filters, decode_parms)` cuts to the shorter one. An indirect reference: fail-closed.
 fn filters_of(d: &StreamDict<'_>) -> Result<Vec<(Vec<u8>, Parms)>, Fail> {
     if d.duplicate {
         return Err(Fail::Unsupported);
@@ -494,8 +497,8 @@ fn filters_of(d: &StreamDict<'_>) -> Result<Vec<(Vec<u8>, Parms)>, Fail> {
     Ok(names.into_iter().zip(parms).collect())
 }
 
-/// Satu elemen `/DecodeParms`: kamus, `null` (kamus kosong), atau nilai lain yang diabaikan pypdf (peringatan
-/// `Ignoring invalid DecodeParms`); referensi tak langsung fail-closed.
+/// One `/DecodeParms` element: a dictionary, `null` (empty dictionary), or another value that pypdf ignores
+/// (warning `Ignoring invalid DecodeParms`); an indirect reference is fail-closed.
 fn parm_of(v: &[u8]) -> Result<Parms, Fail> {
     let v = trim_ws(v);
     if v.starts_with(b"<<") {
@@ -507,7 +510,7 @@ fn parm_of(v: &[u8]) -> Result<Parms, Fail> {
     Ok(Parms::default())
 }
 
-/// Elemen larik `[ ... ]` (nilai mentah).
+/// Elements of an array `[ ... ]` (raw values).
 fn array_items(v: &[u8]) -> Result<Vec<&[u8]>, Fail> {
     let mut out = Vec::new();
     let mut i = 1;
@@ -528,7 +531,7 @@ fn array_items(v: &[u8]) -> Result<Vec<&[u8]>, Fail> {
     }
 }
 
-/// `decode_stream_data(stream)` untuk object stream.
+/// `decode_stream_data(stream)` for an object stream.
 fn decode_stream(d: &StreamDict<'_>, raw: &[u8]) -> Result<Vec<u8>, Fail> {
     let filters = filters_of(d)?;
     let mut data = raw.to_vec();
@@ -554,7 +557,7 @@ fn decode_stream(d: &StreamDict<'_>, raw: &[u8]) -> Result<Vec<u8>, Fail> {
             b"LZWDecode" | b"LZW" => lzw_decode(&data)?,
             b"FlateDecode" | b"Fl" => flate_decode(&data, &parms)?,
             b"RunLengthDecode" | b"RL" => run_length_decode(&data)?,
-            // `DCTDecode.decode`/`JPXDecode.decode` mengembalikan data apa adanya.
+            // `DCTDecode.decode`/`JPXDecode.decode` return the data as is.
             b"DCTDecode" | b"DCT" | b"JPXDecode" => data,
             b"Crypt" => {
                 if parms.get(b"Name").is_some() || parms.get(b"Type").is_some() {
@@ -569,8 +572,8 @@ fn decode_stream(d: &StreamDict<'_>, raw: &[u8]) -> Result<Vec<u8>, Fail> {
     Ok(data)
 }
 
-/// `ASCIIHexDecode.decode`: berhenti di `>` pertama, buang whitespace (`bytes.split()`), ganjil diberi `0`, lalu
-/// `binascii.unhexlify` (karakter lain `PdfStreamError`: fail-closed).
+/// `ASCIIHexDecode.decode`: stop at the first `>`, drop whitespace (`bytes.split()`), an odd length gets a `0`,
+/// then `binascii.unhexlify` (other characters `PdfStreamError`: fail-closed).
 fn ascii_hex_decode(data: &[u8]) -> Result<Vec<u8>, Fail> {
     let hex = match data.iter().position(|&c| c == b'>') {
         Some(e) => &data[..e],
@@ -594,8 +597,8 @@ fn ascii_hex_decode(data: &[u8]) -> Result<Vec<u8>, Fail> {
         .collect()
 }
 
-/// `ASCII85Decode.decode`: strip whitespace pypdf, rapikan `>` akhir, lalu `base64.a85decode(adobe=True)`; bila
-/// penanda akhir `~>` tidak ada, ulang dengan `adobe=False`. `ValueError` lain: fail-closed.
+/// `ASCII85Decode.decode`: strip pypdf whitespace, tidy the final `>`, then `base64.a85decode(adobe=True)`; when
+/// the end marker `~>` is missing, retry with `adobe=False`. Other `ValueError`s: fail-closed.
 fn ascii85_decode(data: &[u8]) -> Result<Vec<u8>, Fail> {
     let mut d = strip_set(data, PDF_WS).to_vec();
     if d.len() > 2 && d.ends_with(b">") {
@@ -621,7 +624,7 @@ fn a85decode(b: &[u8], adobe: bool) -> Result<Vec<u8>, A85> {
         if !b.ends_with(b"~>") {
             return Err(A85::MissingEnd);
         }
-        // Irisan Python `b[2:-2]` / `b[:-2]` (`<~>` menjadi kosong).
+        // Python slices `b[2:-2]` / `b[:-2]` (`<~>` becomes empty).
         let end = b.len() - 2;
         if b.starts_with(b"<~") {
             &b[2.min(end)..end]
@@ -663,12 +666,12 @@ fn a85decode(b: &[u8], adobe: bool) -> Result<Vec<u8>, A85> {
     Ok(out)
 }
 
-/// `RunLengthDecode.decode` dengan batas keluaran pypdf.
+/// `RunLengthDecode.decode` with pypdf's output limit.
 fn run_length_decode(data: &[u8]) -> Result<Vec<u8>, Fail> {
     let mut out = Vec::new();
     let mut index = 0usize;
     let mut total = 0usize;
-    // Data habis tanpa EOD: pypdf memberi peringatan dan berhenti.
+    // Data ends without EOD: pypdf gives a warning and stops.
     while let Some(&length) = data.get(index) {
         index += 1;
         if length == 128 {
@@ -697,7 +700,7 @@ fn run_length_decode(data: &[u8]) -> Result<Vec<u8>, Fail> {
     Ok(out)
 }
 
-/// `_codecs/_codecs.py:LzwCodec.decode` (port PDFsharp; `/DecodeParms` diabaikan pypdf).
+/// `_codecs/_codecs.py:LzwCodec.decode` (a port of PDFsharp; pypdf ignores `/DecodeParms`).
 fn lzw_decode(data: &[u8]) -> Result<Vec<u8>, Fail> {
     const CLEAR: usize = 256;
     const EOD: usize = 257;
@@ -710,7 +713,7 @@ fn lzw_decode(data: &[u8]) -> Result<Vec<u8>, Fail> {
         next_bits: u32,
     }
     impl Bits<'_> {
-        /// `_next_code_decode`: kehabisan data = EOD.
+        /// `_next_code_decode`: out of data = EOD.
         fn next(&mut self, bits: u32) -> usize {
             while self.next_bits < bits {
                 let Some(&byte) = self.data.get(self.ptr) else {
@@ -781,7 +784,7 @@ fn lzw_decode(data: &[u8]) -> Result<Vec<u8>, Fail> {
                 add(&mut table, &mut table_index, &mut bits_to_get, base, first);
             }
         } else {
-            // Kode di luar tabel: `base + base[:1]`.
+            // Code outside the table: `base + base[:1]`.
             let base = table[old_code].clone();
             let Some(&first) = base.first() else {
                 // `PdfStreamError("LZW code ... out of range with empty base ...")`.
@@ -792,7 +795,7 @@ fn lzw_decode(data: &[u8]) -> Result<Vec<u8>, Fail> {
             add(&mut table, &mut table_index, &mut bits_to_get, base, first);
         }
         old_code = code;
-        // `output_length += len(decoded)`: sama dengan panjang keluaran sejauh ini.
+        // `output_length += len(decoded)`: equals the output length so far.
         if out.len() > LZW_MAXIMUM_OUTPUT_LENGTH {
             return Err(Fail::Limit(format!(
                 "Limit reached while decompressing: {} > {LZW_MAXIMUM_OUTPUT_LENGTH}",
@@ -803,7 +806,7 @@ fn lzw_decode(data: &[u8]) -> Result<Vec<u8>, Fail> {
     Ok(out)
 }
 
-/// `FlateDecode.decode`: `decompress(data)` lalu predictor `/DecodeParms`.
+/// `FlateDecode.decode`: `decompress(data)`, then the `/DecodeParms` predictor.
 fn flate_decode(data: &[u8], parms: &Parms) -> Result<Vec<u8>, Fail> {
     let mut out = decompress(data)?;
     let predictor = match parms.get(b"Predictor") {
@@ -813,7 +816,7 @@ fn flate_decode(data: &[u8], parms: &Parms) -> Result<Vec<u8>, Fail> {
     if predictor == 1 {
         return Ok(out);
     }
-    // `_get_parameters`: urutan dan pesan pypdf.
+    // `_get_parameters`: pypdf's order and messages.
     let columns = parms.positive(b"Columns", 1)?;
     if columns > FLATE_MAXIMUM_COLUMNS {
         return Err(Fail::Limit(format!(
@@ -917,9 +920,9 @@ fn png_prediction(mut data: Vec<u8>, columns: usize, row_length: usize) -> Resul
     Ok(out)
 }
 
-/// `filters.py:decompress`: `_decompress_with_limit` (`zlib.decompressobj().decompress(data, max_length=...)`, sisa
-/// masukan = `LimitReachedError`); bila zlib gagal, ulang dengan ekor dipotong 1..8 byte (checksum rusak/sampah
-/// akhir). Pemulihan byte demi byte pypdf berikutnya tidak ditiru: fail-closed (DEV-36).
+/// `filters.py:decompress`: `_decompress_with_limit` (`zlib.decompressobj().decompress(data, max_length=...)`,
+/// leftover input = `LimitReachedError`); when zlib fails, retry with a tail of 1..8 bytes cut off (broken
+/// checksum/trailing garbage). pypdf's subsequent byte-by-byte recovery is not replicated: fail-closed (DEV-36).
 fn decompress(data: &[u8]) -> Result<Vec<u8>, Fail> {
     match decompress_with_limit(data) {
         Err(Zlib::Error) => {}
@@ -950,13 +953,13 @@ impl Zlib {
     }
 }
 
-/// Inflate zlib (header zlib, `MAX_WBITS`) dengan batas keluaran; stream yang terpotong memberi keluaran parsial
-/// tanpa galat dan sampah sesudah akhir stream diabaikan, seperti `decompressobj().decompress`.
+/// Inflate zlib (zlib header, `MAX_WBITS`) with an output limit; a truncated stream gives partial output
+/// without an error and garbage after the end of the stream is ignored, like `decompressobj().decompress`.
 fn decompress_with_limit(data: &[u8]) -> Result<Vec<u8>, Zlib> {
     use flate2::{Decompress, FlushDecompress, Status};
     let mut z = Decompress::new(true);
     let mut out: Vec<u8> = Vec::new();
-    // Penyangga potongan tetap: keluaran tidak pernah melewati batas walau kapasitas `Vec` tumbuh lebih.
+    // Fixed chunk buffer: the output never exceeds the limit even when the capacity of the `Vec` grows larger.
     let mut buf = vec![0u8; 1 << 16];
     loop {
         let consumed = usize::try_from(z.total_in())
@@ -986,8 +989,8 @@ fn decompress_with_limit(data: &[u8]) -> Result<Vec<u8>, Zlib> {
     }
 }
 
-/// `NameObject.unnumber`: setiap `#` diikuti dua digit heksadesimal menjadi byte itu; `#` lain dibiarkan. Hasil
-/// dekode tidak didekode ulang (`#2353` = `#53`, bukan `S`).
+/// `NameObject.unnumber`: every `#` followed by two hexadecimal digits becomes that byte; other `#` are left alone.
+/// The decoded result is not decoded again (`#2353` = `#53`, not `S`).
 fn unnumber(name: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(name.len());
     let mut i = 0;
@@ -1028,7 +1031,7 @@ fn is_delim(c: u8) -> bool {
     )
 }
 
-/// Lewati whitespace PDF dan komentar `%...`.
+/// Skip PDF whitespace and `%...` comments.
 fn skip_ws(b: &[u8], mut i: usize) -> usize {
     while i < b.len() {
         if PDF_WS.contains(&b[i]) {
@@ -1061,9 +1064,9 @@ fn rstrip_set<'a>(v: &'a [u8], set: &[u8]) -> &'a [u8] {
     &v[..e]
 }
 
-/// Akhir satu nilai PDF yang dimulai di `i` (sesudah whitespace): nama, string, string heksa, kamus/larik
-/// (bersarang, iteratif dengan penghitung kedalaman), atau token (bilangan, kata kunci, termasuk referensi
-/// `n g R`). None bila tidak berakhir di `b`.
+/// End of one PDF value that starts at `i` (after whitespace): name, string, hex string, dictionary/array
+/// (nested, iterative with a depth counter), or token (number, keyword, including an `n g R`
+/// reference). None when it does not end within `b`.
 fn skip_value(b: &[u8], i: usize) -> Option<usize> {
     let n = b.len();
     if i >= n {
@@ -1136,7 +1139,7 @@ fn skip_value(b: &[u8], i: usize) -> Option<usize> {
             if e == i {
                 return None;
             }
-            // `n g R`: bilangan, bilangan, `R`.
+            // `n g R`: number, number, `R`.
             let is_int = |s: &[u8]| !s.is_empty() && s.iter().all(u8::is_ascii_digit);
             if is_int(&b[i..e]) {
                 let g = skip_ws(b, e);
@@ -1153,8 +1156,9 @@ fn skip_value(b: &[u8], i: usize) -> Option<usize> {
     }
 }
 
-/// Indeks setelah string literal `( ... )` (kurung bersarang, escape `\`); None bila tidak tertutup sampai akhir `b`
-/// (review G4 B-1: dulu `b.len()`, sehingga sisa berkas diam-diam dianggap isi string).
+/// Index after a string literal `( ... )` (nested parentheses, `\` escapes); None when it is not closed before the
+/// end of `b` (review G4 B-1: formerly `b.len()`, so that the rest of the file silently counted as string
+/// contents).
 fn skip_string(b: &[u8], start: usize) -> Option<usize> {
     let mut depth = 0usize;
     let mut i = start;
@@ -1191,7 +1195,7 @@ mod tests {
     }
 
     #[test]
-    fn kunci_js_di_luar_string_dan_stream() {
+    fn js_keys_outside_strings_and_streams() {
         assert!(js(
             b"%PDF-1.4\n1 0 obj << /OpenAction << /S /JavaScript /JS (app.alert(1)) >> >> endobj"
         ));
@@ -1202,15 +1206,15 @@ mod tests {
             b"%PDF-1.4\n1 0 obj << /Length 5 >> stream\n/JS 1\nendstream endobj"
         ));
         assert!(!js(b"%PDF-1.4 % /JS komentar\n"));
-        // Nama tepat sesudah string literal (sebelumnya karakter sesudah `)` terlewat).
+        // A name right after a string literal (before, the character after `)` was missed).
         assert!(js(
             b"%PDF-1.4\n1 0 obj << /S /JavaScript /T (x)/JS (y) >> endobj"
         ));
     }
 
-    /// Review G2 C-3: nama ber-escape `#xx` (PDF 1.2+) didekode seperti pypdf sebelum dibandingkan.
+    /// Review G2 C-3: a name with `#xx` escapes (PDF 1.2+) is decoded like pypdf before it is compared.
     #[test]
-    fn nama_ber_escape_didekode() {
+    fn escaped_names_are_decoded() {
         for name in ["/J#53", "/#4AS", "/#4a#53", "/#4A#53"] {
             let pdf = format!(
                 "%PDF-1.4\n1 0 obj << /OpenAction << /S /JavaScript {name} (app.alert(1)) >> >> endobj"
@@ -1227,8 +1231,8 @@ mod tests {
         assert_eq!(unnumber(b"#2353"), b"#53");
     }
 
-    /// Berkas uji reviewer G2 (`mkpdf.py`): OpenAction ke kamus `/S /JavaScript` dengan kunci `/JS` polos dan
-    /// ber-escape; pypdf 6.21.4 oracle mendeteksi ketiganya.
+    /// Test files of the G2 reviewer (`mkpdf.py`): OpenAction to a `/S /JavaScript` dictionary with a plain and an
+    /// escaped `/JS` key; the oracle's pypdf 6.21.4 detects all three.
     #[test]
     fn pdf_reviewer_g2() {
         let pdf = |js_key: &str| {
@@ -1252,13 +1256,13 @@ mod tests {
             .collect()
     }
 
-    /// K-G3-1, review G3 B-4: `/JS` hanya di object stream untuk setiap filter yang dibaca pypdf (tanpa filter,
-    /// AHx, A85, Flate/Fl, RL, LZW, rantai AHx+Flate, predictor PNG, nama filter/tipe ber-escape), object stream
-    /// bersih, dan bom/batas pypdf (`LimitReachedError` dengan pesan pypdf). Golden: salinan persis
-    /// `utils/pdf.py:pdf_contains_js` dengan pypdf 6.21.4 di container oracle (`tests/data/pdf_objstm_gen.py`).
-    /// Filter tak dikenal: pypdf `NotImplementedError` (500), Karat fail-closed (dianggap memuat JS, DEV-36).
+    /// K-G3-1, review G3 B-4: `/JS` only in an object stream, for every filter that pypdf reads (no filter,
+    /// AHx, A85, Flate/Fl, RL, LZW, the chain AHx+Flate, PNG predictor, escaped filter/type names), a clean object
+    /// stream, and pypdf's bombs/limits (`LimitReachedError` with the pypdf message). Golden: an exact copy of
+    /// `utils/pdf.py:pdf_contains_js` with pypdf 6.21.4 in the oracle container (`tests/data/pdf_objstm_gen.py`).
+    /// Unknown filter: pypdf `NotImplementedError` (500), Karat fail-closed (counts as containing JS, DEV-36).
     #[test]
-    fn object_stream_seperti_pypdf_oracle() {
+    fn object_stream_like_pypdf_oracle() {
         let golden: serde_json::Value =
             serde_json::from_str(include_str!("../../tests/data/pdf_objstm.oracle.json")).unwrap();
         let mut n = 0;
@@ -1273,21 +1277,21 @@ mod tests {
                     assert_eq!(got.unwrap(), want.as_bool().unwrap(), "{name}");
                 }
                 (None, Some("pypdf.errors.LimitReachedError")) => {
-                    let err = got.err().unwrap_or_else(|| panic!("{name}: tanpa galat"));
+                    let err = got.err().unwrap_or_else(|| panic!("{name}: no error"));
                     assert_eq!(err.exc, ExcType::LimitReachedError, "{name}");
                     assert_eq!(err.message, case["msg"].as_str().unwrap(), "{name}");
                 }
                 (None, Some("builtins.NotImplementedError")) => assert!(got.unwrap(), "{name}"),
-                other => panic!("{name}: kasus golden tak dikenal {other:?}"),
+                other => panic!("{name}: unknown golden case {other:?}"),
             }
         }
         assert!(n >= 17, "{n}");
     }
 
-    /// Fail-closed (DEV-36): token nama `/ObjStm` tanpa object stream yang berhasil didekode, kamus stream yang
-    /// tidak terbaca, `/Filter` referensi tak langsung, dan data Flate rusak dianggap memuat JavaScript.
+    /// Fail-closed (DEV-36): an `/ObjStm` name token without an object stream that was decoded, an unreadable stream
+    /// dictionary, an indirect `/Filter` reference, and broken Flate data count as containing JavaScript.
     #[test]
-    fn object_stream_tak_terbaca_fail_closed() {
+    fn unreadable_object_stream_fails_closed() {
         let objstm = |dict: &str, data: &[u8]| {
             let mut v = format!("%PDF-1.7\n5 0 obj\n{dict}\nstream\n").into_bytes();
             v.extend_from_slice(data);
@@ -1311,7 +1315,7 @@ mod tests {
         assert!(js(
             b"%PDF-1.7\n5 0 obj\n<< /Type /ObjStm /N 1 /First 4 >>\nendobj\n"
         ));
-        // `/Crypt` tanpa `/Name`/`/Type` = identitas; dengan `/Name` fail-closed.
+        // `/Crypt` without `/Name`/`/Type` = identity; with `/Name` fail-closed.
         assert!(!js(&objstm(
             "<< /Type /ObjStm /N 1 /First 4 /Filter /Crypt >>",
             clean
@@ -1320,7 +1324,7 @@ mod tests {
             "<< /Type /ObjStm /N 1 /First 4 /Filter /Crypt /DecodeParms << /Name /StdCF >> >>",
             clean
         )));
-        // `zip(filters, decode_parms)`: DecodeParms tunggal untuk dua filter -> hanya filter pertama.
+        // `zip(filters, decode_parms)`: a single DecodeParms for two filters -> only the first filter.
         let hex: Vec<u8> = clean
             .iter()
             .map(|b| format!("{b:02x}"))
@@ -1332,17 +1336,17 @@ mod tests {
         )));
     }
 
-    /// Review G4 B-1: struktur yang bisa menyembunyikan objek dari pemindai linear (sementara pypdf membacanya lewat
-    /// xref) dijawab fail-closed (dianggap memuat JavaScript, DEV-36). Kasus PDF utuh c0-c7 ada di golden pypdf
-    /// (`g4b1_*`); di sini bentuk minimal per cabang, ditambah kontrol yang tetap bersih.
+    /// Review G4 B-1: structures that can hide objects from the linear scanner (while pypdf reads them through the
+    /// xref) are answered fail-closed (count as containing JavaScript, DEV-36). The complete PDF cases c0-c7 are in the
+    /// pypdf golden (`g4b1_*`); here the minimal form per branch, plus controls that stay clean.
     #[test]
-    fn struktur_penyembunyi_fail_closed() {
-        // String literal tak tertutup sampai akhir berkas (c2).
+    fn concealing_structures_fail_closed() {
+        // String literal not closed before the end of the file (c2).
         assert!(js(
             b"%PDF-1.4\njunk ( tak seimbang\n6 0 obj << /S /JavaScript >> endobj\n"
         ));
         assert!(js(b"%PDF-1.4\n1 0 obj << /T ((x) >> endobj\n"));
-        // `stream` di luar objek (c3), stream kedua dalam satu objek, stream tanpa `endstream`.
+        // `stream` outside an object (c3), a second stream in one object, a stream without `endstream`.
         assert!(js(
             b"%PDF-1.4\n1 0 obj << >> endobj\nstream\n6 0 obj << /S /URI >> endobj\nendstream\n"
         ));
@@ -1350,17 +1354,18 @@ mod tests {
             b"%PDF-1.4\n1 0 obj << /Length 1 >> stream\nx\nendstream stream\ny\nendstream endobj"
         ));
         assert!(js(b"%PDF-1.4\n1 0 obj << /Length 1 >> stream\nx"));
-        // Kamus stream tidak terbaca utuh: token di antara `>>` dan `stream`, kamus tak tertutup, bukan kamus.
+        // Stream dictionary not completely readable: a token between `>>` and `stream`, an unclosed dictionary, not a
+        // dictionary.
         assert!(js(
             b"%PDF-1.4\n1 0 obj << /Length 1 >> sampah stream\nx\nendstream endobj"
         ));
         assert!(js(b"%PDF-1.4\n1 0 obj << /K [ stream\nx\nendstream endobj"));
         assert!(js(b"%PDF-1.4\n1 0 obj 12 stream\nx\nendstream endobj"));
-        // Kepala objek di dalam data stream biasa (c4: offset xref objek 6 menunjuk ke dalam data objek 5).
+        // Object header inside normal stream data (c4: the xref offset of object 6 points into the data of object 5).
         assert!(js(
             b"%PDF-1.4\n5 0 obj << /Length 22 >> stream\n6 0 obj << >> endobj\n\nendstream endobj"
         ));
-        // `/Type` kamus stream referensi tak langsung atau bukan nama (c5).
+        // Stream dictionary `/Type` that is an indirect reference or not a name (c5).
         let objstm = |dict: &str, data: &[u8]| {
             let mut v = format!("%PDF-1.7\n5 0 obj\n{dict}\nstream\n").into_bytes();
             v.extend_from_slice(data);
@@ -1370,7 +1375,7 @@ mod tests {
         let clean = b"4 0 << /S /URI /URI (x) >>";
         assert!(js(&objstm("<< /Type 9 0 R /N 1 /First 4 >>", clean)));
         assert!(js(&objstm("<< /Type [/ObjStm] /N 1 /First 4 >>", clean)));
-        // Isi object stream: `(` tak seimbang (c6), `stream` (c7), `endstream`, `obj`, `endobj`, `/ObjStm` bersarang.
+        // Object stream contents: unbalanced `(` (c6), `stream` (c7), `endstream`, `obj`, `endobj`, nested `/ObjStm`.
         for junk in [
             "4 0 ( << /S /JavaScript >>",
             "4 0 stream << /S /URI >>",
@@ -1382,8 +1387,8 @@ mod tests {
             let dict = format!("<< /Type /ObjStm /N 1 /First 4 /Length {} >>", junk.len());
             assert!(js(&objstm(&dict, junk.as_bytes())), "{junk}");
         }
-        // Objek di dalam komentar atau string literal yang dijangkau lewat offset: kepala `n g obj` di tingkat berkas,
-        // token `/JS` di isi object stream.
+        // An object inside a comment or string literal reached through an offset: a header `n g obj` at file level,
+        // a `/JS` token in the contents of an object stream.
         assert!(js(
             b"%PDF-1.4\n% 6 0 obj << /S /JavaScript /JS (x) >> endobj\n1 0 obj << >> endobj\n"
         ));
@@ -1398,8 +1403,8 @@ mod tests {
             "<< /Type /ObjStm /N 1 /First 4 >>",
             b"4 0 << /T 1 >> % << /J#53 (x) >>\n"
         )));
-        // Kontrol bersih: komentar di antara `>>` dan `stream`, `stream\r\n`, `/Type` nama selain ObjStm, data
-        // stream berisi bilangan dan operator tanpa kepala objek, referensi `n g R` di kamus.
+        // Clean controls: a comment between `>>` and `stream`, `stream\r\n`, a `/Type` name other than ObjStm, stream
+        // data with numbers and operators but no object header, an `n g R` reference in a dictionary.
         assert!(!js(
             b"%PDF-1.4\n1 0 obj << /Length 3 >> % komentar\nstream\r\nabc\r\nendstream\r\nendobj\n"
         ));
@@ -1414,7 +1419,7 @@ mod tests {
     }
 
     #[test]
-    fn kepala_objek_di_data() {
+    fn object_header_in_data() {
         for (data, want) in [
             (&b"6 0 obj"[..], true),
             (b"x6 0 obj", true),
@@ -1437,12 +1442,13 @@ mod tests {
         }
     }
 
-    /// Review G4 B-2: biaya pemindaian linear. Berkas reviewer (`1 0 obj << /K [ ` + `stream\nendstream\n` × 128000,
-    /// ±2,1 MB) dulu 88,5 dtk di release karena kamus di-parse ulang untuk setiap `stream`; kini kamus objek di-parse
-    /// paling banyak sekali. Juga varian banyak objek dengan region kamus panjang tak tertutup tanpa `stream`, dan
-    /// banyak stream sah (ukuran setara), masing-masing harus selesai jauh di bawah batas uji debug.
+    /// Review G4 B-2: the scan cost is linear. The reviewer's file (`1 0 obj << /K [ ` + `stream\nendstream\n` ×
+    /// 128000, ±2.1 MB) formerly took 88.5 s in release because the dictionary was parsed again for every `stream`; now
+    /// an object dictionary is parsed at most once. Also the variants with many objects whose long dictionary region is
+    /// unclosed and has no `stream`, and with many valid streams (similar size); each must finish well within the limit
+    /// of a debug test.
     #[test]
-    fn biaya_pindai_linear() {
+    fn linear_scan_cost() {
         let n = 128_000;
         let mut cases: Vec<Vec<u8>> = Vec::new();
         let mut a = b"%PDF-1.4\n1 0 obj\n<< /K [ ".to_vec();
@@ -1469,18 +1475,14 @@ mod tests {
             let t = std::time::Instant::now();
             let _ = pdf_contains_js(pdf);
             let secs = t.elapsed().as_secs_f64();
-            assert!(
-                secs < 10.0,
-                "kasus {idx} ({} byte): {secs:.2} dtk",
-                pdf.len()
-            );
+            assert!(secs < 10.0, "case {idx} ({} bytes): {secs:.2} s", pdf.len());
         }
         assert!(js(&cases[0]));
         assert!(!js(&cases[3]));
     }
 
     #[test]
-    fn dekoder_filter() {
+    fn filter_decoders() {
         assert_eq!(ascii_hex_decode(b"4a 53\n4>zz").unwrap(), b"JS@");
         assert_eq!(ascii_hex_decode(b"4g>"), Err(Fail::Unsupported));
         assert_eq!(
@@ -1494,7 +1496,7 @@ mod tests {
             run_length_decode(&[2, b'a', b'b', b'c', 254, b'x', 128]).unwrap(),
             b"abcxxx"
         );
-        // Contoh LZW ISO 32000-1 7.4.4.2: 45 45 45 45 45 65 45 45 45 66.
+        // LZW example from ISO 32000-1 7.4.4.2: 45 45 45 45 45 65 45 45 45 66.
         assert_eq!(
             lzw_decode(&[0x80, 0x0B, 0x60, 0x50, 0x22, 0x0C, 0x0C, 0x85, 0x01]).unwrap(),
             b"-----A---B"
@@ -1514,7 +1516,7 @@ mod tests {
                 "Number of columns 300000 exceeds defined limit of 250000.".into()
             ))
         );
-        // Checksum adler32 rusak: pypdf memotong ekor lalu mendekode ulang.
+        // Broken adler32 checksum: pypdf cuts the tail and decodes again.
         let mut bad = z.clone();
         let last = bad.len() - 1;
         bad[last] ^= 0xFF;

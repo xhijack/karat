@@ -1,8 +1,9 @@
-//! K-M5-8, K-M5-14 (M5-D21): pagar cakupan oracle hidup lewat biner `karat-difftest` terhadap oracle tiruan (listener
-//! TCP lokal yang menghitung koneksi dan menjawab JSON tetap). Tanpa token jendela, run yang memuat write/ (juga run
-//! tanpa `--only`) keluar 2 tanpa satu koneksi pun; `--only read/` dan run ber-token jendela mengirim request;
-//! `--fence-check` keluar tanpa request. Kunci oracle dan berkas jendela di direktori sementara (`KARAT_ORACLE_LOCK`),
-//! bukan `/tmp/karat-oracle.lock`, jadi uji ini tidak menyentuh oracle hidup maupun kuncinya.
+//! K-M5-8, K-M5-14 (M5-D21): the scope guard of the live oracle through the `karat-difftest` binary against a fake
+//! oracle (a local TCP listener that counts connections and answers with fixed JSON). Without a window token, a run
+//! that includes write/ (also a run without `--only`) exits 2 without a single connection; `--only read/` and a run
+//! with a window token send requests; `--fence-check` exits without requests. The oracle lock and window files are
+//! in a temporary directory (`KARAT_ORACLE_LOCK`), not `/tmp/karat-oracle.lock`, so these tests touch neither the
+//! live oracle nor its lock.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use std::io::{Read, Write};
@@ -107,63 +108,63 @@ fn text(o: &Output) -> String {
 }
 
 #[test]
-fn pagar_oracle_hidup_tanpa_token_menolak_write_tanpa_request() {
+fn live_oracle_fence_without_token_rejects_write_without_request() {
     let dir = std::env::temp_dir().join(format!("karat-live-fence-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     scenario_root(&dir);
     let oracle = fake_oracle();
 
-    // Run tanpa `--only` (memuat write/x): ditolak sebelum kunci dan request.
+    // Run without `--only` (includes write/x): rejected before the lock and any request.
     let o = run(&dir, &oracle, None, &[]);
     let t = text(&o);
     assert_eq!(o.status.code(), Some(2), "{t}");
-    assert!(
-        t.contains("TIDAK-DIJALANKAN: pagar oracle hidup (M5-D21"),
-        "{t}"
-    );
+    assert!(t.contains("NOT-RUN: live oracle guard (M5-D21"), "{t}");
     assert!(t.contains("--only read/"), "{t}");
     assert!(t.contains("write/x"), "{t}");
-    // `--only-exact write/x` dan `--fence-check` juga ditolak; tetap tanpa koneksi.
+    // `--only-exact write/x` and `--fence-check` are rejected too; still without a connection.
     let o = run(&dir, &oracle, None, &["--only-exact", "write/x"]);
     assert_eq!(o.status.code(), Some(2), "{}", text(&o));
     let o = run(&dir, &oracle, None, &["--fence-check"]);
     assert_eq!(o.status.code(), Some(2), "{}", text(&o));
-    assert_eq!(oracle.hits.load(Ordering::SeqCst), 0, "request terkirim");
+    assert_eq!(oracle.hits.load(Ordering::SeqCst), 0, "a request was sent");
 
-    // `--fence-check --only read/`: diizinkan, tanpa request.
+    // `--fence-check --only read/`: allowed, without requests.
     let o = run(&dir, &oracle, None, &["--fence-check", "--only", "read/"]);
     let t = text(&o);
     assert_eq!(o.status.code(), Some(0), "{t}");
-    assert!(t.contains("diizinkan (hanya read/ dan www/"), "{t}");
+    assert!(t.contains("allowed (only read/ and www/"), "{t}");
     assert_eq!(oracle.hits.load(Ordering::SeqCst), 0);
 
-    // `--only read/`: berjalan terhadap oracle (tiruan), kedua fase self-check mengirim request.
+    // `--only read/`: runs against the (fake) oracle, both self-check phases send requests.
     let o = run(&dir, &oracle, None, &["--only", "read/"]);
     let t = text(&o);
     assert_eq!(o.status.code(), Some(0), "{t}");
     let after_read = oracle.hits.load(Ordering::SeqCst);
     assert!(after_read >= 2, "{after_read}: {t}");
 
-    // Token jendela salah (pid penahan tidak cocok/tidak ada berkas): tetap ditolak.
+    // Wrong window token (the holder pid does not match/no file): still rejected.
     let o = run(
         &dir,
         &oracle,
-        Some("token-palsu"),
+        Some("fake-token"),
         &["--only-exact", "write/x"],
     );
     assert_eq!(o.status.code(), Some(2), "{}", text(&o));
     assert_eq!(oracle.hits.load(Ordering::SeqCst), after_read);
 
-    // Token jendela valid (`<kunci>.window` dengan pid proses hidup): write/x berjalan.
+    // Valid window token (`<lock>.window` with the pid of a live process): write/x runs.
     std::fs::write(
         dir.join("oracle.lock.window"),
-        format!("pid={}\ntoken=uji-jendela\nlabel=uji\n", std::process::id()),
+        format!(
+            "pid={}\ntoken=test-window\nlabel=test\n",
+            std::process::id()
+        ),
     )
     .unwrap();
     let o = run(
         &dir,
         &oracle,
-        Some("uji-jendela"),
+        Some("test-window"),
         &["--only-exact", "write/x"],
     );
     let t = text(&o);

@@ -1,8 +1,8 @@
-# Operator filter reportview (database/query.py:_build_criterion_for_simple_filter, mode db_query_compat):
-# = != like "not like" in "not in" is > < >= <= =< => between, filter dict dan list 3/4 elemen, nilai
-# kosong/None (IFNULL), or_filters lewat get_list, dan get_count berfilter. Setiap langkah dibatasi ke seed
-# (`name like kt-simple-seed-%`) supaya stabil di oracle hidup. Seed: Alpha/1, Beta/2, Gamma/3, status Open,
-# posting_date dan user NULL.
+# reportview filter operators (database/query.py:_build_criterion_for_simple_filter, db_query_compat mode):
+# = != like "not like" in "not in" is > < >= <= =< => between, filter dict and list of 3/4 elements, empty/None
+# values (IFNULL), or_filters through get_list, and get_count with filters. Every step is limited to the seeds
+# (`name like kt-simple-seed-%`) so that it is stable on the live oracle. Seeds: Alpha/1, Beta/2, Gamma/3, status Open,
+# posting_date and user NULL.
 name: read/reportview_filters
 as: Administrator
 headers:
@@ -11,7 +11,7 @@ headers:
   X-Requested-With: XMLHttpRequest
   X-Frappe-Doctype: KT%20Simple
 steps:
-  - name: sama dengan
+  - name: equal
     request:
       method: QUERY
       path: /api/method/frappe.desk.reportview.get
@@ -28,7 +28,7 @@ steps:
         with_comment_count: 1
     expect_same: [status, headers.content-type, headers.cache-control, body, raw]
 
-  - name: tidak sama dengan (IFNULL)
+  - name: not equal (IFNULL)
     request:
       method: QUERY
       path: /api/method/frappe.desk.reportview.get
@@ -41,7 +41,7 @@ steps:
         with_comment_count: 1
     expect_same: [status, body, raw]
 
-  - name: like dan not like
+  - name: like and not like
     request:
       method: QUERY
       path: /api/method/frappe.desk.reportview.get
@@ -53,7 +53,7 @@ steps:
         order_by: '`tabKT Simple`.`creation` desc'
     expect_same: [status, body, raw]
 
-  - name: in list dan not in
+  - name: in list and not in
     request:
       method: QUERY
       path: /api/method/frappe.desk.reportview.get
@@ -67,7 +67,7 @@ steps:
         order_by: '`tabKT Simple`.`creation` desc'
     expect_same: [status, body, raw]
 
-  - name: in teks berkoma dan not in kosong
+  - name: in comma-separated text and not in empty
     request:
       method: QUERY
       path: /api/method/frappe.desk.reportview.get
@@ -81,7 +81,7 @@ steps:
         order_by: '`tabKT Simple`.`creation` desc'
     expect_same: [status, body, raw]
 
-  - name: is set tanpa hasil
+  - name: is set without results
     request:
       method: QUERY
       path: /api/method/frappe.desk.reportview.get
@@ -104,7 +104,7 @@ steps:
         order_by: '`tabKT Simple`.`creation` desc'
     expect_same: [status, body, raw]
 
-  - name: lebih besar dan lebih kecil
+  - name: greater than and less than
     request:
       method: QUERY
       path: /api/method/frappe.desk.reportview.get
@@ -116,7 +116,7 @@ steps:
         order_by: '`tabKT Simple`.`creation` desc'
     expect_same: [status, body, raw]
 
-  - name: lebih besar sama dengan, alias =< dan =>
+  - name: greater than or equal, aliases =< and =>
     request:
       method: QUERY
       path: /api/method/frappe.desk.reportview.get
@@ -133,7 +133,7 @@ steps:
         order_by: '`tabKT Simple`.`creation` desc'
     expect_same: [status, body, raw]
 
-  - name: between angka dan tanggal creation
+  - name: between numbers and creation dates
     request:
       method: QUERY
       path: /api/method/frappe.desk.reportview.get
@@ -148,7 +148,7 @@ steps:
         order_by: '`tabKT Simple`.`creation` desc'
     expect_same: [status, body, raw]
 
-  - name: between creation di luar rentang
+  - name: between creation outside the range
     request:
       method: QUERY
       path: /api/method/frappe.desk.reportview.get
@@ -161,7 +161,7 @@ steps:
           - [KT Simple, creation, between, ["2026-12-08", "2026-12-31 10:00:00"]]
     expect_same: [status, body, raw]
 
-  - name: filter dict dan list tiga elemen
+  - name: filter dict and three-element list
     request:
       method: QUERY
       path: /api/method/frappe.desk.reportview.get
@@ -173,7 +173,7 @@ steps:
         order_by: '`tabKT Simple`.`creation` desc'
     expect_same: [status, body, raw]
 
-  - name: list tiga elemen
+  - name: three-element list
     request:
       method: QUERY
       path: /api/method/frappe.desk.reportview.get
@@ -184,7 +184,7 @@ steps:
         filters: [[name, like, kt-simple-seed-%], [title, "=", Gamma]]
     expect_same: [status, body, raw]
 
-  - name: nilai kosong dan null (IS NULL)
+  - name: empty and null values (IS NULL)
     request:
       method: QUERY
       path: /api/method/frappe.desk.reportview.get
@@ -200,7 +200,7 @@ steps:
         order_by: '`tabKT Simple`.`creation` desc'
     expect_same: [status, body, raw]
 
-  - name: get_list dengan or_filters
+  - name: get_list with or_filters
     request:
       method: GET
       path: /api/method/frappe.desk.reportview.get_list
@@ -213,7 +213,7 @@ steps:
         _: "1"
     expect_same: [status, headers.content-type, headers.cache-control, body, raw]
 
-  - name: get_count berfilter
+  - name: get_count with filters
     request:
       method: GET
       path: /api/method/frappe.desk.reportview.get_count
@@ -225,7 +225,7 @@ steps:
         limit: "1001"
     expect_same: [status, headers.content-type, headers.cache-control, body, raw]
 
-  - name: get_count akurat (limit 0) dengan or_filters
+  - name: exact get_count (limit 0) with or_filters
     request:
       method: GET
       path: /api/method/frappe.desk.reportview.get_count

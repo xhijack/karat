@@ -1,0 +1,100 @@
+# A field type that cannot be converted (doctype.md J1, E6): Data holding "R-1" becomes Int.
+# `mariadb/schema.py:MariaDBTable. run_alter` fails in `MODIFY` -> 417 "Cannot change field type in ..." (title
+# "Incompatible Values"). `sql_ddl` has already committed the DocType and DocField rows before the DDL, so the new
+# `modified` and `fieldtype` are stored while the column stays `varchar(140)`, without a Version and a Permission Log
+# (upstream bug, replicated). The next save with the old type repairs it.
+name: write/doctype/incompatible_type
+as: Administrator
+milestone: M6
+isolation: reset
+ddl: true
+db_diff: auto
+headers:
+  Accept: "application/json"
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+  Origin: "${origin}"
+steps:
+  - name: initial DocType
+    request:
+      method: POST
+      path: "/api/resource/DocType"
+      json:
+        doctype: DocType
+        name: KT6 Incompat
+        module: Karat Fixtures V4
+        custom: 1
+        naming_rule: Random
+        autoname: hash
+        track_changes: 1
+        fields:
+          - { fieldname: title, label: Title, fieldtype: Data }
+          - { fieldname: ref_no, label: Ref No, fieldtype: Data }
+    expect_same: [status, body]
+
+  - name: document holding R-1
+    request:
+      method: POST
+      path: "/api/resource/KT6 Incompat"
+      json: { title: a, ref_no: R-1 }
+    expect_same: [status, body]
+
+  - name: Data to Int fails
+    request:
+      method: PUT
+      path: "/api/resource/DocType/KT6 Incompat"
+      json:
+        fields:
+          - { fieldname: title, label: Title, fieldtype: Data }
+          - { fieldname: ref_no, label: Ref No, fieldtype: Int }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabDocType, where: "name = 'KT6 Incompat'" }
+      - { table: tabDocField, where: "parent = 'KT6 Incompat'" }
+      - { table: tabVersion, where: "docname = 'KT6 Incompat'" }
+      - { table: tabPermission Log, where: "for_document = 'KT6 Incompat'" }
+      - { table: tabKT6 Incompat, where: "1 = 1" }
+
+  - name: meta holds the new type
+    request:
+      method: GET
+      path: "/api/method/frappe.desk.form.load.getdoctype"
+      query: { doctype: KT6 Incompat, with_parent: "1" }
+    expect_same: [status, body]
+
+  - name: old document read with the Int meta
+    request:
+      method: GET
+      path: "/api/resource/KT6 Incompat"
+      query: { fields: "[\"title\",\"ref_no\"]" }
+    expect_same: [status, body]
+
+  - name: fails again even though the field did not change
+    request:
+      method: PUT
+      path: "/api/resource/DocType/KT6 Incompat"
+      json: { description: x }
+    expect_same: [status, body]
+
+  - name: type restored
+    request:
+      method: PUT
+      path: "/api/resource/DocType/KT6 Incompat"
+      json:
+        fields:
+          - { fieldname: title, label: Title, fieldtype: Data }
+          - { fieldname: ref_no, label: Ref No, fieldtype: Data }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabDocField, where: "parent = 'KT6 Incompat'" }
+      - { table: tabVersion, where: "docname = 'KT6 Incompat'" }
+
+  - name: another type that can be converted
+    request:
+      method: PUT
+      path: "/api/resource/DocType/KT6 Incompat"
+      json:
+        fields:
+          - { fieldname: title, label: Title, fieldtype: Data }
+          - { fieldname: ref_no, label: Ref No, fieldtype: Small Text }
+    expect_same: [status, body]

@@ -1,10 +1,10 @@
-# Status scheduler (M5 S11, FR-JOB-3, U5 K9; `frappe/utils/scheduler.py:get_scheduler_status`, `is_scheduler_inactive`,
-# `is_scheduler_disabled`, `activate_scheduler`): `get_scheduler_status` tanpa cek izin (semua user login, U5 K9
-# ditiru), `{"status": "inactive"}` karena `System Settings.enable_scheduler` 0 di snapshot (scheduler oracle
-# dimatikan `oracle/up.sh`; `maintenance_mode`/`pause_scheduler`/`disable_scheduler` tidak di-set). Dipanggil list RQ
-# Job (`rq_job_list.js` onload, GET). Guest: 403 "not whitelisted". `activate_scheduler` (method reset-only
-# `scenario.rs:RESET_ONLY_METHODS`) diuji di `write/jobs/scheduled_job_type_stop`. Hanya baca; token API (tanpa sesi;
-# request token hanya menulis tabUser.last_active/last_ip, K-M5-11).
+# Scheduler status (M5 S11, FR-JOB-3, U5 K9; `frappe/utils/scheduler.py:get_scheduler_status`, `is_scheduler_inactive`,
+# `is_scheduler_disabled`, `activate_scheduler`): `get_scheduler_status` has no permission check (every logged-in user,
+# U5 K9 replicated), `{"status": "inactive"}` because `System Settings.enable_scheduler` is 0 in the snapshot (the
+# oracle scheduler is turned off by `oracle/up.sh`; `maintenance_mode`/`pause_scheduler`/`disable_scheduler` are not
+# set). Called by the RQ Job list (`rq_job_list.js` onload, GET). Guest: 403 "not whitelisted". `activate_scheduler`
+# (reset-only method `scenario.rs:RESET_ONLY_METHODS`) is tested in `write/jobs/scheduled_job_type_stop`. Read only; API
+# token (no session; a token request only writes tabUser.last_active/last_ip, K-M5-11).
 name: read/jobs/scheduler_status
 milestone: M5
 headers:
@@ -25,21 +25,21 @@ steps:
       json: {}
     expect_same: [status, body]
 
-  - name: GET user_limited tanpa cek izin (U5 K9)
+  - name: GET user_limited without a permission check (U5 K9)
     request:
       method: GET
       path: /api/method/frappe.utils.scheduler.get_scheduler_status
       headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001" }
     expect_same: [status, body]
 
-  - name: GET user_perm lewat REST v2
+  - name: GET user_perm through REST v2
     request:
       method: GET
       path: /api/v2/method/frappe.utils.scheduler.get_scheduler_status
       headers: { Authorization: "token ktpermkey000001:ktpermsec000001" }
     expect_same: [status, body]
 
-  - name: Guest ditolak (not whitelisted)
+  - name: Guest rejected (not whitelisted)
     request:
       method: GET
       path: /api/method/frappe.utils.scheduler.get_scheduler_status

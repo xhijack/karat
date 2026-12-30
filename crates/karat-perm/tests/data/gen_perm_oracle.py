@@ -1,22 +1,22 @@
-# Pembangkit fixture `perm.oracle.json`: keputusan permission oracle untuk Administrator, `user_limited`,
-# `user_perm`, `user_website`, dan Guest atas snapshot v3 (FR-PERM-1..7, docs/m2/perm.md, tahap M2 S8).
-# Dibandingkan `tests/perm_db.rs` dengan `karat-perm` atas DB pribadi yang dipulihkan dari snapshot yang sama.
+# Generator of the fixture `perm.oracle.json`: the oracle's permission decisions for Administrator, `user_limited`,
+# `user_perm`, `user_website`, and Guest on snapshot v3 (FR-PERM-1..7, docs/m2/perm.md, stage M2 S8). `tests/perm_db.rs`
+# compares it with `karat-perm` on a private DB restored from the same snapshot.
 #
-# Isi per user: `frappe.get_roles`, `get_user_permissions`, per DocType `get_role_permissions` (bukan pemilik dan
-# pemilik), `has_permission` doctype-level semua hak standar (`print_logs=False`) dan log `print_logs=True`,
-# `only_has_select_perm`, `Engine.get_permission_type`, `get_permitted_fields` (default/select/read),
+# Content per user: `frappe.get_roles`, `get_user_permissions`; per DocType `get_role_permissions` (not owner and
+# owner), `has_permission` at doctype level for all standard rights (`print_logs=False`) and the log of
+# `print_logs=True`, `only_has_select_perm`, `Engine.get_permission_type`, `get_permitted_fields` (default/select/read),
 # `Engine._get_filterable_fields`, `Meta.get_permlevel_access`, `Meta.get_masked_fields` (session user),
-# `share.get_shared`, `Engine.get_permission_conditions` (dirender `render_criterion`), `check_doctype_permission`;
-# per dokumen `has_permission`, `get_doc_permissions`, log, `Document.check_permission`, `frappe.has_permission(
-# throw=True)`; kondisi tabel ber-alias, `reference_doctype`, `ignore_user_permissions`; `get_list` nama dokumen;
-# `defaults.get_user_default`, 17 list boot `UserPermissions.build_permissions` (sebagai himpunan terurut),
-# `Document.apply_fieldlevel_read_permissions` (field tersisa, mask, baris child).
+# `share.get_shared`, `Engine.get_permission_conditions` (rendered by `render_criterion`), `check_doctype_permission`;
+# per document `has_permission`, `get_doc_permissions`, log, `Document.check_permission`, `frappe.has_permission(
+# throw=True)`; conditions for an aliased table, `reference_doctype`, `ignore_user_permissions`; document names of
+# `get_list`; `defaults.get_user_default`, the 17 boot lists of `UserPermissions.build_permissions` (as sorted sets),
+# `Document.apply_fieldlevel_read_permissions` (remaining fields, mask, child rows).
 #
-# Nol tulis DB: `frappe.client_cache.set_value`, `frappe.cache.set_value`, dan `frappe.cache.hset` dijadikan no-op
-# (cache `roles`, `user_permissions`, `masked_fields::` tidak ditulis ke Redis oracle), lalu rollback. Hanya
-# SELECT yang dijalankan.
+# No DB writes: `frappe.client_cache.set_value`, `frappe.cache.set_value`, and `frappe.cache.hset` are made no-ops (the
+# caches `roles`, `user_permissions`, `masked_fields::` are not written to the oracle's Redis), and then a rollback.
+# Only SELECT statements are run.
 #
-# Jalankan dari root repo:
+# Run it from the repo root:
 #
 #   docker compose -p karat-oracle cp crates/karat-perm/tests/data/gen_perm_oracle.py backend:/tmp/gen_perm_oracle.py
 #   printf 'exec(open("/tmp/gen_perm_oracle.py").read(), {})\n' | docker compose -p karat-oracle exec -T \
@@ -83,7 +83,7 @@ DOCTYPES = [
 	"Comment",
 ]
 
-# (child, parent): child table dengan parent valid dan tidak valid.
+# (child, parent): child table with a valid and an invalid parent.
 CHILD = [
 	("KT Child", "KT Parent"),
 	("KT Child", "KT Simple"),
@@ -96,7 +96,7 @@ RIGHTS = list(P.std_rights)
 LOG_PTYPES = ["read", "select", "write", "submit", "import", "share"]
 DOC_PTYPES = ["select", "read", "write", "create", "delete", "submit", "share", "print", "email"]
 
-# Filter `get_list` per DocType: hanya data snapshot (data riset/e2e oracle hidup dikecualikan).
+# `get_list` filters per DocType: only snapshot data (research/e2e data of the live oracle is left out).
 ROW_FILTERS = {
 	"KT Simple": [["name", "like", "kt-%"]],
 	"KT Parent": [["name", "like", "KTP-%"]],
@@ -360,7 +360,8 @@ FIELDLEVEL_DOCS = [
 
 
 def fieldlevel(user):
-	"""`Document.apply_fieldlevel_read_permissions()` sebagai session user (tanpa cek permission dokumen)."""
+	"""`Document.apply_fieldlevel_read_permissions()` as the session user (without a permission check of the
+	document)."""
 
 	def one(dt, name):
 		def run():

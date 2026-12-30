@@ -1,0 +1,451 @@
+# JSON values that are not text in field rows and DocType properties (`core/doctype/doctype/doctype.py:validate_fields`,
+# `validate_series`, `validate_website`, `ensure_minimum_max_attachment_limit`, `check_email_append_to`). A REST client
+# may send a number, bool, list, or dict for a text column; `_validate` only runs after `validate`, so the checks call
+# `str` methods on that value and raise the Python exception as it is. All steps fail before the first write: no DocType
+# comes into being.
+name: write/doctype/validate_json_types
+as: Administrator
+milestone: M6
+isolation: reset
+ddl: true
+db_diff: auto
+headers:
+  Accept: "application/json"
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+  Origin: "${origin}"
+steps:
+  - name: "options Select number"
+    request:
+      method: POST
+      path: "/api/method/frappe.client.insert"
+      json:
+        doc:
+          doctype: DocType
+          name: KT6 Galat
+          module: Karat Fixtures V4
+          custom: 1
+          naming_rule: Random
+          autoname: hash
+          fields:
+            - {"fieldname": "isi", "label": "Isi", "fieldtype": "Select", "options": 5}
+    expect_same: [status, headers.content-type, body]
+
+  - name: "options Select zero"
+    request:
+      method: POST
+      path: "/api/method/frappe.client.insert"
+      json:
+        doc:
+          doctype: DocType
+          name: KT6 Galat
+          module: Karat Fixtures V4
+          custom: 1
+          naming_rule: Random
+          autoname: hash
+          fields:
+            - {"fieldname": "isi", "label": "Isi", "fieldtype": "Select", "options": 0}
+    expect_same: [status, headers.content-type, body]
+
+  - name: "options Select list"
+    request:
+      method: POST
+      path: "/api/method/frappe.client.insert"
+      json:
+        doc:
+          doctype: DocType
+          name: KT6 Galat
+          module: Karat Fixtures V4
+          custom: 1
+          naming_rule: Random
+          autoname: hash
+          fields:
+            - {"fieldname": "isi", "label": "Isi", "fieldtype": "Select", "options": ["A", "B"]}
+    expect_same: [status, headers.content-type, body]
+
+  - name: "fetch_from number"
+    request:
+      method: POST
+      path: "/api/method/frappe.client.insert"
+      json:
+        doc:
+          doctype: DocType
+          name: KT6 Galat
+          module: Karat Fixtures V4
+          custom: 1
+          naming_rule: Random
+          autoname: hash
+          fields:
+            - {"fieldname": "isi", "label": "Isi", "fieldtype": "Data", "fetch_from": 5}
+    expect_same: [status, headers.content-type, body]
+
+  - name: "fetch_from bool"
+    request:
+      method: POST
+      path: "/api/method/frappe.client.insert"
+      json:
+        doc:
+          doctype: DocType
+          name: KT6 Galat
+          module: Karat Fixtures V4
+          custom: 1
+          naming_rule: Random
+          autoname: hash
+          fields:
+            - {"fieldname": "isi", "label": "Isi", "fieldtype": "Data", "fetch_from": true}
+    expect_same: [status, headers.content-type, body]
+
+  - name: "mandatory_depends_on number"
+    request:
+      method: POST
+      path: "/api/method/frappe.client.insert"
+      json:
+        doc:
+          doctype: DocType
+          name: KT6 Galat
+          module: Karat Fixtures V4
+          custom: 1
+          naming_rule: Random
+          autoname: hash
+          fields:
+            - {"fieldname": "isi", "label": "Isi", "fieldtype": "Data", "mandatory_depends_on": 5}
+    expect_same: [status, headers.content-type, body]
+
+  - name: "depends_on list containing an equals sign"
+    request:
+      method: POST
+      path: "/api/method/frappe.client.insert"
+      json:
+        doc:
+          doctype: DocType
+          name: KT6 Galat
+          module: Karat Fixtures V4
+          custom: 1
+          naming_rule: Random
+          autoname: hash
+          fields:
+            - {"fieldname": "isi", "label": "Isi", "fieldtype": "Data", "depends_on": ["="]}
+    expect_same: [status, headers.content-type, body]
+
+  - name: "default Select number"
+    request:
+      method: POST
+      path: "/api/method/frappe.client.insert"
+      json:
+        doc:
+          doctype: DocType
+          name: KT6 Galat
+          module: Karat Fixtures V4
+          custom: 1
+          naming_rule: Random
+          autoname: hash
+          fields:
+            - {"fieldname": "isi", "label": "Isi", "fieldtype": "Select", "options": "5\n6", "default": 5}
+    expect_same: [status, headers.content-type, body]
+
+  - name: "max_height number"
+    request:
+      method: POST
+      path: "/api/method/frappe.client.insert"
+      json:
+        doc:
+          doctype: DocType
+          name: KT6 Galat
+          module: Karat Fixtures V4
+          custom: 1
+          naming_rule: Random
+          autoname: hash
+          fields:
+            - {"fieldname": "isi", "label": "Isi", "fieldtype": "Small Text", "max_height": 200}
+    expect_same: [status, headers.content-type, body]
+
+  - name: "max_height list"
+    request:
+      method: POST
+      path: "/api/method/frappe.client.insert"
+      json:
+        doc:
+          doctype: DocType
+          name: KT6 Galat
+          module: Karat Fixtures V4
+          custom: 1
+          naming_rule: Random
+          autoname: hash
+          fields:
+            - {"fieldname": "isi", "label": "Isi", "fieldtype": "Small Text", "max_height": ["px"]}
+    expect_same: [status, headers.content-type, body]
+
+  - name: "max_height dict"
+    request:
+      method: POST
+      path: "/api/method/frappe.client.insert"
+      json:
+        doc:
+          doctype: DocType
+          name: KT6 Galat
+          module: Karat Fixtures V4
+          custom: 1
+          naming_rule: Random
+          autoname: hash
+          fields:
+            - {"fieldname": "isi", "label": "Isi", "fieldtype": "Small Text", "max_height": {"px": 1}}
+    expect_same: [status, headers.content-type, body]
+
+  - name: "options Rating fraction below the limit"
+    request:
+      method: POST
+      path: "/api/method/frappe.client.insert"
+      json:
+        doc:
+          doctype: DocType
+          name: KT6 Galat
+          module: Karat Fixtures V4
+          custom: 1
+          naming_rule: Random
+          autoname: hash
+          fields:
+            - {"fieldname": "isi", "label": "Isi", "fieldtype": "Rating", "options": 2.9}
+    expect_same: [status, headers.content-type, body]
+
+  - name: "options Rating list"
+    request:
+      method: POST
+      path: "/api/method/frappe.client.insert"
+      json:
+        doc:
+          doctype: DocType
+          name: KT6 Galat
+          module: Karat Fixtures V4
+          custom: 1
+          naming_rule: Random
+          autoname: hash
+          fields:
+            - {"fieldname": "isi", "label": "Isi", "fieldtype": "Rating", "options": [5]}
+    expect_same: [status, headers.content-type, body]
+
+  - name: "search_fields number"
+    request:
+      method: POST
+      path: "/api/method/frappe.client.insert"
+      json:
+        doc:
+          doctype: DocType
+          name: KT6 Galat
+          module: Karat Fixtures V4
+          custom: 1
+          naming_rule: Random
+          autoname: hash
+          search_fields: 5
+          fields:
+            - {"fieldname": "title", "label": "Title", "fieldtype": "Data"}
+    expect_same: [status, headers.content-type, body]
+
+  - name: "title_field number"
+    request:
+      method: POST
+      path: "/api/method/frappe.client.insert"
+      json:
+        doc:
+          doctype: DocType
+          name: KT6 Galat
+          module: Karat Fixtures V4
+          custom: 1
+          naming_rule: Random
+          autoname: hash
+          title_field: 5
+          fields:
+            - {"fieldname": "title", "label": "Title", "fieldtype": "Data"}
+    expect_same: [status, headers.content-type, body]
+
+  - name: "options pattern title_field number"
+    request:
+      method: POST
+      path: "/api/method/frappe.client.insert"
+      json:
+        doc:
+          doctype: DocType
+          name: KT6 Galat
+          module: Karat Fixtures V4
+          custom: 1
+          naming_rule: Random
+          autoname: hash
+          title_field: title
+          fields:
+            - {"fieldname": "title", "label": "Title", "fieldtype": "Data", "options": 5}
+    expect_same: [status, headers.content-type, body]
+
+  - name: "sort_field number"
+    request:
+      method: POST
+      path: "/api/method/frappe.client.insert"
+      json:
+        doc:
+          doctype: DocType
+          name: KT6 Galat
+          module: Karat Fixtures V4
+          custom: 1
+          naming_rule: Random
+          autoname: hash
+          sort_field: 5
+          fields:
+            - {"fieldname": "title", "label": "Title", "fieldtype": "Data"}
+    expect_same: [status, headers.content-type, body]
+
+  - name: "sort_field list"
+    request:
+      method: POST
+      path: "/api/method/frappe.client.insert"
+      json:
+        doc:
+          doctype: DocType
+          name: KT6 Galat
+          module: Karat Fixtures V4
+          custom: 1
+          naming_rule: Random
+          autoname: hash
+          sort_field: ["title"]
+          fields:
+            - {"fieldname": "title", "label": "Title", "fieldtype": "Data"}
+    expect_same: [status, headers.content-type, body]
+
+  - name: "sort_field list containing a comma"
+    request:
+      method: POST
+      path: "/api/method/frappe.client.insert"
+      json:
+        doc:
+          doctype: DocType
+          name: KT6 Galat
+          module: Karat Fixtures V4
+          custom: 1
+          naming_rule: Random
+          autoname: hash
+          sort_field: ["title", ","]
+          fields:
+            - {"fieldname": "title", "label": "Title", "fieldtype": "Data"}
+    expect_same: [status, headers.content-type, body]
+
+  - name: "image_field number"
+    request:
+      method: POST
+      path: "/api/method/frappe.client.insert"
+      json:
+        doc:
+          doctype: DocType
+          name: KT6 Galat
+          module: Karat Fixtures V4
+          custom: 1
+          naming_rule: Random
+          autoname: hash
+          image_field: 5
+          fields:
+            - {"fieldname": "title", "label": "Title", "fieldtype": "Data"}
+    expect_same: [status, headers.content-type, body]
+
+  - name: "autoname number"
+    request:
+      method: POST
+      path: "/api/method/frappe.client.insert"
+      json:
+        doc:
+          doctype: DocType
+          name: KT6 Galat
+          module: Karat Fixtures V4
+          custom: 1
+          naming_rule: Random
+          autoname: 5
+          fields:
+            - {"fieldname": "title", "label": "Title", "fieldtype": "Data"}
+    expect_same: [status, headers.content-type, body]
+
+  - name: "route number"
+    request:
+      method: POST
+      path: "/api/method/frappe.client.insert"
+      json:
+        doc:
+          doctype: DocType
+          name: KT6 Galat
+          module: Karat Fixtures V4
+          custom: 1
+          naming_rule: Random
+          autoname: hash
+          route: 5
+          fields:
+            - {"fieldname": "title", "label": "Title", "fieldtype": "Data"}
+    expect_same: [status, headers.content-type, body]
+
+  - name: "max_attachments text"
+    request:
+      method: POST
+      path: "/api/method/frappe.client.insert"
+      json:
+        doc:
+          doctype: DocType
+          name: KT6 Galat
+          module: Karat Fixtures V4
+          custom: 1
+          naming_rule: Random
+          autoname: hash
+          max_attachments: 9
+          fields:
+            - {"fieldname": "title", "label": "Title", "fieldtype": "Data"}
+    expect_same: [status, headers.content-type, body]
+
+  - name: "subject_field number"
+    request:
+      method: POST
+      path: "/api/method/frappe.client.insert"
+      json:
+        doc:
+          doctype: DocType
+          name: KT6 Galat
+          module: Karat Fixtures V4
+          custom: 1
+          naming_rule: Random
+          autoname: hash
+          email_append_to: 1
+          subject_field: 5
+          fields:
+            - {"fieldname": "title", "label": "Title", "fieldtype": "Data"}
+    expect_same: [status, headers.content-type, body]
+
+  - name: "sender_field number"
+    request:
+      method: POST
+      path: "/api/method/frappe.client.insert"
+      json:
+        doc:
+          doctype: DocType
+          name: KT6 Galat
+          module: Karat Fixtures V4
+          custom: 1
+          naming_rule: Random
+          autoname: hash
+          email_append_to: 1
+          sender_field: 5
+          fields:
+            - {"fieldname": "title", "label": "Title", "fieldtype": "Data"}
+    expect_same: [status, headers.content-type, body]
+
+  - name: "Customize Form autoname number"
+    request:
+      method: POST
+      path: /api/method/run_doc_method
+      form:
+        method: save_customization
+        docs: {"doctype": "Customize Form", "name": "Customize Form", "doc_type": "KT Customize", "fields": [], "autoname": 5}
+    expect_same: [status, headers.content-type, body]
+    db_check:
+      - { table: tabProperty Setter, where: "doc_type = 'KT Customize'" }
+
+  - name: "Customize Form subject_field number"
+    request:
+      method: POST
+      path: /api/method/run_doc_method
+      form:
+        method: save_customization
+        docs: {"doctype": "Customize Form", "name": "Customize Form", "doc_type": "KT Customize", "fields": [], "email_append_to": 1, "subject_field": 5}
+    expect_same: [status, headers.content-type, body]
+    db_check:
+      - { table: tabProperty Setter, where: "doc_type = 'KT Customize'" }

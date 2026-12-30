@@ -1,5 +1,5 @@
-# KT Public (DocPerm Guest read): jalur positif Guest lewat /api/resource dan /api/v2 (list, baca, count, meta
-# tetap 403 karena only_for("All")).
+# KT Public (DocPerm Guest read): the positive Guest path through /api/resource and /api/v2 (list, read, count; meta
+# stays 403 because of only_for("All")).
 name: read/guest/kt_public
 milestone: M2
 headers:
@@ -9,11 +9,11 @@ steps:
     request: { method: GET, path: /api/resource/KT%20Public, query: { fields: '["name","title"]', order_by: name asc } }
     expect_same: [status, raw]
 
-  - name: v1 baca
+  - name: v1 read
     request: { method: GET, path: /api/resource/KT%20Public/ktpub-2 }
     expect_same: [status, raw]
 
-  - name: v1 tidak ada 404
+  - name: v1 does not exist 404
     request: { method: GET, path: /api/resource/KT%20Public/nope }
     expect_same: [status, raw]
 
@@ -22,7 +22,7 @@ steps:
     expect_same: [status, body]
     unordered_keys: ["body.data[*]"]
 
-  - name: v2 baca
+  - name: v2 read
     request: { method: GET, path: /api/v2/document/KT%20Public/ktpub-1 }
     expect_same: [status, raw]
 

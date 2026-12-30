@@ -1,21 +1,23 @@
-//! `frappe/api/__init__.py:handle` (routing `/api`, `/api/v1`, `/api/v2`) dan pemanggilan method untuk crate
-//! fitur: [`MethodCaller`] (`frappe.call`) dan [`rpc_v2`] (`api/v2.py:handle_rpc_call` untuk path method yang sudah
-//! diselesaikan, dipakai `/api/v2/method/<doctype>/<method>` di `karat-desk`).
+//! `frappe/api/__init__.py:handle` (routing of `/api`, `/api/v1`, `/api/v2`) and method calls for feature crates:
+//! [`MethodCaller`] (`frappe.call`) and [`rpc_v2`] (`api/v2.py:handle_rpc_call` for a method path that is already
+//! resolved, used by `/api/v2/method/<doctype>/<method>` in `karat-desk`).
 //!
-//! Peta URL dan pencocok werkzeug ada di [`route`]. Endpoint REST didaftarkan crate fitur lewat
-//! [`crate::Registry::api_endpoint`]; endpoint tanpa handler dijawab stub sempit di [`crate::pipeline`].
+//! The URL map and the werkzeug matcher are in [`route`]. REST endpoints are registered by feature crates through
+//! [`crate::Registry::api_endpoint`]; an endpoint without a handler is answered by a narrow stub in
+//! [`crate::pipeline`].
 
 pub mod route;
 
 use crate::bridge::MethodCaller;
+use crate::pipeline::Attr;
 use crate::registry::MethodResult;
 use crate::state::AppState;
-use karat_core::{BoxFuture, Ctx, FrappeError};
+use karat_core::{BoxFuture, Ctx, FrappeError, FrappeResult};
 use serde_json::{Map, Value as Json};
 use std::sync::Arc;
 
-/// Akses registry untuk handler yang hanya menerima `Ctx`. Pipeline memasang `Arc<Dispatcher>` dan
-/// `Arc<dyn MethodCaller>` (objek yang sama) di `ctx.ext` setiap request.
+/// Registry access for handlers that only receive a `Ctx`. The pipeline installs `Arc<Dispatcher>` and
+/// `Arc<dyn MethodCaller>` (the same object) in `ctx.ext` for every request.
 pub struct Dispatcher {
     state: AppState,
 }
@@ -25,7 +27,7 @@ impl Dispatcher {
         Self { state }
     }
 
-    /// Pasang di `ctx.ext`.
+    /// Install into `ctx.ext`.
     pub(crate) fn install(state: &AppState, ctx: &mut Ctx) {
         let d = Arc::new(Dispatcher::new(state.clone()));
         ctx.ext.insert(d.clone() as Arc<dyn MethodCaller>);
@@ -34,9 +36,10 @@ impl Dispatcher {
 }
 
 impl MethodCaller for Dispatcher {
-    /// `frappe.call(fn, *args, **kwargs)` dengan `fn` path method terdaftar: binding [`crate::MethodSpec::call_bind`]
-    /// tanpa cek whitelist, Guest, dan metode HTTP, dengan `@rate_limit` di antara kedua fasenya
-    /// ([`crate::rate_limit::call_checked`], M5 S8). Path yang tidak terdaftar di registry: D-4.
+    /// `frappe.call(fn, *args, **kwargs)` with `fn` a registered method path: the binding
+    /// [`crate::MethodSpec::call_bind`] without the whitelist, Guest, and HTTP method checks, with `@rate_limit`
+    /// between its two phases ([`crate::rate_limit::call_checked`], M5 S8). A path that is not registered in the
+    /// registry: D-4.
     fn call<'a>(
         &'a self,
         ctx: &'a mut Ctx,
@@ -46,7 +49,7 @@ impl MethodCaller for Dispatcher {
     ) -> BoxFuture<'a, MethodResult> {
         Box::pin(async move {
             let Some(spec) = self.state.registry.get(method).cloned() else {
-                // STUB S-HTTP-02: `frappe.call` ke fungsi yang tidak terdaftar di registry Karat.
+                // STUB S-HTTP-02: `frappe.call` to a function that is not registered in Karat's registry.
                 return Err(FrappeError::not_implemented(format!(
                     "frappe.call {method}"
                 )));
@@ -57,13 +60,25 @@ impl MethodCaller for Dispatcher {
     }
 }
 
-/// `api/v2.py:handle_rpc_call(method)` untuk path method yang sudah lengkap (setelah `load_doctype_module` bila
-/// lewat `/method/<doctype>/<method>`): override, `frappe.get_attr` tanpa shorthand `globals()`, `is_whitelisted`,
-/// `is_valid_http_method`, lalu `frappe.call(method, **form_dict)`. Hasil menjadi `data` respons v2.
+/// [`crate::pipeline::find_attr`] for handlers that only hold a `Ctx`: `getattr(frappe.get_module(module), attr)`.
+/// The caller checks [`crate::pipeline::check_app_installed`] first, like `frappe.get_attr`.
+pub fn find_attr(ctx: &Ctx, module: &str, attr: &str) -> FrappeResult<Attr> {
+    match ctx.ext.get::<Arc<Dispatcher>>() {
+        Some(d) => Ok(crate::pipeline::find_attr(&d.state, module, attr)),
+        None => Err(FrappeError::internal(format!(
+            "get_attr {module}.{attr} outside the pipeline"
+        ))),
+    }
+}
+
+/// `api/v2.py:handle_rpc_call(method)` for a method path that is already complete (after `load_doctype_module` when it
+/// came through `/method/<doctype>/<method>`): override, `frappe.get_attr` without the `globals()` shorthand,
+/// `is_whitelisted`, `is_valid_http_method`, then `frappe.call(method, **form_dict)`. The result becomes the `data` of
+/// the v2 response.
 pub async fn rpc_v2(ctx: &mut Ctx, method: &str) -> MethodResult {
     let Some(d) = ctx.ext.get::<Arc<Dispatcher>>().cloned() else {
         return Err(FrappeError::not_implemented(format!(
-            "handle_rpc_call v2 {method} di luar pipeline"
+            "handle_rpc_call v2 {method} outside the pipeline"
         )));
     };
     crate::pipeline::rpc_v2(&d.state, ctx, method).await

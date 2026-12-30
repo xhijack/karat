@@ -1,19 +1,19 @@
-//! `repr()`/`str()` Python 3.14 untuk nilai yang muncul di teks error (ADR 0002 Tier A, M3-D9): `str`, `int`,
-//! `float`, `bool`, `None`, tuple, list, dict, dan instance exception (`IntegrityError(1062, "...")`).
+//! Python 3.14 `repr()`/`str()` for values that appear in error texts (ADR 0002 Tier A, M3-D9): `str`, `int`,
+//! `float`, `bool`, `None`, tuple, list, dict, and exception instances (`IntegrityError(1062, "...")`).
 //!
-//! Port `Objects/unicodeobject.c:unicode_repr` (kutip, escape, `Py_UNICODE_ISPRINTABLE`),
+//! Port of `Objects/unicodeobject.c:unicode_repr` (quotes, escapes, `Py_UNICODE_ISPRINTABLE`),
 //! `Objects/floatobject.c:float_repr` (`float_repr_style == 'short'`), `Objects/tupleobject.c:tuplerepr`,
-//! `Objects/dictobject.c:dict_repr`, `Objects/exceptions.c:BaseException_repr` dan `BaseException_str`. Tabel
-//! `str.isprintable()` dibangkitkan dari interpreter oracle (`tests/gen_html_oracle.py emit`).
+//! `Objects/dictobject.c:dict_repr`, `Objects/exceptions.c:BaseException_repr` and `BaseException_str`. The
+//! `str.isprintable()` table is generated from the oracle's interpreter (`tests/gen_html_oracle.py emit`).
 //!
-//! Contoh pemakaian (M3-D9): `exception` `DuplicateEntryError` =
+//! Usage example (M3-D9): the `exception` of `DuplicateEntryError` =
 //! `py_repr_args(&["KT Parent".into(), "KTP-00013".into(), PyArg::exc("IntegrityError", [1062.into(), msg.into()])])`
 //! → `('KT Parent', 'KTP-00013', IntegrityError(1062, "Duplicate entry 'KTP-00013' for key 'PRIMARY'"))`.
 
 use serde_json::Value as Json;
 use std::cmp::Ordering;
 
-/// Satu nilai Python untuk [`py_repr`].
+/// One Python value for [`py_repr`].
 #[derive(Debug, Clone, PartialEq)]
 pub enum PyArg {
     None,
@@ -23,9 +23,9 @@ pub enum PyArg {
     Str(String),
     Tuple(Vec<PyArg>),
     List(Vec<PyArg>),
-    /// Dict dengan urutan sisip.
+    /// Dict in insertion order.
     Dict(Vec<(PyArg, PyArg)>),
-    /// Instance exception `Nama(arg, ...)` (nama kelas tanpa modul, seperti `BaseException_repr`).
+    /// Exception instance `Name(arg, ...)` (class name without the module, like `BaseException_repr`).
     Exc {
         name: String,
         args: Vec<PyArg>,
@@ -33,7 +33,7 @@ pub enum PyArg {
 }
 
 impl PyArg {
-    /// Instance exception dengan argumen.
+    /// Exception instance with arguments.
     pub fn exc(name: impl Into<String>, args: impl IntoIterator<Item = PyArg>) -> Self {
         PyArg::Exc {
             name: name.into(),
@@ -41,9 +41,9 @@ impl PyArg {
         }
     }
 
-    /// Nilai hasil `json.loads` sebagai objek Python: bilangan bulat → `int`, angka lain → `float`, objek → `dict`
-    /// berurutan, array → `list`. Bilangan bulat di luar `i64`/`u64` sudah menjadi `f64` di `serde_json` (tanpa
-    /// `arbitrary_precision`) dan dicetak sebagai `float`; pemanggil yang peduli menolaknya lebih dulu (S-DOC-20).
+    /// The value that `json.loads` gives, as a Python object: integer → `int`, other numbers → `float`, object →
+    /// ordered `dict`, array → `list`. Integers outside `i64`/`u64` have already become `f64` in `serde_json` (without
+    /// `arbitrary_precision`) and are printed as `float`; a caller that cares rejects them first (S-DOC-20).
     pub fn from_json(v: &Json) -> Self {
         match v {
             Json::Null => PyArg::None,
@@ -117,16 +117,16 @@ pub fn py_repr(v: &PyArg) -> String {
     out
 }
 
-/// `repr(tuple(args))`: `('KT Parent', 'KTP-00013', IntegrityError(1062, "..."))`, `('a',)`, `()`. Juga `str(e)`
-/// exception dengan lebih dari satu argumen.
+/// `repr(tuple(args))`: `('KT Parent', 'KTP-00013', IntegrityError(1062, "..."))`, `('a',)`, `()`. Also the `str(e)` of
+/// an exception with more than one argument.
 pub fn py_repr_args(args: &[PyArg]) -> String {
     let mut out = String::new();
     write_seq(&mut out, args, ('(', ')'), true);
     out
 }
 
-/// `str(e)` (`BaseException_str`): tanpa argumen `""`, satu argumen `str(arg)` (string apa adanya, selain itu
-/// `repr`), lebih dari satu `repr(args)`.
+/// `str(e)` (`BaseException_str`): `""` without arguments, `str(arg)` for one argument (a string as is, otherwise
+/// `repr`), `repr(args)` for more than one.
 pub fn py_str_exc_args(args: &[PyArg]) -> String {
     match args {
         [] => String::new(),
@@ -173,8 +173,8 @@ fn write_repr(out: &mut String, v: &PyArg) {
             out.push('}');
         }
         PyArg::Exc { name, args } => {
-            // `BaseException_repr`: `Nama(repr(arg))` untuk satu argumen (tanpa koma tuple), selain itu
-            // `Nama` + `repr(args)`.
+            // `BaseException_repr`: `Name(repr(arg))` for one argument (without the tuple comma), otherwise
+            // `Name` + `repr(args)`.
             out.push_str(name);
             if let [one] = args.as_slice() {
                 out.push('(');
@@ -187,15 +187,15 @@ fn write_repr(out: &mut String, v: &PyArg) {
     }
 }
 
-/// `repr(float)`: digit terpendek yang round-trip; notasi tetap bila eksponen desimal di `[-4, 16)`, selain itu
-/// ilmiah `d.ddde+XX` (eksponen minimal dua digit); `inf`, `-inf`, `nan`. Satu implementasi dengan
-/// [`crate::json::py_float_repr`] (digit terpendek dengan tie setengah-ke-genap, G1D-3).
+/// `repr(float)`: the shortest digits that round-trip; fixed notation if the decimal exponent is in `[-4, 16)`,
+/// otherwise scientific `d.ddde+XX` (exponent of at least two digits); `inf`, `-inf`, `nan`. The same implementation as
+/// [`crate::json::py_float_repr`] (shortest digits with ties half-to-even, G1D-3).
 pub fn py_float_repr(f: f64) -> String {
     crate::json::py_float_repr(f)
 }
 
-/// `repr(str)`: kutip tunggal kecuali teks memuat `'` tanpa `"`; escape `\\`, `\t`, `\n`, `\r`, dan kutip;
-/// karakter `not str.isprintable()` sebagai `\xhh`, `\uhhhh`, atau `\Uhhhhhhhh` (heksadesimal huruf kecil).
+/// `repr(str)`: single quotes unless the text contains `'` without `"`; escapes `\\`, `\t`, `\n`, `\r`, and the quote;
+/// `not str.isprintable()` characters as `\xhh`, `\uhhhh`, or `\Uhhhhhhhh` (lower-case hexadecimal).
 pub fn py_repr_str(s: &str) -> String {
     let quote = if s.contains('\'') && !s.contains('"') {
         '"'
@@ -231,7 +231,7 @@ pub fn py_repr_str(s: &str) -> String {
     out
 }
 
-/// `str.isprintable()` untuk satu karakter (`Py_UNICODE_ISPRINTABLE`).
+/// `str.isprintable()` for one character (`Py_UNICODE_ISPRINTABLE`).
 pub fn is_printable(c: char) -> bool {
     let cp = u32::from(c);
     NOT_PRINTABLE
@@ -247,14 +247,14 @@ pub fn is_printable(c: char) -> bool {
         .is_err()
 }
 
-/// Rentang `NOT_PRINTABLE` (untuk uji terhadap oracle).
+/// The `NOT_PRINTABLE` ranges (for tests against the oracle).
 pub fn not_printable_ranges() -> &'static [(u32, u32)] {
     NOT_PRINTABLE
 }
 
 // BEGIN GENERATED NOT_PRINTABLE
-/// Rentang code point dengan `str.isprintable() == False` di Python oracle (Python 3.14.8, Unicode 16.0.0),
-/// `(awal, akhir)` inklusif, terurut, tidak tumpang tindih. Dibangkitkan `tests/gen_html_oracle.py emit`.
+/// Code point ranges with `str.isprintable() == False` in the oracle's Python (Python 3.14.8, Unicode 16.0.0),
+/// inclusive `(start, end)`, sorted, not overlapping. Generated by `tests/gen_html_oracle.py emit`.
 #[rustfmt::skip]
 const NOT_PRINTABLE: &[(u32, u32)] = &[
     (0x0, 0x1F), (0x7F, 0xA0), (0xAD, 0xAD), (0x378, 0x379), (0x380, 0x383), (0x38B, 0x38B),
@@ -409,7 +409,7 @@ mod tests {
     }
 
     #[test]
-    fn tuple_dan_exception() {
+    fn tuple_and_exception() {
         let exc = PyArg::exc(
             "IntegrityError",
             [

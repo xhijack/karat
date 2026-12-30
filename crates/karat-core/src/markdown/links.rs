@@ -1,53 +1,56 @@
-//! Tautan dan gambar inline markdown2 2.5.5 (`Markdown._do_links` -> `LinkProcessor.run`, G4-fix-j K-M5-63 a,
-//! S-DESK-09): `[teks](url "judul")` dan `![alt](src "judul")`, kurung siku berpasangan di teks tautan, gambar di
-//! dalam tautan (`anchor_allowed_pos`), dan `[teks][id]` tanpa definisi (teks biasa; definisi tautan tetap D-4 di
-//! `check_syntax`). Dijalankan sesudah code span dan escape backslash, sebelum `_encode_amps_and_angles` dan emphasis,
-//! seperti `_run_span_gamut`. Indeks dihitung per karakter seperti indeks `str` Python.
+//! Inline links and images of markdown2 2.5.5 (`Markdown._do_links` -> `LinkProcessor.run`, G4-fix-j K-M5-63 a,
+//! S-DESK-09): `[text](url "title")` and `![alt](src "title")`, balanced square brackets in link text, images inside
+//! links (`anchor_allowed_pos`), and `[text][id]` without a definition (plain text; link definitions are still D-4 in
+//! `check_syntax`). Runs after code spans and backslash escapes, before `_encode_amps_and_angles` and emphasis, like
+//! `_run_span_gamut`. Indexes count characters, like indexes of a Python `str`.
 //!
-//! Upstream yang ditiru apa adanya:
+//! Upstream behaviour that is replicated as is:
 //!
-//! - `parse_inline_anchor_or_image`: `_find_non_whitespace` (`\s*`), `_find_balanced` `(`/`)`, lalu
-//!   `_inline_link_title.search(text, idx, end_idx)` (`([ \t]+(['"])(?P<title>.*?)\2)?\)$`, `re.S`); URL = teks sebelum
-//!   kecocokan itu, termasuk spasi di ujungnya (`[a](b )` -> `href="b "`);
-//! - `_protect_url` -> `_html_escape_url` (`"`, `<`, `>` saja; `&` tetap) lalu di-hash, jadi `&`/`*`/`_` di URL tidak
-//!   disentuh tahap sesudahnya;
-//! - judul `_xml_escape_attr`: hasil `_AMPERSAND_RE.sub` dibuang (bug upstream), jadi `&` di judul baru di-escape
-//!   `_encode_amps_and_angles`;
-//! - alt gambar `_hash_span(_xml_escape_attr(link_text))`, `class="screenshot"` (extra `html-classes`), akhiran ` />`.
+//! - `parse_inline_anchor_or_image`: `_find_non_whitespace` (`\s*`), `_find_balanced` `(`/`)`, then
+//!   `_inline_link_title.search(text, idx, end_idx)` (`([ \t]+(['"])(?P<title>.*?)\2)?\)$`, `re.S`); URL = the text
+//!   before that match, including spaces at its end (`[a](b )` -> `href="b "`);
+//! - `_protect_url` -> `_html_escape_url` (only `"`, `<`, `>`; `&` stays) and then hashed, so later stages do not touch
+//!   `&`/`*`/`_` in a URL;
+//! - the title goes through `_xml_escape_attr`: the result of `_AMPERSAND_RE.sub` is discarded (upstream bug), so only
+//!   `_encode_amps_and_angles` escapes the `&` in a title;
+//! - image alt `_hash_span(_xml_escape_attr(link_text))`, `class="screenshot"` (extra `html-classes`), ending ` />`.
 //!
-//! Di luar subset (D-4 S-DESK-09): alt yang memuat escape backslash atau code span (upstream menulis hash
-//! `md5-...` ber-garam acak `SECRET_SALT` ke `alt`, tidak deterministik antarproses), dan URL yang memuat code span
-//! (`<code>` membuat jalur `has_anglebrackets`).
+//! Outside the subset (D-4 S-DESK-09): an alt that contains a backslash escape or code span (upstream writes the hash
+//! `md5-...`, with the random salt `SECRET_SALT`, into `alt`, which is not deterministic between processes), and a URL
+//! that contains a code span (`<code>` triggers the `has_anglebrackets` path).
 
-use super::{Converter, ESCAPABLE, MarkdownError, escape_key, unsupported};
+use super::emphasis::spend;
+use super::{Converter, ESCAPABLE, MarkdownError, escape_key, too_complex, unsupported};
 use crate::pystr::is_py_space;
+use std::cell::Cell;
 
 /// `MAX_LINK_TEXT_SENTINEL` (markdown2 issue 24).
 const MAX_LINK_TEXT_SENTINEL: usize = 3000;
 
-/// Placeholder `_protect_url` (URL) ke-`n`; diawali dan diakhiri karakter kata seperti `md5-<hex>`.
+/// Placeholder of `_protect_url` (URL) number `n`; starts and ends with a word character, like `md5-<hex>`.
 pub(super) fn url_key(n: usize) -> String {
     format!("u\u{e004}{n}\u{e005}u")
 }
 
-/// Placeholder `_hash_span` (alt gambar) ke-`n`.
+/// Placeholder of `_hash_span` (image alt) number `n`.
 pub(super) fn span_key(n: usize) -> String {
     format!("s\u{e006}{n}\u{e007}s")
 }
 
-/// Karakter placeholder Karat (code span, escape, URL, alt); masukan yang memuatnya sudah ditolak `check_chars`.
+/// Karat's placeholder characters (code span, escape, URL, alt); `check_chars` has already rejected input that contains
+/// them.
 fn has_key(s: &[char]) -> bool {
     s.iter().any(|c| ('\u{e000}'..='\u{e007}').contains(c))
 }
 
-/// Placeholder selain escape backslash (`[x](a\_b)` -> `href="a_b"` dipulihkan `_unescape_special_chars`).
+/// Placeholders other than a backslash escape (`[x](a\_b)` -> `href="a_b"` is restored by `_unescape_special_chars`).
 fn has_non_escape_key(s: &[char]) -> bool {
     s.iter()
         .any(|c| ('\u{e000}'..='\u{e007}').contains(c) && !matches!(c, '\u{e002}' | '\u{e003}'))
 }
 
-/// `_xml_escape_attr(attr)` (bawaan `skip_single_quote=True`): `"`, `<`, `>`; `&` tidak (hasil `_AMPERSAND_RE`
-/// ditimpa).
+/// `_xml_escape_attr(attr)` (default `skip_single_quote=True`): `"`, `<`, `>`; not `&` (the result of `_AMPERSAND_RE`
+/// is overwritten).
 fn xml_escape_attr(s: &str) -> String {
     s.replace('"', "&quot;")
         .replace('<', "&lt;")
@@ -59,7 +62,7 @@ fn html_escape_url(s: &str) -> String {
     xml_escape_attr(s)
 }
 
-/// `url.replace('*', ...).replace('_', ...)` dengan placeholder `_escape_table`.
+/// `url.replace('*', ...).replace('_', ...)` with the placeholders of `_escape_table`.
 fn hide_emphasis(s: &str) -> String {
     let key = |c: char| ESCAPABLE.find(c).map(escape_key).unwrap_or_default();
     s.replace('*', &key('*')).replace('_', &key('_'))
@@ -79,9 +82,15 @@ fn find_balanced(t: &[char], start: usize, open: char, close: char) -> usize {
     i
 }
 
-/// `_inline_link_title.search(text, pos, endpos)`: posisi awal kecocokan dan judul (`None` bila grup judul tidak ikut).
-fn link_title(t: &[char], pos: usize, end: usize) -> Option<(usize, Option<String>)> {
-    // `$` tanpa MULTILINE pada `endpos`: di `endpos` atau sebelum `\n` terakhir.
+/// `_inline_link_title.search(text, pos, endpos)`: start position of the match and the title (`None` if the title group
+/// does not take part). The result is not valid if the allowance `left` has run out.
+fn link_title(
+    t: &[char],
+    pos: usize,
+    end: usize,
+    left: &Cell<usize>,
+) -> Option<(usize, Option<String>)> {
+    // `$` without MULTILINE at `endpos`: at `endpos` or before the last `\n`.
     let dollar = |k: usize| k == end || (k + 1 == end && t[k] == '\n');
     for s in pos..=end {
         if s < end && matches!(t[s], ' ' | '\t') {
@@ -89,7 +98,11 @@ fn link_title(t: &[char], pos: usize, end: usize) -> Option<(usize, Option<Strin
             while q < end && matches!(t[q], ' ' | '\t') {
                 q += 1;
             }
-            if q < end && matches!(t[q], '\'' | '"') {
+            let quoted = q < end && matches!(t[q], '\'' | '"');
+            if quoted && !spend(left, end - s) {
+                return None;
+            }
+            if quoted {
                 let quote = t[q];
                 for e in q + 1..end {
                     if t[e] == quote && e + 1 < end && t[e + 1] == ')' && dollar(e + 2) {
@@ -130,11 +143,12 @@ fn tail_of_reference(t: &[char], p: usize) -> bool {
     false
 }
 
-/// `parse_inline_anchor_or_image(text, link_text, p)` dengan `t[p] == '('`: (URL, judul, indeks akhir).
+/// `parse_inline_anchor_or_image(text, link_text, p)` with `t[p] == '('`: (URL, title, end index).
 #[allow(clippy::type_complexity)]
 fn parse_inline(
     t: &[char],
     p: usize,
+    left: &Cell<usize>,
 ) -> Result<Option<(Vec<char>, Option<String>, usize)>, MarkdownError> {
     let mut idx = p + 1;
     while idx < t.len() && is_py_space(t[idx]) {
@@ -144,18 +158,23 @@ fn parse_inline(
         return Ok(None);
     }
     if t[idx] == '<' {
-        // Hanya `<code>` hasil code span yang bisa ada di sini (`<` mentah ditolak `check_chars`).
-        return unsupported("URL tautan dengan code span");
+        // Only a `<code>` made from a code span can be here (`check_chars` rejects a raw `<`).
+        return unsupported("link URL with a code span");
     }
     let end = find_balanced(t, idx, '(', ')');
-    let Some((start, title)) = link_title(t, idx, end) else {
+    spend(left, end - p);
+    let found = link_title(t, idx, end, left);
+    if left.get() == 0 {
+        return too_complex();
+    }
+    let Some((start, title)) = found else {
         return Ok(None);
     };
     Ok(Some((t[idx..start].to_vec(), title, end)))
 }
 
 impl Converter {
-    /// `_protect_url(url)`: URL kosong tidak di-hash.
+    /// `_protect_url(url)`: an empty URL is not hashed.
     fn protect_url(&mut self, url: &str) -> String {
         if url.is_empty() {
             return String::new();
@@ -170,13 +189,19 @@ impl Converter {
         span_key(self.spans.len() - 1)
     }
 
-    /// `LinkProcessor.run(text)` untuk tautan dan gambar inline (extra `link-shortrefs` dan `footnotes` tidak
-    /// aktif di `md_to_html`, `safe_mode` None, `smarty-pants` tidak aktif; tanpa definisi tautan `self.urls` kosong).
+    /// `LinkProcessor.run(text)` for inline links and images (the extras `link-shortrefs` and `footnotes` are not
+    /// active in `md_to_html`, `safe_mode` is None, `smarty-pants` is not active; without link definitions `self.urls`
+    /// is empty).
     pub(super) fn links(&mut self, text: &str) -> Result<String, MarkdownError> {
         if !text.contains(['(', '[']) {
             return Ok(text.to_owned());
         }
         let mut t: Vec<char> = text.chars().collect();
+        // Upstream replaces the markup inside the text and then continues from there. Here the part that is not read
+        // again moves to `out`; the rest of the result (link text and `</a>`, always shorter than the original markup)
+        // is written right-aligned in the place of that markup, so every link only touches its own characters.
+        let mut out: Vec<char> = Vec::with_capacity(t.len() + 16);
+        let mut flushed = 0usize;
         let (mut anchor_allowed_pos, mut curr_pos) = (0usize, 0usize);
         while let Some(off) = t
             .get(curr_pos..)
@@ -201,6 +226,10 @@ impl Converter {
                     depth += 1;
                 }
             }
+            let window = close.unwrap_or(t.len().min(start + MAX_LINK_TEXT_SENTINEL)) - start;
+            if !spend(&self.left, window) {
+                return too_complex();
+            }
             let Some(close) = close else {
                 curr_pos = start + 1;
                 continue;
@@ -208,7 +237,8 @@ impl Converter {
             let link_text: Vec<char> = t[start + 1..close].to_vec();
             let p = close + 1;
             if t.get(p) != Some(&'(') {
-                // Rujukan `[teks][id]` atau `[teks]`: tanpa definisi tautan `url` None, markup dibiarkan.
+                // Reference `[text][id]` or `[text]`: without a link definition `url` is None and the markup is left
+                // alone.
                 curr_pos = if tail_of_reference(&t, p) {
                     p
                 } else {
@@ -216,12 +246,12 @@ impl Converter {
                 };
                 continue;
             }
-            let Some((url, title, url_end)) = parse_inline(&t, p)? else {
+            let Some((url, title, url_end)) = parse_inline(&t, p, &self.left)? else {
                 curr_pos = start + 1;
                 continue;
             };
             if has_non_escape_key(&url) {
-                return unsupported("URL tautan dengan code span atau placeholder");
+                return unsupported("link URL with a code span or placeholder");
             }
             let url = hide_emphasis(&url.iter().collect::<String>());
             let title_str = match title.filter(|s| !s.is_empty()) {
@@ -229,31 +259,37 @@ impl Converter {
                 None => String::new(),
             };
             let link_text_s: String = link_text.iter().collect();
-            let (result, skip) = if start > 0 && t[start - 1] == '!' {
+            // `out` always ends with resulting markup, never with `!`.
+            let tail = if start > flushed && t[start - 1] == '!' {
                 if has_key(&link_text) {
-                    return unsupported("alt gambar dengan escape atau code span");
+                    return unsupported("image alt with an escape or code span");
                 }
                 start -= 1;
                 let src = self.protect_url(&url);
                 let alt = self.hash_span(xml_escape_attr(&link_text_s));
-                let result =
-                    format!("<img src=\"{src}\" alt=\"{alt}\"{title_str} class=\"screenshot\" />");
-                let n = result.chars().count();
-                (result, n)
+                out.extend(&t[flushed..start]);
+                out.extend(
+                    format!("<img src=\"{src}\" alt=\"{alt}\"{title_str} class=\"screenshot\" />")
+                        .chars(),
+                );
+                Vec::new()
             } else if start >= anchor_allowed_pos {
                 let href = self.protect_url(&url);
-                let head = format!("<a href=\"{href}\"{title_str}>");
-                let n = head.chars().count();
-                (format!("{head}{link_text_s}</a>"), n)
+                out.extend(&t[flushed..start]);
+                out.extend(format!("<a href=\"{href}\"{title_str}>").chars());
+                let mut tail = link_text;
+                tail.extend("</a>".chars());
+                tail
             } else {
                 curr_pos = start + 1;
                 continue;
             };
-            curr_pos = start + skip;
-            let result: Vec<char> = result.chars().collect();
-            anchor_allowed_pos = start + result.len();
-            t.splice(start..url_end, result);
+            flushed = url_end - tail.len();
+            t[flushed..url_end].copy_from_slice(&tail);
+            curr_pos = flushed;
+            anchor_allowed_pos = url_end;
         }
-        Ok(t.into_iter().collect())
+        out.extend(&t[flushed..]);
+        Ok(out.into_iter().collect())
     }
 }

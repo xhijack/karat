@@ -1,15 +1,15 @@
 # Role.replicate_role (M5 S17, FR-DESK-9; docs/m5/users.md W5, role.js): run_doc_method replicate_role(cur_role,
-# new_role): only_for System Manager, insert Role baru, lalu setiap aturan get_permissions(role=cur_role)
-# (permissions.py:get_all_perms) -> setup_custom_perms(parent) + insert Custom DocPerm salinan ber-role baru. Role yang
-# sudah ada -> frappe.errprint("Role {new_role} already exist.") (masuk exc respons, message None).
-# G3-fix-u (K-M5-45 a): argumen method diteruskan seperti upstream. v1 frappe/handler.py:run_doc_method 296-352
-# (args or arg, parse_json yang menelan ValueError, inspect.signature: dict -> **args, bukan dict/None -> satu
-# argumen posisional); v2 frappe/api/v2.py:run_doc_method (get_newargs membuang key di luar signature) dan
-# execute_doc_method (run_method(**form_dict)); lalu whitelist utils/typing_validations.py:transform_parameter_types
-# (anotasi str) dan binding CPython. Pagar keamanan: izin read dokumen sebelum method (user_limited 403), fungsi
-# kelas Role yang tidak di-whitelist 403 (is_whitelisted), PATCH 403 (is_valid_http_method). Document.add_comment
-# (model/document.py 2065-2087) lewat run_doc_method atas KT Timeline (validasi tipe str | None). reset: menulis Role,
-# Custom DocPerm, Permission Log, Comment.
+# new_role): only_for System Manager, insert the new Role, then for every rule of get_permissions(role=cur_role)
+# (permissions.py:get_all_perms) -> setup_custom_perms(parent) + insert a Custom DocPerm copy with the new role. A Role
+# that already exists -> frappe.errprint("Role {new_role} already exist.") (goes into exc of the response, message
+# None). G3-fix-u (K-M5-45 a): method arguments are passed on as in upstream. v1 frappe/handler.py:run_doc_method
+# 296-352 (args or arg, parse_json that swallows ValueError, inspect.signature: dict -> **args, not dict/None -> one
+# positional argument); v2 frappe/api/v2.py:run_doc_method (get_newargs drops keys outside the signature) and
+# execute_doc_method (run_method(**form_dict)); then the whitelist utils/typing_validations.py:transform_parameter_types
+# (str annotations) and the CPython binding. Security guards: read permission on the document before the method
+# (user_limited 403), a function of the Role class that is not whitelisted 403 (is_whitelisted), PATCH 403
+# (is_valid_http_method). Document.add_comment (model/document.py 2065-2087) through run_doc_method on KT Timeline (type
+# validation str | None). reset: writes Role, Custom DocPerm, Permission Log, Comment.
 name: write/role/replicate_role
 as: Administrator
 milestone: M5
@@ -30,7 +30,7 @@ steps:
       - { table: tabRole, where: "name = 'S17 KT Salinan'", columns: [name, role_name, desk_access, disabled, is_custom] }
       - { table: tabCustom DocPerm, where: "role = 'S17 KT Salinan'", columns: [parent, role, permlevel, read, write, create, submit, cancel, amend, report, export, import, share, print, email, if_owner] }
 
-  - name: replicate_role ke role yang sudah ada (errprint)
+  - name: replicate_role to a role that already exists (errprint)
     request:
       method: POST
       path: /api/method/run_doc_method
@@ -38,7 +38,7 @@ steps:
       form: { dt: Role, dn: KT User, method: replicate_role, args: '{"cur_role": "KT User", "new_role": "S17 KT Salinan"}' }
     expect_same: [status, body]
 
-  - name: v1 key tak dikenal (TypeError binding)
+  - name: v1 unknown key (TypeError binding)
     request:
       method: POST
       path: /api/method/run_doc_method
@@ -46,7 +46,7 @@ steps:
       form: { dt: Role, dn: KT User, method: replicate_role, args: '{"cur_role": "KT User", "zz": 1}' }
     expect_same: [status, error_shape, body]
 
-  - name: v1 tipe argumen salah (FrappeTypeError, urutan anotasi)
+  - name: v1 wrong argument types (FrappeTypeError, annotation order)
     request:
       method: POST
       path: /api/method/run_doc_method
@@ -54,7 +54,7 @@ steps:
       form: { dt: Role, dn: KT User, method: replicate_role, args: '{"new_role": 5, "cur_role": [1]}' }
     expect_same: [status, error_shape, body]
 
-  - name: v1 args teks bukan JSON (posisional, new_role hilang)
+  - name: v1 args text not JSON (positional, new_role missing)
     request:
       method: POST
       path: /api/method/run_doc_method
@@ -62,7 +62,7 @@ steps:
       form: { dt: Role, dn: KT User, method: replicate_role, args: KT User }
     expect_same: [status, error_shape, body]
 
-  - name: v1 arg (tanpa args) dict
+  - name: v1 arg (without args) dict
     request:
       method: POST
       path: /api/method/run_doc_method
@@ -72,7 +72,7 @@ steps:
     db_check:
       - { table: tabRole, where: "name = 'S17 KT Arg'", columns: [name, role_name, desk_access, disabled, is_custom] }
 
-  - name: v1 tanpa args (None posisional)
+  - name: v1 without args (positional None)
     request:
       method: POST
       path: /api/method/run_doc_method
@@ -80,7 +80,7 @@ steps:
       form: { dt: Role, dn: KT User, method: replicate_role }
     expect_same: [status, error_shape, body]
 
-  - name: v1 method key bentrok run_method
+  - name: v1 method key conflicts with run_method
     request:
       method: POST
       path: /api/method/run_doc_method
@@ -88,7 +88,7 @@ steps:
       form: { dt: Role, dn: KT User, method: replicate_role, args: '{"method": "x"}' }
     expect_same: [status, error_shape, body]
 
-  - name: v1 fungsi kelas Role tidak di-whitelist (403)
+  - name: v1 Role class function not whitelisted (403)
     request:
       method: POST
       path: /api/method/run_doc_method
@@ -96,7 +96,7 @@ steps:
       form: { dt: Role, dn: KT User, method: remove_roles, args: '{}' }
     expect_same: [status, error_shape, body]
 
-  - name: v1 atribut Role tidak ada (AttributeError)
+  - name: v1 Role attribute does not exist (AttributeError)
     request:
       method: POST
       path: /api/method/run_doc_method
@@ -104,10 +104,10 @@ steps:
       form: { dt: Role, dn: KT User, method: nope }
     expect_same: [status, error_shape, body]
 
-  # K-M5-45 (c): saran CPython 3.14 `. Did you mean: '<kandidat>'?` (traceback._compute_suggestion_error atas
-  # sorted(dir(doc)) tanpa nama bergaris bawah, lalu _suggestions._generate_suggestions) untuk method kelas, method
-  # Document, dan field.
-  - name: v1 atribut mirip method Role (Did you mean replicate_role)
+  # K-M5-45 (c): the CPython 3.14 suggestion `. Did you mean: '<candidate>'?` (traceback._compute_suggestion_error over
+  # sorted(dir(doc)) without underscore names, then _suggestions._generate_suggestions) for class methods, Document
+  # methods, and fields.
+  - name: v1 attribute similar to a Role method (Did you mean replicate_role)
     request:
       method: POST
       path: /api/method/run_doc_method
@@ -115,7 +115,7 @@ steps:
       form: { dt: Role, dn: KT User, method: replicate_rol }
     expect_same: [status, error_shape, body]
 
-  - name: v1 atribut mirip method Document (Did you mean run_method)
+  - name: v1 attribute similar to a Document method (Did you mean run_method)
     request:
       method: POST
       path: /api/method/run_doc_method
@@ -123,7 +123,7 @@ steps:
       form: { dt: Role, dn: KT User, method: nope_method }
     expect_same: [status, error_shape, body]
 
-  - name: v1 atribut mirip field (Did you mean role_name)
+  - name: v1 attribute similar to a field (Did you mean role_name)
     request:
       method: POST
       path: /api/method/run_doc_method
@@ -131,7 +131,7 @@ steps:
       form: { dt: Role, dn: KT User, method: role_nam }
     expect_same: [status, error_shape, body]
 
-  - name: v1 PATCH ditolak is_valid_http_method (403)
+  - name: v1 PATCH rejected by is_valid_http_method (403)
     request:
       method: PATCH
       path: /api/method/run_doc_method
@@ -139,7 +139,7 @@ steps:
       json: { dt: Role, dn: KT User, method: replicate_role, args: { cur_role: KT User, new_role: S17 KT Patch } }
     expect_same: [status, error_shape, body]
 
-  - name: user_limited tanpa izin baca Role (403 sebelum method)
+  - name: user_limited without read permission on Role (403 before the method)
     request:
       method: POST
       path: /api/method/run_doc_method
@@ -149,7 +149,7 @@ steps:
     db_check:
       - { table: tabRole, where: "name = 'S17 KT Limited'", columns: [name] }
 
-  - name: v2 document method kwargs dari form_dict (key tak dikenal)
+  - name: v2 document method kwargs from form_dict (unknown key)
     request:
       method: POST
       path: /api/v2/document/Role/KT User/method/replicate_role
@@ -174,14 +174,14 @@ steps:
     db_check:
       - { table: tabRole, where: "name = 'S17 KT V1'", columns: [name, role_name, desk_access, disabled, is_custom] }
 
-  - name: GET Role KT User untuk modified
+  - name: GET Role KT User for modified
     request:
       method: GET
       path: /api/v2/document/Role/KT User
     expect_same: [status, body]
     capture: { rm: body.data.modified }
 
-  - name: v2 run_doc_method get_newargs membuang key lain
+  - name: v2 run_doc_method get_newargs drops other keys
     request:
       method: POST
       path: /api/v2/method/run_doc_method
@@ -191,7 +191,7 @@ steps:
         kwargs: { cur_role: KT User, new_role: S17 KT Newargs, zz: 1, flags: { a: 1 } }
     expect_same: [status, body]
 
-  - name: v2 run_doc_method atribut mirip method Role (dokumen dari dict, Did you mean replicate_role)
+  - name: v2 run_doc_method attribute similar to a Role method (document from a dict, Did you mean replicate_role)
     request:
       method: POST
       path: /api/v2/method/run_doc_method
@@ -212,7 +212,7 @@ steps:
     db_check:
       - { table: tabComment, where: "reference_name = 'kt5-timeline-2' and content like 'S17 %'", columns: [comment_type, comment_email, reference_doctype, reference_name, content, owner] }
 
-  - name: v1 add_comment posisional comment_type
+  - name: v1 add_comment positional comment_type
     request:
       method: POST
       path: /api/method/run_doc_method
@@ -220,7 +220,7 @@ steps:
       form: { dt: KT Timeline, dn: kt5-timeline-2, method: add_comment, args: Info }
     expect_same: [status, body]
 
-  - name: v1 add_comment tipe str | None salah
+  - name: v1 add_comment wrong type for str | None
     request:
       method: POST
       path: /api/method/run_doc_method
@@ -228,7 +228,7 @@ steps:
       form: { dt: KT Timeline, dn: kt5-timeline-2, method: add_comment, args: '{"text": 5}' }
     expect_same: [status, error_shape, body]
 
-  - name: v1 add_comment key tak dikenal
+  - name: v1 add_comment unknown key
     request:
       method: POST
       path: /api/method/run_doc_method

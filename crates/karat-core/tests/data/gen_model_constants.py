@@ -1,18 +1,19 @@
-# Pembangkit fixture `model_constants.oracle.json`: konstanta `frappe.model` dan kerabatnya dari oracle
-# (FR-META-2, docs/m2/meta.md 1.1, 7.6). Baca saja: hanya mengimpor modul, tidak menyentuh DB maupun Redis.
+# Generator of the fixture `model_constants.oracle.json`: the constants of `frappe.model` and its relatives from the
+# oracle (FR-META-2, docs/m2/meta.md 1.1, 7.6). Read only: it only imports modules and touches neither the DB nor
+# Redis.
 #
-# Jalankan dari root repo:
+# Run it from the repo root:
 #
 #   docker compose -p karat-oracle cp crates/karat-core/tests/data/gen_model_constants.py \
 #     backend:/tmp/gen_model_constants.py
 #   printf 'exec(open("/tmp/gen_model_constants.py").read(), {})\n' | docker compose -p karat-oracle exec -T \
 #     backend bash -lc 'cd /home/frappe/frappe-bench && bench --site oracle.localhost console 2>&1'
 #
-# lalu salin isi baris `@@MODEL@@<json>` ke crates/karat-core/tests/data/model_constants.oracle.json dan hapus
-# /tmp/gen_model_constants.py di container.
+# then copy the content of the line `@@MODEL@@<json>` to crates/karat-core/tests/data/model_constants.oracle.json and
+# delete /tmp/gen_model_constants.py in the container.
 #
-# Himpunan Python (`set`/`frozenset`) diekspor terurut (`sorted`) dengan key berawalan `set:`; uji Rust
-# membandingkannya sebagai himpunan. Tuple/list diekspor dalam urutan source.
+# Python sets (`set`/`frozenset`) are exported sorted (`sorted`) with a key that starts with `set:`; the Rust test
+# compares them as sets. Tuples/lists are exported in source order.
 import json
 
 import frappe

@@ -1,19 +1,19 @@
-//! Encoding request seperti browser yang menjalankan Desk.
+//! Request encoding as in a browser that runs Desk.
 //!
-//! - Query GET dibangun Desk dengan `encodeURIComponent` (spasi `%20`, HAR `getdoctype?doctype=KT%20Simple`).
-//! - Body POST/QUERY dikirim sebagai `application/x-www-form-urlencoded` gaya `URLSearchParams`
-//!   (spasi `+`, HAR `doctype=KT+Simple`).
+//! - Desk builds GET queries with `encodeURIComponent` (space `%20`, HAR `getdoctype?doctype=KT%20Simple`).
+//! - POST/QUERY bodies are sent as `application/x-www-form-urlencoded` in the style of `URLSearchParams`
+//!   (space `+`, HAR `doctype=KT+Simple`).
 
 use crate::template::value_text;
 use serde_json::Value;
 use std::fmt::Write;
 
 fn push_pct(out: &mut String, b: u8) {
-    // Menulis ke String tidak pernah gagal.
+    // Writing to a String never fails.
     let _ = write!(out, "%{b:02X}");
 }
 
-/// `encodeURIComponent`: lolos `A-Z a-z 0-9 - _ . ! ~ * ' ( )`.
+/// `encodeURIComponent`: passes `A-Z a-z 0-9 - _ . ! ~ * ' ( )`.
 pub fn uri_component(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for &b in s.as_bytes() {
@@ -26,8 +26,8 @@ pub fn uri_component(s: &str) -> String {
     out
 }
 
-/// Serialisasi `application/x-www-form-urlencoded` (WHATWG, sama dengan `URLSearchParams`):
-/// lolos `A-Z a-z 0-9 * - . _`, spasi menjadi `+`.
+/// Serialization of `application/x-www-form-urlencoded` (WHATWG, the same as `URLSearchParams`):
+/// passes `A-Z a-z 0-9 * - . _`, a space becomes `+`.
 pub fn form_component(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for &b in s.as_bytes() {
@@ -42,7 +42,7 @@ pub fn form_component(s: &str) -> String {
     out
 }
 
-/// Nilai parameter seperti yang dikirim Desk: objek/array di-`JSON.stringify`, null kosong.
+/// Parameter value as Desk sends it: objects/arrays go through `JSON.stringify`, null is empty.
 pub fn param_text(v: &Value) -> String {
     match v {
         Value::Array(_) | Value::Object(_) => v.to_string(),
@@ -50,7 +50,7 @@ pub fn param_text(v: &Value) -> String {
     }
 }
 
-/// Body form dari mapping, urutan key dipertahankan.
+/// Form body from a mapping, key order is kept.
 pub fn form_body(map: &serde_json::Map<String, Value>) -> String {
     map.iter()
         .map(|(k, v)| format!("{}={}", form_component(k), form_component(&param_text(v))))
@@ -58,7 +58,7 @@ pub fn form_body(map: &serde_json::Map<String, Value>) -> String {
         .join("&")
 }
 
-/// Query string dari mapping, urutan key dipertahankan.
+/// Query string from a mapping, key order is kept.
 pub fn query_string(map: &serde_json::Map<String, Value>) -> String {
     map.iter()
         .map(|(k, v)| format!("{}={}", uri_component(k), uri_component(&param_text(v))))
@@ -66,8 +66,8 @@ pub fn query_string(map: &serde_json::Map<String, Value>) -> String {
         .join("&")
 }
 
-/// Encode byte yang tidak sah di request-target (mis. spasi di `/api/resource/KT Simple`).
-/// `%` dibiarkan: path di skenario boleh sudah ter-encode.
+/// Encode bytes that are invalid in a request target (e.g. a space in `/api/resource/KT Simple`).
+/// `%` is left alone: a path in a scenario may already be encoded.
 pub fn request_target(path: &str) -> String {
     let mut out = String::with_capacity(path.len());
     for &b in path.as_bytes() {
@@ -88,7 +88,7 @@ mod tests {
 
     #[test]
     fn desk_reportview_body_matches_har() {
-        // Potongan body HAR #126 (QUERY frappe.desk.reportview.get).
+        // Part of the body of HAR #126 (QUERY frappe.desk.reportview.get).
         let form = json!({
             "doctype": "KT Simple",
             "fields": ["`tabKT Simple`.`name`"],

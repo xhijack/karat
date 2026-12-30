@@ -1,21 +1,20 @@
-//! Boot payload Desk (FR-DESK-2, docs/m1/boot.md): `frappe/sessions.py:get` dan `frappe/boot.py:get_bootinfo`
-//! beserta fungsi turunannya.
+//! Desk boot payload (FR-DESK-2, docs/m1/boot.md): `frappe/sessions.py:get` and `frappe/boot.py:get_bootinfo`
+//! with the functions they call.
 //!
-//! Urutan key mengikuti urutan sisip dict upstream (`boot.py:44-153`, lalu overlay `sessions.py:193-225`), karena
-//! encoder boot adalah `orjson_dumps` (gaps C1). Key dihitung nyata dari DB, hooks, source app, dan aset; navigasi
-//! (`DeskViews.add_to_boot`, `load_desktop_data`) dihitung per user oleh [`crate::nav`] (M4-D6). Yang masih memakai
-//! rekaman oracle hanya `__messages` dan `print_css`, masing-masing dengan guard sendiri yang tidak bergantung user
-//! ([`snapshot`], STUB S-BOOT-14, S-BOOT-16). Cabang yang belum di-port dijawab D-4, bukan nilai diam-diam: setup
-//! wizard (STUB S-BOOT-27), hook app lain (STUB S-BOOT-28), Frappe Cloud dan Pulse (STUB S-BOOT-29), Custom Icon
-//! dengan subset DTD internal (S-BOOT-30, [`custom_icon`]).
+//! The key order follows upstream's dict insertion order (`boot.py:44-153`, then the overlay `sessions.py:193-225`),
+//! because the boot encoder is `orjson_dumps` (gaps C1). Keys are really computed from the DB, hooks, app source, and
+//! assets; navigation (`DeskViews.add_to_boot`, `load_desktop_data`) is computed per user by [`crate::nav`] (M4-D6).
+//! `__messages` has no app catalogue ([`crate::search::translate`], S-DESK-07). Branches that are not ported yet are
+//! answered with D-4, not with a silent value: Python app hooks (STUB S-BOOT-28), Frappe Cloud and Pulse (STUB
+//! S-BOOT-29), Custom Icon with an internal DTD subset (S-BOOT-30, [`custom_icon`]).
 //!
-//! Cache `bootinfo` per user di hash Redis Karat (`<db_name>|bootinfo`, field user; docs/m2/infra.md 2.4): yang
-//! disimpan tepat hasil `get_bootinfo()`, sebelum `change_log` dan key `sessions.py:get` lainnya, sehingga boot dari
-//! cache = key `get_bootinfo` -> `from_cache` -> key yang selalu dihitung ulang, dan di `user`: key lama ->
-//! `recent` -> `user_permissions` -> `impersonated_by`. Cache dibersihkan `clear_user_cache` saat login (tahap
-//! auth) dan saat kunci DB ini di Redis Karat dikosongkan. Satu-satunya tulisan DB adalah cabang
-//! `update_last_known_versions` boot segar (gaps C6), yang ikut ter-commit oleh pembuatan token CSRF di
-//! `www/desk.py`.
+//! The `bootinfo` cache per user is in a hash of Karat's Redis (`<db_name>|bootinfo`, field user; docs/m2/infra.md
+//! 2.4): what is stored is exactly the result of `get_bootinfo()`, before `change_log` and the other `sessions.py:get`
+//! keys, so a boot from the cache = the `get_bootinfo` keys -> `from_cache` -> the keys that are always computed again,
+//! and in `user`: the old keys -> `recent` -> `user_permissions` -> `impersonated_by`. The cache is cleared by
+//! `clear_user_cache` at login (the auth stage) and when the keys of this DB in Karat's Redis are cleared. The only DB
+//! write is the `update_last_known_versions` branch of a fresh boot (gaps C6), which is committed with the creation of
+//! the CSRF token in `www/desk.py`.
 
 pub mod custom_icon;
 pub mod defaults;
@@ -23,7 +22,6 @@ pub mod doc;
 mod keys;
 pub mod momentjs;
 pub mod query;
-pub mod snapshot;
 pub mod user;
 pub mod versions;
 
@@ -33,19 +31,21 @@ use crate::nav::{self, DeskViews, NavCtx};
 use crate::www;
 use indexmap::IndexMap;
 use karat_core::{Ctx, FrappeResult, Value};
+use karat_sdk::app::{BootHook, Callable, site_callable};
+pub(crate) use keys::get_user_lang;
 use keys::*;
 use query::{pluck, rows_json};
 use serde_json::{Map, Value as Json, json};
 use std::sync::Arc;
 
 /// `frappe/flow/knowledge/extract.py:FILE_EXTENSIONS` (`{"pdf","xlsx","docx","html","htm"} | TEXT_EXTENSIONS |
-/// IMAGE_EXTENSIONS`), terurut seperti `sorted(FILE_EXTENSIONS)` di `flow/boot.py:boot_session`.
+/// IMAGE_EXTENSIONS`), sorted like `sorted(FILE_EXTENSIONS)` in `flow/boot.py:boot_session`.
 const FLOW_FILE_EXTENSIONS: [&str; 24] = [
     "bmp", "csv", "docx", "gif", "htm", "html", "jpeg", "jpg", "json", "log", "markdown", "md",
     "pdf", "png", "rst", "text", "tif", "tiff", "tsv", "txt", "webp", "xlsx", "yaml", "yml",
 ];
 
-/// Hook `extend_bootinfo` yang di-port.
+/// Ported `extend_bootinfo` hooks.
 const HOOK_TELEMETRY: &str = "frappe.utils.telemetry.add_bootinfo";
 const HOOK_USER_PERMISSIONS: &str =
     "frappe.core.doctype.user_permission.user_permission.send_user_permissions";
@@ -54,11 +54,23 @@ const HOOK_FLOW: &str = "frappe.flow.boot.boot_session";
 /// Hash Redis cache boot (`frappe.cache.hget("bootinfo", user)`).
 pub const BOOTINFO: &str = "bootinfo";
 
-/// Pesan boot bila Redis tidak terjangkau (`sessions.py:get`).
+/// `desk/page/setup_wizard/setup_wizard.py:get_setup_wizard_url` (28-33) without the `setup_wizard_url` hook: in a Rust
+/// app that hook is rejected at start (`karat_sdk::hooks::keys`).
+const SETUP_WIZARD_URL: &str = "/app/setup-wizard";
+
+/// Boot message if Redis is unreachable (`sessions.py:get`).
 pub const REDIS_DOWN_MESSAGE: &str =
     "Redis cache server not running. Please contact Administrator / Tech support";
 
-/// `sessions.py:get()`: boot sesi untuk `frappe.session.user`.
+/// `extend_bootinfo`/`boot_session` hooks of Rust apps (FR-SDK-1).
+async fn app_boot_hook(ctx: &mut Ctx, path: &str) -> FrappeResult<Option<BootHook>> {
+    Ok(match site_callable(ctx, path).await? {
+        Some(Callable::Boot(hook)) => Some(hook),
+        _ => None,
+    })
+}
+
+/// `sessions.py:get()`: the session boot for `frappe.session.user`.
 pub async fn sessions_get(ctx: &mut Ctx) -> FrappeResult<Json> {
     let user = ctx.user.clone();
     let mut st = BootState::new(ctx, &user).await?;
@@ -67,8 +79,8 @@ pub async fn sessions_get(ctx: &mut Ctx) -> FrappeResult<Json> {
         None => {
             let mut b = Map::new();
             get_bootinfo(ctx, &mut st, &mut b).await?;
-            // `frappe.cache.hset("bootinfo", user, bootinfo)` sebelum key berikut ditambahkan (Redis mati
-            // ditelan).
+            // `frappe.cache.hset("bootinfo", user, bootinfo)` before the following keys are added (a Redis that is down
+            // is swallowed).
             ctx.site.cache.hset(BOOTINFO, &user, &b).await?;
             if !ctx.site.cache.ping().await {
                 match b.get_mut("messages") {
@@ -78,7 +90,7 @@ pub async fn sessions_get(ctx: &mut Ctx) -> FrappeResult<Json> {
                     }
                 }
             }
-            // "check only when clear cache is done, and don't cache this" (selalu ada request).
+            // "check only when clear cache is done, and don't cache this" (there is always a request).
             let change_log =
                 versions::get_change_log(ctx, &user, st.setup_complete, &st.versions).await?;
             b.insert("change_log".into(), change_log);
@@ -102,8 +114,11 @@ pub async fn sessions_get(ctx: &mut Ctx) -> FrappeResult<Json> {
         Json::from(unread.first().map_or(0, |n| karat_core::pystr::cint_str(n))),
     );
     let www_env = www::WwwEnv::for_ctx(ctx).await?;
-    let assets = www_env.manifest.as_map().clone();
+    let mut assets = www_env.manifest.as_map().clone();
     let islands = ui_islands(&assets, &st.installed);
+    if let Some(look) = www::theme::look(ctx).await? {
+        www::theme::retarget_islands(look, &mut assets);
+    }
     b.insert("assets_json".into(), Json::Object(assets));
     b.insert("ui_islands".into(), json!(islands));
     b.insert("read_only".into(), Json::Bool(ctx.flags.read_only));
@@ -123,10 +138,14 @@ pub async fn sessions_get(ctx: &mut Ctx) -> FrappeResult<Json> {
                     json!(FLOW_FILE_EXTENSIONS),
                 );
             }
-            other => {
-                // STUB S-BOOT-28: hook `extend_bootinfo` app lain memanggil fungsi Python.
-                return Err(ctx.not_implemented(format!("hook extend_bootinfo {other}")));
-            }
+            // `frappe.get_attr(hook)(bootinfo=bootinfo)`.
+            other => match app_boot_hook(ctx, other).await? {
+                Some(hook) => hook(ctx, &mut b).await?,
+                None => {
+                    // STUB S-BOOT-28: hook `extend_bootinfo` app Python.
+                    return Err(ctx.not_implemented(format!("hook extend_bootinfo {other}")));
+                }
+            },
         }
     }
 
@@ -167,12 +186,12 @@ pub async fn sessions_get(ctx: &mut Ctx) -> FrappeResult<Json> {
     if let Some(Json::Object(u)) = b.get_mut("user") {
         u.insert("impersonated_by".into(), impersonated_by);
     }
-    // client_cache.get_doc("Navbar Settings"): bentuk sama dengan get_single (as_dict no_nulls).
+    // client_cache.get_doc("Navbar Settings"): the same shape as get_single (as_dict no_nulls).
     let navbar = navbar_settings(ctx).await?;
     b.insert("navbar_settings".into(), navbar);
     // `sessions.py:get` -> `utils/change_log.py:has_app_update_notifications` (SISMEMBER `changelog-update-user-set`).
-    // Job `check_for_update` Karat NoOp (P6/C19) tidak pernah mengisi set itu, jadi nilainya sama dengan oracle yang
-    // scheduler-nya mati.
+    // Karat's `check_for_update` job is a NoOp (P6/C19) and never fills that set, so the value is the same as in an
+    // oracle whose scheduler is off.
     let has_updates =
         crate::deferred_insert::sismember(&ctx.site, "changelog-update-user-set", &ctx.user)
             .await?;
@@ -192,12 +211,12 @@ pub async fn sessions_get(ctx: &mut Ctx) -> FrappeResult<Json> {
     Ok(Json::Object(b))
 }
 
-/// Cabang cache `sessions.py:get`: `frappe.cache.hget("bootinfo", user)` kecuali `conf.disable_session_cache`.
-/// Bila ada: `from_cache = 1` di akhir objek dan `user.recent = json.dumps(hget("user_recent", user))` (selalu
-/// `"null"`: v16 tidak pernah mengisi `user_recent`).
+/// The cache branch of `sessions.py:get`: `frappe.cache.hget("bootinfo", user)` unless `conf.disable_session_cache`. If
+/// present: `from_cache = 1` at the end of the object and `user.recent = json.dumps(hget("user_recent", user))` (always
+/// `"null"`: v16 never fills `user_recent`).
 ///
-/// Guard rekaman tidak diperiksa di sini (M4-D6): boot yang di-cache sudah lolos guard saat boot segar yang
-/// mengisinya, dan upstream melayani cache itu sampai `clear_cache`.
+/// The recording guard is not checked here (M4-D6): a cached boot already passed the guard in the fresh boot that
+/// filled it, and upstream serves that cache until `clear_cache`.
 async fn cached_bootinfo(ctx: &mut Ctx, st: &BootState) -> FrappeResult<Option<Map<String, Json>>> {
     if ctx.site.config.truthy("disable_session_cache") {
         return Ok(None);
@@ -224,7 +243,7 @@ async fn cached_bootinfo(ctx: &mut Ctx, st: &BootState) -> FrappeResult<Option<M
     Ok(Some(b))
 }
 
-/// Data yang dipakai berulang selama satu boot.
+/// Data that is used repeatedly during one boot.
 struct BootState {
     user: String,
     roles: Vec<String>,
@@ -279,8 +298,7 @@ async fn get_bootinfo(
     let sys_time_zone = sysdefaults.get("time_zone").cloned();
     b.insert("sysdefaults".into(), Json::Object(sysdefaults));
     if !st.setup_complete {
-        // STUB S-BOOT-27: setup_wizard_url dan setup_wizard_requires (setup wizard belum di-port).
-        return Err(ctx.not_implemented("boot Desk sebelum setup wizard selesai"));
+        b.insert("setup_wizard_url".into(), json!(SETUP_WIZARD_URL));
     }
     b.insert(
         "server_date".into(),
@@ -294,8 +312,8 @@ async fn get_bootinfo(
         Map::new()
     };
 
-    // `DeskViews().build_entities()`, `add_to_boot`, lalu `load_desktop_data(bootinfo, desk_views)` dengan konteks
-    // permission navigasi yang sama.
+    // `DeskViews().build_entities()`, `add_to_boot`, then `load_desktop_data(bootinfo, desk_views)` with the same
+    // navigation permission context.
     let mut nav = NavCtx::new(ctx);
     let views = DeskViews::build_entities(ctx, &mut nav).await?;
     views.add_to_boot(b);
@@ -332,7 +350,7 @@ async fn get_bootinfo(
         "module_app".into(),
         Json::Object(module_app(ctx, &st.installed).await?),
     );
-    // `utils/modules.py:get_code_only_module_heirs()` (sama dengan yang dipakai `build_canonical_shells`).
+    // `utils/modules.py:get_code_only_module_heirs()` (the same as `build_canonical_shells` uses).
     b.insert(
         "code_only_module_heirs".into(),
         Json::Object(heirs.iter().map(|(m, h)| (m.clone(), json!(h))).collect()),
@@ -361,25 +379,25 @@ async fn get_bootinfo(
 
     let mut docs: Vec<Json> = Vec::new();
     add_home_page(ctx, st, b, &mut docs).await?;
-    // load_translations: bootinfo.lang = frappe.lang; __messages (rekaman ber-guard).
-    // STUB S-BOOT-14
-    let version_map = Json::Object(versions::version_map(&st.versions));
+    // load_translations: bootinfo.lang = frappe.lang; __messages.
     b.insert("lang".into(), Json::String(ctx.lang.clone()));
-    let messages = snapshot::recorded(ctx, "__messages", &version_map, &st.lang).await?;
-    b.insert("__messages".into(), messages);
+    if st.lang != "en" {
+        tracing::warn!(lang = %st.lang, "the app translation catalogs are not read yet (S-DESK-07), Desk text is in English");
+    }
+    let messages = crate::search::translate::dictionary(ctx, &st.lang).await?;
+    b.insert("__messages".into(), Json::Object(messages));
     // add_timezone_info: `momentjs.update(sysdefaults.time_zone, {"zones": {}, "rules": {}, "links": {}})`.
     b.insert(
         "timezone_info".into(),
         momentjs::timezone_info(sys_time_zone.as_ref())?,
     );
     load_conf_settings(ctx, b);
-    // load_print: Print Settings (get_singles_dict mentah) + print_css.
-    // STUB S-BOOT-16 (print_css, rekaman ber-guard)
+    // load_print: Print Settings (raw get_singles_dict) + print_css.
     let mut print_settings = doc::singles_dict(ctx, "Print Settings").await?;
     print_settings.insert("doctype".into(), Json::String(":Print Settings".into()));
     docs.push(Json::Object(print_settings));
-    let print_css = snapshot::recorded(ctx, "print_css", &version_map, &st.lang).await?;
-    b.insert("print_css".into(), print_css);
+    let print_css = crate::print::boot_css(ctx).await?;
+    b.insert("print_css".into(), Json::String(print_css));
     docs.extend(karat_meta::get_meta_bundle(ctx, "Page").await?);
     let home_folder = query::pluck_json(
         ctx,
@@ -416,14 +434,14 @@ async fn get_bootinfo(
     {
         b.insert("ipinfo".into(), ipinfo);
     }
-    // load_country_doc: kegagalan "tidak ada" ditelan seperti `except Exception: pass`.
+    // load_country_doc: a "does not exist" failure is swallowed like `except Exception: pass`.
     if let Some(Json::String(country)) = defaults::get_default(ctx, "country").await?
         && !country.is_empty()
         && let Some(d) = doc::get_doc_as_dict(ctx, "Country", &country).await?
     {
         docs.push(Json::Object(d));
     }
-    // load_currency_docs (frappe.qb tanpa ORDER BY).
+    // load_currency_docs (frappe.qb without ORDER BY).
     let currencies = rows_json(
         ctx,
         "SELECT `name`, `fraction`, `fraction_units`, `number_format`, `smallest_currency_fraction_value`, \
@@ -436,9 +454,15 @@ async fn get_bootinfo(
         docs.push(Json::Object(c));
     }
     b.insert("docs".into(), Json::Array(docs));
-    if !st.hooks.list("boot_session").is_empty() {
-        // STUB S-BOOT-28: hook `boot_session` memanggil fungsi Python.
-        return Err(ctx.not_implemented("hook boot_session"));
+    // `for method in hooks.boot_session or []: frappe.get_attr(method)(bootinfo)`.
+    for method in st.hooks.strs("boot_session") {
+        match app_boot_hook(ctx, method).await? {
+            Some(hook) => hook(ctx, b).await?,
+            None => {
+                // STUB S-BOOT-28: hook `boot_session` app Python.
+                return Err(ctx.not_implemented(format!("hook boot_session {method}")));
+            }
+        }
     }
 
     b.insert(
@@ -492,7 +516,7 @@ async fn get_bootinfo(
         json!(link_preview_doctypes(ctx).await?),
     );
     if !st.hooks.list("filters_config").is_empty() {
-        // STUB S-BOOT-28: hook filters_config memanggil fungsi Python.
+        // STUB S-BOOT-28: the filters_config hook calls a Python function.
         return Err(ctx.not_implemented("hook filters_config"));
     }
     b.insert("additional_filters_config".into(), json!({}));
@@ -534,7 +558,7 @@ async fn get_bootinfo(
     b.insert("is_fc_site".into(), Json::Bool(fc_site));
     let v2_site = is_v2_site(ctx);
     if v2_site && st.user != karat_core::GUEST && st.has_role("System Manager") {
-        // STUB S-BOOT-29: Cloud Settings aktif (pilot_* di config site).
+        // STUB S-BOOT-29: Cloud Settings is active (pilot_* in the site config).
         return Err(ctx.not_implemented("boot cloud_settings (Frappe Cloud V2)"));
     }
     b.insert("cloud_settings".into(), json!({"enabled": false}));
@@ -583,10 +607,10 @@ async fn get_bootinfo(
 }
 
 /// `boot.py:load_desktop_data(bootinfo, desk_views)`: `app_rail_host`, `dock`, `module_sidebars`, `entity_module`,
-/// `canonical_shell`/`home_shell`, `desktop_icons` (hanya bila Desktop Settings = Desktop Icons; dibaca setelah
-/// `module_sidebars`, yang dipakai `is_icon_permitted`), `app_data`, dan `studio_apps`, dengan konteks permission
-/// `nav` yang sama dengan `DeskViews` boot. `heirs` = `get_code_only_module_heirs()` yang juga dibaca
-/// `build_canonical_shells`.
+/// `canonical_shell`/`home_shell`, `desktop_icons` (only if Desktop Settings = Desktop Icons; read after
+/// `module_sidebars`, which `is_icon_permitted` uses), `app_data`, and `studio_apps`, with the same `nav` permission
+/// context as the boot's `DeskViews`. `heirs` = the `get_code_only_module_heirs()` that `build_canonical_shells` reads
+/// too.
 async fn load_desktop_data(
     ctx: &mut Ctx,
     nav: &mut NavCtx,
@@ -652,7 +676,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn ekstensi_flow_terurut() {
+    fn flow_extensions_are_sorted() {
         let mut sorted = FLOW_FILE_EXTENSIONS.to_vec();
         sorted.sort_unstable();
         assert_eq!(sorted, FLOW_FILE_EXTENSIONS.to_vec());

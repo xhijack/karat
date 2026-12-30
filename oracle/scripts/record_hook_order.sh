@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# Rekam ulang crates/karat-doc/tests/data/hook_order.oracle.txt dari oracle hidup (M3 S6, lifecycle.md 6.5).
+# Records crates/karat-doc/tests/data/hook_order.oracle.txt again from the live oracle (M3 S6, lifecycle.md 6.5).
 #
-#   oracle/scripts/record_hook_order.sh [file-keluaran]
+#   oracle/scripts/record_hook_order.sh [output-file]
 #
-# Menjalankan oracle/scripts/record_hook_order.py di `bench --site oracle.localhost console` container backend
-# (project compose karat-oracle). Skrip Python dikirim sebagai satu `exec(base64)` supaya IPython tidak memecah blok,
-# dan semua tulisannya di-rollback sebelum mencetak hasil. Keluaran dibandingkan uji DB
+# Runs oracle/scripts/record_hook_order.py in `bench --site oracle.localhost console` of the backend container (compose
+# project karat-oracle). The Python script is sent as one `exec(base64)` so that IPython does not split its blocks, and
+# all its writes are rolled back before it prints the result. The output is compared by the DB test
 # crates/karat-doc/tests/hook_order.rs.
 set -euo pipefail
 
@@ -19,16 +19,16 @@ raw=$(docker compose -p karat-oracle exec -T backend bash -c \
 
 body=$(grep -o 'HO| .*' <<<"$raw" | sed 's/^HO| //')
 if ! grep -qx '== end' <<<"$body"; then
-    echo "record_hook_order: keluaran oracle tidak lengkap" >&2
+    echo "record_hook_order: the oracle output is incomplete" >&2
     printf '%s\n' "$raw" | tail -40 >&2
     exit 1
 fi
 
 {
-    echo "# Urutan Document.run_method oracle (frappe v16.63.1), direkam oracle/scripts/record_hook_order.sh."
-    echo "# Transaksi bench console di-rollback; hanya DocType berawalan 'KT ' (induk dan child), ditambah Comment dan"
-    echo "# Deleted Document di bagian hapus (M3 S12, K6)."
-    echo "# Dibandingkan baris per baris oleh crates/karat-doc/tests/hook_order.rs."
+    echo "# Order of the oracle's Document.run_method calls (frappe v16.63.1), recorded by oracle/scripts/record_hook_order.sh."
+    echo "# The bench console transaction is rolled back; only DocTypes that start with 'KT ' (parent and child), plus Comment and"
+    echo "# Deleted Document in the delete section (M3 S12, K6)."
+    echo "# Compared line by line by crates/karat-doc/tests/hook_order.rs."
     grep -vx '== end' <<<"$body"
 } >"$OUT"
-echo "ditulis: $OUT ($(grep -c '' "$OUT") baris)"
+echo "written: $OUT ($(grep -c '' "$OUT") lines)"

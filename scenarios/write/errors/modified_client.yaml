@@ -1,9 +1,9 @@
-# Konflik `modified` lewat `frappe.client` oleh user terbatas (acceptance M3 butir 2, K20; FR-API-3, FR-DOC-1).
-# Upstream `frappe/client.py:save` (`get_doc(dict).save()`: dict menggantikan dokumen) dan `client.py:submit`
-# (`get_doc(dict).submit()` -> `_submit` -> `save`) sampai ke `model/document.py:Document.check_if_latest`:
-# `modified` dari dict lawan `_doc_before_save.modified` -> `TimestampMismatchError` 417 sebelum
-# `check_docstatus_transition`; `modified` tidak dikirim juga konflik. Administrator sudah di
-# `write/client/save_submit`. Sesi `user_limited` (KT User: create/write KT Simple, submit KT Ref Doc).
+# `modified` conflicts through `frappe.client` by a restricted user (M3 acceptance item 2, K20; FR-API-3, FR-DOC-1).
+# Upstream `frappe/client.py:save` (`get_doc(dict).save()`: the dict replaces the document) and `client.py:submit`
+# (`get_doc(dict).submit()` -> `_submit` -> `save`) reach `model/document.py:Document.check_if_latest`:
+# `modified` from the dict against `_doc_before_save.modified` -> `TimestampMismatchError` 417 before
+# `check_docstatus_transition`; a `modified` that is not sent is a conflict too. Administrator is already in
+# `write/client/save_submit`. Session `user_limited` (KT User: create/write KT Simple, submit KT Ref Doc).
 name: write/errors/modified_client
 as: user_limited@example.com
 milestone: M3
@@ -11,7 +11,7 @@ isolation: shared
 vars:
   t: "e2e-${uniq}-emc"
 steps:
-  - name: siapkan KT Simple
+  - name: prepare KT Simple
     request:
       method: POST
       path: /api/method/frappe.client.insert
@@ -20,7 +20,7 @@ steps:
     expect_same: [status, body]
     capture: { n: body.message.name, c: body.message.creation, m: body.message.modified }
 
-  - name: save dengan modified terkini
+  - name: save with the current modified
     request:
       method: POST
       path: /api/method/frappe.client.save
@@ -29,7 +29,7 @@ steps:
     expect_same: [status, body, raw]
     capture: { m2: body.message.modified }
 
-  - name: save dengan modified basi (417 TimestampMismatchError)
+  - name: save with stale modified (417 TimestampMismatchError)
     request:
       method: POST
       path: /api/method/frappe.client.save
@@ -40,7 +40,7 @@ steps:
       - { table: tabKT Simple, where: "name = '${n}'", columns: [name, qty, modified, modified_by] }
       - { table: tabVersion, where: "ref_doctype = 'KT Simple' and docname = '${n}'" }
 
-  - name: save tanpa modified (417)
+  - name: save without modified (417)
     request:
       method: POST
       path: /api/method/frappe.client.save
@@ -48,7 +48,7 @@ steps:
         doc: { doctype: KT Simple, name: "${n}", title: "${t}", qty: 3, creation: "${c}", owner: user_limited@example.com }
     expect_same: [status, error_shape, body, raw]
 
-  - name: save form modified basi (417)
+  - name: save form stale modified (417)
     request:
       method: POST
       path: /api/method/frappe.client.save
@@ -58,7 +58,7 @@ steps:
     db_check:
       - { table: tabKT Simple, where: "name = '${n}'", columns: [name, qty, modified, modified_by] }
 
-  - name: siapkan KT Ref Doc draft
+  - name: prepare draft KT Ref Doc
     request:
       method: POST
       path: /api/method/frappe.client.insert
@@ -76,7 +76,7 @@ steps:
     expect_same: [status, body, raw]
     capture: { rm2: body.message.modified }
 
-  - name: submit dengan modified basi (417, dokumen tetap draft)
+  - name: submit with stale modified (417, document stays a draft)
     request:
       method: POST
       path: /api/method/frappe.client.submit
@@ -86,7 +86,7 @@ steps:
     db_check:
       - { table: tabKT Ref Doc, where: "name = '${r}'", columns: [name, title, docstatus, modified] }
 
-  - name: submit dengan modified terkini
+  - name: submit with the current modified
     request:
       method: POST
       path: /api/method/frappe.client.submit
@@ -96,7 +96,7 @@ steps:
     db_check:
       - { table: tabKT Ref Doc, where: "name = '${r}'", columns: [name, title, docstatus, modified] }
 
-  - name: submit ulang dengan modified basi (417, bukan update after submit)
+  - name: submit again with stale modified (417, not update after submit)
     request:
       method: POST
       path: /api/method/frappe.client.submit

@@ -1,0 +1,9 @@
+# DocTypes whose writes are always DDL (their scenarios must have `ddl: true` and `isolation: reset`, H-C3; in `app/`
+# `ddl: true` is enough, K-M6-82), with the upstream path:
+#   Custom Field  frappe/custom/doctype/custom_field/custom_field.py: CustomField.on_update (`frappe.db.updatedb`)
+#   DocType       frappe/core/doctype/doctype/doctype.py: DocType.on_update (`sync_doctype`/`updatedb`)
+#   Workflow      frappe/workflow/doctype/workflow/workflow.py: Workflow.create_custom_field_for_workflow_state (Custom Field)
+# Format and rules are the same as in reset-only-doctypes.txt; the upstream path of a new line goes into this comment.
+Custom Field
+DocType
+Workflow

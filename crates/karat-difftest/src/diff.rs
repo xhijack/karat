@@ -1,13 +1,13 @@
-//! Perbandingan nilai ternormalisasi: kesamaan ketat (urutan key objek ikut dibandingkan,
-//! angka int vs float dibedakan) dan diff yang terbaca. Juga cek pergeseran timestamp.
+//! Comparison of normalized values: strict equality (object key order is compared too, int and float
+//! numbers are told apart) and a readable diff. Also the check of timestamp drift.
 
 use crate::timeutil::{parse_datetime, parse_http_date};
 use serde_json::Value;
 
-/// Batas baris diff per path.
+/// Limit on diff lines per path.
 pub const MAX_LINES: usize = 25;
 
-/// Sama persis: objek harus punya key yang sama dengan urutan yang sama.
+/// Exactly equal: objects must have the same keys in the same order.
 pub fn strict_eq(a: &Value, b: &Value) -> bool {
     match (a, b) {
         (Value::Object(x), Value::Object(y)) => {
@@ -24,7 +24,7 @@ pub fn strict_eq(a: &Value, b: &Value) -> bool {
     }
 }
 
-/// Label kedua sisi di laporan.
+/// Labels of the two sides in the report.
 #[derive(Debug, Clone, Copy)]
 pub struct Labels<'a> {
     pub a: &'a str,
@@ -35,17 +35,17 @@ fn short(v: &Value) -> String {
     let s = v.to_string();
     if s.chars().count() > 160 {
         let head: String = s.chars().take(160).collect();
-        format!("{head}… ({} karakter)", s.chars().count())
+        format!("{head}… ({} characters)", s.chars().count())
     } else {
         s
     }
 }
 
 fn opt_short(v: Option<&Value>) -> String {
-    v.map_or_else(|| "<tidak ada>".to_owned(), short)
+    v.map_or_else(|| "<absent>".to_owned(), short)
 }
 
-/// Konteks di sekitar karakter pertama yang berbeda pada dua string panjang.
+/// Context around the first differing character of two long strings.
 fn string_diff(path: &str, a: &str, b: &str, l: Labels<'_>, out: &mut Vec<String>) {
     let ac: Vec<char> = a.chars().collect();
     let bc: Vec<char> = b.chars().collect();
@@ -62,7 +62,7 @@ fn string_diff(path: &str, a: &str, b: &str, l: Labels<'_>, out: &mut Vec<String
         )
     };
     out.push(format!(
-        "{path}: string berbeda mulai karakter {i} (baris {line}); panjang {}={} {}={}",
+        "{path}: strings differ from character {i} (line {line}); length {}={} {}={}",
         l.a,
         ac.len(),
         l.b,
@@ -72,7 +72,7 @@ fn string_diff(path: &str, a: &str, b: &str, l: Labels<'_>, out: &mut Vec<String
     out.push(format!("    {}: {}", l.b, win(&bc)));
 }
 
-/// Diff dua nilai opsional (`None` = path tidak ada) pada `path`.
+/// Diff of two optional values (`None` = the path does not exist) at `path`.
 pub fn diff_opt(path: &str, a: Option<&Value>, b: Option<&Value>, l: Labels<'_>) -> Vec<String> {
     let mut out = Vec::new();
     match (a, b) {
@@ -89,7 +89,7 @@ pub fn diff_opt(path: &str, a: Option<&Value>, b: Option<&Value>, l: Labels<'_>)
     if out.len() > MAX_LINES {
         let extra = out.len() - MAX_LINES;
         out.truncate(MAX_LINES);
-        out.push(format!("… {extra} baris diff lain"));
+        out.push(format!("… {extra} more diff lines"));
     }
     out
 }
@@ -102,12 +102,12 @@ fn diff(path: &str, a: &Value, b: &Value, l: Labels<'_>, out: &mut Vec<String>) 
         (Value::Object(x), Value::Object(y)) => {
             for (k, v) in x {
                 if !y.contains_key(k) {
-                    out.push(format!("{path}.{k}: hanya di {} = {}", l.a, short(v)));
+                    out.push(format!("{path}.{k}: only in {} = {}", l.a, short(v)));
                 }
             }
             for (k, v) in y {
                 if !x.contains_key(k) {
-                    out.push(format!("{path}.{k}: hanya di {} = {}", l.b, short(v)));
+                    out.push(format!("{path}.{k}: only in {} = {}", l.b, short(v)));
                 }
             }
             for (k, v) in x {
@@ -118,7 +118,7 @@ fn diff(path: &str, a: &Value, b: &Value, l: Labels<'_>, out: &mut Vec<String>) 
             let ka: Vec<&String> = x.keys().filter(|k| y.contains_key(*k)).collect();
             let kb: Vec<&String> = y.keys().filter(|k| x.contains_key(*k)).collect();
             if ka != kb {
-                out.push(format!("{path}: urutan key berbeda"));
+                out.push(format!("{path}: key order differs"));
                 out.push(format!("    {}: {ka:?}", l.a));
                 out.push(format!("    {}: {kb:?}", l.b));
             }
@@ -126,7 +126,7 @@ fn diff(path: &str, a: &Value, b: &Value, l: Labels<'_>, out: &mut Vec<String>) 
         (Value::Array(x), Value::Array(y)) => {
             if x.len() != y.len() {
                 out.push(format!(
-                    "{path}: panjang array {}={} {}={}",
+                    "{path}: array length {}={} {}={}",
                     l.a,
                     x.len(),
                     l.b,
@@ -137,10 +137,10 @@ fn diff(path: &str, a: &Value, b: &Value, l: Labels<'_>, out: &mut Vec<String>) 
                 diff(&format!("{path}[{i}]"), v, w, l, out);
             }
             for (i, v) in x.iter().enumerate().skip(y.len()) {
-                out.push(format!("{path}[{i}]: hanya di {} = {}", l.a, short(v)));
+                out.push(format!("{path}[{i}]: only in {} = {}", l.a, short(v)));
             }
             for (i, v) in y.iter().enumerate().skip(x.len()) {
-                out.push(format!("{path}[{i}]: hanya di {} = {}", l.b, short(v)));
+                out.push(format!("{path}[{i}]: only in {} = {}", l.b, short(v)));
             }
         }
         (Value::String(x), Value::String(y))
@@ -152,9 +152,9 @@ fn diff(path: &str, a: &Value, b: &Value, l: Labels<'_>, out: &mut Vec<String>) 
     }
 }
 
-/// Cek pergeseran: nilai mentah (sebelum token dinormalisasi) dari kedua sisi berjalan
-/// sejajar; tiap pasangan timestamp yang berbeda harus berselisih ≤ `tol` detik. Menangkap
-/// zona waktu yang salah (gaps G2) walau keduanya sudah menjadi `<TSn>`.
+/// Drift check: the raw values (before tokens are normalized) of both sides are walked in
+/// parallel; every pair of differing timestamps must be at most `tol` seconds apart. Catches a
+/// wrong time zone (gaps G2) even though both have already become `<TSn>`.
 pub fn drift(path: &str, a: &Value, b: &Value, tol: f64, l: Labels<'_>, out: &mut Vec<String>) {
     match (a, b) {
         (Value::String(x), Value::String(y)) if x != y => {
@@ -165,7 +165,7 @@ pub fn drift(path: &str, a: &Value, b: &Value, tol: f64, l: Labels<'_>, out: &mu
             for ((tx, vx), (ty, vy)) in sx.iter().zip(&sy) {
                 if (vx - vy).abs() > tol {
                     out.push(format!(
-                        "{path}: timestamp bergeser {:.0} detik (batas {tol:.0}): {}={tx:?} {}={ty:?}",
+                        "{path}: timestamp shifted by {:.0} seconds (limit {tol:.0}): {}={tx:?} {}={ty:?}",
                         vy - vx,
                         l.a,
                         l.b
@@ -191,7 +191,7 @@ pub fn drift(path: &str, a: &Value, b: &Value, tol: f64, l: Labels<'_>, out: &mu
 
 fn stamps(s: &str) -> Vec<(String, f64)> {
     let mut out = Vec::new();
-    // Pindai kandidat sederhana tanpa regex: posisi "YYYY-MM-DD" dan ", DD Mon YYYY".
+    // A simple candidate scan without regex: the positions of "YYYY-MM-DD" and ", DD Mon YYYY".
     let bytes = s.as_bytes();
     let mut i = 0;
     while i + 19 <= bytes.len() {
@@ -278,8 +278,8 @@ mod tests {
         let b = json!({"docs":[{"name":"<H1>","qty":"3","rate":0}],"y":2});
         let lines = diff_opt("body", Some(&a), Some(&b), L);
         let all = lines.join("\n");
-        assert!(all.contains("body.x: hanya di oracle = 1"), "{all}");
-        assert!(all.contains("body.y: hanya di karat = 2"), "{all}");
+        assert!(all.contains("body.x: only in oracle = 1"), "{all}");
+        assert!(all.contains("body.y: only in karat = 2"), "{all}");
         assert!(
             all.contains("body.docs[0].qty: oracle=3 karat=\"3\""),
             "{all}"
@@ -298,9 +298,9 @@ mod tests {
             Some(&json!({"b":2,"a":1})),
             L,
         );
-        assert_eq!(lines[0], "body: urutan key berbeda");
+        assert_eq!(lines[0], "body: key order differs");
         let lines = diff_opt("body.x", Some(&json!(1)), None, L);
-        assert_eq!(lines, ["body.x: oracle=1 karat=<tidak ada>"]);
+        assert_eq!(lines, ["body.x: oracle=1 karat=<absent>"]);
         assert!(diff_opt("body.x", None, None, L).is_empty());
     }
 
@@ -310,7 +310,7 @@ mod tests {
         let b = format!("{}B{}", "x".repeat(100), "y".repeat(100));
         let lines = diff_opt("raw", Some(&json!(a)), Some(&json!(b)), L);
         assert!(
-            lines[0].starts_with("raw: string berbeda mulai karakter 100"),
+            lines[0].starts_with("raw: strings differ from character 100"),
             "{lines:?}"
         );
     }
@@ -320,8 +320,8 @@ mod tests {
         let a = json!((0..100).collect::<Vec<_>>());
         let b = json!((1..60).collect::<Vec<_>>());
         let lines = diff_opt("body", Some(&a), Some(&b), L);
-        assert!(lines[0].contains("panjang array oracle=100 karat=59"));
-        assert!(lines.last().unwrap().contains("baris diff lain"));
+        assert!(lines[0].contains("array length oracle=100 karat=59"));
+        assert!(lines.last().unwrap().contains("more diff lines"));
     }
 
     #[test]
@@ -337,7 +337,7 @@ mod tests {
         );
         assert_eq!(out.len(), 1, "{out:?}");
         assert!(
-            out[0].starts_with("body.m: timestamp bergeser -25200 detik"),
+            out[0].starts_with("body.m: timestamp shifted by -25200 seconds"),
             "{out:?}"
         );
     }

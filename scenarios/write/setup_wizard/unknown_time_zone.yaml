@@ -1,0 +1,21 @@
+# An unknown time zone: the site clock also fails after System Settings is saved, also while the Error Log is written,
+# so the response is 500 without `setup_wizard_failure_message`, without an Error Log, and the DB is intact. There are
+# deliberately no steps after it: the Frappe process that served it still holds the cache of the time zone that was
+# never written, so the answer depends on the process.
+name: write/setup_wizard/unknown_time_zone
+as: Administrator
+site: fresh
+milestone: M6
+db_diff: auto
+headers:
+  Accept: application/json
+steps:
+  - name: submit
+    request:
+      method: POST
+      path: /api/method/frappe.desk.page.setup_wizard.setup_wizard.setup_complete
+      form: { args: { currency: INR, country: India, timezone: Mars/Base, language: English } }
+    expect_same: [status, error_shape, "body.$keys"]
+    db_check:
+      - tabError Log
+      - { table: tabSingles, where: "doctype = 'System Settings'" }

@@ -1,0 +1,166 @@
+# FR-JOB-4, FR-AUTH-7 (M6 S12): emails triggered by a guest, and the links in them are used until login: forgotten
+# password (`user.py:reset_password`, `update_password`), login link (`www/login.py:send_login_link`, `login_via_key`),
+# and sign-up (`user.py:sign_up`). Karat sends these emails from a worker (DEV-71). Administrator only prepares the accounts and settings; guest steps carry their own `Cookie`. reset: writes Email
+# Account, Email Queue, User, __Auth, Sessions, Activity Log, Singles, and the login link cache.
+name: write/email/guest_mails
+as: Administrator
+milestone: M6
+isolation: reset
+headers:
+  Accept: application/json
+  Origin: "${origin}"
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: outgoing account
+    request:
+      method: POST
+      path: /api/method/frappe.client.insert
+      json:
+        doc:
+          doctype: Email Account
+          email_account_name: KT S12
+          email_id: kt-s12@example.com
+          enable_outgoing: 1
+          default_outgoing: 1
+          password: "Karat#Sink1"
+          smtp_server: "${smtp_host}"
+          smtp_port: "${smtp_port}"
+    expect_same: [status]
+
+  # Long before `sign_up`: the upstream `client_cache` in another web worker is cleared only a moment after the save.
+  - name: sign-up opened
+    request:
+      method: PUT
+      path: /api/resource/Website Settings/Website Settings
+      json: { disable_signup: 0 }
+    expect_same: [status]
+
+  - name: forgot password, active User
+    request:
+      method: POST
+      path: /api/method/frappe.core.doctype.user.user.reset_password
+      headers: { Cookie: "s12=1" }
+      form: { user: user_limited@example.com }
+    expect_mail: { count: 1, settle_ms: 5000 }
+    expect_same: [status, body, mail]
+    capture:
+      reset: { path: "mail[0].text", regex: '/update-password\?key=([0-9a-f]+)', secret: RESET_KEY }
+    db_check:
+      - { table: tabEmail Queue, columns: [status, retry, error, sender, priority, redact_message_after_send], settle: 5000 }
+      - { table: tabEmail Queue Recipient, columns: [recipient, status], settle: 5000 }
+
+  - name: forgot password, User does not exist
+    request:
+      method: POST
+      path: /api/method/frappe.core.doctype.user.user.reset_password
+      headers: { Cookie: "s12=1" }
+      form: { user: kt-s12-tidak-ada@example.com }
+    expect_mail: { count: 0, settle_ms: 3000 }
+    expect_same: [status, body]
+
+  - name: forgot password, disabled User
+    request:
+      method: POST
+      path: /api/method/frappe.core.doctype.user.user.reset_password
+      headers: { Cookie: "s12=1" }
+      form: { user: user_disabled@example.com }
+    expect_mail: { count: 0, settle_ms: 3000 }
+    expect_same: [status, body]
+
+  - name: new password page from the email link
+    request:
+      method: GET
+      path: "/update-password?key=${reset}"
+      headers: { Accept: text/html }
+    expect_same: [status]
+
+  - name: new password with the key from the email
+    request:
+      method: POST
+      path: /api/method/frappe.core.doctype.user.user.update_password
+      headers: { Cookie: "s12=1" }
+      form: { new_password: "S12-Baru#Kuat-81k", logout_all_sessions: 1, key: "${reset}" }
+    expect_same: [status, body]
+
+  - name: the same key is no longer valid
+    request:
+      method: POST
+      path: /api/method/frappe.core.doctype.user.user.update_password
+      headers: { Cookie: "s12=1" }
+      form: { new_password: "S12-Lagi#Kuat-82k", logout_all_sessions: 1, key: "${reset}" }
+    expect_same: [status, body]
+
+  - name: login link
+    request:
+      method: POST
+      path: /api/method/frappe.www.login.send_login_link
+      headers: { Cookie: "s12=1" }
+      form: { email: user_limited@example.com, redirect_to: "/app/todo?status=Open" }
+    expect_mail: { count: 1, settle_ms: 5000 }
+    expect_same: [status, body, mail]
+    capture:
+      masuk: { path: "mail[0].text", regex: 'login_via_key\?key=([0-9a-f]+)', secret: LOGIN_KEY }
+
+  - name: login link, disabled User
+    request:
+      method: POST
+      path: /api/method/frappe.www.login.send_login_link
+      headers: { Cookie: "s12=1" }
+      form: { email: user_disabled@example.com }
+    expect_mail: { count: 0, settle_ms: 3000 }
+    expect_same: [status, body]
+
+  - name: log in via the link
+    request:
+      method: GET
+      path: "/api/method/frappe.www.login.login_via_key?key=${masuk}"
+      headers: { Cookie: "s12=1" }
+    expect_same: [status, headers.location, headers.set-cookie]
+    capture:
+      lsid: { path: cookies.sid, secret: LSID }
+
+  - name: the session belongs to that User
+    request:
+      method: GET
+      path: /api/method/frappe.auth.get_logged_user
+      headers: { Cookie: "sid=${lsid}" }
+    expect_same: [status, body]
+
+  - name: the login link is single use
+    request:
+      method: GET
+      path: "/api/method/frappe.www.login.login_via_key?key=${masuk}"
+      headers: { Cookie: "s12=1", Accept: text/html }
+    expect_same: [status, raw]
+
+  - name: sign_up
+    request:
+      method: POST
+      path: /api/method/frappe.core.doctype.user.user.sign_up
+      headers: { Cookie: "s12=1" }
+      form: { email: kt-s12-daftar@example.com, full_name: "Daftar <b>Baru</b>", redirect_to: "/me" }
+    expect_mail: { count: 1, settle_ms: 5000 }
+    expect_same: [status, body, mail]
+    capture:
+      daftar: { path: "mail[0].text", regex: '/update-password\?key=([0-9a-f]+)', secret: SIGNUP_KEY }
+    db_check:
+      - { table: tabUser, where: "name = 'kt-s12-daftar@example.com'", columns: [email, first_name, full_name, enabled, user_type, owner] }
+
+  - name: sign_up with an address that is already registered
+    request:
+      method: POST
+      path: /api/method/frappe.core.doctype.user.user.sign_up
+      headers: { Cookie: "s12=1" }
+      form: { email: kt-s12-daftar@example.com, full_name: Lagi, redirect_to: "" }
+    expect_mail: { count: 0 }
+    expect_same: [status, body]
+
+  - name: first password, then on to the sign-up destination
+    request:
+      method: POST
+      path: /api/method/frappe.core.doctype.user.user.update_password
+      headers: { Cookie: "s12=1" }
+      form: { new_password: "S12-Daftar#Kuat-83k", logout_all_sessions: 1, key: "${daftar}" }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabEmail Queue, columns: [status, retry, error], settle: 5000 }

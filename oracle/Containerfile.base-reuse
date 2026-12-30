@@ -1,8 +1,8 @@
-# Base oracle hemat disk: pakai ulang layer image frappe/erpnext v16 yang sudah ada
-# (Python 3.14, Node 24, dependency sistem), lalu ganti app frappe ke tag yang dipatok
-# dan buang erpnext dari bench. Hasil akhirnya bench berisi frappe saja.
-# Resep bersih (frappe_docker images/custom) dipakai dengan ORACLE_BASE=clean, tapi
-# stage builder-nya butuh ~9 GB build cache.
+# Oracle base that saves disk space: reuses the layers of the frappe/erpnext v16 image that is already there
+# (Python 3.14, Node 24, system dependencies), then replaces the app frappe with the pinned tag and removes
+# erpnext from the bench. The result is a bench with only frappe.
+# The clean recipe (frappe_docker images/custom) is used with ORACLE_BASE=clean, but its builder stage
+# needs ~9 GB of build cache.
 ARG REUSE_IMAGE=frappe/erpnext:v16.51.1
 FROM ${REUSE_IMAGE}
 ARG FRAPPE_TAG
@@ -22,8 +22,8 @@ RUN set -eux; \
   env/bin/python -c "import json; p='sites/apps.json'; d=json.load(open(p)); json.dump({k: v for k, v in d.items() if k == 'frappe'}, open(p, 'w'), indent=1)"; \
   cd apps/frappe && yarn install --frozen-lockfile --non-interactive && cd ../..; \
   rm -rf assets; mkdir assets; ln -s /home/frappe/frappe-bench/assets sites/assets; \
-  # studio/frontend mengimpor socketio_port dari common_site_config.json saat build;
-  # image produksi menyimpannya kosong, jadi diisi sementara (configurator mengisinya saat runtime).
+  # studio/frontend imports socketio_port from common_site_config.json during the build;
+  # the production image keeps that file empty, so it is filled temporarily (the configurator fills it at runtime).
   cp sites/common_site_config.json /tmp/csc.json; \
   echo '{"socketio_port": 9000}' > sites/common_site_config.json; \
   bench build --app frappe; \

@@ -1,15 +1,15 @@
-//! Mesin query list terhadap MariaDB nyata (FR-DB-1, FR-DB-3, FR-DB-5): SQL hasil sea-query dijalankan di
-//! tabel `tabKT Simple` snapshot, termasuk prefiks `SET STATEMENT max_statement_time` `get_count`, filter
-//! `_assign` ber-ESCAPE, dan `_comment_count`.
+//! List query engine against a real MariaDB (FR-DB-1, FR-DB-3, FR-DB-5): the SQL from sea-query runs on the snapshot's
+//! `tabKT Simple` table, including the `SET STATEMENT max_statement_time` prefix of `get_count`, `_assign` filters
+//! with ESCAPE, and `_comment_count`.
 //!
-//! Butuh DB pribadi berisi snapshot (bukan `karat_dev`):
+//! Needs a private DB that holds the snapshot (not `karat_dev`):
 //!
 //! ```text
 //! KARAT_DB=karat_s7 KARAT_SITES_DIR=var/sites-s7 scripts/karat-env.sh
 //! KARAT_TEST_SITES=$PWD/var/sites-s7 cargo test -p karat-db --test query_db
 //! ```
 //!
-//! Tulisan hanya di transaksi uji yang di-rollback. Tanpa `KARAT_TEST_SITES` uji dilewati.
+//! Writes only happen in test transactions that are rolled back. Without `KARAT_TEST_SITES` the tests are skipped.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -17,7 +17,7 @@ use indexmap::IndexMap;
 use karat_core::{BoxFuture, DocMeta, MetaRow, Tx, Value};
 use karat_db::query::{
     CondPlan, CondRequest, DatabaseQuery, DocPlan, DocPlanRequest, ExecuteArgs, PermPlan,
-    PermTable, PlanRequest, PlanType, QueryEnv, QueryPermission, QueryResult,
+    PermTable, PlanRequest, PlanType, QueryEnv, QueryError, QueryPermission, QueryResult,
     administrator_doc_plan, run_list,
 };
 use serde_json::{Value as Json, json};
@@ -34,7 +34,7 @@ fn row(doctype: &str, pairs: &[(&str, Value)]) -> MetaRow {
     MetaRow::new(doctype, v)
 }
 
-/// Meta KT Simple (fixture `karat_fixtures`) yang cukup untuk mesin query.
+/// Meta of KT Simple (fixture `karat_fixtures`), enough for the query engine.
 fn kt_simple() -> DocMeta {
     let mut m = DocMeta::new("KT Simple");
     m.set_attr("sort_field", Value::from("creation"));
@@ -97,8 +97,8 @@ async fn columns(tx: &mut Tx, doctype: &str) -> Vec<String> {
     .collect()
 }
 
-/// Lingkungan uji: meta buatan tangan, kolom dari `information_schema`, permission Administrator
-/// (`administrator_doc_plan`) bila `admin`.
+/// Test environment: hand-made meta, columns from `information_schema`, Administrator permissions
+/// (`administrator_doc_plan`) if `admin`.
 struct DbEnv {
     tx: Tx,
     metas: Vec<Arc<DocMeta>>,
@@ -196,15 +196,15 @@ fn names(rows: &[karat_db::Row]) -> Vec<String> {
 
 fn args(pairs: Json) -> ExecuteArgs {
     let Json::Object(m) = pairs else {
-        panic!("bukan objek")
+        panic!("not an object")
     };
     ExecuteArgs::from_kwargs(m).unwrap()
 }
 
 #[tokio::test]
-async fn query_list_terhadap_mariadb() {
+async fn list_queries_against_mariadb() {
     let Some(tx) = tx().await else {
-        eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+        eprintln!("KARAT_TEST_SITES is not set, skipped");
         return;
     };
     let mut env = DbEnv {
@@ -216,7 +216,7 @@ async fn query_list_terhadap_mariadb() {
         doctype: "KT Simple",
     };
 
-    // Body list view Desk (HAR) dipersempit ke seed.
+    // Body of the Desk list view (HAR), narrowed to the seed.
     let rows = dq
         .execute_dicts(
             &mut env,
@@ -241,7 +241,7 @@ async fn query_list_terhadap_mariadb() {
     );
     assert_eq!(rows[0]["rate"], Value::Float(3000.5));
 
-    // IFNULL compat, between creation (Datetime diperluas ke akhir hari), is not set.
+    // compat IFNULL, between on creation (Datetime extended to the end of the day), is not set.
     let rows = dq
         .execute_dicts(
             &mut env,
@@ -261,7 +261,7 @@ async fn query_list_terhadap_mariadb() {
         .unwrap();
     assert_eq!(names(&rows), ["kt-simple-seed-1", "kt-simple-seed-3"]);
 
-    // `_assign`/`_comments` diisi di transaksi uji: LIKE ber-ESCAPE dan `_comment_count`.
+    // `_assign`/`_comments` are set in the test transaction: LIKE with ESCAPE and `_comment_count`.
     karat_db::execute(
         &mut env.tx,
         "UPDATE `tabKT Simple` SET `_assign` = ?, `_comments` = ? WHERE `name` = ?",
@@ -278,7 +278,7 @@ async fn query_list_terhadap_mariadb() {
             &mut env,
             &args(json!({
                 "fields": ["name", "_assign"],
-                // Fixture v4 (G1): `kt4-simple-tag-1` juga ber-`_assign` Administrator; dibatasi ke baris seed v1.
+                // Fixture v4 (G1): `kt4-simple-tag-1` also has Administrator in `_assign`; limited to the v1 seed rows.
                 "filters": {"_assign": "Administrator", "name": ["like", "kt-simple-seed-%"]},
                 "with_comment_count": 1,
             })),
@@ -299,7 +299,7 @@ async fn query_list_terhadap_mariadb() {
         .unwrap();
     assert_eq!(names(&rows), ["kt-simple-seed-3", "kt-simple-seed-2"]);
 
-    // `get_count`: subquery COUNT(*) dengan prefiks batas waktu MariaDB.
+    // `get_count`: COUNT(*) subquery with MariaDB's time limit prefix.
     let partial = dq
         .get_query(
             &mut env,
@@ -318,7 +318,7 @@ async fn query_list_terhadap_mariadb() {
     let rows = karat_db::sql(&mut env.tx, &timed, &params).await.unwrap();
     assert_eq!(rows[0].values().next(), Some(&Value::Int(3)));
 
-    // `frappe.get_all` tanpa permission (dipakai `add_user_info`).
+    // `frappe.get_all` without permissions (used by `add_user_info`).
     env.admin = false;
     let rows = run_list(
         &mut env,
@@ -338,15 +338,140 @@ async fn query_list_terhadap_mariadb() {
     env.tx.rollback_and_chain().await.unwrap();
 }
 
-/// M2-D8: teks tiruan 1054 (allowlist `table_columns`) sama dengan teks MariaDB 11.8 bila SQL yang sama dikirim
-/// ke server, untuk setiap klausa dan untuk kolom mana yang dilaporkan bila ada beberapa kolom tak dikenal.
+/// The nodes from a nested set operator also count as filter values: the query is rejected while it is being built,
+/// before all of its conditions contain every node.
 #[tokio::test]
-async fn tiruan_1054_sama_dengan_server() {
+async fn nested_set_nodes_are_counted() {
+    let Some(tx) = tx().await else {
+        return;
+    };
+    let mut env = DbEnv {
+        tx,
+        metas: vec![Arc::new(DocMeta::new("KT Tree"))],
+        admin: true,
+    };
+    let values = |n: i64| {
+        let of = |i: i64| format!("('karat-uji-{i}', {}, {})", 1_000_000 + i, 2_000_000 - i);
+        (0..=n).map(of).collect::<Vec<_>>().join(", ")
+    };
+    karat_db::execute(
+        &mut env.tx,
+        &format!(
+            "INSERT INTO `tabKT Tree` (`name`, `lft`, `rgt`) VALUES {}",
+            values(200)
+        ),
+        &[],
+    )
+    .await
+    .unwrap();
+    let dq = DatabaseQuery { doctype: "KT Tree" };
+    let list = |n: usize| {
+        args(json!({
+            "fields": ["name"],
+            "filters": vec![json!(["name", "descendants of", "karat-uji-0"]); n],
+        }))
+    };
+    let rows = dq.execute_dicts(&mut env, &list(3)).await.unwrap();
+    assert_eq!(rows.len(), 200);
+    // 200 nodes per condition.
+    assert!(dq.get_query(&mut env, &list(300)).await.is_ok());
+    let e = dq.get_query(&mut env, &list(400)).await.unwrap_err();
+    assert!(
+        matches!(&e, QueryError::Limit(e) if e.http_status_code() == 417),
+        "{e:?}"
+    );
+    env.tx.rollback_and_chain().await.unwrap();
+}
+
+/// Child queries for the same Table field overwrite each other: only the last one runs, at the position of the first
+/// key.
+#[tokio::test]
+async fn repeated_child_query_runs_once() {
+    let Some(tx) = tx().await else {
+        eprintln!("KARAT_TEST_SITES is not set, skipped");
+        return;
+    };
+    let mut parent = DocMeta::new("KT Parent");
+    for (f, ft, options) in [
+        ("title", "Data", ""),
+        ("items", "Table", "KT Child"),
+        ("more_items", "Table", "KT Child"),
+    ] {
+        parent.fields.push(row(
+            "DocField",
+            &[
+                ("fieldname", Value::from(f)),
+                ("fieldtype", Value::from(ft)),
+                ("options", Value::from(options)),
+            ],
+        ));
+    }
+    let mut child = DocMeta::new("KT Child");
+    child.set_attr("istable", Value::Int(1));
+    let mut env = DbEnv {
+        tx,
+        metas: vec![Arc::new(parent), Arc::new(child)],
+        admin: true,
+    };
+    for sql in [
+        "INSERT INTO `tabKT Parent` (`name`, `creation`) VALUES ('karat-uji-anak', NOW(6))",
+        "INSERT INTO `tabKT Child` (`name`, `idx`, `parent`, `parenttype`, `parentfield`) VALUES \
+         ('karat-uji-anak-1', 1, 'karat-uji-anak', 'KT Parent', 'items')",
+    ] {
+        karat_db::execute(&mut env.tx, sql, &[]).await.unwrap();
+    }
+    let run = |fields: Json| {
+        args(json!({
+            "fields": fields, "filters": {"name": "karat-uji-anak"}, "ignore_permissions": true,
+        }))
+    };
+    let dq = DatabaseQuery {
+        doctype: "KT Parent",
+    };
+    let count = "SHOW SESSION STATUS LIKE 'Com_stmt_execute'";
+    let mut executed = Vec::new();
+    for repeat in [1, 50] {
+        let mut fields = vec![json!("name")];
+        fields.extend((0..repeat).map(|_| json!({"items": ["idx"]})));
+        fields.push(json!({"more_items": ["idx"]}));
+        fields.push(json!({"items": ["name"]}));
+        let mut at = Vec::new();
+        let mut rows = Vec::new();
+        for step in 0..2 {
+            let status = karat_db::sql(&mut env.tx, count, &[]).await.unwrap();
+            at.push(status[0]["Value"].as_str().unwrap().parse::<i64>().unwrap());
+            if step == 0 {
+                rows = dq
+                    .execute_dicts(&mut env, &run(json!(fields)))
+                    .await
+                    .unwrap();
+            }
+        }
+        executed.push(at[1] - at[0]);
+        assert_eq!(
+            serde_json::to_string(
+                &rows[0]
+                    .iter()
+                    .map(|(k, v)| (k, v.to_json()))
+                    .collect::<Vec<_>>()
+            )
+            .unwrap(),
+            r#"[["name","karat-uji-anak"],["items",[{"name":"karat-uji-anak-1"}]],["more_items",[]]]"#
+        );
+    }
+    assert_eq!(executed[0], executed[1]);
+    env.tx.rollback_and_chain().await.unwrap();
+}
+
+/// M2-D8: the text of the 1054 imitation (`table_columns` allowlist) equals the MariaDB 11.8 text if the same SQL is
+/// sent to the server, for every clause and for which column is reported if there are several unknown columns.
+#[tokio::test]
+async fn emulated_1054_matches_server() {
     use karat_db::query::ast::{Dir, Join, JoinKind, Select, Selected, TableRef, Term};
     use karat_db::query::mysqldb::{TableColumns, check_columns};
 
     let Some(tx) = tx().await else {
-        eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+        eprintln!("KARAT_TEST_SITES is not set, skipped");
         return;
     };
     let mut env = DbEnv {
@@ -364,7 +489,7 @@ async fn tiruan_1054_sama_dengan_server() {
         Arc::new(columns(&mut env.tx, "User").await),
     );
 
-    // Bandingkan tiruan dengan error server untuk SQL yang sama.
+    // Compare the imitation with the server error for the same SQL.
     async fn same(env: &mut DbEnv, q: &Select, cols: &TableColumns, label: &str) {
         let mimic = check_columns(q, cols).map_err(karat_core::FrappeError::from);
         let (sql, params) = karat_db::qb::build(&q.statement()).unwrap();
@@ -391,7 +516,7 @@ async fn tiruan_1054_sama_dengan_server() {
         q
     };
 
-    // Satu klausa per kasus, lalu kombinasi untuk urutan pelaporan.
+    // One clause per case, then combinations for the reporting order.
     let mut q = base();
     q.select.push(Selected {
         term: col("nopeS1"),
@@ -408,7 +533,7 @@ async fn tiruan_1054_sama_dengan_server() {
         &mut env,
         &q,
         &cols,
-        "SELECT dua kolom + WHERE + ORDER + GROUP",
+        "SELECT two columns + WHERE + ORDER + GROUP",
     )
     .await;
     q.select.truncate(1);
@@ -418,9 +543,9 @@ async fn tiruan_1054_sama_dengan_server() {
         col("nopeW1").eq(Term::val(1)),
         col("nopeW2").eq(Term::val(2)),
     ];
-    same(&mut env, &q, &cols, "WHERE kedua dan ketiga").await;
+    same(&mut env, &q, &cols, "second and third WHERE").await;
     q.wheres.clear();
-    same(&mut env, &q, &cols, "ORDER BY sebelum GROUP BY").await;
+    same(&mut env, &q, &cols, "ORDER BY before GROUP BY").await;
     q.order_by = vec![
         (Term::bare("n"), Dir::Asc),
         (Term::bare("TITLE"), Dir::Desc),
@@ -429,15 +554,15 @@ async fn tiruan_1054_sama_dengan_server() {
         &mut env,
         &q,
         &cols,
-        "alias dan kolom beda huruf di ORDER BY",
+        "alias and column that differ in letter case in ORDER BY",
     )
     .await;
     q.group_by = vec![Term::bare("nopeBare")];
-    same(&mut env, &q, &cols, "GROUP BY tanpa tabel").await;
+    same(&mut env, &q, &cols, "GROUP BY without a table").await;
     q.group_by.clear();
-    same(&mut env, &q, &cols, "semua kolom ada").await;
+    same(&mut env, &q, &cols, "all columns exist").await;
 
-    // Join link ber-alias: kolom dilaporkan `tabel.kolom`, WHERE sebelum ON, ON sebelum ORDER BY.
+    // Aliased link join: columns are reported as `table.column`, WHERE before ON, ON before ORDER BY.
     let mut q = base();
     q.joins.push(Join {
         kind: JoinKind::Left,
@@ -455,27 +580,27 @@ async fn tiruan_1054_sama_dengan_server() {
         term: Term::col(&user, "nopeSel"),
         alias: None,
     });
-    same(&mut env, &q, &cols, "join: SELECT kolom alias").await;
+    same(&mut env, &q, &cols, "join: SELECT alias column").await;
 
-    // Kolom tabel lain tanpa join (`` `tabUser`.`name` `` di filter KT Simple).
+    // Column of another table without a join (`` `tabUser`.`name` `` in a KT Simple filter).
     let mut q = base();
     q.wheres
         .push(Term::col(&TableRef::doctype("User"), "name").eq(Term::val("x")));
-    same(&mut env, &q, &cols, "tabel asing di WHERE").await;
+    same(&mut env, &q, &cols, "foreign table in WHERE").await;
 
     env.tx.rollback_and_chain().await.unwrap();
 }
 
-/// Temuan review M2 QRY2-2: `database/mariadb/mysqlclient.py:CONVERSION_MAP` `FIELD_TYPE.DATETIME: get_datetime`, dan
-/// `utils/data.py:get_datetime` -> `is_invalid_date_string` (teks berawalan `0001-01-01`/`0000-00-00`) -> None. Oracle
-/// (`bench console`, hanya SELECT): `frappe.db.sql("select cast('0001-01-01 00:00:00' as datetime) v, cast('0001-01-01
-/// 10:00:00' as datetime(6)) w, cast('0001-01-01' as date) d, cast('0001-01-02 00:00:00' as datetime) x,
-/// timestamp('0001-01-01') t", as_dict=1)` -> v, w, t None; d date(1,1,1); x datetime(1,1,2). DATE dan TIME tidak
-/// lewat get_datetime.
+/// Review M2 finding QRY2-2: `database/mariadb/mysqlclient.py:CONVERSION_MAP` `FIELD_TYPE.DATETIME: get_datetime`, and
+/// `utils/data.py:get_datetime` -> `is_invalid_date_string` (text that starts with `0001-01-01`/`0000-00-00`) -> None.
+/// Oracle (`bench console`, SELECT only):
+/// `frappe.db.sql("select cast('0001-01-01 00:00:00' as datetime) v, cast('0001-01-01 10:00:00' as datetime(6)) w,
+/// cast('0001-01-01' as date) d, cast('0001-01-02 00:00:00' as datetime) x, timestamp('0001-01-01') t", as_dict=1)`
+/// -> v, w, t None; d date(1,1,1); x datetime(1,1,2). DATE and TIME do not go through get_datetime.
 #[tokio::test]
-async fn datetime_0001_01_01_menjadi_null() {
+async fn datetime_0001_01_01_becomes_null() {
     let Some(mut tx) = tx().await else {
-        eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+        eprintln!("KARAT_TEST_SITES is not set, skipped");
         return;
     };
     let rows = karat_db::sql(

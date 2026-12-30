@@ -1,8 +1,8 @@
-# Revert seri saat hapus (FR-DOC-7, FR-DOC-8; tahap S7, jalur hapus S12). `model/delete_doc.py: update_naming_series`
-# -> `model/naming.py: revert_series_if_last`: autoname `naming_series:` memakai `doc.naming_series`; counter dimundurkan
-# hanya bila nomor dokumen = `current` (`SELECT current ... FOR UPDATE`, lalu `current - 1`). KT Parent
-# (`format:KTP-{#####}`): kunci `format:KTP-{#####}` tidak ada di tabSeries, jadi counter `''` tidak mundur. Counter
-# bawaan `KT-` dan `''` -> `isolation: reset`.
+# Series revert on delete (FR-DOC-7, FR-DOC-8; stage S7, delete path S12). `model/delete_doc.py: update_naming_series`
+# -> `model/naming.py: revert_series_if_last`: autoname `naming_series:` uses `doc.naming_series`; the counter is moved
+# back only when the document number = `current` (`SELECT current ... FOR UPDATE`, then `current - 1`). KT Parent
+# (`format:KTP-{#####}`): the key `format:KTP-{#####}` is not in tabSeries, so the counter `''` does not move back.
+# Built-in counters `KT-` and `''` -> `isolation: reset`.
 name: write/naming/delete_revert
 as: Administrator
 milestone: M3
@@ -14,7 +14,7 @@ headers:
 vars:
   t: "e2e-${uniq}-delrev"
 steps:
-  - name: KT Series KT-.#### pertama
+  - name: first KT Series KT-.####
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -34,7 +34,7 @@ steps:
     db_check:
       - { table: tabSeries, where: "name in ('KT-', '')" }
 
-  - name: KT Series KT-.#### kedua
+  - name: second KT Series KT-.####
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -54,7 +54,7 @@ steps:
     db_check:
       - { table: tabSeries, where: "name in ('KT-', '')" }
 
-  - name: hapus yang bukan terakhir, counter tetap
+  - name: delete one that is not the last, the counter stays
     request:
       method: POST
       path: /api/method/frappe.client.delete
@@ -65,7 +65,7 @@ steps:
       - { table: tabSeries, where: "name in ('KT-', '')" }
       - { table: tabDeleted Document, where: "deleted_doctype = 'KT Series' and deleted_name = '${s1}'", settle: 5000 }
 
-  - name: hapus yang terakhir, counter mundur
+  - name: delete the last one, the counter goes back
     request:
       method: POST
       path: /api/method/frappe.client.delete
@@ -76,7 +76,7 @@ steps:
       - { table: tabSeries, where: "name in ('KT-', '')" }
       - { table: tabKT Series, where: "title like '${t}-%'" }
 
-  - name: KT Parent format dibuat
+  - name: KT Parent format created
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -95,7 +95,7 @@ steps:
     db_check:
       - { table: tabSeries, where: "name in ('KT-', '')" }
 
-  - name: hapus KT Parent tidak me-revert counter kosong
+  - name: deleting KT Parent does not revert the empty counter
     request:
       method: POST
       path: /api/method/frappe.client.delete

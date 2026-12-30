@@ -1,34 +1,34 @@
-"""Korpus emas regex Python untuk redirect website (M5 S23, U3; pengganti D-4 S-WWW-09 dan S-HTTP-24 (d)).
+"""Golden corpus of Python regexes for website redirects (M5 S23, U3; replaces D-4 S-WWW-09 and S-HTTP-24 (d)).
 
-Dijalankan di container sekali pakai dari image oracle terpatok (bukan oracle hidup):
+Run in a throw-away container of the pinned oracle image (not the live oracle):
 
     docker run --rm --network none -i -w /home/frappe/frappe-bench/sites --entrypoint ../env/bin/python \
         karat-oracle:v16.63.1 -I - < oracle/scripts/gen_redirect_regex_corpus.py \
         > crates/karat-desk/tests/data/redirect_regex_corpus.jsonl
 
-Baris (JSON, kunci terurut):
-- `{"k": "c", "p": pola, "r": {"ok": {"groups", "groupindex"}} | {"err": {"exc", "str"}}}`: `re.compile(pola)`.
-- `{"k": "s", "p", "t", "x", "r": {"m": bool, "sub": str} | {"err": ...}}`: `re.match(p, x)` lalu `re.sub(p, t, x)`
-  seperti `website/path_resolver.py:resolve_redirect`.
-- `{"k": "v", "src", "tgt", "r": null | {"exc", "str"}}`: satu baris `website_settings.py:validate_redirects`
+Rows (JSON, sorted keys):
+- `{"k": "c", "p": pattern, "r": {"ok": {"groups", "groupindex"}} | {"err": {"exc", "str"}}}`: `re.compile(pattern)`.
+- `{"k": "s", "p", "t", "x", "r": {"m": bool, "sub": str} | {"err": ...}}`: `re.match(p, x)` then `re.sub(p, t, x)`
+  as in `website/path_resolver.py:resolve_redirect`.
+- `{"k": "v", "src", "tgt", "r": null | {"exc", "str"}}`: one row of `website_settings.py:validate_redirects`
   (`source.strip("/ ") + "$"`, `re.compile`, `re.sub(source, target, "")`).
-- (G4-fix-j, K-M5-68 (2)) `{"k": "g", "p", "x", "r": {"g": [[awal, akhir] | null, ...] | null} | {"err": ...}}`:
-  `re.match(p, x).span(i)` setiap grup (offset karakter), untuk pengulangan yang isinya bisa kosong dan IGNORECASE.
-- `{"k": "ci-domain", "d": [cp, ...]}` lalu `{"k": "ci", "f": "(?i)" | "(?ai)", "c": cp, "m": [cp, ...]}`: untuk
-  setiap huruf ber-case `c` (`_sre.unicode_iscased`), anggota domain (huruf ber-case, huruf kecilnya, dan
-  `_casefix._EXTRA_CASES`) yang `re.fullmatch(f + re.escape(chr(c)))`.
-Deterministik (seed tetap; bagian G4-fix-j memakai RNG sendiri sesudah baris S23, jadi baris lama tidak berubah).
+- (G4-fix-j, K-M5-68 (2)) `{"k": "g", "p", "x", "r": {"g": [[start, end] | null, ...] | null} | {"err": ...}}`:
+  `re.match(p, x).span(i)` of every group (character offsets), for repeats whose content can be empty and IGNORECASE.
+- `{"k": "ci-domain", "d": [cp, ...]}` then `{"k": "ci", "f": "(?i)" | "(?ai)", "c": cp, "m": [cp, ...]}`: for every
+  letter `c` with case (`_sre.unicode_iscased`), the members of the domain (letters with case, their lower case, and
+  `_casefix._EXTRA_CASES`) that `re.fullmatch(f + re.escape(chr(c)))` accepts.
+Deterministic (fixed seed; the G4-fix-j part uses its own RNG after the S23 rows, so the old rows do not change).
 
-Mode `g5b` (argumen pertama; G4-fix-j gelombang 5b, K-M5-85) hanya menulis famili VW-1 (grup tangkap di lookaround,
-grup kosong yang dirujuk, dan isi bisa kosong dengan min 1..3 pada pengulangan tak terbatas), pengulangan posesif
-berhitung, dan VW-2 (flag lokal ASCII/UNICODE dengan kelas berkategori di awal pola), yang ditambahkan ke akhir korpus
-(batas waktu di dalam kontainer):
+Mode `g5b` (first argument; G4-fix-j wave 5b, K-M5-85) writes only the family VW-1 (capture groups in a lookaround,
+empty groups that are referred to, and content that can be empty with min 1..3 in unbounded repeats), counted
+possessive repeats, and VW-2 (local ASCII/UNICODE flags with a category class at the start of the pattern), which are
+appended to the end of the corpus (time limit inside the container):
 
     docker run --rm --network none -i -w /home/frappe/frappe-bench/sites --entrypoint timeout \
         karat-oracle:v16.63.1 -s KILL 900 ../env/bin/python -I - g5b < oracle/scripts/gen_redirect_regex_corpus.py \
         >> crates/karat-desk/tests/data/redirect_regex_corpus.jsonl
 
-Mode `case-table` (argumen pertama) menulis `crates/karat-core/src/pyre_case.rs` (lipat huruf `sre`):
+Mode `case-table` (first argument) writes `crates/karat-core/src/pyre_case.rs` (case folding of `sre`):
 
     docker run --rm --network none -i -w /home/frappe/frappe-bench/sites --entrypoint ../env/bin/python \
         karat-oracle:v16.63.1 -I - case-table < oracle/scripts/gen_redirect_regex_corpus.py \
@@ -52,7 +52,7 @@ def err(e):
 def compile_row(p):
 	try:
 		c = re.compile(p)
-	except Exception as e:  # noqa: BLE001 - korpus mencatat semua galat
+	except Exception as e:  # noqa: BLE001 - the corpus records every error
 		return {"err": err(e)}
 	return {"ok": {"groups": c.groups, "groupindex": dict(c.groupindex)}}
 
@@ -77,7 +77,7 @@ def validate(source, target):
 
 
 FIXED = [
-	# Galat struktur dan grup.
+	# Errors of structure and groups.
 	"(", ")", "a)", "(?", "(?P", "(?Px", "(?P<", "(?P<>a)", "(?P<1a>a)", "(?P<a-b>x)", "(?P<a>x)(?P<a>y)", "(?P=a)",
 	"(?P<a>x)(?P=b)", "(?P<a>(?P=a))", "(?P=)", "(?P<a>x)(?P=a", "(?#abc", "(?#abc)x", "(?<", "(?<x)", "(?<=a", "(?=a",
 	"(?!", "(?<!)", "(?<=)", "(?!)", "(?(", "(?()a)", "(?(0)a)", "(?(1)a)", "(a)(?(1)b|c|d)", "(a)(?(1)b|c)",
@@ -86,12 +86,12 @@ FIXED = [
 	"(?-a:a)", "(?i-i:a)", "(?q)", "(?-q:a)", "(?i-q:a)", "(?i_)", "(?-)", "(?-i", "(?-i)", "a(?i)", "(?i)(?m)a",
 	"(?x)a b # c", "(?x) a | b", "x(?x)", "(?s:.)", "(?a:\\w)", "(?u:\\w)", "(?a)(?u)", "(?a)\\w+", "(?m)^a$",
 	"(?s).+", "(?x:a b)c d", "(?-x:a b)", "(?x)[ ]a", "(?x)a\\ b", "(?#c)(?i)a", "a|(?i)b", "(?ms)a", "(?:a",
-	# Kelas.
+	# Classes.
 	"[", "[]", "[]a]", "[^]a]", "[a-]", "[-a]", "[z-a]", "[a-\\d]", "[\\d-a]", "[\\w-]", "[a-", "[\\", "[\\q]",
 	"[\\8]", "[\\400]", "[\\377]", "[\\x4]", "[\\x41]", "[\\u12]", "[\\U00110000]", "[\\N]", "[\\N{x]", "[\\b]",
 	"[\\B]", "[\\A]", "[[]", "[a--b]", "[a&&b]", "[a||b]", "[a~~b]", "[^a]", "[^\\n]", "[\\s\\S]", "[\\W\\d]",
 	"[^\\w]", "[é-ü]", "[\\ud800-\\udfff]", "[\\ud7ff-\\ue000]", "[\\x00-\\x1f]", "[a-a]", "[aa]", "[^-]",
-	# Kuantor.
+	# Quantifiers.
 	"*", "+a", "?", "a**", "a*?", "a*+", "a*?+", "a++", "a?+", "a{", "a{}", "a{,}", "a{1", "a{1,", "a{2,1}", "a{,3}",
 	"a{3}", "a{1,2}?", "a{1,2}+", "a{4294967295}", "a{4294967294}", "a{1,4294967295}", "{1}", "x{1}{2}", "^*", "$+",
 	"\\b*", "\\A?", "(?:)*", "(?=a)*", "a|*", "(*)", "a{0}", "a{x}", "a{1,x}", "(?:a|b)*", "(ab)+?",
@@ -100,13 +100,13 @@ FIXED = [
 	"\\18", "(a)(b)(c)(d)(e)(f)(g)(h)(i)(j)\\10", "(a)(b)(c)(d)(e)(f)(g)(h)(i)(j)\\11", "\\x", "\\x4g", "\\u004",
 	"\\U0010FFFF", "\\U00110000", "\\N", "\\N{", "\\N{}", "\\z", "\\Z", "\\A", "\\$", "\\.", "\\-", "\\/", "\\é",
 	"\\ ", "\\a\\f\\v", "\\B", "\\b",
-	# Look-behind dan lebar.
+	# Look-behind and width.
 	"(?<=a|bc)", "(?<=ab|cd)", "(?<=a*)", "(?<=a{3})", "(a)(?<=\\1)", "(?<=(a)\\1)", "(?<=(a))", "(?<!(?P<x>a)(?P=x))",
 	"(?<=\\b)", "(?<=a(?=b))", "(?<=(?P<x>a))(?P=x)", "(?<=a$)", "(?<=\\w)\\d", "(?<!x)y", "(?<=a|b)", "(?<=[ab]c)",
 	"(a)(?<=(?(1)b|c))", "(?<=a{1,2})",
-	# Baris dan kolom galat.
+	# Line and column of an error.
 	"a\nb(", "a\n(", "\n)", "ab\ncd\n[",
-	# Pola redirect.
+	# Redirect patterns.
 	"app/(.*)$", "apps$", "app$", "blog/(?P<slug>[^/]+)/?$", "old-page$", "(.*)$", "$", "x*", "a|", "|a", "a*?",
 	"(a|)+", "^/?docs/(.*)$", "(?:a|b)$", "shop/(\\d+)$", "shop/(\\w+)-(\\d{2,4})$", "(?P<a>x)?(?(a)y|z)$",
 	"product\\?id=(\\d+)$", "files/(.+)\\.pdf$", "(.*)/$", ".*$", "^$", "\\bword\\b", "\\Bx\\B", "a\\Z", "a\\z",
@@ -153,7 +153,7 @@ GROUPS = ["(", "(?:", "(?P<g{n}>", "(?>", "(?=", "(?!", "(?<=", "(?<!", "(?s:", 
 
 
 def well_formed(rng, depth=0):
-	"""Pola seimbang (sebagian masih galat, mis. look-behind tak tetap atau kuantor sesudah asersi)."""
+	"""A balanced pattern (some are still errors, e.g. a non-fixed look-behind or a quantifier after an assertion)."""
 	alts = []
 	for _ in range(rng.choice([1, 1, 1, 2, 3])):
 		seq = ""
@@ -208,11 +208,11 @@ def main():
 	g5b_rows()
 
 
-# --- G4-fix-j (K-M5-68 (2)): IGNORECASE, pengulangan yang isinya bisa kosong, pengulangan berhitung besar. ---
-# Ditambahkan sesudah baris S23 dengan RNG sendiri, jadi baris lama tidak berubah.
+# --- G4-fix-j (K-M5-68 (2)): IGNORECASE, repeats whose content can be empty, large counted repeats. ----------
+# Added after the S23 rows with their own RNG, so the old rows do not change.
 SEED_G4 = 0x6A4F_1C68
 
-# Huruf yang lipatannya tidak biasa di `sre` (`_casefix`, huruf kecil satu arah, title case, non-BMP).
+# Letters with unusual folding in `sre` (`_casefix`, one-way lower case, title case, non-BMP).
 CI_CHARS = (
 	"aAsSkKiIzZ\u017f\u212a\u0131\u0130\u00b5\u03bc\u039c\u03c3\u03c2\u03a3\u00df\u1e9e\u01c4\u01c5\u01c6"
 	"\ufb05\ufb06\u0390\u1fd3\u03b8\u03d1\u03f4\u0398\u2126\u03c9\u1e9b\u1e61\u0432\u1c80\u0442\u1c84\u1c85"
@@ -273,7 +273,7 @@ def spans(p, x):
 
 
 def safe(p, strings):
-	"""Lewati pola yang backtracking-nya meledak di `sre` (pembangkit acak)."""
+	"""Skips patterns whose backtracking explodes in `sre` (random generator)."""
 	import signal
 
 	def alarm(*_):
@@ -288,7 +288,7 @@ def safe(p, strings):
 		return True
 	except TimeoutError:
 		return False
-	except Exception:  # noqa: BLE001 - galat dicatat baris korpus
+	except Exception:  # noqa: BLE001 - the error is recorded by the corpus row
 		return True
 	finally:
 		signal.setitimer(signal.ITIMER_REAL, 0)
@@ -296,7 +296,7 @@ def safe(p, strings):
 
 def g4_rows():
 	rng = random.Random(SEED_G4)
-	# Pengulangan yang isinya bisa kosong (`(a*)*foo`, `blog/(x|)+`) dan kontrolnya.
+	# Repeats whose content can be empty (`(a*)*foo`, `blog/(x|)+`) and their controls.
 	fixed = [
 		"(a*)*foo", "blog/(x|)+", "(x|)+", "(|x)+", "(a*)+", "(a*?)*b", "(?:|x|b)*x", "(?:x|)*", "((a)|b)*",
 		"(a|)*?c", "(?:(a)|)+?b", "(a?)*+", "(x|){0,3}", "(?:x|){2,}", "(a*){2,}b", "(b*?){1,3}a*?a+", "((x)?)*y",
@@ -339,7 +339,7 @@ def g4_rows():
 		for _ in range(4):
 			x = ci_string(rng)
 			emit({"k": "g", "p": p, "x": x, "r": spans(p, x)})
-	# Literal IGNORECASE lengkap: setiap huruf ber-case `c`, karakter domain yang cocok dengan `(?i)c$`.
+	# Complete IGNORECASE literals: for every letter `c` with case, the domain characters that match `(?i)c$`.
 	import _sre
 	from re import _casefix
 
@@ -355,7 +355,7 @@ def g4_rows():
 		for flags in ("(?i)", "(?ai)") if cp < 0x80 else ("(?i)",):
 			r = re.compile(flags + re.escape(chr(cp)))
 			emit({"k": "ci", "f": flags, "c": cp, "m": [domain[i] for i, ch in enumerate(chars) if r.fullmatch(ch)]})
-	# Pengulangan berhitung besar (K-M5-68 (2): batas ukuran).
+	# Large counted repeats (K-M5-68 (2): the size limit).
 	big = ["s/[\\w.-]{1,255}", "slug/[\\w-]{1,500}", "(?i)slug/[a-z0-9-]{1,500}", "x/\\w{300}", "a{4294967294}"]
 	for src in big:
 		emit({"k": "v", "src": src, "tgt": "/new", "r": validate(src, "/new")})
@@ -363,7 +363,7 @@ def g4_rows():
 		for x in ["s/abc-def.ghi", "s/" + "a" * 255, "s/" + "a" * 256, "slug/x-y", "slug/" + "\u00e9" * 500,
 				"slug/" + "a" * 501, "SLUG/AB-C", "x/" + "z" * 300, "a"]:
 			emit({"k": "s", "p": p, "t": "/n/\\g<0>", "x": x, "r": run(p, "/n/\\g<0>", x)})
-	# Pola yang ditulis ulang `fancy-regex` `optimize` tanpa memperhatikan kuantor malas dan prioritas `sre`.
+	# Patterns that `optimize` of `fancy-regex` rewrites without regard for lazy quantifiers and the priorities of `sre`.
 	opt = [
 		"(x+?)*", "(x+?)*$", "(x+?)*?$", "(x+?)+$", "(?:x+(?:,x+)?)*", "(?:x+(?:,x+)?)*$", "x+(a?)??x*", "x*a??x*",
 		"x*(a)??x*$", "(?:[a-z]+(?:-[a-z]+)?)*$", "blog/(?:[a-z]+(?:-[a-z]+)?)*/?$", "((?:ab|a)+)*c", "(x*)*?y",
@@ -375,14 +375,14 @@ def g4_rows():
 			emit({"k": "s", "p": p, "t": t, "x": x, "r": run(p, t, x)})
 
 
-# --- G4-fix-j gelombang 5b (K-M5-85, review-g4 bagian 6: VW-1, VW-2): dua famili sesudah baris G4-fix-j dengan RNG
-# sendiri, jadi baris lama tidak berubah. Mode `g5b` (argumen pertama) hanya menulis famili ini (ditambahkan ke akhir
-# korpus yang ada); `main()` menulisnya juga sesudah `g4_rows()`.
+# --- G4-fix-j wave 5b (K-M5-85, review-g4 section 6: VW-1, VW-2): two families after the G4-fix-j rows with their own
+# RNG, so the old rows do not change. The mode `g5b` (first argument) writes only these families (appended to the end of
+# the existing corpus); `main()` writes them too, after `g4_rows()`.
 SEED_G5B = 0x6A4F_5B85
 
-# VW-1: grup tangkap di dalam lookaround (lookahead dan lookbehind) pada pengulangan yang isinya bisa kosong, plus grup
-# kosong yang dirujuk `\N`/`(?(N)..)`; kuantor `+`, `+?`, `{1,}`, `{2,}`, `{1,}?` (wajib), `*`, `*?`, `?`, `{0,}` (tidak
-# wajib), dan posesif `++`, `{2,}+`, `*+`.
+# VW-1: a capture group inside a lookaround (lookahead and lookbehind) in a repeat whose content can be empty, plus an
+# empty group referred to by `\N`/`(?(N)..)`; the quantifiers `+`, `+?`, `{1,}`, `{2,}`, `{1,}?` (required), `*`, `*?`,
+# `?`, `{0,}` (not required), and the possessive `++`, `{2,}+`, `*+`.
 LA_BODIES = [
 	"(?:(?=({c}))|{y})", "(?:(?<=({c}))|{y})", "(?:{y}|(?=({c})))", "((?=({c})){{2}}|{y})", "(?:(?=({c})){{2}}|{y})",
 	"(?:(?=(?:({c})))|{y})", "(?:(?!({c}))|{y})", "(?:(?=(?P<n>{c}))|{y})", "(?:(?=({c}{c}))|{y}{y})", "(?:(?=({c}))|)",
@@ -396,9 +396,9 @@ LA_ITEMS = [".", "a", "b", "[a-z]", "\\w", "x"]
 LA_PREFIX = ["", "", "app/", "x", "(a)", "a"]
 LA_STRINGS = "abx/"
 
-# VW-2: kelas berkategori di awal pola di dalam flag lokal ASCII/UNICODE yang berbeda dari flag global
-# (`_compile_info` prefix charset), juga sesudah cabang yang digabung `_parser` menjadi `IN` atau berawalan sama, dan
-# kontrolnya (bukan elemen pertama, pengulangan, flag sama).
+# VW-2: a class with a category at the start of the pattern inside a local ASCII/UNICODE flag that differs from the
+# global flag (`_compile_info` prefix charset), also after branches that `_parser` merges into `IN` or that share a
+# prefix, and their controls (not the first element, a repeat, the same flag).
 LF_GLOBAL = ["", "", "(?a)", "(?i)", "(?ai)"]
 LF_LOCAL = ["(?a:", "(?u:", "(?a:(?:", "((?a:", "(?:(?a:", "(?a-i:", "(?ai:", "(?i:"]
 LF_CLASS = [
@@ -410,7 +410,7 @@ LF_SUFFIX = ["", "", "+", "*", "?", "{2}"]
 LF_STRINGS = ["éx", "\xa0x", "\u0663x", "-x", "ex", "é", "zx", "yx", "xx", "\u212ax", " x", "_x", "ßé", "\u0663", "ééx",
 	"a-x", "\u2028x", "x\u00e9x"]
 
-# VW-1 lanjutan (K-M5-85): isi pengulangan tak terbatas yang bisa kosong, dengan dan tanpa grup, min 1..3.
+# VW-1 continued (K-M5-85): unbounded repeats whose content can be empty, with and without a group, min 1..3.
 EM_X = ["^", "x?", "x|", "\\b", "", "a*", "y?", "\\B", "$"]
 EM_Y = [".", "x", "a", "[a-z]", "ab", "xy", "\\w"]
 EM_BODIES = ["(?:({x})|{y})", "(?:{y}|({x}))", "(?:({x})|{y}|z)", "(?:({x}){y}|{y})", "(?:(?:{x})|{y})",
@@ -479,7 +479,7 @@ def g5b_rows():
 
 
 def case_runs(pairs):
-	"""Pasangan (cp, nilai) terurut -> run (awal, akhir, langkah, delta): cp = awal + k*langkah, nilai = cp + delta."""
+	"""Sorted pairs (cp, value) -> runs (start, end, step, delta): cp = start + k*step, value = cp + delta."""
 	runs = []
 	for cp, v in pairs:
 		d = v - cp
@@ -494,10 +494,10 @@ def case_runs(pairs):
 
 
 def case_table():
-	"""Tabel lipat huruf `sre` untuk `crates/karat-core/src/pyre_case.rs` (K-M5-68 (2), `(?i)`).
+	"""The case folding table of `sre` for `crates/karat-core/src/pyre_case.rs` (K-M5-68 (2), `(?i)`).
 
-	`_sre.unicode_tolower` (= `_PyUnicode_ToLowercase`), huruf besar `_PyUnicode_ToUppercase` (huruf pertama
-	`str.upper()`, diperiksa lewat `_sre.unicode_iscased`), dan `re._casefix._EXTRA_CASES`."""
+	`_sre.unicode_tolower` (= `_PyUnicode_ToLowercase`), upper case `_PyUnicode_ToUppercase` (the first letter of
+	`str.upper()`, checked through `_sre.unicode_iscased`), and `re._casefix._EXTRA_CASES`."""
 	import _sre
 	from re import _casefix
 
@@ -505,7 +505,7 @@ def case_table():
 	for cp in range(0x110000):
 		lo = _sre.unicode_tolower(cp)
 		up = cp if 0xD800 <= cp <= 0xDFFF else ord(chr(cp).upper()[0])
-		# Asumsi port: lipat huruf idempoten, BMP tetap BMP, `iscased` = berubah oleh lower/upper.
+		# Assumptions of the port: case folding is idempotent, BMP stays BMP, `iscased` = changed by lower/upper.
 		assert _sre.unicode_tolower(lo) == lo, hex(cp)
 		assert (cp > 0xFFFF) == (lo > 0xFFFF), hex(cp)
 		assert _sre.unicode_iscased(cp) == (lo != cp or up != cp), hex(cp)
@@ -516,7 +516,10 @@ def case_table():
 	digest = hashlib.sha256(json.dumps([lower, upper]).encode()).hexdigest()
 
 	def rows(name, doc, runs):
-		out = [f"/// {doc}: {len(runs)} run (awal, akhir, langkah, delta).", f"pub(super) const {name}: &[(u32, u32, u32, i32)] = &["]
+		out = [
+			f"/// {doc}: {len(runs)} runs (start, end, step, delta).",
+			f"pub(super) const {name}: &[(u32, u32, u32, i32)] = &[",
+		]
 		line = "   "
 		for s, e, st, d in runs:
 			item = f" (0x{s:X}, 0x{e:X}, {st}, {d}),"
@@ -530,17 +533,18 @@ def case_table():
 
 	extra = sorted(_casefix._EXTRA_CASES.items())
 	lines = [
-		"// @generated oracle/scripts/gen_redirect_regex_corpus.py case-table: JANGAN disunting tangan.",
+		"// @generated oracle/scripts/gen_redirect_regex_corpus.py case-table: do NOT edit by hand.",
 		f"// Python {sys.version.split()[0]}, Unicode {unicodedata.unidata_version} (karat-oracle:v16.63.1, container sandbox).",
-		f"// sha256 json [lower, upper] (pasangan cp, nilai): {digest}",
+		f"// sha256 json [lower, upper] (pairs cp, value): {digest}",
 		"",
-		f"/// Pasangan `_sre.unicode_tolower` yang mengubah huruf: {len(lower)} code point.",
+		f"/// Pairs of `_sre.unicode_tolower` that change the letter: {len(lower)} code points.",
 		*rows("LOWER", "`_PyUnicode_ToLowercase`", case_runs(lower)),
 		"",
-		f"/// Pasangan `_PyUnicode_ToUppercase` (huruf pertama `str.upper()`) yang mengubah huruf: {len(upper)} code point.",
+		f"/// Pairs of `_PyUnicode_ToUppercase` (the first letter of `str.upper()`) that change the letter: "
+		f"{len(upper)} code points.",
 		*rows("UPPER", "`_PyUnicode_ToUppercase`", case_runs(upper)),
 		"",
-		f"/// `re._casefix._EXTRA_CASES`: {len(extra)} entri.",
+		f"/// `re._casefix._EXTRA_CASES`: {len(extra)} entries.",
 		"pub(super) const EXTRA_CASES: &[(u32, &[u32])] = &[",
 	]
 	for k, v in extra:

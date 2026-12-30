@@ -1,23 +1,24 @@
-//! Body `multipart/form-data` untuk `Request.multipart` (H1, docs/m4/plan.md tahap S3, M4-D1).
+//! `multipart/form-data` body for `Request.multipart` (H1, docs/m4/plan.md stage S3, M4-D1).
 //!
-//! Dirakit manual tanpa crate: boundary deterministik (sama di kedua sisi dan antar-run, jadi `raw` request tidak
-//! menjadi sumber selisih), baris `CRLF`, nama field dan nama berkas di-escape seperti algoritma
-//! "multipart/form-data encoding" HTML yang dipakai browser (`"` → `%22`, CR → `%0D`, LF → `%0A`). Urutan bagian
-//! bawaan mengikuti Desk `frappe/public/js/frappe/file_uploader/FileUploader.vue:upload_file` (berkas dulu, lalu
-//! field); `fields_first: true` membalik urutan itu. Sisi server (Werkzeug `MultiPartParser`) mengurai body ini sama
-//! seperti body dari browser.
+//! Assembled by hand without a crate: a deterministic boundary (the same on both sides and between runs, so the
+//! `raw` request is no source of differences), `CRLF` lines, field names and file names escaped as in the HTML
+//! "multipart/form-data encoding" algorithm that browsers use (`"` → `%22`, CR → `%0D`, LF → `%0A`). The default
+//! order of the parts follows Desk `frappe/public/js/frappe/file_uploader/FileUploader.vue:upload_file` (the file
+//! first, then the fields); `fields_first: true` reverses that order. The server side (Werkzeug `MultiPartParser`)
+//! parses this body like a body from a browser.
 
 use crate::scenario::{Multipart, MultipartFile};
 use crate::template::{Vars, render_str, render_value};
 use serde_json::Value;
 
-/// Awal boundary. Diakhiri angka penanda bila (jarang) muncul di isi bagian, sampai tidak muncul lagi.
+/// Start of the boundary. A marker number is appended when it (rarely) occurs in the content of a part, until it no
+/// longer occurs.
 pub const BOUNDARY_BASE: &str = "----KaratDifftestBoundary7c1e94a0";
 
-/// `Content-Type` bawaan bagian berkas (browser untuk berkas tanpa tipe yang dikenal).
+/// Default `Content-Type` of a file part (what a browser sends for a file without a known type).
 pub const DEFAULT_FILE_TYPE: &str = "application/octet-stream";
 
-/// Kesalahan merakit body multipart.
+/// Error while assembling a multipart body.
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum MultipartError {
     #[error("multipart.fields.{field}: {msg}")]
@@ -26,24 +27,24 @@ pub enum MultipartError {
     File { index: usize, msg: String },
 }
 
-/// Satu bagian siap rakit.
+/// One part, ready to assemble.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Part {
     pub name: String,
-    /// `Some` untuk bagian berkas.
+    /// `Some` for a file part.
     pub filename: Option<String>,
     pub content_type: Option<String>,
     pub data: Vec<u8>,
 }
 
-/// Body hasil rakitan dan nilai header `Content-Type`-nya.
+/// The assembled body and the value of its `Content-Type` header.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Encoded {
     pub content_type: String,
     pub body: Vec<u8>,
 }
 
-/// Render `m` dengan variabel sisi lalu rakit body-nya.
+/// Render `m` with the variables of a side, then assemble its body.
 pub fn build(m: &Multipart, vars: &Vars) -> Result<Encoded, MultipartError> {
     let mut fields = Vec::with_capacity(m.fields.len());
     for (name, v) in &m.fields {
@@ -70,7 +71,7 @@ pub fn build(m: &Multipart, vars: &Vars) -> Result<Encoded, MultipartError> {
     Ok(encode(&parts))
 }
 
-/// Nilai field seperti `FormData.append`: string apa adanya, nilai lain `JSON.stringify` (sama dengan `form`).
+/// Field value as in `FormData.append`: strings as is, other values with `JSON.stringify` (the same as `form`).
 fn field_text(v: &Value) -> String {
     match v {
         Value::String(s) => s.clone(),
@@ -85,7 +86,7 @@ fn file_part(f: &MultipartFile, vars: &Vars) -> Result<Part, String> {
             .map_err(|e| format!("content: {e}"))?
             .into_bytes(),
         (None, Some(h)) => decode_hex(h).map_err(|e| format!("content_hex: {e}"))?,
-        _ => return Err("pilih tepat satu dari content, content_hex".to_owned()),
+        _ => return Err("choose exactly one of content, content_hex".to_owned()),
     };
     Ok(Part {
         name: f.field.clone(),
@@ -99,18 +100,18 @@ fn file_part(f: &MultipartFile, vars: &Vars) -> Result<Part, String> {
     })
 }
 
-/// Heksadesimal (spasi dan baris baru diabaikan) ke byte.
+/// Hexadecimal (spaces and newlines are ignored) to bytes.
 pub fn decode_hex(text: &str) -> Result<Vec<u8>, String> {
     let digits: Vec<u8> = text.bytes().filter(|b| !b.is_ascii_whitespace()).collect();
     if !digits.len().is_multiple_of(2) {
-        return Err("jumlah digit ganjil".to_owned());
+        return Err("odd number of digits".to_owned());
     }
     let nib = |b: u8| -> Result<u8, String> {
         match b {
             b'0'..=b'9' => Ok(b - b'0'),
             b'a'..=b'f' => Ok(b - b'a' + 10),
             b'A'..=b'F' => Ok(b - b'A' + 10),
-            _ => Err(format!("bukan digit heksadesimal: {:?}", char::from(b))),
+            _ => Err(format!("not a hexadecimal digit: {:?}", char::from(b))),
         }
     };
     digits
@@ -119,14 +120,14 @@ pub fn decode_hex(text: &str) -> Result<Vec<u8>, String> {
         .collect()
 }
 
-/// Escape nama field/berkas di `Content-Disposition` (HTML "multipart/form-data encoding algorithm").
+/// Escape a field/file name in `Content-Disposition` (HTML "multipart/form-data encoding algorithm").
 pub fn escape_name(s: &str) -> String {
     s.replace('"', "%22")
         .replace('\r', "%0D")
         .replace('\n', "%0A")
 }
 
-/// Boundary yang tidak muncul di isi bagian mana pun.
+/// A boundary that does not occur in the content of any part.
 pub fn boundary_for(parts: &[Part]) -> String {
     let collides = |b: &str| {
         let needle = format!("--{b}");
@@ -147,7 +148,7 @@ fn contains(hay: &[u8], needle: &[u8]) -> bool {
     !needle.is_empty() && hay.windows(needle.len()).any(|w| w == needle)
 }
 
-/// Rakit body dari bagian-bagian berurutan.
+/// Assemble the body from the parts in order.
 pub fn encode(parts: &[Part]) -> Encoded {
     let boundary = boundary_for(parts);
     let mut body = Vec::new();
@@ -189,7 +190,7 @@ mod tests {
     }
 
     #[test]
-    fn body_deterministik_berkas_dulu_seperti_desk() {
+    fn deterministic_body_files_first_like_desk() {
         let m: Multipart = serde_yaml_ng::from_str(
             r#"
 fields: { is_private: 1, folder: Home, doctype: KT Simple, extra: { a: [1] } }
@@ -220,7 +221,7 @@ files:
     }
 
     #[test]
-    fn fields_first_dan_tipe_bawaan() {
+    fn fields_first_and_default_type() {
         let m: Multipart = serde_yaml_ng::from_str(
             "fields_first: true\nfields: { method: frappe.handler.ping }\nfiles: [{ field: file, filename: a.bin, content_hex: '00ff 10' }]\n",
         )
@@ -239,7 +240,7 @@ files:
     }
 
     #[test]
-    fn escape_nama_berkas_seperti_browser() {
+    fn file_name_escape_matches_browser() {
         assert_eq!(escape_name("a\"b\r\nc.txt"), "a%22b%0D%0Ac.txt");
         assert_eq!(escape_name("ü ñ;=.txt"), "ü ñ;=.txt");
         let e = encode(&[Part {
@@ -256,7 +257,7 @@ files:
     }
 
     #[test]
-    fn boundary_menghindari_isi() {
+    fn boundary_avoids_content() {
         let part = |data: &str| Part {
             name: "f".into(),
             filename: None,
@@ -274,7 +275,7 @@ files:
     }
 
     #[test]
-    fn hex_dan_kesalahan() {
+    fn hex_and_errors() {
         assert_eq!(decode_hex("89 50 4e 47\n0d0A").unwrap(), b"\x89PNG\r\n");
         assert!(decode_hex("abc").is_err());
         assert!(decode_hex("zz").is_err());
@@ -286,7 +287,7 @@ files:
             build(&m, &vars()).unwrap_err(),
             MultipartError::File {
                 index: 0,
-                msg: "pilih tepat satu dari content, content_hex".into()
+                msg: "choose exactly one of content, content_hex".into()
             }
         );
         let m: Multipart = serde_yaml_ng::from_str("fields: { a: '${belum}' }").unwrap();

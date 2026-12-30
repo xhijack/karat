@@ -1,0 +1,48 @@
+# `initialize_system_settings_and_user`: saves System Settings and the name of an existing user without completing
+# setup. Only the user with that email changes.
+name: write/setup_wizard/initialize
+as: Administrator
+site: fresh
+milestone: M6
+db_diff: auto
+headers:
+  Accept: application/json
+steps:
+  - name: create user
+    request:
+      method: POST
+      path: /api/resource/User
+      json: { email: s17-init@example.com, first_name: Lama, send_welcome_email: 0, roles: [{ role: System Manager }] }
+    expect_same: [status, body.data.name]
+    db_check:
+      - { table: tabContact, where: "user = 's17-init@example.com'", columns: [name, user], settle: 5000 }
+  - name: fill in
+    request:
+      method: POST
+      path: /api/method/frappe.desk.page.setup_wizard.setup_wizard.initialize_system_settings_and_user
+      form:
+        system_settings_data: { country: Indonesia, language: en, currency: IDR, time_zone: Asia/Jakarta }
+        user_data: { email: s17-init@example.com, full_name: Nama Baru Sekali }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabUser, columns: [name, first_name, last_name, full_name] }
+      - { table: tabInstalled Application, columns: [app_name, is_setup_complete] }
+  # Names that are not sent: `first_name` and `last_name` become an empty string, `full_name` becomes NULL.
+  - name: without full_name
+    request:
+      method: POST
+      path: /api/method/frappe.desk.page.setup_wizard.setup_wizard.initialize_system_settings_and_user
+      form:
+        system_settings_data: { country: Indonesia, language: en, currency: IDR, time_zone: Asia/Jakarta }
+        user_data: { email: s17-init@example.com }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabUser, columns: [name, first_name, last_name, full_name] }
+  - name: required field empty
+    request:
+      method: POST
+      path: /api/method/frappe.desk.page.setup_wizard.setup_wizard.initialize_system_settings_and_user
+      form:
+        system_settings_data: { country: Indonesia, language: en }
+        user_data: { full_name: Budi }
+    expect_same: [status, error_shape]

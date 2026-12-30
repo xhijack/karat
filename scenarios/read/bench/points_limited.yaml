@@ -1,12 +1,12 @@
-# Titik ukur NFR-2 sebagai user_limited (sesi, role KT User; docs/bench.md T4 dan T9): permission penuh di jalur list
-# dan getdoc. Upstream: `frappe/client.py:get_list` (`frappe/model/db_query.py` permission), `frappe/desk/form/load.py:
-# getdoc`.
-# `isolation: reset` (G4, gladi resik M4 `20261212T190627Z`): list tanpa `order_by` dikirim kedua sisi sebagai SQL yang
-# sama (`SELECT `name` FROM `tabKT Simple` LIMIT 20`, `frappe/client.py:get_list` tanpa urutan), jadi urutan barisnya
-# urutan indeks yang dipilih optimizer MariaDB (PRIMARY = `name`, atau indeks `creation`). Pilihan itu bergantung
-# statistik InnoDB yang dihitung ulang asinkron sesudah skenario lain menyisip KT Simple (`desk/savedocs_*`), sehingga
-# DB oracle dan DB Karat bisa berbeda rencana di saat yang sama (T6 gagal: Karat urut `name` dengan dokumen hash
-# `i...` di depan, oracle urut `creation`). Dari DB pristine kedua urutan sama untuk 20 baris pertama.
+# NFR-2 measurement points as user_limited (session, role KT User; docs/bench.md T4 and T9): full permission in the list
+# and getdoc paths. Upstream: `frappe/client.py:get_list` (`frappe/model/db_query.py` permission),
+# `frappe/desk/form/load.py: getdoc`. `isolation: reset` (G4, M4 dress rehearsal `20261212T190627Z`): both sides send a
+# list without `order_by` as the same SQL (`SELECT `name` FROM `tabKT Simple` LIMIT 20`, `frappe/client.py:get_list`
+# without an order), so the row order is the order of the index that the MariaDB optimizer picks (PRIMARY = `name`, or
+# the `creation` index). That choice depends on InnoDB statistics, which are recalculated asynchronously after other
+# scenarios insert KT Simple rows (`desk/savedocs_*`), so the oracle DB and the Karat DB can have different plans at the
+# same time (T6 failed: Karat ordered by `name` with a hash document `i...` first, the oracle ordered by `creation`).
+# From the pristine DB both orders are the same for the first 20 rows.
 name: read/bench/points_limited
 as: user_limited@example.com
 milestone: M4

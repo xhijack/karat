@@ -1,9 +1,10 @@
-//! Registri dependency `docs/deps.md` sinkron dengan `Cargo.toml` setiap crate (temuan review RULE2-6: kolom
-//! "Dipakai di" tidak menyebut karat-perm dan karat-auth untuk dependency yang M2 tambahkan ke crate itu).
+//! The dependency registry `docs/deps.md` is in sync with the `Cargo.toml` of every crate (review finding RULE2-6: the
+//! column "Dipakai di" did not name karat-perm and karat-auth for the dependencies that M2 added to those crates).
 //!
-//! Setiap dependency eksternal (bukan `path = ...`) di `[dependencies]`, `[dev-dependencies]`, dan
-//! `[build-dependencies]` `crates/*/Cargo.toml` wajib punya baris di tabel `docs/deps.md` yang kolom "Dipakai di"-nya
-//! menyebut crate itu (anotasi seperti `(dev)`, `(serde)`, atau awalan `bin` boleh).
+//! Every external dependency (not `path = ...`) in `[dependencies]`, `[dev-dependencies]`, and `[build-dependencies]`
+//! of the `Cargo.toml` of every workspace member (including nested crates such as `karat-sdk/karat`) must have a row in
+//! the table of `docs/deps.md` whose "Dipakai di" column names that crate (annotations such as `(dev)` and `(serde)`,
+//! or the prefix `bin`, are allowed).
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -14,7 +15,7 @@ fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
-/// Pecah di koma tingkat atas (koma di dalam kurung bukan pemisah).
+/// Splits at top-level commas (a comma inside parentheses is not a separator).
 fn split_top(s: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut depth = 0i32;
@@ -38,7 +39,7 @@ fn split_top(s: &str) -> Vec<String> {
     out
 }
 
-/// Nama di awal teks: sampai spasi, `(`, atau backtick.
+/// The name at the start of the text: up to a space, `(`, or a backtick.
 fn lead_name(s: &str) -> String {
     s.trim()
         .trim_start_matches("bin ")
@@ -48,7 +49,7 @@ fn lead_name(s: &str) -> String {
         .to_owned()
 }
 
-/// Dependency -> crate yang disebut di kolom "Dipakai di" (gabungan semua baris).
+/// Dependency -> crates named in the "Dipakai di" column (all rows combined).
 fn registry() -> BTreeMap<String, BTreeSet<String>> {
     let text = std::fs::read_to_string(root().join("docs/deps.md")).unwrap();
     let mut map: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
@@ -70,18 +71,57 @@ fn registry() -> BTreeMap<String, BTreeSet<String>> {
     map
 }
 
-/// (crate, dependency eksternal) dari `Cargo.toml` setiap crate.
+/// Directories of the workspace members according to `members` in the root `Cargo.toml`: an exact path or `<dir>/*`
+/// (every subdirectory with a `Cargo.toml`). Any other pattern fails instead of being skipped.
+fn members() -> Vec<PathBuf> {
+    let text = std::fs::read_to_string(root().join("Cargo.toml")).unwrap();
+    let list = text
+        .split_once("\nmembers = [")
+        .and_then(|(_, rest)| rest.split_once(']'))
+        .map(|(list, _)| list)
+        .expect("members in the workspace Cargo.toml");
+    let mut dirs = BTreeSet::new();
+    for item in list
+        .lines()
+        .flat_map(|l| l.split('#').next().unwrap().split(','))
+    {
+        let item = item.trim().trim_matches('"');
+        if item.is_empty() {
+            continue;
+        }
+        let Some(parent) = item.strip_suffix("/*") else {
+            assert!(
+                !item.contains(['*', '?', '[']),
+                "unknown members pattern {item:?}"
+            );
+            assert!(
+                root().join(item).join("Cargo.toml").is_file(),
+                "{item} without Cargo.toml"
+            );
+            dirs.insert(root().join(item));
+            continue;
+        };
+        dirs.extend(
+            std::fs::read_dir(root().join(parent))
+                .unwrap()
+                .map(|e| e.unwrap().path())
+                .filter(|p| p.join("Cargo.toml").is_file()),
+        );
+    }
+    dirs.into_iter().collect()
+}
+
+/// (crate, external dependency) from the `Cargo.toml` of every workspace member.
 fn manifests() -> Vec<(String, String)> {
     let mut out = Vec::new();
-    let mut dirs: Vec<PathBuf> = std::fs::read_dir(root().join("crates"))
-        .unwrap()
-        .map(|e| e.unwrap().path())
-        .filter(|p| p.join("Cargo.toml").is_file())
-        .collect();
-    dirs.sort();
-    for dir in dirs {
+    for dir in members() {
         let krate = dir.file_name().unwrap().to_string_lossy().into_owned();
         let text = std::fs::read_to_string(dir.join("Cargo.toml")).unwrap();
+        assert!(
+            text.contains(&format!("\nname = \"{krate}\"\n")),
+            "{}: the package name must equal its directory",
+            dir.display()
+        );
         let mut in_deps = false;
         for line in text.lines() {
             let line = line.trim();
@@ -106,18 +146,20 @@ fn manifests() -> Vec<(String, String)> {
 }
 
 #[test]
-fn setiap_dependency_crate_tercatat_di_deps_md() {
+fn every_crate_dependency_recorded_in_deps_md() {
     let reg = registry();
     let deps = manifests();
-    assert!(deps.len() > 50, "Cargo.toml tidak terbaca: {deps:?}");
+    assert!(deps.len() > 50, "Cargo.toml is unreadable: {deps:?}");
+    // Nested crates are read too: the facade `crates/karat-sdk/karat`.
+    assert!(deps.iter().any(|(krate, _)| krate == "karat"), "{deps:?}");
     let missing: Vec<String> = deps
         .iter()
         .filter(|(krate, dep)| !reg.get(dep).is_some_and(|users| users.contains(krate)))
-        .map(|(krate, dep)| format!("{dep} (dipakai {krate})"))
+        .map(|(krate, dep)| format!("{dep} (used by {krate})"))
         .collect();
     assert!(
         missing.is_empty(),
-        "dependency tanpa crate pemakai di kolom \"Dipakai di\" docs/deps.md:\n{}",
+        "dependencies without a user crate in the \"Dipakai di\" column of docs/deps.md:\n{}",
         missing.join("\n")
     );
 }

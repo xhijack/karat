@@ -1,21 +1,22 @@
-//! Field `SELECT` (`database/query.py`: `Engine.apply_fields`, `parse_fields`, `_parse_single_field_item`,
+//! `SELECT` fields (`database/query.py`: `Engine.apply_fields`, `parse_fields`, `_parse_single_field_item`,
 //! `parse_string_field`, `apply_field_permissions`, `_check_field_permission`, `_validate_select_field`,
 //! `DynamicTableField.parse`), FR-DB-1, FR-DB-2.
 //!
-//! - Bentuk: falsy, str berkoma (`COMMA_PATTERN`), list (item `None` dilewati, str berkoma dipecah), `*`, digit,
-//!   `f as a` (alias dibersihkan dari `` ` " ' ``), `` `tabX`.`f` ``/`tabX.f`, `link.f`/`table.f`/`tabChild.f`
-//!   (join, [`super::dynamic`]), dict fungsi/operator ([`super::functions`]) dan dict child query
-//!   ([`super::child_query`]).
-//! - `apply_field_permissions` (hanya bila permission diterapkan): field tidak diizinkan dibuang diam-diam, `*`
-//!   diekspansi dari `DocPlan.permitted` (urutan meta; upstream `set`, DEV-14), child/link menurut plan tabelnya,
-//!   child query disaring ke field anak yang diizinkan. Semua terbuang -> `SELECT name`.
-//! - pypika `_select_field`: setelah `tabel.*` dipilih, field tabel itu yang lain tidak ditambahkan dan yang sudah
-//!   ada dibuang.
+//! - Shapes: falsy, str with commas (`COMMA_PATTERN`), list (`None` items are skipped, str with commas is split), `*`,
+//!   digits, `f as a` (the alias is stripped of ``
+//!   ` " ' ``), `` `tabX`.`f` ``/`tabX.f`, `link.f`/`table.f`/`tabChild.f` (join, [`super::dynamic`]),
+//!   function/operator dicts ([`super::functions`]), and child query dicts ([`super::child_query`]).
+//! - `apply_field_permissions` (only if permissions are applied): fields that are not permitted are dropped silently,
+//!   `*` is expanded from `DocPlan.permitted` (meta order; upstream `set`, DEV-14), child/link fields by the plan of
+//!   their table, child queries are filtered to the permitted child fields. Everything dropped -> `SELECT name`.
+//! - pypika `_select_field`: after `table.*` is selected, other fields of that table are not added and those already
+//!   there are dropped.
 //!
-//! Pola regex upstream di-port ke crate `regex`; backreference (`(`?)(\w+)\2`) ditulis sebagai alternasi
-//! yang setara karena kedua ujung pola berjangkar.
+//! Upstream's regex patterns are ported to the crate `regex`; backreference (`(`?)(\w+)\2`) is written as an
+//! equivalent alternation because both ends of the pattern are anchored.
 
 use super::ast::{Selected, TableRef, Term};
+use super::bounds::Parts;
 use super::child_query::{ChildQuery, ChildSlot};
 use super::dynamic::{self, DynamicField, LinkPerm};
 use super::engine::{Engine, perm_of, require_meta};
@@ -25,6 +26,7 @@ use super::perm;
 use super::plan::{DocPlan, DocPlanRequest, PlanType};
 use super::py;
 use super::{OPTIONAL_FIELDS, QueryError, QueryResult};
+use karat_core::busy::Pace;
 use karat_core::meta::{is_table_fieldtype, permlevel_of};
 use karat_core::{DocMeta, ExcType};
 use regex::Regex;
@@ -60,7 +62,7 @@ static AS_SPLIT: LazyLock<Option<Regex>> = LazyLock::new(|| Regex::new(r"(?i)\s+
 
 fn re(r: &'static LazyLock<Option<Regex>>) -> QueryResult<&'static Regex> {
     r.as_ref()
-        .ok_or_else(|| QueryError::unsupported("pola regex mesin query gagal dikompilasi"))
+        .ok_or_else(|| QueryError::unsupported("a query engine regex pattern failed to compile"))
 }
 
 /// `SIMPLE_FIELD_PATTERN.match(s)`.
@@ -68,12 +70,12 @@ pub(crate) fn is_simple_field(s: &str) -> QueryResult<bool> {
     Ok(re(&SIMPLE_FIELD)?.is_match(s))
 }
 
-/// Satu item `fields` hasil `parse_fields`.
+/// One `fields` item from `parse_fields`.
 #[derive(Debug, Clone)]
 pub(crate) enum FieldItem {
     /// `self.table.star`.
     Star,
-    /// `Field` dari `parse_string_field`: tabel utama (`table` None) atau `DocType(X)` dari `tabX.f`.
+    /// `Field` from `parse_string_field`: the main table (`table` None) or `DocType(X)` from `tabX.f`.
     Column {
         table: Option<String>,
         name: String,
@@ -81,53 +83,47 @@ pub(crate) enum FieldItem {
     },
     /// `ChildTableField`/`LinkTableField`.
     Dynamic(DynamicField),
-    /// Dict fungsi SQL/operator.
+    /// SQL function/operator dict.
     Expr(FieldExpr),
-    /// Dict child query `{table_field: [fields]}` (`ChildQuery`); field bukan Table = objek setengah jadi.
+    /// Child query dict `{table_field: [fields]}` (`ChildQuery`); a field that is not a Table = a half-built object.
     Child(ChildSlot),
 }
 
-/// `COMMA_PATTERN.split(s)` (`,\s*(?![^()]*\))`): koma di luar kurung, beserta spasi sesudahnya.
-pub(crate) fn split_commas(s: &str) -> Vec<String> {
-    let chars: Vec<char> = s.chars().collect();
-    let mut parts = Vec::new();
-    let mut cur = String::new();
-    let mut i = 0;
-    while i < chars.len() {
-        let c = chars[i];
-        if c == ',' {
-            let mut j = i + 1;
-            while j < chars.len() && chars[j].is_whitespace() {
-                j += 1;
+/// `COMMA_PATTERN.split(s)` (`,\s*(?![^()]*\))`): commas outside parentheses, with the spaces after them. Linear: the
+/// position of the next parenthesis (`paren`) only moves forward.
+pub(crate) fn split_commas(s: &str) -> impl Iterator<Item = &str> {
+    let mut start = Some(0);
+    let mut paren = 0;
+    std::iter::from_fn(move || {
+        let begin = start?;
+        let mut from = begin;
+        while let Some(i) = s[from..].find(',') {
+            let comma = from + i;
+            let next = s.len() - s[comma + 1..].trim_start().len();
+            if paren < next {
+                paren = s[next..].find(['(', ')']).map_or(s.len(), |p| next + p);
             }
-            // Lookahead `[^()]*\)`: karakter kurung pertama di depan adalah `)`.
-            let inside = chars[j..]
-                .iter()
-                .find(|c| **c == '(' || **c == ')')
-                .is_some_and(|c| *c == ')');
-            if !inside {
-                parts.push(std::mem::take(&mut cur));
-                i = j;
+            // Lookahead `[^()]*\)`: the first parenthesis character ahead is `)`.
+            if s.as_bytes().get(paren) == Some(&b')') {
+                from = comma + 1;
                 continue;
             }
+            start = Some(next);
+            return Some(&s[begin..comma]);
         }
-        cur.push(c);
-        i += 1;
-    }
-    parts.push(cur);
-    parts
+        start = None;
+        Some(&s[begin..])
+    })
 }
 
 /// `f.strip() for f in COMMA_PATTERN.split(s) if f.strip()`.
-fn split_stripped(s: &str) -> impl Iterator<Item = Json> {
+fn split_stripped(s: &str) -> impl Iterator<Item = &str> {
     split_commas(s)
-        .into_iter()
-        .map(|f| karat_core::pystr::py_strip(&f).to_owned())
+        .map(karat_core::pystr::py_strip)
         .filter(|f| !f.is_empty())
-        .map(Json::String)
 }
 
-/// `<class 'int'>` untuk pesan `Invalid field type`.
+/// `<class 'int'>` for the `Invalid field type` message.
 fn py_class(v: &Json) -> String {
     format!("<class '{}'>", py::type_name(v))
 }
@@ -186,7 +182,7 @@ pub(crate) fn parse_string_field(field: &str, doctype: &str) -> QueryResult<Fiel
         .or_else(|| caps.get(4))
         .map_or("", |m| m.as_str())
         .to_owned();
-    // `DocType(doctype_name)[field]`: tabel bernama doctype utama = tabel utama (pypika `Table.__eq__`).
+    // `DocType(doctype_name)[field]`: a table named after the main doctype = the main table (pypika `Table.__eq__`).
     let table = table
         .map(|t| t.strip_prefix("tab").unwrap_or(t))
         .filter(|t| *t != doctype)
@@ -211,16 +207,18 @@ pub(crate) fn parse_backtick_field(field: &str) -> QueryResult<Option<(String, S
     }))
 }
 
-/// Konteks parse field satu `Engine.get_query`: DocType utama, lingkungan, dan rencana permission.
+/// Field parse context of one `Engine.get_query`: the main DocType, the environment, and the permission plan.
 pub(crate) struct FieldCx<'a> {
     pub doctype: &'a str,
     pub table: &'a TableRef,
     pub meta: &'a Arc<DocMeta>,
-    /// `doc_plan(doctype)` tanpa parent bila permission diterapkan (None = `ignore_permissions`).
+    /// `doc_plan(doctype)` without a parent if permissions are applied (None = `ignore_permissions`).
     pub filter_plan: Option<Arc<DocPlan>>,
     pub env: &'a mut dyn QueryEnv,
     /// `Engine.function_aliases` (alias `as` fungsi/operator).
     pub function_aliases: Vec<String>,
+    /// Remaining budget for `fields` items and their function arguments.
+    pub parts: Parts,
 }
 
 impl FieldCx<'_> {
@@ -248,11 +246,12 @@ impl FieldCx<'_> {
 }
 
 impl FieldCx<'_> {
-    /// `_check_function_field_permission` / `check_select_field_permission(doctype, field)` untuk argumen fungsi atau
-    /// operator aritmetika (`SQLFunctionParser._parse_and_validate_argument`), ditambah K-M5-6 (DEV-45 diperluas):
-    /// argumen yang ber-mask bagi session user ditolak seperti field permlevel tak terbaca. Nilai hasil ekspresi tidak
-    /// bisa dimasker dengan aman: `mask_field_value` membiarkan nilai falsy, sehingga `LOCATE('0812', masked_note)`
-    /// (0 atau `XXXXXXXX`), `NULLIF(masked_note, tebakan)`, atau `SUB(masked_amount, x)` tetap memulihkan nilai.
+    /// `_check_function_field_permission` / `check_select_field_permission(doctype, field)` for the argument of a
+    /// function or arithmetic operator (`SQLFunctionParser._parse_and_validate_argument`), plus K-M5-6 (DEV-45
+    /// extended): an argument that is masked for the session user is rejected like a field of an unreadable permlevel.
+    /// The value of an expression cannot be masked safely: `mask_field_value` leaves falsy values alone, so
+    /// `LOCATE('0812', masked_note)` (0 or `XXXXXXXX`), `NULLIF(masked_note, guess)`, or `SUB(masked_amount, x)` still
+    /// recovers the value.
     pub(crate) async fn check_function_field(
         &mut self,
         doctype: &str,
@@ -285,8 +284,8 @@ impl FieldCx<'_> {
     }
 }
 
-/// `Engine._check_field_permission` dengan permission diterapkan; `main` = (doctype utama, meta, plan
-/// `doc_plan(doctype)`), dipakai ulang tanpa bertanya lagi bila `doctype` = utama tanpa parent.
+/// `Engine._check_field_permission` with permissions applied; `main` = (main doctype, meta, the plan of
+/// `doc_plan(doctype)`), reused without asking again if `doctype` = the main one without a parent.
 pub(crate) async fn check_field_permission(
     env: &mut dyn QueryEnv,
     main: (&str, &Arc<DocMeta>, &Arc<DocPlan>),
@@ -302,7 +301,7 @@ pub(crate) async fn check_field_permission(
     if doctype == main_doctype && parent.is_none() {
         return perm::check_field(main_meta, doctype, main_plan, fieldname, for_filtering);
     }
-    // `frappe.get_meta(doctype)` lebih dulu (DocType tidak ada -> DoesNotExistError).
+    // `frappe.get_meta(doctype)` first (a missing DocType -> DoesNotExistError).
     let meta = require_meta(env, doctype).await?;
     let plan = perm_of(env)?
         .doc_plan(DocPlanRequest {
@@ -314,7 +313,7 @@ pub(crate) async fn check_field_permission(
     perm::check_field(&meta, doctype, &plan, fieldname, for_filtering)
 }
 
-/// `str.isupper()` Python: ada huruf ber-case dan semuanya huruf besar.
+/// Python's `str.isupper()`: there is a cased letter and all of them are upper case.
 fn py_isupper(s: &str) -> bool {
     let mut cased = false;
     for c in s.chars() {
@@ -336,15 +335,37 @@ pub(crate) async fn parse_fields(
     if !py::truthy(fields) {
         return Ok(Vec::new());
     }
-    let mut initial: Vec<Json> = Vec::new();
+    let mut out = Vec::new();
+    let mut pace = Pace::default();
     match fields {
-        Json::String(s) => initial.extend(split_stripped(s)),
+        Json::String(s) => {
+            for f in split_stripped(s) {
+                pace.step().await;
+                out.extend(text_field(f, cx)?);
+            }
+        }
         Json::Array(items) => {
             for item in items {
+                pace.step().await;
                 match item {
                     Json::Null => {}
-                    Json::String(s) if s.contains(',') => initial.extend(split_stripped(s)),
-                    other => initial.push(other.clone()),
+                    Json::String(s) if s.contains(',') => {
+                        for f in split_stripped(s) {
+                            pace.step().await;
+                            out.extend(text_field(f, cx)?);
+                        }
+                    }
+                    Json::String(s) => out.extend(text_field(s, cx)?),
+                    Json::Object(d) => {
+                        cx.parts.take(1)?;
+                        dict_field(d, cx, &mut out).await?;
+                    }
+                    other => {
+                        return Err(QueryError::throw(
+                            ExcType::ValidationError,
+                            format!("Invalid field type: {}", py_class(other)),
+                        ));
+                    }
                 }
             }
         }
@@ -355,58 +376,52 @@ pub(crate) async fn parse_fields(
             ));
         }
     }
-
-    let mut out = Vec::new();
-    for item in &initial {
-        match item {
-            Json::String(s) => {
-                let sanitized = validate_select_field(karat_core::pystr::py_strip(s))?;
-                if !sanitized.is_empty() {
-                    out.push(parse_single_field_item(sanitized, cx)?);
-                }
-            }
-            Json::Object(d) => {
-                let mut parser = FnParser { cx };
-                if functions::is_function_dict(d) {
-                    let (e, alias) = parser.parse_function(d).await?;
-                    out.push(FieldItem::Expr(functions::field_expr(e, alias)));
-                } else if functions::is_operator_dict(d) {
-                    let (e, alias) = parser.parse_operator(d).await?;
-                    out.push(FieldItem::Expr(functions::field_expr(e, alias)));
-                } else {
-                    // Child query `{fieldname: [child_fields]}`.
-                    for (child_field, child_fields) in d {
-                        if py_isupper(child_field) {
-                            return Err(QueryError::throw(
-                                ExcType::ValidationError,
-                                format!("Unsupported function or operator: {child_field}"),
-                            ));
-                        }
-                        let Json::Array(list) = child_fields else {
-                            return Err(QueryError::throw(
-                                ExcType::ValidationError,
-                                format!(
-                                    "Child query fields for '{child_field}' must be a list or tuple."
-                                ),
-                            ));
-                        };
-                        out.push(FieldItem::Child(child_query(cx, child_field, list)?));
-                    }
-                }
-            }
-            other => {
-                return Err(QueryError::throw(
-                    ExcType::ValidationError,
-                    format!("Invalid field type: {}", py_class(other)),
-                ));
-            }
-        }
-    }
     Ok(out)
 }
 
-/// `ChildQuery(fieldname, fields, parent_doctype)`: field tidak ada -> `AttributeError` (`field.fieldtype`),
-/// field bukan Table -> objek tanpa atribut.
+/// One text item of `parse_fields`; `None` for empty text.
+fn text_field(s: &str, cx: &mut FieldCx<'_>) -> QueryResult<Option<FieldItem>> {
+    cx.parts.take(1)?;
+    let sanitized = validate_select_field(karat_core::pystr::py_strip(s))?;
+    if sanitized.is_empty() {
+        return Ok(None);
+    }
+    parse_single_field_item(sanitized, cx).map(Some)
+}
+
+/// One dict item of `parse_fields`: SQL function, operator, or child query `{fieldname: [child_fields]}`.
+async fn dict_field(
+    d: &serde_json::Map<String, Json>,
+    cx: &mut FieldCx<'_>,
+    out: &mut Vec<FieldItem>,
+) -> QueryResult<()> {
+    if functions::is_function_dict(d) || functions::is_operator_dict(d) {
+        let (e, alias) = FnParser { cx }.parse(d).await?;
+        out.push(FieldItem::Expr(functions::field_expr(e, alias)));
+        return Ok(());
+    }
+    for (child_field, child_fields) in d {
+        if py_isupper(child_field) {
+            return Err(QueryError::throw(
+                ExcType::ValidationError,
+                format!("Unsupported function or operator: {child_field}"),
+            ));
+        }
+        let Json::Array(list) = child_fields else {
+            return Err(QueryError::throw(
+                ExcType::ValidationError,
+                format!("Child query fields for '{child_field}' must be a list or tuple."),
+            ));
+        };
+        // `parent` and `parentfield` are requested too; one `SELECT` per child query.
+        cx.parts.take(list.len() + 1)?;
+        out.push(FieldItem::Child(child_query(cx, child_field, list)?));
+    }
+    Ok(())
+}
+
+/// `ChildQuery(fieldname, fields, parent_doctype)`: a missing field -> `AttributeError` (`field.fieldtype`),
+/// a field that is not a Table -> an object without attributes.
 fn child_query(cx: &FieldCx<'_>, fieldname: &str, fields: &[Json]) -> QueryResult<ChildSlot> {
     let Some(df) = cx.meta.get_field(fieldname) else {
         return Err(QueryError::raise(
@@ -426,7 +441,7 @@ fn child_query(cx: &FieldCx<'_>, fieldname: &str, fields: &[Json]) -> QueryResul
     }))
 }
 
-/// `_parse_single_field_item(field)` untuk string yang sudah divalidasi.
+/// `_parse_single_field_item(field)` for a string that is already validated.
 fn parse_single_field_item(field: &str, cx: &FieldCx<'_>) -> QueryResult<FieldItem> {
     match dynamic::parse(field, cx.doctype, cx.meta, true)? {
         Some(d) => Ok(FieldItem::Dynamic(d)),
@@ -448,6 +463,7 @@ async fn apply_field_permissions(
     let main = applied.filter.clone();
     let doctype = e.q.doctype;
     let mut allowed = Vec::new();
+    let mut expanded = Parts::default();
     for field in fields {
         match field {
             FieldItem::Dynamic(DynamicField::Child {
@@ -519,7 +535,7 @@ async fn apply_field_permissions(
                             }
                         }
                         Json::Array(_) | Json::Object(_) => {
-                            // `f in child_permitted_fields` (set) di CPython 3.14.
+                            // `f in child_permitted_fields` (set) in CPython 3.14.
                             let t = py::type_name(f);
                             return Err(QueryError::raise(
                                 ExcType::TypeError,
@@ -533,7 +549,8 @@ async fn apply_field_permissions(
                 }
                 cq.fields = kept;
                 if !cq.fields.is_empty() {
-                    // `mask_child_query_fields`: `get_masked_fields(parenttype)` user sesi (CORE_DOCTYPES tanpa mask).
+                    // `mask_child_query_fields`: `get_masked_fields(parenttype)` of the session user (CORE_DOCTYPES
+                    // have no mask).
                     cq.masked = Some(plan.masked.clone());
                     allowed.push(FieldItem::Child(ChildSlot::Full(cq)));
                 }
@@ -548,7 +565,8 @@ async fn apply_field_permissions(
                 ));
             }
             FieldItem::Star => {
-                // `self.parse_fields(list(permitted_fields_set))`: tiap nama sekali, urutan plan (DEV-14).
+                // `self.parse_fields(list(permitted_fields_set))`: each name once, in plan order (DEV-14).
+                expanded.take(select.permitted.len())?;
                 let mut seen: Vec<&str> = Vec::new();
                 for f in &select.permitted {
                     if seen.contains(&f.as_str()) {
@@ -573,12 +591,13 @@ async fn apply_field_permissions(
     Ok(allowed)
 }
 
-/// `df.permlevel` (NULL dipertahankan).
+/// `df.permlevel` (NULL is kept).
 fn permlevel_of_opt(df: &karat_core::MetaRow) -> Option<i64> {
     permlevel_of(df)
 }
 
-/// pypika `_select_field`: kolom tabel yang sudah `tabel.*` tidak ditambah; `tabel.*` membuang kolom tabel itu.
+/// pypika `_select_field`: columns of a table that already has `table.*` are not added; `table.*` drops that table's
+/// columns.
 fn select_field(e: &mut Engine<'_>, table: &TableRef, term: Term, alias: Option<String>) {
     if e.star_tables.contains(table) {
         return;
@@ -594,7 +613,7 @@ fn select_field(e: &mut Engine<'_>, table: &TableRef, term: Term, alias: Option<
     e.sel.select.push(Selected { term, alias });
 }
 
-/// `Engine.apply_fields(fields)`: hasilnya `_selects_own_name`.
+/// `Engine.apply_fields(fields)`: its result is `_selects_own_name`.
 pub(crate) async fn apply_fields(e: &mut Engine<'_>, env: &mut dyn QueryEnv) -> QueryResult<bool> {
     let parsed = {
         let mut cx = FieldCx {
@@ -604,6 +623,7 @@ pub(crate) async fn apply_fields(e: &mut Engine<'_>, env: &mut dyn QueryEnv) -> 
             filter_plan: e.applied.as_ref().map(|a| a.filter.clone()),
             env,
             function_aliases: Vec::new(),
+            parts: Parts::default(),
         };
         let parsed = parse_fields(&mut cx, e.q.fields).await?;
         e.function_aliases.extend(cx.function_aliases);
@@ -702,7 +722,7 @@ pub(crate) async fn apply_fields(e: &mut Engine<'_>, env: &mut dyn QueryEnv) -> 
                 if e.deferred.is_none() {
                     e.deferred = x.deferred.clone();
                 }
-                // Tanpa alias: nama kolom = label teks SQL, dipasang akhir `get_query` (engine.rs).
+                // Without an alias: column name = the SQL text label, set at the end of `get_query` (engine.rs).
                 e.sel.select.push(Selected {
                     term: x.term,
                     alias: x.alias,
@@ -760,6 +780,7 @@ mod tests {
             filter_plan: None,
             env: &mut env,
             function_aliases: Vec::new(),
+            parts: Parts::default(),
         };
         parse_fields(&mut cx, &f).await
     }
@@ -777,14 +798,54 @@ mod tests {
     }
 
     #[test]
-    fn koma_di_luar_kurung() {
-        assert_eq!(split_commas("a, b,c"), ["a", "b", "c"]);
-        assert_eq!(split_commas("count(a, b), c"), ["count(a, b)", "c"]);
-        assert_eq!(split_commas("a,"), ["a", ""]);
+    fn commas_outside_parentheses() {
+        assert_eq!(split_commas("a, b,c").collect::<Vec<_>>(), ["a", "b", "c"]);
+        assert_eq!(
+            split_commas("count(a, b), c").collect::<Vec<_>>(),
+            ["count(a, b)", "c"]
+        );
+        assert_eq!(split_commas("a,").collect::<Vec<_>>(), ["a", ""]);
+    }
+
+    /// Every text of up to six characters from the separator alphabet is compared with a forward search from each
+    /// comma.
+    #[test]
+    fn commas_match_forward_search() {
+        fn naive(s: &str) -> Vec<String> {
+            let chars: Vec<char> = s.chars().collect();
+            let (mut parts, mut cur, mut i) = (Vec::new(), String::new(), 0);
+            while i < chars.len() {
+                if chars[i] == ',' {
+                    let next = (i + 1..chars.len())
+                        .find(|&j| !chars[j].is_whitespace())
+                        .unwrap_or(chars.len());
+                    if chars[next..].iter().find(|c| matches!(c, '(' | ')')) != Some(&')') {
+                        parts.push(std::mem::take(&mut cur));
+                        i = next;
+                        continue;
+                    }
+                }
+                cur.push(chars[i]);
+                i += 1;
+            }
+            parts.push(cur);
+            parts
+        }
+        let abc = ["a", ",", " ", "(", ")", "\u{a0}"];
+        for len in 0..=6u32 {
+            for mut n in 0..abc.len().pow(len) {
+                let mut s = String::new();
+                for _ in 0..len {
+                    s.push_str(abc[n % abc.len()]);
+                    n /= abc.len();
+                }
+                assert_eq!(split_commas(&s).collect::<Vec<_>>(), naive(&s), "{s:?}");
+            }
+        }
     }
 
     #[tokio::test]
-    async fn field_har_dan_alias() {
+    async fn har_fields_and_aliases() {
         let f = json!([
             "`tabKT Simple`.`name`",
             "title",
@@ -811,7 +872,7 @@ mod tests {
             [col("name", None), col("title", None)]
         );
         assert!(parse(json!(null)).await.unwrap().is_empty());
-        // `` `tabKT-X`.f ``: bukan pola child (tanda hubung), jadi Field tabel lain.
+        // `` `tabKT-X`.f ``: not a child pattern (hyphen), so a Field of another table.
         assert_eq!(
             columns(&parse(json!(["`tabKT-X`.f"])).await.unwrap()),
             [(Some("KT-X".into()), "f".into(), None)]
@@ -819,7 +880,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn field_ditolak_seperti_upstream() {
+    async fn fields_rejected_like_upstream() {
         let err = |r: QueryResult<Vec<FieldItem>>| match r {
             Err(QueryError::Throw { exc, message, .. }) => (exc, message),
             Err(QueryError::Raise { exc, message }) => (exc, message),
@@ -878,7 +939,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn dynamic_dan_child_query() {
+    async fn dynamic_and_child_query() {
         let items = parse(json!(["user.full_name as fn", "`tabKT Child`.`qty`", {"items": ["qty"]}, {"title": ["x"]}]))
             .await
             .unwrap();

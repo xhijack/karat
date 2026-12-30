@@ -1,6 +1,9 @@
 [workspace]
 resolver = "3"
-members = ["crates/*"]
+# `crates/karat-sdk/karat`: the facade for Rust apps, nested because the package `karat-sdk` itself is used by
+# `karat-doc` (a cycle). `crates/karat-sdk/tests/app_min`: the smallest test app on top of that facade. `examples/*`:
+# sample apps and upgrade test apps.
+members = ["crates/*", "crates/karat-sdk/karat", "crates/karat-sdk/tests/app_min", "examples/*"]
 
 [workspace.package]
 version = "0.0.0"
@@ -16,14 +19,15 @@ unwrap_used = "deny"
 expect_used = "deny"
 
 [workspace.dependencies]
-# M3-D8: sanitasi HTML (`utils/html_utils.py`: `sanitize_html`, `clean_html`, `clean_email_html`, `sanitize_svg`).
-# Oracle memakai nh3 0.3.7 = ammonia 4.1.4 + html5ever 0.39.0 (SBOM wheel nh3). Versi dipatok persis; transitif yang
-# memengaruhi keluaran (html5ever 0.39.0, markup5ever 0.39.0, web_atoms 0.2.6, cssparser 0.37.0, tendril 0.5.1,
-# string_cache 0.9.0) sama dengan SBOM. DEV-27 (draft ADR 0005): 4.1.9, bukan 4.1.4, karena 4.1.4 terkena
-# RUSTSEC-2021-0157, RUSTSEC-2021-0158, RUSTSEC-2026-0373, RUSTSEC-2026-0533 (perbaikan pertama lengkap di jalur 4.1:
-# 4.1.9). Selisih keluaran dengan oracle hanya pada masukan yang menyentuh perbaikan itu (corpus
-# `crates/karat-core/tests/data/html.oracle.json`). Naik versi hanya bersama naik tag upstream atau advisory baru.
-ammonia = "=4.1.9"
+# M3-D8: HTML sanitizing (`utils/html_utils.py`: `sanitize_html`, `clean_html`, `clean_email_html`, `sanitize_svg`). The
+# oracle uses nh3 0.3.7 = ammonia 4.1.4 + html5ever 0.39.0 (SBOM of the nh3 wheel). The version is pinned exactly; the
+# transitive crates that affect the output (html5ever 0.39.0, markup5ever 0.39.0, web_atoms 0.2.6, cssparser 0.37.0,
+# tendril 0.5.1, string_cache 0.9.0) are the same as in the SBOM. 4.1.11: DEV-27 (ADR 0005), K-M6-60. The output differs from the oracle only in the cases listed in DEV-27
+# (corpus `crates/karat-core/tests/data/html.oracle.json`). Raise the version only together with the upstream tag or for
+# a new advisory.
+ammonia = "=4.1.11"
+# K-M6-37: `karat_core::html` estimates the parse cost with the same parser; its version always follows ammonia.
+html5ever = "=0.39.0"
 anyhow = "1"
 indexmap = "2"
 pbkdf2 = { version = "0.13", default-features = false, features = ["hmac", "sha2"] }
@@ -31,49 +35,70 @@ argon2 = "0.6"
 axum = "0.8"
 base64 = "0.23"
 clap = { version = "4", features = ["derive", "env"] }
-# `StreamExt::next` untuk aliran pesan pub/sub redis (bus invalidasi M2-D4). Sudah transitif lewat redis/axum.
+# `StreamExt::next` for the redis pub/sub message stream (the invalidation bus, M2-D4). Already transitive through
+# redis/axum.
 futures-util = { version = "0.3", default-features = false }
 getrandom = { version = "0.4", features = ["std"] }
 http = "1"
 httpdate = "1"
-# M4 U5 a (files.md 5.2, DEV-35): `frappe/utils/image.py:strip_exif_data`/`optimize_image` dan
-# `File.make_thumbnail` (PIL) untuk S10. Hanya format yang diunggah Desk (jpeg/png/gif/webp); tanpa `rayon` dan
-# format lain bawaan (avif/exr/tiff/...). Byte hasil encode berbeda dari PIL (DEV-35).
+# U15 (M6 S11a, docs/m6/email.md 5.5): outgoing SMTP session (`frappe/email/smtp.py`), only in the top crate
+# karat-email. TLS is rustls with ring and the system root certificates; no default features (native-tls, `builder`,
+# `pool`), no webpki-roots (CDLA) and no aws-lc-rs.
+lettre = { version = "0.11.26", default-features = false, features = [
+    "smtp-transport",
+    "tokio1",
+    "tokio1-rustls",
+    "ring",
+    "rustls-native-certs",
+] }
+# Only a dev-dependency of karat-email: the test TLS server. Version and features are those that lettre already brings.
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
+# M4 U5 a (files.md 5.2, DEV-35): `frappe/utils/image.py:strip_exif_data`/`optimize_image` and
+# `File.make_thumbnail` (PIL) for S10. Only the formats that Desk uploads (jpeg/png/gif/webp); without `rayon` and the
+# other default formats (avif/exr/tiff/...). The encoded bytes differ from PIL (DEV-35).
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "gif", "webp"] }
-# D-10 SPEC, www.md §7.2: Jinja upstream dirender apa adanya. `preserve_order` untuk urutan dict Python.
-minijinja = { version = "3.1", features = ["json", "preserve_order", "serde"] }
+# D-10 SPEC, www.md §7.2: upstream Jinja is rendered as it is. `preserve_order` for the order of a Python dict.
+minijinja = { version = "=3.1.0", features = ["json", "preserve_order", "serde"] }
 minijinja-contrib = { version = "3.1", features = ["pycompat"] }
+# K-M6-94: `setrlimit` without `unsafe` for the child process that renders user-made templates.
+nix = { version = "0.32", default-features = false, features = ["resource"] }
 jiff = { version = "1", default-features = false, features = ["std", "tzdb-zoneinfo", "tzdb-bundle-always"] }
-# M2-D5: Fernet (`cryptography.fernet`, dekripsi `api_secret`) di-port di atas RustCrypto: AES-128-CBC + PKCS7
-# dan HMAC-SHA256. Crate `fernet` berlisensi MPL-2.0 (di luar allowlist `deny.toml`).
+# M2-D5: Fernet (`cryptography.fernet`, decryption of `api_secret`) is ported on top of RustCrypto: AES-128-CBC + PKCS7
+# and HMAC-SHA256. The `fernet` crate has the MPL-2.0 license (outside the allowlist in `deny.toml`).
 aes = "0.9"
 cbc = "0.2"
 hmac = "0.13"
-# M2-D15: property test 1.000 kombinasi filter (`TestRunner` + RNG ChaCha berseed). Tanpa `fork`/`timeout`.
+# M2-D15: property test of 1.000 filter combinations (`TestRunner` + seeded ChaCha RNG). Without `fork`/`timeout`.
 proptest = { version = "1.12", default-features = false, features = ["std"] }
-# M2-D1/M2-D3: Redis milik Karat (FR-AUTH-2, FR-META-3). Hanya runtime tokio dan connection manager; tanpa fitur
-# default (`script`, `acl`, `streams`, `geospatial`, `num-bigint`).
+# FR-SDK-1 (M6 S6): parser and code generator of the proc macros `#[karat::whitelist]` and `karat::app!`, only
+# karat-macros. `full` for `ItemFn`. All three are already transitive (serde_derive, clap_derive), so there is no new
+# package.
+proc-macro2 = "1"
+quote = "1"
+syn = { version = "2", features = ["full"] }
+# M2-D1/M2-D3: Karat's own Redis (FR-AUTH-2, FR-META-3). Only the tokio runtime and the connection manager; without the
+# default features (`script`, `acl`, `streams`, `geospatial`, `num-bigint`).
 redis = { version = "1.8", default-features = false, features = ["tokio-comp", "connection-manager"] }
 regex = "1"
-# K-G1-2 (M4, S6b N6): parser XML untuk Custom Icon (`core/doctype/custom_icon/custom_icon.py`: `is_single_svg`,
-# `to_symbol`, `strip_namespaces` di atas `xml.etree.ElementTree.fromstring`). Hanya `std` (impl `std::error::Error`);
-# tanpa `positions` (rentang byte node tidak dipakai). Serializer setara `ElementTree.tostring` ditulis sendiri.
+# K-G1-2 (M4, S6b N6): XML parser for Custom Icon (`core/doctype/custom_icon/custom_icon.py`: `is_single_svg`,
+# `to_symbol`, `strip_namespaces` on top of `xml.etree.ElementTree.fromstring`). Only `std` (impl `std::error::Error`);
+# without `positions` (node byte ranges are not used). The serializer equivalent to `ElementTree.tostring` is our own.
 roxmltree = { version = "0.21", default-features = false, features = ["std"] }
-# D-6: SQL dinamis (nama tabel/kolom dari meta). Hanya backend MySQL; `thread-safe` (Arc, bukan Rc) agar statement
-# boleh hidup melewati `.await` di future `Send`. Tanpa dependency transitif.
+# D-6: dynamic SQL (table/column names from meta). Only the MySQL backend; `thread-safe` (Arc, not Rc) so that a
+# statement may live across an `.await` in a `Send` future. No transitive dependencies.
 sea-query = { version = "1", default-features = false, features = ["backend-mysql", "thread-safe"] }
 serde = { version = "1", features = ["derive"] }
-# D12 SPEC: server Socket.IO v5 / engine.io v4 untuk client Desk tanpa modifikasi. `extensions` untuk identitas
-# per socket; tanpa `v4` (itu protokol lama engine.io v3).
+# D12 SPEC: Socket.IO v5 / engine.io v4 server for the unmodified Desk client. `extensions` for the identity
+# per socket; without `v4` (that is the old engine.io v3 protocol).
 socketioxide = { version = "0.19.1", features = ["extensions"] }
-# D-11: urutan sisip key (dict Python) dan parse float yang presisi seperti orjson.loads.
+# D-11: key insertion order (Python dict) and float parsing as precise as orjson.loads.
 serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
 serde_yaml_ng = "0.10"
 sha2 = "0.11"
-# M4-D6: `sha1` untuk kunci item sidebar tak bertaut (`desk/doctype/sidebar_item`: `sha1("<type>|<label>")[:10]`,
-# docs/m4/boot.md 7.2). M4-D9: `md-5` untuk `File.content_hash` (`core/doctype/file/file.py:generate_content_hash`,
-# `hashlib.md5`). Keduanya RustCrypto 0.11, satu ekosistem dengan `sha2`/`digest` 0.11 yang sudah ada (sebelumnya
-# transitif lewat sqlx); tanpa crate baru di lock.
+# M4-D6: `sha1` for the key of a sidebar item without a link (`desk/doctype/sidebar_item`:
+# `sha1("<type>|<label>")[:10]`, docs/m4/boot.md 7.2). M4-D9: `md-5` for `File.content_hash`
+# (`core/doctype/file/file.py:generate_content_hash`, `hashlib.md5`). Both are RustCrypto 0.11, the same ecosystem as
+# the `sha2`/`digest` 0.11 that is already there (before, transitive through sqlx); no new crate in the lock file.
 sha1 = "0.11"
 md-5 = "0.11"
 sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "mysql", "time"] }
@@ -84,35 +109,37 @@ tower = "0.5"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
 walkdir = "2"
-# M4 U5 c (files.md 5.2, DEV-36): `File.unzip` (`core/doctype/file/file.py` 726) dan `File.zip_files` (1102,
-# `zipfile.ZIP_DEFLATED`) untuk S10. Hanya deflate lewat flate2 dengan backend zlib-rs (Rust murni); tanpa fitur
-# bawaan (aes-crypto, bzip2, deflate64, lzma, ppmd, zstd, xz) dan tanpa zopfli. Byte ZIP berbeda dari zlib (DEV-36).
+# M4 U5 c (files.md 5.2, DEV-36): `File.unzip` (`core/doctype/file/file.py` 726) and `File.zip_files` (1102,
+# `zipfile.ZIP_DEFLATED`) for S10. Only deflate through flate2 with the zlib-rs backend (pure Rust); without the default
+# features (aes-crypto, bzip2, deflate64, lzma, ppmd, zstd, xz) and without zopfli. The ZIP bytes differ from zlib
+# (DEV-36).
 zip = { version = "9.9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
-# K-G3-1 (docs/m4/decisions.md, docs/deps.md): inflate `/ObjStm` FlateDecode di `karat-doc/src/file/pdf.rs`
-# (`utils/pdf.py:pdf_contains_js` lewat pypdf). Backend zlib-rs sama dengan zip; sudah ada di Cargo.lock.
-# M5 (S1, cli.md D-CLI-1): juga `karat-cli` untuk berkas backup gzip dua member (`MultiGzDecoder`, S21).
+# K-G3-1 (docs/m4/decisions.md, docs/deps.md): inflate of FlateDecode `/ObjStm` in `karat-doc/src/file/pdf.rs`
+# (`utils/pdf.py:pdf_contains_js` through pypdf). The zlib-rs backend is the same as for zip; already in Cargo.lock.
+# M5 (S1, cli.md D-CLI-1): also `karat-cli` for the two-member gzip backup file (`MultiGzDecoder`, S21).
 flate2 = { version = "1.1", default-features = false, features = ["zlib-rs"] }
-# M5 U6 b (S1; docs/m5/cli.md D-CLI-4): prompt password tanpa echo untuk perintah admin `karat set-admin-password` dan
-# prompt kredensial `restore` di TTY (S21, S22; padanan `click.prompt(hide_input=True)`/`getpass`). Fitur bawaan.
+# M5 U6 b (S1; docs/m5/cli.md D-CLI-4): password prompt without echo for the admin command `karat set-admin-password`
+# and the credential prompt of `restore` on a TTY (S21, S22; the equivalent of
+# `click.prompt(hide_input=True)`/`getpass`). Default features.
 rpassword = "7.5"
-# M5 U3/U6 b (S1; S23, S-WWW-09): regex Python (`re.match` berjangkar awal, `$` sebelum `\n` akhir, lookaround dan
-# backreference yang tidak didukung `regex`) untuk `website_redirects`/`route_redirects`
-# (`website/path_resolver.py:resolve_redirect`). Fitur bawaan (std, unicode, perf).
+# M5 U3/U6 b (S1; S23, S-WWW-09): Python regexes (`re.match` anchored at the start, `$` before a final `\n`, lookaround
+# and backreferences that `regex` does not support) for `website_redirects`/`route_redirects`
+# (`website/path_resolver.py:resolve_redirect`). Default features (std, unicode, perf).
 fancy-regex = "0.21"
 
-# Disk server dev sempit (dipakai bersama layanan lain): debuginfo penuh membuat target/ mencapai 14 GB.
-# line-tables-only tetap memberi backtrace bernomor baris untuk crate sendiri.
+# The disk of the dev server is small (shared with other services): full debuginfo makes target/ reach 14 GB.
+# line-tables-only still gives backtraces with line numbers for our own crates.
 [profile.dev]
 debug = "line-tables-only"
 
 [profile.dev.package."*"]
 debug = false
 
-# Tahap CI difftest (docs/m2/plan.md bagian 9, diukur tahap S14): normalisasi dan perbandingan respons besar
-# (getdoctype/v2 meta semua DocType) di harness tanpa optimasi memakan ±14 detik CPU per 86 langkah, sehingga tahap
-# melewati 10 menit. Optimasi hanya untuk harness dan tiga dependency panasnya (parse JSON berurutan, regex
-# normalisasi); dengan ini ±1,5 detik. Crate lain tetap opt-level 0 (crate yang memakai serde_json/indexmap/regex
-# ikut memakai versi teroptimasi dependency itu).
+# CI stage difftest (docs/m2/plan.md section 9, measured in stage S14): normalizing and comparing large responses
+# (getdoctype/v2 meta of all DocTypes) in an unoptimized harness takes ±14 seconds of CPU per 86 steps, so the stage
+# exceeds 10 minutes. Optimization only for the harness and its three hot dependencies (order-preserving JSON parsing,
+# the normalization regexes); with this ±1,5 seconds. Other crates stay at opt-level 0 (crates that use
+# serde_json/indexmap/regex also use the optimized version of those dependencies).
 [profile.dev.package.karat-difftest]
 opt-level = 2
 
@@ -125,10 +152,11 @@ opt-level = 2
 [profile.dev.package.indexmap]
 opt-level = 2
 
-# O2 (M5-D4, K-GATE2-12, docs/m5/ci.md 7): login debug memverifikasi pbkdf2_sha256 29.000 putaran
-# (`frappe/utils/password.py:check_password` lewat passlib) dan tanpa optimasi memakan ±0,3 detik per login, dikali
-# ratusan login per run CI. Dependency kripto opt-level 3, `karat-auth` opt-level 2; crate lain tetap opt-level 0.
-# Hash identik dijaga uji `karat-auth` `password::tests::pbkdf2_vektor_passlib` dan `hash_default_seperti_passlib`.
+# O2 (M5-D4, K-GATE2-12, docs/m5/ci.md 7): a debug login verifies pbkdf2_sha256 with 29.000 rounds
+# (`frappe/utils/password.py:check_password` through passlib) and without optimization takes ±0,3 seconds per login,
+# times hundreds of logins per CI run. Crypto dependencies at opt-level 3, `karat-auth` at opt-level 2; other crates
+# stay at opt-level 0. Identical hashes are guarded by the `karat-auth` tests `password::tests::pbkdf2_passlib_vectors`
+# and `hash_default_like_passlib`.
 [profile.dev.package.sha2]
 opt-level = 3
 
@@ -159,12 +187,32 @@ opt-level = 3
 [profile.dev.package.karat-auth]
 opt-level = 2
 
-# O2b (M5-D4, K-M5-38, K-M5-40; docs/m5/ci.md 7.3, handoff-wave2 bagian 6): binary Karat untuk oracle vs Karat di
-# `ci.sh full` (KARAT_CI_PROFILE=ciopt), dibangun di latar selama self-check oleh `scripts/difftest.sh --ciopt-build`.
-# Turunan dev (override paket dev ikut terwaris): hanya opt-level yang naik; debug-assertions dan overflow-checks tetap
-# aktif seperti binary uji, jadi perilaku panik dan cek overflow sama. Nama bukan `ci`/`difftest` karena keluaran
-# profil di target/<nama>/ bertabrakan dengan log target/ci/ dan target/difftest/. Tanpa incremental (build sekali per
-# run, artefak incremental hanya memakan disk).
+# The cost limit of HTML sanitizing (DEV-82) is tested at its threshold: 500.000 nodes per text, and its queue gives up
+# after 10 seconds (`karat_core::limits::HTML_WAIT`). Without optimization one test takes ±16 seconds, with this ±1,6
+# (K-M6-52). The html5ever parser is generic, so its code follows the opt-level of the crates that use it (`karat-core`
+# and `ammonia`).
+[profile.dev.package.karat-core]
+opt-level = 2
+
+[profile.dev.package.ammonia]
+opt-level = 2
+
+[profile.dev.package.html5ever]
+opt-level = 2
+
+[profile.dev.package.markup5ever]
+opt-level = 2
+
+[profile.dev.package.tendril]
+opt-level = 2
+
+# O2b (M5-D4, K-M5-38, K-M5-40; docs/m5/ci.md 7.3, handoff-wave2 section 6): the Karat binary for oracle vs Karat in
+# `ci.sh full` (KARAT_CI_PROFILE=ciopt), built in the background during the self-check by
+# `scripts/difftest.sh --ciopt-build`. Derived from dev (the dev package overrides are inherited too): only the
+# opt-level goes up; debug-assertions and overflow-checks stay on as in the test binary, so panic behaviour and overflow
+# checks are the same. The name is not `ci`/`difftest` because the profile output in target/<name>/ collides with the
+# logs in target/ci/ and target/difftest/. No incremental (one build per run, incremental artifacts only take disk
+# space).
 [profile.ciopt]
 inherits = "dev"
 opt-level = 2

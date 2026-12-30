@@ -1,22 +1,25 @@
-//! Cek link balik saat hapus dan cancel (FR-DOC-11, docs/m3/delete.md 2.3–2.5): port
+//! Back link checks on delete and cancel (FR-DOC-11, docs/m3/delete.md 2.3–2.5): port of
 //! `frappe/model/delete_doc.py:get_linked_docs`, `check_if_doc_is_linked`, `get_dynamic_linked_docs`,
-//! `check_if_doc_is_dynamically_linked`, `raise_link_exists_exception`, `frappe/model/rename_doc.py:get_link_fields`,
-//! `frappe/model/dynamic_links.py:get_dynamic_link_map`/`get_dynamic_links`/`fetch_distinct_link_doctypes`, dan
+//! `check_if_doc_is_dynamically_linked`, `raise_link_exists_exception`,
+//! `frappe/model/rename_doc.py:get_link_fields`,
+//! `frappe/model/dynamic_links.py:get_dynamic_link_map`/`get_dynamic_links`/`fetch_distinct_link_doctypes`, and
 //! `frappe/model/document.py:check_no_back_links_exist`.
 //!
-//! - Link statis: tiga query `get_link_fields` dengan SQL sama persis dan **tanpa** `ORDER BY` (urutan pesan mengikuti
-//!   rencana query MariaDB, delete.md jebakan 2), di-cache per request seperti `frappe.flags.link_fields`. Delete tidak
-//!   memfilter `docstatus`; Cancel hanya perujuk submitted, melewati `amended_from`, dan menghormati atribut dokumen
-//!   `ignore_linked_doctypes` (`doc.get(...)`, bukan `flags`: diisi `Document.update` dari body klien atau oleh
-//!   controller; semantik Python di [`ignored_for_cancel`] dan [`ignore_contains`]).
-//! - Link dinamis: peta dibangun per request dari `select distinct <options>`; oracle menyimpan hasil itu di cache
-//!   Redis `dynamic_link_map::<doctype>::<field>` (12 jam) yang di-invalidasi `Document._get_link_doctype` setiap
-//!   dokumen ber-Dynamic Link disimpan dengan DocType baru, jadi lewat HTTP hasilnya sama kecuali cache oracle basi
-//!   (SQL mentah, insert internal ber-`ignore_links`). Nomor DEV-26 dicadangkan untuk selisih itu dan tidak dipakai
-//!   (pembuka `docs/deviations.md`). Delete `docstatus<>2`, Cancel `=1`, Submission Queue + Delete
-//!   `status='Queued'`, baris child melaporkan induknya dengan `at Row: <idx>`.
-//! - `ignore_links_on_delete` dibaca dari manifest hooks site ([`guard::hooks`]).
-//! - Pesan memakai [`karat_core::urls::get_link_to_form`]: spasi di akhir untuk `row` kosong, dua spasi untuk Single.
+//! - Static links: the three `get_link_fields` queries with exactly the same SQL and **without** `ORDER BY` (the
+//!   message order follows the MariaDB query plan, delete.md pitfall 2), cached per request like
+//!   `frappe.flags.link_fields`. Delete does not filter `docstatus`; Cancel takes only submitted referrers, skips
+//!   `amended_from`, and respects the document attribute `ignore_linked_doctypes` (`doc.get(...)`, not `flags`: set
+//!   by `Document.update` from the client body or by the controller; Python semantics in [`ignored_for_cancel`] and
+//!   [`ignore_contains`]).
+//! - Dynamic links: the map is built per request from `select distinct <options>`; the oracle keeps that result in
+//!   the Redis cache `dynamic_link_map::<doctype>::<field>` (12 hours), which `Document._get_link_doctype`
+//!   invalidates every time a document with a Dynamic Link is saved with a new DocType, so over HTTP the result is
+//!   the same unless the oracle cache is stale (raw SQL, internal inserts with `ignore_links`). Number DEV-26 was
+//!   reserved for that difference and is not used (preamble of `docs/deviations.md`). Delete `docstatus<>2`, Cancel
+//!   `=1`, Submission Queue + Delete `status='Queued'`, child rows report their parent with `at Row: <idx>`.
+//! - `ignore_links_on_delete` is read from the site's hooks manifest ([`guard::hooks`]).
+//! - Messages use [`karat_core::urls::get_link_to_form`]: a trailing space for an empty `row`, two spaces for
+//!   Single.
 
 use crate::{DocState, guard, pyval};
 use karat_core::urls::get_link_to_form;
@@ -26,7 +29,7 @@ use serde_json::Value as Json;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-/// Argumen `method` `get_linked_docs`/`get_dynamic_linked_docs`.
+/// The `method` argument of `get_linked_docs`/`get_dynamic_linked_docs`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LinkMethod {
     Delete,
@@ -42,8 +45,8 @@ impl LinkMethod {
     }
 }
 
-/// Satu baris `get_link_fields(doctype)`: field Link (DocField, Custom Field, atau Property Setter `options`) yang
-/// merujuk DocType itu.
+/// One `get_link_fields(doctype)` row: a Link field (DocField, Custom Field, or Property Setter `options`) that
+/// refers to that DocType.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LinkField {
     pub parent: String,
@@ -51,7 +54,7 @@ pub struct LinkField {
     pub issingle: bool,
 }
 
-/// Satu baris `get_dynamic_links()`: field Dynamic Link beserta field DocType-nya (`options`).
+/// One `get_dynamic_links()` row: a Dynamic Link field with its DocType field (`options`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DynLinkField {
     pub parent: String,
@@ -59,18 +62,19 @@ pub struct DynLinkField {
     pub options: String,
 }
 
-/// `{"doc", "reference_doctype", "reference_docname"[, "at_position"]}` hasil `get_linked_docs` /
+/// `{"doc", "reference_doctype", "reference_docname"[, "at_position"]}` as returned by `get_linked_docs` /
 /// `get_dynamic_linked_docs`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct LinkedDoc {
     pub doc: String,
     pub reference_doctype: String,
-    pub reference_docname: String,
-    /// `"at Row: <idx>"` untuk baris child Dynamic Link, selain itu kosong.
+    /// `item.name` as is: a number for an autoincrement DocType, text when it comes from the `parent` column.
+    pub reference_docname: Value,
+    /// `"at Row: <idx>"` for a Dynamic Link child row, otherwise empty.
     pub at_position: String,
 }
 
-/// `LinkedDocumentsOverflow`: pencarian ber-`limit` mencapai batasnya.
+/// `LinkedDocumentsOverflow`: a search with a `limit` reached it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LinkedDocumentsOverflow;
 
@@ -78,7 +82,8 @@ pub struct LinkedDocumentsOverflow;
 #[derive(Debug, Default)]
 struct LinkFieldsCache(HashMap<String, Arc<Vec<LinkField>>>);
 
-/// `frappe.local.dynamic_link_map` (per request): DocType tujuan -> field Dynamic Link yang pernah merujuknya.
+/// `frappe.local.dynamic_link_map` (per request): target DocType -> the Dynamic Link fields that ever referred to
+/// it.
 #[derive(Debug, Default, Clone)]
 pub struct DynamicLinkMap(pub HashMap<String, Vec<DynLinkField>>);
 
@@ -89,7 +94,7 @@ const STANDARD_LINK_FIELDS_SQL: &str = "SELECT `tabDocField`.`parent`,`tabDocFie
 FROM `tabDocField` JOIN `tabDocType` ON `tabDocField`.`parent`=`tabDocType`.`name` \
 WHERE `tabDocField`.`options`=? AND `tabDocField`.`fieldtype`='Link' AND `tabDocType`.`is_virtual`=0 AND `tabDocField`.`is_virtual`=0";
 
-/// `select ... from tabDocField, tabDocType` dan Custom Field (`dynamic_links.py:dynamic_link_queries`).
+/// `select ... from tabDocField, tabDocType` and Custom Field (`dynamic_links.py:dynamic_link_queries`).
 const DYNAMIC_LINK_QUERIES: [&str; 2] = [
     "select `tabDocField`.parent, `tabDocType`.read_only, `tabDocType`.in_create, `tabDocField`.fieldname, \
 `tabDocField`.options from `tabDocField`, `tabDocType` where `tabDocField`.fieldtype='Dynamic Link' and \
@@ -101,7 +106,7 @@ order by `tabDocType`.read_only, `tabDocType`.in_create",
 order by `tabDocType`.read_only, `tabDocType`.in_create",
 ];
 
-/// `NOT IN (?, ?, ...)` untuk daftar DocType virtual (kosong: tanpa klausa, seperti `if virtual_doctypes:`).
+/// `NOT IN (?, ?, ...)` for the list of virtual DocTypes (empty: no clause, like `if virtual_doctypes:`).
 fn not_in_clause(column: &str, n: usize) -> String {
     if n == 0 {
         return String::new();
@@ -110,7 +115,8 @@ fn not_in_clause(column: &str, n: usize) -> String {
     format!(" AND {column} NOT IN ({marks})")
 }
 
-/// SQL Custom Field dan Property Setter `get_link_fields` (`rename_doc.py` 486–500) untuk `n` DocType virtual.
+/// The Custom Field and Property Setter SQL of `get_link_fields` (`rename_doc.py` 486–500) for `n` virtual
+/// DocTypes.
 fn custom_link_fields_sql(n_virtual: usize) -> (String, String) {
     let cf = format!(
         "SELECT `dt` `parent`,`fieldname`,(SELECT `tabDocType`.`issingle` FROM `tabDocType` WHERE `tabDocType`.`name`=`tabCustom Field`.`dt`) `issingle` \
@@ -129,7 +135,7 @@ fn row_str(row: &karat_db::Row, key: &str) -> String {
     row.get(key).map(pyval::cstr).unwrap_or_default()
 }
 
-/// `rename_doc.get_link_fields(doctype)`: DocField, lalu Custom Field, lalu Property Setter (urutan DB), di-cache per
+/// `rename_doc.get_link_fields(doctype)`: DocField, then Custom Field, then Property Setter (DB order), cached per
 /// request.
 pub async fn get_link_fields(ctx: &mut Ctx, doctype: &str) -> FrappeResult<Arc<Vec<LinkField>>> {
     if let Some(found) = ctx
@@ -188,8 +194,8 @@ fn is_table_missing(e: &karat_db::DbError) -> bool {
     }
 }
 
-/// `get_dynamic_link_map()`: dibangun sekali per request. Single selalu dipetakan ke namanya sendiri; DocType lain ke
-/// setiap nilai distinct kolom `options` (`TableMissingError` ditelan).
+/// `get_dynamic_link_map()`: built once per request. A Single is always mapped to its own name; other DocTypes to
+/// every distinct value of the `options` column (`TableMissingError` is swallowed).
 pub async fn get_dynamic_link_map(ctx: &mut Ctx) -> FrappeResult<Arc<DynamicLinkMap>> {
     if let Some(map) = ctx.ext.get::<Arc<DynamicLinkMap>>() {
         return Ok(map.clone());
@@ -211,9 +217,9 @@ pub async fn get_dynamic_link_map(ctx: &mut Ctx) -> FrappeResult<Arc<DynamicLink
             map.entry(meta.name.clone()).or_default().push(df);
             continue;
         }
-        // `fetch_distinct_link_doctypes`: oracle membaca cache Redis 12 jam (di-invalidasi `_get_link_doctype`),
-        // Karat membaca langsung; tanpa cache basi tidak ada selisih (DEV-26 dicadangkan, tidak dipakai; lihat
-        // pembuka modul).
+        // `fetch_distinct_link_doctypes`: the oracle reads a 12-hour Redis cache (invalidated by `_get_link_doctype`),
+        // Karat reads directly; without a stale cache there is no difference (DEV-26 reserved, not used; see the
+        // module preamble).
         let sql = format!(
             "select distinct {} from {}",
             karat_db::quote_ident(&df.options),
@@ -225,7 +231,7 @@ pub async fn get_dynamic_link_map(ctx: &mut Ctx) -> FrappeResult<Arc<DynamicLink
             Err(e) => return Err(e.into()),
         };
         for r in rows {
-            // Key `None` juga ada di oracle, tetapi tidak pernah sama dengan `doc.doctype`.
+            // The key `None` also exists in the oracle, but never equals `doc.doctype`.
             match r.get(&df.options) {
                 None | Some(Value::Null) => {}
                 Some(v) => map.entry(pyval::cstr(v)).or_default().push(df.clone()),
@@ -247,8 +253,8 @@ pub async fn ignore_links_on_delete(ctx: &mut Ctx) -> FrappeResult<Vec<String>> 
         .collect())
 }
 
-/// Badan loop baris `get_linked_docs` (delete_doc.py 382–405) untuk satu baris hasil query: `Some((reference_doctype,
-/// reference_docname))` bila baris itu menahan hapus/cancel.
+/// The row loop body of `get_linked_docs` (delete_doc.py 382–405) for one query result row:
+/// `Some((reference_doctype, reference_docname))` when that row blocks the delete/cancel.
 #[allow(clippy::too_many_arguments)]
 pub fn keep_linked_row(
     method: LinkMethod,
@@ -260,8 +266,8 @@ pub fn keep_linked_row(
     item_parenttype: Option<&Value>,
     docstatus: i64,
     ignored: &[String],
-) -> Option<(String, String)> {
-    // `getattr(item, "parent", None)`, lalu `item.parenttype if item_parent else link_dt`.
+) -> Option<(String, Value)> {
+    // `getattr(item, "parent", None)`, then `item.parenttype if item_parent else link_dt`.
     let parent = item_parent.filter(|p| pyval::truthy(p));
     let linked_parent_doctype = match parent {
         Some(_) => item_parenttype.map(pyval::cstr).unwrap_or_default(),
@@ -277,16 +283,17 @@ pub fn keep_linked_row(
     if link_dt == doc_doctype && pyval::py_eq(reference, doc_name) {
         return None;
     }
-    Some((linked_parent_doctype, pyval::cstr(reference)))
+    Some((linked_parent_doctype, reference.clone()))
 }
 
-/// Kunci atribut dokumen yang dibaca `get_linked_docs`/`get_dynamic_linked_docs` (`doc.get("ignore_linked_doctypes")`).
+/// The document attribute key that `get_linked_docs`/`get_dynamic_linked_docs` read
+/// (`doc.get("ignore_linked_doctypes")`).
 pub const IGNORE_LINKED_DOCTYPES: &str = "ignore_linked_doctypes";
 
-/// `ignored_doctypes.update(v)` di `get_linked_docs` (delete_doc.py 339–340, temuan review L2-01): hanya bila `v`
-/// truthy. `set.update` mengiterasi `v`: list/tuple -> elemennya (elemen bukan `str` tidak pernah sama dengan nama
-/// DocType; list/dict -> `TypeError` unhashable), `str` -> karakternya, dict -> key-nya; nilai lain -> `TypeError`
-/// `'<tipe>' object is not iterable` (pesan Python 3.14 di oracle).
+/// `ignored_doctypes.update(v)` in `get_linked_docs` (delete_doc.py 339–340, review finding L2-01): only when `v`
+/// is truthy. `set.update` iterates over `v`: list/tuple -> its elements (an element that is not a `str` never
+/// equals a DocType name; list/dict -> `TypeError` unhashable), `str` -> its characters, dict -> its keys; other
+/// values -> `TypeError` `'<type>' object is not iterable` (the Python 3.14 message in the oracle).
 pub fn ignored_for_cancel(v: Option<&Value>) -> FrappeResult<Vec<String>> {
     let Some(v) = v.filter(|v| pyval::truthy(v)) else {
         return Ok(Vec::new());
@@ -320,9 +327,9 @@ pub fn ignored_for_cancel(v: Option<&Value>) -> FrappeResult<Vec<String>> {
     })
 }
 
-/// `doctype in (doc.get("ignore_linked_doctypes") or [])` di `get_dynamic_linked_docs` (delete_doc.py 432–436, 490):
-/// `str` -> substring, list -> keanggotaan elemen, dict -> key; nilai lain -> `TypeError` `argument of type '<tipe>'
-/// is not a container or iterable` (Python 3.14).
+/// `doctype in (doc.get("ignore_linked_doctypes") or [])` in `get_dynamic_linked_docs` (delete_doc.py 432–436,
+/// 490): `str` -> substring, list -> element membership, dict -> keys; other values -> `TypeError`
+/// `argument of type '<type>' is not a container or iterable` (Python 3.14).
 pub fn ignore_contains(v: Option<&Value>, doctype: &str) -> FrappeResult<bool> {
     let Some(v) = v.filter(|v| pyval::truthy(v)) else {
         return Ok(false);
@@ -370,8 +377,8 @@ pub async fn get_linked_docs(
         }
         let meta = match karat_meta::get_meta(ctx, &lf.parent).await {
             Ok(m) => m,
-            // `except frappe.DoesNotExistError: frappe.clear_last_message(); continue`: pesan error meta Karat
-            // masih tertunda di error (belum masuk `message_log`), jadi tidak ada yang perlu dibuang.
+            // `except frappe.DoesNotExistError: frappe.clear_last_message(); continue`: Karat's meta error message
+            // is still pending in the error (not in `message_log` yet), so there is nothing to drop.
             Err(MetaError::NotFound { .. }) => continue,
             Err(e) => return Err(e.into()),
         };
@@ -393,7 +400,7 @@ pub async fn get_linked_docs(
                 linked.push(LinkedDoc {
                     doc: pyval::cstr(&name),
                     reference_doctype: lf.parent.clone(),
-                    reference_docname: lf.parent.clone(),
+                    reference_docname: Value::from(lf.parent.as_str()),
                     at_position: String::new(),
                 });
             }
@@ -447,7 +454,7 @@ pub async fn get_linked_docs(
     Ok(Ok(linked))
 }
 
-/// `DocStatus(x)` untuk nilai mentah `tabSingles` (teks): `int(x)`, `None` -> `TypeError`.
+/// `DocStatus(x)` for a raw `tabSingles` value (text): `int(x)`, `None` -> `TypeError`.
 fn singles_docstatus(v: Option<&Value>) -> FrappeResult<i64> {
     match v {
         None | Some(Value::Null) => Err(FrappeError::new(
@@ -458,7 +465,7 @@ fn singles_docstatus(v: Option<&Value>) -> FrappeResult<i64> {
     }
 }
 
-/// Filter `docstatus` query dinamis (delete_doc.py 469–478): `(klausa, status Queued)`.
+/// The `docstatus` filter of the dynamic query (delete_doc.py 469–478): `(clause, Queued status)`.
 pub fn dynamic_filter(method: LinkMethod, parent: &str) -> (&'static str, bool) {
     let queued = parent == "Submission Queue" && method == LinkMethod::Delete;
     let clause = match method {
@@ -483,8 +490,8 @@ pub async fn get_dynamic_linked_docs(
     };
     let on_delete = ignore_links_on_delete(ctx).await?;
     let ignore_linked = st.doc.get(IGNORE_LINKED_DOCTYPES);
-    // `dt in get_hooks(...) or (dt in ignore_linked_doctypes and method == "Cancel")`: keanggotaan dievaluasi
-    // lebih dulu (juga untuk Delete), jadi nilai yang tidak bisa diiterasi gagal di sini.
+    // `dt in get_hooks(...) or (dt in ignore_linked_doctypes and method == "Cancel")`: membership is evaluated
+    // first (also for Delete), so a value that cannot be iterated fails here.
     let skip = |dt: &str| -> FrappeResult<bool> {
         Ok(on_delete.iter().any(|d| d == dt)
             || (ignore_contains(ignore_linked, dt)? && method == LinkMethod::Cancel))
@@ -512,7 +519,7 @@ pub async fn get_dynamic_linked_docs(
                     linked.push(LinkedDoc {
                         doc: pyval::cstr(&name),
                         reference_doctype: df.parent.clone(),
-                        reference_docname: df.parent.clone(),
+                        reference_docname: Value::from(df.parent.as_str()),
                         at_position: String::new(),
                     });
                 }
@@ -555,10 +562,10 @@ pub async fn get_dynamic_linked_docs(
                 continue;
             }
             let get = |k: &str| refdoc.get(k).map(pyval::cstr).unwrap_or_default();
-            let (reference_doctype, reference_docname) = if meta.istable() {
-                (get("parenttype"), get("parent"))
+            let (reference_doctype, name_field) = if meta.istable() {
+                (get("parenttype"), "parent")
             } else {
-                (df.parent.clone(), get("name"))
+                (df.parent.clone(), "name")
             };
             if skip(&reference_doctype)? {
                 continue;
@@ -571,7 +578,7 @@ pub async fn get_dynamic_linked_docs(
             linked.push(LinkedDoc {
                 doc: pyval::cstr(&name),
                 reference_doctype,
-                reference_docname,
+                reference_docname: refdoc.get(name_field).cloned().unwrap_or(Value::Null),
                 at_position,
             });
         }
@@ -579,8 +586,9 @@ pub async fn get_dynamic_linked_docs(
     Ok(Ok(linked))
 }
 
-/// Teks `raise_link_exists_exception` dari dua tautan yang sudah dibentuk: `{0} {1} is linked with {2} {3} {4}`,
-/// dengan `{2}` kosong bila `reference_doctype == reference_docname` (hack Single).
+/// The `raise_link_exists_exception` text from two links that are already built:
+/// `{0} {1} is linked with {2} {3} {4}`, with `{2}` empty when `reference_doctype == reference_docname` (Single
+/// hack).
 pub fn link_exists_message(
     doctype: &str,
     doc_link: &str,
@@ -628,12 +636,12 @@ pub fn raise_link_exists_exception(
     ctx.throw(ExcType::LinkExistsError, msg)
 }
 
-/// Hasil tanpa `limit` tidak pernah overflow.
+/// A result without `limit` never overflows.
 fn unbounded(r: Result<Vec<LinkedDoc>, LinkedDocumentsOverflow>) -> FrappeResult<Vec<LinkedDoc>> {
-    r.map_err(|_| FrappeError::internal("LinkedDocumentsOverflow tanpa limit"))
+    r.map_err(|_| FrappeError::internal("LinkedDocumentsOverflow without a limit"))
 }
 
-/// `check_if_doc_is_linked(doc, method)`: hanya `links[0]` yang dilaporkan.
+/// `check_if_doc_is_linked(doc, method)`: only `links[0]` is reported.
 pub async fn check_if_doc_is_linked(
     ctx: &mut Ctx,
     st: &DocState,
@@ -645,7 +653,7 @@ pub async fn check_if_doc_is_linked(
             ctx,
             st,
             &link.reference_doctype,
-            &link.reference_docname,
+            &pyval::cstr(&link.reference_docname),
             "",
         )),
         None => Ok(()),
@@ -664,14 +672,14 @@ pub async fn check_if_doc_is_dynamically_linked(
             ctx,
             st,
             &link.reference_doctype,
-            &link.reference_docname,
+            &pyval::cstr(&link.reference_docname),
             &link.at_position,
         )),
         None => Ok(()),
     }
 }
 
-/// `Document.check_no_back_links_exist()` (document.py 1903–1909): setelah `on_cancel`, dilewati bila
+/// `Document.check_no_back_links_exist()` (document.py 1903–1909): after `on_cancel`, skipped when
 /// `flags.ignore_links`.
 pub async fn check_no_back_links_exist(ctx: &mut Ctx, st: &DocState) -> FrappeResult<()> {
     if st.flags.ignore_links {
@@ -695,7 +703,7 @@ mod tests {
         item: (&str, Option<&str>, Option<&str>),
         docstatus: i64,
         ignored: &[&str],
-    ) -> Option<(String, String)> {
+    ) -> Option<(String, Value)> {
         let ignored: Vec<String> = ignored.iter().map(|x| (*x).to_owned()).collect();
         let parent = item.1.map(Value::from);
         let parenttype = item.2.map(Value::from);
@@ -713,7 +721,7 @@ mod tests {
     }
 
     #[test]
-    fn delete_tanpa_filter_docstatus_cancel_hanya_submitted() {
+    fn delete_without_docstatus_filter_cancel_only_submitted() {
         for ds in [0, 1, 2] {
             assert_eq!(
                 keep(LinkMethod::Delete, "KT Parent", ("p1", None, None), ds, &[]),
@@ -736,7 +744,7 @@ mod tests {
     }
 
     #[test]
-    fn child_melaporkan_induk_dan_rujukan_diri_dilewati() {
+    fn child_reports_parent_and_self_references_skipped() {
         assert_eq!(
             keep(
                 LinkMethod::Delete,
@@ -747,7 +755,7 @@ mod tests {
             ),
             Some(("KT Types".into(), "t1".into()))
         );
-        // `parenttype` diabaikan (cek kedua terhadap induk).
+        // `parenttype` is ignored (second check, against the parent).
         assert_eq!(
             keep(
                 LinkMethod::Delete,
@@ -758,7 +766,7 @@ mod tests {
             ),
             None
         );
-        // Rujukan ke diri sendiri (DocType sama, nama sama).
+        // Reference to itself (same DocType, same name).
         assert_eq!(
             keep(LinkMethod::Delete, "KT Simple", ("s1", None, None), 0, &[]),
             None
@@ -767,7 +775,7 @@ mod tests {
             keep(LinkMethod::Delete, "KT Simple", ("s2", None, None), 0, &[]),
             Some(("KT Simple".into(), "s2".into()))
         );
-        // parent kosong: dianggap bukan child.
+        // empty parent: not treated as a child.
         assert_eq!(
             keep(
                 LinkMethod::Delete,
@@ -781,7 +789,7 @@ mod tests {
     }
 
     #[test]
-    fn filter_dinamis() {
+    fn dynamic_filters() {
         assert_eq!(
             dynamic_filter(LinkMethod::Delete, "KT Types"),
             (" AND `docstatus`<>2", false)
@@ -801,14 +809,14 @@ mod tests {
     }
 
     #[test]
-    fn pesan_link_exists() {
+    fn link_exists_messages() {
         let a = "<a href=\"u1\">s1</a>";
         let b = "<a href=\"u2\">p1</a>";
         assert_eq!(
             link_exists_message("KT Simple", a, "KT Parent", "p1", b, ""),
             format!("Cannot delete or cancel because KT Simple {a} is linked with KT Parent {b} ")
         );
-        // Single: `{2}` kosong, dua spasi.
+        // Single: `{2}` empty, two spaces.
         assert_eq!(
             link_exists_message("KT Simple", a, "KT Single", "KT Single", b, ""),
             format!("Cannot delete or cancel because KT Simple {a} is linked with  {b} ")
@@ -822,7 +830,7 @@ mod tests {
     }
 
     #[test]
-    fn sql_custom_field_dengan_dan_tanpa_virtual() {
+    fn custom_field_sql_with_and_without_virtual() {
         let (cf, ps) = custom_link_fields_sql(0);
         assert!(cf.ends_with("`is_virtual`=0"));
         assert!(ps.ends_with("NOT `field_name` IS NULL"));
@@ -832,7 +840,7 @@ mod tests {
     }
 
     #[test]
-    fn docstatus_single_mentah() {
+    fn raw_single_docstatus() {
         assert_eq!(singles_docstatus(Some(&s("1"))).ok(), Some(1));
         assert_eq!(singles_docstatus(Some(&s("0"))).ok(), Some(0));
         assert_eq!(
@@ -843,7 +851,7 @@ mod tests {
 
     /// L2-01: `ignored_doctypes.update(doc.get("ignore_linked_doctypes"))` (oracle Python 3.14).
     #[test]
-    fn ignore_linked_doctypes_cancel_statis() {
+    fn ignore_linked_doctypes_static_cancel() {
         use serde_json::json;
         let j = |v: serde_json::Value| Value::Json(v);
         let ok = |v: Option<&Value>| ignored_for_cancel(v).unwrap();
@@ -881,7 +889,7 @@ mod tests {
 
     /// L2-01: `df.parent in (doc.get("ignore_linked_doctypes") or [])` (oracle Python 3.14).
     #[test]
-    fn ignore_linked_doctypes_cancel_dinamis() {
+    fn ignore_linked_doctypes_dynamic_cancel() {
         use serde_json::json;
         let j = |v: serde_json::Value| Value::Json(v);
         let has = |v: &Value, dt: &str| ignore_contains(Some(v), dt).unwrap();

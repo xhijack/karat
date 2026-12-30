@@ -1,5 +1,5 @@
-//! `File.handle_is_private_changed` (395-470), `fetch_attached_to_field` (472-481), dan
-//! `utils.py:update_existing_file_docs` (327-336): pindah berkas publik/privat dengan `AfterRollback::Fs(Move)`.
+//! `File.handle_is_private_changed` (395-470), `fetch_attached_to_field` (472-481), and
+//! `utils.py:update_existing_file_docs` (327-336): public/private file move with `AfterRollback::Fs(Move)`.
 
 use super::ops::is_remote_file;
 use super::store::{self, SiteFiles};
@@ -124,7 +124,7 @@ pub async fn handle_is_private_changed(ctx: &mut Ctx, st: &mut DocState) -> Frap
     Ok(())
 }
 
-/// `shutil.move(source, target)`: `os.rename`, salin lalu hapus bila lintas filesystem.
+/// `shutil.move(source, target)`: `os.rename`, copy then delete when it crosses filesystems.
 pub fn move_file(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
     match std::fs::rename(from, to) {
         Ok(()) => Ok(()),

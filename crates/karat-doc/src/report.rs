@@ -1,33 +1,30 @@
-//! Controller Report sempit `Ported` (K-1, M4-D8, M4-D18; ADR 0004 varian D+), hanya untuk Report Builder
-//! non-standar: `frappe/core/doctype/report/report.py:Report` (`validate`, `before_insert`, `on_update`, `on_trash`,
-//! `clear_cache`) dan `get_permission_log_options` (Permission Log lewat [`crate::perm_log`]).
+//! Report controller (`frappe/core/doctype/report/report.py:Report`): `validate`, `before_insert`, `on_update`,
+//! `on_trash`, `clear_cache`, `get_permission_log_options`, and the whitelisted methods `set_doctype_roles`,
+//! `set_print_defaults`, `toggle_disable`. Running a report is in `karat-desk` (`query_report`).
 //!
-//! Di luar cakupan sempit (STUB S-DESK-04, controller Report penuh M6 `SPEC.md:412`): report bertipe selain
-//! `Report Builder` (Query/Script/Custom Report: skrip, query, `execute_*`), report standar yang lolos
-//! `validate_standard_report` (developer_mode: ekspor berkas modul, `delete_report_folder`), dan `ref_doctype` yang
-//! bukan nama DocType. Method whitelisted controller
-//! (`set_doctype_roles`, `set_print_defaults`, `toggle_disable`) tetap D-4 S-HTTP-21 lewat `run_method_on`.
+//! Not done yet: the files of a standard report in `developer_mode` (`export_to_files`, `create_report_py`,
+//! `delete_report_folder`), STUB S-DESK-13.
 //!
-//! `clear_cache` (`run_post_save_methods` dan `delete_doc`) dijalankan dari `on_update` dan `on_trash`:
-//! `update_report_cache` menghapus hash `bootinfo` Redis Karat seketika (seperti `frappe.cache.delete_key`, tidak
-//! menunggu commit), `sidebar.py:clear_computed_base_for` tidak berefek karena Karat tidak meng-cache
-//! `sidebar_computed_base` (M4-D6), dan `Document.clear_cache` tidak berefek karena Karat tidak meng-cache dokumen.
-//! Upstream memanggilnya sesudah handler `doc_events` (save) dan sesudah dokumen terhapus (delete); bila langkah
-//! sesudahnya gagal, Karat sudah menghapus `bootinfo` (cache yang dihitung ulang sama), upstream belum.
-//!
-//! Permission Log: `Report.get_permission_log_options` = [`crate::controller::DocController::perm_log_options`] (`{"fields":
-//! ["roles"]}`); log ditulis jalur umum [`crate::perm_log`] (dipindah dari modul ini, M5 S7).
+//! `clear_cache` runs from `on_update` and `on_trash`: Karat's Redis hash `bootinfo` is deleted at once, without
+//! waiting for commit. `sidebar.py:clear_computed_base_for` and `Document.clear_cache` have no effect because Karat
+//! does not cache `sidebar_computed_base` or documents. Upstream calls it after the `doc_events` handlers (save) and
+//! after the document is deleted (delete); when a later step fails, Karat has already deleted `bootinfo`, which is
+//! recomputed with the same content.
 
 use crate::DocState;
-use crate::controller::{ControllerRegistry, DocController, Event};
+use crate::controller::{ControllerRegistry, DocController, DocMethod, Event};
+use crate::lifecycle::{DbSetOpts, db_set};
 use crate::{child, pyval};
 use karat_core::{BoxFuture, Ctx, ExcType, FrappeError, FrappeResult, Value};
+use karat_http::{MethodSpec, Param, ParamType};
+use karat_meta::modules::scrub;
+use karat_perm::HasPerm;
 use serde_json::{Map, Value as Json};
 use std::sync::Arc;
 
 pub const DOCTYPE: &str = "Report";
 
-/// Event yang diklaim (manifest Report: `before_insert`, `on_trash`, `on_update`, `validate`).
+/// Events claimed (Report manifest: `before_insert`, `on_trash`, `on_update`, `validate`).
 pub const EVENTS: &[Event] = &[
     Event::BeforeInsert,
     Event::Validate,
@@ -38,13 +35,12 @@ pub const EVENTS: &[Event] = &[
 /// `Report.get_permission_log_options`: `{"fields": ["roles"]}`.
 pub const PERMISSION_LOG_FIELDS: &[&str] = &["roles"];
 
-/// Cakupan K-1.
+const CUSTOM_ROLE: &str = "Custom Role";
+
 const REPORT_BUILDER: &str = "Report Builder";
 
-/// Controller Report sempit.
 pub struct ReportController;
 
-/// Daftarkan Report `Ported` di registri bawaan (M4-D18, S9).
 pub fn register(reg: &mut ControllerRegistry) {
     reg.port(DOCTYPE, Arc::new(ReportController));
 }
@@ -52,6 +48,23 @@ pub fn register(reg: &mut ControllerRegistry) {
 impl DocController for ReportController {
     fn events(&self) -> &'static [Event] {
         EVENTS
+    }
+
+    fn methods(&self) -> &'static [(&'static str, DocMethod)] {
+        &[
+            ("set_doctype_roles", set_doctype_roles_method),
+            ("set_print_defaults", set_print_defaults),
+            ("toggle_disable", toggle_disable),
+        ]
+    }
+
+    fn method_params(&self, method: &str) -> Option<&'static [&'static str]> {
+        match method {
+            "set_doctype_roles" => Some(&[]),
+            "set_print_defaults" => Some(&["print_format"]),
+            "toggle_disable" => Some(&["disable"]),
+            _ => None,
+        }
     }
 
     /// `Report.get_permission_log_options(event)`: `{"fields": ["roles"]}`.
@@ -80,7 +93,7 @@ impl DocController for ReportController {
                 Event::OnTrash => on_trash(ctx, st).await?,
                 other => {
                     return Err(FrappeError::internal(format!(
-                        "ReportController tidak mengklaim {}",
+                        "ReportController does not claim {}",
                         other.as_str()
                     )));
                 }
@@ -90,12 +103,12 @@ impl DocController for ReportController {
     }
 }
 
-/// `self.<field> == "<teks>"`.
+/// `self.<field> == "<text>"`.
 fn field_is(st: &DocState, field: &str, text: &str) -> bool {
     matches!(st.doc.get(field), Some(Value::Str(s)) if s == text)
 }
 
-/// `getattr(frappe.local.conf, "developer_mode", 0) == 1` (`True == 1` dan `1.0 == 1` juga benar di Python).
+/// `getattr(frappe.local.conf, "developer_mode", 0) == 1` (`True == 1` and `1.0 == 1` are also true in Python).
 fn developer_mode_is_one(ctx: &Ctx) -> bool {
     match ctx.site.config.get("developer_mode") {
         Some(Json::Bool(b)) => *b,
@@ -104,30 +117,19 @@ fn developer_mode_is_one(ctx: &Ctx) -> bool {
     }
 }
 
-/// `ref_doctype` sebagai nama DocType (string tidak kosong); selain itu D-4.
-fn ref_doctype(st: &DocState, step: &str) -> FrappeResult<String> {
-    match st.doc.get("ref_doctype") {
-        Some(Value::Str(s)) if !s.is_empty() => Ok(s.clone()),
-        other => {
-            // STUB S-DESK-04: Report dengan `ref_doctype` kosong atau bukan str (`frappe.get_meta`/`get_value`
-            // dengan nilai itu) di luar controller Report sempit (K-1).
-            Err(FrappeError::not_implemented(format!(
-                "Report.{step} dengan ref_doctype {}",
-                other.map_or("None", pyval::py_type_name)
-            )))
-        }
-    }
-}
-
-/// `@frappe.whitelist() Report.set_doctype_roles` (dipanggil `before_insert`): tanpa `roles` dan `is_standard ==
-/// "No"`, roles = role DocPerm permlevel 0 DocType rujukan (`meta.permissions`: Custom DocPerm bila ada, urut meta),
-/// kecuali DocType tabel.
+/// `@frappe.whitelist() Report.set_doctype_roles` (called by `before_insert`): without `roles` and with
+/// `is_standard == "No"`, roles = the roles of the DocPerm with permlevel 0 of the reference DocType
+/// (`meta.permissions`: Custom DocPerm when there is one, in meta order), except for a table DocType.
 async fn set_doctype_roles(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
     let has_roles = st.doc.children.get("roles").is_some_and(|r| !r.is_empty());
     if has_roles || !field_is(st, "is_standard", "No") {
         return Ok(());
     }
-    let ref_dt = ref_doctype(st, "set_doctype_roles")?;
+    // `get_meta(None)`: 404 `DocType None not found`.
+    let ref_dt = match st.doc.get("ref_doctype") {
+        None | Some(Value::Null) => "None".to_owned(),
+        Some(v) => pyval::cstr(v),
+    };
     let meta = karat_meta::get_meta(ctx, &ref_dt).await?;
     if meta.istable() {
         return Ok(());
@@ -154,15 +156,15 @@ async fn set_doctype_roles(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()>
     )
 }
 
-/// `Report.validate` (`report.py` 59-90) dalam cakupan K-1.
+/// `Report.validate`.
 async fn validate(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
     // `if not self.module: self.module = frappe.db.get_value("DocType", self.ref_doctype, "module")`.
     if !st.doc.get("module").is_some_and(pyval::truthy) {
-        let ref_dt = ref_doctype(st, "validate")?;
+        let ref_dt = st.doc.get("ref_doctype").cloned().unwrap_or(Value::Null);
         let rows = karat_db::sql(
             &mut ctx.db,
             "SELECT `module` FROM `tabDocType` WHERE `name` = ? LIMIT 1",
-            &[Value::from(ref_dt.as_str())],
+            &[ref_dt],
         )
         .await?;
         let module = rows
@@ -206,26 +208,11 @@ async fn validate(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
     }
     if field_is(st, "is_standard", "Yes") {
         validate_standard_report(ctx)?;
-        // STUB S-DESK-04: report standar di developer_mode (`letter_head = None`, `export_doc` ke berkas modul,
-        // `create_report_py`) di luar controller Report sempit (K-1).
-        return Err(FrappeError::not_implemented(
-            "simpan Report standar (developer_mode)",
-        ));
+        // Letter Head is only visible in a non-standard report.
+        st.doc.set("letter_head", Value::Null);
     }
-    if !field_is(st, "report_type", REPORT_BUILDER) {
-        // STUB S-DESK-04: Report selain Report Builder (Query/Script/Custom Report) di luar controller Report sempit
-        // (K-1; controller Report penuh M6).
-        let ty = st
-            .doc
-            .get("report_type")
-            .map(pyval::cstr)
-            .unwrap_or_default();
-        return Err(FrappeError::not_implemented(format!(
-            "simpan Report bertipe {ty:?}"
-        )));
-    }
-    // `update_report_json`.
-    if !st.doc.get("json").is_some_and(pyval::truthy) {
+    if field_is(st, "report_type", REPORT_BUILDER) && !st.doc.get("json").is_some_and(pyval::truthy)
+    {
         st.doc.set("json", Value::from("{}"));
     }
     if st.has_value_changed("default_print_format") {
@@ -234,8 +221,8 @@ async fn validate(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
     Ok(())
 }
 
-/// `Report.validate_standard_report`: hanya Administrator, dan hanya di developer_mode (di luar migrate, patch,
-/// install, import; request selalu di luar itu).
+/// `Report.validate_standard_report`: only Administrator, and only in developer_mode, migrate, patch, install, or
+/// import.
 fn validate_standard_report(ctx: &mut Ctx) -> FrappeResult<()> {
     if ctx.user != "Administrator" {
         return Err(ctx.throw(
@@ -243,7 +230,10 @@ fn validate_standard_report(ctx: &mut Ctx) -> FrappeResult<()> {
             "Only Administrator can save a standard report. Please rename and save.",
         ));
     }
-    if !developer_mode_nonzero(ctx) {
+    let flags = &ctx.flags;
+    let system =
+        flags.in_migrate || flags.in_patch || flags.in_install.is_some() || flags.in_import;
+    if !system && !developer_mode_nonzero(ctx) {
         return Err(ctx.throw(
             ExcType::ValidationError,
             "Standard reports can only be created in developer mode.",
@@ -252,7 +242,7 @@ fn validate_standard_report(ctx: &mut Ctx) -> FrappeResult<()> {
     Ok(())
 }
 
-/// `cint(frappe.conf.developer_mode)` bukan 0.
+/// `cint(frappe.conf.developer_mode)` is not 0.
 fn developer_mode_nonzero(ctx: &Ctx) -> bool {
     let v = ctx
         .site
@@ -262,7 +252,8 @@ fn developer_mode_nonzero(ctx: &Ctx) -> bool {
     karat_core::meta::value_cint(Some(&v)) != 0
 }
 
-/// `Report.validate_default_print_format`: Print Format harus untuk report ini, `print_format_for = Report`, aktif.
+/// `Report.validate_default_print_format`: the Print Format must be for this report, `print_format_for = Report`,
+/// enabled.
 async fn validate_default_print_format(ctx: &mut Ctx, st: &DocState) -> FrappeResult<()> {
     let Some(pf) = st
         .doc
@@ -294,48 +285,39 @@ async fn validate_default_print_format(ctx: &mut Ctx, st: &DocState) -> FrappeRe
     Ok(())
 }
 
-/// `Report.on_update` (`export_doc`: hanya report standar di developer_mode) lalu efek `clear_cache`.
+/// Files of a standard report that have to be written or deleted in the app source.
+fn writes_files(ctx: &Ctx, st: &DocState) -> bool {
+    field_is(st, "is_standard", "Yes") && ctx.site.config.truthy("developer_mode")
+}
+
+/// `Report.on_update` (`export_doc`), then the effect of `clear_cache`.
 async fn on_update(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
-    if field_is(st, "is_standard", "Yes") && ctx.site.config.truthy("developer_mode") {
-        // STUB S-DESK-04: `export_to_files`/`create_report_py` report standar (developer_mode) di luar K-1.
-        return Err(FrappeError::not_implemented("ekspor Report standar"));
+    if !ctx.flags.in_import && writes_files(ctx, st) {
+        // STUB S-DESK-13: `export_to_files` and `create_report_py` of a standard report.
+        return Err(FrappeError::not_implemented(
+            "saving a standard Report (developer_mode)",
+        ));
     }
     clear_cache(ctx).await
 }
 
-/// `Report.on_trash`: report standar ditolak di luar developer_mode, lalu `page.py:delete_custom_role("report",
-/// name)`, lalu efek `clear_cache` (lihat dokumentasi modul).
+/// `Report.on_trash`: a standard report is rejected outside developer_mode, migrate, and patch, then
+/// `page.py:delete_custom_role("report", name)`, then the effect of `clear_cache` (see the module documentation).
 async fn on_trash(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
     if field_is(st, "is_standard", "Yes") {
-        if !developer_mode_nonzero(ctx) {
+        if !developer_mode_nonzero(ctx) && !ctx.flags.in_migrate && !ctx.flags.in_patch {
             return Err(ctx.throw(
                 ExcType::ValidationError,
                 "You are not allowed to delete Standard Report",
             ));
         }
-        // STUB S-DESK-04: hapus report standar di developer_mode (`delete_report_folder` setelah commit).
-        return Err(FrappeError::not_implemented(
-            "hapus Report standar (developer_mode)",
-        ));
+        check_folder(ctx, st).await?;
     }
-    let name = st.doc.get("name").cloned().unwrap_or(Value::Null);
-    let rows = karat_db::sql(
-        &mut ctx.db,
-        "SELECT `name` FROM `tabCustom Role` WHERE `report` = ? ORDER BY `creation` DESC LIMIT 1",
-        std::slice::from_ref(&name),
-    )
-    .await?;
-    if let Some(role) = rows
-        .first()
-        .and_then(|r| r.get("name"))
-        .filter(|v| pyval::truthy(v))
-        .cloned()
-    {
-        // `frappe.delete_doc("Custom Role", name)`: controller Custom Role belum di-port (D-4 S-DOC-12 lewat
-        // `guard::check_status`).
+    if let Some(role) = custom_role(ctx, st).await? {
+        // The Custom Role controller is not ported yet: D-4 S-DOC-12 through `guard::check_status`.
         crate::delete::delete_doc(
             ctx,
-            "Custom Role",
+            CUSTOM_ROLE,
             &role,
             &crate::delete::DeleteOpts::default(),
         )
@@ -344,17 +326,175 @@ async fn on_trash(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
     clear_cache(ctx).await
 }
 
+/// The D-4 that [`on_trash`] will answer for the standard report `name`, without deleting anything (`karat migrate`
+/// before its first write).
+pub async fn precheck_trash(ctx: &mut Ctx, name: &str) -> FrappeResult<()> {
+    let Some(loaded) = crate::load::get_doc(ctx, DOCTYPE, name, false).await? else {
+        return Ok(());
+    };
+    let st = DocState::from_loaded(loaded.doc, loaded.metas);
+    check_folder(ctx, &st).await?;
+    if custom_role(ctx, &st).await?.is_some() {
+        crate::guard::precheck_delete(ctx, CUSTOM_ROLE).await?;
+    }
+    Ok(())
+}
+
+/// The Custom Role of this report (`page.py:delete_custom_role`).
+async fn custom_role(ctx: &mut Ctx, st: &DocState) -> FrappeResult<Option<Value>> {
+    let name = st.doc.get("name").cloned().unwrap_or(Value::Null);
+    let rows = karat_db::sql(
+        &mut ctx.db,
+        "SELECT `name` FROM `tabCustom Role` WHERE `report` = ? ORDER BY `creation` DESC LIMIT 1",
+        &[name],
+    )
+    .await?;
+    let role = rows.first().and_then(|r| r.get("name"));
+    Ok(role.filter(|v| pyval::truthy(v)).cloned())
+}
+
+/// `delete_report_folder` in `developer_mode`: D-4 when there is a folder that has to be deleted.
+async fn check_folder(ctx: &mut Ctx, st: &DocState) -> FrappeResult<()> {
+    if ctx.site.config.truthy("developer_mode") && has_folder(ctx, st).await? {
+        // STUB S-DESK-13: `delete_report_folder` after commit (writes the app source).
+        return Err(FrappeError::not_implemented(
+            "deleting a standard Report (developer_mode)",
+        ));
+    }
+    Ok(())
+}
+
+/// The folder that `delete_report_folder` deletes exists. `export_file.py:delete_folder` fails to find the folder of a
+/// module that no app declares and of a module created on the site without a package; that after-commit error is only
+/// logged, so nothing is deleted. The location of a package in the site is not known, so its folder is assumed to
+/// exist.
+async fn has_folder(ctx: &mut Ctx, st: &DocState) -> FrappeResult<bool> {
+    let text = |key: &str| st.doc.get(key).map(pyval::cstr).unwrap_or_default();
+    let (module, name) = (text("module"), text("name"));
+    let custom = karat_db::sql(
+        &mut ctx.db,
+        "SELECT `package` FROM `tabModule Def` WHERE `name` = ? AND `custom` = 1 LIMIT 1",
+        &[Value::from(module.as_str())],
+    )
+    .await?;
+    if let Some(row) = custom.first() {
+        return Ok(row.get("package").is_some_and(pyval::truthy));
+    }
+    let app = crate::module_def::module_app(ctx, &module).await?;
+    let (Some(app), Some(paths)) = (app, karat_http::ServerPaths::of(ctx)) else {
+        return Ok(false);
+    };
+    let folder = format!("{}/report/{}", scrub(&module), scrub(&name));
+    let entries = paths
+        .apps
+        .list_dir(&app, &folder)
+        .map_err(FrappeError::internal)?;
+    Ok(entries.is_some())
+}
+
+fn set_doctype_roles_method<'a>(
+    ctx: &'a mut Ctx,
+    st: &'a mut DocState,
+    _args: Map<String, Json>,
+) -> BoxFuture<'a, FrappeResult<Option<Json>>> {
+    Box::pin(async move {
+        set_doctype_roles(ctx, st).await?;
+        Ok(None)
+    })
+}
+
+/// `Report.set_print_defaults(print_format: str | None = None)`.
+fn set_print_defaults<'a>(
+    ctx: &'a mut Ctx,
+    st: &'a mut DocState,
+    args: Map<String, Json>,
+) -> BoxFuture<'a, FrappeResult<Option<Json>>> {
+    Box::pin(async move {
+        let print_format = method_arg(
+            "set_print_defaults",
+            Param::optional("print_format", ParamType::Str),
+            &args,
+        )?;
+        let may_write = HasPerm::new(DOCTYPE, "write").doc(&st.doc);
+        if !karat_perm::has_permission(ctx, may_write).await? {
+            return Err(not_editable(ctx));
+        }
+        let print_format = pyval::from_json(&print_format.unwrap_or_default());
+        st.doc.set("default_print_format", print_format.clone());
+        validate_default_print_format(ctx, st).await?;
+        let opts = DbSetOpts {
+            update_modified: false,
+            ..DbSetOpts::default()
+        };
+        db_set(ctx, st, &[("default_print_format", print_format)], opts).await?;
+        Ok(None)
+    })
+}
+
+/// `Report.toggle_disable(disable: bool)`.
+fn toggle_disable<'a>(
+    ctx: &'a mut Ctx,
+    st: &'a mut DocState,
+    args: Map<String, Json>,
+) -> BoxFuture<'a, FrappeResult<Option<Json>>> {
+    Box::pin(async move {
+        let disable = method_arg(
+            "toggle_disable",
+            Param::required("disable", ParamType::Bool),
+            &args,
+        )?;
+        let Some(disable) = disable else {
+            return Err(FrappeError::new(
+                ExcType::TypeError,
+                "Report.toggle_disable() missing 1 required positional argument: 'disable'",
+            ));
+        };
+        let may_write = HasPerm::new(DOCTYPE, "write").doc(&st.doc).quiet();
+        if !karat_perm::has_permission(ctx, may_write).await? {
+            return Err(not_editable(ctx));
+        }
+        let disabled = Value::Int(karat_core::pystr::cint(&disable));
+        db_set(ctx, st, &[("disabled", disabled)], DbSetOpts::default()).await?;
+        Ok(None)
+    })
+}
+
+fn not_editable(ctx: &mut Ctx) -> FrappeError {
+    ctx.throw(
+        ExcType::ValidationError,
+        "You are not allowed to edit the report.",
+    )
+}
+
+/// The only argument of the method `Report.<method>`, after type validation; None when it was not sent.
+fn method_arg(method: &str, param: Param, args: &Map<String, Json>) -> FrappeResult<Option<Json>> {
+    let name = param.name;
+    let mut out = None;
+    if args.contains_key(name) {
+        let path = format!("frappe.core.doctype.report.report.Report.{method}");
+        let spec = MethodSpec::new(&path, |_, _| Box::pin(async { Ok(None) })).params(&[param]);
+        out = spec.bind(args)?.get(name).cloned();
+    }
+    match args.keys().find(|k| *k != name) {
+        Some(key) => Err(FrappeError::new(
+            ExcType::TypeError,
+            format!("Report.{method}() got an unexpected keyword argument '{key}'"),
+        )),
+        None => Ok(out),
+    }
+}
+
 /// `Report.clear_cache`: `update_report_cache` (`frappe.cache.delete_key("bootinfo")`).
 async fn clear_cache(ctx: &mut Ctx) -> FrappeResult<()> {
-    ctx.site.cache.delete(&["bootinfo"]).await?;
-    Ok(())
+    crate::cache_keys::delete(ctx, &["bootinfo"]).await
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
-    /// Ctx Administrator atas DB pribadi (`KARAT_TEST_SITES`, snapshot v4); None = dilewati.
+    /// An Administrator Ctx on a private DB (`KARAT_TEST_SITES`, snapshot v4); None = skipped.
     async fn db_ctx() -> Option<Ctx> {
         let sites = std::env::var("KARAT_TEST_SITES").ok()?;
         let sites = karat_db::Sites::new(std::path::PathBuf::from(sites));
@@ -376,7 +516,33 @@ mod tests {
         Some(ctx)
     }
 
-    /// Handler `doc_events["*"]` `make_perm_log` jalur umum (`crate::perm_log`, M5 S7).
+    #[test]
+    fn method_arguments() {
+        let args = |j: Json| match j {
+            Json::Object(m) => m,
+            _ => Map::new(),
+        };
+        let disable = |j: Json| {
+            let param = Param::required("disable", ParamType::Bool);
+            method_arg("toggle_disable", param, &args(j)).map_err(|e| e.message)
+        };
+        assert_eq!(disable(json!({ "disable": "yes" })), Ok(Some(json!(true))));
+        assert_eq!(disable(json!({})), Ok(None));
+        assert_eq!(
+            disable(json!({ "disable": null })),
+            Err(
+                "Argument 'disable' in 'frappe.core.doctype.report.report.Report.toggle_disable' should be of type \
+                 'int | bool | float' but got 'NoneType' instead."
+                    .into()
+            )
+        );
+        assert_eq!(
+            disable(json!({ "disable": 1, "lain": 2 })),
+            Err("Report.toggle_disable() got an unexpected keyword argument 'lain'".into())
+        );
+    }
+
+    /// The `doc_events["*"]` handler `make_perm_log` of the general path (`crate::perm_log`, M5 S7).
     async fn make_perm_log(ctx: &mut Ctx, st: &DocState) {
         assert!(
             crate::perm_log::make_perm_log(ctx, st, Event::OnUpdate)
@@ -401,13 +567,14 @@ mod tests {
         .collect()
     }
 
-    /// `set_doctype_roles` (DocPerm permlevel 0 KT Simple: System Manager, KT User) dan Permission Log Report:
-    /// `Added` saat insert, tanpa log bila roles sama, `Updated` untuk roles berubah, `Removed` saat hapus, dilewati
-    /// `_no_perm_log`. `changes` sama dengan oracle (bench console ber-rollback, 12 Des 2026). Transaksi di-rollback.
+    /// `set_doctype_roles` (DocPerm permlevel 0 of KT Simple: System Manager, KT User) and the Permission Log of
+    /// Report: `Added` on insert, no log when the roles are the same, `Updated` for changed roles, `Removed` on delete,
+    /// skipped with `_no_perm_log`. `changes` equals the oracle (bench console with rollback, 12 Dec 2026). The
+    /// transaction is rolled back.
     #[tokio::test]
     async fn perm_log_report_db() {
         let Some(mut ctx) = db_ctx().await else {
-            eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+            eprintln!("KARAT_TEST_SITES is not set, skipped");
             return;
         };
         let name = "e2e-s09-perm-log";
@@ -416,7 +583,7 @@ mod tests {
         st.doc.set("report_name", Value::from(name));
         st.doc.set("ref_doctype", Value::from("KT Simple"));
         set_doctype_roles(&mut ctx, &mut st).await.unwrap();
-        // Baris child sudah di-`db_insert` saat `on_update` (`__islocal` False).
+        // The child rows are already inserted with `db_insert` at `on_update` (`__islocal` False).
         for row in st.doc.children.get_mut("roles").into_iter().flatten() {
             row.set("__islocal", Value::Int(0));
         }
@@ -450,7 +617,7 @@ mod tests {
         st.doc.set("_no_perm_log", Value::Int(1));
         make_perm_log(&mut ctx, &st).await;
         assert_eq!(perm_logs(&mut ctx, name).await.len(), 3);
-        // DocType tabel: tanpa roles.
+        // Table DocType: no roles.
         let mut child_report = DocState::new_doc(&mut ctx, DOCTYPE).await.unwrap();
         child_report.doc.set("ref_doctype", Value::from("KT Child"));
         set_doctype_roles(&mut ctx, &mut child_report)

@@ -1,11 +1,11 @@
 //! `frappe/desk/doctype/notification_settings/notification_settings.py` (FR-DESK-2, M4 S6b N6):
 //!
-//! - controller `NotificationSettings`: satu-satunya hook kelasnya `on_update` (manifest
+//! - the `NotificationSettings` controller: the only hook of its class is `on_update` (manifest
 //!   `core_controllers.v16.63.1.json`) = `desk/notifications.py:clear_notification_config(frappe.session.user)`
-//!   (`frappe.cache.hdel("notification_config", user)`), jadi DocType ini berstatus `Ported` (ADR 0004 butir 7).
-//!   Hook modul `has_permission`/`get_permission_query_conditions` tetap jalur `karat-perm`;
-//! - `create_notification_settings(user)` beserta `get_default_email_notification_types`, dipanggil
-//!   `boot.py:get_notification_settings` untuk user yang belum punya dokumen (docs/m1/boot.md J11).
+//!   (`frappe.cache.hdel("notification_config", user)`), so this DocType has status `Ported` (ADR 0004 item 7).
+//!   The module hooks `has_permission`/`get_permission_query_conditions` stay on the `karat-perm` path;
+//! - `create_notification_settings(user)` with `get_default_email_notification_types`, called by
+//!   `boot.py:get_notification_settings` for a user that has no document yet (docs/m1/boot.md J11).
 
 use crate::controller::{ControllerRegistry, DocController, Event};
 use crate::{DocState, child, lifecycle};
@@ -15,15 +15,15 @@ use karat_meta::query_env::CtxEnv;
 use serde_json::{Value as Json, json};
 use std::sync::Arc;
 
-/// Nama DocType.
+/// DocType name.
 pub const DOCTYPE: &str = "Notification Settings";
 
-/// Field Table MultiSelect jenis notifikasi email.
+/// Table MultiSelect field of email notification types.
 const EMAIL_TYPES_FIELD: &str = "email_notification_types";
 
 const EVENTS: &[Event] = &[Event::OnUpdate];
 
-/// Kelas `NotificationSettings`.
+/// The `NotificationSettings` class.
 #[derive(Debug, Default)]
 pub struct NotificationSettingsController;
 
@@ -42,23 +42,20 @@ impl DocController for NotificationSettingsController {
             if ev == Event::OnUpdate {
                 // `clear_notification_config(frappe.session.user)`.
                 let user = ctx.user.clone();
-                ctx.site
-                    .cache
-                    .hdel("notification_config", &[user.as_str()])
-                    .await?;
+                crate::cache_keys::hdel(ctx, "notification_config", &user).await?;
             }
             Ok(None)
         })
     }
 }
 
-/// Daftarkan controller di registri bawaan ([`ControllerRegistry::builtin`]).
+/// Register the controller in the built-in registry ([`ControllerRegistry::builtin`]).
 pub fn register(reg: &mut ControllerRegistry) {
     reg.port(DOCTYPE, Arc::new(NotificationSettingsController));
 }
 
-/// `get_default_email_notification_types()`: Notification Type `enabled` (urutan bawaan `frappe.get_all`, `pluck`)
-/// selain hook `notification_skip_email_types` (`notification_log.py:get_skip_email_types`).
+/// `get_default_email_notification_types()`: Notification Types that are `enabled` (default order of `frappe.get_all`,
+/// `pluck`) except those in the `notification_skip_email_types` hook (`notification_log.py:get_skip_email_types`).
 pub async fn default_email_notification_types(ctx: &mut Ctx) -> FrappeResult<Vec<String>> {
     let hooks = karat_sdk::hooks::site_hooks(&ctx.site, &mut ctx.db).await?;
     let skip: Vec<String> = hooks
@@ -119,7 +116,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn terdaftar_sebagai_ported_on_update() {
+    fn registered_as_ported_on_update() {
         let mut reg = ControllerRegistry::default();
         register(&mut reg);
         assert_eq!(reg.ported_events(), vec![(DOCTYPE, EVENTS)]);

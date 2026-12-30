@@ -1,29 +1,31 @@
-# DEV-46 di `frappe.desk.form.utils.remove_attach` (review G1 G1A-2, K-M5-23; U5 K1): `desk/form/utils.py:
-# remove_attach` memanggil `frappe.delete_doc("File", frappe.form_dict.fid)` tanpa validasi tipe, jadi `fid` JSON
-# bukan teks (`0`, `true`, `1`) sampai ke `model/delete_doc.py:delete_doc` sebagai angka. pymysql mengirim angka,
-# sehingga `frappe.db.exists`/`get_doc` (`WHERE name = 0` tanpa ORDER BY) dan `delete_from_table`
-# (`frappe.db.delete("File", {"name": 0})`) membandingkan kolom teks `name` secara numerik: `0` cocok dengan semua nama
-# File berawalan huruf. Upstream menghapus File pertama yang cocok (cek izin, `File.on_trash`, dan Deleted Document hanya
-# untuk dokumen itu) lalu SEMUA baris bernilai sama; di OE snapshot v5 `fid=0` menghapus 17 dari 24 File (folder Home,
-# Home/Attachments, Home/kt4-folder, `kt4-file-*`, lampiran KT Types/KT Attach/Communication). `true`/`1` tidak cocok
-# dengan nama File mana pun di snapshot (tidak ada nama berawalan `1`), jadi identik di kedua sisi.
-# Karat (DEV-46, fail-safe, `crates/karat-desk/src/file_api.rs:remove_attach` -> `crates/karat-doc/src/delete.rs:
-# delete_doc` -> `naming::name_comparable`): nama bukan str pada DocType ber-`name` teks = dokumen tidak ada, tanpa query;
-# respons sama (200 tanpa `message`), tidak ada File yang terhapus.
+# DEV-46 in `frappe.desk.form.utils.remove_attach` (review G1 G1A-2, K-M5-23; U5 K1):
+# `desk/form/utils.py: remove_attach` calls `frappe.delete_doc("File", frappe.form_dict.fid)` without type validation,
+# so a JSON `fid` that is not text (`0`, `true`, `1`) reaches `model/delete_doc.py:delete_doc` as a number. pymysql
+# sends a number, so `frappe.db.exists`/`get_doc` (`WHERE name = 0` without ORDER BY) and `delete_from_table`
+# (`frappe.db.delete("File", {"name": 0})`) compare the text column `name` numerically: `0` matches all File names that
+# start with a letter. Upstream deletes the first File that matches (permission check, `File.on_trash`, and Deleted
+# Document only for that document) and then ALL rows with the same value; on the OE with snapshot v5 `fid=0` deletes 17
+# of 24 Files (the folders Home, Home/Attachments, Home/kt4-folder, `kt4-file-*`, attachments of KT Types/KT
+# Attach/Communication). `true`/`1` match no File name in the snapshot (no name starts with `1`), so they are identical
+# on both sides. Karat (DEV-46, fail-safe, `crates/karat-desk/src/file_api.rs:remove_attach` ->
+# `crates/karat-doc/src/delete.rs: delete_doc` -> `naming::name_comparable`): a non-str name on a DocType with a text
+# `name` = the document does not exist, without a query; the response is the same (200 without `message`), no File is
+# deleted.
 #
-# `isolation: reset` karena hasil upstream bergantung pada semua baris `tabFile`. dbdiff skenario `off` (DEV-46):
-# 17 File, Deleted Document, dan berkas di disk yang hilang di oracle tidak bisa disamakan dengan langkah pembersih
-# (`File.on_trash` menolak menghapus Home/Attachments lewat nama teks). Langkah `fid` `true`/`1` dan langkah baca
-# sebelum `fid` `0` dibandingkan tegas; langkah `fid` `0` dan baca sesudahnya ber-`deviation: DEV-46` dengan `db_check`
-# seluruh `tabFile` (snapshot, 24 baris) dan Deleted Document File.
+# `isolation: reset` because the upstream result depends on all rows of `tabFile`. The scenario dbdiff is `off`
+# (DEV-46): the 17 Files, the Deleted Document, and the files on disk that are gone in the oracle cannot be made equal
+# with a cleanup step (`File.on_trash` refuses to delete Home/Attachments by its text name). The steps with `fid`
+# `true`/`1` and the read steps before `fid` `0` are compared strictly; the step with `fid` `0` and the reads after it
+# have `deviation: DEV-46` with a `db_check` of the whole `tabFile` (snapshot, 24 rows) and of the File Deleted
+# Documents.
 #
-# Isolasi opt-in dari dbdiff penuh (K-M5-73 b; gladi G4 W7b G4-A): residu langkah `fid` `0` (W7b: `tabFile` 7 vs 24
-# baris, `tabDeleted Document` 1 vs 0, satu Comment lampiran hanya di oracle, placeholder waktu `tabUser` yang ikut
-# bergeser, dan berkas di disk; OE G4-fix-h tanpa opt-in: `tabFile`, `tabComment`, `tabDeleted Document`, `tabUser`)
-# menetap sampai reset berikutnya dan menggagalkan segmen dbdiff penuh sesudahnya; aturan `scenarios/write/dbdiff.yaml`
-# tidak bisa menyempitkannya ke baris yang terdampak. Harness mengambil titik dbdiff penuh tepat sebelum skenario ini,
-# sesudahnya membandingkan skema kedua DB lalu memulihkan kedua DB (dan berkas) ke pristine; asersi dan `db_check` di
-# bawah tidak berubah.
+# Opt-in isolation from the full dbdiff (K-M5-73 b; G4 rehearsal W7b G4-A): the residue of the step with `fid` `0` (W7b:
+# `tabFile` 7 vs 24 rows, `tabDeleted Document` 1 vs 0, one attachment Comment only in the oracle, `tabUser` time
+# placeholders that shift along, and files on disk; OE G4-fix-h without opt-in: `tabFile`, `tabComment`,
+# `tabDeleted Document`, `tabUser`) stays until the next reset and makes the full dbdiff segment after it fail; the
+# rules of `scenarios/write/dbdiff.yaml` cannot narrow it down to the affected rows. The harness takes a full dbdiff
+# point right before this scenario, and after it compares the schema of both DBs and then restores both DBs (and the
+# files) to pristine; the assertions and the `db_check` below do not change.
 name: write/file/remove_attach_non_str
 as: Administrator
 milestone: M5
@@ -32,12 +34,13 @@ db_diff: { mode: off, deviation: DEV-46 }
 full_dbdiff:
   isolate: DEV-46
   reason: >-
-    langkah fid 0 (DEV-46) menghapus 17 File berawalan huruf hanya di oracle (tabFile, tabDeleted Document, Comment
-    lampiran, berkas di disk); selisih berbaris ini tidak bisa disempitkan aturan dbdiff tanpa melonggarkan tabFile
+    step fid 0 (DEV-46) deletes 17 File documents whose names start with a letter only on the oracle (tabFile,
+    tabDeleted Document, attachment Comment, files on disk); this difference in rows cannot be narrowed by a
+    dbdiff rule without loosening tabFile
 headers:
   Accept: application/json
 steps:
-  - name: remove_attach fid true (tidak ada nama File bernilai 1; identik)
+  - name: remove_attach fid true (no File name equals 1; identical)
     request:
       method: POST
       path: /api/method/frappe.desk.form.utils.remove_attach
@@ -46,21 +49,21 @@ steps:
     db_check:
       - { table: tabFile, where: "1 = 1", columns: [name, file_name, is_folder, attached_to_doctype], settle: 5000 }
 
-  - name: remove_attach fid 1 (identik)
+  - name: remove_attach fid 1 (identical)
     request:
       method: POST
       path: /api/method/frappe.desk.form.utils.remove_attach
       json: { fid: 1 }
     expect_same: [status, body]
 
-  - name: jumlah File sebelum fid 0 (tegas)
+  - name: File count before fid 0 (strict)
     request:
       method: GET
       path: /api/method/frappe.client.get_count
       query: { doctype: File }
     expect_same: [status, body]
 
-  - name: remove_attach fid 0 (oracle menghapus semua File berawalan huruf; Karat tidak menghapus apa pun)
+  - name: remove_attach fid 0 (oracle deletes all Files that start with a letter; Karat deletes nothing)
     request:
       method: POST
       path: /api/method/frappe.desk.form.utils.remove_attach
@@ -71,7 +74,7 @@ steps:
       - { table: tabFile, where: "1 = 1", columns: [name, file_name, is_folder, attached_to_doctype], settle: 5000 }
       - { table: tabDeleted Document, where: "deleted_doctype = 'File'", columns: [deleted_name, deleted_doctype], settle: 5000 }
 
-  - name: jumlah File sesudah fid 0 (oracle 7, Karat 24)
+  - name: File count after fid 0 (oracle 7, Karat 24)
     request:
       method: GET
       path: /api/method/frappe.client.get_count

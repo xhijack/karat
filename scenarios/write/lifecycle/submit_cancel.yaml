@@ -1,9 +1,9 @@
-# Siklus submit/update after submit/cancel lewat Desk (FR-DOC-1, FR-DOC-3, M3-D6; tahap S6). Upstream
-# `desk/form/save.py: savedocs` (`docstatus` dari action, `doc.submit()`/`doc.save()`) dan `cancel`, lalu
+# The cycle submit/update after submit/cancel through Desk (FR-DOC-1, FR-DOC-3, M3-D6; stage S6). Upstream
+# `desk/form/save.py: savedocs` (`docstatus` from the action, `doc.submit()`/`doc.save()`) and `cancel`, then
 # `model/document.py: _save` -> `check_if_latest` (`TimestampMismatchError`), `check_docstatus_transition`
 # (`DocstatusTransitionError`, "Cannot edit cancelled document"), `validate_update_after_submit`
-# (`UpdateAfterSubmitError` dengan spasi di depan pesan induk). KT Ref Doc: submittable, autoname hash (tanpa counter
-# bersama), tanpa `track_changes`, KT User punya submit/cancel.
+# (`UpdateAfterSubmitError` with a leading space in the message of the parent). KT Ref Doc: submittable, autoname hash
+# (no shared counter), without `track_changes`, KT User has submit/cancel.
 name: write/lifecycle/submit_cancel
 as: user_limited@example.com
 milestone: M3
@@ -30,7 +30,7 @@ steps:
     db_check:
       - { table: tabKT Ref Doc, where: "name = '${n}'" }
 
-  - name: savedocs update dengan modified basi
+  - name: savedocs update with stale modified
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -53,7 +53,7 @@ steps:
     db_check:
       - { table: tabKT Ref Doc, where: "name = '${n}'" }
 
-  - name: savedocs update after submit tanpa perubahan
+  - name: savedocs update after submit without changes
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -64,7 +64,7 @@ steps:
     expect_same: [status, headers.content-type, body]
     capture: { m3: "body.docs[0].modified" }
 
-  - name: savedocs update after submit mengubah field tanpa allow_on_submit
+  - name: savedocs update after submit changes a field without allow_on_submit
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -74,7 +74,7 @@ steps:
         action: Update
     expect_same: [status, body.exc_type, body._server_messages]
 
-  - name: savedocs save draft pada dokumen submitted
+  - name: savedocs save draft on a submitted document
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -95,7 +95,7 @@ steps:
     db_check:
       - { table: tabKT Ref Doc, where: "name = '${n}'" }
 
-  - name: desk cancel lagi pada dokumen cancelled
+  - name: desk cancel again on a cancelled document
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.cancel
@@ -103,7 +103,7 @@ steps:
       form: { doctype: KT Ref Doc, name: "${n}" }
     expect_same: [status, body.exc_type, body._server_messages, body.exception]
 
-  - name: savedocs save pada dokumen cancelled
+  - name: savedocs save on a cancelled document
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -115,10 +115,11 @@ steps:
     db_check:
       - { table: tabKT Ref Doc, where: "name = '${n}'" }
 
-  # Document.insert -> validate_amended_from setelah after_insert (document.py 859-864): asal harus cancelled. Nama
-  # amendment `<asal>-1` (model/naming.py: _set_amended_name, Amend Counter) tanpa counter seri. Pesan "Amendment Not
-  # Allowed" memakai get_link_to_form (karat_core::urls, S12): langkah terakhir baru lulus terhadap Karat setelah S12.
-  - name: amend dari dokumen cancelled
+  # Document.insert -> validate_amended_from after after_insert (document.py 859-864): the original must be cancelled.
+  # The amendment name `<origin>-1` (model/naming.py: _set_amended_name, Amend Counter) uses no series counter. The
+  # message "Amendment Not Allowed" uses get_link_to_form (karat_core::urls, S12): the last step passes against Karat
+  # only after S12.
+  - name: amend from a cancelled document
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -131,7 +132,7 @@ steps:
     db_check:
       - { table: tabKT Ref Doc, where: "name = '${n}' or amended_from = '${n}'" }
 
-  - name: amend dari draft ditolak (Amendment Not Allowed)
+  - name: amend from a draft rejected (Amendment Not Allowed)
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs

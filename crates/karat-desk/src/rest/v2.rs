@@ -1,5 +1,5 @@
-//! `frappe/api/v2.py` jalur baca: `document_list` (mode qb, `has_next_page`), `read_doc`, `copy_doc`, `get_meta`,
-//! `count`, `/method/<doctype>/<method>` (`handle_rpc_call` dengan `load_doctype_module`), `logout`,
+//! `frappe/api/v2.py` read path: `document_list` (qb mode, `has_next_page`), `read_doc`, `copy_doc`, `get_meta`,
+//! `count`, `/method/<doctype>/<method>` (`handle_rpc_call` with `load_doctype_module`), `logout`,
 //! `execute_doc_method`, discovery (S-HTTP-18).
 
 use super::{DocTarget, get_doc, is_whitelisted_doc_method};
@@ -10,6 +10,8 @@ use karat_db::query::exec::{self, RunOpts};
 use karat_db::query::{Access, GetQuery, QueryMode, py};
 use karat_doc::ops::{self, RunResult};
 use karat_doc::{AsDict, DocState, lifecycle};
+use karat_http::pipeline::Attr;
+use karat_http::pymodule::Lookup;
 use karat_http::{ApiArgs, Endpoint, MethodResult, Registry};
 use serde_json::Value as Json;
 
@@ -17,8 +19,8 @@ fn path_arg(args: &ApiArgs, name: &str) -> String {
     args.get(name).unwrap_or_default().to_owned()
 }
 
-/// `document_list(doctype)`: `frappe.qb.get_query(..., limit=limit + 1, ignore_permissions=False)` tanpa
-/// `db_query_compat` (order tanpa arah = DESC, tanpa `IFNULL`), lalu `query.run(as_dict, debug)`,
+/// `document_list(doctype)`: `frappe.qb.get_query(..., limit=limit + 1, ignore_permissions=False)` without
+/// `db_query_compat` (order without a direction = DESC, no `IFNULL`), then `query.run(as_dict, debug)`,
 /// `response["has_next_page"] = len(data) > limit`, `data[:limit]`.
 fn document_list<'a>(ctx: &'a mut Ctx, args: ApiArgs) -> BoxFuture<'a, MethodResult> {
     Box::pin(async move {
@@ -28,8 +30,9 @@ fn document_list<'a>(ctx: &'a mut Ctx, args: ApiArgs) -> BoxFuture<'a, MethodRes
         let fields = karat_core::json::parse_json(form.get("fields").unwrap_or(&null))?;
         let filters = karat_core::json::parse_json(form.get("filters").unwrap_or(&null))?;
         let order_by = form.get("order_by").cloned().unwrap_or(Json::Null);
-        // `cint` Python tanpa batas dan `limit + 1` tanpa saturasi (RULE2-4): nilai di atas 2^64-1 ditulis pypika apa
-        // adanya ke LIMIT/OFFSET lalu ditolak MariaDB (1064 `MySQLdb.ProgrammingError`), seperti jalur v1 (QRY-3).
+        // Unbounded Python `cint` and `limit + 1` without saturation (RULE2-4): pypika writes a value above 2^64-1 into
+        // LIMIT/OFFSET as it is, and MariaDB then rejects it (1064 `MySQLdb.ProgrammingError`), like the v1 path
+        // (QRY-3).
         let start_big = form
             .get("start")
             .map_or(PyInt::Small(0), karat_core::pystr::cint_big);
@@ -63,9 +66,9 @@ fn document_list<'a>(ctx: &'a mut Ctx, args: ApiArgs) -> BoxFuture<'a, MethodRes
         if let Ok(m) = &meta
             && m.is_virtual()
         {
-            // STUB S-QUERY-04: `controller.get_list(query)` (DocType virtual) setelah `frappe.qb.get_query`.
+            // STUB S-QUERY-04: `controller.get_list(query)` (virtual DocType) after `frappe.qb.get_query`.
             return Err(FrappeError::not_implemented(format!(
-                "v2 document_list DocType virtual {doctype}"
+                "v2 document_list virtual DocType {doctype}"
             )));
         }
         let mut log = Vec::new();
@@ -76,14 +79,15 @@ fn document_list<'a>(ctx: &'a mut Ctx, args: ApiArgs) -> BoxFuture<'a, MethodRes
         let res = {
             match built {
                 Ok(mut query) => {
-                    // `controller = get_controller(doctype)` sesudah get_query, sebelum run: nama beda huruf dari nama
-                    // kanonis -> ImportError (temuan review M2 QRY2-7), bukan query ke `tab<nama>` yang tidak ada.
+                    // `controller = get_controller(doctype)` after get_query, before run: a name whose letter case
+                    // differs from the canonical name -> ImportError (review finding M2 QRY2-7), not a query on
+                    // `tab<name>`, which does not exist.
                     if let Ok(m) = &meta {
                         karat_doc::controller::check_requested_name(ctx, &doctype, m).await?;
                     }
                     let mut env = karat_perm::PermEnv::new(ctx, None);
                     if limit_plus_one.exceeds_u64() || start_big.exceeds_u64() {
-                        // `if offset:` tanpa limit -> `MAX_LIMIT` (2^64-1), `database/query.py:Engine.get_query`.
+                        // `if offset:` without a limit -> `MAX_LIMIT` (2^64-1), `database/query.py:Engine.get_query`.
                         let limit_text = if q.limit != 0 {
                             limit_plus_one.text()
                         } else {
@@ -115,7 +119,7 @@ fn document_list<'a>(ctx: &'a mut Ctx, args: ApiArgs) -> BoxFuture<'a, MethodRes
     })
 }
 
-/// `data[:limit]` Python (limit negatif dihitung dari akhir).
+/// Python `data[:limit]` (a negative limit counts from the end).
 fn py_slice_to(mut rows: Vec<Json>, limit: i64) -> Vec<Json> {
     let len = i64::try_from(rows.len()).unwrap_or(i64::MAX);
     let end = if limit < 0 {
@@ -127,7 +131,7 @@ fn py_slice_to(mut rows: Vec<Json>, limit: i64) -> Vec<Json> {
     rows
 }
 
-/// `read_doc(doctype, name)`: `as_dict()` (null ikut), nilai field Link bertipe `int` menjadi teks.
+/// `read_doc(doctype, name)`: `as_dict()` (nulls included), Link field values of type `int` become text.
 fn read_doc<'a>(ctx: &'a mut Ctx, args: ApiArgs) -> BoxFuture<'a, MethodResult> {
     Box::pin(async move {
         let doctype = path_arg(&args, "doctype");
@@ -150,7 +154,7 @@ fn read_doc<'a>(ctx: &'a mut Ctx, args: ApiArgs) -> BoxFuture<'a, MethodResult> 
     })
 }
 
-/// `copy_doc(doctype, name, ignore_no_copy=True)`: `frappe.copy_doc` lalu `as_dict(no_private_properties=True,
+/// `copy_doc(doctype, name, ignore_no_copy=True)`: `frappe.copy_doc`, then `as_dict(no_private_properties=True,
 /// no_nulls=True)`.
 fn copy_doc<'a>(ctx: &'a mut Ctx, args: ApiArgs) -> BoxFuture<'a, MethodResult> {
     Box::pin(async move {
@@ -165,8 +169,8 @@ fn copy_doc<'a>(ctx: &'a mut Ctx, args: ApiArgs) -> BoxFuture<'a, MethodResult> 
     })
 }
 
-/// `get_meta(doctype)`: `frappe.only_for("All")` lalu `frappe.get_meta(doctype)` (`Meta.as_dict(no_nulls=True)`
-/// lewat `json_handler`).
+/// `get_meta(doctype)`: `frappe.only_for("All")`, then `frappe.get_meta(doctype)` (`Meta.as_dict(no_nulls=True)`
+/// through `json_handler`).
 fn get_meta<'a>(ctx: &'a mut Ctx, args: ApiArgs) -> BoxFuture<'a, MethodResult> {
     Box::pin(async move {
         let doctype = path_arg(&args, "doctype");
@@ -186,8 +190,8 @@ fn count<'a>(ctx: &'a mut Ctx, args: ApiArgs) -> BoxFuture<'a, MethodResult> {
     })
 }
 
-/// `handle_rpc_call(method, doctype)`: `load_doctype_module(doctype)` -> `module.__name__ + "." + method`, lalu
-/// jalur v2 RPC `karat-http`.
+/// `handle_rpc_call(method, doctype)`: `load_doctype_module(doctype)` -> `module.__name__ + "." + method`, then
+/// the v2 RPC path of `karat-http`.
 fn doctype_rpc<'a>(ctx: &'a mut Ctx, args: ApiArgs) -> BoxFuture<'a, MethodResult> {
     Box::pin(async move {
         let doctype = path_arg(&args, "doctype");
@@ -197,10 +201,10 @@ fn doctype_rpc<'a>(ctx: &'a mut Ctx, args: ApiArgs) -> BoxFuture<'a, MethodResul
     })
 }
 
-/// `modules/utils.py:load_doctype_module(doctype)`: `get_doctype_module` (peta `name -> module` dari `tabDocType`,
-/// kunci persis; tidak ada -> `frappe.throw("DocType {} not found", DoesNotExistError)` tanpa atribut `doctype`),
-/// `get_module_app`, `get_module_name`, lalu impor modul (`ImportError` bila tidak ada file Python). `attr` hanya
-/// untuk pemeriksaan keberadaan modul.
+/// `modules/utils.py:load_doctype_module(doctype)`: `get_doctype_module` (the map `name -> module` from
+/// `tabDocType`, exact key; not there -> `frappe.throw("DocType {} not found", DoesNotExistError)` without the
+/// attribute `doctype`), `get_module_app`, `get_module_name`, then the module import (`ImportError` if there is no
+/// Python file). `attr` is only for checking that the module exists.
 async fn load_doctype_module(ctx: &mut Ctx, doctype: &str, attr: &str) -> FrappeResult<String> {
     let rows = karat_db::sql(
         &mut ctx.db,
@@ -223,7 +227,7 @@ async fn load_doctype_module(ctx: &mut Ctx, doctype: &str, attr: &str) -> Frappe
     };
     let Some(paths) = karat_http::ServerPaths::of(ctx) else {
         return Err(FrappeError::not_implemented(
-            "load_doctype_module di luar pipeline request",
+            "load_doctype_module outside the request pipeline",
         ));
     };
     let installed = karat_db::globals::installed_apps(&ctx.site, &mut ctx.db).await?;
@@ -236,12 +240,10 @@ async fn load_doctype_module(ctx: &mut Ctx, doctype: &str, attr: &str) -> Frappe
         scrub(doctype),
         scrub(doctype)
     );
-    if let karat_http::pymodule::Lookup::NoModule { .. } =
-        karat_http::pymodule::lookup(&paths.apps, &name, attr)
+    if let Attr::Source(found @ Lookup::NoModule { .. }) =
+        karat_http::api::find_attr(ctx, &name, attr)?
     {
-        let err = karat_http::pymodule::lookup(&paths.apps, &name, attr)
-            .error_text()
-            .unwrap_or_default();
+        let err = found.error_text().unwrap_or_default();
         return Err(FrappeError::new(
             ExcType::ImportError,
             format!(
@@ -252,7 +254,7 @@ async fn load_doctype_module(ctx: &mut Ctx, doctype: &str, attr: &str) -> Frappe
     Ok(name)
 }
 
-/// `logout()`: `frappe.local.login_manager.logout()` lalu `frappe.db.commit()`; tanpa `data`.
+/// `logout()`: `frappe.local.login_manager.logout()`, then `frappe.db.commit()`; no `data`.
 fn logout<'a>(ctx: &'a mut Ctx, _args: ApiArgs) -> BoxFuture<'a, MethodResult> {
     Box::pin(async move {
         karat_auth::login::logout(ctx).await?;
@@ -264,7 +266,7 @@ fn logout<'a>(ctx: &'a mut Ctx, _args: ApiArgs) -> BoxFuture<'a, MethodResult> {
 /// `execute_doc_method(doctype, name, method)` v2 (`api/v2.py`): `get_doc`, `doc.is_whitelisted(method)`,
 /// `is_valid_http_method`, `check_permission(PERMISSION_MAP[request.method])` (GET/QUERY `read`, POST `write`),
 /// `run_method(method, **form_dict)`, `apply_fieldlevel_read_permissions()`, `response.docs.append(doc.as_dict())`
-/// (dengan null), lalu `data` = hasil (`Document` -> `as_dict(no_nulls=True)` dokumen yang sama).
+/// (with nulls), then `data` = the result (`Document` -> `as_dict(no_nulls=True)` of the same document).
 fn doc_method<'a>(ctx: &'a mut Ctx, args: ApiArgs) -> BoxFuture<'a, MethodResult> {
     Box::pin(async move {
         let doctype = path_arg(&args, "doctype");
@@ -275,7 +277,7 @@ fn doc_method<'a>(ctx: &'a mut Ctx, args: ApiArgs) -> BoxFuture<'a, MethodResult
         let mut st = DocState::from_loaded(loaded.doc, loaded.metas);
         let ptype = permission_map(&ctx.request.method);
         lifecycle::check_permission(ctx, &st, ptype).await?;
-        // `doc.run_method(method, **frappe.form_dict)`: key `None` multipart gagal di sini (S10, FR-API-7).
+        // `doc.run_method(method, **frappe.form_dict)`: a `None` multipart key fails here (S10, FR-API-7).
         karat_http::form::splat_form_dict(ctx)?;
         let kwargs = ctx.form_dict.clone();
         let result = ops::run_method_on(ctx, &mut st, &method, kwargs).await?;
@@ -295,7 +297,7 @@ fn doc_method<'a>(ctx: &'a mut Ctx, args: ApiArgs) -> BoxFuture<'a, MethodResult
     })
 }
 
-/// `PERMISSION_MAP[frappe.request.method]`: rute method dokumen hanya menerima GET, POST, dan QUERY.
+/// `PERMISSION_MAP[frappe.request.method]`: the document method route only accepts GET, POST, and QUERY.
 fn permission_map(http_method: &str) -> &'static str {
     if http_method == "POST" {
         "write"
@@ -304,11 +306,13 @@ fn permission_map(http_method: &str) -> &'static str {
     }
 }
 
-/// Endpoint `api/discovery.py`: `frappe.only_for(SYSTEM_USER_ROLE)` ("Desk User") nyata, isi introspeksi D-4.
+/// Endpoints of `api/discovery.py`: `frappe.only_for(SYSTEM_USER_ROLE)` ("Desk User") is real, the introspection
+/// content is D-4.
 fn discovery<'a>(ctx: &'a mut Ctx, _args: ApiArgs) -> BoxFuture<'a, MethodResult> {
     Box::pin(async move {
         karat_perm::roles::only_for(ctx, &["Desk User"], false).await?;
-        // STUB S-HTTP-18: isi discovery (introspeksi signature/docstring method whitelisted, cache RQ) di M6.
+        // STUB S-HTTP-18: discovery content (introspection of signatures/docstrings of whitelisted methods, RQ cache)
+        // in M6.
         Err(FrappeError::not_implemented("/api/v2/discovery"))
     })
 }

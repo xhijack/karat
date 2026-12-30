@@ -1,9 +1,9 @@
-//! Corpus golden `format_value` dan `get_diff` Version (FR-DOC-9, M3 S11, gaps G6) terhadap keluaran oracle
-//! (Python 3.14, frappe v16.63.1, babel 2.18): `utils/formatters.py:format_value` untuk semua fieldtype yang bisa
-//! dicapai diff Version di 60 profil setelan, dan `core/doctype/version/version.py:get_diff` untuk dokumen
-//! in-memory (skalar, child table, cache `field_currency`, judul Link, amend).
+//! Golden corpus of `format_value` and the Version `get_diff` (FR-DOC-9, M3 S11, gaps G6) against the oracle's output
+//! (Python 3.14, frappe v16.63.1, babel 2.18): `utils/formatters.py:format_value` for all fieldtypes that a Version
+//! diff can reach in 60 settings profiles, and `core/doctype/version/version.py:get_diff` for in-memory documents
+//! (scalars, child tables, `field_currency` cache, Link titles, amend).
 //!
-//! Corpus dibangkitkan ulang (hanya baca, transaksi di-rollback; lihat kepala `data/format_gen.py`):
+//! Regenerating the corpus (read-only, the transaction is rolled back; see the head of `data/format_gen.py`):
 //!
 //! ```text
 //! B64=$(base64 -w0 crates/karat-doc/tests/data/format_gen.py)
@@ -13,9 +13,9 @@
 //!   | grep -o 'FG| .*' | sed 's/^FG| //' | tr -d '\n' > crates/karat-doc/tests/data/format.oracle.json
 //! ```
 //!
-//! Kasus yang dijawab D-4 (`NotImplementedError`) hanya boleh dari kategori stub yang terdaftar: offset zona
-//! berpecahan detik (S-DOC-22) dan data CLDR selain `en` (S-MISC-05). Teks tanggal/waktu non-ISO diurai
-//! `karat_core::dateutil` (dulu D-4 S-DOC-15, di-port M5 S23).
+//! Cases answered with D-4 (`NotImplementedError`) may only come from the registered stub categories: a zone offset
+//! with fractional seconds (S-DOC-22) and CLDR data other than `en` (S-MISC-05). Non-ISO date/time text is parsed by
+//! `karat_core::dateutil` (formerly D-4 S-DOC-15, ported in M5 S23).
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
@@ -34,15 +34,15 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use time::{PrimitiveDateTime, Time};
 
-/// Prefiks pesan D-4 yang sah (STUB S-DOC-22 dan S-MISC-05).
+/// Valid D-4 message prefixes (STUB S-DOC-22 and S-MISC-05).
 const D4_ALLOWED: [&str; 4] = [
-    "get_datetime ber-offset pecahan detik",
-    "field Babel",
-    "locale Babel",
-    "direktif strftime",
+    "get_datetime with a fractional-second offset",
+    "Babel field",
+    "Babel locale",
+    "strftime directive",
 ];
 
-/// Batas atas kasus D-4: naik berarti port mundur.
+/// Upper limit of D-4 cases: an increase means the port regressed.
 const D4_MAX: usize = 10;
 
 fn corpus() -> Vec<Json> {
@@ -50,7 +50,7 @@ fn corpus() -> Vec<Json> {
     let mut c: Json = serde_json::from_str(raw).unwrap();
     match c["cases"].take() {
         Json::Array(cases) => cases,
-        _ => panic!("corpus tanpa cases"),
+        _ => panic!("corpus without cases"),
     }
 }
 
@@ -116,7 +116,7 @@ fn data(cases: &[Json]) -> Data {
         .collect();
     assert_eq!(
         d["today_is_utc"], true,
-        "corpus harus dibangkitkan dengan jam UTC"
+        "the corpus must be generated with a UTC clock"
     );
     Data {
         site: d["site"].as_object().unwrap().clone(),
@@ -128,7 +128,7 @@ fn data(cases: &[Json]) -> Data {
     }
 }
 
-/// Setelan profil: `SITE` ditimpa `PROFILES[profile]` (seperti `apply()` di generator).
+/// Profile settings: `SITE` overwritten by `PROFILES[profile]` (like `apply()` in the generator).
 fn settings(data: &Data, profile: &str, now: PrimitiveDateTime) -> FormatSettings {
     let mut cur = data.site.clone();
     for (k, v) in data.profiles[profile].as_object().unwrap() {
@@ -162,7 +162,7 @@ fn settings(data: &Data, profile: &str, now: PrimitiveDateTime) -> FormatSetting
     }
 }
 
-/// [`FormatEnv`] dari data corpus (`tabCurrency`, meta, `tabKT Titled` oracle).
+/// [`FormatEnv`] from the corpus data (`tabCurrency`, meta, `tabKT Titled` of the oracle).
 struct CorpusEnv {
     settings: FormatSettings,
     currencies: Arc<Vec<CurrencyRow>>,
@@ -196,7 +196,7 @@ impl FormatEnv for CorpusEnv {
         &'a mut self,
         name: &'a str,
     ) -> BoxFuture<'a, FrappeResult<Option<CurrencyRow>>> {
-        // `WHERE name = %s` MariaDB (collation `utf8mb4_unicode_ci`): tanpa beda huruf.
+        // MariaDB `WHERE name = %s` (collation `utf8mb4_unicode_ci`): case-insensitive.
         Box::pin(async move {
             Ok(self
                 .currencies
@@ -210,7 +210,7 @@ impl FormatEnv for CorpusEnv {
         Box::pin(async move {
             Ok(match self.metas.get(doctype) {
                 Some(m) => m.clone(),
-                // Target Link di luar dump (User): di oracle `show_title_field_in_link = 0`.
+                // Link target outside the dump (User): on the oracle `show_title_field_in_link = 0`.
                 None => Arc::new(DocMeta::new(doctype)),
             })
         })
@@ -224,7 +224,7 @@ impl FormatEnv for CorpusEnv {
     ) -> BoxFuture<'a, FrappeResult<Value>> {
         Box::pin(async move {
             Err(FrappeError::internal(format!(
-                "corpus tidak memuat get_cached_value {doctype}"
+                "the corpus does not contain get_cached_value {doctype}"
             )))
         })
     }
@@ -260,7 +260,7 @@ fn parse_datetime(s: &str) -> PrimitiveDateTime {
     PrimitiveDateTime::new(date, Time::from_hms_micro(p[0], p[1], p[2], micro).unwrap())
 }
 
-/// Nilai Python terkode -> [`Value`]; None untuk bentuk yang tidak punya padanan (`$repr`, `$time`, aware).
+/// Encoded Python value -> [`Value`]; None for shapes without an equivalent (`$repr`, `$time`, aware).
 fn decode(v: &Json) -> Option<Value> {
     let Json::Object(m) = v else {
         return Some(karat_doc::pyval::from_json(v));
@@ -283,7 +283,7 @@ fn decode(v: &Json) -> Option<Value> {
     None
 }
 
-/// [`Value`] -> kode Python corpus (kebalikan `decode`).
+/// [`Value`] -> Python encoding of the corpus (the inverse of `decode`).
 fn encode(v: &Value) -> Json {
     match v {
         Value::Null => Json::Null,
@@ -333,7 +333,7 @@ fn decode_doc(dump: &Json, metas: &HashMap<String, Arc<DocMeta>>) -> Option<Docu
     Some(doc)
 }
 
-/// `now` kasus: jam UTC naif sebelum/sesudah pemanggilan (Date: tanggal saja).
+/// `now` of the case: the naive UTC clock before/after the call (Date: date only).
 fn now_candidates(case: &Json) -> Vec<PrimitiveDateTime> {
     let fixed = parse_datetime("2026-12-08 12:00:00");
     let Some(now) = case.get("now").and_then(Json::as_array) else {
@@ -343,12 +343,12 @@ fn now_candidates(case: &Json) -> Vec<PrimitiveDateTime> {
         .map(|n| match decode(n) {
             Some(Value::Date(d)) => d.midnight(),
             Some(Value::Datetime(dt)) => dt,
-            other => panic!("now tak dikenal {other:?}"),
+            other => panic!("unknown now {other:?}"),
         })
         .collect()
 }
 
-/// Hasil satu kasus: lulus, D-4 (pesan), atau gagal (deskripsi).
+/// Result of one case: passed, D-4 (message), or failed (description).
 enum Verdict {
     Pass,
     D4(String),
@@ -372,7 +372,7 @@ fn judge(case: &Json, got: &FrappeResult<Json>) -> Verdict {
 }
 
 #[tokio::test(flavor = "current_thread")]
-async fn format_value_seperti_oracle() {
+async fn format_value_like_oracle() {
     let cases = corpus();
     let data = data(&cases);
     let (mut pass, mut skipped) = (0usize, 0usize);
@@ -410,7 +410,7 @@ async fn format_value_seperti_oracle() {
         };
         let currency = case.get("cur").and_then(Json::as_str);
         let profile = case["p"].as_str().unwrap();
-        let mut verdict = Verdict::Fail("tanpa kandidat jam".into());
+        let mut verdict = Verdict::Fail("no clock candidate".into());
         for now in now_candidates(case) {
             let mut env = CorpusEnv::new(&data, settings(&data, profile, now));
             let got = format_value(&mut env, &value, &df, doc.as_ref(), currency)
@@ -440,7 +440,7 @@ async fn format_value_seperti_oracle() {
 }
 
 #[tokio::test(flavor = "current_thread")]
-async fn get_diff_seperti_oracle() {
+async fn get_diff_like_oracle() {
     let cases = corpus();
     let data = data(&cases);
     let (mut pass, skipped) = (0usize, 0usize);
@@ -485,13 +485,13 @@ async fn get_diff_seperti_oracle() {
             Verdict::Fail(msg) => failures.push(format!("{label}: {msg}")),
         }
     }
-    assert!(pass >= 30, "kasus diff lulus {pass}");
+    assert!(pass >= 30, "diff cases passed {pass}");
     report("get_diff", pass, skipped, &d4, &failures);
 }
 
 fn report(what: &str, pass: usize, skipped: usize, d4: &[String], failures: &[String]) {
     eprintln!(
-        "{what}: lulus {pass}, D-4 {}, dilewati {skipped}, gagal {}",
+        "{what}: passed {pass}, D-4 {}, skipped {skipped}, failed {}",
         d4.len(),
         failures.len()
     );
@@ -502,18 +502,21 @@ fn report(what: &str, pass: usize, skipped: usize, d4: &[String], failures: &[St
         .iter()
         .filter(|l| !D4_ALLOWED.iter().any(|p| l.contains(p)))
         .collect();
-    assert!(bad_d4.is_empty(), "D-4 di luar kategori stub: {bad_d4:#?}");
+    assert!(
+        bad_d4.is_empty(),
+        "D-4 outside the stub categories: {bad_d4:#?}"
+    );
     assert!(d4.len() <= D4_MAX, "D-4 {} > {D4_MAX}", d4.len());
-    assert!(skipped <= 5, "kasus dilewati {skipped}");
+    assert!(skipped <= 5, "cases skipped {skipped}");
     assert!(
         failures.is_empty(),
-        "{what} beda dari oracle ({}):\n{}",
+        "{what} differs from the oracle ({}):\n{}",
         failures.len(),
         failures.join("\n")
     );
 }
 
-/// Semua Language oracle yang diterima `Locale.parse` memformat pola numerik tanpa D-4.
+/// All oracle Languages that `Locale.parse` accepts format numeric patterns without D-4.
 #[test]
 fn locale_language_oracle() {
     let cases = corpus();

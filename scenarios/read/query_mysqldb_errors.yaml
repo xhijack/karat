@@ -1,11 +1,11 @@
-# Error MariaDB di jalur query sebagai kelas MySQLdb (M2-D8, temuan review M1 QRY-4): upstream
-# `query_builder/utils.py:execute_query` -> `database/database.py:Database.sql` meneruskan exception mysqlclient
-# apa adanya (500, `exc_type` nama kelas, `exception` `MySQLdb.<Kelas>: (errno, 'pesan')`, tanpa
-# `_server_messages`). Karat mencocokkan kolom ke `table_columns` sebelum SQL dikirim dan meniru teks MariaDB
-# 11.8: klausa `SELECT`, `WHERE`, `ORDER BY`, `GROUP BY`, dan urutan pelaporan server (SELECT, WHERE, ON,
-# ORDER BY, GROUP BY, HAVING). `_seen` termasuk `optional_fields` sehingga lolos permission dan
-# `validate_fields`, padahal KT Simple tidak ber-`track_seen`. Tabel tidak ada (`get_table_columns`):
-# `TableMissingError("DocType", dt)` = `MySQLdb.ProgrammingError`.
+# MariaDB errors in the query path as MySQLdb classes (M2-D8, M1 review finding QRY-4): upstream
+# `query_builder/utils.py:execute_query` -> `database/database.py:Database.sql` passes the mysqlclient exception on as
+# is (500, `exc_type` the class name, `exception` `MySQLdb.<Class>: (errno, 'message')`, without `_server_messages`).
+# Karat matches the columns against `table_columns` before the SQL is sent and replicates the text of MariaDB 11.8: the
+# clauses `SELECT`, `WHERE`, `ORDER BY`, `GROUP BY`, and the server's reporting order (SELECT, WHERE, ON, ORDER BY,
+# GROUP BY, HAVING). `_seen` is one of the `optional_fields`, so it passes the permission check and `validate_fields`,
+# although KT Simple has no `track_seen`. Missing table (`get_table_columns`): `TableMissingError("DocType", dt)` =
+# `MySQLdb.ProgrammingError`.
 name: read/query_mysqldb_errors
 milestone: M2
 as: Administrator
@@ -13,7 +13,7 @@ headers:
   Accept: application/json
   X-Requested-With: XMLHttpRequest
 steps:
-  - name: kolom tidak ada di WHERE
+  - name: column does not exist in WHERE
     request:
       method: GET
       path: /api/method/frappe.desk.reportview.get
@@ -23,7 +23,7 @@ steps:
         filters: '[["_seen", "=", "x"]]'
     expect_same: [status, body]
 
-  - name: kolom tidak ada di SELECT
+  - name: column does not exist in SELECT
     request:
       method: GET
       path: /api/method/frappe.desk.reportview.get
@@ -33,7 +33,7 @@ steps:
         filters: '[["name", "like", "kt-simple-seed-%"]]'
     expect_same: [status, body]
 
-  - name: kolom tidak ada di ORDER BY
+  - name: column does not exist in ORDER BY
     request:
       method: GET
       path: /api/method/frappe.desk.reportview.get
@@ -43,7 +43,7 @@ steps:
         order_by: _seen desc
     expect_same: [status, body]
 
-  - name: SELECT dilaporkan sebelum WHERE dan ORDER BY
+  - name: SELECT reported before WHERE and ORDER BY
     request:
       method: GET
       path: /api/method/frappe.desk.reportview.get
@@ -54,7 +54,7 @@ steps:
         order_by: _seen desc
     expect_same: [status, body]
 
-  - name: WHERE dilaporkan sebelum ORDER BY
+  - name: WHERE reported before ORDER BY
     request:
       method: GET
       path: /api/method/frappe.desk.reportview.get_list
@@ -65,7 +65,7 @@ steps:
         order_by: _seen asc
     expect_same: [status, body]
 
-  - name: ORDER BY dilaporkan sebelum GROUP BY
+  - name: ORDER BY reported before GROUP BY
     request:
       method: GET
       path: /api/method/frappe.desk.reportview.get
@@ -76,7 +76,7 @@ steps:
         order_by: _seen desc
     expect_same: [status, body]
 
-  - name: get_count dengan GROUP BY kolom tidak ada (subquery COUNT)
+  - name: get_count with GROUP BY column does not exist (subquery COUNT)
     request:
       method: GET
       path: /api/method/frappe.desk.reportview.get_count
@@ -85,7 +85,7 @@ steps:
         group_by: _seen
     expect_same: [status, body]
 
-  - name: get_count dengan WHERE kolom tidak ada
+  - name: get_count with WHERE column does not exist
     request:
       method: GET
       path: /api/method/frappe.desk.reportview.get_count
@@ -94,7 +94,7 @@ steps:
         filters: '[["_seen", "is", "set"]]'
     expect_same: [status, body]
 
-  - name: Single tanpa tabel di reportview.get (TableMissingError)
+  - name: Single without a table in reportview.get (TableMissingError)
     request:
       method: GET
       path: /api/method/frappe.desk.reportview.get
@@ -103,7 +103,7 @@ steps:
         fields: '["name"]'
     expect_same: [status, body]
 
-  - name: Single tanpa tabel di get_count
+  - name: Single without a table in get_count
     request:
       method: GET
       path: /api/method/frappe.desk.reportview.get_count

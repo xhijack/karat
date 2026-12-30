@@ -1,11 +1,10 @@
-//! `frappe/share.py` method whitelisted (M5 S14, FR-DESK-7, C1): `add` (21-47), `set_permission` (111-123),
-//! `get_users` (163-167). Sidebar Share form Desk (`form/sidebar/share.js` 73, 176, 206). Logika di
-//! [`karat_doc::share`].
+//! The whitelisted methods of `frappe/share.py` (M5 S14, FR-DESK-7, C1): `add` (21-47), `set_permission` (111-123),
+//! `get_users` (163-167). The Share sidebar of the Desk form (`form/sidebar/share.js` 73, 176, 206). The logic is
+//! in [`karat_doc::share`].
 //!
-//! DEV-46 (U5 K1, perluasan S14): `name` bukan str pada DocType ber-`name` teks (`name: str | int` pydantic memberi
-//! int) diperlakukan sebagai dokumen yang tidak ada (`<DocType> <name> not found`) sebelum query apa pun. Upstream
-//! mengikat angka sehingga MariaDB membandingkan `share_name`/`name` secara numerik: `has_permission(doc=0)` memeriksa
-//! dokumen pertama yang cocok, lalu `set_permission` dengan `value` 0 bisa memuat dan menghapus DocShare dokumen lain.
+//! DEV-46 (U5 K1, extended in S14): a `name` that is not str on a DocType with a text `name` (`name: str | int` in
+//! pydantic gives an int) is treated as a document that does not exist (`<DocType> <name> not found`) before any
+//! query.
 
 use crate::boot::query::row_json;
 use karat_core::{BoxFuture, Ctx, FrappeResult, Value};
@@ -23,7 +22,7 @@ const STR_BOOL_INT: &[Atom] = &[Atom::Str, Atom::Bool, Atom::Int];
 /// `str | None`.
 const STR_OR_NONE: &[Atom] = &[Atom::Str, Atom::None];
 
-/// Parameter yang dideklarasikan `add` (selebihnya masuk `**kwargs`).
+/// The parameters that `add` declares (the rest goes into `**kwargs`).
 const ADD_PARAMS: [&str; 9] = [
     "doctype", "name", "user", "read", "write", "submit", "share", "everyone", "notify",
 ];
@@ -36,12 +35,12 @@ fn arg_str(args: &Args, name: &str) -> String {
     }
 }
 
-/// `cint(args[name])`, bawaan `default` bila tidak dikirim.
+/// `cint(args[name])`, the default `default` if it is not sent.
 fn arg_cint(args: &Args, name: &str, default: i64) -> i64 {
     args.get(name).map_or(default, karat_core::pystr::cint)
 }
 
-/// `name: str | int` sebagai nilai Python.
+/// `name: str | int` as a Python value.
 fn arg_name(args: &Args) -> Value {
     match args.get("name") {
         Some(Json::Number(n)) => n.as_i64().map_or(Value::Null, Value::Int),
@@ -50,14 +49,14 @@ fn arg_name(args: &Args) -> Value {
     }
 }
 
-/// DEV-46: nama bukan str pada DocType ber-`name` teks = dokumen tidak ada.
+/// DEV-46: a name that is not str on a DocType with a text `name` = the document does not exist.
 async fn check_name(ctx: &mut Ctx, doctype: &str, name: &Value) -> FrappeResult<()> {
     let meta = karat_meta::get_meta(ctx, doctype).await?;
     if !karat_doc::naming::name_comparable(&meta, name) {
         tracing::warn!(
             doctype,
             name = ?name,
-            "DEV-46: nama bukan str pada DocType ber-name teks diperlakukan sebagai dokumen tidak ada (frappe.share)"
+            "DEV-46: a name that is not a str on a DocType with a text name is treated as a missing document (frappe.share)"
         );
         return Err(karat_doc::load::not_found(
             ctx,
@@ -68,7 +67,7 @@ async fn check_name(ctx: &mut Ctx, doctype: &str, name: &Value) -> FrappeResult<
     Ok(())
 }
 
-/// `None` atau DocShare sebagai respons (`Document.__json__` = `as_dict(no_nulls=True)`).
+/// `None` or a DocShare as the response (`Document.__json__` = `as_dict(no_nulls=True)`).
 fn share_json(st: Option<&karat_doc::DocState>) -> FrappeResult<Option<Json>> {
     match st {
         None => Ok(None),
@@ -136,8 +135,8 @@ fn set_permission<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResul
     })
 }
 
-/// `get_users(doctype, name)`: `frappe.get_lazy_doc(doctype, name)` tanpa cek izin (tidak ada = 404, K-5 ditiru),
-/// lalu `_get_users(doc)`: tanpa read `[]`, selain itu semua baris DocShare (`fields=["*"]`).
+/// `get_users(doctype, name)`: `frappe.get_lazy_doc(doctype, name)` without a permission check (missing = 404, K-5
+/// replicated), then `_get_users(doc)`: without read `[]`, otherwise all DocShare rows (`fields=["*"]`).
 fn get_users<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
     Box::pin(async move {
         let doctype = arg_str(&args, "doctype");
@@ -187,7 +186,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn nama_python() {
+    fn python_names() {
         let mut m = Map::new();
         m.insert("name".into(), Json::from(0));
         assert_eq!(arg_name(&Args(m.clone())), Value::Int(0));
@@ -240,13 +239,12 @@ mod tests {
             .len()
         }
 
-        /// DEV-46 (perluasan S14): `name` int pada DocType ber-`name` teks = dokumen tidak ada, tanpa efek. Upstream
-        /// `set_permission` KT Owned `0` user_limited `read` 0 mencocokkan `share_name = 0` secara numerik lalu
-        /// menghapus DocShare seed `kto-admin-4` (`24iajkta13`). Transaksi uji di-rollback saat `Ctx` di-drop.
+        /// DEV-46 (extended in S14): an int `name` on a DocType with a text `name` = the document does not exist, no
+        /// effect on the seed DocShare. The test transaction is rolled back when `Ctx` is dropped.
         #[tokio::test]
-        async fn dev46_nama_int_tanpa_efek() {
+        async fn dev46_int_name_has_no_effect() {
             let Some(mut ctx) = ctx().await else {
-                eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+                eprintln!("KARAT_TEST_SITES is not set, skipped");
                 return;
             };
             let before = share_rows(&mut ctx, "kto-admin-4").await;

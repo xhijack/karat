@@ -1,5 +1,5 @@
-# DocType khusus di v2 list: child tanpa parent (Administrator: [] lewat plan JoinParent?), Single (MySQLdb
-# ProgrammingError 1146 dari MariaDB; traceback v2 disamarkan), DocType tak dikenal (404 DocType X not found).
+# Special DocTypes in the v2 list: child without a parent (Administrator: [] through the plan JoinParent?), Single
+# (MySQLdb ProgrammingError 1146 from MariaDB; v2 traceback masked), unknown DocType (404 DocType X not found).
 name: read/rest_v2/list_special
 as: Administrator
 milestone: M2
@@ -19,13 +19,13 @@ steps:
       path: /api/v2/document/KT%20Single
     expect_same: [status, body, raw]
 
-  - name: DocType tak dikenal
+  - name: unknown DocType
     request:
       method: GET
       path: /api/v2/document/Nope%20Doc
     expect_same: [status, body, raw]
 
-  - name: DocType inti
+  - name: core DocType
     request:
       method: GET
       path: /api/v2/document/Role

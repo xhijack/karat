@@ -1,8 +1,9 @@
-# Naming series eksplisit dari klien (FR-DOC-7, M3-D12, M3-D19; tahap S7). `model/naming.py: set_name_by_naming_series`
-# -> `make_autoname(naming_series + ".#####")` -> `NamingSeries.generate_next_name` -> `parse_naming_series` ->
-# `getseries`: `SELECT current ... FOR UPDATE`, lalu INSERT `current = 1` (kunci baru) atau UPDATE `current + 1`.
-# `set_new_name` mengosongkan `doc.name` klien (autoname `naming_series:` bukan prompt/uuid). Kunci `E2E-${uniq}-`
-# baru per eksekusi, jadi aman di oracle hidup; counter bawaan (`KT-`, `KT-SER-<tahun>-`) ada di `series_default`.
+# Explicit naming series from the client (FR-DOC-7, M3-D12, M3-D19; stage S7).
+# `model/naming.py: set_name_by_naming_series` -> `make_autoname(naming_series + ".#####")` ->
+# `NamingSeries.generate_next_name` -> `parse_naming_series` -> `getseries`: `SELECT current ... FOR UPDATE`, then
+# INSERT `current = 1` (new key) or UPDATE `current + 1`. `set_new_name` empties the client's `doc.name` (autoname
+# `naming_series:` is not prompt/uuid). The key `E2E-${uniq}-` is new per execution, so it is safe on the live oracle;
+# the built-in counters (`KT-`, `KT-SER-<year>-`) are in `series_default`.
 name: write/naming/series_explicit
 as: Administrator
 milestone: M3
@@ -14,7 +15,7 @@ vars:
   key: "E2E-${uniq}-"
   t: "e2e-${uniq}-serx"
 steps:
-  - name: insert pertama membuat kunci seri baru
+  - name: first insert creates a new series key
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -35,7 +36,7 @@ steps:
       - { table: tabSeries, where: "name = '${key}'" }
       - { table: tabKT Series, where: "name = '${n1}'" }
 
-  - name: insert kedua menaikkan counter, nama klien diabaikan
+  - name: second insert increases the counter, client name ignored
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -56,6 +57,6 @@ steps:
       - { table: tabSeries, where: "name = '${key}'" }
       - { table: tabKT Series, where: "title like '${t}-%'" }
 
-  - name: baca dokumen bernama seri
+  - name: read a document named by a series
     request: { method: GET, path: "/api/resource/KT Series/${n2}" }
     expect_same: [status, body]

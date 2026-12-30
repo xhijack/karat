@@ -1,11 +1,11 @@
-# Link tidak valid lewat `frappe.client` (acceptance M3 butir 2, K20; FR-API-3, FR-DOC-3). Upstream `client.py`:
-# `insert` -> `insert_doc` (`get_doc(dict).insert()`), `save` (`get_doc(dict).save()`), `set_value` (`get_doc` +
-# `update(values)` + `save()`; `fieldname` JSON dict; baris child `istable` lewat `get_doc(parenttype, parent)` lalu
-# induk disimpan). Semuanya sampai ke `model/document.py:_validate_links` (`get_invalid_links` induk dan baris child,
-# `_prefetch_link_values`; Dynamic Link sesudah Link, `meta._link_fields_to_validate`): nama tidak ada ->
-# `LinkValidationError` 417 "Could not find …" (satu pesan gabungan, induk dulu); Link ke dokumen batal ->
-# `CancelledLinkError`. Insert dan save yang gagal di-rollback (`db_check`). Langkah token `user_limited` (KT User:
-# create/write KT Simple dan KT Ref Doc) di akhir.
+# Invalid links through `frappe.client` (M3 acceptance item 2, K20; FR-API-3, FR-DOC-3). Upstream `client.py`: `insert`
+# -> `insert_doc` (`get_doc(dict).insert()`), `save` (`get_doc(dict).save()`), `set_value` (`get_doc` + `update(values)`
+# + `save()`; `fieldname` JSON dict; an `istable` child row through `get_doc(parenttype, parent)`, then the parent is
+# saved). All of them reach `model/document.py:_validate_links` (`get_invalid_links` of the parent and child rows,
+# `_prefetch_link_values`; Dynamic Link after Link, `meta._link_fields_to_validate`): missing name ->
+# `LinkValidationError` 417 "Could not find …" (one combined message, parent first); Link to a cancelled document ->
+# `CancelledLinkError`. A failed insert or save is rolled back (`db_check`). Token steps of `user_limited` (KT User:
+# create/write KT Simple and KT Ref Doc) at the end.
 name: write/errors/link_client
 as: Administrator
 milestone: M3
@@ -13,7 +13,7 @@ isolation: shared
 vars:
   t: "e2e-${uniq}-elc"
 steps:
-  - name: siapkan KT Simple
+  - name: prepare KT Simple
     request:
       method: POST
       path: /api/method/frappe.client.insert
@@ -22,7 +22,7 @@ steps:
     expect_same: [status, body]
     capture: { n: body.message.name, c: body.message.creation, m: body.message.modified }
 
-  - name: insert Link User tidak ada (417)
+  - name: insert Link User does not exist (417)
     request:
       method: POST
       path: /api/method/frappe.client.insert
@@ -32,7 +32,7 @@ steps:
     db_check:
       - { table: tabKT Simple, where: "title = '${t}-2'" }
 
-  - name: insert form Link tidak ada di induk dan baris child (417, satu pesan)
+  - name: insert form Link does not exist in the parent and a child row (417, one message)
     request:
       method: POST
       path: /api/method/frappe.client.insert
@@ -47,7 +47,7 @@ steps:
       - { table: tabKT Ref Doc, where: "title = '${t}-ref'" }
       - { table: tabKT Ref Doc Item, where: "sub = 'KTS-${uniq}'" }
 
-  - name: insert Link ke dokumen batal (417)
+  - name: insert Link to a cancelled document (417)
     request:
       method: POST
       path: /api/method/frappe.client.insert
@@ -57,7 +57,7 @@ steps:
     db_check:
       - { table: tabKT Ref Doc, where: "title = '${t}-batal'" }
 
-  - name: save Link tidak ada (417, dokumen tetap)
+  - name: save Link does not exist (417, document unchanged)
     request:
       method: POST
       path: /api/method/frappe.client.save
@@ -68,7 +68,7 @@ steps:
       - { table: tabKT Simple, where: "name = '${n}'", columns: [name, title, qty, user, modified] }
       - { table: tabVersion, where: "ref_doctype = 'KT Simple' and docname = '${n}'" }
 
-  - name: set_value Link tidak ada (417)
+  - name: set_value Link does not exist (417)
     request:
       method: POST
       path: /api/method/frappe.client.set_value
@@ -77,7 +77,7 @@ steps:
     db_check:
       - { table: tabKT Simple, where: "name = '${n}'", columns: [name, title, qty, user, modified] }
 
-  - name: set_value form fieldname JSON dengan Link tidak ada (417)
+  - name: set_value form JSON fieldname with a Link that does not exist (417)
     request:
       method: POST
       path: /api/method/frappe.client.set_value
@@ -86,7 +86,7 @@ steps:
     db_check:
       - { table: tabKT Simple, where: "name = '${n}'", columns: [name, title, qty, user, modified] }
 
-  - name: set_value Link sah tetap tersimpan
+  - name: set_value valid Link is still saved
     request:
       method: POST
       path: /api/method/frappe.client.set_value
@@ -95,7 +95,7 @@ steps:
     db_check:
       - { table: tabKT Simple, where: "name = '${n}'", columns: [name, title, qty, user] }
 
-  - name: insert Dynamic Link tidak ada (417)
+  - name: insert Dynamic Link does not exist (417)
     request:
       method: POST
       path: /api/method/frappe.client.insert
@@ -105,7 +105,7 @@ steps:
     db_check:
       - { table: tabKT Types, where: "name = '${t}-dyn'" }
 
-  - name: siapkan KT Ref Doc dengan baris child
+  - name: prepare KT Ref Doc with child rows
     request:
       method: POST
       path: /api/method/frappe.client.insert
@@ -117,7 +117,7 @@ steps:
       row:
         path: body.message.items[0].name
 
-  - name: set_value baris child Link tidak ada lewat induk (417)
+  - name: set_value child row Link does not exist, through the parent (417)
     request:
       method: POST
       path: /api/method/frappe.client.set_value
@@ -126,7 +126,7 @@ steps:
     db_check:
       - { table: tabKT Ref Doc Item, where: "parent = '${r}'", columns: [name, parent, idx, sub, note, modified] }
 
-  - name: user_limited insert Link tidak ada (417)
+  - name: user_limited insert Link does not exist (417)
     request:
       method: POST
       path: /api/method/frappe.client.insert
@@ -137,7 +137,7 @@ steps:
     db_check:
       - { table: tabKT Simple, where: "title = '${t}-lim-2'" }
 
-  - name: user_limited siapkan KT Simple
+  - name: user_limited prepare KT Simple
     request:
       method: POST
       path: /api/method/frappe.client.insert
@@ -147,7 +147,7 @@ steps:
     expect_same: [status, body]
     capture: { l: body.message.name, lc: body.message.creation, lm: body.message.modified }
 
-  - name: user_limited save Link tidak ada (417)
+  - name: user_limited save Link does not exist (417)
     request:
       method: POST
       path: /api/method/frappe.client.save
@@ -158,7 +158,7 @@ steps:
     db_check:
       - { table: tabKT Simple, where: "name = '${l}'", columns: [name, title, qty, user, modified] }
 
-  - name: user_limited set_value Link tidak ada (417)
+  - name: user_limited set_value Link does not exist (417)
     request:
       method: POST
       path: /api/method/frappe.client.set_value
@@ -168,7 +168,7 @@ steps:
     db_check:
       - { table: tabKT Simple, where: "name = '${l}'", columns: [name, title, qty, user, modified] }
 
-  - name: user_limited insert KT Ref Doc baris child Link tidak ada (417)
+  - name: user_limited insert KT Ref Doc child row Link does not exist (417)
     request:
       method: POST
       path: /api/method/frappe.client.insert

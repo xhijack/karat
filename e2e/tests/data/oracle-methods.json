@@ -1,5 +1,5 @@
 {
-  "source": "oracle, page.on(response) /api/method/* semua spec @M4 (e2e/tests/helpers.ts recordMethods)",
+  "source": "oracle, page.on(response) /api/method/* all @M4 specs (e2e/tests/helpers.ts recordMethods)",
   "count": 30,
   "methods": [
     {

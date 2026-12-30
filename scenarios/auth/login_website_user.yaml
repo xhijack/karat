@@ -1,7 +1,7 @@
-# Login Website User (auth.py:LoginManager.set_user_info cabang Website User; apps.py:get_default_path, get_apps;
+# Login of a Website User (auth.py:LoginManager.set_user_info, Website User branch; apps.py:get_default_path, get_apps;
 # website/utils.py:get_home_page, get_role_home_page; utils/user.py:is_portal_user; docs/m2/auth.md 2.3, 2.6):
-# body "No App" dengan home_page get_default_path() or "/" + get_home_page() = "/me" (tanpa app di layar apps,
-# tanpa peran portal), cookie system_user=no. Activity Log login seperti System User.
+# body "No App" with home_page get_default_path() or "/" + get_home_page() = "/me" (no apps on the apps screen,
+# no portal role), cookie system_user=no. Login Activity Log as for a System User.
 name: auth/login_website_user
 milestone: M2
 headers:
@@ -18,19 +18,19 @@ steps:
         where: "name in (select name from (select name from `tabActivity Log` where user = 'user_website@example.com' order by creation desc limit 1) t)"
         columns: [subject, operation, status, user, full_name, owner]
 
-  - name: sesi Website User
+  - name: session of the Website User
     request:
       method: GET
       path: /api/method/frappe.auth.get_logged_user
     expect_same: [status, raw, headers.set-cookie, cookies]
 
-  - name: ping sebagai Website User
+  - name: ping as Website User
     request:
       method: GET
       path: /api/method/ping
     expect_same: [status, raw, headers.set-cookie]
 
-  - name: /login sebagai Website User dialihkan ke get_default_path() or get_home_page()
+  - name: /login as Website User is redirected to get_default_path() or get_home_page()
     request:
       method: GET
       path: /login

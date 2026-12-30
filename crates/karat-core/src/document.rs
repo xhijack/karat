@@ -1,9 +1,9 @@
-//! Dokumen dinamis (D6): map fieldname ke [`Value`], plus child table per fieldname bertipe Table.
+//! Dynamic document (D6): a map of fieldname to [`Value`], plus a child table per fieldname of type Table.
 
 use crate::value::Value;
 use indexmap::IndexMap;
 
-/// Kolom standar setiap tabel `tab<DocType>` (`frappe.model.default_fields`), urut seperti upstream.
+/// Standard columns of every table `tab<DocType>` (`frappe.model.default_fields`), in upstream order.
 pub const DEFAULT_FIELDS: &[&str] = &[
     "doctype",
     "name",
@@ -15,7 +15,7 @@ pub const DEFAULT_FIELDS: &[&str] = &[
     "idx",
 ];
 
-/// Kolom tambahan child table (`frappe.model.child_table_fields`).
+/// Extra columns of a child table (`frappe.model.child_table_fields`).
 pub const CHILD_TABLE_FIELDS: &[&str] = &["parent", "parentfield", "parenttype"];
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -30,9 +30,9 @@ pub struct DocFlags {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Document {
     pub doctype: String,
-    /// Termasuk `name`, `owner`, `docstatus`, `idx`, dst.
+    /// Includes `name`, `owner`, `docstatus`, `idx`, etc.
     pub fields: IndexMap<String, Value>,
-    /// Key = fieldname bertipe Table.
+    /// Key = fieldname of type Table.
     pub children: IndexMap<String, Vec<Document>>,
     pub flags: DocFlags,
 }

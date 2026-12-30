@@ -1,18 +1,18 @@
-//! Sidebar modul dari DB nyata (FR-DESK-6 bagian, rencana M4 S6a N3 dan S6b N4): `get_module_sidebars` (termasuk
-//! lapisan Custom Sidebar fixture v4, juga mode anchor milik user_perm2), `build_entity_module_map`,
-//! `code_only_module_heirs`, tangga `canonical_shell`/`home_shell`, serta dock (`app_rail_host`, `dock`, `app_data`,
-//! `studio_apps`) untuk Administrator, user_limited, user_perm, dan user_perm2 dibandingkan dengan korpus boot oracle
-//! v4 `tests/data/boot-nav_<user>.json` (`tests/data/boot-nav-record.sh`), termasuk urutan key.
+//! Module sidebar from a real DB (part of FR-DESK-6, plan M4 S6a N3 and S6b N4): `get_module_sidebars` (including
+//! the Custom Sidebar layers of fixture v4, also the anchor mode of user_perm2), `build_entity_module_map`,
+//! `code_only_module_heirs`, the `canonical_shell`/`home_shell` ladder, and the dock (`app_rail_host`, `dock`,
+//! `app_data`, `studio_apps`) for Administrator, user_limited, user_perm, and user_perm2 are compared with the
+//! oracle boot corpus v4 `tests/data/boot-nav_<user>.json` (`tests/data/boot-nav-record.sh`), including key order.
 //!
-//! Butuh DB pribadi berisi snapshot dan `var/apps` (`make karat-env`), bukan `karat_dev`:
+//! Needs a private DB with the snapshot and `var/apps` (`make karat-env`), not `karat_dev`:
 //!
 //! ```text
 //! KARAT_DB=karat_x KARAT_SITES_DIR=var/sites-x scripts/karat-env.sh
 //! KARAT_TEST_SITES=$PWD/var/sites-x cargo test -p karat-desk --test sidebar_db
 //! ```
 //!
-//! Uji korpus hanya membaca. Uji lapisan dan cabang D-4 menulis baris di transaksi uji lalu me-rollback-nya. Tanpa
-//! `KARAT_TEST_SITES` uji dilewati.
+//! The corpus tests only read. The tests of layers and D-4 branches write rows in a test transaction and roll it
+//! back. Without `KARAT_TEST_SITES` the tests are skipped.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -31,7 +31,7 @@ use std::sync::Arc;
 
 const SITE: &str = "karat.localhost";
 
-/// (berkas korpus, user).
+/// (corpus file, user).
 const USERS: [(&str, &str); 4] = [
     ("administrator", "Administrator"),
     ("user_limited", "user_limited@example.com"),
@@ -67,13 +67,13 @@ async fn ctx(user: &str) -> Option<Ctx> {
     ctx.set_user(user, Some("System User".into()));
     ctx.ext.insert(Arc::new(ServerPaths {
         apps: AppFiles::new(repo_root().join("var/apps")),
-        assets: repo_root().join("var/assets"),
+        assets: repo_root().join("var/assets").into(),
         sites: PathBuf::new(),
     }));
     Some(ctx)
 }
 
-/// Selisih pertama dua nilai JSON, termasuk urutan key objek (boot dikirim apa adanya).
+/// The first difference between two JSON values, including object key order (boot is sent as is).
 fn first_diff(path: &str, a: &Json, b: &Json) -> Option<String> {
     match (a, b) {
         (Json::Object(x), Json::Object(y)) => {
@@ -87,7 +87,7 @@ fn first_diff(path: &str, a: &Json, b: &Json) -> Option<String> {
         }
         (Json::Array(x), Json::Array(y)) => {
             if x.len() != y.len() {
-                return Some(format!("{path}: panjang {} != {}", x.len(), y.len()));
+                return Some(format!("{path}: length {} != {}", x.len(), y.len()));
             }
             x.iter()
                 .zip(y)
@@ -114,8 +114,8 @@ async fn count(ctx: &mut Ctx, sql: &str) -> i64 {
         .unwrap()
 }
 
-/// Hapus semua lapisan Custom Sidebar di transaksi uji. Fixture v4 punya lapisan situs dan user (handoff-s02.md), jadi
-/// uji di luar korpus GET /desk yang butuh keadaan tanpa lapisan menghapusnya lebih dulu.
+/// Delete all Custom Sidebar layers in the test transaction. Fixture v4 has site and user layers (handoff-s02.md),
+/// so tests outside the GET /desk corpus that need a state without layers delete them first.
 async fn without_layers(ctx: &mut Ctx) {
     for stmt in [
         "DELETE FROM `tabSidebar Item` WHERE `parenttype` = 'Custom Sidebar'",
@@ -126,13 +126,13 @@ async fn without_layers(ctx: &mut Ctx) {
 }
 
 #[tokio::test]
-async fn module_sidebars_sama_dengan_korpus() {
-    // Temuan review G1 D-3: semua user dibandingkan penuh, termasuk hasil lapisan Custom Sidebar fixture v4 (lapisan
-    // situs `kt4-layer-3` berlaku untuk semuanya). Pencacah memastikan tidak ada user yang terlewat.
+async fn module_sidebars_match_corpus() {
+    // Review G1 finding D-3: all users are compared in full, including the result of the Custom Sidebar layers of
+    // fixture v4 (the site layer `kt4-layer-3` applies to all of them). A counter makes sure that no user is left out.
     let mut compared = 0;
     for (file, user) in USERS {
         let Some(mut ctx) = ctx(user).await else {
-            eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+            eprintln!("KARAT_TEST_SITES is not set, skipped");
             return;
         };
         let layers = count(&mut ctx, "SELECT COUNT(*) AS n FROM `tabCustom Sidebar`").await;
@@ -202,13 +202,13 @@ async fn module_sidebars_sama_dengan_korpus() {
             &keys["studio_apps"],
             &json!(studio),
         );
-        eprintln!("{file}: dibandingkan penuh ({layers} lapisan Custom Sidebar di snapshot)");
+        eprintln!("{file}: compared in full ({layers} Custom Sidebar layers in the snapshot)");
         compared += 1;
     }
-    assert_eq!(compared, USERS.len(), "user yang dibandingkan penuh");
+    assert_eq!(compared, USERS.len(), "users compared in full");
 }
 
-/// Sisipkan lapisan Custom Sidebar `name` (tanpa baris) di transaksi uji.
+/// Insert the Custom Sidebar layer `name` (without rows) in the test transaction.
 async fn insert_layer(
     ctx: &mut Ctx,
     name: &str,
@@ -234,7 +234,7 @@ async fn insert_layer(
     .unwrap();
 }
 
-/// Sisipkan baris lapisan `layer` (kolom `Sidebar Item` yang disebut) di transaksi uji.
+/// Insert a row of the layer `layer` (the `Sidebar Item` columns that are named) in the test transaction.
 async fn insert_layer_row(ctx: &mut Ctx, layer: &str, idx: i64, fields: &[(&str, Value)]) {
     let mut cols = vec![
         "name",
@@ -285,9 +285,9 @@ fn labels(sidebar: &Json) -> Vec<String> {
 }
 
 #[tokio::test]
-async fn lapisan_custom_sidebar() {
+async fn custom_sidebar_layers() {
     let Some(mut ctx) = ctx("user_limited@example.com").await else {
-        eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+        eprintln!("KARAT_TEST_SITES is not set, skipped");
         return;
     };
     without_layers(&mut ctx).await;
@@ -298,7 +298,7 @@ async fn lapisan_custom_sidebar() {
     let base_labels = labels(&build);
     assert!(base_labels.len() >= 2, "{base_labels:?}");
 
-    // Lapisan milik user lain tidak berlaku: hasil sama dengan tanpa lapisan.
+    // A layer of another user does not apply: the result equals the one without layers.
     insert_layer(
         &mut ctx,
         "s6b-uji-lain",
@@ -311,14 +311,14 @@ async fn lapisan_custom_sidebar() {
     let mut nav = NavCtx::new(&ctx);
     let ms = get_module_sidebars(&mut ctx, &mut nav).await.unwrap();
     assert_same(
-        "user_limited.module_sidebars (lapisan user lain)",
+        "user_limited.module_sidebars (layer of another user)",
         &Json::Object(baseline.clone()),
         &Json::Object(ms),
     );
 
-    // Lapisan user lama yang dikunci modul (tanpa `sidebar`, tanpa anchor): label menang, item pertama disembunyikan
-    // lewat kunci tetap, dan satu tautan URL ditambahkan. Lapisan menyebut satu baris basis, jadi ia susunan utuh
-    // (`layers.py:apply_layer`): baris yang disebut lebih dulu, sisanya di belakang.
+    // An old user layer that is keyed by module (without `sidebar`, without anchor): the label wins, the first item is
+    // hidden by its fixed key, and one URL link is added. The layer names one base row, so it is a complete
+    // arrangement (`layers.py:apply_layer`): the rows it names come first, the rest after them.
     insert_layer(
         &mut ctx,
         "s6b-uji-lapisan",
@@ -362,14 +362,14 @@ async fn lapisan_custom_sidebar() {
     assert_eq!(got["customized"], json!(1));
     let mut expected = vec!["Situs S6b".to_owned()];
     expected.extend_from_slice(&base_labels[1..]);
-    assert_eq!(labels(got), expected, "kunci {first_key}");
+    assert_eq!(labels(got), expected, "key {first_key}");
     ctx.db.rollback_and_chain().await.unwrap();
 }
 
 #[tokio::test]
-async fn item_type_aturan_custom_d4() {
+async fn item_type_custom_rule_d4() {
     let Some(mut ctx) = ctx("Administrator").await else {
-        eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+        eprintln!("KARAT_TEST_SITES is not set, skipped");
         return;
     };
     without_layers(&mut ctx).await;
@@ -387,7 +387,7 @@ async fn item_type_aturan_custom_d4() {
     ctx.db.rollback_and_chain().await.unwrap();
 }
 
-/// Pernyataan `tests/data/boot-nav-variants.sql` (satu per baris, tanpa komentar `--`).
+/// The statements of `tests/data/boot-nav-variants.sql` (one per line, without `--` comments).
 fn variant_statements() -> Vec<String> {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/data/boot-nav-variants.sql");
     let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
@@ -399,17 +399,17 @@ fn variant_statements() -> Vec<String> {
 }
 
 #[tokio::test]
-async fn varian_sama_dengan_rekaman_oracle() {
-    // Rekaman `boot-nav-variants-record.sh`: SQL varian dijalankan di transaksi oracle yang di-rollback. Di sini SQL
-    // yang sama dijalankan di transaksi uji, lalu di-rollback juga.
+async fn variants_match_oracle_recording() {
+    // Recording of `boot-nav-variants-record.sh`: the variant SQL ran in an oracle transaction that was rolled back.
+    // Here the same SQL runs in the test transaction, which is rolled back too.
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/data/boot-nav-variants.json");
     let recorded: Json = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
     let statements = variant_statements();
     assert!(statements.len() >= 10, "{statements:?}");
-    // Rekaman varian memuat tiga user pertama (tanpa user_perm2).
+    // The variant recording holds the first three users (without user_perm2).
     for &(file, user) in &USERS[..3] {
         let Some(mut ctx) = ctx(user).await else {
-            eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+            eprintln!("KARAT_TEST_SITES is not set, skipped");
             return;
         };
         let expected = &recorded["users"][file];
@@ -420,13 +420,13 @@ async fn varian_sama_dengan_rekaman_oracle() {
         let mut nav = NavCtx::new(&ctx);
         let ms = get_module_sidebars(&mut ctx, &mut nav).await.unwrap();
         assert_same(
-            &format!("varian.{file}.module_sidebars"),
+            &format!("variant.{file}.module_sidebars"),
             &expected["module_sidebars"],
             &Json::Object(ms.clone()),
         );
         let em = build_entity_module_map(&mut ctx, &ms).await.unwrap();
         assert_same(
-            &format!("varian.{file}.entity_module"),
+            &format!("variant.{file}.entity_module"),
             &expected["entity_module"],
             &Json::Object(em.clone()),
         );
@@ -435,14 +435,14 @@ async fn varian_sama_dengan_rekaman_oracle() {
             .await
             .unwrap();
         assert_same(
-            &format!("varian.{file}.canonical_shell"),
+            &format!("variant.{file}.canonical_shell"),
             &expected["canonical_shell"],
             &canonical_json(&canonical),
         );
         assert_eq!(
             json!(home),
             expected["home_shell"],
-            "varian.{file}.home_shell"
+            "variant.{file}.home_shell"
         );
         ctx.db.rollback_and_chain().await.unwrap();
     }

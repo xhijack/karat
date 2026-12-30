@@ -1,45 +1,46 @@
-//! Validasi CONNECT namespace site, port `realtime/middlewares/authenticate.js:authenticate_with_frappe` (server
-//! Node yang dijalankan oracle) dengan urutan dan teks penolakan yang sama. Pemeriksaan `Origin` mengikuti
-//! `frappe/realtime/auth.py:_validate_origin` (server Python upstream): hanya bila header ada, karena tanpa nginx
-//! handshake polling same-origin dari browser tidak membawa `Origin` (docs/m1/misc-realtime.md §6.10, DEV-13).
+//! Validation of CONNECT to a site namespace, a port of `realtime/middlewares/authenticate.js:authenticate_with_frappe`
+//! (the Node server that the oracle runs) with the same order and rejection texts. The `Origin` check follows
+//! `frappe/realtime/auth.py:_validate_origin` (the upstream Python server): only when the header is present, because
+//! without nginx a same-origin polling handshake from a browser carries no `Origin` (docs/m1/misc-realtime.md §6.10,
+//! DEV-13).
 //!
-//! Semua fungsi di sini murni atas header handshake (`socket.request.headers`), tanpa DB.
+//! All functions here are pure over the handshake headers (`socket.request.headers`), without a DB.
 
 use http::HeaderMap;
 use http::header::{AUTHORIZATION, COOKIE, HOST, ORIGIN};
 
-/// Alasan penolakan CONNECT. Teks `Display` dikirim ke client sebagai `44/<ns>,{"message":"<teks>"}` dan
-/// harus persis sama dengan `authenticate.js`.
+/// Reason for rejecting a CONNECT. The `Display` text is sent to the client as `44/<ns>,{"message":"<text>"}` and
+/// must be exactly the same as in `authenticate.js`.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ConnectReject {
-    /// Namespace bukan `/<site>` hasil resolusi site request handshake.
+    /// The namespace is not `/<site>` as resolved from the handshake request.
     #[error("Invalid namespace")]
     InvalidNamespace,
-    /// Hostname `Origin` berbeda dengan hostname `Host`, atau `Host` tidak ada.
+    /// The hostname of `Origin` differs from the hostname of `Host`, or there is no `Host`.
     #[error("Invalid origin")]
     InvalidOrigin,
-    /// Tanpa `Cookie` dan tanpa `Authorization`.
+    /// No `Cookie` and no `Authorization`.
     #[error("Missing cookie and authorization header. Either one needed for authentication.")]
     MissingCredentials,
-    /// Cookie ada tetapi tanpa `sid`, dan tanpa `Authorization`.
+    /// There is a cookie but no `sid`, and no `Authorization`.
     #[error("No authentication method used. Use cookie or authorization header.")]
     NoAuthMethod,
-    /// Lookup identitas gagal (`frappe_request(get_user_info)` melempar di Node).
+    /// The identity lookup failed (`frappe_request(get_user_info)` throws in Node).
     #[error("Unauthorized: {0}")]
     Unauthorized(String),
 }
 
-/// Kredensial yang diteruskan ke lookup identitas (`socket.frappe_request`): `Authorization` menang atas cookie.
+/// Credentials passed on to the identity lookup (`socket.frappe_request`): `Authorization` wins over the cookie.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Credential {
-    /// Nilai cookie `sid` (sudah di-decode seperti paket `cookie` npm).
+    /// Value of the cookie `sid` (already decoded like the npm package `cookie`).
     Sid(String),
-    /// Header `Authorization` apa adanya.
+    /// The `Authorization` header as it is.
     Authorization(String),
 }
 
-/// `realtime/utils.js:get_hostname`: buang `skema://` (ambil segmen ke-3 dari split `/`), lalu potong di `:`
-/// pertama. Host IPv6 (`[::1]:8021` menjadi `[`) tidak ditiru khusus, sama dengan Node.
+/// `realtime/utils.js:get_hostname`: drop `scheme://` (take the 3rd segment of the split on `/`), then cut at the first
+/// `:`. IPv6 hosts (`[::1]:8021` becomes `[`) are not treated specially, the same as Node.
 pub fn get_hostname(url: &str) -> &str {
     let host = if url.contains("://") {
         url.split('/').nth(2).unwrap_or("")
@@ -52,8 +53,8 @@ pub fn get_hostname(url: &str) -> &str {
     }
 }
 
-/// Langkah 1 `authenticate_with_frappe`: `namespace.slice(1) != get_site_name(socket)`. `site` None berarti
-/// site request handshake tidak dikenal Karat.
+/// Step 1 of `authenticate_with_frappe`: `namespace.slice(1) != get_site_name(socket)`. `site` None means
+/// that Karat does not know the site of the handshake request.
 pub fn validate_namespace(namespace: &str, site: Option<&str>) -> Result<(), ConnectReject> {
     let ns = namespace.strip_prefix('/').unwrap_or(namespace);
     match site {
@@ -69,7 +70,7 @@ fn header<'a>(headers: &'a HeaderMap, name: &http::HeaderName) -> Option<&'a str
         .filter(|v| !v.is_empty())
 }
 
-/// Langkah 2: `frappe/realtime/auth.py:_validate_origin`. `Host` wajib; `Origin` hanya dibandingkan bila ada.
+/// Step 2: `frappe/realtime/auth.py:_validate_origin`. `Host` is required; `Origin` is only compared when present.
 pub fn validate_origin(headers: &HeaderMap) -> Result<(), ConnectReject> {
     let Some(host) = header(headers, &HOST) else {
         return Err(ConnectReject::InvalidOrigin);
@@ -82,7 +83,7 @@ pub fn validate_origin(headers: &HeaderMap) -> Result<(), ConnectReject> {
     }
 }
 
-/// Langkah 3 dan 4: cookie atau `Authorization`, lalu `cookies.sid`.
+/// Steps 3 and 4: a cookie or `Authorization`, then `cookies.sid`.
 pub fn read_credentials(headers: &HeaderMap) -> Result<Credential, ConnectReject> {
     let cookie_header = headers
         .get_all(COOKIE)
@@ -103,8 +104,9 @@ pub fn read_credentials(headers: &HeaderMap) -> Result<Credential, ConnectReject
     }
 }
 
-/// `cookie.parse(header)[name]` (paket `cookie` npm): pasangan dipisah `;`, kemunculan pertama menang, nilai
-/// di-trim, tanda kutip pembungkus dibuang, lalu `decodeURIComponent` bila ada `%` (gagal: nilai mentah).
+/// `cookie.parse(header)[name]` (npm package `cookie`): pairs are separated by `;`, the first occurrence wins, values
+/// are trimmed, enclosing quotes are dropped, then `decodeURIComponent` when there is a `%` (on failure: the raw
+/// value).
 pub fn cookie_value(header: &str, name: &str) -> Option<String> {
     for pair in header.split(';') {
         let Some((key, value)) = pair.split_once('=') else {
@@ -122,7 +124,7 @@ pub fn cookie_value(header: &str, name: &str) -> Option<String> {
     None
 }
 
-/// `decodeURIComponent`: None bila escape tidak valid atau hasilnya bukan UTF-8 (Node melempar `URIError`).
+/// `decodeURIComponent`: None when an escape is invalid or the result is not UTF-8 (Node throws `URIError`).
 fn decode_uri_component(s: &str) -> Option<String> {
     if !s.contains('%') {
         return Some(s.to_owned());
@@ -159,7 +161,7 @@ mod tests {
     }
 
     #[test]
-    fn hostname_seperti_utils_js() {
+    fn hostname_matches_utils_js() {
         assert_eq!(get_hostname("karat.localhost:8021"), "karat.localhost");
         assert_eq!(
             get_hostname("http://karat.localhost:8021"),
@@ -172,7 +174,7 @@ mod tests {
     }
 
     #[test]
-    fn namespace_harus_site() {
+    fn namespace_must_be_site() {
         assert_eq!(
             validate_namespace("/karat.localhost", Some("karat.localhost")),
             Ok(())
@@ -192,13 +194,13 @@ mod tests {
     }
 
     #[test]
-    fn origin_hanya_dicek_bila_ada() {
-        // Handshake polling same-origin dari browser: tanpa Origin.
+    fn origin_only_checked_when_present() {
+        // Same-origin polling handshake from a browser: no Origin.
         assert_eq!(
             validate_origin(&headers(&[("host", "karat.localhost:8021")])),
             Ok(())
         );
-        // Upgrade websocket: Origin berport, hostname sama.
+        // Websocket upgrade: Origin with a port, same hostname.
         assert_eq!(
             validate_origin(&headers(&[
                 ("host", "karat.localhost:8021"),
@@ -220,7 +222,7 @@ mod tests {
     }
 
     #[test]
-    fn kredensial_dengan_pesan_oracle() {
+    fn credentials_with_oracle_messages() {
         assert_eq!(
             read_credentials(&headers(&[])),
             Err(ConnectReject::MissingCredentials)
@@ -258,7 +260,7 @@ mod tests {
     }
 
     #[test]
-    fn parse_cookie_seperti_npm() {
+    fn parse_cookie_matches_npm() {
         assert_eq!(cookie_value("sid=a; sid=b", "sid").as_deref(), Some("a"));
         assert_eq!(cookie_value(" sid = \"x\" ", "sid").as_deref(), Some("x"));
         assert_eq!(cookie_value("sid=a%20b", "sid").as_deref(), Some("a b"));
@@ -271,7 +273,7 @@ mod tests {
     }
 
     #[test]
-    fn teks_penolakan_persis_authenticate_js() {
+    fn rejection_text_equals_authenticate_js() {
         assert_eq!(
             ConnectReject::MissingCredentials.to_string(),
             "Missing cookie and authorization header. Either one needed for authentication."

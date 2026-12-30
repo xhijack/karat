@@ -1,32 +1,32 @@
-//! Dekorator `@rate_limit` (FR-AUTH-7, M5-D14): `frappe/rate_limiter.py:rate_limit` (104-191).
+//! The `@rate_limit` decorator (FR-AUTH-7, M5-D14): `frappe/rate_limiter.py:rate_limit` (104-191).
 //!
-//! Upstream membungkus fungsi whitelisted dua lapis: `whitelist` memasang `validate_argument_types` di luar
-//! (`frappe/__init__.py:whitelist.innerfn` 463-482), sehingga validasi tipe pydantic (`FrappeTypeError` 417) berjalan
-//! **sebelum** counter, sedangkan binding CPython (`TypeError` argumen hilang atau ganda, 500) terjadi di dalam
-//! `rate_limit.wrapper` saat `fn(*args, **kwargs)`, **sesudah** counter naik. Karat memecah
-//! [`MethodSpec::call_bind`] dengan urutan yang sama ([`bind_checked`]): [`MethodSpec::prepare_call`] (fase 1),
-//! [`check`], lalu [`MethodSpec::finish_call`] (fase 2).
+//! Upstream wraps a whitelisted function in two layers: `whitelist` puts `validate_argument_types` on the outside
+//! (`frappe/__init__.py:whitelist.innerfn` 463-482), so pydantic type validation (`FrappeTypeError` 417) runs
+//! **before** the counter, while CPython's binding (`TypeError` for missing or duplicate arguments, 500) happens inside
+//! `rate_limit.wrapper` at `fn(*args, **kwargs)`, **after** the counter is raised. Karat splits
+//! [`MethodSpec::call_bind`] in the same order ([`bind_checked`]): [`MethodSpec::prepare_call`] (phase 1),
+//! [`check`], then [`MethodSpec::finish_call`] (phase 2).
 //!
-//! Counter: `SET <db>|rl:<counter>:<identity>:<seconds> 0 EX seconds NX` lalu `INCRBY 1`; nilai > limit menulis
-//! `Retry-After = max(TTL, 1)` ke `frappe.local.response_headers` dan melempar `RateLimitExceededError` 429. Counter
-//! tetap naik pada request yang ditolak. Galat Redis tidak ditelan (perintah redis-py mentah, bukan `RedisWrapper`).
+//! Counter: `SET <db>|rl:<counter>:<identity>:<seconds> 0 EX seconds NX`, then `INCRBY 1`; a value > limit writes
+//! `Retry-After = max(TTL, 1)` to `frappe.local.response_headers` and throws `RateLimitExceededError` 429. The counter
+//! is still raised by rejected requests. Redis errors are not swallowed (raw redis-py commands, not `RedisWrapper`).
 //!
-//! `frappe.call` di dalam proses (`api::Dispatcher`, mis. `search_widget` dengan `query` method ber-`@rate_limit`)
-//! memakai [`call_checked`]: wrapper `rate_limit` adalah bagian fungsi itu sendiri, jadi counter juga naik di sana
-//! selama `frappe.request` ada (job dan CLI tanpa request dilewati). Untuk spec ber-`@rate_limit`, argumen posisional
-//! tidak divalidasi tipenya dan kelebihannya baru menjadi `TypeError` sesudah counter (lihat
-//! [`MethodSpec::prepare_call`]).
+//! An in-process `frappe.call` (`api::Dispatcher`, e.g. `search_widget` with a `query` method that has `@rate_limit`)
+//! uses [`call_checked`]: the `rate_limit` wrapper is part of the function itself, so the counter is raised there too
+//! as long as there is a `frappe.request` (jobs and the CLI without a request are skipped). For a spec with
+//! `@rate_limit`, the types of positional arguments are not validated and surplus ones only become a `TypeError` after
+//! the counter (see [`MethodSpec::prepare_call`]).
 
 use crate::registry::{Args, Limit, MethodSpec, RateLimit};
 use karat_core::{Ctx, ExcType, FrappeError, FrappeResult, GUEST};
 use serde_json::{Map, Value as Json};
 
-/// Pesan `frappe.throw` saat kuota habis (`rate_limiter.py` 186-189).
+/// The `frappe.throw` message when the quota is used up (`rate_limiter.py` 186-189).
 pub const RATE_LIMIT_MESSAGE: &str =
     "You hit the rate limit because of too many requests. Please try after sometime.";
 
-/// `frappe.call` ber-`@rate_limit` dari HTTP: fase 1 binding (`get_newargs`, `transform_parameter_types`), cek
-/// [`check`] bila spec memakai `@rate_limit`, lalu fase 2 (binding CPython). Tanpa `@rate_limit` sama dengan
+/// `frappe.call` with `@rate_limit` from HTTP: phase 1 of the binding (`get_newargs`, `transform_parameter_types`), the
+/// [`check`] if the spec uses `@rate_limit`, then phase 2 (CPython binding). Without `@rate_limit` the same as
 /// [`MethodSpec::bind`].
 pub async fn bind_checked(ctx: &mut Ctx, spec: &MethodSpec) -> FrappeResult<Args> {
     let prepared = spec.prepare_call(Vec::new(), &ctx.form_dict)?;
@@ -36,9 +36,9 @@ pub async fn bind_checked(ctx: &mut Ctx, spec: &MethodSpec) -> FrappeResult<Args
     spec.finish_call(prepared)
 }
 
-/// `frappe.call(fn, *args, **kwargs)` di dalam proses (`frappe/__init__.py:call`, dipakai `api::Dispatcher`):
-/// `get_newargs` dan `validate_argument_types` ([`MethodSpec::prepare_call`]), `rate_limit.wrapper` ([`check`]) bila
-/// spec memakai `@rate_limit`, lalu binding CPython ([`MethodSpec::finish_call`]). Tanpa `@rate_limit` sama dengan
+/// In-process `frappe.call(fn, *args, **kwargs)` (`frappe/__init__.py:call`, used by `api::Dispatcher`):
+/// `get_newargs` and `validate_argument_types` ([`MethodSpec::prepare_call`]), `rate_limit.wrapper` ([`check`]) if
+/// the spec uses `@rate_limit`, then CPython binding ([`MethodSpec::finish_call`]). Without `@rate_limit` the same as
 /// [`MethodSpec::call_bind`].
 pub async fn call_checked(
     ctx: &mut Ctx,
@@ -53,7 +53,7 @@ pub async fn call_checked(
     spec.finish_call(prepared)
 }
 
-/// Badan `rate_limit.wrapper` sebelum `fn(*args, **kwargs)` (`rate_limiter.py` 150-189).
+/// The body of `rate_limit.wrapper` before `fn(*args, **kwargs)` (`rate_limiter.py` 150-189).
 pub async fn check(ctx: &mut Ctx, spec: &MethodSpec, rl: &RateLimit) -> FrappeResult<()> {
     // `if not frappe.request or (methods != "ALL" and frappe.request.method and method.upper() not in methods)`.
     if ctx.request.is_none() {
@@ -65,7 +65,7 @@ pub async fn check(ctx: &mut Ctx, spec: &MethodSpec, rl: &RateLimit) -> FrappeRe
             return Ok(());
         }
     }
-    // `_limit = limit() if callable(limit) else limit` dievaluasi sebelum identitas.
+    // `_limit = limit() if callable(limit) else limit` is evaluated before the identity.
     let limit = match rl.limit {
         Limit::Fixed(n) => n,
         Limit::Dynamic(f) => f(ctx).await?,
@@ -75,7 +75,7 @@ pub async fn check(ctx: &mut Ctx, spec: &MethodSpec, rl: &RateLimit) -> FrappeRe
         Some(e) => e.to_owned(),
         None => format!("{}.{}", spec.py_module, spec.py_name),
     };
-    // `make_key(f"rl:{counter}:{identity}") + f":{seconds}"` (seconds bukan callable di semua pemakai Karat).
+    // `make_key(f"rl:{counter}:{identity}") + f":{seconds}"` (seconds is not callable for any user in Karat).
     let key = format!("rl:{counter}:{identity}:{}", rl.seconds);
     let cache = ctx.site.cache.clone();
     cache.raw_set_nx_ex(&key, "0", rl.seconds).await?;
@@ -92,12 +92,12 @@ pub async fn check(ctx: &mut Ctx, spec: &MethodSpec, rl: &RateLimit) -> FrappeRe
     Ok(())
 }
 
-/// `value > _limit` (counter Redis bertanda; limit `u64`).
+/// `value > _limit` (the Redis counter is signed; the limit is `u64`).
 fn exceeds(value: i64, limit: u64) -> bool {
     u64::try_from(value).is_ok_and(|v| v > limit)
 }
 
-/// Identitas counter (`rate_limiter.py` 158-180).
+/// The counter identity (`rate_limiter.py` 158-180).
 fn identity(ctx: &mut Ctx, rl: &RateLimit) -> FrappeResult<String> {
     let ip = if rl.ip_based {
         ctx.request_ip.clone()
@@ -129,7 +129,7 @@ fn identity(ctx: &mut Ctx, rl: &RateLimit) -> FrappeResult<String> {
         if let Some(uk) = user_key.as_ref()
             && rl.ip_based
         {
-            // `":".join([ip, user_key])`: anggota bukan str -> TypeError.
+            // `":".join([ip, user_key])`: a member that is not a str -> TypeError.
             let ip = ip.clone().ok_or_else(|| join_error(0, "NoneType"))?;
             let Json::String(uk) = uk else {
                 return Err(join_error(1, type_name(uk)));
@@ -163,7 +163,7 @@ fn join_error(index: usize, ty: &str) -> FrappeError {
     )
 }
 
-/// `type(value).__name__` untuk nilai JSON.
+/// `type(value).__name__` for a JSON value.
 fn type_name(v: &Json) -> &'static str {
     match v {
         Json::Null => "NoneType",
@@ -176,7 +176,7 @@ fn type_name(v: &Json) -> &'static str {
     }
 }
 
-/// `str(value)` untuk bagian kunci counter (kunci internal Karat; hanya perlu deterministik dan membedakan nilai).
+/// `str(value)` for the counter key (a key internal to Karat; it only has to be deterministic and tell values apart).
 fn py_str(v: &Json) -> String {
     match v {
         Json::String(s) => s.clone(),
@@ -196,10 +196,11 @@ mod tests {
     use serde_json::{Map, json};
     use std::sync::Arc;
 
-    /// Aturan A9 (K-M5-9) di jalur gagal (usulan G3-fix-b, review G3 bagian 4.5): saat di-drop, juga ketika uji panik
-    /// sebelum pembersihan biasanya, penjaga menghapus semua kunci `<prefix>|*` di Redis `url` (pola penjaga `Work`
-    /// di `karat-cli/tests/backup_restore.rs`). Klien Redis baru di thread dan runtime sendiri: klien uji terikat ke
-    /// runtime uji, dan runtime `current_thread` itu tertahan sampai drop ini selesai.
+    /// Rule A9 (K-M5-9) on the failure path (proposal G3-fix-b, review G3 section 4.5): on drop, also when the test
+    /// panics before its normal cleanup, the guard deletes all keys `<prefix>|*` in the Redis `url` (the pattern of the
+    /// guard `Work` in `karat-cli/tests/backup_restore.rs`). A new Redis client on its own thread and runtime: the
+    /// test's client is bound to the test runtime, and that `current_thread` runtime is held up until this drop is
+    /// done.
     pub(crate) struct A9Keys {
         url: String,
         prefix: String,
@@ -233,21 +234,24 @@ mod tests {
             })
             .join();
             if !matches!(done, Ok(Ok(_))) {
-                eprintln!("A9: kunci Redis {}|* tidak terhapus: {done:?}", self.prefix);
+                eprintln!(
+                    "A9: Redis keys {}|* were not deleted: {done:?}",
+                    self.prefix
+                );
             }
         }
     }
 
-    /// Uji negatif A9 (usulan G3-fix-b): uji yang panik sesudah menulis kunci berprefiks acak tidak meninggalkan
-    /// kuncinya di Redis Karat bersama bila memegang [`A9Keys`]; tanpa penjaga kuncinya tertinggal (bukti uji ini
-    /// menangkap jalur gagal). Panik terjadi di dalam runtime `current_thread`, sama dengan `#[tokio::test]`.
+    /// Negative test for A9 (proposal G3-fix-b): a test that panics after it wrote keys with a random prefix leaves no
+    /// keys in the shared Karat Redis if it holds [`A9Keys`]; without the guard the keys stay behind (proof that this
+    /// test catches the failure path). The panic happens inside a `current_thread` runtime, same as `#[tokio::test]`.
     #[test]
-    fn a9_penjaga_membuang_kunci_saat_uji_panik() {
+    fn a9_guard_drops_keys_when_test_panics() {
         let Some(url) = std::env::var("KARAT_TEST_REDIS")
             .ok()
             .filter(|u| !u.is_empty())
         else {
-            eprintln!("KARAT_TEST_REDIS tidak diset, uji A9 dilewati");
+            eprintln!("KARAT_TEST_REDIS is not set, A9 test skipped");
             return;
         };
         let on_runtime = |url: String, prefix: String, guarded: bool, panic: bool| {
@@ -263,7 +267,7 @@ mod tests {
                     let cache = karat_core::cache::SiteCache::new(backend, &prefix);
                     if panic {
                         assert!(cache.raw_set_nx_ex("a9", "1", 300).await.unwrap());
-                        panic!("panik sengaja sebelum pembersihan biasa (uji A9)");
+                        panic!("deliberate panic before the normal cleanup (A9 test)");
                     }
                     cache
                         .backend()
@@ -282,7 +286,7 @@ mod tests {
                 u8::from(guarded)
             );
             let died = on_runtime(url.clone(), prefix.clone(), guarded, true);
-            assert!(died.is_err(), "uji tiruan harus panik");
+            assert!(died.is_err(), "the mock test must panic");
             let left = on_runtime(url.clone(), prefix.clone(), false, false).unwrap();
             assert_eq!(left, usize::from(!guarded), "guarded={guarded}");
             drop(A9Keys::new(&url, &prefix));
@@ -338,10 +342,10 @@ mod tests {
         }
     }
 
-    /// Bukti oracle `docs/m5/auth.md` 3.4: kuota 3, request ke-4 dan ke-5 ditolak 429 dengan `Retry-After`, counter
-    /// tetap naik pada request yang ditolak (nilai 5).
+    /// Oracle evidence `docs/m5/auth.md` 3.4: quota 3, the 4th and 5th request are rejected with 429 and `Retry-After`,
+    /// the counter is still raised by rejected requests (value 5).
     #[tokio::test]
-    async fn kuota_dan_retry_after() {
+    async fn quota_and_retry_after() {
         let s = site();
         let sp = spec(rl(3));
         let rl = sp.rate_limit.unwrap();
@@ -370,14 +374,15 @@ mod tests {
         let key = "rl:x.y.f:203.0.113.80:3600";
         assert_eq!(s.cache.raw_get(key).await.unwrap().as_deref(), Some("5"));
         assert_eq!(s.cache.raw_ttl(key).await.unwrap(), 3600);
-        // IP lain: counter sendiri.
+        // Another IP: its own counter.
         let mut c = ctx(&s, "POST", Some("203.0.113.81"));
         assert!(check(&mut c, &sp, &rl).await.is_ok());
     }
 
-    /// Validasi tipe sebelum counter (tidak menaikkan), argumen wajib yang hilang sesudah counter (naik, lalu 429).
+    /// Type validation comes before the counter (not raised), a missing required argument after the counter (raised,
+    /// then 429).
     #[tokio::test]
-    async fn urutan_tipe_counter_argumen() {
+    async fn type_counter_argument_order() {
         let s = site();
         let sp = spec(rl(2));
         let mut c = ctx(&s, "POST", Some("10.0.0.1"));
@@ -401,7 +406,7 @@ mod tests {
         c.form_dict = form(json!({"email": "a@b.c"}));
         let e = bind_checked(&mut c, &sp).await.err().unwrap();
         assert_eq!(e.exc, ExcType::RateLimitExceededError);
-        // Spec tanpa `@rate_limit`: bind biasa tanpa counter.
+        // A spec without `@rate_limit`: a normal bind without a counter.
         let plain =
             MethodSpec::new("x.y.g", noop).params(&[Param::required("email", ParamType::Str)]);
         let mut c = ctx(&s, "POST", Some("10.0.0.1"));
@@ -413,12 +418,12 @@ mod tests {
         );
     }
 
-    /// `frappe.call` di dalam proses ([`call_checked`], `api::Dispatcher`): bentuk panggilan `search_widget` (enam
-    /// argumen posisional) ke fungsi ber-`@rate_limit` menaikkan counter lalu `TypeError` binding, sampai 429;
-    /// argumen posisional tidak divalidasi tipenya (`rate_limit.wrapper` `co_argcount` 0), kwargs divalidasi sebelum
-    /// counter; tanpa request (job) tidak menghitung.
+    /// In-process `frappe.call` ([`call_checked`], `api::Dispatcher`): the call shape of `search_widget` (six
+    /// positional arguments) to a function with `@rate_limit` raises the counter and then gives a binding `TypeError`,
+    /// until 429; the types of positional arguments are not validated (`rate_limit.wrapper` has `co_argcount` 0),
+    /// kwargs are validated before the counter; without a request (job) nothing is counted.
     #[tokio::test]
-    async fn frappe_call_di_dalam_proses() {
+    async fn frappe_call_in_process() {
         let s = site();
         let sp = MethodSpec::new("frappe.www.login.send_login_link", noop)
             .params(&[
@@ -461,7 +466,8 @@ mod tests {
         assert_eq!(e.exc, ExcType::RateLimitExceededError);
         assert_eq!(s.cache.raw_get(key).await.unwrap().as_deref(), Some("3"));
 
-        // Posisional bukan str diteruskan apa adanya; kwarg salah tipe ditolak sebelum counter.
+        // A positional argument that is not a str is passed on as is; a kwarg with a wrong type is rejected before the
+        // counter.
         let mut c = ctx(&s, "POST", Some("10.2.2.3"));
         let a = call_checked(&mut c, &sp, vec![json!(5)], &Map::new())
             .await
@@ -481,7 +487,7 @@ mod tests {
             None
         );
 
-        // Job/CLI (`frappe.request` None): tanpa counter.
+        // Job/CLI (`frappe.request` None): no counter.
         for _ in 0..4 {
             let mut job = Ctx::new(
                 s.clone(),
@@ -505,9 +511,9 @@ mod tests {
         );
     }
 
-    /// `methods` (POST saja), tanpa request (job/CLI), limit callable, `endpoint`.
+    /// `methods` (POST only), no request (job/CLI), callable limit, `endpoint`.
     #[tokio::test]
-    async fn methods_tanpa_request_callable_endpoint() {
+    async fn methods_without_request_callable_endpoint() {
         let s = site();
         let post_only = RateLimit {
             methods: Some(&["POST"]),
@@ -515,7 +521,10 @@ mod tests {
         };
         let sp = spec(post_only);
         let mut c = ctx(&s, "GET", Some("10.0.0.2"));
-        assert!(check(&mut c, &sp, &post_only).await.is_ok(), "GET dilewati");
+        assert!(
+            check(&mut c, &sp, &post_only).await.is_ok(),
+            "GET is skipped"
+        );
         let mut c = ctx(&s, "POST", Some("10.0.0.2"));
         assert!(
             check(&mut c, &sp, &post_only).await.is_err(),
@@ -529,7 +538,7 @@ mod tests {
         );
         assert!(
             check(&mut job, &sp, &post_only).await.is_ok(),
-            "tanpa request"
+            "without a request"
         );
 
         fn dyn_limit<'a>(ctx: &'a mut Ctx) -> BoxFuture<'a, Result<u64, FrappeError>> {
@@ -545,7 +554,7 @@ mod tests {
         assert!(check(&mut c, &sp, &dynamic).await.is_ok());
         let mut c = ctx(&s, "POST", Some("10.0.0.3"));
         assert!(check(&mut c, &sp, &dynamic).await.is_err(), "Guest limit 1");
-        // Kunci IP sama: Administrator masih lolos sesudah kuota Guest habis (auth.md jebakan 8).
+        // The same IP key: Administrator still passes after the Guest quota is used up (auth.md pitfall 8).
         let mut c = ctx(&s, "POST", Some("10.0.0.3"));
         c.user = "Administrator".into();
         assert!(check(&mut c, &sp, &dynamic).await.is_ok());
@@ -559,9 +568,9 @@ mod tests {
         );
     }
 
-    /// Matriks identitas (`key`, `ip_based`, `user_based`).
+    /// The identity matrix (`key`, `ip_based`, `user_based`).
     #[tokio::test]
-    async fn matriks_identitas() {
+    async fn identity_matrix() {
         let s = site();
         let mut c = ctx(&s, "POST", Some("10.1.1.1"));
         c.form_dict = form(json!({"usr": "u@x", "n": 5}));
@@ -604,7 +613,7 @@ mod tests {
             ..rl(1)
         };
         assert_eq!(id(&mut c, user_key).unwrap(), "u@example.com:u@x");
-        // Tanpa IP dan tanpa key: ValidationError.
+        // Without an IP and without a key: ValidationError.
         let mut c = ctx(&s, "POST", None);
         let e = id(&mut c, rl(1)).err().unwrap();
         assert_eq!(e.exc, ExcType::ValidationError);
@@ -616,14 +625,14 @@ mod tests {
         assert_eq!(id(&mut c, ub).unwrap(), "Guest");
     }
 
-    /// Redis Karat nyata (`KARAT_TEST_REDIS`): perintah mentah dan dua `Ctx` (dua proses) berbagi counter.
+    /// The real Karat Redis (`KARAT_TEST_REDIS`): raw commands, and two `Ctx` (two processes) share the counter.
     #[tokio::test]
-    async fn redis_nyata_dua_ctx_berbagi_counter() {
+    async fn real_redis_two_ctx_share_counter() {
         let Some(url) = std::env::var("KARAT_TEST_REDIS")
             .ok()
             .filter(|u| !u.is_empty())
         else {
-            eprintln!("KARAT_TEST_REDIS tidak diset, uji Redis dilewati");
+            eprintln!("KARAT_TEST_REDIS is not set, Redis test skipped");
             return;
         };
         let db = format!("karat_test_rl_{}", std::process::id());

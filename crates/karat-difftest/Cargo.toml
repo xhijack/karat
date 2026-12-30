@@ -1,6 +1,6 @@
 [package]
 name = "karat-difftest"
-description = "Harness pembanding dengan oracle"
+description = "Comparison harness against the oracle"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -10,8 +10,8 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
-# M3 S3 (docs/m3/plan.md, H2/H7): `session::hash_sid` untuk masker `<SID_HASH>` dan `crypto::fernet_decrypt` untuk
-# `db_check.decrypt` (`__Auth.password`), supaya harness memakai port yang sama dengan Karat.
+# M3 S3 (docs/m3/plan.md, H2/H7): `session::hash_sid` for the `<SID_HASH>` mask and `crypto::fernet_decrypt` for
+# `db_check.decrypt` (`__Auth.password`), so that the harness uses the same port as Karat.
 karat-auth = { path = "../karat-auth" }
 anyhow.workspace = true
 bytes = "1"
@@ -21,11 +21,11 @@ http-body-util = "0.1"
 hyper = { version = "1", features = ["client", "http1"] }
 hyper-util = { version = "0.1", features = ["tokio"] }
 indexmap = { workspace = true, features = ["serde"] }
-# M2-D15: mode `--property` (tahap S10).
+# M2-D15: the `--property` mode (stage S10).
 proptest.workspace = true
 regex = "1"
 serde.workspace = true
-# preserve_order: urutan key respons dibandingkan persis (D-11).
+# preserve_order: the key order of responses is compared exactly (D-11).
 serde_json = { workspace = true, features = ["preserve_order"] }
 serde_yaml_ng.workspace = true
 sqlx.workspace = true

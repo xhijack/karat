@@ -1,0 +1,57 @@
+# A custom DocType with `has_web_view` that already has a `route` field
+# (`core/doctype/doctype/doctype.py:DocType.validate_website`): `is_published_field` must be an existing field, and an
+# accepted save clears the website cache. Karat answers D-4 up front (S-DOC-23, website cache and routes), so this
+# scenario is above the gate until that part is ported. `has_web_view` without `route` is rejected the same way on both
+# sides, see `doctype_level_errors`.
+name: write/doctype/web_view
+as: Administrator
+milestone: M7
+isolation: reset
+ddl: true
+db_diff: auto
+headers:
+  Accept: "application/json"
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+  Origin: "${origin}"
+steps:
+  - name: unknown is_published_field
+    request:
+      method: POST
+      path: "/api/method/frappe.client.insert"
+      json:
+        doc:
+          doctype: DocType
+          name: KT6 Web
+          module: Karat Fixtures V4
+          custom: 1
+          naming_rule: Random
+          autoname: hash
+          has_web_view: 1
+          is_published_field: tidak_ada
+          fields:
+            - { fieldname: route, label: Route, fieldtype: Data }
+            - { fieldname: title, label: Title, fieldtype: Data }
+    expect_same: [status, headers.content-type, body]
+
+  - name: web view accepted
+    request:
+      method: POST
+      path: "/api/method/frappe.client.insert"
+      json:
+        doc:
+          doctype: DocType
+          name: KT6 Web
+          module: Karat Fixtures V4
+          custom: 1
+          naming_rule: Random
+          autoname: hash
+          has_web_view: 1
+          is_published_field: terbit
+          fields:
+            - { fieldname: route, label: Route, fieldtype: Data }
+            - { fieldname: terbit, label: Terbit, fieldtype: Check }
+    expect_same: [status, headers.content-type, body]
+    db_check:
+      - { table: tabDocType, where: "name = 'KT6 Web'" }
+      - { table: tabDocField, where: "parent = 'KT6 Web'" }

@@ -1,7 +1,8 @@
-# Counter seri ikut rollback (FR-DOC-7, FR-DOC-8; tahap S7). Penamaan (`getseries`, INSERT/UPDATE `tabSeries`) terjadi
-# sebelum `_validate`, jadi insert yang gagal mandatory sudah memakai nomor; `frappe.db.rollback` di handler error
-# mengembalikannya, dan insert berikutnya mendapat nomor yang sama. Pesan mandatory memuat nama yang sempat dibentuk
-# (`model/base_document.py: _validate_mandatory`, "[KT Series, <name>]: title"). Kunci `E2E-${uniq}-` baru.
+# The series counter is part of the rollback (FR-DOC-7, FR-DOC-8; stage S7). The naming (`getseries`, INSERT/UPDATE
+# `tabSeries`) happens before `_validate`, so an insert that fails on mandatory has already used a number;
+# `frappe.db.rollback` in the error handler gives it back, and the next insert gets the same number. The mandatory
+# message holds the name that was built (`model/base_document.py: _validate_mandatory`, "[KT Series, <name>]: title").
+# The key `E2E-${uniq}-` is new.
 name: write/naming/series_rollback
 as: Administrator
 milestone: M3
@@ -13,7 +14,7 @@ vars:
   key: "E2E-${uniq}-RB-"
   t: "e2e-${uniq}-serrb"
 steps:
-  - name: insert tanpa title gagal setelah penamaan
+  - name: insert without title fails after naming
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -31,7 +32,7 @@ steps:
     db_check:
       - { table: tabSeries, where: "name = '${key}'" }
 
-  - name: insert sukses memakai nomor yang sama
+  - name: successful insert uses the same number
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs

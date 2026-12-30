@@ -1,7 +1,8 @@
-# `Document.validate_higher_perm_levels` untuk dokumen lama (FR-DOC-4; tahap M3 S9). KT Simple `secret_note`
-# permlevel 1: KT User punya read tetapi bukan write di permlevel 1, jadi nilai kiriman user_limited diganti nilai
-# dokumen lama (`reset_values_if_no_permlevel_access`, `ref_doc = self.get_latest()`); field permlevel 0 tetap
-# berubah. Administrator tidak terkena. Langkah token ditaruh terakhir: respons token menulis cookie Guest ke jar. Respons `savedocs` memuat `secret_note` (KT User boleh membacanya).
+# `Document.validate_higher_perm_levels` for an existing document (FR-DOC-4; stage M3 S9). KT Simple `secret_note`
+# permlevel 1: KT User has read but not write at permlevel 1, so the value sent by user_limited is replaced with the
+# value of the old document (`reset_values_if_no_permlevel_access`, `ref_doc = self.get_latest()`); permlevel 0 fields
+# still change. Administrator is not affected. The token steps come last: a token response writes a Guest cookie to the
+# jar. The `savedocs` response holds `secret_note` (KT User may read it).
 name: write/perm/permlevel
 as: Administrator
 milestone: M3
@@ -12,7 +13,7 @@ headers:
   X-Frappe-CMD: ""
   X-Requested-With: XMLHttpRequest
 steps:
-  - name: Administrator insert dengan secret_note
+  - name: Administrator insert with secret_note
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -33,14 +34,14 @@ steps:
       c: body.docs[0].creation
       m: body.docs[0].modified
 
-  - name: Administrator membaca dokumen
+  - name: Administrator reads the document
     request:
       method: GET
       path: /api/method/frappe.desk.form.load.getdoc
       query: { doctype: KT Simple, name: "${n}" }
     expect_same: [status, body.docs]
 
-  - name: user_limited ubah title dan secret_note
+  - name: user_limited changes title and secret_note
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -64,7 +65,7 @@ steps:
     db_check:
       - { table: tabKT Simple, where: "name = '${n}'" }
 
-  - name: user_limited mengosongkan secret_note juga direset
+  - name: user_limited emptying secret_note is also reset
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs

@@ -1,0 +1,19 @@
+# Desk boot before the setup wizard is complete (`boot.py:get_bootinfo` 56-58 and `add_home_page`): `setup_wizard_url`,
+# `setup_wizard_requires`, and `home_page` = `setup-wizard`. The `unordered` options are the same as in www/desk_boot.
+# `boot.py` 181 copies `developer_mode` and `socketio_port` from the site config, so the config of both sites must be
+# the same: OE writes `developer_mode` 0, and `socketio_port` only exists after `oracle-sandbox.sh socketio`.
+name: newsite/desk_boot
+as: Administrator
+site: fresh
+milestone: M6
+headers:
+  Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"
+steps:
+  - name: fresh boot
+    request: { method: GET, path: /desk }
+    expect_same: [status, headers.content-type, headers.x-page-name, headers.set-cookie, cookies, boot.$keys, boot.user.$keys, boot.sysdefaults.$keys, boot.docs.$len, boot]
+    unordered: &sets [boot.user.can_select, boot.user.can_create, boot.user.can_write, boot.user.can_read, boot.user.can_submit, boot.user.can_cancel, boot.user.can_delete, boot.user.can_get_report, boot.user.allow_modules, boot.user.all_read, boot.user.can_search, boot.user.in_create, boot.user.can_export, boot.user.can_import, boot.user.can_print, boot.user.can_email, boot.user.permitted_modules, boot.single_types, boot.desktop_icon_urls.frappe.subtle, boot.desktop_icon_urls.frappe.solid]
+  - name: boot from cache
+    request: { method: GET, path: /desk/setup-wizard }
+    expect_same: [status, headers.x-page-name, boot]
+    unordered: *sets

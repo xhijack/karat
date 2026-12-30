@@ -1,0 +1,159 @@
+# The order of method resolution with a Server Script API (M6 S6, FR-API-3, U11; `handler.py:execute_cmd` 70-79,
+# `api/v2.py: handle_rpc_call` 32-49): `override_whitelisted_methods` first, then the script map by the name that
+# RESULTS from the override, and only then `get_attr`. So a script with the name of the override target answers 403
+# `ServerScriptNotEnabled` through both names, a script with the original name of the override is never found, and a
+# script with the name of an ordinary method shadows that method. The v2 form `/api/v2/method/<DocType>/<method>` builds
+# the controller module name first, so overrides and scripts apply to it too.
+name: write/sdk/server_script_order
+as: Administrator
+milestone: M6
+isolation: reset
+oracle: oe
+headers:
+  Accept: application/json
+seed:
+  - table: tabServer Script
+    values:
+      name: s06-tujuan
+      creation: "2026-12-22 13:30:00.000000"
+      modified: "2026-12-22 13:30:00.000000"
+      modified_by: Administrator
+      owner: Administrator
+      docstatus: 0
+      idx: 0
+      script_type: API
+      reference_doctype: null
+      event_frequency: All
+      cron_format: null
+      doctype_event: Before Insert
+      api_method: frappe.core.api.file.get_max_file_size
+      allow_guest: 1
+      module: null
+      disabled: 0
+      script: 'pass'
+      enable_rate_limit: 0
+      rate_limit_count: 5
+      rate_limit_seconds: 86400
+  - table: tabServer Script
+    values:
+      name: s06-asal
+      creation: "2026-12-22 13:30:00.000000"
+      modified: "2026-12-22 13:30:00.000000"
+      modified_by: Administrator
+      owner: Administrator
+      docstatus: 0
+      idx: 0
+      script_type: API
+      reference_doctype: null
+      event_frequency: All
+      cron_format: null
+      doctype_event: Before Insert
+      api_method: frappe.core.doctype.file.file.get_files_in_folder
+      allow_guest: 1
+      module: null
+      disabled: 0
+      script: 'pass'
+      enable_rate_limit: 0
+      rate_limit_count: 5
+      rate_limit_seconds: 86400
+  - table: tabServer Script
+    values:
+      name: s06-biasa
+      creation: "2026-12-22 13:30:00.000000"
+      modified: "2026-12-22 13:30:00.000000"
+      modified_by: Administrator
+      owner: Administrator
+      docstatus: 0
+      idx: 0
+      script_type: API
+      reference_doctype: null
+      event_frequency: All
+      cron_format: null
+      doctype_event: Before Insert
+      api_method: frappe.client.get_count
+      allow_guest: 1
+      module: null
+      disabled: 0
+      script: 'pass'
+      enable_rate_limit: 0
+      rate_limit_count: 5
+      rate_limit_seconds: 86400
+steps:
+  - name: script named after the override target, called by the original name
+    request:
+      method: GET
+      path: /api/method/frappe.core.doctype.file.file.get_max_file_size
+    expect_same: [status, body]
+
+  - name: script named after the override target, called by the original name v2
+    request:
+      method: GET
+      path: /api/v2/method/frappe.core.doctype.file.file.get_max_file_size
+    expect_same: [status, body]
+
+  - name: script named after the override target, called by the target name
+    request:
+      method: GET
+      path: /api/method/frappe.core.api.file.get_max_file_size
+    expect_same: [status, body]
+
+  - name: script named after the override target, DocType form v2
+    request:
+      method: GET
+      path: /api/v2/method/File/get_max_file_size
+    expect_same: [status, body]
+
+  - name: script named after the override target, Guest
+    request:
+      method: GET
+      path: /api/method/frappe.core.doctype.file.file.get_max_file_size
+      headers: { Cookie: "" }
+    expect_same: [status, body]
+
+  - name: script named after the override source is not found
+    request:
+      method: GET
+      path: /api/method/frappe.core.doctype.file.file.get_files_in_folder
+      query: { folder: Home }
+    expect_same: [status, body]
+
+  - name: script named after the override source is not found v2
+    request:
+      method: GET
+      path: /api/v2/method/frappe.core.doctype.file.file.get_files_in_folder
+      query: { folder: Home }
+    expect_same: [status, body]
+
+  - name: its target name still works too
+    request:
+      method: GET
+      path: /api/method/frappe.core.api.file.get_files_in_folder
+      query: { folder: Home }
+    expect_same: [status, body]
+
+  - name: script shadows a normal method
+    request:
+      method: GET
+      path: /api/method/frappe.client.get_count
+      query: { doctype: KT Simple }
+    expect_same: [status, body]
+
+  - name: script shadows a normal method v2
+    request:
+      method: GET
+      path: /api/v2/method/frappe.client.get_count
+      query: { doctype: KT Simple }
+    expect_same: [status, body]
+
+  - name: override without a script
+    request:
+      method: GET
+      path: /api/method/frappe.core.doctype.file.file.get_files_by_search_text
+      query: { text: kt4 }
+    expect_same: [status, body]
+
+  - name: method without a script
+    request:
+      method: GET
+      path: /api/method/frappe.auth.get_logged_user
+    expect_same: [status, body]

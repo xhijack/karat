@@ -1,17 +1,17 @@
-# Pembangkit fixture `dbutil.oracle.json`: hasil utilitas `frappe.db` oracle (database/database.py:get_value,
-# get_values, get_values_from_single, get_singles_dict, get_single_value, exists, count, a_row_exists) atas
-# snapshot v3, dibandingkan `tests/dbutil_db.rs` dengan `karat_db::query::dbutil` atas DB pribadi yang dipulihkan
-# dari snapshot yang sama (FR-DB-6, FR-DB-7, tahap M2 S7).
+# Generator of the fixture `dbutil.oracle.json`: results of the oracle's `frappe.db` utilities (database/database.py:
+# get_value, get_values, get_values_from_single, get_singles_dict, get_single_value, exists, count, a_row_exists) on
+# snapshot v3, which `tests/dbutil_db.rs` compares with `karat_db::query::dbutil` on a private DB restored from the
+# same snapshot (FR-DB-6, FR-DB-7, stage M2 S7).
 #
-# Setiap kasus: {"fn", "args", "res" | "err"}. Nilai diberi tag tipe Python (`{"int": 1}`, `{"float": 1.5}`,
+# Each case: {"fn", "args", "res" | "err"}. Values are tagged with the Python type (`{"int": 1}`, `{"float": 1.5}`,
 # `{"date": "..."}`, `{"datetime": "..."}`, `{"timedelta_us": n}`, `{"dict": [[k, v], ...]}`, `{"list": [...]}`
-# untuk list dan tuple, str apa adanya, None = null). Error: `{"exc": type(e).__name__, "msg": str(e)}` dengan
-# nama DB oracle diganti `<db>`.
+# for lists and tuples, str as is, None = null). Errors: `{"exc": type(e).__name__, "msg": str(e)}` with the name of
+# the oracle DB replaced by `<db>`.
 #
-# Nol tulis: hanya SELECT; `frappe.client_cache.set_value`, `frappe.cache.set_value`, `frappe.cache.hset`
-# dijadikan no-op, `value_cache` dikosongkan per kasus, lalu rollback.
+# No writes: only SELECT; `frappe.client_cache.set_value`, `frappe.cache.set_value`, `frappe.cache.hset` are made
+# no-ops, `value_cache` is emptied for each case, and then a rollback.
 #
-# Jalankan dari root repo:
+# Run it from the repo root:
 #
 #   docker compose -p karat-oracle cp crates/karat-meta/tests/data/gen_dbutil_oracle.py backend:/tmp/gen_dbutil_oracle.py
 #   printf 'exec(open("/tmp/gen_dbutil_oracle.py").read(), {})\n' | docker compose -p karat-oracle exec -T \
@@ -83,8 +83,8 @@ def gvs(**a):
 
 S = "KT Simple"
 SEED = "kt-simple-seed-1"
-# get_value: nama, list field, as_dict, "*", filter list (urutan eksplisit dan meta), filter list kosong, tidak ada,
-# kolom tidak ada (dengan dan tanpa ignore), tabel tidak ada (ignore), DocType tidak sah (ignore).
+# get_value: name, list of fields, as_dict, "*", filter list (explicit order and meta order), empty filter list, missing
+# row, missing column (with and without ignore), missing table (ignore), invalid DocType (ignore).
 gv(doctype=S, filters=SEED, fieldname="title")
 gv(doctype=S, filters=SEED, fieldname=["title", "qty", "rate"])
 gv(doctype=S, filters=SEED, fieldname=["title", "qty"], as_dict=True)
@@ -105,8 +105,8 @@ gv(doctype=S, filters=SEED, fieldname="qty", pluck=True)
 gv(doctype=S, filters=None, fieldname="name")
 gv(doctype="KT Types", filters={"name": ["like", "ktt-00%"]}, fieldname=["name", "posting_dt", "start_time", "pct"], order_by="name asc")
 gv(doctype="DocType", filters="KT Simple", fieldname=["module", "istable"])
-# Single: tanpa filter, list field (tuple), "*" (bug None), "*" as_dict, filter = nama DocType, filter dict (query
-# biasa ke tabKT Single -> 1146).
+# Single: without a filter, list of fields (tuple), "*" (None bug), "*" as_dict, filter = DocType name, filter dict (an
+# ordinary query on tabKT Single -> 1146).
 gv(doctype="KT Single", filters=None, fieldname="company_name")
 gv(doctype="KT Single", filters=None, fieldname=["company_name", "max_items", "nope"])
 gv(doctype="KT Single", filters=None, fieldname=["rate", "start_date"], as_dict=True)
@@ -122,7 +122,7 @@ gvs(doctype=S, filters=SEED, fieldname=["name", "title"], as_dict=True, update={
 gvs(doctype="KT Single", filters=None, fieldname=["company_name"], update={"x": 1}, as_dict=True)
 
 
-# get_values_from_single langsung (dipakai frappe.client.get_value untuk Single).
+# get_values_from_single directly (used by frappe.client.get_value for a Single).
 def gvfs(fields, filters, as_dict=False):
 	run(
 		"get_values_from_single",

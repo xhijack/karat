@@ -1,17 +1,17 @@
-//! Pemrosesan file source untuk `FormMeta`:
+//! Processing of source files for `FormMeta`:
 //!
-//! - `frappe/model/utils/__init__.py:render_include` (`{% include "app/path" %}` di file JS, 5 tingkat);
-//! - `frappe/utils/__init__.py:get_html_format` (include satu tingkat di template HTML);
-//! - `frappe/bundler.py:scrub_html_template` dan `html_to_js_template`.
+//! - `frappe/model/utils/__init__.py:render_include` (`{% include "app/path" %}` in JS files, 5 levels);
+//! - `frappe/utils/__init__.py:get_html_format` (single-level include in HTML templates);
+//! - `frappe/bundler.py:scrub_html_template` and `html_to_js_template`.
 //!
-//! Semua file dibaca lewat [`AppFiles`] (D-3), path keluar dari root app ditolak.
+//! All files are read through [`AppFiles`] (D-3); a path that leaves the app root is rejected.
 
 use crate::error::MetaError;
 use karat_core::AppFiles;
 use regex::Regex;
 use std::sync::LazyLock;
 
-/// `model/utils/__init__.py:INCLUDE_DIRECTIVE_PATTERN` (`{% include\s['"](.*)['"]\s%}`, `.*` serakah).
+/// `model/utils/__init__.py:INCLUDE_DIRECTIVE_PATTERN` (`{% include\s['"](.*)['"]\s%}`, greedy `.*`).
 static JS_INCLUDE: LazyLock<Option<Regex>> =
     LazyLock::new(|| Regex::new(r#"\{% include\s['"](.*)['"]\s%\}"#).ok());
 
@@ -27,7 +27,7 @@ static HTML_COMMENT: LazyLock<Option<Regex>> = LazyLock::new(|| Regex::new(r"(<!
 
 fn re(r: &LazyLock<Option<Regex>>) -> Result<&Regex, MetaError> {
     r.as_ref()
-        .ok_or_else(|| MetaError::Unsupported("regex internal tidak valid".into()))
+        .ok_or_else(|| MetaError::Unsupported("invalid internal regex".into()))
 }
 
 /// `render_include(content)`.
@@ -45,14 +45,15 @@ pub fn render_include(apps: &AppFiles, content: &str) -> Result<String, MetaErro
             return Err(MetaError::InvalidIncludePath(String::new()));
         }
         for path in paths {
-            // `app, app_path = path.split("/", 1)`: tanpa `/` -> ValueError Python.
+            // `app, app_path = path.split("/", 1)`: without `/` -> Python ValueError.
             let Some((app, app_path)) = path.split_once('/') else {
                 return Err(MetaError::Py {
                     exc: karat_core::ExcType::ValueError,
                     message: "not enough values to unpack (expected 2, got 1)".into(),
                 });
             };
-            // `realpath` di bawah root app, selain itu "Security Error". AppFiles menolak `..` dan symlink keluar.
+            // `realpath` below the app root, otherwise "Security Error". AppFiles rejects `..` and symlinks that lead
+            // outside.
             let include = match apps.read_to_string(app, app_path) {
                 Ok(Some(text)) => text,
                 Ok(None) => {
@@ -71,8 +72,8 @@ pub fn render_include(apps: &AppFiles, content: &str) -> Result<String, MetaErro
             } else {
                 include
             };
-            // `re.sub(rf"{{% include\s['"]{path}['"]\s%}}", include.replace("\\", "\\\\"), content)`: path
-            // disisipkan ke pola tanpa escape (seperti upstream), isi pengganti literal.
+            // `re.sub(rf"{{% include\s['"]{path}['"]\s%}}", include.replace("\\", "\\\\"), content)`: the path
+            // is inserted into the pattern without escaping (as upstream), the replacement is literal.
             let pattern = Regex::new(&format!(r#"\{{% include\s['"]{path}['"]\s%\}}"#))
                 .map_err(|e| MetaError::InvalidIncludePath(e.to_string()))?;
             content = pattern
@@ -83,7 +84,7 @@ pub fn render_include(apps: &AppFiles, content: &str) -> Result<String, MetaErro
     Ok(content)
 }
 
-/// `get_html_format(print_path)` untuk file di paket app (`app`, `rel`). `None` bila file tidak ada.
+/// `get_html_format(print_path)` for a file in an app package (`app`, `rel`). `None` when the file does not exist.
 pub fn get_html_format(
     apps: &AppFiles,
     app: &str,
@@ -109,7 +110,7 @@ pub fn get_html_format(
     Ok(Some(html))
 }
 
-/// `scrub_html_template(content)`: spasi beruntun jadi satu spasi, komentar HTML dibuang.
+/// `scrub_html_template(content)`: runs of whitespace become one space, HTML comments are dropped.
 pub fn scrub_html_template(content: &str) -> Result<String, MetaError> {
     let collapsed = re(&WHITESPACE)?.replace_all(content, " ");
     Ok(re(&HTML_COMMENT)?.replace_all(&collapsed, "").into_owned())
@@ -154,7 +155,7 @@ mod tests {
     }
 
     #[test]
-    fn scrub_seperti_bundler() {
+    fn scrub_matches_bundler() {
         assert_eq!(
             scrub_html_template("<div>\n  <!-- c -->\n x</div>").unwrap(),
             "<div>  x</div>"
@@ -162,7 +163,7 @@ mod tests {
     }
 
     #[test]
-    fn include_js_dan_html() {
+    fn include_js_and_html() {
         let (root, apps) = tmp_apps();
         let out = render_include(
             &apps,
@@ -185,7 +186,7 @@ mod tests {
     }
 
     #[test]
-    fn html_format_include_satu_tingkat() {
+    fn html_format_include_one_level() {
         let (root, apps) = tmp_apps();
         let out = get_html_format(&apps, "app1", "page.html", &["app1".to_owned()])
             .unwrap()

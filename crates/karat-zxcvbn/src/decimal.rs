@@ -1,12 +1,13 @@
-//! Subset modul `decimal` CPython yang dipakai zxcvbn-python 4.5.0 (`scoring.py:most_guessable_match_sequence`,
+//! Subset of the CPython module `decimal` that zxcvbn-python 4.5.0 uses (`scoring.py:most_guessable_match_sequence`,
 //! `estimate_guesses`, `repeat_guesses`; `time_estimates.py:estimate_attack_times`, `float_to_decimal`,
 //! `display_time`).
 //!
-//! Konteks bawaan Python (`decimal.DefaultContext`): presisi 28 digit, `ROUND_HALF_EVEN`. Konstruksi dari int dan
-//! float eksak (`Decimal(10**128)`, `Decimal(0.1)` = ekspansi biner penuh); hanya hasil operasi (`*`, `+`, `/`)
-//! yang dibulatkan ke 28 digit, operand tidak (General Decimal Arithmetic). Nilai di sini selalu >= 0, jadi tanda
-//! tidak dimodelkan. Representasi kanonis (koefisien tanpa nol di belakang): perbandingan, `float(Decimal)`
-//! (`float(str(d))`, dibulatkan benar), dan `round(Decimal)` hanya bergantung pada nilai, bukan eksponen ideal.
+//! Python's default context (`decimal.DefaultContext`): precision 28 digits, `ROUND_HALF_EVEN`. Construction from int
+//! and float is exact (`Decimal(10**128)`, `Decimal(0.1)` = the full binary expansion); only results of operations
+//! (`*`, `+`, `/`) are rounded to 28 digits, operands are not (General Decimal Arithmetic). Values here are always >=
+//! 0, so the sign is not modelled. Canonical representation (coefficient without trailing zeros): comparison,
+//! `float(Decimal)` (`float(str(d))`, correctly rounded), and `round(Decimal)` only depend on the value, not on the
+//! ideal exponent.
 
 use std::cmp::Ordering;
 
@@ -14,7 +15,7 @@ const BASE: u64 = 1_000_000_000;
 /// `decimal.DefaultContext.prec`.
 pub const PREC: usize = 28;
 
-/// Bilangan bulat tak bertanda presisi bebas, limb basis 10^9 little-endian tanpa limb nol di ujung.
+/// Unsigned integer of arbitrary precision, limbs in base 10^9, little-endian, without zero limbs at the end.
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
 pub(crate) struct BigU(Vec<u32>);
 
@@ -113,7 +114,7 @@ impl BigU {
         r
     }
 
-    /// `self - o`, syarat `self >= o`.
+    /// `self - o`, requires `self >= o`.
     fn sub(&self, o: &BigU) -> BigU {
         let mut out = Vec::with_capacity(self.0.len());
         let mut borrow = 0i64;
@@ -145,7 +146,7 @@ impl BigU {
         Ordering::Equal
     }
 
-    /// `(self // d, self % d)` untuk `d < 2^32`.
+    /// `(self // d, self % d)` for `d < 2^32`.
     fn divmod_small(&self, d: u64) -> (BigU, u64) {
         let mut q = vec![0u32; self.0.len()];
         let mut rem = 0u64;
@@ -159,7 +160,7 @@ impl BigU {
         (qb, rem)
     }
 
-    /// Jumlah digit desimal (0 untuk nol).
+    /// Number of decimal digits (0 for zero).
     pub(crate) fn digits(&self) -> usize {
         match self.0.last() {
             None => 0,
@@ -201,7 +202,7 @@ impl BigU {
         self.0.first().is_some_and(|l| l % 2 == 1)
     }
 
-    /// Buang nol desimal di belakang; kembalikan jumlahnya.
+    /// Drop trailing decimal zeros; return how many.
     fn strip_trailing_zeros(&mut self) -> usize {
         if self.is_zero() {
             return 0;
@@ -235,7 +236,7 @@ impl BigU {
         }
     }
 
-    /// `floor(self / d)` dan apakah sisanya bukan nol (pembagian panjang desimal; `d` bukan nol).
+    /// `floor(self / d)` and whether the remainder is non-zero (decimal long division; `d` is not zero).
     fn div_rem_flag(&self, d: &BigU) -> (BigU, bool) {
         let digits = self.to_decimal_string();
         let mut rem = BigU::default();
@@ -255,7 +256,7 @@ impl BigU {
     }
 }
 
-/// Nilai `decimal.Decimal` tak negatif: `coef * 10^exp`, kanonis.
+/// A non-negative `decimal.Decimal` value: `coef * 10^exp`, canonical.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Dec {
     coef: BigU,
@@ -274,19 +275,19 @@ impl Dec {
         }
     }
 
-    /// `Decimal(int)` (eksak).
+    /// `Decimal(int)` (exact).
     pub fn from_u64(v: u64) -> Dec {
         Dec::canon(BigU::from_u64(v), 0)
     }
 
-    /// Perkalian eksak dengan int kecil tanpa konteks (membangun `math.factorial(l)` sebagai `Decimal(int)`).
+    /// Exact multiplication by a small int without the context (builds `math.factorial(l)` as `Decimal(int)`).
     pub(crate) fn mul_exact_small(&self, v: u32) -> Dec {
         let mut c = self.coef.clone();
         c.mul_small(u64::from(v));
         Dec::canon(c, self.exp)
     }
 
-    /// `Decimal(10**n)` (eksak).
+    /// `Decimal(10**n)` (exact).
     pub fn pow10(n: u32) -> Dec {
         Dec {
             coef: BigU::from_u64(1),
@@ -294,7 +295,7 @@ impl Dec {
         }
     }
 
-    /// `Decimal(float)` dan `time_estimates.py:float_to_decimal`: ekspansi desimal eksak dari float hingga >= 0.
+    /// `Decimal(float)` and `time_estimates.py:float_to_decimal`: exact decimal expansion of a finite float >= 0.
     pub fn from_f64(f: f64) -> Dec {
         if !f.is_finite() || f <= 0.0 {
             return Dec::from_u64(0);
@@ -332,12 +333,12 @@ impl Dec {
         }
     }
 
-    /// Bulatkan `coef * 10^exp` ke [`PREC`] digit (`ROUND_HALF_EVEN`); `sticky` = ada sisa bukan nol di bawah
-    /// digit terakhir `coef` (pembagian tidak eksak).
+    /// Round `coef * 10^exp` to [`PREC`] digits (`ROUND_HALF_EVEN`); `sticky` = there is a non-zero rest below the
+    /// last digit of `coef` (inexact division).
     fn round(coef: BigU, exp: i64, sticky: bool) -> Dec {
         let d = coef.digits();
         if d <= PREC {
-            debug_assert!(!sticky, "pembagian selalu menghasilkan > PREC digit");
+            debug_assert!(!sticky, "division always yields > PREC digits");
             return Dec::canon(coef, exp);
         }
         let drop = d - PREC;
@@ -354,12 +355,12 @@ impl Dec {
         Dec::canon(q, exp + drop as i64)
     }
 
-    /// `Decimal.__mul__` (dibulatkan ke konteks).
+    /// `Decimal.__mul__` (rounded to the context).
     pub fn mul(&self, o: &Dec) -> Dec {
         Dec::round(self.coef.mul(&o.coef), self.exp + o.exp, false)
     }
 
-    /// `Decimal.__add__` (dibulatkan ke konteks).
+    /// `Decimal.__add__` (rounded to the context).
     pub fn add(&self, o: &Dec) -> Dec {
         if self.coef.is_zero() {
             return Dec::round(o.coef.clone(), o.exp, false);
@@ -373,7 +374,7 @@ impl Dec {
         Dec::round(a.add(&b), m, false)
     }
 
-    /// `Decimal.__truediv__` (dibulatkan ke konteks); pembagi bukan nol.
+    /// `Decimal.__truediv__` (rounded to the context); the divisor is not zero.
     pub fn div(&self, o: &Dec) -> Dec {
         if self.coef.is_zero() || o.coef.is_zero() {
             return Dec::from_u64(0);
@@ -386,12 +387,12 @@ impl Dec {
         Dec::round(q, self.exp - o.exp - shift, sticky)
     }
 
-    /// Eksponen tersesuaikan (posisi digit paling signifikan).
+    /// Adjusted exponent (position of the most significant digit).
     fn adjusted(&self) -> i64 {
         self.exp + self.coef.digits() as i64 - 1
     }
 
-    /// Perbandingan nilai eksak (`Decimal.__lt__` dkk., juga terhadap int dan float).
+    /// Exact value comparison (`Decimal.__lt__` and the like, also against int and float).
     pub fn cmp_value(&self, o: &Dec) -> Ordering {
         match (self.coef.is_zero(), o.coef.is_zero()) {
             (true, true) => return Ordering::Equal,
@@ -409,15 +410,15 @@ impl Dec {
         a.cmp(&b)
     }
 
-    /// `float(Decimal)` = `float(str(d))`: dibulatkan benar.
+    /// `float(Decimal)` = `float(str(d))`: correctly rounded.
     pub fn to_f64(&self) -> f64 {
         format!("{}e{}", self.coef.to_decimal_string(), self.exp)
             .parse::<f64>()
             .unwrap_or(f64::INFINITY)
     }
 
-    /// `round(Decimal)` tanpa `ndigits` = `int(self._rescale(0, ROUND_HALF_EVEN))`; dipakai `display_time` untuk
-    /// nilai < 100.
+    /// `round(Decimal)` without `ndigits` = `int(self._rescale(0, ROUND_HALF_EVEN))`; used by `display_time` for
+    /// values < 100.
     pub fn round_half_even(&self) -> u64 {
         if self.exp >= 0 {
             let v = self.coef.mul_pow10(self.exp as usize);
@@ -436,7 +437,7 @@ impl Dec {
         q.to_decimal_string().parse().unwrap_or(u64::MAX)
     }
 
-    /// Teks ilmiah untuk diagnosis (`<coef>E<exp>`).
+    /// Scientific text for diagnosis (`<coef>E<exp>`).
     pub fn to_sci(&self) -> String {
         format!("{}E{}", self.coef.to_decimal_string(), self.exp)
     }
@@ -448,7 +449,7 @@ mod tests {
     use super::*;
 
     fn d(s: &str) -> Dec {
-        // "<digits>" atau "<digits>e<exp>"
+        // "<digits>" or "<digits>e<exp>"
         let (c, e) = s.split_once('e').unwrap_or((s, "0"));
         let mut coef = BigU::default();
         for b in c.bytes() {
@@ -459,7 +460,7 @@ mod tests {
     }
 
     #[test]
-    fn biguint_dasar() {
+    fn biguint_basics() {
         let a = BigU::from_u64(999_999_999_999);
         let b = BigU::from_u64(1_000_000_007);
         assert_eq!(a.mul(&b).to_decimal_string(), "1000000006998999999993");
@@ -477,7 +478,7 @@ mod tests {
 
     /// `Decimal(0.1)` = 0.1000000000000000055511151231257827021181583404541015625 (CPython).
     #[test]
-    fn dari_float_eksak() {
+    fn from_float_exact() {
         assert_eq!(
             Dec::from_f64(0.1).to_sci(),
             "1000000000000000055511151231257827021181583404541015625E-55"
@@ -487,9 +488,9 @@ mod tests {
         assert_eq!(Dec::from_f64(1.5).to_sci(), "15E-1");
     }
 
-    /// Nilai pembanding dari CPython 3.14 (`decimal`, konteks bawaan).
+    /// Reference values from CPython 3.14 (`decimal`, default context).
     #[test]
-    fn operasi_konteks_28() {
+    fn context_28_operations() {
         // Decimal(716) / float_to_decimal(100/3600) = Decimal('25776.00000000000143085543414')
         let q = Dec::from_u64(716).div(&Dec::from_f64(100.0 / 3600.0));
         assert_eq!(q.to_sci(), "2577600000000000143085543414E-23");
@@ -499,18 +500,18 @@ mod tests {
             Dec::from_u64(2).div(&Dec::from_u64(3)).to_sci(),
             "6666666666666666666666666667E-28"
         );
-        // pembulatan half-even pada perkalian: 12345678901234567890123456785 (29 digit) -> ...678 (genap)
+        // half-even rounding in multiplication: 12345678901234567890123456785 (29 digits) -> ...678 (even)
         let x = d("2469135780246913578024691357").mul(&d("5"));
         assert_eq!(x.to_sci(), "1234567890123456789012345678E1");
         let y = d("2469135780246913578024691359").mul(&d("5"));
         assert_eq!(y.to_sci(), "123456789012345678901234568E2");
-        // penjumlahan dengan int jauh lebih kecil
+        // addition with a much smaller int
         assert_eq!(d("1e100").add(&d("1")).to_sci(), "1E100");
         assert_eq!(d("123").add(&d("1e4")).to_sci(), "10123E0");
     }
 
     #[test]
-    fn banding_dan_bulat() {
+    fn compare_and_round() {
         assert_eq!(d("1005").cmp_value(&d("1004999e-3")), Ordering::Greater);
         assert_eq!(d("1e3").cmp_value(&d("1000")), Ordering::Equal);
         assert_eq!(d("25e-1").round_half_even(), 2);

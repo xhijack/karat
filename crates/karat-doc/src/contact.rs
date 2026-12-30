@@ -1,26 +1,29 @@
-//! Controller Contact `Ported` sempit (M5 S17, M5-D12; ADR 0004 varian D+): `frappe/contacts/doctype/contact/contact.py`
-//! `autoname` dan `validate` (manifest: dua hook itu saja), method dokumen `add_email`/`add_phone`, dan job User
-//! `create_contact` (`frappe/core/doctype/user/user.py` 1626-1689) beserta `get_contact_name` (contact.py 480-486).
+//! Narrow `Ported` Contact controller (M5 S17, M5-D12; ADR 0004 variant D+):
+//! `frappe/contacts/doctype/contact/contact.py` `autoname` and `validate` (manifest: only those two hooks), the
+//! document methods `add_email`/`add_phone`, and the User job `create_contact` (`frappe/core/doctype/user/user.py`
+//! 1626-1689) with `get_contact_name` (contact.py 480-486).
 //!
-//! `validate_primary_contact` mengunci dokumen tertaut (`FOR UPDATE`, urutan stabil) lalu mencabut
-//! `is_primary_contact` Contact lain yang berbagi tautan; `set_link_title` memuat dokumen tertaut lewat
-//! [`crate::load::get_doc`] dan `get_title()` (`Meta.get_title_field`).
+//! `validate_primary_contact` locks the linked documents (`FOR UPDATE`, stable order), then removes
+//! `is_primary_contact` from other Contacts that share a link; `set_link_title` loads the linked document through
+//! [`crate::load::get_doc`] and `get_title()` (`Meta.get_title_field`).
 
 use crate::controller::{ControllerRegistry, DocController, Event};
 use crate::{DocState, pyval};
+use karat_core::pystr::{PyInt, cint_str_big};
 use karat_core::{BoxFuture, Ctx, Document, ExcType, FrappeError, FrappeResult, Value};
+use karat_perm::HasPerm;
 use serde_json::{Map, Value as Json};
 use std::sync::Arc;
 
 pub const DOCTYPE: &str = "Contact";
 
-/// Event yang diklaim (manifest Contact: `autoname`, `validate`).
+/// Claimed events (Contact manifest: `autoname`, `validate`).
 pub const EVENTS: &[Event] = &[Event::Autoname, Event::Validate];
 
 /// Controller Contact.
 pub struct ContactController;
 
-/// Daftarkan Contact `Ported` di registri bawaan.
+/// Register Contact as `Ported` in the built-in registry.
 pub fn register(reg: &mut ControllerRegistry) {
     reg.port(DOCTYPE, Arc::new(ContactController));
 }
@@ -42,7 +45,7 @@ impl DocController for ContactController {
                 Event::Validate => validate(ctx, st).await?,
                 _ => {
                     return Err(FrappeError::internal(format!(
-                        "ContactController tidak mengklaim {}",
+                        "ContactController does not claim {}",
                         ev.as_str()
                     )));
                 }
@@ -60,8 +63,8 @@ fn text(v: Option<&Value>) -> Option<String> {
     }
 }
 
-/// `get_full_name(first, middle, last, company)` (contact.py 514-524): `" ".join(filter(None, [cstr(f).strip() ...]))`,
-/// lalu `company` bila kosong.
+/// `get_full_name(first, middle, last, company)` (contact.py 514-524):
+/// `" ".join(filter(None, [cstr(f).strip() ...]))`, then `company` when empty.
 pub fn get_full_name(
     first: Option<&Value>,
     middle: Option<&Value>,
@@ -91,7 +94,7 @@ fn own_full_name(doc: &Document) -> String {
     )
 }
 
-/// `re.escape` Python 3.7+ (`_special_chars_map`: `()[]{}?*+-|^$\.&~#` spasi dan whitespace ASCII).
+/// Python 3.7+ `re.escape` (`_special_chars_map`: `()[]{}?*+-|^$\.&~#`, space, and ASCII whitespace).
 pub fn py_re_escape(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for c in s.chars() {
@@ -103,7 +106,7 @@ pub fn py_re_escape(s: &str) -> String {
     out
 }
 
-async fn exists_name(ctx: &mut Ctx, doctype: &str, name: &str) -> FrappeResult<bool> {
+pub(crate) async fn exists_name(ctx: &mut Ctx, doctype: &str, name: &str) -> FrappeResult<bool> {
     let sql = format!(
         "SELECT `name` FROM {} WHERE `name` = ? LIMIT 1",
         karat_db::quote_ident(&karat_db::table_name(doctype))
@@ -113,7 +116,8 @@ async fn exists_name(ctx: &mut Ctx, doctype: &str, name: &str) -> FrappeResult<b
         .is_empty())
 }
 
-/// `append_number_if_name_exists(doctype, value)` (`model/naming.py` 531-558) untuk `fieldname="name"`, `separator="-"`.
+/// `append_number_if_name_exists(doctype, value)` (`model/naming.py` 531-558) for `fieldname="name"`,
+/// `separator="-"`.
 pub async fn append_number_if_name_exists(
     ctx: &mut Ctx,
     doctype: &str,
@@ -128,24 +132,27 @@ pub async fn append_number_if_name_exists(
         karat_db::quote_ident(&karat_db::table_name(doctype))
     );
     let last = karat_db::sql(&mut ctx.db, &sql, &[Value::Str(regex)]).await?;
+    // `cint(...) + 1` on an unbounded Python int: an existing suffix may be larger than i64.
     let mut count = match last.first().and_then(|r| r.get("name")) {
         Some(v) => {
             let s = pyval::cstr(v);
-            let tail = s.rsplit_once('-').map_or("", |(_, t)| t).to_owned();
-            crate::num::cint(&Value::Str(tail)).saturating_add(1)
+            cint_str_big(s.rsplit_once('-').map_or("", |(_, t)| t)).plus_one()
         }
-        None => 1,
+        None => PyInt::Small(1),
     };
-    while exists_name(ctx, doctype, &format!("{value}-{count}")).await? {
-        count = count.saturating_add(1);
+    loop {
+        let name = format!("{value}-{}", count.text());
+        if !exists_name(ctx, doctype, &name).await? {
+            return Ok(name);
+        }
+        count = count.plus_one();
     }
-    Ok(format!("{value}-{count}"))
 }
 
-/// `autoname` (54-63): nama = `_get_full_name()`, ditambah `-<link_name>` tautan pertama, lalu
-/// `append_number_if_name_exists` bila sudah ada. Dipanggil `naming::set_new_name_with_autoname` di posisi upstream
-/// (sesudah Document Naming Rule, hanya bila nama masih kosong; K-M5-45 b); `validate_name` dan nama baris child
-/// dikerjakan penamaan umum sesudahnya.
+/// `autoname` (54-63): name = `_get_full_name()`, plus `-<link_name>` of the first link, then
+/// `append_number_if_name_exists` when it already exists. Called by `naming::set_new_name_with_autoname` at the
+/// upstream position (after Document Naming Rule, only when the name is still empty; K-M5-45 b); `validate_name`
+/// and the names of child rows are handled by the general naming afterwards.
 async fn autoname(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
     let mut name = own_full_name(&st.doc);
     if let Some(link) = st.doc.children.get("links").and_then(|rows| rows.first()) {
@@ -233,7 +240,7 @@ fn set_primary_email(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
     Ok(())
 }
 
-/// `set_primary(fieldname)` (193-219) untuk `phone` dan `mobile_no`.
+/// `set_primary(fieldname)` (193-219) for `phone` and `mobile_no`.
 fn set_primary(ctx: &mut Ctx, st: &mut DocState, fieldname: &str) -> FrappeResult<()> {
     let phones = rows(st, "phone_nos");
     if phones.is_empty() {
@@ -264,7 +271,7 @@ fn set_primary(ctx: &mut Ctx, st: &mut DocState, fieldname: &str) -> FrappeResul
     Ok(())
 }
 
-/// `set_user` (130-132): tanpa `user` dan dengan `email_id` -> `frappe.db.get_value("User", {"email": email_id})`.
+/// `set_user` (130-132): without `user` and with `email_id` -> `frappe.db.get_value("User", {"email": email_id})`.
 async fn set_user(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
     if st.doc.get("user").is_some_and(pyval::truthy) {
         return Ok(());
@@ -286,9 +293,18 @@ async fn set_user(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
     Ok(())
 }
 
-/// `set_link_title(doc)` (`contacts/address_and_contact.py` 197-204): judul dokumen tertaut (`get_title()`), atau
-/// `link_name` bila judulnya kosong.
-async fn set_link_title(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
+/// May change document `name` while `st` (same DocType) is being saved.
+pub(crate) async fn may_write(ctx: &mut Ctx, st: &DocState, name: &str) -> FrappeResult<bool> {
+    if st.flags.ignore_permissions {
+        return Ok(true);
+    }
+    let perm = HasPerm::new(&st.doc.doctype, "write").name(name).quiet();
+    karat_perm::has_permission(ctx, perm).await
+}
+
+/// `set_link_title(doc)` (`contacts/address_and_contact.py` 197-204): the title of the linked document
+/// (`get_title()`) for a user who may read it; otherwise, or when the title is empty, `link_name`.
+pub(crate) async fn set_link_title(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
     let n = rows(st, "links").len();
     for i in 0..n {
         let (doctype, name) = {
@@ -302,8 +318,13 @@ async fn set_link_title(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
         let Some(loaded) = crate::load::get_doc(ctx, &doctype, &name_s, false).await? else {
             return Err(crate::load::not_found(ctx, &doctype, &name_s));
         };
-        let title_field = loaded.metas.parent.title_field();
-        let title = loaded.doc.get(&title_field).cloned().unwrap_or(Value::Null);
+        let perm = HasPerm::new(&doctype, "read").doc(&loaded.doc).quiet();
+        let title = if karat_perm::has_permission(ctx, perm).await? {
+            let title_field = loaded.metas.parent.title_field();
+            loaded.doc.get(&title_field).cloned().unwrap_or(Value::Null)
+        } else {
+            name.clone()
+        };
         if let Some(row) = st.doc.children.get_mut("links").and_then(|r| r.get_mut(i)) {
             let current = row.get("link_title").cloned().unwrap_or(Value::Null);
             if !pyval::py_eq(&current, &title) {
@@ -315,9 +336,9 @@ async fn set_link_title(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
     Ok(())
 }
 
-/// `deduplicate_dynamic_links(doc)` (`core/doctype/dynamic_link/dynamic_link.py` 32-44): tautan ganda
-/// `(link_doctype, link_name)` -> tabel `links` dibangun ulang hanya dengan dua kolom itu.
-fn deduplicate_dynamic_links(st: &mut DocState) -> FrappeResult<()> {
+/// `deduplicate_dynamic_links(doc)` (`core/doctype/dynamic_link/dynamic_link.py` 32-44): duplicate links
+/// `(link_doctype, link_name)` -> the `links` table is rebuilt with only those two columns.
+pub(crate) fn deduplicate_dynamic_links(st: &mut DocState) -> FrappeResult<()> {
     let mut seen: Vec<(Value, Value)> = Vec::new();
     let mut duplicate = false;
     for row in rows(st, "links") {
@@ -351,9 +372,10 @@ fn deduplicate_dynamic_links(st: &mut DocState) -> FrappeResult<()> {
     Ok(())
 }
 
-/// `validate_primary_contact` (80-128): `is_primary_contact` dengan tautan -> kunci dokumen tertaut per DocType
-/// (urut nama DocType lalu nama, `FOR UPDATE`), lalu Contact primer lain yang berbagi tautan diset
-/// `is_primary_contact = 0` (`frappe.db.set_value` dengan filter `name in (...)`).
+/// `validate_primary_contact` (80-128): `is_primary_contact` with links -> lock the linked documents per DocType
+/// (ordered by DocType name, then name, `FOR UPDATE`), then other primary Contacts that share a link are set to
+/// `is_primary_contact = 0` (`frappe.db.set_value` with filter `name in (...)`). If the user may not write one of
+/// them, all of them stay and the flag on this contact is dropped instead.
 async fn validate_primary_contact(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
     if !st.doc.get("is_primary_contact").is_some_and(pyval::truthy) {
         return Ok(());
@@ -403,7 +425,13 @@ async fn validate_primary_contact(ctx: &mut Ctx, st: &mut DocState) -> FrappeRes
     if names.is_empty() {
         return Ok(());
     }
-    // `frappe.db.set_value("Contact", {"name": ["in", ...]}, "is_primary_contact", 0)`: `modified` ikut diperbarui.
+    for name in &names {
+        if !may_write(ctx, st, &pyval::cstr(name)).await? {
+            st.doc.set("is_primary_contact", Value::Int(0));
+            return Ok(());
+        }
+    }
+    // `frappe.db.set_value("Contact", {"name": ["in", ...]}, "is_primary_contact", 0)`: `modified` is updated too.
     let marks = vec!["?"; names.len()].join(", ");
     let now = crate::defaults::now_str(ctx)?;
     let mut p = vec![Value::Str(now), Value::from(ctx.user.as_str())];
@@ -420,8 +448,8 @@ async fn validate_primary_contact(ctx: &mut Ctx, st: &mut DocState) -> FrappeRes
     Ok(())
 }
 
-/// `get_contact_name(email_id)` (480-486): `parent` Contact Email (`parenttype` Contact) pertama yang dokumen
-/// Contact-nya ada.
+/// `get_contact_name(email_id)` (480-486): `parent` of the first Contact Email (`parenttype` Contact) whose Contact
+/// document exists.
 pub async fn get_contact_name(ctx: &mut Ctx, email_id: &Value) -> FrappeResult<Option<String>> {
     let parents = karat_db::sql(
         &mut ctx.db,
@@ -439,7 +467,7 @@ pub async fn get_contact_name(ctx: &mut Ctx, email_id: &Value) -> FrappeResult<O
     Ok(None)
 }
 
-/// `frappe.db.exists(child, {field: value, "parent": self.name})`; `parent` None menjadi `IS NULL`.
+/// `frappe.db.exists(child, {field: value, "parent": self.name})`; a `parent` of None becomes `IS NULL`.
 async fn child_exists(
     ctx: &mut Ctx,
     child: &str,
@@ -462,7 +490,7 @@ async fn child_exists(
     Ok(!karat_db::sql(&mut ctx.db, &sql, &params).await?.is_empty())
 }
 
-/// `add_email(email_id, is_primary=0)` (153-158) tanpa `autosave`.
+/// `add_email(email_id, is_primary=0)` (153-158) without `autosave`.
 pub async fn add_email(
     ctx: &mut Ctx,
     st: &mut DocState,
@@ -485,7 +513,7 @@ pub async fn add_email(
     Ok(())
 }
 
-/// `add_phone(phone, is_primary_phone=0, is_primary_mobile_no=0)` (160-170) tanpa `autosave`.
+/// `add_phone(phone, is_primary_phone=0, is_primary_mobile_no=0)` (160-170) without `autosave`.
 pub async fn add_phone(
     ctx: &mut Ctx,
     st: &mut DocState,
@@ -516,8 +544,8 @@ pub async fn add_phone(
     Ok(())
 }
 
-/// `create_contact(user, ignore_links=False, ignore_mandatory=False)` (`user.py` 1626-1689). `user` adalah field User
-/// yang dikirim `on_update` (`crate::user::update::CONTACT_FIELDS`).
+/// `create_contact(user, ignore_links=False, ignore_mandatory=False)` (`user.py` 1626-1689). `user` holds the User
+/// fields that `on_update` sends (`crate::user::update::CONTACT_FIELDS`).
 pub async fn create_contact(
     ctx: &mut Ctx,
     user: &Map<String, Json>,
@@ -558,7 +586,7 @@ pub async fn create_contact(
             }
             .await;
             match res {
-                // `except frappe.DuplicateEntryError: pass` (galat `db_insert` tanpa msgprint).
+                // `except frappe.DuplicateEntryError: pass` (a `db_insert` error without msgprint).
                 Err(e) if e.exc == ExcType::DuplicateEntryError => Ok(()),
                 other => other,
             }
@@ -610,7 +638,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn nama_lengkap_seperti_get_full_name() {
+    fn full_name_like_get_full_name() {
         let v = |s: &str| Value::from(s);
         assert_eq!(
             get_full_name(Some(&v(" Ana ")), None, Some(&v("Bui")), None),
@@ -624,14 +652,14 @@ mod tests {
     }
 
     #[test]
-    fn re_escape_seperti_python() {
+    fn re_escape_like_python() {
         assert_eq!(py_re_escape("a.b-c d"), "a\\.b\\-c\\ d");
         assert_eq!(py_re_escape("x@y_z"), "x@y_z");
         assert_eq!(py_re_escape("(1)+[2]"), "\\(1\\)\\+\\[2\\]");
     }
 
     #[test]
-    fn registri_mengklaim_autoname_dan_validate() {
+    fn registry_claims_autoname_and_validate() {
         let mut reg = ControllerRegistry::default();
         register(&mut reg);
         assert_eq!(ContactController.events(), EVENTS);

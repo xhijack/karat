@@ -1,9 +1,10 @@
-# Jalur form Role v16 (role.js): frappe.client.set_value Custom DocPerm (M5 S15, FR-DESK-9; docs/m5/users.md 2.1 B,
-# 2.5): controller Custom DocPerm Ported (custom_docperm.py:on_update -> frappe.clear_cache(doctype=parent);
-# get_permission_log_options for_doctype DocType, for_document parent, reference_type/reference Custom DocPerm).
-# Efek langsung pada meta: user_limited (KT User) mendapat write KT Series sesudah set_value (get_doc_permissions
-# membaca meta yang sudah dibuang). Karat dulu 501 (S-DOC-12 controller Custom DocPerm). reset: menulis Custom
-# DocPerm seed t6jo83rihn, Custom DocPerm baru tanpa parent, dan Permission Log.
+# The path of the v16 Role form (role.js): frappe.client.set_value on Custom DocPerm (M5 S15, FR-DESK-9;
+# docs/m5/users.md 2.1 B, 2.5): Custom DocPerm controller Ported (custom_docperm.py:on_update ->
+# frappe.clear_cache(doctype=parent); get_permission_log_options for_doctype DocType, for_document parent,
+# reference_type/reference Custom DocPerm). Immediate effect on the meta: user_limited (KT User) gets write on KT Series
+# after set_value (get_doc_permissions reads the meta after its cache was dropped). Karat used to give 501 (S-DOC-12
+# Custom DocPerm controller). reset: writes the seed Custom DocPerm t6jo83rihn, a new Custom DocPerm without a parent,
+# and Permission Log.
 name: write/perm_manager/custom_docperm_set_value
 as: Administrator
 milestone: M5
@@ -13,7 +14,7 @@ headers:
   X-Frappe-CMD: ""
   X-Requested-With: XMLHttpRequest
 steps:
-  - name: izin user_limited atas KT Series sebelum (write 0)
+  - name: permission of user_limited on KT Series before (write 0)
     request:
       method: GET
       path: /api/method/frappe.client.get_doc_permissions
@@ -21,7 +22,7 @@ steps:
       headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "sid=Guest" }
     expect_same: [status, body]
 
-  - name: set_value write 1 pada Custom DocPerm KT User (KT Series)
+  - name: set_value write 1 on Custom DocPerm KT User (KT Series)
     request:
       method: POST
       path: /api/method/frappe.client.set_value
@@ -32,7 +33,7 @@ steps:
       - { table: tabCustom DocPerm, where: "name = 't6jo83rihn'" }
       - { table: tabPermission Log, where: "reference = 't6jo83rihn'" }
 
-  - name: izin user_limited atas KT Series sesudah (write 1, meta dibuang)
+  - name: permission of user_limited on KT Series after (write 1, meta dropped)
     request:
       method: GET
       path: /api/method/frappe.client.get_doc_permissions
@@ -58,7 +59,7 @@ steps:
       - { table: tabCustom DocPerm, where: "name = 't6jo83rihn'", columns: [name, write, export, modified_by] }
       - { table: tabPermission Log, where: "reference = 't6jo83rihn'" }
 
-  - name: set_value tanpa perubahan (tanpa Permission Log baru)
+  - name: set_value without changes (no new Permission Log)
     request:
       method: POST
       path: /api/method/frappe.client.set_value
@@ -68,7 +69,7 @@ steps:
     db_check:
       - { table: tabPermission Log, where: "reference = 't6jo83rihn'", columns: [name, status] }
 
-  - name: set_value role tidak ada (validasi Link)
+  - name: set_value role does not exist (Link validation)
     request:
       method: POST
       path: /api/method/frappe.client.set_value
@@ -76,7 +77,7 @@ steps:
       form: { doctype: Custom DocPerm, name: t6jo83rihn, fieldname: role, value: Role Tidak Ada S15 }
     expect_same: [status, body]
 
-  - name: set_value oleh user_limited ditolak
+  - name: set_value by user_limited rejected
     request:
       method: POST
       path: /api/method/frappe.client.set_value
@@ -84,11 +85,11 @@ steps:
       form: { doctype: Custom DocPerm, name: t6jo83rihn, fieldname: write, value: "1" }
     expect_same: [status, body]
 
-  # Custom DocPerm tanpa `parent` lewat REST (oracle menerimanya, OE 15 Des 2026): on_update ->
-  # frappe.clear_cache(doctype=None) = frappe.clear_cache() penuh; Permission Log reference_type Custom DocPerm,
-  # reference None (for_document and doc.name), for_document = nama aturan. get_permissions(role=...) memuat baris itu
-  # tanpa linked_doctypes/is_submittable/in_create (get_linked_doctypes(None) -> DoesNotExistError -> continue).
-  - name: insert Custom DocPerm tanpa parent (clear_cache penuh)
+  # Custom DocPerm without `parent` through REST (the oracle accepts it, OE 15 Dec 2026): on_update ->
+  # frappe.clear_cache(doctype=None) = a full frappe.clear_cache(); Permission Log reference_type Custom DocPerm,
+  # reference None (for_document and doc.name), for_document = the rule name. get_permissions(role=...) holds that row
+  # without linked_doctypes/is_submittable/in_create (get_linked_doctypes(None) -> DoesNotExistError -> continue).
+  - name: insert Custom DocPerm without parent (full clear_cache)
     request:
       method: POST
       path: /api/resource/Custom DocPerm
@@ -99,7 +100,7 @@ steps:
       - { table: tabCustom DocPerm, where: "role = 'KT Custom Role' AND parent IS NULL" }
       - { table: tabPermission Log, where: "reference_type = 'Custom DocPerm' AND reference IS NULL" }
 
-  - name: insert Custom DocPerm parent string kosong
+  - name: insert Custom DocPerm parent empty string
     request:
       method: POST
       path: /api/resource/Custom DocPerm
@@ -110,7 +111,7 @@ steps:
       - { table: tabCustom DocPerm, where: "role = 'KT Custom Role' AND ifnull(parent, '') = ''", columns: [parent, read, write] }
       - { table: tabPermission Log, where: "reference_type = 'Custom DocPerm' AND ifnull(reference, '') = ''", columns: [reference, for_doctype, status] }
 
-  - name: get_permissions role KT Custom Role (baris tanpa parent tanpa linked_doctypes)
+  - name: get_permissions role KT Custom Role (row without parent, no linked_doctypes)
     request:
       method: POST
       path: /api/method/frappe.core.page.permission_manager.permission_manager.get_permissions
@@ -119,7 +120,7 @@ steps:
     expect_same: [status, body]
     unordered: ["body.message[*].linked_doctypes"]
 
-  - name: izin user_limited atas KT Series sesudah clear_cache penuh
+  - name: permission of user_limited on KT Series after a full clear_cache
     request:
       method: GET
       path: /api/method/frappe.client.get_doc_permissions

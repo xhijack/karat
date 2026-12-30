@@ -1,0 +1,25 @@
+# Login on a fresh site (`auth.py:LoginManager`, `www/login.py:get_context`): the login page, a wrong password,
+# Administrator login (home_page before the setup wizard), then that session. `/desk` without a session is redirected to
+# `/login`.
+name: newsite/login
+site: fresh
+milestone: M6
+steps:
+  - name: /desk without a session
+    request: { method: GET, path: /desk, headers: { Accept: "text/html" } }
+    expect_same: [status, raw, headers.location, headers.set-cookie, cookies]
+  - name: /login page
+    request: { method: GET, path: /login, headers: { Accept: "text/html" } }
+    expect_same: [status, headers.content-type, headers.x-page-name, headers.set-cookie, cookies]
+  - name: wrong password
+    request: { method: POST, path: /api/method/login, json: { usr: Administrator, pwd: salah } }
+    expect_same: [status, raw, headers.content-type, headers.set-cookie, cookies]
+  - name: login Administrator
+    request: { method: POST, path: /api/method/login, json: { usr: Administrator, pwd: admin } }
+    expect_same: [status, raw, headers.content-type, headers.set-cookie, cookies]
+  - name: session user
+    request: { method: GET, path: /api/method/frappe.auth.get_logged_user }
+    expect_same: [status, raw]
+  - name: installed apps
+    request: { method: GET, path: /api/method/frappe.apps.get_apps }
+    expect_same: [status, body]

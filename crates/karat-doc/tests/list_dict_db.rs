@@ -1,12 +1,12 @@
-//! Nilai list/dict sebagai nilai kolom terhadap MariaDB nyata (K13, FR-DOC-1, FR-DOC-6; sisa S-DOC-07): upstream
-//! meneruskan nilai apa adanya ke mysqlclient (`Document.db_insert`/`db_update`, `update_child_table`,
-//! `update_single`). Yang diuji: list satu elemen tersimpan sebagai nilainya (`(5)` = `5`), list kosong 1064 dengan
-//! log `Syntax error in query`, list banyak elemen 1241, dict `TypeError: dict can not be used as parameter`, nama
-//! baris child list/dict di query DELETE pypika (1064 atau error `query % params`), dan Single. Pesan dibandingkan
-//! dengan keluaran oracle (savedocs `research-s17-*` dan bench console di-rollback, 9 Desember 2026). Semua tulisan
-//! di-rollback.
+//! List/dict values as column values against a real MariaDB (K13, FR-DOC-1, FR-DOC-6; remainder of S-DOC-07): upstream
+//! passes the value on to mysqlclient as is (`Document.db_insert`/`db_update`, `update_child_table`, `update_single`).
+//! Tested: a list of one element is stored as its value (`(5)` = `5`), an empty list 1064 with the log
+//! `Syntax error in query`, a list of several elements 1241, dict `TypeError: dict can not be used as parameter`, a
+//! list/dict child row name in the pypika DELETE query (1064 or a `query % params` error), and Single. The messages are
+//! compared with the oracle's output (savedocs `research-s17-*` and a bench console that was rolled back, 9 December
+//! 2026). All writes are rolled back.
 //!
-//! Butuh DB pribadi berisi snapshot (`scripts/karat-env.sh`), bukan `karat_dev`:
+//! Needs a private DB with the snapshot (`scripts/karat-env.sh`), not `karat_dev`:
 //!
 //! ```text
 //! KARAT_DB=karat_m3s17 KARAT_SITES_DIR=var/sites-karat_m3s17 scripts/karat-env.sh
@@ -21,8 +21,8 @@ use serde_json::{Map, Value as Json, json};
 use std::path::PathBuf;
 use std::sync::Arc;
 
-/// Uji di file ini berjalan berurutan: semuanya menulis tabel yang sama (termasuk `tabSingles` KT Single) di
-/// transaksi yang di-rollback.
+/// The tests in this file run in order: all of them write the same tables (including `tabSingles` of KT Single) in
+/// a transaction that is rolled back.
 static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 fn serial() -> std::sync::MutexGuard<'static, ()> {
@@ -51,11 +51,11 @@ async fn ctx() -> Option<Ctx> {
 fn obj(v: Json) -> Map<String, Json> {
     match v {
         Json::Object(m) => m,
-        _ => panic!("bukan objek"),
+        _ => panic!("not an object"),
     }
 }
 
-/// `str(e)` 1064 MariaDB dengan teks `near` (sebelum `repr`).
+/// MariaDB 1064 `str(e)` with the `near` text (before `repr`).
 fn parse_error(near: &str, line: usize) -> String {
     let msg = format!(
         "You have an error in your SQL syntax; check the manual that corresponds to your MariaDB server version for the right syntax to use near '{near}' at line {line}"
@@ -73,7 +73,7 @@ fn parse_error(near: &str, line: usize) -> String {
     format!("(1064, {quote}{body}{quote})")
 }
 
-/// Simpan dokumen baru dari dict klien (`frappe.get_doc(dict).insert()` lewat `Document.save`).
+/// Save a new document from a client dict (`frappe.get_doc(dict).insert()` through `Document.save`).
 async fn save_new(ctx: &mut Ctx, doc: Json) -> Result<DocState, FrappeError> {
     let mut st = DocState::from_dict(ctx, obj(doc)).await?;
     st.doc.set("name", Value::Null);
@@ -81,7 +81,7 @@ async fn save_new(ctx: &mut Ctx, doc: Json) -> Result<DocState, FrappeError> {
     Ok(st)
 }
 
-/// Muat ulang dari DB, ubah dict klien lewat `edit`, lalu `save()`.
+/// Reload from the DB, change the client dict with `edit`, then `save()`.
 async fn save_edited(
     ctx: &mut Ctx,
     doctype: &str,
@@ -90,7 +90,7 @@ async fn save_edited(
 ) -> Result<DocState, FrappeError> {
     let loaded = karat_doc::get_doc(ctx, doctype, name, false)
         .await?
-        .expect("dokumen ada");
+        .expect("the document exists");
     let mut payload = karat_doc::as_dict(&loaded.doc, &loaded.metas, AsDict { no_nulls: true })?;
     payload.insert("__unsaved".into(), json!(1));
     edit(&mut payload);
@@ -109,9 +109,9 @@ async fn scalar(ctx: &mut Ctx, sql: &str, args: &[Value]) -> Vec<Value> {
 }
 
 #[tokio::test]
-async fn kolom_induk_insert_dan_update() {
+async fn parent_column_insert_and_update() {
     let Some(mut ctx) = ctx().await else {
-        eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+        eprintln!("KARAT_TEST_SITES is not set, skipped");
         return;
     };
     let _serial = serial();
@@ -122,7 +122,7 @@ async fn kolom_induk_insert_dan_update() {
         d
     };
 
-    // `[5]` -> `(5)`: tersimpan 5, dokumen di memori tetap `[5]` (respons savedocs `idx: [5]`).
+    // `[5]` -> `(5)`: 5 is stored, the document in memory stays `[5]` (savedocs response `idx: [5]`).
     let st = save_new(&mut ctx, simple(json!({"idx": [5]})))
         .await
         .unwrap();
@@ -136,7 +136,7 @@ async fn kolom_induk_insert_dan_update() {
     .await;
     assert_eq!(idx, [Value::Int(5)]);
 
-    // Update `[[7]]` -> 7; `[]` -> 1064 UPDATE dengan log `Syntax error in query`.
+    // Update `[[7]]` -> 7; `[]` -> 1064 UPDATE with the log `Syntax error in query`.
     save_edited(&mut ctx, "KT Simple", &name, |p| {
         p.insert("idx".into(), json!([[7]]));
     })
@@ -159,7 +159,7 @@ async fn kolom_induk_insert_dan_update() {
     assert_eq!(
         e.message,
         parse_error(
-            // 77 byte + `...` (`%-.80T`); oracle `research-s17-v-u` berhenti di `status...`.
+            // 77 bytes + `...` (`%-.80T`); oracle `research-s17-v-u` stops at `status...`.
             "), `title`='research-s17-db', `qty`=0, `rate`=0.0e0, `amount`=0.0e0, `status`...",
             2
         )
@@ -173,7 +173,7 @@ async fn kolom_induk_insert_dan_update() {
     )));
     ctx.db.rollback_and_chain().await.unwrap();
 
-    // Insert: list kosong (1064 baris 2, log INSERT), 1241, dict, dict di dalam list.
+    // Insert: empty list (1064 line 2, INSERT log), 1241, dict, a dict inside a list.
     ctx.debug_log.clear();
     let e = save_new(&mut ctx, simple(json!({"idx": []})))
         .await
@@ -204,7 +204,7 @@ async fn kolom_induk_insert_dan_update() {
             json!({"idx": [{"k": 1}]}),
             "TypeError: dict can not be used as parameter",
         ),
-        // `literal()` dict mendahului parse list kosong.
+        // `literal()` of the dict comes before parsing the empty list.
         (
             json!({"idx": [], "notes": {"a": 1}}),
             "TypeError: dict can not be used as parameter",
@@ -218,9 +218,9 @@ async fn kolom_induk_insert_dan_update() {
 }
 
 #[tokio::test]
-async fn baris_child_insert_dan_delete() {
+async fn child_row_insert_and_delete() {
     let Some(mut ctx) = ctx().await else {
-        eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+        eprintln!("KARAT_TEST_SITES is not set, skipped");
         return;
     };
     let _serial = serial();
@@ -236,7 +236,7 @@ async fn baris_child_insert_dan_delete() {
                "title": "research-s17-db", "items": rows})
     };
 
-    // Insert: baris `idx: [4]` tersimpan 4, `idx: []` (falsy) diberi nomor oleh `set_new_name`/`_set_idx`.
+    // Insert: a row with `idx: [4]` is stored as 4, `idx: []` (falsy) is numbered by `set_new_name`/`_set_idx`.
     let st = save_new(
         &mut ctx,
         refdoc(json!([row(1, json!({})), row(2, json!({"idx": [4]}))])),
@@ -267,7 +267,7 @@ async fn baris_child_insert_dan_delete() {
         assert_eq!(e.exception_line(), want, "{extra}");
     }
 
-    // Update: nama baris list/dict di `existing_row_names`.
+    // Update: a list/dict row name in `existing_row_names`.
     let names: Vec<String> = st.doc.children["items"]
         .iter()
         .map(|r| karat_doc::pyval::cstr(r.get("name").unwrap()))
@@ -326,7 +326,7 @@ async fn baris_child_insert_dan_delete() {
     .unwrap_err();
     assert_eq!(e.exception_line(), "KeyError: b'zz'");
 
-    // Tidak ada yang berubah oleh update yang gagal.
+    // The failed updates changed nothing.
     let stored = scalar(
         &mut ctx,
         "SELECT `name` FROM `tabKT Ref Doc Item` WHERE `parent` = ? ORDER BY `idx`",
@@ -335,7 +335,7 @@ async fn baris_child_insert_dan_delete() {
     .await;
     assert_eq!(stored, [Value::from(n0.as_str()), Value::from(n1.as_str())]);
 
-    // `[]` falsy: baris lama dihapus, baris diinsert ulang dengan nama hash baru.
+    // `[]` is falsy: the old row is deleted, the row is inserted again with a new hash name.
     let st = save_edited(&mut ctx, "KT Ref Doc", &parent, edit_name(json!([])))
         .await
         .unwrap();
@@ -366,12 +366,12 @@ async fn single_idx(ctx: &mut Ctx) -> Vec<Value> {
 #[tokio::test]
 async fn single_per_field() {
     let Some(mut ctx) = ctx().await else {
-        eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+        eprintln!("KARAT_TEST_SITES is not set, skipped");
         return;
     };
     let _serial = serial();
     let before = single_idx(&mut ctx).await;
-    // Sukses (oracle bench console, di-rollback): `[3]` -> '3', `['a']` -> 'a', `[None]` -> NULL, `[1.5]` ->
+    // Success (oracle bench console, rolled back): `[3]` -> '3', `['a']` -> 'a', `[None]` -> NULL, `[1.5]` ->
     // '1.5', `[True]` -> '1', `[[7]]` -> '7'.
     for (v, want) in [
         (json!([3]), Value::from("3")),
@@ -390,7 +390,7 @@ async fn single_per_field() {
         assert_eq!(single_idx(&mut ctx).await, [want], "{v}");
         ctx.db.rollback_and_chain().await.unwrap();
     }
-    // Gagal per field: idx (field ke-7) sebelum company_name.
+    // Fails per field: idx (the 7th field) before company_name.
     ctx.debug_log.clear();
     let e = save_edited(&mut ctx, "KT Single", "KT Single", |p| {
         p.insert("idx".into(), json!([]));
@@ -441,6 +441,6 @@ async fn single_per_field() {
         assert_eq!(e.exception_line(), want, "{field} {v}");
         ctx.db.rollback_and_chain().await.unwrap();
     }
-    // Setelah rollback `tabSingles` KT Single utuh.
+    // After the rollback `tabSingles` of KT Single is intact.
     assert_eq!(single_idx(&mut ctx).await, before);
 }

@@ -1,10 +1,10 @@
-# Method baca modul frappe/core/doctype/user/user.py dan frappe/apps.py:get_apps (M5 S15, FR-DESK-9;
-# docs/m5/users.md 2.1 dan bagian 3): get_timezones (sorted(pytz.common_timezones), data terbangkit di Karat),
-# get_all_roles, get_current_user_roles, get_perm_info (permissions.get_all_perms, tanpa cek izin: U5 K5/J8 ditiru,
-# kandidat GHSA), has_email_account (frappe.get_list ber-izin), get_email_awaiting (has_permission User read untuk
-# user lain), get_module_profile (fixture tanpa Module Profile: hanya jalur izin dan tidak ditemukan), dan
-# frappe.apps.get_apps. Karat dulu 501 (S-HTTP-02). Token API (tanpa sesi) untuk user non-admin; baca saja, aman
-# di oracle hidup.
+# Read methods of the modules frappe/core/doctype/user/user.py and frappe/apps.py:get_apps (M5 S15, FR-DESK-9;
+# docs/m5/users.md 2.1 and section 3): get_timezones (sorted(pytz.common_timezones), generated data in Karat),
+# get_all_roles, get_current_user_roles, get_perm_info (permissions.get_all_perms: U5 K5/J8
+# replicated), has_email_account (frappe.get_list with permissions), get_email_awaiting (has_permission
+# User read for another user), get_module_profile (the fixture has no Module Profile: only the permission and not found
+# paths), and frappe.apps.get_apps. Karat used to answer 501 (S-HTTP-02). API token (no session) for the non-admin
+# users; read only, safe on the live oracle.
 name: read/user/user_methods
 as: Administrator
 milestone: M5
@@ -22,7 +22,7 @@ steps:
       path: /api/method/frappe.core.doctype.user.user.get_timezones
     expect_same: [status, body, raw]
 
-  - name: get_timezones sebagai Guest ditolak
+  - name: get_timezones as Guest rejected
     request:
       method: GET
       path: /api/method/frappe.core.doctype.user.user.get_timezones
@@ -37,7 +37,7 @@ steps:
       json: {}
     expect_same: [status, body]
 
-  - name: get_all_roles sebagai user_limited (tanpa cek izin)
+  - name: get_all_roles as user_limited (no permission check)
     request:
       method: GET
       path: /api/method/frappe.core.doctype.user.user.get_all_roles
@@ -64,7 +64,7 @@ steps:
       headers: { Authorization: "${sys}", Cookie: "sid=Guest" }
     expect_same: [status, body]
 
-  - name: get_perm_info KT User (Administrator; Custom DocPerm KT Series lalu DocPerm)
+  - name: get_perm_info KT User (Administrator; Custom DocPerm KT Series then DocPerm)
     request:
       method: POST
       path: /api/method/frappe.core.doctype.user.user.get_perm_info
@@ -72,7 +72,7 @@ steps:
       json: { role: KT User }
     expect_same: [status, body]
 
-  - name: get_perm_info System Manager sebagai user_limited (U5 K5, tanpa cek izin)
+  - name: get_perm_info System Manager as user_limited (U5 K5, no permission check)
     request:
       method: GET
       path: /api/method/frappe.core.doctype.user.user.get_perm_info
@@ -80,27 +80,27 @@ steps:
       headers: { Authorization: "${lim}", Cookie: "sid=Guest" }
     expect_same: [status, body]
 
-  - name: get_perm_info KT Manager (tanpa aturan)
+  - name: get_perm_info KT Manager (no rules)
     request:
       method: GET
       path: /api/method/frappe.core.doctype.user.user.get_perm_info
       query: { role: KT Manager }
     expect_same: [status, body]
 
-  - name: get_perm_info role tidak ada
+  - name: get_perm_info role does not exist
     request:
       method: GET
       path: /api/method/frappe.core.doctype.user.user.get_perm_info
       query: { role: tidak-ada-s15 }
     expect_same: [status, body]
 
-  - name: get_perm_info tanpa role
+  - name: get_perm_info without role
     request:
       method: GET
       path: /api/method/frappe.core.doctype.user.user.get_perm_info
     expect_same: [status, body]
 
-  - name: get_perm_info role bukan str
+  - name: get_perm_info non-str role
     request:
       method: POST
       path: /api/method/frappe.core.doctype.user.user.get_perm_info
@@ -108,14 +108,14 @@ steps:
       json: { role: 5 }
     expect_same: [status, body]
 
-  - name: has_email_account Administrator (tanpa Email Account)
+  - name: has_email_account Administrator (no Email Account)
     request:
       method: GET
       path: /api/method/frappe.core.doctype.user.user.has_email_account
       query: { email: admin@example.com }
     expect_same: [status, body]
 
-  - name: has_email_account user_limited (get_list ber-izin)
+  - name: has_email_account user_limited (get_list with permissions)
     request:
       method: GET
       path: /api/method/frappe.core.doctype.user.user.has_email_account
@@ -123,14 +123,14 @@ steps:
       headers: { Authorization: "${lim}", Cookie: "sid=Guest" }
     expect_same: [status, body]
 
-  - name: get_email_awaiting user lain sebagai Administrator
+  - name: get_email_awaiting of another user as Administrator
     request:
       method: GET
       path: /api/method/frappe.core.doctype.user.user.get_email_awaiting
       query: { user: user_limited@example.com }
     expect_same: [status, body]
 
-  - name: get_email_awaiting diri sendiri user_limited (tanpa cek izin)
+  - name: get_email_awaiting of oneself user_limited (no permission check)
     request:
       method: GET
       path: /api/method/frappe.core.doctype.user.user.get_email_awaiting
@@ -138,7 +138,7 @@ steps:
       headers: { Authorization: "${lim}", Cookie: "sid=Guest" }
     expect_same: [status, body]
 
-  - name: get_email_awaiting Administrator sebagai user_limited ditolak
+  - name: get_email_awaiting Administrator as user_limited rejected
     request:
       method: GET
       path: /api/method/frappe.core.doctype.user.user.get_email_awaiting
@@ -146,14 +146,14 @@ steps:
       headers: { Authorization: "${lim}", Cookie: "sid=Guest" }
     expect_same: [status, body]
 
-  - name: get_module_profile tidak ada (Administrator)
+  - name: get_module_profile does not exist (Administrator)
     request:
       method: GET
       path: /api/method/frappe.core.doctype.user.user.get_module_profile
       query: { module_profile: tidak-ada-s15 }
     expect_same: [status, body]
 
-  - name: get_module_profile user_limited ditolak
+  - name: get_module_profile user_limited rejected
     request:
       method: GET
       path: /api/method/frappe.core.doctype.user.user.get_module_profile

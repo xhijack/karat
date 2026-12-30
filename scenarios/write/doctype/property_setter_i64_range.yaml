@@ -1,0 +1,166 @@
+# DEV-78 (K-M6-18): Property Setter Int/Check outside i64. Upstream accepts the value (200) and the meta holds an
+# unbounded `int`; Karat rejects the save with 417 before writing. Every row is created with a valid value and returned
+# to a valid value, so the last step and the meta after it stay strict; the write steps after a rejected value are
+# compared without timestamps (the <TSn> numbers shift), and dbdiff is turned off because the oracle's Version holds the
+# value that Karat rejects. `property` is sent along so that the harness sees that the step is not DDL.
+name: write/doctype/property_setter_i64_range
+as: Administrator
+milestone: M6
+isolation: reset
+db_diff: { mode: "off", deviation: DEV-78 }
+full_dbdiff:
+  isolate: DEV-78
+  reason: >-
+    steps with DEV-78 are refused by Karat with 417, while the oracle stores the value and writes a tabVersion row
+    for every change; rows that do not exist on Karat cannot be forgiven without loosening tabVersion
+headers:
+  Accept: "application/json"
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+  Origin: "${origin}"
+steps:
+  - name: columns with a valid value
+    request:
+      method: POST
+      path: "/api/resource/Property Setter"
+      json:
+        doctype_or_field: DocField
+        doc_type: KT Public
+        field_name: title
+        property: columns
+        property_type: Int
+        value: "4"
+    expect_same: [status, body]
+
+  - name: columns changed to 2^63
+    request:
+      method: PUT
+      path: "/api/resource/Property Setter/KT Public-title-columns"
+      json: { property: columns, value: "9223372036854775808" }
+    expect_same: [status, body]
+    deviation: DEV-78
+
+  - name: columns changed to -2^63-1
+    request:
+      method: PUT
+      path: "/api/resource/Property Setter/KT Public-title-columns"
+      json: { property: columns, value: "-9223372036854775809" }
+    expect_same: [status, body]
+    deviation: DEV-78
+
+  - name: columns changed to 25 digits
+    request:
+      method: PUT
+      path: "/api/resource/Property Setter/KT Public-title-columns"
+      json: { property: columns, value: "1111111111111111111111111" }
+    expect_same: [status, body]
+    deviation: DEV-78
+
+  - name: columns changed to 4,300 digits
+    request:
+      method: PUT
+      path: "/api/resource/Property Setter/KT Public-title-columns"
+      json: { property: columns, value: "1111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111" }
+    expect_same: [status, body]
+    deviation: DEV-78
+
+  - name: columns changed to a float form
+    request:
+      method: PUT
+      path: "/api/resource/Property Setter/KT Public-title-columns"
+      json: { property: columns, value: "1e30" }
+    expect_same: [status, body]
+    deviation: DEV-78
+
+  - name: KT Public meta with the last columns
+    request:
+      method: GET
+      path: "/api/method/frappe.desk.form.load.getdoctype"
+      query: { doctype: KT Public, with_parent: "1" }
+    expect_same: [status, body]
+    deviation: DEV-78
+
+  - name: columns restored to a valid value
+    request:
+      method: PUT
+      path: "/api/resource/Property Setter/KT Public-title-columns"
+      json: { property: columns, value: "6" }
+    expect_same: [status, body.data.name, body.data.property, body.data.value]
+
+  - name: bold with a valid value
+    request:
+      method: POST
+      path: "/api/resource/Property Setter"
+      json:
+        doctype_or_field: DocField
+        doc_type: KT Public
+        field_name: title
+        property: bold
+        property_type: Check
+        value: "1"
+    expect_same: [status, body.data.name, body.data.property, body.data.value]
+
+  - name: bold changed to -2^63-1
+    request:
+      method: PUT
+      path: "/api/resource/Property Setter/KT Public-title-bold"
+      json: { property: bold, value: "-9223372036854775809" }
+    expect_same: [status, body]
+    deviation: DEV-78
+
+  - name: KT Public meta with the last bold
+    request:
+      method: GET
+      path: "/api/method/frappe.desk.form.load.getdoctype"
+      query: { doctype: KT Public, with_parent: "1" }
+    expect_same: [status, body]
+    deviation: DEV-78
+
+  - name: bold restored to a valid value
+    request:
+      method: PUT
+      path: "/api/resource/Property Setter/KT Public-title-bold"
+      json: { property: bold, value: "0" }
+    expect_same: [status, body.data.name, body.data.property, body.data.value]
+
+  - name: max_attachments with a valid value
+    request:
+      method: POST
+      path: "/api/resource/Property Setter"
+      json:
+        doctype_or_field: DocType
+        doc_type: KT Public
+        property: max_attachments
+        property_type: Int
+        value: "3"
+    expect_same: [status, body.data.name, body.data.property, body.data.value]
+
+  - name: max_attachments changed to -2^63-1
+    request:
+      method: PUT
+      path: "/api/resource/Property Setter/KT Public-main-max_attachments"
+      json: { property: max_attachments, value: "-9223372036854775809" }
+    expect_same: [status, body]
+    deviation: DEV-78
+
+  - name: KT Public meta with the last max_attachments
+    request:
+      method: GET
+      path: "/api/method/frappe.desk.form.load.getdoctype"
+      query: { doctype: KT Public, with_parent: "1" }
+    expect_same: [status, body]
+    deviation: DEV-78
+
+  - name: max_attachments restored to a valid value
+    request:
+      method: PUT
+      path: "/api/resource/Property Setter/KT Public-main-max_attachments"
+      json: { property: max_attachments, value: "5" }
+    expect_same: [status, body.data.name, body.data.property, body.data.value]
+
+  - name: meta after all values are valid
+    request:
+      method: GET
+      path: "/api/method/frappe.desk.form.load.getdoctype"
+      query: { doctype: KT Public, with_parent: "1" }
+    expect_same: [status, body]

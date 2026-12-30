@@ -1,10 +1,10 @@
 //! `home_page` (FR-AUTH-1; docs/m2/auth.md 2.6): `auth.py:LoginManager.set_user_info`,
 //! `website/utils.py:get_home_page`, `get_role_home_page`, `get_home_page_via_hooks`,
 //! `get_role_home_page_via_hooks`, `utils/user.py:UserPermissions.load_user_default_workspace`, `is_portal_user`,
-//! `get_portal_roles`, `utils/data.py:get_url_to_workspace`, dan `apps.py:get_default_app`/`get_default_path`.
+//! `get_portal_roles`, `utils/data.py:get_url_to_workspace`, and `apps.py:get_default_app`/`get_default_path`.
 //!
-//! `get_home_page` di-cache di hash Redis `home_page` per `frappe.session.user` (`frappe.cache.hget("home_page",
-//! user, generator)`); login membersihkannya lewat `clear_user_cache`, jadi nilai login selalu segar.
+//! `get_home_page` is cached in the Redis hash `home_page` per `frappe.session.user` (`frappe.cache.hget("home_page",
+//! user, generator)`); login clears it through `clear_user_cache`, so the login value is always fresh.
 
 use crate::apps;
 use crate::session::Session;
@@ -15,7 +15,7 @@ use serde_json::Value as Json;
 /// Hash Redis cache `get_home_page`.
 pub const HOME_PAGE_HASH: &str = "home_page";
 
-/// `home_page` body login untuk System User (`set_user_info`, cabang selain Website User).
+/// `home_page` in the login body for a System User (`set_user_info`, the branch other than Website User).
 pub async fn system_user_home_page(ctx: &mut Ctx, _info: &UserInfo) -> FrappeResult<String> {
     let mut home: Option<String> = None;
     if apps::get_default_app(ctx).await?.is_some()
@@ -36,7 +36,7 @@ pub async fn system_user_home_page(ctx: &mut Ctx, _info: &UserInfo) -> FrappeRes
     Ok(if h.is_empty() { "/desk".to_owned() } else { h })
 }
 
-/// `home_page` untuk Website User: `get_default_path() or "/" + get_home_page()`.
+/// `home_page` for a Website User: `get_default_path() or "/" + get_home_page()`.
 pub async fn website_user_home_page(ctx: &mut Ctx, _info: &UserInfo) -> FrappeResult<String> {
     if let Some(p) = apps::get_default_path(ctx).await?.filter(|p| !p.is_empty()) {
         return Ok(p);
@@ -44,7 +44,7 @@ pub async fn website_user_home_page(ctx: &mut Ctx, _info: &UserInfo) -> FrappeRe
     Ok(format!("/{}", get_home_page(ctx).await?))
 }
 
-/// `website/utils.py:get_home_page()` untuk `frappe.session.user` (cache Redis `home_page`).
+/// `website/utils.py:get_home_page()` for `frappe.session.user` (Redis cache `home_page`).
 pub async fn get_home_page(ctx: &mut Ctx) -> FrappeResult<String> {
     let user = ctx.user.clone();
     if let Some(cached) = ctx.site.cache.hget::<String>(HOME_PAGE_HASH, &user).await? {
@@ -94,9 +94,9 @@ async fn compute_home_page(ctx: &mut Ctx) -> FrappeResult<String> {
     Ok(home)
 }
 
-/// `get_role_home_page()`: `frappe.db.get_values("Role", frappe.get_roles(), "home_page", pluck=True)` (urutan
-/// default Role `creation DESC`), lalu nilai pertama yang bukan `None` (`""` tetap terpilih; pemanggil
-/// menganggapnya kosong).
+/// `get_role_home_page()`: `frappe.db.get_values("Role", frappe.get_roles(), "home_page", pluck=True)` (default Role
+/// order `creation DESC`), then the first value that is not `None` (`""` is still picked; the caller
+/// treats it as empty).
 pub async fn get_role_home_page(ctx: &mut Ctx) -> FrappeResult<Option<String>> {
     let roles = karat_perm::roles::session_roles(ctx).await?;
     if roles.is_empty() {
@@ -114,7 +114,7 @@ pub async fn get_role_home_page(ctx: &mut Ctx) -> FrappeResult<Option<String>> {
     }))
 }
 
-/// `get_role_home_page_via_hooks()`: hook `role_home_page` (dict role -> list path), role session berurutan.
+/// `get_role_home_page_via_hooks()`: the `role_home_page` hook (dict role -> list of paths), session roles in order.
 pub async fn get_role_home_page_via_hooks(ctx: &mut Ctx) -> FrappeResult<Option<String>> {
     let hooks = karat_sdk::hooks::site_hooks(&ctx.site, &mut ctx.db).await?;
     let Some(map) = hooks.dict("role_home_page").filter(|m| !m.is_empty()) else {
@@ -130,7 +130,7 @@ pub async fn get_role_home_page_via_hooks(ctx: &mut Ctx) -> FrappeResult<Option<
     Ok(None)
 }
 
-/// `hooks[x][-1]`: elemen terakhir list (atau nilai skalar).
+/// `hooks[x][-1]`: the last element of the list (or the scalar value).
 fn last_str(v: &Json) -> Option<String> {
     match v {
         Json::Array(items) => items.last().and_then(Json::as_str).map(str::to_owned),
@@ -139,14 +139,14 @@ fn last_str(v: &Json) -> Option<String> {
     }
 }
 
-/// Prapemeriksaan D-4 [`get_home_page`] tanpa efek samping (K-M5-63 b, K-M5-70): hook
-/// `get_website_user_home_page` (STUB S-AUTH-14), pesan sama dengan [`get_home_page_via_hooks`]. Lebih luas dari
-/// jalur nyata (tanpa syarat role home page, Portal Settings, dan cache), jadi D-4 yang mungkin jatuh sesudah
-/// commit tengah (`set_user_info`, `update_password`) jatuh di sini lebih dulu.
+/// D-4 precheck of [`get_home_page`] without side effects (K-M5-63 b, K-M5-70): the `get_website_user_home_page` hook
+/// (STUB S-AUTH-14), with the same message as [`get_home_page_via_hooks`]. Broader than the real path (no condition on
+/// role home page, Portal Settings, and cache), so a D-4 that could fall after a mid-request commit (`set_user_info`,
+/// `update_password`) falls here first.
 pub async fn hooks_d4_precheck(ctx: &mut Ctx) -> FrappeResult<()> {
     let hooks = karat_sdk::hooks::site_hooks(&ctx.site, &mut ctx.db).await?;
     if let Some(path) = hooks.strs("get_website_user_home_page").last() {
-        // STUB S-AUTH-14: sama dengan [`get_home_page_via_hooks`].
+        // STUB S-AUTH-14: same as [`get_home_page_via_hooks`].
         return Err(ctx.not_implemented(format!("hook get_website_user_home_page {path}")));
     }
     Ok(())
@@ -157,7 +157,7 @@ async fn get_home_page_via_hooks(ctx: &mut Ctx) -> FrappeResult<Option<String>> 
     let hooks = karat_sdk::hooks::site_hooks(&ctx.site, &mut ctx.db).await?;
     let mut home: Option<String> = None;
     if let Some(path) = hooks.strs("get_website_user_home_page").last() {
-        // STUB S-AUTH-14: hook get_website_user_home_page (callable app lain) belum punya port Rust.
+        // STUB S-AUTH-14: the get_website_user_home_page hook (a callable of another app) has no Rust port yet.
         return Err(ctx.not_implemented(format!("hook get_website_user_home_page {path}")));
     } else if let Some(h) = hooks.strs("website_user_home_page").last() {
         home = Some((*h).to_owned());
@@ -174,7 +174,7 @@ async fn get_home_page_via_hooks(ctx: &mut Ctx) -> FrappeResult<Option<String>> 
         .map(|h| h.trim_matches('/').to_owned()))
 }
 
-/// `utils/user.py:is_portal_user()`: Website User yang punya salah satu role menu Portal Settings.
+/// `utils/user.py:is_portal_user()`: a Website User that has one of the roles of the Portal Settings menu.
 async fn is_portal_user(ctx: &mut Ctx, session_user_type: Option<&str>) -> FrappeResult<bool> {
     let rows = karat_db::sql(
         &mut ctx.db,
@@ -197,8 +197,8 @@ async fn is_portal_user(ctx: &mut Ctx, session_user_type: Option<&str>) -> Frapp
     Ok(roles.iter().any(|r| portal_roles.contains(r)))
 }
 
-/// `UserPermissions.load_user_default_workspace()` / `load_user().default_workspace`: `(name, public)` Workspace
-/// yang ada, None bila kosong atau Workspace tidak ada (`DoesNotExistError` ditelan).
+/// `UserPermissions.load_user_default_workspace()` / `load_user().default_workspace`: the `(name, public)` of an
+/// existing Workspace, None if empty or if the Workspace does not exist (`DoesNotExistError` is swallowed).
 pub async fn load_user_default_workspace(ctx: &mut Ctx) -> FrappeResult<Option<(String, bool)>> {
     let rows = karat_db::sql(
         &mut ctx.db,
@@ -235,7 +235,7 @@ pub async fn load_user_default_workspace(ctx: &mut Ctx) -> FrappeResult<Option<(
     }))
 }
 
-/// `utils/data.py:get_url_to_workspace(workspace, is_public)` dengan `desk/utils.py:slug`.
+/// `utils/data.py:get_url_to_workspace(workspace, is_public)` with `desk/utils.py:slug`.
 pub fn get_url_to_workspace(workspace: &str, is_public: bool) -> String {
     let prefix = if is_public {
         "/desk/"
@@ -245,7 +245,7 @@ pub fn get_url_to_workspace(workspace: &str, is_public: bool) -> String {
     format!("{prefix}{}", workspace.to_lowercase().replace(' ', "-"))
 }
 
-/// `frappe.db.get_single_value(doctype, field)` (cache Single per site); kosong -> None.
+/// `frappe.db.get_single_value(doctype, field)` (per-site Single cache); empty -> None.
 async fn single_value(ctx: &mut Ctx, doctype: &str, field: &str) -> FrappeResult<Option<String>> {
     let doc = karat_db::singles::get(&ctx.site, &mut ctx.db, doctype).await?;
     Ok(doc
@@ -269,7 +269,7 @@ mod tests {
     }
 
     #[test]
-    fn elemen_terakhir_hook() {
+    fn last_hook_element() {
         assert_eq!(last_str(&json!(["a", "b"])), Some("b".to_owned()));
         assert_eq!(last_str(&json!("x")), Some("x".to_owned()));
         assert_eq!(last_str(&json!([])), None);

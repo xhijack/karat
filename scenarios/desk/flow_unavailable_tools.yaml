@@ -1,0 +1,43 @@
+# Flow Tool in Desk (K-M7-4): the list view, the form, and the Flow Agent form call `unavailable_tools` when they load
+# (`frappe/flow/doctype/flow_tool/flow_tool_list.js`, `flow_tool.js`, `flow_agent.js`). With server scripts off, the
+# default of a bench, the answer names `frappe/execute` and every Script tool. Users who cannot read Flow Tool get the
+# tools of the Flow Agents they can read, and 403 when they cannot read those either. Read-only.
+name: desk/flow_unavailable_tools
+as: Administrator
+milestone: M7
+headers:
+  Accept: application/json
+steps:
+  - name: Administrator
+    request:
+      method: GET
+      path: /api/method/frappe.flow.doctype.flow_tool.flow_tool.unavailable_tools
+    expect_same: [status, headers.content-type, headers.cache-control, body]
+
+  - name: System Manager
+    request:
+      method: GET
+      path: /api/method/frappe.flow.doctype.flow_tool.flow_tool.unavailable_tools
+      headers: { Authorization: "token ktsysmgrkey0001:ktsysmgrsec0001", Cookie: "sid=Guest" }
+    expect_same: [status, body]
+
+  - name: POST is allowed too
+    request:
+      method: POST
+      path: /api/method/frappe.flow.doctype.flow_tool.flow_tool.unavailable_tools
+      headers: { Authorization: "token ktsysmgrkey0001:ktsysmgrsec0001", Cookie: "sid=Guest" }
+    expect_same: [status, body]
+
+  - name: user without the role is rejected at Flow Agent
+    request:
+      method: GET
+      path: /api/method/frappe.flow.doctype.flow_tool.flow_tool.unavailable_tools
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "sid=Guest" }
+    expect_same: [status, body.exc_type, body.exception, body._server_messages]
+
+  - name: Guest
+    request:
+      method: GET
+      path: /api/method/frappe.flow.doctype.flow_tool.flow_tool.unavailable_tools
+      headers: { Cookie: "sid=Guest" }
+    expect_same: [status, body.exc_type]

@@ -1,0 +1,21 @@
+# The setup wizard progress that is broadcast to the session user: two stages (`setup_task`), then three Global Search
+# messages.
+name: write/setup_wizard/progress
+as: Administrator
+site: fresh
+milestone: M6
+headers:
+  Accept: application/json
+steps:
+  - name: submit
+    request:
+      method: POST
+      path: /api/method/frappe.desk.page.setup_wizard.setup_wizard.setup_complete
+      form: { args: { currency: INR, country: India, timezone: Asia/Kolkata, language: English } }
+    realtime:
+      as: Administrator
+      subscribe: []
+      expect_events: [setup_task, global_search_settings]
+      require: [setup_task, global_search_settings]
+      within_ms: 6000
+    expect_same: [status, realtime]

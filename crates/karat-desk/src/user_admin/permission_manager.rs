@@ -1,5 +1,5 @@
 //! Role Permission Manager: `frappe/core/page/permission_manager/permission_manager.py` (M5 S15, FR-DESK-9,
-//! docs/m5/users.md 2.1 C dan 2.5). Semua method `only_for("System Manager")` (403 `PermissionError` tanpa
+//! docs/m5/users.md 2.1 C and 2.5). All methods are `only_for("System Manager")` (403 `PermissionError` without
 //! `_server_messages`).
 //!
 //! | Method | Upstream |
@@ -24,28 +24,28 @@ use karat_perm::perm_list;
 use karat_perm::roles::{AUTOMATIC_ROLES, only_for};
 use serde_json::{Map, Value as Json, json};
 
-/// Prefix path method halaman `permission_manager`.
+/// The path prefix of the `permission_manager` page's methods.
 pub const PM: &str = "frappe.core.page.permission_manager.permission_manager";
 
 /// `not_allowed_in_permission_manager`.
 pub const NOT_ALLOWED_IN_PERMISSION_MANAGER: [&str; 3] = ["DocType", "Patch Log", "Module Def"];
 
-/// `frappe.only_for("System Manager")` tanpa pesan.
+/// `frappe.only_for("System Manager")` without a message.
 pub async fn only_system_manager(ctx: &mut Ctx) -> FrappeResult<()> {
     only_for(ctx, &["System Manager"], false).await
 }
 
-/// Titik kode yang `str.casefold()` Python-nya berbeda dari `str.lower()` (urut naik, dicari biner), dibangkitkan dari
-/// CPython image oracle `karat-oracle:v16.63.1`:
+/// Code points whose Python `str.casefold()` differs from `str.lower()` (ascending, binary searched), generated
+/// with CPython of the oracle image `karat-oracle:v16.63.1`:
 ///
 /// ```text
 /// docker run --rm --network none -i --entrypoint /home/frappe/frappe-bench/env/bin/python karat-oracle:v16.63.1 -I - \
 ///   <<< 'for cp in range(0x110000): c = chr(cp); ... c.casefold() != c.lower() ...'
 /// ```
 ///
-/// (skrip lengkap di docs/m5/handoff-s15.md bagian "Upstream map"). Titik kode lain: `char::to_lowercase` per karakter
-/// (tanpa konteks sigma akhir, sama dengan `casefold`).
-// python 3.14.8, unicodedata 16.0.0: 297 titik kode
+/// (full script in docs/m5/handoff-s15.md, section "Upstream map"). Other code points: `char::to_lowercase` per
+/// character (without the final sigma context, the same as `casefold`).
+// python 3.14.8, unicodedata 16.0.0: 297 code points
 const CASEFOLD_SPECIAL: &[(char, &str)] = &[
     ('\u{b5}', "\u{3bc}"),
     ('\u{df}', "\u{73}\u{73}"),
@@ -346,7 +346,7 @@ const CASEFOLD_SPECIAL: &[(char, &str)] = &[
     ('\u{fb17}', "\u{574}\u{56d}"),
 ];
 
-/// `str.casefold()` Python (kunci urut `label.casefold()`).
+/// Python `str.casefold()` (the sort key `label.casefold()`).
 pub fn casefold_key(s: &str) -> String {
     if s.is_ascii() {
         return s.to_ascii_lowercase();
@@ -361,8 +361,8 @@ pub fn casefold_key(s: &str) -> String {
     out
 }
 
-/// Klausa domain `restrict_to_domain IS NULL OR = '' OR IN (active_domains)` (`frappe.get_active_domains()` selalu
-/// memuat `""`).
+/// The domain clause `restrict_to_domain IS NULL OR = '' OR IN (active_domains)` (`frappe.get_active_domains()`
+/// always contains `""`).
 fn domain_condition(domains: &[String], params: &mut Vec<Value>) -> String {
     let mut s = String::from("(`restrict_to_domain` IS NULL OR `restrict_to_domain` = ''");
     if !domains.is_empty() {
@@ -375,7 +375,7 @@ fn domain_condition(domains: &[String], params: &mut Vec<Value>) -> String {
     s
 }
 
-/// Kolom `name` hasil query sebagai string.
+/// The `name` column of the query result as strings.
 fn names(rows: Vec<Row>) -> Vec<String> {
     rows.into_iter()
         .filter_map(|r| match r.get("name") {
@@ -385,8 +385,8 @@ fn names(rows: Vec<Row>) -> Vec<String> {
         .collect()
 }
 
-/// `[{"label": _(name), "value": name}]` diurutkan `label.casefold()` (sort stabil Python; `_()` bahasa `en`
-/// identitas, S-MISC-05).
+/// `[{"label": _(name), "value": name}]` sorted by `label.casefold()` (Python stable sort; `_()` of language `en`
+/// is the identity, S-MISC-05).
 fn label_values(mut names: Vec<String>) -> Json {
     names.sort_by_cached_key(|n| casefold_key(n));
     Json::Array(
@@ -403,7 +403,7 @@ fn get_roles_and_doctypes<'a>(ctx: &'a mut Ctx, _args: Args) -> BoxFuture<'a, Me
         only_system_manager(ctx).await?;
         let domains = karat_perm::boot::active_domains(ctx).await?;
 
-        // DocType: `istable = 0`, bukan `not_allowed_in_permission_manager`, domain aktif; tanpa ORDER BY.
+        // DocType: `istable = 0`, not in `not_allowed_in_permission_manager`, active domains; without ORDER BY.
         let mut params: Vec<Value> = NOT_ALLOWED_IN_PERMISSION_MANAGER
             .iter()
             .map(|d| Value::from(*d))
@@ -414,15 +414,16 @@ fn get_roles_and_doctypes<'a>(ctx: &'a mut Ctx, _args: Args) -> BoxFuture<'a, Me
         );
         let doctypes = names(karat_db::sql(&mut ctx.db, &sql, &params).await?);
 
-        // Role: tanpa `Administrator`; non-Administrator juga tanpa role User Type kustom dan `AUTOMATIC_ROLES`.
+        // Role: without `Administrator`; for a non-Administrator also without custom User Type roles and
+        // `AUTOMATIC_ROLES`.
         let mut restricted: Vec<Value> = vec![Value::from("Administrator")];
         if ctx.user != "Administrator" {
             let a = ExecuteArgs::new()
                 .set("filters", json!({ "is_standard": 0 }))
                 .set("fields", json!(["role"]));
             for row in run_list(&mut CtxEnv::new(ctx), "User Type", a).await? {
-                // `row.role` bisa None: pypika `notin([..., None])` menulis `NULL` di daftar, sehingga `NOT IN`
-                // tidak pernah benar (daftar role kosong), sama seperti upstream.
+                // `row.role` can be None: pypika `notin([..., None])` writes `NULL` in the list, so `NOT IN`
+                // is never true (empty role list), the same as upstream.
                 restricted.push(row.get("role").cloned().unwrap_or(Value::Null));
             }
             restricted.extend(AUTOMATIC_ROLES.iter().map(|r| Value::from(*r)));
@@ -453,7 +454,7 @@ fn get_roles_and_doctypes<'a>(ctx: &'a mut Ctx, _args: Args) -> BoxFuture<'a, Me
     })
 }
 
-/// Nilai string kolom baris.
+/// The string value of a row column.
 fn row_str<'r>(row: &'r Row, key: &str) -> Option<&'r str> {
     match row.get(key) {
         Some(Value::Str(s)) => Some(s.as_str()),
@@ -474,9 +475,9 @@ async fn perms_by_level(
     Ok(run_list(&mut CtxEnv::new(ctx), perm_doctype, a).await?)
 }
 
-/// `get_permissions(doctype=None, role=None)`: baris aturan ditambah `linked_doctypes` (`permissions.
-/// get_linked_doctypes`, di-cache per `parent` dalam satu panggilan; `DoesNotExistError` -> `clear_last_message` lalu
-/// baris itu dilewati tanpa kunci tambahan), `is_submittable`, dan `in_create` dari meta.
+/// `get_permissions(doctype=None, role=None)`: the rule rows plus `linked_doctypes` (`permissions.
+/// get_linked_doctypes`, cached per `parent` within one call; `DoesNotExistError` -> `clear_last_message`, then
+/// that row is skipped without the extra keys), `is_submittable`, and `in_create` from the meta.
 pub async fn permissions_for(
     ctx: &mut Ctx,
     doctype: Option<&str>,
@@ -530,7 +531,7 @@ pub async fn permissions_for(
                         linked.insert(parent.clone(), perm_list::linked_doctypes_json(&l));
                     }
                     Err(e) if e.exc.is_a(ExcType::DoesNotExistError) => {
-                        // `frappe.clear_last_message()` (pesan `throw` itu) lalu `continue`.
+                        // `frappe.clear_last_message()` (the message of that `throw`), then `continue`.
                         ctx.message_log.truncate(before);
                         out.push(d);
                         continue;
@@ -553,10 +554,11 @@ pub async fn permissions_for(
                 meta.get("in_create").map_or(Json::Null, Value::to_json),
             );
         } else {
-            // `d.parent` None (Custom DocPerm tanpa `parent`, terpilih lewat `get_permissions(role=...)` ->
+            // `d.parent` is None (a Custom DocPerm without `parent`, selected through `get_permissions(role=...)` ->
             // `get_all_perms`): `get_linked_doctypes(None)` -> `frappe.get_meta(None)` -> `Meta.load_from_db`
             // (`frappe.db.get_value("DocType", None, "*")` = None) -> `DoesNotExistError` "DocType None not found",
-            // lalu `clear_last_message()` dan `continue`: baris tanpa kunci tambahan, tanpa pesan (OE 15 Des 2026).
+            // then `clear_last_message()` and `continue`: a row without the extra keys, without a message (OE 15 Dec
+            // 2026).
             out.push(d);
             continue;
         }
@@ -589,10 +591,10 @@ fn get_users_with_role<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, Method
     })
 }
 
-/// `get_standard_permissions(doctype: str)`: DocType kustom -> `[p.as_dict() for p in frappe.get_doc("DocType",
-/// doctype).permissions]` (muat dokumen DocType: jalur D-4 yang sudah ada, S-DOC-12); selain itu
-/// `read_doc_from_file(get_file_path(meta.module, "DocType", doctype)).get("permissions")` dari source app
-/// (`KARAT_APPS`, D-3), key apa adanya dari JSON.
+/// `get_standard_permissions(doctype: str)`: custom DocType -> `[p.as_dict() for p in frappe.get_doc("DocType",
+/// doctype).permissions]` (loads the DocType document: the existing D-4 path, S-DOC-12); otherwise
+/// `read_doc_from_file(get_file_path(meta.module, "DocType", doctype)).get("permissions")` from the app source
+/// (`KARAT_APPS`, D-3), keys as they are in the JSON.
 fn get_standard_permissions<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
     Box::pin(async move {
         only_system_manager(ctx).await?;
@@ -619,7 +621,7 @@ fn get_standard_permissions<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, M
         let module = meta.module().unwrap_or_default().to_owned();
         let Some(paths) = karat_http::ServerPaths::of(ctx) else {
             return Err(FrappeError::internal(
-                "get_standard_permissions di luar pipeline (ServerPaths)",
+                "get_standard_permissions outside the pipeline (ServerPaths)",
             ));
         };
         let apps = paths.apps.clone();
@@ -638,17 +640,18 @@ fn get_standard_permissions<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, M
                     ),
                 ));
             }
-            Err(e) => return Err(FrappeError::internal(format!("baca {rel}: {e}"))),
+            Err(e) => return Err(FrappeError::internal(format!("read {rel}: {e}"))),
         };
         let doc: Json = karat_core::json::orjson_loads(&text).map_err(|e| {
-            // `orjson.loads` gagal: `print(f"bad json: {path}")` lalu `raise` (`JSONDecodeError` turunan ValueError).
+            // `orjson.loads` fails: `print(f"bad json: {path}")`, then `raise` (`JSONDecodeError`, a subclass of
+            // ValueError).
             FrappeError::new(ExcType::ValueError, e)
         })?;
         Ok(Some(doc.get("permissions").cloned().unwrap_or(Json::Null)))
     })
 }
 
-/// `add(parent: str, role: str, permlevel: int)`: `add_permission(parent, role, permlevel)`; hasil None.
+/// `add(parent: str, role: str, permlevel: int)`: `add_permission(parent, role, permlevel)`; the result is None.
 fn add<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
     Box::pin(async move {
         only_system_manager(ctx).await?;
@@ -660,15 +663,15 @@ fn add<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
     })
 }
 
-/// `update(doctype, role, permlevel, ptype, value=None, if_owner=0)`: larangan Report + If Owner dibandingkan sebagai
-/// string (`value == "1" and if_owner == "1"`; argumen JSON numerik lolos, docs/m5/users.md J10, ditiru), lalu
-/// `update_permission_property`; `ptype == "if_owner" and value == "1"` -> ulangi dengan `report = "0"`. Hasil
-/// `"refresh"` bila `setup_custom_perms` baru menyalin aturan standar.
+/// `update(doctype, role, permlevel, ptype, value=None, if_owner=0)`: the ban on Report + If Owner is compared as
+/// strings (`value == "1" and if_owner == "1"`; numeric JSON arguments pass, docs/m5/users.md J10, replicated),
+/// then `update_permission_property`; `ptype == "if_owner" and value == "1"` -> repeated with `report = "0"`. The
+/// result is `"refresh"` if `setup_custom_perms` has just copied the standard rules.
 ///
-/// `frappe.db.after_commit.add(clear_cache)` (`frappe.clear_cache(doctype=doctype)` sesudah commit) tidak diantre
-/// lagi: `Custom DocPerm.on_update` dan `clear_permissions_cache` di jalur yang sama sudah memanggil
-/// [`karat_meta::cache::clear_doctype_cache`], yang mengulang pembuangan sesudah commit dan rollback sendiri
-/// (interfaces.md bagian 2, M5-D11 a); `reset_metadata_version` sesudah commit hanya mengganti hash acak.
+/// `frappe.db.after_commit.add(clear_cache)` (`frappe.clear_cache(doctype=doctype)` after commit) is not queued
+/// separately: `Custom DocPerm.on_update` and `clear_permissions_cache` on the same path have already called
+/// [`karat_meta::cache::clear_doctype_cache`], which repeats the drop after commit and rollback by itself
+/// (interfaces.md section 2, M5-D11 a); `reset_metadata_version` after commit only changes a random hash.
 fn update<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
     Box::pin(async move {
         only_system_manager(ctx).await?;
@@ -719,7 +722,7 @@ fn remove<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
     })
 }
 
-/// `reset(doctype)`: `reset_perms(doctype)` lalu `clear_permissions_cache(doctype)`.
+/// `reset(doctype)`: `reset_perms(doctype)`, then `clear_permissions_cache(doctype)`.
 fn reset<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
     Box::pin(async move {
         only_system_manager(ctx).await?;
@@ -784,9 +787,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn casefold_key_ascii_dan_urut_stabil() {
+    fn casefold_key_ascii_and_stable_sort() {
         assert_eq!(casefold_key("KT Simple"), "kt simple");
-        // `"Straße".casefold() == "strasse"`, `"ΑΣ".casefold() == "ασ"` (tanpa sigma akhir), Cherokee ke huruf besar.
+        // `"Straße".casefold() == "strasse"`, `"ΑΣ".casefold() == "ασ"` (without the final sigma), Cherokee to upper
+        // case.
         assert_eq!(casefold_key("Straße"), "strasse");
         assert_eq!(casefold_key("ΑΣ"), "ασ");
         assert_eq!(casefold_key("\u{ab70}"), "\u{13a0}");
@@ -797,12 +801,12 @@ mod tests {
             .as_array()
             .map(|a| a.iter().filter_map(|x| x["value"].as_str()).collect())
             .unwrap_or_default();
-        // Sort stabil: `A` dan `a` sama kuncinya, urutan masukan dipertahankan.
+        // Stable sort: `A` and `a` have the same key, the input order is kept.
         assert_eq!(order, ["A", "a", "b", "C"]);
     }
 
     #[test]
-    fn klausa_domain() {
+    fn domain_clause() {
         let mut p = Vec::new();
         let s = domain_condition(&["".to_owned()], &mut p);
         assert_eq!(

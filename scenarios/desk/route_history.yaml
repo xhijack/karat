@@ -1,10 +1,10 @@
-# Riwayat route Desk (router_history.js:save_routes): 10 detik setelah route yang "berguna" (mis. list
-# KT Simple), Desk mengirim POST deferred_insert. Tidak terlihat di slice Playwright (4-5 detik), tetapi muncul
-# saat user diam di list atau form (uji manual S9). Upstream:
-# desk/doctype/route_history/route_history.py:deferred_insert -> frappe/deferred_insert.py:deferred_insert
-# (rpush ke Redis `insert_queue_for_Route History`, tanpa tulisan DB; job save_to_db tidak jalan karena scheduler
-# oracle mati). Payload persis dari Desk (Playwright terhadap oracle 7 Des 2026). Data uji hanya route, tidak
-# ada dokumen yang dibuat. Tanpa /desk sesi belum punya token CSRF, jadi POST lolos tanpa header token.
+# Desk route history (router_history.js:save_routes): 10 seconds after a "useful" route (e.g. the KT Simple list), Desk
+# sends the deferred_insert POST. It is not visible in the Playwright slice (4-5 seconds), but appears when the user
+# stays idle on a list or form (S9 manual test). Upstream: desk/doctype/route_history/route_history.py:deferred_insert
+# -> frappe/deferred_insert.py:deferred_insert (rpush to Redis `insert_queue_for_Route History`, no DB write; the
+# save_to_db job does not run because the oracle scheduler is off). The exact payload from Desk (Playwright against the
+# oracle, 7 Dec 2026). The test data is only a route, no document is created. Without /desk the session has no CSRF
+# token yet, so the POST passes without a token header.
 name: desk/route_history
 as: Administrator
 headers:
@@ -22,7 +22,7 @@ steps:
     expect_same: [status, headers.content-type, headers.cache-control, body, raw]
     db_check: [tabRoute History]
 
-  - name: dict kosong di list
+  - name: empty dict in the list
     request:
       method: POST
       path: /api/method/frappe.desk.doctype.route_history.route_history.deferred_insert
@@ -31,7 +31,7 @@ steps:
         routes: '[{}]'
     expect_same: [status, body, raw]
 
-  - name: body JSON list dict (key asing ikut, tidak divalidasi)
+  - name: JSON body list of dict (foreign key is kept, not validated)
     request:
       method: POST
       path: /api/method/frappe.desk.doctype.route_history.route_history.deferred_insert
@@ -39,7 +39,7 @@ steps:
       json: { routes: [{ route: "List/KT Simple/List", creation: "2026-12-07 16:06:01", extra: 1 }] }
     expect_same: [status, body, raw]
 
-  - name: GET juga diterima (whitelist tanpa methods)
+  - name: GET is accepted too (whitelist without methods)
     request:
       method: GET
       path: /api/method/frappe.desk.doctype.route_history.route_history.deferred_insert
@@ -55,14 +55,14 @@ steps:
     expect_same: [status, body, raw]
     db_check: [tabRoute History]
 
-  - name: tanpa routes (TypeError 500)
+  - name: without routes (TypeError 500)
     request:
       method: POST
       path: /api/method/frappe.desk.doctype.route_history.route_history.deferred_insert
       headers: { Origin: "${origin}" }
     expect_same: [status, body.exc_type, body.exception, body._server_messages]
 
-  - name: bukan JSON (orjson.JSONDecodeError 500)
+  - name: not JSON (orjson.JSONDecodeError 500)
     request:
       method: POST
       path: /api/method/frappe.desk.doctype.route_history.route_history.deferred_insert
@@ -70,7 +70,7 @@ steps:
       form: { routes: abc }
     expect_same: [status, body.exc_type, body.exception, body._server_messages]
 
-  - name: string kosong (orjson dokumen kosong)
+  - name: empty string (orjson empty document)
     request:
       method: POST
       path: /api/method/frappe.desk.doctype.route_history.route_history.deferred_insert
@@ -78,7 +78,7 @@ steps:
       form: { routes: "" }
     expect_same: [status, body.exc_type, body.exception, body._server_messages]
 
-  - name: JSON terpotong (akhir data)
+  - name: truncated JSON (end of data)
     request:
       method: POST
       path: /api/method/frappe.desk.doctype.route_history.route_history.deferred_insert
@@ -86,7 +86,7 @@ steps:
       form: { routes: '[{"route":"x"},' }
     expect_same: [status, body.exc_type, body.exception, body._server_messages]
 
-  - name: dict (iterasi key, AttributeError str)
+  - name: dict (iterates keys, AttributeError str)
     request:
       method: POST
       path: /api/method/frappe.desk.doctype.route_history.route_history.deferred_insert
@@ -94,7 +94,7 @@ steps:
       form: { routes: '{"a":1}' }
     expect_same: [status, body.exc_type, body.exception, body._server_messages]
 
-  - name: elemen int (AttributeError)
+  - name: int element (AttributeError)
     request:
       method: POST
       path: /api/method/frappe.desk.doctype.route_history.route_history.deferred_insert
@@ -102,7 +102,7 @@ steps:
       form: { routes: "[1]" }
     expect_same: [status, body.exc_type, body.exception, body._server_messages]
 
-  - name: elemen null
+  - name: null element
     request:
       method: POST
       path: /api/method/frappe.desk.doctype.route_history.route_history.deferred_insert
@@ -110,7 +110,7 @@ steps:
       form: { routes: "[null]" }
     expect_same: [status, body.exc_type, body.exception, body._server_messages]
 
-  - name: string JSON bukan kosong (iterasi karakter)
+  - name: non-empty JSON string (iterates characters)
     request:
       method: POST
       path: /api/method/frappe.desk.doctype.route_history.route_history.deferred_insert
@@ -118,7 +118,7 @@ steps:
       form: { routes: '"ab"' }
     expect_same: [status, body.exc_type, body.exception, body._server_messages]
 
-  - name: null tidak bisa diiterasi (TypeError)
+  - name: null is not iterable (TypeError)
     request:
       method: POST
       path: /api/method/frappe.desk.doctype.route_history.route_history.deferred_insert
@@ -126,7 +126,7 @@ steps:
       form: { routes: "null" }
     expect_same: [status, body.exc_type, body.exception, body._server_messages]
 
-  - name: int tidak bisa diiterasi
+  - name: int is not iterable
     request:
       method: POST
       path: /api/method/frappe.desk.doctype.route_history.route_history.deferred_insert
@@ -134,7 +134,7 @@ steps:
       form: { routes: "1" }
     expect_same: [status, body.exc_type, body.exception, body._server_messages]
 
-  - name: bool tidak bisa diiterasi
+  - name: bool is not iterable
     request:
       method: POST
       path: /api/method/frappe.desk.doctype.route_history.route_history.deferred_insert

@@ -2,16 +2,17 @@
 //! (`frappe/commands/site.py:drop_site`, `_drop_site`, `move`; `database/mariadb/setup_db.py:drop_user_and_database`,
 //! `database/db_manager.py:drop_database`/`delete_user`); cli.md 2.3.
 //!
-//! 1. Tanpa `--no-backup`: `Taking backup of <site>` lalu `scheduled_backup(ignore_files=False, ignore_conf=True,
-//!    force=True, verbose=True)` dan `print_summary()`; gagal tanpa `--force` -> pesan berbingkai `=` dan exit 1.
-//! 2. `Dropping site database and user`: koneksi root (`get_root_connection`: `--db-root-username` ->
-//!    `mariadb_root_login`/`root_login` -> prompt TTY -> `root`; password `--db-root-password` ->
+//! 1. Without `--no-backup`: `Taking backup of <site>` and then
+//!    `scheduled_backup(ignore_files=False, ignore_conf=True, force=True, verbose=True)` and `print_summary()`; a
+//!    failure without `--force` -> a message framed with `=` and exit 1.
+//! 2. `Dropping site database and user`: a root connection (`get_root_connection`: `--db-root-username` ->
+//!    `mariadb_root_login`/`root_login` -> TTY prompt -> `root`; password `--db-root-password` ->
 //!    `mariadb_root_password`/`root_password` -> `getpass`), `DROP DATABASE IF EXISTS`, `DROP USER IF EXISTS
 //!    '<u>'@'%'`, `DROP USER IF EXISTS '<u>'@'<host select user()>'`.
-//! 3. `Moving site to archive under <path>` (bawaan `<bench>/archived/sites`; Karat: `<sites>/../archived/sites`,
-//!    `realpath`), `shutil.move` ke `<path>/<site>`, `<site>1`, `<site>2`, ... bila sudah ada.
+//! 3. `Moving site to archive under <path>` (default `<bench>/archived/sites`; Karat: `<sites>/../archived/sites`,
+//!    `realpath`), `shutil.move` to `<path>/<site>`, `<site>1`, `<site>2`, ... if it already exists.
 //!
-//! `--force` adalah opsi global (`bench drop-site --force` lokal; posisinya bebas di Karat).
+//! `--force` is a global option (`bench drop-site --force` is local; in Karat it can be in any position).
 
 use super::scheduled;
 use crate::backup::BackupArgs;
@@ -21,25 +22,25 @@ use crate::{CliError, GlobalOpts};
 use std::io::{BufRead, IsTerminal, Write};
 use std::path::{Path, PathBuf};
 
-/// Opsi `drop-site`.
+/// Options of `drop-site`.
 #[derive(clap::Args, Debug, Clone)]
 pub struct DropSiteArgs {
     pub site: String,
-    /// User root MariaDB (bawaan `root`).
+    /// MariaDB root user (default `root`).
     #[arg(long, visible_aliases = ["mariadb-root-username", "root-login"])]
     pub db_root_username: Option<String>,
     /// Password root MariaDB.
     #[arg(long, visible_aliases = ["mariadb-root-password", "root-password"])]
     pub db_root_password: Option<String>,
-    /// Direktori arsip (bawaan `<bench>/archived/sites`).
+    /// Archive directory (default `<bench>/archived/sites`).
     #[arg(long)]
     pub archived_sites_path: Option<PathBuf>,
-    /// Tanpa backup sebelum drop.
+    /// Do not take a backup before the drop.
     #[arg(long)]
     pub no_backup: bool,
 }
 
-/// `get_root_connection()` (parameter, tanpa koneksi).
+/// `get_root_connection()` (the parameters, without a connection).
 fn root_params(
     conf: &karat_core::config::SiteConfig,
     args: &DropSiteArgs,
@@ -71,7 +72,7 @@ fn root_params(
         .or_else(|| conf_str("root_password"))
     {
         Some(p) => p,
-        // `getpass("MySQL root password: ")`: `/dev/tty`, lalu stdin (G4C-4, K-M5-76).
+        // `getpass("MySQL root password: ")`: `/dev/tty`, then stdin (G4C-4, K-M5-76).
         None => super::getpass::getpass("MySQL root password: ").map_err(CliError::from)?,
     };
     Ok(DbParams {
@@ -106,7 +107,7 @@ pub fn drop_user_and_database(
     Ok(())
 }
 
-/// `move(dest_dir, site)`: tujuan `<dest>/<site>`, lalu `<site>1`, `<site>2`, ... bila sudah ada.
+/// `move(dest_dir, site)`: destination `<dest>/<site>`, then `<site>1`, `<site>2`, ... if it already exists.
 pub fn archive_target(dest_dir: &Path, site: &str) -> PathBuf {
     let mut count = 0u64;
     loop {
@@ -123,7 +124,7 @@ pub fn archive_target(dest_dir: &Path, site: &str) -> PathBuf {
     }
 }
 
-/// `shutil.move`: `rename`, atau salin lalu hapus bila beda sistem berkas.
+/// `shutil.move`: `rename`, or copy and then delete across file systems.
 fn move_dir(from: &Path, to: &Path) -> Result<(), CliError> {
     let io = |path: &Path| {
         let path = path.to_owned();
@@ -141,7 +142,7 @@ fn move_dir(from: &Path, to: &Path) -> Result<(), CliError> {
                 .map_err(io(to))?;
             if !status.success() {
                 return Err(CliError::CommandFailed(format!(
-                    "gagal menyalin {} ke {}",
+                    "failed to copy {} to {}",
                     from.display(),
                     to.display()
                 )));
@@ -156,18 +157,25 @@ fn move_dir(from: &Path, to: &Path) -> Result<(), CliError> {
 pub async fn drop_site(opts: &GlobalOpts, args: DropSiteArgs) -> anyhow::Result<()> {
     crate::signals::install()?;
     let site = args.site.clone();
+    crate::sites::check_site_name(&site)?;
     let site_dir = opts.sites.join(&site);
     if !site_dir.join("site_config.json").is_file() {
         return Err(CliError::IncorrectSitePath(site).into());
     }
     let conf = scheduled::fresh_conf(&opts.sites, &site)?;
+    // The upstream root connection (`get_db`) uses TLS when asked to; here it is rejected (S-MISC-07), also with
+    // `--force`.
+    karat_db::refuse_tls(&conf).map_err(|e| CliError::Db(e.to_string()))?;
     let runner = SiteRunner::new(opts).await?;
     if !args.no_backup {
         println!("Taking backup of {site}");
         let result = backup(opts, &runner, &site, &conf).await;
         match result {
             Ok(()) => {}
-            Err(_) if opts.force => {}
+            // Upstream goes on without a message.
+            Err(err) if opts.force => {
+                eprintln!("Warning: backup of {site}'s database failed, dropping it anyway: {err}");
+            }
             Err(err) => {
                 let messages = [
                     "=".repeat(80),
@@ -190,7 +198,7 @@ pub async fn drop_site(opts: &GlobalOpts, args: DropSiteArgs) -> anyhow::Result<
     let db_name = conf.db_name().unwrap_or_default().to_owned();
     let db_user = conf.db_user().unwrap_or(&db_name).to_owned();
     drop_user_and_database(&root, &db_name, &db_user)?;
-    // Cache Redis site (`<db>|*`) tidak dihapus upstream; Karat juga tidak.
+    // Upstream does not delete the site's Redis cache (`<db>|*`); neither does Karat.
     let archived = match &args.archived_sites_path {
         Some(p) => p.clone(),
         None => {
@@ -216,7 +224,7 @@ pub async fn drop_site(opts: &GlobalOpts, args: DropSiteArgs) -> anyhow::Result<
     Ok(())
 }
 
-/// Langkah backup `_drop_site` beserta `print_summary()`.
+/// The backup step of `_drop_site` together with `print_summary()`.
 async fn backup(
     opts: &GlobalOpts,
     runner: &SiteRunner,
@@ -264,7 +272,7 @@ mod tests {
     use clap::Parser;
 
     #[test]
-    fn argumen_drop_site() {
+    fn drop_site_arguments() {
         let cli = Cli::try_parse_from([
             "karat",
             "drop-site",
@@ -279,7 +287,7 @@ mod tests {
         .unwrap();
         assert!(cli.global.force);
         let Command::DropSite(a) = cli.command else {
-            panic!("bukan drop-site");
+            panic!("not drop-site");
         };
         assert_eq!(a.site, "s.localhost");
         assert_eq!(a.db_root_password.as_deref(), Some("x"));
@@ -287,9 +295,9 @@ mod tests {
         assert_eq!(a.archived_sites_path, Some(PathBuf::from("/tmp/a")));
     }
 
-    /// `move()`: akhiran angka bila arsip bernama sama sudah ada.
+    /// `move()`: a numeric suffix if an archive with the same name already exists.
     #[test]
-    fn target_arsip_berakhiran_angka() {
+    fn archive_target_with_number_suffix() {
         let dir = std::env::temp_dir().join(format!("karat-s22-arsip-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();

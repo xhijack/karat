@@ -1,26 +1,27 @@
-//! Amplop respons dan body error. Port `frappe/utils/response.py` (`build_response`, `as_json`, `as_csv`,
+//! Response envelope and error bodies. Port of `frappe/utils/response.py` (`build_response`, `as_json`, `as_csv`,
 //! `as_txt`, `as_raw`, `as_pdf`, `as_binary`, `as_page`, `redirect`, `_make_logs_v1`, `_make_logs_v2`,
-//! `report_error`, `is_traceback_allowed`), `frappe/__init__.py:respond_as_web_page`, dan `frappe/app.py`
+//! `report_error`, `is_traceback_allowed`), `frappe/__init__.py:respond_as_web_page`, and `frappe/app.py`
 //! (`handle_exception`, `process_response`).
 //!
-//! Tipe respons selain JSON (M4-D1): handler memasang [`ResponseType`] lewat [`set_response_type`] (padanan
-//! `frappe.response.type = "..."`), lalu pipeline membangun respons di dalam blok `try` `application`, sebelum
-//! `sync_database`, seperti `handler.handle`/`api.handle` yang memanggil `build_response("json")`. Tipe `page`
-//! (`as_page`) dirender renderer website (`WebMatch::Any`) dengan [`PageRequest`].
+//! Response types other than JSON (M4-D1): the handler sets a [`ResponseType`] through [`set_response_type`]
+//! (counterpart of `frappe.response.type = "..."`), then the pipeline builds the response inside the `try` block of
+//! `application`, before `sync_database`, like `handler.handle`/`api.handle`, which call `build_response("json")`. The
+//! type `page` (`as_page`) is rendered by the website renderer (`WebMatch::Any`) with a [`PageRequest`].
 
 use crate::werkzeug;
 use axum::body::{Body, Bytes};
 use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header};
 use axum::response::Response;
+use karat_core::busy::{MANY_ROWS, in_place};
 use karat_core::json::orjson_dumps;
 use karat_core::messages::server_messages;
 use karat_core::{Ctx, ExcType, FrappeError, FrappeResult};
 use serde_json::{Map, Value as Json};
 
-/// `NO_CACHE_HEADERS` di `app.py`.
+/// `NO_CACHE_HEADERS` in `app.py`.
 pub const NO_CACHE: &str = "no-store,no-cache,must-revalidate,max-age=0";
 
-/// Versi API dari path (`api/__init__.py:get_api_version`).
+/// The API version from the path (`api/__init__.py:get_api_version`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ApiVersion {
     V1,
@@ -35,15 +36,24 @@ pub fn api_version(path: &str) -> ApiVersion {
     }
 }
 
-/// `is_traceback_allowed()`: System Settings `allow_error_traceback`, bukan `flags.disable_traceback`, dan
-/// user System User. Karat tidak punya `_dev_server`.
+/// `is_traceback_allowed()`: System Settings `allow_error_traceback`, not `flags.disable_traceback`, and the
+/// user is a System User. Karat has no `_dev_server`.
 pub fn is_traceback_allowed(ctx: &Ctx) -> bool {
     ctx.system_settings.truthy("allow_error_traceback")
         && !ctx.flags.disable_traceback
         && ctx.is_system_user()
 }
 
-/// `build_response("json")` -> `as_json()`: buang `docs` kosong, tambah log, encode orjson.
+/// The response holds a long list of rows, directly (`data`, `message`) or one level deeper
+/// (`message.result`, `message.values`).
+pub(crate) fn has_many_rows(response: &Map<String, Json>) -> bool {
+    let long = |v: &Json| v.as_array().is_some_and(|a| a.len() >= MANY_ROWS);
+    response
+        .values()
+        .any(|v| long(v) || v.as_object().is_some_and(|m| m.values().any(long)))
+}
+
+/// `build_response("json")` -> `as_json()`: drop an empty `docs`, add the logs, encode with orjson.
 pub fn build_json(ctx: &mut Ctx) -> Response {
     if ctx
         .response
@@ -57,10 +67,11 @@ pub fn build_json(ctx: &mut Ctx) -> Response {
         ApiVersion::V2 => make_logs_v2(ctx),
     }
     let status = ctx.http_status_code.take().unwrap_or(200);
-    // B11 (K-G1-1): encode tanpa salinan dalam seluruh pohon respons; `frappe.response` dikembalikan utuh sesudahnya
-    // (profil S17: clone ±13% CPU titik T3).
+    // B11 (K-G1-1): encode without a deep copy of the response tree; `frappe.response` is given back intact afterwards
+    // (S17 profile: the clone was ±13% of the CPU at point T3).
+    let many = has_many_rows(&ctx.response);
     let response = Json::Object(std::mem::take(&mut ctx.response));
-    let body = orjson_dumps(&response);
+    let body = in_place(many, || orjson_dumps(&response));
     if let Json::Object(m) = response {
         ctx.response = m;
     }
@@ -73,14 +84,14 @@ pub fn build_json(ctx: &mut Ctx) -> Response {
     res
 }
 
-/// STUB S-MISC-05: `_()` untuk pesan respons (`msgprint`/`throw`, judul, label dan opsi) = identitas; katalog
-/// `.mo` app dan `tabTranslation` tidak dibaca, jadi bahasa selain `en` mendapat teks bahasa Inggris (SPEC: sampai
-/// M7 Desk jalan dalam bahasa Inggris). Dicatat WARN supaya selisihnya terlihat (temuan review DOC-5).
+/// STUB S-MISC-05: `_()` for response messages (`msgprint`/`throw`, titles, labels, and options) = identity; the apps'
+/// `.mo` catalogues and `tabTranslation` are not read, so languages other than `en` get English text (SPEC: until
+/// M7 Desk runs in English). Logged as WARN so that the difference is visible (review finding DOC-5).
 fn warn_untranslated(ctx: &Ctx) {
     if !ctx.message_log.is_empty() && ctx.lang != "en" {
         tracing::warn!(
             lang = %ctx.lang,
-            "terjemahan pesan respons belum ada (S-MISC-05), teks bahasa Inggris"
+            "no translation of response messages yet (S-MISC-05), English text"
         );
     }
 }
@@ -138,7 +149,7 @@ pub fn report_error(ctx: &mut Ctx, err: &FrappeError, status: u16) -> Response {
     match api_version(&ctx.request.path) {
         ApiVersion::V1 => {
             if allow_traceback {
-                // DEV-1: tanpa traceback Python; `exc` memuat baris exception saja.
+                // DEV-1: no Python traceback; `exc` holds only the exception line.
                 ctx.error_log.push(err.to_string());
                 ctx.response
                     .insert("exception".into(), Json::String(err.exception_line()));
@@ -152,9 +163,9 @@ pub fn report_error(ctx: &mut Ctx, err: &FrappeError, status: u16) -> Response {
             if allow_traceback {
                 error_log.insert("exception".into(), Json::String(err.to_string()));
             }
-            // `_link_error_with_message_log`: pesan pertama dengan `__frappe_exc_id` sama pindah ke error.
-            // Exception tanpa `frappe.throw` (`getattr(exc, "__frappe_exc_id", None)` = None) menautkan pesan
-            // pertama yang juga tanpa id (`None == None`, docs/m2/api.md 2.4).
+            // `_link_error_with_message_log`: the first message with the same `__frappe_exc_id` moves to the error.
+            // An exception without `frappe.throw` (`getattr(exc, "__frappe_exc_id", None)` = None) links the first
+            // message that has no id either (`None == None`, docs/m2/api.md 2.4).
             if let Some(pos) = ctx
                 .message_log
                 .iter()
@@ -178,16 +189,16 @@ pub fn report_error(ctx: &mut Ctx, err: &FrappeError, status: u16) -> Response {
     res
 }
 
-/// `respond_as_json` di `app.py:handle_exception`.
+/// `respond_as_json` in `app.py:handle_exception`.
 pub fn respond_as_json(ctx: &Ctx) -> bool {
     let accept = ctx.request.header("accept").unwrap_or("");
     (!accept.is_empty() && (ctx.request.is_ajax() || accept.contains("application/json")))
         || (ctx.request.path.starts_with("/api/") && !accept.starts_with("text"))
 }
 
-/// Halaman HTML minimal 501 untuk D-4 di cabang non-JSON `handle_exception` (D-4 dari endpoint atau renderer
-/// website, juga D-4 yang terjadi saat merender halaman error `ErrorPage`/`message`): pesan `Karat M1: <fitur>`
-/// tetap terlihat (bukan halaman upstream).
+/// A minimal 501 HTML page for D-4 in the non-JSON branch of `handle_exception` (a D-4 from an endpoint or the website
+/// renderer, also a D-4 that occurs while the `ErrorPage`/`message` error page is rendered): the message
+/// `Karat M1: <feature>` stays visible (not an upstream page).
 pub fn not_implemented_page(err: &FrappeError) -> Response {
     let code = StatusCode::NOT_IMPLEMENTED;
     let mut res = werkzeug::response(code, "Not Implemented", &err.message);
@@ -195,8 +206,8 @@ pub fn not_implemented_page(err: &FrappeError) -> Response {
     res
 }
 
-/// `app.py:process_response`: Cache-Control default, `WWW-Authenticate` untuk 401/403, header kustom
-/// handler, lalu flush cookie (kecuali Cache-Control `public`).
+/// `app.py:process_response`: default Cache-Control, `WWW-Authenticate` for 401/403, the handler's custom
+/// headers, then flush the cookies (unless Cache-Control is `public`).
 pub fn process_response(
     ctx: Option<&Ctx>,
     res: &mut Response,
@@ -216,8 +227,8 @@ pub fn process_response(
             res.headers_mut().insert(name, value);
         }
     }
-    // STUB S-HTTP-13: header `X-Frappe-Request-Id` tidak pernah ditulis: `pipeline::before_request` menjawab D-4
-    // bila `monitor` truthy. CORS: `cors::set_cors_headers` sesudah fungsi ini.
+    // STUB S-HTTP-13: the header `X-Frappe-Request-Id` is never written: `pipeline::before_request` answers with D-4
+    // if `monitor` is truthy. CORS: `cors::set_cors_headers` after this function.
     let status = res.status().as_u16();
     if (status == 401 || status == 403)
         && oauth_resource_metadata
@@ -230,7 +241,7 @@ pub fn process_response(
         res.headers_mut()
             .insert(HeaderName::from_static("www-authenticate"), v);
     }
-    // `response.headers.update(frappe.local.response_headers)`: menimpa nilai yang sudah ada.
+    // `response.headers.update(frappe.local.response_headers)`: overwrites existing values.
     for name in ctx.response_headers.keys() {
         let values: Vec<HeaderValue> = ctx.response_headers.get_all(name).iter().cloned().collect();
         res.headers_mut().remove(name);
@@ -253,16 +264,17 @@ pub fn process_response(
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// Tipe respons selain JSON (`build_response(response_type)`, M4-D1).
+// Response types other than JSON (`build_response(response_type)`, M4-D1).
 
-/// `frappe.response.type` selain `json` beserta isinya (`utils/response.py:build_response`, `response_type_map`).
+/// A `frappe.response.type` other than `json` with its content (`utils/response.py:build_response`,
+/// `response_type_map`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ResponseType {
-    /// `type = "csv"` (`as_csv`, mis. `utils/csvutils.py:build_csv_response`).
+    /// `type = "csv"` (`as_csv`, e.g. `utils/csvutils.py:build_csv_response`).
     Csv(TextFile),
     /// `type = "txt"` (`as_txt`).
     Txt(TextFile),
-    /// `type = "download"` (`as_raw`, mis. `handler.py:download_file`).
+    /// `type = "download"` (`as_raw`, e.g. `handler.py:download_file`).
     Download(Download),
     /// `type = "pdf"` (`as_pdf`).
     Pdf(Binary),
@@ -272,39 +284,39 @@ pub enum ResponseType {
     Redirect(Redirect),
     /// `type = "binary"` (`as_binary`).
     Binary(Binary),
-    /// Method atau endpoint mengembalikan `werkzeug.Response` jadi (`handler.handle`/`api.handle`:
-    /// `isinstance(data, Response)`), mis. `download_private_file`.
+    /// A method or endpoint returns a finished `werkzeug.Response` (`handler.handle`/`api.handle`:
+    /// `isinstance(data, Response)`), e.g. `download_private_file`.
     Raw(Raw),
 }
 
-/// Isi `as_csv`/`as_txt`: `frappe.response["doctype"]` (nama berkas tanpa ekstensi) dan `["result"]`.
+/// The content of `as_csv`/`as_txt`: `frappe.response["doctype"]` (the file name without extension) and `["result"]`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TextFile {
     pub doctype: String,
     pub result: String,
 }
 
-/// Isi `as_binary`/`as_pdf`: `frappe.response["filename"]` dan `["filecontent"]`.
+/// The content of `as_binary`/`as_pdf`: `frappe.response["filename"]` and `["filecontent"]`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Binary {
     pub filename: String,
     pub content: Bytes,
 }
 
-/// Isi `as_raw` (`type = "download"`).
+/// The content of `as_raw` (`type = "download"`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Download {
     pub filename: String,
     pub content: Bytes,
-    /// `frappe.response.get("content_type") or mimetypes.guess_type(filename)[0] or "application/unknown"`:
-    /// dihitung pemanggil (tabel `mimetypes` Python milik penyaji berkas). `charset=utf-8` ditambahkan seperti
+    /// `frappe.response.get("content_type") or mimetypes.guess_type(filename)[0] or "application/unknown"`: computed by
+    /// the caller (the Python `mimetypes` table belongs to the code that serves files). `charset=utf-8` is added like
     /// `werkzeug.utils.get_content_type`.
     pub mimetype: String,
     /// `frappe.response.get("display_content_as", "attachment")`.
     pub display_content_as: Option<String>,
 }
 
-/// `werkzeug.utils.redirect(location)`: 302 dengan body HTML "Redirecting...".
+/// `werkzeug.utils.redirect(location)`: 302 with the HTML body "Redirecting...".
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Redirect {
     pub location: String,
@@ -318,7 +330,7 @@ pub struct WebPage {
     pub http_status_code: Option<u16>,
 }
 
-/// Respons jadi (status, header, body). Bukan `axum::response::Response` karena `ctx.ext` mensyaratkan `Sync`.
+/// A finished response (status, headers, body). Not `axum::response::Response` because `ctx.ext` requires `Sync`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Raw {
     pub status: StatusCode,
@@ -335,20 +347,20 @@ impl Raw {
     }
 }
 
-/// `frappe.response.type = ...`: pasang tipe respons request ini (yang terakhir menang, seperti key dict).
+/// `frappe.response.type = ...`: set the response type of this request (the last one wins, like a dict key).
 pub fn set_response_type(ctx: &mut Ctx, rt: ResponseType) {
     ctx.ext.insert(rt);
 }
 
-/// Ambil tipe respons yang dipasang handler (dipanggil pipeline sekali per request).
+/// Take the response type set by the handler (called by the pipeline once per request).
 pub fn take_response_type(ctx: &mut Ctx) -> Option<ResponseType> {
     ctx.ext.remove::<ResponseType>()
 }
 
-/// Permintaan render untuk renderer website (`WebMatch::Any`): pengganti `frappe.local.request.path` sebagai
-/// argumen `website/serve.py:get_response(path, http_status_code)` (`as_page`), atau `ErrorPage(...).render()`
-/// dari `app.py:handle_exception`. Dipasang pipeline di `ctx.ext` sebelum memanggil renderer; renderer
-/// mengambilnya ([`take_page_request`]) dan, bila tidak ada, merender path request.
+/// A render request for the website renderer (`WebMatch::Any`): replaces `frappe.local.request.path` as the
+/// argument of `website/serve.py:get_response(path, http_status_code)` (`as_page`), or `ErrorPage(...).render()`
+/// from `app.py:handle_exception`. The pipeline puts it in `ctx.ext` before it calls the renderer; the renderer
+/// takes it ([`take_page_request`]) and, if there is none, renders the request path.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PageRequest {
     /// `get_response(route, http_status_code)`.
@@ -356,13 +368,13 @@ pub enum PageRequest {
         route: String,
         http_status_code: Option<u16>,
     },
-    /// `ErrorPage(http_status_code=..., title=..., message=...).render()` (`app.py:handle_exception`, tanpa
-    /// `exception`, jadi tanpa `command`).
+    /// `ErrorPage(http_status_code=..., title=..., message=...).render()` (`app.py:handle_exception`, without
+    /// `exception`, so without `command`).
     Error {
         http_status_code: u16,
         title: String,
         message: String,
-        /// Teks traceback untuk blok "Show Error" (`frappe.get_traceback()`; DEV-1: baris exception).
+        /// The traceback text for the "Show Error" block (`frappe.get_traceback()`; DEV-1: the exception line).
         traceback: String,
     },
 }
@@ -371,9 +383,9 @@ pub fn take_page_request(ctx: &mut Ctx) -> Option<PageRequest> {
     ctx.ext.remove::<PageRequest>()
 }
 
-/// `frappe.local` yang dibaca halaman pesan (`www/message.py:get_context`) dan
-/// `BaseTemplatePage.set_missing_values`: `message_title`, `message`, `message_success`, `no_cache`, dan
-/// `frappe.local.response["context"]`. Diisi [`respond_as_web_page`] dan `NotPermittedPage.render`.
+/// The `frappe.local` read by the message page (`www/message.py:get_context`) and
+/// `BaseTemplatePage.set_missing_values`: `message_title`, `message`, `message_success`, `no_cache`, and
+/// `frappe.local.response["context"]`. Filled by [`respond_as_web_page`] and `NotPermittedPage.render`.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct WebLocal {
     /// `frappe.local.message_title`.
@@ -386,24 +398,24 @@ pub struct WebLocal {
     pub no_cache: bool,
     /// `frappe.local.response["context"]`.
     pub context: Option<Map<String, Json>>,
-    /// `frappe.local.path` (diisi `path_resolver.py:resolve_path`), dibaca `set_missing_values` sebagai
+    /// `frappe.local.path` (set by `path_resolver.py:resolve_path`), read by `set_missing_values` as
     /// `pathname`.
     pub path: Option<String>,
 }
 
-/// Ubah `frappe.local` website request ini (dibuat bila belum ada).
+/// Change the website `frappe.local` of this request (created if it does not exist yet).
 pub fn update_web_local(ctx: &mut Ctx, f: impl FnOnce(&mut WebLocal)) {
     let mut local = ctx.ext.remove::<WebLocal>().unwrap_or_default();
     f(&mut local);
     ctx.ext.insert(local);
 }
 
-/// `frappe.local` website request ini, bila sudah diisi.
+/// The website `frappe.local` of this request, if it was set.
 pub fn web_local(ctx: &Ctx) -> Option<&WebLocal> {
     ctx.ext.get::<WebLocal>()
 }
 
-/// Argumen opsional `frappe.respond_as_web_page(title, html, success=None, http_status_code=None,
+/// The optional arguments of `frappe.respond_as_web_page(title, html, success=None, http_status_code=None,
 /// context=None, indicator_color=None, primary_action="/", primary_label=None, fullpage=False, width=None,
 /// template="message")`.
 #[derive(Debug, Clone, PartialEq)]
@@ -435,8 +447,8 @@ impl Default for WebPageOpts {
     }
 }
 
-/// `frappe/__init__.py:respond_as_web_page`: isi `frappe.local` dan `frappe.response` supaya respons dibangun
-/// sebagai halaman (`type = "page"`, `route = template`). Tidak menulis respons sendiri.
+/// `frappe/__init__.py:respond_as_web_page`: fill `frappe.local` and `frappe.response` so that the response is built
+/// as a page (`type = "page"`, `route = template`). Does not write a response itself.
 pub fn respond_as_web_page(ctx: &mut Ctx, title: &str, html: &str, opts: WebPageOpts) {
     let indicator_color = opts.indicator_color.clone().unwrap_or_else(|| {
         if opts.success.unwrap_or(false) {
@@ -512,14 +524,14 @@ pub fn quote_header_value(value: &str) -> String {
     format!("\"{}\"", value.replace('\\', "\\\\").replace('"', "\\\""))
 }
 
-/// Hasil `bytes.decode("unicode-escape", "ignore")` yang tidak bisa di-port.
+/// A result of `bytes.decode("unicode-escape", "ignore")` that cannot be ported.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UnsupportedEscape;
 
 /// `s.encode("utf-8").decode("unicode-escape", "ignore")` (CPython `_PyUnicode_DecodeUnicodeEscapeInternal`):
-/// byte >= 0x80 menjadi karakter latin-1 (mojibake untuk nama non-ASCII, files.md J12), escape `\n`, `\xhh`,
-/// `\ooo`, `\uXXXX`, `\UXXXXXXXX` diterjemahkan, escape rusak dibuang mulai backslash sampai sebelum karakter
-/// pertama yang tidak sah. `\N{...}` butuh basis data nama Unicode: [`UnsupportedEscape`].
+/// bytes >= 0x80 become latin-1 characters (mojibake for non-ASCII names, files.md J12), the escapes `\n`, `\xhh`,
+/// `\ooo`, `\uXXXX`, `\UXXXXXXXX` are translated, a broken escape is dropped from the backslash up to, but not
+/// including, the first invalid character. `\N{...}` needs the Unicode name database: [`UnsupportedEscape`].
 pub fn unicode_escape_decode(s: &str) -> Result<String, UnsupportedEscape> {
     let b = s.as_bytes();
     let mut out = String::with_capacity(b.len());
@@ -533,7 +545,7 @@ pub fn unicode_escape_decode(s: &str) -> Result<String, UnsupportedEscape> {
         }
         i += 1;
         let Some(&e) = b.get(i) else {
-            // "\\ at end of string": dibuang.
+            // "\\ at end of string": dropped.
             break;
         };
         i += 1;
@@ -584,22 +596,22 @@ pub fn unicode_escape_decode(s: &str) -> Result<String, UnsupportedEscape> {
                         }
                     }
                 }
-                // Escape rusak atau di luar rentang Unicode: dibuang (errors="ignore").
+                // A broken escape or one outside the Unicode range: dropped (errors="ignore").
                 if ok && let Some(ch) = char::from_u32(v) {
                     out.push(ch);
                 }
             }
             b'N' => {
-                // `\N{name}`: nama tak dikenal dibuang (errors="ignore"); nama yang mungkin sah butuh basis data
-                // nama Unicode CPython.
+                // `\N{name}`: an unknown name is dropped (errors="ignore"); a name that may be valid needs CPython's
+                // Unicode name database.
                 if b.get(i) != Some(&b'{') {
                     continue;
                 }
                 let start = i + 1;
                 match b[start..].iter().position(|&c| c == b'}') {
-                    // Tanpa `}`: escape tidak lengkap sampai akhir string, sisanya dibuang.
+                    // Without `}`: an incomplete escape up to the end of the string, the rest is dropped.
                     None => break,
-                    // `\N{}`: dibuang sampai sebelum `}`.
+                    // `\N{}`: dropped up to the `}`.
                     Some(0) => i = start,
                     Some(_) => return Err(UnsupportedEscape),
                 }
@@ -613,21 +625,21 @@ pub fn unicode_escape_decode(s: &str) -> Result<String, UnsupportedEscape> {
     Ok(out)
 }
 
-/// Kegagalan membangun `Content-Disposition`.
+/// Failure to build `Content-Disposition`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DispositionError {
-    /// `\N{name}` dengan nama yang mungkin sah ([`UnsupportedEscape`]).
+    /// `\N{name}` with a name that may be valid ([`UnsupportedEscape`]).
     NamedEscape,
-    /// `\r`/`\n` di nilai: `ValueError` werkzeug (`_str_header_value`).
+    /// `\r`/`\n` in the value: werkzeug `ValueError` (`_str_header_value`).
     Newline,
-    /// Karakter > U+00FF: gunicorn gagal meng-encode header latin-1 (500 polos).
+    /// A character > U+00FF: gunicorn fails to encode the latin-1 header (plain 500).
     NotLatin1,
-    /// Byte yang ditolak `http` (karakter kontrol): gunicorn menolak header (500 polos).
+    /// A byte that `http` rejects (control character): gunicorn rejects the header (plain 500).
     Invalid,
 }
 
-/// Nilai `response.headers.add("Content-Disposition", kind, filename=filename.encode("utf-8")
-/// .decode("unicode-escape", "ignore"))` (`werkzeug.http.dump_options_header`), ditulis gunicorn sebagai latin-1.
+/// The value of `response.headers.add("Content-Disposition", kind, filename=filename.encode("utf-8")
+/// .decode("unicode-escape", "ignore"))` (`werkzeug.http.dump_options_header`), written by gunicorn as latin-1.
 pub fn content_disposition_value(
     kind: &str,
     filename: &str,
@@ -646,12 +658,12 @@ pub fn content_disposition_value(
     HeaderValue::from_bytes(&bytes).map_err(|_| DispositionError::Invalid)
 }
 
-/// [`content_disposition_value`] dengan kegagalan sebagai error request.
+/// [`content_disposition_value`] with its failure as the request error.
 pub fn content_disposition(ctx: &mut Ctx, kind: &str, filename: &str) -> FrappeResult<HeaderValue> {
     content_disposition_value(kind, filename).map_err(|e| match e {
-        // STUB S-HTTP-23: `\N{name}` di nama berkas (basis data nama Unicode CPython `unicodedata`).
+        // STUB S-HTTP-23: `\N{name}` in a file name (the CPython Unicode name database `unicodedata`).
         DispositionError::NamedEscape => {
-            ctx.not_implemented("escape \\N{...} di nama berkas Content-Disposition")
+            ctx.not_implemented("\\N{...} escape in the Content-Disposition file name")
         }
         DispositionError::Newline => FrappeError::new(
             ExcType::ValueError,
@@ -663,7 +675,7 @@ pub fn content_disposition(ctx: &mut Ctx, kind: &str, filename: &str) -> FrappeR
         ),
         DispositionError::Invalid => FrappeError::uncaught(
             ExcType::Exception,
-            "header Content-Disposition memuat karakter kontrol",
+            "Content-Disposition header contains a control character",
         ),
     })
 }
@@ -678,8 +690,8 @@ fn file_response(mimetype: &str, disposition: HeaderValue, content: Bytes) -> Re
     res
 }
 
-/// Path yang aman di `Location` tanpa normalisasi netloc: padanan `werkzeug.urls.iri_to_uri` untuk URL yang
-/// host-nya sudah huruf kecil dan ASCII (path, query, dan fragment di-quote dengan himpunan aman werkzeug).
+/// A path that is safe in `Location`, without netloc normalisation: counterpart of `werkzeug.urls.iri_to_uri` for URLs
+/// whose host is already lowercase and ASCII (path, query, and fragment are quoted with werkzeug's safe set).
 pub fn location_uri(location: &str) -> String {
     fn quote(s: &str, safe: &str) -> String {
         let mut out = String::with_capacity(s.len());
@@ -716,7 +728,7 @@ pub fn location_uri(location: &str) -> String {
     out
 }
 
-/// Bangun respons untuk tipe selain `page` (yang butuh renderer website, lihat pipeline).
+/// Build the response for types other than `page` (which needs the website renderer, see the pipeline).
 pub fn build_typed(ctx: &mut Ctx, rt: ResponseType) -> FrappeResult<Response> {
     Ok(match rt {
         ResponseType::Csv(f) => {
@@ -752,22 +764,22 @@ pub fn build_typed(ctx: &mut Ctx, rt: ResponseType) -> FrappeResult<Response> {
                 HeaderValue::from_static("text/html; charset=utf-8"),
             );
             let loc = HeaderValue::from_str(&location_uri(&r.location)).map_err(|e| {
-                FrappeError::uncaught(ExcType::Exception, format!("Location tidak sah: {e}"))
+                FrappeError::uncaught(ExcType::Exception, format!("invalid Location: {e}"))
             })?;
             res.headers_mut().insert(header::LOCATION, loc);
             res
         }
         ResponseType::Raw(raw) => raw.into_response(),
         ResponseType::Page(_) => {
-            // Pipeline merender tipe page lewat renderer website sebelum memanggil fungsi ini.
+            // The pipeline renders the page type through the website renderer before it calls this function.
             return Err(FrappeError::internal(
-                "build_typed: tipe page harus dirender renderer website",
+                "build_typed: type page must be rendered by the website renderer",
             ));
         }
     })
 }
 
-/// Respons kosong OPTIONS (`werkzeug.Response()`).
+/// The empty OPTIONS response (`werkzeug.Response()`).
 pub fn options_response() -> Response {
     let mut res = Response::new(Body::empty());
     res.headers_mut().insert(
@@ -782,10 +794,32 @@ mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
     use karat_core::{MsgPrint, RequestHead};
+    use serde_json::json;
     use std::sync::Arc;
 
+    #[test]
+    fn many_rows_direct_or_one_level_down() {
+        let rows = |n: usize| json!(vec![0; n]);
+        let many = |v: Json| has_many_rows(v.as_object().unwrap());
+        let n = MANY_ROWS;
+        for v in [
+            json!({"data": rows(n)}),
+            json!({"docs": [], "message": {"columns": [], "result": rows(n)}}),
+        ] {
+            assert!(many(v));
+        }
+        for v in [
+            json!({"data": rows(n - 1)}),
+            json!({"message": {"result": rows(n - 1)}}),
+            json!({"message": {"a": {"b": rows(n)}}}),
+            json!({"message": "pong"}),
+        ] {
+            assert!(!many(v));
+        }
+    }
+
     fn ctx(path: &str) -> Ctx {
-        // Pool lazy tidak pernah tersambung dalam uji ini.
+        // The lazy pool never connects in this test.
         let opts = sqlx::mysql::MySqlConnectOptions::new()
             .host("127.0.0.1")
             .port(1);
@@ -811,10 +845,10 @@ mod tests {
         serde_json::from_slice(&bytes).unwrap()
     }
 
-    /// `_link_error_with_message_log`: exception tanpa `__frappe_exc_id` menautkan pesan pertama tanpa id
-    /// (`None == None`, docs/m2/api.md 2.4); pesan ber-id tetap di `messages`.
+    /// `_link_error_with_message_log`: an exception without `__frappe_exc_id` links the first message without an id
+    /// (`None == None`, docs/m2/api.md 2.4); messages with an id stay in `messages`.
     #[tokio::test]
-    async fn v2_link_none_sama_dengan_none() {
+    async fn v2_link_none_equals_none() {
         let mut c = ctx("/api/v2/document/Nope");
         c.message_log.push(
             MsgPrint::new("thrown")
@@ -831,7 +865,7 @@ mod tests {
         assert_eq!(b["messages"][0]["message"], "thrown");
     }
 
-    /// Error dari `frappe.throw` menautkan pesannya sendiri (id sama) dan membuang `raise_exception`.
+    /// An error from `frappe.throw` links its own message (same id) and drops `raise_exception`.
     #[tokio::test]
     async fn v2_link_exc_id() {
         let mut c = ctx("/api/v2/method/nope");
@@ -851,11 +885,11 @@ mod tests {
         assert_eq!(b["messages"][0]["raise_exception"], 1);
     }
 
-    /// `bytes.decode("unicode-escape", "ignore")` CPython (nilai dari oracle, Python 3.14).
+    /// CPython `bytes.decode("unicode-escape", "ignore")` (values from the oracle, Python 3.14).
     #[test]
-    fn unicode_escape_seperti_cpython() {
+    fn unicode_escape_matches_cpython() {
         assert_eq!(unicode_escape_decode("a.csv").unwrap(), "a.csv");
-        // Byte UTF-8 non-ASCII menjadi karakter latin-1 (mojibake, files.md J12).
+        // Non-ASCII UTF-8 bytes become latin-1 characters (mojibake, files.md J12).
         assert_eq!(unicode_escape_decode("é").unwrap(), "\u{c3}\u{a9}");
         assert_eq!(unicode_escape_decode("a\\tb").unwrap(), "a\tb");
         assert_eq!(
@@ -863,14 +897,15 @@ mod tests {
             "Aé\u{1F600}"
         );
         assert_eq!(unicode_escape_decode("\\101\\0").unwrap(), "A\0");
-        // Escape rusak dibuang mulai backslash sampai sebelum karakter pertama yang tidak sah.
+        // A broken escape is dropped from the backslash up to, but not including, the first invalid character.
         assert_eq!(unicode_escape_decode("a\\xZb").unwrap(), "aZb");
         assert_eq!(unicode_escape_decode("a\\u12").unwrap(), "a");
         assert_eq!(unicode_escape_decode("\\U00110000x").unwrap(), "x");
         assert_eq!(unicode_escape_decode("a\\").unwrap(), "a");
-        // Escape tak dikenal dipertahankan.
+        // An unknown escape is kept.
         assert_eq!(unicode_escape_decode("\\q").unwrap(), "\\q");
-        // `\N`: tanpa `{` dibuang, `{}` dibuang sampai sebelum `}`, tanpa `}` sisanya dibuang, nama: tidak di-port.
+        // `\N`: without `{` it is dropped, `{}` is dropped up to the `}`, without `}` the rest is dropped, a name: not
+        // ported.
         assert_eq!(unicode_escape_decode("a\\Nb").unwrap(), "ab");
         assert_eq!(unicode_escape_decode("a\\N{}b").unwrap(), "a}b");
         assert_eq!(unicode_escape_decode("a\\N{BULLET").unwrap(), "a");
@@ -881,7 +916,7 @@ mod tests {
     }
 
     #[test]
-    fn content_disposition_seperti_werkzeug() {
+    fn content_disposition_matches_werkzeug() {
         let v = |k: &str, f: &str| content_disposition_value(k, f).map(|h| h.as_bytes().to_vec());
         assert_eq!(
             v("attachment", "Report.csv").unwrap(),
@@ -896,7 +931,7 @@ mod tests {
             v("attachment", "a\"b\\\\c").unwrap(),
             b"attachment; filename=\"a\\\"b\\\\c\""
         );
-        // `é` UTF-8 -> dua karakter latin-1 -> dua byte header.
+        // UTF-8 `é` -> two latin-1 characters -> two header bytes.
         assert_eq!(
             v("attachment", "é.txt").unwrap(),
             b"attachment; filename=\"\xc3\xa9.txt\""
@@ -934,10 +969,10 @@ mod tests {
         assert_eq!(content_type_for("application/pdf"), "application/pdf");
     }
 
-    /// `respond_as_web_page`: warna indikator (`success` -> green, status > 300 -> red, selain itu blue), kunci
-    /// konteks, `frappe.local`, dan tipe `page` dengan route = template.
+    /// `respond_as_web_page`: the indicator colour (`success` -> green, status > 300 -> red, otherwise blue), the
+    /// context keys, `frappe.local`, and the type `page` with route = template.
     #[tokio::test]
-    async fn respond_as_web_page_konteks() {
+    async fn respond_as_web_page_context() {
         let mut c = ctx("/api/method/web_logout");
         respond_as_web_page(
             &mut c,

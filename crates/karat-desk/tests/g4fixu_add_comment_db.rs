@@ -1,14 +1,15 @@
-//! DEV-58 (G4-fix-u, K-M5-71, U5 K12; review G4 G4B-4): `Document.add_comment` (`model/document.py` 2066-2087) lewat
-//! semua pintu whitelisted untuk pemanggil selain Administrator: `run_doc_method` v1 (`handler.py:run_doc_method`), v2
-//! (`api/v2.py:run_doc_method`), REST v1 `execute_doc_method` (`/api/resource/<dt>/<dn>` `run_method`), dan REST v2
-//! method dokumen (`/api/v2/document/<dt>/<dn>/method/<m>`). `comment_type` selain "Comment" ditolak PermissionError
-//! sebelum tulisan apa pun; `comment_email`/`comment_by` dipaksa user sesi dan `get_fullname()`
-//! (`desk/form/utils.py:add_comment` 27-50). Administrator tetap paritas.
+//! DEV-58 (G4-fix-u, K-M5-71, U5 K12; review G4 G4B-4): `Document.add_comment` (`model/document.py` 2066-2087)
+//! through every whitelisted entry point for callers other than Administrator: `run_doc_method` v1
+//! (`handler.py:run_doc_method`), v2 (`api/v2.py:run_doc_method`), REST v1 `execute_doc_method`
+//! (`/api/resource/<dt>/<dn>` `run_method`), and REST v2 document methods
+//! (`/api/v2/document/<dt>/<dn>/method/<m>`). A `comment_type` other than "Comment" is rejected with
+//! PermissionError before any write; `comment_email`/`comment_by` are forced to the session user and
+//! `get_fullname()` (`desk/form/utils.py:add_comment` 27-50). Administrator keeps parity.
 //!
-//! Request lewat router lengkap dengan token API `user_limited` (fixture v2) dan di-commit seperti produksi; Comment uji
-//! (isi berawalan `g4fixu-dev58`) dan `_comments` dokumen fixture dipulihkan di akhir. KT Series hanya bisa dibaca
-//! `user_limited` (Custom DocPerm, cukup untuk `run_doc_method`), KT Timeline bisa ditulis (REST POST menuntut
-//! `write`). Tanpa `KARAT_TEST_SITES` uji dilewati.
+//! The requests go through the full router with the API token of `user_limited` (fixture v2) and are committed as
+//! in production; the test Comments (content starting with `g4fixu-dev58`) and `_comments` of the fixture documents
+//! are restored at the end. `user_limited` can only read KT Series (Custom DocPerm, enough for `run_doc_method`)
+//! and can write KT Timeline (REST POST requires `write`). Without `KARAT_TEST_SITES` the tests are skipped.
 //!
 //! ```text
 //! KARAT_TEST_SITES=$PWD/var/sites-karat_x cargo test -p karat-desk --test g4fixu_add_comment_db
@@ -37,7 +38,7 @@ fn repo_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
-/// Router seperti `karat serve` (tanpa realtime), pola `pool_db.rs`.
+/// Router as in `karat serve` (without realtime), the pattern of `pool_db.rs`.
 fn router() -> Option<axum::Router> {
     let sites = std::env::var("KARAT_TEST_SITES").ok()?;
     let mut reg = Registry::new();
@@ -50,7 +51,7 @@ fn router() -> Option<axum::Router> {
     karat_jobs::install(&mut reg, karat_jobs::JobsBackend::Inline, 1).unwrap();
     let config = AppConfig {
         sites: PathBuf::from(sites),
-        assets: repo_root().join("var/assets"),
+        assets: repo_root().join("var/assets").into(),
         apps: repo_root().join("var/apps"),
         db_max_connections: 2,
         ..AppConfig::default()
@@ -97,9 +98,9 @@ async fn new_ctx(user: &str, user_type: &str) -> Ctx {
     ctx
 }
 
-/// `(comment_type, comment_email, comment_by, owner)` Comment uji berisi `content`.
+/// `(comment_type, comment_email, comment_by, owner)` of the test Comments whose content is `content`.
 async fn stored(ctx: &mut Ctx, content: &str) -> Vec<Vec<Option<String>>> {
-    // Snapshot baru: request router meng-commit di koneksi lain.
+    // New snapshot: the router request commits on another connection.
     ctx.db.rollback_and_chain().await.unwrap();
     let rows = karat_db::sql(
         &mut ctx.db,
@@ -134,12 +135,12 @@ async fn comments_col(ctx: &mut Ctx, table: &str, name: &str) -> Value {
         .unwrap_or(Value::Null)
 }
 
-/// Empat pintu x dua kasus (`comment_type` Assigned ditolak; Comment dengan `comment_email`/`comment_by` palsu
-/// dipaksa user sesi). Kode lama: semua 200 dan Comment tersimpan atas nama `user_sysmgr`.
+/// Four entry points x two cases (`comment_type` Assigned is rejected; a Comment with a false
+/// `comment_email`/`comment_by` is forced to the session user).
 #[tokio::test]
-async fn g4fixu_add_comment_semua_pintu_dev58() {
+async fn g4fixu_add_comment_all_entry_points_dev58() {
     let Some(router) = router() else {
-        eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+        eprintln!("KARAT_TEST_SITES is not set, skipped");
         return;
     };
     let _serial = SERIAL.lock().await;
@@ -157,8 +158,8 @@ async fn g4fixu_add_comment_semua_pintu_dev58() {
         }
         m
     };
-    // v2 `run_doc_method`: POST menuntut `write` (`api/v2.py` `PERMISSION_MAP`), jadi KT Timeline; `check_if_latest`
-    // membandingkan `modified` dokumen klien.
+    // v2 `run_doc_method`: POST requires `write` (`api/v2.py` `PERMISSION_MAP`), hence KT Timeline; `check_if_latest`
+    // compares `modified` of the client's document.
     let rows = karat_db::sql(
         &mut c.db,
         "SELECT CAST(`modified` AS CHAR) AS `m` FROM `tabKT Timeline` WHERE `name` = ?",
@@ -203,7 +204,7 @@ async fn g4fixu_add_comment_semua_pintu_dev58() {
             }),
         ),
         (
-            "REST v2 method dokumen",
+            "REST v2 document method",
             Box::new(|kw: Json| {
                 (
                     format!("/api/v2/document/KT%20Timeline/{TIMELINE}/method/add_comment"),
@@ -226,11 +227,11 @@ async fn g4fixu_add_comment_semua_pintu_dev58() {
         }
         let text = body.to_string();
         if !text.contains("Not permitted to add a comment of type Assigned") {
-            failures.push(format!("{door}: pesan DEV-58 tidak ada: {text}"));
+            failures.push(format!("{door}: the DEV-58 message is missing: {text}"));
         }
         let rows = stored(&mut c, &denied_text).await;
         if !rows.is_empty() {
-            failures.push(format!("{door}: Comment Assigned tersimpan {rows:?}"));
+            failures.push(format!("{door}: an Assigned Comment was stored {rows:?}"));
         }
 
         let forced_text = format!("{PREFIX} {i} paksa");
@@ -247,7 +248,7 @@ async fn g4fixu_add_comment_semua_pintu_dev58() {
             Some("user_limited@example.com".to_owned()),
         ]];
         if rows != expect {
-            failures.push(format!("{door}: Comment tersimpan {rows:?}"));
+            failures.push(format!("{door}: stored Comment {rows:?}"));
         }
     }
     c.db.rollback_and_chain().await.unwrap();
@@ -274,12 +275,12 @@ async fn g4fixu_add_comment_semua_pintu_dev58() {
     assert!(failures.is_empty(), "{failures:#?}");
 }
 
-/// Administrator tetap paritas upstream: `comment_type`, `comment_email`, dan `comment_by` dari klien dipakai apa
-/// adanya (transaksi di-rollback).
+/// Administrator keeps upstream parity: `comment_type`, `comment_email`, and `comment_by` from the client are used
+/// as is (the transaction is rolled back).
 #[tokio::test]
-async fn g4fixu_add_comment_administrator_paritas() {
+async fn g4fixu_add_comment_administrator_parity() {
     if std::env::var("KARAT_TEST_SITES").is_err() {
-        eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+        eprintln!("KARAT_TEST_SITES is not set, skipped");
         return;
     }
     let _serial = SERIAL.lock().await;

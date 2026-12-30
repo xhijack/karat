@@ -1,10 +1,10 @@
-# Sanitasi konten (FR-DOC-3; tahap M3 S10, M3-D8). Upstream `model/document.py:_sanitize_content` (induk lalu tiap
-# child dengan `_action` induk) atas `get_valid_dict(ignore_virtual=True)`: nilai str yang memuat `<` atau `>`
-# dilewatkan `utils/html_utils.py:sanitize_html` (nh3 0.3.7 = ammonia, DEV-27; `is_json` dan teks tanpa tag apa
-# adanya) lalu di-`set`, kecuali penanda `<!-- markdown -->` tanpa tag, field `ignore_xss_filter`, Data/Small Text/Text
-# ber-opsi Email, Attach/Attach Image/Barcode/Code/JSON, dokumen cancelled, dan `update_after_submit` untuk field tanpa
-# `allow_on_submit`. Mandatory dicek sebelum sanitasi (judul `<script>x</script>` tersimpan kosong); panjang sesudahnya
-# (`write/validate/length`). Respons dan DB memakai nilai bersih.
+# Content sanitizing (FR-DOC-3; stage M3 S10, M3-D8). Upstream `model/document.py:_sanitize_content` (the parent, then
+# each child with the parent's `_action`) on `get_valid_dict(ignore_virtual=True)`: a str value that contains `<` or `>`
+# goes through `utils/html_utils.py:sanitize_html` (nh3 0.3.7 = ammonia, DEV-27; `is_json` and text without tags as they
+# are) and is then `set`, except for the marker `<!-- markdown -->` without tags, `ignore_xss_filter` fields, Data/Small
+# Text/Text with the option Email, Attach/Attach Image/Barcode/Code/JSON, a cancelled document, and
+# `update_after_submit` for a field without `allow_on_submit`. Mandatory is checked before sanitizing (the title
+# `<script>x</script>` is stored empty); length after it (`write/validate/length`). Response and DB use the clean value.
 name: write/validate/sanitize
 as: Administrator
 milestone: M3
@@ -15,7 +15,7 @@ headers:
   X-Frappe-CMD: ""
   X-Requested-With: XMLHttpRequest
 steps:
-  - name: KT Simple judul dan Text Editor berbahaya
+  - name: KT Simple dangerous title and Text Editor
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -40,7 +40,7 @@ steps:
     db_check:
       - { table: tabKT Simple, where: "name = '${a}'", columns: [name, title, notes] }
 
-  - name: judul hanya script tersimpan kosong (mandatory sebelum sanitasi)
+  - name: title with only a script is stored empty (mandatory before sanitizing)
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -57,7 +57,7 @@ steps:
     db_check:
       - { table: tabKT Simple, where: "name = '${b}'", columns: [name, title, notes] }
 
-  - name: JSON valid, teks tanpa tag, dan penanda markdown tidak diubah
+  - name: valid JSON, text without tags, and the markdown marker are not changed
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -75,7 +75,7 @@ steps:
     db_check:
       - { table: tabKT Simple, where: "name = '${c}'", columns: [name, title, notes] }
 
-  - name: penanda markdown dengan tag tetap disanitasi
+  - name: markdown marker with tags is still sanitized
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -140,7 +140,7 @@ steps:
     db_check:
       - { table: tabKT Types, where: "name = '${t}-types'", columns: [name, summary, body, text, html_editor, markdown, text_editor, color, icon, autocomplete, read_only_text, barcode, json_data, signature] }
 
-  - name: Attach dan Attach Image tidak disanitasi (frappe.client.insert, tanpa relink savedocs)
+  - name: Attach and Attach Image are not sanitized (frappe.client.insert, without the savedocs relink)
     request:
       method: POST
       path: /api/method/frappe.client.insert
@@ -155,7 +155,7 @@ steps:
     db_check:
       - { table: tabKT Types, where: "name = '${t}-attach'", columns: [name, attach, attach_image, summary] }
 
-  - name: KT Validate ignore_xss_filter, Markdown Editor, dan baris child
+  - name: KT Validate ignore_xss_filter, Markdown Editor, and child row
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -226,7 +226,7 @@ steps:
     capture:
       vm2: body.docs[0].modified
 
-  - name: update after submit menyanitasi field allow_on_submit induk dan child
+  - name: update after submit sanitizes allow_on_submit fields of parent and child
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -260,7 +260,7 @@ steps:
       - { table: tabKT Validate, where: "name = '${v}'", columns: [name, docstatus, remarks] }
       - { table: tabKT Validate Row, where: "parent = '${v}'", columns: [parent, docstatus, item, note] }
 
-  - name: cancel savedocs memuat ulang dari DB, nilai klien diabaikan
+  - name: savedocs cancel reloads from the DB, client values are ignored
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs

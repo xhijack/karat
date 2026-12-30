@@ -1,11 +1,12 @@
-"""Kasus base64.b64decode (CPython 3.14 oracle, binascii.a2b_base64 non-strict) untuk uji karat-auth b64.rs.
+"""Cases of base64.b64decode (CPython 3.14 of the oracle, non-strict binascii.a2b_base64) for the karat-auth test
+b64.rs.
 
-Dijalankan di container oracle tanpa DB/HTTP (nol tulis):
+Run in the oracle container without DB/HTTP (no writes):
 
     docker compose -p karat-oracle exec -T backend python3 -I - \
         < crates/karat-auth/tests/data/gen_b64_cases.py > crates/karat-auth/tests/data/b64_cases.oracle.json
 
-Keluaran: [[masukan, hex hasil atau null bila binascii.Error], ...] terurut menurut masukan.
+Output: [[input, hex of the result or null on binascii.Error], ...] sorted by input.
 """
 
 import base64

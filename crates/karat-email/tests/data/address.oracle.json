@@ -1,0 +1,1044 @@
+{
+	"formataddr": [
+		[
+			"",
+			"a@example.com"
+		],
+		[
+			"Nama",
+			"Nama <a@example.com>"
+		],
+		[
+			"Nama Biasa",
+			"Nama Biasa <a@example.com>"
+		],
+		[
+			"Dr. X",
+			"\"Dr. X\" <a@example.com>"
+		],
+		[
+			"Koma, Nama",
+			"\"Koma, Nama\" <a@example.com>"
+		],
+		[
+			"A \"B\" C",
+			"\"A \\\"B\\\" C\" <a@example.com>"
+		],
+		[
+			"a\\b",
+			"\"a\\\\b\" <a@example.com>"
+		],
+		[
+			"O'Neil",
+			"O'Neil <a@example.com>"
+		],
+		[
+			"(x)",
+			"\"(x)\" <a@example.com>"
+		],
+		[
+			"a@b.co",
+			"\"a@b.co\" <a@example.com>"
+		],
+		[
+			"[x]",
+			"\"[x]\" <a@example.com>"
+		],
+		[
+			"a:b;c",
+			"\"a:b;c\" <a@example.com>"
+		],
+		[
+			"N\u00e4ma",
+			"=?utf-8?b?TsOkbWE=?= <a@example.com>"
+		],
+		[
+			"\u4e2d\u6587",
+			"=?utf-8?b?5Lit5paH?= <a@example.com>"
+		],
+		[
+			"\u00e9, \u00fc",
+			"=?utf-8?b?w6ksIMO8?= <a@example.com>"
+		],
+		[
+			"\u00e9 \"x\"",
+			"=?utf-8?b?w6kgIngi?= <a@example.com>"
+		],
+		[
+			"N\u00e4ma \u00c9 Panjang Sekali",
+			"=?utf-8?q?N=C3=A4ma_=C3=89_Panjang_Sekali?= <a@example.com>"
+		],
+		[
+			"=?utf-8?q?x?=",
+			"=?utf-8?q?x?= <a@example.com>"
+		],
+		[
+			"\u00e9=_?",
+			"=?utf-8?b?w6k9Xz8=?= <a@example.com>"
+		],
+		[
+			"  a  b ",
+			"  a  b  <a@example.com>"
+		],
+		[
+			"A\tB",
+			"A\tB <a@example.com>"
+		],
+		[
+			"\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9",
+			"=?utf-8?b?w6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOp?= <a@example.com>"
+		],
+		[
+			"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+			"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx <a@example.com>"
+		],
+		[
+			"A\r\nBcc: z@x.co",
+			"\"A\r\nBcc: z@x.co\" <a@example.com>"
+		],
+		[
+			"\u00e9\r\nBcc: z@x.co",
+			"=?utf-8?b?w6kNCkJjYzogekB4LmNv?= <a@example.com>"
+		],
+		[
+			"a\nb",
+			"a\nb <a@example.com>"
+		],
+		[
+			" ",
+			"  <a@example.com>"
+		],
+		[
+			"\ud83d\ude00",
+			"=?utf-8?b?8J+YgA==?= <a@example.com>"
+		]
+	],
+	"parseaddr": [
+		[
+			"",
+			[
+				"",
+				""
+			]
+		],
+		[
+			"a@example.com",
+			[
+				"",
+				"a@example.com"
+			]
+		],
+		[
+			"Nama <a@example.com>",
+			[
+				"Nama",
+				"a@example.com"
+			]
+		],
+		[
+			"\"Koma, Nama\" <a@example.com>",
+			[
+				"Koma, Nama",
+				"a@example.com"
+			]
+		],
+		[
+			"\"N \\\"x\\\"\" <a@example.com>",
+			[
+				"N \"x\"",
+				"a@example.com"
+			]
+		],
+		[
+			"N\u00e4ma \u00c9 <a@example.com>",
+			[
+				"N\u00e4ma \u00c9",
+				"a@example.com"
+			]
+		],
+		[
+			"\u4e2d\u6587 <a@example.com>",
+			[
+				"\u4e2d\u6587",
+				"a@example.com"
+			]
+		],
+		[
+			"<a@example.com>",
+			[
+				"",
+				"a@example.com"
+			]
+		],
+		[
+			"a@b",
+			[
+				"",
+				"a@b"
+			]
+		],
+		[
+			"rusak",
+			[
+				"",
+				"rusak"
+			]
+		],
+		[
+			"a@",
+			[
+				"",
+				""
+			]
+		],
+		[
+			"@b.co",
+			[
+				"",
+				"@b.co"
+			]
+		],
+		[
+			"a@b.c",
+			[
+				"",
+				"a@b.c"
+			]
+		],
+		[
+			"a@bc.de",
+			[
+				"",
+				"a@bc.de"
+			]
+		],
+		[
+			"a@b.co <c@d.ef>",
+			[
+				"",
+				""
+			]
+		],
+		[
+			"x a@example.com y",
+			[
+				"",
+				"x a@example.comy"
+			]
+		],
+		[
+			"ab a@b.co <c@d.ef>",
+			[
+				"",
+				""
+			]
+		],
+		[
+			"a@example.com, b@example.com",
+			[
+				"",
+				""
+			]
+		],
+		[
+			"A <a@example.com>, B <b@example.com>",
+			[
+				"",
+				""
+			]
+		],
+		[
+			"rusak, b@example.com",
+			[
+				"",
+				""
+			]
+		],
+		[
+			"a@example.com,",
+			[
+				"",
+				"a@example.com"
+			]
+		],
+		[
+			", a@example.com",
+			[
+				"",
+				""
+			]
+		],
+		[
+			"o'neil@x.co,",
+			[
+				"",
+				"o'neil@x.co"
+			]
+		],
+		[
+			"o'neil@x.co",
+			[
+				"",
+				"o'neil@x.co"
+			]
+		],
+		[
+			"o'neil@x.co, b@x.co",
+			[
+				"",
+				""
+			]
+		],
+		[
+			"root@localhost,",
+			[
+				"",
+				"root@localhost"
+			]
+		],
+		[
+			"a@b.co (komentar)",
+			[
+				"komentar",
+				"a@b.co"
+			]
+		],
+		[
+			"(komentar) a@b.co",
+			[
+				"komentar",
+				"a@b.co"
+			]
+		],
+		[
+			"a@b.co (x, y)",
+			[
+				"x, y",
+				"a@b.co"
+			]
+		],
+		[
+			"a(b@c.de",
+			[
+				"",
+				""
+			]
+		],
+		[
+			"[a]@b.co",
+			[
+				"",
+				""
+			]
+		],
+		[
+			"a@[127.0.0.1]",
+			[
+				"",
+				""
+			]
+		],
+		[
+			"A.B <A@Example.COM>",
+			[
+				"A.B",
+				"A@Example.COM"
+			]
+		],
+		[
+			"a+b_c.d@ex-ample.co.id",
+			[
+				"",
+				"a+b_c.d@ex-ample.co.id"
+			]
+		],
+		[
+			"Nama a@example.com",
+			[
+				"",
+				"Nama a@example.com"
+			]
+		],
+		[
+			"Nama <a@example.com",
+			[
+				"Nama",
+				"a@example.com"
+			]
+		],
+		[
+			"Nama a@example.com>",
+			[
+				"",
+				""
+			]
+		],
+		[
+			"a@\u00e4.co",
+			[
+				"",
+				"a@\u00e4.co"
+			]
+		],
+		[
+			"\u00e4@b.co",
+			[
+				"",
+				"\u00e4@b.co"
+			]
+		],
+		[
+			"a b@c.de",
+			[
+				"",
+				"a b@c.de"
+			]
+		],
+		[
+			"a..b@c.de",
+			[
+				"",
+				"a..b@c.de"
+			]
+		],
+		[
+			".a@b.co",
+			[
+				"",
+				".a@b.co"
+			]
+		],
+		[
+			"grup: a@b.co, c@d.ef;",
+			[
+				"",
+				""
+			]
+		],
+		[
+			"Nama\r\n <a@example.com>",
+			[
+				"Nama",
+				"a@example.com"
+			]
+		],
+		[
+			"a@example.com\r\nBcc: z@x.co",
+			[
+				"",
+				""
+			]
+		],
+		[
+			"A\r\nBcc: z@x.co <x@example.com>",
+			[
+				"",
+				""
+			]
+		],
+		[
+			"a@exam\r\nple.com",
+			[
+				"",
+				""
+			]
+		],
+		[
+			"a@example.com\n",
+			[
+				"",
+				"a@example.com"
+			]
+		],
+		[
+			"\ta@example.com ",
+			[
+				"",
+				"a@example.com"
+			]
+		],
+		[
+			"KT/Sink_1 <a@example.com>",
+			[
+				"KT/Sink_1",
+				"a@example.com"
+			]
+		],
+		[
+			"a@example.com <a@example.com>",
+			[
+				"",
+				""
+			]
+		],
+		[
+			"a@b.co a@b.co",
+			[
+				"",
+				""
+			]
+		],
+		[
+			"' a' <a@b.co>",
+			[
+				"' a'",
+				"a@b.co"
+			]
+		],
+		[
+			"\u0100\u024f\u01cf <a@b.co>",
+			[
+				"\u0100\u024f\u01cf",
+				"a@b.co"
+			]
+		],
+		[
+			"a@b.co\u2028c@d.ef",
+			[
+				"",
+				""
+			]
+		],
+		[
+			"a@b.co-",
+			[
+				"",
+				"a@b.co-"
+			]
+		],
+		[
+			"a@b.co.",
+			[
+				"",
+				"a@b.co."
+			]
+		],
+		[
+			"a@b.co)",
+			[
+				"",
+				""
+			]
+		],
+		[
+			"(a@b.co",
+			[
+				"",
+				""
+			]
+		],
+		[
+			"\"(\" <a@b.co>",
+			[
+				"(",
+				"a@b.co"
+			]
+		],
+		[
+			"a@example.com <b@example.com>",
+			[
+				"",
+				""
+			]
+		],
+		[
+			"\"a, b\" <a@b.co>, c@d.ef",
+			[
+				"",
+				""
+			]
+		],
+		[
+			"<@r.co:a@b.co>",
+			[
+				"",
+				"a@b.co"
+			]
+		],
+		[
+			"<a@b.co> x",
+			[
+				"",
+				""
+			]
+		],
+		[
+			",",
+			[
+				"",
+				""
+			]
+		],
+		[
+			"()",
+			[
+				"",
+				""
+			]
+		]
+	],
+	"parse_addr": [
+		[
+			"",
+			[
+				null,
+				""
+			]
+		],
+		[
+			"a@example.com",
+			[
+				"a@example.com",
+				"a@example.com"
+			]
+		],
+		[
+			"Nama <a@example.com>",
+			[
+				"Nama",
+				"a@example.com"
+			]
+		],
+		[
+			"\"Koma, Nama\" <a@example.com>",
+			[
+				"Koma Nama",
+				"a@example.com"
+			]
+		],
+		[
+			"\"N \\\"x\\\"\" <a@example.com>",
+			[
+				"N x",
+				"a@example.com"
+			]
+		],
+		[
+			"N\u00e4ma \u00c9 <a@example.com>",
+			[
+				"N\u00e4ma \u00c9",
+				"a@example.com"
+			]
+		],
+		[
+			"\u4e2d\u6587 <a@example.com>",
+			[
+				"a@example.com",
+				"a@example.com"
+			]
+		],
+		[
+			"<a@example.com>",
+			[
+				"a@example.com",
+				"a@example.com"
+			]
+		],
+		[
+			"a@b",
+			[
+				null,
+				"a@b"
+			]
+		],
+		[
+			"rusak",
+			[
+				null,
+				"rusak"
+			]
+		],
+		[
+			"a@",
+			[
+				null,
+				""
+			]
+		],
+		[
+			"@b.co",
+			[
+				null,
+				"@b.co"
+			]
+		],
+		[
+			"a@b.c",
+			[
+				null,
+				"a@b.c"
+			]
+		],
+		[
+			"a@bc.de",
+			[
+				"a@bc.de",
+				"a@bc.de"
+			]
+		],
+		[
+			"a@b.co <c@d.ef>",
+			[
+				"cdef",
+				"a@b.co"
+			]
+		],
+		[
+			"x a@example.com y",
+			[
+				"x aexamplecom y",
+				"x a@example.comy"
+			]
+		],
+		[
+			"ab a@b.co <c@d.ef>",
+			[
+				"ab  cdef",
+				"a@b.co"
+			]
+		],
+		[
+			"a@example.com, b@example.com",
+			[
+				"bexamplecom",
+				"a@example.com"
+			]
+		],
+		[
+			"A <a@example.com>, B <b@example.com>",
+			[
+				"A  B bexamplecom",
+				"a@example.com"
+			]
+		],
+		[
+			"rusak, b@example.com",
+			[
+				"rusak",
+				"b@example.com"
+			]
+		],
+		[
+			"a@example.com,",
+			[
+				"a@example.com",
+				"a@example.com"
+			]
+		],
+		[
+			", a@example.com",
+			[
+				"a@example.com",
+				"a@example.com"
+			]
+		],
+		[
+			"o'neil@x.co,",
+			[
+				"o'neil@x.co",
+				"o'neil@x.co"
+			]
+		],
+		[
+			"o'neil@x.co",
+			[
+				"o'neil@x.co",
+				"o'neil@x.co"
+			]
+		],
+		[
+			"o'neil@x.co, b@x.co",
+			[
+				"o' bxco",
+				"neil@x.co"
+			]
+		],
+		[
+			"root@localhost,",
+			[
+				null,
+				"root@localhost"
+			]
+		],
+		[
+			"a@b.co (komentar)",
+			[
+				"komentar",
+				"a@b.co"
+			]
+		],
+		[
+			"(komentar) a@b.co",
+			[
+				"komentar",
+				"a@b.co"
+			]
+		],
+		[
+			"a@b.co (x, y)",
+			[
+				"x y",
+				"a@b.co"
+			]
+		],
+		[
+			"a(b@c.de",
+			[
+				"a",
+				"b@c.de"
+			]
+		],
+		[
+			"[a]@b.co",
+			[
+				null,
+				""
+			]
+		],
+		[
+			"a@[127.0.0.1]",
+			[
+				null,
+				""
+			]
+		],
+		[
+			"A.B <A@Example.COM>",
+			[
+				"AB",
+				"A@Example.COM"
+			]
+		],
+		[
+			"a+b_c.d@ex-ample.co.id",
+			[
+				"a+b_c.d@ex-ample.co.id",
+				"a+b_c.d@ex-ample.co.id"
+			]
+		],
+		[
+			"Nama a@example.com",
+			[
+				"Nama a@example.com",
+				"Nama a@example.com"
+			]
+		],
+		[
+			"Nama <a@example.com",
+			[
+				"Nama",
+				"a@example.com"
+			]
+		],
+		[
+			"Nama a@example.com>",
+			[
+				"Nama",
+				"a@example.com"
+			]
+		],
+		[
+			"a@\u00e4.co",
+			[
+				"a@\u00e4.co",
+				"a@\u00e4.co"
+			]
+		],
+		[
+			"\u00e4@b.co",
+			[
+				"\u00e4@b.co",
+				"\u00e4@b.co"
+			]
+		],
+		[
+			"a b@c.de",
+			[
+				"a b@c.de",
+				"a b@c.de"
+			]
+		],
+		[
+			"a..b@c.de",
+			[
+				"a..b@c.de",
+				"a..b@c.de"
+			]
+		],
+		[
+			".a@b.co",
+			[
+				".a@b.co",
+				".a@b.co"
+			]
+		],
+		[
+			"grup: a@b.co, c@d.ef;",
+			[
+				"grup  cdef",
+				"a@b.co"
+			]
+		],
+		[
+			"Nama\r\n <a@example.com>",
+			[
+				"Nama",
+				"a@example.com"
+			]
+		],
+		[
+			"a@example.com\r\nBcc: z@x.co",
+			[
+				"Bcc zxco",
+				"a@example.com"
+			]
+		],
+		[
+			"A\r\nBcc: z@x.co <x@example.com>",
+			[
+				"ABcc  xexamplecom",
+				"z@x.co"
+			]
+		],
+		[
+			"a@exam\r\nple.com",
+			[
+				null,
+				""
+			]
+		],
+		[
+			"a@example.com\n",
+			[
+				"a@example.com",
+				"a@example.com"
+			]
+		],
+		[
+			"\ta@example.com ",
+			[
+				"a@example.com",
+				"a@example.com"
+			]
+		],
+		[
+			"KT/Sink_1 <a@example.com>",
+			[
+				"KT/Sink_1",
+				"a@example.com"
+			]
+		],
+		[
+			"a@example.com <a@example.com>",
+			[
+				"a@example.com",
+				"a@example.com"
+			]
+		],
+		[
+			"a@b.co a@b.co",
+			[
+				"a@b.co",
+				"a@b.co"
+			]
+		],
+		[
+			"' a' <a@b.co>",
+			[
+				"' a'",
+				"a@b.co"
+			]
+		],
+		[
+			"\u0100\u024f\u01cf <a@b.co>",
+			[
+				"\u0100\u024f\u01cf",
+				"a@b.co"
+			]
+		],
+		[
+			"a@b.co\u2028c@d.ef",
+			[
+				"cdef",
+				"a@b.co"
+			]
+		],
+		[
+			"a@b.co-",
+			[
+				"a@b.co-",
+				"a@b.co-"
+			]
+		],
+		[
+			"a@b.co.",
+			[
+				"a@b.co.",
+				"a@b.co."
+			]
+		],
+		[
+			"a@b.co)",
+			[
+				"a@b.co",
+				"a@b.co"
+			]
+		],
+		[
+			"(a@b.co",
+			[
+				"a@b.co",
+				"a@b.co"
+			]
+		],
+		[
+			"\"(\" <a@b.co>",
+			[
+				"a@b.co",
+				"a@b.co"
+			]
+		],
+		[
+			"a@example.com <b@example.com>",
+			[
+				"bexamplecom",
+				"a@example.com"
+			]
+		],
+		[
+			"\"a, b\" <a@b.co>, c@d.ef",
+			[
+				"a b  cdef",
+				"a@b.co"
+			]
+		],
+		[
+			"<@r.co:a@b.co>",
+			[
+				"rco",
+				"a@b.co"
+			]
+		],
+		[
+			"<a@b.co> x",
+			[
+				"x",
+				"a@b.co"
+			]
+		],
+		[
+			",",
+			[
+				null,
+				""
+			]
+		],
+		[
+			"()",
+			[
+				null,
+				""
+			]
+		]
+	]
+}

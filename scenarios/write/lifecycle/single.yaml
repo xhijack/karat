@@ -1,9 +1,10 @@
-# Simpan Single lewat Desk (FR-DOC-1; tahap S6). Upstream `model/document.py: update_single` (1020–1035): DELETE
-# semua baris `tabSingles` DocType itu lalu INSERT per key `get_valid_dict()` (`creation` NULL saat update, `idx` teks
-# "0"), `check_if_latest` tetap membandingkan `modified` (Single tidak memeriksa transisi docstatus). `owner` dan
-# `creation` adalah field set_only_once standar (`model/meta.py: standard_set_once_fields`, `validate_set_only_once`):
-# dict klien tanpa `owner` ditolak `CannotChangeConstantError` karena `tabSingles` menyimpan `owner`. KT Single adalah
-# data bersama: hanya dijalankan di run berpemulihan (`isolation: reset`, M3-D12), tidak di self-check oracle hidup.
+# Save a Single through Desk (FR-DOC-1; stage S6). Upstream `model/document.py: update_single` (1020–1035): DELETE of
+# all `tabSingles` rows of that DocType and then an INSERT per key of `get_valid_dict()` (`creation` NULL on update,
+# `idx` the text "0"), `check_if_latest` still compares `modified` (a Single does not check docstatus transitions).
+# `owner` and `creation` are standard set_only_once fields (`model/meta.py: standard_set_once_fields`,
+# `validate_set_only_once`): a client dict without `owner` is rejected with `CannotChangeConstantError` because
+# `tabSingles` stores `owner`. KT Single is shared data: it runs only in runs with a restore (`isolation: reset`,
+# M3-D12), not in a self-check on the live oracle.
 name: write/lifecycle/single
 as: Administrator
 milestone: M3
@@ -21,7 +22,7 @@ steps:
     expect_same: [status, body.docs]
     capture: { m: "body.docs[0].modified" }
 
-  - name: savedocs dengan modified basi
+  - name: savedocs with stale modified
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -31,7 +32,7 @@ steps:
         action: Save
     expect_same: [status, body.exc_type, body._server_messages]
 
-  - name: savedocs tanpa owner (owner set_only_once standar)
+  - name: savedocs without owner (owner is set_only_once by default)
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -53,7 +54,7 @@ steps:
     db_check:
       - { table: tabSingles, where: "doctype = 'KT Single'" }
 
-  - name: getdoc setelah simpan
+  - name: getdoc after the save
     request:
       method: GET
       path: /api/method/frappe.desk.form.load.getdoc

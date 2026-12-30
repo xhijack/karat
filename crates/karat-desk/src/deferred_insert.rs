@@ -1,17 +1,20 @@
-//! `frappe/deferred_insert.py`: catatan yang disisipkan belakangan (Route History, Access Log, Error Log, dst.).
+//! `frappe/deferred_insert.py`: records that are inserted later (Route History, Access Log, Error Log, etc.).
 //!
-//! - `deferred_insert(doctype, records)`: `json.dumps(records)` (atau string apa adanya) di-`RPUSH` ke list Redis Karat
-//!   `<db_name>|insert_queue_for_<doctype>` tanpa batas panjang, seperti upstream; request itu sendiri tidak menulis
-//!   DB. Redis tidak terjangkau: `insert_record` per elemen `records` (M5 S20, sebelumnya D-4 S-MISC-04).
-//! - Job scheduler `frappe.deferred_insert.save_to_db` (cron 15 menit, `hooks.py:scheduler_events`; M5 S20): setiap
-//!   kunci `insert_queue_for_*`, `LPOP` sampai kosong atau lebih dari 10.000 catatan, `insert_record` per catatan,
-//!   commit setiap 100 catatan; deadlock/timeout: rollback, catatan yang belum ter-commit dikembalikan ke depan
-//!   antrean (`LPUSH`), galat diteruskan (job diulang pelaksana, `execute_job`).
+//! - `deferred_insert(doctype, records)`: `json.dumps(records)` (or the string as it is) goes through `RPUSH` to
+//!   Karat's Redis list `<db_name>|insert_queue_for_<doctype>` without a length limit, as upstream; the request itself
+//!   does not write to the DB. Redis unreachable: `insert_record` per element of `records` (M5 S20, before that D-4
+//!   S-MISC-04).
+//! - Scheduler job `frappe.deferred_insert.save_to_db` (cron every 15 minutes, `hooks.py:scheduler_events`; M5 S20):
+//!   for each `insert_queue_for_*` key, `LPOP` until empty or more than 10,000 records, `insert_record` per record, a
+//!   commit every 100 records; deadlock/timeout: rollback, the records that are not committed yet go back to the front
+//!   of the queue (`LPUSH`), the error is passed on (the executor retries the job, `execute_job`). Records for a
+//!   DocType whose insert is not ported yet (D-4) go back too, with a warning, then the next key is processed (K-M6-45
+//!   d).
 //!
-//! Kunci `insert_queue_for_*` termasuk `persistent_cache_keys` upstream (tidak dihapus `clear_cache()`), tetapi ikut
-//! terhapus pola `*{doctype}*` `clear_doctype_cache` seperti upstream. Penulis antrean Error Log
-//! (`Document.deferred_insert`, `karat_doc::error_log::deferred_insert`) memakai kunci yang sama dan dipindah ke DB
-//! oleh job yang sama; keduanya port fungsi upstream yang berbeda, jadi tidak digabung.
+//! The `insert_queue_for_*` keys are among upstream's `persistent_cache_keys` (not deleted by `clear_cache()`), but
+//! they are deleted by the `*{doctype}*` pattern of `clear_doctype_cache`, as upstream. The writer of the Error Log
+//! queue (`Document.deferred_insert`, `karat_doc::error_log::deferred_insert`) uses the same keys, and the same job
+//! moves them to the DB; the two port different upstream functions, so they are not merged.
 
 use karat_core::cache::{CacheError, SiteCache};
 use karat_core::json::py_json_dumps;
@@ -23,15 +26,15 @@ use std::sync::{Arc, OnceLock};
 /// `queue_prefix` upstream.
 pub const QUEUE_PREFIX: &str = "insert_queue_for_";
 
-/// Path bertitik job `save_to_db`.
+/// Dotted path of the `save_to_db` job.
 pub const SAVE_TO_DB: &str = "frappe.deferred_insert.save_to_db";
 
-/// Batas catatan per kunci per job (`record_count <= 10000`).
+/// Limit of records per key per job (`record_count <= 10000`).
 const MAX_RECORDS_PER_KEY: u64 = 10_000;
 
-/// Perintah Redis `redis_cache` mentah yang tidak ada di `SiteCache` (`LPOP` untuk `save_to_db`, `SISMEMBER` untuk
-/// `has_app_update_notifications` boot). Dipasang komposisi (`karat_cli::registry`, implementasi di atas klien Redis
-/// `karat-jobs`), karena `karat-desk` tidak bergantung ke `karat-jobs` di luar uji.
+/// Raw `redis_cache` Redis commands that `SiteCache` does not have (`LPOP` for `save_to_db`, `SISMEMBER` for the boot's
+/// `has_app_update_notifications`). Installed by the composition (`karat_cli::registry`, an implementation on top of
+/// the Redis client of `karat-jobs`), because `karat-desk` does not depend on `karat-jobs` outside tests.
 pub trait RawCache: Send + Sync + 'static {
     /// `frappe.cache.lpop(key)`.
     fn lpop<'a>(
@@ -50,7 +53,7 @@ pub trait RawCache: Send + Sync + 'static {
 
 static RAW_CACHE: OnceLock<Arc<dyn RawCache>> = OnceLock::new();
 
-/// Pasang [`RawCache`] proses (sekali; pemasangan berikutnya diabaikan).
+/// Install the process's [`RawCache`] (once; later calls are ignored).
 pub fn install_raw_cache(ops: Arc<dyn RawCache>) {
     let _ = RAW_CACHE.set(ops);
 }
@@ -59,18 +62,18 @@ fn raw_cache() -> Option<&'static Arc<dyn RawCache>> {
     RAW_CACHE.get()
 }
 
-/// `frappe.cache.lpop(key)` lewat [`RawCache`]; tanpa jembatan (komposisi tidak lengkap) galat.
+/// `frappe.cache.lpop(key)` through [`RawCache`]; an error without the bridge (incomplete composition).
 async fn lpop(site: &Site, key: &str) -> FrappeResult<Option<String>> {
     match raw_cache() {
         Some(ops) => ops.lpop(site, key).await,
         None => Err(FrappeError::internal(
-            "deferred_insert.save_to_db: RawCache belum dipasang (komposisi karat_cli::registry)",
+            "deferred_insert.save_to_db: RawCache is not installed (karat_cli::registry composition)",
         )),
     }
 }
 
-/// `frappe.cache.sismember(key, member)` lewat [`RawCache`]. Tanpa jembatan (uji crate ini tanpa komposisi): kunci
-/// yang tidak ada = `False` seperti `SISMEMBER`; kunci yang ada tidak bisa diperiksa: galat.
+/// `frappe.cache.sismember(key, member)` through [`RawCache`]. Without the bridge (tests of this crate without the
+/// composition): a missing key = `False` like `SISMEMBER`; an existing key cannot be checked: an error.
 pub async fn sismember(site: &Site, key: &str, member: &str) -> FrappeResult<bool> {
     if let Some(ops) = raw_cache() {
         return ops.sismember(site, key, member).await;
@@ -79,30 +82,30 @@ pub async fn sismember(site: &Site, key: &str, member: &str) -> FrappeResult<boo
         return Ok(false);
     }
     Err(FrappeError::internal(format!(
-        "sismember {key}: RawCache belum dipasang (komposisi karat_cli::registry)"
+        "sismember {key}: RawCache is not installed (karat_cli::registry composition)"
     )))
 }
 
-/// Kunci list (tanpa prefix DB) untuk `doctype`.
+/// List key (without the DB prefix) for `doctype`.
 pub fn queue_key(doctype: &str) -> String {
     format!("{QUEUE_PREFIX}{doctype}")
 }
 
-/// Hasil [`push`].
+/// Result of [`push`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Pushed {
-    /// Masuk antrean Redis.
+    /// Went into the Redis queue.
     Queued,
-    /// Redis tidak terjangkau (`redis.exceptions.ConnectionError`): pemanggil jatuh ke `insert_record` per elemen.
+    /// Redis unreachable (`redis.exceptions.ConnectionError`): the caller falls back to `insert_record` per element.
     Unreachable,
 }
 
-/// `deferred_insert(doctype, records)`: list/dict -> `json.dumps(records)` (pemisah default `", "`/`": "`,
-/// `ensure_ascii`), string apa adanya; lalu `frappe.cache.rpush(f"{queue_prefix}{doctype}", _records)`.
+/// `deferred_insert(doctype, records)`: list/dict -> `json.dumps(records)` (default separators `", "`/`": "`,
+/// `ensure_ascii`), a string as it is; then `frappe.cache.rpush(f"{queue_prefix}{doctype}", _records)`.
 ///
-/// Redis yang tidak terjangkau: `for record in records: insert_record(record, doctype)`. String diiterasi per
-/// karakter dan dict per key (keduanya gagal di `record.update` lalu hanya dicatat), elemen list yang dict di-insert
-/// ke DB. Error Redis lain diteruskan (500).
+/// Unreachable Redis: `for record in records: insert_record(record, doctype)`. A string is iterated per character and a
+/// dict per key (both fail in `record.update` and are only logged), list elements that are dicts are inserted into the
+/// DB. Other Redis errors are passed on (500).
 pub async fn deferred_insert(ctx: &mut Ctx, doctype: &str, records: &Json) -> FrappeResult<()> {
     match push(&ctx.site.cache, doctype, records)
         .await
@@ -118,25 +121,25 @@ pub async fn deferred_insert(ctx: &mut Ctx, doctype: &str, records: &Json) -> Fr
     }
 }
 
-/// Bagian `deferred_insert` di atas cache site: `RPUSH` teks.
+/// The part of `deferred_insert` on top of the site cache: `RPUSH` of the text.
 pub async fn push(cache: &SiteCache, doctype: &str, records: &Json) -> Result<Pushed, CacheError> {
     let text = match records {
         Json::String(s) => s.clone(),
-        // `json.dumps` untuk list/dict; tipe lain tidak terjadi lewat pemanggil Karat (selalu list atau string).
+        // `json.dumps` for list/dict; other types do not occur through Karat's callers (always a list or a string).
         other => py_json_dumps(other),
     };
     match cache.rpush_raw(&queue_key(doctype), &text).await {
         Ok(_) => Ok(Pushed::Queued),
         Err(CacheError::Connection(e)) => {
-            tracing::warn!(doctype, error = %e, "Redis Karat tidak terjangkau saat deferred_insert");
+            tracing::warn!(doctype, error = %e, "Karat Redis is unreachable during deferred_insert");
             Ok(Pushed::Unreachable)
         }
         Err(e) => Err(e),
     }
 }
 
-/// `for record in records` Python: list per elemen, dict per key, string per karakter; tipe lain `TypeError`
-/// ("'int' object is not iterable").
+/// Python's `for record in records`: a list per element, a dict per key, a string per character; other types
+/// `TypeError` ("'int' object is not iterable").
 fn iter_records(records: &Json) -> FrappeResult<Vec<Json>> {
     match records {
         Json::Array(items) => Ok(items.clone()),
@@ -149,7 +152,7 @@ fn iter_records(records: &Json) -> FrappeResult<Vec<Json>> {
     }
 }
 
-/// Nama tipe Python untuk nilai JSON hasil `json.loads`.
+/// Python type name of a `json.loads` value.
 fn py_type_name(v: &Json) -> &'static str {
     match v {
         Json::Null => "NoneType",
@@ -162,7 +165,7 @@ fn py_type_name(v: &Json) -> &'static str {
     }
 }
 
-/// `QueryDeadlockError`/`QueryTimeoutError` (diteruskan `insert_record` dan `save_to_db`).
+/// `QueryDeadlockError`/`QueryTimeoutError` (passed on by `insert_record` and `save_to_db`).
 fn is_deadlock_or_timeout(e: &FrappeError) -> bool {
     matches!(
         e.exc,
@@ -170,8 +173,8 @@ fn is_deadlock_or_timeout(e: &FrappeError) -> bool {
     )
 }
 
-/// `frappe.get_doc(record)` + `doc.flags.keep_user_and_timestamp = True` + `doc.insert()` (izin dicek seperti
-/// upstream; job berjalan sebagai Administrator).
+/// `frappe.get_doc(record)` + `doc.flags.keep_user_and_timestamp = True` + `doc.insert()` (permissions are checked as
+/// upstream; the job runs as Administrator).
 async fn insert_doc(ctx: &mut Ctx, record: Map<String, Json>) -> FrappeResult<()> {
     let mut st = karat_doc::DocState::from_dict(ctx, record).await?;
     st.from_client = false;
@@ -179,29 +182,51 @@ async fn insert_doc(ctx: &mut Ctx, record: Map<String, Json>) -> FrappeResult<()
     karat_doc::lifecycle::insert(ctx, &mut st).await
 }
 
-/// `insert_record(record, doctype)`: `record.update({"doctype": doctype})` (dict diubah di tempat, ikut terbawa bila
-/// dikembalikan ke antrean), insert; `true` bila tersimpan. Deadlock/timeout diteruskan; galat lain dicatat
-/// `frappe.logger().error("Error while inserting deferred {doctype} record: {e}")` lalu `false`.
+/// `insert_record(record, doctype)`: `record.update({"doctype": doctype})` (the dict is changed in place, and keeps the
+/// change if it goes back to the queue), insert; `true` if stored. Deadlock/timeout is passed on; other errors are
+/// logged `frappe.logger().error("Error while inserting deferred {doctype} record: {e}")`, then `false`.
 pub async fn insert_record(ctx: &mut Ctx, record: &mut Json, doctype: &str) -> FrappeResult<bool> {
+    match insert_ported(ctx, record, doctype).await {
+        Err(e) if e.exc == ExcType::NotImplementedError => {
+            log_insert_error(doctype, &e.message);
+            Ok(false)
+        }
+        result => result,
+    }
+}
+
+/// [`insert_record`] that also passes on D-4.
+async fn insert_ported(ctx: &mut Ctx, record: &mut Json, doctype: &str) -> FrappeResult<bool> {
     let Json::Object(m) = record else {
-        tracing::error!(
-            "Error while inserting deferred {doctype} record: '{}' object has no attribute 'update'",
-            py_type_name(record)
+        let name = py_type_name(record);
+        log_insert_error(
+            doctype,
+            &format!("'{name}' object has no attribute 'update'"),
         );
         return Ok(false);
     };
     m.insert("doctype".into(), Json::from(doctype));
     match insert_doc(ctx, m.clone()).await {
         Ok(()) => Ok(true),
-        Err(e) if is_deadlock_or_timeout(&e) => Err(e),
+        Err(e) if is_deadlock_or_timeout(&e) || e.exc == ExcType::NotImplementedError => Err(e),
         Err(e) => {
-            tracing::error!(
-                "Error while inserting deferred {doctype} record: {}",
-                e.message
-            );
+            log_insert_error(doctype, &e.message);
             Ok(false)
         }
     }
+}
+
+fn log_insert_error(doctype: &str, error: &str) {
+    tracing::error!("Error while inserting deferred {doctype} record: {error}");
+}
+
+/// Put records that were already taken back at the front of the queue.
+async fn put_back(site: &Site, queue_key: &str, records: Vec<Json>) -> FrappeResult<()> {
+    site.cache
+        .lpush_raw(queue_key, &py_json_dumps(&Json::Array(records)))
+        .await
+        .map_err(FrappeError::from)?;
+    Ok(())
 }
 
 /// `get_key_name(key)`: `cstr(key).split("|")[1]`.
@@ -214,14 +239,14 @@ fn get_doctype_name(key: &str) -> Option<&str> {
     key.split(QUEUE_PREFIX).nth(1)
 }
 
-/// `frappe.db.commit()` di tengah job (item after-commit yang siap ikut dijalankan).
+/// `frappe.db.commit()` in the middle of a job (after-commit items that are ready run too).
 async fn commit(ctx: &mut Ctx) -> FrappeResult<()> {
     ctx.db.commit_and_chain().await?;
     ctx.flush_after_commit().await;
     Ok(())
 }
 
-/// `save_to_db()` (lihat dokumen modul).
+/// `save_to_db()` (see the module docs).
 pub async fn save_to_db(ctx: &mut Ctx) -> FrappeResult<()> {
     let keys = ctx
         .site
@@ -229,7 +254,7 @@ pub async fn save_to_db(ctx: &mut Ctx) -> FrappeResult<()> {
         .get_keys(QUEUE_PREFIX)
         .await
         .map_err(FrappeError::from)?;
-    for key in keys {
+    'keys: for key in keys {
         let (Some(queue_key), Some(doctype)) = (get_key_name(&key), get_doctype_name(&key)) else {
             return Err(FrappeError::new(
                 ExcType::IndexError,
@@ -237,6 +262,8 @@ pub async fn save_to_db(ctx: &mut Ctx) -> FrappeResult<()> {
             ));
         };
         let (queue_key, doctype) = (queue_key.to_owned(), doctype.to_owned());
+        // The rollback below may only drop records of this key, which go back to their queue.
+        commit(ctx).await?;
         let mut record_count: u64 = 0;
         let mut uncommitted: Vec<Json> = Vec::new();
         while record_count <= MAX_RECORDS_PER_KEY
@@ -249,7 +276,7 @@ pub async fn save_to_db(ctx: &mut Ctx) -> FrappeResult<()> {
                 > 0
         {
             let Some(raw) = lpop(&ctx.site, &queue_key).await? else {
-                // `None.decode(...)`: antrean dikosongkan proses lain di antara llen dan lpop.
+                // `None.decode(...)`: another process emptied the queue between llen and lpop.
                 return Err(FrappeError::new(
                     ExcType::AttributeError,
                     "'NoneType' object has no attribute 'decode'",
@@ -263,19 +290,23 @@ pub async fn save_to_db(ctx: &mut Ctx) -> FrappeResult<()> {
             };
             for index in 0..records.len() {
                 record_count += 1;
-                match insert_record(ctx, &mut records[index], &doctype).await {
+                match insert_ported(ctx, &mut records[index], &doctype).await {
                     Ok(true) => uncommitted.push(records[index].clone()),
                     Ok(false) => {}
                     Err(e) => {
                         ctx.db.rollback_and_chain().await?;
                         let mut retry = std::mem::take(&mut uncommitted);
                         retry.extend(records[index..].iter().cloned());
-                        ctx.site
-                            .cache
-                            .lpush_raw(&queue_key, &py_json_dumps(&Json::Array(retry)))
-                            .await
-                            .map_err(FrappeError::from)?;
-                        return Err(e);
+                        put_back(&ctx.site, &queue_key, retry).await?;
+                        if e.exc != ExcType::NotImplementedError {
+                            return Err(e);
+                        }
+                        tracing::warn!(
+                            doctype,
+                            error = %e.message,
+                            "deferred_insert record left in the queue: insert of this DocType is not ported yet"
+                        );
+                        continue 'keys;
                     }
                 }
                 if record_count.is_multiple_of(100) {
@@ -298,12 +329,12 @@ fn save_to_db_job<'a>(
     })
 }
 
-/// Daftarkan job `frappe.deferred_insert.save_to_db`.
+/// Register the job `frappe.deferred_insert.save_to_db`.
 pub fn register(reg: &mut Registry) {
     reg.job(JobSpec::new(SAVE_TO_DB, save_to_db_job));
 }
 
-/// Isi antrean `insert_queue_for_<doctype>` (urutan `rpush`), untuk uji.
+/// Content of the queue `insert_queue_for_<doctype>` (in `rpush` order), for tests.
 pub async fn queued(cache: &SiteCache, doctype: &str) -> Result<Vec<String>, CacheError> {
     cache.lrange_raw(&queue_key(doctype), 0, -1).await
 }
@@ -317,7 +348,7 @@ mod tests {
     use std::sync::Arc;
 
     #[tokio::test]
-    async fn rpush_teks_json_dumps_tanpa_batas() {
+    async fn rpush_json_dumps_text_without_limit() {
         let backend = Arc::new(MemoryBackend::default());
         let cache = SiteCache::new(backend.clone(), "karat_t");
         let records = json!([{"user": "Administrator", "route": "List/KT Simple/List", "creation": "2026-12-07 16:06:01", "x": "é"}]);
@@ -350,7 +381,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn redis_mati_jatuh_ke_insert_record() {
+    async fn dead_redis_falls_back_to_insert_record() {
         let backend = Arc::new(MemoryBackend::default());
         backend.set_unreachable(true);
         let cache = SiteCache::new(backend, "karat_t");
@@ -361,7 +392,7 @@ mod tests {
     }
 
     #[test]
-    fn iterasi_records_seperti_python() {
+    fn records_iteration_like_python() {
         assert_eq!(
             iter_records(&json!([{"a": 1}, "b"])).unwrap(),
             vec![json!({"a": 1}), json!("b")]
@@ -380,17 +411,18 @@ mod tests {
     }
 
     #[test]
-    fn nama_kunci_dan_doctype() {
+    fn key_name_and_doctype() {
         let key = "karat_t|insert_queue_for_Route History";
         assert_eq!(get_key_name(key), Some("insert_queue_for_Route History"));
         assert_eq!(get_doctype_name(key), Some("Route History"));
         assert_eq!(get_key_name("tanpa_pipa"), None);
     }
 
-    /// Ketiga DocType antrean `deferred_insert` di Karat (Route History, Access Log, API Request Log) berkelas tanpa
-    /// hook/init di manifest controller inti (hanya `clear_old_logs` statis), jadi promosi `Plain` S20 sah (M5-D17).
+    /// The three DocTypes of the `deferred_insert` queue in Karat (Route History, Access Log, API Request Log) have
+    /// classes without hooks/init in the core controller manifest (only a static `clear_old_logs`), so the S20
+    /// promotion to `Plain` is valid (M5-D17).
     #[test]
-    fn doctype_antrean_plain_tanpa_hook_manifest() {
+    fn plain_queue_doctypes_without_manifest_hooks() {
         let m = karat_doc::controller::core_manifest().unwrap();
         for dt in ["Route History", "Access Log", "API Request Log"] {
             let c = m.get(dt).unwrap();
@@ -401,16 +433,17 @@ mod tests {
         }
     }
 
-    /// `insert_record` (`deferred_insert.py:insert_record`): `keep_user_and_timestamp` mempertahankan `owner` dan
-    /// `creation` rekaman antrean; DocType yang belum di-port dicatat dan `false`. Transaksi di-rollback.
+    /// `insert_record` (`deferred_insert.py:insert_record`): `keep_user_and_timestamp` keeps the `owner` and `creation`
+    /// of the queue record; a DocType that is not ported yet is logged and gives `false`. The transaction is rolled
+    /// back.
     ///
     /// ```text
     /// KARAT_TEST_SITES=$PWD/var/sites-<db> cargo test -p karat-desk --lib deferred_insert
     /// ```
     #[tokio::test]
-    async fn insert_record_mempertahankan_owner_dan_creation_db() {
+    async fn insert_record_keeps_owner_and_creation_db() {
         let Ok(sites) = std::env::var("KARAT_TEST_SITES") else {
-            eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+            eprintln!("KARAT_TEST_SITES is not set, skipped");
             return;
         };
         let sites = karat_db::Sites::new(std::path::PathBuf::from(sites));
@@ -455,7 +488,7 @@ mod tests {
             panic!("{row:?}");
         };
         assert!(c.starts_with("2026-12-01 10:00:00"), "{c}");
-        // DocType tanpa controller Karat (D-4) dicatat dan dilewati, seperti `except Exception` upstream.
+        // A DocType without a Karat controller (D-4) is logged and skipped, like upstream's `except Exception`.
         let mut bad = json!({"subject": "s20"});
         assert!(!insert_record(&mut ctx, &mut bad, "Address").await.unwrap());
         ctx.db.rollback_and_chain().await.unwrap();

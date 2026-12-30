@@ -1,6 +1,7 @@
-//! Method whitelisted timeline I (M5 S14, FR-DESK-7, `docs/m5/plan.md` bagian 3.2 S14), satu modul per file upstream:
+//! The whitelisted timeline I methods (M5 S14, FR-DESK-7, `docs/m5/plan.md` section 3.2 S14), one module per
+//! upstream file:
 //!
-//! - [`assign_to`]: `frappe/desk/form/assign_to.py` (`add`, `add_multiple`, `remove`, `remove_multiple`, `close`) dan
+//! - [`assign_to`]: `frappe/desk/form/assign_to.py` (`add`, `add_multiple`, `remove`, `remove_multiple`, `close`) and
 //!   `todo.py:new_todo`.
 //! - [`follow`]: `frappe/desk/form/document_follow.py` (`update_follow`, `follow_document`, `unfollow_document`).
 //! - [`share`]: `frappe/share.py` (`add`, `set_permission`, `get_users`).
@@ -10,8 +11,8 @@
 //!   `get_documents_for_tag`, `get_tags_list_for_awesomebar`; M5 S19, DEV-50).
 //! - [`like`]: `frappe/desk/like.py` (`toggle_like`; M5 S19).
 //!
-//! Job antrean: `frappe.desk.doctype.notification_log.notification_log.make_notification_logs`
-//! ([`karat_doc::notification_log::make_notification_logs`], di-enqueue `enqueue_create_notification`).
+//! Queue job: `frappe.desk.doctype.notification_log.notification_log.make_notification_logs`
+//! ([`karat_doc::notification_log::make_notification_logs`], enqueued by `enqueue_create_notification`).
 
 pub mod assign_to;
 pub mod follow;

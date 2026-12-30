@@ -160,13 +160,13 @@ Opsi D, varian D+ (bagian "Varian D+" di bawah; pengamannya aditif terhadap buti
    - fungsi modul (`has_permission`, `get_permission_query_conditions`, `on_doctype_update`).
 
    Dibangkitkan skrip `ast` dengan Python container oracle (Python host 3.10 tidak bisa mem-parse f-string PEP 701
-   upstream). Uji `karat-doc/tests/core_controllers.rs` (`registri_bawaan_hanya_mengklaim_event_manifest`) memastikan
+   upstream). Uji `karat-doc/tests/core_controllers.rs` (`builtin_registry_claims_only_manifest_events`) memastikan
    DocType `Internal` bawaan ada di manifest dan setiap `Ported` hanya mengklaim event yang ada di manifest; event
    tidak diperiksa untuk `Internal` (`tests/core_controllers.rs:56-58` hanya `m.get(dt).is_some()`, pemeriksaan event
    di `:59-69` hanya untuk `ported_events()`).
 
    Koreksi (8 Des 2026): uji itu **tidak** membandingkan manifest dengan dump baru saat naik tag;
-   `manifest_valid_dan_sesuai_tag` (`tests/core_controllers.rs:9-23`) hanya mencocokkan string tag dan ukuran kasar.
+   `manifest_valid_and_matches_tag` (`tests/core_controllers.rs:9-23`) hanya mencocokkan string tag dan ukuran kasar.
    Logika upstream yang berubah di tag baru tidak terdeteksi. Pembandingnya adalah kunci `fingerprints` (varian D+
    butir 2): uji mem-pin sidik jari fungsi yang di-port, sehingga perubahan badan fungsi upstream menggagalkan uji.
 4. **Dispatcher `run_method(ctx, st, ev)`**, urutan upstream:

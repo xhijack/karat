@@ -1,7 +1,7 @@
-# frappe.client.get_list dengan fields ["*"]: reportview.validate_args -> update_wildcard_field_param mengganti `*`
-# dengan get_permitted_fields (urutan meta, persis; bukan urutan set Engine), field permlevel di luar akses user
-# dibuang (secret_note permlevel 1 untuk KT User), field tabel dan child. Langkah token di akhir dengan Cookie sid=Guest:
-# token diabaikan bila sesi sudah login (auth.py:validate_api_key_secret).
+# frappe.client.get_list with fields ["*"]: reportview.validate_args -> update_wildcard_field_param replaces `*` with
+# get_permitted_fields (meta order, exact; not the order of the Engine set), fields at a permlevel outside the user's
+# access are dropped (secret_note permlevel 1 for KT User), table fields and children. The token steps are at the end
+# with Cookie sid=Guest: the token is ignored when the session is already logged in (auth.py:validate_api_key_secret).
 name: read/client/get_list_star
 as: Administrator
 milestone: M2
@@ -22,21 +22,21 @@ steps:
       query: { doctype: KT Types, fields: '["*"]', filters: '[["name","=","ktt-004"]]' }
     expect_same: [status, raw]
 
-  - name: star bersama field lain DataError
+  - name: star with another field DataError
     request:
       method: GET
       path: /api/method/frappe.client.get_list
       query: { doctype: KT Simple, fields: '["*","name"]' }
     expect_same: [status, body, raw]
 
-  - name: star child dengan parent
+  - name: star child with parent
     request:
       method: GET
       path: /api/method/frappe.client.get_list
       query: { doctype: KT Child, parent: KT Parent, fields: '["*"]', filters: '{"parent":"KTP-00003"}' }
     expect_same: [status, raw]
 
-  - name: user_limited tanpa permlevel 1
+  - name: user_limited without permlevel 1
     request:
       method: GET
       path: /api/method/frappe.client.get_list

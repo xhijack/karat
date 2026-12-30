@@ -1,10 +1,12 @@
-# Harness M3 (tahap S3, docs/m3/suite.md H3/G8, M3-D12): `${uniq}` membuat nama pilihan klien unik per sisi
-# self-check dan per run di oracle hidup. Tanpa itu sisi B self-check mendapat 409 untuk nama yang baru dibuat sisi A.
-# - KT Types autoname Prompt: `model/naming.py: set_new_name` tidak mengosongkan `doc.name` untuk "prompt", jadi
-#   `name` dari body v1 (`api/v1.py: create_doc`) dipakai; nama yang sama lagi 409 DuplicateEntryError
+# M3 harness (stage S3, docs/m3/suite.md H3/G8, M3-D12): `${uniq}` makes names chosen by the client unique per
+# self-check side and per run on the live oracle. Without it, side B of a self-check gets 409 for a name that side A has
+# just created.
+# - KT Types autoname Prompt: `model/naming.py: set_new_name` does not empty `doc.name` for "prompt", so
+#   the `name` from the v1 body (`api/v1.py: create_doc`) is used; the same name again gives 409 DuplicateEntryError
 #   (`model/document.py: db_insert`, `('KT Types', '<name>', IntegrityError(1062, ...))`).
-# - KT Format `format:KTF-{YYYY}-{category}-{code}` (`model/naming.py: _format_autoname`): nama dari field, ditangkap.
-#   Tanpa `{#}`, jadi counter seri bawaan tidak disentuh (M3-D19: tahun tidak ditulis skenario).
+# - KT Format `format:KTF-{YYYY}-{category}-{code}` (`model/naming.py: _format_autoname`): the name comes from fields
+#   and is captured. Without `{#}`, so the built-in series counter is not touched (M3-D19: the scenario does not write
+#   the year).
 name: write/harness/uniq_names
 as: Administrator
 milestone: M3
@@ -12,7 +14,7 @@ vars:
   prompt_name: "e2e-${uniq}-prompt"
   code: "e2e-${uniq}-fmt"
 steps:
-  - name: KT Types Prompt dengan nama klien
+  - name: KT Types Prompt with a client name
     request:
       method: POST
       path: /api/resource/KT Types
@@ -21,7 +23,7 @@ steps:
     db_check:
       - { table: tabKT Types, where: "name = '${prompt_name}'" }
 
-  - name: nama Prompt yang sama lagi 409
+  - name: the same Prompt name again 409
     request:
       method: POST
       path: /api/resource/KT Types
@@ -30,7 +32,7 @@ steps:
     db_check:
       - { table: tabKT Types, where: "name = '${prompt_name}'", columns: [name, title, creation, modified] }
 
-  - name: KT Format nama dari field
+  - name: KT Format name from the field
     request:
       method: POST
       path: /api/resource/KT Format
@@ -40,6 +42,6 @@ steps:
     db_check:
       - { table: tabKT Format, where: "name = '${f}'" }
 
-  - name: baca nama tangkapan
+  - name: read the captured name
     request: { method: GET, path: "/api/resource/KT Format/${f}" }
     expect_same: [status, body, raw]

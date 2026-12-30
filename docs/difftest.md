@@ -38,6 +38,13 @@ Opsi binary `karat-difftest [ROOT]` (default `scenarios`):
 | `--karat-db` / `--karat-sites` | URL DB Karat, atau dibaca dari `<sites>/common_site_config.json` + `<sites>/<host>/site_config.json` (default `var/sites-difftest`) |
 | `--dump DIR` | Tulis dokumen respons ternormalisasi per langkah per sisi (`DIR/<skenario>/<NN>-<sisi>.json`) |
 | `--repeat N` | Ulangi suite (dan property test) N kali (uji determinisme) |
+| `--list-oe` | M6 (R0B-3): daftar skenario bertanda `oracle: oe`/`site: fresh`, `<nama>TAB<fresh\|->` per baris urut nama, tanpa server dan DB; berkas skenario rusak = exit 2 (lihat "Harness M6") |
+| `--without-oe` | M6 (R0B-3): run utuh terhadap oracle hidup mengeluarkan skenario bertanda dan mencetak jumlahnya; ditolak terhadap OE, Karat vs Karat, dan bila `--only`/`--only-exact` menunjuk skenario bertanda |
+| `--without-fresh` | M6 (M6-D11): run utuh ber-fixture terhadap OE atau Karat vs Karat mengeluarkan skenario `site: fresh` dan mencetak jumlahnya; ditolak terhadap oracle hidup, bersama `--site fresh`, dan bila `--only`/`--only-exact` menunjuk skenario fresh |
+| `--without AWALAN` | M6 (K-M6-70): run utuh mengeluarkan skenario yang namanya berawalan itu dan mencetak jumlahnya (boleh diulang); ditolak bersama `--only`/`--only-exact`/`--list-oe`, dan bila awalannya tidak cocok dengan skenario mana pun |
+| `--site fixture\|fresh` | M6 (M6-D11): site kedua sisi (env `DIFFTEST_SITE`, bawaan `fixture`); `fresh` = site hasil `new-site` (lihat "Harness M6") |
+| `--smtp-host`, `--smtp-port` | M6: sink SMTP run ini untuk `${smtp_host}`/`${smtp_port}` (env `DIFFTEST_SMTP_HOST`/`DIFFTEST_SMTP_PORT`; lihat "Harness M6") |
+| `--smtp-log FILE` | M6: catatan JSONL sink itu (env `DIFFTEST_SMTP_LOG`), dibaca langkah ber-`expect_mail` |
 | `--property N` | Property test filter N kasus sah sebelum skenario (lihat "Property test"); 0 = tidak (default) |
 | `--seed HEX` | Seed property test (1–64 digit hex, atau `random`; env `KARAT_PROPTEST_SEED`); default dari spesifikasi |
 | `--property-spec FILE` | Spesifikasi property test (default `<ROOT>/property/filters.yaml`) |
@@ -143,6 +150,9 @@ vars: { title: "e2e-${uniq}-x" }        # variabel awal, di-render per sisi (lih
 ts_tolerance: 300              # detik, untuk cek pergeseran timestamp (default 300)
 isolation: shared              # M3: shared (default) | reset (tahap S4; lihat "Data tulis (M3)")
 ddl: false                     # M5 (S3): skenario DDL; wajib isolation: reset (lihat "Langkah berisiko dan ddl (M5)")
+oracle: oe                     # M6 (S3): hanya oracle efemeral (lihat "Harness M6"); kosong = juga oracle hidup
+site: fresh                    # M6 (S3): site hasil new-site; menyiratkan oracle: oe dan isolation: reset
+seed: []                       # M6 (S3, K-M6-13): baris DB kedua sisi sebelum skenario (lihat "Harness M6")
 volatile: ['KTS-\d{5}(-\d+)?'] # M3: regex nilai yang berbeda antar sisi hanya di self-check (counter bersama)
 db_diff: auto                  # M3 (perilaku tahap S4): auto | { mode: off, reason: "…" } | { mode: off, deviation: DEV-n }
 steps:
@@ -209,7 +219,8 @@ browser), `user`, `run_id` (sama di kedua sisi, detik Unix awal run), dan `uniq`
 skenario, berupa digit `<run_id><pid 5 digit><nomor eksekusi>` (agen paralel yang mulai di detik yang sama tidak
 bertabrakan; `--repeat` memberi nilai baru). Oracle vs Karat: nilainya sama di kedua sisi dan dibandingkan literal.
 Self-check: `<uniq>a` di sisi A dan `<uniq>b` di sisi B, dan keduanya disamarkan `<UNIQ>` di kedua sisi (list yang
-memuat dokumen sisi lain tetap simetris). `vars` di-render berurutan per sisi, jadi boleh memakai variabel bawaan dan
+memuat dokumen sisi lain tetap simetris). `smtp_host` dan `smtp_port` (M6 S3) adalah sink SMTP run ini, lihat "Harness
+M6"; sama di kedua sisi. `vars` di-render berurutan per sisi, jadi boleh memakai variabel bawaan dan
 variabel sebelumnya (`t: "e2e-${uniq}-x"`, `u: "${t}-2"`); nama variabel bawaan tidak boleh dipakai ulang. String
 yang isinya persis `${x}` diganti nilai JSON apa adanya (angka tetap angka); di tempat lain disisipkan sebagai teks.
 `$${` menulis `${`. Content-Type default: `application/json` untuk `json`, `application/x-www-form-urlencoded;
@@ -273,6 +284,9 @@ akar `raw`/`shell`/`status`, dan `n` di luar 1..=60 (`scenario::MAX_NUM_TOLERANC
   punya salah satunya: langkah tanpa keduanya ditolak validasi skema (`--check` dan semua run gagal, "realtime tanpa
   asersi per sisi"), dan `expect_none` wajib `within_ms` ≥ jendela tenang bawaan klien (`sio::DEFAULT_QUIET_MS`,
   500 ms; saran review G2 lensa D).
+  **`count: { nama: n }`** (K-M6-66): jumlah event paling sedikit per nama (n ≥ 2, nama di `require`). Wajib di langkah yang
+  event-nya terbit satu per satu dari job: pengumpulan tidak berhenti sesudah 500 ms tanpa event sebelum jumlah itu tiba,
+  dan jumlah yang kurang membuat langkah FAIL di sisi itu (`realtime count: [progress 1/11]`).
   **`forbid: [nama…]`** (K-G3-7, permintaan R2 `docs/m4/handoff-s15.md`): bagian negatif langkah positif, "event ini
   tidak boleh tiba (lolos `expect_events`/`match`) di sisi mana pun dalam `within_ms`". Wajib bersama `require` (larangan
   saja lulus palsu bila subscribe gagal), tidak boleh bersama `expect_none` (sudah melarang semua), tiap nama tidak
@@ -280,7 +294,7 @@ akar `raw`/`shell`/`status`, dan `n` di luar 1..=60 (`scenario::MAX_NUM_TOLERANC
   kosong), tidak beririsan dengan `require`, dan `within_ms` ≥ 500 seperti `expect_none`; pelanggaran ditolak validasi
   skema (`--check` dan semua run). Langkah ber-`forbid` tidak berhenti dini sesudah `expect_events` terpenuhi
   (`sio::observe`), jadi event terlarang yang datang terlambat di dalam jendela tetap terdeteksi (uji
-  `tests/sio_client.rs:forbid_menangkap_event_terlarang_yang_terlambat`); bila tiba, langkah FAIL di sisi itu dengan
+  `tests/sio_client.rs:forbid_catches_late_forbidden_event`); bila tiba, langkah FAIL di sisi itu dengan
   pesan `realtime forbid: event terlarang [...]`, walau kedua sisi sama. Larangan juga berlaku untuk event fase
   subscribe, sejak ack CONNECT sampai pemicu (review G4 C-1, `sio::check_forbidden_before_trigger`): `doc_viewers`
   lahir dari `doc_open`/`doc_close` di `subscribe` (`realtime/handlers.js:notify_subscribed_doc_users`), jadi jendela
@@ -305,6 +319,7 @@ akar `raw`/`shell`/`status`, dan `n` di luar 1..=60 (`scenario::MAX_NUM_TOLERANC
 | `boot`, `boot.<path>` | Hanya untuk HTML shell `/desk`: objek `frappe.boot` ternormalisasi (lihat "Boot Desk"). Segmen sama dengan `body` |
 | `shell` | Hanya untuk HTML shell `/desk`: `raw` dengan JSON boot diganti `<BOOT>` (bagian HTML di luar boot, termasuk `frappe.csrf_token`) |
 | `realtime`, `realtime[<i>].<path>` | M4: event socket yang dikumpulkan langkah ber-`realtime` (lihat atas) |
+| `mail`, `mail[<i>].<path>` | M6: email yang dikirim langkah ber-`expect_mail` (lihat "Email (`expect_mail`)") |
 
 Path yang tidak ada di kedua sisi dianggap sama. Bila `raw` dan path `body` sama-sama berbeda, selisih `raw`
 diringkas menjadi satu baris.
@@ -316,7 +331,7 @@ Segmen `[*]` (semua elemen array atau semua nilai objek) hanya berlaku di `unord
   normalisasi). Cek pergeseran timestamp dilewati di bawah path ini.
 - `unordered_keys: [<path objek>]` (M2-D11): key setiap objek yang cocok diurutkan sebelum dibandingkan, jadi isi
   dan tipe tetap dibandingkan tetapi urutan key tidak (key dari `set` Python: v2 `fields=["*"]`,
-  `attach_expanded_links`). Tidak rekursif: objek di bawahnya tetap berurutan kecuali disebut sendiri. Hanya untuk
+  `attach_expanded_links`; atau dari `SELECT` tanpa `ORDER BY`: Print Settings di `boot.docs[0]`, K-M6-146). Tidak rekursif: objek di bawahnya tetap berurutan kecuali disebut sendiri. Hanya untuk
   akar `body`, `boot`, `cookies`; tidak boleh digabung dengan `raw` (yang membandingkan urutan byte demi byte).
   Path yang ternyata menunjuk array (mis. `body.data` untuk `body.data[*]`) membuat langkah FAIL. v1 dan
   `frappe.client.get_list` dengan `["*"]` memakai urutan meta yang persis, jadi tidak memakai opsi ini.
@@ -408,7 +423,7 @@ Tiga tahap, sama untuk respons dan dump tabel:
      `<TSn:TK>` untuk pemisah `T`.
    - HTTP-date (`Expires` cookie, header `Last-Modified`/`Expires`/`Date`) → `<HTTPDATE>`. Pergeserannya antarsisi
      tetap dicek terhadap `ts_tolerance` seperti timestamp (cek pergeseran memakai nilai sebelum token; H7, uji
-     `runner.rs: httpdate_header_dengan_toleransi`).
+     `runner.rs: httpdate_header_with_tolerance`).
    - Nama hash → `<Hn>`. Bentuk nama v16: `frappe/model/naming.py: make_autoname("hash")` =
      `(_get_timestamp_prefix() + _generate_random_string(7))[:10]`, 10 karakter base32hex huruf kecil
      `[0-9a-v]`:
@@ -468,17 +483,28 @@ Tiga tahap, sama untuk respons dan dump tabel:
         sini) dipasangkan bila satu sisi 10 hex berhuruf dan sisi lain 10 angka (`normalize.rs: file_name_pair`,
         `is_file_object`, `is_deleted_file_row`). Sama untuk nilai parameter `fid` di teks (`?fid=`/`&fid=`,
         `File.unique_url` berkas privat, mis. HTML Text Editor sesudah `extract_images_from_html`; `fid_values`), yang
-        muncul sebelum objek File-nya terlihat. Dua angka 10 digit, key/parameter lain, dan DocType lain tetap literal.
-        Uji: `regresi_g2_nama_file_generate_hash_seluruhnya_angka`, `nama_file_hanya_untuk_objek_file`,
-        `nama_file_generate_hash_negatif`, `nama_file_seluruhnya_angka_di_deleted_document`,
-        `nama_file_seluruhnya_angka_di_fid_teks`.
+        muncul sebelum objek File-nya terlihat, untuk key `fid` termasuk di JSON tertanam (`Email Queue.attachments`,
+        `communication/mixins.py: mail_attachments`), dan untuk unsur daftar pada key `attachments`
+        (`communication/email.py: undo_email_send`; K-M6-140). Key/parameter lain dan DocType lain tetap literal. Dua angka 10 digit
+        hanya dipasangkan sebagai `name` dokumen File yang utuh (`doctype` File di kedua sisi, bukan folder; `digit_file_names`,
+        K-M6-144). Di dbdiff tabelnya yang menjadi bukti (`dbdiff.rs: digit_file_names`, K-M6-147): `name` baris `tabFile`
+        yang bukan folder, dan `deleted_name` baris `tabDeleted Document` yang `data`-nya dokumen File itu juga; angka yang
+        juga muncul di sisi lain gugur. Di tempat lain tetap literal.
+        Uji: `regression_g2_all_digit_generate_hash_file_name`, `file_name_only_for_file_objects`,
+        `generate_hash_file_name_negative`, `all_digit_file_name_in_deleted_document`,
+        `all_digit_file_name_in_fid_text`, `all_digit_file_name_in_attachments_and_json_fid`,
+        `two_all_digit_names_of_a_file_document`, `two_all_digit_file_names_in_a_dbdiff`.
      8. Nama baris child di JSON tertanam (G5 di S18b, run `20261213T030527Z` `write/report/save_report_admin`): string
         yang diawali `{`/`[` (≤ 1 MiB, mis. `data` Deleted Document = `doc.as_json()`) diurai, dan nilai `name` 10
         karakter `[0-9a-v]` di objek yang memuat `parent`, `parenttype`, dan `parentfield` menjadi bukti setara nilai
         utuh (butir 1), termasuk yang seluruhnya huruf atau angka: nama baris child selalu `make_autoname("hash")`
         (`model/naming.py: set_new_name`). Dulu nama child tanpa angka yang dibuat langkah sebelumnya dan baru tampil di
         Deleted Document tetap literal (batas di bawah). Objek lain di JSON tertanam tidak memberi bukti. Uji:
-        `nama_child_seluruhnya_huruf_di_json_deleted_document`.
+        `all_letter_child_name_in_deleted_document_json`.
+     9. Nama baris child di `value` Property Setter `links_order`, `actions_order`, dan `states_order` (run gerbang M6
+        `20261222T114350Z`): `customize_form.py: update_order_property_setter` menyimpan daftar `name` baris, jadi setiap
+        unsur 10 karakter `[0-9a-v]` menjadi bukti, di barisnya sendiri maupun di `data` Deleted Document. `field_order`
+        berisi fieldname dan tetap literal. Uji: `all_letter_child_name_in_property_setter_order`.
 
      Yang tetap dibandingkan literal:
      - Dua angka 10 digit di posisi yang sama (epoch detik, `_version_number`, counter, `(3000000000)`) tidak
@@ -504,7 +530,7 @@ Tiga tahap, sama untuk respons dan dump tabel:
      `481gk7vrfm`), `regresi_8e7d349_*` (`write/validate/mandatory` langkah 8: `gkmvcetbic` vs `gkmcksvobd`),
      uji negatif angka/kata/pemetaan/urutan, dan property test berseed `KARAT_NORMALIZE_SEED` (nama dibangkitkan
      menurut algoritme v16 dengan awalan waktu acak, sebagai nilai utuh dan di teks). Runner: `runner.rs`
-     `window_request_bukti_awalan_waktu_nama_hash`.
+     `request_window_is_evidence_for_hash_name_time_prefix`.
    - Nomor dibagikan menurut urutan kemunculan **per sisi**, dengan walk ber-key terurut (jadi tidak
      bergantung urutan emisi), dan bertahan selama satu skenario: `<H1>` di langkah 1 dan langkah 3 adalah
      dokumen yang sama.
@@ -512,6 +538,11 @@ Tiga tahap, sama untuk respons dan dump tabel:
      disamarkan: nama DocField, `creation` seed, dan nilai lain dari snapshot tetap dibandingkan persis.
      Pada self-check, dokumen yang dibuat sisi A dan B sama-sama terlihat di list kedua sisi, sehingga tetap
      literal dan sama.
+   - **Pengecualian: timestamp baru yang kebetulan sama** (K-M6-25). Timestamp bermikrodetik yang terbentuk selama run
+     dan tidak pernah sama di posisi sejajar tetap menjadi `<TSn>`. Kedua sisi berjalan serentak, jadi oracle dan Karat
+     sesekali mencatat mikrodetik yang sama untuk baris yang berbeda (run gerbang M6 `20261222T114350Z`,
+     `write/delete/disable_message`). Nilai snapshot, timestamp tanpa mikrodetik, dan nilai di posisi sejajar tetap
+     literal. Uji: `same_microseconds_*` di `normalize.rs`, `run_time_without_zone` di `timeutil.rs`.
 
 ### error_shape
 
@@ -792,26 +823,37 @@ Runner lebih dulu menunggu antrean job oracle idle, lalu mengulang dump tiap 250
 waktunya habis:
 
 - Antrean idle berarti dua pembacaan berturut-turut (jeda 200 ms) bernilai nol: jumlah panjang list `rq:queue:*`
-  (termasuk `…:intermediate` RQ 2.x) dan anggota `rq:wip:*`. Dibaca lewat `docker compose -p karat-oracle exec -T
-  redis-queue sh -c …` dengan perintah baca saja (`SCAN`, `TYPE`, `LLEN`, `ZCARD`), batas 15 detik per panggilan.
-  Dua pembacaan diperlukan karena worker RQ 2.6 dengan beberapa antrean memakai `BLPOP`, sehingga job sempat keluar
-  dari antrean sebelum tercatat di `rq:wip:*`.
+  (termasuk `…:intermediate` RQ 2.x), anggota `rq:wip:*`, dan bila keduanya kosong `rq:job:*` yang masih `queued`
+  (K-M6-122). Dibaca lewat `docker compose -p karat-oracle exec -T
+  redis-queue sh -c …` dengan perintah baca saja (`SCAN`, `TYPE`, `LLEN`, `ZCARD`, `HGET`), batas 15 detik per panggilan.
+  Bagian ketiga diperlukan karena worker RQ 2.6 dengan beberapa antrean memakai `BLPOP`, sehingga job sempat keluar
+  dari antrean sebelum tercatat di `rq:wip:*`; di host yang sibuk celah itu terukur 408 ms.
 - Tanpa menunggu antrean, keadaan antara yang kebetulan sama di kedua sisi (mis. Version belum terhapus di keduanya
   pada self-check) akan lolos sebagai "sama".
+- `settle` mengikat antrean Karat dan perbandingan dump. Antrean oracle ditunggu paling lama 60 detik
+  (`DEFAULT_RESET_JOBS_SETTLE`, K-M6-27), juga sebelum dbdiff: lamanya bergantung pada beban mesin, dan di self-check satu
+  worker RQ menjalankan job kedua sisi. Menunggu lebih lama tidak melonggarkan perbandingan.
 - Antrean yang belum idle saat waktu habis, atau pembaca antrean yang gagal (mis. docker tidak bisa dipakai),
   menggagalkan langkah dengan alasannya. `DIFFTEST_ORACLE_JOBS=off` mematikan penantian (hanya ulang dump);
   `DIFFTEST_ORACLE_COMPOSE` mengganti nama proyek compose.
 - Selisih yang masih ada setelah waktu habis dilaporkan dengan baris `masih berbeda setelah settle N ms`.
+- Skenario dengan `db_diff: { mode: off, … }` tidak menunggu antrean di akhirnya. Karena itu skenario ber-dbdiff berikutnya
+  yang tanpa reset menunggu antrean sebelum potret awalnya (K-M6-50, `Runner::leave`); antrean yang tidak pernah idle
+  menggagalkan skenario itu dengan `job skenario sebelumnya: …`. Sesudah skenario yang sudah menunggu tidak ada pembacaan
+  tambahan.
 - `--check` mewajibkan `settle` di setiap `db_check` skenario `write/delete/**`.
 - Tick scheduler oracle (gladi ulang G4, R2 `20261220T004710Z`): skenario yang memanggil `activate_scheduler`
-  (`scenario::activates_scheduler`, kini hanya `write/jobs/scheduled_job_type_stop`) membiarkan `enable_scheduler` 1
+  (`scenario::scheduler_reason`, di M5 hanya `write/jobs/scheduled_job_type_stop`) membiarkan `enable_scheduler` 1
   sampai reset skenario berikutnya. Tick `bench schedule` oracle (`frappe/utils/scheduler.py: sleep_duration`, 240 detik
   selaras jam dinding) yang jatuh di jendela itu meng-enqueue ±40 `run_scheduled_job`, sehingga dbdiff gagal "antrean
   job oracle belum idle" dan tulisan job hanya ada di satu sisi. Sesudah reset skenario seperti itu (scheduler mati
   lagi; self-check: sesudah reset fase A) runner menundanya bila tick berikut kurang dari 30 detik lagi atau tick
   terakhir belum 8 detik berlalu (`runner::scheduler_tick_wait`, paling lama 38 detik). Setiap tunda dicetak (`jeda
-  tick scheduler oracle sebelum …`) dan dijumlah di ringkasan run (`jeda tick scheduler oracle (activate_scheduler,
-  gladi ulang G4): N kali X dtk`). Tidak ada perbandingan yang dilonggarkan.
+  tick scheduler oracle sebelum …`) dan dijumlah di ringkasan run (`jeda tick scheduler oracle (aktivasi scheduler,
+  antrean Email Queue/Prepared Report): N kali X dtk`). Tidak ada perbandingan yang dilonggarkan. Sejak M6 S3 jeda yang
+  sama berlaku untuk skenario yang menulis Email Account, Email Queue, atau Prepared Report (termasuk
+  `make_prepared_report`): barisnya dikerjakan job terjadwal oracle (`frappe/hooks.py: scheduler_events`:
+  `email.queue.flush`, `retry_sending_emails`, `expire_stalled_report`).
 
 **`decrypt: [kolom]`** (H7, M3-D17). Kolom berisi token Fernet (`__Auth.password`, IV dan waktu acak per sisi, DEV-2)
 didekripsi dengan `encryption_key` site (`karat_auth::crypto::fernet_decrypt`, port `utils/password.py: decrypt`)
@@ -849,8 +891,8 @@ sisi mengapit request serentak; berurutan dan self-check: pembacaan mengapit req
 selisih per sisi). Galat baca = beda; `deviation` memaafkan selisihnya seperti `db_check`. `--check`: kunci tidak
 kosong, ≤ 200 byte, tanpa karakter kontrol, kutip tunggal, atau glob; kunci RQ `rq:*` (tanpa awalan DB) ditolak;
 pasangan `key`/`kind` unik; `delta` angka |n| ≤ 10.000; `${var}` boleh, tanpa tangkapan langkah yang sama. Uji:
-`runner::tests::redis_check_selisih_per_sisi`, `compare_redis_galat_baca_dilaporkan`,
-`scenario::tests::redis_check_divalidasi`. Dipakai `write/jobs/error_log_insert_limited` langkah 4.
+`runner::tests::redis_check_difference_per_side`, `compare_redis_read_error_is_reported`,
+`scenario::tests::redis_check_is_validated`. Dipakai `write/jobs/error_log_insert_limited` langkah 4.
 
 ## Langkah realtime (socket.io polling, H4)
 
@@ -885,12 +927,13 @@ cookie sesi `as` (login runner dengan jar terpisah, logout sesudah langkah):
    dipusatkan di sini, bukan di skenario;
 3. request langkah dikirim sebagai pemicu. Event yang tiba sebelumnya (balasan subscribe, event agen lain) dibuang;
 4. event sesudah pemicu yang lolos `expect_events` dan `match` dikumpulkan sampai `within_ms` setelah respons, atau
-   berhenti dini bila semua `expect_events` sudah tiba dan selama `DIFFTEST_SIO_QUIET_MS` (bawaan 500; `0` = selalu
-   tunggu penuh) tidak ada event cocok baru. Langkah ber-`forbid` tidak pernah berhenti dini (K-G3-7);
+   berhenti dini bila semua `expect_events` dan jumlah di `count` sudah tiba, dan selama `DIFFTEST_SIO_QUIET_MS` (bawaan
+   500; `0` = selalu tunggu penuh) tidak ada event cocok baru. Langkah ber-`forbid` tidak pernah berhenti dini (K-G3-7);
 5. asersi per sisi: setiap nama `require` sudah tiba, langkah `expect_none` tidak menerima event apa pun yang lolos
-   saringan, dan tidak ada nama `forbid` yang tiba sejak ack CONNECT (`sio::check_forbidden_before_trigger` untuk fase
-   subscribe, `sio::check_arrivals` sesudah pemicu); bila tidak, langkah gagal di sisi itu
-   dengan pesan `realtime require:`, `realtime expect_none:`, atau `realtime forbid:` (review G1 B-1, K-G3-7);
+   saringan, tidak ada nama `forbid` yang tiba sejak ack CONNECT (`sio::check_forbidden_before_trigger` untuk fase
+   subscribe, `sio::check_arrivals` sesudah pemicu), dan jumlah di `count` tercapai; bila tidak, langkah gagal di sisi itu
+   dengan pesan `realtime require:`, `realtime expect_none:`, `realtime forbid:`, atau `realtime count:` (review G1 B-1,
+   K-G3-7, K-M6-66);
 6. socket ditutup (`41/<ns>,` lalu `1`).
 
 Hasilnya akar path `realtime`: array `{"event": <nama>, "data": <argumen>}` urut kedatangan (satu argumen apa
@@ -1000,9 +1043,14 @@ tables:
     exclude: true                      # tidak dibandingkan, juga tidak ikut himpunan tabel berubah
     exclude_columns: [kolom, ...]      # dibuang dari kedua sisi
     mask_columns: [kolom, ...]         # nilai tidak-NULL -> <MASK>
+    join_soft_breaks: [message]        # hanya tabEmail Queue.message: soft line break quoted-printable dibuang sebelum mask_patterns
     mask_patterns: { kolom: [regex] }  # kecocokan -> <MASK>; regex tidak boleh cocok dengan string kosong
     decrypt: [kolom, ...]              # token Fernet gAAAAA... didekripsi dengan encryption_key bersama
     decrypt_invalid: [token, ...]      # token literal dari kunci lain (fixture): dibandingkan literal; wajib bersama decrypt
+    unordered_sets: [changes]          # hanya tabPermission Log.changes: daftar dari set Python, tanpa urutan
+    unordered_children: [kolom, ...]   # hanya tabWorkflow Action Permitted Role [role] (K-M6-78), tabEmail Queue Recipient
+                                       # [recipient, status, error] (K-M6-88), dan tabCommunication Link [link_doctype,
+                                       # link_name, link_title] (K-M6-123): himpunan per parent, kolomnya pindah bersama
     full:                              # K14: hanya dbdiff penuh, hanya tabSessions (lihat "Normalisasi lingkungan")
       number_columns: { kolom: PREFIX }        # nilai -> <PREFIXn> per sisi menurut urutan baris
       json_keys: { kolom: { key: PLACEHOLDER } }  # nilai string tidak kosong key JSON -> <PLACEHOLDER>
@@ -1015,8 +1063,38 @@ Aturan awal: `__Auth` (`decrypt` password terenkripsi, samarkan hash pbkdf2; IV/
 `seed.py:BADTOKEN` (KT Types `kt5-badtoken`, F7, kunci Fernet lain): hanya token itu yang dibiarkan literal dan
 dibandingkan apa adanya dengan sisi lain; setiap token lain yang gagal didekripsi tetap dilaporkan `InvalidToken`, dan
 token terdaftar yang ternyata bisa didekripsi dilaporkan sebagai aturan basi (G1 M5; uji
-`dbdiff::tests::aturan_repo_auth_decrypt_invalid_sama_dengan_seed_badtoken`). Aturan hanya untuk nilai acak per tulis atau beda yang tercatat sebagai
+`dbdiff::tests::repo_rule_auth_decrypt_invalid_matches_seed_badtoken`). Aturan hanya untuk nilai acak per tulis atau beda yang tercatat sebagai
 deviasi, tidak untuk menyembunyikan selisih perilaku.
+
+`tabEmail Queue` memakai `join_soft_breaks: [message]`. Letak lipatan baris quoted-printable mengikuti panjang alamat di
+dalamnya, dan `karat.localhost` satu huruf lebih pendek dari `oracle.localhost`. Jadi letak lipatan itu tidak dibandingkan
+di sini; isi pesan yang sudah disambung tetap dibandingkan utuh. Letak lipatan dijaga golden MIME di
+`crates/karat-email/tests/data/email.oracle.json`.
+
+`tabPermission Log` memakai `unordered_sets: [changes]`. Saat dokumen diubah, daftar baris child di `from` dan `to`
+berasal dari selisih dua `set` Python (`permission_log.py:get_changes_diff` 110-111), jadi urutannya acak per proses.
+Daftar itu dibandingkan sebagai himpunan ganda: isi dan jumlah kemunculan harus sama, begitu juga semua teks di luar
+urutan elemennya. Daftar dokumen baru atau yang dihapus ditulis apa adanya (`get_changes`), jadi urutannya tetap
+dibandingkan. `--check` menolak aturan ini untuk tabel atau kolom lain. `db_check` tidak memakai aturan dbdiff:
+langkah yang membaca Permission Log hasil ubah menyebut `columns` tanpa `changes`, dan isinya dibandingkan `db_diff`.
+
+`tabWorkflow Action Permitted Role` memakai `unordered_children: [role]` (K-M6-78). Upstream membentuk barisnya dari `set`
+Python (`workflow_action.py:process_workflow_actions`, `roles = {t.allowed for t in ...}`), dan `PYTHONHASHSEED` tidak
+diisi. Enam proses Python berturut-turut di kontainer oracle ephemeral (24 Des 2026) memberi empat urutan untuk tiga role
+yang sama, jadi tidak ada urutan yang bisa ditiru. Role dibandingkan sebagai himpunan ganda per `parent`; jumlah baris,
+`parent`, dan `idx` 1..n tetap dibandingkan. Role yang hilang, berlebih, ganda, atau pindah induk tetap gagal
+(`dbdiff::tests::workflow_action_roles_set_per_parent`). `--check` menolak aturan ini untuk tabel atau kolom lain.
+
+`tabEmail Queue Recipient` memakai `unordered_children: [recipient, status, error]` (K-M6-88). Upstream membentuk
+penerimanya dari `list(set(to + cc + bcc))` (`email_queue.py:QueueBuilder.process`, `send_emails`). Ketiga kolom itu pindah
+sebagai satu baris, jadi status atau galat yang menempel ke penerima lain tetap gagal, begitu juga penerima yang hilang,
+berlebih, atau ganda (`dbdiff::tests::email_queue_recipients_set_per_queue`). `--check` menuntut daftar kolom yang
+sama persis. Yang tidak lagi dibandingkan hanya urutan penerima di dalam satu antrean.
+
+`tabCommunication Link` memakai `unordered_children: [link_doctype, link_name, link_title]` (K-M6-123). Upstream menyusun
+ulang tautan satu Communication dari `set` pasangan DocType dan nama (`communication.py:deduplicate_timeline_links`), jadi
+urutannya acak per proses oracle. Judul yang menempel ke tautan lain, tautan yang hilang, dan tautan yang pindah email tetap
+gagal (`dbdiff::tests::communication_links_set_per_email`).
 
 **dbdiff penuh** (`karat-difftest --full-dbdiff` di dalam run, atau `karat-difftest dbdiff` terpisah; env
 `DIFFTEST_ORACLE_DB` + `--karat-sites`/`--karat-db`): checksum semua tabel kedua DB, lalu isi lengkap tabel yang
@@ -1064,12 +1142,12 @@ oracle seperti titik utama, dan segmen yang berbeda menggagalkan run. Dengan beg
 `desk/savedocs_*` tanpa dbdiff skenario), `read/user_settings`, dan tulisan tertunda skenario `write/**` sebelum reset
 ikut dibandingkan.
 
-Catatan `--repeat` dengan skenario di atas gerbang (S26b; handoff-wave4 14.14 butir 3, W4a gladi ulang ke-2): di dalam
-satu putaran skenario bergerbang berjalan lebih dulu, tetapi residu skenario di atas gerbang (mis. `milestone: M6`)
-dari putaran sebelumnya tetap ada di DB sampai reset berikutnya, sehingga segmen dbdiff penuh pertama di putaran
-terakhir bisa GAGAL oleh residu itu. `ci.sh full` tidak memakai `--repeat`, jadi tidak terkena. Subset `--repeat`
-untuk gerbang flake sebaiknya memisahkan skenario di atas gerbang, atau membaca segmen itu sebagai residu di atas
-gerbang (celah `docs/m5/gaps.md` C-M5-2 baris 18, M6).
+**`--repeat` dengan skenario di atas gerbang** (C-M5-2 baris 18, M6 S3; `suite.rs: drive`, `Exec::restore`). Residu
+skenario di atas gerbang (mis. `milestone: M6` pada gerbang M5) dari satu putaran dulu ikut segmen dbdiff penuh putaran
+berikutnya dan bisa menggagalkannya. Sekarang, di setiap putaran kecuali yang terakhir, segmen diambil di akhir kelompok
+bergerbang, lalu kedua DB dipulihkan ke pristine sesudah kelompok di atas gerbang. Run mencetak `akhir putaran i/N: kedua
+DB dipulihkan ke pristine sesudah K skenario di atas gerbang`; pemulihan yang tidak bisa dijalankan (mis. `DIFFTEST_RESET`
+kosong) menggagalkan run. Contoh skenario: `write/harness/m6_repeat`.
 
 Masker `secret` di dbdiff penuh (titik utama dan segmen): nilai `capture` ber-`secret` yang dideklarasikan skenario
 sejak reset terakhir sisi itu dipasang sebagai masker sisi, sama seperti di dbdiff skenario yang mendeklarasikannya
@@ -1112,9 +1190,10 @@ mengambil titik dbdiff penuh tepat sebelum skenario opt-in (putaran akhir), lalu
 oracle, dbdiff **skema** penuh oracle vs Karat (skema yang beda tetap menggagalkan run), lalu
 `Runner::isolate_reset` memulihkan kedua DB ke pristine; segmen berikutnya mulai sesudah skenario itu. Asersi dan dbdiff
 skenario opt-in sendiri tidak berubah. Skenario tanpa opt-in yang meninggalkan selisih tetap menggagalkan titik segmen
-(uji `suite::tests::isolasi_opt_in_hanya_untuk_skenario_yang_menyatakannya`; kontrol negatif OE: tanpa opt-in subset W8
-5 LULUS 2 GAGAL). Kini opt-in: `write/auth/login_fail_cold_cache` (DEV-54), `write/file/remove_attach_non_str`
-(DEV-46), dan `write/timeline/add_comment_dev58` (DEV-58, ditambah gladi ulang G4). Laporan `isolasi dbdiff penuh
+(uji `suite::tests::opt_in_isolation_only_for_scenarios_declaring_it`; kontrol negatif OE: tanpa opt-in subset W8
+5 LULUS 2 GAGAL). Daftarnya: `grep -rl '^full_dbdiff:' scenarios`. Skenario baru yang mematikan `db_diff` karena sebuah
+DEV dan benar-benar meninggalkan selisih wajib memakainya: subset tanpa `--full-dbdiff` dan run terhadap OE tidak
+melihat segmen, jadi kelalaiannya baru tampak di `ci.sh full` (K-M6-110). Laporan `isolasi dbdiff penuh
 opt-in (K-M5-73 b): N kali, X LULUS, Y GAGAL: …`, kunci ringkasan `full_dbdiff_isolations`,
 `full_dbdiff_isolation_failures`, `full_dbdiff_isolation_seconds`, baris W7 `isolasi opt-in <n> kali <dtk> dtk`, dan
 baris CI `difftest:rincian … isolasi=<n>x/<dtk>s/<gagal>gagal`.
@@ -1135,8 +1214,10 @@ dokumen pertama `KT-0003` di kedua sisi).
   `DELETE` + `INSERT … SELECT * FROM <pristine>`), `Rebuild` (skema beda, mis. Custom Field `ADD COLUMN`, Property
   Setter `MODIFY`/`ADD INDEX`: `DROP TABLE` + `CREATE TABLE … LIKE <pristine>` + `INSERT … SELECT`, di luar transaksi
   DML karena DDL commit implisit), `Sequence` (`ALTER SEQUENCE … RESTART WITH <next_not_cached_value pristine>`;
-  `SETVAL` tidak bisa menurunkan nilai), `Fail` (tabel di luar pristine = DocType baru M6, tabel hilang, objek
-  non-tabel VIEW/TRIGGER/ROUTINE/EVENT, tabel ber-FK yang skemanya berubah, sidik sequence berubah). Ada `Fail` = tidak
+  `SETVAL` tidak bisa menurunkan nilai), `Drop` (M6 V8: tabel `tab*` dan sequence `*_id_seq` di luar pristine, yaitu
+  DocType yang lahir sesudahnya: `DROP`, daftarnya dicetak), `Fail` (tabel atau sequence lain di luar pristine, tabel
+  hilang, objek non-tabel VIEW/TRIGGER/ROUTINE/EVENT, tabel ber-FK yang skemanya berubah, sidik sequence berubah, dan
+  lebih dari 40 `Drop` sekaligus karena itu tanda DB pristine yang salah). Ada `Fail` = tidak
   menulis apa pun. Sesi admin memakai `lock_wait_timeout` dan `innodb_lock_wait_timeout` 60 detik
   (`DIFFTEST_RESET_LOCK_WAIT`), bukan 86400 milik server. Sesudahnya checksum **dan** sidik semua tabel diverifikasi sama
   dengan pristine. DB bukan `karat_…` (DB site oracle hidup) di luar jendela sendiri ditolak `TIDAK-DIJALANKAN` sebelum
@@ -1150,6 +1231,10 @@ dokumen pertama `KT-0003` di kedua sisi).
   `ensure_pristine_db`: DB pristine tercemar dibangun ulang sekali, masih beda = gagal. Manifest dibangkitkan ulang di
   jendela fixture (G1 v5) dengan `reset-db --pristine <db> --write-manifest fixtures/pristine-v5.sums --label
   snapshot:$(sha256sum fixtures/snapshot.sql.gz)`.
+- **Statistik tabel** (`dbdiff.rs: refresh_stats`, K-M6-147): InnoDB menghitung statistik di latar, kadang di antara `DELETE`
+  dan `INSERT` reset, lalu baru mengulanginya paling cepat 10 detik kemudian. Selama itu rencana kueri dan urutan baris
+  `SELECT` tanpa `ORDER BY` dapat berbeda di satu sisi. Karena itu tabel yang dipulihkan dan taksiran barisnya meleset lebih
+  dari 10% dikenai `ANALYZE TABLE`; `reset-db` memeriksa semua tabel dan mencetak jumlahnya (`N analyzed`).
 - **`karat-difftest schema --db <db> [--against <db>] [--out <f>]`**: dump skema (baris `T`/`C`/`I`/`F`/`O`) atau beda
   terhadap DB lain (A = `--against`); beda = kode 1.
 - **Cache**: sisi oracle `FLUSHALL` `redis-cache` oracle (memutus semua sesi oracle, karena itu hanya bila
@@ -1308,7 +1393,7 @@ baris `tabSeries` diubah transaksi lain yang commit sesudahnya.
   terpenuhi (rekaman di atas, tidak berubah sejak S15), dan dengan antrean request setara oracle Karat sama persis
   (43 = 43). Semua kegagalan tetap `500 QueryDeadlockError` (1020), tanpa nama ganda.
 - **Keputusan** (aturan K19): bacaan setara, jadi K15 ditutup tanpa perubahan kode. Loader meta lewat koneksi lepas
-  tidak dipakai. Uji `statement_pertama_getseries_meta_dingin` tetap `#[ignore]` (rekaman yang diharapkan berisi bacaan
+  tidak dipakai. Uji `first_statement_is_getseries_cold_meta` tetap `#[ignore]` (rekaman yang diharapkan berisi bacaan
   meta upstream).
 
 Cara mengulang (DB pribadi `KARAT_DB=karat_x`, port sendiri, oracle tidak disentuh):
@@ -1347,12 +1432,12 @@ scripts/oracle-sandbox.sh down [--drop]      # --drop: DROP DATABASE, DROP USER 
 - **Isi**: image oracle terpatok (baca saja), site `oracle.localhost` dengan `site_config.json` sendiri (tidak pernah
   salinan config oracle; `encryption_key` fixture dari config Karat tahap), DB `SANDBOX_DB` di server MariaDB 3320 dengan
   user DB bukan root (dipakai ulang bila komentar DB `snapshot:<sha>`, agen pengganti M5-D7 c), berkas site dari
-  `fixtures/files.tar`, aset `var/assets` baca saja, satu Redis sementara untuk cache/antrean/socketio. Direktori kerja
+  `fixtures/files.tar`, aset dari image oracle (M6 S3b), satu Redis sementara untuk cache/antrean/socketio. Direktori kerja
   bawaan `target/oe/<tahap>` (selalu di `/home`).
-- **Bind**: semua layanan terikat 127.0.0.1. HTTP lewat gunicorn `-b 127.0.0.1:<port>` atas pembungkus WSGI
-  `frappe.app.application_with_statics()` (melayani `/assets` dan `/files` seperti `bench serve`, yang sendiri mengikat
-  0.0.0.0); setelan worker/thread sama dengan oracle hidup (2 × 4, gthread). socket.io lewat `node -r bind127.js`
-  karena `realtime/index.js` memanggil `server.listen(port)` tanpa host. `ss -ltn` diperiksa sesudah start.
+- **Bind**: semua layanan terikat 127.0.0.1. HTTP lewat nginx image oracle (container `<nama>-nginx`), dengan gunicorn
+  `frappe.app:application` di unix socket, sama seperti oracle hidup (M6 S3b, K-M6-22; sebelumnya gunicorn langsung
+  atas `application_with_statics()`); setelan worker/thread sama dengan oracle hidup (2 × 4, gthread). socket.io lewat
+  `node -r bind127.js` karena `realtime/index.js` memanggil `server.listen(port)` tanpa host. `ss -ltn` diperiksa sesudah start.
 - **Penjaga**: port dari env dan tabel M5-D6 (`197NN`/`198NN`/`199NN`, CI 8025/16398), `port_in_use` gagal cepat,
   regex nama DB `^karat_m5(s|g|r|v)[0-9]{2}_(oe|fx|a5[a-z]+)$` (CI `^karat_citest_a5[a-z]+$`; kelas `v` verifikator
   gerbang, K-M5-37), nama tahap `sNN`, `g<n>`, `g<n>-fix`, `g<n>-fix-<huruf>`, `rNN`, `vNN`, `ci` (G2-fix-c), nama container
@@ -1370,20 +1455,164 @@ scripts/oracle-sandbox.sh down [--drop]      # --drop: DROP DATABASE, DROP USER 
   ada di apps.txt.
 - **Keluaran**: stdout `serve` dan `socketio` hanya baris `export …`; pesan kemajuan ke stderr.
 - **Uji**: `scripts/oracle-sandbox.sh --self-test` (regex, port, container ganda dengan docker tiruan, bind `ss`,
-  detak kedaluwarsa dan `stop` dengan Redis sementara, hitungan registri `smoke`, `bind127.js` dengan node host; tanpa
-  image oracle dan tanpa slot; port uji `ST_HTTP`/`ST_REDIS` bila OE tahap sedang jalan). Terhadap image nyata
+  detak kedaluwarsa dan `stop` dengan Redis sementara, hitungan registri `smoke`, `bind127.js` dengan node host, nginx dari image
+  oracle; tanpa slot; port uji `ST_HTTP`/`ST_REDIS` bila OE tahap sedang jalan). Terhadap image nyata
   (penutupan S2, 14 Des 2026, `karat-oracle:v16.63.1` fixture v4): `serve` pertama 55 detik (impor snapshot), ulang
   dengan DB dipakai ulang 7 detik, `worker` 2 detik, `smoke` lulus, `ss` hanya 127.0.0.1, keempat container keluar
   sendiri saat detak kedaluwarsa, `down` ±4 detik tanpa sisa. Prosedur per tahap: `docs/m5/handoff-s02.md` bagian
   "Prosedur OE terbukti".
 
-**Realtime terhadap OE (G2-fix-c, handoff-wave2 bagian 9 butir 2).** OE tidak punya nginx: socket.io berjalan di port
-`199NN` sendiri. `DIFFTEST_ORACLE_SOCKETIO=http://127.0.0.1:<port>` (port `socketio=` dari `oracle-sandbox.sh
-status`, proses dijalankan `oracle-sandbox.sh socketio`; hanya `127.0.0.1`/`localhost` port 19900-19999, hanya dengan
+**Realtime terhadap OE (G2-fix-c, handoff-wave2 bagian 9 butir 2).** socket.io OE berjalan di port `209NN` sendiri (M6;
+M5 `199NN`). Sejak M6 S3b nginx OE juga meneruskan `/socket.io` ke sana, tetapi harness tetap memakai port itu
+langsung. `DIFFTEST_ORACLE_SOCKETIO=http://127.0.0.1:<port>` (port `socketio=` dari `oracle-sandbox.sh
+status`, proses dijalankan `oracle-sandbox.sh socketio`; hanya `127.0.0.1`/`localhost` port 20900-20999, hanya dengan
 `DIFFTEST_ORACLE_KIND=oe`; nilai lain exit 2) membuat klien socket.io sisi OE (kedua sisi
 self-check) tersambung ke port itu (`http::Target::socketio_addr`), sedangkan pemicu langkah tetap ke HTTP OE. `Host` dan
 `Origin` tidak berubah (`realtime/middlewares/authenticate.js` membandingkan hostname tanpa port; `get_url` OE memakai
-`webserver_host`/`webserver_port`). Tanpa variabel itu handshake sisi OE jatuh ke gunicorn (404/500) seperti sebelumnya.
+`webserver_host`/`webserver_port`). Tanpa port socket.io, `/socket.io` di port HTTP OE dijawab nginx 502.
+
+## Harness M6 (tahap S3)
+
+docs/m6/plan.md 3.2 S3 dan 2.2, M6-D5..D7, `docs/m6/interfaces.md` bagian 14. Yang tidak disebut di
+sini tetap seperti bagian "Oracle efemeral (OE, M5)" dan "Target OE dan pagar oracle hidup di runner".
+
+**OE M6.** Port HTTP/Redis/socket.io `207NN`/`208NN`/`209NN`, CI OE-1 20080/20081/20082 dan OE-2 20095/20096/20097. Rentang
+M5 (`197NN`-`199NN`) dan DB `karat_m5*` ditolak runner, Playwright, dan `oracle-sandbox.sh`. DB
+`^karat_m6(s|g|r|v)[0-9]{2}_(oe|fx|nsref|a[0-9][a-z]*)$` atau `^karat_citest_(a5[a-z]+|m6[a-z0-9]+)$`. Container
+`karat-m6-<tahap>-…`.
+
+```text
+export SANDBOX_STAGE=s03 SANDBOX_DB=karat_m6s03_oe SANDBOX_HTTP_PORT=20703 SANDBOX_REDIS_PORT=20803 \
+  SANDBOX_SOCKETIO_PORT=20903
+eval "$(scripts/oracle-sandbox.sh serve [--app-mount <dir app>])"
+```
+
+- `--app-mount <dir>` memasang app Python dari host baca-saja ke bench OE (kembaran Python app contoh) tanpa membangun
+  ulang image; sesudahnya `exec bench --site oracle.localhost install-app <nama>`.
+- Slot `oe` terikat detak: penahan `res-lock.sh hold --heartbeat-file` melepasnya bila `<kerja>/ctl/alive` lebih tua dari
+  900 detik, sama dengan aturan container. `SANDBOX_SLOT_TOKEN=<token>` memakai slot yang sudah dipegang pemanggil, dan
+  `down` tidak melepas slot pinjaman itu.
+
+**Skenario yang hanya boleh ke OE (R0B-3).** `oracle: oe` di skenario mana pun, atau `site: fresh` yang menyiratkannya. Run
+terhadap oracle hidup yang memuatnya ditolak (exit 2, sebelum koneksi apa pun), bukan melewatinya diam-diam; run utuh
+mengeluarkannya hanya dengan `--without-oe` yang mencetak jumlahnya. `--check` mewajibkan `oracle: oe` untuk tulisan Server
+Script, `site: fresh` untuk `newsite/**`, dan `oracle: oe` dengan `isolation: shared` untuk `app/**` (K-M6-70: pemulihan
+DB akan melepas app-nya). Lajur OE memakai `--list-oe`, lalu memeriksa baris `ran<TAB><nama>` di
+`DIFFTEST_SUMMARY_OUT`: satu baris per skenario yang langkahnya benar-benar berjalan, lulus atau gagal.
+
+**Baris `seed:` (K-M6-13).** Baris yang ditanam langsung ke DB **kedua sisi** sebelum skenario, untuk data yang ada di site
+nyata tetapi tidak bisa dibuat lewat HTTP Karat. Bukan cara menggantikan fitur yang belum di-port, dan bukan bukti bahwa
+Karat bisa membuat dokumen itu.
+
+```yaml
+isolation: reset
+oracle: oe
+seed:
+  - table: tabServer Script
+    values: { name: s1, script_type: API, api_method: s1, allow_guest: 1, script: "x = 1" }
+```
+
+- `--check` menolak `seed` tanpa `oracle: oe`/`site: fresh`, tanpa `isolation: reset`, dengan tabel di luar `SEED_TABLES`
+  (`scenario.rs`; awal: `tabServer Script`), dengan `values` kosong, dan dengan nilai selain string, angka, atau null.
+  Boolean Frappe ditulis `0`/`1`; `${var}` ditolak karena isi kedua sisi harus sama persis.
+- Runner memeriksa ulang semuanya sebelum menulis, dan menolak sisi oracle hidup juga di dalam jendela oracle.
+- Hanya INSERT, satu transaksi per sisi. Kolom yang tidak ada persis di `information_schema`, INSERT yang gagal, dan
+  peringatan server (nilai terpotong atau dikonversi) menggagalkan skenario sebelum request pertama. Kolom yang tidak
+  disebut mendapat bawaan tabel, jadi isi `creation`, `modified`, dan `owner` bila skenario membacanya.
+- Urutan per sisi: reset DB, tanam, kosongkan cache, berkas site; lalu login, potret dbdiff "sebelum", dan langkah. Baris
+  tanaman ada di kedua potret, jadi tidak muncul sebagai selisih. Self-check menanam ulang di kedua fase.
+- Sesudah skenario, lulus atau gagal, `suite::drive` memulihkan kedua DB ke pristine. Pada `--full-dbdiff` segmen
+  "pembersihan seed" diambil lebih dulu supaya residu skenario itu tetap dibandingkan. Pemulihan yang gagal menggagalkan
+  run, dan skenario `shared` sesudahnya ditolak `TIDAK-DIJALANKAN`. Proses harness yang dimatikan paksa di tengah skenario
+  tidak membersihkan apa pun. Karena itu run berikutnya memeriksa tabel `SEED_TABLES` sebelum property test dan skenario
+  pertama: ada baris sisa = kedua DB dipulihkan dan catatannya dicetak, atau run ditolak (exit 2, `TIDAK-DIJALANKAN`) bila
+  `DIFFTEST_RESET` tidak tersedia. Oracle hidup tidak diperiksa karena `seed:` tidak pernah ditulis ke sana.
+- `write/harness/m6_seed` dan `m6_seed_after` membuktikan request pertama membaca baris tanaman walau worker OE menyimpan
+  peta Server Script lama di memorinya (`frappe.client_cache`), dan bahwa baris itu hilang sesudahnya.
+
+**`site: fresh` (M6-D11).** Skenario atas site hasil `new-site`, tanpa fixture KT; selalu `isolation: reset`. Satu run
+melayani satu site, jadi skenario fresh berjalan di run sendiri:
+
+```text
+DIFFTEST_SITE=fresh DIFFTEST_RESET=all DIFFTEST_PRISTINE_DB=<DB snapshot newsite> \
+  DIFFTEST_ORACLE_HOST=<site OE> DIFFTEST_KARAT_HOST=<site Karat> karat-difftest [--only-exact newsite/…]
+```
+
+- Kedua DB dipulihkan dari snapshot newsite sebelum setiap skenario, lewat mekanisme `isolation: reset`.
+- Ditolak: oracle hidup, `DIFFTEST_PRISTINE_DB` yang tidak diset, DB pristine yang memuat tabel `tabKT …` atau tidak punya
+  `tabDocType`, reset yang tidak tersedia di salah satu sisi, property test, dan pilihan `--only` yang bukan `site: fresh`.
+  Run `--site fixture` menolak skenario `site: fresh` yang terpilih.
+- Run utuh ber-fixture terhadap OE atau Karat vs Karat mengeluarkan skenario fresh hanya dengan `--without-fresh`, yang
+  mencetak jumlahnya (`site: fresh: <n> skenario dijalankan di lajur newsite`). Pilihan eksplisit yang menunjuk skenario
+  fresh, oracle hidup, dan `--site fresh` ditolak bersama opsi itu. Lajur OE ber-fixture memakainya; kelengkapan lajur
+  tetap diperiksa dari `--list-oe` dan baris `ran`. Skenario `scenarios/app/*` butuh app demo terpasang, jadi lajur lain
+  mengeluarkannya dengan `--without app/`; pelaksananya lajur `app` (`scripts/demo-parity.sh`, K-M6-70).
+- Run fresh tanpa `--only` memilih semua skenario fresh dan mencetak jumlah skenario lain yang bukan bagiannya.
+- `fixtures/files.tar` tidak dipakai; berkas site hanya dipulihkan bila `DIFFTEST_FILES_TAR` diset.
+- `harness.sh: ensure_pristine_db` mengisi DB pristine dari snapshot fixture, jadi bukan untuk DB snapshot newsite.
+
+**Sink SMTP.** `${smtp_host}` dan `${smtp_port}` diisi per run dari `DIFFTEST_SMTP_HOST` dan `DIFFTEST_SMTP_PORT`, sama di
+kedua sisi karena tersimpan di `tabEmail Account` dan ikut dibandingkan. Hanya alamat loopback atau jaringan privat dan
+port >= 1024. Skenario yang memakainya tanpa sink dilaporkan `TIDAK-DIJALANKAN` (gagal). `--check` dan `gen --check`
+menolak `smtp_server`/`smtp_port` literal; yang boleh hanya variabel itu, nilai kosong, dan alamat mati (port 9 atau host
+`*.invalid`).
+
+Servernya `karat-difftest smtp-sink --listen IP:PORT [--listen ...] --out FILE`. `scripts/difftest.sh` membukanya di gateway
+jaringan docker bawaan (`bridge`) saja, yang terjangkau dari container (oracle hidup dan OE) dan dari Karat di host. Bukan
+di gateway jaringan oracle: alamat itu IP klien di mata oracle hidup, jadi masker `<CLIENT_IP>` mengenai `smtp_server` di sisi
+oracle saja (K-M6-110). Email yang
+diterima dicatat dan tidak pernah diteruskan. Isi dialog menentukan penolakannya: `AUTH PLAIN` hanya menerima sandi
+`Karat#Sink1`, penerima berawalan `refuse` dijawab 550, pesan di atas 1 MiB dijawab 552, dan `MAIL` kedua tanpa `RSET`
+dijawab 503. Sandi tidak dicatat, tetapi tautan ber-token di isi email ikut tercatat: simpan `--out` di direktori run,
+bukan di repo.
+
+`scripts/difftest.sh` menyalakan dan mematikan sink sendiri (`DIFFTEST_SINK_PORT`, catatan
+`target/difftest/smtp-sink-<port>.jsonl`): port 20083 untuk self-check, 20084 untuk oracle vs Karat, dan di `ci.sh` 20083
+untuk OE-1 serta 20085 untuk OE-2, karena rantai OE-2 berjalan serentak dengan tahap `difftest`. `DIFFTEST_SINK_PORT=0`
+mematikannya; sink pemanggil dipakai bila `DIFFTEST_SMTP_PORT` sudah diisi. Run paralel lain memakai port miliknya. Port yang
+terpakai dicatat dan hanya menggagalkan skenario yang membutuhkan sink. Diuji `scripts/ci-parallel-test.sh` kasus 14x.
+
+### Email (`expect_mail`)
+
+```yaml
+- name: minta tautan reset
+  request: { method: POST, path: /api/method/frappe.core.doctype.user.user.reset_password, json: { user: "${user}" } }
+  expect_mail: { count: 1 }            # settle_ms: batas tunggu, bawaan 5000, paling besar 15000
+  expect_same: [status, body, mail]    # atau mail[0].headers, mail[0].text, ...
+  capture:
+    link: { path: "mail[0].text", regex: '(http\S+update-password\S+)', secret: RESET_LINK }
+```
+
+Sesudah respons, runner menunggu antrean job kedua sisi kosong, lalu membaca catatan sink. Setiap sisi wajib mengirim tepat
+`count` email; `count: 0` berarti tidak boleh ada email. Tunggunya berhenti begitu syarat itu terpenuhi, jadi `settle_ms`
+hanya batas atas. Hanya untuk `isolation: reset`, dan butuh `DIFFTEST_SMTP_LOG`.
+
+`mail[i]` berisi `envelope` (`user` = nama login AUTH, `from`, `params`, `rcpt`), `headers` (nama dan nilai, urutan asli),
+`structure` (jenis dan header tiap bagian MIME), `text`, `html`, dan `attachments` (`filename`, `type`, `content`). Header
+dan isi sudah didekode.
+Urutan `mail` menurut penerima, lalu subjek, bukan urutan tiba. `--check` menolak indeks di luar `count`, field yang tidak
+ada di daftar itu, dan `expect_mail` yang hanya membandingkan `$len`, `$keys`, atau `bare_newlines`. Saat run, path `mail`
+yang kosong di kedua sisi (misalnya `mail[0].headers.subject`, padahal namanya `Subject`) menggagalkan langkah;
+`bare_newlines` boleh kosong.
+
+- **Pembagian sisi**: host di header `X-Frappe-Site`. Port diabaikan, jadi alamat permintaan dan alamat site satu sisi
+  dikenali sebagai sisi yang sama. Email tanpa header itu, atau dari host lain, menggagalkan langkah.
+- **Email yang tidak diharapkan**: email yang tiba sesudah langkahnya, atau dikirim langkah tanpa `expect_mail`, menggagalkan
+  langkah berikutnya yang ber-`expect_mail` atau akhir skenario. Skenario tanpa satu pun `expect_mail` tidak memeriksa sink.
+- **Masker** (`mime_norm::mask`): `Date`, bagian lokal `Message-Id`, boundary, angka `SIZE`, dan token tautan (`key`,
+  `_signature`, `login_token`, `token`). Token diganti panjang dan jenis karakternya (`<TOKEN 56 hex>`), jadi token kosong
+  atau terpotong tetap terlihat. `Date` menjadi `<DATE -0000>` dengan zona aslinya; tanggal yang bentuknya lain, harinya
+  salah, atau lebih dari satu jam dari jam harness dibiarkan, jadi terlihat berbeda. `capture` membaca nilai sebelum masker.
+- **Yang tidak dibandingkan**: lipatan baris header, bentuk encoded word, dan ukuran `SIZE`. Bentuk byte pesan dijaga golden
+  S11a di `crates/karat-email`. Email berbaris LF tanpa CR terlihat sebagai `bare_newlines`, dan batas penutup yang hilang
+  sebagai `closed: false`.
+- Pesan galat hanya memuat penerima, subjek, dan pengirim.
+
+Uji: `runner::tests::expect_mail_compares_emails_of_both_sides`, `late_email_fails_the_scenario`,
+`smtp_sink::tests::emails_are_split_by_site`, dan uji `mime_norm`.
+
+**Skenario harness** `scenarios/write/harness/m6_*`: `m6_table_born` dan pasangannya `m6_table_born_after` (tabel dan
+sequence lahir, lalu di-`DROP` reset), `m6_ddl_snapshot` (E4), `m6_repeat` (`--repeat`).
 
 ## Target OE dan pagar oracle hidup di runner (M5, tahap S3)
 
@@ -1404,7 +1633,7 @@ docs/m5/plan.md M5-D18 h butir 1-3, M5-D5 l. Pelengkap bagian "Oracle efemeral" 
   (`ci.sh full`, agen gerbang) tidak terkena. Property (`--property-only`, `--property-password`) tidak menjalankan
   skenario terpilih, jadi tidak dipagari. `scripts/difftest.sh` memanggil `karat-difftest --fence-check ARG...`
   (penilaian pilihan yang sama, tanpa kunci dan request) sebelum pemulihan, penjaga counter, dan menyalakan Karat.
-  Kode: `main.rs:live_scope_fence`; uji `pagar_cakupan_oracle_hidup_write_desk_auth` dan `tests/live_fence.rs`
+  Kode: `main.rs:live_scope_fence`; uji `live_oracle_scope_fence_write_desk_auth` dan `tests/live_fence.rs`
   (biner terhadap oracle tiruan yang menghitung koneksi: ditolak = 0 koneksi; `--only read/` dan token jendela =
   request terkirim).
 
@@ -1417,7 +1646,7 @@ scripts/difftest.sh --self-check --only-exact write/x    # ditolak (exit 2); pak
   (DB `karat_m5<s|g|r>NN_oe`), `DIFFTEST_ORACLE_REDIS=127.0.0.1:198NN`, `DIFFTEST_ORACLE_FILES=<direktori site OE>`, dan
   `DIFFTEST_ORACLE_URL` di port `197NN`; DB, proyek compose (`DIFFTEST_ORACLE_COMPOSE=karat-oracle`), Redis, dan port
   oracle hidup ditolak (exit 2), variabel OE tanpa `kind=oe` juga. Kind `oe`: tanpa kunci oracle bersama dan penjaga
-  counter/seed; antrean RQ lewat TCP (`EVAL_RO` `LLEN rq:queue:*` + `ZCARD rq:wip:*`); reset cache = hapus semua kunci
+  counter/seed; antrean RQ lewat TCP (`EVAL_RO` dengan isi yang sama); reset cache = hapus semua kunci
   selain `rq:*` (cache dan antrean OE berbagi satu Redis); `fs_check` dan pemulihan berkas di `DIFFTEST_ORACLE_FILES`;
   `encryption_key` dari `site_config.json` OE. `scripts/difftest.sh` dengan `DIFFTEST_ORACLE_KIND=oe` tidak menyentuh
   oracle hidup (`DIFFTEST_RESTORE=all` hanya memulihkan DB Karat; reset sisi OE oleh runner; pool Karat 4).
@@ -1443,10 +1672,19 @@ DIFFTEST_RESET=all DIFFTEST_PRISTINE_DB=karat_m5s03_pristine scripts/difftest.sh
 docs/m5/plan.md M5-D5 c, customize.md H-C1/H-C3. `karat-difftest --check` (`scenario.rs:step_risks`, pemeriksaan
 statis path dan argumen request):
 
-- `ddl: true` wajib `isolation: reset` (semua milestone).
+- `ddl: true` wajib `isolation: reset` (semua milestone), kecuali di `scenarios/app/**`.
+- Di `scenarios/app/**`, langkah DDL dan Customize Form cukup ber-`ddl: true` (K-M6-82). DB-nya dipulihkan di awal lajur,
+  dan `scripts/demo-parity.sh` membandingkan skema serta isi penuh sesudah semua skenario. Langkah lain yang hanya boleh di
+  `reset` tetap ditolak di sana.
 - Langkah DDL wajib `ddl: true`: tulis Custom Field atau DocType, Property Setter dengan properti kolom (`fieldtype`,
   `length`, `precision`, `default`, `unique`, `search_index`, `not_nullable`) atau properti tak terbaca, method dokumen
   `save_customization`/`reset_to_defaults`/`trim_table`, `custom_field.rename_fieldname` (POST).
+- DocType yang selalu DDL dan DocType yang hanya boleh di `reset` adalah data sejak M6 S3:
+  `crates/karat-difftest/data/{ddl,reset-only}-doctypes.txt`, satu DocType per baris, urut, komentar `#`. Tahap pemakai
+  menambah barisnya lewat `scripts/commit-own.sh --patch`. Pemuat menolak daftar kosong, ganda, tidak urut, spasi di
+  tepi, dan DocType yang ada di kedua daftar.
+- Bentuk request yang dikenali: `/api/resource/…`, `/api/method/…`, padanannya di `/api/v1` dan `/api/v2` (termasuk
+  `/api/v2/method/<DocType>/<method>`), dan `cmd=` di path mana pun (`guard.rs: api_route`, M6 S3).
 - Langkah yang hanya boleh di `isolation: reset` atau jendela gerbang (ditolak di `shared` untuk milestone >= M5;
   sebelum M5 dicatat sebagai warisan): tulis User, Role, Has Role, User Permission, Custom DocPerm, DocPerm, Scheduled
   Job Type, System/Website Settings, Tag, Customize Form, Session Default Settings, Property Setter lain;
@@ -1454,11 +1692,17 @@ statis path dan argumen request):
   `clear_error_logs`, `mark_all_as_read`, `notification_log.mark_as_read`, `set_seen_value`, `user.clear_session`,
   `switch_theme`, `update_password`/`change_password`/`reset_password`/`bulk_add_roles`/`bulk_remove_roles` (POST),
   `set_session_default_values`, `add_tag`/`add_tags` dengan Tag selain seed `kt*`, `as`/login `user_nosettings` dan
-  `user_lockout`. Penguncian login dan rate limit tidak terdeteksi statis (penjaga runtime M5-D21).
-- Skenario `ddl: true` mendapat langkah laporan `dbdiff (skema)`: selisih skema DB tiap sisi terhadap DB pristine
+  `user_lockout`. Penguncian login dan rate limit tidak terdeteksi statis (penjaga runtime M5-D21). Sejak M6 S3 juga
+  penulisan counter langsung: Document Naming Rule dan method dokumen `update_series_start`.
+- Skenario `ddl: true` ber-`isolation: reset` mendapat langkah laporan `dbdiff (skema)`: selisih skema DB tiap sisi terhadap DB pristine
   (`schema::SchemaDump::diff`, A = pristine) dibaca sesudah langkah dan dibandingkan baris per baris. dbdiff isi
-  skenario ddl mengambil isi "sebelum" tabel ber-DDL dari DB pristine (sisi baru di-reset), tabel lain lewat snapshot
-  konsisten seperti biasa.
+  skenario ddl mengambil isi "sebelum" dari DB pristine untuk tabel yang masih sama dengan pristine saat dbdiff mulai, dan
+  dari salinan yang dibaca saat itu untuk tabel yang sudah berbeda (mis. `tabUser` sesudah login). Tidak ada lagi
+  transaksi snapshot untuk skenario ddl, jadi tabel yang dibangun ulang `ALGORITHM=COPY` di tengah skenario tetap
+  terbandingkan (C-M5-2 baris 1, E4 review G4 M5; `runner::DdlSnapshot`, skenario `write/harness/m6_ddl_snapshot`).
+- Tabel atau sequence yang lahir atau hilang selama skenario dibandingkan sebagai daftar (`dbdiff::table_lifecycle`, baris
+  `lahir X`/`hilang X`), jadi DocType yang tabelnya hanya ada di satu sisi menggagalkan dbdiff walau belum berisi baris;
+  baris tabel yang lahir dibandingkan sebagai `added`.
 - Sejak G4-fix-h (K-M5-73 a, review G4 G4E-1) kolom dan tabel yang hanya ada di satu sisi selisih membawa definisi dan
   posisinya: `kolom `tabX`.`c` hanya di B, posisi <n> sesudah `<kolom>`: <tipe> [NOT] NULL default=<v> …` dan
   `tabel `tabX` hanya di B` diikuti setiap baris skema tabelnya (`schema::delta_lines`), jadi kolom baru oracle dan
@@ -1598,7 +1842,7 @@ tahap (`karat_m5<s|g|r|v>NN`, dengan `A5_STAGE`, `A5_KARAT_PORT`, `A5_OE_HTTP_PO
    --include ToDo`), header `version = 16.99.0`, berkas tanpa `__Auth`; masing-masing exit 1 dengan pesan upstream yang
    sama dan DB tujuan tidak berubah.
 6. Pembersihan di trap EXIT (juga saat gagal; sisa run terputus dibersihkan di awal, pola
-   `backup_restore::bolak_balik_db`): `karat serve`, `oracle-sandbox.sh down --drop`, DB `_a5k`/`_a5b` dan semua user
+   `backup_restore::round_trip_db`): `karat serve`, `oracle-sandbox.sh down --drop`, DB `_a5k`/`_a5b` dan semua user
    MariaDB bernama sama, Redis Karat `<_a5k>|*`, direktori kerja. `A5_KEEP=1` membiarkan semuanya.
 
 Kunci bersama oracle hidup tidak diambil: `karat-difftest dbdiff` hanya membandingkan dua DB uji, jadi
@@ -1627,7 +1871,7 @@ Sejak M4 (tahap S3, M4-D3, M4-D4 a, M4-D21):
   oracle; `scripts/ci.sh` membukanya sendiri (`oracle_window_begin ci-<stempel>`) bila belum di dalam jendela, dan
   menutupnya di akhir.
 - `stage_difftest` diakhiri langkah akhir jendela (`finalize_oracle`): `restore_oracle` (DB snapshot dan berkas
-  `fixtures/files.tar`), `fixtures/verify-v<n>.sql` terbaru dengan "JUMLAH BEDA" 0, counter oracle sama dengan DB
+  `fixtures/files.tar`), `fixtures/verify-v<n>.sql` terbaru dengan "TOTAL DIFF" 0, counter oracle sama dengan DB
   pristine snapshot (`karat-difftest counters`), dan berkas site sama dengan `fixtures/files-v4.sha256`
   (`verify_files`). Tahap lain yang menulis oracle tanpa penutup itu (mis. `ci.sh e2e-oracle` saja) diikuti tahap
   `oracle-final` otomatis.
@@ -1705,12 +1949,10 @@ self-check tetap berurutan). Gerbang flake: `--repeat 3` dengan O4 dan dengan `D
 Karat pribadi di tahap (langkah realtime tidak bisa terhadap OE, lihat handoff-s03b), lalu `desk/realtime` dan
 `desk/limited` `--repeat 3` di jendela G2 sebelum angka CI otoritatif.
 
-Tahap CI terkait (S3b): tahap latar `rust-db` (O8, M5-D4) menjalankan uji DB berat `CI_HEAVY_DB_TESTS`
-(`karat-db:schema_db`, `karat-cli:scheduler_two_procs`, `karat-cli:backup_restore`, dan sejak G4 M5 `karat-cli:admin`
-(K-M5-61 f), yang ada di workspace) bersamaan
-dengan `difftest` dan `e2e-karat`; tahap `rust` di run yang memuat `rust-db` menjalankan `cargo test --workspace --lib
---bins --test <semua uji lain>` lalu `--doc` (`heavy_test_plan`, tanpa uji yang terlewat). Tahap latar mencatat
-durasinya sendiri `latar:<tahap>`. `ROUNDTRIP_SCHEMA_BASE` dari env ditolak `scripts/ci.sh` kecuali
+Tahap CI terkait (S3b): langkah latar `rust-db` (O8, M5-D4) dan `rust-cli` (S17 M6) menjalankan uji DB berat
+`CI_HEAVY_DB_TESTS` dan `CI_HEAVY_CLI_TESTS` bersamaan dengan `difftest`; tahap `rust` menjalankan `cargo test
+--workspace --lib --bins --test <semua uji lain>`, uji berat yang langkahnya tidak ikut run, lalu `--doc`
+(`heavy_test_plan`, tanpa uji yang terlewat). Tahap latar mencatat durasinya sendiri `latar:<tahap>`. `ROUNDTRIP_SCHEMA_BASE` dari env ditolak `scripts/ci.sh` kecuali
 `KARAT_CI_ALLOW_ROUNDTRIP_SCHEMA_BASE=1`, yang dicatat `difftest:roundtrip-base` (G1B-5).
 
 ## Binary Karat profil `ciopt` (O2b, M5 tahap G2-fix-c)
@@ -1747,7 +1989,32 @@ terbaca untuk skenario itu: 131,8 dtk per run `full` di G3, dan baris yang datan
   `tasks::DRAIN_TIMEOUT` 30 dtk, lalu menulis satu baris log JSON `fields.message = "penghalang log"`,
   `fields.log_barrier = <id>`, `fields.idle`, `fields.pending` sebelum siklusnya sendiri didaftarkan dan dijawab. Log
   satu proses ditulis sinkron dan berurutan (stdout ber-`LineWriter`), jadi saat respons penanda tiba semua baris task
-  sebelumnya sudah ada di berkas.
+  sebelumnya sudah ada di berkas. Penanda juga menunggu bus invalidasi (`karat_db::Sites::sync_buses`, paling lama
+  5 dtk) dan mencatat hasilnya di `fields.bus`: semua pesan `<db>|karat:invalidate` yang terbit sebelum penanda sudah
+  mengosongkan cache proses itu (K-M6-111).
+- **Sesudah reset** (`runner.rs: Runner::settle_karat_cache`, K-M6-111): setiap reset sisi Karat diakhiri satu request
+  penanda, sebelum login skenario. `PUBLISH` dijawab Redis begitu pesan diantar, jadi tanpa ini login yang menyusul bisa
+  memakai System Settings sebelum reset. Penanda yang gagal membuat skenario tidak dijalankan (`reset karat: …`). Tanpa
+  penghalang log: jeda `END_PAUSE`.
+- **Sebelum membaca DB dan sebelum reset** (`runner.rs: Runner::wait_after_response`, K-M6-134): `Session.update` menulis
+  `tabUser.last_active` dan `tabSessions` sesudah respons terkirim, dan antrean job tidak memuatnya. Setiap tunggu antrean
+  (`settle`, selisih akhir dbdiff, reset) karena itu didahului dua tunggu. Oracle: tidak ada koneksi web yang masih
+  bekerja di DB-nya (`db.rs: busy_connections`, `information_schema.PROCESSLIST`, user selain milik runner), karena Frappe
+  menutup koneksi request sesudah semua `after_response`. Koneksi `Sleep` yang diam 2 dtk atau lebih tidak dihitung:
+  exception yang lolos ke gunicorn (500 HTML) melewati `frappe.destroy` dan meninggalkan koneksinya terbuka. Karat: satu request penanda. Batas `reset_jobs_settle` (60 dtk); lewat
+  batas = `oracle_web_idle: …` dan skenario gagal. Runner harus memakai user DB dengan hak PROCESS (root), kalau tidak
+  koneksi web tidak terlihat.
+- **Sebelum langkah yang dapat menulis** (`runner.rs: Runner::settle_before_write`, K-M6-139): langkah selain GET, HEAD,
+  dan OPTIONS baru dikirim sesudah koneksi web oracle dari request sebelumnya selesai, di ketiga jalur kirim (serentak,
+  berurutan, dan perekaman self-check). Tanpa itu, tulisan sesudah respons (`Session.update` ke `tabUser`) dapat
+  bertabrakan dengan `UPDATE tabUser` langkah berikutnya, dan Frappe menjawab 500 `QueryDeadlockError` (1020) menurut
+  beban mesin. Koneksi job tidak ditunggu: Frappe membuka satu koneksi per request sebelum responsnya, jadi hanya
+  koneksi yang sudah ada saat tunggu dimulai yang mungkin milik request, dan koneksi yang tersisa saat langkah dikirim
+  dicatat sebagai milik job. Job yang tersambung selama request terakhir tidak dapat dibedakan, jadi bila antrean job
+  tidak kosong tunggunya berhenti sesudah 2 dtk. **Skenario `ddl: true`** juga menunggu antrean job oracle kosong sebelum
+  langkah itu (K-M6-146): job dari langkah sebelumnya yang masih jalan saat tabel atau metadata diubah dapat gagal atau
+  menulis metadata lama ke Redis. Tunggu ini tidak pernah menggagalkan langkah. Biayanya dicetak
+  (`wait before writing steps`) dan ada di ringkasan TSV: `step_settle_count`, `step_settle_seconds`.
 - **Harness** (`logattr.rs`, `runner.rs: Runner::log_barrier`): di akhir skenario `GET /api/method/ping` (Guest,
   tanpa efek samping, tidak membatalkan memo O3) ber-header itu dikirim ke sisi Karat, ekor log dibaca, dan baris
   penanda id itu dicari. Lalu job worker: sesudah penanda tidak ada siklus request yang bisa meng-enqueue lagi, jadi
@@ -1756,8 +2023,8 @@ terbaca untuk skenario itu: 131,8 dtk per run `full` di G3, dan baris yang datan
   tunggu idle biasa (dua pembacaan nol, batas `jobs_settle`). Memo idle O3 yang masih sah melewati pembacaan ini.
   Sisa ekor log diatribusikan ke langkah terakhir seperti sebelumnya.
 - **Gagal tertutup**: baris penanda yang tidak ada (`karat serve` tanpa `KARAT_LOG_BARRIER=1`, `RUST_LOG` di atas
-  `info`, `--karat-log` bukan log proses itu), `idle=false`, request penanda yang gagal, atau antrean job yang tidak
-  idle menjadi baris `GAGAL D4-LOG [sesudah langkah]: penghalang log <id>: … (O5, K-M5-58)` di langkah terakhir
+  `info`, `--karat-log` bukan log proses itu), `idle=false`, `bus=false`, request penanda yang gagal, atau antrean job
+  yang tidak idle menjadi baris `GAGAL D4-LOG [sesudah langkah]: penghalang log <id>: … (O5, K-M5-58)` di langkah terakhir
   skenario bergerbang di gerbang ≥ M4 (juga langkah DEV), `D4-LOG (laporan) …` di luar itu; harness lalu jatuh ke jeda
   `END_PAUSE` sebelum membaca sisa log.
 - **Asumsi memo O3 sesudah penanda (review G4 4.5 E1)**: memo idle O3 yang masih sah melewati pembacaan antrean
@@ -1776,8 +2043,8 @@ terbaca untuk skenario itu: 131,8 dtk per run `full` di G3, dan baris yang datan
   kunci TSV `log_barrier_count`, `log_barrier_seconds`, `log_barrier_failures` (`end_pause_seconds` kini hanya jeda
   yang benar-benar dijalankan).
 - **Uji**: `karat-http` `log_barrier::tests` (baris D-4 task sesudah respons 300 ms selalu mendahului baris penanda;
-  batas tunggu lewat = `idle=false`; header hanya dengan env), `karat-difftest` `logattr::tests::baris_penanda_o5`,
-  `kontrak_penanda_dengan_karat_http`, dan `runner::tests::o5_*`: Karat tiruan menulis baris D-4 500 ms sesudah respons
+  batas tunggu lewat = `idle=false`; header hanya dengan env), `karat-difftest` `logattr::tests::o5_marker_line`,
+  `marker_contract_with_karat_http`, dan `runner::tests::o5_*`: Karat tiruan menulis baris D-4 500 ms sesudah respons
   dari task terdaftar atau 400 ms dari "worker" yang terlihat di antrean; dengan penghalang barisnya milik skenario
   pemicu dan skenario berikutnya bersih, dengan `END_PAUSE` baris yang sama jatuh ke skenario berikutnya (bukti uji
   menangkap kelas galat ini); server tanpa penanda, `idle=false`, dan server mati gagal tegas (laporan di atas gerbang
@@ -1797,7 +2064,8 @@ worker gunicorn oracle, jadi worker yang hangat dari hari sebelumnya memberi umu
   Tanpa tulisan DB (`frappe.db.rollback()` sebelum `frappe.destroy()`; checksum semua tabel OE sama sebelum/sesudah).
   Sebelum siaran dan sesudah jeda (bawaan 3 dtk, `ORACLE_CACHE_CLEAR_DELAY`) setiap worker gunicorn dipetakan (socket
   `/proc/<pid>/fd` + `/proc/net/tcp{,6}`) ke klien `CLIENT LIST TYPE pubsub` Redis; worker tanpa pelanggan (thread
-  invalidator mati) = GAGAL exit 1, worker tanpa koneksi Redis = `tanpa-cache`. Target `live` hanya di jendela oracle
+  invalidator mati) = GAGAL exit 1. Worker tanpa koneksi Redis dianggap `tanpa-cache` (segar) hanya bila thread-nya baru
+  satu, yaitu belum pernah melayani request (M6, C-M5-2 #16). Target `live` hanya di jendela oracle
   shell itu (`require_oracle_window`, exit 2 `TIDAK-DIJALANKAN` di luar jendela).
 - **`scripts/difftest.sh`** (`oracle_cache_step`): sebelum self-check oracle dan sebelum oracle vs Karat terhadap
   oracle hidup di jendela; di luar jendela dilewati dengan catatan, OE dan self-check Karat tidak. Gagal = exit 2.
@@ -1806,14 +2074,20 @@ worker gunicorn oracle, jadi worker yang hangat dari hari sebelumnya memberi umu
   `telemetry_site_age` per worker lewat `GET /desk` dengan `HDEL <db>|bootinfo Administrator` per request, worker
   diidentifikasi dari selisih tick `/proc`. Bukti OE: sesudah `creation` Administrator digeser -1 hari kedua worker
   tetap basi (16), sesudah pembersih keduanya segar (17); dengan `--delay 0` segar < 1 dtk.
-- **Penjaga tengah malam** (`scripts/ci.sh` `midnight_guard`, `scripts/report/ci-stats.py tengah-malam`): `ci.sh full`
+- **Redis cache yang restart (M6 S3, C-M5-2 #16)**: soket worker putus, dan sesudah lebih dari 10 percobaan gagal thread
+  invalidasinya mati (`redis_wrapper.py: ClientCache._exception_handler`). Yang dikosongkan saat itu hanya
+  `ClientCache.cache`; `_SITE_CACHE` tetap basi, dan tanpa soket worker itu dulu dilaporkan `tanpa-cache` (lulus). Sekarang
+  pembersih gagal; satu-satunya pemulihan adalah me-restart gunicorn oracle, jadi di jendela gerbang. Uji OE:
+  `SANDBOX_STAGE=<tahap> oracle/scripts/oracle_cache_clear_test.sh` (±1 menit, memakai `oracle-sandbox.sh redis-restart`;
+  sesudahnya worker OE itu tidak layak dipakai lagi sampai `serve` ulang).
+- **Penjaga tengah malam** (`scripts/ci.sh` `midnight_guard`, `scripts/report/ci-stats.py midnight`): `ci.sh full`
   menolak mulai sebelum jendela oracle bila proyeksi self-check atau oracle vs Karat melewati 00.00 WIB. Proyeksi =
   offset p95 (nearest rank) dari 10 run `full` terakhir milestone itu di `target/ci/history.tsv` (baris
   `difftest:offset <bagian> mulai <n> selesai <n>`, atau diturunkan dari durasi tahap run lama), margin 300 dtk.
   Saat self-check dan oracle vs Karat mulai, bagian itu diperiksa ulang (`[now, now + durasi p95 + margin]`).
-  Tolak = status 75, baris `penjaga:tengah-malam harus diulang …`, baris bagian/tahap `harus diulang`, baris akhir
-  `total harus diulang` (bila tidak ada GAGAL lain). `KARAT_CI_MIDNIGHT_GUARD=off` (pengembangan) mencatat `override`
-  dan baris `total tidak-sah`. Uji: `ci-stats.py --self-test` (jam palsu), `scripts/ci-parallel-test.sh` kasus 12.
+  Tolak = status 75, baris `guard:midnight must be rerun …`, baris bagian/tahap `must be rerun`, baris akhir
+  `total must be rerun` (bila tidak ada FAILED lain). `KARAT_CI_MIDNIGHT_GUARD=off` (pengembangan) mencatat `override`
+  dan baris `total invalid`. Uji: `ci-stats.py --self-test` (jam palsu), `scripts/ci-parallel-test.sh` kasus 12.
 
 ## Self-check
 
@@ -1846,9 +2120,9 @@ Fixture v5 (docs/m5/plan.md U1 F1-F12 dan tahap S4) ada di app `karat_fixtures` 
 `karat_fixtures.patches.seed_v5` untuk `bench migrate`, `setup.after_install` untuk site baru), dibuat jendela G1 dengan
 prosedur `docs/m5/handoff-s04.md` bagian 4. Isi
 diverifikasi `fixtures/verify-v5.sql` (132 cek: 92 cek v1-v4 dengan harapan `verify-v4.sql`, empat cek v2 seluruh tabel
-kini juga mengecualikan baris v5, ditambah 40 cek v5; `JUMLAH BEDA` harus 0). Fixture v5 tidak menambah berkas di disk
+kini juga mengecualikan baris v5, ditambah 40 cek v5; `TOTAL DIFF` harus 0). Fixture v5 tidak menambah berkas di disk
 (lampiran Communication = URL remote), jadi `fixtures/files.tar` dan `fixtures/files-v4.sha256` tetap. Uji kering S4
-(image kandidat, DB `karat_m5s04_fx` dari snapshot v4) lulus dua kali independen dengan `JUMLAH BEDA 0`, Error Log baru
+(image kandidat, DB `karat_m5s04_fx` dari snapshot v4) lulus dua kali independen dengan `TOTAL DIFF 0`, Error Log baru
 0, `files.tar` identik byte dengan v4, dan `counter-doctypes.txt` tetap 19 DocType.
 
 Aturan yang dijaga: seed v1-v4, User Permission, counter `tabSeries` (`""` 12, `KT-` 2, `KT-SER-2026-` 3, `KTS-` 7),
@@ -1892,9 +2166,9 @@ menulis `fixtures/snapshot.sql.gz`, `fixtures/files.tar` (6 berkas, sha256
 `docs/m4/handoff-wave1.md`). Semua DB pribadi dipulihkan ulang dengan
 `FORCE=1 KARAT_DB=<db> KARAT_SITES_DIR=var/sites-<db> scripts/karat-env.sh` (DB dan berkas site v4). Isi diverifikasi `fixtures/verify-v4.sql` (92 cek: 49 cek v1-v3 dengan harapan yang
 sama seperti `verify-v3.sql`, kini mengecualikan baris v4 dan baris runtime ber-`creation` >= 2026-12-09, ditambah
-43 cek v4; `JUMLAH BEDA` harus 0) dan berkas di disk oleh `fixtures/files-v4.sha256`
+43 cek v4; `TOTAL DIFF` harus 0) dan berkas di disk oleh `fixtures/files-v4.sha256`
 (`scripts/harness.sh:verify_files`). Uji kering S2 (image kandidat, DB `karat_m4s02_fx`) lulus dua kali independen
-dengan `JUMLAH BEDA 0` dan `files.tar` identik byte.
+dengan `TOTAL DIFF 0` dan `files.tar` identik byte.
 
 Aturan yang dijaga: seed v1-v3, User Permission `user_perm`, counter `tabSeries` (`""` 12, `KT-` 2, `KT-SER-2026-` 3,
 `KTS-` 7), sequence `kt_autoinc_id_seq`, dan DNR `kt-rule-naming` tidak disentuh. Semua DocType baru bernama hash
@@ -1952,7 +2226,7 @@ M2-D13, tahap S2) menambah DocType dan seed M2 lewat `oracle/apps/karat_fixtures
 memberi isi sama). Snapshot v3 (8 Des 2026, docs/m3/plan.md M3-D16, tahap M3 S2) menambah DocType dan seed M3 lewat
 `seed.py:seed_v3` (patch `karat_fixtures.patches.seed_v3`) tanpa menyentuh data v1/v2. Isi diverifikasi
 `fixtures/verify-v3.sql` (49 cek: sidik data v1, sidik MD5 data seed v2 dari snapshot v2, counter `tabSeries`, meta dan
-seed v3; baris `JUMLAH BEDA` harus 0; berlaku untuk oracle hidup dan DB yang dipulihkan dari snapshot).
+seed v3; baris `TOTAL DIFF` harus 0; berlaku untuk oracle hidup dan DB yang dipulihkan dari snapshot).
 `fixtures/verify-v2.sql` hanya berlaku untuk snapshot v2 (jumlah KT Types dan DocShare KT Owned bertambah di v3). Semua
 DocType uji tanpa logika controller (`pass`).
 
@@ -2253,8 +2527,7 @@ Aturan untuk penulis skenario:
 ## Batasan yang diketahui
 
 - Boot `/desk` diuji untuk Administrator (`www/desk_boot`) dan, sejak S6b (M4-D6), user non-Administrator
-  (`desk/boot_user_limited`, `desk/boot_user_perm`); key rekaman tersisa (`__messages` S-BOOT-14, `print_css`
-  S-BOOT-16) lolos guard selama bagian `boot-guard.sql` sama. Key yang upstream ambil dari cache `bootinfo` (mis.
+  (`desk/boot_user_limited`, `desk/boot_user_perm`). Key yang upstream ambil dari cache `bootinfo` (mis.
   `server_date` basi melewati tengah malam) hanya terlihat bila cache oracle basi.
 - Format teks angka di luar beda int/float hanya terlihat di `raw`.
 - `_server_messages` hanya di-parse di tingkat atas body.

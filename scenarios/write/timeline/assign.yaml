@@ -1,13 +1,13 @@
-# Assignment lewat frappe.desk.form.assign_to (FR-DESK-7, M5 S14; assign_to.py _add 72-161, remove/close/set_status
+# Assignment through frappe.desk.form.assign_to (FR-DESK-7, M5 S14; assign_to.py _add 72-161, remove/close/set_status
 # 198-258, notify_assignment 286-325; todo.py validate/on_update/update_in_reference; timeline.md 2.8, T-3, T-6,
-# T-13..T-16). add: cek read, duplikat Open ("Already in the following Users ToDo list" msgprint bukan toast, T-3),
-# deskripsi kosong/`<p></p>` diganti "Assignment for {doctype} {name}" (T-14), insert ToDo (priority/date dari args),
-# Comment `Assigned` ("self assigned"/"assigned"), `_assign` JSON urut creation naik, notifikasi ASSIGN lewat job
-# make_notification_logs (bukan untuk self-assign, user nonaktif, atau Notification Settings enabled 0, T-15);
-# follow_assigned_documents user_follow (Document Follow + toast). close hanya assignee (417), remove membatalkan
-# ToDo Open maupun Closed (T-6) dengan notifikasi CLOSE; `_assign` kosong = "" (T-16). Respons get() maks 5 baris
-# (T-13). Dokumen e2e- bernama hash; ToDo/Comment/Notification Log/Document Follow dihapus delete_dynamic_links saat
-# dokumen dihapus (job, settle).
+# T-13..T-16). add: read check, Open duplicate ("Already in the following Users ToDo list" msgprint, not a toast, T-3),
+# an empty/`<p></p>` description is replaced by "Assignment for {doctype} {name}" (T-14), insert ToDo (priority/date
+# from args), Comment `Assigned` ("self assigned"/"assigned"), `_assign` JSON in ascending creation order, ASSIGN
+# notification through the job make_notification_logs (not for self-assign, a disabled user, or Notification Settings
+# enabled 0, T-15); follow_assigned_documents user_follow (Document Follow + toast). close only by the assignee (417),
+# remove cancels an Open as well as a Closed ToDo (T-6) with a CLOSE notification; empty `_assign` = "" (T-16). The
+# get() response has at most 5 rows (T-13). The e2e- documents have hash names; ToDo/Comment/Notification Log/Document
+# Follow are deleted by delete_dynamic_links when the document is deleted (job, settle).
 name: write/timeline/assign
 as: Administrator
 milestone: M5
@@ -16,7 +16,7 @@ headers:
 vars:
   title: "e2e-${uniq}-assign"
 steps:
-  - name: dokumen KT Simple
+  - name: KT Simple document
     request:
       method: POST
       path: /api/resource/KT Simple
@@ -24,7 +24,7 @@ steps:
     expect_same: [status]
     capture: { n: body.data.name }
 
-  - name: assign ke diri sendiri
+  - name: assign to oneself
     request:
       method: POST
       path: /api/method/frappe.desk.form.assign_to.add
@@ -42,14 +42,14 @@ steps:
       - { table: tabComment, where: "reference_name = '${n}'", columns: [comment_type, comment_email, comment_by, content, owner] }
       - { table: tabKT Simple, where: "name = '${n}'", columns: [_assign, _comments, modified_by] }
 
-  - name: assign duplikat (msgprint Already in ToDo list)
+  - name: duplicate assign (msgprint Already in ToDo list)
     request:
       method: POST
       path: /api/method/frappe.desk.form.assign_to.add
       form: { assign_to: '["Administrator"]', description: "<p>lagi</p>", doctype: KT Simple, name: "${n}" }
     expect_same: [status, body]
 
-  - name: assign user_limited dengan deskripsi kosong, priority dan date
+  - name: assign user_limited with an empty description, priority and date
     request:
       method: POST
       path: /api/method/frappe.desk.form.assign_to.add
@@ -60,7 +60,7 @@ steps:
       - { table: tabKT Simple, where: "name = '${n}'", columns: [_assign] }
       - { table: tabNotification Log, where: "document_name = '${n}'", columns: [type, for_user, from_user, subject, title, email_content, description, document_type, document_name, app, read], settle: 5000 }
 
-  - name: priority tidak sah (417, rollback)
+  - name: invalid priority (417, rollback)
     request:
       method: POST
       path: /api/method/frappe.desk.form.assign_to.add
@@ -69,7 +69,7 @@ steps:
     db_check:
       - { table: tabToDo, where: "reference_name = '${n}'", columns: [allocated_to, status] }
 
-  - name: assign ke user_disabled (tanpa notifikasi) dan user_nonotif (Notification Settings enabled 0)
+  - name: assign to user_disabled (no notification) and user_nonotif (Notification Settings enabled 0)
     request:
       method: POST
       path: /api/method/frappe.desk.form.assign_to.add
@@ -79,7 +79,7 @@ steps:
       - { table: tabToDo, where: "reference_name = '${n}' and allocated_to in ('user_disabled@example.com', 'user_nonotif@example.com')", columns: [allocated_to, description] }
       - { table: tabNotification Log, where: "document_name = '${n}'", columns: [type, for_user], settle: 5000 }
 
-  - name: assign ke user_follow (follow_assigned_documents, toast)
+  - name: assign to user_follow (follow_assigned_documents, toast)
     request:
       method: POST
       path: /api/method/frappe.desk.form.assign_to.add
@@ -88,14 +88,14 @@ steps:
     db_check:
       - { table: tabDocument Follow, where: "ref_docname = '${n}'", columns: [ref_doctype, ref_docname, user] }
 
-  - name: close oleh bukan assignee (417)
+  - name: close by a user who is not the assignee (417)
     request:
       method: POST
       path: /api/method/frappe.desk.form.assign_to.close
       form: { doctype: KT Simple, name: "${n}", assign_to: user_limited@example.com }
     expect_same: [status, body.exc_type, body._server_messages]
 
-  - name: close oleh assignee user_limited
+  - name: close by the assignee user_limited
     request:
       method: POST
       path: /api/method/frappe.desk.form.assign_to.close
@@ -117,14 +117,14 @@ steps:
       - { table: tabToDo, where: "reference_name = '${n}' and allocated_to = 'Administrator'", columns: [status] }
       - { table: tabVersion, where: "ref_doctype = 'ToDo' and docname in (select name from `tabToDo` where reference_name = '${n}')", columns: [ref_doctype, data] }
 
-  - name: remove user tanpa ToDo ([])
+  - name: remove a user without a ToDo ([])
     request:
       method: POST
       path: /api/method/frappe.desk.form.assign_to.remove
       form: { doctype: KT Simple, name: "${n}", assign_to: "e2e-${uniq}-nobody" }
     expect_same: [status, body]
 
-  - name: remove ToDo Closed user_limited menjadi Cancelled (T-6, notifikasi CLOSE)
+  - name: remove Closed ToDo of user_limited becomes Cancelled (T-6, notification CLOSE)
     request:
       method: POST
       path: /api/method/frappe.desk.form.assign_to.remove
@@ -134,7 +134,7 @@ steps:
       - { table: tabToDo, where: "reference_name = '${n}' and allocated_to = 'user_limited@example.com'", columns: [status] }
       - { table: tabNotification Log, where: "document_name = '${n}' and for_user = 'user_limited@example.com'", columns: [type, subject, email_content], settle: 5000 }
 
-  - name: remove semua sisanya lalu _assign kosong ("")
+  - name: remove all the rest, then _assign is empty ("")
     request:
       method: POST
       path: /api/method/frappe.desk.form.assign_to.remove_multiple
@@ -144,14 +144,14 @@ steps:
       - { table: tabToDo, where: "reference_name = '${n}'", columns: [allocated_to, status] }
       - { table: tabKT Simple, where: "name = '${n}'", columns: [_assign] }
 
-  - name: dokumen tidak ada (404)
+  - name: document does not exist (404)
     request:
       method: POST
       path: /api/method/frappe.desk.form.assign_to.add
       form: { assign_to: '["user_limited@example.com"]', doctype: KT Simple, name: "e2e-${uniq}-tidak-ada" }
     expect_same: [status, body.exc_type, body._server_messages]
 
-  - name: hapus dokumen (ToDo, Comment, Notification Log, Document Follow ikut terhapus)
+  - name: delete the document (ToDo, Comment, Notification Log, Document Follow are deleted too)
     request:
       method: DELETE
       path: "/api/resource/KT Simple/${n}"

@@ -1,19 +1,19 @@
-//! Daftar permission boot `user.can_*` (FR-PERM-1/7, docs/m2/perm.md 2.2 dan 7.2): port
-//! `utils/user.py:UserPermissions.build_doctype_map`, `build_perm_map`, dan `build_permissions`, beserta
-//! `permissions.py:get_valid_perms()` (Custom DocPerm menggantikan DocPerm per DocType), `get_perms_for`, dan
+//! Permission lists of boot `user.can_*` (FR-PERM-1/7, docs/m2/perm.md 2.2 and 7.2): a port of
+//! `utils/user.py:UserPermissions.build_doctype_map`, `build_perm_map`, and `build_permissions`, together with
+//! `permissions.py:get_valid_perms()` (Custom DocPerm replaces DocPerm per DocType), `get_perms_for`, and
 //! `domain_settings.py:get_active_domains`/`get_active_modules`.
 //!
-//! Dipindah dari `karat-desk/src/boot/user.rs` (M1) supaya boot dan pencarian (M4) memakai satu implementasi;
-//! boot non-Administrator berjalan sejak S6b (M4-D6), dan daftar ini juga diuji lewat uji DB
-//! (`tests/perm_db.rs`, 17 list sebagai himpunan). Upstream memakai `list(set(...))` sehingga urutan tidak stabil
-//! antar proses; Karat memakai urutan kemunculan pertama.
+//! Moved from `karat-desk/src/boot/user.rs` (M1) so that boot and search (M4) use one implementation;
+//! non-Administrator boot works since S6b (M4-D6), and these lists are also tested through DB tests
+//! (`tests/perm_db.rs`, 17 lists as sets). Upstream uses `list(set(...))`, so its order is not stable
+//! between processes; Karat uses the order of first occurrence.
 
 use crate::{rights, sql};
 use indexmap::{IndexMap, IndexSet};
 use karat_core::{Ctx, FrappeResult, Value};
 use sea_query::{Alias, Asterisk, Expr, ExprTrait, Query};
 
-/// Satu baris `doctype_map` (`build_doctype_map`).
+/// One row of `doctype_map` (`build_doctype_map`).
 struct DoctypeInfo {
     name: String,
     in_create: bool,
@@ -23,7 +23,7 @@ struct DoctypeInfo {
     read_only: bool,
 }
 
-/// 17 list `UserPermissions` (urutan key `load_user`).
+/// The 17 `UserPermissions` lists (`load_user` key order).
 #[derive(Debug, Default, Clone)]
 pub struct PermLists {
     pub can_select: Vec<String>,
@@ -46,7 +46,7 @@ pub struct PermLists {
 }
 
 impl PermLists {
-    /// `(key, list(set(value)))` dalam urutan `load_user`.
+    /// `(key, list(set(value)))` in `load_user` order.
     pub fn entries(&self) -> [(&'static str, Vec<String>); 17] {
         let set = |v: &Vec<String>| -> Vec<String> {
             v.iter()
@@ -77,7 +77,7 @@ impl PermLists {
     }
 }
 
-/// `domain_settings.py:get_active_domains`: domain di `Has Domain` (parent `Domain Settings`) ditambah `""`.
+/// `domain_settings.py:get_active_domains`: the domains in `Has Domain` (parent `Domain Settings`) plus `""`.
 pub async fn active_domains(ctx: &mut Ctx) -> FrappeResult<Vec<String>> {
     let order = sql::default_order(ctx, "Has Domain").await?;
     let mut stmt = Query::select()
@@ -92,7 +92,7 @@ pub async fn active_domains(ctx: &mut Ctx) -> FrappeResult<Vec<String>> {
     Ok(domains)
 }
 
-/// `domain_settings.py:get_active_modules`: Module Def tanpa `restrict_to_domain` atau dengan domain aktif.
+/// `domain_settings.py:get_active_modules`: Module Defs without `restrict_to_domain` or with an active domain.
 async fn active_modules(ctx: &mut Ctx, domains: &[String]) -> FrappeResult<Vec<String>> {
     let order = sql::default_order(ctx, "Module Def").await?;
     let mut stmt = Query::select()
@@ -114,7 +114,7 @@ async fn active_modules(ctx: &mut Ctx, domains: &[String]) -> FrappeResult<Vec<S
         .collect())
 }
 
-/// `get_perms_for(roles, perm_doctype)`: baris permlevel 0, docstatus 0, role dalam `roles`.
+/// `get_perms_for(roles, perm_doctype)`: rows with permlevel 0, docstatus 0, and a role in `roles`.
 async fn perms_for(
     ctx: &mut Ctx,
     perm_doctype: &str,
@@ -135,7 +135,7 @@ async fn perms_for(
     Ok(karat_db::qb::select(&mut ctx.db, &stmt).await?)
 }
 
-/// `permissions.py:get_valid_perms()` tanpa doctype: Custom DocPerm, lalu DocPerm untuk DocType tanpa Custom
+/// `permissions.py:get_valid_perms()` without a doctype: Custom DocPerm, then DocPerm for DocTypes without Custom
 /// DocPerm.
 async fn valid_perms(ctx: &mut Ctx, roles: &[String]) -> FrappeResult<Vec<karat_db::Row>> {
     let perms = perms_for(ctx, "DocPerm", roles).await?;

@@ -1,21 +1,22 @@
-// Lampiran dari Desk sebagai user_limited (FR-API-7, FR-DESK-3; docs/m4/acceptance.md 7.2, docs/m4/files.md 7.2
-// `desk/attach_sidebar`; plan S10). Alur yang diuji, semuanya lewat UI form KT Attach:
-// - sidebar form (`form/sidebar/attachments.js`): `.add-attachment-btn` membuka FileUploader
+// Attachments from Desk as user_limited (FR-API-7, FR-DESK-3; docs/m4/acceptance.md 7.2, docs/m4/files.md 7.2
+// `desk/attach_sidebar`; plan S10). The tested flow, all through the UI of the KT Attach form:
+// - form sidebar (`form/sidebar/attachments.js`): `.add-attachment-btn` opens the FileUploader
 //   (`file_uploader/FileUploader.vue`: `google_settings.get_file_picker_settings`, `core.api.file.get_max_file_size`),
-//   unggah CSV privat (bawaan privat karena KT Attach tanpa `make_attachments_public`), pill lampiran muncul;
-// - klik label pill membuka panel pratinjau; CSV diambil browser dari `/private/files/<nama>`
-//   (`render_csv_preview` -> `fetch(file_url)`), sedangkan Guest dijawab 403
+//   a private CSV is uploaded (private by default because KT Attach has no `make_attachments_public`), the attachment
+//   pill appears;
+// - a click on the pill label opens the preview panel; the browser fetches the CSV from `/private/files/<name>`
+//   (`render_csv_preview` -> `fetch(file_url)`), while Guest is answered with 403
 //   (`utils/response.py: download_private_file`);
-// - hapus pill (`frappe.confirm` -> `frappe.desk.form.utils.remove_attach`, DELETE);
-// - field Attach (`form/controls/attach.js`): unggah lewat tombol `.btn-attach`, form tersimpan otomatis
-//   (`on_upload_complete` -> `frm.save`), lalu Clear (`clear_attachment` -> `remove_attach` -> `frm.save`);
-// - form File gambar (review G4 A-1): tombol "Optimize" (`core/doctype/file/file.js:24-28`, `:119-121`
-//   `frm.call("optimize_file")` -> `File.optimize_file`), alert "Image optimized", berkas ditulis ulang lebih kecil.
-// Karat: unggah oleh user non-Administrator butuh hook `has_permission` File dan rute `/private/files` (S11); sebelum
-// itu langkah b-e dijawab D-4 (S-PERM-01, S-HTTP-06) dan spec ini hanya lulus terhadap oracle.
-// Aturan oracle hidup (M4-D4 b, d): KT Attach bernama hash `e2e-s10-*` milik spec, lampirannya ikut terhapus saat
-// dokumen dihapus (`file_manager.remove_all`) di afterAll lewat API key user_limited (tanpa sesi baru); sesi login
-// form ditutup di afterEach (K-G1-6, review G1 B-9).
+// - deleting the pill (`frappe.confirm` -> `frappe.desk.form.utils.remove_attach`, DELETE);
+// - the Attach field (`form/controls/attach.js`): upload through the `.btn-attach` button, the form saves itself
+//   (`on_upload_complete` -> `frm.save`), then Clear (`clear_attachment` -> `remove_attach` -> `frm.save`);
+// - the form of an image File (review G4 A-1): the "Optimize" button (`core/doctype/file/file.js:24-28`, `:119-121`
+//   `frm.call("optimize_file")` -> `File.optimize_file`), the alert "Image optimized", the file is rewritten smaller.
+// Karat: an upload by a non-Administrator user needs the `has_permission` hook of File and the route `/private/files`
+// (S11); before that, steps b-e are answered with D-4 (S-PERM-01, S-HTTP-06) and this spec passes only against the
+// oracle. Live oracle rules (M4-D4 b, d): KT Attach with the hash name `e2e-s10-*` belongs to the spec, its attachments
+// are deleted with the document (`file_manager.remove_all`) in afterAll through the API key of user_limited (no new
+// session); the form login session is closed in afterEach (K-G1-6, review G1 B-9).
 import { expect, test, type Page, type Response } from "@playwright/test";
 import { apiToken, baseUrlFor, login, logout, USER_LIMITED, watchErrors } from "./helpers";
 
@@ -27,9 +28,9 @@ const stamp = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6
 const TITLE = `e2e-s10-attach-${stamp}`;
 const SIDEBAR_FILE = `e2e-s10-${stamp}-sidebar.csv`;
 const FIELD_FILE = `e2e-s10-${stamp}-field.txt`;
-const IMAGE_FILE = `e2e-s10-${stamp}-gambar.jpg`;
+const IMAGE_FILE = `e2e-s10-${stamp}-image.jpg`;
 
-// Dokumen yang dibuat spec ini, dihapus di afterAll.
+// Documents created by this spec, deleted in afterAll.
 const created: { name?: string } = {};
 
 const isMethod = (r: Response, method: string) => new URL(r.url()).pathname === `/api/method/${method}`;
@@ -41,7 +42,7 @@ const isRunDocMethod = (r: Response) => isMethod(r, "run_doc_method") && r.reque
 
 type UploadedFile = { name: string; file_name: string; file_url: string; is_private: number; file_size: number };
 
-/** Pilih satu berkas di dialog FileUploader yang terbuka, klik Upload, kembalikan dokumen File dari respons. */
+/** Picks one file in the open FileUploader dialog, clicks Upload, returns the File document of the response. */
 async function uploadInDialog(page: Page, file: { name: string; mimeType: string; body: string | Buffer }) {
   const dialog = page.locator(".modal.show").filter({ has: page.locator('input[type="file"]') });
   await expect(dialog).toHaveCount(1);
@@ -59,15 +60,15 @@ async function uploadInDialog(page: Page, file: { name: string; mimeType: string
   return (await res.json()).message as UploadedFile;
 }
 
-/** Jawab "Yes" pada `frappe.confirm` yang terbuka. */
+/** Answers "Yes" to the open `frappe.confirm`. */
 async function confirmYes(page: Page) {
   const modal = page.locator(".modal.show", { hasText: "Are you sure you want to delete the attachment?" });
   await expect(modal).toHaveCount(1);
   await modal.locator(".modal-footer .btn-modal-primary").click();
 }
 
-test.describe("lampiran user_limited", () => {
-  // K-G1-6 (review G1 B-9): sesi login form ditutup walau tes gagal.
+test.describe("attachments of user_limited", () => {
+  // K-G1-6 (review G1 B-9): the form login session is closed even if the test fails.
   test.afterEach(async ({ page }) => {
     await logout(page);
   });
@@ -82,12 +83,12 @@ test.describe("lampiran user_limited", () => {
     }
   });
 
-  test("sidebar FileUploader, buka berkas privat, hapus, field Attach", { tag: "@M4" }, async ({ page, playwright }) => {
-    // Tanpa error console yang diizinkan: pratinjau CSV, hapus pill, dan field Attach bersih di oracle.
+  test("sidebar FileUploader, open a private file, delete, Attach field", { tag: "@M4" }, async ({ page, playwright }) => {
+    // No allowed console errors: the CSV preview, deleting the pill and the Attach field are clean on the oracle.
     const errors = watchErrors(page, { allow: [] });
     await login(page, USER_LIMITED);
 
-    await test.step("a. simpan KT Attach baru dari form", async () => {
+    await test.step("a. save a new KT Attach from the form", async () => {
       await page.goto("/desk/kt-attach/new");
       await page.locator('[data-fieldname="title"] input').fill(TITLE);
       const saved = page.waitForResponse(isSave);
@@ -95,13 +96,13 @@ test.describe("lampiran user_limited", () => {
       const res = await saved;
       expect(res.status(), "savedocs").toBe(200);
       created.name = ((await res.json()).docs[0] as { name: string }).name;
-      // v16 menaruh slug workspace di route form (`/desk/karat-fixtures-v4/kt-attach/<name>`).
+      // v16 puts the workspace slug in the form route (`/desk/karat-fixtures-v4/kt-attach/<name>`).
       await expect(page).toHaveURL(new RegExp(`/kt-attach/${created.name}$`));
       await expect(page.locator(".form-attachments .add-attachment-btn")).toBeVisible();
     });
 
     let sidebarFile: UploadedFile | undefined;
-    await test.step("b. unggah CSV privat dari sidebar", async () => {
+    await test.step("b. upload a private CSV from the sidebar", async () => {
       const picker = page.waitForResponse((r) =>
         isMethod(r, "frappe.integrations.doctype.google_settings.google_settings.get_file_picker_settings"),
       );
@@ -112,7 +113,7 @@ test.describe("lampiran user_limited", () => {
       sidebarFile = await uploadInDialog(page, {
         name: SIDEBAR_FILE,
         mimeType: "text/csv",
-        body: `kode,nilai\n${stamp},7\n`,
+        body: `code,value\n${stamp},7\n`,
       });
       expect(sidebarFile).toMatchObject({
         file_name: SIDEBAR_FILE,
@@ -124,11 +125,11 @@ test.describe("lampiran user_limited", () => {
       await expect(pill.locator("a.attachment-file-label")).toHaveAttribute("href", sidebarFile.file_url);
     });
 
-    await test.step("c. buka berkas privat: pratinjau pemilik, Guest 403", async () => {
+    await test.step("c. open the private file: preview for the owner, 403 for Guest", async () => {
       const url = sidebarFile?.file_url ?? "";
       const fetched = page.waitForResponse((r) => new URL(r.url()).pathname === url);
       await page.locator(".form-attachments .attachment-row a.attachment-file-label", { hasText: SIDEBAR_FILE }).click();
-      expect((await fetched).status(), "GET berkas privat (pemilik)").toBe(200);
+      expect((await fetched).status(), "GET private file (owner)").toBe(200);
       const preview = page.locator(".attachment-preview:not(.hidden)");
       await expect(preview.locator(".attachment-preview-title")).toContainText(SIDEBAR_FILE);
       await expect(preview.locator(".attachment-preview-body")).toContainText(stamp);
@@ -138,13 +139,13 @@ test.describe("lampiran user_limited", () => {
       const guest = await playwright.request.newContext({ baseURL: baseUrlFor() });
       try {
         const res = await guest.get(url);
-        expect(res.status(), "GET berkas privat (Guest)").toBe(403);
+        expect(res.status(), "GET private file (Guest)").toBe(403);
       } finally {
         await guest.dispose();
       }
     });
 
-    await test.step("d. hapus lampiran dari pill", async () => {
+    await test.step("d. delete the attachment from its pill", async () => {
       const pill = page.locator(".form-attachments .attachment-row", { hasText: SIDEBAR_FILE });
       await pill.locator(".remove-btn").click();
       const removed = page.waitForResponse(isRemove);
@@ -153,13 +154,13 @@ test.describe("lampiran user_limited", () => {
       await expect(pill).toHaveCount(0);
     });
 
-    await test.step("e. field Attach: unggah, simpan otomatis, Clear", async () => {
+    await test.step("e. Attach field: upload, automatic save, Clear", async () => {
       const control = page.locator('.frappe-control[data-fieldname="attach"]');
       const saved = page.waitForResponse(isSave);
       await control.locator("button.btn-attach").click();
-      const fieldFile = await uploadInDialog(page, { name: FIELD_FILE, mimeType: "text/plain", body: `isi ${stamp}\n` });
+      const fieldFile = await uploadInDialog(page, { name: FIELD_FILE, mimeType: "text/plain", body: `content ${stamp}\n` });
       expect(fieldFile).toMatchObject({ file_name: FIELD_FILE, file_url: `/private/files/${FIELD_FILE}`, is_private: 1 });
-      expect((await saved).status(), "savedocs sesudah unggah field Attach").toBe(200);
+      expect((await saved).status(), "savedocs after the Attach field upload").toBe(200);
       await expect(control.locator("a.attached-file-link")).toHaveAttribute("href", fieldFile.file_url);
       expect(await page.evaluate(() => cur_frm.doc.attach)).toBe(fieldFile.file_url);
       await expect(page.locator(".form-attachments .attachment-row", { hasText: FIELD_FILE })).toHaveCount(1);
@@ -168,18 +169,18 @@ test.describe("lampiran user_limited", () => {
       const cleared = page.waitForResponse(isSave);
       await control.locator('[data-action="clear_attachment"]').click();
       await confirmYes(page);
-      expect((await removed).status(), "remove_attach field Attach").toBe(200);
-      expect((await cleared).status(), "savedocs sesudah Clear").toBe(200);
-      // Oracle: nilai field sesudah Clear dan simpan adalah string kosong (bukan null).
+      expect((await removed).status(), "remove_attach of the Attach field").toBe(200);
+      expect((await cleared).status(), "savedocs after Clear").toBe(200);
+      // Oracle: the field value after Clear and save is an empty string (not null).
       expect(await page.evaluate(() => cur_frm.doc.attach)).toBe("");
       await expect(control.locator("button.btn-attach")).toBeVisible();
       await expect(control.locator("a.attached-file-link")).toBeHidden();
       await expect(page.locator(".form-attachments .attachment-row", { hasText: FIELD_FILE })).toHaveCount(0);
     });
 
-    await test.step("f. form File gambar: tombol Optimize (File.optimize_file, review G4 A-1)", async () => {
-      // JPEG 320x240 gradien kualitas 0.95 dari canvas browser; `optimize_image` (thumbnail ke 256x192, kualitas 85)
-      // menghasilkan berkas lebih kecil di kedua target (byte berbeda, DEV-35).
+    await test.step("f. form of an image File: Optimize button (File.optimize_file, review G4 A-1)", async () => {
+      // JPEG 320x240 gradient, quality 0.95, from a browser canvas; `optimize_image` (thumbnail to 256x192, quality 85)
+      // gives a smaller file on both targets (different bytes, DEV-35).
       const b64 = await page.evaluate(() => {
         const c = document.createElement("canvas");
         c.width = 320;
@@ -199,7 +200,8 @@ test.describe("lampiran user_limited", () => {
       expect(image).toMatchObject({ file_name: IMAGE_FILE, is_private: 1 });
       expect(image.file_size).toBeGreaterThan(0);
 
-      // `file.js:24-28`: tombol Optimize untuk berkas raster `file_size > 0`; `:119-121` `frm.call("optimize_file")`.
+      // `file.js:24-28`: the Optimize button for a raster file with `file_size > 0`; `:119-121`
+      // `frm.call("optimize_file")`.
       await page.goto(`/desk/file/${image.name}`);
       const optimize = page.getByRole("button", { name: "Optimize", exact: true });
       await expect(optimize).toBeVisible();
@@ -210,8 +212,8 @@ test.describe("lampiran user_limited", () => {
       await expect(page.getByRole("status").filter({ hasText: "Image optimized" })).toBeVisible();
       const doc = ((await res.json()).docs as { name: string; file_size: number; file_url: string }[])[0];
       expect(doc.name).toBe(image.name);
-      expect(doc.file_url, "ditulis ulang di tempat").toBe(image.file_url);
-      expect(doc.file_size, "berkas lebih kecil sesudah optimasi").toBeLessThan(image.file_size);
+      expect(doc.file_url, "rewritten in place").toBe(image.file_url);
+      expect(doc.file_size, "the file is smaller after the optimization").toBeLessThan(image.file_size);
     });
 
     expect(errors).toEqual([]);

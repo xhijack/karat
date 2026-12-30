@@ -1,0 +1,13 @@
+# FR-DESK-12 (S13, M6): `desk/query_report.py:_export_query` on a report without an executor (Report Builder): `run`
+# gives no columns, so the answer is the `respond_as_web_page` page "No data to export". Read only, uses a snapshot
+# report.
+name: read/report/export_no_columns
+as: Administrator
+milestone: M6
+steps:
+  - name: Report Builder through the Query Report export
+    request:
+      method: POST
+      path: /api/method/frappe.desk.query_report.export_query
+      form: { report_name: kt4-report-admin, file_format_type: CSV }
+    expect_same: [status, headers.content-type, raw]

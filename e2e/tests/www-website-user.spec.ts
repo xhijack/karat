@@ -1,16 +1,16 @@
-// Website minimum M4 untuk Website User (docs/m4/plan.md S7 W13, www.md 3.1, 3.6, 7.4; M4-D7): login form pindah ke
-// `get_home_page()` = `/me` ("My Account"), `/desk/*` 403 NotPermittedPage "Not Permitted" (satu error console
-// resource 403 untuk dokumen itu juga muncul di oracle, jebakan 20, diizinkan eksplisit), `/message`, lalu
-// `/logout` (`logout.html` -> `frappe.logout()` -> POST `logout` -> /login). Aman untuk oracle hidup.
+// The minimal M4 website for a Website User (docs/m4/plan.md S7 W13, www.md 3.1, 3.6, 7.4; M4-D7): the form login moves
+// to `get_home_page()` = `/me` ("My Account"), `/desk/*` gives 403 NotPermittedPage "Not Permitted" (one 403 resource
+// console error for that document also appears on the oracle, pitfall 20, allowed explicitly), `/message`, then
+// `/logout` (`logout.html` -> `frappe.logout()` -> POST `logout` -> /login). Safe for the live oracle.
 import { expect, test, type Page } from "@playwright/test";
 import { closeSession, recordMethods } from "./helpers";
 
 const USR = "user_website@example.com";
 const PWD = process.env.TEST_PASSWORD ?? "Karat#Test1";
 
-/** Error console di luar `allow` (RegExp atas teks + URL), pageerror, dan respons >= 500. */
+/** Console errors outside `allow` (RegExp on text + URL), pageerrors, and responses >= 500. */
 function watch(page: Page, allow: RegExp[] = []): { errors: string[]; allowed: string[] } {
-  // Audit G12 (plan S16): method yang dipanggil halaman direkam bila E2E_RECORD_METHODS diisi (helpers.ts).
+  // G12 audit (plan S16): the methods that the page calls are recorded if E2E_RECORD_METHODS is set (helpers.ts).
   recordMethods(page);
   const errors: string[] = [];
   const allowed: string[] = [];
@@ -21,21 +21,21 @@ function watch(page: Page, allow: RegExp[] = []): { errors: string[]; allowed: s
   return { errors, allowed };
 }
 
-// Sesi login form user_website ditutup juga bila tes gagal sebelum langkah yang menutupnya (K-G2-2, review G2 E-2).
-// Galat pembersihan tidak menutupi tes yang sudah gagal.
+// The form login session of user_website is closed also if the test fails before the step that closes it (K-G2-2,
+// review G2 E-2). A cleanup error does not hide a test that has already failed.
 test.afterEach(async ({ page }, testInfo) => {
   try {
     await closeSession(page);
   } catch (e) {
     if (testInfo.status === testInfo.expectedStatus) throw e;
-    console.error(`pembersihan sesi gagal: ${String(e)}`);
+    console.error(`session cleanup failed: ${String(e)}`);
   }
 });
 
 test("user_website: /me, /desk 403, /message, /logout", { tag: "@M4" }, async ({ page }) => {
   const seen = watch(page, [/status of 403 .*\(http[^)]*\/desk\/kt-simple\)$/]);
 
-  await test.step("login form ke /me", async () => {
+  await test.step("form login to /me", async () => {
     await page.goto("/login");
     await page.fill("#login_email", USR);
     await page.fill("#login_password", PWD);
@@ -55,14 +55,14 @@ test("user_website: /me, /desk 403, /message, /logout", { tag: "@M4" }, async ({
     expect(seen.allowed).toHaveLength(1);
   });
 
-  await test.step("/message dengan judul", async () => {
-    const res = await page.goto("/message?title=Halo&message=Isi");
+  await test.step("/message with a title", async () => {
+    const res = await page.goto("/message?title=Hello&message=Content");
     expect(res?.status()).toBe(200);
-    await expect(page).toHaveTitle("Halo");
-    await expect(page.locator(".page-card-head")).toHaveText("Halo");
+    await expect(page).toHaveTitle("Hello");
+    await expect(page.locator(".page-card-head")).toHaveText("Hello");
   });
 
-  await test.step("/logout ke /login sebagai Guest", async () => {
+  await test.step("/logout to /login as Guest", async () => {
     await page.goto("/logout");
     await page.waitForURL(/\/login$/);
     const cookies = await page.context().cookies();

@@ -1,9 +1,11 @@
-# Varian pesan "You can disable" (FR-DOC-11; tahap S12, fixture v3, docs/m3/delete.md 2.5). `model/delete_doc.py:
-# delete_doc`: `LinkExistsError` dari `check_if_doc_is_linked`/`check_if_doc_is_dynamically_linked` ditangkap; bila
-# meta DocType yang dihapus punya field `enabled` atau `disabled` (KT Disable), `frappe.throw("You can disable this
-# {0} instead of deleting it.", LinkExistsError)`. Pesan link asli sudah masuk `message_log` lewat `frappe.throw`
-# pertama, jadi `_server_messages` memuat dua pesan. Nilai `disabled` tidak berpengaruh. Perujuk statis (KT Ref Doc
-# `ref_disable`) dan dinamis (KT Types `ref_doctype`/`ref_name`). Nama dari `${uniq}` lewat v2 ber-`name`.
+# Variant of the message "You can disable" (FR-DOC-11; stage S12, fixture v3, docs/m3/delete.md 2.5).
+# `model/delete_doc.py: delete_doc`: the `LinkExistsError` from
+# `check_if_doc_is_linked`/`check_if_doc_is_dynamically_linked` is caught; if the meta of the DocType being deleted has
+# an `enabled` or `disabled` field (KT Disable),
+# `frappe.throw("You can disable this {0} instead of deleting it.", LinkExistsError)`. The original link message is
+# already in `message_log` from the first `frappe.throw`, so `_server_messages` holds two messages. The value of
+# `disabled` has no effect. A static referrer (KT Ref Doc `ref_disable`) and a dynamic one (KT Types
+# `ref_doctype`/`ref_name`). Names come from `${uniq}` through v2 with a `name`.
 name: write/delete/disable_message
 as: Administrator
 milestone: M3
@@ -17,68 +19,68 @@ steps:
       json: { name: "${t}-d", title: "${t}-d" }
     expect_same: [status, body]
 
-  - name: KT Ref Doc draft merujuk lewat ref_disable
+  - name: draft KT Ref Doc references via ref_disable
     request:
       method: POST
       path: /api/v2/document/KT Ref Doc
       json: { name: "${t}-r", title: "${t}-r", ref_disable: "${t}-d" }
     expect_same: [status, body]
 
-  - name: v1 DELETE ter-link, dua pesan (417)
+  - name: v1 DELETE linked, two messages (417)
     request: { method: DELETE, path: "/api/resource/KT Disable/${t}-d" }
     expect_same: [status, error_shape, body, raw]
 
-  - name: frappe.client.delete ter-link (417)
+  - name: frappe.client.delete linked (417)
     request:
       method: POST
       path: /api/method/frappe.client.delete
       json: { doctype: KT Disable, name: "${t}-d" }
     expect_same: [status, error_shape, body, raw]
 
-  - name: KT Disable dinonaktifkan
+  - name: KT Disable is disabled
     request:
       method: PUT
       path: "/api/v2/document/KT Disable/${t}-d"
       json: { disabled: 1 }
     expect_same: [status, body]
 
-  - name: v2 DELETE yang sudah nonaktif tetap ditolak (417)
+  - name: v2 DELETE of an already disabled document is still rejected (417)
     request: { method: DELETE, path: "/api/v2/document/KT Disable/${t}-d" }
     expect_same: [status, error_shape, body, raw]
     db_check:
       - { table: tabKT Disable, where: "name = '${t}-d'", settle: 5000 }
 
-  - name: KT Disable kedua
+  - name: second KT Disable
     request:
       method: POST
       path: /api/v2/document/KT Disable
       json: { name: "${t}-d2", title: "${t}-d2" }
     expect_same: [status, body]
 
-  - name: KT Types merujuk dinamis
+  - name: KT Types references it dynamically
     request:
       method: POST
       path: /api/resource/KT Types
       json: { name: "${t}-k", title: "${t}-k", ref_doctype: KT Disable, ref_name: "${t}-d2" }
     expect_same: [status, body]
 
-  - name: hapus yang dirujuk dinamis (417, pesan disable)
+  - name: delete a dynamically referenced document (417, disable message)
     request: { method: DELETE, path: "/api/resource/KT Disable/${t}-d2" }
     expect_same: [status, error_shape, body, raw]
 
-  - name: bersihkan KT Ref Doc
+  - name: clean up KT Ref Doc
     request: { method: DELETE, path: "/api/resource/KT Ref Doc/${t}-r" }
     expect_same: [status, body, raw]
 
-  - name: bersihkan KT Types
+  - name: clean up KT Types
     request: { method: DELETE, path: "/api/resource/KT Types/${t}-k" }
     expect_same: [status, body, raw]
 
-  - name: KT Disable tanpa perujuk terhapus
+  - name: KT Disable without references is deleted
     request: { method: DELETE, path: "/api/resource/KT Disable/${t}-d" }
     expect_same: [status, body, raw]
 
-  - name: KT Disable kedua terhapus
+  - name: second KT Disable is deleted
     request: { method: DELETE, path: "/api/resource/KT Disable/${t}-d2" }
     expect_same: [status, body, raw]
     db_check:

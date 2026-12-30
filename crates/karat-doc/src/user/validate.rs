@@ -1,5 +1,5 @@
-//! Hook sebelum simpan User: `before_naming` (201-204), `autoname` (206-212), `before_insert` (224-226) dengan
-//! `throttle_user_creation` (1611-1616), dan `validate` (233-278) beserta method bantunya
+//! Hooks before a User save: `before_naming` (201-204), `autoname` (206-212), `before_insert` (224-226) with
+//! `throttle_user_creation` (1611-1616), and `validate` (233-278) with its helper methods
 //! (`frappe/core/doctype/user/user.py`).
 
 use super::{
@@ -12,7 +12,7 @@ use karat_core::messages::MsgPrint;
 use karat_core::{Ctx, Document, ExcType, FrappeError, FrappeResult, Value};
 use serde_json::{Value as Json, json};
 
-/// `AttributeError: '<tipe>' object has no attribute 'strip'` untuk nilai bukan str.
+/// `AttributeError: '<type>' object has no attribute 'strip'` for a value that is not a str.
 fn no_strip(v: &Value) -> FrappeError {
     FrappeError::new(
         ExcType::AttributeError,
@@ -29,8 +29,8 @@ fn strip_lower(s: &str) -> String {
 }
 
 /// `before_naming`: `if self.name and self.name not in STANDARD_USERS: self.name = self.name.strip().lower()`
-/// (data import mempertahankan nama yang diberikan). Nama bukan str yang truthy: `AttributeError` di `.strip()`,
-/// tetapi nama klien bukan str sudah ditolak lebih dulu (DEV-46), jadi cabang itu hanya diabaikan di sini.
+/// (data import keeps the given name). A truthy name that is not a str: `AttributeError` in `.strip()`,
+/// but a client name that is not a str was already rejected earlier (DEV-46), so that branch is simply ignored here.
 pub fn before_naming(st: &mut DocState) {
     if let Some(name) = doc_str(st, "name")
         && !name.is_empty()
@@ -40,16 +40,16 @@ pub fn before_naming(st: &mut DocState) {
     }
 }
 
-/// `autoname` (`user.py` 206-212): `is_admin`/`is_guest` -> `self.name = self.first_name`; selain itu `self.email =
-/// self.email.strip().lower()` dan `self.name = self.email` (email None -> `AttributeError` 500 sebelum cek
-/// mandatory). Dipanggil `naming::set_new_name_with_autoname` di posisi upstream (sesudah Document Naming Rule, hanya
-/// bila nama masih kosong; K-M5-45 b); hash bila nama tetap kosong, `validate_name`, dan nama baris child dikerjakan
-/// penamaan umum sesudahnya.
+/// `autoname` (`user.py` 206-212): `is_admin`/`is_guest` -> `self.name = self.first_name`; otherwise
+/// `self.email = self.email.strip().lower()` and `self.name = self.email` (email None -> `AttributeError` 500 before
+/// the mandatory check). Called by `naming::set_new_name_with_autoname` at the upstream position (after Document Naming
+/// Rule, only when the name is still empty; K-M5-45 b); the hash when the name is still empty, `validate_name`, and the
+/// names of child rows are done by the general naming afterwards.
 pub fn autoname(st: &mut DocState) -> FrappeResult<()> {
     name_from_email(st)
 }
 
-/// Badan `User.autoname` (`user.py` 206-212).
+/// Body of `User.autoname` (`user.py` 206-212).
 fn name_from_email(st: &mut DocState) -> FrappeResult<()> {
     let flag = |k: &str| st.doc.get(k).is_some_and(pyval::truthy);
     if flag("is_admin") || flag("is_guest") {
@@ -67,12 +67,9 @@ fn name_from_email(st: &mut DocState) -> FrappeResult<()> {
     Ok(())
 }
 
-/// `before_insert`: `self.flags.in_insert = True` (sudah dipasang lifecycle) lalu `throttle_user_creation()`:
-/// `frappe.db.get_creation_count("User", 60) > frappe.local.conf.get("throttle_user_limit", 60)` -> `throw("Throttled")`
-/// (`frappe.flags.in_import` tidak pernah benar di Karat). `get_creation_count`: `COUNT(name)` dengan `creation >=
-/// now_datetime() - relativedelta(minutes=60)` (`database/database.py:get_creation_count`).
-pub async fn before_insert(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
-    st.flags.in_insert = true;
+/// `frappe.db.get_creation_count("User", 60)`: `COUNT(name)` with `creation >= now_datetime() -
+/// relativedelta(minutes=60)` (`database/database.py:get_creation_count`).
+pub async fn created_past_hour(ctx: &mut Ctx) -> FrappeResult<i64> {
     let since = ctx.now()? - time::Duration::minutes(60);
     let rows = karat_db::sql(
         &mut ctx.db,
@@ -80,11 +77,16 @@ pub async fn before_insert(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()>
         &[Value::Datetime(since)],
     )
     .await?;
-    let count = rows
-        .first()
-        .and_then(|r| r.get("n"))
-        .and_then(Value::as_i64)
-        .unwrap_or(0);
+    let count = rows.first().and_then(|r| r.get("n"));
+    Ok(count.and_then(Value::as_i64).unwrap_or(0))
+}
+
+/// `before_insert`: `self.flags.in_insert = True` (already set by the lifecycle), then `throttle_user_creation()`:
+/// `frappe.db.get_creation_count("User", 60) > frappe.local.conf.get("throttle_user_limit", 60)` ->
+/// `throw("Throttled")` (`frappe.flags.in_import` is never true in Karat).
+pub async fn before_insert(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
+    st.flags.in_insert = true;
+    let count = created_past_hour(ctx).await?;
     let exceeded = match ctx.site.config.get("throttle_user_limit") {
         None => count > 60,
         Some(Json::Number(n)) => match n.as_i64() {
@@ -119,7 +121,7 @@ fn json_type_name(v: &Json) -> &'static str {
     }
 }
 
-/// `User.validate` (233-278), urutan upstream.
+/// `User.validate` (233-278), upstream order.
 pub async fn validate(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
     let flags = save_flags(ctx);
     // `if self.new_password: self.__new_password = self.new_password`; `self.new_password = ""`.
@@ -159,15 +161,16 @@ pub async fn validate(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
     set_system_user(ctx, st).await?;
     clean_name(st)?;
     set_full_name(st);
-    // G3B-2 (K-M5-52): D-4 Security Alert (`set_new_password` di `on_update`) diperiksa sebelum commit tengah pertama
-    // simpan User, yaitu `logout_user` di `check_enable_disable` (simpan gabungan `enabled=0` + `new_password`) dan
-    // `clear_sessions` di `_update_password`. Karat-saja: upstream mengirim email (antre) dan tidak gagal.
-    if let Some(pwd) = st.doc.get(NEW_PASSWORD_KEY).filter(|v| pyval::truthy(v)) {
-        let pwd = pyval::cstr(pwd);
-        super::update::security_alert_d4(ctx, st, &pwd).await?;
+    // G3B-2 (K-M5-52): the Email Queue guard for the Security Alert email (`set_new_password` in `on_update`) is
+    // checked before the first commit in the middle of a User save: `logout_user` in `check_enable_disable` (combined
+    // save of `enabled=0` + `new_password`) and `clear_sessions` in `_update_password`.
+    let new_password = st.doc.get(NEW_PASSWORD_KEY).is_some_and(pyval::truthy);
+    if new_password && !st.flags.in_insert {
+        super::mail::precheck(ctx).await?;
     }
-    // K-M5-84 (VP-1, VP-2, VP-SK-1): pagar S-DOC-08 tulisan sampingan simpan User (Notification Settings, DocShare dan
-    // Comment "Shared", File, Version) diperiksa sebelum titik commit pertama bila simpan ini bisa mencapainya.
+    // K-M5-84 (VP-1, VP-2, VP-SK-1): the S-DOC-08 guard on the side writes of a User save (Notification Settings,
+    // DocShare and the Comment "Shared", File, Version) is checked before the first commit point when this save can
+    // reach it.
     if commit_point_possible(st) {
         let name = doc_name(st);
         super::side_writes::precheck(
@@ -220,8 +223,8 @@ pub async fn validate(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
     Ok(())
 }
 
-/// Nilai JSON `str(x)` Python untuk `user_data` zxcvbn: None -> `null` (dicetak `"None"` oleh
-/// `test_password_strength`), tanggal sebagai teks ISO.
+/// JSON value of Python `str(x)` for zxcvbn's `user_data`: None -> `null` (printed as `"None"` by
+/// `test_password_strength`), a date as ISO text.
 fn user_input(v: Option<&Value>) -> Json {
     match v {
         None | Some(Value::Null) => Json::Null,
@@ -229,9 +232,9 @@ fn user_input(v: Option<&Value>) -> Json {
     }
 }
 
-/// `password_strength_test` (912-923): lewati bila `flags.ignore_password_policy`; bila ada `__new_password`,
-/// `test_password_strength(pwd, user_data=(first_name, middle_name, last_name, email, birth_date))` dan gagal bila
-/// `feedback` truthy tanpa `password_policy_validation_passed` -> `handle_password_test_fail`.
+/// `password_strength_test` (912-923): skipped with `flags.ignore_password_policy`; when there is a `__new_password`,
+/// `test_password_strength(pwd, user_data=(first_name, middle_name, last_name, email, birth_date))`, which fails when
+/// `feedback` is truthy without `password_policy_validation_passed` -> `handle_password_test_fail`.
 async fn password_strength_test(
     ctx: &mut Ctx,
     st: &DocState,
@@ -269,8 +272,8 @@ async fn password_strength_test(
     Ok(())
 }
 
-/// `validate_email_domain` (764-774): `STANDARD_USERS` dilewati (`frappe.in_test` tidak pernah benar); akhiran
-/// `.invalid` -> `InvalidEmailAddressError` `"{0} is not a valid email address."` dengan `frappe.bold`.
+/// `validate_email_domain` (764-774): `STANDARD_USERS` are skipped (`frappe.in_test` is never true); the suffix
+/// `.invalid` -> `InvalidEmailAddressError` `"{0} is not a valid email address."` with `frappe.bold`.
 fn validate_email_domain(ctx: &mut Ctx, name: &str, email: &str) -> FrappeResult<()> {
     if is_standard_user(name) {
         return Ok(());
@@ -291,8 +294,8 @@ fn rows<'a>(st: &'a DocState, table: &str) -> &'a [Document] {
     st.doc.children.get(table).map_or(&[][..], Vec::as_slice)
 }
 
-/// `move_role_profile_name_to_role_profiles` (304-324): `role_profile_name` lama yang diisi lewat kode dipindah ke
-/// tabel `role_profiles` (sudah ada -> hanya dikosongkan); `deprecation_warning` hanya log.
+/// `move_role_profile_name_to_role_profiles` (304-324): an old `role_profile_name` set by code is moved to the
+/// `role_profiles` table (already there -> only cleared); `deprecation_warning` is only a log.
 fn move_role_profile_name_to_role_profiles(st: &mut DocState) -> FrappeResult<()> {
     let Some(rp) = st
         .doc
@@ -325,10 +328,11 @@ fn move_role_profile_name_to_role_profiles(st: &mut DocState) -> FrappeResult<()
     Ok(())
 }
 
-/// `@frappe.whitelist() populate_role_profile_roles` (287-302): tanpa `role_profiles` tidak ada apa-apa;
-/// `STANDARD_USERS` -> `role_profiles = []`; selain itu `roles` disaring ke gabungan role semua Role Profile, lalu
-/// role profil yang belum ada ditambahkan (`append_roles(*new_roles)`). Upstream mengiterasi `set` Python (urutan
-/// bergantung hash acak per proses); Karat menambahkan dengan urutan nama (deterministik, isi sama).
+/// `@frappe.whitelist() populate_role_profile_roles` (287-302): without `role_profiles` nothing happens;
+/// `STANDARD_USERS` -> `role_profiles = []`; otherwise `roles` is filtered to the union of the roles of all Role
+/// Profiles, then profile roles that are missing are added (`append_roles(*new_roles)`). Upstream iterates a Python
+/// `set` (the order depends on the random hash per process); Karat adds them in name order (deterministic, same
+/// content).
 pub async fn populate_role_profile_roles(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
     if rows(st, "role_profiles").is_empty() {
         return Ok(());
@@ -363,7 +367,7 @@ pub async fn populate_role_profile_roles(ctx: &mut Ctx, st: &mut DocState) -> Fr
     append_roles(st, &list)
 }
 
-/// `append_roles(*roles)` (818-824): role yang belum ada di `roles` ditambahkan berurutan.
+/// `append_roles(*roles)` (818-824): roles that are not in `roles` yet are added in order.
 pub fn append_roles(st: &mut DocState, roles: &[String]) -> FrappeResult<()> {
     let current: std::collections::HashSet<String> = rows(st, "roles")
         .iter()
@@ -384,8 +388,8 @@ pub fn append_roles(st: &mut DocState, roles: &[String]) -> FrappeResult<()> {
     Ok(())
 }
 
-/// `check_roles_added` (1056-1069): user baru ber-`user_type` "System User" tanpa role -> msgprint orange "Newly
-/// created user <b>x</b> has no roles enabled." dengan `primary_action` ke `{get_url()}?scroll_to=roles_html`.
+/// `check_roles_added` (1056-1069): a new user with `user_type` "System User" and no roles -> an orange msgprint "Newly
+/// created user <b>x</b> has no roles enabled." with a `primary_action` to `{get_url()}?scroll_to=roles_html`.
 fn check_roles_added(ctx: &mut Ctx, st: &DocState) -> FrappeResult<()> {
     if doc_str(st, "user_type").as_deref() != Some("System User")
         || !rows(st, "roles").is_empty()
@@ -410,9 +414,9 @@ fn check_roles_added(ctx: &mut Ctx, st: &DocState) -> FrappeResult<()> {
     )
 }
 
-/// `set_system_user` (445-456): User Type non-standar -> `user_type_mapper` atau
-/// `set_roles_and_modules_based_on_user_type` (D-4); selain itu `user_type` = "System User" bila ada role
-/// ber-`desk_access` (`has_desk_access`), selain itu "Website User".
+/// `set_system_user` (445-456): non-standard User Type -> `user_type_mapper` or
+/// `set_roles_and_modules_based_on_user_type` (D-4); otherwise `user_type` = "System User" when there is a role
+/// with `desk_access` (`has_desk_access`), else "Website User".
 pub(crate) async fn set_system_user(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
     let user_type = st.doc.get("user_type").cloned().unwrap_or(Value::Null);
     if pyval::truthy(&user_type) && !user_type_is_standard(ctx, &user_type).await? {
@@ -432,7 +436,7 @@ pub(crate) async fn set_system_user(ctx: &mut Ctx, st: &mut DocState) -> FrappeR
     Ok(())
 }
 
-/// `frappe.get_cached_value("User Type", user_type, "is_standard")` (tidak ada -> None, falsy).
+/// `frappe.get_cached_value("User Type", user_type, "is_standard")` (does not exist -> None, falsy).
 async fn user_type_is_standard(ctx: &mut Ctx, user_type: &Value) -> FrappeResult<bool> {
     let rows = karat_db::sql(
         &mut ctx.db,
@@ -447,15 +451,15 @@ async fn user_type_is_standard(ctx: &mut Ctx, user_type: &Value) -> FrappeResult
 }
 
 fn non_standard_user_type(user_type: &Value) -> FrappeError {
-    // STUB S-DOC-08: User Type non-standar (`set_roles_and_modules_based_on_user_type`,
+    // STUB S-DOC-08: non-standard User Type (`set_roles_and_modules_based_on_user_type`,
     // `user_type.py:update_modules_in_user`).
-    FrappeError::not_implemented(format!("User Type non-standar {}", pyval::cstr(user_type)))
+    FrappeError::not_implemented(format!("non-standard User Type {}", pyval::cstr(user_type)))
 }
 
-/// Syarat D-4 S-DOC-08 `set_system_user` untuk User tersimpan `user` (bukan `STANDARD_USERS`, `user_type` tersimpan
-/// non-standar). Dipakai jalur yang menyimpan User sesudah commit tengah (`update_password` endpoint:
-/// `_update_password` -> `clear_sessions` lalu `reset_user_data` -> `save`) supaya D-4 jatuh sebelum commit pertama
-/// (K-M5-52, sapuan G3-fix-u).
+/// Condition of the D-4 S-DOC-08 of `set_system_user` for the stored User `user` (not in `STANDARD_USERS`, the stored
+/// `user_type` is non-standard). Used by paths that save a User after a commit in the middle (`update_password`
+/// endpoint: `_update_password` -> `clear_sessions`, then `reset_user_data` -> `save`) so that the D-4 falls before the
+/// first commit (K-M5-52, sweep of G3-fix-u).
 pub async fn user_type_d4_precheck(ctx: &mut Ctx, user: &str) -> FrappeResult<()> {
     if is_standard_user(user) {
         return Ok(());
@@ -501,8 +505,8 @@ async fn has_desk_access(ctx: &mut Ctx, st: &DocState) -> FrappeResult<bool> {
         > 0)
 }
 
-/// `clean_name` (386-389): `sanitize_html(value, always_sanitize=True, disallowed_tags="*")` untuk first/middle/
-/// last name yang truthy.
+/// `clean_name` (386-389): `sanitize_html(value, always_sanitize=True, disallowed_tags="*")` for each truthy
+/// first/middle/ last name.
 fn clean_name(st: &mut DocState) -> FrappeResult<()> {
     for field in ["first_name", "middle_name", "last_name"] {
         let Some(v) = st.doc.get(field).cloned().filter(pyval::truthy) else {
@@ -536,12 +540,12 @@ fn enabled(st: &DocState) -> i64 {
     st.doc.get("enabled").map_or(0, crate::num::cint)
 }
 
-/// Simpan User ini bisa mencapai titik commit tengah (J1, ADR 0003; K-M5-84): `check_enable_disable` -> `logout_user`
-/// (`enabled` 0, bukan `STANDARD_USERS`), `set_new_password`/insert -> `_update_password` dengan
-/// `logout_all_sessions` (`clear_sessions(force=True)`), atau `on_update` dengan `user_type` berubah
-/// (`clear_sessions(force=True)`; `set_system_user` sudah menghitung `user_type` di atas). Ada atau tidaknya sesi yang
-/// akan dihapus tidak diperiksa (prasyarat lebih kasar). Di luar itu D-4 tulisan sampingan jatuh sebelum commit apa
-/// pun, jadi tidak diperiksa lebih awal (urutan galat jalur nyata tetap).
+/// This User save can reach a commit point in the middle (J1, ADR 0003; K-M5-84): `check_enable_disable` ->
+/// `logout_user` (`enabled` 0, not in `STANDARD_USERS`), `set_new_password`/insert -> `_update_password` with
+/// `logout_all_sessions` (`clear_sessions(force=True)`), or `on_update` with a changed `user_type`
+/// (`clear_sessions(force=True)`; `set_system_user` has already computed `user_type` above). Whether there are sessions
+/// to delete is not checked (coarser precondition). Outside these cases the D-4 of the side writes falls before any
+/// commit, so it is not checked earlier (the error order of the real path stays the same).
 fn commit_point_possible(st: &DocState) -> bool {
     let disabling = enabled(st) == 0 && !is_standard_user(&doc_name(st));
     let new_password = st.doc.get(NEW_PASSWORD_KEY).is_some_and(pyval::truthy);
@@ -549,8 +553,8 @@ fn commit_point_possible(st: &DocState) -> bool {
     disabling || (new_password && logout_all) || st.has_value_changed("user_type")
 }
 
-/// Ada field Attach/Attach Image yang `has_value_changed` dan bernilai URL file (`attach_files_to_document`,
-/// `core/doctype/file/utils.py` 339-405, hook `on_update` semua dokumen).
+/// There is an Attach/Attach Image field with `has_value_changed` and a file URL as value (`attach_files_to_document`,
+/// `core/doctype/file/utils.py` 339-405, `on_update` hook of all documents).
 fn attach_files_changed(st: &DocState) -> bool {
     st.metas
         .parent
@@ -563,8 +567,9 @@ fn attach_files_changed(st: &DocState) -> bool {
         })
 }
 
-/// Ada field Text Editor yang memuat `<img src="data:...">`: `run_validate` -> `_extract_images_from_text_editor`
-/// meng-insert File sesudah titik commit `check_enable_disable` (sapuan jalur simpan User umum, K-M5-84).
+/// There is a Text Editor field that contains `<img src="data:...">`: `run_validate` ->
+/// `_extract_images_from_text_editor` inserts a File after the commit point of `check_enable_disable` (sweep of the
+/// general User save path, K-M5-84).
 fn text_editor_data_url(st: &DocState) -> bool {
     st.metas
         .parent
@@ -579,10 +584,11 @@ fn text_editor_data_url(st: &DocState) -> bool {
         })
 }
 
-/// `check_enable_disable` (394-405): `STANDARD_USERS` tidak boleh nonaktif; nonaktif dan ada
-/// `frappe.local.login_manager` -> `login_manager.logout(user=self.name)` (hook `on_logout` untuk user sesi lalu
-/// `clear_sessions(user)` dengan commit per sesi, M5-D12 J1); `toggle_notifications(name, enable=cint(enabled),
-/// ignore_permissions=True)`; `disable_email_fields_if_user_disabled`.
+/// `check_enable_disable` (394-405): `STANDARD_USERS` must not be disabled; disabled and there is a
+/// `frappe.local.login_manager` -> `login_manager.logout(user=self.name)` (the `on_logout` hook for the session user,
+/// then `clear_sessions(user)` with a commit per session, M5-D12 J1);
+/// `toggle_notifications(name, enable=cint(enabled), ignore_permissions=True)`;
+/// `disable_email_fields_if_user_disabled`.
 async fn check_enable_disable(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
     let name = doc_name(st);
     let on = enabled(st);
@@ -604,8 +610,8 @@ async fn check_enable_disable(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<
     Ok(())
 }
 
-/// `notification_settings.py:toggle_notifications(user, enable, ignore_permissions)` (132-141): dokumen tidak ada ->
-/// `clear_last_message()` dan keluar; `settings.enabled != enable` -> simpan dengan nilai baru.
+/// `notification_settings.py:toggle_notifications(user, enable, ignore_permissions)` (132-141): document does not exist
+/// -> `clear_last_message()` and return; `settings.enabled != enable` -> save with the new value.
 async fn toggle_notifications(ctx: &mut Ctx, user: &str, enable: i64) -> FrappeResult<()> {
     let Some(loaded) =
         crate::load::get_doc(ctx, crate::notification_settings::DOCTYPE, user, false).await?
@@ -622,12 +628,13 @@ async fn toggle_notifications(ctx: &mut Ctx, user: &str, enable: i64) -> FrappeR
     Box::pin(crate::lifecycle::save(ctx, &mut ns)).await
 }
 
-/// `ensure_unique_roles` (850-855): baris tanpa role atau ganda dibuang (`exists.add(d.role)` juga untuk role kosong).
+/// `ensure_unique_roles` (850-855): rows without a role or duplicates are dropped (`exists.add(d.role)` also for an
+/// empty role).
 fn ensure_unique_roles(st: &mut DocState) {
     dedup_rows(st, "roles", "role", true);
 }
 
-/// `ensure_unique_role_profiles` (857-862): baris ganda dibuang (role profile kosong dipertahankan sekali).
+/// `ensure_unique_role_profiles` (857-862): duplicate rows are dropped (an empty role profile is kept once).
 fn ensure_unique_role_profiles(st: &mut DocState) {
     dedup_rows(st, "role_profiles", "role_profile", false);
 }
@@ -645,7 +652,7 @@ fn dedup_rows(st: &mut DocState, table: &str, field: &str, drop_empty: bool) {
     });
 }
 
-/// `sync_role_profile_name` (326-328): `role_profiles[0].role_profile` atau None.
+/// `sync_role_profile_name` (326-328): `role_profiles[0].role_profile` or None.
 fn sync_role_profile_name(st: &mut DocState) {
     let v = rows(st, "role_profiles")
         .first()
@@ -654,7 +661,7 @@ fn sync_role_profile_name(st: &mut DocState) {
     st.doc.set("role_profile_name", v);
 }
 
-/// `remove_all_roles_for_guest` (840-842): Guest hanya mempertahankan baris role `Guest`.
+/// `remove_all_roles_for_guest` (840-842): Guest only keeps the row of the role `Guest`.
 fn remove_all_roles_for_guest(st: &mut DocState) {
     if doc_name(st) != "Guest" {
         return;
@@ -664,7 +671,7 @@ fn remove_all_roles_for_guest(st: &mut DocState) {
     }
 }
 
-/// `frappe.scrub(txt)`: spasi dan `-` menjadi `_`, huruf kecil.
+/// `frappe.scrub(txt)`: spaces and `-` become `_`, lower case.
 pub fn scrub(txt: &str) -> String {
     karat_auth::hooks::scrub(txt)
 }
@@ -689,8 +696,8 @@ async fn username_exists(
     Ok(!rows.is_empty())
 }
 
-/// `free_username(base)` (882-890): `base` bila belum dipakai, selain itu `base-<max+1>` dari username `LIKE
-/// 'base-%'` (`_`/`%` di `base` tetap wildcard seperti upstream; hanya `\` diganti `_`).
+/// `free_username(base)` (882-890): `base` when it is not used yet, otherwise `base-<max+1>` from the usernames `LIKE
+/// 'base-%'` (`_`/`%` in `base` are still wildcards as upstream; only `\` is replaced by `_`).
 async fn free_username(ctx: &mut Ctx, st: &DocState, base: &str) -> FrappeResult<String> {
     if !username_exists(ctx, st, Some(base)).await? {
         return Ok(base.to_owned());
@@ -750,8 +757,8 @@ async fn validate_username(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()>
     Ok(())
 }
 
-/// `suggest_username` (925-942): `scrub(first_name)`, lalu `scrub("{first} {last or ''}")`; ada saran -> msgprint
-/// "Suggested Username: {0}".
+/// `suggest_username` (925-942): `scrub(first_name)`, then `scrub("{first} {last or ''}")`; there is a suggestion ->
+/// msgprint "Suggested Username: {0}".
 async fn suggest_username(ctx: &mut Ctx, st: &DocState) -> FrappeResult<Option<String>> {
     let first = st
         .doc
@@ -778,7 +785,7 @@ async fn suggest_username(ctx: &mut Ctx, st: &DocState) -> FrappeResult<Option<S
     Ok(found)
 }
 
-/// `remove_disabled_roles` (844-848): baris role yang Role-nya `disabled=1` dibuang.
+/// `remove_disabled_roles` (844-848): role rows whose Role has `disabled=1` are dropped.
 async fn remove_disabled_roles(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
     let rows = karat_db::sql(
         &mut ctx.db,
@@ -796,7 +803,8 @@ async fn remove_disabled_roles(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult
     Ok(())
 }
 
-/// `validate_user_email_inbox` (951-956): Email Account ganda di `user_emails` -> "Email Account added multiple times".
+/// `validate_user_email_inbox` (951-956): a duplicate Email Account in `user_emails` -> "Email Account added multiple
+/// times".
 fn validate_user_email_inbox(ctx: &mut Ctx, st: &DocState) -> FrappeResult<()> {
     let accounts: Vec<Value> = rows(st, "user_emails")
         .iter()
@@ -813,12 +821,12 @@ fn validate_user_email_inbox(ctx: &mut Ctx, st: &DocState) -> FrappeResult<()> {
     Ok(())
 }
 
-/// `ask_pass_update()` (1241-1251): `set_default("email_user_password", ",".join(parent User Email
-/// awaiting_password=1, distinct))` lewat `frappe.db.set_default` (`__default`).
-async fn ask_pass_update(ctx: &mut Ctx) -> FrappeResult<()> {
+/// `ask_pass_update()` (1241-1251): `set_default("email_user_password", ",".join(parent of the User Email rows with
+/// awaiting_password=1 and used_oauth=0, distinct))` through `frappe.db.set_default` (`__default`).
+pub async fn ask_pass_update(ctx: &mut Ctx) -> FrappeResult<()> {
     let rows = karat_db::sql(
         &mut ctx.db,
-        "SELECT DISTINCT `parent` FROM `tabUser Email` WHERE `awaiting_password` = 1",
+        "SELECT DISTINCT `parent` FROM `tabUser Email` WHERE `awaiting_password` = 1 AND `used_oauth` = 0",
         &[],
     )
     .await?;
@@ -830,7 +838,7 @@ async fn ask_pass_update(ctx: &mut Ctx) -> FrappeResult<()> {
         .await
 }
 
-/// `validate_allowed_modules` (330-335): Module Profile -> `block_modules` diganti modul profil itu.
+/// `validate_allowed_modules` (330-335): Module Profile -> `block_modules` is replaced by the modules of that profile.
 async fn validate_allowed_modules(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
     let Some(profile) = st.doc.get("module_profile").cloned().filter(pyval::truthy) else {
         return Ok(());
@@ -864,7 +872,7 @@ async fn validate_allowed_modules(ctx: &mut Ctx, st: &mut DocState) -> FrappeRes
     Ok(())
 }
 
-/// `validate_user_image` (337-339): lebih dari 2000 karakter -> "Not a valid User Image.".
+/// `validate_user_image` (337-339): more than 2000 characters -> "Not a valid User Image.".
 fn validate_user_image(ctx: &mut Ctx, st: &DocState) -> FrappeResult<()> {
     if let Some(img) = st.doc.get("user_image").filter(|v| pyval::truthy(v))
         && pyval::py_len(&pyval::cstr(img)) > 2000
@@ -874,7 +882,7 @@ fn validate_user_image(ctx: &mut Ctx, st: &DocState) -> FrappeResult<()> {
     Ok(())
 }
 
-/// `set_time_zone` (1049-1051): kosong -> System Settings `time_zone`.
+/// `set_time_zone` (1049-1051): empty -> System Settings `time_zone`.
 fn set_time_zone(ctx: &Ctx, st: &mut DocState) {
     if st.doc.get("time_zone").is_some_and(pyval::truthy) {
         return;
@@ -901,8 +909,9 @@ fn validate_ip_addr(st: &mut DocState) -> FrappeResult<()> {
     Ok(())
 }
 
-/// `set_frappe_social_login_userid` (974-998): userid provider `frappe` dibuat sekali (`generate_hash(length=39)`)
-/// lalu dipaksa sama dengan nilai tersimpan; baris `frappe` tambahan dibuang. `STANDARD_USERS` dilewati.
+/// `set_frappe_social_login_userid` (974-998): the userid of the provider `frappe` is created once
+/// (`generate_hash(length=39)`) and then forced to equal the stored value; extra `frappe` rows are dropped.
+/// `STANDARD_USERS` are skipped.
 async fn set_frappe_social_login_userid(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
     let name = doc_name(st);
     if is_standard_user(&name) {
@@ -976,7 +985,7 @@ mod tests {
     }
 
     #[test]
-    fn nama_tipe_json() {
+    fn json_type_names() {
         assert_eq!(json_type_name(&json!("x")), "str");
         assert_eq!(json_type_name(&json!([])), "list");
     }

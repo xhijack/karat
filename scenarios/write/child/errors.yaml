@@ -1,10 +1,10 @@
-# Bentuk child table dan `doctype` yang salah (FR-DOC-6, FR-DOC-2; tahap S8). Upstream `model/document.py`:
-# `update` -> `extend` (`iter(value)` gagal -> `ValueError` tanpa pesan) -> `append` -> `_init_child`
-# (`value["doctype"] = doctype` pada elemen bukan dict -> `TypeError` Python). Nilai falsy (`0`, `""`, `{}`, `false`)
-# mengosongkan tabel. `doctype` bukan string di `frappe.get_doc(dict)` gagal di `get_controller` -> `import_controller`
-# (`model/base_document.py`): list/dict -> `TypeError` unhashable (kunci cache), float -> `ValueError` filter
-# `frappe.db.get_value`, None/angka/bool -> `ImportError` modul `<app>.<module>.doctype.<scrub(doctype)>`.
-# Semua 500, tidak ada yang tertulis.
+# Wrong shapes of child tables and `doctype` (FR-DOC-6, FR-DOC-2; stage S8). Upstream `model/document.py`: `update` ->
+# `extend` (`iter(value)` fails -> `ValueError` without a message) -> `append` -> `_init_child`
+# (`value["doctype"] = doctype` on an element that is not a dict -> Python `TypeError`). Falsy values (`0`, `""`, `{}`,
+# `false`) empty the table. A `doctype` that is not a string in `frappe.get_doc(dict)` fails in `get_controller` ->
+# `import_controller` (`model/base_document.py`): list/dict -> `TypeError` unhashable (cache key), float -> `ValueError`
+# in the filter of `frappe.db.get_value`, None/number/bool -> `ImportError` for the module
+# `<app>.<module>.doctype.<scrub(doctype)>`. All are 500, nothing is written.
 name: write/child/errors
 as: Administrator
 milestone: M3
@@ -21,7 +21,7 @@ steps:
   - name: items dict
     request: { method: POST, path: /api/resource/KT Ref Doc, json: { title: "${title}", items: { x: 1 } } }
     expect_same: [status, body]
-  - name: items angka
+  - name: items is a number
     request: { method: POST, path: /api/resource/KT Ref Doc, json: { title: "${title}", items: 5 } }
     expect_same: [status, body]
   - name: items true
@@ -30,39 +30,39 @@ steps:
   - name: items float
     request: { method: POST, path: /api/resource/KT Ref Doc, json: { title: "${title}", items: 1.5 } }
     expect_same: [status, body]
-  - name: baris angka
+  - name: row is a number
     request: { method: POST, path: /api/resource/KT Ref Doc, json: { title: "${title}", items: [{ note: a }, 5] } }
     expect_same: [status, body]
-  - name: baris list
+  - name: row is a list
     request: { method: POST, path: /api/resource/KT Ref Doc, json: { title: "${title}", items: [[1]] } }
     expect_same: [status, body]
-  - name: baris string
+  - name: row is a string
     request: { method: POST, path: /api/resource/KT Ref Doc, json: { title: "${title}", items: [s] } }
     expect_same: [status, body]
-  - name: baris bool
+  - name: row is a bool
     request: { method: POST, path: /api/resource/KT Ref Doc, json: { title: "${title}", items: [true] } }
     expect_same: [status, body]
-  - name: baris float
+  - name: row is a float
     request: { method: POST, path: /api/resource/KT Ref Doc, json: { title: "${title}", items: [1.5] } }
     expect_same: [status, body]
-  - name: v2 baris string
+  - name: v2 row is a string
     request: { method: POST, path: /api/v2/document/KT Ref Doc, json: { title: "${title}", items: [s] } }
     expect_same: [status, body]
     db_check:
       - { table: tabKT Ref Doc, where: "title = '${title}'" }
 
-  - name: items falsy mengosongkan tabel
+  - name: falsy items empties the table
     request: { method: POST, path: /api/resource/KT Ref Doc, json: { title: "${title}-falsy", items: 0 } }
     expect_same: [status, body, raw]
     capture: { f: body.data.name }
     db_check:
       - { table: tabKT Ref Doc Item, where: "parent = '${f}'" }
 
-  - name: update dengan items string
+  - name: update with string items
     request: { method: PUT, path: "/api/resource/KT Ref Doc/${f}", json: { items: abc } }
     expect_same: [status, body]
 
-  - name: savedocs doctype angka
+  - name: savedocs doctype is a number
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -76,7 +76,7 @@ steps:
       headers: { Origin: "${origin}" }
       form: { doc: { doctype: null, title: "${title}" }, action: Save }
     expect_same: [status, body]
-  - name: savedocs doctype string kosong
+  - name: savedocs doctype is an empty string
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -90,7 +90,7 @@ steps:
       headers: { Origin: "${origin}" }
       form: { doc: { doctype: true, title: "${title}" }, action: Save }
     expect_same: [status, body]
-  - name: savedocs doctype negatif
+  - name: savedocs doctype is negative
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs

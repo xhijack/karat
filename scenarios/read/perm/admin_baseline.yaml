@@ -1,6 +1,6 @@
-# Pembanding Administrator lewat jalur permission yang sama (FR-PERM-7): allow_everything di docinfo
-# (submit/import dinolkan dari meta), fields * semua field, field permlevel tinggi dan mask tetap terlihat,
-# hook permission_query_conditions tetap dipanggil, User Permission {}.
+# Administrator baseline through the same permission path (FR-PERM-7): allow_everything in the docinfo (submit/import
+# set to zero from the meta), fields * gives all fields, fields with a high permlevel and with mask stay visible, the
+# permission_query_conditions hooks are still called, User Permission {}.
 name: read/perm/admin_baseline
 as: Administrator
 milestone: M2
@@ -9,7 +9,7 @@ headers:
   X-Frappe-CMD: ""
   X-Requested-With: XMLHttpRequest
 steps:
-  - name: reportview KT Types hidden_amount dan masked_note terlihat
+  - name: reportview KT Types hidden_amount and masked_note visible
     request:
       method: GET
       path: /api/method/frappe.desk.reportview.get
@@ -34,21 +34,21 @@ steps:
       query: { doctype: KT Submittable, name: KTS-00001 }
     expect_same: [status, body.docinfo.permissions]
 
-  - name: getdoc KT Owned milik user lain (allow_everything, tanpa if_owner)
+  - name: getdoc KT Owned of another user (allow_everything, without if_owner)
     request:
       method: GET
       path: /api/method/frappe.desk.form.load.getdoc
       query: { doctype: KT Owned, name: kto-limited-1 }
     expect_same: [status, body.docs, body.docinfo.permissions, body.docinfo.shared]
 
-  - name: getdoc ktt-004 dengan hidden_amount dan mask
+  - name: getdoc ktt-004 with hidden_amount and mask
     request:
       method: GET
       path: /api/method/frappe.desk.form.load.getdoc
       query: { doctype: KT Types, name: ktt-004 }
     expect_same: [status, body.docs]
 
-  - name: reportview KT Owned semua
+  - name: reportview KT Owned all
     request:
       method: GET
       path: /api/method/frappe.desk.reportview.get_count
@@ -61,7 +61,7 @@ steps:
       path: /api/method/frappe.core.doctype.user_permission.user_permission.get_current_user_permissions
     expect_same: [status, raw]
 
-  - name: getdoctype DocType tak dikenal 404
+  - name: getdoctype unknown DocType 404
     request:
       method: GET
       path: /api/method/frappe.desk.form.load.getdoctype

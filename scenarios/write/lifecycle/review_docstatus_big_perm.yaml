@@ -1,7 +1,7 @@
-# Temuan review L1a-22 (K26, FR-DOC-1, FR-DOC-6; tahap S22). `model/document.py:insert`: `set_docstatus` (DocStatus
-# tak terbatas, lolos) lalu `check_permission("create")` lebih dulu daripada `check_if_latest` ->
-# `check_docstatus_transition(0)` ("Invalid docstatus"). user_limited (KT User) tanpa izin create KT Types: 403
-# PermissionError. Kontrol docstatus 3: 403 yang sama. Tidak ada dokumen baru.
+# Review finding L1a-22 (K26, FR-DOC-1, FR-DOC-6; stage S22). `model/document.py:insert`: `set_docstatus` (unbounded
+# DocStatus, passes) and then `check_permission("create")` before `check_if_latest` -> `check_docstatus_transition(0)`
+# ("Invalid docstatus"). user_limited (KT User) without create permission on KT Types: 403 PermissionError. Control
+# docstatus 3: the same 403. No new document.
 name: write/lifecycle/review_docstatus_big_perm
 as: user_limited@example.com
 milestone: M3
@@ -9,14 +9,14 @@ isolation: shared
 vars:
   t: "e2e-${uniq}-rdbp"
 steps:
-  - name: insert KT Types docstatus teks besar tanpa izin create (PermissionError)
+  - name: insert KT Types large docstatus text without create permission (PermissionError)
     request:
       method: POST
       path: /api/method/frappe.client.insert
       json: { doc: { doctype: KT Types, name: "${t}-1", title: "${t}-1", docstatus: "99999999999999999999" } }
     expect_same: [status, body]
 
-  - name: insert KT Types docstatus 1e20 tanpa izin create (PermissionError)
+  - name: insert KT Types docstatus 1e20 without create permission (PermissionError)
     request:
       method: POST
       path: /api/method/frappe.client.insert
@@ -24,7 +24,7 @@ steps:
       headers: { Content-Type: application/json }
     expect_same: [status, body]
 
-  - name: kontrol docstatus 3 (PermissionError)
+  - name: control docstatus 3 (PermissionError)
     request:
       method: POST
       path: /api/method/frappe.client.insert

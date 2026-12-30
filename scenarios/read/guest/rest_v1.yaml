@@ -1,7 +1,7 @@
-# Guest di /api/resource: list 403 Insufficient Permission (Engine check_select_permission, tanpa exception karena
-# bukan System User), baca dokumen 403 doctype access (_error_message), dokumen/DocType tidak ada (handle_does_not_
-# exist_error -> 403), DocType tak dikenal saat baca (ImportError 500 tanpa exception), Single list
-# (ProgrammingError sebelum cek permission), routing 405/404 dan run_method atribut tidak ada (404 HTML).
+# Guest on /api/resource: list 403 Insufficient Permission (Engine check_select_permission, without exception because
+# the user is not a System User), document read 403 doctype access (_error_message), missing document/DocType
+# (handle_does_not_ exist_error -> 403), unknown DocType on read (ImportError 500 without exception), Single list
+# (ProgrammingError before the permission check), routing 405/404 and run_method with a missing attribute (404 HTML).
 name: read/guest/rest_v1
 milestone: M2
 headers:
@@ -11,19 +11,19 @@ steps:
     request: { method: GET, path: /api/resource/KT%20Simple }
     expect_same: [status, headers.www-authenticate, raw]
 
-  - name: baca dokumen 403
+  - name: read document 403
     request: { method: GET, path: /api/resource/KT%20Simple/kt-simple-seed-1 }
     expect_same: [status, raw]
 
-  - name: dokumen tidak ada 403
+  - name: document does not exist 403
     request: { method: GET, path: /api/resource/KT%20Simple/nope-x }
     expect_same: [status, raw]
 
-  - name: list DocType tak dikenal 403
+  - name: list unknown DocType 403
     request: { method: GET, path: /api/resource/Nope%20Doc }
     expect_same: [status, raw]
 
-  - name: baca DocType tak dikenal ImportError
+  - name: read unknown DocType ImportError
     request: { method: GET, path: /api/resource/Nope%20Doc/x }
     expect_same: [status, raw]
 
@@ -31,7 +31,7 @@ steps:
     request: { method: GET, path: /api/resource/KT%20Single }
     expect_same: [status, raw]
 
-  - name: Single baca 403
+  - name: Single read 403
     request: { method: GET, path: /api/resource/KT%20Single/KT%20Single }
     expect_same: [status, raw]
 
@@ -39,14 +39,14 @@ steps:
     request: { method: PUT, path: /api/resource/Nope%20Doc }
     expect_same: [status, headers.allow, raw]
 
-  - name: PATCH dokumen 404 bare
+  - name: PATCH document 404 bare
     request: { method: PATCH, path: /api/resource/KT%20Simple/nope-does-not-exist }
     expect_same: [status, raw]
 
-  - name: run_method tidak ada 404 HTML
+  - name: run_method does not exist 404 HTML
     request: { method: GET, path: /api/resource/KT%20Simple/kt-simple-seed-1, query: { run_method: x } }
     expect_same: [status, headers.content-type, raw]
 
-  - name: run_method tidak di-whitelist
+  - name: run_method not whitelisted
     request: { method: GET, path: /api/resource/KT%20Simple/kt-simple-seed-1, query: { run_method: get_title } }
     expect_same: [status, raw]

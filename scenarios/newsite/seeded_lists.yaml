@@ -1,0 +1,36 @@
+# Rows that `install_app` writes in Karat or that come from the seed, read through REST: the default order (`creation`)
+# is compared too.
+name: newsite/seeded_lists
+as: Administrator
+site: fresh
+milestone: M6
+headers:
+  Accept: application/json
+steps:
+  - name: Role
+    request: { method: GET, path: /api/resource/Role, query: { fields: '["*"]', limit_page_length: "0", order_by: name asc } }
+    expect_same: [status, body]
+  - name: User
+    request: { method: GET, path: /api/resource/User, query: { fields: '["name","email","user_type","enabled","creation","modified","owner"]' } }
+    expect_same: [status, body]
+  - name: Language in the default order
+    request: { method: GET, path: /api/resource/Language, query: { fields: '["name","language_name","enabled","based_on"]', limit_page_length: "0" } }
+    expect_same: [status, body]
+  - name: Country
+    request: { method: GET, path: /api/resource/Country, query: { fields: '["name","code","date_format","time_format","time_zones"]', limit_page_length: "0", order_by: name asc } }
+    expect_same: [status, body]
+  - name: Currency
+    request: { method: GET, path: /api/resource/Currency, query: { fields: '["*"]', limit_page_length: "0", order_by: name asc } }
+    expect_same: [status, body]
+  - name: built-in Files
+    request: { method: GET, path: /api/resource/File, query: { fields: '["name","file_name","is_folder","is_home_folder","folder"]' } }
+    expect_same: [status, body]
+  - name: Module Def
+    request: { method: GET, path: /api/resource/Module%20Def, query: { fields: '["name","app_name","custom"]', limit_page_length: "0", order_by: name asc } }
+    expect_same: [status, body]
+  - name: Scheduled Job Type
+    request: { method: GET, path: /api/resource/Scheduled%20Job%20Type, query: { fields: '["name","method","frequency","cron_format","stopped","create_log"]', limit_page_length: "0", order_by: name asc } }
+    expect_same: [status, body]
+  - name: number of Patch Logs
+    request: { method: GET, path: /api/method/frappe.client.get_count, query: { doctype: Patch Log } }
+    expect_same: [status, body]

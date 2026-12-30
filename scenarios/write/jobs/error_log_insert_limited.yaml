@@ -1,14 +1,14 @@
-# Error Log dan user tanpa role System Manager (M5 S9, M5-D16 a, FR-JOB-2): izin DocType Error Log hanya System
-# Manager (`error_log.json`), jadi user_limited (KT User) ditolak di semua pintu tulis dan baca: REST insert,
-# `frappe.client.insert`, dan `frappe.client.get_list` (`clear_error_logs` untuk user_limited diuji
-# `write/jobs/error_log_clear`: langkah berisiko M5-D5 c hanya di `isolation: reset`). Penulis internal
-# `utils/error.py:log_error` tetap `insert(ignore_permissions=True)` untuk user mana pun (diuji
-# `write/bulk/submit_error_log`). Respons 5xx tidak menulis `tabError Log` (`app.py:handle_exception` ->
-# `log_error_snapshot` -> `log_error(defer_insert=True)` -> `Document.deferred_insert` ke antrean Redis
-# `insert_queue_for_Error Log`), diperiksa lewat db_check langkah terakhir; antreannya bertambah tepat satu record di
-# kedua sisi (`redis_check`, kunci `<db_name>|insert_queue_for_Error Log`, `deferred_insert.py:deferred_insert`;
-# permintaan handoff-s09 bagian 3, G2-fix-c). Scheduler oracle mati (`save_to_db` tidak jalan), jadi selisihnya stabil.
-# Tidak ada dokumen yang tersimpan.
+# Error Log and a user without the System Manager role (M5 S9, M5-D16 a, FR-JOB-2): the permissions of the DocType Error
+# Log are only for System Manager (`error_log.json`), so user_limited (KT User) is rejected at every write and read
+# door: REST insert, `frappe.client.insert`, and `frappe.client.get_list` (`clear_error_logs` for user_limited is tested
+# in `write/jobs/error_log_clear`: risky steps of M5-D5 c only in `isolation: reset`). The internal writer
+# `utils/error.py:log_error` still does `insert(ignore_permissions=True)` for any user (tested in
+# `write/bulk/submit_error_log`). A 5xx response does not write `tabError Log` (`app.py:handle_exception` ->
+# `log_error_snapshot` -> `log_error(defer_insert=True)` -> `Document.deferred_insert` into the Redis queue
+# `insert_queue_for_Error Log`), checked by the db_check of the last step; that queue grows by exactly one record on
+# both sides (`redis_check`, key `<db_name>|insert_queue_for_Error Log`, `deferred_insert.py:deferred_insert`; requested
+# by handoff-s09 section 3, G2-fix-c). The oracle's scheduler is off (`save_to_db` does not run), so the difference is
+# stable. No document is stored.
 name: write/jobs/error_log_insert_limited
 as: user_limited@example.com
 milestone: M5
@@ -17,28 +17,28 @@ headers:
 vars:
   t: "e2e-${uniq}-eli"
 steps:
-  - name: REST insert Error Log ditolak
+  - name: REST insert Error Log rejected
     request:
       method: POST
       path: /api/resource/Error Log
       json: { method: "${t}-rest", error: "x" }
     expect_same: [status, body.exc_type, body._server_messages]
 
-  - name: frappe.client.insert Error Log ditolak
+  - name: frappe.client.insert Error Log rejected
     request:
       method: POST
       path: /api/method/frappe.client.insert
       json: { doc: { doctype: Error Log, method: "${t}-client", error: "x" } }
     expect_same: [status, body.exc_type, body._server_messages]
 
-  - name: frappe.client.get_list Error Log ditolak
+  - name: frappe.client.get_list Error Log rejected
     request:
       method: GET
       path: /api/method/frappe.client.get_list
       query: { doctype: Error Log, fields: '["name"]' }
     expect_same: [status, body.exc_type, body._server_messages]
 
-  - name: 5xx (JSONDecodeError get_desktop_page) tidak menulis tabError Log
+  - name: 5xx (JSONDecodeError get_desktop_page) does not write tabError Log
     request:
       method: GET
       path: /api/method/frappe.desk.desktop.get_desktop_page

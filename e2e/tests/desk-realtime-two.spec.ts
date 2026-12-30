@@ -1,13 +1,13 @@
-// Acceptance 2 M4 (docs/m4/plan.md M4-D2 butir 2, S12; gaps C6/C7; docs/m4/realtime.md 2.5): dua browser Desk.
-// A = Administrator di URL target, B = user_limited di URL proses kedua (`requireSecondProcess()`: oracle satu URL,
-// Karat `KARAT_URL_B` port 8023), sehingga event lintas proses lewat Redis `<db>|events` (M4-D10):
-// - list: B menyimpan dokumen baru, list view A (`doctype_subscribe`) menerima `list_update` lalu memuat barisnya;
-// - form: B menyimpan dokumen yang terbuka bersih di A, A menerima `doc_update` lalu `getdoc` ulang;
-// - `doc_viewers` satu proses (C6, DEV-33): browser B2 (user_limited) di URL A membuka form yang sama, A dan B2
-//   menerima `users` berisi keduanya;
-// - lampiran (C7): A mengunggah lampiran, B menerima `docinfo_update` `attachment_logs` dan timeline-nya bertambah.
-// Oracle hidup (M4-D4 b, d): DocType bernama hash `KT Attach`, judul `e2e-<uniq>`, isi berkas unik, semua dihapus di
-// afterAll (File dulu, lalu dokumen). Spec tidak membuka workspace.
+// Acceptance 2 M4 (docs/m4/plan.md M4-D2 item 2, S12; gaps C6/C7; docs/m4/realtime.md 2.5): two Desk browsers. A =
+// Administrator at the target URL, B = user_limited at the URL of the second process (`requireSecondProcess()`: the
+// oracle has one URL, Karat `KARAT_URL_B` port 8023), so events cross processes through Redis `<db>|events` (M4-D10):
+// - list: B saves a new document, A's list view (`doctype_subscribe`) receives `list_update` and then loads its row;
+// - form: B saves a document that is open and clean in A, A receives `doc_update` and then runs `getdoc` again;
+// - `doc_viewers` in one process (C6, DEV-33): browser B2 (user_limited) at URL A opens the same form, A and B2
+//   receive `users` with both of them;
+// - attachment (C7): A uploads an attachment, B receives `docinfo_update` `attachment_logs` and its timeline grows.
+// Live oracle (M4-D4 b, d): the hash-named DocType `KT Attach`, title `e2e-<uniq>`, unique file content, everything
+// deleted in afterAll (first the File, then the documents). The spec opens no workspace.
 import { expect, test, type Browser, type BrowserContext, type Page } from "@playwright/test";
 import {
   apiAs,
@@ -28,7 +28,7 @@ declare const cur_frm: any;
 const DT = "KT Attach";
 const SLUG = "kt-attach";
 
-// Dokumen dan berkas yang dibuat spec ini (dihapus di afterAll lewat konteks A).
+// Documents and files created by this spec (deleted in afterAll through context A).
 const created: { docs: string[]; files: string[] } = { docs: [], files: [] };
 let cleanup: BrowserContext | undefined;
 
@@ -40,15 +40,15 @@ async function waitSocket(page: Page) {
   await page.waitForFunction(() => frappe?.realtime?.socket?.connected === true, null, { timeout: 20_000 });
 }
 
-/** Buka form dan tunggu dokumen termuat serta socket tersambung (form mengirim `doc_subscribe` dan `doc_open`). */
+/** Opens a form, waits for the document and the socket connection (the form sends `doc_subscribe` and `doc_open`). */
 async function openForm(page: Page, name: string) {
   await page.goto(`/desk/${SLUG}/${name}`);
   await expect.poll(() => page.evaluate(() => cur_frm?.doc?.name)).toBe(name);
   await waitSocket(page);
 }
 
-// Halaman yang sudah login; ditutup sesinya (POST logout bertoken CSRF) di afterAll, juga sesudah tes yang gagal
-// (K-G2-2, review G1 B-9), sebelum konteksnya ditutup.
+// Logged-in pages; their sessions are closed (POST logout with the CSRF token) in afterAll, also after a failed test
+// (K-G2-2, review G1 B-9), before their contexts are closed.
 const sessions: Page[] = [];
 
 test.afterAll(async () => {
@@ -62,7 +62,9 @@ test.afterAll(async () => {
   await cleanup?.close().catch(() => undefined);
 });
 
-test("dua proses: list_update, doc_update, doc_viewers satu proses, lampiran", { tag: "@M4" }, async ({ browser }) => {
+test("two processes: list_update, doc_update, doc_viewers one process, attachment", { tag: "@M4" }, async ({
+  browser,
+}) => {
   const urlA = baseUrlFor();
   const urlB = requireSecondProcess();
   const uniq = `${Date.now()}`;
@@ -74,7 +76,7 @@ test("dua proses: list_update, doc_update, doc_viewers satu proses, lampiran", {
   const pageA = await ctxA.newPage();
   const pageB = await ctxB.newPage();
   const pageB2 = await ctxB2.newPage();
-  // Tanpa error console yang diizinkan di ketiga browser (socket.io polling lalu websocket bersih di oracle).
+  // No allowed console errors in the three browsers (socket.io polling and then websocket are clean on the oracle).
   const errorsA = watchErrors(pageA, { allow: [] });
   const errorsB = watchErrors(pageB, { allow: [] });
   const errorsB2 = watchErrors(pageB2, { allow: [] });
@@ -93,17 +95,17 @@ test("dua proses: list_update, doc_update, doc_viewers satu proses, lampiran", {
   await login(pageB, USER_LIMITED);
   const apiB = await apiAs(ctxB);
 
-  await test.step("list: dokumen baru B muncul di list view A lewat list_update", async () => {
+  await test.step("list: a new document of B appears in the list view of A through list_update", async () => {
     await pageA.goto(`/desk/${SLUG}`);
     await waitSocket(pageA);
     await framesA.waitFor("doctype_subscribe", { dir: "out", where: (f) => f.args[0] === DT });
-    // `doctype_subscribe` dikirim `ListView.setup_events` -> `setup_realtime_updates` sebelum muatan list pertama
-    // (`BaseList.refresh`, `frappe.desk.reportview.get`) selesai. Bila muatan pertama itu dimulai sebelum insert B
-    // ter-commit tetapi jawabannya tiba sesudah `process_document_refreshes` (debounce 2 dtk) merender baris baru,
-    // `prepare_data` (`start === 0`) mengganti `this.data` dan baris baru hilang (`frappe/public/js/frappe/list/
-    // list_view.js`, `base_list.js`). Flake run penutupan S18b `20261213T005408Z` (`e2e-oracle`, oracle dingin sesudah
-    // pemulihan, paralel dengan tahap `rust`): `list_update` diterima, baris tidak pernah tampil. Insert baru dikirim
-    // sesudah muatan pertama dirender, seperti `desk-realtime.spec.ts`.
+    // `doctype_subscribe` is sent by `ListView.setup_events` -> `setup_realtime_updates` before the first list load
+    // (`BaseList.refresh`, `frappe.desk.reportview.get`) is done. If that first load starts before B's insert is
+    // committed but its answer arrives after `process_document_refreshes` (debounce 2 s) has rendered the new row,
+    // `prepare_data` (`start === 0`) replaces `this.data` and the new row is lost
+    // (`frappe/public/js/frappe/list/ list_view.js`, `base_list.js`). Flake of the S18b closing run `20261213T005408Z`
+    // (`e2e-oracle`, oracle cold after the restore, parallel with the stage `rust`): `list_update` was received, the
+    // row never showed. The new insert is sent after the first load has been rendered, as in `desk-realtime.spec.ts`.
     await expect(pageA.locator(".list-row-container, .no-result").first()).toBeVisible({ timeout: 15_000 });
     const title = `e2e-${uniq}-list`;
     const res = await apiB.call("frappe.client.insert", { doc: { doctype: DT, title } });
@@ -120,7 +122,7 @@ test("dua proses: list_update, doc_update, doc_viewers satu proses, lampiran", {
   const doc = (await insA.json()).message.name as string;
   created.docs.push(doc);
 
-  await test.step("form: simpan oleh B memuat ulang form bersih A lewat doc_update", async () => {
+  await test.step("form: a save by B reloads the clean form of A through doc_update", async () => {
     await openForm(pageA, doc);
     await framesA.waitFor("doc_subscribe", { dir: "out", where: (f) => f.args[1] === doc });
     const res = await apiB.call("frappe.client.set_value", {
@@ -134,7 +136,7 @@ test("dua proses: list_update, doc_update, doc_viewers satu proses, lampiran", {
     await expect.poll(() => pageA.evaluate(() => cur_frm?.doc?.title), { timeout: 15_000 }).toBe(`${title}-b`);
   });
 
-  await test.step("doc_viewers: B2 di proses yang sama dengan A membuka form yang sama", async () => {
+  await test.step("doc_viewers: B2 in the same process as A opens the same form", async () => {
     await login(pageB2, USER_LIMITED);
     await openForm(pageB2, doc);
     const both = (f: { args: unknown[] }) => {
@@ -145,7 +147,7 @@ test("dua proses: list_update, doc_update, doc_viewers satu proses, lampiran", {
     await framesB2.waitFor("doc_viewers", { where: both, timeout: 15_000 });
   });
 
-  await test.step("lampiran: unggahan A terlihat di timeline form B lewat docinfo_update", async () => {
+  await test.step("attachment: an upload by A shows in the form timeline of B through docinfo_update", async () => {
     await openForm(pageB, doc);
     await framesB.waitFor("doc_subscribe", { dir: "out", where: (f) => f.args[1] === doc });
     const fileName = `e2e-${uniq}-rt.txt`;
@@ -153,7 +155,7 @@ test("dua proses: list_update, doc_update, doc_viewers satu proses, lampiran", {
     const res = await ctxA.request.post("/api/method/upload_file", {
       headers: { "X-Frappe-CSRF-Token": api.csrf, Accept: "application/json" },
       multipart: {
-        file: { name: fileName, mimeType: "text/plain", buffer: Buffer.from(`e2e ${uniq} realtime dua proses\n`) },
+        file: { name: fileName, mimeType: "text/plain", buffer: Buffer.from(`e2e ${uniq} realtime two processes\n`) },
         doctype: DT,
         docname: doc,
         is_private: "1",
@@ -169,7 +171,7 @@ test("dua proses: list_update, doc_update, doc_viewers satu proses, lampiran", {
   });
 
   if (TARGET === "karat") {
-    // Request socket.io B menuju proses kedua (KARAT_URL_B), bukan proses A.
+    // B's socket.io requests go to the second process (KARAT_URL_B), not to process A.
     expect(socketsB.length).toBeGreaterThan(0);
     expect(socketsB.every((h) => h === hostB)).toBe(true);
   }

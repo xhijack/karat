@@ -1,7 +1,8 @@
-# Lifecycle oleh user terbatas lewat token API (FR-DOC-1, FR-DOC-3, FR-AUTH; tahap S6). Token tidak butuh CSRF (G9).
-# Upstream: `_check_transition_permission` (izin submit/cancel dicek pada nilai baru lalu dokumen lama), `modified_by`
-# mengikuti user aksi, `Document.discard` (`has_permission(write, throw=True)`, `db_set("docstatus", 2)` tanpa
-# Version dan tanpa realtime, `('Only draft documents can be discarded', 2)` tanpa `_server_messages`).
+# Lifecycle by a restricted user through an API token (FR-DOC-1, FR-DOC-3, FR-AUTH; stage S6). A token needs no CSRF
+# (G9). Upstream: `_check_transition_permission` (submit/cancel permission is checked on the new values and then on the
+# old document), `modified_by` follows the acting user, `Document.discard` (`has_permission(write, throw=True)`,
+# `db_set("docstatus", 2)` without a Version and without realtime, `('Only draft documents can be discarded', 2)`
+# without `_server_messages`).
 name: write/lifecycle/limited_token
 milestone: M3
 headers:
@@ -21,7 +22,7 @@ steps:
       c: body.data.creation
       m: body.data.modified
 
-  - name: savedocs submit lewat token
+  - name: savedocs submit via token
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -32,7 +33,7 @@ steps:
     db_check:
       - { table: tabKT Ref Doc, where: "name = '${n}'" }
 
-  - name: desk cancel oleh user terbatas
+  - name: desk cancel by the restricted user
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.cancel
@@ -41,7 +42,7 @@ steps:
     db_check:
       - { table: tabKT Ref Doc, where: "name = '${n}'" }
 
-  - name: v2 insert draft kedua
+  - name: v2 insert second draft
     request:
       method: POST
       path: /api/v2/document/KT Ref Doc
@@ -58,14 +59,14 @@ steps:
     db_check:
       - { table: tabKT Ref Doc, where: "name = '${n2}'" }
 
-  - name: desk discard lagi
+  - name: desk discard again
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.discard
       form: { doctype: KT Ref Doc, name: "${n2}" }
     expect_same: [status, body.exc_type, body._server_messages, body.exception]
 
-  - name: v2 baca dokumen hasil discard
+  - name: v2 read the discarded document
     request:
       method: GET
       path: /api/v2/document/KT Ref Doc/${n2}

@@ -1,24 +1,24 @@
 # DEV-58 (K-M5-71, U5 K12; review G4 G4B-4): Document.add_comment (frappe/model/document.py 2066-2087,
-# @frappe.whitelist, insert ignore_permissions dengan comment_type/comment_email/comment_by dari klien) lewat semua
-# pintu whitelisted sebagai user_limited: run_doc_method v1 (frappe/handler.py:run_doc_method, cukup izin read: KT
-# Series hanya read untuk KT User lewat Custom DocPerm), v2 (frappe/api/v2.py:run_doc_method, POST menuntut write:
-# KT Timeline), REST v1 execute_doc_method (/api/resource/<dt>/<dn> run_method) dan REST v2 method dokumen
-# (/api/v2/document/<dt>/<dn>/method/<m>), keduanya POST menuntut write. Upstream menyimpan Comment atas nama user
-# lain (comment_email user_sysmgr, comment_type Assigned/Shared/Info/Like); Karat (fail-safe DEV-58,
-# crates/karat-doc/src/ops.rs:add_comment_author) menolak comment_type selain Comment (PermissionError "Not permitted
-# to add a comment of type <tipe>") dan memaksa comment_email = user sesi dan comment_by = get_fullname() seperti
-# frappe/desk/form/utils.py:add_comment 27-50. Langkah kontrol tanpa deviation: klien yang jujur (comment_email dan
-# comment_by miliknya sendiri) mendapat hasil yang sama di kedua sisi; langkah ini sengaja sebelum langkah DEV-58,
-# karena nomor <Hn>/<TSn> normalisasi dibagi per sisi menurut urutan kemunculan dan langkah yang ditolak Karat tidak
-# membuat Comment (OE vs Karat 20 Des: kontrol di posisi 4 berbeda hanya karena nomor itu bergeser). reset: menulis
-# Comment dan `_comments` KT Series/KT Timeline. dbdiff dimatikan dengan deviation: isi tabComment sengaja berbeda
-# (baris ditolak dan penulis).
-# Isolasi opt-in dari dbdiff penuh (K-M5-73 b; gladi ulang G4 W4 20 Des, pola G4-A): selisih langkah DEV-58 tetap ada
-# sampai reset berikutnya, jadi titik dbdiff penuh segmen sesudah skenario ini gagal oleh DEV-58 (tabComment 52 vs 48
-# baris dan penulis/tipe, `_comments` KT Series dan KT Timeline, serta penomoran <TSn> `tabUser.last_active`/
-# `last_login` user_limited yang bergeser karena Comment yang hanya ada di oracle). Harness mengambil titik dbdiff penuh
-# tepat sebelum skenario ini, sesudahnya membandingkan skema kedua DB lalu memulihkan kedua DB ke pristine; asersi,
-# `db_check`, dan langkah kontrol di bawah tidak berubah.
+# @frappe.whitelist, insert ignore_permissions with comment_type/comment_email/comment_by from the client) through all
+# whitelisted doors as user_limited: run_doc_method v1 (frappe/handler.py:run_doc_method, read permission is enough: KT
+# Series is read only for KT User through Custom DocPerm), v2 (frappe/api/v2.py:run_doc_method, POST demands write: KT
+# Timeline), REST v1 execute_doc_method (/api/resource/<dt>/<dn> run_method) and REST v2 document method
+# (/api/v2/document/<dt>/<dn>/method/<m>), for both of which POST demands write. Upstream saves the Comment in the name
+# of another user (comment_email user_sysmgr, comment_type Assigned/Shared/Info/Like); Karat (fail-safe DEV-58,
+# crates/karat-doc/src/ops.rs:add_comment_author) rejects any comment_type except Comment (PermissionError "Not
+# permitted to add a comment of type <type>") and forces comment_email = session user and comment_by = get_fullname()
+# like frappe/desk/form/utils.py:add_comment 27-50. Control step without a deviation: an honest client (its own
+# comment_email and comment_by) gets the same result on both sides; this step is deliberately before the DEV-58 steps,
+# because the normalization numbers <Hn>/<TSn> are given per side in order of appearance and the steps that Karat
+# rejects do not create a Comment (OE vs Karat 20 Dec: the control at position 4 differed only because that number
+# shifted). reset: writes Comment and `_comments` of KT Series/KT Timeline. dbdiff is turned off with a deviation: the
+# contents of tabComment differ on purpose (rejected rows and the author). Opt-in isolation from the full dbdiff
+# (K-M5-73 b; repeat rehearsal G4 W4 20 Dec, pattern G4-A): the difference of the DEV-58 steps stays until the next
+# reset, so the full dbdiff point of the segment after this scenario fails because of DEV-58 (tabComment 52 vs 48 rows
+# and author/type, `_comments` of KT Series and KT Timeline, and the <TSn> numbering of `tabUser.last_active`/
+# `last_login` of user_limited, which shifts because of Comments that exist only in the oracle). The harness takes a
+# full dbdiff point right before this scenario, and after it compares the schemas of both DBs and restores both DBs to
+# pristine; the assertions, `db_check`, and the control step below do not change.
 name: write/timeline/add_comment_dev58
 as: user_limited@example.com
 milestone: M5
@@ -27,22 +27,22 @@ db_diff: { mode: off, deviation: DEV-58 }
 full_dbdiff:
   isolate: DEV-58
   reason: >-
-    langkah 3-8 (DEV-58) membuat Comment atas nama user_sysmgr atau bertipe selain Comment hanya di oracle, sedangkan
-    Karat menolaknya atau memaksa penulis user sesi; dbdiff isi tidak bisa memaafkan baris itu tanpa melonggarkan
-    tabComment, dan isi setiap baris dibandingkan db_check langkahnya
+    steps 3-8 (DEV-58) create a Comment on behalf of user_sysmgr or with a type other than Comment only on the
+    oracle, while Karat refuses it or forces the session user as the author; the content dbdiff cannot forgive
+    those rows without loosening tabComment, and the content of each row is compared by the db_check of its step
 headers:
   Accept: application/json
   X-Frappe-CMD: ""
   X-Requested-With: XMLHttpRequest
 steps:
-  - name: modified KT Timeline untuk v2 check_if_latest
+  - name: modified of KT Timeline for v2 check_if_latest
     request:
       method: GET
       path: /api/resource/KT Timeline/kt5-timeline-2
     expect_same: [status, body.data.modified]
     capture: { tm: body.data.modified }
 
-  - name: v1 KT Series Comment jujur (kontrol, sama di kedua sisi)
+  - name: v1 KT Series honest Comment (control, the same on both sides)
     request:
       method: POST
       path: /api/method/run_doc_method
@@ -52,7 +52,7 @@ steps:
     db_check:
       - { table: tabComment, where: "content = 'g4fixu-dev58 v1 jujur'", columns: [comment_type, comment_email, comment_by, reference_doctype, reference_name, owner] }
 
-  - name: v1 KT Series (read saja) comment_type Assigned atas nama user_sysmgr
+  - name: v1 KT Series (read only) comment_type Assigned in the name of user_sysmgr
     request:
       method: POST
       path: /api/method/run_doc_method
@@ -63,7 +63,7 @@ steps:
     db_check:
       - { table: tabComment, where: "content = 'g4fixu-dev58 v1 assigned'", columns: [comment_type, comment_email, comment_by, reference_doctype, reference_name, owner] }
 
-  - name: v1 KT Series Comment dengan comment_email/comment_by palsu
+  - name: v1 KT Series Comment with a false comment_email/comment_by
     request:
       method: POST
       path: /api/method/run_doc_method
@@ -74,7 +74,7 @@ steps:
     db_check:
       - { table: tabComment, where: "content = 'g4fixu-dev58 v1 palsu'", columns: [comment_type, comment_email, comment_by, reference_doctype, reference_name, owner] }
 
-  - name: v2 run_doc_method KT Timeline comment_type Shared atas nama user_sysmgr
+  - name: v2 run_doc_method KT Timeline comment_type Shared in the name of user_sysmgr
     request:
       method: POST
       path: /api/v2/method/run_doc_method
@@ -99,7 +99,7 @@ steps:
     db_check:
       - { table: tabComment, where: "content = 'g4fixu-dev58 rest1 info'", columns: [comment_type, comment_email, comment_by, reference_doctype, reference_name, owner] }
 
-  - name: REST v2 method dokumen KT Timeline comment_type Like
+  - name: REST v2 document method KT Timeline comment_type Like
     request:
       method: POST
       path: /api/v2/document/KT Timeline/kt5-timeline-2/method/add_comment
@@ -110,7 +110,7 @@ steps:
     db_check:
       - { table: tabComment, where: "content = 'g4fixu-dev58 rest2 like'", columns: [comment_type, comment_email, comment_by, reference_doctype, reference_name, owner] }
 
-  - name: REST v2 method dokumen KT Timeline Comment dengan penulis palsu
+  - name: REST v2 document method KT Timeline Comment with a false author
     request:
       method: POST
       path: /api/v2/document/KT Timeline/kt5-timeline-2/method/add_comment

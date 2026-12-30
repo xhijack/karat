@@ -1,7 +1,7 @@
-//! Serialisasi `FormMeta.as_dict(no_nulls=True)` tanpa DB (FR-META-4): setiap dokumen fixture oracle
-//! (`get_meta_bundle`, orjson) diurai kembali menjadi [`DocMeta`] + aset, lalu diserialisasi ulang dan harus
-//! identik byte demi byte. Menguji aturan `_serialize` (urutan `__dict__`, list kosong ke belakang, null dibuang,
-//! bool) dan `FormMeta.as_dict` (aset dalam urutan set, `ASSET_KEYS`, `masked_fields`).
+//! Serialisation of `FormMeta.as_dict(no_nulls=True)` without a DB (FR-META-4): every document of the oracle fixture
+//! (`get_meta_bundle`, orjson) is parsed back into [`DocMeta`] + assets, then serialised again and must be
+//! identical byte for byte. Tests the rules of `_serialize` (`__dict__` order, empty lists at the end, nulls dropped,
+//! bool) and `FormMeta.as_dict` (assets in set order, `ASSET_KEYS`, `masked_fields`).
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -42,7 +42,7 @@ fn row(j: &Json) -> MetaRow {
     MetaRow::new(doctype, values)
 }
 
-/// Satu dokumen hasil `FormMeta.as_dict` -> (FormMeta, masked_fields).
+/// One document from `FormMeta.as_dict` -> (FormMeta, masked_fields).
 fn rebuild(doc: &Map<String, Json>) -> (FormMeta, Vec<String>) {
     let mut meta = DocMeta::new(doc["name"].as_str().unwrap());
     let mut assets: IndexMap<&'static str, Asset> = IndexMap::new();
@@ -118,14 +118,14 @@ fn kt_simple() {
 }
 
 #[test]
-fn page_dan_has_role() {
-    // Page: `__js` dari page.js tepat setelah `is_large_table`; Has Role (child): semua aset null,
-    // `permissions: []` setelah `__assets_loaded`.
+fn page_and_has_role() {
+    // Page: `__js` from page.js right after `is_large_table`; Has Role (child): all assets null,
+    // `permissions: []` after `__assets_loaded`.
     roundtrip("Page");
 }
 
 #[test]
-fn kt_parent_dan_child() {
+fn kt_parent_and_child() {
     roundtrip("KT_Parent");
 }
 
@@ -145,8 +145,8 @@ fn web_page_hook_js() {
 }
 
 #[test]
-fn no_nulls_false_menulis_null_di_tempat() {
-    // `as_dict(no_nulls=False)`: kolom NULL tetap di posisi `__dict__`, aset None ikut di loop.
+fn no_nulls_false_writes_null_in_place() {
+    // `as_dict(no_nulls=False)`: NULL columns stay at their `__dict__` position, None assets take part in the loop.
     let mut meta = DocMeta::new("X");
     meta.attrs.insert("name".into(), Value::from("X"));
     meta.attrs.insert("description".into(), Value::Null);

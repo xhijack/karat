@@ -1,53 +1,65 @@
 #!/usr/bin/env bash
-# Uji bolak-balik (H10, docs/m3/plan.md M3-D13 butir 4, docs/m3/suite.md 2.6): DB hasil tulisan Karat lolos
-# `bench migrate` oracle tanpa perubahan skema, dan setiap dokumen DocType yang tabelnya berubah terbaca `get_doc`.
+# Round trip test (H10, docs/m3/plan.md M3-D13 item 4, docs/m3/suite.md 2.6): a DB written by Karat passes the oracle's
+# `bench migrate` without schema changes, and every document of a DocType whose table changed can be read with
+# `get_doc`.
 #
 #   scripts/roundtrip.sh <db> [--copy]
 #
-# <db>    DB Karat di MariaDB oracle (127.0.0.1:3320), mis. karat_difftest setelah suite write/ dan uji paralel.
-# --copy  migrate salinan `<db>_rt<pid>` (dibuang sesudahnya), bukan DB aslinya. Tanpa --copy DB asli ikut dimigrate
-#         (run CI berikutnya memulihkannya lagi), jadi tidak boleh ada koneksi lain ke DB itu: `bench migrate`
-#         memanggil `kill_idle_connections` (koneksi tidur > 30 detik ke DB yang sama). Hentikan Karat dulu.
+# <db>    a Karat DB in the oracle's MariaDB (127.0.0.1:3320), e.g. karat_difftest after the write/ suite and parallel
+#         tests.
+# --copy  migrate a copy `<db>_rt<pid>` (dropped afterwards), not the original DB. Without --copy the original DB
+#         itself is migrated (the next CI run restores it), so there must be no other connection to that DB: `bench
+#         migrate` calls `kill_idle_connections` (connections to the same DB that sleep > 30 seconds). Stop Karat
+#         first.
 #
-# Langkah:
-#  1. skema `information_schema` (TABLES, COLUMNS, STATISTICS) DB sumber dibandingkan dengan skema DB oracle sesudah
-#     suite yang sama (M5 S2, customize.md H-C5: DDL skenario dibandingkan dengan DDL Frappe, bukan dilarang). DB
-#     pembanding: ROUNDTRIP_SCHEMA_BASE (nama DB, atau `pristine` = DIFFTEST_PRISTINE_DB), bawaan DB site oracle
-#     (`oracle_db_name`; di CI tahap difftest oracle baru menjalankan suite yang sama). Skema pristine tetap dicatat
-#     (`schema-pristine.diff`, informatif);
-#  2. tabel yang berubah dari pristine (CHECKSUM TABLE) menentukan DocType yang dicek;
-#  3. Redis sementara `<tag>-redis` (image redis:7.2, 127.0.0.1:<port bebas 16380-16389>, M5-D6, --rm). Penjaga detak
-#     seperti scripts/oracle-sandbox.sh (M5-D18): container berhenti sendiri bila isi berkas penjaga bukan `run` (trap
-#     menghapusnya) atau mtime-nya lebih tua dari 900 detik (skrip ini menyentuhnya setiap 60 detik selama berjalan),
-#     lalu terhapus oleh --rm;
-#  4. satu container `<tag>-migrate` (--rm) dari image oracle (oracle/image.sh) dengan direktori sites sementara
-#     (apps.txt, common_site_config.json, site rt.localhost beserta logs/locks/files): lebih dulu `schema-noop`
-#     (customize.md H-C4: `MariaDBTable(dt).validate(); alter()` untuk semua DocType non-Single dengan
-#     `frappe.db.sql_ddl` direkam tanpa dieksekusi, transaksi di-rollback; lulus bila tidak ada DDL, yaitu skema DB
-#     sumber sudah sama dengan yang dibangun Frappe dari meta), lalu `bench --site rt.localhost migrate`, lalu skrip
-#     Python `get_doc` + `as_dict()` (Version dan Deleted Document juga `json.loads(data)`; child dibaca lewat induk;
-#     transaksi di-rollback), lalu `chmod -R a+rwX sites` supaya host bisa menghapusnya;
-#  5. skema sesudah migrate dibandingkan dengan sebelum. Isi data sesudah migrate tidak dibandingkan (migrate menulis
-#     ulang Workspace, Has Role, Tag, dsb. dengan nama hash baru).
+# Steps:
+#  1. the schema (`information_schema` TABLES, COLUMNS, STATISTICS, and `SHOW CREATE SEQUENCE`) of the source DB is
+#     compared with the schema of the oracle DB after the same suite (M5 S2, customize.md H-C5: DDL of scenarios is
+#     compared with the DDL of Frappe, not forbidden). DB to compare with: ROUNDTRIP_SCHEMA_BASE (a DB name, or
+#     `pristine` = DIFFTEST_PRISTINE_DB), default the DB of the oracle site (`oracle_db_name`; in the CI the difftest
+#     stage has just run the same suite on the oracle). The pristine schema is still recorded (`schema-pristine.diff`,
+#     informative);
+#  2. the tables that changed from pristine (CHECKSUM TABLE) decide which DocTypes are checked;
+#  3. a temporary Redis `<tag>-redis` (image redis:7.2, 127.0.0.1:<free port 16380-16389>, M5-D6, --rm). A heartbeat
+#     guard as in scripts/oracle-sandbox.sh (M5-D18): the container stops by itself if the content of the guard file is
+#     not `run` (the trap deletes it) or its mtime is older than 900 seconds (this script touches it every 60 seconds
+#     while it runs), and is then removed by --rm;
+#  4. one container `<tag>-migrate` (--rm) from the oracle image (oracle/image.sh) with a temporary sites directory
+#     (apps.txt, common_site_config.json, site rt.localhost with its logs/locks/files): first `schema-noop`
+#     (customize.md H-C4: `MariaDBTable(dt).validate(); alter()` for all non-Single DocTypes with `frappe.db.sql_ddl`
+#     recorded without being executed, transaction rolled back; passes if there is no DDL, that is, the schema of the
+#     source DB already equals what Frappe builds from the meta), then `bench --site rt.localhost migrate`, then a
+#     Python script with `get_doc` + `as_dict()` (for Version and Deleted Document also `json.loads(data)`; children are
+#     read through their parent; transaction rolled back), then `bench execute frappe.client.get` on ROUNDTRIP_EXECUTE
+#     if requested, then `chmod -R a+rwX sites` so that the host can delete it. The site's `logs/database.log*` is
+#     copied to <log>/database.log;
+#  5. the schema after migrate is compared with the one before. The data after migrate is not compared (migrate writes
+#     Workspace, Has Role, Tag, etc. again with new hash names).
 #
-# Jaringan: `--network host` (DB lewat port terbitan 127.0.0.1:3320), bukan jaringan compose oracle; oracle hidup,
-# volume sites-nya, worker, dan Redis-nya tidak disentuh. ROUNDTRIP_NETWORK=compose memakai jaringan
-# karat-oracle_default seperti pilot (db:3306).
+# Network: `--network host` (DB through the published port 127.0.0.1:3320), not the oracle's compose network; the live
+# oracle, its sites volume, workers, and Redis are not touched. ROUNDTRIP_NETWORK=compose uses the network
+# karat-oracle_default as in the pilot (db:3306).
 #
 # Env:
-#   ROUNDTRIP_STAGE     sisipan nama container (mis. S04 -> karat-rt-S04-<pid>); bawaan karat-rt-<pid>
-#   ROUNDTRIP_LOG_DIR   direktori log (bawaan target/roundtrip/<waktu>); log utama roundtrip.log
-#   ROUNDTRIP_SITES     direktori sites Karat untuk kredensial DB dan encryption_key (bawaan: dicari di var/sites-*)
-#   ROUNDTRIP_IMAGE     image oracle (bawaan oracle/image.sh)
-#   ROUNDTRIP_TIMEOUT   batas detik migrate (bawaan 900)
-#   ROUNDTRIP_SCHEMA_BASE  DB pembanding skema langkah 1 (bawaan DB site oracle; `pristine` = DB pristine)
-# Exit 0 = lulus, 1 = skema berbeda / migrate gagal / get_doc gagal, 2 = salah pakai atau prasyarat tidak ada.
+#   ROUNDTRIP_STAGE     inserted in the container name (e.g. S04 -> karat-rt-S04-<pid>); default karat-rt-<pid>
+#   ROUNDTRIP_LOG_DIR   log directory (default target/roundtrip/<time>); main log roundtrip.log
+#   ROUNDTRIP_SITES     Karat sites directory for the DB credentials and encryption_key (default: searched in
+#                       var/sites-*)
+#   ROUNDTRIP_IMAGE     oracle image (default oracle/image.sh)
+#   ROUNDTRIP_TIMEOUT   limit in seconds for migrate (default 900)
+#   ROUNDTRIP_SCHEMA_BASE  DB to compare the schema with in step 1 (default the oracle site DB; `pristine` = the
+#                       pristine DB)
+#   ROUNDTRIP_EXECUTE   file with one argument of `bench execute frappe.client.get --args` per line, e.g. ["User",
+#                       "Administrator"]; run after migrate, its output is in <log>/execute.log. Not `frappe.get_doc`:
+#                       in v16.63.1 `bench execute` builds the JSON of a Document after `frappe.destroy()` and always
+#                       fails (`object is not bound`), also on a `bench new-site` site (commands/utils.py:execute)
+# Exit 0 = passed, 1 = schema differs / migrate failed / get_doc failed, 2 = wrong usage or missing prerequisite.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 # shellcheck source=scripts/harness.sh
 source scripts/harness.sh
 
-usage() { sed -n '4,5p' "$0" >&2; exit 2; }
+usage() { sed -n '5,6p' "$0" >&2; exit 2; }
 [ $# -ge 1 ] || usage
 src="$1"
 copy=0
@@ -57,7 +69,9 @@ case "${2:-}" in
   *) usage ;;
 esac
 _check_db_name "$src" || exit 2
-oracle_running || { echo "roundtrip: oracle belum jalan (MariaDB oracle dibutuhkan): make oracle-up" >&2; exit 2; }
+# G1B-3: without --copy, `bench migrate` writes to the source DB. With --copy the source is only read.
+[ "$copy" = 1 ] || _refuse_user_db "$src" || exit 2
+oracle_running || { echo "roundtrip: the oracle is not running (its MariaDB is needed): make oracle-up" >&2; exit 2; }
 
 pristine="${DIFFTEST_PRISTINE_DB:-karat_pristine}"
 image="${ROUNDTRIP_IMAGE:-$ORACLE_IMAGE}"
@@ -75,13 +89,13 @@ exec > >(tee -a "$log") 2>&1
 toucher=
 cleanup() {
   local rc=$?
-  # Redis sementara berhenti sendiri saat penjaga hilang; --rm menghapus container-nya.
+  # The temporary Redis stops by itself when the guard file is gone; --rm removes its container.
   [ -z "$toucher" ] || kill "$toucher" 2>/dev/null || true
   rm -f "$work/ctl/alive"
   if [ "$copy" = 1 ] && [ "$target" != "$src" ]; then
     _mariadb_root -e "DROP DATABASE IF EXISTS \`$target\`;" || true
   fi
-  rm -rf "$work" 2>/dev/null || echo "roundtrip: $work tidak bisa dihapus (file milik container?)" >&2
+  rm -rf "$work" 2>/dev/null || echo "roundtrip: $work cannot be deleted (files owned by the container?)" >&2
   exit "$rc"
 }
 trap cleanup EXIT
@@ -90,8 +104,10 @@ db_exists() {
   [ "$(_mariadb_root -N -B -e "SELECT COUNT(*) FROM information_schema.SCHEMATA WHERE SCHEMA_NAME = '$1'")" = 1 ]
 }
 
-# schema_dump DB: skema terurut tanpa nama DB (TABLES, COLUMNS, STATISTICS; suite.md 2.6 langkah 2).
+# schema_dump DB: the sorted schema without the DB name (TABLES, COLUMNS, STATISTICS; suite.md 2.6 step 2) and the
+# sequence definitions.
 schema_dump() {
+  local seqs s
   _mariadb_root -N -B -e "
     SELECT 'T', TABLE_NAME, TABLE_TYPE, IFNULL(ENGINE, ''), IFNULL(ROW_FORMAT, ''), IFNULL(TABLE_COLLATION, ''),
            IFNULL(CREATE_OPTIONS, ''), TABLE_COMMENT
@@ -101,9 +117,13 @@ schema_dump() {
       FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = '$1' ORDER BY TABLE_NAME, ORDINAL_POSITION;
     SELECT 'I', TABLE_NAME, INDEX_NAME, SEQ_IN_INDEX, COLUMN_NAME, NON_UNIQUE, IFNULL(SUB_PART, ''), INDEX_TYPE
       FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = '$1' ORDER BY TABLE_NAME, INDEX_NAME, SEQ_IN_INDEX;"
+  seqs="$(_mariadb_root -N -B -e "SELECT TABLE_NAME FROM information_schema.TABLES
+    WHERE TABLE_SCHEMA = '$1' AND TABLE_TYPE = 'SEQUENCE' ORDER BY TABLE_NAME")"
+  s="$(sed 's/.*/SHOW CREATE SEQUENCE `&`;/' <<<"$seqs")"
+  [ -z "$seqs" ] || _mariadb_root -N -B -e "$s" "$1"
 }
 
-# checksums DB: `<tabel>\t<checksum>` semua BASE TABLE dan SEQUENCE, terurut.
+# checksums DB: `<table>\t<checksum>` of every BASE TABLE and SEQUENCE, sorted.
 checksums() {
   local list
   list="$(_mariadb_root -N -B -e "SELECT CONCAT('\`', TABLE_SCHEMA, '\`.\`', TABLE_NAME, '\`')
@@ -113,7 +133,7 @@ checksums() {
   _mariadb_root -N -B -e "CHECKSUM TABLE $list" | sed "s/^$1\\.//" | sort
 }
 
-# site_json KEY: nilai string dari site_config.json Karat yang db_name-nya = $src (kosong bila tidak ada).
+# site_json KEY: a string value from the Karat site_config.json whose db_name = $src (empty if there is none).
 sites_dir="${ROUNDTRIP_SITES:-}"
 if [ -z "$sites_dir" ]; then
   for d in var/sites-* var/sites; do
@@ -133,43 +153,50 @@ v=c.get(sys.argv[3]); print(v if isinstance(v,str) else "")' \
     "$sites_dir/common_site_config.json" "$sites_dir/karat.localhost/site_config.json" "$1"
 }
 
-echo "roundtrip $src$([ "$copy" = 1 ] && echo " (salinan $target)") image $image, log $log"
-db_exists "$src" || { echo "roundtrip: DB $src tidak ada" >&2; exit 2; }
+execute="${ROUNDTRIP_EXECUTE:-}"
+if [ -n "$execute" ] && ! grep -q '[^[:space:]]' "$execute"; then
+  echo "roundtrip: ROUNDTRIP_EXECUTE $execute does not exist or is empty" >&2
+  exit 2
+fi
+echo "roundtrip $src$([ "$copy" = 1 ] && echo " (copy $target)") image $image, log $log"
+db_exists "$src" || { echo "roundtrip: DB $src does not exist" >&2; exit 2; }
 ensure_pristine_db "$pristine" || exit 2
 
 if [ "$copy" = 0 ]; then
   others="$(_mariadb_root -N -B -e "SELECT COUNT(*) FROM information_schema.PROCESSLIST
     WHERE DB = '$src' AND ID <> CONNECTION_ID()")"
   if [ "$others" != 0 ]; then
-    echo "roundtrip: $others koneksi lain ke $src (Karat masih jalan?); hentikan dulu atau pakai --copy" >&2
+    echo "roundtrip: $others other connections to $src (is Karat still running?); stop it first or use --copy" >&2
     exit 2
   fi
 fi
 
 mkdir -p "$work/ctl" "$work/sites/$site"/{logs,locks,private/files,public/files}
-# H-C5: pembanding skema = DB oracle sesudah suite yang sama (bawaan), atau DB yang diminta.
+# H-C5: the schema is compared with the oracle DB after the same suite (default), or with the DB that was asked for.
 base="${ROUNDTRIP_SCHEMA_BASE:-}"
 [ -n "$base" ] || base="$(oracle_db_name)"
 [ "$base" = pristine ] && base="$pristine"
 _check_db_name "$base" || exit 2
-db_exists "$base" || { echo "roundtrip: DB pembanding skema $base tidak ada" >&2; exit 2; }
+db_exists "$base" || { echo "roundtrip: DB $base to compare the schema with does not exist" >&2; exit 2; }
 schema_dump "$src" >"$logdir/schema-before.tsv"
 schema_dump "$base" >"$logdir/schema-base.tsv"
 schema_dump "$pristine" >"$logdir/schema-pristine.tsv"
 fail=0
 if ! diff -u "$logdir/schema-base.tsv" "$logdir/schema-before.tsv" >"$logdir/schema-base.diff"; then
-  echo "GAGAL: skema $src berbeda dari skema $base (DDL Karat tidak sama dengan DDL Frappe untuk suite yang sama):"
+  echo "FAILED: the schema of $src differs from $base (the DDL of Karat is not that of Frappe for the same suite):"
   head -n 40 "$logdir/schema-base.diff"
   fail=1
 else
-  echo "skema $src sama dengan skema $base ($(wc -l <"$logdir/schema-before.tsv") baris)"
+  echo "the schema of $src equals the schema of $base ($(wc -l <"$logdir/schema-before.tsv") lines)"
 fi
 if ! diff -u "$logdir/schema-pristine.tsv" "$logdir/schema-before.tsv" >"$logdir/schema-pristine.diff"; then
-  echo "catatan: skema $src berbeda dari pristine $pristine ($(grep -c '^[-+][^-+]' "$logdir/schema-pristine.diff") baris; informatif)"
+  echo "note: the schema of $src differs from pristine $pristine" \
+    "($(grep -c '^[-+][^-+]' "$logdir/schema-pristine.diff") lines; informative)"
 fi
 checksums "$pristine" >"$logdir/checksum-pristine.tsv"
 checksums "$src" >"$logdir/checksum-src.tsv"
-# Tabel berubah: checksum beda atau hanya ada di salah satu; DocType = nama tabel tanpa awalan `tab`.
+# Changed tables: the checksum differs or the table exists on one side only; DocType = the table name without the prefix
+# `tab`.
 python3 -I - "$logdir/checksum-pristine.tsv" "$logdir/checksum-src.tsv" >"$work/sites/rt_doctypes.txt" <<'PY'
 import sys
 def load(p):
@@ -184,18 +211,26 @@ for t in sorted(set(a) | set(b)):
     if a.get(t) != b.get(t):
         print(t[3:] if t.startswith("tab") else t)
 PY
-echo "tabel berubah dari pristine: $(wc -l <"$work/sites/rt_doctypes.txt")"
+echo "tables changed from pristine: $(wc -l <"$work/sites/rt_doctypes.txt")"
 cp "$work/sites/rt_doctypes.txt" "$logdir/changed.txt"
 
 if [ "$copy" = 1 ]; then
-  echo "salin $src -> $target"
+  echo "copy $src -> $target"
   _mariadb_root -e "DROP DATABASE IF EXISTS \`$target\`;
     CREATE DATABASE \`$target\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;"
-  "${compose[@]}" exec -T db mariadb-dump -uroot -p"$ORACLE_DB_ROOT_PASSWORD" --single-transaction \
-    --skip-lock-tables "$src" | _mariadb_root "$target"
+  # A pipe inside the container: through two `docker compose exec` on the host, the tail of the dump was lost without an
+  # error code (3 of 5 copies while the host was busy, 23 Dec 2026; the cause is not proven yet). The copy is compared
+  # with its source.
+  "${compose[@]}" exec -T -e MYSQL_PWD="$ORACLE_DB_ROOT_PASSWORD" db bash -c \
+    'set -o pipefail; mariadb-dump -uroot --single-transaction --skip-lock-tables "$1" | mariadb -uroot "$2"' - \
+    "$src" "$target"
+  checksums "$target" | diff "$logdir/checksum-src.tsv" - >"$logdir/copy.diff" || {
+    echo "FAILED: copy $target differs from $src ($(wc -l <"$logdir/copy.diff") lines, $logdir/copy.diff)"
+    exit 1
+  }
 fi
 
-# Kredensial DB: user site Karat untuk DB asli; root untuk salinan (tidak punya user sendiri).
+# DB credentials: the Karat site user for the original DB; root for the copy (it has no user of its own).
 db_user="$(site_json db_user)"
 db_password="$(site_json db_password)"
 if [ "$copy" = 1 ] || [ -z "$db_user" ]; then
@@ -224,7 +259,7 @@ rport=
 for p in $(seq 16380 16389); do
   port_in_use "$p" || { rport="$p"; break; }
 done
-[ -n "$rport" ] || { echo "roundtrip: tidak ada port bebas 16380-16389 untuk Redis sementara" >&2; exit 2; }
+[ -n "$rport" ] || { echo "roundtrip: no free port 16380-16389 for the temporary Redis" >&2; exit 2; }
 [ "${ROUNDTRIP_NETWORK:-host}" = compose ] && rport=6379
 
 printf 'frappe\nkarat_fixtures\n' >"$work/sites/apps.txt"
@@ -239,9 +274,9 @@ json.dump(common, open(f"{sites}/common_site_config.json", "w"), indent=1)
 json.dump(conf, open(f"{sites}/{site}/site_config.json", "w"), indent=1)
 PY
 cat >"$work/sites/rt_noop.py" <<'PY'
-# schema-noop (customize.md H-C4): DDL yang akan dijalankan Frappe untuk menyamakan skema DB dengan meta
-# (frappe/database/mariadb/schema.py: MariaDBTable.alter lewat frappe/database/mariadb/database.py: updatedb), direkam
-# tanpa dieksekusi; transaksi di-rollback.
+# schema-noop (customize.md H-C4): the DDL that Frappe would run to make the DB schema equal to the meta
+# (frappe/database/mariadb/schema.py: MariaDBTable.alter through frappe/database/mariadb/database.py: updatedb),
+# recorded without being executed; transaction rolled back.
 import json
 
 import frappe
@@ -258,12 +293,12 @@ try:
         try:
             table = MariaDBTable(current)
             if table.is_new():
-                ddl.append([current, "CREATE TABLE (tabel tidak ada)"])
+                ddl.append([current, "CREATE TABLE (table does not exist)"])
                 continue
             table.validate()
             table.alter()
             checked += 1
-        except Exception as e:  # noqa: BLE001 - semua kegagalan dilaporkan
+        except Exception as e:  # noqa: BLE001 - every failure is reported
             errors.append([current, repr(e)[:300]])
 finally:
     frappe.db.sql_ddl = orig
@@ -272,8 +307,8 @@ finally:
 print(json.dumps({"noop_checked": checked, "ddl": ddl, "errors": errors}, default=str))
 PY
 cat >"$work/sites/rt_check.py" <<'PY'
-# get_doc setiap dokumen DocType yang tabelnya berubah (suite.md 2.6 langkah 7; baris anak berinduk bukan DocType
-# dilewati dan dicatat `skipped`); transaksi di-rollback.
+# get_doc of every document of a DocType whose table changed (suite.md 2.6 step 7; child rows whose parent is not a
+# DocType are skipped and recorded as `skipped`); transaction rolled back.
 import json
 import sys
 
@@ -303,9 +338,10 @@ try:
             for parenttype, parent in frappe.db.sql(f"select distinct parenttype, parent from `tab{dt}`"):
                 if not (parenttype and parent):
                     continue
-                # Baris anak yang induknya bukan DocType, mis. DefaultValue `parenttype = '__default'`
-                # (frappe/defaults.py: set_default; ditulis Frappe sendiri untuk default user/global): tidak ada
-                # dokumen induk untuk get_doc (sama dengan a5_check.py scripts/acceptance5.sh, handoff-s22, K-M5-61 e).
+                # Child rows whose parent is not a DocType, e.g. DefaultValue `parenttype = '__default'`
+                # (frappe/defaults.py: set_default; written by Frappe itself for user/global defaults): there is no
+                # parent document for get_doc (the same as a5_check.py in scripts/acceptance5.sh, handoff-s22, K-M5-61
+                # e).
                 if not frappe.db.exists("DocType", parenttype):
                     if f"{dt}:{parenttype}" not in skipped:
                         skipped.append(f"{dt}:{parenttype}")
@@ -322,7 +358,7 @@ try:
                 if dt in ("Version", "Deleted Document") and d.data:
                     json.loads(d.data)
                 checked += 1
-            except Exception as e:  # noqa: BLE001 - semua kegagalan dilaporkan
+            except Exception as e:  # noqa: BLE001 - every failure is reported
                 bad.append([dt, str(name), repr(e)[:300]])
 finally:
     frappe.db.rollback()
@@ -330,9 +366,11 @@ finally:
 print(json.dumps({"checked": checked, "bad": bad, "skipped": skipped}, default=str))
 sys.exit(1 if bad else 0)
 PY
+# Every line ends with a newline: `read` drops a last line without one.
+[ -z "$execute" ] || sed '/^[[:space:]]*$/d; $a\' "$execute" >"$work/sites/rt_execute.txt"
 chmod -R a+rwX "$work"
 printf run >"$work/ctl/alive"
-# Penjaga detak (M5-D18, sama dengan scripts/oracle-sandbox.sh): sentuh berkas penjaga selama skrip hidup.
+# Heartbeat guard (M5-D18, the same as scripts/oracle-sandbox.sh): touch the guard file while the script lives.
 (
   while [ -e "$work/ctl/alive" ]; do
     touch "$work/ctl/alive" 2>/dev/null || exit 0
@@ -341,7 +379,7 @@ printf run >"$work/ctl/alive"
 ) </dev/null >/dev/null 2>&1 &
 toucher=$!
 
-echo "Redis sementara $tag-redis ($rhost:$rport)"
+echo "temporary Redis $tag-redis ($rhost:$rport)"
 docker run -d --rm --name "$tag-redis" "${network[@]}" -v "$work/ctl:/rt:ro" redis:7.2 sh -c \
   "redis-server --bind $rbind --protected-mode no --port $rport --save '' --appendonly no --daemonize yes && \
    while [ \"\$(cat /rt/alive 2>/dev/null)\" = run ] && \
@@ -351,7 +389,7 @@ for _ in $(seq 1 50); do
   sleep 0.2
 done
 
-echo "bench migrate $site ($target) di $tag-migrate"
+echo "bench migrate $site ($target) in $tag-migrate"
 start=$SECONDS
 mrc=0
 docker run --rm --name "$tag-migrate" "${network[@]}" -v "$work/sites:/home/frappe/frappe-bench/sites" \
@@ -359,42 +397,61 @@ docker run --rm --name "$tag-migrate" "${network[@]}" -v "$work/sites:/home/frap
     cd /home/frappe/frappe-bench
     rc=0
     echo '--- schema-noop'
-    (cd sites && timeout 600 /home/frappe/frappe-bench/env/bin/python rt_noop.py) || echo 'schema-noop rc gagal'
+    (cd sites && timeout 600 /home/frappe/frappe-bench/env/bin/python rt_noop.py) || echo 'schema-noop rc failed'
     timeout ${ROUNDTRIP_TIMEOUT:-900} bench --site $site migrate || rc=1
     if [ \$rc = 0 ]; then
       echo '--- get_doc'
       (cd sites && timeout 600 /home/frappe/frappe-bench/env/bin/python rt_check.py) || rc=3
     fi
-    # File buatan container (uid container) dibuka untuk host; file milik host sudah a+rwX.
+    if [ \$rc = 0 ] && [ -f sites/rt_execute.txt ]; then
+      echo '--- execute'
+      while IFS= read -r args <&3; do
+        bench --site $site execute frappe.client.get --args \"\$args\" >>sites/rt_execute.log ||
+          { echo \"execute failed: \$args\"; rc=4; }
+      done 3<sites/rt_execute.txt
+    fi
+    # Files made by the container (container uid) are opened up for the host; files of the host already have a+rwX.
     find sites -user \"\$(id -u)\" -exec chmod a+rwX {} +
     exit \$rc" >"$logdir/migrate.log" 2>&1 || mrc=$?
-echo "container selesai rc=$mrc ($((SECONDS - start)) dtk, log $logdir/migrate.log)"
+echo "container finished rc=$mrc ($((SECONDS - start)) s, log $logdir/migrate.log)"
+logs=("$work/sites/$site/logs"/database.log*)
+[ ! -e "${logs[0]}" ] || cat "${logs[@]}" >"$logdir/database.log"
+[ ! -e "$work/sites/rt_execute.log" ] || cp "$work/sites/rt_execute.log" "$logdir/execute.log"
 grep -E '^\{"checked"' "$logdir/migrate.log" | tail -n 1 >"$logdir/get_doc.json" || true
 grep -E '^\{"noop_checked"' "$logdir/migrate.log" | tail -n 1 >"$logdir/schema-noop.json" || true
-# H-C4: lulus bila schema-noop jalan untuk semua DocType tanpa DDL dan tanpa galat.
+# H-C4: passes if schema-noop ran for all DocTypes without DDL and without errors.
 if python3 -I -c 'import json,sys
 d = json.load(open(sys.argv[1]))
 sys.exit(0 if d["noop_checked"] > 0 and not d["ddl"] and not d["errors"] else 1)' "$logdir/schema-noop.json" 2>/dev/null; then
   echo "schema-noop: $(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["noop_checked"])' \
-    "$logdir/schema-noop.json") DocType tanpa DDL"
+    "$logdir/schema-noop.json") DocTypes without DDL"
 else
-  echo "GAGAL: schema-noop: $(head -c 2000 "$logdir/schema-noop.json" 2>/dev/null || echo 'tanpa keluaran')"
+  echo "FAILED: schema-noop: $(head -c 2000 "$logdir/schema-noop.json" 2>/dev/null || echo 'no output')"
   fail=1
 fi
 case "$mrc" in
   0) echo "get_doc: $(cat "$logdir/get_doc.json")" ;;
-  3) echo "GAGAL: get_doc: $(cat "$logdir/get_doc.json")"; fail=1 ;;
-  *) echo "GAGAL: bench migrate (rc=$mrc):"; tail -n 30 "$logdir/migrate.log"; fail=1 ;;
+  3) echo "FAILED: get_doc: $(cat "$logdir/get_doc.json")"; fail=1 ;;
+  4) echo "FAILED: bench execute frappe.client.get:"; grep '^execute failed' "$logdir/migrate.log"; fail=1 ;;
+  *) echo "FAILED: bench migrate (rc=$mrc):"; tail -n 30 "$logdir/migrate.log"; fail=1 ;;
 esac
+
+if [ -n "$execute" ]; then
+  # One output line per document; `bench execute` does not print an empty document.
+  asked="$(wc -l <"$work/sites/rt_execute.txt")"
+  printed="$(cat "$logdir/execute.log" 2>/dev/null | wc -l)"
+  echo "bench execute frappe.client.get: $printed of $asked documents"
+  [ "$printed" = "$asked" ] || { echo "FAILED: output of bench execute is missing"; fail=1; }
+fi
 
 schema_dump "$target" >"$logdir/schema-after.tsv"
 if ! diff -u "$logdir/schema-before.tsv" "$logdir/schema-after.tsv" >"$logdir/schema-migrate.diff"; then
-  echo "GAGAL: skema berubah oleh bench migrate:"
+  echo "FAILED: the schema was changed by bench migrate:"
   head -n 40 "$logdir/schema-migrate.diff"
   fail=1
 else
-  echo "skema sebelum = sesudah migrate ($(wc -l <"$logdir/schema-after.tsv") baris)"
+  echo "schema before = after migrate ($(wc -l <"$logdir/schema-after.tsv") lines)"
 fi
 
-if [ "$fail" = 0 ]; then echo "roundtrip $src: LULUS"; else echo "roundtrip $src: GAGAL"; fi
+if [ "$fail" = 0 ]; then echo "roundtrip $src: PASSED"; else echo "roundtrip $src: FAILED"; fi
 exit "$fail"

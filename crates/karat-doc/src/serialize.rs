@@ -1,13 +1,13 @@
-//! Serialisasi dokumen: port `model/document.py:Document.get_valid_dict` dan `Document.as_dict`.
+//! Document serialisation: port of `model/document.py:Document.get_valid_dict` and `Document.as_dict`.
 //!
-//! Satu serializer untuk semua jalur (FR-DOC-1): `getdoc` (lewat `__json__` = `as_dict(no_nulls=True)`, null
-//! dibuang), `savedocs` (`send_updated_docs`: `as_dict()`, null dipertahankan), `db_insert`/`db_update`
-//! (`get_valid_dict(convert_dates_to_str=True, ignore_virtual=True)`), `_validate_length`, dan
-//! `get_list_settings`. Urutan key: `Meta.get_valid_fields()` (`default_fields[1:]`, field data dalam urutan meta,
-//! `parent*` untuk child), lalu `doctype`, child table, dan properti privat yang truthy.
+//! One serializer for all paths (FR-DOC-1): `getdoc` (through `__json__` = `as_dict(no_nulls=True)`, nulls
+//! dropped), `savedocs` (`send_updated_docs`: `as_dict()`, nulls kept), `db_insert`/`db_update`
+//! (`get_valid_dict(convert_dates_to_str=True, ignore_virtual=True)`), `_validate_length`, and
+//! `get_list_settings`. Key order: `Meta.get_valid_fields()` (`default_fields[1:]`, data fields in meta order,
+//! `parent*` for children), then `doctype`, the child tables, and the truthy private properties.
 //!
-//! Koersi per fieldtype (`get_valid_dict`, document.md §2.2) diterapkan pada salinan; `__dict__` dokumen tidak
-//! berubah, persis seperti upstream.
+//! The coercion per fieldtype (`get_valid_dict`, document.md §2.2) is applied to a copy; the document's `__dict__` does
+//! not change, exactly as upstream.
 
 use crate::pyval;
 use crate::{Metas, num};
@@ -19,7 +19,7 @@ use karat_core::{DocMeta, Document, ExcType, FrappeError, FrappeResult, Value};
 use serde_json::{Map, Value as Json};
 use time::Duration;
 
-/// Argumen `get_valid_dict(sanitize, convert_dates_to_str, ignore_nulls, ignore_virtual)`.
+/// Arguments of `get_valid_dict(sanitize, convert_dates_to_str, ignore_nulls, ignore_virtual)`.
 #[derive(Debug, Clone, Copy)]
 pub struct ValidDict {
     pub sanitize: bool,
@@ -39,7 +39,7 @@ impl Default for ValidDict {
     }
 }
 
-/// Properti privat yang ditambahkan `as_dict` bila truthy, dalam urutan upstream.
+/// Private properties that `as_dict` adds when truthy, in upstream order.
 pub const PRIVATE_PROPERTIES: [&str; 6] = [
     "_user_tags",
     "__islocal",
@@ -78,12 +78,12 @@ pub fn py_str_timedelta(td: Duration) -> String {
     }
 }
 
-/// Koersi satu nilai menurut fieldtype (`get_valid_dict`, cabang `if df:`). `Err` untuk `frappe.throw` dan untuk
-/// bentuk yang belum di-port (D-4).
+/// Coercion of one value by fieldtype (`get_valid_dict`, branch `if df:`). `Err` for `frappe.throw` and for
+/// shapes that are not ported yet (D-4).
 pub fn cast_valid(df: &karat_core::MetaRow, value: Value) -> FrappeResult<Value> {
     let fieldtype = df.fieldtype();
     if pyval::is_list(&value) && !is_table_fieldtype(fieldtype) {
-        // `_(df.label, context=df.parent)`: label NULL tercetak `None` (temuan review L1b-03).
+        // `_(df.label, context=df.parent)`: a NULL label prints as `None` (review finding L1b-03).
         let label = crate::validate::df_label(df);
         return Err(FrappeError::throw(
             ExcType::ValidationError,
@@ -93,7 +93,7 @@ pub fn cast_valid(df: &karat_core::MetaRow, value: Value) -> FrappeResult<Value>
     let unique = df.truthy("unique");
     Ok(match fieldtype {
         "Check" => Value::Int(i64::from(num::cint(&value) != 0)),
-        // `int` Python dari JSON di luar i64 (u64) tetap `int`.
+        // A Python `int` from JSON outside i64 (u64) stays an `int`.
         "Int" if matches!(&value, Value::Json(Json::Number(n)) if n.is_u64() || n.is_i64()) => {
             value
         }
@@ -105,7 +105,7 @@ pub fn cast_valid(df: &karat_core::MetaRow, value: Value) -> FrappeResult<Value>
         "Float" | "Currency" | "Percent" if !num::is_py_float(&value) => {
             Value::Float(num::flt(&value))
         }
-        // `cstr(value)`: dict lewat `str()` Python (repr).
+        // `cstr(value)`: a dict through Python `str()` (repr).
         "Read Only" if !value.is_null() && pyval::as_str(&value).is_none() => {
             Value::Str(crate::validators::py_str(&value))
         }
@@ -115,9 +115,10 @@ pub fn cast_valid(df: &karat_core::MetaRow, value: Value) -> FrappeResult<Value>
     })
 }
 
-/// `cint(value)` untuk field Int dengan `int` Python tak terbatas: hasil di luar i64 tidak bisa diwakili [`Value`]
-/// (D-4). Teks lebih dari 4.300 digit bukan `int` Python (`int()` menolaknya, [`cint_str_big`] jatuh ke `float`): hasilnya
-/// 0 atau nilai `float` biasa, tidak D-4 (G3A-1, review G3; OE `POST /api/resource/KT Simple` `qty` 4.301 digit 200).
+/// `cint(value)` for an Int field with Python's unbounded `int`: a result outside i64 cannot be represented by
+/// [`Value`] (D-4). Text of more than 4,300 digits is not a Python `int` (`int()` rejects it, [`cint_str_big`] falls
+/// back to `float`): the result is 0 or an ordinary `float` value, not D-4 (G3A-1, review G3; OE
+/// `POST /api/resource/KT Simple` `qty` 4,301 digits 200).
 fn cint_exact(value: &Value) -> FrappeResult<Value> {
     let big = match value {
         Value::Float(f) => f.is_finite() && f.trunc().abs() >= 9_223_372_036_854_775_808.0,
@@ -127,16 +128,16 @@ fn cint_exact(value: &Value) -> FrappeResult<Value> {
         _ => false,
     };
     if big {
-        // STUB S-DOC-20: `cint(value)` di luar i64 untuk field Int.
+        // STUB S-DOC-20: `cint(value)` outside i64 for an Int field.
         return Err(FrappeError::not_implemented(
-            "nilai Int di luar i64 (int Python tak terbatas)",
+            "Int value outside i64 (unbounded Python int)",
         ));
     }
     Ok(Value::Int(num::cint(value)))
 }
 
-/// `json.dumps(value, separators=(",", ":"))` Python: urutan sisip, `ensure_ascii`, float `repr`. Float sebesar 2^63
-/// atau lebih bisa berasal dari literal bilangan bulat JSON (int Python) yang di-parse sebagai float (D-4).
+/// Python `json.dumps(value, separators=(",", ":"))`: insertion order, `ensure_ascii`, float `repr`. A float of 2^63
+/// or more can come from a JSON integer literal (Python int) that was parsed as a float (D-4).
 pub fn json_dumps_compact(v: &Json) -> FrappeResult<String> {
     let mut out = String::new();
     write_json_compact(&mut out, v)?;
@@ -156,9 +157,9 @@ fn write_json_compact(out: &mut String, v: &Json) -> FrappeResult<()> {
             } else {
                 let f = n.as_f64().unwrap_or(f64::NAN);
                 if f.is_finite() && f.abs() >= 9_223_372_036_854_775_808.0 {
-                    // STUB S-DOC-20: literal int besar JSON (int Python) tidak bisa dibedakan dari float.
+                    // STUB S-DOC-20: a large JSON int literal (Python int) cannot be told apart from a float.
                     return Err(FrappeError::not_implemented(
-                        "angka JSON di luar i64 untuk field JSON",
+                        "JSON number outside i64 for a JSON field",
                     ));
                 }
                 out.push_str(&karat_core::json::py_float_repr(f));
@@ -191,8 +192,8 @@ fn write_json_compact(out: &mut String, v: &Json) -> FrappeResult<()> {
     Ok(())
 }
 
-/// String JSON `ensure_ascii=True` (`json.encoder.py_encode_basestring_ascii`): di luar `' '`..`'~'` menjadi
-/// `\uXXXX` (huruf kecil, pasangan surrogate di atas U+FFFF), kecuali `\n`, `\r`, `\t`, `\b`, `\f`.
+/// JSON string with `ensure_ascii=True` (`json.encoder.py_encode_basestring_ascii`): anything outside `' '`..`'~'`
+/// becomes `\uXXXX` (lower case, a surrogate pair above U+FFFF), except `\n`, `\r`, `\t`, `\b`, `\f`.
 fn write_json_str_ascii(out: &mut String, s: &str) {
     out.push('"');
     for c in s.chars() {
@@ -216,7 +217,7 @@ fn write_json_str_ascii(out: &mut String, s: &str) {
     out.push('"');
 }
 
-/// `Document.get_valid_dict(...)` sebagai map [`Value`] berurutan `meta.get_valid_fields()`.
+/// `Document.get_valid_dict(...)` as a [`Value`] map in the order of `meta.get_valid_fields()`.
 pub fn get_valid_dict(
     doc: &Document,
     meta: &DocMeta,
@@ -236,13 +237,13 @@ pub fn get_valid_dict(
                 if opts.ignore_virtual {
                     continue;
                 }
-                // Field virtual terdaftar ([`crate::virtuals`]): nilai properti sudah dihitung saat dimuat
-                // ([`crate::load::get_doc_by_opts`]) lalu dikoersi seperti field biasa (`get_valid_dict`).
+                // Registered virtual fields ([`crate::virtuals`]): the property value was already computed at load time
+                // ([`crate::load::get_doc_by_opts`]) and is then coerced like an ordinary field (`get_valid_dict`).
                 let registered = crate::virtuals::registry()
                     .get_field(&meta.name, &fieldname)
                     .is_some();
                 if !(registered && doc.fields.contains_key(&fieldname)) {
-                    // STUB S-DOC-16: field virtual (properti kelas controller atau ekspresi `options`).
+                    // STUB S-DOC-16: virtual field (property of the controller class or `options` expression).
                     return Err(FrappeError::not_implemented(format!(
                         "field virtual {}.{fieldname}",
                         meta.name
@@ -276,14 +277,14 @@ pub fn get_valid_dict(
     Ok(d)
 }
 
-/// Opsi `as_dict` yang dipakai Karat.
+/// The `as_dict` options that Karat uses.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct AsDict {
     /// `no_nulls=True` (`__json__`, `getdoc`).
     pub no_nulls: bool,
 }
 
-/// `Document.as_dict(no_nulls)`: valid dict, `doctype`, child table (semua `_table_fieldnames`), properti privat.
+/// `Document.as_dict(no_nulls)`: valid dict, `doctype`, child tables (all `_table_fieldnames`), private properties.
 pub fn as_dict(doc: &Document, metas: &Metas, opts: AsDict) -> FrappeResult<Map<String, Json>> {
     as_dict_with(doc, metas.meta_of(&doc.doctype)?, metas, opts)
 }
@@ -314,10 +315,10 @@ fn as_dict_with(
                 .is_some()
                 && doc.children.contains_key(fieldname))
         {
-            // STUB S-DOC-16: child table terhitung/virtual (properti controller) tanpa penyedia, atau baris yang belum
-            // dihitung (dokumen tidak dimuat lewat `get_doc_by_opts`).
+            // STUB S-DOC-16: computed/virtual child table (controller property) without a provider, or whose rows are
+            // not computed yet (the document was not loaded through `get_doc_by_opts`).
             return Err(FrappeError::not_implemented(format!(
-                "child table virtual {}.{fieldname}",
+                "virtual child table {}.{fieldname}",
                 meta.name
             )));
         }
@@ -357,7 +358,7 @@ mod tests {
     }
 
     #[test]
-    fn no_nulls_membuang_null_setelah_koersi() {
+    fn no_nulls_drops_null_after_coercion() {
         let d = doc(&[
             ("name", Value::from("kt-simple-seed-1")),
             ("owner", Value::from("Administrator")),
@@ -380,7 +381,7 @@ mod tests {
     }
 
     #[test]
-    fn null_dipertahankan_dan_koersi_klien() {
+    fn null_is_kept_and_client_coercion() {
         let d = doc(&[
             ("name", Value::from("x1")),
             ("qty", Value::from("7")),
@@ -422,7 +423,7 @@ mod tests {
     }
 
     #[test]
-    fn bool_di_int_lolos_dan_list_ditolak() {
+    fn bool_in_int_passes_and_list_rejected() {
         let d = doc(&[("qty", Value::Json(json!(true)))]);
         let out = as_dict(&d, &metas(), AsDict::default()).unwrap();
         assert_eq!(out["qty"], json!(true));
@@ -432,7 +433,7 @@ mod tests {
         assert_eq!(err.message, "Value for Title cannot be a list");
     }
 
-    /// Dipindah dari `karat_desk::listview` (S-DESK-01): Check null -> 0, Code null dibuang, `_liked_by` truthy.
+    /// Moved from `karat_desk::listview` (S-DESK-01): Check null -> 0, Code null dropped, `_liked_by` truthy.
     #[test]
     fn as_dict_list_view_settings() {
         let df = |n: &str, t: &str| {
@@ -467,7 +468,7 @@ mod tests {
     }
 
     #[test]
-    fn not_nullable_memakai_default() {
+    fn not_nullable_uses_default() {
         let mut meta = kt_simple_meta();
         for f in &mut meta.fields {
             if f.fieldname() == Some("title") {
@@ -480,7 +481,7 @@ mod tests {
         }
         let v = get_valid_dict(&doc(&[]), &meta, ValidDict::default()).unwrap();
         assert_eq!(v["title"], Value::from(""));
-        // `cint(None)` = 0 sudah terjadi sebelum cek not_nullable, jadi default tidak dipakai.
+        // `cint(None)` = 0 already happens before the not_nullable check, so the default is not used.
         assert_eq!(v["qty"], Value::Int(0));
     }
 

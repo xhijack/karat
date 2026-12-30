@@ -1,10 +1,10 @@
-# `_user_settings` per user di hash Redis (FR-AUTH-2 bagian state, tahap S13; docs/m2/infra.md 2.6):
-# model/utils/user_settings.py:get_user_settings/update_user_settings menyimpan string json.dumps di hash
-# `_user_settings` dengan field `<doctype>::<frappe.session.user>`. Key DocType unik per run (`save` tidak
-# memvalidasi DocType), jadi kedua sisi mulai dari setelan kosong tanpa bergantung pada isi Redis masing-masing.
+# `_user_settings` per user in a Redis hash (FR-AUTH-2 state part, stage S13; docs/m2/infra.md 2.6):
+# model/utils/user_settings.py:get_user_settings/update_user_settings stores a json.dumps string in the hash
+# `_user_settings` with the field `<doctype>::<frappe.session.user>`. The DocType key is unique per run (`save` does not
+# validate the DocType), so both sides start from empty settings without depending on the content of their own Redis.
 #
-# Skenario ini dan read/state/user_settings_perm memakai DocType yang sama per run: setelan user_limited tidak
-# boleh terlihat oleh user_perm (field per user), dan setelan satu DocType tidak terlihat di DocType lain.
+# This scenario and read/state/user_settings_perm use the same DocTypes per run: the settings of user_limited must not
+# be visible to user_perm (field per user), and the settings of one DocType are not visible in another DocType.
 name: read/state/user_settings_limited
 as: user_limited@example.com
 milestone: M2
@@ -13,14 +13,14 @@ headers:
   X-Frappe-CMD: ""
   X-Requested-With: XMLHttpRequest
 steps:
-  - name: get awal "{}" (hget None -> __UserSettings kosong)
+  - name: initial get "{}" (hget None -> empty __UserSettings)
     request:
       method: GET
       path: /api/method/frappe.model.utils.user_settings.get
       query: { doctype: "e2e-difftest-state-${run_id}" }
     expect_same: [status, headers.content-type, body, raw]
 
-  - name: save setelan List user_limited
+  - name: save List settings of user_limited
     request:
       method: POST
       path: /api/method/frappe.model.utils.user_settings.save
@@ -33,21 +33,21 @@ steps:
           List: { filters: [[KT Simple, status, "=", Open, false]], sort_by: modified, sort_order: asc }
     expect_same: [status, headers.content-type, body, raw]
 
-  - name: get mengembalikan setelan tersimpan (json.dumps)
+  - name: get returns the saved settings (json.dumps)
     request:
       method: GET
       path: /api/method/frappe.model.utils.user_settings.get
       query: { doctype: "e2e-difftest-state-${run_id}" }
     expect_same: [status, body, raw]
 
-  - name: DocType lain tetap kosong
+  - name: another DocType stays empty
     request:
       method: GET
       path: /api/method/frappe.model.utils.user_settings.get
       query: { doctype: "e2e-difftest-state-${run_id}-b" }
     expect_same: [status, body, raw]
 
-  - name: save kedua merge dangkal (key lama tetap, urutan sisip)
+  - name: second save is a shallow merge (old keys stay, insertion order)
     request:
       method: POST
       path: /api/method/frappe.model.utils.user_settings.save
@@ -57,14 +57,14 @@ steps:
         user_settings: { last_view: Report, Report: { fields: [[name, KT Simple]], page_length: 50 } }
     expect_same: [status, body, raw]
 
-  - name: get setelah merge
+  - name: get after the merge
     request:
       method: GET
       path: /api/method/frappe.model.utils.user_settings.get
       query: { doctype: "e2e-difftest-state-${run_id}" }
     expect_same: [status, body, raw]
 
-  - name: save null menimpa nilai (dict.update)
+  - name: save null overwrites the value (dict.update)
     request:
       method: POST
       path: /api/method/frappe.model.utils.user_settings.save
@@ -74,7 +74,7 @@ steps:
         user_settings: { Report: null }
     expect_same: [status, body, raw]
 
-  - name: get akhir
+  - name: final get
     request:
       method: GET
       path: /api/method/frappe.model.utils.user_settings.get

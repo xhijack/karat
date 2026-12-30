@@ -1,6 +1,6 @@
-//! `frappe/desk/search.py:search_widget` (FR-DESK-5, S8 W1/W2): jalur query kustom, jalur SQL (`or_filters`
-//! duplikat, `enabled`/`disabled`, `show_title_field_in_link`, relevansi `LOCATE` dengan needle ber-escape), dan
-//! jalur `translated_doctype` (`page_translated`).
+//! `frappe/desk/search.py:search_widget` (FR-DESK-5, S8 W1/W2): the custom query path, the SQL path (duplicate
+//! `or_filters`, `enabled`/`disabled`, `show_title_field_in_link`, `LOCATE` relevance with an escaped needle), and
+//! the `translated_doctype` path (`page_translated`).
 
 use super::pyfn::{self, Cell};
 use super::queries::{self, QueryCall, Resolved};
@@ -8,8 +8,9 @@ use super::translate::Translator;
 use karat_core::{Ctx, DocMeta, ExcType, FrappeError, FrappeResult, Value};
 use karat_db::query::{QueryOutput, py};
 use serde_json::{Map, Value as Json};
+use std::collections::HashSet;
 
-/// Hasil `search_widget`: list baris (`as_list`) atau list dict (`as_dict`).
+/// The `search_widget` result: a list of rows (`as_list`) or a list of dicts (`as_dict`).
 #[derive(Debug, Clone, PartialEq)]
 pub enum Rows {
     Lists(Vec<Vec<Cell>>),
@@ -28,7 +29,7 @@ impl Rows {
         self.len() == 0
     }
 
-    /// Nilai JSON respons.
+    /// The JSON value for the response.
     pub fn to_json(&self) -> Json {
         match self {
             Rows::Lists(rows) => Json::Array(
@@ -50,7 +51,7 @@ impl Rows {
         }
     }
 
-    /// `x[0]` (baris list) atau `x.name` (baris dict) sebagai teks `cstr`.
+    /// `x[0]` (list row) or `x.name` (dict row) as `cstr` text.
     fn names(&self) -> Vec<String> {
         match self {
             Rows::Lists(rows) => rows
@@ -70,7 +71,7 @@ impl Rows {
     }
 }
 
-/// Argumen `search_widget` setelah validasi tipe.
+/// The `search_widget` arguments after type validation.
 #[derive(Debug, Clone, Default)]
 pub struct SearchArgs {
     pub doctype: String,
@@ -90,13 +91,21 @@ pub struct SearchArgs {
     pub keep_order: bool,
 }
 
-/// Hasil `search_widget`: baris, atau halaman HTML 404 sudah dipasang (`respond_as_web_page`, `return []`).
+/// The `search_widget` result: rows, or the HTML 404 page has already been set (`respond_as_web_page`,
+/// `return []`).
 pub enum Outcome {
     Rows(Rows),
     NotFoundPage,
 }
 
-/// Field Desk yang dicari dengan `like` (`search.py` 266-276).
+/// Errors of `query` that are answered with the 404 page (`search_widget` 219).
+const NOT_FOUND: [ExcType; 3] = [
+    ExcType::PermissionError,
+    ExcType::AppNotInstalledError,
+    ExcType::ImportError,
+];
+
+/// Desk fields that are searched with `like` (`search.py` 266-276).
 const SEARCHABLE_FIELDTYPES: [&str; 9] = [
     "Autocomplete",
     "Data",
@@ -109,11 +118,11 @@ const SEARCHABLE_FIELDTYPES: [&str; 9] = [
     "Text Editor",
 ];
 
-/// Fieldtype yang kolomnya `decimal(21,9)` (mysqlclient: `Decimal`).
+/// Fieldtypes whose column is `decimal(21,9)` (mysqlclient: `Decimal`).
 const DECIMAL_FIELDTYPES: [&str; 3] = ["Float", "Currency", "Percent"];
 
-/// `SPECIAL_CHAR_PATTERN = re.compile(r"[\W]", flags=re.UNICODE)` (`frappe/database/schema.py`): karakter bukan
-/// `str.isalnum()` dan bukan `_`.
+/// `SPECIAL_CHAR_PATTERN = re.compile(r"[\W]", flags=re.UNICODE)` (`frappe/database/schema.py`): characters that
+/// are not `str.isalnum()` and not `_`.
 fn has_special_char(s: &str) -> bool {
     s.chars().any(|c| !(c == '_' || c.is_alphanumeric()))
 }
@@ -132,8 +141,8 @@ pub fn sanitize_searchfield(ctx: &mut Ctx, searchfield: &str) -> FrappeResult<()
     Ok(())
 }
 
-/// `page_translated(values, txt, as_dict, start, page_length)`: `filter_translated` (teks `cstr(value)` dan
-/// `_(cstr(value))`), urutkan `relevance_sorter`, potong.
+/// `page_translated(values, txt, as_dict, start, page_length)`: `filter_translated` (the texts `cstr(value)` and
+/// `_(cstr(value))`), sort with `relevance_sorter`, slice.
 fn page_translated(rows: Rows, txt: &str, start: i64, page_length: i64, tr: &Translator) -> Rows {
     let re = pyfn::TranslatedMatcher::new(txt);
     let matches = |cells: &mut dyn Iterator<Item = &Cell>| {
@@ -172,9 +181,9 @@ fn page_translated(rows: Rows, txt: &str, start: i64, page_length: i64, tr: &Tra
     }
 }
 
-/// Kamus `_()` dimuat hanya bila hasilnya bisa terlihat (minimal `min_rows` baris): `filter_translated` atas list
-/// kosong tidak memanggil `_()`, dan `sorted` atas kurang dari dua baris tidak mengubah urutan (kunci tetap dihitung
-/// CPython, tetapi tanpa efek). D-4 S-DESK-07 (bahasa selain `en`) jadi hanya muncul bila respons bisa berbeda.
+/// The `_()` dictionary is loaded only if its result can be visible (at least `min_rows` rows): `filter_translated`
+/// on an empty list does not call `_()`, and `sorted` on fewer than two rows does not change the order (CPython
+/// still computes the key, but without effect).
 async fn translator_for(ctx: &mut Ctx, rows: &Rows, min_rows: usize) -> FrappeResult<Translator> {
     if rows.len() < min_rows {
         return Ok(Translator::identity());
@@ -182,7 +191,7 @@ async fn translator_for(ctx: &mut Ctx, rows: &Rows, min_rows: usize) -> FrappeRe
     Translator::load(ctx, "search_widget").await
 }
 
-/// `page_translated` dengan kamus `_()` dimuat bila ada baris.
+/// `page_translated` with the `_()` dictionary loaded if there are rows.
 async fn page_translated_ctx(
     ctx: &mut Ctx,
     rows: Rows,
@@ -216,7 +225,7 @@ fn reorder<T>(rows: &mut Vec<T>, order: &[usize]) {
     }
 }
 
-/// Nama kolom sumber untuk satu item `fields` (`"title as label"`, `` `tabX`.`f` ``).
+/// The source column name of one `fields` item (`"title as label"`, `` `tabX`.`f` ``).
 fn source_fieldname(field: &str) -> String {
     let lower = field.to_ascii_lowercase();
     let base = match lower.find(" as ") {
@@ -227,7 +236,7 @@ fn source_fieldname(field: &str) -> String {
     base.trim_matches('`').to_owned()
 }
 
-/// Penanda kolom desimal per posisi `fields`.
+/// Decimal column flags per `fields` position.
 fn decimal_columns(meta: &DocMeta, fields: &[Json]) -> Vec<bool> {
     fields
         .iter()
@@ -240,7 +249,7 @@ fn decimal_columns(meta: &DocMeta, fields: &[Json]) -> Vec<bool> {
         .collect()
 }
 
-/// `QueryOutput` `frappe.get_list` menjadi [`Rows`] dengan penanda desimal.
+/// The `QueryOutput` of `frappe.get_list` becomes [`Rows`] with decimal flags.
 fn to_rows(out: QueryOutput, meta: &DocMeta, fields: &[Json]) -> Rows {
     let flags = decimal_columns(meta, fields);
     let cell = |i: usize, v: Value| Cell {
@@ -269,8 +278,8 @@ fn to_rows(out: QueryOutput, meta: &DocMeta, fields: &[Json]) -> Rows {
     }
 }
 
-/// `json.loads(filter_fields)` lalu `list(set(fields + ...))` dan `f.strip()` per item. Urutan `set` Python
-/// bergantung `PYTHONHASHSEED` per proses; Karat memakai urutan sisip tanpa duplikat.
+/// `json.loads(filter_fields)`, then `list(set(fields + ...))` and `f.strip()` per item. Python `set` order
+/// depends on `PYTHONHASHSEED` per process; Karat uses insertion order without duplicates.
 fn merge_filter_fields(fields: Vec<String>, filter_fields: &str) -> FrappeResult<Vec<String>> {
     let loaded = karat_meta::user_settings::json_loads_stdlib(filter_fields)?;
     let Json::Array(extra) = loaded else {
@@ -282,6 +291,7 @@ fn merge_filter_fields(fields: Vec<String>, filter_fields: &str) -> FrappeResult
             ),
         ));
     };
+    let mut seen: HashSet<String> = fields.iter().cloned().collect();
     let mut out = fields;
     for v in &extra {
         if let Json::Array(_) | Json::Object(_) = v {
@@ -298,7 +308,7 @@ fn merge_filter_fields(fields: Vec<String>, filter_fields: &str) -> FrappeResult
                 format!("'{}' object has no attribute 'strip'", py::type_name(&v)),
             ));
         };
-        if !out.contains(&s) {
+        if seen.insert(s.clone()) {
             out.push(s);
         }
     }
@@ -335,7 +345,7 @@ pub async fn search_widget(ctx: &mut Ctx, args: SearchArgs) -> FrappeResult<Outc
                     super::ignore_perm::validate_ignore_user_permissions(ctx, rd, lf, &doctype)
                         .await?;
             }
-            // `frappe.logger().error(...)`: flag dibuang diam-diam.
+            // `frappe.logger().error(...)`: the flag is dropped silently.
             _ => {
                 tracing::error!(
                     "setting ignore_user_permissions=True requires reference_doctype and link_fieldname to be \
@@ -414,13 +424,22 @@ pub async fn search_widget(ctx: &mut Ctx, args: SearchArgs) -> FrappeResult<Outc
             link_fieldname,
             ignore_user_permissions_for_doctype: ignore_user_permissions.then(|| doctype.clone()),
         };
-        let values = match queries::resolve(ctx, &query).await? {
-            Resolved::Port(f) => f(ctx, call).await?,
-            Resolved::Call(path) => queries::call_registered(ctx, &path, call).await?,
-            Resolved::NotFound(err) => {
-                if ctx.site.config.truthy("developer_mode") {
-                    return Err(err);
-                }
+        let result = match queries::resolve(ctx, &query).await? {
+            Resolved::Port(f) => f(ctx, call).await,
+            Resolved::Call(path) => queries::call_registered(ctx, &path, call).await,
+            Resolved::NotFound(err) => Err(err),
+        };
+        // The `except` at 219-229 wraps `get_attr`, `is_whitelisted`, and the call of the query.
+        let values = match result {
+            Ok(values) => values,
+            Err(err)
+                if err.uncaught
+                    || !NOT_FOUND.iter().any(|exc| err.exc.is_a(*exc))
+                    || ctx.site.config.truthy("developer_mode") =>
+            {
+                return Err(err);
+            }
+            Err(_) => {
                 karat_http::response::respond_as_web_page(
                     ctx,
                     "Invalid Method",
@@ -446,13 +465,14 @@ pub async fn search_widget(ctx: &mut Ctx, args: SearchArgs) -> FrappeResult<Outc
     let translated = meta.truthy("translated_doctype");
 
     let mut include_disabled = false;
-    // Filter bukan dict/list (mis. `json.loads("5")`) diteruskan apa adanya ke `frappe.get_list` (`name = <nilai>`,
-    // float `ValueError`); `filters.append` (`for_link_validation`, `enabled`/`disabled`) gagal seperti Python.
+    // A filter that is not a dict/list (e.g. `json.loads("5")`) is passed on as it is to `frappe.get_list`
+    // (`name = <value>`, float `ValueError`); `filters.append` (`for_link_validation`, `enabled`/`disabled`) fails as
+    // in Python.
     let mut scalar_filters: Option<Json> = None;
     let mut filter_list: Vec<Json> = match filters {
         Json::Object(mut m) => {
             if let Some(v) = m.shift_remove("include_disabled") {
-                // `filters["include_disabled"] == 1` (True juga == 1).
+                // `filters["include_disabled"] == 1` (True is also == 1).
                 include_disabled = match &v {
                     Json::Bool(b) => *b,
                     Json::Number(n) => n.as_f64() == Some(1.0),
@@ -625,7 +645,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn karakter_khusus_searchfield() {
+    fn searchfield_special_characters() {
         assert!(!has_special_char("title"));
         assert!(!has_special_char("judul_1"));
         assert!(!has_special_char("ñame"));
@@ -636,7 +656,7 @@ mod tests {
     }
 
     #[test]
-    fn kolom_sumber() {
+    fn source_columns() {
         assert_eq!(source_fieldname("title as label"), "title");
         assert_eq!(source_fieldname("`tabKT Simple`.`qty`"), "qty");
         assert_eq!(source_fieldname("qty AS q"), "qty");
@@ -644,7 +664,7 @@ mod tests {
     }
 
     #[test]
-    fn gabung_filter_fields() {
+    fn merging_filter_fields() {
         let base = vec!["name".to_owned(), "title".to_owned()];
         assert_eq!(
             merge_filter_fields(base.clone(), r#"["status", "name"]"#).unwrap(),
@@ -663,7 +683,7 @@ mod tests {
     }
 
     #[test]
-    fn urut_relevansi_baris() {
+    fn row_relevance_order() {
         let mk = |n: &str| vec![Cell::plain(Value::Str(n.into()))];
         let mut rows = Rows::Lists(vec![mk("b-alpha"), mk("alpha-2"), mk("Alpha-1"), mk("c")]);
         sort_rows(&mut rows, "alpha", &Translator::identity());
@@ -671,7 +691,7 @@ mod tests {
     }
 
     #[test]
-    fn halaman_terjemahan() {
+    fn translated_pages() {
         let mk = |n: &str| vec![Cell::plain(Value::Str(n.into()))];
         let rows = Rows::Lists(vec![
             mk("System Manager"),
@@ -682,7 +702,7 @@ mod tests {
         ]);
         let out = page_translated(rows, "user", 1, 2, &Translator::identity());
         assert_eq!(out.names(), vec!["Desk User", "KT User"]);
-        // Teks `_(value)` ikut dicocokkan dan menjadi kunci urut (`İ` setara `i` di `re` Python).
+        // The `_(value)` text is matched too and becomes the sort key (`İ` equals `i` in Python `re`).
         let tr = Translator::from_pairs(&[("Virgin Islands, British", "British Virgin Islands")]);
         let rows = Rows::Lists(vec![
             mk("Cayman Islands"),
@@ -697,5 +717,20 @@ mod tests {
         let rows = Rows::Lists(vec![mk("Cayman Islands"), mk("Virgin Islands, British")]);
         let out = page_translated(rows, "british", 0, 10, &tr);
         assert_eq!(out.names(), vec!["Virgin Islands, British"]);
+    }
+
+    /// Linear merge: insertion order, no duplicates, for long lists.
+    #[test]
+    fn long_filter_fields() {
+        let extra: Vec<String> = (0..100_000)
+            .chain(0..100_000)
+            .map(|i| format!("f{i}"))
+            .collect();
+        let text = serde_json::to_string(&extra).unwrap();
+        let start = std::time::Instant::now();
+        let got = merge_filter_fields(vec!["name".into(), "f7".into()], &text).unwrap();
+        assert!(start.elapsed().as_secs() < 10, "{:?}", start.elapsed());
+        assert_eq!(got.len(), 100_001);
+        assert_eq!(got[..4], ["name", "f7", "f0", "f1"]);
     }
 }

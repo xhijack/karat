@@ -1,6 +1,6 @@
 //! `GET /website_script.js` (www §2.7, §3.5): `www/website_script.py:get_context` + template
-//! `www/website_script.js`. Respons `public,max-age=300,...` (tanpa cookie) bila Website Settings, Website
-//! Script, dan Website Theme aktif tidak diubah dalam 10 menit terakhir.
+//! `www/website_script.js`. The response is `public,max-age=300,...` (no cookies) when Website Settings, Website
+//! Script, and the active Website Theme were not changed in the last 10 minutes.
 
 use super::env::WwwEnv;
 use super::page::Page;
@@ -14,14 +14,14 @@ use time::{Duration, PrimitiveDateTime};
 /// `website_script.py:cache_headers`.
 pub const CACHE_HEADERS: &str = "public,max-age=300,stale-while-revalidate=10800";
 
-/// `not_modified_recently(timestamp)`: `now_datetime() - 10 menit > get_datetime(timestamp)`. Timestamp kosong
-/// berarti `get_datetime(None) == now_datetime()`, jadi tidak pernah "lama".
+/// `not_modified_recently(timestamp)`: `now_datetime() - 10 minutes > get_datetime(timestamp)`. An empty timestamp
+/// means `get_datetime(None) == now_datetime()`, so it is never "old".
 pub fn not_modified_recently(modified: Option<&str>, now: PrimitiveDateTime) -> bool {
     let ten_minutes_ago = now - Duration::minutes(10);
     let modified = match modified.filter(|s| !s.is_empty()) {
         Some(s) => match karat_auth::session::parse_datetime(s).or_else(|| parse_date(s)) {
             Some(dt) => dt,
-            // Bentuk lain tidak dikenal: anggap baru diubah (tanpa cache publik, aman).
+            // Any other shape is unknown: treat it as just changed (no public cache, safe).
             None => return false,
         },
         None => now,
@@ -29,7 +29,7 @@ pub fn not_modified_recently(modified: Option<&str>, now: PrimitiveDateTime) -> 
     ten_minutes_ago > modified
 }
 
-/// `get_datetime("YYYY-MM-DD")` -> tengah malam.
+/// `get_datetime("YYYY-MM-DD")` -> midnight.
 fn parse_date(s: &str) -> Option<PrimitiveDateTime> {
     let mut parts = s.trim().split('-');
     let (y, m, d) = (parts.next()?, parts.next()?, parts.next()?);
@@ -45,7 +45,7 @@ fn parse_date(s: &str) -> Option<PrimitiveDateTime> {
 pub async fn render(ctx: &mut Ctx, endpoint: &str) -> FrappeResult<Page> {
     let www = WwwEnv::for_ctx(ctx).await?;
     let hooks = karat_sdk::hooks::site_hooks(&ctx.site, &mut ctx.db).await?;
-    // get_website_settings() juga membangun boot web; template ini tidak memakainya.
+    // get_website_settings() also builds the web boot; this template does not use it.
     let mut c = settings::website_context(ctx, &hooks, &www.manifest, false).await?;
     if let Some(Json::Object(extra)) = ctx.site.config.get("website_context") {
         for (k, v) in extra {
@@ -125,7 +125,7 @@ mod tests {
     use time::macros::datetime;
 
     #[test]
-    fn heuristik_sepuluh_menit() {
+    fn ten_minute_heuristic() {
         let now = datetime!(2026-12-07 13:00:00);
         assert!(not_modified_recently(
             Some("2026-12-07 07:49:40.062795"),

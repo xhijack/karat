@@ -1,0 +1,132 @@
+# Lists and form of the virtual DocTypes RQ Job and RQ Worker (K-M7-5, S-QUERY-03 a): `desk/reportview.py:get`,
+# `get_list`, `get_count`, `get_sidebar_stats`, `core/doctype/rq_job/rq_job.py`. The two servers have different jobs, so
+# only answers that do not depend on the jobs are compared: filters without a match, errors, permissions, and a job that
+# does not exist. The rows are tested in `crates/karat-cli/tests/m7_rq_job_db.rs`. Read-only: no job is stopped or
+# deleted.
+name: desk/rq_job_and_worker
+as: Administrator
+milestone: M7
+headers:
+  Accept: application/json
+steps:
+  - name: list without a match
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get
+      query:
+        doctype: RQ Job
+        fields: '["`tabRQ Job`.`name`","`tabRQ Job`.`job_name`","`tabRQ Job`.`status`"]'
+        filters: '[["RQ Job","queue","=","none"]]'
+        order_by: "`tabRQ Job`.`creation` desc"
+        start: "0"
+        page_length: "20"
+        with_link_titles: "1"
+    expect_same: [status, headers.content-type, headers.cache-control, body]
+
+  - name: count without a match, by job name
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get_count
+      query: { doctype: RQ Job, filters: '[["RQ Job","job_name","like","%no such job%"]]', fields: "[]", limit: "1001" }
+    expect_same: [status, headers.content-type, headers.cache-control, body]
+
+  - name: count without a match, by name and status
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get_count
+      query: { doctype: RQ Job, filters: '[["RQ Job","name","=","none"],["RQ Job","status","in",["queued","failed"]]]' }
+    expect_same: [status, body]
+
+  - name: a page of zero rows
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get_list
+      query: { doctype: RQ Job, page_length: "0" }
+    expect_same: [status, body]
+
+  - name: a filter without its DocType
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get_count
+      query: { doctype: RQ Job, filters: '[["status","=","finished"]]' }
+    expect_same: [status, body.exc_type, body.exception]
+
+  - name: an unknown field
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get_list
+      query: { doctype: RQ Job, fields: '["bogus"]' }
+    expect_same: [status, body.exc_type, body.exception]
+
+  - name: sidebar stats
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get_sidebar_stats
+      query: { doctype: RQ Job, stats: '["_user_tags"]', filters: "[]" }
+    expect_same: [status, body]
+
+  - name: System Manager
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get
+      query: { doctype: RQ Job, filters: '[["RQ Job","queue","=","none"]]' }
+      headers: { Authorization: "token ktsysmgrkey0001:ktsysmgrsec0001", Cookie: "sid=Guest" }
+    expect_same: [status, body]
+
+  - name: list without the role
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get
+      query: { doctype: RQ Job }
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "sid=Guest" }
+    expect_same: [status, body.exc_type, body._server_messages, body._error_message]
+
+  - name: count without the role
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get_count
+      query: { doctype: RQ Job }
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "sid=Guest" }
+    expect_same: [status, body.exc_type, body._server_messages, body._error_message]
+
+  - name: form of a job that does not exist
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      query: { doctype: RQ Job, name: none }
+    expect_same: [status, body]
+
+  - name: form of a worker that does not exist
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      query: { doctype: RQ Worker, name: none }
+    expect_same: [status, body]
+
+  - name: form without the role
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      query: { doctype: RQ Job, name: none }
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "sid=Guest" }
+    expect_same: [status, body.exc_type, body._server_messages]
+
+  - name: stop a job that does not exist
+    request:
+      method: POST
+      path: /api/method/frappe.core.doctype.rq_job.rq_job.stop_job
+      json: { job_id: none }
+    expect_same: [status, body.exc_type, body.exception]
+
+  - name: stop without a job id
+    request:
+      method: POST
+      path: /api/method/frappe.core.doctype.rq_job.rq_job.stop_job
+    expect_same: [status, body.exc_type]
+
+  - name: remove failed jobs without the role
+    request:
+      method: POST
+      path: /api/method/frappe.core.doctype.rq_job.rq_job.remove_failed_jobs
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "sid=Guest" }
+    expect_same: [status, body.exc_type, body._server_messages]

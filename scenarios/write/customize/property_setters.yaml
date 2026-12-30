@@ -1,9 +1,10 @@
-# Property Setter atas field standar lewat Customize Form (plan.md 3.2 S16): `set_property_setters_for_docfield`
-# (perbandingan `(df.get(prop) or "") != (meta_df.get(prop) or "")`, `allow_property_change`: `length` naik ->
-# `update_db` MODIFY varchar(200)), `make_property_setter` per properti (`frappe/__init__.py:make_property_setter`,
-# `property_setter.py: PropertySetter.validate`/`on_update`), Permission Log Property Setter hanya untuk
-# `permlevel`/`ignore_user_permissions` (`get_permission_log_options`), `field_order` (`set_property_setter_for_field_order`),
-# simpan kedua yang mengembalikan nilai standar, lalu urutan standar (`delete_property_setter field_order`). Dokumen baru memakai default Property Setter.
+# Property Setters on standard fields through Customize Form (plan.md 3.2 S16): `set_property_setters_for_docfield`
+# (comparison `(df.get(prop) or "") != (meta_df.get(prop) or "")`, `allow_property_change`: `length` up -> `update_db`
+# MODIFY varchar(200)), `make_property_setter` per property (`frappe/__init__.py:make_property_setter`,
+# `property_setter.py: PropertySetter.validate`/`on_update`), Permission Log of a Property Setter only for
+# `permlevel`/`ignore_user_permissions` (`get_permission_log_options`), `field_order`
+# (`set_property_setter_for_field_order`), a second save that restores the standard values, then the standard order
+# (`delete_property_setter field_order`). A new document uses the Property Setter default.
 name: write/customize/property_setters
 as: Administrator
 milestone: M5
@@ -13,7 +14,7 @@ db_diff: auto
 vars:
   t: "e2e-${uniq}-ps"
 steps:
-  - name: save_customization Property Setter field standar
+  - name: save_customization Property Setter on standard fields
     request:
       method: POST
       path: /api/method/run_doc_method
@@ -40,13 +41,13 @@ steps:
       - { table: tabProperty Setter, where: "doc_type = 'KT Customize'" }
       - { table: tabPermission Log, where: "for_document = 'KT Customize'" }
 
-  - name: getdoctype KT Customize sesudah Property Setter
+  - name: getdoctype KT Customize after the Property Setters
     request:
       method: GET
       path: "/api/method/frappe.desk.form.load.getdoctype?doctype=KT%20Customize"
     expect_same: [status, body]
 
-  - name: dokumen baru memakai default Property Setter
+  - name: new document uses the Property Setter defaults
     request:
       method: POST
       path: "/api/resource/KT Customize"
@@ -57,7 +58,7 @@ steps:
     db_check:
       - { table: tabKT Customize, where: "name = '${n}'" }
 
-  - name: code wajib sesudah Property Setter reqd
+  - name: code is required after the reqd Property Setter
     request:
       method: POST
       path: "/api/resource/KT Customize"
@@ -65,7 +66,7 @@ steps:
       json: { title: "${t}-2" }
     expect_same: [status, body]
 
-  - name: save_customization kembalikan sebagian nilai standar
+  - name: save_customization restores some standard values
     request:
       method: POST
       path: /api/method/run_doc_method
@@ -92,7 +93,7 @@ steps:
       - { table: tabProperty Setter, where: "doc_type = 'KT Customize'" }
       - { table: tabPermission Log, where: "for_document = 'KT Customize'" }
 
-  - name: save_customization urutan standar (field_order dihapus)
+  - name: save_customization standard order (field_order deleted)
     request:
       method: POST
       path: /api/method/run_doc_method
@@ -119,7 +120,7 @@ steps:
       - { table: tabProperty Setter, where: "doc_type = 'KT Customize'" }
       - { table: tabPermission Log, where: "for_document = 'KT Customize'" }
 
-  - name: getdoctype KT Customize sesudah urutan standar
+  - name: getdoctype KT Customize after the standard order
     request:
       method: GET
       path: "/api/method/frappe.desk.form.load.getdoctype?doctype=KT%20Customize"

@@ -1,6 +1,6 @@
-# Guest di /api/v2: list (403 dengan pesan tertaut exc id), meta (only_for("All") -> PermissionError tanpa pesan),
-# count, baca, copy, discovery (only_for Desk User), method tidak di-whitelist untuk Guest, ping/login tanpa cek,
-# get_time_zone allow_guest.
+# Guest on /api/v2: list (403 with a message linked by exc id), meta (only_for("All") -> PermissionError without a
+# message), count, read, copy, discovery (only_for Desk User), methods not whitelisted for Guest, ping/login without a
+# check, get_time_zone allow_guest.
 name: read/guest/rest_v2
 milestone: M2
 headers:
@@ -10,7 +10,7 @@ steps:
     request: { method: GET, path: /api/v2/document/KT%20Simple }
     expect_same: [status, raw]
 
-  - name: meta 403 tanpa pesan
+  - name: meta 403 without a message
     request: { method: GET, path: /api/v2/doctype/KT%20Simple/meta }
     expect_same: [status, raw]
 
@@ -18,15 +18,15 @@ steps:
     request: { method: GET, path: /api/v2/doctype/KT%20Simple/count }
     expect_same: [status, raw]
 
-  - name: baca 403
+  - name: read 403
     request: { method: GET, path: /api/v2/document/KT%20Simple/kt-simple-seed-1 }
     expect_same: [status, raw]
 
-  - name: copy dokumen tidak ada 403
+  - name: copy document does not exist 403
     request: { method: GET, path: /api/v2/document/KT%20Simple/nope-x/copy }
     expect_same: [status, raw]
 
-  - name: discovery 403 tanpa pesan
+  - name: discovery 403 without a message
     request: { method: GET, path: /api/v2/discovery }
     expect_same: [status, raw]
 
@@ -34,7 +34,7 @@ steps:
     request: { method: GET, path: /api/v2/discovery/method/frappe.ping }
     expect_same: [status, raw]
 
-  - name: method tidak di-whitelist untuk Guest
+  - name: method not whitelisted for Guest
     request: { method: GET, path: /api/v2/method/frappe.client.get_list, query: { doctype: KT Simple } }
     expect_same: [status, raw]
 
@@ -50,6 +50,6 @@ steps:
     request: { method: GET, path: /api/v2/method/frappe.client.get_time_zone }
     expect_same: [status, raw]
 
-  - name: DocType tak dikenal method 404
+  - name: unknown DocType method 404
     request: { method: GET, path: /api/v2/method/Nope%20DT/x }
     expect_same: [status, raw]

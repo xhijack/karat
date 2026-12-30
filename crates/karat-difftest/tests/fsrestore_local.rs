@@ -1,5 +1,5 @@
-//! Pemulihan berkas sisi Karat (H3, docs/m4/plan.md tahap S2): `fsrestore::reset_files` dengan `tar` lokal dan
-//! `fsrestore::manifest`. Tanpa oracle, tanpa DB; direktori sementara di `std::env::temp_dir()`.
+//! Restore of files on the Karat side (H3, docs/m4/plan.md stage S2): `fsrestore::reset_files` with the local `tar`
+//! and `fsrestore::manifest`. No oracle, no DB; a temporary directory in `std::env::temp_dir()`.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -25,7 +25,7 @@ fn write(p: &Path, body: &[u8]) {
     std::fs::write(p, body).unwrap();
 }
 
-/// Tar deterministik seperti `scripts/snapshot.sh` dari direktori `src` (berisi public/ dan private/).
+/// Deterministic tar like `scripts/snapshot.sh` from directory `src` (holds public/ and private/).
 fn make_tar(src: &Path, out: &Path) {
     let st = Command::new("tar")
         .args([
@@ -47,9 +47,9 @@ fn make_tar(src: &Path, out: &Path) {
 }
 
 #[test]
-fn reset_mengosongkan_lalu_mengekstrak_snapshot() {
+fn reset_empties_then_extracts_snapshot() {
     let base = temp_dir("local");
-    // Sumber snapshot berkas.
+    // Source of the file snapshot.
     let src = base.join("src");
     write(&src.join("public/files/kt4-public.txt"), b"publik\n");
     write(&src.join("private/files/kt4-private.txt"), b"privat\n");
@@ -60,10 +60,10 @@ fn reset_mengosongkan_lalu_mengekstrak_snapshot() {
     write(&src.join("private/files/.temp-sisa.txt"), b"temp");
     let tar = base.join("files.tar");
     make_tar(&src, &tar);
-    // 2 dir induk + 2 dir files + 1 subdir + 3 berkas (.temp-* dikecualikan).
+    // 2 parent dirs + 2 files dirs + 1 subdir + 3 files (.temp-* is excluded).
     assert_eq!(check_tar(&tar).unwrap(), 8);
 
-    // Site Karat dengan berkas sisa uji (termasuk berkas titik dan direktori).
+    // Karat site with leftover test files (including dot files and directories).
     let site = base.join("sites/karat.localhost");
     write(&site.join("site_config.json"), b"{}");
     write(&site.join("public/files/e2e-sisa.txt"), b"sisa");
@@ -88,7 +88,7 @@ fn reset_mengosongkan_lalu_mengekstrak_snapshot() {
         b"x"
     );
 
-    // Manifest sama dengan sha256sum sumber (tanpa .temp-*), urut path.
+    // The manifest equals the sha256sum of the source (without .temp-*), in path order.
     let m = manifest(&FsSide::Local, &site).unwrap();
     let lines: Vec<&str> = m.lines().collect();
     assert_eq!(lines.len(), 3, "{m}");
@@ -105,7 +105,7 @@ fn reset_mengosongkan_lalu_mengekstrak_snapshot() {
         .unwrap();
     assert_eq!(lines[2], String::from_utf8(want.stdout).unwrap().trim());
 
-    // Berkas temp baru diabaikan manifest; reset tanpa tar mengosongkan saja.
+    // New temp files are ignored by the manifest; a reset without a tar only empties.
     write(&site.join("public/files/.temp-x"), b"t");
     assert_eq!(manifest(&FsSide::Local, &site).unwrap(), m);
     let r = reset_files(&FsSide::Local, &site, None).unwrap();
@@ -122,16 +122,16 @@ fn reset_mengosongkan_lalu_mengekstrak_snapshot() {
 }
 
 #[test]
-fn reset_menolak_bukan_site_dan_tar_berbahaya() {
+fn reset_rejects_non_site_and_unsafe_tar() {
     let base = temp_dir("tolak");
-    // Direktori tanpa site_config.json tidak dikosongkan.
-    let notsite = base.join("bukan-site");
+    // A directory without site_config.json is not emptied.
+    let notsite = base.join("not-a-site");
     write(&notsite.join("public/files/a.txt"), b"a");
     let e = reset_files(&FsSide::Local, &notsite, None).unwrap_err();
-    assert!(e.contains("bukan direktori site"), "{e}");
+    assert!(e.contains("not a site directory"), "{e}");
     assert!(notsite.join("public/files/a.txt").exists());
 
-    // Tar dengan anggota di luar public/files dan private/files ditolak sebelum apa pun dihapus.
+    // A tar with members outside public/files and private/files is rejected before anything is deleted.
     let site = base.join("site");
     write(&site.join("site_config.json"), b"{}");
     write(&site.join("public/files/tetap.txt"), b"t");
@@ -148,11 +148,11 @@ fn reset_menolak_bukan_site_dan_tar_berbahaya() {
         .unwrap();
     assert!(st.success());
     let e = reset_files(&FsSide::Local, &site, Some(&tar)).unwrap_err();
-    assert!(e.contains("di luar public/files"), "{e}");
+    assert!(e.contains("outside public/files"), "{e}");
     assert!(site.join("public/files/tetap.txt").exists());
     assert_eq!(std::fs::read(site.join("site_config.json")).unwrap(), b"{}");
 
-    // Symlink di tar ditolak.
+    // A symlink in the tar is rejected.
     let lsrc = base.join("lsrc");
     std::fs::create_dir_all(lsrc.join("public/files")).unwrap();
     std::os::unix::fs::symlink("/etc/passwd", lsrc.join("public/files/l")).unwrap();
@@ -167,6 +167,6 @@ fn reset_menolak_bukan_site_dan_tar_berbahaya() {
         .unwrap();
     assert!(st.success());
     let e = reset_files(&FsSide::Local, &site, Some(&ltar)).unwrap_err();
-    assert!(e.contains("bukan berkas biasa"), "{e}");
+    assert!(e.contains("not a regular file"), "{e}");
     std::fs::remove_dir_all(&base).unwrap();
 }

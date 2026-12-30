@@ -1,16 +1,16 @@
-# Temuan review L6-03 (K22, FR-API-3; tahap S21). `frappe/client.py:insert_doc` untuk baris child memanggil
-# `parent.append(doc.parentfield, doc)`. `frappe/model/document.py:Document.append` lebih dulu menjalankan
-# `self.__dict__.get(key)`, jadi `parentfield` list/dict gagal `TypeError: cannot use 'list' as a dict key
-# (unhashable type: 'list')` sebelum `_init_child`; hanya key hashable yang bukan field Table (int/float/bool) yang
-# menjadi `AttributeError(key)` (teks `str(key)`). Semua langkah gagal sebelum `parent.save()`; KT Ref Doc bernama
-# hash (tanpa counter) dibuat lalu dihapus.
+# Review finding L6-03 (K22, FR-API-3; stage S21). `frappe/client.py:insert_doc` for a child row calls
+# `parent.append(doc.parentfield, doc)`. `frappe/model/document.py:Document.append` first runs
+# `self.__dict__.get(key)`, so a list/dict `parentfield` fails with `TypeError: cannot use 'list' as a dict key
+# (unhashable type: 'list')` before `_init_child`; only a hashable key that is not a Table field (int/float/bool)
+# becomes `AttributeError(key)` (text `str(key)`). All steps fail before `parent.save()`; a KT Ref Doc with a
+# hash name (no counter) is created and then deleted.
 name: write/client/review_insert_parentfield
 as: Administrator
 milestone: M3
 isolation: shared
 vars: { t: "e2e-${uniq}-ripf" }
 steps:
-  - name: induk KT Ref Doc
+  - name: parent KT Ref Doc
     request:
       method: POST
       path: /api/v2/document/KT Ref Doc
@@ -26,7 +26,7 @@ steps:
         doc: { doctype: KT Ref Doc Item, parenttype: KT Ref Doc, parent: "${p}", parentfield: [items], note: x }
     expect_same: [status, error_shape, body.exc_type, body.exception, body._server_messages]
 
-  - name: parentfield list teks non-ASCII (TypeError unhashable)
+  - name: parentfield is a list with non-ASCII text (TypeError unhashable)
     request:
       method: POST
       path: /api/method/frappe.client.insert
@@ -68,7 +68,7 @@ steps:
     db_check:
       - { table: tabKT Ref Doc Item, where: "parent = '${p}'" }
 
-  - name: bersihkan induk
+  - name: clean up the parent
     request: { method: DELETE, path: "/api/v2/document/KT Ref Doc/${p}" }
     expect_same: [status, body, raw]
     db_check:

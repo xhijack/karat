@@ -1,7 +1,7 @@
-//! URL absolut ke Desk: port `frappe/utils/data.py:get_url` (1967–2027), `get_host_name_from_request` (2034–2042),
-//! `url_contains_port` (2045–2051), `get_link_to_form` (2063–2074), `get_url_to_form` (2136–2149), `quoted`
-//! (2563–2568), dan `frappe/desk/utils.py:slug` (32–33). Dipakai pesan `LinkExistsError` hapus/cancel
-//! (`model/delete_doc.py:raise_link_exists_exception`) dan "Amendment Not Allowed"
+//! Absolute URLs to the Desk: port of `frappe/utils/data.py:get_url` (1967–2027), `get_host_name_from_request`
+//! (2034–2042), `url_contains_port` (2045–2051), `get_link_to_form` (2063–2074), `get_url_to_form` (2136–2149),
+//! `quoted` (2563–2568), and `frappe/desk/utils.py:slug` (32–33). Used by the delete/cancel message `LinkExistsError`
+//! (`model/delete_doc.py:raise_link_exists_exception`) and "Amendment Not Allowed"
 //! (`model/document.py:validate_amended_from`).
 
 use crate::config::SiteConfig;
@@ -9,13 +9,13 @@ use crate::ctx::Ctx;
 use crate::request::RequestHead;
 use serde_json::Value as Json;
 
-/// `frappe.desk.utils.slug(name)`: huruf kecil, spasi menjadi `-`.
+/// `frappe.desk.utils.slug(name)`: lower case, spaces become `-`.
 pub fn slug(name: &str) -> String {
     name.to_lowercase().replace(' ', "-")
 }
 
-/// `urllib.parse.quote(s, safe)`: byte UTF-8 selain huruf/angka ASCII, `_.-~`, dan karakter `safe` menjadi `%XX`
-/// (heksadesimal huruf besar).
+/// `urllib.parse.quote(s, safe)`: UTF-8 bytes other than ASCII letters/digits, `_.-~`, and the characters in `safe`
+/// become `%XX` (upper-case hexadecimal).
 pub fn quote(s: &str, safe: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for b in s.bytes() {
@@ -37,7 +37,7 @@ pub fn quoted(url: &str) -> String {
     quote(url, "~@#$&()*!+=:;,.?/'")
 }
 
-/// `bool(x)` Python untuk nilai config JSON.
+/// Python's `bool(x)` for a JSON config value.
 fn truthy(v: &Json) -> bool {
     match v {
         Json::Null => false,
@@ -49,7 +49,7 @@ fn truthy(v: &Json) -> bool {
     }
 }
 
-/// `str(x)` Python untuk nilai config (`str(port)`).
+/// Python's `str(x)` for a config value (`str(port)`).
 fn conf_text(v: &Json) -> Option<String> {
     match v {
         Json::String(s) if !s.is_empty() => Some(s.clone()),
@@ -58,8 +58,8 @@ fn conf_text(v: &Json) -> Option<String> {
     }
 }
 
-/// `get_host_name_from_request()`: `request.host` (header Host, port bawaan skema dibuang Werkzeug) dengan
-/// protokol `https://` hanya bila `X-Forwarded-Proto` persis `https`.
+/// `get_host_name_from_request()`: `request.host` (Host header, Werkzeug drops the default port of the scheme) with
+/// the protocol `https://` only if `X-Forwarded-Proto` is exactly `https`.
 fn host_name_from_request(request: &RequestHead) -> Option<String> {
     let host = request.netloc().filter(|h| !h.is_empty())?;
     let protocol = if request.header("x-forwarded-proto") == Some("https") {
@@ -70,33 +70,150 @@ fn host_name_from_request(request: &RequestHead) -> Option<String> {
     Some(format!("{protocol}{host}"))
 }
 
-/// `url_contains_port(url)`: lebih dari satu `:`.
+/// `url_contains_port(url)`: more than one `:`.
 pub fn url_contains_port(url: &str) -> bool {
     url.split(':').count() > 2
 }
 
-/// `urllib.parse.urljoin(base, uri)` untuk `uri` relatif (bukan skema/netloc): path absolut mengganti path `base`,
-/// path relatif digabung dengan direktori path `base`.
-fn urljoin(base: &str, uri: &str) -> String {
-    let (scheme, rest) = match base.split_once("://") {
-        Some((s, r)) => (format!("{s}://"), r),
-        None => (String::new(), base),
-    };
-    let (netloc, path) = match rest.find('/') {
-        Some(i) => (&rest[..i], &rest[i..]),
-        None => (rest, ""),
-    };
-    if uri.starts_with("//") {
-        return format!("{}{}", scheme.trim_end_matches("//"), uri);
+/// `urllib.parse._urlsplit`. `None` = the separator of that part is missing, so `//` differs from a URL without a
+/// netloc. Square brackets and Unicode characters in the netloc are not checked (CPython: `ValueError`).
+struct Split<'a> {
+    scheme: Option<String>,
+    netloc: Option<&'a str>,
+    path: &'a str,
+    query: Option<&'a str>,
+    fragment: Option<&'a str>,
+}
+
+impl<'a> Split<'a> {
+    fn new(url: &'a str) -> Self {
+        let (mut scheme, mut path) = (None, url);
+        if let Some((name, rest)) = url.split_once(':')
+            && name.starts_with(|c: char| c.is_ascii_alphabetic())
+            && name
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || "+-.".contains(c))
+        {
+            (scheme, path) = (Some(name.to_ascii_lowercase()), rest);
+        }
+        let mut netloc = None;
+        if let Some(rest) = path.strip_prefix("//") {
+            let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+            (netloc, path) = (Some(&rest[..end]), &rest[end..]);
+        }
+        let (path, fragment) = cut(path, '#');
+        let (path, query) = cut(path, '?');
+        Self {
+            scheme,
+            netloc,
+            path,
+            query,
+            fragment,
+        }
     }
-    if uri.starts_with('/') {
-        return format!("{scheme}{netloc}{uri}");
+
+    /// `urllib.parse._urlunsplit`.
+    fn join(&self) -> String {
+        let mut out = String::new();
+        if let Some(scheme) = &self.scheme {
+            out = format!("{scheme}:");
+        }
+        if let Some(netloc) = self.netloc {
+            out.push_str("//");
+            out.push_str(netloc);
+            if !self.path.is_empty() && !self.path.starts_with('/') {
+                out.push('/');
+            }
+        } else if self.path.starts_with("//") {
+            out.push_str("//");
+        }
+        out.push_str(self.path);
+        for (mark, part) in [('?', self.query), ('#', self.fragment)] {
+            if let Some(part) = part {
+                out.push(mark);
+                out.push_str(part);
+            }
+        }
+        out
     }
-    let dir = match path.rfind('/') {
-        Some(i) => &path[..=i],
-        None => "/",
+}
+
+fn cut(text: &str, mark: char) -> (&str, Option<&str>) {
+    match text.split_once(mark) {
+        Some((before, after)) => (before, Some(after)),
+        None => (text, None),
+    }
+}
+
+/// `urllib.parse.urljoin(base, url)`. `base` from [`url_for`] is always http or https.
+fn urljoin(base: &str, url: &str) -> String {
+    if base.is_empty() || url.is_empty() {
+        return format!("{base}{url}");
+    }
+    // `_urlsplit` drops whitespace and control characters at the start, and tabs and newlines anywhere.
+    let clean = |s: &str| {
+        s.trim_start_matches(|c| c <= ' ')
+            .replace(['\t', '\r', '\n'], "")
     };
-    format!("{scheme}{netloc}{dir}{uri}")
+    let (base_text, url_text) = (clean(base), clean(url));
+    let (base, mut out) = (Split::new(&base_text), Split::new(&url_text));
+    if out.scheme.is_none() {
+        out.scheme.clone_from(&base.scheme);
+    }
+    if out.scheme != base.scheme {
+        return url.to_owned();
+    }
+    if out.netloc.is_some_and(|netloc| !netloc.is_empty()) {
+        return out.join();
+    }
+    out.netloc = base.netloc;
+    if out.path.is_empty() {
+        out.path = base.path;
+        if out.query.is_none() {
+            out.query = base.query;
+            out.fragment = out.fragment.or(base.fragment);
+        }
+        return out.join();
+    }
+    let path = resolve_path(base.path, out.path);
+    Split { path: &path, ..out }.join()
+}
+
+/// A relative path is joined to the directory of `base`, and then `.` and `..` are resolved (RFC 3986).
+fn resolve_path(base: &str, path: &str) -> String {
+    let mut segments: Vec<&str> = Vec::new();
+    if path.starts_with('/') {
+        segments.extend(path.split('/'));
+    } else {
+        segments.extend(base.split('/'));
+        if segments.last().is_some_and(|s| !s.is_empty()) {
+            segments.pop();
+        }
+        segments.extend(path.split('/'));
+        let last = segments.len().saturating_sub(1);
+        let mut i = 0;
+        segments.retain(|s| {
+            i += 1;
+            i == 1 || i > last || !s.is_empty()
+        });
+    }
+    let mut resolved: Vec<&str> = Vec::new();
+    for segment in &segments {
+        match *segment {
+            ".." => {
+                resolved.pop();
+            }
+            "." => {}
+            segment => resolved.push(segment),
+        }
+    }
+    if matches!(segments.last(), Some(&("." | ".."))) {
+        resolved.push("");
+    }
+    match resolved.join("/") {
+        path if path.is_empty() => "/".to_owned(),
+        path => path,
+    }
 }
 
 /// `frappe.utils.get_url(uri)` (`full_address=False`, `allow_header_override=True`).
@@ -104,7 +221,26 @@ pub fn get_url(ctx: &Ctx, uri: Option<&str>) -> String {
     url_for(&ctx.site.config, &ctx.site.name, &ctx.request, uri)
 }
 
-/// Badan [`get_url`] tanpa `Ctx` (config site, nama site, request).
+/// `get_url(uri, allow_header_override=False)`: the address from the site config and the site name.
+pub fn get_site_url(ctx: &Ctx, uri: Option<&str>) -> String {
+    url_for(&ctx.site.config, &ctx.site.name, &RequestHead::none(), uri)
+}
+
+/// The site address according to the config only: the prefix of all links that are created without a request.
+pub fn config_url(conf: &SiteConfig, site: &str) -> String {
+    url_for(conf, site, &RequestHead::none(), None)
+}
+
+/// Address in emails.
+pub fn get_mail_url(ctx: &Ctx, uri: Option<&str>) -> String {
+    if ctx.is_guest() {
+        get_site_url(ctx, uri)
+    } else {
+        get_url(ctx, uri)
+    }
+}
+
+/// Body of [`get_url`] without `Ctx` (site config, site name, request).
 fn url_for(conf: &SiteConfig, site: &str, request: &RequestHead, uri: Option<&str>) -> String {
     if let Some(u) = uri
         && (u.starts_with("http://") || u.starts_with("https://"))
@@ -160,12 +296,12 @@ fn url_for(conf: &SiteConfig, site: &str, request: &RequestHead, uri: Option<&st
     }
 }
 
-/// `get_url_to_form(doctype, name)`: `/desk/{quoted(slug(doctype))}/{quote(cstr(name), safe='')}` absolut.
+/// `get_url_to_form(doctype, name)`: absolute `/desk/{quoted(slug(doctype))}/{quote(cstr(name), safe='')}`.
 pub fn get_url_to_form(ctx: &Ctx, doctype: &str, name: Option<&str>) -> String {
     get_url(ctx, Some(&form_uri(doctype, name)))
 }
 
-/// URI relatif form: `/desk/{quoted(slug(doctype))}[/{quote(name, safe='')}]`.
+/// Relative form URI: `/desk/{quoted(slug(doctype))}[/{quote(name, safe='')}]`.
 pub fn form_uri(doctype: &str, name: Option<&str>) -> String {
     match name.filter(|n| !n.is_empty()) {
         None => format!("/desk/{}", quoted(&slug(doctype))),
@@ -173,8 +309,8 @@ pub fn form_uri(doctype: &str, name: Option<&str>) -> String {
     }
 }
 
-/// `get_link_to_form(doctype, name, label)`: `<a href="{url}">{label}</a>`, label bawaan `name or _(doctype)`
-/// (`_` identitas, S-MISC-05).
+/// `get_link_to_form(doctype, name, label)`: `<a href="{url}">{label}</a>`, default label `name or _(doctype)`
+/// (`_` is the identity, S-MISC-05).
 pub fn get_link_to_form(
     ctx: &Ctx,
     doctype: &str,
@@ -208,12 +344,24 @@ mod tests {
         RequestHead::for_test("POST", "/api/method/x", headers)
     }
 
+    fn ctx(config: SiteConfig, request: RequestHead) -> Ctx {
+        let pool = sqlx::mysql::MySqlPoolOptions::new()
+            .connect_lazy_with(sqlx::mysql::MySqlConnectOptions::new().port(1));
+        let site = crate::Site::with_memory_cache("karat.test", config, pool);
+        Ctx::new(
+            std::sync::Arc::new(site),
+            request,
+            std::sync::Arc::new(crate::SystemClock),
+            std::sync::Arc::new(crate::SingleDoc::new("System Settings")),
+        )
+    }
+
     fn url(c: &SiteConfig, r: &RequestHead, uri: Option<&str>) -> String {
         url_for(c, "oracle.localhost", r, uri)
     }
 
     #[test]
-    fn slug_dan_quote() {
+    fn slug_and_quote() {
         assert_eq!(slug("KT Simple"), "kt-simple");
         assert_eq!(slug("Sales Invoice Item"), "sales-invoice-item");
         assert_eq!(quote("KT Single", ""), "KT%20Single");
@@ -223,7 +371,7 @@ mod tests {
     }
 
     #[test]
-    fn url_ke_form_memakai_host_request() {
+    fn form_url_uses_request_host() {
         let c = conf(serde_json::json!({}));
         let r = req(&[("host", "oracle.localhost")]);
         let form = |dt: &str, name: Option<&str>| url(&c, &r, Some(&form_uri(dt, name)));
@@ -254,7 +402,7 @@ mod tests {
     }
 
     #[test]
-    fn url_dari_config() {
+    fn url_from_config() {
         let h = req(&[("host", "h")]);
         let o = req(&[("host", "oracle.localhost")]);
         let c = conf(serde_json::json!({"host_name": "erp.example"}));
@@ -271,7 +419,7 @@ mod tests {
             "http://h:9000/a"
         );
         assert_eq!(url(&c, &h, Some("/a")), "http://h:8001/a");
-        // Tanpa request Host: http(s)://<site>.
+        // Without a request Host: http(s)://<site>.
         let c = conf(serde_json::json!({"ssl_certificate": "/x.pem"}));
         assert_eq!(url(&c, &req(&[]), Some("/a")), "https://oracle.localhost/a");
         assert_eq!(url(&c, &req(&[]), Some("https://x/y")), "https://x/y");
@@ -282,12 +430,60 @@ mod tests {
         assert_eq!(url(&c, &req(&[]), None), "http://oracle.localhost");
     }
 
+    /// The address of `get_site_url` for the different config keys.
+    #[tokio::test]
+    async fn site_url_without_header() {
+        let cases = [
+            (serde_json::json!({}), "http://karat.test/a"),
+            (
+                serde_json::json!({"host_name": "erp.example"}),
+                "http://erp.example/a",
+            ),
+            (
+                serde_json::json!({"hostname": "https://b.example:8443"}),
+                "https://b.example:8443/a",
+            ),
+            (
+                serde_json::json!({"ssl_certificate": "/x.pem"}),
+                "https://karat.test/a",
+            ),
+            (
+                serde_json::json!({"wildcard": {"domain": ".test", "ssl_certificate": "x"}}),
+                "https://karat.test/a",
+            ),
+            (
+                serde_json::json!({"http_port": 8000}),
+                "http://karat.test:8000/a",
+            ),
+            (
+                serde_json::json!({"developer_mode": 1, "webserver_port": 8001}),
+                "http://karat.test:8001/a",
+            ),
+        ];
+        for (config, want) in cases {
+            for headers in [
+                &[][..],
+                &[("host", "lain.example"), ("x-forwarded-proto", "https")][..],
+            ] {
+                let ctx = ctx(conf(config.clone()), req(headers));
+                assert_eq!(get_site_url(&ctx, Some("/a")), want, "{config} {headers:?}");
+            }
+        }
+    }
+
+    /// Golden `urllib.parse.urljoin` CPython 3.14 (`tests/m6s12_urljoin_golden.py`).
     #[test]
     fn urljoin_python() {
-        assert_eq!(urljoin("http://h", "/a/b"), "http://h/a/b");
-        assert_eq!(urljoin("http://h/x/y", "/a"), "http://h/a");
-        assert_eq!(urljoin("http://h/x/y", "a"), "http://h/x/a");
-        assert_eq!(urljoin("http://h", "a"), "http://h/a");
+        let golden = include_str!("../tests/m6s12_urljoin_golden.json");
+        let golden: Vec<[String; 3]> = serde_json::from_str(golden).unwrap();
+        assert!(golden.len() > 200);
+        for [base, url, want] in &golden {
+            assert_eq!(&urljoin(base, url), want, "{base:?} {url:?}");
+        }
+    }
+
+    #[test]
+    fn port_in_url() {
         assert!(url_contains_port("http://h:80"));
         assert!(!url_contains_port("http://h"));
     }

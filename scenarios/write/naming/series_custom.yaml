@@ -1,8 +1,9 @@
-# Bentuk naming series kiriman klien (FR-DOC-7, FR-DOC-8; tahap S7). `set_name_by_naming_series` selalu menambah
-# `.#####`; `NamingSeries.validate` (tiga pesan `InvalidNamingSeriesError` 417); `parse_naming_series`: bagian `title`
-# = nilai field dokumen, bagian `#` pertama = counter berkunci nama yang sudah terbentuk, `E2E##` literal (tidak diawali
-# `#`) sehingga `E2E##.#####` -> `E2E##00001`. `naming_series` int: `5 + ".#####"` -> TypeError 500. Semua kunci memuat
-# `${uniq}` (baru per eksekusi). `_validate_selects` melewati field `naming_series`, jadi opsi Select tidak membatasi.
+# Shapes of a naming series sent by the client (FR-DOC-7, FR-DOC-8; stage S7). `set_name_by_naming_series` always adds
+# `.#####`; `NamingSeries.validate` (three `InvalidNamingSeriesError` 417 messages); `parse_naming_series`: the part
+# `title` = the value of the document field, the first `#` part = a counter keyed by the name built so far, `E2E##` is
+# literal (does not start with `#`), so `E2E##.#####` -> `E2E##00001`. An int `naming_series`: `5 + ".#####"` ->
+# TypeError 500. All keys hold `${uniq}` (new per execution). `_validate_selects` skips the field `naming_series`, so
+# the Select options do not restrict it.
 name: write/naming/series_custom
 as: Administrator
 milestone: M3
@@ -13,7 +14,7 @@ headers:
 vars:
   t: "e2e-${uniq}-sercu"
 steps:
-  - name: seri tanpa pagar mendapat .#####
+  - name: series without hash signs gets .#####
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -33,7 +34,7 @@ steps:
     db_check:
       - { table: tabSeries, where: "name = 'E2E-${uniq}-X-'" }
 
-  - name: bagian field title di tengah seri
+  - name: field part title in the middle of the series
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -54,7 +55,7 @@ steps:
       - { table: tabSeries, where: "name like 'E2E-${uniq}-%'" }
       - { table: tabKT Series, where: "title like '${t}-%'" }
 
-  - name: pagar literal tanpa titik
+  - name: literal hash signs without a dot
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -73,7 +74,7 @@ steps:
     db_check:
       - { table: tabSeries, where: "name = 'E2E${uniq}##'" }
 
-  - name: karakter terlarang 417 InvalidNamingSeriesError
+  - name: forbidden character 417 InvalidNamingSeriesError
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs

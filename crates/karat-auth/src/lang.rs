@@ -1,5 +1,5 @@
-//! Bahasa request: port `frappe/translate.py:get_language`, `get_parent_language`, `get_lang_code`, dan
-//! parser `Accept-Language` Werkzeug (`http.parse_accept_header` + `LanguageAccept`).
+//! Request language: port of `frappe/translate.py:get_language`, `get_parent_language`, `get_lang_code`, and
+//! Werkzeug's `Accept-Language` parser (`http.parse_accept_header` + `LanguageAccept`).
 
 use karat_core::{Ctx, FrappeResult, Value};
 
@@ -9,8 +9,8 @@ pub async fn set_lang(ctx: &mut Ctx) -> FrappeResult<()> {
     Ok(())
 }
 
-/// `translate.py:get_language`. Urutan: `form_dict._lang`, bahasa sesi (user login), cookie
-/// `preferred_language`, `Accept-Language`, System Settings `language`, `"en"`.
+/// `translate.py:get_language`. Order: `form_dict._lang`, the session language (logged-in user), the
+/// `preferred_language` cookie, `Accept-Language`, `language` of System Settings, `"en"`.
 pub async fn get_language(ctx: &mut Ctx) -> FrappeResult<String> {
     if let Some(lang) = ctx
         .form_dict
@@ -44,7 +44,7 @@ pub async fn get_language(ctx: &mut Ctx) -> FrappeResult<String> {
         .to_owned())
 }
 
-/// Bagian murni `get_language` untuk tamu: cookie lalu `Accept-Language`, masing-masing dengan induk bahasa.
+/// The pure part of `get_language` for guests: the cookie, then `Accept-Language`, each with its parent language.
 pub fn choose_language(
     preferred: Option<&str>,
     accepted: &[String],
@@ -74,7 +74,7 @@ pub fn choose_language(
     None
 }
 
-/// `get_parent_language`: `zh-TW` -> `zh`, `sr_BA` -> `sr`; None bila bukan varian.
+/// `get_parent_language`: `zh-TW` -> `zh`, `sr_BA` -> `sr`; None if it is not a variant.
 pub fn get_parent_language(lang: &str) -> Option<&str> {
     for sep in ['_', '-'] {
         if let Some((parent, _)) = lang.split_once(sep) {
@@ -84,7 +84,7 @@ pub fn get_parent_language(lang: &str) -> Option<&str> {
     None
 }
 
-/// `get_lang_code(lang)`: Language dengan `name` itu, lalu dengan `language_name` itu.
+/// `get_lang_code(lang)`: the Language with that `name`, then the one with that `language_name`.
 async fn get_lang_code(ctx: &mut Ctx, lang: &str) -> FrappeResult<Option<String>> {
     for sql in [
         "select `name` from `tabLanguage` where `name` = ? limit 1",
@@ -100,8 +100,8 @@ async fn get_lang_code(ctx: &mut Ctx, lang: &str) -> FrappeResult<Option<String>
     Ok(None)
 }
 
-/// `get_all_languages()`: `name` Language yang `enabled`. Upstream di-cache `client_cache`; M1 membaca DB
-/// hanya untuk request tamu yang membawa cookie `preferred_language` atau `Accept-Language`.
+/// `get_all_languages()`: `name` of every `enabled` Language. Upstream caches it in `client_cache`; M1 reads the DB
+/// only for guest requests that carry a `preferred_language` cookie or `Accept-Language`.
 async fn enabled_languages(ctx: &mut Ctx) -> FrappeResult<Vec<String>> {
     let rows = karat_db::sql(
         &mut ctx.db,
@@ -118,8 +118,8 @@ async fn enabled_languages(ctx: &mut Ctx) -> FrappeResult<Vec<String>> {
         .collect())
 }
 
-/// `request.accept_languages.values()`: item dipisah koma (di luar kutip), `q` di luar 0..1 atau tidak valid
-/// dibuang, lalu diurutkan stabil menurut (`!= "*"`, q) menurun.
+/// `request.accept_languages.values()`: items are separated by commas (outside quotes), a `q` outside 0..1 or invalid
+/// is dropped, then a stable sort by (`!= "*"`, q) descending.
 pub fn parse_accept_language(header: Option<&str>) -> Vec<String> {
     let Some(header) = header.filter(|h| !h.is_empty()) else {
         return Vec::new();
@@ -153,7 +153,7 @@ pub fn parse_accept_language(header: Option<&str>) -> Vec<String> {
         if !valid {
             continue;
         }
-        // Opsi lain dirangkai ulang (`dump_options_header`); nilainya tidak akan cocok dengan kode bahasa.
+        // Other options are joined again (`dump_options_header`); their value will not match a language code.
         let value = if extra.is_empty() {
             value
         } else {
@@ -183,7 +183,7 @@ fn parse_q(s: &str) -> Option<f64> {
     s.parse().ok()
 }
 
-/// `urllib.request.parse_http_list` + pembuangan kutip `parse_list_header`.
+/// `urllib.request.parse_http_list` + the quote removal of `parse_list_header`.
 fn split_list_header(s: &str) -> Vec<String> {
     let mut res = Vec::new();
     let mut part = String::new();
@@ -237,7 +237,7 @@ mod tests {
     }
 
     #[test]
-    fn accept_language_urut_q() {
+    fn accept_language_sorted_by_q() {
         assert_eq!(
             parse_accept_language(Some("en-US,en;q=0.9,id;q=0.8")),
             langs(&["en-US", "en", "id"])
@@ -246,7 +246,7 @@ mod tests {
             parse_accept_language(Some("da, en-gb;q=0.8, en;q=0.7, *;q=1")),
             langs(&["da", "en-gb", "en", "*"])
         );
-        // q sama: urutan asli dipertahankan; q tidak valid dibuang.
+        // Same q: the original order is kept; an invalid q is dropped.
         assert_eq!(
             parse_accept_language(Some("fr;q=0.5,de;q=0.5,xx;q=2,yy;q=abc")),
             langs(&["fr", "de"])
@@ -256,9 +256,9 @@ mod tests {
     }
 
     #[test]
-    fn pilih_bahasa_tamu() {
+    fn picks_guest_language() {
         let enabled = langs(&["en", "zh", "zh-TW", "pt-BR"]);
-        // en-US tidak aktif di oracle: induknya `en` dipakai.
+        // en-US is not enabled in the oracle: its parent `en` is used.
         assert_eq!(
             choose_language(None, &langs(&["en-US", "en"]), &enabled),
             Some("en".into())

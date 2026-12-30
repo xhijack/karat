@@ -1,0 +1,29 @@
+# Data that Desk reads when it opens the setup wizard on a fresh site, in the order of the browser recording: language
+# options, name of the person signing up, System Settings values already filled in, the first user, and the Currency of
+# the selected country.
+name: read/setup_wizard/slides
+as: Administrator
+site: fresh
+milestone: M6
+headers:
+  Accept: application/json
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: language choices
+    request: { method: GET, path: /api/method/frappe.desk.page.setup_wizard.setup_wizard.load_languages, query: { _: "1" } }
+    expect_same: [status, headers.content-type, body, raw]
+  - name: language choices via POST
+    request: { method: POST, path: /api/method/frappe.desk.page.setup_wizard.setup_wizard.load_languages }
+    expect_same: [status, body]
+  - name: name of the registering user
+    request: { method: GET, path: /api/method/frappe.desk.page.setup_wizard.setup_wizard.load_user_details, query: { _: "1" } }
+    expect_same: [status, body, raw]
+  - name: System Settings that are already filled in
+    request: { method: GET, path: /api/method/frappe.client.get_value, query: { doctype: System Settings, fieldname: '["country","timezone","currency","language"]', filters: System Settings } }
+    expect_same: [status, body]
+  - name: the first user does not exist yet
+    request: { method: GET, path: /api/method/frappe.client.get_value, query: { doctype: User, fieldname: '["full_name","email"]', filters: '{"name":["not in",["Administrator","Guest"]]}' } }
+    expect_same: [status, body]
+  - name: Currency of the country
+    request: { method: GET, path: /api/method/frappe.desk.form.load.getdoc, query: { doctype: Currency, name: INR } }
+    expect_same: [status, body]

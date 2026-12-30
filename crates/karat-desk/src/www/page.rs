@@ -1,27 +1,27 @@
-//! Respons halaman web: `website/utils.py:build_response` (`X-Page-Name`, `X-From-Cache`, `Link` preload,
-//! `Location`) dan `add_preload_for_bundled_assets` + `_fit_links_within_limit`.
+//! Web page responses: `website/utils.py:build_response` (`X-Page-Name`, `X-From-Cache`, `Link` preload,
+//! `Location`) and `add_preload_for_bundled_assets` + `_fit_links_within_limit`.
 
 use axum::body::Body;
 use axum::http::{HeaderName, HeaderValue, StatusCode, header};
 use axum::response::Response;
 use karat_core::{Ctx, FrappeError, FrappeResult};
 
-/// `frappe.respond_as_web_page` (M4-D1): isi `frappe.local` dan `frappe.response.type = "page"`; respons halaman
-/// `message` dibangun pipeline di akhir request (`build_response`).
+/// `frappe.respond_as_web_page` (M4-D1): fills `frappe.local` and `frappe.response.type = "page"`; the response of
+/// the `message` page is built by the pipeline at the end of the request (`build_response`).
 pub use karat_http::response::{WebPageOpts, respond_as_web_page};
 
-/// Argumen `ErrorPage(path=None, http_status_code=None, exception=None, title=None, message=None)`.
+/// The arguments of `ErrorPage(path=None, http_status_code=None, exception=None, title=None, message=None)`.
 #[derive(Debug, Clone, Default)]
 pub struct ErrorPageArgs {
     pub http_status_code: Option<u16>,
-    /// Exception yang dirender (`getattr(exception, "http_status_code"/"title"/"message"/"command")`).
+    /// The exception that is rendered (`getattr(exception, "http_status_code"/"title"/"message"/"command")`).
     pub exception: Option<FrappeError>,
     pub title: Option<String>,
     pub message: Option<String>,
 }
 
-/// `website/page_renderers/not_found_page.py:NotFoundPage(path, http_status_code).render()` (M4-D1): halaman
-/// `404` (status bawaan 404). `path` hanya dipakai upstream untuk cache `website_404`, yang tidak ada di Karat
+/// `website/page_renderers/not_found_page.py:NotFoundPage(path, http_status_code).render()` (M4-D1): the page
+/// `404` (default status 404). Upstream only uses `path` for the `website_404` cache, which does not exist in Karat
 /// (DEV-32).
 pub async fn not_found(
     ctx: &mut Ctx,
@@ -33,8 +33,8 @@ pub async fn not_found(
 }
 
 /// `website/page_renderers/not_permitted_page.py:NotPermittedPage(path, http_status_code,
-/// exception=message).render()` (M4-D1): halaman `message` 403 (status selalu 403 seperti upstream, argumen
-/// `http_status_code` diabaikan).
+/// exception=message).render()` (M4-D1): the page `message` with 403 (the status is always 403 as upstream, the
+/// argument `http_status_code` is ignored).
 pub async fn not_permitted(
     ctx: &mut Ctx,
     path: &str,
@@ -45,8 +45,9 @@ pub async fn not_permitted(
     super::template_page::not_permitted(ctx, path, message).await
 }
 
-/// `website/page_renderers/error_page.py:ErrorPage(...).render()` (M4-D1): status `http_status_code`, atau milik
-/// exception, atau 500; judul dan pesan dari argumen atau atribut exception (`SessionBootFailed`).
+/// `website/page_renderers/error_page.py:ErrorPage(...).render()` (M4-D1): the status is `http_status_code`, or
+/// that of the exception, or 500; title and message from the arguments or the exception attributes
+/// (`SessionBootFailed`).
 pub async fn error_page(ctx: &mut Ctx, args: ErrorPageArgs) -> FrappeResult<Page> {
     let mut init = match &args.exception {
         Some(e) => super::template_page::error_init_from(ctx, e),
@@ -67,8 +68,8 @@ pub async fn error_page(ctx: &mut Ctx, args: ErrorPageArgs) -> FrappeResult<Page
     super::template_page::error_page(ctx, init).await
 }
 
-/// `frappe.local.preload_assets`: path yang dicatat `include_style`/`include_script`/`include_icons`
-/// selama render, per jenis sesuai urutan panggilan.
+/// `frappe.local.preload_assets`: the paths recorded by `include_style`/`include_script`/`include_icons`
+/// during the render, per type in call order.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PreloadAssets {
     pub style: Vec<String>,
@@ -76,7 +77,7 @@ pub struct PreloadAssets {
     pub icons: Vec<String>,
 }
 
-/// `MAX_LINK_HEADER_BYTES` di `add_preload_for_bundled_assets`.
+/// `MAX_LINK_HEADER_BYTES` of `add_preload_for_bundled_assets`.
 pub const MAX_LINK_HEADER_BYTES: usize = 1000;
 
 impl PreloadAssets {
@@ -84,7 +85,7 @@ impl PreloadAssets {
         self.style.is_empty() && self.script.is_empty() && self.icons.is_empty()
     }
 
-    /// Nilai header `Link`, atau None bila tidak ada link yang muat.
+    /// The value of the `Link` header, or None if no link fits.
     pub fn link_header(&self, build_version: &str) -> Option<String> {
         let mut links: Vec<String> = Vec::new();
         links.extend(
@@ -111,8 +112,8 @@ impl PreloadAssets {
     }
 }
 
-/// `_fit_links_within_limit`: tambah link selama total byte (termasuk koma) <= batas; berhenti pada link
-/// pertama yang tidak muat.
+/// `_fit_links_within_limit`: adds links as long as the total bytes (commas included) <= the limit; stops at the
+/// first link that does not fit.
 pub fn fit_links_within_limit(links: &[String], byte_limit: usize) -> Vec<&str> {
     let mut out: Vec<&str> = Vec::new();
     let mut total = 0usize;
@@ -127,23 +128,24 @@ pub fn fit_links_within_limit(links: &[String], byte_limit: usize) -> Vec<&str> 
     out
 }
 
-/// Halaman jadi, sebelum `process_response` (Cache-Control default dan cookie ditambahkan pipeline).
+/// The finished page, before `process_response` (the default Cache-Control and the cookies are added by the
+/// pipeline).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Page {
     pub status: StatusCode,
-    /// Path halaman ter-strip (`BaseRenderer.path`), menjadi `X-Page-Name`.
+    /// The stripped page path (`BaseRenderer.path`), becomes `X-Page-Name`.
     pub page_name: String,
-    /// `response.mimetype` (Werkzeug menambah `; charset=utf-8` untuk `text/*`).
+    /// `response.mimetype` (Werkzeug adds `; charset=utf-8` for `text/*`).
     pub mimetype: String,
     pub body: String,
-    /// Nilai header `Link` (sudah dipangkas); dibuang untuk status 404.
+    /// The value of the `Link` header (already trimmed); dropped for status 404.
     pub link: Option<String>,
     /// `Location` (`RedirectPage`).
     pub location: Option<String>,
 }
 
 impl Page {
-    /// `RedirectPage(path, status).render()`: body kosong, `Location` apa adanya.
+    /// `RedirectPage(path, status).render()`: empty body, `Location` as it is.
     pub fn redirect(page_name: &str, location: String, status: StatusCode) -> Self {
         Self {
             status,
@@ -155,7 +157,7 @@ impl Page {
         }
     }
 
-    /// `website/utils.py:build_response` (tanpa Cache-Control dan cookie: wewenang `process_response`).
+    /// `website/utils.py:build_response` (without Cache-Control and cookies: those belong to `process_response`).
     pub fn into_response(self) -> Response {
         let content_type = if self.mimetype.starts_with("text/") {
             format!("{}; charset=utf-8", self.mimetype)
@@ -183,7 +185,7 @@ impl Page {
         if let Some(loc) = &self.location {
             // Response.get_wsgi_headers: Location = iri_to_uri(location).
             let uri = super::urlparse::iri_to_uri(loc).unwrap_or_else(|e| {
-                tracing::warn!(location = %loc, error = %e, "Location tidak bisa diubah ke URI");
+                tracing::warn!(location = %loc, error = %e, "Location cannot be converted to a URI");
                 loc.clone()
             });
             insert(h, header::LOCATION, &uri);
@@ -198,12 +200,12 @@ fn insert(h: &mut axum::http::HeaderMap, name: HeaderName, value: &str) {
             h.insert(name, v);
         }
         Err(e) => {
-            tracing::warn!(header = %name, error = %e, "nilai header halaman tidak valid, dilewati")
+            tracing::warn!(header = %name, error = %e, "invalid page header value, skipped")
         }
     }
 }
 
-/// `cstr(path).encode("ascii", errors="xmlcharrefreplace")`: karakter non-ASCII menjadi `&#NNN;`.
+/// `cstr(path).encode("ascii", errors="xmlcharrefreplace")`: non-ASCII characters become `&#NNN;`.
 pub fn xmlcharrefreplace(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for c in s.chars() {
@@ -225,7 +227,7 @@ mod tests {
     }
 
     #[test]
-    fn link_header_login_seperti_oracle() {
+    fn login_link_header_like_oracle() {
         // www §3.1: 7 link, 552 byte.
         let p = PreloadAssets {
             style: s(&[
@@ -251,7 +253,7 @@ mod tests {
     }
 
     #[test]
-    fn link_header_berhenti_pada_link_pertama_yang_tidak_muat() {
+    fn link_header_stops_at_first_link_that_does_not_fit() {
         let links = s(&["a".repeat(600).as_str(), "b".repeat(500).as_str(), "c"]);
         assert_eq!(fit_links_within_limit(&links, 1000).len(), 1);
         let links = s(&["a".repeat(499).as_str(), "b".repeat(500).as_str()]);
@@ -271,7 +273,7 @@ mod tests {
     }
 
     #[test]
-    fn redirect_tanpa_body_dan_link() {
+    fn redirect_without_body_and_link() {
         let res = Page::redirect(
             "desk",
             "/login?redirect-to=%2Fdesk".into(),

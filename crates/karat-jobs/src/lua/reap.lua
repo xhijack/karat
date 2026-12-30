@@ -1,15 +1,17 @@
--- reap: job yang lease-nya kedaluwarsa (worker mati atau macet tanpa heartbeat) diantre ulang di depan antrean sampai
--- `job_max_attempts`, lalu `failed` "AbandonedJobError" (DEV-47, SPEC FR-JOB-2 at-least-once, M5-D9 c). Upstream
--- (rq StartedJobRegistry.cleanup) langsung memindahkan job seperti itu ke FailedJobRegistry tanpa ulang.
--- Entri started yang job-nya sudah tidak `started` (selesai, ditimpa enqueue ulang, dihapus) hanya dibuang.
+-- reap: a job whose lease has expired (the worker is dead or stuck without a heartbeat) is requeued at the front of the
+-- queue up to `job_max_attempts`, then `failed` "AbandonedJobError" (DEV-47, SPEC FR-JOB-2 at-least-once, M5-D9 c).
+-- Upstream (rq StartedJobRegistry.cleanup) moves such a job straight to FailedJobRegistry without a retry.
+-- An envelope with a smaller `max_attempts` uses that limit: 1 = `failed` at once like rq, for a job that is not safe to
+-- repeat. The limit of an unreadable envelope is unknown, so it is not repeated either.
+-- A started entry whose job is no longer `started` (finished, overwritten by another enqueue, deleted) is only dropped.
 --
--- ARGV: 1 prefix, 2 sekarang (ms epoch), 3 batas percobaan, 4 exc_info abandon, 5.. antrean.
--- Hasil: {daftar id diantre ulang, daftar datar {id, envelope} yang menjadi failed}.
+-- ARGV: 1 prefix, 2 now (ms epoch), 3 attempt limit, 4 exc_info for abandoned jobs, 5.. queues.
+-- Result: {list of requeued ids, flat list {id, envelope} of the jobs that became failed}.
 
--- G3D-1 (K-M5-53, sama dengan finish.lua): job terjadwal (field sched_* ditulis skrip enqueue_scheduled) yang berakhir
--- menandai kunci slotnya `<slot>:<n>`, n = INCR penghitung akhir. Scheduler hanya menolak slot yang sama bila n lebih
--- besar dari penghitung yang dibacanya sebelum keadaan DB (pandangan last_execution basi). Kunci slot yang sudah
--- berganti slot atau hilang (restore) tidak disentuh; TTL kunci dipertahankan.
+-- G3D-1 (K-M5-53, same as finish.lua): a scheduled job (its sched_* fields are written by the enqueue_scheduled script)
+-- that ends marks its slot key as `<slot>:<n>`, n = INCR of the end counter. The scheduler rejects the same slot only
+-- when n is greater than the counter it read before the DB state (a stale view of last_execution). A slot key that has
+-- moved to another slot or is gone (restore) is not touched; the TTL of the key is kept.
 local function sched_end(jk)
   local f = redis.call('HMGET', jk, 'sched_slot_key', 'sched_slot', 'sched_ended_key')
   local sk, slot, ek = f[1], f[2], f[3]
@@ -28,6 +30,16 @@ local function sched_end(jk)
     redis.call('SET', sk, slot .. ':' .. n)
   end
 end
+local function limit(jk, max)
+  local ok, env = pcall(cjson.decode, redis.call('HGET', jk, 'envelope') or '')
+  if not ok or type(env) ~= 'table' then
+    return 1
+  end
+  if type(env.max_attempts) == 'number' then
+    return math.min(max, env.max_attempts)
+  end
+  return max
+end
 local p, now, max = ARGV[1], tonumber(ARGV[2]), tonumber(ARGV[3])
 local requeued, failed = {}, {}
 for i = 5, #ARGV do
@@ -40,7 +52,7 @@ for i = 5, #ARGV do
     if redis.call('HGET', jk, 'status') == 'started' then
       local attempts = tonumber(redis.call('HGET', jk, 'attempts') or '0') or 0
       redis.call('HDEL', jk, 'lease_token', 'worker')
-      if attempts < max then
+      if attempts < limit(jk, max) then
         redis.call('HSET', jk, 'status', 'queued')
         redis.call('LPUSH', p .. 'q:' .. q, id)
         table.insert(requeued, id)

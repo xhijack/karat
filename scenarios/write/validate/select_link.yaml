@@ -1,8 +1,8 @@
-# Validasi Link (FR-DOC-3 Link; tahap M3 S9), `Document._validate_links` / `get_invalid_links`
-# (`model/document.py`): nilai Link diganti `name` dari DB (MariaDB tidak peka huruf), yang tidak ada ->
-# `LinkValidationError "Could not find <Label>: <nilai>"` (gabungan semua field, baris child `Row #<idx>: ...`),
-# Link ke dokumen batal pada DocType submittable -> `CancelledLinkError "Cannot link cancelled document: ..."`
-# (kecuali `amended_from`). Nilai bukan str/int -> `AssertionError "Unexpected value for field <f>: <repr>"`.
+# Link validation (FR-DOC-3 Link; stage M3 S9), `Document._validate_links` / `get_invalid_links`
+# (`model/document.py`): a Link value is replaced by `name` from the DB (MariaDB is case-insensitive), a missing one ->
+# `LinkValidationError "Could not find <Label>: <value>"` (all fields joined, child row `Row #<idx>: ...`),
+# a Link to a cancelled document of a submittable DocType -> `CancelledLinkError "Cannot link cancelled document: ..."`
+# (except `amended_from`). A value that is not a str/int -> `AssertionError "Unexpected value for field <f>: <repr>"`.
 name: write/validate/select_link
 as: Administrator
 milestone: M3
@@ -13,7 +13,7 @@ headers:
   X-Frappe-CMD: ""
   X-Requested-With: XMLHttpRequest
 steps:
-  - name: Link dengan huruf beda disimpan dengan nama kanonik
+  - name: Link in a different case is stored with the canonical name
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -27,7 +27,7 @@ steps:
     db_check:
       - { table: tabKT Simple, where: "name = '${n}'" }
 
-  - name: Link tidak ada
+  - name: missing Link
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -39,7 +39,7 @@ steps:
     db_check:
       - { table: tabKT Simple, where: "title = '${t}-hilang'" }
 
-  - name: Link ke dokumen batal dan Link tidak ada di induk dan child
+  - name: Link to a cancelled document and missing Link in parent and child
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -60,7 +60,7 @@ steps:
         action: Save
     expect_same: [status, error_shape, body, raw]
 
-  - name: Link ke dokumen batal saja
+  - name: Link to a cancelled document only
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -79,7 +79,7 @@ steps:
         action: Save
     expect_same: [status, error_shape, body, raw]
 
-  - name: Link valid di induk dan child
+  - name: valid Link in parent and child
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -107,7 +107,7 @@ steps:
       - { table: tabKT Ref Doc, where: "name = '${r}'" }
       - { table: tabKT Ref Doc Item, where: "parent = '${r}'" }
 
-  - name: nilai Link bukan teks (repr non-ASCII)
+  - name: Link value that is not text (non-ASCII repr)
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs

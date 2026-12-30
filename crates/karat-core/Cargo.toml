@@ -1,6 +1,6 @@
 [package]
 name = "karat-core"
-description = "Value, Document, DocMeta, tipe error dan pemetaannya ke HTTP, config site, Ctx"
+description = "Value, Document, DocMeta, error types and their mapping to HTTP, site config, Ctx"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -10,27 +10,38 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
-# M3-D8: `html::{sanitize_html, clean_html, clean_email_html, sanitize_svg}` (nh3 0.3.7 = ammonia 4.1.4; Karat 4.1.9,
+# M3-D8: `html::{sanitize_html, clean_html, clean_email_html, sanitize_svg}` (nh3 0.3.7 = ammonia 4.1.4; Karat 4.1.11,
 # DEV-27).
 ammonia.workspace = true
 getrandom.workspace = true
+# K-M6-37: `html::guard` estimates the parse cost before sanitizing (the parser that ammonia uses, same version).
+html5ever.workspace = true
 http.workspace = true
 indexmap.workspace = true
 jiff.workspace = true
-# M5 S23, G4-fix-j K-M5-68 (1): `pyre::PyRegex` (`re.match`/`re.sub` redirect website), dipindah dari karat-desk
-# supaya `validate_redirects` (karat-doc) dan `resolve_redirect` (karat-desk) membangun pola lewat fungsi yang sama.
+# M6-D8: the embedded layer of `AppFiles`.
+karat-upstream = { path = "../karat-upstream" }
+# K-M6-94: CPU, memory and core dump limits of the `render` child process (`setrlimit`).
+nix.workspace = true
+# M5 S23, G4-fix-j K-M5-68 (1): `pyre::PyRegex` (`re.match`/`re.sub` of website redirects), moved from karat-desk so
+# that `validate_redirects` (karat-doc) and `resolve_redirect` (karat-desk) build the pattern through the same function.
 fancy-regex.workspace = true
-# M3-D8: `html::strip_html` (`utils/data.py:_striptags_re`), dipindah dari karat-doc.
-regex.workspace = true
+# K-M6-97: `render::syntax`, the template syntax checker shared by karat-desk and karat-email.
+minijinja.workspace = true
 serde.workspace = true
-# `unbounded_depth`: batas kedalaman orjson (1024) ditegakkan sendiri (`json::loads_depth_limited`, RF2-6).
+# `unbounded_depth`: the orjson depth limit (1024) is enforced by our own code (`json::loads_depth_limited`, RF2-6).
 serde_json = { workspace = true, features = ["unbounded_depth"] }
 sqlx.workspace = true
 thiserror.workspace = true
 time.workspace = true
+# K-M6-40: `html::turn` hands over the worker before a large sanitize (`block_in_place`). K-M6-94: `render` runs a child
+# process.
+tokio = { workspace = true, features = ["io-util", "process", "sync", "time"] }
 tracing.workspace = true
 
 [dev-dependencies]
-# Corpus golden `tests/html_oracle.rs`: keluaran panjang dibandingkan lewat sha256 (`gen_html_oracle.py`).
+# Comparison for `html::strip_html` (`utils/data.py:_striptags_re`).
+regex.workspace = true
+# Golden corpus `tests/html_oracle.rs`: long outputs are compared through sha256 (`gen_html_oracle.py`).
 sha2.workspace = true
 time = { workspace = true, features = ["macros"] }

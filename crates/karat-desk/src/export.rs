@@ -1,11 +1,13 @@
-//! Ekspor CSV Desk (FR-DESK-4, tahap S9): penulis CSV gaya modul `csv` CPython 3.14 (`Modules/_csv.c`:
-//! `csv_writerow`, `join_append_data`) dan `frappe/utils/csvutils.py` (`escape_formula_injection`, `UnicodeWriter`,
-//! `to_csv`, `build_csv_response`), dipakai `handler.py:run_doc_method` `as_csv` (S-HTTP-21 bagian `as_csv`), serta
-//! `frappe/desk/reportview.py:export_query`/`_export_query` CSV (W7) dengan `frappe/desk/utils.py`
-//! (`pop_csv_params`, `get_csv_bytes`, `apply_csv_decimal_sep`, `provide_binary_file`), `_restrict_to_names` atas
-//! `frappe/types/filter.py:Filters`, dan Access Log `core/doctype/access_log/access_log.py:make_access_log`.
+//! Desk CSV export (FR-DESK-4, stage S9): a CSV writer in the style of CPython 3.14's `csv` module (`Modules/_csv.c`:
+//! `csv_writerow`, `join_append_data`) and `frappe/utils/csvutils.py` (`escape_formula_injection`, `UnicodeWriter`,
+//! `to_csv`, `build_csv_response`), used by `handler.py:run_doc_method` `as_csv` (the `as_csv` part of S-HTTP-21), and
+//! the CSV part of `frappe/desk/reportview.py:export_query`/`_export_query` (W7) with `frappe/desk/utils.py`
+//! (`pop_csv_params`, `get_csv_bytes`, `apply_csv_decimal_sep`, `provide_binary_file`), `_restrict_to_names` on
+//! `frappe/types/filter.py:Filters`, and the Access Log `core/doctype/access_log/access_log.py:make_access_log`.
 
 use crate::search::translate::Translator;
+use crate::xlsx;
+use karat_core::busy::{MANY_ROWS, in_place};
 use karat_core::pyrepr::{PyArg, py_repr};
 use karat_core::{BoxFuture, Ctx, ExcType, FrappeError, FrappeResult, Value};
 use karat_db::query::{DatabaseQuery, ExecuteArgs, QueryOutput, py};
@@ -14,8 +16,9 @@ use karat_doc::serialize::{ValidDict, get_valid_dict};
 use karat_http::{Args, MethodResult, MethodSpec, Registry};
 use karat_perm::PermEnv;
 use serde_json::{Map, Value as Json, json};
+use time::{Date, Duration, PrimitiveDateTime};
 
-/// Konstanta `csv.QUOTE_*`.
+/// The `csv.QUOTE_*` constants.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Quoting {
     Minimal,
@@ -27,7 +30,7 @@ pub enum Quoting {
 }
 
 impl Quoting {
-    /// `csv.writer(quoting=n)`: 0..5, selain itu `TypeError: bad "quoting" value`.
+    /// `csv.writer(quoting=n)`: 0..5, otherwise `TypeError: bad "quoting" value`.
     pub fn from_int(n: i64) -> FrappeResult<Self> {
         Ok(match n {
             0 => Quoting::Minimal,
@@ -46,23 +49,23 @@ impl Quoting {
     }
 }
 
-/// Satu sel `writerow` menurut jenis objek Python.
+/// One `writerow` cell by the kind of Python object.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Field {
     /// `None`.
     None,
-    /// Objek `PyNumber_Check` (int, float, bool, Decimal) dengan teks `str(x)`.
+    /// A `PyNumber_Check` object (int, float, bool, Decimal) with the text `str(x)`.
     Num(String),
     /// `str`.
     Str(String),
-    /// Objek lain (tanggal, waktu, ...) dengan teks `str(x)`.
+    /// Another object (date, time, ...) with the text `str(x)`.
     Other(String),
 }
 
 /// `FORMULA_TRIGGER_CHARS` (`utils/csvutils.py`).
 const FORMULA_TRIGGER_CHARS: [char; 6] = ['=', '+', '-', '@', '\t', '\r'];
 
-/// `escape_formula_injection(value)`: str berawalan karakter pemicu formula diberi awalan `'`.
+/// `escape_formula_injection(value)`: a str that starts with a formula trigger character gets the prefix `'`.
 pub fn escape_formula_injection(f: Field) -> Field {
     match f {
         Field::Str(s) if s.starts_with(FORMULA_TRIGGER_CHARS) => Field::Str(format!("'{s}")),
@@ -70,15 +73,15 @@ pub fn escape_formula_injection(f: Field) -> Field {
     }
 }
 
-/// `_csv.Error` CPython. `ExcType` belum punya kelas `_csv.Error` (karat-core, permintaan di handoff-s09), jadi
-/// jalur ini fail-closed.
+/// CPython's `_csv.Error`. `ExcType` has no `_csv.Error` class yet (karat-core, request in handoff-s09), so
+/// this path is fail-closed.
 fn csv_error(msg: &str) -> FrappeError {
-    // STUB S-DESK-03 (2, M7): `_csv.Error` (QUOTE_NONE yang butuh escape, rekaman satu sel kosong, baris bukan
-    // iterable).
+    // STUB S-DESK-03 (2, M7): `_csv.Error` (QUOTE_NONE that needs an escape, a record with one empty cell, a row that
+    // is not iterable).
     FrappeError::not_implemented(format!("_csv.Error: {msg}"))
 }
 
-/// `csv.writer(StringIO(), delimiter=..., quoting=...)` dengan `quotechar='"'`, `doublequote=True`, tanpa
+/// `csv.writer(StringIO(), delimiter=..., quoting=...)` with `quotechar='"'`, `doublequote=True`, without
 /// `escapechar`, `lineterminator="\r\n"`.
 #[derive(Debug)]
 pub struct CsvWriter {
@@ -96,7 +99,7 @@ impl CsvWriter {
         }
     }
 
-    /// `join_append_data`: salin teks, gandakan `"`, tandai kutip bila ada pemisah/kutip/CR/LF.
+    /// `join_append_data`: copy the text, double `"`, mark for quoting if there is a delimiter/quote/CR/LF.
     fn append(&self, rec: &mut String, text: &str, mut quoted: bool) -> FrappeResult<()> {
         let mut body = String::with_capacity(text.len());
         for c in text.chars() {
@@ -143,7 +146,7 @@ impl CsvWriter {
             };
             self.append(&mut rec, text, quoted)?;
         }
-        // Rekaman satu sel kosong tanpa kutip ditulis `""` (atau ditolak untuk QUOTE_NONE/STRINGS/NOTNULL).
+        // A record with one empty unquoted cell is written `""` (or rejected for QUOTE_NONE/STRINGS/NOTNULL).
         if !row.is_empty() && rec.is_empty() {
             if self.quoting == Quoting::None
                 || (null_field && matches!(self.quoting, Quoting::Strings | Quoting::NotNull))
@@ -162,12 +165,12 @@ impl CsvWriter {
     }
 }
 
-/// Nama tipe Python nilai JSON (pesan error).
+/// Python type name of a JSON value (error messages).
 fn py_type(v: &Json) -> &'static str {
     karat_db::query::py::type_name(v)
 }
 
-/// Iterasi Python atas nilai JSON (`for x in v`): list -> elemen, dict -> key, str -> karakter.
+/// Python iteration over a JSON value (`for x in v`): list -> elements, dict -> keys, str -> characters.
 fn py_iter(v: &Json) -> Option<Vec<Json>> {
     match v {
         Json::Array(items) => Some(items.clone()),
@@ -177,8 +180,8 @@ fn py_iter(v: &Json) -> Option<Vec<Json>> {
     }
 }
 
-/// Sel `writerow` dari nilai JSON hasil method (`None`, bilangan, bool, str). List/dict di dalam sel (`str(x)` =
-/// repr Python) tidak ditiru.
+/// `writerow` cell from the JSON value of a method result (`None`, number, bool, str). A list/dict inside a cell
+/// (`str(x)` = Python repr) is not replicated.
 fn json_field(v: &Json) -> FrappeResult<Field> {
     Ok(match v {
         Json::Null => Field::None,
@@ -189,16 +192,16 @@ fn json_field(v: &Json) -> FrappeResult<Field> {
         }),
         Json::String(s) => Field::Str(s.clone()),
         Json::Array(_) | Json::Object(_) => {
-            // STUB S-DESK-03 (2, M7): `str(list/dict)` (repr Python) sebagai sel CSV `as_csv`.
+            // STUB S-DESK-03 (2, M7): `str(list/dict)` (Python repr) as an `as_csv` CSV cell.
             return Err(FrappeError::not_implemented(
-                "csvutils.to_csv sel list/dict",
+                "csvutils.to_csv list/dict cell",
             ));
         }
     })
 }
 
-/// `csvutils.to_csv(data)`: `UnicodeWriter` (QUOTE_NONNUMERIC) per baris `for row in data`, setiap sel lewat
-/// `escape_formula_injection`. Data/baris bukan iterable: `TypeError`/`_csv.Error` seperti CPython.
+/// `csvutils.to_csv(data)`: `UnicodeWriter` (QUOTE_NONNUMERIC) per row `for row in data`, every cell through
+/// `escape_formula_injection`. Data/a row that is not iterable: `TypeError`/`_csv.Error` like CPython.
 pub fn to_csv(data: &Json) -> FrappeResult<String> {
     let Some(rows) = py_iter(data) else {
         return Err(FrappeError::new(
@@ -226,7 +229,7 @@ pub fn to_csv(data: &Json) -> FrappeResult<String> {
 // ---------------------------------------------------------------------------------------------------------------
 // export_query (W7).
 
-/// `cstr(x)` atas nilai form JSON (`None` -> `""`, str apa adanya, selain itu `str(x)` Python).
+/// `cstr(x)` of a JSON form value (`None` -> `""`, str as it is, otherwise Python's `str(x)`).
 fn cstr_json(v: &Json) -> String {
     match v {
         Json::Null => String::new(),
@@ -234,8 +237,8 @@ fn cstr_json(v: &Json) -> String {
     }
 }
 
-/// `int(x)` Python atas nilai form (`int(form_params.pop("export_in_background", 0))`).
-fn py_int(v: &Json) -> FrappeResult<i64> {
+/// Python's `int(x)` of a form value (`int(form_params.pop("export_in_background", 0))`).
+pub(crate) fn py_int(v: &Json) -> FrappeResult<i64> {
     match v {
         Json::Bool(b) => Ok(i64::from(*b)),
         Json::Number(n) => Ok(n
@@ -261,14 +264,14 @@ fn py_int(v: &Json) -> FrappeResult<i64> {
     }
 }
 
-/// `pop_csv_params(form_dict)` dan validasi `csv.writer(delimiter=..., quoting=...)`.
+/// `pop_csv_params(form_dict)` and the validation of `csv.writer(delimiter=..., quoting=...)`.
 struct CsvParams {
     delimiter: char,
     quoting: Quoting,
     decimal_sep: String,
 }
 
-fn pop_csv_params(form: &mut Map<String, Json>) -> FrappeResult<(char, i64, String)> {
+pub(crate) fn pop_csv_params(form: &mut Map<String, Json>) -> FrappeResult<(char, i64, String)> {
     let d = form
         .shift_remove("csv_delimiter")
         .unwrap_or_else(|| json!(","));
@@ -285,28 +288,30 @@ fn pop_csv_params(form: &mut Map<String, Json>) -> FrappeResult<(char, i64, Stri
     Ok((delimiter, quoting, cstr_json(&sep)))
 }
 
-/// Nilai `FilterTuple` yang sudah dinormalkan: `(doctype, fieldname, operator, value)`.
+/// Normalised `FilterTuple` value: `(doctype, fieldname, operator, value)`.
 #[derive(Debug, Clone, PartialEq)]
 struct FilterTuple {
     doctype: String,
     fieldname: String,
     operator: String,
     value: Json,
-    /// `value` berupa tuple (`tuple(_type_narrow(v) for v in value)`).
+    /// `value` is a tuple (`tuple(_type_narrow(v) for v in value)`).
     is_tuple: bool,
 }
 
-/// Galat jalur `Filters`/`FilterTuple` (`ValueError` berpesan panjang dengan repr masukan): fail-closed.
+/// Error of the `Filters`/`FilterTuple` path (a `ValueError` with a long message that holds the repr of the input):
+/// fail-closed.
 fn filters_error(what: &str) -> FrappeError {
-    // STUB S-DESK-03 (2, M7): pesan `ValueError` `Filters`/`FilterTuple` (`types/filter.py`) untuk masukan tidak sah.
+    // STUB S-DESK-03 (2, M7): the `ValueError` message of `Filters`/`FilterTuple` (`types/filter.py`) for invalid
+    // input.
     FrappeError::not_implemented(format!("export_query Filters: {what}"))
 }
 
-/// `_type_narrow(v)`: bool -> int; str/int/float/None tetap; selain itu `ValueError`.
+/// `_type_narrow(v)`: bool -> int; str/int/float/None stay; otherwise `ValueError`.
 fn type_narrow(v: &Json) -> FrappeResult<Json> {
     match v {
         Json::Bool(b) => Ok(json!(i64::from(*b))),
-        Json::Array(_) | Json::Object(_) => Err(filters_error("nilai bukan _InputValue")),
+        Json::Array(_) | Json::Object(_) => Err(filters_error("value is not an _InputValue")),
         other => Ok(other.clone()),
     }
 }
@@ -316,14 +321,19 @@ impl FilterTuple {
     fn new(doctype: &Json, fieldname: &Json, operator: &Json, value: &Json) -> FrappeResult<Self> {
         let (Json::String(dt), Json::String(f), Json::String(op)) = (doctype, fieldname, operator)
         else {
-            return Err(filters_error("doctype/fieldname/operator bukan str"));
+            return Err(filters_error("doctype/fieldname/operator is not a str"));
         };
         let mut value = value.clone();
         if (op == "in" || op == "not in")
             && let Json::String(s) = &value
         {
-            value = match karat_meta::user_settings::json_loads_stdlib(s) {
-                Ok(Json::Array(items)) => Json::Array(items),
+            // Only a list is used: other JSON text (`3`, `NaN`, numbers outside 64 bits) is split on commas as it is.
+            let is_list = s
+                .trim_start_matches([' ', '\t', '\n', '\r'])
+                .starts_with('[');
+            let parsed = is_list.then(|| karat_meta::user_settings::json_loads_if_json(s));
+            value = match parsed.transpose()?.flatten() {
+                Some(Json::Array(items)) => Json::Array(items),
                 _ => Json::Array(s.split(',').map(|p| json!(p)).collect()),
             };
         }
@@ -345,7 +355,7 @@ impl FilterTuple {
         })
     }
 
-    /// `FilterTuple(seq, doctype=doctype)`: 2, 3, 4, atau 5 elemen.
+    /// `FilterTuple(seq, doctype=doctype)`: 2, 3, 4, or 5 elements.
     fn from_seq(items: &[Json], doctype: &str) -> FrappeResult<Self> {
         let dt = json!(doctype);
         let eq = json!("=");
@@ -353,11 +363,11 @@ impl FilterTuple {
             [f, v] => Self::new(&dt, f, &eq, v),
             [f, op, v] => Self::new(&dt, f, op, v),
             [d, f, op, v] | [d, f, op, v, _] => Self::new(d, f, op, v),
-            _ => Err(filters_error("panjang tuple filter")),
+            _ => Err(filters_error("filter tuple length")),
         }
     }
 
-    /// `str(FilterTuple)`: `<doctype>.fieldname op 'value'` (repr untuk selain str).
+    /// `str(FilterTuple)`: `<doctype>.fieldname op 'value'` (repr for anything other than str).
     fn py_str(&self) -> String {
         let value = match &self.value {
             Json::String(s) if !self.is_tuple => format!("'{s}'"),
@@ -377,7 +387,7 @@ impl FilterTuple {
     }
 }
 
-/// `frappe.types.filter.Filters`: daftar `FilterTuple`.
+/// `frappe.types.filter.Filters`: a list of `FilterTuple`.
 #[derive(Debug, Clone, Default, PartialEq)]
 struct Filters(Vec<FilterTuple>);
 
@@ -391,11 +401,11 @@ impl Filters {
                     let ft = match v {
                         Json::Array(items) => {
                             let (Some(op), Some(val)) = (items.first(), items.get(1)) else {
-                                return Err(filters_error("tuple (operator, value) pendek"));
+                                return Err(filters_error("short (operator, value) tuple"));
                             };
                             FilterTuple::new(&json!(doctype), &k, op, val)?
                         }
-                        Json::Object(_) => return Err(filters_error("nilai mapping dict")),
+                        Json::Object(_) => return Err(filters_error("dict mapping value")),
                         other => FilterTuple::new(&json!(doctype), &k, &json!("="), other)?,
                     };
                     self.0.push(ft);
@@ -406,11 +416,11 @@ impl Filters {
                 self.0.push(FilterTuple::from_seq(items, doctype)?);
                 Ok(())
             }
-            _ => Err(filters_error("elemen filter bukan list/dict")),
+            _ => Err(filters_error("filter element is not a list/dict")),
         }
     }
 
-    /// `Filters(s, doctype=doctype)` (satu argumen posisional) lalu `optimize()`.
+    /// `Filters(s, doctype=doctype)` (one positional argument), then `optimize()`.
     fn build(s: &Json, doctype: &str) -> FrappeResult<Self> {
         let mut out = Self::default();
         match s {
@@ -426,7 +436,7 @@ impl Filters {
                     out.append(s, doctype)?;
                 }
             }
-            _ => return Err(filters_error("filters bukan list/dict")),
+            _ => return Err(filters_error("filters is not a list/dict")),
         }
         if !out.0.is_empty() {
             out.optimize();
@@ -434,7 +444,7 @@ impl Filters {
         Ok(out)
     }
 
-    /// `Filters(<Filters>, doctype)`: FilterTuple disalin lalu `optimize()`.
+    /// `Filters(<Filters>, doctype)`: the FilterTuples are copied, then `optimize()`.
     fn rebuild(&self) -> Self {
         let mut out = self.clone();
         if !out.0.is_empty() {
@@ -443,8 +453,8 @@ impl Filters {
         out
     }
 
-    /// `optimize()`: urut stabil menurut `(doctype, fieldname, operator == "=")`, lalu grup `=` beruntun digabung
-    /// menjadi satu `=` (satu nilai) atau `in` (tuple nilai).
+    /// `optimize()`: a stable sort by `(doctype, fieldname, operator == "=")`, then a run of consecutive `=` is merged
+    /// into one `=` (one value) or `in` (a tuple of values).
     fn optimize(&mut self) {
         let mut items = std::mem::take(&mut self.0);
         items.sort_by(|a, b| {
@@ -503,7 +513,7 @@ impl Filters {
     }
 }
 
-/// `form_params["filters"]`: nilai JSON biasa atau objek `Filters` hasil `_restrict_to_names`.
+/// `form_params["filters"]`: an ordinary JSON value or the `Filters` object from `_restrict_to_names`.
 enum FormFilters {
     Plain(Json),
     Typed(Filters),
@@ -524,11 +534,12 @@ fn restrict_to_names(
     Ok(FormFilters::Typed(filters))
 }
 
-/// `make_access_log(doctype=..., file_type=..., report_name=..., filters=...)`: Access Log lewat
+/// `make_access_log(doctype=..., document=..., file_type=..., report_name=..., filters=...)`: Access Log through
 /// `Document.deferred_insert` (`filters`: `cstr(filters) or None`).
-async fn make_access_log(
+pub(crate) async fn make_access_log(
     ctx: &mut Ctx,
     doctype: &str,
+    document: Option<&str>,
     file_type: &Json,
     report_name: &Json,
     filters: Option<String>,
@@ -537,7 +548,8 @@ async fn make_access_log(
     values.insert("doctype".into(), Value::from("Access Log"));
     values.insert("user".into(), Value::from(ctx.user.as_str()));
     values.insert("export_from".into(), Value::from(doctype));
-    values.insert("reference_document".into(), Value::Null);
+    let document = document.map_or(Value::Null, Value::from);
+    values.insert("reference_document".into(), document);
     values.insert("file_type".into(), karat_doc::pyval::from_json(file_type));
     values.insert(
         "report_name".into(),
@@ -571,8 +583,8 @@ async fn make_access_log(
     crate::deferred_insert::deferred_insert(ctx, "Access Log", &Json::Object(record)).await
 }
 
-/// `frappe.permissions.can_export(doctype, is_owner=...)` untuk user sesi.
-async fn can_export(ctx: &mut Ctx, doctype: &str, is_owner: bool) -> FrappeResult<bool> {
+/// `frappe.permissions.can_export(doctype, is_owner=...)` for the session user.
+pub(crate) async fn can_export(ctx: &mut Ctx, doctype: &str, is_owner: bool) -> FrappeResult<bool> {
     let user = ctx.user.clone();
     let roles = karat_perm::roles::get_roles(ctx, &user).await?;
     if roles.iter().any(|r| r == "System Manager") {
@@ -587,15 +599,19 @@ async fn can_export(ctx: &mut Ctx, doctype: &str, is_owner: bool) -> FrappeResul
     Ok(perms.has("export") || if_owner != 0)
 }
 
-/// Satu kolom `get_field_info` untuk ekspor: label dan fieldtype (`translatable` hanya untuk `translate_values`
-/// bahasa selain `en`, yang D-4 lewat `Translator::load`).
+/// One `get_field_info` column for the export.
+#[derive(Default)]
 struct ExportField {
+    fieldname: String,
     label: String,
     fieldtype: String,
+    options: String,
+    /// Its values go through `_()` if `translate_values`.
+    translatable: bool,
     hide_days: bool,
 }
 
-/// `get_field_info(fields, parent_doctype)` (label) dan `df` untuk `handle_duration_fieldtype_values`.
+/// `get_field_info(fields, parent_doctype)` (labels) and `df` for `handle_duration_fieldtype_values`.
 async fn export_field_info(
     ctx: &mut Ctx,
     tr: &Translator,
@@ -632,9 +648,11 @@ async fn export_field_info(
         let doctype = doctype.unwrap_or_else(|| parent.to_owned());
         if doctype == parent && fieldname == "name" {
             out.push(ExportField {
-                label: tr.tr("ID"),
+                label: tr.tr_context("ID", "Label of name column in report"),
+                fieldname,
                 fieldtype: "Data".into(),
-                hide_days: false,
+                translatable: true,
+                ..ExportField::default()
             });
             continue;
         }
@@ -645,33 +663,46 @@ async fn export_field_info(
                 _ => default_label(df.fieldname().unwrap_or_default()),
             };
             let options = df.options().map(str::to_owned);
+            let mut translatable = df.truthy("translatable");
             if df.fieldtype() == "Link"
                 && let Some(o) = options.as_deref().filter(|o| !o.is_empty())
             {
-                karat_meta::get_meta(ctx, o).await?;
+                translatable |= karat_meta::get_meta(ctx, o)
+                    .await?
+                    .truthy("translated_doctype");
             }
             ExportField {
+                fieldname,
                 label,
                 fieldtype: df.fieldtype().to_owned(),
+                options: options.unwrap_or_default(),
+                translatable,
                 hide_days: df.truthy("hide_days"),
             }
         } else if let Some(df) = karat_core::model::get_default_df(&fieldname) {
-            // `df.label` kosong: `meta.get_label(fieldname)` (DEFAULT_FIELD_LABELS atau "No Label").
+            // Empty `df.label`: `meta.get_label(fieldname)` (DEFAULT_FIELD_LABELS or "No Label").
+            let mut translatable = false;
             if df.fieldtype == "Link"
                 && let Some(o) = df.options.filter(|o| !o.is_empty())
             {
-                karat_meta::get_meta(ctx, o).await?;
+                translatable = karat_meta::get_meta(ctx, o)
+                    .await?
+                    .truthy("translated_doctype");
             }
             ExportField {
                 label: default_label(&df.fieldname),
+                fieldname,
                 fieldtype: df.fieldtype.to_owned(),
-                hide_days: false,
+                options: df.options.unwrap_or_default().to_owned(),
+                translatable,
+                ..ExportField::default()
             }
         } else {
             ExportField {
                 label: tr.tr(&karat_perm::user_perm::unscrub(&fieldname)),
+                fieldname,
                 fieldtype: "Data".into(),
-                hide_days: false,
+                ..ExportField::default()
             }
         };
         if doctype != parent {
@@ -682,7 +713,7 @@ async fn export_field_info(
     Ok(out)
 }
 
-/// `Meta.get_label(fieldname)` untuk field tanpa df: `DEFAULT_FIELD_LABELS` atau `"No Label"`.
+/// `Meta.get_label(fieldname)` for a field without a df: `DEFAULT_FIELD_LABELS` or `"No Label"`.
 fn default_label(fieldname: &str) -> String {
     karat_core::model::DEFAULT_FIELD_LABELS
         .iter()
@@ -702,32 +733,35 @@ fn py_capitalize(s: &str) -> String {
     }
 }
 
-/// Sel data ekspor (nilai Python di `data`).
+/// Export data cell (the Python value in `data`).
 #[derive(Debug, Clone, PartialEq)]
-enum Cell {
+pub(crate) enum Cell {
     Int(i64),
     Float(f64),
     Str(String),
     None,
-    /// Tanggal/waktu: `str(x)`.
-    Other(String),
+    Date(Date),
+    Datetime(PrimitiveDateTime),
+    /// `timedelta`.
+    Time(Duration),
 }
 
 impl Cell {
-    fn from_value(v: &Value) -> FrappeResult<Self> {
+    pub(crate) fn from_value(v: &Value) -> FrappeResult<Self> {
         Ok(match v {
             Value::Null | Value::Json(Json::Null) => Cell::None,
             Value::Int(i) => Cell::Int(*i),
             Value::Float(f) => Cell::Float(*f),
             Value::Str(s) | Value::Json(Json::String(s)) => Cell::Str(s.clone()),
             Value::Json(Json::Bool(b)) => Cell::Int(i64::from(*b)),
-            Value::Date(_) | Value::Datetime(_) | Value::Time(_) => {
-                Cell::Other(karat_doc::pyval::cstr(v))
-            }
+            Value::Date(d) => Cell::Date(*d),
+            Value::Datetime(dt) => Cell::Datetime(*dt),
+            Value::Time(t) => Cell::Time(*t),
             Value::Json(_) => {
-                // STUB S-DESK-03 (2, M7): sel JSON bilangan/list/dict dari kolom DB (bukan nilai kolom MariaDB biasa).
+                // STUB S-DESK-03 (2, M7): a JSON number/list/dict cell from a DB column (not an ordinary MariaDB column
+                // value).
                 return Err(FrappeError::not_implemented(
-                    "export_query sel JSON bukan teks",
+                    "export_query JSON cell is not text",
                 ));
             }
         })
@@ -737,13 +771,29 @@ impl Cell {
         match self {
             Cell::Int(i) => *i != 0,
             Cell::Float(f) => *f != 0.0,
-            Cell::Str(s) | Cell::Other(s) => !s.is_empty(),
+            Cell::Str(s) => !s.is_empty(),
+            Cell::Time(t) => !t.is_zero(),
+            Cell::Date(_) | Cell::Datetime(_) => true,
             Cell::None => false,
+        }
+    }
+
+    /// `str(x)`; None becomes empty text.
+    pub(crate) fn into_text(self) -> String {
+        match self {
+            Cell::None => String::new(),
+            Cell::Int(i) => i.to_string(),
+            Cell::Float(f) => karat_core::pyrepr::py_float_repr(f),
+            Cell::Str(s) => s,
+            Cell::Date(d) => karat_doc::pyval::cstr(&Value::Date(d)),
+            Cell::Datetime(dt) => karat_doc::pyval::cstr(&Value::Datetime(dt)),
+            // `str(timedelta)`, not its JSON form (`format_timedelta`).
+            Cell::Time(t) => karat_doc::serialize::py_str_timedelta(t),
         }
     }
 }
 
-/// `append_totals_row(data)`: jumlah per kolom bilangan, kolom pertama `"Total"` bila bukan bilangan.
+/// `append_totals_row(data)`: the sum per number column, the first column is `"Total"` if it is not a number.
 fn append_totals_row(data: &mut Vec<Vec<Cell>>) {
     let Some(width) = data.first().map(Vec::len) else {
         return;
@@ -757,7 +807,7 @@ fn append_totals_row(data: &mut Vec<Vec<Cell>>) {
                 (Cell::Int(a), Cell::Float(b)) => Cell::Float(*a as f64 + b),
                 (Cell::Float(a), Cell::Int(b)) => Cell::Float(a + *b as f64),
                 (Cell::Float(a), Cell::Float(b)) => Cell::Float(a + b),
-                // `(totals[i] or 0) + row[i]` dengan `totals[i] == ""`.
+                // `(totals[i] or 0) + row[i]` with `totals[i] == ""`.
                 (_, Cell::Int(b)) => Cell::Int(*b),
                 (_, Cell::Float(b)) => Cell::Float(*b),
                 (other, _) => other.clone(),
@@ -770,34 +820,37 @@ fn append_totals_row(data: &mut Vec<Vec<Cell>>) {
     data.push(totals);
 }
 
-/// `handle_html(v)` untuk sel str: tanpa `<` dan `>` apa adanya; selain itu `html2text` (tidak di-port).
-fn handle_html(s: String) -> FrappeResult<String> {
+/// `xlsxutils.handle_html`: an HTML cell becomes one line of markdown text, or stays its original text if it is
+/// unreadable.
+pub(crate) fn handle_html(s: String) -> FrappeResult<String> {
     if !s.contains('<') || !s.contains('>') {
         return Ok(s);
     }
-    // STUB S-DESK-03 (2, M7): `xlsxutils.handle_html` (`html2text(unescape_html(x), strip_links=True, wrap=False)`).
-    Err(FrappeError::not_implemented(
-        "export_query sel HTML (html2text)",
-    ))
+    let text = karat_core::html::html_to_markdown(&karat_core::html::unescape_html(&s))?;
+    Ok(text.map_or(s, |text| {
+        text.replace("  \n", ", ")
+            .replace('\n', " ")
+            .replace("# ", ", ")
+    }))
 }
 
-/// Sel `writerow` (`escape_formula_injection` lalu `apply_csv_decimal_sep`).
-fn csv_field(c: Cell, decimal_sep: &str) -> Field {
+/// `writerow` cell (`escape_formula_injection`, then `apply_csv_decimal_sep`).
+pub(crate) fn csv_field(c: Cell, decimal_sep: &str) -> Field {
     let f = match c {
         Cell::None => Field::None,
-        Cell::Int(i) => Field::Num(i.to_string()),
-        Cell::Float(f) => {
-            let s = karat_core::pyrepr::py_float_repr(f);
-            // `get_csv_bytes`: `if decimal_sep:` (string kosong falsy, jadi no-op), lalu
+        Cell::Float(_) => {
+            let s = c.into_text();
+            // `get_csv_bytes`: `if decimal_sep:` (an empty string is falsy, so a no-op), then
             // `apply_csv_decimal_sep`: `if decimal_sep == ".": return data` (review G3 A-1).
             if !decimal_sep.is_empty() && decimal_sep != "." {
-                // `str(value).replace(".", decimal_sep, 1)`: menjadi str.
+                // `str(value).replace(".", decimal_sep, 1)`: becomes str.
                 return Field::Str(s.replacen('.', decimal_sep, 1));
             }
             Field::Num(s)
         }
+        Cell::Int(_) => Field::Num(c.into_text()),
         Cell::Str(s) => Field::Str(s),
-        Cell::Other(s) => Field::Other(s),
+        other => Field::Other(other.into_text()),
     };
     escape_formula_injection(f)
 }
@@ -835,8 +888,8 @@ fn reorder_by_visible_names(
     out
 }
 
-/// `@frappe.whitelist() @frappe.read_only() def export_query()` (`frappe/desk/reportview.py` 458-492) dan
-/// `_export_query` CSV (510-619).
+/// `@frappe.whitelist() @frappe.read_only() def export_query()` (`frappe/desk/reportview.py` 458-492) and
+/// the CSV part of `_export_query` (510-619).
 fn export_query<'a>(ctx: &'a mut Ctx, _args: Args) -> BoxFuture<'a, MethodResult> {
     Box::pin(async move {
         let mut form = crate::reportview::get_form_params(ctx).await?;
@@ -851,11 +904,11 @@ fn export_query<'a>(ctx: &'a mut Ctx, _args: Args) -> BoxFuture<'a, MethodResult
             // STUB S-DESK-03 (1, U4b): `export_in_background` (job `run_report_view_export_job`, email + File).
             return Err(ctx.not_implemented("export_query export_in_background"));
         }
-        export_csv(ctx, form, delimiter, quoting, decimal_sep).await
+        export_list(ctx, form, delimiter, quoting, decimal_sep).await
     })
 }
 
-async fn export_csv(
+async fn export_list(
     ctx: &mut Ctx,
     mut form: Map<String, Json>,
     delimiter: char,
@@ -866,13 +919,13 @@ async fn export_csv(
         Some(Json::String(d)) => d,
         None => return Err(FrappeError::new(ExcType::KeyError, "'doctype'")),
         Some(_) => {
-            // STUB S-DESK-03 (2, M7): `export_query` dengan `doctype` bukan str.
-            return Err(ctx.not_implemented("export_query doctype bukan str"));
+            // STUB S-DESK-03 (2, M7): `export_query` with a `doctype` that is not str.
+            return Err(ctx.not_implemented("export_query doctype is not a str"));
         }
     };
     let owner_field = format!("`tab{doctype}`.`owner`");
-    // `if isinstance(form_params["fields"], list)`: key yang tidak ada → `KeyError` sebelum `make_access_log`
-    // (`reportview.py:_export_query`; review G3 A-3). `get_form_params` tidak pernah menambah key `fields`.
+    // `if isinstance(form_params["fields"], list)`: a missing key → `KeyError` before `make_access_log`
+    // (`reportview.py:_export_query`; review G3 A-3). `get_form_params` never adds the key `fields`.
     match form.get_mut("fields") {
         Some(Json::Array(fields)) => fields.push(Json::String(owner_field)),
         None => return Err(FrappeError::new(ExcType::KeyError, "'fields'")),
@@ -913,16 +966,25 @@ async fn export_csv(
         form.insert("filters".into(), f.to_json());
     }
     let report_name = form.get("report_name").cloned().unwrap_or(Json::Null);
-    make_access_log(ctx, &doctype, &file_format_type, &report_name, filters_str).await?;
+    make_access_log(
+        ctx,
+        &doctype,
+        None,
+        &file_format_type,
+        &report_name,
+        filters_str,
+    )
+    .await?;
 
-    // `DatabaseQuery(doctype).execute(**form_params)`; `db_query.fields` = argumen `fields` (atau `["name"]`).
+    // `DatabaseQuery(doctype).execute(**form_params)`; `db_query.fields` = the `fields` argument (or `["name"]`).
     let db_fields: Vec<Json> = match form.get("fields") {
         Some(Json::Array(f)) if !f.is_empty() => f.clone(),
-        // `fields: null` (key ada): `DatabaseQuery.execute(fields=None)` → `["name"]`.
+        // `fields: null` (the key exists): `DatabaseQuery.execute(fields=None)` → `["name"]`.
         Some(Json::Array(_)) | None | Some(Json::Null) => vec![json!("name")],
         Some(_) => {
-            // STUB S-DESK-03 (2, M7): `fields` bukan list (str berkoma/dict tertukar dengan filters) di `export_query`.
-            return Err(ctx.not_implemented("export_query fields bukan list"));
+            // STUB S-DESK-03 (2, M7): `fields` that is not a list (str with commas/dict swapped with filters) in
+            // `export_query`.
+            return Err(ctx.not_implemented("export_query fields is not a list"));
         }
     };
     let args = ExecuteArgs::from_kwargs(form)?;
@@ -942,7 +1004,7 @@ async fn export_csv(
     if let Some(names) = &visible_names {
         ret = reorder_by_visible_names(ret, &db_fields, &doctype, names);
     }
-    // `raise frappe.PermissionError(...)` (tanpa msgprint, jadi tanpa `_server_messages`).
+    // `raise frappe.PermissionError(...)` (without msgprint, so without `_server_messages`).
     if !can_export(ctx, &doctype, false).await? {
         let msg = format!("You are not allowed to export {doctype} doctype");
         if can_export(ctx, &doctype, true).await? {
@@ -955,18 +1017,23 @@ async fn export_csv(
         }
     }
     let mut rows: Vec<Vec<Cell>> = ret
-        .iter()
+        .into_iter()
         .map(|r| r.iter().map(Cell::from_value).collect::<FrappeResult<_>>())
         .collect::<FrappeResult<_>>()?;
     if add_totals_row {
         append_totals_row(&mut rows);
     }
     let tr = Translator::load(ctx, "reportview.export_query").await?;
-    if translate_values && ctx.lang != "en" {
-        // STUB S-DESK-03 (2, M7): `translate_values` bahasa selain `en` (`Translator::load` sudah D-4 S-DESK-07).
-        return Err(ctx.not_implemented("export_query translate_values"));
-    }
     let infos = export_field_info(ctx, &tr, &db_fields, &doctype).await?;
+    if translate_values && ctx.lang != "en" {
+        for row in &mut rows {
+            for (cell, _) in row.iter_mut().zip(&infos).filter(|(_, i)| i.translatable) {
+                if let Cell::Str(text) = cell {
+                    *text = tr.tr(text);
+                }
+            }
+        }
+    }
     let mut data: Vec<Vec<Cell>> = Vec::with_capacity(rows.len() + 1);
     let mut header = vec![Cell::Str(tr.tr("Sr"))];
     header.extend(infos.iter().map(|i| Cell::Str(i.label.clone())));
@@ -989,7 +1056,7 @@ async fn export_csv(
         if info.fieldtype != "Duration" {
             continue;
         }
-        // `index = fields.index(field) + 1` (kemunculan pertama).
+        // `index = fields.index(field) + 1` (first occurrence).
         let first = db_fields.iter().position(|x| x == field).unwrap_or(k);
         let hide_days = infos.get(first).is_some_and(|i| i.hide_days);
         for row in data.iter_mut().skip(1) {
@@ -999,61 +1066,118 @@ async fn export_csv(
                 let secs = match cell {
                     Cell::Int(i) => *i,
                     Cell::Float(f) => f.trunc() as i64,
-                    Cell::Str(s) | Cell::Other(s) => karat_core::pystr::cint_str(s),
-                    Cell::None => 0,
+                    Cell::Str(s) => karat_core::pystr::cint_str(s),
+                    _ => 0,
                 };
                 *cell = Cell::Str(karat_doc::format::format_duration(secs, hide_days));
             }
         }
     }
-    let content = match file_format_type.as_str() {
+    let (extension, content) = match file_format_type.as_str() {
         Some("CSV") => {
             let q = Quoting::from_int(quoting)?;
             if matches!(delimiter, '"' | '\r' | '\n') {
-                // STUB S-DESK-03 (2, M7): validasi dialek `csv.writer` (delimiter sama dengan quotechar atau
-                // baris baru).
-                return Err(ctx.not_implemented("export_query csv_delimiter tidak sah"));
+                // STUB S-DESK-03 (2, M7): dialect validation of `csv.writer` (delimiter equal to quotechar or a
+                // newline).
+                return Err(ctx.not_implemented("export_query invalid csv_delimiter"));
             }
             let params = CsvParams {
                 delimiter,
                 quoting: q,
                 decimal_sep,
             };
-            let mut w = CsvWriter::new(params.delimiter, params.quoting);
-            for row in data {
-                let fields = row
-                    .into_iter()
-                    .map(|c| {
-                        Ok(match c {
-                            Cell::Str(s) => Cell::Str(handle_html(s)?),
-                            other => other,
-                        })
-                    })
-                    .map(|c: FrappeResult<Cell>| c.map(|c| csv_field(c, &params.decimal_sep)))
-                    .collect::<FrappeResult<Vec<_>>>()?;
-                w.writerow(&fields)?;
-            }
-            w.into_string()
+            let write = karat_core::html::same_request(move || list_csv(data, &params));
+            ("csv", karat_http::tasks::blocking(write).await??)
         }
+        Some("Excel") => (
+            "xlsx",
+            list_xlsx(ctx, doctype, infos, data, add_totals_row).await?,
+        ),
         _ => {
-            // STUB S-DESK-03 (1, U4b): `file_format_type` Excel (`make_xlsx` openpyxl) dan nilai lain
-            // (`UnboundLocalError` `file_extension`).
+            // STUB S-DESK-03 (2, M7): `file_format_type` other than CSV and Excel (`UnboundLocalError`
+            // `file_extension`).
             return Err(ctx.not_implemented(format!(
                 "export_query file_format_type {}",
                 py::str_of(&file_format_type)
             )));
         }
     };
-    // `provide_binary_file(_(title), "csv", content)`: `f"{_(filename)}.{extension}"`.
+    // `provide_binary_file(_(title), file_extension, content)`: `f"{_(filename)}.{extension}"`.
     let title = tr.tr(&tr.tr(&cstr_json(&title)));
     karat_http::response::set_response_type(
         ctx,
         karat_http::response::ResponseType::Binary(karat_http::response::Binary {
-            filename: format!("{title}.csv"),
-            content: content.into_bytes().into(),
+            filename: format!("{title}.{extension}"),
+            content: content.into(),
         }),
     );
     Ok(None)
+}
+
+fn list_csv(data: Vec<Vec<Cell>>, params: &CsvParams) -> FrappeResult<Vec<u8>> {
+    let mut w = CsvWriter::new(params.delimiter, params.quoting);
+    for row in data {
+        let fields = row
+            .into_iter()
+            .map(|c| {
+                let c = match c {
+                    Cell::Str(s) => Cell::Str(handle_html(s)?),
+                    other => other,
+                };
+                Ok(csv_field(c, &params.decimal_sep))
+            })
+            .collect::<FrappeResult<Vec<_>>>()?;
+        w.writerow(&fields)?;
+    }
+    Ok(w.into_string().into_bytes())
+}
+
+/// `make_xlsx(data, doctype, styles=get_default_xlsx_styles(...))`. `data` starts with the column titles, and its first
+/// column is the row number.
+async fn list_xlsx(
+    ctx: &mut Ctx,
+    doctype: String,
+    infos: Vec<ExportField>,
+    data: Vec<Vec<Cell>>,
+    has_total: bool,
+) -> FrappeResult<Vec<u8>> {
+    let mut columns = vec![xlsx::Column {
+        fieldname: "sr".into(),
+        fieldtype: "Int".into(),
+        ..xlsx::Column::default()
+    }];
+    columns.extend(infos.into_iter().map(|info| xlsx::Column {
+        fieldname: info.fieldname,
+        fieldtype: info.fieldtype,
+        options: info.options,
+        width: 0.0,
+    }));
+    let count = data.len().saturating_sub(1);
+    let rows = xlsx::Rows {
+        first: 1,
+        count,
+        has_total,
+        ..xlsx::Rows::default()
+    };
+    let body = data.iter().skip(1);
+    let currencies = in_place(count >= MANY_ROWS, || {
+        xlsx::Currencies::find(
+            &columns,
+            body.take(count.saturating_sub(usize::from(has_total))),
+            |row, field| {
+                let i = columns.iter().rposition(|c| c.fieldname == field)?;
+                let cell = row.get(i).filter(|c| c.truthy())?;
+                Some(cell.clone().into_text())
+            },
+        )
+    });
+    let book = xlsx::Book::load(ctx, doctype, columns, rows, currencies).await?;
+    let write = karat_core::html::same_request(move || {
+        let mut data = data.into_iter();
+        let head = data.next().into_iter().collect();
+        book.write(head, data.map(|cells| Ok((None, cells))))
+    });
+    karat_http::tasks::blocking(write).await?
 }
 
 pub fn register(reg: &mut Registry) {
@@ -1072,8 +1196,36 @@ mod tests {
         Field::Str(x.to_owned())
     }
 
+    /// An `in` filter as text: a JSON list, otherwise split on commas; JSON above the limit (DEV-82) is an error.
     #[test]
-    fn quote_nonnumeric_seperti_cpython() {
+    fn in_filter_from_text() {
+        let filter = |v: &str| {
+            let f = FilterTuple::new(&json!("ToDo"), &json!("name"), &json!("in"), &json!(v));
+            f.map(|f| f.value)
+        };
+        assert_eq!(filter("[1, \"b\"]").unwrap(), json!([1, "b"]));
+        assert_eq!(filter("a,b").unwrap(), json!(["a", "b"]));
+        for text in [
+            "3",
+            "NaN",
+            "Infinity",
+            "123456789012345678901",
+            "1e999",
+            "{}",
+        ] {
+            assert_eq!(filter(text).unwrap(), json!([text]));
+        }
+        // A list whose values cannot be represented stays D-4.
+        for text in ["[NaN]", "\n [123456789012345678901]"] {
+            assert_eq!(filter(text).unwrap_err().exc, ExcType::NotImplementedError);
+        }
+        assert_eq!(filter("[a,b").unwrap(), json!(["[a", "b"]));
+        let over = format!("[0{}]", ",0".repeat(karat_core::limits::JSON_VALUES));
+        assert_eq!(filter(&over).unwrap_err().exc, ExcType::JSONDecodeError);
+    }
+
+    #[test]
+    fn quote_nonnumeric_like_cpython() {
         let mut w = CsvWriter::new(',', Quoting::NonNumeric);
         w.writerow(&[s("a"), Field::Num("1".into()), Field::None, s("x\"y")])
             .ok();
@@ -1089,8 +1241,24 @@ mod tests {
         );
     }
 
+    /// Six-digit fractions of a second, days split off from 24 hours, and negatives like `str(timedelta)`.
     #[test]
-    fn quote_minimal_dan_none() {
+    fn time_cells() {
+        let cell = |us: i64| Cell::from_value(&Value::Time(time::Duration::microseconds(us)));
+        for (us, text) in [
+            (28_800_500_000, "8:00:00.500000"),
+            (93_784_000_000, "1 day, 2:03:04"),
+            (172_800_000_001, "2 days, 0:00:00.000001"),
+            (-3_600_000_000, "-1 day, 23:00:00"),
+            (0, "0:00:00"),
+        ] {
+            let field = cell(us).map(|c| csv_field(c, ".")).ok();
+            assert_eq!(field, Some(Field::Other(text.into())), "{us}");
+        }
+    }
+
+    #[test]
+    fn quote_minimal_and_none() {
         let mut w = CsvWriter::new(';', Quoting::Minimal);
         w.writerow(&[s("a;b"), s("c"), s("l\nm")]).ok();
         w.writerow(&[s("")]).ok();
@@ -1102,7 +1270,7 @@ mod tests {
     }
 
     #[test]
-    fn filters_optimize_dan_restrict() {
+    fn filters_optimize_and_restrict() {
         let f = Filters::build(
             &json!([
                 ["qty", "=", 1],
@@ -1127,7 +1295,7 @@ mod tests {
         )
         .ok();
         let Some(FormFilters::Typed(r)) = r else {
-            panic!("bukan Filters");
+            panic!("not Filters");
         };
         assert_eq!(
             r.py_str(),
@@ -1135,7 +1303,7 @@ mod tests {
         );
         let r = restrict_to_names(&FormFilters::Plain(json!([])), "D", &json!("a,b")).ok();
         let Some(FormFilters::Typed(r)) = r else {
-            panic!("bukan Filters");
+            panic!("not Filters");
         };
         assert_eq!(r.to_json(), json!([["D", "name", "in", ["a", "b"]]]));
         assert!(Filters::build(&json!([["a", "=", [[1]]]]), "D").is_err());
@@ -1143,7 +1311,7 @@ mod tests {
     }
 
     #[test]
-    fn totals_sel_dan_reorder() {
+    fn cell_totals_and_reorder() {
         let mut rows = vec![
             vec![Cell::Str("a".into()), Cell::Int(1), Cell::Float(1.5)],
             vec![Cell::Str("b".into()), Cell::Int(2), Cell::None],
@@ -1156,7 +1324,7 @@ mod tests {
         assert_eq!(csv_field(Cell::Float(1.5), ","), Field::Str("1,5".into()));
         assert_eq!(csv_field(Cell::Float(-1.5), "."), Field::Num("-1.5".into()));
         assert_eq!(csv_field(Cell::Str("=x".into()), "."), s("'=x"));
-        // `csv_decimal_sep` kosong: `if decimal_sep:` falsy, angka tetap angka (review G3 A-1).
+        // Empty `csv_decimal_sep`: `if decimal_sep:` is falsy, numbers stay numbers (review G3 A-1).
         assert_eq!(
             csv_field(Cell::Float(1000.5), ""),
             Field::Num("1000.5".into())
@@ -1164,7 +1332,10 @@ mod tests {
         assert_eq!(csv_field(Cell::Float(-1.0), ""), Field::Num("-1.0".into()));
         assert_eq!(csv_field(Cell::Float(0.5), "ab"), Field::Str("0ab5".into()));
         assert!(handle_html("a < b".into()).is_ok());
-        assert!(handle_html("<b>x</b>".into()).is_err());
+        assert_eq!(
+            handle_html("<h2>a</h2><p><b>x</b>&amp;<br>y</p>1 &lt; 2".into()).unwrap(),
+            "#, a  **x**&, y  1 < 2"
+        );
         let ret = vec![
             vec![Value::from("a"), Value::Int(1)],
             vec![Value::from("b"), Value::Int(2)],
@@ -1191,7 +1362,7 @@ mod tests {
     }
 
     #[test]
-    fn formula_dan_to_csv() {
+    fn formulas_and_to_csv() {
         assert_eq!(escape_formula_injection(s("=1+1")), s("'=1+1"));
         assert_eq!(
             escape_formula_injection(Field::Num("-1".into())),

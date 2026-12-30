@@ -1,9 +1,9 @@
-//! `FormMeta` (`frappe/desk/form/meta.py`): meta untuk Desk plus aset form (`__js`, `__custom_js`,
-//! `__dashboard`, ...), keluaran `getdoctype` dan `boot.docs`.
+//! `FormMeta` (`frappe/desk/form/meta.py`): the meta for Desk plus the form assets (`__js`, `__custom_js`,
+//! `__dashboard`, ...), the output of `getdoctype` and `boot.docs`.
 //!
-//! `FormMeta.__init__` menyalin `__dict__` meta lalu `load_assets()` menambah atribut aset dalam urutan set.
-//! Urutan itu ikut menentukan urutan key JSON (`_serialize` lalu `ASSET_KEYS`), jadi [`FormMeta`] menyimpan aset
-//! dalam urutan sisip.
+//! `FormMeta.__init__` copies the `__dict__` of the meta and then `load_assets()` adds the asset attributes in set
+//! order. That order also determines the JSON key order (`_serialize` and then `ASSET_KEYS`), so [`FormMeta`] keeps the
+//! assets in insertion order.
 
 use crate::dashboard;
 use crate::error::MetaError;
@@ -34,16 +34,18 @@ pub const ASSET_KEYS: [&str; 15] = [
     "__custom_list_js",
 ];
 
-/// Nilai atribut aset `FormMeta`.
+/// Value of a `FormMeta` asset attribute.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Asset {
     Str(String),
-    /// Atribut di-set `None` (mis. `__templates` tanpa file HTML).
+    /// Attribute set to `None` (e.g. `__templates` without an HTML file).
     Null,
     Bool(bool),
-    /// dict atau list bukan `Document` (`__dashboard`, `__print_formats`, ...): dilewati `_serialize`, dikirim
-    /// lewat loop `ASSET_KEYS`.
+    /// A dict or list that is not `Document` (`__dashboard`, `__print_formats`, ...): skipped by `_serialize`, sent
+    /// through the `ASSET_KEYS` loop.
     Json(Json),
+    /// List of `Document` (`__workflow_docs`): part of `_serialize` at its set position when not empty.
+    Docs(Vec<Json>),
 }
 
 impl Asset {
@@ -53,24 +55,25 @@ impl Asset {
             Asset::Null => Json::Null,
             Asset::Bool(b) => Json::Bool(*b),
             Asset::Json(j) => j.clone(),
+            Asset::Docs(docs) => Json::Array(docs.clone()),
         }
     }
 }
 
-/// Aset form dalam urutan set (dibagi antara entri L1 dan [`FormMeta`] yang dikembalikan, B5).
+/// Form assets in set order (shared between the L1 entry and the returned [`FormMeta`], B5).
 pub(crate) type Assets = Arc<IndexMap<&'static str, Asset>>;
 
-/// Meta form satu DocType.
+/// Form meta of one DocType.
 #[derive(Debug, Clone, PartialEq)]
 pub struct FormMeta {
     pub meta: Arc<DocMeta>,
-    /// Atribut aset dalam urutan set, diakhiri `__assets_loaded`. Di-`Arc` supaya entri L1 dan setiap
-    /// [`FormMeta`] yang dikembalikan cache memakai satu salinan (B5, `crate::cache`).
+    /// Asset attributes in set order, ending with `__assets_loaded`. In an `Arc` so that the L1 entry and every
+    /// [`FormMeta`] the cache returns use one copy (B5, `crate::cache`).
     assets: Assets,
 }
 
 impl FormMeta {
-    /// Form meta dari meta dan aset yang sudah jadi (uji).
+    /// Form meta from a finished meta and finished assets (tests).
     pub fn from_parts(meta: Arc<DocMeta>, assets: IndexMap<&'static str, Asset>) -> Self {
         Self {
             meta,
@@ -78,12 +81,12 @@ impl FormMeta {
         }
     }
 
-    /// Form meta dari meta dan aset bersama (entri L1, B5).
+    /// Form meta from a meta and shared assets (L1 entry, B5).
     pub(crate) fn from_shared(meta: Arc<DocMeta>, assets: Assets) -> Self {
         Self { meta, assets }
     }
 
-    /// Aset bersama (entri L1, B5).
+    /// Shared assets (L1 entry, B5).
     pub(crate) fn shared_assets(&self) -> &Assets {
         &self.assets
     }
@@ -92,7 +95,7 @@ impl FormMeta {
         self.assets.get(key)
     }
 
-    /// `FormMeta.as_dict(no_nulls, parenttype)` dengan `masked_fields` yang sudah dihitung
+    /// `FormMeta.as_dict(no_nulls, parenttype)` with `masked_fields` already computed
     /// ([`masked_fields`]).
     pub fn to_json(&self, no_nulls: bool, masked_fields: &[String]) -> Map<String, Json> {
         let mut out = self.meta.serialize_attrs(no_nulls);
@@ -107,7 +110,10 @@ impl FormMeta {
                 Asset::Null if !no_nulls => {
                     out.insert((*k).to_owned(), Json::Null);
                 }
-                Asset::Null | Asset::Json(_) => {}
+                Asset::Docs(docs) if !docs.is_empty() => {
+                    out.insert((*k).to_owned(), a.to_json());
+                }
+                Asset::Null | Asset::Json(_) | Asset::Docs(_) => {}
             }
         }
         DocMeta::finish_serialize(&mut out);
@@ -125,13 +131,13 @@ impl FormMeta {
     }
 }
 
-/// Konteks baca file source app untuk satu `FormMeta`.
+/// Context for reading app source files for one `FormMeta`.
 struct Sources {
     apps: AppFiles,
     installed: Arc<Vec<String>>,
 }
 
-/// `FormMeta(doctype)`: `load_assets()` di atas meta yang sudah dimuat.
+/// `FormMeta(doctype)`: `load_assets()` on top of a loaded meta.
 pub async fn build(ctx: &mut Ctx, mut meta: DocMeta) -> Result<FormMeta, MetaError> {
     let mut assets: IndexMap<&'static str, Asset> = IndexMap::new();
     if !meta.istable() {
@@ -139,7 +145,7 @@ pub async fn build(ctx: &mut Ctx, mut meta: DocMeta) -> Result<FormMeta, MetaErr
             apps: app_files(ctx)?,
             installed: karat_db::globals::installed_apps(&ctx.site, &mut ctx.db).await?,
         };
-        // Direktori modul DocType; DocType custom tidak punya.
+        // Module directory of the DocType; a custom DocType has none.
         let dir = if meta.custom() {
             None
         } else {
@@ -155,7 +161,8 @@ pub async fn build(ctx: &mut Ctx, mut meta: DocMeta) -> Result<FormMeta, MetaErr
         }
         add_custom_script(ctx, &meta, &mut assets).await?;
         load_print_formats(ctx, &meta, &mut assets).await?;
-        load_workflows(ctx, &meta, &mut assets).await?;
+        let workflows = crate::workflow::workflow_docs(ctx, &meta.name).await?;
+        assets.insert("__workflow_docs", Asset::Docs(workflows));
         if let Some(dir) = &dir {
             load_templates(&src, &meta, dir, &mut assets)?;
         }
@@ -166,11 +173,11 @@ pub async fn build(ctx: &mut Ctx, mut meta: DocMeta) -> Result<FormMeta, MetaErr
     Ok(FormMeta::from_parts(Arc::new(meta), assets))
 }
 
-/// AppFiles proses (`KARAT_APPS`) dari pipeline.
+/// AppFiles of the process (`KARAT_APPS`) from the pipeline.
 fn app_files(ctx: &Ctx) -> Result<AppFiles, MetaError> {
     karat_http::ServerPaths::of(ctx)
         .map(|p| p.apps.clone())
-        .ok_or_else(|| MetaError::Unsupported("FormMeta di luar pipeline request".into()))
+        .ok_or_else(|| MetaError::Unsupported("FormMeta outside the request pipeline".into()))
 }
 
 /// `FormMeta.add_code()`.
@@ -252,7 +259,7 @@ fn add_code(
     add_html_templates(src, dir, assets)
 }
 
-/// `get_code_files_via_hooks(hook, name)`: (app, path relatif paket app) per app terpasang.
+/// `get_code_files_via_hooks(hook, name)`: (app, path relative to the app package) per installed app.
 fn code_files_via_hooks(
     installed: &[String],
     hook: &str,
@@ -288,7 +295,7 @@ fn add_file_code(
     key: &'static str,
     assets: &mut IndexMap<&'static str, Asset>,
 ) -> Result<(), MetaError> {
-    // `get_js(path)`: `read_file` (None bila tidak ada), lalu `render_include` bila tidak kosong.
+    // `get_js(path)`: `read_file` (None when absent), then `render_include` when not empty.
     let Some(js) = src.apps.read_to_string(app, rel)? else {
         return Ok(());
     };
@@ -309,7 +316,7 @@ fn add_file_code(
     Ok(())
 }
 
-/// `FormMeta.add_html_templates(path)`: semua `*.html` di direktori DocType (urutan `os.listdir`).
+/// `FormMeta.add_html_templates(path)`: all `*.html` in the DocType directory (`os.listdir` order).
 fn add_html_templates(
     src: &Sources,
     dir: &DoctypeDir,
@@ -343,7 +350,7 @@ fn add_html_templates(
     Ok(())
 }
 
-/// `FormMeta.add_custom_script()`: Client Script aktif, `__custom_js`/`__custom_list_js` selalu string.
+/// `FormMeta.add_custom_script()`: enabled Client Scripts, `__custom_js`/`__custom_list_js` are always strings.
 async fn add_custom_script(
     ctx: &mut Ctx,
     meta: &DocMeta,
@@ -382,7 +389,7 @@ async fn add_custom_script(
     Ok(())
 }
 
-/// `FormMeta.load_print_formats()`: dict mentah (null tetap ada), `doctype: ":Print Format"`, `__roles`.
+/// `FormMeta.load_print_formats()`: raw dicts (nulls stay), `doctype: ":Print Format"`, `__roles`.
 async fn load_print_formats(
     ctx: &mut Ctx,
     meta: &DocMeta,
@@ -433,36 +440,8 @@ async fn load_print_formats(
     Ok(())
 }
 
-/// `FormMeta.load_workflows()`. Workflow aktif belum didukung (STUB S-META-05).
-async fn load_workflows(
-    ctx: &mut Ctx,
-    meta: &DocMeta,
-    assets: &mut IndexMap<&'static str, Asset>,
-) -> Result<(), MetaError> {
-    // `get_workflow_name`: `frappe.db.get_value("Workflow", {"document_type": dt, "is_active": 1}, "name")`.
-    let rows = karat_db::sql(
-        &mut ctx.db,
-        "SELECT `name` FROM `tabWorkflow` WHERE `document_type` = ? AND `is_active` = 1 \
-         ORDER BY `creation` DESC LIMIT 1",
-        &[Value::from(meta.name.as_str())],
-    )
-    .await?;
-    if rows
-        .first()
-        .and_then(|r| r.get("name"))
-        .is_some_and(|v| karat_core::meta::value_truthy(Some(v)))
-    {
-        // STUB S-META-05
-        return Err(MetaError::Unsupported(format!(
-            "Workflow aktif untuk {} (__workflow_docs)",
-            meta.name
-        )));
-    }
-    assets.insert("__workflow_docs", Asset::Json(Json::Array(Vec::new())));
-    Ok(())
-}
-
-/// `form_grid_templates` modul Python DocType yang sudah di-port (STUB S-META-07).
+/// `form_grid_templates` of the ported Python DocType modules, or of a Rust app
+/// ([`karat_sdk::app::AppDef::form_grid_templates`]). Modules of Python apps: STUB S-META-07.
 fn form_grid_templates(
     app: &str,
     doctype: &str,
@@ -470,28 +449,41 @@ fn form_grid_templates(
     match (app, doctype) {
         // frappe/core/doctype/doctype/doctype.py: form_grid_templates
         ("frappe", "DocType") => Some(&[("fields", "templates/form_grid/fields.html")]),
-        _ => None,
+        _ => karat_sdk::app::apps()
+            .get(app)?
+            .form_grid_templates
+            .iter()
+            .find(|(dt, _)| *dt == doctype)
+            .map(|(_, templates)| *templates),
     }
 }
 
-/// `FormMeta.load_templates()` (hanya DocType non-custom).
+/// `FormMeta.load_templates()` (non-custom DocTypes only).
 fn load_templates(
     src: &Sources,
     meta: &DocMeta,
     dir: &DoctypeDir,
     assets: &mut IndexMap<&'static str, Asset>,
 ) -> Result<(), MetaError> {
-    // `load_doctype_module(self.name)`: modul Python DocType wajib ada (ImportError bila tidak).
+    // `load_doctype_module(self.name)`: the DocType's Python module must exist (ImportError otherwise).
     let py = dir.file(&format!("{}.py", meta.name));
-    let Some(source) = src.apps.read_to_string(&dir.app, &py)? else {
-        return Err(MetaError::ModuleImport {
-            doctype: meta.name.clone(),
-            module: format!(
-                "{}.{}",
-                dir.app,
-                py.trim_end_matches(".py").replace('/', ".")
-            ),
-        });
+    let source = match src.apps.read_to_string(&dir.app, &py)? {
+        Some(source) => source,
+        // The module exists upstream but the package does not carry it (K-M6-11): its existence is enough, and none of
+        // them contains `form_grid_templates` (`tests/m6s05_pack_form_db.rs`).
+        None if src.apps.excluded(&dir.app, &py) => String::new(),
+        // Rust app: a registered controller replaces the Python module (checked at start).
+        None if karat_sdk::app::apps().get(&dir.app).is_some() => String::new(),
+        None => {
+            return Err(MetaError::ModuleImport {
+                doctype: meta.name.clone(),
+                module: format!(
+                    "{}.{}",
+                    dir.app,
+                    py.trim_end_matches(".py").replace('/', ".")
+                ),
+            });
+        }
     };
     match form_grid_templates(&dir.app, &meta.name) {
         Some(templates) => {
@@ -505,7 +497,7 @@ fn load_templates(
         None if source.contains("form_grid_templates") => {
             // STUB S-META-07
             return Err(MetaError::Unsupported(format!(
-                "form_grid_templates {} belum di-port",
+                "form_grid_templates {} not ported yet",
                 meta.name
             )));
         }
@@ -525,6 +517,7 @@ async fn load_dashboard(
     let module_file_exists = dir.is_some_and(|d| {
         src.apps
             .exists(&d.app, &d.file(&format!("{}_dashboard.py", meta.name)))
+            || dashboard::app_dashboard(&d.app, &meta.name).is_some()
     });
     let data =
         dashboard::get_dashboard_data(meta, dir.map(|d| d.app.as_str()), module_file_exists)?;
@@ -537,7 +530,7 @@ async fn load_dashboard(
         if has_override {
             // STUB S-META-06
             return Err(MetaError::Unsupported(format!(
-                "hook override_doctype_dashboards untuk {}",
+                "override_doctype_dashboards hook for {}",
                 meta.name
             )));
         }
@@ -546,10 +539,11 @@ async fn load_dashboard(
     Ok(())
 }
 
-/// `FormMeta.load_kanban_column_fields()`: `frappe.get_list("Kanban Board", fields=["field_name"],
-/// filters={"reference_doctype": name})` dengan permission session user (hook `permission_query_conditions` Kanban
-/// Board) lewat `PermBridge`; `frappe.PermissionError` (`Ok(None)`) membuat key tidak di-set. Form meta di-cache per
-/// proses (DEV-22), jadi nilainya mengikuti user pertama yang membangun cache, seperti `client_cache` upstream.
+/// `FormMeta.load_kanban_column_fields()`:
+/// `frappe.get_list("Kanban Board", fields=["field_name"], filters={"reference_doctype": name})` with the permissions
+/// of the session user (hook `permission_query_conditions` of Kanban Board) through `PermBridge`;
+/// `frappe.PermissionError` (`Ok(None)`) leaves the key unset. Form meta is cached per process (DEV-22), so its value
+/// follows the first user who built the cache, like the upstream `client_cache`.
 async fn load_kanban_column_fields(
     ctx: &mut Ctx,
     meta: &DocMeta,
@@ -568,7 +562,7 @@ async fn load_kanban_column_fields(
     else {
         return Ok(());
     };
-    // `list(set(fields))`: urutan set Python tidak deterministik; Karat memakai urutan kemunculan pertama.
+    // `list(set(fields))`: Python set order is not deterministic; Karat uses the order of first occurrence.
     let mut fields: Vec<Json> = Vec::new();
     for r in rows {
         let v = r.get("field_name").map_or(Json::Null, Value::to_json);

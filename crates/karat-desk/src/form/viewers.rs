@@ -1,6 +1,6 @@
 //! `frappe/desk/form/load.py:get_user_info_for_viewers(users: str | list[str])` (544-550, R8, M4-D11): Desk
-//! memanggilnya lewat `QUERY` sesudah event realtime `doc_viewers` (`public/js/frappe/form/form_viewers.js` 46-80)
-//! untuk user yang belum ada di `frappe.boot.user_info`.
+//! calls it through `QUERY` after the realtime event `doc_viewers` (`public/js/frappe/form/form_viewers.js` 46-80)
+//! for users that are not in `frappe.boot.user_info` yet.
 //!
 //! ```python
 //! user_info = {}
@@ -9,11 +9,11 @@
 //! return user_info
 //! ```
 //!
-//! `frappe/utils/__init__.py:add_user_info(user, user_info)` (1170-1194): nilai falsy dilewati, `str` menjadi
-//! `[user]`, selain itu diiterasi apa adanya (`missing_users = [u for u in user if u not in user_info]`), lalu satu
-//! `frappe.get_all("User", {"name": ("in", missing_users)}, [...])`. Elemen `str` memakai
-//! [`crate::reportview::add_user_info`] (S8 W4); elemen lain (list/dict dari string JSON, tidak pernah dari Desk)
-//! memakai query yang sama untuk seluruh `missing_users` sekaligus ([`add_user_info_many`]).
+//! `frappe/utils/__init__.py:add_user_info(user, user_info)` (1170-1194): a falsy value is skipped, a `str` becomes
+//! `[user]`, anything else is iterated as it is (`missing_users = [u for u in user if u not in user_info]`), then one
+//! `frappe.get_all("User", {"name": ("in", missing_users)}, [...])`. `str` elements use
+//! [`crate::reportview::add_user_info`] (S8 W4); other elements (list/dict from a JSON string, never from Desk)
+//! use the same query for all `missing_users` at once ([`add_user_info_many`]).
 
 use crate::reportview::add_user_info;
 use karat_core::{BoxFuture, Ctx, ExcType, FrappeError, FrappeResult, Value};
@@ -25,10 +25,10 @@ use serde_json::{Map, Value as Json};
 /// `frappe.desk.form.load.get_user_info_for_viewers`.
 const METHOD: &str = "frappe.desk.form.load.get_user_info_for_viewers";
 
-/// `users: str | list[str]` (pydantic `transform_parameter_types`, 417 `FrappeTypeError` bila lain).
+/// `users: str | list[str]` (pydantic `transform_parameter_types`, otherwise 417 `FrappeTypeError`).
 const USERS: ParamType = ParamType::Union(&[Atom::Str, Atom::ListOf(&[Atom::Str])]);
 
-/// `TypeError: '<tipe>' object is not iterable` (`for x in v` atas nilai bukan iterable).
+/// `TypeError: '<type>' object is not iterable` (`for x in v` on a value that is not iterable).
 fn not_iterable(v: &Json) -> FrappeError {
     FrappeError::new(
         ExcType::TypeError,
@@ -36,8 +36,8 @@ fn not_iterable(v: &Json) -> FrappeError {
     )
 }
 
-/// `for x in v` Python atas nilai hasil `orjson.loads`: list per elemen, dict per key, str per karakter; nilai lain
-/// `TypeError` ([`not_iterable`]).
+/// Python's `for x in v` on a value from `orjson.loads`: a list per element, a dict per key, a str per character; other
+/// values `TypeError` ([`not_iterable`]).
 fn py_iter(v: &Json) -> FrappeResult<Vec<Json>> {
     match v {
         Json::Array(items) => Ok(items.clone()),
@@ -47,8 +47,8 @@ fn py_iter(v: &Json) -> FrappeResult<Vec<Json>> {
     }
 }
 
-/// `u not in user_info` untuk elemen `missing_users`: key dict hanya str, jadi elemen bukan str tidak pernah ada;
-/// list/dict tidak hashable (`TypeError` pesan Python 3.14).
+/// `u not in user_info` for the elements of `missing_users`: dict keys are only str, so an element that is not a str is
+/// never in it; list/dict are not hashable (`TypeError` with the Python 3.14 message).
 fn is_missing(u: &Json, user_info: &Map<String, Json>) -> FrappeResult<bool> {
     match u {
         Json::String(s) => Ok(!user_info.contains_key(s)),
@@ -63,7 +63,7 @@ fn is_missing(u: &Json, user_info: &Map<String, Json>) -> FrappeResult<bool> {
     }
 }
 
-/// Isi satu entri `user_info` dari baris User (`user_info.setdefault(info.name, frappe._dict()).update(...)`).
+/// Content of one `user_info` entry from a User row (`user_info.setdefault(info.name, frappe._dict()).update(...)`).
 fn update_entry(user_info: &mut Map<String, Json>, info: &karat_db::Row) {
     let name = info.get("name").cloned().unwrap_or(Value::Null);
     let key = match &name {
@@ -90,9 +90,9 @@ fn update_entry(user_info: &mut Map<String, Json>, info: &karat_db::Row) {
     }
 }
 
-/// `add_user_info(user, user_info)` untuk `user` bukan str (list, atau dict yang diiterasi per key): satu
-/// `get_all("User", {"name": ("in", missing_users)}, ...)` lewat mesin query (urutan default User `creation desc`,
-/// nilai non-str dibandingkan MariaDB apa adanya seperti oracle).
+/// `add_user_info(user, user_info)` for a `user` that is not a str (a list, or a dict that is iterated per key): one
+/// `get_all("User", {"name": ("in", missing_users)}, ...)` through the query engine (default order of User
+/// `creation desc`, non-str values are compared by MariaDB as they are, like the oracle).
 async fn add_user_info_many(
     ctx: &mut Ctx,
     users: &[Json],
@@ -120,7 +120,7 @@ async fn add_user_info_many(
     Ok(())
 }
 
-/// Satu putaran `frappe.utils.add_user_info(user, user_info)`.
+/// One round of `frappe.utils.add_user_info(user, user_info)`.
 async fn add_one(
     ctx: &mut Ctx,
     user: &Json,
@@ -161,7 +161,7 @@ fn method<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
     })
 }
 
-/// Daftarkan `frappe.desk.form.load.get_user_info_for_viewers` (`@frappe.whitelist()`: semua metode HTTP, bukan
+/// Register `frappe.desk.form.load.get_user_info_for_viewers` (`@frappe.whitelist()`: all HTTP methods, not
 /// Guest).
 pub fn register(reg: &mut Registry) {
     reg.method(MethodSpec::new(METHOD, method).params(&[Param::required("users", USERS)]));
@@ -173,7 +173,7 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn iterasi_python() {
+    fn python_iteration() {
         assert_eq!(
             py_iter(&json!(["a", 1])).unwrap(),
             vec![json!("a"), json!(1)]
@@ -196,7 +196,7 @@ mod tests {
     }
 
     #[test]
-    fn keanggotaan_user_info() {
+    fn user_info_membership() {
         let mut info = Map::new();
         info.insert("Administrator".into(), json!({}));
         assert!(!is_missing(&json!("Administrator"), &info).unwrap());
@@ -216,9 +216,9 @@ mod tests {
         );
     }
 
-    /// `users: str | list[str]`: pesan pydantic dengan nama method lengkap.
+    /// `users: str | list[str]`: pydantic message with the full method name.
     #[test]
-    fn validasi_tipe_users() {
+    fn users_type_validation() {
         let spec = MethodSpec::new(METHOD, method).params(&[Param::required("users", USERS)]);
         let bind = |v: Json| {
             let Json::Object(m) = v else { unreachable!() };

@@ -1,0 +1,460 @@
+# List and form tools of Desk (s33, K-M6-115), one scenario so that there is only one DB restore:
+# 1. Content search: `utils/global_search.py:search` (Awesome Bar, Search page) over `__global_search`, written by the
+#    job `sync_global_search`, and `desk/search.py:awesomebar_search` without a hook. Needs a worker on both sides.
+#    `query_builder/custom.py:MATCH.Against` searches word prefixes in boolean mode.
+# 2. Saved layouts `desk/doctype/list_filter/list_filter.py` and the List Settings dialog
+#    `desk/doctype/list_view_settings/list_view_settings.py` (list columns = Property Setter `in_list_view`).
+# 3. Links, preview, delete together with the referrers, restore: `desk/form/linked_with.py`, `desk/link_preview.py`,
+#    `desk/doc_preview.py`, `desk/form/load.py:get_filtered_attachments`, `core/doctype/deleted_document/
+#    deleted_document.py`. The form calls `get_linked_docs_to_delete` before every delete. The preview card of KT Attach
+#    is turned on through a Property Setter.
+# 4. Choice of fields and DocTypes of Global Search (`desk/doctype/global_search_settings/global_search_settings.py`):
+#    Property Setters through the Customize Form path, index rebuild through a job, and the default DocType list.
+name: write/list/search_layouts_links
+as: Administrator
+milestone: M6
+isolation: reset
+oracle: oe
+vars:
+  t: "e2e-${uniq}-s33"
+steps:
+  - name: five ToDo
+    request:
+      method: POST
+      path: /api/method/frappe.client.insert_many
+      form:
+        docs:
+          - { doctype: ToDo, description: "${t} anggaran belanja tahunan" }
+          - { doctype: ToDo, description: "${t} rapat mingguan", allocated_to: user_limited@example.com }
+          - { doctype: ToDo, description: "${t} laporan stok gudang" }
+          - { doctype: ToDo, description: "${t} anggaran perjalanan dinas", allocated_to: user_limited@example.com }
+          - { doctype: ToDo, description: "${t} perbaikan mesin" }
+    expect_same: [status]
+  - name: job that fills the index
+    request:
+      method: GET
+      path: /api/resource/Scheduled Job Type
+      query: { filters: '[["method", "=", "frappe.utils.global_search.sync_global_search"]]' }
+    expect_same: [status]
+    capture: { sjt: "body.data[0].name" }
+  - name: index content
+    request:
+      method: POST
+      path: /api/method/frappe.core.doctype.scheduled_job_type.scheduled_job_type.execute_event
+      json: { doc: '{"name": "${sjt}"}' }
+    expect_same: [status]
+    db_check:
+      - { table: __global_search, where: "content like '%${t}%'", columns: [doctype, content], settle: 5000 }
+  - name: word prefix
+    request:
+      method: POST
+      path: /api/method/frappe.utils.global_search.search
+      form: { text: angga }
+    expect_same: [status, body]
+    unordered: [body.message]
+  - name: two words, one DocType
+    request:
+      method: QUERY
+      path: /api/method/frappe.utils.global_search.search
+      form: { text: "gudang & mesin", doctype: ToDo, start: 0, limit: 5 }
+    expect_same: [status, body]
+    unordered: [body.message]
+  - name: next page
+    request:
+      method: POST
+      path: /api/method/frappe.utils.global_search.search
+      form: { text: anggaran, start: 2 }
+    expect_same: [status, body]
+  - name: DocType outside the search settings
+    request:
+      method: POST
+      path: /api/method/frappe.utils.global_search.search
+      form: { text: anggaran, doctype: KT Simple }
+    expect_same: [status, body]
+  - name: normal user sees only its own
+    request:
+      method: POST
+      path: /api/method/frappe.utils.global_search.search
+      headers: { Cookie: "", Authorization: "token ktlimitedkey001:ktlimitedsec001" }
+      form: { text: anggaran }
+    expect_same: [status, body]
+  - name: extra results from the app
+    request:
+      method: POST
+      path: /api/method/frappe.desk.search.awesomebar_search
+      form: { txt: "${t}" }
+    expect_same: [status, body]
+  - name: public layout, unknown fields dropped
+    request:
+      method: POST
+      path: /api/method/frappe.client.insert
+      form:
+        doc:
+          doctype: List Filter
+          reference_doctype: KT Parent
+          filter_name: "<b>${t}-lf</b> "
+          for_user: ""
+          filters: [["KT Parent", "title", "like", "%a%"], ["KT Parent", "tidak_ada", "=", 1], ["KT Child", "item", "=", "x"]]
+          columns: [{ fieldname: title }, { fieldname: tidak_ada }]
+          sort_field: tidak_ada
+          sort_order: DESC
+    expect_same: [status, body]
+    capture: { a: body.message.name }
+  - name: change the layout
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.list_filter.list_filter.update_list_filter
+      form: { name: "${a}", filter_name: " ${t}-lf dua ", filters: [["KT Parent", "title", "=", "z"]], columns: [], sort_field: title, sort_order: x }
+    expect_same: [status, body]
+  - name: old method name
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.list_filter.list_filter.update_list_layout
+      form: { name: "${a}", layout_name: "${t}-lf tiga" }
+    expect_same: [status, error_shape]
+  - name: normal user does not change a public layout
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.list_filter.list_filter.update_list_filter
+      headers: { Cookie: "", Authorization: "token ktlimitedkey001:ktlimitedsec001" }
+      form: { name: "${a}", filter_name: liar }
+    expect_same: [status, body]
+  - name: normal user does not delete a public layout
+    request:
+      method: DELETE
+      path: "/api/resource/List Filter/${a}"
+      headers: { Cookie: "", Authorization: "token ktlimitedkey001:ktlimitedsec001" }
+    expect_same: [status, body]
+    db_check: [tabList Filter]
+  - name: private layout of a normal user
+    request:
+      method: POST
+      path: /api/resource/List Filter
+      headers: { Cookie: "", Authorization: "token ktlimitedkey001:ktlimitedsec001" }
+      json: { reference_doctype: ToDo, filter_name: "${t}-lf-p", for_user: user_limited@example.com, filters: '[["ToDo","status","=","Open"]]' }
+    expect_same: [status, body]
+    capture: { p: body.data.name }
+  - name: may not be given to another user
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.list_filter.list_filter.update_list_filter
+      headers: { Cookie: "", Authorization: "token ktlimitedkey001:ktlimitedsec001" }
+      form: { name: "${p}", for_user: user_perm@example.com }
+    expect_same: [status, body]
+  - name: delete the private layout
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.list_filter.list_filter.delete_list_filter
+      headers: { Cookie: "", Authorization: "token ktlimitedkey001:ktlimitedsec001" }
+      form: { name: "${p}" }
+    expect_same: [status, body]
+  - name: first list settings
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.list_view_settings.list_view_settings.save_listview_settings
+      form:
+        doctype: KT Parent
+        listview_settings: { disable_count: 1, disable_sidebar_stats: 1, fields: '[{"fieldname":"title","label":"Title"},{"fieldname":"status_field","label":"Status"}]' }
+        removed_listview_fields: ["simple", "tidak_ada"]
+    expect_same: [status, body]
+  - name: list settings changed again
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.list_view_settings.list_view_settings.save_listview_settings
+      form:
+        doctype: KT Parent
+        listview_settings: { disable_count: 0, fields: '[{"fieldname":"total"}]' }
+        removed_listview_fields: ["title"]
+    expect_same: [status, body.message.listview_settings]
+    db_check:
+      - tabList View Settings
+      - { table: tabProperty Setter, where: "doc_type = 'KT Parent'" }
+  - name: list settings do not belong to a normal user
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.list_view_settings.list_view_settings.save_listview_settings
+      headers: { Cookie: "", Authorization: "token ktlimitedkey001:ktlimitedsec001" }
+      form: { doctype: KT Simple, listview_settings: { fields: "[]" }, removed_listview_fields: [] }
+    expect_same: [status, body]
+  - name: default columns from the DocType file
+    request:
+      method: GET
+      path: /api/method/frappe.desk.doctype.list_view_settings.list_view_settings.get_default_listview_fields
+      query: { doctype: ToDo }
+    expect_same: [status, body]
+  - name: KT Attach has a preview card
+    request:
+      method: POST
+      path: /api/method/frappe.client.insert_many
+      form:
+        docs:
+          - { doctype: Property Setter, doctype_or_field: DocType, doc_type: KT Attach, property: show_preview_popup, property_type: Check, value: "1" }
+          - { doctype: Property Setter, doctype_or_field: DocField, doc_type: KT Attach, field_name: simple, property: in_preview, property_type: Check, value: "1" }
+          - { doctype: Property Setter, doctype_or_field: DocField, doc_type: KT Attach, field_name: masked_amount, property: in_preview, property_type: Check, value: "1" }
+    expect_same: [status]
+  - name: referenced document
+    request: { method: POST, path: /api/resource/KT Simple, json: { title: "${t}-akar", rate: 12.5 } }
+    expect_same: [status]
+    capture: { s: body.data.name }
+  - name: referencing document via Link
+    request: { method: POST, path: /api/resource/KT Attach, json: { title: "${t}-a", simple: "${s}", masked_amount: 1234.5 } }
+    expect_same: [status]
+    capture: { a: body.data.name }
+  - name: referencing document via a child row
+    request:
+      method: POST
+      path: /api/resource/KT Validate
+      json: { title: "${t}-v", posting_date: "2026-12-01", posting_dt: "2026-12-01 10:00:00", start_time: "10:00:00", items: [{ item: satu, simple: "${s}" }, { item: dua, simple: "${s}" }] }
+    expect_same: [status]
+    capture: { v: body.data.name }
+  - name: second-level referencing document
+    request: { method: POST, path: /api/resource/KT Parent, json: { title: "${t}-p", simple: "${s}" } }
+    expect_same: [status]
+    capture: { p: body.data.name }
+  - name: ToDo references via Dynamic Link
+    request: { method: POST, path: /api/resource/ToDo, json: { description: "${t}", reference_type: KT Simple, reference_name: "${s}" } }
+    expect_same: [status]
+  - name: menu Links
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.linked_with.get
+      form: { doctype: KT Simple, docname: "${s}" }
+    expect_same: [status, body]
+  - name: Links menu for a restricted user
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.linked_with.get
+      headers: { Cookie: "", Authorization: "token ktpermkey000001:ktpermsec000001" }
+      form: { doctype: KT Simple, docname: kt-simple-seed-1 }
+    expect_same: [status, body]
+  - name: Links menu without read permission
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.linked_with.get
+      headers: { Cookie: "", Authorization: "token ktpermkey000001:ktpermsec000001" }
+      form: { doctype: KT Simple, docname: "${s}" }
+    expect_same: [status, body]
+  - name: preview card
+    request:
+      method: GET
+      path: /api/method/frappe.desk.link_preview.get_preview_data
+      query: { doctype: KT Attach, docname: "${a}" }
+    expect_same: [status, body, headers.cache-control]
+  - name: preview card of a DocType without a card
+    request:
+      method: GET
+      path: /api/method/frappe.desk.link_preview.get_preview_data
+      query: { doctype: KT Simple, docname: "${s}" }
+    expect_same: [status, body, headers.cache-control]
+  - name: side panel for a normal user
+    request:
+      method: GET
+      path: /api/method/frappe.desk.doc_preview.get_preview
+      headers: { Cookie: "", Authorization: "token ktlimitedkey001:ktlimitedsec001" }
+      query: { doctype: KT Validate, name: "${v}" }
+    expect_same: [status, body]
+  - name: side panel without read permission
+    request:
+      method: GET
+      path: /api/method/frappe.desk.doc_preview.get_preview
+      headers: { Cookie: "", Authorization: "token ktpermkey000001:ktpermsec000001" }
+      query: { doctype: KT Simple, name: "${s}" }
+    expect_same: [status, body]
+  - name: attachment
+    request:
+      method: POST
+      path: /api/method/upload_file
+      multipart:
+        files: [{ field: file, filename: "e2e-${uniq}.txt", content: "lampiran e2e s33\n", content_type: text/plain }]
+        fields: { is_private: 1, folder: Home, doctype: KT Attach, docname: "${a}" }
+    expect_same: [status]
+  - name: attachment gallery
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.load.get_filtered_attachments
+      form: { dt: KT Attach, dn: "${a}", filters: [["File", "file_type", "=", "TXT"]] }
+    expect_same: [status, body]
+  - name: attachment gallery without read permission on the document
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.load.get_filtered_attachments
+      headers: { Cookie: "", Authorization: "token ktpermkey000001:ktpermsec000001" }
+      form: { dt: KT Attach, dn: "${a}", filters: [] }
+    expect_same: [status, body]
+  - name: gallery filter outside File
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.load.get_filtered_attachments
+      form: { dt: KT Attach, dn: "${a}", filters: [["User", "name", "=", "x"]] }
+    expect_same: [status, body]
+  - name: delete blockers
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.linked_with.get_linked_docs_to_delete
+      form: { doctype: KT Simple, name: "${s}" }
+    expect_same: [status, body]
+    capture: { docs: body.message.docs }
+  - name: delete blockers, only those the user can read
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.linked_with.get_linked_docs_to_delete
+      headers: { Cookie: "", Authorization: "token ktpermkey000001:ktpermsec000001" }
+      form: { doctype: KT Simple, name: kt-simple-seed-1 }
+    expect_same: [status, body]
+  - name: without a list and without a root
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.linked_with.delete_all_linked_docs
+      form: {}
+    expect_same: [status, body]
+  - name: user without delete permission, everything stays
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.linked_with.delete_all_linked_docs
+      headers: { Cookie: "", Authorization: "token ktpermkey000001:ktpermsec000001" }
+      form: { docs: "${docs}", root_doctype: KT Simple, root_name: "${s}" }
+    expect_same: [status, body.exc_type]
+    db_check:
+      - { table: tabKT Simple, where: "title like '${t}%'", columns: [title] }
+      - { table: tabKT Attach, where: "title like '${t}%'", columns: [title] }
+  - name: delete together with the referencing documents
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.linked_with.delete_all_linked_docs
+      form: { docs: "${docs}", root_doctype: KT Simple, root_name: "${s}" }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabKT Simple, where: "title like '${t}%'", columns: [title] }
+      - { table: tabKT Attach, where: "title like '${t}%'", columns: [title] }
+      - { table: tabKT Validate, where: "title like '${t}%'", columns: [title] }
+      - { table: tabKT Parent, where: "title like '${t}%'", columns: [title] }
+      - { table: tabDeleted Document, columns: [deleted_doctype, deleted_name, restored, new_name] }
+  - name: copy of the root document
+    request:
+      method: GET
+      path: /api/resource/Deleted Document
+      query: { filters: '[["deleted_name","=","${s}"]]' }
+    expect_same: [status]
+    capture: { ds: "body.data[0].name" }
+  - name: copy of the referencing document
+    request:
+      method: GET
+      path: /api/resource/Deleted Document
+      query: { filters: '[["deleted_name","=","${a}"]]' }
+    expect_same: [status]
+    capture: { da: "body.data[0].name" }
+  - name: normal user does not restore
+    request:
+      method: POST
+      path: /api/method/frappe.core.doctype.deleted_document.deleted_document.restore
+      headers: { Cookie: "", Authorization: "token ktlimitedkey001:ktlimitedsec001" }
+      form: { name: "${ds}" }
+    expect_same: [status, body]
+  - name: restore
+    request:
+      method: POST
+      path: /api/method/frappe.core.doctype.deleted_document.deleted_document.restore
+      form: { name: "${ds}" }
+    expect_same: [status, body]
+  - name: restoring again rejected
+    request:
+      method: POST
+      path: /api/method/frappe.core.doctype.deleted_document.deleted_document.restore
+      form: { name: "${ds}" }
+    expect_same: [status, body]
+  - name: bulk restore
+    request:
+      method: POST
+      path: /api/method/frappe.core.doctype.deleted_document.deleted_document.bulk_restore
+      form: { docnames: ["${ds}", "${da}", "tidak-ada"] }
+    expect_same: [status, body]
+  - name: document for the delete job
+    request: { method: POST, path: /api/resource/KT Simple, json: { title: "${t}-job" } }
+    expect_same: [status]
+    capture: { j: body.data.name }
+  - name: the job finds the referencing documents, deletes them, and notifies the user
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.linked_with.delete_all_linked_docs
+      headers: { Cookie: "", Authorization: "token ktsysmgrkey0001:ktsysmgrsec0001" }
+      form: { root_doctype: KT Simple, root_name: "${j}" }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabKT Simple, where: "title = '${t}-job'", columns: [title], settle: 5000 }
+      - { table: tabNotification Log, where: "for_user = 'user_sysmgr@example.com'", columns: [subject, type], settle: 5000 }
+  - name: submittable document
+    request: { method: POST, path: /api/resource/KT Sub Hash, json: { title: "${t}-batal", docstatus: 1 } }
+    expect_same: [status]
+    capture: { b: body.data.name }
+  - name: cancelled
+    request: { method: PUT, path: "/api/resource/KT Sub Hash/${b}", json: { docstatus: 2 } }
+    expect_same: [status]
+  - name: cancelled document deleted
+    request: { method: DELETE, path: "/api/resource/KT Sub Hash/${b}" }
+    expect_same: [status, body]
+  - name: copy of the cancelled document
+    request:
+      method: GET
+      path: /api/resource/Deleted Document
+      query: { filters: '[["deleted_name","=","${b}"]]' }
+    expect_same: [status]
+    capture: { db: "body.data[0].name" }
+  - name: cancelled document comes back as a draft
+    request:
+      method: POST
+      path: /api/method/frappe.core.doctype.deleted_document.deleted_document.restore
+      form: { name: "${db}" }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabKT Sub Hash, where: "title = '${t}-batal'", columns: [title, docstatus] }
+      - { table: tabKT Simple, where: "title like '${t}%'" }
+      - { table: tabKT Attach, where: "title like '${t}%'" }
+      - { table: tabDeleted Document, columns: [deleted_doctype, restored, new_name] }
+      - { table: tabComment, where: "comment_type = 'Edit'" }
+  # Upstream iterates over a Python `set`, whose order is random per process: each step changes exactly one field.
+  - name: the ToDo document name is searched too
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.global_search_settings.global_search_settings.update_global_search_fields
+      form: { doctype: ToDo, fields: '["status", "description", "allocated_to", "name"]' }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabProperty Setter, where: "doc_type = 'ToDo'", columns: [name, field_name, property, value, property_type, is_system_generated] }
+      - { table: __global_search, where: "doctype = 'ToDo' and content like '%${t}%'", columns: [content], settle: 5000 }
+  - name: the ToDo field color is searched too
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.global_search_settings.global_search_settings.update_global_search_fields
+      form: { doctype: ToDo, fields: '["status", "description", "allocated_to", "name", "color"]' }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabProperty Setter, where: "doc_type = 'ToDo'", columns: [name, field_name, property, value, property_type, is_system_generated] }
+      - { table: __global_search, where: "doctype = 'ToDo' and content like '%${t}%'", columns: [content], settle: 5000 }
+  - name: the ToDo field status is no longer searched
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.global_search_settings.global_search_settings.update_global_search_fields
+      form: { doctype: ToDo, fields: '["description", "allocated_to", "name", "color"]' }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabProperty Setter, where: "doc_type = 'ToDo'", columns: [name, field_name, property, value, property_type, is_system_generated] }
+      - { table: __global_search, where: "doctype = 'ToDo' and content like '%${t}%'", columns: [content], settle: 5000 }
+  - name: options after the change
+    request:
+      method: GET
+      path: /api/method/frappe.desk.doctype.global_search_settings.global_search_settings.get_global_search_field_options
+      query: { doctype: ToDo }
+    expect_same: [status, body]
+  - name: DocType of the Core module rejected
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.global_search_settings.global_search_settings.update_global_search_fields
+      form: { doctype: User, fields: '[]' }
+    expect_same: [status, body]
+  - name: search DocTypes restored to the default
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.global_search_settings.global_search_settings.reset_global_search_settings_doctypes
+    expect_same: [status, body]
+    db_check:
+      - { table: tabGlobal Search DocType, columns: [document_type, idx, parent] }

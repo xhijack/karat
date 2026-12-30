@@ -1,14 +1,14 @@
-//! Port sempit `website/page_renderers/template_page.py:TemplatePage` (U3, M4-D7): halaman frappe `404`, `error`,
-//! `message`, `logout`, dan `me` (juga `/profile` lewat `website_route_rules`), beserta turunannya
-//! `NotFoundPage`, `NotPermittedPage`, dan `ErrorPage`.
+//! Narrow port of `website/page_renderers/template_page.py:TemplatePage` (U3, M4-D7): the frappe pages `404`,
+//! `error`, `message`, `logout`, and `me` (also `/profile` through `website_route_rules`), and its subclasses
+//! `NotFoundPage`, `NotPermittedPage`, and `ErrorPage`.
 //!
-//! Urutan `TemplatePage.get_html` diikuti: `init_context` (`get_website_settings`, `conf.website_context`),
-//! `update_context` (`set_page_properties`, `build_version`, properti modul `no_cache`, `get_context` modul
-//! `www/<halaman>.py` yang di-port per halaman, `developer_mode`, `http_status_code`), `load_colocated_files`,
-//! `set_properties_from_source` (`extract_title`), `post_process_context` (`set_user_info`, `MetaTags` termasuk
-//! Website Route Meta, `base_template_path`, awalan judul, hook `update_website_context`, `set_missing_values`),
-//! render, lalu `update_toc`. HTML tidak pernah di-cache (DEV-32): `X-From-Cache` selalu `False`, header
-//! `Cache-Control` `cache_html` tetap dikirim bila `can_cache(context.no_cache)`.
+//! The order of `TemplatePage.get_html` is followed: `init_context` (`get_website_settings`,
+//! `conf.website_context`), `update_context` (`set_page_properties`, `build_version`, the module property
+//! `no_cache`, `get_context` of the module `www/<page>.py`, ported per page, `developer_mode`, `http_status_code`),
+//! `load_colocated_files`, `set_properties_from_source` (`extract_title`), `post_process_context` (`set_user_info`,
+//! `MetaTags` including Website Route Meta, `base_template_path`, title prefix, the `update_website_context` hook,
+//! `set_missing_values`), render, then `update_toc`. HTML is never cached (DEV-32): `X-From-Cache` is always
+//! `False`; the `cache_html` header `Cache-Control` is still sent when `can_cache(context.no_cache)`.
 
 use super::env::WwwEnv;
 use super::login::metatags;
@@ -22,10 +22,10 @@ use karat_http::response::web_local;
 use karat_sdk::hooks::Hooks;
 use serde_json::{Map, Value as Json, json};
 
-/// `cache_html`: header untuk halaman yang boleh di-cache.
+/// `cache_html`: header for pages that may be cached.
 pub const CACHE_HEADERS: &str = "private,max-age=300,stale-while-revalidate=10800";
 
-/// Halaman www frappe yang di-port (U3).
+/// The ported frappe www pages (U3).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Ported {
     /// `www/404.html` + `404.py`.
@@ -38,8 +38,10 @@ pub enum Ported {
     Logout,
     /// `www/me.html` + `me.py`.
     Me,
-    /// `www/update-password.html` + `update_password.py` (M5 S18, S-WWW-12 bagian (a)).
+    /// `www/update-password.html` + `update_password.py` (M5 S18, S-WWW-12 part (a)).
     UpdatePassword,
+    /// `www/printview.html` + `printview.py` (M6 S14).
+    Printview,
 }
 
 impl Ported {
@@ -51,6 +53,7 @@ impl Ported {
             "logout" => Self::Logout,
             "me" => Self::Me,
             "update-password" => Self::UpdatePassword,
+            "printview" => Self::Printview,
             _ => return None,
         })
     }
@@ -63,6 +66,7 @@ impl Ported {
             Self::Logout => "logout",
             Self::Me => "me",
             Self::UpdatePassword => "update-password",
+            Self::Printview => "printview",
         }
     }
 
@@ -71,26 +75,26 @@ impl Ported {
         format!("www/{}.html", self.endpoint())
     }
 
-    /// Atribut modul `no_cache = 1` (`set_pymodule_properties`); `404.py` tidak punya.
+    /// Module attribute `no_cache = 1` (`set_pymodule_properties`); `404.py` does not have it.
     fn module_no_cache(self) -> bool {
         !matches!(self, Self::NotFound)
     }
 }
 
-/// Berkas hasil `TemplatePage.set_template_path` untuk path asal.
+/// The file that `TemplatePage.set_template_path` finds for the original path.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TemplateFile {
     pub app: String,
-    /// `template_path`, relatif ke paket app (mis. `www/me.html`).
+    /// `template_path`, relative to the app package (e.g. `www/me.html`).
     pub template_path: String,
-    /// `name`: nama berkas tanpa ekstensi.
+    /// `name`: file name without extension.
     pub name: String,
-    /// `basename` relatif ke paket app, tanpa ekstensi (mis. `www/me`).
+    /// `basename` relative to the app package, without extension (e.g. `www/me`).
     pub basename: String,
 }
 
 impl TemplateFile {
-    /// `can_render`: `template_path` tidak berakhiran sufiks loader Python (`importlib.machinery.all_suffixes()`).
+    /// `can_render`: `template_path` does not end with a Python loader suffix (`importlib.machinery.all_suffixes()`).
     pub fn is_python(&self) -> bool {
         const PY_LOADER_SUFFIXES: [&str; 4] = [".py", ".pyc", ".so", ".pyd"];
         PY_LOADER_SUFFIXES
@@ -99,7 +103,7 @@ impl TemplateFile {
     }
 }
 
-/// `website/utils.py:is_binary_file`: 1024 byte pertama memuat byte di luar `textchars`.
+/// `website/utils.py:is_binary_file`: the first 1024 bytes contain a byte outside `textchars`.
 pub fn is_binary(content: &[u8]) -> bool {
     content
         .iter()
@@ -107,10 +111,10 @@ pub fn is_binary(content: &[u8]) -> bool {
         .any(|&b| matches!(b, 0..=6 | 0x0B | 0x0E..=0x1A | 0x1C..=0x1F | 0x7F))
 }
 
-/// `get_start_folders()` (tanpa `flags.web_pages_folders`).
+/// `get_start_folders()` (without `flags.web_pages_folders`).
 pub const START_FOLDERS: [&str; 2] = ["www", "templates/pages"];
 
-/// `TemplatePage.set_template_path` atas app terpasang dari belakang.
+/// `TemplatePage.set_template_path` over the installed apps, last to first.
 pub fn find_template_in(
     files: &AppFiles,
     installed: &[String],
@@ -154,10 +158,10 @@ pub fn find_template_in(
     None
 }
 
-/// Direktori proses dan app terpasang site request ini.
+/// Process directories and the installed apps of this request's site.
 pub async fn app_files(ctx: &mut Ctx) -> FrappeResult<(AppFiles, std::sync::Arc<Vec<String>>)> {
     let Some(paths) = karat_http::ServerPaths::of(ctx) else {
-        return Err(FrappeError::internal("ServerPaths tidak ada di ctx.ext"));
+        return Err(FrappeError::internal("ServerPaths is missing from ctx.ext"));
     };
     let installed = karat_db::globals::installed_apps(&ctx.site, &mut ctx.db).await?;
     Ok((paths.apps.clone(), installed))
@@ -169,8 +173,8 @@ pub async fn find_template(ctx: &mut Ctx, path: &str) -> FrappeResult<Option<Tem
     Ok(find_template_in(&files, &installed, path))
 }
 
-/// Masukan `ErrorPage.init_context`: `http_status_code`, `title`, `message`, `command`, dan teks traceback yang
-/// dibaca `error.py:get_context` (`frappe.get_traceback()`; DEV-1: baris exception, bukan traceback Python).
+/// Input of `ErrorPage.init_context`: `http_status_code`, `title`, `message`, `command`, and the traceback text
+/// that `error.py:get_context` reads (`frappe.get_traceback()`; DEV-1: the exception line, not a Python traceback).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ErrorInit {
     pub http_status_code: u16,
@@ -180,9 +184,9 @@ pub struct ErrorInit {
     pub traceback: String,
 }
 
-/// Atribut `title`, `message`, dan `command` exception `SessionBootFailed` (`www/desk.py:
-/// get_session_boot_failed_error`) yang tidak dibawa `FrappeError`: dipasang di `ctx.ext` oleh
-/// [`super::desk::session_boot`] dan dibaca `ErrorPage` untuk exception itu.
+/// The `title`, `message`, and `command` attributes of the `SessionBootFailed` exception (`www/desk.py:
+/// get_session_boot_failed_error`) that `FrappeError` does not carry: set in `ctx.ext` by
+/// [`super::desk::session_boot`] and read by `ErrorPage` for that exception.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ExceptionAttrs {
     pub title: Option<String>,
@@ -190,8 +194,8 @@ pub struct ExceptionAttrs {
     pub command: Option<String>,
 }
 
-/// Instans renderer: `BaseRenderer.path` (setelah `set_standard_path`), berkas path asal (`name`, `basename`),
-/// halaman yang dirender, status, dan masukan `ErrorPage`.
+/// Renderer instance: `BaseRenderer.path` (after `set_standard_path`), the file of the original path (`name`,
+/// `basename`), the page to render, the status, and the `ErrorPage` input.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TemplatePage {
     pub path: String,
@@ -201,7 +205,7 @@ pub struct TemplatePage {
     pub error: Option<ErrorInit>,
 }
 
-/// `TemplatePage(endpoint, http_status_code)` untuk halaman yang di-port.
+/// `TemplatePage(endpoint, http_status_code)` for a ported page.
 pub async fn template_page(
     ctx: &mut Ctx,
     page: Ported,
@@ -217,17 +221,18 @@ pub async fn template_page(
     })
 }
 
-/// `NotFoundPage(path, http_status_code).render()`: path `404`, status bawaan 404. Cache `website_404` dan
-/// `website_page` tidak ditulis (DEV-32).
+/// `NotFoundPage(path, http_status_code).render()`: path `404`, default status 404. The `website_404` and
+/// `website_page` caches are not written (DEV-32).
 pub async fn not_found(ctx: &mut Ctx, http_status_code: Option<u16>) -> FrappeResult<Page> {
     let page = template_page(ctx, Ported::NotFound, Some(http_status_code.unwrap_or(404))).await?;
     render(ctx, page).await
 }
 
 /// `NotPermittedPage(path, http_status_code, exception).render()`: `frappe.local.message` = `cstr(exception)`,
-/// judul "Not Permitted", konteks respons (`indicator_color` red, tombol Login ke `/login?redirect-to=<quote_plus(
-/// request.path)>` atau `/login` untuk `/desk*`, `fullpage`), lalu `set_standard_path("message")`: `name` dan
-/// `basename` tetap milik path asal, status selalu 403.
+/// title "Not Permitted", response context (`indicator_color` red, a Login button to
+/// `/login?redirect-to=<quote_plus( request.path)>` or to `/login` for `/desk*`, `fullpage`), then
+/// `set_standard_path("message")`: `name` and `basename` still belong to the original path, the status is always
+/// 403.
 pub async fn not_permitted(ctx: &mut Ctx, path: &str, message: &str) -> FrappeResult<Page> {
     let path = super::strip_path(path).to_owned();
     let file = find_template(ctx, &path).await?;
@@ -280,13 +285,18 @@ pub async fn error_page(ctx: &mut Ctx, init: ErrorInit) -> FrappeResult<Page> {
     .await
 }
 
-/// `ErrorPage(exception=e)` dari `website/serve.py:handle_exception`: status, judul, pesan, dan `command` dari
-/// atribut exception.
+/// `ErrorPage(exception=e)` from `website/serve.py:handle_exception`: status, title, message, and `command` from
+/// the exception attributes.
 pub fn error_init_from(ctx: &Ctx, err: &FrappeError) -> ErrorInit {
-    let attrs = if err.exc == ExcType::SessionBootFailed {
-        ctx.ext.get::<ExceptionAttrs>().cloned().unwrap_or_default()
-    } else {
-        ExceptionAttrs::default()
+    let attrs = match err.exc {
+        ExcType::SessionBootFailed => ctx.ext.get::<ExceptionAttrs>().cloned().unwrap_or_default(),
+        // `exceptions.py:LinkExpired`: another class that carries `title` and `message`.
+        ExcType::LinkExpired => ExceptionAttrs {
+            title: Some("Link Expired".to_owned()),
+            message: Some("The link has expired".to_owned()),
+            command: None,
+        },
+        _ => ExceptionAttrs::default(),
     };
     ErrorInit {
         http_status_code: err.http_status_code(),
@@ -297,7 +307,7 @@ pub fn error_init_from(ctx: &Ctx, err: &FrappeError) -> ErrorInit {
     }
 }
 
-/// `website/utils.py:can_cache(no_cache)` tanpa `flags.force_website_cache`.
+/// `website/utils.py:can_cache(no_cache)` without `flags.force_website_cache`.
 pub fn can_cache(ctx: &Ctx, no_cache: bool) -> bool {
     let conf = &ctx.site.config;
     if conf.truthy("disable_website_cache") || conf.truthy("developer_mode") {
@@ -329,12 +339,13 @@ pub fn strip_html_tags(text: &str) -> String {
     out
 }
 
-/// `website/utils.py:extract_title(source, path)`: komentar `<!-- title: ... -->`, `<h1>`, atau nama dari path.
+/// `website/utils.py:extract_title(source, path)`: the comment `<!-- title: ... -->`, `<h1>`, or a name from the
+/// path.
 pub fn extract_title(source: &str, path: &str) -> FrappeResult<String> {
     if source.contains("<!-- title:") || source.contains("<h1>") {
-        // Template frappe yang di-port tidak memakai keduanya; template lain tidak sampai ke sini.
+        // The ported frappe templates use neither; other templates do not get here.
         return Err(FrappeError::internal(
-            "extract_title: komentar title/<h1> tidak di-port",
+            "extract_title: title comment/<h1> is not ported",
         ));
     }
     // os.path.basename(path.rsplit(".")[0].rstrip("/")).replace("_", " ").replace("-", " ").title()
@@ -343,7 +354,7 @@ pub fn extract_title(source: &str, path: &str) -> FrappeResult<String> {
     Ok(py_title(&base.replace(['_', '-'], " ")))
 }
 
-/// `str.title()`: huruf pertama setiap rangkaian huruf menjadi kapital, sisanya kecil.
+/// `str.title()`: the first letter of each run of letters becomes upper case, the rest lower case.
 pub fn py_title(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     let mut prev_cased = false;
@@ -363,8 +374,9 @@ pub fn py_title(s: &str) -> String {
     out
 }
 
-/// `MetaTags.set_metatags_from_website_route_meta`: `has_meta_tags(route)` lalu baris `meta_tags` (`Website Meta
-/// Tag.get_meta_dict`: `{key: value.replace("\n", " ")}`), menimpa tag bawaan. Route `.js`/`.css` dilewati.
+/// `MetaTags.set_metatags_from_website_route_meta`: `has_meta_tags(route)`, then the `meta_tags` rows
+/// (`Website Meta Tag.get_meta_dict`: `{key: value.replace("\n", " ")}`), overriding the default tags. `.js`/`.css`
+/// routes are skipped.
 pub async fn website_route_meta(ctx: &mut Ctx, route: &str) -> FrappeResult<Vec<(String, String)>> {
     if route.is_empty() || route.ends_with(".js") || route.ends_with(".css") {
         return Ok(Vec::new());
@@ -391,7 +403,7 @@ pub async fn website_route_meta(ctx: &mut Ctx, route: &str) -> FrappeResult<Vec<
     Ok(rows
         .iter()
         .map(|r| {
-            // `{self.key: ...}`: key None menjadi kunci None, dicetak "None" oleh meta_block.
+            // `{self.key: ...}`: a None key becomes the key None, which meta_block prints as "None".
             let key = s(r, "key").unwrap_or_else(|| "None".into());
             let value = s(r, "value").unwrap_or_default().replace('\n', " ");
             (key, value)
@@ -399,7 +411,7 @@ pub async fn website_route_meta(ctx: &mut Ctx, route: &str) -> FrappeResult<Vec<
         .collect())
 }
 
-/// `MetaTags(path, context).tags` lengkap (dipakai `/login` dan halaman yang di-port).
+/// The full `MetaTags(path, context).tags` (used by `/login` and the ported pages).
 pub async fn metatags_for(
     ctx: &mut Ctx,
     path: &str,
@@ -440,8 +452,8 @@ async fn fullname_and_avatar(ctx: &mut Ctx, user: &str) -> FrappeResult<(String,
     Ok((fullname, j("user_image"), j("name")))
 }
 
-/// `utils/data.py:get_user_info_for_avatar(user_id)`: `{email, image: user_image, name: full_name}`, atau
-/// `{email: user_id, image: "", name: user_id}` bila user tidak ada.
+/// `utils/data.py:get_user_info_for_avatar(user_id)`: `{email, image: user_image, name: full_name}`, or
+/// `{email: user_id, image: "", name: user_id}` when the user does not exist.
 pub async fn user_info_for_avatar(ctx: &mut Ctx, user: &str) -> FrappeResult<Json> {
     let rows = karat_db::sql(
         &mut ctx.db,
@@ -458,15 +470,15 @@ pub async fn user_info_for_avatar(ctx: &mut Ctx, user: &str) -> FrappeResult<Jso
     })
 }
 
-/// `frappe.db.get_single_value(doctype, field)` untuk prefetch template (nilai bertipe seperti
+/// `frappe.db.get_single_value(doctype, field)` for template prefetch (values typed like
 /// [`settings::typed`]).
 async fn single_value(ctx: &mut Ctx, doctype: &str, field: &str) -> FrappeResult<Json> {
     let doc = karat_db::singles::get(&ctx.site, &mut ctx.db, doctype).await?;
     Ok(settings::typed(&doc, field, &[field]))
 }
 
-/// `utils/user.py:is_portal_user()`: Website User yang punya peran salah satu item menu Portal Settings. `True`
-/// atau `None`.
+/// `utils/user.py:is_portal_user()`: a Website User that has a role of one of the Portal Settings menu items.
+/// `True` or `None`.
 async fn is_portal_user(ctx: &mut Ctx) -> FrappeResult<Json> {
     let user_type = karat_auth::session(ctx)
         .and_then(|s| s.data.get("user_type"))
@@ -497,7 +509,7 @@ async fn is_portal_user(ctx: &mut Ctx) -> FrappeResult<Json> {
     })
 }
 
-/// `get_context` modul halaman (`www/<halaman>.py`). Mengembalikan nilai yang di-`update` ke konteks.
+/// `get_context` of the page module (`www/<page>.py`). Returns the values that are `update`d into the context.
 async fn module_context(
     ctx: &mut Ctx,
     page: Ported,
@@ -510,7 +522,7 @@ async fn module_context(
         }
         Ported::Logout => {}
         Ported::Error => {
-            // `frappe.flags.in_migrate` tidak pernah benar di request HTTP Karat.
+            // `frappe.flags.in_migrate` is never true in a Karat HTTP request.
             if !c.get("title").is_some_and(truthy) {
                 c.insert("title".into(), json!("Server Error"));
             }
@@ -547,8 +559,9 @@ async fn module_context(
                     m.insert("success".into(), success.clone());
                 }
             }
-            // `elif frappe.local.form_dict.id`: cache `message_id:<id>` hanya diisi `frappe.redirect_to_message`,
-            // yang tidak dipanggil jalur Karat mana pun; cache selalu kosong, jadi cabang itu tidak berbuat apa pun.
+            // `elif frappe.local.form_dict.id`: the cache `message_id:<id>` is only filled by
+            // `frappe.redirect_to_message`, which no Karat path calls; the cache is always empty, so that branch does
+            // nothing.
             let form = |k: &str| match ctx.form_dict.get(k) {
                 Some(Json::String(s)) => Json::String(karat_core::html::clean_html(s)),
                 Some(Json::Null) | None => Json::Null,
@@ -593,7 +606,7 @@ async fn module_context(
             c.insert("show_sidebar".into(), json!(false));
             let portal = is_portal_user(ctx).await?;
             c.insert("is_portal_user".into(), portal);
-            // Nilai yang dibaca `me.html` lewat `frappe.*` saat render.
+            // Values that `me.html` reads through `frappe.*` while rendering.
             let info = user_info_for_avatar(ctx, &user).await?;
             prefetch.avatars.push((user, info));
             let show = single_value(ctx, "Website Settings", "show_account_deletion_link").await?;
@@ -606,20 +619,21 @@ async fn module_context(
             ));
         }
         Ported::UpdatePassword => super::update_password::get_context(ctx, c).await?,
+        Ported::Printview => crate::print::page::get_context(ctx, c).await?,
     }
     Ok(())
 }
 
-/// Atribut `base_template_map` (`website/router.py:get_base_template`): tanpa hook bernilai None.
+/// The `base_template_map` attribute (`website/router.py:get_base_template`): None when there is no hook.
 fn base_template(ctx: &mut Ctx, hooks: &Hooks) -> FrappeResult<Json> {
     if hooks.get("base_template_map").is_some() {
-        // STUB S-WWW-12: hook base_template_map (pola regex app untuk template dasar website).
+        // STUB S-WWW-12: base_template_map hook (app regex patterns for the website base template).
         return Err(ctx.not_implemented("hook base_template_map"));
     }
     Ok(Json::Null)
 }
 
-/// `TemplatePage.render()`: `get_html` lalu `add_csrf_token` dan `build_response`.
+/// `TemplatePage.render()`: `get_html`, then `add_csrf_token` and `build_response`.
 pub async fn render(ctx: &mut Ctx, page: TemplatePage) -> FrappeResult<Page> {
     let template_path = page.page.template();
     let www = WwwEnv::for_ctx(ctx).await?;
@@ -675,9 +689,9 @@ pub async fn render(ctx: &mut Ctx, page: TemplatePage) -> FrappeResult<Page> {
         status = u16::try_from(karat_core::pystr::cint(code)).unwrap_or(status);
     }
     if page.page == Ported::Error && !c.contains_key("http_status_code") {
-        // `/error` dibuka langsung (bukan `ErrorPage`): `http_status_code` tidak ada di konteks dan `jinja.py:
-        // get_jenv` memakai `undefined=DebugUndefined`, jadi `error.html` mencetak `{{ http_status_code }}` apa
-        // adanya. Hanya variabel ini yang dicetak tanpa nilai di template yang di-port (`env.rs`: undefined lunak).
+        // `/error` opened directly (not `ErrorPage`): `http_status_code` is not in the context and `jinja.py:
+        // get_jenv` uses `undefined=DebugUndefined`, so `error.html` prints `{{ http_status_code }}` as is. This is the
+        // only variable that the ported templates print without a value (`env.rs`: lenient undefined).
         c.insert("http_status_code".into(), json!("{{ http_status_code }}"));
     }
 
@@ -686,7 +700,7 @@ pub async fn render(ctx: &mut Ctx, page: TemplatePage) -> FrappeResult<Page> {
         .read_to_string("frappe", &template_path)
         .ok()
         .flatten()
-        .ok_or_else(|| FrappeError::internal(format!("template {template_path} tidak ada")))?;
+        .ok_or_else(|| FrappeError::internal(format!("template {template_path} does not exist")))?;
     if let Some(f) = &page.file {
         for (ext, block, key) in [
             ("js", "{% block script %}", "colocated_js"),
@@ -705,15 +719,15 @@ pub async fn render(ctx: &mut Ctx, page: TemplatePage) -> FrappeResult<Page> {
         c.insert("title".into(), json!(extract_title(&source, &page.path)?));
     }
 
-    // post_process_context: set_user_info (sidebar portal tidak dirender karena show_sidebar palsu).
+    // post_process_context: set_user_info (the portal sidebar is not rendered because show_sidebar is false).
     let user = ctx.user.clone();
     let (fullname, avatar, name) = fullname_and_avatar(ctx, &user).await?;
     c.insert("fullname".into(), json!(fullname));
     c.insert("user_image".into(), avatar);
     c.insert("user".into(), name);
     if c.get("show_sidebar").is_some_and(truthy) {
-        // STUB S-WWW-12: sidebar portal (web_sidebar.html) tidak di-port.
-        return Err(ctx.not_implemented("show_sidebar halaman web"));
+        // STUB S-WWW-12: the portal sidebar (web_sidebar.html) is not ported.
+        return Err(ctx.not_implemented("show_sidebar on a web page"));
     }
     let tags = metatags_for(ctx, &page.path, &c).await?;
     c.insert("metatags".into(), Json::Object(tags));
@@ -767,8 +781,8 @@ pub async fn render(ctx: &mut Ctx, page: TemplatePage) -> FrappeResult<Page> {
     c.insert("docs_base_url".into(), json!("/docs"));
 
     if ctx.lang != "en" {
-        // `_()` identitas (registri S-WWW-03, fungsi `_` di env.rs); teks tetap bahasa Inggris.
-        tracing::warn!(lang = %ctx.lang, "terjemahan template www belum ada, teks bahasa Inggris");
+        // `_()` is the identity (registry S-WWW-03, function `_` in env.rs); the text stays English.
+        tracing::warn!(lang = %ctx.lang, "www template translations do not exist yet, text is in English");
     }
     let no_cache = c.get("no_cache").is_some_and(truthy);
     let vars = RenderVars::from_ctx(ctx);
@@ -776,10 +790,10 @@ pub async fn render(ctx: &mut Ctx, page: TemplatePage) -> FrappeResult<Page> {
         .render(&template_path, template_context_with(&vars, &prefetch, &c))
         .map_err(|e| e.into_frappe(ctx))?;
     if html.contains("{index}") || html.contains("{next}") {
-        // STUB S-WWW-12: TemplatePage.update_toc (get_toc/get_next_link, daftar isi halaman web).
+        // STUB S-WWW-12: TemplatePage.update_toc (get_toc/get_next_link, table of contents of a web page).
         return Err(ctx.not_implemented("update_toc"));
     }
-    // cache_html: HTML tidak di-cache (DEV-32), header tetap seperti upstream.
+    // cache_html: the HTML is not cached (DEV-32), the header stays as upstream.
     if can_cache(ctx, no_cache) {
         ctx.response_headers.insert(
             header::CACHE_CONTROL,
@@ -803,7 +817,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn title_dari_path() {
+    fn title_from_path() {
         assert_eq!(
             extract_title("{% extends x %}", "logout").unwrap(),
             "Logout"
@@ -829,7 +843,7 @@ mod tests {
     }
 
     #[test]
-    fn halaman_yang_di_port() {
+    fn ported_pages() {
         assert_eq!(Ported::from_endpoint("me"), Some(Ported::Me));
         assert_eq!(Ported::from_endpoint("profile"), None);
         assert_eq!(Ported::NotFound.template(), "www/404.html");

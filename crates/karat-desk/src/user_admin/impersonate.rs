@@ -1,25 +1,26 @@
-//! Method dan job modul `frappe/core/doctype/user/user.py` milik M5 S17 (FR-DESK-9, M5-D12, A3):
+//! Methods and jobs of the module `frappe/core/doctype/user/user.py` that belong to M5 S17 (FR-DESK-9, M5-D12, A3):
 //!
 //! | Method / job | Upstream |
 //! | --- | --- |
 //! | `bulk_add_roles`, `bulk_remove_roles` (`@whitelist(methods=["POST"])`) | `user.py` 1791-1852 (`user_list.js:74`) |
-//! | job `_assign_roles`, `_unassign_roles` (antrean `long`, > 20 user) | `user.py` 1871-1882 |
-//! | job `create_contact` (di-enqueue `User.on_update` sesudah commit) | `user.py` 1626-1689 |
+//! | job `_assign_roles`, `_unassign_roles` (queue `long`, > 20 users) | `user.py` 1871-1882 |
+//! | job `create_contact` (enqueued by `User.on_update` after commit) | `user.py` 1626-1689 |
 //! | `impersonate(user, reason)` (`@whitelist(methods=["POST"])`) | `user.py` 1734-1770, `auth.py:LoginManager.impersonate` |
 //!
-//! Logika ada di [`karat_doc::user::roles`], [`karat_doc::contact::create_contact`], dan
-//! [`karat_auth::login::impersonate`]; modul ini mengikat argumen HTTP dan job.
+//! The logic is in [`karat_doc::user::roles`], [`karat_doc::contact::create_contact`], and
+//! [`karat_auth::login::impersonate`]; this module binds the HTTP arguments and the jobs.
 
 use karat_core::{BoxFuture, Ctx, ExcType, FrappeError, FrappeResult, Value};
 use karat_doc::user::roles::{self, BulkOp};
+use karat_doc::validators::escape_html;
 use karat_http::registry::{Atom, JobSpec};
 use karat_http::{Args, MethodResult, MethodSpec, Param, ParamType, Registry};
 use serde_json::{Map, Value as Json};
 
-/// Prefix path method modul `user.py`.
+/// The path prefix of the `user.py` module's methods.
 const USER_PY: &str = "frappe.core.doctype.user.user";
 
-/// Anotasi `users: str | list`, `roles: str | list`.
+/// The annotations `users: str | list`, `roles: str | list`.
 const STR_OR_LIST: ParamType = ParamType::Union(&[Atom::Str, Atom::List]);
 
 fn bulk_add_roles<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
@@ -59,7 +60,7 @@ fn unassign_roles_job<'a>(
     })
 }
 
-/// `create_contact(user, ignore_links=False, ignore_mandatory=False)`; `user` = field User yang dikirim
+/// `create_contact(user, ignore_links=False, ignore_mandatory=False)`; `user` = the User fields sent by
 /// `on_update` (`karat_doc::user::update::CONTACT_FIELDS`).
 fn create_contact_job<'a>(
     ctx: &'a mut Ctx,
@@ -89,10 +90,10 @@ fn create_contact_job<'a>(
 }
 
 /// `impersonate(user, reason)`: `frappe.has_permission("User", "impersonate", doc=user, throw=True)`; Activity Log
-/// `Impersonate` (`insert(ignore_permissions=True, ignore_links=True)`); Notification Log `Alert` untuk User itu
-/// (`insert(ignore_permissions=True)`); email "Security Alert" bila Email Account keluar ada (D-4, S-AUTH-13); lalu
-/// `frappe.local.login_manager.impersonate(user)` (sesi baru User itu dengan `impersonated_by`, cookie, body
-/// `message`/`home_page`/`full_name`; hasil method None).
+/// `Impersonate` (`insert(ignore_permissions=True, ignore_links=True)`); Notification Log `Alert` for that User
+/// (`insert(ignore_permissions=True)`); a "Security Alert" email if there is an outgoing Email Account; then
+/// `frappe.local.login_manager.impersonate(user)` (a new session of that User with `impersonated_by`, cookies, body
+/// `message`/`home_page`/`full_name`; the method result is None).
 fn impersonate<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
     Box::pin(async move {
         let user = args.str("user").unwrap_or_default().to_owned();
@@ -124,13 +125,13 @@ fn impersonate<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> 
         n.doc.set("type", Value::from("Alert"));
         n.flags.ignore_permissions = true;
         karat_doc::lifecycle::insert(ctx, &mut n).await?;
-        if karat_doc::user::update::outgoing_email_account_exists(ctx).await? {
-            // STUB S-AUTH-13: email "Security Alert: Your account is being impersonated" (`frappe.sendmail`) bila
-            // Email Account keluar ada.
-            return Err(FrappeError::not_implemented(
-                "impersonate: email Security Alert (Email Account keluar)",
-            ));
-        }
+        let message = format!(
+            "User {} has started an impersonation session as you. <br><br><b>Reason provided:</b> {}",
+            escape_html(&impersonator),
+            escape_html(&reason)
+        );
+        let subject = "Security Alert: Your account is being impersonated";
+        karat_doc::user::mail::send_security_alert(ctx, &user, subject, message).await?;
         karat_auth::login::impersonate(ctx, &user).await?;
         Ok(None)
     })
@@ -175,7 +176,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn spesifikasi_method_dan_job() {
+    fn method_and_job_specs() {
         let mut reg = Registry::new();
         register(&mut reg);
         for m in ["bulk_add_roles", "bulk_remove_roles", "impersonate"] {

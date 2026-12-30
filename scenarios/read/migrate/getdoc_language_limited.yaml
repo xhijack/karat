@@ -1,0 +1,23 @@
+# getdoc of Language for an ordinary user: the `All` DocPerm gives read; Notification Type is System Manager only (403).
+# M6 S10, FR-DESK-3.
+name: read/migrate/getdoc_language_limited
+as: user_limited@example.com
+milestone: M6
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: Language readable by role All
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      query: { doctype: Language, name: en, _: "1" }
+    expect_same: [status, headers.content-type, body, raw]
+
+  - name: Notification Type rejected
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      query: { doctype: Notification Type, name: Mention, _: "1" }
+    expect_same: [status, headers.content-type, body]

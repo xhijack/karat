@@ -1,16 +1,17 @@
-# Titik ukur NFR-2 M5 T12 (docs/bench.md bagian 11, scripts/bench.sh; plan M5 bagian 3.2 S25) persis seperti yang
-# dikirim `oha` (GET, hanya Host dan Cookie sesi Administrator, tanpa Accept-Encoding). Upstream
-# `frappe/api/v1.py:document_list` -> `frappe/client.py:get_list` -> `frappe/model/db_query.py:DatabaseQuery.execute`
-# atas KT Customized (fixture v5 F2) dengan kolom Custom Field (`custom_note` Data, `custom_score` Int ber-index,
-# `custom_grade` Select) dan `status` (opsi dari Property Setter) di `fields`: validasi kolom terhadap meta gabungan
-# (`Meta.process` `add_custom_fields`) di setiap request. Tanpa `order_by`, jadi urutan bawaan dari Property Setter
-# `sort_field` = `title` dan `sort_order` = ASC (`DatabaseQuery.set_order_by`, meta gabungan); filter seed `kt5-` supaya
-# dokumen `e2e-` sementara agen lain di oracle hidup (DocType bernama hash) tidak mengubah himpunan baris. Baca saja.
+# NFR-2 measurement point M5 T12 (docs/bench.md section 11, scripts/bench.sh; plan M5 section 3.2 S25) exactly as sent
+# by `oha` (GET, only Host and the Administrator session Cookie, no Accept-Encoding). Upstream
+# `frappe/api/v1.py:document_list` -> `frappe/client.py:get_list` -> `frappe/model/db_query.py:DatabaseQuery.execute` on
+# KT Customized (fixture v5 F2) with Custom Field columns (`custom_note` Data, `custom_score` Int with an index,
+# `custom_grade` Select) and `status` (options from a Property Setter) in `fields`: column validation against the merged
+# meta (`Meta.process` `add_custom_fields`) on every request. There is no `order_by`, so the default order comes from
+# the Property Setters `sort_field` = `title` and `sort_order` = ASC (`DatabaseQuery.set_order_by`, merged meta); a
+# filter on the `kt5-` seeds so that temporary `e2e-` documents of other agents on the live oracle (hash-named DocType)
+# do not change the row set. Read only.
 name: read/bench/list_custom_fields
 as: Administrator
 milestone: M5
 steps:
-  - name: T12 list KT Customized dengan kolom Custom Field
+  - name: T12 list KT Customized with a Custom Field column
     request:
       method: GET
       path: /api/resource/KT%20Customized

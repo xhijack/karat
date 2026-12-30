@@ -1,16 +1,16 @@
 //! `frappe/core/doctype/user_permission/user_permission.py:get_current_user_permissions` (FR-PERM-3,
-//! docs/m2/perm.md 2.6): User Permission session user sebagai dict per DocType. Dipakai Desk
-//! (`frappe.defaults.load_user_permission_from_boot` fallback, list view "Restrictions") dan menjadi jalur difftest
-//! untuk struktur boot `user.user_permissions` (boot non-Administrator sendiri berjalan sejak S6b, M4-D6).
+//! docs/m2/perm.md 2.6): the User Permissions of the session user as a dict per DocType. Used by Desk
+//! (`frappe.defaults.load_user_permission_from_boot` fallback, list view "Restrictions") and serves as the difftest
+//! path for the boot structure `user.user_permissions` (non-Administrator boot itself works since S6b, M4-D6).
 //!
-//! M5 S15 (FR-DESK-9, docs/m5/users.md 2.6): endpoint baca dialog User Permission `get_user_permission_list` dan
-//! `check_applicable_doc_perm` (keduanya `only_for("System Manager")`).
+//! M5 S15 (FR-DESK-9, docs/m5/users.md 2.6): the read endpoints of the User Permission dialog,
+//! `get_user_permission_list` and `check_applicable_doc_perm` (both `only_for("System Manager")`).
 //!
-//! M5 S18 (FR-DESK-9, docs/m5/users.md 2.1 D dan 2.6): endpoint tulis dialog User Permission `add_user_permissions`
-//! dan `clear_user_permissions` (`only_for("System Manager")`); sisip lewat controller
-//! [`karat_doc::user_permission`], hapus lewat `frappe.db.delete` langsung. `get_applicable_for_doctype_list` juga
-//! terdaftar sebagai method langsung (`@frappe.whitelist()`); badannya query kustom S15 di
-//! [`crate::search::queries::QUERIES`] yang dipakai `search_widget`.
+//! M5 S18 (FR-DESK-9, docs/m5/users.md 2.1 D and 2.6): the write endpoints of the User Permission dialog,
+//! `add_user_permissions` and `clear_user_permissions` (`only_for("System Manager")`); insert through the
+//! controller [`karat_doc::user_permission`], delete directly with `frappe.db.delete`.
+//! `get_applicable_for_doctype_list` is also registered as a direct method (`@frappe.whitelist()`); its body is the
+//! S15 custom query in [`crate::search::queries::QUERIES`] that `search_widget` uses.
 
 use crate::boot::query::row_json;
 use karat_core::{BoxFuture, Ctx, FrappeError, FrappeResult, Value};
@@ -25,7 +25,7 @@ pub const METHOD: &str =
     "frappe.core.doctype.user_permission.user_permission.get_current_user_permissions";
 
 /// `@frappe.whitelist() def get_current_user_permissions()`: `get_user_permissions(frappe.session.user)`
-/// (Administrator dan Guest `{}`; turunan nested set ber-bool).
+/// (Administrator and Guest `{}`; nested set descendants with a bool).
 fn get_current_user_permissions<'a>(ctx: &'a mut Ctx, _args: Args) -> BoxFuture<'a, MethodResult> {
     Box::pin(async move {
         let user = ctx.user.clone();
@@ -34,13 +34,14 @@ fn get_current_user_permissions<'a>(ctx: &'a mut Ctx, _args: Args) -> BoxFuture<
     })
 }
 
-/// Prefix path modul `user_permission.py`.
+/// Path prefix of the `user_permission.py` module.
 const UP_PY: &str = "frappe.core.doctype.user_permission.user_permission";
 
 /// `get_user_permission_list(allow: str, txt: str | None = None, start: int = 0, page_length: int = 50)` (M5 S15,
-/// `user_permission.py` 251-287): `only_for("System Manager")`, User Permission `allow` LEFT JOIN User (`full_name`,
-/// `user_image`), `txt` LIKE ke `user`/`full_name`/`for_value`/`applicable_for`, urut `modified desc, name desc`,
-/// `limit(cint(page_length))` dan `offset(cint(start))` pypika (LIMIT 0 tetap ditulis; OFFSET hanya bila truthy).
+/// `user_permission.py` 251-287): `only_for("System Manager")`, User Permission `allow` LEFT JOIN User
+/// (`full_name`, `user_image`), `txt` LIKE on `user`/`full_name`/`for_value`/`applicable_for`, order
+/// `modified desc, name desc`, pypika's `limit(cint(page_length))` and `offset(cint(start))` (LIMIT 0 is still
+/// written; OFFSET only when truthy).
 fn get_user_permission_list<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
     Box::pin(async move {
         karat_perm::roles::only_for(ctx, &["System Manager"], false).await?;
@@ -82,8 +83,8 @@ fn get_user_permission_list<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, M
 }
 
 /// `check_applicable_doc_perm(user: str, doctype: str, docname: str | int)` (M5 S15, `user_permission.py`
-/// 201-231): `only_for`; ada User Permission `apply_to_all_doctypes` untuk nilai itu -> kunci
-/// `linked_with.get_linked_doctypes(doctype)`, selain itu `applicable_for` setiap baris yang cocok.
+/// 201-231): `only_for`; if there is a User Permission with `apply_to_all_doctypes` for that value -> the keys of
+/// `linked_with.get_linked_doctypes(doctype)`, otherwise `applicable_for` of each matching row.
 fn check_applicable_doc_perm<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
     Box::pin(async move {
         let user = args.get("user").cloned().unwrap_or(Json::Null);
@@ -94,7 +95,7 @@ fn check_applicable_doc_perm<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, 
     })
 }
 
-/// Badan `check_applicable_doc_perm` (juga dipanggil langsung `add_user_permissions`, termasuk `only_for`).
+/// The body of `check_applicable_doc_perm` (also called directly by `add_user_permissions`, including `only_for`).
 async fn applicable_doc_perm(
     ctx: &mut Ctx,
     user: &Json,
@@ -130,10 +131,10 @@ async fn applicable_doc_perm(
         .collect())
 }
 
-/// Nama DocType.
+/// DocType name.
 const DOCTYPE: &str = "User Permission";
 
-/// `frappe.db.count(doctype, filters)` sebagai nilai Python.
+/// `frappe.db.count(doctype, filters)` as a Python value.
 async fn db_count(ctx: &mut Ctx, filters: &Json) -> FrappeResult<Value> {
     let mut log = Vec::new();
     let res = {
@@ -175,8 +176,8 @@ async fn db_exists(ctx: &mut Ctx, filters: &Json) -> FrappeResult<bool> {
         .is_some_and(|v| karat_db::query::py::truthy(&v.to_json())))
 }
 
-/// Pengulangan pembuangan cache User Permission user target sesudah commit/rollback (M5-D11 a,
-/// `karat_auth::session::clear_user_cache`; preseden `karat_doc::user_permission`), hanya bila `user` str.
+/// Drops the User Permission cache of the target user again after commit/rollback (M5-D11 a,
+/// `karat_auth::session::clear_user_cache`; precedent `karat_doc::user_permission`), only if `user` is str.
 async fn repeat_user_cache(ctx: &mut Ctx, user: &Json) -> FrappeResult<()> {
     if let Json::String(u) = user {
         karat_auth::session::clear_user_cache(ctx, u).await?;
@@ -186,9 +187,9 @@ async fn repeat_user_cache(ctx: &mut Ctx, user: &Json) -> FrappeResult<()> {
 }
 
 /// `clear_user_permissions(user: str, for_doctype: str)` (`user_permission.py` 234-248): `only_for`, `total =
-/// frappe.db.count("User Permission", {"user": user, "allow": for_doctype})`; bila truthy `frappe.db.delete(...)`
-/// langsung (tanpa controller, tanpa Permission Log, tanpa realtime) lalu `frappe.clear_cache()` penuh
-/// ([`karat_meta::cache::clear_site_cache`]); mengembalikan `total`.
+/// frappe.db.count("User Permission", {"user": user, "allow": for_doctype})`; if truthy, a direct
+/// `frappe.db.delete(...)` (no controller, no Permission Log, no realtime), then a full `frappe.clear_cache()`
+/// ([`karat_meta::cache::clear_site_cache`]); returns `total`.
 fn clear_user_permissions<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
     Box::pin(async move {
         karat_perm::roles::only_for(ctx, &["System Manager"], false).await?;
@@ -204,7 +205,7 @@ fn clear_user_permissions<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, Met
     })
 }
 
-/// `x == 1` Python untuk nilai JSON (`True == 1`, `1.0 == 1`; teks `"1"` tidak sama).
+/// Python `x == 1` for a JSON value (`True == 1`, `1.0 == 1`; the text `"1"` is not equal).
 fn py_eq_one(v: &Json) -> bool {
     match v {
         Json::Bool(b) => *b,
@@ -213,15 +214,15 @@ fn py_eq_one(v: &Json) -> bool {
     }
 }
 
-/// `x in seq` Python atas nilai JSON (str, angka, bool, None; `True == 1` seperti Python).
+/// Python `x in seq` on JSON values (str, number, bool, None; `True == 1` as in Python).
 fn py_in(x: &Json, seq: &[Json]) -> bool {
     let x = karat_doc::pyval::from_json(x);
     seq.iter()
         .any(|y| karat_doc::pyval::py_eq(&x, &karat_doc::pyval::from_json(y)))
 }
 
-/// `data.applicable_doctypes` sebagai urutan Python: list apa adanya, str per karakter (iterasi str Python); None ->
-/// `TypeError` `len()` (`object of type 'NoneType' has no len()`), tipe lain `TypeError` serupa.
+/// `data.applicable_doctypes` as a Python sequence: list as it is, str per character (Python str iteration); None
+/// -> the `len()` `TypeError` (`object of type 'NoneType' has no len()`), other types a similar `TypeError`.
 fn applicable_seq(v: Option<&Json>) -> FrappeResult<Vec<Json>> {
     match v {
         Some(Json::Array(items)) => Ok(items.clone()),
@@ -243,7 +244,8 @@ fn applicable_seq(v: Option<&Json>) -> FrappeResult<Vec<Json>> {
 }
 
 /// `insert_user_perm(user, doctype, docname, is_default=0, hide_descendants=0, apply_to_all=None, applicable=None)`
-/// (`user_permission.py` 336-350): `frappe.new_doc("User Permission")`, isi field, lalu `insert()` (dengan cek izin).
+/// (`user_permission.py` 336-350): `frappe.new_doc("User Permission")`, set the fields, then `insert()` (with a
+/// permission check).
 async fn insert_user_perm(
     ctx: &mut Ctx,
     data: &Map<String, Json>,
@@ -267,11 +269,12 @@ async fn insert_user_perm(
 }
 
 /// `add_user_permissions(data: str | dict[str, Any])` (`user_permission.py` 290-333): `only_for`, `data` str ->
-/// `json.loads`; `check_applicable_doc_perm` untuk dokumen yang sudah berlaku; `apply_to_all_doctypes == 1` tanpa
-/// baris apply-to-all -> hapus baris per DocType lalu sisipkan satu baris apply-to-all (`1`); daftar
-/// `applicable_doctypes` tidak kosong dan `apply_to_all_doctypes != 1` -> hapus baris apply-to-all, hapus baris
-/// DocType yang tidak dipilih lagi, sisipkan DocType baru (juga yang sudah ada bila tadinya ada baris apply-to-all)
-/// (`1`); selain itu `0`. Hapus memakai `frappe.db.delete` langsung; sisip lewat controller.
+/// `json.loads`; `check_applicable_doc_perm` for the documents that already apply; `apply_to_all_doctypes == 1`
+/// without an apply-to-all row -> delete the per-DocType rows, then insert one apply-to-all row (`1`); a non-empty
+/// `applicable_doctypes` list and `apply_to_all_doctypes != 1` -> delete the apply-to-all row, delete the rows of
+/// DocTypes that are no longer selected, insert the new DocTypes (also the existing ones if there was an
+/// apply-to-all row) (`1`); otherwise `0`. Deletes use `frappe.db.delete` directly; inserts go through the
+/// controller.
 fn add_user_permissions<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
     Box::pin(async move {
         karat_perm::roles::only_for(ctx, &["System Manager"], false).await?;
@@ -280,7 +283,7 @@ fn add_user_permissions<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, Metho
             Some(other) => other.clone(),
             None => Json::Null,
         };
-        // `frappe._dict(data)`: dict apa adanya; selain itu `dict(...)` gagal (`TypeError`/`ValueError`).
+        // `frappe._dict(data)`: a dict as it is; otherwise `dict(...)` fails (`TypeError`/`ValueError`).
         let Json::Object(data) = data else {
             return Err(FrappeError::new(
                 karat_core::ExcType::TypeError,
@@ -311,8 +314,8 @@ fn add_user_permissions<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, Metho
             return Ok(Some(json!(1)));
         }
         if apply_to_all {
-            // `len(...) > 0 and data.apply_to_all_doctypes != 1` (operan kedua tidak dievaluasi bila yang pertama
-            // salah, tetapi `len()` tetap dievaluasi).
+            // `len(...) > 0 and data.apply_to_all_doctypes != 1` (the second operand is not evaluated if the first is
+            // false, but `len()` is always evaluated).
             applicable_seq(data.get("applicable_doctypes"))?;
             return Ok(Some(json!(0)));
         }
@@ -349,10 +352,10 @@ fn add_user_permissions<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, Metho
 
 /// `@frappe.whitelist() @frappe.validate_and_sanitize_search_inputs get_applicable_for_doctype_list(doctype: str,
 /// txt: str, searchfield: str, start: int, page_len: int, filters: dict[str, Any])` (`user_permission.py` 168-187)
-/// dipanggil langsung lewat `/api/method`: argumen kata kunci divalidasi tipenya (`filters` JSON teks ->
-/// `FrappeTypeError` 417), lalu badan yang sama dengan jalur `search_widget` (query kustom S15 di
-/// [`crate::search::queries::QUERIES`]: `sanitize_searchfield`, DocType tidak ada -> `[]`, `get_linked_doctypes`,
-/// irisan `[start:page_len]`). Hasil `[[doctype], ...]`.
+/// called directly through `/api/method`: the types of the keyword arguments are validated (`filters` as JSON text
+/// -> `FrappeTypeError` 417), then the same body as the `search_widget` path (the S15 custom query in
+/// [`crate::search::queries::QUERIES`]: `sanitize_searchfield`, missing DocType -> `[]`, `get_linked_doctypes`,
+/// slice `[start:page_len]`). The result is `[[doctype], ...]`.
 fn get_applicable_for_doctype_list<'a>(
     ctx: &'a mut Ctx,
     args: Args,
@@ -364,7 +367,7 @@ fn get_applicable_for_doctype_list<'a>(
             .find(|(p, _)| *p == path)
             .map(|(_, f)| *f)
             .ok_or_else(|| {
-                FrappeError::internal("query get_applicable_for_doctype_list tidak terdaftar")
+                FrappeError::internal("query get_applicable_for_doctype_list is not registered")
             })?;
         let s = |k: &str| args.str(k).unwrap_or_default().to_owned();
         let call = crate::search::queries::QueryCall {
@@ -386,7 +389,7 @@ fn get_applicable_for_doctype_list<'a>(
 }
 
 pub fn register(reg: &mut Registry) {
-    // `@frappe.whitelist()` tanpa batasan method HTTP; tanpa parameter.
+    // `@frappe.whitelist()` without an HTTP method restriction; no parameters.
     reg.method(MethodSpec::new(METHOD, get_current_user_permissions));
     reg.method(
         MethodSpec::new(
@@ -411,7 +414,7 @@ pub fn register(reg: &mut Registry) {
             Param::required("docname", ParamType::StrOrInt),
         ]),
     );
-    // M5 S18: `@frappe.whitelist()` tanpa batasan method HTTP.
+    // M5 S18: `@frappe.whitelist()` without an HTTP method restriction.
     reg.method(
         MethodSpec::new(
             &format!("{UP_PY}.clear_user_permissions"),

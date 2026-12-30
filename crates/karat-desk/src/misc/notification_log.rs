@@ -1,21 +1,22 @@
 //! `frappe/desk/doctype/notification_log/notification_log.py:get_notification_logs` (docs/m1/misc-realtime.md
-//! §2.3, §4.3). Dipanggil `ui/notifications/notifications.js:NotificationsView.make` (`limit=20`) dari sidebar di
-//! setiap halaman Desk dan dari popover halaman desktop.
+//! §2.3, §4.3). Called by `ui/notifications/notifications.js:NotificationsView.make` (`limit=20`) from the sidebar
+//! on every Desk page and from the popover of the desktop page.
 //!
-//! M5 S19 (FR-DESK-7, `docs/m5/timeline.md` 2.10): baca notifikasi `mark_as_read`, `mark_all_as_read`
-//! (`_mark_as_read`: `set_value("Notification Log", {..., for_user: sesi, read: 0}, "read", 1, update_modified=False)`,
-//! dilewati saat `frappe.flags.read_only`), `trigger_indicator_hide` (realtime `indicator_hide` ke user sesi), dan
-//! `notification_settings.py:set_seen_value` (A3; panel lonceng `notifications.js` menulis `seen` user sesi, argumen
-//! `user` diabaikan).
+//! M5 S19 (FR-DESK-7, `docs/m5/timeline.md` 2.10): reading notifications with `mark_as_read`, `mark_all_as_read`
+//! (`_mark_as_read`: `set_value("Notification Log", {..., for_user: session, read: 0}, "read", 1,
+//! update_modified=False)`, skipped when `frappe.flags.read_only`), `trigger_indicator_hide` (realtime
+//! `indicator_hide` to the session user), and `notification_settings.py:set_seen_value` (A3; the bell panel in
+//! `notifications.js` writes `seen` of the session user, the `user` argument is ignored).
 //!
-//! R0B-1 (K-M5-8): `frappe/desk/doctype/event/event.py:get_events` (tab Events panel lonceng, `GET` dengan
-//! `start = end = hari ini`; `@http_cache(max_age=300, stale_while_revalidate=3600)`): query kandidat Event (Public,
-//! milik user, atau DocShare), resolusi event berulang (Daily/Weekly/Monthly/Quarterly/Yearly/Half Yearly), field
-//! hari dibuang. `filters` tidak kosong (`get_filters_cond`) dan teks tanggal non-ISO (`dateutil`) dijawab D-4.
+//! R0B-1 (K-M5-8): `frappe/desk/doctype/event/event.py:get_events` (the Events tab of the bell panel, `GET` with
+//! `start = end = today`; `@http_cache(max_age=300, stale_while_revalidate=3600)`): the query for candidate Events
+//! (Public, owned by the user, or DocShare), resolution of recurring events
+//! (Daily/Weekly/Monthly/Quarterly/Yearly/Half Yearly), the weekday fields are dropped.
 
 use crate::boot::query::row_json;
-use karat_core::{BoxFuture, Ctx, FrappeError, FrappeResult, Value};
-use karat_db::query::{DatabaseQuery, ExecuteArgs};
+use karat_core::limits::EVENT_BYTES;
+use karat_core::{BoxFuture, Ctx, ExcType, FrappeError, FrappeResult, Value};
+use karat_db::query::{DatabaseQuery, ExecuteArgs, FilterConditions};
 use karat_http::{Args, MethodResult, MethodSpec, Param, ParamType, Registry};
 use serde_json::{Map, Value as Json, json};
 use time::{Date, Duration, Month, PrimitiveDateTime};
@@ -30,16 +31,16 @@ const DOCTYPE: &str = "Notification Log";
 fn get_notification_logs<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
     Box::pin(async move {
         let limit = args.get("limit").cloned().unwrap_or(json!(20));
-        // Administrator pun hanya membaca log miliknya (`for_user = session.user`).
+        // Even Administrator reads only its own logs (`for_user = session.user`).
         let mut filters = Map::new();
         filters.insert("for_user".into(), Json::String(ctx.user.clone()));
         if let Some(read) = args.get("read").filter(|v| !v.is_null()) {
             filters.insert("read".into(), read.clone());
         }
-        // `frappe.db.get_list` = `frappe.get_list` (dengan permission, session user): hook
-        // `permission_query_conditions` Notification Log (`for_user = user`, Administrator tanpa kondisi) lewat
-        // `karat-perm`. `fields=["*"]` diekspansi mesin dari field yang diizinkan (`database/query.py`:
-        // `list(permitted_fields_set)`, urutan set Python); Karat memakai urutan `get_permitted_fields` (DEV-14).
+        // `frappe.db.get_list` = `frappe.get_list` (with permissions, session user): the
+        // `permission_query_conditions` hook of Notification Log (`for_user = user`, no condition for Administrator)
+        // through `karat-perm`. The engine expands `fields=["*"]` from the permitted fields (`database/query.py`:
+        // `list(permitted_fields_set)`, Python set order); Karat uses the order of `get_permitted_fields` (DEV-14).
         let exec = ExecuteArgs::new()
             .set("fields", json!(["*"]))
             .set("filters", Json::Object(filters))
@@ -49,7 +50,7 @@ fn get_notification_logs<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, Meth
             .execute_dicts(&mut karat_perm::PermEnv::new(ctx, None), &exec)
             .await?;
 
-        // `users = [*set(log.from_user ...)]`: urutan set Python tidak stabil; Karat memakai urutan kemunculan
+        // `users = [*set(log.from_user ...)]`: Python set order is not stable; Karat uses the order of appearance
         // (DEV-14).
         let mut users: Vec<Option<String>> = Vec::new();
         for row in &rows {
@@ -73,8 +74,8 @@ fn get_notification_logs<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, Meth
     })
 }
 
-/// `utils/__init__.py:add_user_info(user, user_info)` untuk satu user: `frappe.get_all("User",
-/// {"name": ("in", missing)}, ["full_name", "user_image", "name", "email", "time_zone"])`, lalu
+/// `utils/__init__.py:add_user_info(user, user_info)` for one user: `frappe.get_all("User",
+/// {"name": ("in", missing)}, ["full_name", "user_image", "name", "email", "time_zone"])`, then
 /// `user_info.setdefault(info.name, {}).update(fullname=full_name or name, image, name, email, time_zone)`.
 async fn add_user_info(
     ctx: &mut Ctx,
@@ -124,8 +125,8 @@ const TRIGGER_INDICATOR_HIDE: &str =
 const SET_SEEN_VALUE: &str =
     "frappe.desk.doctype.notification_settings.notification_settings.set_seen_value";
 
-/// `_mark_as_read(filters)`: `UPDATE tabNotification Log SET read=1 WHERE <filters> AND for_user=<sesi> AND read=0`
-/// (tanpa `modified`).
+/// `_mark_as_read(filters)`: `UPDATE tabNotification Log SET read=1 WHERE <filters> AND for_user=<session> AND
+/// read=0` (without `modified`).
 async fn mark_read(ctx: &mut Ctx, name: Option<&str>) -> FrappeResult<()> {
     if ctx.flags.read_only {
         return Ok(());
@@ -171,8 +172,8 @@ fn mark_all_as_read<'a>(ctx: &'a mut Ctx, _args: Args) -> BoxFuture<'a, MethodRe
     })
 }
 
-/// `trigger_indicator_hide()`: `frappe.publish_realtime("indicator_hide", user=frappe.session.user)` (message None ->
-/// `{}`, langsung, bukan sesudah commit).
+/// `trigger_indicator_hide()`: `frappe.publish_realtime("indicator_hide", user=frappe.session.user)` (message None
+/// -> `{}`, immediately, not after commit).
 fn trigger_indicator_hide<'a>(ctx: &'a mut Ctx, _args: Args) -> BoxFuture<'a, MethodResult> {
     Box::pin(async move {
         let msg = karat_core::realtime::RealtimeMsg::new("indicator_hide", json!({}))
@@ -183,8 +184,9 @@ fn trigger_indicator_hide<'a>(ctx: &'a mut Ctx, _args: Args) -> BoxFuture<'a, Me
     })
 }
 
-/// `set_seen_value(value: int, user: str)` (`notification_settings.py` 190-195): `set_value("Notification Settings",
-/// frappe.session.user, "seen", value, update_modified=False)`; dilewati saat `frappe.flags.read_only`.
+/// `set_seen_value(value: int, user: str)` (`notification_settings.py` 190-195):
+/// `set_value("Notification Settings", frappe.session.user, "seen", value, update_modified=False)`; skipped when
+/// `frappe.flags.read_only`.
 fn set_seen_value<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
     Box::pin(async move {
         if ctx.flags.read_only {
@@ -226,10 +228,11 @@ const WEEKDAYS: [&str; 7] = [
     "sunday",
 ];
 
-/// `getdate(v)` untuk argumen `start`/`end` (`str | date`): kosong = hari ini (zona System Settings),
-/// `0001-01-01...`/`0000-00-00...` = None, `date.fromisoformat`, lalu `dateutil.parser.parse(...).date()`
-/// ([`karat_core::dateutil::data::getdate`]; teks rusak `ValidationError` "... is not a valid date string.").
-fn getdate_arg(ctx: &Ctx, v: Option<&Json>) -> FrappeResult<Option<Date>> {
+/// `getdate(v)` for the `start`/`end` arguments (`str | date`): empty = today (System Settings time zone),
+/// `0001-01-01...`/`0000-00-00...` = None, `date.fromisoformat`, then `dateutil.parser.parse(...).date()`
+/// ([`karat_core::dateutil::data::getdate`]; broken text gives `ValidationError` "... is not a valid date
+/// string.").
+pub(crate) fn getdate_arg(ctx: &Ctx, v: Option<&Json>) -> FrappeResult<Option<Date>> {
     let s = match v {
         None | Some(Json::Null) => return Ok(Some(ctx.now()?.date())),
         Some(Json::String(s)) => s.as_str(),
@@ -256,7 +259,7 @@ fn add_days(d: Date, n: i64) -> FrappeResult<Date> {
     })
 }
 
-/// `add_months(d, n)` (`relativedelta(months=n)`: hari dipotong ke akhir bulan).
+/// `add_months(d, n)` (`relativedelta(months=n)`: the day is clipped to the end of the month).
 fn add_months(d: Date, n: i64) -> FrappeResult<Date> {
     let total = i64::from(d.year()) * 12 + i64::from(u8::from(d.month())) - 1 + n;
     let year = i32::try_from(total.div_euclid(12))
@@ -294,14 +297,57 @@ fn as_date(v: Option<&Value>) -> Option<Date> {
 
 type EventRow = indexmap::IndexMap<String, Value>;
 
-/// Rentang dan hasil resolusi `get_events`.
+/// Estimated memory of one occurrence apart from its text content (a row of 21 columns, then its JSON form).
+const EVENT_ROW_BYTES: usize = 3 * 1024;
+
+/// The range and the resolution result of `get_events`.
 struct Resolver {
     start: Date,
     end: Date,
     out: Vec<EventRow>,
+    /// What is left of [`EVENT_BYTES`].
+    left: usize,
 }
 
 impl Resolver {
+    fn new(start: Date, end: Date) -> Self {
+        Self {
+            start,
+            end,
+            out: Vec::new(),
+            left: EVENT_BYTES,
+        }
+    }
+
+    /// The body of `for e in event_candidates`: a normal event as it is, a recurring event per occurrence.
+    fn run(mut self, rows: Vec<EventRow>) -> FrappeResult<Vec<EventRow>> {
+        for e in rows {
+            if e.get("repeat_this_event")
+                .is_some_and(karat_doc::pyval::truthy)
+            {
+                self.repeating(&e)?;
+            } else {
+                self.out.push(e);
+            }
+        }
+        Ok(self.out)
+    }
+
+    /// The budget for one copy of `e`, taken before it is copied.
+    fn take(&mut self, e: &EventRow) -> FrappeResult<()> {
+        let text: usize = e.values().filter_map(Value::as_str).map(str::len).sum();
+        self.left = self
+            .left
+            .checked_sub(EVENT_ROW_BYTES + text)
+            .ok_or_else(|| {
+                FrappeError::throw(
+                    ExcType::ValidationError,
+                    "Too many recurring events in this date range. Please choose a shorter range.",
+                )
+            })?;
+        Ok(())
+    }
+
     /// `resolve_event(e, target_date, repeat_till)`.
     fn resolve(&mut self, e: &EventRow, target: Date, repeat_till: Date) -> FrappeResult<()> {
         let truthy = |k: &str| e.get(k).is_some_and(karat_doc::pyval::truthy);
@@ -325,7 +371,7 @@ impl Resolver {
         }
         let ends_on = as_datetime(e.get("ends_on"));
         let ends_on_date = match ends_on {
-            // `timedelta.days` dibulatkan ke bawah.
+            // `timedelta.days` rounds down.
             Some(en) => Some(add_days(
                 target,
                 (en - starts_on).whole_seconds().div_euclid(86_400),
@@ -338,6 +384,7 @@ impl Resolver {
         {
             return Ok(());
         }
+        self.take(e)?;
         let mut new_event = e.clone();
         new_event.insert(
             "original_starts_on".to_owned(),
@@ -360,7 +407,7 @@ impl Resolver {
         Ok(())
     }
 
-    /// Loop `for e in event_candidates` untuk satu event berulang.
+    /// The `for e in event_candidates` loop for one recurring event.
     fn repeating(&mut self, e: &EventRow) -> FrappeResult<()> {
         let e_repeat_till = as_date(e.get("repeat_till"));
         if let Some(rt) = e_repeat_till
@@ -371,7 +418,7 @@ impl Resolver {
         let repeat_till = match e_repeat_till {
             Some(rt) => rt,
             None => Date::from_calendar_date(3000, Month::January, 1)
-                .map_err(|_| FrappeError::internal("tanggal 3000-01-01"))?,
+                .map_err(|_| FrappeError::internal("date 3000-01-01"))?,
         };
         let repeat_on = match e.get("repeat_on") {
             Some(Value::Str(s)) => s.clone(),
@@ -389,10 +436,17 @@ impl Resolver {
         };
         match repeat_on.as_str() {
             "Daily" | "Weekly" => {
-                let mut target = self.start;
-                while target <= self.end {
+                // `resolve` ignores dates before `starts_on` and after `repeat_till`; the end of the calendar is still
+                // an `OverflowError`.
+                let last = self.end.min(repeat_till);
+                let begins = as_date(e.get("starts_on")).unwrap_or(self.start);
+                let mut target = self.start.max(begins);
+                while target <= last {
                     self.resolve(e, target, repeat_till)?;
                     target = add_days(target, 1)?;
+                }
+                if self.start <= self.end {
+                    add_days(self.end, 1)?;
                 }
             }
             "Monthly" | "Quarterly" | "Half Yearly" | "Yearly" => {
@@ -404,7 +458,7 @@ impl Resolver {
                 };
                 let first = first()?;
                 let diff = month_diff(self.start, first);
-                // Monthly: `month_diff - 1`; lainnya `month_diff // step` (pembagian lantai Python).
+                // Monthly: `month_diff - 1`; the others `month_diff // step` (Python floor division).
                 let jump = if step == 1 {
                     diff - 1
                 } else {
@@ -419,6 +473,66 @@ impl Resolver {
             _ => {}
         }
         Ok(())
+    }
+}
+
+/// The operators that `get_filters_cond` knows in an `[operator, value]` value.
+const PAIR_OPERATORS: [&str; 12] = [
+    "=", ">", "<", ">=", "<=", "!=", "like", "not like", "in", "not in", "between", "is",
+];
+
+/// `desk/reportview.py:get_filters_cond("Event", filters, [])`: calendar filters and dict filters become SQL
+/// conditions.
+async fn event_filters(ctx: &mut Ctx, filters: &Json) -> FrappeResult<FilterConditions> {
+    let parsed;
+    let filters = match filters {
+        Json::String(s) => {
+            parsed = karat_meta::user_settings::json_loads_stdlib(s)?;
+            &parsed
+        }
+        other => other,
+    };
+    if !karat_core::pystr::truthy(filters) {
+        return Ok(FilterConditions::default());
+    }
+    let list = match filters {
+        Json::Object(m) => Json::Array(
+            m.iter()
+                .map(|(field, v)| pair_filter(field, v))
+                .collect::<FrappeResult<_>>()?,
+        ),
+        other => other.clone(),
+    };
+    let mut env = karat_perm::PermEnv::new(ctx, None);
+    Ok(karat_db::query::filter_conditions("Event", &list, &mut env).await?)
+}
+
+/// One dict pair of `get_filters_cond`: `"!x"`, `[operator, value]`, or a value that must be equal.
+fn pair_filter(field: &str, value: &Json) -> FrappeResult<Json> {
+    let index = |kind| FrappeError::new(ExcType::IndexError, format!("{kind} index out of range"));
+    match value {
+        Json::String(s) if s.is_empty() => Err(index("string")),
+        Json::String(s) if s.starts_with('!') => Ok(json!(["Event", field, "!=", &s[1..]])),
+        Json::Array(pair) => {
+            let Some(Json::String(op)) = pair.first() else {
+                return Err(match pair.first() {
+                    None => index("list"),
+                    Some(v) => FrappeError::new(
+                        ExcType::AttributeError,
+                        format!(
+                            "'{}' object has no attribute 'lower'",
+                            karat_db::query::py::type_name(v)
+                        ),
+                    ),
+                });
+            };
+            if !PAIR_OPERATORS.contains(&op.to_lowercase().as_str()) {
+                return Ok(json!(["Event", field, "=", value]));
+            }
+            let v = pair.get(1).ok_or_else(|| index("list"))?;
+            Ok(json!(["Event", field, op, v]))
+        }
+        _ => Ok(json!(["Event", field, "=", value])),
     }
 }
 
@@ -443,24 +557,30 @@ fn get_events<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
             Some(other) => other.clone(),
             None => Json::Null,
         };
-        if karat_core::pystr::truthy(&filters) {
-            // STUB S-HTTP-02: `get_events` dengan `filters` tidak kosong (`get_filters_cond("Event", filters, [])`).
-            return Err(FrappeError::not_implemented(
-                "get_events dengan filters (get_filters_cond)",
-            ));
-        }
+        let filters = event_filters(ctx, &filters).await?;
+        let participants = "`tabEvent Participants`";
+        let tables = if filters.tables.iter().any(|t| t == "tabEvent Participants") {
+            // Without a join condition, as upstream: an event repeats once for each matching participant row.
+            format!(", {participants}")
+        } else {
+            String::new()
+        };
+        let filter_condition = match filters.sql.as_str() {
+            "" => String::new(),
+            cond => format!("AND {cond}"),
+        };
         let reminder = if args.truthy("for_reminder") {
             "AND `tabEvent`.`send_reminder` = 1"
         } else {
             ""
         };
         let sql = format!(
-            "SELECT `tabEvent`.`name`, `tabEvent`.`subject`, `tabEvent`.`description`, `tabEvent`.`color`,              `tabEvent`.`starts_on`, `tabEvent`.`ends_on`, `tabEvent`.`owner`, `tabEvent`.`all_day`,              `tabEvent`.`event_type`, `tabEvent`.`repeat_this_event`, `tabEvent`.`repeat_on`,              `tabEvent`.`repeat_till`, `tabEvent`.`monday`, `tabEvent`.`tuesday`, `tabEvent`.`wednesday`,              `tabEvent`.`thursday`, `tabEvent`.`friday`, `tabEvent`.`saturday`, `tabEvent`.`sunday`              FROM `tabEvent` WHERE (                ((date(`tabEvent`.`starts_on`) BETWEEN date(?) AND date(?))                 OR (date(`tabEvent`.`ends_on`) BETWEEN date(?) AND date(?))                 OR (date(`tabEvent`.`starts_on`) <= date(?) AND date(`tabEvent`.`ends_on`) >= date(?)))                OR (date(`tabEvent`.`starts_on`) <= date(?) AND `tabEvent`.`repeat_this_event` = 1                 AND coalesce(`tabEvent`.`repeat_till`, '3000-01-01') > date(?))              ) {reminder}              AND (`tabEvent`.`event_type` = 'Public' OR `tabEvent`.`owner` = ?                OR EXISTS(SELECT `tabDocShare`.`name` FROM `tabDocShare` WHERE `tabDocShare`.`share_doctype` = 'Event'                  AND `tabDocShare`.`share_name` = `tabEvent`.`name` AND `tabDocShare`.`user` = ?))              AND `tabEvent`.`status` = 'Open' ORDER BY `tabEvent`.`starts_on`"
+            "SELECT `tabEvent`.`name`, `tabEvent`.`subject`, `tabEvent`.`description`, `tabEvent`.`color`,              `tabEvent`.`starts_on`, `tabEvent`.`ends_on`, `tabEvent`.`owner`, `tabEvent`.`all_day`,              `tabEvent`.`event_type`, `tabEvent`.`repeat_this_event`, `tabEvent`.`repeat_on`,              `tabEvent`.`repeat_till`, `tabEvent`.`monday`, `tabEvent`.`tuesday`, `tabEvent`.`wednesday`,              `tabEvent`.`thursday`, `tabEvent`.`friday`, `tabEvent`.`saturday`, `tabEvent`.`sunday`              FROM `tabEvent`{tables} WHERE (                ((date(`tabEvent`.`starts_on`) BETWEEN date(?) AND date(?))                 OR (date(`tabEvent`.`ends_on`) BETWEEN date(?) AND date(?))                 OR (date(`tabEvent`.`starts_on`) <= date(?) AND date(`tabEvent`.`ends_on`) >= date(?)))                OR (date(`tabEvent`.`starts_on`) <= date(?) AND `tabEvent`.`repeat_this_event` = 1                 AND coalesce(`tabEvent`.`repeat_till`, '3000-01-01') > date(?))              ) {reminder} {filter_condition}              AND (`tabEvent`.`event_type` = 'Public' OR `tabEvent`.`owner` = ?                OR EXISTS(SELECT `tabDocShare`.`name` FROM `tabDocShare` WHERE `tabDocShare`.`share_doctype` = 'Event'                  AND `tabDocShare`.`share_name` = `tabEvent`.`name` AND `tabDocShare`.`user` = ?))              AND `tabEvent`.`status` = 'Open' ORDER BY `tabEvent`.`starts_on`"
         );
         let sv = start.map_or(Value::Null, Value::Date);
         let ev = end.map_or(Value::Null, Value::Date);
         let uv = Value::from(target_user.as_str());
-        let params = [
+        let mut params = vec![
             sv.clone(),
             ev.clone(),
             sv.clone(),
@@ -469,32 +589,18 @@ fn get_events<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
             ev,
             sv.clone(),
             sv,
-            uv.clone(),
-            uv,
         ];
+        params.extend(filters.params);
+        params.extend([uv.clone(), uv]);
         let rows = karat_db::sql(&mut ctx.db, &sql, &params).await?;
         let mut out = Vec::new();
         if let (Some(start), Some(end)) = (start, end) {
-            let mut r = Resolver {
-                start,
-                end,
-                out: Vec::new(),
-            };
-            for e in rows {
-                if !e
-                    .get("repeat_this_event")
-                    .is_some_and(karat_doc::pyval::truthy)
-                {
-                    r.out.push(e);
-                    continue;
-                }
-                r.repeating(&e)?;
-            }
-            out = r.out;
+            out =
+                karat_http::tasks::blocking(move || Resolver::new(start, end).run(rows)).await??;
         } else if !rows.is_empty() {
-            // `date(NULL)` tidak pernah cocok; baris di sini mustahil, tetap fail-closed.
+            // `date(NULL)` never matches; such a row is impossible here, it still fails closed.
             return Err(FrappeError::internal(
-                "get_events tanpa tanggal mengembalikan baris",
+                "get_events without a date returned rows",
             ));
         }
         let events: Vec<Json> = out
@@ -550,7 +656,33 @@ mod event_tests {
     use time::macros::{date, datetime};
 
     #[test]
-    fn tambah_bulan_dipotong() {
+    fn dict_filter_becomes_list() {
+        let pair = |v: Json| pair_filter("status", &v);
+        assert_eq!(
+            pair(json!("!Open")).unwrap(),
+            json!(["Event", "status", "!=", "Open"])
+        );
+        assert_eq!(
+            pair(json!(["Like", "%a"])).unwrap(),
+            json!(["Event", "status", "Like", "%a"])
+        );
+        assert_eq!(
+            pair(json!(["a", "b"])).unwrap(),
+            json!(["Event", "status", "=", ["a", "b"]])
+        );
+        assert_eq!(pair(json!(1)).unwrap(), json!(["Event", "status", "=", 1]));
+        for (v, exc) in [
+            (json!(""), ExcType::IndexError),
+            (json!([]), ExcType::IndexError),
+            (json!(["in"]), ExcType::IndexError),
+            (json!([1, 2]), ExcType::AttributeError),
+        ] {
+            assert_eq!(pair(v).unwrap_err().exc, exc);
+        }
+    }
+
+    #[test]
+    fn added_months_are_clamped() {
         assert_eq!(
             add_months(date!(2026 - 01 - 31), 1).unwrap(),
             date!(2026 - 02 - 28)
@@ -593,13 +725,9 @@ mod event_tests {
     }
 
     #[test]
-    fn resolusi_berulang() {
-        let mut r = Resolver {
-            start: date!(2026 - 12 - 14),
-            end: date!(2026 - 12 - 20),
-            out: Vec::new(),
-        };
-        // Daily: setiap hari di rentang, durasi 1 jam dipertahankan.
+    fn recurrence_resolution() {
+        let mut r = Resolver::new(date!(2026 - 12 - 14), date!(2026 - 12 - 20));
+        // Daily: every day in the range, the 1 hour duration is kept.
         r.repeating(&ev(
             "Daily",
             datetime!(2026 - 12 - 01 09:00),
@@ -616,7 +744,7 @@ mod event_tests {
             Some(&Value::Datetime(datetime!(2026 - 12 - 01 09:00)))
         );
         r.out.clear();
-        // Weekly: hanya hari yang dicentang (Rabu = 16 Des 2026).
+        // Weekly: only the checked days (Wednesday = 16 Dec 2026).
         r.repeating(&ev("Weekly", datetime!(2026 - 12 - 01 09:00), None))
             .unwrap();
         assert_eq!(r.out.len(), 1);
@@ -626,20 +754,63 @@ mod event_tests {
         );
         assert_eq!(r.out[0].get("ends_on"), Some(&Value::Null));
         r.out.clear();
-        // Monthly: tanggal 15 tiap bulan.
+        // Monthly: the 15th of every month.
         r.repeating(&ev("Monthly", datetime!(2026 - 10 - 15 08:00), None))
             .unwrap();
         assert_eq!(r.out.len(), 1);
         r.out.clear();
-        // Yearly: 18 Des tahun lalu.
+        // Yearly: 18 Dec of last year.
         r.repeating(&ev("Yearly", datetime!(2025 - 12 - 18 08:00), None))
             .unwrap();
         assert_eq!(r.out.len(), 1);
         r.out.clear();
-        // repeat_till sebelum start: dilewati.
+        // repeat_till before start: skipped.
         let mut e = ev("Daily", datetime!(2026 - 12 - 01 09:00), None);
         e.insert("repeat_till".to_owned(), Value::Date(date!(2026 - 12 - 10)));
         r.repeating(&e).unwrap();
         assert!(r.out.is_empty());
+    }
+
+    /// A range as long as the calendar for an event that ends: only the dates `starts_on..=repeat_till` are walked,
+    /// and the end of the calendar is still an `OverflowError`, like upstream's `add_days`.
+    #[test]
+    fn long_range_clipped_to_event_lifetime() {
+        let mut e = ev("Daily", datetime!(2026 - 12 - 01 09:00), None);
+        e.insert("repeat_till".to_owned(), Value::Date(date!(2026 - 12 - 10)));
+        let mut r = Resolver::new(date!(0002 - 01 - 01), date!(9999 - 12 - 30));
+        r.repeating(&e).unwrap();
+        assert_eq!(r.out.len(), 10);
+        let mut r = Resolver::new(date!(2026 - 12 - 01), date!(9999 - 12 - 31));
+        assert_eq!(r.repeating(&e).unwrap_err().exc, ExcType::OverflowError);
+    }
+
+    /// The number of copies is limited by their memory, long texts count too; normal events are not limited.
+    #[test]
+    fn occurrences_limited_by_their_memory() {
+        let mut e = ev("Daily", datetime!(2000 - 01 - 01 09:00), None);
+        // A full year for 100 daily events is still served.
+        let mut r = Resolver::new(date!(2026 - 01 - 01), date!(2026 - 12 - 31));
+        for _ in 0..100 {
+            r.repeating(&e).unwrap();
+        }
+        assert_eq!(r.out.len(), 36_500);
+        // One event with a 1 MiB description: 191 copies fit, the 192nd does not.
+        e.insert(
+            "description".to_owned(),
+            Value::from("x".repeat(1024 * 1024)),
+        );
+        let days = |n: i64| {
+            Resolver::new(
+                date!(2026 - 01 - 01),
+                date!(2026 - 01 - 01) + Duration::days(n - 1),
+            )
+        };
+        assert_eq!(days(191).run(vec![e.clone()]).unwrap().len(), 191);
+        let err = days(192).run(vec![e]).unwrap_err();
+        assert_eq!(err.exc, ExcType::ValidationError);
+        // A normal event as it is, without a budget.
+        let mut plain = ev("", datetime!(2026 - 01 - 01 09:00), None);
+        plain.insert("repeat_this_event".to_owned(), Value::Int(0));
+        assert_eq!(days(1).run(vec![plain; 3]).unwrap().len(), 3);
     }
 }

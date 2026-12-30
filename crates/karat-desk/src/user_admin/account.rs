@@ -1,41 +1,42 @@
-//! Endpoint akun dan password modul `frappe/core/doctype/user/user.py` dan
+//! Account and password endpoints of the modules `frappe/core/doctype/user/user.py` and
 //! `frappe/core/doctype/session_default_settings/session_default_settings.py` (M5 S18, FR-DESK-9, FR-AUTH-6/7,
-//! K-G2-8; docs/m5/users.md 2.1 F dan G, docs/m5/auth.md 2.5 dan 7.4): dipanggil dialog My Settings
-//! (`user_settings_dialog.js`), dialog Change Password (`frappe.ui.show_change_password_dialog`), form User (Generate
-//! Keys, Reset Password, Sign Out per sesi), dan toolbar (tema, Session Defaults).
+//! K-G2-8; docs/m5/users.md 2.1 F and G, docs/m5/auth.md 2.5 and 7.4): called by the My Settings dialog
+//! (`user_settings_dialog.js`), the Change Password dialog (`frappe.ui.show_change_password_dialog`), the User form
+//! (Generate Keys, Reset Password, Sign Out per session), and the toolbar (theme, Session Defaults).
 //!
 //! | Method | Upstream |
 //! | --- | --- |
-//! | `change_password` | `user.py:change_password` 1445-1451 (`check_permission("write")`, simpan User) |
-//! | `update_password` | `user.py:update_password` 1128-1182 (cabang `key` dan `old_password`, `login_as`) |
+//! | `change_password` | `user.py:change_password` 1445-1451 (`check_permission("write")`, saves the User) |
+//! | `update_password` | `user.py:update_password` 1128-1182 (`key` and `old_password` branches, `login_as`) |
 //! | `verify_password` | `user.py:verify_password` 1316-1318 (`LoginManager.check_password`) |
 //! | `generate_keys` | `user.py:generate_keys` 1700-1717 (`only_for("System Manager")`) |
-//! | `reset_password` | `user.py:reset_password` 1415-1442 (`@rate_limit` `get_password_reset_limit`/jam) |
-//! | `set_first_password` | `user.py:set_first_password` 1391-1412 (`@rate_limit` 5/menit) |
-//! | `clear_session` | `user.py:clear_session` 1773-1788 (`@rate_limit` 10/jam untuk POST) |
+//! | `reset_password` | `user.py:reset_password` 1415-1442 (`@rate_limit` `get_password_reset_limit`/hour; job, DEV-71) |
+//! | `set_first_password` | `user.py:set_first_password` 1391-1412 (`@rate_limit` 5/minute) |
+//! | `clear_session` | `user.py:clear_session` 1773-1788 (`@rate_limit` 10/hour for POST) |
 //! | `switch_theme` | `user.py:switch_theme` 1720-1723 |
 //! | `set_session_default_values` | `session_default_settings.py:set_session_default_values` 45-53 |
-//! | `sign_up` | `user.py:sign_up` 1321-1366 (cabang `disable_signup` nyata, signup aktif D-4 S-HTTP-02; K-M5-72) |
+//! | `sign_up` | `user.py:sign_up` 1321-1366 (DEV-96) |
 
 use karat_auth::user::Password;
 use karat_core::messages::MsgPrint;
 use karat_core::{BoxFuture, Ctx, ExcType, FrappeError, FrappeResult, Value};
 use karat_doc::{DocState, lifecycle, pyval};
-use karat_http::registry::{Limit, RateLimit};
+use karat_http::registry::{JobSpec, Limit, RateLimit};
+use karat_http::response::{WebPageOpts, respond_as_web_page};
 use karat_http::{Args, Atom, MethodResult, MethodSpec, Param, ParamType, Registry};
-use serde_json::{Value as Json, json};
+use serde_json::{Map, Value as Json, json};
 
-/// Prefix path method modul `user.py`.
+/// The path prefix of the `user.py` module's methods.
 const USER_PY: &str = "frappe.core.doctype.user.user";
 
 /// `frappe.auth.MAX_PASSWORD_SIZE`.
 pub const MAX_PASSWORD_SIZE: usize = 512;
 
-/// Pesan generik `reset_password` (selalu sama, CWE-204).
+/// The generic message of `reset_password`.
 pub const RESET_PASSWORD_MSG: &str = "If this email is registered with us, we have sent password reset instructions \
                                       to it. Please check your inbox.";
 
-/// `frappe.get_doc("User", user)` sebagai `DocState`; tidak ada -> `DoesNotExistError` 404.
+/// `frappe.get_doc("User", user)` as `DocState`; missing -> `DoesNotExistError` 404.
 async fn get_user_doc(ctx: &mut Ctx, user: &str) -> FrappeResult<DocState> {
     let Some(loaded) = karat_doc::load::get_doc(ctx, "User", user, false).await? else {
         return Err(karat_doc::load::not_found(ctx, "User", user));
@@ -43,11 +44,12 @@ async fn get_user_doc(ctx: &mut Ctx, user: &str) -> FrappeResult<DocState> {
     Ok(DocState::from_loaded(loaded.doc, loaded.metas))
 }
 
-/// `@frappe.whitelist(methods=["POST"]) change_password(user: str, new_password: str, logout_all_sessions: int = 1)`:
-/// `frappe.get_doc("User", user)`, `check_permission("write")` (user terbatas lolos lewat DocShare write dirinya
-/// dari `share_with_self`), `new_password` dan `logout_all_sessions` diisi, lalu `save()` penuh controller User
-/// (`validate` memindahkan password ke `__new_password`, `on_update` -> `send_password_notification` ->
-/// `_update_password` dan `clear_sessions(keep_current=True, force=True)` bila `logout_all_sessions`).
+/// `@frappe.whitelist(methods=["POST"]) change_password(user: str, new_password: str, logout_all_sessions: int =
+/// 1)`: `frappe.get_doc("User", user)`, `check_permission("write")` (a limited user passes through the write
+/// DocShare on themselves from `share_with_self`), `new_password` and `logout_all_sessions` are filled, then a full
+/// `save()` of the User controller (`validate` moves the password to `__new_password`, `on_update` ->
+/// `send_password_notification` -> `_update_password` and `clear_sessions(keep_current=True, force=True)` if
+/// `logout_all_sessions`).
 fn change_password<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
     Box::pin(async move {
         let user = args.str("user").unwrap_or_default().to_owned();
@@ -63,10 +65,10 @@ fn change_password<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResu
     })
 }
 
-/// `LoginManager.check_password(user, pwd)` (`auth.py` 322-328) atas `utils/password.py:check_password(user, pwd,
-/// delete_tracker_cache=True)`: cocok -> `delete_login_failed_cache(user)` (nama dari `__Auth`); tidak cocok ->
-/// `LoginManager.fail("Incorrect password", user=user)`: `response.message`, Activity Log `Failed`, commit, lalu
-/// `AuthenticationError` 401 tanpa `_server_messages`.
+/// `LoginManager.check_password(user, pwd)` (`auth.py` 322-328) on `utils/password.py:check_password(user, pwd,
+/// delete_tracker_cache=True)`: match -> `delete_login_failed_cache(user)` (the name from `__Auth`); no match ->
+/// `LoginManager.fail("Incorrect password", user=user)`: `response.message`, Activity Log `Failed`, commit, then
+/// `AuthenticationError` 401 without `_server_messages`.
 pub async fn login_manager_check_password(
     ctx: &mut Ctx,
     user: &str,
@@ -93,7 +95,7 @@ pub async fn login_manager_check_password(
     Err(FrappeError::new(ExcType::AuthenticationError, ""))
 }
 
-/// `result[0].name` `check_password` (huruf besar/kecil seperti tersimpan di `__Auth`).
+/// `result[0].name` of `check_password` (letter case as stored in `__Auth`).
 async fn auth_name(ctx: &mut Ctx, user: &str) -> FrappeResult<String> {
     let rows = karat_db::sql(
         &mut ctx.db,
@@ -123,7 +125,7 @@ fn verify_password<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResu
 }
 
 /// `@frappe.whitelist(methods=["POST"]) generate_keys(user: str)`: `only_for("System Manager")`, `api_secret =
-/// frappe.generate_hash(length=15)`, `api_key` baru bila kosong, `save()`, lalu `{"api_key", "api_secret"}`.
+/// frappe.generate_hash(length=15)`, a new `api_key` if it is empty, `save()`, then `{"api_key", "api_secret"}`.
 fn generate_keys<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
     Box::pin(async move {
         karat_perm::roles::only_for(ctx, &["System Manager"], false).await?;
@@ -143,7 +145,7 @@ fn generate_keys<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult
     })
 }
 
-/// `utils/password.py:get_password_reset_limit()`: `"System Manager" in frappe.get_roles()` -> 1000, selain itu
+/// `utils/password.py:get_password_reset_limit()`: `"System Manager" in frappe.get_roles()` -> 1000, otherwise
 /// `get_system_settings("password_reset_limit") or 3`.
 fn get_password_reset_limit<'a>(ctx: &'a mut Ctx) -> BoxFuture<'a, FrappeResult<u64>> {
     Box::pin(async move {
@@ -161,46 +163,15 @@ fn get_password_reset_limit<'a>(ctx: &'a mut Ctx) -> BoxFuture<'a, FrappeResult<
     })
 }
 
-/// Syarat D-4 email reset password (STUB S-AUTH-13): `reset_password_template` (Email Template, M6) atau Email
-/// Account keluar (`frappe.sendmail` now, Email Queue M6). G3B-1 (K-M5-52): diperiksa di awal `reset_password`
-/// sesudah rate limit dan sebelum `get_user_doc`, untuk setiap nilai `user` (ada, tidak ada, nonaktif,
-/// Administrator), sehingga jawaban 501 tidak membedakan user aktif dari yang lain (upstream selalu generik,
-/// CWE-204, `user.py:reset_password` 1415-1442).
-async fn password_reset_mail_d4(ctx: &mut Ctx) -> FrappeResult<()> {
-    if ctx
-        .system_settings
-        .get_str("reset_password_template")
-        .is_some_and(|t| !t.is_empty())
-    {
-        // STUB S-AUTH-13: email reset password dengan Email Template kustom (`reset_password_template`, M6).
-        return Err(FrappeError::not_implemented(
-            "email reset password dengan reset_password_template",
-        ));
-    }
-    if karat_doc::notification_log::has_outgoing_email_account(ctx).await? {
-        // STUB S-AUTH-13: email reset password bila Email Account keluar ada (`frappe.sendmail` now, Email Queue M6).
-        return Err(FrappeError::not_implemented(
-            "email reset password (Email Account keluar)",
-        ));
-    }
-    Ok(())
-}
-
-/// G4B-1 (K-M5-69, K-M5-70, review G4): semua D-4 yang bisa dijawab badan `try` `reset_password` hanya untuk user
-/// aktif selain Administrator, diperiksa di awal tanpa bergantung pada user yang dituju, dengan urutan jalur nyata:
-/// pagar S-DOC-08 `db_set` User (`_reset_password` -> `db_set("reset_password_key")`: Notification, Webhook, Server
-/// Script, Automation Flow atas User, Milestone Tracker; `dispatch::precheck_db_set`), syarat email S-AUTH-13
-/// ([`password_reset_mail_d4`]), lalu pagar insert Error Log (`frappe.log_error` sesudah `OutgoingEmailError`:
-/// semua sumber `GUARD_SQL`, termasuk Notification standar "Error Log" yang di-enable dan User Type non-standar
-/// global; `guard::precheck_save`). Insert Error Log di mode baca-saja lewat `deferred_insert` (tanpa pagar). Upstream
-/// (`user.py:reset_password` 1415-1442) selalu menjawab msgprint generik (CWE-204), jadi D-4 tidak boleh hanya
-/// muncul untuk user yang ada dan aktif.
-async fn reset_password_d4_precheck(ctx: &mut Ctx) -> FrappeResult<()> {
+/// The S-DOC-08 guards that the job [`reset_password_job`] can meet (`db_set` on User, insert of Email Queue and
+/// Error Log), checked before the enqueue without looking at the target user (G4B-1, K-M5-69, K-M5-70), so that the
+/// answer is the same for every input.
+async fn reset_password_precheck(ctx: &mut Ctx) -> FrappeResult<()> {
+    karat_doc::user::mail::precheck(ctx).await?;
     let user_meta = karat_meta::get_meta(ctx, "User")
         .await
         .map_err(FrappeError::from)?;
     karat_doc::dispatch::precheck_db_set(ctx, &user_meta).await?;
-    password_reset_mail_d4(ctx).await?;
     if !ctx.flags.read_only {
         let error_log = karat_meta::get_meta(ctx, karat_doc::error_log::DOCTYPE)
             .await
@@ -215,62 +186,70 @@ async fn reset_password_d4_precheck(ctx: &mut Ctx) -> FrappeResult<()> {
     Ok(())
 }
 
-/// `User.password_reset_mail(link)` (550-563) sampai `frappe.sendmail(..., now=True)`: syarat D-4
-/// [`password_reset_mail_d4`] sudah ditolak di awal `reset_password`; tanpa Email Account keluar
-/// `OutgoingEmailError` (`EmailAccount.find_outgoing(_raise_error=True)`).
-async fn password_reset_mail(ctx: &mut Ctx) -> FrappeResult<()> {
-    password_reset_mail_d4(ctx).await?;
-    Err(FrappeError::new(
-        ExcType::OutgoingEmailError,
-        karat_doc::user::update::NO_OUTGOING_MSG,
-    ))
-}
-
-/// Badan `try` `reset_password`: User aktif selain Administrator -> `validate_reset_password()` (hook kosong) lalu
-/// `_reset_password(send_email=True)` (kunci reset tertulis lewat `db_set` sebelum email dicoba).
-async fn reset_password_try(ctx: &mut Ctx, user: &str) -> FrappeResult<()> {
-    let mut st = get_user_doc(ctx, user).await?;
-    let name = st.doc.get("name").map(pyval::cstr).unwrap_or_default();
-    if name != "Administrator" && st.doc.get("enabled").is_some_and(pyval::truthy) {
-        karat_doc::user::update::reset_password(ctx, &mut st).await?;
-        password_reset_mail(ctx).await?;
-    }
-    Ok(())
-}
-
 /// `@frappe.whitelist(allow_guest=True, methods=["POST"]) @rate_limit(limit=get_password_reset_limit,
-/// seconds=3600) reset_password(user: str)`: jawaban selalu sama (msgprint generik berjudul "Password Reset").
-/// `DoesNotExistError` -> `clear_messages()`; `OutgoingEmailError` -> `clear_messages()` dan Error Log "Password
-/// reset email could not be sent"; galat lain -> `clear_messages()` dan Error Log "Password reset failed
-/// unexpectedly". D-4 Karat (`NotImplementedError`) tidak ditelan supaya tetap terlihat 501; syaratnya diperiksa
-/// sebelum `get_user_doc` (G3B-1, K-M5-52; G4B-1, K-M5-69, K-M5-70: tanpa enumerasi user, termasuk pagar S-DOC-08
-/// berbasis konfigurasi, [`reset_password_d4_precheck`]).
+/// seconds=3600) reset_password(user: str)`: the handler answers the generic msgprint and enqueues one
+/// job; the User lookup, the reset key, and the email are done by [`reset_password_job`] (DEV-71).
 fn reset_password<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
     Box::pin(async move {
-        let user = args.str("user").unwrap_or_default().to_owned();
-        reset_password_d4_precheck(ctx).await?;
-        match reset_password_try(ctx, &user).await {
-            Ok(()) => {}
-            Err(e) if e.exc == ExcType::NotImplementedError || e.uncaught => return Err(e),
-            Err(e) if e.exc.is_a(ExcType::DoesNotExistError) => ctx.clear_messages(),
-            Err(e) => {
-                ctx.clear_messages();
-                let title = if e.exc.is_a(ExcType::OutgoingEmailError) {
-                    "Password reset email could not be sent"
-                } else {
-                    "Password reset failed unexpectedly"
-                };
-                karat_doc::error_log::log_error(ctx, title, &e).await?;
-            }
+        let user = args.str("user").unwrap_or_default();
+        reset_password_precheck(ctx).await?;
+        // A User name is at most 140 characters; longer input does not need to be stored in the queue.
+        if user.chars().count() <= 140 {
+            karat_auth::login::enqueue_password_reset(ctx, user, false).await?;
         }
         ctx.msgprint(MsgPrint::new(RESET_PASSWORD_MSG).title("Password Reset"))?;
         Ok(None)
     })
 }
 
-/// `user.py:needs_password_setup(user)` (1374-1388): user standar atau sudah punya password (`has_password`) ->
-/// False; `disable_user_pass_login` -> False; LDAP aktif -> False; selain itu True bila tidak ada User Social Login
-/// selain `frappe` dengan `userid` terisi.
+/// The body of upstream's `reset_password` and of `_reset_password(send_email=True, password_expired=True)` at
+/// login: an active User other than Administrator gets a reset key and its email. Its errors are written to the
+/// Error Log as upstream; a User that does not exist leaves nothing behind.
+fn reset_password_job<'a>(
+    ctx: &'a mut Ctx,
+    kwargs: Map<String, Json>,
+) -> BoxFuture<'a, FrappeResult<Option<Json>>> {
+    Box::pin(async move {
+        let user = kwargs
+            .get("user")
+            .and_then(Json::as_str)
+            .unwrap_or_default();
+        let expired = kwargs.get("password_expired").and_then(Json::as_bool);
+        if let Some(lang) = kwargs.get("lang").and_then(Json::as_str) {
+            ctx.lang = lang.to_owned();
+        }
+        let Err(e) = send_password_reset(ctx, user, expired.unwrap_or(false)).await else {
+            return Ok(None);
+        };
+        // The render process is busy or was stopped: the whole job is repeated (K-M6-101).
+        if e.uncaught || e.exc == ExcType::ServiceUnavailableError {
+            return Err(e);
+        }
+        ctx.clear_messages();
+        if !e.exc.is_a(ExcType::DoesNotExistError) {
+            let title = if e.exc.is_a(ExcType::OutgoingEmailError) {
+                "Password reset email could not be sent"
+            } else {
+                "Password reset failed unexpectedly"
+            };
+            karat_doc::error_log::log_error(ctx, title, &e).await?;
+        }
+        Ok(None)
+    })
+}
+
+async fn send_password_reset(ctx: &mut Ctx, user: &str, expired: bool) -> FrappeResult<()> {
+    let mut st = get_user_doc(ctx, user).await?;
+    let name = st.doc.get("name").map(pyval::cstr).unwrap_or_default();
+    if name == "Administrator" || !st.doc.get("enabled").is_some_and(pyval::truthy) {
+        return Ok(());
+    }
+    karat_doc::user::mail::send_password_reset(ctx, &mut st, expired).await
+}
+
+/// `user.py:needs_password_setup(user)` (1374-1388): a standard user or one that already has a password
+/// (`has_password`) -> False; `disable_user_pass_login` -> False; LDAP enabled -> False; otherwise True if there is
+/// no User Social Login other than `frappe` with a filled `userid`.
 async fn needs_password_setup(ctx: &mut Ctx, user: &str) -> FrappeResult<bool> {
     if karat_auth::login::STANDARD_USERS.contains(&user) {
         return Ok(false);
@@ -286,7 +265,7 @@ async fn needs_password_setup(ctx: &mut Ctx, user: &str) -> FrappeResult<bool> {
     if has_password || ctx.system_settings.truthy("disable_user_pass_login") {
         return Ok(false);
     }
-    // `frappe.db.get_single_value("LDAP Settings", "enabled")` (nilai Check di-cast, G2E-1).
+    // `frappe.db.get_single_value("LDAP Settings", "enabled")` (the Check value is cast, G2E-1).
     let ldap = karat_db::sql(
         &mut ctx.db,
         "select `value` from `tabSingles` where `doctype` = 'LDAP Settings' and `field` = 'enabled'",
@@ -311,9 +290,9 @@ async fn needs_password_setup(ctx: &mut Ctx, user: &str) -> FrappeResult<bool> {
 }
 
 /// `@frappe.whitelist(methods=["POST"]) @rate_limit(limit=5, seconds=60) set_first_password(new_password: str)`
-/// (1391-1412): header `Authorization` -> PermissionError; kosong/spasi -> "Enter a password."; lebih dari
-/// `MAX_PASSWORD_SIZE` -> galat ukuran; sudah punya password -> PermissionError; kebijakan zxcvbn dengan data User;
-/// `_update_password` lalu `frappe.db.set_value("User", ..., {"last_password_reset_date": today(),
+/// (1391-1412): `Authorization` header -> PermissionError; empty/whitespace -> "Enter a password."; more than
+/// `MAX_PASSWORD_SIZE` -> size error; already has a password -> PermissionError; the zxcvbn policy with User data;
+/// `_update_password`, then `frappe.db.set_value("User", ..., {"last_password_reset_date": today(),
 /// "reset_password_key": ""})`.
 fn set_first_password<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
     Box::pin(async move {
@@ -389,13 +368,13 @@ fn set_first_password<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodR
 }
 
 /// `@frappe.whitelist(allow_guest=True, methods=["POST"]) update_password(new_password: str, logout_all_sessions:
-/// int = 0, key: str | None = None, old_password: str | None = None)` (1128-1182): batas `MAX_PASSWORD_SIZE`,
-/// kebijakan zxcvbn atas data User sesi (`test_password_strength(new_password)`), user dari
-/// [`get_user_for_update_password`] (pesan -> 410 dengan pesan sebagai `message`), `_update_password`
-/// (`logout_all_sessions` atau System Settings `logout_on_password_reset`), `reset_user_data` (simpan User
-/// `ignore_permissions` dengan `reset_password_key` dan `redirect_url` dikosongkan), dua `frappe.db.set_value`
-/// (`last_password_reset_date`, `reset_password_key`), `redirect_after_login`, `login_manager.login_as(user)`, lalu
-/// path Desk (System User) atau `redirect_url`/`get_default_path()`/`get_home_page()`.
+/// int = 0, key: str | None = None, old_password: str | None = None)` (1128-1182): the `MAX_PASSWORD_SIZE` limit,
+/// the zxcvbn policy on the session User's data (`test_password_strength(new_password)`), the user from
+/// [`get_user_for_update_password`] (a message -> 410 with the message as `message`), `_update_password`
+/// (`logout_all_sessions` or System Settings `logout_on_password_reset`), `reset_user_data` (saves the User with
+/// `ignore_permissions`, with `reset_password_key` and `redirect_url` emptied), two `frappe.db.set_value`
+/// (`last_password_reset_date`, `reset_password_key`), `redirect_after_login`, `login_manager.login_as(user)`, then
+/// the Desk path (System User) or `redirect_url`/`get_default_path()`/`get_home_page()`.
 fn update_password<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
     Box::pin(async move {
         let new_password = args.str("new_password").unwrap_or_default().to_owned();
@@ -410,7 +389,7 @@ fn update_password<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResu
         }
         let result =
             karat_auth::password_policy::test_password_strength(ctx, &new_password, None).await?;
-        // `result.get("feedback", None)`: password kosong dengan kebijakan aktif -> `None.get` (AttributeError).
+        // `result.get("feedback", None)`: an empty password with the policy enabled -> `None.get` (AttributeError).
         let Json::Object(result) = result else {
             return Err(FrappeError::new(
                 ExcType::AttributeError,
@@ -434,7 +413,7 @@ fn update_password<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResu
                 return Ok(Some(Json::String(message.to_owned())));
             }
             UpdatePasswordUser::User(user) => user,
-            // `res["user"]` pada `frappe._dict` tanpa kunci `user`.
+            // `res["user"]` on a `frappe._dict` without the key `user`.
             UpdatePasswordUser::Missing => {
                 return Err(FrappeError::new(ExcType::KeyError, "'user'"));
             }
@@ -444,13 +423,13 @@ fn update_password<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResu
         } else {
             ctx.system_settings.get_int("logout_on_password_reset")
         };
-        // `if key and should_run_2fa(user)` dihitung lebih dulu (hanya baca; tulisan di antaranya tidak mengubah
-        // System Settings maupun role user) supaya prapemeriksaan `login_as` hanya berlaku bila `login_as` jalan.
+        // `if key and should_run_2fa(user)` is computed first (read only; the writes in between do not change
+        // System Settings or the user's roles), so that the `login_as` precheck only applies if `login_as` runs.
         let run_2fa = !key.is_empty() && should_run_2fa(ctx, &user).await?;
         update_password_d4_precheck(ctx, &user, !run_2fa).await?;
         karat_auth::password::update_password(ctx, &user, &new_password, logout != 0).await?;
         let (user_type, redirect_url) = reset_user_data(ctx, &user).await?;
-        // `user_doc.validate_reset_password()`: `pass` di kelas User.
+        // `user_doc.validate_reset_password()`: `pass` in the User class.
         let today = karat_core::value::py_str_date(&ctx.now()?.date());
         set_user_values(
             ctx,
@@ -464,8 +443,8 @@ fn update_password<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResu
             &[("reset_password_key".to_owned(), Value::from(""))],
         )
         .await?;
-        // `if key and should_run_2fa(user): return "/login"` (tanpa `login_as`; login berikutnya lewat alur 2FA
-        // `login.rs`, yang D-4 S-AUTH-11).
+        // `if key and should_run_2fa(user): return "/login"` (without `login_as`; the next login goes through the 2FA
+        // flow of `login.rs`, which is D-4 S-AUTH-11).
         if run_2fa {
             return Ok(Some(Json::String("/login".into())));
         }
@@ -500,16 +479,17 @@ fn update_password<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResu
     })
 }
 
-/// G4B-2 (a) (K-M5-69), K-M5-63 b, K-M5-70: D-4 di endpoint `update_password` yang jatuh sesudah commit tengah
-/// (`_update_password` -> `clear_sessions(force=True)` meng-commit per sesi, lalu `login_as` -> `Session.start`
-/// meng-commit sesi baru) diperiksa sebelum tulisan `__Auth` dan commit pertama, supaya 501 tidak menyusul sandi
-/// yang sudah berganti, sesi yang terhapus, kunci reset yang tertinggal (dan bisa dipakai ulang), atau sesi yatim.
-/// Urutan: User Type non-standar `set_system_user` (G3-fix-u), pagar simpan User `reset_user_data`
-/// (`guard::precheck_save`, semua sumber `GUARD_SQL`), tulisan sampingan simpan itu (Notification Settings, DocShare,
-/// Comment "Shared", Version; `karat_doc::user::side_writes::precheck`, K-M5-84 VP-1), pagar insert Activity Log
-/// (`logout_feed` di `clear_sessions`, `login_feed` di `on_session_creation`), lalu D-4 `login_as` (hook `on_login`/`on_session_creation`,
-/// Notification User saat login S-AUTH-09, `get_apps`/`get_home_page` S-AUTH-14; `karat_auth::login::
-/// login_as_d4_precheck`) bila `login_as` akan jalan.
+/// G4B-2 (a) (K-M5-69), K-M5-63 b, K-M5-70: a D-4 in the `update_password` endpoint that falls after a commit in
+/// the middle (`_update_password` -> `clear_sessions(force=True)` commits per session, then `login_as` ->
+/// `Session.start` commits the new session) is checked before the `__Auth` write and the first commit, so that a
+/// 501 does not follow a password that has already changed, deleted sessions, a reset key left behind (and usable
+/// again), or an orphan session. Order: a non-standard User Type in `set_system_user` (G3-fix-u), the guard of the
+/// `reset_user_data` User save (`guard::precheck_save`, all `GUARD_SQL` sources and Server Script), the side writes
+/// of that save (Notification Settings, DocShare, Comment "Shared", Version;
+/// `karat_doc::user::side_writes::precheck`, K-M5-84 VP-1), the insert guard of Activity Log (`logout_feed` in
+/// `clear_sessions`, `login_feed` in `on_session_creation`), then the D-4 of `login_as` (the hooks
+/// `on_login`/`on_session_creation`, Notification on User at login S-AUTH-09, `get_apps`/`get_home_page` S-AUTH-14;
+/// `karat_auth::login::login_as_d4_precheck`) if `login_as` will run.
 async fn update_password_d4_precheck(
     ctx: &mut Ctx,
     user: &str,
@@ -521,10 +501,10 @@ async fn update_password_d4_precheck(
         .await
         .map_err(FrappeError::from)?;
     karat_doc::guard::precheck_save(ctx, &user_meta, Use::Save).await?;
-    // K-M5-84 (VP-1): tulisan sampingan simpan User `reset_user_data` (Notification Settings `toggle_notifications`
-    // bila `enabled`-nya berbeda dari `cint(User.enabled)` tersimpan, DocShare `share_with_self` beserta Comment
-    // "Shared" bila self-share belum ada, Version bila User `track_changes`). `reset_user_data` hanya mengosongkan
-    // `reset_password_key` dan `redirect_url`, jadi tanpa File (`attach_files_to_document`).
+    // K-M5-84 (VP-1): the side writes of the `reset_user_data` User save (Notification Settings `toggle_notifications`
+    // if its `enabled` differs from the stored `cint(User.enabled)`, DocShare `share_with_self` with its Comment
+    // "Shared" if the self-share does not exist yet, Version if User has `track_changes`). `reset_user_data` only
+    // empties `reset_password_key` and `redirect_url`, so there is no File (`attach_files_to_document`).
     let rows = karat_db::sql(
         &mut ctx.db,
         "SELECT `enabled` FROM `tabUser` WHERE `name` = ? LIMIT 1",
@@ -556,20 +536,20 @@ async fn update_password_d4_precheck(
     Ok(())
 }
 
-/// Hasil `_get_user_for_update_password` (`frappe._dict` dengan `user` dan/atau `message`).
+/// The result of `_get_user_for_update_password` (a `frappe._dict` with `user` and/or `message`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum UpdatePasswordUser {
     User(String),
     Message(&'static str),
-    /// Tanpa `key` dan tanpa `old_password`: `_dict` kosong.
+    /// Without `key` and without `old_password`: an empty `_dict`.
     Missing,
 }
 
-/// `user.py:_get_user_for_update_password(key, old_password)` (1254-1280): `key` -> User ber-`reset_password_key` =
-/// `sha256_hash(key)` (tidak ada -> "used before or is invalid"; ada tetapi lewat System Settings
-/// `reset_password_link_expiry_duration` detik sejak `last_reset_password_key_generated_on` -> "expired"); `elif
-/// old_password` -> `LoginManager.check_password(frappe.session.user, old_password)` (salah -> 401, Activity Log
-/// `Failed` di-commit) lalu user sesi.
+/// `user.py:_get_user_for_update_password(key, old_password)` (1254-1280): `key` -> the User whose
+/// `reset_password_key` = `sha256_hash(key)` (missing -> "used before or is invalid"; found but more than System
+/// Settings `reset_password_link_expiry_duration` seconds after `last_reset_password_key_generated_on` ->
+/// "expired"); `elif old_password` -> `LoginManager.check_password(frappe.session.user, old_password)` (wrong ->
+/// 401, Activity Log `Failed` is committed), then the session user.
 async fn get_user_for_update_password(
     ctx: &mut Ctx,
     key: &str,
@@ -620,10 +600,11 @@ async fn get_user_for_update_password(
 }
 
 /// `frappe/twofactor.py:should_run_2fa(user)` = `two_factor_is_enabled(user)` (45-68): System Settings
-/// `enable_two_factor_auth`; `bypass_2fa_for_retricted_ip_users` dengan `request_ip` berawalan salah satu
-/// `restrict_ip` user mematikannya; lalu `two_factor_is_enabled_for_` (110-125): ada Role ber-`two_factor_auth` di
-/// antara role user ditambah `All`. Salinan predikat privat `karat_auth::login::should_run_2fa` (login.rs bukan path
-/// S18; permintaan handoff-s18 agar fungsi itu publik lalu salinan ini dihapus).
+/// `enable_two_factor_auth`; `bypass_2fa_for_retricted_ip_users` with a `request_ip` that starts with one of the
+/// user's `restrict_ip` turns it off; then `two_factor_is_enabled_for_` (110-125): there is a Role with
+/// `two_factor_auth` among the user's roles plus `All`. A copy of the private predicate
+/// `karat_auth::login::should_run_2fa` (login.rs is not an S18 path; handoff-s18 asks to make that function public
+/// and then delete this copy).
 async fn should_run_2fa(ctx: &mut Ctx, user: &str) -> FrappeResult<bool> {
     let mut enabled = ctx.system_settings.truthy("enable_two_factor_auth");
     if enabled
@@ -670,9 +651,9 @@ fn sha256_hex(text: &str) -> String {
     out
 }
 
-/// `user.py:reset_user_data(user)` (1306-1313): `frappe.get_doc("User", user)`, simpan `redirect_url` lama,
-/// kosongkan `reset_password_key` dan `redirect_url`, `save(ignore_permissions=True)`. Mengembalikan `user_type`
-/// dan `redirect_url` lama.
+/// `user.py:reset_user_data(user)` (1306-1313): `frappe.get_doc("User", user)`, keep the old `redirect_url`,
+/// empty `reset_password_key` and `redirect_url`, `save(ignore_permissions=True)`. Returns `user_type`
+/// and the old `redirect_url`.
 async fn reset_user_data(ctx: &mut Ctx, user: &str) -> FrappeResult<(Option<String>, Json)> {
     let mut st = get_user_doc(ctx, user).await?;
     let redirect_url = st
@@ -687,8 +668,8 @@ async fn reset_user_data(ctx: &mut Ctx, user: &str) -> FrappeResult<(Option<Stri
     Ok((user_type, redirect_url))
 }
 
-/// `frappe.db.set_value("User", user, values)` (`update_modified=True`), lalu `clear_document_cache("User", user)`
-/// (cache info User B7).
+/// `frappe.db.set_value("User", user, values)` (`update_modified=True`), then `clear_document_cache("User", user)`
+/// (the User info cache B7).
 async fn set_user_values(
     ctx: &mut Ctx,
     user: &str,
@@ -717,10 +698,10 @@ async fn set_user_values(
     Ok(())
 }
 
-/// `@frappe.whitelist() @rate_limit(limit=10, seconds=3600, methods="POST") clear_session(sid_hash: str)`: sesi
-/// `sid_hash` milik user sesi -> `delete_session(sid_hash=..., reason="Force Logged out by the user",
-/// user=frappe.session.user)` (Activity Log, hapus, commit) lalu `frappe.toast(_("Successfully signed out"))`; sesi
-/// orang lain atau tidak ada -> tanpa efek (`{}`).
+/// `@frappe.whitelist() @rate_limit(limit=10, seconds=3600, methods="POST") clear_session(sid_hash: str)`: a
+/// session `sid_hash` of the session user -> `delete_session(sid_hash=..., reason="Force Logged out by the user",
+/// user=frappe.session.user)` (Activity Log, delete, commit), then `frappe.toast(_("Successfully signed
+/// out"))`; a session of someone else or a missing one -> no effect (`{}`).
 fn clear_session<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
     Box::pin(async move {
         let sid_hash = args.str("sid_hash").unwrap_or_default().to_owned();
@@ -749,8 +730,8 @@ fn clear_session<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult
     })
 }
 
-/// `@frappe.whitelist() switch_theme(theme: str)`: tema `Dark`/`Light`/`Automatic` ->
-/// `frappe.db.set_value("User", frappe.session.user, "desk_theme", theme)`; selain itu tanpa efek.
+/// `@frappe.whitelist() switch_theme(theme: str)`: theme `Dark`/`Light`/`Automatic` ->
+/// `frappe.db.set_value("User", frappe.session.user, "desk_theme", theme)`; otherwise no effect.
 fn switch_theme<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
     Box::pin(async move {
         let theme = args.str("theme").unwrap_or_default().to_owned();
@@ -763,9 +744,9 @@ fn switch_theme<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult>
 }
 
 /// `@frappe.whitelist() set_session_default_values(default_values: str | dict[str, Any])`:
-/// `frappe.parse_json(default_values)`, lalu per key `frappe.defaults.set_user_default(entry,
-/// default_values.get(entry))` (= `set_default(key, value, frappe.session.user)`); galat apa pun -> `return` None
-/// (tulisan sebelumnya tetap); selesai -> `"success"`. D-4 Karat tidak ditelan.
+/// `frappe.parse_json(default_values)`, then per key `frappe.defaults.set_user_default(entry,
+/// default_values.get(entry))` (= `set_default(key, value, frappe.session.user)`); any error -> `return` None
+/// (earlier writes stay); done -> `"success"`. Karat's D-4 is not swallowed.
 fn set_session_default_values<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
     Box::pin(async move {
         let raw = args.get("default_values").cloned().unwrap_or(Json::Null);
@@ -774,8 +755,8 @@ fn set_session_default_values<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a,
             other => other.clone(),
         };
         let user = ctx.user.clone();
-        // `for entry in default_values` atas dict: key; atas list/str: elemen, lalu `.get` gagal (AttributeError,
-        // ditangkap) -> None.
+        // `for entry in default_values` over a dict: keys; over a list/str: elements, then `.get` fails
+        // (AttributeError, caught) -> None.
         let Json::Object(map) = values else {
             return Ok(match values {
                 Json::Array(items) if items.is_empty() => Some(json!("success")),
@@ -795,11 +776,9 @@ fn set_session_default_values<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a,
     })
 }
 
-/// `@frappe.whitelist(allow_guest=True) sign_up(email: str, full_name: str, redirect_to: str)` (`user.py` 1321-1366;
-/// K-M5-72, review G4 G4A-2): `is_signup_disabled()` (`website/utils.py:is_signup_disabled` =
-/// `frappe.get_website_settings("disable_signup")`) -> `frappe.throw(_("Sign Up is disabled"), title=_("Not Allowed"))`
-/// (417 ValidationError, tanpa User baru), sama dengan fixture (`disable_signup` 1).
-fn sign_up<'a>(ctx: &'a mut Ctx, _args: Args) -> BoxFuture<'a, MethodResult> {
+/// `@frappe.whitelist(allow_guest=True) sign_up(email: str, full_name: str, redirect_to: str)` (`user.py`
+/// 1321-1366). The `max_signups_allowed_per_hour` limit: DEV-96.
+fn sign_up<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
     Box::pin(async move {
         let ws = crate::www::settings::website_settings(ctx).await?;
         if crate::www::settings::truthy(&crate::www::settings::website_setting(
@@ -813,15 +792,93 @@ fn sign_up<'a>(ctx: &'a mut Ctx, _args: Args) -> BoxFuture<'a, MethodResult> {
                     .title("Not Allowed"),
             ));
         }
-        // STUB S-HTTP-02: signup aktif (User ada -> "Already Registered"/"Registered but disabled"; batas
-        // `max_signups_allowed_per_hour`; insert Website User, `Portal Settings.default_role`, `redirect_after_login`)
-        // menjawab `1`/`2` menurut `user.flags.email_sent` dari email selamat datang (`send_welcome_mail_to_user`,
-        // Email Queue M6 `SPEC.md:412`).
-        Err(ctx.not_implemented("sign_up dengan signup aktif (email selamat datang)"))
+        let email = args.str("email").unwrap_or_default();
+        let sql =
+            "SELECT `enabled` FROM `tabUser` WHERE `email` = ? ORDER BY `creation` DESC LIMIT 1";
+        let rows = karat_db::sql(&mut ctx.db, sql, &[Value::from(email)]).await?;
+        if let Some(user) = rows.first() {
+            let message = if user.get("enabled").is_some_and(pyval::truthy) {
+                "Already Registered"
+            } else {
+                "Registered but disabled"
+            };
+            return Ok(Some(json!([0, message])));
+        }
+        let limit = match ctx.system_settings.get_int("max_signups_allowed_per_hour") {
+            0 => 300,
+            n => n,
+        };
+        if karat_doc::user::validate::created_past_hour(ctx).await? >= limit {
+            let message = "Too many users signed up recently, so the registration is disabled. Please try back in \
+                           an hour";
+            let opts = WebPageOpts {
+                http_status_code: Some(429),
+                ..WebPageOpts::default()
+            };
+            respond_as_web_page(ctx, "Temporarily Disabled", message, opts);
+            return Ok(None);
+        }
+        let redirect_to = args.str("redirect_to").unwrap_or_default();
+        let redirect_to = super::login_link::site_redirect(ctx, redirect_to)?;
+        let mut st =
+            insert_website_user(ctx, email, args.str("full_name").unwrap_or_default()).await?;
+        let email_sent = st
+            .doc
+            .get(karat_doc::user::EMAIL_SENT_KEY)
+            .is_some_and(pyval::truthy);
+        let portal = karat_db::singles::get(&ctx.site, &mut ctx.db, "Portal Settings").await?;
+        if let Some(role) = portal.get_str("default_role").filter(|r| !r.is_empty()) {
+            karat_doc::user::roles::add_roles(ctx, &mut st, &[role.to_owned()]).await?;
+        }
+        if let Some(url) = redirect_to {
+            let name = st.doc.name().unwrap_or_default();
+            ctx.site
+                .cache
+                .hset("redirect_after_login", name, &url)
+                .await?;
+        }
+        Ok(Some(if email_sent {
+            json!([1, "Please check your email for verification"])
+        } else {
+            json!([2, "Please ask your administrator to verify your sign-up"])
+        }))
     })
 }
 
+async fn insert_website_user(
+    ctx: &mut Ctx,
+    email: &str,
+    full_name: &str,
+) -> FrappeResult<DocState> {
+    let mut doc = Map::new();
+    for (field, value) in [
+        ("doctype", "User".into()),
+        ("email", email.into()),
+        (
+            "first_name",
+            karat_doc::validators::escape_html(full_name).into(),
+        ),
+        ("enabled", 1.into()),
+        ("new_password", karat_doc::naming::random_string(10)?.into()),
+        ("user_type", "Website User".into()),
+    ] {
+        doc.insert(field.into(), value);
+    }
+    let mut st = DocState::from_dict(ctx, doc).await?;
+    st.flags.ignore_permissions = true;
+    let flags = karat_doc::user::UserSaveFlags {
+        ignore_password_policy: true,
+        ..karat_doc::user::UserSaveFlags::default()
+    };
+    karat_doc::user::with_save_flags(ctx, &mut st, flags).await?;
+    Ok(st)
+}
+
 pub fn register(reg: &mut Registry) {
+    reg.job(JobSpec::new(
+        karat_auth::login::RESET_PASSWORD_JOB,
+        reset_password_job,
+    ));
     reg.method(
         MethodSpec::new(&format!("{USER_PY}.change_password"), change_password)
             .methods(&["POST"])
@@ -913,7 +970,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn semua_method_terdaftar() {
+    fn all_methods_registered() {
         let mut reg = Registry::default();
         register(&mut reg);
         for m in [
@@ -929,7 +986,7 @@ mod tests {
         ] {
             assert!(
                 reg.get(&format!("{USER_PY}.{m}")).is_some(),
-                "{m} terdaftar"
+                "{m} is registered"
             );
         }
         assert!(
@@ -941,7 +998,7 @@ mod tests {
     }
 
     #[test]
-    fn sha256_hex_seperti_sha256_hash() {
+    fn sha256_hex_like_sha256_hash() {
         // hashlib.sha256(b"abc").hexdigest()
         assert_eq!(
             sha256_hex("abc"),

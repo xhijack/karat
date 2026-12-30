@@ -1,19 +1,19 @@
-# Mode qb v2 tanpa IFNULL (database/query.py Engine tanpa db_query_compat) dibanding v1 compat: != pada kolom
-# NULL, not like, not in; status kt-m2-* berisi Open/Closed/""/NULL.
+# v2 qb mode without IFNULL (database/query.py Engine without db_query_compat) compared with v1 compat: != on NULL
+# columns, not like, not in; the status of kt-m2-* holds Open/Closed/""/NULL.
 name: read/rest_v2/list_ifnull
 as: Administrator
 milestone: M2
 headers:
   Accept: application/json
 steps:
-  - name: v2 tidak sama tanpa IFNULL
+  - name: v2 not equal without IFNULL
     request:
       method: GET
       path: /api/v2/document/KT%20Simple
       query: { fields: '["name","status"]', filters: '[["name","like","kt-m2-0%"],["status","!=","Closed"]]', order_by: name asc, limit: "50" }
     expect_same: [status, raw]
 
-  - name: v1 tidak sama dengan IFNULL
+  - name: v1 not equal with IFNULL
     request:
       method: GET
       path: /api/resource/KT%20Simple

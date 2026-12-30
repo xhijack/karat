@@ -1,0 +1,106 @@
+# App workflow `Demo Task Approval` from `fixtures/workflow.json` (FR-DOC, docs/m6/workflow.md): the transitions offered
+# per role, Approve (submit) by System Manager, an invalid transition, Reject and then Review by Desk User, cancel,
+# amend, and submit by Administrator. The app's controller and `doc_events` run in every transition.
+name: app/task_workflow
+as: Administrator
+milestone: M6
+isolation: shared
+oracle: oe
+headers:
+  Accept: application/json
+vars:
+  t: "e2e-${uniq}-alur"
+  lim: "token ktlimitedkey001:ktlimitedsec001"
+  sysmgr: "token ktsysmgrkey0001:ktsysmgrsec0001"
+steps:
+  - name: new task starts at Pending
+    request:
+      method: POST
+      path: /api/resource/Demo Task
+      json: { title: "${t}-1", items: [{ description: a, hours: 2 }] }
+    expect_same: [status, body]
+    capture: { n: body.data.name }
+  - name: transitions for System Manager
+    request:
+      method: POST
+      path: /api/method/frappe.model.workflow.get_transitions
+      form: { doc: { doctype: Demo Task, name: "${n}" } }
+    expect_same: [status, body]
+  - name: transitions for Desk User
+    request:
+      method: POST
+      path: /api/method/frappe.model.workflow.get_transitions
+      headers: { Authorization: "${lim}", Cookie: "" }
+      form: { doc: { doctype: Demo Task, name: "${n}" } }
+    expect_same: [status, body]
+  - name: Approve by Desk User rejected
+    request:
+      method: POST
+      path: /api/method/frappe.model.workflow.apply_workflow
+      headers: { Authorization: "${lim}", Cookie: "" }
+      form: { doc: { doctype: Demo Task, name: "${n}" }, action: Approve }
+    expect_same: [status, error_shape, body]
+  - name: Approve
+    request:
+      method: POST
+      path: /api/method/frappe.model.workflow.apply_workflow
+      headers: { Authorization: "${sysmgr}", Cookie: "" }
+      form: { doc: { doctype: Demo Task, name: "${n}" }, action: Approve }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabDemo Task, where: "name = '${n}'" }
+      - { table: tabComment, where: "reference_name = '${n}'" }
+      - { table: tabWorkflow Action, where: "reference_name = '${n}'", settle: 3000 }
+  - name: Approve again rejected
+    request:
+      method: POST
+      path: /api/method/frappe.model.workflow.apply_workflow
+      headers: { Authorization: "${sysmgr}", Cookie: "" }
+      form: { doc: { doctype: Demo Task, name: "${n}" }, action: Approve }
+    expect_same: [status, error_shape, body]
+  - name: cancel
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.cancel
+      form: { doctype: Demo Task, name: "${n}" }
+    expect_same: [status, error_shape, body]
+    db_check:
+      - { table: tabDemo Task, where: "name = '${n}'" }
+  - name: amend
+    request:
+      method: POST
+      path: /api/resource/Demo Task
+      json: { title: "${t}-1", amended_from: "${n}", items: [{ description: a, hours: 5 }] }
+    expect_same: [status, body]
+    capture: { a: body.data.name }
+  - name: Reject
+    request:
+      method: POST
+      path: /api/method/frappe.model.workflow.apply_workflow
+      form: { doc: { doctype: Demo Task, name: "${a}" }, action: Reject }
+    expect_same: [status, body]
+  - name: Review by Desk User
+    request:
+      method: POST
+      path: /api/method/frappe.model.workflow.apply_workflow
+      headers: { Authorization: "${lim}", Cookie: "" }
+      form: { doc: { doctype: Demo Task, name: "${a}" }, action: Review }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabDemo Task, where: "title like '${t}%'" }
+      - { table: tabWorkflow Action, where: "reference_name = '${a}'", settle: 3000 }
+  - name: second task
+    request:
+      method: POST
+      path: /api/resource/Demo Task
+      json: { title: "${t}-2", items: [{ description: b, hours: 1 }] }
+    expect_same: [status, body]
+    capture: { b: body.data.name }
+  - name: submit by Administrator
+    request:
+      method: PUT
+      path: "/api/resource/Demo Task/${b}"
+      json: { docstatus: 1 }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabDemo Task, where: "name = '${b}'" }

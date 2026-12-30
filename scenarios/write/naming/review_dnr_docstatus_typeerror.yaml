@@ -1,9 +1,10 @@
-# Temuan review L1c-43 (gelombang 6, K30; skenario end-to-end K32 di M4, fixture v4 F6; FR-DOC-7): kondisi Document
-# Naming Rule atas `docstatus` (bukan field meta) membaca `__dict__["docstatus"]` bertipe `DocStatus` (subkelas int),
-# dan `utils/data.py:compare` dengan operator `>` terhadap teks "0" melempar `TypeError: '>' not supported between
-# instances of 'DocStatus' and 'str'` di setiap insert KT Rule Err (DNR `kt4-dnr-err`; kondisi ditulis lewat db oleh
-# seed karena validasi upstream menolaknya). Tidak ada tulisan dan counter tidak maju, tetapi KT Rule Err ber-DNR
-# masuk daftar tolak `--check` (M4-D21 d), jadi `isolation: reset`.
+# Review finding L1c-43 (wave 6, K30; end-to-end scenario K32 in M4, fixture v4 F6; FR-DOC-7): a Document Naming Rule
+# condition on `docstatus` (not a meta field) reads `__dict__["docstatus"]` of type `DocStatus` (subclass of int), and
+# `utils/data.py:compare` with the operator `>` against the text "0" raises
+# `TypeError: '>' not supported between instances of 'DocStatus' and 'str'` on every insert of KT Rule Err (DNR
+# `kt4-dnr-err`; the seed writes the condition through the db because upstream validation rejects it). There is no write
+# and the counter does not advance, but KT Rule Err has a DNR and is on the reject list of `--check` (M4-D21 d), so
+# `isolation: reset`.
 name: write/naming/review_dnr_docstatus_typeerror
 as: Administrator
 milestone: M4
@@ -32,7 +33,7 @@ steps:
       json: { doc: { doctype: KT Rule Err, title: "${t}-c" } }
     expect_same: [status, body]
 
-  - name: savedocs Save dokumen baru
+  - name: savedocs Save new document
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs

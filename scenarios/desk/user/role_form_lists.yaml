@@ -1,9 +1,9 @@
-# Request tab form Role v16 (frappe/core/doctype/role/role.js: RoleProfilesTab/UsersTab.get_data, fetch_users,
-# RoleAccessTab.get_data Report/Page/Workspace, PermissionsTab permission_manager.get_permissions, dialog edit
-# frappe.db.get_list/get_value Custom DocPerm) untuk role KT User, System Manager, dan KT Manager (M5 S15,
-# FR-DESK-9; docs/m5/users.md 2.1 B). Semua lewat frappe.desk.reportview.get_list (parent_doctype untuk child
-# Has Role/User Role Profile) dan frappe.client.get_value. Baca saja; di bawah desk/ jadi self-check di OE dan
-# oracle hidup hanya di jendela gerbang (pagar cakupan M5-D21).
+# Requests of the v16 Role form tabs (frappe/core/doctype/role/role.js: RoleProfilesTab/UsersTab.get_data, fetch_users,
+# RoleAccessTab.get_data Report/Page/Workspace, PermissionsTab permission_manager.get_permissions, edit dialog
+# frappe.db.get_list/get_value Custom DocPerm) for the roles KT User, System Manager, and KT Manager (M5 S15,
+# FR-DESK-9; docs/m5/users.md 2.1 B). All through frappe.desk.reportview.get_list (parent_doctype for the children
+# Has Role/User Role Profile) and frappe.client.get_value. Read only; under desk/ so self-check on OE and
+# the live oracle only in the gate window (coverage guard M5-D21).
 name: desk/user/role_form_lists
 as: Administrator
 milestone: M5
@@ -39,7 +39,7 @@ steps:
     expect_same: [status, body]
     unordered: [body.message]
 
-  - name: fetch_users (User name in, enabled, urut full_name)
+  - name: fetch_users (User name in, enabled, ordered by full_name)
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.get_list

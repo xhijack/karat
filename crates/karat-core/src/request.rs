@@ -1,34 +1,35 @@
-//! Bagian request HTTP yang dibaca kode Frappe (`frappe.request`, `frappe.get_request_header`).
+//! The parts of the HTTP request that Frappe code reads (`frappe.request`, `frappe.get_request_header`).
 
 use indexmap::IndexMap;
 use std::net::IpAddr;
 
-/// Kepala request: method, path terdekode, query mentah, header, cookie.
+/// Request head: method, decoded path, raw query, headers, cookies.
 #[derive(Debug, Clone)]
 pub struct RequestHead {
-    /// `request.method`: huruf besar (Werkzeug meng-`upper()` `REQUEST_METHOD`), termasuk method
-    /// non-standar seperti `QUERY`.
+    /// `request.method`: upper case (Werkzeug applies `upper()` to `REQUEST_METHOD`), including
+    /// non-standard methods such as `QUERY`.
     pub method: String,
-    /// `request.path`: path yang sudah di-percent-decode (UTF-8, karakter rusak diganti U+FFFD).
+    /// `request.path`: the percent-decoded path (UTF-8, broken characters are replaced with U+FFFD).
     pub path: String,
-    /// Query string mentah tanpa `?`.
+    /// Raw query string without `?`.
     pub query: String,
     pub headers: http::HeaderMap,
-    /// `request.scheme`. Karat tidak memakai TLS sendiri dan tidak membaca `X-Forwarded-Proto` (sama dengan
-    /// gunicorn oracle tanpa ProxyFix).
+    /// `request.scheme`. Karat does not use TLS itself and does not read `X-Forwarded-Proto` (the same as
+    /// the oracle's gunicorn without ProxyFix).
     pub scheme: String,
-    /// Alamat peer TCP (`request.remote_addr`).
+    /// TCP peer address (`request.remote_addr`).
     pub remote_addr: Option<IpAddr>,
     cookies: IndexMap<String, String>,
-    /// `frappe.request` = None: `Ctx` latar tanpa request HTTP (job, CLI), lihat [`RequestHead::none`].
+    /// `frappe.request` = None: a background `Ctx` without an HTTP request (job, CLI), see [`RequestHead::none`].
     absent: bool,
 }
 
 impl RequestHead {
-    /// `frappe.request` = None (M5-D9 c, docs/m5/interfaces.md bagian 1): `Ctx` job (`execute_job` memanggil
-    /// `frappe.init(site, force=True, is_job=True)` tanpa `frappe.local.request`, `utils/background_jobs.py:execute_job`)
-    /// dan `Ctx` CLI (`frappe.init` + `frappe.connect` di `commands/*`). Method, path, query, header, dan cookie
-    /// kosong; kode yang meniru `if frappe.request:` memeriksa [`RequestHead::is_none`].
+    /// `frappe.request` = None (M5-D9 c, docs/m5/interfaces.md section 1): the `Ctx` of a job (`execute_job` calls
+    /// `frappe.init(site, force=True, is_job=True)` without `frappe.local.request`,
+    /// `utils/background_jobs.py:execute_job`) and the `Ctx` of the CLI (`frappe.init` + `frappe.connect` in
+    /// `commands/*`). Method, path, query, headers, and cookies are empty; code that replicates `if frappe.request:`
+    /// checks [`RequestHead::is_none`].
     pub fn none() -> Self {
         Self {
             method: String::new(),
@@ -42,7 +43,7 @@ impl RequestHead {
         }
     }
 
-    /// `not frappe.request` (`getattr(frappe.local, "request", None) is None`): `true` hanya untuk
+    /// `not frappe.request` (`getattr(frappe.local, "request", None) is None`): `true` only for
     /// [`RequestHead::none`].
     pub fn is_none(&self) -> bool {
         self.absent
@@ -68,7 +69,7 @@ impl RequestHead {
         }
     }
 
-    /// Untuk uji: header sebagai pasangan (nama huruf kecil, nilai).
+    /// For tests: headers as pairs (lower-case name, value).
     pub fn for_test(method: &str, path_and_query: &str, headers: &[(&str, &str)]) -> Self {
         let mut map = http::HeaderMap::new();
         for (k, v) in headers {
@@ -86,12 +87,12 @@ impl RequestHead {
         Self::new(method, path, query, map, None)
     }
 
-    /// `frappe.get_request_header(name)`: nilai pertama, atau None bila tidak ada/bukan teks.
+    /// `frappe.get_request_header(name)`: the first value, or None if it is missing/not text.
     pub fn header(&self, name: &str) -> Option<&str> {
         self.headers.get(name).and_then(|v| v.to_str().ok())
     }
 
-    /// `request.cookies.get(name)`: nilai pertama.
+    /// `request.cookies.get(name)`: the first value.
     pub fn cookie(&self, name: &str) -> Option<&str> {
         self.cookies.get(name).map(String::as_str)
     }
@@ -105,7 +106,7 @@ impl RequestHead {
         self.header("x-requested-with") == Some("XMLHttpRequest")
     }
 
-    /// Netloc `request.url` Werkzeug: header Host apa adanya, `:80` dibuang untuk http.
+    /// Netloc of Werkzeug's `request.url`: the Host header as is, `:80` is dropped for http.
     pub fn netloc(&self) -> Option<String> {
         let host = self.header("host")?;
         let host = if self.scheme == "http" {
@@ -117,7 +118,7 @@ impl RequestHead {
     }
 }
 
-/// `werkzeug.http.parse_cookie`: pasangan dipisah `;`, nilai pertama menang, tanda kutip ganda dibuang.
+/// `werkzeug.http.parse_cookie`: pairs are separated by `;`, the first value wins, double quotes are dropped.
 fn parse_cookies(headers: &http::HeaderMap) -> IndexMap<String, String> {
     let mut out = IndexMap::new();
     for value in headers.get_all(http::header::COOKIE) {
@@ -142,7 +143,7 @@ fn parse_cookies(headers: &http::HeaderMap) -> IndexMap<String, String> {
     out
 }
 
-/// Percent-decode lalu UTF-8 lossy (PATH_INFO gunicorn + `_wsgi_decoding_dance` Werkzeug). `+` tidak diubah.
+/// Percent-decode and then lossy UTF-8 (gunicorn's PATH_INFO + Werkzeug's `_wsgi_decoding_dance`). `+` is not changed.
 pub fn percent_decode_lossy(s: &str) -> String {
     if !s.contains('%') {
         return s.to_owned();
@@ -179,7 +180,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn cookie_nilai_pertama() {
+    fn first_cookie_value() {
         let r = RequestHead::for_test(
             "query",
             "/api/resource/KT%20Simple?x=1",
@@ -193,7 +194,7 @@ mod tests {
         assert!(!r.is_none());
     }
 
-    /// `frappe.request` = None untuk `Ctx` job/CLI: kosong, tanpa header/cookie, dan dikenali `is_none`.
+    /// `frappe.request` = None for the `Ctx` of a job/CLI: empty, without headers/cookies, and recognised by `is_none`.
     #[test]
     fn request_none_job() {
         let r = RequestHead::none();

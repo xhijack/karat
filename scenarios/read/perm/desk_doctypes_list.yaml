@@ -1,19 +1,19 @@
-# Hook permission_query_conditions tujuh DocType navigasi Desk lewat list REST, frappe.client.get_list, dan
-# reportview.get sebagai user_limited dan user_perm (token API; skenario tanpa `as`), S5a N1 (FR-DESK-6
-# "permission penuh", bagian M4 S-PERM-01). Upstream: desk/doctype/{workspace,dock,custom_sidebar,dashboard,
+# permission_query_conditions hooks of the seven Desk navigation DocTypes through the REST list, frappe.client.get_list,
+# and reportview.get as user_limited and user_perm (API token; scenario without `as`), S5a N1 (FR-DESK-6 "full
+# permissions", the M4 part of S-PERM-01). Upstream: desk/doctype/{workspace,dock,custom_sidebar,dashboard,
 # dashboard_chart,number_card,dashboard_settings}/*.py:get_permission_query_conditions.
-# - Workspace: user tanpa Workspace Manager melihat workspace publik atau tanpa for_user (Flow dan Users yang
-#   ber-role tetap terlihat: PQC hanya menyaring workspace privat).
-# - Dock, Custom Sidebar: hanya layer milik user (`tabDock`.`user` = user).
-# - Dashboard: modul app user atau module kosong; Dashboard Settings: name = user.
-# - Dashboard Chart: chart Count/Group By atas DocType ber-read (Notifications By Type).
-# - Number Card: kartu Document Type ber-read, atau kartu Report yang report_name-nya diizinkan
-#   (number_card.py:get_permission_query_conditions -> get_allowed_report_names). Semua user uji fixture v4 memegang
-#   KT User dan kt4-report-norole tanpa Has Role tetap diizinkan (desk_views.py:_build_user_pages_or_reports, cabang
-#   rows_with_no_roles), jadi daftar report tidak pernah kosong dan langkah Number Card di sini 200 biasa. Cabang bug
-#   upstream `report_name IN ()` (pypika `isin([])`, MariaDB 1064; docs/m4/boot.md bagian 6 butir 10) hanya bisa
-#   dicapai dengan menonaktifkan semua report, jadi diuji DB ber-rollback crates/karat-perm/tests/perm_db.rs
-#   (review G1 A-3/D-1), bukan di sini.
+# - Workspace: a user without Workspace Manager sees workspaces that are public or have no for_user (Flow and Users,
+#   which have roles, stay visible: the PQC only filters private workspaces).
+# - Dock, Custom Sidebar: only the user's own layer (`tabDock`.`user` = user).
+# - Dashboard: module of an app of the user or empty module; Dashboard Settings: name = user.
+# - Dashboard Chart: Count/Group By charts over a DocType with read (Notifications By Type).
+# - Number Card: Document Type cards with read, or Report cards whose report_name is permitted
+#   (number_card.py:get_permission_query_conditions -> get_allowed_report_names). All test users of fixture v4 hold KT
+#   User, and kt4-report-norole without Has Role is still permitted (desk_views.py:_build_user_pages_or_reports, branch
+#   rows_with_no_roles), so the report list is never empty and the Number Card step here is an ordinary 200. The branch
+#   of the upstream bug `report_name IN ()` (pypika `isin([])`, MariaDB 1064; docs/m4/boot.md section 6 item 10) can
+#   only be reached by disabling all reports, so it is tested on a DB with rollback in
+#   crates/karat-perm/tests/perm_db.rs (review G1 A-3/D-1), not here.
 name: read/perm/desk_doctypes_list
 milestone: M4
 headers:
@@ -72,7 +72,7 @@ steps:
       headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001" }
     expect_same: [status, raw]
 
-  - name: REST Number Card dengan filter tetap
+  - name: REST Number Card with fixed filters
     request:
       method: GET
       path: /api/resource/Number Card

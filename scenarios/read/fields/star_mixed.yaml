@@ -1,7 +1,7 @@
-# `*` bersama field lain di reportview (`desk/reportview.py:validate_fields`: `update_wildcard_field_param` hanya
-# untuk `"*"`/`["*"]`; selain itu `extract_fieldnames("*")` = `*` bukan field standar dan tidak ada di meta, jadi
-# `DataError` `Field not permitted in query: *` sebelum mesin query), FR-DB-2: `*` sebelum/sesudah field, `*`
-# dengan field link, `` `tabX`.* `` (`sql_metadata` memberi `tabX.*`), `*` dengan `pluck`, dan `reportview.get`.
+# `*` together with other fields in reportview (`desk/reportview.py:validate_fields`: `update_wildcard_field_param` only
+# for `"*"`/`["*"]`; otherwise `extract_fieldnames("*")` = `*` is not a standard field and is not in the meta, so
+# `DataError` `Field not permitted in query: *` before the query engine), FR-DB-2: `*` before/after a field, `*`
+# with a link field, `` `tabX`.* `` (`sql_metadata` gives `tabX.*`), `*` with `pluck`, and `reportview.get`.
 name: read/fields/star_mixed
 milestone: M2
 as: Administrator
@@ -9,7 +9,7 @@ headers:
   Accept: application/json
   X-Requested-With: XMLHttpRequest
 steps:
-  - name: bintang lalu alias ditolak
+  - name: star then alias rejected
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.get_list
@@ -20,7 +20,7 @@ steps:
         filters: [[name, like, kt-simple-seed-%]]
     expect_same: [status, body]
 
-  - name: field sebelum bintang ditolak
+  - name: field before star rejected
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.get_list
@@ -31,7 +31,7 @@ steps:
         filters: [[name, "=", kt-simple-seed-2]]
     expect_same: [status, body]
 
-  - name: bintang dengan field link ditolak
+  - name: star with a link field rejected
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.get_list
@@ -41,7 +41,7 @@ steps:
         fields: ["*", simple.title]
     expect_same: [status, body]
 
-  - name: bintang tabel ditolak
+  - name: table star rejected
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.get_list
@@ -49,7 +49,7 @@ steps:
       json: { doctype: KT Simple, fields: ["`tabKT Simple`.*", name] }
     expect_same: [status, body]
 
-  - name: bintang tabel tanpa backtick ditolak
+  - name: table star without backticks rejected
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.get_list
@@ -57,7 +57,7 @@ steps:
       json: { doctype: KT Simple, fields: [name, "tabKT_Simple.*"] }
     expect_same: [status, body]
 
-  - name: bintang dengan pluck ditolak
+  - name: star with pluck rejected
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.get_list
@@ -68,7 +68,7 @@ steps:
         pluck: name
     expect_same: [status, body]
 
-  - name: bintang ganda di reportview.get ditolak
+  - name: double star in reportview.get rejected
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.get

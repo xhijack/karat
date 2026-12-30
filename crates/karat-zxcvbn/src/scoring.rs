@@ -1,9 +1,9 @@
-//! Port `zxcvbn/scoring.py` (zxcvbn-python 4.5.0): `most_guessable_match_sequence` (pemrograman dinamis
-//! `g = l! * Prod(guesses) + 10000^(l-1)` dalam `decimal.Decimal` presisi 28) dan `estimate_guesses` per pola.
+//! Port of `zxcvbn/scoring.py` (zxcvbn-python 4.5.0): `most_guessable_match_sequence` (dynamic programming on
+//! `g = l! * Prod(guesses) + 10000^(l-1)` in `decimal.Decimal` of precision 28) and `estimate_guesses` per pattern.
 //!
-//! Tipe angka mengikuti Python persis karena terlihat di JSON (`nCk` mengembalikan float sesudah pembagian pertama,
-//! `uppercase_variations` int 1/2 atau float, `spatial_guesses` float, `repeat_guesses` Decimal, `bruteforce_guesses`
-//! `10**n` int tak terbatas).
+//! Number types follow Python exactly because they are visible in the JSON (`nCk` returns a float after the first
+//! division, `uppercase_variations` int 1/2 or float, `spatial_guesses` float, `repeat_guesses` Decimal,
+//! `bruteforce_guesses` `10**n` unbounded int).
 
 use crate::ZxcvbnError;
 use crate::data::Data;
@@ -17,17 +17,17 @@ const MIN_GUESSES_BEFORE_GROWING_SEQUENCE_LOG10: u32 = 4; // 10000
 const MIN_SUBMATCH_GUESSES_SINGLE_CHAR: i64 = 10;
 const MIN_SUBMATCH_GUESSES_MULTI_CHAR: i64 = 50;
 const MIN_YEAR_SPACE: i64 = 20;
-/// `scoring.py:REFERENCE_YEAR` (zxcvbn-python memakai 2017, bukan tahun berjalan).
+/// `scoring.py:REFERENCE_YEAR` (zxcvbn-python uses 2017, not the current year).
 pub const REFERENCE_YEAR: i64 = 2017;
 
-/// Hasil `most_guessable_match_sequence` (tanpa `password`).
+/// Result of `most_guessable_match_sequence` (without `password`).
 pub(crate) struct Analysis {
     pub(crate) guesses: Num,
     pub(crate) guesses_log10: f64,
     pub(crate) sequence: Vec<Match>,
 }
 
-/// `nCk(n, k)`: `r = 1; for d in 1..k: r *= n; r /= d; n -= 1` (int 0/1 untuk kasus tepi, float selain itu).
+/// `nCk(n, k)`: `r = 1; for d in 1..k: r *= n; r /= d; n -= 1` (int 0/1 for edge cases, float otherwise).
 fn n_ck(n: i64, k: i64) -> Num {
     if k > n {
         return Num::Int(0);
@@ -45,7 +45,7 @@ fn n_ck(n: i64, k: i64) -> Num {
     Num::Float(r)
 }
 
-/// Aritmetika campuran int/float Python (`*`, `+`) untuk faktor variasi.
+/// Python's mixed int/float arithmetic (`*`, `+`) for variation factors.
 fn py_mul(a: &Num, b: &Num) -> Num {
     match (a, b) {
         (Num::Int(x), Num::Int(y)) => Num::Int(x.saturating_mul(*y)),
@@ -60,7 +60,7 @@ fn py_add(a: &Num, b: &Num) -> Num {
     }
 }
 
-/// Satu entri `optimal['m'|'pi'|'g'][k]` (dict ber-key `l`, urutan sisip).
+/// One entry `optimal['m'|'pi'|'g'][k]` (a dict with key `l`, insertion order).
 struct Slot {
     l: usize,
     m: usize,
@@ -86,7 +86,7 @@ impl Dp<'_> {
                 .last()
                 .cloned()
                 .unwrap_or_else(|| Dec::from_u64(1));
-            // `factorial(l)` int eksak (Decimal(int) tanpa pembulatan konteks).
+            // `factorial(l)` as an exact int (Decimal(int) without context rounding).
             let v = if next == 0 {
                 Dec::from_u64(1)
             } else {
@@ -108,7 +108,7 @@ impl Dp<'_> {
         if l > 1 {
             let i = self.arena[m].i;
             let prev = self.slot(i - 1, l - 1).ok_or_else(|| {
-                ZxcvbnError::Internal(format!("optimal.pi[{}][{}] kosong", i - 1, l - 1))
+                ZxcvbnError::Internal(format!("optimal.pi[{}][{}] is empty", i - 1, l - 1))
             })?;
             pi = pi.mul(&prev.pi);
         }
@@ -177,7 +177,7 @@ pub(crate) fn most_guessable_match_sequence(
 ) -> Result<Analysis, ZxcvbnError> {
     let n = pw.len();
     if n == 0 {
-        // `unwind(0)`: `optimal['g'][-1]` pada list kosong.
+        // `unwind(0)`: `optimal['g'][-1]` on an empty list.
         return Err(ZxcvbnError::Python {
             exc_type: "IndexError",
             message: "list index out of range".into(),
@@ -223,7 +223,7 @@ pub(crate) fn most_guessable_match_sequence(
         }
     }
     let Some((mut l, g)) = best else {
-        return Err(ZxcvbnError::Internal("optimal.g[n-1] kosong".into()));
+        return Err(ZxcvbnError::Internal("optimal.g[n-1] is empty".into()));
     };
     let guesses = Num::Dec(g.clone());
     let mut seq_idx = Vec::new();
@@ -231,7 +231,7 @@ pub(crate) fn most_guessable_match_sequence(
     while k >= 0 {
         let s = dp
             .slot(k as usize, l)
-            .ok_or_else(|| ZxcvbnError::Internal(format!("optimal.m[{k}][{l}] kosong")))?;
+            .ok_or_else(|| ZxcvbnError::Internal(format!("optimal.m[{k}][{l}] is empty")))?;
         seq_idx.push(s.m);
         k = dp.arena[s.m].i as isize - 1;
         l = l.saturating_sub(1);
@@ -249,7 +249,7 @@ pub(crate) fn most_guessable_match_sequence(
     })
 }
 
-/// `estimate_guesses(match, password)`: hasil disimpan di match (cache `match['guesses']`).
+/// `estimate_guesses(match, password)`: the result is stored in the match (cache `match['guesses']`).
 pub(crate) fn estimate_guesses(
     m: &mut Match,
     pw_len: usize,
@@ -418,7 +418,7 @@ fn sequence_guesses(token: &[char], ascending: bool, data: &Data) -> Num {
     Num::Int(base * token.len() as i64)
 }
 
-/// `regex_guesses` (hanya `recent_year` di `REGEXEN`).
+/// `regex_guesses` (only `recent_year` is in `REGEXEN`).
 fn regex_guesses(token: &[char], data: &Data) -> Result<Num, ZxcvbnError> {
     let year = data.py_int(token).map_err(|repr| ZxcvbnError::Python {
         exc_type: "ValueError",
@@ -442,14 +442,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn nck_tipe_python() {
+    fn nck_python_types() {
         assert_eq!(n_ck(3, 5), Num::Int(0));
         assert_eq!(n_ck(3, 0), Num::Int(1));
         assert_eq!(n_ck(10, 3), Num::Float(120.0));
     }
 
     #[test]
-    fn variasi_huruf_besar() {
+    fn uppercase_variations_cases() {
         let data = crate::data::data().unwrap_or_else(|e| panic!("{e}"));
         let w: Vec<char> = "PassWord".chars().collect();
         // U=2, L=6: nCk(8,1) + nCk(8,2) = 8.0 + 28.0
@@ -461,7 +461,7 @@ mod tests {
     }
 
     #[test]
-    fn tebakan_tanggal_dan_brute() {
+    fn date_and_brute_guesses() {
         assert_eq!(date_guesses(1991, true), Num::Int(26 * 365 * 4));
         assert_eq!(date_guesses(2016, false), Num::Int(20 * 365));
         assert_eq!(bruteforce_guesses(1), Num::Int(11));

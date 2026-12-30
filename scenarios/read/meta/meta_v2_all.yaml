@@ -1,8 +1,8 @@
-# DIHASILKAN: karat-difftest gen; jangan diedit (sumber: crates/karat-difftest/matrix/read-meta.yaml)
+# GENERATED: karat-difftest gen; do not edit (source: crates/karat-difftest/matrix/read-meta.yaml)
 name: read/meta/meta_v2_all
 as: Administrator
 milestone: M2
-description: "Semua DocType snapshot (383 DocType), tanpa kelompok `links`, bagian 1/1 (366 DocType, `API Request Log`..`Workspace Sidebar Item`): GET /api/v2/doctype/<dt>/meta (api/v2.py:get_meta → Meta.as_dict(no_nulls=True))."
+description: "All DocTypes of the snapshot (383 DocTypes), without group `links`, part 1/1 (366 DocTypes, `API Request Log`..`Workspace Sidebar Item`): GET /api/v2/doctype/<dt>/meta (api/v2.py:get_meta → Meta.as_dict(no_nulls=True))."
 headers: {Accept: application/json, X-Frappe-CMD: "", X-Requested-With: XMLHttpRequest}
 steps:
   - name: API Request Log

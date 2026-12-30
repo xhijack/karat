@@ -1,5 +1,5 @@
-//! `frappe/desk/form/document_follow.py` method whitelisted (M5 S14, FR-DESK-7): `update_follow` (menu "Follow"
-//! form, `form/toolbar.js` 1048-1066), `follow_document`, `unfollow_document`. Logika di
+//! The whitelisted methods of `frappe/desk/form/document_follow.py` (M5 S14, FR-DESK-7): `update_follow` (the
+//! "Follow" menu of the form, `form/toolbar.js` 1048-1066), `follow_document`, `unfollow_document`. The logic is in
 //! [`karat_doc::collab::follow`].
 
 use karat_core::{BoxFuture, Ctx, Document, FrappeResult};
@@ -15,8 +15,8 @@ const UNFOLLOW_DOCUMENT: &str = "frappe.desk.form.document_follow.unfollow_docum
 /// `following: bool | str`.
 const BOOL_OR_STR: &[Atom] = &[Atom::Bool, Atom::Str];
 
-/// Teks argumen ber-anotasi `str` (`update_follow`, `follow_document`: validasi tipe `ParamType::Str` sudah menolak
-/// nilai bukan str, jadi hanya str atau absen yang sampai sini).
+/// The text of an argument annotated `str` (`update_follow`, `follow_document`: `ParamType::Str` type validation
+/// has already rejected values that are not str, so only a str or an absent argument gets here).
 fn arg_text(args: &Args, name: &str) -> String {
     match args.get(name) {
         None | Some(Json::Null) => String::new(),
@@ -25,14 +25,15 @@ fn arg_text(args: &Args, name: &str) -> String {
     }
 }
 
-/// Dokumen Document Follow hasil `_follow_document` sebagai respons (`Document.__json__` = `as_dict(no_nulls=True)`).
+/// The Document Follow document from `_follow_document` as the response (`Document.__json__` =
+/// `as_dict(no_nulls=True)`).
 async fn doc_json(ctx: &mut Ctx, doc: &Document) -> FrappeResult<Json> {
     let metas = karat_doc::Metas::load(ctx, &doc.doctype).await?;
     let d = karat_doc::as_dict(doc, &metas, karat_doc::AsDict { no_nulls: true })?;
     Ok(Json::Object(d))
 }
 
-/// Truthiness Python nilai `bool | str` sesudah `sbool`.
+/// The Python truthiness of a `bool | str` value after `sbool`.
 fn py_truthy(v: &Json) -> bool {
     match v {
         Json::Bool(b) => *b,
@@ -44,8 +45,8 @@ fn py_truthy(v: &Json) -> bool {
     }
 }
 
-/// `update_follow(doctype, doc_name, following)` (12-20): `sbool(following)`; benar -> `bool(follow_document(...))`;
-/// salah -> `unfollow_document(...)`, respons `False`.
+/// `update_follow(doctype, doc_name, following)` (12-20): `sbool(following)`; true -> `bool(follow_document(...))`;
+/// false -> `unfollow_document(...)`, response `False`.
 fn update_follow<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
     Box::pin(async move {
         let doctype = arg_text(&args, "doctype");
@@ -62,8 +63,8 @@ fn update_follow<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult
     })
 }
 
-/// `follow_document(doctype, doc_name)` (23-25): `_follow_document(..., frappe.session.user)`, respons dokumen atau
-/// `False`.
+/// `follow_document(doctype, doc_name)` (23-25): `_follow_document(..., frappe.session.user)`, the response is the
+/// document or `False`.
 fn follow_document<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
     Box::pin(async move {
         let doctype = arg_text(&args, "doctype");
@@ -76,9 +77,10 @@ fn follow_document<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResu
     })
 }
 
-/// Nama dokumen bukan str untuk filter teks `ref_docname` (DEV-46, G2C-1): hanya DocType autoincrement
-/// ([`karat_doc::naming::name_comparable`]) dan hanya angka bulat (int, `bool` sebagai 0/1, float tanpa pecahan), yang
-/// teks desimalnya sama dengan nama tersimpan; selain itu `None` (dokumen dianggap tidak di-follow, tanpa query).
+/// A document name that is not str for the text filter `ref_docname` (DEV-46, G2C-1): only autoincrement DocTypes
+/// ([`karat_doc::naming::name_comparable`]) and only whole numbers (int, `bool` as 0/1, float without a fraction)
+/// whose decimal text equals the stored name; otherwise `None` (the document counts as not followed, without a
+/// query).
 fn numeric_doc_name(meta: &karat_core::DocMeta, doc_name: &Json) -> Option<String> {
     let value = karat_doc::pyval::from_json(doc_name);
     if !karat_doc::naming::name_comparable(meta, &value) {
@@ -97,17 +99,17 @@ fn numeric_doc_name(meta: &karat_core::DocMeta, doc_name: &Json) -> Option<Strin
     }
 }
 
-/// Argumen `unfollow_document` (tanpa anotasi) yang boleh sampai ke filter `get_all` (DEV-46, G2C-1, K-M5-34 opsi a).
-/// Upstream meneruskan nilai JSON apa adanya ke `frappe.get_all("Document Follow", filters={"ref_doctype": doctype,
-/// "ref_docname": doc_name, ...})`: angka/`bool` dibandingkan MariaDB secara numerik dengan kolom teks (`0`/`False`
-/// cocok dengan hampir semua nama), list menjadi operator filter (`["like", "%"]`). Karat hanya menerima `doctype`
-/// str dan `doc_name` str, atau angka bulat untuk DocType autoincrement; selain itu `None` (respons `False`, tanpa
-/// query dan tanpa hapus).
+/// The `unfollow_document` arguments (no annotations) that may reach the `get_all` filters (DEV-46, G2C-1, K-M5-34
+/// option a). Upstream passes the JSON values as they are to `frappe.get_all("Document Follow",
+/// filters={"ref_doctype": doctype, "ref_docname": doc_name, ...})`: MariaDB compares a number/`bool` numerically
+/// with the text column (`0`/`False` matches almost every name), a list becomes a filter operator
+/// (`["like", "%"]`). Karat only accepts a str `doctype` and a str `doc_name`, or a whole number for an
+/// autoincrement DocType; otherwise `None` (response `False`, without a query and without a delete).
 async fn unfollow_target(ctx: &mut Ctx, args: &Args) -> FrappeResult<Option<(String, String)>> {
     let Some(Json::String(doctype)) = args.get("doctype") else {
         tracing::warn!(
             doctype = ?args.get("doctype"),
-            "DEV-46: doctype bukan str di unfollow_document diperlakukan sebagai dokumen yang tidak di-follow"
+            "DEV-46: a doctype that is not a str in unfollow_document is treated as a document that is not followed"
         );
         return Ok(None);
     };
@@ -126,14 +128,14 @@ async fn unfollow_target(ctx: &mut Ctx, args: &Args) -> FrappeResult<Option<(Str
         tracing::warn!(
             doctype,
             doc_name = ?args.get("doc_name"),
-            "DEV-46: doc_name bukan str di unfollow_document diperlakukan sebagai dokumen yang tidak di-follow"
+            "DEV-46: a doc_name that is not a str in unfollow_document is treated as a document that is not followed"
         );
     }
     Ok(doc_name.map(|n| (doctype.clone(), n)))
 }
 
-/// `unfollow_document(doctype, doc_name)` (82-84, tanpa anotasi): `True` bila Document Follow dihapus. Argumen bukan
-/// str: [`unfollow_target`] (DEV-46).
+/// `unfollow_document(doctype, doc_name)` (82-84, no annotations): `True` if a Document Follow was deleted.
+/// Arguments that are not str: [`unfollow_target`] (DEV-46).
 fn unfollow_document<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
     Box::pin(async move {
         let Some((doctype, doc_name)) = unfollow_target(ctx, &args).await? else {
@@ -168,10 +170,10 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    /// G2C-1 (DEV-46): angka bulat hanya untuk DocType autoincrement; `bool` dan float tanpa pecahan sebagai teks
-    /// desimal; float berpecahan, list, dan DocType ber-`name` teks ditolak.
+    /// G2C-1 (DEV-46): whole numbers only for autoincrement DocTypes; `bool` and floats without a fraction as decimal
+    /// text; floats with a fraction, lists, and DocTypes with a text `name` are rejected.
     #[test]
-    fn doc_name_numerik_dev46() {
+    fn numeric_doc_name_dev46() {
         let mut auto = karat_core::DocMeta::new("KT AutoInc");
         auto.set_attr("autoname", karat_core::Value::from("autoincrement"));
         let text = karat_core::DocMeta::new("KT Timeline");
@@ -187,7 +189,7 @@ mod tests {
     }
 
     #[test]
-    fn truthy_sesudah_sbool() {
+    fn truthy_after_sbool() {
         assert!(py_truthy(&crate::rest::sbool(&json!("true"))));
         assert!(!py_truthy(&crate::rest::sbool(&json!("0"))));
         assert!(py_truthy(&crate::rest::sbool(&json!("x"))));

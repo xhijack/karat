@@ -1,34 +1,34 @@
-# Bentuk fields /api/resource: parse_json orjson di document_list lalu reportview.validate_args (json.loads,
-# validate_fields, update_wildcard_field_param urutan meta), pesan pydantic, field tak dikenal, fungsi string,
-# agregat dict dengan group_by. Teks decoder JSON (orjson/json) Tier B ADR 0002 (DEV-23).
+# Shapes of fields on /api/resource: orjson parse_json in document_list, then reportview.validate_args (json.loads,
+# validate_fields, update_wildcard_field_param meta order), pydantic messages, unknown field, function as a string,
+# aggregate dict with group_by. The JSON decoder text (orjson/json) is Tier B ADR 0002 (DEV-23).
 name: read/rest_v1/list_fields
 as: Administrator
 milestone: M2
 headers:
   Accept: application/json
 steps:
-  - name: star urutan meta
+  - name: star in meta order
     request:
       method: GET
       path: /api/resource/KT%20Simple
       query: { fields: '["*"]', filters: '[["name","=","kt-m2-001"]]' }
     expect_same: [status, raw]
 
-  - name: list kosong berarti name
+  - name: empty list means name
     request:
       method: GET
       path: /api/resource/KT%20Simple
       query: { fields: '[]', filters: '[["name","like","kt-simple-seed-%"]]', order_by: name asc }
     expect_same: [status, raw]
 
-  - name: null JSON berarti name
+  - name: null JSON means name
     request:
       method: QUERY
       path: /api/resource/KT%20Simple
       json: { fields: null, filters: [[name, like, "kt-simple-seed-%"]], order_by: name asc }
     expect_same: [status, raw]
 
-  - name: alias dan field bertitik child
+  - name: alias and dotted child field
     request:
       method: GET
       path: /api/resource/KT%20Parent
@@ -38,21 +38,21 @@ steps:
         order_by: name asc, items.idx asc
     expect_same: [status, raw]
 
-  - name: field tak dikenal DataError
+  - name: unknown field DataError
     request:
       method: GET
       path: /api/resource/KT%20Simple
       query: { fields: '["nope"]' }
     expect_same: [status, body, raw]
 
-  - name: fungsi sebagai string ditolak
+  - name: function as a string rejected
     request:
       method: GET
       path: /api/resource/KT%20Simple
       query: { fields: '["status","count(name) as n"]', group_by: status }
     expect_same: [status, body, raw]
 
-  - name: agregat dict dengan group_by
+  - name: aggregate dict with group_by
     request:
       method: GET
       path: /api/resource/KT%20Simple
@@ -63,21 +63,21 @@ steps:
         order_by: status asc
     expect_same: [status, raw]
 
-  - name: fields dict ditolak pydantic
+  - name: fields dict rejected by pydantic
     request:
       method: QUERY
       path: /api/resource/KT%20Simple
       json: { fields: { a: 1 } }
     expect_same: [status, body, raw]
 
-  - name: fields list angka ditolak pydantic
+  - name: fields list of numbers rejected by pydantic
     request:
       method: QUERY
       path: /api/resource/KT%20Simple
       json: { fields: [1] }
     expect_same: [status, body, raw]
 
-  - name: fields bintang mentah gagal orjson
+  - name: raw star fields fail orjson
     request:
       method: GET
       path: /api/resource/KT%20Simple
@@ -85,7 +85,7 @@ steps:
     expect_same: [error_shape, body]
     deviation: DEV-23
 
-  - name: fields berkoma gagal orjson
+  - name: comma-separated fields fail orjson
     request:
       method: GET
       path: /api/resource/KT%20Simple
@@ -93,7 +93,7 @@ steps:
     expect_same: [error_shape, body]
     deviation: DEV-23
 
-  - name: fields string JSON gagal json.loads reportview
+  - name: fields JSON string fails reportview json.loads
     request:
       method: GET
       path: /api/resource/KT%20Simple

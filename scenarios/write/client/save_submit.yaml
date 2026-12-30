@@ -1,17 +1,18 @@
-# `frappe.client.save`, `submit`, `cancel` (FR-API-3, tahap S14). Upstream `client.py`: `save(doc)` = `get_doc(dict)`
-# + `save()` (dict menggantikan dokumen: field yang tidak dikirim menjadi None; `modified` basi atau tidak ada ->
-# `TimestampMismatchError` 417; `__islocal` -> insert), `submit(doc)` = `get_doc(dict).submit()` (KT Simple tidak
-# submittable: Administrator lolos, user terbatas 403), `cancel(doctype, name)` = `get_doc` + `cancel()` (ulang ->
-# "Cannot edit cancelled document"). `doc` string `json.loads`: teks DocType -> `get_doc_str` (404 `None not found`),
-# angka -> `ValueError`. Cancel KT Ref Doc memanggil `check_no_back_links_exist` (`karat_doc::backlinks`, S12). Langkah
-# token terakhir: request sesudahnya tidak lagi memakai sesi Administrator (403 di kedua sisi).
+# `frappe.client.save`, `submit`, `cancel` (FR-API-3, stage S14). Upstream `client.py`: `save(doc)` = `get_doc(dict)`
+# + `save()` (the dict replaces the document: fields that are not sent become None; a stale or missing `modified` ->
+# `TimestampMismatchError` 417; `__islocal` -> insert), `submit(doc)` = `get_doc(dict).submit()` (KT Simple is not
+# submittable: Administrator passes, a restricted user gets 403), `cancel(doctype, name)` = `get_doc` + `cancel()`
+# (again -> "Cannot edit cancelled document"). A string `doc` goes through `json.loads`: a DocType text -> `get_doc_str`
+# (404 `None not found`), a number -> `ValueError`. Cancelling KT Ref Doc calls `check_no_back_links_exist`
+# (`karat_doc::backlinks`, S12). The token step comes last: requests after it no longer use the Administrator session
+# (403 on both sides).
 name: write/client/save_submit
 as: Administrator
 milestone: M3
 vars:
   t: "e2e-${uniq}-css"
 steps:
-  - name: siapkan KT Simple
+  - name: prepare KT Simple
     request:
       method: POST
       path: /api/method/frappe.client.insert
@@ -20,7 +21,7 @@ steps:
     expect_same: [status, body]
     capture: { n: body.message.name, c: body.message.creation, m: body.message.modified }
 
-  - name: save menggantikan dokumen, field yang tidak dikirim menjadi None
+  - name: save replaces the document, fields that are not sent become None
     request:
       method: POST
       path: /api/method/frappe.client.save
@@ -32,7 +33,7 @@ steps:
       - { table: tabKT Simple, where: "name = '${n}'" }
       - { table: tabVersion, where: "docname = '${n}'" }
 
-  - name: save dengan modified basi
+  - name: save with stale modified
     request:
       method: POST
       path: /api/method/frappe.client.save
@@ -40,7 +41,7 @@ steps:
         doc: { doctype: KT Simple, name: "${n}", title: "${t}", qty: 6, modified: "${m}", creation: "${c}", owner: Administrator }
     expect_same: [status, body.exc_type, body.exception, body._server_messages]
 
-  - name: save tanpa modified
+  - name: save without modified
     request:
       method: POST
       path: /api/method/frappe.client.save
@@ -48,7 +49,7 @@ steps:
         doc: { doctype: KT Simple, name: "${n}", title: "${t}", qty: 6, creation: "${c}", owner: Administrator }
     expect_same: [status, body.exc_type, body.exception, body._server_messages]
 
-  - name: save string JSON lewat form (PUT)
+  - name: save JSON string via form (PUT)
     request:
       method: PUT
       path: /api/method/frappe.client.save
@@ -58,7 +59,7 @@ steps:
     db_check:
       - { table: tabKT Simple, where: "name = '${n}'" }
 
-  - name: save dokumen baru (__islocal) menjadi insert
+  - name: save of a new document (__islocal) becomes an insert
     request:
       method: POST
       path: /api/method/frappe.client.save
@@ -66,28 +67,28 @@ steps:
         doc: { doctype: KT Simple, name: "new-kt-simple-1", __islocal: 1, title: "${t}-baru" }
     expect_same: [status, body, raw]
 
-  - name: save doc teks DocType
+  - name: save doc is the text of a DocType
     request:
       method: POST
       path: /api/method/frappe.client.save
       form: { doc: "\"KT Simple\"" }
     expect_same: [status, body.exc_type, body.exception, body._server_messages]
 
-  - name: save doc angka
+  - name: save doc is a number
     request:
       method: POST
       path: /api/method/frappe.client.save
       form: { doc: "5" }
     expect_same: [status, body.exc_type, body.exception]
 
-  - name: save doc list JSON ditolak pydantic
+  - name: save doc JSON list rejected by pydantic
     request:
       method: POST
       path: /api/method/frappe.client.save
       json: { doc: [1] }
     expect_same: [status, body]
 
-  - name: siapkan KT Ref Doc draft
+  - name: prepare draft KT Ref Doc
     request:
       method: POST
       path: /api/method/frappe.client.insert
@@ -106,7 +107,7 @@ steps:
     db_check:
       - { table: tabKT Ref Doc, where: "name = '${r}'" }
 
-  - name: submit KT Simple (tidak submittable) oleh Administrator
+  - name: submit KT Simple (not submittable) by Administrator
     request:
       method: POST
       path: /api/method/frappe.client.submit
@@ -114,14 +115,14 @@ steps:
         doc: { doctype: KT Simple, name: "${n}", title: "${t}-2", modified: "${m2}", creation: "${c}", owner: Administrator }
     expect_same: [status, body.exc_type, body.exception, body._server_messages]
 
-  - name: cancel dokumen tidak ada
+  - name: cancel document does not exist
     request:
       method: POST
       path: /api/method/frappe.client.cancel
       form: { doctype: KT Ref Doc, name: "e2e-${uniq}-tidak-ada" }
     expect_same: [status, body.exc_type, body.exception, body._server_messages]
 
-  - name: GET save ditolak
+  - name: GET save rejected
     request:
       method: GET
       path: /api/method/frappe.client.save
@@ -137,14 +138,14 @@ steps:
     db_check:
       - { table: tabKT Ref Doc, where: "name = '${r}'" }
 
-  - name: cancel ulang dokumen cancelled
+  - name: cancel an already cancelled document again
     request:
       method: POST
       path: /api/method/frappe.client.cancel
       json: { doctype: KT Ref Doc, name: "${r}" }
     expect_same: [status, body.exc_type, body.exception, body._server_messages]
 
-  - name: user terbatas insert KT Simple lewat token
+  - name: restricted user inserts KT Simple via token
     request:
       method: POST
       path: /api/method/frappe.client.insert
@@ -154,7 +155,7 @@ steps:
     expect_same: [status, body.message.title, body.message.owner, body.message.secret_note]
     capture: { l: body.message.name, lc: body.message.creation, lm: body.message.modified }
 
-  - name: user terbatas submit KT Simple ditolak
+  - name: restricted user submit KT Simple rejected
     request:
       method: POST
       path: /api/method/frappe.client.submit

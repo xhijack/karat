@@ -1,8 +1,8 @@
--- delete: padanan RQ Job.delete(remove_from_queue=True) (rq/job.py): hash job dihapus, id dibuang dari antrean dan
--- semua registri. Dipakai dedup frappe.enqueue (job selesai/gagal dihapus lalu di-enqueue ulang, rq#793) dan
--- truncate_failed_registry.
+-- delete: counterpart of RQ Job.delete(remove_from_queue=True) (rq/job.py): the job hash is deleted, the id is dropped
+-- from the queue and from every registry. Used by the dedup of frappe.enqueue (a finished/failed job is deleted and then
+-- enqueued again, rq#793) and by truncate_failed_registry.
 --
--- ARGV: 1 prefix, 2 id, 3.. semua nama antrean. Hasil: 1.
+-- ARGV: 1 prefix, 2 id, 3.. all queue names. Result: 1.
 local p, id = ARGV[1], ARGV[2]
 redis.call('DEL', p .. 'job:' .. id)
 for i = 3, #ARGV do

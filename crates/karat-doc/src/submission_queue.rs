@@ -1,43 +1,44 @@
-//! Submission Queue dan lock dokumen (M5 S20, FR-JOB-1 `queue_in_background`, `SPEC.md:367`; menggantikan S-DOC-18).
+//! Submission Queue and document locks (M5 S20, FR-JOB-1 `queue_in_background`, `SPEC.md:367`; replaces S-DOC-18).
 //!
 //! Upstream v16.63.1:
 //!
-//! - `frappe/core/doctype/submission_queue/submission_queue.py`: kelas `SubmissionQueue` (properti `created_at` =
+//! - `frappe/core/doctype/submission_queue/submission_queue.py`: the class `SubmissionQueue` (properties `created_at` =
 //!   `creation`, `enqueued_by` = `owner`, `queued_doc`; override `insert(to_be_queued_doc, action)`; `after_insert`
 //!   -> `queue_action("background_submission", ...)`; `background_submission`, `notify`, whitelisted `unlock_doc`),
-//!   fungsi modul `queue_submission`, `get_latest_submissions` (whitelisted), `format_tb`.
-//! - `frappe/model/document.py`: `Document.get_signature` (sha224 `"{doctype}:{name}"`), `is_locked`,
-//!   `check_if_locked` (dipanggil `_save` dan `discard`, [`check_if_locked`]), `queue_action`, `lock`, `unlock`,
-//!   fungsi modul `execute_action` (job) dan `unlock_document` (whitelisted POST); `DOCUMENT_LOCK_EXPIRY` 3 jam,
-//!   `DOCUMENT_LOCK_SOFT_EXPIRY` 30 menit.
-//! - `frappe/utils/file_lock.py`: lock = berkas `<site>/locks/<signature>.lock`, umur = `time() - st_mtime`.
+//!   the module functions `queue_submission`, `get_latest_submissions` (whitelisted), `format_tb`.
+//! - `frappe/model/document.py`: `Document.get_signature` (sha224 `"{doctype}:{name}"`), `is_locked`, `check_if_locked`
+//!   (called by `_save` and `discard`, [`check_if_locked`]), `queue_action`, `lock`, `unlock`, the module functions
+//!   `execute_action` (job) and `unlock_document` (whitelisted POST); `DOCUMENT_LOCK_EXPIRY` 3 hours,
+//!   `DOCUMENT_LOCK_SOFT_EXPIRY` 30 minutes.
+//! - `frappe/utils/file_lock.py`: a lock = the file `<site>/locks/<signature>.lock`, its age = `time() - st_mtime`.
 //!
-//! Jalur: `savedocs` action `Submit` dan `frappe.desk.form.save.cancel` (`desk/form/save.py`), serta aksi massal
-//! `submit` (`desk/doctype/bulk_update/bulk_update.py:_bulk_action`) memanggil [`queue_submission`] bila DocType-nya
-//! ber-`queue_in_background` dan scheduler aktif (`utils/scheduler.py:is_scheduler_inactive`, di karat-desk). Insert
-//! Submission Queue me-lock dokumen referensi lalu meng-enqueue `frappe.model.document.execute_action` sesudah commit;
-//! worker membuka lock, menjalankan `submit`/`cancel` atas salinan dokumen saat diantre, lalu menulis status
-//! `Finished`/`Failed` dan memberi tahu peng-enqueue (realtime `msgprint` bila <= 60 detik, selain itu Notification
-//! Log).
+//! Path: `savedocs` action `Submit` and `frappe.desk.form.save.cancel` (`desk/form/save.py`), and the bulk action
+//! `submit` (`desk/doctype/bulk_update/bulk_update.py:_bulk_action`) call [`queue_submission`] when the DocType has
+//! `queue_in_background` and the scheduler is active (`utils/scheduler.py:is_scheduler_inactive`, in karat-desk).
+//! Inserting the Submission Queue locks the reference document and then enqueues `frappe.model.document.execute_action`
+//! after commit; the worker releases the lock, runs `submit`/`cancel` on the copy of the document made when it was
+//! queued, then writes the status `Finished`/`Failed` and notifies the user who enqueued it (realtime `msgprint` when
+//! <= 60 seconds, otherwise a Notification Log).
 //!
-//! Beda yang tercatat:
+//! Recorded differences:
 //!
-//! - Dokumen yang diantre (`to_be_queued_doc`, upstream objek `Document` yang dipickle RQ) dibawa sebagai dict JSON
-//!   field dan baris child (DEV-5: payload job Redis tidak kompatibel RQ); di worker dibangun ulang lewat
-//!   [`DocState::from_values`]. Atribut di luar `__dict__` field (`flags`) tidak ikut, sama dengan
-//!   `remove_unpicklable_values` yang hanya membuang `meta`, kecuali `flags` (tidak ada pemanggil upstream yang
-//!   memasang flag sebelum `queue_submission`).
-//! - Kolom `exception` baris `Failed` berisi teks galat gaya Karat (`FrappeError::to_string`, satu baris), bukan
-//!   `frappe.get_traceback(with_context=True)` (perluasan DEV-37 yang diminta ke ORCH, handoff-s20), jadi
-//!   `get_latest_submissions().exc` (`format_tb` = baris terakhir) sama dengan oracle.
-//! - D-4 di dalam `submit`/`cancel` yang diantre tidak ditelan menjadi status `Failed` (fail-closed seperti aksi massal,
-//!   `docs/stubs.md` bagian pembuka): job gagal dengan Error Log dan baris tetap `Queued`.
-//! - `frappe.local.locked_documents` + hook `after_job` `file_lock.release_document_locks`: lock yang dibuat di dalam
-//!   job (aksi massal 20..500 dokumen) dicatat di `ctx.ext` dan dilepas saat `Ctx` job dibuang di akhir job
-//!   ([`LockedDocuments`]), bukan lewat hook app (Karat tidak menjalankan `after_job` app, jobs.md 5.2). Di request
-//!   HTTP lock tidak dilepas di akhir request, seperti upstream.
-//! - Method `unlock_doc` lewat `run_doc_method` tetap D-4 di `karat-desk/src/rest/mod.rs:controller_attr` (S-HTTP-21
-//!   a; Submission Queue belum ada di `CONTROLLER_ATTRS`, milik S16/ORCH); badan method-nya ada di [`METHODS`].
+//! - The queued document (`to_be_queued_doc`, upstream a `Document` object pickled by RQ) is carried as a JSON dict of
+//!   fields and child rows (DEV-5: the Redis job payload is not RQ compatible); the worker rebuilds it through
+//!   [`DocState::from_values`]. Attributes outside the `__dict__` fields (`flags`) are not carried, the same as
+//!   `remove_unpicklable_values`, which only drops `meta`, except for `flags` (no upstream caller
+//!   sets a flag before `queue_submission`).
+//! - The `exception` column of a `Failed` row holds Karat-style error text (`FrappeError::to_string`, one line), not
+//!   `frappe.get_traceback(with_context=True)` (the extension of DEV-37 requested from ORCH, handoff-s20), so
+//!   `get_latest_submissions().exc` (`format_tb` = the last line) is the same as on the oracle.
+//! - A D-4 inside a queued `submit`/`cancel` is not swallowed into status `Failed` (fail-closed like bulk actions,
+//!   `docs/stubs.md` introduction): the job fails with an Error Log and the row stays `Queued`.
+//! - `frappe.local.locked_documents` + the `after_job` hook `file_lock.release_document_locks`: locks created inside a
+//!   job (bulk action on 20..500 documents) are recorded in `ctx.ext` and released when the job's `Ctx` is dropped at
+//!   the end of the job ([`LockedDocuments`]), not through the app hook (Karat does not run the apps' `after_job`,
+//!   jobs.md 5.2). In an HTTP request locks are not released at the end of the request, as upstream.
+//! - The method `unlock_doc` through `run_doc_method` stays D-4 in `karat-desk/src/rest/mod.rs:controller_attr`
+//!   (S-HTTP-21 a; Submission Queue is not in `CONTROLLER_ATTRS` yet, which belongs to S16/ORCH); the method body is in
+//!   [`METHODS`].
 
 use crate::controller::{ControllerRegistry, DocController, DocMethod, Event};
 use crate::{DocState, lifecycle, load, pyval};
@@ -54,14 +55,14 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::SystemTime;
 
-/// Nama DocType.
+/// DocType name.
 pub const DOCTYPE: &str = "Submission Queue";
 /// Job `frappe.model.document.execute_action(__doctype, __name, __action, **kwargs)`.
 pub const EXECUTE_ACTION: &str = "frappe.model.document.execute_action";
 /// Method `get_latest_submissions(doctype, docname)`.
 pub const GET_LATEST_SUBMISSIONS: &str =
     "frappe.core.doctype.submission_queue.submission_queue.get_latest_submissions";
-/// Method `unlock_document(doctype, name)` (juga `server_action` tombol "Force Unlock").
+/// Method `unlock_document(doctype, name)` (also the `server_action` of the "Force Unlock" button).
 pub const UNLOCK_DOCUMENT: &str = "frappe.model.document.unlock_document";
 /// `DOCUMENT_LOCK_EXPIRY = 3 * 60 * 60`.
 pub const DOCUMENT_LOCK_EXPIRY: f64 = 10_800.0;
@@ -69,29 +70,29 @@ pub const DOCUMENT_LOCK_EXPIRY: f64 = 10_800.0;
 pub const DOCUMENT_LOCK_SOFT_EXPIRY: f64 = 1_800.0;
 /// `frappe.get_system_settings("submission_queue_timeout") or 600`.
 pub const DEFAULT_TIMEOUT: u64 = 600;
-/// Aksi antrean Submission Queue (`queue_action("background_submission", ...)`).
+/// The queued action of Submission Queue (`queue_action("background_submission", ...)`).
 pub const BACKGROUND_SUBMISSION: &str = "background_submission";
-/// Atribut instance yang dipasang `SubmissionQueue.insert` (`self.to_be_queued_doc`, `self.action_for_queuing`);
-/// bukan kolom, jadi tidak ikut `db_insert` maupun `as_dict`.
+/// Instance attributes set by `SubmissionQueue.insert` (`self.to_be_queued_doc`, `self.action_for_queuing`);
+/// not columns, so they are not part of `db_insert` or `as_dict`.
 const TO_BE_QUEUED_DOC: &str = "to_be_queued_doc";
 const ACTION_FOR_QUEUING: &str = "action_for_queuing";
 const STATUS_QUEUED: &str = "Queued";
 const STATUS_FINISHED: &str = "Finished";
 const STATUS_FAILED: &str = "Failed";
-/// Pesan `check_if_locked`.
+/// Message of `check_if_locked`.
 pub const LOCKED_MESSAGE: &str =
     "This document is currently locked and queued for execution. Please try again after some time.";
 
-/// Event yang diklaim (manifest: `hooks` = `after_insert`; `overrides` = `insert`, lewat [`bind_insert`]).
+/// Events claimed (manifest: `hooks` = `after_insert`; `overrides` = `insert`, through [`bind_insert`]).
 pub const EVENTS: &[Event] = &[Event::AfterInsert];
 
-/// Method kelas `@frappe.whitelist()`: `unlock_doc`.
+/// The `@frappe.whitelist()` method of the class: `unlock_doc`.
 pub const METHODS: &[(&str, DocMethod)] = &[("unlock_doc", unlock_doc_method)];
 
 /// Controller Submission Queue.
 pub struct SubmissionQueueController;
 
-/// Daftarkan Submission Queue `Ported` di registri bawaan.
+/// Register Submission Queue as `Ported` in the built-in registry.
 pub fn register(reg: &mut ControllerRegistry) {
     reg.port(DOCTYPE, Arc::new(SubmissionQueueController));
 }
@@ -116,7 +117,7 @@ impl DocController for SubmissionQueueController {
                 Event::AfterInsert => after_insert(ctx, st).await?,
                 _ => {
                     return Err(FrappeError::internal(format!(
-                        "SubmissionQueueController tidak mengklaim {}",
+                        "SubmissionQueueController does not claim {}",
                         ev.as_str()
                     )));
                 }
@@ -126,7 +127,7 @@ impl DocController for SubmissionQueueController {
     }
 }
 
-/// Daftarkan method whitelisted dan job modul ini di registri komposisi (`karat_cli::registry`).
+/// Register the whitelisted methods and the job of this module in the composition registry (`karat_cli::registry`).
 pub fn register_http(reg: &mut Registry) {
     reg.method(
         MethodSpec::new(GET_LATEST_SUBMISSIONS, get_latest_submissions).params(&[
@@ -145,9 +146,9 @@ pub fn register_http(reg: &mut Registry) {
     reg.job(JobSpec::new(EXECUTE_ACTION, execute_action_job));
 }
 
-// --- Signature dan lock berkas ---
+// --- Signature and file lock ---
 
-/// `str(x)` Python untuk nama dokumen (`None` -> `"None"`).
+/// Python `str(x)` for a document name (`None` -> `"None"`).
 fn py_str(v: &Value) -> String {
     match v {
         Value::Null | Value::Json(Json::Null) => "None".to_owned(),
@@ -160,8 +161,8 @@ pub fn get_signature(doctype: &str, name: &Value) -> String {
     sha224_hex(format!("{doctype}:{}", py_str(name)).as_bytes())
 }
 
-/// `file_lock.get_lock_path(signature)` = `get_site_path("locks", f"{name.lower()}.lock")`. `None` bila `Ctx` di luar
-/// pipeline (uji tanpa direktori sites): tidak ada lock yang bisa ada.
+/// `file_lock.get_lock_path(signature)` = `get_site_path("locks", f"{name.lower()}.lock")`. `None` when the `Ctx` is
+/// outside the pipeline (a test without a sites directory): no lock can exist.
 pub fn lock_path(ctx: &Ctx, signature: &str) -> Option<PathBuf> {
     let paths = karat_http::ServerPaths::of(ctx)?;
     Some(
@@ -174,10 +175,10 @@ pub fn lock_path(ctx: &Ctx, signature: &str) -> Option<PathBuf> {
 }
 
 fn io_error(path: &Path, e: &std::io::Error) -> FrappeError {
-    FrappeError::internal(format!("lock dokumen {}: {e}", path.display()))
+    FrappeError::internal(format!("document lock {}: {e}", path.display()))
 }
 
-/// `file_lock.lock_exists` + `lock_age`: umur detik (`time() - st_mtime`) bila berkas ada.
+/// `file_lock.lock_exists` + `lock_age`: the age in seconds (`time() - st_mtime`) when the file exists.
 fn lock_age(path: &Path) -> FrappeResult<Option<f64>> {
     let meta = match std::fs::metadata(path) {
         Ok(m) => m,
@@ -192,14 +193,14 @@ fn lock_age(path: &Path) -> FrappeResult<Option<f64>> {
     Ok(Some(age))
 }
 
-/// `file_lock.delete_lock`: `os.remove`, `OSError` ditelan.
+/// `file_lock.delete_lock`: `os.remove`, `OSError` is swallowed.
 fn delete_lock(path: &Path) {
     let _ = std::fs::remove_file(path);
 }
 
-/// `file_lock.create_lock` -> `touch_file` (`open(path, "a")` lalu `os.utime`). Direktori `locks` tidak dibuat
-/// (dibuat `bench new-site`, `installer.py:make_site_dirs`); berkas yang muncul di antara cek dan buat dibiarkan
-/// (`check_lock` True -> `False` tanpa galat).
+/// `file_lock.create_lock` -> `touch_file` (`open(path, "a")`, then `os.utime`). The `locks` directory is not created
+/// (`bench new-site` creates it, `installer.py:make_site_dirs`); a file that appears between the check and the creation
+/// is left alone (`check_lock` True -> `False` without an error).
 fn create_lock(path: &Path) -> FrappeResult<()> {
     let file = std::fs::OpenOptions::new()
         .append(true)
@@ -210,7 +211,7 @@ fn create_lock(path: &Path) -> FrappeResult<()> {
         .map_err(|e| io_error(path, &e))
 }
 
-/// Properti `Document.is_locked`: lock ada dan umurnya <= `DOCUMENT_LOCK_EXPIRY`.
+/// Property `Document.is_locked`: the lock exists and its age is <= `DOCUMENT_LOCK_EXPIRY`.
 pub fn is_locked(ctx: &Ctx, doctype: &str, name: &Value) -> FrappeResult<bool> {
     let Some(path) = lock_path(ctx, &get_signature(doctype, name)) else {
         return Ok(false);
@@ -218,9 +219,9 @@ pub fn is_locked(ctx: &Ctx, doctype: &str, name: &Value) -> FrappeResult<bool> {
     Ok(lock_age(&path)?.is_some_and(|age| age <= DOCUMENT_LOCK_EXPIRY))
 }
 
-/// `Document.check_if_locked()` (`_save`, `discard`): `creation` falsy atau tidak ter-lock -> lolos; selain itu
-/// `frappe.throw(..., title="Document Queued", primary_action=..., exc=DocumentLockedError)` dengan tombol "Force
-/// Unlock" (`unlock_document`) bila umur lock > `DOCUMENT_LOCK_SOFT_EXPIRY`.
+/// `Document.check_if_locked()` (`_save`, `discard`): falsy `creation` or not locked -> passes; otherwise
+/// `frappe.throw(..., title="Document Queued", primary_action=..., exc=DocumentLockedError)` with a "Force
+/// Unlock" button (`unlock_document`) when the age of the lock is > `DOCUMENT_LOCK_SOFT_EXPIRY`.
 pub fn check_if_locked(ctx: &mut Ctx, st: &DocState) -> FrappeResult<()> {
     if !st.doc.get("creation").is_some_and(pyval::truthy) {
         return Ok(());
@@ -248,16 +249,16 @@ pub fn check_if_locked(ctx: &mut Ctx, st: &DocState) -> FrappeResult<()> {
     Err(ctx.throw_with(m))
 }
 
-/// `frappe.local.locked_documents` di `Ctx` job: path lock yang dibuat [`lock`] selama job dan belum dilepas
-/// [`unlock`]. Hook `after_job` `file_lock.release_document_locks` (`hooks.py:after_job`, dijalankan `execute_job`
-/// di `finally` sesudah commit/rollback job) melepas semuanya; Karat melepasnya saat nilai ini dibuang bersama `Ctx`
-/// job (akhir job, juga sebelum ulang deadlock yang membangun `Ctx` baru seperti `frappe.destroy`). Hanya dipasang di
-/// `Ctx` job: request HTTP tidak melepas lock di akhir request.
+/// `frappe.local.locked_documents` in a job `Ctx`: the lock paths that [`lock`] created during the job and that
+/// [`unlock`] has not released yet. The `after_job` hook `file_lock.release_document_locks` (`hooks.py:after_job`, run
+/// by `execute_job` in `finally` after the job's commit/rollback) releases all of them; Karat releases them when this
+/// value is dropped with the job's `Ctx` (end of the job, also before a deadlock retry, which builds a new `Ctx` like
+/// `frappe.destroy`). Only set in a job `Ctx`: an HTTP request does not release locks at the end of the request.
 ///
-/// Tiap path dicatat bersama `mtime` berkas saat lock dibuat dan hanya dihapus bila `mtime`-nya masih sama: upstream
-/// `frappe.db.after_rollback.add(self.unlock)` sekaligus mengeluarkan dokumen dari `locked_documents`, sedangkan item
-/// `after_rollback` Karat ([`FsUndo::Remove`]) hanya menghapus berkas, jadi tanpa pembanding ini lock yang dibuat
-/// proses lain sesudah rollback ikut terhapus.
+/// Each path is recorded with the `mtime` of the file when the lock was created and is only deleted when its `mtime` is
+/// still the same: upstream's `frappe.db.after_rollback.add(self.unlock)` also removes the document from
+/// `locked_documents`, while Karat's `after_rollback` item ([`FsUndo::Remove`]) only deletes the file, so without this
+/// comparison a lock created by another process after the rollback would be deleted too.
 #[derive(Debug, Default)]
 pub struct LockedDocuments(Vec<(PathBuf, Option<SystemTime>)>);
 
@@ -275,12 +276,12 @@ fn lock_mtime(path: &Path) -> Option<SystemTime> {
     std::fs::metadata(path).and_then(|m| m.modified()).ok()
 }
 
-/// `Document.lock()` tanpa `timeout`: lock yang masih berlaku -> `DocumentLockedError` (tanpa pesan); lock kedaluwarsa
-/// dihapus; lalu berkas lock dibuat dan dicatat di `locked_documents` (hanya `Ctx` job, [`LockedDocuments`]).
-/// Mengembalikan path berkas.
+/// `Document.lock()` without `timeout`: a lock that is still valid -> `DocumentLockedError` (without a message); an
+/// expired lock is deleted; then the lock file is created and recorded in `locked_documents` (only a job `Ctx`,
+/// [`LockedDocuments`]). Returns the file path.
 pub fn lock(ctx: &mut Ctx, doctype: &str, name: &Value) -> FrappeResult<PathBuf> {
     let path = lock_path(ctx, &get_signature(doctype, name))
-        .ok_or_else(|| FrappeError::internal("ServerPaths tidak terpasang (lock dokumen)"))?;
+        .ok_or_else(|| FrappeError::internal("ServerPaths is not installed (document lock)"))?;
     if let Some(age) = lock_age(&path)? {
         if age > DOCUMENT_LOCK_EXPIRY {
             delete_lock(&path);
@@ -303,7 +304,7 @@ pub fn lock(ctx: &mut Ctx, doctype: &str, name: &Value) -> FrappeResult<PathBuf>
     Ok(path)
 }
 
-/// `Document.unlock()`: hapus berkas lock (tidak ada = no-op) dan keluarkan dari `locked_documents`.
+/// `Document.unlock()`: delete the lock file (missing = no-op) and remove it from `locked_documents`.
 pub fn unlock(ctx: &mut Ctx, doctype: &str, name: &Value) {
     let Some(path) = lock_path(ctx, &get_signature(doctype, name)) else {
         return;
@@ -314,20 +315,20 @@ pub fn unlock(ctx: &mut Ctx, doctype: &str, name: &Value) {
     }
 }
 
-// --- Insert dan antrean ---
+// --- Insert and queue ---
 
-/// Argumen `SubmissionQueue.insert(to_be_queued_doc, action)` yang diteruskan [`queue_submission`] ke insert lewat
-/// `ctx.ext` (bukan field dokumen, jadi dict klien tidak bisa memalsukannya).
+/// The arguments of `SubmissionQueue.insert(to_be_queued_doc, action)` that [`queue_submission`] passes to the insert
+/// through `ctx.ext` (not document fields, so a client dict cannot forge them).
 #[derive(Debug, Clone)]
 struct InsertArgs {
     to_be_queued_doc: Json,
     action: String,
 }
 
-/// Override `SubmissionQueue.insert(self, to_be_queued_doc, action)`, dipanggil `lifecycle::insert_with` sesudah
-/// `shadow::reach(st, "insert")`: tanpa argumen dari [`queue_submission`] (mis. `frappe.client.insert`, REST POST)
-/// -> `TypeError` dua argumen posisi hilang; dengan argumen: `self.status = "Queued"`, atribut instance, lalu
-/// `super().insert(ignore_permissions=True)`.
+/// Override `SubmissionQueue.insert(self, to_be_queued_doc, action)`, called by `lifecycle::insert_with` after
+/// `shadow::reach(st, "insert")`: without the arguments from [`queue_submission`] (e.g. `frappe.client.insert`, REST
+/// POST) -> `TypeError` for two missing positional arguments; with the arguments: `self.status = "Queued"`, the
+/// instance attributes, then `super().insert(ignore_permissions=True)`.
 pub fn bind_insert(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
     if st.doc.doctype != DOCTYPE {
         return Ok(());
@@ -346,8 +347,8 @@ pub fn bind_insert(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
     Ok(())
 }
 
-/// Dict JSON dokumen yang diantre: `doctype`, semua field `__dict__` (termasuk `__islocal`, `localname`), dan baris
-/// child per field Table (rekursif).
+/// JSON dict of the queued document: `doctype`, all `__dict__` fields (including `__islocal`, `localname`), and the
+/// child rows per Table field (recursive).
 pub fn doc_payload(doc: &Document) -> Json {
     let mut m = Map::new();
     m.insert("doctype".to_owned(), Json::String(doc.doctype.clone()));
@@ -365,7 +366,7 @@ pub fn doc_payload(doc: &Document) -> Json {
     Json::Object(m)
 }
 
-/// Bangun ulang dokumen dari [`doc_payload`] (unpickle `to_be_queued_doc` di worker).
+/// Rebuild the document from [`doc_payload`] (the unpickle of `to_be_queued_doc` in the worker).
 async fn doc_from_payload(ctx: &mut Ctx, payload: &Json) -> FrappeResult<DocState> {
     let (Json::Object(m), Some(doctype)) = (
         payload,
@@ -375,7 +376,7 @@ async fn doc_from_payload(ctx: &mut Ctx, payload: &Json) -> FrappeResult<DocStat
             .map(str::to_owned),
     ) else {
         return Err(FrappeError::internal(
-            "to_be_queued_doc bukan dict dokumen (payload execute_action)",
+            "to_be_queued_doc is not a document dict (execute_action payload)",
         ));
     };
     let values: IndexMap<String, Value> = m
@@ -390,7 +391,7 @@ fn doc_name_value(doc: &Document) -> Value {
     doc.get("name").cloned().unwrap_or(Value::Null)
 }
 
-/// `frappe.db.get_value("Submission Queue", {"ref_doctype", "ref_docname", "status": "Queued"})` (urutan bawaan
+/// `frappe.db.get_value("Submission Queue", {"ref_doctype", "ref_docname", "status": "Queued"})` (default order
 /// `creation desc`, `limit 1`).
 async fn existing_queue(
     ctx: &mut Ctx,
@@ -407,9 +408,9 @@ async fn existing_queue(
     Ok(rows.first().and_then(|r| r.get("name")).map(pyval::cstr))
 }
 
-/// `queue_submission(doc, action, alert=True)`: Submission Queue `Queued` yang sudah ada untuk dokumen ini -> alert
-/// oranye tanpa insert; selain itu `frappe.new_doc("Submission Queue")`, `ref_doctype`/`ref_docname`,
-/// `queue.insert(doc, action)`, lalu alert hijau bila `alert`.
+/// `queue_submission(doc, action, alert=True)`: an existing `Queued` Submission Queue for this document -> an orange
+/// alert without an insert; otherwise `frappe.new_doc("Submission Queue")`, `ref_doctype`/`ref_docname`,
+/// `queue.insert(doc, action)`, then a green alert when `alert`.
 pub async fn queue_submission(
     ctx: &mut Ctx,
     doc: &Document,
@@ -438,7 +439,7 @@ pub async fn queue_submission(
         action: action.to_owned(),
     });
     let res = lifecycle::insert(ctx, &mut queue).await;
-    // Argumen yang tidak terpakai (insert gagal sebelum `bind_insert`) tidak boleh bocor ke insert berikutnya.
+    // Unused arguments (the insert failed before `bind_insert`) must not leak into the next insert.
     ctx.ext.remove::<InsertArgs>();
     res?;
     if alert {
@@ -455,9 +456,9 @@ pub async fn queue_submission(
     Ok(())
 }
 
-/// Properti `queued_doc`: `getattr(self, "to_be_queued_doc", frappe.get_doc(self.ref_doctype, self.ref_docname))`.
-/// Argumen bawaan `getattr` dievaluasi lebih dulu, jadi dokumen referensi selalu dimuat (`DoesNotExistError` bila
-/// tidak ada) walau atributnya ada.
+/// Property `queued_doc`: `getattr(self, "to_be_queued_doc", frappe.get_doc(self.ref_doctype, self.ref_docname))`. The
+/// default argument of `getattr` is evaluated first, so the reference document is always loaded (`DoesNotExistError`
+/// when it does not exist) even when the attribute exists.
 async fn load_ref(ctx: &mut Ctx, sq: &Document) -> FrappeResult<Document> {
     let doctype = sq.get("ref_doctype").map(pyval::cstr).unwrap_or_default();
     let name = sq.get("ref_docname").cloned().unwrap_or(Value::Null);
@@ -468,15 +469,15 @@ async fn load_ref(ctx: &mut Ctx, sq: &Document) -> FrappeResult<Document> {
 }
 
 /// `after_insert` -> `queue_action("background_submission", to_be_queued_doc=self.queued_doc,
-/// action_for_queuing=..., timeout=..., enqueue_after_commit=True)`: `check_if_locked` (Submission Queue sendiri),
-/// `self.lock()` = `queued_doc.lock()` (dokumen yang diantre), `frappe.db.after_rollback.add(self.unlock)`, lalu
-/// `enqueue(execute_action, __doctype, __name, __action, ...)` sesudah commit.
+/// action_for_queuing=..., timeout=..., enqueue_after_commit=True)`: `check_if_locked` (the Submission Queue itself),
+/// `self.lock()` = `queued_doc.lock()` (the queued document), `frappe.db.after_rollback.add(self.unlock)`, then
+/// `enqueue(execute_action, __doctype, __name, __action, ...)` after commit.
 async fn after_insert(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
     let payload = match st.doc.get(TO_BE_QUEUED_DOC) {
         Some(Value::Json(j)) => j.clone(),
         _ => {
             return Err(FrappeError::internal(
-                "Submission Queue tanpa to_be_queued_doc (insert di luar queue_submission)",
+                "Submission Queue without to_be_queued_doc (insert outside queue_submission)",
             ));
         }
     };
@@ -520,7 +521,7 @@ async fn after_insert(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
 
 // --- Worker ---
 
-/// `frappe.db.set_value("Submission Queue", name, values, update_modified=False)`: `UPDATE` tanpa hook dan tanpa
+/// `frappe.db.set_value("Submission Queue", name, values, update_modified=False)`: `UPDATE` without hooks and without
 /// `modified`.
 async fn set_values(ctx: &mut Ctx, name: &Value, values: &[(&str, Value)]) -> FrappeResult<()> {
     if values.is_empty() {
@@ -540,14 +541,22 @@ async fn set_values(ctx: &mut Ctx, name: &Value, values: &[(&str, Value)]) -> Fr
     Ok(())
 }
 
-/// `frappe.db.commit()` di tengah job (item after-commit yang siap ikut dijalankan).
-async fn commit(ctx: &mut Ctx) -> FrappeResult<()> {
+/// The row `name` is still `Queued` in the latest committed data; the row is locked until this transaction ends.
+async fn still_queued(ctx: &mut Ctx, name: &Value) -> FrappeResult<bool> {
+    let sql = "SELECT `status` FROM `tabSubmission Queue` WHERE `name` = ? FOR UPDATE";
+    let rows = karat_db::sql(&mut ctx.db, sql, std::slice::from_ref(name)).await?;
+    let status = rows.first().and_then(|r| r.get("status")).map(pyval::cstr);
+    Ok(status.as_deref() == Some(STATUS_QUEUED))
+}
+
+/// `frappe.db.commit()` in the middle of a job (after-commit items that are ready run too).
+pub(crate) async fn commit(ctx: &mut Ctx) -> FrappeResult<()> {
     ctx.db.commit_and_chain().await?;
     ctx.flush_after_commit().await;
     Ok(())
 }
 
-/// `frappe.db.rollback()` di tengah job (`after_rollback` seketika, G2A-2).
+/// `frappe.db.rollback()` in the middle of a job (`after_rollback` at once, G2A-2).
 async fn rollback(ctx: &mut Ctx) -> FrappeResult<()> {
     ctx.db.rollback_and_chain().await?;
     ctx.flush_after_commit().await;
@@ -579,10 +588,14 @@ pub fn execute_action_job<'a>(
             .get("__action")
             .map(pyval::from_json)
             .ok_or_else(|| kwarg_missing("__action"))?;
+        if pyval::cstr(&action) == crate::masters::profiles::UPDATE_ALL_USERS {
+            crate::masters::profiles::execute_update(ctx, &pyval::cstr(&doctype), &name).await?;
+            return Ok(None);
+        }
         if pyval::cstr(&doctype) != DOCTYPE || pyval::cstr(&action) != BACKGROUND_SUBMISSION {
-            // Karat hanya meng-enqueue `execute_action` dari `SubmissionQueue.after_insert`.
+            // Karat only enqueues `execute_action` from `SubmissionQueue.after_insert` and `masters::profiles`.
             return Err(FrappeError::internal(format!(
-                "execute_action {}.{} tidak di-enqueue Karat",
+                "execute_action {}.{} is not enqueued by Karat",
                 pyval::cstr(&doctype),
                 pyval::cstr(&action)
             )));
@@ -592,9 +605,10 @@ pub fn execute_action_job<'a>(
     })
 }
 
-/// `execute_action` untuk `Submission Queue`/`background_submission`: `doc = frappe.get_doc(...)`, `doc.unlock()`
-/// (= `queued_doc.unlock()`, dokumen referensi dimuat ulang dari DB), `background_submission(**kwargs)`; exception di
-/// luar `try` milik `background_submission` -> rollback lalu Comment "Action Failed"; terakhir `doc.notify_update()`.
+/// `execute_action` for `Submission Queue`/`background_submission`: `doc = frappe.get_doc(...)`, `doc.unlock()` (=
+/// `queued_doc.unlock()`, the reference document is loaded again from the DB), `background_submission(**kwargs)`; an
+/// exception outside the `try` of `background_submission` -> rollback, then the Comment "Action Failed"; finally
+/// `doc.notify_update()`.
 async fn execute_action(
     ctx: &mut Ctx,
     name: &Value,
@@ -604,26 +618,42 @@ async fn execute_action(
         return Err(load::not_found(ctx, DOCTYPE, &py_str(name)));
     };
     let mut sq = DocState::from_loaded(loaded.doc, loaded.metas);
+    // The job is retried (DEV-47) after the worker died between the last commit and its completion record. Its result
+    // is already stored; running it again fails because the document has changed, and the status `Finished` would be
+    // overwritten by `Failed`.
+    if sq.doc.get("status").map(pyval::cstr).as_deref() != Some(STATUS_QUEUED) {
+        return Ok(());
+    }
     let ref_doc = load_ref(ctx, &sq.doc).await?;
     unlock(ctx, &ref_doc.doctype, &doc_name_value(&ref_doc));
     if let Err(err) = background_submission(ctx, &mut sq, kwargs).await {
         if err.exc == ExcType::NotImplementedError {
             return Err(err);
         }
-        rollback(ctx).await?;
-        let msg = match ctx.message_log.last() {
-            Some(m) => match &m.message {
-                Json::String(s) => s.clone(),
-                other => other.to_string(),
-            },
-            None => format!("<pre><code>{err}</pre></code>"),
-        };
-        let text = format!("Action Failed<br><br>{msg}");
         let sq_name = doc_name_value(&sq.doc);
-        crate::comment::add_comment(ctx, DOCTYPE, &sq_name, "Comment", Some(&text), None, None)
-            .await?;
+        add_action_failed(ctx, DOCTYPE, &sq_name, &err).await?;
     }
     lifecycle::notify_update(ctx, &sq);
+    Ok(())
+}
+
+/// The `except` branch of `execute_action`: rollback, then the Comment "Action Failed" on the document.
+pub(crate) async fn add_action_failed(
+    ctx: &mut Ctx,
+    doctype: &str,
+    name: &Value,
+    err: &FrappeError,
+) -> FrappeResult<()> {
+    rollback(ctx).await?;
+    let msg = match ctx.message_log.last() {
+        Some(m) => match &m.message {
+            Json::String(s) => s.clone(),
+            other => other.to_string(),
+        },
+        None => format!("<pre><code>{err}</pre></code>"),
+    };
+    let text = format!("Action Failed<br><br>{msg}");
+    crate::comment::add_comment(ctx, doctype, name, "Comment", Some(&text), None, None).await?;
     Ok(())
 }
 
@@ -650,7 +680,7 @@ async fn background_submission(
         .ok_or_else(|| missing(ACTION_FOR_QUEUING))?;
     let action = pyval::cstr(&action);
     let sq_name = doc_name_value(&sq.doc);
-    // `self.update_job_id(get_current_job().id)`: set_value tanpa `modified`, lalu commit.
+    // `self.update_job_id(get_current_job().id)`: set_value without `modified`, then commit.
     let Some(job_id) = ctx.job().map(|j| j.id.to_string()) else {
         return Err(FrappeError::new(
             ExcType::AttributeError,
@@ -673,6 +703,11 @@ async fn background_submission(
                 ("exception", Value::Str(err.to_string())),
             ];
             rollback(ctx).await?;
+            // Two workers can hold the same job when its lease expires while the job is running (DEV-47). The one that
+            // is slower fails because the document has changed; the result of the winner is not overwritten.
+            if !still_queued(ctx, &sq_name).await? {
+                return Ok(());
+            }
             out
         }
     };
@@ -712,7 +747,7 @@ fn bold(text: &str) -> String {
     format!("<strong>{text}</strong>")
 }
 
-/// `time_diff_in_seconds(now(), self.created_at)` dibulatkan `cint` (potong ke nol).
+/// `time_diff_in_seconds(now(), self.created_at)` rounded by `cint` (truncated towards zero).
 fn seconds_since(ctx: &Ctx, creation: Option<&Value>) -> FrappeResult<i64> {
     let now = ctx.now()?;
     let created = match creation
@@ -723,12 +758,12 @@ fn seconds_since(ctx: &Ctx, creation: Option<&Value>) -> FrappeResult<i64> {
         Some(crate::validate::PyDatetime::Naive(dt)) => dt,
         _ => {
             return Err(FrappeError::internal(format!(
-                "creation Submission Queue bukan datetime naive: {creation:?}"
+                "creation of Submission Queue is not a naive datetime: {creation:?}"
             )));
         }
     };
     let diff = (now - created).as_seconds_f64();
-    // `cint(float)` = `int(float)`: potong ke nol.
+    // `cint(float)` = `int(float)`: truncated towards zero.
     #[allow(clippy::cast_possible_truncation)]
     Ok(diff.trunc() as i64)
 }
@@ -786,8 +821,8 @@ async fn notify(ctx: &mut Ctx, sq: &Document, status: &str, action: &str) -> Fra
         &[Value::from(owner.as_str())],
     )
     .await?;
-    // `frappe.db.get_value("User", owner, "email")` None -> `make_notification_logs` tanpa penerima (tidak ada User
-    // ber-email None), jadi job tanpa efek tidak di-enqueue.
+    // `frappe.db.get_value("User", owner, "email")` None -> `make_notification_logs` without recipients (there is no
+    // User with email None), so a job without effect is not enqueued.
     if let Some(email) = rows
         .first()
         .and_then(|r| r.get("email"))
@@ -802,8 +837,8 @@ async fn notify(ctx: &mut Ctx, sq: &Document, status: &str, action: &str) -> Fra
 
 // --- Method ---
 
-/// Method dokumen `SubmissionQueue.unlock_doc()`: status bukan `Queued` -> `None`; selain itu `queued_doc.unlock()`
-/// (dokumen referensi dimuat) lalu `frappe.msgprint("Document Unlocked")`.
+/// Document method `SubmissionQueue.unlock_doc()`: status is not `Queued` -> `None`; otherwise `queued_doc.unlock()`
+/// (the reference document is loaded), then `frappe.msgprint("Document Unlocked")`.
 fn unlock_doc_method<'a>(
     ctx: &'a mut Ctx,
     st: &'a mut DocState,
@@ -819,8 +854,8 @@ fn unlock_doc_method<'a>(
     })
 }
 
-/// `SubmissionQueue.unlock()` = `self.queued_doc.unlock()`: atribut `to_be_queued_doc` (dokumen yang baru diantre di
-/// request yang sama) bila ada, selain itu dokumen referensi yang dimuat.
+/// `SubmissionQueue.unlock()` = `self.queued_doc.unlock()`: the attribute `to_be_queued_doc` (the document just queued
+/// in the same request) when present, otherwise the loaded reference document.
 async fn unlock_queued_doc(ctx: &mut Ctx, sq: &Document) -> FrappeResult<()> {
     let ref_doc = load_ref(ctx, sq).await?;
     match sq.get(TO_BE_QUEUED_DOC) {
@@ -838,7 +873,7 @@ async fn unlock_queued_doc(ctx: &mut Ctx, sq: &Document) -> FrappeResult<()> {
 }
 
 /// `@frappe.whitelist(methods=["POST"]) def unlock_document(doctype: str, name: str)`: `frappe.get_lazy_doc`,
-/// `doc.check_permission("write")`, `doc.unlock()` (Submission Queue: `queued_doc.unlock()`), lalu alert "Document
+/// `doc.check_permission("write")`, `doc.unlock()` (Submission Queue: `queued_doc.unlock()`), then the alert "Document
 /// Unlocked".
 fn unlock_document<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
     Box::pin(async move {
@@ -859,7 +894,7 @@ fn unlock_document<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResu
     })
 }
 
-/// `format_tb(traceback)`: kosong/`None` -> `None`; selain itu baris terakhir `traceback.strip().split("\n")`.
+/// `format_tb(traceback)`: empty/`None` -> `None`; otherwise the last line of `traceback.strip().split("\n")`.
 pub fn format_tb(traceback: Option<&str>) -> Option<String> {
     let tb = traceback.filter(|t| !t.is_empty())?;
     karat_core::pystr::py_strip(tb)
@@ -877,8 +912,8 @@ fn get_latest_submissions<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, Met
             Some(Json::String(s)) => Value::Str(s.clone()),
             _ => Value::Null,
         };
-        // `frappe.has_permission(doctype, "read", doc=docname, throw=True)`: nama int dimuat apa adanya
-        // (`frappe.get_doc(meta.name, 5)`, perbandingan numerik MariaDB); int 0 falsy = cek tingkat DocType.
+        // `frappe.has_permission(doctype, "read", doc=docname, throw=True)`: an int name is loaded as is
+        // (`frappe.get_doc(meta.name, 5)`, numeric comparison in MariaDB); int 0 is falsy = a DocType-level check.
         match &docname {
             Value::Int(0) => {
                 karat_perm::has_permission_or_throw(ctx, HasPerm::new(&doctype, "read")).await?;
@@ -922,7 +957,7 @@ fn get_latest_submissions<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, Met
 
 // --- Field virtual ---
 
-/// Properti `SubmissionQueue.created_at` = `self.creation` (penyedia [`crate::virtuals`]).
+/// Property `SubmissionQueue.created_at` = `self.creation` (provider [`crate::virtuals`]).
 pub fn created_at_field<'a>(
     _ctx: &'a mut Ctx,
     doc: &'a Document,
@@ -930,7 +965,7 @@ pub fn created_at_field<'a>(
     Box::pin(async move { Ok(doc.get("creation").cloned().unwrap_or(Value::Null)) })
 }
 
-/// Properti `SubmissionQueue.enqueued_by` = `self.owner` (penyedia [`crate::virtuals`]).
+/// Property `SubmissionQueue.enqueued_by` = `self.owner` (provider [`crate::virtuals`]).
 pub fn enqueued_by_field<'a>(
     _ctx: &'a mut Ctx,
     doc: &'a Document,
@@ -940,9 +975,9 @@ pub fn enqueued_by_field<'a>(
 
 // --- SHA-224 ---
 
-/// SHA-224 hex huruf kecil (`hashlib.sha224(data).hexdigest()`; nama berkas lock, `usedforsecurity=False` upstream).
-/// `sha2::Sha224` sejak K-M5-45 (e) menggantikan port FIPS 180-4 tulisan sendiri (permintaan ORCH handoff-s20); vektor
-/// NIST dan nilai CPython di uji tetap.
+/// SHA-224 as lower case hex (`hashlib.sha224(data).hexdigest()`; the lock file name, upstream
+/// `usedforsecurity=False`). Since K-M5-45 (e) `sha2::Sha224` replaces the handwritten FIPS 180-4 port (ORCH request in
+/// handoff-s20); the NIST vectors and CPython values in the tests stay.
 pub fn sha224_hex(data: &[u8]) -> String {
     use sha2::Digest;
     sha2::Sha224::digest(data)
@@ -956,9 +991,9 @@ mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used)]
     use super::*;
 
-    /// Vektor NIST FIPS 180-4 (contoh SHA-224) dan pesan dua blok.
+    /// NIST FIPS 180-4 vectors (SHA-224 examples) and a two-block message.
     #[test]
-    fn sha224_vektor_nist() {
+    fn sha224_nist_vectors() {
         assert_eq!(
             sha224_hex(b""),
             "d14a028c2a3a2bc9476102bb288234c415a2b01f828ea62ac5b3e42f"
@@ -971,7 +1006,8 @@ mod tests {
             sha224_hex(b"abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq"),
             "75388b16512776cc5dba5da1fd890150b0c6455cb4f58b1952522525"
         );
-        // Batas padding satu/dua blok dan pesan panjang: `hashlib.sha224(b"a" * n).hexdigest()` (CPython host).
+        // Padding boundary between one and two blocks, and long messages: `hashlib.sha224(b"a" * n).hexdigest()` (host
+        // CPython).
         for (n, hex) in [
             (
                 55,
@@ -994,14 +1030,14 @@ mod tests {
                 "4e8f0ce90b64661a2b5e84be6d93a7d9b76871062f1814433d04a03d",
             ),
         ] {
-            assert_eq!(sha224_hex(&vec![b'a'; n]), hex, "panjang {n}");
+            assert_eq!(sha224_hex(&vec![b'a'; n]), hex, "length {n}");
         }
     }
 
-    /// `get_signature` = `sha224(f"{doctype}:{name}")` (nilai pertama dihitung CPython host), `str(None)` = `"None"`,
-    /// int apa adanya.
+    /// `get_signature` = `sha224(f"{doctype}:{name}")` (first value computed with the host CPython), `str(None)` =
+    /// `"None"`, int as is.
     #[test]
-    fn signature_seperti_python() {
+    fn doc_signature_like_python() {
         assert_eq!(
             get_signature("KT Queued Submit", &Value::from("kt5-queued-1")),
             "ff047b886edf07b22d0a302e917b5a0ed612113358c4525b5ba12a9f"
@@ -1017,7 +1053,7 @@ mod tests {
     }
 
     #[test]
-    fn format_tb_baris_terakhir() {
+    fn format_tb_last_line() {
         assert_eq!(format_tb(None), None);
         assert_eq!(format_tb(Some("")), None);
         assert_eq!(
@@ -1032,12 +1068,12 @@ mod tests {
             )),
             Some("frappe.exceptions.MandatoryError: [KT Queued Submit, x]: title".to_owned())
         );
-        // `strip()` membuang spasi tepi; baris kosong di tengah tetap dihitung.
+        // `strip()` removes whitespace at the edges; an empty line in the middle still counts.
         assert_eq!(format_tb(Some("  a\n\n")), Some("a".to_owned()));
     }
 
     #[test]
-    fn payload_bolak_balik_field_dan_child() {
+    fn payload_round_trip_fields_and_children() {
         let mut doc = Document::new("KT Ref Doc");
         doc.set("name", Value::from("x1"));
         doc.set("docstatus", Value::Int(1));
@@ -1055,10 +1091,10 @@ mod tests {
         assert_eq!(p["items"][0]["name"], "r1");
     }
 
-    /// Lock berkas: tidak ada -> buat; masih berlaku -> `DocumentLockedError`; umur di atas 3 jam -> dianggap tidak
-    /// ter-lock dan diganti; `unlock` menghapus.
+    /// Lock file: missing -> create; still valid -> `DocumentLockedError`; older than 3 hours -> treated as not
+    /// locked and replaced; `unlock` deletes it.
     #[test]
-    fn umur_lock_dan_kedaluwarsa() {
+    fn lock_age_and_expiry() {
         let dir = std::env::temp_dir().join(format!("karat-s20-lock-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
@@ -1077,13 +1113,13 @@ mod tests {
         assert!(lock_age(&path).unwrap().unwrap() > DOCUMENT_LOCK_EXPIRY);
         delete_lock(&path);
         assert_eq!(lock_age(&path).unwrap(), None);
-        // Hapus yang tidak ada tidak gagal (`OSError` ditelan).
+        // Deleting a missing file does not fail (`OSError` is swallowed).
         delete_lock(&path);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
-    fn locked_documents_dilepas_saat_dibuang() {
+    fn locked_documents_released_on_drop() {
         let dir = std::env::temp_dir().join(format!("karat-s20-release-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
@@ -1095,7 +1131,7 @@ mod tests {
             (mine.clone(), lock_mtime(&mine)),
             (rolled_back.clone(), lock_mtime(&rolled_back)),
         ]);
-        // `after_rollback` menghapus b.lock, lalu proses lain me-lock dokumen yang sama (mtime lain).
+        // `after_rollback` deletes b.lock, then another process locks the same document (different mtime).
         delete_lock(&rolled_back);
         create_lock(&rolled_back).unwrap();
         let other = SystemTime::now() - std::time::Duration::from_secs(5);

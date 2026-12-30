@@ -1,8 +1,8 @@
-# Base oracle dari ruang kerja di luar Docker (ORACLE_BUILD_DIR, mis. disk lain).
-# oracle/build.sh sudah meng-clone frappe pada tag yang dipatok ke <workdir>/frappe dan
-# menjalankan yarn install + bench build di sana lewat `docker run`. Image ini hanya
-# mengganti apps/frappe dan assets/ di image frappe/erpnext v16 yang sudah ada, dan membuang
-# erpnext dari bench. Konteks build = <workdir> (lihat .dockerignore yang ditulis build.sh).
+# Oracle base from a workspace outside Docker (ORACLE_BUILD_DIR, e.g. another disk).
+# oracle/build.sh has already cloned frappe at the pinned tag into <workdir>/frappe and run
+# yarn install + bench build there through `docker run`. This image only replaces apps/frappe
+# and assets/ in the frappe/erpnext v16 image that is already there, and removes erpnext from
+# the bench. Build context = <workdir> (see the .dockerignore written by build.sh).
 ARG REUSE_IMAGE=frappe/erpnext:v16.51.1
 FROM ${REUSE_IMAGE}
 ARG FRAPPE_TAG

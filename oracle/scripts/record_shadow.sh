@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
-# Rekam urutan method Document jalur savedocs Submit/Update/Cancel untuk crates/karat-doc/src/shadow.rs (M3 S6).
+# Records the order of Document methods in the savedocs paths Submit/Update/Cancel for crates/karat-doc/src/shadow.rs
+# (M3 S6).
 #
-#   oracle/scripts/record_shadow.sh [file-keluaran]
+#   oracle/scripts/record_shadow.sh [output-file]
 #
-# Menjalankan oracle/scripts/record_shadow.py di `bench --site oracle.localhost console` container backend (project
-# compose karat-oracle) sebagai satu `exec(base64)`; semua tulisannya di-rollback sebelum hasil dicetak. Keluaran
-# (bawaan: stdout) dipakai untuk menyusun tabel SUBMIT_INSERT/SUBMIT/UPDATE_AFTER_SUBMIT/CANCEL di shadow.rs.
+# Runs oracle/scripts/record_shadow.py in `bench --site oracle.localhost console` of the backend container (compose
+# project karat-oracle) as one `exec(base64)`; all its writes are rolled back before the result is printed. The output
+# (default: stdout) is used to build the tables SUBMIT_INSERT/SUBMIT/UPDATE_AFTER_SUBMIT/CANCEL in shadow.rs.
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
@@ -18,7 +19,7 @@ raw=$(docker compose -p karat-oracle exec -T backend bash -c \
 
 body=$(grep -o 'SH| .*' <<<"$raw" | sed 's/^SH| //')
 if ! grep -qx '== end' <<<"$body"; then
-    echo "record_shadow: keluaran oracle tidak lengkap" >&2
+    echo "record_shadow: the oracle output is incomplete" >&2
     printf '%s\n' "$raw" | tail -40 >&2
     exit 1
 fi

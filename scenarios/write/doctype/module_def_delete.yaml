@@ -1,0 +1,87 @@
+# Delete a custom Module Def (doctype.md 2.10): without a DocType that links to it, the module Workspace stays and is
+# adopted again when the module is created again; with a linking DocType
+# `frappe/model/delete_doc.py:check_if_doc_is_linked` -> `LinkExistsError`; a standard module is rejected because its
+# DocTypes link to it.
+name: write/doctype/module_def_delete
+as: Administrator
+milestone: M6
+isolation: reset
+ddl: true
+db_diff: auto
+headers:
+  Accept: "application/json"
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+  Origin: "${origin}"
+steps:
+  - name: Module Def
+    request:
+      method: POST
+      path: "/api/method/frappe.client.insert"
+      json: { doc: { doctype: Module Def, module_name: KT6 Lepas, custom: 1 } }
+    expect_same: [status, headers.content-type, body]
+
+  - name: delete without linking documents
+    request:
+      method: POST
+      path: "/api/method/frappe.client.delete"
+      json: { doctype: Module Def, name: KT6 Lepas }
+    expect_same: [status, headers.content-type, body]
+    db_check:
+      - { table: tabModule Def, where: "name = 'KT6 Lepas'" }
+      - { table: tabWorkspace, where: "name = 'KT6 Lepas'" }
+      - { table: tabDeleted Document, where: "deleted_name = 'KT6 Lepas'" }
+
+  - name: created again, adopts the Workspace
+    request:
+      method: POST
+      path: "/api/method/frappe.client.insert"
+      json: { doc: { doctype: Module Def, module_name: KT6 Lepas, custom: 1 } }
+    expect_same: [status, headers.content-type, body]
+    db_check:
+      - { table: tabWorkspace, where: "name = 'KT6 Lepas'" }
+
+  - name: linking DocType
+    request:
+      method: POST
+      path: "/api/method/frappe.client.insert"
+      json:
+        doc:
+          doctype: DocType
+          name: KT6 Penghuni
+          module: KT6 Lepas
+          custom: 1
+          naming_rule: Random
+          autoname: hash
+          fields: [{ fieldname: title, label: Title, fieldtype: Data }]
+    expect_same: [status, headers.content-type, body]
+
+  - name: delete with a linking document rejected
+    request:
+      method: POST
+      path: "/api/method/frappe.client.delete"
+      json: { doctype: Module Def, name: KT6 Lepas }
+    expect_same: [status, headers.content-type, body]
+    db_check:
+      - { table: tabModule Def, where: "name = 'KT6 Lepas'" }
+
+  - name: standard module rejected
+    request:
+      method: POST
+      path: "/api/method/frappe.client.delete"
+      json: { doctype: Module Def, name: Karat Fixtures V4 }
+    expect_same: [status, headers.content-type, body]
+
+  - name: linking DocType deleted
+    request:
+      method: POST
+      path: "/api/method/frappe.client.delete"
+      json: { doctype: DocType, name: KT6 Penghuni }
+    expect_same: [status, headers.content-type, body]
+
+  - name: delete after the linking document is gone
+    request:
+      method: POST
+      path: "/api/method/frappe.client.delete"
+      json: { doctype: Module Def, name: KT6 Lepas }
+    expect_same: [status, headers.content-type, body]

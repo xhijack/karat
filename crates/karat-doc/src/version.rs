@@ -1,5 +1,5 @@
-//! `track_changes` -> `tabVersion` (FR-DOC-9): port `core/doctype/version/version.py:{get_diff,
-//! Version.set_diff, Version.for_insert, Version.set_impersonator}` dan `model/document.py:save_version`.
+//! `track_changes` -> `tabVersion` (FR-DOC-9): port of `core/doctype/version/version.py:{get_diff,
+//! Version.set_diff, Version.for_insert, Version.set_impersonator}` and `model/document.py:save_version`.
 
 use crate::flags::DocFlags;
 use crate::format::{CtxEnv, FormatEnv, get_formatted};
@@ -8,25 +8,37 @@ use crate::{DocState, Metas, load, pyval, shadow};
 use karat_core::meta::{NO_VALUE_FIELDS, is_table_fieldtype};
 use karat_core::{BoxFuture, Ctx, Document, FrappeResult, MetaRow, Value};
 use serde_json::{Map, Value as Json};
+use std::collections::HashMap;
 
-/// Fieldtype yang tidak diformat sebelum dibandingkan (`blacklisted_fields`).
+/// Fieldtypes that are not formatted before the comparison (`blacklisted_fields`).
 const BLACKLISTED: [&str; 4] = ["Markdown Editor", "Text Editor", "Code", "HTML Editor"];
 
 /// `frappe.model.datetime_fields`.
 const DATETIME_FIELDS: [&str; 3] = ["Datetime", "Date", "Time"];
 
-/// `FIELDTYPES_TO_IGNORE` (`no_value_fields` tanpa `table_fields`) dan field virtual.
+/// `FIELDTYPES_TO_IGNORE` (`no_value_fields` without `table_fields`) and virtual fields.
 fn ignored(df: &MetaRow) -> bool {
     let fieldtype = df.fieldtype();
     (NO_VALUE_FIELDS.contains(&fieldtype) && !is_table_fieldtype(fieldtype))
         || df.truthy("is_virtual")
 }
 
-/// `get_diff(old, new)`: `None` bila tidak ada perubahan. `metas` memuat meta `new.doctype` dan child-nya; `flags`
+/// `d.as_dict()` of one child row that was added or removed. During migrate a DocType row contains all columns of its
+/// table (`Meta._valid_fields`); during install no Version is created.
+fn child_row(row: &Document, metas: &Metas, in_migrate: bool) -> FrappeResult<Json> {
+    let mut data = serialize::as_dict(row, metas, AsDict::default())?;
+    if in_migrate {
+        crate::delete::with_table_columns(&mut data, row, metas)?;
+    }
+    Ok(Json::Object(data))
+}
+
+/// `get_diff(old, new)`: `None` when nothing changed. `metas` holds the meta of `new.doctype` and its children; `flags`
 /// = `new.flags` (`via_data_import`, `updater_reference`).
 ///
-/// Perbandingan memakai semantik `!=` Python (`0 == 0.0`, `"7" != 5`): `old` dimuat dari DB (nilai bertipe), `new`
-/// berisi nilai klien yang belum dikoersi. Nilai truthy diformat dulu lewat `get_formatted`, nilai falsy mentah.
+/// The comparison uses Python `!=` semantics (`0 == 0.0`, `"7" != 5`): `old` is loaded from the DB (typed values),
+/// `new` holds client values that are not coerced yet. Truthy values are formatted first through `get_formatted`, falsy
+/// values are raw.
 pub async fn get_diff(
     env: &mut dyn FormatEnv,
     old: &Document,
@@ -34,17 +46,19 @@ pub async fn get_diff(
     metas: &Metas,
     flags: &DocFlags,
 ) -> FrappeResult<Option<Map<String, Json>>> {
-    get_diff_noting(env, old, new, metas, flags, &mut false).await
+    get_diff_noting(env, old, new, metas, flags, false, &mut false).await
 }
 
-/// [`get_diff`] yang juga melaporkan apakah `new.get_formatted(...)` dipanggil untuk field induk (nilai baru truthy
-/// yang berubah, `version.py:get_diff` 180-183): key klien `get_formatted` menutupi method itu (temuan review L1a-42).
+/// [`get_diff`] that also reports whether `new.get_formatted(...)` was called for a parent field (a truthy new value
+/// that changed, `version.py:get_diff` 180-183): the client key `get_formatted` shadows that method (review finding
+/// L1a-42). `in_migrate` = `frappe.flags.in_migrate` ([`child_row`]).
 pub async fn get_diff_noting(
     env: &mut dyn FormatEnv,
     old: &Document,
     new: &Document,
     metas: &Metas,
     flags: &DocFlags,
+    in_migrate: bool,
     new_formatted: &mut bool,
 ) -> FrappeResult<Option<Map<String, Json>>> {
     let meta = metas.meta_of(&new.doctype)?.clone();
@@ -77,27 +91,25 @@ pub async fn get_diff_noting(
         }
         let old_rows = old.children.get(fieldname).map_or(&[][..], Vec::as_slice);
         let new_rows = new.children.get(fieldname).map_or(&[][..], Vec::as_slice);
+        let old_names = NameIndex::new(old_rows.iter().map(|o| o.get("name")));
         let mut found: Vec<Value> = Vec::new();
         for (i, row) in new_rows.iter().enumerate() {
             let key = row.get(row_name_field).cloned().unwrap_or(Value::Null);
-            // `old_rows_by_name[d.name] = d`: baris terakhir dengan nama sama yang menang.
+            // `old_rows_by_name[d.name] = d`: the last row with the same name wins.
             let matched = if pyval::truthy(&key) {
-                old_rows
-                    .iter()
-                    .rev()
-                    .find(|o| pyval::py_eq(o.get("name").unwrap_or(&Value::Null), &key))
+                old_names.last(&key).and_then(|i| old_rows.get(i))
             } else {
                 None
             };
             let Some(old_row) = matched else {
                 added.push(Json::Array(vec![
                     Json::String(fieldname.to_owned()),
-                    Json::Object(serialize::as_dict(row, metas, AsDict::default())?),
+                    child_row(row, metas, in_migrate)?,
                 ]));
                 continue;
             };
             found.push(key);
-            // `get_diff(old_row, d, for_child=True)`: field child saja, tanpa `name`/`docstatus`.
+            // `get_diff(old_row, d, for_child=True)`: only the child fields, without `name`/`docstatus`.
             let child_meta = metas.meta_of(&row.doctype)?.clone();
             let mut row_diff: Vec<Json> = Vec::new();
             for cdf in &child_meta.fields {
@@ -119,12 +131,13 @@ pub async fn get_diff_noting(
                 ]));
             }
         }
+        let found = NameIndex::new(found.iter().map(Some));
         for old_row in old_rows {
             let name = old_row.get("name").unwrap_or(&Value::Null);
-            if !found.iter().any(|f| pyval::py_eq(f, name)) {
+            if found.last(name).is_none() {
                 removed.push(Json::Array(vec![
                     Json::String(fieldname.to_owned()),
-                    Json::Object(serialize::as_dict(old_row, metas, AsDict::default())?),
+                    child_row(old_row, metas, in_migrate)?,
                 ]));
             }
         }
@@ -169,8 +182,73 @@ pub async fn get_diff_noting(
     Ok(Some(out))
 }
 
-/// Satu field non-tabel di `get_diff`: `[fieldname, old, new]` bila berbeda setelah format. `old_parent` dan
-/// `new_parent` = `parent_doc` baris child (format child memakai dokumen induk).
+/// Dict/set keyed by row name (`old_rows_by_name`, `found_rows`): exactly the equality of [`pyval::py_eq`] (numbers are
+/// compared across types), without scanning all rows for each lookup.
+#[derive(Default)]
+struct NameIndex<'a> {
+    text: HashMap<&'a str, usize>,
+    int: HashMap<i64, usize>,
+    /// `int` as f64, to be found by a number of another type.
+    int_as_float: HashMap<u64, usize>,
+    /// Numbers other than [`Value::Int`].
+    float: HashMap<u64, usize>,
+    /// Other types (`None`, date, list): never come from the `name` column, scanned.
+    rest: Vec<(usize, &'a Value)>,
+}
+
+impl<'a> NameIndex<'a> {
+    fn new(names: impl Iterator<Item = Option<&'a Value>>) -> Self {
+        let mut out = Self::default();
+        for (i, name) in names.enumerate() {
+            let name = name.unwrap_or(&Value::Null);
+            match (name, pyval::numeric(name)) {
+                (Value::Str(s), _) => {
+                    out.text.insert(s, i);
+                }
+                (Value::Int(n), Some(x)) => {
+                    out.int.insert(*n, i);
+                    out.int_as_float.insert(float_key(x), i);
+                }
+                // NaN is not equal to anything.
+                (_, Some(x)) if x.is_nan() => {}
+                (_, Some(x)) => {
+                    out.float.insert(float_key(x), i);
+                }
+                _ => out.rest.push((i, name)),
+            }
+        }
+        out
+    }
+
+    /// The last index whose name is `py_eq` to `key`.
+    fn last(&self, key: &Value) -> Option<usize> {
+        match (key, pyval::numeric(key)) {
+            (Value::Str(s), _) => self.text.get(s.as_str()).copied(),
+            (Value::Int(n), Some(x)) => {
+                let float = self.float.get(&float_key(x)).copied();
+                self.int.get(n).copied().max(float)
+            }
+            (_, Some(x)) => {
+                let int = self.int_as_float.get(&float_key(x)).copied();
+                self.float.get(&float_key(x)).copied().max(int)
+            }
+            _ => self
+                .rest
+                .iter()
+                .rev()
+                .find(|(_, name)| pyval::py_eq(name, key))
+                .map(|(i, _)| *i),
+        }
+    }
+}
+
+/// f64 bits with `-0.0` treated as `0.0`.
+fn float_key(x: f64) -> u64 {
+    (x + 0.0).to_bits()
+}
+
+/// One non-table field in `get_diff`: `[fieldname, old, new]` when they differ after formatting. `old_parent` and
+/// `new_parent` = the `parent_doc` of the child row (child formatting uses the parent document).
 async fn field_change(
     env: &mut dyn FormatEnv,
     df: &MetaRow,
@@ -216,8 +294,8 @@ async fn field_change(
     {
         let link_meta = env.meta(target).await?;
         let title_field = link_meta.title_field();
-        // Judul Link (`show_title_field_in_link`): `frappe.db.get_values(options, {"name": ("in", (old, new))},
-        // ["name", title_field])`, default "" untuk nilai yang tidak ditemukan.
+        // Link title (`show_title_field_in_link`): `frappe.db.get_values(options, {"name": ("in", (old, new))},
+        // ["name", title_field])`, default "" for values that are not found.
         if link_meta.truthy("show_title_field_in_link") && title_field != "name" {
             let names = [old_value.clone(), new_value.clone()];
             let rows = env.name_and_field(target, &title_field, &names).await?;
@@ -243,7 +321,7 @@ async fn field_change(
     ])))
 }
 
-/// `Version.set_impersonator(data)`: `impersonated_by` dan `audit_user` dari data sesi bila truthy.
+/// `Version.set_impersonator(data)`: `impersonated_by` and `audit_user` from the session data when truthy.
 fn set_impersonator(ctx: &Ctx, data: &mut Map<String, Json>) {
     let Some(session) = karat_auth::session(ctx) else {
         return;
@@ -257,10 +335,10 @@ fn set_impersonator(ctx: &Ctx, data: &mut Map<String, Json>) {
     }
 }
 
-/// `Document.save_version()`: pembanding = `_doc_before_save`, atau dokumen `amended_from`
-/// (`frappe.get_doc(doctype, amended_from)`) untuk insert amendment. Tanpa pembanding, Version hanya dibuat bila
-/// `flags.updater_reference` truthy (`Version.for_insert`). Future ber-box karena insert Version memanggil kembali
-/// `save::insert`.
+/// `Document.save_version()`: the reference = `_doc_before_save`, or the `amended_from` document
+/// (`frappe.get_doc(doctype, amended_from)`) for the insert of an amendment. Without a reference, a Version is only
+/// created when `flags.updater_reference` is truthy (`Version.for_insert`). The future is boxed because the insert of
+/// the Version calls `save::insert` again.
 pub fn save_version<'a>(ctx: &'a mut Ctx, st: &'a DocState) -> BoxFuture<'a, FrappeResult<()>> {
     Box::pin(async move {
         let meta = st.meta();
@@ -298,6 +376,7 @@ pub fn save_version<'a>(ctx: &'a mut Ctx, st: &'a DocState) -> BoxFuture<'a, Fra
             }
             (Some(old), _) => {
                 let mut new_formatted = false;
+                let in_migrate = ctx.flags.in_migrate;
                 let diff = {
                     let mut env = CtxEnv::new(ctx).await?;
                     get_diff_noting(
@@ -306,12 +385,13 @@ pub fn save_version<'a>(ctx: &'a mut Ctx, st: &'a DocState) -> BoxFuture<'a, Fra
                         &st.doc,
                         &st.metas,
                         &st.flags,
+                        in_migrate,
                         &mut new_formatted,
                     )
                     .await?
                 };
                 if new_formatted {
-                    // `new.get_formatted(...)` dipanggil (key klien `get_formatted` menutupinya, temuan L1a-42).
+                    // `new.get_formatted(...)` is called (the client key `get_formatted` shadows it, finding L1a-42).
                     shadow::reach(st, "get_formatted")?;
                 }
                 match diff {
@@ -332,7 +412,8 @@ pub fn save_version<'a>(ctx: &'a mut Ctx, st: &'a DocState) -> BoxFuture<'a, Fra
         );
         version.doc.set("data", Value::Str(data));
         version.flags.ignore_permissions = true;
-        // K6 (ADR 0004 varian D+): insert internal `Version` lolos pagar status `Internal(InternalInsert)`.
+        // K6 (ADR 0004 variant D+): the internal insert of `Version` passes the status guard
+        // `Internal(InternalInsert)`.
         version.flags.internal_use = Some(crate::controller::Use::InternalInsert);
         crate::save::insert(ctx, &mut version).await
     })
@@ -372,9 +453,9 @@ mod tests {
         diff_with(&mut TestEnv::new(), &metas, old, new).await
     }
 
-    /// Nilai Version nyata dari oracle (document.md §3.4).
+    /// Real Version value from the oracle (document.md §3.4).
     #[tokio::test]
-    async fn diff_seperti_oracle() {
+    async fn diff_like_oracle() {
         let kt = |kv: &[(&str, Value)]| doc("KT Simple", kv);
         let old = kt(&[
             ("name", Value::from("li6peim4bc")),
@@ -441,7 +522,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn tanpa_perubahan_tidak_ada_version() {
+    async fn no_changes_no_version() {
         let old = doc(
             "KT Simple",
             &[("qty", Value::Int(5)), ("amount", Value::Float(0.0))],
@@ -493,8 +574,8 @@ mod tests {
         d
     }
 
-    /// Diff child: baris cocok lewat `name`, `row_changed` = (fieldname, indeks baru, nama, changed), baris baru
-    /// `added`, baris lama yang tidak ditemukan `removed`.
+    /// Child diff: rows are matched by `name`, `row_changed` = (fieldname, new index, name, changed), new rows are
+    /// `added`, old rows that are not found are `removed`.
     #[tokio::test]
     async fn diff_child_table() {
         let metas = parent_child_metas();
@@ -527,9 +608,9 @@ mod tests {
         );
     }
 
-    /// Amendment: baris baru dicocokkan lewat `_amended_from` bila `amended_from == old.name`.
+    /// Amendment: new rows are matched through `_amended_from` when `amended_from == old.name`.
     #[tokio::test]
-    async fn diff_amendment_lewat_amended_from_baris() {
+    async fn amendment_diff_via_row_amended_from() {
         let metas = parent_child_metas();
         let mut old = doc(
             "KT P",
@@ -557,25 +638,83 @@ mod tests {
             r#"{"added":[],"changed":[["amended_from","","p1"],["name","p1","p1-1"],["docstatus",2,0]],"data_import":null,"removed":[],"row_changed":[["items",0,"r9",[["qty","1","4"]]]],"updater_reference":null}"#
         );
     }
+
+    /// The cost of matching rows follows the number of rows: 20,000 rows that only changed order.
+    #[tokio::test]
+    async fn child_rows_matched_by_index() {
+        let metas = parent_child_metas();
+        let mut old = doc("KT P", &[("name", Value::from("p1"))]);
+        let mut rows: Vec<Document> = (0..20_000)
+            .map(|i| row(&format!("r{i}"), "a", 1, &[]))
+            .collect();
+        old.children.insert("items".into(), rows.clone());
+        let mut new = old.clone();
+        rows.reverse();
+        new.children.insert("items".into(), rows);
+        let start = std::time::Instant::now();
+        let got = diff_with(&mut TestEnv::new(), &metas, &old, &new).await;
+        println!("TIME version {} ms", start.elapsed().as_millis());
+        assert!(start.elapsed().as_secs() < 5, "{:?}", start.elapsed());
+        assert_eq!(got, None);
+    }
+
+    /// [`NameIndex`] equals a linear `py_eq` search from the end, for a mix of name types.
+    #[test]
+    fn name_index_matches_py_eq() {
+        let big = (1_i64 << 53) + 1;
+        let pool = [
+            Value::Null,
+            Value::Int(0),
+            Value::Int(1),
+            Value::Int(big),
+            Value::Int(big - 1),
+            Value::Float(0.0),
+            Value::Float(-0.0),
+            Value::Float(1.0),
+            Value::Float(1.5),
+            Value::Float(9_007_199_254_740_992.0),
+            Value::Float(f64::NAN),
+            Value::Str("1".into()),
+            Value::Str("a".into()),
+            Value::Json(Json::Bool(true)),
+            Value::Json(Json::from(1)),
+            Value::Json(Json::from(1.5)),
+            Value::Json(Json::String("a".into())),
+            Value::Json(serde_json::json!(["a"])),
+        ];
+        let mut seed = 11u64;
+        let mut next = |n: usize| {
+            seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+            usize::try_from(seed >> 33).unwrap() % n
+        };
+        for _ in 0..3_000 {
+            let names: Vec<&Value> = (0..next(8)).map(|_| &pool[next(pool.len())]).collect();
+            let index = NameIndex::new(names.iter().map(|v| Some(*v)));
+            for key in &pool {
+                let want = names.iter().rposition(|n| pyval::py_eq(n, key));
+                assert_eq!(index.last(key), want, "{names:?} {key:?}");
+            }
+        }
+    }
 }
 
-/// Controller sempit `Version` (M5 S19, status `Internal(InternalInsert, Load)`): `onload` (`version.py:Version.onload`
-/// 78-99) membuat `html_diffs` hanya untuk perubahan yang lama dan barunya tidak kosong dan salah satunya memuat baris
-/// baru atau lebih dari 80 karakter (`_should_generate_html_diff`); selain itu no-op. Cabang `html_diffs`
-/// (`difflib.HtmlDiff.make_table`) belum di-port.
+/// Narrow `Version` controller (M5 S19, status `Internal(InternalInsert, Load)`): `onload` (`version.py:Version.onload`
+/// 78-99) builds `html_diffs` only for changes whose old and new values are not empty and where one of them contains a
+/// newline or more than 80 characters (`_should_generate_html_diff`); otherwise a no-op. The `html_diffs` branch
+/// (`difflib.HtmlDiff.make_table`) is not ported yet.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct VersionOnload;
 
-/// Pemakaian `Version`: insert internal (`save_version`) dan muat `getdoc` (`onload`).
+/// Uses of `Version`: internal insert (`save_version`) and loading by `getdoc` (`onload`).
 pub const VERSION_USES: &[crate::controller::Use] = &[
     crate::controller::Use::InternalInsert,
     crate::controller::Use::Load,
 ];
 
-/// Event yang diklaim [`VersionOnload`] (manifest Version: hanya `onload`).
+/// Events claimed by [`VersionOnload`] (Version manifest: only `onload`).
 pub const VERSION_EVENTS: &[crate::controller::Event] = &[crate::controller::Event::Onload];
 
-/// `_as_string(value)` (`cstr` atau `""` untuk None) bila panjang dan baris barunya bisa dihitung tanpa `repr`.
+/// `_as_string(value)` (`cstr` or `""` for None) when its length and newlines can be computed without `repr`.
 fn as_string(v: &Json) -> Option<String> {
     match v {
         Json::Null => Some(String::new()),
@@ -597,37 +736,37 @@ fn should_generate_html_diff(old: &str, new: &str) -> bool {
             || new.chars().count() > 80)
 }
 
-/// Badan `Version.onload` untuk nilai `data`: `Ok(())` bila no-op (tanpa `data`, tanpa `changed`, atau tidak ada item
-/// yang butuh diff HTML), `Err(alasan)` bila upstream membuat `html_diffs` atau gagal di Python (JSON tidak sah,
-/// bentuk bukan dict/list).
+/// Body of `Version.onload` for the value `data`: `Ok(())` when it is a no-op (no `data`, no `changed`, or no item
+/// that needs an HTML diff), `Err(reason)` when upstream builds `html_diffs` or fails in Python (invalid JSON,
+/// a shape that is not dict/list).
 pub fn onload_is_noop(data: &Value) -> Result<(), &'static str> {
     if !pyval::truthy(data) {
         return Ok(());
     }
     let Value::Str(text) = data else {
-        return Err("data bukan str");
+        return Err("data is not a str");
     };
     let Ok(parsed) = serde_json::from_str::<Json>(text) else {
-        return Err("data bukan JSON sah");
+        return Err("data is not valid JSON");
     };
     let Json::Object(obj) = parsed else {
-        return Err("data bukan dict");
+        return Err("data is not a dict");
     };
     let changed = match obj.get("changed") {
         None => return Ok(()),
         Some(c) if !karat_core::pystr::truthy(c) => return Ok(()),
         Some(Json::Array(items)) => items,
-        Some(_) => return Err("changed bukan list"),
+        Some(_) => return Err("changed is not a list"),
     };
     for item in changed {
         let Json::Array(parts) = item else {
-            return Err("item changed bukan list");
+            return Err("changed item is not a list");
         };
         if parts.len() < 3 {
             continue;
         }
         let (Some(old), Some(new)) = (as_string(&parts[1]), as_string(&parts[2])) else {
-            return Err("nilai changed list/dict (repr)");
+            return Err("list/dict value in changed (repr)");
         };
         if should_generate_html_diff(&old, &new) {
             return Err("html_diffs");
@@ -650,14 +789,14 @@ impl crate::controller::DocController for VersionOnload {
         Box::pin(async move {
             if ev != crate::controller::Event::Onload {
                 return Err(karat_core::FrappeError::internal(format!(
-                    "VersionOnload tidak mengklaim {}",
+                    "VersionOnload does not claim {}",
                     ev.as_str()
                 )));
             }
             let data = st.doc.get("data").cloned().unwrap_or(Value::Null);
             if let Err(why) = onload_is_noop(&data) {
-                // STUB S-DOC-12: `Version.onload` yang membuat `html_diffs` (`difflib.HtmlDiff.make_table`) atau gagal
-                // di Python (bentuk `data` di luar dict/list).
+                // STUB S-DOC-12: a `Version.onload` that builds `html_diffs` (`difflib.HtmlDiff.make_table`) or fails
+                // in Python (`data` of a shape other than dict/list).
                 return Err(karat_core::FrappeError::not_implemented(format!(
                     "Version.onload ({why})"
                 )));
@@ -672,14 +811,14 @@ mod onload_tests {
     use super::*;
 
     #[test]
-    fn onload_noop_dan_html_diff() {
+    fn onload_noop_and_html_diff() {
         let s = |t: &str| Value::from(t);
         assert!(onload_is_noop(&Value::Null).is_ok());
         assert!(onload_is_noop(&s("")).is_ok());
         assert!(onload_is_noop(&s("{\"added\": []}")).is_ok());
         assert!(onload_is_noop(&s("{\"changed\": []}")).is_ok());
         assert!(onload_is_noop(&s("{\"changed\": [[\"title\", \"a\", \"b\"], [\"x\"]]}")).is_ok());
-        // Kosong di salah satu sisi: tanpa diff walau panjang.
+        // Empty on one side: no diff even when it is long.
         let long = "x".repeat(81);
         assert!(
             onload_is_noop(&s(&format!("{{\"changed\": [[\"t\", \"\", \"{long}\"]]}}"))).is_ok()
@@ -697,7 +836,7 @@ mod onload_tests {
             onload_is_noop(&s("{\"changed\": [[\"t\", \"a\\nb\", \"c\"]]}")),
             Err("html_diffs")
         );
-        // 80 karakter tepat: tanpa diff.
+        // Exactly 80 characters: no diff.
         let eighty = "y".repeat(80);
         assert!(
             onload_is_noop(&s(&format!(

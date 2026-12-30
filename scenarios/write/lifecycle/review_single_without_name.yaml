@@ -1,9 +1,9 @@
-# Temuan review L1e-02 (gelombang 5, K26; skenario end-to-end K32 di M4, fixture v4 F12; FR-DOC-1, FR-API-3): Single
-# yang hanya pernah ditulis `frappe.db.set_single_value` tidak punya baris `name`/`modified` di tabSingles.
-# `model/document.py:Document.__init__` memasang `self.name` = nama yang diminta sebelum `load_from_db`, dan
-# `init_from_dict(get_singles_dict(...))` hanya menimpa key yang ada, jadi dokumen tetap bernama "KT Single V4" dan
-# save tidak jatuh ke insert (`63fa8b4`; sebelumnya hanya uji DB `single_tanpa_baris_name`). Save pertama menulis
-# semua field standar ke tabSingles (`update_single`). `isolation: reset`: menulis Single fixture.
+# Review finding L1e-02 (wave 5, K26; end-to-end scenario K32 in M4, fixture v4 F12; FR-DOC-1, FR-API-3): a Single that
+# was only ever written by `frappe.db.set_single_value` has no `name`/`modified` row in tabSingles.
+# `model/document.py:Document.__init__` sets `self.name` = the requested name before `load_from_db`, and
+# `init_from_dict(get_singles_dict(...))` only overwrites existing keys, so the document is still named "KT Single V4"
+# and the save does not fall to insert (`63fa8b4`; before this only the DB test `single_without_name_row`). The first
+# save writes all standard fields to tabSingles (`update_single`). `isolation: reset`: writes a fixture Single.
 name: write/lifecycle/review_single_without_name
 as: Administrator
 milestone: M4
@@ -11,7 +11,7 @@ isolation: reset
 vars:
   t: "e2e-${uniq}-rswn"
 steps:
-  - name: getdoc Single tanpa baris name
+  - name: getdoc Single without a name row
     request:
       method: GET
       path: /api/method/frappe.desk.form.load.getdoc
@@ -22,7 +22,7 @@ steps:
     request: { method: GET, path: "/api/resource/KT Single V4/KT Single V4" }
     expect_same: [status, body]
 
-  - name: savedocs Save (dokumen dari getdoc tanpa modified)
+  - name: savedocs Save (document from getdoc without modified)
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -33,7 +33,7 @@ steps:
     db_check:
       - { table: tabSingles, where: "doctype = 'KT Single V4' and field not in ('creation', 'modified')", columns: [doctype, field, value] }
 
-  - name: set_value sesudah save
+  - name: set_value after the save
     request:
       method: POST
       path: /api/method/frappe.client.set_value

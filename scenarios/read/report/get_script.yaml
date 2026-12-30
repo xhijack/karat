@@ -1,0 +1,110 @@
+# FR-DESK-12 (S13, M6): `desk/query_report.py:get_script`: the files `<module>/report/<scrub>/<scrub>.js` and `.html`
+# plus `//# sourceURL`, the default `frappe.query_reports["<requested name>"]={}` when there is no file and `javascript`
+# is empty, `filters` from the Report Filter rows, `html_format` None without an .html file, report permission
+# (`get_report_doc`). Only files and documents are read, so it also holds for reports whose `run` is D-4 (S-DESK-12).
+name: read/report/get_script
+as: Administrator
+milestone: M6
+headers:
+  Accept: application/json
+steps:
+  - name: Permitted Documents For User (.js file)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.query_report.get_script
+      query: { report_name: Permitted Documents For User }
+    expect_same: [status, headers.content-type, body]
+    tolerance: { body.message.execution_time: 15 }
+  - name: ToDo through POST
+    request:
+      method: POST
+      path: /api/method/frappe.desk.query_report.get_script
+      form: { report_name: ToDo }
+    expect_same: [status, body]
+    tolerance: { body.message.execution_time: 15 }
+  - name: User Doctype Permissions
+    request:
+      method: GET
+      path: /api/method/frappe.desk.query_report.get_script
+      query: { report_name: User Doctype Permissions }
+    expect_same: [status, body]
+  - name: Database Storage Usage By Tables
+    request:
+      method: GET
+      path: /api/method/frappe.desk.query_report.get_script
+      query: { report_name: Database Storage Usage By Tables }
+    expect_same: [status, body]
+  - name: Addresses And Contacts (module Contacts)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.query_report.get_script
+      query: { report_name: Addresses And Contacts }
+    expect_same: [status, body]
+  - name: Website Analytics (module Website)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.query_report.get_script
+      query: { report_name: Website Analytics }
+    expect_same: [status, body]
+  - name: Audit System Hooks
+    request:
+      method: GET
+      path: /api/method/frappe.desk.query_report.get_script
+      query: { report_name: Audit System Hooks }
+    expect_same: [status, body]
+  - name: Prepared Report Analytics
+    request:
+      method: GET
+      path: /api/method/frappe.desk.query_report.get_script
+      query: { report_name: Prepared Report Analytics }
+    expect_same: [status, body]
+  - name: Report Builder without a file (default)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.query_report.get_script
+      query: { report_name: kt4-report-admin }
+    expect_same: [status, body]
+  - name: v2
+    request:
+      method: GET
+      path: /api/v2/method/frappe.desk.query_report.get_script
+      query: { report_name: kt4-report-norole }
+    expect_same: [status, body]
+  - name: KT User may open a report with role KT User
+    request:
+      method: GET
+      path: /api/method/frappe.desk.query_report.get_script
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "" }
+      query: { report_name: kt4-report-admin }
+    expect_same: [status, body]
+  - name: KT User without the report role
+    request:
+      method: GET
+      path: /api/method/frappe.desk.query_report.get_script
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "" }
+      query: { report_name: ToDo }
+    expect_same: [status, error_shape, body]
+  - name: report does not exist
+    request:
+      method: GET
+      path: /api/method/frappe.desk.query_report.get_script
+      query: { report_name: Tidak Ada }
+    expect_same: [status, error_shape, body]
+  - name: empty report_name
+    request:
+      method: GET
+      path: /api/method/frappe.desk.query_report.get_script
+      query: { report_name: "" }
+    expect_same: [status, error_shape, body]
+  - name: without report_name
+    request:
+      method: GET
+      path: /api/method/frappe.desk.query_report.get_script
+    expect_same: [status, error_shape, body]
+  - name: Guest
+    request:
+      method: GET
+      path: /api/method/frappe.desk.query_report.get_script
+      headers: { Cookie: "" }
+      query: { report_name: ToDo }
+    expect_same: [status, error_shape, body]

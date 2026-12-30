@@ -1,6 +1,6 @@
 [package]
 name = "karat-meta"
-description = "Memuat dan meng-cache meta efektif, invalidasi lintas proses"
+description = "Loads and caches the effective meta, invalidation across processes"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -22,7 +22,8 @@ thiserror.workspace = true
 time.workspace = true
 
 [dev-dependencies]
-# Uji integrasi memasang `karat_perm::Bridge` (kanban dan `masked_fields` form meta lewat `PermBridge`, M2-D7);
-# siklus dev-dependency diizinkan Cargo.
+# The integration tests install `karat_perm::Bridge` (kanban and `masked_fields` of the form meta through `PermBridge`,
+# M2-D7); Cargo allows dev-dependency cycles.
 karat-perm = { path = "../karat-perm" }
+karat-upstream = { path = "../karat-upstream" }
 tokio.workspace = true

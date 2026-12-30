@@ -1,21 +1,21 @@
-# Pemrosesan gambar saat simpan File (FR-API-7, U5 a, DEV-35; review G2 C-1 dan C-4).
-# - `core/doctype/file/file.py: File.save_file` (922-930) memanggil `utils/image.py: strip_exif_data` bila tipe dari
-#   NAMA berkas `image/jpeg` dan `strip_exif_metadata_from_uploaded_images` (fixture 1). `Image.open` mengenali format
-#   dari ISI, menjalankan `_decompression_bomb_check` (> 2 * `MAX_IMAGE_PIXELS` = 178.956.970 piksel ->
-#   `PIL.Image.DecompressionBombError` 500, sebelum piksel didekode), lalu tanpa EXIF (`getexif()` kosong) isi
-#   dikembalikan apa adanya; isi yang bukan gambar -> `PIL.UnidentifiedImageError` 500.
-# - Berkas uji reviewer G2 (`m4-review-g2/C`): JPEG 670 byte ber-EXIF (Orientation 6) dengan SOF ditambal ke
-#   13500x13500 (182.250.000 piksel), PNG 8x8 dan WebP tanpa EXIF (PIL 13 oracle: `ok unchanged`).
-# - Review G3 B-5 (G4): PNG 8x8 grayscale 16-bit dengan chunk eXIf (Orientation 6) bernama `.jpg`: PIL membukanya
-#   sebagai mode `I;16`, `ImageOps.exif_transpose` mempertahankan mode, lalu `JpegImagePlugin._save` gagal
-#   `OSError: cannot write mode I;16 as JPEG` (500) sebelum File disimpan.
-# - `upload_file` (handler.py 132-241) menghapus `.temp-<nama>` sebelum `save()`, jadi langkah gagal tidak
-#   meninggalkan berkas. Oracle hidup (M4-D4 b, d): berkas `e2e-${uniq}-*` tanpa dokumen, dihapus di akhir.
+# Image processing when a File is saved (FR-API-7, U5 a, DEV-35; review G2 C-1 and C-4).
+# - `core/doctype/file/file.py: File.save_file` (922-930) calls `utils/image.py: strip_exif_data` when the type from the
+#   file NAME is `image/jpeg` and `strip_exif_metadata_from_uploaded_images` (fixture 1). `Image.open` recognises the
+#   format from the CONTENT, runs `_decompression_bomb_check` (> 2 * `MAX_IMAGE_PIXELS` = 178,956,970 pixels ->
+#   `PIL.Image.DecompressionBombError` 500, before the pixels are decoded), then without EXIF (empty `getexif()`) the
+#   content is returned as it is; content that is not an image -> `PIL.UnidentifiedImageError` 500.
+# - Test files of the G2 reviewer (`m4-review-g2/C`): a JPEG of 670 bytes with EXIF (Orientation 6) whose SOF is patched
+#   to 13500x13500 (182,250,000 pixels), an 8x8 PNG and WebP without EXIF (PIL 13 of the oracle: `ok unchanged`).
+# - Review G3 B-5 (G4): an 8x8 16-bit grayscale PNG with an eXIf chunk (Orientation 6) named `.jpg`: PIL opens it
+#   as mode `I;16`, `ImageOps.exif_transpose` keeps the mode, then `JpegImagePlugin._save` fails with
+#   `OSError: cannot write mode I;16 as JPEG` (500) before the File is stored.
+# - `upload_file` (handler.py 132-241) deletes `.temp-<name>` before `save()`, so a failed step leaves no
+#   file behind. Live oracle (M4-D4 b, d): files `e2e-${uniq}-*` without a document, deleted at the end.
 name: write/file/image_strip_exif
 as: Administrator
 milestone: M4
 steps:
-  - name: JPEG bom dekompresi ditolak sebelum dekode
+  - name: JPEG decompression bomb rejected before decoding
     request:
       method: POST
       path: /api/method/upload_file
@@ -30,7 +30,7 @@ steps:
       - { path: "public/files/e2e-${uniq}-bom.jpg", absent: true }
       - { path: "public/files/.temp-e2e-${uniq}-bom.jpg", absent: true }
 
-  - name: teks bernama .jpg UnidentifiedImageError
+  - name: text named .jpg UnidentifiedImageError
     request:
       method: POST
       path: /api/method/upload_file
@@ -42,7 +42,7 @@ steps:
       - { path: "public/files/e2e-${uniq}-teks.jpg", absent: true }
       - { path: "public/files/.temp-e2e-${uniq}-teks.jpg", absent: true }
 
-  - name: PNG gray 16-bit ber-EXIF bernama .jpg OSError
+  - name: 16-bit gray PNG with EXIF named .jpg OSError
     request:
       method: POST
       path: /api/method/upload_file
@@ -57,7 +57,7 @@ steps:
       - { path: "public/files/e2e-${uniq}-gray16.jpg", absent: true }
       - { path: "public/files/.temp-e2e-${uniq}-gray16.jpg", absent: true }
 
-  - name: PNG bernama .jpg disimpan apa adanya
+  - name: PNG named .jpg is saved as is
     request:
       method: POST
       path: /api/method/upload_file
@@ -74,7 +74,7 @@ steps:
     fs_check:
       - { path: "public/files/${pdisk}" }
 
-  - name: WebP bernama .jpg disimpan apa adanya
+  - name: WebP named .jpg is saved as is
     request:
       method: POST
       path: /api/method/upload_file
@@ -91,13 +91,13 @@ steps:
     fs_check:
       - { path: "public/files/${wdisk}" }
 
-  - name: hapus PNG
+  - name: delete the PNG
     request: { method: DELETE, path: "/api/resource/File/${p}" }
     expect_same: [status, body]
     fs_check:
       - { path: "public/files/${pdisk}", absent: true }
 
-  - name: hapus WebP
+  - name: delete the WebP
     request: { method: DELETE, path: "/api/resource/File/${w}" }
     expect_same: [status, body]
     fs_check:

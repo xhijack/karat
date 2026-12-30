@@ -1,5 +1,5 @@
-# Website User lewat REST dan frappe.client: hanya dokumen share everyone (Engine share OR), User sendiri lewat
-# DocShare (has_permission), DocType lain 403.
+# Website User through REST and frappe.client: only documents shared with everyone (Engine share OR), the own User
+# through a DocShare (has_permission), other DocTypes 403.
 name: read/perm/website_rest
 as: user_website@example.com
 milestone: M2
@@ -32,7 +32,7 @@ steps:
       path: /api/resource/KT Owned/kto-admin-1
     expect_same: [status, body]
 
-  - name: has_permission User sendiri
+  - name: has_permission own User
     request:
       method: GET
       path: /api/method/frappe.client.has_permission

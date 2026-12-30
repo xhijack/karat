@@ -14,14 +14,14 @@ steps:
       query: { doctype: KT Simple, with_parent: "1", _: "1796610075657" }
     expect_same: [status, headers.content-type, headers.cache-control, body, raw]
 
-  - name: KT Simple tanpa with_parent
+  - name: KT Simple without with_parent
     request:
       method: GET
       path: /api/method/frappe.desk.form.load.getdoctype
       query: { doctype: KT Simple }
     expect_same: [status, body, raw]
 
-  - name: DocType tidak ada 404
+  - name: DocType does not exist 404
     request:
       method: GET
       path: /api/method/frappe.desk.form.load.getdoctype

@@ -1,32 +1,33 @@
-//! Pemanggilan biner client MariaDB untuk `karat backup`/`restore`/`partial-restore` (D-CLI-1, U6 a, M5-D15; cli.md
-//! 2.1 butir 4, 2.2 butir 5).
+//! Calls to the MariaDB client binaries for `karat backup`/`restore`/`partial-restore` (D-CLI-1, U6 a, M5-D15; cli.md
+//! 2.1 item 4, 2.2 item 5).
 //!
-//! - Resolusi biner seperti `shutil.which` (`frappe/database/__init__.py:get_command`): `mariadb-dump` lalu
-//!   `mysqldump` untuk dump, `mariadb` lalu `mysql` untuk client; nama untuk pesan galat tetap `mariadb-dump`/`mariadb`.
-//! - Argumen [`get_command_args`] = bentuk upstream `get_command` (`--user`, `--socket` atau `--host`/`--port` hanya
-//!   bila keduanya terisi, `--password`, lalu `--single-transaction --quick --lock-tables=false` untuk dump atau
-//!   `--pager=less -SFX --safe-updates --no-auto-rehash` untuk client, nama DB, `extra`).
-//! - DEV-51: password tidak pernah masuk argv (upstream `--password=<p>` terlihat di `ps`). [`DefaultsFile`] menulis
-//!   berkas opsi sementara mode 0600 di direktori pribadi baru 0700 di bawah direktori sementara sistem (G3E-3; dihapus
-//!   saat drop dan saat SIGINT/SIGTERM/SIGHUP lewat [`crate::signals`]) dan argv nyata ([`ClientCommand::argv`]) =
-//!   `--defaults-file=<berkas>` (wajib opsi pertama) + argumen upstream tanpa `--password=`. Berkas itu meng-`!include`
-//!   berkas opsi bawaan client (`/etc/my.cnf`, `/etc/mysql/my.cnf`, `$MYSQL_HOME/my.cnf`, `~/.my.cnf`, yang ada) lalu
-//!   menaruh password di akhir untuk semua grup client, jadi password menang atas `password=` di `~/.my.cnf` seperti
-//!   `--password=` argv upstream (`--defaults-extra-file` dibaca sebelum `~/.my.cnf`, sehingga password di sana akan
-//!   menimpanya) dan opsi client global lain tetap berlaku. Nilai password dikutip ganda dengan escape `\`, `"`, dan
-//!   baris baru ([`defaults_content`], G3E-1), jadi `#`, `'`, dan `"` sampai ke client utuh seperti argv upstream.
-//!   Keluaran `--verbose` tetap bentuk upstream dengan password diganti `**********` ([`ClientCommand::display`],
-//!   `backups.py:take_dump` 501-502).
-//! - Semua child (client, dump) dijalankan lewat [`crate::signals`] supaya sinyal mematikannya sebelum berkas opsi
-//!   dihapus.
-//! - SQL root dan SQL site (`setup_database`, cek tabel, tabel bantu) dijalankan lewat biner client yang sama dengan
-//!   SQL di stdin ([`run_sql`]), jadi `CREATE USER ... IDENTIFIED BY` juga tidak terlihat di argv.
+//! - Binaries are resolved like `shutil.which` (`frappe/database/__init__.py:get_command`): `mariadb-dump` and then
+//!   `mysqldump` for the dump, `mariadb` and then `mysql` for the client; the name in error messages stays
+//!   `mariadb-dump`/`mariadb`.
+//! - The arguments [`get_command_args`] = the form of upstream's `get_command` (`--user`, `--socket` or
+//!   `--host`/`--port` only if both are set, `--password`, then `--single-transaction --quick --lock-tables=false` for
+//!   the dump or `--pager=less -SFX --safe-updates --no-auto-rehash` for the client, the DB name, `extra`).
+//! - DEV-51: the password never goes into argv (upstream's `--password=<p>` is visible in `ps`). [`DefaultsFile`]
+//!   writes a temporary option file with mode 0600 in a new private 0700 directory below the system temporary directory
+//!   (G3E-3; deleted on drop and on SIGINT/SIGTERM/SIGHUP through [`crate::signals`]) and the real argv
+//!   ([`ClientCommand::argv`]) = `--defaults-file=<file>` (must be the first option) + the upstream arguments without
+//!   `--password=`. That file `!include`s the client's default option files (`/etc/my.cnf`, `/etc/mysql/my.cnf`,
+//!   `$MYSQL_HOME/my.cnf`, `~/.my.cnf`, those that exist) and then puts the password at the end for all client groups,
+//!   so the password wins over `password=` in `~/.my.cnf` like upstream's `--password=` argv (`--defaults-extra-file`
+//!   is read before `~/.my.cnf`, so a password there would override it) and other global client options still apply.
+//!   The password value is double-quoted with escapes for `\`, `"`, and newline ([`defaults_content`], G3E-1), so `#`,
+//!   `'`, and `"` reach the client intact as with the upstream argv. The `--verbose` output keeps the upstream form
+//!   with the password replaced by `**********` ([`ClientCommand::display`], `backups.py:take_dump` 501-502).
+//! - All children (client, dump) run through [`crate::signals`] so that a signal kills them before the option file is
+//!   deleted.
+//! - Root SQL and site SQL (`setup_database`, table checks, helper tables) run through the same client binary with the
+//!   SQL on stdin ([`run_sql`]), so `CREATE USER ... IDENTIFIED BY` is not visible in argv either.
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-/// Galat pemanggilan biner client.
+/// Error of calling a client binary.
 #[derive(Debug)]
 pub enum MariaDbError {
     /// `frappe.ExecutableNotFound` (`"{} not found in PATH! This is required to take a backup."`).
@@ -68,7 +69,7 @@ impl MariaDbError {
     }
 }
 
-/// `shutil.which(name)`: berkas yang bisa dieksekusi pertama di `PATH`.
+/// `shutil.which(name)`: the first executable file in `PATH`.
 pub fn which(name: &str) -> Option<PathBuf> {
     use std::os::unix::fs::PermissionsExt;
     let path = std::env::var_os("PATH")?;
@@ -81,17 +82,17 @@ pub fn which(name: &str) -> Option<PathBuf> {
         })
 }
 
-/// Jenis biner client (`get_command(dump=...)`).
+/// Kind of client binary (`get_command(dump=...)`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tool {
-    /// `mariadb-dump` atau `mysqldump`.
+    /// `mariadb-dump` or `mysqldump`.
     Dump,
-    /// `mariadb` atau `mysql`.
+    /// `mariadb` or `mysql`.
     Client,
 }
 
 impl Tool {
-    /// `bin_name` untuk pesan galat.
+    /// The `bin_name` for error messages.
     pub fn name(self) -> &'static str {
         match self {
             Tool::Dump => "mariadb-dump",
@@ -108,7 +109,7 @@ impl Tool {
     }
 }
 
-/// Parameter koneksi (`frappe.conf.db_socket/db_host/db_port`, user dan password pemanggil).
+/// Connection parameters (`frappe.conf.db_socket/db_host/db_port`, user and password from the caller).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct DbParams {
     pub user: String,
@@ -119,7 +120,7 @@ pub struct DbParams {
 }
 
 impl DbParams {
-    /// Parameter site dari config gabungan (`frappe.conf.db_user` jatuh ke `db_name` seperti v16).
+    /// Site parameters from the merged config (`frappe.conf.db_user` falls back to `db_name` as in v16).
     pub fn for_site(conf: &karat_core::config::SiteConfig) -> DbParams {
         let user = conf
             .db_user()
@@ -133,7 +134,7 @@ impl DbParams {
         }
     }
 
-    /// Hanya alamat server dari config (untuk koneksi root `get_root_connection`).
+    /// Only the server address from the config (for the root connection `get_root_connection`).
     pub fn server(conf: &karat_core::config::SiteConfig) -> DbParams {
         DbParams {
             user: String::new(),
@@ -148,7 +149,7 @@ impl DbParams {
     }
 }
 
-/// `get_command(...)` MariaDB: argumen bentuk upstream (termasuk `--password=`), tanpa nama biner.
+/// `get_command(...)` for MariaDB: arguments in the upstream form (including `--password=`), without the binary name.
 pub fn get_command_args(p: &DbParams, db_name: &str, extra: &[String], tool: Tool) -> Vec<String> {
     let mut command = vec![format!("--user={}", p.user)];
     match (&p.socket, &p.host, &p.port) {
@@ -175,8 +176,8 @@ pub fn get_command_args(p: &DbParams, db_name: &str, extra: &[String], tool: Too
     command
 }
 
-/// `shlex.quote(s)` Python: kosong -> `''`; tanpa karakter di luar `[A-Za-z0-9_@%+=:,./-]` apa adanya; selain itu
-/// dikutip tunggal dengan `'` menjadi `'"'"'`.
+/// Python's `shlex.quote(s)`: empty -> `''`; without characters outside `[A-Za-z0-9_@%+=:,./-]` as is; otherwise in
+/// single quotes with `'` as `'"'"'`.
 pub fn shlex_quote(s: &str) -> String {
     if s.is_empty() {
         return "''".to_owned();
@@ -198,15 +199,15 @@ pub fn shlex_join(args: &[String]) -> String {
         .join(" ")
 }
 
-/// Berkas opsi sementara untuk `--defaults-file` (DEV-51): `<TMPDIR>/karat-my-<acak>/my.cnf`, direktori 0700 dan
-/// berkas 0600, keduanya dibuat eksklusif; dihapus saat drop atau saat sinyal ([`crate::signals::guarded`], G3E-3).
+/// Temporary option file for `--defaults-file` (DEV-51): `<TMPDIR>/karat-my-<random>/my.cnf`, a 0700 directory and a
+/// 0600 file, both created exclusively; deleted on drop or on a signal ([`crate::signals::guarded`], G3E-3).
 #[derive(Debug)]
 pub struct DefaultsFile {
     path: PathBuf,
     _guard: crate::signals::Guard,
 }
 
-/// Grup berkas opsi yang dibaca `mariadb`/`mysql` dan `mariadb-dump`/`mysqldump`.
+/// Option file groups that `mariadb`/`mysql` and `mariadb-dump`/`mysqldump` read.
 const CLIENT_GROUPS: [&str; 7] = [
     "client",
     "client-mariadb",
@@ -217,7 +218,7 @@ const CLIENT_GROUPS: [&str; 7] = [
     "mariadb-dump",
 ];
 
-/// Berkas opsi bawaan client MariaDB di Linux (urutan baca client) yang ada.
+/// The existing default option files of the MariaDB client on Linux (in the client's read order).
 fn default_option_files() -> Vec<PathBuf> {
     let mut files = vec![
         PathBuf::from("/etc/my.cnf"),
@@ -232,10 +233,10 @@ fn default_option_files() -> Vec<PathBuf> {
     files.into_iter().filter(|p| p.is_file()).collect()
 }
 
-/// Isi berkas opsi: `!include` berkas bawaan, lalu `password="<p>"` di setiap grup client. Escape mengikuti parser
-/// berkas opsi MariaDB (`mysys/my_default.c`: `remove_end_comment` menganggap `"` tanpa `\` sebagai penutup kutip,
-/// sehingga `#` sesudahnya menjadi komentar; nilai berkutip dibuka dengan `\\`, `\"`, `\n`, `\r`, `\t`): `\` lebih
-/// dulu, lalu `"` (G3E-1) dan baris baru. `'` di dalam kutip ganda tidak perlu di-escape.
+/// Option file content: `!include` of the default files, then `password="<p>"` in every client group. The escapes
+/// follow MariaDB's option file parser (`mysys/my_default.c`: `remove_end_comment` treats a `"` without `\` as the
+/// closing quote, so a `#` after it becomes a comment; a quoted value is decoded with `\\`, `\"`, `\n`, `\r`, `\t`):
+/// `\` first, then `"` (G3E-1) and newline. `'` inside double quotes needs no escape.
 pub fn defaults_content(includes: &[PathBuf], password: &str) -> String {
     let escaped = password
         .replace('\\', "\\\\")
@@ -253,7 +254,8 @@ pub fn defaults_content(includes: &[PathBuf], password: &str) -> String {
     out
 }
 
-/// Buat `dir` (0700, gagal bila sudah ada) lalu `path` (0600, `create_new`) berisi `content`; pada galat sisa dihapus.
+/// Creates `dir` (0700, fails if it exists) and then `path` (0600, `create_new`) with `content`; leftovers are deleted
+/// on error.
 fn write_private(dir: &Path, path: &Path, content: &str) -> Result<(), MariaDbError> {
     use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
     std::fs::DirBuilder::new()
@@ -275,7 +277,7 @@ fn write_private(dir: &Path, path: &Path, content: &str) -> Result<(), MariaDbEr
 }
 
 impl DefaultsFile {
-    /// Tulis berkas opsi ([`defaults_content`]) di direktori pribadi baru di bawah `std::env::temp_dir()`.
+    /// Writes the option file ([`defaults_content`]) in a new private directory below `std::env::temp_dir()`.
     pub fn create(password: &str) -> Result<DefaultsFile, MariaDbError> {
         let name = karat_core::random::generate_hash(16)
             .map_err(|e| MariaDbError::io("defaults-file", std::io::Error::other(e)))?;
@@ -301,19 +303,19 @@ impl DefaultsFile {
     }
 }
 
-/// Perintah client siap jalan: biner, argumen upstream, dan berkas kredensial.
+/// A client command ready to run: binary, upstream arguments, and credentials file.
 #[derive(Debug)]
 pub struct ClientCommand {
     pub bin: PathBuf,
-    /// Argumen bentuk upstream (dengan `--password=`), hanya untuk tampilan bertopeng.
+    /// Arguments in the upstream form (with `--password=`), only for the masked display.
     pub upstream_args: Vec<String>,
     password: Option<String>,
     defaults: Option<DefaultsFile>,
 }
 
 impl ClientCommand {
-    /// Resolusi biner dan berkas kredensial ([`DefaultsFile`]). Biner tidak ada -> [`MariaDbError::NotFound`] dengan
-    /// pesan `ExecutableNotFound` upstream (`purpose` = `take a backup`/`restore the database`).
+    /// Resolves the binary and the credentials file ([`DefaultsFile`]). Binary missing -> [`MariaDbError::NotFound`]
+    /// with the upstream `ExecutableNotFound` message (`purpose` = `take a backup`/`restore the database`).
     pub fn new(
         tool: Tool,
         p: &DbParams,
@@ -340,29 +342,46 @@ impl ClientCommand {
         })
     }
 
-    /// argv nyata: `--defaults-file=<berkas>` lalu argumen upstream tanpa `--password=`.
+    /// The real argv: `--defaults-file=<file>` and then the upstream arguments without the `--password=` made by
+    /// [`get_command_args`]. A `--password=` of the user in the extra arguments is still passed on, and wins as
+    /// upstream.
     pub fn argv(&self) -> Vec<String> {
         let mut out = Vec::with_capacity(self.upstream_args.len() + 1);
         if let Some(d) = &self.defaults {
             out.push(format!("--defaults-file={}", d.path().display()));
         }
+        let own = self.password.as_deref().and_then(|pw| {
+            let arg = format!("--password={pw}");
+            // The first one: extra arguments always come at the end.
+            self.upstream_args.iter().position(|a| *a == arg)
+        });
         out.extend(
             self.upstream_args
                 .iter()
-                .filter(|a| !a.starts_with("--password="))
-                .cloned(),
+                .enumerate()
+                .filter(|(i, _)| Some(*i) != own)
+                .map(|(_, a)| a.clone()),
         );
         out
     }
 
-    /// `<bin> <shlex.join(args)>` dengan `shlex.quote(password)` diganti `**********` (bentuk cetak upstream).
+    /// `<bin> <shlex.join(args)>` with `shlex.quote(password)` replaced by `**********` (the upstream print form), and
+    /// also the user's password in the extra arguments.
     pub fn display(&self) -> String {
-        let text = format!("{} {}", self.bin.display(), shlex_join(&self.upstream_args));
+        let args: Vec<String> = self
+            .upstream_args
+            .iter()
+            .map(|a| {
+                password_option(a).map_or_else(|| shlex_quote(a), |opt| format!("{opt}{MASK}"))
+            })
+            .collect();
+        let text = format!("{} {}", self.bin.display(), args.join(" "));
         mask(&text, self.password.as_deref())
     }
 
-    /// `std::process::Command` siap spawn lewat [`crate::signals::spawn`] (stdin/stdout/stderr diatur pemanggil).
-    /// `low_priority` = `nice 10` (`execute_in_shell(low_priority=True)` -> `os.nice(10)`), lewat biner `nice` bila ada.
+    /// A `std::process::Command` ready to spawn through [`crate::signals::spawn`] (the caller sets
+    /// stdin/stdout/stderr). `low_priority` = `nice 10` (`execute_in_shell(low_priority=True)` -> `os.nice(10)`),
+    /// through the `nice` binary if it exists.
     pub fn command(&self, low_priority: bool) -> Command {
         let mut cmd = match which("nice").filter(|_| low_priority) {
             Some(nice) => {
@@ -377,21 +396,35 @@ impl ClientCommand {
     }
 }
 
-/// `command.replace(shlex.quote(password), "*" * 10)`. Password yang butuh kutip shell membuat upstream gagal menopeng
-/// (`shlex.join` mengutip seluruh `--password=...`, bukan password saja) dan password tercetak; Karat juga mengganti
-/// password mentah (DEV-51).
+/// Replacement of a password in the display.
+const MASK: &str = "**********";
+
+/// The part before the password if `arg` is a client password option with a value: `--password=x` (also
+/// `--loose-password=x` and its abbreviations) or `-px`.
+fn password_option(arg: &str) -> Option<&str> {
+    let head = match arg.strip_prefix("--") {
+        Some(long) => {
+            let name = long.split_once('=')?.0;
+            name.contains("pass").then_some(name.len() + 3)?
+        }
+        None => arg.starts_with("-p").then_some(2)?,
+    };
+    (arg.len() > head).then(|| &arg[..head])
+}
+
+/// `command.replace(shlex.quote(password), "*" * 10)`. A password that needs shell quotes makes upstream fail to mask
+/// it (`shlex.join` quotes the whole `--password=...`, not only the password) and the password is printed; Karat also
+/// replaces the raw password (DEV-51).
 pub fn mask(text: &str, password: Option<&str>) -> String {
     match password.filter(|p| !p.is_empty()) {
-        Some(pw) => text
-            .replace(&shlex_quote(pw), "**********")
-            .replace(pw, "**********"),
+        Some(pw) => text.replace(&shlex_quote(pw), MASK).replace(pw, MASK),
         None => text.to_owned(),
     }
 }
 
-/// Jalankan `sql` lewat stdin biner client (`--batch --skip-column-names`, tanpa `--safe-updates`), kembalikan
-/// stdout. Dipakai untuk SQL root (`DbManager`: `select user()`, `CREATE USER`, `DROP/CREATE DATABASE`, `GRANT`) dan
-/// SQL site kecil sesudah impor. Child terdaftar di [`crate::signals`].
+/// Runs `sql` through the stdin of the client binary (`--batch --skip-column-names`, without `--safe-updates`) and
+/// returns stdout. Used for root SQL (`DbManager`: `select user()`, `CREATE USER`, `DROP/CREATE DATABASE`, `GRANT`) and
+/// small site SQL after an import. The child is registered in [`crate::signals`].
 pub fn run_sql(p: &DbParams, db_name: Option<&str>, sql: &str) -> Result<String, MariaDbError> {
     let bin = Tool::Client.resolve().ok_or_else(|| {
         MariaDbError::NotFound(
@@ -435,10 +468,8 @@ pub fn run_sql(p: &DbParams, db_name: Option<&str>, sql: &str) -> Result<String,
     Ok(String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
-/// Literal string SQL bergaya `'...'` (escape `\` dan `'`), untuk SQL yang dikirim lewat stdin client.
-pub fn sql_str(s: &str) -> String {
-    format!("'{}'", s.replace('\\', "\\\\").replace('\'', "\\'"))
-}
+/// An SQL string literal for SQL that is sent through the client's stdin.
+pub use karat_db::manager::sql_str;
 
 #[cfg(test)]
 mod tests {
@@ -455,10 +486,10 @@ mod tests {
         }
     }
 
-    /// Bentuk `get_command` upstream (cli.md 3.1): urutan argumen, `--host`/`--port` hanya bila keduanya ada,
-    /// socket didahulukan, `extra` sesudah nama DB.
+    /// The form of upstream's `get_command` (cli.md 3.1): argument order, `--host`/`--port` only if both are present,
+    /// the socket comes first, `extra` after the DB name.
     #[test]
-    fn argumen_get_command() {
+    fn get_command_arguments() {
         let args = get_command_args(&params(), "_3e18", &["tabKT Simple".into()], Tool::Dump);
         assert_eq!(
             args,
@@ -496,7 +527,7 @@ mod tests {
     }
 
     #[test]
-    fn shlex_seperti_python() {
+    fn shlex_matches_python() {
         assert_eq!(shlex_quote(""), "''");
         assert_eq!(shlex_quote("tabToDo"), "tabToDo");
         assert_eq!(shlex_quote("--lock-tables=false"), "--lock-tables=false");
@@ -509,16 +540,81 @@ mod tests {
         );
     }
 
-    /// DEV-51: argv tanpa password, `--defaults-file` pertama, berkas 0600 di direktori pribadi 0700 di bawah
-    /// direktori sementara (G3E-3) berisi password ter-escape (G3E-1); berkas dan direktori terhapus saat drop;
-    /// tampilan verbose bentuk upstream bertopeng.
+    /// Extra arguments of `db-console` reach the client intact, also a `--password=` of the user (upstream
+    /// `command.extend(extra)`); only the one Karat makes moves to the option file. `display` masks both.
     #[test]
-    fn kredensial_tidak_di_argv() {
+    fn user_password_is_forwarded() {
+        let own = |password: Option<&str>, extra: &[&str]| {
+            let extra: Vec<String> = extra.iter().map(|a| (*a).to_owned()).collect();
+            let p = DbParams {
+                password: password.map(str::to_owned),
+                ..params()
+            };
+            ClientCommand {
+                bin: "mariadb".into(),
+                upstream_args: get_command_args(&p, "_3e18", &extra, Tool::Client),
+                password: p.password,
+                defaults: None,
+            }
+        };
+        let extra = ["--user=root", "--password=rootpw", "-e", "select 1"];
+        let cmd = own(Some("s3cr$t"), &extra);
+        let argv = cmd.argv();
+        assert!(
+            argv.ends_with(
+                &["_3e18".to_owned()]
+                    .into_iter()
+                    .chain(extra.map(str::to_owned))
+                    .collect::<Vec<_>>()
+            )
+        );
+        assert!(!argv.iter().any(|a| a.contains("s3cr$t")), "{argv:?}");
+        let shown = cmd.display();
+        assert!(
+            !shown.contains("rootpw") && !shown.contains("s3cr"),
+            "{shown}"
+        );
+        assert!(
+            shown.ends_with("_3e18 --user=root --password=********** -e 'select 1'"),
+            "{shown}"
+        );
+
+        // The user's password equals the site password: only one is dropped.
+        let argv = own(Some("sama"), &["--password=sama"]).argv();
+        assert_eq!(argv.last().map(String::as_str), Some("--password=sama"));
+        assert_eq!(
+            argv.iter().filter(|a| a.starts_with("--password=")).count(),
+            1
+        );
+        // A site without a password: nothing is dropped.
+        let argv = own(None, &["--password=x"]).argv();
+        assert_eq!(argv.last().map(String::as_str), Some("--password=x"));
+
+        for (arg, head) in [
+            ("--password=x", Some("--password=")),
+            ("--loose-password=x", Some("--loose-password=")),
+            ("--password=", None),
+            ("--password", None),
+            ("-px", Some("-p")),
+            ("-p", None),
+            ("--pager=less", None),
+            ("--port=1", None),
+            ("select 1", None),
+        ] {
+            assert_eq!(password_option(arg), head, "{arg}");
+        }
+    }
+
+    /// DEV-51: argv without the password, `--defaults-file` first, a 0600 file in a private 0700 directory below
+    /// the temporary directory (G3E-3) with the escaped password (G3E-1); the file and directory are deleted on drop;
+    /// the verbose display has the masked upstream form.
+    #[test]
+    fn credentials_not_in_argv() {
         use std::os::unix::fs::PermissionsExt;
         let mut p = params();
         p.password = Some("pw\"a\\b".into());
         let Ok(cmd) = ClientCommand::new(Tool::Dump, &p, "_3e18", &[], "take a backup") else {
-            // Biner client tidak ada di mesin uji: hanya bagian murni yang diuji.
+            // The client binary is not on the test machine: only the pure part is tested.
             return;
         };
         let argv = cmd.argv();
@@ -553,11 +649,11 @@ mod tests {
         assert!(!dir.exists());
     }
 
-    /// Password yang dibaca client dari berkas opsi = password asli (G3E-1), termasuk `"` diikuti `#` (sebelumnya
-    /// terpotong menjadi komentar), `'#`, backslash, dan spasi di tepi. Dibandingkan dengan `my_print_defaults` (parser
-    /// berkas opsi client yang sama) bila biner ada.
+    /// The password that the client reads from the option file = the original password (G3E-1), including `"` followed
+    /// by `#` (which used to be cut off as a comment), `'#`, backslash, and spaces at the edges. Compared with
+    /// `my_print_defaults` (the same option file parser as the client) if that binary exists.
     #[test]
-    fn password_kutip_dan_pagar_utuh() {
+    fn password_with_quote_and_hash_kept_whole() {
         let cases = [
             "kt\"#pw85",
             "kt'#pw85",
@@ -574,7 +670,7 @@ mod tests {
             let text = defaults_content(&[], pw);
             let line = text.lines().nth(1).unwrap();
             let inner = &line["password=\"".len()..line.len() - 1];
-            // Kutip ganda di dalam nilai selalu didahului backslash ganjil.
+            // A double quote inside the value is always preceded by an odd number of backslashes.
             let mut prev_bs = 0;
             for c in inner.chars() {
                 if c == '"' {
@@ -609,9 +705,9 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// Password di akhir sesudah `!include`, untuk setiap grup client.
+    /// The password at the end after `!include`, for every client group.
     #[test]
-    fn isi_berkas_opsi() {
+    fn option_file_content() {
         let text = defaults_content(&[PathBuf::from("/etc/my.cnf")], "a\\b\nc");
         assert!(
             text.starts_with("!include /etc/my.cnf\n[client]\npassword=\"a\\\\b\\nc\"\n"),
@@ -622,7 +718,7 @@ mod tests {
     }
 
     #[test]
-    fn topeng_dan_literal_sql() {
+    fn mask_and_sql_literal() {
         assert_eq!(
             mask("x --password=abc y", Some("abc")),
             "x --password=********** y"

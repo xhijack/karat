@@ -1,9 +1,10 @@
-# Update baris child lewat REST (FR-DOC-6, M3-D7; tahap S8). Upstream `model/document.py`: `Document.update` mengganti
-# tabel yang disebut body, `_set_defaults` memberi template ber-`__unsaved` ke baris baru, `set_name_in_children`
-# menamai baris tanpa name, lalu `update_children` -> `update_child_table`: `DELETE ... WHERE parent AND parenttype AND
-# parentfield AND name NOT IN (<name baris lama>)`, lalu `db_update` per baris (`__islocal`/tanpa name -> insert).
-# Bug yang terlihat ditiru: dict parsial mengosongkan kolom lain (owner/creation kosong -> milik induk), baris ber-name
-# tak dikenal muncul di respons tetapi tidak tersimpan, baris `__islocal` dengan name klien disimpan dengan nama itu.
+# Update of child rows through REST (FR-DOC-6, M3-D7; stage S8). Upstream `model/document.py`: `Document.update`
+# replaces the table named in the body, `_set_defaults` gives new rows a template with `__unsaved`,
+# `set_name_in_children` names the rows without a name, then `update_children` -> `update_child_table`:
+# `DELETE ... WHERE parent AND parenttype AND parentfield AND name NOT IN (<name of old rows>)`, then `db_update` per
+# row (`__islocal`/no name -> insert). Visible bugs are replicated: a partial dict empties the other columns (empty
+# owner/creation -> those of the parent), a row with an unknown name appears in the response but is not stored, an
+# `__islocal` row with a client name is stored under that name.
 name: write/child/update_rows
 as: user_limited@example.com
 milestone: M3
@@ -12,7 +13,7 @@ vars:
   ghost: "e2e-${uniq}-hantu"
   local: "e2e-${uniq}-lokal"
 steps:
-  - name: insert tiga baris
+  - name: insert three rows
     request:
       method: POST
       path: /api/resource/KT Ref Doc
@@ -25,7 +26,7 @@ steps:
     expect_same: [status, body, raw]
     capture: { n: body.data.name, r1: "body.data.items[0].name", r2: "body.data.items[1].name", r3: "body.data.items[2].name" }
 
-  - name: update tanpa key items tidak menyentuh baris
+  - name: update without key items does not touch the rows
     request:
       method: PUT
       path: "/api/resource/KT Ref Doc/${n}"
@@ -34,7 +35,7 @@ steps:
     db_check:
       - { table: tabKT Ref Doc Item, where: "parent = '${n}'" }
 
-  - name: ganti urutan, parsial, baru, hantu, lokal, satu dihapus
+  - name: reordered, partial, new, ghost, local, one deleted
     request:
       method: PUT
       path: "/api/resource/KT Ref Doc/${n}"
@@ -50,11 +51,11 @@ steps:
       - { table: tabKT Ref Doc Item, where: "parent = '${n}'" }
       - { table: tabKT Ref Doc Item, where: "name in ('${ghost}', '${local}', '${r2}')" }
 
-  - name: baca ulang
+  - name: read again
     request: { method: GET, path: "/api/resource/KT Ref Doc/${n}" }
     expect_same: [status, body, raw]
 
-  - name: update v2 mengganti seluruh tabel
+  - name: update v2 replaces the whole table
     request:
       method: PATCH
       path: "/api/v2/document/KT Ref Doc/${n}"
@@ -66,7 +67,7 @@ steps:
     db_check:
       - { table: tabKT Ref Doc Item, where: "parent = '${n}'" }
 
-  - name: items kosong menghapus semua baris
+  - name: empty items deletes all rows
     request:
       method: PUT
       path: "/api/resource/KT Ref Doc/${n}"
@@ -75,6 +76,6 @@ steps:
     db_check:
       - { table: tabKT Ref Doc Item, where: "parent = '${n}'" }
 
-  - name: baca ulang tanpa baris
+  - name: read again without rows
     request: { method: GET, path: "/api/resource/KT Ref Doc/${n}" }
     expect_same: [status, body, raw]

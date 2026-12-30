@@ -1,21 +1,22 @@
-//! Sidik skema DB dari `information_schema` (docs/m5/plan.md tahap S2, M5-D18; customize.md H-C1/H-C2, ci.md 7.2 O1).
+//! DB schema fingerprints from `information_schema` (docs/m5/plan.md stage S2, M5-D18; customize.md H-C1/H-C2,
+//! ci.md 7.2 O1).
 //!
-//! `CHECKSUM TABLE` hanya meliputi isi baris: index baru, `MODIFY` kolom, atau perubahan engine tidak mengubahnya
-//! (customize.md 5.5). [`SchemaDump`] membaca skema satu DB dari `information_schema` (TABLES, COLUMNS, STATISTICS,
-//! ditambah objek non-tabel VIEW/TRIGGER/ROUTINE/EVENT) tanpa nama DB, sehingga dua DB dengan skema sama memberi dump
-//! sama persis. Dipakai untuk:
+//! `CHECKSUM TABLE` covers row contents only: a new index, a column `MODIFY`, or an engine change does not change
+//! it (customize.md 5.5). [`SchemaDump`] reads the schema of one DB from `information_schema` (TABLES, COLUMNS,
+//! STATISTICS, plus the non-table objects VIEW/TRIGGER/ROUTINE/EVENT) without the DB name, so two DBs with the same
+//! schema give exactly the same dump. Used for:
 //!
-//! - reset sadar-skema ([`crate::dbdiff::plan_reset`]): tabel yang sidiknya beda dari DB pristine dibangun ulang
-//!   (`DDL` Custom Field, Property Setter, Customize Form di skenario `ddl: true`);
-//! - dbdiff skema (langkah `dbdiff (skema)` runner S3 dan dbdiff penuh): [`SchemaDump::diff`] memberi daftar
-//!   [`SchemaDelta`] yang bisa dibaca;
-//! - manifest DB pristine (`fixtures/pristine-v4.sums`) dan penjaga oracle hidup (sidik `tabKT*`, M5-D21): sidik per
-//!   tabel [`SchemaDump::fingerprints`] (FNV-1a 64-bit atas baris skema ternormalisasi; bukan kriptografis, cukup
-//!   untuk mendeteksi perubahan tak sengaja, stabil lintas versi Rust).
+//! - schema-aware reset ([`crate::dbdiff::plan_reset`]): tables whose fingerprint differs from the pristine DB are
+//!   rebuilt (`DDL` of Custom Field, Property Setter, Customize Form in `ddl: true` scenarios);
+//! - schema dbdiff (the `dbdiff (schema)` step of runner S3 and the full dbdiff): [`SchemaDump::diff`] gives a
+//!   readable list of [`SchemaDelta`];
+//! - the pristine DB manifest (`fixtures/pristine-v4.sums`) and the live oracle guard (fingerprint of `tabKT*`,
+//!   M5-D21): per-table fingerprints [`SchemaDump::fingerprints`] (FNV-1a 64-bit over the normalised schema lines;
+//!   not cryptographic, enough to detect accidental changes, stable across Rust versions).
 //!
-//! Padanan upstream: `frappe/database/mariadb/schema.py: MariaDBTable.alter` dan `frappe/database/schema.py:
-//! DBTable.get_column_definitions`/`get_index_definitions` menentukan kolom dan index yang dibandingkan di sini; dump
-//! sama dengan `scripts/roundtrip.sh: schema_dump` (H10).
+//! Upstream counterpart: `frappe/database/mariadb/schema.py: MariaDBTable.alter` and
+//! `frappe/database/schema.py: DBTable.get_column_definitions`/`get_index_definitions` determine the columns and
+//! indexes compared here; the dump is the same as `scripts/roundtrip.sh: schema_dump` (H10).
 
 use crate::db::DbError;
 use sqlx::Row;
@@ -23,29 +24,29 @@ use sqlx::mysql::{MySqlConnection, MySqlRow};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
-/// Pengganti nama DB di teks skema (komentar, definisi objek).
+/// Replacement for the DB name in schema text (comments, object definitions).
 pub const DB_PLACEHOLDER: &str = "<DB>";
 
-/// Satu kolom (`information_schema.COLUMNS`).
+/// One column (`information_schema.COLUMNS`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ColumnSchema {
     pub position: u32,
     pub name: String,
-    /// `COLUMN_TYPE`, mis. `varchar(140)`, `decimal(21,9)`, `int(11)`.
+    /// `COLUMN_TYPE`, e.g. `varchar(140)`, `decimal(21,9)`, `int(11)`.
     pub column_type: String,
     pub nullable: bool,
-    /// `COLUMN_DEFAULT` apa adanya (MariaDB menulis `NULL` sebagai teks untuk kolom nullable tanpa default, dan
-    /// literal string berkutip).
+    /// `COLUMN_DEFAULT` as is (MariaDB writes `NULL` as text for a nullable column without a default, and
+    /// string literals quoted).
     pub default: Option<String>,
     pub charset: Option<String>,
     pub collation: Option<String>,
-    /// `COLUMN_KEY` (`PRI`, `UNI`, `MUL`, kosong).
+    /// `COLUMN_KEY` (`PRI`, `UNI`, `MUL`, empty).
     pub key: String,
     pub extra: String,
     pub comment: String,
 }
 
-/// Satu kolom index (`information_schema.STATISTICS`, satu baris per `SEQ_IN_INDEX`).
+/// One index column (`information_schema.STATISTICS`, one row per `SEQ_IN_INDEX`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IndexPart {
     pub seq: u32,
@@ -53,37 +54,37 @@ pub struct IndexPart {
     pub non_unique: bool,
     pub sub_part: Option<u64>,
     pub index_type: String,
-    /// `A`, `D`, atau kosong.
+    /// `A`, `D`, or empty.
     pub collation: String,
 }
 
-/// Skema satu tabel dasar atau objek `SEQUENCE`.
+/// Schema of one base table or `SEQUENCE` object.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct TableSchema {
-    /// `BASE TABLE` atau `SEQUENCE`.
+    /// `BASE TABLE` or `SEQUENCE`.
     pub table_type: String,
     pub engine: String,
     pub row_format: String,
     pub collation: String,
     pub create_options: String,
     pub comment: String,
-    /// Urut `ORDINAL_POSITION`.
+    /// In `ORDINAL_POSITION` order.
     pub columns: Vec<ColumnSchema>,
-    /// Per nama index, bagian urut `SEQ_IN_INDEX`.
+    /// Per index name, parts in `SEQ_IN_INDEX` order.
     pub indexes: BTreeMap<String, Vec<IndexPart>>,
-    /// Foreign key (`information_schema.KEY_COLUMN_USAGE`): `<constraint> <kolom> -> <tabel>.<kolom>`. Tabel Frappe
-    /// tidak memakainya; `CREATE TABLE … LIKE` tidak menyalinnya, jadi reset menolak membangun ulang tabel ber-FK.
+    /// Foreign keys (`information_schema.KEY_COLUMN_USAGE`): `<constraint> <column> -> <table>.<column>`. Frappe tables
+    /// do not use them; `CREATE TABLE … LIKE` does not copy them, so reset refuses to rebuild a table that has an FK.
     pub foreign_keys: BTreeSet<String>,
 }
 
 impl TableSchema {
-    /// Benar bila engine tidak transaksional (MyISAM, Aria, MEMORY, …): `START TRANSACTION WITH CONSISTENT
-    /// SNAPSHOT` tidak berlaku untuknya (ci.md 2.4, W4).
+    /// True when the engine is not transactional (MyISAM, Aria, MEMORY, …): `START TRANSACTION WITH CONSISTENT
+    /// SNAPSHOT` does not apply to it (ci.md 2.4, W4).
     pub fn non_transactional(&self) -> bool {
         self.table_type == "BASE TABLE" && !self.engine.eq_ignore_ascii_case("InnoDB")
     }
 
-    /// Baris skema ternormalisasi (tab-separated, format `scripts/roundtrip.sh: schema_dump` per tabel).
+    /// Normalised schema lines (tab-separated, the format of `scripts/roundtrip.sh: schema_dump` per table).
     pub fn lines(&self, table: &str) -> Vec<String> {
         let mut out = vec![format!(
             "T\t{table}\t{}\t{}\t{}\t{}\t{}\t{}",
@@ -106,8 +107,8 @@ impl TableSchema {
         out
     }
 
-    /// Sidik FNV-1a 64-bit (16 digit hex) atas [`TableSchema::lines`] tanpa nama tabel: dua tabel berskema sama
-    /// bersidik sama.
+    /// FNV-1a 64-bit fingerprint (16 hex digits) over [`TableSchema::lines`] without the table name: two tables with
+    /// the same schema have the same fingerprint.
     pub fn fingerprint(&self) -> String {
         let mut h = Fnv64::new();
         for l in self.lines("") {
@@ -118,17 +119,17 @@ impl TableSchema {
     }
 }
 
-/// Skema satu DB tanpa nama DB-nya.
+/// Schema of one DB without its DB name.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct SchemaDump {
-    /// Tabel dasar dan `SEQUENCE` per nama.
+    /// Base tables and `SEQUENCE` by name.
     pub tables: BTreeMap<String, TableSchema>,
-    /// Objek non-tabel (`VIEW:<nama>`, `TRIGGER:<nama>`, `PROCEDURE:<nama>`, `FUNCTION:<nama>`, `EVENT:<nama>`).
-    /// Snapshot fixture tidak memuatnya (ci.md 3.4); reset menolak DB yang memilikinya.
+    /// Non-table objects (`VIEW:<name>`, `TRIGGER:<name>`, `PROCEDURE:<name>`, `FUNCTION:<name>`, `EVENT:<name>`).
+    /// The fixture snapshot has none (ci.md 3.4); reset refuses a DB that has them.
     pub objects: BTreeSet<String>,
 }
 
-/// Sisi [`SchemaDelta`]: dump yang memanggil [`SchemaDump::diff`] (`A`) atau argumennya (`B`).
+/// Side of a [`SchemaDelta`]: the dump that calls [`SchemaDump::diff`] (`A`) or its argument (`B`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Side {
     A,
@@ -144,68 +145,68 @@ impl fmt::Display for Side {
     }
 }
 
-/// Satu perbedaan skema antara dua DB.
+/// One schema difference between two DBs.
 ///
-/// K-M5-73 (a) (review G4 G4E-1): dbdiff skema tingkat skenario membandingkan baris delta sisi oracle dan sisi Karat
-/// terhadap DB pristine yang sama (`runner.rs:schema_report`), jadi kolom dan tabel yang hanya ada di salah satu DB
-/// wajib membawa definisinya. Tanpa itu kolom yang ditambah skenario (Custom Field, `rename_fieldname`) dengan tipe,
-/// NULL, default, atau posisi berbeda antar-sisi memberi baris yang sama ("kolom … hanya di B") dan hanya dbdiff penuh
-/// yang menangkapnya.
+/// K-M5-73 (a) (review G4 G4E-1): the scenario-level schema dbdiff compares the delta lines of the oracle side and
+/// the Karat side against the same pristine DB (`runner.rs:schema_report`), so columns and tables that exist in
+/// only one DB must carry their definition. Without that, a column added by a scenario (Custom Field,
+/// `rename_fieldname`) with a different type, NULL, default, or position per side gives the same line ("column …
+/// only in B") and only the full dbdiff catches it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SchemaDelta {
-    /// Tabel hanya ada di satu sisi. `fingerprint` = [`TableSchema::fingerprint`] tabel itu (ikut baris laporan);
-    /// `lines` = [`TableSchema::lines`] untuk rincian ([`delta_lines`]).
+    /// Table exists on one side only. `fingerprint` = [`TableSchema::fingerprint`] of that table (part of the report
+    /// line); `lines` = [`TableSchema::lines`] for the details ([`delta_lines`]).
     TableOnly {
         table: String,
         side: Side,
         fingerprint: String,
         lines: Vec<String>,
     },
-    /// Atribut tabel (`table_type`, `engine`, `row_format`, `collation`, `create_options`, `comment`) berbeda.
+    /// Table attributes (`table_type`, `engine`, `row_format`, `collation`, `create_options`, `comment`) differ.
     TableAttr {
         table: String,
         attr: &'static str,
         a: String,
         b: String,
     },
-    /// Kolom hanya ada di satu sisi. `detail` = posisi (`ORDINAL_POSITION`), kolom sebelumnya, dan definisi kolom di
-    /// sisi itu (`posisi 5 sesudah \`code\`: int(11) NOT NULL default=0 …`).
+    /// Column exists on one side only. `detail` = position (`ORDINAL_POSITION`), the previous column, and the column
+    /// definition on that side (`position 5 after \`code\`: int(11) NOT NULL default=0 …`).
     ColumnOnly {
         table: String,
         column: String,
         side: Side,
         detail: String,
     },
-    /// Definisi kolom (tipe, nullable, default, charset, collation, key, extra, comment) berbeda.
+    /// Column definition (type, nullable, default, charset, collation, key, extra, comment) differs.
     ColumnDef {
         table: String,
         column: String,
         a: String,
         b: String,
     },
-    /// Urutan kolom beda: seluruh kolom bila himpunannya sama, selain itu urutan relatif kolom yang ada di kedua sisi
-    /// (posisi kolom satu sisi ada di [`SchemaDelta::ColumnOnly`]).
+    /// Column order differs: all columns when the sets are equal, otherwise the relative order of the columns present
+    /// on both sides (the position of a one-sided column is in [`SchemaDelta::ColumnOnly`]).
     ColumnOrder {
         table: String,
         a: Vec<String>,
         b: Vec<String>,
     },
-    /// Index hanya ada di satu sisi.
+    /// Index exists on one side only.
     IndexOnly {
         table: String,
         index: String,
         side: Side,
     },
-    /// Definisi index (kolom, urutan, unik, `sub_part`, tipe) berbeda.
+    /// Index definition (columns, order, unique, `sub_part`, type) differs.
     IndexDef {
         table: String,
         index: String,
         a: String,
         b: String,
     },
-    /// Objek non-tabel hanya ada di satu sisi.
+    /// Non-table object exists on one side only.
     ObjectOnly { object: String, side: Side },
-    /// Foreign key hanya ada di satu sisi.
+    /// Foreign key exists on one side only.
     ForeignKeyOnly {
         table: String,
         key: String,
@@ -214,7 +215,7 @@ pub enum SchemaDelta {
 }
 
 impl SchemaDelta {
-    /// Tabel yang terdampak (`None` untuk objek non-tabel).
+    /// The affected table (`None` for non-table objects).
     pub fn table(&self) -> Option<&str> {
         match self {
             SchemaDelta::TableOnly { table, .. }
@@ -240,50 +241,50 @@ impl fmt::Display for SchemaDelta {
                 lines,
             } => write!(
                 f,
-                "tabel `{table}` hanya di {side} (sidik skema {fingerprint}, {} baris skema)",
+                "table `{table}` only in {side} (schema fingerprint {fingerprint}, {} schema lines)",
                 lines.len()
             ),
             SchemaDelta::TableAttr { table, attr, a, b } => {
-                write!(f, "tabel `{table}` {attr}: A `{a}`, B `{b}`")
+                write!(f, "table `{table}` {attr}: A `{a}`, B `{b}`")
             }
             SchemaDelta::ColumnOnly {
                 table,
                 column,
                 side,
                 detail,
-            } => write!(f, "kolom `{table}`.`{column}` hanya di {side}, {detail}"),
+            } => write!(f, "column `{table}`.`{column}` only in {side}, {detail}"),
             SchemaDelta::ColumnDef {
                 table,
                 column,
                 a,
                 b,
-            } => write!(f, "kolom `{table}`.`{column}`: A `{a}`, B `{b}`"),
+            } => write!(f, "column `{table}`.`{column}`: A `{a}`, B `{b}`"),
             SchemaDelta::ColumnOrder { table, a, b } => write!(
                 f,
-                "urutan kolom `{table}`: A [{}], B [{}]",
+                "column order `{table}`: A [{}], B [{}]",
                 a.join(", "),
                 b.join(", ")
             ),
             SchemaDelta::IndexOnly { table, index, side } => {
-                write!(f, "index `{table}`.`{index}` hanya di {side}")
+                write!(f, "index `{table}`.`{index}` only in {side}")
             }
             SchemaDelta::IndexDef { table, index, a, b } => {
                 write!(f, "index `{table}`.`{index}`: A `{a}`, B `{b}`")
             }
-            SchemaDelta::ObjectOnly { object, side } => write!(f, "objek {object} hanya di {side}"),
+            SchemaDelta::ObjectOnly { object, side } => write!(f, "object {object} only in {side}"),
             SchemaDelta::ForeignKeyOnly { table, key, side } => {
-                write!(f, "foreign key `{table}` {key} hanya di {side}")
+                write!(f, "foreign key `{table}` {key} only in {side}")
             }
         }
     }
 }
 
 impl SchemaDump {
-    /// Baca skema DB `db` lewat `conn` (koneksi admin di server MariaDB yang memuat `db`). Nama DB di teks skema
-    /// diganti [`DB_PLACEHOLDER`].
+    /// Read the schema of DB `db` through `conn` (an admin connection on the MariaDB server that holds `db`). The DB
+    /// name in schema text is replaced with [`DB_PLACEHOLDER`].
     pub async fn load(conn: &mut MySqlConnection, db: &str) -> Result<SchemaDump, DbError> {
         if db.is_empty() || !db.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
-            return Err(DbError::BadTable(format!("nama DB `{db}`")));
+            return Err(DbError::BadTable(format!("DB name `{db}`")));
         }
         let norm = |s: String| s.replace(db, DB_PLACEHOLDER);
         let mut dump = SchemaDump::default();
@@ -326,7 +327,7 @@ impl SchemaDump {
         for r in &rows {
             let table = text(r, 0)?;
             let Some(t) = dump.tables.get_mut(&table) else {
-                continue; // kolom VIEW
+                continue; // VIEW columns
             };
             t.columns.push(ColumnSchema {
                 position: number(r, 1)?,
@@ -412,7 +413,7 @@ impl SchemaDump {
         Ok(dump)
     }
 
-    /// Sidik per tabel ([`TableSchema::fingerprint`]).
+    /// Fingerprint per table ([`TableSchema::fingerprint`]).
     pub fn fingerprints(&self) -> BTreeMap<String, String> {
         self.tables
             .iter()
@@ -420,8 +421,8 @@ impl SchemaDump {
             .collect()
     }
 
-    /// Sidik gabungan tabel yang namanya berawalan `prefix` (mis. `tabKT` untuk penjaga M5-D21): FNV-1a atas pasangan
-    /// `nama sidik` terurut. `None` bila tidak ada tabel yang cocok.
+    /// Combined fingerprint of the tables whose name starts with `prefix` (e.g. `tabKT` for the M5-D21 guard): FNV-1a
+    /// over the sorted `name fingerprint` pairs. `None` when no table matches.
     pub fn combined_fingerprint(&self, prefix: &str) -> Option<String> {
         let mut h = Fnv64::new();
         let mut any = false;
@@ -438,14 +439,14 @@ impl SchemaDump {
         any.then(|| format!("{:016x}", h.finish()))
     }
 
-    /// Semua baris skema (tabel terurut, lalu objek `O\t<objek>`).
+    /// All schema lines (sorted tables, then objects `O\t<object>`).
     pub fn lines(&self) -> Vec<String> {
         let mut out: Vec<String> = self.tables.iter().flat_map(|(n, t)| t.lines(n)).collect();
         out.extend(self.objects.iter().map(|o| format!("O\t{o}")));
         out
     }
 
-    /// Tabel non-transaksional ([`TableSchema::non_transactional`]).
+    /// Non-transactional tables ([`TableSchema::non_transactional`]).
     pub fn non_transactional(&self) -> BTreeSet<String> {
         self.tables
             .iter()
@@ -454,7 +455,7 @@ impl SchemaDump {
             .collect()
     }
 
-    /// Perbedaan `self` (A) terhadap `other` (B), urut tabel lalu objek. Kosong = skema sama.
+    /// Differences of `self` (A) against `other` (B), ordered by table, then object. Empty = same schema.
     pub fn diff(&self, other: &SchemaDump) -> Vec<SchemaDelta> {
         let mut out = Vec::new();
         let names: BTreeSet<&String> = self.tables.keys().chain(other.tables.keys()).collect();
@@ -482,7 +483,7 @@ impl SchemaDump {
     }
 }
 
-/// Perbedaan satu tabel yang ada di kedua sisi.
+/// Differences of one table that exists on both sides.
 fn diff_table(name: &str, a: &TableSchema, b: &TableSchema, out: &mut Vec<SchemaDelta>) {
     for (attr, x, y) in [
         ("table_type", &a.table_type, &b.table_type),
@@ -528,8 +529,9 @@ fn diff_table(name: &str, a: &TableSchema, b: &TableSchema, out: &mut Vec<Schema
     {
         out.push(column_only(name, b, y, Side::B));
     }
-    // Urutan kolom yang ada di kedua sisi (K-M5-73 a): dulu hanya bila himpunan kolom sama, sehingga perpindahan kolom
-    // lama di tabel yang juga mendapat kolom baru tidak terlihat. Posisi kolom satu sisi ada di ColumnOnly.
+    // Order of the columns present on both sides (K-M5-73 a): formerly only when the column sets were equal, so a move
+    // of an old column in a table that also got a new column was not visible. The position of a one-sided column is in
+    // ColumnOnly.
     let oa: Vec<String> = a
         .columns
         .iter()
@@ -590,7 +592,7 @@ fn diff_table(name: &str, a: &TableSchema, b: &TableSchema, out: &mut Vec<Schema
     }
 }
 
-/// [`SchemaDelta::TableOnly`] dengan sidik dan baris skema tabel `t` di sisi `side`.
+/// [`SchemaDelta::TableOnly`] with the fingerprint and schema lines of table `t` on side `side`.
 fn table_only(name: &str, t: &TableSchema, side: Side) -> SchemaDelta {
     SchemaDelta::TableOnly {
         table: name.to_owned(),
@@ -600,7 +602,8 @@ fn table_only(name: &str, t: &TableSchema, side: Side) -> SchemaDelta {
     }
 }
 
-/// [`SchemaDelta::ColumnOnly`] untuk kolom `c` tabel `t` (sisi `side`): posisi, kolom sebelumnya, dan definisi.
+/// [`SchemaDelta::ColumnOnly`] for column `c` of table `t` (side `side`): position, previous column, and
+/// definition.
 fn column_only(name: &str, t: &TableSchema, c: &ColumnSchema, side: Side) -> SchemaDelta {
     let prev = t
         .columns
@@ -608,20 +611,20 @@ fn column_only(name: &str, t: &TableSchema, c: &ColumnSchema, side: Side) -> Sch
         .take_while(|x| x.name != c.name)
         .last()
         .map_or_else(
-            || "awal tabel".to_owned(),
-            |p| format!("sesudah `{}`", p.name),
+            || "start of table".to_owned(),
+            |p| format!("after `{}`", p.name),
         );
     SchemaDelta::ColumnOnly {
         table: name.to_owned(),
         column: c.name.clone(),
         side,
-        detail: format!("posisi {} {prev}: {}", c.position, column_def(c)),
+        detail: format!("position {} {prev}: {}", c.position, column_def(c)),
     }
 }
 
-/// Baris laporan untuk `deltas`: satu baris per delta ([`SchemaDelta`] `Display`), ditambah baris skema tabel yang
-/// hanya ada di satu sisi (`tabel … hanya di B: C\t…`) supaya bedanya terbaca (K-M5-73 a). Dipakai dbdiff skema
-/// skenario (`runner.rs:SchemaDumpDiff`), dbdiff penuh, dan subperintah `schema --against`.
+/// Report lines for `deltas`: one line per delta ([`SchemaDelta`] `Display`), plus the schema lines of tables that
+/// exist on one side only (`table … only in B: C\t…`) so that the difference is readable (K-M5-73 a). Used by the
+/// scenario schema dbdiff (`runner.rs:SchemaDumpDiff`), the full dbdiff, and the `schema --against` subcommand.
 pub fn delta_lines(deltas: &[SchemaDelta]) -> Vec<String> {
     let mut out = Vec::with_capacity(deltas.len());
     for d in deltas {
@@ -633,21 +636,22 @@ pub fn delta_lines(deltas: &[SchemaDelta]) -> Vec<String> {
             out.extend(
                 lines
                     .iter()
-                    .map(|l| format!("tabel `{table}` hanya di {side}: {l}")),
+                    .map(|l| format!("table `{table}` only in {side}: {l}")),
             );
         }
     }
     out
 }
 
-/// Definisi kolom tanpa posisi (posisi dibandingkan lewat [`SchemaDelta::ColumnOrder`] dan detail
-/// [`SchemaDelta::ColumnOnly`]).
+/// Column definition without the position (positions are compared through [`SchemaDelta::ColumnOrder`] and the
+/// detail of [`SchemaDelta::ColumnOnly`]). This text is also input of [`TableSchema::fingerprint`], whose results are
+/// stored in `fixtures/pristine-v<n>.sums`: a change of any word here requires `reset-db --write-manifest`.
 fn column_def(c: &ColumnSchema) -> String {
     format!(
         "{} {} default={} charset={} collation={} key={} extra={} comment={}",
         c.column_type,
         if c.nullable { "NULL" } else { "NOT NULL" },
-        c.default.as_deref().unwrap_or("<tanpa>"),
+        c.default.as_deref().unwrap_or("<none>"),
         c.charset.as_deref().unwrap_or(""),
         c.collation.as_deref().unwrap_or(""),
         c.key,
@@ -656,12 +660,12 @@ fn column_def(c: &ColumnSchema) -> String {
     )
 }
 
-/// Baris kolom untuk dump dan sidik (posisi ikut).
+/// Column line for the dump and the fingerprint (position included).
 fn column_text(c: &ColumnSchema) -> String {
     format!("{}\t{}\t{}", c.position, c.name, column_def(c))
 }
 
-/// Definisi index: `kolom(sub_part) ASC/DESC, …` + unik + tipe.
+/// Index definition: `column(sub_part) ASC/DESC, …` + unique + type.
 fn index_text(parts: &[IndexPart]) -> String {
     let cols: Vec<String> = parts
         .iter()
@@ -690,7 +694,7 @@ fn index_text(parts: &[IndexPart]) -> String {
     )
 }
 
-/// Kolom teks `information_schema` (bisa bertipe biner di MariaDB): `NULL` = kosong.
+/// Text column of `information_schema` (may have a binary type in MariaDB): `NULL` = empty.
 fn text(r: &MySqlRow, i: usize) -> Result<String, DbError> {
     Ok(opt_text(r, i)?.unwrap_or_default())
 }
@@ -704,10 +708,10 @@ fn number(r: &MySqlRow, i: usize) -> Result<u32, DbError> {
     let s = text(r, i)?;
     s.trim()
         .parse()
-        .map_err(|_| DbError::BadTable(format!("angka information_schema tidak valid `{s}`")))
+        .map_err(|_| DbError::BadTable(format!("invalid information_schema number `{s}`")))
 }
 
-/// FNV-1a 64-bit (konstanta resmi FNV), stabil lintas versi Rust (tidak seperti `DefaultHasher`).
+/// FNV-1a 64-bit (official FNV constants), stable across Rust versions (unlike `DefaultHasher`).
 struct Fnv64(u64);
 
 impl Fnv64 {
@@ -786,9 +790,9 @@ mod tests {
         d
     }
 
-    /// Fnv64 terhadap vektor uji resmi FNV-1a 64-bit.
+    /// Fnv64 against the official FNV-1a 64-bit test vectors.
     #[test]
-    fn fnv1a_vektor_resmi() {
+    fn fnv1a_official_vectors() {
         let h = |s: &[u8]| {
             let mut f = Fnv64::new();
             f.write(s);
@@ -799,14 +803,39 @@ mod tests {
         assert_eq!(h(b"foobar"), 0x8594_4171_f739_67e8);
     }
 
+    /// The fingerprint input is a stored format (`fixtures/pristine-v<n>.sums`): this test pins it, with a column
+    /// without a default, a foreign key and an index. If it fails, either undo the change of the text or write the
+    /// manifest again (`karat-difftest reset-db --write-manifest`).
     #[test]
-    fn diff_sama_kosong_dan_sidik_stabil() {
+    fn fingerprint_input_is_a_stored_format() {
+        let mut t = table();
+        t.columns[0].default = None;
+        t.columns[0].nullable = false;
+        t.columns[0].key = "PRI".into();
+        t.foreign_keys.insert("fk1 qty -> tabX.name".into());
+        assert_eq!(
+            t.lines(""),
+            [
+                "T\t\tBASE TABLE\tInnoDB\tDynamic\tutf8mb4_unicode_ci\trow_format=DYNAMIC\t",
+                "C\t\t1\tname\tvarchar(140) NOT NULL default=<none> charset=utf8mb4 \
+                 collation=utf8mb4_unicode_ci key=PRI extra= comment=",
+                "C\t\t2\tqty\tint(11) NULL default=NULL charset=utf8mb4 collation=utf8mb4_unicode_ci key= \
+                 extra= comment=",
+                "I\t\tPRIMARY\tUNIQUE BTREE [1:name A]",
+                "F\t\tfk1 qty -> tabX.name",
+            ]
+        );
+        assert_eq!(t.fingerprint(), "bb933736e2d23aa4");
+    }
+
+    #[test]
+    fn diff_of_equal_is_empty_and_fingerprint_stable() {
         let a = dump();
         assert!(a.diff(&a.clone()).is_empty());
         let fp = a.fingerprints();
         assert_eq!(fp.len(), 3);
         assert_eq!(fp["tabKT Simple"], fp["tabKT Child"]);
-        // Nama tabel ikut sidik gabungan; tabel di luar awalan tidak.
+        // The table name is part of the combined fingerprint; tables outside the prefix are not.
         let k = a.combined_fingerprint("tabKT").unwrap();
         let mut b = a.clone();
         b.tables.get_mut("tabZ").unwrap().engine = "MyISAM".into();
@@ -816,49 +845,49 @@ mod tests {
     }
 
     #[test]
-    fn diff_kolom_index_tabel_objek() {
+    fn diff_columns_indexes_tables_objects() {
         let a = dump();
         let mut b = a.clone();
-        // ADD COLUMN (Custom Field), MODIFY (Property Setter length), ADD INDEX (search_index), tabel ekstra, objek.
+        // ADD COLUMN (Custom Field), MODIFY (Property Setter length), ADD INDEX (search_index), extra table, objects.
         let s = b.tables.get_mut("tabKT Simple").unwrap();
         s.columns.push(col(3, "custom_x", "varchar(140)"));
         s.columns[1].column_type = "bigint(20)".into();
         s.indexes.insert("qty".into(), vec![part(1, "qty", true)]);
         b.tables.insert("tabKT Baru".into(), table());
         b.objects.insert("VIEW:v".into());
-        // Hanya index berubah: sidik berubah walau CHECKSUM TABLE tidak (H-C2).
+        // Only an index changes: the fingerprint changes although CHECKSUM TABLE does not (H-C2).
         let c = b.tables.get_mut("tabKT Child").unwrap();
         c.indexes.get_mut("PRIMARY").unwrap()[0].sub_part = Some(10);
         let d = a.diff(&b);
         let text: Vec<String> = d.iter().map(ToString::to_string).collect();
-        let baru = table().fingerprint();
+        let new = table().fingerprint();
         assert_eq!(
             text,
             [
-                format!("tabel `tabKT Baru` hanya di B (sidik skema {baru}, 4 baris skema)"),
+                format!("table `tabKT Baru` only in B (schema fingerprint {new}, 4 schema lines)"),
                 "index `tabKT Child`.`PRIMARY`: A `UNIQUE BTREE [1:name A]`, B `UNIQUE BTREE [1:name(10) A]`"
                     .to_owned(),
-                "kolom `tabKT Simple`.`qty`: A `int(11) NULL default=NULL charset=utf8mb4 \
+                "column `tabKT Simple`.`qty`: A `int(11) NULL default=NULL charset=utf8mb4 \
                  collation=utf8mb4_unicode_ci key= extra= comment=`, B `bigint(20) NULL default=NULL \
                  charset=utf8mb4 collation=utf8mb4_unicode_ci key= extra= comment=`"
                     .to_owned(),
-                "kolom `tabKT Simple`.`custom_x` hanya di B, posisi 3 sesudah `qty`: varchar(140) NULL \
+                "column `tabKT Simple`.`custom_x` only in B, position 3 after `qty`: varchar(140) NULL \
                  default=NULL charset=utf8mb4 collation=utf8mb4_unicode_ci key= extra= comment="
                     .to_owned(),
-                "index `tabKT Simple`.`qty` hanya di B".to_owned(),
-                "objek VIEW:v hanya di B".to_owned(),
+                "index `tabKT Simple`.`qty` only in B".to_owned(),
+                "object VIEW:v only in B".to_owned(),
             ]
         );
-        // Baris laporan: tabel satu sisi ikut dirinci per baris skema.
+        // Report lines: a one-sided table is also detailed per schema line.
         let lines = delta_lines(&d);
         assert_eq!(lines.len(), text.len() + 4);
         assert_eq!(
             lines[1],
-            "tabel `tabKT Baru` hanya di B: T\ttabKT Baru\tBASE TABLE\tInnoDB\tDynamic\tutf8mb4_unicode_ci\t\
+            "table `tabKT Baru` only in B: T\ttabKT Baru\tBASE TABLE\tInnoDB\tDynamic\tutf8mb4_unicode_ci\t\
              row_format=DYNAMIC\t"
         );
         assert!(lines[2].starts_with(
-            "tabel `tabKT Baru` hanya di B: C\ttabKT Baru\t1\tname\tvarchar(140) NULL"
+            "table `tabKT Baru` only in B: C\ttabKT Baru\t1\tname\tvarchar(140) NULL"
         ));
         assert_eq!(d[0].table(), Some("tabKT Baru"));
         assert_eq!(d[5].table(), None);
@@ -866,20 +895,20 @@ mod tests {
             a.tables["tabKT Child"].fingerprint(),
             b.tables["tabKT Child"].fingerprint()
         );
-        // Kebalikannya: sisi tertukar.
+        // The reverse: sides swapped.
         assert!(b.diff(&a).iter().any(|x| {
             x.to_string()
-                .starts_with("tabel `tabKT Baru` hanya di A (sidik")
+                .starts_with("table `tabKT Baru` only in A (schema fingerprint")
         }));
     }
 
-    /// K-M5-73 (a), review G4 G4E-1, uji suite (v): dbdiff skema skenario membandingkan baris delta oracle dan Karat
-    /// terhadap pristine yang sama (`runner.rs:schema_report`). Kolom yang ditambah skenario di kedua sisi tetapi
-    /// definisinya (W7b `rename_fieldname`: `int(11) NULL default=NULL` vs `int(11) NOT NULL default=0`) atau posisinya
-    /// berbeda, dan tabel baru yang skemanya berbeda, harus memberi baris yang berbeda. Sebelumnya ketiganya memberi
-    /// baris yang sama ("kolom … hanya di B", "tabel … hanya di B"), jadi langkah `dbdiff (skema)` lulus.
+    /// K-M5-73 (a), review G4 G4E-1, suite test (v): the scenario schema dbdiff compares the oracle and Karat delta
+    /// lines against the same pristine DB (`runner.rs:schema_report`). A column added by the scenario on both sides
+    /// whose definition (W7b `rename_fieldname`: `int(11) NULL default=NULL` vs `int(11) NOT NULL default=0`) or
+    /// position differs, and a new table whose schema differs, must give different lines. Before, all three gave the
+    /// same line ("column … only in B", "table … only in B"), so the `dbdiff (schema)` step passed.
     #[test]
-    fn delta_satu_sisi_membawa_definisi_dan_posisi() {
+    fn one_sided_delta_carries_definition_and_position() {
         let pristine = dump();
         let lines_of = |side: &SchemaDump| delta_lines(&pristine.diff(side));
         let with_col = |c: ColumnSchema, at: Option<usize>| {
@@ -894,35 +923,36 @@ mod tests {
             }
             d
         };
-        let ikut = || col(0, "custom_e2e_ikut", "int(11)");
-        let oracle = with_col(ikut(), None);
-        let mut not_null = ikut();
+        let joined = || col(0, "custom_e2e_ikut", "int(11)");
+        let oracle = with_col(joined(), None);
+        let mut not_null = joined();
         not_null.nullable = false;
         not_null.default = Some("0".into());
         let karat = with_col(not_null, None);
-        // Sisi sama: baris sama (skenario lulus).
-        assert_eq!(lines_of(&oracle), lines_of(&with_col(ikut(), None)));
-        // Definisi beda (NULL/default): baris beda.
+        // Same sides: same lines (the scenario passes).
+        assert_eq!(lines_of(&oracle), lines_of(&with_col(joined(), None)));
+        // Different definition (NULL/default): different lines.
         assert_ne!(lines_of(&oracle), lines_of(&karat));
         assert_eq!(
             lines_of(&karat),
             [
-                "kolom `tabKT Simple`.`custom_e2e_ikut` hanya di B, posisi 3 sesudah `qty`: int(11) NOT NULL \
+                "column `tabKT Simple`.`custom_e2e_ikut` only in B, position 3 after `qty`: int(11) NOT NULL \
               default=0 charset=utf8mb4 collation=utf8mb4_unicode_ci key= extra= comment="
             ]
         );
-        // Posisi beda (insert_after/AFTER vs di akhir): baris beda walau definisinya sama.
-        let middle = with_col(ikut(), Some(1));
+        // Different position (insert_after/AFTER vs at the end): different lines even though the definition is the
+        // same.
+        let middle = with_col(joined(), Some(1));
         assert_ne!(lines_of(&oracle), lines_of(&middle));
         assert!(
-            lines_of(&middle)[0].contains("posisi 2 sesudah `name`"),
+            lines_of(&middle)[0].contains("position 2 after `name`"),
             "{:?}",
             lines_of(&middle)
         );
-        let first = with_col(ikut(), Some(0));
-        assert!(lines_of(&first)[0].contains("posisi 1 awal tabel"));
-        // Kolom lama berpindah di tabel yang juga mendapat kolom baru: urutan kolom bersama dilaporkan.
-        let mut moved = with_col(ikut(), None);
+        let first = with_col(joined(), Some(0));
+        assert!(lines_of(&first)[0].contains("position 1 start of table"));
+        // An old column moves in a table that also gets a new column: the order of the shared columns is reported.
+        let mut moved = with_col(joined(), None);
         moved
             .tables
             .get_mut("tabKT Simple")
@@ -932,11 +962,11 @@ mod tests {
         assert!(
             lines_of(&moved)
                 .iter()
-                .any(|l| l == "urutan kolom `tabKT Simple`: A [name, qty], B [qty, name]"),
+                .any(|l| l == "column order `tabKT Simple`: A [name, qty], B [qty, name]"),
             "{:?}",
             lines_of(&moved)
         );
-        // Kolom yang dihapus di satu sisi membawa definisi pristine-nya.
+        // A column removed on one side carries its pristine definition.
         let mut dropped = pristine.clone();
         dropped
             .tables
@@ -947,11 +977,11 @@ mod tests {
         assert_eq!(
             lines_of(&dropped),
             [
-                "kolom `tabKT Simple`.`qty` hanya di A, posisi 2 sesudah `name`: int(11) NULL default=NULL \
+                "column `tabKT Simple`.`qty` only in A, position 2 after `name`: int(11) NULL default=NULL \
               charset=utf8mb4 collation=utf8mb4_unicode_ci key= extra= comment="
             ]
         );
-        // Tabel baru (TableOnly) dengan skema berbeda antar-sisi: sidik dan rincian beda.
+        // A new table (TableOnly) whose schema differs between sides: fingerprint and details differ.
         let mut ta = pristine.clone();
         ta.tables.insert("tabKT Baru".into(), table());
         let mut tb = pristine.clone();
@@ -959,14 +989,18 @@ mod tests {
         t.columns[1].nullable = false;
         tb.tables.insert("tabKT Baru".into(), t);
         assert_ne!(lines_of(&ta), lines_of(&tb));
-        assert_ne!(lines_of(&ta)[0], lines_of(&tb)[0], "sidik di baris utama");
+        assert_ne!(
+            lines_of(&ta)[0],
+            lines_of(&tb)[0],
+            "fingerprint in the main line"
+        );
         let mut tc = pristine.clone();
         tc.tables.insert("tabKT Baru".into(), table());
         assert_eq!(lines_of(&ta), lines_of(&tc));
     }
 
     #[test]
-    fn diff_urutan_dan_atribut_tabel() {
+    fn diff_order_and_table_attributes() {
         let a = dump();
         let mut b = a.clone();
         let s = b.tables.get_mut("tabZ").unwrap();
@@ -977,15 +1011,15 @@ mod tests {
         assert_eq!(
             d,
             [
-                "tabel `tabZ` engine: A `InnoDB`, B `Aria`",
-                "urutan kolom `tabZ`: A [name, qty], B [qty, name]",
-                "foreign key `tabZ` fk1 qty -> tabKT Simple.name hanya di B",
+                "table `tabZ` engine: A `InnoDB`, B `Aria`",
+                "column order `tabZ`: A [name, qty], B [qty, name]",
+                "foreign key `tabZ` fk1 qty -> tabKT Simple.name only in B",
             ]
         );
     }
 
     #[test]
-    fn baris_dump() {
+    fn dump_lines() {
         let d = dump();
         let l = d.lines();
         assert_eq!(l.len(), 3 * 4);

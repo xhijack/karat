@@ -1,7 +1,7 @@
-# CSRF untuk user non-Administrator setelah `/desk` (FR-API-1, FR-AUTH; tahap M3 S13, writeapi.md 4.3 butir 3).
-# Milestone M4: sebelum boot S6b (M4-D6) `/desk` non-Administrator di Karat D-4, jadi token tidak bisa diambil. Upstream
-# `frappe/auth.py:HTTPRequest.validate_csrf_token`: setelah `/desk` membuat token, POST/PUT/DELETE tanpa token
-# ditolak 400 `CSRFTokenError`, dengan token di header atau form lolos.
+# CSRF for a non-Administrator user after `/desk` (FR-API-1, FR-AUTH; stage M3 S13, writeapi.md 4.3 item 3). Milestone
+# M4: before the S6b boot (M4-D6) `/desk` for a non-Administrator is D-4 in Karat, so the token cannot be fetched.
+# Upstream `frappe/auth.py:HTTPRequest.validate_csrf_token`: once `/desk` has created the token, POST/PUT/DELETE without
+# the token is rejected with 400 `CSRFTokenError`, with the token in the header or the form it passes.
 name: write/api/csrf_user_desk
 as: user_limited@example.com
 milestone: M4
@@ -10,7 +10,7 @@ headers:
   X-Requested-With: XMLHttpRequest
 vars: { t: "e2e-${uniq}-csrfd" }
 steps:
-  - name: GET /desk membuat token
+  - name: GET /desk creates the token
     request:
       method: GET
       path: /desk
@@ -19,7 +19,7 @@ steps:
     capture:
       csrf: { path: raw, regex: 'frappe.csrf_token = "([0-9a-f]{56})"', secret: CSRF }
 
-  - name: POST tanpa token ditolak
+  - name: POST without a token rejected
     request:
       method: POST
       path: /api/resource/KT Owned
@@ -28,7 +28,7 @@ steps:
     db_check:
       - { table: tabKT Owned, where: "title like '${t}-%'", columns: [name, title] }
 
-  - name: POST token di header lolos
+  - name: POST token in the header passes
     request:
       method: POST
       path: /api/resource/KT Owned
@@ -37,27 +37,27 @@ steps:
     expect_same: [status, body]
     capture: { o: body.data.name }
 
-  - name: PUT tanpa token ditolak
+  - name: PUT without a token rejected
     request:
       method: PUT
       path: /api/resource/KT Owned/${o}
       json: { qty: 2 }
     expect_same: [status, raw]
 
-  - name: PUT token di form lolos
+  - name: PUT with the token in the form passes
     request:
       method: PUT
       path: /api/resource/KT Owned/${o}
       form: { qty: "2", csrf_token: "${csrf}" }
     expect_same: [status, body]
 
-  - name: DELETE tanpa token ditolak
+  - name: DELETE without a token rejected
     request:
       method: DELETE
       path: /api/resource/KT Owned/${o}
     expect_same: [status, raw]
 
-  - name: DELETE token di header lolos
+  - name: DELETE with the token in the header passes
     request:
       method: DELETE
       path: /api/resource/KT Owned/${o}

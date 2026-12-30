@@ -1,58 +1,74 @@
-//! Eksekusi satu job di worker (FR-JOB-2, M5-D9 c; tahap S10): port `utils/background_jobs.py:execute_job`
+//! Execution of one job in the worker (FR-JOB-2, M5-D9 c; stage S10): port of `utils/background_jobs.py:execute_job`
 //! 285-384.
 //!
 //! 1. `frappe.init(site, is_job=True)` + `frappe.connect()` + `frappe.set_user(user)` + `frappe.local.job`:
-//!    `karat_http::jobs_bridge::job_ctx` (request `None`, user peng-enqueue, jembatan pipeline, [`karat_core::Ctx::job`]).
-//! 2. `frappe.get_attr(method)`: handler `Registry::get_job`; tidak terdaftar = `ImportError` (Error Log + `failed`).
-//! 3. `retval = method(**kwargs)` dibatasi `timeout` job (`tokio::time::timeout`; RQ mengirim `JobTimeoutException`
-//!    yang ditangkap cabang `except Exception`).
-//! 4. `QueryDeadlockError`/`QueryTimeoutError`/`RetryBackgroundJobError` (errno 1213/1020/1205 sudah dipetakan
-//!    `FrappeError::from_db_error`): rollback beserta antrean siapnya (item `after_rollback` dan sisa commit tengah,
-//!    G2A-2), `time.sleep(retry + 1)`, `Ctx` baru (`frappe.destroy` + init ulang), ulang dengan user yang sama sampai
-//!    `retry` 5; sesudah itu `frappe.log_error(title=method_name)` lalu `raise` tanpa commit (`tabError Log` MyISAM
-//!    tetap tersimpan, sama dengan upstream).
-//! 5. Exception lain: rollback, `frappe.log_error(title=method_name)`, commit, `raise` (job `failed`).
-//! 6. Sukses: commit, job `finished`.
+//!    `karat_http::jobs_bridge::job_ctx` (request `None`, the enqueuer's user, the pipeline bridges,
+//!    [`karat_core::Ctx::job`]).
+//! 2. `frappe.get_attr(method)`: an app that is not installed on this site = `AppNotInstalledError`, `failed` without
+//!    an Error Log (upstream calls `get_attr` outside the `try`, 302-303); then the handler `Registry::get_job`; not
+//!    registered = `ImportError` (Error Log + `failed`).
+//! 3. `retval = method(**kwargs)` limited by the job's `timeout` (`tokio::time::timeout`; RQ sends
+//!    `JobTimeoutException`, which the branch `except Exception` catches).
+//! 4. `QueryDeadlockError`/`QueryTimeoutError`/`RetryBackgroundJobError` (errno 1213/1020/1205 are already mapped by
+//!    `FrappeError::from_db_error`): rollback together with its ready queue (`after_rollback` items and leftovers of a
+//!    mid-job commit, G2A-2), `time.sleep(retry + 1)`, a new `Ctx` (`frappe.destroy` + init again), repeat as the same
+//!    user until `retry` 5; after that `frappe.log_error(title=method_name)` and then `raise` without a commit
+//!    (`tabError Log` is MyISAM, so it is still saved, same as upstream).
+//! 5. Any other exception: rollback, `frappe.log_error(title=method_name)`, commit, `raise` (job `failed`).
+//! 6. Success: commit, job `finished`.
 //!
-//! `before_job`/`after_job` hook app (recorder, monitor, `release_document_locks`) dan `frappe.local.job.after_job`
-//! (`CallbackManager`, hanya dipakai `email/smtp.py`) tidak di-port di M5 (jobs.md 5.2). Hasil job (`retval`) tidak
-//! disimpan (`result` RQ hanya dibaca DocType RQ Job, M7 S-QUERY-04). Antrean after-commit commit terakhir `Ctx` job
-//! (realtime, invalidasi, `enqueue_after_commit` bertingkat, callback `frappe.db.after_commit`) dijalankan worker
-//! sebelum ack, masih di bawah heartbeat ([`Executed::after_commit`], G2A-1): upstream menjalankannya di dalam
-//! `frappe.db.commit()` `execute_job`, sebelum RQ menandai job selesai; commit tengah menjalankannya saat itu juga
-//! (`karat_http::after_commit::CommitFlush` di `Ctx` job).
+//! A 503 error (limited work is busy, or the render process was stopped together with the server) is treated as item 4:
+//! a job has no client that can retry (K-M6-101).
+//!
+//! The app hooks `before_job`/`after_job` (recorder, monitor, `release_document_locks`) and
+//! `frappe.local.job.after_job` (`CallbackManager`, only used by `email/smtp.py`) are not ported in M5 (jobs.md 5.2).
+//! The job result (`retval`) is not stored (RQ's `result`; the DocType RQ Job does not show it either). The
+//! after-commit queue of the last commit of the job `Ctx` (realtime, invalidation, nested `enqueue_after_commit`,
+//! `frappe.db.after_commit` callbacks) is run by the worker before the ack, still under the heartbeat
+//! ([`Executed::after_commit`], G2A-1): upstream runs it inside the `frappe.db.commit()` of `execute_job`, before RQ
+//! marks the job as finished; a mid-job commit runs it right then (`karat_http::after_commit::CommitFlush` in the job
+//! `Ctx`).
 
 use crate::queue::{Outcome, unknown_job};
-use karat_core::jobs::JobEnvelope;
+use karat_core::jobs::{JobEnvelope, JobStop};
+use karat_core::tx::HeldConnection;
 use karat_core::{Ctx, ExcType, FrappeError, Site};
 use karat_http::AppState;
 use karat_http::jobs_bridge::{self, JobErrorLog, db_err};
+use karat_http::pipeline::check_hook_app_installed;
 use std::sync::Arc;
 use std::time::Duration;
 
-/// Batas ulang `execute_job` (`retry < 5`).
+/// The retry limit of `execute_job` (`retry < 5`).
 pub const MAX_RETRY: u32 = 5;
 
-/// Opsi eksekusi.
-#[derive(Debug, Clone, Copy)]
+/// Execution options.
+#[derive(Debug, Clone)]
 pub struct ExecOptions {
-    /// Satuan jeda ulang: percobaan ke-`retry` menunggu `(retry + 1) * retry_unit` (`time.sleep(retry + 1)`, satuan
-    /// 1 detik; uji memperkecilnya).
+    /// The unit of the retry pause: attempt number `retry` waits `(retry + 1) * retry_unit` (`time.sleep(retry + 1)`,
+    /// unit 1 second; tests make it smaller).
     pub retry_unit: Duration,
+    /// Installed in every job `Ctx`; the worker sets it when it is asked to stop.
+    pub stop: JobStop,
+    /// The connection of the job's transaction.
+    pub connection: HeldConnection,
 }
 
 impl Default for ExecOptions {
     fn default() -> Self {
         Self {
             retry_unit: Duration::from_secs(1),
+            stop: JobStop::default(),
+            connection: HeldConnection::default(),
         }
     }
 }
 
-/// Hasil satu job: status untuk ack, dan `Ctx` job yang antrean after-commit-nya dijalankan sebelum ack (G2A-1).
+/// The result of one job: the status for the ack, and the job `Ctx` whose after-commit queue is run before the ack
+/// (G2A-1).
 pub struct Executed {
     pub outcome: Outcome,
-    /// Jumlah ulang karena deadlock/lock wait/`RetryBackgroundJobError`.
+    /// The number of retries because of a deadlock/lock wait/`RetryBackgroundJobError`.
     pub retries: u32,
     pub after_commit: Option<Ctx>,
 }
@@ -66,12 +82,20 @@ impl std::fmt::Debug for Executed {
     }
 }
 
-/// `except (InternalError, QueryDeadlockError, QueryTimeoutError, RetryBackgroundJobError)` yang diulang.
+/// `except (InternalError, QueryDeadlockError, QueryTimeoutError, RetryBackgroundJobError)` that are retried.
 pub fn is_retryable(err: &FrappeError) -> bool {
     matches!(
         err.exc,
         ExcType::QueryDeadlockError | ExcType::QueryTimeoutError | ExcType::RetryBackgroundJobError
     )
+}
+
+/// A `ServiceUnavailableError` inside a job becomes `RetryBackgroundJobError`.
+fn retry_if_busy(mut err: FrappeError) -> FrappeError {
+    if err.exc == ExcType::ServiceUnavailableError {
+        err.exc = ExcType::RetryBackgroundJobError;
+    }
+    err
 }
 
 /// `rq.timeouts.JobTimeoutException` (`UnixSignalDeathPenalty`: "Task exceeded maximum timeout value ({timeout}
@@ -83,27 +107,27 @@ pub fn job_timeout(timeout: u64) -> FrappeError {
     )
 }
 
-/// `exc_info` job gagal (teks galat gaya Karat, DEV-37).
+/// The `exc_info` of a failed job (Karat-style error text, DEV-37).
 fn exc_info(err: &FrappeError) -> String {
     err.to_string()
 }
 
-/// Rollback; galat rollback hanya dicatat (koneksi dibuang sqlx).
+/// Rollback; a rollback error is only logged (sqlx discards the connection).
 async fn rollback(ctx: &mut Ctx, method: &str) {
     if let Err(e) = ctx.db.rollback_and_chain().await {
-        tracing::error!(%method, error = %e, "rollback job gagal");
+        tracing::error!(%method, error = %e, "job rollback failed");
     }
 }
 
-/// `frappe.log_error(title=method_name)`; galat penulisan hanya dicatat (upstream: exception di dalam `except`
-/// menggantikan exception job, job tetap `failed`).
+/// `frappe.log_error(title=method_name)`; an error while writing is only logged (upstream: an exception inside `except`
+/// replaces the job's exception, the job is still `failed`).
 async fn log_error(log: &dyn JobErrorLog, ctx: &mut Ctx, method: &str, err: &FrappeError) {
     if let Err(e) = log.log_error(ctx, method, err).await {
-        tracing::error!(%method, error = %e, "Error Log job gagal ditulis");
+        tracing::error!(%method, error = %e, "failed to write the job Error Log");
     }
 }
 
-/// Jalankan job `env` di `site` (lihat dokumen modul).
+/// Run the job `env` on `site` (see the module docs).
 pub async fn execute(
     state: &AppState,
     site: Arc<Site>,
@@ -118,7 +142,7 @@ pub async fn execute(
         let mut ctx = match jobs_bridge::job_ctx(state, site.clone(), env).await {
             Ok(ctx) => ctx,
             Err(e) => {
-                tracing::error!(%method, job_id = %env.id, error = %e, "Ctx job tidak bisa dibangun");
+                tracing::error!(%method, job_id = %env.id, error = %e, "cannot build the job Ctx");
                 return Executed {
                     outcome: Outcome::Failed(exc_info(&e)),
                     retries: retry,
@@ -126,12 +150,23 @@ pub async fn execute(
                 };
             }
         };
+        ctx.ext.insert(opts.stop.clone());
+        ctx.db.watch_connection(opts.connection.clone());
+        if let Err(err) = check_hook_app_installed(&mut ctx, method).await {
+            tracing::error!(%method, job_id = %env.id, exc_type = err.exc.name(), error = %err, "job failed");
+            rollback(&mut ctx, method).await;
+            return Executed {
+                outcome: Outcome::Failed(exc_info(&err)),
+                retries: retry,
+                after_commit: None,
+            };
+        }
         let result = match &spec {
             None => Err(unknown_job(method)),
             Some(spec) => {
                 let run = (spec.handler)(&mut ctx, env.kwargs.clone());
                 match tokio::time::timeout(Duration::from_secs(env.timeout.max(1)), run).await {
-                    Ok(r) => r.map(|_| ()),
+                    Ok(r) => r.map(|_| ()).map_err(retry_if_busy),
                     Err(_) => Err(job_timeout(env.timeout)),
                 }
             }
@@ -139,9 +174,10 @@ pub async fn execute(
         match result {
             Ok(()) => {
                 if let Err(e) = ctx.db.commit_and_chain().await {
-                    // Commit gagal di luar `try` upstream: exception naik, job `failed` tanpa Error Log.
+                    // A commit that fails is outside upstream's `try`: the exception propagates, the job is `failed`
+                    // without an Error Log.
                     let err = db_err(e);
-                    tracing::error!(%method, job_id = %env.id, error = %err, "commit job gagal");
+                    tracing::error!(%method, job_id = %env.id, error = %err, "job commit failed");
                     rollback(&mut ctx, method).await;
                     return Executed {
                         outcome: Outcome::Failed(exc_info(&err)),
@@ -158,10 +194,10 @@ pub async fn execute(
             Err(err) if is_retryable(&err) => {
                 rollback(&mut ctx, method).await;
                 if retry < MAX_RETRY {
-                    tracing::warn!(%method, job_id = %env.id, retry, error = %err, "job diulang (deadlock/lock wait)");
-                    // G2A-2 (K-M5-34): `frappe.db.rollback(chain=True)` menjalankan `after_rollback` seketika
-                    // (`database.py:Database.rollback` 1260-1279) sebelum `frappe.destroy()`; item siap commit tengah
-                    // yang belum di-flush ikut dijalankan, tidak dibuang bersama `Ctx`.
+                    tracing::warn!(%method, job_id = %env.id, retry, error = %err, "job retried");
+                    // G2A-2 (K-M5-34): `frappe.db.rollback(chain=True)` runs `after_rollback` immediately
+                    // (`database.py:Database.rollback` 1260-1279) before `frappe.destroy()`; ready items of a mid-job
+                    // commit that have not been flushed are run too, not dropped with the `Ctx`.
                     jobs_bridge::run_after_commit(state, &mut ctx).await;
                     drop(ctx);
                     tokio::time::sleep(opts.retry_unit * (retry + 1)).await;
@@ -170,7 +206,7 @@ pub async fn execute(
                 }
                 log_error(log, &mut ctx, method, &err).await;
                 rollback(&mut ctx, method).await;
-                tracing::error!(%method, job_id = %env.id, exc_type = err.exc.name(), error = %err, "job gagal");
+                tracing::error!(%method, job_id = %env.id, exc_type = err.exc.name(), error = %err, "job failed");
                 return Executed {
                     outcome: Outcome::Failed(exc_info(&err)),
                     retries: retry,
@@ -181,9 +217,9 @@ pub async fn execute(
                 rollback(&mut ctx, method).await;
                 log_error(log, &mut ctx, method, &err).await;
                 if let Err(e) = ctx.db.commit_and_chain().await {
-                    tracing::error!(%method, error = %e, "commit Error Log job gagal");
+                    tracing::error!(%method, error = %e, "job Error Log commit failed");
                 }
-                tracing::error!(%method, job_id = %env.id, exc_type = err.exc.name(), error = %err, "job gagal");
+                tracing::error!(%method, job_id = %env.id, exc_type = err.exc.name(), error = %err, "job failed");
                 return Executed {
                     outcome: Outcome::Failed(exc_info(&err)),
                     retries: retry,
@@ -194,13 +230,13 @@ pub async fn execute(
     }
 }
 
-/// Galat Error Log job yang ditinggalkan worker (DEV-47).
+/// The error in the Error Log of a job that a worker abandoned (DEV-47).
 pub fn abandoned_error() -> FrappeError {
     FrappeError::new(ExcType::Exception, crate::queue::ABANDONED_EXC_INFO)
 }
 
-/// Error Log job yang lease-nya habis melewati batas percobaan (DEV-47: Karat menulis Error Log ber-`method` =
-/// path method seperti job gagal biasa; upstream memindahkannya ke FailedJobRegistry tanpa Error Log).
+/// The Error Log of a job whose lease expired beyond the attempt limit (DEV-47: Karat writes an Error Log with `method`
+/// = the method path, like a normal failed job; upstream moves it to the FailedJobRegistry without an Error Log).
 pub async fn log_abandoned(
     state: &AppState,
     site: Arc<Site>,
@@ -211,13 +247,13 @@ pub async fn log_abandoned(
     let mut ctx = match jobs_bridge::job_ctx(state, site, env).await {
         Ok(ctx) => ctx,
         Err(e) => {
-            tracing::error!(%method, job_id = %env.id, error = %e, "Error Log job ditinggalkan tidak ditulis");
+            tracing::error!(%method, job_id = %env.id, error = %e, "Error Log of the abandoned job not written");
             return;
         }
     };
     log_error(log, &mut ctx, method, &abandoned_error()).await;
     if let Err(e) = ctx.db.commit_and_chain().await {
-        tracing::error!(%method, error = %e, "commit Error Log job ditinggalkan gagal");
+        tracing::error!(%method, error = %e, "Error Log commit of the abandoned job failed");
     }
     jobs_bridge::run_after_commit(state, &mut ctx).await;
 }
@@ -227,7 +263,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn klasifikasi_ulang_dan_timeout() {
+    fn retry_and_timeout_classification() {
         for exc in [
             ExcType::QueryDeadlockError,
             ExcType::QueryTimeoutError,
@@ -240,6 +276,8 @@ mod tests {
             "x"
         )));
         assert!(!is_retryable(&job_timeout(5)));
+        let busy = FrappeError::new(ExcType::ServiceUnavailableError, "x");
+        assert!(is_retryable(&retry_if_busy(busy)));
         assert!(
             job_timeout(300)
                 .message

@@ -1,4 +1,5 @@
-//! Badan method `File` (`core/doctype/file/file.py`); nomor baris di dokumentasi tiap fungsi.
+//! Bodies of the `File` methods (`core/doctype/file/file.py`); line numbers are in the documentation of each
+//! function.
 
 use super::content::{self, FileContent};
 use super::store::{self, SiteFiles};
@@ -7,6 +8,7 @@ use crate::DocState;
 use crate::pyval;
 use karat_core::after_commit::{AfterCommit, AfterRollback, FsUndo, Job};
 use karat_core::{Ctx, Document, ExcType, FrappeError, FrappeResult, MsgPrint, Value};
+use std::sync::Arc;
 
 /// `URL_PREFIXES` (44).
 pub const URL_PREFIXES: [&str; 3] = ["http://", "https://", "/api/method/"];
@@ -50,7 +52,8 @@ fn invalid_url(ctx: &mut Ctx) -> FrappeError {
     )
 }
 
-/// `File.__init__` (80-87): `content`/`decode` dari key dokumen bila belum diisi pemanggil (upload).
+/// `File.__init__` (80-87): `content`/`decode` from the document keys when the caller has not set them yet
+/// (upload).
 pub fn init_state(st: &mut DocState) {
     if st.flags.file.init {
         return;
@@ -72,17 +75,14 @@ pub fn is_remote_file(st: &DocState) -> bool {
     if !url.is_empty() {
         return starts_with_any(&url, &URL_PREFIXES);
     }
-    st.flags
-        .file
-        .content
-        .as_ref()
-        .is_none_or(FileContent::is_empty)
+    let flags = &st.flags.file;
+    flags.source.is_none() && flags.content.as_ref().is_none_or(FileContent::is_empty)
 }
 
-/// `autoname` (94-103): folder -> `folder/file_name` (atau `file_name` untuk Home), selain itu
-/// `frappe.generate_hash(length=10)`. Dipanggil `naming::set_new_name_with_autoname` di posisi upstream (sesudah
-/// Document Naming Rule, hanya bila nama masih kosong; K-M5-45 b); `validate_name` dikerjakan penamaan umum
-/// sesudahnya.
+/// `autoname` (94-103): folder -> `folder/file_name` (or `file_name` for Home), otherwise
+/// `frappe.generate_hash(length=10)`. Called by `naming::set_new_name_with_autoname` at the upstream position
+/// (after Document Naming Rule, only when the name is still empty; K-M5-45 b); `validate_name` is done by the
+/// general naming afterwards.
 pub fn autoname(st: &mut DocState) -> FrappeResult<()> {
     let name = if tget(st, "is_folder") {
         if tget(st, "folder") {
@@ -170,7 +170,7 @@ pub async fn before_insert(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()>
         set(st, "content_hash", Value::Null);
         validate_remote_file(ctx, st);
     } else {
-        let content = get_content(ctx, st).await?;
+        let content = load_content(ctx, st).await?;
         save_file(ctx, st, Some(content), SaveFileOpts::default()).await?;
         st.flags.file.new_file = true;
     }
@@ -343,7 +343,7 @@ fn set_file_type(st: &mut DocState) -> FrappeResult<()> {
     Ok(())
 }
 
-/// `frappe.get_system_settings(key)` sebagai teks.
+/// `frappe.get_system_settings(key)` as text.
 async fn system_setting(ctx: &mut Ctx, key: &str) -> FrappeResult<Option<String>> {
     let s = karat_db::singles::get(&ctx.site, &mut ctx.db, "System Settings").await?;
     Ok(s.get_str(key).map(str::to_owned))
@@ -354,7 +354,7 @@ async fn system_setting_int(ctx: &mut Ctx, key: &str) -> FrappeResult<i64> {
     Ok(s.get_int(key))
 }
 
-/// `validate_file_extension` (549-563): hanya untuk request (selalu ada di Karat).
+/// `validate_file_extension` (549-563): only for a request (always present in Karat).
 async fn validate_file_extension(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
     if tget(st, "is_folder") {
         return Ok(());
@@ -380,7 +380,7 @@ async fn validate_file_extension(ctx: &mut Ctx, st: &mut DocState) -> FrappeResu
     Ok(())
 }
 
-/// `str.splitlines()`: `\r\n` satu pemisah, tanpa elemen kosong setelah pemisah terakhir.
+/// `str.splitlines()`: `\r\n` is one separator, no empty element after the last separator.
 fn py_splitlines(s: &str) -> impl Iterator<Item = &str> {
     let is_break = |c: char| {
         matches!(
@@ -465,12 +465,12 @@ fn validate_remote_file(ctx: &Ctx, st: &mut DocState) {
     }
 }
 
-/// `get_full_path` (842-875), path gaya Python.
+/// `get_full_path` (842-875), Python-style paths.
 pub fn get_full_path(ctx: &mut Ctx, sf: &SiteFiles, st: &DocState) -> FrappeResult<String> {
     full_path_of(ctx, sf, &st.doc)
 }
 
-/// [`get_full_path`] untuk dokumen File mana pun.
+/// [`get_full_path`] for any File document.
 pub fn full_path_of(ctx: &mut Ctx, sf: &SiteFiles, doc: &Document) -> FrappeResult<String> {
     let get = |f: &str| doc.get(f).filter(|v| pyval::truthy(v)).map(pyval::cstr);
     let file_url = get("file_url");
@@ -568,8 +568,17 @@ fn validate_file_url(ctx: &mut Ctx, st: &DocState) -> FrappeResult<()> {
     Ok(())
 }
 
-/// `get_content` (804-840).
+/// `get_content` (804-840), contents owned by the caller.
 pub async fn get_content(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<FileContent> {
+    Ok(Arc::unwrap_or_clone(load_content(ctx, st).await?))
+}
+
+/// `get_content` (804-840) without copying the contents: `self.content` and `self._content` are one object, as in
+/// Python.
+pub(crate) async fn load_content(
+    ctx: &mut Ctx,
+    st: &mut DocState,
+) -> FrappeResult<Arc<FileContent>> {
     if tget(st, "is_folder") {
         return Err(throw(
             ctx,
@@ -579,13 +588,15 @@ pub async fn get_content(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<FileC
     }
     let sf = SiteFiles::of(ctx)?;
     validate_file_path(ctx, &sf, st)?;
-    if let Some(c) = st.flags.file.content.clone().filter(|c| !c.is_empty()) {
-        let mut loaded = c;
+    if let Some(c) = st.flags.file.content.take_if(|c| !c.is_empty()) {
+        st.flags.file.source = Some(Arc::new(c));
+    }
+    if let Some(mut loaded) = st.flags.file.source.clone() {
         if st.flags.file.decode {
-            loaded = FileContent::Bytes(content::decode_file_content(&loaded)?);
+            loaded = Arc::new(FileContent::Bytes(content::decode_file_content(&loaded)?));
             st.flags.file.decode = false;
         }
-        st.flags.file.loaded = Some(loaded.clone());
+        st.flags.file.loaded = Some(Arc::clone(&loaded));
         return Ok(loaded);
     }
     if tget(st, "file_url") {
@@ -593,12 +604,12 @@ pub async fn get_content(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<FileC
     }
     let path = get_full_path(ctx, &sf, st)?;
     let bytes = sf.read(&path).map_err(|e| store::io_error(&path, &e))?;
-    let loaded = content::from_disk(bytes);
-    st.flags.file.loaded = Some(loaded.clone());
+    let loaded = Arc::new(content::from_disk(bytes));
+    st.flags.file.loaded = Some(Arc::clone(&loaded));
     Ok(loaded)
 }
 
-/// Opsi `save_file` (895-901).
+/// `save_file` options (895-901).
 #[derive(Debug, Clone, Copy, Default)]
 pub struct SaveFileOpts {
     pub decode: bool,
@@ -616,19 +627,20 @@ fn exists_on_disk(ctx: &mut Ctx, sf: &SiteFiles, doc: &Document) -> FrappeResult
 pub async fn save_file(
     ctx: &mut Ctx,
     st: &mut DocState,
-    content: Option<FileContent>,
+    content: Option<Arc<FileContent>>,
     opts: SaveFileOpts,
 ) -> FrappeResult<()> {
     if is_remote_file(st) {
         return Ok(());
     }
     if !st.flags.file.new_file {
-        st.flags.file.original_content = Some(get_content(ctx, st).await?);
+        st.flags.file.original_content = Some(load_content(ctx, st).await?);
     }
     if let Some(c) = content.filter(|c| !c.is_empty()) {
-        st.flags.file.content = Some(c);
+        st.flags.file.content = None;
+        st.flags.file.source = Some(c);
         st.flags.file.decode = opts.decode;
-        get_content(ctx, st).await?;
+        load_content(ctx, st).await?;
     }
     let Some(mut loaded) = st.flags.file.loaded.clone().filter(|c| !c.is_empty()) else {
         return Ok(());
@@ -639,16 +651,17 @@ pub async fn save_file(
     if content_type.as_deref() == Some("image/jpeg")
         && system_setting_int(ctx, "strip_exif_metadata_from_uploaded_images").await? != 0
     {
-        // Dekode/encode gambar CPU-berat: di thread blocking supaya worker async tidak tertahan (review G2 C-1).
-        let bytes = loaded.to_bytes();
-        let stripped =
-            karat_http::tasks::blocking(move || super::image::strip_exif_data(&bytes)).await??;
-        loaded = FileContent::Bytes(stripped);
-        st.flags.file.loaded = Some(loaded.clone());
+        // Decoding/encoding images is CPU-heavy: in a blocking thread so that the async worker is not held up (review
+        // G2 C-1).
+        if let Some(stripped) = super::image::strip_exif(Arc::clone(&loaded)).await? {
+            loaded = Arc::new(FileContent::Bytes(stripped));
+            st.flags.file.loaded = Some(Arc::clone(&loaded));
+        }
     }
     let file_size = check_max_file_size(ctx, st, &loaded).await?;
     set(st, "file_size", Value::Int(file_size));
-    let hash = content::content_hash(&loaded);
+    let c = Arc::clone(&loaded);
+    let hash = karat_http::tasks::blocking(move || content::content_hash(&c)).await?;
     set(st, "content_hash", Value::Str(hash.clone()));
     let sf = SiteFiles::of(ctx)?;
     let mut file_exists = false;
@@ -715,23 +728,19 @@ pub async fn save_file(
     write_file(ctx, &sf, st).await
 }
 
-/// `write_file` (877-893) + pendaftaran `on_rollback`.
+/// `write_file` (877-893) + registration of `on_rollback`.
 async fn write_file(ctx: &mut Ctx, sf: &SiteFiles, st: &mut DocState) -> FrappeResult<()> {
     if is_remote_file(st) {
         return Ok(());
     }
     let path = get_full_path(ctx, sf, st)?;
-    let bytes = st
-        .flags
-        .file
-        .loaded
-        .as_ref()
-        .map(FileContent::to_bytes)
-        .unwrap_or_default();
-    let bytes = check_content(ctx, st, bytes).await?;
-    sf.write(&path, &bytes)?;
-    // `frappe.db.after_rollback.add(self.on_rollback)`: cabang ditentukan flag saat rollback (328-360). Isi lama
-    // hanya bertahan untuk tulis ulang di tempat (`original_content` dibuang untuk nama baru).
+    let empty = || Arc::new(FileContent::Bytes(Vec::new()));
+    let loaded = st.flags.file.loaded.clone().unwrap_or_else(empty);
+    check_content(ctx, st, &loaded).await?;
+    let (files, target) = (sf.clone(), path.clone());
+    karat_http::tasks::blocking(move || files.write(&target, loaded.as_bytes())).await??;
+    // `frappe.db.after_rollback.add(self.on_rollback)`: the flags at rollback time decide the branch (328-360). The
+    // old contents are kept only for a rewrite in place (`original_content` is dropped for a new name).
     let undo = match st.flags.file.original_content.as_ref() {
         Some(orig) if !st.flags.file.new_file && !orig.is_empty() => FsUndo::Restore {
             path: sf.real(&path),
@@ -743,17 +752,19 @@ async fn write_file(ctx: &mut Ctx, sf: &SiteFiles, st: &mut DocState) -> FrappeR
     Ok(())
 }
 
-/// `check_content` (565-569). Pemindaian PDF (termasuk dekode object stream sampai batas pypdf, K-G3-1) CPU-berat:
-/// di thread blocking supaya worker async tidak tertahan. Isi dikembalikan ke pemanggil.
-async fn check_content(ctx: &mut Ctx, st: &DocState, bytes: Vec<u8>) -> FrappeResult<Vec<u8>> {
-    if sget(st, "file_type") != "PDF" || bytes.is_empty() {
-        return Ok(bytes);
+/// `check_content` (565-569). Scanning a PDF (including decoding object streams up to pypdf's limits, K-G3-1) is
+/// CPU-heavy: in a blocking thread so that the async worker is not held up.
+async fn check_content(
+    ctx: &mut Ctx,
+    st: &DocState,
+    content: &Arc<FileContent>,
+) -> FrappeResult<()> {
+    if sget(st, "file_type") != "PDF" || content.is_empty() {
+        return Ok(());
     }
-    let (bytes, has_js) = karat_http::tasks::blocking(move || {
-        let r = super::pdf::pdf_contains_js(&bytes);
-        (bytes, r)
-    })
-    .await?;
+    let c = Arc::clone(content);
+    let has_js =
+        karat_http::tasks::blocking(move || super::pdf::pdf_contains_js(c.as_bytes())).await?;
     if has_js? {
         return Err(throw(
             ctx,
@@ -761,7 +772,7 @@ async fn check_content(ctx: &mut Ctx, st: &DocState, bytes: Vec<u8>) -> FrappeRe
             "This PDF cannot be uploaded as it contains unsafe content.",
         ));
     }
-    Ok(bytes)
+    Ok(())
 }
 
 /// `core/api/file.py:get_max_file_size` (84-90).
@@ -789,17 +800,24 @@ async fn check_max_file_size(
     let max = get_max_file_size(ctx).await?;
     let size = i64::try_from(loaded.py_len()).unwrap_or(i64::MAX);
     if !st.flags.file.skip_file_size_check && size > max {
-        #[allow(clippy::cast_precision_loss)]
-        let mb = karat_core::pyrepr::py_float_repr(max as f64 / 1_048_576.0);
-        let mut msg = format!("File size exceeded the maximum allowed size of {mb} MB");
-        if karat_perm::has_permission(ctx, karat_perm::HasPerm::new("System Settings", "write"))
-            .await?
-        {
-            msg.push_str(".<br>You can increase the limit from System Settings.");
-        }
-        return Err(throw(ctx, ExcType::MaxFileSizeReachedError, msg));
+        return Err(max_file_size_error(ctx, max).await);
     }
     Ok(size)
+}
+
+/// The `MaxFileSizeReachedError` of `check_max_file_size` for a limit of `max` bytes.
+pub async fn max_file_size_error(ctx: &mut Ctx, max: i64) -> FrappeError {
+    #[allow(clippy::cast_precision_loss)]
+    let mb = karat_core::pyrepr::py_float_repr(max as f64 / 1_048_576.0);
+    let mut msg = format!("File size exceeded the maximum allowed size of {mb} MB");
+    // `frappe.has_permission` without `throw`: its denial writes no message.
+    let perm = karat_perm::HasPerm::new("System Settings", "write").quiet();
+    match karat_perm::has_permission(ctx, perm).await {
+        Ok(true) => msg.push_str(".<br>You can increase the limit from System Settings."),
+        Ok(false) => {}
+        Err(e) => return e,
+    }
+    throw(ctx, ExcType::MaxFileSizeReachedError, msg)
 }
 
 /// `validate_duplicate_entry` (571-599).
@@ -940,9 +958,10 @@ pub async fn validate(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
     Ok(())
 }
 
-/// `SPECIAL_CHAR_PATTERN.search(attached_to_field)` (frappe/database/schema.py:9, `re.compile(r"[\W]", re.UNICODE)`)
-/// di `File.validate_attachment_references`: `\w` Python ([`crate::validators::is_py_word`], tabel dari oracle),
-/// bukan `char::is_alphanumeric` yang ikut menerima tanda kombinasi Mn/Mc dan sebagian So (review G2 C-8).
+/// `SPECIAL_CHAR_PATTERN.search(attached_to_field)` (frappe/database/schema.py:9,
+/// `re.compile(r"[\W]", re.UNICODE)`) in `File.validate_attachment_references`: Python's `\w`
+/// ([`crate::validators::is_py_word`], table from the oracle), not `char::is_alphanumeric`, which also accepts
+/// combining marks Mn/Mc and part of So (review G2 C-8).
 fn special_char_in_fieldname(field: &str) -> bool {
     field.chars().any(|c| !crate::validators::is_py_word(c))
 }
@@ -1000,8 +1019,8 @@ pub async fn check_write_permission(
         Ok(found) => found,
         Err(mut e) if e.exc.is_a(ExcType::DoesNotExistError) => {
             ctx.absorb_pending_message(&mut e);
-            // DocType tidak ada: `get_meta` gagal (pesannya tetap di message_log), lalu `frappe.new_doc`
-            // -> `get_controller` -> ImportError modul Core (`modules/utils.py:load_doctype_module`).
+            // The DocType does not exist: `get_meta` fails (its message stays in message_log), then `frappe.new_doc`
+            // -> `get_controller` -> ImportError of module Core (`modules/utils.py:load_doctype_module`).
             return Err(crate::non_str_doctype(ctx, &serde_json::Value::from(doctype)).await);
         }
         Err(e) => return Err(e),
@@ -1023,10 +1042,10 @@ pub async fn check_write_permission(
 }
 
 /// `enforce_public_file_restrictions` (243-250): `try: frappe.only_for("System Manager") except PermissionError:
-/// frappe.throw(_("Only System Managers can make this file public."))`. `PermissionError` di `file.py` adalah
-/// `PermissionError` bawaan Python (`OSError`; modul itu tidak mengimpor `frappe.PermissionError`), jadi
-/// `frappe.PermissionError` dari `only_for` tidak tertangkap: 403 tanpa `_server_messages` dan pesan itu tidak pernah
-/// keluar (OE, M5 S9 `write/file/settings_reset`). Bug upstream yang terlihat dari luar, ditiru.
+/// frappe.throw(_("Only System Managers can make this file public."))`. `PermissionError` in `file.py` is
+/// Python's built-in `PermissionError` (`OSError`; that module does not import `frappe.PermissionError`), so the
+/// `frappe.PermissionError` from `only_for` is not caught: 403 without `_server_messages`, and that message never
+/// appears (OE, M5 S9 `write/file/settings_reset`). An upstream bug that is visible from outside, replicated.
 async fn enforce_public_file_restrictions(ctx: &mut Ctx, st: &DocState) -> FrappeResult<()> {
     if tget(st, "is_private")
         || system_setting_int(ctx, "only_allow_system_managers_to_upload_public_files").await? == 0
@@ -1145,8 +1164,8 @@ pub async fn on_trash(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
     Ok(())
 }
 
-/// `core/doctype/file/utils.py:setup_folder_path` (42-50): `file.folder = new_parent; file.save()`, lalu folder yang
-/// dipindah di-`rename_doc` ke `<new_parent>/<file_name>` (`get_name_based_on_parent_folder`).
+/// `core/doctype/file/utils.py:setup_folder_path` (42-50): `file.folder = new_parent; file.save()`, then a moved
+/// folder goes through `rename_doc` to `<new_parent>/<file_name>` (`get_name_based_on_parent_folder`).
 pub async fn setup_folder_path(
     ctx: &mut Ctx,
     filename: &Value,
@@ -1163,8 +1182,8 @@ pub async fn setup_folder_path(
     set(&mut st, "folder", Value::from(new_parent));
     crate::lifecycle::save(ctx, &mut st).await?;
     if tget(&st, "is_folder") {
-        // STUB S-DOC-12: `rename_doc("File", folder, ...)` folder yang dipindah `move_file` (beserta
-        // `File.after_rename` -> `setup_folder_path` anak); rename belum ada di Karat (M7 SPEC.md:82).
+        // STUB S-DOC-12: `rename_doc("File", folder, ...)` of a folder moved by `move_file` (with `File.after_rename`
+        // -> `setup_folder_path` of the children); rename does not exist in Karat yet (M7 SPEC.md:82).
         return Err(ctx.not_implemented("move_file folder (rename_doc File)"));
     }
     Ok(())
@@ -1214,8 +1233,8 @@ pub async fn validate_protected_file(ctx: &mut Ctx, doc: &Document) -> FrappeRes
     ))
 }
 
-/// `frappe.db.after_commit.add(self._delete_file_on_disk)` (324, 709-724): berjalan setelah commit dengan
-/// transaksi baru.
+/// `frappe.db.after_commit.add(self._delete_file_on_disk)` (324, 709-724): runs after the commit with a
+/// new transaction.
 fn delete_file_on_disk_job(user: &str, doc: &Document) -> Job {
     let get = |f: &str| doc.get(f).filter(|v| pyval::truthy(v)).map(pyval::cstr);
     let name = get("name").unwrap_or_default();
@@ -1247,8 +1266,9 @@ fn delete_file_on_disk_job(user: &str, doc: &Document) -> Job {
     )
 }
 
-/// `validate_file_url_matches_record` (1049-1056): `file_url` dokumen di memori harus sama dengan `file_url` baris File
-/// bernama sama di DB (`frappe.db.get_value("File", self.name, "file_url")`), selain itu PermissionError.
+/// `validate_file_url_matches_record` (1049-1056): the `file_url` of the document in memory must equal the
+/// `file_url` of the File row with the same name in the DB (`frappe.db.get_value("File", self.name, "file_url")`),
+/// otherwise PermissionError.
 async fn validate_file_url_matches_record(ctx: &mut Ctx, st: &DocState) -> FrappeResult<()> {
     if !tget(st, "file_url") {
         return Ok(());
@@ -1275,13 +1295,15 @@ async fn validate_file_url_matches_record(ctx: &mut Ctx, st: &DocState) -> Frapp
     Ok(())
 }
 
-/// `File.optimize_file` (1058-1089, `@frappe.whitelist()`): method controller yang dipanggil tombol "Optimize" form
-/// File (`file.js:24-28` untuk berkas raster `file_size > 0`, `:119-121` `frm.call("optimize_file")` = POST
-/// `run_doc_method`; review G4 A-1). Urutan upstream: `frappe.has_permission("File", "write", self.name, throw=True)`,
-/// folder `TypeError`, [`validate_file_url_matches_record`], `mimetypes.guess_type(file_name)`, hanya gambar lokal
-/// (`NotImplementedError` builtin 500, bukan D-4), SVG `TypeError`, `get_content`, `utils/image.py:optimize_image`
-/// (gagal: `msgprint("Failed to optimize image: ...")` lalu isi asli), isi sama -> selesai tanpa simpan, selain itu
-/// `save_file(content, overwrite=True)` lalu `save()`. Byte hasil `optimize_image` berbeda dari PIL (DEV-35).
+/// `File.optimize_file` (1058-1089, `@frappe.whitelist()`): the controller method that the "Optimize" button of the
+/// File form calls (`file.js:24-28` for raster files with `file_size > 0`, `:119-121` `frm.call("optimize_file")` =
+/// POST `run_doc_method`; review G4 A-1). Upstream order:
+/// `frappe.has_permission("File", "write", self.name, throw=True)`, folder `TypeError`,
+/// [`validate_file_url_matches_record`], `mimetypes.guess_type(file_name)`, only local images (built-in
+/// `NotImplementedError` 500, not D-4), SVG `TypeError`, `get_content`, `utils/image.py:optimize_image` (failure:
+/// `msgprint("Failed to optimize image: ...")`, then the original contents), same contents -> done without a save,
+/// otherwise `save_file(content, overwrite=True)`, then `save()`. The result bytes of `optimize_image` differ from
+/// PIL (DEV-35).
 pub fn optimize_file<'a>(
     ctx: &'a mut Ctx,
     st: &'a mut DocState,
@@ -1334,7 +1356,7 @@ pub fn optimize_file<'a>(
             }
         };
         if !is_local_image {
-            // `raise NotImplementedError(...)` builtin Python: 500 tiruan oracle (E-18), bukan D-4 501.
+            // Python's built-in `raise NotImplementedError(...)`: a replicated oracle 500 (E-18), not the D-4 501.
             let mut e = FrappeError::new(
                 ExcType::NotImplementedError,
                 "Only local image files can be optimized",
@@ -1348,35 +1370,27 @@ pub fn optimize_file<'a>(
                 "Optimization of SVG images is not supported",
             ));
         }
-        let original = get_content(ctx, st).await?;
-        let FileContent::Bytes(input) = original else {
-            // `Image.open(io.BytesIO(<str>))` gagal di dalam `try` `optimize_image`, isi asli dikembalikan.
+        let input = load_content(ctx, st).await?;
+        if matches!(*input, FileContent::Text(_)) {
+            // `Image.open(io.BytesIO(<str>))` fails inside the `try` of `optimize_image`, the original contents are
+            // returned.
             ctx.msgprint(MsgPrint::new(
                 "Failed to optimize image: a bytes-like object is required, not 'str'",
             ))?;
             return Ok(None);
-        };
-        // CPU-berat: di thread blocking (review G2 C-1), seperti `upload_file` `optimize`.
-        let ct = content_type.clone();
-        let (input, optimized) = karat_http::tasks::blocking(move || {
-            let r = super::image::optimize_image(&input, &ct, 1024.0, 768.0);
-            (input, r)
-        })
-        .await?;
-        let optimized = match optimized {
-            Ok(b) => b,
+        }
+        let optimized = match super::image::optimize(input, &content_type, 1024.0, 768.0).await? {
+            Ok(Some(b)) => b,
+            Ok(None) => return Ok(None),
             Err(e) => {
                 ctx.msgprint(MsgPrint::new(format!("Failed to optimize image: {e}")))?;
                 return Ok(None);
             }
         };
-        if optimized == input {
-            return Ok(None);
-        }
         save_file(
             ctx,
             st,
-            Some(FileContent::Bytes(optimized)),
+            Some(Arc::new(FileContent::Bytes(optimized))),
             SaveFileOpts {
                 overwrite: true,
                 ..SaveFileOpts::default()
@@ -1393,19 +1407,19 @@ mod tests {
     use super::special_char_in_fieldname;
 
     #[test]
-    fn attached_to_field_memakai_w_python() {
-        // Diterima `\w` Python (str.isalnum atau `_`).
+    fn attached_to_field_uses_python_w() {
+        // Accepted by Python's `\w` (str.isalnum or `_`).
         for ok in ["", "kt_attach", "notes", "\u{e4}1", "_x9"] {
             assert!(!special_char_in_fieldname(ok), "{ok:?}");
         }
-        // Ditolak upstream (re `[\W]`), termasuk tanda kombinasi yang lolos `char::is_alphanumeric`:
+        // Rejected upstream (re `[\W]`), including combining marks that pass `char::is_alphanumeric`:
         // U+093E (Mc), U+0345 (Mn), U+24B6 (So).
         for bad in ["a-b", "a b", "a.b"] {
             assert!(special_char_in_fieldname(bad), "{bad:?}");
         }
         for bad in ["a\u{93e}", "a\u{345}b", "a\u{24b6}"] {
             assert!(special_char_in_fieldname(bad), "{bad:?}");
-            // Predikat lama (`is_alphanumeric`) menerimanya: regresi C-8.
+            // The old predicate (`is_alphanumeric`) accepts it: regression C-8.
             assert!(
                 bad.chars().all(|c| c.is_alphanumeric() || c == '_'),
                 "{bad:?}"

@@ -1,13 +1,13 @@
-//! Backend Redis untuk `karat_core::cache::CacheBackend`: satu `ConnectionManager` per URL per registri `Sites`
-//! (padanan satu koneksi `frappe.cache` per proses, `utils/redis_wrapper.py:setup_cache`).
+//! Redis backend for `karat_core::cache::CacheBackend`: one `ConnectionManager` per URL per `Sites` registry
+//! (the counterpart of one `frappe.cache` connection per process, `utils/redis_wrapper.py:setup_cache`).
 //!
-//! Fail-open: kegagalan koneksi (ditolak, putus, batas waktu) dilaporkan sebagai `CacheError::Connection`, yang
-//! ditelan `SiteCache` seperti `suppress(redis.exceptions.ConnectionError)` upstream. Setiap perintah selalu
-//! mencoba Redis, seperti redis-py (tidak ada jeda "gagal seketika" setelah kegagalan: temuan STATE-1, jeda itu
-//! melewati HDEL/HSET sesi saat Redis sehat). Koneksi yang putus saat diam disambung ulang lalu perintahnya dikirim
-//! sekali lagi ([`is_dropped`]), padanan `ConnectionPool.get_connection` redis-py yang memeriksa `can_read()` dan
-//! menyambung ulang sebelum mengirim. Batas waktu sambung dan balasan adalah tambahan Karat (DEV-24). Peringatan
-//! dicatat sekali per putus, dan sekali lagi (info) saat tersambung kembali.
+//! Fail-open: a connection failure (refused, dropped, timed out) is reported as `CacheError::Connection`, which
+//! `SiteCache` swallows like upstream's `suppress(redis.exceptions.ConnectionError)`. Every command always tries
+//! Redis, like redis-py (there is no "fail immediately" pause after a failure: finding STATE-1, that pause skipped
+//! session HDEL/HSET while Redis was healthy). A connection that dropped while idle is reconnected and the command
+//! is sent once more ([`is_dropped`]), the counterpart of redis-py's `ConnectionPool.get_connection`, which checks
+//! `can_read()` and reconnects before it sends. The connect and reply timeouts are Karat additions (DEV-24). A
+//! warning is logged once per drop, and once more (info) when the connection is back.
 
 use karat_core::BoxFuture;
 use karat_core::cache::{CacheBackend, CacheError, CacheResult, HashEntries};
@@ -17,16 +17,16 @@ use std::fmt;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-/// Batas waktu membuka koneksi TCP ke Redis. Upstream (redis-py, `socket_connect_timeout=None`) menunggu sampai OS
-/// menyerah; Karat memberi batas supaya Redis yang tidak menjawab menjadi cache miss (DEV-24).
+/// Timeout for opening the TCP connection to Redis. Upstream (redis-py, `socket_connect_timeout=None`) waits until the
+/// OS gives up; Karat sets a limit so that a Redis that does not answer becomes a cache miss (DEV-24).
 pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(1);
-/// Batas waktu satu balasan. Upstream (redis-py) tanpa batas; Karat memberi batas supaya Redis yang macet
-/// menjadi cache miss, bukan request yang menggantung (DEV-24). Perintah yang sudah terkirim tetap dijalankan Redis.
+/// Timeout for one reply. Upstream (redis-py) has no limit; Karat sets one so that a stuck Redis becomes a cache
+/// miss instead of a hanging request (DEV-24). Redis still runs a command that was already sent.
 pub const RESPONSE_TIMEOUT: Duration = Duration::from_secs(3);
-/// `SCAN ... COUNT` dan ukuran potongan `UNLINK`.
+/// `SCAN ... COUNT` and the chunk size of `UNLINK`.
 const SCAN_COUNT: usize = 1000;
 
-/// Klien Redis satu URL. Dibuat di dalam runtime tokio (`ConnectionManager` lazy memasang task latar).
+/// Redis client for one URL. Created inside the tokio runtime (the lazy `ConnectionManager` spawns a background task).
 pub struct RedisBackend {
     url: String,
     manager: Result<ConnectionManager, String>,
@@ -42,7 +42,7 @@ impl fmt::Debug for RedisBackend {
     }
 }
 
-/// URL tanpa kredensial untuk log (`redis://user:pass@host` -> `redis://***@host`).
+/// URL without credentials for the log (`redis://user:pass@host` -> `redis://***@host`).
 pub fn redact_url(url: &str) -> String {
     match (url.find("://"), url.rfind('@')) {
         (Some(scheme), Some(at)) if at > scheme + 3 => {
@@ -52,22 +52,22 @@ pub fn redact_url(url: &str) -> String {
     }
 }
 
-/// `redis.exceptions.ConnectionError` (dan batas waktu): yang ditelan fail-open.
+/// `redis.exceptions.ConnectionError` (and timeouts): what fail-open swallows.
 pub(crate) fn is_connection_error(e: &RedisError) -> bool {
     e.is_io_error() || e.is_connection_refusal() || e.is_connection_dropped() || e.is_timeout()
 }
 
-/// Koneksi yang sudah tersambung lalu putus (pipa patah, reset, EOF), bukan sambungan yang ditolak atau batas waktu.
-/// `ConnectionManager` sudah memasang sambungan baru saat melaporkan error ini, jadi perintah boleh dikirim sekali
-/// lagi: padanan redis-py yang menyambung ulang koneksi mati sebelum dipakai. Koneksi yang putus setelah Redis
-/// menjalankan perintah tetapi sebelum balasan tiba juga masuk ke sini (perintah bisa berjalan dua kali; DEV-24).
+/// A connection that was established and then dropped (broken pipe, reset, EOF), not a refused connection or a timeout.
+/// `ConnectionManager` has already set up a new connection when it reports this error, so the command may be sent once
+/// more: the counterpart of redis-py, which reconnects a dead connection before using it. A connection that drops after
+/// Redis ran the command but before the reply arrives also lands here (the command can run twice; DEV-24).
 pub(crate) fn is_dropped(e: &RedisError) -> bool {
     e.is_connection_dropped() && !e.is_connection_refusal()
 }
 
 impl RedisBackend {
-    /// Klien lazy: belum ada koneksi sampai perintah pertama. URL yang tidak sah dicatat sebagai error dan
-    /// diperlakukan seperti Redis yang tidak terjangkau (fail-open), supaya site tetap melayani dari DB.
+    /// Lazy client: there is no connection until the first command. An invalid URL is logged as an error and treated
+    /// like an unreachable Redis (fail-open), so the site keeps serving from the DB.
     pub fn new(url: &str) -> Self {
         let manager = redis::Client::open(url)
             .and_then(|client| {
@@ -78,7 +78,7 @@ impl RedisBackend {
                 ConnectionManager::new_lazy_with_config(client, config)
             })
             .map_err(|e| {
-                tracing::error!(url = %redact_url(url), error = %e, "redis_cache tidak sah; cache Redis dilewati");
+                tracing::error!(url = %redact_url(url), error = %e, "invalid redis_cache; the Redis cache is skipped");
                 e.to_string()
             });
         Self {
@@ -92,13 +92,13 @@ impl RedisBackend {
         &self.url
     }
 
-    /// Benar bila kegagalan koneksi terakhir belum disusul perintah yang berhasil.
+    /// True if the last connection failure has not yet been followed by a successful command.
     pub fn is_down(&self) -> bool {
         self.down.load(Ordering::Acquire)
     }
 
-    /// `SET key value NX` (redis-py `r.set(key, value, nx=True)`): tulis hanya bila kunci belum ada. `true` bila
-    /// tertulis. Di luar trait `CacheBackend` (kontrak terkunci): hanya dipakai kunci mentah seperti
+    /// `SET key value NX` (redis-py `r.set(key, value, nx=True)`): write only if the key does not exist yet. `true` if
+    /// written. Outside the `CacheBackend` trait (a locked contract): only used for raw keys such as
     /// `socketio_auth_secret` (frappe/realtime/__init__.py:get_socketio_secret, review G2 D-2).
     pub async fn set_nx(&self, key: &str, value: Vec<u8>) -> CacheResult<bool> {
         let mut c = cmd("SET");
@@ -110,14 +110,14 @@ impl RedisBackend {
         self.manager
             .as_ref()
             .cloned()
-            .map_err(|e| CacheError::Connection(format!("redis_cache tidak sah: {e}")))
+            .map_err(|e| CacheError::Connection(format!("invalid redis_cache: {e}")))
     }
 
     fn observe<T>(&self, res: Result<T, RedisError>) -> CacheResult<T> {
         match res {
             Ok(v) => {
                 if self.down.swap(false, Ordering::AcqRel) {
-                    tracing::info!(url = %self.url, "Redis Karat tersambung lagi");
+                    tracing::info!(url = %self.url, "Karat Redis is connected again");
                 }
                 Ok(v)
             }
@@ -126,7 +126,7 @@ impl RedisBackend {
                     tracing::warn!(
                         url = %self.url,
                         error = %e,
-                        "Redis Karat tidak terjangkau; cache dilewati (fail-open) sampai tersambung lagi"
+                        "Karat Redis is unreachable; the cache is skipped (fail-open) until it is connected again"
                     );
                 }
                 Err(CacheError::Connection(e.to_string()))
@@ -135,11 +135,11 @@ impl RedisBackend {
         }
     }
 
-    /// Error koneksi putus pada percobaan pertama: catat lalu kirim sekali lagi ([`is_dropped`]).
+    /// Connection dropped on the first attempt: log it, then send once more ([`is_dropped`]).
     fn retry_dropped<T>(&self, res: &Result<T, RedisError>) -> bool {
         match res {
             Err(e) if is_dropped(e) => {
-                tracing::debug!(url = %self.url, error = %e, "koneksi Redis Karat putus; disambung ulang");
+                tracing::debug!(url = %self.url, error = %e, "the Karat Redis connection was lost; reconnecting");
                 true
             }
             _ => false,
@@ -181,7 +181,7 @@ impl RedisBackend {
             }
             cursor = next;
         }
-        // SCAN boleh mengembalikan kunci yang sama lebih dari sekali.
+        // SCAN may return the same key more than once.
         keys.sort();
         keys.dedup();
         Ok(keys)
@@ -223,7 +223,7 @@ impl CacheBackend for RedisBackend {
             let mut c = cmd("SET");
             c.arg(key).arg(value);
             match ttl {
-                // `set(name, value, ex=expires_in_sec)` upstream: detik bulat.
+                // Upstream `set(name, value, ex=expires_in_sec)`: whole seconds.
                 Some(t) if t.subsec_millis() == 0 && t.as_secs() > 0 => {
                     c.arg("EX").arg(t.as_secs());
                 }
@@ -305,7 +305,7 @@ impl CacheBackend for RedisBackend {
             if keys.is_empty() {
                 return Ok(());
             }
-            // `RedisWrapper.hdel_names`: satu pipeline transaksi (MULTI/EXEC).
+            // `RedisWrapper.hdel_names`: one transaction pipeline (MULTI/EXEC).
             let mut pipe = redis::pipe();
             pipe.atomic();
             for key in keys {
@@ -385,8 +385,22 @@ impl CacheBackend for RedisBackend {
             if pong == "PONG" {
                 Ok(())
             } else {
-                Err(CacheError::Protocol(format!("PING dijawab {pong:?}")))
+                Err(CacheError::Protocol(format!(
+                    "PING was answered with {pong:?}"
+                )))
             }
+        })
+    }
+
+    fn memory_used(&self) -> BoxFuture<'_, CacheResult<Option<String>>> {
+        Box::pin(async move {
+            let mut c = cmd("INFO");
+            c.arg("memory");
+            let info: String = self.query(c).await?;
+            let used = info
+                .lines()
+                .find_map(|l| l.trim().strip_prefix("used_memory_human:"));
+            Ok(used.map(str::to_owned))
         })
     }
 
@@ -446,7 +460,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn url_tanpa_kredensial() {
+    fn url_without_credentials() {
         assert_eq!(
             redact_url("redis://127.0.0.1:6320"),
             "redis://127.0.0.1:6320"

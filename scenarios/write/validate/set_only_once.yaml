@@ -1,10 +1,11 @@
-# `set_only_once` (FR-DOC-3; tahap M3 S10; fixture v3 KT Validate). Upstream `model/document.py:validate_set_only_once`
-# (akhir `_validate`, hanya dokumen lama dengan `_doc_before_save`): field `set_only_once` (`code` Data, `fixed_on` Date,
-# `fixed_tags` Table) ditambah `meta.standard_set_once_fields` (`creation` Datetime, `owner` Data). Table ->
-# `is_child_table_same` (jumlah baris dan `as_dict(convert_dates_to_str=True)` per baris tanpa `modified`,
-# `modified_by`, `creation`; properti privat seperti `__unsaved` ikut); Datetime dengan kedua nilai truthy ->
-# `get_datetime` dibandingkan; Date/Time lain -> `str(v) != str(orig)` (teks tanggal lain bentuk ditolak); selain itu
-# `!=` (NULL lalu diisi pun ditolak). Galat `CannotChangeConstantError` 417 `Value cannot be changed for <label>`.
+# `set_only_once` (FR-DOC-3; stage M3 S10; fixture v3 KT Validate). Upstream `model/document.py:validate_set_only_once`
+# (end of `_validate`, only for an old document with `_doc_before_save`): `set_only_once` fields (`code` Data,
+# `fixed_on` Date, `fixed_tags` Table) plus `meta.standard_set_once_fields` (`creation` Datetime, `owner` Data). Table
+# -> `is_child_table_same` (row count and `as_dict(convert_dates_to_str=True)` per row without `modified`,
+# `modified_by`, `creation`; private properties such as `__unsaved` count); Datetime with both values truthy ->
+# `get_datetime` is compared; other Date/Time -> `str(v) != str(orig)` (a date text in another form is rejected);
+# otherwise `!=` (NULL that is then filled is rejected too). Error `CannotChangeConstantError` 417
+# `Value cannot be changed for <label>`.
 name: write/validate/set_only_once
 as: Administrator
 milestone: M3
@@ -15,7 +16,7 @@ headers:
   X-Frappe-CMD: ""
   X-Requested-With: XMLHttpRequest
 steps:
-  - name: insert dengan field set_only_once
+  - name: insert with set_only_once fields
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -51,7 +52,7 @@ steps:
       - { table: tabKT Validate, where: "name = '${n}'", columns: [name, title, code, fixed_on] }
       - { table: tabKT Validate Tag, where: "parent = '${n}'", columns: [parent, parentfield, idx, simple] }
 
-  - name: code diubah
+  - name: code changed
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -75,7 +76,7 @@ steps:
         action: Save
     expect_same: [status, error_shape, body._server_messages, body.exc_type, body.exception]
 
-  - name: tanggal sama ditulis bentuk lain
+  - name: same date written in another form
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -99,7 +100,7 @@ steps:
         action: Save
     expect_same: [status, error_shape, body._server_messages, body.exc_type, body.exception]
 
-  - name: baris tabel diubah
+  - name: table row changed
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -123,7 +124,7 @@ steps:
         action: Save
     expect_same: [status, error_shape, body._server_messages, body.exc_type, body.exception]
 
-  - name: baris tabel ditambah
+  - name: table row added
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -148,7 +149,7 @@ steps:
         action: Save
     expect_same: [status, error_shape, body._server_messages, body.exc_type, body.exception]
 
-  - name: baris sama bertanda __unsaved
+  - name: same row marked __unsaved
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -172,7 +173,7 @@ steps:
         action: Save
     expect_same: [status, error_shape, body._server_messages, body.exc_type, body.exception]
 
-  - name: owner diubah
+  - name: owner changed
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -196,7 +197,7 @@ steps:
         action: Save
     expect_same: [status, error_shape, body._server_messages, body.exc_type, body.exception]
 
-  - name: creation diubah
+  - name: creation changed
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -223,7 +224,7 @@ steps:
       - { table: tabKT Validate, where: "name = '${n}'", columns: [name, owner, title, code, fixed_on] }
       - { table: tabKT Validate Tag, where: "parent = '${n}'", columns: [parent, parentfield, idx, simple] }
 
-  - name: insert tanpa field set_only_once
+  - name: insert without set_only_once fields
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -241,7 +242,7 @@ steps:
       c2: body.docs[0].creation
       mb: body.docs[0].modified
 
-  - name: code kosong ditulis teks kosong
+  - name: empty code written as empty text
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -251,7 +252,7 @@ steps:
         action: Save
     expect_same: [status, error_shape, body._server_messages, body.exc_type, body.exception]
 
-  - name: tabel kosong diisi
+  - name: empty table filled
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -273,7 +274,7 @@ steps:
         action: Save
     expect_same: [status, error_shape, body._server_messages, body.exc_type, body.exception]
 
-  - name: tanggal kosong diisi
+  - name: empty date filled
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -286,7 +287,7 @@ steps:
       - { table: tabKT Validate, where: "name = '${n2}'", columns: [title, code, fixed_on] }
       - { table: tabKT Validate Tag, where: "parent = '${n2}'", columns: [parent, simple] }
 
-  - name: KT Types insert (standard_set_once_fields saja)
+  - name: KT Types insert (standard_set_once_fields only)
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -302,7 +303,7 @@ steps:
       kc: body.docs[0].creation
       km: body.docs[0].modified
 
-  - name: KT Types creation sama dengan digit pecahan lebih
+  - name: same KT Types creation with more fraction digits
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -317,7 +318,7 @@ steps:
     capture:
       km2: body.docs[0].modified
 
-  - name: KT Types creation tanpa pecahan detik ditolak
+  - name: KT Types creation without fractional seconds rejected
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -329,7 +330,7 @@ steps:
     db_check:
       - { table: tabKT Types, where: "name = '${t}-types'", columns: [name, title, owner] }
 
-  - name: simpan ulang dengan nilai sama dan creation teks berbeda (Version, format_value Datetime)
+  - name: save again with the same values and a different creation text (Version, format_value Datetime)
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs

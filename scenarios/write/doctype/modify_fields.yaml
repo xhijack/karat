@@ -1,0 +1,149 @@
+# Change fields of a custom DocType that already has a table (doctype.md 2.5, E6):
+# `mariadb/schema.py:MariaDBTable.alter` and `database/schema.py:DBTable.validate`. Small Text -> Long Text and a longer
+# length become one `ALTER ... MODIFY`, `search_index` becomes `ADD INDEX`, a removed field leaves its column behind (no
+# DDL), a length below the longest data only gives the msgprint "Reverting length to 140 ..." while the DocField stores
+# 20 and the message repeats on every save (J2, upstream bug), a field with the name of an old column uses that column
+# again.
+name: write/doctype/modify_fields
+as: Administrator
+milestone: M6
+isolation: reset
+ddl: true
+db_diff: auto
+headers:
+  Accept: "application/json"
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+  Origin: "${origin}"
+steps:
+  - name: initial DocType
+    request:
+      method: POST
+      path: "/api/resource/DocType"
+      json:
+        doctype: DocType
+        name: KT6 Modify
+        module: Karat Fixtures V4
+        custom: 1
+        naming_rule: Random
+        autoname: hash
+        fields:
+          - { fieldname: title, label: Title, fieldtype: Data, length: 140 }
+          - { fieldname: qty, label: Qty, fieldtype: Int }
+          - { fieldname: notes, label: Notes, fieldtype: Small Text }
+          - { fieldname: code_name, label: Code Name, fieldtype: Data, length: 50 }
+          - { fieldname: ab, label: Ab, fieldtype: Data }
+    expect_same: [status, body]
+    capture:
+      r0: "body.data.fields[0]"
+      r1: "body.data.fields[1]"
+      r2: "body.data.fields[2]"
+      r3: "body.data.fields[3]"
+      r4: "body.data.fields[4]"
+
+  - name: document with a title of 37 characters
+    request:
+      method: POST
+      path: "/api/resource/KT6 Modify"
+      json: { title: "1234567890123456789012345678901234567", qty: 4, notes: "n", code_name: c, ab: lama }
+    expect_same: [status, body]
+
+  - name: "type, length, index, and a deleted field"
+    request:
+      method: PUT
+      path: "/api/resource/DocType/KT6 Modify"
+      json:
+        fields:
+          - "${r0}"
+          - { fieldname: qty, label: Qty, fieldtype: Int, search_index: 1 }
+          - { fieldname: notes, label: Notes, fieldtype: Long Text }
+          - { fieldname: code_name, label: Code Name, fieldtype: Data, length: 100 }
+    expect_same: [status, body]
+    capture:
+      r0: "body.data.fields[0]"
+    db_check:
+      - { table: tabDocType, where: "name = 'KT6 Modify'" }
+      - { table: tabDocField, where: "parent = 'KT6 Modify'" }
+      - { table: tabDocPerm, where: "parent = 'KT6 Modify'" }
+      - { table: tabKT6 Modify, where: "1 = 1" }
+
+  - name: length goes below the longest data
+    request:
+      method: PUT
+      path: "/api/resource/DocType/KT6 Modify"
+      json:
+        fields:
+          - { fieldname: title, label: Title, fieldtype: Data, length: 20 }
+          - { fieldname: qty, label: Qty, fieldtype: Int, search_index: 1 }
+          - { fieldname: notes, label: Notes, fieldtype: Long Text }
+          - { fieldname: code_name, label: Code Name, fieldtype: Data, length: 100 }
+    expect_same: [status, body]
+    capture:
+      r0: "body.data.fields[0]"
+      r1: "body.data.fields[1]"
+      r2: "body.data.fields[2]"
+      r3: "body.data.fields[3]"
+    db_check:
+      - { table: tabDocField, where: "parent = 'KT6 Modify'" }
+
+  - name: meta stores length 20
+    request:
+      method: GET
+      path: "/api/method/frappe.desk.form.load.getdoctype"
+      query: { doctype: KT6 Modify, with_parent: "1" }
+    expect_same: [status, body]
+
+  - name: saving again repeats the message
+    request:
+      method: PUT
+      path: "/api/resource/DocType/KT6 Modify"
+      json: { description: kedua }
+    expect_same: [status, body]
+
+  - name: value longer than the meta
+    request:
+      method: POST
+      path: "/api/resource/KT6 Modify"
+      json: { title: "123456789012345678901" }
+    expect_same: [status, body]
+
+  - name: length restored
+    request:
+      method: PUT
+      path: "/api/resource/DocType/KT6 Modify"
+      json:
+        fields: [{ fieldname: title, label: Title, fieldtype: Data, length: 140 }, "${r1}", "${r2}", "${r3}"]
+    expect_same: [status, body]
+
+  - name: "order swapped, indexes dropped, old column reused"
+    request:
+      method: PUT
+      path: "/api/resource/DocType/KT6 Modify"
+      json:
+        fields:
+          - "${r2}"
+          - { fieldname: title, label: Title, fieldtype: Data }
+          - { fieldname: qty, label: Qty, fieldtype: Int }
+          - { fieldname: ab, label: Ab, fieldtype: Data }
+          - { fieldname: code_name, label: Code Name, fieldtype: Data, length: 100, default: bawaan }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabDocField, where: "parent = 'KT6 Modify'" }
+      - { table: tabKT6 Modify, where: "1 = 1" }
+
+  - name: document still intact
+    request: { method: GET, path: "/api/resource/KT6 Modify", query: { fields: "[\"*\"]" } }
+    expect_same: [status, body]
+
+  - name: Int default changes
+    request:
+      method: PUT
+      path: "/api/resource/DocType/KT6 Modify"
+      json:
+        fields:
+          - { fieldname: title, label: Title, fieldtype: Data }
+          - { fieldname: qty, label: Qty, fieldtype: Int, default: "7" }
+          - { fieldname: ab, label: Ab, fieldtype: Data, not_nullable: 1 }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabKT6 Modify, where: "1 = 1" }

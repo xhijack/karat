@@ -1,10 +1,10 @@
-# Upload dengan `file_url` remote dan `library_file_name` (FR-API-7, S10).
-# - `handler.py: upload_file` tanpa berkas: `file_url` dari form; `File.before_insert` -> `is_remote_file` (URL
-#   `http(s)://`): tanpa berkas di disk dan `content_hash` None (`validate` 185-186), `file_name` dari URL.
-# - `library_file_name` (165-175): `has_permission("File", doc=..., throw=True)`, lalu `is_private`, `file_url`,
-#   `file_name` diambil dari File perpustakaan; File baru memakai `file_url` yang sama (berkas tidak disalin).
-# Oracle hidup (M4-D4 b, d): dokumen `e2e-${uniq}`, isi per run; semua File dihapus lewat hapus dokumen dan File
-# perpustakaan dihapus terakhir.
+# Upload with a remote `file_url` and with `library_file_name` (FR-API-7, S10).
+# - `handler.py: upload_file` without a file: `file_url` from the form; `File.before_insert` -> `is_remote_file` (URL
+#   `http(s)://`): no file on disk and `content_hash` None (`validate` 185-186), `file_name` from the URL.
+# - `library_file_name` (165-175): `has_permission("File", doc=..., throw=True)`, then `is_private`, `file_url`,
+#   `file_name` are taken from the library File; the new File uses the same `file_url` (the file is not copied).
+# Live oracle (M4-D4 b, d): documents `e2e-${uniq}`, content per run; all Files are deleted by deleting the document and
+# the library File is deleted last.
 name: write/file/remote_library
 as: Administrator
 milestone: M4
@@ -12,7 +12,7 @@ vars:
   title: "e2e-${uniq}-rl"
   remote: "https://example.com/e2e-${uniq}/gambar.png"
 steps:
-  - name: dokumen KT Attach
+  - name: KT Attach document
     request:
       method: POST
       path: /api/resource/KT Attach
@@ -20,7 +20,7 @@ steps:
     expect_same: [status]
     capture: { d: body.data.name }
 
-  - name: unggah URL remote terlampir
+  - name: upload an attached remote URL
     request:
       method: POST
       path: /api/method/upload_file
@@ -28,7 +28,7 @@ steps:
         fields: { doctype: KT Attach, docname: "${d}", file_url: "${remote}" }
     expect_same: [status, body]
 
-  - name: File perpustakaan tanpa dokumen
+  - name: library File without a document
     request:
       method: POST
       path: /api/method/upload_file
@@ -41,7 +41,7 @@ steps:
       lib: body.message.name
       disk: { path: body.message.file_url, regex: '^/private/files/(.+)$' }
 
-  - name: unggah dari perpustakaan
+  - name: upload from the library
     request:
       method: POST
       path: /api/method/upload_file
@@ -49,20 +49,20 @@ steps:
         fields: { doctype: KT Attach, docname: "${d}", library_file_name: "${lib}", is_private: 0 }
     expect_same: [status, body]
 
-  - name: getdoc memuat dua lampiran
+  - name: getdoc holds two attachments
     request:
       method: GET
       path: /api/method/frappe.desk.form.load.getdoc
       query: { doctype: KT Attach, name: "${d}" }
     expect_same: [status, body]
 
-  - name: hapus dokumen, berkas perpustakaan tetap
+  - name: delete the document, the library file stays
     request: { method: DELETE, path: "/api/resource/KT Attach/${d}" }
     expect_same: [status, body]
     fs_check:
       - { path: "private/files/${disk}" }
 
-  - name: hapus File perpustakaan
+  - name: delete the library File
     request: { method: DELETE, path: "/api/resource/File/${lib}" }
     expect_same: [status, body]
     fs_check:

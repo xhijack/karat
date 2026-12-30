@@ -1,21 +1,21 @@
-# Shell /desk dan boot Desk untuk Administrator (FR-DESK-1, FR-DESK-2; docs/m1/boot.md, www §2.4):
+# The /desk shell and the Desk boot for Administrator (FR-DESK-1, FR-DESK-2; docs/m1/boot.md, www §2.4):
 # www/desk.py:get_context, sessions.py:get, boot.py:get_bootinfo, www/desk.html.
 #
-# `boot` = objek frappe.boot dari HTML, dinormalisasi karat-difftest (docs/difftest.md "Boot Desk"):
-# from_cache, change_log, dan user.recent dibuang (varian cache oracle), metadata_version disamarkan,
-# sitename menjadi <HOST>. Urutan key dan tipe nilai tetap dibandingkan persis. List yang upstream bentuk
-# dari set() (17 list user.can_*), ORDER BY creation dengan nilai kembar (single_types), dan os.listdir
-# (desktop_icon_urls) dibandingkan sebagai himpunan (boot.md §2.4, J13).
+# `boot` = the frappe.boot object from the HTML, normalized by karat-difftest (docs/difftest.md "Boot Desk"):
+# from_cache, change_log, and user.recent are dropped (oracle cache variants), metadata_version is masked,
+# sitename becomes <HOST>. Key order and value types are still compared exactly. Lists that upstream builds
+# from a set() (17 user.can_* lists), ORDER BY creation with equal values (single_types), and os.listdir
+# (desktop_icon_urls) are compared as sets (boot.md §2.4, J13).
 #
-# Langkah pertama setelah login adalah boot segar: last_known_versions NULL di snapshot ditulis
-# json.dumps(get_versions()) lalu ikut ter-commit oleh pembuatan token CSRF (gaps C6,
+# The first step after login is a fresh boot: last_known_versions, NULL in the snapshot, is written with
+# json.dumps(get_versions()) and then committed along with the creation of the CSRF token (gaps C6,
 # utils/change_log.py:get_change_log, sessions.py:get_csrf_token).
 name: www/desk_boot
 as: Administrator
 headers:
   Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"
 steps:
-  - name: /desk pertama setelah login (boot segar, token CSRF dibuat)
+  - name: first /desk after login (fresh boot, CSRF token created)
     request:
       method: GET
       path: /desk
@@ -26,14 +26,14 @@ steps:
     db_check:
       - { table: tabUser, where: "name = 'Administrator'", columns: [name, last_known_versions, modified] }
 
-  - name: /desk kedua (oracle dari cache bootinfo)
+  - name: second /desk (oracle from the bootinfo cache)
     request:
       method: GET
       path: /desk
     expect_same: [status, headers.set-cookie, boot]
     unordered: *sets
 
-  - name: /desk/kt-simple memakai boot yang sama
+  - name: /desk/kt-simple uses the same boot
     request:
       method: GET
       path: /desk/kt-simple
@@ -46,7 +46,7 @@ steps:
       path: /desk/karat-fixtures/kt-simple/new-kt-simple-1
     expect_same: [status, headers.x-page-name, boot.$keys, boot.user.roles, boot.canonical_shell, boot.home_shell]
 
-  - name: shell HTML selain boot (oracle menyisipkan Flow launcher, DEV-9)
+  - name: HTML shell except boot (the oracle inserts the Flow launcher, DEV-9)
     request:
       method: GET
       path: /desk

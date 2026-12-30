@@ -1,12 +1,12 @@
 //! Queue, worker, scheduler (FR-JOB-1..3).
 //!
-//! M5 S5 (gelombang 1, J0): antrean Inline ([`InlineQueue`], `KARAT_JOBS_BACKEND=inline`, perilaku DEV-29),
-//! komposisi antrean ke `Registry` ([`install`]), dan bantuan uji [`testing::drain`]. Langkah 1-13 `frappe.enqueue`
-//! ada di `karat_core::jobs::run_enqueue`. Antrean Redis, worker, dan `karat worker` milik S10; cron dan scheduler
-//! S11/S20 (docs/m5/plan.md bagian 3.2).
+//! M5 S5 (wave 1, J0): the Inline queue ([`InlineQueue`], `KARAT_JOBS_BACKEND=inline`, DEV-29 behaviour), the
+//! composition of the queue into the `Registry` ([`install`]), and the test helper [`testing::drain`]. Steps 1-13 of
+//! `frappe.enqueue` are in `karat_core::jobs::run_enqueue`. The Redis queue, the worker, and `karat worker` belong to
+//! S10; cron and the scheduler to S11/S20 (docs/m5/plan.md section 3.2).
 //!
-//! M5 S10 (gelombang 2): antrean Redis [`RedisJobQueue`] (`queue`, skrip Lua `lua/*`), worker at-least-once
-//! (`worker`), dan eksekusi job (`execute`, port `utils/background_jobs.py:execute_job`).
+//! M5 S10 (wave 2): the Redis queue [`RedisJobQueue`] (`queue`, Lua scripts `lua/*`), the at-least-once worker
+//! (`worker`), and job execution (`execute`, port of `utils/background_jobs.py:execute_job`).
 
 pub mod cron;
 pub mod execute;
@@ -24,29 +24,30 @@ pub use queue::RedisJobQueue;
 use karat_http::registry::Registry;
 use std::sync::Arc;
 
-/// Nama env pemilih backend antrean (M5-D9 g).
+/// The name of the env variable that selects the queue backend (M5-D9 g).
 pub const JOBS_BACKEND_ENV: &str = "KARAT_JOBS_BACKEND";
 
-/// Backend antrean `KARAT_JOBS_BACKEND` (M5-D9 g): bawaan `redis` sejak commit peralihan S10 (sebelumnya `inline`);
-/// `inline` tetap bisa dipilih (job sesudah commit di proses request, DEV-29) dan dipakai `testing` untuk uji DB.
+/// The queue backend `KARAT_JOBS_BACKEND` (M5-D9 g): `redis` by default since the S10 switch commit (formerly
+/// `inline`); `inline` can still be chosen (jobs after the commit in the request process, DEV-29) and is used by
+/// `testing` for DB tests.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum JobsBackend {
-    /// Eksekusi in-process sesudah commit, sebelum respons (DEV-29).
+    /// In-process execution after the commit, before the response (DEV-29).
     Inline,
-    /// Antrean Redis `redis_queue` + `karat worker` (S10).
+    /// The Redis queue `redis_queue` + `karat worker` (S10).
     Redis,
 }
 
-/// Galat pemilihan atau pemasangan backend antrean (start proses gagal, bukan fail-open).
+/// An error while selecting or installing the queue backend (the process fails to start, not fail-open).
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum BackendError {
-    #[error("{JOBS_BACKEND_ENV}={0:?} tidak dikenal (pilihan: inline, redis)")]
+    #[error("unknown {JOBS_BACKEND_ENV}={0:?} (choices: inline, redis)")]
     Unknown(String),
 }
 
 impl JobsBackend {
-    /// Nilai env (huruf kecil, spasi tepi dibuang); kosong/tidak ada = bawaan [`JobsBackend::Redis`] (peralihan S10,
-    /// M5-D9 g).
+    /// The env value (lower case, surrounding whitespace dropped); empty/absent = the default [`JobsBackend::Redis`]
+    /// (S10 switch, M5-D9 g).
     pub fn parse(value: Option<&str>) -> Result<Self, BackendError> {
         match value.map(str::trim) {
             None | Some("") => Ok(JobsBackend::Redis),
@@ -56,14 +57,15 @@ impl JobsBackend {
         }
     }
 
-    /// [`JobsBackend::parse`] dari env proses.
+    /// [`JobsBackend::parse`] from the process env.
     pub fn from_env() -> Result<Self, BackendError> {
         Self::parse(std::env::var(JOBS_BACKEND_ENV).ok().as_deref())
     }
 }
 
-/// Komposisi (`karat-cli`): pasang antrean `backend` ke `reg` (`Registry::job_queue`) sesudah semua crate fitur
-/// mendaftarkan job-nya. `site_count` = jumlah site bench (`_site_count`, batas `_check_queue_size`).
+/// Composition (`karat-cli`): install the queue `backend` into `reg` (`Registry::job_queue`) after all feature crates
+/// have registered their jobs. `site_count` = the number of sites of the bench (`_site_count`, the `_check_queue_size`
+/// limit).
 pub fn install(
     reg: &mut Registry,
     backend: JobsBackend,
@@ -89,7 +91,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn pilihan_backend() {
+    fn backend_choice() {
         assert_eq!(JobsBackend::parse(None), Ok(JobsBackend::Redis));
         assert_eq!(JobsBackend::parse(Some(" ")), Ok(JobsBackend::Redis));
         assert_eq!(JobsBackend::parse(Some("INLINE")), Ok(JobsBackend::Inline));
@@ -100,7 +102,8 @@ mod tests {
         let mut reg = Registry::default();
         install(&mut reg, JobsBackend::Inline, 1).unwrap();
         assert!(reg.get_job_queue().is_some());
-        // Antrean Redis dipasang tanpa koneksi (klien Redis dibuat saat pertama dipakai, di dalam runtime).
+        // The Redis queue is installed without a connection (the Redis client is created at first use, inside the
+        // runtime).
         let mut reg = Registry::default();
         install(&mut reg, JobsBackend::Redis, 1).unwrap();
         assert!(reg.get_job_queue().is_some());

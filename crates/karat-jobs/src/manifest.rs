@@ -1,20 +1,22 @@
-//! Manifest method `scheduler_events` app frappe (M5-D9 d, jobs.md 2.7, pola manifest controller ADR 0004).
+//! The manifest of the `scheduler_events` methods of the frappe app (M5-D9 d, jobs.md 2.7, pattern of the controller
+//! manifest ADR 0004).
 //!
-//! Satu entri per method di `frappe/hooks.py:scheduler_events` (v16; 42 method, sama dengan 42 baris
-//! `tabScheduled Job Type` oracle). Status:
+//! One entry per method in `frappe/hooks.py:scheduler_events` (v16; 42 methods, the same as the 42 rows of the oracle's
+//! `tabScheduled Job Type`). Status:
 //!
-//! - [`Status::Ported`]: handler Rust nyata, didaftarkan crate pemiliknya (`karat-desk`, `karat-meta`, `karat-auth`).
-//! - [`Status::NoOpGuarded`]: handler di modul ini yang meniru hasil upstream pada site Karat (tidak ada data yang
-//!   diproses) dan menjawab D-4 bila pagarnya menemukan data (STUB S-JOB-02). `check_for_update` NoOp tanpa pagar
-//!   (P6/C19: GitHub tidak dihubungi, set `changelog-update-user-set` tidak pernah ditulis, jadi
-//!   `has_app_updates` sama dengan oracle yang scheduler-nya mati).
-//! - [`Status::Unported`] dan [`Status::Permanent`]: scheduler Karat tidak meng-enqueue method ini (WARN sekali per
-//!   proses per method), baris SJT tidak disentuh. Handler D-4 didaftarkan [`register_unported`] supaya
-//!   `execute_event` dijawab `NotImplementedError` (D-4), bukan `ImportError` (STUB S-JOB-01).
+//! - [`Status::Ported`]: a real Rust handler, registered by the crate that owns it (`karat-desk`, `karat-meta`,
+//!   `karat-auth`, `karat-email`).
+//! - [`Status::NoOpGuarded`]: a handler in this module that replicates the upstream result on a Karat site (there is no
+//!   data to process) and answers D-4 if its guard finds data (STUB S-JOB-02). `check_for_update` is a NoOp without a
+//!   guard (P6/C19: GitHub is not contacted, the set `changelog-update-user-set` is never written, so `has_app_updates`
+//!   equals an oracle whose scheduler is off).
+//! - [`Status::Unported`] and [`Status::Permanent`]: the Karat scheduler does not enqueue these methods (one WARN per
+//!   process per method), the SJT rows are not touched. [`register_unported`] registers a D-4 handler so that
+//!   `execute_event` is answered with `NotImplementedError` (D-4), not `ImportError` (STUB S-JOB-01).
 //!
-//! Method yang tidak ada di manifest (app lain, SJT buatan user) di-enqueue seperti upstream; tanpa handler,
-//! pelaksana job menjawab `ImportError` (`queue::unknown_job`). Uji kecocokan manifest dengan hooks `karat-sdk` dan
-//! registri komposisi ada di `karat-cli` (`schedule.rs`).
+//! Methods that are not in the manifest (other apps, SJTs made by users) are enqueued as upstream; without a handler,
+//! the job executor answers `ImportError` (`queue::unknown_job`). The tests that the manifest matches the hooks of
+//! `karat-sdk` and the composition registry are in `karat-cli` (`schedule.rs`).
 
 use crate::queue::{JobsRedis, RedisClients};
 use karat_core::{BoxFuture, Ctx, FrappeError, Site};
@@ -23,30 +25,30 @@ use serde_json::{Map, Value as Json};
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex, OnceLock};
 
-/// Status port satu method `scheduler_events`.
+/// The port status of one `scheduler_events` method.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Status {
-    /// Handler Rust nyata.
+    /// A real Rust handler.
     Ported,
-    /// Handler NoOp terjaga di modul ini (S-JOB-02).
+    /// A guarded NoOp handler in this module (S-JOB-02).
     NoOpGuarded,
-    /// Belum di-port; `milestone` dan `anchor` = kolom "Dihapus di" S-JOB-01.
+    /// Not ported yet; `milestone` and `anchor` = the column "Dihapus di" of S-JOB-01.
     Unported {
         milestone: &'static str,
         anchor: &'static str,
     },
-    /// Non-goal permanen (`anchor` = baris SPEC).
+    /// A permanent non-goal (`anchor` = the SPEC line).
     Permanent { anchor: &'static str },
 }
 
 impl Status {
-    /// Scheduler tidak meng-enqueue method ini (S-JOB-01).
+    /// The scheduler does not enqueue this method (S-JOB-01).
     pub fn is_skipped(self) -> bool {
         matches!(self, Status::Unported { .. } | Status::Permanent { .. })
     }
 }
 
-/// Satu entri manifest.
+/// One manifest entry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Entry {
     pub method: &'static str,
@@ -67,12 +69,24 @@ const fn noop(method: &'static str) -> Entry {
     }
 }
 
-const fn m6(method: &'static str, anchor: &'static str) -> Entry {
+/// Controllers or modules that are ported when there is a site that needs them (E-24, `SPEC.md:406`).
+const fn on_demand(method: &'static str) -> Entry {
     Entry {
         method,
         status: Status::Unported {
-            milestone: "M6",
-            anchor,
+            milestone: "Saat dibutuhkan",
+            anchor: "SPEC.md:406",
+        },
+    }
+}
+
+/// Only does work for apps with certain hooks, so it is ported together with that app (D-12).
+const fn with_app(method: &'static str) -> Entry {
+    Entry {
+        method,
+        status: Status::Unported {
+            milestone: "Saat app",
+            anchor: "docs/m1/decisions.md:23",
         },
     }
 }
@@ -113,53 +127,43 @@ pub const UPDATE_LINK_COUNT: &str = "frappe.model.utils.link_count.update_link_c
 /// `frappe.utils.change_log.check_for_update`.
 pub const CHECK_FOR_UPDATE: &str = "frappe.utils.change_log.check_for_update";
 
-const EMAIL: &str = "SPEC.md:370";
-const DOCTYPE_M6: &str = "SPEC.md:412";
-const TWO_FA: &str = "SPEC.md:81";
+/// Incoming email, OAuth, and 2FA.
+const M7_AUTH_MAIL: &str = "SPEC.md:81";
 const M7_LATER: &str = "SPEC.md:577";
 const FLOW: &str = "SPEC.md:73";
 const WEBSITE: &str = "SPEC.md:74";
 
-/// Manifest 42 method `scheduler_events` frappe v16 (urutan `hooks.py`; status jobs.md 2.7).
+/// The manifest of the 42 `scheduler_events` methods of frappe v16 (`hooks.py` order; status from jobs.md 2.7).
 pub const MANIFEST: &[Entry] = &[
     // cron "0/5 * * * *"
-    m6(
-        "frappe.email.doctype.notification.notification.trigger_offset_alerts",
-        EMAIL,
-    ),
+    on_demand("frappe.email.doctype.notification.notification.trigger_offset_alerts"),
     permanent("frappe.automation_engine.scheduler.process_cron", FLOW),
     permanent("frappe.automation_engine.drainer.drain_due", FLOW),
     permanent("frappe.flow.triggers.dispatch_scheduled", FLOW),
     // cron "0/15 * * * *"
-    m6(
+    m7(
         "frappe.email.doctype.email_account.email_account.notify_unreplied",
-        EMAIL,
+        M7_AUTH_MAIL,
     ),
     ported(SYNC_GLOBAL_SEARCH),
     ported(SAVE_TO_DB),
-    m6(
-        "frappe.automation.doctype.reminder.reminder.send_reminders",
-        EMAIL,
-    ),
+    // M6 S32: `karat_desk::event`.
+    ported("frappe.automation.doctype.reminder.reminder.send_reminders"),
     noop(UPDATE_LINK_COUNT),
     noop(SEND_QUEUED_EVENTS),
     // cron "0/10 * * * *"
-    m6(
+    m7(
         "frappe.email.doctype.email_account.email_account.pull",
-        EMAIL,
+        M7_AUTH_MAIL,
     ),
     // cron "0 */3 * * *", "0 6 * * *"
-    m6(
-        "frappe.search.sqlite_search.build_index_if_not_exists",
-        DOCTYPE_M6,
-    ),
-    m6(
+    with_app("frappe.search.sqlite_search.build_index_if_not_exists"),
+    on_demand(
         "frappe.core.doctype.security_settings.security_settings_alert.check_security_txt_expiry",
-        DOCTYPE_M6,
     ),
     // all
-    m6("frappe.email.queue.flush", EMAIL),
-    m6("frappe.email.queue.retry_sending_emails", EMAIL),
+    ported("frappe.email.queue.flush"),
+    ported("frappe.email.queue.retry_sending_emails"),
     noop(MONITOR_FLUSH),
     m7(
         "frappe.integrations.doctype.google_calendar.google_calendar.sync",
@@ -174,74 +178,65 @@ pub const MANIFEST: &[Entry] = &[
     ported(SYNC_USER_SETTINGS),
     // M5 S22: `karat_desk::backups` (`desk/page/backups/backups.py:delete_downloadable_backups`).
     ported("frappe.desk.page.backups.backups.delete_downloadable_backups"),
-    m6(
+    m7(
         "frappe.desk.form.document_follow.send_hourly_updates",
-        EMAIL,
+        M7_LATER,
     ),
     permanent(
         "frappe.website.doctype.personal_data_deletion_request.personal_data_deletion_request.process_data_deletion_request",
         WEBSITE,
     ),
-    m6(
+    m7(
         "frappe.core.doctype.prepared_report.prepared_report.expire_stalled_report",
-        DOCTYPE_M6,
+        M7_LATER,
     ),
-    m7("frappe.twofactor.delete_all_barcodes_for_users", TWO_FA),
-    m7("frappe.oauth.delete_oauth2_data", TWO_FA),
+    m7(
+        "frappe.twofactor.delete_all_barcodes_for_users",
+        M7_AUTH_MAIL,
+    ),
+    m7("frappe.oauth.delete_oauth2_data", M7_AUTH_MAIL),
     permanent(
         "frappe.website.doctype.web_page.web_page.check_publish_status",
         WEBSITE,
     ),
-    m6(
+    m7(
         "frappe.desk.utils.delete_old_exported_report_files",
-        DOCTYPE_M6,
+        M7_LATER,
     ),
     // daily
-    m6("frappe.desk.doctype.event.event.send_event_digest", EMAIL),
-    m6(
-        "frappe.email.doctype.notification.notification.trigger_daily_alerts",
-        EMAIL,
+    m7(
+        "frappe.desk.doctype.event.event.send_event_digest",
+        M7_LATER,
     ),
-    m6("frappe.desk.form.document_follow.send_daily_updates", EMAIL),
+    on_demand("frappe.email.doctype.notification.notification.trigger_daily_alerts"),
+    m7(
+        "frappe.desk.form.document_follow.send_daily_updates",
+        M7_LATER,
+    ),
     permanent("frappe.flow.knowledge.ingest.sync_due_sources", FLOW),
     // daily_maintenance
-    m6(
-        "frappe.email.doctype.auto_email_report.auto_email_report.send_daily",
-        EMAIL,
-    ),
+    on_demand("frappe.email.doctype.auto_email_report.auto_email_report.send_daily"),
     ported(CLEAR_NOTIFICATIONS),
     ported(CLEAR_EXPIRED_SESSIONS),
     permanent(
         "frappe.website.doctype.personal_data_deletion_request.personal_data_deletion_request.remove_unverified_record",
         WEBSITE,
     ),
-    m6(
-        "frappe.automation.doctype.auto_repeat.auto_repeat.make_auto_repeat_entry",
-        DOCTYPE_M6,
-    ),
-    m6(
-        "frappe.core.doctype.log_settings.log_settings.run_log_clean_up",
-        DOCTYPE_M6,
-    ),
+    on_demand("frappe.automation.doctype.auto_repeat.auto_repeat.make_auto_repeat_entry"),
+    on_demand("frappe.core.doctype.log_settings.log_settings.run_log_clean_up"),
     permanent("frappe.automation_engine.drainer.purge_queue", FLOW),
-    m6(
-        "frappe.core.doctype.user_invitation.user_invitation.mark_expired_invitations",
-        DOCTYPE_M6,
-    ),
+    on_demand("frappe.core.doctype.user_invitation.user_invitation.mark_expired_invitations"),
     // weekly_long
-    m6(
+    m7(
         "frappe.desk.form.document_follow.send_weekly_updates",
-        EMAIL,
+        M7_LATER,
     ),
     noop(CHECK_FOR_UPDATE),
     // monthly
-    m6(
-        "frappe.email.doctype.auto_email_report.auto_email_report.send_monthly",
-        EMAIL,
-    ),
+    on_demand("frappe.email.doctype.auto_email_report.auto_email_report.send_monthly"),
 ];
 
-/// Status `method` menurut manifest; `None` = di luar manifest (di-enqueue seperti upstream).
+/// The status of `method` according to the manifest; `None` = not in the manifest (enqueued as upstream).
 pub fn status_of(method: &str) -> Option<Status> {
     MANIFEST
         .iter()
@@ -249,13 +244,13 @@ pub fn status_of(method: &str) -> Option<Status> {
         .map(|e| e.status)
 }
 
-/// Method Unported/Permanen yang sudah di-WARN proses ini.
+/// The Unported/Permanent methods that this process has already WARNed about.
 fn warned() -> &'static Mutex<HashSet<String>> {
     static WARNED: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
     WARNED.get_or_init(Mutex::default)
 }
 
-/// Catat WARN sekali per proses per method yang dilewati scheduler (STUB S-JOB-01). `true` bila baris dicetak.
+/// Log one WARN per process per method that the scheduler skips (STUB S-JOB-01). `true` if the line was printed.
 pub fn warn_skipped_once(site: &str, method: &str, status: Status) -> bool {
     let first = warned()
         .lock()
@@ -267,14 +262,14 @@ pub fn warn_skipped_once(site: &str, method: &str, status: Status) -> bool {
             site = %site,
             method = %method,
             status = ?status,
-            "STUB S-JOB-01: method scheduler_events belum di-port, tidak di-enqueue Karat (WARN sekali per proses)"
+            "STUB S-JOB-01: scheduler_events method not ported yet, not enqueued by Karat (WARN once per process)"
         );
     }
     first
 }
 
-/// Method yang sedang dijalankan `ctx` job: `job_type` kwargs `run_scheduled_job` (jalur SJT dan `execute_event`),
-/// selain itu method job sendiri.
+/// The method that the job of `ctx` runs: `job_type` from the kwargs of `run_scheduled_job` (the SJT path and
+/// `execute_event`), otherwise the job's own method.
 fn running_method(ctx: &Ctx) -> String {
     let Some(job) = ctx.job() else {
         return "job".to_owned();
@@ -287,21 +282,21 @@ fn running_method(ctx: &Ctx) -> String {
     job.method.clone()
 }
 
-/// Handler D-4 method Unported/Permanen (STUB S-JOB-01): `execute_event` dan `enqueue` langsung method ini
-/// menjawab `NotImplementedError` (Error Log, job `failed`, SJL `Failed`).
+/// The D-4 handler of Unported/Permanent methods (STUB S-JOB-01): `execute_event` and a direct `enqueue` of such a
+/// method answer `NotImplementedError` (Error Log, job `failed`, SJL `Failed`).
 fn unported_job<'a>(
     ctx: &'a mut Ctx,
     _kwargs: Map<String, Json>,
 ) -> BoxFuture<'a, Result<Option<Json>, FrappeError>> {
     Box::pin(async move {
         let method = running_method(ctx);
-        // STUB S-JOB-01: method scheduler_events Unported/Permanen dijawab D-4.
-        Err(ctx.not_implemented(format!("job {method} belum di-port (S-JOB-01)")))
+        // STUB S-JOB-01: Unported/Permanent scheduler_events methods are answered with D-4.
+        Err(ctx.not_implemented(format!("job {method} not ported yet (S-JOB-01)")))
     })
 }
 
-/// `monitor.py:flush`: `lrange(MONITOR_REDIS_KEY, 0, -1)`; kosong = return. Karat tidak menulis
-/// `monitor-transactions` (monitor mati, S-HTTP-13), jadi data di sana berasal dari luar Karat: D-4.
+/// `monitor.py:flush`: `lrange(MONITOR_REDIS_KEY, 0, -1)`; empty = return. Karat does not write
+/// `monitor-transactions` (the monitor is off, S-HTTP-13), so data there comes from outside Karat: D-4.
 fn monitor_flush<'a>(
     ctx: &'a mut Ctx,
     _kwargs: Map<String, Json>,
@@ -316,15 +311,15 @@ fn monitor_flush<'a>(
         if logs.is_empty() {
             return Ok(None);
         }
-        // STUB S-JOB-02: menulis log monitor ke berkas belum di-port.
+        // STUB S-JOB-02: writing the monitor log to a file is not ported yet.
         Err(ctx.not_implemented(format!(
-            "job {MONITOR_FLUSH}: {} entri monitor-transactions (S-JOB-02)",
+            "job {MONITOR_FLUSH}: {} monitor-transactions entries (S-JOB-02)",
             logs.len()
         )))
     })
 }
 
-/// `utils/telemetry/pulse/client.py:send_queued_events`: tanpa `pulse_api_key` = return.
+/// `utils/telemetry/pulse/client.py:send_queued_events`: without `pulse_api_key` = return.
 fn send_queued_events<'a>(
     ctx: &'a mut Ctx,
     _kwargs: Map<String, Json>,
@@ -338,15 +333,15 @@ fn send_queued_events<'a>(
         if !key {
             return Ok(None);
         }
-        // STUB S-JOB-02: pengiriman antrean telemetri pulse belum di-port.
+        // STUB S-JOB-02: sending the pulse telemetry queue is not ported yet.
         Err(ctx.not_implemented(format!(
-            "job {SEND_QUEUED_EVENTS}: pulse_api_key terpasang (S-JOB-02)"
+            "job {SEND_QUEUED_EVENTS}: pulse_api_key is set (S-JOB-02)"
         )))
     })
 }
 
-/// `model/utils/link_count.py:update_link_count`: `get_value("_link_count")` kosong = `delete_value` saja. Karat
-/// tidak menulis `_link_count` (`flush_local_link_count` belum di-port), jadi isi di sana: D-4.
+/// `model/utils/link_count.py:update_link_count`: an empty `get_value("_link_count")` = only `delete_value`. Karat
+/// does not write `_link_count` (`flush_local_link_count` is not ported yet), so content there: D-4.
 fn update_link_count<'a>(
     ctx: &'a mut Ctx,
     _kwargs: Map<String, Json>,
@@ -364,18 +359,18 @@ fn update_link_count<'a>(
                 .map_err(|e| FrappeError::internal(format!("update_link_count: {e}")))?;
             return Ok(None);
         }
-        // STUB S-JOB-02: menaikkan `idx` dari `_link_count` belum di-port.
+        // STUB S-JOB-02: raising `idx` from `_link_count` is not ported yet.
         Err(ctx.not_implemented(format!(
-            "job {UPDATE_LINK_COUNT}: kunci _link_count berisi (S-JOB-02)"
+            "job {UPDATE_LINK_COUNT}: key _link_count is not empty (S-JOB-02)"
         )))
     })
 }
 
-/// `utils/change_log.py:check_for_update`: NoOp (P6/C19). Upstream keluar bila
-/// `disable_system_update_notification` atau setup belum selesai; selain itu menghubungi GitHub dan
-/// `add_message_to_redis` (menulis `changelog-update-info` dan menambah System Manager ke
-/// `changelog-update-user-set`). Karat tidak menghubungi GitHub dan tidak menulis apa pun (STUB S-JOB-02), jadi
-/// `has_app_updates` sama dengan oracle yang scheduler-nya mati.
+/// `utils/change_log.py:check_for_update`: NoOp (P6/C19). Upstream returns early if
+/// `disable_system_update_notification` is set or setup is not complete; otherwise it contacts GitHub and calls
+/// `add_message_to_redis` (which writes `changelog-update-info` and adds the System Managers to
+/// `changelog-update-user-set`). Karat does not contact GitHub and does not write anything (STUB S-JOB-02), so
+/// `has_app_updates` equals an oracle whose scheduler is off.
 fn check_for_update<'a>(
     ctx: &'a mut Ctx,
     _kwargs: Map<String, Json>,
@@ -388,14 +383,14 @@ fn check_for_update<'a>(
             tracing::debug!(
                 target: "scheduler",
                 site = %ctx.site.name,
-                "STUB S-JOB-02: check_for_update tidak menghubungi GitHub (NoOp, P6/C19)"
+                "STUB S-JOB-02: check_for_update does not contact GitHub (NoOp, P6/C19)"
             );
         }
         Ok(None)
     })
 }
 
-/// Daftarkan handler NoOp terjaga (S-JOB-02). Dipanggil `karat_cli::registry`.
+/// Register the guarded NoOp handlers (S-JOB-02). Called by `karat_cli::registry`.
 pub fn register(reg: &mut Registry) {
     reg.job(JobSpec::new(MONITOR_FLUSH, monitor_flush));
     reg.job(JobSpec::new(SEND_QUEUED_EVENTS, send_queued_events));
@@ -403,8 +398,8 @@ pub fn register(reg: &mut Registry) {
     reg.job(JobSpec::new(CHECK_FOR_UPDATE, check_for_update));
 }
 
-/// Daftarkan handler D-4 untuk method Unported/Permanen yang belum punya handler (S-JOB-01). Dipanggil paling akhir
-/// di komposisi supaya handler nyata yang ditambah tahap lain menang.
+/// Register the D-4 handler for Unported/Permanent methods that have no handler yet (S-JOB-01). Called last
+/// in the composition so that real handlers added by other stages win.
 pub fn register_unported(reg: &mut Registry) {
     for e in MANIFEST.iter().filter(|e| e.status.is_skipped()) {
         if reg.get_job(e.method).is_none() {
@@ -413,11 +408,11 @@ pub fn register_unported(reg: &mut Registry) {
     }
 }
 
-/// Default `redis_cache` upstream (`config.py:_apply_common_env_overrides`; sama dengan `karat_db::sites`).
+/// Upstream's default `redis_cache` (`config.py:_apply_common_env_overrides`; same as `karat_db::sites`).
 const DEFAULT_REDIS_CACHE: &str = "redis://127.0.0.1:13311";
 
-/// Klien Redis `redis_cache` site untuk perintah mentah job terjadwal yang tidak ada di `SiteCache` (`SISMEMBER`,
-/// `LPOP`). Satu klien per URL per proses.
+/// The Redis client of the site's `redis_cache` for raw commands of scheduled jobs that are not in `SiteCache`
+/// (`SISMEMBER`, `LPOP`). One client per URL per process.
 fn cache_redis(site: &Site) -> Arc<JobsRedis> {
     static CLIENTS: OnceLock<RedisClients> = OnceLock::new();
     let url = site
@@ -428,8 +423,9 @@ fn cache_redis(site: &Site) -> Arc<JobsRedis> {
     CLIENTS.get_or_init(Default::default).get(url)
 }
 
-/// `frappe.cache.sismember(key, member)` (`RedisWrapper.sismember`: kunci `<db_name>|key`; galat diteruskan seperti
-/// upstream, tidak dibungkus). Dipakai `has_app_update_notifications` (boot `karat-desk`, lewat jembatan komposisi).
+/// `frappe.cache.sismember(key, member)` (`RedisWrapper.sismember`: key `<db_name>|key`; errors are passed on as
+/// upstream, not wrapped). Used by `has_app_update_notifications` (boot of `karat-desk`, through the composition
+/// bridge).
 pub async fn cache_sismember(site: &Site, key: &str, member: &str) -> Result<bool, FrappeError> {
     let full = site.cache.make_key(key);
     let mut cmd = redis::cmd("SISMEMBER");
@@ -440,8 +436,8 @@ pub async fn cache_sismember(site: &Site, key: &str, member: &str) -> Result<boo
         .map_err(|e| FrappeError::internal(format!("sismember {full}: {e}")))
 }
 
-/// `frappe.cache.lpop(key)` (`RedisWrapper.lpop`: kunci `<db_name>|key`, teks atau `None`; galat diteruskan).
-/// Dipakai `deferred_insert.save_to_db` (`karat-desk`, lewat jembatan komposisi).
+/// `frappe.cache.lpop(key)` (`RedisWrapper.lpop`: key `<db_name>|key`, text or `None`; errors are passed on).
+/// Used by `deferred_insert.save_to_db` (`karat-desk`, through the composition bridge).
 pub async fn cache_lpop(site: &Site, key: &str) -> Result<Option<String>, FrappeError> {
     let full = site.cache.make_key(key);
     let mut cmd = redis::cmd("LPOP");
@@ -458,22 +454,22 @@ mod tests {
     use super::*;
 
     #[test]
-    fn manifest_unik_dan_42_method() {
+    fn manifest_unique_and_42_methods() {
         let mut seen = HashSet::new();
         for e in MANIFEST {
-            assert!(seen.insert(e.method), "duplikat {}", e.method);
+            assert!(seen.insert(e.method), "duplicate {}", e.method);
             assert!(e.method.starts_with("frappe."), "{}", e.method);
         }
         assert_eq!(MANIFEST.len(), 42);
     }
 
     #[test]
-    fn status_dan_kelas_lewati() {
+    fn status_and_skip_class() {
         assert_eq!(status_of(SAVE_TO_DB), Some(Status::Ported));
         assert_eq!(status_of(MONITOR_FLUSH), Some(Status::NoOpGuarded));
         assert!(!Status::Ported.is_skipped());
         assert!(!Status::NoOpGuarded.is_skipped());
-        assert!(status_of("frappe.email.queue.flush").unwrap().is_skipped());
+        assert!(!status_of("frappe.email.queue.flush").unwrap().is_skipped());
         assert!(
             status_of("frappe.automation_engine.drainer.drain_due")
                 .unwrap()
@@ -492,14 +488,18 @@ mod tests {
             .iter()
             .filter(|e| matches!(e.status, Status::Permanent { .. }))
             .count();
-        // Ported 6 sejak S22 (`delete_downloadable_backups`).
-        assert_eq!((ported, noop, perm), (6, 4, 9));
+        // Ported 9 since M6 S32 (`frappe.automation.doctype.reminder.reminder.send_reminders`).
+        assert_eq!((ported, noop, perm), (9, 4, 9));
         for e in MANIFEST {
             match e.status {
-                Status::Unported { milestone, anchor } => {
-                    assert!(matches!(milestone, "M6" | "M7"), "{}", e.method);
-                    assert!(anchor.starts_with("SPEC.md:"), "{}", e.method);
-                }
+                // Nothing promises M6 any more; the text follows the column "Dihapus di" of S-JOB-01.
+                Status::Unported { milestone, anchor } => match milestone {
+                    "M7" | "Saat dibutuhkan" => {
+                        assert!(anchor.starts_with("SPEC.md:"), "{}", e.method);
+                    }
+                    "Saat app" => assert!(anchor.starts_with("docs/m1/decisions.md:")),
+                    another => panic!("{}: milestone {another}", e.method),
+                },
                 Status::Permanent { anchor } => assert!(anchor.starts_with("SPEC.md:")),
                 _ => {}
             }
@@ -507,7 +507,7 @@ mod tests {
     }
 
     #[test]
-    fn warn_sekali_per_method() {
+    fn warn_once_per_method() {
         let s = Status::Permanent { anchor: FLOW };
         let m = "frappe.uji.manifest.warn_sekali";
         assert!(warn_skipped_once("a.localhost", m, s));
@@ -515,19 +515,19 @@ mod tests {
     }
 
     #[test]
-    fn register_unported_tidak_menimpa_handler_nyata() {
-        fn nyata<'a>(
+    fn register_unported_does_not_override_real_handler() {
+        fn real_handler<'a>(
             _ctx: &'a mut Ctx,
             _kwargs: Map<String, Json>,
         ) -> BoxFuture<'a, Result<Option<Json>, FrappeError>> {
             Box::pin(async { Ok(None) })
         }
         let mut reg = Registry::default();
-        // Method Unported yang diberi handler nyata oleh crate lain sebelum `register_unported` (dulu
-        // `delete_downloadable_backups`, Ported sejak S22).
-        let nyata_m6 = "frappe.desk.form.document_follow.send_hourly_updates";
-        assert!(status_of(nyata_m6).is_some_and(Status::is_skipped));
-        reg.job(JobSpec::new(nyata_m6, nyata));
+        // An Unported method that got a real handler from another crate before `register_unported` (formerly
+        // `delete_downloadable_backups`, Ported since S22).
+        let not_yet_ported = "frappe.desk.form.document_follow.send_hourly_updates";
+        assert!(status_of(not_yet_ported).is_some_and(Status::is_skipped));
+        reg.job(JobSpec::new(not_yet_ported, real_handler));
         register(&mut reg);
         register_unported(&mut reg);
         let errors = reg.take_errors();

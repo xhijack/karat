@@ -1,24 +1,26 @@
-//! Urutan hook lifecycle terhadap rekaman oracle (FR-DOC-1, FR-DOC-2, M3-D3; tahap S6, lifecycle.md 6.5).
+//! Order of the lifecycle hooks against the oracle recording (FR-DOC-1, FR-DOC-2, M3-D3; stage S6, lifecycle.md 6.5).
 //!
-//! `tests/data/hook_order.oracle.txt` direkam `oracle/scripts/record_hook_order.sh` (bench console, di-rollback):
-//! urutan `Document.run_method` untuk KT Simple insert/update dan KT Ref Doc (+ baris KT Ref Doc Item) insert,
-//! tambah baris, submit, update after submit, cancel, insert draft, discard. Uji ini menjalankan operasi yang sama
-//! lewat `karat_doc::lifecycle` dengan pencatat [`dispatch::set_tracer`] dan membandingkan baris per baris. KT Single
-//! tidak direkam di oracle (data Single bersama); simpan Single dibandingkan dengan urutan `_save` KT Simple, yang
-//! menurut source sama (`run_before_save_methods`/`run_post_save_methods` tidak membedakan Single), lalu isi
-//! `tabSingles` diperiksa (`update_single`: DELETE lalu INSERT per field).
+//! `tests/data/hook_order.oracle.txt` was recorded with `oracle/scripts/record_hook_order.sh` (bench console, rolled
+//! back): the `Document.run_method` order for insert/update of KT Simple and for KT Ref Doc (+ KT Ref Doc Item rows)
+//! insert, adding a row, submit, update after submit, cancel, draft insert, discard. This test runs the same operations
+//! through `karat_doc::lifecycle` with the recorder [`dispatch::set_tracer`] and compares them line by line. KT Single
+//! was not recorded on the oracle (Single data is shared); the save of a Single is compared with the `_save` order of
+//! KT Simple, which is the same according to the source (`run_before_save_methods`/`run_post_save_methods` do not
+//! distinguish Single), and then the content of `tabSingles` is checked (`update_single`: DELETE, then INSERT per
+//! field).
 //!
-//! Setelah itu jalur error transisi (`write/lifecycle/{submit_cancel,docstatus_errors,discard,uas_allowed}`) dijalankan
-//! lewat API yang sama dan dibandingkan dengan respons oracle (self-check `--dump`, 8 Des 2026): `exc_type`, `str(e)`
-//! (baris `exception`), dan msgprint beserta judulnya bila ada. Endpoint HTTP-nya (REST tulis S13, aksi `savedocs`
-//! dan Desk `cancel`/`discard` S14) belum ada, jadi uji ini satu-satunya pembanding sampai gelombang 3.
+//! After that the transition error paths (`write/lifecycle/{submit_cancel,docstatus_errors,discard,uas_allowed}`) run
+//! through the same API and are compared with the oracle's responses (self-check `--dump`, 8 Dec 2026): `exc_type`,
+//! `str(e)` (the `exception` line), and the msgprint with its title when there is one. The HTTP endpoints (REST writes
+//! S13, the `savedocs` actions and Desk `cancel`/`discard` S14) do not exist yet, so this test is the only comparison
+//! until wave 3.
 //!
-//! Cancel menjalankan `check_no_back_links_exist` nyata (S12, `backlinks`): KT Ref Doc tidak dirujuk dokumen lain.
-//! Bagian hapus (S12, K6) memanggil `karat_doc::delete::delete_doc` untuk KT Simple dan KT Ref Doc yang sudah
-//! cancelled; rekamannya juga memuat `Comment.*` (feed `Deleted`, insert internal lewat controller Comment sempit)
-//! dan `Deleted Document.before_naming`/`autoname` (`set_new_name` di `db_insert`).
+//! Cancel runs the real `check_no_back_links_exist` (S12, `backlinks`): no other document refers to KT Ref Doc. The
+//! delete part (S12, K6) calls `karat_doc::delete::delete_doc` for KT Simple and for a KT Ref Doc that is already
+//! cancelled; its recording also contains `Comment.*` (the `Deleted` feed, an internal insert through the narrow
+//! Comment controller) and `Deleted Document.before_naming`/`autoname` (`set_new_name` in `db_insert`).
 //!
-//! Butuh DB pribadi berisi snapshot (`scripts/karat-env.sh`), bukan `karat_dev`; semua tulisan di-rollback:
+//! Needs a private DB with the snapshot (`scripts/karat-env.sh`), not `karat_dev`; all writes are rolled back:
 //!
 //! ```text
 //! KARAT_DB=karat_m3s06 KARAT_SITES_DIR=var/sites-karat_m3s06 scripts/karat-env.sh
@@ -38,7 +40,7 @@ use std::sync::{Arc, Mutex};
 
 static TRACE: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
-/// `EXTRA` perekam oracle: bagian hapus juga mencatat Comment dan Deleted Document.
+/// `EXTRA` of the oracle recorder: the delete part also records Comment and Deleted Document.
 static EXTRA: AtomicBool = AtomicBool::new(false);
 
 fn trace(doctype: &str, ev: Event) {
@@ -67,12 +69,12 @@ fn oracle() -> Vec<String> {
         .collect()
 }
 
-/// Baris rekaman satu bagian (tanpa judul `== <bagian>`).
+/// The recorded lines of one section (without the title `== <section>`).
 fn oracle_section(all: &[String], name: &str) -> Vec<String> {
     let start = all
         .iter()
         .position(|l| *l == format!("== {name}"))
-        .unwrap_or_else(|| panic!("bagian {name} tidak ada di rekaman"));
+        .unwrap_or_else(|| panic!("section {name} is not in the recording"));
     all[start + 1..]
         .iter()
         .take_while(|l| !l.starts_with("== "))
@@ -94,8 +96,8 @@ async fn ctx() -> Option<Ctx> {
         ss,
     );
     ctx.set_user("Administrator", Some("System User".into()));
-    // M5 S10 (M5-D9 a): `delete_doc` meng-enqueue `delete_dynamic_links` lewat `ctx.enqueue`; antrean uji Inline
-    // berisi job karat-doc (tanpa antrean terpasang enqueue gagal bertipe).
+    // M5 S10 (M5-D9 a): `delete_doc` enqueues `delete_dynamic_links` through `ctx.enqueue`; the Inline test queue
+    // contains the karat-doc jobs (without an installed queue the enqueue fails with a typed error).
     let mut jobs = karat_http::Registry::default();
     karat_doc::delete::register_jobs(&mut jobs);
     karat_jobs::testing::install(&mut ctx, &jobs);
@@ -104,15 +106,15 @@ async fn ctx() -> Option<Ctx> {
 
 async fn from_json(ctx: &mut Ctx, v: Json) -> DocState {
     let Json::Object(m) = v else {
-        panic!("bukan objek")
+        panic!("not an object")
     };
     DocState::from_dict(ctx, m).await.unwrap()
 }
 
 #[tokio::test]
-async fn urutan_hook_sama_dengan_oracle() {
+async fn hook_order_matches_oracle() {
     let Some(mut ctx) = ctx().await else {
-        eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+        eprintln!("KARAT_TEST_SITES is not set, skipped");
         return;
     };
     assert!(dispatch::set_tracer(trace));
@@ -194,16 +196,16 @@ async fn urutan_hook_sama_dengan_oracle() {
     )
     .await
     .unwrap();
-    assert!(rows.is_empty(), "baris child ikut terhapus");
+    assert!(rows.is_empty(), "the child rows are deleted too");
 
     let got = take();
     let want = oracle();
     assert_eq!(
         got, want,
-        "urutan run_method Karat berbeda dari rekaman oracle"
+        "the Karat run_method order differs from the oracle recording"
     );
 
-    // KT Single: urutan `_save` sama dengan KT Simple update.
+    // KT Single: the `_save` order is the same as for the update of KT Simple.
     let loaded = karat_doc::get_doc(ctx, "KT Single", "KT Single", true)
         .await
         .unwrap()
@@ -234,7 +236,7 @@ async fn urutan_hook_sama_dengan_oracle() {
     assert_eq!(get("name"), Some(Value::from("KT Single")));
     assert!(
         get("doctype").is_none(),
-        "doctype tidak ditulis sebagai field"
+        "doctype is not written as a field"
     );
 
     error_paths(ctx).await;
@@ -243,10 +245,10 @@ async fn urutan_hook_sama_dengan_oracle() {
     ctx.db.rollback_and_chain().await.unwrap();
 }
 
-/// Hasil insert per nilai `docstatus`: `docstatus` tersimpan, atau `(exc_type, str(e))`.
+/// Insert result per `docstatus` value: the stored `docstatus`, or `(exc_type, str(e))`.
 type DocstatusOutcome = Result<i64, (ExcType, &'static str)>;
 
-/// Dokumen dari DB (`frappe.get_doc(doctype, name)`) siap disimpan.
+/// A document from the DB (`frappe.get_doc(doctype, name)`), ready to be saved.
 async fn loaded(ctx: &mut Ctx, doctype: &str, name: &str) -> DocState {
     let l = karat_doc::get_doc(ctx, doctype, name, false)
         .await
@@ -255,7 +257,7 @@ async fn loaded(ctx: &mut Ctx, doctype: &str, name: &str) -> DocState {
     DocState::from_loaded(l.doc, l.metas)
 }
 
-/// `exc_type`, `str(e)`, dan judul msgprint (None: tanpa `_server_messages`) seperti respons oracle.
+/// `exc_type`, `str(e)`, and the msgprint title (None: no `_server_messages`) as in the oracle's response.
 fn expect_err(ctx: &mut Ctx, e: &FrappeError, exc: ExcType, message: &str, title: Option<&str>) {
     assert_eq!((e.exc, e.message.as_str()), (exc, message));
     let titles: Vec<String> = ctx
@@ -274,12 +276,13 @@ fn expect_err(ctx: &mut Ctx, e: &FrappeError, exc: ExcType, message: &str, title
     );
 }
 
-/// Jalur error transisi `docstatus`, konflik `modified`, discard, dan update after submit (M3-D6, lifecycle.md 2.6-2.11).
+/// Error paths of `docstatus` transitions, `modified` conflicts, discard, and update after submit (M3-D6, lifecycle.md
+/// 2.6-2.11).
 async fn error_paths(ctx: &mut Ctx) {
     ctx.set_user("user_limited@example.com", Some("System User".into()));
     ctx.message_log.clear();
 
-    // write/lifecycle/submit_cancel: draft, modified basi, submit, UAS, transisi ilegal, cancel.
+    // write/lifecycle/submit_cancel: draft, stale modified, submit, UAS, illegal transitions, cancel.
     let mut doc = from_json(
         ctx,
         json!({"doctype": "KT Ref Doc", "title": "e2e-life-sc", "items": []}),
@@ -330,7 +333,7 @@ async fn error_paths(ctx: &mut Ctx) {
         None,
     );
 
-    // write/lifecycle/discard: discard dokumen submitted.
+    // write/lifecycle/discard: discard of a submitted document.
     let mut dis = loaded(ctx, "KT Ref Doc", &name).await;
     let e = lifecycle::discard(ctx, &mut dis).await.unwrap_err();
     expect_err(
@@ -344,7 +347,7 @@ async fn error_paths(ctx: &mut Ctx) {
     let mut can = loaded(ctx, "KT Ref Doc", &name).await;
     lifecycle::cancel(ctx, &mut can).await.unwrap();
     for _ in 0..2 {
-        // Cancel lagi dan Save docstatus 2 pada dokumen cancelled.
+        // Cancel again and Save with docstatus 2 on a cancelled document.
         let mut again = loaded(ctx, "KT Ref Doc", &name).await;
         let e = lifecycle::cancel(ctx, &mut again).await.unwrap_err();
         expect_err(
@@ -365,7 +368,7 @@ async fn error_paths(ctx: &mut Ctx) {
         None,
     );
 
-    // write/lifecycle/docstatus_errors: `DocStatus(value or 0)` dengan semantik int() Python saat insert.
+    // write/lifecycle/docstatus_errors: `DocStatus(value or 0)` with Python int() semantics on insert.
     let cases: [(Json, DocstatusOutcome); 8] = [
         (
             json!(2),
@@ -415,11 +418,11 @@ async fn error_paths(ctx: &mut Ctx) {
         match (lifecycle::insert(ctx, &mut d).await, want) {
             (Ok(()), Ok(ds)) => assert_eq!(d.doc.get("docstatus"), Some(&Value::Int(ds))),
             (Err(e), Err((exc, msg))) => expect_err(ctx, &e, exc, msg, None),
-            (got, want) => panic!("docstatus kasus {i}: {got:?} != {want:?}"),
+            (got, want) => panic!("docstatus case {i}: {got:?} != {want:?}"),
         }
     }
 
-    // write/lifecycle/uas_allowed: KT Validate (allow_on_submit `remarks` dan `KT Validate Row.note`).
+    // write/lifecycle/uas_allowed: KT Validate (allow_on_submit `remarks` and `KT Validate Row.note`).
     ctx.set_user("Administrator", Some("System User".into()));
     let mut v = from_json(
         ctx,
@@ -433,8 +436,8 @@ async fn error_paths(ctx: &mut Ctx) {
     lifecycle::submit(ctx, &mut v).await.unwrap();
     let vname = v.doc.name().unwrap().to_owned();
 
-    // Update yang lolos (`remarks`, `items[0].note`) menulis Version child table: D-4 sampai S11 (STUB S-DOC-04),
-    // jadi hanya diuji skenario `uas_allowed`. Jalur error di bawah berhenti sebelum `save_version`.
+    // An update that passes (`remarks`, `items[0].note`) writes a child table Version: D-4 until S11 (STUB S-DOC-04),
+    // so only the scenario `uas_allowed` tests it. The error paths below stop before `save_version`.
 
     let uas_err = " Not allowed to change <strong>Qty</strong> after submission from <strong>1.5</strong> to <strong>2.5</strong>";
     let mut st = loaded(ctx, "KT Validate", &vname).await;

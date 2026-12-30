@@ -1,8 +1,8 @@
-# Form Desk menyimpan dokumen dengan baris child (FR-DESK-3, FR-DOC-6, M3-D7; tahap S8). Upstream
-# `desk/form/save.py: savedocs` -> `set_local_name` (induk dan baris `__islocal`: `localname = name`, `name = None`), lalu
-# `Document.save`/`insert`: baris baru dinamai hash (`set_new_name(set_child_names=True)` saat insert,
-# `set_name_in_children` saat update), template child ber-`__unsaved: 1` (`_set_defaults`), baris yang tidak dikirim
-# dihapus (`update_child_table`), Submit menyalin `docstatus` induk ke baris (`set_docstatus`).
+# The Desk form saves a document with child rows (FR-DESK-3, FR-DOC-6, M3-D7; stage S8). Upstream
+# `desk/form/save.py: savedocs` -> `set_local_name` (parent and `__islocal` rows: `localname = name`, `name = None`),
+# then `Document.save`/`insert`: new rows get a hash name (`set_new_name(set_child_names=True)` on insert,
+# `set_name_in_children` on update), the child template has `__unsaved: 1` (`_set_defaults`), rows that are not sent are
+# deleted (`update_child_table`), Submit copies the parent's `docstatus` to the rows (`set_docstatus`).
 name: write/child/savedocs_rows
 as: user_limited@example.com
 milestone: M3
@@ -13,7 +13,7 @@ headers:
 vars:
   title: "e2e-${uniq}-desk"
 steps:
-  - name: savedocs insert dengan dua baris baru
+  - name: savedocs insert with two new rows
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -41,7 +41,7 @@ steps:
       - { table: tabKT Ref Doc, where: "name = '${n}'" }
       - { table: tabKT Ref Doc Item, where: "parent = '${n}'" }
 
-  - name: savedocs update mengubah satu baris, menghapus satu, menambah satu
+  - name: savedocs update changes one row, deletes one, adds one
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -67,7 +67,7 @@ steps:
     db_check:
       - { table: tabKT Ref Doc Item, where: "parent = '${n}'" }
 
-  - name: savedocs submit menyalin docstatus ke baris
+  - name: savedocs submit copies docstatus to the rows
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -92,7 +92,7 @@ steps:
       - { table: tabKT Ref Doc, where: "name = '${n}'" }
       - { table: tabKT Ref Doc Item, where: "parent = '${n}'" }
 
-  - name: getdoc setelah submit
+  - name: getdoc after submit
     request:
       method: GET
       path: /api/method/frappe.desk.form.load.getdoc

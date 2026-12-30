@@ -1,0 +1,90 @@
+# Write the Patch Log through the document door (M6 S10, FR-CLI-3, S-DOC-12;
+# `frappe/core/doctype/patch_log/patch_log.py`: class without hooks; `patch_log.json`: no role has create/write/delete,
+# `track_changes` 1). Administrator bypasses role permissions, so its REST calls write (e.g. deleting one row so that
+# the next migrate runs that patch again, `frappe/modules/patch_handler.py:run_all`); System Manager gets 403. `patch`,
+# `skipped`, and `traceback` are read_only only in the form: `Document.insert`/`save` do not reject them. reset: the
+# Patch Log decides which patches migrate runs, so it is never written on the live oracle.
+name: write/migrate/patch_log
+as: Administrator
+milestone: M6
+isolation: reset
+headers:
+  Accept: application/json
+vars:
+  t: "e2e-${uniq}-plog"
+steps:
+  - name: insert
+    request:
+      method: POST
+      path: /api/resource/Patch Log
+      headers: { Origin: "${origin}" }
+      json: { patch: "karat_fixtures.patches.${t} #1" }
+    expect_same: [status, body]
+    capture: { n: body.data.name }
+    db_check:
+      - { table: tabPatch Log, where: "name = '${n}'" }
+
+  - name: change to skipped with a traceback (Version)
+    request:
+      method: PUT
+      path: "/api/resource/Patch Log/${n}"
+      headers: { Origin: "${origin}" }
+      json: { skipped: 1, traceback: "Traceback (most recent call last):\n  File \"x.py\", line 1\nException: ${t}" }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabPatch Log, where: "name = '${n}'" }
+      - { table: tabVersion, where: "ref_doctype = 'Patch Log' and docname = '${n}'" }
+
+  - name: frappe.client.insert the same patch (hash name, no unique key)
+    request:
+      method: POST
+      path: /api/method/frappe.client.insert
+      headers: { Origin: "${origin}" }
+      json: { doc: { doctype: Patch Log, patch: "karat_fixtures.patches.${t} #1", skipped: "0" } }
+    expect_same: [status, body]
+    capture: { n2: body.message.name }
+
+  - name: System Manager may not add
+    request:
+      method: POST
+      path: /api/resource/Patch Log
+      headers: { Cookie: "", Authorization: "token ktsysmgrkey0001:ktsysmgrsec0001" }
+      json: { patch: "karat_fixtures.patches.${t} #2" }
+    expect_same: [status, body.exc_type, body._server_messages]
+
+  - name: System Manager may not change
+    request:
+      method: PUT
+      path: "/api/resource/Patch Log/${n}"
+      headers: { Cookie: "", Authorization: "token ktsysmgrkey0001:ktsysmgrsec0001" }
+      json: { skipped: 0 }
+    expect_same: [status, body.exc_type, body._server_messages]
+
+  - name: System Manager may not delete
+    request:
+      method: DELETE
+      path: "/api/resource/Patch Log/${n}"
+      headers: { Cookie: "", Authorization: "token ktsysmgrkey0001:ktsysmgrsec0001" }
+    expect_same: [status, body.exc_type, body._server_messages]
+    db_check:
+      - { table: tabPatch Log, where: "patch like '%${t}%'", columns: [name, patch, skipped] }
+
+  - name: delete the first
+    request:
+      method: DELETE
+      path: "/api/resource/Patch Log/${n}"
+      headers: { Origin: "${origin}" }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabPatch Log, where: "patch like '%${t}%'", columns: [name, patch, skipped] }
+      - { table: tabDeleted Document, where: "deleted_doctype = 'Patch Log' and deleted_name = '${n}'", settle: 5000 }
+
+  - name: delete the second via frappe.client.delete
+    request:
+      method: POST
+      path: /api/method/frappe.client.delete
+      headers: { Origin: "${origin}" }
+      json: { doctype: Patch Log, name: "${n2}" }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabPatch Log, where: "patch like '%${t}%'", columns: [name] }

@@ -1,12 +1,11 @@
-# frappe.desk.notifications.get_open_count (desk/notifications.py 241-438): dashboard form (jumlah dokumen tertaut,
-# links User: Contact, Access Log, Activity Log, Route History, User Permission, Document Follow, Communication,
-# ToDo, Token Cache). Izin hanya atas dokumen induk (get_lazy_doc check_permission=True); hitungan tautan lewat
-# frappe.get_all tanpa cek izin (get_doc_count, limit 100), jadi user_perm melihat jumlah User Permission miliknya
-# walau reportview.get_count User Permission ditolak (U5 K11, ditiru; kandidat GHSA). Karat dulu 501 (S-HTTP-02).
-# Dokumen User yang dipakai punya hitungan stabil di oracle hidup dan snapshot (Activity Log user_nosettings 0;
-# Activity Log user_perm berubah karena login riset, jadi langkah user_perm memakai `items` tanpa Activity Log).
-# Nama int 1 pada User: dokumen tidak ada di kedua sisi (oracle WHERE name = 1 numerik; Karat DEV-46 tanpa query).
-# Baca saja, aman di oracle hidup.
+# frappe.desk.notifications.get_open_count (desk/notifications.py 241-438): form dashboard (number of linked documents,
+# User links: Contact, Access Log, Activity Log, Route History, User Permission, Document Follow, Communication, ToDo,
+# Token Cache). Permission on the parent document (get_lazy_doc check_permission=True); the link counts go through
+# frappe.get_all (get_doc_count, limit 100; U5 K11, replicated). Karat
+# used to answer 501 (S-HTTP-02). The User documents used here have stable counts on the live oracle and in the snapshot
+# (Activity Log of user_nosettings 0; the Activity Log of user_perm changes because of research logins, so the user_perm
+# step uses `items` without Activity Log). Int name 1 on User: the document does not exist on either side (oracle WHERE
+# name = 1 numeric; Karat DEV-46 without a query). Read only, safe on the live oracle.
 name: read/misc/get_open_count
 as: Administrator
 milestone: M5
@@ -15,14 +14,14 @@ headers:
   X-Frappe-CMD: ""
   X-Requested-With: XMLHttpRequest
 steps:
-  - name: User user_nosettings semua links (Administrator)
+  - name: User user_nosettings all links (Administrator)
     request:
       method: GET
       path: /api/method/frappe.desk.notifications.get_open_count
       query: { doctype: User, name: user_nosettings@example.com }
     expect_same: [status, body]
 
-  - name: items list (User Permission, Contact, ToDo) atas user_perm
+  - name: items list (User Permission, Contact, ToDo) on user_perm
     request:
       method: POST
       path: /api/method/frappe.desk.notifications.get_open_count
@@ -37,21 +36,21 @@ steps:
       query: { doctype: User, name: user_perm2@example.com, items: '["User Permission", "Token Cache"]' }
     expect_same: [status, body]
 
-  - name: ToDo tanpa links dashboard
+  - name: ToDo without dashboard links
     request:
       method: GET
       path: /api/method/frappe.desk.notifications.get_open_count
       query: { doctype: ToDo, name: kt4-todo-1 }
     expect_same: [status, body]
 
-  - name: User yang tidak ada 404
+  - name: User that does not exist 404
     request:
       method: GET
       path: /api/method/frappe.desk.notifications.get_open_count
       query: { doctype: User, name: tidak-ada-s7@example.com }
     expect_same: [status, body]
 
-  - name: nama int 1 pada User (tidak ada di kedua sisi)
+  - name: name int 1 on User (does not exist on either side)
     request:
       method: POST
       path: /api/method/frappe.desk.notifications.get_open_count
@@ -59,7 +58,7 @@ steps:
       json: { doctype: User, name: 1 }
     expect_same: [status, body]
 
-  - name: user_limited atas User Administrator 403
+  - name: user_limited on User Administrator 403
     request:
       method: GET
       path: /api/method/frappe.desk.notifications.get_open_count
@@ -67,7 +66,7 @@ steps:
       headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "sid=Guest" }
     expect_same: [status, body]
 
-  - name: user_limited atas ToDo orang lain 403 (has_permission ToDo)
+  - name: user_limited on a ToDo of someone else 403 (has_permission ToDo)
     request:
       method: GET
       path: /api/method/frappe.desk.notifications.get_open_count
@@ -75,7 +74,7 @@ steps:
       headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "sid=Guest" }
     expect_same: [status, body]
 
-  - name: user_perm atas User sendiri, hitungan User Permission tanpa izin baca (U5 K11)
+  - name: user_perm on its own User, User Permission count without read permission (U5 K11)
     request:
       method: POST
       path: /api/method/frappe.desk.notifications.get_open_count
@@ -83,7 +82,7 @@ steps:
       json: { doctype: User, name: user_perm@example.com, items: [User Permission, Contact, ToDo] }
     expect_same: [status, body]
 
-  - name: user_perm reportview.get_count User Permission ditolak
+  - name: user_perm reportview.get_count User Permission rejected
     request:
       method: GET
       path: /api/method/frappe.desk.reportview.get_count
@@ -91,12 +90,13 @@ steps:
       headers: { Authorization: "token ktpermkey000001:ktpermsec000001", Cookie: "sid=Guest" }
     expect_same: [status, body]
 
-  # G1A-1 (review G1): item tanpa fieldname dashboard (KT Simple tanpa links/modul dashboard, items dari klien).
-  # get_external_links(d, name, links, None): get_child_doctypes_with_field(d, None) memanggil frappe.get_meta(d) dan
-  # meta setiap child table lebih dulu (DocType tidak ada -> DoesNotExistError 404), lalu filters[None] = name ->
-  # get_doc_count -> frappe.get_all: DocType Single -> ProgrammingError (TableMissingError, get_table_columns), selain
-  # itu database/query.py `"`" in None` -> TypeError 500. Bukan timeout pernyataan, jadi tidak menjadi {"count": []}.
-  - name: G1A-1 items ToDo tanpa fieldname dashboard (TypeError)
+  # G1A-1 (review G1): an item without a dashboard fieldname (KT Simple without links/a dashboard module, items from the
+  # client). get_external_links(d, name, links, None): get_child_doctypes_with_field(d, None) first calls
+  # frappe.get_meta(d) and the meta of every child table (missing DocType -> DoesNotExistError 404), then filters[None]
+  # = name -> get_doc_count -> frappe.get_all: Single DocType -> ProgrammingError (TableMissingError,
+  # get_table_columns), otherwise database/query.py `"`" in None` -> TypeError 500. This is not a statement timeout, so
+  # it does not become {"count": []}.
+  - name: G1A-1 items ToDo without a dashboard fieldname (TypeError)
     request:
       method: POST
       path: /api/method/frappe.desk.notifications.get_open_count
@@ -104,7 +104,7 @@ steps:
       json: { doctype: KT Simple, name: kt-simple-seed-1, items: [ToDo] }
     expect_same: [status, body]
 
-  - name: G1A-1 items KT Parent (child table dicek get_meta, TypeError)
+  - name: G1A-1 items KT Parent (child table checked with get_meta, TypeError)
     request:
       method: POST
       path: /api/method/frappe.desk.notifications.get_open_count
@@ -112,7 +112,7 @@ steps:
       json: { doctype: KT Simple, name: kt-simple-seed-1, items: [KT Parent] }
     expect_same: [status, body]
 
-  - name: G1A-1 items DocType tidak ada (get_meta 404 sebelum TypeError)
+  - name: G1A-1 items DocType does not exist (get_meta 404 before TypeError)
     request:
       method: POST
       path: /api/method/frappe.desk.notifications.get_open_count

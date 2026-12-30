@@ -1,6 +1,6 @@
-# getdoc sebagai user_limited: docinfo.permissions = permissions.py:get_doc_permissions (if_owner kosong),
-# Single read-only (KT Single), dokumen Error Log/Version tidak ada -> check_doctype_permission 403 tanpa
-# traceback (flags.disable_traceback), DocType tanpa hak baca.
+# getdoc as user_limited: docinfo.permissions = permissions.py:get_doc_permissions (if_owner empty),
+# read-only Single (KT Single), missing Error Log/Version document -> check_doctype_permission 403 without a
+# traceback (flags.disable_traceback), DocType without read rights.
 name: read/perm/limited_getdoc
 as: user_limited@example.com
 milestone: M2
@@ -16,7 +16,7 @@ steps:
       query: { doctype: KT Simple, name: kt-simple-seed-2 }
     expect_same: [status, body.docs, body.docinfo.permissions, body.docinfo.shared, body._link_titles]
 
-  - name: getdoc seed-1 docinfo utuh
+  - name: getdoc seed-1 full docinfo
     request:
       method: GET
       path: /api/method/frappe.desk.form.load.getdoc
@@ -37,21 +37,21 @@ steps:
       query: { doctype: KT Submittable, name: KTS-00004 }
     expect_same: [status, body.docs, body.docinfo.permissions]
 
-  - name: getdoc Error Log tidak ada 403
+  - name: getdoc Error Log does not exist 403
     request:
       method: GET
       path: /api/method/frappe.desk.form.load.getdoc
       query: { doctype: Error Log, name: nope-x }
     expect_same: [status, raw]
 
-  - name: getdoc Version tidak ada 403
+  - name: getdoc Version does not exist 403
     request:
       method: GET
       path: /api/method/frappe.desk.form.load.getdoc
       query: { doctype: Version, name: nope-x }
     expect_same: [status, raw]
 
-  - name: getdoc KT Simple tidak ada -> []
+  - name: getdoc KT Simple does not exist -> []
     request:
       method: GET
       path: /api/method/frappe.desk.form.load.getdoc

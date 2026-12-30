@@ -1,10 +1,10 @@
-# Dock dan app rail boot untuk user_perm2 (fixture v4; FR-DESK-6, S6b N8): boot.py:load_desktop_data ->
-# desk/doctype/dock (resolve_dock: Dock situs kt4-dock menyembunyikan Geo, Dock user_perm2 mengurutkan ulang),
+# Dock and app rail in boot for user_perm2 (fixture v4; FR-DESK-6, S6b N8): boot.py:load_desktop_data ->
+# desk/doctype/dock (resolve_dock: the site Dock kt4-dock hides Geo, the Dock of user_perm2 changes the order),
 # app_rail_host (mounted apps), boot.py:get_app_data (add_to_apps_screen, frappe.permissions.check_app_permission),
-# studio_apps, desktop_icon_urls/desktop_icon_style/desktop_page, dan apps_data.
+# studio_apps, desktop_icon_urls/desktop_icon_style/desktop_page, and apps_data.
 #
-# Langkah kedua dari cache bootinfo. Login/logout eksplisit (harness tidak mengenal password user_perm2). Hanya
-# membaca selain sesi login dan token CSRF, aman di oracle hidup.
+# The second step comes from the bootinfo cache. Explicit login/logout (the harness does not know the password of
+# user_perm2). Only reads apart from the login session and the CSRF token, safe on the live oracle.
 name: desk/boot_fixture_v4_dock
 milestone: M4
 headers:
@@ -20,7 +20,7 @@ steps:
     capture:
       sid: { path: cookies.sid, secret: SIDPDDOCK }
 
-  - name: /desk dock dan app rail (boot segar)
+  - name: /desk dock and app rail (fresh boot)
     request:
       method: GET
       path: /desk
@@ -30,7 +30,7 @@ steps:
     capture:
       csrf: { path: raw, regex: 'frappe.csrf_token = "([0-9a-f]{56})"', secret: CSRFPDDOCK }
 
-  - name: /desk dock dan app rail (dari cache bootinfo)
+  - name: /desk dock and app rail (from the bootinfo cache)
     request:
       method: GET
       path: /desk

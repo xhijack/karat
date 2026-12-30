@@ -1,4 +1,4 @@
-# Membuka /desk/kt-simple/new (HAR #159, #163): meta lalu getdoc name=new → {"message": []}.
+# Opening /desk/kt-simple/new (HAR #159, #163): meta, then getdoc name=new → {"message": []}.
 name: desk/form_new
 as: Administrator
 headers:

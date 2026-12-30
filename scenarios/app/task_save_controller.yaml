@@ -1,0 +1,81 @@
+# App controller `DemoTask.validate` (FR-SDK-2): `total_hours` is always the sum of the hours in its rows, whatever the
+# client sends, on insert and update through Desk and REST. The built-in validation (mandatory, Link) still runs on an
+# app DocType.
+name: app/task_save_controller
+as: Administrator
+milestone: M6
+isolation: shared
+oracle: oe
+headers:
+  Accept: application/json
+vars:
+  p: "e2e-${uniq}-simpan"
+steps:
+  - name: project
+    request:
+      method: POST
+      path: /api/resource/Demo Project
+      json: { project_name: "${p}" }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabDemo Project, where: "name = '${p}'" }
+  - name: insert from Desk
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc:
+          docstatus: 0
+          doctype: Demo Task
+          name: new-demo-task-e2e1
+          __islocal: 1
+          __unsaved: 1
+          title: "${p}-1"
+          project: "${p}"
+          total_hours: 99
+          items:
+            - { docstatus: 0, doctype: Demo Task Item, name: new-demo-task-item-e2e1, __islocal: 1, __unsaved: 1, parent: new-demo-task-e2e1, parentfield: items, parenttype: Demo Task, idx: 1, description: a, hours: 1.25 }
+            - { docstatus: 0, doctype: Demo Task Item, name: new-demo-task-item-e2e2, __islocal: 1, __unsaved: 1, parent: new-demo-task-e2e1, parentfield: items, parenttype: Demo Task, idx: 2, description: b, hours: 2.5 }
+        action: Save
+    expect_same: [status, body]
+    capture: { n: "body.docs[0].name" }
+    db_check:
+      - { table: tabDemo Task, where: "name = '${n}'" }
+      - { table: tabDemo Task Item, where: "parent = '${n}'" }
+  - name: replace rows through REST
+    request:
+      method: PUT
+      path: "/api/resource/Demo Task/${n}"
+      json: { total_hours: -1, items: [{ description: c, hours: "4.5" }, { description: d }] }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabDemo Task, where: "name = '${n}'" }
+      - { table: tabDemo Task Item, where: "parent = '${n}'" }
+  - name: without rows
+    request:
+      method: POST
+      path: /api/v2/document/Demo Task
+      json: { title: "${p}-2", total_hours: 7 }
+    expect_same: [status, body]
+  # Python's `sum()` gives 0.6, plain addition 0.6000000000000001.
+  - name: fractional hours
+    request:
+      method: POST
+      path: /api/resource/Demo Task
+      json: { title: "${p}-5", items: [{ description: a, hours: 0.1 }, { description: b, hours: 0.2 }, { description: c, hours: 0.3 }] }
+    expect_same: [status, body]
+  - name: row without a description
+    request:
+      method: POST
+      path: /api/resource/Demo Task
+      json: { title: "${p}-3", items: [{ hours: 1 }] }
+    expect_same: [status, error_shape, body]
+  - name: project does not exist
+    request:
+      method: POST
+      path: /api/resource/Demo Task
+      json: { title: "${p}-4", project: "${p}-tidak-ada" }
+    expect_same: [status, error_shape, body]
+    db_check:
+      - { table: tabDemo Task, where: "title like '${p}%'" }

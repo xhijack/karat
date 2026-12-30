@@ -1,13 +1,13 @@
-# expand di /api/resource (frappe.client.get_list -> utils/data.py:attach_expanded_links): nilai Link diganti
-# record frappe.get_list(link_doctype, fields=["*"]) (urutan key dari set Python: DEV-14, unordered_keys),
-# expand hanya untuk field yang ada di fields (kecuali fields kosong atau "*"), link kosong tetap, JSON rusak 500.
+# expand on /api/resource (frappe.client.get_list -> utils/data.py:attach_expanded_links): Link values are replaced by
+# the record from frappe.get_list(link_doctype, fields=["*"]) (key order from a Python set: DEV-14, unordered_keys),
+# expand only for fields that are in fields (unless fields is empty or "*"), an empty link stays, broken JSON 500.
 name: read/rest_v1/list_expand
 as: Administrator
 milestone: M2
 headers:
   Accept: application/json
 steps:
-  - name: expand field yang diminta
+  - name: expand a requested field
     request:
       method: GET
       path: /api/resource/KT%20Parent
@@ -19,7 +19,7 @@ steps:
     expect_same: [status, body]
     unordered_keys: ["body.data[*].simple"]
 
-  - name: expand field di luar fields diabaikan
+  - name: expand a field outside fields ignored
     request:
       method: GET
       path: /api/resource/KT%20Parent
@@ -29,7 +29,7 @@ steps:
         expand: '["simple"]'
     expect_same: [status, raw]
 
-  - name: tanpa fields expand tetap dicoba
+  - name: without fields expand is still tried
     request:
       method: GET
       path: /api/resource/KT%20Parent
@@ -38,7 +38,7 @@ steps:
         expand: '["simple"]'
     expect_same: [status, raw]
 
-  - name: fields star dan expand
+  - name: star fields and expand
     request:
       method: GET
       path: /api/resource/KT%20Parent
@@ -49,7 +49,7 @@ steps:
     expect_same: [status, body]
     unordered_keys: ["body.data[*].simple"]
 
-  - name: expand JSON rusak
+  - name: expand broken JSON
     request:
       method: GET
       path: /api/resource/KT%20Parent
@@ -57,7 +57,7 @@ steps:
     expect_same: [error_shape, body]
     deviation: DEV-23
 
-  - name: expand dict ditolak pydantic frappe._dict
+  - name: expand dict rejected by pydantic frappe._dict
     request:
       method: QUERY
       path: /api/resource/KT%20Parent

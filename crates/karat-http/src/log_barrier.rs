@@ -1,45 +1,54 @@
-//! Penghalang log H5 untuk harness difftest (O5, K-M5-58; ADR 0009 "Usulan O5"; docs/difftest.md bagian "Penghalang
+//! The H5 log barrier for the difftest harness (O5, K-M5-58; ADR 0009 "Usulan O5"; docs/difftest.md section "Penghalang
 //! log H5 (O5)").
 //!
-//! Atribusi D-4 H5 (`karat-difftest --karat-log`) membaca log JSON `karat serve` (NFR-4, `SPEC.md:463`) per langkah.
-//! Baris `Karat M1:` bisa ditulis sesudah respons terakhir skenario: callback sesudah respons
-//! ([`crate::spawn_after_response`]), siklus request yang tetap berjalan sesudah 504 `proxy_read_timeout`
-//! ([`crate::pipeline::handle`]), atau job worker. Dulu harness hanya menunggu jeda tetap 200 ms (`END_PAUSE`). Kini harness
-//! mengirim request penanda (`GET /api/method/ping` ber-header [`HEADER`]) di akhir skenario: sebelum siklus request
-//! penanda dimulai, proses ini menunggu semua task terdaftar ([`crate::tasks`]: siklus request lain dan after-response)
-//! selesai, lalu menulis satu baris log [`MESSAGE`] berisi id penanda. Log satu proses ditulis sinkron dan berurutan
-//! (`tracing_subscriber` ke stdout), jadi begitu harness melihat baris itu, semua baris task sebelumnya sudah ada di
-//! berkas. Job worker tidak lewat penanda ini: harness membaca antrean job Karat sesudahnya (worker menulis baris
-//! galatnya sebelum ack, `karat_jobs::worker`).
+//! The D-4 attribution H5 (`karat-difftest --karat-log`) reads the JSON log of `karat serve` (NFR-4, `SPEC.md:463`) per
+//! step. A `Karat M1:` line can be written after the last response of a scenario: a callback after the response
+//! ([`crate::spawn_after_response`]), a request cycle that keeps running after the 504 of `proxy_read_timeout`
+//! ([`crate::pipeline::handle`]), or a worker job. The harness used to only wait for a fixed pause of 200 ms
+//! (`END_PAUSE`). Now the harness sends a marker request (`GET /api/method/ping` with the header [`HEADER`]) at the end
+//! of a scenario: before the cycle of the marker request starts, this process waits until all registered tasks
+//! ([`crate::tasks`]: other request cycles and after-response) have finished, then writes one log line [`MESSAGE`] with
+//! the marker id. The log of one process is written synchronously and in order (`tracing_subscriber` to stdout), so
+//! once the harness sees that line, all lines of earlier tasks are in the file. Worker jobs do not go through this
+//! marker: the harness reads Karat's job queue afterwards (the worker writes its error line before the ack,
+//! `karat_jobs::worker`).
 //!
-//! Bukan perilaku Frappe dan tidak terlihat dari API: hanya aktif bila `karat serve` dinyalakan dengan env [`ENV`]`=1`
-//! (`scripts/difftest.sh`). Tanpa env itu header diabaikan seluruhnya (tidak menunggu, tidak menulis log), jadi klien
-//! lain tidak bisa memakai header ini untuk menahan request atau mengisi log.
+//! The marker also waits for the invalidation bus ([`karat_db::Sites::sync_buses`], K-M6-111): messages the harness
+//! published before it sent the marker (`PUBLISH <db>|karat:invalidate` after a DB reset) have emptied the L1 of this
+//! process once the marker is answered. The harness also sends a marker after a reset; without it the next request
+//! could use the L1 from before the reset.
+//!
+//! This is not Frappe behaviour and is not visible from the API: it is only active if `karat serve` is started with the
+//! env [`ENV`]`=1` (`scripts/difftest.sh`). Without that env the header is ignored entirely (no waiting, no log
+//! written), so other clients cannot use this header to hold requests or fill the log.
 
 use axum::http::HeaderMap;
 use std::sync::OnceLock;
 use std::time::Duration;
 
-/// Header request penanda (nilai = id penanda).
+/// The marker request header (value = marker id).
 pub const HEADER: &str = "x-karat-log-barrier";
-/// Env proses yang mengaktifkan penanda (`1`).
+/// The process env that enables the marker (`1`).
 pub const ENV: &str = "KARAT_LOG_BARRIER";
-/// Pesan baris log penanda (field `message`; dicocokkan `karat-difftest` `logattr::BARRIER_MESSAGE`).
-pub const MESSAGE: &str = "penghalang log";
-/// Batas tunggu task lain: `graceful_timeout` gunicorn, sama dengan [`crate::tasks::DRAIN_TIMEOUT`]. Bila lewat,
-/// baris penanda tetap ditulis dengan `idle=false` dan harness menggagalkan skenario.
+/// The message of the marker log line (field `message`; matched by `logattr::BARRIER_MESSAGE` of `karat-difftest`).
+pub const MESSAGE: &str = "log barrier";
+/// How long to wait for other tasks: gunicorn's `graceful_timeout`, same as [`crate::tasks::DRAIN_TIMEOUT`]. When it is
+/// exceeded, the marker line is still written with `idle=false` and the harness fails the scenario.
 pub const WAIT: Duration = crate::tasks::DRAIN_TIMEOUT;
-/// Panjang maksimum id penanda.
+/// How long to wait for the invalidation bus. When it is exceeded, the marker line is written with `bus=false` and the
+/// harness fails the scenario.
+pub const BUS_WAIT: Duration = Duration::from_secs(5);
+/// The maximum length of a marker id.
 const MAX_ID: usize = 128;
 
 static ENABLED: OnceLock<bool> = OnceLock::new();
 
-/// Penanda aktif di proses ini ([`ENV`]`=1` saat pertama dibaca).
+/// The marker is active in this process ([`ENV`]`=1` when first read).
 pub fn enabled() -> bool {
     *ENABLED.get_or_init(|| std::env::var(ENV).is_ok_and(|v| v.trim() == "1"))
 }
 
-/// Id penanda dari `headers` bila penanda aktif dan nilainya sah (1..=128 karakter `[A-Za-z0-9._:-]`).
+/// The marker id from `headers` if the marker is active and its value is valid (1..=128 characters `[A-Za-z0-9._:-]`).
 pub fn requested(headers: &HeaderMap) -> Option<String> {
     requested_if(enabled(), headers)
 }
@@ -57,17 +66,20 @@ fn requested_if(enabled: bool, headers: &HeaderMap) -> Option<String> {
     valid.then(|| id.to_owned())
 }
 
-/// Tunggu semua task terdaftar selesai (paling lama [`WAIT`]), lalu tulis baris penanda `id`. Dipanggil sebelum
-/// siklus request penanda didaftarkan, jadi task request ini sendiri tidak ikut ditunggu.
-pub async fn mark(id: &str) {
-    mark_within(id, WAIT).await;
+/// Wait until all registered tasks have finished (at most [`WAIT`]) and for the invalidation bus of `sites` (at most
+/// [`BUS_WAIT`]), then write the marker line `id`. Called before the cycle of the marker request is registered, so the
+/// task of this request itself is not waited for.
+pub async fn mark(id: &str, sites: &karat_db::Sites) {
+    mark_within(id, WAIT, sites.sync_buses(BUS_WAIT)).await;
 }
 
-async fn mark_within(id: &str, wait: Duration) {
+async fn mark_within(id: &str, wait: Duration, bus: impl Future<Output = bool>) {
     let idle = crate::tasks::drain(wait).await;
+    let bus = bus.await;
     tracing::info!(
         log_barrier = %id,
         idle,
+        bus,
         pending = crate::tasks::pending(),
         "{MESSAGE}"
     );
@@ -80,7 +92,7 @@ mod tests {
     use std::io::Write;
     use std::sync::{Arc, Mutex};
 
-    /// Penampung keluaran `tracing` JSON (satu baris per event).
+    /// Collects the JSON output of `tracing` (one line per event).
     #[derive(Clone, Default)]
     struct Buf(Arc<Mutex<Vec<u8>>>);
 
@@ -108,7 +120,7 @@ mod tests {
     }
 
     #[test]
-    fn id_hanya_bila_aktif_dan_sah() {
+    fn id_only_when_active_and_valid() {
         assert_eq!(
             requested_if(true, &headers("1765180000-17")).as_deref(),
             Some("1765180000-17")
@@ -117,7 +129,7 @@ mod tests {
             requested_if(true, &headers(" r1:a_b.c-2 ")).as_deref(),
             Some("r1:a_b.c-2")
         );
-        // Tanpa env: header diabaikan seluruhnya.
+        // Without the env: the header is ignored entirely.
         assert_eq!(requested_if(false, &headers("1765180000-17")), None);
         assert_eq!(requested_if(true, &HeaderMap::new()), None);
         for bad in ["", "a b", "a\"b", "Karat M1:x", &"x".repeat(MAX_ID + 1)] {
@@ -126,11 +138,12 @@ mod tests {
         assert!(requested_if(true, &headers(&"x".repeat(MAX_ID))).is_some());
     }
 
-    /// Baris D-4 yang ditulis task sesudah respons (pola [`crate::spawn_after_response`], 300 ms) selalu mendahului
-    /// baris penanda, karena penanda menunggu task terdaftar selesai. Runtime `current_thread`: semua task di thread
-    /// uji, sehingga subscriber lokal menangkap baris keduanya. Penanda yang batas tunggunya lewat ditulis `idle=false`.
+    /// A D-4 line written by a task after the response (the pattern of [`crate::spawn_after_response`], 300 ms) always
+    /// precedes the marker line, because the marker waits until the registered tasks have finished. A `current_thread`
+    /// runtime: all tasks run on the test thread, so the local subscriber captures both lines. A marker whose wait
+    /// limit is exceeded is written with `idle=false`.
     #[tokio::test]
-    async fn penanda_sesudah_baris_task_terlambat() {
+    async fn marker_after_late_task_line() {
         let buf = Buf::default();
         let sub = tracing_subscriber::fmt()
             .json()
@@ -139,35 +152,34 @@ mod tests {
         let _guard = tracing::subscriber::set_default(sub);
         crate::tasks::spawn(async {
             tokio::time::sleep(Duration::from_millis(300)).await;
-            tracing::error!(
-                error = "NotImplementedError: Karat M1: terlambat",
-                "exception"
-            );
+            tracing::error!(error = "NotImplementedError: Karat M1: late", "exception");
         });
-        mark("b1").await;
+        mark_within("b1", WAIT, async { true }).await;
         crate::tasks::spawn(async {
             tokio::time::sleep(Duration::from_millis(400)).await;
         });
-        mark_within("b2", Duration::from_millis(50)).await;
+        mark_within("b2", Duration::from_millis(50), async { false }).await;
         let out = String::from_utf8(buf.0.lock().unwrap().clone()).unwrap();
         let lines: Vec<&str> = out.lines().collect();
         let late = lines
             .iter()
-            .position(|l| l.contains("Karat M1: terlambat"))
-            .expect("baris D-4 terlambat");
+            .position(|l| l.contains("Karat M1: late"))
+            .expect("late D-4 line");
         let b1 = lines
             .iter()
             .position(|l| l.contains(r#""log_barrier":"b1""#))
-            .expect("baris penanda b1");
+            .expect("marker line b1");
         assert!(late < b1, "{lines:#?}");
         let v: serde_json::Value = serde_json::from_str(lines[b1]).unwrap();
         assert_eq!(v["fields"]["message"], MESSAGE);
         assert_eq!(v["fields"]["idle"], true);
+        assert_eq!(v["fields"]["bus"], true);
         let b2 = lines
             .iter()
             .find(|l| l.contains(r#""log_barrier":"b2""#))
-            .expect("baris penanda b2");
+            .expect("marker line b2");
         let v: serde_json::Value = serde_json::from_str(b2).unwrap();
         assert_eq!(v["fields"]["idle"], false);
+        assert_eq!(v["fields"]["bus"], false);
     }
 }

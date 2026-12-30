@@ -1,13 +1,13 @@
-//! Eksekusi query hasil mesin (FR-DB-1): `query_builder/utils.py:execute_query` -> `database/database.py:
-//! Database.sql` (`as_dict`, `pluck`, `update`, `debug`), `mask_fields`, dan pembuangan `name` yang disisipkan
+//! Runs the queries that the engine builds (FR-DB-1): `query_builder/utils.py:execute_query` -> `database/database.py:
+//! Database.sql` (`as_dict`, `pluck`, `update`, `debug`), `mask_fields`, and removal of the injected `name`
 //! (`_name_field_injected`).
 //!
-//! - Allowlist kolom FR-DB-4 diperiksa sebelum SQL dikirim ([`SelectQuery::check_columns`]).
-//! - `debug` (M2-D12, DEV-19): `_debug_messages` berisi teks SQL Karat sendiri dengan nilai disisipkan seperti
-//!   `cursor.mogrify`, lalu `Execution time: <ms> ms`. Error sintaks MariaDB (1064) mencatat `Syntax error in
-//!   query:\n<SQL> <nilai>` seperti `Database.sql` (teks SQL Karat, DEV-19).
-//! - Pesan masuk ke `log` milik pemanggil (padanan `frappe.local.debug_log`), karena lingkungan query tidak
-//!   memegang `Ctx`.
+//! - The FR-DB-4 column allowlist is checked before the SQL is sent ([`SelectQuery::check_columns`]).
+//! - `debug` (M2-D12, DEV-19): `_debug_messages` holds Karat's own SQL text with the values inserted like
+//!   `cursor.mogrify`, then `Execution time: <ms> ms`. A MariaDB syntax error (1064) logs `Syntax error in
+//!   query:\n<SQL> <values>` like `Database.sql` (Karat's SQL text, DEV-19).
+//! - Messages go to the caller's `log` (the counterpart of `frappe.local.debug_log`), because the query environment
+//!   does not hold a `Ctx`.
 
 use super::engine::SelectQuery;
 use super::env::QueryEnv;
@@ -19,16 +19,16 @@ use karat_core::{ExcType, Value};
 use serde_json::Value as Json;
 use std::time::Instant;
 
-/// Argumen `query.run(...)` / `frappe.db.sql(...)`.
+/// Arguments of `query.run(...)` / `frappe.db.sql(...)`.
 #[derive(Debug, Clone, Copy)]
 pub struct RunOpts<'a> {
     /// `as_dict` (default `True`); False = tuple (list JSON).
     pub as_dict: bool,
-    /// `pluck`: nilai kolom pertama setiap baris (`[r[0] for r in result]`), bukan kolom bernama.
+    /// `pluck`: the first column value of each row (`[r[0] for r in result]`), not a named column.
     pub pluck: bool,
-    /// `update`: digabung ke setiap baris dict (`r.update(update)`), hanya bila truthy.
+    /// `update`: merged into each dict row (`r.update(update)`), only if truthy.
     pub update: Option<&'a Json>,
-    /// `debug`: kebenaran Python (string `"0"` juga truthy).
+    /// `debug`: Python truth value (the string `"0"` is truthy too).
     pub debug: bool,
 }
 
@@ -43,12 +43,12 @@ impl Default for RunOpts<'_> {
     }
 }
 
-/// Hasil `frappe.db.sql`.
+/// Result of `frappe.db.sql`.
 #[derive(Debug, Clone, PartialEq)]
 pub enum QueryOutput {
     /// `as_dict=True`: `_dict(zip(description, row))`.
     Dicts(Vec<Row>),
-    /// `as_dict=False`: tuple per baris.
+    /// `as_dict=False`: a tuple per row.
     Lists(Vec<Vec<Value>>),
     /// `pluck`.
     Pluck(Vec<Value>),
@@ -63,7 +63,7 @@ impl QueryOutput {
         }
     }
 
-    /// Nilai JSON respons (list dict, list list, atau list skalar).
+    /// JSON value for the response (list of dicts, list of lists, or list of scalars).
     pub fn to_json(&self) -> Json {
         match self {
             QueryOutput::Dicts(rows) => Json::Array(
@@ -82,8 +82,8 @@ impl QueryOutput {
         }
     }
 
-    /// [`Self::to_json`] yang mengonsumsi hasil: key kolom dan nilai teks dipindah, bukan disalin (B11, K-G1-1).
-    /// Hasilnya sama persis dengan `to_json` (uji `into_json_sama_dengan_to_json`).
+    /// [`Self::to_json`] that consumes the result: column keys and text values are moved, not copied (B11, K-G1-1).
+    /// Its result is exactly that of `to_json` (test `into_json_matches_to_json`).
     pub fn into_json(self) -> Json {
         match self {
             QueryOutput::Dicts(rows) => Json::Array(
@@ -109,7 +109,7 @@ impl QueryOutput {
     }
 }
 
-/// [`Value::to_json`] tanpa salinan untuk varian yang memegang data (`Str`, `Json`).
+/// [`Value::to_json`] without a copy for variants that own data (`Str`, `Json`).
 fn value_into_json(v: Value) -> Json {
     match v {
         Value::Str(s) => Json::String(s),
@@ -118,7 +118,7 @@ fn value_into_json(v: Value) -> Json {
     }
 }
 
-/// `query.run(**opts)`: allowlist kolom, eksekusi, bentuk hasil, masking, buang `name` sisipan.
+/// `query.run(**opts)`: column allowlist, execution, result shape, masking, drop the injected `name`.
 pub async fn run(
     q: &SelectQuery,
     env: &mut dyn QueryEnv,
@@ -136,7 +136,7 @@ pub async fn run(
         }
     };
     if opts.debug {
-        // `log_query(..., debug)` lalu `Execution time: {ms:.3f} ms`.
+        // `log_query(..., debug)`, then `Execution time: {ms:.3f} ms`.
         log.push(mogrify(&sql, &params));
         log.push(format!(
             "Execution time: {:.3} ms",
@@ -144,7 +144,7 @@ pub async fn run(
         ));
     }
 
-    // Label kolom SQL untuk masker kolom sumber (DEV-45); hanya disalin bila ada field ber-mask.
+    // SQL column labels for the source column masker (DEV-45); only copied if there is a masked field.
     let labels = if !opts.pluck && q.mask_doctype.is_some() && !q.masked.is_empty() {
         table.columns.clone()
     } else {
@@ -170,7 +170,7 @@ pub async fn run(
         QueryOutput::Lists(table.rows)
     };
     if !q.child_queries.is_empty() && !out.is_empty() {
-        // `execute_child_queries` + `mask_child_query_fields` sebelum `mask_fields` (tahap S6).
+        // `execute_child_queries` + `mask_child_query_fields` before `mask_fields` (stage S6).
         super::child_query::execute(q, env, &mut out, log).await?;
     }
     if !out.is_empty() {
@@ -191,7 +191,7 @@ pub async fn run(
 }
 
 /// `Database.sql`: `is_syntax_error(e)` (1064) -> `frappe.log(f"Syntax error in query:\n{query} {values or ''}")`
-/// (teks SQL Karat, DEV-19). Dipakai juga `dbutil::sql` (`frappe.db.sql`).
+/// (Karat's SQL text, DEV-19). `dbutil::sql` (`frappe.db.sql`) uses it too.
 pub(crate) fn log_syntax_error(
     e: &crate::DbError,
     sql: &str,
@@ -208,7 +208,7 @@ pub(crate) fn log_syntax_error(
     }
 }
 
-/// Nomor error server MariaDB.
+/// MariaDB server error number.
 fn errno(e: &crate::DbError) -> Option<u16> {
     match e {
         crate::DbError::Sqlx(sqlx::Error::Database(d)) => d
@@ -218,7 +218,7 @@ fn errno(e: &crate::DbError) -> Option<u16> {
     }
 }
 
-/// `json.loads` -> nilai baris (`update`).
+/// `json.loads` -> row value (`update`).
 pub(crate) fn json_value(v: &Json) -> Value {
     match v {
         Json::Null => Value::Null,
@@ -233,7 +233,7 @@ fn py_err(exc: ExcType, message: String) -> QueryError {
     QueryError::raise(exc, message)
 }
 
-/// `dict.update(other)` untuk nilai `json.loads`: dict digabung; iterable lain harus berisi pasangan.
+/// `dict.update(other)` for a `json.loads` value: a dict is merged; another iterable must contain pairs.
 pub(crate) fn dict_update(row: &mut Row, other: &Json) -> QueryResult<()> {
     let items: Vec<Json> = match other {
         Json::Object(m) => {
@@ -274,7 +274,7 @@ pub(crate) fn dict_update(row: &mut Row, other: &Json) -> QueryResult<()> {
         }
         match &pair[0] {
             Json::Array(_) | Json::Object(_) => {
-                // Pesan Python 3.14 (oracle 12 Des 2026, `update: [[["a"], 1]]`).
+                // Python 3.14 message (oracle 12 Dec 2026, `update: [[["a"], 1]]`).
                 let t = py::type_name(&pair[0]);
                 return Err(py_err(
                     ExcType::TypeError,
@@ -287,13 +287,14 @@ pub(crate) fn dict_update(row: &mut Row, other: &Json) -> QueryResult<()> {
     Ok(())
 }
 
-/// Penanda key baris yang bukan teks biasa (S-QUERY-09 di-port, W14; temuan review RULE2-3). Key `dict` Python
-/// bukan str (int, bool, float, None) disimpan sebagai `"\0<kelas>\0<JSON asli>"`; key str yang kebetulan berawalan
-/// `\0` disimpan sebagai `"\0s\0<key>"`, jadi penyandian satu-satu. Kelas = kesamaan Python (`1 == True == 1.0`:
-/// `n:1`; `None`: `z`). Diurai lagi oleh [`py_key`] (dipakai `reportview.py:compress` dan `get_list`).
+/// Marker of a row key that is not ordinary text (S-QUERY-09 ported, W14; review finding RULE2-3). A Python `dict` key
+/// that is not str (int, bool, float, None) is stored as `"\0<class>\0<original JSON>"`; a str key that happens to
+/// start with `\0` is stored as `"\0s\0<key>"`, so the encoding is one to one. Class = Python equality
+/// (`1 == True == 1.0`: `n:1`; `None`: `z`). Decoded again by [`py_key`] (used by `reportview.py:compress` and
+/// `get_list`).
 const PY_KEY_MARK: char = '\0';
 
-/// Kelas kesamaan key Python untuk nilai JSON bukan str (`None` untuk list/dict/str).
+/// Python key equality class of a JSON value that is not str (`None` for list/dict/str).
 fn py_key_class(key: &Json) -> Option<String> {
     match key {
         Json::Null => Some("z".into()),
@@ -301,7 +302,7 @@ fn py_key_class(key: &Json) -> Option<String> {
         Json::Number(n) => match (n.as_i64(), n.as_u64(), n.as_f64()) {
             (Some(i), _, _) => Some(format!("n:{i}")),
             (None, Some(u), _) => Some(format!("n:{u}")),
-            // float bulat = int yang sama (`hash(1.0) == hash(1)`).
+            // A whole float = the same int (`hash(1.0) == hash(1)`).
             (None, None, Some(f)) if f.fract() == 0.0 && f.abs() < 9.0e15 => {
                 Some(format!("n:{}", f as i64))
             }
@@ -312,8 +313,8 @@ fn py_key_class(key: &Json) -> Option<String> {
     }
 }
 
-/// `row[key] = value` dengan semantik key `dict` Python: key yang sama (menurut kelas) mempertahankan objek key
-/// pertama dan posisinya, nilainya diganti.
+/// `row[key] = value` with the semantics of Python `dict` keys: the same key (by class) keeps the first key object and
+/// its position, and its value is replaced.
 fn py_key_insert(row: &mut Row, key: &Json, value: Value) {
     let encoded = match (key, py_key_class(key)) {
         (Json::String(k), _) if k.starts_with(PY_KEY_MARK) => {
@@ -331,14 +332,14 @@ fn py_key_insert(row: &mut Row, key: &Json, value: Value) {
             }
             format!("{prefix}{key}")
         }
-        // list/dict sudah ditolak pemanggil (unhashable).
+        // The caller already rejected list/dict (unhashable).
         (_, None) => key.to_string(),
     };
     row.insert(encoded, value);
 }
 
-/// Key asli satu key baris: `Some(nilai JSON key Python)` bila key itu disandikan [`py_key_insert`] (bukan str, atau
-/// str berawalan `\0`), `None` untuk key teks biasa.
+/// Original key of one row key: `Some(JSON value of the Python key)` if [`py_key_insert`] encoded the key (not str, or
+/// a str that starts with `\0`), `None` for an ordinary text key.
 pub fn py_key(key: &str) -> Option<Json> {
     let rest = key.strip_prefix(PY_KEY_MARK)?;
     let (class, original) = rest.split_once(PY_KEY_MARK)?;
@@ -375,20 +376,21 @@ pub fn mask_field_value(field: &MaskedField, val: &Value) -> Value {
     Value::Str(masked)
 }
 
-/// `query_builder/utils.py:mask_fields` (hanya bila permission diterapkan; `CORE_DOCTYPES` dikecualikan), ditambah
-/// masker menurut kolom **sumber** (DEV-45, K-G4-1, review G3 A-6 dan review G4 D-1).
+/// `query_builder/utils.py:mask_fields` (only if permissions are applied; `CORE_DOCTYPES` are exempt), plus a
+/// masker by **source** column (DEV-45, K-G4-1, review G3 A-6 and review G4 D-1).
 ///
-/// Upstream memasker hasil list/dict menurut nama key: `model/utils/mask.py:mask_dict_results` mencari
-/// `field.fieldname` di key baris, dan untuk `as_list` `mask_fields` membangun `field_index_map` dari alias (lalu nama
-/// kolom). Akibatnya field ber-mask yang diminta lewat alias (`masked_note as m`), dibungkus fungsi (`{"MAX":
-/// "masked_note"}`), atau ber-alias nama lain (`f"{field} as name"` di `desk/listview.py:get_group_by_count`) tidak
-/// dimasker untuk user tanpa izin unmask. Karat fail-safe: aturan nama upstream tetap dijalankan apa adanya (paritas
-/// untuk semua kasus yang sudah dimasker oracle, termasuk spesifikasi field yang dipakai), lalu setiap select field yang
-/// merujuk kolom ber-mask (langsung, ber-alias, atau di dalam ekspresi; seperti `mask_pluck_results` upstream yang
-/// memakai `Term.fields_()`) ikut dimasker bila kolom hasilnya belum dimasker aturan nama. Untuk `as_list`, kolom hasil
-/// yang labelnya nama field ber-mask (mis. hasil ekspansi `*`) juga dimasker. Satu titik ini menutup semua jalur
-/// engine: `frappe.client.get_list`/`get_value` v1/v2, `/api/resource`, `/api/v2/document`, `frappe.desk.reportview`
-/// (`get`, `get_list`, `export_query` termasuk baris total), dan `get_group_by_count`.
+/// Upstream masks list/dict results by key name: `model/utils/mask.py:mask_dict_results` looks for `field.fieldname` in
+/// the row keys, and for `as_list` `mask_fields` builds `field_index_map` from the alias (then the column name). As a
+/// result a masked field that is requested through an alias (`masked_note as m`), wrapped in a function
+/// (`{"MAX": "masked_note"}`), or aliased to another name (`f"{field} as name"` in
+/// `desk/listview.py:get_group_by_count`) is not masked for a user without unmask permission. Karat is fail-safe:
+/// upstream's name rule still runs as it is (parity for every case that the oracle already masks, including which field
+/// spec is used), then every select field that refers to a masked column (directly, aliased, or inside an expression;
+/// like upstream's `mask_pluck_results`, which uses `Term.fields_()`) is masked too if the name rule has not masked its
+/// result column yet. For `as_list`, a result column whose label is the name of a masked field (e.g. from the expansion
+/// of `*`) is masked too. This single point covers every engine path: `frappe.client.get_list`/`get_value` v1/v2,
+/// `/api/resource`, `/api/v2/document`, `frappe.desk.reportview` (`get`, `get_list`, `export_query` including the total
+/// row), and `get_group_by_count`.
 fn mask(q: &SelectQuery, out: &mut QueryOutput, labels: &[String]) {
     let Some(doctype) = q.mask_doctype.as_deref() else {
         return;
@@ -400,7 +402,7 @@ fn mask(q: &SelectQuery, out: &mut QueryOutput, labels: &[String]) {
     let by_name = |n: &str| q.masked.iter().find(|m| m.fieldname == n);
     match out {
         QueryOutput::Pluck(vals) => {
-            // `mask_pluck_results`: field pertama merujuk field ber-mask (langsung atau di dalam ekspresi).
+            // `mask_pluck_results`: the first field refers to a masked field (directly or inside an expression).
             let Some(m) = fields.first().and_then(|f| source_masked(q, f)) else {
                 return;
             };
@@ -409,7 +411,8 @@ fn mask(q: &SelectQuery, out: &mut QueryOutput, labels: &[String]) {
             }
         }
         QueryOutput::Lists(rows) => {
-            // 1. `mask_list_results` dengan `field_index_map` upstream (alias, lalu nama kolom; indeks = posisi field).
+            // 1. `mask_list_results` with upstream's `field_index_map` (alias, then column name; index = field
+            //    position).
             let mut index: Vec<(usize, &MaskedField)> = Vec::new();
             for (i, f) in fields.iter().enumerate() {
                 let name = match (&f.alias, &f.term) {
@@ -421,7 +424,9 @@ fn mask(q: &SelectQuery, out: &mut QueryOutput, labels: &[String]) {
                     index.push((i, m));
                 }
             }
-            // 2. DEV-45: kolom hasil berlabel nama field ber-mask (ekspansi `*`), lalu kolom sumber tiap select field.
+            // 2. DEV-45: result columns labelled with the name of a masked field (expansion of `*`), then the source
+            //    columns of each
+            // select field.
             for (k, label) in labels.iter().enumerate() {
                 if let Some(m) = by_name(label)
                     && !index.iter().any(|(i, _)| *i == k)
@@ -446,8 +451,9 @@ fn mask(q: &SelectQuery, out: &mut QueryOutput, labels: &[String]) {
             }
         }
         QueryOutput::Dicts(rows) => {
-            // DEV-45: key hasil (label kolom SQL) tiap select field yang merujuk kolom ber-mask, kecuali key yang sudah
-            // nama field ber-mask (dimasker aturan upstream di bawah dengan spesifikasi field itu).
+            // DEV-45: the result key (SQL column label) of each select field that refers to a masked column, except a
+            // key that is already the name of a masked field (masked by the upstream rule below with that field's
+            // spec).
             let mut extra: Vec<(&str, &MaskedField)> = Vec::new();
             for (i, f) in fields.iter().enumerate() {
                 let Some(m) = source_masked(q, f) else {
@@ -485,8 +491,9 @@ fn mask(q: &SelectQuery, out: &mut QueryOutput, labels: &[String]) {
     }
 }
 
-/// Field ber-mask pertama yang dirujuk select field `f` lewat kolom sumbernya (langsung, ber-alias, atau di dalam
-/// fungsi/aritmetika; padanan `Term.fields_()` di `mask_pluck_results`). `*` tidak merujuk kolom bernama.
+/// The first masked field that select field `f` refers to through its source columns (directly, aliased, or inside a
+/// function/arithmetic; the counterpart of `Term.fields_()` in `mask_pluck_results`). `*` does not refer to a named
+/// column.
 fn source_masked<'a>(q: &'a SelectQuery, f: &super::ast::Selected) -> Option<&'a MaskedField> {
     let mut cols = Vec::new();
     f.term.columns(&mut cols);
@@ -494,9 +501,9 @@ fn source_masked<'a>(q: &'a SelectQuery, f: &super::ast::Selected) -> Option<&'a
         .find_map(|c| q.masked.iter().find(|m| m.fieldname == c.name))
 }
 
-/// Indeks kolom hasil SQL untuk select field ke-`i` dari `n` kolom hasil: posisinya sendiri bila tidak ada `*`
-/// sebelumnya, dihitung dari belakang bila tidak ada `*` sesudahnya; None di antara dua `*` (lebarnya tidak diketahui)
-/// atau bila jumlah kolom tidak cocok.
+/// SQL result column index of select field number `i` out of `n` result columns: its own position if there is no `*`
+/// before it, counted from the end if there is no `*` after it; None between two `*` (their width is unknown)
+/// or if the column count does not match.
 fn result_column(fields: &[super::ast::Selected], n: usize, i: usize) -> Option<usize> {
     let is_star = |f: &super::ast::Selected| matches!(f.term, super::ast::Term::Star(_));
     if !fields[..i].iter().any(is_star) {
@@ -509,13 +516,13 @@ fn result_column(fields: &[super::ast::Selected], n: usize, i: usize) -> Option<
     None
 }
 
-/// `connection.literal(v)` mysqlclient untuk teks `debug`.
+/// mysqlclient's `connection.literal(v)` for the `debug` text.
 fn literal(v: &Value) -> String {
     match v {
         Value::Null => "NULL".into(),
         Value::Int(i) => i.to_string(),
         Value::Float(f) => {
-            // `converters.py:Float2Str`: `repr(o)`, ditambah `e0` bila tanpa eksponen.
+            // `converters.py:Float2Str`: `repr(o)`, plus `e0` if there is no exponent.
             let s = karat_core::json::py_float_repr(*f);
             if s.contains('e') { s } else { format!("{s}e0") }
         }
@@ -528,7 +535,7 @@ fn literal(v: &Value) -> String {
     }
 }
 
-/// `_mysql.escape_string` lalu kutip tunggal.
+/// `_mysql.escape_string`, then single quotes.
 fn escape_string(s: &str) -> String {
     let mut out = String::with_capacity(s.len() + 2);
     out.push('\'');
@@ -548,7 +555,7 @@ fn escape_string(s: &str) -> String {
     out
 }
 
-/// `cursor.mogrify(query, values)` untuk placeholder `?` sea-query (di luar identifier ber-backtick).
+/// `cursor.mogrify(query, values)` for sea-query's `?` placeholders (outside identifiers in backticks).
 pub fn mogrify(sql: &str, params: &[Value]) -> String {
     let mut out = String::with_capacity(sql.len());
     let mut it = params.iter();
@@ -571,7 +578,7 @@ pub fn mogrify(sql: &str, params: &[Value]) -> String {
     out
 }
 
-/// `repr(values)` daftar parameter (pesan `Syntax error in query`, DEV-19).
+/// `repr(values)` of the parameter list (message `Syntax error in query`, DEV-19).
 fn params_repr(params: &[Value]) -> String {
     let parts: Vec<String> = params.iter().map(|v| py::repr(&v.to_json())).collect();
     format!("[{}]", parts.join(", "))
@@ -598,7 +605,7 @@ mod tests {
     }
 
     #[test]
-    fn into_json_sama_dengan_to_json() {
+    fn into_json_matches_to_json() {
         let vals = sample_values();
         let row: Row = vals
             .iter()
@@ -616,7 +623,7 @@ mod tests {
     }
 
     #[test]
-    fn mogrify_seperti_mysqlclient() {
+    fn mogrify_like_mysqlclient() {
         assert_eq!(
             mogrify(
                 "SELECT `a?` FROM `tabX` WHERE `t` LIKE ? ESCAPE '!' AND `q` = ? AND `r` = ? AND `n` IS ?",
@@ -632,7 +639,7 @@ mod tests {
     }
 
     #[test]
-    fn update_seperti_dict_update() {
+    fn update_like_dict_update() {
         let mut r = Row::new();
         r.insert("name".into(), Value::from("a"));
         dict_update(&mut r, &json!({"x": 1, "name": "b"})).unwrap();
@@ -664,10 +671,11 @@ mod tests {
         );
     }
 
-    /// Key bukan str (S-QUERY-09, W14): `1 == True == 1.0` satu key (objek key pertama dipertahankan), `None` dan
-    /// float bukan bulat terpisah, str `"1"` beda dari int `1`, str berawalan `\0` tetap satu-satu.
+    /// Keys that are not str (S-QUERY-09, W14): `1 == True == 1.0` is one key (the first key object is kept), `None`
+    /// and floats that are not whole are separate, str `"1"` differs from int `1`, a str that starts with `\0` stays
+    /// one to one.
     #[test]
-    fn update_key_bukan_str_seperti_dict_python() {
+    fn update_non_str_key_like_python_dict() {
         let mut r = Row::new();
         r.insert("name".into(), Value::from("a"));
         dict_update(
@@ -698,12 +706,12 @@ mod tests {
         assert_eq!(py_key("name"), None);
     }
 
-    /// DEV-45 (K-G4-1, review G3 A-6, review G4 D-1): `user_limited` tanpa izin unmask atas `title` (Data) dan
-    /// `posting_date` (Date) KT Simple. Aturan nama upstream (`mask_dict_results`, `field_index_map`) tetap berlaku
-    /// apa adanya; field yang merujuk kolom ber-mask lewat alias, fungsi, atau ekspansi `*` (list) ikut dimasker menurut
-    /// kolom sumbernya; field tanpa kolom ber-mask tidak berubah.
+    /// DEV-45 (K-G4-1, review G3 A-6, review G4 D-1): `user_limited` without unmask permission on `title` (Data) and
+    /// `posting_date` (Date) of KT Simple. Upstream's name rule (`mask_dict_results`, `field_index_map`) still applies
+    /// as it is; a field that refers to a masked column through an alias, a function, or the expansion of `*` (list) is
+    /// masked too by its source column; a field without a masked column does not change.
     #[tokio::test]
-    async fn mask_kolom_sumber_dev45() {
+    async fn source_column_mask_dev45() {
         use super::super::engine::{GetQuery, get_query};
         use super::super::env::FixedPermission;
         use super::super::perm::tests::kt_simple;
@@ -792,7 +800,7 @@ mod tests {
             _ => Value::from("rahasia"),
         };
 
-        // (fields, label kolom hasil SQL, harapan per label untuk dict dan list)
+        // (fields, SQL result column labels, expectation per label for dict and list)
         let cases: Vec<(Json, Vec<(&str, Value)>)> = vec![
             (
                 json!(["name", "title", "qty"]),
@@ -815,13 +823,14 @@ mod tests {
                 json!(["posting_date as d"]),
                 vec![("d", "XX-XX-XXXX".into())],
             ),
-            // Key = nama field ber-mask lain: spesifikasi upstream (Date), tanpa masker ganda.
+            // Key = the name of another masked field: upstream's spec (Date), no double masking.
             (
                 json!(["title as posting_date"]),
                 vec![("posting_date", "XX-XX-XXXX".into())],
             ),
-            // Fungsi/operator atas kolom ber-mask (`{"MAX": "title"}`) ditolak saat query dibangun sejak K-M5-6
-            // (`FieldCx::check_function_field`, uji `order::tests::field_bermask_di_filter_order_group_k_m5_6`).
+            // A function/operator on a masked column (`{"MAX": "title"}`) is rejected when the query is built since
+            // K-M5-6 (`FieldCx::check_function_field`, test
+            // `order::tests::masked_field_in_filter_order_group_k_m5_6`).
             (
                 json!(["name", "qty"]),
                 vec![("name", value_of("name")), ("qty", Value::Int(3))],
@@ -854,8 +863,8 @@ mod tests {
             assert_eq!(rows[0], expect, "list {fields}");
         }
 
-        // `*` dengan permission diterapkan diperluas engine menjadi kolom yang diizinkan (`get_permitted_fields`);
-        // kolom `title` dan `posting_date` hasil ekspansi dimasker menurut nama, alias sesudahnya menurut sumber.
+        // With permissions applied, the engine expands `*` to the permitted columns (`get_permitted_fields`);
+        // the expanded columns `title` and `posting_date` are masked by name, an alias after them by its source.
         let fields = json!(["*", "title as m"]);
         let gq = GetQuery::new("KT Simple", &fields);
         let q = get_query(&gq, &mut env).await.unwrap();
@@ -895,11 +904,11 @@ mod tests {
                     "posting_date" => Value::from("XX-XX-XXXX"),
                     _ => raw[k].clone(),
                 };
-                assert_eq!(got[k], want, "* kolom {l} (dict {dicts})");
+                assert_eq!(got[k], want, "* column {l} (dict {dicts})");
             }
         }
 
-        // Pluck (`mask_pluck_results`): ekspresi ber-alias.
+        // Pluck (`mask_pluck_results`): aliased expression.
         let fields = json!(["title as m"]);
         let gq = GetQuery::new("KT Simple", &fields);
         let q = get_query(&gq, &mut env).await.unwrap();
@@ -912,7 +921,7 @@ mod tests {
     }
 
     #[test]
-    fn kolom_hasil_dengan_bintang() {
+    fn result_columns_with_star() {
         use super::super::ast::{Column, Selected, Term};
         let col = |n: &str| Selected {
             term: Term::Col(Column {
@@ -936,7 +945,7 @@ mod tests {
     }
 
     #[test]
-    fn mask_nilai() {
+    fn value_mask() {
         let f = |ft: &str, opt: Option<&str>| MaskedField {
             fieldname: "f".into(),
             fieldtype: ft.into(),

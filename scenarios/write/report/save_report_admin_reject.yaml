@@ -1,8 +1,8 @@
-# W8 (S9, M4; FR-DESK-4, K-1 controller Report sempit): jalur tolak Administrator yang berhenti sebelum menulis
-# (isolation shared, tidak ada Report/Has Role/Permission Log yang tersisip). Langkah yang melewati pagar global search
-# Karat ada di write/report/save_report_admin_guard:
-# - save_report nama baru dengan `group_by` tidak valid: `_validate_group_by_args(group_by, report.ref_doctype)`;
-# - frappe.client.delete report standar: `Report.on_trash` (developer_mode 0) menolak.
+# W8 (S9, M4; FR-DESK-4, K-1 narrow Report controller): the reject path for Administrator that stops before writing
+# (isolation shared, no Report/Has Role/Permission Log is inserted). The steps that pass Karat's global search guard
+# are in write/report/save_report_admin_guard:
+# - save_report with a new name and an invalid `group_by`: `_validate_group_by_args(group_by, report.ref_doctype)`;
+# - frappe.client.delete of a standard report: `Report.on_trash` (developer_mode 0) rejects it.
 name: write/report/save_report_admin_reject
 as: Administrator
 milestone: M4
@@ -11,7 +11,7 @@ headers:
 vars:
   n: "e2e-${uniq}-rep"
 steps:
-  - name: report baru dengan group_by tidak valid
+  - name: new report with an invalid group_by
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.save_report
@@ -20,7 +20,7 @@ steps:
         doctype: KT Simple
         report_settings: '{"group_by": {"group_by": "`tabKT Simple`.`nope`", "aggregate_function": "count"}}'
     expect_same: [status, error_shape, body]
-  - name: report baru dengan aggregate_on tidak valid
+  - name: new report with an invalid aggregate_on
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.save_report
@@ -29,7 +29,7 @@ steps:
         doctype: KT Child
         report_settings: '{"group_by": {"group_by": "item", "aggregate_function": "sum", "aggregate_on": "sum(qty)"}}'
     expect_same: [status, error_shape, body]
-  - name: hapus report standar ditolak on_trash
+  - name: delete standard report rejected by on_trash
     request:
       method: POST
       path: /api/method/frappe.client.delete
@@ -38,7 +38,7 @@ steps:
     db_check:
       - { table: tabReport, where: "name = 'Document Share Report'", columns: [name, modified] }
       - { table: tabHas Role, where: "parent = 'Document Share Report'", columns: [parent, role] }
-  - name: report standar tidak boleh diubah lewat save_report
+  - name: standard report may not be changed via save_report
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.save_report

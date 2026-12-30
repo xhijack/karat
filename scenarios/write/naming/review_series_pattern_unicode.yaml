@@ -1,9 +1,9 @@
-# Temuan review L1c-01 (K26, FR-DOC-7; tahap S22). `frappe/model/naming.py:NamingSeries.validate` memakai
-# `NAMING_SERIES_PATTERN = re.compile(r"^[\w\- \/.#{}]+$", re.UNICODE)`. `\w` Python (pola `str`) = `str.isalnum()`
-# atau `_`: kategori Mark (virama Devanagari U+094D, aksen kombinasi U+0301) dan Pc selain `_` (U+203F) tidak
-# termasuk, kategori No (`²`) termasuk. Field `naming_series` tidak divalidasi terhadap opsi Select
-# (`document.py:_validate_selects`), jadi nilai klien sampai ke `set_name_by_naming_series`. Semua kunci seri memuat
-# `${uniq}`; dokumen yang tercipta dihapus (`revert_series_if_last`).
+# Review finding L1c-01 (K26, FR-DOC-7; stage S22). `frappe/model/naming.py:NamingSeries.validate` uses
+# `NAMING_SERIES_PATTERN = re.compile(r"^[\w\- \/.#{}]+$", re.UNICODE)`. Python's `\w` (`str` pattern) = `str.isalnum()`
+# or `_`: category Mark (Devanagari virama U+094D, combining accent U+0301) and Pc other than `_` (U+203F) are not
+# included, category No (`²`) is. The field `naming_series` is not validated against the Select options
+# (`document.py:_validate_selects`), so the client value reaches `set_name_by_naming_series`. All series keys hold
+# `${uniq}`; the documents that are created are deleted (`revert_series_if_last`).
 name: write/naming/review_series_pattern_unicode
 as: Administrator
 milestone: M3
@@ -11,28 +11,28 @@ isolation: shared
 vars:
   t: "e2e-${uniq}-rspu"
 steps:
-  - name: virama Devanagari ditolak (InvalidNamingSeriesError)
+  - name: Devanagari virama rejected (InvalidNamingSeriesError)
     request:
       method: POST
       path: /api/resource/KT Series
       json: { naming_series: "${t}-पत्र-", title: "${t}-1" }
     expect_same: [status, body]
 
-  - name: aksen kombinasi NFD ditolak
+  - name: NFD combining accent rejected
     request:
       method: POST
       path: /api/resource/KT Series
       json: { naming_series: "${t}-é-", title: "${t}-2" }
     expect_same: [status, body]
 
-  - name: tanda sambung U+203F ditolak
+  - name: connector U+203F rejected
     request:
       method: POST
       path: /api/resource/KT Series
       json: { naming_series: "${t}-A‿B-", title: "${t}-3" }
     expect_same: [status, body]
 
-  - name: superskrip dua diterima
+  - name: superscript two accepted
     request:
       method: POST
       path: /api/resource/KT Series
@@ -43,7 +43,7 @@ steps:
       - { table: tabKT Series, where: "title like '${t}-%'", columns: [name, naming_series, title] }
       - { table: tabSeries, where: "name like '${t}%'" }
 
-  - name: hapus dokumen superskrip
+  - name: delete the superscript document
     request: { method: DELETE, path: "/api/resource/KT Series/${n4}" }
     expect_same: [status, body]
     db_check:

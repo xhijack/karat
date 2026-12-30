@@ -1,0 +1,31 @@
+# getdoc of the DocTypes inserted by the `karat migrate` steps (M6 S10, FR-DESK-3; `language.py:sync_languages`,
+# `notification_type.py:install_notification_types`): their narrow controller registration (`Internal`) must not change
+# reads. Both classes have no `onload`.
+name: read/migrate/getdoc_language
+as: Administrator
+milestone: M6
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: Language
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      query: { doctype: Language, name: en, _: "1" }
+    expect_same: [status, headers.content-type, body, raw]
+
+  - name: standard Notification Type
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      query: { doctype: Notification Type, name: Mention, _: "1" }
+    expect_same: [status, headers.content-type, body, raw]
+
+  - name: Language that does not exist
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      query: { doctype: Language, name: zz-tidak-ada, _: "1" }
+    expect_same: [status, headers.content-type, body]

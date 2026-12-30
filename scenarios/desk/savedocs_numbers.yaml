@@ -1,13 +1,13 @@
-# savedocs dengan teks angka yang lolos `float()`/`int()` Python tetapi bukan digit ASCII, dan dengan nilai
-# float tak hingga/NaN (temuan review M1 DOC-3 dan DOC-1, FR-DOC-10).
+# savedocs with number text that passes Python `float()`/`int()` but is not ASCII digits, and with
+# infinite/NaN float values (M1 review findings DOC-3 and DOC-1, FR-DOC-10).
 #
-# DOC-3: `utils/data.py:flt` dan `cint` memanggil `float(s)`/`int(s)`, yang menormalkan digit desimal Unicode
-# (kategori Nd) dan spasi Unicode lebih dulu (`_PyUnicode_TransformDecimalAndSpaceToASCII`). Oracle menyimpan
-# qty "１２３" sebagai 123 dan rate "١٢.5" sebagai 12.5; Karat M1 menyimpan 0.
+# DOC-3: `utils/data.py:flt` and `cint` call `float(s)`/`int(s)`, which first normalize Unicode decimal digits
+# (category Nd) and Unicode spaces (`_PyUnicode_TransformDecimalAndSpaceToASCII`). The oracle stores
+# qty "１２３" as 123 and rate "١٢.5" as 12.5; Karat M1 stored 0.
 #
-# DOC-1: `flt("inf")` = `float("inf")` lolos validasi, lalu `MySQLdb/converters.py:Float2Str` menolaknya saat
-# query di-escape: 500 `MySQLdb.ProgrammingError: inf can not be used with MySQL`, tidak ada yang tersimpan.
-# Karat M1 menyimpan 0 (dan Version "Rp inf," saat update).
+# DOC-1: `flt("inf")` = `float("inf")` passes validation, then `MySQLdb/converters.py:Float2Str` rejects it when
+# the query is escaped: 500 `MySQLdb.ProgrammingError: inf can not be used with MySQL`, nothing is stored.
+# Karat M1 stored 0 (and Version "Rp inf," on update).
 name: desk/savedocs_numbers
 as: Administrator
 vars:
@@ -17,7 +17,7 @@ headers:
   X-Frappe-CMD: ""
   X-Requested-With: XMLHttpRequest
 steps:
-  - name: insert dengan digit full-width, Arab-Indik, underscore, dan spasi Unicode
+  - name: insert with full-width digits, Arabic-Indic digits, underscores, and Unicode spaces
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -37,7 +37,7 @@ steps:
     capture:
       docname: body.docs[0].name
 
-  - name: getdoc setelah insert
+  - name: getdoc after insert
     request:
       method: GET
       path: /api/method/frappe.desk.form.load.getdoc
@@ -50,7 +50,7 @@ steps:
     db_check:
       - { table: tabKT Simple, where: "name = '${docname}'" }
 
-  - name: update dengan digit Devanagari dan spasi ideografis
+  - name: update with Devanagari digits and an ideographic space
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -77,7 +77,7 @@ steps:
       - { table: tabKT Simple, where: "name = '${docname}'" }
       - { table: tabVersion, where: "docname = '${docname}'" }
 
-  - name: getdoc setelah update
+  - name: getdoc after update
     request:
       method: GET
       path: /api/method/frappe.desk.form.load.getdoc
@@ -87,7 +87,7 @@ steps:
     capture:
       modified2: body.docs[0].modified
 
-  - name: update rate inf ditolak ProgrammingError, Version tidak ditulis
+  - name: update rate inf rejected ProgrammingError, Version is not written
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -114,7 +114,7 @@ steps:
       - { table: tabKT Simple, where: "name = '${docname}'" }
       - { table: tabVersion, where: "docname = '${docname}'" }
 
-  - name: insert rate inf ditolak
+  - name: insert rate inf rejected
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -124,7 +124,7 @@ steps:
         action: Save
     expect_same: [status, headers.content-type, body, raw]
 
-  - name: insert rate nan ditolak
+  - name: insert rate nan rejected
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -134,7 +134,7 @@ steps:
         action: Save
     expect_same: [status, headers.content-type, body, raw]
 
-  - name: insert amount -Infinity ditolak, tidak ada baris tersimpan
+  - name: insert amount -Infinity rejected, no row saved
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs

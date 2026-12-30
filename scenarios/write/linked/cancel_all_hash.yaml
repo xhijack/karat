@@ -1,12 +1,12 @@
-# Dokumen tertaut untuk Cancel Desk di oracle hidup (FR-DESK-3, M4 S8 W11; `desk/form/linked_with.py`), sebagai
-# `user_limited` (KT User boleh create/submit/cancel KT Validate, KT Attach, KT Ref Doc). Root boleh DocType tidak
-# submittable: `get_document_sources` = DocType submittable + root, jadi perujuk KT Simple adalah KT Validate
-# (`kt_simple`, baris `items.simple`, baris `fixed_tags.simple`; `tags` Table MultiSelect berbagi tabel KT Validate
-# Tag) dan KT Attach (`simple`); perujuk KT Disable adalah KT Ref Doc (`ref_disable`). Draft tidak ikut (filter
-# `docstatus = 1` induk). `ignore_doctypes_on_cancel_all` menghentikan kunjungan DocType itu (`in` Python: list =
-# anggota, str = substring). `cancel_all_linked_docs` tidak memeriksa izin root di jalur sinkron; root tidak
-# submittable dilewati `cancel_linked_doc`. Dokumen yang tidak ada (`DoesNotExistError` turunan ValidationError)
-# ditunda lalu menggagalkan seluruh request (rollback). Semua nama hash; tanpa counter.
+# Linked documents for Desk's Cancel on the live oracle (FR-DESK-3, M4 S8 W11; `desk/form/linked_with.py`), as
+# `user_limited` (KT User may create/submit/cancel KT Validate, KT Attach, KT Ref Doc). The root may be a DocType that
+# is not submittable: `get_document_sources` = submittable DocTypes + root, so the referrers of KT Simple are KT
+# Validate (`kt_simple`, rows `items.simple`, rows `fixed_tags.simple`; `tags` Table MultiSelect shares the table KT
+# Validate Tag) and KT Attach (`simple`); the referrer of KT Disable is KT Ref Doc (`ref_disable`). Drafts are left out
+# (filter `docstatus = 1` on the parent). `ignore_doctypes_on_cancel_all` stops the visit of that DocType (Python `in`:
+# list = member, str = substring). `cancel_all_linked_docs` does not check the root permission on the synchronous path;
+# a root that is not submittable is skipped by `cancel_linked_doc`. A missing document (`DoesNotExistError`, a subclass
+# of ValidationError) is deferred and then makes the whole request fail (rollback). All names are hashes; no counter.
 name: write/linked/cancel_all_hash
 as: user_limited@example.com
 milestone: M4
@@ -21,7 +21,7 @@ steps:
     expect_same: [status, body.data.title]
     capture: { s: body.data.name }
 
-  - name: V1 submitted merujuk root lewat kt_simple
+  - name: submitted V1 references root via kt_simple
     request:
       method: POST
       path: /api/resource/KT Validate
@@ -35,7 +35,7 @@ steps:
     expect_same: [status, body.data.docstatus]
     capture: { v1: body.data.name }
 
-  - name: V2 submitted merujuk root dari baris items
+  - name: submitted V2 references root from an items row
     request:
       method: POST
       path: /api/resource/KT Validate
@@ -49,7 +49,7 @@ steps:
     expect_same: [status, body.data.docstatus]
     capture: { v2: body.data.name }
 
-  - name: V3 submitted merujuk root dari induk, items, fixed_tags, dan tags
+  - name: submitted V3 references root from the parent, items, fixed_tags, and tags
     request:
       method: POST
       path: /api/resource/KT Validate
@@ -66,7 +66,7 @@ steps:
     expect_same: [status, body.data.docstatus]
     capture: { v3: body.data.name }
 
-  - name: V4 draft merujuk root
+  - name: draft V4 references root
     request:
       method: POST
       path: /api/resource/KT Validate
@@ -79,7 +79,7 @@ steps:
     expect_same: [status, body.data.docstatus]
     capture: { v4: body.data.name }
 
-  - name: A1 KT Attach submitted merujuk root
+  - name: A1 submitted KT Attach references root
     request:
       method: POST
       path: /api/resource/KT Attach
@@ -87,7 +87,7 @@ steps:
     expect_same: [status, body.data.docstatus]
     capture: { a1: body.data.name }
 
-  - name: H1 KT Sub Hash submitted tanpa rujukan
+  - name: H1 submitted KT Sub Hash without references
     request:
       method: POST
       path: /api/resource/KT Sub Hash
@@ -103,7 +103,7 @@ steps:
     expect_same: [status, body]
     unordered: [body.message.docs]
 
-  - name: ignore list KT Attach (ditemukan tetapi tidak dikunjungi)
+  - name: ignore list KT Attach (found but not visited)
     request:
       method: POST
       path: /api/method/frappe.desk.form.linked_with.get_submitted_linked_docs
@@ -118,21 +118,21 @@ steps:
       form: { doctype: KT Simple, name: "${s}", ignore_doctypes_on_cancel_all: '"KT Validate"' }
     expect_same: [status, body]
 
-  - name: ignore root DocType (root tidak dikunjungi)
+  - name: ignore root DocType (root is not visited)
     request:
       method: POST
       path: /api/method/frappe.desk.form.linked_with.get_submitted_linked_docs
       json: { doctype: KT Simple, name: "${s}", ignore_doctypes_on_cancel_all: [KT Simple] }
     expect_same: [status, body]
 
-  - name: perujuk V1 tidak dirujuk siapa pun (amended_from dilewati)
+  - name: V1, which references root, is not referenced by anyone (amended_from is skipped)
     request:
       method: POST
       path: /api/method/frappe.desk.form.linked_with.get_submitted_linked_docs
       form: { doctype: KT Validate, name: "${v1}", ignore_doctypes_on_cancel_all: [] }
     expect_same: [status, body]
 
-  - name: dokumen yang tidak ada menggagalkan semuanya (rollback)
+  - name: a document that does not exist fails everything (rollback)
     request:
       method: POST
       path: /api/method/frappe.desk.form.linked_with.cancel_all_linked_docs
@@ -145,7 +145,7 @@ steps:
     db_check:
       - { table: tabKT Validate, where: "title like '${t}-%'", columns: [title, docstatus] }
 
-  - name: Cancel All root KT Simple dengan entri basi, draft, dan duplikat
+  - name: Cancel All root KT Simple with stale, draft, and duplicate entries
     request:
       method: POST
       path: /api/method/frappe.desk.form.linked_with.cancel_all_linked_docs
@@ -172,7 +172,7 @@ steps:
       - { table: tabKT Attach, where: "title like '${t}-%'", columns: [title, docstatus] }
       - { table: tabKT Sub Hash, where: "title like '${t}-%'", columns: [title, docstatus] }
 
-  - name: root KT Simple tidak lagi dirujuk dokumen submitted
+  - name: root KT Simple is no longer referenced by a submitted document
     request:
       method: POST
       path: /api/method/frappe.desk.form.linked_with.get_submitted_linked_docs
@@ -187,7 +187,7 @@ steps:
     expect_same: [status, body.data.title]
     capture: { d: body.data.name }
 
-  - name: R1 KT Ref Doc submitted merujuk KT Disable
+  - name: R1 submitted KT Ref Doc references KT Disable
     request:
       method: POST
       path: /api/resource/KT Ref Doc
@@ -202,7 +202,7 @@ steps:
       form: { doctype: KT Disable, name: "${d}", ignore_doctypes_on_cancel_all: [] }
     expect_same: [status, body]
 
-  - name: Cancel All tanpa root (H1 tidak tertaut tetap dibatalkan)
+  - name: Cancel All without a root (unlinked H1 is still cancelled)
     request:
       method: POST
       path: /api/method/frappe.desk.form.linked_with.cancel_all_linked_docs
@@ -215,38 +215,38 @@ steps:
       - { table: tabKT Ref Doc, where: "title like '${t}-%'", columns: [title, docstatus] }
       - { table: tabKT Sub Hash, where: "title like '${t}-%'", columns: [title, docstatus] }
 
-  - name: bersihkan V1
+  - name: clean up V1
     request: { method: DELETE, path: "/api/resource/KT Validate/${v1}" }
     expect_same: [status, body]
 
-  - name: bersihkan V2
+  - name: clean up V2
     request: { method: DELETE, path: "/api/resource/KT Validate/${v2}" }
     expect_same: [status, body]
 
-  - name: bersihkan V3
+  - name: clean up V3
     request: { method: DELETE, path: "/api/resource/KT Validate/${v3}" }
     expect_same: [status, body]
 
-  - name: bersihkan V4
+  - name: clean up V4
     request: { method: DELETE, path: "/api/resource/KT Validate/${v4}" }
     expect_same: [status, body]
 
-  - name: bersihkan A1
+  - name: clean up A1
     request: { method: DELETE, path: "/api/resource/KT Attach/${a1}" }
     expect_same: [status, body]
 
-  - name: bersihkan H1
+  - name: clean up H1
     request: { method: DELETE, path: "/api/resource/KT Sub Hash/${h1}" }
     expect_same: [status, body]
 
-  - name: bersihkan R1
+  - name: clean up R1
     request: { method: DELETE, path: "/api/resource/KT Ref Doc/${r1}" }
     expect_same: [status, body]
 
-  - name: bersihkan root KT Simple
+  - name: clean up root KT Simple
     request: { method: DELETE, path: "/api/resource/KT Simple/${s}" }
     expect_same: [status, body]
 
-  - name: bersihkan root KT Disable
+  - name: clean up root KT Disable
     request: { method: DELETE, path: "/api/resource/KT Disable/${d}" }
     expect_same: [status, body]

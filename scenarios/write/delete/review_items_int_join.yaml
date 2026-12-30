@@ -1,23 +1,24 @@
-# Temuan review L2-02/L3-03 (K22, FR-DOC-11; tahap S21). `frappe/desk/reportview.py:delete_bulk`: bila semua item
-# yang tersisa gagal dihapus, cabang `elif undeleted_items:` mengevaluasi `", ".join(undeleted_items)` untuk
-# `msgprint` sebelum `return`. Item bilangan bulat (nama autoincrement yang dikirim list view Desk sebagai angka JSON)
-# membuat `join` melempar `TypeError: sequence item 0: expected str instance, int found` (500), pesan
-# `_server_messages` putaran terakhir tetap ada, dan item yang sudah sukses tetap ter-commit (commit per item).
+# Review findings L2-02/L3-03 (K22, FR-DOC-11; stage S21). `frappe/desk/reportview.py:delete_bulk`: when all remaining
+# items fail to be deleted, the branch `elif undeleted_items:` evaluates `", ".join(undeleted_items)` for
+# `msgprint` before `return`. An integer item (an autoincrement name that the Desk list view sends as a JSON number)
+# makes `join` raise `TypeError: sequence item 0: expected str instance, int found` (500), the
+# `_server_messages` of the last round stay, and items that already succeeded stay committed (one commit per item).
 #
-# K-M5-16 (G1 M5): sejak DEV-46 nama int pada DocType ber-`name` teks adalah "dokumen tidak ada" di Karat, jadi tujuan
-# skenario diuji tegas di DocType autoincrement `KT AutoInc` (kolom `name` bigint; DEV-46 meneruskan int apa adanya,
-# identik dengan oracle). Kegagalan hapus memakai `LinkExistsError` dinamis
-# (`model/delete_doc.py:check_if_doc_is_dynamically_linked`): KT Types `ref_doctype` = KT AutoInc, `ref_name` = nama
-# int. Nama dari sequence, jadi `isolation: reset` (penjaga counter; sequence tidak transaksional dan dipulihkan
-# `ALTER SEQUENCE … RESTART`).
+# K-M5-16 (G1 M5): since DEV-46 an int name on a DocType with a text `name` is "document does not exist" in Karat, so
+# the purpose of the scenario is tested strictly on the autoincrement DocType `KT AutoInc` (`name` column bigint; DEV-46
+# passes the int as it is, identical to the oracle). The delete failure uses a dynamic `LinkExistsError`
+# (`model/delete_doc.py:check_if_doc_is_dynamically_linked`): KT Types `ref_doctype` = KT AutoInc, `ref_name` = the int
+# name. The name comes from a sequence, so `isolation: reset` (counter guard; a sequence is not transactional and is
+# restored with `ALTER SEQUENCE … RESTART`).
 #
-# Bagian kedua mempertahankan langkah KT Simple bernama angka dari versi M3 (dokumen dibuat lewat v2 ber-`name`,
-# angka dirakit dari digit pid `${uniq}` dan mikrodetik `creation` dokumen pembantu, disamarkan `<US>`): `delete_items`
-# item int pada KT Simple berbeda persis menurut DEV-46 (oracle mencocokkan numerik lalu 500 `TypeError` join, Karat
-# tidak menemukan dokumen dan menjawab 200 tanpa menghapus), jadi langkah itu ber-`deviation: DEV-46` dan hanya
-# membandingkan `status`/`body` (selisih bentuk galat tidak pernah dimaafkan runner, ADR 0002). Dokumen yang oracle
-# hapus lewat int dihapus Karat lewat nama teks tepat sesudahnya (langkah DEV-46 "bersihkan"), sehingga urutan Deleted
-# Document dan Comment kedua sisi sama, langkah baca sesudahnya membandingkan DB tegas, dan dbdiff skenario tetap aktif.
+# The second part keeps the steps of the M3 version with number-named KT Simple documents (created through v2 with a
+# `name`, the number is built from the pid digits of `${uniq}` and the microseconds of a helper document's `creation`,
+# masked as `<US>`): `delete_items` with an int item on KT Simple differs exactly as DEV-46 says (the oracle matches
+# numerically and then gives 500 `TypeError` from the join, Karat finds no document and answers 200 without deleting),
+# so that step has `deviation: DEV-46` and only compares `status`/`body` (the runner never forgives a difference in
+# error shape, ADR 0002). The document that the oracle deletes by int is deleted by Karat by its text name right after
+# it (the DEV-46 "clean up" step), so the order of Deleted Document and Comment is the same on both sides, the read
+# steps after it compare the DB strictly, and the scenario dbdiff stays on.
 name: write/delete/review_items_int_join
 as: Administrator
 milestone: M3
@@ -25,7 +26,7 @@ isolation: reset
 vars:
   t: "e2e-${uniq}-dij"
 steps:
-  - name: KT AutoInc yang akan dihapus (nama int dari sequence)
+  - name: KT AutoInc to be deleted (int name from a sequence)
     request:
       method: POST
       path: /api/v2/document/KT AutoInc
@@ -33,7 +34,7 @@ steps:
     expect_same: [status, body]
     capture: { a2: body.data.name }
 
-  - name: KT AutoInc yang akan ter-link dinamis
+  - name: KT AutoInc to be linked dynamically
     request:
       method: POST
       path: /api/v2/document/KT AutoInc
@@ -41,14 +42,14 @@ steps:
     expect_same: [status, body]
     capture: { a1: body.data.name }
 
-  - name: KT Types merujuk KT AutoInc lewat Dynamic Link
+  - name: KT Types references KT AutoInc via Dynamic Link
     request:
       method: POST
       path: /api/v2/document/KT Types
       json: { name: "${t}-ty", title: "${t}-ty", ref_doctype: KT AutoInc, ref_name: "${a1}" }
     expect_same: [status, body.data.name, body.data.ref_doctype, body.data.ref_name]
 
-  - name: delete_items satu item int KT AutoInc ter-link (500 TypeError join)
+  - name: delete_items one int item linked KT AutoInc (500 TypeError join)
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.delete_items
@@ -57,7 +58,7 @@ steps:
     db_check:
       - { table: tabKT AutoInc, where: "title like '${t}-%'", columns: [name, title], settle: 5000 }
 
-  - name: delete_items dua item int KT AutoInc, satu sukses lalu join gagal (500, yang sukses tetap terhapus)
+  - name: delete_items two int items KT AutoInc, one succeeds then the join fails (500, the successful one stays deleted)
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.delete_items
@@ -70,7 +71,7 @@ steps:
         columns: [deleted_name, deleted_doctype, restored]
         settle: 5000
 
-  - name: delete_items item teks KT AutoInc yang gagal tetap 200 dengan daftar
+  - name: delete_items text item KT AutoInc that fails is still 200 with a list
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.delete_items
@@ -79,11 +80,11 @@ steps:
     db_check:
       - { table: tabKT AutoInc, where: "title like '${t}-%'", columns: [name, title], settle: 5000 }
 
-  - name: bersihkan KT Types perujuk
+  - name: clean up the referencing KT Types
     request: { method: DELETE, path: "/api/resource/KT Types/${t}-ty" }
     expect_same: [status, body, raw]
 
-  - name: delete_items item int KT AutoInc tanpa rujukan sukses
+  - name: delete_items int item KT AutoInc without references succeeds
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.delete_items
@@ -96,7 +97,7 @@ steps:
         columns: [deleted_name, deleted_doctype, restored]
         settle: 5000
 
-  - name: KT Simple pembantu, sumber digit nama
+  - name: helper KT Simple, source of the digits for the name
     request:
       method: POST
       path: /api/v2/document/KT Simple
@@ -106,28 +107,28 @@ steps:
       pd: { path: body.data.name, regex: 'e2e-[0-9]{10}([0-9]{5})' }
       us: { path: body.data.creation, regex: '\.([0-9]{6})$', secret: US }
 
-  - name: KT Simple bernama angka yang akan dihapus
+  - name: KT Simple with a numeric name to be deleted
     request:
       method: POST
       path: /api/v2/document/KT Simple
       json: { name: "9${pd}${us}2", title: "${t}-2" }
     expect_same: [status, body]
 
-  - name: KT Simple bernama angka yang akan ter-link
+  - name: KT Simple with a numeric name to be linked
     request:
       method: POST
       path: /api/v2/document/KT Simple
       json: { name: "9${pd}${us}1", title: "${t}-1" }
     expect_same: [status, body]
 
-  - name: KT Parent merujuk nama angka
+  - name: KT Parent references the numeric name
     request:
       method: POST
       path: /api/v2/document/KT Parent
       json: { name: "${t}-p", title: "${t}-p", simple: "9${pd}${us}1" }
     expect_same: [status, body]
 
-  - name: delete_items satu item int KT Simple ter-link (oracle 500 TypeError join; Karat dokumen tidak ada)
+  - name: delete_items one int item linked KT Simple (oracle 500 TypeError join; in Karat the document does not exist)
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.delete_items
@@ -137,7 +138,7 @@ steps:
     db_check:
       - { table: tabKT Simple, where: "title like '${t}-%'", columns: [name, title], settle: 5000 }
 
-  - name: delete_items dua item int KT Simple (oracle menghapus yang tidak ter-link lalu 500; Karat tidak menghapus)
+  - name: delete_items two int items KT Simple (oracle deletes the unlinked one then 500; Karat deletes nothing)
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.delete_items
@@ -147,12 +148,12 @@ steps:
     db_check:
       - { table: tabKT Simple, where: "title like '${t}-%'", columns: [name, title], settle: 5000 }
 
-  - name: bersihkan KT Simple tak ter-link lewat nama teks (Karat menghapus, oracle 404 karena sudah terhapus)
+  - name: clean up the unlinked KT Simple by text name (Karat deletes it, oracle 404 because it was already deleted)
     request: { method: DELETE, path: "/api/resource/KT Simple/9${pd}${us}2" }
     expect_same: [status, body]
     deviation: DEV-46
 
-  - name: DB KT Simple kedua sisi sama sesudah langkah DEV-46
+  - name: KT Simple DB is the same on both sides after the DEV-46 steps
     request: { method: GET, path: "/api/resource/KT Simple/9${pd}${us}2" }
     expect_same: [status, error_shape]
     db_check:
@@ -162,22 +163,22 @@ steps:
         columns: [deleted_name, deleted_doctype, restored]
         settle: 5000
 
-  - name: delete_items item teks KT Simple yang gagal tetap 200 dengan daftar
+  - name: delete_items text item KT Simple that fails is still 200 with a list
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.delete_items
       form: { doctype: KT Simple, items: "[\"9${pd}${us}1\"]" }
     expect_same: [status, body]
 
-  - name: bersihkan KT Parent
+  - name: clean up KT Parent
     request: { method: DELETE, path: "/api/resource/KT Parent/${t}-p" }
     expect_same: [status, body, raw]
 
-  - name: bersihkan KT Simple bernama angka
+  - name: clean up the KT Simple with a numeric name
     request: { method: DELETE, path: "/api/resource/KT Simple/9${pd}${us}1" }
     expect_same: [status, body, raw]
 
-  - name: bersihkan KT Simple pembantu
+  - name: clean up the helper KT Simple
     request: { method: DELETE, path: "/api/resource/KT Simple/${t}-h" }
     expect_same: [status, body, raw]
     db_check:

@@ -1,7 +1,7 @@
 # GET /website_script.js (www §2.7, §3.5; www/website_script.py:get_context, not_modified_recently): template
-# www/website_script.js, Content-Type text/javascript, Cache-Control public bila Website Settings, Website
-# Script, dan Website Theme tidak diubah dalam 10 menit (zona System Settings), sehingga tanpa Set-Cookie
-# (app.py:process_response). Body sama untuk Guest dan user login.
+# www/website_script.js, Content-Type text/javascript, Cache-Control public when Website Settings, Website Script, and
+# Website Theme were not changed in the last 10 minutes (System Settings time zone), so there is no Set-Cookie
+# (app.py:process_response). The body is the same for Guest and a logged-in user.
 name: www/website_script
 steps:
   - name: Guest

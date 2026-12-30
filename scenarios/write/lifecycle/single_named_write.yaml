@@ -1,9 +1,9 @@
-# Verifikasi tulis review G2 B-2 (G3): jalur tulis Single dengan nama selain nama DocType. `frappe.get_doc(doctype,
-# name)` memasang `self.name = name` (`model/document.py:Document.__init__`), `load_from_db` Single hanya menimpa key
-# yang ada di tabSingles (KT Single V4 fixture v4 F12 tanpa baris `name`), lalu `update_single` (1020-1035) menulis
-# semua field termasuk `name` ke tabSingles. Jadi `PUT /api/resource/KT Single V4/x` menyimpan baris `name` = `x`, dan
-# bacaan sesudahnya (nama apa pun) memakai nama itu. Karat dulu memuat Single untuk update dengan nama DocType
-# (`karat_doc::ops::get_doc_for_update`). `isolation: reset`: menulis Single fixture.
+# Write verification of review G2 B-2 (G3): the write path of a Single with a name other than the DocType name.
+# `frappe.get_doc(doctype, name)` sets `self.name = name` (`model/document.py:Document.__init__`), `load_from_db` of a
+# Single only overwrites keys that exist in tabSingles (KT Single V4 of fixture v4 F12 has no `name` row), then
+# `update_single` (1020-1035) writes all fields including `name` to tabSingles. So `PUT /api/resource/KT Single V4/x`
+# stores a row `name` = `x`, and reads after it (with any name) use that name. Karat used to load a Single for update
+# with the DocType name (`karat_doc::ops::get_doc_for_update`). `isolation: reset`: writes a fixture Single.
 name: write/lifecycle/single_named_write
 as: Administrator
 milestone: M4
@@ -11,11 +11,11 @@ isolation: reset
 vars:
   t: "e2e-${uniq}-snw"
 steps:
-  - name: REST v1 GET Single dengan nama lain (sebelum tulis)
+  - name: REST v1 GET Single with another name (before the write)
     request: { method: GET, path: "/api/resource/KT Single V4/x" }
     expect_same: [status, body]
 
-  - name: REST v1 PUT Single dengan nama lain
+  - name: REST v1 PUT Single with another name
     request:
       method: PUT
       path: "/api/resource/KT Single V4/x"
@@ -24,7 +24,7 @@ steps:
     db_check:
       - { table: tabSingles, where: "doctype = 'KT Single V4' and field not in ('creation', 'modified')", columns: [doctype, field, value] }
 
-  - name: set_value Single dengan nama lain
+  - name: set_value Single with another name
     request:
       method: POST
       path: /api/method/frappe.client.set_value
@@ -33,11 +33,11 @@ steps:
     db_check:
       - { table: tabSingles, where: "doctype = 'KT Single V4' and field not in ('creation', 'modified')", columns: [doctype, field, value] }
 
-  - name: REST v1 GET dengan nama DocType sesudah tulis
+  - name: REST v1 GET with the DocType name after the write
     request: { method: GET, path: "/api/resource/KT Single V4/KT Single V4" }
     expect_same: [status, body]
 
-  - name: REST v2 PATCH Single dengan nama lain
+  - name: REST v2 PATCH Single with another name
     request:
       method: PATCH
       path: "/api/v2/document/KT Single V4/z"

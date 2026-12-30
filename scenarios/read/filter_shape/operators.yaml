@@ -1,8 +1,8 @@
-# Operator OPERATOR_MAP dan nilainya (database/operator_map.py: func_in, func_not_in, func_between, func_is, like,
-# operator.add/sub/mul/truediv; database/query.py:_build_criterion_for_simple_filter, mode compat lewat
-# frappe.desk.reportview.get_list): pembanding, alias =< dan =>, operator huruf besar, in/not in (list, teks
-# berkoma, kosong, None di dalam list), like/not like (tidak peka huruf, escape), is set/not set per fieldtype,
-# between (pasangan, satu elemen = BETWEEN NULL AND a, tiga elemen), aritmetika sebagai kondisi.
+# OPERATOR_MAP operators and their values (database/operator_map.py: func_in, func_not_in, func_between, func_is, like,
+# operator.add/sub/mul/truediv; database/query.py:_build_criterion_for_simple_filter, compat mode through
+# frappe.desk.reportview.get_list): comparisons, aliases =< and =>, uppercase operators, in/not in (list, comma
+# text, empty, None inside the list), like/not like (case-insensitive, escape), is set/not set per fieldtype,
+# between (pair, one element = BETWEEN NULL AND a, three elements), arithmetic as a condition.
 name: read/filter_shape/operators
 as: Administrator
 milestone: M2
@@ -12,7 +12,7 @@ headers:
   X-Requested-With: XMLHttpRequest
   X-Frappe-Doctype: KT%20Simple
 steps:
-  - name: pembanding dan alias
+  - name: comparisons and aliases
     request:
       method: QUERY
       path: /api/method/frappe.desk.reportview.get_list
@@ -30,7 +30,7 @@ steps:
         order_by: name asc
     expect_same: [status, body, raw]
 
-  - name: operator huruf besar
+  - name: uppercase operator
     request:
       method: QUERY
       path: /api/method/frappe.desk.reportview.get_list
@@ -42,7 +42,7 @@ steps:
         order_by: name asc
     expect_same: [status, body, raw]
 
-  - name: in list, teks berkoma, dan string kosong
+  - name: in list, comma-separated text, and empty string
     request:
       method: QUERY
       path: /api/method/frappe.desk.reportview.get_list
@@ -54,7 +54,7 @@ steps:
         order_by: name asc
     expect_same: [status, body, raw]
 
-  - name: in kosong
+  - name: in empty
     request:
       method: QUERY
       path: /api/method/frappe.desk.reportview.get_list
@@ -66,7 +66,7 @@ steps:
         order_by: name asc
     expect_same: [status, body, raw]
 
-  - name: not in dengan None dan kosong
+  - name: not in with None and empty
     request:
       method: QUERY
       path: /api/method/frappe.desk.reportview.get_list
@@ -78,7 +78,7 @@ steps:
         order_by: name asc
     expect_same: [status, body, raw]
 
-  - name: like dan not like
+  - name: like and not like
     request:
       method: QUERY
       path: /api/method/frappe.desk.reportview.get_list
@@ -91,7 +91,7 @@ steps:
         order_by: name asc
     expect_same: [status, body, raw]
 
-  - name: like dengan angka
+  - name: like with a number
     request:
       method: QUERY
       path: /api/method/frappe.desk.reportview.get_list
@@ -103,7 +103,7 @@ steps:
         order_by: name asc
     expect_same: [status, body, raw]
 
-  - name: is set dan not set
+  - name: is set and not set
     request:
       method: QUERY
       path: /api/method/frappe.desk.reportview.get_list
@@ -120,7 +120,7 @@ steps:
         order_by: name asc
     expect_same: [status, body, raw]
 
-  - name: is pada field standar dan Currency
+  - name: is on standard fields and Currency
     request:
       method: QUERY
       path: /api/method/frappe.desk.reportview.get_list
@@ -150,7 +150,7 @@ steps:
         order_by: name asc
     expect_same: [status, body, raw]
 
-  - name: between pasangan, satu elemen, dan tiga elemen
+  - name: between pair, one element, and three elements
     request:
       method: QUERY
       path: /api/method/frappe.desk.reportview.get_list
@@ -163,7 +163,7 @@ steps:
         order_by: name asc
     expect_same: [status, body, raw]
 
-  - name: between pada Date dan teks
+  - name: between on Date and text
     request:
       method: QUERY
       path: /api/method/frappe.desk.reportview.get_list
@@ -175,7 +175,7 @@ steps:
         order_by: name asc
     expect_same: [status, body, raw]
 
-  - name: aritmetika sebagai kondisi
+  - name: arithmetic as a condition
     request:
       method: QUERY
       path: /api/method/frappe.desk.reportview.get_list
@@ -187,7 +187,7 @@ steps:
         order_by: name asc
     expect_same: [status, body, raw]
 
-  - name: get_count dengan operator in dan between
+  - name: get_count with operators in and between
     request:
       method: QUERY
       path: /api/method/frappe.desk.reportview.get_count

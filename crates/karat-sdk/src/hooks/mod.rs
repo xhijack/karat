@@ -1,49 +1,68 @@
-//! Hooks app sebagai manifest statis (D-12, gaps G3): padanan `frappe.get_hooks()`.
+//! App hooks as static manifests (D-12, gaps G3): the counterpart of `frappe.get_hooks()`.
 //!
-//! Upstream mengimpor `<app>.hooks` setiap app terpasang lalu menggabungkannya (`frappe/__init__.py:
-//! _load_app_hooks`, `append_hook`). Karat tidak menjalankan Python, jadi isi `hooks.py` frappe dan
-//! karat_fixtures di-port manual ke [`frappe`] dan [`karat_fixtures`] (nilai mentah per app), lalu digabung
-//! dengan aturan yang sama:
+//! Upstream imports `<app>.hooks` of every installed app and merges them (`frappe/__init__.py:
+//! _load_app_hooks`, `append_hook`). Karat does not run Python, so the contents of `hooks.py` of frappe and
+//! karat_fixtures are ported by hand to [`frappe`] and [`karat_fixtures`] (raw values per app) and then merged
+//! with the same rules:
 //!
-//! - nama hook per app diurutkan seperti `inspect.getmembers` (urutan nama);
-//! - nilai dict digabung rekursif per key, nilai lain dijadikan list lalu di-`extend`;
-//! - app diproses sesuai urutan `installed_apps`, key baru dari app berikutnya ditambahkan di akhir.
+//! - hook names per app are ordered like `inspect.getmembers` (by name);
+//! - dict values are merged recursively per key, other values become lists and go through `extend`;
+//! - apps are processed in `installed_apps` order, new keys from a later app are added at the end.
 //!
-//! Hasilnya diuji terhadap dump `frappe.get_hooks()` oracle (`tests/data/hooks.v16.63.1.json`). App terpasang
-//! yang tidak punya manifest ditolak ([`HooksError::UnknownApp`]), seperti `ImportError` upstream.
+//! The result is tested against a dump of the oracle's `frappe.get_hooks()` (`tests/data/hooks.v16.63.1.json`). Rust
+//! apps compiled into the binary carry their own manifest ([`crate::app::apps`], same format). An installed app without
+//! a manifest is rejected ([`HooksError::UnknownApp`]), like the upstream `ImportError`.
 
 mod frappe;
 mod karat_fixtures;
+pub mod keys;
+
+pub use keys::{HookKind, hook_kind};
 
 use serde_json::{Map, Value as Json};
 use std::collections::HashMap;
 use std::sync::{Arc, LazyLock, Mutex};
 
-/// App yang punya manifest di Karat.
+/// Apps whose manifest is ported in this crate. Third-party Rust apps are in [`crate::app::apps`].
 pub const KNOWN_APPS: [&str; 2] = ["frappe", "karat_fixtures"];
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum HooksError {
-    /// `_load_app_hooks`: `get_module(f"{app}.hooks")` gagal (app belum di-port ke manifest Karat).
-    #[error("Could not find app \"{0}\": manifest hooks belum di-port (D-12)")]
+    /// `_load_app_hooks`: `get_module(f"{app}.hooks")` fails (the app has no ported Karat manifest).
+    #[error("Could not find app \"{0}\": hooks manifest not ported yet (D-12)")]
     UnknownApp(String),
-    /// `append_hook` melempar `AttributeError` bila tipe hook berbeda antar app.
+    /// `append_hook` raises `AttributeError` when the hook type differs between apps.
     #[error("Hook {hook:?} in app {app:?} has a different type than the same hook in another app")]
     TypeMismatch { hook: String, app: String },
 }
 
-/// Nilai mentah hook satu app (`inspect.getmembers(<app>.hooks)`), atau None bila app tidak dikenal.
+/// Raw hook values of one app (`inspect.getmembers(<app>.hooks)`), or None when the app is unknown.
 pub fn raw_app_hooks(app: &str) -> Option<Vec<(&'static str, Json)>> {
     match app {
         "frappe" => Some(frappe::hooks()),
         "karat_fixtures" => Some(karat_fixtures::hooks()),
-        _ => None,
+        _ => crate::app::apps().get(app).map(rust_app_hooks),
     }
 }
 
-/// `append_hook` menemukan hook yang sudah ada dengan tipe berbeda (dict vs list).
+/// Manifest of a Rust app, with `app_name` and `app_title` from [`crate::app::AppDef`] when `hooks` does not write them
+/// (an upstream `hooks.py` always has both, `utils/boilerplate.py:hooks_template`).
+fn rust_app_hooks(def: &'static crate::app::AppDef) -> Vec<(&'static str, Json)> {
+    let mut out: Vec<(&'static str, Json)> = Vec::new();
+    if let Json::Object(hooks) = &def.hooks {
+        out.extend(hooks.iter().map(|(k, v)| (k.as_str(), v.clone())));
+    }
+    for (key, value) in [("app_name", def.name), ("app_title", def.title)] {
+        if !out.iter().any(|(k, _)| *k == key) {
+            out.push((key, Json::from(value)));
+        }
+    }
+    out
+}
+
+/// `append_hook` finds an existing hook of a different type (dict vs list).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-#[error("tipe hook berbeda dengan nilai yang sudah ada")]
+#[error("the hook type differs from the existing value")]
 pub struct HookTypeMismatch;
 
 /// `frappe/__init__.py:append_hook`.
@@ -80,13 +99,13 @@ pub fn append_hook(
     Ok(())
 }
 
-/// `frappe/__init__.py:_load_app_hooks(app_name=None)` untuk daftar app terurut.
+/// `frappe/__init__.py:_load_app_hooks(app_name=None)` for an ordered app list.
 pub fn load_app_hooks<S: AsRef<str>>(apps: &[S]) -> Result<Map<String, Json>, HooksError> {
     let mut hooks = Map::new();
     for app in apps {
         let app = app.as_ref();
         let mut members = raw_app_hooks(app).ok_or_else(|| HooksError::UnknownApp(app.into()))?;
-        // inspect.getmembers mengurutkan menurut nama.
+        // inspect.getmembers sorts by name.
         members.sort_by(|a, b| a.0.cmp(b.0));
         for (key, value) in &members {
             if key.starts_with('_') {
@@ -101,14 +120,14 @@ pub fn load_app_hooks<S: AsRef<str>>(apps: &[S]) -> Result<Map<String, Json>, Ho
     Ok(hooks)
 }
 
-/// Hooks gabungan (`frappe.get_hooks()`), atau hooks satu app (`frappe.get_hooks(app_name=...)`).
+/// Merged hooks (`frappe.get_hooks()`), or the hooks of one app (`frappe.get_hooks(app_name=...)`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Hooks {
     map: Map<String, Json>,
 }
 
 impl Hooks {
-    /// Semua hook, urutan seperti `frappe.get_hooks()`.
+    /// All hooks, in the order of `frappe.get_hooks()`.
     pub fn as_map(&self) -> &Map<String, Json> {
         &self.map
     }
@@ -118,7 +137,7 @@ impl Hooks {
         self.map.get(hook)
     }
 
-    /// `frappe.get_hooks(hook)` untuk hook berbentuk list (default `[]`). Hook berbentuk dict memberi `[]`.
+    /// `frappe.get_hooks(hook)` for a list hook (default `[]`). A dict hook gives `[]`.
     pub fn list(&self, hook: &str) -> &[Json] {
         match self.map.get(hook) {
             Some(Json::Array(items)) => items,
@@ -126,12 +145,12 @@ impl Hooks {
         }
     }
 
-    /// Item string dari [`Hooks::list`] (item non-string dilewati).
+    /// String items of [`Hooks::list`] (non-string items are skipped).
     pub fn strs(&self, hook: &str) -> Vec<&str> {
         self.list(hook).iter().filter_map(Json::as_str).collect()
     }
 
-    /// `frappe.get_hooks(hook, {})` untuk hook berbentuk dict.
+    /// `frappe.get_hooks(hook, {})` for a dict hook.
     pub fn dict(&self, hook: &str) -> Option<&Map<String, Json>> {
         self.map.get(hook).and_then(Json::as_object)
     }
@@ -139,11 +158,11 @@ impl Hooks {
 
 type Cache = Mutex<HashMap<Vec<String>, Arc<Hooks>>>;
 
-/// Hasil penggabungan per daftar app. Isinya diturunkan dari data statis, jadi aman dibagi antar request dan
-/// site (upstream: `client_cache` "app_hooks").
+/// Merge results per app list. The contents derive from static data, so they are safe to share between requests and
+/// sites (upstream: `client_cache` "app_hooks").
 static CACHE: LazyLock<Cache> = LazyLock::new(|| Mutex::new(HashMap::new()));
 
-/// `frappe.get_hooks()` untuk app terpasang `apps` (urutan `installed_apps`).
+/// `frappe.get_hooks()` for the installed apps `apps` (`installed_apps` order).
 pub fn get_hooks<S: AsRef<str>>(apps: &[S]) -> Result<Arc<Hooks>, HooksError> {
     let key: Vec<String> = apps.iter().map(|a| a.as_ref().to_owned()).collect();
     let mut cache = match CACHE.lock() {
@@ -165,8 +184,8 @@ pub fn app_hooks(app: &str) -> Result<Arc<Hooks>, HooksError> {
     get_hooks(&[app])
 }
 
-/// Hooks gabungan untuk app terpasang di site (`installed_apps`, cache per site; cache dingin dibaca lewat
-/// transaksi request `tx`).
+/// Merged hooks for the apps installed on the site (`installed_apps`, cached per site; a cold cache is read through the
+/// request transaction `tx`).
 pub async fn site_hooks(
     site: &karat_core::Site,
     tx: &mut karat_core::Tx,
@@ -198,7 +217,7 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn append_hook_skalar_list_dan_dict() {
+    fn append_hook_scalar_list_and_dict() {
         let mut t = Map::new();
         append_hook(&mut t, "a", &json!("x")).unwrap();
         append_hook(&mut t, "a", &json!(["y", "z"])).unwrap();
@@ -211,14 +230,14 @@ mod tests {
     }
 
     #[test]
-    fn append_hook_tipe_beda_ditolak() {
+    fn append_hook_different_type_rejected() {
         let mut t = Map::new();
         append_hook(&mut t, "a", &json!("x")).unwrap();
         assert!(append_hook(&mut t, "a", &json!({"k": 1})).is_err());
     }
 
     #[test]
-    fn app_tidak_dikenal() {
+    fn unknown_app() {
         assert_eq!(
             get_hooks(&["frappe", "erpnext"]).unwrap_err(),
             HooksError::UnknownApp("erpnext".into())
@@ -226,7 +245,7 @@ mod tests {
     }
 
     #[test]
-    fn urutan_key_mengikuti_nama_lalu_app() {
+    fn key_order_follows_name_then_app() {
         let h = get_hooks(&["frappe", "karat_fixtures"]).unwrap();
         let keys: Vec<&String> = h.as_map().keys().collect();
         let mut sorted = keys.clone();

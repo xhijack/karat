@@ -1,10 +1,11 @@
-# Temuan review L1e-42 (K30, FR-DB-4, FR-DOC-1; tahap S24). mysqlclient mengirim INSERT sebagai statement teks
-# (`MySQLdb/cursors.py:execute`: `query % tuple(map(db.literal, args))`), dan `escape_string` menggandakan `'`. Nilai
-# Long Text 9 juta `'` (body request ~9 MB, di bawah batas 25 MiB) menjadi statement ~18 MB, melewati
-# `@@max_allowed_packet` 16 MiB: MariaDB memutus koneksi (2006), `frappe/app.py:application` gagal lagi di
-# `db.rollback(chain=True)`, dan gunicorn menjawab 500 HTML polos tanpa menulis apa pun. Kontrol: 9 juta `a` (statement
-# ~9 MB) tersimpan. Karat mengikat nilai (protokol biner) sehingga batasnya ditegakkan dari panjang statement teks
-# upstream (`karat_db::text_packet_len`, DEV-30). KT Types (Prompt) baru dihapus di akhir.
+# Review finding L1e-42 (K30, FR-DB-4, FR-DOC-1; stage S24). mysqlclient sends an INSERT as statement text
+# (`MySQLdb/cursors.py:execute`: `query % tuple(map(db.literal, args))`), and `escape_string` doubles `'`. A Long Text
+# value of 9 million `'` (request body ~9 MB, below the limit of 25 MiB) becomes a statement of ~18 MB, above
+# `@@max_allowed_packet` 16 MiB: MariaDB drops the connection (2006), `frappe/app.py:application` fails again in
+# `db.rollback(chain=True)`, and gunicorn answers a plain 500 HTML without writing anything. Control: 9 million `a`
+# (statement ~9 MB) are stored. Karat binds values (binary protocol), so the limit is enforced from the length of
+# upstream's statement text (`karat_db::text_packet_len`, DEV-30). The new KT Types (Prompt) documents are deleted at
+# the end.
 name: write/validate/review_text_packet
 as: Administrator
 milestone: M3
@@ -26,7 +27,7 @@ vars:
   a6: "${a5}${a5}${a5}${a5}${a5}${a5}${a5}${a5}${a5}${a5}"
   a9m: "${a6}${a6}${a6}${a6}${a6}${a6}${a6}${a6}${a6}"
 steps:
-  - name: KT Types body 9 juta kutip melewati max_allowed_packet (500 HTML gunicorn)
+  - name: KT Types body of 9 million quotes exceeds max_allowed_packet (500 HTML gunicorn)
     request:
       method: POST
       path: /api/resource/KT Types
@@ -35,7 +36,7 @@ steps:
     db_check:
       - { table: tabKT Types, where: "name like '${t}-%'", columns: [name, title] }
 
-  - name: kontrol body 9 juta huruf tersimpan
+  - name: control body of 9 million letters is stored
     request:
       method: POST
       path: /api/resource/KT Types
@@ -44,7 +45,7 @@ steps:
     db_check:
       - { table: tabKT Types, where: "name like '${t}-%'", columns: [name, title] }
 
-  - name: hapus kontrol
+  - name: delete the control
     request: { method: DELETE, path: "/api/resource/KT Types/${t}-2" }
     expect_same: [status, body]
     db_check:

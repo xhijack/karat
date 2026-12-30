@@ -1,0 +1,62 @@
+# Server Script Scheduler Event with `server_script_enabled` off (M6 S2, FR-JOB-3, U11, M6-D18;
+# `scheduled_job_type.py:ScheduledJobType.execute`, `server_script.py:ServerScript.execute_scheduled_method`): the
+# worker job writes a Scheduled Job Log `Failed` (`details` = traceback, DEV-37, not read by db_check) and
+# `last_execution`. The workers of both sides run `execute()` as in `write/jobs/execute_event`. The last step deletes
+# the job, and `on_trash` also deletes its Scheduled Job Log, so dbdiff stays strict although `details` differs.
+name: write/server_script/scheduler_event
+as: Administrator
+milestone: M6
+isolation: reset
+oracle: oe
+headers:
+  Accept: application/json
+seed:
+  - table: tabServer Script
+    values:
+      name: s02-sched
+      creation: "2026-12-22 10:24:20.580096"
+      modified: "2026-12-22 10:24:20.580096"
+      modified_by: Administrator
+      owner: Administrator
+      docstatus: 0
+      idx: 0
+      script_type: Scheduler Event
+      reference_doctype: null
+      event_frequency: Daily
+      cron_format: null
+      doctype_event: Before Insert
+      api_method: null
+      allow_guest: 0
+      module: null
+      disabled: 0
+      script: 'pass'
+      enable_rate_limit: 0
+      rate_limit_count: 5
+      rate_limit_seconds: 86400
+steps:
+  - name: Scheduled Job Type for the script
+    request:
+      method: POST
+      path: /api/resource/Scheduled Job Type
+      json: { method: s02_sched_daily, frequency: Daily, server_script: s02-sched }
+    expect_same: [status, body]
+    capture: { j: body.data.name }
+
+  - name: execute_event writes Scheduled Job Log Failed
+    request:
+      method: POST
+      path: /api/method/frappe.core.doctype.scheduled_job_type.scheduled_job_type.execute_event
+      json: { doc: '{"name": "${j}"}' }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabScheduled Job Log, where: "scheduled_job_type = '${j}'", columns: [status, scheduled_job_type, owner], settle: 5000 }
+      - { table: tabScheduled Job Type, where: "name = '${j}'", columns: [name, method, frequency, create_log, server_script, last_execution], settle: 5000 }
+
+  - name: delete the job (on_trash deletes the Scheduled Job Log)
+    request:
+      method: DELETE
+      path: "/api/resource/Scheduled Job Type/${j}"
+    expect_same: [status, body]
+    db_check:
+      - { table: tabScheduled Job Log, where: "scheduled_job_type = '${j}'" }
+      - { table: tabScheduled Job Type, where: "name = '${j}'" }

@@ -4,7 +4,7 @@ use crate::decimal::Dec;
 use crate::pyval::Num;
 use std::cmp::Ordering;
 
-/// Empat skenario `estimate_attack_times` (urutan dict) dan laju tebakan per detik (float).
+/// The four scenarios of `estimate_attack_times` (dict order) and their guesses per second (float).
 pub const SCENARIOS: [(&str, f64); 4] = [
     ("online_throttling_100_per_hour", 100.0 / 3600.0),
     ("online_no_throttling_10_per_second", 10.0),
@@ -12,7 +12,7 @@ pub const SCENARIOS: [(&str, f64); 4] = [
     ("offline_fast_hashing_1e10_per_second", 1e10),
 ];
 
-/// `estimate_attack_times(guesses)`: `Decimal(guesses) / float_to_decimal(rate)` per skenario, teksnya, dan skor.
+/// `estimate_attack_times(guesses)`: `Decimal(guesses) / float_to_decimal(rate)` per scenario, its text, and the score.
 pub(crate) fn estimate_attack_times(guesses: &Num) -> ([Dec; 4], [String; 4], u8) {
     let g = guesses.to_dec();
     let seconds = SCENARIOS.map(|(_, rate)| g.div(&Dec::from_f64(rate)));
@@ -25,7 +25,7 @@ pub(crate) fn estimate_attack_times(guesses: &Num) -> ([Dec; 4], [String; 4], u8
     (seconds, display, guesses_to_score(&g))
 }
 
-/// `guesses_to_score`: ambang `1e3 + 5`, `1e6 + 5`, `1e8 + 5`, `1e10 + 5` (perbandingan Decimal vs float eksak).
+/// `guesses_to_score`: thresholds `1e3 + 5`, `1e6 + 5`, `1e8 + 5`, `1e10 + 5` (exact Decimal vs float comparison).
 pub(crate) fn guesses_to_score(g: &Dec) -> u8 {
     let lt = |v: u64| g.cmp_value(&Dec::from_u64(v)) == Ordering::Less;
     if lt(1_005) {
@@ -80,9 +80,9 @@ pub(crate) fn display_time(seconds: &Dec) -> String {
 mod tests {
     use super::*;
 
-    /// Contoh oracle `docs/m5/auth.md` 3.2 (`admin`, guesses 716).
+    /// Oracle example of `docs/m5/auth.md` 3.2 (`admin`, guesses 716).
     #[test]
-    fn waktu_admin() {
+    fn admin_time() {
         let (secs, display, score) = estimate_attack_times(&Num::Dec(Dec::from_u64(716)));
         let f: Vec<f64> = secs.iter().map(Dec::to_f64).collect();
         assert_eq!(f, vec![25776.0, 71.6, 0.0716, 7.16e-08]);

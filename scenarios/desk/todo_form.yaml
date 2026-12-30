@@ -1,11 +1,11 @@
-# Form ToDo di Desk (FR-DESK-7, M5 S14; frappe/desk/form/load.py getdoc 39-90 -> get_docinfo -> add_seen (`_seen`,
-# ToDo track_seen) lewat commit sesudah respons, run_onload (ToDo tanpa onload); frappe/desk/form/save.py savedocs ->
-# todo.py ToDo.validate/on_update; timeline.md 7.2). user_limited (token API, has_permission ToDo lewat allocated_to)
-# membuka ToDo seed `kt5-todo-1` (assignment KT Timeline) dua kali (`_seen` sekali), get_docinfo QUERY seperti
-# `frm.sidebar.reload_docinfo`, Administrator membuka ToDo yang sama (`_seen` bertambah), user_limited membuat ToDo
-# baru lewat savedocs (form ToDo baru, tanpa referensi: Comment tidak dibuat) lalu menyimpannya Closed, user_perm
-# ditolak membuka ToDo milik orang lain (403), lalu ToDo baru dihapus pemiliknya. Menulis `_seen` seed ToDo, jadi
-# hanya OE atau jendela gerbang (desk/).
+# ToDo form in Desk (FR-DESK-7, M5 S14; frappe/desk/form/load.py getdoc 39-90 -> get_docinfo -> add_seen (`_seen`, ToDo
+# track_seen) through a commit after the response, run_onload (ToDo has no onload); frappe/desk/form/save.py savedocs ->
+# todo.py ToDo.validate/on_update; timeline.md 7.2). user_limited (API token, ToDo has_permission through allocated_to)
+# opens the seed ToDo `kt5-todo-1` (KT Timeline assignment) twice (`_seen` once), get_docinfo QUERY like
+# `frm.sidebar.reload_docinfo`, Administrator opens the same ToDo (`_seen` grows), user_limited creates a new ToDo
+# through savedocs (new ToDo form, no reference: no Comment is created) and then saves it as Closed, user_perm is
+# refused when opening another person's ToDo (403), then the new ToDo is deleted by its owner. It writes `_seen` of the
+# seed ToDo, so only OE or the gate window (desk/).
 name: desk/todo_form
 as: Administrator
 milestone: M5
@@ -14,7 +14,7 @@ headers:
   X-Frappe-CMD: ""
   X-Requested-With: XMLHttpRequest
 steps:
-  - name: getdoc ToDo kt5-todo-1 oleh user_limited (docinfo, _seen)
+  - name: getdoc ToDo kt5-todo-1 by user_limited (docinfo, _seen)
     request:
       method: GET
       path: /api/method/frappe.desk.form.load.getdoc
@@ -24,7 +24,7 @@ steps:
     db_check:
       - { table: tabToDo, where: "name = 'kt5-todo-1'", columns: [_seen, modified, modified_by], settle: 5000 }
 
-  - name: getdoc kedua oleh user_limited (_seen tidak berubah)
+  - name: second getdoc by user_limited (_seen does not change)
     request:
       method: GET
       path: /api/method/frappe.desk.form.load.getdoc
@@ -34,7 +34,7 @@ steps:
     db_check:
       - { table: tabToDo, where: "name = 'kt5-todo-1'", columns: [_seen], settle: 5000 }
 
-  - name: get_docinfo QUERY seperti Desk
+  - name: get_docinfo QUERY like Desk
     request:
       method: QUERY
       path: /api/method/frappe.desk.form.load.get_docinfo
@@ -42,7 +42,7 @@ steps:
       headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "sid=Guest" }
     expect_same: [status, body]
 
-  - name: getdoc oleh Administrator (_seen bertambah)
+  - name: getdoc by Administrator (_seen grows)
     request:
       method: GET
       path: /api/method/frappe.desk.form.load.getdoc
@@ -51,7 +51,7 @@ steps:
     db_check:
       - { table: tabToDo, where: "name = 'kt5-todo-1'", columns: [_seen], settle: 5000 }
 
-  - name: getdoc oleh user_perm ditolak (403)
+  - name: getdoc by user_perm rejected (403)
     request:
       method: GET
       path: /api/method/frappe.desk.form.load.getdoc
@@ -59,7 +59,7 @@ steps:
       headers: { Authorization: "token ktpermkey000001:ktpermsec000001", Cookie: "sid=Guest" }
     expect_same: [status, body.exc_type, body._server_messages]
 
-  - name: savedocs ToDo baru oleh user_limited
+  - name: savedocs new ToDo by user_limited
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -72,7 +72,7 @@ steps:
     db_check:
       - { table: tabToDo, where: "name = '${t}'", columns: [allocated_to, assigned_by, status, priority, description, owner] }
 
-  - name: savedocs ToDo Closed oleh pemiliknya
+  - name: savedocs ToDo Closed by its owner
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -84,7 +84,7 @@ steps:
     db_check:
       - { table: tabToDo, where: "name = '${t}'", columns: [status, modified_by] }
 
-  - name: hapus ToDo baru oleh pemiliknya
+  - name: delete the new ToDo by its owner
     request:
       method: POST
       path: /api/method/frappe.client.delete

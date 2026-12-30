@@ -1,32 +1,35 @@
-//! Antrean Redis (`KARAT_JOBS_BACKEND=redis`, M5-D9 b dan e; tahap S10): padanan antrean RQ yang dipakai
-//! `frappe.enqueue` (`utils/background_jobs.py:enqueue`, `get_queue`, `get_job`, `get_job_status`) beserta registri
-//! started/finished/failed RQ 2.6.1 (`rq/queue.py`, `rq/registry.py`), di atas skrip Lua mentah (`EVALSHA`, cadangan
-//! `SCRIPT LOAD` saat `NOSCRIPT`; crate `redis` workspace tanpa fitur `script`, jobs.md 7.1).
+//! The Redis queue (`KARAT_JOBS_BACKEND=redis`, M5-D9 b and e; stage S10): counterpart of the RQ queue used by
+//! `frappe.enqueue` (`utils/background_jobs.py:enqueue`, `get_queue`, `get_job`, `get_job_status`) together with the
+//! started/finished/failed registries of RQ 2.6.1 (`rq/queue.py`, `rq/registry.py`), on top of raw Lua scripts
+//! (`EVALSHA`, with `SCRIPT LOAD` as the fallback on `NOSCRIPT`; the workspace crate `redis` has no `script` feature,
+//! jobs.md 7.1).
 //!
-//! Model kunci (jobs.md 7.2), semuanya berprefiks DB site `<db>|karat:jobs:` (M2-D1) di Redis `redis_queue` site
-//! (dev/CI = Redis Karat 6320), sehingga `flush_karat_redis <db>` membersihkannya dan agen paralel terisolasi; kunci
-//! antrean termasuk pola persisten Karat (`karat_core::cache::KARAT_RESERVED_KEYS`), jadi `clear_cache` tidak
-//! menghapusnya (M5-D9 e):
+//! Key model (jobs.md 7.2), all prefixed with the site DB `<db>|karat:jobs:` (M2-D1) in the site's `redis_queue` Redis
+//! (dev/CI = the Karat Redis 6320), so that `flush_karat_redis <db>` clears them and parallel agents are isolated; the
+//! queue keys belong to Karat's persistent patterns (`karat_core::cache::KARAT_RESERVED_KEYS`), so `clear_cache` does
+//! not delete them (M5-D9 e):
 //!
-//! | Kunci | Tipe | Isi |
+//! | Key | Type | Content |
 //! | --- | --- | --- |
-//! | `q:<antrean>` | LIST | id job antre (RPUSH; `at_front` LPUSH; worker LPOP lewat `dequeue.lua`) |
+//! | `q:<queue>` | LIST | ids of queued jobs (RPUSH; `at_front` LPUSH; the worker LPOPs through `dequeue.lua`) |
 //! | `job:<id>` | HASH | `envelope` (JSON [`JobEnvelope`]), `status`, `queue`, `created_at`, `enqueued_at`, `started_at`, `ended_at` (ms epoch), `attempts`, `worker`, `lease_token`, `exc_info`, `result_ttl`, `failure_ttl` |
-//! | `started:<antrean>` | ZSET | id -> tenggat lease (ms epoch; visibility timeout, DEV-47) |
-//! | `finished:<antrean>`, `failed:<antrean>` | ZSET | id -> kedaluwarsa (ms epoch) |
-//! | `workers` + `worker:<nama>` | ZSET + HASH ber-TTL | registri worker (heartbeat; WARN `karat serve` M5-D9 g) |
+//! | `started:<queue>` | ZSET | id -> lease deadline (ms epoch; visibility timeout, DEV-47) |
+//! | `finished:<queue>`, `failed:<queue>` | ZSET | id -> expiry (ms epoch) |
+//! | `workers` + `worker:<name>` | ZSET + HASH with a TTL | the worker registry (heartbeat; WARN of `karat serve` M5-D9 g) |
 //!
-//! Klien ketat, bukan fail-open (beda dengan cache, DEV-24): Redis antrean yang tidak terjangkau menaikkan galat
-//! `redis.exceptions.ConnectionError` (`get_queue`/`enqueue_call` upstream), jadi request yang meng-enqueue gagal 500.
-//! `result_ttl`/`failure_ttl` (`conf.rq_results_ttl`/`conf.rq_job_failure_ttl`, `enqueue_call(failure_ttl=...,
-//! result_ttl=...)`) dibaca dari config site saat push dan disimpan di hash job (bukan di envelope; review G1 C8).
+//! A strict client, not fail-open (unlike the cache, DEV-24): an unreachable queue Redis raises the error
+//! `redis.exceptions.ConnectionError` (upstream `get_queue`/`enqueue_call`), so a request that enqueues fails with 500.
+//! `result_ttl`/`failure_ttl` (`conf.rq_results_ttl`/`conf.rq_job_failure_ttl`,
+//! `enqueue_call(failure_ttl=..., result_ttl=...)`) are read from the site config at push time and stored in the job
+//! hash (not in the envelope; review G1 C8).
 
 use karat_core::clock::Clock;
 use karat_core::jobs::{
-    EnqueueRequest, JobEnvelope, JobId, JobQueue, JobStatus, QueueName, RQ_FAILED_JOBS_LIMIT,
-    RQ_JOB_FAILURE_TTL, RQ_RESULTS_TTL, run_enqueue,
+    EnqueueRequest, JobEnvelope, JobId, JobQueue, JobStatus, JobView, QueueName,
+    RQ_FAILED_JOBS_LIMIT, RQ_JOB_FAILURE_TTL, RQ_RESULTS_TTL, WorkerInfo, run_enqueue,
 };
 use karat_core::{BoxFuture, Ctx, ExcType, FrappeError, FrappeResult, Site};
+use karat_http::pipeline::check_hook_app_installed;
 use karat_http::registry::{JobSpec, Registry};
 use redis::aio::{ConnectionManager, ConnectionManagerConfig};
 use serde_json::{Map, Value as Json};
@@ -34,21 +37,21 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-/// Bawaan `redis_queue` upstream (`config.py:_apply_common_env_overrides`; sama dengan
-/// `karat_core::config` dan penerbit realtime) bila config site tidak menyebutnya.
+/// Upstream's default `redis_queue` (`config.py:_apply_common_env_overrides`; same as
+/// `karat_core::config` and the realtime publisher) if the site config does not name one.
 pub const DEFAULT_REDIS_QUEUE: &str = "redis://127.0.0.1:11311";
-/// Batas waktu membuka koneksi ke Redis antrean (tambahan Karat; galat, bukan fail-open).
+/// The timeout for opening a connection to the queue Redis (a Karat addition; an error, not fail-open).
 pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(2);
-/// Batas waktu satu balasan Redis antrean.
+/// The timeout for one reply of the queue Redis.
 pub const RESPONSE_TIMEOUT: Duration = Duration::from_secs(5);
 
-/// Galat antrean Redis.
+/// An error of the Redis queue.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum JobsError {
-    /// Redis tidak terjangkau, koneksi putus, batas waktu, atau URL tidak sah (`redis.exceptions.ConnectionError`).
+    /// Redis is unreachable, the connection broke, a timeout, or an invalid URL (`redis.exceptions.ConnectionError`).
     #[error("redis.exceptions.ConnectionError: {0}")]
     Connection(String),
-    /// Balasan Redis/Lua di luar bentuk yang diharapkan, atau galat server lain.
+    /// A Redis/Lua reply that does not have the expected shape, or another server error.
     #[error("redis.exceptions.ResponseError: {0}")]
     Response(String),
 }
@@ -67,7 +70,7 @@ fn redis_error(e: &redis::RedisError) -> JobsError {
     }
 }
 
-/// Skrip Lua mentah (`crates/karat-jobs/src/lua/*.lua`).
+/// A raw Lua script (`crates/karat-jobs/src/lua/*.lua`).
 #[derive(Debug, Clone, Copy)]
 pub struct Script {
     pub name: &'static str,
@@ -102,9 +105,13 @@ pub const TRUNCATE: Script = Script {
     name: "truncate",
     src: include_str!("lua/truncate.lua"),
 };
+pub const STOP: Script = Script {
+    name: "stop",
+    src: include_str!("lua/stop.lua"),
+};
 
-/// Klien Redis antrean satu URL: satu `ConnectionManager` (dibuat malas di dalam runtime tokio) dan sha skrip yang
-/// sudah dimuat.
+/// The queue Redis client of one URL: one `ConnectionManager` (created lazily inside the tokio runtime) and the shas of
+/// the scripts that have been loaded.
 pub struct JobsRedis {
     url: String,
     manager: Result<ConnectionManager, String>,
@@ -119,7 +126,7 @@ impl std::fmt::Debug for JobsRedis {
     }
 }
 
-/// URL tanpa kredensial untuk log dan pesan galat.
+/// The URL without credentials, for logs and error messages.
 fn redact(url: &str) -> String {
     match (url.find("://"), url.rfind('@')) {
         (Some(scheme), Some(at)) if at > scheme + 3 => {
@@ -130,7 +137,7 @@ fn redact(url: &str) -> String {
 }
 
 impl JobsRedis {
-    /// Wajib dipanggil di dalam runtime tokio (`ConnectionManager` memasang task latar).
+    /// Must be called inside a tokio runtime (`ConnectionManager` spawns a background task).
     fn new(url: &str) -> Self {
         let manager = redis::Client::open(url)
             .and_then(|client| {
@@ -152,17 +159,26 @@ impl JobsRedis {
         self.manager
             .as_ref()
             .cloned()
-            .map_err(|e| JobsError::Connection(format!("redis_queue {} tidak sah: {e}", self.url)))
+            .map_err(|e| JobsError::Connection(format!("invalid redis_queue {}: {e}", self.url)))
     }
 
-    /// Satu perintah Redis.
+    /// One Redis command.
     pub async fn query<T: redis::FromRedisValue>(&self, cmd: &redis::Cmd) -> Result<T, JobsError> {
         let mut c = self.conn()?;
         cmd.query_async(&mut c).await.map_err(|e| {
             let err = redis_error(&e);
-            tracing::debug!(url = %self.url, error = %err, "perintah Redis antrean gagal");
+            tracing::debug!(url = %self.url, error = %err, "Redis queue command failed");
             err
         })
+    }
+
+    /// The replies of the commands of `pipe`, in one round trip.
+    async fn pipeline<T: redis::FromRedisValue>(
+        &self,
+        pipe: &redis::Pipeline,
+    ) -> Result<T, JobsError> {
+        let mut c = self.conn()?;
+        pipe.query_async(&mut c).await.map_err(|e| redis_error(&e))
     }
 
     fn cached_sha(&self, name: &'static str) -> Option<String> {
@@ -184,9 +200,9 @@ impl JobsRedis {
         Ok(sha)
     }
 
-    /// `EVALSHA <sha> 0 ARGV...`; sha dimuat lewat `SCRIPT LOAD` saat pertama dan dimuat ulang sekali bila Redis
-    /// menjawab `NOSCRIPT` (Redis restart, `SCRIPT FLUSH`). Skrip membangun kunci dari prefix di ARGV (Redis tunggal,
-    /// bukan cluster).
+    /// `EVALSHA <sha> 0 ARGV...`; the sha is loaded through `SCRIPT LOAD` the first time and loaded again once if Redis
+    /// answers `NOSCRIPT` (Redis restart, `SCRIPT FLUSH`). The script builds its keys from the prefix in ARGV (a single
+    /// Redis, not a cluster).
     pub async fn eval(&self, script: &Script, args: &[String]) -> Result<redis::Value, JobsError> {
         let mut sha = match self.cached_sha(script.name) {
             Some(s) => s,
@@ -207,7 +223,7 @@ impl JobsRedis {
                 Err(e) => {
                     return Err(match redis_error(&e) {
                         JobsError::Response(m) => {
-                            JobsError::Response(format!("skrip {}: {m}", script.name))
+                            JobsError::Response(format!("script {}: {m}", script.name))
                         }
                         other => other,
                     });
@@ -215,13 +231,13 @@ impl JobsRedis {
             }
         }
         Err(JobsError::Response(format!(
-            "skrip {}: NOSCRIPT berulang",
+            "script {}: repeated NOSCRIPT",
             script.name
         )))
     }
 }
 
-/// Klien per URL `redis_queue` per proses (dibuat saat pertama dipakai, di dalam runtime tokio).
+/// One client per `redis_queue` URL per process (created at first use, inside the tokio runtime).
 #[derive(Debug, Default)]
 pub struct RedisClients {
     map: Mutex<HashMap<String, Arc<JobsRedis>>>,
@@ -238,7 +254,7 @@ impl RedisClients {
     }
 }
 
-/// `redis_queue` config site (bawaan upstream bila tidak ada).
+/// `redis_queue` of the site config (the upstream default if absent).
 pub fn redis_queue_url(site: &Site) -> &str {
     site.config
         .str("redis_queue")
@@ -246,23 +262,23 @@ pub fn redis_queue_url(site: &Site) -> &str {
         .unwrap_or(DEFAULT_REDIS_QUEUE)
 }
 
-/// Prefix kunci antrean DB `db` (`<db>|karat:jobs:`).
+/// The prefix of the queue keys of the DB `db` (`<db>|karat:jobs:`).
 pub fn prefix(db: &str) -> String {
     format!("{db}|karat:jobs:")
 }
 
-/// Semua nama antrean (ARGV skrip yang menyapu registri).
+/// All queue names (ARGV of the scripts that sweep the registries).
 fn queue_names() -> impl Iterator<Item = String> {
     QueueName::ALL.iter().map(|q| q.as_str().to_owned())
 }
 
-/// Milidetik epoch dari jam Karat (D-2: satu sumber waktu).
+/// Epoch milliseconds from the Karat clock (D-2: one source of time).
 pub fn now_ms(clock: &dyn Clock) -> u64 {
     let ms = clock.now_utc().unix_timestamp_nanos() / 1_000_000;
     u64::try_from(ms).unwrap_or(0)
 }
 
-/// `cint(conf.<key>) or bawaan` untuk TTL registri (`enqueue`: `frappe.conf.rq_job_failure_ttl or
+/// `cint(conf.<key>) or default` for the registry TTLs (`enqueue`: `frappe.conf.rq_job_failure_ttl or
 /// RQ_JOB_FAILURE_TTL`, `frappe.conf.rq_results_ttl or RQ_RESULTS_TTL`).
 fn conf_ttl(site: &Site, key: &str, default: u64) -> i64 {
     match site.config.int(key) {
@@ -271,25 +287,42 @@ fn conf_ttl(site: &Site, key: &str, default: u64) -> i64 {
     }
 }
 
-/// Job yang diambil worker ([`SiteQueue::dequeue`]).
+/// A job that a worker took ([`SiteQueue::dequeue`]).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Dequeued {
     pub env: JobEnvelope,
     pub queue: QueueName,
-    /// Percobaan ke berapa (1 = pertama; naik setiap diambil ulang sesudah lease kedaluwarsa).
+    /// The number of the attempt (1 = first; goes up every time it is taken again after its lease expired).
     pub attempts: u64,
 }
 
-/// Hasil [`SiteQueue::reap`].
+/// The result of [`SiteQueue::reap`].
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Reaped {
-    /// Job yang diantre ulang (lease kedaluwarsa, percobaan < batas).
+    /// Jobs that were queued again (lease expired, attempts < limit).
     pub requeued: Vec<JobId>,
-    /// Job yang menjadi `failed` "AbandonedJobError" (DEV-47): id dan envelope (untuk Error Log).
+    /// Jobs that became `failed` "AbandonedJobError" (DEV-47): id and envelope (for the Error Log).
     pub abandoned: Vec<(JobId, Option<JobEnvelope>)>,
 }
 
-/// Isi hash job (untuk uji, `karat worker`, dan DocType RQ Job M7).
+/// The result of [`SiteQueue::heartbeat`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Lease {
+    /// Extended.
+    Held,
+    /// Taken by the reaper, or the job was enqueued again or deleted.
+    Lost,
+    /// A user stopped the job ([`SiteQueue::stop`]).
+    Stopped,
+}
+
+/// The `exc_info` of a stopped job (RQ `Worker.handle_work_horse_exit`).
+pub const STOPPED_EXC_INFO: &str = "Job stopped by user, work-horse terminated.";
+
+/// Jobs read per round trip by [`SiteQueue::fetch`].
+const FETCH_CHUNK: usize = 200;
+
+/// The content of a job hash (for tests and `karat worker`).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct JobRecord {
     pub status: Option<JobStatus>,
@@ -300,11 +333,11 @@ pub struct JobRecord {
     pub lease_token: Option<String>,
 }
 
-/// `exc_info` job yang ditinggalkan (DEV-47; padanan teks RQ "Moved to FailedJobRegistry, due to
+/// The `exc_info` of an abandoned job (DEV-47; counterpart of RQ's text "Moved to FailedJobRegistry, due to
 /// AbandonedJobError").
 pub const ABANDONED_EXC_INFO: &str = "Moved to FailedJobRegistry, due to AbandonedJobError";
 
-/// Antrean satu DB site: klien Redis antrean dan prefix kuncinya. Semua operasi atomik lewat skrip Lua.
+/// The queue of one site DB: the queue Redis client and its key prefix. All operations are atomic through Lua scripts.
 #[derive(Debug, Clone)]
 pub struct SiteQueue {
     pub redis: Arc<JobsRedis>,
@@ -328,11 +361,11 @@ fn as_int(v: &redis::Value) -> Option<i64> {
 }
 
 fn bad_reply(what: &str, v: &redis::Value) -> JobsError {
-    JobsError::Response(format!("balasan {what} tak terduga: {v:?}"))
+    JobsError::Response(format!("unexpected {what} reply: {v:?}"))
 }
 
 fn parse_env(raw: &str) -> Result<JobEnvelope, JobsError> {
-    serde_json::from_str(raw).map_err(|e| JobsError::Response(format!("envelope job rusak: {e}")))
+    serde_json::from_str(raw).map_err(|e| JobsError::Response(format!("broken job envelope: {e}")))
 }
 
 impl SiteQueue {
@@ -347,7 +380,8 @@ impl SiteQueue {
         format!("{}{rest}", self.prefix)
     }
 
-    /// Dorong `env` (`enqueue.lua`): hash ditimpa, status `queued`, id ke antrean. Mengembalikan panjang antrean.
+    /// Push `env` (`enqueue.lua`): the hash is overwritten, status `queued`, the id goes into the queue. Returns the
+    /// queue length.
     pub async fn push(
         &self,
         env: &JobEnvelope,
@@ -356,7 +390,7 @@ impl SiteQueue {
         failure_ttl: i64,
     ) -> Result<u64, JobsError> {
         let raw = serde_json::to_string(env)
-            .map_err(|e| JobsError::Response(format!("envelope job tidak terserialisasi: {e}")))?;
+            .map_err(|e| JobsError::Response(format!("job envelope cannot be serialized: {e}")))?;
         let mut args = vec![
             self.prefix.clone(),
             env.id.0.clone(),
@@ -374,7 +408,8 @@ impl SiteQueue {
             .ok_or_else(|| bad_reply("enqueue", &v))
     }
 
-    /// Status job (`get_job_status`): `None` bila hash tidak ada (`NoSuchJobError`, juga sesudah `result_ttl`).
+    /// The job status (`get_job_status`): `None` if the hash does not exist (`NoSuchJobError`, also after
+    /// `result_ttl`).
     pub async fn status(&self, id: &JobId) -> Result<Option<JobStatus>, JobsError> {
         let mut c = redis::cmd("HGET");
         c.arg(self.key(&format!("job:{id}"))).arg("status");
@@ -382,7 +417,7 @@ impl SiteQueue {
         Ok(s.as_deref().and_then(JobStatus::parse))
     }
 
-    /// Seluruh isi hash job.
+    /// The whole content of the job hash.
     pub async fn record(&self, id: &JobId) -> Result<JobRecord, JobsError> {
         let mut c = redis::cmd("HGETALL");
         c.arg(self.key(&format!("job:{id}")));
@@ -408,32 +443,118 @@ impl SiteQueue {
         self.redis.eval(&DELETE, &args).await.map(|_| ())
     }
 
-    /// `q.count` (`LLEN q:<antrean>`, termasuk id ganda seperti RQ).
+    /// `q.count` (`LLEN q:<queue>`, including duplicate ids, like RQ).
     pub async fn len(&self, queue: QueueName) -> Result<u64, JobsError> {
         let mut c = redis::cmd("LLEN");
         c.arg(self.key(&format!("q:{queue}")));
         self.redis.query(&c).await
     }
 
-    /// Isi antrean `queue` dari depan (uji `at_front`).
+    /// The content of the queue `queue` from the front (`at_front` tests).
     pub async fn ids(&self, queue: QueueName) -> Result<Vec<String>, JobsError> {
         let mut c = redis::cmd("LRANGE");
         c.arg(self.key(&format!("q:{queue}"))).arg(0).arg(-1);
         self.redis.query(&c).await
     }
 
-    /// Id job di registri started `queue` (`ZRANGE started:<antrean>`, urut tenggat lease): padanan
-    /// `StartedJobRegistry.get_job_ids()` RQ dan job yang sedang dijalankan worker antrean itu
-    /// (`utils/background_jobs.py:get_running_jobs_in_queue`, dipakai `get_jobs`). Kunci ini di bawah `karat:jobs:*`
-    /// (pola persisten), jadi tidak terhapus `clear_cache` (G4C-1, K-M5-76 b). Id basi (lease habis, belum diambil
-    /// `reap`) ikut; pemanggil memeriksa status hash job.
+    /// The job ids in the started registry of `queue` (`ZRANGE started:<queue>`, ordered by lease deadline):
+    /// counterpart of RQ's `StartedJobRegistry.get_job_ids()` and of the jobs that the workers of that queue are
+    /// running (`utils/background_jobs.py:get_running_jobs_in_queue`, used by `get_jobs`). This key is under
+    /// `karat:jobs:*` (a persistent pattern), so `clear_cache` does not delete it (G4C-1, K-M5-76 b). Stale ids (lease
+    /// expired, not yet taken by `reap`) are included; the caller checks the status in the job hash.
     pub async fn started_ids(&self, queue: QueueName) -> Result<Vec<String>, JobsError> {
         let mut c = redis::cmd("ZRANGE");
         c.arg(self.key(&format!("started:{queue}"))).arg(0).arg(-1);
         self.redis.query(&c).await
     }
 
-    /// Job antre ditambah job yang sedang berjalan (semua antrean): padanan probe `karat_jobs_idle` harness.
+    /// `fetch_job_ids(queue, status)` (`core/doctype/rq_job/rq_job.py`). Karat has no deferred, scheduled, or canceled
+    /// jobs; a stopped job is in the failed registry.
+    pub async fn registry_ids(
+        &self,
+        queue: QueueName,
+        status: JobStatus,
+    ) -> Result<Vec<String>, JobsError> {
+        match status {
+            JobStatus::Queued => self.ids(queue).await,
+            JobStatus::Started => self.started_ids(queue).await,
+            JobStatus::Finished | JobStatus::Failed => {
+                let mut c = redis::cmd("ZRANGE");
+                c.arg(self.key(&format!("{}:{queue}", status.as_str())))
+                    .arg(0)
+                    .arg(-1);
+                self.redis.query(&c).await
+            }
+            _ => Ok(Vec::new()),
+        }
+    }
+
+    /// `Job.fetch_many(ids)`: in the order of `ids`, without the jobs that no longer exist.
+    pub async fn fetch(&self, ids: &[JobId]) -> Result<Vec<JobView>, JobsError> {
+        let mut out = Vec::with_capacity(ids.len());
+        for chunk in ids.chunks(FETCH_CHUNK) {
+            let mut pipe = redis::pipe();
+            for id in chunk {
+                pipe.cmd("HMGET").arg(self.key(&format!("job:{id}"))).arg(&[
+                    "envelope",
+                    "status",
+                    "created_at",
+                    "started_at",
+                    "ended_at",
+                    "exc_info",
+                ]);
+            }
+            let rows: Vec<Vec<Option<String>>> = self.redis.pipeline(&pipe).await?;
+            for row in rows {
+                let [env, status, created, started, ended, exc_info] =
+                    <[Option<String>; 6]>::try_from(row)
+                        .map_err(|_| JobsError::Response("HMGET: unexpected length".into()))?;
+                let (Some(env), Some(status)) = (env, status.as_deref().and_then(JobStatus::parse))
+                else {
+                    continue;
+                };
+                let ms = |v: Option<String>| v.and_then(|v| v.parse::<u64>().ok());
+                out.push(JobView {
+                    envelope: parse_env(&env)?,
+                    status,
+                    created_ms: ms(created).unwrap_or(0),
+                    started_ms: ms(started),
+                    ended_ms: ms(ended),
+                    exc_info,
+                });
+            }
+        }
+        Ok(out)
+    }
+
+    /// End a running job at a user's request (`stop.lua`). `false` if it is not running.
+    pub async fn stop(&self, id: &JobId, now_ms: u64) -> Result<bool, JobsError> {
+        let args = [
+            self.prefix.clone(),
+            id.0.clone(),
+            now_ms.to_string(),
+            STOPPED_EXC_INFO.to_owned(),
+        ];
+        let v = self.redis.eval(&STOP, &args).await?;
+        Ok(as_int(&v) == Some(1))
+    }
+
+    /// Jobs whose lease is still valid at `now_ms`, in all queues. A worker that died leaves its ids behind until
+    /// `reap`, which treats a deadline <= now as expired (`reap.lua`).
+    pub async fn running(&self, now_ms: u64) -> Result<u64, JobsError> {
+        let mut n = 0u64;
+        for q in QueueName::ALL {
+            let mut c = redis::cmd("ZCOUNT");
+            c.arg(self.key(&format!("started:{q}")))
+                .arg(format!("({now_ms}"))
+                .arg("+inf");
+            let running: u64 = self.redis.query(&c).await?;
+            n += running;
+        }
+        Ok(n)
+    }
+
+    /// Queued jobs plus running jobs (all queues): counterpart of the harness probe `karat_jobs_idle`.
     pub async fn pending(&self) -> Result<u64, JobsError> {
         let mut n = 0u64;
         for q in QueueName::ALL {
@@ -446,7 +567,7 @@ impl SiteQueue {
         Ok(n)
     }
 
-    /// Ambil job berikutnya dari `queues` (urutan = prioritas) dan pegang lease `lease_ms` dengan `token`
+    /// Take the next job from `queues` (order = priority) and hold a lease of `lease_ms` with `token`
     /// (`dequeue.lua`).
     pub async fn dequeue(
         &self,
@@ -484,7 +605,7 @@ impl SiteQueue {
         }))
     }
 
-    /// Perpanjang lease (`heartbeat.lua`); `false` bila token sudah bukan milik pemanggil.
+    /// Extend the lease (`heartbeat.lua`).
     pub async fn heartbeat(
         &self,
         id: &JobId,
@@ -492,7 +613,7 @@ impl SiteQueue {
         token: &str,
         now_ms: u64,
         lease_ms: u64,
-    ) -> Result<bool, JobsError> {
+    ) -> Result<Lease, JobsError> {
         let args = [
             self.prefix.clone(),
             id.0.clone(),
@@ -502,11 +623,16 @@ impl SiteQueue {
             lease_ms.to_string(),
         ];
         let v = self.redis.eval(&HEARTBEAT, &args).await?;
-        Ok(as_int(&v) == Some(1))
+        match as_int(&v) {
+            Some(1) => Ok(Lease::Held),
+            Some(2) => Ok(Lease::Stopped),
+            Some(0) => Ok(Lease::Lost),
+            _ => Err(bad_reply("heartbeat", &v)),
+        }
     }
 
-    /// Akhiri job bertoken (`finish.lua`): `ok` -> `finished` (TTL `result_ttl`), selain itu `failed` (TTL
-    /// `failure_ttl`, `exc_info`). `false` bila token basi (tidak ada yang diubah).
+    /// End a job that has a token (`finish.lua`): `ok` -> `finished` (TTL `result_ttl`), otherwise `failed` (TTL
+    /// `failure_ttl`, `exc_info`). `false` if the token is stale (nothing is changed).
     pub async fn finish(
         &self,
         id: &JobId,
@@ -532,8 +658,8 @@ impl SiteQueue {
         Ok(as_int(&v) == Some(1))
     }
 
-    /// `truncate_failed_registry` (`truncate.lua`) dengan `limit` = `conf.rq_failed_jobs_limit or 1000`; entri
-    /// registri gagal yang kedaluwarsa per `now_ms` dibersihkan lebih dulu (`get_job_ids(cleanup=True)` RQ).
+    /// `truncate_failed_registry` (`truncate.lua`) with `limit` = `conf.rq_failed_jobs_limit or 1000`; entries of the
+    /// failed registry that have expired at `now_ms` are cleaned up first (RQ's `get_job_ids(cleanup=True)`).
     pub async fn truncate_failed(&self, limit: u64, now_ms: u64) -> Result<u64, JobsError> {
         let from = limit.saturating_sub(1);
         let mut args = vec![self.prefix.clone(), from.to_string(), now_ms.to_string()];
@@ -544,7 +670,7 @@ impl SiteQueue {
             .ok_or_else(|| bad_reply("truncate", &v))
     }
 
-    /// Job dengan lease kedaluwarsa (`reap.lua`, DEV-47): antre ulang sampai `max_attempts`, lalu `failed`.
+    /// Jobs with an expired lease (`reap.lua`, DEV-47): queued again up to `max_attempts`, then `failed`.
     pub async fn reap(&self, now_ms: u64, max_attempts: u64) -> Result<Reaped, JobsError> {
         let mut args = vec![
             self.prefix.clone(),
@@ -582,7 +708,8 @@ impl SiteQueue {
         Ok(out)
     }
 
-    /// Catat heartbeat worker `name` (ZSET `workers` skor ms epoch, HASH `worker:<name>` ber-TTL `ttl_secs`).
+    /// Record a heartbeat of the worker `name` (ZSET `workers` with an ms epoch score, HASH `worker:<name>` with TTL
+    /// `ttl_secs`).
     pub async fn worker_heartbeat(
         &self,
         name: &str,
@@ -593,7 +720,8 @@ impl SiteQueue {
         let mut c = redis::cmd("ZADD");
         c.arg(self.key("workers")).arg(now_ms).arg(name);
         self.redis.query::<i64>(&c).await?;
-        // Anggota yang tidak berdenyut 1 jam dibuang (registri worker RQ dibersihkan saat worker berhenti/TTL).
+        // Members without a heartbeat for 1 hour are dropped (RQ cleans its worker registry when a worker stops/by
+        // TTL).
         let mut c = redis::cmd("ZREMRANGEBYSCORE");
         c.arg(self.key("workers"))
             .arg("-inf")
@@ -613,7 +741,7 @@ impl SiteQueue {
         self.redis.query::<i64>(&c).await.map(|_| ())
     }
 
-    /// Worker `name` berhenti: keluarkan dari registri.
+    /// The worker `name` stops: remove it from the registry.
     pub async fn worker_gone(&self, name: &str) -> Result<(), JobsError> {
         let mut c = redis::cmd("ZREM");
         c.arg(self.key("workers")).arg(name);
@@ -623,25 +751,111 @@ impl SiteQueue {
         self.redis.query::<i64>(&c).await.map(|_| ())
     }
 
-    /// Ada worker yang berdenyut sejak `since_ms`.
-    pub async fn worker_seen_since(&self, since_ms: u64) -> Result<bool, JobsError> {
+    /// The workers whose hash is still alive (heartbeat TTL), ordered by name.
+    pub async fn workers(&self, now_ms: u64) -> Result<Vec<WorkerInfo>, JobsError> {
+        let mut c = redis::cmd("ZRANGE");
+        c.arg(self.key("workers")).arg(0).arg(-1);
+        let mut names: Vec<String> = self.redis.query(&c).await?;
+        names.sort();
+        let running = self.running_by_worker().await?;
+        let mut out = Vec::with_capacity(names.len());
+        for name in names {
+            let mut c = redis::cmd("HGETALL");
+            c.arg(self.key(&format!("worker:{name}")));
+            let m: HashMap<String, String> = self.redis.query(&c).await?;
+            if !m.is_empty() {
+                let current = running.get(&name).cloned();
+                let mut info = worker_info(name, &m, now_ms);
+                info.busy |= current.is_some();
+                info.current_job = current;
+                out.push(info);
+            }
+        }
+        Ok(out)
+    }
+
+    /// The oldest running job of this site per worker name.
+    async fn running_by_worker(&self) -> Result<HashMap<String, JobId>, JobsError> {
+        let mut ids = Vec::new();
+        for q in QueueName::ALL {
+            ids.extend(self.started_ids(q).await?);
+        }
+        let mut oldest: HashMap<String, (u64, JobId)> = HashMap::new();
+        for chunk in ids.chunks(FETCH_CHUNK) {
+            let mut pipe = redis::pipe();
+            for id in chunk {
+                pipe.cmd("HMGET")
+                    .arg(self.key(&format!("job:{id}")))
+                    .arg(&["worker", "started_at"]);
+            }
+            let rows: Vec<(Option<String>, Option<u64>)> = self.redis.pipeline(&pipe).await?;
+            for (id, (worker, started)) in chunk.iter().zip(rows) {
+                let (Some(worker), Some(started)) = (worker, started) else {
+                    continue;
+                };
+                let entry = oldest
+                    .entry(worker)
+                    .or_insert_with(|| (started, JobId(id.clone())));
+                if started < entry.0 {
+                    *entry = (started, JobId(id.clone()));
+                }
+            }
+        }
+        Ok(oldest.into_iter().map(|(w, (_, id))| (w, id)).collect())
+    }
+
+    /// The number of workers with a heartbeat since `since_ms`.
+    pub async fn workers_seen_since(&self, since_ms: u64) -> Result<u64, JobsError> {
         let mut c = redis::cmd("ZCOUNT");
         c.arg(self.key("workers")).arg(since_ms).arg("+inf");
-        let n: u64 = self.redis.query(&c).await?;
-        Ok(n > 0)
+        self.redis.query(&c).await
+    }
+
+    /// There is a worker with a heartbeat since `since_ms`.
+    pub async fn worker_seen_since(&self, since_ms: u64) -> Result<bool, JobsError> {
+        Ok(self.workers_seen_since(since_ms).await? > 0)
     }
 }
 
-/// Hasil eksekusi job untuk [`SiteQueue::finish`].
+/// The content of the hash `worker:<name>` as [`WorkerInfo`]. One Karat worker runs up to `concurrency` jobs at a time,
+/// so its working time is divided by its age times `concurrency` (one job at a time in RQ, `compute_utilization`).
+fn worker_info(name: String, m: &HashMap<String, String>, now_ms: u64) -> WorkerInfo {
+    let num = |k: &str| m.get(k).and_then(|v| v.parse::<u64>().ok()).unwrap_or(0);
+    let age = match num("birth_ms") {
+        0 => 0,
+        birth => now_ms.saturating_sub(birth),
+    };
+    let capacity = age.saturating_mul(num("concurrency").max(1));
+    let utilization = if capacity == 0 {
+        0.0
+    } else {
+        num("busy_ms") as f64 / capacity as f64 * 100.0
+    };
+    WorkerInfo {
+        name,
+        queues: m.get("queues").cloned().unwrap_or_default(),
+        failed_jobs: num("failed"),
+        utilization,
+        pid: num("pid"),
+        birth_ms: num("birth_ms"),
+        seen_ms: num("seen_ms"),
+        finished_jobs: num("finished"),
+        busy_ms: num("busy_ms"),
+        busy: num("running") > 0,
+        current_job: None,
+    }
+}
+
+/// The result of a job execution for [`SiteQueue::finish`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Outcome {
     Finished,
-    /// `exc_info` (teks galat gaya Karat, DEV-37).
+    /// `exc_info` (Karat-style error text, DEV-37).
     Failed(String),
 }
 
-/// Antrean Redis (lihat dokumen modul). Satu instans per proses, dipasang komposisi lewat `Registry::job_queue`
-/// ([`crate::install`]).
+/// The Redis queue (see the module docs). One instance per process, installed by the composition through
+/// `Registry::job_queue` ([`crate::install`]).
 pub struct RedisJobQueue {
     specs: HashMap<String, Arc<JobSpec>>,
     site_count: usize,
@@ -658,13 +872,13 @@ impl std::fmt::Debug for RedisJobQueue {
 }
 
 impl RedisJobQueue {
-    /// Antrean dengan salinan job terdaftar di `reg` (untuk `now=True`/`call_now`) dan `site_count` (`_site_count`,
-    /// batas `_check_queue_size`).
+    /// A queue with a copy of the jobs registered in `reg` (for `now=True`/`call_now`) and `site_count` (`_site_count`,
+    /// the `_check_queue_size` limit).
     pub fn from_registry(reg: &Registry, site_count: usize) -> Self {
         Self::with_clock(reg, site_count, Arc::new(karat_core::clock::SystemClock))
     }
 
-    /// [`RedisJobQueue::from_registry`] dengan jam tertentu (uji).
+    /// [`RedisJobQueue::from_registry`] with a given clock (tests).
     pub fn with_clock(reg: &Registry, site_count: usize, clock: Arc<dyn Clock>) -> Self {
         Self {
             specs: reg.jobs().map(|s| (s.method.clone(), s.clone())).collect(),
@@ -674,7 +888,7 @@ impl RedisJobQueue {
         }
     }
 
-    /// Antrean DB `site` di Redis `redis_queue`-nya.
+    /// The queue of the DB of `site` in its `redis_queue` Redis.
     pub fn site_queue(&self, site: &Site) -> SiteQueue {
         SiteQueue::new(
             self.clients.get(redis_queue_url(site)),
@@ -688,7 +902,7 @@ impl RedisJobQueue {
         let failure_ttl = conf_ttl(site, "rq_job_failure_ttl", RQ_JOB_FAILURE_TTL);
         q.push(&env, now_ms(self.clock.as_ref()), result_ttl, failure_ttl)
             .await?;
-        tracing::debug!(job_id = %env.id, method = %env.method, queue = %env.queue, "job didorong ke antrean Redis");
+        tracing::debug!(job_id = %env.id, method = %env.method, queue = %env.queue, "job pushed to the Redis queue");
         Ok(())
     }
 }
@@ -701,21 +915,21 @@ pub fn failed_jobs_limit(site: &Site) -> u64 {
     }
 }
 
-/// `frappe.get_attr(method)` untuk method yang tidak didaftarkan lewat `Registry::job`.
+/// `frappe.get_attr(method)` for a method that was not registered through `Registry::job`.
 pub fn unknown_job(method: &str) -> FrappeError {
     FrappeError::new(
         ExcType::ImportError,
-        format!("Karat: job {method} tidak terdaftar (Registry::job)"),
+        format!("Karat: job {method} is not registered (Registry::job)"),
     )
 }
 
-/// DocType yang izin bacanya membuka tombol `primary_action` `QueueOverloaded`.
+/// The DocType whose read permission enables the `primary_action` button of `QueueOverloaded`.
 const SYSTEM_HEALTH_REPORT: &str = "System Health Report";
-/// Judul pesan `_check_queue_size` (`title=_("Queue Overloaded")`).
+/// The message title of `_check_queue_size` (`title=_("Queue Overloaded")`).
 const QUEUE_OVERLOADED_TITLE: &str = "Queue Overloaded";
 
-/// `primary_action` `utils/background_jobs.py:_check_queue_size` (803-807): tombol "Monitor System Health" yang
-/// membuka form System Health Report.
+/// The `primary_action` of `utils/background_jobs.py:_check_queue_size` (803-807): the button "Monitor System Health"
+/// that opens the System Health Report form.
 pub fn monitor_system_health_action() -> Json {
     serde_json::json!({
         "label": "Monitor System Health",
@@ -724,11 +938,12 @@ pub fn monitor_system_health_action() -> Json {
     })
 }
 
-/// `frappe.has_permission("System Health Report")` (ptype `read`, tanpa dokumen, tanpa throw) untuk user `ctx`,
-/// lewat `PermBridge::check_doctype_permission` (`karat-perm`). Efek samping jembatan pada `message_log`,
-/// `flags.disable_traceback`, dan `flags.error_message` dibuang, karena `has_permission(throw=False)` upstream tidak
-/// menulis apa pun (`print_logs=False`). Jembatan memakai `ignore_share_permissions=True`; DocShare atas Single System
-/// Health Report tidak dibuat Desk, jadi hasilnya sama. Tanpa jembatan (uji tanpa `karat-perm`): `false`.
+/// `frappe.has_permission("System Health Report")` (ptype `read`, without a document, without throw) for the user of
+/// `ctx`, through `PermBridge::check_doctype_permission` (`karat-perm`). The side effects of the bridge on
+/// `message_log`, `flags.disable_traceback`, and `flags.error_message` are discarded, because upstream's
+/// `has_permission(throw=False)` does not write anything (`print_logs=False`). The bridge uses
+/// `ignore_share_permissions=True`; Desk does not create a DocShare on the Single System Health Report, so the result
+/// is the same. Without the bridge (tests without `karat-perm`): `false`.
 async fn can_read_system_health_report(ctx: &mut Ctx) -> bool {
     let Some(perm) = karat_http::bridge::perm_bridge(ctx) else {
         return false;
@@ -746,10 +961,11 @@ async fn can_read_system_health_report(ctx: &mut Ctx) -> bool {
     ok
 }
 
-/// `frappe.enqueue` antrean Redis: [`run_enqueue`] (langkah 1-13), lalu `primary_action` pesan `QueueOverloaded`
-/// (`_check_queue_size`: `primary_action=primary_action if frappe.has_permission("System Health Report") else None`;
-/// review G1 bagian 4.4 S10, K-M5-22). `run_enqueue` (karat-core) tidak punya jalur ke `karat-perm`, jadi tombolnya
-/// dipasang di sini pada pesan yang baru didorong `throw`; `mute_messages` = tanpa pesan, tidak ada yang dipasang.
+/// `frappe.enqueue` of the Redis queue: [`run_enqueue`] (steps 1-13), then the `primary_action` of the
+/// `QueueOverloaded` message (`_check_queue_size`:
+/// `primary_action=primary_action if frappe.has_permission("System Health Report") else None`; review G1 section 4.4
+/// S10, K-M5-22). `run_enqueue` (karat-core) has no path to `karat-perm`, so the button is attached here to the message
+/// that `throw` just pushed; `mute_messages` = no message, nothing is attached.
 async fn enqueue_redis(
     q: &RedisJobQueue,
     ctx: &mut Ctx,
@@ -783,8 +999,8 @@ impl JobQueue for RedisJobQueue {
         Box::pin(enqueue_redis(self, ctx, req))
     }
 
-    /// `enqueue_call` tanpa cek ulang (langsung dari `run_enqueue`, atau `enqueue_after_commit` sesudah commit):
-    /// `job_id` sama menimpa hash dan didorong lagi (V1, RQ `push_job_id`).
+    /// `enqueue_call` without another check (directly from `run_enqueue`, or `enqueue_after_commit` after the commit):
+    /// the same `job_id` overwrites the hash and is pushed again (V1, RQ `push_job_id`).
     fn push<'a>(&'a self, site: &'a Site, env: JobEnvelope) -> BoxFuture<'a, FrappeResult<()>> {
         Box::pin(self.push_env(site, env))
     }
@@ -801,17 +1017,63 @@ impl JobQueue for RedisJobQueue {
         Box::pin(async move { Ok(self.site_queue(&ctx.site).delete(id).await?) })
     }
 
-    /// `q.count` antrean site ini (upstream: antrean RQ dibagi semua site bench; batas `_check_queue_size` sudah
-    /// ditambah 50 per site, jadi hitungan per site paling banyak sama ketatnya; jobs.md 6.2 butir 15).
+    /// `q.count` of this site's queue (upstream: the RQ queue is shared by all sites of the bench; the
+    /// `_check_queue_size` limit is already raised by 50 per site, so a count per site is at most as strict; jobs.md
+    /// 6.2 item 15).
     fn queue_len<'a>(&'a self, ctx: &'a Ctx, queue: QueueName) -> BoxFuture<'a, FrappeResult<u64>> {
         Box::pin(async move { Ok(self.site_queue(&ctx.site).len(queue).await?) })
+    }
+
+    fn workers<'a>(&'a self, ctx: &'a Ctx) -> BoxFuture<'a, FrappeResult<Vec<WorkerInfo>>> {
+        Box::pin(async move {
+            let now = now_ms(self.clock.as_ref());
+            Ok(self.site_queue(&ctx.site).workers(now).await?)
+        })
+    }
+
+    fn job_ids<'a>(
+        &'a self,
+        ctx: &'a Ctx,
+        queue: QueueName,
+        status: JobStatus,
+    ) -> BoxFuture<'a, FrappeResult<Vec<JobId>>> {
+        Box::pin(async move {
+            let ids = self
+                .site_queue(&ctx.site)
+                .registry_ids(queue, status)
+                .await?;
+            Ok(ids.into_iter().map(JobId).collect())
+        })
+    }
+
+    fn fetch_jobs<'a>(
+        &'a self,
+        ctx: &'a Ctx,
+        ids: &'a [JobId],
+    ) -> BoxFuture<'a, FrappeResult<Vec<JobView>>> {
+        Box::pin(async move { Ok(self.site_queue(&ctx.site).fetch(ids).await?) })
+    }
+
+    fn stop_job<'a>(&'a self, ctx: &'a Ctx, id: &'a JobId) -> BoxFuture<'a, FrappeResult<bool>> {
+        Box::pin(async move {
+            let now = now_ms(self.clock.as_ref());
+            Ok(self.site_queue(&ctx.site).stop(id, now).await?)
+        })
+    }
+
+    fn scheduler_running<'a>(&'a self, ctx: &'a Ctx) -> BoxFuture<'a, FrappeResult<bool>> {
+        Box::pin(async move {
+            let redis = self.clients.get(redis_queue_url(&ctx.site));
+            let sched = crate::scheduler::SchedRedis::new(redis, ctx.site.cache.db_name());
+            Ok(sched.running(now_ms(self.clock.as_ref())).await?)
+        })
     }
 
     fn site_count(&self) -> usize {
         self.site_count
     }
 
-    /// `frappe.call(method, **kwargs)` di transaksi pemanggil (`now=True`).
+    /// `frappe.call(method, **kwargs)` in the caller's transaction (`now=True`).
     fn call_now<'a>(
         &'a self,
         ctx: &'a mut Ctx,
@@ -819,6 +1081,7 @@ impl JobQueue for RedisJobQueue {
         kwargs: Map<String, Json>,
     ) -> BoxFuture<'a, FrappeResult<Option<Json>>> {
         Box::pin(async move {
+            check_hook_app_installed(ctx, method).await?;
             match self.specs.get(method).cloned() {
                 Some(spec) => (spec.handler)(ctx, kwargs).await,
                 None => Err(unknown_job(method)),
@@ -829,19 +1092,21 @@ impl JobQueue for RedisJobQueue {
 
 #[cfg(test)]
 pub(crate) mod tests {
-    //! Uji antrean Redis terhadap Redis Karat nyata (`KARAT_TEST_REDIS`, diekspor `scripts/ci.sh` tahap rust; tanpa
-    //! itu dilewati dengan pesan). Setiap uji memakai DB acak `karat_test_jobs_<pid>_<n>` (prefix kunci sendiri,
-    //! aturan A9) dan menghapus kuncinya sesudahnya; Redis tidak pernah di-FLUSHALL.
+    //! Tests of the Redis queue against a real Karat Redis (`KARAT_TEST_REDIS`, exported by the rust stage of
+    //! `scripts/ci.sh`; without it they are skipped with a message). Every test uses a random DB
+    //! `karat_test_jobs_<pid>_<n>` (its own key prefix, rule A9) and deletes its keys afterwards; Redis is never
+    //! FLUSHALLed.
     #![allow(clippy::unwrap_used, clippy::expect_used)]
     use super::*;
     use karat_core::after_commit::AfterCommit;
     use karat_core::{RequestHead, SiteConfig};
     use std::sync::atomic::{AtomicU64, Ordering};
 
-    /// Aturan A9 (K-M5-9) di jalur gagal (usulan G3-fix-b, review G3 bagian 4.5): saat di-drop, juga ketika uji panik
-    /// sebelum pembersihan biasanya, penjaga menghapus semua kunci `<prefix>|*` di Redis `url` (pola penjaga `Work`
-    /// di `karat-cli/tests/backup_restore.rs`). Klien Redis baru di thread dan runtime sendiri: klien uji terikat ke
-    /// runtime uji, dan runtime `current_thread` itu tertahan sampai drop ini selesai.
+    /// Rule A9 (K-M5-9) on the failure path (proposal G3-fix-b, review G3 section 4.5): on drop, also when a test
+    /// panics before its normal cleanup, the guard deletes all keys `<prefix>|*` in the Redis `url` (the pattern of the
+    /// guard `Work` in `karat-cli/tests/backup_restore.rs`). A new Redis client on its own thread and runtime: the
+    /// test's client is bound to the test's runtime, and that `current_thread` runtime is blocked until this drop is
+    /// done.
     pub(crate) struct A9Keys {
         url: String,
         prefix: String,
@@ -875,21 +1140,60 @@ pub(crate) mod tests {
             })
             .join();
             if !matches!(done, Ok(Ok(_))) {
-                eprintln!("A9: kunci Redis {}|* tidak terhapus: {done:?}", self.prefix);
+                eprintln!(
+                    "A9: Redis keys {}|* were not deleted: {done:?}",
+                    self.prefix
+                );
             }
         }
     }
 
-    /// Uji negatif A9 (usulan G3-fix-b): uji yang panik sesudah menulis kunci berprefiks acak tidak meninggalkan
-    /// kuncinya di Redis Karat bersama bila memegang [`A9Keys`]; tanpa penjaga kuncinya tertinggal (bukti uji ini
-    /// menangkap jalur gagal). Panik terjadi di dalam runtime `current_thread`, sama dengan `#[tokio::test]`.
     #[test]
-    fn a9_penjaga_membuang_kunci_saat_uji_panik() {
+    fn worker_info_computes_utilization_per_slot() {
+        let m = |kv: &[(&str, &str)]| -> HashMap<String, String> {
+            kv.iter()
+                .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+                .collect()
+        };
+        let info = worker_info(
+            "w1".into(),
+            &m(&[
+                ("queues", "short,default"),
+                ("birth_ms", "1000"),
+                ("concurrency", "2"),
+                ("busy_ms", "500"),
+                ("failed", "3"),
+                ("finished", "4"),
+                ("running", "1"),
+                ("pid", "77"),
+                ("seen_ms", "1900"),
+            ]),
+            2000,
+        );
+        assert_eq!(info.queues, "short,default");
+        assert_eq!(info.failed_jobs, 3);
+        assert_eq!(info.utilization, 25.0);
+        assert_eq!((info.pid, info.birth_ms, info.seen_ms), (77, 1000, 1900));
+        assert_eq!(
+            (info.finished_jobs, info.busy_ms, info.busy),
+            (4, 500, true)
+        );
+        // A worker of an old version does not write its birth time.
+        let old = worker_info("w0".into(), &m(&[("queues", "long")]), 2000);
+        assert_eq!((old.failed_jobs, old.utilization), (0, 0.0));
+    }
+
+    /// Negative test for A9 (proposal G3-fix-b): a test that panics after it wrote a key with a random prefix does not
+    /// leave its key in the shared Karat Redis if it holds [`A9Keys`]; without the guard its key stays behind (proof
+    /// that this test catches the failure path). The panic happens inside a `current_thread` runtime, same as
+    /// `#[tokio::test]`.
+    #[test]
+    fn a9_guard_drops_keys_when_test_panics() {
         let Some(url) = std::env::var("KARAT_TEST_REDIS")
             .ok()
             .filter(|u| !u.is_empty())
         else {
-            eprintln!("KARAT_TEST_REDIS tidak diset, uji A9 dilewati");
+            eprintln!("KARAT_TEST_REDIS is not set, A9 test skipped");
             return;
         };
         let on_runtime = |url: String, prefix: String, guarded: bool, panic: bool| {
@@ -905,7 +1209,7 @@ pub(crate) mod tests {
                     let cache = karat_core::cache::SiteCache::new(backend, &prefix);
                     if panic {
                         assert!(cache.raw_set_nx_ex("a9", "1", 300).await.unwrap());
-                        panic!("panik sengaja sebelum pembersihan biasa (uji A9)");
+                        panic!("deliberate panic before the normal cleanup (A9 test)");
                     }
                     cache
                         .backend()
@@ -924,7 +1228,7 @@ pub(crate) mod tests {
                 u8::from(guarded)
             );
             let died = on_runtime(url.clone(), prefix.clone(), guarded, true);
-            assert!(died.is_err(), "uji tiruan harus panik");
+            assert!(died.is_err(), "the mock test must panic");
             let left = on_runtime(url.clone(), prefix.clone(), false, false).unwrap();
             assert_eq!(left, usize::from(!guarded), "guarded={guarded}");
             drop(A9Keys::new(&url, &prefix));
@@ -937,7 +1241,7 @@ pub(crate) mod tests {
             .ok()
             .filter(|u| !u.is_empty());
         if url.is_none() {
-            eprintln!("KARAT_TEST_REDIS tidak diset, uji antrean Redis dilewati");
+            eprintln!("KARAT_TEST_REDIS is not set, Redis queue test skipped");
         }
         url
     }
@@ -952,7 +1256,7 @@ pub(crate) mod tests {
         )
     }
 
-    /// Hapus semua kunci `<db>|karat:jobs:*` uji ini (SCAN + DEL, tanpa FLUSHALL).
+    /// Delete all keys `<db>|karat:jobs:*` of this test (SCAN + DEL, without FLUSHALL).
     async fn cleanup(q: &SiteQueue) {
         let mut cursor = 0u64;
         loop {
@@ -1026,7 +1330,8 @@ pub(crate) mod tests {
         );
         ctx.set_user("user_limited@example.com", Some("System User".into()));
         ctx.ext.insert::<Arc<dyn JobQueue>>(queue.clone());
-        // A9 di jalur gagal (G3-fix-b): kunci `<db>|*` dibuang saat `Ctx` di-drop, juga bila uji panik.
+        // A9 on the failure path (G3-fix-b): the keys `<db>|*` are deleted when `Ctx` is dropped, also if the test
+        // panics.
         ctx.ext.insert(A9Keys::new(url, &db));
         let sq = queue.site_queue(&site);
         Fixture { queue, ctx, sq }
@@ -1039,13 +1344,13 @@ pub(crate) mod tests {
         r
     }
 
-    /// Jalankan job berikutnya seperti worker: ambil dengan token, lalu akhiri dengan `outcome`.
+    /// Run the next job like a worker: take it with a token, then end it with `outcome`.
     async fn work(sq: &SiteQueue, outcome: Outcome) -> JobId {
         let d = sq
             .dequeue(&QueueName::ALL, 1_000, 60_000, "tok", "uji")
             .await
             .unwrap()
-            .expect("ada job");
+            .expect("a job is available");
         assert!(
             sq.finish(&d.env.id, d.queue, "tok", &outcome, 2_000)
                 .await
@@ -1054,10 +1359,49 @@ pub(crate) mod tests {
         d.env.id
     }
 
-    /// `test_auto_job_dedup` (`core/doctype/rq_job/test_rq_job.py`): job antre menahan enqueue ber-`job_id` sama
-    /// (`None`); sesudah selesai, dan sesudah gagal, enqueue ber-dedup diterima lagi (job lama dihapus dulu).
+    /// `now=True`: `frappe/__init__.py:get_attr` (1143-1147) rejects an app that is not installed before the handler.
+    /// Without Redis and a DB: `call_now` does not touch the queue, and a path `frappe.*` does not read
+    /// `installed_apps`.
     #[tokio::test]
-    async fn dedup_seperti_test_auto_job_dedup() {
+    async fn call_now_app_must_be_installed() {
+        let mut reg = Registry::default();
+        for method in ["app_lain.tasks.x", "frappe.uji.x"] {
+            reg.job(JobSpec::new(method, |_, _| {
+                Box::pin(async { Ok(Some(Json::from(1))) })
+            }));
+        }
+        let q = RedisJobQueue::from_registry(&reg, 1);
+        let ctx = |apps: Option<&[&str]>| {
+            let site = site_for("karat_test_jobs_app", "redis://127.0.0.1:1", Json::Null);
+            if let Some(apps) = apps {
+                let apps = apps.iter().map(|a| (*a).to_owned()).collect();
+                karat_db::globals::prime_installed_apps(&site, apps);
+            }
+            Ctx::new(
+                site,
+                RequestHead::for_test("POST", "/api/method/x", &[]),
+                Arc::new(karat_core::clock::SystemClock),
+                Arc::new(karat_core::settings::SingleDoc::new("System Settings")),
+            )
+        };
+        let mut c = ctx(Some(&["frappe"]));
+        let e = q
+            .call_now(&mut c, "app_lain.tasks.x", Map::new())
+            .await
+            .unwrap_err();
+        assert_eq!(e.exc, ExcType::AppNotInstalledError, "{e:?}");
+        let mut c = ctx(Some(&["frappe", "app_lain"]));
+        let out = q.call_now(&mut c, "app_lain.tasks.x", Map::new()).await;
+        assert_eq!(out.unwrap(), Some(Json::from(1)));
+        let out = q.call_now(&mut ctx(None), "frappe.uji.x", Map::new()).await;
+        assert_eq!(out.unwrap(), Some(Json::from(1)));
+    }
+
+    /// `test_auto_job_dedup` (`core/doctype/rq_job/test_rq_job.py`): a queued job blocks an enqueue with the same
+    /// `job_id` (`None`); after it finished, and after it failed, an enqueue with dedup is accepted again (the old job
+    /// is deleted first).
+    #[tokio::test]
+    async fn dedup_like_test_auto_job_dedup() {
         let Some(url) = redis_url() else { return };
         let mut f = fixture(&url, Json::Null, 1);
         let m = "frappe.tests.bg_job";
@@ -1076,7 +1420,7 @@ pub(crate) mod tests {
             None
         );
         assert_eq!(f.sq.len(QueueName::Default).await.unwrap(), 1);
-        // Sedang berjalan juga menahan.
+        // A running job blocks too.
         let d =
             f.sq.dequeue(&QueueName::ALL, 1_000, 60_000, "t1", "uji")
                 .await
@@ -1115,16 +1459,16 @@ pub(crate) mod tests {
         assert_eq!(rec.status, Some(JobStatus::Queued));
         assert_eq!(
             rec.exc_info, None,
-            "job gagal lama dihapus sebelum enqueue ulang"
+            "the old failed job is deleted before it is enqueued again"
         );
         assert_eq!(rec.attempts, 0);
         work(&f.sq, Outcome::Finished).await;
         f.done().await;
     }
 
-    /// `test_enqueue_at_front`: job `at_front` di depan job yang sudah antre.
+    /// `test_enqueue_at_front`: an `at_front` job is in front of the jobs that are already queued.
     #[tokio::test]
-    async fn at_front_di_depan() {
+    async fn at_front_goes_first() {
         let Some(url) = redis_url() else { return };
         let mut f = fixture(&url, Json::Null, 1);
         let low = f
@@ -1151,11 +1495,12 @@ pub(crate) mod tests {
         f.done().await;
     }
 
-    /// `test_enqueue_after_commit` dan semantik G1C-1 (K-M5-22): `enqueue_after_commit` belum ada di antrean
-    /// sebelum commit (dedup tidak melihatnya), masuk sesudah commit, dibuang saat rollback (dedup sesudah rollback
-    /// diterima). Enqueue langsung sudah di Redis sebelum commit dan tetap ada walau transaksi rollback.
+    /// `test_enqueue_after_commit` and the G1C-1 semantics (K-M5-22): `enqueue_after_commit` is not in the queue before
+    /// the commit (the dedup does not see it), goes in after the commit, is dropped on rollback (a dedup after the
+    /// rollback is accepted). A direct enqueue is in Redis before the commit and stays there even if the transaction
+    /// rolls back.
     #[tokio::test]
-    async fn enqueue_after_commit_commit_dan_rollback() {
+    async fn enqueue_after_commit_commit_and_rollback() {
         let Some(url) = redis_url() else { return };
         let mut f = fixture(&url, Json::Null, 1);
         let m = "frappe.x.after";
@@ -1164,7 +1509,7 @@ pub(crate) mod tests {
         r.enqueue_after_commit = true;
         assert_eq!(f.ctx.enqueue(r.clone()).await.unwrap(), None);
         assert_eq!(f.sq.status(&id).await.unwrap(), None);
-        // Dedup sebelum commit tidak melihat job after-commit yang belum didorong.
+        // A dedup before the commit does not see an after-commit job that has not been pushed yet.
         let pre = f.ctx.enqueue(req(m, Some("ac1"), true)).await.unwrap();
         assert_eq!(pre, Some(id.clone()));
         f.sq.delete(&id).await.unwrap();
@@ -1173,7 +1518,7 @@ pub(crate) mod tests {
         assert_eq!(ready.len(), 1);
         for item in ready {
             let AfterCommit::Enqueue(env) = item else {
-                panic!("bukan Enqueue")
+                panic!("not an Enqueue")
             };
             karat_http::after_commit_jobs::push_after_commit(&mut f.ctx, env).await;
         }
@@ -1184,15 +1529,15 @@ pub(crate) mod tests {
         r2.enqueue_after_commit = true;
         f.ctx.enqueue(r2).await.unwrap();
         f.ctx.db.rollback_and_chain().await.unwrap();
-        assert!(f.ctx.db.take_ready().is_empty(), "dibuang saat rollback");
+        assert!(f.ctx.db.take_ready().is_empty(), "dropped on rollback");
         f.ctx.db.commit_and_chain().await.unwrap();
         assert!(f.ctx.db.take_ready().is_empty());
         assert_eq!(f.sq.status(&id2).await.unwrap(), None);
-        // Dedup sesudah rollback diterima.
+        // A dedup after the rollback is accepted.
         let again = f.ctx.enqueue(req(m, Some("ac2"), true)).await.unwrap();
         assert_eq!(again, Some(id2.clone()));
 
-        // Enqueue langsung: di Redis sebelum commit, tidak dibuang rollback (jobs.md 2.1 langkah 13).
+        // Direct enqueue: in Redis before the commit, not dropped by a rollback (jobs.md 2.1 step 13).
         let direct = f
             .ctx
             .enqueue(req(m, Some("d1"), false))
@@ -1205,8 +1550,8 @@ pub(crate) mod tests {
         f.done().await;
     }
 
-    /// `_check_queue_size`: `QueueOverloaded` 503 saat `q.count >= max_queued_jobs + 50 * site`, juga untuk
-    /// `enqueue_after_commit`; antrean lain tidak terhitung.
+    /// `_check_queue_size`: `QueueOverloaded` 503 when `q.count >= max_queued_jobs + 50 * site`, also for
+    /// `enqueue_after_commit`; other queues do not count.
     #[tokio::test]
     async fn queue_overloaded() {
         let Some(url) = redis_url() else { return };
@@ -1231,8 +1576,8 @@ pub(crate) mod tests {
         f.done().await;
     }
 
-    /// Jembatan izin uji: `check_doctype_permission` lolos bila `allow`, selain itu meniru efek samping jembatan
-    /// `karat-perm` yang gagal (log izin, `disable_traceback`, `error_message`).
+    /// Test permission bridge: `check_doctype_permission` passes if `allow`, otherwise it replicates the side effects
+    /// of the failing `karat-perm` bridge (permission log, `disable_traceback`, `error_message`).
     struct FakePerm {
         allow: bool,
         asked: Mutex<Vec<(String, String)>>,
@@ -1281,9 +1626,10 @@ pub(crate) mod tests {
         }
     }
 
-    /// `_check_queue_size` `primary_action` "Monitor System Health" hanya bila `frappe.has_permission("System
-    /// Health Report")` (review G1 bagian 4.4 S10, K-M5-22); efek samping cek izin yang gagal tidak tersisa; tanpa
-    /// jembatan izin tidak ada tombol; pesan lain di `message_log` tidak disentuh.
+    /// The `_check_queue_size` `primary_action` "Monitor System Health" only if
+    /// `frappe.has_permission("System Health Report")` (review G1 section 4.4 S10, K-M5-22); no side effects of a
+    /// failed permission check are left; without a permission bridge there is no button; other messages in
+    /// `message_log` are not touched.
     #[tokio::test]
     async fn queue_overloaded_primary_action() {
         let Some(url) = redis_url() else { return };
@@ -1338,10 +1684,103 @@ pub(crate) mod tests {
         }
     }
 
-    /// Lease kedaluwarsa -> antre ulang di depan -> batas percobaan -> `failed` AbandonedJobError (DEV-47); token
-    /// basi ditolak `finish`/`heartbeat`; heartbeat memperpanjang lease.
+    /// A job with its own attempt limit: 1 goes straight to `failed` like RQ while other jobs are queued again. A limit
+    /// higher than the site's does not add attempts.
     #[tokio::test]
-    async fn lease_reap_dan_token_basi() {
+    async fn reap_job_attempt_limit() {
+        let Some(url) = redis_url() else { return };
+        let mut f = fixture(&url, Json::Null, 1);
+        let mut ids = Vec::new();
+        for (method, max_attempts) in [
+            ("frappe.x.sekali", Some(1)),
+            ("frappe.x.biasa", None),
+            ("frappe.x.banyak", Some(9)),
+        ] {
+            let mut r = req(method, None, false);
+            r.max_attempts = max_attempts;
+            ids.push(f.ctx.enqueue(r).await.unwrap().unwrap());
+        }
+        for (t, requeued, abandoned) in [
+            (10_000, vec![&ids[1], &ids[2]], vec![&ids[0]]),
+            (20_000, vec![], vec![&ids[1], &ids[2]]),
+        ] {
+            while f
+                .sq
+                .dequeue(&[QueueName::Default], t, 1_000, "A", "w1")
+                .await
+                .unwrap()
+                .is_some()
+            {}
+            let r = f.sq.reap(t + 5_000, 2).await.unwrap();
+            // The three deadlines are the same, so the order follows the random ids.
+            let sorted = |mut ids: Vec<&JobId>| {
+                ids.sort_by(|a, b| a.0.cmp(&b.0));
+                ids.into_iter().cloned().collect::<Vec<_>>()
+            };
+            assert_eq!(sorted(r.requeued.iter().collect()), sorted(requeued));
+            let failed = r.abandoned.iter().map(|(id, _)| id).collect();
+            assert_eq!(sorted(failed), sorted(abandoned));
+        }
+        let rec = f.sq.record(&ids[0]).await.unwrap();
+        assert_eq!((rec.status, rec.attempts), (Some(JobStatus::Failed), 1));
+        assert_eq!(rec.exc_info.as_deref(), Some(ABANDONED_EXC_INFO));
+        f.done().await;
+    }
+
+    /// A stopped job is in the failed registry with its reason, and its worker learns it from the next heartbeat. The
+    /// same id enqueued again is another run.
+    #[tokio::test]
+    async fn stop_running_job() {
+        let Some(url) = redis_url() else { return };
+        let mut f = fixture(&url, Json::Null, 1);
+        let again = || req("frappe.x.lama", Some("same"), false);
+        let id = f.ctx.enqueue(again()).await.unwrap().unwrap();
+        assert!(!f.sq.stop(&id, 500).await.unwrap(), "only queued");
+        let take = async |token, at| {
+            f.sq.dequeue(&[QueueName::Default], at, 1_000, token, "w1")
+                .await
+                .unwrap()
+                .unwrap()
+        };
+        let beat = async |token, at| {
+            f.sq.heartbeat(&id, QueueName::Default, token, at, 1_000)
+                .await
+                .unwrap()
+        };
+        take("A", 1_000).await;
+        assert!(f.sq.stop(&id, 1_200).await.unwrap());
+        assert!(!f.sq.stop(&id, 1_200).await.unwrap(), "already stopped");
+        let started = f.sq.registry_ids(QueueName::Default, JobStatus::Started);
+        assert!(started.await.unwrap().is_empty());
+        let failed = f.sq.registry_ids(QueueName::Default, JobStatus::Failed);
+        assert_eq!(failed.await.unwrap(), std::slice::from_ref(&id.0));
+        let view =
+            f.sq.fetch(std::slice::from_ref(&id))
+                .await
+                .unwrap()
+                .remove(0);
+        assert_eq!(
+            (view.status, view.ended_ms),
+            (JobStatus::Stopped, Some(1_200))
+        );
+        assert_eq!(view.exc_info.as_deref(), Some(STOPPED_EXC_INFO));
+        assert_eq!(beat("A", 1_300).await, Lease::Stopped);
+        let ack =
+            f.sq.finish(&id, QueueName::Default, "A", &Outcome::Finished, 1_300);
+        assert!(!ack.await.unwrap());
+
+        f.ctx.enqueue(again()).await.unwrap().unwrap();
+        take("B", 2_000).await;
+        assert_eq!(beat("A", 2_100).await, Lease::Stopped);
+        assert_eq!(beat("B", 2_100).await, Lease::Held);
+        assert_eq!(f.sq.status(&id).await.unwrap(), Some(JobStatus::Started));
+        f.done().await;
+    }
+
+    /// Expired lease -> queued again at the front -> attempt limit -> `failed` AbandonedJobError (DEV-47); a stale
+    /// token is rejected by `finish`/`heartbeat`; a heartbeat extends the lease.
+    #[tokio::test]
+    async fn lease_reap_and_stale_token() {
         let Some(url) = redis_url() else { return };
         let mut f = fixture(&url, Json::Null, 1);
         let id = f
@@ -1363,14 +1802,15 @@ pub(crate) mod tests {
                 .unwrap()
                 .unwrap();
         assert_eq!((d.env.id.clone(), d.attempts), (id.clone(), 1));
-        // Heartbeat sebelum tenggat memperpanjang.
-        assert!(
+        // A heartbeat before the deadline extends it.
+        assert_eq!(
             f.sq.heartbeat(&id, d.queue, "A", t0 + 900, 1_000)
                 .await
-                .unwrap()
+                .unwrap(),
+            Lease::Held
         );
         assert_eq!(f.sq.reap(t0 + 1_500, 2).await.unwrap(), Reaped::default());
-        // Tenggat lewat: antre ulang di depan job lain.
+        // Deadline passed: queued again in front of the other jobs.
         let r = f.sq.reap(t0 + 2_000, 2).await.unwrap();
         assert_eq!(r.requeued, std::slice::from_ref(&id));
         assert!(r.abandoned.is_empty());
@@ -1379,12 +1819,12 @@ pub(crate) mod tests {
             f.sq.ids(QueueName::Default).await.unwrap(),
             [id.0.clone(), other.0.clone()]
         );
-        // Worker lama yang bangun terlambat: token basi ditolak.
-        assert!(
-            !f.sq
-                .heartbeat(&id, d.queue, "A", t0 + 2_100, 1_000)
+        // An old worker that wakes up late: its stale token is rejected.
+        assert_eq!(
+            f.sq.heartbeat(&id, d.queue, "A", t0 + 2_100, 1_000)
                 .await
-                .unwrap()
+                .unwrap(),
+            Lease::Lost
         );
         assert!(
             !f.sq
@@ -1393,7 +1833,7 @@ pub(crate) mod tests {
                 .unwrap()
         );
         assert_eq!(f.sq.status(&id).await.unwrap(), Some(JobStatus::Queued));
-        // Percobaan kedua juga ditinggalkan: batas 2 -> failed + envelope untuk Error Log.
+        // The second attempt is abandoned too: limit 2 -> failed + the envelope for the Error Log.
         let d2 =
             f.sq.dequeue(&[QueueName::Default], t0 + 3_000, 1_000, "B", "w2")
                 .await
@@ -1418,7 +1858,7 @@ pub(crate) mod tests {
                 .await
                 .unwrap()
         );
-        // Job yang sudah tidak `started` hanya dibuang dari registri started.
+        // A job that is no longer `started` is only dropped from the started registry.
         let d3 =
             f.sq.dequeue(&[QueueName::Default], t0, 1_000, "C", "w3")
                 .await
@@ -1435,11 +1875,11 @@ pub(crate) mod tests {
         f.done().await;
     }
 
-    /// TTL registri dari config site saat push (`rq_results_ttl`, `rq_job_failure_ttl`; review G1 C8);
-    /// `rq_results_ttl` 0 menghapus job segera; `truncate_failed_registry` membuang job gagal terbaru di atas
+    /// The registry TTLs come from the site config at push time (`rq_results_ttl`, `rq_job_failure_ttl`; review G1 C8);
+    /// `rq_results_ttl` 0 deletes the job at once; `truncate_failed_registry` drops the newest failed jobs above
     /// `rq_failed_jobs_limit - 1`.
     #[tokio::test]
-    async fn ttl_registri_dan_truncate() {
+    async fn registry_ttl_and_truncate() {
         let Some(url) = redis_url() else { return };
         let mut f = fixture(
             &url,
@@ -1459,7 +1899,7 @@ pub(crate) mod tests {
         assert!((100..=120).contains(&ttl), "ttl {ttl}");
         let mut failed = Vec::new();
         for i in 0..3 {
-            let mut r = req("frappe.x.gagal", None, false);
+            let mut r = req("frappe.x.failed", None, false);
             r.job_id = Some(format!("gagal-{i}"));
             let id = f.ctx.enqueue(r).await.unwrap().unwrap();
             let d =
@@ -1500,18 +1940,20 @@ pub(crate) mod tests {
             .unwrap()
             .unwrap();
         work(&g.sq, Outcome::Finished).await;
-        // `conf.rq_results_ttl or RQ_RESULTS_TTL`: nol jatuh ke bawaan 600 (seperti upstream), bukan hapus segera.
+        // `conf.rq_results_ttl or RQ_RESULTS_TTL`: zero falls back to the default 600 (as upstream), it does not delete
+        // at once.
         assert_eq!(g.sq.status(&id).await.unwrap(), Some(JobStatus::Finished));
         f.done().await;
         g.done().await;
     }
 
-    /// `truncate_failed_registry` memanggil `fail_registry.get_job_ids()` yang `cleanup=True` (RQ 2.6.1
-    /// `FailedJobRegistry.cleanup`: `zremrangebyscore(key, 0, now)`): entri gagal yang sudah kedaluwarsa dibuang dari
-    /// registri lebih dulu dan tidak memakan jatah `rq_failed_jobs_limit`, jadi job gagal yang masih hidup tidak ikut
-    /// dihapus. Sebelum perbaikan tiga entri kedaluwarsa ikut dihitung dan job gagal terbaru terhapus.
+    /// `truncate_failed_registry` calls `fail_registry.get_job_ids()` with `cleanup=True` (RQ 2.6.1
+    /// `FailedJobRegistry.cleanup`: `zremrangebyscore(key, 0, now)`): failed entries that have expired are dropped from
+    /// the registry first and do not use up the `rq_failed_jobs_limit` allowance, so failed jobs that are still alive
+    /// are not deleted with them. Before the fix three expired entries were counted too and the newest failed job was
+    /// deleted.
     #[tokio::test]
-    async fn truncate_membersihkan_entri_kedaluwarsa() {
+    async fn truncate_cleans_expired_entries() {
         let Some(url) = redis_url() else { return };
         let mut f = fixture(
             &url,
@@ -1520,11 +1962,11 @@ pub(crate) mod tests {
         );
         let mut ids = Vec::new();
         for (i, at) in [1_000u64, 1_001, 1_002, 1_003].into_iter().enumerate() {
-            let mut r = req("frappe.x.gagal", None, false);
+            let mut r = req("frappe.x.failed", None, false);
             r.job_id = Some(format!("lama-{i}"));
             let id = f.ctx.enqueue(r).await.unwrap().unwrap();
             if i == 3 {
-                // Job gagal terakhir masih hidup satu jam (TTL lain dari config site saat push).
+                // The last failed job is still alive for one hour (another TTL from the site config at push time).
                 let mut c = redis::cmd("HSET");
                 c.arg(format!("{}job:{id}", f.sq.prefix))
                     .arg("failure_ttl")
@@ -1543,7 +1985,7 @@ pub(crate) mod tests {
                     .unwrap()
             );
         }
-        // Skor = ended_at + TTL: tiga pertama (2_000..2_002) kedaluwarsa pada 5_000, yang terakhir belum.
+        // Score = ended_at + TTL: the first three (2_000..2_002) have expired at 5_000, the last one has not.
         let reg = format!("{}failed:{}", f.sq.prefix, QueueName::Default);
         let mut c = redis::cmd("ZCARD");
         c.arg(&reg);
@@ -1554,10 +1996,10 @@ pub(crate) mod tests {
         f.done().await;
     }
 
-    /// V1: `job_id` sama tanpa `deduplicate` menimpa hash dan didorong lagi (RQ `push_job_id`), sehingga worker
-    /// menjalankannya dua kali; id yang hash-nya sudah dihapus dilewati diam-diam (`NoSuchJobError`).
+    /// V1: the same `job_id` without `deduplicate` overwrites the hash and is pushed again (RQ `push_job_id`), so that
+    /// the worker runs it twice; an id whose hash was already deleted is skipped silently (`NoSuchJobError`).
     #[tokio::test]
-    async fn job_id_ganda_dan_hash_hilang() {
+    async fn duplicate_job_id_and_missing_hash() {
         let Some(url) = redis_url() else { return };
         let mut f = fixture(&url, Json::Null, 1);
         let mut a = req("frappe.x.v1", Some("sama"), false);
@@ -1572,7 +2014,7 @@ pub(crate) mod tests {
                 .await
                 .unwrap()
                 .unwrap();
-        assert_eq!(first.env.kwargs["n"], 2, "hash ditimpa: kwargs terakhir");
+        assert_eq!(first.env.kwargs["n"], 2, "hash overwritten: last kwargs");
         f.sq.finish(&id, first.queue, "x", &Outcome::Finished, 2)
             .await
             .unwrap();
@@ -1585,7 +2027,7 @@ pub(crate) mod tests {
         f.sq.finish(&id, second.queue, "y", &Outcome::Finished, 4)
             .await
             .unwrap();
-        // Hash dihapus (delete) sesudah id didorong: dequeue melewatinya.
+        // The hash is deleted (delete) after the id was pushed: dequeue skips it.
         let gone = f
             .ctx
             .enqueue(req("frappe.x.v1", Some("hilang"), false))
@@ -1605,9 +2047,10 @@ pub(crate) mod tests {
         f.done().await;
     }
 
-    /// Redis antrean tidak terjangkau: enqueue gagal bertipe `redis.exceptions.ConnectionError` (bukan fail-open).
+    /// The queue Redis is unreachable: the enqueue fails with the type `redis.exceptions.ConnectionError` (not
+    /// fail-open).
     #[tokio::test]
-    async fn redis_mati_galat_bukan_fail_open() {
+    async fn redis_down_is_error_not_fail_open() {
         let mut f = fixture("redis://127.0.0.1:1", Json::Null, 1);
         let e = f
             .ctx
@@ -1625,8 +2068,9 @@ pub(crate) mod tests {
         assert_eq!(f.ctx.db.after_commit_queue().pending_len(), 0);
     }
 
-    /// `redis-server` pribadi (soket unix di direktori sementara, argumen tambahan `extra`); `None` bila `redis-server`
-    /// tidak ada (`KARAT_TEST_REDIS_SERVER` mengganti biner). Dimatikan dan direktorinya dihapus saat drop.
+    /// A private `redis-server` (a unix socket in a temporary directory, additional arguments `extra`); `None` if there
+    /// is no `redis-server` (`KARAT_TEST_REDIS_SERVER` replaces the binary). Stopped, and its directory deleted, on
+    /// drop.
     struct PrivateRedis {
         child: std::process::Child,
         dir: std::path::PathBuf,
@@ -1680,17 +2124,18 @@ pub(crate) mod tests {
         }
     }
 
-    /// G2A-4 (K-M5-34, M5-D9 e "enqueue saat Redis OOM = galat"): Redis antrean penuh (`maxmemory` 1, `noeviction`)
-    /// menolak enqueue langsung dan push after-commit tanpa efek, karena tulis pertama `enqueue.lua` kini HSET
-    /// (denyoom; RQ menulis HSET/RPUSH yang ditolak OOM). Sebelum perbaikan tulis pertama PERSIST (bukan denyoom)
-    /// meloloskan skrip: enqueue sukses dan antrean bertambah (review G2 temuan samping verifikator A).
+    /// G2A-4 (K-M5-34, M5-D9 e "an enqueue while Redis is OOM = error"): a full queue Redis (`maxmemory` 1,
+    /// `noeviction`) rejects a direct enqueue and an after-commit push without any effect, because the first write of
+    /// `enqueue.lua` is now HSET (denyoom; RQ writes HSET/RPUSH, which OOM rejects). Before the fix the first write was
+    /// PERSIST (not denyoom), which let the script pass: the enqueue succeeded and the queue grew (review G2, side
+    /// finding of verifier A).
     #[tokio::test]
-    async fn enqueue_redis_oom_galat() {
+    async fn enqueue_redis_oom_error() {
         let Some(redis) = PrivateRedis::start(
             "g2a4",
             &["--maxmemory", "1", "--maxmemory-policy", "noeviction"],
         ) else {
-            eprintln!("redis-server tidak tersedia, uji OOM dilewati");
+            eprintln!("redis-server is not available, OOM test skipped");
             return;
         };
         let mut f = fixture(&redis.url(), Json::Null, 1);
@@ -1711,18 +2156,19 @@ pub(crate) mod tests {
             is_async: true,
             at_front: false,
             user: "Administrator".into(),
+            max_attempts: None,
             kwargs: Map::new(),
         };
         let pushed = f.sq.push(&env, 1_000, 600, 600).await.unwrap_err();
         assert!(pushed.to_string().contains("OOM"), "{pushed}");
         assert_eq!(f.sq.len(QueueName::Default).await.unwrap(), 0);
         let dbsize: u64 = f.sq.redis.query(&redis::cmd("DBSIZE")).await.unwrap();
-        assert_eq!(dbsize, 0, "tanpa efek");
+        assert_eq!(dbsize, 0, "no effect");
     }
 
-    /// Registri worker: heartbeat terlihat dalam jendela, hilang sesudah `worker_gone`.
+    /// The worker registry: a heartbeat is visible within the window, gone after `worker_gone`.
     #[tokio::test]
-    async fn registri_worker() {
+    async fn worker_registry() {
         let Some(url) = redis_url() else { return };
         let f = fixture(&url, Json::Null, 1);
         assert!(!f.sq.worker_seen_since(0).await.unwrap());
@@ -1731,6 +2177,13 @@ pub(crate) mod tests {
             .unwrap();
         assert!(f.sq.worker_seen_since(40_000).await.unwrap());
         assert!(!f.sq.worker_seen_since(60_000).await.unwrap());
+        f.sq.worker_heartbeat("w2", 55_000, &[], 60).await.unwrap();
+        assert_eq!(f.sq.workers_seen_since(40_000).await.unwrap(), 2);
+        assert_eq!(f.sq.workers_seen_since(52_000).await.unwrap(), 1);
+        // `w2` has no hash `worker:<name>`, so it does not count as alive.
+        let alive = f.sq.workers(56_000).await.unwrap();
+        assert_eq!(alive.iter().map(|w| &w.name).collect::<Vec<_>>(), ["w1"]);
+        f.sq.worker_gone("w2").await.unwrap();
         f.sq.worker_gone("w1").await.unwrap();
         assert!(!f.sq.worker_seen_since(0).await.unwrap());
         drop(f.queue);

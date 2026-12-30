@@ -1,19 +1,19 @@
-//! Lingkungan mesin query async (FR-DB-1, M2-D6, docs/m2/query.md 7.1).
+//! Environment of the async query engine (FR-DB-1, M2-D6, docs/m2/query.md 7.1).
 //!
-//! Upstream `database/query.py:Engine` membaca global di tengah pembangunan query: `frappe.get_meta`,
-//! `frappe.db.get_table_columns`, `frappe.db.sql` (nested set, child query), `frappe.session.user`, tanggal hari
-//! ini zona System Settings, dan fungsi permission. Karat menyalurkan semuanya lewat [`QueryEnv`] supaya
-//! `karat-db` tetap tidak bergantung pada `karat-meta`/`karat-perm` (graf crate M2-D7):
+//! Upstream's `database/query.py:Engine` reads globals in the middle of building a query: `frappe.get_meta`,
+//! `frappe.db.get_table_columns`, `frappe.db.sql` (nested set, child query), `frappe.session.user`, today's date in the
+//! System Settings time zone, and the permission functions. Karat passes all of them through [`QueryEnv`] so that
+//! `karat-db` stays independent of `karat-meta`/`karat-perm` (crate graph M2-D7):
 //!
-//! - `karat-meta` (tahap S5, `src/query_env.rs`) mengimplementasikan [`QueryEnv`] untuk `Ctx` tanpa permission
-//!   ([`QueryEnv::perm`] = `None`, padanan `ignore_permissions=True`).
-//! - `karat-perm` (tahap S8) mengimplementasikan [`QueryEnv`] **dan** [`QueryPermission`] pada satu struct yang
-//!   memegang `&mut Ctx`, lalu `perm()` mengembalikan `Some(self)`. Jawaban permission berupa data murni
-//!   ([`crate::query::plan`]); tidak ada pola "bangun ulang bila butuh data".
+//! - `karat-meta` (stage S5, `src/query_env.rs`) implements [`QueryEnv`] for `Ctx` without permissions
+//!   ([`QueryEnv::perm`] = `None`, the counterpart of `ignore_permissions=True`).
+//! - `karat-perm` (stage S8) implements [`QueryEnv`] **and** [`QueryPermission`] on one struct that holds
+//!   `&mut Ctx`, and `perm()` returns `Some(self)`. Permission answers are pure data
+//!   ([`crate::query::plan`]); there is no "rebuild when data is needed" pattern.
 //!
-//! `get_query` (S5) menjadi `async fn get_query(q: &GetQuery<'_>, env: &mut dyn QueryEnv)`. `Access::User`
-//! (S-QUERY-01) diganti `Access::{Ignore, Perm}`: `Perm` mewajibkan `env.perm()` berisi; Administrator juga lewat
-//! plan.
+//! `get_query` (S5) becomes `async fn get_query(q: &GetQuery<'_>, env: &mut dyn QueryEnv)`. `Access::User` (S-QUERY-01)
+//! is replaced by `Access::{Ignore, Perm}`: `Perm` requires `env.perm()` to be set; Administrator goes through the plan
+//! too.
 
 use super::QueryResult;
 use super::plan::{CondPlan, CondRequest, DocPlan, DocPlanRequest, PermPlan, PlanRequest};
@@ -22,78 +22,78 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use time::{Date, PrimitiveDateTime, Weekday};
 
-/// Lingkungan satu pemanggilan mesin query (objek trait: `&mut dyn QueryEnv`).
+/// Environment of one query engine call (trait object: `&mut dyn QueryEnv`).
 pub trait QueryEnv: Send {
-    /// `frappe.get_meta(doctype)` (cache meta). `Ok(None)`: DocType tidak ada; mesin memilih error upstream yang
-    /// sesuai titiknya.
+    /// `frappe.get_meta(doctype)` (meta cache). `Ok(None)`: the DocType does not exist; the engine picks the upstream
+    /// error that fits the spot.
     fn meta<'a>(&'a mut self, doctype: &'a str)
     -> BoxFuture<'a, QueryResult<Option<Arc<DocMeta>>>>;
 
-    /// `frappe.db.get_table_columns(doctype)` dalam urutan ordinal (cache `table_columns::`). `Ok(None)`: tabel
-    /// tidak ada (`TableMissingError` = `MySQLdb.ProgrammingError: ('DocType', '<dt>')`). Dipakai sebagai
-    /// allowlist kolom FR-DB-4 (M2-D8).
+    /// `frappe.db.get_table_columns(doctype)` in ordinal order (cache `table_columns::`). `Ok(None)`: the table does
+    /// not exist (`TableMissingError` = `MySQLdb.ProgrammingError: ('DocType', '<dt>')`). Used as the
+    /// FR-DB-4 column allowlist (M2-D8).
     fn table_columns<'a>(
         &'a mut self,
         doctype: &'a str,
     ) -> BoxFuture<'a, QueryResult<Option<Arc<Vec<String>>>>>;
 
-    /// Transaksi request (`frappe.db`): query `lft/rgt` nested set, `ChildQuery`, eksekusi.
+    /// Request transaction (`frappe.db`): nested set `lft/rgt` queries, `ChildQuery`, execution.
     fn tx(&mut self) -> &mut Tx;
 
     /// `frappe.session.user`.
     fn session_user(&self) -> &str;
 
-    /// `frappe.utils.now_datetime()`: naive, zona System Settings (D-2).
+    /// `frappe.utils.now_datetime()`: naive, System Settings time zone (D-2).
     fn now(&self) -> QueryResult<PrimitiveDateTime>;
 
-    /// `frappe.utils.getdate()` hari ini.
+    /// `frappe.utils.getdate()` of today.
     fn today(&self) -> QueryResult<Date> {
         Ok(self.now()?.date())
     }
 
-    /// `utils/data.py:get_first_day_of_the_week()` (System Settings `first_day_of_the_week`, default Minggu).
+    /// `utils/data.py:get_first_day_of_the_week()` (System Settings `first_day_of_the_week`, default Sunday).
     fn first_day_of_week(&self) -> Weekday;
 
-    /// Penyedia permission. `None` = `ignore_permissions=True` (`frappe.get_all`, pemanggil internal).
+    /// Permission provider. `None` = `ignore_permissions=True` (`frappe.get_all`, internal callers).
     fn perm(&mut self) -> Option<&mut dyn QueryPermission>;
 
-    /// `frappe.msgprint` yang terjadi di tengah pembangunan query lalu errornya dibungkus (tahap S7): pesan
-    /// `frappe.throw` di dalam filter bersarang masuk `message_log` request sebelum pesan pembungkus `Error
-    /// parsing nested filters` (`database/query.py:Engine.apply_filters`). Lingkungan request memasukkannya ke
-    /// `ctx.message_log` (kecuali `flags.mute_messages`); default membuang (uji tanpa `Ctx`).
+    /// A `frappe.msgprint` that happens in the middle of building a query whose error is then wrapped (stage S7): the
+    /// message of a `frappe.throw` inside nested filters goes into the request's `message_log` before the wrapper
+    /// message `Error parsing nested filters` (`database/query.py:Engine.apply_filters`). The request environment puts
+    /// it in `ctx.message_log` (unless `flags.mute_messages`); the default drops it (tests without `Ctx`).
     fn log_message(&mut self, _msg: Message) {}
 }
 
-/// Pertanyaan permission mesin query (`karat-perm`). Semua jawaban data ([`crate::query::plan`]); `Err` hanya untuk
-/// kegagalan nyata (DB, D-4 hook yang belum di-port).
+/// Permission questions of the query engine (`karat-perm`). All answers are data ([`crate::query::plan`]); `Err` is
+/// only for real failures (DB, D-4 for a hook that is not ported yet).
 pub trait QueryPermission: Send {
     /// `Engine.user`.
     fn user(&self) -> &str;
 
-    /// Awal `Engine.get_query`: `parent_doctype` efektif, `check_select_permission`, `permission_doctype`.
+    /// Start of `Engine.get_query`: the effective `parent_doctype`, `check_select_permission`, `permission_doctype`.
     fn plan<'a>(&'a mut self, req: PlanRequest<'a>) -> BoxFuture<'a, QueryResult<PermPlan>>;
 
-    /// Field yang diizinkan, bisa difilter, permlevel, keterbacaan target link, dan mask untuk satu tabel. Boleh
-    /// di-cache per pemanggilan (padanan `Engine.permitted_fields_cache`).
+    /// Permitted fields, filterable fields, permlevel, readability of link targets, and masks for one table. May be
+    /// cached per call (the counterpart of `Engine.permitted_fields_cache`).
     fn doc_plan<'a>(
         &'a mut self,
         req: DocPlanRequest<'a>,
     ) -> BoxFuture<'a, QueryResult<Arc<DocPlan>>>;
 
-    /// `Engine.get_permission_conditions(doctype, table)`: dipanggil di akhir `get_query` untuk tabel izin dan saat
-    /// join link (`LinkTableField.apply_join`).
+    /// `Engine.get_permission_conditions(doctype, table)`: called at the end of `get_query` for the permission table
+    /// and on a link join (`LinkTableField.apply_join`).
     fn conditions<'a>(&'a mut self, req: CondRequest<'a>) -> BoxFuture<'a, QueryResult<CondPlan>>;
 }
 
-/// Penyedia permission dengan jawaban tetap, untuk uji mesin query dengan rencana buatan tangan (tahap S5) dan
-/// uji pembanding `karat-perm` (tahap S8). Kunci yang tidak terdaftar memberi `QueryError::Unsupported`.
+/// Permission provider with fixed answers, for query engine tests with a hand-made plan (stage S5) and the `karat-perm`
+/// comparison tests (stage S8). A key that is not registered gives `QueryError::Unsupported`.
 #[derive(Debug, Clone)]
 pub struct FixedPermission {
     pub user: String,
     pub plan: PermPlan,
-    /// Kunci `(doctype, parenttype, ptype)`; `ptype` None = permintaan tanpa tipe eksplisit.
+    /// Key `(doctype, parenttype, ptype)`; `ptype` None = a request without an explicit type.
     pub docs: HashMap<(String, Option<String>, Option<super::plan::PlanType>), Arc<DocPlan>>,
-    /// Kunci `(doctype, table)`.
+    /// Key `(doctype, table)`.
     pub conds: HashMap<(String, String), CondPlan>,
 }
 
@@ -117,7 +117,7 @@ impl QueryPermission for FixedPermission {
                 req.ptype,
             );
             self.docs.get(&key).cloned().ok_or_else(|| {
-                super::QueryError::unsupported(format!("FixedPermission tanpa DocPlan {key:?}"))
+                super::QueryError::unsupported(format!("FixedPermission without a DocPlan {key:?}"))
             })
         })
     }
@@ -126,7 +126,9 @@ impl QueryPermission for FixedPermission {
         Box::pin(async move {
             let key = (req.doctype.to_owned(), req.table.to_owned());
             self.conds.get(&key).cloned().ok_or_else(|| {
-                super::QueryError::unsupported(format!("FixedPermission tanpa kondisi {key:?}"))
+                super::QueryError::unsupported(format!(
+                    "FixedPermission without a condition {key:?}"
+                ))
             })
         })
     }
@@ -183,7 +185,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn fixed_permission_sebagai_objek_trait() {
+    async fn fixed_permission_as_trait_object() {
         let mut f = fixed();
         let p: &mut dyn QueryPermission = &mut f;
         assert_eq!(p.user(), "user_perm@example.com");

@@ -1,19 +1,26 @@
 # shellcheck shell=bash
-# Fungsi bersama harness difftest dan e2e-karat. Dipakai lewat `source scripts/harness.sh` dari
-# root repo oleh scripts/difftest.sh dan scripts/e2e-karat.sh (dan lewat keduanya oleh Makefile
-# serta scripts/ci.sh). Lihat docs/difftest.md.
+# Shared functions of the difftest and e2e-karat harness. Used through `source scripts/harness.sh` from the
+# repo root by scripts/difftest.sh and scripts/e2e-karat.sh (and through both by the Makefile
+# and scripts/ci.sh). See docs/difftest.md.
 
 compose=(docker compose -f oracle/compose.yaml -p karat-oracle)
 export ORACLE_IMAGE="${ORACLE_IMAGE:-$(oracle/image.sh)}"
 ORACLE_DB_ROOT_PASSWORD="${ORACLE_DB_ROOT_PASSWORD:-karat-oracle}"
 ORACLE_DB_PORT="${ORACLE_DB_PORT:-3320}"
 KARAT_PID=
+# Required free disk space in GB (M6-D24). SCAFFOLD_TARGET_GB: estimate of the release target of the project in
+# scripts/m6-acceptance5.sh, which must fit on top of DISK_MIN_GB. CI_RUN_HOME_GB: estimate of what a run writes to
+# /home before the `scaffold` lane (logs, bundled release build), added by the early guard of ci.sh; correct it from the
+# fourth column of mem.tsv.
+DISK_MIN_GB=15
+SCAFFOLD_TARGET_GB=4
+CI_RUN_HOME_GB=2
 
 oracle_running() {
   "${compose[@]}" ps --status running --services 2>/dev/null | grep -qx backend
 }
 
-# Nama database site oracle.localhost (dibuat acak oleh `bench new-site`).
+# Database name of the site oracle.localhost (made up at random by `bench new-site`).
 oracle_db_name() {
   "${compose[@]}" exec -T backend cat /home/frappe/frappe-bench/sites/oracle.localhost/site_config.json |
     python3 -I -c 'import json, sys; print(json.load(sys.stdin)["db_name"])'
@@ -23,69 +30,93 @@ _mariadb_root() {
   "${compose[@]}" exec -T db mariadb -uroot -p"$ORACLE_DB_ROOT_PASSWORD" "$@"
 }
 
+# import_dump DB FILE.sql.gz (the dump file): import a dump into a DB that was already created. A marker statement at
+# the end proves that the whole content arrived and was executed: a pipe through `docker compose exec` once lost its
+# tail without an error code (roundtrip.sh, 23 Dec 2026), and a missing last table does not show in the exit code.
+import_dump() {
+  local out
+  out="$({ gunzip -c "$2" && echo "SELECT 'karat-import-complete';"; } | _mariadb_root -N -B "$1")" || {
+    echo "import $2 -> DB $1 failed" >&2
+    return 1
+  }
+  [ "${out##*$'\n'}" = karat-import-complete ] || { echo "import $2 -> DB $1 cut off; restore it again" >&2; return 1; }
+}
+
 _check_db_name() {
   case "$1" in
-    '' | *[!A-Za-z0-9_]*) echo "nama database tidak valid: '$1'" >&2; return 1 ;;
+    '' | *[!A-Za-z0-9_]*) echo "invalid database name: '$1'" >&2; return 1 ;;
   esac
 }
 
-# --- Kunci oracle (docs/m4/plan.md M4-D21 a) -------------------------------------------------------------------
-# Satu file kunci untuk semua pemakai oracle hidup di server ini: /tmp/karat-oracle.lock (KARAT_ORACLE_LOCK hanya
-# untuk uji, mis. crates/karat-difftest/tests/fsrestore_lock.rs).
+# _refuse_user_db DB: fails if DB is an instance that belongs to the user (G1B-3). There is no variable to unlock it.
+# The list is the same as karat_difftest::dbdiff::USER_DBS (test: crates/karat-difftest/tests/m6s03_user_db.rs).
+USER_DBS="karat_uji karat_coba"
+_refuse_user_db() {
+  case " $USER_DBS " in
+    *" ${1,,} "*)
+      echo "NOT-RUN: DB $1 belongs to the user; the harness never restores, writes to, or deletes it" >&2
+      return 1
+      ;;
+  esac
+}
+
+# --- Oracle lock (docs/m4/plan.md M4-D21 a) -------------------------------------------------------------------
+# One lock file for all users of the live oracle on this server: /tmp/karat-oracle.lock (KARAT_ORACLE_LOCK only for
+# tests, e.g. crates/karat-difftest/tests/fsrestore_lock.rs).
 #
-# - Pemakai biasa (difftest yang menyentuh oracle, Playwright TARGET=oracle, record-*.sh, `karat-difftest parallel`)
-#   memanggil `oracle_lock_shared`: kunci BERSAMA (`flock -s`) dipegang fd shell itu sampai shell keluar atau
-#   `oracle_lock_release`. Banyak pemegang bersama boleh jalan serentak.
-# - Jendela pemulihan (gerbang G<n>: rebuild, migrate, restore_oracle, ci.sh full) memegang kunci EKSKLUSIF lewat
-#   `oracle_window_begin` ... `oracle_window_end`. Kunci itu dipegang proses penahan terpisah (setsid), bukan shell
-#   pemanggil, karena agen menjalankan setiap perintah di shell baru dan jendela harus bertahan 45-60 menit.
-#   Keadaan jendela ada di `<kunci>.window` (pid penahan, token, label, waktu mulai).
-# - Perintah di dalam jendela membawa token jendela di env `KARAT_ORACLE_WINDOW` (diekspor oracle_window_begin;
-#   di shell berikutnya: `export KARAT_ORACLE_WINDOW="$(oracle_window_token)"`). `oracle_lock_shared` dengan token
-#   yang cocok tidak mengambil kunci (tidak menunggu jendelanya sendiri). Pemakai Rust (`File::lock_shared`) memakai
-#   aturan yang sama lewat `karat_difftest::fsrestore::inside_oracle_window`.
-# - Penanda kotor (docs/m5/plan.md M5-D5 k): `oracle_window_begin` menulis `<kunci>.dirty` (label, token, waktu) sebelum
-#   tulisan pertama ke oracle; penanda hanya dihapus `oracle_dirty_clear` di langkah akhir jendela (M5-D5 a: pemulihan,
-#   verify-v<n>.sql, counter, sha256 berkas, `karat-difftest reset-db --verify-only` lulus), bukan oleh
-#   `oracle_window_end`. Selama penanda ada, `oracle_lock_shared` (dan `karat_difftest::guard::acquire_shared`) gagal
-#   walau penahan jendela sudah mati: oracle mungkin setengah dipulihkan. Agen yang melanjutkan memulai dari langkah
-#   pemulihan di jendela baru.
-# - Pagar oracle hidup (M5-D18 h butir 1, M5-D5 l): `restore_oracle`, `reset_oracle_files`, dan `flush_oracle_cache`
-#   gagal (`return 1`, pesan `TIDAK-DIJALANKAN`) di luar jendela sendiri (`require_oracle_window`).
+# - Ordinary users (difftest that touches the oracle, Playwright TARGET=oracle, record-*.sh, `karat-difftest parallel`)
+#   call `oracle_lock_shared`: the SHARED lock (`flock -s`) is held by an fd of that shell until the shell exits or
+#   `oracle_lock_release`. Many shared holders may run concurrently.
+# - A restore window (gate G<n>: rebuild, migrate, restore_oracle, ci.sh full) holds the EXCLUSIVE lock through
+#   `oracle_window_begin` ... `oracle_window_end`. That lock is held by a separate holder process (setsid), not by the
+#   calling shell, because agents run every command in a new shell and the window must last 45-60 minutes.
+#   The window state is in `<lock>.window` (holder pid, token, label, start time).
+# - Commands inside the window carry the window token in the env `KARAT_ORACLE_WINDOW` (exported by oracle_window_begin;
+#   in a later shell: `export KARAT_ORACLE_WINDOW="$(oracle_window_token)"`). `oracle_lock_shared` with a matching token
+#   does not take the lock (it does not wait for its own window). Rust users (`File::lock_shared`) follow the
+#   same rule through `karat_difftest::fsrestore::inside_oracle_window`.
+# - Dirty marker (docs/m5/plan.md M5-D5 k): `oracle_window_begin` writes `<lock>.dirty` (label, token, time) before the
+#   first write to the oracle; only `oracle_dirty_clear` removes the marker, in the final step of the window (M5-D5 a:
+#   the restore, verify-v<n>.sql, counters, file sha256, and `karat-difftest reset-db --verify-only` passed), not
+#   `oracle_window_end`. While the marker exists, `oracle_lock_shared` (and `karat_difftest::guard::acquire_shared`)
+#   fails even if the window holder is dead: the oracle may be half restored. An agent that continues starts from the
+#   restore step in a new window.
+# - Live oracle fence (M5-D18 h item 1, M5-D5 l): `restore_oracle`, `reset_oracle_files`, and `flush_oracle_cache`
+#   fail (`return 1`, message `NOT-RUN`) outside their own window (`require_oracle_window`).
 #
-# Env: ORACLE_LOCK_WAIT (detik tunggu kunci bersama, bawaan 600; 0 = gagal cepat), ORACLE_WINDOW_WAIT (detik tunggu
-# kunci eksklusif, bawaan 600 = M4-D21 "tunggu paling lama 10 menit lalu gagal"), ORACLE_WINDOW_MAX (umur maksimum
-# penahan jendela, bawaan 14400 detik; penjaga bila agen gerbang mati tanpa oracle_window_end).
+# Env: ORACLE_LOCK_WAIT (seconds to wait for the shared lock, default 600; 0 = fail fast), ORACLE_WINDOW_WAIT (seconds
+# to wait for the exclusive lock, default 600 = M4-D21 "wait at most 10 minutes, then fail"), ORACLE_WINDOW_MAX (maximum
+# age of the window holder, default 14400 seconds; a guard for a gate agent that dies without oracle_window_end).
 ORACLE_LOCK="${KARAT_ORACLE_LOCK:-/tmp/karat-oracle.lock}"
 _ORACLE_SHARED_FD=
 
-# _oracle_state KEY: nilai KEY di file keadaan jendela (kosong bila tidak ada).
+# _oracle_state KEY: the value of KEY in the window state file (empty if it does not exist).
 _oracle_state() {
   sed -n "s/^$1=//p" "$ORACLE_LOCK.window" 2>/dev/null | head -n 1
 }
 
-# _oracle_window_alive: benar bila penahan jendela tercatat dan prosesnya masih hidup.
+# _oracle_window_alive: true if a window holder is recorded and its process is still alive.
 _oracle_window_alive() {
   local pid
   pid="$(_oracle_state pid)"
   [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null
 }
 
-# _oracle_window_desc: ringkasan jendela aktif untuk pesan (label, pid, mulai).
+# _oracle_window_desc: summary of the active window for messages (label, pid, start).
 _oracle_window_desc() {
   if _oracle_window_alive; then
-    echo "jendela '$(_oracle_state label)' pid $(_oracle_state pid) sejak $(_oracle_state since)"
+    echo "window '$(_oracle_state label)' pid $(_oracle_state pid) since $(_oracle_state since)"
   else
-    echo "kunci $ORACLE_LOCK dipegang proses lain"
+    echo "lock $ORACLE_LOCK is held by another process"
   fi
 }
 
-# oracle_window_token: token jendela aktif (kosong bila tidak ada), untuk `export KARAT_ORACLE_WINDOW=...`.
+# oracle_window_token: token of the active window (empty if there is none), for `export KARAT_ORACLE_WINDOW=...`.
 oracle_window_token() {
   _oracle_window_alive && _oracle_state token
 }
 
-# inside_oracle_window: benar bila shell ini membawa token jendela yang sedang aktif.
+# inside_oracle_window: true if this shell carries the token of the window that is active now.
 inside_oracle_window() {
   local token
   [ -n "${KARAT_ORACLE_WINDOW:-}" ] || return 1
@@ -93,76 +124,76 @@ inside_oracle_window() {
   [ -n "$token" ] && [ "$token" = "$KARAT_ORACLE_WINDOW" ]
 }
 
-# oracle_is_dirty: benar bila penanda kotor `<kunci>.dirty` ada (M5-D5 k).
+# oracle_is_dirty: true if the dirty marker `<lock>.dirty` exists (M5-D5 k).
 oracle_is_dirty() {
   [ -e "$ORACLE_LOCK.dirty" ]
 }
 
-# oracle_dirty_desc: ringkasan penanda kotor (label, token, waktu) untuk pesan.
+# oracle_dirty_desc: summary of the dirty marker (label, token, time) for messages.
 oracle_dirty_desc() {
   local label since
   label="$(sed -n 's/^label=//p' "$ORACLE_LOCK.dirty" 2>/dev/null | head -n 1)"
   since="$(sed -n 's/^since=//p' "$ORACLE_LOCK.dirty" 2>/dev/null | head -n 1)"
-  echo "penanda kotor $ORACLE_LOCK.dirty dari jendela '${label:-?}' sejak ${since:-?}"
+  echo "dirty marker $ORACLE_LOCK.dirty from window '${label:-?}' since ${since:-?}"
 }
 
-# oracle_dirty_clear: hapus penanda kotor. Hanya di dalam jendela sendiri dan hanya sesudah langkah akhir M5-D5 (a)
-# lulus (pemulihan, verify-v<n>.sql = 0, counter = snapshot, sha256 berkas, `reset-db --verify-only`).
+# oracle_dirty_clear: remove the dirty marker. Only inside its own window and only after the final step M5-D5 (a) passed
+# (restore, verify-v<n>.sql = 0, counters = snapshot, file sha256, `reset-db --verify-only`).
 oracle_dirty_clear() {
   if ! inside_oracle_window; then
-    echo "TIDAK-DIJALANKAN: oracle_dirty_clear di luar jendela oracle (M5-D5 k)" >&2
+    echo "NOT-RUN: oracle_dirty_clear outside the oracle window (M5-D5 k)" >&2
     return 1
   fi
   if oracle_is_dirty; then
-    echo "$(oracle_dirty_desc) dihapus (langkah akhir jendela lulus)" >&2
+    echo "$(oracle_dirty_desc) removed (the final step of the window passed)" >&2
     rm -f "$ORACLE_LOCK.dirty"
   fi
 }
 
-# require_oracle_window WHAT: pagar oracle hidup (M5-D18 h butir 1, M5-D5 l). Gagal di luar jendela sendiri.
+# require_oracle_window WHAT: the live oracle fence (M5-D18 h item 1, M5-D5 l). Fails outside its own window.
 require_oracle_window() {
   inside_oracle_window && return 0
-  echo "TIDAK-DIJALANKAN: $1 di luar jendela oracle (M5-D18 h; oracle_window_begin dulu, hanya agen gerbang)" >&2
+  echo "NOT-RUN: $1 outside the oracle window (M5-D18 h; oracle_window_begin first, gate agents only)" >&2
   return 1
 }
 
-# oracle_lock_shared: ambil kunci bersama oracle untuk sisa umur shell ini. Bila jendela aktif: tunggu paling lama
-# ORACLE_LOCK_WAIT detik, atau gagal cepat dengan pesan "jendela oracle aktif" bila ORACLE_LOCK_WAIT=0. Di dalam
-# jendela sendiri (token KARAT_ORACLE_WINDOW cocok) tidak mengambil kunci. Idempoten per shell.
+# oracle_lock_shared: take the oracle shared lock for the rest of this shell's life. If a window is active: wait at most
+# ORACLE_LOCK_WAIT seconds, or fail fast with the message "oracle window active" if ORACLE_LOCK_WAIT=0. Inside its own
+# window (matching KARAT_ORACLE_WINDOW token) it takes no lock. Idempotent per shell.
 oracle_lock_shared() {
   local wait="${ORACLE_LOCK_WAIT:-600}"
-  case "$wait" in '' | *[!0-9]*) echo "ORACLE_LOCK_WAIT bukan angka: '$wait'" >&2; return 2 ;; esac
+  case "$wait" in '' | *[!0-9]*) echo "ORACLE_LOCK_WAIT is not a number: '$wait'" >&2; return 2 ;; esac
   if inside_oracle_window; then
-    echo "di dalam $(_oracle_window_desc): kunci bersama oracle tidak diambil" >&2
+    echo "inside $(_oracle_window_desc): the oracle shared lock is not taken" >&2
     return 0
   fi
   [ -z "$_ORACLE_SHARED_FD" ] || return 0
   exec {_ORACLE_SHARED_FD}>>"$ORACLE_LOCK" || { _ORACLE_SHARED_FD=; return 1; }
   flock -s -n "$_ORACLE_SHARED_FD" && { _oracle_shared_clean; return; }
   if [ "$wait" = 0 ]; then
-    echo "jendela oracle aktif ($(_oracle_window_desc)); gagal cepat (ORACLE_LOCK_WAIT=0)" >&2
+    echo "oracle window active ($(_oracle_window_desc)); failing fast (ORACLE_LOCK_WAIT=0)" >&2
     oracle_lock_release
     return 1
   fi
-  echo "jendela oracle aktif ($(_oracle_window_desc)); menunggu kunci bersama paling lama $wait detik" >&2
+  echo "oracle window active ($(_oracle_window_desc)); waiting for the shared lock for at most $wait seconds" >&2
   flock -s -w "$wait" "$_ORACLE_SHARED_FD" && { _oracle_shared_clean; return; }
-  echo "jendela oracle aktif: kunci bersama $ORACLE_LOCK tidak didapat dalam $wait detik" >&2
+  echo "oracle window active: shared lock $ORACLE_LOCK not acquired within $wait seconds" >&2
   oracle_lock_release
   return 1
 }
 
-# _oracle_shared_clean: dipanggil sesudah kunci bersama didapat. Penanda kotor ditulis dan dihapus pemegang kunci
-# eksklusif, jadi sesudah kunci bersama didapat keadaannya tetap: penanda ada = jendela terakhir tidak menyelesaikan
-# langkah akhirnya (penahan mati atau pemulihan gagal), oracle mungkin setengah dipulihkan (M5-D5 k).
+# _oracle_shared_clean: called after the shared lock is acquired. The dirty marker is written and removed by the holder
+# of the exclusive lock, so its state is fixed once the shared lock is held: marker present = the last window did not
+# complete its final step (the holder died or the restore failed), the oracle may be half restored (M5-D5 k).
 _oracle_shared_clean() {
   oracle_is_dirty || return 0
-  echo "oracle kotor: $(oracle_dirty_desc); kunci bersama ditolak sampai langkah pemulihan jendela selesai" \
-    "(M5-D5 k; ORCH/agen gerbang: oracle_window_begin, pemulihan, oracle_dirty_clear)" >&2
+  echo "oracle is dirty: $(oracle_dirty_desc); the shared lock is refused until the restore step of a window ends" \
+    "(M5-D5 k; ORCH/gate agent: oracle_window_begin, restore, oracle_dirty_clear)" >&2
   oracle_lock_release
   return 1
 }
 
-# oracle_lock_release: lepas kunci bersama shell ini (tidak menyentuh jendela).
+# oracle_lock_release: release the shared lock of this shell (does not touch the window).
 oracle_lock_release() {
   [ -n "$_ORACLE_SHARED_FD" ] || return 0
   flock -u "$_ORACLE_SHARED_FD" 2>/dev/null || true
@@ -170,26 +201,27 @@ oracle_lock_release() {
   _ORACLE_SHARED_FD=
 }
 
-# oracle_window_begin [LABEL]: buka jendela eksklusif oracle (M4-D4 a, M4-D21 a). Proses penahan menunggu semua
-# kunci bersama lepas paling lama ORACLE_WINDOW_WAIT detik lalu gagal. Berhasil: token diekspor ke
-# KARAT_ORACLE_WINDOW di shell ini dan dicetak ke stdout (baris `export KARAT_ORACLE_WINDOW=...`) untuk shell
-# berikutnya. Bila shell ini sudah di dalam jendela aktif: tidak melakukan apa-apa.
+# oracle_window_begin [LABEL]: open the exclusive oracle window (M4-D4 a, M4-D21 a). The holder process waits at most
+# ORACLE_WINDOW_WAIT seconds for all shared locks to be released, then fails. On success: the token is exported to
+# KARAT_ORACLE_WINDOW in this shell and printed to stdout (the line `export KARAT_ORACLE_WINDOW=...`) for later shells.
+# If this shell is already inside the active window: does nothing.
 oracle_window_begin() {
-  local label="${1:-jendela}" wait="${ORACLE_WINDOW_WAIT:-600}" max="${ORACLE_WINDOW_MAX:-14400}" token i
-  case "$wait$max" in *[!0-9]*) echo "ORACLE_WINDOW_WAIT/ORACLE_WINDOW_MAX bukan angka" >&2; return 2 ;; esac
-  case "$label" in *[!A-Za-z0-9_.:-]*) echo "label jendela hanya [A-Za-z0-9_.:-]: '$label'" >&2; return 2 ;; esac
+  local label="${1:-window}" wait="${ORACLE_WINDOW_WAIT:-600}" max="${ORACLE_WINDOW_MAX:-14400}" token i
+  case "$wait$max" in *[!0-9]*) echo "ORACLE_WINDOW_WAIT/ORACLE_WINDOW_MAX is not a number" >&2; return 2 ;; esac
+  case "$label" in *[!A-Za-z0-9_.:-]*) echo "window label: only [A-Za-z0-9_.:-]: '$label'" >&2; return 2 ;; esac
   if inside_oracle_window; then
-    echo "sudah di dalam $(_oracle_window_desc)" >&2
+    echo "already inside $(_oracle_window_desc)" >&2
     return 0
   fi
   if _oracle_window_alive; then
-    echo "jendela oracle lain masih aktif ($(_oracle_window_desc)); menunggu paling lama $wait detik" >&2
+    echo "another oracle window is still active ($(_oracle_window_desc)); waiting for at most $wait seconds" >&2
   fi
   oracle_lock_release
   token="w$(date -u +%Y%m%dT%H%M%S)-$$-$RANDOM$RANDOM"
   rm -f "$ORACLE_LOCK.req.$token"
-  # Penahan: flock -x pada fd sendiri, tulis keadaan, lalu tunggu file `.hold` dihapus oracle_window_end (atau umur
-  # maksimum habis). stdin/stdout/stderr dilepas supaya penahan bertahan setelah shell agen keluar.
+  # The holder: flock -x on its own fd, write the state, then wait until oracle_window_end deletes the `.hold` file (or
+  # the maximum age is reached). stdin/stdout/stderr are detached so that the holder survives after the agent's shell
+  # exits.
   setsid bash -c '
     lock=$1 token=$2 wait=$3 max=$4 label=$5
     exec 9>>"$lock"
@@ -208,13 +240,13 @@ oracle_window_begin() {
   for i in $(seq 1 $(((wait + 10) * 5))); do
     if [ "$(_oracle_state token)" = "$token" ] && _oracle_window_alive; then
       export KARAT_ORACLE_WINDOW="$token"
-      echo "jendela oracle '$label' dibuka: pid $(_oracle_state pid), kunci eksklusif $ORACLE_LOCK" >&2
-      # M5-D5 k: penanda kotor sebelum tulisan pertama. Penanda jendela sebelumnya yang tidak selesai dicatat ulang
-      # (`prev=`): langkah pertama jendela ini wajib pemulihan.
+      echo "oracle window '$label' opened: pid $(_oracle_state pid), exclusive lock $ORACLE_LOCK" >&2
+      # M5-D5 k: the dirty marker before the first write. The marker of a previous window that did not finish is
+      # recorded again (`prev=`): the first step of this window must be the restore.
       local prev=
       if oracle_is_dirty; then
         prev="$(sed -n 's/^label=//p' "$ORACLE_LOCK.dirty" | head -n 1)"
-        echo "PERINGATAN: $(oracle_dirty_desc) masih ada; mulai dari langkah pemulihan (M5-D5 k)" >&2
+        echo "WARNING: $(oracle_dirty_desc) still exists; start from the restore step (M5-D5 k)" >&2
       fi
       printf "label=%s\ntoken=%s\nsince=%s\nprev=%s\n" "$label" "$token" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$prev" \
         >"$ORACLE_LOCK.dirty.tmp" && mv "$ORACLE_LOCK.dirty.tmp" "$ORACLE_LOCK.dirty"
@@ -223,28 +255,28 @@ oracle_window_begin() {
     fi
     if [ -e "$ORACLE_LOCK.req.$token.fail" ]; then
       rm -f "$ORACLE_LOCK.req.$token.fail"
-      echo "gagal membuka jendela oracle: kunci $ORACLE_LOCK masih dipegang setelah $wait detik" >&2
+      echo "failed to open the oracle window: lock $ORACLE_LOCK still held after $wait seconds" >&2
       return 1
     fi
     sleep 0.2
   done
-  echo "gagal membuka jendela oracle: penahan tidak melapor dalam $((wait + 10)) detik" >&2
+  echo "failed to open the oracle window: the holder did not report within $((wait + 10)) seconds" >&2
   return 1
 }
 
-# oracle_window_end: tutup jendela yang tokennya dibawa shell ini (KARAT_ORACLE_WINDOW). Langkah akhir M4-D4 (a)
-# (restore_oracle, pemulihan berkas, verify, counter, sha256 berkas) wajib sudah lulus sebelum ini dipanggil, diakhiri
-# oracle_dirty_clear (M5-D5 k); penanda kotor yang tersisa tidak dihapus di sini.
+# oracle_window_end: close the window whose token this shell carries (KARAT_ORACLE_WINDOW). The final step M4-D4 (a)
+# (restore_oracle, file restore, verify, counters, file sha256) must have passed before this is called, ended by
+# oracle_dirty_clear (M5-D5 k); a dirty marker that is still there is not removed here.
 oracle_window_end() {
   local token pid i
   token="$(oracle_window_token)"
   if [ -z "$token" ]; then
-    echo "tidak ada jendela oracle aktif" >&2
+    echo "no active oracle window" >&2
     unset KARAT_ORACLE_WINDOW
     return 0
   fi
   if [ "${KARAT_ORACLE_WINDOW:-}" != "$token" ]; then
-    echo "menolak menutup $(_oracle_window_desc): token KARAT_ORACLE_WINDOW tidak cocok" >&2
+    echo "refusing to close $(_oracle_window_desc): the token KARAT_ORACLE_WINDOW does not match" >&2
     return 1
   fi
   pid="$(_oracle_state pid)"
@@ -258,52 +290,52 @@ oracle_window_end() {
     rm -f "$ORACLE_LOCK.window"
   fi
   unset KARAT_ORACLE_WINDOW
-  echo "jendela oracle ditutup (pid $pid)" >&2
+  echo "oracle window closed (pid $pid)" >&2
   if oracle_is_dirty; then
-    echo "PERINGATAN: jendela ditutup dengan $(oracle_dirty_desc): kunci bersama oracle ditolak sampai jendela" \
-      "berikutnya menyelesaikan pemulihan dan oracle_dirty_clear (M5-D5 k)" >&2
+    echo "WARNING: window closed with $(oracle_dirty_desc): the oracle shared lock is refused until the next window" \
+      "completes the restore and oracle_dirty_clear (M5-D5 k)" >&2
   fi
 }
 
-# --- Redis milik Karat (docs/m2/decisions.md M2-D1, M2-D2) ---------------------------------------------------
-# Satu container `karat-redis` (scripts/redis/compose.yaml, 127.0.0.1:6320) dipakai bersama semua instans Karat di
-# server ini; isolasi lewat prefix `<db_name>|` (utils/redis_wrapper.py:RedisWrapper.make_key). Karena itu Redis
-# ini tidak pernah di-FLUSHALL/FLUSHDB: yang dikosongkan hanya kunci `<db>|*` milik DB yang dipulihkan. Redis lain
-# di server ini (6379, 6380, 11000, 13000, Redis oracle) tidak pernah disentuh harness.
+# --- Karat's own Redis (docs/m2/decisions.md M2-D1, M2-D2) --------------------------------------------------- One
+# container `karat-redis` (scripts/redis/compose.yaml, 127.0.0.1:6320) is shared by all Karat instances on this server;
+# isolation is by the prefix `<db_name>|` (utils/redis_wrapper.py:RedisWrapper.make_key). This Redis is therefore never
+# flushed with FLUSHALL/FLUSHDB: only the keys `<db>|*` of the DB being restored are cleared. The harness never touches
+# the other Redis servers here (6379, 6380, 11000, 13000, the oracle's Redis).
 KARAT_REDIS_URL=redis://127.0.0.1:6320
 karat_redis_compose=(docker compose -f scripts/redis/compose.yaml)
 
-# redis-cli di dalam container karat-redis: tidak mungkin salah alamat ke Redis lain.
+# redis-cli inside the karat-redis container: it cannot address another Redis by mistake.
 _karat_redis_cli() {
   "${karat_redis_compose[@]}" exec -T cache redis-cli "$@"
 }
 
-# Benar bila Redis Karat menjawab PING.
+# True if Karat's Redis answers PING.
 karat_redis_ping() {
   [ "$(_karat_redis_cli PING 2>/dev/null)" = PONG ]
 }
 
-# ensure_karat_redis: nyalakan container karat-redis bila belum menjawab (idempoten, sama dengan
-# `make redis-up`), lalu wajib PING. Fail-open Karat (Redis mati = cache miss) menyembunyikan Redis yang mati,
-# jadi harness mensyaratkannya (docs/m2/infra.md jebakan 8).
+# ensure_karat_redis: start the karat-redis container if it does not answer yet (idempotent, the same as
+# `make redis-up`), then PING must work. Karat's fail-open (Redis down = cache miss) hides a dead Redis, so the harness
+# requires it (docs/m2/infra.md pitfall 8).
 ensure_karat_redis() {
   if ! karat_redis_ping; then
-    echo "nyalakan Redis Karat ($KARAT_REDIS_URL)"
+    echo "starting Karat's Redis ($KARAT_REDIS_URL)"
     "${karat_redis_compose[@]}" up -d --wait >/dev/null
   fi
-  karat_redis_ping || { echo "Redis Karat $KARAT_REDIS_URL tidak menjawab PING" >&2; return 1; }
+  karat_redis_ping || { echo "Karat's Redis $KARAT_REDIS_URL does not answer PING" >&2; return 1; }
 }
 
-# _check_karat_redis_url URL: Karat hanya boleh memakai Redis miliknya (M2-D1). Default config upstream
-# (`redis://127.0.0.1:13311`) dan Redis layanan lain ditolak.
+# _check_karat_redis_url URL: Karat may only use its own Redis (M2-D1). The upstream config default
+# (`redis://127.0.0.1:13311`) and the Redis of other services are rejected.
 _check_karat_redis_url() {
   case "$1" in
     "$KARAT_REDIS_URL" | "$KARAT_REDIS_URL/" | "$KARAT_REDIS_URL/0") ;;
-    *) echo "menolak Redis selain $KARAT_REDIS_URL: '$1'" >&2; return 1 ;;
+    *) echo "refusing a Redis other than $KARAT_REDIS_URL: '$1'" >&2; return 1 ;;
   esac
 }
 
-# sites_redis_cache SITES_DIR: nilai `redis_cache` di SITES_DIR/common_site_config.json (kosong bila tidak ada).
+# sites_redis_cache SITES_DIR: the `redis_cache` value in SITES_DIR/common_site_config.json (empty if there is none).
 sites_redis_cache() {
   python3 -I -c 'import json, sys
 try:
@@ -312,20 +344,21 @@ except FileNotFoundError:
     print("")' "$1/common_site_config.json"
 }
 
-# check_sites_redis SITES_DIR: `redis_cache` config Karat wajib Redis Karat. Config lama tanpa `redis_cache`
-# (sebelum M2) hanya diperingatkan: Karat lalu memakai default upstream 13311 yang tidak ada (fail-open).
+# check_sites_redis SITES_DIR: `redis_cache` in the Karat config must be Karat's Redis. An old config without
+# `redis_cache` (before M2) only gives a warning: Karat then uses the upstream default 13311, which does not exist
+# (fail-open).
 check_sites_redis() {
   local url
   url="$(sites_redis_cache "$1")"
   if [ -z "$url" ]; then
-    echo "PERINGATAN: $1/common_site_config.json tanpa redis_cache; jalankan ulang scripts/karat-env.sh" >&2
+    echo "WARNING: $1/common_site_config.json has no redis_cache; run scripts/karat-env.sh again" >&2
     return 0
   fi
   _check_karat_redis_url "$url"
 }
 
-# Lua: SCAN MATCH + UNLINK di sisi server, jumlah kunci yang dihapus. SCAN boleh di skrip sejak Redis 5
-# (replikasi efek), dan tidak memblokir server seperti KEYS.
+# Lua: SCAN MATCH + UNLINK on the server side, number of keys deleted. SCAN is allowed in scripts since Redis 5 (effects
+# replication), and does not block the server like KEYS.
 _KARAT_REDIS_FLUSH_LUA='local n = 0
 local cursor = "0"
 repeat
@@ -338,36 +371,36 @@ repeat
 until cursor == "0"
 return n'
 
-# flush_karat_redis DB [SITES_DIR]: "Redis masing-masing dikosongkan" (SPEC Cara kerja difftest; M2-D2) untuk
-# Redis Karat: hapus `<DB>|*` saja. Wajib setiap kali DB Karat dipulihkan dari snapshot, karena cache sesi
-# mengalahkan DB (sessions.py:get_session_data): tanpa ini cookie lama tetap sah di Karat tetapi tidak di oracle.
-# Nama DB hanya [A-Za-z0-9_], jadi pola tidak memuat karakter glob. Bila SITES_DIR diberikan, `redis_cache`-nya
-# wajib Redis Karat.
+# flush_karat_redis DB [SITES_DIR]: each side's Redis is cleared (SPEC "Cara kerja difftest", M2-D2), here Karat's
+# Redis: deletes only `<DB>|*`. Required every time the Karat DB is restored from the
+# snapshot, because the session cache wins over the DB (sessions.py:get_session_data): without this an old cookie stays
+# valid in Karat but not in the oracle. A DB name has only [A-Za-z0-9_], so the pattern contains no glob characters. If
+# SITES_DIR is given, its `redis_cache` must be Karat's Redis.
 flush_karat_redis() {
   local db="$1" sites="${2:-}" n
-  # `|| return`: tetap berhenti walau dipanggil di konteks tanpa `set -e` (mis. `if`/`||`).
+  # `|| return`: still stops when called in a context without `set -e` (e.g. `if`/`||`).
   _check_db_name "$db" || return 1
   [ -z "$sites" ] || check_sites_redis "$sites" || return 1
   ensure_karat_redis || return 1
   n="$(_karat_redis_cli EVAL "$_KARAT_REDIS_FLUSH_LUA" 0 "$db|*")"
   case "$n" in
-    '' | *[!0-9]*) echo "gagal mengosongkan $db|* di Redis Karat: $n" >&2; return 1 ;;
+    '' | *[!0-9]*) echo "failed to clear $db|* in Karat's Redis: $n" >&2; return 1 ;;
   esac
-  echo "Redis Karat: $n kunci $db|* dihapus"
+  echo "Karat's Redis: $n keys $db|* deleted"
 }
 
-# flush_oracle_cache: FLUSHALL redis-cache oracle (sesi, user_settings, cache dokumen/meta Frappe, dan ClientCache
-# worker lewat CLIENT TRACKING). Memutus semua sesi oracle: hanya di jendela pemulihan (restore_oracle, atau runner
-# difftest untuk `isolation: reset` bila DIFFTEST_RESET=all).
+# flush_oracle_cache: FLUSHALL of the oracle's redis-cache (sessions, user_settings, Frappe's document/meta cache, and
+# the ClientCache of the workers through CLIENT TRACKING). It ends all oracle sessions: only in a restore window
+# (restore_oracle, or the difftest runner for `isolation: reset` if DIFFTEST_RESET=all).
 flush_oracle_cache() {
-  require_oracle_window "FLUSHALL redis-cache oracle (flush_oracle_cache)" || return 1
+  require_oracle_window "FLUSHALL of the oracle's redis-cache (flush_oracle_cache)" || return 1
   "${compose[@]}" exec -T redis-cache redis-cli FLUSHALL >/dev/null
 }
 
-# kill_idle_trx DB: putus koneksi ke DB yang tidur (`Sleep`) dengan transaksi InnoDB terbuka. Koneksi bocor seperti
-# itu (request oracle yang gagal tanpa rollback, docs/m4/handoff-s01.md catatan 1) menahan MDL tabel, sehingga
-# `DROP DATABASE` menunggu sampai lock_wait_timeout. Dipanggil restore_oracle (hanya di jendela pemulihan, saat tidak
-# ada request lain ke oracle).
+# kill_idle_trx DB: cut connections to DB that sleep (`Sleep`) with an open InnoDB transaction. Leaked connections of
+# that kind (an oracle request that failed without a rollback, docs/m4/handoff-s01.md note 1) hold the table MDL, so
+# `DROP DATABASE` waits until lock_wait_timeout. Called by restore_oracle (only in a restore window, when there are no
+# other requests to the oracle).
 kill_idle_trx() {
   local db="$1" ids id
   _check_db_name "$db" || return 1
@@ -376,18 +409,19 @@ kill_idle_trx() {
     WHERE p.DB = '$db' AND p.COMMAND = 'Sleep'")" || return 1
   for id in $ids; do
     case "$id" in '' | *[!0-9]*) continue ;; esac
-    echo "putus koneksi $id: tidur dengan transaksi terbuka di DB $db" >&2
+    echo "cutting connection $id: asleep with an open transaction in DB $db" >&2
     _mariadb_root -e "KILL $id" || true
   done
 }
 
-# SPEC "Cara kerja difftest" langkah 2: snapshot ke DB oracle, lalu redis-cache oracle dikosongkan
-# (sesi, user_settings, dan cache meta Frappe hidup di sana). Sejak M4 (H3) berkas site oracle ikut dipulihkan dari
-# fixtures/files.tar (reset_oracle_files). Hanya di jendela pemulihan (M4-D4 a); sejak M5 (M5-D18 h butir 1) di luar
-# jendela `return 1` tanpa menyentuh oracle (sebelumnya hanya peringatan).
-# O1 (docs/m5/ci.md 7.2, M5 S2): DB dipulihkan cepat dari DB pristine (`karat-difftest reset-db`: DML untuk isi beda,
-# rebuild untuk skema beda, verifikasi checksum + sidik skema); bila gagal (tabel di luar pristine, objek non-tabel,
-# biner tidak tersedia, verifikasi gagal) jatuh ke impor penuh lama dengan baris `restore:cadangan <alasan>`.
+# SPEC "Cara kerja difftest" step 2: the snapshot to the oracle DB, then the oracle's redis-cache is cleared (sessions,
+# user_settings, and Frappe's meta cache live there). Since M4 (H3) the oracle's site files are restored too, from
+# fixtures/files.tar (reset_oracle_files). Only in a restore window (M4-D4 a); since M5 (M5-D18 h item 1) `return 1`
+# outside a window without touching the oracle (it used to be only a warning). O1 (docs/m5/ci.md 7.2, M5 S2): the DB is
+# restored fast from the pristine DB (`karat-difftest reset-db`: DML for different content, rebuild for a different
+# schema, verification of checksums + schema fingerprint); if that fails (tables outside the pristine DB, non-table
+# objects, binary not available, verification failed) it falls back to the old full import with a line
+# `restore:fallback <reason>`.
 restore_oracle() {
   local db
   require_oracle_window restore_oracle || return 1
@@ -395,41 +429,47 @@ restore_oracle() {
   _check_db_name "$db" || return 1
   kill_idle_trx "$db"
   if ! restore_db_fast "$db"; then
-    echo "pulihkan fixtures/snapshot.sql.gz -> DB oracle $db (impor penuh)"
-    # lock_wait_timeout server oracle 86400 detik: DROP yang tertahan MDL gagal dalam ORACLE_DROP_WAIT detik, bukan
-    # menggantung sehari.
+    echo "restoring fixtures/snapshot.sql.gz -> oracle DB $db (full import)"
+    # The lock_wait_timeout of the oracle server is 86400 seconds: a DROP blocked by an MDL fails within
+    # ORACLE_DROP_WAIT seconds instead of hanging for a day.
     _mariadb_root -e "SET SESSION lock_wait_timeout = ${ORACLE_DROP_WAIT:-300};
       DROP DATABASE IF EXISTS \`$db\`;
       CREATE DATABASE \`$db\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;"
-    gunzip -c fixtures/snapshot.sql.gz | _mariadb_root "$db"
+    import_dump "$db" fixtures/snapshot.sql.gz || return 1
   fi
   reset_oracle_files
   flush_oracle_cache
 }
 
-# --- Pemulihan cepat O1 (docs/m5/ci.md 7.2, M5 S2) ---------------------------------------------------------------
-# _difftest_bin: biner karat-difftest untuk reset-db. KARAT_DIFFTEST_BIN (mis. salinan di scratch tahap) atau
-# target/debug/karat-difftest yang dibangun di sini; gagal build = tanpa jalur cepat (pemanggil jatuh ke impor penuh).
+# --- Fast restore O1 (docs/m5/ci.md 7.2, M5 S2) ---------------------------------------------------------------
+# _difftest_bin: the karat-difftest binary for reset-db. KARAT_DIFFTEST_BIN (e.g. a copy in the stage's scratch) or
+# target/debug/karat-difftest, built here through the compile slot of heavy.sh (K-M6-97; a caller that already holds the
+# slot runs it directly). The light path does not hold that slot, so the build is refused there. No binary = no fast
+# path (the caller falls back to the full import).
 _difftest_bin() {
   if [ -n "${KARAT_DIFFTEST_BIN:-}" ]; then
-    [ -x "$KARAT_DIFFTEST_BIN" ] || { echo "KARAT_DIFFTEST_BIN tidak bisa dijalankan: $KARAT_DIFFTEST_BIN" >&2; return 1; }
+    [ -x "$KARAT_DIFFTEST_BIN" ] || { echo "KARAT_DIFFTEST_BIN is not executable: $KARAT_DIFFTEST_BIN" >&2; return 1; }
     echo "$KARAT_DIFFTEST_BIN"
     return 0
   fi
-  cargo build -q -p karat-difftest >&2 || { echo "build karat-difftest gagal" >&2; return 1; }
+  if [ "${HEAVY_LIGHT:-}" = 1 ]; then
+    echo "KARAT_DIFFTEST_BIN is not set, and the light path (HEAVY_LIGHT=1) must not compile" >&2
+    return 1
+  fi
+  bash scripts/heavy.sh cargo build -q -p karat-difftest >&2 || { echo "building karat-difftest failed" >&2; return 1; }
   echo target/debug/karat-difftest
 }
 
-# restore_fallback_note DB ALASAN: baris `restore:cadangan` (stderr, dan KARAT_RESTORE_LOG bila diset: berkas TSV
-# `restore:cadangan<TAB>DB<TAB>alasan` yang disalin scripts/ci.sh ke target/ci/history.tsv).
+# restore_fallback_note DB REASON: the line `restore:fallback` (stderr, and KARAT_RESTORE_LOG if set: a TSV file
+# `restore:fallback<TAB>DB<TAB>reason` that scripts/ci.sh copies to target/ci/history.tsv).
 restore_fallback_note() {
-  echo "restore:cadangan $1: $2" >&2
-  [ -z "${KARAT_RESTORE_LOG:-}" ] || printf 'restore:cadangan\t%s\t%s\n' "$1" "$2" >>"$KARAT_RESTORE_LOG"
+  echo "restore:fallback $1: $2" >&2
+  [ -z "${KARAT_RESTORE_LOG:-}" ] || printf 'restore:fallback\t%s\t%s\n' "$1" "$2" >>"$KARAT_RESTORE_LOG"
 }
 
-# restore_db_fast DB: `karat-difftest reset-db --target DB` dari DB pristine ($PRISTINE_DB, disiapkan dan dicek
-# manifest-nya oleh ensure_pristine_db). Gagal = alasan dicatat (restore_fallback_note), pemanggil memakai impor penuh.
-# KARAT_RESTORE_FULL=1 memaksa impor penuh (uji, atau bila jalur cepat dicurigai).
+# restore_db_fast DB: `karat-difftest reset-db --target DB` from the pristine DB ($PRISTINE_DB, prepared and checked
+# against its manifest by ensure_pristine_db). Failed = the reason is recorded (restore_fallback_note) and the caller
+# uses the full import. KARAT_RESTORE_FULL=1 forces the full import (tests, or when the fast path is under suspicion).
 restore_db_fast() {
   local db="$1" bin out
   _check_db_name "$db" || return 1
@@ -439,36 +479,36 @@ restore_db_fast() {
   fi
   if ! out="$(ensure_pristine_db "$PRISTINE_DB" 2>&1)"; then
     printf '%s\n' "$out" >&2
-    restore_fallback_note "$db" "DB pristine $PRISTINE_DB tidak siap"
+    restore_fallback_note "$db" "the pristine DB $PRISTINE_DB is not ready"
     return 1
   fi
   printf '%s\n' "$out"
-  bin="$(_difftest_bin)" || { restore_fallback_note "$db" "biner karat-difftest tidak tersedia"; return 1; }
+  bin="$(_difftest_bin)" || { restore_fallback_note "$db" "the karat-difftest binary is not available"; return 1; }
   if out="$("$bin" reset-db --admin-db "mysql://root:${ORACLE_DB_ROOT_PASSWORD}@127.0.0.1:${ORACLE_DB_PORT}" \
     --target "$db" --pristine "$PRISTINE_DB" 2>&1)"; then
     printf '%s\n' "$out"
     return 0
   fi
   printf '%s\n' "$out" >&2
-  restore_fallback_note "$db" "$(printf '%s' "$out" | grep -m1 -E 'GAGAL|TIDAK-DIJALANKAN|karat-difftest:' | cut -c1-300)"
+  restore_fallback_note "$db" "$(printf '%s' "$out" | grep -m1 -E 'FAILED|NOT-RUN|karat-difftest:' | cut -c1-300)"
   return 1
 }
 
-# --- Berkas site (H3, docs/m4/plan.md tahap S2, M4-D4 a/d) -----------------------------------------------------
-# fixtures/files.tar (dibuat `FORCE=1 scripts/snapshot.sh`, tar deterministik berisi public/files dan private/files
-# site oracle, tanpa .temp-*) berpasangan dengan fixtures/snapshot.sql.gz: `tabFile` snapshot merujuk berkasnya.
-# Setiap pemulihan DB ikut mengosongkan kedua direktori lalu mengekstrak tar itu (tanpa tar: hanya mengosongkan),
-# supaya berkas sisa tidak memberi akhiran hash di `file/utils.py:generate_file_name`. Daftar sha256 berkas snapshot:
-# FILES_SHA (format sha256sum, path relatif direktori site, `.temp-*` diabaikan). Padanan Rust:
-# karat_difftest::fsrestore::{reset_files, manifest}.
+# --- Site files (H3, docs/m4/plan.md stage S2, M4-D4 a/d) -----------------------------------------------------
+# fixtures/files.tar (made by `FORCE=1 scripts/snapshot.sh`, a deterministic tar with public/files and private/files of
+# the oracle site, without .temp-*) goes together with fixtures/snapshot.sql.gz: `tabFile` of the snapshot refers to its
+# files. Every DB restore also empties both directories and then extracts that tar (without a tar: only empties them),
+# so that leftover files do not cause a hash suffix in `file/utils.py:generate_file_name`. The sha256 list of the
+# snapshot files: FILES_SHA (sha256sum format, paths relative to the site directory, `.temp-*` ignored). Rust
+# equivalent: karat_difftest::fsrestore::{reset_files, manifest}.
 FILES_TAR="${KARAT_FILES_TAR:-fixtures/files.tar}"
 FILES_SHA="${KARAT_FILES_SHA:-fixtures/files-v4.sha256}"
 ORACLE_SITE_DIR=/home/frappe/frappe-bench/sites/oracle.localhost
 
-# Skrip satu site (`sh -c SKRIP sh <dir site> <0|1 ada tar>`), sama dengan fsrestore::RESET_SCRIPT.
+# Script for one site (`sh -c SCRIPT sh <site dir> <0|1 tar exists>`), the same as fsrestore::RESET_SCRIPT.
 _FILES_RESET_SH='set -eu
 cd "$1"
-[ -f site_config.json ] || { echo "bukan direktori site (tanpa site_config.json): $1" >&2; exit 3; }
+[ -f site_config.json ] || { echo "not a site directory (no site_config.json): $1" >&2; exit 3; }
 for d in public/files private/files; do
   mkdir -p "$d"
   find "$d" -mindepth 1 -delete
@@ -478,14 +518,14 @@ if [ "$2" = 1 ]; then
 fi
 find public/files private/files -type f | wc -l'
 
-# Skrip manifest (`sh -c SKRIP sh <dir site>`), sama dengan fsrestore::MANIFEST_SCRIPT.
+# Manifest script (`sh -c SCRIPT sh <site dir>`), the same as fsrestore::MANIFEST_SCRIPT.
 _FILES_MANIFEST_SH='set -eu
 cd "$1"
-[ -f site_config.json ] || { echo "bukan direktori site (tanpa site_config.json): $1" >&2; exit 3; }
+[ -f site_config.json ] || { echo "not a site directory (no site_config.json): $1" >&2; exit 3; }
 find public/files private/files -type f ! -name ".temp-*" -print0 2>/dev/null | LC_ALL=C sort -z \
   | xargs -0 -r sha256sum'
 
-# check_files_tar TAR: setiap anggota berkas biasa/direktori di bawah public/files atau private/files, tanpa `..`
+# check_files_tar TAR: every member is a regular file/directory under public/files or private/files, without `..`
 # (fsrestore::check_tar).
 check_files_tar() {
   LC_ALL=C tar -tvf "$1" | python3 -I -c '
@@ -504,12 +544,12 @@ for line in sys.stdin:
         n in ("", ".", "public", "private")
         or any(n == d or n.startswith(d + "/") for d in ("public/files", "private/files")))
     if not ok:
-        print("anggota tar tidak sah: " + line, file=sys.stderr)
+        print("invalid tar member: " + line, file=sys.stderr)
         bad += 1
 sys.exit(1 if bad else 0)'
 }
 
-# _files_tar_arg: "1" bila FILES_TAR ada (dan sah), "0" bila tidak ada.
+# _files_tar_arg: "1" if FILES_TAR exists (and is valid), "0" if it does not exist.
 _files_tar_arg() {
   if [ -f "$FILES_TAR" ]; then
     check_files_tar "$FILES_TAR" || return 1
@@ -519,21 +559,21 @@ _files_tar_arg() {
   fi
 }
 
-# reset_oracle_files: kosongkan dan pulihkan berkas site oracle di container backend (user frappe). Hanya di
-# jendela pemulihan; dipanggil restore_oracle.
+# reset_oracle_files: empty and restore the oracle's site files in the backend container (user frappe). Only in a
+# restore window; called by restore_oracle.
 reset_oracle_files() {
   local has n
-  require_oracle_window "reset berkas oracle (reset_oracle_files)" || return 1
+  require_oracle_window "reset of the oracle files (reset_oracle_files)" || return 1
   has="$(_files_tar_arg)" || return 1
   if [ "$has" = 1 ]; then
     n="$("${compose[@]}" exec -T -u frappe backend sh -c "$_FILES_RESET_SH" sh "$ORACLE_SITE_DIR" 1 <"$FILES_TAR")"
   else
     n="$("${compose[@]}" exec -T -u frappe backend sh -c "$_FILES_RESET_SH" sh "$ORACLE_SITE_DIR" 0 </dev/null)"
   fi || return 1
-  echo "berkas oracle dipulihkan: $n berkas ($([ "$has" = 1 ] && echo "$FILES_TAR" || echo "tanpa $FILES_TAR"))"
+  echo "oracle files restored: $n files ($([ "$has" = 1 ] && echo "$FILES_TAR" || echo "without $FILES_TAR"))"
 }
 
-# reset_karat_files SITES_DIR [SITE]: sama untuk direktori site Karat lokal (bawaan site karat.localhost).
+# reset_karat_files SITES_DIR [SITE]: the same for the directory of a local Karat site (default site karat.localhost).
 reset_karat_files() {
   local dir="$1/${2:-karat.localhost}" has n
   has="$(_files_tar_arg)" || return 1
@@ -542,10 +582,10 @@ reset_karat_files() {
   else
     n="$(sh -c "$_FILES_RESET_SH" sh "$dir" 0 </dev/null)"
   fi || return 1
-  echo "berkas $dir dipulihkan: $n berkas ($([ "$has" = 1 ] && echo "$FILES_TAR" || echo "tanpa $FILES_TAR"))"
+  echo "files of $dir restored: $n files ($([ "$has" = 1 ] && echo "$FILES_TAR" || echo "without $FILES_TAR"))"
 }
 
-# files_manifest oracle|DIR_SITE: daftar sha256sum berkas site (stdout).
+# files_manifest oracle|SITE_DIR: sha256sum list of the site files (stdout).
 files_manifest() {
   if [ "$1" = oracle ]; then
     "${compose[@]}" exec -T backend sh -c "$_FILES_MANIFEST_SH" sh "$ORACLE_SITE_DIR"
@@ -554,34 +594,34 @@ files_manifest() {
   fi
 }
 
-# verify_files oracle|DIR_SITE: berkas site sama dengan FILES_SHA (langkah akhir jendela M4-D4 a). Tanpa FILES_SHA:
-# site wajib tanpa berkas.
+# verify_files oracle|SITE_DIR: the site files equal FILES_SHA (final step of the window M4-D4 a). Without FILES_SHA:
+# the site must have no files.
 verify_files() {
   local want=/dev/null
   [ -f "$FILES_SHA" ] && want="$FILES_SHA"
   if diff -u "$want" <(files_manifest "$1"); then
-    echo "berkas $1 cocok dengan $want"
+    echo "files of $1 match $want"
   else
-    echo "GAGAL: berkas $1 berbeda dari $want" >&2
+    echo "FAILED: files of $1 differ from $want" >&2
     return 1
   fi
 }
 
-# --- DB pristine untuk `isolation: reset` (docs/m3/plan.md S4 H8, docs/m3/suite.md 2.3 opsi C) -----------------
-# Snapshot murni di server MariaDB oracle (127.0.0.1:3320), sumber `DELETE` + `INSERT … SELECT` lintas database
-# untuk DB oracle dan DB Karat sebelum skenario `isolation: reset`. Komentar DB `snapshot:<sha256 snapshot.sql.gz>`
-# menandai isinya; DB dibangun ulang (±45 detik) hanya bila sha berubah. Nama wajib memuat `pristine`, karena DB
-# dengan nama itu dihapus lalu dibuat ulang.
+# --- Pristine DB for `isolation: reset` (docs/m3/plan.md S4 H8, docs/m3/suite.md 2.3 option C) ----------------- A pure
+# snapshot on the oracle's MariaDB server (127.0.0.1:3320), the source of the cross-database `DELETE` +
+# `INSERT … SELECT` for the oracle DB and the Karat DB before an `isolation: reset` scenario. The DB comment
+# `snapshot:<sha256 snapshot.sql.gz>` marks its content; the DB is rebuilt (±45 seconds) only if the sha changed. Its
+# name must contain `pristine`, because a DB with that name is dropped and created again.
 PRISTINE_DB="${DIFFTEST_PRISTINE_DB:-karat_pristine}"
 
-# snapshot_sha: sha256 fixtures/snapshot.sql.gz (penanda isi DB pristine).
+# snapshot_sha: sha256 of fixtures/snapshot.sql.gz (the content marker of the pristine DB).
 snapshot_sha() {
   sha256sum fixtures/snapshot.sql.gz | cut -d' ' -f1
 }
 
-# pristine_manifest_file: manifest checksum + sidik skema DB pristine untuk snapshot saat ini
-# (`fixtures/pristine-v<n>.sums` terbaru, docs/m5/ci.md 6.1 butir 2; KARAT_PRISTINE_SUMS menimpanya). Kosong bila
-# tidak ada atau header-nya untuk snapshot lain (manifest basi: dibangkitkan ulang di jendela fixture, mis. G1 v5).
+# pristine_manifest_file: the manifest with checksums + schema fingerprint of the pristine DB for the current snapshot
+# (the latest `fixtures/pristine-v<n>.sums`, docs/m5/ci.md 6.1 item 2; KARAT_PRISTINE_SUMS overrides it). Empty if there
+# is none or if its header is for another snapshot (stale manifest: regenerated in a fixture window, e.g. G1 v5).
 pristine_manifest_file() {
   local f="${KARAT_PRISTINE_SUMS:-}"
   if [ -z "$f" ]; then
@@ -591,11 +631,11 @@ pristine_manifest_file() {
   if [ "$(head -n 1 "$f")" = "# pristine snapshot:$(snapshot_sha)" ]; then
     echo "$f"
   else
-    echo "PERINGATAN: $f untuk snapshot lain; manifest pristine tidak dicek (bangkitkan ulang: reset-db --write-manifest)" >&2
+    echo "WARNING: $f is for another snapshot; manifest not checked (regenerate: reset-db --write-manifest)" >&2
   fi
 }
 
-# _pristine_matches_manifest DB MANIFEST: DB pristine cocok dengan manifest (karat-difftest reset-db --manifest).
+# _pristine_matches_manifest DB MANIFEST: the pristine DB matches the manifest (karat-difftest reset-db --manifest).
 _pristine_matches_manifest() {
   local bin
   bin="$(_difftest_bin)" || return 2
@@ -603,34 +643,40 @@ _pristine_matches_manifest() {
     --pristine "$1" --manifest "$2"
 }
 
-# _build_pristine_db DB WANT: impor snapshot ke DB pristine; komentar WANT baru ditulis setelah impor selesai (impor
-# yang terputus tidak pernah dianggap pristine).
+# _build_pristine_db DB WANT: import the snapshot to the pristine DB; the comment WANT is written only after the import
+# ended (an interrupted import never counts as pristine).
 _build_pristine_db() {
-  echo "bangun DB pristine $1 dari fixtures/snapshot.sql.gz ($2)"
+  echo "building the pristine DB $1 from fixtures/snapshot.sql.gz ($2)"
   _mariadb_root -e "DROP DATABASE IF EXISTS \`$1\`;
-    CREATE DATABASE \`$1\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci COMMENT 'impor';" || return 1
-  gunzip -c fixtures/snapshot.sql.gz | _mariadb_root "$1" || return 1
+    CREATE DATABASE \`$1\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci COMMENT 'import';" || return 1
+  import_dump "$1" fixtures/snapshot.sql.gz || return 1
   _mariadb_root -e "ALTER DATABASE \`$1\` COMMENT '$2';"
 }
 
-# ensure_pristine_db [DB]: pastikan DB pristine (bawaan $PRISTINE_DB) berisi snapshot saat ini. Sejak M5 (O1) DB
-# pristine juga dicek terhadap manifest (pristine_manifest_file): tidak cocok = tercemar, dibangun ulang sekali; masih
-# tidak cocok = gagal (manifest salah atau server berbeda). Sejak O1 lebih banyak pemanggil (restore_oracle,
-# restore_karat_db, difftest.sh) yang bisa berjalan serentak di tahap paralel ci.sh (mis. `rust` ‖ `e2e-oracle` sesudah
-# snapshot berganti), jadi pemeriksaan dan pembangunan ulang diserialkan dengan flock target/locks/pristine-<DB>.lock
-# (tunggu PRISTINE_LOCK_WAIT detik, bawaan 900).
+# ensure_pristine_db [DB]: make sure that the pristine DB (default $PRISTINE_DB) holds the current snapshot. Since M5
+# (O1) the pristine DB is also checked against the manifest (pristine_manifest_file): no match = polluted, rebuilt once;
+# still no match = failed (wrong manifest or a different server). Since O1 there are more callers (restore_oracle,
+# restore_karat_db, difftest.sh) that may run concurrently in parallel ci.sh stages (e.g. `rust` ‖ `e2e-oracle` after
+# the snapshot changed), so the check and the rebuild are serialised with the flock pristine-<DB>.lock in target/locks
+# of the main clone, the same for all worktrees (PRISTINE_LOCK_DIR overrides it; waits PRISTINE_LOCK_WAIT seconds,
+# default 900).
 ensure_pristine_db() {
-  local db="${1:-$PRISTINE_DB}" fd rc=0 wait="${PRISTINE_LOCK_WAIT:-900}"
+  local db="${1:-$PRISTINE_DB}" fd lock bin rc=0 wait="${PRISTINE_LOCK_WAIT:-900}"
   _check_db_name "$db" || return 1
   case "$db" in
     *pristine*) ;;
-    *) echo "menolak DB pristine '$db': nama wajib memuat 'pristine'" >&2; return 1 ;;
+    *) echo "refusing the pristine DB '$db': its name must contain 'pristine'" >&2; return 1 ;;
   esac
-  case "$wait" in '' | *[!0-9]*) echo "PRISTINE_LOCK_WAIT bukan angka: '$wait'" >&2; return 2 ;; esac
-  mkdir -p target/locks || return 1
-  exec {fd}>>"target/locks/pristine-$db.lock" || return 1
+  case "$wait" in '' | *[!0-9]*) echo "PRISTINE_LOCK_WAIT is not a number: '$wait'" >&2; return 2 ;; esac
+  lock="${PRISTINE_LOCK_DIR:-$(bash scripts/heavy.sh --lock-dir)}/pristine-$db.lock" || return 1
+  mkdir -p "$(dirname "$lock")" || return 1
+  # The binary is looked up before the lock is taken: a build waits for the compile slot, and the holder of that slot
+  # may be waiting for this lock.
+  bin="$(_difftest_bin)" || bin="${KARAT_DIFFTEST_BIN:-target/debug/karat-difftest (not built)}"
+  local KARAT_DIFFTEST_BIN="$bin"
+  exec {fd}>>"$lock" || return 1
   if ! flock -w "$wait" "$fd"; then
-    echo "kunci DB pristine $db (target/locks/pristine-$db.lock) tidak didapat dalam $wait detik" >&2
+    echo "lock of the pristine DB $db ($lock) not acquired within $wait seconds" >&2
     exec {fd}>&-
     return 1
   fi
@@ -645,7 +691,7 @@ _ensure_pristine_db_locked() {
   have="$(_mariadb_root -N -B -e "SELECT SCHEMA_COMMENT FROM information_schema.SCHEMATA
     WHERE SCHEMA_NAME = '$db'")" || return 1
   if [ "$have" = "$want" ]; then
-    echo "DB pristine $db sesuai snapshot ($want)"
+    echo "pristine DB $db matches the snapshot ($want)"
   else
     _build_pristine_db "$db" "$want" || return 1
   fi
@@ -654,29 +700,51 @@ _ensure_pristine_db_locked() {
   rc=0
   _pristine_matches_manifest "$db" "$manifest" >/dev/null || rc=$?
   case "$rc" in
-    0) echo "DB pristine $db cocok dengan $manifest" ;;
+    0) echo "pristine DB $db matches $manifest" ;;
     1)
-      echo "DB pristine $db tidak cocok dengan $manifest (tercemar?): bangun ulang" >&2
+      echo "pristine DB $db does not match $manifest (polluted?): rebuilding it" >&2
       _build_pristine_db "$db" "$want" || return 1
       _pristine_matches_manifest "$db" "$manifest" || {
-        echo "GAGAL: DB pristine $db tetap tidak cocok dengan $manifest sesudah dibangun ulang" >&2
+        echo "FAILED: pristine DB $db still does not match $manifest after the rebuild" >&2
         return 1
       }
       ;;
-    *) echo "PERINGATAN: manifest pristine tidak bisa dicek (karat-difftest tidak tersedia)" >&2 ;;
+    *) echo "WARNING: the pristine manifest cannot be checked (karat-difftest is not available)" >&2 ;;
   esac
 }
 
-# restore_karat_db DB SITES_DIR: pulihkan DB Karat ke snapshot. Sejak M5 (O1) DB yang sudah ada beserta config site-nya
-# dipulihkan cepat (restore_db_fast dari DB pristine, lalu `<DB>|*` Redis Karat dan berkas site); selain itu (DB atau
-# config belum ada, jalur cepat gagal) DB dihapus lalu scripts/karat-env.sh memulihkannya dari snapshot (tanpa FORCE:
-# aset dan source app di var/ tidak disalin ulang; karat-env.sh juga mengosongkan `<DB>|*`). karat_dev ditolak kecuali
-# ALLOW_KARAT_DEV=1, karena dipakai bersama saat mengembangkan.
+# set_karat_theme SITES_DIR 0|1: `karat_theme` in an existing common config (K-M6-129). karat-env.sh does not rewrite a
+# site folder that is reused, and without that key the theme is on, so its HTML differs from the oracle.
+set_karat_theme() {
+  python3 -I - "$1/common_site_config.json" "$2" <<'PY'
+import json
+import os
+import sys
+
+path, want = sys.argv[1], int(sys.argv[2])
+conf = json.load(open(path))
+if conf.get("karat_theme") != want:
+    conf["karat_theme"] = want
+    with open(path + ".tmp", "w") as f:
+        json.dump(conf, f, indent=1)
+        f.write("\n")
+    os.replace(path + ".tmp", path)
+PY
+}
+
+# restore_karat_db DB SITES_DIR: restore the Karat DB to the snapshot. Since M5 (O1) a DB that exists together with its
+# site config is restored fast (restore_db_fast from the pristine DB, then `<DB>|*` in Karat's Redis and the site
+# files); otherwise (DB or config does not exist, fast path failed) the DB is dropped and scripts/karat-env.sh restores
+# it from the snapshot (without FORCE: assets and app source in var/ are not copied again; karat-env.sh also clears
+# `<DB>|*`). karat_dev is refused unless ALLOW_KARAT_DEV=1, because it is shared during development. A DB that belongs
+# to the user (_refuse_user_db) is always refused, before any connection: the refusal in reset-db alone is not enough
+# because the fallback path below uses DROP DATABASE. Both paths write `karat_theme` from KARAT_THEME (default 0).
 restore_karat_db() {
   local db="$1" sites="$2" exists
   _check_db_name "$db" || return 1
+  _refuse_user_db "$db" || return 1
   if [ "$db" = karat_dev ] && [ "${ALLOW_KARAT_DEV:-0}" != 1 ]; then
-    echo "menolak memulihkan karat_dev (ALLOW_KARAT_DEV=1 untuk memaksa)" >&2
+    echo "refusing to restore karat_dev (ALLOW_KARAT_DEV=1 to force it)" >&2
     return 1
   fi
   exists="$(_mariadb_root -N -B -e "SELECT COUNT(*) FROM information_schema.SCHEMATA WHERE SCHEMA_NAME = '$db'")" ||
@@ -685,36 +753,39 @@ restore_karat_db() {
     if restore_db_fast "$db"; then
       flush_karat_redis "$db" "$sites" || return 1
       reset_karat_files "$sites" "${KARAT_SITE:-karat.localhost}" || return 1
+      # A sites directory made before karat-env.sh created `locks` (installer.py:make_site_dirs) is still reused.
+      mkdir -p "$sites/${KARAT_SITE:-karat.localhost}/locks" || return 1
+      set_karat_theme "$sites" "${KARAT_THEME:-0}" || return 1
       return 0
     fi
   fi
-  echo "pulihkan DB Karat $db lewat impor penuh (scripts/karat-env.sh)"
+  echo "restoring the Karat DB $db with a full import (scripts/karat-env.sh)"
   _mariadb_root -e "DROP DATABASE IF EXISTS \`$db\`;" || return 1
   KARAT_DB="$db" KARAT_SITES_DIR="$sites" scripts/karat-env.sh
 }
 
-# KARAT_NO_BUILD=1 memakai target/debug/karat yang sudah ada (mis. saat crate lain sedang diedit).
+# KARAT_NO_BUILD=1 uses the target/debug/karat that already exists (e.g. while another crate is being edited).
 build_karat() {
   if [ "${KARAT_NO_BUILD:-0}" = 1 ]; then
-    [ -x target/debug/karat ] || { echo "target/debug/karat belum ada" >&2; return 1; }
+    [ -x target/debug/karat ] || { echo "target/debug/karat does not exist" >&2; return 1; }
     return 0
   fi
   cargo build -q -p karat-cli
 }
 
-# Benar bila ada proses yang menerima koneksi di 127.0.0.1:PORT.
+# True if some process accepts connections on 127.0.0.1:PORT.
 port_in_use() {
   (exec 3<>"/dev/tcp/127.0.0.1/$1") 2>/dev/null
 }
 
-# start_karat BIND SITES LOG: `karat serve` di background (D-10: BIND boleh daftar dipisah koma).
-# Karat selalu di-restart setelah DB dipulihkan: cache L1 (meta, Single, template) per proses (M2-D2, G7);
-# state di Redis Karat sudah dikosongkan per prefix DB oleh flush_karat_redis.
+# start_karat BIND SITES LOG: `karat serve` in the background (D-10: BIND may be a comma-separated list).
+# Karat is always restarted after a DB restore: the L1 cache (meta, Single, templates) is per process (M2-D2, G7);
+# the state in Karat's Redis was already cleared per DB prefix by flush_karat_redis.
 start_karat() {
   local bind="$1" sites="$2" log="$3"
   (
-    # Kunci bersama oracle shell ini (oracle_lock_shared) tidak diwarisi proses serve: serve yang tertinggal tidak
-    # boleh menahan jendela oracle (M4-D21 a).
+    # The oracle shared lock of this shell (oracle_lock_shared) is not inherited by the serve process: a leftover serve
+    # must not hold up the oracle window (M4-D21 a).
     [ -z "$_ORACLE_SHARED_FD" ] || exec {_ORACLE_SHARED_FD}>&-
     exec env KARAT_BIND="$bind" KARAT_SITES="$sites" \
       KARAT_ASSETS="${KARAT_ASSETS:-var/assets}" KARAT_APPS="${KARAT_APPS:-var/apps}" \
@@ -724,12 +795,12 @@ start_karat() {
   echo "karat serve pid $KARAT_PID bind $bind sites $sites (log $log)"
 }
 
-# wait_ping URL HOST: tunggu `/api/method/ping` menjawab pong (maks ~30 detik).
+# wait_ping URL HOST: wait until `/api/method/ping` answers pong (at most ~30 seconds).
 wait_ping() {
   local url="$1" host="$2" i
   for i in $(seq 1 60); do
     if [ -n "$KARAT_PID" ] && ! kill -0 "$KARAT_PID" 2>/dev/null; then
-      echo "karat serve berhenti saat start" >&2
+      echo "karat serve stopped during startup" >&2
       return 1
     fi
     if curl -fsS -m 2 -H "Host: $host" "$url/api/method/ping" 2>/dev/null | grep -q pong; then
@@ -737,7 +808,7 @@ wait_ping() {
     fi
     sleep 0.5
   done
-  echo "karat serve tidak menjawab ping di $url (Host: $host)" >&2
+  echo "karat serve does not answer ping on $url (Host: $host)" >&2
   return 1
 }
 

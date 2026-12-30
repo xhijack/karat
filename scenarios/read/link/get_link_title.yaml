@@ -1,27 +1,27 @@
-# FR-DESK-5 (S8 W3): frappe/desk/search.py:get_link_title - show_title_field_in_link (judul bila title_field
-# diizinkan dan user punya select atas dokumen), dokumen tidak ada (clear_last_message, nama dikembalikan), DocType
-# tanpa show_title_field_in_link, docname int.
+# FR-DESK-5 (S8 W3): frappe/desk/search.py:get_link_title - show_title_field_in_link (the title when title_field is
+# permitted and the user has select on the document), missing document (clear_last_message, the name is returned),
+# DocType without show_title_field_in_link, int docname.
 name: read/link/get_link_title
 as: user_limited@example.com
 milestone: M4
 headers:
   Accept: application/json
 steps:
-  - name: judul KT Titled
+  - name: title of KT Titled
     request:
       method: GET
       path: /api/method/frappe.desk.search.get_link_title
       query: { doctype: KT Titled, docname: kt-titled-1 }
     expect_same: [status, body]
 
-  - name: dokumen tidak ada
+  - name: document does not exist
     request:
       method: GET
       path: /api/method/frappe.desk.search.get_link_title
       query: { doctype: KT Titled, docname: research-m4-s8-nope }
     expect_same: [status, body]
 
-  - name: tanpa show_title_field_in_link
+  - name: without show_title_field_in_link
     request:
       method: GET
       path: /api/method/frappe.desk.search.get_link_title
@@ -42,7 +42,7 @@ steps:
       json: { doctype: KT Titled, docname: 5 }
     expect_same: [status, body]
 
-  - name: Scheduled Job Type tanpa izin baca (nama, bukan judul method; review G2 B-3)
+  - name: Scheduled Job Type without read permission (name, not the title method; review G2 B-3)
     request:
       method: GET
       path: /api/method/frappe.desk.search.get_link_title

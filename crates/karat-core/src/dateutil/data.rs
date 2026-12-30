@@ -1,7 +1,8 @@
-//! Pembungkus tanggal `frappe/utils/data.py` di atas [`super::parse`] dan [`super::iso`]: `getdate`,
-//! `get_datetime`, `get_timedelta`, `to_timedelta`, `get_time`, `parse_timedelta`, dan
-//! `convert_type_for_between_filters`, untuk argumen `str`. Cabang nilai bukan teks (date, datetime, timedelta,
-//! None) dan cabang `not string_date` (hari ini zona sistem) milik pemanggil, yang punya `Ctx`.
+//! The date wrappers of `frappe/utils/data.py` on top of [`super::parse`] and [`super::iso`]: `getdate`,
+//! `get_datetime`, `get_timedelta`, `to_timedelta`, `get_time`, `parse_timedelta`, and
+//! `convert_type_for_between_filters`, for `str` arguments. The branches for values that are not text (date, datetime,
+//! timedelta, None) and the branch `not string_date` (today in the system zone) belong to the caller, which has the
+//! `Ctx`.
 
 use super::iso::{self, PyTime};
 use super::{DateutilError, ParseEnv, Parsed, TzInfo, parse};
@@ -10,13 +11,13 @@ use crate::pystr::{py_float_str, py_isdecimal, repr_str};
 use crate::{ExcType, FrappeError};
 use time::{Date, Duration, Month, PrimitiveDateTime, Time};
 
-/// `is_invalid_date_string(s)` untuk `str`: kosong, atau diawali `0001-01-01`/`0000-00-00`.
+/// `is_invalid_date_string(s)` for `str`: empty, or starts with `0001-01-01`/`0000-00-00`.
 pub fn is_invalid_date_string(s: &str) -> bool {
     s.is_empty() || s.starts_with("0001-01-01") || s.starts_with("0000-00-00")
 }
 
 /// `frappe.throw(_("{} is not a valid date string.").format(frappe.bold(s)), title=_("Invalid Date"))`:
-/// `ValidationError` 417 dengan pesan merah bertitel.
+/// `ValidationError` 417 with a red message with a title.
 pub fn invalid_date_error(s: &str) -> FrappeError {
     let text = format!("<strong>{s}</strong> is not a valid date string.");
     let msg = MsgPrint::new(text.clone())
@@ -30,9 +31,9 @@ pub fn invalid_date_error(s: &str) -> FrappeError {
     err
 }
 
-/// `getdate(s, parse_day_first=dayfirst)` untuk teks: None bila `is_invalid_date_string` (termasuk `""`; cabang
-/// `not string_date` = hari ini ditangani pemanggil), lalu `date.fromisoformat`, lalu `parser.parse(...).date()`.
-/// `ParserError` menjadi [`invalid_date_error`]; `OverflowError`/`InvalidOperation` lolos.
+/// `getdate(s, parse_day_first=dayfirst)` for text: None if `is_invalid_date_string` (including `""`; the caller
+/// handles the branch `not string_date` = today), then `date.fromisoformat`, then `parser.parse(...).date()`.
+/// `ParserError` becomes [`invalid_date_error`]; `OverflowError`/`InvalidOperation` pass through.
 pub fn getdate(s: &str, env: &ParseEnv, dayfirst: bool) -> Result<Option<Date>, FrappeError> {
     if is_invalid_date_string(s) {
         return Ok(None);
@@ -47,8 +48,8 @@ pub fn getdate(s: &str, env: &ParseEnv, dayfirst: bool) -> Result<Option<Date>, 
     }
 }
 
-/// `get_datetime(s)` untuk teks: None bila `is_invalid_date_string`, lalu `datetime.fromisoformat`, lalu
-/// `parser.parse(s)` (semua galat lolos, termasuk `ParserError` 500).
+/// `get_datetime(s)` for text: None if `is_invalid_date_string`, then `datetime.fromisoformat`, then
+/// `parser.parse(s)` (all errors pass through, including `ParserError` 500).
 pub fn get_datetime(s: &str, env: &ParseEnv) -> Result<Option<Parsed>, FrappeError> {
     if is_invalid_date_string(s) {
         return Ok(None);
@@ -72,8 +73,8 @@ fn time_part(dt: PrimitiveDateTime) -> Duration {
     )
 }
 
-/// Syarat `get_timedelta`/`get_time` untuk jatuh ke `parse_timedelta`: `"day" in e.args[1] or "hour must be in" in
-/// e.args[0]`.
+/// The condition for `get_timedelta`/`get_time` to fall back to `parse_timedelta`:
+/// `"day" in e.args[1] or "hour must be in" in e.args[0]`.
 fn timedelta_fallback(e: &DateutilError) -> bool {
     match e {
         DateutilError::Parser { template, timestr } => {
@@ -83,8 +84,8 @@ fn timedelta_fallback(e: &DateutilError) -> bool {
     }
 }
 
-/// `get_timedelta(s)`: `s or "0:0:0"`, `parser.parse(s)` lalu bagian jamnya; `ParserError` dengan [`timedelta_fallback`]
-/// lewat `parse_timedelta`; exception apa pun menjadi None.
+/// `get_timedelta(s)`: `s or "0:0:0"`, `parser.parse(s)` and then its time part; a `ParserError` with
+/// [`timedelta_fallback`] goes through `parse_timedelta`; any exception becomes None.
 pub fn get_timedelta(s: &str, env: &ParseEnv) -> Option<Duration> {
     let s = if s.is_empty() { "0:0:0" } else { s };
     match parse(s, env, false) {
@@ -94,12 +95,12 @@ pub fn get_timedelta(s: &str, env: &ParseEnv) -> Option<Duration> {
     }
 }
 
-/// `to_timedelta(s)` untuk teks: `parser.parse(s)` lalu bagian jamnya; galat lolos.
+/// `to_timedelta(s)` for text: `parser.parse(s)` and then its time part; errors pass through.
 pub fn to_timedelta(s: &str, env: &ParseEnv) -> Result<Duration, FrappeError> {
     Ok(time_part(parse(s, env, false)?.naive))
 }
 
-/// `get_time(s)` untuk teks: `time.fromisoformat`, lalu `parser.parse(s).time()` (naif), lalu untuk
+/// `get_time(s)` for text: `time.fromisoformat`, then `parser.parse(s).time()` (naive), then for
 /// [`timedelta_fallback`] `(datetime.min + parse_timedelta(s)).time()`.
 pub fn get_time(s: &str, env: &ParseEnv) -> Result<PyTime, FrappeError> {
     if let Some(t) = iso::time_fromisoformat(s) {
@@ -132,19 +133,19 @@ pub fn get_time(s: &str, env: &ParseEnv) -> Result<PyTime, FrappeError> {
     }
 }
 
-/// `\d` regex `str` Python (kategori Unicode Nd).
+/// `\d` of a Python `str` regex (Unicode category Nd).
 fn is_re_digit(c: char) -> bool {
     py_isdecimal(c)
 }
 
-/// Pemindai `re.match` sederhana di atas karakter.
+/// A simple `re.match` scanner over characters.
 struct Scan<'a> {
     s: &'a str,
     pos: usize,
 }
 
 impl<'a> Scan<'a> {
-    /// Ambil sebanyak mungkin karakter yang memenuhi `f` (paling sedikit `min`).
+    /// Take as many characters as possible that satisfy `f` (at least `min`).
     fn run(&mut self, min: usize, f: impl Fn(char) -> bool) -> Option<&'a str> {
         let rest = self.s.get(self.pos..)?;
         let mut n = 0;
@@ -173,7 +174,7 @@ impl<'a> Scan<'a> {
         }
     }
 
-    /// `\d[\.\d+]*`: satu digit lalu kelas `[.\d+]` serakah.
+    /// `\d[\.\d+]*`: one digit, then the greedy class `[.\d+]`.
     fn seconds(&mut self) -> Option<&'a str> {
         let start = self.pos;
         let first = self
@@ -188,7 +189,8 @@ impl<'a> Scan<'a> {
     }
 }
 
-/// `TIMEDELTA_DAY_PATTERN.match(s)`: `(?P<days>[-\d]+) day[s]*, (?P<hours>\d+):(?P<minutes>\d+):(?P<seconds>\d[\.\d+]*)`.
+/// `TIMEDELTA_DAY_PATTERN.match(s)`: `(?P<days>[-\d]+) day[s]*,
+/// (?P<hours>\d+):(?P<minutes>\d+):(?P<seconds>\d[\.\d+]*)`.
 fn match_day(s: &str) -> Option<[&str; 4]> {
     let mut sc = Scan { s, pos: 0 };
     let days = sc.run(1, |c| c == '-' || is_re_digit(c))?;
@@ -220,8 +222,8 @@ fn py_float(val: &str) -> Result<f64, FrappeError> {
 
 const C_INT_OVERFLOW: &str = "Python int too large to convert to C int";
 
-/// `parse_timedelta(s)`: `TIMEDELTA_DAY_PATTERN` bila `"day" in s`, selain itu `TIMEDELTA_BASE_PATTERN`, lalu
-/// `timedelta(**{k: float(v)})`. Pola tidak cocok: `AttributeError` (`m.groupdict()` pada None).
+/// `parse_timedelta(s)`: `TIMEDELTA_DAY_PATTERN` if `"day" in s`, otherwise `TIMEDELTA_BASE_PATTERN`, then
+/// `timedelta(**{k: float(v)})`. Pattern does not match: `AttributeError` (`m.groupdict()` on None).
 pub fn parse_timedelta(s: &str) -> Result<Duration, FrappeError> {
     let groups: Vec<&str> = if s.contains("day") {
         match_day(s).map(|g| g.to_vec())
@@ -234,7 +236,7 @@ pub fn parse_timedelta(s: &str) -> Result<Duration, FrappeError> {
             "'NoneType' object has no attribute 'groupdict'",
         )
     })?;
-    // `{key: float(val) for key, val in m.groupdict().items()}`: urutan days, hours, minutes, seconds.
+    // `{key: float(val) for key, val in m.groupdict().items()}`: order days, hours, minutes, seconds.
     let mut vals = Vec::with_capacity(groups.len());
     for g in &groups {
         vals.push(py_float(g)?);
@@ -247,12 +249,12 @@ pub fn parse_timedelta(s: &str) -> Result<Duration, FrappeError> {
     timedelta_from_floats(days, rest[0], rest[1], rest[2])
 }
 
-/// Batas bagian bulat yang dihitung tepat di `i128` (`|intpart| * 86_400_000_000` tetap muat).
+/// Limit of the integer part that is computed exactly in `i128` (`|intpart| * 86_400_000_000` still fits).
 const EXACT_LIMIT: f64 = 1e24;
 
-/// `timedelta(days=d, hours=h, minutes=m, seconds=s)` dengan argumen float (CPython `timedelta_new` dan `accum`):
-/// bagian bulat tiap argumen dikali faktor mikrodetiknya secara tepat, bagian pecahan dikali faktor dalam double
-/// dan sisa pecahannya dijumlahkan lalu dibulatkan half-even, kemudian `microseconds_to_delta_ex`.
+/// `timedelta(days=d, hours=h, minutes=m, seconds=s)` with float arguments (CPython `timedelta_new` and `accum`): the
+/// integer part of each argument times its microsecond factor exactly, the fractional part times the factor in double,
+/// the leftover fractions summed and then rounded half-even, and then `microseconds_to_delta_ex`.
 fn timedelta_from_floats(
     days: Option<f64>,
     hours: f64,
@@ -262,7 +264,7 @@ fn timedelta_from_floats(
     let overflow = |m: &str| FrappeError::new(ExcType::OverflowError, m.to_owned());
     let mut x: i128 = 0;
     let mut leftover = 0.0_f64;
-    // Urutan `timedelta_new`: seconds, minutes, hours, days.
+    // Order of `timedelta_new`: seconds, minutes, hours, days.
     let parts = [
         (Some(seconds), 1_000_000_i128),
         (Some(minutes), 60_000_000),
@@ -277,10 +279,11 @@ fn timedelta_from_floats(
         let intpart = num.trunc();
         let fracpart = num - intpart;
         if intpart.abs() >= EXACT_LIMIT {
-            // Nilai sebesar ini pasti melewati `int` C hari (cabang saling meniadakan tidak didukung).
+            // A value this large always exceeds the C `int` for days (branches that cancel each other out are not
+            // supported).
             return Err(overflow(C_INT_OVERFLOW));
         }
-        // `PyLong_FromDouble(intpart)`: f64 bulat di bawah 1e24 tepat di i128.
+        // `PyLong_FromDouble(intpart)`: a whole f64 below 1e24 is exact in i128.
         #[allow(clippy::cast_possible_truncation)]
         let ip = intpart as i128;
         x += ip * factor;
@@ -319,9 +322,9 @@ fn timedelta_from_floats(
     Ok(Duration::days(i64::from(d)) + Duration::microseconds(rem))
 }
 
-/// `convert_type_for_between_filters(s, set_time)` untuk teks: `" " in s.strip()` -> `get_datetime(s)`, selain itu
-/// `getdate(s)` (`""` = `today`, hari ini zona sistem dari pemanggil) lalu `datetime.combine(d, set_time)`. None bila
-/// `getdate`/`get_datetime` memberi None.
+/// `convert_type_for_between_filters(s, set_time)` for text: `" " in s.strip()` -> `get_datetime(s)`, otherwise
+/// `getdate(s)` (`""` = `today`, today in the system zone, from the caller) and then `datetime.combine(d, set_time)`.
+/// None if `getdate`/`get_datetime` gives None.
 pub fn convert_type_for_between_filters(
     s: &str,
     set_time: Time,

@@ -1,0 +1,100 @@
+# Patch Log in Desk (M6 S10, FR-CLI-3, docs/m6/migrate.md 7.10; `frappe/core/doctype/patch_log/patch_log.json`,
+# `patch_log.py`: class without hooks). Its content is written by `frappe/modules/patch_handler.py:update_patch_log`, in
+# Karat by the patch runner of `karat migrate`. Read permission: the roles Administrator and System Manager; no role may
+# write (`write/migrate/patch_log`). The list and form of the 330 snapshot rows, including `execute:` patches that
+# contain quotes and Python comments. getdoctype is already compared by `read/meta/getdoctype_all_3`. Read only.
+name: read/migrate/patch_log
+as: Administrator
+milestone: M6
+headers:
+  Accept: application/json
+steps:
+  - name: default Desk list (title_field patch, column skipped)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get
+      form: &daftar
+        doctype: Patch Log
+        fields:
+          - '`tabPatch Log`.`name`'
+          - '`tabPatch Log`.`owner`'
+          - '`tabPatch Log`.`creation`'
+          - '`tabPatch Log`.`modified`'
+          - '`tabPatch Log`.`modified_by`'
+          - '`tabPatch Log`.`_user_tags`'
+          - '`tabPatch Log`.`_comments`'
+          - '`tabPatch Log`.`_assign`'
+          - '`tabPatch Log`.`_liked_by`'
+          - '`tabPatch Log`.`docstatus`'
+          - '`tabPatch Log`.`idx`'
+          - '`tabPatch Log`.`patch`'
+          - '`tabPatch Log`.`skipped`'
+        filters: []
+        order_by: '`tabPatch Log`.creation desc'
+        start: 0
+        page_length: 20
+        view: List
+        group_by: ""
+        with_comment_count: 1
+    expect_same: [status, body]
+
+  - name: search for an execute patch that contains quotes
+    request:
+      method: GET
+      path: /api/resource/Patch Log
+      query:
+        fields: '["name", "patch", "skipped", "traceback"]'
+        filters: '[["patch", "like", "execute:%\"%"]]'
+        order_by: patch asc
+        limit_page_length: "0"
+    expect_same: [status, body]
+    capture: { p: "body.data[0].name" }
+
+  - name: count by skipped
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get_count
+      form: { doctype: Patch Log, filters: [["Patch Log", "skipped", "=", 0]] }
+    expect_same: [status, body]
+
+  - name: form of one patch
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      query: { doctype: Patch Log, name: "${p}" }
+    expect_same: [status, body]
+
+  - name: REST v2 one patch
+    request: { method: GET, path: "/api/v2/document/Patch Log/${p}" }
+    expect_same: [status, body]
+
+  - name: System Manager sees the same list
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get
+      headers: { Cookie: "", Authorization: "token ktsysmgrkey0001:ktsysmgrsec0001" }
+      form: *daftar
+    expect_same: [status, body]
+
+  - name: System Manager opens the form (without write permission)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      headers: { Cookie: "", Authorization: "token ktsysmgrkey0001:ktsysmgrsec0001" }
+      query: { doctype: Patch Log, name: "${p}" }
+    expect_same: [status, body]
+
+  - name: user_limited rejected (list)
+    request:
+      method: GET
+      path: /api/resource/Patch Log
+      headers: { Cookie: "", Authorization: "token ktlimitedkey001:ktlimitedsec001" }
+    expect_same: [status, body.exc_type, body._server_messages]
+
+  - name: user_limited rejected (form)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      headers: { Cookie: "", Authorization: "token ktlimitedkey001:ktlimitedsec001" }
+      query: { doctype: Patch Log, name: "${p}" }
+    expect_same: [status, body.exc_type, body._server_messages]

@@ -1,8 +1,9 @@
-# Desk membuka Customize Form (plan.md 3.2 S16, acceptance 1 langkah a): `getdoctype Customize Form` (meta form dengan
-# `customize_form.js`), `getdoc` Single kosong (`model/document.py:load_from_db` -> `frappe.new_doc(as_dict=True)`),
-# memilih DocType -> `frm.call("fetch_to_customize")` (`customize_form.js: doc_type`), tombol "Trim Table" ->
-# `get_orphaned_columns` (xcall GET), lalu "Update" -> `frm.call("save_customization")` (alert "{0} updated") dan meta
-# DocType yang di-customize dimuat ulang. Method Customize Form = langkah reset (`scenario.rs: step_risks`).
+# Desk opens Customize Form (plan.md 3.2 S16, acceptance 1 step a): `getdoctype Customize Form` (form meta with
+# `customize_form.js`), `getdoc` of the empty Single (`model/document.py:load_from_db` ->
+# `frappe.new_doc(as_dict=True)`), choosing a DocType -> `frm.call("fetch_to_customize")`
+# (`customize_form.js: doc_type`), the button "Trim Table" -> `get_orphaned_columns` (xcall GET), then "Update" ->
+# `frm.call("save_customization")` (alert "{0} updated") and the meta of the customized DocType is loaded again.
+# Customize Form methods = reset steps (`scenario.rs: step_risks`).
 name: desk/customize_form_open
 as: Administrator
 milestone: M5
@@ -15,21 +16,21 @@ headers:
   X-Requested-With: XMLHttpRequest
   X-Frappe-Doctype: Customize%20Form
 steps:
-  - name: getdoctype Customize Form (meta form)
+  - name: getdoctype Customize Form (form meta)
     request:
       method: GET
       path: /api/method/frappe.desk.form.load.getdoctype
       query: { doctype: Customize Form, with_parent: "1", _: "1797350000001" }
     expect_same: [status, headers.content-type, body]
 
-  - name: getdoc Customize Form (Single kosong)
+  - name: getdoc Customize Form (empty Single)
     request:
       method: GET
       path: /api/method/frappe.desk.form.load.getdoc
       query: { doctype: Customize Form, name: Customize Form, _: "1797350000002" }
     expect_same: [status, headers.content-type, body]
 
-  - name: pilih doc_type KT Customize (fetch_to_customize)
+  - name: select doc_type KT Customize (fetch_to_customize)
     request:
       method: POST
       path: /api/method/run_doc_method
@@ -72,7 +73,7 @@ steps:
     db_check:
       - { table: tabProperty Setter, where: "doc_type = 'KT Customize'" }
 
-  - name: getdoctype KT Customize sesudah Update
+  - name: getdoctype KT Customize after Update
     request:
       method: GET
       path: /api/method/frappe.desk.form.load.getdoctype

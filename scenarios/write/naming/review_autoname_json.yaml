@@ -1,11 +1,11 @@
-# Sisa review L1c-4 (K32, plan M4 bagian 7; fixture v4 F10; FR-DOC-7): `format:{field}` dengan field JSON.
-# `model/naming.py:_format_autoname` -> `parse_naming_series([field], doc)` mengambil `doc.get(field)` apa adanya
-# lalu hanya menyambung `str` atau `NAMING_SERIES_PART_TYPES` (int, datetime, date, time, timedelta; bool ikut sebagai
-# subkelas int, `cstr(True)` = "True"); dict, list, dan float dilewati sehingga nama menjadi `KTJ-` saja. Teks JSON
-# sah dipakai apa adanya; teks bukan JSON gagal di CHECK constraint kolom JSON MariaDB (4025). Diperiksa di konsol
-# oracle dalam transaksi yang di-rollback (S15, 12 Des 2026).
-# `isolation: reset`: nama `KTJ-` tetap dan bertabrakan antarsisi pada self-check oracle hidup, jadi skenario ini
-# hanya dijalankan berpemulihan (jendela G3/CI). KT Json Name tidak menyentuh counter (`format:` tanpa `#`).
+# Rest of review L1c-4 (K32, plan M4 section 7; fixture v4 F10; FR-DOC-7): `format:{field}` with a JSON field.
+# `model/naming.py:_format_autoname` -> `parse_naming_series([field], doc)` takes `doc.get(field)` as it is and then
+# only joins `str` or `NAMING_SERIES_PART_TYPES` (int, datetime, date, time, timedelta; bool is included as a subclass
+# of int, `cstr(True)` = "True"); dict, list, and float are skipped, so the name becomes just `KTJ-`. Valid JSON text is
+# used as it is; text that is not JSON fails in the CHECK constraint of MariaDB's JSON column (4025). Checked in the
+# oracle console in a transaction that was rolled back (S15, 12 Dec 2026). `isolation: reset`: the name `KTJ-` is fixed
+# and collides between the sides in a self-check on the live oracle, so this scenario runs only with a restore (G3
+# window/CI). KT Json Name does not touch a counter (`format:` without `#`).
 name: write/naming/review_autoname_json
 as: Administrator
 milestone: M4
@@ -13,49 +13,49 @@ isolation: reset
 vars:
   t: "e2e-${uniq}-raj"
 steps:
-  - name: payload dict menjadi KTJ-
+  - name: dict payload becomes KTJ-
     request:
       method: POST
       path: /api/resource/KT Json Name
       json: { title: "${t}-a", payload: { k: v } }
     expect_same: [status, body]
 
-  - name: payload dict kedua bertabrakan dengan KTJ-
+  - name: second dict payload collides with KTJ-
     request:
       method: POST
       path: /api/resource/KT Json Name
       json: { title: "${t}-b", payload: { x: 1 } }
     expect_same: [status, body]
 
-  - name: payload float juga KTJ-
+  - name: float payload is also KTJ-
     request:
       method: POST
       path: /api/method/frappe.client.insert
       json: { doc: { doctype: KT Json Name, title: "${t}-c", payload: 2.5 } }
     expect_same: [status, body]
 
-  - name: payload dict tanpa judul (MandatoryError memuat nama KTJ-)
+  - name: dict payload without a title (MandatoryError holds the name KTJ-)
     request:
       method: POST
       path: /api/resource/KT Json Name
       json: { payload: { k: v } }
     expect_same: [status, body]
 
-  - name: payload list ditolak get_valid_dict
+  - name: list payload rejected by get_valid_dict
     request:
       method: POST
       path: /api/resource/KT Json Name
       json: { title: "${t}-d", payload: [a, 1] }
     expect_same: [status, body]
 
-  - name: payload teks JSON dipakai apa adanya
+  - name: JSON text payload is used as is
     request:
       method: POST
       path: /api/resource/KT Json Name
       json: { title: "${t}-e", payload: '{"k": "v"}' }
     expect_same: [status, body]
 
-  - name: payload teks bukan JSON gagal CHECK constraint
+  - name: non-JSON text payload fails the CHECK constraint
     request:
       method: POST
       path: /api/resource/KT Json Name
@@ -78,21 +78,21 @@ steps:
     db_check:
       - { table: tabKT Json Name, where: "title like '${t}-%'", columns: [name, title, payload] }
 
-  - name: baca KTJ- lewat frappe.client.get
+  - name: read KTJ- via frappe.client.get
     request:
       method: POST
       path: /api/method/frappe.client.get
       json: { doctype: KT Json Name, name: KTJ- }
     expect_same: [status, body]
 
-  - name: hapus KTJ-
+  - name: delete KTJ-
     request:
       method: POST
       path: /api/method/frappe.client.delete
       json: { doctype: KT Json Name, name: KTJ- }
     expect_same: [status, body]
 
-  - name: hapus KTJ- teks JSON
+  - name: delete KTJ- JSON text
     request:
       method: POST
       path: /api/method/frappe.client.delete

@@ -1,12 +1,12 @@
-# Langkah 5xx tiruan oracle dari `desk/desktop_page_fixture_v4` (S5b N7, kartu angka fixture v4), dipindah ke `read/`
-# menurut plan M4 bagian 5.1 dan E-18 (lihat `read/desk_5xx/desktop_page_errors`; S16, H11). Langkah lain (200, 417,
-# validasi) tetap di `desk/desktop_page_fixture_v4`.
-# Upstream `frappe/desk/doctype/number_card/number_card.py`: `get_result` tanpa `filters` (TypeError argumen wajib),
-# `function` tidak dikenal (`frappe.get_list` agregat tak dikenal), `filters` dict bersama `to_date` (`filters.append`
-# pada dict -> AttributeError), `get_percentage_difference` dengan `result` atau `doc` teks JSON yang bukan angka/dict
-# (`calculate_previous_result`/`flt`, `doc.get`). 500 oracle hanya mengantrekan Error Log lewat `deferred_insert`
-# (`app.py:handle_exception` -> `utils/error.py:log_error_snapshot`). Hanya membaca: hitungan KT Simple dibatasi
-# `creation < 2026-12-08`.
+# Steps that replicate an oracle 5xx from `desk/desktop_page_fixture_v4` (S5b N7, number cards of fixture v4), moved to
+# `read/` according to plan M4 section 5.1 and E-18 (see `read/desk_5xx/desktop_page_errors`; S16, H11). The other steps
+# (200, 417, validation) stay in `desk/desktop_page_fixture_v4`. Upstream
+# `frappe/desk/doctype/number_card/number_card.py`: `get_result` without `filters` (TypeError for a required argument),
+# unknown `function` (`frappe.get_list` with an unknown aggregate), a `filters` dict together with `to_date`
+# (`filters.append` on a dict -> AttributeError), `get_percentage_difference` with `result` or `doc` as JSON text that
+# is not a number/dict (`calculate_previous_result`/`flt`, `doc.get`). An oracle 500 only queues an Error Log through
+# `deferred_insert` (`app.py:handle_exception` -> `utils/error.py:log_error_snapshot`). Read only: the KT Simple counts
+# are limited to `creation < 2026-12-08`.
 name: read/desk_5xx/number_card_errors
 as: Administrator
 milestone: M4
@@ -18,42 +18,42 @@ vars:
   card_simple: "{\"name\":\"kt4-card-simple\",\"type\":\"Document Type\",\"function\":\"Count\",\"document_type\":\"KT Simple\",\"show_percentage_stats\":1,\"stats_time_interval\":\"Daily\"}"
   seeds: "[[\"KT Simple\",\"creation\",\"<\",\"2026-12-08\"]]"
 steps:
-  - name: get_result tanpa filters
+  - name: get_result without filters
     request:
       method: POST
       path: /api/method/frappe.desk.doctype.number_card.number_card.get_result
       json: { doc: "${card_simple}" }
     expect_same: [status, body.exc_type, body.exception]
 
-  - name: get_result function tidak dikenal
+  - name: get_result unknown function
     request:
       method: POST
       path: /api/method/frappe.desk.doctype.number_card.number_card.get_result
       json: { doc: { function: Nope, document_type: KT Simple }, filters: [] }
     expect_same: [status, body.exc_type, body.exception]
 
-  - name: get_result filters dict dengan to_date
+  - name: get_result filters dict with to_date
     request:
       method: POST
       path: /api/method/frappe.desk.doctype.number_card.number_card.get_result
       json: { doc: "${card_simple}", filters: { status: Open }, to_date: "2026-12-08" }
     expect_same: [status, body.exc_type, body.exception]
 
-  - name: get_result filters teks dict dengan to_date
+  - name: get_result filters dict text with to_date
     request:
       method: POST
       path: /api/method/frappe.desk.doctype.number_card.number_card.get_result
       json: { doc: "${card_simple}", filters: "{\"status\":\"Open\"}", to_date: "2026-12-08" }
     expect_same: [status, body.exc_type, body.exception]
 
-  - name: get_percentage_difference result teks JSON
+  - name: get_percentage_difference result JSON text
     request:
       method: POST
       path: /api/method/frappe.desk.doctype.number_card.number_card.get_percentage_difference
       json: { doc: "${card_simple}", filters: "${seeds}", result: "\"abc\"" }
     expect_same: [status, body.exc_type, body.exception]
 
-  - name: get_percentage_difference doc teks JSON
+  - name: get_percentage_difference doc JSON text
     request:
       method: POST
       path: /api/method/frappe.desk.doctype.number_card.number_card.get_percentage_difference

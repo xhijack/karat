@@ -1,6 +1,6 @@
-//! Port hook permission frappe M2/M3 (FR-PERM-6, M2-D16, docs/m2/perm.md 2.8): User, Notification Log, Kanban Board,
-//! ToDo, Note. Dipisah dari `hooks.rs` tanpa perubahan perilaku (rencana M4 S1); registri dan fallback D-4 di
-//! [`super`].
+//! Port of the frappe permission hooks of M2/M3 (FR-PERM-6, M2-D16, docs/m2/perm.md 2.8): User, Notification Log,
+//! Kanban Board, ToDo, Note. Split off from `hooks.rs` without a change in behaviour (M4 S1 plan); the registry and the
+//! D-4 fallback are in [`super`].
 //!
 //! | DocType | `has_permission` | `permission_query_conditions` |
 //! | --- | --- | --- |
@@ -34,7 +34,7 @@ const TODO_QUERY: &str = "frappe.desk.doctype.todo.todo.get_permission_query_con
 const NOTE_HAS_PERMISSION: &str = "frappe.desk.doctype.note.note.has_permission";
 const NOTE_QUERY: &str = "frappe.desk.doctype.note.note.get_permission_query_conditions";
 
-/// Path manifest `has_permission` yang di-port submodul ini.
+/// Manifest paths of `has_permission` ported by this submodule.
 pub const PORTED_HAS_PERMISSION: [&str; 5] = [
     USER_HAS_PERMISSION,
     NL_HAS_PERMISSION,
@@ -43,10 +43,10 @@ pub const PORTED_HAS_PERMISSION: [&str; 5] = [
     NOTE_HAS_PERMISSION,
 ];
 
-/// Path manifest `permission_query_conditions` yang di-port submodul ini.
+/// Manifest paths of `permission_query_conditions` ported by this submodule.
 pub const PORTED_QUERY: [&str; 5] = [USER_QUERY, NL_QUERY, KANBAN_QUERY, TODO_QUERY, NOTE_QUERY];
 
-/// Implementasi `has_permission` submodul ini untuk `path` manifest (None = bukan milik submodul ini).
+/// This submodule's `has_permission` implementation for the manifest `path` (None = not owned by this submodule).
 pub fn has_permission_hook(path: &str) -> Option<HasPermissionHook> {
     Some(match path {
         USER_HAS_PERMISSION => user_has_permission,
@@ -58,7 +58,8 @@ pub fn has_permission_hook(path: &str) -> Option<HasPermissionHook> {
     })
 }
 
-/// Implementasi `permission_query_conditions` submodul ini untuk `path` manifest (None = bukan milik submodul ini).
+/// This submodule's `permission_query_conditions` implementation for the manifest `path` (None = not owned by this
+/// submodule).
 pub fn query_conditions_hook(path: &str) -> Option<QueryConditionHook> {
     Some(match path {
         USER_QUERY => user_query,
@@ -70,7 +71,7 @@ pub fn query_conditions_hook(path: &str) -> Option<QueryConditionHook> {
     })
 }
 
-/// `user.py:has_permission(doc, user)`: selain Administrator tidak boleh membaca/mengubah user standar.
+/// `user.py:has_permission(doc, user)`: anyone but Administrator may not read/change the standard users.
 pub fn user_allows(doc: &Document, user: &str) -> bool {
     let name = doc.name().unwrap_or_default();
     !(user != ADMINISTRATOR && STANDARD_USERS.contains(&name))
@@ -85,7 +86,7 @@ fn user_has_permission<'a>(
     Box::pin(async move { Ok(user_allows(doc, user)) })
 }
 
-/// `user.py:get_permission_query_conditions(user)`: Administrator `""`; lain
+/// `user.py:get_permission_query_conditions(user)`: Administrator `""`; others
 /// `` (`tabUser`.name not in ('Guest', 'Administrator')) ``.
 pub fn user_condition(user: &str) -> Option<PermCond> {
     if user == ADMINISTRATOR {
@@ -104,7 +105,7 @@ fn user_query<'a>(
     Box::pin(async move { Ok(user_condition(user)) })
 }
 
-/// `notification_log.py:has_permission(doc, ptype, user)`: Administrator atau `for_user == user`.
+/// `notification_log.py:has_permission(doc, ptype, user)`: Administrator or `for_user == user`.
 pub fn notification_log_allows(doc: &Document, user: &str) -> bool {
     user == ADMINISTRATOR || text(doc, "for_user").as_deref() == Some(user)
 }
@@ -125,7 +126,7 @@ fn notification_log_has_permission<'a>(
     })
 }
 
-/// `notification_log.py:get_permission_query_conditions(for_user)`: Administrator `None`; lain
+/// `notification_log.py:get_permission_query_conditions(for_user)`: Administrator `None`; others
 /// `` (`tabNotification Log`.for_user = <user>) ``.
 pub fn notification_log_condition(user: &str) -> Option<PermCond> {
     if user == ADMINISTRATOR {
@@ -151,8 +152,8 @@ fn notification_log_query<'a>(
     })
 }
 
-/// `kanban_board.py:has_permission(doc, ptype, user)`: papan publik (`private == 0`; NULL bukan publik),
-/// Administrator, atau pemilik.
+/// `kanban_board.py:has_permission(doc, ptype, user)`: a public board (`private == 0`; NULL is not public),
+/// Administrator, or the owner.
 pub fn kanban_board_allows(doc: &Document, user: &str) -> bool {
     let public = matches!(doc.get("private"), Some(Value::Int(0)))
         || matches!(doc.get("private"), Some(Value::Float(f)) if *f == 0.0);
@@ -168,7 +169,7 @@ fn kanban_board_has_permission<'a>(
     Box::pin(async move { Ok(kanban_board_allows(doc, user)) })
 }
 
-/// `kanban_board.py:get_permission_query_conditions(user)`: Administrator `""`; lain
+/// `kanban_board.py:get_permission_query_conditions(user)`: Administrator `""`; others
 /// `` (`tabKanban Board`.private=0 or `tabKanban Board`.owner=<user>) ``.
 pub fn kanban_board_condition(user: &str) -> Option<PermCond> {
     if user == ADMINISTRATOR {
@@ -196,7 +197,8 @@ fn kanban_board_query<'a>(
     })
 }
 
-/// `frappe.permissions.get_doctype_roles("ToDo", access_type)` dikurangi role otomatis, beririsan dengan role user?
+/// Does `frappe.permissions.get_doctype_roles("ToDo", access_type)` minus the automatic roles intersect with the user's
+/// roles?
 async fn has_todo_role(ctx: &mut Ctx, user: &str, access_type: &str) -> FrappeResult<bool> {
     let meta = karat_meta::get_meta(ctx, "ToDo").await?;
     let todo_roles: Vec<String> = roles::get_doctype_roles(&meta, access_type)
@@ -207,14 +209,15 @@ async fn has_todo_role(ctx: &mut Ctx, user: &str, access_type: &str) -> FrappeRe
     Ok(mine.iter().any(|r| todo_roles.contains(r)))
 }
 
-/// Cabang tanpa role ToDo `todo.py:has_permission`: user adalah `allocated_to`, `assigned_by`, atau `owner`.
+/// Branch of `todo.py:has_permission` without a ToDo role: the user is `allocated_to`, `assigned_by`, or `owner`.
 pub fn todo_involves(doc: &Document, user: &str) -> bool {
     ["allocated_to", "assigned_by", "owner"]
         .iter()
         .any(|f| text(doc, f).as_deref() == Some(user))
 }
 
-/// `todo.py:has_permission(doc, ptype, user)`: role ToDo (bukan otomatis) dengan hak `ptype`, atau [`todo_involves`].
+/// `todo.py:has_permission(doc, ptype, user)`: a ToDo role (not automatic) with the right `ptype`, or
+/// [`todo_involves`].
 fn todo_has_permission<'a>(
     ctx: &'a mut Ctx,
     doc: &'a Document,
@@ -234,7 +237,7 @@ fn todo_has_permission<'a>(
     })
 }
 
-/// Kondisi `todo.py:get_permission_query_conditions` untuk user tanpa role ToDo:
+/// Condition of `todo.py:get_permission_query_conditions` for a user without a ToDo role:
 /// `` (`tabToDo`.allocated_to = u or `tabToDo`.assigned_by = u or `tabToDo`.owner = u) ``.
 pub fn todo_condition(user: &str) -> PermCond {
     PermCond::Expr(
@@ -245,7 +248,7 @@ pub fn todo_condition(user: &str) -> PermCond {
     )
 }
 
-/// `todo.py:get_permission_query_conditions(user)`: user dengan role ToDo (read, bukan otomatis) `None`; lain
+/// `todo.py:get_permission_query_conditions(user)`: a user with a ToDo role (read, not automatic) `None`; others
 /// [`todo_condition`].
 fn todo_query<'a>(
     ctx: &'a mut Ctx,
@@ -280,7 +283,7 @@ fn note_has_permission<'a>(
 }
 
 /// `note.py:get_permission_query_conditions(user)`: `` (`tabNote`.owner = <user> or `tabNote`.public = 1) ``,
-/// juga untuk Administrator.
+/// also for Administrator.
 pub fn note_condition(user: &str) -> PermCond {
     PermCond::Expr(
         Condition::any()
@@ -311,7 +314,7 @@ mod tests {
 
     fn render(cond: &PermCond) -> String {
         let PermCond::Expr(c) = cond else {
-            panic!("bukan Expr");
+            panic!("not an Expr");
         };
         Query::select()
             .column(Alias::new("name"))
@@ -321,7 +324,7 @@ mod tests {
     }
 
     #[test]
-    fn port_terdaftar_untuk_path_manifest() {
+    fn ports_registered_for_manifest_paths() {
         let hooks = karat_sdk::hooks::get_hooks(&karat_sdk::hooks::KNOWN_APPS).unwrap();
         let hp = hooks.dict("has_permission").unwrap();
         let q = hooks.dict("permission_query_conditions").unwrap();
@@ -345,9 +348,9 @@ mod tests {
         }
     }
 
-    /// Teks kondisi oracle (perm.md 4): ekuivalen dengan string hook upstream, nilai di-bind.
+    /// Oracle condition text (perm.md 4): equivalent to the upstream hook strings, values are bound.
     #[test]
-    fn kondisi_hook() {
+    fn hook_conditions() {
         assert!(user_condition(ADMINISTRATOR).is_none());
         assert_eq!(
             render(&user_condition("u@x").unwrap()),
@@ -374,7 +377,7 @@ mod tests {
     }
 
     #[test]
-    fn keputusan_hook_dokumen() {
+    fn document_hook_decisions() {
         let mut doc = Document::new("User");
         doc.set("name", "Administrator");
         assert!(!user_allows(&doc, "u@x"));

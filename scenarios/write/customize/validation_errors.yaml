@@ -1,12 +1,13 @@
-# Galat validasi Customize Form (plan.md 3.2 S16): `allow_property_change` (msgprint lalu properti dilewati: `reqd`,
-# `allow_on_submit`, `options` di luar `ALLOWED_OPTIONS_CHANGE`, `translatable`, `is_virtual`, `in_list_view`), Custom
-# Field (`custom_field.py: CustomField.validate`: nama sama dengan field standar, label kosong "Label is mandatory",
-# nama `restricted`; `validate_fields_for_doctype`: Link tanpa options, fieldname ganda), dan properti DocType
-# (`validate_fields_for_doctype` -> `check_title_field`/`check_sort_field`/`check_image_field`; `max_attachments`).
-# Setiap langkah memakai payload pristine dengan satu perubahan; langkah gagal tidak meninggalkan Property Setter atau
-# Custom Field (rollback; dbdiff). Setiap `save_customization` menghapus paling banyak satu Custom Field non-standar
-# (G3A-2, K-M5-51): `customize_form.py:CustomizeForm.delete_custom_fields` mengiterasi `set`, jadi dua penghapusan
-# dalam satu request membuat urutan baris tabComment/tabDeleted Document oracle bergantung pada hash seed Python.
+# Validation errors of Customize Form (plan.md 3.2 S16): `allow_property_change` (msgprint, then the property is
+# skipped: `reqd`, `allow_on_submit`, `options` outside `ALLOWED_OPTIONS_CHANGE`, `translatable`, `is_virtual`,
+# `in_list_view`), Custom Field (`custom_field.py: CustomField.validate`: the same name as a standard field, an empty
+# label "Label is mandatory", a `restricted` name; `validate_fields_for_doctype`: Link without options, duplicate
+# fieldname), and DocType properties (`validate_fields_for_doctype` ->
+# `check_title_field`/`check_sort_field`/`check_image_field`; `max_attachments`). Every step uses the pristine payload
+# with one change; a failed step leaves no Property Setter or Custom Field behind (rollback; dbdiff). Every
+# `save_customization` deletes at most one non-standard Custom Field (G3A-2, K-M5-51):
+# `customize_form.py:CustomizeForm.delete_custom_fields` iterates over a `set`, so two deletions in one request make the
+# row order of the oracle's tabComment/tabDeleted Document depend on Python's hash seed.
 name: write/customize/validation_errors
 as: Administrator
 milestone: M5
@@ -14,7 +15,7 @@ isolation: reset
 ddl: true
 db_diff: auto
 steps:
-  - name: reqd standar tidak bisa dimatikan (msgprint, lanjut)
+  - name: standard reqd cannot be turned off (msgprint, continues)
     request:
       method: POST
       path: /api/method/run_doc_method
@@ -41,7 +42,7 @@ steps:
       - { table: tabProperty Setter, where: "doc_type = 'KT Customize'" }
       - { table: tabCustom Field, where: "dt = 'KT Customize'" }
 
-  - name: allow_on_submit field standar ditolak (msgprint)
+  - name: allow_on_submit on a standard field rejected (msgprint)
     request:
       method: POST
       path: /api/method/run_doc_method
@@ -68,7 +69,7 @@ steps:
       - { table: tabProperty Setter, where: "doc_type = 'KT Customize'" }
       - { table: tabCustom Field, where: "dt = 'KT Customize'" }
 
-  - name: options Link tidak bisa diubah (msgprint)
+  - name: options of a Link cannot be changed (msgprint)
     request:
       method: POST
       path: /api/method/run_doc_method
@@ -95,7 +96,7 @@ steps:
       - { table: tabProperty Setter, where: "doc_type = 'KT Customize'" }
       - { table: tabCustom Field, where: "dt = 'KT Customize'" }
 
-  - name: options Select ditolak lalu default di luar opsi
+  - name: options of a Select rejected, then a default outside the options
     request:
       method: POST
       path: /api/method/run_doc_method
@@ -122,7 +123,7 @@ steps:
       - { table: tabProperty Setter, where: "doc_type = 'KT Customize'" }
       - { table: tabCustom Field, where: "dt = 'KT Customize'" }
 
-  - name: translatable Int ditolak (msgprint)
+  - name: translatable on Int rejected (msgprint)
     request:
       method: POST
       path: /api/method/run_doc_method
@@ -149,7 +150,7 @@ steps:
       - { table: tabProperty Setter, where: "doc_type = 'KT Customize'" }
       - { table: tabCustom Field, where: "dt = 'KT Customize'" }
 
-  - name: field standar tidak bisa virtual (msgprint)
+  - name: standard field cannot become virtual (msgprint)
     request:
       method: POST
       path: /api/method/run_doc_method
@@ -176,7 +177,7 @@ steps:
       - { table: tabProperty Setter, where: "doc_type = 'KT Customize'" }
       - { table: tabCustom Field, where: "dt = 'KT Customize'" }
 
-  - name: in_list_view Text Editor ditolak (msgprint)
+  - name: in_list_view on Text Editor rejected (msgprint)
     request:
       method: POST
       path: /api/method/run_doc_method
@@ -203,7 +204,7 @@ steps:
       - { table: tabProperty Setter, where: "doc_type = 'KT Customize'" }
       - { table: tabCustom Field, where: "dt = 'KT Customize'" }
 
-  - name: Custom Field bernama sama dengan field standar
+  - name: Custom Field with the same name as a standard field
     request:
       method: POST
       path: /api/method/run_doc_method
@@ -231,7 +232,7 @@ steps:
       - { table: tabProperty Setter, where: "doc_type = 'KT Customize'" }
       - { table: tabCustom Field, where: "dt = 'KT Customize'" }
 
-  - name: Custom Field tanpa label
+  - name: Custom Field without a label
     request:
       method: POST
       path: /api/method/run_doc_method
@@ -259,7 +260,7 @@ steps:
       - { table: tabProperty Setter, where: "doc_type = 'KT Customize'" }
       - { table: tabCustom Field, where: "dt = 'KT Customize'" }
 
-  - name: Custom Field Link tanpa options (validate_fields_for_doctype)
+  - name: Custom Field Link without options (validate_fields_for_doctype)
     request:
       method: POST
       path: /api/method/run_doc_method
@@ -287,7 +288,7 @@ steps:
       - { table: tabProperty Setter, where: "doc_type = 'KT Customize'" }
       - { table: tabCustom Field, where: "dt = 'KT Customize'" }
 
-  - name: dua Custom Field bernama sama
+  - name: two Custom Fields with the same name
     request:
       method: POST
       path: /api/method/run_doc_method
@@ -316,15 +317,15 @@ steps:
       - { table: tabProperty Setter, where: "doc_type = 'KT Customize'" }
       - { table: tabCustom Field, where: "dt = 'KT Customize'" }
 
-  # G3A-2 (review G3, K-M5-51 opsi a): Custom Field `custom_e2e_dup` baris pertama langkah sebelumnya tetap ada walau
-  # langkah itu 417 (`CustomField.on_update` -> `frappe.db.updatedb` = DDL, commit implisit MariaDB sebelum
-  # `validate_fields_for_doctype` melempar). Tanpa langkah ini langkah berikutnya menghapus `custom_code` dan
-  # `custom_e2e_dup` dalam satu `save_customization`, padahal `customize_form.py:CustomizeForm.delete_custom_fields`
-  # mengiterasi `set` (`fields_to_remove`), sehingga urutan baris tabComment/tabDeleted Document oracle bergantung
-  # pada hash seed proses Python (±50% sesudah backend dinyalakan ulang). Di sini pengguna membuang baris ganda lalu
-  # menyimpan ulang: hanya `custom_code` yang dihapus, dan setiap `save_customization` skenario ini menghapus paling
-  # banyak satu Custom Field non-standar. Urutan hapus Karat (urutan meta) tidak diubah.
-  - name: baris ganda dibuang lalu disimpan ulang (custom_code dihapus sendiri)
+  # G3A-2 (review G3, K-M5-51 option a): the Custom Field `custom_e2e_dup` of the first row of the previous step still
+  # exists although that step gave 417 (`CustomField.on_update` -> `frappe.db.updatedb` = DDL, implicit MariaDB commit
+  # before `validate_fields_for_doctype` raises). Without this step the next step deletes `custom_code` and
+  # `custom_e2e_dup` in one `save_customization`, while `customize_form.py:CustomizeForm.delete_custom_fields` iterates
+  # over a `set` (`fields_to_remove`), so the row order of the oracle's tabComment/tabDeleted Document depends on the
+  # hash seed of the Python process (±50% after the backend is restarted). Here the user removes the duplicate row and
+  # then saves again: only `custom_code` is deleted, and every `save_customization` of this scenario deletes at most one
+  # non-standard Custom Field. The delete order of Karat (meta order) is not changed.
+  - name: duplicate row dropped and then saved again (custom_code deletes itself)
     request:
       method: POST
       path: /api/method/run_doc_method
@@ -352,7 +353,7 @@ steps:
       - { table: tabProperty Setter, where: "doc_type = 'KT Customize'" }
       - { table: tabCustom Field, where: "dt = 'KT Customize'" }
 
-  - name: Custom Field bernama name (restricted)
+  - name: Custom Field named name (restricted)
     request:
       method: POST
       path: /api/method/run_doc_method
@@ -380,7 +381,7 @@ steps:
       - { table: tabProperty Setter, where: "doc_type = 'KT Customize'" }
       - { table: tabCustom Field, where: "dt = 'KT Customize'" }
 
-  - name: options Table diubah ke DocType bukan child (msgprint)
+  - name: options of a Table changed to a DocType that is not a child (msgprint)
     request:
       method: POST
       path: /api/method/run_doc_method
@@ -407,7 +408,7 @@ steps:
       - { table: tabProperty Setter, where: "doc_type = 'KT Customize'" }
       - { table: tabCustom Field, where: "dt = 'KT Customize'" }
 
-  - name: title_field tidak ada
+  - name: title_field does not exist
     request:
       method: POST
       path: /api/method/run_doc_method
@@ -434,7 +435,7 @@ steps:
       - { table: tabProperty Setter, where: "doc_type = 'KT Customize'" }
       - { table: tabCustom Field, where: "dt = 'KT Customize'" }
 
-  - name: sort_field tidak ada
+  - name: sort_field does not exist
     request:
       method: POST
       path: /api/method/run_doc_method
@@ -461,7 +462,7 @@ steps:
       - { table: tabProperty Setter, where: "doc_type = 'KT Customize'" }
       - { table: tabCustom Field, where: "dt = 'KT Customize'" }
 
-  - name: image_field bukan Attach Image
+  - name: image_field is not an Attach Image
     request:
       method: POST
       path: /api/method/run_doc_method
@@ -488,7 +489,7 @@ steps:
       - { table: tabProperty Setter, where: "doc_type = 'KT Customize'" }
       - { table: tabCustom Field, where: "dt = 'KT Customize'" }
 
-  - name: max_attachments negatif
+  - name: negative max_attachments
     request:
       method: POST
       path: /api/method/run_doc_method

@@ -1,7 +1,8 @@
-# Transisi dokumen submittable (FR-RT-3, docs/m4/realtime.md 2.4 dan 3.3): setiap `save`/`submit`/`cancel` dan
-# delete memanggil `Document.notify_update` (`model/document.py:run_post_save_methods` 1788-1789,
-# `model/delete_doc.py:delete_doc` 240-250), sehingga satu `doc_update` lalu satu `list_update` per transisi. KT Sub
-# Hash (fixture v4) bernama hash dan aman untuk oracle hidup (M4-D4 c; KT Submittable ber-seri hanya di CI).
+# Transitions of a submittable document (FR-RT-3, docs/m4/realtime.md 2.4 and 3.3): every `save`/`submit`/`cancel` and
+# delete calls `Document.notify_update` (`model/document.py:run_post_save_methods` 1788-1789,
+# `model/delete_doc.py:delete_doc` 240-250), so there is one `doc_update` and then one `list_update` per transition. KT
+# Sub Hash (fixture v4) is hash-named and safe for the live oracle (M4-D4 c; the series-named KT Submittable is CI
+# only).
 name: desk/realtime/submit_cancel
 as: Administrator
 milestone: M4
@@ -15,7 +16,7 @@ steps:
     expect_same: [status, body.data.docstatus]
     capture: { s: body.data.name }
 
-  - name: submit lewat v1 run_method
+  - name: submit through v1 run_method
     request:
       method: POST
       path: "/api/resource/KT Sub Hash/${s}"
@@ -30,7 +31,7 @@ steps:
       require: [doc_update, list_update]
     expect_same: [status, realtime]
 
-  - name: cancel lewat Desk
+  - name: cancel through Desk
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.cancel
@@ -45,7 +46,7 @@ steps:
       require: [doc_update, list_update]
     expect_same: [status, realtime]
 
-  - name: hapus dokumen batal
+  - name: delete the cancelled document
     request: { method: DELETE, path: "/api/resource/KT Sub Hash/${s}" }
     realtime:
       subscribe:

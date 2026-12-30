@@ -1,0 +1,61 @@
+# FR-DESK-12 (S13, M6; R6): the ToDo report (`desk/report/todo/todo.py:execute`) through `desk/query_report.py:run`: one
+# of the two frappe Script Reports ported to Rust (`ReportRegistry`). Text columns `label:fieldtype/options:width`
+# become dicts (`get_column_as_dict`; width as a string), dict columns are inserted as is (`ignore_user_permissions` is
+# set to 1 again), only Open ToDos owned by or assigned to the session user, `add_total_row` Check int, `_link_titles`
+# above `message`. `execution_time`: the seconds of the last execution from Redis (`report_execution_time`), so only its
+# kind is compared exactly and its value has a tolerance.
+name: read/report/todo
+as: Administrator
+milestone: M6
+headers:
+  Accept: application/json
+steps:
+  - name: run GET without filters
+    request:
+      method: GET
+      path: /api/method/frappe.desk.query_report.run
+      query: { report_name: ToDo }
+    expect_same: [status, headers.content-type, headers.cache-control, body]
+    tolerance: { body.message.execution_time: 15 }
+  - name: run like Desk (form, filters dict, ignore_prepared_report)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.query_report.run
+      form:
+        report_name: ToDo
+        filters: '{"translate_data": 1}'
+        ignore_prepared_report: "true"
+        is_tree: "false"
+        parent_field: ""
+        are_default_filters: "false"
+    expect_same: [status, body]
+    tolerance: { body.message.execution_time: 15 }
+  - name: run JSON with an empty filters list
+    request:
+      method: POST
+      path: /api/method/frappe.desk.query_report.run
+      json: { report_name: ToDo, filters: {} }
+    expect_same: [status, body]
+    tolerance: { body.message.execution_time: 15 }
+  - name: run v2
+    request:
+      method: GET
+      path: /api/v2/method/frappe.desk.query_report.run
+      query: { report_name: ToDo, filters: "{}" }
+    expect_same: [status, body]
+    tolerance: { body.data.execution_time: 15 }
+  - name: another System Manager (only its own ToDo, empty result)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.query_report.run
+      headers: { Authorization: "token ktsysmgrkey0001:ktsysmgrsec0001", Cookie: "" }
+      query: { report_name: ToDo }
+    expect_same: [status, body]
+    tolerance: { body.message.execution_time: 15 }
+  - name: without the report role (Has Role only System Manager)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.query_report.run
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "" }
+      query: { report_name: ToDo }
+    expect_same: [status, error_shape, body]

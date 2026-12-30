@@ -1,9 +1,9 @@
-# Dynamic Link dan Link ke Single (FR-DOC-3 Link; tahap M3 S9), `Document.get_invalid_links`: Dynamic Link
-# divalidasi sesudah semua Link (`meta._link_fields_to_validate`), DocType-nya dari field `options`
-# (`_get_link_doctype`: kosong -> "<Label> must be set first"; DocType tidak ada -> `get_meta` DoesNotExistError).
-# Link ke Single: `_get_link_values` memakai `frappe.db.get_value(doctype, docname)`; hanya `docname == doctype`
-# yang dibaca dari tabSingles, nilai lain di-SELECT ke `tab<Single>` sehingga MariaDB menjawab 1146
-# (ProgrammingError, 500). KT Types autoname Prompt: nama dari `__newname` (`desk/form/save.py:savedocs`).
+# Dynamic Link and Link to a Single (FR-DOC-3 Link; stage M3 S9), `Document.get_invalid_links`: Dynamic Links are
+# validated after all Links (`meta._link_fields_to_validate`), their DocType comes from the `options` field
+# (`_get_link_doctype`: empty -> "<Label> must be set first"; missing DocType -> `get_meta` DoesNotExistError).
+# Link to a Single: `_get_link_values` uses `frappe.db.get_value(doctype, docname)`; only `docname == doctype`
+# is read from tabSingles, another value is SELECTed from `tab<Single>`, so MariaDB answers 1146
+# (ProgrammingError, 500). KT Types autoname Prompt: the name comes from `__newname` (`desk/form/save.py:savedocs`).
 name: write/validate/dynamic_link
 as: Administrator
 milestone: M3
@@ -14,7 +14,7 @@ headers:
   X-Frappe-CMD: ""
   X-Requested-With: XMLHttpRequest
 steps:
-  - name: ref_name tanpa ref_doctype
+  - name: ref_name without ref_doctype
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -26,7 +26,7 @@ steps:
     db_check:
       - { table: tabKT Types, where: "name = '${t}-1'" }
 
-  - name: Dynamic Link dengan huruf beda dikanonikkan
+  - name: Dynamic Link in a different case is made canonical
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -38,7 +38,7 @@ steps:
     db_check:
       - { table: tabKT Types, where: "name = '${t}-2'" }
 
-  - name: Link dan Dynamic Link tidak ada (urutan pesan)
+  - name: missing Link and Dynamic Link (message order)
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -48,7 +48,7 @@ steps:
         action: Save
     expect_same: [status, error_shape, body, raw]
 
-  - name: ref_doctype bukan DocType
+  - name: ref_doctype is not a DocType
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -58,7 +58,7 @@ steps:
         action: Save
     expect_same: [status, error_shape, body, raw]
 
-  - name: Link ke Single dengan nama persis
+  - name: Link to a Single with the exact name
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -70,7 +70,7 @@ steps:
     db_check:
       - { table: tabKT Types, where: "name = '${t}-5'" }
 
-  - name: Link ke Single dengan nama lain (1146)
+  - name: Link to a Single with another name (1146)
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs

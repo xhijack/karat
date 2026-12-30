@@ -1,10 +1,10 @@
-// FR-AUTH-6 (M5-D14, docs/m5/plan.md bagian 3.2 S6, auth.md 2.4 dan 7.6): setiap Password control Desk memanggil
-// `frappe.core.doctype.user.user.test_password_strength` saat `keyup` (debounce 500 ms,
-// `public/js/frappe/form/controls/password.js:get_password_strength`) dan hanya memakai `score` untuk indikator
-// (`set_strength_indicator`: skor 0-1 "Weak", 2 "Average", 3 "Strong", 4 "Excellent"). Sebelum S6 Karat menjawab 501
-// sehingga mengetik di field Password mana pun memunculkan dialog galat. Administrator, KT Types `ktt-001` (fixture
-// v2, field `password`); tidak menyimpan apa pun, jadi aman di oracle hidup (M5-D5). Sesi login form ditutup di
-// afterEach, juga sesudah tes yang gagal (K-G1-6, review G1 B-9, K-G2-2).
+// FR-AUTH-6 (M5-D14, docs/m5/plan.md section 3.2 S6, auth.md 2.4 and 7.6): every Password control in Desk calls
+// `frappe.core.doctype.user.user.test_password_strength` on `keyup` (debounce 500 ms,
+// `public/js/frappe/form/controls/password.js:get_password_strength`) and only uses `score` for the indicator
+// (`set_strength_indicator`: score 0-1 "Weak", 2 "Average", 3 "Strong", 4 "Excellent"). Before S6 Karat answered 501,
+// so typing in any Password field brought up an error dialog. Administrator, KT Types `ktt-001` (fixture v2, field
+// `password`); nothing is saved, so it is safe on the live oracle (M5-D5). The form login session is closed in
+// afterEach, also after a failed test (K-G1-6, review G1 B-9, K-G2-2).
 import { expect, test, type Page } from "@playwright/test";
 import { allowSocketIo404, login, logout, oeWithoutSocketIo, watchErrors } from "./helpers";
 
@@ -15,8 +15,8 @@ test.afterEach(async ({ page }) => {
 });
 
 /**
- * Oracle hidup: msgprint realtime dari job agen lain untuk Administrator bisa membuka dialog kapan saja dan merebut
- * fokus keyboard (pola `desk-workspace.spec.ts:closeDialogs`); tutup dulu sebelum mengetik.
+ * Live oracle: a realtime msgprint from another agent's job for Administrator can open a dialog at any time and take
+ * the keyboard focus (the pattern of `desk-workspace.spec.ts:closeDialogs`); close it before typing.
  */
 async function closeDialogs(page: Page) {
   const modal = page.locator(".modal.show");
@@ -33,15 +33,16 @@ async function typePassword(page: Page, value: string) {
   const input = page.locator('[data-fieldname="password"] input');
   await closeDialogs(page);
   await input.fill("");
-  // `frappe.call` mengirim argumen form-urlencoded (`request.js:frappe.request.call`, `data: opts.args`); respons
-  // dicocokkan dengan nilai lengkap supaya panggilan debounce atas nilai parsial (ketikan > 500 ms) tidak terambil.
+  // `frappe.call` sends the arguments form-urlencoded (`request.js:frappe.request.call`, `data: opts.args`); the
+  // response is matched on the full value so that a debounce call on a partial value (typing > 500 ms) is not picked
+  // up.
   const checked = page.waitForResponse(
     (r) =>
       r.url().includes(METHOD) &&
       r.request().method() === "POST" &&
       (r.request().postDataJSON() as { new_password?: string } | null)?.new_password === value,
   );
-  // `fill` tidak memicu `keyup`; ketik per karakter seperti user.
+  // `fill` does not trigger `keyup`; type character by character like a user.
   await input.pressSequentially(value);
   const res = await checked;
   expect(res.status()).toBe(200);
@@ -49,10 +50,10 @@ async function typePassword(page: Page, value: string) {
   return body.message?.score;
 }
 
-test("indikator kekuatan password KT Types tanpa dialog galat", { tag: "@M5" }, async ({ page }) => {
-  // OE (`E2E_TARGET_KIND=oe`) tanpa proksi socket.io (`E2E_OE_SOCKETIO_PORT`, helpers.ts routeOeSocketIo): socket.io
-  // OE di port terpisah tanpa nginx, jadi klien realtime Desk gagal menyambung (artefak OE, pola error-log.spec.ts;
-  // S24). Oracle hidup, Karat, dan OE berproksi tidak diberi kelonggaran ini.
+test("KT Types password strength indicator without an error dialog", { tag: "@M5" }, async ({ page }) => {
+  // OE (`E2E_TARGET_KIND=oe`) without a socket.io proxy (`E2E_OE_SOCKETIO_PORT`, helpers.ts routeOeSocketIo): the
+  // socket.io of OE is on a separate port without nginx, so Desk's realtime client cannot connect (an OE artifact, the
+  // pattern of error-log.spec.ts; S24). The live oracle, Karat and OE with a proxy do not get this leniency.
   const oeSocket = oeWithoutSocketIo() ? [/Error connecting to socket\.io/] : [];
   const errors = watchErrors(page, { allow: [...allowSocketIo404(), ...oeSocket] });
   await login(page);
@@ -60,7 +61,7 @@ test("indikator kekuatan password KT Types tanpa dialog galat", { tag: "@M5" }, 
   const field = page.locator('[data-fieldname="password"]');
   const input = field.locator("input");
   await expect(input).toBeVisible();
-  // Nilai tersimpan tetap ber-mask (`*********`, `__Auth` terenkripsi) dan bertipe password.
+  // The stored value stays masked (`*********`, encrypted in `__Auth`) and of type password.
   await expect(input).toHaveAttribute("type", "password");
   await expect(input).toHaveValue(/^\*+$/);
 
@@ -75,8 +76,8 @@ test("indikator kekuatan password KT Types tanpa dialog galat", { tag: "@M5" }, 
   await expect(text).toHaveText("Excellent");
   await expect(indicator.locator(".progress-bar")).toHaveClass(/progress-bar-success/);
 
-  // Tidak ada dialog galat dari method ini (msgprint 501 `Karat M1: method ...` sebelum S6); respons >= 500 apa pun
-  // sudah dicatat `watchErrors`. Dialog realtime job agen lain di oracle hidup bukan bagian uji ini.
+  // No error dialog from this method (msgprint 501 `Karat M1: method ...` before S6); any response >= 500 is already
+  // recorded by `watchErrors`. Realtime dialogs of other agents' jobs on the live oracle are not part of this test.
   await expect(page.locator(".modal.show .msgprint", { hasText: /Karat M\d|test_password_strength/ })).toHaveCount(0);
   expect(errors).toEqual([]);
 });

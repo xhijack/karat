@@ -1,0 +1,233 @@
+# Server Script API with `server_script_enabled` off (M6 S2, U11, M6-D18; `handler.py:execute_cmd` 73-75,
+# `api/v2.py: handle_rpc_call` 42-44, `server_script.py:ServerScript.execute_method`, `execute_api_server_script`).
+# Order: script rate limit, script type, Guest permission, then `safe_exec`. So Guest without `allow_guest` gets 403
+# `PermissionError` without a message, a Scheduler Event whose `api_method` is filled gets 404 without a message (`_api`
+# in `get_server_script_map` contains every type except DocType Event and Permission Query), and a `disabled` script is
+# not found (417). The rate limit counter per IP is shared by Administrator, Guest, v1, and v2. S6 installs the gate
+# (`karat_doc::server_script::api_gate` through `Registry::api_gate`): before that Karat answers the steps with an
+# active script with "Failed to get method". Rust test: `crates/karat-doc/tests/m6s02_server_script_db.rs`.
+name: write/server_script/api
+as: Administrator
+milestone: M6
+isolation: reset
+oracle: oe
+headers:
+  Accept: application/json
+seed:
+  - table: tabServer Script
+    values:
+      name: s02-api
+      creation: "2026-12-22 10:24:20.283117"
+      modified: "2026-12-22 10:24:20.283117"
+      modified_by: Administrator
+      owner: Administrator
+      docstatus: 0
+      idx: 0
+      script_type: API
+      reference_doctype: null
+      event_frequency: All
+      cron_format: null
+      doctype_event: Before Insert
+      api_method: kt_s02_api
+      allow_guest: 0
+      module: null
+      disabled: 0
+      script: 'pass'
+      enable_rate_limit: 0
+      rate_limit_count: 5
+      rate_limit_seconds: 86400
+  - table: tabServer Script
+    values:
+      name: s02-api-guest
+      creation: "2026-12-22 10:24:20.336204"
+      modified: "2026-12-22 10:24:20.336204"
+      modified_by: Administrator
+      owner: Administrator
+      docstatus: 0
+      idx: 0
+      script_type: API
+      reference_doctype: null
+      event_frequency: All
+      cron_format: null
+      doctype_event: Before Insert
+      api_method: kt_s02_guest
+      allow_guest: 1
+      module: null
+      disabled: 0
+      script: 'pass'
+      enable_rate_limit: 0
+      rate_limit_count: 5
+      rate_limit_seconds: 86400
+  - table: tabServer Script
+    values:
+      name: s02-api-rl
+      creation: "2026-12-22 10:24:20.393131"
+      modified: "2026-12-22 10:24:20.393131"
+      modified_by: Administrator
+      owner: Administrator
+      docstatus: 0
+      idx: 0
+      script_type: API
+      reference_doctype: null
+      event_frequency: All
+      cron_format: null
+      doctype_event: Before Insert
+      api_method: kt_s02_rl
+      allow_guest: 1
+      module: null
+      disabled: 0
+      script: 'pass'
+      enable_rate_limit: 1
+      rate_limit_count: 2
+      rate_limit_seconds: 600
+  - table: tabServer Script
+    values:
+      name: s02-api-off
+      creation: "2026-12-22 10:24:20.451377"
+      modified: "2026-12-22 10:24:20.451377"
+      modified_by: Administrator
+      owner: Administrator
+      docstatus: 0
+      idx: 0
+      script_type: API
+      reference_doctype: null
+      event_frequency: All
+      cron_format: null
+      doctype_event: Before Insert
+      api_method: kt_s02_off
+      allow_guest: 1
+      module: null
+      disabled: 1
+      script: 'pass'
+      enable_rate_limit: 0
+      rate_limit_count: 5
+      rate_limit_seconds: 86400
+  - table: tabServer Script
+    values:
+      name: s02-sched
+      creation: "2026-12-22 10:24:20.580096"
+      modified: "2026-12-22 10:24:20.580096"
+      modified_by: Administrator
+      owner: Administrator
+      docstatus: 0
+      idx: 0
+      script_type: Scheduler Event
+      reference_doctype: null
+      event_frequency: Daily
+      cron_format: null
+      doctype_event: Before Insert
+      api_method: kt_s02_sched
+      allow_guest: 0
+      module: null
+      disabled: 0
+      script: 'pass'
+      enable_rate_limit: 0
+      rate_limit_count: 5
+      rate_limit_seconds: 86400
+steps:
+  - name: Administrator v1
+    request:
+      method: GET
+      path: /api/method/kt_s02_api
+    expect_same: [status, body]
+
+  - name: Administrator v1 POST
+    request:
+      method: POST
+      path: /api/method/kt_s02_api
+      json: { a: 1 }
+    expect_same: [status, body]
+
+  - name: Administrator v2
+    request:
+      method: GET
+      path: /api/v2/method/kt_s02_api
+    expect_same: [status, body]
+
+  - name: Guest without allow_guest
+    request:
+      method: GET
+      path: /api/method/kt_s02_api
+      headers: { Cookie: "" }
+    expect_same: [status, body]
+
+  - name: Guest without allow_guest v2
+    request:
+      method: GET
+      path: /api/v2/method/kt_s02_api
+      headers: { Cookie: "" }
+    expect_same: [status, body]
+
+  - name: Guest with allow_guest
+    request:
+      method: GET
+      path: /api/method/kt_s02_guest
+      headers: { Cookie: "" }
+    expect_same: [status, body]
+
+  - name: Guest with allow_guest v2
+    request:
+      method: GET
+      path: /api/v2/method/kt_s02_guest
+      headers: { Cookie: "" }
+    expect_same: [status, body]
+
+  - name: user_limited
+    request:
+      method: GET
+      path: /api/method/kt_s02_api
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "" }
+    expect_same: [status, body]
+
+  - name: Scheduler Event with api_method 404
+    request:
+      method: GET
+      path: /api/method/kt_s02_sched
+    expect_same: [status, body]
+
+  - name: Scheduler Event with api_method 404 for Guest
+    request:
+      method: GET
+      path: /api/method/kt_s02_sched
+      headers: { Cookie: "" }
+    expect_same: [status, body]
+
+  - name: Scheduler Event with api_method 404 v2
+    request:
+      method: GET
+      path: /api/v2/method/kt_s02_sched
+    expect_same: [status, body]
+
+  - name: disabled script is not found
+    request:
+      method: GET
+      path: /api/method/kt_s02_off
+    expect_same: [status, body]
+
+  - name: rate limit 1 of 2 (Guest)
+    request:
+      method: GET
+      path: /api/method/kt_s02_rl
+      headers: { Cookie: "" }
+    expect_same: [status, body]
+
+  - name: rate limit 2 of 2 (Administrator v2)
+    request:
+      method: GET
+      path: /api/v2/method/kt_s02_rl
+    expect_same: [status, body]
+
+  - name: rate limit used up 429 (Administrator)
+    request:
+      method: GET
+      path: /api/method/kt_s02_rl
+    expect_same: [status, body, headers.retry-after]
+    tolerance: { headers.retry-after: 5 }
+
+  - name: rate limit used up 429 (Guest)
+    request:
+      method: GET
+      path: /api/method/kt_s02_rl
+      headers: { Cookie: "" }
+    expect_same: [status, body, headers.retry-after]
+    tolerance: { headers.retry-after: 5 }

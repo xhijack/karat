@@ -1,6 +1,6 @@
-# REST v1 sebagai user_perm (api/v1.py): document_list = frappe.client.get_list (User Permission), read_doc =
-# Document.check_permission("read") + apply_fieldlevel_read_permissions lalu __json__ tanpa null; seed-2 403
-# dengan traceback, dokumen tidak ada 404.
+# REST v1 as user_perm (api/v1.py): document_list = frappe.client.get_list (User Permission), read_doc =
+# Document.check_permission("read") + apply_fieldlevel_read_permissions, then __json__ without nulls; seed-2 403
+# with a traceback, missing document 404.
 name: read/perm/up_resource_v1
 as: user_perm@example.com
 milestone: M2
@@ -14,21 +14,21 @@ steps:
       query: { filters: '[["name", "like", "kt-%"]]', order_by: name asc }
     expect_same: [status, raw]
 
-  - name: list dengan fields secret_note
+  - name: list with fields secret_note
     request:
       method: GET
       path: /api/resource/KT Simple
       query: { fields: '["name", "secret_note", "qty"]', filters: '[["name", "like", "kt-%"]]', order_by: name asc }
     expect_same: [status, raw]
 
-  - name: list KT Parent (kondisi Link)
+  - name: list KT Parent (Link condition)
     request:
       method: GET
       path: /api/resource/KT Parent
       query: { fields: '["name", "simple"]', order_by: name asc, limit_page_length: "0" }
     expect_same: [status, raw]
 
-  - name: read seed-1 tanpa null
+  - name: read seed-1 without null
     request:
       method: GET
       path: /api/resource/KT Simple/kt-simple-seed-1
@@ -40,13 +40,13 @@ steps:
       path: /api/resource/KT Simple/kt-simple-seed-2
     expect_same: [status, body]
 
-  - name: read dokumen tidak ada 404
+  - name: read document does not exist 404
     request:
       method: GET
       path: /api/resource/KT Simple/nope-x
     expect_same: [status, body]
 
-  - name: read KT Tree tree-a-2 (turunan UP)
+  - name: read KT Tree tree-a-2 (UP descendant)
     request:
       method: GET
       path: /api/resource/KT Tree/tree-a-2

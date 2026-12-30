@@ -1,8 +1,8 @@
-# Temuan review L1c-42 (K30, FR-DB-4, FR-DOC-7; tahap S24). `model/naming.py:set_new_name` membiarkan nama klien
-# non-str pada DocType UUID, lalu mysqlclient merender int/True sebagai literal teks (`Connection.literal`), dan
-# MariaDB memberi literal sampai 9 karakter handler `int`: pesan 4078 `Cannot cast 'int' as 'uuid'` dan
-# `Illegal parameter data types uuid and int for operation '='`, bukan `bigint` (parameter biner LONGLONG). Semua
-# langkah gagal di kedua sisi tanpa menulis apa pun (KT UUID, penamaan UUID tanpa tabSeries).
+# Review finding L1c-42 (K30, FR-DB-4, FR-DOC-7; stage S24). `model/naming.py:set_new_name` leaves a non-str client name
+# as it is on a UUID DocType, then mysqlclient renders int/True as a text literal (`Connection.literal`), and
+# MariaDB gives a literal of up to 9 characters the handler `int`: messages 4078 `Cannot cast 'int' as 'uuid'` and
+# `Illegal parameter data types uuid and int for operation '='`, not `bigint` (binary parameter LONGLONG). All
+# steps fail on both sides without writing anything (KT UUID, UUID naming without tabSeries).
 name: write/naming/review_uuid_int_name
 as: Administrator
 milestone: M3
@@ -10,42 +10,42 @@ isolation: shared
 vars:
   t: "e2e-${uniq}-ruin"
 steps:
-  - name: v1 create nama int 5
+  - name: v1 create int name 5
     request:
       method: POST
       path: /api/resource/KT UUID
       json: { name: 5, title: "${t}" }
     expect_same: [status, body]
 
-  - name: v1 create nama true
+  - name: v1 create name true
     request:
       method: POST
       path: /api/resource/KT UUID
       json: { name: true, title: "${t}" }
     expect_same: [status, body]
 
-  - name: v1 create nama int 10 digit (bigint)
+  - name: v1 create int name of 10 digits (bigint)
     request:
       method: POST
       path: /api/resource/KT UUID
       json: { name: 1000000000, title: "${t}" }
     expect_same: [status, body]
 
-  - name: v2 create nama int 7
+  - name: v2 create int name 7
     request:
       method: POST
       path: /api/v2/document/KT UUID
       json: { name: 7, title: "${t}" }
     expect_same: [status, body]
 
-  - name: frappe.client.get nama int 5 (WHERE)
+  - name: frappe.client.get int name 5 (WHERE)
     request:
       method: POST
       path: /api/method/frappe.client.get
       json: { doctype: KT UUID, name: 5 }
     expect_same: [status, body]
 
-  - name: frappe.client.set_value nama int 5 (WHERE)
+  - name: frappe.client.set_value int name 5 (WHERE)
     request:
       method: POST
       path: /api/method/frappe.client.set_value

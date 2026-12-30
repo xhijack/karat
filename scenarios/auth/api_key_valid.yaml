@@ -1,8 +1,9 @@
-# Autentikasi API key yang berhasil (auth.py:validate_auth_via_api_keys, validate_api_key_secret;
-# utils/password.py:get_decrypted_password, decrypt; __init__.py:set_user; docs/m2/auth.md 2.10, 2.11):
-# api_secret di __Auth terenkripsi Fernet dengan encryption_key fixture v2. set_user mengganti user request tanpa
-# mengubah cookie (respons membawa cookie Guest dari HTTPRequest). api_key dicocokkan collation MariaDB (tidak peka
-# huruf), api_secret dibandingkan Python (peka huruf). Request tanpa sesi cookie tidak diperiksa CSRF.
+# Successful API key authentication (auth.py:validate_auth_via_api_keys, validate_api_key_secret;
+# utils/password.py:get_decrypted_password, decrypt; __init__.py:set_user; docs/m2/auth.md 2.10, 2.11): the api_secret
+# in __Auth is Fernet-encrypted with the encryption_key of fixture v2. set_user changes the request user without
+# changing the cookies (the response carries the Guest cookies from HTTPRequest). api_key is matched by the MariaDB
+# collation (case-insensitive), api_secret is compared by Python (case-sensitive). A request without a session cookie
+# gets no CSRF check.
 name: auth/api_key_valid
 milestone: M2
 headers:
@@ -22,21 +23,21 @@ steps:
       headers: { Authorization: "Basic a3RwZXJta2V5MDAwMDAxOmt0cGVybXNlYzAwMDAwMQ==" }
     expect_same: [status, raw, headers.set-cookie, cookies]
 
-  - name: jenis huruf campur Token
+  - name: mixed-case type Token
     request:
       method: GET
       path: /api/method/frappe.auth.get_logged_user
       headers: { Authorization: "Token ktlimitedkey001:ktlimitedsec001" }
     expect_same: [status, raw]
 
-  - name: api_key huruf besar tetap cocok (collation)
+  - name: uppercase api_key still matches (collation)
     request:
       method: GET
       path: /api/method/frappe.auth.get_logged_user
       headers: { Authorization: "Basic S1RMSU1JVEVES0VZMDAxOmt0bGltaXRlZHNlYzAwMQ==" }
     expect_same: [status, raw, headers.set-cookie]
 
-  - name: Frappe-Authorization-Source User eksplisit
+  - name: Frappe-Authorization-Source User explicit
     request:
       method: GET
       path: /api/method/frappe.auth.get_logged_user
@@ -45,21 +46,21 @@ steps:
         Frappe-Authorization-Source: User
     expect_same: [status, raw]
 
-  - name: POST token tanpa cookie tidak butuh CSRF
+  - name: POST with a token and without a cookie needs no CSRF
     request:
       method: POST
       path: /api/method/frappe.auth.get_logged_user
       headers: { Authorization: "token ktpermkey000001:ktpermsec000001", Cookie: "" }
     expect_same: [status, raw, headers.set-cookie]
 
-  - name: token user_limited ke method allow_guest
+  - name: token user_limited to an allow_guest method
     request:
       method: GET
       path: /api/method/ping
       headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001" }
     expect_same: [status, raw, headers.set-cookie]
 
-  - name: token user_limited bersama cookie Guest lengkap
+  - name: token user_limited with full Guest cookies
     request:
       method: GET
       path: /api/method/frappe.auth.get_logged_user
@@ -68,7 +69,7 @@ steps:
         Cookie: "sid=Guest; system_user=no; full_name=Guest; user_id=Guest; user_lang=en"
     expect_same: [status, raw, headers.set-cookie]
 
-  - name: token user_limited, method POST-only lewat GET 403 sebagai user token
+  - name: token user_limited, POST-only method through GET 403 as the token user
     request:
       method: GET
       path: /api/method/logout

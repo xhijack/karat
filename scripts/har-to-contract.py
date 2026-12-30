@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
-"""Ubah rekaman HAR Desk dari oracle menjadi docs/desk-contract.md.
+"""Turn the recorded Desk HAR of the oracle into docs/desk-contract.md.
 
-Isi dokumen:
-1. Indeks SEMUA entri HAR (aset, socket.io, dan panggilan berulang ikut), sesuai acceptance M0
-   "memuat setiap request yang terekam".
-2. Detail per endpoint backend unik (method + path): query, body request, header penting,
-   body response. Aset statis dari nginx (/assets/) dan file (/files/, /private/files/) cukup
-   di indeks.
-3. Bagian socket.io: handshake engine.io, CONNECT namespace, upgrade websocket.
+Content of the document:
+1. An index of ALL HAR entries (assets, socket.io, and repeated calls included), as M0 acceptance requires
+   (it contains every recorded request).
+2. Details per unique backend endpoint (method + path): query, request body, important headers, response body. Static
+   assets from nginx (/assets/) and files (/files/, /private/files/) appear only in the index.
+3. The socket.io part: engine.io handshake, namespace CONNECT, websocket upgrade.
 
-Nilai rahasia (sid, csrf_token, pwd, password, api_secret) disamarkan.
+Secret values (sid, csrf_token, pwd, password, api_secret) are masked. The text of the document is Indonesian, like
+the rest of docs/.
 
     python3 -I scripts/har-to-contract.py e2e/har/desk-flow.har [docs/desk-contract.md]
 """
@@ -26,7 +26,7 @@ SECRET = re.compile(
     r'("?(?:sid|csrf_token|pwd|password|api_secret|X-Frappe-CSRF-Token)"?\s*[:=]\s*)"?[^",&;\s]+',
     re.I,
 )
-VOLATILE_QUERY = {"t", "sid", "_"}  # cache buster dan id sesi engine.io
+VOLATILE_QUERY = {"t", "sid", "_"}  # cache buster and engine.io session id
 SECRET_HEADERS = {"x-frappe-csrf-token", "authorization", "cookie"}
 
 
@@ -120,7 +120,7 @@ def main(path: str, out: str = "docs/desk-contract.md") -> None:
             lines.append("```")
 
     open(out, "w").write("\n".join(lines) + "\n")
-    print(f"{out}: {len(entries)} request, {len(details)} endpoint, {len(sockets)} socket.io")
+    print(f"{out}: {len(entries)} requests, {len(details)} endpoints, {len(sockets)} socket.io")
 
 
 if __name__ == "__main__":

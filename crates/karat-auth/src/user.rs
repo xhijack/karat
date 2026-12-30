@@ -1,25 +1,25 @@
-//! Data User yang dibutuhkan login dan sesi: `get_cached_value("User", ...)` di `auth.py`,
-//! `core/doctype/user/user.py:User.find_by_credentials`, dan `utils/password.py:check_password`.
+//! The User data that login and sessions need: `get_cached_value("User", ...)` in `auth.py`,
+//! `core/doctype/user/user.py:User.find_by_credentials`, and `utils/password.py:check_password`.
 //!
-//! Cache info User (B7, NFR-2, M4-D15): [`get_user_info_cached`] memakai kunci Redis Karat
-//! `<db_name>|karat:user_info:v1::<user>` ber-TTL 3600 detik, padanan `frappe.get_cached_value("User", ...)` ->
-//! `model/document.py:get_cached_doc` (`document_cache::User::<user>`, `_set_document_in_cache(...,
-//! expires_in_sec=3600)`). Isinya hanya kolom [`UserInfo`], bukan dokumen utuh, jadi kunci dan formatnya milik Karat
-//! (versi `v1` di kunci; isi rusak diperlakukan sebagai miss lalu ditimpa). Titik panggilnya `Session.resume` ->
-//! `set_user_info(resume=True)` (`login.rs:login_manager`; titik panggil dipasang G3 dari docs/m4/handoff-s17.md).
+//! User info cache (B7, NFR-2, M4-D15): [`get_user_info_cached`] uses Karat's Redis key
+//! `<db_name>|karat:user_info:v1::<user>` with a TTL of 3600 seconds, the equivalent of
+//! `frappe.get_cached_value("User", ...)` -> `model/document.py:get_cached_doc` (`document_cache::User::<user>`,
+//! `_set_document_in_cache(..., expires_in_sec=3600)`). It holds only the [`UserInfo`] columns, not the whole document,
+//! so the key and its format are Karat's own (version `v1` in the key; corrupt content is treated as a miss and then
+//! overwritten). It is called from `Session.resume` -> `set_user_info(resume=True)` (`login.rs:login_manager`; the call
+//! site was installed by G3 from docs/m4/handoff-s17.md).
 //!
-//! - Invalidasi: padanan bagian User dari `model/document.py:clear_document_cache("User", name)` adalah
-//!   [`clear_user_info_cache`]. User belum di-port di karat-doc (`Status::Unported`, simpan/hapus/rename D-4, S-DOC-12;
-//!   uji `controller::tests::status_bawaan_sama_dengan_m2`), dan tidak ada jalur Karat lain yang menulis kolom
-//!   [`UserInfo`] (tulisan `tabUser` Karat hanya `last_login`/`last_ip`/`last_active` dan `last_known_versions`,
-//!   yang upstream juga tulis lewat `frappe.qb` tanpa `clear_document_cache`). Controller User yang di-port kelak
-//!   wajib memanggil [`clear_user_info_cache`] sesudah commit dan rollback seperti `clear_in_redis`.
-//! - Pemulihan DB (difftest, E2E, `karat-env.sh`) mengosongkan prefix `<db_name>|` di Redis Karat (`flush_karat_redis`).
-//! - Login dengan kredensial ([`find_by_credentials`]) membuang kunci user itu, sehingga sesi baru mulai dari baris
-//!   terbaru. Upstream tidak membuangnya saat login (`auth.py:LoginManager.login` hanya `frappe.clear_cache(user=...)`,
-//!   yang tidak menyentuh `document_cache`); bedanya hanya terlihat bila `tabUser` diubah di luar jalur dokumen (SQL
-//!   langsung), dan Karat paling lambat sama segarnya dengan upstream.
-//! - Redis tidak terjangkau: miss, baca DB (fail-open, M2-D1).
+//! - Invalidation: the equivalent of the User part of `model/document.py:clear_document_cache("User", name)` is
+//!   [`clear_user_info_cache`]. The User controller (`karat_doc::user::update`) and `karat` admin commands call it when
+//!   they write the [`UserInfo`] columns. Writes to `last_login`/`last_ip`/`last_active` and `last_known_versions` do
+//!   not need it: upstream also writes them through `frappe.qb` without `clear_document_cache`.
+//! - A DB restore (difftest, E2E, `karat-env.sh`) empties the `<db_name>|` prefix in Karat's Redis
+//!   (`flush_karat_redis`).
+//! - A login with credentials ([`find_by_credentials`]) drops that user's key, so a new session starts from the
+//!   latest row. Upstream does not drop it at login (`auth.py:LoginManager.login` only does
+//!   `frappe.clear_cache(user=...)`, which does not touch `document_cache`); the difference only shows if `tabUser` is
+//!   changed outside the document path (direct SQL), and Karat is always at least as fresh as upstream.
+//! - Redis unreachable: a miss, read the DB (fail-open, M2-D1).
 
 use crate::password;
 use karat_core::cache::SiteCache;
@@ -27,7 +27,7 @@ use karat_core::{Ctx, ExcType, FrappeError, FrappeResult, Value};
 use serde_json::{Map, Value as Json};
 use std::time::Duration;
 
-/// Kolom `tabUser` yang dibaca lapisan auth.
+/// The `tabUser` columns that the auth layer reads.
 #[derive(Debug, Clone, PartialEq)]
 pub struct UserInfo {
     pub name: String,
@@ -57,13 +57,13 @@ impl UserInfo {
             .join(" ")
     }
 
-    /// `User.get_restricted_ip_list()`: None bila `restrict_ip` kosong.
+    /// `User.get_restricted_ip_list()`: None if `restrict_ip` is empty.
     pub fn restricted_ip_list(&self) -> Option<Vec<String>> {
         let raw = self.restrict_ip.as_deref().filter(|s| !s.is_empty())?;
         Some(raw.trim().split(',').map(|s| s.trim().to_owned()).collect())
     }
 
-    /// Isi kunci cache info User (format `v1`, B7).
+    /// Content of the user info cache key (format `v1`, B7).
     fn to_cache_json(&self) -> Json {
         let opt = |v: &Option<String>| v.clone().map_or(Json::Null, Json::String);
         let mut m = Map::new();
@@ -86,7 +86,7 @@ impl UserInfo {
         Json::Object(m)
     }
 
-    /// Kebalikan [`Self::to_cache_json`]; None bila ada key yang hilang atau bertipe lain (isi rusak = miss).
+    /// The inverse of [`Self::to_cache_json`]; None if a key is missing or has another type (corrupt content = a miss).
     fn from_cache_json(j: &Json) -> Option<Self> {
         let m = j.as_object()?;
         let opt = |k: &str| -> Option<Option<String>> {
@@ -133,25 +133,25 @@ fn int(row: &karat_db::Row, col: &str) -> i64 {
     }
 }
 
-/// Kolom `tabUser` untuk [`UserInfo`].
+/// The `tabUser` columns for [`UserInfo`].
 const USER_INFO_SQL: &str = "select `name`, `enabled`, `user_type`, `first_name`, `last_name`, `user_image`, \
      `language`, `restrict_ip`, `bypass_restrict_ip_check_if_2fa_enabled`, `login_before`, `login_after`, \
      `default_app`, `default_workspace` \
      from `tabUser` where `name` = ? limit 1";
 
-/// Baris User, atau None bila tidak ada (`get_cached_value` mengembalikan None). Dibaca di transaksi request.
+/// The User row, or None if it does not exist (`get_cached_value` returns None). Read in the request transaction.
 pub async fn get_user_info(ctx: &mut Ctx, name: &str) -> FrappeResult<Option<UserInfo>> {
     let rows = karat_db::sql(&mut ctx.db, USER_INFO_SQL, &[Value::Str(name.to_owned())]).await?;
     Ok(rows.into_iter().next().map(|row| user_info_from_row(&row)))
 }
 
-/// [`get_user_info`] lewat koneksi lepas autocommit (`karat_db::detached`, di luar transaksi request). Untuk
-/// `LoginManager.make_session(resume=True)` -> `set_user_info`, yang upstream membaca lewat
-/// `frappe.get_cached_value("User", ...)` (cache dokumen Redis): menurut M3-D5 transaksi request tidak boleh
-/// melakukan consistent read sebelum `getseries` untuk data yang upstream ambil dari cache. Bacaan di transaksi
-/// membuka read view sehingga `SELECT ... FROM tabSeries ... FOR UPDATE` insert serentak gagal 1020
-/// (`innodb_snapshot_isolation`); temuan S7, dipasang Gerbang 2. Nilainya baris terbaru yang sudah di-commit,
-/// setara cache yang dibersihkan setiap User disimpan. Versi ber-cache Redis: [`get_user_info_cached`].
+/// [`get_user_info`] through a detached autocommit connection (`karat_db::detached`, outside the request transaction).
+/// For `LoginManager.make_session(resume=True)` -> `set_user_info`, which upstream reads through
+/// `frappe.get_cached_value("User", ...)` (Redis document cache): by M3-D5 the request transaction must not do a
+/// consistent read before `getseries` for data that upstream takes from a cache. A read in the transaction opens a read
+/// view, so `SELECT ... FROM tabSeries ... FOR UPDATE` of concurrent inserts fails with 1020
+/// (`innodb_snapshot_isolation`); finding of S7, installed at Gate 2. The value is the latest committed row, equivalent
+/// to a cache that is cleared every time User is saved. Redis-cached version: [`get_user_info_cached`].
 pub async fn get_user_info_detached(ctx: &mut Ctx, name: &str) -> FrappeResult<Option<UserInfo>> {
     let rows = karat_db::detached::sql(
         &ctx.site,
@@ -163,46 +163,68 @@ pub async fn get_user_info_detached(ctx: &mut Ctx, name: &str) -> FrappeResult<O
     Ok(rows.into_iter().next().map(|row| user_info_from_row(&row)))
 }
 
-/// `frappe.get_cached_value("User", name, ...)` untuk kolom [`UserInfo`] (B7, dokumen modul): isi cache Redis, atau
-/// saat miss [`get_user_info_detached`] (di luar transaksi request, M3-D5) yang lalu disimpan ber-TTL 3600 detik.
-/// User yang tidak ada tidak disimpan (`get_cached_doc` melempar `DoesNotExistError` sebelum
-/// `_set_document_in_cache`). Tanpa query dan tanpa membuka transaksi saat hit.
+/// `frappe.get_cached_value("User", name, ...)` for the [`UserInfo`] columns (B7, module docs): the content of the
+/// Redis cache, or on a miss [`get_user_info_detached`] (outside the request transaction, M3-D5), which is then stored
+/// with a TTL of 3600 seconds. A User that does not exist is not stored (`get_cached_doc` raises `DoesNotExistError`
+/// before `_set_document_in_cache`). On a hit there is no query and no transaction is opened. After storing, the row is
+/// read once more: if it has changed, the cache entry is dropped and the second read is used (DEV-102).
 pub async fn get_user_info_cached(ctx: &mut Ctx, name: &str) -> FrappeResult<Option<UserInfo>> {
     let key = user_info_cache_key(name);
     if let Some(info) = cached_user_info(&ctx.site.cache, &key).await {
         return Ok(Some(info));
     }
-    let info = get_user_info_detached(ctx, name).await?;
-    if let Some(info) = &info {
-        // `_set_document_in_cache`: gagal tulis diabaikan (fail-open).
-        let _ = ctx
-            .site
-            .cache
-            .set(&key, &info.to_cache_json(), Some(USER_INFO_TTL))
-            .await;
-    }
-    Ok(info)
+    let Some(info) = get_user_info_detached(ctx, name).await? else {
+        return Ok(None);
+    };
+    store_user_info(ctx, name, info).await
 }
 
-/// Awalan kunci cache info User (tanpa prefix `<db_name>|`); `v1` = format [`UserInfo::to_cache_json`].
+/// Stores an `info` that was just read, then compares it with its current row ([`get_user_info_cached`]).
+async fn store_user_info(
+    ctx: &mut Ctx,
+    name: &str,
+    info: UserInfo,
+) -> FrappeResult<Option<UserInfo>> {
+    // `_set_document_in_cache`: a failed write is ignored (fail-open).
+    let _ = ctx
+        .site
+        .cache
+        .set(
+            &user_info_cache_key(name),
+            &info.to_cache_json(),
+            Some(USER_INFO_TTL),
+        )
+        .await;
+    match get_user_info_detached(ctx, name).await {
+        Ok(Some(again)) if again == info => Ok(Some(info)),
+        again => {
+            clear_user_info_cache(&ctx.site.cache, Some(name)).await;
+            again
+        }
+    }
+}
+
+/// Prefix of the user info cache key (without the `<db_name>|` prefix); `v1` = the format of
+/// [`UserInfo::to_cache_json`].
 const USER_INFO_CACHE_PREFIX: &str = "karat:user_info:v1::";
 
 /// `_set_document_in_cache(key, doc)`: `expires_in_sec=3600`.
 const USER_INFO_TTL: Duration = Duration::from_secs(3600);
 
-/// Kunci cache info User `name` (padanan `get_document_cache_key("User", name)`).
+/// The user info cache key of `name` (equivalent of `get_document_cache_key("User", name)`).
 fn user_info_cache_key(name: &str) -> String {
     format!("{USER_INFO_CACHE_PREFIX}{name}")
 }
 
-/// Isi cache, atau None bila miss, Redis tidak terjangkau, atau isinya rusak (ditimpa pemanggil).
+/// The cache content, or None on a miss, if Redis is unreachable, or if the content is corrupt (the caller overwrites
+/// it).
 async fn cached_user_info(cache: &SiteCache, key: &str) -> Option<UserInfo> {
     let json = cache.get::<Json>(key).await.ok().flatten()?;
     UserInfo::from_cache_json(&json)
 }
 
-/// Bagian User dari `model/document.py:clear_document_cache("User", name)`: buang cache info User `name`, atau semua
-/// user bila None (`delete_keys(get_document_cache_key(doctype, ""))`). Redis tidak terjangkau: no-op (fail-open).
+/// The User part of `model/document.py:clear_document_cache("User", name)`: drops the user info cache of `name`, or of
+/// all users if None (`delete_keys(get_document_cache_key(doctype, ""))`). Redis unreachable: a no-op (fail-open).
 pub async fn clear_user_info_cache(cache: &SiteCache, name: Option<&str>) {
     match name {
         Some(name) => {
@@ -235,7 +257,7 @@ fn user_info_from_row(row: &karat_db::Row) -> UserInfo {
     }
 }
 
-/// Hasil `User.find_by_credentials`.
+/// Result of `User.find_by_credentials`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Credentials {
     pub name: String,
@@ -243,8 +265,8 @@ pub struct Credentials {
     pub is_authenticated: bool,
 }
 
-/// Password yang dikirim klien. Bukan string (mis. list JSON) tetap boleh lolos sampai `check_password`,
-/// lalu gagal di passlib seperti upstream.
+/// The password the client sent. A value that is not a string (e.g. a JSON list) may still get as far as
+/// `check_password`, and then fails in passlib as upstream.
 #[derive(Debug, Clone, Copy)]
 pub enum Password<'a> {
     Text(&'a str),
@@ -252,9 +274,9 @@ pub enum Password<'a> {
     Other(&'static str),
 }
 
-/// `User.find_by_credentials(user_name, password)`: cari lewat email (bukan user standar), `name =
-/// 'Administrator'` bila `user_name.lower() == "administrator"`, `mobile_no`/`username` bila diizinkan System
-/// Settings; lalu `check_password`.
+/// `User.find_by_credentials(user_name, password)`: looks up by email (not a standard user), `name =
+/// 'Administrator'` if `user_name.lower() == "administrator"`, `mobile_no`/`username` if System Settings allows
+/// it; then `check_password`.
 pub async fn find_by_credentials(
     ctx: &mut Ctx,
     user_name: &str,
@@ -263,10 +285,12 @@ pub async fn find_by_credentials(
     let ss = ctx.system_settings.clone();
     let login_with_mobile = ss.get_int("allow_login_using_mobile_number") != 0;
     let login_with_username = ss.get_int("allow_login_using_user_name") != 0;
-    // `user_name.strip()`: `str.strip()` Python juga membuang U+001C-U+001F (Isu 2 handoff-g1fix, K-M5-34; paritas).
+    // `user_name.strip()`: Python's `str.strip()` also strips U+001C-U+001F (Issue 2 of handoff-g1fix, K-M5-34;
+    // parity).
     let user_name = karat_core::pystr::py_strip(user_name);
     let normalized = user_name.to_lowercase();
-    // `Criterion.any(conditions)`; kondisi opsional dimatikan lewat parameter, teks SQL tetap statis (D-6).
+    // `Criterion.any(conditions)`; optional conditions are switched off through parameters, the SQL text stays static
+    // (D-6).
     let rows = karat_db::sql(
         &mut ctx.db,
         "select `name`, `enabled` from `tabUser` \
@@ -290,7 +314,7 @@ pub async fn find_by_credentials(
     };
     let name = opt_str(&row, "name").unwrap_or_default();
     let enabled = int(&row, "enabled") != 0;
-    // B7: login dengan kredensial memulai dari baris User terbaru (dokumen modul).
+    // B7: a login with credentials starts from the latest User row (module docs).
     clear_user_info_cache(&ctx.site.cache, Some(&name)).await;
     let is_authenticated = check_password(ctx, &name, pwd).await?;
     Ok(Some(Credentials {
@@ -300,10 +324,10 @@ pub async fn find_by_credentials(
     }))
 }
 
-/// `utils/password.py:check_password(user, pwd, delete_tracker_cache=False)`: `True` bila cocok. Hash yang
-/// tidak dikenali passlib menjadi 500 (`ValueError` di upstream, tidak ditangkap). Hash yang cocok tetapi
-/// `passlibctx.needs_update` di-hash ulang dengan skema default (`pbkdf2_sha256`, 29000 putaran) lewat
-/// `update_password` (DEV-7: hanya argon2 di luar parameter default passlib yang bisa sampai di sini).
+/// `utils/password.py:check_password(user, pwd, delete_tracker_cache=False)`: `True` on a match. A hash that
+/// passlib does not recognise becomes a 500 (`ValueError` upstream, not caught). A hash that matches but
+/// `passlibctx.needs_update` is hashed again with the default scheme (`pbkdf2_sha256`, 29000 rounds) through
+/// `update_password` (DEV-7: only argon2 outside passlib's default parameters can get here).
 pub async fn check_password(ctx: &mut Ctx, user: &str, pwd: Password<'_>) -> FrappeResult<bool> {
     let rows = karat_db::sql(
         &mut ctx.db,
@@ -332,7 +356,7 @@ pub async fn check_password(ctx: &mut Ctx, user: &str, pwd: Password<'_>) -> Fra
             ));
         }
     };
-    // PBKDF2 29000 putaran: jangan menahan thread runtime.
+    // PBKDF2 with 29000 rounds: do not block a runtime thread.
     let hash_for_verify = hash.clone();
     let pwd_for_verify = pwd.clone();
     let verified =
@@ -345,14 +369,14 @@ pub async fn check_password(ctx: &mut Ctx, user: &str, pwd: Password<'_>) -> Fra
         let new_hash = tokio::task::spawn_blocking(move || password::hash_default(&pwd, &salt))
             .await
             .map_err(FrappeError::internal)?;
-        // update_password(user, pwd): `name` hasil query (`auth.name`), bukan teks masukan.
+        // update_password(user, pwd): the `name` from the query (`auth.name`), not the input text.
         update_password(ctx, &name, &new_hash).await?;
     }
     Ok(verified)
 }
 
-/// `utils/password.py:update_password(user, pwd)` dengan hash yang sudah dihitung: upsert `__Auth`
-/// (`doctype`, `name`, `fieldname`) `encrypted = 0`.
+/// `utils/password.py:update_password(user, pwd)` with a hash that is already computed: upsert `__Auth`
+/// (`doctype`, `name`, `fieldname`) with `encrypted = 0`.
 pub async fn update_password(ctx: &mut Ctx, user: &str, hash: &str) -> FrappeResult<()> {
     karat_db::execute(
         &mut ctx.db,
@@ -391,7 +415,7 @@ mod tests {
     }
 
     #[test]
-    fn full_name_seperti_set_user_info() {
+    fn full_name_like_set_user_info() {
         let mut u = info();
         assert_eq!(u.full_name(), "");
         u.first_name = Some("Administrator".into());
@@ -416,9 +440,9 @@ mod tests {
         );
     }
 
-    /// B7: isi cache bolak-balik tanpa kehilangan nilai; key hilang atau bertipe lain = miss.
+    /// B7: a round trip of the cache content loses no value; a missing key or one of another type = a miss.
     #[test]
-    fn cache_json_bolak_balik() {
+    fn cache_json_round_trip() {
         let mut u = info();
         assert_eq!(
             UserInfo::from_cache_json(&u.to_cache_json()),
@@ -435,14 +459,14 @@ mod tests {
             UserInfo::from_cache_json(&u.to_cache_json()),
             Some(u.clone())
         );
-        let mut rusak = u.to_cache_json();
-        rusak["enabled"] = Json::from(1);
-        assert_eq!(UserInfo::from_cache_json(&rusak), None);
-        let mut hilang = u.to_cache_json();
-        if let Some(m) = hilang.as_object_mut() {
+        let mut broken = u.to_cache_json();
+        broken["enabled"] = Json::from(1);
+        assert_eq!(UserInfo::from_cache_json(&broken), None);
+        let mut missing = u.to_cache_json();
+        if let Some(m) = missing.as_object_mut() {
             m.remove("default_app");
         }
-        assert_eq!(UserInfo::from_cache_json(&hilang), None);
+        assert_eq!(UserInfo::from_cache_json(&missing), None);
         assert_eq!(UserInfo::from_cache_json(&Json::from("x")), None);
         assert_eq!(user_info_cache_key("a@b.c"), "karat:user_info:v1::a@b.c");
     }
@@ -454,7 +478,7 @@ mod tests {
         use std::path::PathBuf;
         use std::sync::Arc;
 
-        /// Site DB pribadi `KARAT_TEST_SITES` (None: uji dilewati).
+        /// The private DB site of `KARAT_TEST_SITES` (None: the test is skipped).
         async fn site() -> Option<Arc<Site>> {
             let sites = std::env::var("KARAT_TEST_SITES").ok()?;
             let sites = karat_db::Sites::new(PathBuf::from(sites));
@@ -475,7 +499,8 @@ mod tests {
             ctx
         }
 
-        /// `get_user_info_cached` di request baru: hasil dan jumlah query; transaksi request tidak dibuka.
+        /// `get_user_info_cached` in a new request: the result and the number of queries; the request transaction is
+        /// not opened.
         async fn resume_info(site: &Arc<Site>, user: &str) -> (u64, Option<UserInfo>) {
             let mut c = ctx(site).await;
             let counter = karat_db::QueryCounter::new();
@@ -484,66 +509,70 @@ mod tests {
                 .scope(get_user_info_cached(&mut c, user))
                 .await
                 .unwrap();
-            assert!(!c.db.in_transaction(), "cache info User membuka transaksi");
+            assert!(
+                !c.db.in_transaction(),
+                "the User info cache opens a transaction"
+            );
             c.db.rollback_and_chain().await.unwrap();
             (counter.get(), info)
         }
 
-        /// B7: miss membaca `tabUser` sekali lewat koneksi lepas lalu mengisi Redis; request berikutnya tanpa query.
-        /// Isi cache dipakai apa adanya (bukti tanpa menulis DB), isi rusak dan kunci yang dibuang membaca DB lagi,
-        /// user yang tidak ada tidak disimpan, dan login dengan kredensial membuang kunci user itu.
+        /// B7: a miss reads `tabUser` through a detached connection, fills Redis, then reads once more (DEV-102); the
+        /// next request runs no query. The cache content is used as is (proof without writing the DB), corrupt content
+        /// and a dropped key read the DB again, a user that does not exist is not stored, and a login with credentials
+        /// drops that user's key.
         #[tokio::test]
-        async fn info_user_dari_cache_redis() {
+        async fn user_info_from_redis_cache() {
             let Some(site) = site().await else {
-                eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+                eprintln!("KARAT_TEST_SITES is not set, skipped");
                 return;
             };
-            // User fixture yang tidak dipakai uji DB lain di crate ini.
+            // A fixture User that no other DB test in this crate uses.
             let user = "user_website@example.com";
             let cache = &site.cache;
             let key = user_info_cache_key(user);
             clear_user_info_cache(cache, Some(user)).await;
 
-            let (q1, dari_db) = resume_info(&site, user).await;
-            assert_eq!(q1, 1, "miss membaca tabUser sekali");
-            let dari_db = dari_db.expect("user fixture ada");
-            assert_eq!(dari_db.user_type.as_deref(), Some("Website User"));
-            assert!(cache.exists(&key).await.unwrap(), "miss mengisi Redis");
+            let (q1, from_db) = resume_info(&site, user).await;
+            assert_eq!(q1, 2, "a miss reads tabUser before and after storing");
+            let from_db = from_db.expect("the fixture user exists");
+            assert_eq!(from_db.user_type.as_deref(), Some("Website User"));
+            assert!(cache.exists(&key).await.unwrap(), "a miss fills Redis");
             let (q2, hit) = resume_info(&site, user).await;
-            assert_eq!(q2, 0, "hit Redis tanpa query");
-            assert_eq!(hit.as_ref(), Some(&dari_db));
+            assert_eq!(q2, 0, "a Redis hit runs no query");
+            assert_eq!(hit.as_ref(), Some(&from_db));
 
-            // Isi cache dibaca apa adanya (setara get_cached_doc yang tidak membaca DB).
-            let mut palsu = dari_db.clone();
-            palsu.first_name = Some("Dari Cache".into());
+            // The cache content is read as is (equivalent to get_cached_doc, which does not read the DB).
+            let mut fake = from_db.clone();
+            fake.first_name = Some("Dari Cache".into());
             cache
-                .set(&key, &palsu.to_cache_json(), Some(USER_INFO_TTL))
+                .set(&key, &fake.to_cache_json(), Some(USER_INFO_TTL))
                 .await
                 .unwrap();
-            assert_eq!(resume_info(&site, user).await, (0, Some(palsu)));
+            assert_eq!(resume_info(&site, user).await, (0, Some(fake)));
 
-            // Isi rusak: miss, baca DB, lalu ditimpa.
+            // Corrupt content: a miss, read the DB, then overwrite.
             cache
                 .set(&key, &Json::from("rusak"), Some(USER_INFO_TTL))
                 .await
                 .unwrap();
-            assert_eq!(resume_info(&site, user).await, (1, Some(dari_db.clone())));
+            assert_eq!(resume_info(&site, user).await, (2, Some(from_db.clone())));
             assert_eq!(resume_info(&site, user).await.0, 0);
 
-            // clear_document_cache("User", user) dan clear_document_cache("User").
+            // clear_document_cache("User", user) and clear_document_cache("User").
             clear_user_info_cache(cache, Some(user)).await;
             assert!(!cache.exists(&key).await.unwrap());
-            assert_eq!(resume_info(&site, user).await.0, 1);
+            assert_eq!(resume_info(&site, user).await.0, 2);
             clear_user_info_cache(cache, None).await;
             assert!(!cache.exists(&key).await.unwrap());
 
-            // User yang tidak ada: None, tidak disimpan.
-            let hantu = "b7-tidak-ada@example.com";
-            assert_eq!(resume_info(&site, hantu).await, (1, None));
-            assert!(!cache.exists(&user_info_cache_key(hantu)).await.unwrap());
+            // A User that does not exist: None, not stored.
+            let ghost = "b7-tidak-ada@example.com";
+            assert_eq!(resume_info(&site, ghost).await, (1, None));
+            assert!(!cache.exists(&user_info_cache_key(ghost)).await.unwrap());
 
-            // find_by_credentials (login) membuang kunci user itu walau password salah.
-            assert_eq!(resume_info(&site, user).await.0, 1);
+            // find_by_credentials (login) drops that user's key even if the password is wrong.
+            assert_eq!(resume_info(&site, user).await.0, 2);
             assert!(cache.exists(&key).await.unwrap());
             let mut c = ctx(&site).await;
             let cred = find_by_credentials(&mut c, user, Password::Text("salah"))
@@ -552,16 +581,56 @@ mod tests {
                 .unwrap();
             c.db.rollback_and_chain().await.unwrap();
             assert!(!cred.is_authenticated);
-            assert!(!cache.exists(&key).await.unwrap(), "login membuang kunci");
+            assert!(!cache.exists(&key).await.unwrap(), "login drops the key");
         }
 
-        /// K-M5-34 (Isu 2 handoff-g1fix): `user_name.strip()` Python membuang U+001C-U+001F, jadi
-        /// `administrator` berpinggiran karakter itu menemukan Administrator (OE 200 dengan sandi benar). Sandi salah:
-        /// tanpa tulis (tracker hanya ditulis `LoginManager`), hanya kunci cache info User Administrator dibuang.
+        /// DEV-102: a row that changes between the first read and the store does not stay in Redis, and that request
+        /// uses the new row; the same for a user that was deleted. Without a change the content stays.
+        #[tokio::test]
+        async fn changed_user_info_is_not_stored() {
+            let Some(site) = site().await else {
+                eprintln!("KARAT_TEST_SITES is not set, skipped");
+                return;
+            };
+            // A fixture User that no other DB test in this crate uses.
+            let user = "user_nosettings@example.com";
+            let key = user_info_cache_key(user);
+            let mut c = ctx(&site).await;
+            let current = get_user_info_detached(&mut c, user).await.unwrap().unwrap();
+            let mut earlier = current.clone();
+            earlier.restrict_ip = Some("10.99.".into());
+            let outcome = store_user_info(&mut c, user, earlier).await.unwrap();
+            assert_eq!(outcome.as_ref(), Some(&current));
+            assert!(!site.cache.exists(&key).await.unwrap());
+
+            let outcome = store_user_info(&mut c, user, current.clone())
+                .await
+                .unwrap();
+            assert_eq!(outcome.as_ref(), Some(&current));
+            assert!(site.cache.exists(&key).await.unwrap());
+            clear_user_info_cache(&site.cache, Some(user)).await;
+
+            let ghost = "dev102-tidak-ada@example.com";
+            let mut missing = current;
+            missing.name = ghost.into();
+            assert_eq!(store_user_info(&mut c, ghost, missing).await.unwrap(), None);
+            assert!(
+                !site
+                    .cache
+                    .exists(&user_info_cache_key(ghost))
+                    .await
+                    .unwrap()
+            );
+            assert!(!c.db.in_transaction());
+        }
+
+        /// K-M5-34 (Issue 2 of handoff-g1fix): Python's `user_name.strip()` strips U+001C-U+001F, so `administrator`
+        /// surrounded by those characters finds Administrator (OE 200 with the correct password). Wrong password: no
+        /// writes (only `LoginManager` writes the tracker), only Administrator's user info cache key is dropped.
         #[tokio::test]
         async fn find_by_credentials_strip_python() {
             let Some(site) = site().await else {
-                eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+                eprintln!("KARAT_TEST_SITES is not set, skipped");
                 return;
             };
             for raw in [
@@ -576,11 +645,11 @@ mod tests {
                     .await
                     .unwrap();
                 c.db.rollback_and_chain().await.unwrap();
-                let cred = cred.unwrap_or_else(|| panic!("{raw:?}: user tidak ditemukan"));
+                let cred = cred.unwrap_or_else(|| panic!("{raw:?}: user not found"));
                 assert_eq!(cred.name, "Administrator", "{raw:?}");
                 assert!(!cred.is_authenticated, "{raw:?}");
             }
-            // Bukan spasi Python (U+200B): tetap tidak ditemukan, seperti oracle.
+            // Not a Python space (U+200B): still not found, like the oracle.
             let mut c = ctx(&site).await;
             let none = find_by_credentials(&mut c, "\u{200b}administrator", Password::Text("x"))
                 .await

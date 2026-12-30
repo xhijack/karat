@@ -1,32 +1,33 @@
-//! Encoder JSON (D-11). Tiga keluarga encoder upstream yang keluarannya terlihat dari luar:
+//! JSON encoders (D-11). Three families of upstream encoders whose output is visible from outside:
 //!
-//! | Fungsi | Upstream | Dipakai untuk |
+//! | Function | Upstream | Used for |
 //! | --- | --- | --- |
-//! | [`orjson_dumps`] | `frappe/utils/data.py:orjson_dumps` (orjson, `OPT_PASSTHROUGH_DATETIME \| OPT_NON_STR_KEYS`) | respons API (`utils/response.py:as_json`), boot (`www/desk.html`), `_server_messages` |
+//! | [`orjson_dumps`] | `frappe/utils/data.py:orjson_dumps` (orjson, `OPT_PASSTHROUGH_DATETIME \| OPT_NON_STR_KEYS`) | API responses (`utils/response.py:as_json`), boot (`www/desk.html`), `_server_messages` |
 //! | [`as_json_compact`] | `frappe/__init__.py:as_json(obj, indent=None, separators=(",", ":"))` | `tabSessions.sessiondata`, `Version.data` |
-//! | [`as_json`] | `frappe/__init__.py:as_json(obj)` (indent 1) | tempat lain yang memakai default |
+//! | [`as_json`] | `frappe/__init__.py:as_json(obj)` (indent 1) | other places that use the default |
 //! | [`py_json_dumps`] | `json.dumps(obj)` default | `user_settings`, `last_known_versions` |
 //!
-//! Aturan yang diuji terhadap keluaran Python oracle (`tests/data/json_fixtures.json`):
+//! Rules tested against the output of the oracle's Python (`tests/data/json_fixtures.json`):
 //!
-//! - orjson: kompak, urutan sisip, UTF-8 mentah, float format ryu dengan `+` pada pangkat positif
-//!   (`1e+16`, `0.00001`, `1e-6`), NaN dan Infinity menjadi `null`.
-//! - `json.dumps`/`frappe.as_json`: `ensure_ascii` (`\uXXXX` huruf kecil, pasangan surrogate di atas BMP), float
-//!   `repr()` Python (`1e-05`, `1e+16`), `sort_keys` hanya untuk `frappe.as_json`.
+//! - orjson: compact, insertion order, raw UTF-8, floats in ryu format with `+` on a positive exponent
+//!   (`1e+16`, `0.00001`, `1e-6`), NaN and Infinity become `null`.
+//! - `json.dumps`/`frappe.as_json`: `ensure_ascii` (`\uXXXX` in lower case, surrogate pairs above the BMP), floats as
+//!   Python's `repr()` (`1e-05`, `1e+16`), `sort_keys` only for `frappe.as_json`.
 //!
-//! Decoder: [`orjson_loads`] dan [`parse_json`] (`frappe/utils/data.py:parse_json`), dengan pesan
-//! `orjson.JSONDecodeError` gaya yyjson untuk kesalahan yang umum (DEV-16).
+//! Decoders: [`orjson_loads`] and [`parse_json`] (`frappe/utils/data.py:parse_json`), with yyjson-style
+//! `orjson.JSONDecodeError` messages for the common errors (DEV-16).
 //!
-//! Input berupa `serde_json::Value`, yang dengan fitur `preserve_order` (aktif workspace-wide) menyimpan urutan
-//! sisip seperti dict Python. `Value` tidak bisa memuat NaN; NaN dari [`crate::Value::Float`] sudah menjadi
-//! `null` di `Value::to_json`, seperti orjson.
+//! The input is a `serde_json::Value`, which with the feature `preserve_order` (active workspace-wide) keeps insertion
+//! order like a Python dict. `Value` cannot hold NaN; a NaN from [`crate::Value::Float`] has already become
+//! `null` in `Value::to_json`, as in orjson.
 
 use crate::error::{ExcType, FrappeError};
+use crate::limits::{JSON_INDENT, JSON_VALUES};
 use serde_json::{Number, Value as Json};
 
 #[derive(Clone, Copy)]
 enum FloatStyle {
-    /// orjson: ryu, pangkat positif dengan `+`, desimal biasa untuk -5 <= e10 <= 15.
+    /// orjson: ryu, positive exponent with `+`, plain decimal for -5 <= e10 <= 15.
     Orjson,
     /// `float.__repr__` Python.
     PyRepr,
@@ -78,14 +79,15 @@ const PY_JSON_DUMPS: Style = Style {
     float: FloatStyle::PyRepr,
 };
 
-/// Kontainer bersarang terdalam yang masih diterima `orjson.dumps` (orjson 3.11.9, `RECURSION_LIMIT`): diukur di
-/// oracle 11 Des 2026, `{"a": [[...253 list...]]}` (254 kontainer) lolos, satu tingkat lagi `JSONEncodeError:
+/// Deepest container nesting that `orjson.dumps` still accepts (orjson 3.11.9, `RECURSION_LIMIT`): measured on the
+/// oracle on 11 Dec 2026, `{"a": [[...253 list...]]}` (254 containers) passes, one more level gives `JSONEncodeError:
 /// Recursion limit reached`.
 pub const ORJSON_DUMPS_MAX_DEPTH: usize = 254;
 
-/// `frappe.utils.orjson_dumps(obj, default=json_handler)`: encoder respons API dan boot. `orjson.JSONEncodeError`
-/// (nilai lebih dalam dari [`ORJSON_DUMPS_MAX_DEPTH`]) jatuh ke `json.dumps(obj, default=default)` seperti
-/// `utils/data.py:orjson_dumps` (temuan review L1d-32): `", "`/`": "`, `ensure_ascii`, `repr` float Python.
+/// `frappe.utils.orjson_dumps(obj, default=json_handler)`: the encoder of API responses and boot. An
+/// `orjson.JSONEncodeError` (a value deeper than [`ORJSON_DUMPS_MAX_DEPTH`]) falls back to
+/// `json.dumps(obj, default=default)` like `utils/data.py:orjson_dumps` (review finding L1d-32): `", "`/`": "`,
+/// `ensure_ascii`, Python float `repr`.
 pub fn orjson_dumps(v: &Json) -> String {
     if exceeds_depth(v, ORJSON_DUMPS_MAX_DEPTH) {
         return encode(v, PY_JSON_DUMPS);
@@ -93,9 +95,9 @@ pub fn orjson_dumps(v: &Json) -> String {
     encode(v, ORJSON)
 }
 
-/// Nilai memuat kontainer (list/dict) bersarang lebih dari `max` tingkat (dipindai iteratif). Hanya kontainer yang
-/// masuk tumpukan, karena skalar tidak menambah kedalaman (B11, K-G1-1: tanpa `Box<dyn Iterator>` per kontainer dan
-/// tanpa satu entri tumpukan per sel).
+/// Whether the value contains containers (list/dict) nested deeper than `max` levels (scanned iteratively). Only
+/// containers go on the stack, because scalars do not add depth (B11, K-G1-1: no `Box<dyn Iterator>` per container and
+/// no stack entry per cell).
 fn exceeds_depth(v: &Json, max: usize) -> bool {
     fn is_container(v: &Json) -> bool {
         matches!(v, Json::Array(_) | Json::Object(_))
@@ -123,26 +125,77 @@ fn exceeds_depth(v: &Json, max: usize) -> bool {
     false
 }
 
-/// `frappe.as_json(obj, indent=None, separators=(",", ":"))`: key terurut, kompak, `ensure_ascii`.
+/// `frappe.as_json(obj, indent=None, separators=(",", ":"))`: sorted keys, compact, `ensure_ascii`.
 pub fn as_json_compact(v: &Json) -> String {
     encode(v, AS_JSON_COMPACT)
 }
 
-/// `frappe.as_json(obj)` dengan default upstream: `indent=1`, `separators=(",", ": ")`, key terurut,
+/// `frappe.as_json(obj)` with upstream defaults: `indent=1`, `separators=(",", ": ")`, sorted keys,
 /// `ensure_ascii`.
 pub fn as_json(v: &Json) -> String {
     encode(v, AS_JSON)
 }
 
-/// `json.dumps(obj)` Python dengan argumen default: `", "`/`": "`, urutan sisip, `ensure_ascii`.
+/// Length in bytes of [`as_json`]`(v)`, or None if over `max`. Computed without building the text, and it stops
+/// as soon as the limit is exceeded: with deep nesting, indentation makes the output much longer than the value.
+pub fn as_json_len(v: &Json, max: usize) -> Option<usize> {
+    let mut left = max;
+    count_value(v, 0, &mut left).then(|| max - left)
+}
+
+/// Subtract the length of [`write_value`] in the [`AS_JSON`] style from `left`; false if there is not enough.
+fn count_value(v: &Json, level: usize, left: &mut usize) -> bool {
+    fn take(left: &mut usize, n: usize) -> bool {
+        match left.checked_sub(n) {
+            Some(rest) => {
+                *left = rest;
+                true
+            }
+            None => false,
+        }
+    }
+    fn text(left: &mut usize, s: &str) -> bool {
+        let mut n = 2;
+        for c in s.chars() {
+            n += match c {
+                '"' | '\\' | '\n' | '\r' | '\t' | '\x08' | '\x0c' => 2,
+                ' '..='~' => 1,
+                c => 6 * c.len_utf16(),
+            };
+        }
+        take(left, n)
+    }
+    match v {
+        Json::Array(a) if a.is_empty() => take(left, 2),
+        Json::Object(m) if m.is_empty() => take(left, 2),
+        // Brackets, commas, and indented lines: one per element at `level + 1`, one for the closing bracket at `level`.
+        Json::Array(a) => {
+            take(left, 2 + level + a.len() * (level + 3))
+                && a.iter().all(|x| count_value(x, level + 1, left))
+        }
+        Json::Object(m) => {
+            take(left, 2 + level + m.len() * (level + 5))
+                && m.iter()
+                    .all(|(k, x)| text(left, k) && count_value(x, level + 1, left))
+        }
+        Json::String(s) => text(left, s),
+        scalar => {
+            let mut out = String::new();
+            write_value(&mut out, scalar, AS_JSON, level);
+            take(left, out.len())
+        }
+    }
+}
+
+/// Python's `json.dumps(obj)` with default arguments: `", "`/`": "`, insertion order, `ensure_ascii`.
 pub fn py_json_dumps(v: &Json) -> String {
     encode(v, PY_JSON_DUMPS)
 }
 
-/// `orjson.loads(s)` (orjson 3.x, parser yyjson). Error = isi pesan `orjson.JSONDecodeError`:
-/// `<pesan>: line L column C (char P)`. Pesan dan posisi diturunkan dari kategori error serde_json dan dicocokkan
-/// dengan keluaran oracle untuk dokumen kosong, karakter tak terduga, akhir data, isi setelah dokumen, koma akhir,
-/// dan escape tidak valid; kasus lain (angka tak hingga, nol di depan, surrogate tunggal) berbeda (DEV-16).
+/// `orjson.loads(s)` (orjson 3.x, yyjson parser). Error = the message of `orjson.JSONDecodeError`:
+/// `<message>: line L column C (char P)`. Message and position are derived from the serde_json error category and match
+/// the oracle's output for an empty document, an unexpected character, end of data, content after the document, a
+/// trailing comma, and an invalid escape; other cases (infinite number, leading zero, lone surrogate) differ (DEV-16).
 pub fn orjson_loads(s: &str) -> Result<Json, String> {
     if s.is_empty() {
         return Err(orjson_message(
@@ -151,54 +204,68 @@ pub fn orjson_loads(s: &str) -> Result<Json, String> {
             0,
         ));
     }
-    match loads_depth_limited(s) {
-        Ok(v) => Ok(v),
-        Err(DeepError::Syntax(e)) => Err(orjson_error(s, &e)),
-        // yyjson menunjuk karakter setelah kurung pembuka yang melewati batas (dicek di oracle: `[`×1025 ->
-        // `(char 1025)`).
-        Err(DeepError::TooDeep { at }) => Err(orjson_message(
-            "array and object recursion depth exceeded",
-            s,
-            at + 1,
-        )),
-        Err(DeepError::Thread(e)) => Err(e),
+    loads_depth_limited(s).map_err(|e| deep_message(s, e))
+}
+
+/// `orjson.JSONDecodeError` message for text that [`loads_depth_limited`] rejects.
+fn deep_message(s: &str, e: DeepError) -> String {
+    match e {
+        DeepError::Syntax(e) => orjson_error(s, &e),
+        // yyjson points to the character after the opening bracket that exceeds the limit (checked on the oracle:
+        // `[`×1025 -> `(char 1025)`).
+        DeepError::TooDeep { at } => {
+            orjson_message("array and object recursion depth exceeded", s, at + 1)
+        }
+        DeepError::TooLarge { at } => orjson_message(TOO_LARGE, s, at),
+        DeepError::Thread(e) => e,
     }
 }
 
-/// Kedalaman array/objek maksimum yang diterima `orjson.loads` (yyjson di orjson 3.x): dicek di oracle, 1024
-/// tingkat lolos dan tingkat ke-1025 ditolak, untuk array maupun objek.
+/// Message for JSON text over [`JSON_VALUES`] or [`JSON_INDENT`] (DEV-82; no upstream equivalent).
+pub const TOO_LARGE: &str = "document has too many values";
+
+/// Maximum array/object depth that `orjson.loads` accepts (yyjson in orjson 3.x): checked on the oracle, 1024
+/// levels pass and level 1025 is rejected, for arrays as well as objects.
 pub const ORJSON_MAX_DEPTH: usize = 1024;
 
-/// Kedalaman yang di-parse langsung di thread pemanggil: batas rekursi bawaan serde_json, yang sudah dipakai sejak
-/// M1 di stack worker tokio.
+/// Depth that is parsed directly on the caller's thread: serde_json's default recursion limit, in use since
+/// M1 on the stack of a tokio worker.
 const INLINE_MAX_DEPTH: usize = 127;
 
-/// Stack thread parser untuk teks yang lebih dalam dari [`INLINE_MAX_DEPTH`]. serde_json merekursi beberapa frame
-/// per tingkat; build debug butuh 2-4 MiB untuk 1024 tingkat (diukur `kedalaman_maksimum_muat_di_stack`), lebih
-/// dari stack worker tokio (2 MiB).
+/// Stack of the parser thread for text deeper than [`INLINE_MAX_DEPTH`]. serde_json recurses several frames
+/// per level; a debug build needs 2-4 MiB for 1024 levels (measured by `maximum_depth_fits_on_stack`), more
+/// than the stack of a tokio worker (2 MiB).
 const DEEP_STACK_BYTES: usize = 32 * 1024 * 1024;
 
-/// Kegagalan [`loads_depth_limited`].
+/// Failure of [`loads_depth_limited`].
 #[derive(Debug)]
 pub enum DeepError {
-    /// Teks bukan JSON (kesalahan pertama menurut serde_json).
+    /// The text is not JSON (the first error according to serde_json).
     Syntax(serde_json::Error),
-    /// Kurung pembuka di offset byte `at` membuka tingkat ke-1025, dan tidak ada kesalahan sintaks sebelumnya.
+    /// The opening bracket at byte offset `at` opens level 1025, and there is no syntax error before it.
     TooDeep { at: usize },
-    /// Thread parser untuk teks dalam gagal dibuat atau panik (error internal).
+    /// The value at byte offset `at` exceeds [`JSON_VALUES`] or [`JSON_INDENT`] (DEV-82).
+    TooLarge { at: usize },
+    /// The parser thread for deep text could not be created, or it panicked (internal error).
     Thread(String),
 }
 
-/// Parse JSON dengan batas kedalaman orjson ([`ORJSON_MAX_DEPTH`]), bukan batas rekursi 128 bawaan serde_json
-/// (RF2-6: body `{"x":[[...]]}` sedalam 128 diterima oracle). Kedalaman diperiksa dulu dengan pemindaian linear.
-/// Teks yang paling dalam 127 tingkat di-parse seperti sebelumnya; teks yang lebih dalam di-parse serde_json tanpa
-/// batas rekursi (fitur `unbounded_depth`) di thread ber-stack besar, setelah kedalamannya terbukti paling banyak
-/// 1024. Bila ada tingkat yang terlalu dalam, awalan sebelum kurung itu di-parse untuk mencari kesalahan sintaks
-/// yang lebih awal (yyjson membaca berurutan dan melaporkan yang pertama).
+/// Parse JSON with orjson's depth limit ([`ORJSON_MAX_DEPTH`]), not serde_json's default recursion limit of 128
+/// (RF2-6: the oracle accepts a body `{"x":[[...]]}` 128 deep). Depth is first checked with a linear scan.
+/// Text of at most 127 levels is parsed as before; deeper text is parsed by serde_json without a recursion
+/// limit (feature `unbounded_depth`) on a thread with a large stack, once its depth is proven to be at most
+/// 1024. If a level is too deep, the prefix before that bracket is parsed to look for an earlier syntax error
+/// (yyjson reads in order and reports the first one).
+///
+/// The same scan rejects text whose value tree would take a multiple of the memory of the text itself
+/// ([`JSON_VALUES`]) before a single value is built.
 pub fn loads_depth_limited(s: &str) -> Result<Json, DeepError> {
+    let scan = scan_depth(s, ORJSON_MAX_DEPTH);
+    if let Some(at) = scan.too_large_at {
+        return Err(DeepError::TooLarge { at });
+    }
     let normalized = normalize_neg_zero(s);
     let s: &str = &normalized;
-    let scan = scan_depth(s, ORJSON_MAX_DEPTH);
     let region = match scan.too_deep_at {
         Some(at) => &s[..at],
         None => s,
@@ -217,8 +284,8 @@ pub fn loads_depth_limited(s: &str) -> Result<Json, DeepError> {
     }
 }
 
-/// `serde_json::from_str` tanpa batas rekursi di thread dengan stack [`DEEP_STACK_BYTES`]. Hanya untuk teks yang
-/// kedalamannya sudah dibatasi [`scan_depth`].
+/// `serde_json::from_str` without a recursion limit on a thread with a stack of [`DEEP_STACK_BYTES`]. Only for text
+/// whose depth [`scan_depth`] has already limited.
 fn parse_on_deep_stack(s: &str) -> Result<serde_json::Result<Json>, DeepError> {
     std::thread::scope(|scope| {
         let handle = std::thread::Builder::new()
@@ -232,102 +299,96 @@ fn parse_on_deep_stack(s: &str) -> Result<serde_json::Result<Json>, DeepError> {
                 de.end()?;
                 Ok(v)
             })
-            .map_err(|e| DeepError::Thread(format!("thread parser JSON gagal dibuat: {e}")))?;
+            .map_err(|e| {
+                DeepError::Thread(format!("failed to create the JSON parser thread: {e}"))
+            })?;
         handle
             .join()
-            .map_err(|_| DeepError::Thread("thread parser JSON panik".into()))
+            .map_err(|_| DeepError::Thread("the JSON parser thread panicked".into()))
     })
 }
 
-/// Satu literal angka JSON di posisi nilai (lihat [`number_literals`]): offset byte awal dan teksnya.
+/// One JSON number literal in value position (see [`number_literals`]): its starting byte offset and text.
 struct NumberLiteral<'a> {
     start: usize,
     text: &'a str,
 }
 
 impl NumberLiteral<'_> {
-    /// Literal bilangan bulat (tanpa pecahan/eksponen): `int` di `json.loads`/`orjson.loads`.
+    /// Integer literal (no fraction/exponent): an `int` in `json.loads`/`orjson.loads`.
     fn is_integer(&self) -> bool {
         !self.text.contains(['.', 'e', 'E'])
     }
 }
 
-/// Literal angka di posisi nilai (awal teks, setelah `[`, `,`, atau `:` di luar string), dipindai linear tanpa
-/// memvalidasi JSON. Literal: `-` opsional lalu karakter `0-9 . e E + -` berurutan.
-fn number_literals(s: &str) -> Vec<NumberLiteral<'_>> {
+/// Number literals in value position (start of text, after `[`, `,`, or `:` outside a string), scanned linearly without
+/// validating the JSON. A literal: an optional `-` and then consecutive characters `0-9 . e E + -`.
+fn number_literals(s: &str) -> impl Iterator<Item = NumberLiteral<'_>> {
     let bytes = s.as_bytes();
-    let mut out = Vec::new();
     let mut in_string = false;
     let mut escaped = false;
     let mut value_pos = true;
     let mut i = 0;
-    while i < bytes.len() {
-        let b = bytes[i];
-        if in_string {
-            if escaped {
-                escaped = false;
-            } else if b == b'\\' {
-                escaped = true;
-            } else if b == b'"' {
-                in_string = false;
-            }
+    std::iter::from_fn(move || {
+        while i < bytes.len() {
+            let b = bytes[i];
             i += 1;
-            continue;
-        }
-        match b {
-            b'"' => {
-                in_string = true;
-                value_pos = false;
-            }
-            b'[' | b',' | b':' => value_pos = true,
-            b' ' | b'\t' | b'\n' | b'\r' => {}
-            b'-' | b'0'..=b'9' if value_pos => {
-                let start = i;
-                i += 1;
-                while i < bytes.len()
-                    && matches!(bytes[i], b'0'..=b'9' | b'.' | b'e' | b'E' | b'+' | b'-')
-                {
-                    i += 1;
+            if in_string {
+                if escaped {
+                    escaped = false;
+                } else if b == b'\\' {
+                    escaped = true;
+                } else if b == b'"' {
+                    in_string = false;
                 }
-                out.push(NumberLiteral {
-                    start,
-                    text: &s[start..i],
-                });
-                value_pos = false;
                 continue;
             }
-            _ => value_pos = false,
+            match b {
+                b'"' => {
+                    in_string = true;
+                    value_pos = false;
+                }
+                b'[' | b',' | b':' => value_pos = true,
+                b' ' | b'\t' | b'\n' | b'\r' => {}
+                b'-' | b'0'..=b'9' if value_pos => {
+                    let start = i - 1;
+                    while i < bytes.len()
+                        && matches!(bytes[i], b'0'..=b'9' | b'.' | b'e' | b'E' | b'+' | b'-')
+                    {
+                        i += 1;
+                    }
+                    value_pos = false;
+                    return Some(NumberLiteral {
+                        start,
+                        text: &s[start..i],
+                    });
+                }
+                _ => value_pos = false,
+            }
         }
-        i += 1;
-    }
-    out
+        None
+    })
 }
 
-/// Literal integer JSON `-0` menjadi int `0` di `json.loads` maupun `orjson.loads` (`int("-0") == 0`), sedangkan
-/// serde_json membacanya sebagai float `-0.0`. Tanda `-` diganti spasi (panjang dan posisi error lain tetap), hanya
-/// untuk literal persis `-0` di posisi nilai; `-0.0`/`-0e0` tetap float (temuan review L1d-23).
+/// The JSON integer literal `-0` becomes int `0` in both `json.loads` and `orjson.loads` (`int("-0") == 0`), while
+/// serde_json reads it as the float `-0.0`. The `-` sign is replaced with a space (length and other error positions
+/// stay), only for a literal that is exactly `-0` in value position; `-0.0`/`-0e0` stay floats (review finding L1d-23).
 pub fn normalize_neg_zero(s: &str) -> std::borrow::Cow<'_, str> {
-    let targets: Vec<usize> = number_literals(s)
-        .into_iter()
-        .filter(|n| n.text == "-0")
-        .map(|n| n.start)
-        .collect();
-    if targets.is_empty() {
-        return std::borrow::Cow::Borrowed(s);
+    let mut out: Option<Vec<u8>> = None;
+    for n in number_literals(s).filter(|n| n.text == "-0") {
+        out.get_or_insert_with(|| s.as_bytes().to_vec())[n.start] = b' ';
     }
-    let mut out = s.as_bytes().to_vec();
-    for at in targets {
-        out[at] = b' ';
+    // Only an ASCII `-` byte is replaced with an ASCII space, so the UTF-8 stays valid.
+    match out.map(String::from_utf8) {
+        Some(Ok(text)) => std::borrow::Cow::Owned(text),
+        _ => std::borrow::Cow::Borrowed(s),
     }
-    // Hanya byte ASCII `-` yang diganti spasi ASCII, jadi UTF-8 tetap sah.
-    std::borrow::Cow::Owned(String::from_utf8(out).unwrap_or_else(|_| s.to_owned()))
 }
 
-/// Literal integer pertama yang di luar rentang i64..u64 (int Python tak terbatas di `json.loads`; serde_json
-/// membacanya sebagai float). Dipakai jalur `json.loads` stdlib untuk menjawab D-4 (temuan review L1d-02).
+/// The first integer literal outside the range i64..u64 (a Python int is unlimited in `json.loads`; serde_json
+/// reads it as a float). Used by the stdlib `json.loads` path to answer D-4 (review finding L1d-02).
 pub fn big_int_literal(s: &str) -> Option<&str> {
     number_literals(s)
-        .into_iter()
         .filter(|n| n.is_integer())
         .find(|n| {
             let digits = n.text.trim_start_matches('-');
@@ -339,19 +400,69 @@ pub fn big_int_literal(s: &str) -> Option<&str> {
         .map(|n| n.text)
 }
 
-/// Hasil [`scan_depth`].
+/// Result of [`scan_depth`].
 struct DepthScan {
-    /// Offset byte kurung `[`/`{` pertama yang membuka tingkat ke-`max + 1`.
+    /// Byte offset of the first `[`/`{` bracket that opens level `max + 1`.
     too_deep_at: Option<usize>,
-    /// Kedalaman terdalam sebelum `too_deep_at` (atau di seluruh teks).
+    /// Greatest depth before `too_deep_at` (or in the whole text).
     max_depth: usize,
+    /// Byte offset of the first value that exceeds [`JSON_VALUES`] or [`JSON_INDENT`].
+    too_large_at: Option<usize>,
 }
 
-/// Pemindaian linear kurung di luar string. Untuk awalan yang valid, status string dan kedalaman di sini sama dengan
-/// pembacaan serde_json, jadi serde_json tidak pernah merekursi lebih dalam dari `max_depth`.
+/// Whether the value tree of a client's JSON text stays within [`JSON_VALUES`] and [`JSON_INDENT`]. For paths that
+/// parse on their own; [`loads_depth_limited`], [`orjson_loads`], and [`parse_json`] already check it.
+pub fn within_limits(s: &str) -> bool {
+    scan_depth(s, usize::MAX).too_large_at.is_none()
+}
+
+/// Whether [`loads_depth_limited`] rejects the text for its size ([`DeepError::TooLarge`]), not for its content.
+pub fn too_large(s: &str) -> bool {
+    scan_depth(s, ORJSON_MAX_DEPTH).too_large_at.is_some()
+}
+
+/// Valid JSON that is rejected for its size. Large text that is not JSON at all is not included.
+pub fn is_json_too_large(s: &str) -> bool {
+    use crate::html::{JsonCheck, check_json_py};
+    too_large(s) && !matches!(check_json_py(s), JsonCheck::Invalid)
+}
+
+/// `frappe.parse_json(s)` in a `try` block that swallows `ValueError`: `None` = `s` is not JSON. JSON over the limits
+/// (DEV-82) and a failure of the parser itself stay errors, because the caller's fallback value would hide that the
+/// client's input is not used.
+pub fn loads_if_json(s: &str) -> Result<Option<Json>, FrappeError> {
+    match loads_depth_limited(s) {
+        Ok(v) => Ok(Some(v)),
+        Err(e) => unless_invalid(s, e),
+    }
+}
+
+fn unless_invalid(s: &str, e: DeepError) -> Result<Option<Json>, FrappeError> {
+    match e {
+        DeepError::Thread(e) => Err(FrappeError::internal(e)),
+        DeepError::TooLarge { .. } if is_json_too_large(s) => {
+            let message = deep_message(s, e);
+            Err(FrappeError::new(ExcType::OrjsonJSONDecodeError, message))
+        }
+        _ => Ok(None),
+    }
+}
+
+/// Weight of one array and one object relative to one scalar value in [`JSON_VALUES`]: serde_json reserves room for
+/// four elements, and an object also a hash table.
+pub const ARRAY_WEIGHT: usize = 3;
+pub const OBJECT_WEIGHT: usize = 6;
+
+/// Linear scan of the brackets outside strings. For a valid prefix, the string state and depth here equal those
+/// serde_json reads, so serde_json never recurses deeper than `max_depth`.
+///
+/// The number of values is counted from commas and opening brackets, and the amount of `as_json` indentation from the
+/// depth of every line it would write; for valid text both are exact or slightly high.
 fn scan_depth(s: &str, max: usize) -> DepthScan {
     let mut depth = 0usize;
     let mut max_depth = 0usize;
+    let mut values = 0usize;
+    let mut indent = 0usize;
     let mut in_string = false;
     let mut escaped = false;
     for (i, b) in s.bytes().enumerate() {
@@ -366,29 +477,55 @@ fn scan_depth(s: &str, max: usize) -> DepthScan {
             continue;
         }
         match b {
-            b'"' => in_string = true,
+            b'"' => {
+                in_string = true;
+                continue;
+            }
             b'[' | b'{' => {
                 depth += 1;
                 if depth > max {
                     return DepthScan {
                         too_deep_at: Some(i),
                         max_depth,
+                        too_large_at: None,
                     };
                 }
                 max_depth = max_depth.max(depth);
+                values += if b == b'[' {
+                    ARRAY_WEIGHT
+                } else {
+                    OBJECT_WEIGHT
+                };
+                // The line of the first element and the line of the closing bracket.
+                indent += 2 * depth;
             }
-            b']' | b'}' => depth = depth.saturating_sub(1),
-            _ => {}
+            b',' => {
+                values += 1;
+                indent += depth;
+            }
+            b']' | b'}' => {
+                depth = depth.saturating_sub(1);
+                continue;
+            }
+            _ => continue,
+        }
+        if values > JSON_VALUES || indent > JSON_INDENT {
+            return DepthScan {
+                too_deep_at: None,
+                max_depth,
+                too_large_at: Some(i),
+            };
         }
     }
     DepthScan {
         too_deep_at: None,
         max_depth,
+        too_large_at: None,
     }
 }
 
-/// `frappe.parse_json(val)`: string -> `orjson.loads` (gagal: `orjson.JSONDecodeError` 500), selain itu nilai
-/// apa adanya (dict menjadi `frappe._dict`, tidak terlihat dari luar).
+/// `frappe.parse_json(val)`: string -> `orjson.loads` (failure: `orjson.JSONDecodeError` 500), otherwise the value
+/// as is (a dict becomes a `frappe._dict`, not visible from outside).
 pub fn parse_json(v: &Json) -> Result<Json, FrappeError> {
     match v {
         Json::String(s) => {
@@ -415,7 +552,7 @@ fn orjson_error(s: &str, e: &serde_json::Error) -> String {
     match msg {
         "trailing characters" => orjson_message("unexpected content after document", s, at),
         "trailing comma" => {
-            // serde_json menunjuk kurung penutup; yyjson menunjuk koma.
+            // serde_json points to the closing bracket; yyjson points to the comma.
             let comma = s[..at].rfind(',').unwrap_or(at);
             orjson_message("trailing comma is not allowed", s, comma)
         }
@@ -424,7 +561,7 @@ fn orjson_error(s: &str, e: &serde_json::Error) -> String {
     }
 }
 
-/// Offset byte untuk posisi serde_json (baris dan kolom 1-based; kolom menunjuk karakter yang gagal).
+/// Byte offset of a serde_json position (line and column 1-based; the column points to the failing character).
 fn byte_offset(s: &str, line: usize, column: usize) -> usize {
     let mut start = 0;
     for _ in 1..line {
@@ -443,7 +580,7 @@ fn byte_offset(s: &str, line: usize, column: usize) -> usize {
     }
 }
 
-/// `<pesan>: line L column C (char P)` untuk offset byte `at` (posisi karakter, seperti `json.JSONDecodeError`).
+/// `<message>: line L column C (char P)` for byte offset `at` (character positions, like `json.JSONDecodeError`).
 fn orjson_message(msg: &str, s: &str, at: usize) -> String {
     let at = at.min(s.len());
     let before = s.get(..at).unwrap_or(s);
@@ -500,11 +637,11 @@ fn write_value(out: &mut String, v: &Json, style: Style, level: usize) {
             out.push('{');
             if style.sort_keys {
                 let mut entries: Vec<(&String, &Json)> = map.iter().collect();
-                // Urutan byte UTF-8 sama dengan urutan code point (perbandingan str Python).
+                // UTF-8 byte order equals code point order (Python str comparison).
                 entries.sort_by(|a, b| a.0.cmp(b.0));
                 write_entries(out, entries.into_iter(), style, level);
             } else {
-                // B11 (K-G1-1): urutan sisip langsung dari map, tanpa Vec entri per objek.
+                // B11 (K-G1-1): insertion order straight from the map, without a Vec of entries per object.
                 write_entries(out, map.iter(), style, level);
             }
             newline_indent(out, style, level);
@@ -513,7 +650,7 @@ fn write_value(out: &mut String, v: &Json, style: Style, level: usize) {
     }
 }
 
-/// Isi objek `key<sep>nilai` dipisah `item_sep`, tanpa kurung kurawal.
+/// Object content `key<sep>value` separated by `item_sep`, without the braces.
 fn write_entries<'a>(
     out: &mut String,
     entries: impl Iterator<Item = (&'a String, &'a Json)>,
@@ -533,7 +670,7 @@ fn write_entries<'a>(
 
 fn write_number(out: &mut String, n: &Number, float: FloatStyle) {
     use std::fmt::Write as _;
-    // `fmt::Write` untuk `String` tidak pernah gagal; ditulis langsung tanpa `String` sementara (B11).
+    // `fmt::Write` for `String` never fails; written directly without a temporary `String` (B11).
     if let Some(i) = n.as_i64() {
         let _ = write!(out, "{i}");
     } else if let Some(u) = n.as_u64() {
@@ -546,18 +683,18 @@ fn write_number(out: &mut String, n: &Number, float: FloatStyle) {
     }
 }
 
-/// Escape string seperti orjson (`ensure_ascii = false`) atau `json.dumps` (`ensure_ascii = true`).
-/// Keduanya memakai bentuk pendek `\b \t \n \f \r` dan `\u00XX` huruf kecil untuk kontrol lain.
+/// Escape a string like orjson (`ensure_ascii = false`) or `json.dumps` (`ensure_ascii = true`).
+/// Both use the short forms `\b \t \n \f \r` and lower-case `\u00XX` for other control characters.
 ///
-/// B11 (K-G1-1): potongan tanpa escape disalin sekaligus (`push_str`), bukan per karakter. Untuk orjson
-/// (`ensure_ascii = false`) pemindaian per byte cukup, karena byte yang perlu escape (`"`, `\`, < 0x20) selalu ASCII
-/// dan tidak pernah muncul di dalam urutan UTF-8 multi-byte.
+/// B11 (K-G1-1): a piece without escapes is copied in one go (`push_str`), not per character. For orjson
+/// (`ensure_ascii = false`) a scan per byte is enough, because bytes that need escaping (`"`, `\`, < 0x20) are always
+/// ASCII and never occur inside a multi-byte UTF-8 sequence.
 fn write_str(out: &mut String, s: &str, ensure_ascii: bool) {
     out.push('"');
     let mut start = 0;
     if ensure_ascii {
         for (i, c) in s.char_indices() {
-            // json.dumps(ensure_ascii=True): semua di luar ' '..'~' di-escape, termasuk DEL (0x7f).
+            // json.dumps(ensure_ascii=True): everything outside ' '..'~' is escaped, including DEL (0x7f).
             if c != '"' && c != '\\' && (' '..='~').contains(&c) {
                 continue;
             }
@@ -586,8 +723,8 @@ fn write_str(out: &mut String, s: &str, ensure_ascii: bool) {
     out.push('"');
 }
 
-/// Escape satu karakter ASCII yang wajib di-escape: bentuk pendek `\" \\ \b \t \n \f \r`, selain itu `\u00XX`
-/// (kontrol lain dan DEL untuk `ensure_ascii`).
+/// Escape one ASCII character that must be escaped: the short forms `\" \\ \b \t \n \f \r`, otherwise `\u00XX`
+/// (other control characters, and DEL for `ensure_ascii`).
 fn push_ascii_escape(out: &mut String, b: u8) {
     match b {
         b'"' => out.push_str("\\\""),
@@ -601,7 +738,7 @@ fn push_ascii_escape(out: &mut String, b: u8) {
     }
 }
 
-/// `\uXXXX` huruf kecil untuk satu unit UTF-16 (selalu <= 0xFFFF), tanpa `format!`.
+/// Lower-case `\uXXXX` for one UTF-16 unit (always <= 0xFFFF), without `format!`.
 fn push_u_escape(out: &mut String, unit: u32) {
     const HEX: &[u8; 16] = b"0123456789abcdef";
     out.push_str("\\u");
@@ -610,12 +747,12 @@ fn push_u_escape(out: &mut String, unit: u32) {
     }
 }
 
-/// Digit terpendek yang round-trip dan pangkat desimalnya untuk `|f|`: `v = 0.d1d2… × 10^decpt` (`0.0` -> `("0",
-/// 1)`). Satu implementasi untuk `repr(float)` CPython (`Python/dtoa.c:_Py_dg_dtoa` mode 0), orjson (ryu), dan
-/// `Number.prototype.toString` JS (V8; ECMA-262 `Number::toString` langkah 5): panjang digit dari `{:e}` Rust (digit
-/// terpendek yang round-trip), lalu bila nilai eksak tepat di tengah dua kandidat sepanjang itu yang sama-sama
-/// round-trip, kandidat ber-digit akhir genap yang dipilih (G1D-3 review G1). `{:e}` Rust membulatkan tie ke atas:
-/// `1893768855040000.25` -> `1.8937688550400003e15`, sedangkan Python, orjson, dan V8 memberi `…0.2`.
+/// The shortest digits that round-trip and their decimal exponent for `|f|`: `v = 0.d1d2… × 10^decpt` (`0.0` ->
+/// `("0", 1)`). One implementation for CPython's `repr(float)` (`Python/dtoa.c:_Py_dg_dtoa` mode 0), orjson (ryu), and
+/// `Number.prototype.toString` in JS (V8; ECMA-262 `Number::toString` step 5): the number of digits comes from Rust's
+/// `{:e}` (the shortest digits that round-trip), and if the exact value lies right between two candidates of that
+/// length that both round-trip, the candidate with an even last digit is chosen (G1D-3 review G1). Rust's `{:e}` rounds
+/// ties up: `1893768855040000.25` -> `1.8937688550400003e15`, while Python, orjson, and V8 give `…0.2`.
 pub fn shortest_digits(f: f64) -> (String, i32) {
     let a = f.abs();
     let s = format!("{a:e}");
@@ -631,13 +768,13 @@ pub fn shortest_digits(f: f64) -> (String, i32) {
     }
 }
 
-/// Kandidat genap bila `a` (positif, hingga) tepat di tengah `I × 10^q` dan `(I + 1) × 10^q` dengan `q = decpt -
-/// len(digits)` dan `digits` salah satunya; None bila bukan tie, kandidat genap sudah terpilih, atau kandidat genap tidak
-/// round-trip atau panjangnya lain.
+/// The even candidate if `a` (positive, finite) lies exactly between `I × 10^q` and `(I + 1) × 10^q` with
+/// `q = decpt - len(digits)` and `digits` being one of them; None if there is no tie, the even candidate is already
+/// chosen, or the even candidate does not round-trip or has another length.
 fn even_tie_digits(a: f64, digits: &str, decpt: i32) -> Option<String> {
     let n = i32::try_from(digits.len()).ok()?;
     let q = decpt - n;
-    // a = m × 2^e (m bulat 53 bit), m = m_odd × 2^t.
+    // a = m × 2^e (m a 53-bit integer), m = m_odd × 2^t.
     let bits = a.to_bits();
     let raw_exp = ((bits >> 52) & 0x7ff) as i32;
     let frac = bits & ((1u64 << 52) - 1);
@@ -648,8 +785,8 @@ fn even_tie_digits(a: f64, digits: &str, decpt: i32) -> Option<String> {
     };
     let t = m.trailing_zeros() as i32;
     let m_odd = m >> t;
-    // 2a / 10^q = m_odd × 2^(t + e - q + 1) × 5^(-q) harus bilangan ganjil (= 2I + 1): pangkat dua tepat nol, dan
-    // untuk q > 0 m_odd habis dibagi 5^q.
+    // 2a / 10^q = m_odd × 2^(t + e - q + 1) × 5^(-q) must be an odd number (= 2I + 1): the power of two is exactly
+    // zero, and for q > 0 m_odd is divisible by 5^q.
     if t + e - q + 1 != 0 {
         return None;
     }
@@ -679,7 +816,7 @@ fn even_tie_digits(a: f64, digits: &str, decpt: i32) -> Option<String> {
     if text.len() != digits.len() {
         return None;
     }
-    // Kandidat genap harus kembali ke nilai yang sama (asimetri ulp di batas pangkat dua).
+    // The even candidate must convert back to the same value (ulp asymmetry at a power-of-two boundary).
     let back: f64 = format!("0.{text}e{decpt}").parse().ok()?;
     if back != a {
         return None;
@@ -726,7 +863,7 @@ fn push_sci(out: &mut String, digits: &str, decpt: i32, plus: bool, min_exp_digi
     out.push_str(&format!("{:0min_exp_digits$}", e.unsigned_abs()));
 }
 
-/// Float seperti orjson 3.11 (ryu): `1e+16`, `0.00001`, `1e-6`, `100.0`; non-finite menjadi `null`.
+/// Float as in orjson 3.11 (ryu): `1e+16`, `0.00001`, `1e-6`, `100.0`; non-finite becomes `null`.
 pub fn orjson_float(f: f64) -> String {
     if !f.is_finite() {
         return "null".to_owned();
@@ -740,7 +877,7 @@ pub fn orjson_float(f: f64) -> String {
         return out;
     }
     let (digits, decpt) = shortest_digits(f);
-    // ryu pretty::format64: desimal biasa bila -5 < decpt <= 16.
+    // ryu pretty::format64: plain decimal if -5 < decpt <= 16.
     if -5 < decpt && decpt <= 16 {
         push_fixed(&mut out, &digits, decpt);
     } else {
@@ -749,8 +886,8 @@ pub fn orjson_float(f: f64) -> String {
     out
 }
 
-/// `float.__repr__` Python: notasi ilmiah bila `decpt <= -4` atau `decpt > 16`, pangkat minimal dua digit
-/// (`1e-05`, `1e+16`), `.0` untuk bilangan bulat, `nan`/`inf`/`-inf`.
+/// Python's `float.__repr__`: scientific notation if `decpt <= -4` or `decpt > 16`, exponent of at least two digits
+/// (`1e-05`, `1e+16`), `.0` for whole numbers, `nan`/`inf`/`-inf`.
 pub fn py_float_repr(f: f64) -> String {
     if f.is_nan() {
         return "nan".to_owned();
@@ -785,8 +922,98 @@ mod tests {
         (0..n).fold(json!(1), |v, _| json!([v]))
     }
 
-    /// Encoder string per karakter sebelum B11, dipakai sebagai rujukan.
-    fn write_str_rujukan(s: &str, ensure_ascii: bool) -> String {
+    /// Limit on the number of values (DEV-82): exactly at the limit is parsed, one more is rejected before the tree is
+    /// built, and commas inside strings do not count.
+    #[test]
+    fn value_count_limit() {
+        let list = |n: usize| format!("[0{}]", ",0".repeat(n));
+        let v = loads_depth_limited(&list(JSON_VALUES - ARRAY_WEIGHT)).unwrap();
+        assert_eq!(v.as_array().unwrap().len(), JSON_VALUES - ARRAY_WEIGHT + 1);
+        let over = list(JSON_VALUES - ARRAY_WEIGHT + 1);
+        assert!(
+            matches!(loads_depth_limited(&over), Err(DeepError::TooLarge { at }) if at == over.len() - 3)
+        );
+        assert!(!within_limits(&over));
+        let e = parse_json(&Json::String(over)).unwrap_err();
+        assert_eq!(e.exc, ExcType::OrjsonJSONDecodeError);
+        assert!(e.message.starts_with(TOO_LARGE), "{}", e.message);
+        let objects = |n: usize| format!("[{}0]", "{},".repeat(n));
+        let fit = (JSON_VALUES - ARRAY_WEIGHT) / (OBJECT_WEIGHT + 1);
+        assert!(within_limits(&objects(fit)));
+        assert!(!within_limits(&objects(fit + 1)));
+        let text = format!("[\"{}\"]", ",[{".repeat(JSON_VALUES));
+        assert!(loads_depth_limited(&text).is_ok());
+    }
+
+    /// The fallback value is only for text that is not JSON at all; JSON over the limits is an error.
+    #[test]
+    fn only_non_json_is_swallowed() {
+        assert_eq!(loads_if_json("[1]").unwrap(), Some(json!([1])));
+        let commas = ",0".repeat(JSON_VALUES);
+        for text in [
+            "",
+            "a=1",
+            "[1",
+            "[1] x",
+            &"[".repeat(2000),
+            &commas,
+            &format!("a=[{commas}"),
+        ] {
+            assert_eq!(loads_if_json(text).unwrap(), None, "{:.10}", text);
+        }
+        let over = format!("[0{commas}]");
+        let e = loads_if_json(&over).unwrap_err();
+        assert_eq!(e.exc, ExcType::OrjsonJSONDecodeError);
+        assert!(e.message.starts_with(TOO_LARGE), "{}", e.message);
+        assert!(too_large(&over) && !too_large("[0"));
+        // A parser thread that could not be created does not mean that the text is not JSON.
+        let failed = DeepError::Thread("failed".into());
+        assert_eq!(unless_invalid("[1]", failed).unwrap_err().message, "failed");
+    }
+
+    /// Indentation limit (DEV-82): its amount bounds the length of `as_json` for text that is both deep and long.
+    #[test]
+    fn indentation_limit() {
+        let text = |n: usize| {
+            format!(
+                "{}0{}{}",
+                "[".repeat(1000),
+                ",0".repeat(n),
+                "]".repeat(1000)
+            )
+        };
+        // Brackets: 2 x (1 + ... + 1000); every comma at depth 1000.
+        let fit = (JSON_INDENT - 1000 * 1001) / 1000;
+        let v = loads_depth_limited(&text(fit)).unwrap();
+        let out = as_json(&v);
+        let spaces = out.bytes().filter(|&b| b == b' ').count();
+        assert!(
+            spaces <= JSON_INDENT && spaces > JSON_INDENT / 10 * 9,
+            "{spaces}"
+        );
+        assert!(!within_limits(&text(fit + 1)));
+    }
+
+    #[test]
+    fn as_json_length_without_writing() {
+        for v in [
+            json!(null),
+            json!(-1.5e300),
+            json!([]),
+            json!({}),
+            json!([[], {}, [1, "a"], {"b": [true, {"c": null}], "a": 2.0}]),
+            json!({"é\n\u{7f}": "\u{1f600}\"\\\u{1}\t", "": [[[{"x": u64::MAX}]]]}),
+            nest(50),
+        ] {
+            let len = as_json(&v).len();
+            assert_eq!(as_json_len(&v, len), Some(len), "{v}");
+            assert_eq!(as_json_len(&v, usize::MAX), Some(len), "{v}");
+            assert_eq!(as_json_len(&v, len - 1), None, "{v}");
+        }
+    }
+
+    /// The per-character string encoder from before B11, used as reference.
+    fn write_str_reference(s: &str, ensure_ascii: bool) -> String {
         let mut out = String::from('"');
         for c in s.chars() {
             match c {
@@ -811,10 +1038,10 @@ mod tests {
         out
     }
 
-    /// B11: encoder string berbasis potongan sama dengan rujukan per karakter untuk semua ASCII, DEL, Latin-1, BMP,
-    /// dan di atas BMP, di kedua mode `ensure_ascii`.
+    /// B11: the piece-based string encoder equals the per-character reference for all ASCII, DEL, Latin-1, BMP,
+    /// and above the BMP, in both `ensure_ascii` modes.
     #[test]
-    fn write_str_sama_dengan_rujukan() {
+    fn write_str_matches_reference() {
         let mut inputs: Vec<String> = (0u32..0x100)
             .filter_map(char::from_u32)
             .map(|c| format!("a{c}b{c}"))
@@ -837,16 +1064,16 @@ mod tests {
                 write_str(&mut out, s, ensure_ascii);
                 assert_eq!(
                     out,
-                    write_str_rujukan(s, ensure_ascii),
+                    write_str_reference(s, ensure_ascii),
                     "{s:?} {ensure_ascii}"
                 );
             }
         }
     }
 
-    /// B11: kedalaman hanya dihitung dari kontainer; skalar dan kontainer kosong di tingkat terdalam.
+    /// B11: depth only counts containers; scalars and empty containers at the deepest level.
     #[test]
-    fn exceeds_depth_batas() {
+    fn exceeds_depth_boundary() {
         assert!(!exceeds_depth(&json!(1), 0));
         assert!(exceeds_depth(&json!([]), 0));
         assert!(!exceeds_depth(&json!([]), 1));
@@ -856,9 +1083,9 @@ mod tests {
         assert!(exceeds_depth(&nest(255), ORJSON_DUMPS_MAX_DEPTH));
     }
 
-    /// B11: angka bulat ditulis tanpa `String` sementara, hasil sama dengan `to_string`.
+    /// B11: integers are written without a temporary `String`, the result equals `to_string`.
     #[test]
-    fn angka_bulat_orjson() {
+    fn orjson_whole_numbers() {
         assert_eq!(
             orjson_dumps(&json!([0, -1, i64::MIN, i64::MAX, u64::MAX, 1.5])),
             format!("[0,-1,{},{},{},1.5]", i64::MIN, i64::MAX, u64::MAX)
@@ -873,7 +1100,7 @@ mod tests {
         );
     }
 
-    /// Temuan review L1d-32: `orjson.dumps` gagal mulai kontainer ke-255, lalu `utils/data.py:orjson_dumps` memakai
+    /// Review finding L1d-32: `orjson.dumps` fails from container 255 on, then `utils/data.py:orjson_dumps` uses
     /// `json.dumps` (oracle: `{"data": {"t": "\u00e9", "r": 1e-07, ...}}`).
     #[test]
     fn orjson_dumps_fallback_json_dumps() {
@@ -890,10 +1117,10 @@ mod tests {
         assert_eq!(orjson_dumps(&nest(255)), py_json_dumps(&nest(255)));
     }
 
-    /// L1d-23: literal integer `-0` = int 0 (oracle: `orjson.loads(b'-0')` dan `json.loads('-0')` -> 0), `-0.0` tetap
-    /// float; teks dalam string dan posisi error tidak berubah.
+    /// L1d-23: the integer literal `-0` = int 0 (oracle: `orjson.loads(b'-0')` and `json.loads('-0')` -> 0), `-0.0`
+    /// stays a float; text inside strings and error positions do not change.
     #[test]
-    fn neg_zero_menjadi_int_nol() {
+    fn neg_zero_becomes_int_zero() {
         assert_eq!(orjson_loads("-0").unwrap(), serde_json::json!(0));
         let v = orjson_loads(r#"{"a":-0,"b":-0.0,"c":"-0","d":[-0, -0e0, 1e-0],"e": -01}"#);
         assert!(v.is_err());
@@ -905,14 +1132,14 @@ mod tests {
         assert_eq!(v["d"][0], serde_json::json!(0));
         assert!(v["d"][1].is_f64());
         assert_eq!(normalize_neg_zero("[\"-0\", -0]"), "[\"-0\",  0]");
-        // `-01` (nol di depan) tidak ditulis ulang: errornya tetap milik literal aslinya.
+        // `-01` (leading zero) is not rewritten: its error still belongs to the original literal.
         assert_eq!(normalize_neg_zero("[-01]"), "[-01]");
         assert_eq!(normalize_neg_zero("{\"a\" -0}"), "{\"a\" -0}");
     }
 
-    /// L1d-02: literal integer di luar i64..u64 (Python `int` tak terbatas) dideteksi; float dan u64 tidak.
+    /// L1d-02: integer literals outside i64..u64 (Python's unlimited `int`) are detected; floats and u64 are not.
     #[test]
-    fn literal_int_besar() {
+    fn large_int_literals() {
         assert_eq!(
             big_int_literal(r#"{"a": 100000000000000000000}"#),
             Some("100000000000000000000")
@@ -931,12 +1158,13 @@ mod tests {
         );
     }
 
-    /// G1D-3 (review G1): nilai eksak tepat di tengah dua kandidat terpendek memilih digit genap seperti `repr` CPython
-    /// (`_Py_dg_dtoa` mode 0), orjson (ryu), dan V8; nilai lain tetap digit `{:e}` Rust. Literal tie butuh 18 digit
-    /// bermakna (nilai eksak double ber-ulp 0,25), jadi `excessive_precision` dimatikan di uji ini saja.
+    /// G1D-3 (review G1): an exact value right between the two shortest candidates takes the even digit, like CPython's
+    /// `repr` (`_Py_dg_dtoa` mode 0), orjson (ryu), and V8; other values keep the digits of Rust's `{:e}`. A tie
+    /// literal needs 18 significant digits (the exact value of a double with ulp 0.25), so `excessive_precision` is
+    /// switched off in this test only.
     #[test]
     #[allow(clippy::excessive_precision)]
-    fn digit_terpendek_tie_genap() {
+    fn shortest_digits_tie_to_even() {
         assert_eq!(
             shortest_digits(1893768855040000.25),
             ("18937688550400002".to_owned(), 16)
@@ -945,7 +1173,7 @@ mod tests {
         assert_eq!(py_float_repr(-1728000000001000.25), "-1728000000001000.2");
         assert_eq!(py_float_repr(1396716305402148.75), "1396716305402148.8");
         assert_eq!(py_float_repr(1396716305402148.25), "1396716305402148.2");
-        // Bukan tie: tidak berubah.
+        // Not a tie: unchanged.
         for (f, want) in [
             (0.1, "0.1"),
             (2.5, "2.5"),
@@ -962,7 +1190,7 @@ mod tests {
     }
 
     #[test]
-    fn float_orjson_dan_repr() {
+    fn float_orjson_and_repr() {
         for (f, orj, repr) in [
             (1e16, "1e+16", "1e+16"),
             (1e-5, "0.00001", "1e-05"),
@@ -987,8 +1215,8 @@ mod tests {
     }
 
     #[test]
-    fn orjson_loads_pesan_seperti_oracle() {
-        // Keluaran `orjson.loads` di container oracle (orjson 3.x, 7 Des 2026).
+    fn orjson_loads_messages_like_oracle() {
+        // Output of `orjson.loads` in the oracle container (orjson 3.x, 7 Dec 2026).
         for (input, expected) in [
             ("abc", "unexpected character: line 1 column 1 (char 0)"),
             (
@@ -1045,10 +1273,10 @@ mod tests {
         assert_eq!(orjson_loads("[{}]").unwrap(), json!([{}]));
     }
 
-    /// RF2-6: batas kedalaman yyjson 1024 (array dan objek), bukan batas rekursi 128 serde_json. Pesan dan posisi
-    /// dari `orjson.loads` oracle.
+    /// RF2-6: yyjson's depth limit of 1024 (arrays and objects), not serde_json's recursion limit of 128. Messages and
+    /// positions are from `orjson.loads` on the oracle.
     #[test]
-    fn kedalaman_seperti_orjson() {
+    fn depth_like_orjson() {
         let arrays = |d: usize| format!("{}{}", "[".repeat(d), "]".repeat(d));
         assert!(orjson_loads(&arrays(128)).is_ok());
         assert!(orjson_loads(&arrays(1024)).is_ok());
@@ -1062,7 +1290,7 @@ mod tests {
             orjson_loads(&objects(1025)).unwrap_err(),
             "array and object recursion depth exceeded: line 1 column 5122 (char 5121)"
         );
-        // Kurung di dalam string tidak dihitung; kesalahan sintaks sebelum tingkat terlalu dalam dilaporkan lebih dulu.
+        // Brackets inside strings do not count; a syntax error before a level that is too deep is reported first.
         let quoted = format!("[\"{}\\\"{}\"]", "[".repeat(2000), "{".repeat(2000));
         assert!(orjson_loads(&quoted).is_ok());
         assert_eq!(
@@ -1075,11 +1303,11 @@ mod tests {
         ));
     }
 
-    /// Teks 1024 tingkat di-parse di thread ber-stack besar, jadi pemanggil di thread kecil (512 KiB, build debug;
-    /// worker tokio 2 MiB) tidak kehabisan stack, termasuk saat `Value` hasilnya di-drop. serde_json tanpa batas
-    /// rekursi sendiri butuh 2-4 MiB di build debug.
+    /// Text of 1024 levels is parsed on a thread with a large stack, so a caller on a small thread (512 KiB, debug
+    /// build; tokio worker 2 MiB) does not run out of stack, also when the resulting `Value` is dropped. serde_json
+    /// without a recursion limit needs 2-4 MiB by itself in a debug build.
     #[test]
-    fn kedalaman_maksimum_muat_di_stack() {
+    fn maximum_depth_fits_on_stack() {
         let handle = std::thread::Builder::new()
             .stack_size(512 * 1024)
             .spawn(|| {
@@ -1098,7 +1326,7 @@ mod tests {
     }
 
     #[test]
-    fn parse_json_seperti_frappe() {
+    fn parse_json_like_frappe() {
         assert_eq!(parse_json(&json!("[1]")).unwrap(), json!([1]));
         assert_eq!(parse_json(&json!([1])).unwrap(), json!([1]));
         assert_eq!(parse_json(&Json::Null).unwrap(), Json::Null);
@@ -1111,7 +1339,7 @@ mod tests {
     }
 
     #[test]
-    fn urutan_sisip_dan_sort_keys() {
+    fn insertion_order_and_sort_keys() {
         let v: Json = serde_json::from_str(r#"{"b":1,"a":[1,2.5],"é":"x"}"#).unwrap();
         assert_eq!(orjson_dumps(&v), r#"{"b":1,"a":[1,2.5],"é":"x"}"#);
         assert_eq!(as_json_compact(&v), r#"{"a":[1,2.5],"b":1,"\u00e9":"x"}"#);

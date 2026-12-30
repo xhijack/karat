@@ -1,11 +1,11 @@
-//! Siklus request terhadap klien yang pergi atau lambat (temuan review M1 RF2-2 dan SEC-5).
+//! The request cycle with clients that leave or are slow (M1 review findings RF2-2 and SEC-5).
 //!
-//! - RF2-2: upstream adalah WSGI (`frappe/app.py:application` di bawah gunicorn), request selalu selesai
-//!   (termasuk `sync_database`) walau klien memutus koneksi. Future handler yang di-drop tidak boleh
-//!   membatalkan siklus request.
-//! - SEC-5: nginx oracle menutup koneksi yang header atau body-nya tidak lengkap setelah 60 detik
-//!   (`client_header_timeout`, `client_body_timeout`) dan menjawab 504 bila respons belum ada setelah
-//!   `proxy_read_timeout 120`. Uji memakai batas waktu pendek lewat `AppConfig::timeouts` dan `serve_with`.
+//! - RF2-2: upstream is WSGI (`frappe/app.py:application` under gunicorn), a request always completes
+//!   (including `sync_database`) even if the client closes the connection. A handler future that is dropped must not
+//!   cancel the request cycle.
+//! - SEC-5: the oracle's nginx closes connections whose header or body is not complete after 60 seconds
+//!   (`client_header_timeout`, `client_body_timeout`) and answers 504 if there is no response after
+//!   `proxy_read_timeout 120`. The tests use short timeouts through `AppConfig::timeouts` and `serve_with`.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -25,22 +25,22 @@ const SHORT: Timeouts = Timeouts {
 };
 
 #[tokio::test]
-async fn klien_pergi_tidak_membatalkan_request() {
+async fn client_disconnect_does_not_cancel_request() {
     let r = common::router("transport-cancel").await;
     let request = req("GET", "/api/method/frappe.test.slow?ms=300&tag=cancel")
         .body(Body::empty())
         .unwrap();
-    // Klien menyerah sebelum handler selesai: hyper men-drop future respons.
+    // The client gives up before the handler is done: hyper drops the response future.
     let gave_up = tokio::time::timeout(Duration::from_millis(50), r.clone().oneshot(request)).await;
-    assert!(gave_up.is_err(), "handler belum boleh selesai");
+    assert!(gave_up.is_err(), "the handler must not finish yet");
     assert!(
         common::slow_done("cancel", Duration::from_secs(5)).await,
-        "request harus tetap berjalan sampai selesai setelah klien pergi"
+        "the request must keep running to the end after the client leaves"
     );
 }
 
 #[tokio::test]
-async fn respons_lambat_504_nginx_dan_request_tetap_selesai() {
+async fn slow_response_504_nginx_and_request_still_completes() {
     let (_, r) = common::setup_with("transport-proxy", SITE_CONFIG, SHORT).await;
     let started = Instant::now();
     let res = send(
@@ -57,7 +57,7 @@ async fn respons_lambat_504_nginx_dan_request_tetap_selesai() {
     assert_eq!(res.header("x-frame-options"), Some("SAMEORIGIN"));
     assert!(common::slow_done("proxy", Duration::from_secs(5)).await);
 
-    // Respons di bawah batas tidak terpengaruh.
+    // Responses within the limit are not affected.
     let res = send(
         &r,
         req("GET", "/api/method/frappe.test.slow?ms=10&tag=cepat")
@@ -69,7 +69,7 @@ async fn respons_lambat_504_nginx_dan_request_tetap_selesai() {
     assert_eq!(res.body, r#"{"message":"cepat"}"#);
 }
 
-/// Server nyata di port acak dengan batas header pendek.
+/// A real server on a random port with a short header timeout.
 async fn server(name: &str) -> (std::net::SocketAddr, tokio::sync::oneshot::Sender<()>) {
     let (_, router) = common::setup_with(name, SITE_CONFIG, SHORT).await;
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -86,7 +86,7 @@ async fn server(name: &str) -> (std::net::SocketAddr, tokio::sync::oneshot::Send
     (addr, stop_tx)
 }
 
-/// Kirim `head`, lalu baca sampai koneksi ditutup server (atau `limit` habis).
+/// Send `head`, then read until the server closes the connection (or `limit` runs out).
 async fn send_partial(
     addr: std::net::SocketAddr,
     head: String,
@@ -111,7 +111,7 @@ async fn send_partial(
 }
 
 #[tokio::test]
-async fn header_tidak_lengkap_ditutup_tanpa_respons() {
+async fn incomplete_header_closed_without_response() {
     let (addr, _stop) = server("transport-header").await;
     let (got, closed, elapsed) = send_partial(
         addr,
@@ -119,13 +119,13 @@ async fn header_tidak_lengkap_ditutup_tanpa_respons() {
         Duration::from_secs(5),
     )
     .await;
-    assert!(closed, "koneksi harus ditutup server");
+    assert!(closed, "the server must close the connection");
     assert!(elapsed >= Duration::from_millis(300), "{elapsed:?}");
-    assert!(got.is_empty(), "nginx menutup tanpa respons: {got:?}");
+    assert!(got.is_empty(), "nginx closes without a response: {got:?}");
 }
 
 #[tokio::test]
-async fn body_tidak_lengkap_408_lalu_ditutup() {
+async fn incomplete_body_408_then_closed() {
     let (addr, _stop) = server("transport-body").await;
     let (got, closed, elapsed) = send_partial(
         addr,
@@ -135,7 +135,7 @@ async fn body_tidak_lengkap_408_lalu_ditutup() {
         Duration::from_secs(5),
     )
     .await;
-    assert!(closed, "koneksi harus ditutup server");
+    assert!(closed, "the server must close the connection");
     assert!(elapsed >= Duration::from_millis(300), "{elapsed:?}");
     let text = String::from_utf8_lossy(&got);
     assert!(text.starts_with("HTTP/1.1 408 "), "{text}");
@@ -146,7 +146,7 @@ async fn body_tidak_lengkap_408_lalu_ditutup() {
 }
 
 #[tokio::test]
-async fn keep_alive_menganggur_ditutup() {
+async fn idle_keep_alive_closed() {
     let (addr, _stop) = server("transport-idle").await;
     let (got, closed, _) = send_partial(
         addr,
@@ -154,17 +154,17 @@ async fn keep_alive_menganggur_ditutup() {
         Duration::from_secs(5),
     )
     .await;
-    assert!(closed, "koneksi keep-alive menganggur harus ditutup");
+    assert!(closed, "an idle keep-alive connection must be closed");
     let text = String::from_utf8_lossy(&got);
     assert!(text.starts_with("HTTP/1.1 200 "), "{text}");
     assert!(text.ends_with(r#"{"message":"pong"}"#), "{text}");
 }
 
-/// RF2-4 (NFR-3): shutdown menunggu siklus request yang klien-nya sudah pergi dan pekerjaan after-response
-/// (`Session.update`), seperti graceful shutdown gunicorn atas `ClosingIterator` request. Dulu `serve` kembali
-/// segera setelah koneksi selesai dan runtime membatalkan task itu.
+/// RF2-4 (NFR-3): shutdown waits for request cycles whose client has already left and for after-response work
+/// (`Session.update`), like gunicorn's graceful shutdown over the request's `ClosingIterator`. Formerly `serve`
+/// returned as soon as the connections were done and the runtime cancelled those tasks.
 #[tokio::test]
-async fn shutdown_menunggu_task_request_dan_after_response() {
+async fn shutdown_waits_for_request_tasks_and_after_response() {
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -181,7 +181,7 @@ async fn shutdown_menunggu_task_request_dan_after_response() {
         },
     ));
 
-    // Klien mengirim request lambat lalu pergi sebelum respons.
+    // The client sends a slow request and then leaves before the response.
     let mut s = tokio::net::TcpStream::connect(addr).await.unwrap();
     s.write_all(
         format!(
@@ -194,7 +194,7 @@ async fn shutdown_menunggu_task_request_dan_after_response() {
     tokio::time::sleep(Duration::from_millis(100)).await;
     drop(s);
 
-    // Pekerjaan after-response yang masih berjalan saat sinyal berhenti datang.
+    // After-response work that is still running when the stop signal arrives.
     let after_done = Arc::new(AtomicBool::new(false));
     let flag = after_done.clone();
     karat_http::spawn_after_response(
@@ -210,11 +210,11 @@ async fn shutdown_menunggu_task_request_dan_after_response() {
     server.await.unwrap().unwrap();
     assert!(
         after_done.load(Ordering::SeqCst),
-        "serve harus menunggu after-response"
+        "serve must wait for after-response"
     );
     assert!(
         common::slow_done("drain", Duration::ZERO).await
             || common::slow_done("drain", Duration::from_millis(1)).await,
-        "serve harus menunggu siklus request yang klien-nya sudah pergi"
+        "serve must wait for the request cycle whose client is already gone"
     );
 }

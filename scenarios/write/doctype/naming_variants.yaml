@@ -1,0 +1,210 @@
+# `autoname` of a new DocType (doctype.md 2.7, E15-E17): `autoincrement` creates a sequence and a `name bigint` column
+# (`database/sequence.py:create_sequence`), `UUID` a `uuid` column; a series that another DocType already uses is
+# rejected (`validate_series`), `field:` sets `unique`, `naming_series:` requires its field,
+# `patch_old_naming_expressions` sets "Expression (old style)" and gives a toast for `format:`.
+name: write/doctype/naming_variants
+as: Administrator
+milestone: M6
+isolation: reset
+ddl: true
+db_diff: auto
+headers:
+  Accept: "application/json"
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+  Origin: "${origin}"
+steps:
+  - name: autoincrement
+    request:
+      method: POST
+      path: "/api/method/frappe.client.insert"
+      json:
+        doc:
+          doctype: DocType
+          name: KT6 Urut
+          module: Karat Fixtures V4
+          custom: 1
+          naming_rule: Autoincrement
+          autoname: autoincrement
+          fields: [{ fieldname: title, label: Title, fieldtype: Data }]
+    expect_same: [status, headers.content-type, body]
+    db_check:
+      - { table: tabDocType, where: "name = 'KT6 Urut'" }
+
+  - name: first number
+    request: { method: POST, path: "/api/resource/KT6 Urut", json: { title: a } }
+    expect_same: [status, body]
+    capture:
+      n1: { path: body.data.name, regex: "^(1)$" }
+
+  - name: second number
+    request: { method: POST, path: "/api/resource/KT6 Urut", json: { title: b } }
+    expect_same: [status, body]
+    capture:
+      n2: { path: body.data.name, regex: "^(2)$" }
+
+  - name: UUID
+    request:
+      method: POST
+      path: "/api/method/frappe.client.insert"
+      json:
+        doc:
+          doctype: DocType
+          name: KT6 Uuid
+          module: Karat Fixtures V4
+          custom: 1
+          naming_rule: UUID
+          autoname: UUID
+          fields: [{ fieldname: title, label: Title, fieldtype: Data }]
+    expect_same: [status, headers.content-type, body]
+
+  - name: new series
+    request:
+      method: POST
+      path: "/api/method/frappe.client.insert"
+      json:
+        doc:
+          doctype: DocType
+          name: KT6 Seri
+          module: Karat Fixtures V4
+          custom: 1
+          naming_rule: "Expression (old style)"
+          autoname: "KT6S-.####"
+          fields: [{ fieldname: title, label: Title, fieldtype: Data }]
+    expect_same: [status, headers.content-type, body]
+    db_check:
+      - { table: tabDocType, where: "name = 'KT6 Seri'" }
+
+  - name: document with a series
+    request: { method: POST, path: "/api/resource/KT6 Seri", json: { title: a } }
+    expect_same: [status, body]
+
+  - name: series already in use
+    request:
+      method: POST
+      path: "/api/method/frappe.client.insert"
+      json:
+        doc:
+          doctype: DocType
+          name: KT6 Seri B
+          module: Karat Fixtures V4
+          custom: 1
+          naming_rule: Expression
+          autoname: "KT6S-.#####"
+          fields: [{ fieldname: title, label: Title, fieldtype: Data }]
+    expect_same: [status, headers.content-type, body]
+
+  - name: new-style format
+    request:
+      method: POST
+      path: "/api/method/frappe.client.insert"
+      json:
+        doc:
+          doctype: DocType
+          name: KT6 Format
+          module: Karat Fixtures V4
+          custom: 1
+          naming_rule: Expression
+          autoname: "format:KT6F-{title}-{##}"
+          fields: [{ fieldname: title, label: Title, fieldtype: Data }]
+    expect_same: [status, headers.content-type, body]
+    db_check:
+      - { table: tabDocType, where: "name = 'KT6 Format'" }
+
+  - name: document with a format
+    request: { method: POST, path: "/api/resource/KT6 Format", json: { title: x } }
+    expect_same: [status, body]
+
+  - name: "field: creates unique"
+    request:
+      method: POST
+      path: "/api/method/frappe.client.insert"
+      json:
+        doc:
+          doctype: DocType
+          name: KT6 Medan
+          module: Karat Fixtures V4
+          custom: 1
+          naming_rule: By fieldname
+          autoname: "field:title"
+          fields: [{ fieldname: title, label: Title, fieldtype: Data }]
+    expect_same: [status, headers.content-type, body]
+    db_check:
+      - { table: tabDocField, where: "parent = 'KT6 Medan'" }
+
+  - name: "field: missing"
+    request:
+      method: POST
+      path: "/api/method/frappe.client.insert"
+      json:
+        doc:
+          doctype: DocType
+          name: KT6 Medan B
+          module: Karat Fixtures V4
+          custom: 1
+          naming_rule: By fieldname
+          autoname: "field:kode"
+          fields: [{ fieldname: title, label: Title, fieldtype: Data }]
+    expect_same: [status, headers.content-type, body]
+
+  - name: automatic naming_series
+    request:
+      method: POST
+      path: "/api/method/frappe.client.insert"
+      json:
+        doc:
+          doctype: DocType
+          name: KT6 Seri Nama
+          module: Karat Fixtures V4
+          custom: 1
+          fields:
+            - { fieldname: naming_series, label: Naming Series, fieldtype: Select, options: "KT6N-.###" }
+            - { fieldname: title, label: Title, fieldtype: Data }
+    expect_same: [status, headers.content-type, body]
+    db_check:
+      - { table: tabDocType, where: "name = 'KT6 Seri Nama'" }
+
+  - name: naming_series document
+    request:
+      method: POST
+      path: "/api/resource/KT6 Seri Nama"
+      json: { naming_series: "KT6N-.###", title: a }
+    expect_same: [status, body]
+
+  - name: naming_series without the field
+    request:
+      method: POST
+      path: "/api/method/frappe.client.insert"
+      json:
+        doc:
+          doctype: DocType
+          name: KT6 Seri Nama B
+          module: Karat Fixtures V4
+          custom: 1
+          naming_rule: "By \"Naming Series\" field"
+          autoname: "naming_series:"
+          fields: [{ fieldname: title, label: Title, fieldtype: Data }]
+    expect_same: [status, headers.content-type, body]
+
+  - name: prompt
+    request:
+      method: POST
+      path: "/api/method/frappe.client.insert"
+      json:
+        doc:
+          doctype: DocType
+          name: KT6 Prompt
+          module: Karat Fixtures V4
+          custom: 1
+          naming_rule: Set by user
+          autoname: Prompt
+          fields: [{ fieldname: title, label: Title, fieldtype: Data }]
+    expect_same: [status, headers.content-type, body]
+
+  - name: name from the client
+    request: { method: POST, path: "/api/resource/KT6 Prompt", json: { name: KT6-a, title: a } }
+    expect_same: [status, body]
+
+  - name: prompt without a name
+    request: { method: POST, path: "/api/resource/KT6 Prompt", json: { title: a } }
+    expect_same: [status, body]

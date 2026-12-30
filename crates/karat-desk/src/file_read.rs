@@ -1,25 +1,25 @@
-//! Baca dan sajikan berkas (FR-API-6, M4-D9, tahap S11):
+//! Read and serve files (FR-API-6, M4-D9, stage S11):
 //!
-//! - hook `has_permission` File (`core/doctype/file/file.py:has_permission`, port S10 di
-//!   [`karat_doc::file::perm::has_permission`]) didaftarkan ke `karat_sdk::perm_hooks`; PQC File di
+//! - the `has_permission` hook of File (`core/doctype/file/file.py:has_permission`, S10 port in
+//!   [`karat_doc::file::perm::has_permission`]) is registered in `karat_sdk::perm_hooks`; the PQC of File is in
 //!   `karat_perm::hooks::file`;
-//! - `/private/files/**`: `utils/response.py:download_private_file` (294-307) dengan
+//! - `/private/files/**`: `utils/response.py:download_private_file` (294-307) with
 //!   `core/doctype/file/utils.py:find_file_by_url` (485-499), `File.is_downloadable` (1017),
-//!   `core/doctype/access_log/access_log.py:make_access_log` (lewat `Document.deferred_insert`), lalu
-//!   `send_private_file` ([`karat_http::files`], X-Accel nginx);
-//! - `frappe.handler.download_file` (`handler.py:262-279`, alias `download_file`; override
-//!   `frappe.utils.file_manager.download_file` dan `frappe.core.doctype.file.file.download_file` dari manifest);
+//!   `core/doctype/access_log/access_log.py:make_access_log` (through `Document.deferred_insert`), then
+//!   `send_private_file` ([`karat_http::files`], nginx X-Accel);
+//! - `frappe.handler.download_file` (`handler.py:262-279`, alias `download_file`; the overrides
+//!   `frappe.utils.file_manager.download_file` and `frappe.core.doctype.file.file.download_file` from the manifest);
 //! - `frappe/core/api/file.py`: `get_attached_images` (16-38), `get_files_in_folder` (41-60),
-//!   `get_files_by_search_text` (63-80) di atas `frappe.get_list("File")` ber-PQC File.
+//!   `get_files_by_search_text` (63-80) on top of `frappe.get_list("File")` with the PQC of File.
 //!
-//! Beda dari upstream (keamanan, DEV-42, K-W3-1; teks asal `docs/m4/handoff-s11.md`): `find_file_by_url` membandingkan
-//! `file_url` lewat collation MariaDB `utf8mb4_unicode_ci` (tanpa peka huruf, spasi akhir diabaikan), lalu
-//! `send_private_file` menyajikan path **request**, bukan `file_url` File yang lolos izin. Di oracle, user yang
-//! memiliki File `/private/files/A.txt` dapat mengunduh `/private/files/a.txt` milik user lain (diamati 12 Des 2026).
-//! Karat tetap memakai File pertama yang lolos izin untuk `Content-Type` dan Access Log seperti upstream, tetapi
-//! hanya menyajikan berkas disk bila ada File yang lolos izin dengan `file_url` persis sama dengan path request;
-//! selain itu nginx menjawab 404 seperti berkas yang tidak ada (yang memang terjadi di oracle untuk varian huruf
-//! berkas milik sendiri).
+//! Difference from upstream (DEV-42, K-W3-1; original text `docs/m4/handoff-s11.md`): `find_file_by_url`
+//! compares `file_url` through the MariaDB collation `utf8mb4_unicode_ci` (case insensitive, trailing spaces ignored),
+//! then `send_private_file` serves the **request** path, not the `file_url` of the File that passed the permission
+//! check. In the oracle, a user who owns the File `/private/files/A.txt` can download `/private/files/a.txt` of another
+//! user (observed 12 Dec 2026). Karat still uses the first File that passes the permission check for `Content-Type` and
+//! the Access Log, as upstream, but only serves the disk file if there is a File that passes the permission check with
+//! a `file_url` exactly equal to the request path; otherwise nginx answers 404 as for a file that does not exist (which
+//! is what really happens in the oracle for a case variant of one's own file).
 
 use crate::client::frappe_get_list;
 use crate::deferred_insert;
@@ -35,7 +35,7 @@ use karat_http::{Registry, WebMatch};
 use karat_meta::query_env::CtxEnv;
 use serde_json::{Map, Value as Json, json};
 
-/// Daftarkan hook izin File, route `/private/files/`, dan method baca berkas.
+/// Register the File permission hook, the `/private/files/` route, and the methods that read files.
 pub fn register(reg: &mut Registry) {
     karat_sdk::perm_hooks::register_has_permission(
         karat_perm::hooks::file::FILE_HAS_PERMISSION,
@@ -84,7 +84,7 @@ pub fn register(reg: &mut Registry) {
     );
 }
 
-/// Hook `frappe.core.doctype.file.file.has_permission(doc, ptype, user)` untuk `karat_sdk::perm_hooks`.
+/// The hook `frappe.core.doctype.file.file.has_permission(doc, ptype, user)` for `karat_sdk::perm_hooks`.
 fn file_has_permission<'a>(
     ctx: &'a mut Ctx,
     doc: &'a karat_core::Document,
@@ -97,7 +97,7 @@ fn file_has_permission<'a>(
     })
 }
 
-/// `str(x)` Python untuk nilai `form_dict`/argumen.
+/// Python's `str(x)` for a `form_dict`/argument value.
 fn py_str(v: &Json) -> String {
     match v {
         Json::String(s) => s.clone(),
@@ -108,16 +108,17 @@ fn py_str(v: &Json) -> String {
     }
 }
 
-/// File yang ditemukan `find_file_by_url`.
+/// The File that `find_file_by_url` finds.
 struct Found {
-    /// Dokumen File pertama yang lolos `is_downloadable` (urutan `frappe.get_all`).
+    /// The first File document that passes `is_downloadable` (`frappe.get_all` order).
     st: DocState,
-    /// Ada File yang lolos izin dengan `file_url` persis sama dengan path yang dicari (lihat dok modul).
+    /// There is a File that passes the permission check with a `file_url` exactly equal to the requested path (see the
+    /// module docs).
     exact: bool,
 }
 
 /// `find_file_by_url(path, name)`: `frappe.get_all("File", filters={"file_url": path[, "name": name]},
-/// fields="*")`, lalu File pertama yang `is_downloadable()` (`has_permission(self, "read")`).
+/// fields="*")`, then the first File that `is_downloadable()` (`has_permission(self, "read")`).
 async fn find_file_by_url(
     ctx: &mut Ctx,
     path: &str,
@@ -156,9 +157,10 @@ async fn find_file_by_url(
     Ok(found)
 }
 
-/// `make_access_log(doctype, document, file_type)`: `frappe.get_doc({...})` Access Log lalu `deferred_insert()`
-/// (`set_user_and_timestamp`, `get_valid_dict(convert_dates_to_str=True, ignore_virtual=True)`, `RPUSH` antrean
-/// `insert_queue_for_Access Log`; ke DB oleh job `save_to_db` M5: registri S-MISC-04, guard di `deferred_insert`).
+/// `make_access_log(doctype, document, file_type)`: `frappe.get_doc({...})` of an Access Log, then `deferred_insert()`
+/// (`set_user_and_timestamp`, `get_valid_dict(convert_dates_to_str=True, ignore_virtual=True)`, `RPUSH` to the queue
+/// `insert_queue_for_Access Log`; moved to the DB by the M5 job `save_to_db`: registry S-MISC-04, guard in
+/// `deferred_insert`).
 async fn make_access_log(
     ctx: &mut Ctx,
     doctype: &str,
@@ -200,7 +202,7 @@ fn ext_without_dot(path: &str) -> &str {
     files::splitext_ext(path).get(1..).unwrap_or("")
 }
 
-/// `download_private_file(path)` (route `/private/files/`, semua method).
+/// `download_private_file(path)` (route `/private/files/`, all methods).
 fn download_private_file(
     ctx: &mut Ctx,
 ) -> BoxFuture<'_, Result<axum::response::Response, FrappeError>> {
@@ -232,7 +234,7 @@ fn download_private_file(
             .str("private_path")
             .unwrap_or("private")
             .to_owned();
-        // `filename = filename or os.path.basename(path)` dengan `filename=file.file_name`.
+        // `filename = filename or os.path.basename(path)` with `filename=file.file_name`.
         let file_name = found
             .st
             .doc
@@ -258,7 +260,7 @@ fn download_file(ctx: &mut Ctx, args: Args) -> BoxFuture<'_, MethodResult> {
     Box::pin(async move {
         let file_url = args.str("file_url").unwrap_or_default().to_owned();
         let Some(mut found) = find_file_by_url(ctx, &file_url, None).await? else {
-            // `raise frappe.PermissionError` (tanpa pesan).
+            // `raise frappe.PermissionError` (without a message).
             return Err(FrappeError::new(ExcType::PermissionError, ""));
         };
         // `os.path.basename(file_url)`.
@@ -324,7 +326,7 @@ fn get_attached_images(ctx: &mut Ctx, args: Args) -> BoxFuture<'_, MethodResult>
     })
 }
 
-/// Nilai int argumen ber-default (`start: int = 0`, `page_length: int = 20`).
+/// Int value of an argument with a default (`start: int = 0`, `page_length: int = 20`).
 fn int_arg(args: &Args, name: &str, default: i64) -> i64 {
     args.int(name).unwrap_or(default)
 }
@@ -336,7 +338,7 @@ fn get_files_in_folder(ctx: &mut Ctx, args: Args) -> BoxFuture<'_, MethodResult>
         let start = int_arg(&args, "start", 0);
         let page_length = int_arg(&args, "page_length", 20);
         let fields = ["name", "file_name", "file_url", "is_folder", "modified"];
-        // `frappe.db.get_value("File", "Home/Attachments", fields, as_dict=1)` (tanpa izin).
+        // `frappe.db.get_value("File", "Home/Attachments", fields, as_dict=1)` (without permissions).
         let attachment_folder = {
             let args = ExecuteArgs::new()
                 .set("filters", json!({"name": "Home/Attachments"}))
@@ -356,7 +358,7 @@ fn get_files_in_folder(ctx: &mut Ctx, args: Args) -> BoxFuture<'_, MethodResult>
                 .unwrap_or(Json::Null)
         };
         // `frappe.get_list("File", {"folder": folder}, [fields], start=start, page_length=page_length + 1)`:
-        // posisional `fields`, `filters` (ditukar `DatabaseQuery.execute` karena dict).
+        // positional `fields`, `filters` (swapped by `DatabaseQuery.execute` because it is a dict).
         let mut kwargs = Map::new();
         kwargs.insert("fields".into(), json!({"folder": folder}));
         kwargs.insert("filters".into(), json!(fields));
@@ -372,7 +374,7 @@ fn get_files_in_folder(ctx: &mut Ctx, args: Args) -> BoxFuture<'_, MethodResult>
         }
         let n = usize::try_from(page_length.max(0)).unwrap_or(usize::MAX);
         let has_more = i64::try_from(files.len()).unwrap_or(i64::MAX) > page_length;
-        // `files[:page_length]` (slice Python: indeks negatif dihitung dari belakang).
+        // `files[:page_length]` (Python slice: a negative index counts from the end).
         let take = if page_length < 0 {
             files
                 .len()
@@ -418,7 +420,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn ekstensi_access_log() {
+    fn access_log_extensions() {
         assert_eq!(ext_without_dot("/private/files/a.txt"), "txt");
         assert_eq!(ext_without_dot("/private/files/a.tar.GZ"), "GZ");
         assert_eq!(ext_without_dot("/private/files/.hidden"), "");
@@ -435,7 +437,7 @@ mod tests {
     }
 
     #[test]
-    fn route_dan_method_terdaftar() {
+    fn routes_and_methods_registered() {
         let mut reg = Registry::new();
         register(&mut reg);
         assert!(reg.web_handler("/private/files/x.txt").is_some());
@@ -456,7 +458,7 @@ mod tests {
         );
     }
 
-    /// Ctx DB pribadi (`KARAT_TEST_SITES`, site `karat.localhost` dari snapshot) sebagai `user`.
+    /// Private DB Ctx (`KARAT_TEST_SITES`, site `karat.localhost` from the snapshot) as `user`.
     async fn db_ctx(user: &str) -> Option<Ctx> {
         let sites = std::env::var("KARAT_TEST_SITES").ok()?;
         let sites = karat_db::Sites::new(std::path::PathBuf::from(sites));
@@ -474,14 +476,14 @@ mod tests {
         Some(ctx)
     }
 
-    /// DEV-42 (keamanan, K-W3-1): `find_file_by_url` mencocokkan `file_url` lewat collation MariaDB tanpa
-    /// peka huruf seperti upstream, tetapi `exact` hanya benar bila File yang lolos izin punya `file_url` persis sama.
-    /// File sintetis di transaksi yang di-rollback: berkas privat `user_perm` dan varian hurufnya milik
-    /// `user_limited`.
+    /// DEV-42 (K-W3-1): `find_file_by_url` matches `file_url` through the case-insensitive MariaDB collation
+    /// like upstream, but `exact` is only true if the File that passes the permission check has exactly the same
+    /// `file_url`. Synthetic Files in a transaction that is rolled back: a private file of `user_perm` and its case
+    /// variant owned by `user_limited`.
     #[tokio::test]
-    async fn varian_huruf_file_url_tidak_membuka_berkas_user_lain_db() {
+    async fn file_url_case_variant_does_not_open_other_users_file_db() {
         let Some(mut ctx) = db_ctx("user_limited@example.com").await else {
-            eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+            eprintln!("KARAT_TEST_SITES is not set, skipped");
             return;
         };
         for (name, owner, url) in [
@@ -510,7 +512,7 @@ mod tests {
             .await
             .unwrap();
         }
-        // Upstream: File milik user_limited lolos izin untuk path berkas user_perm.
+        // Upstream: user_limited's File passes the permission check for the path of user_perm's file.
         let found = find_file_by_url(&mut ctx, "/private/files/s11-case.txt", None)
             .await
             .unwrap()
@@ -524,20 +526,23 @@ mod tests {
                 .as_deref(),
             Some("s11-case-limited")
         );
-        assert!(!found.exact, "berkas disk user lain tidak boleh disajikan");
-        // Path persis milik sendiri: disajikan.
+        assert!(
+            !found.exact,
+            "a disk file of another user must not be served"
+        );
+        // Exact path of one's own file: served.
         let own = find_file_by_url(&mut ctx, "/private/files/S11-CASE.txt", None)
             .await
             .unwrap()
             .unwrap();
         assert!(own.exact);
-        // Spasi akhir (PAD SPACE) cocok di DB tetapi tidak persis.
+        // Trailing space (PAD SPACE) matches in the DB but is not exact.
         let pad = find_file_by_url(&mut ctx, "/private/files/S11-CASE.txt ", None)
             .await
             .unwrap()
             .unwrap();
         assert!(!pad.exact);
-        // fid lain: tidak ada File yang lolos.
+        // Another fid: no File passes.
         assert!(
             find_file_by_url(
                 &mut ctx,

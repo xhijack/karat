@@ -1,17 +1,17 @@
-//! Satu pintu DDL (M5-D10 b): `frappe/database/database.py:Database.sql_ddl` (471-478) = `commit()` lalu DDL, tanpa
-//! commit eksplisit sesudahnya.
+//! The single door for DDL (M5-D10 b): `frappe/database/database.py:Database.sql_ddl` (471-478) = `commit()`, then the
+//! DDL, without an explicit commit afterwards.
 //!
-//! `Database.commit` (1224-1244): `before_rollback`/`after_rollback` di-reset, `before_commit.run()`, `COMMIT`,
-//! `begin()` (`START TRANSACTION`), `value_cache.clear()`, lalu `after_commit` dijalankan. Padanan Karat:
-//! [`karat_core::Tx::commit_and_chain`] (COMMIT, `value_cache` dikosongkan, antrean after-commit siap dan antrean
-//! after-rollback dibuang) lalu [`karat_core::Ctx::flush_after_commit`] (invalidasi, enqueue, realtime dijalankan saat
-//! commit itu; `Job` in-process tetap di akhir request, DEV-29). Karat tidak punya antrean `before_commit`.
+//! `Database.commit` (1224-1244): `before_rollback`/`after_rollback` are reset, `before_commit.run()`, `COMMIT`,
+//! `begin()` (`START TRANSACTION`), `value_cache.clear()`, then `after_commit` runs. Karat's counterpart:
+//! [`karat_core::Tx::commit_and_chain`] (COMMIT, `value_cache` is cleared, the after-commit queue is ready and the
+//! after-rollback queue is dropped), then [`karat_core::Ctx::flush_after_commit`] (invalidation, enqueue, realtime run
+//! at that commit; an in-process `Job` stays at the end of the request, DEV-29). Karat has no `before_commit` queue.
 //!
-//! DDL MariaDB meng-commit implisit transaksi yang terbuka. Upstream (mysqlclient `autocommit=False`) membuka
-//! transaksi implisit baru pada statement berikutnya; koneksi sqlx ber-`autocommit=1` dengan `BEGIN` eksplisit, jadi
-//! sesudah DDL (berhasil maupun gagal) `BEGIN` dikirim lagi di koneksi yang sama supaya statement sesudahnya tetap di
-//! dalam transaksi yang bisa di-rollback, seperti upstream. `BEGIN` itu bukan statement upstream, jadi tidak
-//! dihitung sebagai query dan tidak direkam [`karat_core::tx::TxEvent`]; DDL-nya direkam sebagai
+//! MariaDB DDL implicitly commits the open transaction. Upstream (mysqlclient `autocommit=False`) opens a new implicit
+//! transaction at the next statement; the sqlx connection has `autocommit=1` with an explicit `BEGIN`, so after the
+//! DDL (success or failure) `BEGIN` is sent again on the same connection so that later statements stay inside a
+//! transaction that can be rolled back, like upstream. That `BEGIN` is not an upstream statement, so it is not
+//! counted as a query and not recorded by [`karat_core::tx::TxEvent`]; the DDL is recorded as
 //! `TxEvent::Statement { write: true }`.
 
 use crate::DbError;
@@ -19,69 +19,106 @@ use karat_core::{Ctx, FrappeResult};
 use sqlx::Executor;
 use std::time::Instant;
 
-/// `frappe.db.sql_ddl(query)`: commit (dengan after-commit), lalu DDL di transaksi baru tanpa commit sesudahnya.
-/// Galat DDL menjadi exception mysqlclient (`From<DbError>`).
+/// `frappe.db.sql_ddl(query)`: commit (with after-commit), then the DDL in a new transaction without a commit
+/// afterwards. A DDL error becomes a mysqlclient exception (`From<DbError>`).
 pub async fn sql_ddl(ctx: &mut Ctx, sql: &str) -> FrappeResult<()> {
     sql_ddl_raw(ctx, sql).await.map_err(Into::into)
 }
 
-/// [`sql_ddl`] dengan galat DB mentah (nomor error MariaDB tetap terbaca untuk `run_alter`).
+/// [`sql_ddl`] for a query from an app: exactly one statement, because it is sent through the prepared protocol. With
+/// [`sql_ddl`], a write after a `;` runs between the DDL and the next `BEGIN`, so it is permanent at once; here MariaDB
+/// rejects the whole text (1064) before it runs anything.
+pub async fn sql_ddl_single(ctx: &mut Ctx, sql: &str) -> FrappeResult<()> {
+    run(ctx, sql, true).await.map_err(Into::into)
+}
+
+/// [`sql_ddl`] with the raw DB error (`run_alter` can still read the MariaDB error number).
 pub async fn sql_ddl_raw(ctx: &mut Ctx, sql: &str) -> Result<(), DbError> {
+    run(ctx, sql, false).await
+}
+
+async fn run(ctx: &mut Ctx, sql: &str, single: bool) -> Result<(), DbError> {
     ctx.db.commit_and_chain().await?;
     ctx.flush_after_commit().await;
     let started = Instant::now();
-    let res = ctx
-        .db
-        .conn()
-        .await?
-        .execute(sqlx::raw_sql(sqlx::AssertSqlSafe(sql.to_owned())))
-        .await;
+    let text = sqlx::AssertSqlSafe(sql.to_owned());
+    let conn = ctx.db.conn().await?;
+    let res = if single {
+        conn.execute(sqlx::query(text).persistent(false)).await
+    } else {
+        conn.execute(sqlx::raw_sql(text)).await
+    };
     ctx.db.record_query(sql, started.elapsed(), true);
     crate::counter::note_query();
-    // Transaksi implisit sesudah DDL (lihat dok modul).
+    // Implicit transaction after DDL (see the module docs).
     let reopen = ctx.db.conn().await?.execute(sqlx::raw_sql("BEGIN")).await;
     res?;
+    crate::touched::note(sql, &[]);
     reopen?;
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
-    //! Pemindai "tidak ada DDL di luar `sql_ddl`" (syarat selesai S12, plan bagian 3.2; M5-D10 b; G2B-2 review G2).
-    //! Padanan upstream: `frappe/database/database.py:Database.check_implicit_commit` (`IMPLICIT_COMMIT_QUERY_TYPES`
-    //! `start`/`alter`/`drop`/`create`/`begin`/`truncate`) yang menolak DDL di tengah transaksi bertulisan.
+    //! Scanner for "no DDL outside `sql_ddl`" (done criterion of S12, plan section 3.2; M5-D10 b; G2B-2 review G2).
+    //! Upstream counterpart: `frappe/database/database.py:Database.check_implicit_commit`
+    //! (`IMPLICIT_COMMIT_QUERY_TYPES` `start`/`alter`/`drop`/`create`/`begin`/`truncate`), which rejects DDL in the
+    //! middle of a transaction with writes.
     //!
-    //! Sumber Rust dileksikal per byte (kode, komentar `//`/`/* */` bersarang, literal string/char termasuk raw
-    //! `r#".."#` dan byte `b".."`), lalu setiap item ber-`#[cfg(test)]` dibuang sampai `;` atau kurung kurawal
-    //! penutupnya (penghitung kurung kurawal hanya di kode, bukan di string/char/komentar). Bentuk `#[cfg(test)]` yang
-    //! tidak dikenal menggagalkan uji (bukan dibuang diam-diam). Pola DDL dicocokkan atas teks kode + string di seluruh
-    //! berkas (DDL lintas baris, sambungan `\` di akhir baris, `\n` di dalam string, dan potongan `concat!` ikut
-    //! tertangkap). Baris (awal cocokan) yang memuat `sql_ddl(`/`sql_ddl_raw(` atau penanda komentar
-    //! [`MARKER`] (teks DDL yang disusun di baris lain lalu dijalankan lewat `sql_ddl`) diizinkan. Satu-satunya crate
-    //! yang dikecualikan: `karat-difftest` (harness: `reset-db`, klona pristine, bukan jalur request). `ALTER SCHEMA`
-    //! (sinonim `ALTER DATABASE`) tidak dipola karena bentrok dengan teks log upstream "Failed to alter schema using
-    //! query" (`mariadb/schema.py:run_alter`); `CREATE`/`DROP SCHEMA` tetap.
+    //! Rust sources are lexed per byte (code, nested `//`/`/* */` comments, string/char literals including raw
+    //! `r#".."#` and byte `b".."`), then every item with `#[cfg(test)]` is dropped up to its `;` or closing brace (the
+    //! brace counter only counts in code, not in strings/chars/comments). A shape of `#[cfg(test)]` that is not known
+    //! fails the test (it is not dropped silently). The DDL patterns are matched against the code + string text of the
+    //! whole file (DDL across lines, `\` continuations at the end of a line, `\n` inside strings, and `concat!` pieces
+    //! are caught too). A line (the start of the match) that contains `sql_ddl(`/`sql_ddl_raw(` or the comment marker
+    //! [`MARKER`] (DDL text assembled on another line and then run through `sql_ddl`) is allowed. The only crate that
+    //! is exempt: `karat-difftest` (harness: `reset-db`, pristine clone, not the request path). `ALTER SCHEMA` (a
+    //! synonym of `ALTER DATABASE`) has no pattern because it clashes with upstream's log text "Failed to alter schema
+    //! using query" (`mariadb/schema.py:run_alter`); `CREATE`/`DROP SCHEMA` stay.
     #![allow(clippy::unwrap_used, clippy::expect_used)]
     use std::path::{Path, PathBuf};
 
-    /// Penanda komentar di baris yang menyusun teks DDL untuk `sql_ddl`/`sql_ddl_raw` di baris lain.
-    const MARKER: &str = "ddl: lewat sql_ddl";
+    /// Comment marker on a line that assembles DDL text for a `sql_ddl`/`sql_ddl_raw` on another line.
+    const MARKER: &str = "ddl: via sql_ddl";
 
-    /// Berkas yang DDL-nya dikirim ke biner klien `mariadb` (stdin, `karat_cli::mariadb::run_sql`) sebagai root, di
-    /// luar `Tx` Karat dan pipeline request: `karat restore` (S21 M5; dicatat G3) dan `karat drop-site` (S22 M5,
-    /// `frappe/database/mariadb/setup_db.py:drop_user_and_database` di koneksi root). Padanan upstream juga tidak lewat
-    /// `Database.sql_ddl`: `frappe/database/mariadb/setup_db.py:setup_database` (`DbManager.create_user`,
-    /// `drop_database`, `create_database`, `grant_all_privileges` di koneksi root) dan `install_db` ->
+    /// Files whose DDL runs on their own connection outside Karat's `Tx` and the request pipeline. `karat restore` (S21
+    /// M5; recorded in G3) and `karat drop-site` (S22 M5, `frappe/database/mariadb/setup_db.py:drop_user_and_database`)
+    /// send it to the stdin of the `mariadb` client binary (`karat_cli::mariadb::run_sql`). `karat_db::manager` (S7a
+    /// M6, `karat new-site`) uses a native sqlx connection of its own, as root or as the DB user of a site that has no
+    /// tables yet. The upstream counterparts do not go through `Database.sql_ddl` either:
+    /// `frappe/database/mariadb/setup_db.py:setup_database` (`DbManager.create_user`, `drop_database`,
+    /// `create_database`, `grant_all_privileges` on the root connection) and `install_db` ->
     /// `frappe/database/mariadb/database.py:create_auth_table`, `create_global_search_table`,
-    /// `create_user_settings_table`. Berkas ini tidak dipindai, tetapi tidak boleh menjalankan SQL tulis atau DDL lewat
-    /// `Tx` Karat (dicek [`tidak_ada_ddl_di_luar_sql_ddl`]: tanpa `karat_db::sql`, `karat_db::execute`, `sql_ddl`).
-    const CLIENT_DDL_FILES: [&str; 2] = [
+    /// `create_user_settings_table`. These files are not scanned, but they must not run SQL through Karat's `Tx`
+    /// ([`TX_CALLS`], checked by [`no_ddl_outside_sql_ddl`]).
+    const CLIENT_DDL_FILES: [&str; 3] = [
         "karat-cli/src/restore.rs",
         "karat-cli/src/admin/drop_site.rs",
+        "karat-db/src/manager.rs",
     ];
 
-    /// Pemisah antarkata DDL: spasi/baris baru, escape `\n`/`\r`/`\t` di dalam string, sambungan `\` di akhir baris,
-    /// dan batas potongan string `"..", ".."` (`concat!`).
+    /// SQL calls through `Tx` that are forbidden in [`CLIENT_DDL_FILES`], including their form from inside this crate.
+    const TX_CALLS: [&str; 7] = [
+        "karat_db::sql(",
+        "karat_db::execute(",
+        "crate::sql(",
+        "crate::execute(",
+        "super::sql(",
+        "super::execute(",
+        "sql_ddl",
+    ];
+
+    /// The [`TX_CALLS`] that the production code of `src` uses.
+    fn tx_calls(src: &str) -> Result<Vec<&'static str>, String> {
+        let text = production_text(src)?;
+        Ok(TX_CALLS
+            .into_iter()
+            .filter(|call| text.contains(call))
+            .collect())
+    }
+
+    /// Separator between DDL words: spaces/newlines, the escapes `\n`/`\r`/`\t` inside a string, a `\` continuation at
+    /// the end of a line, and the boundary between string pieces `"..", ".."` (`concat!`).
     const SEP: &str = r#"(?:\s|\\[nrt]|\\|"\s*,\s*")+"#;
 
     fn ddl_pattern() -> regex::Regex {
@@ -118,7 +155,7 @@ mod tests {
         b.is_ascii_alphanumeric() || b == b'_'
     }
 
-    /// Panjang raw string yang mulai di `i` (`r"`, `r#"`, `br#"`, `cr"`), atau None.
+    /// Length of the raw string that starts at `i` (`r"`, `r#"`, `br#"`, `cr"`), or None.
     fn raw_string_len(b: &[u8], i: usize) -> Option<usize> {
         if i > 0 && is_ident(b[i - 1]) {
             return None;
@@ -153,7 +190,7 @@ mod tests {
         Some(b.len() - i)
     }
 
-    /// Kelas setiap byte `src`.
+    /// Class of every byte of `src`.
     fn classify(src: &str) -> Vec<Class> {
         let b = src.as_bytes();
         let mut out = vec![Class::Code; b.len()];
@@ -197,7 +234,7 @@ mod tests {
                 mark(&mut out, i, j + 1, Class::Str);
                 i = j + 1;
             } else if b[i] == b'\'' {
-                // Literal char (`'a'`, `'\''`, `'{'`, `'é'`) atau lifetime/label (`'a`, `'static`).
+                // Char literal (`'a'`, `'\''`, `'{'`, `'é'`) or lifetime/label (`'a`, `'static`).
                 let end = if b.get(i + 1) == Some(&b'\\') {
                     b[i + 2..]
                         .iter()
@@ -221,7 +258,7 @@ mod tests {
         out
     }
 
-    /// Awal item yang boleh diberi `#[cfg(test)]` (sesudah atribut lain dan spasi).
+    /// Start of an item that may have `#[cfg(test)]` (after other attributes and spaces).
     const ITEM_HEADS: [&str; 16] = [
         "mod ",
         "fn ",
@@ -241,8 +278,8 @@ mod tests {
         "macro_rules!",
     ];
 
-    /// Teks pindaian: kode dan string apa adanya; komentar dan item ber-`#[cfg(test)]` diganti spasi (baris baru
-    /// dipertahankan supaya nomor baris tetap). Galat untuk bentuk `#[cfg(test)]` yang tidak dikenal.
+    /// Scan text: code and strings as they are; comments and items with `#[cfg(test)]` are replaced by spaces (newlines
+    /// are kept so that line numbers stay the same). An error for a shape of `#[cfg(test)]` that is not known.
     fn production_text(src: &str) -> Result<String, String> {
         let b = src.as_bytes();
         let class = classify(src);
@@ -261,7 +298,7 @@ mod tests {
                 i = start + attr.len();
                 continue;
             }
-            // Lewati spasi, komentar, dan atribut lain sampai kepala item.
+            // Skip spaces, comments, and other attributes up to the head of the item.
             let mut j = start + attr.len();
             loop {
                 while j < b.len() && (b[j].is_ascii_whitespace() || class[j] == Class::Comment) {
@@ -292,11 +329,9 @@ mod tests {
             if !ITEM_HEADS.iter().any(|h| src[j..].starts_with(h)) {
                 let line = src[..start].matches('\n').count() + 1;
                 let head: String = src[j..].chars().take(40).collect();
-                return Err(format!(
-                    "baris {line}: bentuk #[cfg(test)] tidak dikenal: {head:?}"
-                ));
+                return Err(format!("line {line}: unknown #[cfg(test)] form: {head:?}"));
             }
-            // Ujung item: `;` atau kurung kurawal penutup pada kedalaman () [] nol, hanya di kode.
+            // End of the item: `;` or the closing brace at () [] depth zero, only in code.
             let (mut paren, mut end) = (0i32, None);
             while j < b.len() {
                 if class[j] == Class::Code {
@@ -334,7 +369,7 @@ mod tests {
             }
             let Some(end) = end else {
                 let line = src[..start].matches('\n').count() + 1;
-                return Err(format!("baris {line}: item #[cfg(test)] tanpa ujung"));
+                return Err(format!("line {line}: #[cfg(test)] item without an end"));
             };
             let end = end.min(b.len());
             for x in &mut blank[start..end] {
@@ -342,8 +377,8 @@ mod tests {
             }
             i = end;
         }
-        // Satu byte sumber = satu karakter ASCII (byte non-ASCII tidak pernah bagian pola), jadi offset dan nomor baris
-        // tetap sama dengan sumber.
+        // One source byte = one ASCII character (non-ASCII bytes are never part of a pattern), so offsets and line
+        // numbers stay the same as in the source.
         Ok(b.iter()
             .zip(&blank)
             .map(|(&c, &bl)| match c {
@@ -354,7 +389,7 @@ mod tests {
             .collect())
     }
 
-    /// Cocokan DDL di kode produksi `src` (berkas `rel`) yang tidak lewat `sql_ddl`.
+    /// DDL matches in the production code of `src` (file `rel`) that do not go through `sql_ddl`.
     fn scan(rel: &str, src: &str, pat: &regex::Regex) -> Result<Vec<String>, String> {
         let text = production_text(src).map_err(|e| format!("{rel}: {e}"))?;
         let lines: Vec<&str> = src.lines().collect();
@@ -381,10 +416,11 @@ mod tests {
         }
     }
 
-    /// Syarat selesai S12 (plan bagian 3.2, M5-D10 b): tidak ada DDL di kode produksi `crates/*/src/**/*.rs` di luar
-    /// `sql_ddl`, termasuk kode sesudah `#[cfg(test)]` pertama dan modul `karat_db::schema` (lihat dok modul).
+    /// Done criterion of S12 (plan section 3.2, M5-D10 b): no DDL in the production code `crates/*/src/**/*.rs` outside
+    /// `sql_ddl`, including code after the first `#[cfg(test)]` and the `karat_db::schema` module (see the module
+    /// docs).
     #[test]
-    fn tidak_ada_ddl_di_luar_sql_ddl() {
+    fn no_ddl_outside_sql_ddl() {
         let pat = ddl_pattern();
         let crates = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
         let mut files = Vec::new();
@@ -396,11 +432,7 @@ mod tests {
             }
             rs_files(&dir.join("src"), &mut files);
         }
-        assert!(
-            files.len() > 100,
-            "pemindai menemukan {} berkas",
-            files.len()
-        );
+        assert!(files.len() > 100, "the scanner found {} files", files.len());
         let mut hits = Vec::new();
         let mut errors = Vec::new();
         for f in files {
@@ -411,13 +443,10 @@ mod tests {
                 .into_owned();
             let src = std::fs::read_to_string(&f).unwrap();
             if CLIENT_DDL_FILES.contains(&rel.as_str()) {
-                let text = production_text(&src).unwrap();
-                for bad in ["karat_db::sql(", "karat_db::execute(", "sql_ddl"] {
-                    if text.contains(bad) {
-                        hits.push(format!(
-                            "{rel}: berkas DDL klien mariadb memakai {bad} (Tx Karat)"
-                        ));
-                    }
+                for bad in tx_calls(&src).unwrap() {
+                    hits.push(format!(
+                        "{rel}: DDL file with its own connection uses {bad} (Karat Tx)"
+                    ));
                 }
                 continue;
             }
@@ -426,13 +455,34 @@ mod tests {
                 Err(e) => errors.push(e),
             }
         }
-        assert!(errors.is_empty(), "pemindai gagal:\n{}", errors.join("\n"));
-        assert!(hits.is_empty(), "DDL di luar sql_ddl:\n{}", hits.join("\n"));
+        assert!(
+            errors.is_empty(),
+            "the scanner failed:\n{}",
+            errors.join("\n")
+        );
+        assert!(hits.is_empty(), "DDL outside sql_ddl:\n{}", hits.join("\n"));
     }
 
-    /// Uji negatif (G2B-2): pola menangkap bentuk DDL yang dulu lolos, dan kata biasa tidak tertangkap.
+    /// Negative test of [`TX_CALLS`]: every form is caught in production code, not in comments or test modules.
     #[test]
-    fn pola_ddl_menangkap() {
+    fn tx_calls_in_client_files() {
+        for call in TX_CALLS {
+            let src = format!("fn f() {{ {call}tx, \"SELECT 1\", &[]); }}\n");
+            assert_eq!(tx_calls(&src).unwrap(), [call], "{src}");
+            assert!(
+                tx_calls(&format!("// {call}\nfn f() {{}}\n"))
+                    .unwrap()
+                    .is_empty()
+            );
+            let test = format!("#[cfg(test)]\nmod tests {{ fn f() {{ {call} }} }}\n");
+            assert!(tx_calls(&test).unwrap().is_empty(), "{test}");
+        }
+    }
+
+    /// Negative test (G2B-2): the patterns catch the DDL forms that used to get through, and ordinary words are not
+    /// caught.
+    #[test]
+    fn ddl_pattern_catches() {
         let pat = ddl_pattern();
         for line in [
             r#"sql(tx, "ALTER TABLE `tabX` ADD COLUMN `y` int")"#,
@@ -472,17 +522,17 @@ mod tests {
         }
     }
 
-    /// Uji negatif (G2B-2): kode produksi sesudah item `#[cfg(test)]` tetap dipindai; isi item uji, komentar, dan
-    /// baris lewat `sql_ddl`/penanda tidak dilaporkan; kurung kurawal di string/char/komentar tidak mengacaukan
-    /// penghitung.
+    /// Negative test (G2B-2): production code after a `#[cfg(test)]` item is still scanned; the content of test items,
+    /// comments, and lines through `sql_ddl`/the marker are not reported; braces in strings/chars/comments do not
+    /// confuse the counter.
     #[test]
-    fn pemindai_melihat_kode_sesudah_cfg_test() {
+    fn scanner_sees_code_after_cfg_test() {
         let pat = ddl_pattern();
         let src = r####"
 pub fn a() { sql("ALTER TABLE `tabA` ADD `x` int"); }
-// ALTER TABLE di komentar
-/// DROP TABLE di dok
-/* CREATE TABLE di /* blok bersarang */ komentar */
+// ALTER TABLE in a comment
+/// DROP TABLE in a doc
+/* CREATE TABLE in /* a nested block */ comment */
 #[cfg(test)]
 mod tests {
     fn t() { let s = "}"; let c = '}'; let r = r#"}"#; sql("ALTER TABLE uji"); }
@@ -500,7 +550,7 @@ fn d() {
     let q = "ALTER
         TABLE t";
     sql_ddl(ctx, "truncate `tabError Log`");
-    let parts = format!("DROP INDEX `{}`", k); // ddl: lewat sql_ddl
+    let parts = format!("DROP INDEX `{}`", k); // ddl: via sql_ddl
     let e = "x\"y"; let f = r#"OPTIMIZE TABLE t"#;
     s.truncate(5);
 }
@@ -517,10 +567,6 @@ fn e() { sql("alter online table t add b int"); }
         assert_eq!(lines, [2, 13, 16, 20, 24, 30], "{hits:#?}");
 
         let unknown = "#[cfg(test)]\nSome(x) => 1,\nfn f() {}";
-        assert!(
-            scan("y.rs", unknown, &pat)
-                .unwrap_err()
-                .contains("tidak dikenal")
-        );
+        assert!(scan("y.rs", unknown, &pat).unwrap_err().contains("unknown"));
     }
 }

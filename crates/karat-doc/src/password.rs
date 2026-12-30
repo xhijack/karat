@@ -1,25 +1,26 @@
-//! `Document.get_password` dan `Document.is_dummy_password` (FR-AUTH-6 dekripsi, M5 S8;
+//! `Document.get_password` and `Document.is_dummy_password` (FR-AUTH-6 decryption, M5 S8;
 //! `frappe/model/document.py` 3497-3506, `docs/m5/auth.md` 2.2).
 //!
-//! Penyimpanan field Password (`_save_passwords`, termasuk `flags.ignore_save_passwords`) ada di
-//! `crate::validate::save_passwords`; modul ini hanya sisi baca.
+//! Storing Password fields (`_save_passwords`, including `flags.ignore_save_passwords`) is in
+//! `crate::validate::save_passwords`; this module is only the read side.
 
 use crate::pyval;
 use karat_auth::crypto::{self, Decrypted};
 use karat_core::{Ctx, Document, ExcType, FrappeError, FrappeResult, Value};
 
-/// `Document.is_dummy_password(pwd)`: `"".join(set(pwd)) == "*"` untuk teks (`""` bukan dummy: `set("")` kosong).
+/// `Document.is_dummy_password(pwd)`: `"".join(set(pwd)) == "*"` for text (`""` is not a dummy: `set("")` is empty).
 pub fn is_dummy_password(pwd: &str) -> bool {
     !pwd.is_empty() && pwd.chars().all(|c| c == '*')
 }
 
-/// `Document.get_password(fieldname="password", raise_exception=True)`: bila nilai kolom truthy dan bukan dummy,
-/// **nilai kolom itu** dikembalikan apa adanya (field bukan Password pun terbaca, seperti upstream); selain itu
-/// `get_decrypted_password(doctype, name, fieldname, raise_exception)`.
+/// `Document.get_password(fieldname="password", raise_exception=True)`: when the column value is truthy and not a
+/// dummy, **that column value** is returned as is (even a field that is not a Password is readable, as upstream);
+/// otherwise `get_decrypted_password(doctype, name, fieldname, raise_exception)`.
 ///
-/// Nilai kolom truthy yang bukan teks: `set(pwd)` gagal `TypeError` (`'int' object is not iterable`) seperti upstream.
-/// Dengan `raise_exception=false`, baris yang tidak ada dan `InvalidToken` menjadi `None` (pesan `InvalidToken` tetap
-/// di `message_log`); key yang bukan format Fernet tetap `ValueError` (upstream hanya menangkap `ValidationError`).
+/// A truthy column value that is not text: `set(pwd)` fails with `TypeError` (`'int' object is not iterable`) as
+/// upstream. With `raise_exception=false`, a missing row and `InvalidToken` become `None` (the `InvalidToken` message
+/// stays in `message_log`); a key that is not in Fernet format is still a `ValueError` (upstream only catches
+/// `ValidationError`).
 pub async fn get_password(
     ctx: &mut Ctx,
     doc: &Document,
@@ -61,7 +62,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn dummy_password_seperti_set_python() {
+    fn dummy_password_like_python_set() {
         assert!(is_dummy_password("*"));
         assert!(is_dummy_password("*********"));
         assert!(!is_dummy_password(""));
@@ -99,7 +100,7 @@ mod tests {
             crate::get_doc(ctx, "KT Types", name, false)
                 .await
                 .unwrap()
-                .expect("dokumen ada")
+                .expect("the document exists")
                 .doc
         }
 
@@ -114,13 +115,13 @@ mod tests {
             rows[0].get("n").and_then(Value::as_i64).unwrap()
         }
 
-        /// Bentuk oracle `docs/m5/auth.md` 3.1 (`get_password` KT Types `ktt-001`/`ktt-002`/`title`/`nofield`), tanpa
-        /// `raise_exception`, dan `ignore_save_passwords` (`True` dan daftar) saat insert. Semua di dalam transaksi
-        /// yang di-rollback.
+        /// Oracle shapes of `docs/m5/auth.md` 3.1 (`get_password` of KT Types `ktt-001`/`ktt-002`/`title`/`nofield`),
+        /// without `raise_exception`, and `ignore_save_passwords` (`True` and a list) on insert. All inside a
+        /// transaction that is rolled back.
         #[tokio::test]
-        async fn get_password_dan_ignore_save_passwords() {
+        async fn get_password_and_ignore_save_passwords() {
             let Some(mut ctx) = ctx().await else {
-                eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+                eprintln!("KARAT_TEST_SITES is not set, skipped");
                 return;
             };
             let d1 = loaded(&mut ctx, "ktt-001").await;
@@ -151,8 +152,8 @@ mod tests {
                 e.message,
                 "Password not found for KT Types ktt-002 password"
             );
-            // Nilai truthy bukan teks: TypeError (`set(pwd)`).
-            // count 0 falsy -> jalur dekripsi (tanpa baris `__Auth`).
+            // A truthy value that is not text: TypeError (`set(pwd)`).
+            // count 0 is falsy -> decryption path (no `__Auth` row).
             let e = get_password(&mut ctx, &d1, "count", true)
                 .await
                 .err()
@@ -167,8 +168,9 @@ mod tests {
             assert_eq!(e.exc, ExcType::TypeError);
             assert_eq!(e.message, "'int' object is not iterable");
 
-            // `ignore_save_passwords`: True = tidak ada field yang disimpan; daftar = field itu dilewati (nilai kolom
-            // tetap teks asli, `__Auth` tidak ditulis). Bawaan: Fernet ke `__Auth`, kolom bintang.
+            // `ignore_save_passwords`: True = no field is stored; a list = those fields are skipped (the column value
+            // stays the original text, `__Auth` is not written). Default: Fernet into `__Auth`, asterisks in the
+            // column.
             for (case, flag) in [
                 ("all", crate::flags::IgnoreSavePasswords::All),
                 (
@@ -210,12 +212,12 @@ mod tests {
                 assert_eq!(
                     get_password(&mut ctx, &d, "password", true).await.unwrap(),
                     Some("Rahasia#9".into()),
-                    "{case}: kolom teks atau dekripsi"
+                    "{case}: text column or decryption"
                 );
             }
 
-            // `InvalidToken` (padanan fixture v5 `kt5-badtoken`): token dari key Fernet lain -> 417 pesan panjang;
-            // tanpa `raise_exception` -> None dengan pesan tetap di `message_log`.
+            // `InvalidToken` (the equivalent of fixture v5 `kt5-badtoken`): a token from another Fernet key -> 417 with
+            // the long message; without `raise_exception` -> None with the message still in `message_log`.
             let other_key = "a2FyYXQtZml4dHVyZS12NS1vdGhlci1mZXJuZXRrZXk=";
             let token =
                 karat_auth::crypto::fernet_encrypt(b"rahasia", other_key, 1_764_633_600).unwrap();
@@ -248,7 +250,7 @@ mod tests {
             assert_eq!(
                 ctx.message_log.len(),
                 1,
-                "pesan InvalidToken tetap di message_log"
+                "the InvalidToken message stays in message_log"
             );
             ctx.db.rollback_and_chain().await.unwrap();
         }

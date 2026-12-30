@@ -1,0 +1,101 @@
+# FR-DESK-13 (S14, M6): `www/printview.py:get_html_and_style` for the standard format: all fieldtypes (KT Types), child
+# tables (KT Parent), Single, letterhead, print style, page size from `settings`, and a document from a client dict.
+# Read only: this method does not write an Access Log.
+name: read/print/standard
+as: Administrator
+milestone: M6
+headers:
+  Accept: application/json
+steps:
+  - name: KT Types zero and empty numbers
+    request: { method: GET, path: /api/method/frappe.www.printview.get_html_and_style, query: { doc: KT Types, name: ktt-001 } }
+    expect_same: [status, body]
+  - name: KT Types full
+    request: { method: GET, path: /api/method/frappe.www.printview.get_html_and_style, query: { doc: KT Types, name: ktt-002 } }
+    expect_same: [status, body]
+  - name: KT Types Link title, email, negative value
+    request: { method: GET, path: /api/method/frappe.www.printview.get_html_and_style, query: { doc: KT Types, name: ktt-003, no_letterhead: "0" } }
+    expect_same: [status, body]
+  - name: KT Types large numbers
+    request: { method: GET, path: /api/method/frappe.www.printview.get_html_and_style, query: { doc: KT Types, name: ktt-005 } }
+    expect_same: [status, body]
+  - name: KT Types with Table MultiSelect
+    request: { method: GET, path: /api/method/frappe.www.printview.get_html_and_style, query: { doc: KT Types, name: ktt-056 } }
+    expect_same: [status, body]
+  - name: child table with letterhead
+    request: { method: GET, path: /api/method/frappe.www.printview.get_html_and_style, query: { doc: KT Parent, name: KTP-00005, letterhead: kt4-letter-head, no_letterhead: "0" } }
+    expect_same: [status, body]
+  - name: letterhead turned off by no_letterhead, trigger_print
+    request: { method: GET, path: /api/method/frappe.www.printview.get_html_and_style, query: { doc: KT Parent, name: KTP-00004, letterhead: kt4-letter-head, no_letterhead: "1", trigger_print: "1" } }
+    expect_same: [status, body]
+  - name: letterhead does not exist, print format does not exist
+    request: { method: GET, path: /api/method/frappe.www.printview.get_html_and_style, query: { doc: KT Simple, name: kt-m2-003, letterhead: tidak-ada, print_format: Tidak Ada } }
+    expect_same: [status, body]
+  - name: standard format by name, style Classic
+    request: { method: GET, path: /api/method/frappe.www.printview.get_html_and_style, query: { doc: KT Simple, name: kt-m2-001, print_format: Standard, style: Classic } }
+    expect_same: [status, body]
+  - name: style does not exist, Landscape
+    request: { method: GET, path: /api/method/frappe.www.printview.get_html_and_style, query: { doc: KT Simple, name: kt-m2-002, style: Tidak Ada, settings: '{"page_orientation": "Landscape"}' } }
+    expect_same: [status, body]
+  - name: size A5 and font
+    request: { method: GET, path: /api/method/frappe.www.printview.get_html_and_style, query: { doc: KT Simple, name: kt-m2-002, settings: '{"pdf_page_size": "A5", "print_font": "Open Sans"}' } }
+    expect_same: [status, body]
+  - name: size Custom
+    request: { method: GET, path: /api/method/frappe.www.printview.get_html_and_style, query: { doc: KT Simple, name: kt-m2-002, settings: '{"pdf_page_size": "Custom", "pdf_page_width": "80.5", "pdf_page_height": 200, "page_orientation": "Landscape"}' } }
+    expect_same: [status, body]
+  - name: settings outside the list dropped from the style
+    request: { method: GET, path: /api/method/frappe.www.printview.get_html_and_style, query: { doc: KT Simple, name: kt-m2-002, settings: '{"pdf_page_size": "A5000", "page_orientation": "Miring", "print_font": "x;}"}' } }
+    expect_same: [status, body]
+  - name: submittable draft and amended
+    request: { method: GET, path: /api/method/frappe.www.printview.get_html_and_style, query: { doc: KT Submittable, name: KTS-00007-1 } }
+    expect_same: [status, body]
+  - name: submittable submitted
+    request: { method: GET, path: /api/method/frappe.www.printview.get_html_and_style, query: { doc: KT Submittable, name: KTS-00004 } }
+    expect_same: [status, body]
+  - name: Single
+    request: { method: GET, path: /api/method/frappe.www.printview.get_html_and_style, query: { doc: KT Single, name: KT Single } }
+    expect_same: [status, body]
+  - name: core DocType
+    request: { method: GET, path: /api/method/frappe.www.printview.get_html_and_style, query: { doc: ToDo, name: kt4-todo-1 } }
+    expect_same: [status, body]
+  - name: unsaved dict document, text values
+    request:
+      method: POST
+      path: /api/method/frappe.www.printview.get_html_and_style
+      json:
+        doc: '{"doctype": "KT Types", "name": "new-kt-types-1", "__islocal": 1, "title": "Baru <b>x</b>", "count": "12", "ratio": "1234.5", "amount": "-7.255", "pct": 3, "flag": "1", "posting_date": "2026-02-03", "posting_dt": "2026-02-03 04:05:06", "start_time": "7:08:09", "duration": 3725, "summary": "a\nb", "text_editor": "<!-- markdown -->teks biasa"}'
+    expect_same: [status, body]
+  - name: dict document with child rows and page_break
+    request:
+      method: POST
+      path: /api/method/frappe.www.printview.get_html_and_style
+      json:
+        doc: { doctype: KT Parent, name: new-kt-parent-1, title: Halaman, items: [ { doctype: KT Child, idx: 1, item: satu, qty: "2", rate: 3.5 }, { doctype: KT Child, idx: 2, item: "<i>dua</i>", qty: 1, rate: 0, page_break: 1 }, { doctype: KT Child, idx: 3, item: tiga } ], total: 7 }
+    expect_same: [status, body]
+  - name: Note runs before_print
+    request:
+      method: POST
+      path: /api/method/frappe.www.printview.get_html_and_style
+      json: { doc: { doctype: Note, name: Catatan, title: Judul Note, public: 1, content: "<p>isi</p>" } }
+    expect_same: [status, body]
+  - name: document does not exist
+    request: { method: GET, path: /api/method/frappe.www.printview.get_html_and_style, query: { doc: KT Simple, name: tidak-ada } }
+    expect_same: [status, error_shape, body]
+  - name: DocType does not exist
+    request: { method: GET, path: /api/method/frappe.www.printview.get_html_and_style, query: { doc: Tidak Ada, name: x } }
+    expect_same: [status, error_shape]
+  - name: without doc
+    request: { method: GET, path: /api/method/frappe.www.printview.get_html_and_style }
+    expect_same: [status, error_shape, body]
+  - name: doc is not JSON without name
+    request: { method: GET, path: /api/method/frappe.www.printview.get_html_and_style, query: { doc: KT Simple } }
+    expect_same: [status, error_shape, body]
+  - name: available print styles
+    request: { method: GET, path: /api/method/frappe.printing.page.print.print.get_print_styles }
+    expect_same: [status, body]
+  - name: print settings per DocType empty
+    request: { method: GET, path: /api/method/frappe.printing.page.print.print.get_print_settings_to_show, query: { doctype: KT Simple, docname: kt-m2-001 } }
+    expect_same: [status, body]
+  - name: print server
+    request: { method: GET, path: /api/method/frappe.printing.doctype.print_settings.print_settings.is_print_server_enabled }
+    expect_same: [status, body]

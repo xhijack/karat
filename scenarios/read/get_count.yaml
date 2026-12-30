@@ -1,5 +1,5 @@
-# frappe.desk.reportview.get_count (reportview §2.10, §3.4). Hitungan yang terpotong tepat di
-# limit memberi Cache-Control private (V4 di gaps §3.2).
+# frappe.desk.reportview.get_count (reportview §2.10, §3.4). A count that is cut off exactly at the
+# limit gives Cache-Control private (V4 in gaps §3.2).
 name: read/get_count
 as: Administrator
 headers:
@@ -20,7 +20,7 @@ steps:
         limit: "1001"
     expect_same: [status, headers.content-type, headers.cache-control, body, raw]
 
-  - name: seed, count sama dengan limit
+  - name: seed, count equal to the limit
     request:
       method: GET
       path: /api/method/frappe.desk.reportview.get_count

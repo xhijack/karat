@@ -1,14 +1,16 @@
-# Aset statis /assets/** (www §2.13, §3.6, §7.5): di oracle dilayani nginx (location /assets, try_files $uri
-# =404), di Karat oleh karat_http::nginx/static_files dari KARAT_ASSETS (salinan dengan mtime sama).
-# MIME mime.types nginx, ETag "<mtime hex>-<size hex>", Last-Modified, Accept-Ranges, tanpa Cache-Control dan
-# cookie, 304 If-None-Match/If-Modified-Since (exact), Range 206/416 (audio preload Desk), 404/405 halaman
-# nginx, header keamanan nginx. Tanpa Accept-Encoding (gzip nginx tidak ditiru, DEV-10).
+# Static assets /assets/** (www §2.13, §3.6, §7.5): in the oracle served by nginx (location /assets, try_files $uri
+# =404), in Karat by karat_http::nginx/static_files from KARAT_ASSETS (a copy with the same mtime).
+# MIME of nginx mime.types, ETag "<mtime hex>-<size hex>", Last-Modified, Accept-Ranges, no Cache-Control and no
+# cookie, 304 If-None-Match/If-Modified-Since (exact), Range 206/416 (Desk audio preload), 404/405 nginx
+# pages, nginx security headers. Only the gzip step sends Accept-Encoding: files from KARAT_ASSETS are not compressed
+# (DEV-10), so that step differs; the embedded bundle (feature desk-bundle) answers the same as nginx (DEV-64), which
+# scenarios-bundle/www/assets_gzip.yaml checks without a `deviation`.
 name: www/assets
 steps:
   - name: svg
     request:
       method: GET
-      path: /assets/frappe/images/frappe-favicon.svg
+      path: /assets/frappe/images/web.svg
       query: { v: "1796609268.0" }
     expect_same: [status, raw, headers.content-type, headers.content-length, headers.etag, headers.last-modified, headers.accept-ranges, headers.cache-control, headers.set-cookie, headers.x-frame-options, headers.strict-transport-security, headers.x-content-type-options, headers.x-xss-protection, headers.referrer-policy]
 
@@ -17,6 +19,14 @@ steps:
       method: HEAD
       path: /assets/frappe/dist/js/desk.bundle.IXLOD7NR.js
     expect_same: [status, headers.content-type, headers.content-length, headers.etag, headers.last-modified, headers.accept-ranges]
+
+  - name: bundle js, Accept-Encoding gzip
+    request:
+      method: GET
+      path: /assets/frappe/dist/js/desk.bundle.IXLOD7NR.js
+      headers: { Accept-Encoding: gzip }
+    expect_same: [status, headers.content-type, headers.content-encoding, headers.content-length, headers.etag, headers.vary, headers.last-modified, headers.accept-ranges]
+    deviation: DEV-10
 
   - name: css (HEAD)
     request:
@@ -31,14 +41,14 @@ steps:
       headers: { Range: "bytes=0-" }
     expect_same: [status, headers.content-type, headers.content-length, headers.content-range, headers.etag, headers.accept-ranges]
 
-  - name: Range sebagian dan sufiks
+  - name: partial and suffix Range
     request:
       method: GET
       path: /assets/frappe/sounds/email.mp3
       headers: { Range: "bytes=-100" }
     expect_same: [status, headers.content-length, headers.content-range]
 
-  - name: Range tidak terpenuhi
+  - name: Range not satisfiable
     request:
       method: GET
       path: /assets/frappe/sounds/email.mp3
@@ -52,20 +62,20 @@ steps:
       headers: { If-None-Match: '"6b161152-260f"' }
     expect_same: [status, raw, headers.etag, headers.last-modified, headers.content-type, headers.accept-ranges]
 
-  - name: If-Modified-Since lebih baru tetap 200 (exact)
+  - name: newer If-Modified-Since is still 200 (exact)
     request:
       method: HEAD
       path: /assets/frappe/sounds/email.mp3
       headers: { If-Modified-Since: "Mon, 07 Dec 2026 01:52:19 GMT" }
     expect_same: [status]
 
-  - name: file tidak ada 404
+  - name: missing file 404
     request:
       method: GET
       path: /assets/frappe/nope.js
     expect_same: [status, raw, headers.content-type, headers.set-cookie]
 
-  - name: direktori 404
+  - name: directory 404
     request:
       method: GET
       path: /assets/frappe/

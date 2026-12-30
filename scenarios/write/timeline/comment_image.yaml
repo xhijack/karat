@@ -1,12 +1,13 @@
-# Gambar data URL di komentar (FR-DESK-7, M5 S19, M5-D13; frappe/desk/form/utils.py add_comment/update_comment ->
-# frappe/core/doctype/file/utils.py extract_images_from_html 255-312 (`is_private=True`: File privat terlampir ke
-# dokumen rujukan, `src` diganti File.unique_url, base64 rusak -> `#broken-image` "Image: Corrupted Data Stream",
-# data URL tanpa isi dibiarkan), File.after_insert -> Comment `Attachment` di dokumen rujukan; utils/file_manager.py
-# safe_b64decode; timeline.md 7.2). Nama berkas lewat `filename=` di header data URL supaya deterministik (tanpa itu
-# get_random_filename acak). KT Simple e2e- milik Administrator: PNG 1x1 Administrator, isi sama dengan nama lain
-# (content_hash sama: file_url berkas pertama), user_limited lewat update_comment komentarnya sendiri, base64 rusak, data
-# URL kosong. Isi berkas berbeda per sisi self-check (`${uniq}`), jadi content_hash dan sha256 berkas tidak dibandingkan;
-# fs_check hanya memastikan tidak ada salinan publik. Dokumen dihapus di akhir (File terlampir dan Comment ikut terhapus).
+# Data URL images in comments (FR-DESK-7, M5 S19, M5-D13; frappe/desk/form/utils.py add_comment/update_comment ->
+# frappe/core/doctype/file/utils.py extract_images_from_html 255-312 (`is_private=True`: a private File attached to the
+# reference document, `src` is replaced by File.unique_url, broken base64 -> `#broken-image` "Image: Corrupted Data
+# Stream", a data URL without contents is left alone), File.after_insert -> Comment `Attachment` on the reference
+# document; utils/file_manager.py safe_b64decode; timeline.md 7.2). The file name comes from `filename=` in the data URL
+# header so that it is deterministic (without it get_random_filename is random). A KT Simple e2e- owned by
+# Administrator: 1x1 PNG by Administrator, the same contents with another name (same content_hash: file_url of the first
+# file), user_limited through update_comment of their own comment, broken base64, an empty data URL. The file contents
+# differ per self-check side (`${uniq}`), so content_hash and the sha256 of the file are not compared; fs_check only
+# makes sure there is no public copy. The document is deleted at the end (attached Files and Comments are deleted too).
 name: write/timeline/comment_image
 as: Administrator
 milestone: M5
@@ -14,11 +15,12 @@ headers:
   Accept: application/json
 vars:
   title: "e2e-${uniq}-comment-image"
-  # Isi unik per sisi dan per run (`${uniq}` empat kali = kelipatan 4 karakter base64, lalu PNG 1x1) supaya File baru
-  # tidak memakai ulang berkas dengan content_hash sama dari run atau sisi lain (File.save_file duplicate_file).
+  # Contents unique per side and per run (`${uniq}` four times = a multiple of 4 base64 characters, then a 1x1 PNG) so
+  # that the new File does not reuse a file with the same content_hash from another run or side (File.save_file
+  # duplicate_file).
   png: "${uniq}${uniq}${uniq}${uniq}iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="
 steps:
-  - name: dokumen KT Simple
+  - name: KT Simple document
     request:
       method: POST
       path: /api/resource/KT Simple
@@ -26,7 +28,7 @@ steps:
     expect_same: [status]
     capture: { n: body.data.name }
 
-  - name: komentar dengan gambar data URL menjadi File privat
+  - name: comment with a data URL image becomes a private File
     request:
       method: POST
       path: /api/method/frappe.desk.form.utils.add_comment
@@ -44,7 +46,7 @@ steps:
     fs_check:
       - { path: "public/files/e2e-${uniq}-a.png", absent: true }
 
-  - name: isi gambar sama dengan nama lain (content_hash sama)
+  - name: same image content with another name (same content_hash)
     request:
       method: POST
       path: /api/method/frappe.desk.form.utils.add_comment
@@ -58,7 +60,7 @@ steps:
     db_check:
       - { table: tabFile, where: "attached_to_name = '${n}'", columns: [file_name, file_url, is_private, file_size] }
 
-  - name: komentar user_limited lalu update_comment dengan gambar
+  - name: comment of user_limited, then update_comment with an image
     request:
       method: POST
       path: /api/method/frappe.desk.form.utils.add_comment
@@ -67,7 +69,7 @@ steps:
     expect_same: [status]
     capture: { c2: body.message.name }
 
-  - name: update_comment user_limited menambah gambar
+  - name: update_comment user_limited adds an image
     request:
       method: POST
       path: /api/method/frappe.desk.form.utils.update_comment
@@ -80,7 +82,7 @@ steps:
     fs_check:
       - { path: "public/files/e2e-${uniq}-d.png", absent: true }
 
-  - name: base64 rusak menjadi broken-image tanpa File
+  - name: broken base64 becomes broken-image without a File
     request:
       method: POST
       path: /api/method/frappe.desk.form.utils.add_comment
@@ -94,7 +96,7 @@ steps:
     db_check:
       - { table: tabFile, where: "file_name = 'e2e-${uniq}-e.png'", columns: [name] }
 
-  - name: data URL tanpa isi dibiarkan
+  - name: data URL without content is left alone
     request:
       method: POST
       path: /api/method/frappe.desk.form.utils.add_comment
@@ -108,7 +110,7 @@ steps:
     db_check:
       - { table: tabFile, where: "attached_to_name = '${n}'", columns: [file_name] }
 
-  - name: hapus dokumen (File terlampir dan Comment ikut terhapus)
+  - name: delete the document (attached Files and Comments are deleted too)
     request:
       method: DELETE
       path: "/api/resource/KT Simple/${n}"

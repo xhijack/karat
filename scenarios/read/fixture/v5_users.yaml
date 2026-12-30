@@ -1,60 +1,21 @@
-# Fixture v5 (docs/m5/plan.md U1 F3/F9, M5-D5 h; acceptance.md 5.3.1): login pertama user v5 bersama memakai password
-# buatan oracle, sesi dipakai, `/desk` dirender tanpa menulis Notification Settings (seed_v5_users membuatnya lebih
-# dulu; boot.py:get_notification_settings hanya menyisipkan bila tidak ada), token API user_sysmgr, lalu logout
-# dengan token CSRF dari HTML /desk (auth.py:HTTPRequest.validate_csrf_token, seperti auth/csrf).
-# Activity Log login/logout dibandingkan seperti auth/login_users (auth.py:LoginManager.login, post_login;
-# activity_log/feed.py:login_feed, logout_feed). user_lockout tidak dipakai di sini: menurut M5-D5 (c) user itu hanya
-# untuk skenario `isolation: reset` dan jendela gerbang (login pertamanya diperiksa uji kering S4 dan jendela G1).
-# Hanya berarti sesudah snapshot v5 (jendela G1); sebelum itu ketiga user belum ada dan login ditolak di kedua sisi.
+# Fixture v5 (docs/m5/plan.md U1 F3/F9, M5-D5 h; acceptance.md 5.3.1): the first login of the shared v5 users with the
+# password made by the oracle, the session is used, `/desk` is rendered without writing Notification Settings
+# (seed_v5_users creates it beforehand; boot.py:get_notification_settings only inserts it when it is missing), API token
+# of user_sysmgr, then logout with the CSRF token from the /desk HTML (auth.py:HTTPRequest.validate_csrf_token, like
+# auth/csrf). The login/logout Activity Log is compared as in auth/login_users (auth.py:LoginManager.login, post_login;
+# activity_log/feed.py:login_feed, logout_feed). user_lockout is not used here: according to M5-D5 (c) that user is only
+# for `isolation: reset` scenarios and the gate window (its first login is checked in the S4 dry run and the G1 window).
+# Only meaningful after snapshot v5 (G1 window); before it the three users do not exist and login is rejected on both
+# sides.
 name: read/fixture/v5_users
 milestone: M5
 headers:
   Accept: application/json
+# The order is deliberate: the previous scenario (`v5_getdoc`) ends with the API token of user_sysmgr, and on the oracle
+# the `session.update` of a token request runs after the response (app.py, sessions.py), so a login of the same user
+# right after it can be answered with 500 (1020, then 1305). That is why the user_sysmgr block sits between the blocks
+# of other users.
 steps:
-  - name: login user_sysmgr
-    request:
-      method: POST
-      path: /api/method/login
-      json: { usr: user_sysmgr@example.com, pwd: "Karat#Test1" }
-    expect_same: [status, raw, headers.content-type, headers.set-cookie, cookies]
-    db_check:
-      - table: tabActivity Log
-        where: "name in (select name from (select name from `tabActivity Log` where user = 'user_sysmgr@example.com' order by creation desc limit 1) t)"
-        columns: [subject, operation, status, user, full_name, owner, modified_by]
-
-  - name: sesi user_sysmgr dipakai
-    request:
-      method: GET
-      path: /api/method/frappe.auth.get_logged_user
-    expect_same: [status, raw]
-
-  - name: /desk user_sysmgr tanpa menulis Notification Settings
-    request:
-      method: GET
-      path: /desk
-      headers: { Accept: "text/html,application/xhtml+xml", X-Requested-With: "" }
-    expect_same: [status]
-    capture:
-      csrf1: { path: raw, regex: 'frappe.csrf_token = "([0-9a-f]{56})"', secret: CSRFA }
-    db_check:
-      - table: tabNotification Settings
-        where: "name = 'user_sysmgr@example.com'"
-        columns: [name, enabled, seen, creation, modified, modified_by, owner]
-
-  - name: logout user_sysmgr
-    request:
-      method: POST
-      path: /api/method/logout
-      headers: { X-Frappe-CSRF-Token: "${csrf1}" }
-    expect_same: [status, raw, headers.set-cookie, cookies]
-
-  - name: token API user_sysmgr
-    request:
-      method: GET
-      path: /api/method/frappe.auth.get_logged_user
-      headers: { Authorization: "token ktsysmgrkey0001:ktsysmgrsec0001" }
-    expect_same: [status, raw, headers.set-cookie]
-
   - name: login user_follow
     request:
       method: POST
@@ -66,7 +27,7 @@ steps:
         where: "name in (select name from (select name from `tabActivity Log` where user = 'user_follow@example.com' order by creation desc limit 1) t)"
         columns: [subject, operation, status, user, full_name, owner, modified_by]
 
-  - name: /desk user_follow tanpa menulis Notification Settings
+  - name: /desk user_follow without writing Notification Settings
     request:
       method: GET
       path: /desk
@@ -86,6 +47,50 @@ steps:
       headers: { X-Frappe-CSRF-Token: "${csrf2}" }
     expect_same: [status, raw, headers.set-cookie, cookies]
 
+  - name: login user_sysmgr
+    request:
+      method: POST
+      path: /api/method/login
+      json: { usr: user_sysmgr@example.com, pwd: "Karat#Test1" }
+    expect_same: [status, raw, headers.content-type, headers.set-cookie, cookies]
+    db_check:
+      - table: tabActivity Log
+        where: "name in (select name from (select name from `tabActivity Log` where user = 'user_sysmgr@example.com' order by creation desc limit 1) t)"
+        columns: [subject, operation, status, user, full_name, owner, modified_by]
+
+  - name: session of user_sysmgr is used
+    request:
+      method: GET
+      path: /api/method/frappe.auth.get_logged_user
+    expect_same: [status, raw]
+
+  - name: /desk user_sysmgr without writing Notification Settings
+    request:
+      method: GET
+      path: /desk
+      headers: { Accept: "text/html,application/xhtml+xml", X-Requested-With: "" }
+    expect_same: [status]
+    capture:
+      csrf1: { path: raw, regex: 'frappe.csrf_token = "([0-9a-f]{56})"', secret: CSRFA }
+    db_check:
+      - table: tabNotification Settings
+        where: "name = 'user_sysmgr@example.com'"
+        columns: [name, enabled, seen, creation, modified, modified_by, owner]
+
+  - name: logout user_sysmgr
+    request:
+      method: POST
+      path: /api/method/logout
+      headers: { X-Frappe-CSRF-Token: "${csrf1}" }
+    expect_same: [status, raw, headers.set-cookie, cookies]
+
+  - name: API token user_sysmgr
+    request:
+      method: GET
+      path: /api/method/frappe.auth.get_logged_user
+      headers: { Authorization: "token ktsysmgrkey0001:ktsysmgrsec0001" }
+    expect_same: [status, raw, headers.set-cookie]
+
   - name: login user_nonotif
     request:
       method: POST
@@ -93,7 +98,7 @@ steps:
       json: { usr: user_nonotif@example.com, pwd: "Karat#Test1" }
     expect_same: [status, raw, headers.content-type, headers.set-cookie, cookies]
 
-  - name: /desk user_nonotif (Notification Settings enabled 0 tetap)
+  - name: /desk user_nonotif (Notification Settings enabled 0 stays)
     request:
       method: GET
       path: /desk

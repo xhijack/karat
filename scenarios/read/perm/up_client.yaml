@@ -1,8 +1,8 @@
-# frappe.client baca sebagai user_perm (frappe/client.py): get_list/get_count lewat Engine dengan User
-# Permission, get_value (frappe.has_permission doctype lalu get_list; seed-2 -> {} dan as_dict=0 tanpa key
-# message), get (Document.check_permission + apply_fieldlevel_read_permissions, as_dict dengan null),
-# has_permission (permissions.py:has_permission; dokumen tidak ada 404), get_doc_permissions (get_lazy_doc tidak
-# ada -> {} dengan pesan "not found" bocor, perm.md jebakan 5).
+# frappe.client reads as user_perm (frappe/client.py): get_list/get_count through the Engine with User
+# Permission, get_value (frappe.has_permission on the doctype, then get_list; seed-2 -> {} and as_dict=0 without the key
+# message), get (Document.check_permission + apply_fieldlevel_read_permissions, as_dict with nulls),
+# has_permission (permissions.py:has_permission; missing document 404), get_doc_permissions (get_lazy_doc
+# missing -> {} with the "not found" message leaking, perm.md pitfall 5).
 name: read/perm/up_client
 as: user_perm@example.com
 milestone: M2
@@ -11,7 +11,7 @@ headers:
   X-Frappe-CMD: ""
   X-Requested-With: XMLHttpRequest
 steps:
-  - name: get_list KT Simple dibatasi User Permission
+  - name: get_list KT Simple limited by User Permission
     request:
       method: GET
       path: /api/method/frappe.client.get_list
@@ -50,7 +50,7 @@ steps:
       query: { doctype: KT Simple, filters: '{"name": "kt-simple-seed-2"}', fieldname: title, as_dict: "0" }
     expect_same: [status, raw]
 
-  - name: get seed-1 dengan null
+  - name: get seed-1 with null
     request:
       method: GET
       path: /api/method/frappe.client.get
@@ -78,7 +78,7 @@ steps:
       query: { doctype: KT Simple, docname: kt-simple-seed-2, perm_type: write }
     expect_same: [status, raw]
 
-  - name: has_permission dokumen tidak ada 404
+  - name: has_permission document does not exist 404
     request:
       method: GET
       path: /api/method/frappe.client.has_permission
@@ -99,14 +99,14 @@ steps:
       query: { doctype: KT Simple, docname: kt-simple-seed-2 }
     expect_same: [status, raw]
 
-  - name: get_doc_permissions dokumen tidak ada (pesan bocor)
+  - name: get_doc_permissions document does not exist (message leaks)
     request:
       method: GET
       path: /api/method/frappe.client.get_doc_permissions
       query: { doctype: KT Simple, docname: nope-x }
     expect_same: [status, raw]
 
-  - name: get_list KT Child dengan parent KT Parent
+  - name: get_list KT Child with parent KT Parent
     request:
       method: GET
       path: /api/method/frappe.client.get_list

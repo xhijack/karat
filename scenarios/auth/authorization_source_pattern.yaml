@@ -1,49 +1,50 @@
-# Temuan review M2 RULE2-5: Frappe-Authorization-Source yang gagal TABLE_NAME_PATTERN. auth.py:validate_api_key_secret
-# -> frappe.db.get_value(doctype=<header>, ...) -> qb.get_query -> query_builder/builder.py:Base.validate_doctype
-# (`^[\w -]*$`, ASCII) frappe.throw "Invalid DocType: X" (satu pesan) sebelum meta dibaca, lalu `except Exception`
-# menjadi AuthenticationError 401. Nama yang lolos pola tetapi tidak ada: dua pesan "DocType X not found" (get_meta per
-# field filter). Karat dulu tidak memeriksa pola: dua pesan "not found" untuk semua nama tak dikenal.
+# Finding of review M2 RULE2-5: a Frappe-Authorization-Source that fails TABLE_NAME_PATTERN.
+# auth.py:validate_api_key_secret -> frappe.db.get_value(doctype=<header>, ...) -> qb.get_query ->
+# query_builder/builder.py:Base.validate_doctype (`^[\w -]*$`, ASCII) frappe.throw "Invalid DocType: X" (one message)
+# before the meta is read, then `except Exception` becomes AuthenticationError 401. A name that passes the pattern but
+# does not exist: two messages "DocType X not found" (get_meta per filter field). Karat used to skip the pattern check:
+# two "not found" messages for every unknown name.
 name: auth/authorization_source_pattern
 milestone: M2
 headers:
   Accept: application/json
 steps:
-  - name: titik (gagal pola)
+  - name: dot (fails the pattern)
     request:
       method: GET
       path: /api/method/frappe.auth.get_logged_user
       headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Frappe-Authorization-Source: KT.Simple }
     expect_same: [status, raw, headers.set-cookie]
 
-  - name: backtick (gagal pola)
+  - name: backtick (fails the pattern)
     request:
       method: GET
       path: /api/method/frappe.auth.get_logged_user
       headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Frappe-Authorization-Source: "Us`er" }
     expect_same: [status, raw, headers.set-cookie]
 
-  - name: titik koma (gagal pola)
+  - name: semicolon (fails the pattern)
     request:
       method: GET
       path: /api/method/frappe.auth.get_logged_user
       headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Frappe-Authorization-Source: "a;b" }
     expect_same: [status, raw, headers.set-cookie]
 
-  - name: Basic dengan source gagal pola
+  - name: Basic with a source that fails the pattern
     request:
       method: GET
       path: /api/method/frappe.auth.get_logged_user
       headers: { Authorization: "Basic a3RsaW1pdGVka2V5MDAxOmt0bGltaXRlZHNlYzAwMQ==", Frappe-Authorization-Source: "User'" }
     expect_same: [status, raw, headers.set-cookie]
 
-  - name: lolos pola tetapi tidak ada (dua pesan)
+  - name: passes the pattern but does not exist (two messages)
     request:
       method: GET
       path: /api/method/frappe.auth.get_logged_user
       headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Frappe-Authorization-Source: Nope-DocType_1 }
     expect_same: [status, raw, headers.set-cookie]
 
-  - name: huruf kecil DocType yang ada (tabel peka huruf)
+  - name: lowercase name of an existing DocType (case-sensitive table)
     request:
       method: GET
       path: /api/method/frappe.auth.get_logged_user

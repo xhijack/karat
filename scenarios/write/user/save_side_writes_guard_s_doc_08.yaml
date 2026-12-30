@@ -1,26 +1,27 @@
-# K-M5-84 (G4-fix-u gelombang 5b; review G4 bagian 6 VP-1, VP-2, VP-SK-1; FR-DESK-9, FR-AUTH-6): simpan User yang
-# melewati titik commit tengah SAAT ADA Notification atas DocShare (event Save), Notification Settings (event Save), dan
-# Version (event New), yaitu tulisan sampingan simpan User (`frappe/core/doctype/user/user.py`): `check_enable_disable` ->
-# `toggle_notifications` (Notification Settings), `share_with_self` -> `frappe/share.py:add_docshare` (DocShare), dan
-# `Document.save_version` (Version). Titik commit: T1 `enabled=0` -> `logout_user`; T2 `new_password` + `bio` ->
-# `set_new_password` -> `_update_password` -> `clear_sessions`; T3 roles dikosongkan/diisi -> `user_type` berubah ->
-# `clear_sessions(force=True)`; T4 endpoint `update_password` jalur `key` (Guest, lalu pemakaian ulang kunci -> 410) dan
-# `old_password`. Upstream menjalankan Notification itu (channel System Notification tanpa penerima) dan setiap langkah
-# 200 (pemakaian ulang kunci 410).
-# Karat: insert Notification masih D-4 S-DOC-12 (controller Python Notification, M6 `SPEC.md:412`), jadi sisi Karat
-# menjalankan simpan User tanpa Notification. Jawaban Karat DENGAN konfigurasi itu (501 S-DOC-08 sebelum titik commit
-# pertama, tanpa sesi terhapus, sandi berganti, baris User/Has Role ter-commit, atau kunci reset terpakai) dibuktikan
-# uji DB `karat-desk --test g4fixu_user_save_side_writes_db` (pola K-M5-64). milestone M6 = "Dihapus di"
-# S-DOC-08/S-DOC-12 (Notification): langkah D-4 Karat dilaporkan, tidak menggerbangi. Nilai skenario di M5: self-check
-# OE membuktikan oracle menyimpan dan menjawab 200 di keempat titik dengan Notification aktif (kontrol "tanpa
-# konfigurasi tetap berhasil" sisi Karat = langkah yang sama terhadap Karat).
-# User uji baru `k84-sw@example.com` (bukan user fixture; tidak ada perubahan pada user_limited). Sesi baru tanpa /desk
-# belum punya token CSRF, jadi POST ber-Cookie sesi lolos (auth/csrf).
-# reset: menulis User, Has Role, __Auth, Sessions, Activity Log, DocShare, Notification Settings, Notification, Version,
-# Contact.
+# K-M5-84 (G4-fix-u wave 5b; review G4 section 6 VP-1, VP-2, VP-SK-1; FR-DESK-9, FR-AUTH-6): a User save that passes a
+# mid-request commit point WHILE THERE IS a Notification on DocShare (event Save), Notification Settings (event Save),
+# and Version (event New), that is, the side writes of a User save (`frappe/core/doctype/user/user.py`):
+# `check_enable_disable` -> `toggle_notifications` (Notification Settings), `share_with_self` ->
+# `frappe/share.py:add_docshare` (DocShare), and `Document.save_version` (Version). Commit points: T1 `enabled=0` ->
+# `logout_user`; T2 `new_password` + `bio` -> `set_new_password` -> `_update_password` -> `clear_sessions`; T3 roles
+# emptied/filled -> `user_type` changes -> `clear_sessions(force=True)`; T4 the `update_password` endpoint, path `key`
+# (Guest, then the key used again -> 410) and `old_password`. Upstream runs those Notifications (channel System
+# Notification without recipients) and every step is 200 (using the key again 410). Karat: inserting a Notification is
+# still D-4 S-DOC-12 (Python controller of Notification, `SPEC.md:406`), so the Karat side saves the User without a
+# Notification. Karat's answer WITH that configuration (501 S-DOC-08 before the first commit point, with no session
+# deleted, password changed, User/Has Role row committed, or reset key used up) is proven by the DB test
+# `karat-desk --test g4fixu_user_save_side_writes_db` (pattern K-M5-64). milestone M7 (originally M6): the user approved
+# U7 on 22 Dec 2026 (K-M6-3, `docs/m6/decisions.md`), Notification is not ported in M6 and S-DOC-08/S-DOC-12 are
+# anchored to "Saat dibutuhkan (`SPEC.md:406`)" + `DR-NOTIF` (E-24). This label is not a relaxation: the step contents
+# and assertions do not change. Karat's D-4 steps are reported, they do not gate. The value of the scenario in M5: the
+# OE self-check proves that the oracle saves and answers 200 at all four points with an active Notification (the control
+# "still succeeds without the configuration" on the Karat side = the same steps against Karat). New test user
+# `k84-sw@example.com` (not a fixture user; user_limited is not changed). A new session without /desk has no CSRF token
+# yet, so a POST with the session Cookie passes (auth/csrf). reset: writes User, Has Role, __Auth, Sessions, Activity
+# Log, DocShare, Notification Settings, Notification, Version, Contact.
 name: write/user/save_side_writes_guard_s_doc_08
 as: Administrator
-milestone: M6
+milestone: M7
 isolation: reset
 headers:
   Accept: application/json
@@ -29,7 +30,7 @@ headers:
 vars:
   n: "e2e-${uniq}-k84"
 steps:
-  - name: insert User uji ber-password
+  - name: insert test User with a password
     request:
       method: POST
       path: /api/method/frappe.client.insert
@@ -38,7 +39,7 @@ steps:
         doc: { doctype: User, email: k84-sw@example.com, first_name: "K84 SW", send_welcome_email: 0, new_password: "Karat#Awal-K84-19", roles: [{ role: KT User }] }
     expect_same: [status, "body.message.name", "body.message.enabled", "body.message.user_type", "body.message.logout_all_sessions"]
 
-  - name: Notification atas DocShare event Save
+  - name: Notification on DocShare event Save
     request:
       method: POST
       path: /api/method/frappe.client.insert
@@ -47,7 +48,7 @@ steps:
         doc: { doctype: Notification, name: "${n}-dsh", document_type: DocShare, event: Save, channel: System Notification, subject: "${n}", enabled: 1 }
     expect_same: [status, "body.message.name", "body.message.document_type", "body.message.event", "body.message.enabled"]
 
-  - name: Notification atas Notification Settings event Save
+  - name: Notification on Notification Settings event Save
     request:
       method: POST
       path: /api/method/frappe.client.insert
@@ -56,7 +57,7 @@ steps:
         doc: { doctype: Notification, name: "${n}-ns", document_type: Notification Settings, event: Save, channel: System Notification, subject: "${n}", enabled: 1 }
     expect_same: [status, "body.message.name", "body.message.document_type", "body.message.event", "body.message.enabled"]
 
-  - name: Notification atas Version event New
+  - name: Notification on Version event New
     request:
       method: POST
       path: /api/method/frappe.client.insert
@@ -65,7 +66,7 @@ steps:
         doc: { doctype: Notification, name: "${n}-ver", document_type: Version, event: New, channel: System Notification, subject: "${n}", enabled: 1 }
     expect_same: [status, "body.message.name", "body.message.document_type", "body.message.event", "body.message.enabled"]
 
-  - name: login User uji (sesi 1)
+  - name: login of the test User (session 1)
     request:
       method: POST
       path: /api/method/login
@@ -75,7 +76,7 @@ steps:
     capture:
       usid1: { path: cookies.sid, secret: USID }
 
-  - name: T1 nonaktifkan User (logout_user, toggle_notifications, Version)
+  - name: T1 disable the User (logout_user, toggle_notifications, Version)
     request:
       method: POST
       path: /api/method/frappe.client.set_value
@@ -87,14 +88,14 @@ steps:
       - { table: tabUser, where: "name = 'k84-sw@example.com'", columns: [name, enabled] }
       - { table: "tabNotification Settings", where: "name = 'k84-sw@example.com'", columns: [name, enabled] }
 
-  - name: sesi 1 tidak berlaku
+  - name: session 1 is not valid
     request:
       method: GET
       path: /api/method/frappe.auth.get_logged_user
       headers: { Cookie: "sid=${usid1}" }
     expect_same: [status, body]
 
-  - name: aktifkan lagi
+  - name: enable again
     request:
       method: POST
       path: /api/method/frappe.client.set_value
@@ -104,7 +105,7 @@ steps:
     db_check:
       - { table: "tabNotification Settings", where: "name = 'k84-sw@example.com'", columns: [name, enabled] }
 
-  - name: login User uji (sesi 2)
+  - name: login of the test User (session 2)
     request:
       method: POST
       path: /api/method/login
@@ -114,7 +115,7 @@ steps:
     capture:
       usid2: { path: cookies.sid, secret: USID }
 
-  - name: T2 new_password bersama bio (set_new_password -> _update_password -> clear_sessions)
+  - name: T2 new_password together with bio (set_new_password -> _update_password -> clear_sessions)
     request:
       method: POST
       path: /api/method/frappe.client.set_value
@@ -124,14 +125,14 @@ steps:
     db_check:
       - { table: tabSessions, where: "user = 'k84-sw@example.com'", columns: [user, status] }
 
-  - name: sesi 2 tidak berlaku
+  - name: session 2 is not valid
     request:
       method: GET
       path: /api/method/frappe.auth.get_logged_user
       headers: { Cookie: "sid=${usid2}" }
     expect_same: [status, body]
 
-  - name: login dengan sandi baru (sesi 3)
+  - name: login with the new password (session 3)
     request:
       method: POST
       path: /api/method/login
@@ -141,7 +142,7 @@ steps:
     capture:
       usid3: { path: cookies.sid, secret: USID }
 
-  - name: T3 kosongkan roles (Website User, clear_sessions force)
+  - name: T3 empty the roles (Website User, clear_sessions force)
     request:
       method: PUT
       path: /api/resource/User/k84-sw@example.com
@@ -152,14 +153,14 @@ steps:
       - { table: tabSessions, where: "user = 'k84-sw@example.com'", columns: [user, status] }
       - { table: tabUser, where: "name = 'k84-sw@example.com'", columns: [name, user_type] }
 
-  - name: sesi 3 tidak berlaku
+  - name: session 3 is not valid
     request:
       method: GET
       path: /api/method/frappe.auth.get_logged_user
       headers: { Cookie: "sid=${usid3}" }
     expect_same: [status, body]
 
-  - name: T3 isi roles lagi (System User)
+  - name: T3 fill the roles again (System User)
     request:
       method: PUT
       path: /api/resource/User/k84-sw@example.com
@@ -167,7 +168,7 @@ steps:
       json: { roles: [{ role: KT User }] }
     expect_same: [status, "body.data.name", "body.data.user_type", "body.data.roles.$len"]
 
-  - name: Administrator memasang kunci reset (sha256 kunci, belum kedaluwarsa)
+  - name: Administrator sets a reset key (sha256 of the key, not expired)
     request:
       method: POST
       path: /api/method/frappe.client.set_value
@@ -178,7 +179,7 @@ steps:
         fieldname: { reset_password_key: "795cb437ecee41a449d5c4d1d6b542fb998960e15b17a9bea4884cac9d2db183", last_reset_password_key_generated_on: "2099-01-01 00:00:00" }
     expect_same: [status, "body.message.name"]
 
-  - name: T4 update_password jalur key (Guest)
+  - name: T4 update_password path key (Guest)
     request:
       method: POST
       path: /api/method/frappe.core.doctype.user.user.update_password
@@ -188,7 +189,7 @@ steps:
     db_check:
       - { table: tabUser, where: "name = 'k84-sw@example.com'", columns: [name, reset_password_key] }
 
-  - name: T4 kunci dipakai ulang (410)
+  - name: T4 key used again (410)
     request:
       method: POST
       path: /api/method/frappe.core.doctype.user.user.update_password
@@ -196,7 +197,7 @@ steps:
       form: { new_password: "Karat#Ulang-K84-37", key: "k84swkey0123456789abcdef" }
     expect_same: [status, headers.content-type, body]
 
-  - name: login dengan sandi dari kunci (sesi 4)
+  - name: login with the password set through the key (session 4)
     request:
       method: POST
       path: /api/method/login
@@ -206,7 +207,7 @@ steps:
     capture:
       usid4: { path: cookies.sid, secret: USID }
 
-  - name: T4 update_password jalur old_password (sesi 4)
+  - name: T4 update_password path old_password (session 4)
     request:
       method: POST
       path: /api/method/frappe.core.doctype.user.user.update_password

@@ -2,7 +2,8 @@
 //! `Save`/`Submit`/`Update`/`Cancel`), `cancel`, `discard`, `send_updated_docs`, `set_local_name`.
 
 use crate::client_write;
-use crate::form::{docinfo, load};
+use crate::form::docinfo::{self, CommentHtml};
+use crate::form::load;
 use karat_core::{BoxFuture, Ctx, ExcType, FrappeError, FrappeResult, MsgPrint, Value};
 use karat_doc::shadow::{self, Path};
 use karat_doc::{AsDict, DocState, child, lifecycle, pyval};
@@ -12,8 +13,9 @@ use serde_json::{Map, Value as Json};
 /// `str | int`.
 const STR_INT: ParamType = ParamType::Union(&[Atom::Str, Atom::Int]);
 
-/// Dokumen dari dict klien untuk action `Cancel`: `frappe.get_doc(dict)` hanya dibangun (key klien yang menutupi
-/// method konstruksi tetap `TypeError`, [`shadow::CANCEL`]), lalu diganti `frappe.get_doc(doc.doctype, doc.name)`.
+/// Document from a client dict for the `Cancel` action: `frappe.get_doc(dict)` is only constructed (a client key that
+/// shadows a construction method is still a `TypeError`, [`shadow::CANCEL`]), then replaced by
+/// `frappe.get_doc(doc.doctype, doc.name)`.
 async fn cancel_target(ctx: &mut Ctx, data: Map<String, Json>) -> FrappeResult<DocState> {
     let doctype = match data.get("doctype") {
         None => {
@@ -39,8 +41,8 @@ async fn cancel_target(ctx: &mut Ctx, data: Map<String, Json>) -> FrappeResult<D
     client_write::get_doc2(ctx, &doctype, &name).await
 }
 
-/// `set_local_name(doc)`: induk dan setiap baris child (bila induk atau baris itu `__islocal`) mendapat `localname =
-/// name` dan `name = None`, lalu `__newname` menjadi `name`.
+/// `set_local_name(doc)`: the parent and every child row (if the parent or that row is `__islocal`) get `localname =
+/// name` and `name = None`, then `__newname` becomes `name`.
 fn set_local_name(st: &mut DocState) {
     let parent_local = st.is_new();
     if parent_local {
@@ -65,25 +67,69 @@ fn set_local_name(st: &mut DocState) {
     }
 }
 
-/// `doc.meta.queue_in_background and not is_scheduler_inactive()`: submit/cancel diantre lewat Submission Queue
+/// `doc.meta.queue_in_background and not is_scheduler_inactive()`: submit/cancel is enqueued through Submission Queue
 /// ([`karat_doc::submission_queue::queue_submission`], M5 S20).
 fn queued_in_background(ctx: &Ctx, st: &DocState) -> bool {
     st.meta().truthy("queue_in_background") && !crate::misc::scheduler::is_scheduler_inactive(ctx)
 }
 
-/// Simpan yang bisa meng-commit di tengah request sebelum `send_updated_docs`: User yang sudah ada (titik commit
-/// `logout_user`/`_update_password`/`clear_sessions`, `karat_doc::user::side_writes`). DocType tanpa commit tengah
-/// di-rollback utuh bila docinfo jatuh ke D-4, jadi urutan galatnya tetap seperti upstream; jalur DDL (DocType dan
-/// kustomisasi) di luar sapuan K-M5-84 dicatat di `docs/m5/handoff-g4fixu.md` bagian gelombang 5b.
-fn commits_mid_save(st: &DocState) -> bool {
-    st.doc.doctype == "User" && !st.is_new()
+/// Saves that can commit in the middle of the request before `send_updated_docs`: an existing User (commit points
+/// `logout_user`/`_update_password`/`clear_sessions`, `karat_doc::user::side_writes`); a DocType, except one that is
+/// sent as a Single and is new or already stored as a Single; a Custom Field; and a Workflow (new state field). The
+/// last three commit through `frappe.db.updatedb` (M6-D12). Other documents are rolled back completely if docinfo falls
+/// to D-4, so their error order stays as upstream.
+async fn commits_mid_save(ctx: &mut Ctx, st: &DocState) -> FrappeResult<bool> {
+    Ok(match st.doc.doctype.as_str() {
+        "User" => !st.is_new(),
+        "DocType" if !st.doc.get("issingle").is_some_and(pyval::truthy) => true,
+        "DocType" => !st.is_new() && stored_with_table(ctx, st).await?,
+        "Custom Field" | "Workflow" => true,
+        _ => false,
+    })
 }
 
-/// `send_updated_docs(doc)`: docinfo (masuk respons lebih dulu), `apply_fieldlevel_read_permissions`, `as_dict()`
-/// dengan null, dan `localname` bila atribut itu ada.
-async fn send_updated_docs(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
+/// DocType `st` is stored not as a Single: `validate_autoincrement_autoname` reads `issingle` of the old meta, so a
+/// save that changes it into a Single can still run the sequence and `MODIFY name`.
+async fn stored_with_table(ctx: &mut Ctx, st: &DocState) -> FrappeResult<bool> {
+    let name = st.doc.get("name").map(pyval::cstr).unwrap_or_default();
+    let rows = karat_db::sql(
+        &mut ctx.db,
+        "SELECT `issingle` FROM `tabDocType` WHERE `name` = ?",
+        &[Value::Str(name)],
+    )
+    .await?;
+    Ok(rows
+        .first()
+        .is_some_and(|r| !r.get("issingle").is_some_and(pyval::truthy)))
+}
+
+/// Docinfo precheck on the final name of the document: old Comments with the same name still exist after their DocType
+/// is deleted. The name of a new Custom Field is set by its controller; without a name that can be known there is no
+/// Comment that could match yet. The result is for [`send_updated_docs`].
+async fn precheck_docinfo(ctx: &mut Ctx, st: &DocState) -> FrappeResult<CommentHtml> {
+    if !st.is_new() {
+        return docinfo::get_docinfo_d4_precheck(ctx, &st.doc).await;
+    }
+    let mut doc = st.doc.clone();
+    let name = if doc.doctype == "Custom Field" {
+        karat_doc::custom::custom_field::planned_name(&doc)
+    } else {
+        // `naming.validate_name`: `name.strip()`.
+        doc.get("name").map(|n| pyval::cstr(n).trim().to_owned())
+    };
+    doc.set("name", name.map_or(Value::Null, Value::Str));
+    docinfo::get_docinfo_d4_precheck(ctx, &doc).await
+}
+
+/// `send_updated_docs(doc)`: docinfo (goes into the response first), `apply_fieldlevel_read_permissions`, `as_dict()`
+/// with nulls, and `localname` if that attribute exists. `comments`: the result of [`precheck_docinfo`], or empty.
+async fn send_updated_docs(
+    ctx: &mut Ctx,
+    st: &mut DocState,
+    comments: CommentHtml,
+) -> FrappeResult<()> {
     let meta = st.metas.parent.clone();
-    let info = docinfo::get_docinfo(ctx, &st.doc, &meta).await?;
+    let info = docinfo::get_docinfo(ctx, &st.doc, &meta, comments).await?;
     ctx.set_response("docinfo", info);
     let masked = karat_perm::fields::apply_fieldlevel_read_permissions(ctx, &mut st.doc).await?;
     shadow::reach(st, "as_dict")?;
@@ -102,14 +148,14 @@ fn savedocs<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
         let doc_text = args.str("doc").unwrap_or_default().to_owned();
         let action = args.str("action").unwrap_or_default().to_owned();
         let parsed = karat_meta::user_settings::json_loads_stdlib(&doc_text)?;
-        // `frappe.get_doc(json.loads(doc))`; action `Cancel` memuat ulang dari DB.
+        // `frappe.get_doc(json.loads(doc))`; the `Cancel` action loads it again from the DB.
         let mut st = match parsed {
             Json::Object(m) if action == "Cancel" => cancel_target(ctx, m).await?,
             Json::Object(m) => client_write::doc_from_dict(ctx, m).await?,
             Json::String(_) => client_write::get_doc2(ctx, &parsed, &Json::Null).await?,
             _ => return Err(client_write::first_arg_error()),
         };
-        // capture_doc(doc, action): telemetri, tanpa efek.
+        // capture_doc(doc, action): telemetry, no effect.
         if st.is_new() {
             let name = st.doc.get("name").cloned().unwrap_or(Value::Null);
             let Some(text) = pyval::as_str(&name).map(str::to_owned) else {
@@ -126,7 +172,7 @@ fn savedocs<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
                 st.doc.set("__temporary_name", Value::Str(text));
             }
         }
-        // `child.__temporary_name = child.name`: atribut di luar `as_dict`, tanpa efek yang terlihat.
+        // `child.__temporary_name = child.name`: an attribute outside `as_dict`, without a visible effect.
         set_local_name(&mut st);
         let docstatus = match action.as_str() {
             "Save" => 0,
@@ -139,19 +185,19 @@ fn savedocs<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
         if st.from_client {
             st.shadow_path = Some(shadow::path_for_action(&st, &action));
         }
-        // `doc.save()`, atau `doc.submit()`/`doc.cancel()` (+3 frame) untuk batas parser email (L1b-31).
+        // `doc.save()`, or `doc.submit()`/`doc.cancel()` (+3 frames) for the limit of the email parser (L1b-31).
         st.email_frames = st.email_frames_for(docstatus != 0);
         st.doc.set("docstatus", Value::Int(docstatus));
-        if commits_mid_save(&st) {
-            // Aturan ADR 0003 K-M5-52/K-M5-70 (sapuan jalur simpan User umum, K-M5-84): simpan User yang sudah ada bisa
-            // meng-commit di tengah (`check_enable_disable` -> `logout_user`, `_update_password`, `clear_sessions`),
-            // sedangkan `send_updated_docs` -> `get_docinfo` sesudahnya bisa jatuh ke D-4 S-DESK-09/S-DOC-10. Syarat
-            // murni yang sama dengan `getdoc` Error Log diperiksa sebelum simpan.
-            docinfo::get_docinfo_d4_precheck(ctx, &st.doc).await?;
+        let mut comments = CommentHtml::default();
+        if commits_mid_save(ctx, &st).await? {
+            // The rule of ADR 0003 K-M5-52/K-M5-70 (sweep of the general User save path, K-M5-84; DDL M6-D12): such a
+            // save can commit in the middle, while the `send_updated_docs` -> `get_docinfo` after it can fall to D-4
+            // S-DESK-09/S-DOC-10. The same pure condition as in `getdoc` for Error Log is checked before the save.
+            comments = precheck_docinfo(ctx, &st).await?;
         }
         if docstatus == 1 {
             if action == "Submit" && queued_in_background(ctx, &st) {
-                // `queue_submission(doc, action); return`: tanpa `run_onload`, `send_updated_docs`, maupun alert
+                // `queue_submission(doc, action); return`: without `run_onload`, `send_updated_docs`, or the alert
                 // "Submitted".
                 karat_doc::submission_queue::queue_submission(ctx, &st.doc, &action, true).await?;
                 return Ok(None);
@@ -162,14 +208,14 @@ fn savedocs<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
         }
 
         shadow::reach(&st, "onload")?;
-        // `run_onload(doc)` (`desk/form/load.py` 413-415): `__onload = _dict()` lalu `doc.run_method("onload")`
-        // (mis. `User.onload` -> `__onload.all_modules`, dibaca `module_editor.js` sesudah simpan; K-M5-8,
-        // K-M5-43). DocType yang tiba di sini sudah lolos pagar simpan (`guard::check_save`), jadi D-4 S-DOC-12
-        // `onload` hanya untuk controller `Ported`/`Internal` yang tidak mengklaim `onload` padahal manifest inti
-        // mencatatnya (tidak ada di registri bawaan saat K-M5-43).
+        // `run_onload(doc)` (`desk/form/load.py` 413-415): `__onload = _dict()`, then `doc.run_method("onload")` (e.g.
+        // `User.onload` -> `__onload.all_modules`, read by `module_editor.js` after a save; K-M5-8, K-M5-43). A DocType
+        // that gets here has already passed the save guard (`guard::check_save`), so the D-4 S-DOC-12 of `onload` is
+        // only for `Ported`/`Internal` controllers that do not claim `onload` although the core manifest records it
+        // (none in the built-in registry at the time of K-M5-43).
         load::run_onload_dispatch(ctx, &mut st).await?;
-        send_updated_docs(ctx, &mut st).await?;
-        // add_data_to_monitor: monitor tidak aktif (S-HTTP-13).
+        send_updated_docs(ctx, &mut st, comments).await?;
+        // add_data_to_monitor: the monitor is not active (S-HTTP-13).
         let submitted = st.doc.get("docstatus").and_then(Value::as_i64) == Some(1);
         let message = if submitted { "Submitted" } else { "Saved" };
         ctx.msgprint(MsgPrint::new(message).indicator("green").alert())?;
@@ -177,21 +223,29 @@ fn savedocs<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
     })
 }
 
-/// `@frappe.whitelist(methods=["POST", "PUT"]) def cancel(doctype: str | None = None, name: str | int | None =
-/// None, workflow_state_fieldname: str | None = None, workflow_state: str | None = None)`. Cabang workflow
-/// (`doc.set(workflow_state_fieldname, workflow_state)`) hanya berlaku untuk DocType ber-Workflow aktif, yang
-/// simpannya dijawab D-4 S-DOC-08 (`guard::check_save`), jadi tidak di-port.
+/// `@frappe.whitelist(methods=["POST", "PUT"]) def cancel(doctype: str | None = None, name: str | int | None = None,
+/// workflow_state_fieldname: str | None = None, workflow_state: str | None = None)`. `workflow_state` is only used if
+/// `workflow_state_fieldname` is the state field of the active Workflow; its permission is checked by
+/// `lifecycle::cancel` (DEV-95).
 fn cancel<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
     Box::pin(async move {
         let doctype = args.get("doctype").cloned().unwrap_or(Json::Null);
         let name = args.get("name").cloned().unwrap_or(Json::Null);
         let mut st = client_write::get_doc2(ctx, &doctype, &name).await?;
+        let text = |k: &str| args.str(k).filter(|s| !s.is_empty());
+        if let (Some(field), Some(state)) =
+            (text("workflow_state_fieldname"), text("workflow_state"))
+            && let Some(wf) = karat_doc::workflow::active(ctx, &st.doc.doctype).await?
+            && wf.state_field == field
+        {
+            st.doc.set(field, state);
+        }
         if queued_in_background(ctx, &st) {
             karat_doc::submission_queue::queue_submission(ctx, &st.doc, "Cancel", true).await?;
             return Ok(None);
         }
         lifecycle::cancel(ctx, &mut st).await?;
-        send_updated_docs(ctx, &mut st).await?;
+        send_updated_docs(ctx, &mut st, CommentHtml::default()).await?;
         ctx.msgprint(MsgPrint::new("Cancelled").indicator("red").alert())?;
         Ok(None)
     })
@@ -204,7 +258,7 @@ fn discard<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
         let name = args.get("name").cloned().unwrap_or(Json::Null);
         let mut st = client_write::get_doc2(ctx, &doctype, &name).await?;
         lifecycle::discard(ctx, &mut st).await?;
-        send_updated_docs(ctx, &mut st).await?;
+        send_updated_docs(ctx, &mut st, CommentHtml::default()).await?;
         ctx.msgprint(MsgPrint::new("Discarded").indicator("red").alert())?;
         Ok(None)
     })
@@ -268,9 +322,9 @@ mod tests {
         (doc.get("name").cloned(), doc.get("localname").cloned())
     }
 
-    /// `set_local_name`: induk `__islocal` -> induk dan semua baris mendapat `localname`, `name` None.
+    /// `set_local_name`: an `__islocal` parent -> the parent and all rows get `localname`, `name` None.
     #[test]
-    fn set_local_name_induk_baru() {
+    fn set_local_name_new_parent() {
         let mut st = state(
             true,
             vec![row("new-kt-ref-doc-item-1", true), row("abc", false)],
@@ -291,17 +345,17 @@ mod tests {
                 Some(Value::Str("new-kt-ref-doc-item-1".into()))
             )
         );
-        // Baris tanpa `__islocal` tetap ikut karena induknya baru (`doc.get("__islocal") or d.get(...)`).
+        // A row without `__islocal` is still included because its parent is new (`doc.get("__islocal") or d.get(...)`).
         assert_eq!(
             names(&rows[1]),
             (Some(Value::Null), Some(Value::Str("abc".into())))
         );
     }
 
-    /// Induk tersimpan: hanya baris `__islocal` yang namanya dikosongkan (nama hash saat update,
-    /// `write/child/savedocs_rows` langkah 2); induk tanpa `localname`.
+    /// Stored parent: only the names of `__islocal` rows are cleared (hash name at update,
+    /// `write/child/savedocs_rows` step 2); the parent has no `localname`.
     #[test]
-    fn set_local_name_hanya_baris_baru() {
+    fn set_local_name_only_new_rows() {
         let mut st = state(
             false,
             vec![row("new-kt-ref-doc-item-2", true), row("abc", false)],
@@ -322,7 +376,7 @@ mod tests {
         assert_eq!(names(&rows[1]), (Some(Value::Str("abc".into())), None));
     }
 
-    /// `__newname` truthy menjadi `name` setelah `localname` diisi; yang falsy diabaikan.
+    /// A truthy `__newname` becomes `name` after `localname` is set; a falsy one is ignored.
     #[test]
     fn set_local_name_newname() {
         let mut st = state(true, vec![]);
@@ -342,7 +396,7 @@ mod tests {
     }
 
     #[test]
-    fn nama_tipe_python() {
+    fn python_type_names() {
         assert_eq!(pyval::py_type_name(&Value::Null), "NoneType");
         assert_eq!(pyval::py_type_name(&Value::Int(1)), "int");
         assert_eq!(

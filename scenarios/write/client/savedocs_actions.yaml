@@ -1,10 +1,10 @@
-# `frappe.desk.form.save.savedocs` action Submit/Update/Cancel dan `doc` bukan objek (FR-DOC-9, FR-DESK-3; tahap S14,
-# gaps V13). Upstream `desk/form/save.py: savedocs`: `frappe.get_doc(json.loads(doc))` (dict -> dokumen klien; str ->
-# `get_doc_str` (404 `None not found`, DocType tak dikenal ImportError); lainnya `ValueError`), `Cancel` memuat ulang
-# `frappe.get_doc(doc.doctype, doc.name)` (nilai klien diabaikan, tanpa `localname`, pesan "Saved"), `set_local_name`
-# untuk induk dan baris child baru (nama hash saat update), docstatus dari action (`KeyError` untuk action lain),
-# `doc.submit()` -> pesan "Submitted". Cancel memanggil `check_no_back_links_exist` (`karat_doc::backlinks`, S12) dan
-# ditaruh di akhir.
+# `frappe.desk.form.save.savedocs` actions Submit/Update/Cancel and a `doc` that is not an object (FR-DOC-9, FR-DESK-3;
+# stage S14, gaps V13). Upstream `desk/form/save.py: savedocs`: `frappe.get_doc(json.loads(doc))` (dict -> client
+# document; str -> `get_doc_str` (404 `None not found`, unknown DocType ImportError); others `ValueError`), `Cancel`
+# reloads `frappe.get_doc(doc.doctype, doc.name)` (client values are ignored, no `localname`, message "Saved"),
+# `set_local_name` for the parent and new child rows (hash names on update), docstatus from the action (`KeyError` for
+# other actions), `doc.submit()` -> message "Submitted". Cancel calls `check_no_back_links_exist`
+# (`karat_doc::backlinks`, S12) and is placed at the end.
 name: write/client/savedocs_actions
 as: Administrator
 milestone: M3
@@ -15,7 +15,7 @@ headers:
 vars:
   t: "e2e-${uniq}-sda"
 steps:
-  - name: Save dokumen baru dengan baris baru
+  - name: Save new document with new rows
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -28,7 +28,7 @@ steps:
     db_check:
       - { table: tabKT Ref Doc Item, where: "parent = '${n}'" }
 
-  - name: Submit draft dengan baris baru (nama hash, pesan Submitted)
+  - name: Submit draft with a new row (hash name, message Submitted)
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -42,7 +42,7 @@ steps:
       - { table: tabKT Ref Doc, where: "name = '${n}'" }
       - { table: tabKT Ref Doc Item, where: "parent = '${n}'" }
 
-  - name: Update dokumen submitted tanpa items ditolak (UpdateAfterSubmitError)
+  - name: Update submitted document without items rejected (UpdateAfterSubmitError)
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -52,7 +52,7 @@ steps:
         action: Update
     expect_same: [status, body.exc_type, body.exception, body._server_messages]
 
-  - name: Submit dokumen baru langsung
+  - name: Submit new document directly
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -63,7 +63,7 @@ steps:
     expect_same: [status, body]
     capture: { n2: "body.docs[0].name" }
 
-  - name: doc teks DocType
+  - name: doc is the text of a DocType
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -71,7 +71,7 @@ steps:
       form: { doc: "\"KT Simple\"", action: Save }
     expect_same: [status, body.exc_type, body.exception, body._server_messages]
 
-  - name: doc teks DocType tak dikenal
+  - name: doc is the text of an unknown DocType
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -95,7 +95,7 @@ steps:
       form: { doc: "null", action: Cancel }
     expect_same: [status, body.exc_type, body.exception]
 
-  - name: action tidak dikenal
+  - name: unknown action
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -105,7 +105,7 @@ steps:
         action: Bogus
     expect_same: [status, body.exc_type, body.exception]
 
-  - name: Cancel tanpa doctype
+  - name: Cancel without doctype
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -115,7 +115,7 @@ steps:
         action: Cancel
     expect_same: [status, body.exc_type, body.exception]
 
-  - name: Cancel dokumen tidak ada
+  - name: Cancel document does not exist
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -125,7 +125,7 @@ steps:
         action: Cancel
     expect_same: [status, body.exc_type, body.exception, body._server_messages]
 
-  - name: Cancel memuat ulang dari DB (judul klien diabaikan, tanpa localname, pesan Saved)
+  - name: Cancel reloads from the DB (client title ignored, no localname, message Saved)
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs

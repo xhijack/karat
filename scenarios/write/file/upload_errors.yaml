@@ -1,24 +1,24 @@
-# Jalur gagal upload_file Administrator (FR-API-7, M4-D9, S10). Tidak ada berkas atau File yang tertinggal: setiap
-# langkah gagal sebelum commit, dan berkas `.temp-<nama>` dihapus `upload_file` sebelum `save()`.
+# Failure paths of upload_file for Administrator (FR-API-7, M4-D9, S10). No file or File is left behind: every
+# step fails before the commit, and `upload_file` deletes the file `.temp-<name>` before `save()`.
 # - `frappe/handler.py: upload_file` (132-241) -> `File.validate` / `File.before_insert` (file.py):
-#   tanpa berkas dan tanpa `file_url` -> `MandatoryError` (`validate` 159-160); `file_url` dengan `..` ->
-#   `validate_file_url` ("The File URL you've entered is incorrect"); `file_url` relatif -> `validate_file_path`
-#   ("Cannot access file path"); `file_url` yang tidak ada di disk -> `FileNotFoundError` 500 dari
-#   `get_content` (path relatif cwd `sites`, `./<site>/public/files/...`); berkas kosong -> `validate_file_on_disk`
+#   no file and no `file_url` -> `MandatoryError` (`validate` 159-160); `file_url` with `..` ->
+#   `validate_file_url` ("The File URL you've entered is incorrect"); relative `file_url` -> `validate_file_path`
+#   ("Cannot access file path"); a `file_url` that does not exist on disk -> `FileNotFoundError` 500 from
+#   `get_content` (path relative to cwd `sites`, `./<site>/public/files/...`); empty file -> `validate_file_on_disk`
 #   `OSError: File  does not exist` 500.
-# - `File.validate_attachment_limit` (279-296): `kt4-attach-1` (fixture v4, `max_attachments` 3, sudah penuh) ->
-#   `AttachmentLimitReached` 417; dokumen hanya dibaca.
-# - `check_write_permission` (handler.py 244-258): DocType tidak ada dengan `docname` -> `get_lazy_doc` gagal
-#   (pesan "DocType KT Nope not found" tetap di `_server_messages`), `frappe.new_doc` -> ImportError 500 modul Core;
-#   tanpa `docname` -> `has_permission` lolos, lalu `validate_link` File -> `LinkValidationError` 417.
-# - `library_file_name` yang tidak ada: `frappe.get_value` -> None -> `AttributeError` 500.
+# - `File.validate_attachment_limit` (279-296): `kt4-attach-1` (fixture v4, `max_attachments` 3, already full) ->
+#   `AttachmentLimitReached` 417; the document is only read.
+# - `check_write_permission` (handler.py 244-258): a missing DocType with a `docname` -> `get_lazy_doc` fails (the
+#   message "DocType KT Nope not found" stays in `_server_messages`), `frappe.new_doc` -> ImportError 500 of the Core
+#   module; without `docname` -> `has_permission` passes, then `validate_link` of File -> `LinkValidationError` 417.
+# - A `library_file_name` that does not exist: `frappe.get_value` -> None -> `AttributeError` 500.
 name: write/file/upload_errors
 as: Administrator
 milestone: M4
 vars:
   title: "e2e-${uniq}-err"
 steps:
-  - name: dokumen KT Attach
+  - name: KT Attach document
     request:
       method: POST
       path: /api/resource/KT Attach
@@ -26,7 +26,7 @@ steps:
     expect_same: [status]
     capture: { d: body.data.name }
 
-  - name: tanpa berkas dan tanpa file_url
+  - name: without a file and without file_url
     request:
       method: POST
       path: /api/method/upload_file
@@ -34,7 +34,7 @@ steps:
         fields: { doctype: KT Attach, docname: "${d}" }
     expect_same: [status, error_shape, body]
 
-  - name: file_url dengan dua titik
+  - name: file_url with two dots
     request:
       method: POST
       path: /api/method/upload_file
@@ -42,7 +42,7 @@ steps:
         fields: { doctype: KT Attach, docname: "${d}", file_url: /files/../../e2e.txt }
     expect_same: [status, error_shape, body]
 
-  - name: file_url relatif
+  - name: relative file_url
     request:
       method: POST
       path: /api/method/upload_file
@@ -50,7 +50,7 @@ steps:
         fields: { doctype: KT Attach, docname: "${d}", file_url: files/e2e.txt }
     expect_same: [status, error_shape, body]
 
-  - name: file_url publik yang tidak ada di disk
+  - name: public file_url that does not exist on disk
     request:
       method: POST
       path: /api/method/upload_file
@@ -58,7 +58,7 @@ steps:
         fields: { doctype: KT Attach, docname: "${d}", file_url: "/files/e2e-${uniq}-nope.txt" }
     expect_same: [status, error_shape, body]
 
-  - name: file_url privat yang tidak ada di disk
+  - name: private file_url that does not exist on disk
     request:
       method: POST
       path: /api/v2/method/upload_file
@@ -66,7 +66,7 @@ steps:
         fields: { doctype: KT Attach, docname: "${d}", file_url: "/private/files/e2e-${uniq}-nope.txt" }
     expect_same: [status, error_shape, body]
 
-  - name: berkas kosong
+  - name: empty file
     request:
       method: POST
       path: /api/method/upload_file
@@ -79,7 +79,7 @@ steps:
       - { path: "public/files/.temp-e2e-${uniq}-kosong.txt", absent: true }
       - { path: "public/files/e2e-${uniq}-kosong.txt", absent: true }
 
-  - name: batas lampiran kt4-attach-1
+  - name: attachment limit of kt4-attach-1
     request:
       method: POST
       path: /api/method/upload_file
@@ -92,7 +92,7 @@ steps:
       - { path: "public/files/e2e-${uniq}-batas.txt", absent: true }
       - { path: "public/files/.temp-e2e-${uniq}-batas.txt", absent: true }
 
-  - name: DocType tidak ada dengan docname
+  - name: DocType does not exist, with docname
     request:
       method: POST
       path: /api/method/upload_file
@@ -102,7 +102,7 @@ steps:
         fields: { doctype: KT Nope, docname: "e2e-${uniq}-nope" }
     expect_same: [status, error_shape, body]
 
-  - name: DocType tidak ada tanpa docname
+  - name: DocType does not exist, without docname
     request:
       method: POST
       path: /api/v2/method/upload_file
@@ -114,7 +114,7 @@ steps:
     fs_check:
       - { path: "public/files/e2e-${uniq}-dt.txt", absent: true }
 
-  - name: library_file_name tidak ada
+  - name: library_file_name does not exist
     request:
       method: POST
       path: /api/method/upload_file
@@ -122,14 +122,14 @@ steps:
         fields: { doctype: KT Attach, docname: "${d}", library_file_name: "e2e-${uniq}-lib" }
     expect_same: [status, error_shape, body]
 
-  - name: dokumen tanpa lampiran
+  - name: document without attachments
     request:
       method: GET
       path: /api/method/frappe.desk.form.load.getdoc
       query: { doctype: KT Attach, name: "${d}" }
     expect_same: [status, body]
 
-  - name: hapus dokumen
+  - name: delete the document
     request:
       method: DELETE
       path: /api/resource/KT Attach/${d}

@@ -1,9 +1,9 @@
-//! `frappe.desk.desktop.get_desktop_page` dan `get_installed_apps` (FR-DESK-2, docs/m4/boot.md bagian 7): isi satu
-//! workspace (kartu tautan, chart, shortcut, onboarding, quick list, number card, custom block) setelah izin dan
-//! customization, dan daftar app terpasang.
+//! `frappe.desk.desktop.get_desktop_page` and `get_installed_apps` (FR-DESK-2, docs/m4/boot.md section 7): the
+//! content of one workspace (link cards, charts, shortcuts, onboarding, quick lists, number cards, custom blocks)
+//! after permissions and customization, and the list of installed apps.
 //!
-//! Upstream: `desk/desktop.py:Workspace` (`__init__`, `build_workspace`, `get_links`, `get_charts`, `get_shortcuts`,
-//! `get_onboardings`, `get_quick_lists`, `get_number_cards`, `get_custom_blocks`, `_prepare_item`,
+//! Upstream: `desk/desktop.py:Workspace` (`__init__`, `build_workspace`, `get_links`, `get_charts`,
+//! `get_shortcuts`, `get_onboardings`, `get_quick_lists`, `get_number_cards`, `get_custom_blocks`, `_prepare_item`,
 //! `_doctype_contains_a_record`, `is_custom_block_permitted`), `handle_not_exist`, `get_desktop_page`,
 //! `get_table_with_counts`, `get_custom_reports_and_doctypes`, `workspace.py:Workspace.get_link_groups`.
 
@@ -23,15 +23,16 @@ pub const GET_DESKTOP_PAGE: &str = "frappe.desk.desktop.get_desktop_page";
 /// Path method `get_installed_apps`.
 pub const GET_INSTALLED_APPS: &str = "frappe.desk.desktop.get_installed_apps";
 
-/// Tipe report yang membuat shortcut `is_query_report` (`get_shortcuts`).
+/// Report types that make a shortcut `is_query_report` (`get_shortcuts`).
 const QUERY_REPORT_TYPES: [&str; 3] = ["Query Report", "Script Report", "Custom Report"];
 
-/// `Workspace(page)` (`desktop.py`): dokumen workspace (dengan customization) dan konteks izin `DeskViews`.
+/// `Workspace(page)` (`desktop.py`): the workspace document (with customization) and the `DeskViews` permission
+/// context.
 struct WorkspaceView {
     doc: Document,
     metas: Metas,
     onboarding_list: Vec<String>,
-    /// `get_table_with_counts()` (dimuat saat pertama dibutuhkan; upstream menghitungnya di `__init__`).
+    /// `get_table_with_counts()` (loaded when first needed; upstream computes it in `__init__`).
     table_counts: Option<HashMap<String, Json>>,
 }
 
@@ -51,7 +52,7 @@ fn onboarding_names(content: &str) -> FrappeResult<Vec<String>> {
     };
     let items = match karat_meta::user_settings::json_loads_stdlib(content)? {
         Json::Array(items) => items,
-        // Iterasi dict (key teks) atau str (karakter), lalu `x["type"]` pada teks.
+        // Iteration over a dict (text keys) or str (characters), then `x["type"]` on a text.
         Json::Object(m) if m.is_empty() => return Ok(Vec::new()),
         Json::String(s) if s.is_empty() => return Ok(Vec::new()),
         Json::Object(_) | Json::String(_) => return Err(str_index()),
@@ -92,9 +93,9 @@ fn onboarding_names(content: &str) -> FrappeResult<Vec<String>> {
                 return Err(FrappeError::new(ExcType::KeyError, "'data'"));
             };
             let Some(name) = data.get("onboarding_name") else {
-                // STUB S-DESK-05: blok onboarding tanpa `onboarding_name` (KeyError/TypeError upstream).
+                // STUB S-DESK-05: an onboarding block without `onboarding_name` (KeyError/TypeError upstream).
                 return Err(FrappeError::not_implemented(
-                    "get_desktop_page blok onboarding tanpa onboarding_name",
+                    "get_desktop_page onboarding block without onboarding_name",
                 ));
             };
             out.push(match name {
@@ -106,12 +107,12 @@ fn onboarding_names(content: &str) -> FrappeResult<Vec<String>> {
     Ok(out)
 }
 
-/// `_(text)` untuk bahasa `en` (identitas); bahasa lain dijaga di [`get_desktop_page`].
+/// `_(text)` for language `en` (identity); other languages are guarded in [`get_desktop_page`].
 fn translate(text: &str) -> String {
     text.to_owned()
 }
 
-/// `handle_not_exist`: DoesNotExistError -> `frappe.clear_last_message()` dan `[]`.
+/// `handle_not_exist`: DoesNotExistError -> `frappe.clear_last_message()` and `[]`.
 fn not_exist_to_empty(ctx: &mut Ctx, r: FrappeResult<Vec<Json>>) -> FrappeResult<Vec<Json>> {
     match r {
         Err(mut e) if e.exc.is_a(ExcType::DoesNotExistError) => {
@@ -132,7 +133,7 @@ fn get_text(map: &Map<String, Json>, key: &str) -> Option<String> {
 }
 
 impl WorkspaceView {
-    /// `Workspace.__init__(page, minimal=False)`; None = workspace tidak ada (DoesNotExistError upstream).
+    /// `Workspace.__init__(page, minimal=False)`; None = the workspace does not exist (DoesNotExistError upstream).
     async fn load(ctx: &mut Ctx, name: &str) -> FrappeResult<Option<Self>> {
         let names_customized = workspaces::customized_names(ctx).await?;
         let customization = workspaces::shown_customization(ctx, &names_customized, name).await?;
@@ -141,7 +142,7 @@ impl WorkspaceView {
         };
         let mut doc = loaded.doc;
         if let Some(c) = &customization {
-            workspaces::apply_customization(&mut doc, c)?;
+            workspaces::apply_customization(ctx, &mut doc, &loaded.metas, c).await?;
         }
         let content = doc
             .get("content")
@@ -167,7 +168,7 @@ impl WorkspaceView {
         karat_doc::as_dict(child, &self.metas, AsDict { no_nulls })
     }
 
-    /// `get_table_with_counts()`: `information_schema.tables.table_rows` per tabel DB site (perkiraan InnoDB).
+    /// `get_table_with_counts()`: `information_schema.tables.table_rows` per table of the site DB (InnoDB estimate).
     async fn table_counts(&mut self, ctx: &mut Ctx) -> FrappeResult<&HashMap<String, Json>> {
         if self.table_counts.is_none() {
             let rows = karat_db::sql(
@@ -188,8 +189,8 @@ impl WorkspaceView {
         Ok(self.table_counts.get_or_insert_with(HashMap::new))
     }
 
-    /// `_doctype_contains_a_record(name)`: hitungan tabel. Cabang `frappe.db.exists(name)` (tanpa `dn`) membaca
-    /// `tabSingles` dengan field `name`, yang tidak pernah ada, jadi tidak pernah benar.
+    /// `_doctype_contains_a_record(name)`: the table count. The branch `frappe.db.exists(name)` (without `dn`) reads
+    /// `tabSingles` with field `name`, which never exists, so it is never true.
     async fn contains_a_record(&mut self, ctx: &mut Ctx, name: &str) -> FrappeResult<Json> {
         Ok(self
             .table_counts(ctx)
@@ -279,7 +280,7 @@ impl WorkspaceView {
         Ok(cards)
     }
 
-    /// `get_links()` (tanpa `handle_not_exist`).
+    /// `get_links()` (without `handle_not_exist`).
     async fn links(&mut self, ctx: &mut Ctx, nav: &mut NavCtx) -> FrappeResult<Vec<Json>> {
         let country = ctx.system_settings.get_str("country").map(str::to_owned);
         let mut cards = self.link_groups(country.as_deref())?;
@@ -287,8 +288,8 @@ impl WorkspaceView {
             let module = self.doc.get("module").map(py_str);
             cards.extend(custom_reports_and_doctypes(ctx, module.as_deref()).await?);
         }
-        // `default_country = frappe.db.get_default("country")`: Workspace Link tidak punya field `country`, jadi
-        // `item.country` selalu None dan nilai ini tidak dipakai.
+        // `default_country = frappe.db.get_default("country")`: Workspace Link has no `country` field, so
+        // `item.country` is always None and this value is not used.
         let mut new_data = Vec::new();
         for card in cards {
             let links: Vec<Json> = match card.get("links") {
@@ -299,8 +300,8 @@ impl WorkspaceView {
             for item in links {
                 let Json::Object(item) = item else { continue };
                 if json_truthy(item.get("country")) {
-                    // STUB S-DESK-05: tautan kartu ber-`country` (hanya dari kartu kustom pihak ketiga).
-                    return Err(ctx.not_implemented("get_desktop_page tautan kartu ber-country"));
+                    // STUB S-DESK-05: a card link with `country` (only from third-party custom cards).
+                    return Err(ctx.not_implemented("get_desktop_page card link with a country"));
                 }
                 let link_to = get_text(&item, "link_to").unwrap_or_default();
                 let link_type = get_text(&item, "link_type").unwrap_or_default();
@@ -319,8 +320,8 @@ impl WorkspaceView {
         Ok(new_data)
     }
 
-    /// Bagian bersama `get_charts`/`get_number_cards`: `frappe.has_permission(doctype, throw=False)`, lalu per
-    /// baris `frappe.has_permission(doctype, doc=<link>)` dan label.
+    /// The shared part of `get_charts`/`get_number_cards`: `frappe.has_permission(doctype, throw=False)`, then per
+    /// row `frappe.has_permission(doctype, doc=<link>)` and the label.
     async fn linked_widgets(
         &self,
         ctx: &mut Ctx,
@@ -349,7 +350,7 @@ impl WorkspaceView {
         Ok(out)
     }
 
-    /// `get_shortcuts()` (tanpa `handle_not_exist`).
+    /// `get_shortcuts()` (without `handle_not_exist`).
     async fn shortcuts(&self, ctx: &mut Ctx, nav: &mut NavCtx) -> FrappeResult<Vec<Json>> {
         let mut items = Vec::new();
         let mut domains: Option<Vec<String>> = None;
@@ -399,12 +400,12 @@ impl WorkspaceView {
         Ok(items)
     }
 
-    /// `get_onboardings()` (tanpa `handle_not_exist`; M5 S10, S-DESK-05 c): [`super::onboarding::onboardings`].
+    /// `get_onboardings()` (without `handle_not_exist`; M5 S10, S-DESK-05 c): [`super::onboarding::onboardings`].
     async fn onboardings(&self, ctx: &mut Ctx) -> FrappeResult<Vec<Json>> {
         super::onboarding::onboardings(ctx, &self.onboarding_list).await
     }
 
-    /// `get_quick_lists()` (tanpa `handle_not_exist`).
+    /// `get_quick_lists()` (without `handle_not_exist`).
     async fn quick_lists(&self, ctx: &mut Ctx, nav: &mut NavCtx) -> FrappeResult<Vec<Json>> {
         let mut items = Vec::new();
         for item in self.rows("quick_lists") {
@@ -422,7 +423,7 @@ impl WorkspaceView {
         Ok(items)
     }
 
-    /// `get_custom_blocks()` (tanpa `handle_not_exist`).
+    /// `get_custom_blocks()` (without `handle_not_exist`).
     async fn custom_blocks(&self, ctx: &mut Ctx, nav: &mut NavCtx) -> FrappeResult<Vec<Json>> {
         let mut out = Vec::new();
         if !karat_perm::has_permission(ctx, HasPerm::new("Custom HTML Block", "read").quiet())
@@ -479,7 +480,7 @@ async fn custom_block_permitted(
     Ok(allowed.iter().any(|r| mine.contains(r)))
 }
 
-/// `get_custom_reports_and_doctypes(module)`: kartu "Custom Documents" dan "Custom Reports".
+/// `get_custom_reports_and_doctypes(module)`: the "Custom Documents" and "Custom Reports" cards.
 async fn custom_reports_and_doctypes(
     ctx: &mut Ctx,
     module: Option<&str>,
@@ -546,10 +547,10 @@ async fn custom_reports_and_doctypes(
     ])
 }
 
-/// `get_desktop_page(page)` setelah `loads(page)`.
+/// `get_desktop_page(page)` after `loads(page)`.
 pub async fn desktop_page(ctx: &mut Ctx, page: &Json) -> FrappeResult<Json> {
     let Json::Object(page) = page else {
-        // `page.get("name")` pada nilai JSON selain dict.
+        // `page.get("name")` on a JSON value other than a dict.
         let ty = match page {
             Json::Array(_) => "list",
             Json::String(_) => "str",
@@ -564,22 +565,19 @@ pub async fn desktop_page(ctx: &mut Ctx, page: &Json) -> FrappeResult<Json> {
             format!("'{ty}' object has no attribute 'get'"),
         ));
     };
-    if ctx.lang != "en" {
-        // STUB S-DESK-05: label `_()` untuk bahasa selain en (terjemahan M7).
-        return Err(ctx.not_implemented("get_desktop_page untuk bahasa selain en"));
-    }
     let Some(Json::String(name)) = page.get("name") else {
-        // STUB S-DESK-05: `name` bukan str: `get_cached_doc("Workspace", None)` memuat nama "Workspace" (jalur
-        // Single `get_doc_str`), nama int/dict lewat `get_doc` filter; pesan `not found`-nya belum dipetakan.
+        // STUB S-DESK-05: `name` is not str: `get_cached_doc("Workspace", None)` loads the name "Workspace" (the Single
+        // path of `get_doc_str`), an int/dict name goes through the `get_doc` filters; their `not found` message is not
+        // mapped yet.
         return Err(ctx.not_implemented(
-            "get_desktop_page dengan page.name bukan str (log_error Workspace Missing)",
+            "get_desktop_page with a page.name that is not a str (log_error Workspace Missing)",
         ));
     };
     let name = name.clone();
     let mut nav = NavCtx::new(ctx);
     let Some(mut view) = WorkspaceView::load(ctx, &name).await? else {
-        // M5 S9: `except DoesNotExistError: frappe.log_error("Workspace Missing"); return {}`. Pesan `frappe.throw`
-        // dari `Document.load_from_db` ("Workspace <name> not found") tetap di message_log (tidak dibersihkan).
+        // M5 S9: `except DoesNotExistError: frappe.log_error("Workspace Missing"); return {}`. The `frappe.throw`
+        // message from `Document.load_from_db` ("Workspace <name> not found") stays in message_log (it is not cleared).
         let mut e = karat_doc::load::not_found(ctx, "Workspace", &name);
         ctx.absorb_pending_message(&mut e);
         karat_doc::error_log::log_error_with(
@@ -601,7 +599,7 @@ pub async fn desktop_page(ctx: &mut Ctx, page: &Json) -> FrappeResult<Json> {
             "You do not have access to this workspace.",
         ));
     }
-    // `build_workspace()`: urutan hitung upstream (cards, charts, shortcuts, onboardings, quick_lists,
+    // `build_workspace()`: upstream computation order (cards, charts, shortcuts, onboardings, quick_lists,
     // number_cards, custom_blocks).
     let r = view.links(ctx, &mut nav).await;
     let cards = not_exist_to_empty(ctx, r)?;
@@ -611,8 +609,8 @@ pub async fn desktop_page(ctx: &mut Ctx, page: &Json) -> FrappeResult<Json> {
     let charts = not_exist_to_empty(ctx, r)?;
     let r = view.shortcuts(ctx, &mut nav).await;
     let shortcuts = not_exist_to_empty(ctx, r)?;
-    // `get_onboardings` tidak dibungkus `handle_not_exist`: DoesNotExistError (mis. Onboarding Step yang dirujuk
-    // tidak ada) naik ke `except DoesNotExistError: frappe.log_error("Workspace Missing"); return {}` (M5 S10).
+    // `get_onboardings` is not wrapped in `handle_not_exist`: DoesNotExistError (e.g. a referenced Onboarding Step
+    // does not exist) reaches `except DoesNotExistError: frappe.log_error("Workspace Missing"); return {}` (M5 S10).
     let onboardings = match view.onboardings(ctx).await {
         Ok(items) => items,
         Err(mut e) if e.exc.is_a(ExcType::DoesNotExistError) => {
@@ -681,7 +679,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn nama_onboarding_dari_content() {
+    fn onboarding_names_from_content() {
         let c = r#"[{"type":"header","data":{}},{"type":"onboarding","data":{"onboarding_name":"Mulai"}}]"#;
         assert_eq!(onboarding_names(c).ok(), Some(vec!["Mulai".to_owned()]));
         assert!(onboarding_names("[]").is_ok_and(|v| v.is_empty()));
@@ -690,9 +688,10 @@ mod tests {
         assert!(onboarding_names(r#"{"a":1}"#).is_err());
     }
 
-    // --- Uji DB (M5 S9, S-DESK-05 a): DB pribadi dari snapshot (`KARAT_TEST_SITES`); transaksi di-rollback saat
-    // `Ctx` di-drop, tetapi `tabError Log` MyISAM bertahan, jadi barisnya dihapus di akhir uji. Prefix cache acak per
-    // uji (aturan A9, K-M5-9: cache roles/izin dari transaksi yang tidak di-commit tidak dibagi), dihapus di akhir.
+    // --- DB tests (M5 S9, S-DESK-05 a): a private DB from a snapshot (`KARAT_TEST_SITES`); the transaction is rolled
+    // back when `Ctx` is dropped, but `tabError Log` is MyISAM and persists, so its rows are deleted at the end of the
+    // test. A random cache prefix per test (rule A9, K-M5-9: a roles/permission cache from an uncommitted transaction
+    // is not shared), deleted at the end.
 
     async fn db_ctx_as(user: &str) -> Option<(Ctx, karat_core::cache::SiteCache)> {
         let sites = std::env::var("KARAT_TEST_SITES").ok()?;
@@ -710,7 +709,8 @@ mod tests {
         if !cache.ping().await {
             return None;
         }
-        // A9 di jalur gagal (G3-fix-b): kunci prefix dibuang saat `Ctx` di-drop, juga bila uji panik.
+        // A9 on the failure path (G3-fix-b): the keys with the prefix are dropped when `Ctx` is dropped, also if the
+        // test panics.
         let a9 = crate::misc::scheduler::tests::A9Keys::for_site(&site.config, &prefix);
         let site = std::sync::Arc::new(karat_core::Site::new(
             site.name.clone(),
@@ -737,7 +737,7 @@ mod tests {
         Some((ctx, cache))
     }
 
-    /// Ambil lalu hapus baris Error Log uji (`method`, `error` memuat `needle`).
+    /// Takes, then deletes the test's Error Log rows (`method`, `error` contains `needle`).
     async fn take_error_logs(ctx: &mut Ctx, method: &str, needle: &str) -> Vec<String> {
         let where_ = "FROM `tabError Log` WHERE `method` = ? AND `error` LIKE ?";
         let params = [Value::from(method), Value::from(format!("%{needle}%"))];
@@ -752,12 +752,12 @@ mod tests {
             .collect()
     }
 
-    /// `get_desktop_page` workspace yang tidak ada: `{}`, pesan `not found` tetap di message_log, satu Error Log
-    /// "Workspace Missing" (`desktop.py:get_desktop_page` `except DoesNotExistError`).
+    /// `get_desktop_page` of a workspace that does not exist: `{}`, the `not found` message stays in message_log, one
+    /// Error Log "Workspace Missing" (`desktop.py:get_desktop_page` `except DoesNotExistError`).
     #[tokio::test]
-    async fn workspace_missing_menulis_error_log_db() {
+    async fn workspace_missing_writes_error_log_db() {
         let Some((mut ctx, cache)) = db_ctx_as("Administrator").await else {
-            eprintln!("KARAT_TEST_SITES atau Redis Karat tidak tersedia, dilewati");
+            eprintln!("KARAT_TEST_SITES or Karat Redis is not available, skipped");
             return;
         };
         let name = format!("s9-ws-hilang-{}", std::process::id());
@@ -773,7 +773,7 @@ mod tests {
         );
         let msgs: Vec<Json> = ctx.message_log.iter().map(|m| m.message.clone()).collect();
         assert_eq!(msgs, vec![json!(format!("Workspace {name} not found"))]);
-        // `page.name` bukan str tetap D-4.
+        // A `page.name` that is not str is still D-4.
         let err = desktop_page(&mut ctx, &json!({ "name": 5 }))
             .await
             .unwrap_err();
@@ -782,13 +782,13 @@ mod tests {
         assert_eq!(err.exc, ExcType::NotImplementedError);
     }
 
-    /// `DeskViews.get_allowed_dashboards`: tautan Dashboard Chart yang hilang -> `clear_last_message` + Error Log,
-    /// dashboard tanpa tautan lain yang diizinkan tidak masuk daftar (`dashboard.py:get_permitted_charts`). Bukan
-    /// Administrator: `permissions.py:has_permission` mengizinkan Administrator tanpa memuat dokumen.
+    /// `DeskViews.get_allowed_dashboards`: a missing Dashboard Chart link -> `clear_last_message` + Error Log;
+    /// a dashboard without any other permitted link is not in the list (`dashboard.py:get_permitted_charts`). Not as
+    /// Administrator: `permissions.py:has_permission` allows Administrator without loading the document.
     #[tokio::test]
-    async fn dashboard_chart_hilang_menulis_error_log_db() {
+    async fn missing_dashboard_chart_writes_error_log_db() {
         let Some((mut ctx, cache)) = db_ctx_as("user_sysmgr@example.com").await else {
-            eprintln!("KARAT_TEST_SITES atau Redis Karat tidak tersedia, dilewati");
+            eprintln!("KARAT_TEST_SITES or Karat Redis is not available, skipped");
             return;
         };
         let uniq = std::process::id();

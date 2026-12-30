@@ -1,5 +1,5 @@
-# Login JSON tanpa cookie apa pun (klien API, auth T5 / lifecycle §3.2): lima cookie dikirim,
-# termasuk user_lang.
+# JSON login without any cookie (API client, auth T5 / lifecycle §3.2): five cookies are sent,
+# including user_lang.
 name: desk/login_json
 steps:
   - name: POST login JSON

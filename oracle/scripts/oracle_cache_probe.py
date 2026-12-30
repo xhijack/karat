@@ -1,14 +1,15 @@
-"""Probe `boot.telemetry_site_age` per worker gunicorn, HANYA untuk OE (bukti K-M5-74, pola verifikator E OE v95).
+"""Probe of `boot.telemetry_site_age` per gunicorn worker, ONLY for an OE (proof for K-M5-74, method of verifier E OE
+v95).
 
-Dijalankan di container backend OE: `SANDBOX_STAGE=<tahap> scripts/oracle-sandbox.sh exec env/bin/python - [opsi]
-< oracle/scripts/oracle_cache_probe.py`. Ditolak (status 2) bila `/oe-ctl/alive` tidak ada (bukan OE): probe ini login
-Administrator (menulis sesi, Activity Log, `tabUser.last_*`) dan menghapus hash Redis `bootinfo`, jadi tidak boleh
-menyentuh oracle hidup.
+Run in the OE backend container: `SANDBOX_STAGE=<stage> scripts/oracle-sandbox.sh exec env/bin/python - [options] <
+oracle/scripts/oracle_cache_probe.py`. Refused (status 2) if `/oe-ctl/alive` does not exist (not an OE): this probe
+logs in as Administrator (writes a session, Activity Log, `tabUser.last_*`) and deletes the Redis hash `bootinfo`, so
+it must not touch the live oracle.
 
-Setiap request berurutan: hapus `bootinfo` Administrator di Redis cache (boot dihitung ulang, `frappe/sessions.py:
-get`), catat tick CPU (`/proc/<pid>/stat` utime+stime) semua worker, `GET /desk`, ambil `telemetry_site_age` dari
-`frappe.boot`, lalu worker = yang tick-nya naik paling banyak. Keluaran: `probe: pid <p> site_age {<nilai>: <n>}` per
-worker dan baris `probe: ringkas ...`; status 0 bila setiap worker terlihat minimal sekali.
+Every request in order: delete `bootinfo` of Administrator in the Redis cache (the boot is computed again,
+`frappe/sessions.py:get`), record the CPU ticks (`/proc/<pid>/stat` utime+stime) of all workers, `GET /desk`, take
+`telemetry_site_age` from `frappe.boot`; the worker is then the one whose ticks grew most. Output: `probe: pid <p>
+site_age {<value>: <n>}` per worker and the line `probe: summary ...`; status 0 if every worker was seen at least once.
 """
 
 import argparse
@@ -48,13 +49,13 @@ def ticks(pid):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--url", required=True, help="mis. http://127.0.0.1:197NN")
+    ap.add_argument("--url", required=True, help="e.g. http://127.0.0.1:197NN")
     ap.add_argument("--host", default="oracle.localhost")
     ap.add_argument("--n", type=int, default=20)
     ap.add_argument("--password", default="admin")
     a = ap.parse_args()
     if not os.path.exists("/oe-ctl/alive"):
-        print("probe: DITOLAK bukan container OE (/oe-ctl/alive tidak ada)", file=sys.stderr)
+        print("probe: REFUSED not an OE container (/oe-ctl/alive does not exist)", file=sys.stderr)
         return 2
     with open("sites/common_site_config.json") as f:
         common = json.load(f)
@@ -91,12 +92,12 @@ def main():
             headers={"Host": a.host, "X-Frappe-CSRF-Token": csrf.group(1) if csrf else ""},
         )
         op.open(rq, timeout=60).close()
-    except OSError as e:  # sesi OE tertinggal tidak mengubah hasil probe
-        print(f"probe: logout gagal ({e})", file=sys.stderr)
+    except OSError as e:  # an OE session left behind does not change the probe result
+        print(f"probe: logout failed ({e})", file=sys.stderr)
     for p in ws:
         print(f"probe: pid {p} site_age {json.dumps(seen[p], sort_keys=True)}")
     ages = sorted({age for d in seen.values() for age in d})
-    print(f"probe: ringkas {len(ws)} worker, nilai {ages}, worker terlihat {sum(1 for d in seen.values() if d)}")
+    print(f"probe: summary {len(ws)} workers, values {ages}, workers seen {sum(1 for d in seen.values() if d)}")
     return 0 if all(seen.values()) else 1
 
 

@@ -1,14 +1,15 @@
-# ToDo lewat REST dan getdoc (FR-DESK-7, M5 S14; frappe/desk/doctype/todo/todo.py validate 40-66, on_update
-# 68-72, on_trash 74-76, update_in_reference 88-135, new_todo 175-177; timeline.md 7.2). POST ToDo ber-referensi:
-# Comment `Assigned` "{get_fullname(assigned_by)} assigned {get_fullname(allocated_to)}: {description}" dengan
-# assigned_by None = user sesi (get_fullname(None)), `_assign` dokumen referensi. PUT status Closed oleh Administrator:
-# "Assignment of {allocated} removed by {sesi}" tipe `Assignment Completed`, `_assign` "" (T-16). PUT status Open oleh
-# assignee user_limited: "{fullname} removed their assignment." (teks upstream walau dibuka kembali), `_assign` kembali.
-# PUT tanpa perubahan status: tanpa Comment. ToDo tanpa referensi (assigned_by dan allocated_to None: "self assigned"),
-# new_todo user_limited (cek create, has_permission ToDo lewat owner). getdoc ToDo (track_seen: `_seen` lewat
-# commit sesudah respons, settle) limited dan Admin. DELETE ToDo: on_trash memanggil update_in_reference sebelum baris
-# ToDo dihapus, jadi `_assign` tetap memuat assignee ToDo yang dihapus; Deleted Document. Version ToDo (track_changes).
-# Dokumen e2e- bernama hash; ToDo/Comment dibersihkan di akhir (DELETE, delete_dynamic_links lewat job, settle).
+# ToDo over REST and getdoc (FR-DESK-7, M5 S14; frappe/desk/doctype/todo/todo.py validate 40-66, on_update 68-72,
+# on_trash 74-76, update_in_reference 88-135, new_todo 175-177; timeline.md 7.2). POST of a ToDo with a reference:
+# Comment `Assigned` "{get_fullname(assigned_by)} assigned {get_fullname(allocated_to)}: {description}" with assigned_by
+# None = session user (get_fullname(None)), `_assign` of the reference document. PUT status Closed by Administrator:
+# "Assignment of {allocated} removed by {session}" type `Assignment Completed`, `_assign` "" (T-16). PUT status Open by
+# the assignee user_limited: "{fullname} removed their assignment." (upstream text although it is reopened), `_assign`
+# is back. PUT without a status change: no Comment. ToDo without a reference (assigned_by and allocated_to None: "self
+# assigned"), new_todo by user_limited (create check, has_permission of ToDo through owner). getdoc ToDo (track_seen:
+# `_seen` through a commit after the response, settle) by limited and Admin. DELETE ToDo: on_trash calls
+# update_in_reference before the ToDo row is deleted, so `_assign` still contains the assignee of the deleted ToDo;
+# Deleted Document. Version of ToDo (track_changes). The e2e- documents have hash names; ToDo/Comment are cleaned up at
+# the end (DELETE, delete_dynamic_links through the job, settle).
 name: write/timeline/todo_rest
 as: Administrator
 milestone: M5
@@ -17,7 +18,7 @@ headers:
 vars:
   title: "e2e-${uniq}-todo-rest"
 steps:
-  - name: dokumen KT Simple
+  - name: KT Simple document
     request:
       method: POST
       path: /api/resource/KT Simple
@@ -25,7 +26,7 @@ steps:
     expect_same: [status]
     capture: { n: body.data.name }
 
-  - name: POST ToDo ber-referensi untuk user_limited (Comment Assigned, _assign)
+  - name: POST ToDo with a reference for user_limited (Comment Assigned, _assign)
     request:
       method: POST
       path: /api/resource/ToDo
@@ -37,7 +38,7 @@ steps:
       - { table: tabComment, where: "reference_name = '${n}'", columns: [comment_type, comment_email, comment_by, content, owner] }
       - { table: tabKT Simple, where: "name = '${n}'", columns: [_assign, _comments, modified_by] }
 
-  - name: PUT status Closed oleh Administrator (Assignment Completed, _assign kosong)
+  - name: PUT status Closed by Administrator (Assignment Completed, _assign empty)
     request:
       method: PUT
       path: "/api/resource/ToDo/${t}"
@@ -49,7 +50,7 @@ steps:
       - { table: tabKT Simple, where: "name = '${n}'", columns: [_assign] }
       - { table: tabVersion, where: "ref_doctype = 'ToDo' and docname = '${t}'", columns: [ref_doctype, data, owner] }
 
-  - name: PUT status Open oleh assignee user_limited (removed their assignment)
+  - name: PUT status Open by the assignee user_limited (removed their assignment)
     request:
       method: PUT
       path: "/api/resource/ToDo/${t}"
@@ -60,7 +61,7 @@ steps:
       - { table: tabComment, where: "reference_name = '${n}' and comment_type = 'Assignment Completed'", columns: [content, owner] }
       - { table: tabKT Simple, where: "name = '${n}'", columns: [_assign] }
 
-  - name: PUT deskripsi tanpa perubahan status (tanpa Comment baru)
+  - name: PUT description without a status change (no new Comment)
     request:
       method: PUT
       path: "/api/resource/ToDo/${t}"
@@ -69,7 +70,7 @@ steps:
     db_check:
       - { table: tabComment, where: "reference_name = '${n}'", columns: [comment_type, content] }
 
-  - name: getdoc ToDo oleh user_limited (_seen)
+  - name: getdoc ToDo by user_limited (_seen)
     request:
       method: GET
       path: /api/method/frappe.desk.form.load.getdoc
@@ -79,7 +80,7 @@ steps:
     db_check:
       - { table: tabToDo, where: "name = '${t}'", columns: [_seen], settle: 5000 }
 
-  - name: getdoc ToDo oleh Administrator (_seen bertambah)
+  - name: getdoc ToDo by Administrator (_seen grows)
     request:
       method: GET
       path: /api/method/frappe.desk.form.load.getdoc
@@ -88,7 +89,7 @@ steps:
     db_check:
       - { table: tabToDo, where: "name = '${t}'", columns: [_seen], settle: 5000 }
 
-  - name: ToDo milik orang lain ditolak untuk user_perm (403)
+  - name: another user's ToDo is rejected for user_perm (403)
     request:
       method: PUT
       path: "/api/resource/ToDo/${t}"
@@ -96,7 +97,7 @@ steps:
       headers: { Authorization: "token ktpermkey000001:ktpermsec000001", Cookie: "sid=Guest" }
     expect_same: [status, body.exc_type]
 
-  - name: POST ToDo tanpa referensi (self assigned, tanpa Comment)
+  - name: POST ToDo without a reference (self assigned, no Comment)
     request:
       method: POST
       path: /api/resource/ToDo
@@ -106,7 +107,7 @@ steps:
     db_check:
       - { table: tabToDo, where: "name = '${t2}'", columns: [allocated_to, assigned_by, status, priority, description, owner] }
 
-  - name: new_todo oleh user_limited
+  - name: new_todo by user_limited
     request:
       method: POST
       path: /api/method/frappe.desk.doctype.todo.todo.new_todo
@@ -116,7 +117,7 @@ steps:
     db_check:
       - { table: tabToDo, where: "description = 'e2e-${uniq}-todo-limited'", columns: [allocated_to, assigned_by, status, priority, owner] }
 
-  - name: DELETE ToDo ber-referensi (_assign tetap memuat assignee, Deleted Document)
+  - name: DELETE ToDo with a reference (_assign still contains the assignee, Deleted Document)
     request:
       method: DELETE
       path: "/api/resource/ToDo/${t}"
@@ -126,13 +127,13 @@ steps:
       - { table: tabKT Simple, where: "name = '${n}'", columns: [_assign] }
       - { table: tabDeleted Document, where: "deleted_doctype = 'ToDo' and deleted_name = '${t}'", columns: [deleted_doctype, owner] }
 
-  - name: bersihkan ToDo tanpa referensi
+  - name: clean up the ToDo without a reference
     request:
       method: DELETE
       path: "/api/resource/ToDo/${t2}"
     expect_same: [status, body]
 
-  - name: nama ToDo user_limited lewat get_value
+  - name: name of the user_limited ToDo through get_value
     request:
       method: GET
       path: /api/method/frappe.client.get_value
@@ -141,14 +142,14 @@ steps:
     expect_same: [status, body]
     capture: { t3: body.message.name }
 
-  - name: bersihkan ToDo user_limited oleh pemiliknya
+  - name: clean up the user_limited ToDo by its owner
     request:
       method: DELETE
       path: "/api/resource/ToDo/${t3}"
       headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "sid=Guest" }
     expect_same: [status, body]
 
-  - name: hapus dokumen (Comment ikut terhapus)
+  - name: delete the document (the Comments are deleted too)
     request:
       method: DELETE
       path: "/api/resource/KT Simple/${n}"

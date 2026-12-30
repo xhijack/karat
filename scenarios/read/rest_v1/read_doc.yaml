@@ -1,34 +1,34 @@
-# GET /api/resource/<doctype>/<name> (api/v1.py:read_doc): __json__ = as_dict(no_nulls=True), Single mengabaikan
-# nama (idx teks), nama dengan "/" ditelan <path:name>, tidak ada (404 DoesNotExistError), DocType tak dikenal
-# (ImportError dari get_controller), child table ikut, expand_links (as_dict dengan null, Link diganti dokumen
-# tertaut, sbool).
+# GET /api/resource/<doctype>/<name> (api/v1.py:read_doc): __json__ = as_dict(no_nulls=True), a Single ignores the name
+# (idx as text), a name with "/" is taken by <path:name>, missing (404 DoesNotExistError), unknown DocType (ImportError
+# from get_controller), child tables included, expand_links (as_dict with nulls, Links replaced by the linked documents,
+# sbool).
 name: read/rest_v1/read_doc
 as: Administrator
 milestone: M2
 headers:
   Accept: application/json
 steps:
-  - name: dokumen tanpa null
+  - name: document without null
     request: { method: GET, path: /api/resource/KT%20Simple/kt-m2-001 }
     expect_same: [status, raw]
 
-  - name: dokumen dengan child
+  - name: document with child
     request: { method: GET, path: /api/resource/KT%20Parent/KTP-00004 }
     expect_same: [status, raw]
 
-  - name: Single nama apa pun
+  - name: Single any name
     request: { method: GET, path: /api/resource/KT%20Single/abc }
     expect_same: [status, raw]
 
-  - name: nama dengan slash
+  - name: name with a slash
     request: { method: GET, path: /api/resource/KT%20Simple/a/b }
     expect_same: [status, body, raw]
 
-  - name: tidak ada
+  - name: does not exist
     request: { method: GET, path: /api/resource/KT%20Simple/nope-x }
     expect_same: [status, body, raw]
 
-  - name: DocType tak dikenal ImportError
+  - name: unknown DocType ImportError
     request: { method: GET, path: /api/resource/Nope%20Doc/x }
     expect_same: [status, body, raw]
 
@@ -39,7 +39,7 @@ steps:
       query: { expand_links: "true" }
     expect_same: [status, raw]
 
-  - name: expand_links link kosong dan null ikut
+  - name: expand_links empty and null links included
     request:
       method: GET
       path: /api/resource/KT%20Parent/KTP-00004
@@ -53,7 +53,7 @@ steps:
       query: { expand_links: "false" }
     expect_same: [status, raw]
 
-  - name: expand_links teks lain truthy
+  - name: expand_links other text truthy
     request:
       method: GET
       path: /api/resource/KT%20Simple/kt-m2-001

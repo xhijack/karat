@@ -1,0 +1,17 @@
+# `complete_app_setup`: the same stages without user data. A fresh site has only frappe, so there is no app wizard.
+name: write/setup_wizard/app_setup
+as: Administrator
+site: fresh
+milestone: M6
+db_diff: auto
+headers:
+  Accept: application/json
+steps:
+  - name: submit
+    request:
+      method: POST
+      path: /api/method/frappe.desk.page.setup_wizard.setup_wizard.complete_app_setup
+      form: { country: Indonesia, currency: IDR, timezone: Asia/Jakarta, language: English, enable_telemetry: "0" }
+    expect_same: [status, body, raw]
+    db_check:
+      - { table: tabSingles, where: "doctype = 'System Settings' and field <> 'modified'", settle: 5000 }

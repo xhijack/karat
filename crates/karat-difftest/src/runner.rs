@@ -1,44 +1,50 @@
-//! Menjalankan satu skenario di kedua sisi dan membandingkan hasilnya per langkah.
+//! Runs one scenario on both sides and compares the results per step.
 //!
-//! Urutan per langkah: render request per sisi (variabel sisi itu), kirim ke sisi A lalu
-//! sisi B (serial, tidak paralel: login paralel Administrator bisa 500 di oracle), terapkan
-//! `Set-Cookie` ke jar (kecuali langkah ber-header `Cookie` eksplisit, K-G1-5), ambil `capture`, masker, normalisasi token bersama, urutkan path
-//! `unordered`/`unordered_keys`, bandingkan setiap path `expect_same`, lalu `db_check`.
+//! Order within a step: render the request per side (variables of that side), send it to side A and then
+//! side B (serial, not parallel: parallel Administrator logins can give a 500 on the oracle), apply
+//! `Set-Cookie` to the jar (except for a step with an explicit `Cookie` header, K-G1-5), take `capture`, mask,
+//! normalize shared tokens, sort the `unordered`/`unordered_keys` paths, compare every `expect_same` path, then
+//! `db_check`.
 //!
-//! `deviation` memaafkan selisih langkah (status `DEV`), kecuali: selisih `error_shape` (ADR 0002),
-//! body pada `HEAD`, kesalahan penulisan langkah, dan semua selisih pada self-check. `ignore` (setelah
-//! `capture`) membuang key body yang disebut dari kedua sisi di semua mode; sisa langkah tetap ketat.
+//! `deviation` forgives the differences of a step (status `DEV`), except: `error_shape` differences (ADR 0002),
+//! a body on `HEAD`, mistakes in how the step is written, and all differences in a self-check. `ignore` (after
+//! `capture`) drops the named body keys from both sides in all modes; the rest of the step stays strict.
 //!
-//! Tambahan M3 (tahap S3, docs/m3/plan.md M3-D12, docs/m3/suite.md H1-H5/H7):
+//! Additions of M3 (stage S3, docs/m3/plan.md M3-D12, docs/m3/suite.md H1-H5/H7):
 //!
-//! - `${uniq}` per eksekusi skenario: sama di kedua sisi oracle vs Karat, `<uniq>a`/`<uniq>b` pada self-check dan
-//!   keduanya disamarkan `<UNIQ>` di kedua sisi.
-//! - Masker nilai per sisi: `sha256(sid)` `<SID_HASH>`, IP klien `<CLIENT_IP>` (dipelajari dari `tabUser.last_ip`
-//!   setelah login setup bila skenario punya `db_check` atau dbdiff; skenario Guest/token memakai IP terakhir yang
-//!   dipelajari sisi itu), nama DB `<DB>`. Dump `db_check` ikut dimasker.
-//! - `volatile` (hanya self-check, atau `DIFFTEST_VOLATILE=always`): kecocokan regex skenario → `<Sn>`.
-//! - `db_check.settle`: tunggu antrean job RQ oracle idle (hanya baca, `docker compose exec redis-queue`), lalu
-//!   ulang dump sampai kedua sisi sama atau batas waktu habis.
-//! - `db_check.decrypt`: token Fernet didekripsi dengan `encryption_key` site sebelum diurutkan dan dibandingkan.
+//! - `${uniq}` per scenario execution: the same on both sides for oracle vs Karat, `<uniq>a`/`<uniq>b` in a
+//!   self-check, where both are masked as `<UNIQ>` on both sides.
+//! - Value masks per side: `sha256(sid)` `<SID_HASH>`, client IP `<CLIENT_IP>` (learned from `tabUser.last_ip`
+//!   after the setup login when the scenario has `db_check` or dbdiff; Guest/token scenarios use the last IP that
+//!   the side learned), DB name `<DB>`. `db_check` dumps are masked too.
+//! - `volatile` (only in a self-check, or with `DIFFTEST_VOLATILE=always`): matches of the scenario's regexes →
+//!   `<Sn>`.
+//! - `db_check.settle`: waits until the oracle's RQ job queue is idle (read-only,
+//!   `docker compose exec redis-queue`), then repeats the dump until both sides are equal or the time limit is
+//!   reached.
+//! - `db_check.decrypt`: Fernet tokens are decrypted with the site's `encryption_key` before sorting and comparing.
 //!
-//! Tambahan M3 tahap S4 (docs/m3/plan.md M3-D12/M3-D13, docs/m3/suite.md H6/H8):
+//! Additions of M3 stage S4 (docs/m3/plan.md M3-D12/M3-D13, docs/m3/suite.md H6/H8):
 //!
-//! - dbdiff skenario (`write/**` atau `db_diff: auto`; `--db-diff`): selisih isi DB per sisi selama langkah skenario
-//!   (setelah login setup, sebelum logout teardown, antrean job oracle idle; [`crate::dbdiff`]) dibandingkan dan
-//!   dilaporkan sebagai langkah tambahan `dbdiff`. Self-check `shared` tidak menjalankannya (kedua sisi satu DB).
-//! - `isolation: reset`: tabel yang berubah dipulihkan dari DB pristine dan cache sisi dikosongkan sebelum login
-//!   ([`ResetSetup`]). Tanpa izin pemulihan (oracle hidup) skenario dilaporkan `TIDAK-DIJALANKAN`, tidak pernah lulus.
-//!   Self-check berjalan berurutan: reset, semua langkah sisi A, reset, semua langkah sisi B (direkam), lalu
-//!   perbandingan per langkah atas rekaman (`Replay`).
+//! - Scenario dbdiff (`write/**` or `db_diff: auto`; `--db-diff`): the changes in the DB content per side during
+//!   the scenario's steps (after the setup login, before the teardown logout, oracle job queue idle;
+//!   [`crate::dbdiff`]) are compared and reported as an extra step `dbdiff`. A `shared` self-check does not run it
+//!   (both sides use one DB).
+//! - `isolation: reset`: changed tables are restored from the pristine DB and the side's cache is flushed before
+//!   the login ([`ResetSetup`]). Without permission to restore (live oracle) the scenario is reported as `NOT-RUN`,
+//!   never as passed. A self-check runs in order: reset, all steps of side A, reset, all steps of side B
+//!   (recorded), then a comparison per step over the recordings (`Replay`).
 //!
-//! O4 M5 (tahap S3b, docs/m5/plan.md M5-D4, docs/m5/ci.md 6.1 butir 9 dan 7.5): di oracle vs Karat isi setiap tahap
-//! per skenario dijalankan serentak di kedua sisi (`tokio::join!`): reset (koneksi admin per sisi, sesudah antrean job
-//! kedua sisi idle), login setup, snapshot dbdiff, request dan langkah realtime, akhir dbdiff, dan logout teardown.
-//! Batas antartahap dan antarlangkah tetap serial, jadi urutan request per sisi, atribusi log H5 per langkah, dan memo
-//! antrean O3 tidak berubah; perbandingan dimulai sesudah kedua sisi selesai. Kegagalan satu sisi tidak menutupi sisi
-//! lain (keduanya dilaporkan). Self-check tetap berurutan (satu oracle melayani kedua sisi; login paralel Administrator
-//! ke oracle yang sama bisa 500). [`Options::serial_sides`] (`DIFFTEST_SERIAL_SIDES=1`, `--serial-sides`) kembali ke
-//! perilaku berurutan lama. dbdiff akhir skenario `ddl: true` tetap berurutan (jarang; snapshot skema dan pristine).
+//! O4 of M5 (stage S3b, docs/m5/plan.md M5-D4, docs/m5/ci.md 6.1 item 9 and 7.5): in oracle vs Karat the content of
+//! each phase of a scenario runs concurrently on both sides (`tokio::join!`): reset (one admin connection per side,
+//! after the job queues of both sides are idle), setup login, dbdiff snapshot, requests and realtime steps, end of
+//! the dbdiff, and teardown logout. The boundaries between phases and between steps stay serial, so the request
+//! order per side, the H5 log attribution per step, and the O3 queue memo do not change; the comparison starts
+//! after both sides are finished. A failure on one side does not hide the other side (both are reported). A
+//! self-check stays in order (one oracle serves both sides; parallel Administrator logins to the same oracle can
+//! give a 500). [`Options::serial_sides`] (`DIFFTEST_SERIAL_SIDES=1`, `--serial-sides`) goes back to the old
+//! behaviour of running in order. The final dbdiff of a `ddl: true` scenario stays in order (rare; schema snapshot
+//! and pristine).
 
 use crate::db::{self, DbError, DumpRow};
 use crate::dbdiff::{self, Delta, Snapshot};
@@ -54,9 +60,11 @@ use crate::normalize::{
 use crate::oracle_jobs;
 use crate::path::{ExpectPath, Root};
 use crate::scenario::{
-    Capture, DbCheck, FsCheck, Isolation, Loaded, RealtimeStep, Scenario, Step, default_password,
+    Capture, DbCheck, ExpectMail, FsCheck, Isolation, Loaded, RealtimeStep, SEED_TABLES, Scenario,
+    SeedRow, Step, default_password,
 };
-use crate::template::{Vars, render_str, render_value, value_text};
+use crate::smtp_sink::{Mailbox, summary};
+use crate::template::{SmtpSink, Vars, render_str, render_value, value_text};
 use indexmap::IndexMap;
 use regex::Regex;
 use serde_json::{Value, json};
@@ -66,45 +74,50 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-/// Toleransi pergeseran timestamp bawaan (detik).
+/// Default tolerance for timestamp drift (seconds).
 pub const DEFAULT_TS_TOLERANCE: u64 = 300;
 
-/// Jeda antar dump saat `settle` mengulang.
+/// Pause between dumps when `settle` repeats.
 pub const DEFAULT_SETTLE_POLL: Duration = Duration::from_millis(250);
 
-/// Batas tunggu antrean job oracle idle sebelum checksum akhir dbdiff (M3-D12: `settle` ≤ 5 s).
+/// Limit on waiting for an idle oracle job queue before the final dbdiff checksum (M3-D12: `settle` ≤ 5 s).
 pub const DEFAULT_JOBS_SETTLE: Duration = Duration::from_millis(5000);
 
-/// Batas tunggu antrean job oracle idle sebelum reset `isolation: reset` (H8). Bukan `settle` skenario M3-D12: reset
-/// hanya sah bila tidak ada job yang menulis sesudah tabel dipulihkan (gaps V12), dan antrean sisa skenario shared
-/// sebelumnya bisa lebih dari 5 s. Contoh gerbang G2: self-check `write/linked/cancel_all_hash` (dua sisi oracle, tanpa
-/// dbdiff yang menunggu antrean) meninggalkan ±20 job `model/delete_doc.py:delete_dynamic_links` (±0,27 s per job,
-/// satu worker RQ), sehingga reset `write/linked/cancel_all_submittable` sesudahnya gagal "belum idle" dengan batas 5 s.
-/// Menunggu lebih lama tidak melonggarkan perbandingan apa pun.
+/// Limit on waiting for an idle oracle job queue before an `isolation: reset` reset (H8). Not the scenario `settle`
+/// of M3-D12: a reset is only valid when no job writes after the tables are restored (gaps V12), and the queue left
+/// by the previous shared scenario can take longer than 5 s. Example from gate G2: the self-check of
+/// `write/linked/cancel_all_hash` (both sides oracle, no dbdiff that waits for the queue) left ±20
+/// `model/delete_doc.py:delete_dynamic_links` jobs (±0.27 s per job, one RQ worker), so the reset of
+/// `write/linked/cancel_all_submittable` after it failed with "not idle" at a limit of 5 s. Waiting longer does not
+/// loosen any comparison. Since K-M6-27 also the limit for the oracle queue in `db_check` and dbdiff
+/// ([`Runner::wait_oracle_jobs`]).
 pub const DEFAULT_RESET_JOBS_SETTLE: Duration = Duration::from_secs(60);
 
-/// Tick scheduler oracle: `frappe/utils/scheduler.py: DEFAULT_SCHEDULER_TICK` (4 menit; `scheduler_tick_interval`
-/// tidak diset di `oracle/`). `sleep_duration` menyelaraskan tick ke kelipatan 4 menit jam dinding
-/// (`now.replace(second=0)` lalu `enqueue_events_for_all_sites`), jadi tick jatuh di detik Unix kelipatan 240 ditambah
-/// pecahan detik dan waktu `frappe.init`/`connect`.
+/// Tick of the oracle's scheduler: `frappe/utils/scheduler.py: DEFAULT_SCHEDULER_TICK` (4 minutes;
+/// `scheduler_tick_interval` is not set in `oracle/`). `sleep_duration` aligns the tick to multiples of 4 minutes
+/// of the wall clock (`now.replace(second=0)` and then `enqueue_events_for_all_sites`), so a tick falls on a Unix
+/// second that is a multiple of 240, plus a fraction of a second and the time of `frappe.init`/`connect`.
 pub const ORACLE_SCHEDULER_TICK_SECS: u64 = 240;
 
-/// Gladi ulang G4 (R2 `20261220T004710Z`): skenario yang memanggil `activate_scheduler`
-/// ([`crate::scenario::activates_scheduler`], kini hanya `write/jobs/scheduled_job_type_stop`) membiarkan
-/// `enable_scheduler` 1 dari langkah aktivasi sampai reset skenario berikutnya. Tick yang jatuh di jendela itu
-/// meng-enqueue ±40 `run_scheduled_job` (`enqueue_events`: semua Scheduled Job Type snapshot jatuh tempo), sehingga dbdiff
-/// skenario gagal "antrean job oracle belum idle" dan tulisan job itu hanya ada di satu sisi. Sesudah reset skenario
-/// itu (scheduler mati lagi), runner menundanya bila tick berikut kurang dari [`SCHEDULER_TICK_BEFORE`] lagi (skenario
-/// ±5 dtk di self-check, ±3 dtk di oracle vs Karat, ditambah reset skenario berikutnya) atau tick terakhir belum
-/// [`SCHEDULER_TICK_AFTER`] berlalu. Tidak ada perbandingan yang dilonggarkan.
+/// Repeat of the G4 dress rehearsal (R2 `20261220T004710Z`): a scenario that calls `activate_scheduler`
+/// ([`crate::scenario::scheduler_reason`], e.g. `write/jobs/scheduled_job_type_stop`) leaves `enable_scheduler` at
+/// 1 from the activation step until the reset of the next scenario. A tick inside that window enqueues ±40
+/// `run_scheduled_job` (`enqueue_events`: all Scheduled Job Types of the snapshot are due), so the scenario's
+/// dbdiff fails with "oracle job queue not idle" and the writes of those jobs exist on only one side. After the
+/// reset of that scenario (scheduler off again), the runner delays it when the next tick is less than
+/// [`SCHEDULER_TICK_BEFORE`] away (the scenario takes ±5 s in a self-check, ±3 s in oracle vs Karat, plus the reset
+/// of the next scenario) or when [`SCHEDULER_TICK_AFTER`] has not passed yet since the last tick. Since M6 also
+/// scenarios that create an email queue or a Prepared Report, which scheduled jobs process on the oracle side only.
+/// No comparison is loosened.
 pub const SCHEDULER_TICK_BEFORE: Duration = Duration::from_secs(30);
 
-/// Ekor sesudah batas tick (lihat [`SCHEDULER_TICK_BEFORE`]): scheduler membaca `enable_scheduler` ±0-2 dtk sesudah
-/// batas kelipatan 240 dtk.
+/// Tail after the tick boundary (see [`SCHEDULER_TICK_BEFORE`]): the scheduler reads `enable_scheduler` ±0-2 s
+/// after a multiple of 240 s.
 pub const SCHEDULER_TICK_AFTER: Duration = Duration::from_secs(8);
 
-/// Lama tunda skenario yang menyalakan scheduler oracle pada detik Unix `now_unix` (lihat
-/// [`SCHEDULER_TICK_BEFORE`]): `None` bila aman, selain itu sampai [`SCHEDULER_TICK_AFTER`] sesudah tick terdekat.
+/// How long to delay a scenario that turns on the oracle's scheduler at the Unix second `now_unix` (see
+/// [`SCHEDULER_TICK_BEFORE`]): `None` when it is safe, otherwise until [`SCHEDULER_TICK_AFTER`] after the nearest
+/// tick.
 pub fn scheduler_tick_wait(now_unix: f64) -> Option<Duration> {
     let tick = ORACLE_SCHEDULER_TICK_SECS as f64;
     let since = now_unix.rem_euclid(tick);
@@ -121,99 +134,119 @@ pub fn scheduler_tick_wait(now_unix: f64) -> Option<Duration> {
 
 pub use crate::oracle_jobs::DEFAULT_ORACLE_COMPOSE;
 
-/// Nama langkah laporan dbdiff skenario.
-pub const DBDIFF_STEP: &str = "dbdiff (isi DB)";
+/// Name of the report step of the scenario dbdiff.
+pub const DBDIFF_STEP: &str = "dbdiff (DB contents)";
 
-/// Dump palsu untuk uji runner: `(sisi, tabel, where) -> baris` (belum diurutkan ulang).
+/// Fake dump for runner tests: `(side, table, where) -> rows` (not sorted again yet).
 pub type FakeDb =
     Arc<dyn Fn(usize, &str, Option<&str>) -> Result<Vec<DumpRow>, DbError> + Send + Sync>;
 
-/// Pembaca antrean job palsu untuk uji runner: jumlah job tertunda.
+/// Fake job queue reader for runner tests: number of pending jobs.
 pub type FakeJobs = Arc<dyn Fn() -> Result<u64, String> + Send + Sync>;
 
-/// Selisih dbdiff palsu untuk uji runner: sisi → selisih (dipanggil di akhir skenario atau fase sisi).
+/// Fake ids of the oracle's web connections that are still working ([`WebProbe::Fake`]).
+pub type FakeWeb = Arc<dyn Fn() -> Result<Vec<u64>, String> + Send + Sync>;
+
+/// Fake dbdiff changes for runner tests: side → changes (called at the end of the scenario or of a side's phase).
 pub type FakeDelta = Arc<dyn Fn(usize) -> Result<Delta, String> + Send + Sync>;
 
-/// Reset/pengosongan cache palsu untuk uji runner: sisi → hasil.
+/// Fake reset/cache flush for runner tests: side → result.
 pub type FakeReset = Arc<dyn Fn(usize) -> Result<(), String> + Send + Sync>;
 
-/// Kebijakan dbdiff skenario (`--db-diff`, `DIFFTEST_DBDIFF`).
+/// Fake planter of `seed:` rows (tests): side number and the planted rows.
+pub type FakeSeed = Arc<dyn Fn(usize, &[SeedRow]) -> Result<(), String> + Send + Sync>;
+
+/// Scenario dbdiff policy (`--db-diff`, `DIFFTEST_DBDIFF`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, clap::ValueEnum)]
 pub enum DbDiffPolicy {
-    /// `write/**` dan skenario ber-`db_diff: auto` (M3-D13 butir 1).
+    /// `write/**` and scenarios with `db_diff: auto` (M3-D13 item 1).
     #[default]
     Auto,
-    /// Tidak ada dbdiff (mis. run tanpa pemulihan oracle yang sedang ditulis agen lain).
+    /// No dbdiff (e.g. a run without restoring an oracle that another agent is writing to).
     Off,
-    /// Semua skenario kecuali `db_diff: off` (mengukur biaya untuk `desk/**`, plan bagian 5.1).
+    /// All scenarios except `db_diff: off` (to measure the cost for `desk/**`, plan section 5.1).
     All,
 }
 
-/// Bahan `isolation: reset` (H8).
+/// Inputs of `isolation: reset` (H8).
 #[derive(Clone)]
 pub struct ResetSetup {
-    /// Koneksi admin ke server MariaDB yang memuat DB pristine dan DB target, atau tiruan uji.
+    /// Admin connection to the MariaDB server that holds the pristine DB and the target DBs, or a test fake.
     pub admin: ResetDb,
     /// DB pristine (`scripts/harness.sh: ensure_pristine_db`).
     pub pristine: String,
-    /// Per sisi: DB target dan pengosong cache, atau alasan reset tidak diizinkan (mis. oracle hidup).
+    /// Per side: the target DB and the cache flusher, or the reason why a reset is not allowed (e.g. live oracle).
     pub sides: [Result<ResetSide, String>; 2],
 }
 
 #[derive(Clone)]
 pub enum ResetDb {
     Mysql(Box<MySqlConnectOptions>),
-    Fake(FakeReset),
+    Fake(FakeReset, FakeSeed),
 }
 
 #[derive(Clone)]
 pub struct ResetSide {
     pub db: String,
     pub flush: CacheFlush,
-    /// Pemulihan berkas site sisi ini (H3, M4-D1): `None` = tidak dikonfigurasi (sebelum `fixtures/files.tar` ada).
+    /// Restore of the site files of this side (H3, M4-D1): `None` = not configured (before `fixtures/files.tar`
+    /// existed).
     pub files: Option<FilesReset>,
-    /// Sisi ini oracle hidup (DB site `oracle.localhost` proyek compose `karat-oracle`): reset DB, `FLUSHALL`, dan
-    /// pemulihan berkas hanya di dalam jendela oracle (M5-D18 h butir 1, [`live_oracle_fence`]).
+    /// This side is the live oracle (the site DB of `oracle.localhost` in the compose project `karat-oracle`): DB
+    /// reset, `FLUSHALL`, and file restore only inside an oracle window (M5-D18 h item 1, [`live_oracle_fence`]).
     pub live_oracle: bool,
 }
 
-/// Pagar oracle hidup (M5-D18 h butir 1, M5-D5 l): reset DB, `FLUSHALL` `redis-cache`, dan pemulihan berkas sisi
-/// oracle hidup hanya bila proses ini membawa token jendela yang aktif (`fsrestore::inside_oracle_window`). Sisi
-/// yang memakai proyek compose oracle (pengosong cache atau berkas lewat `docker compose`) dianggap oracle hidup
-/// walau `live_oracle` salah. Pesan galat diawali `TIDAK-DIJALANKAN`.
+/// Live oracle guard (M5-D18 h item 1, M5-D5 l): DB reset, `FLUSHALL` on `redis-cache`, and file restore of a live
+/// oracle side only when this process carries the token of the active window (`fsrestore::inside_oracle_window`). A
+/// side that uses the oracle's compose project (cache flusher or files through `docker compose`) counts as a live
+/// oracle even when `live_oracle` is false. The error message starts with `NOT-RUN`.
 pub fn live_oracle_fence(side: &ResetSide, inside_window: bool) -> Result<(), String> {
     let compose = matches!(side.flush, CacheFlush::OracleCompose(_))
         || matches!(side.files, Some(FilesReset::Oracle { .. }));
-    // `fsrestore::is_live_oracle_db` (S2): DB tanpa awalan `karat_` = DB site oracle hidup buatan `bench new-site`.
+    // `fsrestore::is_live_oracle_db` (S2): a DB without the prefix `karat_` = the site DB of a live oracle made by
+    // `bench new-site`.
     let live_db = crate::fsrestore::is_live_oracle_db(&side.db);
     if (side.live_oracle || compose || live_db) && !inside_window {
         return Err(format!(
-            "TIDAK-DIJALANKAN: reset/flush oracle hidup ({}) di luar jendela oracle (M5-D18 h, M5-D5 l: \
-             oracle_window_begin dulu, lalu export KARAT_ORACLE_WINDOW)",
+            "NOT-RUN: reset/flush of the live oracle ({}) outside the oracle window (M5-D18 h, M5-D5 l: \
+             oracle_window_begin first, then export KARAT_ORACLE_WINDOW)",
             side.db
         ));
     }
     Ok(())
 }
 
-/// Pemulihan direktori berkas site satu sisi dari `fixtures/files.tar` sebelum skenario `isolation: reset` (H3).
-/// Titik panggil `fsrestore::reset_files(side, sites, tar)` milik S2 ada di [`reset_files`].
+/// `seed:` guard (K-M6-13 item 1): a live oracle side is rejected **also inside an oracle window**; otherwise the
+/// same as [`live_oracle_fence`]. A planted Server Script row can run Python code in the oracle's process (M6-D5).
+fn seed_fence(side: &ResetSide) -> Result<(), String> {
+    live_oracle_fence(side, false).map_err(|_| {
+        format!(
+            "DB `{}` belongs to the live oracle; `seed:` is only for OE (K-M6-13)",
+            side.db
+        )
+    })
+}
+
+/// Restore of one side's site file directory from `fixtures/files.tar` before an `isolation: reset` scenario (H3).
+/// The call site of `fsrestore::reset_files(side, sites, tar)`, which belongs to S2, is in [`reset_files`].
 #[derive(Clone)]
 pub enum FilesReset {
-    /// Site Karat lokal: `<sites>/<host>/{public,private}/files`.
+    /// Local Karat site: `<sites>/<host>/{public,private}/files`.
     Karat {
         sites: PathBuf,
         host: String,
         tar: PathBuf,
     },
-    /// Container `backend` oracle (proyek compose), hanya bila pemulihan oracle diizinkan (`DIFFTEST_RESET=all`).
+    /// The oracle's `backend` container (compose project), only when restoring the oracle is allowed
+    /// (`DIFFTEST_RESET=all`).
     Oracle {
         project: String,
         host: String,
         tar: PathBuf,
     },
-    /// Direktori site lokal lain: site oracle efemeral (OE, `DIFFTEST_ORACLE_FILES`, M5-D18 h butir 2), berisi
-    /// `site_config.json`, `public/files`, `private/files`.
+    /// Another local site directory: the site of an ephemeral oracle (OE, `DIFFTEST_ORACLE_FILES`, M5-D18 h item 2),
+    /// with `site_config.json`, `public/files`, `private/files`.
     Local {
         site_dir: PathBuf,
         tar: PathBuf,
@@ -221,32 +254,34 @@ pub enum FilesReset {
     Fake(FakeReset),
 }
 
-/// Konteks satu sisi untuk langkah realtime (M4-D1, `sio::run_step(&RealtimeStep, &SideCtx) -> StepResult`).
-/// Dibangun runner per sisi per langkah; `RealtimeStep` sudah di-render dengan variabel sisi itu.
+/// Context of one side for a realtime step (M4-D1, `sio::run_step(&RealtimeStep, &SideCtx) -> StepResult`).
+/// Built by the runner per side per step; the `RealtimeStep` is already rendered with the variables of that side.
 #[derive(Debug, Clone)]
 pub struct SideCtx {
-    /// Sisi (alamat, `Host`, `Origin`). Namespace socket.io = `/<host>`.
+    /// The side (address, `Host`, `Origin`). socket.io namespace = `/<host>`.
     pub target: Target,
-    /// Header `Cookie` sesi user socket (`realtime.as`, login runner dengan jar terpisah); `None` = Guest.
+    /// `Cookie` header with the session of the socket user (`realtime.as`, a runner login with a separate jar); `None`
+    /// = Guest.
     pub socket_cookie: Option<String>,
-    /// Request langkah (pemicu, sesi user skenario) yang dikirim setelah semua `subscribe` di-ack.
+    /// Request of the step (the trigger, in the session of the scenario user), sent after all `subscribe` calls are
+    /// acked.
     pub trigger: HttpRequest,
-    /// Batas waktu per request HTTP.
+    /// Timeout per HTTP request.
     pub timeout: Duration,
 }
 
-/// Hasil langkah realtime satu sisi: respons pemicu dan event yang dikumpulkan (urutan kedatangan,
-/// `{"event": <nama>, "data": <argumen>}`), menjadi akar path `realtime`.
+/// Result of a realtime step on one side: the response of the trigger and the collected events (in order of
+/// arrival, `{"event": <name>, "data": <arguments>}`), which become the path root `realtime`.
 #[derive(Debug, Clone)]
 pub struct RealtimeOutput {
     pub response: HttpResponse,
     pub events: Vec<Value>,
 }
 
-/// Hasil `sio::run_step`; `Err` = langkah gagal di sisi itu (pesan masuk laporan).
+/// Result of `sio::run_step`; `Err` = the step failed on that side (the message goes into the report).
 pub type StepResult = Result<RealtimeOutput, String>;
 
-/// Selisih sesudah - sebelum per entri `redis_check` (galat salah satu pembacaan menjadi galat entri itu).
+/// Difference after - before per `redis_check` entry (an error in either reading becomes the error of that entry).
 fn redis_deltas(
     before: Vec<Result<i64, String>>,
     after: Vec<Result<i64, String>>,
@@ -256,14 +291,14 @@ fn redis_deltas(
         .zip(after)
         .map(|(b, a)| match (b, a) {
             (Ok(b), Ok(a)) => Ok(a - b),
-            (Err(e), _) => Err(format!("sebelum langkah: {e}")),
-            (_, Err(e)) => Err(format!("sesudah langkah: {e}")),
+            (Err(e), _) => Err(format!("before step: {e}")),
+            (_, Err(e)) => Err(format!("after step: {e}")),
         })
         .collect()
 }
 
-/// Baris laporan satu entri `redis_check` (kosong = sama): `delta: same` membandingkan selisih kedua sisi, angka
-/// mewajibkan selisih kedua sisi tepat sebesar itu. Galat baca sisi mana pun = beda.
+/// Report lines of one `redis_check` entry (empty = equal): `delta: same` compares the differences of both sides, a
+/// number requires the difference on both sides to be exactly that number. A read error on any side = different.
 pub fn compare_redis(
     check: &crate::scenario::RedisCheck,
     got: [Result<i64, String>; 2],
@@ -283,33 +318,33 @@ pub fn compare_redis(
             } else {
                 let want = match check.delta {
                     RedisDelta::Same => String::new(),
-                    RedisDelta::Exact(n) => format!(", harap {n}"),
+                    RedisDelta::Exact(n) => format!(", expected {n}"),
                 };
                 vec![format!(
-                    "{what}: selisih {}={a} {}={b}{want}",
+                    "{what}: difference {}={a} {}={b}{want}",
                     labels.a, labels.b
                 )]
             }
         }
         (a, b) => [(a, labels.a), (b, labels.b)]
             .into_iter()
-            .filter_map(|(r, l)| r.err().map(|e| format!("{what} di {l}: {e}")))
+            .filter_map(|(r, l)| r.err().map(|e| format!("{what} in {l}: {e}")))
             .collect(),
     }
 }
 
-/// Titik panggil klien socket.io polling (H4, M4-D1): `crate::sio::run_step` (S4, 8a7a550).
+/// Call site of the socket.io polling client (H4, M4-D1): `crate::sio::run_step` (S4, 8a7a550).
 pub async fn run_realtime(step: &RealtimeStep, ctx: &SideCtx) -> StepResult {
     crate::sio::run_step(step, ctx).await
 }
 
-/// Titik panggil pemulihan berkas (H3, M4-D1): `crate::fsrestore::reset_files` (S2) dengan direktori site sisi itu
-/// (Karat: `<sites>/<host>`; oracle: `ORACLE_SITES_DIR/<host>` di container `backend`). Dipanggil hanya bila
-/// `fixtures/files.tar` dikonfigurasi (`main.rs:reset_setup`), jadi skenario reset sebelum G1 tidak terpengaruh.
+/// Call site of the file restore (H3, M4-D1): `crate::fsrestore::reset_files` (S2) with the site directory of that
+/// side (Karat: `<sites>/<host>`; oracle: `ORACLE_SITES_DIR/<host>` in the `backend` container). Only called when
+/// `fixtures/files.tar` is configured (`main.rs:reset_setup`), so reset scenarios from before G1 are not affected.
 pub async fn reset_files(files: &FilesReset) -> Result<String, String> {
     use crate::fsrestore::{FsSide, ORACLE_SITES_DIR};
     let (side, site_dir, tar) = match files {
-        FilesReset::Fake(f) => return f(usize::MAX).map(|()| "berkas: tiruan".to_owned()),
+        FilesReset::Fake(f) => return f(usize::MAX).map(|()| "files: fake".to_owned()),
         FilesReset::Karat { sites, host, tar } => (FsSide::Local, sites.join(host), tar.clone()),
         FilesReset::Local { site_dir, tar } => (FsSide::Local, site_dir.clone(), tar.clone()),
         FilesReset::Oracle { project, host, tar } => (
@@ -324,23 +359,23 @@ pub async fn reset_files(files: &FilesReset) -> Result<String, String> {
         crate::fsrestore::reset_files(&side, &site_dir, Some(&tar))
     })
     .await
-    .map_err(|e| format!("pemulihan berkas: {e}"))?
-    .map_err(|e| format!("pemulihan berkas: {e}"))?;
+    .map_err(|e| format!("file restore: {e}"))?
+    .map_err(|e| format!("file restore: {e}"))?;
     Ok(format!(
-        "berkas: {} anggota tar, {} berkas",
+        "files: {} tar members, {} files",
         r.members, r.files
     ))
 }
 
-/// Cara mengosongkan cache satu sisi setelah reset tabel.
+/// How the cache of one side is flushed after the tables are reset.
 #[derive(Clone)]
 pub enum CacheFlush {
-    /// `FLUSHALL` `redis-cache` oracle di proyek compose ini (hanya bila `DIFFTEST_RESET=all`).
+    /// `FLUSHALL` on the oracle's `redis-cache` in this compose project (only with `DIFFTEST_RESET=all`).
     OracleCompose(String),
-    /// Redis OE lewat TCP (`DIFFTEST_ORACLE_REDIS`, M5-D18 h butir 2): semua kunci selain antrean RQ `rq:*`
-    /// ([`oracle_jobs::flush_oe_cache`]); OE memakai satu Redis untuk cache dan antrean.
+    /// OE Redis over TCP (`DIFFTEST_ORACLE_REDIS`, M5-D18 h item 2): all keys except the RQ queue `rq:*`
+    /// ([`oracle_jobs::flush_oe_cache`]); an OE uses one Redis for both cache and queue.
     OeRedis(String),
-    /// Kunci `<db>|*` di Redis Karat + `PUBLISH <db>|karat:invalidate {"kind":"all"}`.
+    /// The keys `<db>|*` in Karat's Redis + `PUBLISH <db>|karat:invalidate {"kind":"all"}`.
     KaratRedis {
         addr: String,
         db: String,
@@ -348,20 +383,20 @@ pub enum CacheFlush {
     Fake(FakeReset),
 }
 
-/// Pembaca `redis_check` tiruan untuk uji runner: (sisi, perintah, kunci lengkap) → jumlah elemen.
+/// Fake `redis_check` reader for runner tests: (side, command, full key) → number of elements.
 pub type FakeRedis = Arc<dyn Fn(usize, &str, &str) -> Result<i64, String> + Send + Sync>;
 
-/// Sumber Redis `redis_check` satu sisi (G2-fix-c, permintaan handoff-s09 bagian 3). Kunci yang dibaca selalu
-/// `<db>|<key>` (awalan `RedisWrapper.make_key` upstream; Karat memakai awalan DB yang sama) dan hanya dengan perintah
-/// baca (`LLEN`/`ZCARD`).
+/// Redis source of `redis_check` for one side (G2-fix-c, request from handoff-s09 section 3). The keys that are
+/// read are always `<db>|<key>` (the prefix of upstream's `RedisWrapper.make_key`; Karat uses the same DB prefix)
+/// and only with read commands (`LLEN`/`ZCARD`).
 #[derive(Clone)]
 pub enum RedisSource {
-    /// Redis lewat TCP: OE (`DIFFTEST_ORACLE_REDIS`, cache dan antrean satu Redis) atau Karat (`redis_cache` site).
+    /// Redis over TCP: OE (`DIFFTEST_ORACLE_REDIS`, cache and queue in one Redis) or Karat (the site's `redis_cache`).
     Tcp {
         addr: String,
         db: String,
     },
-    /// `redis-cache` oracle hidup lewat `docker compose exec` (proyek compose), hanya di dalam jendela oracle.
+    /// `redis-cache` of the live oracle through `docker compose exec` (compose project), only inside an oracle window.
     OracleCompose {
         project: String,
         db: String,
@@ -369,46 +404,56 @@ pub enum RedisSource {
     Fake(FakeRedis),
 }
 
-/// Sumber dump `db_check`.
+/// Source of the `db_check` dumps.
 #[derive(Clone)]
 pub enum DbSource {
-    /// Koneksi MariaDB dari [`Config::a_db`]/[`Config::b_db`].
+    /// MariaDB connections from [`Config::a_db`]/[`Config::b_db`].
     Mysql,
     Fake(FakeDb),
 }
 
-/// Cara menunggu job asinkron oracle sebelum `settle`.
+/// How to wait for the oracle's asynchronous jobs before `settle`.
 #[derive(Clone)]
 pub enum JobsProbe {
-    /// Tidak menunggu (`DIFFTEST_ORACLE_JOBS=off`): `settle` hanya mengulang dump sampai sama.
+    /// No waiting (`DIFFTEST_ORACLE_JOBS=off`): `settle` only repeats the dump until both sides are equal.
     Off,
-    /// `docker compose -p <Options::oracle_compose> exec -T redis-queue sh -c …` per pembacaan (hanya baca;
-    /// `DIFFTEST_ORACLE_JOBS=docker`, jalan kembali O3).
+    /// `docker compose -p <Options::oracle_compose> exec -T redis-queue sh -c …` per reading (read-only;
+    /// `DIFFTEST_ORACLE_JOBS=docker`, the way back from O3).
     Docker,
-    /// O3 (bawaan): satu proses `redis-cli` persisten di `redis-queue` (`EVAL_RO`), jatuh ke [`JobsProbe::Docker`]
-    /// bila mati atau macet ([`oracle_jobs::QueueProbe`]).
+    /// O3 (default): one persistent `redis-cli` process in `redis-queue` (`EVAL_RO`), falls back to
+    /// [`JobsProbe::Docker`] when it dies or hangs ([`oracle_jobs::QueueProbe`]).
     Persistent,
-    /// Redis OE lewat TCP (`DIFFTEST_ORACLE_REDIS`, M5-D18 h butir 2): `EVAL_RO` `LLEN rq:queue:*` + `ZCARD rq:wip:*`
+    /// OE Redis over TCP (`DIFFTEST_ORACLE_REDIS`, M5-D18 h item 2): `EVAL_RO` [`oracle_jobs::JOBS_LUA`]
     /// ([`oracle_jobs::pending_jobs_tcp`]).
     Redis(String),
     Fake(FakeJobs),
 }
 
-/// Masa depan ber-`Box` (tanpa dependency `futures`).
+/// How to know that the oracle's web process has finished working, including after the response
+/// ([`Runner::wait_after_response`]).
+#[derive(Clone)]
+pub enum WebProbe {
+    /// No waiting (Karat self-check: there is no oracle).
+    Off,
+    /// Connections to the oracle DB that are still working, except the runner's own ([`db::busy_connections`]).
+    Db,
+    Fake(FakeWeb),
+}
+
+/// A boxed future (`Box`, without the `futures` dependency).
 pub type BoxFuture<'a, T> = std::pin::Pin<Box<dyn std::future::Future<Output = T> + Send + 'a>>;
 
-/// Selisih skema satu sisi terhadap DB pristine: baris laporan ternormalisasi (tanpa nama DB, A = pristine,
-/// B = DB sisi) dan tabel yang skemanya berubah (sumber "sebelum" dbdiff isi [`DdlSnapshot`]).
+/// Schema difference of one side against the pristine DB: normalized report lines (without DB names, A = pristine,
+/// B = the side's DB).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SchemaReport {
     pub lines: Vec<String>,
-    pub tables: std::collections::BTreeSet<String>,
 }
 
-/// dbdiff skema skenario `ddl: true` (docs/m5/plan.md tahap S3, M5-D18; implementasi [`SchemaDumpDiff`] di atas
-/// `schema::SchemaDump::diff` S2). Dipanggil per sisi sesudah langkah skenario, sebelum logout teardown: selisih skema
-/// DB `target` terhadap DB `pristine` (keduanya di server koneksi admin reset), lalu runner membandingkan baris kedua
-/// sisi di langkah [`SCHEMA_STEP`].
+/// Schema dbdiff of a `ddl: true` scenario (docs/m5/plan.md stage S3, M5-D18; implementation [`SchemaDumpDiff`] on
+/// top of `schema::SchemaDump::diff` of S2). Called per side after the scenario's steps, before the teardown
+/// logout: the schema difference of the DB `target` against the DB `pristine` (both on the server of the admin
+/// reset connection); the runner then compares the lines of both sides in the step [`SCHEMA_STEP`].
 pub trait SchemaDiffer: Send + Sync {
     fn delta<'a>(
         &'a self,
@@ -418,7 +463,8 @@ pub trait SchemaDiffer: Send + Sync {
     ) -> BoxFuture<'a, Result<SchemaReport, String>>;
 }
 
-/// Tanpa pembaca skema (uji): skenario `ddl: true` gagal di langkah [`SCHEMA_STEP`], bukan lulus diam.
+/// Without a schema reader (tests): a `ddl: true` scenario fails in the step [`SCHEMA_STEP`] instead of passing
+/// silently.
 pub struct NoSchemaDiff;
 
 impl SchemaDiffer for NoSchemaDiff {
@@ -428,12 +474,12 @@ impl SchemaDiffer for NoSchemaDiff {
         _pristine: &'a str,
         _target: &'a str,
     ) -> BoxFuture<'a, Result<SchemaReport, String>> {
-        Box::pin(async { Err("dbdiff skema tidak dikonfigurasi (NoSchemaDiff)".to_owned()) })
+        Box::pin(async { Err("schema dbdiff is not configured (NoSchemaDiff)".to_owned()) })
     }
 }
 
-/// Pembaca skema bawaan: `schema::SchemaDump::load` DB pristine dan DB sisi lewat satu koneksi admin, lalu
-/// `SchemaDump::diff` (A = pristine, B = sisi; nama DB dinormalisasi S2).
+/// Default schema reader: `schema::SchemaDump::load` of the pristine DB and of the side's DB through one admin
+/// connection, then `SchemaDump::diff` (A = pristine, B = side; S2 normalizes the DB names).
 pub struct SchemaDumpDiff;
 
 impl SchemaDiffer for SchemaDumpDiff {
@@ -448,101 +494,91 @@ impl SchemaDiffer for SchemaDumpDiff {
             let mut conn = db::connect(admin).await.map_err(|e| e.to_string())?;
             let p = SchemaDump::load(&mut conn, pristine)
                 .await
-                .map_err(|e| format!("skema pristine {pristine}: {e}"))?;
+                .map_err(|e| format!("pristine schema {pristine}: {e}"))?;
             let t = SchemaDump::load(&mut conn, target)
                 .await
-                .map_err(|e| format!("skema {target}: {e}"))?;
+                .map_err(|e| format!("schema {target}: {e}"))?;
             let deltas = p.diff(&t);
             Ok(SchemaReport {
-                // K-M5-73 (a): kolom dan tabel satu sisi membawa definisi dan posisinya (`schema::delta_lines`).
+                // K-M5-73 (a): columns and tables that exist on one side carry their definition and position
+                // (`schema::delta_lines`).
                 lines: crate::schema::delta_lines(&deltas),
-                tables: deltas
-                    .iter()
-                    .filter_map(|d| d.table().map(str::to_owned))
-                    .collect(),
             })
         })
     }
 }
 
-/// Snapshot dbdiff isi skenario `ddl: true`: seperti `dbdiff::Snapshot` (checksum awal, baris sequence dan tabel
-/// non-InnoDB dibaca saat `begin` (W4), sisanya lewat transaksi `WITH CONSISTENT SNAPSHOT`), tetapi isi "sebelum"
-/// tabel yang skemanya berubah selama skenario diambil dari DB pristine (sisi baru saja di-reset ke pristine,
-/// docs/m5/plan.md tahap S3): pembacaan snapshot atas tabel ber-DDL gagal ERROR 1412 "Table definition has changed".
+/// Snapshot for the content dbdiff of a `ddl: true` scenario. A `WITH CONSISTENT SNAPSHOT` transaction
+/// ([`Snapshot`]) cannot be used: reading a table with DDL through the snapshot fails with ERROR 1412 "Table
+/// definition has changed", or (a table rebuilt with `ALGORITHM=COPY`, not deterministic in MariaDB 11.8) returns
+/// the **current** content without an error. So the "before" content of each table comes from one of two sources
+/// that the DDL of this side does not touch:
+///
+/// - a table that is proven equal to pristine at `begin` (`CHECKSUM TABLE`, the same measure of equality as the
+///   detection of changed tables; the side has just been reset) is read from the pristine DB at `finish` (K-M5-45
+///   d);
+/// - any other table (written by the setup login after the reset, without a checksum, a sequence, or not InnoDB) is
+///   copied at `begin` (C-M5-2 #1, review G4 E4).
+///
+/// A table that is created during the scenario has no "before" content: all its rows are `added`.
 pub struct DdlSnapshot {
-    conn: MySqlConnection,
+    pristine: MySqlConnection,
     before: dbdiff::Checksums,
     pre_rows: std::collections::BTreeMap<String, Vec<DumpRow>>,
-    /// Tabel non-transaksional dan mode W4 (`dbdiff::MyisamMode`, sama dengan `dbdiff::Snapshot::begin`).
+    /// Non-transactional tables and the W4 mode (`dbdiff::MyisamMode`, the same as `dbdiff::Snapshot::begin`).
     non_tx: std::collections::BTreeSet<String>,
     mode: dbdiff::MyisamMode,
 }
 
 impl DdlSnapshot {
-    pub async fn begin(opts: &MySqlConnectOptions) -> Result<Self, DbError> {
+    /// `opts` = the side's DB, `pristine` = the pristine DB on the same server.
+    pub async fn begin(
+        opts: &MySqlConnectOptions,
+        pristine: &MySqlConnectOptions,
+    ) -> Result<Self, DbError> {
         let mode = dbdiff::MyisamMode::from_env()?;
         let mut conn = db::connect(opts).await?;
+        let mut pristine = db::connect(pristine).await?;
         let before = dbdiff::checksum_all(&mut conn, None).await?;
-        let plain: Vec<String> = sqlx::query_scalar(
+        let sums = dbdiff::checksum_all(&mut pristine, None).await?;
+        let non_tx: std::collections::BTreeSet<String> = sqlx::query_scalar::<_, String>(
             "SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() \
              AND TABLE_TYPE = 'BASE TABLE' AND COALESCE(ENGINE, '') <> 'InnoDB'",
         )
         .fetch_all(&mut conn)
-        .await?;
+        .await?
+        .into_iter()
+        .collect();
         let mut pre_rows = std::collections::BTreeMap::new();
-        for t in before.sequences.iter().chain(plain.iter()) {
-            pre_rows.insert(t.clone(), db::fetch_rows(&mut conn, t, None, None).await?);
+        for (t, sum) in &before.tables {
+            let pristine_now = sum.is_some() && sums.tables.get(t) == Some(sum);
+            if !pristine_now || before.sequences.contains(t) || non_tx.contains(t) {
+                pre_rows.insert(t.clone(), db::fetch_rows(&mut conn, t, None, None).await?);
+            }
         }
-        sqlx::raw_sql("START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY")
-            .execute(&mut conn)
-            .await?;
         Ok(Self {
-            conn,
+            pristine,
             before,
             pre_rows,
-            non_tx: plain.into_iter().collect(),
+            non_tx,
             mode,
         })
     }
 
-    /// Selisih "sebelum" → keadaan sekarang di `after`; tabel di `ddl_tables` dibaca "sebelum"-nya dari `pristine`
-    /// (koneksi ke DB pristine).
-    ///
-    /// K-M5-45 (d) (P3 handoff-s16): tabel yang di-ALTER lalu kembali ke skema pristine selama skenario (ADD COLUMN +
-    /// `trim_table`, ADD/DROP UNIQUE) tidak ada di `ddl_tables`, tetapi snapshot konsisten tidak bisa dipercaya untuk
-    /// tabel itu: MariaDB 11.8 menjawab ERROR 1412 "Table definition has changed", atau (tabel yang dibangun ulang
-    /// `ALGORITHM=COPY`, tidak deterministik) mengembalikan isi **sekarang** tanpa galat. Karena itu "sebelum" setiap
-    /// tabel yang isinya saat `begin` terbukti sama dengan pristine (`CHECKSUM TABLE` saat `begin` = pristine, ukuran
-    /// kesamaan yang sama dengan deteksi tabel berubah dbdiff; sisi baru saja di-reset) dibaca dari pristine, bukan
-    /// dari snapshot. Tabel lain (mis. ditulis login persiapan sesudah reset) tetap lewat snapshot seperti sebelumnya.
-    pub async fn finish(
-        mut self,
-        after: &mut MySqlConnection,
-        pristine: &mut MySqlConnection,
-        ddl_tables: &std::collections::BTreeSet<String>,
-    ) -> Result<Delta, DbError> {
+    /// Changes from "before" → the current state in `after`.
+    pub async fn finish(mut self, after: &mut MySqlConnection) -> Result<Delta, DbError> {
         let now = dbdiff::checksum_all(after, None).await?;
-        let pristine_sums = dbdiff::checksum_all(pristine, None).await?;
-        let mut delta = Delta::default();
+        let mut delta = Delta {
+            lifecycle: dbdiff::table_lifecycle(&self.before, &now),
+            ..Delta::default()
+        };
         for t in self.before.changed(&now) {
-            let pristine_at_begin = matches!(
-                (self.before.tables.get(&t), pristine_sums.tables.get(&t)),
-                (Some(Some(a)), Some(Some(b))) if a == b
-            );
-            let before = if ddl_tables.contains(&t) {
-                if pristine_sums.tables.contains_key(&t) {
-                    db::fetch_rows(pristine, &t, None, None).await?
-                } else {
-                    Vec::new()
+            let before = match self.pre_rows.remove(&t) {
+                Some(rows) => rows,
+                None if self.before.tables.contains_key(&t) => {
+                    db::fetch_rows(&mut self.pristine, &t, None, None).await?
                 }
-            } else if let Some(rows) = self.pre_rows.remove(&t) {
-                rows
-            } else if pristine_at_begin {
-                db::fetch_rows(pristine, &t, None, None).await?
-            } else if self.before.tables.contains_key(&t) {
-                db::fetch_rows(&mut self.conn, &t, None, None).await?
-            } else {
-                Vec::new()
+                None => Vec::new(),
             };
             let after_rows = if now.tables.contains_key(&t) {
                 db::fetch_rows(after, &t, None, None).await?
@@ -550,79 +586,88 @@ impl DdlSnapshot {
                 Vec::new()
             };
             let td = dbdiff::TableDelta::between(before, after_rows);
-            // W4 (S2): tabel non-transaksional hanya dilaporkan dalam mode `Report`, sama dengan dbdiff::Snapshot.
+            // W4 (S2): non-transactional tables are only reported in the mode `Report`, the same as dbdiff::Snapshot.
             if self.non_tx.contains(&t) && self.mode == dbdiff::MyisamMode::Report {
                 delta.report.insert(t, td);
             } else {
                 delta.tables.insert(t, td);
             }
         }
-        let _ = sqlx::raw_sql("ROLLBACK").execute(&mut self.conn).await;
         Ok(delta)
     }
 }
 
-/// Snapshot dbdiff satu sisi.
+/// dbdiff snapshot of one side.
 enum Snap {
     Plain(Snapshot),
     Ddl(DdlSnapshot),
 }
 
-/// Nama langkah laporan dbdiff skema skenario `ddl: true`.
-pub const SCHEMA_STEP: &str = "dbdiff (skema)";
+/// Name of the report step of the schema dbdiff of a `ddl: true` scenario.
+pub const SCHEMA_STEP: &str = "dbdiff (schema)";
 
-/// Opsi runner di luar [`Config`] (dibaca dari env oleh [`Options::from_env`]; uji memasang tiruan).
+/// Runner options outside [`Config`] (read from env by [`Options::from_env`]; tests install fakes).
 #[derive(Clone)]
 pub struct Options {
-    /// Awalan `${uniq}`; runner menambah nomor eksekusi skenario.
+    /// Prefix of `${uniq}`; the runner adds the number of the scenario execution.
     pub uniq_base: String,
     pub db: DbSource,
     pub jobs: JobsProbe,
-    /// Proyek compose oracle untuk pembaca antrean job dan cadangan `encryption_key` (`None`: tanpa docker).
+    pub web: WebProbe,
+    /// Oracle compose project for the job queue reader and the `encryption_key` fallback (`None`: without docker).
     pub oracle_compose: Option<String>,
-    /// `encryption_key` untuk `decrypt`; `None` = cari otomatis (lihat [`Runner::encryption_key`]).
+    /// `encryption_key` for `decrypt`; `None` = find it automatically (see [`Runner::encryption_key`]).
     pub encryption_key: Option<String>,
-    /// `volatile` juga di oracle vs Karat (`DIFFTEST_VOLATILE=always`, untuk run tanpa pemulihan oracle; CI tidak
-    /// memakainya).
+    /// `volatile` also in oracle vs Karat (`DIFFTEST_VOLATILE=always`, for a run without restoring the oracle; CI does
+    /// not use it).
     pub volatile_always: bool,
     pub settle_poll: Duration,
-    /// Kebijakan dbdiff skenario.
+    /// Scenario dbdiff policy.
     pub db_diff: DbDiffPolicy,
-    /// Aturan `scenarios/write/dbdiff.yaml`.
+    /// Rules of `scenarios/write/dbdiff.yaml`.
     pub dbdiff_cfg: Arc<dbdiff::Config>,
-    /// Sumber selisih tiruan (uji); `None` = snapshot MariaDB.
+    /// Fake source of changes (tests); `None` = MariaDB snapshot.
     pub fake_delta: Option<FakeDelta>,
-    /// `isolation: reset`; `None` = tidak dikonfigurasi (skenario reset `TIDAK-DIJALANKAN`).
+    /// `isolation: reset`; `None` = not configured (reset scenarios are `NOT-RUN`).
     pub reset: Option<ResetSetup>,
-    /// Batas tunggu job oracle sebelum checksum akhir dbdiff.
+    /// Limit on waiting for the Karat job queue before the final dbdiff checksum. For the oracle queue see
+    /// `reset_jobs_settle`.
     pub jobs_settle: Duration,
-    /// Batas tunggu job oracle sebelum reset `isolation: reset` ([`DEFAULT_RESET_JOBS_SETTLE`]).
+    /// Limit on waiting for both queues before an `isolation: reset` reset, and the lowest limit for the oracle queue
+    /// in every other wait ([`DEFAULT_RESET_JOBS_SETTLE`]).
     pub reset_jobs_settle: Duration,
-    /// Sumber berkas `fs_check` per sisi (H2, dipasang `main.rs`); `None` = langkah ber-`fs_check` gagal dengan pesan.
+    /// File sources of `fs_check` per side (H2, set by `main.rs`); `None` = a step with `fs_check` fails with a
+    /// message.
     pub fs: [Option<FsSource>; 2],
-    /// Atribusi log D-4 Karat per langkah (H5, `--karat-log`); `None` = mati.
+    /// Attribution of Karat's D-4 log lines per step (H5, `--karat-log`); `None` = off.
     pub karat_log: Option<KaratLog>,
-    /// `Loaded::rel` skenario shared warisan yang menyisip ke DocType ber-counter (`guard::DenyReport::legacy_rels`,
-    /// M4-D21 d). Diisi `main.rs` hanya bila oracle hidup ikut run dan tidak dipulihkan (`DIFFTEST_RESTORE` bukan
-    /// `all`); skenario ini lalu `TIDAK-DIJALANKAN` seperti `isolation: reset` tanpa pemulihan (review G1 B-5).
+    /// `Loaded::rel` of legacy shared scenarios that insert into a DocType with a counter
+    /// (`guard::DenyReport::legacy_rels`, M4-D21 d). Filled by `main.rs` only when a live oracle takes part in the run
+    /// and is not restored (`DIFFTEST_RESTORE` is not `all`); these scenarios are then `NOT-RUN`, like
+    /// `isolation: reset` without a restore (review G1 B-5).
     pub counter_refuse: std::collections::BTreeSet<String>,
-    /// dbdiff skema skenario `ddl: true` (bawaan [`SchemaDumpDiff`]).
+    /// Schema dbdiff of `ddl: true` scenarios (default [`SchemaDumpDiff`]).
     pub schema: Arc<dyn SchemaDiffer>,
-    /// Pemeriksa token jendela oracle untuk [`live_oracle_fence`] (bawaan `fsrestore::inside_oracle_window`; uji
-    /// memasang tiruan).
+    /// Checker of the oracle window token for [`live_oracle_fence`] (default `fsrestore::inside_oracle_window`; tests
+    /// install a fake).
     pub inside_window: fn() -> bool,
-    /// Antrean job sisi Karat (W5, `jobs_karat::select`, dipasang `main.rs`), ditunggu serentak dengan antrean oracle.
+    /// Job queue of the Karat side (W5, `jobs_karat::select`, set by `main.rs`), waited for concurrently with the
+    /// oracle queue.
     pub karat_jobs: Arc<dyn crate::jobs_karat::KaratJobsProbe>,
-    /// O4 (S3b): `false` (bawaan) = sisi A dan B serentak di oracle vs Karat; `true` = berurutan seperti sebelum O4
-    /// (`DIFFTEST_SERIAL_SIDES=1`, `--serial-sides`; jalan kembali). Self-check selalu berurutan.
+    /// O4 (S3b): `false` (default) = sides A and B concurrently in oracle vs Karat; `true` = in order as before O4
+    /// (`DIFFTEST_SERIAL_SIDES=1`, `--serial-sides`; the way back). A self-check always runs in order.
     pub serial_sides: bool,
-    /// Sumber Redis `redis_check` per sisi (G2-fix-c, dipasang `main.rs`); `None` = langkah ber-`redis_check` gagal
-    /// dengan pesan.
+    /// Redis sources of `redis_check` per side (G2-fix-c, set by `main.rs`); `None` = a step with `redis_check` fails
+    /// with a message.
     pub redis: [Option<RedisSource>; 2],
+    /// SMTP sink of this run (`${smtp_host}`/`${smtp_port}`); a scenario that uses it is rejected without a sink.
+    pub smtp: Option<SmtpSink>,
+    /// JSONL record of that sink, read by steps with `expect_mail`; without it those scenarios are rejected.
+    pub smtp_log: Option<PathBuf>,
 }
 
-/// Nilai env flag bergaya `clap` (`FalseyValueParser`, sama dengan `--serial-sides` di `main.rs`): kosong, `0`,
-/// `false`, `no`, `off`, `n`, `f` (tanpa beda huruf) = salah; selain itu benar.
+/// Value of a `clap`-style env flag (`FalseyValueParser`, the same as `--serial-sides` in `main.rs`): empty, `0`,
+/// `false`, `no`, `off`, `n`, `f` (case-insensitive) = false; anything else is true.
 pub fn env_flag(value: Option<&str>) -> bool {
     match value.map(|v| v.trim().to_ascii_lowercase()) {
         None => false,
@@ -630,76 +675,82 @@ pub fn env_flag(value: Option<&str>) -> bool {
     }
 }
 
-/// Mode eksekusi sisi run ini (O4), untuk log dan ringkasan TSV (`sides_mode`).
+/// Execution mode of the sides in this run (O4), for the log and the TSV summary (`sides_mode`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SidesMode {
-    /// Oracle vs Karat, kedua sisi serentak (O4, bawaan).
+    /// Oracle vs Karat, both sides concurrently (O4, default).
     Concurrent,
-    /// Oracle vs Karat berurutan (`DIFFTEST_SERIAL_SIDES=1`).
+    /// Oracle vs Karat in order (`DIFFTEST_SERIAL_SIDES=1`).
     Serial,
-    /// Self-check: selalu berurutan.
+    /// Self-check: always in order.
     SelfCheck,
 }
 
 impl SidesMode {
-    /// Kata kunci ringkasan TSV dan `history.tsv`: `serentak`, `berurutan`, `self-check`.
+    /// Keywords in the TSV summary and `history.tsv`: `concurrent`, `serial`, `self-check`.
     pub fn key(self) -> &'static str {
         match self {
-            Self::Concurrent => "serentak",
-            Self::Serial => "berurutan",
+            Self::Concurrent => "concurrent",
+            Self::Serial => "serial",
             Self::SelfCheck => "self-check",
         }
     }
 }
 
-/// Rincian waktu harness satu run selain tunggu job (W7, docs/m5/ci.md 7.7): reset `isolation: reset`, jeda
-/// `END_PAUSE` H5, dan penghalang log O5.
+/// Breakdown of the harness time of one run, except waiting for jobs (W7, docs/m5/ci.md 7.7): `isolation: reset`
+/// resets, the `END_PAUSE` pause of H5, and the O5 log barrier.
 #[derive(Debug, Clone, Default)]
 pub struct HarnessStats {
-    /// Reset sisi (setiap `reset_side`, termasuk dua fase self-check berurutan) dan detik dindingnya (termasuk tunggu
-    /// antrean sebelum reset).
+    /// Side resets (every `reset_side`, including the two phases of an in-order self-check) and their wall-clock
+    /// seconds (including the wait for the queue before the reset).
     pub reset_count: u64,
     pub reset_seconds: f64,
-    /// Detik jeda `logattr::END_PAUSE` di akhir skenario (hanya dengan `--karat-log`; dengan penghalang log O5 hanya
-    /// skenario realtime dan penanda yang gagal).
+    /// Seconds of the `logattr::END_PAUSE` pause at the end of a scenario (only with `--karat-log`; with the O5 log
+    /// barrier only for realtime scenarios and failed markers).
     pub end_pause_seconds: f64,
-    /// O5 (K-M5-58): penanda akhir skenario yang dikirim, detik dindingnya (request penanda, pembacaan log, dan
-    /// antrean job Karat), dan penanda yang gagal (baris tidak ada, `idle=false`, atau request gagal).
+    /// O5 (K-M5-58): markers sent at the end of a scenario and after a reset (K-M6-111), their wall-clock seconds
+    /// (marker request, reading the log, and the Karat job queue), and failed markers (line not found, `idle=false`,
+    /// `bus=false`, or a failed request).
     pub log_barrier_count: u64,
     pub log_barrier_seconds: f64,
     pub log_barrier_failures: u64,
-    /// W4 mode laporan (S2 `dbdiff::compare_report`): skenario dan baris selisih tabel non-transaksional yang hanya
-    /// dilaporkan (`difftest:myisam laporan`), tidak menggagalkan.
+    /// W4 report mode (S2 `dbdiff::compare_report`): scenarios and difference lines of non-transactional tables that
+    /// are only reported (`difftest:myisam report`) and do not fail the run.
     pub myisam_report_scenarios: u64,
     pub myisam_report_lines: u64,
-    /// O4 (S3b): langkah yang request kedua sisinya dikirim serentak (0 pada self-check dan `serial_sides`), bukti
-    /// mode yang benar-benar berjalan untuk ringkasan TSV (`concurrent_steps`).
+    /// O4 (S3b): steps whose requests were sent to both sides concurrently (0 in a self-check and with `serial_sides`),
+    /// evidence of the mode that really ran, for the TSV summary (`concurrent_steps`).
     pub concurrent_steps: u64,
-    /// Tunda skenario yang menyalakan scheduler oracle ([`scheduler_tick_wait`]) dan detiknya.
+    /// Delays of scenarios that turn on the oracle's scheduler ([`scheduler_tick_wait`]) and their seconds.
     pub scheduler_tick_waits: u64,
     pub scheduler_tick_seconds: f64,
+    /// Waits for the oracle's work after its earlier responses before a step that can write (K-M6-139), and their
+    /// wall-clock seconds.
+    pub step_settle_count: u64,
+    pub step_settle_seconds: f64,
 }
 
-/// Rincian tunggu antrean job satu run (W7, `jobs_wait_*` ringkasan TSV).
+/// Breakdown of the waits for job queues in one run (W7, `jobs_wait_*` in the TSV summary).
 #[derive(Debug, Clone, Default)]
 pub struct JobsStats {
-    /// Tunggu yang benar-benar membaca antrean.
+    /// Waits that really read the queue.
     pub waits: u64,
-    /// Tunggu yang langsung kembali karena memo idle masih sah (O3).
+    /// Waits that returned at once because the idle memo was still valid (O3).
     pub memo_hits: u64,
-    /// Detik dinding tunggu yang membaca antrean.
+    /// Wall-clock seconds of the waits that read the queue.
     pub seconds: f64,
-    /// Pembacaan lewat proses persisten dan lewat probe lama (`docker compose exec`).
+    /// Readings through the persistent process and through the old probe (`docker compose exec`).
     pub persistent_reads: u64,
     pub fallback_reads: u64,
-    /// Catatan jatuh ke probe lama.
+    /// Notes about falling back to the old probe.
     pub notes: Vec<String>,
 }
 
 impl Options {
-    /// Dari env: `DIFFTEST_ORACLE_JOBS` (`off`, `docker` = probe lama per pembacaan, bawaan probe persisten O3), `DIFFTEST_ORACLE_COMPOSE` (bawaan `karat-oracle`),
-    /// `DIFFTEST_ENCRYPTION_KEY`, `DIFFTEST_VOLATILE` (`always`), `DIFFTEST_DBDIFF` (`off`/`all`), `DIFFTEST_SERIAL_SIDES`
-    /// (O4, [`env_flag`]). Aturan dbdiff dan reset dipasang `main.rs`.
+    /// From env: `DIFFTEST_ORACLE_JOBS` (`off`, `docker` = the old probe per reading, default the persistent probe O3),
+    /// `DIFFTEST_ORACLE_COMPOSE` (default `karat-oracle`), `DIFFTEST_ENCRYPTION_KEY`, `DIFFTEST_VOLATILE` (`always`),
+    /// `DIFFTEST_DBDIFF` (`off`/`all`), `DIFFTEST_SERIAL_SIDES` (O4, [`env_flag`]). The dbdiff rules and the reset are
+    /// set by `main.rs`.
     pub fn from_env(run_id: &str) -> Self {
         let env = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
         Self {
@@ -710,6 +761,7 @@ impl Options {
                 Some("docker") => JobsProbe::Docker,
                 _ => JobsProbe::Persistent,
             },
+            web: WebProbe::Db,
             oracle_compose: Some(
                 env("DIFFTEST_ORACLE_COMPOSE").unwrap_or_else(|| DEFAULT_ORACLE_COMPOSE.to_owned()),
             ),
@@ -734,12 +786,15 @@ impl Options {
             karat_jobs: Arc::new(crate::jobs_karat::NoKaratJobs),
             serial_sides: env_flag(std::env::var("DIFFTEST_SERIAL_SIDES").ok().as_deref()),
             redis: [None, None],
+            smtp: None,
+            smtp_log: None,
         }
     }
 }
 
-/// Awalan `${uniq}`: `run_id` (detik Unix) lalu pid 5 digit, supaya dua proses yang mulai di detik yang sama
-/// (agen paralel terhadap oracle hidup) tidak bertabrakan. Hanya digit: aman untuk nama, kunci seri, dan URL.
+/// Prefix of `${uniq}`: `run_id` (Unix seconds) and then a 5-digit pid, so that two processes that start in the
+/// same second (parallel agents against the live oracle) do not collide. Digits only: safe for names, series keys,
+/// and URLs.
 pub fn uniq_base(run_id: &str, pid: u32) -> String {
     format!("{run_id}{:05}", pid % 100_000)
 }
@@ -753,7 +808,7 @@ pub struct Config {
     pub dump_dir: Option<PathBuf>,
     pub run_id: String,
     pub timeout: Duration,
-    /// Kedua sisi oracle: `deviation` tidak memaafkan selisih (langkah wajib identik).
+    /// Both sides are the oracle: `deviation` does not forgive differences (the steps must be identical).
     pub self_check: bool,
 }
 
@@ -761,7 +816,7 @@ pub struct Config {
 pub enum StepStatus {
     Pass,
     Fail,
-    /// Berbeda, tetapi langkah merujuk deviasi terdaftar.
+    /// Different, but the step refers to a registered deviation.
     Deviation,
 }
 
@@ -769,7 +824,7 @@ pub enum StepStatus {
 pub struct StepReport {
     pub name: String,
     pub status: StepStatus,
-    /// Status HTTP sisi A dan B bila keduanya menjawab.
+    /// HTTP statuses of sides A and B when both answer.
     pub http: Option<(u16, u16)>,
     pub deviation: Option<String>,
     pub lines: Vec<String>,
@@ -781,7 +836,7 @@ pub struct ScenarioReport {
     pub path: PathBuf,
     pub user: String,
     pub milestone: String,
-    /// File hasil generator (`Loaded::generated`).
+    /// A file made by the generator (`Loaded::generated`).
     pub generated: bool,
     pub setup_error: Option<String>,
     pub steps: Vec<StepReport>,
@@ -799,36 +854,38 @@ struct Side {
     jar: CookieJar,
     vars: Vars,
     norm: SideNorm,
-    /// Masker nilai sisi (`<UNIQ>`, `<DB>`, `<CLIENT_IP>`) yang dipasang ulang oleh [`Side::reset_norm`].
+    /// Value masks of the side (`<UNIQ>`, `<DB>`, `<CLIENT_IP>`) that [`Side::reset_norm`] installs again.
     value_masks: Vec<(String, &'static str, Bound)>,
     volatile: Option<Regex>,
-    /// Token CSRF sesi jar ini bila terlihat di respons (`frappe.csrf_token = "..."` halaman Desk); dipakai
-    /// [`teardown_logout`]. Dikosongkan saat `sid` jar berganti.
+    /// CSRF token of this jar's session when it was seen in a response (`frappe.csrf_token = "..."` on a Desk page);
+    /// used by [`teardown_logout`]. Cleared when the `sid` of the jar changes.
     csrf: Option<String>,
-    /// Setiap `sid` non-Guest yang pernah diterima sisi ini lewat `Set-Cookie` (login setup, langkah skenario, termasuk
-    /// langkah ber-`Cookie` eksplisit), urut pertama terlihat, beserta token CSRF terakhir yang terlihat untuknya.
-    /// [`teardown_logout`] me-logout semuanya (review G3 E-1: dulu hanya `sid` jar terakhir skenario non-Guest, jadi
-    /// skenario Guest yang login di langkahnya, mis. `auth/login_variants`, meninggalkan sesi Administrator di
-    /// `tabSessions` kedua sisi; `frappe/sessions.py:Session.start` membuat sesi baru di setiap login).
+    /// Every non-Guest `sid` that this side ever received through `Set-Cookie` (setup login, scenario steps, including
+    /// steps with an explicit `Cookie`), in the order in which they were first seen, with the last CSRF token seen for
+    /// each. [`teardown_logout`] logs out all of them (review G3 E-1: it used to be only the last jar `sid` of a
+    /// non-Guest scenario, so a Guest scenario that logs in during its steps, e.g. `auth/login_variants`, left an
+    /// Administrator session in `tabSessions` on both sides; `frappe/sessions.py:Session.start` creates a new session
+    /// on every login).
     sessions: Vec<SeenSession>,
 }
 
-/// Sesi yang pernah diterima satu sisi (lihat [`Side::sessions`]).
+/// A session that one side ever received (see [`Side::sessions`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct SeenSession {
     sid: String,
     csrf: Option<String>,
 }
 
-/// Bahan [`Side::new`] yang ditentukan runner per eksekusi skenario.
+/// Inputs of [`Side::new`] that the runner determines per scenario execution.
 struct SideSetup<'a> {
     run_id: &'a str,
-    /// `${uniq}` sisi ini.
+    /// `${uniq}` of this side.
     uniq: &'a str,
-    /// Nilai `${uniq}` yang disamarkan `<UNIQ>` di sisi ini (self-check: kedua sisi; oracle vs Karat: tidak ada).
+    /// `${uniq}` values that are masked as `<UNIQ>` on this side (self-check: both sides; oracle vs Karat: none).
     uniq_masks: &'a [String],
     db_name: Option<String>,
     volatile: Option<Regex>,
+    smtp: Option<&'a SmtpSink>,
 }
 
 impl Side {
@@ -839,10 +896,14 @@ impl Side {
         vars.insert("user".into(), json!(sc.user()));
         vars.insert("run_id".into(), json!(setup.run_id));
         vars.insert("uniq".into(), json!(setup.uniq));
-        // `vars` skenario di-render berurutan: boleh memakai variabel bawaan (`e2e-${uniq}-x`) dan sebelumnya.
+        if let Some(smtp) = setup.smtp {
+            smtp.add_vars(&mut vars);
+        }
+        // The scenario's `vars` are rendered in order: they may use built-in variables (`e2e-${uniq}-x`) and earlier
+        // ones.
         for (name, value) in &sc.vars {
             if crate::scenario::BUILTIN_VARS.contains(&name.as_str()) {
-                continue; // ditolak `--check`; variabel bawaan menang seperti sebelum M3
+                continue; // rejected by `--check`; built-in variables win as before M3
             }
             let v = render_value(value, &vars).map_err(|e| format!("vars.{name}: {e}"))?;
             vars.insert(name.clone(), v);
@@ -869,7 +930,8 @@ impl Side {
         Ok(side)
     }
 
-    /// Normalisasi baru (placeholder mulai dari 1 lagi) dengan cookie jar yang sama; `sid` dan masker nilai sisi tetap.
+    /// New normalization (placeholders start at 1 again) with the same cookie jar; the `sid` and value masks of the
+    /// side stay.
     fn reset_norm(&mut self) {
         self.norm = SideNorm::new(&self.target.host, &self.target.origin);
         if let Some(sid) = self.jar.get("sid") {
@@ -881,16 +943,18 @@ impl Side {
         self.norm.set_volatile(self.volatile.clone());
     }
 
-    /// Masker nilai baru yang bertahan selama skenario (mis. IP klien setelah login).
+    /// A new value mask that stays for the whole scenario (e.g. the client IP after the login).
     fn add_value_mask(&mut self, value: &str, placeholder: &'static str, bound: Bound) {
         self.norm.add_value_mask(value, placeholder, bound);
         self.value_masks
             .push((value.to_owned(), placeholder, bound));
     }
 
-    /// Terapkan `Set-Cookie` respons ke jar; nilai `sid` menjadi rahasia `<SID>` (dan `sha256`-nya `<SID_HASH>`).
+    /// Applies the `Set-Cookie` of a response to the jar; the value of `sid` becomes the secret `<SID>` (and its
+    /// `sha256` the secret `<SID_HASH>`).
     ///
-    /// Token CSRF di body respons sesi jar ini disimpan untuk [`teardown_logout`] (sesi baru: token lama dibuang).
+    /// A CSRF token in a response body of this jar's session is kept for [`teardown_logout`] (new session: the old
+    /// token is dropped).
     fn absorb_cookies(&mut self, resp: &HttpResponse) {
         let before = self.jar.get("sid").map(str::to_owned);
         let mut jar = std::mem::take(&mut self.jar);
@@ -909,8 +973,8 @@ impl Side {
         }
     }
 
-    /// Salinan sisi untuk sesi lain (socket `realtime.as`): jar kosong, tanpa token, tanpa daftar sesi skenario, supaya
-    /// [`teardown_logout`] salinan itu hanya me-logout sesinya sendiri.
+    /// A copy of the side for another session (socket `realtime.as`): an empty jar, no token, and no list of scenario
+    /// sessions, so that [`teardown_logout`] of the copy only logs out its own session.
     fn fresh_session(&self) -> Self {
         let mut s = self.clone();
         s.jar = CookieJar::default();
@@ -919,7 +983,7 @@ impl Side {
         s
     }
 
-    /// `Set-Cookie` respons ke `jar`; setiap `sid` menjadi masker `<SID>` sisi ini.
+    /// `Set-Cookie` of a response into `jar`; every `sid` becomes the mask `<SID>` of this side.
     fn apply_set_cookies(&mut self, jar: &mut CookieJar, resp: &HttpResponse) {
         for (k, v) in &resp.headers {
             if k.eq_ignore_ascii_case("set-cookie") {
@@ -941,13 +1005,13 @@ impl Side {
         }
     }
 
-    /// `Set-Cookie` respons langkah skenario; mengembalikan isi akar `cookies` langkah itu.
+    /// `Set-Cookie` of the response of a scenario step; returns the content of the step's `cookies` root.
     ///
-    /// K-G1-5 (review G1 B-2, handoff-s01.md "Temuan" 2): langkah ber-`Cookie` eksplisit ([`explicit_cookie`]) tidak
-    /// memperbarui jar skenario. Oracle menjawab request token tanpa cookie dengan `Set-Cookie: sid=Guest`; dulu
-    /// cookie itu menimpa sesi skenario sehingga langkah berikutnya berjalan sebagai Guest
-    /// (`write/api/doc_method` langkah 27-55). Akar `cookies` langkah itu tetap jar skenario ditambah `Set-Cookie`
-    /// responsnya (sama dengan sebelum K-G1-5), tetapi hanya sebagai salinan; `sid` baru tetap dimasker.
+    /// K-G1-5 (review G1 B-2, handoff-s01.md "Temuan" 2): a step with an explicit `Cookie` ([`explicit_cookie`]) does
+    /// not update the scenario's jar. The oracle answers a token request without cookies with `Set-Cookie: sid=Guest`;
+    /// that cookie used to overwrite the scenario's session, so the following steps ran as Guest
+    /// (`write/api/doc_method` steps 27-55). The `cookies` root of the step is still the scenario's jar plus the
+    /// `Set-Cookie` of its response (the same as before K-G1-5), but only as a copy; a new `sid` is still masked.
     fn absorb_step_cookies(&mut self, resp: &HttpResponse, explicit: bool) -> Value {
         if explicit {
             let mut view = self.jar.clone();
@@ -960,14 +1024,15 @@ impl Side {
     }
 }
 
-/// Langkah membawa header `Cookie` sendiri (level skenario atau langkah, nama tidak peka huruf, termasuk `Cookie: ""`):
-/// request itu tidak memakai jar skenario ([`build_request`] tidak menambahkan jar), jadi `Set-Cookie` responsnya
-/// milik sesi lain dan tidak boleh menimpa sesi skenario (K-G1-5, `docs/m4/decisions.md`).
+/// The step carries its own `Cookie` header (at scenario or step level, name case-insensitive, including
+/// `Cookie: ""`): that request does not use the scenario's jar ([`build_request`] does not add the jar), so the
+/// `Set-Cookie` of its response belongs to another session and must not overwrite the scenario's session (K-G1-5,
+/// `docs/m4/decisions.md`).
 ///
-/// Langkah ber-`Authorization` tanpa `Cookie` eksplisit tetap membawa jar skenario seperti browser, jadi `Set-Cookie`
-/// responsnya tetap diterapkan seperti browser (mis. `auth/authorization_with_session`: token salah menghapus cookie
-/// sesi lalu langkah berikutnya memakai `Cookie: sid=${sid}` eksplisit). Langkah token yang tidak boleh menyentuh sesi
-/// skenario menulis `Cookie: ""` (konvensi M3, `write/api/doc_method`).
+/// A step with `Authorization` but without an explicit `Cookie` still carries the scenario's jar like a browser, so
+/// the `Set-Cookie` of its response is still applied like in a browser (e.g. `auth/authorization_with_session`: a
+/// wrong token deletes the session cookies and the next step then uses an explicit `Cookie: sid=${sid}`). A token
+/// step that must not touch the scenario's session writes `Cookie: ""` (M3 convention, `write/api/doc_method`).
 fn explicit_cookie(sc: &Scenario, step: &Step) -> bool {
     sc.headers
         .keys()
@@ -975,9 +1040,9 @@ fn explicit_cookie(sc: &Scenario, step: &Step) -> bool {
         .any(|k| k.eq_ignore_ascii_case("cookie"))
 }
 
-/// Sesi tetap untuk mode `--property` (M2-D15, tahap S10): login sekali per user di kedua sisi, lalu
-/// langkah demi langkah dengan cookie yang sama. Normalisasi direset per langkah, jadi setiap langkah
-/// setara skenario satu langkah (kasus gagal dicetak sebagai skenario siap tempel).
+/// Fixed session for the `--property` mode (M2-D15, stage S10): one login per user on both sides, then
+/// step by step with the same cookies. Normalization is reset per step, so every step
+/// equals a scenario with one step (a failed case is printed as a ready-to-paste scenario).
 pub struct Session {
     loaded: Loaded,
     sides: [Side; 2],
@@ -989,79 +1054,92 @@ impl Session {
     }
 }
 
-/// Pelaksana skenario; menyimpan koneksi DB untuk `db_check` selama satu run.
+/// Runs scenarios; keeps the DB connections for `db_check` during one run.
 pub struct Runner {
     cfg: Config,
     opts: Options,
     conns: [Option<MySqlConnection>; 2],
-    /// Nomor eksekusi skenario berikutnya (bagian `${uniq}`).
+    /// Number of the next scenario execution (part of `${uniq}`).
     seq: u64,
-    /// `encryption_key` hasil pencarian pertama (`decrypt`).
+    /// `encryption_key` found by the first search (`decrypt`).
     key: Option<Result<String, String>>,
-    /// Koneksi admin reset per sisi (O4: reset kedua sisi serentak; berurutan dan self-check memakai slot 0) dan
-    /// keadaan DB pristine (dibaca sekali).
+    /// Admin reset connections per side (O4: both sides are reset concurrently; in-order runs and self-checks use slot
+    /// 0) and the state of the pristine DB (read once).
     admin: [Option<MySqlConnection>; 2],
     pristine: Option<dbdiff::Pristine>,
-    /// Rekaman fase sisi saat self-check berurutan sedang dibandingkan.
+    /// The recording of the side phases while an in-order self-check is being compared.
     replay: Option<Replay>,
-    /// IP klien terakhir yang dipelajari per sisi (`tabUser.last_ip` user skenario setelah login setup). IP klien tetap
-    /// selama run (oracle: gateway docker, Karat: `127.0.0.1`), jadi skenario tanpa login setup (Guest, token API)
-    /// memakai IP ini untuk `last_ip` user lain yang ditulis login skenario sebelumnya (Gerbang 3).
+    /// Last client IP learned per side (`tabUser.last_ip` of the scenario user after the setup login). The client IP is
+    /// fixed during the run (oracle: docker gateway, Karat: `127.0.0.1`), so scenarios without a setup login (Guest,
+    /// API token) use this IP for the `last_ip` of other users that the logins of earlier scenarios wrote (Gate 3).
     client_ips: [Option<String>; 2],
-    /// Nilai `capture` ber-`secret` per sisi `(nilai, placeholder)` sejak reset sisi itu yang terakhir. Dbdiff penuh
-    /// memasang masker yang sama dengan dbdiff skenario yang mendeklarasikannya ([`Runner::secret_masks`]): nilai yang
-    /// oleh skenario dinyatakan berbeda per sisi (UUID DEV-2, mikrodetik `creation` di nama) tidak dibandingkan
-    /// literal di DB penuh, sama seperti di jendela skenarionya (temuan review L7-04).
+    /// Values of `capture` with `secret` per side `(value, placeholder)` since the last reset of that side. The full
+    /// dbdiff installs the same masks as the scenario dbdiff of the scenario that declares them
+    /// ([`Runner::secret_masks`]): values that a scenario declares to be different per side (the UUID of DEV-2,
+    /// microseconds of `creation` in a name) are not compared literally in the full DB, just as inside the window of
+    /// their scenario (review finding L7-04).
     secrets: [Vec<(String, String)>; 2],
-    /// Atribusi log D-4 skenario yang sedang berjalan (H5); `None` di luar [`Runner::run`].
+    /// D-4 log attribution of the running scenario (H5); `None` outside [`Runner::run`].
     log: Option<LogRun>,
-    /// Skenario yang sedang berjalan ber-`ddl: true` dan `isolation: reset`: dbdiff isi memakai [`DdlSnapshot`] dan
-    /// langkah [`SCHEMA_STEP`] ditambahkan.
+    /// The running scenario has `ddl: true` and `isolation: reset`: the content dbdiff uses [`DdlSnapshot`] and
+    /// the step [`SCHEMA_STEP`] is added.
     ddl_run: bool,
-    /// Selisih skema per sisi yang sudah dibaca `dbdiff_end` skenario `ddl: true` (dipakai lagi oleh
-    /// [`SCHEMA_STEP`]; dikosongkan per fase).
-    schema_cache: [Option<Result<SchemaReport, String>>; 2],
-    /// Memo O3: antrean job (oracle dan Karat) terbukti idle dan belum ada request, login/logout, reset, atau langkah
-    /// realtime sesudahnya; tunggu berikutnya langsung kembali. Job tidak bisa muncul sendiri sesudah idle (docs/m5/
-    /// ci.md 6.1 butir 6), jadi memo hanya sah sampai interaksi berikutnya dengan server.
+    /// O3 memo: the job queues (oracle and Karat) are proven idle and there was no request, login/logout, reset, or
+    /// realtime step since then; the next wait returns at once. A job cannot appear by itself after idle (docs/m5/
+    /// ci.md 6.1 item 6), so the memo is only valid until the next interaction with a server.
     jobs_idle_valid: bool,
-    /// Probe persisten antrean oracle (dibuat saat tunggu pertama, [`JobsProbe::Persistent`]).
+    /// The previous scenario ended without waiting for the job queue (dbdiff off): its jobs may still be running and
+    /// must not fall into the dbdiff window of the next scenario ([`Runner::leave`], K-M6-50).
+    jobs_left: bool,
+    /// Oracle DB connections that do not belong to a request ([`Runner::settle_before_write`]): those of running jobs.
+    job_conns: Vec<u64>,
+    /// Persistent probe of the oracle queue (created on the first wait, [`JobsProbe::Persistent`]).
     queue_probe: Option<oracle_jobs::QueueProbe>,
     jobs_stats: JobsStats,
     harness_stats: HarnessStats,
-    /// Nomor penanda O5 berikutnya (id `o5-<uniq_base>-<n>`, unik per proses harness).
+    /// Scenario with `seed:` whose planted rows may still be in the DB: set before planting, cleared by the next reset
+    /// that succeeds without planting. While it is set, `shared` scenarios are rejected (K-M6-13 item 4).
+    seed_left: Option<String>,
+    /// Number of the next O5 marker (id `o5-<uniq_base>-<n>`, unique per harness process).
     barrier_seq: u64,
+    /// Sink emails of the running scenario (or side phase); only when there is a step with `expect_mail`.
+    mailbox: Option<Mailbox>,
 }
 
-/// Keadaan atribusi log satu eksekusi skenario (H5).
+/// State of the log attribution of one scenario execution (H5).
 struct LogRun {
     tail: LogTail,
     attr: Attribution,
 }
 
-/// Dump `db_check` terekam per `(langkah, db_check)`.
+/// Recorded `db_check` dumps per `(step, db_check)`.
 type Dumps = HashMap<(usize, usize), Result<Vec<DumpRow>, String>>;
 
-/// Rekaman self-check berurutan (`isolation: reset`): respons dan dump per langkah per sisi.
+/// Recording of an in-order self-check (`isolation: reset`): responses and dumps per step per side.
 struct Replay {
     resps: [Vec<Result<Exchange, String>>; 2],
-    /// `(langkah, db_check)` → baris mentah.
+    /// `(step, db_check)` → raw rows.
     dumps: [Dumps; 2],
-    /// `(langkah, db_check)` → kegagalan menunggu job oracle (`settle`).
+    /// `(step, db_check)` → failure of waiting for oracle jobs (`settle`).
     waits: [HashMap<(usize, usize), String>; 2],
-    /// `(langkah, fs_check)` → keadaan berkas.
+    /// `(step, fs_check)` → state of the file.
     fs: [FsStates; 2],
-    /// `(langkah, redis_check)` → selisih jumlah elemen.
+    /// `(step, redis_check)` → difference in the number of elements.
     redis: [RedisDeltas; 2],
+    /// Step with `expect_mail` → emails of that side.
+    mail: [HashMap<usize, SideMail>; 2],
 }
 
-/// Selisih `redis_check` terekam per `(langkah, redis_check)`.
+/// Emails of one side for one step, or the reason why that step failed.
+type SideMail = Result<Vec<Value>, String>;
+
+/// Recorded `redis_check` differences per `(step, redis_check)`.
 type RedisDeltas = HashMap<(usize, usize), Result<i64, String>>;
 
-/// Keadaan berkas `fs_check` terekam per `(langkah, fs_check)`: `sha256` atau `None` (tidak ada).
+/// Recorded `fs_check` file states per `(step, fs_check)`: `sha256` or `None` (does not exist).
 type FsStates = HashMap<(usize, usize), Result<Option<String>, String>>;
 
-/// Hasil satu fase sisi self-check berurutan.
+/// Result of one side phase of an in-order self-check.
 #[derive(Default)]
 struct SideRecord {
     login: Option<HttpResponse>,
@@ -1071,8 +1149,11 @@ struct SideRecord {
     waits: HashMap<(usize, usize), String>,
     fs: FsStates,
     redis: RedisDeltas,
+    mail: HashMap<usize, SideMail>,
+    /// Emails at the end of the phase that no step expected.
+    mail_left: Option<String>,
     delta: Option<Result<Delta, String>>,
-    /// Selisih skema fase ini terhadap pristine (skenario `ddl: true`).
+    /// Schema difference of this phase against pristine (`ddl: true` scenario).
     schema: Option<Result<SchemaReport, String>>,
 }
 
@@ -1096,21 +1177,24 @@ impl Runner {
             secrets: [Vec::new(), Vec::new()],
             log: None,
             ddl_run: false,
-            schema_cache: [None, None],
             jobs_idle_valid: false,
+            jobs_left: false,
+            job_conns: Vec::new(),
             queue_probe: None,
             jobs_stats: JobsStats::default(),
             harness_stats: HarnessStats::default(),
+            seed_left: None,
             barrier_seq: 0,
+            mailbox: None,
         }
     }
 
-    /// Rincian reset, `END_PAUSE`, dan penghalang log O5 sejauh ini (W7).
+    /// Breakdown of resets, `END_PAUSE`, and the O5 log barrier so far (W7).
     pub fn harness_stats(&self) -> HarnessStats {
         self.harness_stats.clone()
     }
 
-    /// Rincian tunggu antrean job sejauh ini (W7).
+    /// Breakdown of the waits for job queues so far (W7).
     pub fn jobs_stats(&self) -> JobsStats {
         let mut st = self.jobs_stats.clone();
         if let Some(p) = &self.queue_probe {
@@ -1121,18 +1205,27 @@ impl Runner {
         st
     }
 
-    /// Batalkan memo idle O3: dipanggil sebelum setiap interaksi dengan server (request, login/logout, reset, realtime).
+    /// Invalidates the O3 idle memo: called before every interaction with a server (request, login/logout, reset,
+    /// realtime).
     fn touch(&mut self) {
         self.jobs_idle_valid = false;
     }
 
-    /// O4: sisi A dan B dijalankan serentak? Hanya oracle vs Karat tanpa [`Options::serial_sides`], dan tidak saat
-    /// membandingkan rekaman self-check berurutan.
+    /// End of the scenario's steps, before the teardown logout: records jobs that are not proven finished, then
+    /// [`Runner::touch`]. Example: `dnr_property_setter_moved` (dbdiff off) deletes a document, and the oracle's
+    /// `delete_dynamic_links` deletes its Version after the initial dbdiff snapshot of `field_autoname`.
+    fn leave(&mut self) {
+        self.jobs_left |= !self.jobs_idle_valid;
+        self.touch();
+    }
+
+    /// O4: do sides A and B run concurrently? Only in oracle vs Karat without [`Options::serial_sides`], and not while
+    /// the recordings of an in-order self-check are compared.
     pub fn concurrent_sides(&self) -> bool {
         !self.cfg.self_check && !self.opts.serial_sides && self.replay.is_none()
     }
 
-    /// Mode eksekusi sisi run ini (O4), untuk log dan ringkasan.
+    /// Execution mode of the sides in this run (O4), for the log and the summary.
     pub fn sides_mode(&self) -> SidesMode {
         if self.cfg.self_check {
             SidesMode::SelfCheck
@@ -1143,7 +1236,7 @@ impl Runner {
         }
     }
 
-    /// Masker `secret` per sisi sejak reset terakhir, untuk dbdiff penuh (lihat field `secrets`).
+    /// `secret` masks per side since the last reset, for the full dbdiff (see the field `secrets`).
     pub fn secret_masks(&self) -> [Vec<(String, String)>; 2] {
         self.secrets.clone()
     }
@@ -1152,7 +1245,7 @@ impl Runner {
         &self.cfg
     }
 
-    /// Kedua sisi untuk satu eksekusi skenario: `${uniq}` baru, masker `<UNIQ>`/`<DB>`, dan `volatile`.
+    /// Both sides for one scenario execution: a new `${uniq}`, the `<UNIQ>`/`<DB>` masks, and `volatile`.
     fn new_sides(&mut self, sc: &Scenario) -> Result<[Side; 2], String> {
         self.seq += 1;
         let uniq = format!("{}{}", self.opts.uniq_base, self.seq);
@@ -1186,6 +1279,7 @@ impl Runner {
                 uniq_masks: &masks,
                 db_name: db_a,
                 volatile: volatile.clone(),
+                smtp: self.opts.smtp.as_ref(),
             },
         )?;
         let b = Side::new(
@@ -1197,15 +1291,16 @@ impl Runner {
                 uniq_masks: &masks,
                 db_name: db_b,
                 volatile,
+                smtp: self.opts.smtp.as_ref(),
             },
         )?;
         Ok([a, b])
     }
 
-    /// Jalankan satu skenario. Dengan `--karat-log` (H5), baris D-4 log Karat diatribusikan ke langkahnya: ekor log
-    /// dibaca sebelum dan sesudah tiap langkah ([`Runner::run_step`]) dan sekali lagi di akhir skenario, sesudah
-    /// penghalang log O5 ([`Runner::log_barrier`], [`KaratLog::barrier`]) atau jeda [`logattr::END_PAUSE`] (tanpa
-    /// penghalang, skenario ber-langkah realtime, atau penghalang yang gagal).
+    /// Runs one scenario. With `--karat-log` (H5), the D-4 lines in Karat's log are attributed to their step: the tail
+    /// of the log is read before and after every step ([`Runner::run_step`]) and once more at the end of the scenario,
+    /// after the O5 log barrier ([`Runner::log_barrier`], [`KaratLog::barrier`]) or the [`logattr::END_PAUSE`] pause
+    /// (without a barrier, for a scenario with a realtime step, or when the barrier failed).
     pub async fn run(&mut self, l: &Loaded) -> ScenarioReport {
         let Some(klog) = self.opts.karat_log.clone() else {
             return self.run_scenario(l).await;
@@ -1224,7 +1319,7 @@ impl Runner {
         } else {
             None
         };
-        // Handler socket.io Karat tidak terdaftar di `karat_http::tasks`, jadi penanda tidak menunggunya.
+        // Karat's socket.io handlers are not registered in `karat_http::tasks`, so the marker does not wait for them.
         let realtime = l.scenario.steps.iter().any(|st| st.realtime.is_some());
         if !matches!(barrier, Some(Ok(()))) || realtime {
             tokio::time::sleep(logattr::END_PAUSE).await;
@@ -1236,8 +1331,8 @@ impl Runner {
         run.attr.add(n.saturating_sub(1), phase, &tail);
         let strict = klog.strict_for(l.scenario.milestone());
         if let Some(Err(why)) = &barrier {
-            // Gagal tertutup, juga untuk langkah DEV: tanpa penanda, baris D-4 terlambat milik langkah mana pun di
-            // skenario ini bisa terbaca skenario berikutnya.
+            // Fail closed, also for DEV steps: without the marker, a late D-4 line that belongs to any step of
+            // this scenario could be read by the next scenario.
             let line = logattr::barrier_failure(strict, why);
             match report.steps[..n].last_mut() {
                 Some(last) => {
@@ -1265,7 +1360,7 @@ impl Runner {
         if let Some(e) = run.tail.error
             && let Some(first) = report.steps.first_mut()
         {
-            // Log yang tidak terbaca tidak boleh membuat mode tegas hijau palsu.
+            // A log that cannot be read must not make the strict mode falsely green.
             let prefix = if strict {
                 first.status = StepStatus::Fail;
                 logattr::PREFIX_FAIL
@@ -1274,24 +1369,25 @@ impl Runner {
             };
             first
                 .lines
-                .push(format!("{prefix}: log Karat tidak terbaca: {e}"));
+                .push(format!("{prefix}: Karat log is not readable: {e}"));
         }
         report
     }
 
-    /// O5 (K-M5-58; ADR 0009 "Usulan O5"): penghalang log akhir skenario. Kirim [`logattr::BARRIER_PATH`] ber-header
-    /// [`logattr::BARRIER_HEADER`] ke sisi Karat (`cfg.b`; self-check Karat: proses yang sama dengan sisi A), lalu cari
-    /// baris penanda di ekor log `tail` (baris yang terbaca ditambahkan ke `lines` untuk atribusi). `karat serve`
-    /// (`karat_http::log_barrier`) menulis baris itu sesudah semua task terdaftarnya selesai dan sebelum menjawab, jadi
-    /// begitu respons tiba semua baris siklus request dan after-response skenario ini sudah ada di log.
+    /// O5 (K-M5-58; ADR 0009 "Usulan O5"): log barrier at the end of a scenario. Sends [`logattr::BARRIER_PATH`] with
+    /// the header [`logattr::BARRIER_HEADER`] to the Karat side (`cfg.b`; Karat self-check: the same process as side
+    /// A), then looks for the marker line in the log tail `tail` (the lines read are appended to `lines` for the
+    /// attribution). `karat serve` (`karat_http::log_barrier`) writes that line after all its registered tasks are
+    /// finished and before it answers, so as soon as the response arrives, all request-cycle and after-response lines
+    /// of this scenario are in the log.
     ///
-    /// Job worker: sesudah penanda tidak ada siklus request yang bisa meng-enqueue lagi, jadi satu pembacaan antrean
-    /// Karat bernilai nol cukup. Job pindah dari antrean ke registri `started` secara atomik (`karat-jobs`
-    /// `lua/dequeue.lua`) dan worker menulis baris galatnya sebelum ack (`karat_jobs::worker::run_job`, `finish`), jadi
-    /// nol berarti semua baris job skenario ini sudah tertulis. Bila tidak nol, tunggu idle biasa
-    /// ([`oracle_jobs::wait_idle`], batas [`Options::jobs_settle`]). Memo idle O3 yang masih sah berarti tidak ada
-    /// interaksi sesudah antrean terbukti kosong. Request penanda sendiri (Guest tanpa cookie, `ping`) tidak
-    /// meng-enqueue job, jadi tidak membatalkan memo.
+    /// Worker jobs: after the marker no request cycle can enqueue anything more, so one reading of the Karat queue with
+    /// the value zero is enough. A job moves from the queue to the `started` registry atomically (`karat-jobs`
+    /// `lua/dequeue.lua`) and the worker writes its error line before the ack (`karat_jobs::worker::run_job`,
+    /// `finish`), so zero means that all job lines of this scenario are written. When it is not zero, wait for idle as
+    /// usual ([`oracle_jobs::wait_idle`], limit [`Options::jobs_settle`]). An O3 idle memo that is still valid means
+    /// that there was no interaction after the queue was proven empty. The marker request itself (Guest without
+    /// cookies, `ping`) does not enqueue a job, so it does not invalidate the memo.
     async fn log_barrier(
         &mut self,
         tail: &mut LogTail,
@@ -1325,7 +1421,7 @@ impl Runner {
             .await
             .map_err(|e| {
                 format!(
-                    "penghalang log {id}: request penanda ke {} gagal: {e}",
+                    "log barrier {id}: marker request to {} failed: {e}",
                     self.cfg.b.label
                 )
             })?
@@ -1338,15 +1434,20 @@ impl Runner {
         {
             None => {
                 return Err(format!(
-                    "penghalang log {id}: baris penanda tidak ada di log Karat sesudah respons HTTP {status} \
-                     (`karat serve` tanpa KARAT_LOG_BARRIER=1, RUST_LOG di atas info, atau --karat-log bukan log \
-                     proses ini)"
+                    "log barrier {id}: marker line is not in the Karat log after HTTP response {status} \
+                     (`karat serve` without KARAT_LOG_BARRIER=1, RUST_LOG above info, or --karat-log is not the log of \
+                     this process)"
                 ));
             }
             Some(m) if !m.idle => {
                 return Err(format!(
-                    "penghalang log {id}: {} task Karat masih berjalan sesudah batas tunggu penanda (idle=false)",
+                    "log barrier {id}: {} Karat tasks still running after the marker wait limit (idle=false)",
                     m.pending
+                ));
+            }
+            Some(m) if !m.bus => {
+                return Err(format!(
+                    "log barrier {id}: the Karat invalidation bus did not answer within the marker wait limit (bus=false)"
                 ));
             }
             Some(_) => {}
@@ -1359,14 +1460,34 @@ impl Runner {
         let queued = karat
             .pending()
             .await
-            .map_err(|e| format!("penghalang log {id}: antrean job {label}: {e}"))?;
+            .map_err(|e| format!("log barrier {id}: job queue {label}: {e}"))?;
         if queued > 0 {
             let deadline = Instant::now() + self.opts.jobs_settle;
             oracle_jobs::wait_idle(|| karat.pending(), deadline)
                 .await
-                .map_err(|e| format!("penghalang log {id}: antrean job {label}: {e}"))?;
+                .map_err(|e| format!("log barrier {id}: job queue {label}: {e}"))?;
         }
         Ok(())
+    }
+
+    /// After a reset of the Karat side: waits until `karat serve` has processed the invalidation message of
+    /// [`dbdiff::flush_karat_redis`], through an O5 marker request ([`Runner::log_barrier`]). Redis answers `PUBLISH`
+    /// as soon as the message is delivered, not when Karat has emptied its L1, so a login that follows immediately
+    /// could use the System Settings from before the reset (K-M6-111). Without a marker: a fixed pause of
+    /// [`logattr::END_PAUSE`].
+    async fn settle_karat_cache(&mut self) -> Result<(), String> {
+        let log = self
+            .opts
+            .karat_log
+            .as_ref()
+            .filter(|l| l.barrier)
+            .map(|l| l.path.clone());
+        let Some(path) = log else {
+            tokio::time::sleep(logattr::END_PAUSE).await;
+            return Ok(());
+        };
+        let mut tail = LogTail::at_end(&path);
+        self.log_barrier(&mut tail, &mut Vec::new()).await
     }
 
     async fn run_scenario(&mut self, l: &Loaded) -> ScenarioReport {
@@ -1381,22 +1502,52 @@ impl Runner {
             steps: Vec::new(),
         };
         if self.opts.counter_refuse.contains(&l.rel) {
-            // Review G1 B-5: menyisip ke DocType ber-counter (M4-D21 d) menggeser counter oracle hidup; penjaga counter
-            // baru mendeteksinya sesudah terjadi. Dilaporkan gagal, tanpa request apa pun.
+            // Review G1 B-5: inserting into a DocType with a counter (M4-D21 d) shifts the counters of the live oracle;
+            // the counter guard only detects it after it has happened. Reported as failed, without any request.
             report.setup_error = Some(
-                "TIDAK-DIJALANKAN: menyisip ke DocType ber-counter (M4-D21 d) di oracle hidup yang tidak dipulihkan; \
-                 butuh DIFFTEST_RESTORE=all"
+                "NOT-RUN: inserts into a DocType with a counter (M4-D21 d) on a live oracle that is not restored; \
+                 requires DIFFTEST_RESTORE=all"
+                    .to_owned(),
+            );
+            return report;
+        }
+        if self.opts.smtp.is_none() && crate::scenario::uses_smtp_sink(sc) {
+            report.setup_error = Some(
+                "NOT-RUN: requires the run's SMTP sink (`DIFFTEST_SMTP_HOST` and `DIFFTEST_SMTP_PORT`)"
+                    .to_owned(),
+            );
+            return report;
+        }
+        if self.opts.smtp_log.is_none() && sc.steps.iter().any(|s| s.expect_mail.is_some()) {
+            report.setup_error = Some(
+                "NOT-RUN: expect_mail requires the log of the run's SMTP sink (`DIFFTEST_SMTP_LOG`)"
                     .to_owned(),
             );
             return report;
         }
         let reset = sc.isolation() == Isolation::Reset;
         self.ddl_run = reset && sc.ddl;
-        self.schema_cache = [None, None];
         if reset && let Err(why) = self.reset_ready() {
-            // H8: tanpa pemulihan, skenario tidak boleh menyentuh counter bersama oracle hidup. Dilaporkan sebagai
-            // kegagalan supaya exit tidak hijau palsu (docs/m3/suite.md jebakan 4).
-            report.setup_error = Some(format!("TIDAK-DIJALANKAN: isolation: reset {why}"));
+            // H8: without a restore, a scenario must not touch shared counters of a live oracle. Reported as a
+            // failure so that the exit code is not falsely green (docs/m3/suite.md pitfall 4).
+            report.setup_error = Some(format!("NOT-RUN: isolation: reset {why}"));
+            return report;
+        }
+        let problems = crate::scenario::seed_problems(sc);
+        if !problems.is_empty() {
+            report.setup_error = Some(format!("NOT-RUN: seed: {}", problems.join("; ")));
+            return report;
+        }
+        if !sc.seed.is_empty() {
+            if let Err(why) = self.seed_ready() {
+                report.setup_error = Some(format!("NOT-RUN: seed: {why}"));
+                return report;
+            }
+            self.seed_left = Some(sc.name.clone());
+        } else if !reset && let Some(from) = &self.seed_left {
+            report.setup_error = Some(format!(
+                "NOT-RUN: `seed:` rows of scenario {from} are not restored yet (K-M6-13)"
+            ));
             return report;
         }
         let dbdiff = self.dbdiff_on(l);
@@ -1407,9 +1558,9 @@ impl Runner {
                 return report;
             }
         };
-        // Tunda sesudah reset (scheduler mati), bukan sebelumnya: aktivasi skenario sebelumnya (mis. `--repeat`)
-        // masih ter-commit sampai reset ini.
-        let tick_guard = crate::scenario::activates_scheduler(sc);
+        // The delay comes after the reset (scheduler off), not before: the activation of the previous scenario (e.g.
+        // `--repeat`) stays committed until this reset.
+        let tick_guard = crate::scenario::scheduler_reason(sc);
         if reset && self.cfg.self_check {
             self.run_sequential(l, sides, dbdiff, tick_guard, &mut report)
                 .await;
@@ -1417,15 +1568,26 @@ impl Runner {
         }
         let db_compare = dbdiff || sc.steps.iter().any(|s| !s.db_check.is_empty());
         if ip_probe_needed(sc.user() == "Guest", reset, db_compare, &self.client_ips) {
-            // K-M5-66 butir 5: sebelum reset, supaya login probe tidak meninggalkan residu.
+            // K-M5-66 item 5: before the reset, so that the login probe leaves no residue.
             self.probe_client_ips(sc).await;
         }
-        if reset && let Err(e) = self.reset_pair().await {
+        if reset && let Err(e) = self.reset_pair(&sc.seed).await {
             report.setup_error = Some(e);
             return report;
         }
-        if tick_guard {
-            self.scheduler_tick_guard(&sc.name).await;
+        if let Some(why) = &tick_guard {
+            self.scheduler_tick_guard(&sc.name, why).await;
+        }
+        // A reset has already waited for the queue; without a reset, wait for the jobs of the previous scenario before
+        // the initial dbdiff snapshot.
+        if dbdiff
+            && self.jobs_left
+            && let Err(e) = self
+                .wait_oracle_jobs(Instant::now() + self.opts.jobs_settle)
+                .await
+        {
+            report.setup_error = Some(format!("jobs of the previous scenario: {e}"));
+            return report;
         }
         if sc.user() != "Guest" {
             self.touch();
@@ -1448,7 +1610,7 @@ impl Runner {
         let mut snaps: [Option<Result<Option<Snap>, String>>; 2] = [None, None];
         if dbdiff {
             if self.concurrent_sides() {
-                // O4: snapshot "sebelum" kedua sisi serentak (koneksi baru per sisi).
+                // O4: the "before" snapshots of both sides concurrently (a new connection per side).
                 let (a, b) = tokio::join!(self.dbdiff_begin(0), self.dbdiff_begin(1));
                 snaps = [Some(a), Some(b)];
             } else {
@@ -1457,32 +1619,37 @@ impl Runner {
                 }
             }
         }
+        let hosts = [0, 1].map(|i| Some(sides[i].target.host.clone()));
+        if let Err(e) = self.open_mailbox(sc, hosts) {
+            report.setup_error = Some(e);
+            return report;
+        }
         for (i, step) in sc.steps.iter().enumerate() {
             let r = self.run_step(l, i, step, &mut sides).await;
             report.steps.push(r);
         }
-        // Selisih diambil sebelum logout teardown: jendela dbdiff = langkah skenario saja (login/logout setup
-        // menulis tabSessions/tabActivity Log/tabUser di luar skenario).
+        if let Some(e) = self.mail_left().await {
+            fail_last(&mut report, e);
+        }
+        // The changes are taken before the teardown logout: dbdiff window = only the scenario's steps (the setup
+        // login/logout writes tabSessions/tabActivity Log/tabUser outside the scenario).
         let mut deltas = Vec::with_capacity(2);
         if dbdiff {
             deltas.extend(self.dbdiff_end_pair(snaps).await);
         }
-        // Skema dibaca sebelum logout teardown, sesudah antrean job oracle idle (dbdiff_end atau di sini).
+        // The schema is read before the teardown logout, after the oracle job queue is idle (dbdiff_end or here).
         let schemas = if self.ddl_run {
             let mut out = Vec::with_capacity(2);
             for i in 0..2 {
-                let cached = self.schema_cache[i].take();
-                out.push(match cached {
-                    Some(c) => c,
-                    None => self.schema_delta(i).await,
-                });
+                out.push(self.schema_delta(i).await);
             }
             Some(out)
         } else {
             None
         };
-        // Juga skenario Guest: langkah login-nya membuat sesi (review G3 E-1); tanpa sesi teardown tidak mengirim apa pun.
-        self.touch();
+        // Also for Guest scenarios: a login in their steps creates a session (review G3 E-1); without a session the
+        // teardown sends nothing.
+        self.leave();
         teardown_sides(&mut sides, self.cfg.timeout, self.concurrent_sides()).await;
         if dbdiff {
             let rb = deltas.pop().unwrap_or_else(|| Err("-".into()));
@@ -1500,27 +1667,28 @@ impl Runner {
         report
     }
 
-    /// Selisih skema sisi `i` terhadap DB pristine (skenario `ddl: true`). Self-check: satu DB (sisi A) untuk kedua
-    /// fase.
+    /// Schema difference of side `i` against the pristine DB (`ddl: true` scenario). Self-check: one DB (side A) for
+    /// both phases.
     async fn schema_delta(&mut self, i: usize) -> Result<SchemaReport, String> {
         if self.is_oracle_side(i) {
             self.wait_oracle_jobs(Instant::now() + self.opts.jobs_settle)
                 .await?;
         }
-        let r =
-            self.opts.reset.clone().ok_or_else(|| {
-                "dbdiff skema butuh isolation: reset yang dikonfigurasi".to_owned()
-            })?;
+        let r = self
+            .opts
+            .reset
+            .clone()
+            .ok_or_else(|| "schema dbdiff requires a configured isolation: reset".to_owned())?;
         let idx = if self.cfg.self_check { 0 } else { i };
         let side = r.sides[idx].clone()?;
         let admin = match &r.admin {
             ResetDb::Mysql(o) => (**o).clone(),
-            ResetDb::Fake(_) => MySqlConnectOptions::new(),
+            ResetDb::Fake(..) => MySqlConnectOptions::new(),
         };
         self.opts.schema.delta(&admin, &r.pristine, &side.db).await
     }
 
-    /// Langkah [`SCHEMA_STEP`]: selisih skema terhadap pristine kedua sisi harus sama baris per baris.
+    /// Step [`SCHEMA_STEP`]: the schema differences of both sides against pristine must be equal line by line.
     fn schema_report(&self, deltas: [Result<SchemaReport, String>; 2]) -> StepReport {
         let labels = [&self.cfg.a.label, &self.cfg.b.label];
         let mut lines = Vec::new();
@@ -1531,14 +1699,14 @@ impl Runner {
                     (&b.lines, labels[1], &a.lines),
                 ] {
                     for l in only.iter().filter(|l| !other.contains(l)) {
-                        lines.push(format!("skema hanya di {label} (terhadap pristine): {l}"));
+                        lines.push(format!("schema only in {label} (against pristine): {l}"));
                     }
                 }
             }
             _ => {
                 for (label, d) in labels.iter().zip(&deltas) {
                     if let Err(e) = d {
-                        lines.push(format!("dbdiff skema di {label}: {e}"));
+                        lines.push(format!("schema dbdiff in {label}: {e}"));
                     }
                 }
             }
@@ -1556,7 +1724,8 @@ impl Runner {
         }
     }
 
-    /// dbdiff skenario berlaku? (`--db-diff`, `db_diff` skenario, bawaan `write/**`; self-check hanya bila berurutan).
+    /// Does the scenario dbdiff apply? (`--db-diff`, the scenario's `db_diff`, default `write/**`; in a self-check only
+    /// when it runs in order).
     fn dbdiff_on(&self, l: &Loaded) -> bool {
         let sc = &l.scenario;
         let mode = sc.db_diff.as_ref().map(crate::scenario::DbDiff::mode);
@@ -1565,18 +1734,18 @@ impl Runner {
             return false;
         }
         if self.cfg.self_check && sc.isolation() != Isolation::Reset {
-            return false; // kedua sisi menulis DB yang sama secara berselang-seling
+            return false; // both sides write the same DB in an interleaved way
         }
         mode == Some(crate::scenario::DbDiffMode::Auto)
             || self.opts.db_diff == DbDiffPolicy::All
             || l.rel.starts_with("write/")
     }
 
-    /// `isolation: reset` bisa dijalankan? Self-check hanya butuh sisi A (satu DB).
+    /// Can `isolation: reset` run? A self-check only needs side A (one DB).
     fn reset_ready(&self) -> Result<(), String> {
         let Some(r) = &self.opts.reset else {
             return Err(
-                "butuh DB pristine (DIFFTEST_PRISTINE_DB) dan pemulihan (DIFFTEST_RESTORE=all)"
+                "requires a pristine DB (DIFFTEST_PRISTINE_DB) and restore (DIFFTEST_RESTORE=all)"
                     .to_owned(),
             );
         };
@@ -1588,13 +1757,26 @@ impl Runner {
                 } else {
                     &self.cfg.b.label
                 };
-                return Err(format!("di {label}: {why}"));
+                return Err(format!("in {label}: {why}"));
             }
         }
         Ok(())
     }
 
-    /// Label sisi `i` (`oracle`, `karat`, `oracle#2`) untuk pesan galat.
+    /// None of the sides that will get planted rows is a live oracle ([`seed_fence`]); checked before any side is
+    /// touched.
+    fn seed_ready(&self) -> Result<(), String> {
+        let Some(r) = &self.opts.reset else {
+            return Err("reset is not configured".to_owned());
+        };
+        let need = if self.cfg.self_check { 1 } else { 2 };
+        for side in &r.sides[..need] {
+            seed_fence(side.as_ref()?)?;
+        }
+        Ok(())
+    }
+
+    /// Label of side `i` (`oracle`, `karat`, `oracle#2`) for error messages.
     fn side_label(&self, i: usize) -> &str {
         if i == 0 {
             &self.cfg.a.label
@@ -1603,35 +1785,47 @@ impl Runner {
         }
     }
 
-    /// Reset kedua sisi sebelum login skenario `isolation: reset` oracle vs Karat (H8); galat `reset <label>: <pesan>`.
-    /// Berurutan (`serial_sides`): sisi A lalu sisi B, berhenti di kegagalan pertama (perilaku sebelum O4). O4:
-    /// [`Runner::reset_pair_concurrent`]. Rincian W7: dua reset, detik dinding pasangan.
-    async fn reset_pair(&mut self) -> Result<(), String> {
+    /// Resets both sides before the login of an `isolation: reset` scenario in oracle vs Karat (H8); error
+    /// `reset <label>: <message>`. In order (`serial_sides`): side A and then side B, stopping at the first failure
+    /// (the behaviour before O4). O4: [`Runner::reset_pair_concurrent`]. W7 breakdown: two resets, the wall-clock
+    /// seconds of the pair. `seed` is planted on both sides ([`reset_exec`]).
+    async fn reset_pair(&mut self, seed: &[SeedRow]) -> Result<(), String> {
         if !self.concurrent_sides() {
             for i in 0..2 {
-                if let Err(e) = self.reset_side(i).await {
+                if let Err(e) = self.reset_side(i, seed).await {
                     return Err(format!("reset {}: {e}", self.side_label(i)));
                 }
             }
+            self.seed_reset_done(seed);
             return Ok(());
         }
         let start = Instant::now();
-        let r = self.reset_pair_concurrent().await;
+        let r = self.reset_pair_concurrent(seed).await;
         self.harness_stats.reset_count += 2;
         self.harness_stats.reset_seconds += start.elapsed().as_secs_f64();
+        if r.is_ok() {
+            self.seed_reset_done(seed);
+        }
         r
     }
 
-    /// O4: reset kedua sisi serentak. Pemeriksaan tanpa efek kedua sisi lebih dulu (konfigurasi sisi, pagar oracle
-    /// hidup M5-D18 h): bila salah satu gagal, tidak ada sisi yang direset dan semua galat dilaporkan. Lalu antrean job
-    /// ditunggu idle sekali (sama dengan jalur berurutan: tunggu di reset sisi A mencakup antrean oracle dan Karat, W5,
-    /// sebelum sisi A dan sisi B direset), DB pristine dibaca sekali, dan pemulihan DB, cache, serta berkas tiap sisi
-    /// berjalan serentak lewat koneksi admin sendiri. Kegagalan satu sisi tidak membatalkan sisi lain; keduanya
-    /// dilaporkan.
-    async fn reset_pair_concurrent(&mut self) -> Result<(), String> {
+    /// All sides were just reset: without `seed`, the planted rows of the previous scenario are gone.
+    fn seed_reset_done(&mut self, seed: &[SeedRow]) {
+        if seed.is_empty() {
+            self.seed_left = None;
+        }
+    }
+
+    /// O4: resets both sides concurrently. First the checks of both sides that have no effect (side configuration, live
+    /// oracle guard M5-D18 h): when one of them fails, no side is reset and all errors are reported. Then one wait
+    /// until the job queues are idle (the same as the in-order path: the wait in the reset of side A covers the oracle
+    /// and Karat queues, W5, before side A and side B are reset), one read of the pristine DB, and the restore of the
+    /// DB, cache, and files of each side runs concurrently through its own admin connection. A failure on one side does
+    /// not cancel the other side; both are reported.
+    async fn reset_pair_concurrent(&mut self, seed: &[SeedRow]) -> Result<(), String> {
         let Some(r) = self.opts.reset.clone() else {
             return Err(format!(
-                "reset {}: reset tidak dikonfigurasi",
+                "reset {}: reset is not configured",
                 self.side_label(0)
             ));
         };
@@ -1650,7 +1844,7 @@ impl Runner {
         let [Some(sa), Some(sb)] = cfgs else {
             return Err(errs.join("; "));
         };
-        // Job oracle (dan Karat) yang masih jalan bisa menulis setelah reset (gaps V12).
+        // Oracle (and Karat) jobs that are still running could write after the reset (gaps V12).
         let deadline = Instant::now() + self.opts.reset_jobs_settle;
         if let Err(e) = self.wait_oracle_jobs(deadline).await {
             return Err(format!("reset {}: {e}", self.side_label(0)));
@@ -1661,45 +1855,52 @@ impl Runner {
         let [slot_a, slot_b] = &mut self.admin;
         let pristine = self.pristine.as_ref();
         let (ra, rb) = tokio::join!(
-            reset_exec(&r.admin, slot_a, pristine, &sa, 0),
-            reset_exec(&r.admin, slot_b, pristine, &sb, 1),
+            reset_exec(&r.admin, slot_a, pristine, &sa, 0, seed),
+            reset_exec(&r.admin, slot_b, pristine, &sb, 1, seed),
         );
-        // O3: reset (DB, cache, berkas) membatalkan memo antrean idle.
+        // O3: a reset (DB, cache, files) invalidates the idle queue memo.
         self.touch();
         for (i, res) in [ra, rb].into_iter().enumerate() {
             match res {
-                // DB sisi ini kembali pristine: nilai `secret` skenario sebelumnya tidak ada lagi di DB.
+                // The DB of this side is pristine again: the `secret` values of earlier scenarios are no longer in the
+                // DB.
                 Ok(_) => self.secrets[i].clear(),
                 Err(e) => errs.push(format!("reset {}: {e}", self.side_label(i))),
             }
         }
-        if errs.is_empty() {
-            Ok(())
-        } else {
-            Err(errs.join("; "))
+        if !errs.is_empty() {
+            return Err(errs.join("; "));
         }
+        for (i, side) in [&sa, &sb].into_iter().enumerate() {
+            if matches!(side.flush, CacheFlush::KaratRedis { .. }) {
+                self.settle_karat_cache()
+                    .await
+                    .map_err(|e| format!("reset {}: {e}", self.side_label(i)))?;
+            }
+        }
+        Ok(())
     }
 
-    /// [`Runner::reset_side_inner`] dengan rincian waktu W7.
-    async fn reset_side(&mut self, i: usize) -> Result<String, String> {
+    /// [`Runner::reset_side_inner`] with the W7 time breakdown.
+    async fn reset_side(&mut self, i: usize, seed: &[SeedRow]) -> Result<String, String> {
         let start = Instant::now();
-        let r = self.reset_side_inner(i).await;
+        let r = self.reset_side_inner(i, seed).await;
         self.harness_stats.reset_count += 1;
         self.harness_stats.reset_seconds += start.elapsed().as_secs_f64();
         r
     }
 
-    /// H8: tunggu job oracle, pulihkan tabel sisi `i` dari pristine, lalu kosongkan cache sisi itu (jalur berurutan dan
-    /// self-check; satu koneksi admin, slot 0, seperti sebelum O4).
-    async fn reset_side_inner(&mut self, i: usize) -> Result<String, String> {
+    /// H8: waits for oracle jobs, restores the tables of side `i` from pristine, then flushes the cache of that side
+    /// (in-order path and self-check; one admin connection, slot 0, as before O4).
+    async fn reset_side_inner(&mut self, i: usize, seed: &[SeedRow]) -> Result<String, String> {
         let Some(r) = self.opts.reset.clone() else {
-            return Err("reset tidak dikonfigurasi".to_owned());
+            return Err("reset is not configured".to_owned());
         };
         let side = r.sides[i].clone()?;
-        // M5-D18 h butir 1: pagar kedua di titik eksekusi (yang pertama di `main.rs:reset_setup`).
+        // M5-D18 h item 1: the second guard, at the point of execution (the first is in `main.rs:reset_setup`).
         live_oracle_fence(&side, (self.opts.inside_window)())?;
         if self.is_oracle_side(i) {
-            // Job oracle yang masih jalan bisa menulis setelah reset (gaps V12).
+            // Oracle jobs that are still running could write after the reset (gaps V12).
             self.wait_oracle_jobs(Instant::now() + self.opts.reset_jobs_settle)
                 .await?;
         }
@@ -1710,16 +1911,20 @@ impl Runner {
             self.pristine.as_ref(),
             &side,
             i,
+            seed,
         )
         .await?;
-        // DB sisi ini kembali pristine: nilai `secret` skenario sebelumnya tidak ada lagi di DB.
+        // The DB of this side is pristine again: the `secret` values of earlier scenarios are no longer in the DB.
         self.secrets[i].clear();
-        // O3: reset (DB, cache, berkas) membatalkan memo antrean idle.
+        // O3: a reset (DB, cache, files) invalidates the idle queue memo.
         self.touch();
+        if matches!(side.flush, CacheFlush::KaratRedis { .. }) {
+            self.settle_karat_cache().await?;
+        }
         Ok(summary)
     }
 
-    /// Keadaan DB pristine (dibaca sekali per run lewat koneksi admin slot 0); tiruan tidak butuh.
+    /// State of the pristine DB (read once per run through the admin connection of slot 0); fakes do not need it.
     async fn ensure_pristine(&mut self, r: &ResetSetup) -> Result<(), String> {
         let ResetDb::Mysql(opts) = &r.admin else {
             return Ok(());
@@ -1735,13 +1940,14 @@ impl Runner {
         Ok(())
     }
 
-    /// Sisi `i` adalah oracle (job asinkron RQ): sisi A, atau kedua sisi pada self-check.
+    /// Side `i` is the oracle (asynchronous RQ jobs): side A, or both sides in a self-check.
     fn is_oracle_side(&self, i: usize) -> bool {
         i == 0 || self.cfg.self_check
     }
 
-    /// Tunda skenario `name` yang menyalakan scheduler oracle sampai jauh dari tick ([`scheduler_tick_wait`]).
-    async fn scheduler_tick_guard(&mut self, name: &str) {
+    /// Delays the scenario `name`, which depends on the tick of the oracle's scheduler (`why`,
+    /// [`crate::scenario::scheduler_reason`]), until it is far from a tick ([`scheduler_tick_wait`]).
+    async fn scheduler_tick_guard(&mut self, name: &str, why: &str) {
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap_or_default();
@@ -1749,8 +1955,8 @@ impl Runner {
             return;
         };
         println!(
-            "  jeda tick scheduler oracle sebelum {name} (activate_scheduler, tick {ORACLE_SCHEDULER_TICK_SECS} dtk): \
-             {:.1} dtk",
+            "  oracle scheduler tick pause before {name} ({why}, tick {ORACLE_SCHEDULER_TICK_SECS} s): \
+             {:.1} s",
             wait.as_secs_f64()
         );
         tokio::time::sleep(wait).await;
@@ -1758,8 +1964,8 @@ impl Runner {
         self.harness_stats.scheduler_tick_seconds += wait.as_secs_f64();
     }
 
-    /// Snapshot "sebelum" dbdiff sisi `i` (`None` bila sumber selisih tiruan). Hanya membaca `self`, jadi O4 bisa
-    /// membuat snapshot kedua sisi serentak.
+    /// The "before" dbdiff snapshot of side `i` (`None` when the source of changes is a fake). Only reads `self`, so O4
+    /// can take the snapshots of both sides concurrently.
     async fn dbdiff_begin(&self, i: usize) -> Result<Option<Snap>, String> {
         if self.opts.fake_delta.is_some() {
             return Ok(None);
@@ -1771,12 +1977,17 @@ impl Runner {
         };
         let Some(opts) = opts.clone() else {
             return Err(
-                "database sisi ini tidak dikonfigurasi (--oracle-db / --karat-db / --karat-sites)"
+                "the database of this side is not configured (--oracle-db / --karat-db / --karat-sites)"
                     .to_owned(),
             );
         };
         if self.ddl_run {
-            return DdlSnapshot::begin(&opts)
+            let r = self.opts.reset.as_ref().ok_or("reset is not configured")?;
+            let ResetDb::Mysql(admin) = &r.admin else {
+                return Err("ddl dbdiff requires a MariaDB admin connection".to_owned());
+            };
+            let pristine = (**admin).clone().database(&r.pristine);
+            return DdlSnapshot::begin(&opts, &pristine)
                 .await
                 .map(|s| Some(Snap::Ddl(s)))
                 .map_err(|e| e.to_string());
@@ -1787,11 +1998,12 @@ impl Runner {
             .map_err(|e| e.to_string())
     }
 
-    /// Selisih kedua sisi sejak [`Runner::dbdiff_begin`] (akhir skenario). Berurutan: [`Runner::dbdiff_end`] sisi A
-    /// (menunggu antrean job oracle dan Karat idle) lalu sisi B. O4: antrean ditunggu sekali bila ada sisi yang punya
-    /// snapshot (jalur berurutan menunggu sebelum sisi A, jadi sisi B selesai sesudah antrean idle juga), lalu
-    /// `Snapshot::finish` kedua sisi serentak lewat koneksi DB masing-masing; galat tunggu menjadi galat sisi A seperti
-    /// di jalur berurutan. Skenario `ddl: true` dan selisih tiruan tetap lewat jalur berurutan.
+    /// Changes of both sides since [`Runner::dbdiff_begin`] (end of the scenario). In order: [`Runner::dbdiff_end`] for
+    /// side A (waits until the oracle and Karat job queues are idle) and then side B. O4: one wait for the queues when
+    /// any side has a snapshot (the in-order path waits before side A, so side B also finishes after the queues are
+    /// idle), then `Snapshot::finish` of both sides concurrently, each through its own DB connection; an error of the
+    /// wait becomes an error of side A as in the in-order path. `ddl: true` scenarios and fake changes still use the
+    /// in-order path.
     async fn dbdiff_end_pair(
         &mut self,
         snaps: [Option<Result<Option<Snap>, String>>; 2],
@@ -1805,7 +2017,7 @@ impl Runner {
                 out.push(match slot {
                     Some(Ok(snap)) => self.dbdiff_end(i, snap).await,
                     Some(Err(e)) => Err(e),
-                    None => Err("snapshot tidak dibuat".to_owned()),
+                    None => Err("snapshot was not taken".to_owned()),
                 });
             }
             let b = out.pop().unwrap_or_else(|| Err("-".into()));
@@ -1817,8 +2029,8 @@ impl Runner {
             match s {
                 Some(Ok(Some(Snap::Plain(snap)))) => Ok(snap),
                 Some(Err(e)) => Err(e),
-                Some(Ok(_)) => Err("snapshot tidak ada".to_owned()),
-                None => Err("snapshot tidak dibuat".to_owned()),
+                Some(Ok(_)) => Err("snapshot is missing".to_owned()),
+                None => Err("snapshot was not taken".to_owned()),
             }
         };
         let (mut sa, sb) = (take(sa), take(sb));
@@ -1836,7 +2048,7 @@ impl Runner {
         [ra, rb]
     }
 
-    /// Selisih sisi `i` sejak [`Runner::dbdiff_begin`], setelah antrean job oracle idle.
+    /// Changes of side `i` since [`Runner::dbdiff_begin`], after the oracle job queue is idle.
     async fn dbdiff_end(&mut self, i: usize, snap: Option<Snap>) -> Result<Delta, String> {
         if self.is_oracle_side(i) {
             self.wait_oracle_jobs(Instant::now() + self.opts.jobs_settle)
@@ -1845,28 +2057,15 @@ impl Runner {
         if let Some(f) = &self.opts.fake_delta {
             return f(i);
         }
-        let snap = snap.ok_or_else(|| "snapshot tidak ada".to_owned())?;
+        let snap = snap.ok_or_else(|| "snapshot is missing".to_owned())?;
         let r = match snap {
             Snap::Plain(snap) => {
                 let conn = self.conn(i).await.map_err(|e| e.to_string())?;
                 snap.finish(conn).await.map_err(|e| e.to_string())
             }
             Snap::Ddl(snap) => {
-                // Tabel ber-DDL: "sebelum" dari DB pristine (skema dibaca sekali, dipakai lagi oleh SCHEMA_STEP).
-                let schema = self.schema_delta(i).await;
-                self.schema_cache[i] = Some(schema.clone());
-                let tables = schema?.tables;
-                let r = self.opts.reset.clone().ok_or("reset tidak dikonfigurasi")?;
-                let ResetDb::Mysql(admin) = &r.admin else {
-                    return Err("dbdiff ddl butuh koneksi admin MariaDB".to_owned());
-                };
-                let mut pristine = db::connect(&(**admin).clone().database(&r.pristine))
-                    .await
-                    .map_err(|e| format!("DB pristine: {e}"))?;
                 let conn = self.conn(i).await.map_err(|e| e.to_string())?;
-                snap.finish(conn, &mut pristine, &tables)
-                    .await
-                    .map_err(|e| e.to_string())
+                snap.finish(conn).await.map_err(|e| e.to_string())
             }
         };
         if r.is_err() {
@@ -1875,7 +2074,7 @@ impl Runner {
         r
     }
 
-    /// Langkah laporan dbdiff dari selisih kedua sisi (`tol` = batas pergeseran timestamp skenario, L7-05).
+    /// dbdiff report step from the changes of both sides (`tol` = the scenario's timestamp drift limit, L7-05).
     async fn dbdiff_report(
         &mut self,
         deltas: [Result<Delta, String>; 2],
@@ -1907,7 +2106,8 @@ impl Runner {
                     labels,
                     tol,
                 );
-                // W4 mode laporan (S2): selisih tabel non-transaksional dicatat, tidak menentukan status langkah.
+                // W4 report mode (S2): differences in non-transactional tables are recorded and do not decide the
+                // status of the step.
                 report_lines = dbdiff::compare_report(
                     [a, b],
                     &cfg,
@@ -1920,7 +2120,7 @@ impl Runner {
             _ => {
                 for (label, d) in [labels.a, labels.b].iter().zip(&deltas) {
                     if let Err(e) = d {
-                        lines.push(format!("dbdiff di {label}: {e}"));
+                        lines.push(format!("dbdiff in {label}: {e}"));
                     }
                 }
             }
@@ -1931,7 +2131,7 @@ impl Runner {
                 let ra = na.raw_of(&ph).unwrap_or("-");
                 let rb = nb.raw_of(&ph).unwrap_or("-");
                 legend.push(format!(
-                    "legenda {ph}: {}={ra:?} {}={rb:?}",
+                    "legend {ph}: {}={ra:?} {}={rb:?}",
                     labels.a, labels.b
                 ));
             }
@@ -1956,24 +2156,28 @@ impl Runner {
         }
     }
 
-    /// Self-check `isolation: reset` (H8): reset, fase sisi A, reset, fase sisi B, lalu bandingkan rekaman.
+    /// Self-check of `isolation: reset` (H8): reset, phase of side A, reset, phase of side B, then compare the
+    /// recordings.
     async fn run_sequential(
         &mut self,
         l: &Loaded,
         initial: [Side; 2],
         dbdiff: bool,
-        tick_guard: bool,
+        tick_guard: Option<String>,
         report: &mut ScenarioReport,
     ) {
         let mut recs = Vec::with_capacity(2);
         for (i, init) in initial.iter().enumerate() {
-            if let Err(e) = self.reset_side(0).await {
-                report.setup_error = Some(format!("reset sebelum fase {}: {e}", init.target.label));
+            if let Err(e) = self.reset_side(0, &l.scenario.seed).await {
+                report.setup_error = Some(format!("reset before phase {}: {e}", init.target.label));
                 return;
             }
-            // Satu tunda untuk kedua fase (fase B dan reset sesudahnya masih di dalam SCHEDULER_TICK_BEFORE).
-            if i == 0 && tick_guard {
-                self.scheduler_tick_guard(&l.scenario.name).await;
+            self.seed_reset_done(&l.scenario.seed);
+            // One delay for both phases (phase B and the reset after it are still within SCHEDULER_TICK_BEFORE).
+            if i == 0
+                && let Some(why) = &tick_guard
+            {
+                self.scheduler_tick_guard(&l.scenario.name, why).await;
             }
             let mut side = init.clone();
             match self.record_side(l, i, &mut side, dbdiff).await {
@@ -2006,6 +2210,8 @@ impl Runner {
             waits: waits_a,
             fs: fs_a,
             redis: redis_a,
+            mail: mail_a,
+            mail_left: left_a,
             delta: delta_a,
             schema: schema_a,
             ..
@@ -2016,6 +2222,8 @@ impl Runner {
             waits: waits_b,
             fs: fs_b,
             redis: redis_b,
+            mail: mail_b,
+            mail_left: left_b,
             delta: delta_b,
             schema: schema_b,
             ..
@@ -2026,14 +2234,18 @@ impl Runner {
             waits: [waits_a, waits_b],
             fs: [fs_a, fs_b],
             redis: [redis_a, redis_b],
+            mail: [mail_a, mail_b],
         });
         for (i, step) in l.scenario.steps.iter().enumerate() {
             let r = self.run_step(l, i, step, &mut sides).await;
             report.steps.push(r);
         }
         self.replay = None;
+        for e in [left_a, left_b].into_iter().flatten() {
+            fail_last(report, e);
+        }
         if dbdiff {
-            let none = || Err("selisih tidak direkam".to_owned());
+            let none = || Err("difference was not recorded".to_owned());
             let tol = l.scenario.ts_tolerance.unwrap_or(DEFAULT_TS_TOLERANCE) as f64;
             let st = self
                 .dbdiff_report(
@@ -2045,14 +2257,14 @@ impl Runner {
             report.steps.push(st);
         }
         if self.ddl_run {
-            let none = || Err("skema tidak direkam".to_owned());
+            let none = || Err("schema was not recorded".to_owned());
             let st =
                 self.schema_report([schema_a.unwrap_or_else(none), schema_b.unwrap_or_else(none)]);
             report.steps.push(st);
         }
     }
 
-    /// Satu fase sisi self-check berurutan: login, langkah (respons, `capture`, dump `db_check`), logout, selisih.
+    /// One side phase of an in-order self-check: login, steps (response, `capture`, `db_check` dump), logout, changes.
     async fn record_side(
         &mut self,
         l: &Loaded,
@@ -2066,7 +2278,7 @@ impl Runner {
             self.touch();
             let resp = login(side, sc.user(), self.cfg.timeout)
                 .await
-                .map_err(|e| format!("login {} di {}: {e}", sc.user(), side.target.label))?;
+                .map_err(|e| format!("login {} in {}: {e}", sc.user(), side.target.label))?;
             rec.login = Some(resp);
             if dbdiff || sc.steps.iter().any(|s| !s.db_check.is_empty()) {
                 rec.ip = self.read_client_ip(i, sc.user()).await;
@@ -2083,16 +2295,20 @@ impl Runner {
         } else {
             None
         };
+        let mut hosts = [None, None];
+        hosts[i] = Some(side.target.host.clone());
+        self.open_mailbox(sc, hosts)?;
         for (idx, step) in sc.steps.iter().enumerate() {
             let req = match build_request(sc, step, side) {
                 Ok(r) => r,
                 Err(e) => {
-                    // Perbandingan membangun ulang request dan melaporkan kesalahan yang sama.
+                    // The comparison builds the request again and reports the same mistake.
                     rec.resps
-                        .push(Err(format!("request tidak bisa dibuat: {e}")));
+                        .push(Err(format!("cannot build the request: {e}")));
                     continue;
                 }
             };
+            self.settle_before_write(sc, step).await;
             let before = self.redis_counts(i, step, side).await;
             self.touch();
             let res = exchange(sc, step, side, req, self.cfg.timeout).await;
@@ -2106,9 +2322,16 @@ impl Runner {
                     rec.redis.insert((idx, ci), d);
                 }
             }
+            if step.expect_mail.is_some() {
+                let [mail] = self.collect_mail(step, [i]).await;
+                rec.mail.insert(idx, mail);
+            }
             let resp = &x.resp;
             let jar_view = side.absorb_step_cookies(resp, explicit_cookie(sc, step));
-            if let Ok(doc) = build_doc(resp.status, &resp.headers, &resp.body, jar_view) {
+            if let Ok(mut doc) = build_doc(resp.status, &resp.headers, &resp.body, jar_view) {
+                if let Some(Ok(mail)) = rec.mail.get(&idx) {
+                    doc[Root::Mail.key()] = Value::Array(mail.clone());
+                }
                 for (name, cap) in &step.capture {
                     if let Ok(v) = capture(&doc, cap) {
                         side.vars.insert(name.clone(), v);
@@ -2118,7 +2341,7 @@ impl Runner {
             rec.resps.push(res);
             for (ci, check) in step.db_check.iter().enumerate() {
                 let w = match check.where_clause().map(|w| render_str(w, &side.vars)) {
-                    Some(Err(_)) => continue, // dilaporkan saat perbandingan
+                    Some(Err(_)) => continue, // reported during the comparison
                     Some(Ok(w)) => Some(w),
                     None => None,
                 };
@@ -2140,21 +2363,19 @@ impl Runner {
                 rec.fs.insert((idx, fi), st);
             }
         }
+        rec.mail_left = self.mail_left().await;
         if dbdiff && rec.delta.is_none() {
             rec.delta = Some(self.dbdiff_end(i, snap).await);
         }
         if self.ddl_run {
-            rec.schema = Some(match self.schema_cache[i].take() {
-                Some(c) => c,
-                None => self.schema_delta(i).await,
-            });
+            rec.schema = Some(self.schema_delta(i).await);
         }
-        self.touch();
+        self.leave();
         teardown_logout(side, self.cfg.timeout).await;
         Ok(rec)
     }
 
-    /// Buka [`Session`] untuk user skenario `loaded` (langkahnya diabaikan): login di kedua sisi.
+    /// Opens a [`Session`] for the user of the scenario `loaded` (its steps are ignored): login on both sides.
     pub async fn open_session(&mut self, loaded: Loaded) -> Result<Session, String> {
         let sc = &loaded.scenario;
         let mut sides = self.new_sides(sc)?;
@@ -2174,7 +2395,7 @@ impl Runner {
         Ok(Session { loaded, sides })
     }
 
-    /// Jalankan satu langkah di sesi (`index` hanya untuk nama file `--dump`).
+    /// Runs one step in the session (`index` is only for the names of the `--dump` files).
     pub async fn run_session_step(
         &mut self,
         session: &mut Session,
@@ -2188,7 +2409,7 @@ impl Runner {
             .await
     }
 
-    /// Logout kedua sisi (hasilnya diabaikan).
+    /// Logs out both sides (the result is ignored).
     pub async fn close_session(&mut self, mut session: Session) {
         self.touch();
         teardown_sides(
@@ -2206,9 +2427,9 @@ impl Runner {
         step: &Step,
         sides: &mut [Side; 2],
     ) -> StepReport {
-        // O3: request (dan langkah realtime) langkah ini membatalkan memo antrean idle.
+        // O3: the request (and the realtime step) of this step invalidates the idle queue memo.
         self.touch();
-        // H5: baris sejak langkah sebelumnya (atau persiapan skenario) milik langkah sebelumnya.
+        // H5: lines since the previous step (or the scenario setup) belong to the previous step.
         if let Some(run) = &mut self.log {
             let lines = run.tail.read_new();
             let (at, phase) = match index.checked_sub(1) {
@@ -2222,8 +2443,8 @@ impl Runner {
             let lines = run.tail.read_new();
             run.attr.add(index, Phase::Step, &lines);
         }
-        // Jendela request (bukti awalan waktu nama hash, `normalize::ReqWindow`) hanya berlaku untuk respons dan
-        // `db_check` langkah ini, tidak untuk langkah berikutnya atau dbdiff akhir skenario.
+        // The request window (evidence for the time prefix of hash names, `normalize::ReqWindow`) only applies to the
+        // response and `db_check` of this step, not to the next step or the dbdiff at the end of the scenario.
         for side in sides.iter_mut() {
             side.norm.set_window(None);
         }
@@ -2252,22 +2473,23 @@ impl Runner {
         };
 
         let mut resps = Vec::with_capacity(2);
-        // Event socket per sisi (langkah `realtime`), menjadi akar `realtime` dokumen respons.
+        // Socket events per side (a `realtime` step), which become the `realtime` root of the response document.
         let mut events: [Option<Vec<Value>>; 2] = [None, None];
-        // `redis_check` (G2-fix-c): selisih per sisi yang diukur run ini (bukan rekaman self-check).
+        // `redis_check` (G2-fix-c): the difference per side measured by this run (not a self-check recording).
         let mut redis_live: [Vec<Result<i64, String>>; 2] = [Vec::new(), Vec::new()];
         let concurrent = self.concurrent_sides();
         if concurrent {
-            // O4: request kedua sisi dibangun dulu (galat bangun dilaporkan per sisi, tanpa mengirim apa pun), lalu
-            // dikirim serentak; langkah realtime juga (socket, subscribe, pemicu, dan jeda per sisi berjalan
-            // bersamaan). Galat kirim kedua sisi dilaporkan (kegagalan satu sisi tidak menutupi sisi lain).
+            // O4: the requests of both sides are built first (build errors are reported per side, without sending
+            // anything) and then sent concurrently; so is the realtime step (socket, subscribe, trigger, and pause per
+            // side run at the same time). Send errors of both sides are reported (a failure on one side does not hide
+            // the other side).
             let mut reqs = Vec::with_capacity(2);
             for side in sides.iter() {
                 match build_request(sc, step, side) {
                     Ok(r) => reqs.push(Some(r)),
                     Err(e) => {
                         rep.lines.push(format!(
-                            "{}: request tidak bisa dibuat: {e}",
+                            "{}: cannot build the request: {e}",
                             side.target.label
                         ));
                         reqs.push(None);
@@ -2277,6 +2499,7 @@ impl Runner {
             let (Some(Some(rb)), Some(Some(ra))) = (reqs.pop(), reqs.pop()) else {
                 return rep;
             };
+            self.settle_before_write(sc, step).await;
             let timeout = self.cfg.timeout;
             let (ba, bb) = tokio::join!(
                 self.redis_counts(0, step, &sides[0]),
@@ -2307,13 +2530,13 @@ impl Runner {
                 return rep;
             }
         }
-        // Berurutan (self-check, rekaman self-check, `serial_sides`): sisi A dikirim dan dijawab dulu, lalu sisi B.
+        // In order (self-check, self-check recording, `serial_sides`): side A is sent and answered first, then side B.
         for (si, side) in sides.iter().enumerate().filter(|_| !concurrent) {
             let req = match build_request(sc, step, side) {
                 Ok(r) => r,
                 Err(e) => {
                     rep.lines.push(format!(
-                        "{}: request tidak bisa dibuat: {e}",
+                        "{}: cannot build the request: {e}",
                         side.target.label
                     ));
                     return rep;
@@ -2323,9 +2546,10 @@ impl Runner {
                 Some(r) => r.resps[si]
                     .get(index)
                     .cloned()
-                    .unwrap_or_else(|| Err("respons tidak terekam".to_owned())),
+                    .unwrap_or_else(|| Err("response was not recorded".to_owned())),
                 None => {
-                    // Berurutan: selisih Redis tiap sisi diukur mengapit request sisi itu saja.
+                    self.settle_before_write(sc, step).await;
+                    // In order: the Redis difference of each side is measured around the request of that side only.
                     let before = self.redis_counts(si, step, side).await;
                     let res = exchange(sc, step, side, req, self.cfg.timeout).await;
                     if !step.redis_check.is_empty() {
@@ -2346,20 +2570,42 @@ impl Runner {
                 }
             }
         }
+        // Emails of this step from the sink, which become the `mail` root of the response document.
+        let mut mails: [Option<Vec<Value>>; 2] = [None, None];
+        if step.expect_mail.is_some() {
+            let got = match &self.replay {
+                Some(r) => [0, 1].map(|si| {
+                    let mail = r.mail[si].get(&index).cloned();
+                    mail.unwrap_or_else(|| Err("email was not recorded".to_owned()))
+                }),
+                None => self.collect_mail(step, [0, 1]).await,
+            };
+            for (slot, mail) in mails.iter_mut().zip(got) {
+                match mail {
+                    Ok(mail) => *slot = Some(mail),
+                    Err(e) if rep.lines.contains(&e) => {}
+                    Err(e) => rep.lines.push(e),
+                }
+            }
+            if !rep.lines.is_empty() {
+                rep.http = Some((resps[0].status, resps[1].status));
+                return rep;
+            }
+        }
         let [ra, rb] = [&resps[0], &resps[1]];
         rep.http = Some((ra.status, rb.status));
-        // K29 (G5-INT-2): nama `make_autoname("hash")` yang dibuat request ini membawa awalan waktu dari jendelanya.
+        // K29 (G5-INT-2): a `make_autoname("hash")` name made by this request carries the time prefix of its window.
         for (side, resp) in sides.iter_mut().zip([ra, rb]) {
             side.norm.set_window(resp.window);
         }
-        // Selisih yang tidak pernah dimaafkan `deviation` (lihat dokumentasi modul).
+        // Differences that `deviation` never forgives (see the module documentation).
         let mut hard_fail = false;
         if step.request.method == "HEAD" {
             for (side, resp) in sides.iter().zip([ra, rb]) {
                 if !resp.body.is_empty() {
                     hard_fail = true;
                     rep.lines.push(format!(
-                        "HEAD: body tidak kosong di {} ({} byte)",
+                        "HEAD: body is not empty in {} ({} bytes)",
                         side.target.label,
                         resp.body.len()
                     ));
@@ -2367,20 +2613,25 @@ impl Runner {
             }
         }
 
-        // Tahap 1: dokumen mentah + capture.
+        // Stage 1: raw document + capture.
         let mut parsed = Vec::with_capacity(2);
-        // H6: body JSON yang gagal di-parse dicatat, tidak lagi diam (tidak menentukan status langkah).
+        // H6: a JSON body that fails to parse is recorded and no longer silent (it does not decide the status of the
+        // step).
         let mut warnings = Vec::new();
         let explicit = explicit_cookie(sc, step);
-        for ((side, resp), ev) in sides.iter_mut().zip([ra, rb]).zip(&mut events) {
+        let extra = events.iter_mut().zip(&mut mails);
+        for ((side, resp), (ev, mail)) in sides.iter_mut().zip([ra, rb]).zip(extra) {
             let jar_view = side.absorb_step_cookies(resp, explicit);
             match build_doc_checked(resp.status, &resp.headers, &resp.body, jar_view) {
                 Ok((mut d, warn)) => {
                     if let Some(w) = warn {
-                        warnings.push(format!("PERINGATAN {}: {w}", side.target.label));
+                        warnings.push(format!("WARNING {}: {w}", side.target.label));
                     }
                     if let (Some(ev), Value::Object(m)) = (ev.take(), &mut d) {
                         m.insert(Root::Realtime.key().to_owned(), Value::Array(ev));
+                    }
+                    if let Some(mail) = mail.take() {
+                        d[Root::Mail.key()] = Value::Array(mail);
                     }
                     parsed.push(d);
                 }
@@ -2403,12 +2654,13 @@ impl Runner {
                     }
                     Err(e) => rep
                         .lines
-                        .push(format!("capture `{name}` di {}: {e}", side.target.label)),
+                        .push(format!("capture `{name}` in {}: {e}", side.target.label)),
                 }
             }
         }
 
-        // `ignore`: key body tak deterministik di oracle dibuang dari kedua sisi (juga `raw`, juga self-check).
+        // `ignore`: body keys that are not deterministic on the oracle are dropped from both sides (also `raw`, also
+        // self-check).
         let mut ignored = Vec::with_capacity(step.ignore.len());
         for ig in &step.ignore {
             match ExpectPath::parse(&ig.path) {
@@ -2416,7 +2668,7 @@ impl Runner {
                 Ok(_) => {
                     hard_fail = true;
                     rep.lines.push(format!(
-                        "ignore `{}`: harus berakar body dan berakhir di key",
+                        "ignore `{}`: must be rooted at body and end in a key",
                         ig.path
                     ));
                 }
@@ -2430,7 +2682,7 @@ impl Runner {
             crate::ignore::apply(doc, &ignored);
         }
 
-        // `listdir_order` (K12): urutan `os.listdir` dikanonikkan di kedua sisi (juga `raw`, juga self-check).
+        // `listdir_order` (K12): the `os.listdir` order is made canonical on both sides (also `raw`, also self-check).
         let mut listdir = Vec::with_capacity(step.listdir_order.len());
         for e in &step.listdir_order {
             match ExpectPath::parse(&e.path) {
@@ -2440,7 +2692,7 @@ impl Runner {
                 Ok(_) => {
                     hard_fail = true;
                     rep.lines.push(format!(
-                        "listdir_order `{}`: harus berakar body (tanpa $keys/$len)",
+                        "listdir_order `{}`: must be rooted at body (no $keys/$len)",
                         e.path
                     ));
                 }
@@ -2453,18 +2705,21 @@ impl Runner {
         for (label, doc) in [labels.a, labels.b].into_iter().zip(&mut parsed) {
             for p in crate::listdir::apply(doc, &listdir) {
                 hard_fail = true;
-                rep.lines.push(format!("{p} di {label}"));
+                rep.lines.push(format!("{p} in {label}"));
             }
         }
 
-        // Tahap 2 dan 3: masker lalu token.
+        // Stages 2 and 3: masks and then tokens.
         let mut prepared = parsed;
         let site_file = crate::normalize::is_site_file_path(&step.request.path);
         for (side, doc) in sides.iter_mut().zip(prepared.iter_mut()) {
-            // H7: ETag nginx berkas unggahan dibandingkan bagian ukurannya saja.
+            // H7: of the nginx ETag of an uploaded file only the size part is compared.
             if site_file && let Err(e) = crate::normalize::mask_file_etag(doc) {
                 rep.lines.push(e.to_string());
                 return rep;
+            }
+            if let Some(mail) = doc.get_mut(Root::Mail.key()) {
+                crate::mime_norm::mask(mail);
             }
             if let Err(e) = mask(doc, &side.norm) {
                 rep.lines.push(e.to_string());
@@ -2502,7 +2757,7 @@ impl Runner {
                         if sort_keys_at(doc, &path) > 0 {
                             hard_fail = true;
                             rep.lines.push(format!(
-                                "unordered_keys `{p}`: array di {label}; maksudnya `{p}[*]`?"
+                                "unordered_keys `{p}`: array in {label}; did you mean `{p}[*]`?"
                             ));
                         }
                     }
@@ -2513,7 +2768,7 @@ impl Runner {
                 }
             }
         }
-        // M5-D18 h: toleransi angka per path (`Retry-After` 3600 vs 3599) sebelum perbandingan.
+        // M5-D18 h: number tolerance per path (`Retry-After` 3600 vs 3599) before the comparison.
         for (p, n) in &step.tolerance {
             match ExpectPath::parse(p) {
                 Ok(path) => align_within_tolerance(&na, &mut nb, &path, *n),
@@ -2537,6 +2792,16 @@ impl Runner {
                 }
             };
             let (va, vb) = (path.extract(&na), path.extract(&nb));
+            // A misspelled field name is empty on both sides, so it looks equal.
+            if path.root == Root::Mail
+                && va.as_ref().is_none_or(Value::is_null)
+                && vb.as_ref().is_none_or(Value::is_null)
+                && !crate::mime_norm::is_bare_newlines(&path)
+            {
+                hard_fail = true;
+                rep.lines.push(format!("`{p}`: empty on both sides"));
+                continue;
+            }
             let d = diff_opt(p, va.as_ref(), vb.as_ref(), labels);
             if d.is_empty() {
                 let in_unordered = unordered.iter().any(|u| u.covers(&path));
@@ -2550,16 +2815,17 @@ impl Runner {
                 raw_lines = d;
             } else {
                 body_failed |= path.root == Root::Body;
-                // ADR 0002: bentuk error wajib sama walau teksnya dimaafkan deviasi (Tier B).
+                // ADR 0002: the error shape must be equal even when a deviation forgives its text (Tier B).
                 hard_fail |= path.root == Root::ErrorShape;
                 rep.lines.extend(d);
             }
         }
         if !raw_lines.is_empty() {
             if body_failed {
-                // Selisih raw hampir selalu akibat selisih body yang sudah dilaporkan; ringkas.
+                // A raw difference almost always follows from a body difference that is already reported; keep it
+                // short.
                 rep.lines
-                    .push("raw: berbeda (lihat selisih body di atas)".to_owned());
+                    .push("raw: differs (see the body difference above)".to_owned());
             } else {
                 rep.lines.extend(raw_lines);
             }
@@ -2579,11 +2845,11 @@ impl Runner {
                     Some(r) => r.redis[si]
                         .get(&(index, ci))
                         .cloned()
-                        .unwrap_or_else(|| Err("selisih tidak terekam".to_owned())),
+                        .unwrap_or_else(|| Err("difference was not captured".to_owned())),
                     None => redis_live[si]
                         .get(ci)
                         .cloned()
-                        .unwrap_or_else(|| Err("selisih tidak diukur".to_owned())),
+                        .unwrap_or_else(|| Err("difference was not measured".to_owned())),
                 }
             };
             rep.lines
@@ -2600,7 +2866,7 @@ impl Runner {
                 let ra = sides[0].norm.raw_of(&ph).unwrap_or("-");
                 let rb = sides[1].norm.raw_of(&ph).unwrap_or("-");
                 legend.push(format!(
-                    "legenda {ph}: {}={ra:?} {}={rb:?}",
+                    "legend {ph}: {}={ra:?} {}={rb:?}",
                     labels.a, labels.b
                 ));
             }
@@ -2616,7 +2882,96 @@ impl Runner {
         rep
     }
 
-    /// Jumlah elemen setiap kunci `redis_check` langkah di sisi `i` (kosong bila langkah tanpa `redis_check`).
+    /// Starts reading the sink's record from its end, when the scenario has a step with `expect_mail`.
+    fn open_mailbox(&mut self, sc: &Scenario, hosts: [Option<String>; 2]) -> Result<(), String> {
+        let wanted = sc.steps.iter().any(|s| s.expect_mail.is_some());
+        self.mailbox = match &self.opts.smtp_log {
+            Some(log) if wanted => {
+                Some(Mailbox::open(log, hosts.each_ref().map(Option::as_deref))?)
+            }
+            _ => None,
+        };
+        Ok(())
+    }
+
+    /// Emails of a step with `expect_mail` for the sides in `want`: waits until the job queue is empty, then reads the
+    /// sink until every side has `count` emails or `settle_ms` is used up.
+    async fn collect_mail<const N: usize>(
+        &mut self,
+        step: &Step,
+        want: [usize; N],
+    ) -> [SideMail; N] {
+        let expect = step.expect_mail.unwrap_or(ExpectMail {
+            count: 0,
+            settle_ms: 0,
+        });
+        let deadline = Instant::now() + Duration::from_millis(expect.settle_ms);
+        if let Err(e) = self.wait_oracle_jobs(deadline).await {
+            return want.map(|_| Err(format!("expect_mail: {e}")));
+        }
+        let labels = [&self.cfg.a.label, &self.cfg.b.label];
+        let Some(mailbox) = &mut self.mailbox else {
+            return want.map(|_| Err("expect_mail: the SMTP sink log was not opened".to_owned()));
+        };
+        loop {
+            if let Err(e) = mailbox.read() {
+                // The host does not point to a side, so the known counts per side show which side is short.
+                let counts = want.map(|side| {
+                    let n = mailbox.count(side);
+                    format!("{} {n} of {}", labels[side], expect.count)
+                });
+                let e = format!("expect_mail: {e} (known emails: {})", counts.join(", "));
+                return want.map(|_| Err(e.clone()));
+            }
+            let done = want.iter().all(|side| mailbox.count(*side) >= expect.count);
+            if done || Instant::now() >= deadline {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        want.map(|side| {
+            let mails = mailbox.take(side);
+            if mails.len() == expect.count {
+                return Ok(mails);
+            }
+            let list: Vec<String> = mails.iter().map(summary).collect();
+            Err(format!(
+                "expect_mail: {} sent {} emails, expected {}: [{}]",
+                labels[side],
+                mails.len(),
+                expect.count,
+                list.join(", ")
+            ))
+        })
+    }
+
+    /// Closes the sink's record at the end of the scenario. `Some` = reason of the failure: an email that no step
+    /// expected, or a queue that does not become empty.
+    async fn mail_left(&mut self) -> Option<String> {
+        self.mailbox.as_ref()?;
+        let waited = self
+            .wait_oracle_jobs(Instant::now() + self.opts.jobs_settle)
+            .await;
+        let mut mailbox = self.mailbox.take()?;
+        if let Err(e) = waited.and_then(|()| mailbox.read()) {
+            return Some(format!("expect_mail: end of scenario: {e}"));
+        }
+        let left: Vec<String> = [&self.cfg.a.label, &self.cfg.b.label]
+            .into_iter()
+            .enumerate()
+            .filter_map(|(side, label)| {
+                let list: Vec<String> = mailbox.take(side).iter().map(summary).collect();
+                (!list.is_empty()).then(|| format!("{label} sent [{}]", list.join(", ")))
+            })
+            .collect();
+        (!left.is_empty()).then(|| {
+            let list = left.join("; ");
+            format!("expect_mail: emails not expected by any step: {list}")
+        })
+    }
+
+    /// Number of elements of every `redis_check` key of the step on side `i` (empty when the step has no
+    /// `redis_check`).
     async fn redis_counts(&self, i: usize, step: &Step, side: &Side) -> Vec<Result<i64, String>> {
         let mut out = Vec::with_capacity(step.redis_check.len());
         for check in &step.redis_check {
@@ -2625,7 +2980,7 @@ impl Runner {
         out
     }
 
-    /// `LLEN`/`ZCARD` `<db>|<key>` di sumber Redis sisi `i` (hanya baca). Oracle hidup hanya di dalam jendela.
+    /// `LLEN`/`ZCARD` of `<db>|<key>` in the Redis source of side `i` (read-only). A live oracle only inside a window.
     async fn redis_count(
         &self,
         i: usize,
@@ -2635,7 +2990,7 @@ impl Runner {
         let key = render_str(&check.key, vars).map_err(|e| e.to_string())?;
         let cmd = check.kind.command();
         match &self.opts.redis[i] {
-            None => Err("sumber Redis sisi ini tidak dikonfigurasi".to_owned()),
+            None => Err("the Redis source of this side is not configured".to_owned()),
             Some(RedisSource::Fake(f)) => f(i, cmd, &key),
             Some(RedisSource::Tcp { addr, db }) => {
                 crate::oracle_jobs::redis_int_tcp(addr, &[cmd, &format!("{db}|{key}")]).await
@@ -2643,7 +2998,7 @@ impl Runner {
             Some(RedisSource::OracleCompose { project, db }) => {
                 if !(self.opts.inside_window)() {
                     return Err(
-                        "TIDAK-DIJALANKAN: baca redis-cache oracle hidup di luar jendela oracle (M5-D18 h)"
+                        "NOT-RUN: read of the live oracle redis-cache outside the oracle window (M5-D18 h)"
                             .to_owned(),
                     );
                 }
@@ -2652,7 +3007,7 @@ impl Runner {
         }
     }
 
-    /// H2: keadaan berkas satu entri `fs_check` di kedua sisi (rekaman pada self-check berurutan).
+    /// H2: state of the file of one `fs_check` entry on both sides (the recording in an in-order self-check).
     async fn fs_check(
         &mut self,
         check: &FsCheck,
@@ -2668,13 +3023,13 @@ impl Runner {
                 Some(r) => r.fs[i]
                     .get(&at)
                     .cloned()
-                    .unwrap_or_else(|| Err("keadaan berkas tidak terekam".to_owned())),
+                    .unwrap_or_else(|| Err("file state was not recorded".to_owned())),
                 None => self.fs_state(i, &check.path, &side.vars).await,
             };
             match st {
                 Ok(s) => states.push(s),
                 Err(e) => {
-                    lines.push(format!("fs_check `{}` di {label}: {e}", check.path));
+                    lines.push(format!("fs_check `{}` in {label}: {e}", check.path));
                     return;
                 }
             }
@@ -2688,11 +3043,11 @@ impl Runner {
         ));
     }
 
-    /// `sha256` berkas `path` (di-render dengan variabel sisi) di sisi `i`, `None` bila tidak ada.
+    /// `sha256` of the file `path` (rendered with the side's variables) on side `i`, `None` when it does not exist.
     async fn fs_state(&self, i: usize, path: &str, vars: &Vars) -> Result<Option<String>, String> {
         let rel = render_str(path, vars).map_err(|e| e.to_string())?;
         let src = self.opts.fs[i].as_ref().ok_or_else(|| {
-            "sumber berkas sisi ini tidak dikonfigurasi (oracle: proyek compose; Karat: --karat-sites)".to_owned()
+            "the file source of this side is not configured (oracle: compose project; Karat: --karat-sites)".to_owned()
         })?;
         crate::fsdiff::read_state(src, i, &rel).await
     }
@@ -2711,16 +3066,17 @@ impl Runner {
         for (i, side) in sides.iter().enumerate() {
             match check.where_clause().map(|w| render_str(w, &side.vars)) {
                 Some(Err(e)) => {
-                    lines.push(format!("db_check {table} di {}: {e}", side.target.label));
+                    lines.push(format!("db_check {table} in {}: {e}", side.target.label));
                     return;
                 }
                 Some(Ok(w)) => wheres[i] = Some(w),
                 None => {}
             }
         }
-        // H5: tulisan asinkron oracle (job RQ setelah commit) harus selesai dulu; tanpa ini keadaan antara yang
-        // kebetulan sama di kedua sisi (mis. Version belum terhapus di keduanya) lolos sebagai "sama".
-        // Self-check berurutan: dump sudah diambil di fase sisinya (setelah menunggu job), satu percobaan saja.
+        // H5: the oracle's asynchronous writes (RQ jobs after the commit) must be finished first; without this, an
+        // intermediate state that happens to be the same on both sides (e.g. a Version not yet deleted on either side)
+        // passes as "equal". In-order self-check: the dump was already taken in its side phase (after waiting for the
+        // jobs), a single attempt.
         let replaying = self.replay.is_some();
         if let Some(r) = &self.replay {
             for w in &r.waits {
@@ -2763,7 +3119,7 @@ impl Runner {
                     drift(&path, &attempt.raw[0], &attempt.raw[1], tol, labels, lines);
                 } else {
                     if let Some(ms) = check.settle().filter(|_| !replaying) {
-                        lines.push(format!("db[{table}]: masih berbeda setelah settle {ms} ms"));
+                        lines.push(format!("db[{table}]: still differs after settle {ms} ms"));
                     }
                     lines.extend(d);
                 }
@@ -2773,9 +3129,9 @@ impl Runner {
         }
     }
 
-    /// Satu dump kedua sisi: baris → `decrypt` → urut H1 (kunci dimasker sisi) → masker → `volatile` →
-    /// normalisasi berpasangan. Normalisasi memakai salinan state sisi; pemanggil memasangnya hanya untuk percobaan
-    /// terakhir (`settle` tidak menggeser nomor placeholder).
+    /// One dump of both sides: rows → `decrypt` → H1 sort (key masked per side) → masks → `volatile` → paired
+    /// normalization. The normalization uses a copy of the side's state; the caller only installs it for the last
+    /// attempt (`settle` does not shift the placeholder numbers).
     async fn db_attempt(
         &mut self,
         check: &DbCheck,
@@ -2793,22 +3149,22 @@ impl Runner {
             let recorded = self.replay.as_ref().map(|r| r.dumps[i].get(&at).cloned());
             let mut rows = match recorded {
                 Some(Some(r)) => {
-                    r.map_err(|e| vec![format!("db_check {table} di {label}: {e}")])?
+                    r.map_err(|e| vec![format!("db_check {table} in {label}: {e}")])?
                 }
                 Some(None) => {
                     return Err(vec![format!(
-                        "db_check {table} di {label}: dump tidak terekam"
+                        "db_check {table} in {label}: dump was not recorded"
                     )]);
                 }
                 None => self
                     .dump(i, table, wheres[i].as_deref(), check.columns())
                     .await
-                    .map_err(|e| vec![format!("db_check {table} di {label}: {e}")])?,
+                    .map_err(|e| vec![format!("db_check {table} in {label}: {e}")])?,
             };
             if !check.decrypt().is_empty() {
                 match self.encryption_key().await {
                     Ok(key) => decrypt_rows(&mut rows, check.decrypt(), &key, |msg| {
-                        notes.push(format!("db_check {table} di {label}: {msg}"));
+                        notes.push(format!("db_check {table} in {label}: {msg}"));
                     }),
                     Err(e) => notes.push(format!("db_check {table}: decrypt: {e}")),
                 }
@@ -2856,13 +3212,13 @@ impl Runner {
         let conn = self.conn(side).await?;
         let r = db::fetch_rows(conn, table, where_clause, columns).await;
         if r.is_err() {
-            // Koneksi mungkin rusak; buka ulang di pemakaian berikutnya.
+            // The connection may be broken; open it again on the next use.
             self.conns[side] = None;
         }
         r
     }
 
-    /// Koneksi autocommit ke DB sisi `side` (dibuka sekali, dibuka ulang setelah error).
+    /// Autocommit connection to the DB of side `side` (opened once, reopened after an error).
     async fn conn(&mut self, side: usize) -> Result<&mut MySqlConnection, DbError> {
         let opts = if side == 0 {
             &self.cfg.a_db
@@ -2872,11 +3228,11 @@ impl Runner {
         open_conn(&mut self.conns[side], opts.as_ref()).await
     }
 
-    /// H2: IP klien tiap sisi dari `tabUser.last_ip` user skenario (ditulis login setup:
-    /// `sessions.py: update_user_metadata`) menjadi masker `<CLIENT_IP>`. Oracle melihat gateway docker, Karat
-    /// `127.0.0.1` (M2-D17). Gagal membaca DB diabaikan: `db_check` berikutnya melaporkannya sendiri. Tanpa user
-    /// (skenario Guest/token) atau bila `last_ip` kosong, IP sisi yang dipelajari skenario sebelumnya dipakai
-    /// (`client_ips`).
+    /// H2: the client IP of each side from `tabUser.last_ip` of the scenario user (written by the setup login:
+    /// `sessions.py: update_user_metadata`) becomes the mask `<CLIENT_IP>`. The oracle sees the docker gateway, Karat
+    /// `127.0.0.1` (M2-D17). A failure to read the DB is ignored: the next `db_check` reports it by itself. Without a
+    /// user (Guest/token scenario) or when `last_ip` is empty, the IP that the side learned in an earlier scenario is
+    /// used (`client_ips`).
     async fn learn_client_ip(&mut self, sides: &mut [Side; 2], user: Option<&str>) {
         for (i, side) in sides.iter_mut().enumerate() {
             if let Some(user) = user
@@ -2890,18 +3246,19 @@ impl Runner {
         }
     }
 
-    /// K-M5-66 butir 5 (gladi G4 W8): skenario Guest `isolation: reset` yang membandingkan isi DB (mis.
-    /// `write/auth/login_lockout`, `tabActivity Log.ip_address`) dulu bergantung pada skenario ber-user sebelumnya di
-    /// run yang sama untuk masker `<CLIENT_IP>`; di subset tanpa skenario seperti itu IP oracle (gateway docker) dan
-    /// Karat (`127.0.0.1`) tidak dimasker. Probe ini login [`IP_PROBE_USER`] di kedua sisi, membaca `last_ip`-nya
-    /// ([`Self::learn_client_ip`], `frappe/auth.py:LoginManager.post_login`, kolom yang sama dengan login setup), lalu
-    /// logout. Dipanggil sebelum reset skenario (residu login dipulihkan reset). Gagal login hanya dicetak: dbdiff
-    /// skenario lalu melaporkan beda IP-nya sendiri, tidak disembunyikan.
+    /// K-M5-66 item 5 (G4 dress rehearsal W8): a Guest scenario with `isolation: reset` that compares DB content (e.g.
+    /// `write/auth/login_lockout`, `tabActivity Log.ip_address`) used to depend on an earlier scenario with a user in
+    /// the same run for the `<CLIENT_IP>` mask; in a subset without such a scenario the IPs of the oracle (docker
+    /// gateway) and Karat (`127.0.0.1`) were not masked. This probe logs in [`IP_PROBE_USER`] on both sides, reads its
+    /// `last_ip` ([`Self::learn_client_ip`], `frappe/auth.py:LoginManager.post_login`, the same column as with a setup
+    /// login), and then logs out. Called before the reset of the scenario (the reset restores the residue of the
+    /// login). A failed login is only printed: the scenario dbdiff then reports the different IPs by itself, nothing is
+    /// hidden.
     async fn probe_client_ips(&mut self, sc: &Scenario) {
         let mut probe = match self.new_sides(sc) {
             Ok(s) => s,
             Err(e) => {
-                println!("  catatan: probe <CLIENT_IP> tidak dijalankan: {e}");
+                println!("  note: <CLIENT_IP> probe did not run: {e}");
                 return;
             }
         };
@@ -2919,7 +3276,7 @@ impl Runner {
             .map(|(ip, label)| format!("{label}={}", ip.as_deref().unwrap_or("?")))
             .collect();
         println!(
-            "  probe <CLIENT_IP> (K-M5-66 butir 5, login {IP_PROBE_USER} sebelum reset): {}{}",
+            "  <CLIENT_IP> probe (K-M5-66 item 5, login {IP_PROBE_USER} before reset): {}{}",
             learned.join(", "),
             if errs.is_empty() {
                 String::new()
@@ -2929,7 +3286,7 @@ impl Runner {
         );
     }
 
-    /// `tabUser.last_ip` user di DB sisi `i` (kosong/gagal = `None`).
+    /// `tabUser.last_ip` of the user in the DB of side `i` (empty/failed = `None`).
     async fn read_client_ip(&mut self, i: usize, user: &str) -> Option<String> {
         let where_clause = format!("`name` = '{}'", user.replace('\'', "''"));
         let cols = ["last_ip".to_owned()];
@@ -2943,36 +3300,105 @@ impl Runner {
         }
     }
 
-    /// Tunggu antrean job RQ oracle idle, paling lama [`Options::jobs_settle`] (dipakai sebelum dbdiff penuh, K17).
+    /// Waits until the oracle's RQ job queue is idle, for at most [`Options::jobs_settle`] (used before the full
+    /// dbdiff, K17).
     pub async fn settle_oracle_jobs(&mut self) -> Result<(), String> {
         self.wait_oracle_jobs(Instant::now() + self.opts.jobs_settle)
             .await
     }
 
-    /// Isolasi opt-in dbdiff penuh (K-M5-73 b, `suite::Exec::isolate`): pulihkan kedua DB, cache, dan berkas ke
-    /// pristine sesudah skenario ber-`full_dbdiff.isolate`, dengan jalur yang sama dengan reset sebelum skenario
-    /// `isolation: reset` (H8; pagar oracle hidup M5-D18 h, tunggu antrean job). Self-check: sisi A saja (satu DB).
+    /// Opt-in isolation of the full dbdiff (K-M5-73 b, `suite::Exec::isolate`): restores both DBs, caches, and files to
+    /// pristine after a scenario with `full_dbdiff.isolate`, through the same path as the reset before an
+    /// `isolation: reset` scenario (H8; live oracle guard M5-D18 h, wait for the job queue). Self-check: side A only
+    /// (one DB).
     pub async fn isolate_reset(&mut self) -> Result<(), String> {
         self.reset_ready().map_err(|e| format!("reset {e}"))?;
         if self.cfg.self_check {
-            return self
-                .reset_side(0)
+            self.reset_side(0, &[])
                 .await
-                .map(|_| ())
-                .map_err(|e| format!("reset {}: {e}", self.side_label(0)));
+                .map_err(|e| format!("reset {}: {e}", self.side_label(0)))?;
+            self.seed_reset_done(&[]);
+            return Ok(());
         }
-        self.reset_pair().await
+        self.reset_pair(&[]).await
     }
 
-    /// Tunggu antrean job RQ oracle dan antrean job Karat idle (masing-masing dua pembacaan nol berturut-turut) sampai
-    /// `deadline`, serentak (`tokio::join!`, W5); keduanya wajib sukses. Memo O3: bila antrean sudah terbukti idle dan
-    /// belum ada interaksi dengan server sesudahnya ([`Runner::touch`]), langsung kembali.
+    /// Leftover `seed:` rows of an earlier run whose process was killed before it could restore the DB (K-M6-13; e.g.
+    /// the hard time limit of `scripts/ci.sh`): any row in [`SEED_TABLES`]. The fixture snapshot and newsite do not
+    /// contain them. Called once before the first scenario. When there are any, both DBs are restored
+    /// ([`Runner::isolate_reset`]); without an available reset the run is rejected. A live oracle side is not checked:
+    /// `seed:` is never written there ([`seed_fence`]). Returns the note lines to print.
+    pub async fn restore_seed_leftovers(
+        &mut self,
+        live_oracle: bool,
+    ) -> Result<Vec<String>, String> {
+        let mut notes = Vec::new();
+        let mut left = Vec::new();
+        let sides = if self.cfg.self_check { 1 } else { 2 };
+        for i in 0..sides {
+            let db = if i == 0 {
+                &self.cfg.a_db
+            } else {
+                &self.cfg.b_db
+            };
+            if db.is_none() || (i == 0 && live_oracle) {
+                continue;
+            }
+            for table in SEED_TABLES {
+                let rows = self.dump(i, table, None, Some(&["name".to_owned()])).await;
+                let label = self.side_label(i);
+                match rows {
+                    Ok(rows) if rows.is_empty() => {}
+                    Ok(rows) => {
+                        let names: Vec<String> = rows
+                            .iter()
+                            .map(|r| match r.values.get("name") {
+                                Some(Value::String(s)) => s.clone(),
+                                other => format!("{other:?}"),
+                            })
+                            .collect();
+                        left.push(format!("{label} {table}: {}", names.join(", ")));
+                    }
+                    Err(e) => notes.push(format!(
+                        "warning: `seed:` leftovers in {label} cannot be checked: {table}: {e}"
+                    )),
+                }
+            }
+        }
+        if left.is_empty() {
+            return Ok(notes);
+        }
+        let left = left.join("; ");
+        self.isolate_reset().await.map_err(|e| {
+            format!(
+                "NOT-RUN: leftover rows in `seed:` tables ({left}), e.g. from a run that was killed, and the DB cannot \
+                 be restored: {e}. Restore the DB or run with DIFFTEST_RESET=all (K-M6-13)"
+            )
+        })?;
+        notes.push(format!(
+            "leftover rows in `seed:` tables ({left}), e.g. from a run that was killed: the DB is restored to pristine before \
+             the first scenario (K-M6-13)"
+        ));
+        Ok(notes)
+    }
+
+    /// Waits until the oracle's RQ job queue and the Karat job queue are idle (two zero readings in a row for each)
+    /// until `deadline`, concurrently (`tokio::join!`, W5); both must succeed. `deadline` only binds the Karat queue.
+    /// The oracle queue may take up to [`Options::reset_jobs_settle`] (K-M6-27): how long it takes is not behaviour
+    /// under test, and one RQ worker runs the jobs of both sides of a self-check in turn. Example: `delete_bulk` with
+    /// 11 items + 11 `delete_dynamic_links` per side finished in 13.3 seconds in the fourth run of gate G1, and in 7
+    /// seconds on a quiet machine. O3 memo: when the queues are already proven idle and there was no interaction with a
+    /// server since then ([`Runner::touch`]), returns at once. The work after responses is waited for first, because it
+    /// can write the DB and enqueue jobs; the time it takes does not reduce `deadline`.
     async fn wait_oracle_jobs(&mut self, deadline: Instant) -> Result<(), String> {
         if self.jobs_idle_valid {
             self.jobs_stats.memo_hits += 1;
             return Ok(());
         }
         let start = Instant::now();
+        self.wait_after_response(start + self.opts.reset_jobs_settle)
+            .await?;
+        let deadline = deadline + start.elapsed();
         let karat = self.opts.karat_jobs.clone();
         let karat_wait = async move {
             let label = karat.label();
@@ -2980,16 +3406,145 @@ impl Runner {
                 .await
                 .map_err(|e| format!("{label}: {e}"))
         };
-        let (a, b) = tokio::join!(self.wait_oracle_queue(deadline), karat_wait);
+        let oracle_deadline = deadline.max(Instant::now() + self.opts.reset_jobs_settle);
+        let (a, b) = tokio::join!(self.wait_oracle_queue(oracle_deadline), karat_wait);
         self.jobs_stats.waits += 1;
         self.jobs_stats.seconds += start.elapsed().as_secs_f64();
         a?;
         b?;
         self.jobs_idle_valid = true;
+        self.jobs_left = false;
         Ok(())
     }
 
-    /// Tunggu antrean RQ oracle saja (lihat [`Runner::wait_oracle_jobs`]).
+    /// Waits until the work after the responses of both sides is finished (K-M6-134). `Session.update` writes
+    /// `tabUser.last_active` and `tabSessions` after the response is sent (`frappe/app.py: sync_database`), and the job
+    /// queue does not contain it: on a busy machine the final dbdiff checksum of one side was read before its write.
+    /// Oracle: no web connection that is still working ([`WebProbe`], until `deadline`). Karat: the O5 marker request
+    /// ([`Runner::log_barrier`]) when it is active; without it nothing is waited for.
+    async fn wait_after_response(&mut self, deadline: Instant) -> Result<(), String> {
+        while let Some(ids) = self.busy_web().await? {
+            if oracle_jobs::web_idle(ids.len(), deadline)? {
+                break;
+            }
+            tokio::time::sleep(oracle_jobs::WEB_IDLE_GAP).await;
+        }
+        match self.opts.karat_log.as_ref().filter(|l| l.barrier) {
+            Some(log) => {
+                let mut tail = LogTail::at_end(&log.path);
+                self.log_barrier(&mut tail, &mut Vec::new()).await
+            }
+            None => Ok(()),
+        }
+    }
+
+    /// One reading of the ids of the oracle's DB connections that are still working ([`WebProbe`]); `None` = there is
+    /// nothing to read (no oracle, or no DB connection to it).
+    async fn busy_web(&mut self) -> Result<Option<Vec<u64>>, String> {
+        match &self.opts.web {
+            WebProbe::Off => Ok(None),
+            WebProbe::Db if self.cfg.a_db.is_none() => Ok(None),
+            WebProbe::Db => {
+                let r = match self.conn(0).await {
+                    Ok(conn) => db::busy_connections(conn, oracle_jobs::WEB_ABANDONED).await,
+                    Err(e) => Err(e),
+                };
+                if r.is_err() {
+                    self.conns[0] = None;
+                }
+                r.map(Some).map_err(|e| format!("oracle_web_idle: {e}"))
+            }
+            WebProbe::Fake(f) => f().map(Some),
+        }
+    }
+
+    /// Before a step that can write: waits until the oracle has finished the work after its earlier responses
+    /// (K-M6-139). A client that sends the next request at once can collide with it: `rename_doc` empties the site
+    /// cache (`frappe/model/rename_doc.py`), so the next request writes `tabSessions` and `tabUser` after its response
+    /// (`frappe/sessions.py: get_session_data`, `Session.update`), and a second rename that updates `tabUser` in that
+    /// moment is answered with 500 `QueryDeadlockError` (1020). Which of the two happens depends only on the load of
+    /// the machine.
+    ///
+    /// The connections of jobs look the same, and a scenario may send steps while a job runs. Frappe opens one
+    /// connection per request before its response, so only connections that exist when this wait begins can belong to an
+    /// earlier request; those that appear later, or that were left when the previous step was sent, belong to jobs
+    /// (`job_conns`). A job that connected during the last request cannot be told apart: when the job queue is not
+    /// empty, the wait ends after [`oracle_jobs::STEP_JOB_CAP`]. This wait never fails a step: a probe error or a
+    /// timeout is reported by the waits before the DB is read ([`Runner::wait_after_response`]).
+    ///
+    /// A `ddl: true` scenario also waits until the job queue is empty, before and after the connections (K-M6-146). Its
+    /// steps alter tables and metadata, and a job of an earlier step that is still running then fails or writes old
+    /// metadata back to Redis (`frappe/utils/global_search.py: rebuild_for_doctype`,
+    /// `frappe/core/doctype/user/user.py: create_contact`), depending only on the load of the machine.
+    async fn settle_before_write(&mut self, sc: &Scenario, step: &Step) {
+        if matches!(step.request.method.as_str(), "GET" | "HEAD" | "OPTIONS") {
+            return;
+        }
+        let start = Instant::now();
+        if sc.ddl {
+            self.drain_oracle_queue(start).await;
+        }
+        let mut web: Option<Vec<u64>> = None;
+        let mut next_queue_read = start + oracle_jobs::STEP_JOB_CAP;
+        while let Ok(Some(ids)) = self.busy_web().await {
+            let left = match web.take() {
+                None => ids
+                    .iter()
+                    .copied()
+                    .filter(|id| !self.job_conns.contains(id))
+                    .collect(),
+                Some(mut web) => {
+                    web.retain(|id| ids.contains(id));
+                    web
+                }
+            };
+            let mut done = left.is_empty() || start.elapsed() >= self.opts.reset_jobs_settle;
+            if !done && Instant::now() >= next_queue_read {
+                done = !matches!(self.oracle_queue_len().await, Ok(0));
+                next_queue_read = Instant::now() + oracle_jobs::STEP_JOB_CAP;
+            }
+            if done {
+                self.job_conns = ids;
+                break;
+            }
+            web = Some(left);
+            tokio::time::sleep(oracle_jobs::STEP_WEB_GAP).await;
+        }
+        if sc.ddl {
+            self.drain_oracle_queue(start).await;
+        }
+        self.harness_stats.step_settle_count += 1;
+        self.harness_stats.step_settle_seconds += start.elapsed().as_secs_f64();
+    }
+
+    /// Waits until one reading of the oracle's job queue is zero, at most `reset_jobs_settle` after `start` (K-M6-146).
+    /// One reading is enough: a job is in the queue, in `rq:wip:*`, or still marked `queued` until it has finished. A
+    /// probe error ends the wait; it is reported by the waits before the DB is read.
+    async fn drain_oracle_queue(&mut self, start: Instant) {
+        while matches!(self.oracle_queue_len().await, Ok(n) if n > 0)
+            && start.elapsed() < self.opts.reset_jobs_settle
+        {
+            tokio::time::sleep(oracle_jobs::STEP_JOB_GAP).await;
+        }
+    }
+
+    /// One reading of the number of the oracle's jobs that are not finished (0 without a probe).
+    async fn oracle_queue_len(&mut self) -> Result<u64, String> {
+        match (&self.opts.jobs, &self.opts.oracle_compose) {
+            (JobsProbe::Off, _) | (JobsProbe::Docker | JobsProbe::Persistent, None) => Ok(0),
+            (JobsProbe::Fake(f), _) => f(),
+            (JobsProbe::Redis(addr), _) => oracle_jobs::pending_jobs_tcp(addr).await,
+            (JobsProbe::Docker, Some(project)) => oracle_jobs::pending_jobs(project).await,
+            (JobsProbe::Persistent, Some(project)) => {
+                let probe = self
+                    .queue_probe
+                    .get_or_insert_with(|| oracle_jobs::QueueProbe::docker(project));
+                oracle_jobs::Pending::pending(probe).await
+            }
+        }
+    }
+
+    /// Waits for the oracle's RQ queue only (see [`Runner::wait_oracle_jobs`]).
     async fn wait_oracle_queue(&mut self, deadline: Instant) -> Result<(), String> {
         match &self.opts.jobs {
             JobsProbe::Off => Ok(()),
@@ -3019,10 +3574,10 @@ impl Runner {
         }
     }
 
-    /// `encryption_key` untuk `decrypt` (dicari sekali per run): opsi/`DIFFTEST_ENCRYPTION_KEY`, lalu config site
-    /// Karat (`DIFFTEST_KARAT_SITES`, bawaan `var/sites-difftest`; host `DIFFTEST_KARAT_HOST`, bawaan
-    /// `karat.localhost`), lalu `site_config.json` oracle lewat `docker compose exec backend cat` (hanya baca). Kedua
-    /// sisi memakai kunci yang sama (`scripts/karat-env.sh` menyalin kunci oracle, M2-D19).
+    /// `encryption_key` for `decrypt` (searched once per run): the option/`DIFFTEST_ENCRYPTION_KEY`, then the config of
+    /// the Karat site (`DIFFTEST_KARAT_SITES`, default `var/sites-difftest`; host `DIFFTEST_KARAT_HOST`, default
+    /// `karat.localhost`), then the oracle's `site_config.json` through `docker compose exec backend cat` (read-only).
+    /// Both sides use the same key (`scripts/karat-env.sh` copies the oracle's key, M2-D19).
     async fn encryption_key(&mut self) -> Result<String, String> {
         if let Some(k) = &self.key {
             return k.clone();
@@ -3049,7 +3604,7 @@ impl Runner {
         }
         let Some(project) = &self.opts.oracle_compose else {
             return Err(format!(
-                "encryption_key tidak ada (DIFFTEST_ENCRYPTION_KEY, {}/{host}/site_config.json)",
+                "encryption_key is missing (DIFFTEST_ENCRYPTION_KEY, {}/{host}/site_config.json)",
                 sites.display()
             ));
         };
@@ -3066,32 +3621,33 @@ impl Runner {
                     .map(str::to_owned)
             })
             .filter(|k| !k.is_empty())
-            .ok_or_else(|| format!("encryption_key tidak ada di {path} oracle"))
+            .ok_or_else(|| format!("encryption_key is missing from the oracle {path}"))
     }
 }
 
-/// Hasil satu percobaan dump `db_check`.
+/// Result of one attempt at a `db_check` dump.
 struct DbAttempt {
-    /// Dump termasker per sisi sebelum token (untuk cek pergeseran timestamp).
+    /// Masked dump per side before tokens (for the timestamp drift check).
     raw: [Value; 2],
-    /// Dump ternormalisasi.
+    /// Normalized dump.
     norm: [Value; 2],
-    /// State normalisasi sisi setelah percobaan ini.
+    /// Normalization state of the side after this attempt.
     side_norm: [SideNorm; 2],
-    /// Masalah yang membuat langkah gagal walau isi sama (dekripsi gagal).
+    /// Problems that fail the step even when the content is equal (failed decryption).
     notes: Vec<String>,
 }
 
-/// H7: ganti token Fernet di kolom `cols` dengan plaintext (`utils/password.py: decrypt`). Token yang gagal
-/// didekripsi dibiarkan dan dilaporkan lewat `note` (langkah gagal, bukan panik); `NULL` dilewati.
+/// H7: replaces the Fernet tokens in the columns `cols` with their plaintext (`utils/password.py: decrypt`). A
+/// token that cannot be decrypted is left as it is and reported through `note` (the step fails, no panic); `NULL`
+/// is skipped.
 fn decrypt_rows(rows: &mut [DumpRow], cols: &[String], key: &str, mut note: impl FnMut(String)) {
     for (i, r) in rows.iter_mut().enumerate() {
         for col in cols {
             match r.values.get_mut(col) {
-                None => note(format!("decrypt `{col}`: kolom tidak ada di dump")),
+                None => note(format!("decrypt `{col}`: column is not in the dump")),
                 Some(Value::String(s)) => match karat_auth::crypto::fernet_decrypt(s, key) {
                     Ok(plain) => *s = plain,
-                    Err(e) => note(format!("decrypt `{col}` baris {i}: {e}")),
+                    Err(e) => note(format!("decrypt `{col}` row {i}: {e}")),
                 },
                 Some(_) => {}
             }
@@ -3099,7 +3655,7 @@ fn decrypt_rows(rows: &mut [DumpRow], cols: &[String], key: &str, mut note: impl
     }
 }
 
-/// Koneksi autocommit di `slot` ke DB `opts` (dibuka sekali, dibuka ulang setelah error; [`Runner::conn`]).
+/// Autocommit connection in `slot` to the DB `opts` (opened once, reopened after an error; [`Runner::conn`]).
 async fn open_conn<'c>(
     slot: &'c mut Option<MySqlConnection>,
     opts: Option<&MySqlConnectOptions>,
@@ -3107,7 +3663,7 @@ async fn open_conn<'c>(
     let Some(opts) = opts else {
         return Err(DbError::SiteConfig {
             path: "-".into(),
-            msg: "database sisi ini tidak dikonfigurasi (--oracle-db / --karat-db / --karat-sites)"
+            msg: "the database of this side is not configured (--oracle-db / --karat-db / --karat-sites)"
                 .into(),
         });
     };
@@ -3115,10 +3671,10 @@ async fn open_conn<'c>(
         *slot = Some(db::connect(opts).await?);
     }
     slot.as_mut()
-        .ok_or_else(|| DbError::NoTable("(koneksi)".to_owned()))
+        .ok_or_else(|| DbError::NoTable("(connection)".to_owned()))
 }
 
-/// Koneksi admin reset di `slot` (dibuka sekali; dibuang [`reset_exec`] bila reset DB gagal).
+/// Admin reset connection in `slot` (opened once; dropped by [`reset_exec`] when the DB reset fails).
 async fn open_admin<'c>(
     slot: &'c mut Option<MySqlConnection>,
     opts: &MySqlConnectOptions,
@@ -3127,35 +3683,52 @@ async fn open_admin<'c>(
         *slot = Some(db::connect(opts).await.map_err(|e| e.to_string())?);
     }
     slot.as_mut()
-        .ok_or_else(|| "koneksi admin tidak ada".to_owned())
+        .ok_or_else(|| "no admin connection".to_owned())
 }
 
-/// Pemulihan satu sisi (H8) sesudah antrean job idle: tabel dari DB pristine lewat koneksi admin `slot`
-/// (`dbdiff::reset_db`, koneksi dibuang bila gagal), cache sisi, lalu berkas site (H3, `fsrestore::reset_files`). Dipakai
-/// jalur berurutan ([`Runner::reset_side_inner`]) dan O4 ([`Runner::reset_pair_concurrent`]).
+/// Restore of one side (H8) after the job queue is idle: tables from the pristine DB through the admin connection
+/// `slot` (`dbdiff::reset_db`, the connection is dropped on failure), the scenario's `seed:` rows
+/// (`dbdiff::insert_seed`, K-M6-13; before the cache, so that the first request reads the planted rows), the side's
+/// cache, then the site files (H3, `fsrestore::reset_files`). Used by the in-order path
+/// ([`Runner::reset_side_inner`]) and by O4 ([`Runner::reset_pair_concurrent`]).
 async fn reset_exec(
     admin: &ResetDb,
     slot: &mut Option<MySqlConnection>,
     pristine: Option<&dbdiff::Pristine>,
     side: &ResetSide,
     i: usize,
+    seed: &[SeedRow],
 ) -> Result<String, String> {
+    if !seed.is_empty() {
+        seed_fence(side)?;
+    }
     let summary = match admin {
-        ResetDb::Fake(f) => {
+        ResetDb::Fake(f, plant) => {
             f(i)?;
-            format!("{}: tiruan", side.db)
+            if !seed.is_empty() {
+                plant(i, seed)?;
+            }
+            format!("{}: fake", side.db)
         }
         ResetDb::Mysql(opts) => {
             let Some(p) = pristine else {
-                return Err("DB pristine tidak terbaca".to_owned());
+                return Err("pristine DB is not readable".to_owned());
             };
             let conn = open_admin(slot, opts).await?;
-            match dbdiff::reset_db(conn, &side.db, p).await {
+            let done = async {
+                let st = dbdiff::reset_db(conn, &side.db, p).await?;
+                if !seed.is_empty() {
+                    dbdiff::insert_seed(conn, &side.db, p, seed).await?;
+                }
+                Ok::<_, dbdiff::ResetError>(st)
+            };
+            match done.await {
                 Ok(st) => format!(
-                    "{}: {} tabel, {} sequence",
+                    "{}: {} tables, {} sequences, {} seed rows",
                     side.db,
                     st.tables.len(),
-                    st.sequences.len()
+                    st.sequences.len(),
+                    seed.len()
                 ),
                 Err(e) => {
                     *slot = None;
@@ -3174,14 +3747,16 @@ async fn reset_exec(
         }
         CacheFlush::Fake(f) => f(i)?,
     }
-    // H3: berkas site ikut kembali ke isi snapshot (M4-D1, `fsrestore::reset_files` milik S2).
+    // H3: the site files also go back to the content of the snapshot (M4-D1, `fsrestore::reset_files`, which belongs
+    // to S2).
     Ok(match &side.files {
         Some(files) => format!("{summary}; {}", reset_files(files).await?),
         None => summary,
     })
 }
 
-/// O4: `Snapshot::finish` satu sisi lewat koneksi `slot` (dibuang bila gagal), atau galat snapshot/tunggu sisi itu.
+/// O4: `Snapshot::finish` of one side through the connection `slot` (dropped on failure), or the snapshot/wait
+/// error of that side.
 async fn finish_plain(
     slot: &mut Option<MySqlConnection>,
     opts: Option<&MySqlConnectOptions>,
@@ -3196,12 +3771,14 @@ async fn finish_plain(
     r
 }
 
-/// User probe `<CLIENT_IP>` ([`Runner::probe_client_ips`]): login-nya menulis `tabUser.last_ip` di kedua sisi.
+/// User of the `<CLIENT_IP>` probe ([`Runner::probe_client_ips`]): its login writes `tabUser.last_ip` on both
+/// sides.
 const IP_PROBE_USER: &str = "Administrator";
 
-/// Probe `<CLIENT_IP>` perlu? Hanya skenario Guest (tanpa login setup yang mengajarkan IP) yang membandingkan isi DB
-/// (dbdiff atau `db_check`), ber-`isolation: reset` (residu login probe dipulihkan reset sebelum langkah pertama), dan
-/// bila IP salah satu sisi belum dipelajari skenario sebelumnya (K-M5-66 butir 5).
+/// Is the `<CLIENT_IP>` probe needed? Only for a Guest scenario (without a setup login that teaches the IP) that
+/// compares DB content (dbdiff or `db_check`), has `isolation: reset` (the reset before the first step restores the
+/// residue of the probe's login), and when the IP of either side was not learned by an earlier scenario (K-M5-66
+/// item 5).
 fn ip_probe_needed(
     guest: bool,
     reset: bool,
@@ -3211,8 +3788,8 @@ fn ip_probe_needed(
     guest && reset && db_compare && known.iter().any(Option::is_none)
 }
 
-/// Login setup kedua sisi (O4: serentak; berurutan bila `concurrent` salah). Galat per sisi berurutan A lalu B, format
-/// `login <user> di <label>: <pesan>`; kedua sisi selalu dicoba.
+/// Setup login on both sides (O4: concurrent; in order when `concurrent` is false). The errors per side are ordered
+/// A and then B, in the format `login <user> in <label>: <message>`; both sides are always tried.
 async fn login_sides(
     sides: &mut [Side; 2],
     user: &str,
@@ -3234,12 +3811,12 @@ async fn login_sides(
         .zip(sides.iter())
         .filter_map(|(r, side)| {
             r.err()
-                .map(|e| format!("login {user} di {}: {e}", side.target.label))
+                .map(|e| format!("login {user} in {}: {e}", side.target.label))
         })
         .collect()
 }
 
-/// Logout teardown kedua sisi ([`teardown_logout`]; O4: serentak).
+/// Teardown logout on both sides ([`teardown_logout`]; O4: concurrent).
 async fn teardown_sides(sides: &mut [Side; 2], timeout: Duration, concurrent: bool) {
     let [a, b] = sides_mut(sides);
     if concurrent {
@@ -3255,12 +3832,13 @@ fn sides_mut(sides: &mut [Side; 2]) -> [&mut Side; 2] {
     [a, b]
 }
 
-/// `Step::tolerance` (M5-D18 h): daun angka di `path` dokumen sisi B yang jenisnya sama dengan sisi A (keduanya angka
-/// JSON, atau keduanya string angka desimal biasa) dan selisihnya `<= tol` disamakan dengan nilai sisi A, jadi
-/// perbandingan `expect_same` sesudahnya lulus; selisih di atas toleransi, jenis berbeda, bentuk berbeda (panjang array,
-/// objek), atau bukan angka dibiarkan dan dilaporkan diff biasa. Contoh: `headers.retry-after` `["3600"]` vs `["3599"]`
-/// dengan toleransi 5 sama, `["3600"]` vs `["60"]` berbeda (`frappe/rate_limiter.py: rate_limit`: `Retry-After` =
-/// `max(ttl, 1)` kunci `rl:*`, turun sedetik per detik).
+/// `Step::tolerance` (M5-D18 h): a number leaf at `path` in the document of side B that has the same kind as on
+/// side A (both JSON numbers, or both strings with an ordinary decimal number) and a difference `<= tol` is set to
+/// the value of side A, so the `expect_same` comparison after it passes; a difference above the tolerance, a
+/// different kind, a different shape (array length, object), or something that is not a number is left as it is and
+/// reported by the normal diff. Example: `headers.retry-after` `["3600"]` vs `["3599"]` with tolerance 5 is equal,
+/// `["3600"]` vs `["60"]` is different (`frappe/rate_limiter.py: rate_limit`: `Retry-After` = `max(ttl, 1)` of the
+/// key `rl:*`, one second less every second).
 fn align_within_tolerance(a: &Value, b: &mut Value, path: &ExpectPath, tol: u64) {
     let Some(va) = path.extract(a) else {
         return;
@@ -3295,7 +3873,8 @@ fn align_leaf(a: &Value, b: &mut Value, tol: f64) {
     }
 }
 
-/// Angka desimal biasa (`-?\d+(\.\d+)?`, tanpa spasi, eksponen, `inf`, atau `NaN`), mis. nilai header `Retry-After`.
+/// Ordinary decimal number (`-?\d+(\.\d+)?`, without spaces, an exponent, `inf`, or `NaN`), e.g. the value of the
+/// header `Retry-After`.
 fn plain_decimal(s: &str) -> Option<f64> {
     let digits = s.strip_prefix('-').unwrap_or(s);
     let (int, frac) = match digits.split_once('.') {
@@ -3309,7 +3888,7 @@ fn plain_decimal(s: &str) -> Option<f64> {
     s.parse().ok()
 }
 
-/// Header langkah (skenario lalu langkah; nama tidak peka huruf).
+/// Headers of the step (scenario and then step; names are case-insensitive).
 fn merged_headers(
     sc: &Scenario,
     step: &Step,
@@ -3354,7 +3933,7 @@ fn build_request(sc: &Scenario, step: &Step, side: &Side) -> Result<HttpRequest,
             None,
         )
     } else if let Some(m) = &r.multipart {
-        // H1: boundary deterministik, jadi `Content-Type` ikut ditentukan body.
+        // H1: the boundary is deterministic, so the body also determines `Content-Type`.
         let enc = crate::multipart::build(m, vars).map_err(|e| e.to_string())?;
         if !headers.contains_key("content-type") {
             headers.insert(
@@ -3387,16 +3966,24 @@ fn build_request(sc: &Scenario, step: &Step, side: &Side) -> Result<HttpRequest,
     })
 }
 
-/// Hasil satu langkah di satu sisi: respons HTTP dan, untuk langkah `realtime`, event socket.
+/// Fails the last step (also one with `deviation`) for a reason that only becomes known at the end of the scenario.
+fn fail_last(report: &mut ScenarioReport, line: String) {
+    if let Some(last) = report.steps.last_mut() {
+        last.status = StepStatus::Fail;
+        last.lines.push(line);
+    }
+}
+
+/// Result of one step on one side: the HTTP response and, for a `realtime` step, the socket events.
 #[derive(Debug, Clone)]
 struct Exchange {
     resp: HttpResponse,
     events: Option<Vec<Value>>,
 }
 
-/// Kirim request langkah. Langkah ber-`realtime` (H4) lewat [`run_realtime`]: socket sisi ini dibuka sebagai
-/// `realtime.as` (tanpa `as` atau sama dengan user skenario: sesi skenario; `Guest`: tanpa cookie; user lain: login
-/// dengan jar terpisah lalu logout), dan `req` menjadi pemicunya.
+/// Sends the request of a step. A step with `realtime` (H4) goes through [`run_realtime`]: the socket of this side
+/// is opened as `realtime.as` (without `as` or the same as the scenario user: the scenario's session; `Guest`:
+/// without cookies; another user: login with a separate jar and then logout), and `req` becomes its trigger.
 async fn exchange(
     sc: &Scenario,
     step: &Step,
@@ -3443,7 +4030,7 @@ async fn exchange(
     })
 }
 
-/// `RealtimeStep` dengan `${...}` di-render memakai variabel sisi.
+/// `RealtimeStep` with `${...}` rendered with the variables of the side.
 fn render_realtime(rt: &RealtimeStep, vars: &Vars) -> Result<RealtimeStep, String> {
     let str_ = |s: &str| render_str(s, vars).map_err(|e| format!("realtime: {e}"));
     let mut subscribe = Vec::with_capacity(rt.subscribe.len());
@@ -3467,6 +4054,7 @@ fn render_realtime(rt: &RealtimeStep, vars: &Vars) -> Result<RealtimeStep, Strin
         require: rt.require.clone(),
         expect_none: rt.expect_none,
         forbid: rt.forbid.clone(),
+        count: rt.count.clone(),
     })
 }
 
@@ -3474,11 +4062,11 @@ fn render_realtime(rt: &RealtimeStep, vars: &Vars) -> Result<RealtimeStep, Strin
 enum CaptureError {
     #[error("{0}")]
     Path(#[from] crate::path::PathError),
-    #[error("path `{0}` tidak ada")]
+    #[error("path `{0}` does not exist")]
     Missing(String),
     #[error("regex: {0}")]
     Regex(#[from] regex::Error),
-    #[error("regex `{0}` tidak cocok")]
+    #[error("regex `{0}` does not match")]
     NoMatch(String),
 }
 
@@ -3504,10 +4092,10 @@ fn capture(doc: &Value, cap: &Capture) -> Result<Value, CaptureError> {
     ))
 }
 
-/// Login setup (tidak dibandingkan). Dicoba ulang bila 5xx atau gagal koneksi (gaps J1). Respons sukses dikembalikan
-/// (direkam self-check berurutan).
+/// Setup login (not compared). Tried again on a 5xx or a failed connection (gaps J1). A successful response is
+/// returned (an in-order self-check records it).
 async fn login(side: &mut Side, user: &str, timeout: Duration) -> Result<HttpResponse, String> {
-    let pwd = default_password(user).ok_or_else(|| format!("password `{user}` tidak diketahui"))?;
+    let pwd = default_password(user).ok_or_else(|| format!("password of `{user}` is not known"))?;
     let req = HttpRequest {
         method: "POST".into(),
         target: "/api/method/login".into(),
@@ -3527,7 +4115,7 @@ async fn login(side: &mut Side, user: &str, timeout: Duration) -> Result<HttpRes
                 side.absorb_cookies(&resp);
                 return Ok(resp);
             }
-            // 501 (D-4, belum didukung) tidak akan berubah bila diulang.
+            // A 501 (D-4, not supported yet) does not change on a retry.
             Ok(resp) if matches!(resp.status, 500 | 502..=504) => {
                 last = format!("status {}", resp.status);
             }
@@ -3544,7 +4132,7 @@ async fn login(side: &mut Side, user: &str, timeout: Duration) -> Result<HttpRes
     Err(last)
 }
 
-/// Token CSRF di halaman Desk (`frappe/www/desk.html`: `frappe.csrf_token = "{{ csrf_token }}";`), atau None.
+/// CSRF token on a Desk page (`frappe/www/desk.html`: `frappe.csrf_token = "{{ csrf_token }}";`), or None.
 fn csrf_in_body(body: &[u8]) -> Option<String> {
     const MARK: &[u8] = b"csrf_token = \"";
     let start = body.windows(MARK.len()).position(|w| w == MARK)? + MARK.len();
@@ -3554,21 +4142,22 @@ fn csrf_in_body(body: &[u8]) -> Option<String> {
         .then(|| token.to_owned())
 }
 
-/// Logout di akhir skenario supaya sesi tidak menumpuk. Hasilnya diabaikan.
+/// Logout at the end of a scenario so that sessions do not pile up. Its result is ignored.
 ///
-/// Semua sesi yang pernah diterima sisi ini ([`Side::sessions`]) di-logout satu per satu, termasuk sesi dari langkah
-/// login skenario Guest dan sesi lama yang `sid`-nya sudah diganti login berikutnya (review G3 E-1: `frappe/auth.py:
-/// LoginManager.post_login` -> `frappe/sessions.py:Session.start`/`insert_session_record` membuat baris `tabSessions`
-/// baru di setiap login, dan baris lama bertahan sampai `frappe/handler.py:logout` atau kedaluwarsa). Sesi jar
-/// sekarang dikirim dengan seluruh jar dan token CSRF jar; sesi lain hanya dengan `sid=<sid>`. Sesi yang sudah mati
-/// (di-logout langkah skenario) dijawab sebagai Guest tanpa menulis apa pun. Sisi tanpa sesi tidak mengirim request.
+/// All sessions that this side ever received ([`Side::sessions`]) are logged out one by one, including sessions
+/// from the login steps of Guest scenarios and old sessions whose `sid` was replaced by a later login (review G3
+/// E-1: `frappe/auth.py: LoginManager.post_login` -> `frappe/sessions.py:Session.start`/`insert_session_record`
+/// creates a new `tabSessions` row on every login, and the old row stays until `frappe/handler.py:logout` or until
+/// it expires). The current session of the jar is sent with the whole jar and the jar's CSRF token; other sessions
+/// only with `sid=<sid>`. A session that is already dead (logged out by a scenario step) is answered as Guest
+/// without writing anything. A side without sessions sends no request.
 ///
-/// `frappe/handler.py:logout` hanya POST, dan `frappe/auth.py:HTTPRequest.validate_csrf_token` menolaknya
-/// (`CSRFTokenError`) bila sesi sudah punya `csrf_token` (`frappe/sessions.py:get_csrf_token`, dibuat saat `/desk`
-/// dibuka) tetapi header `X-Frappe-CSRF-Token` tidak cocok. Dulu teardown tanpa token meninggalkan sesi di
-/// `tabSessions` oracle hidup untuk setiap skenario yang membuka `/desk` (G2-fix). Token yang terlihat di respons
-/// skenario dikirim; bila logout tetap ditolak `CSRFTokenError` (400), token diambil dari `/desk` lalu dicoba sekali
-/// lagi.
+/// `frappe/handler.py:logout` is POST only, and `frappe/auth.py:HTTPRequest.validate_csrf_token` rejects it
+/// (`CSRFTokenError`) when the session already has a `csrf_token` (`frappe/sessions.py:get_csrf_token`, created
+/// when `/desk` is opened) but the header `X-Frappe-CSRF-Token` does not match. A teardown without a token used to
+/// leave a session in the live oracle's `tabSessions` for every scenario that opens `/desk` (G2-fix). A token seen
+/// in the scenario's responses is sent; when the logout is still rejected with `CSRFTokenError` (400), the token is
+/// taken from `/desk` and the logout is tried once more.
 async fn teardown_logout(side: &mut Side, timeout: Duration) {
     let mut sessions = std::mem::take(&mut side.sessions);
     let current = side
@@ -3599,8 +4188,8 @@ async fn teardown_logout(side: &mut Side, timeout: Duration) {
     }
 }
 
-/// Satu logout [`teardown_logout`]: POST `logout` dengan `cookie` dan token `csrf`; bila 400 (`CSRFTokenError`), token
-/// diambil dari `/desk` sesi itu lalu dicoba sekali lagi.
+/// One logout of [`teardown_logout`]: POST `logout` with `cookie` and the token `csrf`; on a 400
+/// (`CSRFTokenError`), the token is taken from that session's `/desk` and the logout is tried once more.
 async fn logout_session(target: &Target, cookie: &str, csrf: Option<&str>, timeout: Duration) {
     let logout = |csrf: Option<&str>| {
         let mut headers = vec![
@@ -3618,8 +4207,8 @@ async fn logout_session(target: &Target, cookie: &str, csrf: Option<&str>, timeo
         }
     };
     let first = send(target, &logout(csrf), timeout).await;
-    // Hanya `CSRFTokenError` (400) yang dicoba ulang: `/desk` membuat token sesi bila belum ada (dan untuk
-    // `user_nosettings` menulis Notification Settings), jadi tidak dibuka untuk kegagalan lain.
+    // Only `CSRFTokenError` (400) is retried: `/desk` creates a session token when there is none yet (and writes
+    // Notification Settings for `user_nosettings`), so it is not opened for other failures.
     if !first.as_ref().is_ok_and(|r| r.status == 400) {
         return;
     }
@@ -3651,7 +4240,7 @@ fn dump_step(
 ) {
     let sdir = dir.join(l.scenario.name.replace('/', "__"));
     if let Err(e) = std::fs::create_dir_all(&sdir) {
-        eprintln!("peringatan: tidak bisa membuat {}: {e}", sdir.display());
+        eprintln!("warning: cannot create {}: {e}", sdir.display());
         return;
     }
     for (label, v) in labels.iter().zip([a, b]) {
@@ -3659,7 +4248,7 @@ fn dump_step(
         let file = sdir.join(format!("{:02}-{label}.json", index + 1));
         let text = serde_json::to_string_pretty(v).unwrap_or_default();
         if let Err(e) = std::fs::write(&file, text) {
-            eprintln!("peringatan: tidak bisa menulis {}: {e}", file.display());
+            eprintln!("warning: cannot write {}: {e}", file.display());
         }
     }
 }
@@ -3675,11 +4264,11 @@ mod tests {
         serde_yaml_ng::from_str(yaml).unwrap()
     }
 
-    /// K-M5-66 butir 5: probe `<CLIENT_IP>` hanya untuk skenario Guest ber-reset yang membandingkan isi DB dan bila IP
-    /// salah satu sisi belum dipelajari (dulu: tidak ada probe, sehingga subset W8 `write/auth/login_lockout` gagal di
-    /// `tabActivity Log.ip_address` 10.0.2.1 vs 127.0.0.1 bila tidak ada skenario ber-user sebelumnya).
+    /// K-M5-66 item 5: the `<CLIENT_IP>` probe only runs for a Guest scenario with a reset that compares DB content,
+    /// and when the IP of either side is not learned yet (before: no probe, so the W8 subset `write/auth/login_lockout`
+    /// failed on `tabActivity Log.ip_address` 10.0.2.1 vs 127.0.0.1 when no earlier scenario had a user).
     #[test]
-    fn probe_client_ip_hanya_guest_reset_tanpa_ip() {
+    fn probe_client_ip_only_guest_reset_without_ip() {
         let none: [Option<String>; 2] = [None, None];
         let half = [Some("10.0.2.1".to_owned()), None];
         let both = [Some("10.0.2.1".to_owned()), Some("127.0.0.1".to_owned())];
@@ -3687,19 +4276,19 @@ mod tests {
         assert!(ip_probe_needed(true, true, true, &half));
         assert!(
             !ip_probe_needed(true, true, true, &both),
-            "IP sudah dipelajari"
+            "IP is already learned"
         );
         assert!(
             !ip_probe_needed(false, true, true, &none),
-            "user non-Guest dipelajari login setup"
+            "the setup login learns a non-Guest user"
         );
         assert!(
             !ip_probe_needed(true, false, true, &none),
-            "tanpa reset residu login probe tertinggal"
+            "without a reset the probe login leaves residue"
         );
         assert!(
             !ip_probe_needed(true, true, false, &none),
-            "tanpa dbdiff/db_check IP tidak dibandingkan"
+            "without dbdiff/db_check the IP is not compared"
         );
     }
 
@@ -3733,6 +4322,7 @@ steps:
             uniq_masks: &[],
             db_name: None,
             volatile: None,
+            smtp: None,
         };
         let mut side = Side::new(&t, &sc, &setup).unwrap();
         side.jar.apply("sid=abc; Path=/");
@@ -3777,7 +4367,7 @@ steps:
         assert!(matches!(capture(&doc, &cap), Err(CaptureError::Missing(_))));
     }
 
-    /// Respons tiruan: `(status, header, body)` per `(method, target)`.
+    /// Fake response: `(status, header, body)` per `(method, target)`.
     type Respond =
         std::sync::Arc<dyn Fn(&str, &str) -> (u16, Vec<(String, String)>, String) + Send + Sync>;
 
@@ -3794,17 +4384,17 @@ steps:
         buf.len() >= end + 4 + len
     }
 
-    /// Server HTTP/1.1 tiruan di port acak (hanya fitur tokio `net`). Mengembalikan URL-nya.
+    /// Fake HTTP/1.1 server on a random port (only the tokio feature `net`). Returns its URL.
     async fn fake_server(respond: Respond) -> String {
         fake_server_head(Arc::new(move |m: &str, t: &str, _: &str| respond(m, t))).await
     }
 
-    /// Respons tiruan yang juga melihat kepala request mentah (baris request dan header).
+    /// A fake response that also sees the raw request head (request line and headers).
     type RespondHead = std::sync::Arc<
         dyn Fn(&str, &str, &str) -> (u16, Vec<(String, String)>, String) + Send + Sync,
     >;
 
-    /// Seperti [`fake_server`], dengan kepala request diteruskan ke `respond`.
+    /// Like [`fake_server`], with the request head passed to `respond`.
     async fn fake_server_head(respond: RespondHead) -> String {
         use std::io::ErrorKind::WouldBlock;
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -3888,8 +4478,8 @@ steps:
         Runner::new(cfg).run(&l).await
     }
 
-    /// Kunci Fernet uji `karat-auth` (`crypto.rs`) dan dua token berbeda untuk plaintext yang sama
-    /// (`cryptography` 50.0.2 container oracle: `Fernet._encrypt_from_parts(b"research-secret", t, iv)`).
+    /// Test Fernet key of `karat-auth` (`crypto.rs`) and two different tokens for the same plaintext
+    /// (`cryptography` 50.0.2 in the oracle container: `Fernet._encrypt_from_parts(b"research-secret", t, iv)`).
     const FKEY: &str = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=";
     const TOKEN_A: &str = "gAAAAABlU_EAAAAAAAAAAAAAAAAAAAAAAE-VLv1LmmtoHIRfNyl-r0pd4BTUDge3N2cswX8ewqgIY9b0Ah0KnXkZwNY3R7WskQ==";
     const TOKEN_B: &str = "gAAAAABpNoJgEBESExQVFhcYGRobHB0eHyQ28qAnDAXixikeBKfuHuR3YgjUFN_NL5rnzO7caG2k9gLsRrlpquSJvm_8LEJhRA==";
@@ -3899,11 +4489,12 @@ steps:
             uniq_base: uniq_base("1765180000", 42),
             db: db.map_or(DbSource::Mysql, DbSource::Fake),
             jobs: jobs.map_or(JobsProbe::Off, JobsProbe::Fake),
+            web: WebProbe::Off,
             oracle_compose: None,
             encryption_key: Some(FKEY.into()),
             volatile_always: false,
             settle_poll: Duration::from_millis(20),
-            // Uji lama tanpa MariaDB; uji dbdiff memakai `fake_delta`.
+            // Old tests without MariaDB; dbdiff tests use `fake_delta`.
             db_diff: DbDiffPolicy::Off,
             dbdiff_cfg: Arc::new(dbdiff::Config::default()),
             fake_delta: None,
@@ -3914,16 +4505,18 @@ steps:
             karat_log: None,
             counter_refuse: Default::default(),
             schema: Arc::new(NoSchemaDiff),
-            // Tanpa token jendela: pagar oracle hidup M5-D18 h aktif di semua uji.
+            // Without a window token: the live oracle guard M5-D18 h is active in all tests.
             inside_window: || false,
             karat_jobs: Arc::new(crate::jobs_karat::NoKaratJobs),
-            // O4 bawaan (oracle vs Karat serentak); uji yang menguji jalur berurutan memasang `true`.
+            // O4 default (oracle vs Karat concurrently); tests of the in-order path set `true`.
             serial_sides: false,
             redis: [None, None],
+            smtp: None,
+            smtp_log: None,
         }
     }
 
-    /// Satu baris dump palsu (kunci H1 dari `creation`/`idx` bila ada).
+    /// One fake dump row (H1 key from `creation`/`idx` when present).
     fn drow(pairs: &[(&str, Option<&str>)]) -> DumpRow {
         let mut values = serde_json::Map::new();
         let mut key = db::OrderKey::default();
@@ -3938,7 +4531,7 @@ steps:
         DumpRow { key, values }
     }
 
-    /// Seperti [`run_pair`], dengan opsi runner, DB bernama (masker `<DB>`), dan path skenario `rel`.
+    /// Like [`run_pair`], with runner options, named DBs (`<DB>` mask), and the scenario path `rel`.
     async fn run_with(
         a: Respond,
         b: Respond,
@@ -3981,14 +4574,14 @@ steps:
 name: write/harness/x
 milestone: M3
 steps:
-  - name: hapus
+  - name: delete
     request: { method: DELETE, path: /api/resource/KT Simple/x }
     expect_same: [status]
     db_check:
       - { table: tabVersion, where: "docname = 'x'", settle: 2000 }
 "#;
 
-    /// Pembaca antrean Karat tiruan (W5): jumlah job dari fungsi, pembacaan dihitung.
+    /// Fake Karat queue reader (W5): the number of jobs comes from a function, readings are counted.
     struct FakeKaratJobs(FakeJobs);
 
     impl crate::jobs_karat::KaratJobsProbe for FakeKaratJobs {
@@ -4006,28 +4599,28 @@ steps:
 name: write/harness/x
 milestone: M3
 steps:
-  - name: hapus
+  - name: delete
     request: { method: DELETE, path: /api/resource/KT Simple/x }
     expect_same: [status]
     db_check:
       - { table: tabVersion, where: "docname = 'x'", settle: 2000 }
       - { table: tabComment, where: "reference_name = 'x'", settle: 2000 }
-  - name: hapus lagi
+  - name: delete again
     request: { method: DELETE, path: /api/resource/KT Simple/y }
     expect_same: [status]
     db_check:
       - { table: tabVersion, where: "docname = 'y'", settle: 2000 }
 "#;
 
-    /// O3: memo antrean idle. Tunggu kedua di langkah yang sama tidak membaca antrean lagi; request langkah berikutnya
-    /// membatalkan memo; job yang muncul sesudah request tetap ditunggu. W5: antrean Karat dibaca serentak dan wajib
-    /// idle juga.
+    /// O3: idle queue memo. The second wait in the same step does not read the queue again; the request of the next
+    /// step invalidates the memo; a job that appears after a request is still waited for. W5: the Karat queue is read
+    /// concurrently and must be idle too.
     #[tokio::test]
-    async fn memo_idle_dibatalkan_request_dan_job_baru_tetap_ditunggu() {
+    async fn idle_memo_invalidated_by_request_and_new_job_still_awaited() {
         use std::sync::atomic::{AtomicU64, Ordering::SeqCst};
         let probes = Arc::new(AtomicU64::new(0));
         let p = probes.clone();
-        // Pembacaan ke-3 (tunggu langkah kedua, sesudah request baru) melihat satu job baru.
+        // The 3rd reading (wait of the second step, after a new request) sees one new job.
         let jobs: FakeJobs = Arc::new(move || Ok(if p.fetch_add(1, SeqCst) == 2 { 1 } else { 0 }));
         let karat = Arc::new(AtomicU64::new(0));
         let k = karat.clone();
@@ -4046,13 +4639,13 @@ steps:
         )
         .await;
         assert_eq!(statuses(&r), [StepStatus::Pass, StepStatus::Pass]);
-        // Langkah 1: 2 pembacaan (nol, nol), db_check kedua dari memo. Langkah 2: 1 (job), 0, 0 = 3 pembacaan.
+        // Step 1: 2 readings (zero, zero), the second db_check from the memo. Step 2: 1 (job), 0, 0 = 3 readings.
         assert_eq!(probes.load(SeqCst), 5);
-        assert_eq!(karat.load(SeqCst), 4, "antrean Karat dua nol per tunggu");
+        assert_eq!(karat.load(SeqCst), 4, "Karat queue: two zeros per wait");
         let st = runner.jobs_stats();
         assert_eq!((st.waits, st.memo_hits), (2, 1));
 
-        // Tanpa memo (kontrol mutasi): setiap db_check membaca ulang, jadi pembacaan bertambah.
+        // Without the memo (mutation control): every db_check reads again, so there are more readings.
         let probes = Arc::new(AtomicU64::new(0));
         let p = probes.clone();
         let jobs: FakeJobs = Arc::new(move || {
@@ -4072,13 +4665,9 @@ steps:
         )
         .await;
         assert_eq!(statuses(&r), [StepStatus::Pass, StepStatus::Pass]);
-        assert_eq!(
-            probes.load(SeqCst),
-            4,
-            "dua tunggu, masing-masing dua pembacaan"
-        );
+        assert_eq!(probes.load(SeqCst), 4, "two waits, two reads each");
 
-        // Antrean Karat sibuk: tunggu gagal walau antrean oracle idle.
+        // Karat queue busy: the wait fails even though the oracle queue is idle.
         let mut opts = test_opts(
             Some(Arc::new(|_, _, _| Ok(Vec::new()))),
             Some(Arc::new(|| Ok(0))),
@@ -4105,11 +4694,341 @@ steps:
         );
     }
 
+    /// K-M6-50: a scenario with dbdiff off does not wait for the queue at its end, so the next scenario with dbdiff
+    /// waits before the initial snapshot. After a scenario that has already waited there are no extra readings, and a
+    /// queue that never becomes idle fails the scenario without sending a request.
+    #[tokio::test]
+    async fn jobs_of_scenario_without_dbdiff_awaited_before_first_snapshot() {
+        let yaml = |path: &str, mode: &str| {
+            format!(
+                "name: write/insert/x\nmilestone: M3\ndb_diff: {mode}\nsteps:\n  - name: a\n    \
+                 request: {{ method: GET, path: /{path} }}\n    expect_same: [status]\n"
+            )
+        };
+        let load = |path: &str, mode: &str| Loaded {
+            path: PathBuf::from("scenarios/write/insert/x.yaml"),
+            rel: "write/insert/x".into(),
+            scenario: serde_yaml_ng::from_str(&yaml(path, mode)).unwrap(),
+            generated: false,
+        };
+        let off = "{ mode: off, reason: test }";
+        // Order of events: requests to side A (path) and queue readings ("job"/"nol").
+        let log: Arc<std::sync::Mutex<Vec<String>>> = Arc::default();
+        // A job of the first scenario is still running at the first reading after it.
+        let busy = Arc::new(std::sync::atomic::AtomicU64::new(1));
+        let setup = |busy: Arc<std::sync::atomic::AtomicU64>| {
+            use std::sync::atomic::Ordering::SeqCst;
+            let l = log.clone();
+            let mut opts = test_opts(
+                None,
+                Some(Arc::new(move || {
+                    let n = busy
+                        .try_update(SeqCst, SeqCst, |n| Some(n.saturating_sub(1)))
+                        .unwrap_or(0);
+                    let n = n.min(1);
+                    l.lock()
+                        .unwrap()
+                        .push(if n == 0 { "nol" } else { "job" }.into());
+                    Ok(n)
+                })),
+            );
+            opts.db_diff = DbDiffPolicy::Auto;
+            opts.fake_delta = Some(delta_of([("KT-0003", "e2e-a"), ("KT-0003", "e2e-a")]));
+            opts.jobs_settle = Duration::from_secs(5);
+            opts
+        };
+        let l = log.clone();
+        let a: Respond = Arc::new(move |_: &str, target: &str| {
+            l.lock().unwrap().push(target.to_owned());
+            json_resp(200, "{}", &[])
+        });
+        let take = || std::mem::take(&mut *log.lock().unwrap());
+
+        let (mut r, first) = run_with(
+            a.clone(),
+            echo(),
+            "write/insert/x",
+            &yaml("satu", off),
+            false,
+            setup(busy),
+        )
+        .await;
+        assert_eq!(statuses(&first), [StepStatus::Pass]);
+        assert_eq!(take(), ["/satu"]);
+        let second = r.run(&load("dua", "auto")).await;
+        assert_eq!(statuses(&second), [StepStatus::Pass, StepStatus::Pass]);
+        assert_eq!(take(), ["job", "nol", "nol", "/dua", "nol", "nol"]);
+        let third = r.run(&load("tiga", "auto")).await;
+        assert_eq!(statuses(&third), [StepStatus::Pass, StepStatus::Pass]);
+        assert_eq!(take(), ["/tiga", "nol", "nol"]);
+
+        // The queue never becomes idle.
+        let mut opts = setup(Arc::new(std::sync::atomic::AtomicU64::new(u64::MAX)));
+        opts.jobs_settle = Duration::from_millis(100);
+        let (mut r, _) =
+            run_with(a, echo(), "write/insert/x", &yaml("satu", off), false, opts).await;
+        take();
+        let second = r.run(&load("dua", "auto")).await;
+        let why = second.setup_error.unwrap_or_default();
+        assert!(why.contains("jobs of the previous scenario"), "{why}");
+        assert!(!take().iter().any(|e| e == "/dua"));
+    }
+
+    /// K-M6-134: the final changes are only read after the oracle's web process has closed the connection of the last
+    /// request, and before that the job queue is not judged yet (the work after a response can enqueue).
+    #[tokio::test]
+    async fn dbdiff_waits_for_oracle_web_work_after_response() {
+        let yaml = "name: write/insert/x\nmilestone: M3\nsteps:\n  - name: a\n    \
+                    request: { method: GET, path: /satu }\n    expect_same: [status]\n";
+        let log: Arc<std::sync::Mutex<Vec<String>>> = Arc::default();
+        let setup = |busy: u64, settle: Duration| {
+            let left = Arc::new(AtomicU64::new(busy));
+            let push = |what: &'static str| {
+                let l = log.clone();
+                move || l.lock().unwrap().push(what.to_owned())
+            };
+            let (job, web, sent) = (push("queue"), push("web busy"), push("web done"));
+            let mut opts = test_opts(
+                None,
+                Some(Arc::new(move || {
+                    job();
+                    Ok(0)
+                })),
+            );
+            opts.web = WebProbe::Fake(Arc::new(move || {
+                let n = left.load(SeqCst);
+                if n == 0 {
+                    sent();
+                } else {
+                    left.store(n - 1, SeqCst);
+                    web();
+                }
+                Ok(if n == 0 { Vec::new() } else { vec![7] })
+            }));
+            let delta = delta_of([("KT-0003", "e2e-a"), ("KT-0003", "e2e-a")]);
+            let l = log.clone();
+            opts.fake_delta = Some(Arc::new(move |i| {
+                l.lock().unwrap().push(format!("difference {i}"));
+                delta(i)
+            }));
+            opts.db_diff = DbDiffPolicy::Auto;
+            opts.reset_jobs_settle = settle;
+            opts
+        };
+        let l = log.clone();
+        let a: Respond = Arc::new(move |_: &str, target: &str| {
+            l.lock().unwrap().push(target.to_owned());
+            json_resp(200, "{}", &[])
+        });
+        let (_, r) = run_with(
+            a.clone(),
+            echo(),
+            "write/insert/x",
+            yaml,
+            false,
+            setup(2, Duration::from_secs(5)),
+        )
+        .await;
+        assert_eq!(statuses(&r), [StepStatus::Pass; 2], "{:#?}", r.steps);
+        assert_eq!(
+            std::mem::take(&mut *log.lock().unwrap()),
+            [
+                "/satu",
+                "web busy",
+                "web busy",
+                "web done",
+                "queue",
+                "queue",
+                "difference 0",
+                "difference 1"
+            ]
+        );
+
+        // A connection that does not get closed fails the scenario instead of being read as is.
+        let (_, r) = run_with(
+            a,
+            echo(),
+            "write/insert/x",
+            yaml,
+            false,
+            setup(u64::MAX, Duration::from_millis(60)),
+        )
+        .await;
+        assert_eq!(statuses(&r), [StepStatus::Pass, StepStatus::Fail]);
+        let why = r.steps[1].lines.join("\n");
+        assert!(why.contains("oracle_web_idle"), "{why}");
+        assert!(!log.lock().unwrap().iter().any(|e| e == "difference 0"));
+    }
+
+    /// K-M6-139: a step that can write is only sent after the oracle's web process has finished the work after its
+    /// earlier responses; a GET step does not wait. The connection of a job that starts during the wait is not waited
+    /// for, also by the next step, and a job that is as old as the request delays the step only up to the cap. A
+    /// connection that never closes does not fail the step.
+    #[tokio::test]
+    async fn writing_step_waits_for_oracle_web_work_of_earlier_steps() {
+        let yaml = "name: write/insert/x\nmilestone: M3\nsteps:\n  - name: read\n    \
+                    request: { method: GET, path: /read }\n    expect_same: [status]\n  - name: write\n    \
+                    request: { method: POST, path: /write }\n    expect_same: [status]\n  - name: again\n    \
+                    request: { method: POST, path: /again }\n    expect_same: [status]\n";
+        let log: Arc<std::sync::Mutex<Vec<String>>> = Arc::default();
+        let l = log.clone();
+        let a: Respond = Arc::new(move |_: &str, target: &str| {
+            l.lock().unwrap().push(target.to_owned());
+            json_resp(200, "{}", &[])
+        });
+        // The readings of the connection ids (the last one repeats) and the length of the job queue.
+        let setup = |readings: &'static [&'static [u64]], jobs: u64, settle: Duration| {
+            let next = AtomicU64::new(0);
+            let (l, q) = (log.clone(), log.clone());
+            let mut opts = test_opts(
+                None,
+                Some(Arc::new(move || {
+                    q.lock().unwrap().push("queue".to_owned());
+                    Ok(jobs)
+                })),
+            );
+            opts.web = WebProbe::Fake(Arc::new(move || {
+                let k = usize::try_from(next.fetch_add(1, SeqCst)).unwrap();
+                let ids = readings[k.min(readings.len() - 1)];
+                l.lock().unwrap().push(format!("web {ids:?}"));
+                Ok(ids.to_vec())
+            }));
+            opts.reset_jobs_settle = settle;
+            opts
+        };
+        let long = Duration::from_secs(30);
+        let short = Duration::from_millis(20);
+        type Case = (
+            &'static [&'static [u64]],
+            u64,
+            Duration,
+            &'static [&'static str],
+        );
+        let cases: [Case; 4] = [
+            // The request's connection (5) closes; the queue is not asked.
+            (
+                &[&[5], &[5], &[]],
+                1,
+                long,
+                &["/read", "web [5]", "web []", "/write", "web []", "/again"],
+            ),
+            // A job (6) connects while the request still works, and keeps running.
+            (
+                &[&[5], &[5, 6], &[6]],
+                1,
+                long,
+                &[
+                    "/read",
+                    "web [5]",
+                    "web [5, 6]",
+                    "web [6]",
+                    "/write",
+                    "web [6]",
+                    "/again",
+                ],
+            ),
+            // A job that connected during the last request: the queue decides after the cap, once.
+            (
+                &[&[6]],
+                1,
+                long,
+                &["/read", "web [6]", "queue", "/write", "web [6]", "/again"],
+            ),
+            // Never closes and there is no job: only until the time limit.
+            (
+                &[&[5]],
+                0,
+                short,
+                &["/read", "web [5]", "/write", "web [5]", "/again"],
+            ),
+        ];
+        for (readings, jobs, settle, want) in cases {
+            let start = Instant::now();
+            let opts = setup(readings, jobs, settle);
+            let (runner, r) =
+                run_with(a.clone(), echo(), "write/insert/x", yaml, false, opts).await;
+            assert_eq!(statuses(&r), [StepStatus::Pass; 3], "{:#?}", r.steps);
+            assert!(
+                start.elapsed() < Duration::from_secs(8),
+                "{:?}",
+                start.elapsed()
+            );
+            assert_eq!(runner.harness_stats().step_settle_count, 2);
+            let mut log = std::mem::take(&mut *log.lock().unwrap());
+            log.dedup();
+            assert_eq!(log, want, "{readings:?}");
+        }
+    }
+
+    /// K-M6-146: a step of a `ddl: true` scenario that can write is only sent when the oracle's job queue is empty; a
+    /// GET step does not wait, and a queue that never becomes empty or cannot be read does not fail the step.
+    #[tokio::test]
+    async fn writing_step_of_a_ddl_scenario_waits_for_the_job_queue() {
+        let yaml = |ddl: bool| {
+            format!(
+                "name: write/doctype/x\nmilestone: M5\nddl: {ddl}\nsteps:\n  - name: read\n    \
+                 request: {{ method: GET, path: /read }}\n    expect_same: [status]\n  - name: write\n    \
+                 request: {{ method: POST, path: /write }}\n    expect_same: [status]\n"
+            )
+        };
+        let log: Arc<std::sync::Mutex<Vec<String>>> = Arc::default();
+        let l = log.clone();
+        let a: Respond = Arc::new(move |_: &str, target: &str| {
+            l.lock().unwrap().push(target.to_owned());
+            json_resp(200, "{}", &[])
+        });
+        type Reading = Result<u64, &'static str>;
+        type Case = (bool, &'static [Reading], Duration, &'static [&'static str]);
+        let (long, short) = (Duration::from_secs(30), Duration::from_millis(20));
+        let cases: [Case; 4] = [
+            (
+                true,
+                &[Ok(2), Ok(1), Ok(0)],
+                long,
+                &["/read", "queue 2", "queue 1", "queue 0", "/write"],
+            ),
+            (false, &[Ok(2)], long, &["/read", "/write"]),
+            (true, &[Ok(1)], short, &["/read", "queue 1", "/write"]),
+            (true, &[Err("gone")], long, &["/read", "error", "/write"]),
+        ];
+        for (ddl, readings, settle, want) in cases {
+            let next = AtomicU64::new(0);
+            let q = log.clone();
+            let mut opts = test_opts(
+                None,
+                Some(Arc::new(move || {
+                    let k = usize::try_from(next.fetch_add(1, SeqCst)).unwrap();
+                    let r = readings[k.min(readings.len() - 1)];
+                    q.lock().unwrap().push(match r {
+                        Ok(n) => format!("queue {n}"),
+                        Err(_) => "error".to_owned(),
+                    });
+                    r.map_err(str::to_owned)
+                })),
+            );
+            opts.reset_jobs_settle = settle;
+            let (runner, r) = run_with(
+                a.clone(),
+                echo(),
+                "write/doctype/x",
+                &yaml(ddl),
+                false,
+                opts,
+            )
+            .await;
+            assert_eq!(statuses(&r), [StepStatus::Pass; 2], "{:#?}", r.steps);
+            assert_eq!(runner.harness_stats().step_settle_count, 1);
+            let mut log = std::mem::take(&mut *log.lock().unwrap());
+            log.dedup();
+            assert_eq!(log, want, "ddl {ddl} {readings:?}");
+        }
+    }
+
     #[tokio::test]
     async fn settle_waits_for_oracle_jobs_then_redumps_until_equal() {
         use std::sync::atomic::{AtomicU64, Ordering::SeqCst};
-        // Job oracle: 2 pembacaan sibuk lalu idle. Dump oracle: Version masih ada di 2 dump pertama
-        // (job baru jalan setelah idle terbaca), Karat (sinkron, DEV-29) sudah kosong.
+        // Oracle jobs: 2 busy readings and then idle. Oracle dump: the Version still exists in the first 2 dumps
+        // (the job only runs after idle was read), Karat (synchronous, DEV-29) is already empty.
         let probes = Arc::new(AtomicU64::new(0));
         let dumps = Arc::new(AtomicU64::new(0));
         let (p, d) = (probes.clone(), dumps.clone());
@@ -4134,10 +5053,10 @@ steps:
         )
         .await;
         assert_eq!(statuses(&r), [StepStatus::Pass], "{:?}", r.steps[0].lines);
-        assert!(probes.load(SeqCst) >= 4, "dua sibuk + dua idle");
-        assert_eq!(dumps.load(SeqCst), 3, "dump diulang sampai sama");
+        assert!(probes.load(SeqCst) >= 4, "two busy + two idle");
+        assert_eq!(dumps.load(SeqCst), 3, "dump is repeated until equal");
 
-        // Tanpa settle: dump pertama dibandingkan apa adanya (keadaan antara), gagal.
+        // Without settle: the first dump is compared as is (intermediate state) and fails.
         let d2 = Arc::new(AtomicU64::new(0));
         let dd = d2.clone();
         let db: FakeDb = Arc::new(move |side, _, _| {
@@ -4164,7 +5083,7 @@ steps:
 
     #[tokio::test]
     async fn settle_reports_timeout_and_busy_jobs() {
-        // Oracle tidak pernah menghapus: selisih dilaporkan setelah batas waktu.
+        // The oracle never deletes: the difference is reported after the time limit.
         let db: FakeDb = Arc::new(|side, _, _| {
             Ok(if side == 0 {
                 vec![drow(&[
@@ -4190,11 +5109,12 @@ steps:
         assert_eq!(statuses(&r), [StepStatus::Fail]);
         let lines = r.steps[0].lines.join("\n");
         assert!(
-            lines.contains("masih berbeda setelah settle 150 ms"),
+            lines.contains("still differs after settle 150 ms"),
             "{lines}"
         );
         assert!(lines.contains("db[tabVersion]"), "{lines}");
-        // Antrean job oracle tidak pernah idle: gagal walau dump sama (keadaan antara tidak bisa dipercaya).
+        // The oracle job queue never becomes idle: fails even though the dumps are equal (an intermediate state cannot
+        // be trusted).
         let jobs: FakeJobs = Arc::new(|| Ok(3));
         let empty: FakeDb = Arc::new(|_, _, _| Ok(Vec::new()));
         let (_, r) = run_with(
@@ -4208,12 +5128,12 @@ steps:
         .await;
         assert_eq!(statuses(&r), [StepStatus::Fail]);
         assert!(
-            r.steps[0].lines[0].contains("belum idle saat batas waktu habis (3 job)"),
+            r.steps[0].lines[0].contains("not idle when the timeout expired (3 jobs)"),
             "{:?}",
             r.steps[0].lines
         );
-        // Pembaca antrean gagal (docker tidak tersedia): gagal dengan alasannya.
-        let jobs: FakeJobs = Arc::new(|| Err("docker: izin ditolak".into()));
+        // The queue reader fails (docker not available): fails with its reason.
+        let jobs: FakeJobs = Arc::new(|| Err("docker: permission denied".into()));
         let (_, r) = run_with(
             fixed(202, "{}", &[]),
             fixed(202, "{}", &[]),
@@ -4224,7 +5144,45 @@ steps:
         )
         .await;
         assert_eq!(statuses(&r), [StepStatus::Fail]);
-        assert!(r.steps[0].lines[0].contains("oracle_jobs_idle: docker: izin ditolak"));
+        assert!(r.steps[0].lines[0].contains("oracle_jobs_idle: docker: permission denied"));
+    }
+
+    /// K-M6-27: an oracle queue that only becomes empty after `settle` (here ±800 ms against 150 ms) is still waited
+    /// for; a Karat queue that is just as slow still fails the step.
+    #[tokio::test]
+    async fn settle_binds_karat_queue_not_oracle() {
+        let slow = || {
+            let calls = AtomicU64::new(0);
+            move || Ok(u64::from(calls.fetch_add(1, SeqCst) < 4))
+        };
+        let yaml = ONE_CHECK.replace("settle: 2000", "settle: 150");
+        for (slow_oracle, want) in [(true, StepStatus::Pass), (false, StepStatus::Fail)] {
+            let empty: FakeDb = Arc::new(|_, _, _| Ok(Vec::new()));
+            let mut opts = if slow_oracle {
+                test_opts(Some(empty), Some(Arc::new(slow())))
+            } else {
+                test_opts(Some(empty), None)
+            };
+            if !slow_oracle {
+                opts.karat_jobs = Arc::new(FakeKaratJobs(Arc::new(slow())));
+            }
+            opts.reset_jobs_settle = Duration::from_secs(10);
+            let (_, r) = run_with(
+                fixed(202, "{}", &[]),
+                fixed(202, "{}", &[]),
+                "write/harness/x",
+                &yaml,
+                false,
+                opts,
+            )
+            .await;
+            assert_eq!(
+                statuses(&r),
+                [want],
+                "slow oracle: {slow_oracle}: {:?}",
+                r.steps[0].lines
+            );
+        }
     }
 
     const VOLATILE: &str = r#"
@@ -4250,7 +5208,7 @@ steps:
         };
         let r = run(true, false).await;
         assert_eq!(statuses(&r), [StepStatus::Pass], "{:?}", r.steps[0].lines);
-        // Oracle vs Karat: literal (counter sama setelah pemulihan).
+        // Oracle vs Karat: literal (the counters are equal after a restore).
         let r = run(false, false).await;
         assert_eq!(statuses(&r), [StepStatus::Fail]);
         assert!(
@@ -4258,10 +5216,10 @@ steps:
             "{:?}",
             r.steps[0].lines
         );
-        // DIFFTEST_VOLATILE=always (run tanpa pemulihan oracle).
+        // DIFFTEST_VOLATILE=always (run without restoring the oracle).
         let r = run(false, true).await;
         assert_eq!(statuses(&r), [StepStatus::Pass]);
-        // Tanpa volatile di skenario, self-check pun gagal.
+        // Without volatile in the scenario, even a self-check fails.
         let mut o = test_opts(None, None);
         o.volatile_always = true;
         let (_, r) = run_with(
@@ -4276,7 +5234,7 @@ steps:
         assert_eq!(statuses(&r), [StepStatus::Fail]);
     }
 
-    /// Server yang memantulkan target request di body (untuk melihat `${uniq}` yang dikirim).
+    /// A server that echoes the request target in the body (to see the `${uniq}` that was sent).
     fn echo() -> Respond {
         Arc::new(|_: &str, target: &str| {
             json_resp(200, &json!({"target": target}).to_string(), &[])
@@ -4294,7 +5252,7 @@ steps:
     request: { method: GET, path: "/x/${t}" }
     expect_same: [status, body, raw]
 "#;
-        // Self-check: nilai berbeda per sisi, keduanya <UNIQ>.
+        // Self-check: different values per side, both <UNIQ>.
         let (mut runner, r) = run_with(
             echo(),
             echo(),
@@ -4305,7 +5263,7 @@ steps:
         )
         .await;
         assert_eq!(statuses(&r), [StepStatus::Pass], "{:?}", r.steps[0].lines);
-        // Oracle vs Karat: sama di kedua sisi, unik per eksekusi skenario.
+        // Oracle vs Karat: the same on both sides, unique per scenario execution.
         let (_, r) = run_with(
             echo(),
             echo(),
@@ -4325,11 +5283,12 @@ steps:
         let s1 = runner.new_sides(&l.scenario).unwrap();
         let s2 = runner.new_sides(&l.scenario).unwrap();
         let t = |s: &Side| s.vars["t"].as_str().unwrap().to_owned();
-        // uniq_base("1765180000", 42) = "176518000000042", lalu nomor eksekusi (1 dipakai run di atas).
+        // uniq_base("1765180000", 42) = "176518000000042", then the execution number (1 is used by the run above).
         assert_eq!(t(&s1[0]), "e2e-1765180000000422a-nama");
         assert_eq!(t(&s1[1]), "e2e-1765180000000422b-nama");
         assert_eq!(t(&s2[0]), "e2e-1765180000000423a-nama");
-        // Self-check: kedua nilai disamarkan di kedua sisi (list yang memuat dokumen sisi lain tetap simetris).
+        // Self-check: both values are masked on both sides (a list that contains documents of the other side stays
+        // symmetric).
         let mut v = json!({"a": t(&s1[0]), "b": t(&s1[1])});
         mask_plain(&mut v, &s1[1].norm);
         assert_eq!(v, json!({"a": "e2e-<UNIQ>-nama", "b": "e2e-<UNIQ>-nama"}));
@@ -4341,7 +5300,7 @@ steps:
 name: write/validate/x
 milestone: M3
 steps:
-  - name: simpan
+  - name: save
     request: { method: GET, path: /x }
     expect_same: [status]
     db_check:
@@ -4371,30 +5330,30 @@ steps:
             .await
             .1
         };
-        // Token beda (IV dan waktu acak per sisi), plaintext sama.
+        // Different tokens (random IV and time per side), the same plaintext.
         let r = run(fake(TOKEN_A, TOKEN_B), yaml.to_owned()).await;
         assert_eq!(statuses(&r), [StepStatus::Pass], "{:?}", r.steps[0].lines);
-        // Tanpa decrypt: token dibandingkan apa adanya.
+        // Without decrypt: the tokens are compared as is.
         let r = run(
             fake(TOKEN_A, TOKEN_B),
             yaml.replace(", decrypt: [password]", ""),
         )
         .await;
         assert_eq!(statuses(&r), [StepStatus::Fail]);
-        // Token rusak: selisih eksplisit, bukan panik, walau kedua sisi sama-sama rusak.
+        // Broken token: an explicit difference, no panic, even when both sides are broken in the same way.
         let r = run(fake("bukan-token", "bukan-token"), yaml.to_owned()).await;
         assert_eq!(statuses(&r), [StepStatus::Fail]);
         assert!(
             r.steps[0]
                 .lines
                 .iter()
-                .any(|l| l.contains("decrypt `password` baris 0: InvalidToken")),
+                .any(|l| l.contains("decrypt `password` row 0: InvalidToken")),
             "{:?}",
             r.steps[0].lines
         );
     }
 
-    /// Server dengan login/logout (cookie `sid`) dan respons tetap untuk path lain.
+    /// Server with login/logout (cookie `sid`) and fixed responses for other paths.
     fn with_login(sid: &'static str, body: &'static str) -> Respond {
         Arc::new(move |_: &str, target: &str| {
             if target == "/api/method/login" {
@@ -4410,7 +5369,7 @@ steps:
         })
     }
 
-    /// Nilai header request `name` (tidak peka huruf) dari kepala mentah.
+    /// Value of the request header `name` (case-insensitive) from the raw head.
     fn head_header(head: &str, name: &str) -> Option<String> {
         head.split("\r\n\r\n")
             .next()?
@@ -4424,10 +5383,10 @@ steps:
             })
     }
 
-    /// Server bergaya Frappe untuk K-G1-5: login memberi `sid=<sid>`; request ber-`Authorization` (token) dijawab
-    /// `Set-Cookie: sid=Guest` seperti oracle (`curl` token ke `get_logged_user`); `/api/method/logout` memberi
-    /// `sid=Guest`. `get_logged_user` menjawab user dari `Authorization` atau cookie `sid`. Header `Cookie` setiap
-    /// request `get_logged_user` dicatat.
+    /// Frappe-style server for K-G1-5: login gives `sid=<sid>`; a request with `Authorization` (token) is answered with
+    /// `Set-Cookie: sid=Guest` like the oracle (`curl` with a token to `get_logged_user`); `/api/method/logout` gives
+    /// `sid=Guest`. `get_logged_user` answers with the user from `Authorization` or from the `sid` cookie. The `Cookie`
+    /// header of every `get_logged_user` request is recorded.
     fn frappe_like(sid: &'static str, seen: Arc<Mutex<Vec<String>>>) -> RespondHead {
         Arc::new(move |_: &str, target: &str, head: &str| {
             let guest = "sid=Guest; Expires=Mon, 14 Dec 2099 07:02:49 GMT; Max-Age=612000; HttpOnly; Path=/";
@@ -4460,10 +5419,10 @@ steps:
         })
     }
 
-    /// K-G1-5 (review G1 B-2): `Set-Cookie: sid=Guest` dari langkah ber-`Cookie` eksplisit (langkah token gaya
-    /// `write/api/doc_method`) tidak menimpa jar skenario; langkah berikutnya tetap mengirim `sid` user skenario.
-    /// Langkah tanpa `Cookie` eksplisit (token yang membawa jar, logout) tetap memperbarui jar seperti browser. Akar
-    /// `cookies` langkah eksplisit = jar + `Set-Cookie`.
+    /// K-G1-5 (review G1 B-2): `Set-Cookie: sid=Guest` from a step with an explicit `Cookie` (token steps in the style
+    /// of `write/api/doc_method`) does not overwrite the scenario's jar; the next step still sends the `sid` of the
+    /// scenario user. A step without an explicit `Cookie` (a token that carries the jar, logout) still updates the jar
+    /// like a browser. The `cookies` root of the explicit step = jar + `Set-Cookie`.
     #[tokio::test]
     async fn explicit_cookie_step_does_not_overwrite_scenario_jar() {
         const SID_A: &str = "aaaaaaaaaa1111111111aaaaaaaaaa1111111111aaaaaaaaaa111111";
@@ -4472,7 +5431,7 @@ steps:
 name: read/x
 as: Administrator
 steps:
-  - name: sesi
+  - name: session
     request: { method: GET, path: /api/method/frappe.auth.get_logged_user }
     expect_same: [status, body]
   - name: token
@@ -4481,25 +5440,25 @@ steps:
       path: /api/method/frappe.auth.get_logged_user
       headers: { Authorization: "token k:s", Cookie: "" }
     expect_same: [status, body, headers.set-cookie, cookies]
-  - name: cookie eksplisit saja
+  - name: explicit cookie only
     request:
       method: GET
       path: /api/method/frappe.auth.get_logged_user
       headers: { cookie: "sid=Guest" }
     expect_same: [status, body]
-  - name: sesi lagi
+  - name: session again
     request: { method: GET, path: /api/method/frappe.auth.get_logged_user }
     expect_same: [status, body, cookies]
-  - name: token tanpa Cookie eksplisit (jar ikut, Set-Cookie diterapkan seperti browser)
+  - name: token without an explicit Cookie (the jar is sent, Set-Cookie applies as in a browser)
     request:
       method: GET
       path: /api/method/frappe.auth.get_logged_user
       headers: { authorization: "token k:s" }
     expect_same: [status, body]
-  - name: logout memperbarui jar
+  - name: logout updates the jar
     request: { method: POST, path: /api/method/logout }
     expect_same: [status, cookies]
-  - name: sesudah logout
+  - name: after logout
     request: { method: GET, path: /api/method/frappe.auth.get_logged_user }
     expect_same: [status, body]
 "#;
@@ -4532,29 +5491,30 @@ steps:
         for (seen, sid) in [(&seen_a, SID_A), (&seen_b, SID_B)] {
             let seen: Vec<String> = seen.lock().unwrap().clone();
             let own = format!("sid={sid}");
-            // 1 sesi, 2 `Cookie: ""` eksplisit, 3 cookie eksplisit, 4 sesi, 5 token + jar skenario, 7 sesudah logout.
+            // 1 session, 2 explicit `Cookie: ""`, 3 explicit cookie, 4 session, 5 token + scenario jar, 7 after logout.
             assert_eq!(seen.len(), 6, "{seen:?}");
             assert_eq!(seen[0], own);
             assert_eq!(seen[1], "");
             assert_eq!(seen[2], "sid=Guest");
             assert_eq!(
                 seen[3], own,
-                "sid=Guest langkah ber-Cookie eksplisit tidak menimpa jar"
+                "sid=Guest of a step with an explicit Cookie does not overwrite the jar"
             );
             assert_eq!(
                 seen[4], own,
-                "langkah token tanpa Cookie eksplisit membawa jar skenario"
+                "a token step without an explicit Cookie carries the scenario jar"
             );
             assert_eq!(
                 seen[5], "sid=Guest",
-                "logout tanpa header eksplisit tetap memperbarui jar"
+                "logout without explicit headers still updates the jar"
             );
         }
     }
 
-    /// Server bergaya Frappe untuk CSRF teardown: login memberi `sid`; `/desk` (dan `/app/tanpa-token`, yang membuat
-    /// token tanpa mencetaknya) memberi sesi `csrf_token`; logout POST ditolak 400 bila sesi bertoken dan header
-    /// `X-Frappe-CSRF-Token` tidak cocok (`frappe/auth.py:validate_csrf_token`). `log` mencatat hasil logout.
+    /// Frappe-style server for the CSRF teardown: login gives a `sid`; `/desk` (and `/app/tanpa-token`, which creates a
+    /// token without printing it) gives the session a `csrf_token`; a logout POST is rejected with 400 when the session
+    /// has a token and the header `X-Frappe-CSRF-Token` does not match (`frappe/auth.py:validate_csrf_token`). `log`
+    /// records the results of the logouts.
     fn csrf_like(log: Arc<Mutex<Vec<String>>>) -> RespondHead {
         let token: Arc<Mutex<Option<&'static str>>> = Arc::default();
         Arc::new(move |_: &str, target: &str, head: &str| {
@@ -4589,10 +5549,11 @@ steps:
         })
     }
 
-    /// Teardown logout membawa token CSRF sesi (dulu sesi yang membuka `/desk` tertinggal di `tabSessions` oracle):
-    /// token dari respons skenario dipakai langsung; token yang tidak terlihat diambil dari `/desk` sesudah 400.
+    /// The teardown logout carries the CSRF token of the session (a session that opened `/desk` used to stay in the
+    /// oracle's `tabSessions`): a token from a scenario response is used directly; a token that was not seen is taken
+    /// from `/desk` after a 400.
     #[tokio::test]
-    async fn teardown_logout_membawa_token_csrf() {
+    async fn teardown_logout_carries_csrf_token() {
         for (path, want) in [
             ("/desk", vec!["200 Some(\"c0ffee11deadbeef\")"]),
             (
@@ -4641,9 +5602,9 @@ steps:
         assert_eq!(csrf_in_body(b"tanpa"), None);
     }
 
-    /// Server login bergaya Frappe untuk review G3 E-1: setiap `POST /api/method/login` memberi `sid` baru (`s1`,
-    /// `s2`, ...; `frappe/sessions.py:Session.start`), `/desk` mencetak token CSRF sesi, dan `logout` mencatat `sid` dan
-    /// token yang dikirim.
+    /// Frappe-style login server for review G3 E-1: every `POST /api/method/login` gives a new `sid` (`s1`, `s2`, ...;
+    /// `frappe/sessions.py:Session.start`), `/desk` prints the CSRF token of the session, and `logout` records the
+    /// `sid` and token that were sent.
     fn multi_login(log: Arc<Mutex<Vec<String>>>) -> RespondHead {
         let next: Arc<Mutex<u32>> = Arc::default();
         Arc::new(move |_: &str, target: &str, head: &str| match target {
@@ -4671,19 +5632,20 @@ steps:
         })
     }
 
-    /// Review G3 E-1: skenario Guest (tanpa `as:`) yang login di langkahnya dulu tidak pernah di-logout, dan hanya
-    /// `sid` jar terakhir yang di-logout untuk skenario lain. Sekarang setiap sesi yang diterima sisi itu di-logout
-    /// sekali: sesi lama yang diganti login kedua (`sid=s1`), sesi jar sekarang dengan token CSRF-nya (`s2`), dan sesi
-    /// dari langkah ber-`Cookie: ""` eksplisit yang tidak masuk jar (`s3`). Skenario tanpa login tidak mengirim logout.
+    /// Review G3 E-1: a Guest scenario (without `as:`) that logs in during its steps used to never be logged out, and
+    /// for other scenarios only the last `sid` of the jar was logged out. Now every session that the side received is
+    /// logged out once: the old session replaced by the second login (`sid=s1`), the current session of the jar with
+    /// its CSRF token (`s2`), and the session from a step with an explicit `Cookie: ""` that does not enter the jar
+    /// (`s3`). A scenario without a login sends no logout.
     #[tokio::test]
-    async fn teardown_logout_semua_sesi_juga_skenario_guest() {
+    async fn teardown_logs_out_all_sessions_also_guest_scenarios() {
         let yaml_login = r#"
 name: read/x
 steps:
   - { name: login 1, request: { method: POST, path: /api/method/login, json: { usr: a, pwd: b } }, expect_same: [status] }
   - { name: login 2, request: { method: POST, path: /api/method/login, json: { usr: a, pwd: b } }, expect_same: [status] }
   - { name: desk, request: { method: GET, path: /desk }, expect_same: [status] }
-  - name: login eksplisit
+  - name: explicit login
     request: { method: POST, path: /api/method/login, headers: { Cookie: "" }, json: { usr: a, pwd: b } }
     expect_same: [status]
 "#;
@@ -4810,12 +5772,14 @@ steps:
             test_opts(Some(db), None),
         )
         .await;
-        // IP klien (`tabUser.last_ip` setelah login), sha256(sid), dan nama DB di pesan 1146 tersamar per sisi.
+        // The client IP (`tabUser.last_ip` after the login), sha256(sid), and the DB name in a 1146 message are masked
+        // per side.
         assert_eq!(statuses(&r), [StepStatus::Pass], "{:?}", r.steps[0].lines);
     }
 
-    /// IP klien yang dipelajari skenario ber-login dipakai skenario Guest/token berikutnya (tanpa login setup):
-    /// `tabUser.last_ip` user lain yang ditulis login sebelumnya tersamar per sisi, nilai lain tetap dibandingkan.
+    /// The client IP learned by a scenario with a login is used by the next Guest/token scenarios (without a setup
+    /// login): the `tabUser.last_ip` of other users written by earlier logins is masked per side, other values are
+    /// still compared.
     #[tokio::test]
     async fn client_ip_remembered_for_guest_scenarios() {
         let admin = r#"
@@ -4851,7 +5815,7 @@ steps:
             } else {
                 "user_limited@example.com"
             };
-            // Klausa ` and 1` menandai kasus IP berbeda nyata di sisi Karat.
+            // The clause ` and 1` marks the case of a really different IP on the Karat side.
             let ip = if side == 1 && where_clause.is_some_and(|w| w.contains(" and 1")) {
                 "127.0.0.2"
             } else {
@@ -4907,7 +5871,8 @@ steps:
     expect_same: [status, body]
 "#;
 
-    /// Skenario shared warisan (M3) yang menyisip ke DocType ber-counter (KT Series), untuk uji `counter_refuse`.
+    /// Legacy shared scenario (M3) that inserts into a DocType with a counter (KT Series), for the tests of
+    /// `counter_refuse`.
     const SHARED_COUNTER_YAML: &str = r#"
 name: write/naming/x
 milestone: M3
@@ -4917,7 +5882,7 @@ steps:
     expect_same: [status, body]
 "#;
 
-    /// Server "counter": tiap POST menaikkan counter bersama dan mengembalikan namanya; dicatat di `log`.
+    /// "Counter" server: every POST increases a shared counter and returns its name; recorded in `log`.
     fn counter_server(
         label: &'static str,
         n: Arc<AtomicU64>,
@@ -4951,6 +5916,16 @@ steps:
         })
     }
 
+    fn fake_seed(log: Arc<Mutex<Vec<String>>>) -> FakeSeed {
+        Arc::new(move |i, rows| {
+            let names: Vec<_> = rows.iter().map(|r| r.values["name"].clone()).collect();
+            log.lock()
+                .unwrap()
+                .push(format!("plant {i} {}", json!(names)));
+            Ok(())
+        })
+    }
+
     fn reset_setup(
         n: &Arc<AtomicU64>,
         log: &Arc<Mutex<Vec<String>>>,
@@ -4963,10 +5938,13 @@ steps:
             live_oracle: false,
         };
         ResetSetup {
-            admin: ResetDb::Fake(fake_reset(n.clone(), log.clone(), "db")),
+            admin: ResetDb::Fake(
+                fake_reset(n.clone(), log.clone(), "db"),
+                fake_seed(log.clone()),
+            ),
             pristine: "karat_m3s04_pristine".into(),
             sides: [
-                // Sisi A tiruan bukan DB oracle hidup (awalan `karat_`): pagar M5-D18 h diuji terpisah.
+                // The fake side A is not a live oracle DB (prefix `karat_`): the guard M5-D18 h is tested separately.
                 Ok(side("karat_m3s04_oracle")),
                 b.map(|()| side("karat_m3s04")).map_err(str::to_owned),
             ],
@@ -4975,7 +5953,7 @@ steps:
 
     #[tokio::test]
     async fn isolation_reset_without_restore_is_not_run() {
-        // Tanpa DB pristine: TIDAK-DIJALANKAN, gagal (bukan hijau palsu), tanpa request apa pun.
+        // Without a pristine DB: NOT-RUN, failed (not falsely green), without any request.
         let n = Arc::new(AtomicU64::new(7));
         let log = Arc::new(Mutex::new(Vec::new()));
         let (_, r) = run_with(
@@ -4991,13 +5969,14 @@ steps:
         assert!(r.steps.is_empty());
         let e = r.setup_error.unwrap();
         assert!(
-            e.starts_with("TIDAK-DIJALANKAN: isolation: reset butuh DB pristine"),
+            e.starts_with("NOT-RUN: isolation: reset requires a pristine DB"),
             "{e}"
         );
-        // Oracle hidup tanpa izin pemulihan (DIFFTEST_RESET=karat): sisi oracle ditolak dengan alasannya.
+        // Live oracle without permission to restore (DIFFTEST_RESET=karat): the oracle side is rejected with its
+        // reason.
         let mut opts = test_opts(None, None);
         let mut setup = reset_setup(&n, &log, Ok(()));
-        setup.sides[0] = Err("oracle hidup, pemulihan tidak diizinkan".into());
+        setup.sides[0] = Err("live oracle, restore is not allowed".into());
         opts.reset = Some(setup);
         let (_, r) = run_with(
             counter_server("A", n.clone(), log.clone()),
@@ -5010,16 +5989,14 @@ steps:
         .await;
         assert_eq!(
             r.setup_error.as_deref(),
-            Some(
-                "TIDAK-DIJALANKAN: isolation: reset di oracle: oracle hidup, pemulihan tidak diizinkan"
-            )
+            Some("NOT-RUN: isolation: reset in oracle: live oracle, restore is not allowed")
         );
         assert!(log.lock().unwrap().is_empty());
         assert_eq!(n.load(SeqCst), 7);
     }
 
-    /// Review G1 B-5: skenario shared warisan yang menyisip ke DocType ber-counter ditolak sebelum request apa pun bila
-    /// `counter_refuse` memuatnya (oracle hidup tanpa pemulihan); skenario lain tetap jalan.
+    /// Review G1 B-5: a legacy shared scenario that inserts into a DocType with a counter is rejected before any
+    /// request when `counter_refuse` contains it (live oracle without a restore); other scenarios still run.
     #[tokio::test]
     async fn counter_legacy_refused_without_oracle_restore() {
         let n = Arc::new(AtomicU64::new(7));
@@ -5040,13 +6017,13 @@ steps:
         assert_eq!(
             r.setup_error.as_deref(),
             Some(
-                "TIDAK-DIJALANKAN: menyisip ke DocType ber-counter (M4-D21 d) di oracle hidup yang tidak dipulihkan; \
-                 butuh DIFFTEST_RESTORE=all"
+                "NOT-RUN: inserts into a DocType with a counter (M4-D21 d) on a live oracle that is not restored; \
+                 requires DIFFTEST_RESTORE=all"
             )
         );
         assert!(log.lock().unwrap().is_empty());
         assert_eq!(n.load(SeqCst), 7);
-        // Skenario lain (rel berbeda) tetap dijalankan.
+        // Another scenario (different rel) still runs.
         let (_, r) = run_with(
             counter_server("A", n.clone(), log.clone()),
             counter_server("B", n.clone(), log.clone()),
@@ -5060,7 +6037,8 @@ steps:
         assert!(!log.lock().unwrap().is_empty());
     }
 
-    /// L7-04: nilai `capture` ber-`secret` dikumpulkan per sisi untuk dbdiff penuh dan dibuang saat reset sisi itu.
+    /// L7-04: values of `capture` with `secret` are collected per side for the full dbdiff and dropped when that side
+    /// is reset.
     #[tokio::test]
     async fn secret_masks_accumulate_until_reset() {
         const SECRET_YAML: &str = r#"
@@ -5090,7 +6068,7 @@ steps:
         let m = r.secret_masks();
         assert_eq!(m[0], [("KT-0001".to_owned(), "<NM>".to_owned())]);
         assert_eq!(m[1], [("KT-0002".to_owned(), "<NM>".to_owned())]);
-        // Skenario `isolation: reset` memulihkan kedua DB: masker skenario sebelumnya dibuang.
+        // An `isolation: reset` scenario restores both DBs: the masks of earlier scenarios are dropped.
         let l = Loaded {
             path: PathBuf::from("scenarios/write/naming/x.yaml"),
             rel: "write/naming/x".into(),
@@ -5101,10 +6079,10 @@ steps:
         assert!(r.secret_masks().iter().all(Vec::is_empty));
     }
 
-    /// M5-D18 h butir 1: sisi oracle hidup tanpa token jendela tidak di-reset, tidak di-flush, dan skenario
-    /// `TIDAK-DIJALANKAN` tanpa request apa pun; dengan token jendela yang aktif reset berjalan.
+    /// M5-D18 h item 1: a live oracle side without a window token is not reset and not flushed, and the scenario is
+    /// `NOT-RUN` without any request; with the token of an active window the reset runs.
     #[tokio::test]
-    async fn pagar_oracle_hidup_reset_tanpa_token_tidak_dijalankan() {
+    async fn live_oracle_fence_reset_without_token_not_run() {
         let n = Arc::new(AtomicU64::new(5));
         let log = Arc::new(Mutex::new(Vec::new()));
         let mut opts = test_opts(None, None);
@@ -5123,14 +6101,11 @@ steps:
         )
         .await;
         let e = r.setup_error.clone().unwrap_or_default();
-        assert!(
-            e.contains("TIDAK-DIJALANKAN") && e.contains("jendela oracle"),
-            "{e}"
-        );
+        assert!(e.contains("NOT-RUN") && e.contains("oracle window"), "{e}");
         assert!(r.failed());
         assert!(log.lock().unwrap().is_empty(), "{:?}", log.lock().unwrap());
         assert_eq!(n.load(SeqCst), 5);
-        // Self-check (kedua sisi oracle hidup) juga ditolak sebelum fase sisi A.
+        // A self-check (both sides are the live oracle) is also rejected, before the phase of side A.
         let (_, r) = run_with(
             counter_server("A", n.clone(), log.clone()),
             counter_server("B", n.clone(), log.clone()),
@@ -5140,13 +6115,9 @@ steps:
             opts.clone(),
         )
         .await;
-        assert!(
-            r.setup_error
-                .unwrap_or_default()
-                .contains("TIDAK-DIJALANKAN")
-        );
+        assert!(r.setup_error.unwrap_or_default().contains("NOT-RUN"));
         assert!(log.lock().unwrap().is_empty());
-        // Di dalam jendela: reset sisi oracle hidup berjalan.
+        // Inside a window: the reset of the live oracle side runs.
         opts.inside_window = || true;
         let (_, r) = run_with(
             counter_server("A", n.clone(), log.clone()),
@@ -5161,7 +6132,7 @@ steps:
         assert_eq!(log.lock().unwrap()[..2], ["reset-db 0", "reset-cache 0"]);
     }
 
-    /// Pembaca skema tiruan: DB sisi → selisih terhadap pristine.
+    /// Fake schema reader: DB of the side → difference against pristine.
     type SchemaFn = dyn Fn(&str) -> Result<SchemaReport, String> + Send + Sync;
     struct FakeSchema(Arc<SchemaFn>);
 
@@ -5175,7 +6146,7 @@ steps:
             let r = if pristine == "karat_m3s04_pristine" {
                 (self.0)(target)
             } else {
-                Err(format!("pristine salah: {pristine}"))
+                Err(format!("wrong pristine: {pristine}"))
             };
             Box::pin(async move { r })
         }
@@ -5195,15 +6166,14 @@ steps:
     fn schema_of(lines: &[&str]) -> Result<SchemaReport, String> {
         Ok(SchemaReport {
             lines: lines.iter().map(|l| (*l).to_owned()).collect(),
-            tables: ["tabKT Customize".to_owned()].into(),
         })
     }
 
-    /// docs/m5/plan.md tahap S3: skenario `ddl: true` mendapat langkah `dbdiff (skema)` yang membandingkan selisih skema
-    /// kedua sisi terhadap pristine; skenario reset tanpa `ddl` tidak.
+    /// docs/m5/plan.md stage S3: a `ddl: true` scenario gets the step `dbdiff (schema)`, which compares the schema
+    /// differences of both sides against pristine; a reset scenario without `ddl` does not.
     #[tokio::test]
-    async fn ddl_menambah_langkah_dbdiff_skema() {
-        let col = "kolom `tabKT Customize`.`x` hanya di B";
+    async fn ddl_adds_schema_dbdiff_step() {
+        let col = "column `tabKT Customize`.`x` only in B";
         let run = |schema: Arc<dyn SchemaDiffer>, yaml: &'static str, self_check: bool| async move {
             let n = Arc::new(AtomicU64::new(5));
             let log = Arc::new(Mutex::new(Vec::new()));
@@ -5228,7 +6198,7 @@ steps:
         let last = r.steps.last().unwrap();
         assert_eq!(last.name, SCHEMA_STEP);
         assert_eq!(last.status, StepStatus::Pass, "{:?}", last.lines);
-        // Self-check: kedua fase membaca DB sisi A.
+        // Self-check: both phases read the DB of side A.
         let seen = Arc::new(Mutex::new(Vec::new()));
         let s2 = seen.clone();
         let rec: Arc<dyn SchemaDiffer> = Arc::new(FakeSchema(Arc::new(move |db| {
@@ -5241,7 +6211,7 @@ steps:
             *seen.lock().unwrap(),
             ["karat_m3s04_oracle", "karat_m3s04_oracle"]
         );
-        // Sisi B tanpa kolom: gagal dengan baris yang hanya di sisi A.
+        // Side B without the column: fails with the line that is only on side A.
         let diff: Arc<dyn SchemaDiffer> = Arc::new(FakeSchema(Arc::new(move |db| {
             if db == "karat_m3s04" {
                 schema_of(&[])
@@ -5253,27 +6223,28 @@ steps:
         let last = r.steps.last().unwrap();
         assert_eq!(last.status, StepStatus::Fail);
         assert!(
-            last.lines[0].contains("skema hanya di") && last.lines[0].contains(col),
+            last.lines[0].contains("schema only in") && last.lines[0].contains(col),
             "{:?}",
             last.lines
         );
-        // Pembaca gagal: gagal, bukan lulus.
+        // The reader fails: failed, not passed.
         let r = run(Arc::new(NoSchemaDiff), DDL_YAML, false).await;
         assert_eq!(r.steps.last().unwrap().status, StepStatus::Fail);
-        // Reset tanpa ddl: tanpa langkah skema.
+        // Reset without ddl: no schema step.
         let r = run(same, RESET_YAML, false).await;
         assert!(r.steps.iter().all(|s| s.name != SCHEMA_STEP));
     }
 
-    /// Uji integrasi DB `DdlSnapshot` + `SchemaDumpDiff` (skenario `ddl: true`): DB sementara `<db>_s3p` (pristine) dan
-    /// `<db>_s3t` (sisi) di server site uji, `ALTER TABLE ADD COLUMN` + sisip di antara `begin` dan `finish`. Isi
-    /// "sebelum" tabel ber-DDL dari pristine (snapshot biasa gagal ERROR 1412), tabel lain lewat snapshot, dan selisih
-    /// skema menyebut kolom baru. Butuh `KARAT_TEST_SITES` (pola `tests/dbdiff_db.rs`; admin `KARAT_TEST_ADMIN_DB`,
-    /// bawaan root oracle); tanpa itu dilewati.
+    /// DB integration test of `DdlSnapshot` + `SchemaDumpDiff` (`ddl: true` scenario): temporary DBs `<db>_s3p`
+    /// (pristine) and `<db>_s3t` (side) on the server of the test site, with `ALTER TABLE ADD COLUMN`, inserts, and a
+    /// new DocType table between `begin` and `finish`. The "before" content comes from pristine, a table that is
+    /// created only has `added` rows, and the schema difference names the new column and table. Needs
+    /// `KARAT_TEST_SITES` (the pattern of `tests/dbdiff_db.rs`; admin `KARAT_TEST_ADMIN_DB`, default the oracle's
+    /// root); skipped without it.
     #[tokio::test]
-    async fn ddl_snapshot_dan_skema_terhadap_db_nyata() {
+    async fn ddl_snapshot_and_schema_against_real_db() {
         let Some(sites) = std::env::var_os("KARAT_TEST_SITES") else {
-            eprintln!("dilewati: KARAT_TEST_SITES tidak diset");
+            eprintln!("skipped: KARAT_TEST_SITES is not set");
             return;
         };
         let site = db::options_from_site(std::path::Path::new(&sites), "karat.localhost").unwrap();
@@ -5301,18 +6272,22 @@ steps:
             .unwrap();
         }
         let topts = admin.clone().database(&t);
-        let snap = DdlSnapshot::begin(&topts).await.unwrap();
+        let popts = admin.clone().database(&p);
+        let snap = DdlSnapshot::begin(&topts, &popts).await.unwrap();
         sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
             "ALTER TABLE `{t}`.`tabKT Customize` ADD COLUMN custom_x int NOT NULL DEFAULT 0; \
-             INSERT INTO `{t}`.`tabKT Customize` VALUES ('b', 'B', 7); INSERT INTO `{t}`.`tabNote` VALUES ('n2')"
+             INSERT INTO `{t}`.`tabKT Customize` VALUES ('b', 'B', 7); INSERT INTO `{t}`.`tabNote` VALUES ('n2'); \
+             CREATE TABLE `{t}`.`tabKT6 Baru` (name varchar(140) PRIMARY KEY) ENGINE=InnoDB; \
+             INSERT INTO `{t}`.`tabKT6 Baru` VALUES ('k1'), ('k2'); \
+             CREATE TABLE `{t}`.`tabKT6 Kosong` (name varchar(140) PRIMARY KEY) ENGINE=InnoDB; \
+             CREATE SEQUENCE `{t}`.`kt6_baru_id_seq` CACHE 0 ENGINE=InnoDB"
         )))
         .execute(&mut c)
         .await
         .unwrap();
         let schema = SchemaDumpDiff.delta(&admin, &p, &t).await.unwrap();
         let mut after = db::connect(&topts).await.unwrap();
-        let mut pristine = db::connect(&admin.clone().database(&p)).await.unwrap();
-        let delta = snap.finish(&mut after, &mut pristine, &schema.tables).await;
+        let delta = snap.finish(&mut after).await;
         sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
             "DROP DATABASE IF EXISTS `{p}`; DROP DATABASE IF EXISTS `{t}`"
         )))
@@ -5320,29 +6295,46 @@ steps:
         .await
         .unwrap();
         let delta = delta.unwrap();
-        assert!(schema.tables.contains("tabKT Customize"), "{schema:?}");
-        assert!(
-            schema.lines.iter().any(|l| l.contains("custom_x")),
-            "{schema:?}"
-        );
-        // Tabel ber-DDL: semua baris berubah bentuk (kolom baru), sebelum dari pristine (1 baris), sesudah 2 baris.
+        for want in [
+            "custom_x",
+            "tabKT6 Baru",
+            "tabKT6 Kosong",
+            "kt6_baru_id_seq",
+        ] {
+            assert!(
+                schema.lines.iter().any(|l| l.contains(want)),
+                "{want}: {schema:?}"
+            );
+        }
+        // Table with DDL: all rows change shape (new column), before from pristine (1 row), after 2 rows.
         let kt = &delta.tables["tabKT Customize"];
         assert_eq!((kt.removed.len(), kt.added.len()), (1, 2), "{kt:?}");
-        // Tabel tanpa DDL: lewat snapshot konsisten, hanya baris baru.
+        // Table without DDL: only the new row.
         let note = &delta.tables["tabNote"];
         assert_eq!((note.removed.len(), note.added.len()), (0, 1), "{note:?}");
+        // Table that is created: no "before" content; one without rows is still recorded as created.
+        let born = &delta.tables["tabKT6 Baru"];
+        assert_eq!((born.removed.len(), born.added.len()), (0, 2), "{born:?}");
+        assert_eq!(
+            delta.lifecycle.iter().collect::<Vec<_>>(),
+            [
+                "new kt6_baru_id_seq",
+                "new tabKT6 Baru",
+                "new tabKT6 Kosong"
+            ]
+        );
     }
 
-    /// K-M5-45 (d) (P3 handoff-s16): tabel yang di-ALTER lalu kembali ke skema pristine (ADD lalu DROP COLUMN dengan
-    /// `ALGORITHM=COPY`, pola `write/customize/unique_orphan` tanpa langkah akhir) tidak ada di selisih skema, dan
-    /// snapshot atasnya menjawab ERROR 1412 atau isi sekarang. "Sebelum" tabel yang isinya saat `begin` = pristine
-    /// (checksum) kini dari pristine; tabel yang isinya saat `begin` berbeda dari pristine tetap lewat snapshot (tidak
-    /// pernah isi pristine yang salah). DB sementara `<db>_k45p`/`<db>_k45t`; butuh `KARAT_TEST_SITES`, tanpa itu
-    /// dilewati.
+    /// K-M5-45 (d) and C-M5-2 #1 (review G4 E4): a table that is ALTERed and then goes back to the pristine schema (ADD
+    /// and then DROP COLUMN with `ALGORITHM=COPY`, the pattern of `write/customize/unique_orphan` without the last
+    /// step) is not in the schema difference, and a consistent snapshot over it answers ERROR 1412 or the current
+    /// content without an error. "Before" is still correct, both for a table that equals pristine at `begin` and for
+    /// one that already differs (written by the setup login). Temporary DBs `<db>_k45p`/`<db>_k45t`; needs
+    /// `KARAT_TEST_SITES`, skipped without it.
     #[tokio::test]
-    async fn ddl_snapshot_tabel_kembali_ke_skema_pristine() {
+    async fn ddl_snapshot_tables_return_to_pristine_schema() {
         let Some(sites) = std::env::var_os("KARAT_TEST_SITES") else {
-            eprintln!("dilewati: KARAT_TEST_SITES tidak diset");
+            eprintln!("skipped: KARAT_TEST_SITES is not set");
             return;
         };
         let site = db::options_from_site(std::path::Path::new(&sites), "karat.localhost").unwrap();
@@ -5367,8 +6359,8 @@ steps:
              INSERT INTO `{t}`.`tabKT Customize` SELECT * FROM `{p}`.`tabKT Customize`; \
              INSERT INTO `{t}`.`tabNote` SELECT * FROM `{p}`.`tabNote`"
         );
-        // ADD lalu DROP COLUMN di antara `begin` dan `finish`: skema akhir = pristine. `ALGORITHM=COPY` membangun ulang
-        // tabel (snapshot 1412 atau isi sekarang); `INSTANT` tidak (snapshot tetap benar).
+        // ADD and then DROP COLUMN between `begin` and `finish`: final schema = pristine. `ALGORITHM=COPY` rebuilds the
+        // table, `INSTANT` does not.
         let alter_back = |alg: &str| {
             format!(
                 "ALTER TABLE `{t}`.`tabKT Customize` ADD COLUMN custom_x int NOT NULL DEFAULT 0, ALGORITHM={alg}; \
@@ -5392,34 +6384,31 @@ steps:
                 if let Some(sql) = extra_before {
                     exec(sql).execute(&mut c).await.unwrap();
                 }
-                let snap = DdlSnapshot::begin(&topts).await.unwrap();
+                let popts = admin.clone().database(&p);
+                let snap = DdlSnapshot::begin(&topts, &popts).await.unwrap();
                 exec(alter).execute(&mut c).await.unwrap();
                 let schema = SchemaDumpDiff.delta(&admin, &p, &t).await.unwrap();
                 let mut after = db::connect(&topts).await.unwrap();
-                let mut pristine = db::connect(&admin.clone().database(&p)).await.unwrap();
-                let delta = snap.finish(&mut after, &mut pristine, &schema.tables).await;
-                (schema, delta)
+                (schema, snap.finish(&mut after).await)
             }
         };
         let mut results = Vec::new();
         for _ in 0..3 {
             results.push(run(None, alter_back("COPY")).await);
         }
-        // tabNote berbeda dari pristine saat `begin`: tetap lewat snapshot (n0 ada di "sebelum").
+        // tabNote differs from pristine at `begin` (n0 is in "before").
         let (_, note_snap) = run(
             Some(format!("INSERT INTO `{t}`.`tabNote` VALUES ('n0')")),
             alter_back("COPY"),
         )
         .await;
-        // tabKT Customize berbeda dari pristine saat `begin` (ALTER INSTANT, snapshot benar): "sebelum" memuat `z`,
-        // bukan isi pristine (yang akan memberi dua baris tambahan).
-        let (_, kt_snap) = run(
-            Some(format!(
-                "INSERT INTO `{t}`.`tabKT Customize` VALUES ('z', 'Z')"
-            )),
-            alter_back("INSTANT"),
-        )
-        .await;
+        // tabKT Customize differs from pristine at `begin` and is then rebuilt: "before" contains `z`, not the pristine
+        // content (two `added` rows) or the current content (zero rows).
+        let mut kt_dirty = Vec::new();
+        for alg in ["INSTANT", "COPY", "COPY", "COPY"] {
+            let dirty = format!("INSERT INTO `{t}`.`tabKT Customize` VALUES ('z', 'Z')");
+            kt_dirty.push(run(Some(dirty), alter_back(alg)).await.1);
+        }
         let mut c = db::connect(&admin).await.unwrap();
         exec(format!(
             "DROP DATABASE IF EXISTS `{p}`; DROP DATABASE IF EXISTS `{t}`"
@@ -5428,7 +6417,7 @@ steps:
         .await
         .unwrap();
         for (schema, delta) in results {
-            assert!(schema.tables.is_empty(), "{schema:?}");
+            assert!(schema.lines.is_empty(), "{schema:?}");
             let delta = delta.unwrap();
             for table in ["tabKT Customize", "tabNote"] {
                 let d = &delta.tables[table];
@@ -5440,12 +6429,14 @@ steps:
             let d = &delta.tables[table];
             assert_eq!((d.removed.len(), d.added.len()), (0, 1), "{table}: {d:?}");
         }
-        let kt = &kt_snap.unwrap().tables["tabKT Customize"];
-        assert_eq!((kt.removed.len(), kt.added.len()), (0, 1), "{kt:?}");
+        for delta in kt_dirty {
+            let kt = &delta.unwrap().tables["tabKT Customize"];
+            assert_eq!((kt.removed.len(), kt.added.len()), (0, 1), "{kt:?}");
+        }
     }
 
     #[test]
-    fn pagar_oracle_hidup_mengenali_proyek_compose() {
+    fn live_oracle_fence_recognizes_compose_project() {
         let side = |flush: CacheFlush, files: Option<FilesReset>, live: bool| ResetSide {
             db: "karat_m5s03_oe".into(),
             flush,
@@ -5453,7 +6444,7 @@ steps:
             live_oracle: live,
         };
         let fake: FakeReset = Arc::new(|_| Ok(()));
-        // Pengosong cache lewat compose oracle = oracle hidup walau `live_oracle` salah.
+        // A cache flusher through the oracle's compose project = live oracle even when `live_oracle` is false.
         let compose = side(
             CacheFlush::OracleCompose("karat-oracle".into()),
             None,
@@ -5462,7 +6453,7 @@ steps:
         assert!(
             live_oracle_fence(&compose, false)
                 .unwrap_err()
-                .starts_with("TIDAK-DIJALANKAN")
+                .starts_with("NOT-RUN")
         );
         assert!(live_oracle_fence(&compose, true).is_ok());
         let files = side(
@@ -5475,7 +6466,7 @@ steps:
             false,
         );
         assert!(live_oracle_fence(&files, false).is_err());
-        // OE dan Karat: tidak terkena pagar.
+        // OE and Karat: the guard does not apply.
         let oe = side(
             CacheFlush::OeRedis("127.0.0.1:19803".into()),
             Some(FilesReset::Local {
@@ -5488,7 +6479,7 @@ steps:
         assert!(
             live_oracle_fence(&side(CacheFlush::Fake(fake.clone()), None, true), false).is_err()
         );
-        // DB tanpa awalan `karat_` = DB site oracle hidup (`fsrestore::is_live_oracle_db`, S2).
+        // A DB without the prefix `karat_` = the site DB of a live oracle (`fsrestore::is_live_oracle_db`, S2).
         let mut live_db = side(CacheFlush::Fake(fake), None, false);
         live_db.db = "_3e181f3821d6dfc2".into();
         assert!(live_oracle_fence(&live_db, false).is_err());
@@ -5501,8 +6492,8 @@ steps:
         let log = Arc::new(Mutex::new(Vec::new()));
         let mut opts = test_opts(None, None);
         opts.reset = Some(reset_setup(&n, &log, Ok(())));
-        // Urutan antarsisi A lalu B (counter bersama berselang-seling) hanya pasti di jalur berurutan; O4 diuji di
-        // `o4_reset_dulu_lalu_urutan_per_sisi` dan tests/runner_o4.rs.
+        // The order across sides, A and then B (interleaved shared counter), is only certain in the in-order path; O4
+        // is tested in `o4_reset_first_then_order_per_side` and tests/runner_o4.rs.
         opts.serial_sides = true;
         let (_, r) = run_with(
             counter_server("A", n.clone(), log.clone()),
@@ -5514,7 +6505,7 @@ steps:
         )
         .await;
         assert!(r.setup_error.is_none(), "{:?}", r.setup_error);
-        // Kedua sisi direset sebelum request pertama; counter bersama server uji lalu berselang-seling.
+        // Both sides are reset before the first request; the shared counter of the test server is then interleaved.
         let log = log.lock().unwrap().clone();
         assert_eq!(
             log[..4],
@@ -5524,10 +6515,11 @@ steps:
         assert_eq!(statuses(&r), [StepStatus::Fail, StepStatus::Fail]);
     }
 
-    /// O4 (S3b): reset kedua sisi selesai sebelum request pertama; sesudahnya urutan request per sisi tetap (A1 sebelum
-    /// A2, B1 sebelum B2), sedangkan urutan antarsisi bebas (counter bersama server uji tidak lagi pasti berselang-seling).
+    /// O4 (S3b): the resets of both sides finish before the first request; after that the request order per side is
+    /// fixed (A1 before A2, B1 before B2), while the order across sides is free (the test server's shared counter is no
+    /// longer certain to be interleaved).
     #[tokio::test]
-    async fn o4_reset_dulu_lalu_urutan_per_sisi() {
+    async fn o4_reset_first_then_order_per_side() {
         let n = Arc::new(AtomicU64::new(5));
         let log = Arc::new(Mutex::new(Vec::new()));
         let mut opts = test_opts(None, None);
@@ -5559,8 +6551,8 @@ steps:
         assert_eq!(log.len(), 8, "{log:?}");
     }
 
-    /// Kunci laporan untuk membandingkan mode O4 dan berurutan: galat setup dan per langkah (nama, status, HTTP,
-    /// baris).
+    /// Report key for comparing the O4 mode with the in-order mode: setup errors and, per step, the name, status, HTTP,
+    /// and lines.
     fn report_key(r: &ScenarioReport) -> Vec<String> {
         let mut out = vec![format!("setup {:?}", r.setup_error)];
         for s in &r.steps {
@@ -5572,11 +6564,11 @@ steps:
         out
     }
 
-    /// O4 (S3b, docs/m5/ci.md 7.5 "korpus replay"): korpus skenario terhadap server tiruan deterministik (tanpa keadaan
-    /// bersama antarsisi) menghasilkan laporan identik dalam mode serentak dan berurutan, termasuk langkah yang lulus,
-    /// gagal, `deviation`, `ignore`, `unordered`, capture berantai, `HEAD`, dan galat bentuk.
+    /// O4 (S3b, docs/m5/ci.md 7.5 "korpus replay"): a corpus of scenarios against deterministic fake servers (without
+    /// state shared across sides) gives identical reports in concurrent and in-order mode, including steps that pass,
+    /// fail, `deviation`, `ignore`, `unordered`, chained captures, `HEAD`, and shape errors.
     #[tokio::test]
-    async fn o4_korpus_identik_serentak_dan_berurutan() {
+    async fn o4_corpus_identical_concurrent_and_sequential() {
         use StepStatus::{Deviation as D, Fail as F, Pass as P};
         let corpus: Vec<(Respond, Respond, &str, Vec<StepStatus>)> = vec![
             (
@@ -5603,14 +6595,14 @@ steps:
 name: read/o4/beda
 as: Guest
 steps:
-  - name: beda
+  - name: differs
     request: { method: GET, path: /api/method/x }
     expect_same: [status, body]
-  - name: urut
+  - name: order
     request: { method: GET, path: /api/method/x }
     unordered: [body.message.b]
     expect_same: [body.message.b]
-  - name: abaikan
+  - name: ignore
     request: { method: GET, path: /api/method/x }
     ignore: [{ path: body.message.a, deviation: DEV-1 }]
     expect_same: [body.message.a]
@@ -5636,7 +6628,7 @@ steps:
     request: { method: GET, path: /api/method/x }
     deviation: DEV-1
     expect_same: [status, body]
-  - name: kepala
+  - name: head
     request: { method: HEAD, path: /api/method/x }
     expect_same: [status]
 "#,
@@ -5662,9 +6654,9 @@ steps:
         }
     }
 
-    /// O4 (S3b): self-check tetap berurutan walau `serial_sides` salah (satu oracle melayani kedua sisi).
+    /// O4 (S3b): a self-check stays in order even when `serial_sides` is false (one oracle serves both sides).
     #[tokio::test]
-    async fn o4_self_check_tetap_berurutan() {
+    async fn o4_self_check_stays_sequential() {
         let (runner, r) = run_with(
             echo(),
             echo(),
@@ -5680,13 +6672,14 @@ steps:
         assert_eq!(statuses(&r), [StepStatus::Pass]);
     }
 
-    /// G2: reset menunggu antrean job oracle sampai `reset_jobs_settle`, bukan `jobs_settle` dbdiff. Antrean yang baru
-    /// idle sesudah batas dbdiff tetap menghasilkan reset yang sah; antrean yang tidak pernah idle tetap gagal.
+    /// G2: a reset waits for the oracle job queue up to `reset_jobs_settle`, not the dbdiff limit `jobs_settle`. A
+    /// queue that only becomes idle after the dbdiff limit still gives a valid reset; a queue that never becomes idle
+    /// still fails.
     #[tokio::test]
     async fn isolation_reset_waits_reset_jobs_settle() {
         let n = Arc::new(AtomicU64::new(5));
         let log = Arc::new(Mutex::new(Vec::new()));
-        // Empat pembacaan pertama masih ada job (±800 ms dengan jeda 200 ms), sesudahnya idle.
+        // The first four readings still show a job (±800 ms with a pause of 200 ms), after that idle.
         let calls = Arc::new(AtomicU64::new(0));
         let c = calls.clone();
         let jobs: FakeJobs = Arc::new(move || Ok(u64::from(c.fetch_add(1, SeqCst) < 4)));
@@ -5704,7 +6697,7 @@ steps:
         .await;
         assert!(r.setup_error.is_none(), "{:?}", r.setup_error);
         assert_eq!(log.lock().unwrap()[0], "reset-db 0");
-        // Batas reset sama dengan batas dbdiff uji (200 ms): antrean yang sama gagal sebelum reset.
+        // The reset limit equals the dbdiff limit of the test (200 ms): the same queue fails before the reset.
         let log2 = Arc::new(Mutex::new(Vec::new()));
         let calls = Arc::new(AtomicU64::new(0));
         let c = calls.clone();
@@ -5722,21 +6715,256 @@ steps:
         .await;
         let e = r.setup_error.unwrap_or_default();
         assert!(
-            e.contains("belum idle saat batas waktu habis (1 job)"),
+            e.contains("not idle when the timeout expired (1 jobs)"),
             "{e}"
         );
         assert!(log2.lock().unwrap().is_empty());
     }
 
+    const SEED_YAML: &str = r#"
+name: write/naming/x
+milestone: M6
+isolation: reset
+oracle: oe
+seed:
+  - { table: tabServer Script, values: { name: s1 } }
+steps:
+  - name: a
+    request: { method: POST, path: /api/resource/KT%20Series }
+    expect_same: [status]
+"#;
+
+    /// K-M6-13 item 3: reset the DB, plant, flush the cache, then the first request; on both sides, also in the
+    /// concurrent path (O4) and in both phases of a self-check.
+    #[tokio::test]
+    async fn seed_planted_after_reset_and_before_cache() {
+        for (self_check, serial) in [(false, true), (false, false), (true, true)] {
+            let n = Arc::new(AtomicU64::new(5));
+            let log = Arc::new(Mutex::new(Vec::new()));
+            let mut opts = test_opts(None, None);
+            opts.reset = Some(reset_setup(&n, &log, Ok(())));
+            opts.serial_sides = serial;
+            let (mut runner, r) = run_with(
+                counter_server("A", n.clone(), log.clone()),
+                counter_server("B", n.clone(), log.clone()),
+                "write/naming/x",
+                SEED_YAML,
+                self_check,
+                opts,
+            )
+            .await;
+            assert!(r.setup_error.is_none(), "{:?}", r.setup_error);
+            let got = log.lock().unwrap().clone();
+            let side = |i: usize| {
+                [
+                    format!("reset-db {i}"),
+                    format!("plant {i} [\"s1\"]"),
+                    format!("reset-cache {i}"),
+                ]
+            };
+            if self_check {
+                assert_eq!(got[..3], side(0));
+                assert!(got[3].starts_with("A POST"), "{got:?}");
+                assert_eq!(got[4..7], side(0));
+                assert!(got[7].starts_with("B POST"), "{got:?}");
+            } else {
+                for i in 0..2 {
+                    let mine: Vec<_> = got[..6]
+                        .iter()
+                        .filter(|l| l.contains(&format!(" {i}")))
+                        .cloned()
+                        .collect();
+                    assert_eq!(mine, side(i), "{got:?}");
+                }
+                assert!(got[6].contains(" POST "), "{got:?}");
+            }
+
+            // Item 4: before a restore, a `shared` scenario is rejected without a request; after it, the scenario runs.
+            let shared = Loaded {
+                path: PathBuf::from("scenarios/read/x.yaml"),
+                rel: "read/x".into(),
+                scenario: serde_yaml_ng::from_str(
+                    "name: read/x\nsteps:\n  - name: a\n    request: { method: GET, path: /x }\n    expect_same: [status]\n",
+                )
+                .unwrap(),
+                generated: false,
+            };
+            let before = log.lock().unwrap().len();
+            let r = runner.run(&shared).await;
+            assert_eq!(
+                r.setup_error.as_deref(),
+                Some(
+                    "NOT-RUN: `seed:` rows of scenario write/naming/x are not restored yet (K-M6-13)"
+                )
+            );
+            assert_eq!(log.lock().unwrap().len(), before);
+            runner.isolate_reset().await.unwrap();
+            assert!(
+                log.lock().unwrap()[before..]
+                    .iter()
+                    .all(|l| l.starts_with("reset-")),
+                "restore does not plant: {:?}",
+                log.lock().unwrap()
+            );
+            let r = runner.run(&shared).await;
+            assert!(r.setup_error.is_none(), "{:?}", r.setup_error);
+        }
+    }
+
+    /// The previous run was killed: leftover rows in `SEED_TABLES` trigger a restore before the first scenario, or the
+    /// run is rejected when no reset is available. A live oracle is not read; a DB that cannot be read is reported.
+    #[tokio::test]
+    async fn previous_run_seed_leftovers_restored_or_rejected() {
+        // Per case: the side that contains leftovers, side A is the live oracle, self-check, reset available.
+        let run = async |dirty: Vec<usize>, live: bool, self_check: bool, reset: bool| {
+            let n = Arc::new(AtomicU64::new(0));
+            let log = Arc::new(Mutex::new(Vec::new()));
+            let read = Arc::new(Mutex::new(Vec::new()));
+            let mut opts = test_opts(None, None);
+            if reset {
+                opts.reset = Some(reset_setup(&n, &log, Ok(())));
+            }
+            opts.serial_sides = true;
+            let seen = read.clone();
+            opts.db = DbSource::Fake(Arc::new(move |i, table, _| {
+                seen.lock().unwrap().push(format!("{i} {table}"));
+                Ok(if dirty.contains(&i) {
+                    vec![drow(&[("name", Some("s1"))])]
+                } else {
+                    Vec::new()
+                })
+            }));
+            let cfg = Config {
+                a: Target::new("oracle", "http://127.0.0.1:1", "a").unwrap(),
+                b: Target::new("karat", "http://127.0.0.1:1", "b").unwrap(),
+                a_db: Some(MySqlConnectOptions::new()),
+                b_db: Some(MySqlConnectOptions::new()),
+                dump_dir: None,
+                run_id: "1".into(),
+                timeout: Duration::from_secs(1),
+                self_check,
+            };
+            let r = Runner::with_options(cfg, opts)
+                .restore_seed_leftovers(live)
+                .await;
+            let (log, read) = (log.lock().unwrap().clone(), read.lock().unwrap().clone());
+            (r, log, read)
+        };
+        let both = ["reset-db 0", "reset-cache 0", "reset-db 1", "reset-cache 1"];
+
+        let (r, log, read) = run(vec![], false, false, true).await;
+        assert_eq!((r, log.len()), (Ok(Vec::new()), 0));
+        assert_eq!(read, ["0 tabServer Script", "1 tabServer Script"]);
+
+        for dirty in [vec![0], vec![1], vec![0, 1]] {
+            let (r, log, _) = run(dirty.clone(), false, false, true).await;
+            let notes = r.unwrap();
+            assert!(
+                notes.len() == 1 && notes[0].contains("tabServer Script: s1"),
+                "{notes:?}"
+            );
+            assert_eq!(log, both, "{dirty:?}");
+            let (r, log, _) = run(dirty, false, false, false).await;
+            let e = r.unwrap_err();
+            assert!(
+                e.starts_with("NOT-RUN") && e.contains("DIFFTEST_RESET=all"),
+                "{e}"
+            );
+            assert!(log.is_empty());
+        }
+        let (r, log, read) = run(vec![0], false, true, true).await;
+        assert_eq!((r.unwrap().len(), read.len()), (1, 1));
+        assert_eq!(log, both[..2]);
+        // A live oracle is not read, let alone restored.
+        let (r, log, read) = run(vec![0], true, false, true).await;
+        assert_eq!((r, log.len()), (Ok(Vec::new()), 0));
+        assert_eq!(read, ["1 tabServer Script"]);
+    }
+
+    /// K-M6-13 item 1: the runner rejects again before writing: a live oracle side (also inside an oracle window), and
+    /// a scenario that got through without `--check`. A failed planting fails the scenario before the first request.
+    #[tokio::test]
+    async fn seed_rejected_by_runner_before_writing() {
+        let run_seed = async |yaml: &str, self_check: bool, edit: &dyn Fn(&mut ResetSetup)| {
+            let n = Arc::new(AtomicU64::new(5));
+            let log = Arc::new(Mutex::new(Vec::new()));
+            let mut opts = test_opts(None, None);
+            let mut setup = reset_setup(&n, &log, Ok(()));
+            edit(&mut setup);
+            opts.reset = Some(setup);
+            opts.inside_window = || true;
+            let (_, r) = run_with(
+                counter_server("A", n.clone(), log.clone()),
+                counter_server("B", n.clone(), log.clone()),
+                "write/naming/x",
+                yaml,
+                self_check,
+                opts,
+            )
+            .await;
+            let log = log.lock().unwrap().clone();
+            (r, log)
+        };
+        type Edit = fn(&mut ResetSide);
+        let live: [Edit; 3] = [
+            |s| s.live_oracle = true,
+            // A project that does not exist: without the guard, this test must not touch the Redis of a live oracle.
+            |s| s.flush = CacheFlush::OracleCompose("karat-m6s03-tidak-ada".into()),
+            |s| s.db = "bukan_karat_s03".into(),
+        ];
+        for (k, f) in live.into_iter().enumerate() {
+            for self_check in [false, true] {
+                let (r, log) = run_seed(SEED_YAML, self_check, &|s| {
+                    f(s.sides[0].as_mut().unwrap());
+                })
+                .await;
+                let e = r.setup_error.clone().unwrap_or_default();
+                assert!(
+                    e.starts_with("NOT-RUN: seed: DB") && e.contains("belongs to the live oracle"),
+                    "{k} {self_check}: {e}"
+                );
+                assert!(r.failed() && log.is_empty(), "{k} {self_check}: {log:?}");
+            }
+        }
+        for (from, to, want) in [
+            ("oracle: oe\n", "", "requires `oracle: oe`"),
+            ("isolation: reset\n", "", "requires `isolation: reset`"),
+            ("tabServer Script", "tabUser", "table outside SEED_TABLES"),
+        ] {
+            let (r, log) = run_seed(&SEED_YAML.replace(from, to), false, &|_| {}).await;
+            let e = r.setup_error.clone().unwrap_or_default();
+            assert!(e.starts_with("NOT-RUN: seed: ") && e.contains(want), "{e}");
+            assert!(log.is_empty(), "{log:?}");
+        }
+        let (r, log) = run_seed(SEED_YAML, false, &|s| {
+            let ResetDb::Fake(_, plant) = &mut s.admin else {
+                panic!("fake admin");
+            };
+            *plant = Arc::new(|_, _| Err("unknown columns: x".to_owned()));
+        })
+        .await;
+        let e = r.setup_error.clone().unwrap_or_default();
+        assert!(e.contains("unknown columns: x"), "{e}");
+        assert!(
+            r.failed() && !log.iter().any(|l| l.contains("POST")),
+            "{log:?}"
+        );
+    }
+
     #[tokio::test]
     async fn isolation_reset_self_check_runs_sides_sequentially() {
-        // Self-check: reset, semua langkah sisi A, reset, semua langkah sisi B, lalu bandingkan rekaman.
-        // Counter direset di antara fase sehingga kedua sisi melihat KT-0001, KT-0002 (lulus).
+        // Self-check: reset, all steps of side A, reset, all steps of side B, then compare the recordings.
+        // The counter is reset between the phases, so both sides see KT-0001, KT-0002 (passes).
         let n = Arc::new(AtomicU64::new(5));
         let log = Arc::new(Mutex::new(Vec::new()));
         let mut opts = test_opts(None, None);
-        opts.reset = Some(reset_setup(&n, &log, Err("tidak dipakai self-check")));
-        let (_, r) = run_with(
+        opts.reset = Some(reset_setup(&n, &log, Err("not used by self-check")));
+        let l = log.clone();
+        opts.web = WebProbe::Fake(Arc::new(move || {
+            l.lock().unwrap().push("web done".to_owned());
+            Ok(Vec::new())
+        }));
+        let (runner, r) = run_with(
             counter_server("A", n.clone(), log.clone()),
             counter_server("B", n.clone(), log.clone()),
             "write/naming/x",
@@ -5752,8 +6980,15 @@ steps:
             "{:?}",
             r.steps
         );
+        // K-M6-139: the recording of each side also waits for the oracle's work before each step that can write.
+        assert_eq!(runner.harness_stats().step_settle_count, 4);
+        let mut log = std::mem::take(&mut *log.lock().unwrap());
+        for (k, l) in log.iter().enumerate().filter(|(_, l)| l.contains("POST")) {
+            assert!(k > 0 && log[k - 1] == "web done", "{l}: {log:?}");
+        }
+        log.retain(|l| l != "web done");
         assert_eq!(
-            *log.lock().unwrap(),
+            log,
             [
                 "reset-db 0",
                 "reset-cache 0",
@@ -5767,7 +7002,308 @@ steps:
         );
     }
 
-    /// Selisih dbdiff tiruan: satu baris `tabKT Series` per sisi dengan nama dan `title` tertentu.
+    /// Fake email `(recipient, message)`; `HOST` and `DATE` in the message are replaced with those of its sender.
+    type Mail = (String, String);
+
+    fn mail(to: &str, headers: &str, text: &str) -> Mail {
+        let date = "Date: DATE\r\nMessage-Id: <1@HOST>\r\n";
+        let site = "X-Frappe-Site: http://HOST:8020\r\n";
+        let data = format!("Subject: Uji\r\n{headers}{date}{site}\r\n{text}\r\n");
+        (to.to_owned(), data)
+    }
+
+    /// `email.utils.formatdate()` around now, different for every host.
+    fn mail_date(host: &str) -> String {
+        let shift = time::Duration::seconds(host.len() as i64);
+        let t = time::OffsetDateTime::now_utc() - shift;
+        let (day, month) = (t.weekday().to_string(), t.month().to_string());
+        let clock = format!("{:02}:{:02}:{:02}", t.hour(), t.minute(), t.second());
+        let date = format!("{:02} {} {}", t.day(), &month[..3], t.year());
+        format!("{}, {date} {clock} -0000", &day[..3])
+    }
+
+    fn append_mails(log: &std::path::Path, host: &str, mails: &[Mail]) {
+        use std::io::Write as _;
+        let mut file = std::fs::OpenOptions::new();
+        let mut file = file.create(true).append(true).open(log).unwrap();
+        for (to, data) in mails {
+            let record = crate::smtp_sink::Record::Mail {
+                peer: "p".into(),
+                user: None,
+                from: "a@contoh.id".into(),
+                params: vec![format!("SIZE={}", data.len() + host.len())],
+                rcpt: vec![to.clone()],
+                data: data.replace("HOST", host).replace("DATE", &mail_date(host)),
+            };
+            let line = serde_json::to_string(&record).unwrap();
+            file.write_all(format!("{line}\n").as_bytes()).unwrap();
+        }
+    }
+
+    /// Runs `yaml` against two fake servers that send the `mails` of their side on every `/send`. `late` = the side
+    /// whose job queue sends one email after `/queue` is answered.
+    async fn run_mail(
+        name: &str,
+        mails: [Vec<Mail>; 2],
+        late: Option<usize>,
+        self_check: bool,
+        yaml: &str,
+    ) -> ScenarioReport {
+        let log = std::env::temp_dir().join(format!("karat-mail-{}-{name}", std::process::id()));
+        let hosts = if self_check {
+            ["oracle.localhost"; 2]
+        } else {
+            ["oracle.localhost", "karat.localhost"]
+        };
+        // 0 = no job yet; goes up by one per queue reading after `/queue`.
+        let queue = Arc::new(AtomicU64::new(0));
+        let mut servers = Vec::new();
+        for (host, mails) in hosts.into_iter().zip(mails) {
+            let (log, queue) = (log.clone(), queue.clone());
+            let respond: Respond = Arc::new(move |_: &str, target: &str| {
+                match target {
+                    "/send" => append_mails(&log, host, &mails),
+                    "/queue" => queue.store(1, SeqCst),
+                    _ => {}
+                }
+                (200, vec![], "{}".into())
+            });
+            servers.push(fake_server(respond).await);
+        }
+        let mut opts = test_opts(None, None);
+        opts.smtp_log = Some(log.clone());
+        opts.jobs_settle = Duration::from_secs(5);
+        opts.reset_jobs_settle = Duration::from_secs(5);
+        let resets = Arc::new(Mutex::new(Vec::new()));
+        opts.reset = Some(reset_setup(&Arc::new(AtomicU64::new(0)), &resets, Ok(())));
+        if let Some(side) = late {
+            let (log, host) = (log.clone(), hosts[side]);
+            let jobs: FakeJobs = Arc::new(move || {
+                let reads = queue.load(SeqCst);
+                if reads == 0 || reads > 3 {
+                    return Ok(0);
+                }
+                queue.store(reads + 1, SeqCst);
+                if reads == 3 {
+                    append_mails(&log, host, &[mail("telat@contoh.id", "", "isi")]);
+                }
+                Ok(1)
+            });
+            if side == 0 {
+                opts.jobs = JobsProbe::Fake(jobs);
+            } else {
+                opts.karat_jobs = Arc::new(FakeKaratJobs(jobs));
+            }
+        }
+        let cfg = Config {
+            a: Target::new("oracle", &servers[0], hosts[0]).unwrap(),
+            b: Target::new("karat", &servers[1], hosts[1]).unwrap(),
+            a_db: None,
+            b_db: None,
+            dump_dir: None,
+            run_id: "1765180000".into(),
+            timeout: Duration::from_secs(10),
+            self_check,
+        };
+        let l = Loaded {
+            path: PathBuf::from("scenarios/write/email/x.yaml"),
+            rel: "write/email/x".into(),
+            scenario: serde_yaml_ng::from_str(yaml).unwrap(),
+            generated: false,
+        };
+        let report = Runner::with_options(cfg, opts).run(&l).await;
+        let _ = std::fs::remove_file(&log);
+        assert!(report.setup_error.is_none(), "{:?}", report.setup_error);
+        report
+    }
+
+    const MAIL_YAML: &str = r#"
+name: write/email/x
+milestone: M6
+as: Guest
+isolation: reset
+steps:
+  - name: send
+    request: { method: POST, path: /send }
+    expect_mail: { count: 2, settle_ms: 300 }
+    expect_same: [status, mail]
+    capture: { url: { path: "mail[0].text", regex: 'http://\S+' } }
+  - name: afterwards
+    request: { method: POST, path: /queue, json: { url: "${url}" } }
+    expect_same: [status]
+"#;
+
+    /// Email pair for [`MAIL_YAML`]; `token` differs on every send.
+    fn mail_pair(token: &str) -> Vec<Mail> {
+        let text = format!("Halo http://HOST/x?_signature={token}");
+        vec![
+            mail("b@contoh.id", "To: b\r\n", &text),
+            mail("c@contoh.id", "To: c\r\n", "isi"),
+        ]
+    }
+
+    /// `expect_mail`: a different arrival order, host, or token does not fail the step; every real difference
+    /// fails it with a message that names the cause and the side, without the content of links with a token.
+    #[tokio::test]
+    async fn expect_mail_compares_emails_of_both_sides() {
+        let swapped: Vec<Mail> = mail_pair("ffee2").into_iter().rev().collect();
+        for self_check in [false, true] {
+            let mails = [mail_pair("aa11b"), swapped.clone()];
+            let r = run_mail("sama", mails, None, self_check, MAIL_YAML).await;
+            assert_eq!(statuses(&r), [StepStatus::Pass; 2], "{:?}", r.steps);
+        }
+        let with = |i: usize, mail: Mail| {
+            let mut mails = mail_pair("ffee2");
+            mails[i] = mail;
+            mails
+        };
+        // A self-check records the sides in order; the emails of the second side still belong to the second side.
+        let mails = [
+            mail_pair("aa11b"),
+            with(1, mail("c@contoh.id", "To: c\r\n", "lain")),
+        ];
+        let r = run_mail("body-self", mails, None, true, MAIL_YAML).await;
+        let lines = r.steps[0].lines.join("\n");
+        assert!(lines.contains("mail[1].text"), "{lines}");
+        let no_site = ("b@contoh.id".into(), "Subject: Uji\r\n\r\nHalo\r\n".into());
+        let foreign = "X-Frappe-Site: http://lain.example.com\r\n";
+        let mut other_zone = mail("c@contoh.id", "To: c\r\n", "isi");
+        other_zone.1 = other_zone.1.replace("DATE", "DATE (WIB)");
+        let mut extra = mail_pair("ffee2");
+        extra.push(mail("d@contoh.id", "", "isi"));
+        for (name, mails, expected) in [
+            (
+                "isi",
+                with(1, mail("c@contoh.id", "To: c\r\n", "lain")),
+                ["mail[1].text", "karat"],
+            ),
+            (
+                "recipient",
+                with(1, mail("d@contoh.id", "To: c\r\n", "isi")),
+                ["mail[1].envelope", "karat"],
+            ),
+            (
+                "header",
+                with(1, mail("c@contoh.id", "", "isi")),
+                ["mail[1].headers.To", "only in oracle"],
+            ),
+            (
+                "tanggal",
+                with(1, other_zone),
+                ["mail[1].headers.Date", "(WIB)"],
+            ),
+            (
+                "token",
+                mail_pair("ffee"),
+                ["<TOKEN 4 base64>", "<TOKEN 5 base64>"],
+            ),
+            (
+                "fewer",
+                mail_pair("ffee2")[..1].to_vec(),
+                ["karat sent 1 emails", "expected 2"],
+            ),
+            ("lebih", extra, ["karat sent 3 emails", "d@contoh.id"]),
+            (
+                "no-site",
+                with(0, no_site),
+                [
+                    "without an X-Frappe-Site header",
+                    "oracle 2 of 2, karat 1 of 2",
+                ],
+            ),
+            (
+                "other-site",
+                with(0, mail("b@contoh.id", foreign, "Halo")),
+                ["`http://lain.example.com`", "oracle 2 of 2, karat 1 of 2"],
+            ),
+        ] {
+            let r = run_mail(name, [mail_pair("aa11b"), mails], None, false, MAIL_YAML).await;
+            let lines = r.steps[0].lines.join("\n");
+            assert_eq!(r.steps[0].status, StepStatus::Fail, "{name}: {lines}");
+            for text in expected {
+                assert!(lines.contains(text), "{name}: {lines}");
+            }
+            assert!(
+                !lines.contains("ffee") && !lines.contains("aa11b"),
+                "{name}: {lines}"
+            );
+        }
+    }
+
+    /// A `mail` path that is empty on both sides compares nothing, so it fails the step, except for
+    /// `bare_newlines`.
+    #[tokio::test]
+    async fn empty_mail_path_fails_the_step() {
+        for (path, empty) in [
+            ("mail[0].headers.Subject", false),
+            ("mail[0].bare_newlines", false),
+            ("mail[0].headers.subject", true),
+            ("mail[0].headers.subject.$len", true),
+            ("mail[0].envelope.login", true),
+            ("mail[0].html", true),
+        ] {
+            let yaml = MAIL_YAML.replace("[status, mail]", &format!("[status, \"{path}\"]"));
+            for self_check in [false, true] {
+                let mails = [mail_pair("aa11b"), mail_pair("ffee2")];
+                let r = run_mail("kosong", mails, None, self_check, &yaml).await;
+                let lines = r.steps[0].lines.join("\n");
+                let expected = format!("`{path}`: empty on both sides");
+                assert_eq!(lines.contains(&expected), empty, "{path}: {lines}");
+                let failed = r.steps[0].status == StepStatus::Fail;
+                assert_eq!(failed, empty, "{path}: {lines}");
+            }
+        }
+    }
+
+    /// `count: 0` waits until the queues of both sides are empty, so an email sent by a late job fails that step;
+    /// a job made by a step without `expect_mail` fails the scenario. Both name the side.
+    #[tokio::test]
+    async fn late_email_fails_the_scenario() {
+        let quiet = "name: write/email/x\nmilestone: M6\nas: Guest\nisolation: reset\nsteps:\n  - name: quiet\n    \
+                     request: { method: POST, path: /queue }\n    expect_mail: { count: 0 }\n    \
+                     expect_same: [status]\n";
+        for (side, label) in ["oracle", "karat"].into_iter().enumerate() {
+            let r = run_mail("sunyi", [vec![], vec![]], Some(side), false, quiet).await;
+            let lines = r.steps[0].lines.join("\n");
+            assert_eq!(r.steps[0].status, StepStatus::Fail, "{label}: {lines}");
+            assert!(
+                lines.contains(&format!("{label} sent 1 emails, expected 0")),
+                "{lines}"
+            );
+
+            let mails = [mail_pair("aa11b"), mail_pair("ffee2")];
+            let r = run_mail("late", mails, Some(side), false, MAIL_YAML).await;
+            assert_eq!(
+                statuses(&r),
+                [StepStatus::Pass, StepStatus::Fail],
+                "{:?}",
+                r.steps
+            );
+            let lines = r.steps[1].lines.join("\n");
+            assert!(lines.contains("not expected by any step"), "{lines}");
+            assert!(
+                lines.contains(&format!("{label} sent [[\"telat@contoh.id\"]")),
+                "{lines}"
+            );
+        }
+        let r = run_mail("quiet-same", [vec![], vec![]], None, false, quiet).await;
+        assert_eq!(statuses(&r), [StepStatus::Pass], "{:?}", r.steps);
+    }
+
+    /// Without a sink, the scenario is not run and the run fails.
+    #[tokio::test]
+    async fn expect_mail_needs_sink_records() {
+        let server = || Arc::new(|_: &str, _: &str| json_resp(200, "{}", &[])) as Respond;
+        let opts = test_opts(None, None);
+        let (_, r) = run_with(server(), server(), "write/email/x", MAIL_YAML, false, opts).await;
+        let mut sum = crate::report::Summary::default();
+        sum.add(&r, true);
+        assert!(!sum.ok());
+        assert!(r.setup_error.unwrap().contains("DIFFTEST_SMTP_LOG"));
+        assert!(r.steps.is_empty());
+    }
+
+    /// Fake dbdiff changes: one `tabKT Series` row per side with a given name and `title`.
     fn delta_of(rows: [(&'static str, &'static str); 2]) -> FakeDelta {
         Arc::new(move |i| {
             let (name, title) = rows[i];
@@ -5803,7 +7339,7 @@ steps:
             opts.fake_delta = Some(delta);
             async move { run_with(echo(), echo(), rel, yaml, false, opts).await.1 }
         };
-        // Selisih sama di kedua sisi: lulus.
+        // The same changes on both sides: passes.
         let r = run(
             delta_of([("KT-0003", "e2e-a"), ("KT-0003", "e2e-a")]),
             DbDiffPolicy::Auto,
@@ -5812,7 +7348,7 @@ steps:
         .await;
         assert_eq!(statuses(&r), [StepStatus::Pass, StepStatus::Pass]);
         assert_eq!(r.steps[1].name, DBDIFF_STEP);
-        // Berbeda: langkah dbdiff gagal dan menyebut tabelnya.
+        // Different: the dbdiff step fails and names the table.
         let r = run(
             delta_of([("KT-0003", "e2e-a"), ("KT-0003", "e2e-b")]),
             DbDiffPolicy::Auto,
@@ -5822,7 +7358,7 @@ steps:
         assert_eq!(statuses(&r), [StepStatus::Pass, StepStatus::Fail]);
         let text = r.steps[1].lines.join("\n");
         assert!(text.contains("tabKT Series"), "{text}");
-        // Bukan write/** dan kebijakan auto: tidak ada langkah dbdiff; `all` menyalakannya.
+        // Not write/** and the auto policy: no dbdiff step; `all` turns it on.
         let r = run(
             delta_of([("KT-0003", "e2e-a"), ("KT-0003", "e2e-b")]),
             DbDiffPolicy::Auto,
@@ -5837,7 +7373,7 @@ steps:
         )
         .await;
         assert_eq!(statuses(&r), [StepStatus::Pass, StepStatus::Fail]);
-        // Self-check shared tidak menjalankan dbdiff.
+        // A shared self-check does not run dbdiff.
         let mut opts = test_opts(None, None);
         opts.db_diff = DbDiffPolicy::All;
         opts.fake_delta = Some(delta_of([("a", "x"), ("b", "y")]));
@@ -5859,14 +7395,14 @@ steps:
         opts.db_diff = DbDiffPolicy::Auto;
         opts.fake_delta = Some(Arc::new(|i| {
             if i == 1 {
-                Err("koneksi ditolak".into())
+                Err("connection refused".into())
             } else {
                 Ok(Delta::default())
             }
         }));
         let (_, r) = run_with(echo(), echo(), "write/insert/x", yaml, false, opts).await;
         assert_eq!(statuses(&r), [StepStatus::Pass, StepStatus::Fail]);
-        assert_eq!(r.steps[1].lines, ["dbdiff di karat: koneksi ditolak"]);
+        assert_eq!(r.steps[1].lines, ["dbdiff in karat: connection refused"]);
     }
 
     #[tokio::test]
@@ -5887,7 +7423,7 @@ steps:
             } else {
                 ["d0000dddd4", "c0000cccc3"]
             };
-            // Urutan SQL `name` berbeda per sisi; idx ganda.
+            // Different SQL order of `name` per side; duplicate idx.
             Ok(vec![
                 drow(&[
                     ("name", Some(names[0])),
@@ -5915,7 +7451,7 @@ steps:
         assert_eq!(statuses(&r), [StepStatus::Pass], "{:?}", r.steps[0].lines);
     }
 
-    /// v1 Tier B (K6b ADR 0002): pesan MariaDB 1064 memuat teks SQL klien.
+    /// v1 Tier B (K6b ADR 0002): the MariaDB 1064 message contains the client's SQL text.
     const ORACLE_1064: &str = r#"{"exception":"MySQLdb.ProgrammingError: (1064, \"You have an error in your SQL syntax; near 'REGEX x' at line 1\")","exc_type":"ProgrammingError","exc":"[\"Traceback\"]"}"#;
     const KARAT_1064: &str = r#"{"exception":"MySQLdb.ProgrammingError: (1064, \"You have an error in your SQL syntax; near 'REGEXP ?' at line 1\")","exc_type":"ProgrammingError","exc":"[\"x\"]"}"#;
     const KARAT_1054: &str = r#"{"exception":"MySQLdb.OperationalError: (1054, \"Unknown column 'x' in 'WHERE'\")","exc_type":"ProgrammingError","exc":"[\"x\"]"}"#;
@@ -5939,7 +7475,7 @@ steps:
 
     #[tokio::test]
     async fn deviation_excuses_text_but_not_error_shape() {
-        // Teks Tier B berbeda, bentuk sama: DEV.
+        // Different Tier B text, same shape: DEV.
         let r = run_pair(
             fixed(500, ORACLE_1064, &[]),
             fixed(500, KARAT_1064, &[]),
@@ -5951,7 +7487,7 @@ steps:
         assert_eq!(st.status, StepStatus::Deviation, "{:?}", st.lines);
         assert!(st.lines.iter().any(|l| l.starts_with("body.exception")));
         assert!(!r.failed());
-        // Kelas di exception berbeda: error_shape berbeda, deviasi tidak memaafkan.
+        // Different class in the exception: different error_shape, the deviation does not forgive it.
         let r = run_pair(
             fixed(500, ORACLE_1064, &[]),
             fixed(500, KARAT_1054, &[]),
@@ -5968,7 +7504,7 @@ steps:
             "{:?}",
             st.lines
         );
-        // Status berbeda juga terlihat di error_shape.
+        // A different status is also visible in error_shape.
         let r = run_pair(
             fixed(500, ORACLE_1064, &[]),
             fixed(417, ORACLE_1064, &[]),
@@ -6005,8 +7541,9 @@ steps:
         );
     }
 
-    /// RULE2-0/RULE2-2 (review M2): `added` v2 meta hanya dari worker oracle yang baru membangun FormMeta. Dengan
-    /// `deviation` self-check gagal dan selisih lain ikut dimaafkan; `ignore` membuang key itu saja di semua mode.
+    /// RULE2-0/RULE2-2 (review M2): `added` in the v2 meta only comes from an oracle worker that has just built the
+    /// FormMeta. With `deviation` the self-check fails and other differences are forgiven too; `ignore` drops only that
+    /// key in all modes.
     #[tokio::test]
     async fn ignore_strips_key_in_all_modes_and_keeps_rest_strict() {
         const WITH_ADDED: &str = r#"{"data":{"name":"User","links":[{"link_doctype":"Contact","added":false,"group":"P"}]}}"#;
@@ -6032,7 +7569,7 @@ steps:
     expect_same: [status, body, raw]
     deviation: DEV-22
 "#;
-        // Self-check (oracle#1 dengan `added`, oracle#2 tanpa): deviation gagal, ignore lulus.
+        // Self-check (oracle#1 with `added`, oracle#2 without): deviation fails, ignore passes.
         let r = run_pair(
             fixed(200, WITH_ADDED, &[]),
             fixed(200, WITHOUT, &[]),
@@ -6056,7 +7593,7 @@ steps:
                 r.steps[0].lines
             );
         }
-        // Selisih lain: deviation memaafkannya (DEV), ignore tidak (FAIL), di body maupun hanya di raw.
+        // Another difference: deviation forgives it (DEV), ignore does not (FAIL), both in the body and only in raw.
         let r = run_pair(
             fixed(200, WITH_ADDED, &[]),
             fixed(200, OTHER, &[]),
@@ -6083,14 +7620,14 @@ steps:
         let yaml = r#"
 name: read/x
 steps:
-  - name: v2 bintang
+  - name: v2 star
     request: { method: GET, path: /api/v2/document/KT Simple }
     expect_same: [status, body, "body.data[0].$keys"]
     unordered_keys: ["body.data[*]"]
-  - name: tanpa unordered_keys
+  - name: without unordered_keys
     request: { method: GET, path: /api/v2/document/KT Simple }
     expect_same: [body]
-  - name: lupa [*]
+  - name: forgotten [*]
     request: { method: GET, path: /api/v2/document/KT Simple }
     expect_same: [status]
     unordered_keys: [body.data]
@@ -6132,10 +7669,10 @@ steps:
             "{:#?}",
             r.steps
         );
-        assert!(r.steps[1].lines[0].contains("urutan key berbeda"));
-        // Salah tulis path tidak dimaafkan deviasi.
+        assert!(r.steps[1].lines[0].contains("key order differs"));
+        // A deviation does not forgive a misspelled path.
         assert!(
-            r.steps[2].lines[0].contains("maksudnya `body.data[*]`"),
+            r.steps[2].lines[0].contains("did you mean `body.data[*]`"),
             "{:?}",
             r.steps[2].lines
         );
@@ -6146,14 +7683,14 @@ steps:
         let yaml = r#"
 name: read/x
 steps:
-  - name: __templates beda urutan
+  - name: __templates in a different order
     request: { method: GET, path: /t }
     expect_same: [status, body, raw]
     listdir_order: [{ path: "body.docs[0].__templates", form: keys, source: "desk/form/meta.py:FormMeta.add_html_templates" }]
-  - name: tanpa listdir_order
+  - name: without listdir_order
     request: { method: GET, path: /t }
     expect_same: [body, raw]
-  - name: satu template hilang
+  - name: one template missing
     request: { method: GET, path: /hilang }
     expect_same: [body, raw]
     listdir_order: [{ path: "body.docs[0].__templates", form: keys, source: "desk/form/meta.py:FormMeta.add_html_templates" }]
@@ -6161,7 +7698,7 @@ steps:
     request: { method: GET, path: /s }
     expect_same: [body, raw]
     listdir_order: [{ path: "body.docs[0].script", form: js_templates, source: "core/doctype/page/page.py:Page.load_assets" }]
-  - name: bentuk salah tidak dimaafkan deviasi
+  - name: a wrong shape is not excused by a deviation
     request: { method: GET, path: /t }
     expect_same: [status]
     listdir_order: [{ path: "body.docs[0].name", form: keys, source: "desk/form/meta.py:FormMeta.add_html_templates" }]
@@ -6212,14 +7749,14 @@ steps:
             "{:#?}",
             r.steps
         );
-        assert!(r.steps[1].lines[0].contains("urutan key berbeda"));
+        assert!(r.steps[1].lines[0].contains("key order differs"));
         assert!(
             r.steps[2].lines.iter().any(|l| l.contains("audit_trail")),
             "{:?}",
             r.steps[2].lines
         );
         assert!(
-            r.steps[4].lines[0].contains("bukan objek"),
+            r.steps[4].lines[0].contains("not object"),
             "{:?}",
             r.steps[4].lines
         );
@@ -6247,13 +7784,13 @@ steps:
         assert!(r.failed());
     }
 
-    /// Desidetik Unix saat ini (`int(time.time() * 10)`).
+    /// The current Unix decisecond (`int(time.time() * 10)`).
     fn now_ds() -> i64 {
         let t = std::time::SystemTime::now();
         crate::normalize::ReqWindow::from_times(t, t).start_ds
     }
 
-    /// `frappe/model/naming.py: _get_timestamp_prefix` (tanpa `request_part`) untuk desidetik `ds`.
+    /// `frappe/model/naming.py: _get_timestamp_prefix` (without `request_part`) for the decisecond `ds`.
     fn ts_prefix(ds: i64) -> String {
         const B32HEX: &[u8; 32] = b"0123456789abcdefghijklmnopqrstuv";
         [10, 5, 0]
@@ -6262,14 +7799,15 @@ steps:
             .collect()
     }
 
-    /// Insert gagal (`frappe.client.insert`) yang mencetak nama hash hanya di teks exception, dengan bagian acak huruf
-    /// semua. Awalan: `None` = jam saat request ditangani (nama buatan request itu), `Some(p)` = awalan tetap.
+    /// A failed insert (`frappe.client.insert`) that prints the hash name only in the exception text, with a random
+    /// part made of letters only. Prefix: `None` = the time at which the request is handled (a name made by that
+    /// request), `Some(p)` = a fixed prefix.
     ///
-    /// Setiap request memakai bagian acak berikutnya dari `suffixes` (berputar), seperti
-    /// `frappe/model/naming.py:make_autoname` ("hash") yang mengacak ulang per dokumen. Bagian acak yang sama di dua
-    /// request berturut-turut membuat nama langkah 2 identik dengan nama langkah 1 bila keduanya jatuh di desidetik
-    /// yang sama di satu sisi saja, sehingga sisi itu memakai pemetaan langkah 1 dan sisi lain nama baru (flake G4-fix
-    /// isu terbuka 1, bukan perilaku oracle).
+    /// Every request uses the next random part from `suffixes` (in rotation), like
+    /// `frappe/model/naming.py:make_autoname` ("hash"), which draws again per document. The same random part in two
+    /// requests in a row makes the name of step 2 identical to the name of step 1 when both fall in the same decisecond
+    /// on one side only, so that side uses the mapping of step 1 and the other side a new name (flake G4-fix
+    /// open issue 1, not oracle behaviour).
     fn mandatory_named(prefix: Option<String>, suffixes: &'static [&'static str]) -> Respond {
         let calls = Arc::new(AtomicU64::new(0));
         std::sync::Arc::new(move |_: &str, _: &str| {
@@ -6287,18 +7825,18 @@ steps:
 name: write/harness/hash_text
 milestone: M3
 steps:
-  - name: insert gagal, nama hanya di teks
+  - name: insert fails, name only in the text
     request: { method: POST, path: /api/method/frappe.client.insert, json: { doc: { doctype: KT Validate } } }
     expect_same: [status, body.exception]
-  - name: insert gagal lagi
+  - name: insert fails again
     request: { method: POST, path: /api/method/frappe.client.insert, json: { doc: { doctype: KT Validate } } }
     expect_same: [status, body.exception]
 "#;
 
     #[tokio::test]
-    async fn window_request_bukti_awalan_waktu_nama_hash() {
-        // K29 (G5-INT-2): nama yang dibuat selama request (awalan = jam saat itu) dikenali walau bagian acaknya huruf
-        // semua di kedua sisi; `8e7d349` `write/validate/mandatory` langkah 8.
+    async fn request_window_is_evidence_for_hash_name_time_prefix() {
+        // K29 (G5-INT-2): a name made during the request (prefix = the time at that moment) is recognized even when its
+        // random part has only letters on both sides; `8e7d349` `write/validate/mandatory` step 8.
         let r = run_pair(
             mandatory_named(None, &["vcetbic", "qhnkdpa"]),
             mandatory_named(None, &["cksvobd", "tgmuelr"]),
@@ -6312,8 +7850,8 @@ steps:
             "{:?}",
             r.steps
         );
-        // Kontrol negatif: awalan huruf semua yang tetap, 200-3000 detik dari sekarang (bukan nama buatan request itu),
-        // tetap dibandingkan literal.
+        // Negative control: a fixed prefix of letters only, 200-3000 seconds from now (not a name made by that
+        // request), is still compared literally.
         let now = now_ds();
         let far = (2_000..30_000)
             .map(|d| ts_prefix(now + d))
@@ -6330,7 +7868,7 @@ steps:
     }
 
     #[tokio::test]
-    async fn send_mencatat_jendela_request() {
+    async fn send_records_request_window() {
         let handled = Arc::new(Mutex::new(Vec::new()));
         let h = handled.clone();
         let url = fake_server(std::sync::Arc::new(move |_: &str, _: &str| {
@@ -6353,10 +7891,10 @@ steps:
         assert!(w.start_ds <= at && at <= w.end_ds, "{w:?} {at}");
     }
 
-    /// H5: log Karat palsu (baris tracing JSON) ditulis server sisi B; skenario di bawah dan di atas gerbang.
+    /// H5: a fake Karat log (tracing JSON lines) written by the server of side B; scenarios below and above the gate.
     #[tokio::test]
-    async fn atribusi_log_d4_per_langkah_dan_gerbang() {
-        const D4: &str = r#"{"level":"ERROR","fields":{"message":"exception","error":"NotImplementedError: Karat M1: tiruan","path":"/api/method/d4"},"span":{"method":"GET","path":"/api/method/d4"}}"#;
+    async fn d4_log_attribution_per_step_and_gate() {
+        const D4: &str = r#"{"level":"ERROR","fields":{"message":"exception","error":"NotImplementedError: Karat M1: fake","path":"/api/method/d4"},"span":{"method":"GET","path":"/api/method/d4"}}"#;
         let dir = std::env::temp_dir().join(format!(
             "karat-runner-log-{}-{}",
             std::process::id(),
@@ -6381,13 +7919,14 @@ steps:
                     append(r#"{"level":"INFO","fields":{"message":"selesai"}}"#.to_owned());
                 }
                 if target.starts_with("/api/method/later") {
-                    // Efek asinkron (job after-commit): muncul setelah respons, ditangkap jeda akhir.
+                    // Asynchronous effect (after-commit job): appears after the response, caught by the pause at the
+                    // end.
                     let log = log.clone();
                     std::thread::spawn(move || {
                         std::thread::sleep(Duration::from_millis(50));
                         use std::io::Write;
                         let mut f = std::fs::OpenOptions::new().append(true).open(&log).unwrap();
-                        writeln!(f, "{}", D4.replace("tiruan", "lambat")).unwrap();
+                        writeln!(f, "{}", D4.replace("fake", "slow")).unwrap();
                     });
                 }
                 json_resp(200, r#"{"message":"ok"}"#, &[])
@@ -6395,7 +7934,7 @@ steps:
         };
         let yaml = |ms: &str| {
             format!(
-                "name: read/harness/log\nmilestone: {ms}\nsteps:\n  - name: bersih\n    request: {{ method: GET, path: /api/method/ok }}\n    expect_same: [status, body]\n  - name: stub\n    request: {{ method: GET, path: /api/method/d4 }}\n    expect_same: [status, body]\n  - name: lambat\n    request: {{ method: GET, path: /api/method/later }}\n    expect_same: [status, body]\n"
+                "name: read/harness/log\nmilestone: {ms}\nsteps:\n  - name: clean\n    request: {{ method: GET, path: /api/method/ok }}\n    expect_same: [status, body]\n  - name: stub\n    request: {{ method: GET, path: /api/method/d4 }}\n    expect_same: [status, body]\n  - name: slow\n    request: {{ method: GET, path: /api/method/later }}\n    expect_same: [status, body]\n"
             )
         };
         let run = |ms: &'static str, gate: Option<u32>| {
@@ -6421,7 +7960,7 @@ steps:
                 .1
             }
         };
-        // Bergerbang, gerbang M4: tegas.
+        // Gated, gate M4: strict.
         let r = run("M3", Some(4)).await;
         assert_eq!(
             statuses(&r),
@@ -6431,36 +7970,36 @@ steps:
         );
         assert!(
             r.steps[0].lines.is_empty(),
-            "baris sebelum skenario tidak ikut"
+            "lines from before the scenario are not included"
         );
         assert_eq!(r.steps[1].lines.len(), 1, "{:?}", r.steps[1].lines);
         assert_eq!(
             r.steps[1].lines[0],
-            "GAGAL D4-LOG: GET /api/method/d4: NotImplementedError: Karat M1: tiruan"
+            "FAILED D4-LOG: GET /api/method/d4: NotImplementedError: Karat M1: fake"
         );
         assert!(
-            r.steps[2].lines[0].starts_with("GAGAL D4-LOG [sesudah langkah]: ")
-                && r.steps[2].lines[0].ends_with("Karat M1: lambat"),
+            r.steps[2].lines[0].starts_with("FAILED D4-LOG [after steps]: ")
+                && r.steps[2].lines[0].ends_with("Karat M1: slow"),
             "{:?}",
             r.steps[2].lines
         );
-        // Di atas gerbang M4: hanya laporan.
+        // Above the gate M4: report only.
         let r = run("M5", Some(4)).await;
         assert_eq!(statuses(&r), [StepStatus::Pass; 3], "{:#?}", r.steps);
-        assert!(r.steps[1].lines[0].starts_with("D4-LOG (laporan): GET /api/method/d4"));
-        // Gerbang M3: laporan walau bergerbang.
+        assert!(r.steps[1].lines[0].starts_with("D4-LOG (report): GET /api/method/d4"));
+        // Gate M3: a report even though it is gated.
         let r = run("M3", Some(3)).await;
         assert_eq!(statuses(&r), [StepStatus::Pass; 3]);
         assert_eq!(crate::logattr::count_lines(&r.steps), 2);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// O4 (S3b, uji negatif atribusi H5): baris D-4 yang ditulis sisi Karat selama sisi oracle masih menjawab (oracle
-    /// ditahan 300 ms di langkah yang sama) tetap milik langkah itu, bukan langkah sesudahnya, karena batas langkah tetap
-    /// serial; laporan identik dengan mode berurutan. Runtime multi-thread supaya penahan server tiruan tidak menahan
-    /// sisi lain.
+    /// O4 (S3b, negative test of the H5 attribution): a D-4 line that the Karat side writes while the oracle side is
+    /// still answering (the oracle is held for 300 ms in the same step) still belongs to that step, not to the step
+    /// after it, because the step boundary stays serial; the report is identical to in-order mode. A multi-thread
+    /// runtime so that the hold in one fake server does not hold up the other side.
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-    async fn o4_atribusi_log_d4_saat_sisi_lain_lambat() {
+    async fn o4_d4_log_attribution_when_other_side_is_slow() {
         const D4: &str = r#"{"level":"ERROR","fields":{"message":"exception","error":"NotImplementedError: Karat M1: o4","path":"/api/method/stub"},"span":{"method":"GET","path":"/api/method/stub"}}"#;
         let dir = std::env::temp_dir().join(format!(
             "karat-runner-o4log-{}-{}",
@@ -6490,7 +8029,7 @@ steps:
             }
             json_resp(200, r#"{"message":"ok"}"#, &[])
         });
-        let yaml = "name: read/harness/o4log\nmilestone: M3\nsteps:\n  - name: bersih\n    request: { method: GET, path: /api/method/ok }\n    expect_same: [status, body]\n  - name: stub\n    request: { method: GET, path: /api/method/stub }\n    expect_same: [status, body]\n  - name: sesudah\n    request: { method: GET, path: /api/method/ok }\n    expect_same: [status, body]\n";
+        let yaml = "name: read/harness/o4log\nmilestone: M3\nsteps:\n  - name: clean\n    request: { method: GET, path: /api/method/ok }\n    expect_same: [status, body]\n  - name: stub\n    request: { method: GET, path: /api/method/stub }\n    expect_same: [status, body]\n  - name: after\n    request: { method: GET, path: /api/method/ok }\n    expect_same: [status, body]\n";
         let mut keys = Vec::new();
         for serial in [false, true] {
             let mut opts = test_opts(None, None);
@@ -6518,7 +8057,7 @@ steps:
             );
             assert_eq!(
                 r.steps[1].lines,
-                ["GAGAL D4-LOG: GET /api/method/stub: NotImplementedError: Karat M1: o4"]
+                ["FAILED D4-LOG: GET /api/method/stub: NotImplementedError: Karat M1: o4"]
             );
             assert!(r.steps[2].lines.is_empty(), "{:?}", r.steps[2].lines);
             keys.push(report_key(&r));
@@ -6527,19 +8066,21 @@ steps:
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// Karat tiruan O5 (K-M5-58) yang menulis log JSON seperti `karat serve`: `later` menulis baris D-4 500 ms sesudah
-    /// respons dari task terdaftar (pola after-response, dihitung `tasks`), `enqueue` menulis baris D-4 400 ms sesudah
-    /// respons dari "worker" (tidak dihitung `tasks`, terlihat di antrean `jobs`), `slow` menjawab sesudah 600 ms, dan
-    /// `ping` ber-header penanda menunggu `tasks` nol lalu menulis baris penanda (mode `barrier`: `None` = server tanpa
-    /// penanda, `Some(idle)` = nilai `idle` yang ditulis).
+    /// Fake Karat for O5 (K-M5-58) that writes a JSON log like `karat serve`: `later` writes a D-4 line 500 ms after
+    /// the response from a registered task (after-response pattern, counted in `tasks`), `enqueue` writes a D-4 line
+    /// 400 ms after the response from a "worker" (not counted in `tasks`, visible in the queue `jobs`), `slow` answers
+    /// after 600 ms, and `ping` with the marker header waits until `tasks` is zero and then writes the marker line
+    /// (mode `barrier`: `None` = a server without markers, `Some(idle)` = the `idle` value that is written).
     struct O5Karat {
         log: PathBuf,
         tasks: Arc<AtomicU64>,
         jobs: Arc<AtomicU64>,
         barrier: Option<bool>,
+        /// Number of first marker lines with a true `bus` (K-M6-111); after that it is false.
+        bus: AtomicU64,
     }
 
-    const O5_D4: &str = r#"{"level":"ERROR","fields":{"message":"exception","error":"NotImplementedError: Karat M1: NAMA","path":"/api/method/x"},"span":{"method":"GET","path":"/api/method/x"}}"#;
+    const O5_D4: &str = r#"{"level":"ERROR","fields":{"message":"exception","error":"NotImplementedError: Karat M1: NAME","path":"/api/method/x"},"span":{"method":"GET","path":"/api/method/x"}}"#;
 
     fn o5_append(log: &std::path::Path, line: &str) {
         use std::io::Write;
@@ -6556,12 +8097,12 @@ steps:
                     let (log, counter) = (me.log.clone(), counter.clone());
                     std::thread::spawn(move || {
                         std::thread::sleep(Duration::from_millis(ms));
-                        o5_append(&log, &O5_D4.replace("NAMA", name));
+                        o5_append(&log, &O5_D4.replace("NAME", name));
                         counter.fetch_sub(1, SeqCst);
                     });
                 };
                 if target.starts_with("/api/method/later") {
-                    late("lambat", 500, &me.tasks);
+                    late("slow", 500, &me.tasks);
                 } else if target.starts_with("/api/method/enqueue") {
                     late("job", 400, &me.jobs);
                 } else if target.starts_with("/api/method/slow") {
@@ -6581,7 +8122,10 @@ steps:
                     o5_append(
                         &me.log,
                         &format!(
-                            r#"{{"level":"INFO","fields":{{"message":"penghalang log","log_barrier":"{id}","idle":{want_idle},"pending":{}}},"target":"karat_http::log_barrier","span":{{"method":"GET","path":"/api/method/ping","name":"request"}}}}"#,
+                            r#"{{"level":"INFO","fields":{{"message":"log barrier","log_barrier":"{id}","idle":{want_idle},"bus":{},"pending":{}}},"target":"karat_http::log_barrier","span":{{"method":"GET","path":"/api/method/ping","name":"request"}}}}"#,
+                            me.bus
+                                .try_update(SeqCst, SeqCst, |n| n.checked_sub(1))
+                                .is_ok(),
                             u64::from(!want_idle)
                         ),
                     );
@@ -6591,7 +8135,7 @@ steps:
         }
     }
 
-    /// Dua skenario berurutan dengan satu `Runner` (oracle tiruan selalu 200) terhadap Karat tiruan `karat`.
+    /// Two scenarios in a row with one `Runner` (the fake oracle always answers 200) against the fake Karat `karat`.
     async fn o5_run(
         karat: RespondHead,
         opts: Options,
@@ -6637,8 +8181,8 @@ steps:
         dir
     }
 
-    const O5_SC1: &str = "name: read/harness/o5a\nmilestone: M3\nsteps:\n  - name: bersih\n    request: { method: GET, path: /api/method/ok }\n    expect_same: [status, body]\n  - name: pemicu\n    request: { method: GET, path: /api/method/PEMICU }\n    expect_same: [status, body]\n";
-    const O5_SC2: &str = "name: read/harness/o5b\nmilestone: M3\nsteps:\n  - name: lama\n    request: { method: GET, path: /api/method/slow }\n    expect_same: [status, body]\n  - name: bersih\n    request: { method: GET, path: /api/method/ok }\n    expect_same: [status, body]\n";
+    const O5_SC1: &str = "name: read/harness/o5a\nmilestone: M3\nsteps:\n  - name: clean\n    request: { method: GET, path: /api/method/ok }\n    expect_same: [status, body]\n  - name: trigger\n    request: { method: GET, path: /api/method/TRIGGER }\n    expect_same: [status, body]\n";
+    const O5_SC2: &str = "name: read/harness/o5b\nmilestone: M3\nsteps:\n  - name: long\n    request: { method: GET, path: /api/method/slow }\n    expect_same: [status, body]\n  - name: clean\n    request: { method: GET, path: /api/method/ok }\n    expect_same: [status, body]\n";
 
     fn o5_opts(log: &std::path::Path, barrier: bool, jobs: Arc<AtomicU64>) -> Options {
         let mut opts = test_opts(None, None);
@@ -6652,22 +8196,23 @@ steps:
         opts
     }
 
-    /// O5 uji negatif wajib (K-M5-58): baris D-4 yang ditulis terlambat sesudah respons terakhir skenario, oleh task
-    /// sesudah respons (500 ms) atau oleh worker (400 ms, terlihat di antrean job Karat), tetap teratribusi ke
-    /// skenario pemicunya dengan penghalang log; skenario berikutnya bersih. Tanpa penghalang (jeda `END_PAUSE` 200 ms)
-    /// baris yang sama salah teratribusi ke skenario berikutnya: bukti uji ini menangkap kelas galat yang dicegah O5.
+    /// O5 mandatory negative test (K-M5-58): a D-4 line that is written late, after the last response of the scenario,
+    /// by a task after the response (500 ms) or by a worker (400 ms, visible in the Karat job queue), is still
+    /// attributed to the scenario that triggered it with the log barrier; the next scenario is clean. Without the
+    /// barrier (the `END_PAUSE` pause of 200 ms) the same line is wrongly attributed to the next scenario: evidence
+    /// that this test catches the class of errors that O5 prevents.
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-    async fn o5_baris_d4_terlambat_milik_skenario_pemicu() {
-        for (trigger, name) in [("later", "lambat"), ("enqueue", "job")] {
-            let sc1 = O5_SC1.replace("PEMICU", trigger);
+    async fn o5_late_d4_line_belongs_to_triggering_scenario() {
+        for (trigger, name) in [("later", "slow"), ("enqueue", "job")] {
+            let sc1 = O5_SC1.replace("TRIGGER", trigger);
             let scenarios = [
                 ("read/harness/o5a", sc1.as_str()),
                 ("read/harness/o5b", O5_SC2),
             ];
             let want = format!(
-                "GAGAL D4-LOG [sesudah langkah]: GET /api/method/x: NotImplementedError: Karat M1: {name}"
+                "FAILED D4-LOG [after steps]: GET /api/method/x: NotImplementedError: Karat M1: {name}"
             );
-            // Dengan penghalang: milik langkah terakhir skenario pemicu.
+            // With the barrier: belongs to the last step of the triggering scenario.
             let dir = o5_log_dir("o5");
             let log = dir.join("karat-serve.log");
             let jobs = Arc::new(AtomicU64::new(0));
@@ -6676,6 +8221,7 @@ steps:
                 tasks: Arc::new(AtomicU64::new(0)),
                 jobs: jobs.clone(),
                 barrier: Some(true),
+                bus: AtomicU64::new(u64::MAX),
             };
             let (runner, reps) =
                 o5_run(karat.respond(), o5_opts(&log, true, jobs), &scenarios).await;
@@ -6702,7 +8248,8 @@ steps:
             assert_eq!(st.end_pause_seconds, 0.0, "{trigger}: {st:?}");
             std::fs::remove_dir_all(&dir).unwrap();
 
-            // Tanpa penghalang (jalan kembali END_PAUSE): skenario pemicu hijau palsu, baris pindah ke skenario 2.
+            // Without the barrier (the way back, END_PAUSE): the triggering scenario is falsely green, the line moves
+            // to scenario 2.
             let dir = o5_log_dir("o5pause");
             let log = dir.join("karat-serve.log");
             let jobs = Arc::new(AtomicU64::new(0));
@@ -6711,6 +8258,7 @@ steps:
                 tasks: Arc::new(AtomicU64::new(0)),
                 jobs: jobs.clone(),
                 barrier: Some(true),
+                bus: AtomicU64::new(u64::MAX),
             };
             let (runner, reps) =
                 o5_run(karat.respond(), o5_opts(&log, false, jobs), &scenarios).await;
@@ -6738,21 +8286,127 @@ steps:
         }
     }
 
-    /// O5 uji negatif wajib (K-M5-58): penanda yang tidak bisa dibuktikan menggagalkan skenario bergerbang dengan tegas
-    /// (langkah terakhir `GAGAL D4-LOG`, juga langkah DEV), lalu harness jatuh ke jeda `END_PAUSE`: server tanpa
-    /// penanda (`karat serve` tanpa `KARAT_LOG_BARRIER=1`), penanda `idle=false` (task Karat masih berjalan sesudah batas
-    /// tunggunya), dan request penanda yang gagal (server mati). Di atas gerbang atau gerbang < M4: hanya laporan.
+    /// K-M6-134: Karat's task after the response (500 ms) finishes before the final changes are read, not after.
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-    async fn o5_tanpa_penanda_gagal_tegas() {
-        let sc = O5_SC1.replace("PEMICU", "ok");
+    async fn dbdiff_waits_for_karat_tasks_after_response() {
+        let sc = "name: write/insert/x\nmilestone: M3\nsteps:\n  - name: a\n    \
+                  request: { method: GET, path: /api/method/later }\n    expect_same: [status, body]\n";
+        for (barrier, want) in [(true, 0), (false, 1)] {
+            let dir = o5_log_dir("web");
+            let log = dir.join("karat-serve.log");
+            let (tasks, jobs) = (Arc::new(AtomicU64::new(0)), Arc::new(AtomicU64::new(0)));
+            let karat = O5Karat {
+                log: log.clone(),
+                tasks: tasks.clone(),
+                jobs: jobs.clone(),
+                barrier: Some(true),
+                bus: AtomicU64::new(u64::MAX),
+            };
+            let mut opts = o5_opts(&log, barrier, jobs);
+            opts.db_diff = DbDiffPolicy::Auto;
+            let delta = delta_of([("KT-0003", "e2e-a"), ("KT-0003", "e2e-a")]);
+            // Tasks still running when the changes of the Karat side are read.
+            let seen = Arc::new(AtomicU64::new(u64::MAX));
+            let at = seen.clone();
+            opts.fake_delta = Some(Arc::new(move |i| {
+                if i == 1 {
+                    at.store(tasks.load(SeqCst), SeqCst);
+                }
+                delta(i)
+            }));
+            o5_run(karat.respond(), opts, &[("write/insert/x", sc)]).await;
+            assert_eq!(seen.load(SeqCst), want, "marker {barrier}");
+            std::fs::remove_dir_all(&dir).unwrap();
+        }
+    }
+
+    /// Fake Karat Redis for [`dbdiff::flush_karat_redis`]: `:1` for `EVAL` and `PUBLISH`.
+    async fn fake_karat_redis() -> String {
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = l.local_addr().unwrap().to_string();
+        tokio::spawn(async move {
+            use tokio::io::{AsyncReadExt, AsyncWriteExt};
+            while let Ok((mut s, _)) = l.accept().await {
+                tokio::spawn(async move {
+                    let mut got = Vec::new();
+                    let mut buf = [0u8; 1024];
+                    while let Ok(n @ 1..) = s.read(&mut buf).await {
+                        got.extend_from_slice(&buf[..n]);
+                        if got.ends_with(b"|*\r\n") || got.ends_with(b"}\r\n") {
+                            got.clear();
+                            s.write_all(b":1\r\n").await.unwrap();
+                        }
+                    }
+                });
+            }
+        });
+        addr
+    }
+
+    /// After a reset, the login is only sent after the marker proves that Karat has processed its invalidation message
+    /// (K-M6-111): `bus=false` in that marker means that the scenario is not run. Three markers per scenario: before
+    /// the reset (work after responses, K-M6-134), after the reset, and at the end of the scenario.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn reset_waits_for_karat_invalidation_bus() {
+        let redis = fake_karat_redis().await;
+        for (bus_ok, want) in [(u64::MAX, (3, 0)), (1, (3, 2))] {
+            let dir = o5_log_dir("o5reset");
+            let log = dir.join("karat-serve.log");
+            let jobs = Arc::new(AtomicU64::new(0));
+            let karat = O5Karat {
+                log: log.clone(),
+                tasks: Arc::new(AtomicU64::new(0)),
+                jobs: jobs.clone(),
+                barrier: Some(true),
+                bus: AtomicU64::new(bus_ok),
+            };
+            let mut opts = o5_opts(&log, true, jobs);
+            let mut setup = reset_setup(
+                &Arc::new(AtomicU64::new(0)),
+                &Arc::new(Mutex::new(Vec::new())),
+                Ok(()),
+            );
+            setup.sides[1].as_mut().unwrap().flush = CacheFlush::KaratRedis {
+                addr: redis.clone(),
+                db: "karat_m3s04".into(),
+            };
+            opts.reset = Some(setup);
+            let sc = O5_SC1
+                .replace("TRIGGER", "ok")
+                .replace("milestone: M3", "milestone: M3\nisolation: reset");
+            let (runner, reps) =
+                o5_run(karat.respond(), opts, &[("read/harness/o5a", sc.as_str())]).await;
+            let st = runner.harness_stats();
+            let counts = (st.log_barrier_count, st.log_barrier_failures);
+            assert_eq!(counts, want);
+            if bus_ok > 1 {
+                assert!(!reps[0].failed(), "{:#?}", reps[0].steps);
+            } else {
+                let e = reps[0].setup_error.clone().unwrap_or_default();
+                assert!(e.starts_with("reset karat: log barrier"), "{e}");
+                assert!(e.contains("(bus=false)"), "{e}");
+                assert!(reps[0].steps.is_empty(), "the scenario is not run");
+            }
+            std::fs::remove_dir_all(&dir).unwrap();
+        }
+    }
+
+    /// O5 mandatory negative test (K-M5-58): a marker that cannot be proven fails a gated scenario strictly (last step
+    /// `FAILED D4-LOG`, also a DEV step), and then the harness falls back to the `END_PAUSE` pause: a server without
+    /// markers (`karat serve` without `KARAT_LOG_BARRIER=1`), a marker with `idle=false` (Karat tasks are still running
+    /// after its wait limit), and a failed marker request (server down). Above the gate or with a gate < M4: report
+    /// only.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn o5_without_marker_fails_strictly() {
+        let sc = O5_SC1.replace("TRIGGER", "ok");
         for (barrier, why) in [
             (
                 None,
-                "baris penanda tidak ada di log Karat sesudah respons HTTP 200",
+                "marker line is not in the Karat log after HTTP response 200",
             ),
             (
                 Some(false),
-                "1 task Karat masih berjalan sesudah batas tunggu penanda (idle=false)",
+                "1 Karat tasks still running after the marker wait limit (idle=false)",
             ),
         ] {
             for (milestone, gate, strict) in [("M3", 4, true), ("M5", 4, false), ("M3", 3, false)] {
@@ -6764,6 +8418,7 @@ steps:
                     tasks: Arc::new(AtomicU64::new(0)),
                     jobs: jobs.clone(),
                     barrier,
+                    bus: AtomicU64::new(u64::MAX),
                 };
                 let mut opts = o5_opts(&log, true, jobs);
                 if let Some(k) = opts.karat_log.as_mut() {
@@ -6786,13 +8441,12 @@ steps:
                 );
                 assert_eq!(last.lines.len(), 1, "{ctx}");
                 let prefix = if strict {
-                    "GAGAL D4-LOG"
+                    "FAILED D4-LOG"
                 } else {
-                    "D4-LOG (laporan)"
+                    "D4-LOG (report)"
                 };
                 assert!(
-                    last.lines[0]
-                        .starts_with(&format!("{prefix} [sesudah langkah]: penghalang log o5-"))
+                    last.lines[0].starts_with(&format!("{prefix} [after steps]: log barrier o5-"))
                         && last.lines[0].contains(why)
                         && last.lines[0].ends_with("(O5, K-M5-58)"),
                     "{ctx}"
@@ -6814,7 +8468,7 @@ steps:
             scenario: serde_yaml_ng::from_str(dev).unwrap(),
             generated: false,
         };
-        // Langkah DEV (respons beda, dimaafkan) pun gagal tegas bila penanda tidak terbukti.
+        // A DEV step (different response, forgiven) also fails strictly when the marker is not proven.
         let dir = o5_log_dir("o5dev");
         let log = dir.join("karat-serve.log");
         let karat = O5Karat {
@@ -6822,6 +8476,7 @@ steps:
             tasks: Arc::new(AtomicU64::new(0)),
             jobs: Arc::new(AtomicU64::new(0)),
             barrier: None,
+            bus: AtomicU64::new(u64::MAX),
         };
         let ua = fake_server(fixed(200, r#"{"message":"beda"}"#, &[])).await;
         let ub = fake_server_head(karat.respond()).await;
@@ -6844,11 +8499,11 @@ steps:
             rep.steps[0]
                 .lines
                 .iter()
-                .any(|x| x.starts_with("GAGAL D4-LOG [sesudah langkah]: penghalang log o5-")),
+                .any(|x| x.starts_with("FAILED D4-LOG [after steps]: log barrier o5-")),
             "{:#?}",
             rep.steps
         );
-        // Request penanda yang gagal (Karat mati): pesan menyebut request penanda.
+        // Failed marker request (Karat down): the message mentions the marker request.
         let mut r = Runner::with_options(
             cfg("http://127.0.0.1:9"),
             o5_opts(&log, true, Arc::new(AtomicU64::new(0))),
@@ -6857,8 +8512,8 @@ steps:
         assert_eq!(rep.steps[0].status, StepStatus::Fail, "{:#?}", rep.steps);
         assert!(
             rep.steps[0].lines.iter().any(|x| x
-                .starts_with("GAGAL D4-LOG [sesudah langkah]: penghalang log o5-")
-                && x.contains("request penanda ke karat gagal")),
+                .starts_with("FAILED D4-LOG [after steps]: log barrier o5-")
+                && x.contains("marker request to karat failed")),
             "{:#?}",
             rep.steps
         );
@@ -6866,11 +8521,11 @@ steps:
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// H6 (acceptance 5.7): body sedalam 300 dan 1.100 tingkat di-capture dan dibandingkan (thread ber-stack
-    /// besar seperti `main.rs`); daun berbeda tetap gagal.
+    /// H6 (acceptance 5.7): bodies 300 and 1,100 levels deep are captured and compared (in a thread with a large
+    /// stack like `main.rs`); a different leaf still fails.
     #[test]
-    fn body_dalam_dicapture_dan_dibandingkan() {
-        crate::normalize::on_big_stack("uji-runner-h6", || {
+    fn deep_body_captured_and_compared() {
+        crate::normalize::on_big_stack("test-runner-h6", || {
             let rt = tokio::runtime::Builder::new_current_thread()
                 .enable_all()
                 .build()
@@ -6896,7 +8551,7 @@ steps:
                             }
                         })
                     };
-                    let yaml = "name: read/harness/deep\nmilestone: M3\nsteps:\n  - name: dalam\n    request: { method: GET, path: /api/method/deep }\n    expect_same: [status, body]\n    capture: { d: body.message.name }\n  - name: pakai capture\n    request: { method: GET, path: '/api/method/echo/${d}' }\n    expect_same: [status, body]\n";
+                    let yaml = "name: read/harness/deep\nmilestone: M3\nsteps:\n  - name: deep\n    request: { method: GET, path: /api/method/deep }\n    expect_same: [status, body]\n    capture: { d: body.message.name }\n  - name: use capture\n    request: { method: GET, path: '/api/method/echo/${d}' }\n    expect_same: [status, body]\n";
                     let r = run_pair(respond("x"), respond("x"), yaml, false).await;
                     assert_eq!(
                         statuses(&r),
@@ -6912,21 +8567,21 @@ steps:
                     let r = run_pair(respond("x"), respond("y"), yaml, false).await;
                     assert_eq!(statuses(&r)[0], StepStatus::Fail, "{n}: {:#?}", r.steps);
                 }
-                // Lebih dalam dari batas: dibandingkan sebagai string, dengan PERINGATAN.
+                // Deeper than the limit: compared as a string, with a WARNING.
                 let too = format!(
                     "{}1{}",
                     "[".repeat(crate::normalize::MAX_JSON_DEPTH + 5),
                     "]".repeat(crate::normalize::MAX_JSON_DEPTH + 5)
                 );
                 let body: &'static str = Box::leak(too.into_boxed_str());
-                let yaml = "name: read/harness/deep2\nmilestone: M3\nsteps:\n  - name: terlalu dalam\n    request: { method: GET, path: /api/method/deep }\n    expect_same: [status, body]\n";
+                let yaml = "name: read/harness/deep2\nmilestone: M3\nsteps:\n  - name: too deep\n    request: { method: GET, path: /api/method/deep }\n    expect_same: [status, body]\n";
                 let r = run_pair(fixed(200, body, &[]), fixed(200, body, &[]), yaml, false).await;
                 assert_eq!(statuses(&r), [StepStatus::Pass], "{:#?}", r.steps);
                 assert!(
                     r.steps[0]
                         .lines
                         .iter()
-                        .any(|l| l.starts_with("PERINGATAN oracle: body JSON gagal di-parse")),
+                        .any(|l| l.starts_with("WARNING oracle: JSON body failed to parse")),
                     "{:#?}",
                     r.steps[0].lines
                 );
@@ -6935,10 +8590,10 @@ steps:
         .unwrap();
     }
 
-    /// H7: HTTP-date header (`Last-Modified` berkas nginx) menjadi `<HTTPDATE>`; pergeserannya dibatasi
+    /// H7: an HTTP-date header (`Last-Modified` of an nginx file) becomes `<HTTPDATE>`; its drift is limited by
     /// `ts_tolerance`.
     #[tokio::test]
-    async fn httpdate_header_dengan_toleransi() {
+    async fn httpdate_header_with_tolerance() {
         let file = |lm: &'static str, etag: &'static str| -> Respond {
             Arc::new(move |_: &str, _: &str| {
                 (
@@ -6954,7 +8609,7 @@ steps:
         };
         let yaml = |tol: u64| {
             format!(
-                "name: read/harness/httpdate\nmilestone: M3\nts_tolerance: {tol}\nsteps:\n  - name: berkas\n    request: {{ method: GET, path: /files/a.txt }}\n    expect_same: [status, headers.last-modified, headers.etag, body]\n"
+                "name: read/harness/httpdate\nmilestone: M3\nts_tolerance: {tol}\nsteps:\n  - name: file\n    request: {{ method: GET, path: /files/a.txt }}\n    expect_same: [status, headers.last-modified, headers.etag, body]\n"
             )
         };
         let a = file("Fri, 11 Dec 2026 02:36:15 GMT", "\"6b1b6187-3\"");
@@ -6967,21 +8622,21 @@ steps:
             r.steps[0]
                 .lines
                 .iter()
-                .any(|l| l.contains("timestamp bergeser 24 detik (batas 10)")),
+                .any(|l| l.contains("timestamp shifted by 24 seconds (limit 10)")),
             "{:#?}",
             r.steps[0].lines
         );
-        // Ukuran berbeda di ETag: gagal walau mtime disamarkan.
+        // A different size in the ETag: fails even though the mtime is masked.
         let c = file("Fri, 11 Dec 2026 02:36:15 GMT", "\"6b1b6187-4\"");
         let r = run_pair(a, c, &yaml(300), false).await;
         assert_eq!(statuses(&r), [StepStatus::Fail], "{:#?}", r.steps);
     }
 
-    /// M5-D18 h: `tolerance: { headers.retry-after: 5 }` membuat 3600 vs 3599 (dan batas 3600 vs 3595) sama, tetapi
-    /// 3600 vs 60, 3600 vs 3594, dan nilai bukan angka tetap berbeda; tanpa `tolerance` 3600 vs 3599 gagal. Juga
-    /// berlaku pada self-check; nama header tidak peka huruf.
+    /// M5-D18 h: `tolerance: { headers.retry-after: 5 }` makes 3600 vs 3599 (and the limit 3600 vs 3595) equal, but
+    /// 3600 vs 60, 3600 vs 3594, and values that are not numbers are still different; without `tolerance` 3600 vs 3599
+    /// fails. Also applies in a self-check; the header name is case-insensitive.
     #[tokio::test]
-    async fn retry_after_dengan_toleransi() {
+    async fn retry_after_with_tolerance() {
         let limited = |ttl: &'static str| -> Respond {
             Arc::new(move |_: &str, _: &str| {
                 (
@@ -6996,7 +8651,7 @@ steps:
         };
         let yaml = |expect: &str, tolerance: &str| {
             format!(
-                "name: write/auth/rate\nmilestone: M5\nsteps:\n  - name: kuota habis\n    request: {{ method: POST, path: /api/method/frappe.www.login.send_login_link }}\n    expect_same: [status, body, {expect}]\n{tolerance}"
+                "name: write/auth/rate\nmilestone: M5\nsteps:\n  - name: quota exhausted\n    request: {{ method: POST, path: /api/method/frappe.www.login.send_login_link }}\n    expect_same: [status, body, {expect}]\n{tolerance}"
             )
         };
         let tol5 = "    tolerance: { headers.retry-after: 5 }\n";
@@ -7020,7 +8675,7 @@ steps:
             .await;
             assert_eq!(pass(&r), expect_pass, "{other}: {:#?}", r.steps);
         }
-        // Tanpa toleransi: 3599 berbeda (perilaku lama, tetap ketat).
+        // Without tolerance: 3599 is different (old behaviour, still strict).
         let r = run_pair(
             base.clone(),
             limited("3599"),
@@ -7037,7 +8692,7 @@ steps:
             "{:#?}",
             r.steps[0].lines
         );
-        // Nama header dalam toleransi tidak peka huruf (`headers.Retry-After`).
+        // The header name in the tolerance is case-insensitive (`headers.Retry-After`).
         let r = run_pair(
             base.clone(),
             limited("3598"),
@@ -7049,7 +8704,7 @@ steps:
         )
         .await;
         assert!(pass(&r), "{:#?}", r.steps);
-        // Self-check (kedua sisi server A lalu B berurutan) memakai aturan yang sama.
+        // A self-check (both sides, server A and then B in order) uses the same rule.
         let r = run_pair(
             base.clone(),
             limited("3599"),
@@ -7058,7 +8713,7 @@ steps:
         )
         .await;
         assert!(pass(&r), "{:#?}", r.steps);
-        // Header hanya di satu sisi: tetap berbeda.
+        // Header on one side only: still different.
         let none: Respond = Arc::new(|_: &str, _: &str| {
             (
                 429,
@@ -7071,7 +8726,7 @@ steps:
     }
 
     #[test]
-    fn toleransi_angka_per_daun() {
+    fn number_tolerance_per_leaf() {
         let path = ExpectPath::parse("body.n").unwrap();
         let doc = |v: Value| json!({ "body": { "n": v } });
         let aligned = |a: Value, b: Value, tol: u64| {
@@ -7082,16 +8737,16 @@ steps:
         assert!(aligned(json!(10), json!(12), 2));
         assert!(!aligned(json!(10), json!(13), 2));
         assert!(aligned(json!(1.5), json!(1.0), 1));
-        // Jenis berbeda (angka vs string) tidak disamakan.
+        // Different kinds (number vs string) are not made equal.
         assert!(!aligned(json!(10), json!("10"), 2));
         assert!(aligned(json!("-3"), json!("-1"), 2));
         assert!(!aligned(json!(" 3"), json!("3"), 2));
         assert!(!aligned(json!("inf"), json!("inf "), 2));
-        // Array per elemen; panjang berbeda dibiarkan.
+        // Arrays per element; a different length is left as it is.
         assert!(aligned(json!(["1", "2"]), json!(["2", "3"]), 1));
         assert!(!aligned(json!(["1", "2"]), json!(["1"]), 1));
         assert!(!aligned(json!({"x": 1}), json!({"x": 2}), 5));
-        // Path tidak ada di salah satu sisi: tidak ada yang berubah.
+        // The path does not exist on one of the sides: nothing changes.
         let (da, mut db) = (json!({ "body": {} }), doc(json!(1)));
         align_within_tolerance(&da, &mut db, &path, 5);
         assert_eq!(db, doc(json!(1)));
@@ -7109,12 +8764,13 @@ steps:
         }
     }
 
-    /// G2-fix-c: `redis_check` dengan sumber palsu di oracle vs Karat (serentak O4) dan self-check (rekaman per sisi).
+    /// G2-fix-c: `redis_check` with fake sources in oracle vs Karat (concurrent O4) and in a self-check (recording per
+    /// side).
     #[tokio::test]
-    async fn redis_check_selisih_per_sisi() {
+    async fn redis_check_difference_per_side() {
         use std::sync::atomic::{AtomicI64, Ordering};
-        // G2-fix-c (permintaan handoff-s09 bagian 3): jumlah elemen kunci `<db>|<key>` dibaca sebelum dan sesudah
-        // langkah per sisi; selisihnya yang dibandingkan, bukan isi absolut (sisi B mulai dari 40).
+        // G2-fix-c (request from handoff-s09 section 3): the number of elements of the key `<db>|<key>` is read before
+        // and after the step per side; the differences are compared, not the absolute content (side B starts at 40).
         const YAML: &str = r#"
 name: write/harness/rc
 milestone: M5
@@ -7129,7 +8785,7 @@ steps:
       - { key: "insert_queue_for_Error Log", delta: 1 }
       - { key: "rl:z", kind: zset }
 "#;
-        // `inc[side]` = tambahan list per request di sisi itu; `asked` = (sisi, perintah, kunci).
+        // `inc[side]` = list elements added per request on that side; `asked` = (side, command, key).
         let run = |inc: [i64; 2], self_check: bool, configured: bool| async move {
             let counts = Arc::new([AtomicI64::new(0), AtomicI64::new(40)]);
             let asked = Arc::new(std::sync::Mutex::new(Vec::<(usize, String, String)>::new()));
@@ -7178,7 +8834,7 @@ steps:
                 "{self_check}: {:#?}",
                 r.steps
             );
-            // Dua kali (sebelum, sesudah) per entri per sisi, hanya LLEN/ZCARD.
+            // Twice (before, after) per entry per side, only LLEN/ZCARD.
             assert_eq!(asked.len(), 12, "{asked:?}");
             assert!(asked.iter().all(|(_, c, _)| c == "LLEN" || c == "ZCARD"));
             assert!(
@@ -7190,7 +8846,7 @@ steps:
                 "LLEN".to_owned(),
                 "insert_queue_for_Error Log".to_owned()
             )));
-            // Sisi B tidak menulis antrean: `same` dan `delta: 1` sama-sama gagal, entri zset tetap sama.
+            // Side B does not write the queue: `same` and `delta: 1` both fail, the zset entry is still equal.
             let (r, _) = run([1, 0], self_check, true).await;
             assert_eq!(
                 statuses(&r),
@@ -7202,13 +8858,13 @@ steps:
             let b = if self_check { "oracle#2" } else { "karat" };
             assert!(
                 lines.contains(&format!(
-                    "redis_check `${{q}}` (LLEN): selisih oracle=1 {b}=0"
-                )) || lines.contains("redis_check `${q}` (LLEN): selisih oracle=1"),
+                    "redis_check `${{q}}` (LLEN): difference oracle=1 {b}=0"
+                )) || lines.contains("redis_check `${q}` (LLEN): difference oracle=1"),
                 "{lines}"
             );
-            assert!(lines.contains(", harap 1"), "{lines}");
+            assert!(lines.contains(", expected 1"), "{lines}");
             assert!(!lines.contains("rl:z"), "{lines}");
-            // Kedua sisi menulis dua: `same` lulus, `delta: 1` gagal.
+            // Both sides write two: `same` passes, `delta: 1` fails.
             let (r, _) = run([2, 2], self_check, true).await;
             assert_eq!(
                 statuses(&r),
@@ -7218,11 +8874,11 @@ steps:
             );
             let lines = r.steps[0].lines.join("\n");
             assert!(
-                lines.contains("selisih oracle=2") && lines.contains("=2, harap 1"),
+                lines.contains("difference oracle=2") && lines.contains("=2, expected 1"),
                 "{lines}"
             );
             assert_eq!(lines.matches("redis_check").count(), 1, "{lines}");
-            // Tanpa sumber Redis: gagal dengan pesan, bukan lulus diam-diam.
+            // Without a Redis source: fails with a message instead of passing silently.
             let (r, _) = run([1, 1], self_check, false).await;
             assert_eq!(
                 statuses(&r),
@@ -7234,7 +8890,7 @@ steps:
                 r.steps[0]
                     .lines
                     .iter()
-                    .any(|l| l.contains("tidak dikonfigurasi")),
+                    .any(|l| l.contains("not configured")),
                 "{:#?}",
                 r.steps
             );
@@ -7242,7 +8898,7 @@ steps:
     }
 
     #[test]
-    fn compare_redis_galat_baca_dilaporkan() {
+    fn compare_redis_read_error_is_reported() {
         use crate::scenario::{RedisCheck, RedisDelta, RedisKind};
         let c = RedisCheck {
             key: "k".into(),
@@ -7256,18 +8912,19 @@ steps:
         assert!(compare_redis(&c, [Ok(3), Ok(3)], l).is_empty());
         assert_eq!(
             compare_redis(&c, [Err("putus".into()), Ok(0)], l),
-            ["redis_check `k` (LLEN) di oracle: putus"]
+            ["redis_check `k` (LLEN) in oracle: putus"]
         );
         assert_eq!(
             redis_deltas(vec![Ok(5), Err("x".into())], vec![Ok(7), Ok(1)]),
-            [Ok(2), Err("sebelum langkah: x".to_owned())]
+            [Ok(2), Err("before step: x".to_owned())]
         );
     }
 
-    /// H2 (acceptance.md 7.4): `fs_check` dengan sumber palsu per sisi, path dari `capture`, sama/beda/hilang/galat,
-    /// dan self-check (keadaan direkam per sisi tepat setelah langkah sisinya).
+    /// H2 (acceptance.md 7.4): `fs_check` with a fake source per side, path from `capture`,
+    /// equal/different/missing/error, and a self-check (the state is recorded per side right after the step of that
+    /// side).
     #[tokio::test]
-    async fn fs_check_dengan_sumber_palsu() {
+    async fn fs_check_with_fake_source() {
         use crate::fsdiff::{FakeFs, FsSource};
         use std::sync::Mutex;
         const HA: &str = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
@@ -7292,7 +8949,8 @@ steps:
                 r#"{"message":{"file_url":"/private/files/e2e-x.txt"}}"#.to_owned(),
             )
         });
-        // `karat` = keadaan private/files/e2e-x.txt di sisi 1; sisi 0 selalu berisi HA. Path yang diminta dicatat.
+        // `karat` = state of private/files/e2e-x.txt on side 1; side 0 always contains HA. The requested paths are
+        // recorded.
         let run = |karat: Result<Option<&'static str>, &'static str>, self_check: bool| {
             let asked = Arc::new(Mutex::new(Vec::<(usize, String)>::new()));
             let log = asked.clone();
@@ -7358,23 +9016,24 @@ steps:
             r.steps[0]
                 .lines
                 .iter()
-                .any(|l| l
-                    == "fs[private/files/${disk}] di karat: diharapkan ada, didapat tidak ada"),
+                .any(|l| l == "fs[private/files/${disk}] in karat: expected present, got absent"),
             "{:#?}",
             r.steps[0].lines
         );
 
-        let (r, _) = run(Err("docker compose exec gagal"), false).await;
+        let (r, _) = run(Err("docker compose exec failed"), false).await;
         assert_eq!(statuses(&r), [StepStatus::Fail], "{:#?}", r.steps);
         assert!(
-            r.steps[0].lines.iter().any(
-                |l| l == "fs_check `private/files/${disk}` di karat: docker compose exec gagal"
-            ),
+            r.steps[0]
+                .lines
+                .iter()
+                .any(|l| l
+                    == "fs_check `private/files/${disk}` in karat: docker compose exec failed"),
             "{:#?}",
             r.steps[0].lines
         );
 
-        // Self-check: kedua sisi oracle, keadaan direkam per sisi; sama = lulus, beda = gagal.
+        // Self-check: both sides oracle, the state is recorded per side; equal = passes, different = fails.
         let (r, asked) = run(Ok(Some(HA)), true).await;
         assert_eq!(statuses(&r), [StepStatus::Pass], "{:#?}", r.steps);
         assert_eq!(
@@ -7386,26 +9045,27 @@ steps:
         assert_eq!(statuses(&r), [StepStatus::Fail], "{:#?}", r.steps);
     }
 
-    /// Gladi ulang G4 (R2 `20261220T004710Z`): skenario `activate_scheduler` ditunda bila tick scheduler oracle
-    /// (kelipatan 240 dtk Unix) kurang dari 30 dtk lagi atau belum 8 dtk berlalu; selain itu tanpa tunda.
+    /// Repeat of the G4 dress rehearsal (R2 `20261220T004710Z`): an `activate_scheduler` scenario is delayed when the
+    /// tick of the oracle's scheduler (a multiple of 240 Unix seconds) is less than 30 s away or less than 8 s ago;
+    /// otherwise no delay.
     #[test]
-    fn scheduler_tick_wait_menjauhi_tick() {
-        let base = 1_797_729_120.0; // 2026-12-20 01:12:00 UTC, kelipatan 240.
+    fn scheduler_tick_wait_stays_away_from_tick() {
+        let base = 1_797_729_120.0; // 2026-12-20 01:12:00 UTC, a multiple of 240.
         assert_eq!(base % 240.0, 0.0);
         let secs = |d: Option<Duration>| d.map(|d| (d.as_secs_f64() * 10.0).round() / 10.0);
-        // Tepat di batas tick dan sesaat sesudahnya: tunggu sampai 8 dtk sesudah tick.
+        // Exactly at the tick boundary and just after it: wait until 8 s after the tick.
         assert_eq!(secs(scheduler_tick_wait(base)), Some(8.0));
         assert_eq!(secs(scheduler_tick_wait(base + 3.0)), Some(5.0));
-        // Jendela aman: 8 dtk sesudah tick sampai 30 dtk sebelum tick berikut.
+        // Safe window: from 8 s after a tick until 30 s before the next tick.
         assert_eq!(scheduler_tick_wait(base + 8.0), None);
         assert_eq!(scheduler_tick_wait(base + 100.0), None);
         assert_eq!(scheduler_tick_wait(base + 210.0), None);
-        // Tick berikut < 30 dtk lagi: tunggu sampai 8 dtk sesudah tick berikut.
+        // Next tick < 30 s away: wait until 8 s after the next tick.
         assert_eq!(secs(scheduler_tick_wait(base + 215.0)), Some(33.0));
         assert_eq!(secs(scheduler_tick_wait(base + 239.5)), Some(8.5));
-        // R2: tick 01:08:00 UTC jatuh di jendela skenario; mulai 2 dtk sebelum tick kini ditunda.
+        // R2: the tick 01:08:00 UTC falls in the scenario's window; a start 2 s before the tick is now delayed.
         assert_eq!(secs(scheduler_tick_wait(base - 242.0)), Some(10.0));
-        // Tunda terpanjang 38 dtk.
+        // Longest delay 38 s.
         assert!((0..2400).all(|i| {
             scheduler_tick_wait(base + f64::from(i) / 10.0)
                 .is_none_or(|d| d <= SCHEDULER_TICK_BEFORE + SCHEDULER_TICK_AFTER)

@@ -1,14 +1,15 @@
-# frappe.client.get_value (frappe/client.py:get_value): fieldname teks/list/JSON (parse_json gagal -> [fieldname]),
-# as_dict 0 (satu field skalar, banyak field list), string JSON "title" (json.loads reportview gagal, DEV-23), filter dict/nama/tanpa
-# filter, tidak ada ({} atau tanpa message), Single (get_values_from_single: urutan baris tabSingles alfabetis,
-# cast), fieldname dict (frappe._dict ditolak pydantic get_list), field tak dikenal, child tanpa parent.
+# frappe.client.get_value (frappe/client.py:get_value): fieldname as text/list/JSON (parse_json fails -> [fieldname]),
+# as_dict 0 (one field gives a scalar, several fields a list), JSON string "title" (json.loads in reportview fails,
+# DEV-23), filters as dict/name/no filters, missing ({} or no message), Single (get_values_from_single: tabSingles rows
+# in alphabetical order, cast), fieldname as dict (frappe._dict rejected by pydantic in get_list), unknown field, child
+# without a parent.
 name: read/client/get_value
 as: Administrator
 milestone: M2
 headers:
   Accept: application/json
 steps:
-  - name: fieldname teks filter nama
+  - name: fieldname text, name filter
     request: { method: GET, path: /api/method/frappe.client.get_value, query: { doctype: KT Simple, fieldname: title, filters: kt-m2-002 } }
     expect_same: [status, raw]
 
@@ -16,32 +17,32 @@ steps:
     request: { method: GET, path: /api/method/frappe.client.get_value, query: { doctype: KT Simple, fieldname: '["title","qty","rate"]', filters: '{"name":"kt-m2-005"}' } }
     expect_same: [status, raw]
 
-  - name: as_dict 0 satu field
+  - name: as_dict 0 one field
     request: { method: GET, path: /api/method/frappe.client.get_value, query: { doctype: KT Simple, fieldname: qty, filters: kt-m2-007, as_dict: "0" } }
     expect_same: [status, raw]
 
-  - name: as_dict 0 banyak field
+  - name: as_dict 0 many fields
     request: { method: GET, path: /api/method/frappe.client.get_value, query: { doctype: KT Simple, fieldname: '["qty","status"]', filters: kt-m2-007, as_dict: "0" } }
     expect_same: [status, raw]
 
-  - name: fieldname string JSON gagal json.loads reportview
+  - name: fieldname JSON string fails reportview json.loads
     request: { method: GET, path: /api/method/frappe.client.get_value, query: { doctype: KT Simple, fieldname: '"title"', filters: kt-m2-007, as_dict: "0" } }
     expect_same: [error_shape, body]
     deviation: DEV-23
 
-  - name: tidak ada as_dict
+  - name: no match as_dict
     request: { method: GET, path: /api/method/frappe.client.get_value, query: { doctype: KT Simple, fieldname: title, filters: nope } }
     expect_same: [status, raw]
 
-  - name: tidak ada as_dict 0 tanpa message
+  - name: no match as_dict 0 without message
     request: { method: GET, path: /api/method/frappe.client.get_value, query: { doctype: KT Simple, fieldname: name, filters: nope, as_dict: "0" } }
     expect_same: [status, raw]
 
-  - name: tanpa filter
+  - name: without filters
     request: { method: GET, path: /api/method/frappe.client.get_value, query: { doctype: KT Parent, fieldname: '["name","title"]' } }
     expect_same: [status, raw]
 
-  - name: Single urutan alfabetis
+  - name: Single in alphabetical order
     request: { method: GET, path: /api/method/frappe.client.get_value, query: { doctype: KT Single, fieldname: '["max_items","rate","enabled","company_name"]' } }
     expect_same: [status, raw]
 
@@ -57,18 +58,18 @@ steps:
     request: { method: GET, path: /api/method/frappe.client.get_value, query: { doctype: KT Simple, fieldname: '{"a":1}' } }
     expect_same: [status, body, raw]
 
-  - name: field tak dikenal
+  - name: unknown field
     request: { method: GET, path: /api/method/frappe.client.get_value, query: { doctype: KT Simple, fieldname: nope, filters: kt-m2-001 } }
     expect_same: [status, body, raw]
 
-  - name: filter angka tetap nama
+  - name: number filter stays a name
     request: { method: GET, path: /api/method/frappe.client.get_value, query: { doctype: KT Simple, fieldname: name, filters: '123' } }
     expect_same: [status, raw]
 
-  - name: child dengan parent
+  - name: child with parent
     request: { method: GET, path: /api/method/frappe.client.get_value, query: { doctype: KT Child, parent: KT Parent, fieldname: '["item","qty"]', filters: '{"parent":"KTP-00006","idx":2}' } }
     expect_same: [status, raw]
 
-  - name: fieldname angka ditolak pydantic
+  - name: fieldname number rejected by pydantic
     request: { method: QUERY, path: /api/method/frappe.client.get_value, json: { doctype: KT Simple, fieldname: 5 } }
     expect_same: [status, body, raw]

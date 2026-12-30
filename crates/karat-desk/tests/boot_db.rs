@@ -1,16 +1,16 @@
-//! Boot Desk dari DB nyata (FR-DESK-2, FR-DESK-6, docs/m1/boot.md, docs/m4/boot.md): urutan key boot segar oracle,
-//! isi `user` yang dibaca router dan form Desk (J5, J6), cabang `last_known_versions` (gaps C6), navigasi per user
-//! dibanding korpus boot oracle v4 (`tests/data/boot-nav_*.json`), guard rekaman S-BOOT-14/16/22 per key, dan cache
-//! `bootinfo` di Redis Karat (S13; urutan key varian cache, Redis tidak terjangkau).
+//! Desk boot from a real DB (FR-DESK-2, FR-DESK-6, docs/m1/boot.md, docs/m4/boot.md): key order of a fresh oracle
+//! boot, the `user` content that the Desk router and forms read (J5, J6), the `last_known_versions` branch (gaps
+//! C6), per-user navigation compared with the oracle boot corpus v4 (`tests/data/boot-nav_*.json`), `__messages`,
+//! and the `bootinfo` cache in Karat's Redis (S13; key order of the cached variant, Redis unreachable).
 //!
-//! Butuh DB pribadi berisi snapshot dan `var/apps` + `var/assets` (`make karat-env`), bukan `karat_dev`:
+//! Needs a private DB with the snapshot and `var/apps` + `var/assets` (`make karat-env`), not `karat_dev`:
 //!
 //! ```text
 //! KARAT_DB=karat_s5 KARAT_SITES_DIR=var/sites-s5 scripts/karat-env.sh
 //! KARAT_TEST_SITES=$PWD/var/sites-s5 cargo test -p karat-desk --test boot_db
 //! ```
 //!
-//! Semua tulisan terjadi di transaksi uji yang di-rollback. Tanpa `KARAT_TEST_SITES` uji dilewati.
+//! All writes happen in test transactions that are rolled back. Without `KARAT_TEST_SITES` the tests are skipped.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -23,7 +23,7 @@ use std::sync::Arc;
 
 const SITE: &str = "karat.localhost";
 
-/// Key boot segar oracle v16.63.1 untuk Administrator (rekaman boot.md Lampiran B), urutan sisip.
+/// Keys of a fresh v16.63.1 oracle boot for Administrator (recorded in boot.md Appendix B), in insertion order.
 const ORACLE_KEYS: [&str; 90] = [
     "user",
     "sitename",
@@ -121,12 +121,12 @@ fn repo_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
-/// Cache `bootinfo` (Redis Karat, `boot::BOOTINFO` per user) dipakai bersama semua tes di biner ini yang berjalan
-/// paralel. Tes yang menghapus entri user lalu memanggil `sessions_get` bisa membaca bootinfo yang baru saja ditulis tes
-/// lain untuk user yang sama dari keadaan DB-nya sendiri (run penutupan S18b `20261213T035846Z`:
-/// `home_page_page_dan_desktop` mendapat `home_page` "desktop" milik `boot_administrator_seperti_oracle` sesudah
-/// UPDATE `desktop:home_page` di transaksinya). Tes yang memakai `sessions_get` memegang kunci ini (pola `SERIAL`
-/// `pool_db.rs`, `auth_db.rs`).
+/// The `bootinfo` cache (Karat's Redis, `boot::BOOTINFO` per user) is shared by all tests in this binary, which run
+/// in parallel. A test that deletes a user's entry and then calls `sessions_get` can read a bootinfo that another
+/// test has just written for the same user from its own DB state (S18b closing run `20261213T035846Z`:
+/// `home_page_page_and_desktop` got the `home_page` "desktop" of `administrator_boot_like_oracle` after the
+/// UPDATE of `desktop:home_page` in its transaction). Tests that use `sessions_get` hold this lock (the `SERIAL`
+/// pattern of `pool_db.rs`, `auth_db.rs`).
 static BOOT_SERIAL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 async fn ctx() -> Option<Ctx> {
@@ -139,7 +139,7 @@ async fn ctx_as(user: &str) -> Option<Ctx> {
     if !root.join("var/apps/frappe/frappe/modules.txt").exists()
         || !root.join("var/assets/assets.json").exists()
     {
-        eprintln!("var/apps atau var/assets tidak ada, dilewati");
+        eprintln!("var/apps or var/assets does not exist, skipped");
         return None;
     }
     let sites = karat_db::Sites::new(PathBuf::from(sites));
@@ -154,20 +154,21 @@ async fn ctx_as(user: &str) -> Option<Ctx> {
         ss,
     );
     ctx.set_user(user, Some("System User".into()));
-    // Form meta (`__kanban_column_fields`, `masked_fields`) lewat `PermBridge`, dipasang pipeline di produksi.
+    // Meta forms (`__kanban_column_fields`, `masked_fields`) go through `PermBridge`, which the pipeline sets in
+    // production.
     ctx.ext
         .insert(Arc::new(karat_perm::Bridge) as Arc<dyn karat_http::PermBridge>);
     ctx.ext.insert(Arc::new(ServerPaths {
         apps: AppFiles::new(root.join("var/apps")),
-        assets: root.join("var/assets"),
+        assets: root.join("var/assets").into(),
         sites: PathBuf::new(),
     }));
-    // M5 S10: boot membaca `is_job_enqueued` (legacy_gravatar_cleanup) dari antrean job site; antrean uji Inline.
+    // M5 S10: boot reads `is_job_enqueued` (legacy_gravatar_cleanup) from the site's job queue; Inline test queue.
     karat_jobs::testing::install(&mut ctx, &karat_http::Registry::default());
     Some(ctx)
 }
 
-/// Korpus navigasi boot oracle v4 per user (`tests/data/boot-nav-record.sh`).
+/// Navigation corpus of the oracle v4 boot per user (`tests/data/boot-nav-record.sh`).
 fn nav_corpus(file: &str) -> Json {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("tests/data")
@@ -176,7 +177,7 @@ fn nav_corpus(file: &str) -> Json {
     serde_json::from_str(&text).unwrap()
 }
 
-/// Selisih pertama dua nilai JSON, termasuk urutan key objek (boot dikirim apa adanya).
+/// The first difference between two JSON values, including object key order (boot is sent as is).
 fn first_diff(path: &str, a: &Json, b: &Json) -> Option<String> {
     match (a, b) {
         (Json::Object(x), Json::Object(y)) => {
@@ -190,7 +191,7 @@ fn first_diff(path: &str, a: &Json, b: &Json) -> Option<String> {
         }
         (Json::Array(x), Json::Array(y)) => {
             if x.len() != y.len() {
-                return Some(format!("{path}: panjang {} != {}", x.len(), y.len()));
+                return Some(format!("{path}: length {} != {}", x.len(), y.len()));
             }
             x.iter()
                 .zip(y)
@@ -212,19 +213,19 @@ fn strs(v: &Json) -> Vec<&str> {
 }
 
 #[tokio::test]
-async fn boot_administrator_seperti_oracle() {
+async fn administrator_boot_like_oracle() {
     let _serial = BOOT_SERIAL.lock().await;
     let Some(mut ctx) = ctx().await else {
-        eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+        eprintln!("KARAT_TEST_SITES is not set, skipped");
         return;
     };
-    // Cache bootinfo Redis (S13) dari run sebelumnya dibuang: boot pertama harus segar.
+    // The Redis bootinfo cache (S13) of an earlier run is dropped: the first boot must be fresh.
     ctx.site
         .cache
         .hdel(boot::BOOTINFO, &["Administrator"])
         .await
         .unwrap();
-    // Snapshot: last_known_versions NULL -> boot menulisnya (C6); diulang dari keadaan itu.
+    // Snapshot: last_known_versions NULL -> boot writes it (C6); start again from that state.
     karat_db::execute(
         &mut ctx.db,
         "UPDATE `tabUser` SET `last_known_versions` = NULL WHERE `name` = 'Administrator'",
@@ -248,7 +249,7 @@ async fn boot_administrator_seperti_oracle() {
         .await
         .unwrap()[0]["n"]
         .clone();
-    // J6: Administrator memegang semua tabRole; roles kosong membuat form baru tidak tampil.
+    // J6: Administrator holds every tabRole; with empty roles a new form does not show.
     assert_eq!(
         Value::Int(user["roles"].as_array().unwrap().len() as i64),
         n_roles
@@ -267,10 +268,10 @@ async fn boot_administrator_seperti_oracle() {
     ] {
         assert!(strs(&user[key]).contains(&"KT Simple"), "{key}");
     }
-    // Fixture v3 (M3-D16): KT Validate dan KT Ref Doc juga submittable; fixture v4 (G1) menambah KT Attach, KT Sub
-    // Hash, dan KT Sub NoSubmit (boot oracle v4 Administrator); fixture v5 (G1 M5) menambah KT Queued Submit
-    // (submittable, `queue_in_background`). `load_user` memakai `list(set(...))`, jadi urutan oracle mengikuti hash
-    // set Python per proses; yang dibandingkan isinya.
+    // Fixture v3 (M3-D16): KT Validate and KT Ref Doc are submittable too; fixture v4 (G1) adds KT Attach, KT Sub
+    // Hash, and KT Sub NoSubmit (oracle boot v4 of Administrator); fixture v5 (G1 M5) adds KT Queued Submit
+    // (submittable, `queue_in_background`). `load_user` uses `list(set(...))`, so the oracle's order follows Python's
+    // per-process set hash; the content is compared.
     let mut can_submit = strs(&user["can_submit"]);
     can_submit.sort_unstable();
     assert_eq!(
@@ -294,12 +295,12 @@ async fn boot_administrator_seperti_oracle() {
     ] {
         assert!(!strs(&user[key]).contains(&"KT Child"), "{key}");
     }
-    // KT Single: single dengan create jatuh ke cabang write (boot.md §2.6).
+    // KT Single: a single with create falls into the write branch (boot.md §2.6).
     assert!(strs(&user["can_write"]).contains(&"KT Single"));
     assert!(!strs(&user["can_create"]).contains(&"KT Single"));
     assert_eq!(user["user_permissions"], serde_json::json!({}));
     assert_eq!(user["impersonated_by"], Json::Null);
-    // J2: dua sumber setup_complete.
+    // J2: the two sources of setup_complete.
     assert_eq!(b["sysdefaults"]["setup_complete"], Json::Bool(true));
     assert_eq!(user["defaults"]["setup_complete"], Json::String("0".into()));
     assert_eq!(b["setup_complete"], Json::Bool(true));
@@ -307,13 +308,13 @@ async fn boot_administrator_seperti_oracle() {
     assert_eq!(b["active_domains"], serde_json::json!([""]));
     assert_eq!(b["change_log"], serde_json::json!([]));
     assert_eq!(b["sitename"], Json::String(SITE.into()));
-    // docs: Print Settings, meta Page + Has Role, Country default, Currency aktif.
+    // docs: Print Settings, meta Page + Has Role, default Country, enabled Currency.
     let docs = b["docs"].as_array().unwrap();
     assert_eq!(docs[0]["doctype"], Json::String(":Print Settings".into()));
     assert_eq!(docs[1]["name"], Json::String("Page".into()));
     assert_eq!(docs[2]["name"], Json::String("Has Role".into()));
 
-    // C6: last_known_versions ditulis json.dumps(get_versions()) di transaksi request (tanpa commit di sini).
+    // C6: last_known_versions is written as json.dumps(get_versions()) in the request transaction (no commit here).
     let lkv = karat_db::sql(
         &mut ctx.db,
         "SELECT `last_known_versions` FROM `tabUser` WHERE `name` = 'Administrator'",
@@ -323,15 +324,15 @@ async fn boot_administrator_seperti_oracle() {
     .unwrap()[0]["last_known_versions"]
         .clone();
     let Value::Str(lkv) = lkv else {
-        panic!("last_known_versions tidak ditulis: {lkv:?}")
+        panic!("last_known_versions was not written: {lkv:?}")
     };
     assert!(
         lkv.starts_with(r#"{"frappe": {"title": "Frappe Framework", "description": "#),
         "{lkv}"
     );
     assert!(lkv.contains(r#""branch": "", "color": null, "logo": "/assets/frappe/images/frappe-framework-logo.svg", "version": "16.63.1"}"#));
-    // Boot kedua dari cache bootinfo (sessions.py:get, infra.md 2.4): urutan key sama dengan boot segar kecuali
-    // `change_log` diganti `from_cache`; di `user` ada `recent` ("null") sebelum key hook.
+    // Second boot, from the bootinfo cache (sessions.py:get, infra.md 2.4): the key order equals a fresh boot except
+    // that `change_log` is replaced by `from_cache`; in `user` there is `recent` ("null") before the hook keys.
     let b2 = boot::sessions_get(&mut ctx).await.unwrap();
     let keys2: Vec<&str> = b2.as_object().unwrap().keys().map(String::as_str).collect();
     let expected2: Vec<&str> = expected
@@ -348,7 +349,7 @@ async fn boot_administrator_seperti_oracle() {
     u1.insert(n - 2, "recent".into());
     assert_eq!(user_keys(&b2), u1);
     assert_eq!(b2["metadata_version"], b["metadata_version"]);
-    // Bagian get_bootinfo identik dengan boot segar; key lain dihitung ulang.
+    // The get_bootinfo part is identical to a fresh boot; the other keys are computed again.
     for k in &expected {
         if !matches!(*k, "change_log" | "user") {
             assert_eq!(b2[k], b[k], "{k}");
@@ -362,10 +363,10 @@ async fn boot_administrator_seperti_oracle() {
     ctx.db.rollback_and_chain().await.unwrap();
 }
 
-/// `sessions.py:get` dengan Redis tidak terjangkau: boot selalu segar, `messages` berisi pesan Redis sebelum
-/// `change_log`, dan `metadata_version` baru setiap boot (get/set ditelan).
+/// `sessions.py:get` with Redis unreachable: boot is always fresh, `messages` holds the Redis message before
+/// `change_log`, and `metadata_version` is new on every boot (get/set are swallowed).
 #[tokio::test]
-async fn boot_redis_tidak_terjangkau() {
+async fn boot_with_redis_unreachable() {
     let _serial = BOOT_SERIAL.lock().await;
     let Some(ctx0) = ctx().await else {
         return;
@@ -390,16 +391,17 @@ async fn boot_redis_tidak_terjangkau() {
         ss,
     );
     ctx.set_user("Administrator", Some("System User".into()));
-    // Form meta (`__kanban_column_fields`, `masked_fields`) lewat `PermBridge`, dipasang pipeline di produksi.
+    // Meta forms (`__kanban_column_fields`, `masked_fields`) go through `PermBridge`, which the pipeline sets in
+    // production.
     ctx.ext
         .insert(Arc::new(karat_perm::Bridge) as Arc<dyn karat_http::PermBridge>);
     let root = repo_root();
     ctx.ext.insert(Arc::new(ServerPaths {
         apps: AppFiles::new(root.join("var/apps")),
-        assets: root.join("var/assets"),
+        assets: root.join("var/assets").into(),
         sites: PathBuf::new(),
     }));
-    // M5 S10: antrean uji Inline untuk `is_job_enqueued` boot (antrean job bukan cache: tetap terpasang).
+    // M5 S10: Inline test queue for boot's `is_job_enqueued` (the job queue is not a cache: it stays set).
     karat_jobs::testing::install(&mut ctx, &karat_http::Registry::default());
     let b = boot::sessions_get(&mut ctx).await.unwrap();
     let keys: Vec<&str> = b.as_object().unwrap().keys().map(String::as_str).collect();
@@ -413,11 +415,12 @@ async fn boot_redis_tidak_terjangkau() {
     ctx.db.rollback_and_chain().await.unwrap();
 }
 
-/// Boot `/desk` setiap user korpus v4 (Administrator, user_limited, user_perm, user_perm2): urutan key sama dengan
-/// boot segar Administrator, dan key navigasi `load_desktop_data` + `code_only_module_heirs` sama persis dengan boot
-/// oracle (M4-D6: S-BOOT-01..13 tidak lagi direkam). Pencacah memastikan tidak ada user yang terlewat.
+/// Boot of `/desk` for every user of corpus v4 (Administrator, user_limited, user_perm, user_perm2): the key order
+/// equals a fresh Administrator boot, and the navigation keys `load_desktop_data` + `code_only_module_heirs` are
+/// exactly those of the oracle boot (M4-D6: S-BOOT-01..13 are no longer recorded). A counter makes sure that no
+/// user is left out.
 #[tokio::test]
-async fn boot_navigasi_per_user_seperti_oracle() {
+async fn boot_navigation_per_user_like_oracle() {
     let _serial = BOOT_SERIAL.lock().await;
     const USERS: [(&str, &str); 4] = [
         ("administrator", "Administrator"),
@@ -428,7 +431,7 @@ async fn boot_navigasi_per_user_seperti_oracle() {
     let mut compared = 0;
     for (file, user) in USERS {
         let Some(mut ctx) = ctx_as(user).await else {
-            eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+            eprintln!("KARAT_TEST_SITES is not set, skipped");
             return;
         };
         ctx.site.cache.hdel(boot::BOOTINFO, &[user]).await.unwrap();
@@ -456,130 +459,172 @@ async fn boot_navigasi_per_user_seperti_oracle() {
     assert_eq!(compared, USERS.len());
 }
 
-/// Sidik jari setiap bagian `boot-guard.sql` dan sha256 source sama dengan rekaman untuk DB snapshot, dan nilai
-/// rekaman dilayani untuk keadaan itu.
+/// `boot.py:load_print_css` follows the Print Style, and `templates/styles/standard.css` comes from the last
+/// installed app that has it (G1A-3, docs/m6/review-g1.md; `utils/jinja.py:_get_jloader`).
 #[tokio::test]
-async fn guard_snapshot_cocok_dengan_db_snapshot() {
+async fn print_css_is_computed() {
+    let _serial = BOOT_SERIAL.lock().await;
     let Some(mut ctx) = ctx().await else {
         return;
     };
-    let snap = boot::snapshot::snapshot().unwrap();
-    for g in &boot::snapshot::GUARDS {
-        let fp = boot::snapshot::guard_fingerprint(&mut ctx, g.key)
-            .await
-            .unwrap();
-        assert_eq!(Some(fp.as_str()), snap.guards[g.key].as_str(), "{}", g.key);
-        let v = boot::snapshot::recorded(&mut ctx, g.key, &snap.versions, "en")
-            .await
-            .unwrap();
-        assert_eq!(v, snap.keys[g.key], "{}", g.key);
-    }
-}
-
-/// Guard per key tidak bergantung user, dan masing-masing hanya menjaga keadaan yang dibaca key itu (M4-D6,
-/// boot.md 7.4).
-#[tokio::test]
-async fn guard_menolak_keadaan_db_lain() {
-    let Some(mut ctx) = ctx_as("user_limited@example.com").await else {
-        return;
-    };
-    let versions = serde_json::json!({"frappe": "16.63.1", "karat_fixtures": "0.0.1"});
-    let d4 = |r: karat_core::FrappeResult<Json>| {
-        let err = r.unwrap_err();
-        assert_eq!(err.exc, ExcType::NotImplementedError);
-        assert_eq!(err.http_status_code(), 501);
-    };
-    // User selain Administrator: lolos.
-    for g in &boot::snapshot::GUARDS {
-        boot::snapshot::recorded(&mut ctx, g.key, &versions, "en")
-            .await
-            .unwrap();
-    }
-    // Bahasa lain: hanya `__messages`.
-    d4(boot::snapshot::recorded(&mut ctx, "__messages", &versions, "id").await);
-    boot::snapshot::recorded(&mut ctx, "print_css", &versions, "id")
-        .await
-        .unwrap();
-    // Versi app lain: semua key.
-    let other = serde_json::json!({"frappe": "16.64.0", "karat_fixtures": "0.0.1"});
-    for g in &boot::snapshot::GUARDS {
-        d4(boot::snapshot::recorded(&mut ctx, g.key, &other, "en").await);
-    }
-    // CSS Print Style berubah: hanya `print_css`.
+    let dir = std::env::temp_dir().join(format!("karat-boot-css-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let path = dir.join("app_css/app_css/templates/styles/standard.css");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, ".app { font: {{ font }} }").unwrap();
+    ctx.ext.insert(Arc::new(ServerPaths {
+        apps: karat_http::layered_apps(dir.clone(), Vec::new()),
+        assets: repo_root().join("var/assets").into(),
+        sites: PathBuf::new(),
+    }));
+    karat_db::globals::prime_installed_apps(&ctx.site, vec!["frappe".into()]);
     karat_db::execute(
         &mut ctx.db,
-        "UPDATE `tabPrint Style` SET `css` = CONCAT(COALESCE(`css`, ''), ' ') WHERE `name` = 'Redesign'",
+        "UPDATE `tabPrint Style` SET `css` = '.uji {}' WHERE `name` = 'Redesign'",
         &[],
     )
     .await
     .unwrap();
-    d4(boot::snapshot::recorded(&mut ctx, "print_css", &versions, "en").await);
-    boot::snapshot::recorded(&mut ctx, "__messages", &versions, "en")
+    let user = ["Administrator"];
+    ctx.site.cache.hdel(boot::BOOTINFO, &user).await.unwrap();
+    let boot = boot::sessions_get(&mut ctx).await;
+    ctx.site.cache.hdel(boot::BOOTINFO, &user).await.unwrap();
+    let boot = boot.unwrap();
+    let css = boot["print_css"].as_str().unwrap();
+    assert!(
+        css.starts_with("@media screen {") && css.ends_with("\n.uji {}"),
+        "{css}"
+    );
+    karat_db::globals::prime_installed_apps(&ctx.site, vec!["frappe".into(), "app_css".into()]);
+    let env = karat_desk::www::env::WwwEnv::for_ctx(&mut ctx)
         .await
         .unwrap();
-    // DocType berpindah modul tidak lagi menyentuh rekaman (navigasi dihitung nyata).
-    karat_db::execute(
-        &mut ctx.db,
-        "UPDATE `tabDocType` SET `module` = 'Core' WHERE `name` = 'KT Simple'",
-        &[],
-    )
-    .await
-    .unwrap();
-    boot::snapshot::recorded(&mut ctx, "__messages", &versions, "en")
-        .await
+    let context = minijinja::context! { font => "Uji" };
+    let (css, _) = env
+        .render("templates/styles/standard.css", context)
         .unwrap();
-    // Key bukan rekaman (sejak N6 juga `custom_icons`).
-    let err = boot::snapshot::recorded(&mut ctx, "custom_icons", &versions, "en")
-        .await
-        .unwrap_err();
-    assert_eq!(err.http_status_code(), 500);
-    let err = boot::snapshot::recorded(&mut ctx, "page_info", &versions, "en")
-        .await
-        .unwrap_err();
-    assert_eq!(err.http_status_code(), 500);
+    assert_eq!(css, ".app { font: Uji }");
+    std::fs::remove_dir_all(&dir).unwrap();
     ctx.db.rollback_and_chain().await.unwrap();
 }
 
-/// DOC-2, BOOT-1: fingerprint guard dihitung ulang setiap boot. Baris `tabTranslation` yang muncul setelah boot
-/// pertama lolos membuat boot segar berikutnya D-4 (bukan `__messages` rekaman), dan setelah baris itu hilang boot
-/// lolos lagi (kegagalan tidak di-cache). Semua di transaksi uji yang di-rollback.
+/// `__messages` of a fresh oracle boot (`scripts/record-boot.sh`).
+fn recorded_messages() -> Json {
+    let boot: Json = serde_json::from_str(include_str!("../data/boot-administrator.json")).unwrap();
+    boot["keys"]["__messages"].clone()
+}
+
+/// V9: full Administrator boot for `installed_apps = ["frappe"]` with app files only from the embedded package (a
+/// `karat new-site` site, M6 acceptance 1). The comparison with `bench new-site` belongs to S7b.
 #[tokio::test]
-async fn guard_dihitung_ulang_setiap_boot() {
+async fn frappe_only_boot_from_embedded_pack() {
+    let _serial = BOOT_SERIAL.lock().await;
     let Some(mut ctx) = ctx().await else {
         return;
     };
-    let versions = serde_json::json!({"frappe": "16.63.1", "karat_fixtures": "0.0.1"});
-    boot::snapshot::recorded(&mut ctx, "__messages", &versions, "en")
+    karat_db::globals::prime_installed_apps(&ctx.site, vec!["frappe".into()]);
+    ctx.ext.insert(Arc::new(ServerPaths {
+        apps: karat_http::layered_apps(PathBuf::from("/tidak/ada"), Vec::new()),
+        assets: repo_root().join("var/assets").into(),
+        sites: PathBuf::new(),
+    }));
+    let user = ["Administrator"];
+    ctx.site.cache.hdel(boot::BOOTINFO, &user).await.unwrap();
+    let boot = boot::sessions_get(&mut ctx).await;
+    ctx.site.cache.hdel(boot::BOOTINFO, &user).await.unwrap();
+    let boot = boot.unwrap();
+    assert_eq!(boot["versions"], serde_json::json!({"frappe": "16.63.1"}));
+    assert_eq!(boot["__messages"], recorded_messages());
+    let golden: Json = serde_json::from_str(include_str!("data/print_css.json")).unwrap();
+    assert_eq!(boot["print_css"], golden["boot"]);
+    // `boot.py:get_desktop_icon_urls`: the icon names of `public/` are in the package (K-M6-8).
+    let icons = &boot["desktop_icon_urls"]["frappe"];
+    for (variant, count) in [("subtle", 10), ("solid", 9)] {
+        let urls = icons[variant].as_array().unwrap();
+        assert_eq!(urls.len(), count, "{variant}");
+        assert_eq!(
+            urls[0],
+            format!("assets/frappe/icons/desktop_icons/{variant}/automation.svg")
+        );
+    }
+    ctx.db.rollback_and_chain().await.unwrap();
+}
+
+/// `translate.py:get_messages_for_boot`: Translation of the parent language, then of the language itself, then CLDR
+/// country names for `en`. Without Translation the content equals the oracle boot. Boot in other languages stays
+/// open (K-M6-116).
+#[tokio::test]
+async fn messages_from_translation() {
+    let _serial = BOOT_SERIAL.lock().await;
+    let Some(mut ctx) = ctx().await else {
+        return;
+    };
+    let user = ["Administrator"];
+    ctx.site.cache.hdel(boot::BOOTINFO, &user).await.unwrap();
+    let mut messages = Vec::new();
+    for lang in ["en", "id"] {
+        // `boot.py:get_bootinfo` uses `set_user_lang`: the user's language, not the request's language.
+        karat_db::execute(
+            &mut ctx.db,
+            "UPDATE `tabUser` SET `language` = ? WHERE `name` = 'Administrator'",
+            &[lang.into()],
+        )
         .await
         .unwrap();
+        let boot = boot::sessions_get(&mut ctx).await;
+        ctx.site.cache.hdel(boot::BOOTINFO, &user).await.unwrap();
+        let boot = boot.unwrap();
+        assert_eq!(boot["lang"], lang);
+        messages.push(boot["__messages"].clone());
+    }
+    assert_eq!(messages, [recorded_messages(), serde_json::json!({})]);
+    for (name, lang, source, translated, context) in [
+        ("karat-uji-1", "en", "Search", "Cari", None),
+        ("karat-uji-2", "en", "Czech Republic", "Ceko", None),
+        ("karat-uji-3", "pt", "Search", "Procurar", None),
+        ("karat-uji-4", "pt", "Save", "Guardar", Some("Tombol")),
+        ("karat-uji-5", "pt-BR", "Search", "Buscar", None),
+    ] {
+        karat_db::execute(
+            &mut ctx.db,
+            "INSERT INTO `tabTranslation` (`name`, `creation`, `modified`, `modified_by`, `owner`, `docstatus`, \
+             `idx`, `contributed`, `language`, `source_text`, `translated_text`, `context`) VALUES (?, NOW(6), \
+             NOW(6), 'Administrator', 'Administrator', 0, 0, 0, ?, ?, ?, ?)",
+            &[
+                name.into(),
+                lang.into(),
+                source.into(),
+                translated.into(),
+                context.map_or(karat_core::Value::Null, Into::into),
+            ],
+        )
+        .await
+        .unwrap();
+    }
+    use karat_desk::search::translate::dictionary;
+    let en = dictionary(&mut ctx, "en").await.unwrap();
+    assert_eq!(en["Search"], "Cari");
+    assert_eq!(en["Czech Republic"], "Czechia");
+    assert_eq!(
+        Json::Object(dictionary(&mut ctx, "pt-BR").await.unwrap()),
+        serde_json::json!({ "Search": "Buscar", "Save:Tombol": "Guardar" })
+    );
+    // Empty `source_text` with a `context`: a TypeError that is swallowed, the rest of the dictionary is not read.
     karat_db::execute(
         &mut ctx.db,
-        "INSERT INTO `tabTranslation` (`name`, `creation`, `modified`, `modified_by`, `owner`, `docstatus`, \
-         `idx`, `contributed`, `language`, `source_text`, `translated_text`) VALUES ('karat-guard-uji', NOW(6), \
-         NOW(6), 'Administrator', 'Administrator', 0, 0, 0, 'en', 'Search', 'Cari')",
+        "UPDATE `tabTranslation` SET `source_text` = NULL WHERE `name` = 'karat-uji-4'",
         &[],
     )
     .await
     .unwrap();
-    let err = boot::snapshot::recorded(&mut ctx, "__messages", &versions, "en")
-        .await
-        .unwrap_err();
-    assert_eq!(err.exc, ExcType::NotImplementedError);
-    assert_eq!(err.http_status_code(), 501);
-    boot::snapshot::recorded(&mut ctx, "print_css", &versions, "en")
-        .await
-        .unwrap();
-    ctx.db.rollback_and_chain().await.unwrap();
-    boot::snapshot::recorded(&mut ctx, "__messages", &versions, "en")
-        .await
-        .unwrap();
+    assert!(dictionary(&mut ctx, "pt-BR").await.unwrap().is_empty());
     ctx.db.rollback_and_chain().await.unwrap();
 }
 
-/// `custom_icon.py:get_symbols`: Custom Icon fixture v4 sama dengan boot oracle v4 (`kt4-icon-plain`,
-/// `kt4-icon-stroke`, rekaman G1), dan SVG yang berubah di DB langsung terlihat (tanpa rekaman).
+/// `custom_icon.py:get_symbols`: the Custom Icons of fixture v4 equal the oracle boot v4 (`kt4-icon-plain`,
+/// `kt4-icon-stroke`, G1 recording), and an SVG changed in the DB is visible at once (no recording).
 #[tokio::test]
-async fn custom_icons_dari_db() {
+async fn custom_icons_from_db() {
     let Some(mut ctx) = ctx().await else {
         return;
     };
@@ -613,7 +658,7 @@ async fn custom_icons_dari_db() {
         symbols[0]["symbol"],
         Json::String("<symbol id=\"icon-kt4-icon-plain\" stroke=\"none\"><g /></symbol>".into())
     );
-    // SVG rusak di DB (melewati validate): error seperti `ParseError` upstream, bukan D-4.
+    // Broken SVG in the DB (past validate): an error like upstream's `ParseError`, not D-4.
     karat_db::execute(
         &mut ctx.db,
         "UPDATE `tabCustom Icon` SET `svg` = '<svg' WHERE `name` = 'kt4-icon-plain'",
@@ -623,7 +668,7 @@ async fn custom_icons_dari_db() {
     .unwrap();
     let err = boot::custom_icon::get_symbols(&mut ctx).await.unwrap_err();
     assert_ne!(err.exc, ExcType::NotImplementedError);
-    // Subset DTD internal (juga hanya lewat baris tanpa validate): D-4 S-BOOT-30.
+    // Internal DTD subset (also only through a row without validate): D-4 S-BOOT-30.
     karat_db::execute(
         &mut ctx.db,
         "UPDATE `tabCustom Icon` SET `svg` = '<!DOCTYPE svg [<!ENTITY e \"x\">]>\
@@ -634,9 +679,10 @@ async fn custom_icons_dari_db() {
     .unwrap();
     let err = boot::custom_icon::get_symbols(&mut ctx).await.unwrap_err();
     assert_eq!(err.exc, ExcType::NotImplementedError);
-    // Review G2 A-1: SVG bersarang 5000 tingkat (lolos `CustomIcon.validate` upstream) dulu membuat proses abort
-    // (stack overflow). Kini `RecursionError` seperti `_serialize_xml` upstream, dibungkus `www/desk.py:get_context`
-    // menjadi `SessionBootFailed` per request; request berikutnya di proses yang sama tetap jalan.
+    // Review G2 A-1: an SVG nested 5000 levels deep (passes upstream `CustomIcon.validate`) used to abort the process
+    // (stack overflow). Now it is a `RecursionError` like upstream `_serialize_xml`, wrapped by
+    // `www/desk.py:get_context` into `SessionBootFailed` per request; the next request in the same process still
+    // works.
     let deep = format!(
         "<svg xmlns=\"http://www.w3.org/2000/svg\">{}{}</svg>",
         "<g>".repeat(5000),
@@ -661,12 +707,12 @@ async fn custom_icons_dari_db() {
     assert_eq!(symbols.len(), 2);
 }
 
-/// `boot.py:get_link_settings` sama dengan hasil fungsi upstream di oracle per user (dihitung read-only lewat Python
-/// di container backend oracle, lalu rollback; 12 Des 2026): hanya User yang `show_image_in_link`, dan
-/// `get_image_field` menuntut izin `read` (KT User tidak punya). Boot memanggilnya hanya bila
-/// `enable_combobox_link_field` (snapshot 0, jadi `{}`).
+/// `boot.py:get_link_settings` equals the result of the upstream function on the oracle per user (computed
+/// read-only with Python in the oracle backend container, then rollback; 12 Dec 2026): only User has
+/// `show_image_in_link`, and `get_image_field` requires `read` permission (KT User does not have it). Boot calls it
+/// only when `enable_combobox_link_field` is set (snapshot 0, so `{}`).
 #[tokio::test]
-async fn link_settings_seperti_oracle() {
+async fn link_settings_like_oracle() {
     let _serial = BOOT_SERIAL.lock().await;
     let user_image = serde_json::json!({"User": {"image_field": "user_image"}});
     let cases = [
@@ -696,7 +742,7 @@ async fn link_settings_seperti_oracle() {
         let got = boot::link_settings(&mut ctx).await.unwrap();
         assert_eq!(Json::Object(got), want, "{user}");
     }
-    // Lewat boot: snapshot `enable_combobox_link_field = 0` -> `{}`; 1 -> get_link_settings.
+    // Through boot: snapshot `enable_combobox_link_field = 0` -> `{}`; 1 -> get_link_settings.
     let Some(mut ctx) = ctx().await else {
         return;
     };
@@ -729,11 +775,11 @@ async fn link_settings_seperti_oracle() {
     ctx.db.rollback_and_chain().await.unwrap();
 }
 
-/// `add_home_page`: `desktop:home_page` snapshot `workspace` bukan Page -> `"desktop"` tanpa dokumen Page. Page yang
-/// boleh dibaca masuk `docs` dan menjadi `home_page`; Page tanpa izin (role System Manager) -> `"desktop"` dan pesan
-/// dibersihkan (`clear_last_message`).
+/// `add_home_page`: the snapshot's `desktop:home_page` `workspace` is not a Page -> `"desktop"` without a Page
+/// document. A Page that may be read goes into `docs` and becomes `home_page`; a Page without permission (System
+/// Manager role) -> `"desktop"` and the message is cleared (`clear_last_message`).
 #[tokio::test]
-async fn home_page_page_dan_desktop() {
+async fn home_page_page_and_desktop() {
     let _serial = BOOT_SERIAL.lock().await;
     for (user, page_expected) in [("Administrator", true), ("user_limited@example.com", false)] {
         let Some(mut ctx) = ctx_as(user).await else {
@@ -775,12 +821,12 @@ async fn home_page_page_dan_desktop() {
     }
 }
 
-/// `get_notification_settings` untuk `user_nosettings` (fixture v4, satu-satunya user tanpa dokumen): dokumen dibuat
-/// `create_notification_settings` (nama = user, jenis email = Notification Type aktif selain hook
-/// `notification_skip_email_types` `Alert`, urutan bawaan), `flags.commit` dipasang, dan boot memuatnya. Mode
-/// read-only -> `DoesNotExistError`. Transaksi di-rollback.
+/// `get_notification_settings` for `user_nosettings` (fixture v4, the only user without the document): the document
+/// is made by `create_notification_settings` (name = user, email types = enabled Notification Types except the
+/// `notification_skip_email_types` hook's `Alert`, default order), `flags.commit` is set, and boot contains it.
+/// Read-only mode -> `DoesNotExistError`. The transaction is rolled back.
 #[tokio::test]
-async fn notification_settings_dibuat_untuk_user_baru() {
+async fn notification_settings_created_for_new_user() {
     let _serial = BOOT_SERIAL.lock().await;
     const USER: &str = "user_nosettings@example.com";
     let Some(mut ctx) = ctx_as(USER).await else {
@@ -794,7 +840,7 @@ async fn notification_settings_dibuat_untuk_user_baru() {
     .await
     .unwrap()
     .len();
-    assert_eq!(n, 0, "snapshot v4: {USER} tanpa Notification Settings");
+    assert_eq!(n, 0, "v4 snapshot: {USER} without Notification Settings");
     ctx.flags.read_only = true;
     ctx.site.cache.hdel(boot::BOOTINFO, &[USER]).await.unwrap();
     let err = boot::sessions_get(&mut ctx).await.unwrap_err();
@@ -825,7 +871,7 @@ async fn notification_settings_dibuat_untuk_user_baru() {
     .await
     .unwrap();
     assert_eq!(rows.len(), 4);
-    // Boot berikutnya membaca dokumen yang sudah ada (tidak membuat ulang).
+    // The next boot reads the existing document (does not create it again).
     ctx.site.cache.hdel(boot::BOOTINFO, &[USER]).await.unwrap();
     let b2 = boot::sessions_get(&mut ctx).await.unwrap();
     assert_eq!(b2["notification_settings"], b["notification_settings"]);

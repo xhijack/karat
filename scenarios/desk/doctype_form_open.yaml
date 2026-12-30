@@ -1,0 +1,65 @@
+# Desk opens the form of a standard DocType from the list (doctype.md 2.2 item 3): `getdoc`, `getdoctype DocType` (form
+# meta), `frm.call("check_pending_migration")` from `onload` (`core/doctype/doctype/doctype.js` 5-14),
+# `getdoctype DocField` for the form builder (`form_builder/utils.js:load_doctype_model`), `get_row_size_utilization`
+# (`doctype.py` 2196-2204), and the DocType list (`frappe.desk.reportview.get`). Without `developer_mode` that form is
+# read-only in the client; the server writes nothing.
+name: desk/doctype_form_open
+as: Administrator
+milestone: M6
+headers:
+  Accept: "application/json"
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+  Origin: "${origin}"
+steps:
+  - name: list of DocTypes
+    request:
+      method: POST
+      path: "/api/method/frappe.desk.reportview.get"
+      form:
+        doctype: DocType
+        fields: ["`tabDocType`.`name`", "`tabDocType`.`module`", "`tabDocType`.`custom`", "`tabDocType`.`modified`"]
+        filters: [[DocType, module, "=", Karat Fixtures]]
+        order_by: "`tabDocType`.`name` asc"
+        start: 0
+        page_length: 20
+        view: List
+        with_comment_count: 1
+    expect_same: [status, headers.content-type, body]
+
+  - name: getdoctype DocType
+    request:
+      method: GET
+      path: "/api/method/frappe.desk.form.load.getdoctype"
+      query: { doctype: DocType, with_parent: "1" }
+    expect_same: [status, headers.content-type, body]
+
+  - name: getdoc KT Validate
+    request:
+      method: GET
+      path: "/api/method/frappe.desk.form.load.getdoc"
+      query: { doctype: DocType, name: KT Validate }
+    expect_same: [status, headers.content-type, body]
+    capture:
+      d: "body.docs[0]"
+
+  - name: onload check_pending_migration
+    request:
+      method: POST
+      path: "/api/method/run_doc_method"
+      form: { docs: "${d}", method: check_pending_migration }
+    expect_same: [status, headers.content-type, body]
+
+  - name: getdoctype DocField
+    request:
+      method: GET
+      path: "/api/method/frappe.desk.form.load.getdoctype"
+      query: { doctype: DocField, with_parent: "1" }
+    expect_same: [status, headers.content-type, body]
+
+  - name: get_row_size_utilization
+    request:
+      method: GET
+      path: "/api/method/frappe.core.doctype.doctype.doctype.get_row_size_utilization"
+      query: { doctype: KT Validate }
+    expect_same: [status, headers.content-type, body]

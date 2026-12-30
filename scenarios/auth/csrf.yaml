@@ -1,22 +1,22 @@
 # CSRF (auth §2.7, T9-T17, T30-T32; auth.py:HTTPRequest.validate_csrf_token, sessions.py:get_csrf_token):
-# sesi baru belum punya token sampai /desk dirender, jadi POST tanpa token lolos; setelah /desk, POST,
-# PUT, DELETE, PATCH wajib membawa token (header X-Frappe-CSRF-Token, atau csrf_token di form bila
-# header kosong); GET dan QUERY tidak diperiksa; Origin/Referer host sama tidak cukup. 400
-# CSRFTokenError tanpa traceback walau Administrator (flags.disable_traceback).
-# Token diambil dari HTML /desk, jadi skenario ini baru bisa lulus terhadap Karat setelah /desk ada.
+# a new session has no token until /desk is rendered, so a POST without a token goes through; after /desk, POST,
+# PUT, DELETE, PATCH must carry the token (header X-Frappe-CSRF-Token, or csrf_token in the form if the
+# header is empty); GET and QUERY are not checked; the same Origin/Referer host is not enough. 400
+# CSRFTokenError without a traceback even for Administrator (flags.disable_traceback).
+# The token is taken from the HTML of /desk, so this scenario can pass against Karat only once /desk exists.
 name: auth/csrf
 as: Administrator
 headers:
   Accept: application/json
   X-Requested-With: XMLHttpRequest
 steps:
-  - name: POST tanpa token sebelum /desk lolos
+  - name: POST without a token before /desk passes
     request:
       method: POST
       path: /api/method/frappe.auth.get_logged_user
     expect_same: [status, raw, headers.set-cookie]
 
-  - name: GET /desk membuat token
+  - name: GET /desk creates the token
     request:
       method: GET
       path: /desk
@@ -25,78 +25,78 @@ steps:
     capture:
       csrf: { path: raw, regex: 'frappe.csrf_token = "([0-9a-f]{56})"', secret: CSRF }
 
-  - name: POST tanpa token ditolak
+  - name: POST without a token rejected
     request:
       method: POST
       path: /api/method/frappe.auth.get_logged_user
     expect_same: [status, raw, headers.content-type, headers.set-cookie]
 
-  - name: POST token salah ditolak
+  - name: POST wrong token rejected
     request:
       method: POST
       path: /api/method/frappe.auth.get_logged_user
       headers: { X-Frappe-CSRF-Token: deadbeef }
     expect_same: [status, raw, headers.set-cookie]
 
-  - name: POST token di header lolos
+  - name: POST token in the header passes
     request:
       method: POST
       path: /api/method/frappe.auth.get_logged_user
       headers: { X-Frappe-CSRF-Token: "${csrf}" }
     expect_same: [status, raw, headers.set-cookie]
 
-  - name: POST token di form lolos (header kosong)
+  - name: POST token in the form passes (empty header)
     request:
       method: POST
       path: /api/method/frappe.auth.get_logged_user
       form: { csrf_token: "${csrf}" }
     expect_same: [status, raw, headers.set-cookie]
 
-  - name: POST token di body JSON lolos
+  - name: POST token in the JSON body passes
     request:
       method: POST
       path: /api/method/frappe.auth.get_logged_user
       json: { csrf_token: "${csrf}" }
     expect_same: [status, raw]
 
-  - name: GET tanpa token lolos
+  - name: GET without a token passes
     request:
       method: GET
       path: /api/method/frappe.auth.get_logged_user
     expect_same: [status, raw]
 
-  - name: QUERY tanpa token lolos
+  - name: QUERY without a token passes
     request:
       method: QUERY
       path: /api/method/frappe.auth.get_logged_user
     expect_same: [status, raw]
 
-  - name: PUT tanpa token ditolak
+  - name: PUT without a token rejected
     request:
       method: PUT
       path: /api/method/frappe.auth.get_logged_user
     expect_same: [status, raw]
 
-  - name: DELETE tanpa token ditolak
+  - name: DELETE without a token rejected
     request:
       method: DELETE
       path: /api/method/frappe.auth.get_logged_user
     expect_same: [status, raw]
 
-  - name: PATCH tanpa token ditolak sebelum cek method
+  - name: PATCH without a token rejected before the method check
     request:
       method: PATCH
       path: /api/method/frappe.auth.get_logged_user
     expect_same: [status, raw]
 
-  - name: Origin dan Referer host sama tidak cukup
+  - name: Origin and Referer of the same host are not enough
     request:
       method: POST
       path: /api/method/frappe.auth.get_logged_user
       headers: { Origin: "${origin}", Referer: "${origin}/desk" }
     expect_same: [status, raw]
 
-  - name: login ulang dengan token None tidak diperiksa CSRF (sesi baru)
+  - name: login again with token None is not checked for CSRF (new session)
     request:
       method: POST
       path: /api/method/login

@@ -1,20 +1,21 @@
-# U4a (rencana M4 S14): `/login` dengan footer dan top bar Website Settings berisi. Upstream
+# U4a (plan M4 S14): `/login` with a filled footer and top bar in Website Settings. Upstream
 # `website_settings.py:get_website_settings` -> `modify_header_footer_items(settings.top_bar_items|footer_items)`,
-# lalu blok `footer` `templates/base.html` = `jinja_globals.web_block("Standard Footer", ...)` ->
-# `web_page.py:get_web_blocks_html` (render `standard_footer.html` + `templates/includes/web_block.html`, lalu
-# BeautifulSoup `html.parser` `str(soup)`). Navbar tidak dirender `/login` tanpa `show_language_picker`, tetapi
-# `top_bar_items` tetap dibangun (dulu D-4 S-WWW-04 di Karat).
+# then the `footer` block of `templates/base.html` = `jinja_globals.web_block("Standard Footer", ...)` ->
+# `web_page.py:get_web_blocks_html` (renders `standard_footer.html` + `templates/includes/web_block.html`, then
+# BeautifulSoup `html.parser` `str(soup)`). `/login` does not render the navbar without `show_language_picker`, but
+# `top_bar_items` is still built (formerly D-4 S-WWW-04 in Karat).
 #
-# Menulis Website Settings (Single), jadi `isolation: reset` (M4-D4): hanya di jendela gerbang atau CI, tidak di oracle
-# hidup. `milestone: M5`: controller Website Settings di-port M5 S9 (`website_settings.py:WebsiteSettings.validate`,
-# `on_update` -> `frappe.clear_cache()`). `footer_logo` field Attach Image berisi `/files/logo.png` yang tidak ada di
-# site, jadi `on_update` -> `file/utils.py:attach_files_to_document` gagal insert File, membuang pesannya
-# (`del message_log[messages:]`) dan menulis Error Log "Error Attaching File" (reference Website Settings), lalu simpan
-# tetap 200 (S-DOC-17 dipecah, M5 S9). Error Log MyISAM ditangkap dbdiff W4 dengan aturan DEV-37
-# (`scenarios/write/dbdiff.yaml`). Render footer/top bar juga diuji golden oracle `www::env::tests::
-# web_block_footer_golden_oracle` (konteks yang sama dengan langkah 1). G2-fix (K-M5-32): `parent_label` berawalan `^`
-# dicocokkan `startswith` seperti `Document.get(key, filters)` upstream (G2E-2), dan `Google Settings.enable` di-cast
-# Check (G2E-1); langkah itu sebelum pemulihan.
+# Writes Website Settings (Single), so `isolation: reset` (M4-D4): only in the gate window or CI, not in the live
+# oracle. `milestone: M5`: the Website Settings controller was ported in M5 S9
+# (`website_settings.py:WebsiteSettings.validate`, `on_update` -> `frappe.clear_cache()`). `footer_logo`, an Attach
+# Image field, holds `/files/logo.png`, which does not exist on the site, so `on_update` ->
+# `file/utils.py:attach_files_to_document` fails to insert the File, drops the message (`del message_log[messages:]`)
+# and writes the Error Log "Error Attaching File" (reference Website Settings), and the save is still 200 (S-DOC-17 was
+# split, M5 S9). The MyISAM Error Log is caught by dbdiff W4 with the rule DEV-37 (`scenarios/write/dbdiff.yaml`). The
+# footer/top bar render is also tested by the oracle golden `www::env::tests:: web_block_footer_golden_oracle` (the same
+# context as step 1). G2-fix (K-M5-32): a `parent_label` that starts with `^` is matched with `startswith` like
+# upstream's `Document.get(key, filters)` (G2E-2), and `Google Settings.enable` is cast to Check (G2E-1); those steps
+# come before the restore.
 name: write/www/login_footer_topbar
 milestone: M5
 isolation: reset
@@ -22,7 +23,7 @@ as: Administrator
 headers:
   Accept: application/json
 steps:
-  - name: simpan footer dan top bar Website Settings
+  - name: save footer and top bar in Website Settings
     request:
       method: PUT
       path: /api/resource/Website Settings/Website Settings
@@ -44,7 +45,7 @@ steps:
           - { label: Sub, parent_label: Menu, url: /sub }
     expect_same: [status, "body.data.copyright", "body.data.address", "body.data.footer_powered"]
 
-  - name: GET /login Guest dengan footer berisi
+  - name: GET /login Guest with a filled footer
     request:
       method: GET
       path: /login
@@ -53,17 +54,17 @@ steps:
         Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"
     expect_same: [status, raw, headers.content-type, headers.x-page-name, headers.x-from-cache]
 
-  - name: website_script.js Guest (konteks get_website_settings yang sama)
+  - name: website_script.js Guest (same get_website_settings context)
     request:
       method: GET
       path: /website_script.js
       headers: { Cookie: "" }
     expect_same: [status, raw]
 
-  - name: parent_label berawalan ^ cocok startswith (G2E-2)
-    # `validate_top_bar_items`/`validate_footer_items`: `self.get("top_bar_items", {"label": parent_label})` lewat
-    # `model/document.py:_filter`, yang mengubah str berawalan `^` menjadi `("^", sisa)` = `startswith`; "^Men" cocok
-    # "Menu" (tanpa URL) dan "^Pro" cocok "Produk", jadi simpan diterima.
+  - name: parent_label that starts with ^ matches startswith (G2E-2)
+    # `validate_top_bar_items`/`validate_footer_items`: `self.get("top_bar_items", {"label": parent_label})` through
+    # `model/document.py:_filter`, which turns a str that starts with `^` into `("^", rest)` = `startswith`; "^Men"
+    # matches "Menu" (without a URL) and "^Pro" matches "Produk", so the save is accepted.
     request:
       method: PUT
       path: /api/resource/Website Settings/Website Settings
@@ -76,8 +77,8 @@ steps:
           - { label: Anak, parent_label: "^Men", url: /anak }
     expect_same: [status, body.data.footer_items, body.data.top_bar_items]
 
-  - name: parent_label ^ tidak cocok label yang sama persis (G2E-2, 417)
-    # Label "^Menu" tidak berawalan "Menu", jadi upstream "^Menu does not exist in row 2".
+  - name: parent_label ^ does not match an exactly equal label (G2E-2, 417)
+    # The label "^Menu" does not start with "Menu", so upstream answers "^Menu does not exist in row 2".
     request:
       method: PUT
       path: /api/resource/Website Settings/Website Settings
@@ -87,7 +88,7 @@ steps:
           - { label: Anak, parent_label: "^Menu", url: /anak }
     expect_same: [status, body.exc_type, body._server_messages]
 
-  - name: parent_label ^ cocok induk ber-URL (G2E-2, 417 cannot have both URL)
+  - name: parent_label ^ matches a parent with a URL (G2E-2, 417 cannot have both URL)
     request:
       method: PUT
       path: /api/resource/Website Settings/Website Settings
@@ -97,9 +98,9 @@ steps:
           - { label: Anak, parent_label: "^Ber", url: /anak }
     expect_same: [status, body.exc_type, body._server_messages]
 
-  - name: enable_google_indexing tanpa Google Settings aktif ditolak (G2E-1, enable '0' di-cast)
-    # `validate_google_settings`: `frappe.get_cached_value("Google Settings", None, "enable")` bertipe Check (snapshot
-    # '0' -> 0) -> "Enable Google API in Google Settings."; Karat sebelum G2-fix membaca '0' sebagai str truthy.
+  - name: enable_google_indexing without active Google Settings rejected (G2E-1, enable '0' is cast)
+    # `validate_google_settings`: `frappe.get_cached_value("Google Settings", None, "enable")` has the type Check
+    # (snapshot '0' -> 0) -> "Enable Google API in Google Settings."; Karat before G2-fix read '0' as a truthy str.
     request:
       method: PUT
       path: /api/resource/Website Settings/Website Settings
@@ -111,8 +112,8 @@ steps:
         where: "doctype = 'Website Settings' and field = 'enable_google_indexing'"
         columns: [field, value]
 
-  - name: pulihkan footer dan top bar ke nilai snapshot (runner tidak me-reset sesudah skenario reset)
-    # Skenario `www/` dan spec sesudahnya merender `/login` dan Desk dengan Website Settings bawaan.
+  - name: restore footer and top bar to the snapshot values (the runner does not reset after a reset scenario)
+    # The `www/` scenarios and the specs after them render `/login` and Desk with the default Website Settings.
     request:
       method: PUT
       path: /api/resource/Website Settings/Website Settings

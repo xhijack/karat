@@ -1,10 +1,10 @@
-//! `boot.user` (boot.md §2.6): `utils/user.py:UserPermissions.load_user` dan `user_info`
-//! (`utils/__init__.py:add_user_info`). Role, 17 list `can_*` (`build_permissions`), `doctype_ptype_map`, dan
-//! `user_permissions` datang dari `karat-perm` (FR-PERM, M2 S9).
+//! `boot.user` (boot.md §2.6): `utils/user.py:UserPermissions.load_user` and `user_info`
+//! (`utils/__init__.py:add_user_info`). Roles, the 17 `can_*` lists (`build_permissions`), `doctype_ptype_map`, and
+//! `user_permissions` come from `karat-perm` (FR-PERM, M2 S9).
 //!
-//! Ini isi boot, bukan penegakan permission: router dan `frappe.model.can_*` di Desk membaca list ini (J5, J6).
-//! Upstream memakai `list(set(...))` sehingga urutan list tidak stabil antar proses; Karat memakai urutan
-//! kemunculan pertama (difftest membandingkan sebagai himpunan, boot.md §5.4).
+//! This is boot content, not permission enforcement: Desk's router and `frappe.model.can_*` read these lists (J5, J6).
+//! Upstream uses `list(set(...))`, so the list order is not stable between processes; Karat uses the order of
+//! first appearance (difftest compares them as sets, boot.md §5.4).
 
 use super::defaults;
 use super::query;
@@ -12,8 +12,8 @@ use indexmap::IndexMap;
 use karat_core::{Ctx, FrappeResult, Value};
 use serde_json::{Map, Value as Json};
 
-/// `permissions.py:get_roles(user)` (`karat_perm::get_roles`): Administrator memegang semua `tabRole`; user lain
-/// `Has Role` tanpa role otomatis, lalu `All`, `Guest`, dan `Desk User` untuk System User.
+/// `permissions.py:get_roles(user)` (`karat_perm::get_roles`): Administrator holds every `tabRole`; other users
+/// `Has Role` without automatic roles, then `All`, `Guest`, and `Desk User` for a System User.
 pub async fn get_roles(ctx: &mut Ctx, user: &str) -> FrappeResult<Vec<String>> {
     Ok(karat_perm::get_roles(ctx, user).await?.as_ref().clone())
 }
@@ -31,8 +31,8 @@ pub async fn doctype_ptype_map(ctx: &mut Ctx) -> FrappeResult<IndexMap<String, V
         .clone())
 }
 
-/// `UserPermissions.load_user()` (+ `default_workspace` dan `onboarding_status`). `user_permissions` dan
-/// `impersonated_by` ditambahkan `sessions.get` / hook `extend_bootinfo`.
+/// `UserPermissions.load_user()` (+ `default_workspace` and `onboarding_status`). `user_permissions` and
+/// `impersonated_by` are added by `sessions.get` / the `extend_bootinfo` hook.
 pub async fn load_user(ctx: &mut Ctx, user: &str) -> FrappeResult<Map<String, Json>> {
     let rows = karat_db::sql(
         &mut ctx.db,
@@ -44,7 +44,7 @@ pub async fn load_user(ctx: &mut Ctx, user: &str) -> FrappeResult<Map<String, Js
     )
     .await?;
     let Some(row) = rows.into_iter().next() else {
-        // `d.get(...)` pada None: AttributeError di upstream.
+        // `d.get(...)` on None: AttributeError in upstream.
         return Err(karat_core::FrappeError::new(
             karat_core::ExcType::AttributeError,
             "'NoneType' object has no attribute 'get'",
@@ -72,7 +72,7 @@ pub async fn load_user(ctx: &mut Ctx, user: &str) -> FrappeResult<Map<String, Js
         Some(Json::String(s)) => serde_json::from_str::<Json>(s).map_err(|e| {
             karat_core::FrappeError::new(
                 karat_core::ExcType::ValueError,
-                format!("onboarding_status bukan JSON: {e}"),
+                format!("onboarding_status is not JSON: {e}"),
             )
         })?,
         Some(other) => other.clone(),
@@ -131,8 +131,8 @@ pub async fn user_info(ctx: &mut Ctx, user: &str) -> FrappeResult<Map<String, Js
     Ok(out)
 }
 
-/// `user_permission.py:get_user_permissions(user)` untuk hook `send_user_permissions` (`karat_perm`): Administrator
-/// dan Guest `{}` tanpa query; struktur per DocType dengan turunan nested set ber-bool (perm.md 2.6).
+/// `user_permission.py:get_user_permissions(user)` for the `send_user_permissions` hook (`karat_perm`): Administrator
+/// and Guest `{}` without a query; structure per DocType with nested set descendants marked by a bool (perm.md 2.6).
 pub async fn user_permissions(ctx: &mut Ctx, user: &str) -> FrappeResult<Json> {
     Ok(karat_perm::get_user_permissions(ctx, user).await?.to_json())
 }

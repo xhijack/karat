@@ -1,10 +1,10 @@
-# Method HTTP realtime (FR-RT-1, S-RT-02; docs/m4/realtime.md 3.1): `frappe/realtime/__init__.py:has_permission`
-# (`@whitelist(allow_guest=True)`, `frappe.has_permission(doctype, doc=name, ptype, throw=True)`: dokumen tidak ada
-# 404, tanpa izin 403 dengan `_error_message`, dokumen di luar User Permission 403) dan `get_user_info` (tanpa header
-# `X-Frappe-Socket-Secret` yang cocok dengan `socketio_auth_secret` di Redis queue: `{}`). Server realtime Node memanggil
-# `has_permission` dengan kredensial socket untuk setiap subscribe. User terbatas lewat token API (K-G1-6); skenario
-# tanpa sesi (Guest). Argumen `name` yang hilang (TypeError 500 di oracle) tidak diuji di sini: skenario 5xx tiruan
-# tidak ditaruh di `desk/` (E-18, docs/m4/plan.md 5.1).
+# Realtime HTTP methods (FR-RT-1, S-RT-02; docs/m4/realtime.md 3.1): `frappe/realtime/__init__.py:has_permission`
+# (`@whitelist(allow_guest=True)`, `frappe.has_permission(doctype, doc=name, ptype, throw=True)`: missing document 404,
+# no permission 403 with `_error_message`, document outside the User Permission 403) and `get_user_info` (without an
+# `X-Frappe-Socket-Secret` header that matches `socketio_auth_secret` in the Redis queue: `{}`). The Node realtime
+# server calls `has_permission` with the socket credentials for every subscribe. Limited users go through an API token
+# (K-G1-6); the scenario has no session (Guest). A missing `name` argument (TypeError 500 on the oracle) is not tested
+# here: scenarios that replicate a 5xx are not placed in `desk/` (E-18, docs/m4/plan.md 5.1).
 name: desk/realtime/http_methods
 milestone: M4
 headers:
@@ -21,7 +21,7 @@ steps:
       headers: { Authorization: "${lim}" }
     expect_same: [status, body]
 
-  - name: user_limited KT Simple dokumen seed
+  - name: user_limited KT Simple seed document
     request:
       method: GET
       path: /api/method/frappe.realtime.has_permission
@@ -29,7 +29,7 @@ steps:
       headers: { Authorization: "${lim}" }
     expect_same: [status, body]
 
-  - name: user_limited dokumen tidak ada 404
+  - name: user_limited document does not exist 404
     request:
       method: GET
       path: /api/method/frappe.realtime.has_permission
@@ -53,7 +53,7 @@ steps:
       headers: { Authorization: "${lim}" }
     expect_same: [status, error_shape, body]
 
-  - name: user_limited KT Owned share read dan share write
+  - name: user_limited KT Owned share read and share write
     request:
       method: GET
       path: /api/method/frappe.realtime.has_permission
@@ -61,7 +61,7 @@ steps:
       headers: { Authorization: "${lim}" }
     expect_same: [status, body]
 
-  - name: user_limited KT Owned tanpa share 403
+  - name: user_limited KT Owned without share 403
     request:
       method: GET
       path: /api/method/frappe.realtime.has_permission
@@ -69,7 +69,7 @@ steps:
       headers: { Authorization: "${lim}" }
     expect_same: [status, error_shape, body]
 
-  - name: user_limited DocType tidak ada
+  - name: user_limited DocType does not exist
     request:
       method: GET
       path: /api/method/frappe.realtime.has_permission
@@ -85,7 +85,7 @@ steps:
       headers: { Authorization: "${lim}" }
     expect_same: [status, error_shape, body]
 
-  - name: user_perm dokumen di User Permission
+  - name: user_perm document in User Permission
     request:
       method: GET
       path: /api/method/frappe.realtime.has_permission
@@ -93,7 +93,7 @@ steps:
       headers: { Authorization: "${perm}" }
     expect_same: [status, body]
 
-  - name: user_perm dokumen di luar User Permission 403
+  - name: user_perm document outside User Permission 403
     request:
       method: GET
       path: /api/method/frappe.realtime.has_permission
@@ -115,14 +115,14 @@ steps:
       query: { doctype: KT Public, name: "" }
     expect_same: [status, body]
 
-  - name: get_user_info tanpa secret
+  - name: get_user_info without secret
     request:
       method: GET
       path: /api/method/frappe.realtime.get_user_info
       headers: { Authorization: "${lim}" }
     expect_same: [status, body]
 
-  - name: get_user_info secret salah
+  - name: get_user_info wrong secret
     request:
       method: GET
       path: /api/method/frappe.realtime.get_user_info

@@ -1,0 +1,161 @@
+# Dashboard widgets for a normal user (user_limited, role KT User; M6 S34, K-M6-115). Administrator plants cards,
+# charts, a Dashboard, and an HTML block; the normal user then reads them through the Desk dialogs and the Dashboard
+# view:
+# - `get_cards_for_user` lists public cards, `get_charts_for_user` uses the `Dashboard Chart` permission
+#   (`permission_query_conditions`), `get_permitted_charts`/`get_permitted_cards` drop what is not readable.
+# - The numbers still come from `get_list` with permissions: the Error Log card and chart are rejected.
+# - `create_number_card`, and linking a card to a Dashboard. The HTML blocks of a normal user are always private.
+name: write/desk/dashboard_widgets_limited
+as: Administrator
+milestone: M6
+isolation: reset
+headers:
+  Accept: application/json
+  X-Requested-With: XMLHttpRequest
+vars:
+  card: frappe.desk.doctype.number_card.number_card
+  chart: frappe.desk.doctype.dashboard_chart.dashboard_chart
+steps:
+  - name: mixed Dashboard
+    request:
+      method: POST
+      path: /api/resource/Dashboard
+      json: { dashboard_name: S34 Campur, charts: [{ chart: kt4-chart-errorlog }, { chart: kt4-chart-simple }], cards: [{ card: kt4-card-errorlog }, { card: kt4-card-simple }] }
+    expect_same: [status, body]
+
+  - name: public block of Administrator
+    request:
+      method: POST
+      path: /api/resource/Custom HTML Block
+      json: { name: S34 Publik, html: "<b>publik</b>", private: 0 }
+    expect_same: [status, body]
+
+  - name: private block of Administrator
+    request:
+      method: POST
+      path: /api/resource/Custom HTML Block
+      json: { name: S34 Pribadi Admin, html: "<b>pribadi</b>", private: 1 }
+    expect_same: [status, body]
+
+  - name: login user_limited
+    request:
+      method: POST
+      path: /api/method/login
+      json: { usr: user_limited@example.com, pwd: "Karat#Test1" }
+    expect_same: [status]
+
+  - name: chart that may be opened
+    request:
+      method: GET
+      path: /api/method/frappe.desk.doctype.dashboard.dashboard.get_permitted_charts
+      query: { dashboard_name: S34 Campur }
+    expect_same: [status, body]
+
+  - name: card that may be opened
+    request:
+      method: GET
+      path: /api/method/frappe.desk.doctype.dashboard.dashboard.get_permitted_cards
+      query: { dashboard_name: S34 Campur }
+    expect_same: [status, body]
+
+  - name: Error Log number rejected
+    request:
+      method: QUERY
+      path: /api/method/${card}.get_result
+      form:
+        doc: { name: kt4-card-errorlog, type: Document Type, function: Count, document_type: Error Log }
+        filters: []
+    expect_same: [status, body]
+
+  - name: Error Log chart rejected
+    request:
+      method: QUERY
+      path: /api/method/${chart}.get
+      form: { chart_name: kt4-chart-errorlog, refresh: "1" }
+    expect_same: [status, body]
+
+  - name: create own card
+    request:
+      method: POST
+      path: /api/method/${card}.create_number_card
+      form: { args: { label: S34 Milik User, type: Document Type, function: Count, document_type: KT Simple, filters_json: "[]" } }
+    expect_same: [status, body]
+
+  - name: create own chart
+    request:
+      method: POST
+      path: /api/method/${chart}.create_dashboard_chart
+      form: { args: { chart_name: S34 Milik User, chart_type: Group By, group_by_type: Count, group_by_based_on: status, document_type: KT Simple, filters_json: "[]" } }
+    expect_same: [status, body]
+
+  - name: linking to a Dashboard rejected
+    request:
+      method: POST
+      path: /api/method/${card}.add_card_to_dashboard
+      form: { args: { dashboard: S34 Campur, name: S34 Milik User } }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabNumber Card Link, where: "parent = 'S34 Campur'" }
+
+  - name: changing a card of another user rejected
+    request:
+      method: PUT
+      path: /api/resource/Number Card/kt4-card-simple
+      json: { color: "#112233" }
+    expect_same: [status, body]
+
+  - name: card dialog
+    request:
+      method: POST
+      path: /api/method/frappe.desk.search.search_link
+      form: { doctype: Number Card, txt: "", query: "${card}.get_cards_for_user", filters: { document_type: KT Simple } }
+    expect_same: [status, body]
+
+  - name: card dialog with text
+    request:
+      method: POST
+      path: /api/method/frappe.desk.search.search_widget
+      form: { doctype: Number Card, txt: error, query: "${card}.get_cards_for_user" , filters: {} }
+    expect_same: [status, body]
+
+  - name: get_cards_for_user directly
+    request:
+      method: POST
+      path: /api/method/${card}.get_cards_for_user
+      json: { doctype: Number Card, txt: Milik, searchfield: name, start: 0, page_len: 10, filters: {} }
+    expect_same: [status, body]
+
+  - name: dialog chart
+    request:
+      method: POST
+      path: /api/method/frappe.desk.search.search_link
+      form: { doctype: Dashboard Chart, txt: "", query: "${chart}.get_charts_for_user", filters: { document_type: KT Simple } }
+    expect_same: [status, body]
+
+  - name: get_charts_for_user directly
+    request:
+      method: POST
+      path: /api/method/${chart}.get_charts_for_user
+      json: { doctype: Dashboard Chart, txt: "", searchfield: name, start: 0, page_len: 10, filters: {} }
+    expect_same: [status, body]
+
+  - name: block of a normal user becomes private
+    request:
+      method: POST
+      path: /api/resource/Custom HTML Block
+      json: { name: S34 Pribadi User, html: "<i>user</i>", private: 0 }
+    expect_same: [status, body]
+
+  - name: HTML block dialog
+    request:
+      method: POST
+      path: /api/method/frappe.desk.search.search_link
+      form: { doctype: Custom HTML Block, txt: "", query: frappe.desk.doctype.custom_html_block.custom_html_block.get_custom_blocks_for_user }
+    expect_same: [status, body]
+
+  - name: save filters without Dashboard Settings
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.dashboard_settings.dashboard_settings.save_chart_config
+      form: { reset: "0", config: {}, chart_name: kt4-chart-simple }
+    expect_same: [status, body]

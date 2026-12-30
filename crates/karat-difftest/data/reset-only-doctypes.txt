@@ -1,0 +1,22 @@
+# DocTypes that may be written only in scenarios with `isolation: reset` or in the gate window (M5-D5 b/c): users and
+# permissions, customization, scheduler, Settings, and Tag (`autoname` Prompt; the seed tags `kt*` are still allowed
+# through `add_tag`). Except Customize Form in `app/` with `ddl: true` (K-M6-82).
+# Read by `karat-difftest` (scenario.rs: step_risks) through include_str!. Format: one DocType per line, ascending order
+# (bytes), a comment is only a line that starts with `#`. The loader rejects an empty list, duplicates, wrong order,
+# spaces at the edges, and a DocType that is also in ddl-doctypes.txt. A stage that needs a DocType adds its own line
+# through commit-own.sh --patch.
+Custom DocPerm
+Customize Form
+DocPerm
+Has Role
+Role
+Scheduled Job Type
+Session Default Settings
+System Settings
+Tag
+User
+User Permission
+Website Settings
+Workflow Action Master
+Workflow State
+Workflow Transition Tasks

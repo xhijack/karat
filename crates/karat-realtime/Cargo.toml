@@ -1,6 +1,6 @@
 [package]
 name = "karat-realtime"
-description = "Server Socket.IO dan publish event"
+description = "Socket.IO server and event publishing"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

@@ -1,0 +1,51 @@
+# M6 harness (stage S3, C-M5-2 #1, review-g4 4.5 E4): a table that already differs from pristine when dbdiff starts and
+# is then rebuilt (`ALGORITHM=COPY`) in the middle of the scenario. `tabUser` meets both conditions: the scenario login
+# writes `last_login` and `last_active` before dbdiff starts, and `location` Data -> Small Text rebuilds its table
+# (`mariadb/schema.py: MariaDBTable.alter`, triggered by a Column Break Custom Field, the `ddl_modify` pattern).
+# - A reader in a snapshot transaction gets ERROR 1412 on a table that was rebuilt, or in some cases no error (probe
+#   G3-fix-h, 1 of 6); for that reason the runner copies the tables that are not pristine at the start
+#   (`runner::DdlSnapshot`).
+# - The last step changes one row: dbdiff must hold only that row, not the `last_login` from the login.
+name: write/harness/m6_ddl_snapshot
+as: Administrator
+milestone: M6
+isolation: reset
+ddl: true
+db_diff: auto
+steps:
+  - name: Property Setter fieldtype location Small Text
+    request:
+      method: POST
+      path: /api/resource/Property Setter
+      json:
+        doctype_or_field: DocField
+        doc_type: User
+        field_name: location
+        property: fieldtype
+        property_type: Select
+        value: Small Text
+    expect_same: [status, body]
+    capture: { ps: body.data.name }
+
+  - name: Custom Field Column Break rebuilds tabUser
+    request:
+      method: POST
+      path: /api/resource/Custom Field
+      json:
+        dt: User
+        fieldname: e2e_m6_break
+        label: E2E M6 Break
+        fieldtype: Column Break
+        insert_after: location
+    expect_same: [status, body]
+    capture: { cf: body.data.name }
+
+  - name: one row changes after the table is rebuilt
+    request:
+      method: PUT
+      path: /api/resource/User/user_disabled@example.com
+      json: { location: "Bandung ${uniq}" }
+    expect_same: [status]
+    capture: { lokasi: body.data.location }
+    db_check:
+      - { table: tabUser, where: "name = 'user_disabled@example.com'", columns: [name, location, enabled] }

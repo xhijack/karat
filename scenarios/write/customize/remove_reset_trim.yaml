@@ -1,9 +1,10 @@
-# Hapus, reset, dan trim lewat Customize Form atas `KT Customized` (Custom Field dan Property Setter fixture v5;
-# plan.md 3.2 S16, DEV-48): baris `custom_score` dibuang dari payload -> `delete_custom_fields` (`frappe.delete_doc`
-# Custom Field, kolom tetap), `reset_layout` (hapus Property Setter `field_order`/`insert_after`, `clear_cache`),
-# `reset_to_defaults` (`reset_customization`: hapus Property Setter non-system-generated beserta `is_system_generated`
-# kosong, `frappe.clear_cache`), `get_orphaned_columns` lalu `trim_table` (DROP COLUMN `custom_score`; Custom Field lain
-# tetap), dan dokumen fixture `kt5-customized-1` dibaca ulang.
+# Remove, reset, and trim through Customize Form on `KT Customized` (Custom Fields and Property Setters of fixture v5;
+# plan.md 3.2 S16, DEV-48): the `custom_score` row is dropped from the payload -> `delete_custom_fields`
+# (`frappe.delete_doc` of the Custom Field, the column stays), `reset_layout` (deletes the Property Setters
+# `field_order`/`insert_after`, `clear_cache`), `reset_to_defaults` (`reset_customization`: deletes the Property Setters
+# that are not system-generated, including an empty `is_system_generated`, `frappe.clear_cache`), `get_orphaned_columns`
+# then `trim_table` (DROP COLUMN `custom_score`; the other Custom Fields stay), and the fixture document
+# `kt5-customized-1` is read again.
 name: write/customize/remove_reset_trim
 as: Administrator
 milestone: M5
@@ -11,7 +12,7 @@ isolation: reset
 ddl: true
 db_diff: auto
 steps:
-  - name: hapus Custom Field custom_score dan bold category
+  - name: delete Custom Field custom_score and bold category
     request:
       method: POST
       path: /api/method/run_doc_method
@@ -56,7 +57,7 @@ steps:
     db_check:
       - { table: tabProperty Setter, where: "doc_type = 'KT Customized'" }
 
-  - name: reset_layout kedua (tanpa Property Setter tata letak)
+  - name: second reset_layout (no layout Property Setters)
     request:
       method: POST
       path: /api/method/run_doc_method
@@ -81,7 +82,7 @@ steps:
       - { table: tabProperty Setter, where: "doc_type = 'KT Customized'" }
       - { table: tabCustom Field, where: "dt = 'KT Customized'" }
 
-  - name: getdoctype KT Customized sesudah reset
+  - name: getdoctype KT Customized after the reset
     request:
       method: GET
       path: "/api/method/frappe.desk.form.load.getdoctype?doctype=KT%20Customized"
@@ -98,13 +99,13 @@ steps:
           {"name": "Customize Form", "doctype": "Customize Form", "__unsaved": 1, "doc_type": "KT Customized"}
     expect_same: [status, body]
 
-  - name: get_orphaned_columns sesudah trim
+  - name: get_orphaned_columns after the trim
     request:
       method: GET
       path: "/api/method/frappe.custom.doctype.customize_form.customize_form.get_orphaned_columns?doctype=KT%20Customized"
     expect_same: [status, body]
 
-  - name: getdoc kt5-customized-1 sesudah trim
+  - name: getdoc kt5-customized-1 after the trim
     request:
       method: GET
       path: "/api/method/frappe.desk.form.load.getdoc?doctype=KT%20Customized&name=kt5-customized-1"

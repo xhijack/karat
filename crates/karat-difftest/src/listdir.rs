@@ -1,36 +1,37 @@
-//! `listdir_order` per langkah (K12, docs/m3/handoff-keputusan.md; docs/difftest.md "Normalisasi lingkungan"):
-//! urutan yang upstream ambil dari `os.listdir` dikanonikkan di KEDUA sisi sebelum perbandingan.
+//! `listdir_order` per step (K12, docs/m3/handoff-keputusan.md; docs/difftest.md "Normalisasi lingkungan"):
+//! orders that upstream takes from `os.listdir` are made canonical on BOTH sides before the comparison.
 //!
-//! `os.listdir` mengembalikan urutan direktori filesystem tempat app dibaca. Pada ext4 dengan `dir_index` itu urutan
-//! hash htree (half-MD4 dengan `s_hash_seed` per filesystem), jadi oracle (lapisan image di filesystem root lewat
-//! overlayfs) dan Karat (`var/apps` di `/home`) memakai urutan yang berbeda untuk nama file yang sama, dan urutan itu
-//! bukan perilaku Frappe. Dua bentuk nilai upstream yang urutannya berasal dari `os.listdir`:
+//! `os.listdir` returns the directory order of the filesystem from which the app is read. On ext4 with `dir_index`
+//! that is htree hash order (half-MD4 with a `s_hash_seed` per filesystem), so the oracle (an image layer on the
+//! root filesystem through overlayfs) and Karat (`var/apps` in `/home`) use different orders for the same file
+//! names, and that order is not Frappe behaviour. Two shapes of upstream values have an order that comes from
+//! `os.listdir`:
 //!
-//! - [`Form::Keys`]: objek yang key-nya disisipkan menurut `os.listdir`, mis. `__templates`
-//!   (`desk/form/meta.py:FormMeta.add_html_templates`). Key diurutkan menurut code point; isi tiap key tetap
-//!   dibandingkan.
-//! - [`Form::JsTemplates`]: string `script` page (`core/doctype/page/page.py:Page.load_assets`), yang diawali satu baris
-//!   `frappe.templates["<nama>"] = '<html>';\n` per template HTML (`bundler.py:html_to_js_template`; whitespace
-//!   template dirapatkan `scrub_html_template` sehingga satu template = satu baris), ditambahkan di DEPAN `script`
-//!   menurut `os.listdir`. Hanya deret baris template di awal string yang diurutkan; sisa `script` (JS page)
-//!   tetap apa adanya.
+//! - [`Form::Keys`]: an object whose keys are inserted in `os.listdir` order, e.g. `__templates`
+//!   (`desk/form/meta.py:FormMeta.add_html_templates`). The keys are sorted by code point; the content of every key
+//!   is still compared.
+//! - [`Form::JsTemplates`]: the string `script` of a page (`core/doctype/page/page.py:Page.load_assets`), which
+//!   starts with one line `frappe.templates["<name>"] = '<html>';\n` per HTML template
+//!   (`bundler.py:html_to_js_template`; template whitespace is collapsed by `scrub_html_template`, so one template
+//!   = one line), added in FRONT of `script` in `os.listdir` order. Only the run of template lines at the start of
+//!   the string is sorted; the rest of `script` (the page JS) stays as is.
 //!
-//! Normalisasi ini tidak menyembunyikan template yang hilang, template tambahan, atau isi yang berbeda: hanya urutan
-//! yang dikanonikkan, jadi himpunan key/baris dan isinya tetap dibandingkan ketat. `raw` ikut ditulis ulang: member
-//! objek dan baris template dipindah di teks JSON aslinya (pemisah, spasi, dan escape byte lain tetap), sehingga
-//! perbandingan byte demi byte `raw` tetap berlaku untuk semua selain urutan itu.
+//! This normalization does not hide a missing template, an extra template, or different content: only the order is
+//! made canonical, so the set of keys/lines and their content are still compared strictly. `raw` is rewritten too:
+//! object members and template lines are moved within the original JSON text (separators, spaces, and escapes of
+//! other bytes stay), so the byte-for-byte comparison of `raw` still holds for everything except that order.
 
 use crate::path::{ExpectPath, Root, Seg};
 use serde::Deserialize;
 use serde_json::Value;
 
-/// Bentuk nilai yang urutannya berasal dari `os.listdir`.
+/// Shape of a value whose order comes from `os.listdir`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Form {
-    /// Objek: urutan key dikanonikkan (code point).
+    /// Object: the key order is made canonical (code point).
     Keys,
-    /// String `script` page: deret baris `frappe.templates[...] = '...';` di awal diurutkan.
+    /// Page `script` string: the run of lines `frappe.templates[...] = '...';` at the start is sorted.
     JsTemplates,
 }
 
@@ -43,13 +44,13 @@ impl Form {
     }
 }
 
-/// Path `listdir_order` yang sah: berakar `body`, tanpa `$keys`/`$len` (`[*]` boleh).
+/// Valid `listdir_order` path: rooted at `body`, without `$keys`/`$len` (`[*]` is allowed).
 pub fn valid_path(p: &ExpectPath) -> bool {
     p.root == Root::Body && !p.is_derived() && !p.segs.is_empty()
 }
 
-/// `true` bila `a` sama dengan atau awalan `b` (dengan `[*]` cocok dengan segmen apa pun): dua entri seperti ini
-/// bersarang dan ditolak `--check`.
+/// `true` when `a` equals `b` or is a prefix of it (with `[*]` matching any segment): two entries like this
+/// are nested and rejected by `--check`.
 pub fn nested(a: &[Seg], b: &[Seg]) -> bool {
     a.len() <= b.len()
         && a.iter()
@@ -57,7 +58,7 @@ pub fn nested(a: &[Seg], b: &[Seg]) -> bool {
             .all(|(x, y)| matches!(x, Seg::All) || matches!(y, Seg::All) || x == y)
 }
 
-/// Satu baris template `frappe.templates["<nama>"] = '<html>';` (tanpa `\n`), bentuk
+/// One template line `frappe.templates["<name>"] = '<html>';` (without `\n`), the form of
 /// `bundler.py:html_to_js_template`.
 pub fn is_template_line(line: &str) -> bool {
     line.strip_prefix("frappe.templates[\"")
@@ -65,8 +66,8 @@ pub fn is_template_line(line: &str) -> bool {
         .is_some_and(|(name, _)| !name.contains('"') && line.ends_with("';"))
 }
 
-/// Kanonikkan `script`: deret baris template di awal (setiap baris diakhiri `\n`) diurutkan menurut teksnya; sisa
-/// string tetap. Mengembalikan `None` bila tidak ada yang berubah.
+/// Make `script` canonical: the run of template lines at the start (each ending in `\n`) is sorted by its text; the
+/// rest of the string stays. Returns `None` when nothing changed.
 pub fn canonical_script(s: &str) -> Option<String> {
     let lines: Vec<&str> = s.split_inclusive('\n').collect();
     let n = lines
@@ -88,15 +89,15 @@ pub fn canonical_script(s: &str) -> Option<String> {
     Some(out)
 }
 
-/// Satu entri yang sudah di-parse.
+/// One parsed entry.
 #[derive(Debug, Clone)]
 pub struct Entry {
     pub path: ExpectPath,
     pub form: Form,
 }
 
-/// Terapkan semua entri ke `doc["body"]` dan `doc["raw"]`. Mengembalikan masalah (nilai di path bukan bentuk yang
-/// disebut); nilai `null` dan path yang tidak ada dilewati.
+/// Apply all entries to `doc["body"]` and `doc["raw"]`. Returns problems (a value at the path does not have the
+/// shape that is named); `null` values and paths that do not exist are skipped.
 pub fn apply(doc: &mut Value, entries: &[Entry]) -> Vec<String> {
     let mut problems = Vec::new();
     if entries.is_empty() {
@@ -113,12 +114,12 @@ pub fn apply(doc: &mut Value, entries: &[Entry]) -> Vec<String> {
                     }
                 }
                 (form, other) => problems.push(format!(
-                    "listdir_order `{}` ({}): nilainya {}, bukan {}",
+                    "listdir_order `{}` ({}): the value is {}, not {}",
                     e.path.text,
                     form.name(),
                     kind(other),
                     match form {
-                        Form::Keys => "objek",
+                        Form::Keys => "object",
                         Form::JsTemplates => "string",
                     }
                 )),
@@ -137,15 +138,15 @@ fn kind(v: &Value) -> &'static str {
     match v {
         Value::Null => "null",
         Value::Bool(_) => "boolean",
-        Value::Number(_) => "angka",
+        Value::Number(_) => "number",
         Value::String(_) => "string",
         Value::Array(_) => "array",
-        Value::Object(_) => "objek",
+        Value::Object(_) => "object",
     }
 }
 
-/// Tulis ulang teks JSON `raw` untuk semua entri. `None` bila `raw` bukan satu nilai JSON utuh (body HTML, teks
-/// terpotong): teksnya dibiarkan.
+/// Rewrite the JSON text `raw` for all entries. `None` when `raw` is not one complete JSON value (an HTML body,
+/// truncated text): the text is left alone.
 pub fn rewrite_raw(raw: &str, entries: &[Entry]) -> Option<String> {
     let pats: Vec<(&[Seg], Form)> = entries
         .iter()
@@ -196,7 +197,7 @@ fn matches(pat: &[Seg], loc: &[Loc]) -> bool {
         })
 }
 
-/// Satu member objek di teks: rentang `[key_start, value_end)` dan key ter-decode.
+/// One object member in the text: the range `[key_start, value_end)` and the decoded key.
 struct Member {
     start: usize,
     end: usize,
@@ -209,9 +210,9 @@ struct Scan<'a, 'p> {
     i: usize,
     pats: &'p [(&'p [Seg], Form)],
     loc: Vec<Loc>,
-    /// > 0 di dalam nilai yang sudah cocok (entri bersarang tidak ditulis ulang dua kali).
+    /// > 0 inside a value that has already matched (a nested entry is not rewritten twice).
     depth_in_match: usize,
-    /// `(start, end, teks baru)` untuk rentang nilai yang cocok.
+    /// `(start, end, new text)` for the matching value ranges.
     edits: Vec<(usize, usize, String)>,
 }
 
@@ -289,7 +290,7 @@ impl Scan<'_, '_> {
             .map(|_| ())
     }
 
-    /// String JSON mulai `"`; kembalikan teks mentah termasuk tanda kutip.
+    /// JSON string that starts at `"`; returns the raw text including the quotes.
     fn string(&mut self) -> Option<&str> {
         let start = self.i;
         self.i += 1;
@@ -372,8 +373,8 @@ impl Scan<'_, '_> {
     }
 }
 
-/// Objek `src[start..end)` dengan member diurutkan menurut key (sama dengan `Map::sort_keys` di body). Pemisah antar
-/// member (koma dan spasi) tetap di posisinya. `None` bila urutannya sudah kanonik.
+/// Object `src[start..end)` with its members sorted by key (the same as `Map::sort_keys` in the body). The
+/// separators between members (comma and spaces) stay in place. `None` when the order is already canonical.
 fn reorder_members(src: &str, start: usize, end: usize, m: &[Member]) -> Option<String> {
     if m.len() < 2 {
         return None;
@@ -397,12 +398,13 @@ fn reorder_members(src: &str, start: usize, end: usize, m: &[Member]) -> Option<
     Some(out)
 }
 
-/// Token string JSON `"…"` (dengan kutip) yang isinya `script` page: potong di escape `\n`, urutkan deret baris
-/// template di awal menurut teks ter-decode (sama dengan [`canonical_script`]), sisanya tetap byte demi byte.
+/// JSON string token `"…"` (with quotes) that holds a page `script`: split at the escape `\n`, sort the run of
+/// template lines at the start by their decoded text (the same as [`canonical_script`]), the rest stays byte for
+/// byte.
 fn reorder_script(token: &str) -> Option<String> {
     let inner = token.strip_prefix('"')?.strip_suffix('"')?;
     let b = inner.as_bytes();
-    // Potongan mentah, masing-masing diakhiri escape `\n` kecuali yang terakhir.
+    // Raw pieces, each ending in the escape `\n` except the last.
     let mut pieces: Vec<&str> = Vec::new();
     let (mut at, mut i) = (0, 0);
     while i < b.len() {
@@ -417,7 +419,7 @@ fn reorder_script(token: &str) -> Option<String> {
         }
     }
     pieces.push(inner.get(at..)?);
-    // (baris ter-decode beserta `\n`, potongan mentah): kunci urut sama dengan `canonical_script`.
+    // (decoded line with `\n`, raw piece): the same sort key as `canonical_script`.
     let mut head: Vec<(String, &str)> = Vec::new();
     for p in &pieces {
         let Some(line_raw) = p.strip_suffix("\\n") else {
@@ -474,7 +476,7 @@ mod tests {
         b: "karat",
     };
 
-    /// Kanonikkan kedua sisi lalu bandingkan `body` dan `raw` seperti runner.
+    /// Make both sides canonical, then compare `body` and `raw` like the runner.
     fn compare(a: &str, b: &str, entries: &[Entry]) -> Vec<String> {
         let (mut da, mut db) = (doc(a), doc(b));
         assert!(apply(&mut da, entries).is_empty());
@@ -500,10 +502,10 @@ mod tests {
         let e = [entry("body.docs[0].__templates", Form::Keys)];
         let a = templates(&[("audit_trail", "<div>a</div>"), ("rows", "<p>r</p>")]);
         let b = templates(&[("rows", "<p>r</p>"), ("audit_trail", "<div>a</div>")]);
-        // Tanpa normalisasi berbeda (urutan key dan raw).
+        // Without normalization they differ (key order and raw).
         assert!(!compare(&a, &b, &[]).is_empty());
         assert_eq!(compare(&a, &b, &e), Vec::<String>::new());
-        // raw ditulis ulang dengan urutan kanonik; pemisah lain tetap.
+        // raw is rewritten in canonical order; the other separators stay.
         let mut d = doc(&b);
         apply(&mut d, &e);
         assert_eq!(d["raw"], json!(a));
@@ -520,11 +522,11 @@ mod tests {
     fn keys_still_detect_missing_extra_and_changed_templates() {
         let e = [entry("body.docs[0].__templates", Form::Keys)];
         let base = templates(&[("audit_trail", "<div>a</div>"), ("rows", "<p>r</p>")]);
-        // Satu template hilang.
+        // One template missing.
         let missing = templates(&[("audit_trail", "<div>a</div>")]);
         let d = compare(&base, &missing, &e);
         assert!(d.iter().any(|l| l.contains("rows")), "{d:?}");
-        // Template tambahan.
+        // Extra template.
         let extra = templates(&[
             ("rows", "<p>r</p>"),
             ("extra", "<b/>"),
@@ -532,11 +534,11 @@ mod tests {
         ]);
         let d = compare(&base, &extra, &e);
         assert!(d.iter().any(|l| l.contains("extra")), "{d:?}");
-        // Isi berbeda.
+        // Different content.
         let changed = templates(&[("rows", "<p>R</p>"), ("audit_trail", "<div>a</div>")]);
         let d = compare(&base, &changed, &e);
         assert!(d.iter().any(|l| l.contains("rows")), "{d:?}");
-        // Format byte lain (spasi setelah titik dua) tetap terlihat di raw.
+        // Another byte format (a space after the colon) stays visible in raw.
         let spaced = base.replace("\"rows\":", "\"rows\": ");
         let d = compare(&base, &spaced, &e);
         assert!(d.iter().any(|l| l.starts_with("raw")), "{d:?}");
@@ -547,7 +549,7 @@ mod tests {
         let e = [entry("body.t", Form::Keys)];
         let mut d = doc(r#"{"t": {"b": 2, "c": {"z": 1, "a": 2}, "a": 1}, "u": 0}"#);
         apply(&mut d, &e);
-        // Hanya objek di path; objek di dalamnya tidak diurutkan.
+        // Only the object at the path; objects inside it are not sorted.
         assert_eq!(
             d["raw"],
             json!(r#"{"t": {"a": 1, "b": 2, "c": {"z": 1, "a": 2}}, "u": 0}"#)
@@ -603,7 +605,7 @@ mod tests {
         ));
         assert!(!compare(&a, &b, &[]).is_empty());
         assert_eq!(compare(&a, &b, &e), Vec::<String>::new());
-        // body dan raw tetap konsisten: raw hasil tulis ulang di-parse sama dengan body hasil kanonik.
+        // body and raw stay consistent: the rewritten raw parses to the same value as the canonical body.
         let mut d = doc(&b);
         apply(&mut d, &e);
         let reparsed: Value = serde_json::from_str(d["raw"].as_str().unwrap()).unwrap();
@@ -622,19 +624,19 @@ mod tests {
             ("c_section", "<div>s</div>"),
         ];
         let base = page(&script(&t, JS));
-        // Satu template hilang.
+        // One template missing.
         let missing = page(&script(&[t[2], t[0]], JS));
         let d = compare(&base, &missing, &e);
         assert!(d.iter().any(|l| l.contains("script")), "{d:?}");
-        // Template tambahan.
+        // Extra template.
         let extra = page(&script(&[t[2], ("d_extra", "<i/>"), t[1], t[0]], JS));
         let d = compare(&base, &extra, &e);
         assert!(d.iter().any(|l| l.contains("script")), "{d:?}");
-        // Isi satu template berbeda.
+        // Different content in one template.
         let changed = page(&script(&[t[1], ("c_section", "<div>S</div>"), t[0]], JS));
         let d = compare(&base, &changed, &e);
         assert!(d.iter().any(|l| l.contains("script")), "{d:?}");
-        // JS page berbeda.
+        // Different page JS.
         let js = page(&script(&[t[2], t[1], t[0]], &JS.replace("x = 1", "x = 2")));
         let d = compare(&base, &js, &e);
         assert!(d.iter().any(|l| l.contains("script")), "{d:?}");
@@ -642,7 +644,7 @@ mod tests {
 
     #[test]
     fn only_leading_template_lines_move() {
-        // Baris template setelah JS page bukan hasil `load_assets` dan tidak dipindah.
+        // Template lines after the page JS do not come from `load_assets` and are not moved.
         let s = script(
             &[("b", "<b/>"), ("a", "<a/>")],
             "x();\nfrappe.templates[\"z\"] = '<z/>';\nfrappe.templates[\"y\"] = '<y/>';\n",
@@ -652,7 +654,7 @@ mod tests {
             c,
             "frappe.templates[\"a\"] = '<a/>';\nfrappe.templates[\"b\"] = '<b/>';\nx();\nfrappe.templates[\"z\"] = '<z/>';\nfrappe.templates[\"y\"] = '<y/>';\n"
         );
-        // Satu template atau sudah kanonik: tidak berubah.
+        // One template, or already canonical: unchanged.
         assert_eq!(canonical_script(&script(&[("a", "<a/>")], JS)), None);
         assert_eq!(
             canonical_script(&script(&[("a", "<a/>"), ("b", "<b/>")], JS)),
@@ -678,7 +680,7 @@ mod tests {
             ],
         );
         assert_eq!(p.len(), 2, "{p:?}");
-        assert!(p[0].contains("script") && p[0].contains("objek"), "{p:?}");
+        assert!(p[0].contains("script") && p[0].contains("object"), "{p:?}");
         assert!(
             p[1].contains("docs[0].x") && p[1].contains("string"),
             "{p:?}"

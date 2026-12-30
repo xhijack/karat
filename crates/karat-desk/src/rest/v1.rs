@@ -1,4 +1,4 @@
-//! `frappe/api/v1.py` jalur baca: `document_list` (`GET|QUERY /api/resource/<doctype>`), `read_doc` (`GET
+//! `frappe/api/v1.py` read path: `document_list` (`GET|QUERY /api/resource/<doctype>`), `read_doc` (`GET
 //! /api/resource/<doctype>/<name>`, `expand_links`), `execute_doc_method` (`run_method`).
 
 use super::{DocTarget, expand, get_doc, is_whitelisted_doc_method, sbool};
@@ -13,8 +13,8 @@ fn path_arg(args: &ApiArgs, name: &str) -> String {
     args.get(name).unwrap_or_default().to_owned()
 }
 
-/// `document_list(doctype)`: `parse_json` `fields`/`expand` (orjson), `setdefault("limit_page_length", limit or
-/// limit_page_length or 20)`, `sbool` `as_dict`/`debug`, lalu `frappe.call(frappe.client.get_list, doctype,
+/// `document_list(doctype)`: `parse_json` of `fields`/`expand` (orjson), `setdefault("limit_page_length", limit or
+/// limit_page_length or 20)`, `sbool` of `as_dict`/`debug`, then `frappe.call(frappe.client.get_list, doctype,
 /// **form_dict)`.
 fn document_list<'a>(ctx: &'a mut Ctx, args: ApiArgs) -> BoxFuture<'a, MethodResult> {
     Box::pin(async move {
@@ -76,9 +76,9 @@ fn read_doc<'a>(ctx: &'a mut Ctx, args: ApiArgs) -> BoxFuture<'a, MethodResult> 
     })
 }
 
-/// `get_values_for_link_and_dynamic_link_fields(doc_dict)`: field Link lalu Dynamic Link (urutan meta) yang
-/// bernilai diganti dokumen tertaut (`frappe.get_doc(..., check_permission="read")` +
-/// `apply_fieldlevel_read_permissions`, diserialisasi `__json__`).
+/// `get_values_for_link_and_dynamic_link_fields(doc_dict)`: Link, then Dynamic Link fields (meta order) that
+/// have a value are replaced by the linked document (`frappe.get_doc(..., check_permission="read")` +
+/// `apply_fieldlevel_read_permissions`, serialized with `__json__`).
 async fn link_and_dynamic_link_values(
     ctx: &mut Ctx,
     d: &mut Map<String, Json>,
@@ -113,10 +113,10 @@ async fn link_and_dynamic_link_values(
             match d.get(&options) {
                 Some(Json::String(s)) => s.clone(),
                 other => {
-                    // STUB S-HTTP-02: `frappe.get_doc(<bukan str>, name)` (Dynamic Link yang field DocType-nya kosong
-                    // atau sudah diganti dokumen tertaut).
+                    // STUB S-HTTP-02: `frappe.get_doc(<not str>, name)` (a Dynamic Link whose DocType field is empty
+                    // or has already been replaced by a linked document).
                     return Err(FrappeError::not_implemented(format!(
-                        "expand_links Dynamic Link {fieldname} dengan DocType bertipe {}",
+                        "expand_links Dynamic Link {fieldname} with a DocType of type {}",
                         other.map_or("NoneType", py::type_name)
                     )));
                 }
@@ -131,8 +131,8 @@ async fn link_and_dynamic_link_values(
     Ok(())
 }
 
-/// `get_values_for_table_and_multiselect_fields(doc_dict)`: field Link setiap child table di-expand lewat
-/// `attach_expanded_links`.
+/// `get_values_for_table_and_multiselect_fields(doc_dict)`: the Link fields of every child table are expanded
+/// through `attach_expanded_links`.
 async fn table_and_multiselect_values(
     ctx: &mut Ctx,
     d: &mut Map<String, Json>,
@@ -163,10 +163,10 @@ async fn table_and_multiselect_values(
 }
 
 /// `execute_doc_method(doctype, name, method=None)` v1 (`api/v1.py`): `method or form_dict.pop("run_method")`,
-/// `get_doc`, `doc.is_whitelisted(method)`, `is_valid_http_method` (method `Document` yang di-whitelist menerima
-/// semua metode HTTP bawaan), `check_permission` (GET `read`, POST `write`, selain itu `read`), lalu
-/// `doc.run_method(method, **form_dict)`. Hasil `Document` diserialisasi `as_dict(no_nulls=True)` tanpa
-/// `apply_fieldlevel_read_permissions`; GET dan QUERY di-rollback `app.py:sync_database`.
+/// `get_doc`, `doc.is_whitelisted(method)`, `is_valid_http_method` (whitelisted `Document` methods accept
+/// all default HTTP methods), `check_permission` (GET `read`, POST `write`, otherwise `read`), then
+/// `doc.run_method(method, **form_dict)`. A `Document` result is serialized with `as_dict(no_nulls=True)` without
+/// `apply_fieldlevel_read_permissions`; GET and QUERY are rolled back by `app.py:sync_database`.
 pub async fn execute_doc_method(
     ctx: &mut Ctx,
     doctype: &str,
@@ -190,7 +190,7 @@ pub async fn execute_doc_method(
         "read"
     };
     lifecycle::check_permission(ctx, &st, ptype).await?;
-    // `doc.run_method(method, **frappe.form_dict)`: key `None` multipart gagal di sini (S10, FR-API-7).
+    // `doc.run_method(method, **frappe.form_dict)`: a `None` multipart key fails here (S10, FR-API-7).
     karat_http::form::splat_form_dict(ctx)?;
     let kwargs = ctx.form_dict.clone();
     Ok(

@@ -1,12 +1,13 @@
-//! Path `expect_same`/`capture`: `status`, `headers.<nama>`, `cookies[.<nama>]`, `raw`,
-//! `body[.<path JSON>]`, `error_shape[.<path>]` (bentuk error ADR 0002, `normalize::error_shape`),
-//! serta untuk HTML `/desk`: `boot[.<path JSON>]` (objek `frappe.boot` ternormalisasi) dan
-//! `shell` (HTML dengan boot diganti `<BOOT>`), lihat `normalize::desk_boot`. Langkah ber-`realtime` (H4, M4-D1)
-//! menambah akar `realtime[.<path JSON>]`: daftar event socket yang dikumpulkan (`runner::RealtimeOutput`).
+//! Paths of `expect_same`/`capture`: `status`, `headers.<name>`, `cookies[.<name>]`, `raw`, `body[.<path JSON>]`,
+//! `error_shape[.<path>]` (error shape of ADR 0002, `normalize::error_shape`), and for `/desk` HTML:
+//! `boot[.<path JSON>]` (the normalized `frappe.boot` object) and `shell` (the HTML with the boot replaced by
+//! `<BOOT>`), see `normalize::desk_boot`. A step with `realtime` (H4, M4-D1) adds the root
+//! `realtime[.<path JSON>]`: the list of collected socket events (`runner::RealtimeOutput`). A step with
+//! `expect_mail` adds the root `mail[.<path JSON>]`: emails from the SMTP sink ([`crate::mime_norm`]).
 //!
-//! Segmen JSON: `.key`, `[0]`, `["key.dengan.titik"]`, plus `$keys` (daftar key berurutan)
-//! dan `$len` (panjang array/objek/string). `[*]` (semua elemen array atau nilai objek) hanya
-//! untuk `unordered`/`unordered_keys`, lihat [`ExpectPath::get_all_mut`].
+//! JSON segments: `.key`, `[0]`, `["key.with.dots"]`, plus `$keys` (list of keys in order)
+//! and `$len` (length of an array/object/string). `[*]` (all elements of an array or values of an object) is only
+//! for `unordered`/`unordered_keys`, see [`ExpectPath::get_all_mut`].
 
 use serde_json::Value;
 
@@ -21,10 +22,11 @@ pub enum Root {
     Shell,
     ErrorShape,
     Realtime,
+    Mail,
 }
 
 impl Root {
-    /// Key dokumen respons (lihat `normalize::build_doc`).
+    /// Keys of the response document (see `normalize::build_doc`).
     pub fn key(self) -> &'static str {
         match self {
             Root::Status => "status",
@@ -36,10 +38,11 @@ impl Root {
             Root::Shell => "shell",
             Root::ErrorShape => "error_shape",
             Root::Realtime => "realtime",
+            Root::Mail => "mail",
         }
     }
 
-    /// Akar yang isinya berasal dari body respons (tidak ada pada langkah `HEAD`).
+    /// A root whose content comes from the response body (absent on a `HEAD` step).
     pub fn is_body(self) -> bool {
         matches!(self, Root::Body | Root::Raw | Root::Boot | Root::Shell)
     }
@@ -49,7 +52,7 @@ impl Root {
 pub enum Seg {
     Key(String),
     Index(usize),
-    /// `[*]`: semua elemen array atau semua nilai objek.
+    /// `[*]`: all elements of an array or all values of an object.
     All,
     Keys,
     Len,
@@ -65,18 +68,18 @@ pub struct ExpectPath {
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum PathError {
     #[error(
-        "akar tidak dikenal `{0}` (status, headers, cookies, body, raw, error_shape, boot, shell, realtime)"
+        "unknown root `{0}` (status, headers, cookies, body, raw, error_shape, boot, shell, realtime, mail)"
     )]
     Root(String),
-    #[error("segmen kosong")]
+    #[error("empty segment")]
     Empty,
-    #[error("indeks tidak valid `{0}`")]
+    #[error("invalid index `{0}`")]
     Index(String),
-    #[error("kurung tidak ditutup")]
+    #[error("unclosed bracket")]
     Unclosed,
-    #[error("`{0}` tidak punya sub-path")]
+    #[error("`{0}` has no sub-path")]
     NoChildren(&'static str),
-    #[error("headers butuh nama header, mis. headers.content-type")]
+    #[error("headers needs a header name, e.g. headers.content-type")]
     HeaderName,
 }
 
@@ -93,6 +96,7 @@ impl ExpectPath {
             "shell" => Root::Shell,
             "error_shape" => Root::ErrorShape,
             "realtime" => Root::Realtime,
+            "mail" => Root::Mail,
             other => return Err(PathError::Root(other.to_owned())),
         };
         let segs = parse_segs(&text[end..])?;
@@ -123,18 +127,18 @@ impl ExpectPath {
         })
     }
 
-    /// Path memuat `[*]`.
+    /// The path contains `[*]`.
     pub fn has_wildcard(&self) -> bool {
         self.segs.contains(&Seg::All)
     }
 
-    /// Path memuat `$keys`/`$len` (nilai turunan, bukan lokasi di dokumen).
+    /// The path contains `$keys`/`$len` (a derived value, not a location in the document).
     pub fn is_derived(&self) -> bool {
         self.segs.iter().any(|s| matches!(s, Seg::Keys | Seg::Len))
     }
 
-    /// `other` berada di dalam path ini (atau sama), dengan `[*]` cocok untuk indeks atau key
-    /// apa pun. Dipakai untuk melewati cek pergeseran timestamp di bawah path `unordered`.
+    /// `other` lies inside this path (or equals it), where `[*]` matches any index or
+    /// key. Used to skip the timestamp drift check under an `unordered` path.
     pub fn covers(&self, other: &ExpectPath) -> bool {
         self.root == other.root
             && self.segs.len() <= other.segs.len()
@@ -143,8 +147,8 @@ impl ExpectPath {
             })
     }
 
-    /// Ambil nilai dari dokumen respons; `None` bila path tidak ada. `[*]` tidak didukung di sini
-    /// (ditolak validasi untuk `expect_same`/`capture`).
+    /// Gets the value from the response document; `None` when the path does not exist. `[*]` is not supported here
+    /// (validation rejects it for `expect_same`/`capture`).
     pub fn extract(&self, doc: &Value) -> Option<Value> {
         let mut cur = doc.get(self.root.key())?;
         let mut segs = self.segs.iter().peekable();
@@ -179,9 +183,9 @@ impl ExpectPath {
         Some(cur.clone())
     }
 
-    /// Semua nilai mutable yang cocok dengan path (untuk `unordered`/`unordered_keys`); `[*]`
-    /// bercabang ke setiap elemen array atau nilai objek. Kosong bila path tidak ada.
-    /// `$keys`/`$len` tidak berlaku.
+    /// All mutable values that match the path (for `unordered`/`unordered_keys`); `[*]`
+    /// branches to every element of an array or value of an object. Empty when the path does not exist.
+    /// `$keys`/`$len` do not apply.
     pub fn get_all_mut<'a>(&self, doc: &'a mut Value) -> Vec<&'a mut Value> {
         let mut out = Vec::new();
         if let Some(root) = doc.get_mut(self.root.key()) {
@@ -342,7 +346,7 @@ mod tests {
             d["body"]["m"],
             json!({"x": {"k": [1, 2]}, "y": {"k": [3, 4]}})
         );
-        // extract tidak mendukung [*] (validasi menolaknya untuk expect_same/capture).
+        // extract does not support [*] (validation rejects it for expect_same/capture).
         assert_eq!(p.extract(&d), None);
         assert!(ExpectPath::parse("body.a.$keys").unwrap().is_derived());
     }
@@ -352,7 +356,7 @@ mod tests {
         let p = |t: &str| ExpectPath::parse(t).unwrap();
         assert!(p("body.a").covers(&p("body.a[0].x")));
         assert!(p("body.a").covers(&p("body.a")));
-        // Prefiks teks bukan prefiks path.
+        // A text prefix is not a path prefix.
         assert!(!p("body.a").covers(&p("body.ab")));
         assert!(!p("body.a.b").covers(&p("body.a")));
         assert!(p("body.rows[*].t").covers(&p("body.rows[3].t")));
@@ -368,7 +372,7 @@ mod tests {
         assert_eq!(p.extract(&d), Some(json!(["type"])));
         assert!(Root::Raw.is_body() && Root::Shell.is_body() && Root::Boot.is_body());
         assert!(!Root::ErrorShape.is_body() && !Root::Headers.is_body());
-        // `$keys` untuk errors[0] v2.
+        // `$keys` for errors[0] of v2.
         let d = json!({"body": {"errors": [{"type": "X", "exception": "<EXC>"}]}});
         assert_eq!(
             ExpectPath::parse("body.errors[0].$keys")

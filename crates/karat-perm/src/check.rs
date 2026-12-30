@@ -1,16 +1,16 @@
-//! Keputusan permission (FR-PERM-1/2/4/6/7, docs/m2/perm.md 2.4–2.5 dan 2.8):
-//! `permissions.py:has_permission` (dengan dekorator `print_has_permission_check_logs`), `has_child_permission`,
+//! Permission decisions (FR-PERM-1/2/4/6/7, docs/m2/perm.md 2.4–2.5 and 2.8):
+//! `permissions.py:has_permission` (with the decorator `print_has_permission_check_logs`), `has_child_permission`,
 //! `get_doc_permissions`, `has_controller_permissions`.
 //!
-//! Log penolakan (`frappe.flags.has_permission_check_logs`) mengikuti semantik upstream persis, termasuk yang
-//! terlihat dari luar:
+//! The rejection log (`frappe.flags.has_permission_check_logs`) follows the upstream semantics exactly, including what
+//! is visible from outside:
 //!
-//! - panggilan `print_logs=True` mengosongkan log di awal dan membuangnya di akhir, jadi panggilan bertingkat
-//!   (select -> read, child -> parent) mengganti log pemanggil luar (perm.md jebakan 17);
-//! - panggilan `print_logs=False` di dalam panggilan ber-log tetap menambah log ke daftar luar (mis. "does not
-//!   have doctype access via role permission" sebelum "does not have access to this document");
-//! - pesan hanya dikirim (`msgprint`, `title: Message`, tanpa indicator) bila hasilnya False dan user memeriksa
-//!   dirinya sendiri.
+//! - a call with `print_logs=True` empties the log at the start and drops it at the end, so a nested call
+//!   (select -> read, child -> parent) replaces the log of the outer caller (perm.md pitfall 17);
+//! - a call with `print_logs=False` inside a logging call still adds log lines to the outer list (e.g. "does not
+//!   have doctype access via role permission" before "does not have access to this document");
+//! - the messages are only sent (`msgprint`, `title: Message`, without an indicator) when the result is False and the
+//!   user checks themselves.
 
 use crate::user_perm::has_user_permission;
 use crate::{ADMINISTRATOR, bold, cache, hooks, rights, role, share, sql};
@@ -21,8 +21,8 @@ use sea_query::{Asterisk, Expr, ExprTrait, Order, Query};
 use serde_json::{Map, Value as Json};
 use std::borrow::Cow;
 
-/// Dokumen yang diperiksa (`doc` upstream): tidak ada, nama (`str | int`, dimuat `frappe.get_lazy_doc`), atau
-/// dokumen yang sudah dimuat pemanggil (beserta child-nya).
+/// The document being checked (upstream `doc`): none, a name (`str | int`, loaded by `frappe.get_lazy_doc`), or
+/// a document that the caller has already loaded (with its children).
 #[derive(Debug, Clone, Copy)]
 pub enum Target<'a> {
     None,
@@ -35,9 +35,9 @@ impl<'a> Target<'a> {
         !matches!(self, Target::None)
     }
 
-    /// Truthiness Python `doc` (`permissions.py:has_permission` `if not doc ...`/`if doc:`): nama `""` berarti
-    /// tanpa dokumen (temuan review M2 PERM-1). Int `0` sudah dipetakan ke `None` oleh pemanggil (nama di sini
-    /// teks, dan teks `"0"` truthy).
+    /// Python truthiness of `doc` (`permissions.py:has_permission` `if not doc ...`/`if doc:`): the name `""` means
+    /// no document (M2 review finding PERM-1). Int `0` is already mapped to `None` by the caller (the name here is
+    /// text, and the text `"0"` is truthy).
     fn truthy(self) -> Self {
         match self {
             Target::Name("") => Target::None,
@@ -46,14 +46,14 @@ impl<'a> Target<'a> {
     }
 }
 
-/// Argumen `permissions.py:has_permission(doctype, ptype, doc, user, *, parent_doctype, print_logs,
+/// Arguments of `permissions.py:has_permission(doctype, ptype, doc, user, *, parent_doctype, print_logs,
 /// ignore_share_permissions)`.
 #[derive(Debug, Clone, Copy)]
 pub struct HasPerm<'a> {
     pub doctype: &'a str,
     pub ptype: &'a str,
     pub target: Target<'a>,
-    /// `user=` (None = session user; juga menentukan "user memeriksa dirinya sendiri" untuk pesan).
+    /// `user=` (None = session user; also determines "the user checks themselves" for the messages).
     pub user: Option<&'a str>,
     pub parent_doctype: Option<&'a str>,
     pub print_logs: bool,
@@ -61,7 +61,7 @@ pub struct HasPerm<'a> {
 }
 
 impl<'a> HasPerm<'a> {
-    /// Default upstream: tanpa dokumen, session user, `print_logs=True`.
+    /// Upstream defaults: no document, session user, `print_logs=True`.
     pub fn new(doctype: &'a str, ptype: &'a str) -> Self {
         Self {
             doctype,
@@ -101,15 +101,19 @@ impl<'a> HasPerm<'a> {
     }
 }
 
-/// `permissions.py:has_permission` beserta dekorator `print_has_permission_check_logs`.
+/// `permissions.py:has_permission` with the decorator `print_has_permission_check_logs`.
 pub fn has_permission<'a>(ctx: &'a mut Ctx, req: HasPerm<'a>) -> BoxFuture<'a, FrappeResult<bool>> {
     Box::pin(async move {
         let self_check = req.user.is_none_or(|u| u.is_empty() || u == ctx.user);
         if req.print_logs {
             cache::set_logs(ctx, Some(Vec::new()));
         }
-        // Exception menembus dekorator tanpa menyentuh log (seperti Python).
-        let result = has_permission_inner(ctx, req).await?;
+        // The `has_permission` hook may check the referenced document (File, Comment), whose chain belongs to the user.
+        ctx.enter_nested()?;
+        let result = has_permission_inner(ctx, req).await;
+        ctx.leave_nested();
+        // Exceptions pass through the decorator without touching the log (as in Python).
+        let result = result?;
         if req.print_logs {
             let logs = cache::take_logs(ctx);
             if !result
@@ -202,7 +206,7 @@ async fn has_permission_inner(ctx: &mut Ctx, req: HasPerm<'_>) -> FrappeResult<b
     }
 
     if !perm && ptype == "select" {
-        // Dokumen yang sama; dokumen lazy dimuat ulang supaya child-nya tetap dimuat saat dibutuhkan.
+        // The same document; a lazy document is loaded again so that its children are still loaded when needed.
         let target = match (&loaded, target) {
             (Some((_, true)), Target::Name(name)) => Target::Name(name),
             (Some((doc, _)), _) => Target::Doc(doc),
@@ -225,7 +229,7 @@ async fn has_permission_inner(ctx: &mut Ctx, req: HasPerm<'_>) -> FrappeResult<b
     Ok(perm)
 }
 
-/// `false_if_not_shared()` di dalam `has_permission`.
+/// `false_if_not_shared()` inside `has_permission`.
 async fn false_if_not_shared(
     ctx: &mut Ctx,
     doctype: &str,
@@ -252,8 +256,8 @@ async fn false_if_not_shared(
     Ok(!shared.is_empty())
 }
 
-/// Baris child yang dirujuk `has_child_permission`: dokumen pemanggil, atau hasil `frappe.db.get_value(child,
-/// name, ("parent", "parenttype", "parentfield"), as_dict=True)`.
+/// The child row that `has_child_permission` refers to: the caller's document, or the result of
+/// `frappe.db.get_value(child, name, ("parent", "parenttype", "parentfield"), as_dict=True)`.
 struct ChildRef {
     name: Option<String>,
     parent: Option<String>,
@@ -290,7 +294,7 @@ async fn has_child_permission(ctx: &mut Ctx, req: HasPerm<'_>, user: &str) -> Fr
                 .to_owned();
             let rows = karat_db::qb::select(&mut ctx.db, &stmt).await?;
             rows.into_iter().next().map(|r| ChildRef {
-                // dict hasil `get_value(as_dict=True)` tidak punya `name`.
+                // The dict from `get_value(as_dict=True)` has no `name`.
                 name: None,
                 parent: opt_text(r.get("parent")),
                 parenttype: opt_text(r.get("parenttype")),
@@ -314,7 +318,7 @@ async fn has_child_permission(ctx: &mut Ctx, req: HasPerm<'_>, user: &str) -> Fr
         return Ok(false);
     };
     let parent_meta = karat_meta::get_meta(ctx, &parent_doctype).await?;
-    // `get_table_fields(include_computed=True)`; DocType `DocType` memakai `DOCTYPE_TABLE_FIELDS`.
+    // `get_table_fields(include_computed=True)`; the DocType `DocType` uses `DOCTYPE_TABLE_FIELDS`.
     let valid_parentfields: Vec<String> = parent_meta
         .table_doctypes(true)
         .into_iter()
@@ -394,8 +398,8 @@ async fn has_child_permission(ctx: &mut Ctx, req: HasPerm<'_>, user: &str) -> Fr
     .await
 }
 
-/// Hasil `get_doc_permissions`: dict hak efektif (urutan key upstream). Bisa berisi `if_owner` (dict) dan
-/// `has_if_owner_enabled` (bool), hanya `if_owner` + `create`, `{ptype: 0}`, atau kosong.
+/// Result of `get_doc_permissions`: dict of effective rights (upstream key order). May hold `if_owner` (dict) and
+/// `has_if_owner_enabled` (bool), only `if_owner` + `create`, `{ptype: 0}`, or be empty.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct DocPerms(pub Map<String, Json>);
 
@@ -410,8 +414,8 @@ impl DocPerms {
     }
 }
 
-/// `permissions.py:get_doc_permissions(doc, user, ptype)`. `ptype` None = `get_docinfo` (key `null` bila hook
-/// menolak). **Tidak** memeriksa DocShare (perm.md 2.5). Hook `has_permission` tetap dipanggil untuk
+/// `permissions.py:get_doc_permissions(doc, user, ptype)`. `ptype` None = `get_docinfo` (key `null` when a hook
+/// rejects). Does **not** check DocShare (perm.md 2.5). The `has_permission` hooks are still called for
 /// Administrator.
 pub async fn get_doc_permissions(
     ctx: &mut Ctx,
@@ -487,8 +491,8 @@ async fn get_doc_permissions_inner(
     Ok(DocPerms(perms))
 }
 
-/// `permissions.py:has_controller_permissions(doc, ptype, user)`: hook `has_permission` DocType itu lalu `*`,
-/// dipanggil **terbalik**; hasil falsy pertama menolak. Hook hanya bisa menolak.
+/// `permissions.py:has_controller_permissions(doc, ptype, user)`: the `has_permission` hooks of the DocType and then
+/// `*`, called in **reverse**; the first falsy result rejects. Hooks can only reject.
 pub async fn has_controller_permissions(
     ctx: &mut Ctx,
     doc: &Document,
@@ -504,20 +508,21 @@ pub async fn has_controller_permissions(
     Ok(true)
 }
 
-/// `frappe.get_lazy_doc(meta.name, name)` untuk pemeriksaan permission: baris dokumen tanpa child (child dimuat
-/// saat dibutuhkan, [`load_children`]). Single dari `tabSingles` apa pun nama yang diminta (`Document.load_from_db`
-/// `if not is_doctype and self.meta.issingle`, temuan review M2 PERM-2; kosong: dokumen baru milik session user),
-/// bernama `meta.name`. Tidak ada: `DoesNotExistError` "`<doctype> <name> not found`" ber-`doctype`.
+/// `frappe.get_lazy_doc(meta.name, name)` for permission checks: the document row without children (children are loaded
+/// when needed, [`load_children`]). A Single from `tabSingles` whatever name is requested (`Document.load_from_db`
+/// `if not is_doctype and self.meta.issingle`, M2 review finding PERM-2; empty: a new document owned by the session
+/// user), named `meta.name`. Not there: `DoesNotExistError` "`<doctype> <name> not found`" with `doctype`.
 pub(crate) async fn get_lazy_doc(
     ctx: &mut Ctx,
     meta: &DocMeta,
     name: &str,
 ) -> FrappeResult<Document> {
     if meta.is_virtual() {
-        // STUB S-PERM-01: `controller.load_from_db` DocType virtual (pemeriksaan permission per dokumen).
-        return Err(
-            ctx.not_implemented(format!("permission dokumen DocType virtual {}", meta.name))
-        );
+        // STUB S-PERM-01: `controller.load_from_db` of a virtual DocType (permission check per document).
+        return Err(ctx.not_implemented(format!(
+            "document permission of virtual DocType {}",
+            meta.name
+        )));
     }
     let mut doc = Document::new(meta.name.clone());
     if meta.issingle() {
@@ -558,7 +563,7 @@ pub(crate) async fn get_lazy_doc(
     Ok(doc)
 }
 
-/// `Document._load_child_table_from_db` untuk semua field Table non-virtual (urutan field, `idx ASC`), per
+/// `Document._load_child_table_from_db` for all non-virtual Table fields (field order, `idx ASC`), per
 /// fieldname.
 pub(crate) async fn load_children_by_field(
     ctx: &mut Ctx,
@@ -567,7 +572,7 @@ pub(crate) async fn load_children_by_field(
 ) -> FrappeResult<IndexMap<String, Vec<Document>>> {
     let parent = doc.get("name").map(sql::py_str).unwrap_or_default();
     let mut out = IndexMap::new();
-    // `get_table_fields`: untuk DocType `DocType` = `DOCTYPE_TABLE_FIELDS` (`table_doctypes`).
+    // `get_table_fields`: for the DocType `DocType` = `DOCTYPE_TABLE_FIELDS` (`table_doctypes`).
     let tables: Vec<(String, String)> = meta.table_doctypes(false).into_iter().collect();
     for (fieldname, child) in tables {
         let stmt = Query::select()
@@ -592,7 +597,7 @@ pub(crate) async fn load_children_by_field(
     Ok(out)
 }
 
-/// Semua baris child dokumen (`get_all_children(include_computed=True)` untuk dokumen yang dimuat lazy).
+/// All child rows of the document (`get_all_children(include_computed=True)` for a lazily loaded document).
 pub(crate) async fn load_children(
     ctx: &mut Ctx,
     doc: &Document,
@@ -605,9 +610,9 @@ pub(crate) async fn load_children(
         .collect())
 }
 
-/// `frappe.get_doc(doctype, name)` versi permission: baris dokumen (Single dari `tabSingles`) beserta child per
-/// field Table. Tidak ada: `DoesNotExistError` ber-`doctype`. Dipakai pemanggil yang belum memegang dokumen dari
-/// `karat-doc` (mis. uji, `frappe.client.has_permission`).
+/// `frappe.get_doc(doctype, name)`, permission version: the document row (a Single from `tabSingles`) with its children
+/// per Table field. Not there: `DoesNotExistError` with `doctype`. For callers that do not hold a document from
+/// `karat-doc` yet (e.g. tests, `frappe.client.has_permission`).
 pub async fn load_doc(ctx: &mut Ctx, doctype: &str, name: &str) -> FrappeResult<Document> {
     let meta = karat_meta::get_meta(ctx, doctype).await?;
     let mut doc = get_lazy_doc(ctx, &meta, name).await?;

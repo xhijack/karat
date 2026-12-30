@@ -1,13 +1,14 @@
-//! Lampiran dokumen yang butuh controller File (S-DOC-17, S10): `core/doctype/file/utils.py`
-//! (`attach_files_to_document`, `relink_files`, `relink_mismatched_files`), `Document.copy_attachments_from_amended_from`
-//! (`model/document.py` 866–885), dan `utils/file_manager.py:remove_all(from_delete=True)` (250–268).
+//! Document attachments that need the File controller (S-DOC-17, S10): `core/doctype/file/utils.py`
+//! (`attach_files_to_document`, `relink_files`, `relink_mismatched_files`),
+//! `Document.copy_attachments_from_amended_from` (`model/document.py` 866–885), and
+//! `utils/file_manager.py:remove_all(from_delete=True)` (250–268).
 
 use crate::DocState;
 use crate::pyval;
 use indexmap::IndexMap;
 use karat_core::{Ctx, ExcType, FrappeError, FrappeResult, Value};
 
-/// Field Attach/Attach Image sebuah meta.
+/// Attach/Attach Image fields of a meta.
 fn attach_fieldnames(meta: &karat_core::DocMeta) -> Vec<String> {
     meta.fields
         .iter()
@@ -27,7 +28,7 @@ fn fmt_dt(dt: &time::PrimitiveDateTime) -> String {
     )
 }
 
-/// `frappe.db.set_value("File", name, {...})`: kolom yang diberikan plus `modified`/`modified_by`.
+/// `frappe.db.set_value("File", name, {...})`: the given columns plus `modified`/`modified_by`.
 async fn set_file_values(
     ctx: &mut Ctx,
     name: &Value,
@@ -53,9 +54,10 @@ async fn set_file_values(
     Ok(())
 }
 
-/// `attach_files_to_document(doc, event)` (utils.py 339–405), hook `on_update` semua dokumen: field Attach/Attach
-/// Image yang `has_value_changed` dan bernilai URL file ditautkan ke dokumen (File yang belum terlampir milik user
-/// dipakai ulang lewat `set_value`, selain itu File baru `Home/Attachments` di-insert `ignore_permissions`).
+/// `attach_files_to_document(doc, event)` (utils.py 339–405), the `on_update` hook of all documents: Attach/Attach
+/// Image fields that `has_value_changed` and hold a file URL are linked to the document (an unattached File of the
+/// user is reused through `set_value`, otherwise a new File in `Home/Attachments` is inserted with
+/// `ignore_permissions`).
 pub async fn attach_files_to_document(ctx: &mut Ctx, st: &DocState) -> FrappeResult<()> {
     let meta = st.metas.parent.clone();
     for fieldname in attach_fieldnames(&meta) {
@@ -67,7 +69,7 @@ pub async fn attach_files_to_document(ctx: &mut Ctx, st: &DocState) -> FrappeRes
             continue;
         }
         let Some(text) = pyval::as_str(&value) else {
-            // `(value or "").startswith(...)` pada nilai bukan str.
+            // `(value or "").startswith(...)` on a value that is not a str.
             return Err(FrappeError::new(
                 ExcType::AttributeError,
                 format!(
@@ -85,7 +87,7 @@ pub async fn attach_files_to_document(ctx: &mut Ctx, st: &DocState) -> FrappeRes
         let url = text.to_owned();
         let docname = st.doc.get("name").cloned().unwrap_or(Value::Null);
         let doctype = st.doc.doctype.clone();
-        // `frappe.db.exists` (get_value tanpa ORDER BY, LIMIT 1).
+        // `frappe.db.exists` (get_value without ORDER BY, LIMIT 1).
         let attached = karat_db::sql(
             &mut ctx.db,
             "SELECT `name` FROM `tabFile` WHERE `file_url` = ? AND `attached_to_name` = ? \
@@ -141,12 +143,24 @@ pub async fn attach_files_to_document(ctx: &mut Ctx, st: &DocState) -> FrappeRes
         let messages = ctx.message_log.len();
         match Box::pin(crate::lifecycle::insert(ctx, &mut file)).await {
             Ok(()) => {}
-            // D-4 dari dalam insert tetap fail-closed (bukan galat upstream).
-            Err(e) if e.exc == ExcType::NotImplementedError => return Err(e),
+            // A D-4 from inside the insert stays fail-closed (not an upstream error). `RecursionError` is passed on too
+            // (DEV-80): upstream swallows it and saves the document with all the Files its recursion managed to create.
+            // So is the 503 of the image queue (DEV-35): its cause is a momentary load in this process, which does not
+            // exist upstream.
+            Err(e)
+                if matches!(
+                    e.exc,
+                    ExcType::NotImplementedError
+                        | ExcType::RecursionError
+                        | ExcType::ServiceUnavailableError
+                ) =>
+            {
+                return Err(e);
+            }
             Err(e) => {
-                // M5 S9 (S-DOC-17 dipecah): `except Exception: del frappe.local.message_log[messages:];
+                // M5 S9 (S-DOC-17 split): `except Exception: del frappe.local.message_log[messages:];
                 // doc.log_error("Error Attaching File")` (`model/document.py:Document.log_error` ->
-                // `frappe.log_error(title, reference_doctype, reference_name)`), lalu simpan dokumen tetap berhasil.
+                // `frappe.log_error(title, reference_doctype, reference_name)`), then the document save still succeeds.
                 ctx.message_log.truncate(messages);
                 let reference_name = pyval::cstr(&docname);
                 crate::error_log::log_error_with(
@@ -166,9 +180,9 @@ pub async fn attach_files_to_document(ctx: &mut Ctx, st: &DocState) -> FrappeRes
     Ok(())
 }
 
-/// `Document.copy_attachments_from_amended_from()` (document.py 866–885): setiap lampiran `amended_from`
-/// (`desk/form/load.py:get_attachments`, `frappe.get_all` urut `creation desc` dari meta File) disimpan ulang
-/// sebagai File baru (`save()` dengan izin user) yang memakai `file_url` sama.
+/// `Document.copy_attachments_from_amended_from()` (document.py 866–885): every attachment of `amended_from`
+/// (`desk/form/load.py:get_attachments`, `frappe.get_all` ordered by `creation desc` from the File meta) is saved
+/// again as a new File (`save()` with the user's permissions) that uses the same `file_url`.
 pub async fn copy_attachments_from_amended_from(ctx: &mut Ctx, st: &DocState) -> FrappeResult<()> {
     let amended_from = st.doc.get("amended_from").cloned().unwrap_or(Value::Null);
     let rows = karat_db::sql(
@@ -209,8 +223,8 @@ pub async fn copy_attachments_from_amended_from(ctx: &mut Ctx, st: &DocState) ->
     Ok(())
 }
 
-/// `relink_files(doc, fieldname, temp_doc_name)` (utils.py 409–440): File ber-`attached_to_name` nama sementara yang
-/// dibuat 60 menit terakhir dipindah ke nama dokumen.
+/// `relink_files(doc, fieldname, temp_doc_name)` (utils.py 409–440): Files whose `attached_to_name` is the
+/// temporary name and that were created in the last 60 minutes are moved to the document name.
 async fn relink_files(
     ctx: &mut Ctx,
     st: &DocState,
@@ -244,9 +258,9 @@ async fn relink_files(
     Ok(())
 }
 
-/// `relink_mismatched_files(doc)` (utils.py 443–474) tanpa `delete_key` (dipanggil [`crate::lifecycle`]): field
-/// Attach induk lewat [`relink_files`], field Attach baris child lewat `set_value` berfilter `file_url` dan nama
-/// sementara (semua baris File yang cocok).
+/// `relink_mismatched_files(doc)` (utils.py 443–474) without `delete_key` (called by [`crate::lifecycle`]): Attach
+/// fields of the parent through [`relink_files`], Attach fields of child rows through `set_value` filtered on
+/// `file_url` and the temporary name (all matching File rows).
 pub async fn relink_mismatched_files(ctx: &mut Ctx, st: &DocState) -> FrappeResult<()> {
     let temp = st
         .doc
@@ -298,10 +312,10 @@ pub async fn relink_mismatched_files(ctx: &mut Ctx, st: &DocState) -> FrappeResu
     Ok(())
 }
 
-/// `remove_all(dt, dn, from_delete=True, delete_permanently)` (file_manager.py 250–268): setiap File terlampir
-/// (`frappe.get_all` urut `creation desc`) dihapus `delete_doc("File", fid, ignore_permissions=True)`; controller
-/// File menulis Comment `Attachment Removed` (dokumen induk sudah terhapus: dilewati) dan menghapus berkas setelah
-/// commit.
+/// `remove_all(dt, dn, from_delete=True, delete_permanently)` (file_manager.py 250–268): every attached File
+/// (`frappe.get_all` ordered by `creation desc`) is deleted with
+/// `delete_doc("File", fid, ignore_permissions=True)`; the File controller writes an `Attachment Removed` Comment
+/// (the parent document is already deleted: skipped) and deletes the file after the commit.
 pub async fn remove_all(
     ctx: &mut Ctx,
     doctype: &str,
@@ -329,9 +343,9 @@ pub async fn remove_all(
     Ok(())
 }
 
-/// `<img[^>]*src\s*=\s*["\'](?=data:)(.*?)["\']` (`extract_images_from_html`). Lookahead tidak ada di crate
-/// `regex`, jadi `data:` masuk grup 1 (sama dengan grup upstream yang dimulai di posisi lookahead). `\s` Python
-/// (pola `str`) juga mencakup `\x1c`-`\x1f`.
+/// `<img[^>]*src\s*=\s*["\'](?=data:)(.*?)["\']` (`extract_images_from_html`). The crate `regex` has no lookahead,
+/// so `data:` goes into group 1 (same as the upstream group, which starts at the lookahead position). Python's `\s`
+/// (`str` pattern) also covers `\x1c`-`\x1f`.
 static DATA_URL_IMG: std::sync::LazyLock<Option<regex::Regex>> = std::sync::LazyLock::new(|| {
     regex::Regex::new(r#"<img[^>]*src[\s\x1c-\x1f]*=[\s\x1c-\x1f]*["'](data:.*?)["']"#).ok()
 });
@@ -339,11 +353,11 @@ static DATA_URL_IMG: std::sync::LazyLock<Option<regex::Regex>> = std::sync::Lazy
 /// `get_corrupted_image_msg()` (utils.py 315-316).
 const CORRUPTED_IMAGE_MSG: &str = "Image: Corrupted Data Stream";
 
-/// `extract_images_from_html(doc, content, is_private)` (utils.py 255–312): setiap `<img src="data:...">` disimpan
-/// sebagai File terlampir ke `attach_to` (`_save_file`, `save(ignore_permissions=True)`) dan tag-nya diganti
-/// `<img src="<unique_url>"`. `Ok(None)` bila `frappe.flags.has_dataurl` tetap False (isi tidak diubah).
-/// Kecocokan dengan isi kosong sesudah koma dikembalikan apa adanya; jumlah koma selain satu `ValueError` unpack;
-/// base64 rusak menjadi `<img src="#broken-image" alt="...">`.
+/// `extract_images_from_html(doc, content, is_private)` (utils.py 255–312): every `<img src="data:...">` is saved
+/// as a File attached to `attach_to` (`_save_file`, `save(ignore_permissions=True)`) and its tag is replaced with
+/// `<img src="<unique_url>"`. `Ok(None)` when `frappe.flags.has_dataurl` stays False (the content is not changed).
+/// A match with empty content after the comma is returned as is; a number of commas other than one gives the
+/// unpacking `ValueError`; broken base64 becomes `<img src="#broken-image" alt="...">`.
 pub async fn extract_images_from_html(
     ctx: &mut Ctx,
     content: &str,
@@ -351,7 +365,7 @@ pub async fn extract_images_from_html(
     is_private: bool,
 ) -> FrappeResult<Option<String>> {
     let Some(re) = DATA_URL_IMG.as_ref() else {
-        return Err(FrappeError::internal("regex data URL tidak valid"));
+        return Err(FrappeError::internal("invalid data URL regex"));
     };
     let mut has_dataurl = false;
     let mut out = String::with_capacity(content.len());
@@ -426,7 +440,7 @@ pub async fn extract_images_from_html(
         file.flags.file.decode = false;
         file.flags.ignore_permissions = true;
         Box::pin(crate::lifecycle::save(ctx, &mut file)).await?;
-        // `File.unique_url`: privat `file_url?fid=<name>` (`urlencode`), publik `file_url`.
+        // `File.unique_url`: private `file_url?fid=<name>` (`urlencode`), public `file_url`.
         let file_url = file
             .doc
             .get("file_url")

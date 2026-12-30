@@ -1,10 +1,10 @@
-//! Like dokumen (M5 S19, FR-DESK-7, `docs/m5/timeline.md` 2.6, T-4; `frappe/desk/like.py:_toggle_like`,
-//! `remove_like`, `add_comment`), dipakai method `karat-desk/src/timeline/like.rs`.
+//! Document likes (M5 S19, FR-DESK-7, `docs/m5/timeline.md` 2.6, T-4; `frappe/desk/like.py:_toggle_like`,
+//! `remove_like`, `add_comment`), used by the methods in `karat-desk/src/timeline/like.rs`.
 //!
-//! Bug upstream yang ditiru (T-4): hanya `add == "Yes"` (string persis) menambah like; nilai lain (`True`, `1`,
-//! `"true"`) berarti unlike, dan `_liked_by` **selalu** ditulis ulang (unlike pada dokumen yang belum di-like menulis
-//! `"[]"` [O C2L1]). Kolom `_liked_by` yang tidak ada memicu DDL `add_column`: D-4 (STUB S-DOC-12), juga isi
-//! `_liked_by` yang bukan JSON list (upstream `JSONDecodeError`/`AttributeError` 500).
+//! Upstream bug that is replicated (T-4): only `add == "Yes"` (the exact string) adds a like; any other value (`True`,
+//! `1`, `"true"`) means unlike, and `_liked_by` is **always** rewritten (an unlike on a document that has no like
+//! writes `"[]"` [O C2L1]). A missing `_liked_by` column triggers the DDL `add_column`: D-4 (STUB S-DOC-12), and so
+//! does a `_liked_by` value that is not a JSON list (upstream `JSONDecodeError`/`AttributeError` 500).
 
 use crate::pyval;
 use karat_core::{Ctx, FrappeError, FrappeResult, Value};
@@ -12,7 +12,7 @@ use karat_perm::check::HasPerm;
 use karat_perm::errors::has_permission_or_throw;
 use serde_json::Value as Json;
 
-/// Argumen `add` (`str | bool`).
+/// The `add` argument (`str | bool`).
 #[derive(Debug, Clone, PartialEq)]
 pub enum LikeAdd {
     Str(String),
@@ -37,14 +37,14 @@ fn is_missing_column(e: &karat_db::DbError) -> bool {
 }
 
 fn missing_column(doctype: &str) -> FrappeError {
-    // STUB S-DOC-12: `_toggle_like` untuk DocType tanpa kolom `_liked_by` (DDL `add_column(doctype, "_liked_by",
-    // "Text")` lalu ulang), atau `_liked_by` berisi teks yang bukan JSON list.
+    // STUB S-DOC-12: `_toggle_like` for a DocType without a `_liked_by` column (DDL `add_column(doctype, "_liked_by",
+    // "Text")`, then retry), or a `_liked_by` that holds text that is not a JSON list.
     FrappeError::not_implemented(format!(
-        "toggle_like {doctype} (_liked_by tidak ada atau bukan list)"
+        "toggle_like {doctype} (_liked_by does not exist or is not a list)"
     ))
 }
 
-/// `_toggle_like(doctype, name, add, user=None)` dengan user sesi.
+/// `_toggle_like(doctype, name, add, user=None)` with the session user.
 pub async fn toggle_like(
     ctx: &mut Ctx,
     doctype: &str,
@@ -53,9 +53,9 @@ pub async fn toggle_like(
 ) -> FrappeResult<()> {
     has_permission_or_throw(ctx, HasPerm::new(doctype, "read").name(name)).await?;
     let user = ctx.user.clone();
-    // `frappe.db.get_value(doctype, name, "_liked_by")` (`database.py:get_values`): nama sama dengan DocType ->
-    // `get_values_from_single` (tanpa meta); selain itu query tabel, jadi DocType tanpa tabel gagal 1146
-    // `ProgrammingError` (500) sebelum `frappe.get_meta` di bawah.
+    // `frappe.db.get_value(doctype, name, "_liked_by")` (`database.py:get_values`): a name equal to the DocType ->
+    // `get_values_from_single` (without meta); otherwise a table query, so a DocType without a table fails with 1146
+    // `ProgrammingError` (500) before the `frappe.get_meta` below.
     let raw = if name == doctype {
         karat_db::sql(
             &mut ctx.db,
@@ -100,7 +100,7 @@ pub async fn toggle_like(
         remove_like(ctx, doctype, name).await?;
     }
     let value = karat_core::json::py_json_dumps(&Json::Array(liked_by));
-    // `frappe.get_meta(doctype).issingle` baru dibaca saat menulis.
+    // `frappe.get_meta(doctype).issingle` is only read when writing.
     let single = karat_meta::get_meta(ctx, doctype).await?.issingle();
     if single {
         karat_db::execute(
@@ -164,8 +164,8 @@ async fn add_comment(ctx: &mut Ctx, doctype: &str, name: &str) -> FrappeResult<(
     Ok(())
 }
 
-/// `remove_like(doctype, name)`: hapus Comment `Like` milik user sesi atas dokumen ini (`frappe.get_all` tanpa izin,
-/// urut `creation desc`), `delete_doc(ignore_permissions=True, force=True)`.
+/// `remove_like(doctype, name)`: delete the session user's `Like` Comment on this document (`frappe.get_all` without
+/// permissions, ordered by `creation desc`), `delete_doc(ignore_permissions=True, force=True)`.
 async fn remove_like(ctx: &mut Ctx, doctype: &str, name: &str) -> FrappeResult<()> {
     let rows = karat_db::sql(
         &mut ctx.db,
@@ -197,7 +197,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn hanya_yes_persis() {
+    fn only_exact_yes() {
         assert!(LikeAdd::Str("Yes".into()).is_yes());
         for v in [
             LikeAdd::Str("yes".into()),

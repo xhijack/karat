@@ -1,8 +1,8 @@
-# Error child query (`database/query.py:Engine.parse_fields`, `ChildQuery.__init__`, `apply_field_permissions`,
-# `query_builder/utils.py:execute_child_queries`, FR-DB-2): key huruf besar dianggap fungsi tak dikenal (417), nilai
-# bukan list (417), field tidak ada (`AttributeError` `fieldtype`), field bukan Table (objek setengah jadi:
-# `AttributeError` saat permission diterapkan), item field anak berupa list/dict (`TypeError` unhashable), dan
-# `as_list`/`pluck` (child query hanya dijalankan untuk hasil dict ber-`name`).
+# Child query errors (`database/query.py:Engine.parse_fields`, `ChildQuery.__init__`, `apply_field_permissions`,
+# `query_builder/utils.py:execute_child_queries`, FR-DB-2): an uppercase key is taken as an unknown function (417), the
+# value is not a list (417), missing field (`AttributeError` `fieldtype`), a field that is not a Table (half-built
+# object: `AttributeError` when permissions are applied), a child field item that is a list/dict (`TypeError`
+# unhashable), and `as_list`/`pluck` (child queries only run for dict results with a `name`).
 name: read/child/child_query_errors
 milestone: M2
 as: Administrator
@@ -10,7 +10,7 @@ headers:
   Accept: application/json
   X-Requested-With: XMLHttpRequest
 steps:
-  - name: key huruf besar
+  - name: uppercase key
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.get_list
@@ -18,7 +18,7 @@ steps:
       json: { doctype: KT Parent, fields: [name, { ITEMS: [item] }] }
     expect_same: [status, body]
 
-  - name: nilai bukan list
+  - name: value is not a list
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.get_list
@@ -26,7 +26,7 @@ steps:
       json: { doctype: KT Parent, fields: [name, { items: item }] }
     expect_same: [status, body]
 
-  - name: field tidak ada
+  - name: field does not exist
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.get_list
@@ -34,7 +34,7 @@ steps:
       json: { doctype: KT Parent, fields: [name, { nope: [item] }] }
     expect_same: [status, body]
 
-  - name: field bukan Table
+  - name: field is not a Table
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.get_list
@@ -42,7 +42,7 @@ steps:
       json: { doctype: KT Parent, fields: [name, { title: [item] }] }
     expect_same: [status, body]
 
-  - name: item field anak berupa list
+  - name: child field item as a list
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.get_list
@@ -50,7 +50,7 @@ steps:
       json: { doctype: KT Parent, fields: [name, { items: [[item]] }] }
     expect_same: [status, body]
 
-  - name: item field anak berupa dict
+  - name: child field item as a dict
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.get_list
@@ -58,7 +58,7 @@ steps:
       json: { doctype: KT Parent, fields: [name, { items: [{ COUNT: "*" }] }] }
     expect_same: [status, body]
 
-  - name: as_list tidak menjalankan child query
+  - name: as_list does not run the child query
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.get_list
@@ -70,7 +70,7 @@ steps:
         as_list: 1
     expect_same: [status, body]
 
-  - name: pluck tidak menjalankan child query
+  - name: pluck does not run the child query
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.get_list
@@ -82,7 +82,7 @@ steps:
         pluck: name
     expect_same: [status, body]
 
-  - name: child query tanpa name dengan pluck
+  - name: child query without name with pluck
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.get_list

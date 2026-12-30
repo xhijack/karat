@@ -1,17 +1,18 @@
-//! Resolusi site perintah CLI (`frappe/utils/bench_helper.py:get_sites`, `frappe/commands/__init__.py:get_site`) dan
-//! `Ctx` latar per site ([`SiteRunner`], M5-D15; padanan `frappe.init(site)` + `frappe.connect()` +
-//! `frappe.db.commit()` + `frappe.destroy()` di setiap perintah `frappe/commands/*`).
+//! Site resolution of the CLI commands (`frappe/utils/bench_helper.py:get_sites`,
+//! `frappe/commands/__init__.py:get_site`) and a background `Ctx` per site ([`SiteRunner`], M5-D15; the equivalent of
+//! `frappe.init(site)` + `frappe.connect()` + `frappe.db.commit()` + `frappe.destroy()` in every command of
+//! `frappe/commands/*`).
 
 use crate::{CliError, GlobalOpts};
 use karat_core::{BoxFuture, Ctx, FrappeResult, RequestHead};
-use karat_http::{AppConfig, AppState};
+use karat_http::AppState;
 use std::path::Path;
 
-/// Ukuran pool MariaDB per site untuk proses CLI: satu `Ctx` kerja ditambah `Ctx` job after-commit berurutan.
+/// MariaDB pool size per site for a CLI process: one working `Ctx` plus the `Ctx`s of after-commit jobs, one at a time.
 pub const CLI_DB_MAX_CONNECTIONS: u32 = 2;
 
-/// `frappe.utils.get_sites(sites_path)` (`utils/__init__.py:772-788`): direktori di `sites_path` yang bukan symlink
-/// dan memuat `site_config.json`, terurut.
+/// `frappe.utils.get_sites(sites_path)` (`utils/__init__.py:772-788`): directories in `sites_path` that are not
+/// symlinks and contain a `site_config.json`, sorted.
 pub fn all_sites(sites_path: &Path) -> Result<Vec<String>, CliError> {
     let io_err = |source| CliError::Io {
         path: sites_path.to_owned(),
@@ -32,10 +33,24 @@ pub fn all_sites(sites_path: &Path) -> Result<Vec<String>, CliError> {
     Ok(sites)
 }
 
-/// `bench_helper.py:get_sites(site_arg)`: `--site all` = semua site ([`all_sites`]); nama site eksplisit apa adanya
-/// (tanpa cek keberadaan); env `FRAPPE_SITE`; `default_site` dari `common_site_config.json`; `currentsite.txt` tidak
-/// didukung lagi dan hanya memberi peringatan. Tanpa semuanya: daftar kosong (perintah yang butuh site lalu gagal
-/// [`CliError::SiteNotSpecified`] lewat [`get_site`]).
+/// `frappe.init(site)`: `SITE_NAME_PATTERN` (`frappe/__init__.py` 80, 163). Checked before any other step, because a
+/// name with `/` can point to an existing site. The name `.` and names containing `..` pass that pattern, but
+/// `karat_db::site_exists` does not serve them, so they are rejected here too (DEV-60).
+pub(crate) fn check_site_name(site: &str) -> Result<(), CliError> {
+    if karat_http::site::is_valid_site_name(site) && site != "." && !site.contains("..") {
+        Ok(())
+    } else {
+        Err(CliError::InvalidSiteName(site.to_owned()))
+    }
+}
+
+/// `bench_helper.py:get_sites(site_arg)`, in this order: `--site all` = all sites ([`all_sites`]); an explicit site
+/// name; the env `FRAPPE_SITE`; `default_site` from `common_site_config.json`. `currentsite.txt` is no longer supported
+/// and only gives a warning. Without any of them: an empty list (a command that needs a site then fails with
+/// [`CliError::SiteNotSpecified`] through [`get_site`]).
+///
+/// Whether the site exists is not checked here, but its name must be valid ([`check_site_name`]): every upstream
+/// command calls `frappe.init(site)`.
 pub fn get_sites(opts: &GlobalOpts) -> Result<Vec<String>, CliError> {
     get_sites_with_env(opts, &|k| std::env::var(k).ok())
 }
@@ -44,19 +59,20 @@ fn get_sites_with_env(
     opts: &GlobalOpts,
     env: &dyn Fn(&str) -> Option<String>,
 ) -> Result<Vec<String>, CliError> {
+    let one = |site: &str| check_site_name(site).map(|()| vec![site.to_owned()]);
     match opts.site.as_deref() {
         Some("all") => return all_sites(&opts.sites),
-        Some(site) if !site.is_empty() => return Ok(vec![site.to_owned()]),
+        Some(site) if !site.is_empty() => return one(site),
         _ => {}
     }
     if let Some(site) = env("FRAPPE_SITE").filter(|s| !s.is_empty()) {
-        return Ok(vec![site]);
+        return one(&site);
     }
     let common = karat_core::config::common_site_config(&opts.sites)?;
     if let Some(site) = common.str("default_site").filter(|s| !s.is_empty()) {
-        return Ok(vec![site.to_owned()]);
+        return one(site);
     }
-    // `frappe.read_file("currentsite.txt")` (relatif ke direktori sites, cwd bench) hanya untuk peringatan.
+    // `frappe.read_file("currentsite.txt")` (relative to the sites directory, the bench cwd), only for the warning.
     if let Ok(site) = std::fs::read_to_string(opts.sites.join("currentsite.txt"))
         && !site.trim().is_empty()
     {
@@ -65,7 +81,7 @@ fn get_sites_with_env(
     Ok(Vec::new())
 }
 
-/// Teks peringatan `currentsite.txt` (`click.secho(dedent(...), fg="red")`; warna tidak dipakai).
+/// The `currentsite.txt` warning text (`click.secho(dedent(...), fg="red")`; the colour is not used).
 fn currentsite_warning(site: &str) -> String {
     format!(
         "\nWARNING: currentsite.txt is not supported anymore for setting default site. Use following command to set \
@@ -73,7 +89,7 @@ fn currentsite_warning(site: &str) -> String {
     )
 }
 
-/// `frappe/commands/__init__.py:get_site(context)`: site pertama, atau [`CliError::SiteNotSpecified`].
+/// `frappe/commands/__init__.py:get_site(context)`: the first site, or [`CliError::SiteNotSpecified`].
 pub fn get_site(sites: &[String]) -> Result<&str, CliError> {
     sites
         .first()
@@ -81,8 +97,8 @@ pub fn get_site(sites: &[String]) -> Result<&str, CliError> {
         .ok_or(CliError::SiteNotSpecified)
 }
 
-/// `Ctx` latar per site untuk perintah CLI, worker, dan scheduler (M5-D15): komposisi registri yang sama dengan `karat
-/// serve` ([`crate::composed_registry`], termasuk antrean job), pool kecil, jam sistem.
+/// A background `Ctx` per site for CLI commands, the worker, and the scheduler (M5-D15): the same registry composition
+/// as `karat serve` ([`crate::composed_registry`], including the job queue), a small pool, the system clock.
 pub struct SiteRunner {
     state: AppState,
 }
@@ -96,29 +112,25 @@ impl std::fmt::Debug for SiteRunner {
 }
 
 impl SiteRunner {
-    /// Bangun komposisi dan `AppState` untuk direktori `opts.sites`/`opts.apps`.
+    /// Builds the composition and `AppState` from [`crate::app_config`].
     pub async fn new(opts: &GlobalOpts) -> Result<SiteRunner, CliError> {
         let registry = crate::composed_registry(opts)?;
-        let config = AppConfig {
-            sites: opts.sites.clone(),
-            apps: opts.apps.clone(),
-            db_max_connections: CLI_DB_MAX_CONNECTIONS,
-            ..AppConfig::default()
-        };
+        let config = crate::app_config::app_config(opts, CLI_DB_MAX_CONNECTIONS);
         let state = AppState::new(config, registry).map_err(CliError::from_registry)?;
         Ok(SiteRunner { state })
     }
 
-    /// `AppState` komposisi (worker S10 membangun `Ctx` job dari sini).
+    /// The `AppState` of the composition (the S10 worker builds job `Ctx`s from it).
     pub fn state(&self) -> &AppState {
         &self.state
     }
 
-    /// Jalankan `f` di `Ctx` latar site `site`: `frappe.init(site)` (site wajib ada: [`CliError::IncorrectSitePath`]),
-    /// `frappe.connect()` (user `Administrator`, `RequestHead::none()`: `frappe.request` tidak ada), jembatan dan
-    /// Dispatcher terpasang seperti pipeline (`after_commit_jobs::install_background`). `Ok` -> `frappe.db.commit()`,
-    /// `Err` -> rollback; lalu antrean after-commit dijalankan (realtime, invalidasi, job antrean Inline) dengan `Ctx`
-    /// job berjembatan, seperti runner request. Galat commit menjadi [`CliError::Db`], exception `f` menjadi
+    /// Runs `f` in a background `Ctx` of the site `site`: `frappe.init(site)` (the site must exist:
+    /// [`CliError::IncorrectSitePath`]), `frappe.connect()` (user `Administrator`, `RequestHead::none()`: there is no
+    /// `frappe.request`), with the bridges and Dispatcher installed as in the pipeline
+    /// (`after_commit_jobs::install_background`). `Ok` -> `frappe.db.commit()`, `Err` -> rollback; then the
+    /// after-commit queue runs (realtime, invalidation, jobs of the Inline queue) with a job `Ctx` that has the
+    /// bridges, like the request runner. A commit error becomes [`CliError::Db`], an exception of `f` becomes
     /// [`CliError::Frappe`].
     pub async fn run<T, F>(&self, site: &str, f: F) -> Result<T, CliError>
     where
@@ -169,7 +181,7 @@ mod tests {
     use super::*;
     use std::path::PathBuf;
 
-    /// Direktori sites sementara per uji, dihapus saat drop.
+    /// A temporary sites directory per test, deleted on drop.
     struct TempSites(PathBuf);
 
     impl TempSites {
@@ -198,15 +210,16 @@ mod tests {
             site: site.map(str::to_owned),
             sites: sites.to_owned(),
             apps: PathBuf::from("var/apps"),
+            assets: PathBuf::from("var/assets"),
             verbose: false,
             force: false,
         }
     }
 
-    /// `get_sites()`: direktori ber-`site_config.json`, bukan symlink, terurut; berkas dan direktori tanpa config
-    /// dilewati.
+    /// `get_sites()`: directories with a `site_config.json`, not symlinks, sorted; files and directories without a
+    /// config are skipped.
     #[test]
-    fn all_sites_seperti_frappe() {
+    fn all_sites_matches_frappe() {
         let t = TempSites::new("all");
         t.site("b.localhost");
         t.site("a.localhost");
@@ -222,10 +235,10 @@ mod tests {
         ));
     }
 
-    /// Urutan `bench_helper.py:get_sites`: `--site` (tanpa cek keberadaan), `FRAPPE_SITE`, `default_site`, lalu
-    /// kosong.
+    /// The order of `bench_helper.py:get_sites`: `--site` (without an existence check), `FRAPPE_SITE`, `default_site`,
+    /// then empty.
     #[test]
-    fn urutan_resolusi_site() {
+    fn site_resolution_order() {
         let t = TempSites::new("urut");
         t.site("a.localhost");
         std::fs::write(
@@ -253,7 +266,54 @@ mod tests {
     }
 
     #[test]
-    fn get_site_dan_peringatan() {
+    fn site_names() {
+        for good in ["ada.localhost", "a_b-c.9", "frappe", "all"] {
+            assert!(check_site_name(good).is_ok(), "{good}");
+        }
+        for bad in [
+            "",
+            ".",
+            "..",
+            "...",
+            "toko..localhost",
+            "a/b",
+            "ada.localhost/",
+            "/a",
+            "situs saya",
+            "a:8000",
+            "é",
+        ] {
+            let e = check_site_name(bad).unwrap_err();
+            assert_eq!(e.to_string(), format!("Invalid site name `{bad}`"));
+            assert_eq!(e.exit_code(), 1);
+        }
+    }
+
+    /// An invalid name is rejected from all three sources.
+    #[test]
+    fn get_sites_rejects_names() {
+        let t = TempSites::new("nama");
+        t.site("a.localhost");
+        let bad = r#"{"default_site": "a.localhost/"}"#;
+        std::fs::write(t.0.join("common_site_config.json"), bad).unwrap();
+        let none = |_: &str| None;
+        let env = |k: &str| (k == "FRAPPE_SITE").then(|| "../a.localhost".to_owned());
+        let named = opts(&t.0, Some("a.localhost/"));
+        let unnamed = opts(&t.0, None);
+        for result in [
+            get_sites_with_env(&named, &none),
+            get_sites_with_env(&unnamed, &env),
+            get_sites_with_env(&unnamed, &none),
+        ] {
+            assert!(
+                matches!(result, Err(CliError::InvalidSiteName(_))),
+                "{result:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn get_site_and_warnings() {
         assert_eq!(get_site(&["a".to_owned(), "b".to_owned()]).unwrap(), "a");
         assert!(matches!(get_site(&[]), Err(CliError::SiteNotSpecified)));
         assert_eq!(
@@ -263,8 +323,8 @@ mod tests {
         );
     }
 
-    /// Sisipkan baris uji, enqueue job yang tidak terdaftar (antrean Inline menjalankannya sesudah commit dan hanya
-    /// mencatat galatnya), lalu gagal bila `fail`.
+    /// Inserts a test row, enqueues an unregistered job (the Inline queue runs it after commit and only
+    /// logs its error), then fails if `fail`.
     fn insert_probe<'a>(
         ctx: &'a mut Ctx,
         id: &'static str,
@@ -283,15 +343,15 @@ mod tests {
             ))
             .await?;
             if fail {
-                return Err(ctx.throw(karat_core::ExcType::ValidationError, "gagal"));
+                return Err(ctx.throw(karat_core::ExcType::ValidationError, "failed"));
             }
             Ok(())
         })
     }
 
-    /// `SiteRunner` terhadap DB pribadi (`KARAT_TEST_SITES`, site `karat.localhost` dari `scripts/karat-env.sh`):
-    /// `Ctx` latar Administrator tanpa request dengan jembatan dan antrean job, commit bila `Ok`, rollback bila `Err`,
-    /// site yang tidak ada = `IncorrectSitePath`. Tabel uji dibuat dan dihapus sendiri.
+    /// `SiteRunner` against a private DB (`KARAT_TEST_SITES`, site `karat.localhost` from `scripts/karat-env.sh`): a
+    /// background Administrator `Ctx` without a request, with the bridges and the job queue, commit on `Ok`, rollback
+    /// on `Err`, a missing site = `IncorrectSitePath`. The test table is created and dropped by the test itself.
     #[tokio::test]
     async fn site_runner_db() {
         let Ok(sites) = std::env::var("KARAT_TEST_SITES") else {

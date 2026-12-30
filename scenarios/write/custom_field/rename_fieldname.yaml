@@ -1,20 +1,21 @@
-# `rename_fieldname` Custom Field (plan.md 3.2 S16, DEV-49; `custom/doctype/custom_field/custom_field.py:
-# rename_fieldname`): `frappe.only_for("System Manager")`, `set_fieldname` (huruf kecil, `restricted`), kolom sudah ada
-# -> "Can not rename as column {0} is already present on DocType.", nama sama -> alert, `frappe.db.rename_column`
-# (`ALTER TABLE ... CHANGE COLUMN`, commit implisit), `db_set("fieldname", notify=True)`, `update_fieldname_references`
-# (`insert_after` Custom Field lain), alert sukses, `frappe.clear_cache()`. DEV-49: fieldname yang tidak lolos
-# `validate_column_name` (spasi, tanda baca) ditolak Karat sebelum DDL; upstream mengeksekusi `CHANGE COLUMN` dengan nama
-# itu (kolom ber-spasi, meta rusak).
+# `rename_fieldname` of a Custom Field (plan.md 3.2 S16, DEV-49;
+# `custom/doctype/custom_field/custom_field.py: rename_fieldname`): `frappe.only_for("System Manager")`, `set_fieldname`
+# (lowercase, `restricted`), column already exists -> "Can not rename as column {0} is already present on DocType.",
+# same name -> alert, `frappe.db.rename_column` (`ALTER TABLE ... CHANGE COLUMN`, implicit commit),
+# `db_set("fieldname", notify=True)`, `update_fieldname_references` (`insert_after` of other Custom Fields), success
+# alert, `frappe.clear_cache()`. DEV-49: Karat rejects a fieldname that does not pass `validate_column_name` (spaces,
+# punctuation) before the DDL; upstream runs `CHANGE COLUMN` with that name (a column with spaces, broken meta).
 #
-# Langkah DEV-49 memakai Custom Field Data sekali pakai `custom_e2e_dev` (K-M5-73 d, review G4 G4E-1): upstream
-# `frappe/database/mariadb/database.py:rename_column` menulis ulang kolom hanya dengan `get_column_type`
-# (`varchar(140)`), jadi dua rename oracle (ke nama berspasi lalu kembali) tidak mengubah definisi kolom Data, dan tidak
-# ada Custom Field lain ber-`insert_after: custom_e2e_dev` yang disentuh `_update_fieldname_references`. Sebelumnya
-# langkah DEV memakai kolom Int `custom_e2e_ikut`: dua `CHANGE COLUMN` oracle membuang `NOT NULL DEFAULT 0`
-# (`int(11) NULL default=NULL`), Karat yang menolak tetap `int(11) NOT NULL default=0`, dan beda skema itu menetap
-# sampai dbdiff penuh (gladi G4 W7b G4-A). Kini isi DB dan skema kembali sama sesudah langkah pembersih, jadi dbdiff
-# isi, dbdiff skema skenario (definisi dan posisi kolom yang hanya ada di satu sisi terhadap pristine ikut dibandingkan
-# sejak K-M5-73 a), dan dbdiff penuh segmen tetap tegas tanpa isolasi opt-in.
+# The DEV-49 step uses a disposable Data Custom Field `custom_e2e_dev` (K-M5-73 d, review G4 G4E-1): upstream
+# `frappe/database/mariadb/database.py:rename_column` rewrites the column with only `get_column_type` (`varchar(140)`),
+# so two oracle renames (to a name with spaces and back) do not change the definition of a Data column, and there is no
+# other Custom Field with `insert_after: custom_e2e_dev` for `_update_fieldname_references` to touch. Before this the
+# DEV step used the Int column `custom_e2e_ikut`: the two `CHANGE COLUMN` of the oracle dropped `NOT NULL DEFAULT 0`
+# (`int(11) NULL default=NULL`), Karat, which rejects, kept `int(11) NOT NULL default=0`, and that schema difference
+# stayed until the full dbdiff (G4 rehearsal W7b G4-A). Now the DB content and the schema are the same again after the
+# cleanup steps, so the content dbdiff, the scenario schema dbdiff (the definition and position of columns that exist on
+# only one side against pristine are also compared since K-M5-73 a), and the full segment dbdiff stay strict without
+# opt-in isolation.
 name: write/custom_field/rename_fieldname
 as: Administrator
 milestone: M5
@@ -24,21 +25,21 @@ db_diff: auto
 vars:
   t: "e2e-${uniq}-rename"
 steps:
-  - name: Custom Field Data lewat REST
+  - name: Custom Field Data via REST
     request:
       method: POST
       path: /api/resource/Custom Field
       json: { dt: KT Customize, label: "E2E Lama", fieldname: custom_e2e_lama, fieldtype: Data, insert_after: code }
     expect_same: [status, body]
 
-  - name: Custom Field kedua insert_after field pertama
+  - name: second Custom Field insert_after the first field
     request:
       method: POST
       path: /api/resource/Custom Field
       json: { dt: KT Customize, label: "E2E Ikut", fieldname: custom_e2e_ikut, fieldtype: Int, insert_after: custom_e2e_lama }
     expect_same: [status, body]
 
-  - name: dokumen dengan nilai field lama
+  - name: document with a value in the old field
     request:
       method: POST
       path: /api/resource/KT Customize
@@ -46,7 +47,7 @@ steps:
     expect_same: [status, body]
     capture: { n: body.data.name }
 
-  - name: rename ke kolom yang sudah ada ditolak
+  - name: rename to an existing column rejected
     request:
       method: POST
       path: /api/method/frappe.custom.doctype.custom_field.custom_field.rename_fieldname
@@ -54,7 +55,7 @@ steps:
       json: { custom_field: KT Customize-custom_e2e_lama, fieldname: code }
     expect_same: [status, body]
 
-  - name: rename ke nama yang sama (cek kolom ada lebih dulu)
+  - name: rename to the same name (the column existence check comes first)
     request:
       method: POST
       path: /api/method/frappe.custom.doctype.custom_field.custom_field.rename_fieldname
@@ -62,7 +63,7 @@ steps:
       json: { custom_field: KT Customize-custom_e2e_lama, fieldname: custom_e2e_lama }
     expect_same: [status, body]
 
-  - name: rename huruf besar ke custom_e2e_baru
+  - name: rename uppercase to custom_e2e_baru
     request:
       method: POST
       path: /api/method/frappe.custom.doctype.custom_field.custom_field.rename_fieldname
@@ -73,13 +74,13 @@ steps:
       - { table: tabCustom Field, where: "dt = 'KT Customize'" }
       - { table: tabKT Customize, where: "name = '${n}'" }
 
-  - name: getdoc dokumen membaca nilai di fieldname baru
+  - name: getdoc of the document reads the value in the new fieldname
     request:
       method: GET
       path: "/api/method/frappe.desk.form.load.getdoc?doctype=KT%20Customize&name=${n}"
     expect_same: [status, body]
 
-  - name: rename Custom Field yang tidak ada
+  - name: rename a Custom Field that does not exist
     request:
       method: POST
       path: /api/method/frappe.custom.doctype.custom_field.custom_field.rename_fieldname
@@ -87,13 +88,13 @@ steps:
       json: { custom_field: KT Customize-custom_tidak_ada, fieldname: custom_x }
     expect_same: [status, body]
 
-  - name: rename lewat GET ditolak (POST saja)
+  - name: rename via GET rejected (POST only)
     request:
       method: GET
       path: "/api/method/frappe.custom.doctype.custom_field.custom_field.rename_fieldname?custom_field=KT%20Customize-custom_e2e_lama&fieldname=custom_y"
     expect_same: [status, body]
 
-  - name: Custom Field Data sekali pakai untuk langkah DEV-49
+  - name: single-use Custom Field Data for the DEV-49 step
     request:
       method: POST
       path: /api/resource/Custom Field
@@ -101,7 +102,7 @@ steps:
               insert_after: custom_e2e_ikut }
     expect_same: [status, body]
 
-  - name: rename ke nama berspasi (DEV-49 fail-safe)
+  - name: rename to a name with a space (DEV-49 fail-safe)
     request:
       method: POST
       path: /api/method/frappe.custom.doctype.custom_field.custom_field.rename_fieldname
@@ -110,11 +111,11 @@ steps:
     expect_same: [status, body]
     deviation: DEV-49
 
-  # Bersihkan (DEV-49): oracle mengembalikan kolom dan fieldname `custom e2e dev!` ke `custom_e2e_dev` (200), Karat
-  # menolak karena kolom itu masih ada (417); sesudahnya Custom Field disimpan ulang di kedua sisi (`modified` baru
-  # menimpa jejak `db_set` oracle) sehingga isi DB dan skema (kolom Data, definisi tidak berubah oleh `rename_column`)
-  # kembali sama.
-  - name: bersihkan rename balik ke custom_e2e_dev (DEV-49)
+  # Clean up (DEV-49): the oracle returns the column and fieldname `custom e2e dev!` to `custom_e2e_dev` (200), Karat
+  # rejects because that column still exists (417); after that the Custom Field is saved again on both sides (the new
+  # `modified` overwrites the trace of the oracle's `db_set`) so that the DB content and the schema (a Data column, its
+  # definition is not changed by `rename_column`) are the same again.
+  - name: clean up, rename back to custom_e2e_dev (DEV-49)
     request:
       method: POST
       path: /api/method/frappe.custom.doctype.custom_field.custom_field.rename_fieldname
@@ -123,7 +124,7 @@ steps:
     expect_same: [status, body]
     deviation: DEV-49
 
-  - name: bersihkan simpan ulang Custom Field custom_e2e_dev
+  - name: clean up, save Custom Field custom_e2e_dev again
     request:
       method: PUT
       path: /api/resource/Custom Field/KT Customize-custom_e2e_dev
@@ -139,7 +140,7 @@ steps:
       json: { usr: user_limited@example.com, pwd: "Karat#Test1" }
     expect_same: [status, body]
 
-  - name: user_limited rename ditolak (only_for)
+  - name: user_limited rename rejected (only_for)
     request:
       method: POST
       path: /api/method/frappe.custom.doctype.custom_field.custom_field.rename_fieldname

@@ -1,8 +1,8 @@
-# DIHASILKAN: karat-difftest gen; jangan diedit (sumber: crates/karat-difftest/matrix/read-filter.yaml)
+# GENERATED: karat-difftest gen; do not edit (source: crates/karat-difftest/matrix/read-filter.yaml)
 name: read/filter/ancestors_of_treename
 as: Administrator
 milestone: M2
-description: "Matriks filter `ancestors of` × name KT Tree (nested set) (KT Tree.name) lewat reportview.get (db_query_compat, filter 4 elemen), frappe.client.get_list, dan /api/resource (qb); dibatasi `name like tree-%`."
+description: "Filter matrix `ancestors of` × name KT Tree (nested set) (KT Tree.name) through reportview.get (db_query_compat, 4-element filter), frappe.client.get_list, and /api/resource (qb); restricted to `name like tree-%`."
 headers: {Accept: application/json}
 steps:
   - name: "reportview.get \"tree-a-1\""

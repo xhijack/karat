@@ -1,38 +1,39 @@
-//! Operasi dokumen untuk API tulis (M3 S13, `docs/m3/interfaces.md` bagian 9 `ops`):
+//! Document operations for the write API (M3 S13, `docs/m3/interfaces.md` section 9 `ops`):
 //!
 //! - [`new_doc_with`]: `frappe.new_doc(doctype, **kwargs)` (`model/document.py:new_doc`,
-//!   `model/create_new.py:get_new_doc`), dengan kwargs `parent_doc`, `parentfield`, `as_dict` yang ditelan;
+//!   `model/create_new.py:get_new_doc`), with the kwargs `parent_doc`, `parentfield`, `as_dict` that it swallows;
 //! - [`get_doc_for_update`]: `frappe.get_doc(doctype, name, for_update=True)`;
 //! - `DocState::update`: `Document.update(d)`;
-//! - [`run_whitelisted`] / [`run_method_on`]: `Document.run_method(method, **kwargs)` untuk method `Document` yang
-//!   di-whitelist (`submit`, `cancel`, `discard`, `add_comment`) dan method whitelisted controller yang di-port,
-//!   dipakai `execute_doc_method` dan `run_doc_method` (signature: [`method_params`], G3-fix-u K-M5-45 a);
-//! - [`check_if_latest`]: `doc.check_if_latest()` eksplisit `run_doc_method`.
+//! - [`run_whitelisted`] / [`run_method_on`]: `Document.run_method(method, **kwargs)` for the whitelisted `Document`
+//!   methods (`submit`, `cancel`, `discard`, `add_comment`) and the whitelisted methods of ported controllers,
+//!   used by `execute_doc_method` and `run_doc_method` (signature: [`method_params`], G3-fix-u K-M5-45 a);
+//! - [`check_if_latest`]: the explicit `doc.check_if_latest()` of `run_doc_method`.
 
 use crate::{DocState, defaults, lifecycle, load, pyval, shadow};
 use karat_core::{Ctx, Document, ExcType, FrappeError, FrappeResult, Value};
 use serde_json::{Map, Value as Json};
 
-/// Hasil `frappe.new_doc(...)`. Bentuk varian mengikuti kontrak `interfaces.md` bagian 9 (nilai sekali pakai yang
-/// langsung dibongkar pemanggil, jadi ukuran varian tidak relevan).
+/// Result of `frappe.new_doc(...)`. The shape of the variants follows the contract in `interfaces.md` section 9 (a
+/// single-use value that the caller takes apart at once, so the variant size does not matter).
 #[derive(Debug)]
 #[allow(clippy::large_enum_variant)]
 pub enum NewDoc {
-    /// `Document` baru (template + kwargs).
+    /// A new `Document` (template + kwargs).
     Doc(DocState),
-    /// `as_dict` truthy: `get_new_doc` mengembalikan `frappe._dict`, bukan `Document`. Atribut apa pun yang dibaca
-    /// pemanggil (mis. `.insert`) adalah `_dict.get(nama)`; lihat [`not_callable`].
+    /// Truthy `as_dict`: `get_new_doc` returns a `frappe._dict`, not a `Document`. Any attribute the caller reads
+    /// (e.g. `.insert`) is `_dict.get(name)`; see [`not_callable`].
     AsDict,
 }
 
-/// `TypeError: '<tipe>' object is not callable` untuk `frappe._dict(...).<attr>()` (`_dict.__getattr__ = dict.get`):
-/// `value` = isi key bernama atribut itu di kwargs (None bila tidak ada).
+/// `TypeError: '<type>' object is not callable` for `frappe._dict(...).<attr>()` (`_dict.__getattr__ = dict.get`):
+/// `value` = the content of the kwargs key with the name of that attribute (None when absent).
 pub fn not_callable(value: Option<&Json>) -> FrappeError {
     let t = value.map_or("NoneType", karat_db::query::py::type_name);
     FrappeError::new(ExcType::TypeError, format!("'{t}' object is not callable"))
 }
 
-/// `ImportError` `get_controller(doctype)` untuk DocType yang tidak ada (`load_doctype_module(doctype, "Core")`).
+/// The `ImportError` of `get_controller(doctype)` for a DocType that does not exist
+/// (`load_doctype_module(doctype, "Core")`).
 async fn import_error(ctx: &mut Ctx, doctype: &str) -> FrappeError {
     match karat_meta::modules::doctype_package(ctx, "Core", doctype).await {
         Ok(Some(package)) => FrappeError::new(
@@ -42,14 +43,14 @@ async fn import_error(ctx: &mut Ctx, doctype: &str) -> FrappeError {
             ),
         ),
         Ok(None) => FrappeError::not_implemented(format!(
-            "modul DocType {doctype:?} di luar pipeline request"
+            "module of DocType {doctype:?} outside the request pipeline"
         )),
         Err(e) => e.into(),
     }
 }
 
-/// `frappe.get_meta(doctype)` di jalur `get_doc`/`new_doc`: `get_controller` dijalankan lebih dulu upstream, jadi
-/// DocType yang tidak ada menjadi `ImportError`, bukan `DoesNotExistError`.
+/// `frappe.get_meta(doctype)` on the `get_doc`/`new_doc` path: upstream runs `get_controller` first, so a
+/// DocType that does not exist becomes an `ImportError`, not a `DoesNotExistError`.
 async fn meta_or_import_error(
     ctx: &mut Ctx,
     doctype: &str,
@@ -66,14 +67,14 @@ async fn meta_or_import_error(
     }
 }
 
-/// `frappe.new_doc(doctype, *, parent_doc=None, parentfield=None, as_dict=False, **kwargs)` dengan `data` sebagai
-/// kwargs (`create_doc` v1/v2: `doctype` sudah di-pop pemanggil).
+/// `frappe.new_doc(doctype, *, parent_doc=None, parentfield=None, as_dict=False, **kwargs)` with `data` as the
+/// kwargs (`create_doc` v1/v2: the caller has already popped `doctype`).
 ///
-/// `get_new_doc`: template (`make_new_doc`, `ImportError` untuk DocType tak dikenal), lalu
-/// `set_dynamic_default_values(doc, parent_doc, parentfield)`. `parent_doc` dari body selalu objek JSON, bukan
-/// `Document`: bila truthy, `parent_doc.get(<ref>)` (field berdefault `:DocType`) atau `parent_doc.name` gagal
-/// dengan `AttributeError` (dict punya `get` sehingga lookup default dinamisnya tetap dijalankan dulu).
-/// `parentfield` truthy masuk template. `as_dict` truthy -> [`NewDoc::AsDict`]. Selain itu
+/// `get_new_doc`: the template (`make_new_doc`, `ImportError` for an unknown DocType), then
+/// `set_dynamic_default_values(doc, parent_doc, parentfield)`. A `parent_doc` from the body is always a JSON object,
+/// not a `Document`: when truthy, `parent_doc.get(<ref>)` (a field with a `:DocType` default) or `parent_doc.name`
+/// fails with `AttributeError` (a dict has `get`, so the lookup of its dynamic default still runs first). A truthy
+/// `parentfield` goes into the template. Truthy `as_dict` -> [`NewDoc::AsDict`]. Otherwise
 /// `frappe.get_doc(template).update(kwargs)`.
 pub async fn new_doc_with(
     ctx: &mut Ctx,
@@ -93,7 +94,7 @@ pub async fn new_doc_with(
         let t = karat_db::query::py::type_name(&parent);
         if let Json::Object(fields) = &parent {
             if dynamic {
-                // `parent_doc.get(ref_fieldname)` lalu `frappe.db.get_value(...)` untuk setiap default `:DocType`.
+                // `parent_doc.get(ref_fieldname)`, then `frappe.db.get_value(...)` for every `:DocType` default.
                 let mut p = Document::new(t);
                 for (k, v) in fields {
                     p.set(k.clone(), pyval::from_json(v));
@@ -122,14 +123,15 @@ pub async fn new_doc_with(
     Ok(NewDoc::Doc(st))
 }
 
-/// `frappe.get_doc(doctype, name, for_update=True)`: `get_controller` (`ImportError` untuk DocType tak dikenal),
-/// lalu `load_from_db` dengan `FOR UPDATE` (induk dan child). Tidak ada -> `DoesNotExistError`
-/// "`{doctype} {name} not found`" ber-`doctype`.
+/// `frappe.get_doc(doctype, name, for_update=True)`: `get_controller` (`ImportError` for an unknown DocType),
+/// then `load_from_db` with `FOR UPDATE` (parent and children). Not found -> `DoesNotExistError`
+/// "`{doctype} {name} not found`" with `doctype`.
 ///
-/// Single: nama str/int yang diminta dipertahankan seperti `rest::get_doc` (review G2 B-2, verifikasi tulis G3):
-/// `Document.__init__` memasang `self.name = args[1]`, `load_from_db` Single hanya menimpa key yang ada di tabSingles,
-/// lalu `update_single` (`model/document.py` 1020-1035) menulis `name` itu ke tabSingles. Oracle: `PUT
-/// /api/resource/KT Single V4/x` menyimpan baris `name` = `x`. Nama bertipe lain untuk Single tetap nama DocType.
+/// Single: a requested str/int name is kept as in `rest::get_doc` (review G2 B-2, G3 write verification):
+/// `Document.__init__` sets `self.name = args[1]`, the Single `load_from_db` only overwrites keys present in
+/// tabSingles, then `update_single` (`model/document.py` 1020-1035) writes that `name` to tabSingles. Oracle:
+/// `PUT /api/resource/KT Single V4/x` stores the row `name` = `x`. For a Single, a name of another type stays the
+/// DocType name.
 pub async fn get_doc_for_update(
     ctx: &mut Ctx,
     doctype: &str,
@@ -141,10 +143,10 @@ pub async fn get_doc_for_update(
         Json::Number(n) if n.as_i64().is_some() => Value::Int(n.as_i64().unwrap_or_default()),
         _ if meta.issingle() => Value::from(doctype),
         other => {
-            // STUB S-HTTP-21: `frappe.get_doc(doctype, name, for_update=True)` dengan nama selain str/int (tepi
-            // FR-API-1; jalur REST selalu memberi str dari path).
+            // STUB S-HTTP-21: `frappe.get_doc(doctype, name, for_update=True)` with a name that is not str/int (an edge
+            // of FR-API-1; the REST path always gives a str from the path).
             return Err(FrappeError::not_implemented(format!(
-                "get_doc for_update dengan nama bertipe {}",
+                "get_doc for_update with a name of type {}",
                 karat_db::query::py::type_name(other)
             )));
         }
@@ -162,8 +164,8 @@ pub async fn get_doc_for_update(
 }
 
 impl DocState {
-    /// `Document.update(d)` (`model/document.py` 2373–2398): key di luar `RESERVED_KEYWORDS` masuk `__dict__`
-    /// (nilai JSON menjadi objek Python, [`pyval::from_json`]); field Table yang disebut diganti barisnya.
+    /// `Document.update(d)` (`model/document.py` 2373–2398): keys outside `RESERVED_KEYWORDS` go into `__dict__` (JSON
+    /// values become Python objects, [`pyval::from_json`]); a Table field that is mentioned gets its rows replaced.
     pub async fn update(&mut self, _ctx: &mut Ctx, data: &Map<String, Json>) -> FrappeResult<()> {
         let values = data
             .iter()
@@ -173,50 +175,51 @@ impl DocState {
         crate::child::update_values(&mut self.doc, &self.metas, values)
     }
 
-    /// Dokumen menerima key klien lewat [`DocState::update`] lalu `insert()` (`direct_insert`, `create_doc` REST)
-    /// atau `save()`: key yang menutupi method `Document` diperiksa dengan urutan jalur `savedocs` ([`shadow`]).
-    /// `insert()` langsung tidak pernah memanggil `save`/`_save`, jadi kedua key itu dibuang dari dokumen (tidak
-    /// terlihat di DB maupun `as_dict`).
+    /// The document receives client keys through [`DocState::update`] and then `insert()` (`direct_insert`, REST
+    /// `create_doc`) or `save()`: keys that shadow a `Document` method are checked in the order of the `savedocs` path
+    /// ([`shadow`]). A direct `insert()` never calls `save`/`_save`, so those two keys are dropped from the document
+    /// (not visible in the DB or in `as_dict`).
     pub fn mark_client_keys(&mut self, direct_insert: bool) {
         self.from_client = true;
         if direct_insert {
             self.doc.fields.shift_remove("save");
             self.doc.fields.shift_remove("_save");
-            // `frappe.new_doc(doctype, **data)`: method konstruksi sudah dipanggil sebelum key klien terpasang
-            // (temuan review L1a-41).
+            // `frappe.new_doc(doctype, **data)`: the construction methods were already called before the client keys
+            // are set (review finding L1a-41).
             self.shadow_path = Some(shadow::Path::RestCreate);
         } else {
-            // `get_doc` dari DB lalu `update(data)` dan `save()`.
+            // `get_doc` from the DB, then `update(data)` and `save()`.
             self.shadow_path = Some(shadow::Path::LoadedUpdate);
         }
     }
 }
 
-/// Hasil `doc.run_method(method, ...)` untuk method `Document` yang di-whitelist.
+/// Result of `doc.run_method(method, ...)` for a whitelisted `Document` method.
 #[derive(Debug, Clone, PartialEq)]
 pub enum RunResult {
-    /// `None` (mis. `discard`).
+    /// `None` (e.g. `discard`).
     None,
-    /// Dokumen itu sendiri (`submit`/`cancel` mengembalikan `self.save()`): diserialisasi pemanggil saat respons
-    /// dibangun (v1 `as_dict(no_nulls=True)`).
+    /// The document itself (`submit`/`cancel` return `self.save()`): serialised by the caller when the response
+    /// is built (v1 `as_dict(no_nulls=True)`).
     SelfDoc,
-    /// Nilai lain (komposisi `add_to_return_value` hook).
+    /// Any other value (composed by `add_to_return_value` of the hooks).
     Value(Json),
 }
 
-/// `Document.run_method(method, **kwargs)` (`model/document.py` 1562–1584) untuk method `Document` yang
-/// di-whitelist dan sudah di-port: `submit`, `cancel` (mengembalikan `self`), `discard` (`None`), serta method
-/// whitelisted kelas controller yang di-port (`DocController::methods`, mis. `File.optimize_file`).
+/// `Document.run_method(method, **kwargs)` (`model/document.py` 1562–1584) for the whitelisted `Document` methods
+/// that are ported: `submit`, `cancel` (return `self`), `discard` (`None`), and the whitelisted methods
+/// of ported controller classes (`DocController::methods`, e.g. `File.optimize_file`).
 ///
-/// - binding argumen lebih dulu ([`run_method_binding_error`]): kwargs `self`/`method` bentrok dengan parameter
-///   posisi `run_method`;
-/// - `method` diawali `_` -> `Exception`;
-/// - key kwargs lain ditolak method tanpa parameter (`Document.submit() got an unexpected keyword argument ...`);
-///   method berparameter ([`method_params`]: `Role.replicate_role`, `Document.add_comment`) menerima kwargs dan
-///   memeriksa sendiri tipe (`validate_argument_types` whitelist) lalu binding CPython (G3-fix-u, K-M5-45 a);
-/// - `Document.hook`: `doc_events[doctype][method]` + `doc_events["*"][method]`, lalu `run_notifications`,
-///   `run_webhooks`, `run_server_script_for_doc_event`, `run_automations` (untuk nama method selain event hanya
-///   Notification `Method` yang bisa aktif: pagar konfigurasi aktif seperti `dispatch::run_method`).
+/// - argument binding first ([`run_method_binding_error`]): the kwargs `self`/`method` clash with the positional
+///   parameters of `run_method`;
+/// - `method` starts with `_` -> `Exception`;
+/// - other kwargs keys are rejected by a method without parameters
+///   (`Document.submit() got an unexpected keyword argument ...`); a method with parameters ([`method_params`]:
+///   `Role.replicate_role`, `Document.add_comment`) receives the kwargs and checks the types itself (whitelist
+///   `validate_argument_types`), then the CPython binding (G3-fix-u, K-M5-45 a);
+/// - `Document.hook`: `doc_events[doctype][method]` + `doc_events["*"][method]`, then `run_notifications`,
+///   `run_webhooks`, `run_server_script_for_doc_event`, `run_automations` (for a method name that is not an event only
+///   a `Method` Notification can be active: the active configuration guard, as in `dispatch::run_method`).
 pub async fn run_method_on(
     ctx: &mut Ctx,
     st: &mut DocState,
@@ -232,21 +235,21 @@ pub async fn run_method_on(
             "Run method is for hooks, avoid usage on internal methods",
         ));
     }
-    // Method whitelisted kelas controller yang di-port (`DocController::methods`, mis. `File.optimize_file`, review
-    // G4 A-1); kelas controller menimpa `Document` di MRO.
+    // Whitelisted methods of ported controller classes (`DocController::methods`, e.g. `File.optimize_file`, review
+    // G4 A-1); the controller class overrides `Document` in the MRO.
     let controller_method = controller_method(st, method);
     if controller_method.is_none()
         && !matches!(method, "submit" | "cancel" | "discard" | "add_comment")
     {
-        // STUB S-HTTP-21: method `Document` whitelisted lain (`rename` M7) dan method controller yang belum di-port
-        // (M6) belum dijalankan.
+        // STUB S-HTTP-21: other whitelisted `Document` methods (`rename` M7) and the methods of controllers that are
+        // not ported yet (M6) do not run yet.
         return Err(FrappeError::not_implemented(format!(
             "run_method {}.{method}",
             st.doc.doctype
         )));
     }
-    let Some(params) = method_params(&st.doc.doctype, method, controller_method.is_some()) else {
-        // STUB S-HTTP-21: method controller yang di-port tanpa baris signature di `method_params`.
+    let Some(params) = doc_method_params(st, method) else {
+        // STUB S-HTTP-21: a method of a ported controller without a signature line in `method_params`.
         return Err(FrappeError::not_implemented(format!(
             "run_method {}.{method} (signature)",
             st.doc.doctype
@@ -265,7 +268,7 @@ pub async fn run_method_on(
             format!("{class}.{method}() got an unexpected keyword argument '{key}'"),
         ));
     }
-    // `Document.hook(fn)`: handler `doc_events` untuk nama method ini dijalankan setelah method-nya.
+    // `Document.hook(fn)`: the `doc_events` handlers for this method name run after the method.
     let doctype = st.doc.doctype.clone();
     let hooks = crate::guard::hooks(ctx).await?;
     let doc_events = hooks.dict("doc_events");
@@ -277,8 +280,8 @@ pub async fn run_method_on(
             .cloned()
     });
     if let Some(h) = handler {
-        // STUB S-HTTP-21: handler `doc_events` untuk nama method whitelisted (`submit`/`cancel`/`discard`);
-        // upstream menjalankannya setelah method (hasilnya digabung `add_to_return_value`).
+        // STUB S-HTTP-21: `doc_events` handlers for the name of a whitelisted method (`submit`/`cancel`/`discard`);
+        // upstream runs them after the method (the result is merged by `add_to_return_value`).
         return Err(FrappeError::not_implemented(format!(
             "doc_events {doctype}.{method}: {h}"
         )));
@@ -298,12 +301,15 @@ pub async fn run_method_on(
             RunResult::SelfDoc
         }
         (None, _) => {
+            // `discard`: `check_if_locked()`, `set_user_and_timestamp()` before the first check that can fail.
+            shadow::reach(st, "get_all_children")?;
             lifecycle::discard(ctx, st).await?;
             RunResult::None
         }
     };
-    // `run_notifications(method)`: Notification `Method` bisa cocok; webhook, Server Script, dan otomasi hanya
-    // untuk nama event.
+    shadow::reach(st, "run_notifications")?;
+    // `run_notifications(method)`: a `Method` Notification can match; webhooks, Server Scripts, and automations only
+    // for event names.
     let config = crate::guard::active_config(ctx, &doctype).await?;
     if config.has(crate::guard::Source::Notification) {
         return Err(crate::guard::config_not_implemented(
@@ -314,34 +320,45 @@ pub async fn run_method_on(
     Ok(out)
 }
 
-/// Method whitelisted kelas controller yang di-port untuk `method` (`DocController::methods`; kelas controller
-/// menimpa `Document` di MRO).
-fn controller_method(st: &DocState, method: &str) -> Option<crate::controller::DocMethod> {
+/// The ported controller for this document.
+fn ported(st: &DocState) -> Option<std::sync::Arc<dyn crate::controller::DocController>> {
     match crate::controller::registry().status(st.meta()) {
-        crate::controller::Status::Ported(c) => c
-            .methods()
-            .iter()
-            .find(|(n, _)| *n == method)
-            .map(|(_, f)| *f),
+        crate::controller::Status::Ported(c) => Some(c),
         _ => None,
     }
 }
 
-/// [`method_params`] untuk method yang akan dijalankan [`run_method_on`] atas `st` (`inspect.signature(method_obj)`
-/// `handler.py:run_doc_method`; `None` = belum dijalankan Karat, D-4 di [`run_method_on`]).
-pub fn doc_method_params(st: &DocState, method: &str) -> Option<&'static [&'static str]> {
-    method_params(
-        &st.doc.doctype,
-        method,
-        controller_method(st, method).is_some(),
-    )
+/// Whitelisted method of a ported controller class for `method` (`DocController::methods`; the controller class
+/// overrides `Document` in the MRO).
+fn controller_method(st: &DocState, method: &str) -> Option<crate::controller::DocMethod> {
+    ported(st)?
+        .methods()
+        .iter()
+        .find(|(n, _)| *n == method)
+        .map(|(_, f)| *f)
 }
 
-/// Parameter method whitelisted selain `self` (`inspect.signature` upstream, urutan deklarasi) untuk method controller
-/// yang di-port (`DocController::methods`) dan method `Document` yang dijalankan [`run_method_on`]. Dipakai
-/// `handler.py:run_doc_method` (v1: tanpa parameter -> `run_method(method)`, parameter `args` atau `args` bukan dict
-/// -> satu argumen posisional, selain itu `**args`) dan `api/v2.py:get_newargs` (key di luar parameter dibuang).
-/// `None` = signature belum dicatat (fail-closed D-4 S-HTTP-21 a).
+/// Whether [`run_method_on`] runs a `method` that belongs to the controller class, not to `Document`.
+pub(crate) fn is_controller_method(st: &DocState, method: &str) -> bool {
+    controller_method(st, method).is_some()
+}
+
+/// Signature of the method that [`run_method_on`] will run on `st` (`inspect.signature(method_obj)` in
+/// `handler.py:run_doc_method`): `DocController::method_params` (Rust apps), then [`method_params`]. `None` = Karat
+/// does not run it yet, D-4 in [`run_method_on`].
+pub fn doc_method_params(st: &DocState, method: &str) -> Option<&'static [&'static str]> {
+    let controller = controller_method(st, method).is_some();
+    if controller && let Some(params) = ported(st).and_then(|c| c.method_params(method)) {
+        return Some(params);
+    }
+    method_params(&st.doc.doctype, method, controller)
+}
+
+/// Parameters of a whitelisted method except `self` (upstream `inspect.signature`, declaration order), for the methods
+/// of ported controllers (`DocController::methods`) and the `Document` methods run by [`run_method_on`]. Used by
+/// `handler.py:run_doc_method` (v1: no parameters -> `run_method(method)`, a parameter `args` or an `args` that is not
+/// a dict -> one positional argument, otherwise `**args`) and `api/v2.py:get_newargs` (keys that are not parameters are
+/// dropped). `None` = the signature is not recorded yet (fail-closed D-4 S-HTTP-21 a).
 pub fn method_params(
     doctype: &str,
     method: &str,
@@ -359,10 +376,11 @@ pub fn method_params(
         // `role.py:Role.replicate_role(self, cur_role: str, new_role: str)` (91-92).
         ("Role", "replicate_role") => Some(&["cur_role", "new_role"]),
         // `user.py:populate_role_profile_roles(self)`, `file.py:optimize_file(self)`,
-        // `submission_queue.py:unlock_doc(self)`, method `customize_form.py` (semuanya hanya `self`).
+        // `submission_queue.py:unlock_doc(self)`, the methods of `customize_form.py` (all of them only `self`).
         ("User", "populate_role_profile_roles")
         | ("File", "optimize_file")
         | ("Submission Queue", "unlock_doc")
+        | ("Module Onboarding", "reset_progress")
         | (
             "Customize Form",
             "fetch_to_customize" | "save_customization" | "reset_to_defaults" | "reset_layout"
@@ -372,18 +390,19 @@ pub fn method_params(
     }
 }
 
-/// Pesan PermissionError DEV-58 untuk `comment_type` selain "Comment" dari pemanggil selain Administrator.
+/// DEV-58 PermissionError message for a `comment_type` other than "Comment" from a caller other than Administrator.
 pub fn add_comment_type_denied(comment_type: &str) -> String {
     format!("Not permitted to add a comment of type {comment_type}")
 }
 
-/// DEV-58 (K-M5-71, U5 K12; review G4 G4B-4), fail-safe: `Document.add_comment` lewat pintu whitelisted
-/// (`run_doc_method` v1/v2, REST `execute_doc_method` v1/v2; semuanya lewat [`run_method_on`]) untuk pemanggil selain
-/// Administrator menolak `comment_type` selain "Comment" (PermissionError sebelum tulisan apa pun) dan memaksa
-/// `comment_email` = user sesi dan `comment_by` = `get_fullname()` user sesi, seperti
-/// `frappe/desk/form/utils.py:add_comment` (27-50). Upstream `model/document.py:Document.add_comment` (2066-2087)
-/// memakai ketiga nilai dari klien dengan `ignore_permissions`, dan `handler.py:run_doc_method` cukup izin read,
-/// sehingga pembaca dokumen bisa menulis Comment atas nama user lain. Administrator tetap paritas (nilai klien).
+/// DEV-58 (K-M5-71, U5 K12; review G4 G4B-4), fail-safe: `Document.add_comment` through a whitelisted door
+/// (`run_doc_method` v1/v2, REST `execute_doc_method` v1/v2; all of them through [`run_method_on`]) for a caller other
+/// than Administrator rejects a `comment_type` other than "Comment" (PermissionError before anything is written) and
+/// forces `comment_email` = the session user and `comment_by` = `get_fullname()` of the session user, like
+/// `frappe/desk/form/utils.py:add_comment` (27-50). Upstream `model/document.py:Document.add_comment` (2066-2087) takes
+/// the three values from the client with `ignore_permissions`, and read permission is enough for
+/// `handler.py:run_doc_method`, so a reader of the document can write a Comment in the name of another user.
+/// Administrator keeps parity (the client's values).
 async fn add_comment_author(
     ctx: &mut Ctx,
     comment_type: &str,
@@ -408,9 +427,10 @@ async fn add_comment_author(
 }
 
 /// `Document.add_comment(self, comment_type: str = "Comment", text: str | None = None, comment_email: str | None =
-/// None, comment_by: str | None = None)` (`model/document.py` 2065-2087) lewat `run_method`: `validate_argument_types`
-/// whitelist lebih dulu (urutan anotasi), lalu binding CPython, lalu insert Comment `ignore_permissions` (hasilnya
-/// `Document` Comment, diserialisasi `as_dict(no_nulls=True)` oleh `json_handler`).
+/// None, comment_by: str | None = None)` (`model/document.py` 2065-2087) through `run_method`: the whitelist
+/// `validate_argument_types` first (annotation order), then the CPython binding, then a Comment insert with
+/// `ignore_permissions` (the result is the `Document` Comment, serialised by `json_handler` with
+/// `as_dict(no_nulls=True)`).
 async fn add_comment_method(
     ctx: &mut Ctx,
     st: &mut DocState,
@@ -429,8 +449,8 @@ async fn add_comment_method(
             ),
         ));
     }
-    // `text`/`comment_email`/`comment_by: str | None = None`: tipe gabungan `Union[str | None, NoneType]`, nama
-    // `qualified_name` = `str | None` (modul `typing`, diamati di image oracle v16.63.1, Python 3.14).
+    // `text`/`comment_email`/`comment_by: str | None = None`: the union type `Union[str | None, NoneType]`, its
+    // `qualified_name` = `str | None` (module `typing`, observed in the oracle image v16.63.1, Python 3.14).
     for k in &PARAMS[1..] {
         if let Some(v) = kwargs.get(*k)
             && !(v.is_string() || v.is_null())
@@ -479,11 +499,11 @@ async fn add_comment_method(
     )?))
 }
 
-/// Binding argumen CPython untuk `doc.run_method(method, **kwargs)` (signature `model/document.py:
-/// Document.run_method(self, method, *args, **kwargs)`, temuan review L3-05): `self` dan `method` sudah terisi
-/// secara posisi, jadi key kwargs **pertama** menurut urutannya yang sama dengan salah satunya menjadi
-/// `TypeError: Document.run_method() got multiple values for argument '<key>'` sebelum badan method berjalan. Key
-/// lain (termasuk yang lebih dulu) masuk `**kwargs` dan tidak dilaporkan di sini.
+/// CPython argument binding for `doc.run_method(method, **kwargs)` (signature `model/document.py:
+/// Document.run_method(self, method, *args, **kwargs)`, review finding L3-05): `self` and `method` are already filled
+/// by position, so the **first** kwargs key, in their order, that equals one of them becomes
+/// `TypeError: Document.run_method() got multiple values for argument '<key>'` before the method body runs. Other
+/// keys (including earlier ones) go into `**kwargs` and are not reported here.
 pub fn run_method_binding_error(kwargs: &Map<String, Json>) -> Option<FrappeError> {
     let key = kwargs
         .keys()
@@ -494,8 +514,8 @@ pub fn run_method_binding_error(kwargs: &Map<String, Json>) -> Option<FrappeErro
     ))
 }
 
-/// Kontrak `interfaces.md` bagian 9: [`run_method_on`] dengan dokumen itu sendiri diserialisasi
-/// `as_dict(no_nulls=True)` (bentuk `frappe.response` untuk `Document`).
+/// Contract of `interfaces.md` section 9: [`run_method_on`], with the document itself serialised by
+/// `as_dict(no_nulls=True)` (the `frappe.response` shape for a `Document`).
 pub async fn run_whitelisted(
     ctx: &mut Ctx,
     st: &mut DocState,
@@ -513,10 +533,10 @@ pub async fn run_whitelisted(
     })
 }
 
-/// `doc.check_if_latest()` yang dipanggil langsung oleh `handler.py:run_doc_method` dan `api/v2.py:run_doc_method`
-/// (`document.py` 1361–1392) sebelum method dijalankan: `load_doc_before_save(raise_exception=True)`, `_action`
-/// default `save`, perbandingan `modified` DB dengan `_original_modified`, lalu `check_docstatus_transition`. Satu
-/// implementasi dengan jalur simpan (`lifecycle.rs:check_if_latest`, K22).
+/// `doc.check_if_latest()` as called directly by `handler.py:run_doc_method` and `api/v2.py:run_doc_method`
+/// (`document.py` 1361–1392) before the method runs: `load_doc_before_save(raise_exception=True)`, `_action`
+/// defaults to `save`, the DB `modified` is compared with `_original_modified`, then `check_docstatus_transition`. One
+/// implementation shared with the save path (`lifecycle.rs:check_if_latest`, K22).
 pub async fn check_if_latest(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
     lifecycle::check_if_latest(ctx, st).await
 }
@@ -528,7 +548,7 @@ mod tests {
 
     fn binding(kwargs: Json) -> Option<String> {
         let Json::Object(map) = kwargs else {
-            panic!("bukan objek");
+            panic!("not an object");
         };
         run_method_binding_error(&map).map(|e| {
             assert_eq!(e.exc, ExcType::TypeError);
@@ -537,7 +557,7 @@ mod tests {
     }
 
     #[test]
-    fn binding_run_method_key_bentrok_pertama() {
+    fn run_method_binding_first_clashing_key() {
         let msg = |k: &str| format!("Document.run_method() got multiple values for argument '{k}'");
         assert_eq!(binding(json!({})), None);
         assert_eq!(binding(json!({"x": 1, "y": 2})), None);
@@ -552,7 +572,7 @@ mod tests {
     }
 
     #[test]
-    fn pesan_tidak_bisa_dipanggil() {
+    fn not_callable_messages() {
         assert_eq!(
             not_callable(None).message,
             "'NoneType' object is not callable"

@@ -1,9 +1,9 @@
-# Izin Customize Form untuk user tanpa role System Manager (M5 S16, FR-DESK-8, docs/m5/customize.md 2.1, 6.1):
-# `handler.py:run_doc_method` memeriksa `read` Customize Form (Single, `frappe.has_permission(doctype, "read",
-# name, throw=True)`) sebelum method apa pun: 403 PermissionError untuk `user_limited`; `getdoc` Customize Form juga 403.
-# `user_sysmgr` (System Manager) boleh. DEV-48 (U5 K3: method tulis menuntut `write`) tidak terlihat di fixture karena
-# tidak ada role yang punya `read` tanpa `write` Customize Form.
-# `isolation: reset` + `ddl: true`: klasifikasi `scenario.rs:step_risks` (run_doc_method Customize Form).
+# Customize Form permission for a user without the System Manager role (M5 S16, FR-DESK-8, docs/m5/customize.md 2.1,
+# 6.1): `handler.py:run_doc_method` checks `read` on Customize Form (Single,
+# `frappe.has_permission(doctype, "read", name, throw=True)`) before any method: 403 PermissionError for `user_limited`;
+# `getdoc` of Customize Form is also 403. `user_sysmgr` (System Manager) is allowed. DEV-48 (U5 K3: the write methods
+# require `write`) is not visible in the fixture because no role has `read` without `write` on Customize Form.
+# `isolation: reset` + `ddl: true`: classification by `scenario.rs:step_risks` (run_doc_method Customize Form).
 name: read/customize/perm_limited
 as: Administrator
 milestone: M5
@@ -20,12 +20,12 @@ steps:
       path: /api/method/login
       json: { usr: user_limited@example.com, pwd: "Karat#Test1" }
     expect_same: [status]
-  - name: user_limited getdoc Customize Form ditolak
+  - name: user_limited getdoc Customize Form rejected
     request:
       method: GET
       path: /api/method/frappe.desk.form.load.getdoc?doctype=Customize%20Form&name=Customize%20Form
     expect_same: [status, body]
-  - name: user_limited fetch_to_customize ditolak
+  - name: user_limited fetch_to_customize rejected
     request:
       method: POST
       path: /api/method/run_doc_method
@@ -34,7 +34,7 @@ steps:
         method: fetch_to_customize
         docs: '{"name":"Customize Form","doctype":"Customize Form","__unsaved":1,"doc_type":"KT Simple"}'
     expect_same: [status, body]
-  - name: user_limited save_customization ditolak (read lebih dulu)
+  - name: user_limited save_customization rejected (read first)
     request:
       method: POST
       path: /api/method/run_doc_method
@@ -43,7 +43,7 @@ steps:
         method: save_customization
         docs: '{"name":"Customize Form","doctype":"Customize Form","__unsaved":1,"doc_type":"KT Simple"}'
     expect_same: [status, body]
-  - name: user_limited trim_table ditolak
+  - name: user_limited trim_table rejected
     request:
       method: POST
       path: /api/method/run_doc_method
@@ -57,7 +57,7 @@ steps:
       method: GET
       path: /api/method/frappe.custom.doctype.custom_field.custom_field.get_fields_label?doctype=KT%20Simple
     expect_same: [status, body]
-  - name: user_limited rename_fieldname ditolak (only_for)
+  - name: user_limited rename_fieldname rejected (only_for)
     request:
       method: POST
       path: /api/method/frappe.custom.doctype.custom_field.custom_field.rename_fieldname

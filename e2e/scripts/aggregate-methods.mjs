@@ -1,11 +1,11 @@
-// Ringkas rekaman method (JSON per baris dari helpers.ts recordMethods) menjadi tests/data/oracle-methods.json
-// untuk audit G12 (docs/m4/plan.md S4). Deterministik: method, verb, status, user, dan spec diurutkan; tanpa stempel.
-// Pakai: node scripts/aggregate-methods.mjs <rekaman.jsonl> <keluaran.json>
+// Summarizes the method records (JSON per line from helpers.ts recordMethods) into tests/data/oracle-methods.json
+// for the G12 audit (docs/m4/plan.md S4). Deterministic: method, verb, status, user and spec are sorted; no time stamp.
+// Usage: node scripts/aggregate-methods.mjs <records.jsonl> <output.json>
 import { readFileSync, writeFileSync } from "node:fs";
 
 const [input, output] = process.argv.slice(2);
 if (!input || !output) {
-  console.error("pakai: node scripts/aggregate-methods.mjs <rekaman.jsonl> <keluaran.json>");
+  console.error("usage: node scripts/aggregate-methods.mjs <records.jsonl> <output.json>");
   process.exit(2);
 }
 const byMethod = new Map();
@@ -34,7 +34,7 @@ writeFileSync(
   output,
   `${JSON.stringify(
     {
-      source: "oracle, page.on(response) /api/method/* semua spec @M4 (e2e/tests/helpers.ts recordMethods)",
+      source: "oracle, page.on(response) /api/method/* all @M4 specs (e2e/tests/helpers.ts recordMethods)",
       count: methods.length,
       methods,
     },
@@ -42,4 +42,4 @@ writeFileSync(
     2,
   )}\n`,
 );
-console.log(`${methods.length} method -> ${output}`);
+console.log(`${methods.length} methods -> ${output}`);

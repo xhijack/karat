@@ -1,0 +1,45 @@
+# Deleting a standard DocType without `developer_mode` is rejected (doctype.md 2.8, N3):
+# `frappe/model/delete_doc.py:delete_doc` DocType branch (`custom` 0 and not `developer_mode`) through Desk, REST, and
+# bulk delete. No writes. The guard runs before the permission check; System Manager and `user_limited` are in
+# `perm_sysmgr`.
+name: write/doctype/delete_standard_denied
+as: Administrator
+milestone: M6
+isolation: reset
+ddl: true
+db_diff: auto
+headers:
+  Accept: "application/json"
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+  Origin: "${origin}"
+steps:
+  - name: Administrator rejected
+    request:
+      method: POST
+      path: "/api/method/frappe.client.delete"
+      json: { doctype: DocType, name: KT Simple }
+    expect_same: [status, headers.content-type, body]
+    db_check:
+      - { table: tabDocType, where: "name = 'KT Simple'" }
+      - { table: tabDeleted Document, where: "deleted_name = 'KT Simple'" }
+
+  - name: DocType does not exist
+    request:
+      method: POST
+      path: "/api/method/frappe.client.delete"
+      json: { doctype: DocType, name: KT6 Tidak Ada }
+    expect_same: [status, headers.content-type, body]
+
+  - name: REST DELETE rejected
+    request: { method: DELETE, path: "/api/resource/DocType/ToDo" }
+    expect_same: [status, body]
+
+  - name: bulk delete rejected
+    request:
+      method: POST
+      path: "/api/method/frappe.desk.reportview.delete_items"
+      form: { items: "[\"KT Simple\"]", doctype: DocType }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabDocType, where: "name = 'KT Simple'" }

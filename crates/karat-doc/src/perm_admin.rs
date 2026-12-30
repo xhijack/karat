@@ -1,6 +1,6 @@
-//! Tulis aturan izin Role Permission Manager (M5 S15, FR-DESK-9, docs/m5/users.md 2.5):
+//! Writing the permission rules of Role Permission Manager (M5 S15, FR-DESK-9, docs/m5/users.md 2.5):
 //!
-//! | Fungsi | Upstream |
+//! | Function | Upstream |
 //! | --- | --- |
 //! | [`setup_custom_perms`], [`copy_perms`] | `frappe/permissions.py:setup_custom_perms` 701-705, `copy_perms` 748-753 |
 //! | [`add_permission`] | `permissions.py:add_permission` 708-745 |
@@ -10,13 +10,13 @@
 //! | [`clear_permissions_cache`] | `doctype.py:clear_permissions_cache` 1961-1967 |
 //! | [`validate_permissions`] | `doctype.py:validate_permissions` 1970-2104 |
 //!
-//! `validate_permissions_for_doctype` **sempit**: upstream memuat dokumen DocType (`frappe.get_doc("DocType", dt)`,
-//! controller DocType belum di-port, S-DOC-12), lalu hanya memakai header (`issingle`, `is_submittable`,
-//! `allow_import`, `custom`) dan baris child `permissions` = **DocPerm standar** (bukan Custom DocPerm yang baru
-//! diubah; docs/m5/users.md J9, ditiru), `validate_permissions` atas baris itu, `perm.db_update()` per baris, lalu
-//! `clear_permissions_cache`. Karat membaca header dari `tabDocType` dan baris dari `tabDocPerm` (urutan `idx`,
-//! seperti `load_children_from_db`), dan menulis balik kolom yang diubah `validate_permissions` (kolom lain ditulis
-//! upstream dengan nilai yang sama).
+//! `validate_permissions_for_doctype` is **narrow**: upstream loads the DocType document
+//! (`frappe.get_doc("DocType", dt)`, the DocType controller is not ported yet, S-DOC-12), then only uses the header
+//! (`issingle`, `is_submittable`, `allow_import`, `custom`) and the child rows `permissions` = **standard DocPerm**
+//! (not the Custom DocPerm that was just changed; docs/m5/users.md J9, replicated), `validate_permissions` on those
+//! rows, `perm.db_update()` per row, then `clear_permissions_cache`. Karat reads the header from `tabDocType` and the
+//! rows from `tabDocPerm` (order `idx`, like `load_children_from_db`), and writes back the columns that
+//! `validate_permissions` changes (upstream writes the other columns with the same values).
 
 use crate::{DocState, delete, lifecycle};
 use indexmap::IndexMap;
@@ -44,7 +44,7 @@ async fn custom_docperm_exists(ctx: &mut Ctx, parent: &str) -> FrappeResult<bool
     Ok(!rows.is_empty())
 }
 
-/// `setup_custom_perms(parent)`: belum ada Custom DocPerm untuk DocType itu -> [`copy_perms`] dan `True`; selain itu
+/// `setup_custom_perms(parent)`: no Custom DocPerm for that DocType yet -> [`copy_perms`] and `True`; otherwise
 /// `None` (false).
 pub async fn setup_custom_perms(ctx: &mut Ctx, parent: &str) -> FrappeResult<bool> {
     if custom_docperm_exists(ctx, parent).await? {
@@ -54,10 +54,11 @@ pub async fn setup_custom_perms(ctx: &mut Ctx, parent: &str) -> FrappeResult<boo
     Ok(true)
 }
 
-/// `copy_perms(parent)`: setiap baris `frappe.get_all("DocPerm", fields="*", filters=dict(parent=parent))` (urutan
-/// bawaan `get_all`) -> `frappe.new_doc("Custom DocPerm").update(d).insert(ignore_permissions=True)`. `name`,
-/// `creation`, dan `owner` baris DocPerm diganti `set_new_name` (autoname hash) dan `set_user_and_timestamp`;
-/// `idx`, hak, `if_owner`, `mask`, `impersonate` ikut; `parentfield`/`parenttype` bukan kolom Custom DocPerm.
+/// `copy_perms(parent)`: every row of `frappe.get_all("DocPerm", fields="*", filters=dict(parent=parent))` (default
+/// order of `get_all`) -> `frappe.new_doc("Custom DocPerm").update(d).insert(ignore_permissions=True)`. The `name`,
+/// `creation`, and `owner` of the DocPerm row are replaced by `set_new_name` (autoname hash) and
+/// `set_user_and_timestamp`; `idx`, the rights, `if_owner`, `mask`, `impersonate` are copied;
+/// `parentfield`/`parenttype` are not columns of Custom DocPerm.
 pub async fn copy_perms(ctx: &mut Ctx, parent: &str) -> FrappeResult<()> {
     let args = ExecuteArgs::new()
         .set("fields", json!("*"))
@@ -73,7 +74,7 @@ pub async fn copy_perms(ctx: &mut Ctx, parent: &str) -> FrappeResult<()> {
     Ok(())
 }
 
-/// `frappe.db.get_value("Custom DocPerm", filters)` = nama aturan pertama `ORDER BY creation DESC`
+/// `frappe.db.get_value("Custom DocPerm", filters)` = the name of the first rule `ORDER BY creation DESC`
 /// (`database.py:get_values`, `order_by="creation"`).
 async fn first_custom_docperm(
     ctx: &mut Ctx,
@@ -121,11 +122,12 @@ async fn custom_docperms(
         .collect())
 }
 
-/// `add_permission(doctype, role, permlevel=0, ptype=None)`: `setup_custom_perms`; aturan `(parent, role,
-/// permlevel, if_owner=0)` sudah ada -> alert "Rule for this doctype, role, permlevel and if-owner combination
-/// already exists." lalu selesai; selain itu `frappe.get_doc({"doctype": "Custom DocPerm", "__islocal": 1, "parent":
-/// doctype, "parenttype": "DocType", "parentfield": "permissions", "role": role, "permlevel": permlevel, ptype: 1})
-/// .save()` (cek izin `create` session user), lalu [`validate_permissions_for_doctype`]. Mengembalikan nama aturan.
+/// `add_permission(doctype, role, permlevel=0, ptype=None)`: `setup_custom_perms`; when a rule
+/// `(parent, role, permlevel, if_owner=0)` already exists -> alert "Rule for this doctype, role, permlevel and if-owner
+/// combination already exists." and done; otherwise
+/// `frappe.get_doc({"doctype": "Custom DocPerm", "__islocal": 1, "parent": doctype, "parenttype": "DocType",
+/// "parentfield": "permissions", "role": role, "permlevel": permlevel, ptype: 1}) .save()` (checks the session user's
+/// `create` permission), then [`validate_permissions_for_doctype`]. Returns the rule name.
 pub async fn add_permission(
     ctx: &mut Ctx,
     doctype: &str,
@@ -162,10 +164,10 @@ pub async fn add_permission(
 }
 
 /// `update_permission_property(doctype, role, permlevel, ptype, value=None, validate=True, if_owner=0)`:
-/// `setup_custom_perms`, lalu aturan **terbaru** `(parent, role, permlevel)` tanpa saringan `if_owner`
-/// (docs/m5/users.md J10, ditiru) diubah `{ptype: value}` lewat
-/// [`crate::custom_docperm::update_custom_docperm`], lalu [`validate_permissions_for_doctype`] bila `validate`.
-/// Mengembalikan hasil `setup_custom_perms` (`True` bila baru disalin).
+/// `setup_custom_perms`, then the **newest** rule `(parent, role, permlevel)` without an `if_owner` filter
+/// (docs/m5/users.md J10, replicated) gets `{ptype: value}` through
+/// [`crate::custom_docperm::update_custom_docperm`], then [`validate_permissions_for_doctype`] when `validate`.
+/// Returns the result of `setup_custom_perms` (`True` when just copied).
 pub async fn update_permission_property(
     ctx: &mut Ctx,
     doctype: &str,
@@ -198,9 +200,9 @@ async fn delete_custom_docperm(ctx: &mut Ctx, name: &str) -> FrappeResult<()> {
     Ok(())
 }
 
-/// Badan `permission_manager.remove` sesudah `only_for`: `setup_custom_perms`; hapus semua aturan `(parent, role,
-/// permlevel, if_owner)`; tidak tersisa aturan untuk DocType itu -> throw "There must be atleast one permission
-/// rule." judul "Cannot Remove" (rollback juga membatalkan salinan `setup_custom_perms`, J11); lalu
+/// Body of `permission_manager.remove` after `only_for`: `setup_custom_perms`; delete all rules `(parent, role,
+/// permlevel, if_owner)`; when no rule is left for that DocType -> throw "There must be atleast one permission
+/// rule." with the title "Cannot Remove" (the rollback also undoes the copy made by `setup_custom_perms`, J11); then
 /// `validate_permissions_for_doctype(doctype, for_remove=True, alert=True)`.
 pub async fn remove_permission(
     ctx: &mut Ctx,
@@ -225,12 +227,11 @@ pub async fn remove_permission(
 /// + doctype)`.
 async fn delete_notification_count_for(ctx: &mut Ctx, doctype: &str) -> FrappeResult<()> {
     let key = format!("notification_count:{doctype}");
-    ctx.site.cache.delete(&[key.as_str()]).await?;
-    Ok(())
+    crate::cache_keys::delete(ctx, &[key.as_str()]).await
 }
 
-/// `reset_perms(doctype)`: `delete_notification_count_for`, lalu hapus semua Custom DocPerm DocType itu
-/// (`frappe.get_all(..., pluck="name")`, urutan bawaan; `force`, `ignore_permissions`).
+/// `reset_perms(doctype)`: `delete_notification_count_for`, then delete all Custom DocPerm of that DocType
+/// (`frappe.get_all(..., pluck="name")`, default order; `force`, `ignore_permissions`).
 pub async fn reset_perms(ctx: &mut Ctx, doctype: &str) -> FrappeResult<()> {
     delete_notification_count_for(ctx, doctype).await?;
     let args = ExecuteArgs::new()
@@ -246,8 +247,8 @@ pub async fn reset_perms(ctx: &mut Ctx, doctype: &str) -> FrappeResult<()> {
     Ok(())
 }
 
-/// `clear_permissions_cache(doctype)`: `frappe.clear_cache(doctype=doctype)`, `delete_notification_count_for`, dan
-/// `clear_user_cache()` tanpa user (semua hash `user_cache_keys`, `defaults::*`, `clear_global_cache`).
+/// `clear_permissions_cache(doctype)`: `frappe.clear_cache(doctype=doctype)`, `delete_notification_count_for`, and
+/// `clear_user_cache()` without a user (all `user_cache_keys` hashes, `defaults::*`, `clear_global_cache`).
 pub async fn clear_permissions_cache(ctx: &mut Ctx, doctype: &str) -> FrappeResult<()> {
     karat_meta::cache::clear_doctype_cache(ctx, doctype).await?;
     delete_notification_count_for(ctx, doctype).await?;
@@ -255,7 +256,7 @@ pub async fn clear_permissions_cache(ctx: &mut Ctx, doctype: &str) -> FrappeResu
     Ok(())
 }
 
-/// Header dokumen DocType yang dibaca `validate_permissions`.
+/// The DocType document header that `validate_permissions` reads.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct DocTypeHeader {
     pub name: String,
@@ -265,23 +266,23 @@ pub struct DocTypeHeader {
     pub custom: bool,
 }
 
-/// Konteks session `validate_permission_for_all_role`.
+/// Session context of `validate_permission_for_all_role`.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ValidateEnv {
     pub is_administrator: bool,
-    /// `frappe.get_all("Role", filters={"is_custom": 1})` (hanya dibaca untuk DocType kustom).
+    /// `frappe.get_all("Role", filters={"is_custom": 1})` (only read for a custom DocType).
     pub custom_roles: Vec<String>,
 }
 
-/// Hasil [`validate_permissions`]: pesan non-raise (urutan kemunculan) dan nomor baris yang berubah (kolom yang
-/// ditulis balik `db_update`).
+/// Result of [`validate_permissions`]: the messages that do not raise (in order of appearance) and the numbers of the
+/// changed rows (columns written back by `db_update`).
 #[derive(Debug, Clone, Default)]
 pub struct Validated {
     pub messages: Vec<MsgPrint>,
     pub changed: Vec<(usize, Vec<String>)>,
 }
 
-/// `cint(d.<key>)` atas baris DocPerm.
+/// `cint(d.<key>)` on a DocPerm row.
 fn cint(row: &IndexMap<String, Value>, key: &str) -> i64 {
     karat_core::meta::value_cint(row.get(key))
 }
@@ -294,7 +295,7 @@ fn s(row: &IndexMap<String, Value>, key: &str) -> String {
     }
 }
 
-/// `permlevel` sebagai teks Python (`str(d.permlevel)`: int -> angka).
+/// `permlevel` as Python text (`str(d.permlevel)`: int -> number).
 fn level_text(row: &IndexMap<String, Value>) -> String {
     match row.get("permlevel") {
         Some(Value::Int(i)) => i.to_string(),
@@ -303,8 +304,8 @@ fn level_text(row: &IndexMap<String, Value>) -> String {
     }
 }
 
-/// `doctype.py:validate_permissions(doctype, for_remove, alert)` atas baris `permissions` (murni; baris diubah di
-/// tempat). `Err(pesan, judul)` = `frappe.throw` (ValidationError).
+/// `doctype.py:validate_permissions(doctype, for_remove, alert)` on the `permissions` rows (pure; the rows are changed
+/// in place). `Err(message, title)` = `frappe.throw` (ValidationError).
 pub fn validate_permissions(
     header: &DocTypeHeader,
     permissions: &mut [IndexMap<String, Value>],
@@ -348,7 +349,7 @@ pub fn validate_permissions(
             return Err((format!("{}: No basic permissions set", get_txt(&d)), None));
         }
         if !for_remove {
-            // check_double: role, permlevel, dan if_owner sama dengan baris lain.
+            // check_double: role, permlevel, and if_owner equal those of another row.
             let similar = permissions.iter().enumerate().any(|(j, p)| {
                 j != i
                     && p.get("role") == d.get("role")
@@ -478,7 +479,7 @@ pub fn validate_permissions(
     Ok(out)
 }
 
-/// `validate_permissions_for_doctype(doctype, for_remove=False, alert=False)` sempit (lihat pembuka modul).
+/// Narrow `validate_permissions_for_doctype(doctype, for_remove=False, alert=False)` (see the module introduction).
 pub async fn validate_permissions_for_doctype(
     ctx: &mut Ctx,
     doctype: &str,
@@ -547,7 +548,7 @@ pub async fn validate_permissions_for_doctype(
     for m in validated.messages {
         ctx.msgprint(m)?;
     }
-    // `perm.db_update()` per baris: kolom yang diubah ditulis balik (kolom lain bernilai sama).
+    // `perm.db_update()` per row: changed columns are written back (the other columns keep the same values).
     for (i, cols) in validated.changed {
         let Some(row) = perms.get(i) else { continue };
         let sets: Vec<String> = cols
@@ -606,7 +607,7 @@ mod tests {
     }
 
     #[test]
-    fn tanpa_hak_dasar_dan_aturan_ganda() {
+    fn no_basic_rights_and_duplicate_rules() {
         let mut p = vec![row("KT User", 0, 1, &[("report", 1)])];
         let e = validate_permissions(&header(), &mut p, false, false, &admin()).unwrap_err();
         assert_eq!(
@@ -622,12 +623,12 @@ mod tests {
             e.0,
             "For KT User at level 0 in KT X in row 1: Only one rule allowed with the same Role, Level and If Owner"
         );
-        // for_remove melewati check_double.
+        // for_remove skips check_double.
         assert!(validate_permissions(&header(), &mut p, true, false, &admin()).is_ok());
     }
 
     #[test]
-    fn dependensi_submittable_dan_import() {
+    fn submittable_and_import_dependencies() {
         let mut p = vec![row("KT User", 0, 1, &[("read", 1), ("cancel", 1)])];
         let e = validate_permissions(&header(), &mut p, false, false, &admin()).unwrap_err();
         assert!(e.0.ends_with("Cannot set Cancel without Submit"));
@@ -656,7 +657,7 @@ mod tests {
     }
 
     #[test]
-    fn level_tinggi_butuh_level_nol_dan_hak_dibuang() {
+    fn high_level_needs_level_zero_and_rights_dropped() {
         let mut p = vec![row("KT User", 1, 1, &[("read", 1), ("create", 1)])];
         let e = validate_permissions(&header(), &mut p, false, false, &admin()).unwrap_err();
         assert!(e.0.ends_with("Permission at level 0 must be set before higher levels are set"));
@@ -667,13 +668,13 @@ mod tests {
         let v = validate_permissions(&header(), &mut p, false, false, &admin()).unwrap();
         assert_eq!(v.changed, vec![(1, vec!["create".to_owned()])]);
         assert_eq!(p[1].get("create"), Some(&Value::Int(0)));
-        // Role `All` dan `Desk User` tidak butuh level 0.
+        // The roles `All` and `Desk User` do not need level 0.
         let mut p = vec![row("All", 1, 1, &[("read", 1)])];
         assert!(validate_permissions(&header(), &mut p, false, false, &admin()).is_ok());
     }
 
     #[test]
-    fn single_report_dan_alert_kosong() {
+    fn single_report_and_empty_alert() {
         let h = DocTypeHeader {
             issingle: true,
             ..header()
@@ -691,7 +692,7 @@ mod tests {
         assert_eq!(v.messages.len(), 1);
     }
 
-    /// Ctx Administrator atas DB pribadi (`KARAT_TEST_SITES`); None = dilewati.
+    /// An Administrator Ctx on a private DB (`KARAT_TEST_SITES`); None = skipped.
     async fn db_ctx() -> Option<Ctx> {
         let sites = std::env::var("KARAT_TEST_SITES").ok()?;
         let sites = karat_db::Sites::new(std::path::PathBuf::from(sites));
@@ -706,7 +707,7 @@ mod tests {
             ss,
         );
         ctx.set_user("Administrator", Some("System User".into()));
-        // `delete_doc` meng-enqueue `delete_dynamic_links` (M5 S10): antrean uji Inline berisi job karat-doc.
+        // `delete_doc` enqueues `delete_dynamic_links` (M5 S10): the Inline test queue contains the karat-doc jobs.
         let mut jobs = karat_http::Registry::default();
         crate::delete::register_jobs(&mut jobs);
         karat_jobs::testing::install(&mut ctx, &jobs);
@@ -721,14 +722,14 @@ mod tests {
             .unwrap_or_default()
     }
 
-    /// `setup_custom_perms` menyalin setiap DocPerm `KT Perm Target` ke Custom DocPerm (nama hash baru, `idx`, role,
-    /// permlevel, hak, `if_owner`, `mask` ikut; Permission Log `Added` per baris), kedua kali tidak menyalin lagi.
-    /// Tidak membaca meta `KT Perm Target` di transaksi yang belum commit (aturan A9: cache hanya dibuang).
-    /// Transaksi di-rollback.
+    /// `setup_custom_perms` copies every DocPerm of `KT Perm Target` to Custom DocPerm (new hash name; `idx`, role,
+    /// permlevel, rights, `if_owner`, `mask` are copied; a Permission Log `Added` per row), and does not copy again the
+    /// second time. Does not read the meta of `KT Perm Target` in an uncommitted transaction (rule A9: the cache is
+    /// only dropped). The transaction is rolled back.
     #[tokio::test]
-    async fn setup_custom_perms_menyalin_kolom_db() {
+    async fn setup_custom_perms_copies_columns_db() {
         let Some(mut ctx) = db_ctx().await else {
-            eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+            eprintln!("KARAT_TEST_SITES is not set, skipped");
             return;
         };
         let logs = "SELECT COUNT(*) FROM `tabPermission Log` WHERE `for_document` = 'KT Perm Target' \
@@ -772,7 +773,7 @@ mod tests {
             )
             .await,
             0,
-            "nama DocPerm tidak dipakai ulang"
+            "the DocPerm name is not reused"
         );
         assert_eq!(count(&mut ctx, logs).await - logs_before, 2);
         ctx.db.rollback_and_chain().await.unwrap();
@@ -786,14 +787,13 @@ mod tests {
         );
     }
 
-    /// `permission_manager.remove` atas aturan terakhir (KT Restricted punya satu DocPerm): salinan
-    /// `setup_custom_perms` dan hapus terjadi dulu, lalu `ValidationError` "There must be atleast one permission rule."
-    /// berjudul "Cannot Remove" (J11); sesudah rollback tidak tersisa Custom DocPerm, Deleted Document, maupun
-    /// Permission Log.
+    /// `permission_manager.remove` on the last rule (KT Restricted has one DocPerm): the copy of `setup_custom_perms`
+    /// and the delete happen first, then `ValidationError` "There must be atleast one permission rule." with the title
+    /// "Cannot Remove" (J11); after the rollback no Custom DocPerm, Deleted Document, or Permission Log is left.
     #[tokio::test]
-    async fn remove_aturan_terakhir_rollback_db() {
+    async fn remove_last_rule_rollback_db() {
         let Some(mut ctx) = db_ctx().await else {
-            eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+            eprintln!("KARAT_TEST_SITES is not set, skipped");
             return;
         };
         let e = remove_permission(
@@ -809,7 +809,8 @@ mod tests {
         assert_eq!(e.message, "There must be atleast one permission rule.");
         let last = ctx.message_log.last().map(|m| m.to_json()).unwrap();
         assert_eq!(last["title"], json!("Cannot Remove"));
-        // Sebelum rollback: aturan salinan sudah terhapus, Deleted Document dan Permission Log `Removed` tertulis.
+        // Before the rollback: the copied rule is deleted, Deleted Document and the Permission Log `Removed` are
+        // written.
         assert_eq!(
             count(
                 &mut ctx,
@@ -833,7 +834,7 @@ mod tests {
     }
 
     #[test]
-    fn role_otomatis_di_doctype_kustom_untuk_non_admin() {
+    fn automatic_role_on_custom_doctype_for_non_admin() {
         let h = DocTypeHeader {
             custom: true,
             ..header()

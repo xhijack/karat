@@ -1,8 +1,8 @@
-# Tanpa event realtime (FR-RT-3, docs/m4/realtime.md 3.2 dan 6 butir 22): item after-commit dibuang saat rollback
-# (`database.py:Database.rollback` -> `after_commit.reset()`, `realtime/__init__.py:clear_realtime_log`), jadi tulis
-# yang gagal (417 MandatoryError) tidak menerbitkan apa pun; GET tidak menulis. DocType `read_only` (KT Read Only)
-# hanya menerbitkan `doc_update`, tanpa `list_update` (`model/document.py:notify_update` 1830-1836: `list_update`
-# hanya bila bukan `read_only`/`issingle`/`istable`).
+# No realtime event (FR-RT-3, docs/m4/realtime.md 3.2 and 6 item 22): after-commit items are dropped on rollback
+# (`database.py:Database.rollback` -> `after_commit.reset()`, `realtime/__init__.py:clear_realtime_log`), so a failed
+# write (417 MandatoryError) publishes nothing; GET does not write. A `read_only` DocType (KT Read Only)
+# only publishes `doc_update`, without `list_update` (`model/document.py:notify_update` 1830-1836: `list_update`
+# only when not `read_only`/`issingle`/`istable`).
 name: desk/realtime/no_event
 as: Administrator
 milestone: M4
@@ -16,7 +16,7 @@ steps:
     expect_same: [status]
     capture: { n: body.data.name }
 
-  - name: update gagal mandatory tanpa event
+  - name: update failing on mandatory without event
     request:
       method: PUT
       path: "/api/resource/KT Simple/${n}"
@@ -30,7 +30,7 @@ steps:
       expect_none: true
     expect_same: [status, error_shape, realtime]
 
-  - name: GET tanpa event
+  - name: GET without event
     request: { method: GET, path: "/api/resource/KT Simple/${n}" }
     realtime:
       subscribe:
@@ -49,7 +49,7 @@ steps:
     expect_same: [status]
     capture: { ro: body.data.name }
 
-  - name: KT Read Only hanya doc_update
+  - name: KT Read Only only doc_update
     request:
       method: PUT
       path: "/api/resource/KT Read Only/${ro}"
@@ -61,13 +61,13 @@ steps:
       match: ["${ro}"]
       within_ms: 2000
       require: [doc_update]
-      forbid: [list_update]  # read_only: notify_update tanpa list_update (K-G3-7)
+      forbid: [list_update]  # read_only: notify_update without list_update (K-G3-7)
     expect_same: [status, realtime]
 
-  - name: hapus KT Read Only
+  - name: delete KT Read Only
     request: { method: DELETE, path: "/api/resource/KT Read Only/${ro}" }
     expect_same: [status, body]
 
-  - name: hapus KT Simple
+  - name: delete KT Simple
     request: { method: DELETE, path: "/api/resource/KT Simple/${n}" }
     expect_same: [status, body]

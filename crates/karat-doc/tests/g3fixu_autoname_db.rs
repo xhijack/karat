@@ -1,13 +1,16 @@
-//! G3-fix-u, K-M5-45 (b): `run_method("autoname")` di posisi upstream `frappe/model/naming.py:set_new_name` 141-197,
-//! yaitu sesudah Document Naming Rule dan hanya bila nama masih kosong (`if not doc.name: doc.run_method("autoname")`).
+//! G3-fix-u, K-M5-45 (b): `run_method("autoname")` at the upstream position of `frappe/model/naming.py:set_new_name`
+//! 141-197, i.e. after Document Naming Rule and only when the name is still empty
+//! (`if not doc.name: doc.run_method("autoname")`).
 //!
-//! - Property Setter (`autoname` di-port): Document Naming Rule menang atas nama tetap
-//!   `{doc_type}-{field_name}-{property}`; Karat lama mengunci nama di `autoname` (`flags.name_set`) dan melewati aturan.
-//! - Tanpa aturan, Property Setter tetap bernama dari `autoname` lalu `validate_name` (kontrol).
+//! - Property Setter (`autoname` is ported): Document Naming Rule wins over the fixed name
+//!   `{doc_type}-{field_name}-{property}`; the old Karat locked the name in `autoname` (`flags.name_set`) and skipped
+//!   the rule.
+//! - Without a rule, a Property Setter still gets its name from `autoname` and then `validate_name` (control).
 //!
-//! Baris Document Naming Rule uji di-commit (aturan dibaca lewat koneksi lepas dan cache L1, `naming/rule.rs`) dengan
-//! kondisi yang hanya cocok untuk dokumen uji, lalu dihapus lagi (juga di awal uji). Dokumen uji tidak di-commit
-//! (rollback saat `Ctx` di-drop), jadi counter aturan tidak bergeser.
+//! The test's Document Naming Rule rows are committed (rules are read through a detached connection and the L1 cache,
+//! `naming/rule.rs`) with a condition that only matches the test documents, and then deleted again (also at the start
+//! of the test). The test documents are not committed (rollback when the `Ctx` is dropped), so the counter of the rule
+//! does not move.
 //!
 //! ```sh
 //! KARAT_TEST_SITES=$PWD/var/sites-<db> cargo test -p karat-doc --test g3fixu_autoname_db
@@ -41,7 +44,7 @@ async fn ctx() -> Option<Ctx> {
 fn obj(v: Json) -> Map<String, Json> {
     match v {
         Json::Object(m) => m,
-        _ => panic!("bukan objek"),
+        _ => panic!("not an object"),
     }
 }
 
@@ -51,7 +54,7 @@ async fn exec(ctx: &mut Ctx, sql: &str, params: &[Value]) {
     karat_db::execute(&mut ctx.db, sql, params).await.unwrap();
 }
 
-/// Hapus aturan uji (dan kondisinya) lalu commit.
+/// Delete the test rule (and its conditions), then commit.
 async fn cleanup(ctx: &mut Ctx) {
     exec(
         ctx,
@@ -68,7 +71,7 @@ async fn cleanup(ctx: &mut Ctx) {
     ctx.db.commit_and_chain().await.unwrap();
 }
 
-/// Sisipkan aturan `rule` untuk `doctype` (prefix, 3 digit, counter 0) dengan satu kondisi `field = value`.
+/// Insert the rule `rule` for `doctype` (prefix, 3 digits, counter 0) with one condition `field = value`.
 async fn insert_rule(
     ctx: &mut Ctx,
     rule: &str,
@@ -134,11 +137,11 @@ fn property_setter(value: &str) -> Json {
     })
 }
 
-/// Satu uji (aturan yang di-commit dipakai bersama kedua kasus, berurutan, lalu dibersihkan sebelum assert).
+/// One test (the committed rules are shared by both cases, in order, and cleaned up before the asserts).
 #[tokio::test]
-async fn g3fixu_autoname_sesudah_document_naming_rule() {
+async fn g3fixu_autoname_after_document_naming_rule() {
     let Some(mut setup) = ctx().await else {
-        eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+        eprintln!("KARAT_TEST_SITES is not set, skipped");
         return;
     };
     cleanup(&mut setup).await;
@@ -153,11 +156,11 @@ async fn g3fixu_autoname_sesudah_document_naming_rule() {
     .await;
     setup.db.commit_and_chain().await.unwrap();
 
-    // Property Setter: aturan menang atas nama tetap.
+    // Property Setter: the rule wins over the fixed name.
     let mut c = ctx().await.unwrap();
     let ps = insert(&mut c, property_setter("G3FU label")).await;
     drop(c);
-    // Kontrol: tanpa aturan yang cocok, nama dari `autoname` lalu `validate_name`.
+    // Control: without a matching rule, the name comes from `autoname`, then `validate_name`.
     let mut c = ctx().await.unwrap();
     let ps_plain = insert(&mut c, property_setter("G3FU lain")).await;
     drop(c);

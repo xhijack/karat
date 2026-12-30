@@ -1,7 +1,7 @@
-//! `frappe/desk/doctype/notification_log/notification_log.py` sisi pengirim (M5 S14, M5-D9 a, M5-D13):
-//! `enqueue_create_notification` menaruh job `make_notification_logs` di antrean `default` sesudah commit
-//! (`frappe.enqueue(..., enqueue_after_commit=not frappe.in_test)`), lewat [`Ctx::enqueue`] (antrean Inline atau
-//! Redis, `KARAT_JOBS_BACKEND`). Handler job [`make_notification_logs`] didaftarkan `karat-desk`
+//! The sender side of `frappe/desk/doctype/notification_log/notification_log.py` (M5 S14, M5-D9 a, M5-D13):
+//! `enqueue_create_notification` puts the job `make_notification_logs` on the `default` queue after the commit
+//! (`frappe.enqueue(..., enqueue_after_commit=not frappe.in_test)`), through [`Ctx::enqueue`] (Inline or
+//! Redis queue, `KARAT_JOBS_BACKEND`). The job handler [`make_notification_logs`] is registered by `karat-desk`
 //! (`timeline::register`, `Registry::job`).
 
 use karat_core::jobs::EnqueueRequest;
@@ -12,15 +12,19 @@ use serde_json::{Map, Value as Json};
 pub const MAKE_NOTIFICATION_LOGS: &str =
     "frappe.desk.doctype.notification_log.notification_log.make_notification_logs";
 
-/// `enqueue_create_notification(users, doc, dedupe_on=None)` (`notification_log.py` 133-163) untuk daftar user
-/// (bentuk str berkoma dipecah pemanggil lewat [`split_users`]): `users = list(set(users))` lalu
-/// `frappe.enqueue(make_notification_logs, doc=doc, users=users, enqueue_after_commit=True)`. `frappe.flags.in_install`
-/// tidak pernah benar di Karat (situs dibuat oracle sampai M6).
+/// `enqueue_create_notification(users, doc, dedupe_on=None)` (`notification_log.py` 133-163) for a list of users
+/// (the comma-separated str form is split by the caller through [`split_users`]): `users = list(set(users))`, then
+/// `frappe.enqueue(make_notification_logs, doc=doc, users=users,
+/// enqueue_after_commit=True)`. Returns early while an app is being installed (`frappe.flags.in_install`): a fresh
+/// installation needs no notifications.
 pub async fn enqueue_create_notification(
     ctx: &mut Ctx,
     users: &[String],
     doc: &Json,
 ) -> FrappeResult<()> {
+    if ctx.flags.in_install.is_some() {
+        return Ok(());
+    }
     let mut unique: Vec<String> = Vec::new();
     for u in users {
         if !unique.contains(u) {
@@ -55,7 +59,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn split_users_membuang_kosong_dan_spasi() {
+    fn split_users_drops_empty_and_spaces() {
         assert_eq!(
             split_users(" a@x.com, ,b@x.com,"),
             vec!["a@x.com".to_owned(), "b@x.com".to_owned()]

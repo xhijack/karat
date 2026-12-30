@@ -1,0 +1,146 @@
+# "+ Add DocType" (FR-DESK-10): `core/doctype/doctype/doctype_list.js:new_doctype_dialog` -> `frappe.client.insert` with
+# one Section Break without a label (fieldname `section_break_<random_string(4)>`, masked through `secret`), then the
+# new form (`getdoc`, `check_pending_migration` of a custom DocType -> None). `DocType.on_update` ->
+# `frappe.db.updatedb` creates the table (`mariadb/schema.py:MariaDBTable.create`), Permission Log `Added`
+# (`get_permission_log_options`), no Version. The toast "Warning: Naming is not set" comes from `validate_empty_name`.
+# The new DocType is usable at once.
+name: write/doctype/insert_dialog
+as: Administrator
+milestone: M6
+isolation: reset
+ddl: true
+db_diff: auto
+headers:
+  Accept: "application/json"
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+  Origin: "${origin}"
+steps:
+  - name: "dialog Create & Continue"
+    request:
+      method: POST
+      path: "/api/method/frappe.client.insert"
+      json:
+        doc:
+          doctype: DocType
+          name: KT6 Dialog
+          module: Karat Fixtures V4
+          is_submittable: 0
+          istable: 0
+          editable_grid: 0
+          issingle: 0
+          is_tree: 0
+          custom: 1
+          permissions:
+            - { create: 1, delete: 1, email: 1, export: 1, print: 1, read: 1, report: 1, role: System Manager, share: 1, write: 1, submit: 0 }
+          fields: [{ fieldtype: Section Break }]
+    expect_same: [status, headers.content-type, body]
+    capture:
+      sb: { path: "body.message.fields[0].fieldname", regex: "^(section_break_[a-z0-9]{4})$", secret: SB }
+      nm: { path: body.message.name, regex: "^(KT6 Dialog)$" }
+    db_check:
+      - { table: tabDocType, where: "name = 'KT6 Dialog'" }
+      - { table: tabDocField, where: "parent = 'KT6 Dialog'" }
+      - { table: tabDocPerm, where: "parent = 'KT6 Dialog'" }
+      - { table: tabPermission Log, where: "for_document = 'KT6 Dialog'" }
+      - { table: tabVersion, where: "docname = 'KT6 Dialog'" }
+
+  - name: form of a new DocType
+    request:
+      method: GET
+      path: "/api/method/frappe.desk.form.load.getdoc"
+      query: { doctype: DocType, name: KT6 Dialog }
+    expect_same: [status, headers.content-type, body]
+    capture:
+      d: "body.docs[0]"
+
+  - name: check_pending_migration custom DocType
+    request:
+      method: POST
+      path: "/api/method/run_doc_method"
+      form: { docs: "${d}", method: check_pending_migration }
+    expect_same: [status, headers.content-type, body]
+
+  - name: check_pending_migration without modified
+    request:
+      method: POST
+      path: "/api/method/run_doc_method"
+      form:
+        docs: { doctype: DocType, name: KT6 Dialog, module: Karat Fixtures V4, custom: 1 }
+        method: check_pending_migration
+    expect_same: [status, headers.content-type, body]
+
+  - name: getdoctype new DocType
+    request:
+      method: GET
+      path: "/api/method/frappe.desk.form.load.getdoctype"
+      query: { doctype: KT6 Dialog, with_parent: "1" }
+    expect_same: [status, body]
+
+  - name: get_row_size_utilization new DocType
+    request:
+      method: GET
+      path: "/api/method/frappe.core.doctype.doctype.doctype.get_row_size_utilization"
+      query: { doctype: KT6 Dialog }
+    expect_same: [status, body]
+
+  - name: first document without fields
+    request: { method: POST, path: "/api/resource/KT6 Dialog", json: { idx: 3 } }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabKT6 Dialog, where: "1 = 1" }
+
+  - name: document list of the new DocType
+    request: { method: GET, path: "/api/resource/KT6 Dialog", query: { fields: "[\"*\"]" } }
+    expect_same: [status, body]
+
+  - name: name already in use
+    request:
+      method: POST
+      path: "/api/method/frappe.client.insert"
+      json:
+        doc:
+          doctype: DocType
+          name: KT6 Dialog
+          module: Karat Fixtures V4
+          custom: 1
+          fields: [{ fieldname: title, label: Title, fieldtype: Data }]
+    expect_same: [status, headers.content-type, body]
+
+  - name: empty module
+    request:
+      method: POST
+      path: "/api/method/frappe.client.insert"
+      json:
+        doc:
+          doctype: DocType
+          name: KT6 Tanpa Modul
+          custom: 1
+          fields: [{ fieldname: title, label: Title, fieldtype: Data }]
+    expect_same: [status, headers.content-type, body]
+
+  - name: module does not exist
+    request:
+      method: POST
+      path: "/api/method/frappe.client.insert"
+      json:
+        doc:
+          doctype: DocType
+          name: KT6 Modul Asing
+          module: KT6 Modul Asing Sekali
+          custom: 1
+          autoname: hash
+          fields: [{ fieldname: title, label: Title, fieldtype: Data }]
+    expect_same: [status, headers.content-type, body]
+
+  - name: without a name
+    request:
+      method: POST
+      path: "/api/method/frappe.client.insert"
+      json:
+        doc:
+          doctype: DocType
+          module: Karat Fixtures V4
+          custom: 1
+          fields: [{ fieldname: title, label: Title, fieldtype: Data }]
+    expect_same: [status, headers.content-type, body]

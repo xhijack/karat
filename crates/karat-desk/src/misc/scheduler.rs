@@ -1,25 +1,28 @@
-//! Method scheduler dan Scheduled Job Type (M5 S11, FR-JOB-3, U5 K9, docs/m5/jobs.md 2.4-2.5):
+//! Scheduler and Scheduled Job Type methods (M5 S11, FR-JOB-3, U5 K9, docs/m5/jobs.md 2.4-2.5):
 //!
-//! - `frappe.utils.scheduler.get_scheduler_status` (`utils/scheduler.py:259-262`): tanpa cek izin (semua user login,
-//!   termasuk Website User; U5 K9 ditiru), `{"status": "inactive"|"active"}` menurut [`is_scheduler_inactive`];
-//! - `frappe.utils.scheduler.activate_scheduler` (244-255): `frappe.only_for("Administrator")`, `maintenance_mode` ->
-//!   `ValidationError`, `enable_scheduler()` bila [`is_scheduler_disabled`] (`set_single_value("System Settings",
-//!   "enable_scheduler", 1)`), lalu `update_site_config("pause_scheduler", 0)` bila `pause_scheduler`;
+//! - `frappe.utils.scheduler.get_scheduler_status` (`utils/scheduler.py:259-262`): no permission check (every
+//!   logged-in user, including Website Users; U5 K9 replicated), `{"status": "inactive"|"active"}` according to
+//!   [`is_scheduler_inactive`]; a site whose gate is closed (FR-CLI-12) counts like `maintenance_mode`, here and in
+//!   `activate_scheduler`;
+//! - `frappe.utils.scheduler.activate_scheduler` (244-255): `frappe.only_for("Administrator")`, `maintenance_mode`
+//!   -> `ValidationError`, `enable_scheduler()` if [`is_scheduler_disabled`] (`set_single_value("System Settings",
+//!   "enable_scheduler", 1)`), then `update_site_config("pause_scheduler", 0)` if `pause_scheduler`;
 //! - `frappe.core.doctype.rq_job.rq_job.get_custom_queues` (`rq_job.py:303-306`): `frappe.has_permission("RQ Job",
-//!   throw=True)` lalu kunci `conf.workers`;
-//! - `frappe.core.doctype.scheduled_job_type.scheduled_job_type.execute_event` dan `skip_next_execution`
-//!   (`scheduled_job_type.py:197-211`): `frappe.only_for("System Manager")` lalu badan di
+//!   throw=True)`, then the keys of `conf.workers`;
+//! - `frappe.core.doctype.scheduled_job_type.scheduled_job_type.execute_event` and `skip_next_execution`
+//!   (`scheduled_job_type.py:197-211`): `frappe.only_for("System Manager")`, then the body in
 //!   [`karat_doc::scheduled_job_type`];
-//! - handler job `frappe.core.doctype.scheduled_job_type.scheduled_job_type.run_scheduled_job` (214-221).
+//! - the job handler `frappe.core.doctype.scheduled_job_type.scheduled_job_type.run_scheduled_job` (214-221).
 
 use karat_core::config::SiteConfig;
 use karat_core::{BoxFuture, Ctx, ExcType, FrappeError, FrappeResult, SingleDoc, Value};
 use karat_doc::scheduled_job_type as sjt_doc;
 use karat_http::registry::{Args, JobSpec, MethodResult, MethodSpec, Param, ParamType, Registry};
+use karat_http::{GateState, gate_state};
 use karat_perm::check::HasPerm;
 use serde_json::{Value as Json, json};
 
-/// Path bertitik method.
+/// Dotted method paths.
 pub const GET_SCHEDULER_STATUS: &str = "frappe.utils.scheduler.get_scheduler_status";
 pub const ACTIVATE_SCHEDULER: &str = "frappe.utils.scheduler.activate_scheduler";
 pub const GET_CUSTOM_QUEUES: &str = "frappe.core.doctype.rq_job.rq_job.get_custom_queues";
@@ -28,24 +31,24 @@ pub const EXECUTE_EVENT: &str =
 pub const SKIP_NEXT_EXECUTION: &str =
     "frappe.core.doctype.scheduled_job_type.scheduled_job_type.skip_next_execution";
 
-/// `is_scheduler_disabled()` (`utils/scheduler.py:170-180`): `conf.disable_scheduler` atau `not
-/// frappe.get_system_settings("enable_scheduler")` (System Settings ter-cache request ini).
+/// `is_scheduler_disabled()` (`utils/scheduler.py:170-180`): `conf.disable_scheduler` or `not
+/// frappe.get_system_settings("enable_scheduler")` (System Settings cached for this request).
 pub fn is_scheduler_disabled(ctx: &Ctx) -> bool {
     scheduler_disabled(&ctx.site.config, &ctx.system_settings)
 }
 
-/// `is_scheduler_inactive()` (`utils/scheduler.py:153-167`): `maintenance_mode`, `pause_scheduler`, atau
+/// `is_scheduler_inactive()` (`utils/scheduler.py:153-167`): `maintenance_mode`, `pause_scheduler`, or
 /// [`is_scheduler_disabled`].
 pub fn is_scheduler_inactive(ctx: &Ctx) -> bool {
     scheduler_inactive(&ctx.site.config, &ctx.system_settings)
 }
 
-/// Badan [`is_scheduler_disabled`] atas config site dan System Settings.
+/// The body of [`is_scheduler_disabled`] on the site config and System Settings.
 pub fn scheduler_disabled(config: &SiteConfig, system_settings: &SingleDoc) -> bool {
     config.truthy("disable_scheduler") || !system_settings.truthy("enable_scheduler")
 }
 
-/// Badan [`is_scheduler_inactive`] atas config site dan System Settings.
+/// The body of [`is_scheduler_inactive`] on the site config and System Settings.
 pub fn scheduler_inactive(config: &SiteConfig, system_settings: &SingleDoc) -> bool {
     config.truthy("maintenance_mode")
         || config.truthy("pause_scheduler")
@@ -55,7 +58,7 @@ pub fn scheduler_inactive(config: &SiteConfig, system_settings: &SingleDoc) -> b
 /// `@frappe.whitelist() def get_scheduler_status()`.
 fn get_scheduler_status<'a>(ctx: &'a mut Ctx, _args: Args) -> BoxFuture<'a, MethodResult> {
     Box::pin(async move {
-        let status = if is_scheduler_inactive(ctx) {
+        let status = if is_scheduler_inactive(ctx) || gate_state(ctx).await? != GateState::Open {
             "inactive"
         } else {
             "active"
@@ -68,7 +71,7 @@ fn get_scheduler_status<'a>(ctx: &'a mut Ctx, _args: Args) -> BoxFuture<'a, Meth
 fn activate_scheduler<'a>(ctx: &'a mut Ctx, _args: Args) -> BoxFuture<'a, MethodResult> {
     Box::pin(async move {
         karat_perm::roles::only_for(ctx, &["Administrator"], false).await?;
-        if ctx.site.config.truthy("maintenance_mode") {
+        if ctx.site.config.truthy("maintenance_mode") || gate_state(ctx).await? != GateState::Open {
             return Err(ctx.throw(
                 ExcType::ValidationError,
                 "Scheduler can not be re-enabled when maintenance mode is active.",
@@ -96,12 +99,13 @@ fn activate_scheduler<'a>(ctx: &'a mut Ctx, _args: Args) -> BoxFuture<'a, Method
     })
 }
 
-/// `frappe.installer.update_site_config(key, value)` untuk site request ini.
+/// `frappe.installer.update_site_config(key, value)` for the site of this request.
 async fn update_site_config(ctx: &Ctx, key: &'static str, value: Json) -> FrappeResult<()> {
-    let paths = karat_http::ServerPaths::of(ctx)
-        .ok_or_else(|| FrappeError::internal("ServerPaths tidak terpasang (update_site_config)"))?;
+    let paths = karat_http::ServerPaths::of(ctx).ok_or_else(|| {
+        FrappeError::internal("ServerPaths is not installed (update_site_config)")
+    })?;
     let site_dir = paths.sites.join(&ctx.site.name);
-    // Kunci berkas `locks/site_config.lock` ditunggu sampai 30 detik: di thread blocking.
+    // The file lock `locks/site_config.lock` is waited for up to 30 seconds: on a blocking thread.
     karat_http::tasks::blocking(move || {
         karat_core::config::update_site_config(&site_dir, key, value)
     })
@@ -109,8 +113,8 @@ async fn update_site_config(ctx: &Ctx, key: &'static str, value: Json) -> Frappe
     .map_err(FrappeError::internal)
 }
 
-/// `list((frappe.conf.workers or {}).keys())`: nilai falsy -> `[]`; dict -> key berurutan; nilai truthy lain ->
-/// `AttributeError` (`'<type>' object has no attribute 'keys'`).
+/// `list((frappe.conf.workers or {}).keys())`: falsy value -> `[]`; dict -> the keys in order; any other truthy
+/// value -> `AttributeError` (`'<type>' object has no attribute 'keys'`).
 pub fn custom_queues(config: &SiteConfig) -> FrappeResult<Json> {
     let keys = match config.get("workers") {
         None => Vec::new(),
@@ -127,7 +131,7 @@ pub fn custom_queues(config: &SiteConfig) -> FrappeResult<Json> {
     Ok(Json::Array(keys))
 }
 
-/// `@frappe.whitelist() def get_custom_queues()`: `frappe.has_permission("RQ Job", throw=True)` lalu
+/// `@frappe.whitelist() def get_custom_queues()`: `frappe.has_permission("RQ Job", throw=True)`, then
 /// [`custom_queues`].
 fn get_custom_queues<'a>(ctx: &'a mut Ctx, _args: Args) -> BoxFuture<'a, MethodResult> {
     Box::pin(async move {
@@ -145,8 +149,8 @@ fn execute_event<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult
     })
 }
 
-/// `@frappe.whitelist() def skip_next_execution(doc: str)`: `return doc.save()` (Document diserialkan `__json__` =
-/// `as_dict(no_nulls=True)`).
+/// `@frappe.whitelist() def skip_next_execution(doc: str)`: `return doc.save()` (the Document is serialized with
+/// `__json__` = `as_dict(no_nulls=True)`).
 fn skip_next_execution<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
     Box::pin(async move {
         karat_perm::roles::only_for(ctx, &["System Manager"], false).await?;
@@ -180,10 +184,11 @@ pub(crate) mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used)]
     use super::*;
 
-    /// Aturan A9 (K-M5-9) di jalur gagal (usulan G3-fix-b, review G3 bagian 4.5): saat di-drop, juga ketika uji panik
-    /// sebelum pembersihan biasanya, penjaga menghapus semua kunci `<prefix>|*` di Redis `url` (pola penjaga `Work`
-    /// di `karat-cli/tests/backup_restore.rs`). Klien Redis baru di thread dan runtime sendiri: klien uji terikat ke
-    /// runtime uji, dan runtime `current_thread` itu tertahan sampai drop ini selesai.
+    /// Rule A9 (K-M5-9) on the failure path (proposal G3-fix-b, review G3 section 4.5): on drop, also when a test
+    /// panics before its normal cleanup, the guard deletes all `<prefix>|*` keys in the Redis at `url` (the pattern of
+    /// the `Work` guard in `karat-cli/tests/backup_restore.rs`). It uses a new Redis client on its own thread and
+    /// runtime: the test client is bound to the test runtime, and that `current_thread` runtime is blocked until this
+    /// drop ends.
     pub(crate) struct A9Keys {
         url: String,
         prefix: String,
@@ -197,7 +202,7 @@ pub(crate) mod tests {
             }
         }
 
-        /// Redis `redis_cache` config site (bawaan sama dengan `karat_db::Sites`, `_apply_common_env_overrides`).
+        /// The site config's `redis_cache` Redis (same default as `karat_db::Sites`, `_apply_common_env_overrides`).
         pub(crate) fn for_site(config: &karat_core::SiteConfig, prefix: &str) -> Self {
             Self::new(
                 config
@@ -227,21 +232,24 @@ pub(crate) mod tests {
             })
             .join();
             if !matches!(done, Ok(Ok(_))) {
-                eprintln!("A9: kunci Redis {}|* tidak terhapus: {done:?}", self.prefix);
+                eprintln!(
+                    "A9: Redis keys {}|* were not deleted: {done:?}",
+                    self.prefix
+                );
             }
         }
     }
 
-    /// Uji negatif A9 (usulan G3-fix-b): uji yang panik sesudah menulis kunci berprefiks acak tidak meninggalkan
-    /// kuncinya di Redis Karat bersama bila memegang [`A9Keys`]; tanpa penjaga kuncinya tertinggal (bukti uji ini
-    /// menangkap jalur gagal). Panik terjadi di dalam runtime `current_thread`, sama dengan `#[tokio::test]`.
+    /// Negative test for A9 (proposal G3-fix-b): a test that panics after writing keys with a random prefix leaves no
+    /// keys in the shared Karat Redis when it holds [`A9Keys`]; without the guard the keys stay behind (proof that this
+    /// test catches the failure path). The panic happens inside a `current_thread` runtime, same as `#[tokio::test]`.
     #[test]
-    fn a9_penjaga_membuang_kunci_saat_uji_panik() {
+    fn a9_guard_drops_keys_when_test_panics() {
         let Some(url) = std::env::var("KARAT_TEST_REDIS")
             .ok()
             .filter(|u| !u.is_empty())
         else {
-            eprintln!("KARAT_TEST_REDIS tidak diset, uji A9 dilewati");
+            eprintln!("KARAT_TEST_REDIS is not set, A9 test skipped");
             return;
         };
         let on_runtime = |url: String, prefix: String, guarded: bool, panic: bool| {
@@ -257,7 +265,7 @@ pub(crate) mod tests {
                     let cache = karat_core::cache::SiteCache::new(backend, &prefix);
                     if panic {
                         assert!(cache.raw_set_nx_ex("a9", "1", 300).await.unwrap());
-                        panic!("panik sengaja sebelum pembersihan biasa (uji A9)");
+                        panic!("deliberate panic before the normal cleanup (A9 test)");
                     }
                     cache
                         .backend()
@@ -276,7 +284,7 @@ pub(crate) mod tests {
                 u8::from(guarded)
             );
             let died = on_runtime(url.clone(), prefix.clone(), guarded, true);
-            assert!(died.is_err(), "uji tiruan harus panik");
+            assert!(died.is_err(), "the mock test must panic");
             let left = on_runtime(url.clone(), prefix.clone(), false, false).unwrap();
             assert_eq!(left, usize::from(!guarded), "guarded={guarded}");
             drop(A9Keys::new(&url, &prefix));
@@ -291,7 +299,7 @@ pub(crate) mod tests {
         }
     }
 
-    /// System Settings dengan `enable_scheduler` (`None` = baris tidak ada).
+    /// System Settings with `enable_scheduler` (`None` = no row).
     fn ss(enable_scheduler: Option<&str>) -> SingleDoc {
         let mut ss = SingleDoc::new("System Settings");
         if let Some(v) = enable_scheduler {
@@ -301,10 +309,10 @@ pub(crate) mod tests {
         ss
     }
 
-    /// `is_scheduler_inactive`/`is_scheduler_disabled` (`utils/scheduler.py:153-180`): nilai config memakai
-    /// truthiness Python (`{}`/`0`/`""` falsy).
+    /// `is_scheduler_inactive`/`is_scheduler_disabled` (`utils/scheduler.py:153-180`): config values use
+    /// Python truthiness (`{}`/`0`/`""` falsy).
     #[test]
-    fn status_scheduler_dari_config_dan_system_settings() {
+    fn scheduler_status_from_config_and_system_settings() {
         let on = ss(Some("1"));
         assert!(!scheduler_disabled(&config(json!({})), &on));
         assert!(!scheduler_inactive(&config(json!({})), &on));
@@ -313,13 +321,13 @@ pub(crate) mod tests {
         assert!(scheduler_inactive(&config(json!({})), &ss(Some("0"))));
         assert!(
             scheduler_disabled(&config(json!({})), &ss(None)),
-            "baris tidak ada = not None"
+            "missing row = not None"
         );
         for key in ["maintenance_mode", "pause_scheduler"] {
             assert!(scheduler_inactive(&config(json!({ key: 1 })), &on), "{key}");
             assert!(
                 !scheduler_disabled(&config(json!({ key: 1 })), &on),
-                "{key} bukan disabled"
+                "{key} is not disabled"
             );
             assert!(
                 !scheduler_inactive(&config(json!({ key: 0 })), &on),
@@ -331,13 +339,13 @@ pub(crate) mod tests {
         assert!(scheduler_inactive(&c, &on));
         assert!(
             !scheduler_disabled(&config(json!({ "disable_scheduler": {} })), &on),
-            "dict kosong falsy"
+            "an empty dict is falsy"
         );
     }
 
     /// `get_custom_queues`: `(frappe.conf.workers or {}).keys()`.
     #[test]
-    fn custom_queues_kunci_workers() {
+    fn custom_queues_are_workers_keys() {
         assert_eq!(custom_queues(&config(json!({}))).unwrap(), json!([]));
         assert_eq!(
             custom_queues(&config(json!({ "workers": null }))).unwrap(),
@@ -361,14 +369,14 @@ pub(crate) mod tests {
         assert_eq!(e.message, "'str' object has no attribute 'keys'");
     }
 
-    // --- Uji DB (`KARAT_TEST_SITES`; tanpa itu dilewati). Prefix cache acak per uji (aturan A9). ---
+    // --- DB tests (`KARAT_TEST_SITES`; skipped without it). A random cache prefix per test (rule A9). ---
 
     use karat_core::jobs::{JobEnvelope, JobId, QueueName};
     use karat_core::{Ctx as CoreCtx, Value};
     use karat_http::registry::{JobSpec, Registry, WebMatch};
     use std::sync::Arc;
 
-    /// Penulis Error Log job worker (sama dengan `karat_cli::worker::DocErrorLog`).
+    /// The Error Log writer of the job worker (same as `karat_cli::worker::DocErrorLog`).
     struct DocErrorLog;
 
     impl karat_http::jobs_bridge::JobErrorLog for DocErrorLog {
@@ -396,14 +404,15 @@ pub(crate) mod tests {
         Box::pin(async move { Err(ctx.not_implemented("uji")) })
     }
 
-    /// Jalur maintenance `run_scheduled_job` lewat eksekusi worker (`scheduled_job_type.py:run_scheduled_job`
-    /// 214-221, `background_jobs.py:execute_job` 362-368; plan S11 syarat selesai): `InReadOnlyMode` dilempar di luar
-    /// `try` -> rollback, Error Log ber-`method` path job dengan metadata `background_job` `scheduled: true`,
-    /// commit, job `failed`; tanpa SJL dan tanpa `last_execution`. Error Log (MyISAM) dihapus sesudahnya.
+    /// The maintenance path of `run_scheduled_job` through worker execution (`scheduled_job_type.py:run_scheduled_job`
+    /// 214-221, `background_jobs.py:execute_job` 362-368; plan S11 done criteria): `InReadOnlyMode` is raised outside
+    /// the `try` -> rollback, an Error Log whose `method` is the job path with `background_job` metadata
+    /// `scheduled: true`, commit, job `failed`; no SJL and no `last_execution`. The Error Log (MyISAM) is deleted
+    /// afterwards.
     #[tokio::test]
-    async fn run_scheduled_job_maintenance_lewat_worker_db() {
+    async fn run_scheduled_job_maintenance_via_worker_db() {
         let Ok(sites) = std::env::var("KARAT_TEST_SITES") else {
-            eprintln!("KARAT_TEST_SITES tidak di-set, dilewati");
+            eprintln!("KARAT_TEST_SITES is not set, skipped");
             return;
         };
         let mut reg = Registry::new();
@@ -459,6 +468,7 @@ pub(crate) mod tests {
             is_async: true,
             at_front: false,
             user: "Administrator".into(),
+            max_attempts: None,
             kwargs,
         };
         let out = karat_jobs::execute::execute(
@@ -470,7 +480,7 @@ pub(crate) mod tests {
         )
         .await;
         let karat_jobs::queue::Outcome::Failed(exc) = &out.outcome else {
-            panic!("job tidak failed: {:?}", out.outcome)
+            panic!("the job is not failed: {:?}", out.outcome)
         };
         assert!(
             exc.contains("Scheduled jobs can't run in maintenance mode."),
@@ -496,7 +506,7 @@ pub(crate) mod tests {
         )
         .await
         .unwrap();
-        assert_eq!(rows.len(), 1, "satu Error Log job");
+        assert_eq!(rows.len(), 1, "one job Error Log");
         let r = &rows[0];
         assert_eq!(
             cstr(r, "method"),
@@ -515,7 +525,7 @@ pub(crate) mod tests {
             "{meta}"
         );
         assert_eq!(meta["user"], "Administrator");
-        // Tanpa SJL dan `last_execution`: exception dilempar sebelum `get_doc(...).execute()`.
+        // No SJL and no `last_execution`: the exception is raised before `get_doc(...).execute()`.
         let sjl = karat_db::sql(
             &mut ctx.db,
             "SELECT `name` FROM `tabScheduled Job Log` WHERE `scheduled_job_type`='rcqmv46jgm'",
@@ -541,7 +551,7 @@ pub(crate) mod tests {
         .await
         .unwrap();
         ctx.db.commit_and_chain().await.unwrap();
-        // Kunci prefix acak site job dibuang (aturan A9, K-M5-9).
+        // The keys with the job site's random prefix are dropped (rule A9, K-M5-9).
         site.cache.delete_pattern("*").await.unwrap();
     }
 }

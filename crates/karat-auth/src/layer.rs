@@ -1,10 +1,10 @@
-//! [`karat_http::SessionLayer`] milik `karat-auth`: titik sambung `HTTPRequest`, `validate_auth`,
-//! `handle_exception`, dan `sync_database` (lihat `docs/m1/interfaces.md`).
+//! The [`karat_http::SessionLayer`] of `karat-auth`: the connection points `HTTPRequest`, `validate_auth`,
+//! `handle_exception`, and `sync_database` (see `docs/m1/interfaces.md`).
 
 use crate::{login, session};
 use karat_core::{BoxFuture, Ctx, FrappeError, FrappeResult};
 
-/// Lapisan sesi Frappe: login/resume, bahasa, CSRF, cookie, dan `Session.update` setelah respons.
+/// Frappe session layer: login/resume, language, CSRF, cookies, and `Session.update` after the response.
 #[derive(Debug, Default)]
 pub struct AuthLayer;
 

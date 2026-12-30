@@ -1,12 +1,12 @@
-# Realtime lampiran (FR-RT-3, docs/m4/realtime.md 2.4 dan 3.6): `upload_file` (`frappe/handler.py`) ->
-# `File.after_insert` -> `create_attachment_record` membuat Comment `Attachment`, yang `notify_change`
-# (`core/doctype/comment/comment.py` 91-113) menerbitkan `docinfo_update` `add` lalu `update` (key
-# `attachment_logs`, `doc` = `as_dict` Comment dengan `__unsaved: 1`) ke room `doc:<dt>/<dn>` setelah commit
-# (`publish_realtime` menimpa room untuk `docinfo_update`). Penerimanya socket `user_limited` (KT User, read KT Attach)
-# yang `doc_subscribe` lewat cek izin per subscribe; form Desk browser B menambah baris timeline dari event ini.
-# `File.on_trash` membuat Comment `Attachment Removed` dengan pola event yang sama. `list_update` File/Comment tidak
-# dibandingkan: namanya hash dan tidak bisa disaring per skenario di oracle hidup (M4-D14). Isi berkas unik per run,
-# semua dokumen dan berkas dihapus di akhir (M4-D4 b, d).
+# Attachment realtime (FR-RT-3, docs/m4/realtime.md 2.4 and 3.6): `upload_file` (`frappe/handler.py`) ->
+# `File.after_insert` -> `create_attachment_record` creates an `Attachment` Comment, whose `notify_change`
+# (`core/doctype/comment/comment.py` 91-113) publishes `docinfo_update` `add` then `update` (key `attachment_logs`,
+# `doc` = `as_dict` of the Comment with `__unsaved: 1`) to the room `doc:<dt>/<dn>` after commit (`publish_realtime`
+# overrides the room for `docinfo_update`). The receiver is the socket of `user_limited` (KT User, read KT Attach),
+# which does `doc_subscribe` through the per-subscribe permission check; the Desk form in browser B adds a timeline row
+# from this event. `File.on_trash` creates an `Attachment Removed` Comment with the same event pattern. The
+# `list_update` of File/Comment is not compared: their names are hashes and cannot be filtered per scenario on the live
+# oracle (M4-D14). The file content is unique per run, all documents and files are deleted at the end (M4-D4 b, d).
 name: desk/realtime/attachment_docinfo
 as: Administrator
 milestone: M4
@@ -14,7 +14,7 @@ vars:
   title: "e2e-${uniq}-rtatt"
   fname: "e2e-${uniq}-rtatt.txt"
 steps:
-  - name: dokumen KT Attach
+  - name: KT Attach document
     request:
       method: POST
       path: /api/resource/KT Attach
@@ -22,7 +22,7 @@ steps:
     expect_same: [status]
     capture: { d: body.data.name }
 
-  - name: unggah lampiran terlihat di form user_limited (docinfo_update add dan update)
+  - name: uploaded attachment visible in the form of user_limited (docinfo_update add and update)
     request:
       method: POST
       path: /api/method/upload_file
@@ -38,11 +38,11 @@ steps:
       match: ["${d}"]
       within_ms: 3000
       require: [docinfo_update]
-      forbid: [doc_update]   # unggah tidak menyimpan dokumen induk (K-G3-7)
+      forbid: [doc_update]   # the upload does not save the parent document (K-G3-7)
     expect_same: [status, realtime]
     capture: { f: body.message.name }
 
-  - name: hapus lampiran terlihat sebagai Attachment Removed
+  - name: deleted attachment visible as Attachment Removed
     request:
       method: DELETE
       path: "/api/resource/File/${f}"
@@ -56,7 +56,7 @@ steps:
       require: [docinfo_update]
     expect_same: [status, realtime]
 
-  - name: hapus dokumen
+  - name: delete the document
     request:
       method: DELETE
       path: "/api/resource/KT Attach/${d}"

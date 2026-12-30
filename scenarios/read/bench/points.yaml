@@ -1,26 +1,27 @@
-# Titik ukur NFR-2 (docs/bench.md, scripts/bench.sh; M4-D15, bench.md riset 5.4 dan 7.3) persis seperti yang dikirim
-# `oha` (GET, hanya Host dan Cookie sesi Administrator, tanpa Accept-Encoding): kedua sisi wajib mengerjakan hal yang
-# sama sebelum diukur. Upstream: `frappe/api/v1.py:document_list` -> `frappe/client.py:get_list` (T1, T2),
-# `frappe/desk/form/load.py:getdoc` (T7, T8; DocType KT tanpa track_seen/track_views, jadi tanpa tulisan),
-# `frappe/handler.py:ping` (T10), `frappe/auth.py:validate_auth` jalur token (T6).
-# `isolation: reset` (G4, gladi resik M4 `20261212T190627Z`): list tanpa `order_by` dikirim kedua sisi sebagai SQL yang
-# sama (`SELECT `name` FROM `tabKT Simple` LIMIT 20`, `frappe/client.py:get_list` tanpa urutan), jadi urutan barisnya
-# urutan indeks yang dipilih optimizer MariaDB (PRIMARY = `name`, atau indeks `creation`). Pilihan itu bergantung
-# statistik InnoDB yang dihitung ulang asinkron sesudah skenario lain menyisip KT Simple (`desk/savedocs_*`), sehingga
-# DB oracle dan DB Karat bisa berbeda rencana di saat yang sama (T6 gagal: Karat urut `name` dengan dokumen hash
-# `i...` di depan, oracle urut `creation`). Dari DB pristine kedua urutan sama untuk 20 baris pertama.
+# NFR-2 measurement points (docs/bench.md, scripts/bench.sh; M4-D15, research bench.md 5.4 and 7.3) exactly as sent by
+# `oha` (GET, only Host and the Administrator session Cookie, no Accept-Encoding): both sides must do the same work
+# before they are measured. Upstream: `frappe/api/v1.py:document_list` -> `frappe/client.py:get_list` (T1, T2),
+# `frappe/desk/form/load.py:getdoc` (T7, T8; KT DocTypes without track_seen/track_views, so no writes),
+# `frappe/handler.py:ping` (T10), `frappe/auth.py:validate_auth` token path (T6). `isolation: reset` (G4, M4 dress
+# rehearsal `20261212T190627Z`): both sides send a list without `order_by` as the same SQL (`SELECT `name` FROM `tabKT
+# Simple` LIMIT 20`, `frappe/client.py:get_list` without an order), so the row order is the order of the index that the
+# MariaDB optimizer picks (PRIMARY = `name`, or the `creation` index). That choice depends on InnoDB statistics, which
+# are recalculated asynchronously after other scenarios insert KT Simple rows (`desk/savedocs_*`), so the oracle DB and
+# the Karat DB can have different plans at the same time (T6 failed: Karat ordered by `name` with a hash document `i...`
+# first, the oracle ordered by `creation`). From the pristine DB both orders are the same for the first 20 rows.
 name: read/bench/points
 as: Administrator
 milestone: M4
 isolation: reset
 steps:
-  - name: T1 list KT Simple bawaan
+  - name: T1 default list KT Simple
     request:
       method: GET
       path: /api/resource/KT%20Simple
     expect_same: [status, headers.content-type, headers.cache-control, body, raw]
 
-  # Filter seed `kt-` supaya dokumen sisa agen lain di oracle hidup (urut `creation desc`) tidak mengubah himpunan baris.
+  # A filter on the `kt-` seeds so that leftover documents of other agents on the live oracle (ordered by
+  # `creation desc`) do not change the row set.
   - name: T2 list KT Simple fields * limit 20
     request:
       method: GET
@@ -35,7 +36,7 @@ steps:
       query: { doctype: KT Simple, name: kt-simple-seed-1 }
     expect_same: [status, headers.content-type, body, raw]
 
-  - name: T8 getdoc KT Parent KTP-00005 (baris child)
+  - name: T8 getdoc KT Parent KTP-00005 (child rows)
     request:
       method: GET
       path: /api/method/frappe.desk.form.load.getdoc
@@ -49,8 +50,8 @@ steps:
       headers: { Cookie: "" }
     expect_same: [status, headers.content-type, body, raw]
 
-  # Token menulis tabSessions dan tabUser.last_active/last_ip user_limited di kedua sisi (bench.md riset 2.4), sama
-  # dengan skenario read/token/*; langkah ber-`Cookie: ""` ditaruh di akhir (konvensi lama K-G1-5).
+  # The token writes tabSessions and tabUser.last_active/last_ip of user_limited on both sides (research bench.md 2.4),
+  # the same as the read/token/* scenarios; steps with `Cookie: ""` are placed at the end (old convention K-G1-5).
   - name: T6 list KT Simple user_limited token
     request:
       method: GET

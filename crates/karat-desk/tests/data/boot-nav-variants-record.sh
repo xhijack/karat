@@ -1,17 +1,19 @@
 #!/usr/bin/env bash
-# Rekam varian navigasi boot oracle (rencana M4 S6a N3) ke crates/karat-desk/tests/data/boot-nav-variants.json:
-# pernyataan boot-nav-variants.sql (workspace pribadi, modul Private, item hidden, Sidebar tanpa baris, onboarding,
-# klaim is_default_module) dijalankan di dalam SATU transaksi oracle yang selalu di-rollback, lalu untuk Administrator,
-# user_limited, dan user_perm dipanggil `boot.py:get_module_sidebars`, `build_entity_module_map`, dan
-# `sidebar.py:build_canonical_shells` (DeskViews baru, `default_workspace` None) seperti `load_desktop_data`.
-# Dibaca uji DB crates/karat-desk/tests/sidebar_db.rs (`varian_sama_dengan_rekaman_oracle`).
+# Records boot navigation variants of the oracle (M4 plan S6a N3) into
+# crates/karat-desk/tests/data/boot-nav-variants.json: the statements of boot-nav-variants.sql (private workspaces,
+# module Private, hidden items, a Sidebar without rows, onboarding, is_default_module claims) run inside ONE oracle
+# transaction that is always rolled back, and then for Administrator, user_limited, and user_perm it calls
+# `boot.py:get_module_sidebars`, `build_entity_module_map`, and `sidebar.py:build_canonical_shells` (new DeskViews,
+# `default_workspace` None) as `load_desktop_data` does. Read by the DB test crates/karat-desk/tests/sidebar_db.rs
+# (`variants_match_oracle_recording`).
 #
-# Hanya SQL mentah tanpa controller (tidak ada hook, file, atau commit). Sesudah rollback, cache Redis yang mungkin
-# terisi baris yang sudah tidak ada dibersihkan: cache dokumen nama research-m4-s6a-* dan kolom `Private` hash
-# `sidebar_computed_base`. Skrip memeriksa jumlah baris yang disentuh SQL varian (research-m4-s6a-*, modul Private,
-# Custom Sidebar, Sidebar Item, hidden/is_default_module) sama sebelum dan sesudah rollback. Memegang kunci bersama
-# oracle (scripts/harness.sh: oracle_lock_shared, M4-D21 a). Setelah fixture v4 (G1) jalankan ulang: SQL varian
-# menghapus lapisan Custom Sidebar lebih dulu, jadi rekaman tetap bisa dibandingkan sebelum S6b N4.
+# Only raw SQL without controllers (no hooks, files, or commits). After the rollback, the Redis caches that may hold
+# rows that no longer exist are cleared: the document cache of the names research-m4-s6a-* and the column `Private` of
+# the hash `sidebar_computed_base`. The script checks that the row counts touched by the variant SQL
+# (research-m4-s6a-*, module Private, Custom Sidebar, Sidebar Item, hidden/is_default_module) are the same before and
+# after the rollback. Holds the shared oracle lock (scripts/harness.sh: oracle_lock_shared, M4-D21 a). After fixture v4
+# (G1) run it again: the variant SQL deletes the Custom Sidebar layer first, so the recording can still be compared
+# before S6b N4.
 #
 #   crates/karat-desk/tests/data/boot-nav-variants-record.sh
 #   ORACLE_BACKEND=<container> crates/karat-desk/tests/data/boot-nav-variants-record.sh
@@ -53,7 +55,7 @@ def statements(text):
 
 
 def state():
-    """Jumlah baris yang disentuh SQL varian; harus sama sebelum dan sesudah rollback."""
+    """Row counts that the variant SQL touches; they must be the same before and after the rollback."""
     return frappe.db.sql(
         "select (select count(*) from `tabWorkspace` where name like 'research-m4-s6a-%%'),"
         " (select count(*) from `tabModule Onboarding` where name like 'research-m4-s6a-%%'),"
@@ -105,9 +107,9 @@ finally:
     frappe.cache.hdel("sidebar_computed_base", "Private")
     after = state()
     frappe.destroy()
-    # Modul `Private` sudah ada di fixture v4 (seed_v4_navigation), jadi hanya baris research-m4-s6a-* yang wajib 0.
+    # The module `Private` already exists in fixture v4 (seed_v4_navigation), so only research-m4-s6a-* rows must be 0.
     if after != before or any(before[:4]):
-        sys.stderr.write(f"rollback tidak bersih: sebelum {before}, sesudah {after}\n")
+        sys.stderr.write(f"rollback is not clean: before {before}, after {after}\n")
         sys.exit(1)
 
 json.dump(out, sys.stdout, ensure_ascii=False, indent=1, sort_keys=False, default=str)

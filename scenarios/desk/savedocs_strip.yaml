@@ -1,6 +1,6 @@
-# `str.strip()` Python memangkas `\x1c`-`\x1f` (str.isspace), `str::trim` Rust tidak (temuan review DOC-4):
-# `document.py:_get_missing_mandatory_fields` (`strip_html(value).strip()`) dan `_validate_selects`
-# (`cstr(...).strip()`). `int()`/`float()` tidak memangkasnya (qty tetap 0 di kedua sisi). FR-DOC-6.
+# Python `str.strip()` trims `\x1c`-`\x1f` (str.isspace), Rust `str::trim` does not (review finding DOC-4):
+# `document.py:_get_missing_mandatory_fields` (`strip_html(value).strip()`) and `_validate_selects`
+# (`cstr(...).strip()`). `int()`/`float()` do not trim them (qty stays 0 on both sides). FR-DOC-6.
 name: desk/savedocs_strip
 as: Administrator
 headers:
@@ -8,7 +8,7 @@ headers:
   X-Frappe-CMD: ""
   X-Requested-With: XMLHttpRequest
 steps:
-  - name: title hanya \x1c kosong (MandatoryError)
+  - name: title with only \x1c is empty (MandatoryError)
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -18,7 +18,7 @@ steps:
         action: Save
     expect_same: [status, body]
 
-  - name: title \x1d\x1e\x1f dan spasi Unicode kosong
+  - name: title \x1d\x1e\x1f and Unicode spaces is empty
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -28,7 +28,7 @@ steps:
         action: Save
     expect_same: [status, body]
 
-  - name: Select dipangkas \x1f sebelum dicocokkan ke opsi
+  - name: Select stripped of \x1f before it is matched to the options
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -38,7 +38,7 @@ steps:
         action: Save
     expect_same: [status, "body.docs[0].status", "body.docs[0].qty", "body.docs[0].title", body._server_messages]
 
-  - name: Select di luar opsi setelah dipangkas
+  - name: Select outside the options after stripping
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs

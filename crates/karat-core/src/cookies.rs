@@ -1,14 +1,15 @@
-//! Antrean cookie per request yang di-flush di akhir request (`frappe/auth.py:CookieManager`,
-//! `frappe/app.py:process_response`), dengan format header `werkzeug.http.dump_cookie` 3.1.
+//! Per-request cookie queue, flushed at the end of the request (`frappe/auth.py:CookieManager`,
+//! `frappe/app.py:process_response`), with the header format of `werkzeug.http.dump_cookie` 3.1.
 //!
-//! Format: `name=<quote(value)>` lalu atribut berurutan `Expires, Max-Age, Secure, HttpOnly, Path, SameSite`.
-//! `Expires` dihitung `now + max_age` bila hanya `max_age` yang diberikan. Cookie yang dihapus ditulis setelah
-//! semua cookie yang di-set: `name=; Expires=<sekarang - 1 hari>; Path=/` (tanpa `SameSite`/`HttpOnly`).
+//! Format: `name=<quote(value)>` and then the attributes in the order
+//! `Expires, Max-Age, Secure, HttpOnly, Path, SameSite`. `Expires` is computed as `now + max_age` if only `max_age` is
+//! given. Deleted cookies are written after all cookies that were set: `name=; Expires=<now - 1 day>; Path=/` (without
+//! `SameSite`/`HttpOnly`).
 
 use indexmap::IndexMap;
 use time::OffsetDateTime;
 
-/// Atribut satu cookie yang di-set (`CookieManager.set_cookie`).
+/// Attributes of one cookie that was set (`CookieManager.set_cookie`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct CookieSpec {
     pub value: String,
@@ -16,7 +17,7 @@ pub struct CookieSpec {
     pub max_age: Option<i64>,
     pub secure: bool,
     pub httponly: bool,
-    /// `"Lax"` default upstream; None untuk tanpa atribut.
+    /// `"Lax"` is the upstream default; None for no attribute.
     pub samesite: Option<&'static str>,
 }
 
@@ -27,7 +28,7 @@ pub struct CookieManager {
     to_delete: Vec<String>,
 }
 
-/// Opsi `set_cookie` selain key dan value.
+/// Options of `set_cookie` besides key and value.
 #[derive(Debug, Clone, Default)]
 pub struct SetCookie {
     pub expires: Option<OffsetDateTime>,
@@ -40,8 +41,8 @@ pub struct SetCookie {
 impl CookieManager {
     /// `CookieManager.set_cookie(key, value, expires, secure, httponly, samesite="Lax", max_age, deduplicate)`.
     ///
-    /// `secure` default mengikuti `request.scheme == "https"`. Dengan `deduplicate` dan tanpa
-    /// `expires`/`max_age`, cookie dilewati bila `unquote(request.cookies.get(key, "")) == value`.
+    /// `secure` follows `request.scheme == "https"` by default. With `deduplicate` and without
+    /// `expires`/`max_age`, the cookie is skipped if `unquote(request.cookies.get(key, "")) == value`.
     pub fn set_cookie(
         &mut self,
         request: &crate::request::RequestHead,
@@ -83,8 +84,8 @@ impl CookieManager {
         self.cookies.is_empty() && self.to_delete.is_empty()
     }
 
-    /// `flush_cookies`: nilai header `Set-Cookie` berurutan. Upstream menghapus lewat `set(self.to_delete)`
-    /// (urutan tidak stabil); di sini urutan sisip pertama, duplikat dibuang.
+    /// `flush_cookies`: `Set-Cookie` header values in order. Upstream deletes through `set(self.to_delete)`
+    /// (unstable order); here in order of first insertion, duplicates dropped.
     pub fn header_values(&self, now_utc: OffsetDateTime) -> Vec<String> {
         let mut out = Vec::with_capacity(self.cookies.len() + self.to_delete.len());
         for (key, spec) in &self.cookies {
@@ -111,7 +112,7 @@ impl CookieManager {
     }
 }
 
-/// `werkzeug.http.dump_cookie` untuk nilai yang sudah di-quote Frappe (selalu cocok `_cookie_no_quote_re`).
+/// `werkzeug.http.dump_cookie` for a value that Frappe has already quoted (always matches `_cookie_no_quote_re`).
 fn dump_cookie(key: &str, quoted: &str, spec: &CookieSpec, now_utc: OffsetDateTime) -> String {
     let mut s = format!("{key}={quoted}");
     let expires = spec.expires.or_else(|| {
@@ -158,7 +159,7 @@ pub fn http_date(t: OffsetDateTime) -> String {
     )
 }
 
-/// `urllib.parse.quote(value.encode("utf-8"))` dengan `safe="/"`: huruf, angka, `_.-~/` tidak di-encode.
+/// `urllib.parse.quote(value.encode("utf-8"))` with `safe="/"`: letters, digits, `_.-~/` are not encoded.
 pub fn quote(value: &str) -> String {
     let mut out = String::with_capacity(value.len());
     for b in value.bytes() {
@@ -210,7 +211,7 @@ mod tests {
     use time::macros::datetime;
 
     #[test]
-    fn format_seperti_oracle() {
+    fn format_like_oracle() {
         let now = datetime!(2026-12-07 05:01:37 UTC);
         let req = RequestHead::for_test("GET", "/api/method/ping", &[]);
         let mut cm = CookieManager::default();
@@ -238,7 +239,7 @@ mod tests {
     }
 
     #[test]
-    fn dedup_dari_cookie_request() {
+    fn dedup_from_request_cookie() {
         let req = RequestHead::for_test(
             "GET",
             "/",
@@ -260,7 +261,7 @@ mod tests {
     }
 
     #[test]
-    fn quote_seperti_urllib() {
+    fn quote_like_urllib() {
         assert_eq!(quote("Jane Doe"), "Jane%20Doe");
         assert_eq!(quote("a/b~c_d.e-f"), "a/b~c_d.e-f");
         assert_eq!(quote("é"), "%C3%A9");

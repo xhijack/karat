@@ -1,20 +1,20 @@
-//! Key boot `custom_icons` (FR-DESK-6): `frappe/core/doctype/custom_icon/custom_icon.py:get_symbols` dan
-//! `to_symbol` beserta `strip_namespaces`.
+//! Boot key `custom_icons` (FR-DESK-6): `frappe/core/doctype/custom_icon/custom_icon.py:get_symbols` and
+//! `to_symbol` with `strip_namespaces`.
 //!
-//! Upstream mem-parse SVG dengan `xml.etree.ElementTree.fromstring` (expat) dan menulis `<symbol>` dengan
-//! `ElementTree.tostring(symbol, encoding="unicode")`. Di sini parsing memakai `roxmltree` (namespace sudah
-//! diresolusi, `xmlns` tidak menjadi atribut, sama dengan expat) dan pohon roxmltree diserialisasi langsung secara
-//! iteratif (tanpa rekursi, review G2 A-1) dengan model ElementTree: komentar dan
-//! processing instruction dibuang tanpa memutus teks (TreeBuilder tanpa `insert_comments`), jadi `text` elemen =
-//! semua teks sebelum anak elemen pertama dan `tail` = semua teks setelahnya sampai elemen saudara berikutnya.
-//! Serializer meniru `ElementTree._namespaces` dan `_serialize_xml` (Python 3.14 container oracle): deklarasi
-//! `xmlns:<prefix>` hanya di akar dan urut prefix, prefix terkenal `_namespace_map` atau `ns<N>` (N = jumlah
-//! namespace yang sudah tercatat), namespace `xml` tidak dideklarasikan, elemen kosong ` />`, escape teks
-//! `_escape_cdata` dan atribut `_escape_attrib`. Diuji byte demi byte terhadap golden
-//! `tests/data/boot-custom_icon.json` (`to_symbol` upstream di container backend oracle).
+//! Upstream parses the SVG with `xml.etree.ElementTree.fromstring` (expat) and writes `<symbol>` with
+//! `ElementTree.tostring(symbol, encoding="unicode")`. Here parsing uses `roxmltree` (namespaces are already resolved,
+//! `xmlns` does not become an attribute, the same as expat) and the roxmltree tree is serialised directly and
+//! iteratively (without recursion, review G2 A-1) with the ElementTree model: comments and processing instructions are
+//! dropped without splitting the text (TreeBuilder without `insert_comments`), so the `text` of an element = all text
+//! before its first child element and `tail` = all text after it up to the next sibling element. The serialiser
+//! replicates `ElementTree._namespaces` and `_serialize_xml` (Python 3.14 in the oracle container): `xmlns:<prefix>`
+//! declarations only on the root and sorted by prefix, the well-known prefixes of `_namespace_map` or `ns<N>` (N =
+//! number of namespaces recorded so far), the `xml` namespace is not declared, empty elements ` />`, text escape
+//! `_escape_cdata` and attribute escape `_escape_attrib`. Tested byte for byte against the golden
+//! `tests/data/boot-custom_icon.json` (upstream's `to_symbol` in the oracle's backend container).
 //!
-//! `frappe.cache.get_value("custom_icon_symbols", ...)` tidak ditiru: daftar dihitung setiap boot segar (M4-D6: tanpa
-//! cache Redis tambahan; hasil boot sendiri di-cache di hash `bootinfo`).
+//! `frappe.cache.get_value("custom_icon_symbols", ...)` is not replicated: the list is computed on every fresh boot
+//! (M4-D6: no extra Redis cache; the boot result itself is cached in the `bootinfo` hash).
 
 use karat_core::{Ctx, FrappeError, FrappeResult, Value};
 use karat_db::query::ExecuteArgs;
@@ -24,7 +24,7 @@ use serde_json::{Value as Json, json};
 /// `DROPPED_ATTRIBUTES`.
 const DROPPED_ATTRIBUTES: [&str; 3] = ["id", "width", "height"];
 
-/// `ElementTree._namespace_map` (prefix terkenal).
+/// `ElementTree._namespace_map` (well-known prefixes).
 const NAMESPACE_MAP: [(&str, &str); 7] = [
     ("http://www.w3.org/XML/1998/namespace", "xml"),
     ("http://www.w3.org/1999/xhtml", "html"),
@@ -35,7 +35,7 @@ const NAMESPACE_MAP: [(&str, &str); 7] = [
     ("http://purl.org/dc/elements/1.1/", "dc"),
 ];
 
-/// Nama atribut ElementTree: `{uri}local` bila bernamespace.
+/// ElementTree attribute name: `{uri}local` if it has a namespace.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct QName {
     ns: Option<String>,
@@ -55,20 +55,19 @@ impl QName {
     }
 }
 
-/// Kedalaman elemen (akar `<svg>`/`<symbol>` = 1) yang mulai ditolak sebagai `RecursionError`.
+/// Element depth (root `<svg>`/`<symbol>` = 1) from which a tree is rejected as `RecursionError`.
 ///
-/// Upstream `ElementTree.tostring` -> `_serialize_xml` rekursif satu frame Python per tingkat, sehingga pohon yang
-/// terlalu dalam menaikkan `RecursionError` (batas rekursi 1000). Fungsi murni di Python 3.14.8 container oracle
-/// lolos untuk akar dengan 995 `<g>` bersarang dan gagal mulai 996; di request nyata ambangnya lebih rendah sebanyak
-/// frame di tumpukan gunicorn/frappe. `www/desk.py:get_context` membungkusnya menjadi `SessionBootFailed` per
-/// request. Ambang persis tidak bisa ditiru; Karat menolak mulai kedalaman 990 (kandidat DEV di
-/// `docs/m4/handoff-g2fix.md`, review G2 A-1). Penelusuran dan serialisasi di sini iteratif, jadi kedalaman berapa pun
-/// tidak menghabiskan stack.
+/// Upstream's `ElementTree.tostring` -> `_serialize_xml` recurses one Python frame per level, so a tree that is too
+/// deep raises `RecursionError` (recursion limit 1000). The pure function in Python 3.14.8 of the oracle container
+/// passes for a root with 995 nested `<g>` and fails from 996; in a real request the threshold is lower by the number
+/// of frames on the gunicorn/frappe stack. `www/desk.py:get_context` wraps it as `SessionBootFailed` per request. The
+/// exact threshold cannot be replicated; Karat rejects from depth 990 (DEV candidate in `docs/m4/handoff-g2fix.md`,
+/// review G2 A-1). Walking and serialising are iterative here, so no depth exhausts the stack.
 pub const MAX_DEPTH: usize = 990;
 
-/// Teks dan anak elemen `node` (dengan `tail` masing-masing) seperti TreeBuilder: komentar dan PI dilewati tanpa
-/// memutus teks, jadi `text` = semua teks sebelum anak elemen pertama dan `tail` anak = semua teks sesudahnya sampai
-/// elemen saudara berikutnya.
+/// Text and child elements of `node` (each with its `tail`) like TreeBuilder: comments and PIs are skipped without
+/// splitting the text, so `text` = all text before the first child element and a child's `tail` = all text after it up
+/// to the next sibling element.
 fn content<'a, 'i>(
     node: roxmltree::Node<'a, 'i>,
 ) -> (String, Vec<(roxmltree::Node<'a, 'i>, String)>) {
@@ -102,7 +101,7 @@ fn attributes(node: roxmltree::Node<'_, '_>) -> Vec<(QName, String)> {
         .collect()
 }
 
-/// `true` bila ada jalur elemen sedalam `limit` (akar = 1). Iteratif: stack eksplisit, bukan rekursi.
+/// `true` if there is an element path of depth `limit` (root = 1). Iterative: an explicit stack, not recursion.
 fn depth_reaches(root: roxmltree::Node<'_, '_>, limit: usize) -> bool {
     let mut stack = vec![(root, 1usize)];
     while let Some((node, depth)) = stack.pop() {
@@ -118,10 +117,10 @@ fn depth_reaches(root: roxmltree::Node<'_, '_>, limit: usize) -> bool {
     false
 }
 
-/// Deklarasi namespace yang ditolak expat (`ElementTree.fromstring` -> `ParseError`) tetapi diterima roxmltree
-/// (review G2 A-4): pembatalan prefix `xmlns:a=""` (hanya sah di Namespaces in XML 1.1) dan deklarasi prefix
-/// `xmlns`. `xmlns=""` (namespace bawaan dikosongkan) sah di keduanya. Iteratif (`descendants`), tanpa posisi
-/// baris/kolom expat (pesan hanya masuk log SessionBootFailed).
+/// Namespace declarations that expat rejects (`ElementTree.fromstring` -> `ParseError`) but roxmltree accepts (review
+/// G2 A-4): undeclaring a prefix with `xmlns:a=""` (only valid in Namespaces in XML 1.1) and declaring the prefix
+/// `xmlns`. `xmlns=""` (clears the default namespace) is valid in both. Iterative (`descendants`), without expat's
+/// line/column position (the message only goes into the SessionBootFailed log).
 fn expat_namespace_error(doc: &roxmltree::Document<'_>) -> Option<&'static str> {
     doc.descendants()
         .filter(roxmltree::Node::is_element)
@@ -133,12 +132,12 @@ fn expat_namespace_error(doc: &roxmltree::Document<'_>) -> Option<&'static str> 
         })
 }
 
-/// Byte ke-`i` dari `s` (0 bila lewat ujung).
+/// Byte `i` of `s` (0 if past the end).
 fn byte_at(s: &[u8], i: usize) -> u8 {
     s.get(i).copied().unwrap_or(0)
 }
 
-/// Posisi tepat setelah `pat` pertama mulai `i`.
+/// Position right after the first `pat` from `i`.
 fn skip_past(s: &[u8], i: usize, pat: &[u8]) -> Option<usize> {
     s.get(i..)?
         .windows(pat.len())
@@ -146,8 +145,8 @@ fn skip_past(s: &[u8], i: usize, pat: &[u8]) -> Option<usize> {
         .map(|p| i + p + pat.len())
 }
 
-/// `true` bila prolog memuat `<!DOCTYPE ... [` (subset DTD internal). Prolog dipindai seperti roxmltree: spasi,
-/// deklarasi XML/PI, dan komentar sebelum `<!DOCTYPE`; literal ExternalID dilewati utuh.
+/// `true` if the prolog contains `<!DOCTYPE ... [` (internal DTD subset). The prolog is scanned like roxmltree: spaces,
+/// the XML declaration/PIs, and comments before `<!DOCTYPE`; an ExternalID literal is skipped whole.
 fn has_internal_subset(svg: &str) -> bool {
     let s = svg.as_bytes();
     let mut i = 0;
@@ -184,18 +183,18 @@ fn has_internal_subset(svg: &str) -> bool {
     }
 }
 
-/// Galat `to_symbol`.
+/// `to_symbol` error.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SymbolError {
-    /// SVG tidak bisa di-parse (`xml.etree.ElementTree.ParseError`).
+    /// The SVG cannot be parsed (`xml.etree.ElementTree.ParseError`).
     Parse(String),
-    /// SVG dengan subset DTD internal (`<!DOCTYPE svg [ ... ]>`), STUB S-BOOT-30: deklarasi entitas, `ATTLIST`
-    /// (nilai bawaan atribut), dan entitas parameter diproses expat berbeda dengan roxmltree (referensi karakter di
-    /// literal entitas diperluas saat deklarasi lalu replacement text di-parse ulang; roxmltree mem-parse literal
-    /// mentah sekali dan mengabaikan `ATTLIST`). Tidak tercapai lewat `CustomIcon.validate` (`sanitize_svg` membuang
-    /// DOCTYPE), hanya lewat baris yang ditulis tanpa validate.
+    /// SVG with an internal DTD subset (`<!DOCTYPE svg [ ... ]>`), STUB S-BOOT-30: expat processes entity declarations,
+    /// `ATTLIST` (attribute defaults), and parameter entities differently from roxmltree (character references in an
+    /// entity literal are expanded at declaration and the replacement text is then parsed again; roxmltree parses the
+    /// raw literal once and ignores `ATTLIST`). Not reachable through `CustomIcon.validate` (`sanitize_svg` drops the
+    /// DOCTYPE), only through a row written without validate.
     InternalDtd,
-    /// Pohon lebih dalam dari [`MAX_DEPTH`] (`RecursionError` dari `_serialize_xml` upstream).
+    /// The tree is deeper than [`MAX_DEPTH`] (`RecursionError` from upstream's `_serialize_xml`).
     Recursion,
 }
 
@@ -203,7 +202,7 @@ impl std::fmt::Display for SymbolError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Parse(e) => write!(f, "ParseError: {e}"),
-            Self::InternalDtd => f.write_str("Custom Icon SVG dengan subset DTD internal"),
+            Self::InternalDtd => f.write_str("Custom Icon SVG with an internal DTD subset"),
             Self::Recursion => f.write_str("RecursionError: maximum recursion depth exceeded"),
         }
     }
@@ -211,9 +210,10 @@ impl std::fmt::Display for SymbolError {
 
 impl std::error::Error for SymbolError {}
 
-/// `to_symbol(icon_name, svg)`: `<svg>` mandiri ditulis ulang sebagai `<symbol id="icon-{icon_name}">`.
+/// `to_symbol(icon_name, svg)`: a standalone `<svg>` is rewritten as `<symbol id="icon-{icon_name}">`.
 pub fn to_symbol(icon_name: &str, svg: &str) -> Result<String, SymbolError> {
-    // STUB S-BOOT-30: subset DTD internal ditolak sebelum parse (fail-closed), DOCTYPE tanpa subset di-parse biasa.
+    // STUB S-BOOT-30: an internal DTD subset is rejected before the parse (fail-closed), a DOCTYPE without a subset is
+    // parsed as usual.
     if has_internal_subset(svg) {
         return Err(SymbolError::InternalDtd);
     }
@@ -227,13 +227,13 @@ pub fn to_symbol(icon_name: &str, svg: &str) -> Result<String, SymbolError> {
         return Err(SymbolError::Parse(e.into()));
     }
     let root = doc.root_element();
-    // `ElementTree.tostring` -> `_serialize_xml` rekursif: pohon terlalu dalam -> `RecursionError` (sesudah parse,
-    // sebelum serialisasi, seperti urutan upstream).
+    // `ElementTree.tostring` -> `_serialize_xml` is recursive: a tree that is too deep -> `RecursionError` (after the
+    // parse, before serialising, like upstream's order).
     if depth_reaches(root, MAX_DEPTH) {
         return Err(SymbolError::Recursion);
     }
-    // `{key: value for key, value in root.attrib.items() if key not in DROPPED_ATTRIBUTES}`, lalu `set("id")` dan
-    // `set("stroke", "none")` bila `stroke` tidak ada (key dict = nama tanpa namespace).
+    // `{key: value for key, value in root.attrib.items() if key not in DROPPED_ATTRIBUTES}`, then `set("id")` and
+    // `set("stroke", "none")` if `stroke` is missing (dict key = name without namespace).
     let mut attrib: Vec<(QName, String)> = attributes(root)
         .into_iter()
         .filter(|(k, _)| !DROPPED_ATTRIBUTES.iter().any(|d| k.is_plain(d)))
@@ -242,19 +242,20 @@ pub fn to_symbol(icon_name: &str, svg: &str) -> Result<String, SymbolError> {
     if !attrib.iter().any(|(k, _)| k.is_plain("stroke")) {
         attrib.push((QName::plain("stroke"), "none".into()));
     }
-    // `symbol.extend(root)` + `symbol.text = root.text` + `strip_namespaces`: anak dan teks `<svg>` dipindah ke
-    // `<symbol>` dengan tag nama lokal.
+    // `symbol.extend(root)` + `symbol.text = root.text` + `strip_namespaces`: the children and text of `<svg>` move to
+    // `<symbol>` with local tag names.
     Ok(tostring(&attrib, root))
 }
 
-/// `ElementTree._namespaces`: prefix per URI dalam urutan kemunculan (tag lalu atribut, urutan dokumen `iter()`).
-/// `root_attrib` = atribut `<symbol>`; elemen lain dibaca dari pohon `root` (iteratif, `descendants`).
+/// `ElementTree._namespaces`: prefix per URI in order of appearance (tag, then attributes, document order `iter()`).
+/// `root_attrib` = the attributes of `<symbol>`; other elements are read from the tree `root` (iterative,
+/// `descendants`).
 fn namespaces(
     root_attrib: &[(QName, String)],
     root: roxmltree::Node<'_, '_>,
 ) -> Vec<(String, String)> {
     fn add(k: &QName, out: &mut Vec<(String, String)>) {
-        // Tag sudah tanpa namespace (`strip_namespaces`); hanya atribut yang bisa bernamespace.
+        // Tags already have no namespace (`strip_namespaces`); only attributes can have one.
         let Some(uri) = &k.ns else { return };
         if out.iter().any(|(u, _)| u == uri) {
             return;
@@ -263,7 +264,7 @@ fn namespaces(
             .iter()
             .find(|(u, _)| u == uri)
             .map_or_else(|| format!("ns{}", out.len()), |(_, p)| (*p).to_owned());
-        // `if prefix != "xml": namespaces[uri] = prefix` (xml tidak dihitung dan tidak dideklarasikan).
+        // `if prefix != "xml": namespaces[uri] = prefix` (xml is not counted and not declared).
         if prefix != "xml" {
             out.push((uri.clone(), prefix));
         }
@@ -320,16 +321,16 @@ fn escape_attrib(text: &str) -> String {
         .replace('\t', "&#09;")
 }
 
-/// Langkah serialisasi iteratif: buka elemen (tag, atribut, teks, lalu anak) atau tulis teks jadi (tag penutup,
-/// `tail`).
+/// Step of the iterative serialisation: open an element (tag, attributes, text, then children) or write finished text
+/// (closing tag, `tail`).
 enum Work<'a, 'i> {
     Open(roxmltree::Node<'a, 'i>),
     Raw(String),
 }
 
-/// `ElementTree.tostring(symbol, encoding="unicode")` (`short_empty_elements=True`, tanpa deklarasi XML) untuk
-/// `<symbol>` beratribut `root_attrib` dengan teks dan anak `root`. Urutan keluaran sama dengan `_serialize_xml`
-/// rekursif, tetapi memakai stack eksplisit.
+/// `ElementTree.tostring(symbol, encoding="unicode")` (`short_empty_elements=True`, no XML declaration) for a
+/// `<symbol>` with the attributes `root_attrib` and the text and children of `root`. The output order is the same as
+/// the recursive `_serialize_xml`, but with an explicit stack.
 fn tostring(root_attrib: &[(QName, String)], root: roxmltree::Node<'_, '_>) -> String {
     let ns = namespaces(root_attrib, root);
     let mut out = String::new();
@@ -355,9 +356,9 @@ fn tostring(root_attrib: &[(QName, String)], root: roxmltree::Node<'_, '_>) -> S
     out
 }
 
-/// Satu tingkat `_serialize_xml`: tag pembuka (deklarasi `xmlns:<prefix>` hanya di akar, urut prefix), atribut,
-/// ` />` bila tanpa teks dan anak, selain itu teks lalu anak (masing-masing diikuti `tail`) dan tag penutup lewat
-/// `stack`.
+/// One level of `_serialize_xml`: opening tag (`xmlns:<prefix>` declarations only on the root, sorted by prefix),
+/// attributes, ` />` if there is no text and no children, otherwise the text, then the children (each followed by its
+/// `tail`) and the closing tag through `stack`.
 fn open<'a, 'i>(
     out: &mut String,
     stack: &mut Vec<Work<'a, 'i>>,
@@ -393,9 +394,9 @@ fn open<'a, 'i>(
     }
 }
 
-/// `get_symbols()`: `{"name": icon_name, "symbol": to_symbol(icon_name, svg)}` untuk setiap Custom Icon dari
-/// `frappe.get_all("Custom Icon", fields=["icon_name", "svg"], order_by="icon_name")`. SVG yang gagal di-parse
-/// menaikkan error seperti `ParseError` upstream (boot gagal; `www/desk.py` membungkusnya `SessionBootFailed`).
+/// `get_symbols()`: `{"name": icon_name, "symbol": to_symbol(icon_name, svg)}` for every Custom Icon from
+/// `frappe.get_all("Custom Icon", fields=["icon_name", "svg"], order_by="icon_name")`. An SVG that fails to parse
+/// raises an error like upstream's `ParseError` (the boot fails; `www/desk.py` wraps it as `SessionBootFailed`).
 pub async fn get_symbols(ctx: &mut Ctx) -> FrappeResult<Vec<Json>> {
     let args = ExecuteArgs::new()
         .set("fields", json!(["icon_name", "svg"]))
@@ -430,7 +431,7 @@ mod tests {
     const GOLDEN: &str = include_str!("../../tests/data/boot-custom_icon.json");
 
     #[test]
-    fn sama_dengan_elementtree_upstream() {
+    fn matches_upstream_elementtree() {
         let cases: Vec<Json> = serde_json::from_str(GOLDEN).unwrap();
         assert!(cases.len() >= 40);
         let mut failures: Vec<String> = Vec::new();
@@ -442,7 +443,7 @@ mod tests {
                 (Some(want), Ok(got)) if got == want => {}
                 (None, Err(SymbolError::Parse(_))) if c["error"] == json!("ParseError") => {}
                 (None, Err(SymbolError::Recursion)) if c["error"] == json!("RecursionError") => {}
-                // Golden tetap direkam untuk subset DTD internal; Karat menolaknya (S-BOOT-30).
+                // The golden is still recorded for an internal DTD subset; Karat rejects it (S-BOOT-30).
                 (_, Err(SymbolError::InternalDtd)) => dtd.push(name),
                 (want, got) => failures.push(format!("{name}: golden {want:?}, Karat {got:?}")),
             }
@@ -451,24 +452,24 @@ mod tests {
         assert_eq!(
             dtd,
             [
-                "entitas",
-                "entitas-amp",
-                "entitas-charref-tunggal",
-                "entitas-markup",
-                "entitas-bersarang",
-                "entitas-lt-ganda",
-                "entitas-kutip",
-                "entitas-persen",
-                "entitas-markup-charref",
-                "dtd-campuran",
-                "entitas-tak-dirujuk",
-                "entitas-di-atribut-lt",
+                "entity",
+                "entity-amp",
+                "entity-single-charref",
+                "entity-markup",
+                "entity-nested",
+                "entity-double-lt",
+                "entity-quote",
+                "entity-percent",
+                "entity-markup-charref",
+                "dtd-mixed",
+                "entity-unreferenced",
+                "entity-lt-in-attribute",
             ]
         );
     }
 
     #[test]
-    fn subset_dtd_internal_dikenali() {
+    fn internal_dtd_subset_recognized() {
         for svg in [
             "<!DOCTYPE svg [<!ENTITY a \"b\">]><svg/>",
             "<?xml version=\"1.0\"?>\n<!-- c --><?pi x?>\n<!DOCTYPE svg SYSTEM 'a>[b' [ ]><svg/>",
@@ -487,9 +488,9 @@ mod tests {
     }
 
     #[test]
-    fn prefix_namespace_berurutan() {
-        // Prefix `ns<N>` per URI dalam urutan kemunculan, `xml` tidak dideklarasikan, deklarasi urut prefix di akar,
-        // escape atribut `_escape_attrib`.
+    fn namespace_prefixes_in_order() {
+        // Prefix `ns<N>` per URI in order of appearance, `xml` is not declared, declarations sorted by prefix on the
+        // root, attribute escape `_escape_attrib`.
         let svg = "<svg xmlns:b=\"urn:b\" xmlns:a=\"urn:a\" a:x=\"1\" xml:space=\"preserve\"><g b:y=\"&quot;2&quot;&#10;\" \
                    a:z=\"3\"/></svg>";
         assert_eq!(
@@ -507,15 +508,15 @@ mod tests {
         )
     }
 
-    /// Review G2 A-1: pohon sedalam apa pun tidak menghabiskan stack (dulu `content`/`serialize` rekursif membuat
-    /// proses abort). Dijalankan di thread ber-stack 256 KiB: penolakan `RecursionError` terjadi tanpa rekursi.
+    /// Review G2 A-1: no tree depth exhausts the stack (recursive `content`/`serialize` used to make the process
+    /// abort). Runs in a thread with a 256 KiB stack: the `RecursionError` rejection happens without recursion.
     #[test]
-    fn bersarang_sangat_dalam_ditolak_tanpa_rekursi() {
+    fn very_deep_nesting_rejected_without_recursion() {
         let handle = std::thread::Builder::new()
             .stack_size(256 << 10)
             .spawn(|| {
                 let deep = to_symbol("t", &nested(100_000));
-                // Tepat di bawah ambang: diserialisasi iteratif, juga di stack kecil.
+                // Just below the threshold: serialised iteratively, also on a small stack.
                 let below = to_symbol("t", &nested(MAX_DEPTH - 2)).map(|s| s.len());
                 (deep, below)
             })
@@ -526,7 +527,7 @@ mod tests {
             below.as_ref().is_ok_and(|n| *n > 4 * MAX_DEPTH),
             "{below:?}"
         );
-        // Akar + MAX_DEPTH - 1 tingkat `<g>` = kedalaman MAX_DEPTH: ditolak.
+        // Root + MAX_DEPTH - 1 levels of `<g>` = depth MAX_DEPTH: rejected.
         assert_eq!(
             to_symbol("t", &nested(MAX_DEPTH - 1)),
             Err(SymbolError::Recursion)

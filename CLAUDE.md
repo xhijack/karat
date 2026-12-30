@@ -5,6 +5,19 @@ Baca SPEC.md (minimal section yang relevan dengan FR yang dikerjakan) sebelum me
 
 ## Status
 
+- **M7** (pengerasan) dimulai 29 Desember 2026 atas izin user, dengan perbaikan koneksi database sebagai pekerjaan pertama
+  (K-M7-2, DEV-123). Urutan isi selebihnya menunggu keputusan user. Keputusan
+  [docs/m7/decisions.md](docs/m7/decisions.md) (K-M7-1..8). `scripts/check-m6-docs.sh` membaca dokumen penutupan M6 pada commit
+  stempel `5c78f98b` (K-M7-1). Kerja memakai port `213NN` dan DB `karat_m7sNN`.
+- **M6** (mandiri tanpa oracle, `SPEC.md:564-575`) dimulai 22 Desember 2026 dan **selesai 29 Desember 2026** (K-M6-148).
+  Tiga run penutupan `KARAT_MILESTONE=M6 scripts/ci.sh full` berturut-turut untuk HEAD kode akhir `9e827387` lulus
+  (`20261229T032702Z`, `20261229T042026Z`, `20261229T051214Z`); bench resmi `s22-20261228T125613Z` lulus. Laporan
+  [docs/m6/laporan.md](docs/m6/laporan.md) final; peta bukti [docs/m6/acceptance-map.md](docs/m6/acceptance-map.md). Rencana,
+  keputusan (K-M6-NN), dan serah terima tahap M6 tidak ikut di repo ini ([docs/m6/README.md](docs/m6/README.md)). M6 dan awal M7
+  diterbitkan sebagai satu commit, jadi hash commit M6 dan M7 yang disebut di dokumen berasal dari riwayat kerja. Pool DB untuk
+  banyak site diperbaiki di M7 (K-M6-149). Gerbang CI bawaan M6 sejak K-M6-135. `scripts/check-m5-docs.sh` membaca dokumen
+  penutupan M5 pada commit stempel `c333aec` (K-M6-4). Port kerja paralel tahap `203NN` (proses kedua `204NN`, OE
+  `207NN`–`209NN`), DB `karat_m6sNN` (M6-D6).
 - **M5** (kustomisasi dan kolaborasi, `SPEC.md:552-562`) dimulai 13 Desember 2026 sesudah Gate 2 dan **selesai 20
   Desember 2026**: tiga run `KARAT_MILESTONE=M5 scripts/ci.sh full` berturut-turut untuk HEAD kode akhir `98db3a4`
   lulus (`20261220T092501Z`, `20261220T101419Z`, `20261220T110252Z`); commit stempel sesudahnya hanya menyentuh `docs/`, `CHANGELOG.md`,
@@ -38,7 +51,7 @@ Baca SPEC.md (minimal section yang relevan dengan FR yang dikerjakan) sebelum me
   biaya bernama disetujui; U4a dikonfirmasi; risiko realtime U6 diterima; `delete_items` item `true` tidak ditiru lagi
   (DEV-46, awal M5); anggaran CI 45 menit ditambah tugas optimasi CI di M5; review G4 A-2 tidak diperluas; ADR 0006
   diterima. Push `main` `9f123c9` ke remote dilakukan orchestrator 13 Desember 2026 (hook `pre-push` lulus).
-  - CI: gerbang bawaan `scripts/ci.sh` M4 sejak S18 (H8) sampai S26b M5: aturan registri 7–9, H5 (`GAGAL D4-LOG`), H9 kedua proses
+  - CI: gerbang bawaan `scripts/ci.sh` M4 sejak S18 (H8) sampai S26b M5: aturan registri 7–9, H5 (`FAILED D4-LOG`), H9 kedua proses
     (8021 dan 8023), dan semua spec termasuk `@M4` bergerbang; tahap `rust` menjalankan `scripts/check-m4-docs.sh`.
     Gladi resik G4 `KARAT_MILESTONE=M4 scripts/ci.sh full` lulus untuk `65affbf` (`20261212T195456Z`, 41,5 menit;
     K-G4-2 menerima > 35 menit tanpa memotong suite; anggaran sejak Gate 2: 45 menit). Tiga run penutupan berturut-turut (K31) untuk HEAD kode akhir
@@ -70,13 +83,13 @@ Baca SPEC.md (minimal section yang relevan dengan FR yang dikerjakan) sebelum me
   [docs/spec-errata.md](docs/spec-errata.md).
 - M1 selesai 7 Desember 2026 (`scripts/ci.sh full` lulus untuk `a769d1d`); Gate 1 diputuskan lanjut
   ([docs/gate1.md](docs/gate1.md) bagian 12). M0 selesai 7 Desember 2026.
-- Stub: [docs/stubs.md](docs/stubs.md) (66 baris: kelas D-4 62, diam 1, D-4+diam 3; M5 menghapus 12 baris dan menambah
-  11; tidak ada yang ber-"Dihapus di" M5 atau lebih awal dan tidak ada pelanggaran aturan 7b, diperiksa
+- Stub: [docs/stubs.md](docs/stubs.md) (72 baris: kelas D-4 62, diam 4, D-4+diam 6; 66 baris di stempel M5, yang menghapus
+  12 baris dan menambah 11; tidak ada yang ber-"Dihapus di" M5 atau lebih awal dan tidak ada pelanggaran aturan 7b, diperiksa
   `KARAT_STUB_GATE=M5 cargo test -p karat-cli --test stub_registry`; pengecualian biaya bernama di ADR 0003: 10 aktif,
   4 di-port S23 dan bertanda "baris dihapus", S-DOC-21 disetujui user K-M5-42; aturan E-15/E-21, K-M5-52/K-M5-70).
-  Deviasi: [docs/deviations.md](docs/deviations.md) (DEV-1..58, 56 baris; DEV-26 tidak dipakai, DEV-38 cadangan U6
-  yang tidak dipakai; DEV-46..58 baru di M5). Errata SPEC: [docs/spec-errata.md](docs/spec-errata.md) (E-1..E-22;
-  E-14..E-21 diterima user di Gate 2, E-22 usulan M5 menunggu putusan final user, E-1..E-13 menunggu user).
+  Deviasi: [docs/deviations.md](docs/deviations.md) (DEV-1..124, 119 baris; 56 baris
+  sampai DEV-58 di stempel M5; nomor yang tidak dipakai: 21, 26, 38, 76, 89). Errata SPEC: [docs/spec-errata.md](docs/spec-errata.md) (E-1..E-22, E-24..E-29;
+  E-14..E-21 diterima user di Gate 2, E-22 usulan M5 menunggu putusan final user, E-1..E-13 menunggu user, E-24..E-27 dan E-29 diterima user 29 Des 2026, K-M6-148).
 - Keputusan dan kontrak M1: [docs/m1/decisions.md](docs/m1/decisions.md). Catatan riset per area: `docs/m1/*.md`,
   `docs/m2/*.md`, `docs/m3/*.md`, `docs/m4/*.md`, `docs/m5/*.md`.
 - Upstream dipatok: lihat [UPSTREAM.md](UPSTREAM.md). Source ada di `reference/frappe` (read-only, di-gitignore).
@@ -86,16 +99,17 @@ Baca SPEC.md (minimal section yang relevan dengan FR yang dikerjakan) sebelum me
 | Perintah | Fungsi |
 | --- | --- |
 | `make check` | fmt, clippy `-D warnings`, test |
-| `make ci` / `make ci-full` | CI lokal (ADR 0001): tahap cepat / plus oracle dan e2e (`full`: `oracle`, `rust ‖ e2e-oracle`, `audit`, `difftest ‖ e2e-karat ‖ backup-rt ‖ rust-db`; `CI_SERIAL=1` serial). Wajib bersih untuk HEAD. Gerbang `KARAT_MILESTONE` bawaan M5 sejak S26b (diekspor ke tahap; M4 sejak penutupan M4): dbdiff penuh dengan isolasi opt-in ber-DEV (K-M5-73), pembersih cache oracle dan penjaga tengah malam (K-M5-74), batas waktu keras tahap latar (K-M5-82 c), uji paralel P1–P4 (P1 bergerbang), uji bolak-balik, H5/H9 tegas, semua spec termasuk `@M5` bergerbang (cabang mode laporan `@M5` dihapus S26b), `KARAT_STUB_GATE` (bawaan = `KARAT_MILESTONE`) dengan aturan 7–9 dan 7b tegas, `scripts/check-m4-docs.sh` dan `scripts/check-m5-docs.sh`, anggaran 55 menit (K-M5-60). Tahap `rust` menjalankan uji integrasi DB terhadap `karat_citest` yang dipulihkan dari snapshot; di gerbang ≥ M4 `KARAT_CI_DB_TESTS=0` ditolak kecuali `KARAT_CI_ALLOW_NO_DB_TESTS=1` (dicatat `target/ci/history.tsv`). Tahap yang menulis oracle memegang jendela eksklusif |
+| `make ci` / `make ci-full` | CI lokal (ADR 0001): tahap cepat / plus oracle dan e2e (`full`: `oracle`, `rust ‖ e2e-oracle`, `audit`, `difftest ‖ e2e-karat ‖ backup-rt ‖ rust-db`; `CI_SERIAL=1` serial). Wajib bersih untuk HEAD. Gerbang `KARAT_MILESTONE` bawaan M6 sejak K-M6-135 (diekspor ke tahap; M5 sejak S26b, M4 sejak penutupan M4): dbdiff penuh dengan isolasi opt-in ber-DEV (K-M5-73), pembersih cache oracle dan penjaga tengah malam (K-M5-74), batas waktu keras tahap latar (K-M5-82 c), uji paralel P1–P4 (P1 bergerbang), uji bolak-balik, H5/H9 tegas, semua spec termasuk `@M5` bergerbang (cabang mode laporan `@M5` dihapus S26b), `KARAT_STUB_GATE` (bawaan = `KARAT_MILESTONE`) dengan aturan 7–9 dan 7b tegas, `scripts/check-m4-docs.sh` dan `scripts/check-m5-docs.sh`, anggaran 55 menit (K-M5-60). Tahap `rust` menjalankan uji integrasi DB terhadap `karat_citest` yang dipulihkan dari snapshot; di gerbang ≥ M4 `KARAT_CI_DB_TESTS=0` ditolak kecuali `KARAT_CI_ALLOW_NO_DB_TESTS=1` (dicatat `target/ci/history.tsv`). Tahap yang menulis oracle memegang jendela eksklusif |
 | `make redis-up` / `make redis-down` | Redis milik Karat: container `karat-redis` di `127.0.0.1:6320` (M2-D1), dipakai bersama semua instans Karat di server ini |
 | `make hooks` | Pasang hook `pre-push` yang menjalankan `make ci` |
 | `make serve` | `karat serve` di 127.0.0.1:8021 |
 | `KARAT_DB_MAX_CONNECTIONS=N karat serve` (atau `--db-max-connections N`) | Ukuran pool DB per site (bawaan 16, nol/bukan angka ditolak saat start). Harness difftest mengisinya dengan `workers × threads` gunicorn oracle (8, K18) |
 | `KARAT_STUB_GATE=M<n> cargo test -p karat-cli --test stub_registry` | Gerbang registri stub (E-15): gagal bila ada baris `docs/stubs.md` yang "Dihapus di"-nya memuat milestone ≤ n; sejak n ≥ 4 aturan 7–9 (jangkar atau pengecualian biaya bernama, kelas guard, tanpa "dinilai") tegas (di bawahnya hanya dicetak dengan `KARAT_STUB_REPORT=1`) |
 | `scripts/check-m4-docs.sh [--final] [--self-test]` | Pemeriksa dokumen penutupan M4 (M4-D23 b): bagian wajib dan status acceptance 3 `docs/m4/report.md`, angka registri (sesudah Gate 2 bersama status `CLAUDE.md` dibaca pada commit stempel M4 `9f123c9`, K-M5-5), putusan `docs/bench.md`, errata, `CLAUDE.md`, isian "diisi S18b" menurut baris `Status dokumen` (draf, pra-stempel, final), dan keputusan Gate 2 (bagian 14 laporan, sel bagian 11, errata, ADR 0003, `CLAUDE.md`) |
-| `scripts/check-m5-docs.sh [--mode auto\|kerangka\|draf\|pra-stempel\|final] [--final] [--self-test]` | Pemeriksa dokumen penutupan M5 (M5-D23 b, K-M5-78), dijalankan tahap `rust`: bagian wajib dan status acceptance `docs/m5/report.md` (U8 b–d), angka registri (pengecualian biaya bernama aktif saja), gerbang registri M5 dan aturan 7b, putusan M5 `docs/bench.md`, E-22, `CLAUDE.md`, `CHANGELOG.md` bagian M5, deps/notice G8, dan isian S26b berkategori (`bench`, `gelombang5`, `stempel`) menurut baris `Status dokumen`; mode final memeriksa tiga run `history.tsv` (≤ 55 menit, bukti acceptance per target, penjaga tengah malam `ok`; run ber-override, `pembersih:oracle-cache`, `GAGAL batas-waktu`, total `harus diulang`/`tidak-sah` ditolak, K-M5-82 c) dan `git diff --name-only <rev_ci> HEAD` commit stempel; mode kerangka selalu gagal sejak S26b |
+| `scripts/check-m5-docs.sh [--mode auto\|skeleton\|draft\|pre-stamp\|final] [--final] [--self-test]` | Pemeriksa dokumen penutupan M5 (M5-D23 b, K-M5-78), dijalankan tahap `rust`: bagian wajib dan status acceptance `docs/m5/report.md` (U8 b–d), angka registri (pengecualian biaya bernama aktif saja), gerbang registri M5 dan aturan 7b, putusan M5 `docs/bench.md`, E-22, `CLAUDE.md`, `CHANGELOG.md` bagian M5, deps/notice G8, dan isian S26b berkategori (`bench`, `gelombang5`, `stempel`) menurut baris `Status dokumen`; mode final memeriksa tiga run `history.tsv` (≤ 55 menit, bukti acceptance per target, penjaga tengah malam `ok`; run ber-override, `cleaner:oracle-cache`, `FAILED time-limit`, total `must be rerun`/`invalid` ditolak, K-M5-82 c) dan `git diff --name-only <rev_ci> HEAD` commit stempel; mode skeleton selalu gagal sejak S26b |
 | `scripts/heavy.sh <perintah>` / `HEAVY_NOLOCK=1 scripts/heavy.sh <proses hidup lama>` | Perintah berat (cargo build/test/clippy, `make check`, `ci.sh`, difftest, Playwright) di scope systemd `--user` berbatas memori dan kunci giliran `target/locks/heavy.lock` (M5, K-M5-47); exit 137: ulangi sekali dengan `CARGO_BUILD_JOBS=1` |
 | `scripts/bench.sh` / `make bench ARGS="--points all"` | Bench NFR-2 oracle vs Karat release (`docs/bench.md`; `oha` terpatok di `target/tools/oha`, binary release di `/mnt/01DBBA1D2B3C1F60/karat-release`, penjaga beban; `--dry-run`) |
+| `scripts/build-desk-bundle.sh [--docker] <keluaran>` | Bangun berkas Desk (artefak `KARAT_DESK_BUNDLE`) dari source Frappe terpatok dengan Node saja, tanpa bench (K-M7-8); folder kerja `target/desk-build` (±5 GB) tidak dihapus skrip |
 | `make karat-env` | Siapkan `var/`: aset, source app, DB `karat_dev` dari snapshot, config site `karat.localhost` |
 | `make oracle-up` | Build image + jalankan oracle di http://oracle.localhost:8020 (Administrator/admin). Idempoten |
 | `make oracle-down` / `make oracle-reset` | Hentikan oracle / hapus beserta volume |
@@ -152,7 +166,7 @@ Sidebar`/layer/Dock/Report/Number Card/Dashboard/Custom Icon; 6 berkas site di `
 `user_nosettings@example.com` (tanpa Notification Settings; `GET /desk` pertamanya menulis dan meng-commit
 Notification Settings, jadi hanya dipakai di skenario `isolation: reset` atau jendela gerbang, M4-D4 g). DB dan berkas
 site pribadi v4: `FORCE=1 KARAT_DB=<db> KARAT_SITES_DIR=var/sites-<db> scripts/karat-env.sh`. Isi snapshot dan nama
-seed: `docs/difftest.md` bagian "Data fixture"; cek isi `fixtures/verify-v4.sql` (92 cek, `JUMLAH BEDA` 0).
+seed: `docs/difftest.md` bagian "Data fixture"; cek isi `fixtures/verify-v4.sql` (92 cek, `TOTAL DIFF` 0).
 Fixture v5 (M5 U1, snapshot sejak G1 M5 14 Des 2026, image label `karat.fixture-hash` `4787cfecbdb580c0`, modul
 `Karat Fixtures V5`, seed `kt5-*`, manifest pristine `fixtures/pristine-v5.sums`): 7 DocType bernama hash, yaitu KT
 Customize + KT Customize Row (`code` ganda `KT5-DUP`, `description` 175 karakter; acceptance 1), KT Customized + KT
@@ -168,7 +182,7 @@ User, API key `ktsysmgrkey0001:ktsysmgrsec0001`), `user_follow@example.com` (fol
 `isolation: reset` atau jendela gerbang, M5-D5 c). `user_sysmgr`, `user_follow`, dan `user_nonotif` boleh login ke
 oracle hidup: G1 membuktikan login pertamanya hanya menulis `tabActivity Log` dan `tabUser` seperti `user_limited`
 (M5-D5 h, K-M5-11). Tidak ada berkas site baru (`fixtures/files.tar` dan `files-v4.sha256` tetap). Cek isi
-`fixtures/verify-v5.sql` (132 cek, `JUMLAH BEDA` 0; `ci.sh` memilihnya lewat `sort -V`).
+`fixtures/verify-v5.sql` (132 cek, `TOTAL DIFF` 0; `ci.sh` memilihnya lewat `sort -V`).
 
 ## Aturan kerja (dari SPEC.md)
 
@@ -205,6 +219,8 @@ Satu commit mencakup satu FR atau satu kelompok skenario, dan menyebut ID FR di 
 
 ### Gaya port
 
+- Kode berbahasa Inggris (K-M6-135): nama fungsi, variabel, tipe, uji, dan berkas; komentar; pesan galat, log, dan bantuan CLI;
+  skrip, skenario, spec E2E, aplikasi contoh, dan pesan commit. Dokumen di `docs/` tetap berbahasa Indonesia.
 - Struktur kode boleh idiomatik Rust. Nama konsep tetap mengikuti Frappe: DocType, DocField, `docstatus`, `permlevel`.
 - Bila upstream punya bug yang terlihat dari luar, tiru. Bila memilih berbeda, catat di `docs/deviations.md`.
 - Frappe Framework berlisensi MIT. Sertakan teks lisensi dan copyright-nya di `THIRD_PARTY_NOTICES.md`, disalin dari file `LICENSE` di checkout.

@@ -1,41 +1,42 @@
-//! Controller Notification Log `Ported` dan job `make_notification_logs` (M5 S14, M5-D13, M5-D17;
+//! `Ported` Notification Log controller and the `make_notification_logs` job (M5 S14, M5-D13, M5-D17;
 //! `frappe/desk/doctype/notification_log/notification_log.py`).
 //!
-//! - `before_insert` (40-58): cermin `title`/`subject` dan `description`/`email_content`; `app` dari
+//! - `before_insert` (40-58): mirrors `title`/`subject` and `description`/`email_content`; `app` comes from
 //!   `_resolve_app_for_doctype(document_type)` (80-92).
-//! - `after_insert` (60-69): realtime `notification` ke user `for_user` sesudah commit, `set_notifications_as_unseen`
-//!   (Notification Settings `seen` 0, `update_modified=False`), lalu email bila
-//!   `is_email_notifications_enabled_for_type` dan ada Email Account keluar: D-4 (STUB S-JOB-03, Email Queue M6).
-//! - [`make_notification_logs`] (166-178): job antrean `default` dari
-//!   [`crate::collab::notification::enqueue_create_notification`]; `_get_user_ids` mencocokkan **email** user
-//!   (`email IN users`, bukan `name`; T-12), `is_notifications_enabled`, `for_user != from_user` kecuali tipe
+//! - `after_insert` (60-69): realtime `notification` to the user `for_user` after commit, `set_notifications_as_unseen`
+//!   (Notification Settings `seen` 0, `update_modified=False`), then an email when
+//!   `is_email_notifications_enabled_for_type` and there is an outgoing Email Account.
+//! - [`make_notification_logs`] (166-178): a `default` queue job from
+//!   [`crate::collab::notification::enqueue_create_notification`]; `_get_user_ids` matches the user's **email**
+//!   (`email IN users`, not `name`; T-12), `is_notifications_enabled`, `for_user != from_user` except for the types in
 //!   `notification_self_notify_types` (`Alert`).
 
 use crate::DocState;
 use crate::controller::{ControllerRegistry, DocController, Event};
 use crate::pyval;
+use karat_core::email::SendMail;
 use karat_core::realtime::{PublishMode, RealtimeMsg};
-use karat_core::{BoxFuture, Ctx, FrappeError, FrappeResult, Value};
+use karat_core::{BoxFuture, Ctx, ExcType, FrappeError, FrappeResult, Value};
 use serde_json::{Map, Value as Json, json};
 use std::sync::Arc;
 
-/// Nama DocType.
+/// DocType name.
 pub const DOCTYPE: &str = "Notification Log";
 
-/// `frappe.get_hooks("notification_self_notify_types")` app frappe (`hooks.py`; karat_fixtures tanpa hook).
+/// `frappe.get_hooks("notification_self_notify_types")` of the frappe app (`hooks.py`; karat_fixtures has no hook).
 pub const SELF_NOTIFY_TYPES: [&str; 1] = ["Alert"];
 
 /// `frappe.get_hooks("notification_skip_email_types")` app frappe.
 pub const SKIP_EMAIL_TYPES: [&str; 1] = ["Alert"];
 
-/// Event yang diklaim [`NotificationLogController`] (manifest: `after_insert`, `before_insert`).
+/// Events claimed by [`NotificationLogController`] (manifest: `after_insert`, `before_insert`).
 pub const EVENTS: &[Event] = &[Event::BeforeInsert, Event::AfterInsert];
 
 /// Controller Notification Log.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct NotificationLogController;
 
-/// Registrasi status `Ported` (dipanggil [`crate::collab::register`]).
+/// Registration with status `Ported` (called by [`crate::collab::register`]).
 pub fn register(reg: &mut ControllerRegistry) {
     reg.port(DOCTYPE, Arc::new(NotificationLogController));
 }
@@ -70,10 +71,10 @@ async fn before_insert(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
     Ok(())
 }
 
-/// `_resolve_app_for_doctype(doctype)` (80-92): `get_module_app(get_doctype_module(doctype))`; DocType atau modul
-/// yang tidak ada -> `None` (`frappe.clear_last_message()`). `get_doctype_module` membaca `tabDocType.module`;
-/// `get_module_app` memakai `frappe.local.module_app` (modules.txt app terpasang, `ServerPaths`), dengan cadangan
-/// `tabModule Def.app_name` untuk `Ctx` tanpa `ServerPaths` (uji DB di luar pipeline).
+/// `_resolve_app_for_doctype(doctype)` (80-92): `get_module_app(get_doctype_module(doctype))`; a DocType or module
+/// that does not exist -> `None` (`frappe.clear_last_message()`). `get_doctype_module` reads `tabDocType.module`;
+/// `get_module_app` uses `frappe.local.module_app` (modules.txt of the installed apps, `ServerPaths`), with
+/// `tabModule Def.app_name` as fallback for a `Ctx` without `ServerPaths` (DB tests outside the pipeline).
 pub async fn resolve_app_for_doctype(ctx: &mut Ctx, doctype: &str) -> FrappeResult<Option<String>> {
     let rows = karat_db::sql(
         &mut ctx.db,
@@ -107,7 +108,7 @@ pub async fn resolve_app_for_doctype(ctx: &mut Ctx, doctype: &str) -> FrappeResu
 }
 
 /// `set_notifications_as_unseen(user)` (309-313): `frappe.db.set_value("Notification Settings", user, "seen", 0,
-/// update_modified=False)`; dokumen yang tidak ada tidak menulis apa pun.
+/// update_modified=False)`; a document that does not exist writes nothing.
 pub async fn set_notifications_as_unseen(ctx: &mut Ctx, user: &str) -> FrappeResult<()> {
     karat_db::execute(
         &mut ctx.db,
@@ -118,8 +119,8 @@ pub async fn set_notifications_as_unseen(ctx: &mut Ctx, user: &str) -> FrappeRes
     Ok(())
 }
 
-/// Nilai field Notification Settings user (`frappe.db.get_value("Notification Settings", user, field)`): `None`
-/// bila dokumen tidak ada.
+/// Value of a field of the user's Notification Settings (`frappe.db.get_value("Notification Settings", user, field)`):
+/// `None` when the document does not exist.
 async fn settings_value(ctx: &mut Ctx, user: &str, field: &str) -> FrappeResult<Option<Value>> {
     let sql = format!(
         "SELECT {} FROM `tabNotification Settings` WHERE `name` = ?",
@@ -131,7 +132,7 @@ async fn settings_value(ctx: &mut Ctx, user: &str, field: &str) -> FrappeResult<
         .map(|r| r.get(field).cloned().unwrap_or(Value::Null)))
 }
 
-/// `notification_settings.py:is_notifications_enabled(user)` (41-45): `enabled` None (tanpa dokumen) -> True.
+/// `notification_settings.py:is_notifications_enabled(user)` (41-45): `enabled` None (no document) -> True.
 pub async fn is_notifications_enabled(ctx: &mut Ctx, user: &str) -> FrappeResult<bool> {
     Ok(match settings_value(ctx, user, "enabled").await? {
         None | Some(Value::Null) => true,
@@ -166,20 +167,51 @@ async fn is_email_notifications_enabled_for_type(
     Ok(!rows.is_empty())
 }
 
-/// `EmailAccount.find_outgoing()` tanpa argumen (`email_account.py:find_outgoing` 502-528 ->
-/// `find_default_outgoing` 531-535): Email Account `enable_outgoing=1, default_outgoing=1`, akun dari config site
-/// (`mail_server`), atau akun dummy saat email dibisukan (`are_emails_muted`: `conf.mute_emails`).
-pub async fn has_outgoing_email_account(ctx: &mut Ctx) -> FrappeResult<bool> {
-    if ctx.site.config.truthy("mail_server") || ctx.site.config.truthy("mute_emails") {
-        return Ok(true);
+/// `send_notification_email(doc)`.
+async fn send_email(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
+    let text = |st: &DocState, field: &str| pyval::cstr(&get(st, field));
+    let sql = "SELECT `email` FROM `tabUser` WHERE `name` = ?";
+    let user = [Value::from(text(st, "for_user"))];
+    let rows = karat_db::sql(&mut ctx.db, sql, &user).await?;
+    let Some(row) = rows.first() else {
+        return Ok(());
+    };
+    let recipient = row.get("email").map(pyval::cstr).unwrap_or_default();
+    let (doctype, name) = (text(st, "document_type"), text(st, "document_name"));
+    // `get_email_header(doc)` stores its title in the document being inserted.
+    if text(st, "email_header").is_empty() {
+        let header = match text(st, "type").as_str() {
+            "Mention" => format!("New Mention on {name}"),
+            "Assignment" => format!("Assignment Update on {name}"),
+            "Share" => format!("New Document Shared {name}"),
+            _ => "New Notification".to_owned(),
+        };
+        st.doc.set("email_header", header);
     }
-    let rows = karat_db::sql(
-        &mut ctx.db,
-        "SELECT `name` FROM `tabEmail Account` WHERE `enable_outgoing` = 1 AND `default_outgoing` = 1 LIMIT 1",
-        &[],
-    )
-    .await?;
-    Ok(!rows.is_empty())
+    let subject = text(st, "subject");
+    let mut args = json!({
+        "body_content": subject,
+        "description": get(st, "email_content").to_json(),
+    });
+    let link = text(st, "link");
+    if !link.is_empty() {
+        args["doc_link"] = link.into();
+    } else if !doctype.is_empty() && !name.is_empty() {
+        let url = karat_core::urls::get_url_to_form(ctx, &doctype, Some(&name));
+        args["doc_link"] = url.into();
+        args["document_type"] = doctype.into();
+        args["document_name"] = name.into();
+    }
+    let mail = SendMail {
+        recipients: vec![recipient],
+        subject: karat_core::html::strip_html(&subject),
+        template: Some("new_notification".into()),
+        args: args.as_object().cloned().unwrap_or_default(),
+        header: Some(json!([text(st, "email_header"), "orange"])),
+        ..SendMail::default()
+    };
+    karat_core::email::sendmail(ctx, mail).await?;
+    Ok(())
 }
 
 /// `NotificationLog.after_insert()`.
@@ -191,13 +223,21 @@ async fn after_insert(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
     set_notifications_as_unseen(ctx, &for_user).await?;
     let typ = pyval::cstr(&get(st, "type"));
     if is_email_notifications_enabled_for_type(ctx, &for_user, &typ).await?
-        && has_outgoing_email_account(ctx).await?
+        && karat_core::email::has_outgoing(ctx).await?
+        && let Err(e) = send_email(ctx, st).await
     {
-        // STUB S-JOB-03: email Notification Log (`send_notification_email`, Email Queue) bila Email Account keluar
-        // ada (M6).
-        return Err(FrappeError::not_implemented(
-            "email Notification Log (Email Account keluar)",
-        ));
+        if e.exc != ExcType::OutgoingEmailError {
+            return Err(e);
+        }
+        let name = pyval::cstr(&get(st, "name"));
+        let args = crate::error_log::LogErrorArgs {
+            title: Some("Failed to send notification email"),
+            reference_doctype: Some(DOCTYPE),
+            reference_name: Some(&name),
+            exc: Some(&e),
+            ..crate::error_log::LogErrorArgs::default()
+        };
+        crate::error_log::log_error_with(ctx, args).await?;
     }
     Ok(())
 }
@@ -219,7 +259,7 @@ impl DocController for NotificationLogController {
                 Event::AfterInsert => after_insert(ctx, st).await?,
                 other => {
                     return Err(FrappeError::internal(format!(
-                        "NotificationLogController tidak mengklaim {}",
+                        "NotificationLogController does not claim {}",
                         other.as_str()
                     )));
                 }
@@ -229,8 +269,9 @@ impl DocController for NotificationLogController {
     }
 }
 
-/// `_get_user_ids(user_emails)` (194-198): `frappe.db.get_values("User", {"enabled": 1, "email": ("in", users)},
-/// "name", pluck=True)` (`order_by=DefaultOrderBy` = `sort_field`/`sort_order` User: `creation DESC`) lalu saring
+/// `_get_user_ids(user_emails)` (194-198):
+/// `frappe.db.get_values("User", {"enabled": 1, "email": ("in", users)}, "name", pluck=True)`
+/// (`order_by=DefaultOrderBy` = `sort_field`/`sort_order` of User: `creation DESC`), then filter with
 /// `is_notifications_enabled`.
 pub async fn get_user_ids(ctx: &mut Ctx, user_emails: &[String]) -> FrappeResult<Vec<String>> {
     if user_emails.is_empty() {
@@ -257,10 +298,10 @@ pub async fn get_user_ids(ctx: &mut Ctx, user_emails: &[String]) -> FrappeResult
     Ok(out)
 }
 
-/// `make_notification_logs(doc, users)` (166-178): per user hasil [`get_user_ids`], `frappe.new_doc("Notification
-/// Log")`, `update(doc)`, `for_user`, insert (`ignore_permissions`) bila `for_user != from_user` atau tipe
-/// self-notify. `dedupe_on` (`_notification_exists`) tidak dipakai pemanggil frappe yang di-port (assign, share,
-/// mention): kunci itu ditolak bertipe bila muncul.
+/// `make_notification_logs(doc, users)` (166-178): for each user from [`get_user_ids`], `frappe.new_doc("Notification
+/// Log")`, `update(doc)`, `for_user`, insert (`ignore_permissions`) when `for_user != from_user` or the type is
+/// self-notify. `dedupe_on` (`_notification_exists`) is not used by the ported frappe callers (assign, share,
+/// mention): that key is rejected with a typed error when it appears.
 pub async fn make_notification_logs(
     ctx: &mut Ctx,
     doc: &Map<String, Json>,
@@ -268,7 +309,7 @@ pub async fn make_notification_logs(
 ) -> FrappeResult<()> {
     if doc.contains_key("dedupe_on") {
         return Err(FrappeError::internal(
-            "make_notification_logs: dedupe_on tidak dipakai pemanggil Karat",
+            "make_notification_logs: Karat callers do not use dedupe_on",
         ));
     }
     let typ = doc.get("type").and_then(Json::as_str).unwrap_or_default();
@@ -289,13 +330,13 @@ pub async fn make_notification_logs(
     Ok(())
 }
 
-/// Argumen job (`kwargs` `{"doc": {...}, "users": [...]}`) untuk [`make_notification_logs`].
+/// Job arguments (`kwargs` `{"doc": {...}, "users": [...]}`) for [`make_notification_logs`].
 pub fn job_args(kwargs: &Map<String, Json>) -> FrappeResult<(Map<String, Json>, Vec<String>)> {
     let doc = match kwargs.get("doc") {
         Some(Json::Object(m)) => m.clone(),
         other => {
             return Err(FrappeError::internal(format!(
-                "make_notification_logs: doc bukan dict: {other:?}"
+                "make_notification_logs: doc is not a dict: {other:?}"
             )));
         }
     };
@@ -315,7 +356,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn argumen_job() {
+    fn job_arguments() {
         let mut kw = Map::new();
         kw.insert("doc".into(), json!({"type": "Share"}));
         kw.insert("users".into(), json!(["a@x.com", "b@x.com"]));
@@ -327,7 +368,7 @@ mod tests {
     }
 
     #[test]
-    fn klaim_event() {
+    fn claimed_events() {
         assert_eq!(
             NotificationLogController.events(),
             &[Event::BeforeInsert, Event::AfterInsert]

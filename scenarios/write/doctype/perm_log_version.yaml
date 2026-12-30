@@ -1,0 +1,109 @@
+# Trace of permission changes of a custom DocType (doctype.md 2.4): Permission Log `Updated`
+# (`DocType.get_permission_log_options`: `permissions` and DocField `fieldname`/`ignore_user_permissions`/`permlevel`;
+# the row order comes from a `set`), a Version with `added`, `removed`, and `row_changed` rows. A role that does not
+# exist is rejected by `_validate_links` before `make_module_and_roles` gets to create it. `db_check` of the Permission
+# Log leaves out the column `changes`: the order of its list is random in the oracle, and its content is compared by
+# `db_diff` (`write/dbdiff.yaml`, `unordered_sets`).
+name: write/doctype/perm_log_version
+as: Administrator
+milestone: M6
+isolation: reset
+ddl: true
+db_diff: auto
+headers:
+  Accept: "application/json"
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+  Origin: "${origin}"
+steps:
+  - name: initial DocType
+    request:
+      method: POST
+      path: "/api/resource/DocType"
+      json:
+        doctype: DocType
+        name: KT6 Log Izin
+        module: Karat Fixtures V4
+        custom: 1
+        naming_rule: Random
+        autoname: hash
+        track_changes: 1
+        permissions:
+          - { role: System Manager, read: 1, write: 1, create: 1 }
+          - { role: System Manager, permlevel: 1, read: 1, write: 1 }
+        fields:
+          - { fieldname: title, label: Title, fieldtype: Data }
+          - { fieldname: rahasia, label: Rahasia, fieldtype: Data, permlevel: 1 }
+    expect_same: [status, body]
+    capture:
+      p0: "body.data.permissions[0]"
+      p1: "body.data.permissions[1]"
+      p1n: "body.data.permissions[1].name"
+      f0: "body.data.fields[0]"
+      f1n: "body.data.fields[1].name"
+
+  - name: permission row added
+    request:
+      method: PUT
+      path: "/api/resource/DocType/KT6 Log Izin"
+      json:
+        permissions:
+          - "${p0}"
+          - "${p1}"
+          - { role: KT User, read: 1, write: 1, create: 1 }
+          - { role: KT Manager, read: 1 }
+    expect_same: [status, body]
+    capture:
+      p2: "body.data.permissions[2]"
+    db_check:
+      - { table: tabDocPerm, where: "parent = 'KT6 Log Izin'" }
+      - { table: tabPermission Log, where: "for_document = 'KT6 Log Izin'", columns: [name, creation, owner, status, for_doctype, for_document, reference_type, reference, changed_by] }
+      - { table: tabVersion, where: "docname = 'KT6 Log Izin'" }
+
+  - name: permission rows changed and deleted
+    request:
+      method: PUT
+      path: "/api/resource/DocType/KT6 Log Izin"
+      json:
+        permissions:
+          - "${p0}"
+          - { name: "${p1n}", role: System Manager, permlevel: 1, read: 1, write: 0, create: 1 }
+          - "${p2}"
+    expect_same: [status, body]
+    db_check:
+      - { table: tabDocPerm, where: "parent = 'KT6 Log Izin'" }
+      - { table: tabPermission Log, where: "for_document = 'KT6 Log Izin'", columns: [name, creation, owner, status, for_doctype, for_document, reference_type, reference, changed_by] }
+      - { table: tabVersion, where: "docname = 'KT6 Log Izin'" }
+
+  - name: fields and properties changed
+    request:
+      method: PUT
+      path: "/api/resource/DocType/KT6 Log Izin"
+      json:
+        title_field: title
+        max_attachments: 2
+        fields:
+          - "${f0}"
+          - { fieldname: rahasia, label: Rahasia, fieldtype: Data, permlevel: 2, ignore_user_permissions: 1, name: "${f1n}" }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabPermission Log, where: "for_document = 'KT6 Log Izin'", columns: [name, creation, owner, status, for_doctype, for_document, reference_type, reference, changed_by] }
+      - { table: tabVersion, where: "docname = 'KT6 Log Izin'" }
+
+  - name: role that does not exist yet
+    request:
+      method: PUT
+      path: "/api/resource/DocType/KT6 Log Izin"
+      json: { permissions: ["${p0}", { role: KT6 Role Baru, read: 1, write: 1, create: 1 }] }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabDocPerm, where: "parent = 'KT6 Log Izin'" }
+      - { table: tabRole, where: "name = 'KT6 Role Baru'" }
+      - { table: tabPermission Log, where: "for_document = 'KT6 Log Izin'", columns: [name, creation, owner, status, for_doctype, for_document, reference_type, reference, changed_by] }
+
+  - name: history in the form
+    request:
+      method: GET
+      path: "/api/method/frappe.desk.form.load.getdoc"
+      query: { doctype: DocType, name: KT6 Log Izin }
+    expect_same: [status, headers.content-type, body]

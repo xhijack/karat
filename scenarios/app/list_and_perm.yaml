@@ -1,0 +1,75 @@
+# Lists and permissions of the app's DocTypes (FR-DESK-3, FR-PERM): the role Desk User may read, create, and write, but
+# not delete or submit. Administrator deletes the documents at the end. Website user: app/website_user.
+name: app/list_and_perm
+as: Administrator
+milestone: M6
+isolation: shared
+oracle: oe
+headers:
+  Accept: application/json
+vars:
+  t: "e2e-${uniq}-izin"
+  lim: "token ktlimitedkey001:ktlimitedsec001"
+steps:
+  - name: task owned by Administrator
+    request:
+      method: POST
+      path: /api/resource/Demo Task
+      json: { title: "${t}-1", items: [{ description: a, hours: 3 }] }
+    expect_same: [status]
+    capture: { n: body.data.name }
+  - name: task owned by the limited user
+    request:
+      method: POST
+      path: /api/resource/Demo Task
+      headers: { Authorization: "${lim}", Cookie: "" }
+      json: { title: "${t}-2" }
+    expect_same: [status, body]
+  - name: reportview.get
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get
+      headers: { Authorization: "${lim}", Cookie: "" }
+      form:
+        doctype: Demo Task
+        fields: ["`tabDemo Task`.`name`", "`tabDemo Task`.`title`", "`tabDemo Task`.`total_hours`", "`tabDemo Task`.`docstatus`"]
+        filters: [[Demo Task, title, like, "${t}%"]]
+        order_by: "`tabDemo Task`.`title` asc"
+        start: 0
+        page_length: 20
+        view: List
+    expect_same: [status, body]
+  - name: get_count
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get_count
+      headers: { Authorization: "${lim}", Cookie: "" }
+      query: { doctype: Demo Task, filters: [[Demo Task, title, like, "${t}%"]] }
+    expect_same: [status, body]
+  - name: delete rejected
+    request:
+      method: DELETE
+      path: "/api/resource/Demo Task/${n}"
+      headers: { Authorization: "${lim}", Cookie: "" }
+    expect_same: [status, error_shape, body]
+  - name: submit rejected
+    request:
+      method: PUT
+      path: "/api/resource/Demo Task/${n}"
+      headers: { Authorization: "${lim}", Cookie: "" }
+      json: { docstatus: 1 }
+    expect_same: [status, error_shape, body]
+    db_check:
+      - { table: tabDemo Task, where: "name = '${n}'" }
+  - name: Guest
+    request:
+      method: GET
+      path: "/api/resource/Demo Task/${n}"
+      headers: { Cookie: "" }
+    expect_same: [status, error_shape, body]
+  - name: delete by Administrator
+    request: { method: DELETE, path: "/api/resource/Demo Task/${n}" }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabDemo Task, where: "title like '${t}%'" }
+      - { table: tabDemo Task Item, where: "parent = '${n}'" }

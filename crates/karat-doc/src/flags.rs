@@ -1,18 +1,19 @@
-//! `Document._action` dan `Document.flags` (`frappe/model/document.py`, docs/m3/lifecycle.md 2.15) untuk dokumen yang
-//! sedang diproses lifecycle. Bentuknya dikunci kontrak M3 (`docs/m3/interfaces.md` bagian 6).
+//! `Document._action` and `Document.flags` (`frappe/model/document.py`, docs/m3/lifecycle.md 2.15) for the document
+//! that the lifecycle is processing. Its shape is locked by the M3 contract (`docs/m3/interfaces.md` section 6).
 //!
-//! Flag dari klien tidak pernah masuk ke sini: `flags` termasuk `RESERVED_KEYWORDS` di `Document.update`, dan REST
-//! v1/v2 `update_doc` serta `bulk_update` membuang key `flags`. Flag hanya diset kode Karat (insert internal, API).
+//! Flags from the client never get in here: `flags` is one of the `RESERVED_KEYWORDS` in `Document.update`, and
+//! REST v1/v2 `update_doc` and `bulk_update` drop the key `flags`. Flags are only set by Karat code (internal
+//! inserts, API).
 //!
-//! `ignore_linked_doctypes` **bukan** flag: upstream membacanya sebagai atribut dokumen (`doc.get(...)`,
-//! `model/delete_doc.py:get_linked_docs`), yang bisa diisi klien lewat `Document.update`. Karat membacanya dari
-//! `DocState::doc` ([`crate::backlinks::IGNORE_LINKED_DOCTYPES`]); controller Rust yang meniru
-//! `self.ignore_linked_doctypes = (...)` menulis key itu ke dokumen (temuan review L2-01).
+//! `ignore_linked_doctypes` is **not** a flag: upstream reads it as a document attribute (`doc.get(...)`,
+//! `model/delete_doc.py:get_linked_docs`), which the client can fill through `Document.update`. Karat reads it from
+//! `DocState::doc` ([`crate::backlinks::IGNORE_LINKED_DOCTYPES`]); a Rust controller that replicates
+//! `self.ignore_linked_doctypes = (...)` writes that key to the document (review finding L2-01).
 
 use crate::controller::Use;
 use serde_json::Value as Json;
 
-/// `self._action`: diisi `check_docstatus_transition` (`document.py` 1373–1422) dan `discard` (1677).
+/// `self._action`: set by `check_docstatus_transition` (`document.py` 1373–1422) and `discard` (1677).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Action {
     Save,
@@ -23,7 +24,7 @@ pub enum Action {
 }
 
 impl Action {
-    /// Nilai string upstream (`"save"`, `"submit"`, `"update_after_submit"`, `"cancel"`, `"discard"`).
+    /// Upstream string value (`"save"`, `"submit"`, `"update_after_submit"`, `"cancel"`, `"discard"`).
     pub fn as_str(self) -> &'static str {
         match self {
             Action::Save => "save",
@@ -35,62 +36,67 @@ impl Action {
     }
 }
 
-/// `doc.flags` yang dibaca lifecycle (lifecycle.md 2.15). `Default`: semua `false`/kosong kecuali `notify_update`
-/// (`Document.notify_update` hanya dilewati bila `flags.notify_update is False`).
+/// `doc.flags` read by the lifecycle (lifecycle.md 2.15). `Default`: all `false`/empty except `notify_update`
+/// (`Document.notify_update` is skipped only when `flags.notify_update is False`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct DocFlags {
-    /// Melewati `check_permission`, transisi izin kedua, `validate_higher_perm_levels`, cek hapus.
+    /// Skips `check_permission`, the second permission of a transition, `validate_higher_perm_levels`, the delete
+    /// check.
     pub ignore_permissions: bool,
-    /// Melewati event `validate`/`before_save`/`before_submit`/`before_cancel`/`before_update_after_submit` dan
-    /// `set_title_field`; `before_validate` dan `_validate()` tetap jalan.
+    /// Skips the events `validate`/`before_save`/`before_submit`/`before_cancel`/`before_update_after_submit` and
+    /// `set_title_field`; `before_validate` and `_validate()` still run.
     pub ignore_validate: bool,
-    /// `_validate_mandatory` dilewati.
+    /// `_validate_mandatory` is skipped.
     pub ignore_mandatory: bool,
-    /// `_validate_links` dan `check_no_back_links_exist` dilewati.
+    /// `_validate_links` and `check_no_back_links_exist` are skipped.
     pub ignore_links: bool,
-    /// `save_version` dilewati. `save()` menimpanya dengan `frappe.in_test` (selalu `false` di Karat).
+    /// `save_version` is skipped. `save()` overwrites it with `frappe.in_test` (always `false` in Karat).
     pub ignore_version: bool,
-    /// `validate_update_after_submit` dilewati.
+    /// `validate_update_after_submit` is skipped.
     pub ignore_validate_update_after_submit: bool,
-    /// Child DocType yang tidak di-DELETE di `update_child_table`.
+    /// Child DocTypes that `update_child_table` does not DELETE.
     pub ignore_children_type: Vec<String>,
-    /// Mempertahankan `modified`/`creation` yang ada.
+    /// Keeps the existing `modified`/`creation`.
     pub keep_user_and_timestamp: bool,
-    /// `False` melewati `notify_update` di post-save.
+    /// `False` skips `notify_update` in post-save.
     pub notify_update: bool,
-    /// `set_new_name` dilewati (nama sudah diset, mis. v2 `create_doc`).
+    /// `set_new_name` is skipped (the name is already set, e.g. v2 `create_doc`).
     pub name_set: bool,
-    /// Sedang di dalam `insert()` (dibaca `run_notifications` dan controller).
+    /// Inside `insert()` (read by `run_notifications` and controllers).
     pub in_insert: bool,
-    /// Sedang dihapus (`delete_doc`).
+    /// Being deleted (`delete_doc`).
     pub in_delete: bool,
     /// `delete_doc(ignore_on_trash=True)`.
     pub ignore_on_trash: bool,
     /// `delete_doc(force=True)`.
     pub force_delete: bool,
-    /// `flags.updater_reference` (masuk diff Version; membuat Version untuk insert).
+    /// `flags.updater_reference` (goes into the Version diff; creates a Version for an insert).
     pub updater_reference: Option<Json>,
-    /// `flags.via_data_import` (kolom `data_import` diff Version).
+    /// `flags.via_data_import` (column `data_import` of the Version diff).
     pub via_data_import: Option<Json>,
     /// `flags.notifications_executed` (`run_notifications`).
     pub notifications_executed: Vec<String>,
-    /// Pemakaian registri untuk `insert` (ADR 0004 varian D+, K6): `None` = [`Use::Save`]. Insert internal Karat
-    /// (`save_version`, feed Comment `Deleted`) memasang `Some(Use::InternalInsert)` bersama `ignore_permissions`,
-    /// sehingga DocType `Internal` lolos pagar status tanpa daftar nama DocType di `lifecycle.rs`.
+    /// Registry use for `insert` (ADR 0004 variant D+, K6): `None` = [`Use::Save`]. Karat's internal inserts
+    /// (`save_version`, the `Deleted` feed Comment) set `Some(Use::InternalInsert)` together with `ignore_permissions`,
+    /// so that an `Internal` DocType passes the status guard without a list of DocType names in `lifecycle.rs`.
     pub internal_use: Option<Use>,
-    /// Atribut instance controller File (`content`, `decode`, `flags.new_file`, `flags.original_*`; S10, M4-D9).
+    /// Instance attributes of the File controller (`content`, `decode`, `flags.new_file`, `flags.original_*`; S10,
+    /// M4-D9).
     pub file: crate::file::FileFlags,
-    /// `flags.ignore_save_passwords` (`model/document.py:_save_passwords` 3479-3484). Kerangka M5-D1 e (S1), ditegakkan
-    /// S8 di `validate.rs:save_passwords_doc` untuk dokumen induk; baris child memakai flag miliknya sendiri di upstream
-    /// (`d._save_passwords()`), jadi di Karat selalu [`IgnoreSavePasswords::No`].
+    /// `flags.ignore_save_passwords` (`model/document.py:_save_passwords` 3479-3484). Skeleton M5-D1 e (S1), enforced
+    /// by S8 in `validate.rs:save_passwords_doc` for the parent document; child rows use their own flag upstream
+    /// (`d._save_passwords()`), so in Karat it is always [`IgnoreSavePasswords::No`].
     pub ignore_save_passwords: IgnoreSavePasswords,
+    /// `flags.skip_add_signature`: the Communication content is already complete, without an extra signature
+    /// (composer).
+    pub skip_add_signature: bool,
 }
 
-/// Nilai `flags.ignore_save_passwords`: `True` (tidak ada field Password yang disimpan) atau daftar fieldname yang
-/// dilewati (mis. `User.__setup__`: `["new_password"]`).
+/// Value of `flags.ignore_save_passwords`: `True` (no Password field is saved) or a list of fieldnames that are
+/// skipped (e.g. `User.__setup__`: `["new_password"]`).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub enum IgnoreSavePasswords {
-    /// Tanpa flag (bawaan): semua field Password disimpan.
+    /// Without the flag (default): all Password fields are saved.
     #[default]
     No,
     /// `flags.ignore_save_passwords is True`.
@@ -122,6 +128,7 @@ impl Default for DocFlags {
             internal_use: None,
             file: crate::file::FileFlags::default(),
             ignore_save_passwords: IgnoreSavePasswords::No,
+            skip_add_signature: false,
         }
     }
 }
@@ -131,7 +138,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn action_teks_upstream() {
+    fn upstream_action_text() {
         let all = [
             (Action::Save, "save"),
             (Action::Submit, "submit"),

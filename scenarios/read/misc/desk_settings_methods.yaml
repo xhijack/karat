@@ -1,0 +1,76 @@
+# Methods that Desk itself calls when a settings screen is opened: the email types in the Notification Settings form
+# (`notification_settings.py:get_emailable_notification_types`), the General and Global Search tabs in the DocType
+# Settings dialog (`doctype_settings/settings_map.py:has_settings_map`,
+# `global_search_settings.py:get_global_search_field_options`). Read only, API token.
+name: read/misc/desk_settings_methods
+milestone: M6
+headers:
+  Accept: application/json
+steps:
+  - name: notification types with email, System Manager
+    request:
+      method: GET
+      path: /api/method/frappe.desk.doctype.notification_settings.notification_settings.get_emailable_notification_types
+      headers: { Authorization: "token ktsysmgrkey0001:ktsysmgrsec0001" }
+    expect_same: [status, headers.content-type, body]
+  - name: notification types with email, user without that role
+    request:
+      method: GET
+      path: /api/method/frappe.desk.doctype.notification_settings.notification_settings.get_emailable_notification_types
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001" }
+    expect_same: [status, body]
+  - name: settings map ToDo
+    request:
+      method: GET
+      path: /api/method/frappe.desk.doctype_settings.settings_map.has_settings_map
+      query: { doctype: ToDo }
+      headers: { Authorization: "token ktsysmgrkey0001:ktsysmgrsec0001" }
+    expect_same: [status, body]
+  - name: settings map of a DocType that may not be read
+    request:
+      method: GET
+      path: /api/method/frappe.desk.doctype_settings.settings_map.has_settings_map
+      query: { doctype: KT Restricted }
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001" }
+    expect_same: [status, body]
+  - name: settings map of a DocType that does not exist
+    request:
+      method: GET
+      path: /api/method/frappe.desk.doctype_settings.settings_map.has_settings_map
+      query: { doctype: Tidak Ada }
+      headers: { Authorization: "token ktsysmgrkey0001:ktsysmgrsec0001" }
+    expect_same: [status, body]
+  - name: search fields ToDo
+    request:
+      method: GET
+      path: /api/method/frappe.desk.doctype.global_search_settings.global_search_settings.get_global_search_field_options
+      query: { doctype: ToDo }
+      headers: { Authorization: "token ktsysmgrkey0001:ktsysmgrsec0001" }
+    expect_same: [status, body]
+  - name: search fields KT Search Parent
+    request:
+      method: GET
+      path: /api/method/frappe.desk.doctype.global_search_settings.global_search_settings.get_global_search_field_options
+      query: { doctype: KT Search Parent }
+      headers: { Authorization: "token ktsysmgrkey0001:ktsysmgrsec0001" }
+    expect_same: [status, body]
+  - name: search fields KT Types
+    request:
+      method: GET
+      path: /api/method/frappe.desk.doctype.global_search_settings.global_search_settings.get_global_search_field_options
+      query: { doctype: KT Types }
+      headers: { Authorization: "token ktsysmgrkey0001:ktsysmgrsec0001" }
+    expect_same: [status, body]
+  - name: search fields without DocType
+    request:
+      method: GET
+      path: /api/method/frappe.desk.doctype.global_search_settings.global_search_settings.get_global_search_field_options
+      headers: { Authorization: "token ktsysmgrkey0001:ktsysmgrsec0001" }
+    expect_same: [status, body]
+  - name: search fields, user without role System Manager
+    request:
+      method: GET
+      path: /api/method/frappe.desk.doctype.global_search_settings.global_search_settings.get_global_search_field_options
+      query: { doctype: ToDo }
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001" }
+    expect_same: [status, body]

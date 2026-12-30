@@ -1,6 +1,6 @@
-# Website User membaca dokumen lewat DocShare (share everyone, dokumen User sendiri): getdoc dengan
-# docinfo.permissions dan docinfo.shared. Dokumen ber-Comment "Shared" (docinfo.comments Karat D-4, STUB S-DOC-10, M5)
-# dan User memuat child table virtual (STUB S-DOC-01, M3).
+# A Website User reads documents through a DocShare (shared with everyone, own User document): getdoc with
+# docinfo.permissions and docinfo.shared. The documents have a "Shared" Comment (docinfo.comments D-4 in Karat, STUB
+# S-DOC-10, M5) and User loads a virtual child table (STUB S-DOC-01, M3).
 name: read/perm/website_shared
 as: user_website@example.com
 milestone: M5
@@ -16,7 +16,7 @@ steps:
       query: { doctype: KT Owned, name: kto-admin-2 }
     expect_same: [status, body.docs, body.docinfo.permissions, body.docinfo.shared]
 
-  - name: getdoc User sendiri lewat share
+  - name: getdoc own User through share
     request:
       method: GET
       path: /api/method/frappe.desk.form.load.getdoc

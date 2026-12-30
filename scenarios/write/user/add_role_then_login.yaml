@@ -1,9 +1,10 @@
-# Role ditambahkan ke User lalu langsung berlaku (M5 S18, FR-DESK-9; docs/m5/users.md 2.5, acceptance 2c): User baru
-# tanpa role ber-password kuat (`new_password` saat insert, user.py:send_password_notification in_insert ->
-# _update_password) login di sesi ber-Cookie eksplisit (Website User: home_page /me); KT Simple 403. Administrator
-# menambah role KT User lewat REST PUT (User.validate -> user_type System User, on_update clear_cache(user)) -> request
-# pertama sesi yang sama 200 tanpa login ulang (cache role per user dibuang). Login ulang memberi home /desk.
-# Role dicabut lagi -> 403. reset: menulis User, Has Role, __Auth, Sessions, Activity Log, Contact, Version.
+# A role added to a User takes effect right away (M5 S18, FR-DESK-9; docs/m5/users.md 2.5, acceptance 2c): a new User
+# without roles and with a strong password (`new_password` at insert, user.py:send_password_notification in_insert ->
+# _update_password) logs in to a session with an explicit Cookie (Website User: home_page /me); KT Simple 403.
+# Administrator adds the role KT User with REST PUT (User.validate -> user_type System User, on_update
+# clear_cache(user)) -> the first request of the same session is 200 without a new login (the per-user role cache is
+# dropped). A new login gives home /desk. The role is removed again -> 403. reset: writes User, Has Role, __Auth,
+# Sessions, Activity Log, Contact, Version.
 name: write/user/add_role_then_login
 as: Administrator
 milestone: M5
@@ -13,7 +14,7 @@ headers:
   X-Frappe-CMD: ""
   X-Requested-With: XMLHttpRequest
 steps:
-  - name: insert User tanpa role ber-password
+  - name: insert User without roles, with a password
     request:
       method: POST
       path: /api/method/frappe.client.insert
@@ -21,14 +22,14 @@ steps:
       json:
         doc: { doctype: User, email: s18-role@example.com, first_name: "S18 Role", send_welcome_email: 0, new_password: "S18-Role#Kuat-91x" }
     expect_same: [status, "body.message.name", "body.message.roles", "body.message.user_type", "body.message.enabled", "body.message.new_password"]
-    # Job create_contact (`user.py:User.on_update`, `frappe.enqueue(..., enqueue_after_commit=True)`) ditunggu di sini:
-    # `settle` menunggu antrean RQ oracle dan antrean Karat idle sesudah request langkah ini
-    # (`runner.rs:wait_oracle_jobs`), sedangkan request langkah berikut tidak menunggu sendiri; tanpa ini GET Contact
-    # berlomba dengan worker (gerbang flake G3, run `full` 20261218T160317Z: oracle 0 baris, Karat 1).
+    # The create_contact job (`user.py:User.on_update`, `frappe.enqueue(..., enqueue_after_commit=True)`) is waited for
+    # here: `settle` waits until the oracle's RQ queue and Karat's queue are idle after the request of this step
+    # (`runner.rs:wait_oracle_jobs`), while the request of the next step does not wait by itself; without this GET
+    # Contact races with the worker (flake gate G3, run `full` 20261218T160317Z: oracle 0 rows, Karat 1).
     db_check:
       - { table: tabContact, where: "user = 's18-role@example.com'", settle: 5000 }
 
-  - name: Contact dari job create_contact (antrean job ditunggu, dbdiff stabil)
+  - name: Contact from the create_contact job (the job queue is waited for, stable dbdiff)
     request:
       method: GET
       path: /api/method/frappe.client.get_list
@@ -38,7 +39,7 @@ steps:
       - { table: tabContact, where: "user = 's18-role@example.com'", settle: 5000 }
       - { table: tabContact Email, where: "email_id = 's18-role@example.com'", settle: 5000 }
 
-  - name: login User tanpa role
+  - name: login of the User without roles
     request:
       method: POST
       path: /api/method/login
@@ -48,14 +49,14 @@ steps:
     capture:
       rsid: { path: cookies.sid, secret: RSID }
 
-  - name: KT Simple ditolak sebelum role
+  - name: KT Simple rejected before the role
     request:
       method: GET
       path: /api/resource/KT Simple
       headers: { Cookie: "sid=${rsid}" }
     expect_same: [status, body]
 
-  - name: tambah role KT User
+  - name: add role KT User
     request:
       method: PUT
       path: /api/resource/User/s18-role@example.com
@@ -65,7 +66,7 @@ steps:
     db_check:
       - { table: tabHas Role, where: "parent = 's18-role@example.com'", columns: [parent, parenttype, parentfield, role] }
 
-  - name: KT Simple terbaca tanpa login ulang
+  - name: KT Simple readable without a new login
     request:
       method: GET
       path: /api/resource/KT Simple
@@ -73,7 +74,7 @@ steps:
       query: { fields: '["name"]', order_by: "name asc", limit_page_length: "3" }
     expect_same: [status, body]
 
-  - name: login ulang ke Desk
+  - name: log in to Desk again
     request:
       method: POST
       path: /api/method/login
@@ -83,7 +84,7 @@ steps:
     capture:
       rsid2: { path: cookies.sid, secret: RSIDB }
 
-  - name: cabut role KT User
+  - name: remove role KT User
     request:
       method: PUT
       path: /api/resource/User/s18-role@example.com
@@ -91,7 +92,7 @@ steps:
       json: { roles: [] }
     expect_same: [status, "body.data.roles", "body.data.user_type"]
 
-  - name: KT Simple ditolak lagi
+  - name: KT Simple rejected again
     request:
       method: GET
       path: /api/resource/KT Simple

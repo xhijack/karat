@@ -1,9 +1,9 @@
-//! `frappe/utils/data.py:cast(fieldtype, value)`: nilai Property Setter (`Meta.apply_property_setters`, karat-meta)
-//! dan nilai `tabSingles` (`database/database.py:get_single_value`, `get_values_from_single`,
-//! `get_singles_dict(cast=True)`, karat-db `query::dbutil`). Dipindah dari `karat-meta` (M2 S7) supaya karat-db
-//! bisa memakainya; `karat_meta::cast` mengekspor ulang.
+//! `frappe/utils/data.py:cast(fieldtype, value)`: Property Setter values (`Meta.apply_property_setters`, karat-meta)
+//! and `tabSingles` values (`database/database.py:get_single_value`, `get_values_from_single`,
+//! `get_singles_dict(cast=True)`, karat-db `query::dbutil`). Moved out of `karat-meta` (M2 S7) so that karat-db
+//! can use it; `karat_meta::cast` re-exports it.
 //!
-//! Nilai Property Setter dan `tabSingles.value` selalu teks (kolom `text`) atau NULL.
+//! Property Setter values and `tabSingles.value` are always text (a `text` column) or NULL.
 
 use crate::Value;
 use crate::dateutil::{ParseEnv, data};
@@ -13,16 +13,16 @@ use time::{Date, PrimitiveDateTime, Time};
 
 /// `cast(fieldtype, value)`.
 ///
-/// Date/Datetime/Time memakai `getdate`/`get_datetime`/`get_timedelta` (`utils/data.py`) atas
-/// [`crate::dateutil`]: `fromisoformat` lalu `dateutil.parser.parse` dengan lingkungan proses `env` (mis. `"1"` =
-/// tanggal 1 bulan ini, `"Dec 7"`); teks rusak menjadi `ValidationError` (Date, "... is not a valid date string."),
-/// `ParserError` (Datetime), atau None (Time), seperti upstream. Datetime ber-zona menjadi teks `str(dt)` (semua
-/// pemakai nilai Property Setter dan `tabSingles` hanya membaca `str`: `json_handler`, `cstr`).
+/// Date/Datetime/Time use `getdate`/`get_datetime`/`get_timedelta` (`utils/data.py`) on top of [`crate::dateutil`]:
+/// `fromisoformat`, then `dateutil.parser.parse` with the process environment `env` (e.g. `"1"` = the 1st of this
+/// month, `"Dec 7"`); broken text becomes a `ValidationError` (Date, "... is not a valid date string."), a
+/// `ParserError` (Datetime), or None (Time), like upstream. A Datetime with a zone becomes the text `str(dt)` (every
+/// user of Property Setter and `tabSingles` values only reads `str`: `json_handler`, `cstr`).
 pub fn cast(fieldtype: &str, value: &Value, env: &ParseEnv) -> FrappeResult<Value> {
     let text = match value {
         Value::Str(s) => Some(s.as_str()),
         Value::Null => None,
-        // Kolom teks tidak pernah memberi tipe lain; nilai bertipe dibiarkan apa adanya.
+        // A text column never gives another type; a typed value is left as is.
         other => return Ok(other.clone()),
     };
     Ok(match fieldtype {
@@ -30,12 +30,12 @@ pub fn cast(fieldtype: &str, value: &Value, env: &ParseEnv) -> FrappeResult<Valu
         "Int" | "Check" => Value::Int(cint_sbool_checked(text)?),
         "Data" | "Text" | "Small Text" | "Long Text" | "Text Editor" | "Select" | "Link"
         | "Dynamic Link" => Value::Str(text.unwrap_or_default().to_owned()),
-        // `getdate(value)` bila truthy, selain itu `date(1, 1, 1)`.
+        // `getdate(value)` if truthy, otherwise `date(1, 1, 1)`.
         "Date" => match text.filter(|s| !s.is_empty()) {
             Some(s) => data::getdate(s, env, false)?.map_or(Value::Null, Value::Date),
             None => Value::Date(year_one()),
         },
-        // `get_datetime(value)` bila truthy, selain itu `datetime(1, 1, 1)`.
+        // `get_datetime(value)` if truthy, otherwise `datetime(1, 1, 1)`.
         "Datetime" => match text.filter(|s| !s.is_empty()) {
             Some(s) => match data::get_datetime(s, env)? {
                 None => Value::Null,
@@ -44,8 +44,8 @@ pub fn cast(fieldtype: &str, value: &Value, env: &ParseEnv) -> FrappeResult<Valu
             },
             None => Value::Datetime(PrimitiveDateTime::new(year_one(), Time::MIDNIGHT)),
         },
-        // `get_timedelta(value)`: `time = time or "0:0:0"`, jadi None dan `""` -> `timedelta(0)`
-        // (docs/m2/meta.md 5.1 butir 7); teks lain lewat dateutil (galat apa pun -> None).
+        // `get_timedelta(value)`: `time = time or "0:0:0"`, so None and `""` -> `timedelta(0)`
+        // (docs/m2/meta.md 5.1 item 7); other text goes through dateutil (any error -> None).
         "Time" => {
             data::get_timedelta(text.unwrap_or_default(), env).map_or(Value::Null, Value::Time)
         }
@@ -58,14 +58,14 @@ fn year_one() -> Date {
     Date::MIN.replace_year(1).unwrap_or(Date::MIN)
 }
 
-/// `flt(s)`: koma dibuang, `float(s)`, gagal -> 0.0.
+/// `flt(s)`: commas removed, `float(s)`, failure -> 0.0.
 pub fn flt(s: Option<&str>) -> f64 {
     let Some(s) = s else { return 0.0 };
     let cleaned: String = s.chars().filter(|c| *c != ',').collect();
     py_float(cleaned.trim()).unwrap_or(0.0)
 }
 
-/// `float(str)` Python: menerima `inf`, `nan`, `1e3`, `_` di antara digit.
+/// Python's `float(str)`: accepts `inf`, `nan`, `1e3`, `_` between digits.
 fn py_float(s: &str) -> Option<f64> {
     if s.is_empty() {
         return None;
@@ -74,10 +74,10 @@ fn py_float(s: &str) -> Option<f64> {
     no_underscore.parse::<f64>().ok()
 }
 
-/// `cint(sbool(value))`.
-/// `cint(sbool(value))` untuk [`cast`] (VW-4, K-M5-86): `int` Python tanpa batas terlihat dari luar
-/// (`database.py:get_single_value` -> `cast`, `Meta.apply_property_setters` -> `cast`), jadi hasil di luar i64 D-4
-/// S-DOC-20, bukan nilai jenuh [`cint_sbool`]. Teks lebih dari 4.300 digit bukan `int` Python, `float` inf, jadi 0.
+/// `cint(sbool(value))`. `cint(sbool(value))` for [`cast`] (VW-4, K-M5-86): Python's unlimited `int` is visible from
+/// outside (`database.py:get_single_value` -> `cast`, `Meta.apply_property_setters` -> `cast`), so a result outside i64
+/// is D-4 S-DOC-20, not the saturated value of [`cint_sbool`]. Text of more than 4,300 digits is not a Python `int`,
+/// `float` gives inf, so 0.
 pub fn cint_sbool_checked(s: Option<&str>) -> FrappeResult<i64> {
     match s.map(|t| (t, t.to_lowercase())) {
         None => Ok(0),
@@ -85,15 +85,15 @@ pub fn cint_sbool_checked(s: Option<&str>) -> FrappeResult<i64> {
         Some((_, l)) if l == "false" || l == "0" => Ok(0),
         Some((t, _)) => match cint_str_big(t) {
             PyInt::Small(i) => Ok(i),
-            // STUB S-DOC-20: `cint` di luar i64 di `cast` (nilai `tabSingles`, Property Setter).
+            // STUB S-DOC-20: `cint` outside i64 in `cast` (`tabSingles` values, Property Setter).
             PyInt::Big(_) => Err(FrappeError::not_implemented(
-                "nilai cint di luar i64 (int Python tak terbatas)",
+                "cint value outside i64 (unbounded Python int)",
             )),
         },
     }
 }
 
-/// `cint(sbool(value))` jenuh (pemakai yang hanya membaca "bukan nol", mis. `restore`).
+/// Saturating `cint(sbool(value))` (for users that only read "not zero", e.g. `restore`).
 pub fn cint_sbool(s: Option<&str>) -> i64 {
     let Some(s) = s else { return 0 };
     match s.to_lowercase().as_str() {
@@ -110,10 +110,10 @@ mod tests {
     use crate::ExcType;
     use time::Duration;
 
-    /// VW-4 (K-M5-86): `cast("Int"/"Check", v)` Python = `cint(sbool(v))` int besar tepat; Karat D-4 S-DOC-20 di luar
-    /// i64 (sebelumnya jenuh diam ke `i64::MAX`), 4.301 digit 0 seperti upstream.
+    /// VW-4 (K-M5-86): Python's `cast("Int"/"Check", v)` = `cint(sbool(v))`, an exact big int; Karat answers D-4
+    /// S-DOC-20 outside i64 (it used to saturate silently to `i64::MAX`), 4,301 digits give 0 like upstream.
     #[test]
-    fn cast_int_check_di_luar_i64_d4() {
+    fn cast_int_check_outside_i64_d4() {
         let env = ParseEnv::process();
         let ones = |n: usize| Value::from("1".repeat(n).as_str());
         for ft in ["Int", "Check"] {
@@ -138,11 +138,11 @@ mod tests {
             );
             assert_eq!(cast(ft, &Value::Null, &env).unwrap(), Value::Int(0));
         }
-        // Pemakai jenuh tetap.
+        // The saturating users stay.
         assert_eq!(cint_sbool(Some(&"1".repeat(400))), i64::MAX);
     }
 
-    /// Jam proses oracle saat `cast.oracle.json` karat-meta dibangkitkan (7 Des 2026).
+    /// Clock of the oracle process when karat-meta's `cast.oracle.json` was generated (7 Dec 2026).
     fn env() -> ParseEnv {
         ParseEnv {
             default: PrimitiveDateTime::new(
@@ -169,7 +169,7 @@ mod tests {
     }
 
     #[test]
-    fn cast_float_dan_teks() {
+    fn cast_float_and_text() {
         assert_eq!(c("Float", "1,000.5"), Value::Float(1000.5));
         assert_eq!(c("Currency", "abc"), Value::Float(0.0));
         assert_eq!(
@@ -178,15 +178,15 @@ mod tests {
         );
         assert_eq!(cast("Data", &Value::Null, &env()).unwrap(), Value::from(""));
         assert_eq!(c("Select", "A\nB"), Value::from("A\nB"));
-        // Tipe lain (Code, JSON, Read Only, ...) dibiarkan.
+        // Other types (Code, JSON, Read Only, ...) are left alone.
         assert_eq!(c("Code", "[1]"), Value::from("[1]"));
         assert_eq!(cast("Code", &Value::Null, &env()).unwrap(), Value::Null);
     }
 
     #[test]
-    fn cast_tanggal_kosong_tahun_1() {
+    fn cast_empty_date_year_1() {
         let Value::Date(d) = c("Date", "") else {
-            panic!("bukan Date");
+            panic!("not a Date");
         };
         assert_eq!((d.year(), u8::from(d.month()), d.day()), (1, 1, 1));
         assert!(matches!(
@@ -206,7 +206,7 @@ mod tests {
         assert_eq!(c("Time", "2026-12-07"), Value::Time(Duration::ZERO));
     }
 
-    /// Teks non-ISO lewat `dateutil` (dulu D-4 S-META-09): nilai `cast.oracle.json` karat-meta.
+    /// Non-ISO text through `dateutil` (used to be D-4 S-META-09): values of karat-meta's `cast.oracle.json`.
     #[test]
     fn non_iso_dateutil() {
         let date =

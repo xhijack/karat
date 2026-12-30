@@ -1,14 +1,14 @@
-//! Port `fromisoformat` CPython 3.14 (`Modules/_datetimemodule.c`): `date.fromisoformat`, `time.fromisoformat`,
-//! dan `datetime.fromisoformat`. Langkah pertama `utils/data.py:getdate`, `get_datetime`, dan `get_time` sebelum
-//! jatuh ke `dateutil.parser.parse` ([`super::parse`]). Dipindah dari `karat-doc/src/format.rs` (M3 K30, temuan
-//! review L1b-32/L1b-41/L1b-42) ke `karat-core` oleh S23 (M5) supaya `cast` (`karat-core`), mesin query
-//! (`karat-db`), dan karat-doc memakai satu port yang sama; `karat_doc::format` mengekspor ulang.
+//! Port of `fromisoformat` from CPython 3.14 (`Modules/_datetimemodule.c`): `date.fromisoformat`, `time.fromisoformat`,
+//! and `datetime.fromisoformat`. The first step of `utils/data.py:getdate`, `get_datetime`, and `get_time` before they
+//! fall back to `dateutil.parser.parse` ([`super::parse`]). Moved from `karat-doc/src/format.rs` (M3 K30, review
+//! findings L1b-32/L1b-41/L1b-42) to `karat-core` by S23 (M5) so that `cast` (`karat-core`), the query engine
+//! (`karat-db`), and karat-doc use one and the same port; `karat_doc::format` re-exports it.
 
 use time::{Date, Month, PrimitiveDateTime};
 
-/// `datetime.date.fromisoformat(s)` CPython 3.14 (`date_fromisoformat`): panjang teks (byte) harus 7, 8, atau 10,
-/// lalu `parse_isoformat_date` (`YYYY-MM-DD`, `YYYYMMDD`, minggu ISO `YYYY-Www[-D]`/`YYYYWww[D]`) tanpa memeriksa
-/// sisa teks (oracle: `"20261207xx"` = 2026-12-07), lalu `check_date_args` (tahun 1..9999). None = `ValueError`.
+/// CPython 3.14 `datetime.date.fromisoformat(s)` (`date_fromisoformat`): the text length (bytes) must be 7, 8, or 10,
+/// then `parse_isoformat_date` (`YYYY-MM-DD`, `YYYYMMDD`, ISO week `YYYY-Www[-D]`/`YYYYWww[D]`) without checking the
+/// rest of the text (oracle: `"20261207xx"` = 2026-12-07), then `check_date_args` (year 1..9999). None = `ValueError`.
 pub fn date_fromisoformat(s: &str) -> Option<Date> {
     let bytes = s.as_bytes();
     if !matches!(bytes.len(), 7 | 8 | 10) {
@@ -26,19 +26,19 @@ pub fn date_fromisoformat(s: &str) -> Option<Date> {
     .ok()
 }
 
-/// Waktu hasil `get_time`: jam, menit, detik, mikrodetik, dan offset zona (mikrodetik; None = naif).
+/// Time returned by `get_time`: hour, minute, second, microsecond, and zone offset (microseconds; None = naive).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PyTime {
     pub hour: u8,
     pub minute: u8,
     pub second: u8,
     pub micro: u32,
-    /// `utcoffset()` dalam mikrodetik (`|offset|` < 24 jam).
+    /// `utcoffset()` in microseconds (`|offset|` < 24 hours).
     pub offset: Option<i64>,
 }
 
-/// `utcoffset.days * 86400 + utcoffset.seconds` (detik dibulatkan ke bawah seperti normalisasi `timedelta`; yang
-/// dibaca Babel `get_timezone_gmt`).
+/// `utcoffset.days * 86400 + utcoffset.seconds` (seconds rounded down as `timedelta` normalises them; this is what
+/// Babel's `get_timezone_gmt` reads).
 pub fn offset_floor_seconds(offset_us: i64) -> i32 {
     i32::try_from(offset_us.div_euclid(1_000_000)).unwrap_or(0)
 }
@@ -72,8 +72,8 @@ pub fn time_fromisoformat(s: &str) -> Option<PyTime> {
     })
 }
 
-/// [`datetime_fromisoformat_us`] dengan offset dalam detik; offset berpecahan detik juga None (bentuk lama untuk
-/// pemanggil yang hanya mengenal offset detik).
+/// [`datetime_fromisoformat_us`] with the offset in seconds; an offset with fractional seconds is None too (the old
+/// form for callers that only know offsets in seconds).
 pub fn datetime_fromisoformat(s: &str) -> Option<(PrimitiveDateTime, Option<i32>)> {
     let (dt, off) = datetime_fromisoformat_us(s)?;
     match off {
@@ -83,15 +83,15 @@ pub fn datetime_fromisoformat(s: &str) -> Option<(PrimitiveDateTime, Option<i32>
     }
 }
 
-/// `datetime.datetime.fromisoformat(s)` CPython 3.14 (`Modules/_datetimemodule.c:datetime_fromisoformat`,
+/// CPython 3.14 `datetime.datetime.fromisoformat(s)` (`Modules/_datetimemodule.c:datetime_fromisoformat`,
 /// `_sanitize_isoformat_str`, `_find_isoformat_datetime_separator`, `parse_isoformat_date`, `parse_isoformat_time`,
-/// `parse_hh_mm_ss_ff`; temuan review L1b-32, L1b-41, L1b-42): tanggal `YYYY-MM-DD`/`YYYYMMDD`/minggu ISO, satu byte
-/// pemisah apa pun (karakter non-ASCII pertama di posisi karakter 7, 8, atau 10 diganti `T` oleh
-/// `_sanitize_isoformat_str`; diamati di oracle: `"2026-01-01é10:00"` dan `"20260101€1000"` = 2026-01-01 10:00,
-/// `"2026-01-01é"` dan `"2026-01-0é 10:00"` ValueError), waktu `HH[:MM[:SS[.f]]]` atau bentuk
-/// dasar `HHMM[SS[.f]]` (pecahan hanya sesudah detik), zona `Z`/`±HH[:MM[:SS[.f]]]` dengan komponen di dalam rentang
-/// (`|offset|` < 24 jam; offset dalam mikrodetik, boleh berpecahan detik), dan `24:00` = tengah malam hari
-/// berikutnya. None = `ValueError` (upstream lalu mencoba `dateutil.parser.parse`, [`super::parse`]).
+/// `parse_hh_mm_ss_ff`; review findings L1b-32, L1b-41, L1b-42): a date `YYYY-MM-DD`/`YYYYMMDD`/ISO week, any one byte
+/// as separator (`_sanitize_isoformat_str` replaces the first non-ASCII character at character position 7, 8, or 10
+/// with `T`; observed on the oracle: `"2026-01-01é10:00"` and `"20260101€1000"` = 2026-01-01 10:00, `"2026-01-01é"` and
+/// `"2026-01-0é 10:00"` ValueError), a time `HH[:MM[:SS[.f]]]` or the basic form `HHMM[SS[.f]]` (fraction only after
+/// the seconds), a zone `Z`/`±HH[:MM[:SS[.f]]]` with components in range (`|offset|` < 24 hours; offset in
+/// microseconds, may have fractional seconds), and `24:00` = midnight of the next day. None = `ValueError` (upstream
+/// then tries `dateutil.parser.parse`, [`super::parse`]).
 pub fn datetime_fromisoformat_us(s: &str) -> Option<(PrimitiveDateTime, Option<i64>)> {
     if s.chars().count() < 7 {
         return None;
@@ -158,7 +158,7 @@ pub fn datetime_fromisoformat_us(s: &str) -> Option<(PrimitiveDateTime, Option<i
     Some((PrimitiveDateTime::new(date, t), offset))
 }
 
-/// `_find_isoformat_datetime_separator(dtstr, len)`: posisi byte pemisah tanggal/waktu.
+/// `_find_isoformat_datetime_separator(dtstr, len)`: byte position of the date/time separator.
 fn find_isoformat_datetime_separator(b: &[u8]) -> Option<usize> {
     let len = b.len();
     let at = |i: usize| b.get(i).copied().unwrap_or(0);
@@ -196,7 +196,7 @@ fn find_isoformat_datetime_separator(b: &[u8]) -> Option<usize> {
     Some(8)
 }
 
-/// `parse_isoformat_date(dtstr, len)`: `(tahun, bulan, hari)` sebelum pemeriksaan rentang (`check_date_args`).
+/// `parse_isoformat_date(dtstr, len)`: `(year, month, day)` before the range check (`check_date_args`).
 pub(crate) fn parse_isoformat_date(b: &[u8], len: usize) -> Option<(i32, u32, u32)> {
     let at = |i: usize| b.get(i).copied().unwrap_or(0);
     let digits = |p: usize, n: usize| -> Option<u32> {
@@ -226,7 +226,7 @@ pub(crate) fn parse_isoformat_date(b: &[u8], len: usize) -> Option<(i32, u32, u3
         } else {
             1
         };
-        // `iso_to_ymd`: minggu 1..52/53 dan hari 1..7.
+        // `iso_to_ymd`: week 1..52/53 and day 1..7.
         if !(1..=7).contains(&iso_day) {
             return None;
         }
@@ -251,9 +251,9 @@ pub(crate) fn parse_isoformat_date(b: &[u8], len: usize) -> Option<(i32, u32, u3
     Some((i32::try_from(year).ok()?, month, day))
 }
 
-/// `parse_isoformat_time(dtstr, dtlen)` untuk `datetime.fromisoformat` (tanpa awalan `T` milik
-/// `time.fromisoformat`) ditambah `tzinfo_from_isoformat_results`: `(jam, menit, detik, mikrodetik, offset
-/// mikrodetik)`.
+/// `parse_isoformat_time(dtstr, dtlen)` for `datetime.fromisoformat` (without the `T` prefix of
+/// `time.fromisoformat`) plus `tzinfo_from_isoformat_results`: `(hour, minute, second, microsecond, offset in
+/// microseconds)`.
 fn parse_isoformat_time(
     bytes: &[u8],
     start: usize,
@@ -283,9 +283,9 @@ fn parse_isoformat_time(
         return None;
     }
     let secs = sign * (i64::from(th) * 3600 + i64::from(tm) * 60 + i64::from(ts));
-    // `tzinfo_from_isoformat_results`: `new_delta(0, secs, sign * usec)` lalu `new_timezone` (nol = `timezone.utc`;
-    // harus di antara -24 jam dan 24 jam; komponen menit/detik tidak dibatasi 59, diamati di oracle: `+00:99` = 5940
-    // detik; `+00:00:00.5` = 0,5 detik, bukan UTC).
+    // `tzinfo_from_isoformat_results`: `new_delta(0, secs, sign * usec)`, then `new_timezone` (zero = `timezone.utc`;
+    // must be between -24 hours and 24 hours; the minute/second components are not limited to 59, observed on the
+    // oracle: `+00:99` = 5940 seconds; `+00:00:00.5` = 0.5 seconds, not UTC).
     let off = secs * 1_000_000 + sign * i64::from(tmicro);
     if off.abs() >= 86_400_000_000 {
         return None;
@@ -293,8 +293,8 @@ fn parse_isoformat_time(
     Some((hour, minute, second, micro, Some(off)))
 }
 
-/// `parse_hh_mm_ss_ff(tstr, tstr_end)`: `(rv, [jam, menit, detik, mikrodetik])`, rv 1 bila karakter setelah angka
-/// bukan akhir teks; None untuk kode error negatif. Byte di luar teks dibaca sebagai NUL seperti C.
+/// `parse_hh_mm_ss_ff(tstr, tstr_end)`: `(rv, [hour, minute, second, microsecond])`, rv 1 if the character after the
+/// number is not the end of the text; None for a negative error code. A byte outside the text reads as NUL, as in C.
 fn parse_hh_mm_ss_ff(bytes: &[u8], start: usize, end: usize) -> Option<(u8, [u32; 4])> {
     let at = |i: usize| bytes.get(i).copied().unwrap_or(0);
     let digits = |p: usize, n: usize| -> Option<u32> {
@@ -359,13 +359,13 @@ fn parse_hh_mm_ss_ff(bytes: &[u8], start: usize, end: usize) -> Option<(u8, [u32
 mod tests {
     use super::*;
 
-    /// Temuan review L1b-32/L1b-41/L1b-42: `datetime.fromisoformat` dibandingkan dengan Python 3.14.8 oracle (11 Des
-    /// 2026, korpus `probe/dtc.py`): pecahan hanya sesudah detik, bentuk dasar `HHMM[SS]`, komponen tepat 2 digit,
-    /// pemisah satu byte, offset < 24 jam, `24:00` hari berikutnya, tanggal minggu ISO. Offset berpecahan
-    /// (`+05:30:00.5`, diterima Python) None di API detik [`datetime_fromisoformat`] dan nyata di
-    /// [`datetime_fromisoformat_us`] (korpus `dateutil`). Dipindah dari `karat-doc/src/format.rs` (S23).
+    /// Review findings L1b-32/L1b-41/L1b-42: `datetime.fromisoformat` compared with Python 3.14.8 of the oracle (11 Dec
+    /// 2026, corpus `probe/dtc.py`): fraction only after the seconds, basic form `HHMM[SS]`, components of exactly 2
+    /// digits, one-byte separator, offset < 24 hours, `24:00` next day, ISO week dates. An offset with a fraction
+    /// (`+05:30:00.5`, accepted by Python) is None in the seconds API [`datetime_fromisoformat`] and real in
+    /// [`datetime_fromisoformat_us`] (corpus `dateutil`). Moved from `karat-doc/src/format.rs` (S23).
     #[test]
-    fn datetime_fromisoformat_seperti_cpython() {
+    fn datetime_fromisoformat_like_cpython() {
         type Want = Option<(i32, u8, u8, u8, u8, u8, u32, Option<i32>)>;
         let cases: &[(&str, Want)] = &[
             (
@@ -512,7 +512,7 @@ mod tests {
     }
 
     #[test]
-    fn time_fromisoformat_seperti_cpython() {
+    fn time_fromisoformat_like_cpython() {
         let t = |s: &str| {
             time_fromisoformat(s).map(|t| (t.hour, t.minute, t.second, t.micro, t.offset))
         };

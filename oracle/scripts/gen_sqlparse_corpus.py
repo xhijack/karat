@@ -1,27 +1,27 @@
-"""Pembangkit korpus emas sqlparse 0.6.0 (`sqlparse.format(s, strip_comments=True, keyword_case="lower")`) dan
-`frappe/utils/data.py:_sanitize_column` untuk Karat (S23, U3: bagian `sqlparse.format` S-META-09; docs/m5/plan.md
-bagian 3.2 S23).
+"""Generator of the golden corpus of sqlparse 0.6.0 (`sqlparse.format(s, strip_comments=True, keyword_case="lower")`)
+and `frappe/utils/data.py:_sanitize_column` for Karat (S23, U3: the `sqlparse.format` part of S-META-09;
+docs/m5/plan.md section 3.2 S23).
 
-Komputasi murni (tanpa site, tanpa DB, tanpa jaringan), jadi dijalankan di container sekali pakai dari image oracle
-terpatok, bukan di container oracle hidup (plan bagian 9 "Oracle, Redis, port, DB, disk, docker"):
+Pure computation (no site, no DB, no network), so it runs in a throw-away container of the pinned oracle image, not in
+the live oracle container (plan section 9 "Oracle, Redis, port, DB, disk, docker"):
 
     docker run --rm --network none -i -w /home/frappe/frappe-bench/sites --entrypoint ../env/bin/python \
       karat-oracle:v16.63.1 -I - < oracle/scripts/gen_sqlparse_corpus.py \
       > crates/karat-core/tests/data/sqlparse_corpus.jsonl
 
-Dengan argumen `keywords` (`... -I - keywords < ...`) skrip mencetak tabel kata kunci Rust untuk
-`crates/karat-core/src/sqlparse.rs` (kamus `Lexer.default_initialization`, kamus pertama menang).
+With the argument `keywords` (`... -I - keywords < ...`) the script prints the Rust keyword table for
+`crates/karat-core/src/sqlparse.rs` (the dictionaries of `Lexer.default_initialization`, the first dictionary wins).
 
-Jalur upstream yang ditiru `crates/karat-core/src/sqlparse.rs`: `sqlparse/__init__.py:format` ->
+Upstream path that `crates/karat-core/src/sqlparse.rs` replicates: `sqlparse/__init__.py:format` ->
 `formatter.build_filter_stack` (`KeywordCaseFilter("lower")`, `StripCommentsFilter`, grouping) ->
 `engine/filter_stack.py:FilterStack.run` (`lexer.tokenize`, `StatementSplitter`, `grouping.group`) ->
-`filters/others.py:SerializerUnicode`; lalu `frappe/utils/data.py:_sanitize_column(s, "mariadb")`.
+`filters/others.py:SerializerUnicode`; then `frappe/utils/data.py:_sanitize_column(s, "mariadb")`.
 
-Setiap baris JSON (setelah baris `meta`): `{"s": teks, "tree": pohon, "f": hasil format, "san": hasil sanitize}`.
-`tree` = daftar pernyataan sesudah `grouping.group` dan sebelum `StripCommentsFilter` (grup `[kelas, [anak...]]`,
-token `[jenis, nilai]` dengan jenis tanpa awalan `Token.`), atau null bila grouping melempar. `f`/`san` =
-`{"ok": teks}` atau `{"exc": kelas, "str": pesan}`; `frappe.throw` diganti penanda (`exc` `Throw`, `cls` kelas
-exception Frappe, `str` pesan) supaya tidak butuh site.
+Each JSON line (after the `meta` line): `{"s": text, "tree": tree, "f": format result, "san": sanitize result}`. `tree`
+= the list of statements after `grouping.group` and before `StripCommentsFilter` (group `[class, [child...]]`, token
+`[type, value]` with the type without the prefix `Token.`), or null if grouping raises. `f`/`san` = `{"ok": text}` or
+`{"exc": class, "str": message}`; `frappe.throw` is replaced by a marker (`exc` `Throw`, `cls` the Frappe exception
+class, `str` the message) so that no site is needed.
 """
 
 import json
@@ -73,7 +73,7 @@ def keywords_table():
 	}
 	groups = {}
 	for k, v in merged.items():
-		# Kata kunci bersepasi/bertanda hubung tidak pernah dihasilkan regex kata `\w[$#\w]*`.
+		# The word regex `\w[$#\w]*` never produces keywords with a space or a hyphen.
 		if not all(c.isalnum() or c in "_$#" for c in k):
 			continue
 		groups.setdefault(names[v], []).append(k)
@@ -97,7 +97,7 @@ def dump(tok):
 
 
 def pipeline(s):
-	"""`FilterStack.run` dengan dump pohon sesudah grouping; hasilnya dibandingkan dengan `sqlparse.format`."""
+	"""`FilterStack.run` with a dump of the tree after grouping; the result is compared with `sqlparse.format`."""
 	stream = lexer.tokenize(s)
 	stream = filters.KeywordCaseFilter("lower").process(stream)
 	trees, out = [], []
@@ -125,7 +125,7 @@ def row(s):
 		trees, out = None, None
 	f = result(lambda: sqlparse.format(s, strip_comments=True, keyword_case="lower"))
 	if out is not None and f != {"ok": out}:
-		raise AssertionError(f"pipeline != format untuk {s!r}: {out!r} vs {f!r}")
+		raise AssertionError(f"pipeline != format for {s!r}: {out!r} vs {f!r}")
 	san = result(lambda: fdata._sanitize_column.__wrapped__(s, "mariadb"))
 	return {"s": s, "tree": trees, "f": f, "san": san}
 
@@ -205,7 +205,7 @@ def main():
 	rng = random.Random(SEED)
 	cases = list(FIXED)
 	cases += random_cases(rng, 4000)
-	# Batas grouping (`MAX_GROUPING_DEPTH` 100): di luar panjang field kondisi (140), tetap dicatat.
+	# The grouping limit (`MAX_GROUPING_DEPTH` 100): beyond the length of the condition field (140), still recorded.
 	cases += ["(" * 102 + "a" + ")" * 102, "1" + "+1" * 120]
 	seen = set()
 	emit = sys.stdout.write

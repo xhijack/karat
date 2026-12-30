@@ -1,7 +1,8 @@
-# Alias di ORDER BY dan GROUP BY (`database/query.py:Engine._validate_and_parse_field_for_clause`: nama yang ada di
-# `function_aliases` atau alias field menjadi `Field(alias)` tanpa cek permission, FR-DB-5): alias field link/child,
-# alias agregat dipakai ORDER BY dan GROUP BY, alias yang tidak dipakai SELECT (tetap divalidasi sebagai kolom),
-# alias dengan backtick/kutip yang dibersihkan, dan alias nama sama dengan kolom ambigu (MariaDB 1052).
+# Aliases in ORDER BY and GROUP BY (`database/query.py:Engine._validate_and_parse_field_for_clause`: a name that is in
+# `function_aliases` or is a field alias becomes `Field(alias)` without a permission check, FR-DB-5): aliases of
+# link/child fields, an aggregate alias used by ORDER BY and GROUP BY, an alias that SELECT does not use (still
+# validated as a column), an alias whose backticks/quotes are stripped, and an alias with the same name as an ambiguous
+# column (MariaDB 1052).
 name: read/order/aliases
 milestone: M2
 as: Administrator
@@ -9,7 +10,7 @@ headers:
   Accept: application/json
   X-Requested-With: XMLHttpRequest
 steps:
-  - name: alias field link di ORDER BY
+  - name: link field alias in ORDER BY
     request:
       method: GET
       path: /api/method/frappe.desk.reportview.get_list
@@ -20,7 +21,7 @@ steps:
         order_by: pemilik desc, name asc
     expect_same: [status, body]
 
-  - name: alias field child di ORDER BY
+  - name: child field alias in ORDER BY
     request:
       method: GET
       path: /api/method/frappe.desk.reportview.get_list
@@ -31,7 +32,7 @@ steps:
         page_length: "10"
     expect_same: [status, body]
 
-  - name: alias agregat di GROUP BY dan ORDER BY
+  - name: aggregate alias in GROUP BY and ORDER BY
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.get_list
@@ -44,7 +45,7 @@ steps:
         order_by: n desc, bulan asc
     expect_same: [status, body]
 
-  - name: alias backtick dan kutip dibersihkan
+  - name: alias with backticks and quotes cleaned
     request:
       method: GET
       path: /api/method/frappe.desk.reportview.get_list
@@ -55,7 +56,7 @@ steps:
         order_by: jml desc
     expect_same: [status, body]
 
-  - name: alias nama kolom ambigu di MariaDB
+  - name: alias equal to a column name, ambiguous in MariaDB
     request:
       method: GET
       path: /api/method/frappe.desk.reportview.get_list

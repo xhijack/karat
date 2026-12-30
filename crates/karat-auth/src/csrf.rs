@@ -1,16 +1,16 @@
-//! CSRF (FR-AUTH-1): port `auth.py:HTTPRequest.validate_csrf_token`, `is_allowed_referrer`, dan
+//! CSRF (FR-AUTH-1): port of `auth.py:HTTPRequest.validate_csrf_token`, `is_allowed_referrer`, and
 //! `sessions.py:get_csrf_token`/`generate_csrf_token`.
 //!
-//! Token disimpan di `sessiondata.csrf_token` dan dibuat malas oleh halaman `/desk` (tahap www/boot memanggil
-//! [`get_or_create_csrf_token`]). Sesi tanpa token (Guest, atau login yang belum membuka `/desk`) tidak
-//! diperiksa. Hanya `POST`, `PUT`, `DELETE`, `PATCH` yang diperiksa; `QUERY` aman.
+//! The token is stored in `sessiondata.csrf_token` and created lazily by the `/desk` page (the www/boot stage calls
+//! [`get_or_create_csrf_token`]). A session without a token (Guest, or a login that has not opened `/desk` yet) is not
+//! checked. Only `POST`, `PUT`, `DELETE`, `PATCH` are checked; `QUERY` is safe.
 
 use crate::session::{self, Session};
 use karat_core::{Ctx, ExcType, FrappeError, FrappeResult};
 use karat_http::pipeline::UNSAFE_HTTP_METHODS;
 use serde_json::Value as Json;
 
-/// `HTTPRequest.validate_csrf_token`. Gagal: `flags.disable_traceback`, lalu `throw("Invalid Request",
+/// `HTTPRequest.validate_csrf_token`. On failure: `flags.disable_traceback`, then `throw("Invalid Request",
 /// CSRFTokenError)` (400).
 pub fn validate_csrf_token(ctx: &mut Ctx) -> FrappeResult<()> {
     if !UNSAFE_HTTP_METHODS.contains(&ctx.request.method.as_str()) {
@@ -28,7 +28,7 @@ pub fn validate_csrf_token(ctx: &mut Ctx) -> FrappeResult<()> {
     else {
         return Ok(());
     };
-    // `get_request_header(...) or form_dict.pop("csrf_token", None)`: pop hanya bila header kosong.
+    // `get_request_header(...) or form_dict.pop("csrf_token", None)`: pops only if the header is empty.
     let token = match ctx
         .request
         .header("x-frappe-csrf-token")
@@ -47,8 +47,8 @@ pub fn validate_csrf_token(ctx: &mut Ctx) -> FrappeResult<()> {
     Err(ctx.throw(ExcType::CSRFTokenError, "Invalid Request"))
 }
 
-/// `HTTPRequest.is_allowed_referrer`: netloc `Referer` sama dengan netloc salah satu `allowed_referrers`
-/// (site config), atau `Origin` termasuk di dalamnya.
+/// `HTTPRequest.is_allowed_referrer`: the netloc of `Referer` equals the netloc of one of the `allowed_referrers`
+/// (site config), or `Origin` is one of them.
 fn is_allowed_referrer(ctx: &Ctx) -> bool {
     let Some(allowed) = ctx.site.config.get("allowed_referrers") else {
         return false;
@@ -58,8 +58,8 @@ fn is_allowed_referrer(ctx: &Ctx) -> bool {
     allowed_referrer(allowed, referrer, origin)
 }
 
-/// Bagian murni `is_allowed_referrer`. List string dibandingkan per elemen; string tunggal mengikuti semantik
-/// Python (iterasi per karakter untuk Referer, `in` substring untuk Origin).
+/// The pure part of `is_allowed_referrer`. A list of strings is compared per element; a single string follows Python
+/// semantics (iteration per character for Referer, substring `in` for Origin).
 pub fn allowed_referrer(allowed: &Json, referrer: Option<&str>, origin: Option<&str>) -> bool {
     let entries: Vec<String> = match allowed {
         Json::Array(items) => items
@@ -82,7 +82,7 @@ pub fn allowed_referrer(allowed: &Json, referrer: Option<&str>, origin: Option<&
     }
 }
 
-/// `urllib.parse.urlparse(url).netloc`: bagian setelah `//` sampai `/`, `?`, atau `#` (skema opsional).
+/// `urllib.parse.urlparse(url).netloc`: the part after `//` up to `/`, `?`, or `#` (the scheme is optional).
 pub fn urlparse_netloc(url: &str) -> &str {
     let rest = match url.split_once(':') {
         Some((scheme, rest))
@@ -105,8 +105,8 @@ pub fn urlparse_netloc(url: &str) -> &str {
     &after[..end]
 }
 
-/// `frappe.local.session.data.csrf_token` tanpa membuat token baru (dipakai halaman website:
-/// `base_template_page.py:add_csrf_token` menulis `"None"` bila kosong).
+/// `frappe.local.session.data.csrf_token` without creating a new token (used by website pages:
+/// `base_template_page.py:add_csrf_token` writes `"None"` when it is empty).
 pub fn csrf_token(ctx: &Ctx) -> Option<String> {
     ctx.ext
         .get::<Session>()
@@ -114,9 +114,9 @@ pub fn csrf_token(ctx: &Ctx) -> Option<String> {
         .map(str::to_owned)
 }
 
-/// `sessions.py:get_csrf_token`: token sesi, dibuat (`generate_hash()`) bila belum ada lalu disimpan lewat
-/// `Session.update(force=True)` (tulis `tabSessions`, `tabUser.last_active`, commit transaksi request,
-/// cache). Untuk Guest token dibuat tetapi tidak disimpan, sama dengan upstream.
+/// `sessions.py:get_csrf_token`: the session token, created (`generate_hash()`) if there is none yet and then saved
+/// through `Session.update(force=True)` (writes `tabSessions`, `tabUser.last_active`, commits the request transaction,
+/// cache). For Guest the token is created but not saved, the same as upstream.
 pub async fn get_or_create_csrf_token(ctx: &mut Ctx) -> FrappeResult<String> {
     if let Some(token) = csrf_token(ctx) {
         return Ok(token);
@@ -124,7 +124,7 @@ pub async fn get_or_create_csrf_token(ctx: &mut Ctx) -> FrappeResult<String> {
     let token = karat_core::random::generate_hash(56).map_err(FrappeError::internal)?;
     let Some(s) = ctx.ext.get_mut::<Session>() else {
         return Err(FrappeError::internal(
-            "get_csrf_token dipanggil sebelum sesi dibuat",
+            "get_csrf_token was called before the session was created",
         ));
     };
     s.data
@@ -139,7 +139,7 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn netloc_seperti_urlparse() {
+    fn netloc_like_urlparse() {
         assert_eq!(
             urlparse_netloc("http://oracle.localhost:8020/desk?x=1"),
             "oracle.localhost:8020"
@@ -151,7 +151,7 @@ mod tests {
     }
 
     #[test]
-    fn referrer_dan_origin() {
+    fn referrer_and_origin() {
         let allowed = json!(["https://app.example.com", "http://x.test:81"]);
         assert!(allowed_referrer(
             &allowed,
@@ -175,7 +175,7 @@ mod tests {
             Some("http://a/"),
             Some("http://a")
         ));
-        // String tunggal: Origin dicek sebagai substring (`in` Python).
+        // A single string: Origin is checked as a substring (Python `in`).
         assert!(allowed_referrer(
             &json!("http://a.test,http://b.test"),
             None,

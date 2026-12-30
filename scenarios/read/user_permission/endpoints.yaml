@@ -1,10 +1,10 @@
-# Endpoint baca User Permission (M5 S15, FR-DESK-9; docs/m5/users.md 2.6 dan bagian 3):
-# user_permission.py:get_user_permission_list (only_for, LEFT JOIN User, urut modified desc + name desc, txt LIKE ke
-# empat kolom, limit/offset pypika), check_applicable_doc_perm (only_for; apply_to_all -> kunci
-# linked_with.get_linked_doctypes, selain itu applicable_for baris), dan
-# frappe.desk.form.linked_with.get_linked_doctypes (cache Redis linked_doctypes; dua varian flag; bagian dynamic link
-# dihitung ulang tiap panggilan dan disaring remove_excluded_doctypes). Karat dulu 501 (S-HTTP-02). Baca saja: cache
-# Redis oracle yang terisi adalah data cache, bukan dokumen.
+# User Permission read endpoints (M5 S15, FR-DESK-9; docs/m5/users.md 2.6 and section 3):
+# user_permission.py:get_user_permission_list (only_for, LEFT JOIN User, ordered by modified desc + name desc, txt LIKE
+# on four columns, pypika limit/offset), check_applicable_doc_perm (only_for; apply_to_all -> keys of
+# linked_with.get_linked_doctypes, otherwise applicable_for of the rows), and
+# frappe.desk.form.linked_with.get_linked_doctypes (Redis cache linked_doctypes; two flag variants; the dynamic link
+# part is recomputed on every call and filtered by remove_excluded_doctypes). Karat used to answer 501 (S-HTTP-02). Read
+# only: the oracle's Redis cache that gets filled is cache data, not documents.
 name: read/user_permission/endpoints
 as: Administrator
 milestone: M5
@@ -21,21 +21,21 @@ steps:
       form: { allow: KT Simple }
     expect_same: [status, body]
 
-  - name: get_user_permission_list txt menyaring for_value
+  - name: get_user_permission_list txt filters for_value
     request:
       method: GET
       path: /api/method/frappe.core.doctype.user_permission.user_permission.get_user_permission_list
       query: { allow: KT Simple, txt: seed-3 }
     expect_same: [status, body]
 
-  - name: get_user_permission_list txt menyaring full_name dan applicable_for
+  - name: get_user_permission_list txt filters full_name and applicable_for
     request:
       method: GET
       path: /api/method/frappe.core.doctype.user_permission.user_permission.get_user_permission_list
       query: { allow: KT Simple, txt: Parent }
     expect_same: [status, body]
 
-  - name: get_user_permission_list start dan page_length
+  - name: get_user_permission_list start and page_length
     request:
       method: GET
       path: /api/method/frappe.core.doctype.user_permission.user_permission.get_user_permission_list
@@ -49,14 +49,14 @@ steps:
       query: { allow: KT Tree, page_length: 0 }
     expect_same: [status, body]
 
-  - name: get_user_permission_list start tanpa page_length
+  - name: get_user_permission_list start without page_length
     request:
       method: GET
       path: /api/method/frappe.core.doctype.user_permission.user_permission.get_user_permission_list
       query: { allow: KT Simple, start: 2 }
     expect_same: [status, body]
 
-  - name: get_user_permission_list user_limited ditolak
+  - name: get_user_permission_list user_limited rejected
     request:
       method: GET
       path: /api/method/frappe.core.doctype.user_permission.user_permission.get_user_permission_list
@@ -64,7 +64,7 @@ steps:
       headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "sid=Guest" }
     expect_same: [status, body]
 
-  - name: check_applicable_doc_perm apply_to_all (kunci get_linked_doctypes)
+  - name: check_applicable_doc_perm apply_to_all (keys of get_linked_doctypes)
     request:
       method: POST
       path: /api/method/frappe.core.doctype.user_permission.user_permission.check_applicable_doc_perm
@@ -79,7 +79,7 @@ steps:
       query: { user: user_perm@example.com, doctype: KT Simple, docname: kt-simple-seed-3 }
     expect_same: [status, body]
 
-  - name: check_applicable_doc_perm tanpa User Permission
+  - name: check_applicable_doc_perm without User Permission
     request:
       method: GET
       path: /api/method/frappe.core.doctype.user_permission.user_permission.check_applicable_doc_perm
@@ -94,7 +94,7 @@ steps:
       json: { user: user_perm@example.com, doctype: KT AutoInc, docname: 1 }
     expect_same: [status, body]
 
-  - name: check_applicable_doc_perm user_limited ditolak
+  - name: check_applicable_doc_perm user_limited rejected
     request:
       method: GET
       path: /api/method/frappe.core.doctype.user_permission.user_permission.check_applicable_doc_perm
@@ -109,7 +109,7 @@ steps:
       query: { doctype: KT Simple }
     expect_same: [status, body]
 
-  - name: get_linked_doctypes KT Simple tanpa ignore_user_permissions
+  - name: get_linked_doctypes KT Simple without ignore_user_permissions
     request:
       method: GET
       path: /api/method/frappe.desk.form.linked_with.get_linked_doctypes
@@ -137,7 +137,7 @@ steps:
       query: { doctype: KT Child }
     expect_same: [status, body]
 
-  - name: get_linked_doctypes user_limited (tanpa cek izin)
+  - name: get_linked_doctypes user_limited (no permission check)
     request:
       method: GET
       path: /api/method/frappe.desk.form.linked_with.get_linked_doctypes

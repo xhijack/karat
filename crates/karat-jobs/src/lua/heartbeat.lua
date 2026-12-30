@@ -1,10 +1,13 @@
--- heartbeat: perpanjang lease job yang sedang berjalan (padanan StartedJobRegistry heartbeat RQ, M5-D9 c), hanya bila
--- token lease masih milik worker ini (lease yang sudah diambil reaper atau ditimpa enqueue ulang tidak diperpanjang).
+-- heartbeat: extend the lease of a running job (counterpart of RQ's StartedJobRegistry heartbeat, M5-D9 c), only while
+-- the lease token still belongs to this worker (a lease taken by the reaper or overwritten by another enqueue is not
+-- extended).
 --
--- ARGV: 1 prefix, 2 id, 3 antrean, 4 token lease, 5 sekarang (ms epoch), 6 lease (ms). Hasil: 1 diperpanjang, 0 tidak.
+-- ARGV: 1 prefix, 2 id, 3 queue, 4 lease token, 5 now (ms epoch), 6 lease (ms).
+-- Result: 1 extended, 0 not, 2 a user stopped the job (stop.lua).
 local jk = ARGV[1] .. 'job:' .. ARGV[2]
-if redis.call('HGET', jk, 'lease_token') ~= ARGV[4] then
-  return 0
+local f = redis.call('HMGET', jk, 'lease_token', 'stopped_token')
+if f[1] ~= ARGV[4] then
+  return f[2] == ARGV[4] and 2 or 0
 end
 redis.call('ZADD', ARGV[1] .. 'started:' .. ARGV[3], tonumber(ARGV[5]) + tonumber(ARGV[6]), ARGV[2])
 return 1

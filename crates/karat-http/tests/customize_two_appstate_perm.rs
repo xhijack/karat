@@ -1,37 +1,39 @@
-//! DEV-48 (K-M5-35, plan bagian 3.2 S16): method Customize Form yang menulis menuntut izin `write` Customize Form per
-//! langkah, `fetch_to_customize` cukup `read`. Fixture tidak punya role ber-`read` tanpa `write` Customize Form, jadi
-//! uji ini membuatnya lewat jalur controller nyata di proses A (`permission_manager.add` oleh System Manager:
-//! `permissions.py:add_permission` -> `setup_custom_perms` menyalin DocPerm standar lalu Custom DocPerm `KT User`
-//! `read` 1), lalu memeriksa izin `user_limited` (KT User) di proses B sesudah pesan invalidasi meta:
+//! DEV-48 (K-M5-35, plan section 3.2 S16): Customize Form methods that write require the `write` permission on
+//! Customize Form per step, `read` is enough for `fetch_to_customize`. The fixture has no role with `read` but without
+//! `write` on Customize Form, so this test creates one through the real controller path in process A
+//! (`permission_manager.add` by a System Manager: `permissions.py:add_permission` -> `setup_custom_perms` copies the
+//! standard DocPerm, then a Custom DocPerm `KT User` `read` 1), and then checks the permissions of `user_limited` (KT
+//! User) in process B after the meta invalidation message:
 //!
-//! - `fetch_to_customize`: 403 sebelum `add` (tanpa `read`, `handler.py:run_doc_method` -> `doc.check_permission`),
-//!   200 sesudahnya;
-//! - setiap method yang menulis ditolak 403 `PermissionError` (`customize_form.rs:require_write`) sebelum langkah
-//!   pertama, dengan keadaan yang membuat upstream benar-benar menulis untuk user ini (tanpa cek izin di jalurnya):
-//!   `save_customization` yang mengembalikan label `code` ke nilai DocField (upstream `customize_form.py:
-//!   make_property_setter`: `delete_property_setter` lewat `frappe.db.delete`, lalu berhenti karena nilai sama dengan
-//!   DocField, jadi Property Setter label terhapus dan di-commit tanpa cek izin), `reset_layout` atas Property Setter
-//!   `field_order` (upstream: `frappe.db.delete`), dan `trim_table` atas kolom yatim (upstream: `DROP COLUMN`).
-//!   Kedua Property Setter dan kolom tetap ada. `reset_to_defaults` juga 403 (upstream: `frappe.delete_doc` menuntut
-//!   izin `delete`, jadi user ini ditolak di sana juga). Mengubah properti ke nilai baru atau menambah field ditolak
-//!   upstream juga (`Document.insert` Property Setter/Custom Field menuntut `create`), jadi tidak dipakai di sini;
-//! - `permission_manager.reset` di A: B kembali 403 untuk `fetch_to_customize`.
+//! - `fetch_to_customize`: 403 before `add` (without `read`, `handler.py:run_doc_method` -> `doc.check_permission`),
+//!   200 after it;
+//! - every method that writes is rejected with 403 `PermissionError` (`customize_form.rs:require_write`) before the
+//!   first step, in a state in which upstream would really write for this user (no permission check on its path):
+//!   `save_customization` that sets the label of `code` back to the DocField value (upstream
+//!   `customize_form.py: make_property_setter`: `delete_property_setter` through `frappe.db.delete`, then it stops
+//!   because the value equals the DocField, so the label Property Setter is deleted and committed without a permission
+//!   check), `reset_layout` on a `field_order` Property Setter (upstream: `frappe.db.delete`), and `trim_table` on an
+//!   orphaned column (upstream: `DROP COLUMN`). Both Property Setters and the column still exist. `reset_to_defaults`
+//!   is 403 too (upstream: `frappe.delete_doc` requires the `delete` permission, so this user is rejected there as
+//!   well). Changing a property to a new value or adding a field is rejected upstream too (`Document.insert` of a
+//!   Property Setter/Custom Field requires `create`), so that is not used here;
+//! - `permission_manager.reset` in A: B returns to 403 for `fetch_to_customize`.
 //!
 //! ```text
 //! KARAT_DB=karat_x KARAT_SITES_DIR=var/sites-x scripts/karat-env.sh
 //! KARAT_TEST_SITES=$PWD/var/sites-x cargo test -p karat-http --test customize_two_appstate_perm
 //! ```
 //!
-//! Tanpa `KARAT_TEST_SITES` uji ini dilewati. Penyiap keadaan dan penulis izin: `user_sysmgr@example.com` (API key
-//! `ktsysmgrkey0001`). Jejaknya (Custom DocPerm `Customize Form`, Property Setter dan Custom Field `KT Customize`,
-//! Permission Log, Version, Deleted Document, Comment `Deleted`) serta kolom `custom_s16_perm_*` dibuang di awal dan
-//! akhir ([`cleanup`]; juga jejak `user_limited` bila run sebelumnya memakai biner tanpa DEV-48). Sisa yang disengaja:
-//! `tabUser.last_active`/`last_ip` kedua user (auth token, sama dengan uji HTTP lain). Uji ini melakukan
-//! DDL atas `tabKT Customize`, jadi hanya untuk DB pribadi tahap atau DB CI. Kunci Redis bersama yang disentuh (aturan
-//! A9): lewat `clear_doctype_cache` semua kunci site yang memuat `Customize Form` atau `KT Customize` dan
-//! `notifications::*`, cache izin (`clear_permissions_cache`), serta antrean job `<db>|karat:jobs:*`
-//! (`delete_dynamic_links` dari `delete_doc`). Biner ini hanya berisi satu fungsi uji dan biner uji berjalan
-//! berurutan.
+//! Without `KARAT_TEST_SITES` this test is skipped. The state is prepared and the permissions are written by
+//! `user_sysmgr@example.com` (API key `ktsysmgrkey0001`). Its traces (Custom DocPerm `Customize Form`, Property Setter
+//! and Custom Field `KT Customize`, Permission Log, Version, Deleted Document, `Deleted` Comment) and the columns
+//! `custom_s16_perm_*` are removed at the start and the end ([`cleanup`]; also the traces of `user_limited` if an
+//! earlier run used a binary without DEV-48). Left behind on purpose: the `tabUser.last_active`/`last_ip` of both users
+//! (token auth, same as other HTTP tests). This test runs DDL on `tabKT Customize`, so it is only for a stage's private
+//! DB or the CI DB. The shared Redis keys that are touched (rule A9): through `clear_doctype_cache` all site keys that
+//! contain `Customize Form` or `KT Customize` and `notifications::*`, the permission cache (`clear_permissions_cache`),
+//! and the job queue `<db>|karat:jobs:*` (`delete_dynamic_links` from `delete_doc`). This binary only contains one test
+//! function and test binaries run in order.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -53,7 +55,7 @@ const LIMITED: &str = "user_limited@example.com";
 const LIMITED_TOKEN: &str = "ktlimitedkey001:ktlimitedsec001";
 const RUN_DOC_METHOD: &str = "/api/method/run_doc_method";
 const PM: &str = "/api/method/frappe.core.page.permission_manager.permission_manager";
-/// Batas tunggu B (detik), sama dengan `perm_two_appstate.rs`.
+/// How long to wait for B (seconds), same as `perm_two_appstate.rs`.
 const WAIT_SECS: u64 = 10;
 
 struct Proc {
@@ -61,7 +63,7 @@ struct Proc {
     router: axum::Router,
 }
 
-/// Proses dengan registri komposisi `karat serve` (sama dengan `customize_two_appstate.rs`).
+/// A process with the composition registry of `karat serve` (same as `customize_two_appstate.rs`).
 fn start(sites: &Path) -> Proc {
     let apps = sites
         .parent()
@@ -70,6 +72,7 @@ fn start(sites: &Path) -> Proc {
         site: None,
         sites: sites.to_owned(),
         apps: apps.clone(),
+        assets: PathBuf::from("var/assets"),
         verbose: false,
         force: false,
     };
@@ -79,7 +82,8 @@ fn start(sites: &Path) -> Proc {
             apps,
             assets: sites
                 .parent()
-                .map_or_else(|| "var/assets".into(), |v| v.join("assets")),
+                .map_or_else(|| PathBuf::from("var/assets"), |v| v.join("assets"))
+                .into(),
             db_max_connections: 4,
             ..AppConfig::default()
         },
@@ -108,7 +112,7 @@ fn builder(method: &str, path: &str, token: &str) -> axum::http::request::Builde
         .header("authorization", format!("token {token}"))
 }
 
-/// Request JSON ber-token System Manager (`Json::Null` = tanpa badan).
+/// A JSON request with a System Manager token (`Json::Null` = no body).
 async fn send_json(p: &Proc, method: &str, path: &str, body: &Json) -> (u16, Json) {
     let b = builder(method, path, SYSMGR_TOKEN);
     let req = if body.is_null() {
@@ -137,7 +141,7 @@ fn form(pairs: &[(&str, &str)]) -> String {
         .join("&")
 }
 
-/// `run_doc_method` Customize Form (`docs` JSON di form, seperti `frappe.call` Desk).
+/// `run_doc_method` of Customize Form (`docs` JSON in the form, like Desk's `frappe.call`).
 async fn run_doc_method(p: &Proc, token: &str, method: &str, docs: &Json) -> (u16, Json) {
     let body = form(&[("method", method), ("docs", &docs.to_string())]);
     post_form(p, RUN_DOC_METHOD, token, body).await
@@ -164,7 +168,7 @@ fn urlencode(s: &str) -> String {
         .collect()
 }
 
-/// `Ctx` Administrator di proses `p`.
+/// Administrator `Ctx` in process `p`.
 async fn admin_ctx(p: &Proc) -> Ctx {
     let site = p.state.sites.get(SITE).await.unwrap();
     let ss = karat_db::singles::get_detached(&site, "System Settings")
@@ -180,7 +184,7 @@ async fn admin_ctx(p: &Proc) -> Ctx {
     ctx
 }
 
-/// Commit transaksi `ctx` lalu jalankan antrean after-commit yang siap seperti runner request.
+/// Commit the transaction of `ctx`, then run the after-commit queue that is ready, like the request runner.
 async fn commit(ctx: &mut Ctx) {
     ctx.db.commit_and_chain().await.unwrap();
     let make = |c: &Ctx, user: &str| karat_http::after_commit::job_ctx(c, user);
@@ -191,16 +195,17 @@ async fn exec(ctx: &mut Ctx, sql: &str, params: &[Value]) {
     karat_db::execute(&mut ctx.db, sql, params).await.unwrap();
 }
 
-/// Kolom uji yang masih ada di `tabKT Customize` (sisa run yang gagal di tengah).
+/// Test columns that still exist in `tabKT Customize` (left by a run that failed midway).
 fn is_test_column(c: &str) -> bool {
     c.starts_with("custom_s16_perm_")
 }
 
-/// Pristine tidak punya Custom DocPerm `Customize Form` (izin hanya DocPerm standar System Manager) dan tidak punya
-/// Property Setter `KT Customize`. Sisa run yang gagal di tengah serta jejak `user_sysmgr` dan `user_limited` atas
-/// keduanya dibuang, kolom uji di-drop (lewat `sql_ddl`), lalu meta dan izin semua proses dimuat ulang.
+/// The pristine state has no Custom DocPerm `Customize Form` (permissions only from the standard System Manager
+/// DocPerm) and no Property Setter `KT Customize`. What is left of a run that failed midway and the traces of
+/// `user_sysmgr` and `user_limited` on both are removed, the test columns are dropped (through `sql_ddl`), then the
+/// meta and permissions of all processes are reloaded.
 async fn cleanup(ctx: &mut Ctx) {
-    // Snapshot transaksi baru: baris yang diubah request A sesudah snapshot lama memberi 1020 bila ditulis.
+    // A new transaction snapshot: a row that request A changed after the old snapshot gives 1020 when it is written.
     ctx.db.rollback_and_chain().await.unwrap();
     let owners = [Value::from(SYSMGR), Value::from(LIMITED)];
     exec(
@@ -219,7 +224,7 @@ async fn cleanup(ctx: &mut Ctx) {
         "DELETE FROM `tabDeleted Document` WHERE (`deleted_doctype` IN ('Custom Field', 'Property Setter') \
          AND `deleted_name` LIKE 'KT Customize-%' OR `deleted_doctype` = 'Custom DocPerm' \
          AND `data` LIKE '%Customize Form%') AND `owner` IN (?, ?)",
-        // `permission_manager.reset` -> `frappe.delete_doc` Custom DocPerm juga menulis Comment `Deleted`.
+        // `permission_manager.reset` -> `frappe.delete_doc` of a Custom DocPerm also writes a `Deleted` Comment.
         "DELETE FROM `tabComment` WHERE `comment_type` = 'Deleted' \
          AND `reference_doctype` IN ('Custom Field', 'Property Setter', 'Custom DocPerm') \
          AND `owner` IN (?, ?)",
@@ -249,7 +254,7 @@ async fn cleanup(ctx: &mut Ctx) {
     commit(ctx).await;
 }
 
-/// Jumlah Property Setter `KT Customize` yang memenuhi `cond` (snapshot baru).
+/// The number of Property Setters of `KT Customize` that satisfy `cond` (new snapshot).
 async fn ps_count(ctx: &mut Ctx, cond: &str, params: &[Value]) -> i64 {
     ctx.db.rollback_and_chain().await.unwrap();
     let mut all = vec![Value::from(DT)];
@@ -269,7 +274,7 @@ async fn ps_count(ctx: &mut Ctx, cond: &str, params: &[Value]) -> i64 {
     }
 }
 
-/// Apakah `tabKT Customize` punya kolom `column` (L1 skema dibuang dulu supaya dibaca dari DB).
+/// Whether `tabKT Customize` has the column `column` (the L1 schema is dropped first so that it is read from the DB).
 async fn has_column(ctx: &mut Ctx, column: &str) -> bool {
     ctx.db.rollback_and_chain().await.unwrap();
     karat_meta::schema::delete_table_columns(ctx, DT);
@@ -280,7 +285,7 @@ async fn has_column(ctx: &mut Ctx, column: &str) -> bool {
         .any(|c| c == column)
 }
 
-/// Tunggu sampai `fetch_to_customize` `user_limited` di B memberi status `want` (≤ [`WAIT_SECS`]).
+/// Wait until `fetch_to_customize` of `user_limited` in B gives status `want` (≤ [`WAIT_SECS`]).
 async fn fetch_eventually(b: &Proc, want: u16, what: &str) -> Json {
     let t0 = Instant::now();
     loop {
@@ -288,20 +293,20 @@ async fn fetch_eventually(b: &Proc, want: u16, what: &str) -> Json {
             run_doc_method(b, LIMITED_TOKEN, "fetch_to_customize", &stub_docs()).await;
         if status == want {
             eprintln!(
-                "latensi izin A -> B ({what}): {} ms",
+                "permission latency A -> B ({what}): {} ms",
                 t0.elapsed().as_millis()
             );
             return body;
         }
         assert!(
             t0.elapsed() < Duration::from_secs(WAIT_SECS),
-            "{what}: B tidak pernah {want} dalam {WAIT_SECS} detik (terakhir {status} {body})"
+            "{what}: B never answered {want} within {WAIT_SECS} seconds (last {status} {body})"
         );
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
 }
 
-/// Dokumen Customize Form minimal untuk method yang hanya membaca `doc_type`.
+/// A minimal Customize Form document for methods that only read `doc_type`.
 fn stub_docs() -> Json {
     json!({"name": "Customize Form", "doctype": "Customize Form", "__unsaved": 1, "doc_type": DT})
 }
@@ -316,9 +321,9 @@ fn assert_permission_error(status: u16, body: &Json, what: &str) {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn customize_form_write_per_langkah() {
+async fn customize_form_write_per_step() {
     let Some(sites) = std::env::var("KARAT_TEST_SITES").ok().map(PathBuf::from) else {
-        eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+        eprintln!("KARAT_TEST_SITES is not set, skipped");
         return;
     };
     let tag = karat_core::random::generate_hash(6).unwrap();
@@ -327,9 +332,9 @@ async fn customize_form_write_per_langkah() {
     let mut ctx = admin_ctx(&a).await;
     cleanup(&mut ctx).await;
 
-    // Keadaan yang membuat upstream menulis: Property Setter label `code`, Property Setter `field_order` (urutan
-    // sekarang, jadi meta tidak berubah), dan kolom yatim (Custom Field dibuat lalu dihapus; `on_trash` tidak men-drop
-    // kolom). Penulis: System Manager.
+    // A state in which upstream writes: a Property Setter for the label of `code`, a `field_order` Property Setter (the
+    // current order, so the meta does not change), and an orphaned column (a Custom Field is created and then deleted;
+    // `on_trash` does not drop the column). Writer: System Manager.
     let (status, fetched) =
         run_doc_method(&a, SYSMGR_TOKEN, "fetch_to_customize", &stub_docs()).await;
     assert_eq!(status, 200, "fetch_to_customize System Manager: {fetched}");
@@ -390,20 +395,23 @@ async fn customize_form_write_per_langkah() {
         &Json::Null,
     )
     .await;
-    assert_eq!(status, 202, "hapus Custom Field: {body}");
-    assert!(has_column(&mut ctx, &orphan).await, "kolom yatim {orphan}");
+    assert_eq!(status, 202, "delete Custom Field: {body}");
+    assert!(
+        has_column(&mut ctx, &orphan).await,
+        "orphan column {orphan}"
+    );
     let field_order = "`property` = 'field_order'";
     assert_eq!(ps_count(&mut ctx, field_order, &[]).await, 1);
     let label_ps = "`field_name` = 'code' AND `property` = 'label' AND `value` = ?";
     let label_arg = [Value::from(ps_label.as_str())];
     assert_eq!(ps_count(&mut ctx, label_ps, &label_arg).await, 1);
 
-    // B menghangatkan meta Customize Form: user_limited tanpa `read` ditolak `run_doc_method`.
+    // B warms up the meta of Customize Form: user_limited without `read` is rejected by `run_doc_method`.
     let (status, body) =
         run_doc_method(&b, LIMITED_TOKEN, "fetch_to_customize", &stub_docs()).await;
-    assert_permission_error(status, &body, "fetch_to_customize sebelum add");
+    assert_permission_error(status, &body, "fetch_to_customize before add");
 
-    // A: System Manager memberi KT User `read` Customize Form (tanpa `write`).
+    // A: the System Manager gives KT User `read` on Customize Form (without `write`).
     let (status, body) = post_form(
         &a,
         &format!("{PM}.add"),
@@ -418,26 +426,27 @@ async fn customize_form_write_per_langkah() {
     assert_eq!(status, 200, "permission_manager.add: {body}");
     let fetched = fetch_eventually(&b, 200, "add read").await;
 
-    // `save_customization` yang mengembalikan label `code` ke nilai DocField: upstream menghapus Property Setter label.
+    // A `save_customization` that sets the label of `code` back to the DocField value: upstream deletes the label
+    // Property Setter.
     let mut doc = fetched["docs"][0].clone();
     let code = doc["fields"]
         .as_array_mut()
         .expect("fields Customize Form")
         .iter_mut()
         .find(|f| f["fieldname"].as_str() == Some("code"))
-        .expect("baris code");
+        .expect("code row");
     assert_eq!(code["label"].as_str(), Some(ps_label.as_str()), "{code}");
     code["label"] = json!(original_label);
     for (p, what) in [
-        (&b, "save_customization di B"),
-        (&a, "save_customization di A"),
+        (&b, "save_customization on B"),
+        (&a, "save_customization on A"),
     ] {
         let (status, body) = run_doc_method(p, LIMITED_TOKEN, "save_customization", &doc).await;
         assert_permission_error(status, &body, what);
         assert_eq!(
             ps_count(&mut ctx, label_ps, &label_arg).await,
             1,
-            "{what}: Property Setter label harus tetap"
+            "{what}: the label Property Setter must stay"
         );
     }
 
@@ -447,20 +456,20 @@ async fn customize_form_write_per_langkah() {
         assert_eq!(
             ps_count(&mut ctx, field_order, &[]).await,
             1,
-            "{method}: Property Setter field_order harus tetap"
+            "{method}: the field_order Property Setter must stay"
         );
         assert_eq!(
             ps_count(&mut ctx, label_ps, &label_arg).await,
             1,
-            "{method}: Property Setter label harus tetap"
+            "{method}: the label Property Setter must stay"
         );
         assert!(
             has_column(&mut ctx, &orphan).await,
-            "{method}: kolom yatim {orphan} harus tetap"
+            "{method}: orphan column {orphan} must stay"
         );
     }
 
-    // A: `permission_manager.reset` membuang Custom DocPerm; B kembali menolak `read`.
+    // A: `permission_manager.reset` removes the Custom DocPerm; B rejects `read` again.
     let (status, body) = post_form(
         &a,
         &format!("{PM}.reset"),

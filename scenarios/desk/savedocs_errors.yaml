@@ -1,5 +1,5 @@
-# savedocs yang gagal (document.md §2.5, §2.8, §2.11): validasi 417 dengan exc_type dan _server_messages
-# persis, dokumen tidak ada 404, error Python 500, GET 403. Tidak ada yang tertulis (rollback). Tahap S8
+# Failing savedocs (document.md §2.5, §2.8, §2.11): 417 validation with the exact exc_type and
+# _server_messages, missing document 404, Python error 500, GET 403. Nothing is written (rollback). Stage S8
 # (FR-DESK-3, FR-DOC-6, FR-DOC-7).
 name: desk/savedocs_errors
 as: Administrator
@@ -8,7 +8,7 @@ headers:
   X-Frappe-CMD: ""
   X-Requested-With: XMLHttpRequest
 steps:
-  - name: title kosong (MandatoryError, nama hash sudah dibuat)
+  - name: empty title (MandatoryError, hash name already created)
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -18,7 +18,7 @@ steps:
         action: Save
     expect_same: [status, headers.content-type, body]
 
-  - name: title spasi saja juga kosong
+  - name: title with only spaces is also empty
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -28,7 +28,7 @@ steps:
         action: Save
     expect_same: [status, body]
 
-  - name: Select di luar opsi (pesan diawali spasi)
+  - name: Select outside the options (message starts with a space)
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -38,7 +38,7 @@ steps:
         action: Save
     expect_same: [status, body]
 
-  - name: Link ke User yang tidak ada
+  - name: Link to a User that does not exist
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -48,7 +48,7 @@ steps:
         action: Save
     expect_same: [status, body]
 
-  - name: Data lebih dari 140 karakter (CharacterLengthExceededError)
+  - name: Data longer than 140 characters (CharacterLengthExceededError)
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -62,7 +62,7 @@ steps:
         action: Save
     expect_same: [status, body]
 
-  - name: Int di atas batas kolom int(11)
+  - name: Int above the limit of an int(11) column
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -72,7 +72,7 @@ steps:
         action: Save
     expect_same: [status, body]
 
-  - name: update dengan modified basi (TimestampMismatchError)
+  - name: update with a stale modified (TimestampMismatchError)
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -82,7 +82,7 @@ steps:
         action: Save
     expect_same: [status, body]
 
-  - name: update tanpa modified juga basi
+  - name: update without modified is also stale
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -92,7 +92,7 @@ steps:
         action: Save
     expect_same: [status, body]
 
-  - name: update tanpa owner (CannotChangeConstantError Created By)
+  - name: update without owner (CannotChangeConstantError Created By)
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -102,7 +102,7 @@ steps:
         action: Save
     expect_same: [status, body]
 
-  - name: update dengan creation berubah (CannotChangeConstantError Created On)
+  - name: update with a changed creation (CannotChangeConstantError Created On)
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -112,7 +112,7 @@ steps:
         action: Save
     expect_same: [status, body]
 
-  - name: update dokumen yang tidak ada (DoesNotExistError 404)
+  - name: update a document that does not exist (DoesNotExistError 404)
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -122,7 +122,7 @@ steps:
         action: Save
     expect_same: [status, body]
 
-  - name: action tidak dikenal (KeyError 500)
+  - name: unknown action (KeyError 500)
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -132,7 +132,7 @@ steps:
         action: Simpan
     expect_same: [status, body]
 
-  - name: __islocal tanpa name (AttributeError 500)
+  - name: __islocal without name (AttributeError 500)
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -142,7 +142,7 @@ steps:
         action: Save
     expect_same: [status, body]
 
-  - name: tanpa doctype (ValueError 500)
+  - name: without doctype (ValueError 500)
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -152,7 +152,7 @@ steps:
         action: Save
     expect_same: [status, body]
 
-  - name: tanpa action (TypeError 500)
+  - name: without action (TypeError 500)
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -161,7 +161,7 @@ steps:
         doc: { doctype: KT Simple, name: new-kt-simple-erract2, __islocal: 1, title: e2e-difftest-err }
     expect_same: [status, body]
 
-  - name: GET ditolak 403
+  - name: GET rejected 403
     request:
       method: GET
       path: /api/method/frappe.desk.form.save.savedocs

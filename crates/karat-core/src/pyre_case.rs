@@ -1,9 +1,9 @@
-// @generated oracle/scripts/gen_redirect_regex_corpus.py case-table: JANGAN disunting tangan.
+// @generated oracle/scripts/gen_redirect_regex_corpus.py case-table: do NOT edit by hand.
 // Python 3.14.8, Unicode 16.0.0 (karat-oracle:v16.63.1, container sandbox).
-// sha256 json [lower, upper] (pasangan cp, nilai): d80209784cb3025577fc81748ae19ba49fa404438f87c0a3141f2726a4315281
+// sha256 json [lower, upper] (pairs cp, value): d80209784cb3025577fc81748ae19ba49fa404438f87c0a3141f2726a4315281
 
-/// Pasangan `_sre.unicode_tolower` yang mengubah huruf: 1460 code point.
-/// `_PyUnicode_ToLowercase`: 187 run (awal, akhir, langkah, delta).
+/// Pairs of `_sre.unicode_tolower` that change the letter: 1460 code points.
+/// `_PyUnicode_ToLowercase`: 187 runs (start, end, step, delta).
 pub(super) const LOWER: &[(u32, u32, u32, i32)] = &[
     (0x41, 0x5A, 1, 32), (0xC0, 0xD6, 1, 32), (0xD8, 0xDE, 1, 32), (0x100, 0x12E, 2, 1), (0x130, 0x130, 0, -199),
     (0x132, 0x136, 2, 1), (0x139, 0x147, 2, 1), (0x14A, 0x176, 2, 1), (0x178, 0x178, 0, -121), (0x179, 0x17D, 2, 1),
@@ -53,8 +53,8 @@ pub(super) const LOWER: &[(u32, u32, u32, i32)] = &[
     (0x16E40, 0x16E5F, 1, 32), (0x1E900, 0x1E921, 1, 34),
 ];
 
-/// Pasangan `_PyUnicode_ToUppercase` (huruf pertama `str.upper()`) yang mengubah huruf: 1552 code point.
-/// `_PyUnicode_ToUppercase`: 261 run (awal, akhir, langkah, delta).
+/// Pairs of `_PyUnicode_ToUppercase` (the first letter of `str.upper()`) that change the letter: 1552 code points.
+/// `_PyUnicode_ToUppercase`: 261 runs (start, end, step, delta).
 pub(super) const UPPER: &[(u32, u32, u32, i32)] = &[
     (0x61, 0x7A, 1, -32), (0xB5, 0xB5, 0, 743), (0xDF, 0xDF, 0, -140), (0xE0, 0xF6, 1, -32), (0xF8, 0xFE, 1, -32),
     (0xFF, 0xFF, 0, 121), (0x101, 0x12F, 2, -1), (0x131, 0x131, 0, -232), (0x133, 0x137, 2, -1),
@@ -124,7 +124,7 @@ pub(super) const UPPER: &[(u32, u32, u32, i32)] = &[
     (0x118C0, 0x118DF, 1, -32), (0x16E60, 0x16E7F, 1, -32), (0x1E922, 0x1E943, 1, -34),
 ];
 
-/// `re._casefix._EXTRA_CASES`: 50 entri.
+/// `re._casefix._EXTRA_CASES`: 50 entries.
 pub(super) const EXTRA_CASES: &[(u32, &[u32])] = &[
     (0x69, &[0x131]),
     (0x73, &[0x17F]),

@@ -1,0 +1,197 @@
+# S-DESK-04 (S13, M6): the full Report controller (`core/doctype/report/report.py`) for Query Report and Script Report:
+# `validate` (module from the reference DocType, `only_for("Script Manager")`, a standard report is rejected outside
+# developer_mode, `validate_default_print_format`), `before_insert` `set_doctype_roles`, the methods
+# `set_doctype_roles`, `set_print_defaults`, `toggle_disable`, `on_trash`, and Version.
+name: write/report/controller
+as: Administrator
+milestone: M6
+isolation: reset
+oracle: oe
+headers:
+  Accept: application/json
+vars:
+  r: "e2e-${uniq}-ct"
+  sys: "token ktsysmgrkey0001:ktsysmgrsec0001"
+  lim: "token ktlimitedkey001:ktlimitedsec001"
+steps:
+  - name: insert without role, module, and is_standard
+    request:
+      method: POST
+      path: /api/resource/Report
+      json: { report_name: "${r}", ref_doctype: KT Simple, report_type: Query Report, query: "select 1 as a" }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabReport, where: "name = '${r}'" }
+      - { table: tabHas Role, where: "parent = '${r}'" }
+  - name: insert reference DocType does not exist
+    request:
+      method: POST
+      path: /api/resource/Report
+      json: { report_name: "${r}-x", ref_doctype: Tidak Ada, report_type: Query Report, is_standard: "No" }
+    expect_same: [status, error_shape, body]
+  - name: insert without a reference DocType
+    request:
+      method: POST
+      path: /api/resource/Report
+      json: { report_name: "${r}-x", report_type: Query Report, is_standard: "No" }
+    expect_same: [status, error_shape, body]
+  - name: insert with a table reference DocType (roles stay empty)
+    request:
+      method: POST
+      path: /api/resource/Report
+      json: { report_name: "${r}-tabel", ref_doctype: KT Child, report_type: Query Report, is_standard: "No", query: "select 1 as a" }
+    expect_same: [status, body]
+  - name: insert standard report outside developer_mode
+    request:
+      method: POST
+      path: /api/resource/Report
+      json: { report_name: "${r}-x", ref_doctype: KT Simple, report_type: Query Report, is_standard: "Yes", query: "select 1" }
+    expect_same: [status, error_shape, body]
+  - name: System Manager without Script Manager
+    request:
+      method: POST
+      path: /api/resource/Report
+      headers: { Authorization: "${sys}", Cookie: "" }
+      json: { report_name: "${r}-x", ref_doctype: KT Simple, report_type: Query Report, is_standard: "No", query: "select 1" }
+    expect_same: [status, error_shape, body]
+  - name: System Manager changes an existing query report
+    request:
+      method: PUT
+      path: "/api/resource/Report/${r}"
+      headers: { Authorization: "${sys}", Cookie: "" }
+      json: { query: "select 2 as a" }
+    expect_same: [status, error_shape, body]
+  - name: System Manager standard report
+    request:
+      method: POST
+      path: /api/resource/Report
+      headers: { Authorization: "${sys}", Cookie: "" }
+      json: { report_name: "${r}-x", ref_doctype: KT Simple, report_type: Report Builder, is_standard: "Yes" }
+    expect_same: [status, error_shape, body]
+  - name: KT User may not create a report
+    request:
+      method: POST
+      path: /api/resource/Report
+      headers: { Authorization: "${lim}", Cookie: "" }
+      json: { report_name: "${r}-x", ref_doctype: KT Simple, report_type: Query Report, is_standard: "No", query: "select 1" }
+    expect_same: [status, error_shape, body]
+  - name: standard Report Builder becomes non-standard
+    request: { method: PUT, path: /api/resource/Report/ToDo, json: { is_standard: "No" } }
+    expect_same: [status, error_shape, body]
+  - name: change a standard report
+    request: { method: PUT, path: /api/resource/Report/ToDo, json: { add_total_row: 1 } }
+    expect_same: [status, error_shape, body]
+  - name: change the query (Version)
+    request: { method: PUT, path: "/api/resource/Report/${r}", json: { query: "select 3 as a", letter_head: "" } }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabVersion, where: "ref_doctype = 'Report' and docname = '${r}'", columns: [owner, data] }
+  - name: toggle_disable by System Manager
+    request:
+      method: POST
+      path: /api/method/run_doc_method
+      headers: { Authorization: "${sys}", Cookie: "" }
+      form: { dt: Report, dn: "${r}", method: toggle_disable, args: '{"disable": 1}' }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabReport, where: "name = '${r}'", columns: [name, disabled, modified, modified_by] }
+  - name: toggle_disable argument is not a bool
+    request:
+      method: POST
+      path: /api/method/run_doc_method
+      form: { dt: Report, dn: "${r}", method: toggle_disable, args: '{"disable": "mungkin"}' }
+    expect_same: [status, error_shape, body]
+  - name: toggle_disable without arguments
+    request:
+      method: POST
+      path: /api/method/run_doc_method
+      form: { dt: Report, dn: "${r}", method: toggle_disable }
+    expect_same: [status, error_shape, body]
+  - name: toggle_disable by KT User (read only)
+    request:
+      method: POST
+      path: /api/method/run_doc_method
+      headers: { Authorization: "${lim}", Cookie: "" }
+      form: { dt: Report, dn: "${r}", method: toggle_disable, args: '{"disable": 0}' }
+    expect_same: [status, error_shape, body]
+  - name: toggle_disable turns it on again via docs (Desk)
+    request:
+      method: POST
+      path: "/api/resource/Report/${r}?run_method=toggle_disable"
+      form: { disable: 0 }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabReport, where: "name = '${r}'", columns: [name, disabled] }
+  - name: set_print_defaults Print Format does not exist
+    request:
+      method: POST
+      path: /api/method/run_doc_method
+      form: { dt: Report, dn: "${r}", method: set_print_defaults, args: '{"print_format": "Tidak Ada"}' }
+    expect_same: [status, error_shape, body]
+  - name: set_print_defaults empty
+    request:
+      method: POST
+      path: /api/method/run_doc_method
+      form: { dt: Report, dn: "${r}", method: set_print_defaults, args: '{"print_format": ""}' }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabReport, where: "name = '${r}'", columns: [name, default_print_format, modified_by] }
+  - name: set_print_defaults by KT User
+    request:
+      method: POST
+      path: /api/method/run_doc_method
+      headers: { Authorization: "${lim}", Cookie: "" }
+      form: { dt: Report, dn: "${r}", method: set_print_defaults, args: '{"print_format": null}' }
+    expect_same: [status, error_shape, body]
+  - name: set_doctype_roles on a report with roles (unchanged)
+    request:
+      method: POST
+      path: /api/method/run_doc_method
+      form: { dt: Report, dn: "${r}", method: set_doctype_roles }
+    expect_same: [status, body]
+  - name: class method that is not whitelisted
+    request:
+      method: POST
+      path: /api/method/run_doc_method
+      form: { dt: Report, dn: "${r}", method: execute_script, args: '{"filters": {}}' }
+    expect_same: [status, error_shape, body]
+  - name: Document method overridden by the class (clear_cache)
+    request:
+      method: POST
+      path: /api/method/run_doc_method
+      form: { dt: Report, dn: "${r}", method: clear_cache }
+    expect_same: [status, error_shape, body]
+  - name: class method that is not whitelisted via REST
+    request:
+      method: POST
+      path: "/api/resource/Report/${r}?run_method=execute_query_report"
+      form: { filters: "{}" }
+    expect_same: [status, error_shape, body]
+  - name: class hook (on_trash)
+    request:
+      method: POST
+      path: /api/method/run_doc_method
+      headers: { Authorization: "${lim}", Cookie: "" }
+      form: { dt: Report, dn: "${r}", method: on_trash }
+    expect_same: [status, error_shape, body]
+  - name: method does not exist
+    request:
+      method: POST
+      path: /api/method/run_doc_method
+      form: { dt: Report, dn: "${r}", method: tidak_ada }
+    expect_same: [status, error_shape, body]
+  - name: method does not exist via REST
+    request: { method: POST, path: "/api/resource/Report/${r}?run_method=tidak_ada" }
+    expect_same: [status, error_shape, body]
+  - name: report still exists and is unchanged
+    request: { method: GET, path: "/api/resource/Report/${r}" }
+    expect_same: [status, body]
+  - name: delete standard report rejected
+    request: { method: DELETE, path: /api/resource/Report/ToDo }
+    expect_same: [status, error_shape, body]
+  - name: delete the created report
+    request: { method: DELETE, path: "/api/resource/Report/${r}" }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabReport, where: "name like '${r}%'", settle: 5000 }
+      - { table: tabHas Role, where: "parent like '${r}%'", settle: 5000 }

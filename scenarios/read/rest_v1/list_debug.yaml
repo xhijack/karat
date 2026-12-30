@@ -1,19 +1,19 @@
-# debug dan argumen lain /api/resource: debug=1 mengisi _debug_messages (teks SQL Karat, DEV-19), distinct dan key
-# asing dibuang get_newargs, doctype di query string = got multiple values (500).
+# debug and other arguments of /api/resource: debug=1 fills _debug_messages (Karat's SQL text, DEV-19), distinct and
+# unknown keys are dropped by get_newargs, doctype in the query string = got multiple values (500).
 name: read/rest_v1/list_debug
 as: Administrator
 milestone: M2
 headers:
   Accept: application/json
 steps:
-  - name: debug=1 teks SQL
+  - name: debug=1 SQL text
     request:
       method: GET
       path: /api/resource/KT%20Simple
       query: { fields: '["name"]', filters: '[["name","=","kt-m2-001"]]', debug: "1" }
     expect_same: [status, body.data, body.$keys, body._debug_messages.$len]
 
-  - name: debug=1 isi SQL
+  - name: debug=1 SQL content
     request:
       method: GET
       path: /api/resource/KT%20Simple
@@ -21,28 +21,28 @@ steps:
     expect_same: [body]
     deviation: DEV-19
 
-  - name: debug=0 tanpa _debug_messages
+  - name: debug=0 without _debug_messages
     request:
       method: GET
       path: /api/resource/KT%20Simple
       query: { fields: '["name"]', filters: '[["name","=","kt-m2-001"]]', debug: "0" }
     expect_same: [status, raw]
 
-  - name: distinct dan key asing dibuang
+  - name: distinct and foreign keys dropped
     request:
       method: GET
       path: /api/resource/KT%20Simple
       query: { fields: '["status"]', filters: '[["name","like","kt-m2-00%"]]', order_by: name asc, distinct: "1", nope: x, _: "123" }
     expect_same: [status, raw]
 
-  - name: doctype di query string
+  - name: doctype in the query string
     request:
       method: GET
       path: /api/resource/KT%20Simple
       query: { doctype: KT Simple, limit: "1" }
     expect_same: [status, body, raw]
 
-  - name: cmd menang atas rute resource
+  - name: cmd wins over the resource route
     request:
       method: GET
       path: /api/resource/KT%20Simple

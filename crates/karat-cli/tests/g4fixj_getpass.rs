@@ -1,18 +1,20 @@
-//! G4C-4 (K-M5-76, lajur G4-fix-j): prompt sandi CLI tanpa terminal pengendali jatuh ke stdin seperti
-//! `getpass.unix_getpass` Python (`/dev/tty` gagal, stdin bukan terminal -> `fallback_getpass`: `GetPassWarning`,
-//! "Warning: Password input may be echoed.", prompt ke stderr, satu baris stdin; stdin habis -> `EOFError`), dipakai
-//! upstream `frappe/commands/site.py:set_user_password` dan `frappe/database/mariadb/setup_db.py:get_root_connection`.
-//! Sebelum G4-fix-j Karat (`rpassword::prompt_password`) gagal dengan "/dev/tty: No such device or address".
+//! G4C-4 (K-M5-76, lane G4-fix-j): the CLI password prompt without a controlling terminal falls back to stdin like
+//! Python's `getpass.unix_getpass` (`/dev/tty` fails, stdin is not a terminal -> `fallback_getpass`: `GetPassWarning`,
+//! "Warning: Password input may be echoed.", prompt to stderr, one line of stdin; stdin exhausted -> `EOFError`), used
+//! by upstream `frappe/commands/site.py:set_user_password` and
+//! `frappe/database/mariadb/setup_db.py:get_root_connection`. Before G4-fix-j Karat (`rpassword::prompt_password`)
+//! failed with "/dev/tty: No such device or address".
 //!
-//! Biner `karat` dijalankan di sesi baru tanpa terminal pengendali (`setsid -w`), tanpa DB: `set-admin-password`
-//! dengan stdin kosong berhenti di `EOFError` sebelum koneksi DB; `drop-site --no-backup` dengan sandi root lewat pipa
-//! membaca sandi lalu gagal menyambung ke port tertutup (klien `mariadb`, tanpa tulisan apa pun).
+//! The `karat` binary runs in a new session without a controlling terminal (`setsid -w`), without a DB:
+//! `set-admin-password` with an empty stdin stops at `EOFError` before the DB connection; `drop-site --no-backup` with
+//! the root password through a pipe reads the password and then fails to connect to a closed port (the `mariadb`
+//! client, without writing anything).
 //!
 //! ```sh
 //! cargo test -p karat-cli --test g4fixj_getpass
 //! ```
 //!
-//! Dilewati bila `setsid` tidak ada.
+//! Skipped if `setsid` does not exist.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -24,7 +26,7 @@ fn workspace() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
-/// Direktori kerja sementara di bawah `target/` (bukan disk root), dihapus saat drop.
+/// A temporary working directory below `target/` (not the root disk), deleted on drop.
 struct Work(PathBuf);
 
 impl Drop for Work {
@@ -38,7 +40,7 @@ struct Out {
     stderr: String,
 }
 
-/// `setsid -w karat --sites <sites> [--apps var/apps] <args>` dengan `stdin` disalurkan lewat pipa.
+/// `setsid -w karat --sites <sites> [--apps var/apps] <args>` with `stdin` fed through a pipe.
 fn karat_setsid(sites: &Path, args: &[&str], stdin: &str) -> Out {
     let mut cmd = Command::new("setsid");
     cmd.arg("-w")
@@ -77,9 +79,9 @@ fn have(bin: &str) -> bool {
 }
 
 #[test]
-fn prompt_sandi_jatuh_ke_stdin() {
+fn password_prompt_falls_back_to_stdin() {
     if !have("setsid") {
-        eprintln!("dilewati: setsid tidak ada");
+        eprintln!("skipped: setsid not found");
         return;
     }
     let w = Work(
@@ -91,7 +93,7 @@ fn prompt_sandi_jatuh_ke_stdin() {
     let sites = w.0.join("sites");
     let site = "g4fixj.localhost";
     std::fs::create_dir_all(sites.join(site)).unwrap();
-    // Port 9 tertutup: koneksi apa pun gagal seketika, tidak ada DB yang tersentuh.
+    // Port 9 is closed: any connection fails immediately, no DB is touched.
     std::fs::write(
         sites.join(site).join("site_config.json"),
         "{\n \"db_host\": \"127.0.0.1\",\n \"db_name\": \"_g4fixj_tidak_ada\",\n \"db_password\": \"x\",\n \
@@ -110,13 +112,13 @@ fn prompt_sandi_jatuh_ke_stdin() {
         );
     };
 
-    // stdin habis: EOFError (exit 1) sesudah prompt, sebelum DB.
+    // stdin exhausted: EOFError (exit 1) after the prompt, before the DB.
     let o = karat_setsid(&sites, &["--site", site, "set-admin-password"], "");
     warned(&o, "Administrator's password for g4fixj.localhost: ");
     assert_eq!(o.code, 1, "{}", o.stderr);
     assert!(o.stderr.contains("EOFError"), "{}", o.stderr);
 
-    // Sandi root lewat pipa dibaca, lalu klien `mariadb` gagal menyambung (bukan galat `/dev/tty`).
+    // The root password from the pipe is read, then the `mariadb` client fails to connect (not a `/dev/tty` error).
     if have("mariadb") || have("mysql") {
         let o = karat_setsid(&sites, &["drop-site", site, "--no-backup"], "rahasia\n");
         warned(&o, "MySQL root password: ");

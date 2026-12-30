@@ -1,17 +1,17 @@
-//! Resolusi path method yang tidak terdaftar di registry, untuk meniru jawaban oracle (FR-API-4).
+//! Resolution of method paths that are not in the registry, to match the oracle's answers (FR-API-4).
 //!
-//! Upstream `handler.py:execute_cmd` memanggil `frappe.get_attr(cmd)` (import modul Python) dan membungkus
-//! exception apa pun menjadi `Failed to get method for command {cmd} with {str(e)}` (417). Karat tidak punya
-//! modul Python, jadi struktur modul dibaca dari source app di `KARAT_APPS` (D-3) dengan pemindaian teks
-//! tingkat atas: `def`, dekorator `whitelist(`, `class`, assignment, dan import.
+//! Upstream `handler.py:execute_cmd` calls `frappe.get_attr(cmd)` (imports a Python module) and wraps
+//! any exception as `Failed to get method for command {cmd} with {str(e)}` (417). Karat has no
+//! Python modules, so the module structure is read from the app source in `KARAT_APPS` (D-3) by scanning the top level
+//! text: `def`, `whitelist(` decorators, `class`, assignments, and imports.
 //!
-//! STUB S-HTTP-02: pemindaian ini heuristik. Nama hasil import, kelas, variabel, submodul, dan modul dengan
-//! `import *` dijawab D-4 (501), bukan meniru Python.
+//! STUB S-HTTP-02: this scan is a heuristic. Imported names, classes, variables, submodules, and modules with
+//! `import *` are answered with D-4 (501), they do not mimic Python.
 
 use crate::registry::MethodSet;
 use karat_core::AppFiles;
 
-/// Argumen `@frappe.whitelist(...)` yang dibaca dari teks dekorator.
+/// The `@frappe.whitelist(...)` arguments read from the decorator text.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Whitelist {
     pub allow_guest: bool,
@@ -20,7 +20,7 @@ pub struct Whitelist {
 }
 
 impl Whitelist {
-    /// Parse teks dekorator: `allow_guest=True`, `xss_safe=True`, `methods=["POST"]` atau `methods="POST"`.
+    /// Parse decorator text: `allow_guest=True`, `xss_safe=True`, `methods=["POST"]` or `methods="POST"`.
     fn parse(decorator: &str) -> Whitelist {
         let compact: String = decorator.chars().filter(|c| !c.is_whitespace()).collect();
         let methods = compact
@@ -48,7 +48,7 @@ impl Whitelist {
     }
 }
 
-/// Hasil `importlib.import_module(module)` lalu `getattr(module, attr)`.
+/// The result of `importlib.import_module(module)`, then `getattr(module, attr)`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Lookup {
     /// `ModuleNotFoundError`: `No module named 'x'` (+ `; 'p' is not a package`).
@@ -60,15 +60,15 @@ pub enum Lookup {
     EmptyModuleName,
     /// `AttributeError: module 'm' has no attribute 'a'`.
     NoAttribute { module: String, attr: String },
-    /// `def attr(...)` tingkat atas di modul itu sendiri; `Some` bila didekorasi `whitelist(...)`.
+    /// A top level `def attr(...)` in the module itself; `Some` if it is decorated with `whitelist(...)`.
     Function { whitelist: Option<Whitelist> },
-    /// Ada, tetapi bukan fungsi yang didefinisikan di modul itu (import, kelas, variabel, submodul), atau
-    /// tidak bisa dipastikan (`import *`).
+    /// Exists, but is not a function defined in that module (import, class, variable, submodule), or
+    /// cannot be determined (`import *`).
     Other,
 }
 
 impl Lookup {
-    /// `str(e)` untuk pesan `Failed to get method for command ... with {str(e)}`.
+    /// The `str(e)` for the message `Failed to get method for command ... with {str(e)}`.
     pub fn error_text(&self) -> Option<String> {
         match self {
             Lookup::NoModule {
@@ -91,13 +91,13 @@ impl Lookup {
 }
 
 enum Found {
-    /// Paket (direktori). `source` = `__init__.py` bila ada.
+    /// A package (directory). `source` = `__init__.py` if it exists.
     Package { rel: String, source: Option<String> },
-    /// Modul file `.py`.
-    Module { source: String },
+    /// A `.py` file module. `None` = exists upstream, its content is not in the embedded package (K-M6-11).
+    Module { source: Option<String> },
 }
 
-/// `getattr(importlib.import_module(module), attr)` di atas source app.
+/// `getattr(importlib.import_module(module), attr)` on the app source.
 pub fn lookup(apps: &AppFiles, module: &str, attr: &str) -> Lookup {
     if module.is_empty() {
         return Lookup::EmptyModuleName;
@@ -137,7 +137,15 @@ pub fn lookup(apps: &AppFiles, module: &str, attr: &str) -> Lookup {
                 rel: dir_rel,
             };
         } else if let Ok(Some(src)) = apps.read_to_string(top, &format!("{dir_rel}.py")) {
-            found = Found::Module { source: src };
+            found = Found::Module { source: Some(src) };
+        } else if apps.excluded(top, &format!("{dir_rel}.py")) {
+            found = Found::Module { source: None };
+        } else if is_rust_app(apps, top) && apps.exists(top, &format!("{dir_rel}.json")) {
+            // A DocType module of a Rust app: `bench new-doctype` always writes `<name>.py` next to `<name>.json`. Its
+            // functions are in the registry, so here the module is empty.
+            found = Found::Module {
+                source: Some(String::new()),
+            };
         } else {
             return Lookup::NoModule {
                 name,
@@ -148,12 +156,15 @@ pub fn lookup(apps: &AppFiles, module: &str, attr: &str) -> Lookup {
     let source = match &found {
         Found::Package { rel, source } => {
             let sub = join_rel(rel, attr);
-            if apps.is_dir(top, &sub) || apps.exists(top, &format!("{sub}.py")) {
+            let file = format!("{sub}.py");
+            if apps.is_dir(top, &sub) || apps.exists(top, &file) || apps.excluded(top, &file) {
                 return Lookup::Other;
             }
             source.as_deref().unwrap_or("")
         }
-        Found::Module { source } => source.as_str(),
+        // STUB S-HTTP-02: an attribute of a module whose content is unknown cannot be determined.
+        Found::Module { source: None } => return Lookup::Other,
+        Found::Module { source: Some(src) } => src.as_str(),
     };
     match scan_attr(source, attr) {
         Some(found) => found,
@@ -163,6 +174,11 @@ pub fn lookup(apps: &AppFiles, module: &str, attr: &str) -> Lookup {
             attr: attr.to_owned(),
         },
     }
+}
+
+/// A Python app always has `<app>/__init__.py`; the tree of a Rust app only contains data files.
+fn is_rust_app(apps: &AppFiles, app: &str) -> bool {
+    !apps.exists(app, "__init__.py") && !apps.excluded(app, "__init__.py")
 }
 
 fn join_rel(base: &str, part: &str) -> String {
@@ -177,7 +193,7 @@ fn is_ident_char(c: char) -> bool {
     c.is_alphanumeric() || c == '_'
 }
 
-/// `line` dimulai dengan identifier `name` (utuh).
+/// `line` starts with the (whole) identifier `name`.
 fn starts_with_ident<'a>(line: &'a str, name: &str) -> Option<&'a str> {
     let rest = line.strip_prefix(name)?;
     if rest.starts_with(is_ident_char) {
@@ -193,7 +209,7 @@ fn has_star_import(source: &str) -> bool {
         .any(|l| l.starts_with("from ") && l.trim_end().ends_with("import *"))
 }
 
-/// Definisi terakhir `attr` di tingkat atas modul (Python: definisi belakangan menimpa).
+/// The last definition of `attr` at the top level of the module (Python: later definitions override).
 fn scan_attr(source: &str, attr: &str) -> Option<Lookup> {
     let lines: Vec<&str> = source.lines().collect();
     let mut result = None;
@@ -238,7 +254,7 @@ fn scan_attr(source: &str, attr: &str) -> Option<Lookup> {
     result
 }
 
-/// Gabungkan statement import yang berlanjut lewat `(`...`)` atau `\`.
+/// Join import statements that continue through `(`...`)` or `\`.
 fn collect_statement(lines: &[&str], start: usize) -> (String, usize) {
     let mut stmt = String::new();
     let mut depth: i32 = 0;
@@ -257,7 +273,7 @@ fn collect_statement(lines: &[&str], start: usize) -> (String, usize) {
     (stmt, i - start)
 }
 
-/// Statement import mengikat nama `attr` di modul.
+/// An import statement binds the name `attr` in the module.
 fn import_binds(stmt: &str, attr: &str) -> bool {
     let stmt = stmt.replace(['(', ')'], " ");
     let stmt = stmt.trim();
@@ -275,15 +291,15 @@ fn import_binds(stmt: &str, attr: &str) -> bool {
         let item = item.trim();
         let bound = match item.split_once(" as ") {
             Some((_, alias)) => alias.trim(),
-            // `import a.b` mengikat `a`.
+            // `import a.b` binds `a`.
             None => item.split('.').next().unwrap_or(item),
         };
         bound == attr
     })
 }
 
-/// Teks dekorator `whitelist(...)` di blok dekorator tepat di atas `def` (baris diawali `@`, lanjutan
-/// berindentasi, atau penutup `)`).
+/// The text of the `whitelist(...)` decorator in the decorator block right above the `def` (lines that start with `@`,
+/// indented continuation lines, or a closing `)`).
 fn decorated_whitelist(lines: &[&str], def_line: usize) -> Option<String> {
     let mut start = def_line;
     while start > 0 {
@@ -302,7 +318,7 @@ fn decorated_whitelist(lines: &[&str], def_line: usize) -> Option<String> {
         .strip_prefix("whitelist")
         .filter(|r| r.starts_with('('))
     else {
-        // `@frappe.whitelist` tanpa kurung tidak dipakai upstream; anggap default.
+        // `@frappe.whitelist` without brackets is not used upstream; assume the defaults.
         return Some(String::new());
     };
     let mut depth = 0;
@@ -351,8 +367,36 @@ mod tests {
         (root.clone(), AppFiles::new(root))
     }
 
+    /// A Rust app has no `__init__.py`; its DocType modules are known from `<name>.json` (G1A-2).
     #[test]
-    fn modul_dan_atribut() {
+    fn rust_app_doctype_modules() {
+        let root = std::env::temp_dir().join(format!("karat-pymod-rust-{}", std::process::id()));
+        for (app, init) in [("app_rust", false), ("app_python", true)] {
+            let doctype = root.join(app).join(app).join("inti/doctype/tiket");
+            std::fs::create_dir_all(&doctype).unwrap();
+            std::fs::write(doctype.join("tiket.json"), "{}").unwrap();
+            if init {
+                std::fs::write(root.join(app).join(app).join("__init__.py"), "").unwrap();
+            }
+        }
+        let apps = AppFiles::new(root);
+        let text = |module: &str| lookup(&apps, module, "hitung").error_text().unwrap();
+        assert_eq!(
+            text("app_rust.inti.doctype.tiket.tiket"),
+            "module 'app_rust.inti.doctype.tiket.tiket' has no attribute 'hitung'"
+        );
+        assert_eq!(
+            text("app_rust.inti.doctype.tiket.lain"),
+            "No module named 'app_rust.inti.doctype.tiket.lain'"
+        );
+        assert_eq!(
+            text("app_python.inti.doctype.tiket.tiket"),
+            "No module named 'app_python.inti.doctype.tiket.tiket'"
+        );
+    }
+
+    #[test]
+    fn module_and_attribute() {
         let (_root, apps) = fixture();
         assert_eq!(
             lookup(&apps, "frappe.nope", "x").error_text().unwrap(),

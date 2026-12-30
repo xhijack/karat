@@ -1,15 +1,18 @@
-# Controller Error Log `Ported` (M5 S9, M5-D16 a, FR-JOB-2; `core/doctype/error_log/error_log.py:ErrorLog`):
-# - `onload`: `if not self.seen and not frappe.flags.read_only: self.db_set("seen", 1, update_modified=0);
-#   frappe.db.commit()`. `getdoc` (GET) mengembalikan `seen` 1 dan `modified` tetap, baris DB ikut berubah walau
-#   request GET (commit di tengah request; tabel MyISAM). Indikator daftar `error_log_list.js` (`seen` -> Seen/Not
-#   Seen) membaca kolom ini.
-# - `validate`: `method` dan `error` di-`str()`; `method` > 140 karakter dipindah ke awal `error` lalu dipotong.
-# - `get_fingerprint_stats` dengan fingerprint eksplisit (panel statistik dan "Show Similar Errors" di form): dua
-#   baris ber-fingerprint sama -> `count` 2, `first_seen`/`last_seen`, linimasa per hari.
-# Error Log dibuat lewat REST oleh Administrator (System Manager: create/read/write/delete, `in_create` tidak menahan
-# REST), nama hash ditangkap, lalu dihapus. Deleted Document hasil hapus tidak bisa dihapus lewat Karat (DocType
-# `Internal`, hanya insert internal) sehingga tertinggal di kedua sisi dan dibandingkan di db_check; skenario `write/`
-# hanya berjalan di OE atau jendela gerbang (dipulihkan di akhir jendela).
+# Error Log controller `Ported` (M5 S9, M5-D16 a, FR-JOB-2; `core/doctype/error_log/error_log.py:ErrorLog`):
+# - `onload`:
+#   `if not self.seen and not frappe.flags.read_only: self.db_set("seen", 1, update_modified=0); frappe.db.commit()`.
+#   `getdoc` (GET) returns `seen` 1 and an unchanged `modified`, the DB row changes too although it is a GET request
+#   (commit in the middle of the request; MyISAM table). The list indicator in `error_log_list.js` (`seen` -> Seen/Not
+#   Seen) reads this column.
+# - `validate`: `method` and `error` go through `str()`; a `method` > 140 characters is moved to the start of `error`
+#   and then cut.
+# - `get_fingerprint_stats` with an explicit fingerprint (the statistics panel and "Show Similar Errors" in the form):
+#   two rows with the same fingerprint -> `count` 2, `first_seen`/`last_seen`, a timeline per day.
+# The Error Logs are created through REST by Administrator (System Manager: create/read/write/delete, `in_create` does
+# not hold back REST), their hash names are captured, then they are deleted. The Deleted Documents of the delete cannot
+# be deleted through Karat (DocType `Internal`, only internal insert), so they stay behind on both sides and are
+# compared in the db_check; `write/` scenarios run only on the OE or in the gate window (restored at the end of the
+# window).
 name: write/jobs/error_log_seen
 as: Administrator
 milestone: M5
@@ -18,7 +21,7 @@ headers:
 vars:
   t: "e2e-${uniq}-els"
 steps:
-  - name: insert Error Log pertama (seen 0)
+  - name: insert first Error Log (seen 0)
     request:
       method: POST
       path: /api/resource/Error Log
@@ -26,7 +29,7 @@ steps:
     expect_same: [status, body]
     capture: { a: body.data.name }
 
-  - name: insert Error Log kedua dengan method > 140 karakter (validate memindahkan ke error)
+  - name: insert second Error Log with method > 140 characters (validate moves it to error)
     request:
       method: POST
       path: /api/resource/Error Log
@@ -39,7 +42,7 @@ steps:
     db_check:
       - { table: tabError Log, where: "name in ('${a}', '${b}')", columns: [name, method, error, seen, reference_doctype, reference_name, fingerprint, owner] }
 
-  - name: getdoc pertama (onload menandai seen 1 tanpa mengubah modified, commit di GET)
+  - name: first getdoc (onload sets seen 1 without changing modified, commit in GET)
     request:
       method: GET
       path: /api/method/frappe.desk.form.load.getdoc
@@ -48,14 +51,14 @@ steps:
     db_check:
       - { table: tabError Log, where: "name = '${a}'", columns: [name, seen, modified, modified_by] }
 
-  - name: getdoc kedua (sudah seen, tanpa tulis)
+  - name: second getdoc (already seen, no write)
     request:
       method: GET
       path: /api/method/frappe.desk.form.load.getdoc
       query: { doctype: Error Log, name: "${a}" }
     expect_same: [status, body.docs]
 
-  - name: daftar Error Log fingerprint ini (Show Similar Errors, indikator seen)
+  - name: Error Log list of this fingerprint (Show Similar Errors, seen indicator)
     request:
       method: GET
       path: /api/method/frappe.desk.reportview.get
@@ -66,25 +69,25 @@ steps:
         order_by: "`tabError Log`.`creation` asc"
     expect_same: [status, body]
 
-  - name: statistik fingerprint (count 2, first_seen, last_seen, linimasa hari ini)
+  - name: fingerprint statistics (count 2, first_seen, last_seen, timeline of today)
     request:
       method: GET
       path: /api/method/frappe.core.doctype.error_log.error_log.get_fingerprint_stats
       query: { fingerprint: "${t}-fp" }
     expect_same: [status, body, headers.cache-control]
 
-  - name: user_limited tidak bisa membaca Error Log
+  - name: user_limited cannot read Error Log
     request:
       method: GET
       path: "/api/resource/Error Log/${a}"
       headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "" }
     expect_same: [status, body.exc_type]
 
-  - name: hapus Error Log pertama
+  - name: delete the first Error Log
     request: { method: DELETE, path: "/api/resource/Error Log/${a}" }
     expect_same: [status, body]
 
-  - name: hapus Error Log kedua
+  - name: delete the second Error Log
     request: { method: DELETE, path: "/api/resource/Error Log/${b}" }
     expect_same: [status, body]
     db_check:

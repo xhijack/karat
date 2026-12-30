@@ -1,0 +1,31 @@
+# M6 harness (stage S3, K-M6-13): the `seed:` rows are planted in the DB of both sides after the reset and before the
+# caches are emptied, so the FIRST request of the scenario already reads them. Upstream keeps the script map in
+# `frappe.client_cache` (memory of the gunicorn worker process, `server_script_utils.py: get_server_script_map`) and
+# `handler.py: execute_cmd` reads it on every `cmd`; `write/harness/m6_seed_after` fills that map without this script,
+# so `--repeat 2` and up proves that a stale map is really dropped. Guest: no setup login, which also goes through
+# `execute_cmd` and would come before the first step. `server_script_enabled` is off on the OE, so a script that IS READ
+# is answered with `ServerScriptNotEnabled`, not run.
+name: write/harness/m6_seed
+milestone: M6
+isolation: reset
+oracle: oe
+seed:
+  - table: tabServer Script
+    values:
+      name: kt6-seed-api
+      creation: "2026-12-22 08:00:00.000000"
+      modified: "2026-12-22 08:00:00.000000"
+      modified_by: Administrator
+      owner: Administrator
+      script_type: API
+      api_method: kt6_seed_api
+      allow_guest: 1
+      script: "frappe.response['message'] = 'kt6'"
+steps:
+  - name: the planted script is seen by the first request
+    request: { method: GET, path: /api/method/kt6_seed_api }
+    expect_same: [status, body.exc_type]
+    capture:
+      exc: { path: body.exc_type, regex: "^ServerScriptNotEnabled$" }
+    db_check:
+      - { table: tabServer Script, where: "name = 'kt6-seed-api'" }

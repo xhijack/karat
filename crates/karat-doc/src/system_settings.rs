@@ -1,19 +1,20 @@
-//! Controller System Settings `Ported` (M5 S9, bagian M5 S-DOC-12, gaps G4):
+//! `Ported` System Settings controller (M5 S9, the M5 part of S-DOC-12, gaps G4):
 //! `frappe/core/doctype/system_settings/system_settings.py:SystemSettings`.
 //!
-//! - `validate`: kebijakan password (`minimum_password_score`), format `session_expiry` `hh:mm`, 2FA (mematikan:
-//!   kedua bypass 0; menyalakan: `toggle_two_factor_auth` D-4 STUB S-HTTP-24, 2FA M7), `force_user_to_reset_password`
-//!   (penanda untuk `on_update`), `validate_user_pass_login` (Social Login Key/LDAP/`login_with_email_link`),
-//!   `validate_backup_limit`, `validate_file_extensions`, `validate_otp_sms_template`, `link_field_results_limit`
-//!   (10 bila kosong, maksimal 50 + pesan), `validate_snapshot_reports` (mematikan DuckDB Sync nyata; menyalakan D-4
+//! - `validate`: password policy (`minimum_password_score`), the `session_expiry` format `hh:mm`, 2FA (turning it off:
+//!   both bypasses 0; turning it on: `toggle_two_factor_auth` D-4 STUB S-HTTP-24, 2FA is M7),
+//!   `force_user_to_reset_password` (marker for `on_update`), `validate_user_pass_login` (Social Login
+//!   Key/LDAP/`login_with_email_link`), `validate_backup_limit`, `validate_file_extensions`,
+//!   `validate_otp_sms_template`, `link_field_results_limit` (10 when empty, at most 50 + a message),
+//!   `validate_snapshot_reports` (turning DuckDB Sync off is real; turning it on is D-4
 //!   STUB S-HTTP-24), `validate_submission_queue_timeout`.
-//! - `on_update`: `set_defaults` (setiap field bernilai yang berubah -> `frappe.db.set_default(field, value)` di
-//!   `__default`, lalu `set_default_language(language)`), `clear_system_settings_cache`, dan
+//! - `on_update`: `set_defaults` (every changed field with a value -> `frappe.db.set_default(field, value)` in
+//!   `__default`, then `set_default_language(language)`), `clear_system_settings_cache`, and
 //!   `update_last_reset_password_date`.
 //!
-//! `frappe.db.set_default` (`frappe/defaults.py:set_default`) menulis DefaultValue (`add_default`: dokumen DefaultValue
-//! `insert(ignore_permissions=True)`, controller `pass` sehingga `Plain`) lalu `_clear_cache("__default")` =
-//! `frappe.clear_cache()` penuh ([`karat_meta::cache::clear_site_cache`]).
+//! `frappe.db.set_default` (`frappe/defaults.py:set_default`) writes a DefaultValue (`add_default`: a DefaultValue
+//! document `insert(ignore_permissions=True)`, its controller is `pass`, so `Plain`), then `_clear_cache("__default")`
+//! = a full `frappe.clear_cache()` ([`karat_meta::cache::clear_site_cache`]).
 
 use crate::DocState;
 use crate::controller::{ControllerRegistry, DocController, Event};
@@ -36,14 +37,14 @@ pub const EVENTS: &[Event] = &[Event::Validate, Event::OnUpdate];
 /// Controller System Settings.
 pub struct SystemSettingsController;
 
-/// Daftarkan System Settings `Ported` dan DefaultValue `Plain` (kelas `DefaultValue(Document): pass`, manifest tanpa
-/// hook; dipakai `add_default`).
+/// Register System Settings as `Ported` and DefaultValue as `Plain` (class `DefaultValue(Document): pass`, manifest
+/// without hooks; used by `add_default`).
 pub fn register(reg: &mut ControllerRegistry) {
     reg.port(DOCTYPE, Arc::new(SystemSettingsController));
     reg.plain("DefaultValue");
 }
 
-/// Penanda `frappe.flags.update_last_reset_password_date` antara `validate` dan `on_update` (per request).
+/// Marker `frappe.flags.update_last_reset_password_date` between `validate` and `on_update` (per request).
 #[derive(Debug, Clone, Copy, Default)]
 struct UpdateLastResetPasswordDate(bool);
 
@@ -55,20 +56,20 @@ fn truthy(st: &DocState, field: &str) -> bool {
     get(st, field).is_some_and(pyval::truthy)
 }
 
-/// `cint(x)` Python untuk nilai dokumen.
+/// Python `cint(x)` for a document value.
 fn cint(v: Option<&Value>) -> i64 {
     v.map_or(0, |v| karat_core::pystr::cint(&v.to_json()))
 }
 
-/// `cast_fieldtype("Check", v)` (`utils/data.py`, dipanggil `database.py:get_single_value`): `cint(v)`. Nilai Check
-/// Single mentah dari [`single_value`] wajib lewat sini sebelum diuji truthy: teks `'0'` dari `tabSingles` bernilai
-/// 0, bukan truthy (G2E-1, K-M5-32).
+/// `cast_fieldtype("Check", v)` (`utils/data.py`, called by `database.py:get_single_value`): `cint(v)`. A raw Check
+/// value of a Single from [`single_value`] must go through this before it is tested for truthiness: the text `'0'` from
+/// `tabSingles` is 0, not truthy (G2E-1, K-M5-32).
 fn check_value(raw: Option<&Value>) -> bool {
     cint(raw) != 0
 }
 
-/// `frappe.db.get_single_value(doctype, field)` mentah dari `tabSingles` (transaksi request), **tanpa** cast; field
-/// Check lewat [`check_value`], field Int lewat [`cint`].
+/// Raw `frappe.db.get_single_value(doctype, field)` from `tabSingles` (request transaction), **without** a cast; Check
+/// fields go through [`check_value`], Int fields through [`cint`].
 async fn single_value(ctx: &mut Ctx, doctype: &str, field: &str) -> FrappeResult<Option<Value>> {
     let rows = karat_db::sql(
         &mut ctx.db,
@@ -123,9 +124,9 @@ async fn validate(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
                     ));
                 }
             }
-            // STUB S-HTTP-24: menyalakan 2FA (`twofactor.py:toggle_two_factor_auth(True, roles=["All"])`), M7.
+            // STUB S-HTTP-24: turning 2FA on (`twofactor.py:toggle_two_factor_auth(True, roles=["All"])`), M7.
             return Err(FrappeError::not_implemented(
-                "simpan System Settings dengan enable_two_factor_auth (2FA)",
+                "saving System Settings with enable_two_factor_auth (2FA)",
             ));
         }
         st.doc
@@ -241,9 +242,9 @@ fn validate_otp_sms_template(ctx: &mut Ctx, st: &DocState) -> FrappeResult<()> {
     Ok(())
 }
 
-/// `validate_snapshot_reports` + `snapshot_report_scheduler(enable, frequency)`: bila `enable_snapshot_reports` atau
-/// `frequency` berubah, `disable_duckdb_cron_job()` (hapus Scheduled Job Type dan Scheduler Event "DuckDB Sync"),
-/// lalu `enable_duckdb_cron_job` bila dinyalakan.
+/// `validate_snapshot_reports` + `snapshot_report_scheduler(enable, frequency)`: when `enable_snapshot_reports` or
+/// `frequency` changes, `disable_duckdb_cron_job()` (deletes the Scheduled Job Type and Scheduler Event "DuckDB Sync"),
+/// then `enable_duckdb_cron_job` when turned on.
 async fn validate_snapshot_reports(ctx: &mut Ctx, st: &DocState) -> FrappeResult<()> {
     let Some(old) = st.get_doc_before_save() else {
         return Ok(());
@@ -280,7 +281,7 @@ async fn validate_snapshot_reports(ctx: &mut Ctx, st: &DocState) -> FrappeResult
     if truthy(st, "enable_snapshot_reports") {
         // STUB S-HTTP-24: `enable_duckdb_cron_job` (insert Scheduler Event + Scheduled Job Type DuckDB Sync).
         return Err(FrappeError::not_implemented(
-            "simpan System Settings dengan enable_snapshot_reports (DuckDB Sync)",
+            "saving System Settings with enable_snapshot_reports (DuckDB Sync)",
         ));
     }
     Ok(())
@@ -304,10 +305,10 @@ fn validate_submission_queue_timeout(ctx: &mut Ctx, st: &DocState) -> FrappeResu
     Ok(())
 }
 
-/// `frappe.db.set_default(key, value)` untuk `parent="__default"` (`frappe/defaults.py:set_default`): baris lama
-/// dibaca `FOR UPDATE`; nilai sama (`defvalue == cstr(value)`) -> tidak ada apa-apa; selain itu baris lama dihapus dan
-/// `add_default` menyisipkan DefaultValue baru (`None` -> hanya hapus), lalu `_clear_cache("__default")` =
-/// `frappe.clear_cache()` penuh dan `clear_defaults_cache("__default")`.
+/// `frappe.db.set_default(key, value)` for `parent="__default"` (`frappe/defaults.py:set_default`): the old row is read
+/// `FOR UPDATE`; same value (`defvalue == cstr(value)`) -> nothing happens; otherwise the old row is deleted and
+/// `add_default` inserts a new DefaultValue (`None` -> only the delete), then `_clear_cache("__default")` = a full
+/// `frappe.clear_cache()` and `clear_defaults_cache("__default")`.
 pub async fn set_default(ctx: &mut Ctx, key: &str, value: &Value) -> FrappeResult<()> {
     const PARENT: &str = "__default";
     let current = karat_db::sql(
@@ -327,6 +328,7 @@ pub async fn set_default(ctx: &mut Ctx, key: &str, value: &Value) -> FrappeResul
             &[Value::from(key), Value::from(PARENT)],
         )
         .await?;
+        karat_perm::cache::bypass(ctx);
     } else if value.is_null() {
         return Ok(());
     }
@@ -340,14 +342,20 @@ pub async fn set_default(ctx: &mut Ctx, key: &str, value: &Value) -> FrappeResul
         let mut d = DocState::from_values(ctx, "DefaultValue", values).await?;
         d.flags.ignore_permissions = true;
         lifecycle::insert(ctx, &mut d).await?;
+        // The rest of the request reads the defaults in its own transaction; a detached connection would fill the cache
+        // with old values.
+        karat_perm::cache::bypass(ctx);
     }
-    karat_meta::cache::clear_site_cache(ctx)
-        .await
-        .map_err(FrappeError::from)?;
+    crate::defaults::repeat_clear(ctx, PARENT);
+    crate::custom::clear_cache_for(ctx, None).await?;
+    // `frappe.clear_cache()` also drops `frappe.local.system_settings` (`cache_manager.py:clear_cache`), so
+    // `now()` after this uses the time zone that was just written.
+    let site = ctx.site.clone();
+    ctx.system_settings = karat_db::singles::get(&site, &mut ctx.db, "System Settings").await?;
     clear_defaults_cache(ctx).await
 }
 
-/// `cache_manager.py:clear_defaults_cache("__default")`: `defaults::<user>` dan `common_default_keys`.
+/// `cache_manager.py:clear_defaults_cache("__default")`: `defaults::<user>` and `common_default_keys`.
 async fn clear_defaults_cache(ctx: &mut Ctx) -> FrappeResult<()> {
     ctx.site
         .cache
@@ -358,7 +366,7 @@ async fn clear_defaults_cache(ctx: &mut Ctx) -> FrappeResult<()> {
 
 /// `SystemSettings.on_update`.
 async fn on_update(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
-    // set_defaults: urutan field meta.
+    // set_defaults: meta field order.
     let changed: Vec<(String, Value)> = st
         .meta()
         .fields
@@ -384,15 +392,15 @@ async fn on_update(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
         }
     }
     // clear_system_settings_cache.
-    ctx.site
-        .cache
-        .delete(&[
+    crate::cache_keys::delete(
+        ctx,
+        &[
             "document_cache::System Settings::System Settings",
             "system_settings",
             "time_zone",
-        ])
-        .await
-        .map_err(FrappeError::from)?;
+        ],
+    )
+    .await?;
     let update = ctx
         .ext
         .get::<UpdateLastResetPasswordDate>()
@@ -427,7 +435,7 @@ impl DocController for SystemSettingsController {
                 Event::OnUpdate => on_update(ctx, st).await?,
                 other => {
                     return Err(FrappeError::internal(format!(
-                        "SystemSettingsController tidak mengklaim {}",
+                        "SystemSettingsController does not claim {}",
                         other.as_str()
                     )));
                 }
@@ -441,9 +449,9 @@ impl DocController for SystemSettingsController {
 mod tests {
     use super::*;
 
-    /// G2E-1: `LDAP Settings.enabled` mentah `'0'` (fixture oracle) bukan LDAP aktif.
+    /// G2E-1: a raw `LDAP Settings.enabled` of `'0'` (oracle fixture) is not an active LDAP.
     #[test]
-    fn check_single_di_cast() {
+    fn single_check_is_cast() {
         assert!(!check_value(None));
         assert!(!check_value(Some(&Value::from("0"))));
         assert!(!check_value(Some(&Value::from(""))));
@@ -453,7 +461,7 @@ mod tests {
     }
 
     #[test]
-    fn cint_nilai_dokumen() {
+    fn cint_of_document_values() {
         assert_eq!(cint(None), 0);
         assert_eq!(cint(Some(&Value::from("2"))), 2);
         assert_eq!(cint(Some(&Value::Int(3))), 3);

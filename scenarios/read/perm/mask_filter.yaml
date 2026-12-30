@@ -1,27 +1,29 @@
-# K-M5-6 (R0A-2 review G0, review G1): field ber-mask (`mask` = 1, user tanpa izin `mask`) di filter, `or_filters`,
-# `order_by`, dan `group_by`. Upstream `frappe/database/query.py:Engine._check_field_permission(for_filtering=True)`
-# (lewat `check_filter_field_permission` di `_validate_and_prepare_filter_field` dan
-# `_validate_and_parse_field_for_clause`) hanya menolak field di luar `_get_filterable_fields` (permlevel tak terbaca):
-# field ber-mask berpermlevel 0 tetap boleh difilter, diurutkan, dan dikelompokkan, padahal nilainya dimasker di hasil
-# (`frappe/model/utils/mask.py`). Akibatnya `masked_note like '0812%'` memulihkan nilai per karakter (get_count 15 vs 0)
-# dan urutan ORDER BY membuka urutan nilai. Alias ORDER BY/GROUP BY (`field_aliases`/`function_aliases`) dilewati
-# tanpa cek sama sekali, termasuk alias yang sama dengan nama field lain (`masked_note as title` lalu `order_by: title`:
-# MariaDB menyelesaikan nama ORDER BY ke alias select lebih dulu).
-# Karat fail-safe (DEV-45 diperluas): field ber-mask di filter, `or_filters`, dan GROUP BY diperlakukan seperti field
-# permlevel tak terbaca di jalur yang sama, yaitu PermissionError `You do not have permission to access field:
-# <strong>DocType.field</strong>` (judul `Permission Error`), satu titik `crates/karat-db/src/query/perm.rs:check_field`;
-# alias GROUP BY yang merujuk kolom ber-mask diperlakukan seperti alias field tak terbaca (upstream: alias tidak
-# terdaftar, lalu `KT Types.<alias>` ditolak). Sejak K-M5-33 (G2-fix, G2D-3) deklarasi ORDER BY atas field ber-mask
-# (langsung, backtick, alias select termasuk alias bernama field lain) tidak ditolak: diganti diam-diam di tempatnya
-# dengan `creation desc`, urutan bawaan upstream untuk DocType tanpa `sort_field` (`frappe/model/db_query.py:
-# get_order_by`), jadi Karat 200 berurutan `creation desc` (seed ktt-003..005 dibuat berurutan, beda dari urutan nilai
-# oracle). DISTINCT atas kolom ber-mask (G2D-2) ditolak seperti GROUP BY: oracle membuka banyaknya nilai berbeda.
-# Langkah tempat oracle membocorkan ber-`deviation: DEV-45` (oracle nilai/urutan/hitungan asli, Karat 403 atau urutan
-# `creation desc`); `error_shape` tidak dibandingkan di langkah itu. Kontrol: filter field biasa, field permlevel 2
-# (`hidden_amount`, jalur upstream yang ditiru: 403 di kedua sisi), dan user_sysmgr (System Manager, punya izin `mask`
-# atas KT Types) identik dengan oracle. Hanya baca (token API: hanya tabUser.last_active/last_ip, K-M5-11); setiap
-# filter dibatasi seed (`ktt-%`, `ktv-seed-%`, `kt4-attach-%`) supaya dokumen e2e/riset tahap lain di oracle hidup
-# tidak ikut.
+# K-M5-6 (R0A-2 review G0, review G1): fields with mask (`mask` = 1, user without the `mask` permission) in filters,
+# `or_filters`, `order_by`, and `group_by`. Upstream
+# `frappe/database/query.py:Engine._check_field_permission(for_filtering=True)` (through `check_filter_field_permission`
+# in `_validate_and_prepare_filter_field` and `_validate_and_parse_field_for_clause`) only rejects fields outside
+# `_get_filterable_fields` (unreadable permlevel): a masked field at permlevel 0 may still be filtered, sorted, and
+# grouped, although its value is masked in the result (`frappe/model/utils/mask.py`). As a result
+# `masked_note like '0812%'` recovers the value character by character (get_count 15 vs 0) and the ORDER BY order
+# reveals the order of the values. ORDER BY/GROUP BY aliases (`field_aliases`/`function_aliases`) pass without any
+# check, including an alias equal to the name of another field (`masked_note as title`, then `order_by: title`: MariaDB
+# resolves the ORDER BY name to the select alias first). Karat is fail-safe (DEV-45 extended): a masked field in
+# filters, `or_filters`, and GROUP BY is treated like a field with an unreadable permlevel in the same path, that is,
+# PermissionError `You do not have permission to access field: <strong>DocType.field</strong>` (title
+# `Permission Error`), one point `crates/karat-db/src/query/perm.rs:check_field`; a GROUP BY alias that refers to a
+# masked column is treated like the alias of an unreadable field (upstream: the alias is not registered, then
+# `KT Types.<alias>` is rejected). Since K-M5-33 (G2-fix, G2D-3) an ORDER BY declaration on a masked field (direct,
+# backticks, select alias including an alias named after another field) is not rejected: it is silently replaced in
+# place with `creation desc`, the upstream default order for a DocType without `sort_field`
+# (`frappe/model/db_query.py: get_order_by`), so Karat answers 200 ordered by `creation desc` (seeds ktt-003..005 were
+# created in order, which differs from the oracle's value order). DISTINCT on a masked column (G2D-2) is rejected like
+# GROUP BY: the oracle reveals the number of distinct values. Steps where the oracle leaks have `deviation: DEV-45`
+# (oracle: original values/order/counts, Karat: 403 or the order `creation desc`); `error_shape` is not compared in
+# those steps. Controls: a filter on an ordinary field, a field at permlevel 2 (`hidden_amount`, the replicated upstream
+# path: 403 on both sides), and user_sysmgr (System Manager, has the `mask` permission on KT Types) are identical to the
+# oracle. Read only (API token: only tabUser.last_active/last_ip, K-M5-11); every filter is limited to the seeds
+# (`ktt-%`, `ktv-seed-%`, `kt4-attach-%`) so that e2e/research documents of other stages on the live oracle are not
+# included.
 name: read/perm/mask_filter
 milestone: M5
 headers:
@@ -31,35 +33,35 @@ vars:
   seed: '["name", "like", "ktt-%"]'
   sysmgr: "token ktsysmgrkey0001:ktsysmgrsec0001"
 steps:
-  - name: kontrol get_count filter field biasa (title like)
+  - name: control get_count filter on an ordinary field (title like)
     request:
       method: GET
       path: /api/method/frappe.desk.reportview.get_count
       query: { doctype: KT Types, filters: '[${seed}, ["title", "like", "Types 00%"]]' }
     expect_same: [status, body]
 
-  - name: kontrol get_count filter field permlevel 2 hidden_amount ditolak di kedua sisi
+  - name: control get_count filter on permlevel 2 field hidden_amount rejected on both sides
     request:
       method: GET
       path: /api/method/frappe.desk.reportview.get_count
       query: { doctype: KT Types, filters: '[${seed}, ["hidden_amount", ">", 0]]' }
     expect_same: [status, error_shape, body]
 
-  - name: kontrol order_by hidden_amount ditolak di kedua sisi
+  - name: control order_by hidden_amount rejected on both sides
     request:
       method: GET
       path: /api/method/frappe.client.get_list
       query: { doctype: KT Types, filters: '[${seed}]', fields: '["name"]', order_by: hidden_amount asc }
     expect_same: [status, error_shape, body]
 
-  - name: kontrol alias field permlevel 2 di order_by ditolak di kedua sisi
+  - name: control alias of a permlevel 2 field in order_by rejected on both sides
     request:
       method: GET
       path: /api/method/frappe.client.get_list
       query: { doctype: KT Types, filters: '[${seed}]', fields: '["name", "hidden_amount as h"]', order_by: h asc }
     expect_same: [status, error_shape, body]
 
-  - name: get_count masked_note like prefiks (oracle 15, Karat 403)
+  - name: get_count masked_note like prefix (oracle 15, Karat 403)
     request:
       method: GET
       path: /api/method/frappe.desk.reportview.get_count
@@ -67,7 +69,7 @@ steps:
     expect_same: [status, body]
     deviation: DEV-45
 
-  - name: get_count masked_note like prefiks salah (oracle 0, Karat 403)
+  - name: get_count masked_note like wrong prefix (oracle 0, Karat 403)
     request:
       method: GET
       path: /api/method/frappe.desk.reportview.get_count
@@ -75,7 +77,7 @@ steps:
     expect_same: [status, body]
     deviation: DEV-45
 
-  - name: client.get_value name dengan filter dict masked_note like
+  - name: client.get_value name with filter dict masked_note like
     request:
       method: GET
       path: /api/method/frappe.client.get_value
@@ -115,7 +117,7 @@ steps:
     expect_same: [status, body]
     deviation: DEV-45
 
-  - name: frappe.client.get_list order_by masked_note (oracle urutan nilai, Karat creation desc)
+  - name: frappe.client.get_list order_by masked_note (oracle value order, Karat creation desc)
     request:
       method: GET
       path: /api/method/frappe.client.get_list
@@ -131,7 +133,7 @@ steps:
     expect_same: [status, body]
     deviation: DEV-45
 
-  - name: reportview.get group_by masked_note dengan COUNT
+  - name: reportview.get group_by masked_note with COUNT
     request:
       method: GET
       path: /api/method/frappe.desk.reportview.get
@@ -139,7 +141,7 @@ steps:
     expect_same: [status, body]
     deviation: DEV-45
 
-  - name: order_by alias masked_note as m (Karat creation desc, m dimasker)
+  - name: order_by alias masked_note as m (Karat creation desc, m masked)
     request:
       method: GET
       path: /api/method/frappe.client.get_list
@@ -147,7 +149,7 @@ steps:
     expect_same: [status, body]
     deviation: DEV-45
 
-  - name: order_by alias masked_note bernama field lain (title; Karat creation desc)
+  - name: order_by alias masked_note named like another field (title; Karat creation desc)
     request:
       method: GET
       path: /api/method/frappe.client.get_list
@@ -155,7 +157,7 @@ steps:
     expect_same: [status, body]
     deviation: DEV-45
 
-  - name: order_by campuran field biasa lalu masked_note (Karat kind asc, creation desc)
+  - name: order_by mix of an ordinary field then masked_note (Karat kind asc, creation desc)
     request:
       method: GET
       path: /api/method/frappe.client.get_list
@@ -163,7 +165,7 @@ steps:
     expect_same: [status, body]
     deviation: DEV-45
 
-  - name: reportview.get distinct masked_note (oracle banyaknya nilai berbeda, Karat 403)
+  - name: reportview.get distinct masked_note (oracle number of distinct values, Karat 403)
     request:
       method: GET
       path: /api/method/frappe.desk.reportview.get
@@ -171,26 +173,27 @@ steps:
     expect_same: [status, body]
     deviation: DEV-45
 
-  - name: kontrol reportview.get distinct field biasa kind
+  - name: control reportview.get distinct ordinary field kind
     request:
       method: GET
       path: /api/method/frappe.desk.reportview.get
       query: { doctype: KT Types, filters: '[["name", "in", ["ktt-003", "ktt-004", "ktt-005", "ktt-006"]]]', fields: '["`tabKT Types`.`kind`"]', distinct: 1, order_by: "`tabKT Types`.`kind` asc" }
     expect_same: [status, body]
 
-  - name: group_by alias fungsi LOCATE atas masked_note
+  - name: group_by function alias LOCATE over masked_note
     request:
       method: GET
       path: /api/method/frappe.client.get_list
       query: { doctype: KT Types, filters: '[${seed}]', fields: '[{"LOCATE": ["''0812''", "masked_note"], "as": "p"}, {"COUNT": "*", "as": "c"}]', group_by: p, order_by: c desc }
     expect_same: [status, body]
-    # `order_by: c desc` atas grup ber-COUNT sama: MariaDB tidak menentukan urutan seri (frappe/model/db_query.py
-    # hanya menambah ORDER BY yang diminta), jadi grup p=1 dan p=null bertukar tempat antar-run di oracle (self-check
-    # G3 putaran 1/3, 18 Des 2026). Isi tiap grup tetap dibandingkan (multiset, pola 5090466).
+    # `order_by: c desc` over groups with the same COUNT: MariaDB does not define the order of ties
+    # (frappe/model/db_query.py only adds the requested ORDER BY), so the groups p=1 and p=null swap places between runs
+    # on the oracle (self-check G3 round 1/3, 18 Dec 2026). The content of each group is still compared (multiset,
+    # pattern 5090466).
     unordered: ["body.message"]
     deviation: DEV-45
 
-  - name: select LOCATE atas masked_note (posisi 0 tidak dimasker mask_field_value)
+  - name: select LOCATE over masked_note (position 0 is not masked by mask_field_value)
     request:
       method: GET
       path: /api/method/frappe.client.get_list
@@ -198,7 +201,7 @@ steps:
     expect_same: [status, body]
     deviation: DEV-45
 
-  - name: select NULLIF masked_note tebakan (NULL tidak dimasker mask_field_value)
+  - name: select NULLIF masked_note guess (NULL is not masked by mask_field_value)
     request:
       method: GET
       path: /api/method/frappe.client.get_list
@@ -206,7 +209,7 @@ steps:
     expect_same: [status, body]
     deviation: DEV-45
 
-  - name: agregat MAX masked_note per kind (fungsi atas field ber-mask)
+  - name: aggregate MAX masked_note per kind (function over a masked field)
     request:
       method: GET
       path: /api/method/frappe.client.get_list
@@ -238,7 +241,7 @@ steps:
     expect_same: [status, body]
     deviation: DEV-45
 
-  - name: kontrol user_sysmgr (izin mask) get_count masked_note like
+  - name: control user_sysmgr (mask permission) get_count masked_note like
     request:
       method: GET
       path: /api/method/frappe.desk.reportview.get_count
@@ -246,7 +249,7 @@ steps:
       query: { doctype: KT Types, filters: '[${seed}, ["masked_note", "like", "0812%"]]' }
     expect_same: [status, body]
 
-  - name: kontrol user_sysmgr distinct masked_note
+  - name: control user_sysmgr distinct masked_note
     request:
       method: GET
       path: /api/method/frappe.desk.reportview.get
@@ -254,7 +257,7 @@ steps:
       query: { doctype: KT Types, filters: '[["name", "in", ["ktt-003", "ktt-004", "ktt-005", "ktt-006"]]]', fields: '["`tabKT Types`.`masked_note`"]', distinct: 1, order_by: "`tabKT Types`.`masked_note` asc" }
     expect_same: [status, body]
 
-  - name: kontrol user_sysmgr order_by alias masked_note
+  - name: control user_sysmgr order_by alias masked_note
     request:
       method: GET
       path: /api/method/frappe.client.get_list
@@ -262,7 +265,7 @@ steps:
       query: { doctype: KT Types, filters: '[["name", "in", ["ktt-003", "ktt-004", "ktt-005"]]]', fields: '["name", "masked_note as m"]', order_by: m asc }
     expect_same: [status, body]
 
-  - name: kontrol user_sysmgr KT Attach masked_amount tetap di-mask (System Manager tanpa izin mask di KT Attach)
+  - name: control user_sysmgr KT Attach masked_amount still masked (System Manager without mask permission on KT Attach)
     request:
       method: GET
       path: /api/method/frappe.client.get_list

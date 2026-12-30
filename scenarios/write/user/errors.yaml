@@ -1,9 +1,9 @@
-# Galat simpan User (M5 S17, FR-DESK-9; docs/m5/users.md 2.2, J20): email tidak sah (validate_email_type ->
-# validate_email_address(throw=True) InvalidEmailAddressError), email ganda (DuplicateEntryError), Administrator
-# dinonaktifkan ("User {0} cannot be disabled", check_enable_disable), user_limited tanpa hak create User (403), dan
-# user_limited menyimpan User sendiri sambil menambah System Manager (J20: roles tidak berubah, perm level field roles;
-# langkah ber-Cookie eksplisit memakai sesi user_limited). Karat dulu 501 (S-DOC-12). reset: Activity Log/Sessions
-# login user_limited, tulisan User sendiri.
+# Errors when saving a User (M5 S17, FR-DESK-9; docs/m5/users.md 2.2, J20): invalid email (validate_email_type ->
+# validate_email_address(throw=True) InvalidEmailAddressError), duplicate email (DuplicateEntryError), Administrator
+# disabled ("User {0} cannot be disabled", check_enable_disable), user_limited without create right on User (403), and
+# user_limited saving their own User while adding System Manager (J20: roles unchanged, perm level of the roles field;
+# the step with an explicit Cookie uses user_limited's session). Karat used to answer 501 (S-DOC-12). reset: Activity
+# Log/Sessions of user_limited's login, writes to their own User.
 name: write/user/errors
 as: Administrator
 milestone: M5
@@ -13,7 +13,7 @@ headers:
   X-Frappe-CMD: ""
   X-Requested-With: XMLHttpRequest
 steps:
-  - name: email tidak sah ditolak
+  - name: invalid email rejected
     request:
       method: POST
       path: /api/method/frappe.client.insert
@@ -22,7 +22,7 @@ steps:
         doc: { doctype: User, email: bukan-email, first_name: "S17 Salah", send_welcome_email: 0 }
     expect_same: [status, body]
 
-  - name: email ganda ditolak
+  - name: duplicate email rejected
     request:
       method: POST
       path: /api/method/frappe.client.insert
@@ -31,7 +31,7 @@ steps:
         doc: { doctype: User, email: User_Limited@example.com, first_name: "S17 Ganda", send_welcome_email: 0 }
     expect_same: [status, body]
 
-  - name: tanpa first_name ditolak (wajib)
+  - name: missing first_name rejected (required)
     request:
       method: POST
       path: /api/method/frappe.client.insert
@@ -40,7 +40,7 @@ steps:
         doc: { doctype: User, email: s17-nofirst@example.com, send_welcome_email: 0 }
     expect_same: [status, body]
 
-  - name: Administrator tidak bisa dinonaktifkan
+  - name: Administrator cannot be disabled
     request:
       method: POST
       path: /api/method/frappe.client.set_value
@@ -48,7 +48,7 @@ steps:
       json: { doctype: User, name: Administrator, fieldname: enabled, value: 0 }
     expect_same: [status, body]
 
-  - name: login user_limited (sesi kedua)
+  - name: login user_limited (second session)
     request:
       method: POST
       path: /api/method/login
@@ -58,7 +58,7 @@ steps:
     capture:
       lsid: { path: cookies.sid, secret: LSID }
 
-  - name: user_limited insert User ditolak
+  - name: user_limited insert User rejected
     request:
       method: POST
       path: /api/method/frappe.client.insert
@@ -67,7 +67,7 @@ steps:
         doc: { doctype: User, email: s17-limited-new@example.com, first_name: "S17 Limited", send_welcome_email: 0 }
     expect_same: [status, body]
 
-  - name: user_limited menambah System Manager ke User sendiri (J20, roles tetap)
+  - name: user_limited adds System Manager to their own User (J20, roles unchanged)
     request:
       method: PUT
       path: /api/resource/User/user_limited@example.com

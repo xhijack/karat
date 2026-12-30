@@ -1,11 +1,10 @@
-# Daftar RQ Job di Desk (M5 S11, FR-JOB-3; `frappe/core/doctype/rq_job/rq_job_list.js` onload untuk Administrator/
-# System Manager): `get_custom_queues` (GET, opsi filter `queue` dari kunci `conf.workers`; `[]` di kedua sisi) dan
-# `get_scheduler_status` (GET; `inactive` karena `System Settings.enable_scheduler` 0 di snapshot: indikator "Scheduler:
-# Inactive" dan tombol "Enable Scheduler" -> `activate_scheduler`, diuji di `write/jobs/scheduled_job_type_stop`).
-# Meta RQ Job dan RQ Worker (DocType virtual) dimuat seperti list view. Langkah daftar `frappe.desk.reportview.get`/
-# `get_count` RQ Job dan RQ Worker (controller virtual `get_list`/`get_count` membaca Redis RQ) ditunda bersama D-4
-# S-QUERY-04 (M7 `SPEC.md:83`, U5 K6): tidak ada di skenario ini. Hanya baca; di `desk/` sehingga hanya OE atau
-# jendela gerbang.
+# RQ Job list in Desk (M5 S11, FR-JOB-3; `frappe/core/doctype/rq_job/rq_job_list.js` onload for Administrator/ System
+# Manager): `get_custom_queues` (GET, options of the `queue` filter from the keys of `conf.workers`; `[]` on both sides)
+# and `get_scheduler_status` (GET; `inactive` because `System Settings.enable_scheduler` is 0 in the snapshot: the
+# indicator "Scheduler: Inactive" and the button "Enable Scheduler" -> `activate_scheduler`, tested in
+# `write/jobs/scheduled_job_type_stop`). The meta of RQ Job and RQ Worker (virtual DocTypes) is loaded as in the list
+# view. The rows (`frappe.desk.reportview.get`/`get_count`) are in `desk/rq_job_and_worker` (K-M7-5). Read-only; in
+# `desk/`, so only on an OE or in a gate window.
 name: desk/jobs_rq_job_list
 as: Administrator
 milestone: M5
@@ -22,13 +21,13 @@ steps:
       query: { doctype: RQ Job, with_parent: "1", _: "1796610076749" }
     expect_same: [status, headers.content-type, headers.cache-control, body]
 
-  - name: get_custom_queues (opsi filter queue)
+  - name: get_custom_queues (options of the queue filter)
     request:
       method: GET
       path: /api/method/frappe.core.doctype.rq_job.rq_job.get_custom_queues
     expect_same: [status, headers.content-type, body]
 
-  - name: get_scheduler_status (indikator Scheduler Inactive)
+  - name: get_scheduler_status (Scheduler Inactive indicator)
     request:
       method: GET
       path: /api/method/frappe.utils.scheduler.get_scheduler_status
@@ -48,7 +47,7 @@ steps:
       headers: { Authorization: "token ktsysmgrkey0001:ktsysmgrsec0001", Cookie: "sid=Guest" }
     expect_same: [status, body]
 
-  - name: get_custom_queues user_limited ditolak (403 RQ Job)
+  - name: get_custom_queues user_limited rejected (403 RQ Job)
     request:
       method: GET
       path: /api/method/frappe.core.doctype.rq_job.rq_job.get_custom_queues

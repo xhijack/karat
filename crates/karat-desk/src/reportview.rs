@@ -1,32 +1,35 @@
-//! `frappe/desk/reportview.py`: `get`, `get_list`, `get_count` (FR-DESK-4 bagian list, docs/m1/reportview.md).
+//! `frappe/desk/reportview.py`: `get`, `get_list`, `get_count` (the list part of FR-DESK-4, docs/m1/reportview.md).
 //!
-//! Alur upstream yang di-port: `get_form_params` (`clean_params`, `parse_json`, `setup_group_by`,
-//! `validate_fields`, `validate_filters`), `execute` (`frappe.model.qb_query.DatabaseQuery.execute`, mesin
-//! [`karat_db::query`] mode compat), `compress` + `add_user_info`, dan `_save_user_settings`.
+//! The ported upstream flow: `get_form_params` (`clean_params`, `parse_json`, `setup_group_by`,
+//! `validate_fields`, `validate_filters`), `execute` (`frappe.model.qb_query.DatabaseQuery.execute`, the engine
+//! [`karat_db::query`] in compat mode), `compress` + `add_user_info`, and `_save_user_settings`.
 //!
-//! Permission jalur baca (FR-PERM-1..7, M2 S9): mesin query dijalankan lewat [`karat_perm::PermEnv`] (session user),
-//! `fields *` = `get_permitted_fields`, `validate_fields` membuang field permlevel tinggi yang tidak terbaca session
-//! user. Hook `permission_query_conditions` dijalankan `karat-perm` (port frappe atau D-4 S-PERM-01).
+//! Read path permissions (FR-PERM-1..7, M2 S9): the query engine runs through [`karat_perm::PermEnv`] (session
+//! user), `fields *` = `get_permitted_fields`, `validate_fields` drops higher permlevel fields that the session
+//! user cannot read. `permission_query_conditions` hooks are run by `karat-perm` (a frappe port or D-4 S-PERM-01).
 //!
 //! `with_link_titles`: `send_compressed_link_titles` + `desk/link_title.py` ([`crate::search::link_title`], S8 W4).
 //!
-//! Nilai bukan string dari body JSON (W14, S9): parameter `doctype`, nama field/DocType filter, `_assign`, `pluck`
-//! float, `parenttype`, dan key `update` bukan str (S-QUERY-09) mengikuti alur Python upstream (`frappe.get_meta(x)`
-//! = `frappe.db.get_value("DocType", x)`); field berkata kunci SQL memakai tabel `sql_metadata` yang di-port
-//! ([`keyword_table`], `crates/karat-desk/data/sql_metadata_keywords.tsv`).
+//! Non-string values from a JSON body (W14, S9): the parameter `doctype`, field/DocType names in filters,
+//! `_assign`, a float `pluck`, `parenttype`, and non-str `update` keys (S-QUERY-09) follow the upstream Python flow
+//! (`frappe.get_meta(x)` = `frappe.db.get_value("DocType", x)`); fields with SQL keywords use the ported
+//! `sql_metadata` table ([`keyword_table`], `crates/karat-desk/data/sql_metadata_keywords.tsv`).
 //!
-//! STUB S-QUERY-03: cabang reportview yang belum di-port (DocType virtual, field ekspresi SQL di luar tabel kata kunci
-//! yang butuh parser sqlglot `sql_metadata`, filter empat elemen ber-DocType list/dict yang cocok).
+//! STUB S-QUERY-03: reportview branches that are not ported yet (virtual DocTypes, SQL expression fields outside
+//! the keyword table that need the sqlglot parser of `sql_metadata`, matching four-element filters with a list/dict
+//! DocType).
 
 use axum::http::{HeaderValue, header};
 use karat_core::{BoxFuture, Ctx, DocMeta, ExcType, FrappeError, FrappeResult, Value};
 use karat_db::query::py;
 use karat_db::query::{DatabaseQuery, ExecuteArgs, QueryError, QueryOutput};
+use karat_doc::virtuals::VirtualList;
 use karat_http::{Args, MethodResult, MethodSpec, Registry};
 use karat_meta::query_env::CtxEnv;
 use karat_meta::user_settings::json_loads;
 use karat_perm::PermEnv;
 use serde_json::{Map, Value as Json};
+use std::collections::HashSet;
 use std::sync::Arc;
 
 /// `DISALLOWED_PARAMS`.
@@ -40,14 +43,14 @@ const DISALLOWED_PARAMS: [&str; 7] = [
     "join",
 ];
 
-/// `Cache-Control` `get_count` bila hitungan terpotong di `limit` atau timeout.
+/// `Cache-Control` of `get_count` if the count is cut at `limit` or times out.
 const COUNT_CACHE_CONTROL: &str = "private,max-age=600,stale-while-revalidate=10800";
 
-/// `frappe._dict(form_dict)` setelah `get_form_params`.
-type Data = Map<String, Json>;
+/// `frappe._dict(form_dict)` after `get_form_params`.
+pub(crate) type Data = Map<String, Json>;
 
-/// `data.doctype` reportview: nama (`None` -> `"None"`, seperti `frappe.get_meta(None)` di pesan 404), atau nilai
-/// JSON lain dari body JSON (int/float/bool/list/dict; temuan review RULE2-8, W14).
+/// reportview's `data.doctype`: a name (`None` -> `"None"`, like `frappe.get_meta(None)` in the 404 message), or
+/// another JSON value from the JSON body (int/float/bool/list/dict; review finding RULE2-8, W14).
 #[derive(Debug, Clone)]
 enum DtArg {
     Name(String),
@@ -62,7 +65,7 @@ fn doctype_arg(data: &Data) -> DtArg {
     }
 }
 
-/// `data.doctype` sebagai teks; pemanggil sudah menyaring nilai bukan teks ([`non_str_doctype`]).
+/// `data.doctype` as text; the caller has already filtered out values that are not text ([`non_str_doctype`]).
 fn doctype_of(data: &Data) -> FrappeResult<String> {
     match doctype_arg(data) {
         DtArg::Name(s) => Ok(s),
@@ -70,11 +73,11 @@ fn doctype_of(data: &Data) -> FrappeResult<String> {
     }
 }
 
-/// `frappe.get_meta(x)` untuk `x` bukan teks (`model/meta.py:Meta.__init__` -> `Document.load_from_db` ->
-/// `frappe.db.get_value("DocType", x, "*")`): float `ValueError`, int/bool `name = <angka>` (MariaDB membandingkan
-/// numerik), list `name IN (...)`, dict filter kolom (kolom tak dikenal 1054). Baris ketemu: meta DocType itu (nama
-/// teksnya); tidak ketemu: `DoesNotExistError` "DocType <str(x)> not found" (pipeline: 403 untuk selain
-/// Administrator).
+/// `frappe.get_meta(x)` for an `x` that is not text (`model/meta.py:Meta.__init__` -> `Document.load_from_db` ->
+/// `frappe.db.get_value("DocType", x, "*")`): float `ValueError`, int/bool `name = <number>` (MariaDB compares
+/// numerically), list `name IN (...)`, dict as column filters (unknown column 1054). Row found: the meta of that
+/// DocType (its text name); not found: `DoesNotExistError` "DocType <str(x)> not found" (pipeline: 403 for anyone
+/// but Administrator).
 async fn meta_of_non_str(ctx: &mut Ctx, v: &Json) -> FrappeResult<Arc<DocMeta>> {
     let filters = match v {
         Json::Number(n) if n.as_i64().is_none() && n.as_u64().is_none() => {
@@ -100,14 +103,14 @@ async fn meta_of_non_str(ctx: &mut Ctx, v: &Json) -> FrappeResult<Arc<DocMeta>> 
     ctx.debug_log.extend(log);
     let name = match found? {
         Some(karat_db::query::dbutil::OneValue::Scalar(Value::Str(s))) => s,
-        // Kolom `name` tabDocType selalu varchar; bentuk lain tidak terjadi.
+        // The `name` column of tabDocType is always varchar; no other form occurs.
         Some(other) => py::str_of(&match other {
             karat_db::query::dbutil::OneValue::Scalar(v) => v.to_json(),
             _ => Json::Null,
         }),
         None if matches!(v, Json::Array(_) | Json::Object(_)) => {
-            // `frappe.throw("DocType <x> not found", DoesNotExistError)` di `Document.load_from_db`, lalu
-            // `Meta.load_from_db` memeriksa `self.name in self.special_doctypes` (set): unhashable.
+            // `frappe.throw("DocType <x> not found", DoesNotExistError)` in `Document.load_from_db`, then
+            // `Meta.load_from_db` checks `self.name in self.special_doctypes` (a set): unhashable.
             let _ = ctx.throw(
                 ExcType::DoesNotExistError,
                 format!("DocType {} not found", py::str_of(v)),
@@ -127,11 +130,12 @@ async fn meta_of_arg(ctx: &mut Ctx, dt: &DtArg) -> FrappeResult<Arc<DocMeta>> {
     }
 }
 
-/// `is_virtual_doctype(args.doctype)` (`model/utils/__init__.py`, `@site_cache`: argumen list/dict unhashable) lalu
-/// `frappe.get_meta(doctype).is_virtual` untuk `doctype` reportview teks maupun bukan.
-async fn guard_virtual_arg(ctx: &mut Ctx, dt: &DtArg) -> FrappeResult<()> {
+/// `is_virtual_doctype(args.doctype)` (`model/utils/__init__.py`, `@site_cache`: list/dict arguments are
+/// unhashable), then `frappe.get_meta(doctype).is_virtual` for reportview's `doctype`, text or not.
+/// The controller of a ported virtual DocType, `None` for a DocType with a table.
+async fn virtual_arg(ctx: &mut Ctx, dt: &DtArg) -> FrappeResult<Option<VirtualList>> {
     let v = match dt {
-        DtArg::Name(n) => return guard_virtual(ctx, n).await.map(|_| ()),
+        DtArg::Name(n) => return virtual_list(ctx, n).await,
         DtArg::Other(v) => v,
     };
     if let Json::Array(_) | Json::Object(_) = v {
@@ -147,16 +151,16 @@ async fn guard_virtual_arg(ctx: &mut Ctx, dt: &DtArg) -> FrappeResult<()> {
     if meta.is_virtual() {
         // STUB S-QUERY-03: `controller.get_list`/`get_count`/`get_stats` DocType virtual.
         return Err(FrappeError::not_implemented(format!(
-            "reportview DocType virtual {} (doctype {})",
+            "reportview virtual DocType {} (doctype {})",
             meta.name,
             py::repr(v)
         )));
     }
-    Ok(())
+    Ok(None)
 }
 
-/// `DatabaseQuery(doctype).execute(**kwargs)` untuk `doctype` bukan teks: argumen kata kunci yang tidak dikenal gagal
-/// lebih dulu, lalu `get_table_columns(self.doctype)` (`model/qb_query.py:execute`, `"tab" + doctype`).
+/// `DatabaseQuery(doctype).execute(**kwargs)` for a `doctype` that is not text: an unknown keyword argument fails
+/// first, then `get_table_columns(self.doctype)` (`model/qb_query.py:execute`, `"tab" + doctype`).
 fn non_str_execute(v: &Json, data: &Data) -> FrappeError {
     let mut kwargs = data.clone();
     kwargs.shift_remove("doctype");
@@ -166,7 +170,7 @@ fn non_str_execute(v: &Json, data: &Data) -> FrappeError {
     }
 }
 
-/// `TypeError` Python 3.14 untuk list/dict sebagai key dict (`dict key`) atau anggota set (`set element`).
+/// The Python 3.14 `TypeError` for a list/dict as a dict key (`dict key`) or set member (`set element`).
 fn unhashable(v: &Json, as_what: &str) -> FrappeError {
     let t = py::type_name(v);
     FrappeError::new(
@@ -175,7 +179,7 @@ fn unhashable(v: &Json, as_what: &str) -> FrappeError {
     )
 }
 
-/// `"tab" + doctype` dengan doctype bukan teks.
+/// `"tab" + doctype` with a doctype that is not text.
 fn str_concat_error(v: &Json) -> FrappeError {
     FrappeError::new(
         ExcType::TypeError,
@@ -194,13 +198,13 @@ fn invalid_field(fieldname: &str) -> FrappeError {
     )
 }
 
-/// `json.loads(s)` dengan `JSONDecodeError` gaya Python.
+/// `json.loads(s)` with a Python-style `JSONDecodeError`.
 fn loads(s: &str) -> FrappeResult<Json> {
     Ok(json_loads(s)?)
 }
 
 /// `parse_json(data)`.
-fn parse_json(data: &mut Data) -> FrappeResult<()> {
+pub(crate) fn parse_json(data: &mut Data) -> FrappeResult<()> {
     for key in ["filters", "applied_filters", "or_filters"] {
         if let Some(Json::String(s)) = data.get(key)
             && !s.is_empty()
@@ -230,8 +234,8 @@ fn parse_json(data: &mut Data) -> FrappeResult<()> {
     data.insert("save_user_settings".into(), save);
     for key in ["start", "page_length"] {
         if let Some(Json::String(s)) = data.get(key) {
-            // `cint(...)` Python tanpa batas: nilai di luar i64 dibawa sebagai teks desimal ke
-            // `DatabaseQuery.execute` supaya tidak disaturasi (QRY-3).
+            // Unbounded Python `cint(...)`: a value outside i64 is carried as decimal text to
+            // `DatabaseQuery.execute` so that it is not saturated (QRY-3).
             let v = match karat_core::pystr::cint_str_big(s) {
                 karat_core::pystr::PyInt::Small(i) => Json::from(i),
                 karat_core::pystr::PyInt::Big(t) => Json::String(t),
@@ -242,8 +246,8 @@ fn parse_json(data: &mut Data) -> FrappeResult<()> {
     Ok(())
 }
 
-/// `is_standard(fieldname)`: bagian kedua `a.b` (tanpa backtick) atau nama itu sendiri ada di
-/// `default_fields`, `optional_fields`, atau `child_table_fields`.
+/// `is_standard(fieldname)`: the second part of `a.b` (without backticks) or the name itself is in
+/// `default_fields`, `optional_fields`, or `child_table_fields`.
 fn is_standard(fieldname: &str) -> bool {
     let f = if fieldname.contains('.') {
         fieldname.split('.').nth(1).unwrap_or("").trim_matches('`')
@@ -260,7 +264,7 @@ fn has_special_char(s: &str) -> bool {
     s.chars().any(|c| !(c.is_alphanumeric() || c == '_'))
 }
 
-/// Satu identifier `sql_metadata`: `` `isi` `` atau kata `\w+`. Mengembalikan (isi, sisa).
+/// One `sql_metadata` identifier: `` `content` `` or a word `\w+`. Returns (content, rest).
 fn take_ident(s: &str) -> Option<(&str, &str)> {
     if let Some(rest) = s.strip_prefix('`') {
         let end = rest.find('`')?;
@@ -273,10 +277,10 @@ fn take_ident(s: &str) -> Option<(&str, &str)> {
     (end > 0).then(|| (&s[..end], &s[end..]))
 }
 
-/// Alias setelah kolom (`as x`, `` as `x y` ``, `as "x"`, `as 'x'`, atau ` x`): `true` bila sisa teks dibaca
-/// `sql_metadata` sebagai alias. Token setelah spasi yang diawali huruf/angka/`_`/backtick/kutip dianggap alias dan
-/// sisanya diabaikan (oracle 8 Des 2026: `tabKT Parent.name` -> `tabKT`, `title x.y` -> `title`, `a b c` -> `a`);
-/// operator (`title + 1`) bukan alias.
+/// An alias after a column (`as x`, `` as `x y` ``, `as "x"`, `as 'x'`, or ` x`): `true` if `sql_metadata` reads
+/// the rest of the text as an alias. A token after a space that starts with a letter/digit/`_`/backtick/quote
+/// counts as an alias and the rest is ignored (oracle 8 Dec 2026: `tabKT Parent.name` -> `tabKT`, `title x.y` ->
+/// `title`, `a b c` -> `a`); operator (`title + 1`) is not an alias.
 fn is_alias_tail(rest: &str) -> bool {
     let t = rest.trim_start();
     if t.is_empty() {
@@ -294,12 +298,12 @@ fn is_alias_tail(rest: &str) -> bool {
     t.starts_with(|c: char| c.is_alphanumeric() || matches!(c, '_' | '`' | '"' | '\''))
 }
 
-/// Satu kolom `ident`, `ident.ident`, atau `ident.*` (backtick dibuang), beserta sisa teks.
+/// One column `ident`, `ident.ident`, or `ident.*` (backticks removed), with the rest of the text.
 fn take_column(s: &str) -> Option<(String, &str)> {
     let (first, rest) = take_ident(s)?;
     if let Some(after_dot) = rest.strip_prefix('.') {
         if let Some(rest) = after_dot.strip_prefix('*') {
-            // `sql_metadata`: `` `tabX`.* `` -> `tabX.*` (oracle 8 Des 2026).
+            // `sql_metadata`: `` `tabX`.* `` -> `tabX.*` (oracle 8 Dec 2026).
             return Some((format!("{first}.*"), rest));
         }
         let (second, rest) = take_ident(after_dot)?;
@@ -309,8 +313,8 @@ fn take_column(s: &str) -> Option<(String, &str)> {
     }
 }
 
-/// Panggilan fungsi sederhana `f(<kolom>[, ...])`/`f(*)`/`f(distinct kolom)` dengan alias opsional:
-/// kolom pertama menurut `sql_metadata`, `*` untuk `count/sum/avg(*)`. `None` bila bentuknya lain.
+/// A simple function call `f(<column>[, ...])`/`f(*)`/`f(distinct column)` with an optional alias:
+/// the first column according to `sql_metadata`, `*` for `count/sum/avg(*)`. `None` for any other form.
 fn function_column(field: &str) -> Option<String> {
     let t = field.trim_start();
     let (name, rest) = take_ident(t)?;
@@ -341,7 +345,7 @@ fn function_column(field: &str) -> Option<String> {
     rest.trim().is_empty().then_some(col)
 }
 
-/// Pisah daftar SELECT di koma tingkat atas (di luar kurung, backtick, dan kutip). `None` bila tanpa koma.
+/// Splits a SELECT list at top-level commas (outside brackets, backticks, and quotes). `None` if there is no comma.
 fn split_select_list(field: &str) -> Option<Vec<&str>> {
     let mut parts = Vec::new();
     let (mut depth, mut quote, mut start) = (0i32, None::<char>, 0usize);
@@ -366,19 +370,19 @@ fn split_select_list(field: &str) -> Option<Vec<&str>> {
     Some(parts)
 }
 
-/// Kolom pertama satu item SELECT tanpa kata kunci di depan (kolom beralias atau fungsi sederhana).
+/// The first column of one SELECT item without a leading keyword (a column with an alias or a simple function).
 fn extract_plain(field: &str) -> Option<String> {
     take_column(field)
         .and_then(|(col, rest)| is_alias_tail(rest).then_some(col))
         .or_else(|| function_column(field))
 }
 
-/// Kata kunci di depan item yang dilewati `sql_metadata` (kolom sesudahnya yang dikembalikan).
+/// Leading keywords of an item that `sql_metadata` skips (it returns the column after them).
 const KW_SKIP: &[&str] = &[
     "all", "and", "any", "as", "between", "case", "distinct", "having", "in", "like", "not", "or",
     "regexp", "rlike", "where",
 ];
-/// Kata kunci di depan kolom yang membuat `Parser(...).columns` kosong (`extract_fieldnames(field)[0]` IndexError).
+/// Keywords before a column that make `Parser(...).columns` empty (`extract_fieldnames(field)[0]` IndexError).
 const KW_EMPTY: &[&str] = &[
     "alter",
     "create",
@@ -415,7 +419,8 @@ const KW_EMPTY: &[&str] = &[
     "when",
     "with",
 ];
-/// Kata kunci yang di depan kolom ber-backtick tidak lagi dibaca sebagai kolom (tanpa backtick: kolom).
+/// Keywords that are no longer read as a column when they stand before a column in backticks (without backticks: a
+/// column).
 const KW_COL_UNLESS_BACKTICK: &[&str] = &[
     "binary",
     "charset",
@@ -434,27 +439,28 @@ const KW_COL_UNLESS_BACKTICK: &[&str] = &[
     "sql_small_result",
     "values",
 ];
-/// Kata kunci yang hasilnya tidak seragam antar bentuk (AttributeError, alias, backtick).
+/// Keywords whose result is not uniform across forms (AttributeError, alias, backticks).
 const KW_IRREGULAR: &[&str] = &["fetch", "straight_join", "xor"];
 
-/// Hasil `sql_metadata` untuk item yang diawali kata kunci SQL.
+/// The `sql_metadata` result for an item that starts with an SQL keyword.
 #[derive(Debug, PartialEq, Eq)]
 enum Keyworded {
-    /// Bukan kata kunci yang ditangani khusus: kata itu sendiri dibaca sebagai kolom.
+    /// Not a keyword with special handling: the word itself is read as a column.
     No,
-    /// Kolom sesudah kata kunci.
+    /// The column after the keyword.
     Column(String),
     /// `[]`: `extract_fieldnames(field)[0]` IndexError.
     Empty,
-    /// Bentuk yang belum diverifikasi: D-4.
+    /// A form that has not been verified: D-4.
     Unknown,
 }
 
-/// Item yang diawali kata kunci SQL diikuti whitespace, menurut `sql_metadata.Parser(f"select {field} from
-/// _dummy").columns` oracle (temuan review M2 QRY2-3; 700 kata `information_schema.KEYWORDS` dengan bentuk
-/// `K status`, `` K `status` ``, `K status as s`, `K nope`, `K sum(qty)`, `K tabX.status`, 8 Des 2026). Hanya bentuk
-/// yang seragam di semua bentuk itu yang ditiru; sisanya [`Keyworded::Unknown`] (D-4 S-QUERY-03). Kata kunci
-/// beruntun (`distinct distinct status` -> `[]`) juga D-4.
+/// An item that starts with an SQL keyword followed by whitespace, according to the oracle's
+/// `sql_metadata.Parser(f"select {field} from _dummy").columns` (review finding M2 QRY2-3; 700 words of
+/// `information_schema.KEYWORDS` in the forms `K status`, `` K `status` ``, `K status as s`, `K nope`,
+/// `K sum(qty)`, `K tabX.status`, 8 Dec 2026). Only behaviour that is uniform across all those forms is replicated;
+/// the rest is [`Keyworded::Unknown`] (D-4 S-QUERY-03). Consecutive keywords (`distinct distinct status` -> `[]`)
+/// are also D-4.
 fn keyword_lead(field: &str) -> Keyworded {
     let Some((word, rest)) = take_ident(field) else {
         return Keyworded::No;
@@ -465,8 +471,8 @@ fn keyword_lead(field: &str) -> Keyworded {
     let word = word.to_ascii_lowercase();
     let is = |list: &[&str]| list.contains(&word.as_str());
     if rest.is_empty() {
-        // Kata kunci sendirian (sisa whitespace tepi yang dibuang, atau item daftar berkoma): `sql_metadata`
-        // memberi `[]` untuk kata kunci ini tanpa whitespace; dengan whitespace belum diverifikasi.
+        // A keyword on its own (edge whitespace removed, or an item in a comma list): `sql_metadata`
+        // gives `[]` for this keyword without whitespace; with whitespace it has not been verified.
         let special = is(KW_SKIP) || is(KW_EMPTY) || is(KW_IRREGULAR) || word == "unique";
         return if special {
             Keyworded::Unknown
@@ -511,7 +517,7 @@ fn keyword_lead(field: &str) -> Keyworded {
     }
 }
 
-/// Kata kunci yang punya tanda sendiri di [`signature`] (semua daftar `KW_*` ditambah `unique`).
+/// Keywords that have their own sign in [`signature`] (all `KW_*` lists plus `unique`).
 fn is_table_keyword(w: &str) -> bool {
     [KW_SKIP, KW_EMPTY, KW_COL_UNLESS_BACKTICK, KW_IRREGULAR]
         .iter()
@@ -519,21 +525,21 @@ fn is_table_keyword(w: &str) -> bool {
         || w == "unique"
 }
 
-/// Token tanda bentuk: jenis (`c` identifier, `b` backtick, `n` angka, kata kunci huruf kecil, `.`, `,`, `(`,
-/// `f(` kurung yang menempel pada token sebelumnya, `)`, `*`) dan teks aslinya.
+/// A shape signature token: the kind (`c` identifier, `b` backtick, `n` number, lower-case keyword, `.`, `,`, `(`,
+/// `f(` a bracket attached to the token before it, `)`, `*`) and its original text.
 struct SigTok<'a> {
     kind: String,
     text: &'a str,
 }
 
-/// Whitespace ASCII yang dibuang `sql_metadata` (ditambah `\x0b`).
+/// The ASCII whitespace that `sql_metadata` removes (plus `\x0b`).
 fn is_sig_ws(c: char) -> bool {
     c.is_ascii_whitespace() || c == '\x0b'
 }
 
-/// Tanda bentuk item SELECT untuk [`KW_TABLE`]: identifier diganti jenisnya, kata kunci tabel tetap. `None` untuk
-/// karakter lain (kutip, operator, non-ASCII) atau backtick tanpa penutup. Sama dengan generator korpus
-/// (`crates/karat-desk/data/sql_metadata_keywords.tsv`).
+/// The shape signature of a SELECT item for [`KW_TABLE`]: identifiers are replaced by their kind, table keywords
+/// stay. `None` for other characters (quotes, operators, non-ASCII) or an unclosed backtick. Same as the corpus
+/// generator (`crates/karat-desk/data/sql_metadata_keywords.tsv`).
 fn signature(field: &str) -> Option<Vec<SigTok<'_>>> {
     let mut out = Vec::new();
     let mut prev: Option<char> = None;
@@ -581,7 +587,7 @@ fn signature(field: &str) -> Option<Vec<SigTok<'_>>> {
     Some(out)
 }
 
-/// Kolom yang dimulai token `i` (`a.b` digabung), seperti kolom `sql_metadata`.
+/// The column that starts at token `i` (`a.b` is joined), like a `sql_metadata` column.
 fn sig_column(toks: &[SigTok<'_>], i: usize) -> Option<String> {
     let is_ident =
         |t: &SigTok<'_>| !matches!(t.kind.as_str(), "." | "," | "(" | "f(" | ")" | "*" | "n");
@@ -594,7 +600,7 @@ fn sig_column(toks: &[SigTok<'_>], i: usize) -> Option<String> {
     }
 }
 
-/// Tabel `crates/karat-desk/data/sql_metadata_keywords.tsv`: tanda bentuk -> hasil `sql_metadata` (K-4).
+/// The table `crates/karat-desk/data/sql_metadata_keywords.tsv`: shape signature -> `sql_metadata` result (K-4).
 static KW_TABLE: std::sync::LazyLock<std::collections::HashMap<&'static str, &'static str>> =
     std::sync::LazyLock::new(|| {
         include_str!("../data/sql_metadata_keywords.tsv")
@@ -604,7 +610,7 @@ static KW_TABLE: std::sync::LazyLock<std::collections::HashMap<&'static str, &'s
             .collect()
     });
 
-/// `extract_fieldnames(field)` saat `Parser(...).columns` kosong: cek bintang, lalu `[0]` IndexError.
+/// `extract_fieldnames(field)` when `Parser(...).columns` is empty: check for a star, then `[0]` IndexError.
 fn empty_columns(field: &str) -> FrappeResult<String> {
     let f = field.to_lowercase();
     if ["count(", "sum(", "avg("].iter().any(|p| f.contains(p)) && field.contains('*') {
@@ -616,9 +622,9 @@ fn empty_columns(field: &str) -> FrappeResult<String> {
     ))
 }
 
-/// `extract_fieldnames(field)[0]` untuk item yang memuat kata kunci tabel, dari [`KW_TABLE`] (tabel kata kunci
-/// `sql_metadata` yang di-port, W14/K-4). `None`: bentuk tidak ada di tabel (jalur lama [`keyword_lead`]).
-/// Identifier selain kata kunci tabel dianggap sama perilakunya (korpus memakai `status` dan `nope`).
+/// `extract_fieldnames(field)[0]` for an item that contains table keywords, from [`KW_TABLE`] (the ported
+/// `sql_metadata` keyword table, W14/K-4). `None`: the shape is not in the table (the old path [`keyword_lead`]).
+/// Identifiers other than table keywords are assumed to behave the same (the corpus uses `status` and `nope`).
 fn keyword_table(field: &str) -> Option<FrappeResult<String>> {
     let toks = signature(field)?;
     if !toks.iter().any(|t| is_table_keyword(&t.kind)) {
@@ -633,7 +639,7 @@ fn keyword_table(field: &str) -> Option<FrappeResult<String>> {
     Some(match out {
         "E" => empty_columns(field),
         "*" => Ok("*".into()),
-        // `sql_metadata` gagal di dalam sqlglot (`'NoneType' object has no attribute 'find'`).
+        // `sql_metadata` fails inside sqlglot (`'NoneType' object has no attribute 'find'`).
         "A" => Err(FrappeError::new(
             ExcType::AttributeError,
             "'NoneType' object has no attribute 'find'",
@@ -646,8 +652,8 @@ fn keyword_table(field: &str) -> Option<FrappeResult<String>> {
     })
 }
 
-/// Kolom pertama satu item SELECT. `Err` hanya untuk IndexError `extract_fieldnames(field)[0]`, dan hanya bila
-/// `allow_empty` (item tunggal; di daftar berkoma bentuk itu belum diverifikasi, D-4).
+/// The first column of one SELECT item. `Err` only for the IndexError of `extract_fieldnames(field)[0]`, and only
+/// if `allow_empty` (a single item; in a comma list that form has not been verified, D-4).
 fn extract_single(field: &str, allow_empty: bool) -> FrappeResult<Option<String>> {
     Ok(match keyword_lead(field) {
         Keyworded::No => extract_plain(field),
@@ -662,18 +668,18 @@ fn extract_single(field: &str, allow_empty: bool) -> FrappeResult<Option<String>
     })
 }
 
-/// `extract_fieldnames(field)[0]` untuk bentuk kolom yang dipakai Desk: tanpa karakter khusus apa adanya,
-/// `` `tabX`.`f` ``/`tabX.f`/`` `f` `` dengan alias opsional menjadi `tabX.f`/`f`, fungsi sederhana `f(kolom)`
-/// menjadi kolom (supaya mesin query menolaknya seperti upstream), dan daftar berkoma (`name, title as t`)
-/// menjadi kolom item pertama yang bukan literal angka. Diverifikasi terhadap `sql_metadata` oracle. Ekspresi
-/// lain dijawab D-4.
+/// `extract_fieldnames(field)[0]` for the column forms that Desk uses: without special characters as it is,
+/// `` `tabX`.`f` ``/`tabX.f`/`` `f` `` with an optional alias becomes `tabX.f`/`f`, a simple function `f(column)`
+/// becomes the column (so that the query engine rejects it as upstream), and a comma list (`name, title as t`)
+/// becomes the column of the first item that is not a number literal. Verified against the oracle's `sql_metadata`.
+/// Other expressions are answered with D-4.
 fn extract_fieldname(field: &str) -> FrappeResult<String> {
     if !has_special_char(field) || field == "*" {
         return Ok(field.to_owned());
     }
-    // `sql_metadata` (sqlparse) membuang whitespace di tepi item (temuan review M2 QRY2-5, oracle 8 Des 2026:
-    // " title" -> title, "name\t" -> name, "sum(qty) " -> qty). Hanya whitespace ASCII; whitespace Unicode lain
-    // tetap lewat jalur bentuk lain (D-4).
+    // `sql_metadata` (sqlparse) removes whitespace at the edges of an item (review finding M2 QRY2-5, oracle 8 Dec
+    // 2026: " title" -> title, "name\t" -> name, "sum(qty) " -> qty). Only ASCII whitespace; other Unicode whitespace
+    // still goes through the path for other forms (D-4).
     let field = field.trim_matches(|c: char| c.is_ascii_whitespace() || c == '\x0b');
     if let Some(res) = keyword_table(field) {
         return res;
@@ -685,14 +691,16 @@ fn extract_fieldname(field: &str) -> FrappeResult<String> {
         },
         None => extract_single(field, true)?,
     };
-    // STUB S-QUERY-03: `sql_metadata.Parser(...).columns` untuk ekspresi SQL lain.
+    // STUB S-QUERY-03: `sql_metadata.Parser(...).columns` for other SQL expressions.
     parsed.ok_or_else(|| {
-        FrappeError::not_implemented(format!("field reportview berbentuk ekspresi SQL ({field})"))
+        FrappeError::not_implemented(format!(
+            "reportview field in the form of an SQL expression ({field})"
+        ))
     })
 }
 
-/// `get_parenttype_and_fieldname(field, data)` lalu `get_meta_and_docfield`: meta DocType field dan apakah
-/// field ada.
+/// `get_parenttype_and_fieldname(field, data)`, then `get_meta_and_docfield`: the meta of the field's DocType and
+/// whether the field exists.
 async fn meta_and_docfield(
     ctx: &mut Ctx,
     field: &str,
@@ -728,16 +736,10 @@ async fn meta_and_docfield(
     Ok((meta, has))
 }
 
-/// `list.remove(x)`: buang elemen pertama yang sama.
-fn remove_first(list: &mut Vec<Json>, item: &Json) {
-    if let Some(i) = list.iter().position(|x| x == item) {
-        list.remove(i);
-    }
-}
-
-/// `get_permitted_fields(doctype)` (`model/__init__.py`) untuk `doctype` bukan teks: `frappe.get_meta`, `doctype in
-/// CORE_DOCTYPES` (frozenset: list/dict unhashable), kolom yang semuanya `DEFAULT_FIELDS` dikembalikan apa adanya,
-/// selain itu `only_has_select_perm(doctype)` -> `get_role_permissions` membaca `doctype_meta.name` (AttributeError).
+/// `get_permitted_fields(doctype)` (`model/__init__.py`) for a `doctype` that is not text: `frappe.get_meta`,
+/// `doctype in CORE_DOCTYPES` (frozenset: list/dict unhashable), columns that are all `DEFAULT_FIELDS` are returned
+/// as they are, otherwise `only_has_select_perm(doctype)` -> `get_role_permissions` reads `doctype_meta.name`
+/// (AttributeError).
 async fn permitted_fields_non_str(ctx: &mut Ctx, v: &Json) -> FrappeResult<Vec<Json>> {
     let meta = meta_of_non_str(ctx, v).await?;
     if let Json::Array(_) | Json::Object(_) = v {
@@ -770,9 +772,9 @@ async fn validate_fields(ctx: &mut Ctx, data: &mut Data) -> FrappeResult<()> {
         data.insert("fields".into(), Json::Array(fields));
     } else if let (true, DtArg::Name(doctype)) = (wildcard, &dt) {
         let meta = karat_meta::get_meta(ctx, doctype).await?;
-        // `get_permitted_fields(doctype, parenttype=data.parenttype or data.parent_doctype)`: DocPerm parent
-        // (`Meta.get_permissions(parenttype)` -> `frappe.get_meta(parenttype)`) hanya untuk child table yang tidak
-        // berhenti lebih dulu (DocType inti selain User, DocType yang kolomnya semua `default_fields`).
+        // `get_permitted_fields(doctype, parenttype=data.parenttype or data.parent_doctype)`: the parent's DocPerms
+        // (`Meta.get_permissions(parenttype)` -> `frappe.get_meta(parenttype)`) only for a child table that does not
+        // stop earlier (core DocTypes other than User, DocTypes whose columns are all `default_fields`).
         let parent = ["parenttype", "parent_doctype"]
             .iter()
             .find_map(|k| data.get(*k).filter(|v| py::truthy(v)).cloned());
@@ -789,13 +791,14 @@ async fn validate_fields(ctx: &mut Ctx, data: &mut Data) -> FrappeResult<()> {
             Some(Json::String(p)) => (Some(p), None),
             other => (None, other),
         };
-        // `get_permitted_fields(doctype, parenttype=..., ignore_virtual=True)` untuk session user
-        // (`model/__init__.py`; `only_has_select_perm` dan `get_permlevel_access` memakai `frappe.session.user`).
+        // `get_permitted_fields(doctype, parenttype=..., ignore_virtual=True)` for the session user
+        // (`model/__init__.py`; `only_has_select_perm` and `get_permlevel_access` use `frappe.session.user`).
         let user = ctx.user.clone();
         let parenttype = match parenttype {
             Some(p) => Some(p),
             None => match parent {
-                // `frappe.get_meta(parenttype).permissions`: izin DocType hasil `frappe.get_meta(<nilai>)`.
+                // `frappe.get_meta(parenttype).permissions`: the permissions of the DocType from
+                // `frappe.get_meta(<value>)`.
                 Some(other) if meta.istable() && !early => {
                     Some(meta_of_non_str(ctx, &other).await?.name.clone())
                 }
@@ -817,32 +820,38 @@ async fn validate_fields(ctx: &mut Ctx, data: &mut Data) -> FrappeResult<()> {
         );
     }
 
-    // `for field in list(data.fields or [])`: str -> karakter, dict -> key, angka -> TypeError.
+    // `for field in list(data.fields or [])`: str -> characters, dict -> keys, number -> TypeError.
     let raw = match data.get("fields") {
-        Some(v) if py::truthy(v) => v.clone(),
+        Some(v) if py::truthy(v) => v,
         _ => return Ok(()),
     };
-    let snapshot = py::iterate(&raw).map_err(|e| FrappeError::from(QueryError::from(e)))?;
-    let mut fields = match &raw {
-        Json::Array(a) => a.clone(),
-        _ => Vec::new(),
+    let snapshot;
+    let items: &[Json] = match raw {
+        Json::Array(a) => a,
+        other => {
+            snapshot = py::iterate(other).map_err(|e| FrappeError::from(QueryError::from(e)))?;
+            &snapshot
+        }
     };
-    // `data.fields.remove(field)` hanya ada untuk list.
-    let remove = |fields: &mut Vec<Json>, field: &Json| -> FrappeResult<()> {
+    // Only a list has `data.fields.remove(field)`. The decision per name is always the same, so each name is checked
+    // once, and upstream's removal one by one equals dropping all its occurrences at the end.
+    let mut removed: HashSet<String> = HashSet::new();
+    let mut remove = |name: &str| -> FrappeResult<()> {
         if !raw.is_array() {
             return Err(FrappeError::new(
                 ExcType::AttributeError,
-                format!("'{}' object has no attribute 'remove'", py::type_name(&raw)),
+                format!("'{}' object has no attribute 'remove'", py::type_name(raw)),
             ));
         }
-        remove_first(fields, field);
+        removed.insert(name.to_owned());
         Ok(())
     };
-    for field in &snapshot {
+    let mut seen: HashSet<&str> = HashSet::new();
+    for field in items {
         let f = match field {
             Json::Object(_) => continue,
             Json::String(s) => s.as_str(),
-            // `extract_fieldnames` ber-`lru_cache`: argumen list di-hash lebih dulu.
+            // `extract_fieldnames` has an `lru_cache`: a list argument is hashed first.
             Json::Array(_) => {
                 return Err(FrappeError::new(
                     ExcType::TypeError,
@@ -859,13 +868,16 @@ async fn validate_fields(ctx: &mut Ctx, data: &mut Data) -> FrappeResult<()> {
                 ));
             }
         };
+        if !seen.insert(f) {
+            continue;
+        }
         let fieldname = extract_fieldname(f)?;
         if fieldname.is_empty() {
             return Err(invalid_field(&fieldname));
         }
         let last = fieldname.rsplit('.').next().unwrap_or("").trim_matches('`');
         if last == "_comments" {
-            remove(&mut fields, field)?;
+            remove(f)?;
             continue;
         }
         if is_standard(&fieldname) {
@@ -881,12 +893,13 @@ async fn validate_fields(ctx: &mut Ctx, data: &mut Data) -> FrappeResult<()> {
         let Some(df) = meta.get_field(&df_name) else {
             continue;
         };
-        // `df.fieldname in meta.get_high_permlevel_fields()` lalu `df.get("permlevel") not in
-        // meta.get_permlevel_access(parenttype=data.doctype)` (session user; child table memakai DocPerm
-        // `data.doctype`, perm.md jebakan 21).
+        // `df.fieldname in meta.get_high_permlevel_fields()`, then `df.get("permlevel") not in
+        // meta.get_permlevel_access(parenttype=data.doctype)` (session user; a child table uses the DocPerms of
+        // `data.doctype`, perm.md pitfall 21).
         if df.get_int("permlevel") > 0 {
             let user = ctx.user.clone();
-            // `parenttype=data.doctype` bukan teks: izin DocType hasil `frappe.get_meta(<nilai>)`, falsy = tanpa.
+            // `parenttype=data.doctype` is not text: the permissions of the DocType from `frappe.get_meta(<value>)`,
+            // falsy = without.
             let parent = match &dt {
                 DtArg::Name(n) => Some(n.clone()),
                 DtArg::Other(v) if py::truthy(v) => {
@@ -898,24 +911,28 @@ async fn validate_fields(ctx: &mut Ctx, data: &mut Data) -> FrappeResult<()> {
                 karat_perm::fields::permlevel_access(ctx, &meta, "read", parent.as_deref(), &user)
                     .await?;
             if !access.contains(&karat_core::meta::permlevel_of(df)) {
-                remove(&mut fields, field)?;
+                remove(f)?;
             }
         }
     }
-    if raw.is_array() {
-        data.insert("fields".into(), Json::Array(fields));
+    if !removed.is_empty()
+        && let Some(Json::Array(fields)) = data.get_mut("fields")
+    {
+        fields.retain(|v| !v.as_str().is_some_and(|f| removed.contains(f)));
     }
     Ok(())
 }
 
-/// Nama field filter: teks, atau nilai lain yang lolos `is_standard` tanpa error (list/dict tanpa elemen/key `"."`).
+/// A filter field name: text, or another value that passes `is_standard` without an error (list/dict without an
+/// element/key `"."`).
 enum FilterField<'a> {
     Str(&'a str),
     Other(&'a Json),
 }
 
-/// `is_standard(fieldname)` untuk nilai bukan teks (`reportview.py:is_standard`): `"." in fieldname` gagal untuk
-/// angka/bool/None; list/dict yang memuat `"."` gagal di `fieldname.split`; selain itu bukan field standar.
+/// `is_standard(fieldname)` for a value that is not text (`reportview.py:is_standard`): `"." in fieldname` fails
+/// for number/bool/None; a list/dict that contains `"."` fails in `fieldname.split`; otherwise it is not a standard
+/// field.
 fn filter_field(v: &Json) -> FrappeResult<FilterField<'_>> {
     let split_err = || {
         FrappeError::new(
@@ -938,7 +955,7 @@ fn filter_field(v: &Json) -> FrappeResult<FilterField<'_>> {
     }
 }
 
-/// `get_parenttype_and_fieldname(field, data)` untuk list/dict: `field.strip("`")`.
+/// `get_parenttype_and_fieldname(field, data)` for list/dict: `field.strip("`")`.
 fn strip_error(v: &Json) -> FrappeError {
     FrappeError::new(
         ExcType::AttributeError,
@@ -988,11 +1005,11 @@ async fn validate_filters(ctx: &mut Ctx, doctype: &DtArg, filters: &Json) -> Fra
                     return Err(invalid_field(f));
                 }
                 if let Json::Array(_) | Json::Object(_) = &first {
-                    // STUB S-QUERY-03: filter empat elemen ber-DocType list/dict yang cocok dengan DocType: upstream
-                    // lanjut ke mesin query (`check_filter_field_permission` -> `get_role_permissions` membaca
-                    // `doctype_meta.name`, AttributeError), mesin Karat memodelkannya lain (S-QUERY-08).
+                    // STUB S-QUERY-03: a four-element filter with a list/dict DocType that matches the DocType:
+                    // upstream goes on to the query engine (`check_filter_field_permission` -> `get_role_permissions`
+                    // reads `doctype_meta.name`, AttributeError), the Karat engine models it differently (S-QUERY-08).
                     return Err(FrappeError::not_implemented(format!(
-                        "filter reportview dengan DocType {} yang cocok",
+                        "reportview filter with a matching DocType {}",
                         py::repr(&first)
                     )));
                 }
@@ -1016,14 +1033,14 @@ async fn validate_filters(ctx: &mut Ctx, doctype: &DtArg, filters: &Json) -> Fra
     Ok(())
 }
 
-/// `clean_params(data)`: buang `DISALLOWED_PARAMS`.
+/// `clean_params(data)`: drops `DISALLOWED_PARAMS`.
 pub fn clean_params(data: &mut Map<String, Json>) {
     for p in DISALLOWED_PARAMS {
         data.shift_remove(p);
     }
 }
 
-/// `str(x)` Python untuk nilai form (pesan `Field not permitted in query: None`).
+/// Python `str(x)` for a form value (the message `Field not permitted in query: None`).
 fn py_str(v: Option<&Json>) -> String {
     match v {
         None | Some(Json::Null) => "None".into(),
@@ -1031,8 +1048,8 @@ fn py_str(v: Option<&Json>) -> String {
     }
 }
 
-/// `setup_group_by(data)`: kolom agregat `{FUNC: "`tabX`.`f`", "as": "_aggregate_column"}` untuk sidebar
-/// group-by Desk (`count`/`sum`/`avg` atas `aggregate_on_doctype.aggregate_on_field`).
+/// `setup_group_by(data)`: the aggregate column `{FUNC: "`tabX`.`f`", "as": "_aggregate_column"}` for the Desk
+/// group-by sidebar (`count`/`sum`/`avg` on `aggregate_on_doctype.aggregate_on_field`).
 async fn setup_group_by(ctx: &mut Ctx, data: &mut Data) -> FrappeResult<()> {
     if !(data.get("group_by").is_some_and(py::truthy)
         && data.get("aggregate_function").is_some_and(py::truthy))
@@ -1055,7 +1072,7 @@ async fn setup_group_by(ctx: &mut Ctx, data: &mut Data) -> FrappeResult<()> {
             "Invalid aggregate function",
         ));
     }
-    // `frappe.db.has_column(doctype, column)`: `get_table_columns("tab" + doctype)` lalu `column in columns`.
+    // `frappe.db.has_column(doctype, column)`: `get_table_columns("tab" + doctype)`, then `column in columns`.
     let on_doctype = match data.get("aggregate_on_doctype") {
         Some(Json::String(s)) => s.clone(),
         other => {
@@ -1100,7 +1117,7 @@ async fn setup_group_by(ctx: &mut Ctx, data: &mut Data) -> FrappeResult<()> {
 }
 
 /// `validate_args(data)`: `parse_json`, `setup_group_by`, `validate_fields`, `validate_filters`, `strict =
-/// None`. Dipakai juga `frappe.client.get_list` (tahap S11).
+/// None`. Also used by `frappe.client.get_list` (stage S11).
 pub async fn validate_args(ctx: &mut Ctx, data: &mut Map<String, Json>) -> FrappeResult<()> {
     parse_json(data)?;
     setup_group_by(ctx, data).await?;
@@ -1115,7 +1132,7 @@ pub async fn validate_args(ctx: &mut Ctx, data: &mut Map<String, Json>) -> Frapp
     Ok(())
 }
 
-/// `get_form_params()`: `frappe._dict(form_dict)` -> `clean_params` -> `validate_args`. Juga dipakai
+/// `get_form_params()`: `frappe._dict(form_dict)` -> `clean_params` -> `validate_args`. Also used by
 /// [`crate::export`] (`export_query`).
 pub(crate) async fn get_form_params(ctx: &mut Ctx) -> FrappeResult<Data> {
     let mut data = ctx.form_dict.clone();
@@ -1124,17 +1141,23 @@ pub(crate) async fn get_form_params(ctx: &mut Ctx) -> FrappeResult<Data> {
     Ok(data)
 }
 
-/// `is_virtual_doctype(doctype)` (`frappe.get_meta(doctype).is_virtual`). Juga dipakai
-/// [`crate::listview`] untuk `get_sidebar_stats` (`controller.get_stats` DocType virtual).
-pub(crate) async fn guard_virtual(ctx: &mut Ctx, doctype: &str) -> FrappeResult<Arc<DocMeta>> {
+/// `is_virtual_doctype(doctype)` (`frappe.get_meta(doctype).is_virtual`), then `get_controller(doctype)`; `None` for a
+/// DocType with a table. Also used by [`crate::listview`] for `get_sidebar_stats`.
+pub(crate) async fn virtual_list(
+    ctx: &mut Ctx,
+    doctype: &str,
+) -> FrappeResult<Option<VirtualList>> {
     let meta = karat_meta::get_meta(ctx, doctype).await?;
-    if meta.is_virtual() {
-        // STUB S-QUERY-03: `controller.get_list`/`get_count`/`get_stats` DocType virtual.
-        return Err(FrappeError::not_implemented(format!(
-            "reportview DocType virtual {doctype}"
-        )));
+    if !meta.is_virtual() {
+        return Ok(None);
     }
-    Ok(meta)
+    let Some(list) = karat_doc::virtuals::registry().get_list(&meta.name) else {
+        // STUB S-QUERY-03: `controller.get_list`/`get_count`/`get_stats` of the other virtual DocTypes.
+        return Err(FrappeError::not_implemented(format!(
+            "reportview virtual DocType {doctype}"
+        )));
+    };
+    Ok(Some(list))
 }
 
 /// `reportview.execute(doctype, **args)`: `DatabaseQuery(doctype).execute(**kwargs)`.
@@ -1151,11 +1174,11 @@ fn prepare_execute(data: &Data) -> FrappeResult<Execute> {
     Ok(Execute { doctype, args })
 }
 
-/// `DatabaseQuery.execute` lalu `_save_user_settings`. `None`: `run` falsy (JSON `false`/`0`), execute
-/// mengembalikan objek `QueryBuilder` pypika sebelum `_save_user_settings` ([`QueryError::NotRun`]).
-async fn execute(ctx: &mut Ctx, data: &Data) -> FrappeResult<Option<QueryOutput>> {
+/// `DatabaseQuery.execute`, then `_save_user_settings`. `None`: `run` is falsy (JSON `false`/`0`), execute
+/// returns the pypika `QueryBuilder` object before `_save_user_settings` ([`QueryError::NotRun`]).
+pub(crate) async fn execute(ctx: &mut Ctx, data: &Data) -> FrappeResult<Option<QueryOutput>> {
     let ex = prepare_execute(data)?;
-    // `DatabaseQuery(doctype).execute(**kwargs)`: `user` dibuang `clean_params`, jadi session user.
+    // `DatabaseQuery(doctype).execute(**kwargs)`: `clean_params` drops `user`, so the session user.
     let mut log = Vec::new();
     let res = DatabaseQuery {
         doctype: &ex.doctype,
@@ -1173,9 +1196,9 @@ async fn execute(ctx: &mut Ctx, data: &Data) -> FrappeResult<Option<QueryOutput>
     Ok(Some(rows))
 }
 
-/// `DatabaseQuery._save_user_settings` dari `execute`: `user_settings` teks di-`json.loads` di luar `try`;
-/// sisanya selalu gagal diam-diam di upstream (`str.update`/`dict.update("{}")` melempar dan ditelan), jadi
-/// efek nyatanya hanya `get_user_settings(doctype)` yang mengisi cache `_user_settings` saat kosong.
+/// `DatabaseQuery._save_user_settings` from `execute`: a text `user_settings` goes through `json.loads` outside the
+/// `try`; the rest always fails silently upstream (`str.update`/`dict.update("{}")` raises and is swallowed), so
+/// the only real effect is that `get_user_settings(doctype)` fills the `_user_settings` cache when it is empty.
 async fn save_user_settings(ctx: &mut Ctx, doctype: &str, args: &ExecuteArgs) -> FrappeResult<()> {
     if let Some(Json::String(s)) = args.get("user_settings")
         && !s.is_empty()
@@ -1186,13 +1209,13 @@ async fn save_user_settings(ctx: &mut Ctx, doctype: &str, args: &ExecuteArgs) ->
         return Ok(());
     }
     if let Err(e) = karat_meta::user_settings::get_user_settings(ctx, doctype, false).await {
-        tracing::debug!(error = %e, "_save_user_settings ditelan seperti upstream");
+        tracing::debug!(error = %e, "_save_user_settings error swallowed as upstream does");
     }
     Ok(())
 }
 
-/// `add_user_info(user, user_info)` untuk satu user:`frappe.get_all("User", {"name": ("in", missing)},
-/// ["full_name", "user_image", "name", "email", "time_zone"])`. `pub(crate)` sejak S8 W4 (M4-D11): dipakai ulang
+/// `add_user_info(user, user_info)` for one user: `frappe.get_all("User", {"name": ("in", missing)},
+/// ["full_name", "user_image", "name", "email", "time_zone"])`. `pub(crate)` since S8 W4 (M4-D11): reused by
 /// S13 `get_user_info_for_viewers` (`frappe/desk/form/load.py:get_user_info_for_viewers`, `form/viewers.rs`).
 pub(crate) async fn add_user_info(
     ctx: &mut Ctx,
@@ -1205,9 +1228,9 @@ pub(crate) async fn add_user_info(
     add_user_info_missing(ctx, vec![Json::String(user.to_owned())], user_info).await
 }
 
-/// `utils/__init__.py:add_user_info(user, user_info)` untuk nilai `_assign` apa pun (W14): falsy dilewati, teks satu
-/// user, iterable (list, dict = key) per elemen (elemen list/dict: `TypeError` unhashable), nilai lain `TypeError`
-/// tidak iterable.
+/// `utils/__init__.py:add_user_info(user, user_info)` for any `_assign` value (W14): falsy is skipped, text is one
+/// user, an iterable (list, dict = keys) per element (list/dict elements: unhashable `TypeError`), other values a
+/// "not iterable" `TypeError`.
 async fn add_user_info_any(
     ctx: &mut Ctx,
     user: &Json,
@@ -1241,8 +1264,8 @@ async fn add_user_info_any(
     add_user_info_missing(ctx, missing, user_info).await
 }
 
-/// `frappe.get_all("User", {"name": ("in", missing_users)}, [...])` lalu isi `user_info` per baris.
-async fn add_user_info_missing(
+/// `frappe.get_all("User", {"name": ("in", missing_users)}, [...])`, then fills `user_info` per row.
+pub async fn add_user_info_missing(
     ctx: &mut Ctx,
     missing: Vec<Json>,
     user_info: &mut Map<String, Json>,
@@ -1290,16 +1313,16 @@ async fn add_user_info_missing(
     Ok(())
 }
 
-/// `compress(data)`: `[]` untuk hasil kosong, selain itu `{keys, values, user_info}`. Baris bukan dict (`pluck`,
-/// `as_list`) gagal seperti Python: `list(data[0])` lalu `row.get(key)`.
-async fn compress(ctx: &mut Ctx, out: QueryOutput) -> FrappeResult<Json> {
+/// `compress(data)`: `[]` for an empty result, otherwise `{keys, values, user_info}`. Rows that are not dicts
+/// (`pluck`, `as_list`) fail as in Python: `list(data[0])`, then `row.get(key)`.
+pub(crate) async fn compress(ctx: &mut Ctx, out: QueryOutput) -> FrappeResult<Json> {
     let rows = match out {
         QueryOutput::Dicts(rows) => rows,
         other if other.is_empty() => return Ok(Json::Array(Vec::new())),
         QueryOutput::Lists(_) => {
             return Err(FrappeError::new(
                 ExcType::AttributeError,
-                // `Database.sql(as_dict=False)` tanpa `as_list`: tuple MySQLdb.
+                // `Database.sql(as_dict=False)` without `as_list`: a MySQLdb tuple.
                 "'tuple' object has no attribute 'get'",
             ));
         }
@@ -1325,8 +1348,8 @@ async fn compress(ctx: &mut Ctx, out: QueryOutput) -> FrappeResult<Json> {
                     };
                     FrappeError::new(ExcType::TypeError, format!("'{ty}' object is not iterable"))
                 }
-                // DECIMAL dikonversi `float` oleh konversi koneksi frappe (`database/mariadb/database.py`): `list(float)`
-                // (W14, oracle 12 Des 2026).
+                // frappe's connection converters turn DECIMAL into `float` (`database/mariadb/database.py`):
+                // `list(float)` (W14, oracle 12 Dec 2026).
                 Some(Value::Float(_)) => {
                     FrappeError::new(ExcType::TypeError, "'float' object is not iterable")
                 }
@@ -1372,7 +1395,7 @@ async fn compress(ctx: &mut Ctx, out: QueryOutput) -> FrappeResult<Json> {
         }
     }
     let mut out = Map::new();
-    // `keys = list(data[0])`: key bukan str dari `update` (S-QUERY-09 di-port) dikirim sebagai nilai aslinya.
+    // `keys = list(data[0])`: non-str keys from `update` (S-QUERY-09, ported) are sent with their original value.
     out.insert(
         "keys".into(),
         Json::Array(
@@ -1386,8 +1409,8 @@ async fn compress(ctx: &mut Ctx, out: QueryOutput) -> FrappeResult<Json> {
     Ok(Json::Object(out))
 }
 
-/// `parse_field(field)`: `(doctype, fieldname)`; `None` = `ValueError` (dict agregat qb, atau `count(`/`sum(`/`avg(`).
-/// `"`tabX`.`f`"` -> `("X", "f")` (`table[4:-1]`, `column.strip("`")`).
+/// `parse_field(field)`: `(doctype, fieldname)`; `None` = `ValueError` (a qb aggregate dict, or
+/// `count(`/`sum(`/`avg(`). `"`tabX`.`f`"` -> `("X", "f")` (`table[4:-1]`, `column.strip("`")`).
 pub(crate) fn parse_field(field: &str) -> Option<(Option<String>, String)> {
     let key = field.split(" as ").next().unwrap_or_default();
     if ["count(", "sum(", "avg("]
@@ -1411,7 +1434,7 @@ pub(crate) fn parse_field(field: &str) -> Option<(Option<String>, String)> {
     Some((None, key.trim_matches('`').to_owned()))
 }
 
-/// `str.capitalize()` (huruf pertama besar, sisanya kecil).
+/// `str.capitalize()` (first letter upper case, the rest lower case).
 fn py_capitalize(s: &str) -> String {
     let mut chars = s.chars();
     match chars.next() {
@@ -1423,9 +1446,10 @@ fn py_capitalize(s: &str) -> String {
     }
 }
 
-/// `get_field_info(fields, parent_doctype)` tanpa `label` (label hanya dipakai `export_query`): `fieldname`,
-/// `fieldtype`, `options`, `ignore_user_permissions` per field, termasuk default df (`owner`/`modified_by` Link User)
-/// dan `frappe.get_meta(options)` untuk Link (cek `translated_doctype`, error DocType tak dikenal diteruskan).
+/// `get_field_info(fields, parent_doctype)` without `label` (only `export_query` uses the label): `fieldname`,
+/// `fieldtype`, `options`, `ignore_user_permissions` per field, including the default df (`owner`/`modified_by`
+/// Link User) and `frappe.get_meta(options)` for a Link (checks `translated_doctype`; an unknown DocType error is
+/// passed on).
 pub(crate) async fn get_field_info(
     ctx: &mut Ctx,
     fields: &[Json],
@@ -1496,7 +1520,7 @@ pub(crate) async fn get_field_info(
         if info.fieldtype == "Link"
             && let Some(options) = info.options.as_deref().filter(|o| !o.is_empty())
         {
-            // `frappe.get_meta(options).translated_doctype` (menentukan `translatable`).
+            // `frappe.get_meta(options).translated_doctype` (decides `translatable`).
             karat_meta::get_meta(ctx, options).await?;
         }
         out.push(info);
@@ -1504,7 +1528,7 @@ pub(crate) async fn get_field_info(
     Ok(out)
 }
 
-/// `get_result_key(field, info)`: alias `x as y` (`strip(" '`\"")`), selain itu `info["fieldname"]`.
+/// `get_result_key(field, info)`: alias `x as y` (`strip(" '`\"")`), otherwise `info["fieldname"]`.
 fn get_result_key(field: &Json, fieldname: &str) -> String {
     if let Json::String(f) = field
         && let Some((_, alias)) = f.split_once(" as ")
@@ -1516,14 +1540,19 @@ fn get_result_key(field: &Json, fieldname: &str) -> String {
     fieldname.to_owned()
 }
 
-/// `send_compressed_link_titles(args, data)` (FR-DESK-4, S8 W4): hasil `compress` berbaris (dict) mendapat
-/// `_link_titles` (judul kolom Link ke DocType `show_title_field_in_link`); hasil kosong (`[]`) tidak.
-async fn send_compressed_link_titles(ctx: &mut Ctx, data: &Data, out: &Json) -> FrappeResult<()> {
+/// `send_compressed_link_titles(args, data)` (FR-DESK-4, S8 W4): a `compress` result with rows (dict) gets
+/// `_link_titles` (titles of Link columns to DocTypes with `show_title_field_in_link`); an empty result (`[]`) does
+/// not.
+pub(crate) async fn send_compressed_link_titles(
+    ctx: &mut Ctx,
+    data: &Data,
+    out: &Json,
+) -> FrappeResult<()> {
     let Json::Object(compressed) = out else {
         return Ok(());
     };
     let doctype = doctype_of(data)?;
-    // `zip(args.fields, get_field_info(args.fields, ...))`: `args.fields` diiterasi seperti Python.
+    // `zip(args.fields, get_field_info(args.fields, ...))`: `args.fields` is iterated as in Python.
     let fields: Vec<Json> = match data.get("fields") {
         Some(Json::Array(items)) => items.clone(),
         Some(Json::String(s)) => s.chars().map(|c| Json::String(c.to_string())).collect(),
@@ -1570,6 +1599,12 @@ async fn send_compressed_link_titles(ctx: &mut Ctx, data: &Data, out: &Json) -> 
     Ok(())
 }
 
+/// `compress(query)` on a query that was not run (`run` falsy): the QueryBuilder object is truthy, `list(data[0])`
+/// -> `pypika/terms.py:Term.__getitem__` (the pypika text as it is, without the opening quote).
+pub(crate) fn compress_not_run() -> FrappeError {
+    FrappeError::new(ExcType::TypeError, "Field' object is not subscriptable")
+}
+
 /// `@frappe.whitelist() @frappe.read_only() def get()`.
 fn get<'a>(ctx: &'a mut Ctx, _args: Args) -> BoxFuture<'a, MethodResult> {
     Box::pin(async move {
@@ -1578,17 +1613,13 @@ fn get<'a>(ctx: &'a mut Ctx, _args: Args) -> BoxFuture<'a, MethodResult> {
             .shift_remove("with_link_titles")
             .is_some_and(|v| py::sbool(&v));
         let dt = doctype_arg(&data);
-        guard_virtual_arg(ctx, &dt).await?;
+        let controller = virtual_arg(ctx, &dt).await?;
         if let DtArg::Other(v) = &dt {
             return Err(non_str_execute(v, &data));
         }
-        let Some(rows) = execute(ctx, &data).await? else {
-            // `compress(query)`: objek QueryBuilder truthy, `list(data[0])` ->
-            // `pypika/terms.py:Term.__getitem__` (teks pypika apa adanya, tanpa kutip pembuka).
-            return Err(FrappeError::new(
-                ExcType::TypeError,
-                "Field' object is not subscriptable",
-            ));
+        let rows = match controller {
+            Some(c) => QueryOutput::Dicts((c.get_list)(ctx, &data).await?),
+            None => execute(ctx, &data).await?.ok_or_else(compress_not_run)?,
         };
         let out = compress(ctx, rows).await?;
         if with_link_titles {
@@ -1598,26 +1629,30 @@ fn get<'a>(ctx: &'a mut Ctx, _args: Args) -> BoxFuture<'a, MethodResult> {
     })
 }
 
-/// `@frappe.whitelist() @frappe.read_only() def get_list()`: hasil tanpa `compress`.
+/// `@frappe.whitelist() @frappe.read_only() def get_list()`: the result without `compress`.
 fn get_list<'a>(ctx: &'a mut Ctx, _args: Args) -> BoxFuture<'a, MethodResult> {
     Box::pin(async move {
         let data = get_form_params(ctx).await?;
         let dt = doctype_arg(&data);
-        guard_virtual_arg(ctx, &dt).await?;
+        let controller = virtual_arg(ctx, &dt).await?;
         if let DtArg::Other(v) = &dt {
             return Err(non_str_execute(v, &data));
         }
+        if let Some(c) = controller {
+            let rows = (c.get_list)(ctx, &data).await?;
+            return Ok(Some(QueryOutput::Dicts(rows).to_json()));
+        }
         match execute(ctx, &data).await? {
             Some(out) => Ok(Some(get_list_json(out)?)),
-            // Objek query dikembalikan ke respons: `json_handler` gagal di `build_response` dan sekali lagi di
-            // `report_error`, exception lolos ke gunicorn (500 HTML polos).
+            // A query object is returned to the response: `json_handler` fails in `build_response` and once more in
+            // `report_error`, the exception escapes to gunicorn (plain HTML 500).
             None => Err(QueryError::NotRun.into()),
         }
     })
 }
 
-/// Hasil `get_list` sebagai JSON respons: key baris bukan str dari `update` (S-QUERY-09 di-port) ditulis seperti orjson
-/// `OPT_NON_STR_KEYS` (`1`, `1.0`, `1e+20`, `true`, `null`).
+/// The `get_list` result as response JSON: non-str row keys from `update` (S-QUERY-09, ported) are written like
+/// orjson with `OPT_NON_STR_KEYS` (`1`, `1.0`, `1e+20`, `true`, `null`).
 fn get_list_json(out: QueryOutput) -> FrappeResult<Json> {
     let QueryOutput::Dicts(rows) = &out else {
         return Ok(out.to_json());
@@ -1636,10 +1671,10 @@ fn get_list_json(out: QueryOutput) -> FrappeResult<Json> {
                 Some(other) => karat_core::json::orjson_dumps(&other),
             };
             if obj.contains_key(&text) {
-                // STUB S-QUERY-09: key str dan key bukan str yang tertulis sama (`{"1": a, 1: b}`): orjson menulis
-                // key kembar, objek JSON Karat tidak bisa memuatnya.
+                // STUB S-QUERY-09: a str key and a non-str key that are written the same (`{"1": a, 1: b}`): orjson
+                // writes duplicate keys, a Karat JSON object cannot hold them.
                 return Err(FrappeError::not_implemented(format!(
-                    "get_list dengan update yang menghasilkan key kembar {text}"
+                    "get_list with an update that produces duplicate key {text}"
                 )));
             }
             obj.insert(text, v.to_json());
@@ -1654,13 +1689,15 @@ fn get_count<'a>(ctx: &'a mut Ctx, _args: Args) -> BoxFuture<'a, MethodResult> {
     Box::pin(get_count_from_form(ctx))
 }
 
-/// Isi `reportview.get_count()` yang membaca seluruh `frappe.form_dict` (dipakai juga `frappe.client.get_count`
-/// dan `/api/v2/doctype/<dt>/count`, tahap S11, setelah `form_dict` diisi).
+/// The body of `reportview.get_count()`, which reads the whole `frappe.form_dict` (also used by
+/// `frappe.client.get_count` and `/api/v2/doctype/<dt>/count`, stage S11, after `form_dict` has been filled).
 pub async fn get_count_from_form(ctx: &mut Ctx) -> MethodResult {
     {
         let mut data = get_form_params(ctx).await?;
         let dt = doctype_arg(&data);
-        guard_virtual_arg(ctx, &dt).await?;
+        if let Some(c) = virtual_arg(ctx, &dt).await? {
+            return Ok(Some(Json::from((c.get_count)(ctx, &data).await?)));
+        }
         let doctype = match &dt {
             DtArg::Name(n) => n.clone(),
             DtArg::Other(v) => py::str_of(v),
@@ -1675,7 +1712,7 @@ pub async fn get_count_from_form(ctx: &mut Ctx) -> MethodResult {
             Json::Array(vec![Json::String(format!("`tab{doctype}`.name"))]),
         );
         if data.contains_key("run") {
-            // `execute(**args, run=0)` dengan key `run` di args.
+            // `execute(**args, run=0)` with a `run` key in args.
             return Err(FrappeError::new(
                 ExcType::TypeError,
                 "frappe.desk.reportview.execute() got multiple values for keyword argument 'run'",
@@ -1691,16 +1728,17 @@ pub async fn get_count_from_form(ctx: &mut Ctx) -> MethodResult {
         .get_query(&mut PermEnv::new(ctx, None), &ex.args)
         .await?;
         let Some(partial) = partial else {
-            // `ignore_ddl` tanpa tabel: `execute` memberi `[]`, lalu `frappe.qb.from_([])` gagal saat dirender.
+            // `ignore_ddl` without a table: `execute` gives `[]`, then `frappe.qb.from_([])` fails when it is rendered.
             return Err(FrappeError::new(
                 ExcType::AttributeError,
                 "'list' object has no attribute 'get_sql'",
             ));
         };
-        // Subquery dijalankan MariaDB: kolom tak dikenal ditolak lebih dulu (FR-DB-4, M2-D8).
+        // MariaDB runs the subquery: an unknown column is rejected first (FR-DB-4, M2-D8).
         partial.check_columns()?;
         let (count_sql, params) = karat_db::qb::build(&partial.count_statement())?;
-        // `count_query.run()`/`frappe.db.sql(...)`: error sintaks dicatat `Syntax error in query` (`_debug_messages`).
+        // `count_query.run()`/`frappe.db.sql(...)`: a syntax error is recorded as `Syntax error in query`
+        // (`_debug_messages`).
         let mut log = Vec::new();
         let count = if limit == 0 {
             let res =
@@ -1708,7 +1746,7 @@ pub async fn get_count_from_form(ctx: &mut Ctx) -> MethodResult {
             ctx.debug_log.extend(log);
             first_int(&res?)
         } else {
-            // Batas waktu 1 detik: hitungan akurat bisa diminta tanpa `limit` (D-6: prefiks dialek statis).
+            // A 1 second time limit: an accurate count can be requested without `limit` (D-6: static dialect prefix).
             let timed = format!("SET STATEMENT max_statement_time=1 FOR {count_sql}");
             let res = karat_db::query::dbutil::sql(&mut ctx.db, &timed, &params, &mut log).await;
             ctx.debug_log.extend(log);
@@ -1738,15 +1776,15 @@ fn first_int(rows: &[karat_db::Row]) -> Option<i64> {
 /// `SUPPORTED_AGGREGATE_FUNCTIONS`.
 const SUPPORTED_AGGREGATE_FUNCTIONS: [&str; 3] = ["count", "sum", "avg"];
 
-/// `_FIELDNAME_RE = re.compile(r"^[a-zA-Z0-9_]+$")` dengan `re.match` (`$` juga cocok sebelum `\n` terakhir).
+/// `_FIELDNAME_RE = re.compile(r"^[a-zA-Z0-9_]+$")` with `re.match` (`$` also matches before a final `\n`).
 fn fieldname_re_match(s: &str) -> bool {
     let body = s.strip_suffix('\n').unwrap_or(s);
     !body.is_empty() && body.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
 }
 
-/// `_validate_group_by_field(raw, doctype)` (`reportview.py` 239-254): str tidak kosong, `parse_field` (agregat ->
-/// ValueError), `_FIELDNAME_RE`, lalu `frappe.db.has_column(field_doctype or doctype, fieldname)`
-/// (`TableMissingError` ditangkap); semua kegagalan `raise_invalid_field(raw)`.
+/// `_validate_group_by_field(raw, doctype)` (`reportview.py` 239-254): a non-empty str, `parse_field` (aggregate ->
+/// ValueError), `_FIELDNAME_RE`, then `frappe.db.has_column(field_doctype or doctype, fieldname)`
+/// (`TableMissingError` is caught); every failure is `raise_invalid_field(raw)`.
 async fn validate_group_by_field(
     ctx: &mut Ctx,
     raw: Option<&Json>,
@@ -1754,7 +1792,7 @@ async fn validate_group_by_field(
 ) -> FrappeResult<()> {
     let raw_text = match raw {
         Some(Json::String(s)) if !s.is_empty() => s.as_str(),
-        // `group_by.get("group_by", "")`: key tidak ada -> "".
+        // `group_by.get("group_by", "")`: missing key -> "".
         None => return Err(invalid_field("")),
         other => return Err(invalid_field(&py_str(other))),
     };
@@ -1801,8 +1839,8 @@ async fn validate_group_by_args(
     Ok(())
 }
 
-/// `frappe.db.exists("Report", name)` (`database.py:exists`: `"Report" == name` selalu ada; int dibandingkan
-/// numerik oleh MariaDB).
+/// `frappe.db.exists("Report", name)` (`database.py:exists`: `"Report" == name` always exists; MariaDB compares an
+/// int numerically).
 async fn report_exists(ctx: &mut Ctx, name: &Json) -> FrappeResult<bool> {
     let mut log = Vec::new();
     let res = {
@@ -1838,7 +1876,7 @@ async fn get_report(ctx: &mut Ctx, name: &Json) -> FrappeResult<karat_doc::DocSt
     }
 }
 
-/// `report.<field> == "<teks>"`.
+/// `report.<field> == "<text>"`.
 fn report_field_is(st: &karat_doc::DocState, field: &str, text: &str) -> bool {
     matches!(st.doc.get(field), Some(Value::Str(s)) if s == text)
 }
@@ -1859,7 +1897,7 @@ async fn report_denied(ctx: &mut Ctx, st: &karat_doc::DocState, ptype: &str) -> 
     Ok(!allowed)
 }
 
-/// `frappe.msgprint(_("Report {0} <aksi>").format(frappe.bold(report.name)), indicator="green", alert=True)`.
+/// `frappe.msgprint(_("Report {0} <action>").format(frappe.bold(report.name)), indicator="green", alert=True)`.
 fn report_alert(ctx: &mut Ctx, name: &Value, action: &str) -> FrappeResult<()> {
     let name = karat_doc::pyval::cstr(name);
     ctx.msgprint(
@@ -1872,11 +1910,11 @@ fn report_alert(ctx: &mut Ctx, name: &Value, action: &str) -> FrappeResult<()> {
     )
 }
 
-/// `@frappe.whitelist(methods=["POST", "PUT"]) def save_report(name: str | int, doctype: str, report_settings: str)`
-/// (`reportview.py` 395-433, W8, K-1): report yang ada harus non-standar, Report Builder, dan milik session user
-/// atau ber-izin write; report baru butuh izin create Report dan read `doctype`. `json.loads(report_settings)`,
-/// `_validate_group_by_args` untuk `group_by` dict, lalu `report.save(ignore_permissions=True)` lewat controller
-/// Report sempit ([`karat_doc::report`]).
+/// `@frappe.whitelist(methods=["POST", "PUT"]) def save_report(name: str | int, doctype: str, report_settings:
+/// str)` (`reportview.py` 395-433, W8, K-1): an existing report must be non-standard, Report Builder, and owned by
+/// the session user or covered by write permission; a new report needs create permission on Report and read on
+/// `doctype`. `json.loads(report_settings)`, `_validate_group_by_args` for a dict `group_by`, then
+/// `report.save(ignore_permissions=True)` through the narrow Report controller ([`karat_doc::report`]).
 fn save_report<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
     Box::pin(async move {
         let name = args.get("name").cloned().unwrap_or(Json::Null);
@@ -1952,8 +1990,8 @@ fn save_report<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> 
 }
 
 /// `@frappe.whitelist(methods=["POST", "DELETE"]) def delete_report(name: str | int)` (`reportview.py` 436-455):
-/// report harus non-standar, Report Builder, dan milik session user atau ber-izin delete; lalu
-/// `report.delete(ignore_permissions=True)` (`frappe.delete_doc`).
+/// the report must be non-standard, Report Builder, and owned by the session user or covered by delete permission;
+/// then `report.delete(ignore_permissions=True)` (`frappe.delete_doc`).
 fn delete_report<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
     Box::pin(async move {
         let name = args.get("name").cloned().unwrap_or(Json::Null);
@@ -2019,9 +2057,51 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    /// All occurrences of a dropped field are gone, the other fields keep their order, and a long list with the same
+    /// name finishes in one pass (each removal used to scan the list again).
+    #[tokio::test]
+    async fn validate_fields_drops_all_occurrences() {
+        let dir = std::env::temp_dir().join(format!("karat-reportview-{}", std::process::id()));
+        let site = dir.join("test.localhost");
+        std::fs::create_dir_all(&site).unwrap();
+        let conf = r#"{"db_host":"127.0.0.1","db_port":1,"db_name":"nodb","db_password":"x"}"#;
+        std::fs::write(site.join("site_config.json"), conf).unwrap();
+        // A lazy pool that never connects in this test.
+        let site = karat_db::Sites::new(dir.clone())
+            .get("test.localhost")
+            .await;
+        std::fs::remove_dir_all(&dir).unwrap();
+        let mut ctx = Ctx::new(
+            site.unwrap(),
+            karat_core::RequestHead::none(),
+            std::sync::Arc::new(karat_core::SystemClock),
+            std::sync::Arc::new(karat_core::SingleDoc::new("System Settings")),
+        );
+        let mut check = async |fields: Json| {
+            let mut data = Data::new();
+            data.insert("doctype".into(), json!("KT Simple"));
+            data.insert("fields".into(), fields);
+            validate_fields(&mut ctx, &mut data)
+                .await
+                .map(|()| data["fields"].clone())
+        };
+        let mixed =
+            json!(["name", "_comments", {"a": 1}, "name", "`_comments`", "_comments", "owner"]);
+        assert_eq!(
+            check(mixed).await.unwrap(),
+            json!(["name", {"a": 1}, "name", "owner"])
+        );
+        let e = check(json!({"_comments": 1})).await.unwrap_err();
+        assert_eq!(e.message, "'dict' object has no attribute 'remove'");
+        let long = |n: usize| Json::Array(vec![json!("_comments"); n]);
+        let started = std::time::Instant::now();
+        assert_eq!(check(long(200_000)).await.unwrap(), json!([]));
+        assert!(started.elapsed() < std::time::Duration::from_secs(5));
+    }
+
     #[test]
-    fn extract_fieldname_seperti_sql_metadata() {
-        // Hasil `extract_fieldnames` oracle (bench console, 7 Des 2026).
+    fn extract_fieldname_like_sql_metadata() {
+        // Oracle results of `extract_fieldnames` (bench console, 7 Dec 2026).
         for (input, want) in [
             ("`tabKT Simple`.`name`", "tabKT Simple.name"),
             ("`title`", "title"),
@@ -2051,8 +2131,8 @@ mod tests {
         ] {
             assert_eq!(extract_fieldname(input).unwrap(), want, "{input}");
         }
-        // `sql_metadata` memberi `[]` (IndexError upstream) atau ekspresi lain: D-4.
-        // Daftar berkoma: kolom item pertama yang bukan literal angka (sql_metadata oracle 8 Des 2026).
+        // `sql_metadata` gives `[]` (IndexError upstream) or another expression: D-4.
+        // Comma list: the column of the first item that is not a number literal (oracle sql_metadata 8 Dec 2026).
         for (input, want) in [
             ("name, title as t", "name"),
             ("title,name", "title"),
@@ -2063,7 +2143,7 @@ mod tests {
         ] {
             assert_eq!(extract_fieldname(input).unwrap(), want, "{input}");
         }
-        // Token setelah spasi dibaca sebagai alias, sisanya diabaikan (sql_metadata oracle 8 Des 2026).
+        // A token after a space is read as an alias, the rest is ignored (oracle sql_metadata 8 Dec 2026).
         for (input, want) in [
             ("tabKT Parent.name", "tabKT"),
             ("title x.y", "title"),
@@ -2075,7 +2155,7 @@ mod tests {
         ] {
             assert_eq!(extract_fieldname(input).unwrap(), want, "{input}");
         }
-        // Whitespace ASCII di tepi dibuang (QRY2-5, sql_metadata oracle 8 Des 2026).
+        // ASCII whitespace at the edges is removed (QRY2-5, oracle sql_metadata 8 Dec 2026).
         for (input, want) in [
             (" title", "title"),
             ("name ", "name"),
@@ -2092,7 +2172,7 @@ mod tests {
             assert_eq!(extract_fieldname(input).unwrap(), want, "{input:?}");
         }
         assert!(extract_fieldname("\u{a0}title").is_err());
-        // Kata kunci SQL di depan (QRY2-3, sql_metadata oracle 8 Des 2026).
+        // Leading SQL keywords (QRY2-3, oracle sql_metadata 8 Dec 2026).
         for (input, want) in [
             ("distinct status", "status"),
             ("DISTINCT status", "status"),
@@ -2128,7 +2208,7 @@ mod tests {
             let e = extract_fieldname(input).unwrap_err();
             assert_eq!(e.exc, ExcType::IndexError, "{input:?}");
         }
-        // Bentuk tidak seragam dari tabel kata kunci (W14, K-4; skenario read/fields/edge_keywords_irregular).
+        // Irregular forms from the keyword table (W14, K-4; scenario read/fields/edge_keywords_irregular).
         for (input, want) in [
             ("binary `status`", "status"),
             ("interval tabX.status", "tabX.status"),
@@ -2161,7 +2241,7 @@ mod tests {
             assert_eq!(e.exc, ExcType::AttributeError, "{input:?}");
             assert_eq!(e.message, "'NoneType' object has no attribute 'find'");
         }
-        // Bentuk di luar tabel tetap D-4 S-QUERY-03.
+        // Forms outside the table are still D-4 S-QUERY-03.
         let e = extract_fieldname("distinct status + 1").unwrap_err();
         assert_eq!(e.exc, ExcType::NotImplementedError);
         assert!(extract_fieldname("title + 1").is_err());
@@ -2173,10 +2253,11 @@ mod tests {
         assert!(extract_fieldname("ifnull(sum(qty), 0)").is_err());
     }
 
-    /// Korpus oracle `sql_metadata` (`crates/karat-desk/data/sql_metadata_sample.json`, 12 Des 2026): setiap item
-    /// yang tidak D-4 harus sama dengan `extract_fieldnames(field)[0]` oracle, dan item bertanda tabel tidak D-4.
+    /// Oracle `sql_metadata` corpus (`crates/karat-desk/data/sql_metadata_sample.json`, 12 Dec 2026): every item
+    /// that is not D-4 must equal the oracle's `extract_fieldnames(field)[0]`, and items with a table signature are not
+    /// D-4.
     #[test]
-    fn extract_fieldname_sama_dengan_korpus_oracle() {
+    fn extract_fieldname_matches_oracle_corpus() {
         let corpus: Vec<(String, String, Json)> =
             serde_json::from_str(include_str!("../data/sql_metadata_sample.json")).unwrap();
         let mut checked = 0;
@@ -2201,7 +2282,7 @@ mod tests {
                 let trimmed = field.trim_matches(|c: char| c.is_ascii_whitespace() || c == '\x0b');
                 assert!(
                     keyword_table(trimmed).is_none(),
-                    "{field:?} ada di tabel tetapi D-4"
+                    "{field:?} is in the table but D-4"
                 );
                 continue;
             }
@@ -2212,7 +2293,7 @@ mod tests {
     }
 
     #[test]
-    fn standar_dan_parse_json() {
+    fn standard_and_parse_json() {
         assert!(is_standard("tabKT Simple.name"));
         assert!(is_standard("`tabKT Simple`.`_assign`"));
         assert!(is_standard("parenttype"));
@@ -2241,13 +2322,13 @@ mod tests {
         let mut bad: Data = serde_json::from_value(json!({"fields": "name"})).unwrap();
         let err = parse_json(&mut bad).unwrap_err();
         assert_eq!(err.exc, ExcType::JSONDecodeError);
-        // Posisi dari serde_json (DEV-12); Python: `line 1 column 1 (char 0)`.
+        // The position comes from serde_json (DEV-12); Python: `line 1 column 1 (char 0)`.
         assert!(err.message.starts_with("Expecting value: line 1 column "));
     }
 
-    /// `_FIELDNAME_RE.match` (`re`: `$` juga cocok sebelum satu `\n` terakhir; kelas karakter ASCII eksplisit).
+    /// `_FIELDNAME_RE.match` (`re`: `$` also matches before one final `\n`; explicit ASCII character class).
     #[test]
-    fn fieldname_re_seperti_python() {
+    fn fieldname_re_like_python() {
         assert!(fieldname_re_match("title"));
         assert!(fieldname_re_match("Ti_tle9"));
         assert!(fieldname_re_match("title\n"));
@@ -2259,7 +2340,7 @@ mod tests {
     }
 
     #[test]
-    fn parse_field_dan_result_key() {
+    fn parse_field_and_result_key() {
         assert_eq!(
             parse_field("`tabKT Child`.`item`"),
             Some((Some("KT Child".into()), "item".into()))

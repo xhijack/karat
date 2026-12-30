@@ -1,9 +1,9 @@
-//! `Document._validate_links()` (FR-DOC-3 Link, FR-DOC-5): `get_invalid_links` induk lalu tiap baris child
-//! (`model/document.py`), `_get_link_doctype`, `_get_link_values_to_fetch`, `_get_link_values`, dan
+//! `Document._validate_links()` (FR-DOC-3 Link, FR-DOC-5): `get_invalid_links` of the parent and then of each child row
+//! (`model/document.py`), `_get_link_doctype`, `_get_link_values_to_fetch`, `_get_link_values`, and
 //! `set_fetch_from_value` (`fetch_from`/`fetch_if_empty`).
 //!
-//! Prefetch `_prefetch_link_values` tidak di-port (lihat [`get_link_values`]). Cek link balik untuk hapus/cancel ada di modul
-//! `backlinks` (S12), bukan di sini.
+//! The `_prefetch_link_values` prefetch is not ported (see [`get_link_values`]). The back link check for delete/cancel
+//! is in the `backlinks` module (S12), not here.
 
 use crate::flags::Action;
 use crate::{DocState, num, pyval};
@@ -14,8 +14,8 @@ use karat_db::query::dbutil::{self, OneValue, OrderBy, ValuesOpts};
 use serde_json::Value as Json;
 
 /// `assert isinstance(docname, str | int), f"Unexpected value for field {df.fieldname}: {docname}"`
-/// (`get_invalid_links`, temuan review DOC-7). `bool` lolos (subkelas `int`). Teks pesan memakai `str()` Python
-/// (`repr` untuk isi list/dict, CPython 3.14).
+/// (`get_invalid_links`, review finding DOC-7). `bool` passes (a subclass of `int`). The message text uses Python
+/// `str()` (`repr` for list/dict contents, CPython 3.14).
 fn check_link_value_type(fieldname: &str, docname: &Value) -> FrappeResult<()> {
     let shown = match docname {
         Value::Str(_) | Value::Int(_) => return Ok(()),
@@ -23,7 +23,7 @@ fn check_link_value_type(fieldname: &str, docname: &Value) -> FrappeResult<()> {
         Value::Json(Json::Number(n)) if !n.is_f64() => return Ok(()),
         Value::Float(f) => karat_core::json::py_float_repr(*f),
         Value::Json(j) => karat_core::pyrepr::py_repr(&karat_core::pyrepr::PyArg::from_json(j)),
-        // Nilai tanggal/waktu hanya datang dari DB, tidak pernah dari klien.
+        // Date/time values only come from the DB, never from the client.
         Value::Date(_) | Value::Datetime(_) | Value::Time(_) | Value::Null => pyval::cstr(docname),
     };
     Err(FrappeError::new(
@@ -32,7 +32,7 @@ fn check_link_value_type(fieldname: &str, docname: &Value) -> FrappeResult<()> {
     ))
 }
 
-/// `str(x)` Python untuk teks pesan (`None` -> `"None"`).
+/// Python `str(x)` for message text (`None` -> `"None"`).
 fn py_str(v: &Value) -> String {
     match v {
         Value::Null | Value::Json(Json::Null) => "None".to_owned(),
@@ -54,7 +54,7 @@ fn link_fields_to_validate(meta: &DocMeta) -> Vec<&MetaRow> {
         .collect()
 }
 
-/// `meta.py:get_default_df(fieldname)`: fieldtype kolom standar (`default_fields + child_table_fields`).
+/// `meta.py:get_default_df(fieldname)`: the fieldtype of a standard column (`default_fields + child_table_fields`).
 fn default_df_fieldtype(fieldname: &str) -> Option<&'static str> {
     let standard = karat_core::document::DEFAULT_FIELDS.contains(&fieldname)
         || karat_core::document::CHILD_TABLE_FIELDS.contains(&fieldname);
@@ -69,25 +69,27 @@ fn default_df_fieldtype(fieldname: &str) -> Option<&'static str> {
     })
 }
 
-/// `values_to_fetch` hasil `_get_link_values`: kolom -> nilai (`frappe._dict`).
+/// `values_to_fetch` returned by `_get_link_values`: column -> value (`frappe._dict`).
 type LinkValues = IndexMap<String, Value>;
 
-/// `Document._get_link_values(doctype, docname, meta, values_to_fetch)` (tanpa DocType virtual): `frappe.db.get_value(
-/// doctype, docname, values_to_fetch, as_dict=True, order_by=None)` lewat port `database/database.py:get_values`
-/// ([`dbutil::get_value`]); tidak ada -> semua `None`, lalu Single: `values.name = doctype`. Port itu membawa aturan
-/// upstream yang dulu dilewati query buatan tangan (temuan review L1b-01, L1b-02, L1b-04):
+/// `Document._get_link_values(doctype, docname, meta, values_to_fetch)` (without virtual DocTypes):
+/// `frappe.db.get_value( doctype, docname, values_to_fetch, as_dict=True, order_by=None)` through the port of
+/// `database/database.py:get_values` ([`dbutil::get_value`]); not found -> all `None`, then Single:
+/// `values.name = doctype`. That port brings in the upstream rules that the earlier handwritten query missed (review
+/// findings L1b-01, L1b-02, L1b-04):
 ///
-/// - `filters != doctype or doctype == "DocType"`: nilai Link yang persis sama dengan nama DocType target bukan Single
-///   memberi None tanpa query (record beda huruf yang cocok lewat collation tidak dipakai); Single dengan nilai itu
-///   dibaca dari tabSingles (`get_values_from_single`, kolom yang tidak tersimpan tidak ada di hasil) dan setiap nilai
-///   di-`cast` menurut fieldtype Single; nilai lain di-SELECT ke `tab<Single>` (MariaDB 1146);
-/// - `Engine.apply_filters` + `convert_to_value`: bool menjadi `name = 0/1` (numerik di MariaDB).
+/// - `filters != doctype or doctype == "DocType"`: a Link value exactly equal to the name of a target DocType that is
+///   not a Single gives None without a query (a record with different letter case that matches through the collation is
+///   not used); a Single with that value is read from tabSingles (`get_values_from_single`, a column that is not stored
+///   is absent from the result) and every value is `cast` according to the Single's fieldtype; any other value is
+///   SELECTed from `tab<Single>` (MariaDB 1146);
+/// - `Engine.apply_filters` + `convert_to_value`: a bool becomes `name = 0/1` (numeric in MariaDB).
 ///
-/// `cache=True` upstream (dengan ulang tanpa cache bila hasilnya kosong) tidak dipakai: `value_cache` Karat tidak
-/// dibuang per DocType saat dokumen disimpan, dan tanpa cache hasilnya sama kecuali nilai basi di transaksi yang
-/// sama. Prefetch `_prefetch_link_values` (kelompok >= 2 nama teks, dicari dengan kunci persis lalu jatuh ke
-/// `get_value` yang sama) hanya berbeda bila ada record yang namanya persis nama DocType target, yang tidak bisa dibuat
-/// lewat `naming.py:validate_name`.
+/// Upstream's `cache=True` (with a retry without the cache when the result is empty) is not used: Karat's `value_cache`
+/// is not dropped per DocType when a document is saved, and without the cache the result is the same except for stale
+/// values in the same transaction. The `_prefetch_link_values` prefetch (groups of >= 2 text names, looked up by exact
+/// key and then falling back to the same `get_value`) only differs when there is a record whose name is exactly the
+/// name of the target DocType, which cannot be created through `naming.py:validate_name`.
 async fn get_link_values(
     ctx: &mut Ctx,
     link_meta: &DocMeta,
@@ -137,8 +139,8 @@ async fn get_link_values(
     Ok(values)
 }
 
-/// `Document.set_fetch_from_value(doctype, df, values)`: `values[<kolom>]` (kolom tidak ada -> KeyError, hanya
-/// mungkin untuk Single); Data/Small Text/Text dari Text Editor -> `unescape_html(strip_html(nilai))` bila truthy.
+/// `Document.set_fetch_from_value(doctype, df, values)`: `values[<column>]` (missing column -> KeyError, only possible
+/// for a Single); Data/Small Text/Text from a Text Editor -> `unescape_html(strip_html(value))` when truthy.
 async fn set_fetch_from_value(
     ctx: &mut Ctx,
     doc: &mut Document,
@@ -159,7 +161,7 @@ async fn set_fetch_from_value(
                 .map(|f| f.fieldtype().to_owned()),
         };
         let Some(source_ft) = source_ft else {
-            // `frappe.bold(df.label)`: label NULL tercetak `None` (temuan review L1b-03).
+            // `frappe.bold(df.label)`: a NULL label prints as `None` (review finding L1b-03).
             let label = crate::validate::df_label(df);
             return Err(ctx.throw_with(
                 karat_core::MsgPrint::new(format!(
@@ -183,9 +185,10 @@ async fn set_fetch_from_value(
     Ok(())
 }
 
-/// `BaseDocument.get_invalid_links(is_submittable)` untuk satu dokumen (induk atau baris child): pesan
-/// `"<Label>: <nilai>"` atau `"Row #<idx>: <Label>: <nilai>"` (dokumen ber-`parentfield`). Nilai Link diganti `name`
-/// dari DB (None bila tidak ada) kecuali field virtual, dan field `fetch_from` diisi.
+/// `BaseDocument.get_invalid_links(is_submittable)` for one document (parent or child row): the message
+/// `"<Label>: <value>"` or `"Row #<idx>: <Label>: <value>"` (a document with `parentfield`). The Link value is replaced
+/// by the `name` from the DB (None when it does not exist) except for virtual fields, and `fetch_from` fields are
+/// filled.
 pub async fn get_invalid_links(
     ctx: &mut Ctx,
     doc: &mut Document,
@@ -257,16 +260,17 @@ pub async fn get_invalid_links(
             values_to_fetch.push("docstatus".to_owned());
         }
         if link_meta.is_virtual() {
-            // STUB S-DOC-16: Link ke DocType virtual (`_get_link_values`: `frappe.get_doc(doctype, docname).as_dict()`
-            // lewat controller virtual; pindahan sisa S-DOC-04, M3 K8). SPEC menunda Virtual DocType ke M7.
+            // STUB S-DOC-16: Link to a virtual DocType (`_get_link_values`:
+            // `frappe.get_doc(doctype, docname).as_dict()` through the virtual controller; moved here from the
+            // remainder of S-DOC-04, M3 K8). SPEC defers Virtual DocTypes to M7.
             return Err(FrappeError::not_implemented(format!(
-                "Link ke DocType virtual {target}"
+                "Link to virtual DocType {target}"
             )));
         }
         let values = get_link_values(ctx, &link_meta, &docname, &values_to_fetch).await?;
         let found = values.get("name").cloned().unwrap_or(Value::Null);
         if !df.truthy("is_virtual") {
-            // MariaDB tidak peka huruf: simpan `name` asli dari DB (None bila tidak ada).
+            // MariaDB is case-insensitive: store the original `name` from the DB (None when it does not exist).
             doc.set(fieldname, found.clone());
         }
         let submitted = doc.docstatus() == 1;
@@ -293,9 +297,9 @@ pub async fn get_invalid_links(
     Ok((invalid, cancelled))
 }
 
-/// `Document._validate_links()`: dilewati bila `flags.ignore_links` atau `_action == "cancel"`. Induk lalu semua
-/// baris child non-computed (`get_all_children()`), `is_submittable` dari induk; LinkValidationError lebih dulu,
-/// lalu CancelledLinkError.
+/// `Document._validate_links()`: skipped when `flags.ignore_links` or `_action == "cancel"`. The parent, then all
+/// non-computed child rows (`get_all_children()`), `is_submittable` from the parent; LinkValidationError first,
+/// then CancelledLinkError.
 pub async fn validate_links(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
     if st.flags.ignore_links || st.action == Some(Action::Cancel) {
         return Ok(());
@@ -351,7 +355,7 @@ pub async fn validate_links(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()
 mod tests {
     use super::*;
 
-    /// Ctx uji atas DB pribadi (`KARAT_TEST_SITES`, snapshot v3) sebagai Administrator; `None` bila env tidak ada.
+    /// A test Ctx on a private DB (`KARAT_TEST_SITES`, snapshot v3) as Administrator; `None` when the env is not set.
     async fn db_ctx() -> Option<Ctx> {
         let sites = std::env::var("KARAT_TEST_SITES").ok()?;
         let sites = karat_db::Sites::new(std::path::PathBuf::from(sites));
@@ -372,11 +376,12 @@ mod tests {
         Some(ctx)
     }
 
-    /// L1b-01, L1b-02, L1b-04 (nilai acuan konsol oracle, snapshot v3): Single dibaca `get_values_from_single` dan
-    /// di-`cast` (max_items 25 int, rate 1234.5 float, enabled 1 int, start_date date); nilai Link sama dengan nama
-    /// DocType bukan Single -> None tanpa query; `True` -> `name = 1` (tidak ada di snapshot).
+    /// L1b-01, L1b-02, L1b-04 (reference values from the oracle console, snapshot v3): a Single is read with
+    /// `get_values_from_single` and `cast` (max_items 25 int, rate 1234.5 float, enabled 1 int, start_date date); a
+    /// Link value equal to the name of a DocType that is not a Single -> None without a query; `True` -> `name = 1`
+    /// (not in the snapshot).
     #[tokio::test]
-    async fn nilai_link_lewat_get_values() {
+    async fn link_values_via_get_values() {
         let Some(mut ctx) = db_ctx().await else {
             return;
         };
@@ -416,10 +421,10 @@ mod tests {
         assert!(v.get("name").is_some_and(|n| !n.is_null()), "{v:?}");
     }
 
-    /// `assert isinstance(docname, str | int)`: str/int/bool lolos; list/dict memakai repr Python termasuk teks
-    /// non-ASCII yang dapat dicetak (tidak di-escape) dan `\t` yang di-escape.
+    /// `assert isinstance(docname, str | int)`: str/int/bool pass; list/dict use the Python repr, including printable
+    /// non-ASCII text (not escaped) and an escaped `\t`.
     #[test]
-    fn tipe_nilai_link() {
+    fn link_value_types() {
         assert!(check_link_value_type("f", &Value::from("x")).is_ok());
         assert!(check_link_value_type("f", &Value::Int(3)).is_ok());
         assert!(check_link_value_type("f", &Value::Json(serde_json::json!(true))).is_ok());
@@ -448,7 +453,7 @@ mod tests {
     }
 
     #[test]
-    fn teks_python() {
+    fn python_text() {
         assert_eq!(py_str(&Value::Null), "None");
         assert_eq!(py_str(&Value::Int(2)), "2");
         assert_eq!(py_str(&Value::from("a")), "a");

@@ -1,7 +1,7 @@
-# sid tidak dikenal dengan cookie user uji (sessions.py:Session.get_session_record, get_session_data_from_db,
-# delete_session; docs/m2/auth.md 2.4, 2.13): cache Redis dan tabSessions tidak punya sid itu, jadi
-# delete_session(reason="Session Expired") mencari user di tabSessions (tidak ada), tidak menulis Activity Log,
-# lalu session_expired: 1, cookie Guest dan enam cookie dihapus; method non-guest 401 SessionExpired.
+# An unknown sid with the cookies of a test user (sessions.py:Session.get_session_record, get_session_data_from_db,
+# delete_session; docs/m2/auth.md 2.4, 2.13): neither the Redis cache nor tabSessions has that sid, so
+# delete_session(reason="Session Expired") looks for the user in tabSessions (none), writes no Activity Log,
+# then session_expired: 1, Guest cookies and six cookies deleted; a non-guest method gives 401 SessionExpired.
 name: auth/session_unknown_users
 milestone: M2
 headers:
@@ -9,7 +9,7 @@ headers:
 vars:
   stale: "fedcba9876543210fedcba9876543210fedcba9876543210fedcba98"
 steps:
-  - name: sid tak dikenal dengan cookie user_limited, ping
+  - name: unknown sid with cookies of user_limited, ping
     request:
       method: GET
       path: /api/method/ping
@@ -17,7 +17,7 @@ steps:
         Cookie: "sid=${stale}; system_user=yes; full_name=User%20Terbatas; user_id=user_limited%40example.com; user_lang=en"
     expect_same: [status, raw, headers.set-cookie, cookies]
 
-  - name: sid tak dikenal dengan cookie user_perm, method non-guest
+  - name: unknown sid with cookies of user_perm, non-guest method
     request:
       method: GET
       path: /api/method/frappe.auth.get_logged_user
@@ -25,7 +25,7 @@ steps:
         Cookie: "sid=${stale}; system_user=yes; full_name=User%20Permission; user_id=user_perm%40example.com"
     expect_same: [status, raw, headers.www-authenticate, headers.set-cookie, cookies]
 
-  - name: sid tak dikenal, POST logout
+  - name: unknown sid, POST logout
     request:
       method: POST
       path: /api/method/logout
@@ -33,7 +33,7 @@ steps:
         Cookie: "sid=${stale}; user_id=user_limited%40example.com"
     expect_same: [status, raw, headers.set-cookie, cookies]
 
-  - name: sid berformat bukan hex
+  - name: sid in a non-hex format
     request:
       method: GET
       path: /api/method/ping
@@ -41,7 +41,7 @@ steps:
         Cookie: "sid=bukan-sid-asli"
     expect_same: [status, raw, headers.set-cookie]
 
-  - name: sid kosong di cookie (hash_sid kosong)
+  - name: empty sid in the cookie (empty hash_sid)
     request:
       method: GET
       path: /api/method/ping

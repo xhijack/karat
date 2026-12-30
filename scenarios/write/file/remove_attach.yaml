@@ -1,20 +1,21 @@
-# `frappe.client.attach_file` dan `frappe.desk.form.utils.remove_attach` (FR-API-7, S10).
-# - `client.py: attach_file` (378-420, POST/PUT): `get_lazy_doc(doctype, docname, check_permission=True)` (dokumen
-#   tidak ada -> 404), File baru dengan `content` = `filedata` (`decode_base64` -> `decode_file_content`) di-`save()`,
-#   lalu bila `docfield` field dokumen diisi `file_url` dan dokumen di-`save()` (`attach_files_to_document` melihat
-#   File terlampir sudah ada). Respons File `as_dict(no_nulls=True)`.
-# - `desk/form/utils.py: remove_attach` (20-24, DELETE/POST): `frappe.delete_doc("File", form_dict.fid)`; tanpa
-#   `fid` tidak menghapus apa pun. `File.on_trash` menulis Comment `Attachment Removed`; field `attach` dokumen tidak
-#   dikosongkan.
-# - Oracle hidup (M4-D4 b, d): dokumen `e2e-${uniq}`, isi tetap (self-check: dedup `content_hash` memakai berkas sisi
-#   A), semua File dan dokumen dihapus di akhir.
+# `frappe.client.attach_file` and `frappe.desk.form.utils.remove_attach` (FR-API-7, S10).
+# - `client.py: attach_file` (378-420, POST/PUT): `get_lazy_doc(doctype, docname, check_permission=True)` (missing
+#   document -> 404), a new File with `content` = `filedata` (`decode_base64` -> `decode_file_content`) is saved with
+#   `save()`, then with `docfield` the document field is set to `file_url` and the document is saved with `save()`
+#   (`attach_files_to_document` sees that the attached File already exists). The response is the File
+#   `as_dict(no_nulls=True)`.
+# - `desk/form/utils.py: remove_attach` (20-24, DELETE/POST): `frappe.delete_doc("File", form_dict.fid)`; without `fid`
+#   it deletes nothing. `File.on_trash` writes a Comment `Attachment Removed`; the document's `attach` field is not
+#   emptied.
+# - Live oracle (M4-D4 b, d): documents `e2e-${uniq}`, fixed content (self-check: `content_hash` dedup uses the file of
+#   side A), all Files and documents are deleted at the end.
 name: write/file/remove_attach
 as: Administrator
 milestone: M4
 vars:
   title: "e2e-${uniq}-ra"
 steps:
-  - name: dokumen KT Attach
+  - name: KT Attach document
     request:
       method: POST
       path: /api/resource/KT Attach
@@ -22,7 +23,7 @@ steps:
     expect_same: [status]
     capture: { d: body.data.name }
 
-  - name: attach_file base64 ke field attach
+  - name: attach_file base64 to the attach field
     request:
       method: POST
       path: /api/method/frappe.client.attach_file
@@ -41,7 +42,7 @@ steps:
     fs_check:
       - { path: "public/files/${disk}" }
 
-  - name: attach_file teks tanpa docfield
+  - name: attach_file text without a docfield
     request:
       method: POST
       path: /api/method/frappe.client.attach_file
@@ -56,7 +57,7 @@ steps:
       f2: body.message.name
       disk2: { path: body.message.file_url, regex: '^/private/files/(.+)$' }
 
-  - name: attach_file ke dokumen yang tidak ada
+  - name: attach_file to a document that does not exist
     request:
       method: POST
       path: /api/method/frappe.client.attach_file
@@ -67,21 +68,21 @@ steps:
         docname: "e2e-${uniq}-tidak-ada"
     expect_same: [status, error_shape, body]
 
-  - name: getdoc dengan field attach dan dua lampiran
+  - name: getdoc with the attach field and two attachments
     request:
       method: GET
       path: /api/method/frappe.desk.form.load.getdoc
       query: { doctype: KT Attach, name: "${d}" }
     expect_same: [status, body]
 
-  - name: remove_attach tanpa fid
+  - name: remove_attach without fid
     request:
       method: POST
       path: /api/method/frappe.desk.form.utils.remove_attach
       form: {}
     expect_same: [status, body]
 
-  - name: remove_attach POST File pertama
+  - name: remove_attach POST first File
     request:
       method: POST
       path: /api/method/frappe.desk.form.utils.remove_attach
@@ -90,7 +91,7 @@ steps:
     fs_check:
       - { path: "public/files/${disk}", absent: true }
 
-  - name: remove_attach DELETE File kedua
+  - name: remove_attach DELETE second File
     request:
       method: DELETE
       path: /api/method/frappe.desk.form.utils.remove_attach
@@ -99,13 +100,13 @@ steps:
     fs_check:
       - { path: "private/files/${disk2}", absent: true }
 
-  - name: getdoc memuat Attachment Removed, field attach tetap
+  - name: getdoc holds Attachment Removed, the attach field stays
     request:
       method: GET
       path: /api/method/frappe.desk.form.load.getdoc
       query: { doctype: KT Attach, name: "${d}" }
     expect_same: [status, body]
 
-  - name: hapus dokumen
+  - name: delete the document
     request: { method: DELETE, path: "/api/resource/KT Attach/${d}" }
     expect_same: [status, body]

@@ -1,7 +1,7 @@
 {
   "user": "user_limited@example.com",
   "route": "/desk/kt-simple",
-  "source": "oracle .body-sidebar .sidebar-items a.item-anchor (urutan tampil)",
+  "source": "oracle .body-sidebar .sidebar-items a.item-anchor (display order)",
   "items": [
     "KT Workspace",
     "KT Simple Situs",

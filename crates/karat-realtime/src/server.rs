@@ -1,18 +1,20 @@
-//! Server Socket.IO di proses yang sama dengan HTTP (D12 SPEC), padanan `realtime/index.js` oracle:
-//! engine.io v4 (polling + upgrade websocket), namespace dinamis per site (`io.of(/^\/.*$/)`), middleware
-//! `authenticate_with_frappe`, lalu `realtime/handlers.js:frappe_handlers` (room awal dan handler event,
-//! [`crate::handlers`]). Event dari Redis diteruskan bridge per proses ([`crate::events`], [`Realtime::start_bridge`]).
+//! Socket.IO server in the same process as HTTP (D12 SPEC), the counterpart of the oracle's `realtime/index.js`:
+//! engine.io v4 (polling + websocket upgrade), dynamic namespaces per site (`io.of(/^\/.*$/)`), the middleware
+//! `authenticate_with_frappe`, then `realtime/handlers.js:frappe_handlers` (initial rooms and event handlers,
+//! [`crate::handlers`]). Events from Redis are passed on by a bridge per process ([`crate::events`],
+//! [`Realtime::start_bridge`]).
 //!
-//! Lookup identitas tidak lewat loopback HTTP `frappe.realtime.get_user_info` + `socketio_auth_secret` seperti
-//! Node: request sintetis `GET /api/method/frappe.realtime.get_user_info` dengan `Cookie: sid=...` (atau
-//! `Authorization`) dijalankan langsung melewati lapisan sesi yang dipasang di `AppState` (`karat-auth`), sehingga
-//! aturan resume sesi (kedaluwarsa = Guest) sama dengan HTTP.
+//! The identity lookup does not use an HTTP loopback to `frappe.realtime.get_user_info` + `socketio_auth_secret` as
+//! Node does: a synthetic request `GET /api/method/frappe.realtime.get_user_info` with `Cookie: sid=...` (or
+//! `Authorization`) runs directly through the session layer installed in `AppState` (`karat-auth`), so the
+//! session resume rules (expired = Guest) are the same as for HTTP.
 //!
-//! Route `/socket.io` berada di luar siklus Frappe (tanpa transaksi request, CSRF, refresh cookie, atau 404 site).
+//! The route `/socket.io` is outside the Frappe cycle (no request transaction, CSRF, cookie refresh, or site 404).
 
 use crate::auth::{self, ConnectReject, Credential};
 use crate::events::EventBridge;
 use crate::handlers::{self, SocketEnv};
+use crate::upgrade::Upgrades;
 use axum::Router;
 use axum::body::Body;
 use axum::extract::{Request, State};
@@ -30,14 +32,14 @@ use tower::ServiceExt;
 use tracing::Instrument;
 use tracing::field::Empty;
 
-/// Path engine.io (`path` default client socket.io dan server Node).
+/// engine.io path (default `path` of the socket.io client and the Node server).
 pub const REQ_PATH: &str = "/socket.io";
 
-/// Path request sintetis lookup identitas (`authenticate.js`: `frappe_request(".../get_user_info")`).
+/// Path of the synthetic identity lookup request (`authenticate.js`: `frappe_request(".../get_user_info")`).
 const GET_USER_INFO: &str = "/api/method/frappe.realtime.get_user_info";
 
-/// Setelan engine.io yang terlihat di paket handshake (`0{"sid",...,"pingInterval","pingTimeout","maxPayload"}`).
-/// Nilai default = server Node oracle (socket.io 4.8.4: `pingInterval` 25000, `pingTimeout` 20000,
+/// engine.io settings visible in the handshake packet (`0{"sid",...,"pingInterval","pingTimeout","maxPayload"}`).
+/// Default values = the oracle's Node server (socket.io 4.8.4: `pingInterval` 25000, `pingTimeout` 20000,
 /// `maxHttpBufferSize` 1e6; `connectTimeout` 45000).
 #[derive(Debug, Clone, Copy)]
 pub struct RealtimeConfig {
@@ -60,11 +62,11 @@ impl Default for RealtimeConfig {
 
 #[derive(Debug, thiserror::Error)]
 pub enum RealtimeError {
-    #[error("pola namespace Socket.IO tidak valid: {0}")]
+    #[error("invalid Socket.IO namespace pattern: {0}")]
     Namespace(#[from] socketioxide::NsInsertError),
 }
 
-/// Identitas socket setelah middleware lolos (`socket.user`, `socket.user_type` di Node).
+/// Socket identity after the middleware passes (`socket.user`, `socket.user_type` in Node).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Identity {
     pub site: String,
@@ -72,20 +74,20 @@ pub struct Identity {
     pub user_type: Option<String>,
 }
 
-/// State proses dan site hasil resolusi, ditempel di `http::Extensions` request handshake supaya middleware
-/// CONNECT (yang berjalan belakangan, pada paket `40/<ns>,`) membacanya lewat `socket.req_parts()`.
+/// Process state and the resolved site, attached to the `http::Extensions` of the handshake request so that the CONNECT
+/// middleware (which runs later, on the packet `40/<ns>,`) can read it through `socket.req_parts()`.
 #[derive(Clone)]
 struct HandshakeEnv {
     state: AppState,
-    /// Site request handshake bila dikenal Karat (resolusi sama dengan HTTP, FR-SITE-2).
+    /// Site of the handshake request when Karat knows it (same resolution as HTTP, FR-SITE-2).
     site: Option<String>,
 }
 
-/// Teks `Unauthorized: ...` saat lookup identitas gagal (kredensial ditolak, user nonaktif, atau galat server).
-/// `realtime/middlewares/authenticate.js:authenticate_with_frappe` (server Node oracle) menerima respons
-/// `get_user_info` JSON tanpa key `message` (401/500), lalu `message.installed_apps` melempar TypeError dan
-/// `catch` mengirim `Unauthorized: ${e}`. Galat asli hanya masuk log `socketio_connect` (span
-/// [`traced_lookup`]); teks `DbError` tidak sampai ke klien (review G2 D-1).
+/// Text `Unauthorized: ...` when the identity lookup fails (credentials rejected, user disabled, or server error).
+/// `realtime/middlewares/authenticate.js:authenticate_with_frappe` (the oracle's Node server) gets a JSON
+/// `get_user_info` response without the key `message` (401/500), then `message.installed_apps` throws a TypeError and
+/// `catch` sends `Unauthorized: ${e}`. The original error only goes to the log `socketio_connect` (span
+/// [`traced_lookup`]); the `DbError` text does not reach the client (review G2 D-1).
 const LOOKUP_REJECTED: &str =
     "TypeError: Cannot read properties of undefined (reading 'installed_apps')";
 
@@ -97,7 +99,7 @@ enum LookupError {
     Frappe(#[from] FrappeError),
 }
 
-/// Server Socket.IO: route axum `/socket.io`, pegangan [`SocketIo`], dan bridge event Redis proses ini.
+/// Socket.IO server: the axum route `/socket.io`, the handle [`SocketIo`], and the Redis event bridge of this process.
 pub struct Realtime {
     io: SocketIo,
     router: Router<AppState>,
@@ -112,27 +114,36 @@ impl std::fmt::Debug for Realtime {
 
 impl Realtime {
     pub fn new(cfg: RealtimeConfig) -> Result<Self, RealtimeError> {
+        // Node's `maxHttpBufferSize` applies to polling and websocket; socketioxide separates the two (websocket
+        // default 64 MiB per message).
+        let max_message = usize::try_from(cfg.max_payload).unwrap_or(usize::MAX);
         let (svc, io) = SocketIo::builder()
             .req_path(REQ_PATH)
             .ping_interval(cfg.ping_interval)
             .ping_timeout(cfg.ping_timeout)
             .max_payload(cfg.max_payload)
+            .ws_max_message_size(max_message)
+            .ws_max_frame_size(max_message)
             .connect_timeout(cfg.connect_timeout)
             .build_svc();
-        // `io.of(/^\/.*$/)` + `realtime.use(authenticate)`: satu segmen sudah cukup untuk `/<sitename>`.
+        // `io.of(/^\/.*$/)` + `realtime.use(authenticate)`: one segment is enough for `/<sitename>`.
         io.dyn_ns("/{site}", on_connect.with(authenticate))?;
-        // Namespace root Node tidak punya middleware dan menerima CONNECT (`40{"sid":...}`); Desk tidak memakainya.
+        // Node's root namespace has no middleware and accepts CONNECT (`40{"sid":...}`); Desk does not use it.
         io.ns("/", async || {});
 
+        let upgrades = Upgrades::default();
         let handler = move |State(state): State<AppState>, mut req: Request| {
-            let svc = svc.clone();
+            let (svc, upgrades) = (svc.clone(), upgrades.clone());
             async move {
                 let site = handshake_site(&state, &req);
                 req.extensions_mut().insert(HandshakeEnv { state, site });
-                match svc.oneshot(req).await {
-                    Ok(res) => res.map(Body::new),
-                    Err(never) => match never {},
-                }
+                let serve = |req: Request| async move {
+                    match svc.oneshot(req).await {
+                        Ok(res) => res.map(Body::new),
+                        Err(never) => match never {},
+                    }
+                };
+                upgrades.run(req, serve).await
             }
         };
         let router = Router::new()
@@ -146,14 +157,14 @@ impl Realtime {
         })
     }
 
-    /// Mulai bridge pelanggan `*|events` (satu per proses, M4-D10); dipanggil `karat-cli` sebelum melayani. Wajib di
-    /// dalam runtime tokio. Pemanggilan ulang mengganti bridge lama.
+    /// Start the `*|events` subscriber bridge (one per process, M4-D10); `karat-cli` calls it before serving. Must be
+    /// inside the tokio runtime. Calling it again replaces the old bridge.
     pub fn start_bridge(&self, state: &AppState) {
         let bridge = crate::events::start(self.io.clone(), state.clone());
         *self.lock_bridge() = Some(bridge);
     }
 
-    /// Berapa kali langganan bridge tersambung (0 bila belum dimulai).
+    /// How many times the bridge subscription has connected (0 when not started).
     pub fn bridge_connects(&self) -> u64 {
         self.lock_bridge().as_ref().map_or(0, EventBridge::connects)
     }
@@ -165,18 +176,18 @@ impl Realtime {
         }
     }
 
-    /// Route `/socket.io` (di luar siklus Frappe) untuk `karat_http::app`.
+    /// Route `/socket.io` (outside the Frappe cycle) for `karat_http::app`.
     pub fn routes(&self) -> Router<AppState> {
         self.router.clone()
     }
 
-    /// Pegangan Socket.IO (`io.of("/<site>").to(room).emit(...)`).
+    /// Socket.IO handle (`io.of("/<site>").to(room).emit(...)`).
     pub fn io(&self) -> &SocketIo {
         &self.io
     }
 
-    /// NFR-3: hentikan bridge, lalu tutup semua koneksi (long-poll dijawab, websocket ditutup) sebelum server HTTP
-    /// berhenti.
+    /// NFR-3: stop the bridge, then close all connections (long-polls are answered, websockets are closed) before the
+    /// HTTP server stops.
     pub async fn close(&self) {
         let bridge = self.lock_bridge().take();
         drop(bridge);
@@ -184,17 +195,19 @@ impl Realtime {
     }
 }
 
-/// Site request handshake: `X-Frappe-Site-Name` atau Host tanpa port (sama dengan `pipeline::handle`). None bila
-/// nama tidak valid atau site tidak ada, sehingga CONNECT ditolak `Invalid namespace` di dalam protokol.
+/// Site of the handshake request: `X-Frappe-Site-Name` or Host without the port (the same as `pipeline::handle`). None
+/// when the name is invalid or the site does not exist, so that CONNECT is rejected with `Invalid namespace` inside the
+/// protocol.
 fn handshake_site(state: &AppState, req: &Request) -> Option<String> {
     let authority = req.uri().authority().map(|a| a.as_str());
     let site = site_name_from_headers(req.headers(), authority, &state.server_name);
     (is_valid_site_name(&site) && state.sites.exists(&site)).then_some(site)
 }
 
-/// Namespace anak yang namanya bukan site di registri (R10, `cleanupEmptyChildNamespaces` Node): dihapus saat
-/// CONNECT-nya ditolak, supaya `io.nsps()` tidak tumbuh oleh namespace acak. Namespace site yang sah dibiarkan (walau
-/// ditolak karena Host lain), karena `delete_ns` memutus semua socket di dalamnya; `/` tidak pernah dihapus.
+/// Child namespaces whose name is not a site in the registry (R10, Node's `cleanupEmptyChildNamespaces`): removed when
+/// their CONNECT is rejected, so that `io.nsps()` does not grow from random namespaces. The namespace of a valid site
+/// is left alone (even when rejected because of another Host), because `delete_ns` disconnects all sockets in it; `/`
+/// is never removed.
 fn cleanup_namespace(io: &SocketIo, state: &AppState, ns: &str) {
     let name = ns.strip_prefix('/').unwrap_or(ns);
     if name.is_empty() {
@@ -206,8 +219,8 @@ fn cleanup_namespace(io: &SocketIo, state: &AppState, ns: &str) {
     io.delete_ns(ns);
 }
 
-/// `authenticate_with_frappe`: namespace, Origin, kredensial, lalu identitas. Berhenti di penolakan pertama
-/// (Node tidak `return` setelah `Invalid namespace`, sehingga oracle mengirim `44` lalu `40`; tidak ditiru,
+/// `authenticate_with_frappe`: namespace, Origin, credentials, then identity. Stops at the first rejection
+/// (Node does not `return` after `Invalid namespace`, so the oracle sends `44` and then `40`; not replicated,
 /// DEV-13).
 async fn authenticate(
     s: SocketRef,
@@ -240,9 +253,9 @@ async fn authenticate(
     Ok(())
 }
 
-/// NFR-4: CONNECT Socket.IO diproses di task socketioxide, di luar span request HTTP yang membawanya (dan lewat
-/// websocket tidak ada request HTTP sama sekali), jadi lookup identitas mendapat span sendiri
-/// (`socketio_connect`: site, user, jumlah query, durasi).
+/// NFR-4: a Socket.IO CONNECT is processed in a socketioxide task, outside the span of the HTTP request that carries it
+/// (and over websocket there is no HTTP request at all), so the identity lookup gets its own span (`socketio_connect`:
+/// site, user, number of queries, duration).
 async fn traced_lookup(
     state: &AppState,
     site: &str,
@@ -274,8 +287,8 @@ async fn traced_lookup(
     res
 }
 
-/// `frappe.realtime.get_user_info` tanpa loopback: request sintetis melewati lapisan sesi. Sid tidak dikenal atau
-/// kedaluwarsa menjadi Guest (perilaku oracle), bukan error.
+/// `frappe.realtime.get_user_info` without a loopback: a synthetic request goes through the session layer. An unknown
+/// or expired sid becomes Guest (oracle behaviour), not an error.
 async fn lookup_identity(
     state: &AppState,
     site_name: &str,
@@ -297,20 +310,24 @@ async fn lookup_identity(
     let head = RequestHead::new("GET", GET_USER_INFO, None, headers, None);
     let mut ctx = Ctx::new(site, head, state.clock.clone(), system_settings);
     ctx.ext.insert(state.paths.clone());
-    // `get_user_info` upstream lewat HTTP melewati `init_request`: mode maintenance baca-saja (sesi tidak diperbarui)
-    // atau `SessionStopped` 503 yang di Node menjadi `Unauthorized` (S21, S-HTTP-05).
-    karat_http::pipeline::setup_maintenance(&mut ctx)?;
+    if let Some(gate) = state.registry.get_migration_gate() {
+        ctx.ext.insert(gate.clone());
+    }
+    // Upstream `get_user_info` over HTTP goes through `init_request`: read-only maintenance mode (the session is not
+    // updated) or a `SessionStopped` 503, which becomes `Unauthorized` in Node (S21, S-HTTP-05). The site gate is the
+    // same.
+    karat_http::pipeline::setup_maintenance(&mut ctx).await?;
 
     let session = state.session.clone();
     let resumed = match session.resume(&mut ctx).await {
         Ok(()) => session.validate_auth(&mut ctx).await,
         Err(e) => Err(e),
     };
-    // `sync_database` untuk GET: rollback (tulisan sesi kedaluwarsa sudah di-commit sendiri oleh upstream).
+    // `sync_database` for GET: rollback (upstream has already committed the writes of an expired session itself).
     let rolled_back = ctx.db.rollback_and_chain().await;
     resumed?;
     rolled_back.map_err(|e| LookupError::Db(e.into()))?;
-    // `request.after_response.add(session.update)`: sesi diperpanjang seperti request HTTP biasa.
+    // `request.after_response.add(session.update)`: the session is extended as by an ordinary HTTP request.
     if let Some(task) = session.finish(&mut ctx) {
         karat_http::spawn_after_response(site_name, &ctx.user, task);
     }
@@ -321,8 +338,8 @@ async fn lookup_identity(
     })
 }
 
-/// `realtime/handlers.js:frappe_handlers`: room `user:<user>`, `website`, dan `all` untuk System User
-/// (`realtime/__init__.py:get_user_room`, `get_website_room`, `get_site_room`), lalu handler event
+/// `realtime/handlers.js:frappe_handlers`: the rooms `user:<user>`, `website`, and `all` for a System User
+/// (`realtime/__init__.py:get_user_room`, `get_website_room`, `get_site_room`), then the event handlers
 /// ([`handlers::install`]).
 async fn on_connect(s: SocketRef, MaybeExtension(ident): MaybeExtension<Identity>) {
     let Some(ident) = ident else {

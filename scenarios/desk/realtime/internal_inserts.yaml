@@ -1,17 +1,17 @@
-# Dokumen internal yang disisipkan lewat `Document.insert` ikut menerbitkan `list_update` ke room `doctype:<dt>`-nya
-# (FR-RT-1, FR-RT-3; docs/m4/realtime.md 2.1-2.3, tabel skenario): `Document.notify_update` (`model/document.py`
-# 1816-1836) dipanggil `run_post_save_methods` untuk setiap insert/save, termasuk Version dari `save_version`
-# (`track_changes`) dan Comment `Deleted` dari `model/delete_doc.py:insert_feed`. `add_to_deleted_document` memakai
-# `db_insert`, jadi Deleted Document tanpa event. Pesannya `{doctype, name, user}` dengan `user` = user sesi pemicu.
-# Socket Administrator subscribe ke ketiga DocType internal; pemicunya `user_limited` (KT User) atas KT Attach
-# (`track_changes` 1, bernama hash). `match` pada user pemicu menyaring event agen lain di oracle hidup (M4-D14);
-# nama hash Version/Comment dinormalisasi `<H…>`.
+# Internal documents inserted through `Document.insert` also publish `list_update` to their `doctype:<dt>` room
+# (FR-RT-1, FR-RT-3; docs/m4/realtime.md 2.1-2.3, scenario table): `Document.notify_update` (`model/document.py`
+# 1816-1836) is called by `run_post_save_methods` for every insert/save, including the Version from `save_version`
+# (`track_changes`) and the `Deleted` Comment from `model/delete_doc.py:insert_feed`. `add_to_deleted_document` uses
+# `db_insert`, so Deleted Document has no event. The message is `{doctype, name, user}` with `user` = the user of the
+# triggering session. The Administrator socket subscribes to the three internal DocTypes; the trigger is `user_limited`
+# (KT User) on KT Attach (`track_changes` 1, hash-named). `match` on the triggering user filters out events of other
+# agents on the live oracle (M4-D14); the hash names of Version/Comment are normalized to `<H…>`.
 name: desk/realtime/internal_inserts
 as: user_limited@example.com
 milestone: M4
 vars: { title: "e2e-${uniq}-rtii" }
 steps:
-  - name: insert KT Attach tanpa dokumen internal
+  - name: insert KT Attach without internal documents
     request:
       method: POST
       path: /api/resource/KT Attach
@@ -29,7 +29,7 @@ steps:
     expect_same: [status, body.data.title, realtime]
     capture: { d: body.data.name }
 
-  - name: update track_changes menyisipkan Version dan list_update Version
+  - name: update track_changes inserts Version and list_update Version
     request:
       method: PUT
       path: "/api/resource/KT Attach/${d}"
@@ -46,7 +46,7 @@ steps:
       require: [list_update]
     expect_same: [status, body.data.title, realtime]
 
-  - name: delete menyisipkan Comment Deleted (feed), Deleted Document tanpa event
+  - name: delete inserts Comment Deleted (feed), Deleted Document without event
     request:
       method: DELETE
       path: "/api/resource/KT Attach/${d}"

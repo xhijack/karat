@@ -1,45 +1,52 @@
 //! Global search (M5 S9, M5-D16 b, FR-JOB-1, gaps G1): `frappe/utils/global_search.py`.
 //!
-//! - [`update_global_search`] (`update_global_search`, dipanggil `model/document.py:run_post_save_methods`): nilai
-//!   dokumen (field `in_global_search` induk dan setiap baris child, `show_name_in_global_search`) di-`LPUSH` ke
-//!   `global_search_queue` di Redis **segera**, sebelum commit (`sync_value_in_queue`): nilai dari transaksi yang
-//!   di-rollback tetap antre, ditiru. Redis tidak terjangkau: [`sync_value`] langsung ke `__global_search` (MyISAM di
-//!   skema frappe, jadi barisnya juga bertahan walau transaksi di-rollback).
-//! - [`sync_global_search`] (handler job terjadwal `frappe.utils.global_search.sync_global_search`, cron 15 menit,
-//!   dijadwalkan S20): `RPOP` per 1.000 item, dedup per (doctype, name) dengan posisi kemunculan pertama dan nilai
-//!   terakhir (`OrderedDict`), lalu satu `INSERT ... ON DUPLICATE KEY UPDATE` per batch (`sync_values`).
-//! - [`rebuild_for_doctype`] (dipanggil Customize Form S16 lewat antrean): hapus baris DocType itu lalu bangun ulang
-//!   dari `frappe.get_all` induk dan child.
-//! - `delete_for_document` sudah ada di jalur hapus (`crate::delete`, DELETE `__global_search` per doctype + name).
+//! - [`update_global_search`] (`update_global_search`, called by `model/document.py:run_post_save_methods`): the
+//!   document values (`in_global_search` fields of the parent and of every child row, `show_name_in_global_search`)
+//!   are `LPUSH`ed to `global_search_queue` in Redis **immediately**, before the commit (`sync_value_in_queue`):
+//!   values from a transaction that is rolled back stay queued, replicated. Redis not reachable: [`sync_value`]
+//!   directly to `__global_search` (MyISAM in frappe's schema, so its rows also stay although the transaction is
+//!   rolled back).
+//! - [`sync_global_search`] (handler of the scheduled job `frappe.utils.global_search.sync_global_search`, cron 15
+//!   minutes, scheduled by S20): `RPOP` per 1,000 items, dedup per (doctype, name) with the position of the first
+//!   occurrence and the last value (`OrderedDict`), then one `INSERT ... ON DUPLICATE KEY UPDATE` per batch
+//!   (`sync_values`).
+//! - [`rebuild_for_doctype`] (called by Customize Form S16 through the queue): delete the rows of that DocType,
+//!   then build them again from `frappe.get_all` of the parent and its children.
+//! - `delete_for_document` already exists on the delete path (`crate::delete`, DELETE `__global_search` per
+//!   doctype + name).
 //!
-//! `published`, `title`, dan `route` untuk DocType website (`hasattr(doc, "is_website_published") and
-//! meta.allow_guest_to_view`) hanya berlaku untuk controller `WebsiteGenerator` (Web Page, Blog Post, Help Article,
-//! dst.) yang belum di-port: controller itu sendiri D-4 sebelum sampai ke sini (S-DOC-12), jadi `published` selalu 0.
+//! `published`, `title`, and `route` for website DocTypes
+//! (`hasattr(doc, "is_website_published") and meta.allow_guest_to_view`) apply only to `WebsiteGenerator`
+//! controllers (Web Page, Blog Post, Help Article, etc.) that are not ported yet: those controllers are themselves
+//! D-4 before they get here (S-DOC-12), so `published` is always 0.
 
-use crate::DocState;
 use crate::pyval;
+use crate::{DocState, Metas};
 use indexmap::IndexMap;
 use karat_core::cache::CacheError;
+use karat_core::limits::QUERY_PARTS;
 use karat_core::model::NO_VALUE_FIELDS;
-use karat_core::{Ctx, DocMeta, ExcType, FrappeError, FrappeResult, Value};
+use karat_core::{Ctx, DocMeta, Document, ExcType, FrappeError, FrappeResult, Value};
 use serde_json::{Map, Value as Json};
+use std::collections::HashSet;
 
-/// Kunci list Redis antrean (tanpa prefix DB).
+/// Key of the Redis queue list (without DB prefix).
 pub const QUEUE: &str = "global_search_queue";
 
-/// `frappe.db.VARCHAR_LEN`: batas `title`/`route`.
+/// `frappe.db.VARCHAR_LEN`: limit of `title`/`route`.
 pub const VARCHAR_LEN: usize = 140;
 
-/// Ukuran batch `RPOP` [`sync_global_search`] (`islice(item_generator, 1000)`).
+/// `RPOP` batch size of [`sync_global_search`] (`islice(item_generator, 1000)`).
 const SYNC_BATCH: usize = 1000;
 
-/// Satu field global search (`Meta.get_global_search_fields`): DocField `in_global_search` = 1 bukan
-/// `no_value_fields`, ditambah `frappe._dict(fieldtype="Data", fieldname="name", label="Name")` bila
+/// One global search field (`Meta.get_global_search_fields`): a DocField with `in_global_search` = 1 that is not in
+/// `no_value_fields`, plus `frappe._dict(fieldtype="Data", fieldname="name", label="Name")` when
 /// `show_name_in_global_search`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SearchField {
     pub fieldname: String,
-    /// `None` bila DocField tanpa label (`field.label + " : "` lalu `TypeError`, lihat [`get_formatted_value`]).
+    /// `None` when the DocField has no label (`field.label + " : "` then gives `TypeError`, see
+    /// [`get_formatted_value`]).
     pub label: Option<String>,
     pub fieldtype: String,
 }
@@ -75,7 +82,8 @@ pub fn disabled(ctx: &Ctx) -> bool {
         .is_some_and(karat_core::pystr::truthy)
 }
 
-/// `str(td)` Python untuk `datetime.timedelta` (`H:MM:SS[.ffffff]`, diawali `N day[s], ` bila hari bukan nol).
+/// Python's `str(td)` for `datetime.timedelta` (`H:MM:SS[.ffffff]`, preceded by `N day[s], ` when days are not
+/// zero).
 fn py_str_timedelta(td: time::Duration) -> String {
     const DAY_US: i128 = 86_400_000_000;
     let total = td.whole_microseconds();
@@ -93,22 +101,23 @@ fn py_str_timedelta(td: time::Duration) -> String {
     s
 }
 
-/// `str(value)` Python untuk nilai dokumen.
+/// Python's `str(value)` for a document value.
 fn py_str(v: &Value) -> FrappeResult<String> {
     Ok(match v {
         Value::Time(td) => py_str_timedelta(*td),
         Value::Json(j @ (Json::Array(_) | Json::Object(_))) => {
             pyval::py_repr_json(j).ok_or_else(|| {
-                // `repr` str non-ASCII di dalam list/dict belum di-port (field JSON ber-`in_global_search`, tidak ada di
-                // DocType yang bisa disimpan Karat); bukan respons hardcode, galat internal yang terlihat (500).
-                FrappeError::internal("str(list/dict) berisi teks non-ASCII untuk global search")
+                // `repr` of a non-ASCII str inside a list/dict is not ported yet (a JSON field with `in_global_search`,
+                // which does not exist in DocTypes that Karat can save); not a hardcoded response, but a visible
+                // internal error (500).
+                FrappeError::internal("str(list/dict) with non-ASCII text for global search")
             })?
         }
         other => pyval::cstr(other),
     })
 }
 
-/// `(?s)<[\s]*(script|style).*?</\1>` dibuang (`HTML_TAGS_PATTERN` global_search, peka huruf).
+/// `(?s)<[\s]*(script|style).*?</\1>` is dropped (`HTML_TAGS_PATTERN` of global_search, case-sensitive).
 fn strip_script_style(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     let mut i = 0;
@@ -153,14 +162,14 @@ fn strip_html_tags(text: &str) -> String {
     out
 }
 
-/// `get_formatted_value(value, field)` (`global_search.py:362-374`): Text/Text Editor di-unescape HTML, blok
-/// script/style dibuang, spasi diringkas (`" ".join(value.split())`); lalu `field.label + " : " +
-/// strip_html_tags(str(value))`.
+/// `get_formatted_value(value, field)` (`global_search.py:362-374`): Text/Text Editor is HTML-unescaped,
+/// script/style blocks are dropped, whitespace is collapsed (`" ".join(value.split())`); then
+/// `field.label + " : " + strip_html_tags(str(value))`.
 pub fn get_formatted_value(value: &Value, field: &SearchField) -> FrappeResult<String> {
     let mut text = py_str(value)?;
     if matches!(field.fieldtype.as_str(), "Text" | "Text Editor") {
         let Value::Str(s) = value else {
-            // `html.unescape(value)` untuk bukan-str: `'&' not in s` gagal.
+            // `html.unescape(value)` for a non-str: `'&' not in s` fails.
             return Err(FrappeError::new(
                 ExcType::TypeError,
                 format!(
@@ -186,26 +195,13 @@ pub fn get_formatted_value(value: &Value, field: &SearchField) -> FrappeResult<S
     Ok(format!("{label} : {}", strip_html_tags(&text)))
 }
 
-fn truthy_field(doc: &karat_core::Document, fieldname: &str) -> bool {
+fn truthy_field(doc: &Document, fieldname: &str) -> bool {
     doc.get(fieldname).is_some_and(pyval::truthy)
 }
 
-/// Nilai antrean untuk dokumen ini (`dict(doctype, name, content, published, title, route)`), atau `None` bila
-/// dilewati (`docstatus > 1`, `enabled` 0, `disabled`) atau tanpa isi.
-pub fn global_search_value(st: &DocState) -> FrappeResult<Option<Json>> {
-    let doc = &st.doc;
-    let meta = st.meta();
-    let docstatus = match doc.get("docstatus") {
-        Some(Value::Int(n)) => *n,
-        Some(Value::Float(f)) => *f as i64,
-        _ => 0,
-    };
-    if docstatus > 1
-        || (meta.has_field("enabled") && !truthy_field(doc, "enabled"))
-        || truthy_field(doc, "disabled")
-    {
-        return Ok(None);
-    }
+/// `content` of one document: the parent's fields, then every child row, separated by ` ||| `.
+pub fn content_of(doc: &Document, metas: &Metas) -> FrappeResult<String> {
+    let meta = &metas.parent;
     let mut content = Vec::new();
     for field in get_global_search_fields(meta) {
         if let Some(v) = doc.get(&field.fieldname).filter(|v| pyval::truthy(v)) {
@@ -221,7 +217,7 @@ pub fn global_search_value(st: &DocState) -> FrappeResult<Option<Json>> {
         if rows.is_empty() {
             continue;
         }
-        let child_meta = st.metas.meta_of(table.options().unwrap_or_default())?;
+        let child_meta = metas.meta_of(table.options().unwrap_or_default())?;
         let child_fields = get_global_search_fields(child_meta);
         for d in rows {
             let parent = d.get("parent").cloned().unwrap_or(Value::Null);
@@ -235,9 +231,30 @@ pub fn global_search_value(st: &DocState) -> FrappeResult<Option<Json>> {
             }
         }
     }
+    Ok(content.join(" ||| "))
+}
+
+/// The queue value for this document (`dict(doctype, name, content, published, title, route)`), or `None` when it
+/// is skipped (`docstatus > 1`, `enabled` 0, `disabled`) or has no content.
+pub fn global_search_value(st: &DocState) -> FrappeResult<Option<Json>> {
+    let doc = &st.doc;
+    let meta = st.meta();
+    let docstatus = match doc.get("docstatus") {
+        Some(Value::Int(n)) => *n,
+        Some(Value::Float(f)) => *f as i64,
+        _ => 0,
+    };
+    if docstatus > 1
+        || (meta.has_field("enabled") && !truthy_field(doc, "enabled"))
+        || truthy_field(doc, "disabled")
+    {
+        return Ok(None);
+    }
+    let content = content_of(doc, &st.metas)?;
     if content.is_empty() {
         return Ok(None);
     }
+    let name = doc.get("name").cloned().unwrap_or(Value::Null);
     // `cstr(doc.get_title())`: `self.get(self.meta.get_title_field()) or ""`.
     let title = doc
         .get(&meta.title_field())
@@ -249,7 +266,7 @@ pub fn global_search_value(st: &DocState) -> FrappeResult<Option<Json>> {
     let mut value = Map::new();
     value.insert("doctype".into(), Json::String(doc.doctype.clone()));
     value.insert("name".into(), name.to_json());
-    value.insert("content".into(), Json::String(content.join(" ||| ")));
+    value.insert("content".into(), Json::String(content));
     value.insert("published".into(), Json::from(0));
     value.insert("title".into(), Json::String(title));
     value.insert("route".into(), route);
@@ -268,20 +285,20 @@ pub async fn update_global_search(ctx: &mut Ctx, st: &DocState) -> FrappeResult<
 }
 
 /// `sync_value_in_queue(value)` (`global_search.py:444-451`): `frappe.cache.lpush("global_search_queue",
-/// json.dumps(value))`; `redis.exceptions.ConnectionError` -> [`sync_value`]. Galat Redis lain diteruskan.
+/// json.dumps(value))`; `redis.exceptions.ConnectionError` -> [`sync_value`]. Other Redis errors are passed on.
 pub async fn sync_value_in_queue(ctx: &mut Ctx, value: &Json) -> FrappeResult<()> {
     let text = karat_core::json::py_json_dumps(value);
     match ctx.site.cache.lpush_raw(QUEUE, &text).await {
         Ok(_) => Ok(()),
         Err(CacheError::Connection(e)) => {
-            tracing::warn!(error = %e, "Redis Karat tidak terjangkau: global search disinkronkan langsung");
+            tracing::warn!(error = %e, "Karat Redis is not reachable: global search is synced directly");
             sync_value(ctx, value).await
         }
         Err(e) => Err(FrappeError::from(e)),
     }
 }
 
-/// Nilai kolom dari dict antrean (`value["doctype"]`, dst.; key hilang -> `KeyError`).
+/// Column value from the queue dict (`value["doctype"]`, etc.; missing key -> `KeyError`).
 fn column(value: &Json, key: &str) -> FrappeResult<Value> {
     value
         .get(key)
@@ -289,8 +306,8 @@ fn column(value: &Json, key: &str) -> FrappeResult<Value> {
         .ok_or_else(|| FrappeError::new(ExcType::KeyError, format!("'{key}'")))
 }
 
-/// `sync_value(value)` (`global_search.py:454-496`, cabang mariadb): satu baris `INSERT ... ON DUPLICATE KEY
-/// UPDATE` di transaksi pemanggil.
+/// `sync_value(value)` (`global_search.py:454-496`, mariadb branch): one `INSERT ... ON DUPLICATE KEY
+/// UPDATE` row in the caller's transaction.
 pub async fn sync_value(ctx: &mut Ctx, value: &Json) -> FrappeResult<()> {
     let cols: Vec<Value> = ["doctype", "name", "content", "published", "title", "route"]
         .iter()
@@ -308,8 +325,8 @@ pub async fn sync_value(ctx: &mut Ctx, value: &Json) -> FrappeResult<()> {
     Ok(())
 }
 
-/// `_get_deduped_search_item_values(items)`: urutan kemunculan pertama per (doctype, name), nilai terakhir
-/// (`tuple(item_dict.values())`, urutan key JSON item).
+/// `_get_deduped_search_item_values(items)`: order of first occurrence per (doctype, name), last value
+/// (`tuple(item_dict.values())`, JSON key order of the item).
 fn dedupe(items: &[String]) -> FrappeResult<Vec<Vec<Value>>> {
     let mut out: IndexMap<(String, String), Vec<Value>> = IndexMap::new();
     for item in items {
@@ -333,8 +350,11 @@ fn dedupe(items: &[String]) -> FrappeResult<Vec<Vec<Value>>> {
     Ok(out.into_values().collect())
 }
 
-/// `sync_values(values)` cabang mariadb: `INSERT INTO __global_search (doctype, name, content, published, title,
-/// route) VALUES ... ON DUPLICATE KEY UPDATE content=VALUES(content), ...` (pypika, satu query per batch).
+/// Columns of one [`sync_values`] row.
+const SYNC_COLUMNS: usize = 6;
+
+/// `sync_values(values)`, mariadb branch: `INSERT INTO __global_search (doctype, name, content, published, title,
+/// route) VALUES ... ON DUPLICATE KEY UPDATE content=VALUES(content), ...` (pypika, one query per batch).
 async fn sync_values(ctx: &mut Ctx, values: &[Vec<Value>]) -> FrappeResult<()> {
     if values.is_empty() {
         return Ok(());
@@ -360,8 +380,8 @@ async fn sync_values(ctx: &mut Ctx, values: &[Vec<Value>]) -> FrappeResult<()> {
     Ok(())
 }
 
-/// `sync_global_search()` (`global_search.py:377-395`): `RPOP global_search_queue` sampai kosong, per 1.000 item
-/// didedup lalu [`sync_values`]. Jumlah item yang diambil dari antrean.
+/// `sync_global_search()` (`global_search.py:377-395`): `RPOP global_search_queue` until it is empty, deduplicated
+/// per 1,000 items, then [`sync_values`]. The number of items taken from the queue.
 pub async fn sync_global_search(ctx: &mut Ctx) -> FrappeResult<usize> {
     let mut total = 0;
     loop {
@@ -413,7 +433,8 @@ fn get_selected_fields(meta: &DocMeta, fields: &[SearchField]) -> Vec<String> {
     out
 }
 
-/// `ORDER BY` bawaan `frappe.get_all` (`DatabaseQuery`: `sort_field`/`sort_order` meta, bawaan `creation desc`).
+/// Default `ORDER BY` of `frappe.get_all` (`DatabaseQuery`: `sort_field`/`sort_order` of the meta, default
+/// `creation desc`).
 fn default_order(meta: &DocMeta) -> String {
     let field = meta
         .get_str("sort_field")
@@ -446,108 +467,119 @@ fn rebuild_where_or_child(meta: &DocMeta) -> String {
     }
 }
 
-/// `rebuild_for_doctype(doctype)` (`global_search.py:67-153`).
-pub fn rebuild_for_doctype<'a>(
-    ctx: &'a mut Ctx,
-    doctype: &'a str,
-) -> karat_core::BoxFuture<'a, FrappeResult<()>> {
-    Box::pin(async move {
-        if disabled(ctx) {
-            return Ok(());
-        }
-        let meta = karat_meta::get_meta(ctx, doctype).await?;
+/// `rebuild_for_doctype(doctype)` (`global_search.py:67-153`). A child table is passed on to the DocTypes that use
+/// it, and that child can itself be used by another child, also by itself (Table MultiSelect). Every DocType is
+/// processed once; upstream repeats it per path and stops with `RecursionError` when there is a cycle (DEV-83).
+pub async fn rebuild_for_doctype(ctx: &mut Ctx, doctype: &str) -> FrappeResult<()> {
+    if disabled(ctx) {
+        return Ok(());
+    }
+    let mut seen = HashSet::from([doctype.to_owned()]);
+    let mut open = vec![doctype.to_owned()];
+    while let Some(doctype) = open.pop() {
+        let meta = karat_meta::get_meta(ctx, &doctype).await?;
         if meta.issingle() {
-            return Ok(());
+            continue;
         }
-        if meta.istable() {
-            let parents = karat_db::sql(
-                &mut ctx.db,
-                "SELECT `parent` FROM `tabDocField` WHERE `fieldtype` IN ('Table', 'Table MultiSelect') \
-                 AND `options` = ? ORDER BY `creation` DESC",
-                &[Value::from(doctype)],
-            )
-            .await?;
-            for p in parents {
-                let parent = p.get("parent").map(pyval::cstr).unwrap_or_default();
-                rebuild_for_doctype(ctx, &parent).await?;
-            }
-            return Ok(());
+        if !meta.istable() {
+            rebuild_records(ctx, &doctype, &meta).await?;
+            continue;
         }
-        karat_db::sql(
+        let parents = karat_db::sql(
             &mut ctx.db,
-            "DELETE FROM `__global_search` WHERE `doctype` = ?",
+            "SELECT `parent` FROM `tabDocField` WHERE `fieldtype` IN ('Table', 'Table MultiSelect') \
+             AND `options` = ? ORDER BY `creation` DESC",
             &[Value::from(doctype)],
         )
         .await?;
-        let parent_fields = get_global_search_fields(&meta);
-        let fieldnames = get_selected_fields(&meta, &parent_fields);
-        let records = karat_db::sql(&mut ctx.db, &select_sql(&meta, &fieldnames, ""), &[]).await?;
-        // get_children_data: parent -> (child doctype -> baris), urutan kemunculan.
-        let mut children: IndexMap<String, IndexMap<String, Vec<karat_db::Row>>> = IndexMap::new();
-        let mut child_fields: IndexMap<String, Vec<SearchField>> = IndexMap::new();
-        for table in meta.table_fields(false) {
-            let child = table.options().unwrap_or_default().to_owned();
-            let child_meta = karat_meta::get_meta(ctx, &child).await?;
-            let fields = get_global_search_fields(&child_meta);
-            if fields.is_empty() {
-                continue;
-            }
-            child_fields.entry(child.clone()).or_insert(fields.clone());
-            let names = get_selected_fields(&child_meta, &fields);
-            let rows = karat_db::sql(
-                &mut ctx.db,
-                &select_sql(&child_meta, &names, " AND `parenttype` = ?"),
-                &[Value::from(doctype)],
-            )
-            .await?;
-            for r in rows {
-                let parent = r.get("parent").map(pyval::cstr).unwrap_or_default();
-                children
-                    .entry(parent)
-                    .or_default()
-                    .entry(child.clone())
-                    .or_default()
-                    .push(r);
+        let parents = parents
+            .iter()
+            .map(|p| p.get("parent").map(pyval::cstr).unwrap_or_default());
+        let mut new: Vec<String> = parents.filter(|p| seen.insert(p.clone())).collect();
+        // `open` is a stack: the first one in order is processed first.
+        new.reverse();
+        open.extend(new);
+    }
+    Ok(())
+}
+
+/// Body of [`rebuild_for_doctype`] for one DocType that is neither a Single nor a child table.
+async fn rebuild_records(ctx: &mut Ctx, doctype: &str, meta: &DocMeta) -> FrappeResult<()> {
+    karat_db::sql(
+        &mut ctx.db,
+        "DELETE FROM `__global_search` WHERE `doctype` = ?",
+        &[Value::from(doctype)],
+    )
+    .await?;
+    let parent_fields = get_global_search_fields(meta);
+    let fieldnames = get_selected_fields(meta, &parent_fields);
+    let records = karat_db::sql(&mut ctx.db, &select_sql(meta, &fieldnames, ""), &[]).await?;
+    // get_children_data: parent -> (child doctype -> rows), in order of occurrence.
+    let mut children: IndexMap<String, IndexMap<String, Vec<karat_db::Row>>> = IndexMap::new();
+    let mut child_fields: IndexMap<String, Vec<SearchField>> = IndexMap::new();
+    for table in meta.table_fields(false) {
+        let child = table.options().unwrap_or_default().to_owned();
+        let child_meta = karat_meta::get_meta(ctx, &child).await?;
+        let fields = get_global_search_fields(&child_meta);
+        if fields.is_empty() {
+            continue;
+        }
+        child_fields.entry(child.clone()).or_insert(fields.clone());
+        let names = get_selected_fields(&child_meta, &fields);
+        let rows = karat_db::sql(
+            &mut ctx.db,
+            &select_sql(&child_meta, &names, " AND `parenttype` = ?"),
+            &[Value::from(doctype)],
+        )
+        .await?;
+        for r in rows {
+            let parent = r.get("parent").map(pyval::cstr).unwrap_or_default();
+            children
+                .entry(parent)
+                .or_default()
+                .entry(child.clone())
+                .or_default()
+                .push(r);
+        }
+    }
+    let mut rows_out: Vec<Vec<Value>> = Vec::new();
+    for doc in &records {
+        let mut content = Vec::new();
+        for field in &parent_fields {
+            if let Some(v) = doc.get(&field.fieldname).filter(|v| pyval::truthy(v)) {
+                content.push(get_formatted_value(v, field)?);
             }
         }
-        let mut rows_out: Vec<Vec<Value>> = Vec::new();
-        for doc in &records {
-            let mut content = Vec::new();
-            for field in &parent_fields {
-                if let Some(v) = doc.get(&field.fieldname).filter(|v| pyval::truthy(v)) {
-                    content.push(get_formatted_value(v, field)?);
-                }
-            }
-            let name = doc.get("name").cloned().unwrap_or(Value::Null);
-            if let Some(per_child) = children.get(&pyval::cstr(&name)) {
-                for (child_doctype, recs) in per_child {
-                    for field in child_fields.get(child_doctype).into_iter().flatten() {
-                        for r in recs {
-                            if let Some(v) = r.get(&field.fieldname).filter(|v| pyval::truthy(v)) {
-                                content.push(get_formatted_value(v, field)?);
-                            }
+        let name = doc.get("name").cloned().unwrap_or(Value::Null);
+        if let Some(per_child) = children.get(&pyval::cstr(&name)) {
+            for (child_doctype, recs) in per_child {
+                for field in child_fields.get(child_doctype).into_iter().flatten() {
+                    for r in recs {
+                        if let Some(v) = r.get(&field.fieldname).filter(|v| pyval::truthy(v)) {
+                            content.push(get_formatted_value(v, field)?);
                         }
                     }
                 }
             }
-            if content.is_empty() {
-                continue;
-            }
-            rows_out.push(vec![
-                Value::from(doctype),
-                Value::Str(pyval::cstr(&name)),
-                Value::Str(content.join(" ||| ")),
-                Value::Int(0),
-                Value::Str(String::new()),
-                Value::Str(String::new()),
-            ]);
         }
-        // insert_values_for_multiple_docs: batch 50.000 baris, `ON DUPLICATE KEY UPDATE ... VALUE(...)`.
-        for batch in rows_out.chunks(50_000) {
-            sync_values(ctx, batch).await?;
+        if content.is_empty() {
+            continue;
         }
-        Ok(())
-    })
+        rows_out.push(vec![
+            Value::from(doctype),
+            Value::Str(pyval::cstr(&name)),
+            Value::Str(content.join(" ||| ")),
+            Value::Int(0),
+            Value::Str(String::new()),
+            Value::Str(String::new()),
+        ]);
+    }
+    // insert_values_for_multiple_docs: `ON DUPLICATE KEY UPDATE ... VALUE(...)` per batch. Upstream 50,000 rows
+    // (values are interpolated by the client); here as many as fit in the parameters of one statement.
+    for batch in rows_out.chunks(QUERY_PARTS / SYNC_COLUMNS) {
+        sync_values(ctx, batch).await?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -563,7 +595,7 @@ mod tests {
     }
 
     #[test]
-    fn formatted_value_seperti_get_formatted_value() {
+    fn formatted_value_like_get_formatted_value() {
         let f = field(Some("Title"), "Data");
         assert_eq!(
             get_formatted_value(&Value::from("a <b>x</b>"), &f).unwrap(),
@@ -583,7 +615,7 @@ mod tests {
             get_formatted_value(&Value::from(html), &t).unwrap(),
             "Description : Halo & dunia!"
         );
-        // Tag tidak tertutup: `strip_html_tags` tidak membuang apa-apa sesudah `<` terakhir.
+        // Unclosed tag: `strip_html_tags` drops nothing after the last `<`.
         assert_eq!(
             get_formatted_value(&Value::from("a < b"), &f).unwrap(),
             "Title : a < b"
@@ -605,7 +637,7 @@ mod tests {
     }
 
     #[test]
-    fn dedupe_posisi_pertama_nilai_terakhir() {
+    fn dedupe_first_position_last_value() {
         let items = vec![
             r#"{"doctype": "ToDo", "name": "a", "content": "1", "published": 0, "title": "", "route": null}"#
                 .to_owned(),
@@ -624,8 +656,8 @@ mod tests {
         assert!(dedupe(&["{\"doctype\": \"x\"}".to_owned()]).is_err());
     }
 
-    /// Ctx Administrator atas site uji dengan prefix cache acak (aturan A9, K-M5-9: antrean `global_search_queue`
-    /// tidak dibagi dengan uji lain atau proses Karat di DB yang sama). `None` bila DB/Redis tidak tersedia.
+    /// Administrator Ctx on the test site with a random cache prefix (rule A9, K-M5-9: the queue `global_search_queue`
+    /// is not shared with other tests or Karat processes on the same DB). `None` when the DB/Redis is not available.
     async fn db_ctx() -> Option<Ctx> {
         db_ctx_with(&[]).await
     }
@@ -646,7 +678,8 @@ mod tests {
         if !cache.ping().await {
             return None;
         }
-        // A9 di jalur gagal (G3-fix-b): kunci prefix dibuang saat `Ctx` di-drop, juga bila uji panik.
+        // A9 on the failure path (G3-fix-b): the prefix keys are dropped when the `Ctx` is dropped, also when the test
+        // panics.
         let a9 = crate::error_log::tests::A9Keys::for_site(&site.config, &prefix);
         let mut config = site.config.clone();
         for (k, v) in conf {
@@ -673,14 +706,14 @@ mod tests {
         Some(ctx)
     }
 
-    /// K32 L1a-21 dibalik (M5 S9, M5-D16 b): simpan KT Search Parent (`title` dan child `KT Search Row.note`
-    /// ber-`in_global_search`, fixture v4) kini berhasil dan mengantrekan `json.dumps(value)` ke
-    /// `global_search_queue` sebelum commit; nilai tetap antre sesudah rollback (ditiru), lalu `sync_global_search`
-    /// memindahkannya ke `__global_search` (MyISAM, bertahan walau rollback). Baris dan kunci uji dibersihkan.
+    /// K32 L1a-21 reversed (M5 S9, M5-D16 b): saving KT Search Parent (`title` and the child `KT Search Row.note` with
+    /// `in_global_search`, fixture v4) now succeeds and queues `json.dumps(value)` to `global_search_queue` before the
+    /// commit; the value stays queued after a rollback (replicated), then `sync_global_search` moves it to
+    /// `__global_search` (MyISAM, stays although there is a rollback). The test rows and keys are cleaned up.
     #[tokio::test]
-    async fn update_global_search_antre_sebelum_commit_db() {
+    async fn update_global_search_queued_before_commit_db() {
         let Some(mut ctx) = db_ctx().await else {
-            eprintln!("KARAT_TEST_SITES atau Redis Karat tidak tersedia, dilewati");
+            eprintln!("KARAT_TEST_SITES or Karat Redis is not available, skipped");
             return;
         };
         let cache = ctx.site.cache.clone();
@@ -701,7 +734,7 @@ mod tests {
         assert_eq!(
             cache.llen(QUEUE).await.unwrap(),
             1,
-            "antrean bertahan sesudah rollback"
+            "the queue survives a rollback"
         );
 
         assert_eq!(sync_global_search(&mut ctx).await.unwrap(), 1);
@@ -720,11 +753,7 @@ mod tests {
         .await;
         ctx.db.commit_and_chain().await.unwrap();
         del.unwrap();
-        assert_eq!(
-            rows.len(),
-            1,
-            "MyISAM: baris sync bertahan sesudah rollback"
-        );
+        assert_eq!(rows.len(), 1, "MyISAM: the synced row survives a rollback");
         assert_eq!(
             rows[0].get("content"),
             Some(&Value::from(
@@ -733,7 +762,7 @@ mod tests {
         );
         assert_eq!(rows[0].get("route"), Some(&Value::Null));
         assert_eq!(rows[0].get("published"), Some(&Value::Int(0)));
-        // Dokumen tidak tertulis (rollback): tabel InnoDB.
+        // The document is not written (rollback): InnoDB table.
         let n = karat_db::sql(
             &mut ctx.db,
             "SELECT COUNT(*) AS `n` FROM `tabKT Search Parent` WHERE `title` = 'e2e-s09-gs'",
@@ -745,11 +774,11 @@ mod tests {
         cache.delete_pattern("*").await.unwrap();
     }
 
-    /// `disable_global_search` di config site melewati antrean (`update_global_search` dan `rebuild_for_doctype`).
+    /// `disable_global_search` in the site config skips the queue (`update_global_search` and `rebuild_for_doctype`).
     #[tokio::test]
-    async fn disable_global_search_tidak_mengantre_db() {
+    async fn disable_global_search_does_not_queue_db() {
         let Some(mut ctx) = db_ctx_with(&[("disable_global_search", Json::from(1))]).await else {
-            eprintln!("KARAT_TEST_SITES atau Redis Karat tidak tersedia, dilewati");
+            eprintln!("KARAT_TEST_SITES or Karat Redis is not available, skipped");
             return;
         };
         let cache = ctx.site.cache.clone();
@@ -765,14 +794,14 @@ mod tests {
             .unwrap();
         ctx.db.rollback_and_chain().await.unwrap();
         let n = cache.llen(QUEUE).await.unwrap();
-        // Kunci prefix acak (`defaults::*` dari insert) dibuang sebelum assert supaya tidak tertinggal di Redis Karat
-        // bersama walau assert gagal (aturan A9, K-M5-9).
+        // The random prefix keys (`defaults::*` from the insert) are dropped before the assert so that they do not stay
+        // behind in the shared Karat Redis even when the assert fails (rule A9, K-M5-9).
         cache.delete_pattern("*").await.unwrap();
         assert_eq!(n, 0);
     }
 
     #[test]
-    fn field_global_search_dari_meta() {
+    fn global_search_fields_from_meta() {
         let row = |name: &str, ft: &str, gs: i64, label: Option<&str>| {
             let mut v = IndexMap::new();
             v.insert("fieldname".to_owned(), Value::from(name));

@@ -1,10 +1,10 @@
 {
- "tanggal": "2026-11-03",
- "sumber": "skill claude-api (tabel Current Models, cache 2026-11-03; shared/prompt-caching.md 'Economics'; bagian Fast Mode), sama dengan harga docs/m4/report.md bagian 4. Baca ulang skill saat laporan dan simpan berkas bertanggal baru bila berubah (docs/m5/plan.md bagian 11 butir 2).",
- "satuan": "USD per juta token",
+ "date": "2026-11-03",
+ "source": "skill claude-api (table Current Models, cache 2026-11-03; shared/prompt-caching.md 'Economics'; section Fast Mode), equal to the prices in docs/m4/report.md section 4. Read the skill again for each report and save a new dated file if it changed (docs/m5/plan.md section 11 item 2).",
+ "unit": "USD per million tokens",
  "cache_write_5m_x_input": 1.25,
  "cache_write_1h_x_input": 2.0,
- "catatan": "cache_read per model dari 'Economics' (0,1x input; Opus 5.5 dan Sonnet 5.5 0,05x; Fable 5.2 0,025x). Fast mode: Opus 5.5 $8/$40 (2x standar), Fable 5.2 $16/$80; cache_read fast tidak disebut skill dan diturunkan 2x harga standar (sama dengan skrip biaya M4). Haiku 5.5: harga prompt <= 100 ribu token. Semua panggilan M0-M4 sampai titik potong M4 bermodel claude-opus-5-5 tanpa fast mode.",
+ "note": "cache_read per model from 'Economics' (0.1x input; Opus 5.5 and Sonnet 5.5 0.05x; Fable 5.2 0.025x). Fast mode: Opus 5.5 $8/$40 (2x standard), Fable 5.2 $16/$80; the skill does not name the fast cache_read, it is derived as 2x the standard price (as in the M4 cost script). Haiku 5.5: the price for prompts <= 100 thousand tokens. All calls of M0-M4 up to the M4 cut-off use the model claude-opus-5-5 without fast mode.",
  "models": {
   "claude-opus-5-5": {
    "input": 4.0,

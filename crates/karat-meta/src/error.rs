@@ -1,4 +1,4 @@
-//! Error loader meta dan pemetaannya ke exception Frappe.
+//! Meta loader errors and their mapping to Frappe exceptions.
 
 use karat_core::{ExcType, FrappeError};
 
@@ -10,24 +10,24 @@ pub enum MetaError {
     /// `modules/utils.py:get_module_app`: `Module {} not found` (DoesNotExistError).
     #[error("Module {0} not found")]
     ModuleNotFound(String),
-    /// `load_doctype_module` gagal mengimpor modul Python DocType (ImportError, 500).
+    /// `load_doctype_module` failed to import the DocType's Python module (ImportError, 500).
     #[error(
         "Module import failed for {doctype}, the DocType you're trying to open might be deleted.\nError: No module named '{module}'"
     )]
     ModuleImport { doctype: String, module: String },
-    /// `json.loads` pada atribut meta (`field_order`, `links_order`, ...) atau data user settings.
+    /// `json.loads` on a meta attribute (`field_order`, `links_order`, ...) or on user settings data.
     #[error("{0}")]
     Json(String),
-    /// `model/utils/__init__.py:render_include`: path include keluar dari app.
+    /// `model/utils/__init__.py:render_include`: the include path leaves the app.
     #[error("Security Error: The Path provided is not safe.")]
     UnsafeInclude,
-    /// `render_include`: `{% include` tanpa path yang cocok pola (InvalidIncludePath).
+    /// `render_include`: `{% include` without a path that matches the pattern (InvalidIncludePath).
     #[error("{0}")]
     InvalidIncludePath(String),
-    /// D-4: cabang yang belum di-port Karat M1 (`Karat M1: <fitur>`).
+    /// D-4: a branch that Karat M1 has not ported yet (`Karat M1: <feature>`).
     #[error("Karat M1: {0}")]
     Unsupported(String),
-    /// Exception Python lain yang terlihat dari luar (TypeError, AttributeError, ValueError).
+    /// Other Python exceptions visible from outside (TypeError, AttributeError, ValueError).
     #[error("{message}")]
     Py { exc: ExcType, message: String },
     #[error(transparent)]
@@ -49,8 +49,8 @@ impl From<crate::sort::BadFieldOrder> for MetaError {
 impl From<MetaError> for FrappeError {
     fn from(e: MetaError) -> Self {
         match e {
-            // `Document.load_from_db`: `DoesNotExistError(doctype=self.doctype)`; untuk meta: `"DocType"`
-            // (dipakai `handle_does_not_exist_error`).
+            // `Document.load_from_db`: `DoesNotExistError(doctype=self.doctype)`; for meta: `"DocType"`
+            // (used by `handle_does_not_exist_error`).
             MetaError::NotFound { ref doctype, .. } => {
                 let doctype = doctype.clone();
                 FrappeError::throw(ExcType::DoesNotExistError, e.to_string()).with_doctype(doctype)

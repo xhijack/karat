@@ -1,70 +1,104 @@
-//! Subset markdown2 2.5.5 dan `frappe.utils.markdown` (FR-DESK-7, M5-D13, S-DESK-09; docs/m5/timeline.md 2.5).
+//! Subset of markdown2 2.5.5 and `frappe.utils.markdown` (FR-DESK-7, M5-D13, S-DESK-09; docs/m5/timeline.md 2.5).
 //!
-//! Isi Comment tipe `Comment` di docinfo (`frappe/desk/form/load.py:add_comments`) melewati
-//! `frappe/utils/__init__.py:markdown(text, sanitize=True, linkify=True)`: teks ber-tag HTML (keluaran Quill Desk)
-//! apa adanya, selain itu `frappe/utils/data.py:md_to_html` = `markdown2.markdown(text, extras={fenced-code-blocks,
-//! tables, header-ids, toc, highlightjs-lang, html-classes {table, img}})`, lalu `sanitize_html`. Karat memport jalur
-//! `markdown2.Markdown.convert` untuk subset berikut, diuji terhadap korpus emas `tests/data/markdown2_corpus.jsonl`
+//! The content of Comments of type `Comment` in docinfo (`frappe/desk/form/load.py:add_comments`) goes through
+//! `frappe/utils/__init__.py:markdown(text, sanitize=True, linkify=True)`: text with HTML tags (output of Desk's Quill)
+//! as is, otherwise `frappe/utils/data.py:md_to_html` =
+//! `markdown2.markdown(text, extras={fenced-code-blocks, tables, header-ids, toc, highlightjs-lang, html-classes
+//! {table, img}})`, then `sanitize_html`. Karat ports the path of `markdown2.Markdown.convert` for the following
+//! subset, tested against the golden corpus `tests/data/markdown2_corpus.jsonl`
 //! (`oracle/scripts/gen_markdown2_corpus.py`):
 //!
-//! - normalisasi `\r\n`/`\r`, `_detab` (tab ke kolom 4), baris spasi saja dikosongkan;
-//! - paragraf (`_form_paragraphs`, indentasi 1-3 spasi dan baris lanjutan berindentasi), hard break dua spasi
-//!   (`<br />`);
-//! - judul ATX `#`..`######` dan setext (`===`/`---`) dengan `header-ids` (`_slugify` ASCII, penghitung duplikat);
-//! - hr (`_hr_re`) dan blok kode berindentasi (`_do_code_blocks`);
-//! - daftar satu tingkat (`*`/`+`/`-` atau `N.`, atribut `start`), rapat maupun longgar (butir satu baris);
-//! - code span satu backtick (`_encode_code`), escape backslash (`_encode_backslash_escapes`; `\` lain seperti
-//!   `C:\data` tetap), `&` di luar entitas (`_encode_amps_and_angles`);
-//! - kurung siku dan `|` sebagai teks biasa (`[1]`, `[ ]`, `[a][b]` tanpa definisi, `a | b` tanpa baris pemisah);
-//! - tautan dan gambar inline `[teks](url "judul")`/`![alt](src)` (`_do_links`/`LinkProcessor`, [`links`], G4-fix-j
+//! - normalisation of `\r\n`/`\r`, `_detab` (tabs to columns of 4), lines with only spaces are emptied;
+//! - paragraphs (`_form_paragraphs`, indentation of 1-3 spaces and indented continuation lines), hard break with two
+//!   spaces (`<br />`);
+//! - ATX headings `#`..`######` and setext (`===`/`---`) with `header-ids` (ASCII `_slugify`, duplicate counter);
+//! - hr (`_hr_re`) and indented code blocks (`_do_code_blocks`);
+//! - one-level lists (`*`/`+`/`-` or `N.`, attribute `start`), tight as well as loose (single-line items);
+//! - code spans with one backtick (`_encode_code`), backslash escapes (`_encode_backslash_escapes`; another `\` as in
+//!   `C:\data` stays), `&` outside an entity (`_encode_amps_and_angles`);
+//! - square brackets and `|` as plain text (`[1]`, `[ ]`, `[a][b]` without a definition, `a | b` without a separator
+//!   row);
+//! - inline links and images `[text](url "title")`/`![alt](src)` (`_do_links`/`LinkProcessor`, [`links`], G4-fix-j
 //!   K-M5-63 a);
 //! - emphasis/strong `*`/`_` (`GFMItalicAndBoldProcessor`, [`emphasis`]).
 //!
-//! Masukan yang bisa menyentuh sintaks lain (HTML, autolink, blockquote, definisi tautan, alt gambar dengan escape
-//! atau code span, URL dengan code span, tabel, fenced code, escape backtick, daftar bertingkat atau butir dengan
-//! baris lanjutan, judul non-ASCII yang butuh NFKD) ditolak [`MarkdownError::Unsupported`]; pemanggil menjawabnya
-//! D-4 (STUB S-DESK-09). Isi yang disimpan `Comment.validate` (`sanitize_html` `always_sanitize`) tidak pernah memuat `<`/`>`
-//! mentah selain komentar HTML, jadi penolakan itu hanya mengenai sintaks markdown di luar subset. Subset diperluas
-//! G3-fix-u (K-M5-48): teks polos tidak memicu D-4.
+//! Input that could touch other syntax (HTML, autolinks, blockquotes, link definitions, an image alt with an escape
+//! or code span, a URL with a code span, tables, fenced code, a backtick escape, nested lists or items with
+//! continuation lines, non-ASCII headings that need NFKD) is rejected with [`MarkdownError::Unsupported`]; the caller
+//! answers it with D-4 (STUB S-DESK-09). Content stored by `Comment.validate` (`sanitize_html` `always_sanitize`) never
+//! contains a raw `<`/`>` except HTML comments, so that rejection only affects markdown syntax outside the subset. The
+//! subset was extended by G3-fix-u (K-M5-48): plain text does not trigger D-4.
 
 #[cfg(test)]
 mod corpus_tests;
 mod emphasis;
 mod links;
 
-use crate::html::{JsonRecursionError, has_html_tags, sanitize_html};
+use crate::html::{SanitizeError, has_html_tags, in_turn, sanitize_html};
+use crate::limits::{MARKDOWN_NODES, MARKDOWN_WORK, PLAIN_MARKDOWN_BYTES, PLAIN_MARKDOWN_WORK};
 use crate::pystr::{is_py_space, py_isdecimal, py_word_char};
+use std::cell::Cell;
 use std::collections::HashMap;
 
-/// Penanda `<!-- markdown -->` (`utils/__init__.py:markdown`).
+/// The marker `<!-- markdown -->` (`utils/__init__.py:markdown`).
 pub const MARKDOWN_MARKER: &str = "<!-- markdown -->";
 
-/// Kegagalan [`md_to_html`]/[`markdown`].
+/// Failure of [`md_to_html`]/[`markdown`].
 #[derive(Debug, thiserror::Error)]
 pub enum MarkdownError {
-    /// Sintaks di luar subset Karat (D-4 S-DESK-09).
-    #[error("isi Comment dengan sintaks markdown2 di luar subset Karat ({0})")]
+    /// Syntax outside Karat's subset (D-4 S-DESK-09).
+    #[error("markdown2 syntax outside the Karat subset ({0})")]
     Unsupported(&'static str),
-    /// `sanitize_html` -> `is_json` `RecursionError`.
+    /// `sanitize_html`: `RecursionError` from `is_json`, or HTML over Karat's limits.
     #[error(transparent)]
-    Json(#[from] JsonRecursionError),
+    Sanitize(#[from] SanitizeError),
 }
 
 impl From<MarkdownError> for crate::FrappeError {
     fn from(e: MarkdownError) -> Self {
         match e {
-            // STUB S-DESK-09: isi Comment dengan sintaks markdown2 di luar subset (M7 hardening, SPEC.md:577).
+            // STUB S-DESK-09: markdown2 syntax outside the subset, in Comments, email, and prints (M7 hardening,
+            // SPEC.md:577).
             MarkdownError::Unsupported(_) => crate::FrappeError::not_implemented(e.to_string()),
-            MarkdownError::Json(j) => j.into(),
+            MarkdownError::Sanitize(e) => e.into(),
         }
     }
 }
+
+/// Bytes of text per unit of turn weight: a conversion holds several copies of its text, and one HTML node is 370
+/// bytes.
+const BYTES_PER_NODE: usize = 50;
 
 fn unsupported<T>(what: &'static str) -> Result<T, MarkdownError> {
     Err(MarkdownError::Unsupported(what))
 }
 
-/// `utils/data.py:is_html(text)`: `HTML_TAG_PATTERN = re.compile("<[^>]+>")` cocok di suatu tempat.
+/// A complete placeholder ([`Converter::code_key`], [`escape_key`], [`links::url_key`], [`links::span_key`]) whose
+/// opening marker is at `at`: its range, its marker, and its number.
+fn placeholder(text: &str, at: usize) -> Option<(std::ops::Range<usize>, char, usize)> {
+    let (before, key) = text.split_at_checked(at)?;
+    let mut chars = key.chars();
+    let (kind, body) = (chars.next()?, chars.as_str());
+    let (letter, close) = match kind {
+        '\u{e000}' => ("", '\u{e001}'),
+        '\u{e002}' => ("e", '\u{e003}'),
+        '\u{e004}' => ("u", '\u{e005}'),
+        '\u{e006}' => ("s", '\u{e007}'),
+        _ => return None,
+    };
+    let start = before.strip_suffix(letter)?.len();
+    let digits = body.bytes().take_while(u8::is_ascii_digit).count();
+    let (n, after) = body.split_at_checked(digits)?;
+    let after = after.strip_prefix(close)?.strip_prefix(letter)?;
+    Some((start..text.len() - after.len(), kind, n.parse().ok()?))
+}
+
+/// The conversion cost exceeds [`crate::limits::MARKDOWN_WORK`] (DEV-82).
+fn too_complex<T>() -> Result<T, MarkdownError> {
+    unsupported("emphasis or link markers are too complex")
+}
+
+/// `utils/data.py:is_html(text)`: `HTML_TAG_PATTERN = re.compile("<[^>]+>")` matches somewhere.
 pub fn is_html(text: &str) -> bool {
     let b = text.as_bytes();
     let mut i = 0;
@@ -79,8 +113,8 @@ pub fn is_html(text: &str) -> bool {
     false
 }
 
-/// `frappe/utils/__init__.py:markdown(text, sanitize=True, linkify=True)`; `None` = nilai bukan string
-/// (`is_html` salah, `md_to_html(None or "")`).
+/// `frappe/utils/__init__.py:markdown(text, sanitize=True, linkify=True)`; `None` = the value is not a string
+/// (`is_html` is false, `md_to_html(None or "")`).
 pub fn markdown(text: Option<&str>) -> Result<String, MarkdownError> {
     let html = match text {
         Some(t) if is_html(t) && (!t.contains(MARKDOWN_MARKER) || has_html_tags(t)) => t.to_owned(),
@@ -90,32 +124,32 @@ pub fn markdown(text: Option<&str>) -> Result<String, MarkdownError> {
     Ok(sanitize_html(&html)?)
 }
 
-/// Karakter yang langsung ditolak: HTML/autolink/blockquote (`<`, `>`), pemisah baris lain `str.splitlines` (dipakai
-/// `_detab`), kontrol, dan area pakai-pribadi (placeholder code span dan escape Karat).
+/// Characters that are rejected at once: HTML/autolink/blockquote (`<`, `>`), other line separators of `str.splitlines`
+/// (used by `_detab`), control characters, and the private use area (Karat's placeholders for code spans and escapes).
 fn check_chars(text: &str) -> Result<(), MarkdownError> {
     for c in text.chars() {
         match c {
-            '<' | '>' => return unsupported("HTML atau blockquote"),
+            '<' | '>' => return unsupported("HTML or blockquote"),
             '\n' | '\t' => {}
             c if (c as u32) < 0x20 || c == '\u{7f}' || c == '\u{85}' => {
-                return unsupported("karakter kontrol");
+                return unsupported("control character");
             }
-            '\u{2028}' | '\u{2029}' => return unsupported("pemisah baris Unicode"),
-            '\u{e000}'..='\u{f8ff}' => return unsupported("karakter pakai-pribadi"),
+            '\u{2028}' | '\u{2029}' => return unsupported("Unicode line separator"),
+            '\u{e000}'..='\u{f8ff}' => return unsupported("private-use character"),
             _ => {}
         }
     }
     Ok(())
 }
 
-/// Sintaks di luar subset yang dikenali dari teks utuh: fenced code dan code span bertanda ganda (` `` `),
-/// backslash sebelum backtick (`_code_span_re` `(?<!\\)`), definisi tautan (`_strip_link_definitions`
-/// `^[ ]{0,3}\[(.+)\]:`), tabel (extra `tables`: baris ber-`|` diikuti baris pemisah), dan judul ATX dengan `\#`
-/// (`(?<!\\)\#*`). Tautan dan gambar inline diproses [`links`] (G4-fix-j, K-M5-63 a); kurung siku lain (`[1]`,
-/// `[ ]`, `[a][b]` tanpa definisi) tetap teks biasa di markdown2.
+/// Syntax outside the subset that is recognised from the whole text: fenced code and code spans with double marks
+/// (` `` `), a backslash before a backtick (`_code_span_re` `(?<!\\)`), link definitions (`_strip_link_definitions`
+/// `^[ ]{0,3}\[(.+)\]:`), tables (extra `tables`: a line with `|` followed by a separator row), and ATX headings with
+/// `\#` (`(?<!\\)\#*`). [`links`] handles inline links and images (G4-fix-j, K-M5-63 a); other square brackets (`[1]`,
+/// `[ ]`, `[a][b]` without a definition) stay plain text in markdown2.
 fn check_syntax(text: &str) -> Result<(), MarkdownError> {
     if text.contains("``") {
-        return unsupported("fenced code atau code span bertanda ganda");
+        return unsupported("fenced code or a code span with double markers");
     }
     if text.contains("\\`") {
         return unsupported("escape backtick");
@@ -124,20 +158,20 @@ fn check_syntax(text: &str) -> Result<(), MarkdownError> {
     for (i, line) in lines.iter().enumerate() {
         let t = line.trim_start_matches([' ', '\t']);
         if t.starts_with('[') && t.contains("]:") {
-            return unsupported("definisi tautan");
+            return unsupported("link definition");
         }
         if line.starts_with('#') && line.contains("\\#") {
-            return unsupported("judul dengan escape #");
+            return unsupported("heading with a # escape");
         }
         if line.contains('|') && lines.get(i + 1).is_some_and(|next| is_table_rule(next)) {
-            return unsupported("tabel");
+            return unsupported("table");
         }
     }
     Ok(())
 }
 
-/// Calon baris pemisah tabel (`Tables.run`, baris garis bawah): hanya `|`, `:`, `-`, dan spasi (`\s` Unicode),
-/// memuat `|` dan `-`.
+/// Candidate for a table separator row (`Tables.run`, the underline row): only `|`, `:`, `-`, and spaces (Unicode
+/// `\s`), containing `|` and `-`.
 fn is_table_rule(line: &str) -> bool {
     line.contains('|')
         && line.contains('-')
@@ -163,7 +197,7 @@ fn detab_line(line: &str) -> String {
     out
 }
 
-/// `Markdown._detab` (844-866): `"\n".join(_detab_line(l) for l in text.splitlines())` (baris baru terakhir hilang).
+/// `Markdown._detab` (844-866): `"\n".join(_detab_line(l) for l in text.splitlines())` (the last newline is lost).
 fn detab(text: &str) -> String {
     if !text.contains('\t') {
         return text.to_owned();
@@ -179,10 +213,10 @@ fn detab(text: &str) -> String {
         .join("\n")
 }
 
-/// Spasi beruntun yang ditolak (`[ \t]{0,99}` di `_h_re` dan batas backtracking regex upstream).
+/// Run of spaces that is rejected (`[ \t]{0,99}` in `_h_re` and the backtracking limits of the upstream regexes).
 const LONG_SPACES: &str = "                                                 ";
 
-/// Jumlah spasi di awal baris (teks sudah `_detab`).
+/// Number of spaces at the start of the line (the text has been through `_detab`).
 fn indent(line: &str) -> usize {
     line.len() - line.trim_start_matches(' ').len()
 }
@@ -218,7 +252,7 @@ fn is_hr(line: &str) -> bool {
     marks >= 3
 }
 
-/// Garis bawah setext `^(=+|-+)[ \t]*` (`_h_re` alternatif pertama): level judul.
+/// Setext underline `^(=+|-+)[ \t]*` (first alternative of `_h_re`): heading level.
 fn setext_level(line: &str) -> Option<usize> {
     let t = line.trim_end_matches([' ', '\t']);
     if t.is_empty() {
@@ -232,8 +266,8 @@ fn setext_level(line: &str) -> Option<usize> {
     }
 }
 
-/// Garis yang dibaca markdown2 sebagai hr (`_hr_re`) atau garis bawah setext (`(=+|-+)[ \t]*`), dan baris yang
-/// hanya penanda daftar. Dipanggil sesudah hr dan setext yang sah ditangani; sisanya ditolak.
+/// A line that markdown2 reads as an hr (`_hr_re`) or a setext underline (`(=+|-+)[ \t]*`), and a line that is
+/// only a list marker. Called after valid hrs and setext headings have been handled; the rest is rejected.
 fn is_rule_like(line: &str) -> bool {
     let t = line.trim_end_matches([' ', '\t']);
     if !t.is_empty() && (t.chars().all(|c| c == '=') || t.chars().all(|c| c == '-')) {
@@ -249,15 +283,15 @@ fn is_rule_like(line: &str) -> bool {
     matches!(t, "-" | "*" | "+")
 }
 
-/// Kelas penanda daftar (`_marker_ul` / `_marker_ol`).
+/// Class of the list marker (`_marker_ul` / `_marker_ol`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ListKind {
     Ul,
     Ol,
 }
 
-/// Butir daftar di awal baris: `(?:[*+-]|\d+\.)[ \t]+` diikuti karakter bukan spasi. Kembali (jenis, penanda,
-/// teks).
+/// List item at the start of a line: `(?:[*+-]|\d+\.)[ \t]+` followed by a character that is not a space. Returns
+/// (kind, marker, text).
 fn list_item(line: &str) -> Option<(ListKind, &str, &str)> {
     let (kind, marker_len) = match line.as_bytes().first()? {
         b'*' | b'+' | b'-' => (ListKind::Ul, 1),
@@ -278,8 +312,8 @@ fn list_item(line: &str) -> Option<(ListKind, &str, &str)> {
     Some((kind, &line[..marker_len], text))
 }
 
-/// Penanda daftar yang hanya diikuti spasi/tab (`- `, `1.  `): `_list_item_re` `(?:.+?)` dengan `re.S` menjadikan
-/// baris berikutnya teks butir.
+/// List marker followed only by spaces/tabs (`- `, `1.  `): with `re.S`, the `(?:.+?)` of `_list_item_re` makes
+/// the next line the text of the item.
 fn bare_list_marker(line: &str) -> bool {
     let marker_len = match line.as_bytes().first() {
         Some(b'*' | b'+' | b'-') => 1,
@@ -296,40 +330,41 @@ fn bare_list_marker(line: &str) -> bool {
     !rest.is_empty() && rest.trim_matches([' ', '\t']).is_empty()
 }
 
-/// Baris yang diawali digit desimal non-ASCII (`\d` Unicode di `_marker_ol`).
+/// Line that starts with a non-ASCII decimal digit (the Unicode `\d` in `_marker_ol`).
 fn starts_with_unicode_digit(line: &str) -> bool {
     line.chars()
         .next()
         .is_some_and(|c| !c.is_ascii_digit() && py_isdecimal(c))
 }
 
-/// Judul ATX (`_h_re` alternatif kedua): `(\#{1,6})[ \t]*(.+?)[ \t]{0,99}(?<!\\)\#*\n+`. `Ok(None)` = bukan judul.
+/// ATX heading (second alternative of `_h_re`): `(\#{1,6})[ \t]*(.+?)[ \t]{0,99}(?<!\\)\#*\n+`. `Ok(None)` = not a
+/// heading.
 fn atx_header(line: &str) -> Result<Option<(usize, &str)>, MarkdownError> {
     let k = line.bytes().take_while(|&b| b == b'#').count();
     if k == 0 {
         return Ok(None);
     }
     if k == line.len() {
-        // `#` saja tidak cocok; `##`.. cocok lewat backtracking dengan teks `#` (id `-1`).
+        // `#` alone does not match; `##`.. matches through backtracking with the text `#` (id `-1`).
         return if k == 1 {
             Ok(None)
         } else {
-            unsupported("judul tanpa teks")
+            unsupported("heading without text")
         };
     }
     let n = k.min(6);
     let rest = line[n..].trim_start_matches([' ', '\t']);
     let text = rest.trim_end_matches('#').trim_end_matches([' ', '\t']);
     if text.is_empty() {
-        return unsupported("judul tanpa teks");
+        return unsupported("heading without text");
     }
     if !text.is_ascii() {
-        return unsupported("judul non-ASCII (slug NFKD)");
+        return unsupported("non-ASCII heading (NFKD slug)");
     }
     Ok(Some((n, text)))
 }
 
-/// `_slugify(value)` (4398-4410) untuk teks ASCII: buang `[^\w\s-]`, `strip`, `lower`, `[-\s]+` -> `-`.
+/// `_slugify(value)` (4398-4410) for ASCII text: remove `[^\w\s-]`, `strip`, `lower`, `[-\s]+` -> `-`.
 fn slugify_ascii(value: &str) -> String {
     let kept: String = value
         .chars()
@@ -352,17 +387,18 @@ fn slugify_ascii(value: &str) -> String {
     out
 }
 
-/// `_escape_table` (`markdown2.py` 153-154) dalam urutan sisipan `_encode_backslash_escapes`.
+/// `_escape_table` (`markdown2.py` 153-154) in the insertion order of `_encode_backslash_escapes`.
 const ESCAPABLE: &str = "\\`*_{}[]()>#+-.!";
 
-/// Placeholder escape ke-`i` di [`ESCAPABLE`]. Diawali dan diakhiri karakter kata seperti hash `md5-<hex>`
-/// upstream, jadi aturan flanking emphasis dan `_encode_amps_and_angles` di sekitarnya sama.
+/// Escape placeholder number `i` in [`ESCAPABLE`]. Starts and ends with a word character like upstream's hash
+/// `md5-<hex>`, so the emphasis flanking rules and `_encode_amps_and_angles` around it behave the same.
 fn escape_key(i: usize) -> String {
     format!("e\u{e002}{i}\u{e003}e")
 }
 
-/// `_escape_special_chars` -> `_encode_backslash_escapes` (2247-2250) untuk teks tanpa tag mentah: `\` diikuti
-/// karakter tabel escape menjadi placeholder yang dipulihkan `_unescape_special_chars`; `\` lain tetap (`C:\data`).
+/// `_escape_special_chars` -> `_encode_backslash_escapes` (2247-2250) for text without raw tags: `\` followed by a
+/// character of the escape table becomes a placeholder that `_unescape_special_chars` restores; another `\` stays
+/// (`C:\data`).
 fn backslash_escapes(text: &str) -> String {
     if !text.contains('\\') {
         return text.to_owned();
@@ -386,37 +422,49 @@ fn backslash_escapes(text: &str) -> String {
     out
 }
 
-/// `_outdent` (`^(\t|[ ]{1,4})`) untuk satu baris blok kode.
+/// `_outdent` (`^(\t|[ ]{1,4})`) for one line of a code block.
 fn outdent(line: &str) -> &str {
     let n = indent(line).min(4);
     &line[n..]
 }
 
-/// Blok hasil `_run_block_gamut`.
+/// Block produced by `_run_block_gamut`.
 #[derive(Debug)]
 enum Block<'a> {
     Header(usize, &'a str),
     Hr,
-    /// Baris blok kode apa adanya (berindentasi atau kosong), baris tak kosong pertama dan terakhir.
+    /// Lines of a code block as is (indented or empty), with the first and last line not empty.
     Code(Vec<&'a str>),
-    /// Baris butir dan apakah `eols` butir itu dua baris baru (`_list_item_re` grup 5).
+    /// The line of an item and whether the `eols` of that item are two newlines (`_list_item_re` group 5).
     List(ListKind, Vec<(&'a str, bool)>),
     Para(Vec<&'a str>),
 }
 
-/// Satu konversi (`Markdown.reset`: tabel kode dan penghitung id judul per panggilan).
-#[derive(Default)]
+/// One conversion (`Markdown.reset`: table of code and counter of heading ids per call).
 struct Converter {
+    /// What is left of the work allowance ([`crate::limits::MARKDOWN_WORK`]).
+    left: Cell<usize>,
     code: Vec<String>,
     header_ids: HashMap<String, usize>,
-    /// URL `_protect_url` (sudah `_html_escape_url`), dipulihkan `_unescape_special_chars`.
+    /// URLs of `_protect_url` (already through `_html_escape_url`), restored by `_unescape_special_chars`.
     urls: Vec<String>,
-    /// Alt gambar `_hash_span`, dipulihkan `_unhash_html_spans` sesudah `_unescape_special_chars`.
+    /// Image alts of `_hash_span`, restored by `_unhash_html_spans` after `_unescape_special_chars`.
     spans: Vec<String>,
 }
 
 impl Converter {
-    /// Placeholder `_hash_text` untuk isi code span ke-`n`.
+    /// `work`: work allowance for emphasis and links ([`emphasis::spend`]).
+    fn new(work: usize) -> Self {
+        Self {
+            left: Cell::new(work),
+            code: Vec::new(),
+            header_ids: HashMap::new(),
+            urls: Vec::new(),
+            spans: Vec::new(),
+        }
+    }
+
+    /// Placeholder of `_hash_text` for the content of code span number `n`.
     fn code_key(n: usize) -> String {
         format!("\u{e000}{n}\u{e001}")
     }
@@ -432,14 +480,14 @@ impl Converter {
         id
     }
 
-    /// `_do_code_spans` (1995-2018) untuk backtick tunggal berpasangan: isi di-`strip(" \t")`, `_encode_code`, lalu
-    /// di-hash sampai `_unescape_special_chars`.
+    /// `_do_code_spans` (1995-2018) for paired single backticks: the content goes through `strip(" \t")`,
+    /// `_encode_code`, and is then hashed until `_unescape_special_chars`.
     fn code_spans(&mut self, text: &str) -> Result<String, MarkdownError> {
         if !text.contains('`') {
             return Ok(text.to_owned());
         }
         if text.contains("``") || text.matches('`').count() % 2 == 1 {
-            return unsupported("code span bertanda ganda atau tidak berpasangan");
+            return unsupported("code span with double markers or unpaired");
         }
         let mut out = String::new();
         let mut parts = text.split('`');
@@ -461,19 +509,21 @@ impl Converter {
         Ok(out)
     }
 
-    /// `_run_span_gamut` (1251-1274) untuk subset: code span, escape backslash, tautan dan gambar inline
-    /// (`_do_links`, [`links`]), `_encode_amps_and_angles`, emphasis, hard break.
+    /// `_run_span_gamut` (1251-1274) for the subset: code spans, backslash escapes, inline links and images
+    /// (`_do_links`, [`links`]), `_encode_amps_and_angles`, emphasis, hard breaks.
     fn span_gamut(&mut self, text: &str) -> Result<String, MarkdownError> {
         let text = self.code_spans(text)?;
         let text = backslash_escapes(&text);
         let text = self.links(&text)?;
         let text = encode_amps(&text);
-        let text = emphasis::italics_and_bold(&text);
+        let Some(text) = emphasis::italics_and_bold(&text, &self.left) else {
+            return too_complex();
+        };
         Ok(hard_breaks(&text))
     }
 
-    /// `_list_sub` + `_process_list_items` + `_list_item_sub` (1703-1850): butir rapat lewat span gamut, butir longgar
-    /// (`"\n\n" in item` atau butir sebelumnya diakhiri dua baris baru) lewat `_run_block_gamut` = satu paragraf.
+    /// `_list_sub` + `_process_list_items` + `_list_item_sub` (1703-1850): tight items through the span gamut, loose
+    /// items (`"\n\n" in item` or the previous item ended in two newlines) through `_run_block_gamut` = one paragraph.
     fn list(&mut self, kind: ListKind, items: &[(&str, bool)]) -> Result<String, MarkdownError> {
         let tag = match kind {
             ListKind::Ul => "ul",
@@ -490,14 +540,14 @@ impl Converter {
         let mut last_two_eols = false;
         for (line, two_eols) in items {
             let Some((_, _, item)) = list_item(line) else {
-                return unsupported("baris daftar");
+                return unsupported("list line");
             };
             let loose = *two_eols || last_two_eols;
             last_two_eols = *two_eols;
             out.push_str("<li>");
             if loose {
                 if item.starts_with('#') {
-                    return unsupported("judul di butir daftar longgar");
+                    return unsupported("heading in a loose list item");
                 }
                 let html = self.span_gamut(item)?;
                 out.push_str("<p>");
@@ -553,39 +603,64 @@ impl Converter {
         if out.is_empty() {
             out.push("<p></p>".to_owned());
         }
-        let mut html = out.join("\n\n");
-        // `_unescape_special_chars`: URL `_protect_url` (nilainya bisa memuat escape), karakter ber-escape, dan isi
-        // code span kembali; lalu `_unhash_html_spans`: alt gambar.
-        for (i, u) in self.urls.iter().enumerate() {
-            html = html.replace(&links::url_key(i), u);
-        }
-        if html.contains('\u{e002}') {
-            for (i, c) in ESCAPABLE.chars().enumerate() {
-                html = html.replace(&escape_key(i), c.encode_utf8(&mut [0; 4]));
-            }
-        }
-        for (i, c) in self.code.iter().enumerate() {
-            html = html.replace(&Self::code_key(i), c);
-        }
-        for (i, a) in self.spans.iter().enumerate() {
-            html = html.replace(&links::span_key(i), a);
-        }
+        let mut html = String::new();
+        self.restore(&out.join("\n\n"), &mut html);
         html.push('\n');
         Ok(html)
     }
+
+    /// `_unescape_special_chars`: the URLs of `_protect_url` (whose value may contain escapes), escaped characters, and
+    /// the content of code spans come back; then `_unhash_html_spans`: image alts. Upstream replaces the placeholders
+    /// one by one in the whole text; here one pass, because the content of code spans and alts never contains
+    /// placeholders. A placeholder that emphasis has cut is no longer recognised and stays behind, like upstream's
+    /// hash.
+    fn restore(&self, text: &str, out: &mut String) {
+        let mut rest = text;
+        while let Some(at) = rest.find(|c| ('\u{e000}'..='\u{e007}').contains(&c)) {
+            let end = match placeholder(rest, at) {
+                Some((range, kind, n)) if self.has(kind, n) => {
+                    out.push_str(&rest[..range.start]);
+                    match kind {
+                        '\u{e000}' => out.push_str(&self.code[n]),
+                        '\u{e002}' => out.extend(ESCAPABLE.chars().nth(n)),
+                        '\u{e004}' => self.restore(&self.urls[n], out),
+                        _ => out.push_str(&self.spans[n]),
+                    }
+                    range.end
+                }
+                _ => {
+                    let end = at + rest[at..].chars().next().map_or(1, char::len_utf8);
+                    out.push_str(&rest[..end]);
+                    end
+                }
+            };
+            rest = &rest[end..];
+        }
+        out.push_str(rest);
+    }
+
+    /// Whether placeholder number `n` of kind `kind` was ever created.
+    fn has(&self, kind: char, n: usize) -> bool {
+        n < match kind {
+            '\u{e000}' => self.code.len(),
+            '\u{e002}' => ESCAPABLE.len(),
+            '\u{e004}' => self.urls.len(),
+            _ => self.spans.len(),
+        }
+    }
 }
 
-/// Potongan baris tak kosong yang sedang dikumpulkan: daftar (baris pertama butir daftar di awal blok) atau
-/// paragraf.
+/// The piece of non-empty lines being collected: a list (its first line is a list item at the start of a block) or a
+/// paragraph.
 #[derive(Default)]
 struct Chunk<'a> {
     lines: Vec<&'a str>,
     list: bool,
 }
 
-/// Tutup potongan. Daftar sejenis yang hanya dipisah baris kosong dari daftar sebelumnya melanjutkannya sebagai
-/// daftar longgar (`whole_list` alternatif `\n{2,}(?=\S)(?![ \t]*penanda[ \t]+)` hanya berhenti di baris yang bukan
-/// penanda sejenis).
+/// Close the piece. A list of the same kind that only empty lines separate from the previous list continues it as a
+/// loose list (the `whole_list` alternative `\n{2,}(?=\S)(?![ \t]*marker[ \t]+)` only stops at a line that is not
+/// a marker of the same kind).
 fn flush<'a>(chunk: &mut Chunk<'a>, out: &mut Vec<Block<'a>>) -> Result<(), MarkdownError> {
     if chunk.lines.is_empty() {
         return Ok(());
@@ -601,16 +676,16 @@ fn flush<'a>(chunk: &mut Chunk<'a>, out: &mut Vec<Block<'a>>) -> Result<(), Mark
         match list_item(l) {
             Some((k, _, item)) if kind.is_none_or(|prev| prev == k) => {
                 if list_item(item).is_some() || is_rule_like(item) {
-                    return unsupported("butir daftar bertingkat");
+                    return unsupported("nested list item");
                 }
                 kind = Some(k);
                 items.push((l, false));
             }
-            _ => return unsupported("baris lanjutan daftar"),
+            _ => return unsupported("list continuation line"),
         }
     }
     let Some(kind) = kind else {
-        return unsupported("baris daftar");
+        return unsupported("list line");
     };
     if let Some(Block::List(prev, prev_items)) = out.last_mut()
         && *prev == kind
@@ -625,12 +700,12 @@ fn flush<'a>(chunk: &mut Chunk<'a>, out: &mut Vec<Block<'a>>) -> Result<(), Mark
     Ok(())
 }
 
-/// `_run_block_gamut` (1220-1248) atas subset, baris demi baris menurut urutan pass upstream: judul (setext lalu
-/// ATX), hr, daftar (hanya di awal teks atau sesudah baris kosong/judul/hr, `(?:(?<=\n\n)|\A\n?)`), blok kode
-/// (`(?:\n\n|\A\n?)` lalu baris berindentasi 4 spasi; baris berindentasi di tengah paragraf tetap paragraf), lalu
-/// paragraf.
+/// `_run_block_gamut` (1220-1248) over the subset, line by line in the order of the upstream passes: headings (setext
+/// and then ATX), hr, lists (only at the start of the text or after an empty line/heading/hr, `(?:(?<=\n\n)|\A\n?)`),
+/// code blocks (`(?:\n\n|\A\n?)` and then lines indented by 4 spaces; an indented line in the middle of a paragraph
+/// stays part of it), then paragraphs.
 fn blocks(text: &str) -> Result<Vec<Block<'_>>, MarkdownError> {
-    // `_ws_only_line_re`: baris spasi/tab saja dikosongkan.
+    // `_ws_only_line_re`: lines with only spaces/tabs are emptied.
     let lines: Vec<&str> = text
         .split('\n')
         .map(|l| {
@@ -643,10 +718,10 @@ fn blocks(text: &str) -> Result<Vec<Block<'_>>, MarkdownError> {
         .collect();
     let mut out: Vec<Block<'_>> = Vec::new();
     let mut chunk = Chunk::default();
-    // Posisi sesudah awal teks, baris kosong, judul, atau hr (keluaran upstream diakhiri `\n\n`): daftar dan blok
-    // kode boleh mulai. Salah hanya tepat sesudah blok kode yang ditutup baris tak berindentasi.
+    // Position after the start of the text, an empty line, a heading, or an hr (upstream output ends in `\n\n`): lists
+    // and code blocks may start. False only right after a code block that an unindented line closed.
     let mut fresh = true;
-    // Daftar yang baru ditutup baris kosong: baris berindentasi berikutnya lanjutan butirnya (`(?=\S)`).
+    // A list just closed by an empty line: an indented line after it continues its item (`(?=\S)`).
     let mut list_open = false;
     let mut i = 0;
     while i < lines.len() {
@@ -661,39 +736,39 @@ fn blocks(text: &str) -> Result<Vec<Block<'_>>, MarkdownError> {
             continue;
         }
         if line.contains(LONG_SPACES) {
-            return unsupported("spasi beruntun");
+            return unsupported("consecutive spaces");
         }
         let lead = indent(line);
         let body = &line[lead..];
         if starts_with_unicode_digit(body) {
-            return unsupported("digit non-ASCII di awal baris");
+            return unsupported("non-ASCII digit at the start of a line");
         }
         if bare_list_marker(body) {
-            return unsupported("penanda daftar tanpa teks");
+            return unsupported("list marker without text");
         }
         if list_open && lead > 0 {
-            return unsupported("lanjutan butir daftar sesudah baris kosong");
+            return unsupported("list item continuation after an empty line");
         }
         list_open = false;
         if chunk.lines.is_empty() && fresh && lead >= 4 {
-            // `_do_code_blocks`: baris berindentasi dan baris kosong di antaranya.
+            // `_do_code_blocks`: indented lines and the empty lines between them.
             let mut last = i;
             let mut j = i;
             while j < lines.len() && (lines[j].is_empty() || indent(lines[j]) >= 4) {
                 if !lines[j].is_empty() {
                     if lines[j].contains(LONG_SPACES) {
-                        return unsupported("spasi beruntun");
+                        return unsupported("consecutive spaces");
                     }
                     last = j;
                 }
                 j += 1;
             }
-            // Baris kode tepat sebelum garis bawah setext menjadi teks judul (`_do_headers` lebih dulu).
+            // A code line right before a setext underline becomes heading text (`_do_headers` comes first).
             if lines
                 .get(last + 1)
                 .is_some_and(|l| setext_level(l).is_some())
             {
-                return unsupported("judul setext berindentasi");
+                return unsupported("indented setext heading");
             }
             out.push(Block::Code(lines[i..=last].to_vec()));
             fresh = false;
@@ -702,7 +777,7 @@ fn blocks(text: &str) -> Result<Vec<Block<'_>>, MarkdownError> {
         }
         if let Some(level) = lines.get(i + 1).and_then(|l| setext_level(l)) {
             if lines[i + 1].trim_end_matches([' ', '\t']) == "-" {
-                return unsupported("garis bawah setext satu tanda");
+                return unsupported("setext underline with a single marker");
             }
             if chunk.list
                 || lead > 0
@@ -710,10 +785,10 @@ fn blocks(text: &str) -> Result<Vec<Block<'_>>, MarkdownError> {
                 || is_rule_like(line)
                 || list_item(line).is_some()
             {
-                return unsupported("judul setext di luar subset");
+                return unsupported("setext heading outside the subset");
             }
             if !line.is_ascii() {
-                return unsupported("judul non-ASCII (slug NFKD)");
+                return unsupported("non-ASCII heading (NFKD slug)");
             }
             flush(&mut chunk, &mut out)?;
             out.push(Block::Header(level, line));
@@ -729,13 +804,13 @@ fn blocks(text: &str) -> Result<Vec<Block<'_>>, MarkdownError> {
             continue;
         }
         if is_rule_like(body) {
-            return unsupported("hr atau setext");
+            return unsupported("hr or setext");
         }
         if lead == 0
             && let Some((n, t)) = atx_header(line)?
         {
             if chunk.list {
-                return unsupported("judul sesudah butir daftar");
+                return unsupported("heading after a list item");
             }
             flush(&mut chunk, &mut out)?;
             out.push(Block::Header(n, t));
@@ -746,14 +821,14 @@ fn blocks(text: &str) -> Result<Vec<Block<'_>>, MarkdownError> {
         let item = lead <= 3 && list_item(body).is_some();
         if chunk.lines.is_empty() {
             if item && lead > 0 {
-                return unsupported("daftar berindentasi");
+                return unsupported("indented list");
             }
             if item && !fresh {
-                return unsupported("butir daftar sesudah blok kode");
+                return unsupported("list item after a code block");
             }
             chunk.list = item;
         } else if chunk.list && (lead > 0 || !item) {
-            return unsupported("baris lanjutan daftar");
+            return unsupported("list continuation line");
         }
         chunk.lines.push(line);
         i += 1;
@@ -762,10 +837,10 @@ fn blocks(text: &str) -> Result<Vec<Block<'_>>, MarkdownError> {
     Ok(out)
 }
 
-/// `_encode_amps_and_angles` (2212-2226) untuk teks tanpa `<`/`>` mentah: `&` yang tidak diikuti
-/// `#?[xX]?(?:[0-9a-fA-F]+|\w+);` menjadi `&amp;` (`_AMPERSAND_RE`), lalu `_ESCAPED_AMPERSAND_RE`
-/// `(?:\\)*\&(badan)` menjadi `&amp;badan`. Sesudah langkah pertama setiap `&` diikuti badan entitas, dan pasangan
-/// `\\` sudah menjadi placeholder escape, jadi langkah kedua = setiap `\&` menjadi `&amp;`.
+/// `_encode_amps_and_angles` (2212-2226) for text without a raw `<`/`>`: an `&` not followed by
+/// `#?[xX]?(?:[0-9a-fA-F]+|\w+);` becomes `&amp;` (`_AMPERSAND_RE`), then `_ESCAPED_AMPERSAND_RE`
+/// `(?:\\)*\&(body)` becomes `&amp;body`. After the first step every `&` is followed by an entity body, and pairs of
+/// `\\` are already escape placeholders, so the second step = every `\&` becomes `&amp;`.
 fn encode_amps(text: &str) -> String {
     let out = encode_naked_amps(text);
     if out.contains("\\&") {
@@ -830,9 +905,24 @@ fn hard_breaks(text: &str) -> String {
     out
 }
 
-/// `frappe/utils/data.py:md_to_html(text)` untuk subset Karat (lihat dokumentasi modul).
+/// Yield the tokio worker to other tasks between the conversions of many texts.
+pub async fn give_way() {
+    tokio::task::yield_now().await;
+}
+
+/// `frappe/utils/data.py:md_to_html(text)` for Karat's subset (see the module documentation). Heavy ones are started
+/// over outside the tokio workers, taking turns together with the large sanitises (DEV-82).
 pub fn md_to_html(text: &str) -> Result<String, MarkdownError> {
-    Converter::default().convert(text)
+    if text.len() <= PLAIN_MARKDOWN_BYTES {
+        let mut direct = Converter::new(PLAIN_MARKDOWN_WORK);
+        let html = direct.convert(text);
+        // What is left of the allowance does not affect the result.
+        if direct.left.get() > 0 {
+            return html;
+        }
+    }
+    let weight = MARKDOWN_NODES + text.len() / BYTES_PER_NODE;
+    in_turn(weight, || Converter::new(MARKDOWN_WORK).convert(text))?
 }
 
 #[cfg(test)]
@@ -840,7 +930,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn kasus_riset_timeline() {
+    fn timeline_research_cases() {
         let ok = |t: &str| md_to_html(t).unwrap();
         assert_eq!(ok("halo"), "<p>halo</p>\n");
         assert_eq!(ok("a\n\nb"), "<p>a</p>\n\n<p>b</p>\n");
@@ -864,7 +954,7 @@ mod tests {
     }
 
     #[test]
-    fn teks_polos_g3fixu() {
+    fn plain_text_g3fixu() {
         let ok = |t: &str| md_to_html(t).unwrap();
         assert_eq!(ok("[1]"), "<p>[1]</p>\n");
         assert_eq!(ok("a [b] c [ ]"), "<p>a [b] c [ ]</p>\n");
@@ -884,9 +974,9 @@ mod tests {
         );
     }
 
-    /// K-M5-63 (a): tautan dan gambar inline markdown2 2.5.5 (nilai harapan dari image oracle, `md_to_html`).
+    /// K-M5-63 (a): inline links and images of markdown2 2.5.5 (expected values from the oracle image, `md_to_html`).
     #[test]
-    fn tautan_dan_gambar_inline() {
+    fn inline_links_and_images() {
         for (t, want) in [
             (
                 "[a](u \"t\" x)",
@@ -915,7 +1005,7 @@ mod tests {
         ] {
             assert_eq!(md_to_html(t).unwrap(), want, "{t:?}");
         }
-        // Isi tersimpan skenario `read/timeline/docinfo_comments` lewat `frappe.utils.markdown` (docinfo).
+        // The stored content of scenario `read/timeline/docinfo_comments` through `frappe.utils.markdown` (docinfo).
         for (stored, want) in [
             (
                 "Lihat [dokumen *penting*](http://a.b/c?d=1&amp;e=2 \"Judul &amp; catatan\") dan [rujukan][x] \
@@ -935,8 +1025,52 @@ mod tests {
         }
     }
 
+    /// The cost of one conversion is limited (DEV-82): many valid links stay linear, and one that re-reads more of its
+    /// text than `MARKDOWN_WORK` is rejected before it is worked through to the end.
     #[test]
-    fn di_luar_subset() {
+    fn cost_is_limited() {
+        let started = std::time::Instant::now();
+        let html = md_to_html(&"[a](b) ![c](d) `e` ".repeat(50_000)).unwrap();
+        assert_eq!(html.matches("<a href=\"b\">a</a>").count(), 50_000);
+        assert_eq!(html.matches("<code>e</code>").count(), 50_000);
+        let window = |n: usize| md_to_html(&"[".repeat(n));
+        let title = |n: usize| md_to_html(&format!("[a](b{})", " \"x".repeat(n)));
+        let nested =
+            |n: usize| md_to_html(&format!("{}abcdefg{}", "*a ".repeat(n), " a*".repeat(n)));
+        assert!(window(3_000).is_ok() && title(1_500).is_ok() && nested(50).is_ok());
+        let refused = too_complex::<()>().unwrap_err();
+        for html in [window(10_000), title(20_000), nested(5_000)] {
+            assert_eq!(html.unwrap_err().to_string(), refused.to_string());
+        }
+        let took = started.elapsed();
+        assert!(took < std::time::Duration::from_secs(20), "{took:?}");
+    }
+
+    /// The result equals one conversion with the full allowance, whether it finished directly or was started over
+    /// because it was heavy or long.
+    #[test]
+    fn repeated_conversion_is_identical() {
+        let nested = |n: usize| format!("{}abcdefg{}", "*a ".repeat(n), " a*".repeat(n));
+        let work = |text: &str| {
+            let mut whole = Converter::new(MARKDOWN_WORK);
+            let html = whole.convert(text).unwrap();
+            (html, MARKDOWN_WORK - whole.left.get())
+        };
+        for (text, heavy) in [
+            ("*a* _b_ [c](d) `e`".to_owned(), false),
+            (nested(5), false),
+            ("[".repeat(3_000), true),
+            (format!("[a](b{})", " \"x".repeat(1_500)), true),
+            ("kata ".repeat(PLAIN_MARKDOWN_BYTES / 4), false),
+        ] {
+            let (html, work) = work(&text);
+            assert_eq!(work > PLAIN_MARKDOWN_WORK, heavy, "{work}");
+            assert_eq!(md_to_html(&text).unwrap(), html);
+        }
+    }
+
+    #[test]
+    fn outside_subset() {
         for t in [
             "<p>x</p>",
             "> kutip",
@@ -970,7 +1104,7 @@ mod tests {
     }
 
     #[test]
-    fn is_html_dan_penanda() {
+    fn is_html_and_marker() {
         assert!(is_html("<p>x</p>"));
         assert!(is_html("a <!-- markdown --> b"));
         assert!(!is_html("a <> b"));

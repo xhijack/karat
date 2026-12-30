@@ -1,4 +1,4 @@
-//! `frappe/desk/search.py:validate_ignore_user_permissions` dan `can_fill_form`, plus
+//! `frappe/desk/search.py:validate_ignore_user_permissions` and `can_fill_form`, plus
 //! `frappe/desk/form/linked_with.py:get_parent_doctypes` (FR-DESK-5, S8 W1).
 
 use karat_core::{Ctx, ExcType, FrappeResult, MetaRow, MsgPrint};
@@ -21,7 +21,7 @@ fn throw(ctx: &mut Ctx, message: String) -> karat_core::FrappeError {
     )
 }
 
-/// `can_search(*fields)`: field read-only atau hidden tidak punya kotak pencarian.
+/// `can_search(*fields)`: a read-only or hidden field has no search box.
 fn can_search(fields: &[&MetaRow]) -> bool {
     !fields
         .iter()
@@ -43,8 +43,8 @@ pub(super) async fn doctype_exists(ctx: &mut Ctx, name: &str) -> FrappeResult<bo
     Ok(!rows.is_empty())
 }
 
-/// `get_parent_doctypes([child])[child]`: DocType yang menanam `child` di field Table/Table MultiSelect (DocField
-/// lalu Custom Field).
+/// `get_parent_doctypes([child])[child]`: the DocTypes that embed `child` in a Table/Table MultiSelect field
+/// (DocField, then Custom Field).
 pub async fn get_parent_doctypes(ctx: &mut Ctx, child: &str) -> FrappeResult<Vec<String>> {
     let filters = json!([
         ["fieldtype", "in", TABLE_FIELDS],
@@ -69,7 +69,7 @@ pub async fn get_parent_doctypes(ctx: &mut Ctx, child: &str) -> FrappeResult<Vec
     Ok(parents)
 }
 
-/// `can_fill_form(doctype)`: user boleh `create`/`write` DocType itu, atau (child table) salah satu induknya.
+/// `can_fill_form(doctype)`: the user may `create`/`write` the DocType itself, or (child table) one of its parents.
 pub async fn can_fill_form(ctx: &mut Ctx, doctype: &str) -> FrappeResult<bool> {
     let forms = if karat_meta::is_table(ctx, doctype).await? {
         get_parent_doctypes(ctx, doctype).await?
@@ -86,8 +86,8 @@ pub async fn can_fill_form(ctx: &mut Ctx, doctype: &str) -> FrappeResult<bool> {
     Ok(false)
 }
 
-/// `validate_ignore_user_permissions(form_doctype, link_fieldname, link_doctype)`: apakah pencarian boleh
-/// mengabaikan User Permission; melempar bila field tidak mengizinkannya.
+/// `validate_ignore_user_permissions(form_doctype, link_fieldname, link_doctype)`: whether the search may
+/// ignore User Permissions; raises if the field does not allow it.
 pub async fn validate_ignore_user_permissions(
     ctx: &mut Ctx,
     form_doctype: &str,
@@ -122,7 +122,7 @@ pub async fn validate_ignore_user_permissions(
             if can_search(&[table_field, child_field]) {
                 return Ok(true);
             }
-            // Cari terus: field induk bernama sama mungkin masih mengizinkan.
+            // Keep looking: a parent field with the same name may still allow it.
             locked_child_field = true;
             continue;
         }
@@ -150,7 +150,7 @@ pub async fn validate_ignore_user_permissions(
     }
 
     let Some(link_field) = link_field else {
-        // Bulk edit menamai field nilainya "value", bukan nama field yang diisi.
+        // Bulk edit names its value field "value", not the name of the field being filled.
         if meta.fields.iter().any(|f| {
             f.fieldtype() == "Link"
                 && f.options() == Some(link_doctype)
@@ -206,7 +206,7 @@ pub async fn validate_ignore_user_permissions(
     }
 
     match link_field.fieldtype() {
-        // Dynamic Link: cek DocType dilewati.
+        // Dynamic Link: the DocType check is skipped.
         "Dynamic Link" => return Ok(true),
         "Link" => found_doctype = link_field.options().map(str::to_owned),
         _ => {}

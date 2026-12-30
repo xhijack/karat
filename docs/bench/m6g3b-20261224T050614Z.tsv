@@ -1,0 +1,23 @@
+# stamp: m6g3b-20261224T050614Z
+# git_rev: 78b0c0114b373c4edd40e41e8cd413ae11a9ad58
+# binary_rev: 
+# binary_sha256: c492ceb7ee24c83bb15295b91feaca2147b185de90f82372c9b5d593004f2dc4
+# topology: a (DB FRAPPE_DB_HOST=10.0.2.2 FRAPPE_DB_PORT=3306, Redis 127.0.0.1:6320 docker-proxy)
+# polite: 0
+# rounds: 3
+# duration: 10s
+# pool: 8
+point	c	side	n_runs	rps_median	rps_min	rps_max	ratio_k_o	p50_ms_median	p99_ms_median	p99_ms_of_median_run	p99_ratio_k_o	app_cpu_ms	mariadbd_cpu_ms	stack_cpu_ms	req_per_cpu_s	non2xx	errors	load1_median
+T6	8	oracle	3	252.97	244.02	260.87	1.33	31.20	71.96	71.96	0.46	6.27	1.26	8.14	122.86	0	0	2.32
+T6	8	karat	3	337.45	334.79	361.57	1.33	23.77	32.97	32.97	0.46	3.16	2.23	6.49	154.05	0	0	2.34
+
+# memori	point	proc	pid	vmrss_kb	vmhwm_kb	rssanon_kb	vmswap_kb	cpu_ms	window_s	note	lt_150mb
+mem	M1	karat	2792265	29004	29004	4668	0			baru start + ping	
+mem	M1	gunicorn	25621	2544	96136	832	70928			sebelum titik	
+mem	M1	gunicorn	26009	229844	493640	214076	232748			sebelum titik	
+mem	M1	gunicorn	26014	288540	531072	272892	139892			sebelum titik	
+mem	M2	karat	2792265	44856	44856	14976	0			sesudah semua titik	
+mem	M2	gunicorn	25621	2544	96136	832	70928			sesudah semua titik	
+mem	M2	gunicorn	26009	230064	493640	214296	232528			sesudah semua titik	
+mem	M2	gunicorn	26014	288680	531072	273032	139752			sesudah semua titik	
+mem	idle	karat	2792265	44796	44796	14916	0			sesudah titik dan diam 60 dtk (definisi idle M4-D15 tanpa E2E)	ya

@@ -1,37 +1,38 @@
-//! Nama kolom hasil untuk ekspresi SELECT tanpa alias (FR-DB-2, docs/m2/query.md 2.7 dan 7.3).
+//! Result column names of SELECT expressions without an alias (FR-DB-2, docs/m2/query.md 2.7 and 7.3).
 //!
-//! Upstream tidak memberi alias pada fungsi/operator tanpa `as`; MariaDB menamai kolom dengan teks ekspresi
-//! persis seperti dikirim. Teks itu adalah hasil `pypika.terms.Term.get_sql(quote_char="`", with_namespace=..)`
-//! dengan nilai str sebagai parameter (`frappe/query_builder/terms.py:ParameterizedValueWrapper`), lalu
-//! `database/database.py:Database.sql` mengganti `ifnull(` menjadi `coalesce(` (`IFNULL_PATTERN`) dan
-//! mysqlclient menyisipkan nilai (`cursor.mogrify`: `'it\'s'`). Karat memakai prepared statement, jadi teks itu
-//! dibangun ulang di sini dan dipasang sebagai alias eksplisit:
+//! Upstream gives no alias to a function/operator without `as`; MariaDB names the column after the expression text
+//! exactly as it was sent. That text is the result of `pypika.terms.Term.get_sql(quote_char="`", with_namespace=..)`
+//! with str values as parameters (`frappe/query_builder/terms.py:ParameterizedValueWrapper`), then
+//! `database/database.py:Database.sql` replaces `ifnull(` with `coalesce(` (`IFNULL_PATTERN`) and
+//! mysqlclient inserts the values (`cursor.mogrify`: `'it\'s'`). Karat uses prepared statements, so the text is
+//! rebuilt here and set as an explicit alias:
 //!
-//! - fungsi `NAME(arg,arg)` tanpa spasi (`Function.get_function_sql`), `EXTRACT(<satuan> FROM <field>)`;
-//! - kolom `` `f` `` atau `` `tabX`.`f` `` bila query punya namespace (join/tabel asing) atau tabel ber-alias;
-//! - aritmetika dengan aturan kurung `ArithmeticExpression.left_needs_parens/right_needs_parens`;
-//! - angka `str(x)` Python, `true`/`false`, `null`;
-//! - MariaDB memotong nama otomatis ke 255 karakter (diamati di oracle MariaDB 11.8.9).
+//! - functions `NAME(arg,arg)` without spaces (`Function.get_function_sql`), `EXTRACT(<unit> FROM <field>)`;
+//! - columns `` `f` `` or `` `tabX`.`f` `` if the query has a namespace (join/foreign table) or the table is aliased;
+//! - arithmetic with the parenthesis rules of `ArithmeticExpression.left_needs_parens/right_needs_parens`;
+//! - numbers as `str(x)` Python, `true`/`false`, `null`;
+//! - MariaDB cuts automatic names to 255 characters (observed in the oracle's MariaDB 11.8.9).
 //!
-//! Gaya kedua ([`Style::py_str`]) meniru `str(term)` pypika (`quote_char='"'`, tanpa parameter): dipakai untuk
-//! alias posisional yang bukan str (`{"SUM": ["qty", "rate"]}` -> alias `"rate"`, diamati di oracle).
+//! The second style ([`Style::py_str`]) replicates `str(term)` pypika (`quote_char='"'`, no parameters): used for a
+//! positional alias that is not str (`{"SUM": ["qty", "rate"]}` -> alias `"rate"`, observed in the oracle).
 
 use super::ast::Term;
+use super::flat::{Bit, walk};
 
-/// Panjang maksimum nama kolom otomatis MariaDB untuk ekspresi tanpa alias.
+/// Maximum length of MariaDB's automatic column name for an expression without an alias.
 const MAX_AUTO_NAME: usize = 255;
 
-/// Gaya render teks ekspresi.
+/// Render style of the expression text.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Style {
     quote: char,
     ns: bool,
-    /// Teks SQL yang dikirim (nilai str dari mysqlclient); `false` = `str(term)` pypika.
+    /// The SQL text that is sent (str values from mysqlclient); `false` = pypika's `str(term)`.
     sent: bool,
 }
 
 impl Style {
-    /// Teks SQL yang dikirim upstream (`with_namespace` = query punya join/tabel asing).
+    /// The SQL text that upstream sends (`with_namespace` = the query has a join/foreign table).
     pub(crate) fn sql(ns: bool) -> Self {
         Self {
             quote: '`',
@@ -50,7 +51,7 @@ impl Style {
     }
 }
 
-/// `_mysql.escape_string` (koneksi utf8mb4) lalu kutip tunggal: `connection.literal(str)`.
+/// `_mysql.escape_string` (utf8mb4 connection), then single quotes: `connection.literal(str)`.
 pub(crate) fn mysql_literal(s: &str) -> String {
     let mut out = String::with_capacity(s.len() + 2);
     out.push('\'');
@@ -74,7 +75,7 @@ fn quoted(q: char, s: &str) -> String {
     format!("{q}{s}{q}")
 }
 
-/// Nilai bind sebagai teks (`ValueWrapper.get_value_sql`).
+/// Bind value as text (`ValueWrapper.get_value_sql`).
 fn value_text(v: &sea_query::Value, st: Style) -> String {
     use sea_query::Value as V;
     match v {
@@ -95,8 +96,17 @@ fn value_text(v: &sea_query::Value, st: Style) -> String {
     }
 }
 
-/// Teks ekspresi gaya pypika.
+/// Expression text in pypika style.
 pub(crate) fn render(t: &Term, st: Style) -> String {
+    let mut out = String::new();
+    walk(t, ",", |bit| match bit {
+        Bit::Text(s) => out.push_str(s),
+        Bit::Leaf(t) => out.push_str(&leaf_text(t, st)),
+    });
+    out
+}
+
+fn leaf_text(t: &Term, st: Style) -> String {
     let q = st.quote;
     match t {
         Term::Col(c) => match &c.table {
@@ -109,33 +119,13 @@ pub(crate) fn render(t: &Term, st: Style) -> String {
         Term::Star(_) => "*".to_owned(),
         Term::Val(v) => value_text(v, st),
         Term::Lit(text) => text.clone(),
-        Term::Func { name, args } => {
-            if let ("EXTRACT", [Term::Lit(unit), field]) = (*name, args.as_slice()) {
-                return format!("EXTRACT({unit} FROM {})", render(field, st));
-            }
-            let parts: Vec<String> = args.iter().map(|a| render(a, st)).collect();
-            format!("{name}({})", parts.join(","))
-        }
-        Term::Arith { op, l, r } => {
-            let left = render(l, st);
-            let right = render(r, st);
-            let left = if op.left_needs_parens(l.arith_op()) {
-                format!("({left})")
-            } else {
-                left
-            };
-            let right = if op.right_needs_parens(r.arith_op()) {
-                format!("({right})")
-            } else {
-                right
-            };
-            format!("{left}{}{right}", op.symbol())
-        }
+        // Taken apart by [`walk`].
+        Term::Func { .. } | Term::Arith { .. } => String::new(),
     }
 }
 
-/// `IFNULL_PATTERN.sub("coalesce(", query)` (`re.compile(r"ifnull\(", flags=re.IGNORECASE)`): berlaku pada
-/// seluruh teks SQL, termasuk alias yang tertulis di dalamnya.
+/// `IFNULL_PATTERN.sub("coalesce(", query)` (`re.compile(r"ifnull\(", flags=re.IGNORECASE)`): applies to the
+/// whole SQL text, including an alias written inside it.
 pub(crate) fn ifnull_to_coalesce(s: &str) -> String {
     const PAT: &[u8] = b"ifnull(";
     let bytes = s.as_bytes();
@@ -156,7 +146,7 @@ pub(crate) fn ifnull_to_coalesce(s: &str) -> String {
     out
 }
 
-/// Nama kolom hasil ekspresi tanpa alias: teks SQL terkirim, `coalesce(`, dipotong 255 karakter.
+/// Result column name of an expression without an alias: the SQL text as sent, `coalesce(`, cut to 255 characters.
 pub(crate) fn label(t: &Term, ns: bool) -> String {
     let text = ifnull_to_coalesce(&render(t, Style::sql(ns)));
     match text.char_indices().nth(MAX_AUTO_NAME) {
@@ -186,9 +176,9 @@ mod tests {
         }
     }
 
-    /// Tabel docs/m2/query.md 2.7 dan probe oracle 8 Des 2026.
+    /// The table of docs/m2/query.md 2.7 and the oracle probe of 8 Dec 2026.
     #[test]
-    fn label_seperti_oracle() {
+    fn labels_like_oracle() {
         assert_eq!(
             label(&func("COUNT", vec![Term::Star(None)]), false),
             "COUNT(*)"
@@ -239,7 +229,7 @@ mod tests {
     }
 
     #[test]
-    fn kurung_aritmetika_pypika() {
+    fn pypika_arithmetic_parentheses() {
         let one = || Term::Lit("1".into());
         let two = || Term::Lit("2".into());
         let cases = [
@@ -299,7 +289,7 @@ mod tests {
     }
 
     #[test]
-    fn str_pypika_dan_coalesce_dan_batas() {
+    fn pypika_str_and_coalesce_and_limits() {
         assert_eq!(
             render(&func("MAX", vec![col("rate")]), Style::py_str()),
             "MAX(\"rate\")"

@@ -1,38 +1,40 @@
-//! Kewajiban M5-D11 (d) (K-M5-24, plan bagian 3.2 S16) dan K-M5-35: jalur tulis kustomisasi di proses A menjadi
-//! pemanggil `karat_meta::cache::clear_doctype_cache` (C14), dan proses B (`AppState` kedua dengan registri `Sites`,
-//! epoch/L1, pool, dan bus pub/sub sendiri; registri komposisi `karat serve`) melihat meta baru tanpa restart:
+//! The obligation of M5-D11 (d) (K-M5-24, plan section 3.2 S16) and K-M5-35: the write paths of customization in
+//! process A become callers of `karat_meta::cache::clear_doctype_cache` (C14), and process B (a second `AppState` with
+//! its own `Sites` registry, epochs/L1, pool, and pub/sub bus; the composition registry of `karat serve`) sees the new
+//! meta without a restart:
 //!
 //! - **save_customization** (`customize_form.py:CustomizeForm.save_customization` -> `add_custom_field` -> Custom Field
 //!   `insert` -> `custom_field.py:CustomField.on_update` -> `frappe.clear_cache(doctype=dt)` +
-//!   `frappe.db.updatedb(dt)`; akhir `save_customization`: `frappe.clear_cache(doctype=self.doc_type)`);
-//! - **Property Setter** lewat REST: `property_setter.py:PropertySetter.on_update` (`frappe.clear_cache(doctype=
-//!   self.doc_type)`) dan `on_trash` (idem);
-//! - **Custom Field** lewat REST: `CustomField.on_update` dan `on_trash` (`frappe.clear_cache(doctype=self.dt)`);
-//! - **trim_table** (K-M5-35, G2B-3): `customize_form.py:CustomizeForm.trim_table` -> `model/meta.py:trim_table`
-//!   tidak memanggil `clear_cache`; Karat mengumumkan perubahan skema sesudah `DROP` sehingga L1 `table_columns` B
-//!   segar (upstream: `client_cache.delete_value("table_columns::tab<dt>")` lewat client tracking);
-//! - **updatedb gagal sebagian** (K-M5-35, G2B-3): Custom Field ber-fieldname 60 karakter dengan `search_index`: ADD
-//!   COLUMN ter-commit lalu ADD INDEX `<fieldname>_index` gagal 1059 (`database/schema.py:DBTable.alter`); Custom Field
-//!   sudah ter-commit lebih dulu oleh commit implisit DDL (`sql_ddl`), respons request galat, dan B tetap melihat
-//!   field dan kolom baru.
+//!   `frappe.db.updatedb(dt)`; the end of `save_customization`: `frappe.clear_cache(doctype=self.doc_type)`);
+//! - **Property Setter** through REST: `property_setter.py:PropertySetter.on_update` (`frappe.clear_cache(doctype=
+//!   self.doc_type)`) and `on_trash` (the same);
+//! - **Custom Field** through REST: `CustomField.on_update` and `on_trash` (`frappe.clear_cache(doctype=self.dt)`);
+//! - **trim_table** (K-M5-35, G2B-3): `customize_form.py:CustomizeForm.trim_table` -> `model/meta.py:trim_table` does
+//!   not call `clear_cache`; Karat announces the schema change after the `DROP` so that the L1 `table_columns` of B is
+//!   fresh (upstream: `client_cache.delete_value("table_columns::tab<dt>")` through client tracking);
+//! - **updatedb that fails partway** (K-M5-35, G2B-3): a Custom Field with a fieldname of 60 characters and
+//!   `search_index`: ADD COLUMN is committed, then ADD INDEX `<fieldname>_index` fails with 1059
+//!   (`database/schema.py:DBTable.alter`); the Custom Field was already committed by the implicit commit of the DDL
+//!   (`sql_ddl`), the response is an error, and B still sees the new field and column.
 //!
-//! B diamati lewat HTTP (`frappe.desk.form.load.getdoctype`, L1 form meta) dan lewat `karat_meta::schema::
-//! table_columns` di `Ctx` B (L1 skema). Latensi dicetak (informatif; otoritatif hanya di gerbang/CI, M5-D11 e).
+//! B is observed over HTTP (`frappe.desk.form.load.getdoctype`, the L1 form meta) and through
+//! `karat_meta::schema:: table_columns` in a `Ctx` of B (the L1 schema). Latencies are printed (informative; only
+//! authoritative at the gate/CI, M5-D11 e).
 //!
 //! ```text
 //! KARAT_DB=karat_x KARAT_SITES_DIR=var/sites-x scripts/karat-env.sh
 //! KARAT_TEST_SITES=$PWD/var/sites-x cargo test -p karat-http --test customize_two_appstate
 //! ```
 //!
-//! Tanpa `KARAT_TEST_SITES` uji ini dilewati. Penulis A: user fixture v5 `user_sysmgr@example.com` (System Manager,
-//! API key `ktsysmgrkey0001`), jadi semua jejak tulis (Custom Field, Property Setter, Permission Log, Version, Deleted
-//! Document, Comment `Deleted`) ber-`owner` user itu dan dibuang di awal dan akhir ([`cleanup`]); yang tersisa hanya
-//! `tabUser.last_active` user itu (diperbarui setiap request ber-token, seperti upstream). Uji ini melakukan DDL atas
-//! `tabKT Customize` (ADD/DROP kolom ber-awalan `custom_s16_` dan `s16two`), jadi hanya untuk DB pribadi tahap. Kunci
-//! Redis bersama yang disentuh (aturan A9): lewat `clear_doctype_cache` semua kunci site yang memuat `KT Customize`
-//! (`delete_keys("*{dt}*")`) dan `notifications::*`, serta antrean job `<db>|karat:jobs:*` (`delete_dynamic_links`
-//! dari `delete_doc`). Syarat serial A9 terpenuhi karena biner ini hanya berisi satu `#[tokio::test]` dan biner uji
-//! berjalan berurutan.
+//! Without `KARAT_TEST_SITES` this test is skipped. The writer in A: the v5 fixture user `user_sysmgr@example.com`
+//! (System Manager, API key `ktsysmgrkey0001`), so all write traces (Custom Field, Property Setter, Permission Log,
+//! Version, Deleted Document, `Deleted` Comment) have that user as `owner` and are removed at the start and the end
+//! ([`cleanup`]); all that remains is the `tabUser.last_active` of that user (updated by every request with a token, as
+//! upstream). This test runs DDL on `tabKT Customize` (ADD/DROP of columns with the prefixes `custom_s16_` and
+//! `s16two`), so it is only for a stage's private DB. The shared Redis keys that are touched (rule A9): through
+//! `clear_doctype_cache` all site keys that contain `KT Customize` (`delete_keys("*{dt}*")`) and `notifications::*`,
+//! and the job queue `<db>|karat:jobs:*` (`delete_dynamic_links` from `delete_doc`). The serial condition of A9 is met
+//! because this binary only contains one `#[tokio::test]` and test binaries run in order.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -52,17 +54,17 @@ const SYSMGR: &str = "user_sysmgr@example.com";
 const TOKEN: &str = "ktsysmgrkey0001:ktsysmgrsec0001";
 const GETDOCTYPE: &str = "/api/method/frappe.desk.form.load.getdoctype?doctype=KT%20Customize";
 const RUN_DOC_METHOD: &str = "/api/method/run_doc_method";
-/// Batas tunggu B (detik), sama dengan `perm_two_appstate.rs`.
+/// How long to wait for B (seconds), same as `perm_two_appstate.rs`.
 const WAIT_SECS: u64 = 10;
 
-/// Satu proses Karat uji.
+/// One Karat test process.
 struct Proc {
     state: AppState,
     router: axum::Router,
 }
 
-/// Proses dengan registri komposisi `karat serve` (`karat_cli::composed_registry`: antrean job terpasang, karena
-/// `delete_doc` meng-enqueue `delete_dynamic_links` sejak M5 S10).
+/// A process with the composition registry of `karat serve` (`karat_cli::composed_registry`: the job queue is
+/// installed, because `delete_doc` enqueues `delete_dynamic_links` since M5 S10).
 fn start(sites: &Path) -> Proc {
     let apps = sites
         .parent()
@@ -71,6 +73,7 @@ fn start(sites: &Path) -> Proc {
         site: None,
         sites: sites.to_owned(),
         apps: apps.clone(),
+        assets: PathBuf::from("var/assets"),
         verbose: false,
         force: false,
     };
@@ -80,7 +83,8 @@ fn start(sites: &Path) -> Proc {
             apps,
             assets: sites
                 .parent()
-                .map_or_else(|| "var/assets".into(), |v| v.join("assets")),
+                .map_or_else(|| PathBuf::from("var/assets"), |v| v.join("assets"))
+                .into(),
             db_max_connections: 4,
             ..AppConfig::default()
         },
@@ -125,7 +129,7 @@ async fn post_json(p: &Proc, path: &str, body: &Json) -> (u16, Json) {
     send(p, req).await
 }
 
-/// `run_doc_method` Customize Form (`docs` JSON di form, seperti `frappe.call` Desk).
+/// `run_doc_method` of Customize Form (`docs` JSON in the form, like Desk's `frappe.call`).
 async fn run_doc_method(p: &Proc, method: &str, docs: &Json) -> (u16, Json) {
     let body = format!(
         "method={}&docs={}",
@@ -160,7 +164,7 @@ fn urlencode(s: &str) -> String {
         .collect()
 }
 
-/// `Ctx` Administrator di proses `p`.
+/// Administrator `Ctx` in process `p`.
 async fn admin_ctx(p: &Proc) -> Ctx {
     let site = p.state.sites.get(SITE).await.unwrap();
     let ss = karat_db::singles::get_detached(&site, "System Settings")
@@ -176,7 +180,7 @@ async fn admin_ctx(p: &Proc) -> Ctx {
     ctx
 }
 
-/// Commit transaksi `ctx` lalu jalankan antrean after-commit yang siap seperti runner request.
+/// Commit the transaction of `ctx`, then run the after-commit queue that is ready, like the request runner.
 async fn commit(ctx: &mut Ctx) {
     ctx.db.commit_and_chain().await.unwrap();
     let make = |c: &Ctx, user: &str| karat_http::after_commit::job_ctx(c, user);
@@ -187,15 +191,15 @@ async fn exec(ctx: &mut Ctx, sql: &str, params: &[Value]) {
     karat_db::execute(&mut ctx.db, sql, params).await.unwrap();
 }
 
-/// Kolom uji yang masih ada di `tabKT Customize` (sisa run yang gagal di tengah).
+/// Test columns that still exist in `tabKT Customize` (left by a run that failed midway).
 fn is_test_column(c: &str) -> bool {
     c.starts_with("custom_s16_") || c.starts_with("s16two")
 }
 
-/// Buang jejak tulis `user_sysmgr` atas `KT Customize` dan kolom uji yang tersisa (DDL lewat `sql_ddl`), lalu
-/// `clear_doctype_cache` agar semua proses memuat ulang.
+/// Remove the write traces of `user_sysmgr` on `KT Customize` and the remaining test columns (DDL through `sql_ddl`),
+/// then `clear_doctype_cache` so that all processes reload.
 async fn cleanup(ctx: &mut Ctx) {
-    // Snapshot transaksi baru: baris yang diubah request A sesudah snapshot lama memberi 1020 bila ditulis.
+    // A new transaction snapshot: a row that request A changed after the old snapshot gives 1020 when it is written.
     ctx.db.rollback_and_chain().await.unwrap();
     let owner = [Value::from(SYSMGR)];
     for sql in [
@@ -251,7 +255,7 @@ fn label_of(body: &Json, fieldname: &str) -> Option<String> {
         .and_then(|f| f["label"].as_str().map(str::to_owned))
 }
 
-/// Tunggu sampai `getdoctype KT Customize` di B memenuhi `pred` (≤ [`WAIT_SECS`]); latensi dicetak.
+/// Wait until `getdoctype KT Customize` in B satisfies `pred` (≤ [`WAIT_SECS`]); the latency is printed.
 async fn meta_eventually(b: &Proc, what: &str, pred: impl Fn(&Json) -> bool) {
     let t0 = Instant::now();
     loop {
@@ -259,59 +263,59 @@ async fn meta_eventually(b: &Proc, what: &str, pred: impl Fn(&Json) -> bool) {
         assert_eq!(status, 200, "{what}: {body}");
         if pred(&body) {
             eprintln!(
-                "latensi meta A -> B ({what}): {} ms",
+                "meta latency A -> B ({what}): {} ms",
                 t0.elapsed().as_millis()
             );
             return;
         }
         assert!(
             t0.elapsed() < Duration::from_secs(WAIT_SECS),
-            "{what}: meta B tidak pernah segar dalam {WAIT_SECS} detik"
+            "{what}: meta on B never became fresh within {WAIT_SECS} seconds"
         );
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
 }
 
-/// L1 `table_columns(KT Customize)` B sedang terpakai: dua pembacaan berturut-turut memberi `Arc` yang sama (tanpa
-/// pengumuman, B tetap memakai daftar ini walau skema DB berubah).
+/// The L1 `table_columns(KT Customize)` of B is in use: two reads in a row give the same `Arc` (without an
+/// announcement, B keeps using this list although the DB schema changes).
 async fn assert_columns_cached(bctx: &mut Ctx, what: &str) {
     let first = karat_meta::schema::table_columns(bctx, DT).await.unwrap();
     let second = karat_meta::schema::table_columns(bctx, DT).await.unwrap();
     assert!(
         Arc::ptr_eq(&first, &second),
-        "{what}: L1 table_columns B tidak terpakai"
+        "{what}: L1 table_columns on B is not used"
     );
 }
 
-/// Tunggu sampai L1 `table_columns(KT Customize)` B memenuhi `pred` (≤ [`WAIT_SECS`]); latensi dicetak.
+/// Wait until the L1 `table_columns(KT Customize)` of B satisfies `pred` (≤ [`WAIT_SECS`]); the latency is printed.
 async fn columns_eventually(bctx: &mut Ctx, what: &str, pred: impl Fn(&[String]) -> bool) {
     let t0 = Instant::now();
     loop {
         let cols = karat_meta::schema::table_columns(bctx, DT).await.unwrap();
         if pred(&cols) {
             eprintln!(
-                "latensi table_columns A -> B ({what}): {} ms",
+                "table_columns latency A -> B ({what}): {} ms",
                 t0.elapsed().as_millis()
             );
             return;
         }
         assert!(
             t0.elapsed() < Duration::from_secs(WAIT_SECS),
-            "{what}: table_columns B tidak pernah segar dalam {WAIT_SECS} detik (terakhir {cols:?})"
+            "{what}: table_columns on B never became fresh within {WAIT_SECS} seconds (last {cols:?})"
         );
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
 }
 
-/// Dokumen Customize Form minimal untuk method yang hanya membaca `doc_type` (`fetch_to_customize`, `trim_table`).
+/// A minimal Customize Form document for methods that only read `doc_type` (`fetch_to_customize`, `trim_table`).
 fn stub_docs() -> Json {
     json!({"name": "Customize Form", "doctype": "Customize Form", "__unsaved": 1, "doc_type": DT})
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn customize_lintas_proses() {
+async fn customize_across_processes() {
     let Some(sites) = std::env::var("KARAT_TEST_SITES").ok().map(PathBuf::from) else {
-        eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+        eprintln!("KARAT_TEST_SITES is not set, skipped");
         return;
     };
     let tag = karat_core::random::generate_hash(6).unwrap();
@@ -321,13 +325,13 @@ async fn customize_lintas_proses() {
     let mut bctx = admin_ctx(&b).await;
     cleanup(&mut ctx).await;
 
-    // B menghangatkan L1 form meta dan L1 skema.
+    // B warms up the L1 form meta and the L1 schema.
     let (status, body) = get(&b, GETDOCTYPE).await;
     assert_eq!(status, 200, "{body}");
     let original_code_label = label_of(&body, "code").expect("field code KT Customize");
-    assert_columns_cached(&mut bctx, "sebelum save_customization").await;
+    assert_columns_cached(&mut bctx, "before save_customization").await;
 
-    // --- save_customization: tambah field Data seperti Desk (baris baru `is_custom_field = 1` tanpa fieldname).
+    // --- save_customization: add a Data field as Desk does (a new row with `is_custom_field = 1` and no fieldname).
     let (status, fetched) = run_doc_method(&a, "fetch_to_customize", &stub_docs()).await;
     assert_eq!(status, 200, "fetch_to_customize: {fetched}");
     let mut doc = fetched["docs"][0].clone();
@@ -342,7 +346,7 @@ async fn customize_lintas_proses() {
     }));
     let (status, saved) = run_doc_method(&a, "save_customization", &doc).await;
     assert_eq!(status, 200, "save_customization: {saved}");
-    meta_eventually(&b, "save_customization tambah field", |m| {
+    meta_eventually(&b, "save_customization adds a field", |m| {
         has_field(m, &cf_desk)
     })
     .await;
@@ -351,7 +355,7 @@ async fn customize_lintas_proses() {
     })
     .await;
 
-    // --- Property Setter lewat REST: on_update lalu on_trash.
+    // --- Property Setter through REST: on_update, then on_trash.
     let ps_label = format!("Kode {tag}");
     let (status, body) = post_json(
         &a,
@@ -365,7 +369,7 @@ async fn customize_lintas_proses() {
     assert_eq!(status, 200, "insert Property Setter: {body}");
     let ps_name = body["data"]["name"]
         .as_str()
-        .expect("nama Property Setter")
+        .expect("Property Setter name")
         .to_owned();
     meta_eventually(&b, "Property Setter on_update", |m| {
         label_of(m, "code").as_deref() == Some(ps_label.as_str())
@@ -376,13 +380,13 @@ async fn customize_lintas_proses() {
         &format!("/api/resource/Property%20Setter/{}", urlencode(&ps_name)),
     )
     .await;
-    assert_eq!(status, 202, "hapus Property Setter: {body}");
+    assert_eq!(status, 202, "delete Property Setter: {body}");
     meta_eventually(&b, "Property Setter on_trash", |m| {
         label_of(m, "code").as_deref() == Some(original_code_label.as_str())
     })
     .await;
 
-    // --- Custom Field lewat REST: on_update lalu on_trash (kolom tetap ada: yatim).
+    // --- Custom Field through REST: on_update, then on_trash (the column stays: orphaned).
     let cf_rest = format!("custom_s16_rest_{tag}");
     let (status, body) = post_json(
         &a,
@@ -407,23 +411,24 @@ async fn customize_lintas_proses() {
         ),
     )
     .await;
-    assert_eq!(status, 202, "hapus Custom Field: {body}");
+    assert_eq!(status, 202, "delete Custom Field: {body}");
     meta_eventually(&b, "Custom Field on_trash", |m| !has_field(m, &cf_rest)).await;
 
-    // --- trim_table (K-M5-35): L1 skema B dihangatkan dengan kolom yatim, lalu A membuang kolom tanpa clear_cache.
-    columns_eventually(&mut bctx, "kolom yatim sesudah on_trash", |c| {
+    // --- trim_table (K-M5-35): the L1 schema of B is warmed up with the orphaned column, then A drops the column
+    // without clear_cache.
+    columns_eventually(&mut bctx, "orphan column after on_trash", |c| {
         c.contains(&cf_rest)
     })
     .await;
-    assert_columns_cached(&mut bctx, "sebelum trim_table").await;
+    assert_columns_cached(&mut bctx, "before trim_table").await;
     let (status, body) = run_doc_method(&a, "trim_table", &stub_docs()).await;
     assert_eq!(status, 200, "trim_table: {body}");
     columns_eventually(&mut bctx, "trim_table DROP", |c| !c.contains(&cf_rest)).await;
 
-    // --- updatedb gagal sebagian (K-M5-35): ADD COLUMN ter-commit, ADD INDEX 1059 (nama indeks > 64 karakter).
+    // --- updatedb that fails partway (K-M5-35): ADD COLUMN committed, ADD INDEX 1059 (index name > 64 characters).
     let long = format!("s16two{tag}{}", "p".repeat(60 - 6 - tag.len()));
     assert_eq!(long.len(), 60);
-    assert_columns_cached(&mut bctx, "sebelum updatedb gagal").await;
+    assert_columns_cached(&mut bctx, "before the failed updatedb").await;
     let (status, body) = post_json(
         &a,
         "/api/resource/Custom%20Field",
@@ -432,21 +437,18 @@ async fn customize_lintas_proses() {
         }),
     )
     .await;
-    assert!(
-        status >= 400,
-        "updatedb harus gagal (1059): {status} {body}"
-    );
+    assert!(status >= 400, "updatedb must fail (1059): {status} {body}");
     assert!(body.to_string().contains("1059"), "{body}");
-    columns_eventually(&mut bctx, "updatedb gagal: ADD COLUMN ter-commit", |c| {
+    columns_eventually(&mut bctx, "failed updatedb: ADD COLUMN committed", |c| {
         c.contains(&long)
     })
     .await;
-    meta_eventually(&b, "updatedb gagal: Custom Field ter-commit", |m| {
+    meta_eventually(&b, "failed updatedb: Custom Field committed", |m| {
         has_field(m, &long)
     })
     .await;
 
-    // Pembersihan lewat jalur yang sama: hapus Custom Field (on_trash), trim_table, lalu jejak `user_sysmgr`.
+    // Cleanup through the same paths: delete the Custom Field (on_trash), trim_table, then the traces of `user_sysmgr`.
     let (status, body) = delete(
         &a,
         &format!(
@@ -455,7 +457,7 @@ async fn customize_lintas_proses() {
         ),
     )
     .await;
-    assert_eq!(status, 202, "hapus Custom Field panjang: {body}");
+    assert_eq!(status, 202, "delete the long Custom Field: {body}");
     let (status, body) = delete(
         &a,
         &format!(
@@ -464,14 +466,14 @@ async fn customize_lintas_proses() {
         ),
     )
     .await;
-    assert_eq!(status, 202, "hapus Custom Field desk: {body}");
+    assert_eq!(status, 202, "delete the desk Custom Field: {body}");
     let (status, body) = run_doc_method(&a, "trim_table", &stub_docs()).await;
-    assert_eq!(status, 200, "trim_table akhir: {body}");
-    columns_eventually(&mut bctx, "trim_table akhir", |c| {
+    assert_eq!(status, 200, "final trim_table: {body}");
+    columns_eventually(&mut bctx, "final trim_table", |c| {
         !c.iter().any(|x| is_test_column(x))
     })
     .await;
-    meta_eventually(&b, "Custom Field uji terhapus", |m| {
+    meta_eventually(&b, "test Custom Field deleted", |m| {
         !has_field(m, &long) && !has_field(m, &cf_desk)
     })
     .await;

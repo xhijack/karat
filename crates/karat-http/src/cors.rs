@@ -1,9 +1,9 @@
-//! CORS (S-HTTP-13 dipecah, rencana M4 S14): `frappe/app.py:set_cors_headers` (dipanggil `process_response`) dan
-//! hook `before_request` `frappe.integrations.oauth2.set_cors_for_privileged_requests` yang mengisi
+//! CORS (S-HTTP-13 split up, M4 plan S14): `frappe/app.py:set_cors_headers` (called by `process_response`) and the
+//! `before_request` hook `frappe.integrations.oauth2.set_cors_for_privileged_requests`, which sets
 //! `frappe.local.allow_cors`.
 //!
-//! Config oracle tanpa `allow_cors`, tetapi hook `before_request` tetap memasang `allow_cors = "*"` untuk `GET` dan
-//! `OPTIONS` di `/.well-known/` yang membawa header `Origin`, jadi header CORS terlihat pada site bawaan
+//! The oracle config has no `allow_cors`, but the `before_request` hook still sets `allow_cors = "*"` for `GET` and
+//! `OPTIONS` in `/.well-known/` that carry an `Origin` header, so CORS headers are visible on a default site
 //! (`scenarios/www/cors_well_known.yaml`).
 
 use axum::http::{HeaderName, HeaderValue, header};
@@ -11,17 +11,17 @@ use axum::response::Response;
 use karat_core::{Ctx, FrappeResult};
 use serde_json::Value as Json;
 
-/// `frappe.local.allow_cors` yang dipasang hook `before_request` (menimpa `conf.allow_cors` di
+/// The `frappe.local.allow_cors` that the `before_request` hook sets (overrides `conf.allow_cors` in
 /// [`set_cors_headers`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AllowCors {
-    /// `"*"`: semua origin.
+    /// `"*"`: all origins.
     Any,
-    /// Daftar origin persis (`allowed_public_client_origins` OAuth Settings per baris).
+    /// A list of exact origins (`allowed_public_client_origins` of OAuth Settings, one per line).
     List(Vec<String>),
 }
 
-/// `frappe.integrations.oauth2.ENDPOINTS` yang dicek `set_cors_for_privileged_requests` (token, revocation,
+/// The `frappe.integrations.oauth2.ENDPOINTS` that `set_cors_for_privileged_requests` checks (token, revocation,
 /// introspection, userinfo).
 const OAUTH_ENDPOINTS: [&str; 4] = [
     "/api/method/frappe.integrations.oauth2.get_token",
@@ -30,10 +30,10 @@ const OAUTH_ENDPOINTS: [&str; 4] = [
     "/api/method/frappe.integrations.oauth2.openid_profile",
 ];
 
-/// Hook `before_request` `oauth2.py:set_cors_for_privileged_requests`: request ber-`Origin` (selain bila
-/// `conf.allow_cors == "*"`) ke `/.well-known/` (GET/OPTIONS) mendapat `allow_cors = "*"`; `register_client`
-/// (POST/OPTIONS, `enable_dynamic_client_registration`) dan endpoint token OAuth (POST/OPTIONS) mendapat
-/// `allowed_public_client_origins` OAuth Settings (`_set_allowed_cors`).
+/// The `before_request` hook `oauth2.py:set_cors_for_privileged_requests`: a request with `Origin` (except when
+/// `conf.allow_cors == "*"`) to `/.well-known/` (GET/OPTIONS) gets `allow_cors = "*"`; `register_client`
+/// (POST/OPTIONS, `enable_dynamic_client_registration`) and the OAuth token endpoints (POST/OPTIONS) get the
+/// `allowed_public_client_origins` of OAuth Settings (`_set_allowed_cors`).
 pub async fn set_cors_for_privileged_requests(ctx: &mut Ctx) -> FrappeResult<()> {
     if ctx.site.config.get("allow_cors").and_then(Json::as_str) == Some("*")
         || ctx.request.header("origin").is_none_or(str::is_empty)
@@ -55,7 +55,7 @@ pub async fn set_cors_for_privileged_requests(ctx: &mut Ctx) -> FrappeResult<()>
     }
     let oauth = karat_db::singles::get(&ctx.site, &mut ctx.db, "OAuth Settings").await?;
     if register && !oauth.truthy("enable_dynamic_client_registration") {
-        // Cabang `register_client` tidak cocok; endpoint token tidak berawalan sama, jadi selesai.
+        // The `register_client` branch does not match; the token endpoints do not have the same prefix, so done.
         return Ok(());
     }
     if let Some(allow) = allowed_public_origins(oauth.get_str("allowed_public_client_origins")) {
@@ -64,8 +64,8 @@ pub async fn set_cors_for_privileged_requests(ctx: &mut Ctx) -> FrappeResult<()>
     Ok(())
 }
 
-/// `_set_allowed_cors`: `allowed.strip().splitlines()`; `"*"` di salah satu baris berarti semua origin. Nilai kosong
-/// tidak memasang apa pun.
+/// `_set_allowed_cors`: `allowed.strip().splitlines()`; a `"*"` on any line means all origins. An empty value
+/// sets nothing.
 fn allowed_public_origins(value: Option<&str>) -> Option<AllowCors> {
     let value = value.filter(|v| !v.is_empty())?;
     let lines = karat_core::pystr::splitlines(karat_core::pystr::py_strip(value));
@@ -77,9 +77,9 @@ fn allowed_public_origins(value: Option<&str>) -> Option<AllowCors> {
     ))
 }
 
-/// Apakah `origin` diizinkan menurut `conf.allow_cors` (JSON) bila hook tidak memasang `allow_cors`: nilai falsy
-/// tidak mengizinkan apa pun; `"*"` semua; list dicocokkan persis per elemen (elemen bukan str tidak pernah sama);
-/// nilai lain dibungkus `[nilai]`.
+/// Whether `origin` is allowed by `conf.allow_cors` (JSON) when the hook does not set `allow_cors`: a falsy value
+/// allows nothing; `"*"` allows all; a list is matched exactly per element (an element that is not a str is never
+/// equal); other values are wrapped as `[value]`.
 fn conf_allows(allowed: &Json, origin: &str) -> bool {
     if !karat_core::pystr::truthy(allowed) {
         return false;
@@ -91,18 +91,18 @@ fn conf_allows(allowed: &Json, origin: &str) -> bool {
     }
 }
 
-/// `app.py:set_cors_headers`: bila origin request diizinkan (`frappe.local.allow_cors` lebih dulu, lalu
-/// `conf.allow_cors`), set `Access-Control-Allow-Credentials`, `Access-Control-Allow-Origin`, `Vary: Origin`, dan
-/// untuk OPTIONS `Access-Control-Allow-Methods` (nilai `Access-Control-Request-Method`; tanpa header itu werkzeug
-/// menulis `None`), `Access-Control-Allow-Headers` (bila diminta), serta `Access-Control-Max-Age: 86400` bila bukan
-/// `developer_mode`. `response.headers.update` menimpa header bernama sama.
+/// `app.py:set_cors_headers`: if the request origin is allowed (`frappe.local.allow_cors` first, then
+/// `conf.allow_cors`), set `Access-Control-Allow-Credentials`, `Access-Control-Allow-Origin`, `Vary: Origin`, and for
+/// OPTIONS `Access-Control-Allow-Methods` (the value of `Access-Control-Request-Method`; without that header werkzeug
+/// writes `None`), `Access-Control-Allow-Headers` (if requested), and `Access-Control-Max-Age: 86400` when not in
+/// `developer_mode`. `response.headers.update` overwrites headers with the same name.
 pub fn set_cors_headers(ctx: &Ctx, res: &mut Response) {
     let Some(origin) = ctx.request.header("origin").filter(|o| !o.is_empty()) else {
         return;
     };
     let allowed = match ctx.ext.get::<AllowCors>() {
         Some(AllowCors::Any) => true,
-        // `frappe.local.allow_cors` list kosong falsy: `not allowed_origins` -> tanpa header.
+        // `frappe.local.allow_cors` as an empty list is falsy: `not allowed_origins` -> no headers.
         Some(AllowCors::List(list)) => list.iter().any(|o| o == origin),
         None => ctx
             .site
@@ -185,8 +185,8 @@ mod tests {
     const O: (&str, &str) = ("origin", "http://contoh.test");
 
     #[tokio::test]
-    async fn well_known_dengan_origin_tanpa_config() {
-        // GET /.well-known/: allow_cors "*" dari hook, tanpa Max-Age (bukan OPTIONS).
+    async fn well_known_with_origin_without_config() {
+        // GET /.well-known/: allow_cors "*" from the hook, without Max-Age (not OPTIONS).
         let mut c = ctx("GET", "/.well-known/security.txt", &[O], json!({}));
         set_cors_for_privileged_requests(&mut c).await.unwrap();
         let mut res = Response::new(axum::body::Body::empty());
@@ -199,7 +199,7 @@ mod tests {
                 ("vary", "Origin"),
             ])
         );
-        // OPTIONS tanpa Access-Control-Request-Method: werkzeug menulis `None`.
+        // OPTIONS without Access-Control-Request-Method: werkzeug writes `None`.
         let mut c = ctx("OPTIONS", "/.well-known/x", &[O], json!({}));
         set_cors_for_privileged_requests(&mut c).await.unwrap();
         let mut res = Response::new(axum::body::Body::empty());
@@ -214,7 +214,7 @@ mod tests {
                 ("access-control-max-age", "86400"),
             ])
         );
-        // developer_mode: tanpa Max-Age; Allow-Headers bila diminta.
+        // developer_mode: without Max-Age; Allow-Headers if requested.
         let mut c = ctx(
             "OPTIONS",
             "/.well-known/x",
@@ -241,15 +241,15 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn tanpa_header_cors() {
+    async fn no_cors_headers() {
         for (method, path, headers, conf) in [
-            // Tanpa Origin.
+            // Without Origin.
             ("GET", "/.well-known/security.txt", vec![], json!({})),
-            // POST ke /.well-known/ tidak dipasang hook.
+            // POST to /.well-known/ is not set by the hook.
             ("POST", "/.well-known/x", vec![O], json!({})),
-            // Path lain tanpa conf.allow_cors.
+            // Another path without conf.allow_cors.
             ("OPTIONS", "/api/method/ping", vec![O], json!({})),
-            // conf falsy atau origin lain.
+            // Falsy conf or another origin.
             (
                 "GET",
                 "/api/method/ping",
@@ -321,7 +321,7 @@ mod tests {
     }
 
     #[test]
-    fn origin_publik_oauth() {
+    fn oauth_public_origins() {
         assert_eq!(allowed_public_origins(None), None);
         assert_eq!(allowed_public_origins(Some("")), None);
         assert_eq!(
@@ -335,7 +335,7 @@ mod tests {
             allowed_public_origins(Some("http://a.test\n*")),
             Some(AllowCors::Any)
         );
-        // `strip()` hanya tepi: spasi di tengah baris tetap bagian origin.
+        // `strip()` only at the edges: spaces in the middle of a line stay part of the origin.
         assert_eq!(
             allowed_public_origins(Some("http://a.test \nx")),
             Some(AllowCors::List(vec!["http://a.test ".into(), "x".into()]))

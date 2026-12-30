@@ -1,0 +1,43 @@
+# The DB content written by `install-app karat_demo` (FR-CLI-8, NFR-7). Against an OE each side is installed by its own
+# tool: `bench` and `karat`. Read-only, so the result does not depend on the order of the `app/*` scenarios.
+name: app/install_db
+as: Administrator
+milestone: M6
+isolation: shared
+oracle: oe
+# The two installations run one after the other, and this scenario may run long after them.
+ts_tolerance: 3600
+headers:
+  Accept: application/json
+steps:
+  - name: installation records
+    request: { method: GET, path: /api/resource/Installed Applications/Installed Applications }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabModule Def, where: "app_name = 'karat_demo'" }
+      - { table: tabInstalled Application, where: "app_name = 'karat_demo'" }
+      - { table: tabDefaultValue, where: "defkey = 'installed_apps'" }
+      - { table: tabPatch Log, where: "patch like 'karat_demo.%'" }
+      - { table: tabScheduled Job Type, where: "method like 'karat_demo.%'" }
+  - name: standard documents
+    request: { method: GET, path: /api/resource/Report/Demo Task Summary }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabDocType, where: "module = 'Karat Demo'" }
+      - { table: tabDocField, where: "parent in ('Demo Project', 'Demo Task', 'Demo Task Item')" }
+      - { table: tabDocPerm, where: "parent in ('Demo Project', 'Demo Task', 'Demo Task Item')" }
+      - { table: tabReport, where: "module = 'Karat Demo'" }
+      - { table: tabHas Role, where: "parent = 'Demo Task Summary'" }
+  - name: after_install documents
+    request: { method: GET, path: /api/resource/Demo Project/Seed Project }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabDemo Project, where: "name = 'Seed Project'" }
+  - name: fixture workflow
+    request: { method: GET, path: /api/resource/Workflow/Demo Task Approval }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabWorkflow, where: "name = 'Demo Task Approval'" }
+      - { table: tabWorkflow Document State, where: "parent = 'Demo Task Approval'" }
+      - { table: tabWorkflow Transition, where: "parent = 'Demo Task Approval'" }
+      - { table: tabCustom Field, where: "dt = 'Demo Task'" }

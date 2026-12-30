@@ -1,9 +1,10 @@
-# Temuan review L1b-21/L1d-01 dan L1b-22 (K26, FR-DOC-3; tahap S22). `model/document.py:
-# _validate_update_after_submit` membandingkan `self.get_value(key)` = `cast_fieldtype(df.fieldtype, value)`
-# (`utils/data.py`). Datetime: `get_datetime(value)` hanya memberi waktu sekarang untuk `None`; `""` dan nilai bukan
-# teks (`0`, `False`) jatuh ke `is_invalid_date_string` sehingga None, jadi pesan berakhir `to <strong>None</strong>`.
-# Field teks: `cstr(dict)` = `str(dict)`, repr Python (kutip tunggal, spasi setelah `:` dan `,`; non-ASCII tercetak
-# apa adanya). KT Validate baru (hash), submit saat insert; posting_dt tidak `allow_on_submit`.
+# Review findings L1b-21/L1d-01 and L1b-22 (K26, FR-DOC-3; stage S22).
+# `model/document.py: _validate_update_after_submit` compares `self.get_value(key)` =
+# `cast_fieldtype(df.fieldtype, value)` (`utils/data.py`). Datetime: `get_datetime(value)` gives the current time only
+# for `None`; `""` and values that are not text (`0`, `False`) fall to `is_invalid_date_string` and become None, so the
+# message ends with `to <strong>None</strong>`. Text fields: `cstr(dict)` = `str(dict)`, the Python repr (single quotes,
+# a space after `:` and `,`; non-ASCII printed as it is). New KT Validate (hash), submit on insert; posting_dt does not
+# have `allow_on_submit`.
 name: write/lifecycle/review_uas_cast
 as: Administrator
 milestone: M3
@@ -11,7 +12,7 @@ isolation: shared
 vars:
   t: "e2e-${uniq}-ruc"
 steps:
-  - name: insert dan submit dengan posting_dt terisi
+  - name: insert and submit with posting_dt filled in
     request:
       method: POST
       path: /api/resource/KT Validate
@@ -24,7 +25,7 @@ steps:
     expect_same: [status, body.data]
     capture: { n: body.data.name }
 
-  - name: posting_dt teks kosong (to None)
+  - name: posting_dt empty text (to None)
     request:
       method: PUT
       path: /api/resource/KT Validate/${n}
@@ -52,7 +53,7 @@ steps:
       json: { title: { a: 1, b: "x" } }
     expect_same: [status, body.exc_type, body._server_messages, body.exception]
 
-  - name: title dict non-ASCII (repr Python, bukan D-4)
+  - name: title dict non-ASCII (Python repr, not D-4)
     request:
       method: PUT
       path: /api/resource/KT Validate/${n}
@@ -61,14 +62,14 @@ steps:
     db_check:
       - { table: tabKT Validate, where: "name = '${n}'", columns: [title, posting_dt, docstatus] }
 
-  - name: batalkan
+  - name: cancel
     request:
       method: POST
       path: /api/method/frappe.client.cancel
       json: { doctype: KT Validate, name: "${n}" }
     expect_same: [status, body]
 
-  - name: hapus
+  - name: delete
     request: { method: DELETE, path: "/api/resource/KT Validate/${n}" }
     expect_same: [status, body]
     db_check:

@@ -1,8 +1,9 @@
-# Error field dict fungsi/operator (`database/query.py:SQLFunctionParser`, `_parse_single_field_item`, FR-DB-2):
-# pesan 417 `ValidationError` persis upstream (alias, argumen, `*`, fungsi tak dikenal, child query bukan list),
-# `TypeError` konstruktor kelas pypika/frappe (jumlah argumen; nama kelas di pesan), 403 permission field
-# argumen (`_check_function_field_permission`, termasuk `EXTRACT` yang argumen pertamanya nama field: gaps C6),
-# dan error render pypika yang muncul saat query dijalankan (`EXTRACT` dengan argumen bukan field).
+# Errors of function/operator dict fields (`database/query.py:SQLFunctionParser`, `_parse_single_field_item`, FR-DB-2):
+# 417 `ValidationError` messages exactly like upstream (alias, arguments, `*`, unknown function, child query that is not
+# a list), `TypeError` of the pypika/frappe class constructors (number of arguments; class name in the message), 403 for
+# the permission of argument fields (`_check_function_field_permission`, including `EXTRACT` whose first argument is a
+# field name: gaps C6), and pypika render errors that appear when the query runs (`EXTRACT` with an argument that is not
+# a field).
 name: read/fields/function_errors
 milestone: M2
 as: Administrator
@@ -10,7 +11,7 @@ headers:
   Accept: application/json
   X-Requested-With: XMLHttpRequest
 steps:
-  - name: fungsi dalam string ditolak
+  - name: function in a string rejected
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.get_list
@@ -18,7 +19,7 @@ steps:
       json: { doctype: KT Simple, fields: ["count(name)"] }
     expect_same: [status, body]
 
-  - name: alias tidak sah
+  - name: invalid alias
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.get_list
@@ -26,7 +27,7 @@ steps:
       json: { doctype: KT Simple, fields: [{ COUNT: "*", as: "a b" }] }
     expect_same: [status, body]
 
-  - name: alias bukan string
+  - name: alias is not a string
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.get_list
@@ -34,7 +35,7 @@ steps:
       json: { doctype: KT Simple, fields: [{ COUNT: "*", as: 5 }] }
     expect_same: [status, body]
 
-  - name: alias kosong setelah strip
+  - name: alias empty after strip
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.get_list
@@ -42,7 +43,7 @@ steps:
       json: { doctype: KT Simple, fields: [{ COUNT: "*", as: "  " }] }
     expect_same: [status, body]
 
-  - name: bintang hanya untuk COUNT
+  - name: star only for COUNT
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.get_list
@@ -50,7 +51,7 @@ steps:
       json: { doctype: KT Simple, fields: [{ SUM: "*" }] }
     expect_same: [status, body]
 
-  - name: fungsi tak dikenal
+  - name: unknown function
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.get_list
@@ -58,7 +59,7 @@ steps:
       json: { doctype: KT Simple, fields: [{ FOO: title }] }
     expect_same: [status, body]
 
-  - name: dua fungsi dalam satu dict
+  - name: two functions in one dict
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.get_list
@@ -66,7 +67,7 @@ steps:
       json: { doctype: KT Simple, fields: [{ COUNT: "*", SUM: qty }] }
     expect_same: [status, body]
 
-  - name: fungsi huruf kecil menjadi child query bukan list
+  - name: lowercase function becomes a child query that is not a list
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.get_list
@@ -74,7 +75,7 @@ steps:
       json: { doctype: KT Simple, fields: [{ count: "*" }] }
     expect_same: [status, body]
 
-  - name: argumen dict
+  - name: dict argument
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.get_list
@@ -82,7 +83,7 @@ steps:
       json: { doctype: KT Simple, fields: [{ SUM: { a: 1 } }] }
     expect_same: [status, body]
 
-  - name: argumen list bersarang
+  - name: nested list argument
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.get_list
@@ -90,7 +91,7 @@ steps:
       json: { doctype: KT Simple, fields: [{ CONCAT: [title, [qty]] }] }
     expect_same: [status, body]
 
-  - name: dict bersarang bukan fungsi
+  - name: nested dict is not a function
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.get_list
@@ -98,7 +99,7 @@ steps:
       json: { doctype: KT Simple, fields: [{ CONCAT: [title, { x: 1 }] }] }
     expect_same: [status, body]
 
-  - name: argumen string kosong
+  - name: empty string argument
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.get_list
@@ -106,7 +107,7 @@ steps:
       json: { doctype: KT Simple, fields: [{ SUM: "  " }] }
     expect_same: [status, body]
 
-  - name: format argumen tidak sah
+  - name: invalid argument format
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.get_list
@@ -114,7 +115,7 @@ steps:
       json: { doctype: KT Simple, fields: [{ CONCAT: [title, "name as x"] }] }
     expect_same: [status, body]
 
-  - name: backtick argumen tanpa tabel
+  - name: backtick argument without a table
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.get_list
@@ -122,7 +123,7 @@ steps:
       json: { doctype: KT Simple, fields: [{ SUM: "`qty`" }] }
     expect_same: [status, body]
 
-  - name: operator dengan satu operand
+  - name: operator with one operand
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.get_list
@@ -130,7 +131,7 @@ steps:
       json: { doctype: KT Simple, fields: [{ ADD: [qty] }] }
     expect_same: [status, body]
 
-  - name: operator dengan operand string
+  - name: operator with a string operand
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.get_list
@@ -138,7 +139,7 @@ steps:
       json: { doctype: KT Simple, fields: [{ DIV: qty, as: d }] }
     expect_same: [status, body]
 
-  - name: bintang di operator
+  - name: star in an operator
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.get_list
@@ -146,7 +147,7 @@ steps:
       json: { doctype: KT Simple, fields: [{ MUL: ["*", 2] }] }
     expect_same: [status, body]
 
-  - name: fungsi tanpa argumen
+  - name: function without arguments
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.get_list
@@ -154,7 +155,7 @@ steps:
       json: { doctype: KT Simple, fields: [{ COUNT: null }] }
     expect_same: [status, body]
 
-  - name: argumen terlalu banyak TypeError konstruktor
+  - name: too many arguments TypeError from the constructor
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.get_list
@@ -162,7 +163,7 @@ steps:
       json: { doctype: KT Simple, fields: [{ SUM: [qty, rate, idx] }] }
     expect_same: [status, body]
 
-  - name: argumen kurang TypeError konstruktor
+  - name: missing argument TypeError from the constructor
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.get_list
@@ -170,7 +171,7 @@ steps:
       json: { doctype: KT Simple, fields: [{ LOCATE: ["'a'"] }] }
     expect_same: [status, body]
 
-  - name: dua argumen wajib hilang
+  - name: two required arguments missing
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.get_list
@@ -178,7 +179,7 @@ steps:
       json: { doctype: KT Simple, fields: [{ IFNULL: [] }] }
     expect_same: [status, body]
 
-  - name: TIMESTAMP kelebihan argumen
+  - name: TIMESTAMP too many arguments
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.get_list
@@ -186,7 +187,7 @@ steps:
       json: { doctype: KT Simple, fields: [{ TIMESTAMP: [creation, "'10:00'", "'x'", 1] }] }
     expect_same: [status, body]
 
-  - name: field argumen tidak diizinkan 403
+  - name: argument field not permitted 403
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.get_list
@@ -194,7 +195,7 @@ steps:
       json: { doctype: KT Simple, fields: [{ SUM: nope }] }
     expect_same: [status, body]
 
-  - name: EXTRACT satuan tanpa kutip diperiksa sebagai field 403
+  - name: EXTRACT unit without quotes is checked as a field 403
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.get_list
@@ -202,7 +203,7 @@ steps:
       json: { doctype: KT Simple, fields: [{ EXTRACT: [YEAR, creation] }] }
     expect_same: [status, body]
 
-  - name: EXTRACT satuan angka gagal saat dirender
+  - name: EXTRACT number unit fails when rendered
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.get_list
@@ -210,7 +211,7 @@ steps:
       json: { doctype: KT Simple, fields: [{ EXTRACT: [2026, creation] }] }
     expect_same: [status, body]
 
-  - name: EXTRACT field literal gagal saat dirender
+  - name: EXTRACT literal field fails when rendered
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.get_list
@@ -218,7 +219,7 @@ steps:
       json: { doctype: KT Simple, fields: [{ EXTRACT: ["'YEAR'", "'x'"] }] }
     expect_same: [status, body]
 
-  - name: EXTRACT satuan fungsi gagal saat dirender
+  - name: EXTRACT function unit fails when rendered
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.get_list
@@ -226,7 +227,7 @@ steps:
       json: { doctype: KT Simple, fields: [name, { CONCAT: [title, { EXTRACT: [{ SUM: qty }, creation] }] }] }
     expect_same: [status, body]
 
-  - name: CONCAT tanpa argumen ditolak MariaDB
+  - name: CONCAT without arguments rejected by MariaDB
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.get_list
@@ -234,7 +235,7 @@ steps:
       json: { doctype: KT Simple, fields: [{ CONCAT: null, as: x }], filters: [[name, "=", kt-simple-seed-1]] }
     expect_same: [status, body]
 
-  - name: tipe field bukan str atau dict
+  - name: field type is not str or dict
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.get_list

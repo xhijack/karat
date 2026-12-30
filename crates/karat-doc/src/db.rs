@@ -1,6 +1,7 @@
-//! Tulis dokumen ke tabel: port `model/document.py:Document.db_insert`, `db_update`, `_handle_hash_conflict`,
-//! `show_unique_validation_message`, `get_field_name_by_key_name`, `get_label_from_fieldname` (FR-DOC-3, M3-D9).
-//! SQL dibangun `sea-query` (D-6); nama tabel dan kolom berasal dari `meta.get_valid_fields()` (FR-DB-4).
+//! Writes of documents to tables: port of `model/document.py:Document.db_insert`, `db_update`,
+//! `_handle_hash_conflict`, `show_unique_validation_message`, `get_field_name_by_key_name`,
+//! `get_label_from_fieldname` (FR-DOC-3, M3-D9). The SQL is built with `sea-query` (D-6); table and column names
+//! come from `meta.get_valid_fields()` (FR-DB-4).
 
 use crate::pyval;
 use crate::serialize::{ValidDict, get_valid_dict};
@@ -13,8 +14,9 @@ use sea_query::{Alias, Expr, ExprTrait, Query};
 use serde_json::Value as Json;
 use std::sync::LazyLock;
 
-/// Nilai dokumen sebagai nilai bind sea-query. `bool` Python dikirim sebagai 0/1 (MySQLdb). List/dict sudah
-/// diselesaikan [`mysqldb_args`] sebelum statement dibangun; yang masih sampai ke sini kesalahan internal.
+/// A document value as a sea-query bind value. A Python `bool` is sent as 0/1 (MySQLdb). Lists/dicts have already
+/// been resolved by [`mysqldb_args`] before the statement is built; one that still reaches this point is an
+/// internal error.
 fn to_sea(v: &Value) -> FrappeResult<sea_query::Value> {
     use sea_query::Value as Q;
     Ok(match v {
@@ -26,8 +28,8 @@ fn to_sea(v: &Value) -> FrappeResult<sea_query::Value> {
         Value::Json(Json::Bool(b)) => Q::Bool(Some(*b)),
         Value::Json(Json::String(s)) => Q::String(Some(s.clone())),
         Value::Json(Json::Null) => Q::String(None),
-        // int Python 2^63..2^64-1 (angka JSON u64): MySQLdb `Connection.literal(int)` = `str(int)`, jadi kolom teks
-        // menyimpan digit utuh; diikat BIGINT UNSIGNED seperti `karat_db::bind_value` (temuan review L1e-01/L1d-02).
+        // Python int 2^63..2^64-1 (JSON number u64): MySQLdb `Connection.literal(int)` = `str(int)`, so a text column
+        // stores all digits; bound as BIGINT UNSIGNED like `karat_db::bind_value` (review finding L1e-01/L1d-02).
         Value::Json(Json::Number(n)) => match (n.as_i64(), n.as_u64()) {
             (Some(i), _) => Q::BigInt(Some(i)),
             (None, Some(u)) => Q::BigUnsigned(Some(u)),
@@ -35,33 +37,33 @@ fn to_sea(v: &Value) -> FrappeResult<sea_query::Value> {
         },
         Value::Json(_) => {
             return Err(FrappeError::internal(
-                "nilai list/dict sampai ke bind tanpa mysqldb_args",
+                "a list/dict value reached bind without mysqldb_args",
             ));
         }
     })
 }
 
-/// Statement upstream `frappe.db.sql(query, values)` yang nilainya diteruskan ke MySQLdb apa adanya (K13).
+/// An upstream `frappe.db.sql(query, values)` statement whose values are passed to MySQLdb as is (K13).
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum Upstream<'a> {
-    /// `db_insert`: `INSERT INTO `tab<dt>` (<kolom>)\n\t\t\t\t\tVALUES (%s, ...)`, argumen `list(d.values())`.
+    /// `db_insert`: `INSERT INTO `tab<dt>` (<columns>)\n\t\t\t\t\tVALUES (%s, ...)`, arguments `list(d.values())`.
     Insert {
         doctype: &'a str,
         columns: &'a [&'a str],
     },
-    /// `db_update`: `UPDATE `tab<dt>`\n\t\t\t\tSET `k`=%s, ... WHERE `name`=%s`, argumen
-    /// `[*list(d.values()), name]` (`columns` tanpa `name`).
+    /// `db_update`: `UPDATE `tab<dt>`\n\t\t\t\tSET `k`=%s, ... WHERE `name`=%s`, arguments
+    /// `[*list(d.values()), name]` (`columns` without `name`).
     Update {
         doctype: &'a str,
         columns: &'a [&'a str],
     },
-    /// `update_single`: `insert into `tabSingles` (doctype, field, value)\n\t\t\t\t\tvalues (%s, %s, %s)`, argumen
-    /// tuple `(doctype, field, value)`.
+    /// `update_single`: `insert into `tabSingles` (doctype, field, value)\n\t\t\t\t\tvalues (%s, %s, %s)`, arguments
+    /// the tuple `(doctype, field, value)`.
     Single,
 }
 
 impl Upstream<'_> {
-    /// Teks query setelah `.format(...)` dan `query.strip()` di `Database.sql`.
+    /// Query text after `.format(...)` and `query.strip()` in `Database.sql`.
     fn template(&self) -> String {
         let quoted = |cols: &[&str], suffix: &str| {
             cols.iter()
@@ -86,7 +88,7 @@ impl Upstream<'_> {
         }
     }
 
-    /// `repr(values)` di log `Syntax error in query`: list untuk `db_insert`/`db_update`, tuple untuk Single.
+    /// `repr(values)` in the `Syntax error in query` log: a list for `db_insert`/`db_update`, a tuple for Single.
     fn args_repr(&self, args: &[PyArg]) -> String {
         match self {
             Upstream::Single => py_repr_args(args),
@@ -95,7 +97,7 @@ impl Upstream<'_> {
     }
 }
 
-/// Nilai kolom sebagai objek Python yang sampai ke MySQLdb (tanggal sudah `str()` oleh `get_valid_dict`).
+/// A column value as the Python object that reaches MySQLdb (dates are already `str()` from `get_valid_dict`).
 pub(crate) fn py_arg(v: &Value) -> PyArg {
     match v {
         Value::Null => PyArg::None,
@@ -107,8 +109,8 @@ pub(crate) fn py_arg(v: &Value) -> PyArg {
     }
 }
 
-/// Kegagalan pertama `connection.literal(arg)` mysqlclient (urutan argumen, lalu isi list kiri ke kanan lewat
-/// `_tuple_literal`).
+/// The first failure of mysqlclient's `connection.literal(arg)` (argument order, then list contents from left to
+/// right through `_tuple_literal`).
 fn literal_fail(v: &PyArg) -> Option<FrappeError> {
     match v {
         // `database/mariadb/mysqlclient.py:escape_dict` (CONVERSION_MAP `dict`).
@@ -116,7 +118,7 @@ fn literal_fail(v: &PyArg) -> Option<FrappeError> {
             ExcType::TypeError,
             "dict can not be used as parameter",
         )),
-        // `MySQLdb/converters.py:Float2Str`, sama dengan `karat_db::DbError::NonFiniteFloat`.
+        // `MySQLdb/converters.py:Float2Str`, same as `karat_db::DbError::NonFiniteFloat`.
         PyArg::Float(f) if !f.is_finite() => Some(FrappeError::new(
             ExcType::ProgrammingError,
             format!(
@@ -133,7 +135,7 @@ fn has_list(v: &PyArg) -> bool {
     matches!(v, PyArg::List(_) | PyArg::Tuple(_))
 }
 
-/// Ada list kosong di kedalaman mana pun: MySQLdb menulis `()`, ditolak parser MariaDB (1064).
+/// There is an empty list at any depth: MySQLdb writes `()`, which the MariaDB parser rejects (1064).
 fn has_empty_list(v: &PyArg) -> bool {
     match v {
         PyArg::List(items) | PyArg::Tuple(items) => {
@@ -143,7 +145,7 @@ fn has_empty_list(v: &PyArg) -> bool {
     }
 }
 
-/// Ada list lebih dari satu elemen: `(a,b)` adalah row constructor, MariaDB menjawab 1241.
+/// There is a list with more than one element: `(a,b)` is a row constructor, MariaDB answers 1241.
 fn has_row_constructor(v: &PyArg) -> bool {
     match v {
         PyArg::List(items) | PyArg::Tuple(items) => {
@@ -153,7 +155,7 @@ fn has_row_constructor(v: &PyArg) -> bool {
     }
 }
 
-/// `(x)` = `x` bagi MariaDB: list satu elemen diratakan sampai skalar.
+/// `(x)` = `x` for MariaDB: a one-element list is flattened down to a scalar.
 fn flatten(v: &Value) -> Value {
     let Value::Json(j) = v else {
         return v.clone();
@@ -168,13 +170,13 @@ fn flatten(v: &Value) -> Value {
     Value::Json(cur.clone())
 }
 
-/// `MySQLdb.converters.Float2Str`: `repr(o)`, ditambah `e0` bila tanpa eksponen.
+/// `MySQLdb.converters.Float2Str`: `repr(o)`, plus `e0` when it has no exponent.
 fn float2str(f: f64) -> String {
     let s = karat_core::pyrepr::py_float_repr(f);
     if s.contains('e') { s } else { format!("{s}e0") }
 }
 
-/// `connection.string_literal`: `mysql_real_escape_string` (utf8mb4, tanpa `NO_BACKSLASH_ESCAPES`) lalu kutip.
+/// `connection.string_literal`: `mysql_real_escape_string` (utf8mb4, without `NO_BACKSLASH_ESCAPES`), then quotes.
 pub(crate) fn push_string_literal(out: &mut String, s: &str) {
     out.push('\'');
     for c in s.chars() {
@@ -192,8 +194,9 @@ pub(crate) fn push_string_literal(out: &mut String, s: &str) {
     out.push('\'');
 }
 
-/// `connection.literal(o)` (mysqlclient 2.2.7): str dikutip, list/tuple `(a,b)` tanpa spasi (`_tuple_literal`), bool
-/// `1`/`0`, None `NULL`, float `Float2Str`. `err_at` mencatat posisi `)` dari `()` pertama (token error parser).
+/// `connection.literal(o)` (mysqlclient 2.2.7): str is quoted, list/tuple `(a,b)` without spaces
+/// (`_tuple_literal`), bool `1`/`0`, None `NULL`, float `Float2Str`. `err_at` records the position of `)` in the
+/// first `()` (the parser error token).
 fn push_literal(out: &mut String, v: &PyArg, err_at: &mut Option<usize>) {
     match v {
         PyArg::None => out.push_str("NULL"),
@@ -214,16 +217,17 @@ fn push_literal(out: &mut String, v: &PyArg, err_at: &mut Option<usize>) {
             }
             out.push(')');
         }
-        // Tidak tercapai: dict ditolak lebih dulu (`TypeError`).
+        // Not reached: a dict is rejected earlier (`TypeError`).
         PyArg::Dict(_) | PyArg::Exc { .. } => out.push_str(&py_repr(v)),
     }
 }
 
-/// Pesan 1064 MariaDB 11.8 (`THD::parse_error`, `ER_PARSE_ERROR` "... near '%-.80T' at line %d") untuk teks
-/// SQL `sql` yang ditolak di byte `at`. Teks dari token error sampai akhir query: karakter di luar BMP menjadi
-/// `?` (konversi ke charset pesan), lebih dari 80 byte dipotong 77 byte di batas karakter ditambah `...`, lalu
-/// karakter kontrol (U+0000–U+001F selain tab/LF/CR, U+007F–U+009F) ditulis `\HHHH`. Baris = 1 + jumlah LF
-/// sebelum token. Diamati di oracle (MariaDB 11.8.9) dengan teks multibyte, emoji, dan kontrol (K13).
+/// The 1064 message of MariaDB 11.8 (`THD::parse_error`, `ER_PARSE_ERROR` "... near '%-.80T' at line %d") for the
+/// SQL text `sql` that is rejected at byte `at`. The text from the error token to the end of the query: characters
+/// outside the BMP become `?` (conversion to the message charset), more than 80 bytes is cut at 77 bytes on a
+/// character boundary plus `...`, then control characters (U+0000–U+001F except tab/LF/CR, U+007F–U+009F) are
+/// written as `\HHHH`. Line = 1 + the number of LFs before the token. Observed in the oracle (MariaDB 11.8.9) with
+/// multibyte, emoji, and control text (K13).
 pub(crate) fn parse_error(sql: &str, at: usize) -> FrappeError {
     let rest = sql.get(at..).unwrap_or("");
     let line = 1 + sql.get(..at).unwrap_or("").matches('\n').count();
@@ -255,7 +259,7 @@ pub(crate) fn parse_error(sql: &str, at: usize) -> FrappeError {
     mysqldb_error(1064, &message)
 }
 
-/// `MySQLdb.<Kelas>: (errno, 'pesan')` dengan `repr` Python penuh (`isprintable`) untuk pesan.
+/// `MySQLdb.<Class>: (errno, 'message')` with the full Python `repr` (`isprintable`) for the message.
 pub(crate) fn mysqldb_error(errno: u16, message: &str) -> FrappeError {
     FrappeError::new(
         ExcType::from_mysql_errno(errno),
@@ -263,13 +267,13 @@ pub(crate) fn mysqldb_error(errno: u16, message: &str) -> FrappeError {
     )
 }
 
-/// `Database.sql`: `frappe.log(f"Syntax error in query:\n{query} {values or ''}")` untuk 1064.
+/// `Database.sql`: `frappe.log(f"Syntax error in query:\n{query} {values or ''}")` for 1064.
 pub(crate) fn syntax_error_log(query: &str, values: &str) -> String {
     format!("Syntax error in query:\n{query} {values}")
 }
 
-/// `repr(bytes)`/`ascii(bytes)` Python: `b'...'`, atau `b"..."` bila memuat `'` tanpa `"`; `\\`, kutip, `\t`, `\n`,
-/// `\r` di-escape, byte lain di luar 0x20–0x7E menjadi `\xhh`.
+/// Python's `repr(bytes)`/`ascii(bytes)`: `b'...'`, or `b"..."` when it contains `'` but no `"`; `\\`, quotes,
+/// `\t`, `\n`, `\r` are escaped, other bytes outside 0x20–0x7E become `\xhh`.
 pub(crate) fn py_bytes_repr(b: &[u8]) -> String {
     let quote = if b.contains(&b'\'') && !b.contains(&b'"') {
         '"'
@@ -297,17 +301,17 @@ pub(crate) fn py_bytes_repr(b: &[u8]) -> String {
     out
 }
 
-/// Argumen yang tersedia untuk spesifikasi `%` berikutnya di `bytes % mapping` CPython 3.14
-/// (`_PyBytes_FormatEx`: `args`/`argidx`). Awalnya mapping itu sendiri; `%(key)` menggantinya dengan nilai kunci,
-/// dan sekali dipakai tidak ada lagi (`not enough arguments for format string`).
+/// The argument available for the next `%` specification in CPython 3.14's `bytes % mapping` (`_PyBytes_FormatEx`:
+/// `args`/`argidx`). At first the mapping itself; `%(key)` replaces it with the value of the key, and once used
+/// there is none left (`not enough arguments for format string`).
 #[derive(Clone, Copy)]
 enum FmtArg<'a> {
     Mapping,
     Bytes(&'a [u8]),
 }
 
-/// Error `query % args` mysqlclient: `TypeError` dibungkus `ProgrammingError(str(m))` (`cursors.py:_mogrify`),
-/// error lain diteruskan apa adanya.
+/// Errors of mysqlclient's `query % args`: `TypeError` is wrapped in `ProgrammingError(str(m))`
+/// (`cursors.py:_mogrify`), other errors are passed on as is.
 fn fmt_type_error(msg: impl Into<String>) -> FrappeError {
     FrappeError::new(ExcType::ProgrammingError, msg)
 }
@@ -316,41 +320,43 @@ fn fmt_value_error(msg: impl Into<String>) -> FrappeError {
     FrappeError::new(ExcType::ValueError, msg)
 }
 
-/// Batas byte keluaran setelah posisi `mark`: pesan 1064 hanya memakai 80 byte, padding lebar raksasa tidak
-/// perlu dibangun.
+/// Byte limit of the output after position `mark`: the 1064 message uses only 80 bytes, giant width padding need
+/// not be built.
 const MOGRIFY_TAIL: usize = 4096;
 
-/// Alokasi `bytes % mapping` yang pasti gagal `MemoryError` di oracle (temuan review L1e-33). CPython 3.14
-/// `_PyBytes_FormatEx` mengalokasikan `width` byte per spesifikasi (`_PyBytesWriter_Prepare`): melewati
-/// `PY_SSIZE_T_MAX` selalu `MemoryError`; di bawahnya `malloc` ditolak heuristik overcommit Linux bila melebihi RAM +
-/// swap host. Diukur 11 Des 2026 di container oracle (host 15 GiB RAM + 7 GiB swap): lebar 2^35 (32 GiB), 2^36, 2^46,
-/// 2^47, dan 2^63-1 `MemoryError`. Keluaran 1 GiB sampai batas ini bergantung lingkungan (DEV-30).
+/// A `bytes % mapping` allocation that is certain to fail with `MemoryError` in the oracle (review finding L1e-33).
+/// CPython 3.14's `_PyBytes_FormatEx` allocates `width` bytes per specification (`_PyBytesWriter_Prepare`): above
+/// `PY_SSIZE_T_MAX` it is always `MemoryError`; below that, `malloc` is refused by the Linux overcommit heuristic
+/// when it exceeds the host's RAM + swap. Measured 11 Dec 2026 in the oracle container (host 15 GiB RAM + 7 GiB
+/// swap): widths 2^35 (32 GiB), 2^36, 2^46, 2^47, and 2^63-1 give `MemoryError`. Output from 1 GiB up to this limit
+/// depends on the environment (DEV-30).
 pub(crate) const MOGRIFY_ALLOC_LIMIT: u64 = 1 << 35;
 
-/// Hasil [`mogrify_named`].
+/// Result of [`mogrify_named`].
 #[derive(Debug)]
 pub(crate) struct Mogrified {
-    /// Teks keluaran, dipotong [`MOGRIFY_TAIL`] byte sesudah `mark`.
+    /// Output text, cut [`MOGRIFY_TAIL`] bytes after `mark`.
     pub text: String,
-    /// Posisi `mark` di `text`.
+    /// Position of `mark` in `text`.
     pub mark: Option<usize>,
-    /// Panjang keluaran penuh (padding lebar dihitung, tidak dibangun): ukuran statement teks yang dikirim
-    /// mysqlclient ke MariaDB (`max_allowed_packet`, temuan review L1e-41).
+    /// Full output length (width padding is counted, not built): the size of the text statement that
+    /// mysqlclient sends to MariaDB (`max_allowed_packet`, review finding L1e-41).
     pub len: u64,
 }
 
-/// `query % args` mysqlclient untuk `args` dict (`cursors.py:_mogrify`, CPython 3.14 `bytes % mapping`), dengan
-/// nilai `args` sudah berupa literal (`connection.literal`). Dipakai hanya untuk teks pesan error (statement
-/// Karat tetap diikat, FR-DB-4). `mark` = posisi byte di `query` yang posisinya di keluaran dikembalikan (token
-/// error parser MariaDB).
+/// mysqlclient's `query % args` for dict `args` (`cursors.py:_mogrify`, CPython 3.14 `bytes % mapping`), with the
+/// `args` values already being literals (`connection.literal`). Used only for error message text (Karat's
+/// statements are still bound, FR-DB-4). `mark` = a byte position in `query` whose position in the output is
+/// returned (the error token of the MariaDB parser).
 ///
-/// Aturan yang ditiru (diamati di Python oracle 3.14.8, K13): `%%` -> `%`; `%(key)` (kurung bersarang dihitung;
-/// tanpa penutup `ValueError: incomplete format key`; kunci tidak ada `KeyError: b'key'`); flag `-+ #0`; lebar dan
-/// presisi angka (`width too big` di atas `PY_SSIZE_T_MAX`, `prec too big` di atas `INT_MAX`) atau `*` (`* wants int`); satu modifier
-/// `hlL`; ujung teks di tengah spesifikasi `ValueError: incomplete format`; tanpa argumen tersisa `not enough
-/// arguments for format string`; konversi `s`/`b` (bytes apa adanya), `r`/`a` (`ascii()`), angka dan `c` gagal
-/// `TypeError`, karakter lain `ValueError: unsupported format character` (byte >= 0x80: `OverflowError`, kecuali byte
-/// tepat sesudah digit lebar/presisi yang dibaca `Py_CHARMASK`: `ValueError` dengan karakter Latin-1).
+/// Replicated rules (observed in the oracle's Python 3.14.8, K13): `%%` -> `%`; `%(key)` (nested parentheses are
+/// counted; without a closing one `ValueError: incomplete format key`; a missing key `KeyError: b'key'`); flags
+/// `-+ #0`; width and precision as digits (`width too big` above `PY_SSIZE_T_MAX`, `prec too big` above `INT_MAX`)
+/// or `*` (`* wants int`); one modifier `hlL`; end of text inside a specification `ValueError: incomplete format`;
+/// no argument left `not enough arguments for format string`; conversions `s`/`b` (bytes as is), `r`/`a`
+/// (`ascii()`), numbers and `c` fail with `TypeError`, other characters `ValueError: unsupported format character`
+/// (byte >= 0x80: `OverflowError`, except the byte right after width/precision digits, which is read with
+/// `Py_CHARMASK`: `ValueError` with the Latin-1 character).
 pub(crate) fn mogrify_named(
     query: &str,
     args: &[(String, Vec<u8>)],
@@ -358,14 +364,14 @@ pub(crate) fn mogrify_named(
 ) -> FrappeResult<Mogrified> {
     let fmt = query.as_bytes();
     let mut out: Vec<u8> = Vec::with_capacity(fmt.len() + 64);
-    // Panjang keluaran penuh; `out` hanya menyimpan sampai `cap`.
+    // Full output length; `out` stores only up to `cap`.
     let mut total: u64 = 0;
     let mut mapped = None;
     let mut avail = Some(FmtArg::Mapping);
     let mut i = 0;
     let incomplete = || fmt_value_error("incomplete format");
     while i < fmt.len() {
-        // Sebelum `mark` hanya ada parameter pendek (`%(paramN)s`); batas 64 MiB hanya pagar memori.
+        // Before `mark` there are only short parameters (`%(paramN)s`); the 64 MiB limit is only a memory guard.
         let cap = mapped.map_or(64 << 20, |m: usize| m.saturating_add(MOGRIFY_TAIL));
         if i == mark {
             mapped = Some(out.len());
@@ -423,8 +429,8 @@ pub(crate) fn mogrify_named(
             }
             i += 1;
         }
-        // `width` bertipe Py_ssize_t, `prec` bertipe int (`width too big` di atas PY_SSIZE_T_MAX, `prec too big` di
-        // atas INT_MAX; temuan review L1e-32).
+        // `width` has type Py_ssize_t, `prec` has type int (`width too big` above PY_SSIZE_T_MAX, `prec too big` above
+        // INT_MAX; review finding L1e-32).
         let mut number = |i: &mut usize, too_big: &str, max: i64| -> FrappeResult<Option<usize>> {
             if fmt.get(*i) == Some(&b'*') {
                 *i += 1;
@@ -443,8 +449,8 @@ pub(crate) fn mogrify_named(
             }
             Ok(n.map(|v| usize::try_from(v).unwrap_or(usize::MAX)))
         };
-        // Byte sesudah deretan digit lebar/presisi dibaca `Py_CHARMASK` (tak bertanda), byte lain `char` bertanda
-        // (temuan review L1e-31): menentukan `ValueError` vs `OverflowError` untuk byte konversi >= 0x80.
+        // The byte after a run of width/precision digits is read with `Py_CHARMASK` (unsigned), other bytes as signed
+        // `char` (review finding L1e-31): this decides `ValueError` vs `OverflowError` for a conversion byte >= 0x80.
         let before = i;
         let width = number(&mut i, "width too big", i64::MAX)?.unwrap_or(0);
         let mut masked = i > before;
@@ -512,8 +518,8 @@ pub(crate) fn mogrify_named(
                     "%c requires an integer in range(256) or a single byte, not dict",
                 ));
             }
-            // `PyErr_Format(..., "%c", (char)c)`: char bertanda negatif ditolak `PyUnicode_FromFormat`. Byte yang
-            // dibaca lewat `Py_CHARMASK` (sesudah digit) jatuh ke `ValueError` di bawah dengan karakter Latin-1.
+            // `PyErr_Format(..., "%c", (char)c)`: a negative signed char is rejected by `PyUnicode_FromFormat`. A byte
+            // read through `Py_CHARMASK` (after digits) falls to the `ValueError` below with the Latin-1 character.
             (c, _) if c >= 0x80 && !masked => {
                 return Err(FrappeError::new(
                     ExcType::OverflowError,
@@ -530,8 +536,9 @@ pub(crate) fn mogrify_named(
         if let Some(p) = prec {
             text.truncate(p);
         }
-        // `alloc = max(width, len)` lalu `_PyBytesWriter_Prepare`: di atas `PY_SSIZE_T_MAX - pos` selalu
-        // `PyErr_NoMemory`, dan alokasi sebesar [`MOGRIFY_ALLOC_LIMIT`] gagal di host oracle (temuan review L1e-33).
+        // `alloc = max(width, len)`, then `_PyBytesWriter_Prepare`: above `PY_SSIZE_T_MAX - pos` always
+        // `PyErr_NoMemory`, and an allocation of [`MOGRIFY_ALLOC_LIMIT`] fails on the oracle host (review finding
+        // L1e-33).
         let piece = u64::try_from(width.max(text.len())).unwrap_or(u64::MAX);
         let room = u64::try_from(i64::MAX)
             .unwrap_or(u64::MAX)
@@ -563,14 +570,14 @@ pub(crate) fn mogrify_named(
     })
 }
 
-/// Nilai statement upstream `stmt` seperti yang dialami MySQLdb dan MariaDB, tanpa merangkai SQL yang dieksekusi
-/// (FR-DB-4, NFR-1): Karat tetap mengikat nilai, dan hanya teks pesan error yang dibangun dari literal.
+/// The values of upstream statement `stmt` as MySQLdb and MariaDB experience them, without composing SQL that is
+/// executed (FR-DB-4, NFR-1): Karat still binds the values, and only the error message text is built from literals.
 ///
-/// Urutan upstream: `cursor.execute` -> `tuple(map(db.literal, args))` (dict di mana pun -> `TypeError: dict can
-/// not be used as parameter`), lalu MariaDB mem-parse teks hasil `query % args` (`()` -> 1064 `ProgrammingError`
-/// dengan log `Syntax error in query`), lalu me-resolve ekspresi (`(a,b)` -> 1241 `OperationalError: Operand
-/// should contain 1 column(s)`). Bila lolos, list satu elemen setara nilainya (`(5)` = `5`) dan diratakan; error
-/// data berikutnya (1048, 1366, 1406, ...) datang dari server seperti biasa.
+/// Upstream order: `cursor.execute` -> `tuple(map(db.literal, args))` (a dict anywhere ->
+/// `TypeError: dict can not be used as parameter`), then MariaDB parses the text of `query % args` (`()` -> 1064
+/// `ProgrammingError` with the log `Syntax error in query`), then resolves the expressions (`(a,b)` -> 1241
+/// `OperationalError: Operand should contain 1 column(s)`). If it passes, a one-element list equals its value
+/// (`(5)` = `5`) and is flattened; later data errors (1048, 1366, 1406, ...) come from the server as usual.
 pub(crate) fn mysqldb_args(
     stmt: &Upstream<'_>,
     args: &[Value],
@@ -620,8 +627,8 @@ fn db_values(doc: &Document, meta: &DocMeta) -> FrappeResult<IndexMap<String, Va
     )
 }
 
-/// [`db_values`] untuk INSERT setelah [`mysqldb_args`] (list satu elemen diratakan, list/dict lain ditolak seperti
-/// upstream).
+/// [`db_values`] for INSERT after [`mysqldb_args`] (a one-element list is flattened, other lists/dicts are rejected
+/// like upstream).
 fn checked_insert_values(
     doc: &Document,
     meta: &DocMeta,
@@ -638,7 +645,7 @@ fn checked_insert_values(
     Ok(values.keys().cloned().zip(checked).collect())
 }
 
-/// Error server MariaDB `(errno, pesan)` (`e.args`), None untuk error lain.
+/// MariaDB server error `(errno, message)` (`e.args`), None for other errors.
 fn server_error(e: &karat_db::DbError) -> Option<(u16, String)> {
     match e {
         karat_db::DbError::Sqlx(sqlx::Error::Database(d)) => d
@@ -648,12 +655,12 @@ fn server_error(e: &karat_db::DbError) -> Option<(u16, String)> {
     }
 }
 
-/// Klasifikasi error tulis `frappe.db.is_*` (`database/mariadb/mysqlclient.py` 79–104).
+/// Classification of write errors, `frappe.db.is_*` (`database/mariadb/mysqlclient.py` 79–104).
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum WriteError {
-    /// `is_primary_key_violation`: 1062 (`IntegrityError`) dan `PRIMARY` di pesan.
+    /// `is_primary_key_violation`: 1062 (`IntegrityError`) and `PRIMARY` in the message.
     PrimaryKey(String),
-    /// `is_unique_key_violation`: 1062 dan `Duplicate` di pesan.
+    /// `is_unique_key_violation`: 1062 and `Duplicate` in the message.
     UniqueKey(String),
     /// `is_data_too_long`: 1406.
     DataTooLong(String),
@@ -669,7 +676,7 @@ fn classify(errno: u16, message: &str) -> WriteError {
     }
 }
 
-/// `INSERT INTO `tab<dt>` (<kolom>) VALUES (...)` dari `get_valid_dict`.
+/// `INSERT INTO `tab<dt>` (<columns>) VALUES (...)` from `get_valid_dict`.
 fn insert_sql(
     meta: &DocMeta,
     values: &IndexMap<String, Value>,
@@ -685,7 +692,7 @@ fn insert_sql(
     Ok(karat_db::qb::build(&stmt)?)
 }
 
-/// `self.name` sebagai objek Python untuk argumen exception.
+/// `self.name` as a Python object for the exception argument.
 fn name_arg(name: Option<&Value>) -> PyArg {
     match name {
         None | Some(Value::Null | Value::Json(Json::Null)) => PyArg::None,
@@ -695,8 +702,8 @@ fn name_arg(name: Option<&Value>) -> PyArg {
     }
 }
 
-/// `str(Exc(self.doctype, self.name, e))` untuk `DuplicateEntryError`/`UniqueValidationError`: repr tuple dengan
-/// `IntegrityError(errno, pesan)` (M3-D9).
+/// `str(Exc(self.doctype, self.name, e))` for `DuplicateEntryError`/`UniqueValidationError`: the tuple repr with
+/// `IntegrityError(errno, message)` (M3-D9).
 fn exc_args(doc: &Document, errno: u16, message: &str) -> String {
     py_repr_args(&[
         PyArg::from(doc.doctype.as_str()),
@@ -705,7 +712,7 @@ fn exc_args(doc: &Document, errno: u16, message: &str) -> String {
     ])
 }
 
-/// `frappe.bold(x)` = `<strong>{x}</strong>` dengan `str(x)` Python.
+/// `frappe.bold(x)` = `<strong>{x}</strong>` with Python's `str(x)`.
 fn bold_value(v: Option<&Value>) -> String {
     let text = match v {
         None | Some(Value::Null | Value::Json(Json::Null)) => "None".to_owned(),
@@ -714,7 +721,7 @@ fn bold_value(v: Option<&Value>) -> String {
     format!("<strong>{text}</strong>")
 }
 
-/// `get_label_from_fieldname(fieldname)`: `df.label` bila field ada dan label truthy, selain itu None.
+/// `get_label_from_fieldname(fieldname)`: `df.label` when the field exists and the label is truthy, otherwise None.
 fn label_from_fieldname(meta: &DocMeta, fieldname: &str) -> Option<String> {
     meta.get_field(fieldname)
         .and_then(|df| df.get_str("label"))
@@ -722,9 +729,9 @@ fn label_from_fieldname(meta: &DocMeta, fieldname: &str) -> Option<String> {
         .map(str::to_owned)
 }
 
-/// `show_unique_validation_message(e)` (document.py 2973–2990): key name dari `str(e).split("'")[-2]`, kolom dari
-/// `SHOW INDEX` (`get_field_name_by_key_name`; tanpa baris -> `IndexError` ditelan), msgprint polos
-/// `"{label or fieldname} must be unique"`, lalu `UniqueValidationError(doctype, name, e)`.
+/// `show_unique_validation_message(e)` (document.py 2973–2990): key name from `str(e).split("'")[-2]`, column from
+/// `SHOW INDEX` (`get_field_name_by_key_name`; no row -> the `IndexError` is swallowed), plain msgprint
+/// `"{label or fieldname} must be unique"`, then `UniqueValidationError(doctype, name, e)`.
 async fn show_unique_validation_message(
     ctx: &mut Ctx,
     doc: &Document,
@@ -767,16 +774,17 @@ async fn show_unique_validation_message(
     )
 }
 
-/// `db_insert()` (document.py 2830–2918) tanpa `ignore_if_duplicate`.
+/// `db_insert()` (document.py 2830–2918) without `ignore_if_duplicate`.
 pub async fn db_insert(ctx: &mut Ctx, doc: &mut Document, meta: &DocMeta) -> FrappeResult<()> {
     db_insert_opts(ctx, doc, meta, false).await
 }
 
-/// `db_insert(ignore_if_duplicate)`: nama kosong -> `naming.set_new_name`; `creation` kosong -> `creation`,
-/// `modified`, `owner`, `modified_by` diisi; INSERT `get_valid_dict`. Tabrakan PK: autoname `hash` (persis) ->
-/// `_handle_hash_conflict` (nama baru, percobaan ke-5 melempar `IntegrityError` asli); lainnya -> msgprint
-/// "Duplicate Name" merah tanpa `raise_exception` lalu `DuplicateEntryError` 409 (kecuali `ignore_if_duplicate`).
-/// Unique lain -> `UniqueValidationError` 417. Error lain (termasuk 1406 `DataError`) dilempar apa adanya.
+/// `db_insert(ignore_if_duplicate)`: empty name -> `naming.set_new_name`; empty `creation` -> `creation`,
+/// `modified`, `owner`, `modified_by` are filled; INSERT `get_valid_dict`. PK collision: autoname `hash` (exactly)
+/// -> `_handle_hash_conflict` (new name, the 5th attempt raises the original `IntegrityError`); others -> red
+/// msgprint "Duplicate Name" without `raise_exception`, then `DuplicateEntryError` 409 (unless
+/// `ignore_if_duplicate`). Another unique key -> `UniqueValidationError` 417. Other errors (including 1406
+/// `DataError`) are raised as is.
 pub async fn db_insert_opts(
     ctx: &mut Ctx,
     doc: &mut Document,
@@ -839,7 +847,7 @@ pub async fn db_insert_opts(
     Ok(())
 }
 
-/// `re.search(r"column\s+'([^']+)'", e.args[1])` pada pesan 1406.
+/// `re.search(r"column\s+'([^']+)'", e.args[1])` on the 1406 message.
 static TOO_LONG_COLUMN: LazyLock<Option<Regex>> =
     LazyLock::new(|| Regex::new(r"column\s+'([^']+)'").ok());
 
@@ -851,10 +859,10 @@ fn too_long_column(message: &str) -> Option<&str> {
         .map(|m| m.as_str())
 }
 
-/// `UPDATE tab<dt> SET <semua kolom valid kecuali name> WHERE name=%s [AND <kolom>=%s ...]`. Kolom dari
-/// `get_valid_dict` (lihat [`db_values`]); `name` diikat `cstr(name)`, lalu filter tambahan berurutan.
-/// Nilai diperiksa [`mysqldb_args`] dengan statement upstream (`WHERE `name`=%s` saja; filter DEV-25 tambahan
-/// hanya ada di statement Karat), sehingga pesan error list/dict sama dengan upstream.
+/// `UPDATE tab<dt> SET <all valid columns except name> WHERE name=%s [AND <column>=%s ...]`. Columns from
+/// `get_valid_dict` (see [`db_values`]); `name` is bound as `cstr(name)`, then the extra filters in order. The
+/// values are checked by [`mysqldb_args`] with the upstream statement (`WHERE `name`=%s` only; the extra DEV-25
+/// filters exist only in Karat's statement), so the list/dict error messages equal upstream.
 pub(crate) fn update_sql(
     doc: &Document,
     meta: &DocMeta,
@@ -886,16 +894,17 @@ pub(crate) fn update_sql(
     Ok(karat_db::qb::build(&stmt)?)
 }
 
-/// `db_update()` (document.py 2920–2963): semua kolom valid kecuali `name`, `WHERE name=%s`. Pemanggil menangani
-/// cabang `__islocal`/tanpa nama (`db_insert`). 1406 dengan kolom dikenali -> `frappe.throw` "Value Too Long"
-/// 417; unique -> `UniqueValidationError` 417; lainnya dilempar apa adanya.
+/// `db_update()` (document.py 2920–2963): all valid columns except `name`, `WHERE name=%s`. The caller handles
+/// the `__islocal`/no-name branch (`db_insert`). 1406 with a recognised column -> `frappe.throw` "Value Too Long"
+/// 417; unique -> `UniqueValidationError` 417; others are raised as is.
 pub async fn db_update(ctx: &mut Ctx, doc: &Document, meta: &DocMeta) -> FrappeResult<()> {
     db_update_filtered(ctx, doc, meta, &[]).await
 }
 
-/// [`db_update`] dengan filter tambahan di `WHERE` (`AND <kolom> = ?`, urut `extra`). Dipakai UPDATE baris child
-/// DEV-25 (`parent`, `parenttype`, `parentfield`): baris yang tidak cocok tidak berubah dan tidak dianggap error
-/// (upstream juga tidak memeriksa `rowcount`); error tulis baris yang cocok dibentuk sama dengan `db_update`.
+/// [`db_update`] with extra filters in `WHERE` (`AND <column> = ?`, in `extra` order). Used by the DEV-25 UPDATE of
+/// child rows (`parent`, `parenttype`, `parentfield`): a row that does not match is not changed and is not an error
+/// (upstream does not check `rowcount` either); write errors of a matching row are built the same way as in
+/// `db_update`.
 pub async fn db_update_filtered(
     ctx: &mut Ctx,
     doc: &Document,
@@ -939,7 +948,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn insert_kolom_urut_valid_fields() {
+    fn insert_columns_in_valid_fields_order() {
         let meta = crate::tests::kt_simple_meta();
         let mut doc = Document::new("KT Simple");
         doc.set("name", Value::from("abc"));
@@ -964,7 +973,7 @@ mod tests {
 
     /// `is_primary_key_violation`/`is_unique_key_violation`/`is_data_too_long` (mysqlclient.py 79-104).
     #[test]
-    fn klasifikasi_error_tulis() {
+    fn write_error_classification() {
         let pk = "Duplicate entry 'tree-a' for key 'PRIMARY'";
         assert_eq!(classify(1062, pk), WriteError::PrimaryKey(pk.into()));
         let uq = "Duplicate entry 'KT Parent 01' for key 'title'";
@@ -987,7 +996,7 @@ mod tests {
 
     /// M3-D9 / gaps V5: `str(DuplicateEntryError(doctype, name, e))`.
     #[test]
-    fn repr_argumen_exception() {
+    fn exception_argument_repr() {
         let mut doc = Document::new("KT Submittable");
         doc.set("name", Value::from("KTS-00008-1"));
         assert_eq!(
@@ -1009,10 +1018,10 @@ mod tests {
         assert_eq!(bold_value(None), "<strong>None</strong>");
     }
 
-    /// `db_update` = `WHERE name`; `db_update_filtered` menambah filter berurutan (bentuk sama dengan UPDATE DEV-25
-    /// di `child.rs:update_sql`).
+    /// `db_update` = `WHERE name`; `db_update_filtered` adds filters in order (same shape as the DEV-25 UPDATE
+    /// in `child.rs:update_sql`).
     #[test]
-    fn update_dengan_filter() {
+    fn update_with_filter() {
         let meta = crate::tests::kt_simple_meta();
         let mut doc = Document::new("KT Simple");
         doc.set("name", Value::from("abc"));
@@ -1049,16 +1058,16 @@ mod tests {
     }
 
     #[test]
-    fn bool_jadi_int() {
+    fn bool_becomes_int() {
         let v = to_sea(&Value::Json(Json::Bool(true))).unwrap();
         assert_eq!(v, sea_query::Value::Bool(Some(true)));
         assert!(to_sea(&Value::Json(serde_json::json!([1]))).is_err());
     }
 
-    /// L1e-01/L1d-02: int Python 2^63..2^64-1 diikat BIGINT UNSIGNED (digit utuh, `Connection.literal(int)`), bukan
-    /// DOUBLE; di atas u64 sudah float sejak parse.
+    /// L1e-01/L1d-02: Python int 2^63..2^64-1 is bound as BIGINT UNSIGNED (all digits, `Connection.literal(int)`), not
+    /// DOUBLE; above u64 it is already a float from parsing.
     #[test]
-    fn u64_jadi_bigint_unsigned() {
+    fn u64_becomes_bigint_unsigned() {
         let v = to_sea(&Value::Json(serde_json::json!(
             18_446_744_073_709_551_615_u64
         )))
@@ -1070,7 +1079,7 @@ mod tests {
         assert_eq!(v, sea_query::Value::Double(Some(1.5)));
     }
 
-    /// Kolom `db_insert` KT Simple (urutan `get_valid_fields`), seperti log oracle K13.
+    /// `db_insert` columns of KT Simple (`get_valid_fields` order), as in the oracle log K13.
     const KT_SIMPLE_COLUMNS: &[&str] = &[
         "name",
         "owner",
@@ -1090,7 +1099,7 @@ mod tests {
         "secret_note",
     ];
 
-    /// Argumen `db_insert` KT Simple baru dengan `idx` dan `notes` tertentu (probe oracle `research-s17-*`).
+    /// `db_insert` arguments of a new KT Simple with a given `idx` and `notes` (oracle probe `research-s17-*`).
     fn kt_simple_args(title: &str, idx: Json, notes: Option<&str>) -> Vec<Value> {
         let ts = Value::from("2026-12-08 19:09:37.870679");
         vec![
@@ -1120,7 +1129,7 @@ mod tests {
         }
     }
 
-    /// `str(e)` 1064 dengan teks `near` (sebelum `repr`) dan nomor baris.
+    /// `str(e)` of 1064 with the text `near` (before `repr`) and the line number.
     fn syntax_message(near: &str, line: usize) -> String {
         mysqldb_error(
             1064,
@@ -1132,7 +1141,7 @@ mod tests {
     }
 
     #[test]
-    fn mysqldb_args_list_kosong_1064_dan_log() {
+    fn mysqldb_args_empty_list_1064_and_log() {
         let mut log = Vec::new();
         let args = kt_simple_args("research-s17-s-2", serde_json::json!([]), None);
         let e = mysqldb_args(&insert_stmt(), &args, &mut log).unwrap_err();
@@ -1147,7 +1156,7 @@ mod tests {
                 "Syntax error in query:\nINSERT INTO `tabKT Simple` (`name`, `owner`, `creation`, `modified`, `modified_by`, `docstatus`, `idx`, `title`, `qty`, `rate`, `amount`, `status`, `posting_date`, `user`, `notes`, `secret_note`)\n\t\t\t\t\tVALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) ['0oihg0e02a', 'Administrator', '2026-12-08 19:09:37.870679', '2026-12-08 19:09:37.870679', 'Administrator', 0, [], 'research-s17-s-2', 0, 0.0, 0.0, 'Open', None, None, None, None]"
             ]
         );
-        // `[[]]` -> `(())`: token error di `)` dalam.
+        // `[[]]` -> `(())`: error token at the inner `)`.
         let args = kt_simple_args("research-s17-s-3", serde_json::json!([[]]), None);
         let e = mysqldb_args(&insert_stmt(), &args, &mut Vec::new()).unwrap_err();
         assert_eq!(
@@ -1160,9 +1169,9 @@ mod tests {
     }
 
     #[test]
-    fn mysqldb_args_teks_near_seperti_mariadb() {
-        // Diamati di oracle (savedocs KT Simple `idx: []`, MariaDB 11.8.9): non-BMP -> `?`, potong 77 byte + `...`
-        // sebelum kontrol ditulis `\HHHH`; escape MySQLdb ikut terlihat.
+    fn mysqldb_args_near_text_like_mariadb() {
+        // Observed in the oracle (savedocs KT Simple `idx: []`, MariaDB 11.8.9): non-BMP -> `?`, cut at 77 bytes +
+        // `...` before controls are written as `\HHHH`; MySQLdb escapes are visible too.
         let cases: &[(&str, String, &str)] = &[
             (
                 "research-s17-n-2",
@@ -1203,14 +1212,14 @@ mod tests {
     }
 
     #[test]
-    fn mysqldb_args_urutan_error() {
+    fn mysqldb_args_error_order() {
         let stmt = insert_stmt();
         let run = |idx: Json, notes: Json| {
             let mut args = kt_simple_args("t", idx, None);
             args[14] = Value::Json(notes);
             mysqldb_args(&stmt, &args, &mut Vec::new())
         };
-        // `literal()` (dict -> TypeError) mendahului parse (1064) dan resolve (1241).
+        // `literal()` (dict -> TypeError) comes before parse (1064) and resolve (1241).
         let e = run(serde_json::json!([]), serde_json::json!({"a": 1})).unwrap_err();
         assert_eq!(
             e.exception_line(),
@@ -1218,7 +1227,7 @@ mod tests {
         );
         let e = run(serde_json::json!([{"k": 1}]), Json::Null).unwrap_err();
         assert_eq!(e.exc, ExcType::TypeError);
-        // 1064 mendahului 1241.
+        // 1064 comes before 1241.
         let e = run(serde_json::json!([[], 1]), Json::Null).unwrap_err();
         assert_eq!(e.exc, ExcType::ProgrammingError);
         let e = run(serde_json::json!([1, 2]), Json::Null).unwrap_err();
@@ -1228,7 +1237,7 @@ mod tests {
         );
         let e = run(serde_json::json!([[1, 2]]), Json::Null).unwrap_err();
         assert_eq!(e.exc, ExcType::OperationalError);
-        // `Float2Str` mendahului parse.
+        // `Float2Str` comes before parse.
         let mut args = kt_simple_args("t", serde_json::json!([]), None);
         args[9] = Value::Float(f64::INFINITY);
         let e = mysqldb_args(&stmt, &args, &mut Vec::new()).unwrap_err();
@@ -1239,7 +1248,7 @@ mod tests {
     }
 
     #[test]
-    fn mysqldb_args_list_satu_elemen_diratakan() {
+    fn mysqldb_args_single_element_list_is_flattened() {
         let stmt = insert_stmt();
         for (idx, want) in [
             (serde_json::json!([5]), Value::Json(serde_json::json!(5))),
@@ -1256,14 +1265,14 @@ mod tests {
             assert_eq!(out[6], want);
             assert_eq!(out[7], Value::from("t"));
         }
-        // Tanpa list/dict: argumen tidak disentuh.
+        // Without list/dict: the arguments are not touched.
         let args = kt_simple_args("t", serde_json::json!(3), None);
         assert_eq!(mysqldb_args(&stmt, &args, &mut Vec::new()).unwrap(), args);
     }
 
     #[test]
     fn mysqldb_args_single_tuple() {
-        // `update_single`: argumen tuple, repr tuple di log (oracle bench console, di-rollback).
+        // `update_single`: tuple arguments, tuple repr in the log (oracle bench console, rolled back).
         let mut log = Vec::new();
         let args = [
             Value::from("KT Single"),
@@ -1291,9 +1300,9 @@ mod tests {
         assert_eq!(py_bytes_repr(b"\t\n\r\x00\x7f"), r"b'\t\n\r\x00\x7f'");
     }
 
-    /// `bytes % mapping` CPython 3.14.8 (oracle) dengan m = {b'p': b"'v\\'w'", b'e': b"'\xc3\xa9\\\"'"}.
+    /// `bytes % mapping` of CPython 3.14.8 (oracle) with m = {b'p': b"'v\\'w'", b'e': b"'\xc3\xa9\\\"'"}.
     #[test]
-    fn mogrify_seperti_cpython() {
+    fn mogrify_like_cpython() {
         let args = vec![
             ("p".to_owned(), br"'v\'w'".to_vec()),
             ("e".to_owned(), "'\u{e9}\\\"'".as_bytes().to_vec()),
@@ -1338,7 +1347,7 @@ mod tests {
                 "%s",
                 "%b requires a bytes-like object, or an object that implements __bytes__, not 'dict'",
             ),
-            // Setelah `%(key)` argumen mapping sudah habis.
+            // After `%(key)` the mapping argument is used up.
             ("%(p)s %s", "not enough arguments for format string"),
             ("%(p)s %'", "not enough arguments for format string"),
             ("%(p)s %*s", "not enough arguments for format string"),
@@ -1394,12 +1403,12 @@ mod tests {
             ("%(p)99999999999999999999s", "ValueError: width too big"),
             ("%(p)s %99999999999999999999s", "ValueError: width too big"),
             ("%(p)s %.99999999999999999999s", "ValueError: prec too big"),
-            // Temuan review L1e-32: presisi bertipe int (INT_MAX), lebar Py_ssize_t.
+            // Review finding L1e-32: precision has type int (INT_MAX), width Py_ssize_t.
             ("%(p).2147483648s", "ValueError: prec too big"),
             ("%(p)s %.2147483648s", "ValueError: prec too big"),
             ("%(p).9223372036854775807s", "ValueError: prec too big"),
             ("%(p)9223372036854775808s", "ValueError: width too big"),
-            // Temuan review L1e-31: byte >= 0x80 sesudah digit lebar/presisi dibaca `Py_CHARMASK`.
+            // Review finding L1e-31: a byte >= 0x80 after width/precision digits is read with `Py_CHARMASK`.
             (
                 "%(p)5\u{e9}",
                 "ValueError: unsupported format character '\u{c3}' (0xc3) at index 5",
@@ -1436,19 +1445,19 @@ mod tests {
         for (q, want) in cases {
             assert_eq!(err(q), *want, "{q}");
         }
-        // `mark` dipetakan ke posisi keluaran; padding raksasa tidak dibangun.
+        // `mark` is mapped to a position in the output; giant padding is not built.
         assert_eq!(ok("%(p).2147483647s|"), r"'v\'w'|");
         let m = mogrify_named("%(p)s {x %(p)999999999s}", &args, 7).unwrap();
         let (out, at) = (m.text, m.mark.unwrap());
         assert_eq!(&out[at..=at], "x");
         assert!(out.len() < 2 * MOGRIFY_TAIL);
-        // Panjang penuh tetap dihitung (statement teks mysqlclient, temuan review L1e-41).
+        // The full length is still counted (mysqlclient text statement, review finding L1e-41).
         assert_eq!(m.len, 6 + 4 + 999_999_999 + 1);
         assert_eq!(
             mogrify_named("%(p)17000000s", &args, 0).unwrap().len,
             17_000_000
         );
-        // Temuan review L1e-33: alokasi lebar raksasa `MemoryError` (pesan kosong).
+        // Review finding L1e-33: a giant width allocation gives `MemoryError` (empty message).
         for q in [
             "%(p)9223372036854775807s",
             "%(p)9223372036854775806s",

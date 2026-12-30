@@ -1,14 +1,15 @@
-# CSRF diperiksa terhadap sesi cookie sebelum header Authorization dibaca (docs/m2/auth.md 2.1, 2.12, A21/A22;
-# auth.py:HTTPRequest.validate_csrf_token lalu app.py:application -> validate_auth). Sesi Administrator yang sudah
-# membuka /desk punya csrf_token: POST dengan token API tanpa header CSRF 400 CSRFTokenError (tanpa traceback,
-# flags.disable_traceback); dengan header CSRF benar, token API salah 401 bertraceback dan hapus cookie.
+# CSRF is checked against the cookie session before the Authorization header is read (docs/m2/auth.md 2.1, 2.12,
+# A21/A22; auth.py:HTTPRequest.validate_csrf_token, then app.py:application -> validate_auth). An Administrator session
+# that has opened /desk has a csrf_token: POST with an API token but without the CSRF header 400 CSRFTokenError (without
+# a traceback, flags.disable_traceback); with the right CSRF header, a wrong API token gives 401 with a traceback and
+# deletes the cookies.
 name: auth/authorization_csrf_order
 as: Administrator
 milestone: M2
 headers:
   Accept: application/json
 steps:
-  - name: GET /desk membuat token CSRF
+  - name: GET /desk creates a CSRF token
     request:
       method: GET
       path: /desk
@@ -17,28 +18,28 @@ steps:
     capture:
       csrf: { path: raw, regex: 'frappe.csrf_token = "([0-9a-f]{56})"', secret: CSRF }
 
-  - name: POST token API salah tanpa CSRF 400
+  - name: POST wrong API token without CSRF 400
     request:
       method: POST
       path: /api/method/frappe.auth.get_logged_user
       headers: { Authorization: "token a:b" }
     expect_same: [status, raw, headers.set-cookie]
 
-  - name: POST token API benar tanpa CSRF juga 400
+  - name: POST correct API token without CSRF also 400
     request:
       method: POST
       path: /api/method/frappe.auth.get_logged_user
       headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001" }
     expect_same: [status, raw, headers.set-cookie]
 
-  - name: POST token API benar dengan CSRF, user tetap Administrator
+  - name: POST correct API token with CSRF, user stays Administrator
     request:
       method: POST
       path: /api/method/frappe.auth.get_logged_user
       headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", X-Frappe-CSRF-Token: "${csrf}" }
     expect_same: [status, raw, headers.set-cookie]
 
-  - name: GET token API salah 401 bertraceback (CSRF tidak diperiksa untuk GET)
+  - name: GET wrong API token 401 with traceback (CSRF is not checked for GET)
     request:
       method: GET
       path: /api/method/frappe.auth.get_logged_user

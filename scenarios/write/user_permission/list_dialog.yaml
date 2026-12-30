@@ -1,10 +1,10 @@
-# Dialog User Permission (M5 S18, FR-DESK-9; docs/m5/users.md 2.6; frappe/core/doctype/user_permission/
-# user_permission.py): add_user_permissions (only_for System Manager; apply_to_all_doctypes 1 -> remove_applicable lalu
-# insert_user_perm apply_to_all; applicable_doctypes -> remove_apply_to_all lalu update_applicable + insert per
-# DocType; menimpa), check_applicable_doc_perm, get_applicable_for_doctype_list (get_linked_doctypes + DocType itu,
-# filter txt, urut, irisan [start:page_len]), get_user_permission_list (join User, urut modified desc), dan
-# clear_user_permissions (frappe.db.delete langsung tanpa controller + frappe.clear_cache penuh; hasil = jumlah
-# baris). Token user_limited (bukan System Manager) 403. reset: menulis User Permission, Permission Log, Version.
+# The User Permission dialog (M5 S18, FR-DESK-9; docs/m5/users.md 2.6; frappe/core/doctype/user_permission/
+# user_permission.py): add_user_permissions (only_for System Manager; apply_to_all_doctypes 1 -> remove_applicable then
+# insert_user_perm apply_to_all; applicable_doctypes -> remove_apply_to_all then update_applicable + one insert per
+# DocType; overwrites), check_applicable_doc_perm, get_applicable_for_doctype_list (get_linked_doctypes + the DocType
+# itself, filter txt, sorted, slice [start:page_len]), get_user_permission_list (join User, ordered by modified desc),
+# and clear_user_permissions (direct frappe.db.delete without a controller + full frappe.clear_cache; result = number of
+# rows). Token user_limited (not a System Manager) 403. reset: writes User Permission, Permission Log, Version.
 name: write/user_permission/list_dialog
 as: Administrator
 milestone: M5
@@ -33,7 +33,7 @@ steps:
     expect_same: [status, body]
     unordered: [body.message]
 
-  - name: add_user_permissions applicable_doctypes menimpa apply_to_all
+  - name: add_user_permissions applicable_doctypes overwrites apply_to_all
     request:
       method: POST
       path: /api/method/frappe.core.doctype.user_permission.user_permission.add_user_permissions
@@ -52,7 +52,7 @@ steps:
     expect_same: [status, body]
     unordered: [body.message]
 
-  - name: add_user_permissions mengurangi applicable_doctypes
+  - name: add_user_permissions reduces applicable_doctypes
     request:
       method: POST
       path: /api/method/frappe.core.doctype.user_permission.user_permission.add_user_permissions
@@ -77,14 +77,14 @@ steps:
       query: { allow: KT Simple, txt: perm2, start: 0, page_length: 5 }
     expect_same: [status, body]
 
-  - name: get_applicable_for_doctype_list langsung filters teks 417
+  - name: get_applicable_for_doctype_list directly with text filters 417
     request:
       method: GET
       path: /api/method/frappe.core.doctype.user_permission.user_permission.get_applicable_for_doctype_list
       query: { doctype: DocType, txt: "", searchfield: name, start: 0, page_len: 20, filters: '{"doctype": "KT Simple"}' }
     expect_same: [status, body]
 
-  - name: get_applicable_for_doctype_list langsung JSON
+  - name: get_applicable_for_doctype_list directly with JSON
     request:
       method: POST
       path: /api/method/frappe.core.doctype.user_permission.user_permission.get_applicable_for_doctype_list
@@ -92,7 +92,7 @@ steps:
       json: { doctype: DocType, txt: "", searchfield: name, start: 0, page_len: 20, filters: { doctype: KT Simple } }
     expect_same: [status, body]
 
-  - name: get_applicable_for_doctype_list langsung txt dan irisan start:page_len
+  - name: get_applicable_for_doctype_list directly with txt and slice start:page_len
     request:
       method: POST
       path: /api/method/frappe.core.doctype.user_permission.user_permission.get_applicable_for_doctype_list
@@ -100,7 +100,7 @@ steps:
       json: { doctype: DocType, txt: "kt", searchfield: name, start: 1, page_len: 3, filters: { doctype: KT Simple } }
     expect_same: [status, body]
 
-  - name: search_link query applicable_for (jalur Desk)
+  - name: search_link query applicable_for (Desk path)
     request:
       method: POST
       path: /api/method/frappe.desk.search.search_link
@@ -108,7 +108,7 @@ steps:
       form: { txt: "", doctype: DocType, reference_doctype: User Permission, page_length: "10", query: frappe.core.doctype.user_permission.user_permission.get_applicable_for_doctype_list, filters: '{"doctype":"KT Simple"}' }
     expect_same: [status, body]
 
-  - name: token user_limited ditolak
+  - name: token user_limited rejected
     request:
       method: POST
       path: /api/method/frappe.core.doctype.user_permission.user_permission.clear_user_permissions
@@ -126,7 +126,7 @@ steps:
     db_check:
       - { table: tabUser Permission, where: "user = 'user_perm2@example.com'", columns: [user, allow, for_value, applicable_for, apply_to_all_doctypes, is_default, hide_descendants] }
 
-  - name: clear_user_permissions kosong
+  - name: clear_user_permissions empty
     request:
       method: POST
       path: /api/method/frappe.core.doctype.user_permission.user_permission.clear_user_permissions

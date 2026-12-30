@@ -1,0 +1,24 @@
+[package]
+name = "karat_release_probe"
+description = "Release upgrade test app: a site with data from version 0.1.0 is migrated by the 0.2.0 binary"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+# The next release: app version 0.2.0, the field `prioritas`, and the patch that fills it.
+release-v2 = []
+
+[[bin]]
+name = "karat-release-probe"
+path = "src/main.rs"
+
+[dependencies]
+karat = { path = "../../crates/karat-sdk/karat" }
+
+[build-dependencies]
+karat-upstream = { path = "../../crates/karat-upstream" }

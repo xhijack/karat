@@ -1,5 +1,5 @@
-# frappe.desk.reportview.get_list (reportview §2.11, §3.5): List Filter seperti Desk dan
-# KT Simple tak terkompresi (posting_date null tetap dikirim).
+# frappe.desk.reportview.get_list (reportview §2.11, §3.5): List Filter like Desk and
+# KT Simple uncompressed (a null posting_date is still sent).
 name: read/get_list
 as: Administrator
 headers:
@@ -7,7 +7,7 @@ headers:
   X-Frappe-CMD: ""
   X-Requested-With: XMLHttpRequest
 steps:
-  - name: List Filter seperti Desk
+  - name: List Filter like Desk
     request:
       method: GET
       path: /api/method/frappe.desk.reportview.get_list

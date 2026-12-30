@@ -1,8 +1,8 @@
-# Child table langsung dengan `parent_doctype` (`database/query.py:Engine.get_query`: permission dari parent,
-# `add_permission_conditions` JOIN `tab<parent>`; `desk/reportview.py:update_wildcard_field_param` dengan
-# `parenttype or parent_doctype` -> `model/__init__.py:get_permitted_fields(parenttype=)` memakai DocPerm parent
-# plus `child_table_fields`, FR-DB-1). Juga `parenttype` sebagai sumber parent untuk `*`, parent tidak ada (404),
-# dan child table tanpa parent.
+# A child table directly with `parent_doctype` (`database/query.py:Engine.get_query`: permission from the parent,
+# `add_permission_conditions` JOIN `tab<parent>`; `desk/reportview.py:update_wildcard_field_param` with
+# `parenttype or parent_doctype` -> `model/__init__.py:get_permitted_fields(parenttype=)` uses the parent DocPerm
+# plus `child_table_fields`, FR-DB-1). Also `parenttype` as the parent source for `*`, a missing parent (404),
+# and a child table without a parent.
 name: read/child/parent_doctype
 milestone: M2
 as: Administrator
@@ -10,7 +10,7 @@ headers:
   Accept: application/json
   X-Requested-With: XMLHttpRequest
 steps:
-  - name: field child dengan parent_doctype memakai JOIN parent
+  - name: child field with parent_doctype uses the parent JOIN
     request:
       method: GET
       path: /api/method/frappe.desk.reportview.get_list
@@ -22,7 +22,7 @@ steps:
         order_by: parent asc, idx asc
     expect_same: [status, body]
 
-  - name: bintang dengan parent_doctype
+  - name: star with parent_doctype
     request:
       method: GET
       path: /api/method/frappe.desk.reportview.get_list
@@ -34,7 +34,7 @@ steps:
         order_by: idx asc
     expect_same: [status, body]
 
-  - name: bintang dengan parenttype
+  - name: star with parenttype
     request:
       method: GET
       path: /api/method/frappe.desk.reportview.get_list
@@ -45,7 +45,7 @@ steps:
         filters: '[["parent", "=", "KTP-00003"]]'
     expect_same: [status, body]
 
-  - name: bintang reportview.get dengan parent_doctype
+  - name: star reportview.get with parent_doctype
     request:
       method: GET
       path: /api/method/frappe.desk.reportview.get
@@ -57,7 +57,7 @@ steps:
         order_by: idx asc
     expect_same: [status, body]
 
-  - name: child table tanpa parent
+  - name: child table without parent
     request:
       method: GET
       path: /api/method/frappe.desk.reportview.get_list
@@ -68,7 +68,7 @@ steps:
         order_by: idx asc
     expect_same: [status, body]
 
-  - name: bintang child table tanpa parent
+  - name: star child table without parent
     request:
       method: GET
       path: /api/method/frappe.desk.reportview.get_list
@@ -79,7 +79,7 @@ steps:
         order_by: idx asc
     expect_same: [status, body]
 
-  - name: parent_doctype tidak ada
+  - name: parent_doctype does not exist
     request:
       method: GET
       path: /api/method/frappe.desk.reportview.get_list
@@ -89,7 +89,7 @@ steps:
         fields: '["*"]'
     expect_same: [status, body]
 
-  - name: parent_doctype pada DocType bukan child diabaikan
+  - name: parent_doctype on a non-child DocType ignored
     request:
       method: GET
       path: /api/method/frappe.desk.reportview.get_list
@@ -101,7 +101,7 @@ steps:
         order_by: name asc
     expect_same: [status, body]
 
-  - name: get_count child dengan parent_doctype
+  - name: get_count child with parent_doctype
     request:
       method: GET
       path: /api/method/frappe.desk.reportview.get_count

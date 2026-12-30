@@ -1,5 +1,5 @@
 {
- "recorded_from": "oracle getpage?name=desktop (Administrator, user_limited, user_perm) dan Jinja2 container backend",
+ "recorded_from": "oracle getpage?name=desktop (Administrator, user_limited, user_perm) and Jinja2 of the backend container",
  "translation_rows": 0,
  "templates": {
   "desktop.html": {
@@ -87,7 +87,7 @@
    }
   },
   {
-   "name": "logo dengan karakter HTML",
+   "name": "logo with HTML characters",
    "context": {
     "brand_logo": "/files/a&b\"<c>'d.png",
     "show_search_bar": 1
@@ -110,7 +110,7 @@
    }
   },
   {
-   "name": "desktop icons layout kosong",
+   "name": "desktop icons layout empty",
    "context": {
     "brand_logo": "/assets/frappe/images/frappe-framework-logo.svg",
     "show_search_bar": 0,
@@ -122,7 +122,7 @@
    }
   },
   {
-   "name": "terjemahan user en",
+   "name": "translations of user en",
    "context": {
     "brand_logo": "/assets/frappe/images/frappe-framework-logo.svg",
     "show_search_bar": 1

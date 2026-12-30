@@ -1,0 +1,71 @@
+# DEV-80 (K-M6-32): a custom Attach field in DocType File with a default value. Every File that is inserted creates a
+# new File attached to it (`core/doctype/file/utils.py:attach_files_to_document`, from `on_update` of all documents),
+# without end. Upstream swallows the `RecursionError` in `except Exception`, so one upload is answered with 200 and
+# leaves 160 File rows and two Error Logs (measured). Karat answers 500 `RecursionError` and leaves nothing behind. The
+# DB content differs because of that.
+name: write/file/nested_attach_default
+milestone: M6
+ddl: true
+isolation: reset
+db_diff: { mode: "off", deviation: DEV-80 }
+full_dbdiff:
+  isolate: DEV-80
+  reason: >-
+    uploads with DEV-80 are rolled back by Karat without leftovers, while the oracle leaves rows in tabFile,
+    tabComment, and tabError Log
+headers:
+  Accept: "application/json"
+  Authorization: "token ktlimitedkey001:ktlimitedsec001"
+steps:
+  - name: Attach field with a default value on File
+    request:
+      method: POST
+      path: "/api/resource/Custom Field"
+      headers: { Authorization: "token ktsysmgrkey0001:ktsysmgrsec0001" }
+      json: { dt: File, fieldname: kt6_lampir, label: KT6 Lampir, fieldtype: Attach, default: "https://contoh.invalid/kt6.txt" }
+    expect_same: [status, body]
+
+  - name: upload one File (DEV-80)
+    request:
+      method: POST
+      path: /api/method/upload_file
+      multipart:
+        files:
+          - { field: file, filename: "kt6-bawaan.txt", content: "kt6-bawaan ${run_id}\n", content_type: text/plain }
+        fields: { is_private: 1 }
+    expect_same: [status, body]
+    deviation: DEV-80
+
+  - name: the server still responds
+    request:
+      method: GET
+      path: "/api/method/frappe.auth.get_logged_user"
+    expect_same: [status, body]
+
+  - name: field deleted
+    request:
+      method: DELETE
+      path: "/api/resource/Custom Field/File-kt6_lampir"
+      headers: { Authorization: "token ktsysmgrkey0001:ktsysmgrsec0001" }
+    expect_same: [status, body]
+
+  - name: upload again after the field is deleted
+    request:
+      method: POST
+      path: /api/method/upload_file
+      multipart:
+        files:
+          - { field: file, filename: "kt6-bawaan-2.txt", content: "kt6-bawaan-2 ${run_id}\n", content_type: text/plain }
+        fields: { is_private: 1 }
+    # Not the whole `body`: its names and timestamps are random, and the numbers of its markers (<Hn>, <TSn>) are
+    # shifted by the DEV-80 step.
+    expect_same:
+      - status
+      - body.message.doctype
+      - body.message.owner
+      - body.message.file_name
+      - body.message.file_url
+      - body.message.file_size
+      - body.message.is_private
+      - body.message.attached_to_doctype
+    capture: { b: body.message.name }

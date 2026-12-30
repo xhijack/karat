@@ -1,0 +1,67 @@
+# A complete setup wizard submit: the first user is created with all default roles, the session switches to that user,
+# and they can use Desk right away. dbdiff is off because the order of the new user's roles in upstream comes from a
+# Python `set` (`setup_wizard.py:_get_default_roles`); the written tables are checked one by one without the order
+# column.
+name: write/setup_wizard/first_user
+as: Administrator
+site: fresh
+milestone: M6
+db_diff: { mode: off, reason: "idx of Has Role and the role list in Permission Log are in random order: _get_default_roles uses a Python set" }
+headers:
+  Accept: application/json
+  X-Requested-With: XMLHttpRequest
+vars: { email: "Pemilik-${uniq}@example.com" }
+steps:
+  - name: submit
+    request:
+      method: POST
+      path: /api/method/frappe.desk.page.setup_wizard.setup_wizard.setup_complete
+      form:
+        args: { currency: INR, country: India, timezone: Asia/Kolkata, language: English, full_name: "Budi Pemilik Site", email: "${email}", enable_telemetry: 0, password: "Karat#Owner1" }
+    expect_same: [status, headers.content-type, headers.set-cookie, cookies, body, raw]
+    db_check:
+      - { table: tabUser, columns: [name, email, first_name, last_name, full_name, username, time_zone, language, user_type, enabled, send_welcome_email, owner, modified_by], settle: 5000 }
+      - { table: tabHas Role, where: "parenttype = 'User'", columns: [parent, parentfield, idx, docstatus, owner] }
+      - { table: __Auth, columns: [doctype, name, fieldname, encrypted] }
+      - { table: tabPermission Log, columns: [for_doctype, for_document, reference_type, reference, owner] }
+      - { table: tabContact, columns: [name, first_name, last_name, full_name, email_id, user, owner], settle: 5000 }
+      - { table: tabContact Email, columns: [parent, email_id, is_primary], settle: 5000 }
+      - { table: tabUser Social Login, columns: [parent, provider] }
+      - { table: tabNotification Settings, columns: [name, enabled, owner] }
+      - { table: tabNotification Type Preference, columns: [parent, parentfield, idx] }
+      - { table: tabDocShare, columns: [user, share_doctype, share_name, read, write, share, owner] }
+      - { table: tabComment, columns: [comment_type, reference_doctype, reference_name, comment_email, content, owner] }
+      - { table: tabActivity Log, columns: [subject, user, operation, status, full_name, owner] }
+      - { table: tabDefaultValue, columns: [parent, parenttype, parentfield, defkey, defvalue, owner] }
+      - { table: tabSingles, where: "doctype in ('System Settings', 'Global Search Settings') and field <> 'modified'" }
+      - { table: tabInstalled Application, columns: [app_name, is_setup_complete, modified_by] }
+      - { table: tabGender, columns: [name, gender, owner] }
+      - { table: tabSalutation, columns: [name, salutation, owner] }
+      - { table: tabGlobal Search DocType, columns: [parent, idx, document_type] }
+      - { table: tabVersion, columns: [ref_doctype, docname, data, owner] }
+      - { table: tabError Log, columns: [method] }
+  # The contents of the role column are compared here, not in db_check: idx follows the order of a Python `set`, which
+  # is random per process, while the count and the set must be exactly the same.
+  - name: roles of the first user
+    request:
+      method: GET
+      path: /api/method/frappe.client.get_list
+      query: { doctype: Has Role, parent: User, fields: '["parent","parentfield","role"]', filters: '{"parenttype":"User"}', order_by: "parent asc, role asc", limit_page_length: 0 }
+    expect_same: [status, body]
+  - name: session user
+    request: { method: GET, path: /api/method/frappe.auth.get_logged_user }
+    expect_same: [status, body]
+  - name: boot of the first user
+    request: { method: GET, path: /desk, headers: { Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8" } }
+    expect_same: [status, headers.x-page-name, boot]
+    capture: { csrf: { path: raw, regex: 'frappe.csrf_token = "([0-9a-f]{56})"', secret: CSRF } }
+    unordered: [boot.user.roles, boot.user.can_select, boot.user.can_create, boot.user.can_write, boot.user.can_read, boot.user.can_submit, boot.user.can_cancel, boot.user.can_delete, boot.user.can_get_report, boot.user.allow_modules, boot.user.all_read, boot.user.can_search, boot.user.in_create, boot.user.can_export, boot.user.can_import, boot.user.can_print, boot.user.can_email, boot.user.permitted_modules, boot.single_types, boot.desktop_icon_urls.frappe.subtle, boot.desktop_icon_urls.frappe.solid]
+  - name: first ToDo
+    request: { method: POST, path: /api/resource/ToDo, headers: { X-Frappe-CSRF-Token: "${csrf}" }, json: { description: "Pertama ${uniq}" } }
+    expect_same: [status, body]
+  - name: ToDo list
+    request: { method: GET, path: /api/resource/ToDo, query: { fields: '["description","owner","allocated_to"]' } }
+    expect_same: [status, body]
+  - name: login with the new password
+    request: { method: POST, path: /api/method/login, headers: { Cookie: "s17=1" }, json: { usr: "${email}", pwd: "Karat#Owner1" } }
+    expect_same: [status, body]

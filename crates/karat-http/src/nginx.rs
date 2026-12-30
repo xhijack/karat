@@ -1,22 +1,22 @@
-//! Lapisan depan yang meniru nginx oracle (`/etc/nginx/conf.d/frappe.conf`, nginx 1.26.3). Di oracle, nginx
-//! menjawab sebagian request sebelum Frappe (www §2.1, §2.13); Karat tidak punya nginx, jadi perilaku yang
-//! terlihat dari luar ditiru di sini:
+//! The front layer that mimics the oracle's nginx (`/etc/nginx/conf.d/frappe.conf`, nginx 1.26.3). In the oracle, nginx
+//! answers some requests before Frappe (www §2.1, §2.13); Karat has no nginx, so the behaviour
+//! visible from outside is replicated here:
 //!
 //! | nginx | Karat |
 //! | --- | --- |
-//! | `location /assets { try_files $uri =404; }` | [`crate::static_files`] dari `KARAT_ASSETS` |
-//! | `location ~ ^/protected/(.*) { internal; }` | 404 halaman nginx |
-//! | `location /socket.io` | diteruskan ke route realtime |
-//! | `location /`: `rewrite ^(.+)/$ $1 permanent;`, `^(.+)/index\.html$`, `^(.+)\.html$` | 301 halaman nginx, `Location` relatif (`absolute_redirect off`) + query |
-//! | `location ~ ^/files/.*.(htm\|html\|svg\|xml)`: `Content-disposition: attachment` | idem, tanpa rewrite |
-//! | `try_files /<site>/public/$uri @webserver` | file publik site (`<sites>/<site>/public/...`), selain itu siklus Frappe |
-//! | `include snippets/security_headers.conf` (`add_header ... always`) | [`security_headers`] di semua respons |
-//! | `client_max_body_size 50m;` (tingkat `server`) | `Content-Length` > 50 MiB: 413 halaman nginx + `Connection: close` di semua location kecuali `/protected` (404 lebih dulu); body chunked > 50 MiB ke siklus Frappe: 413 nginx dari [`crate::pipeline`] (K-G3-8) |
-//! | `set_real_ip_from 127.0.0.1; real_ip_header X-Forwarded-For;` + `proxy_set_header X-Forwarded-For $remote_addr` (`@webserver`) / `$proxy_add_x_forwarded_for` (`/socket.io`) | [`remote_addr`], header ditimpa sebelum siklus Frappe |
+//! | `location /assets { try_files $uri =404; }` | [`crate::static_files`] from `KARAT_ASSETS` or the embedded bundle |
+//! | `location ~ ^/protected/(.*) { internal; }` | the nginx 404 page |
+//! | `location /socket.io` | passed to the realtime route |
+//! | `location /`: `rewrite ^(.+)/$ $1 permanent;`, `^(.+)/index\.html$`, `^(.+)\.html$` | the nginx 301 page, relative `Location` (`absolute_redirect off`) + query |
+//! | `location ~ ^/files/.*.(htm\|html\|svg\|xml)`: `Content-disposition: attachment` | the same, without rewrites |
+//! | `try_files /<site>/public/$uri @webserver` | public site files (`<sites>/<site>/public/...`), otherwise the Frappe cycle |
+//! | `include snippets/security_headers.conf` (`add_header ... always`) | [`security_headers`] in all responses |
+//! | `client_max_body_size 50m;` (level `server`) | `Content-Length` > 50 MiB: the nginx 413 page + `Connection: close` in all locations except `/protected` (404 first); a chunked body > 50 MiB to the Frappe cycle: the nginx 413 from [`crate::pipeline`] (K-G3-8) |
+//! | `set_real_ip_from 127.0.0.1; real_ip_header X-Forwarded-For;` + `proxy_set_header X-Forwarded-For $remote_addr` (`@webserver`) / `$proxy_add_x_forwarded_for` (`/socket.io`) | [`remote_addr`], the header is overwritten before the Frappe cycle |
 //!
-//! URI dinormalisasi seperti `ngx_http_parse_complex_uri` (decode `%XX`, `merge_slashes`, `.`/`..`) hanya
-//! untuk pemilihan location dan path file; siklus Frappe menerima URI mentah, sama seperti `proxy_pass` tanpa
-//! URI di oracle. gzip on-the-fly dan header `Server`/`Vary` tidak ditiru (DEV-10).
+//! The URI is normalised like `ngx_http_parse_complex_uri` (decode `%XX`, `merge_slashes`, `.`/`..`) only to choose the
+//! location and the file path; the Frappe cycle receives the raw URI, same as `proxy_pass` without a URI in the oracle.
+//! On-the-fly gzip and the `Server` header are not replicated (DEV-10); bundle assets are sent as gz (DEV-64).
 
 use crate::site::{is_valid_site_name, site_name_from_headers};
 use crate::state::AppState;
@@ -30,7 +30,7 @@ use axum::response::Response;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
 
-/// `snippets/security_headers.conf` oracle, urutan sesuai file.
+/// The oracle's `snippets/security_headers.conf`, in file order.
 pub const SECURITY_HEADERS: [(&str, &str); 5] = [
     ("x-frame-options", "SAMEORIGIN"),
     (
@@ -45,13 +45,14 @@ pub const SECURITY_HEADERS: [(&str, &str); 5] = [
     ),
 ];
 
-/// `client_max_body_size 50m` server oracle (`/etc/nginx/conf.d/frappe.conf`): batas body dalam byte. nginx
-/// (`ngx_http_core_find_config_phase`) menolak `content_length_n > client_max_body_size` dengan 413 sebelum proxy
-/// (K-G3-8; System Settings `max_file_size` > 50 MB tidak menaikkannya).
+/// `client_max_body_size 50m` of the oracle server (`/etc/nginx/conf.d/frappe.conf`): the body limit in bytes. nginx
+/// (`ngx_http_core_find_config_phase`) rejects `content_length_n > client_max_body_size` with 413 before the proxy
+/// (K-G3-8; a System Settings `max_file_size` > 50 MB does not raise it).
 pub const CLIENT_MAX_BODY_SIZE: usize = 50 * 1024 * 1024;
 
-/// 413 nginx "client intended to send too large body": halaman error nginx, koneksi ditutup (`Connection: close`,
-/// `r->keepalive = 0`). Bentuk dari oracle (POST `Content-Length: 52428801` tanpa sesi, body 176 byte).
+/// The nginx 413 "client intended to send too large body": the nginx error page, the connection is closed
+/// (`Connection: close`, `r->keepalive = 0`). The shape comes from the oracle (POST `Content-Length: 52428801` without
+/// a session, body of 176 bytes).
 pub fn too_large() -> Response {
     let mut res = error_page(StatusCode::PAYLOAD_TOO_LARGE);
     res.headers_mut()
@@ -59,7 +60,7 @@ pub fn too_large() -> Response {
     res
 }
 
-/// Halaman error bawaan nginx (`ngx_http_special_response_handler`, `server_tokens off`).
+/// The built-in nginx error page (`ngx_http_special_response_handler`, `server_tokens off`).
 pub fn error_body(status: StatusCode) -> String {
     let reason = match status.as_u16() {
         301 => "Moved Permanently",
@@ -70,6 +71,7 @@ pub fn error_body(status: StatusCode) -> String {
         412 => "Precondition Failed",
         413 => "Request Entity Too Large",
         416 => "Requested Range Not Satisfiable",
+        503 => "Service Temporarily Unavailable",
         504 => "Gateway Time-out",
         _ => status.canonical_reason().unwrap_or(""),
     };
@@ -79,7 +81,7 @@ pub fn error_body(status: StatusCode) -> String {
     )
 }
 
-/// Respons halaman error nginx: `Content-Type: text/html` tanpa charset.
+/// An nginx error page response: `Content-Type: text/html` without charset.
 pub fn error_page(status: StatusCode) -> Response {
     let mut res = Response::new(Body::from(error_body(status)));
     *res.status_mut() = status;
@@ -88,7 +90,7 @@ pub fn error_page(status: StatusCode) -> Response {
     res
 }
 
-/// `add_header ... always` dari `security_headers.conf`, ditambahkan di akhir header semua respons.
+/// `add_header ... always` from `security_headers.conf`, added at the end of the headers of all responses.
 pub async fn security_headers(req: Request, next: Next) -> Response {
     let mut res = next.run(req).await;
     for (name, value) in SECURITY_HEADERS {
@@ -100,8 +102,8 @@ pub async fn security_headers(req: Request, next: Next) -> Response {
     res
 }
 
-/// Normalisasi URI gaya `ngx_http_parse_complex_uri`: decode `%XX`, gabung slash, buang `.`, `..` naik satu
-/// segmen. None bila tidak valid (nginx 400): `%` tanpa dua digit hex, `%00`, atau `..` melewati root.
+/// URI normalisation in the style of `ngx_http_parse_complex_uri`: decode `%XX`, merge slashes, drop `.`, `..` goes up
+/// one segment. None if invalid (nginx 400): `%` without two hex digits, `%00`, or `..` past the root.
 pub fn normalize_uri(raw: &str) -> Option<String> {
     let bytes = raw.as_bytes();
     if bytes.first() != Some(&b'/') {
@@ -170,8 +172,8 @@ fn hex(b: u8) -> Option<u8> {
     }
 }
 
-/// Rewrite `location /` oracle (berhenti di aturan pertama yang cocok, `permanent`):
-/// `^(.+)/$`, `^(.+)/index\.html$`, `^(.+)\.html$`. Mengembalikan `$1`.
+/// The rewrites of the oracle's `location /` (stops at the first rule that matches, `permanent`):
+/// `^(.+)/$`, `^(.+)/index\.html$`, `^(.+)\.html$`. Returns `$1`.
 pub fn rewrite_target(uri: &str) -> Option<&str> {
     if uri.len() > 1
         && let Some(stem) = uri.strip_suffix('/')
@@ -191,8 +193,8 @@ pub fn rewrite_target(uri: &str) -> Option<&str> {
     None
 }
 
-/// Escape capture rewrite di `Location` bila URI asli memuat `%` (nginx `quoted_uri`); set karakter diamati di
-/// oracle: kontrol, spasi, `"`, `#`, `%`, dan byte >= 0x7F.
+/// Escape the rewrite capture in `Location` if the original URI contains `%` (nginx `quoted_uri`); the character set
+/// was observed in the oracle: control characters, space, `"`, `#`, `%`, and bytes >= 0x7F.
 fn escape_location(target: &str, raw: &str) -> String {
     if !raw.contains('%') {
         return target.to_owned();
@@ -208,7 +210,7 @@ fn escape_location(target: &str, raw: &str) -> String {
     out
 }
 
-/// `location ~ ^/files/.*.(htm|html|svg|xml)` (regex tanpa jangkar akhir).
+/// `location ~ ^/files/.*.(htm|html|svg|xml)` (a regex without an end anchor).
 fn is_files_markup(uri: &str) -> bool {
     let Some(rest) = uri.strip_prefix("/files/") else {
         return false;
@@ -221,12 +223,12 @@ fn is_files_markup(uri: &str) -> bool {
     })
 }
 
-/// Middleware lapisan nginx. Dipasang di luar router (`crate::app`).
+/// Middleware of the nginx layer. Installed outside the router (`crate::app`).
 pub async fn front(State(state): State<AppState>, req: Request, next: Next) -> Response {
-    // Body tidak `Sync`: pisahkan supaya hanya bagian kepala yang dipinjam melewati await.
+    // The body is not `Sync`: split it off so that only the head is borrowed across the await.
     let (parts, body) = req.into_parts();
-    // NFR-4: site request (resolusi sama dengan siklus Frappe) di span, juga untuk respons yang dijawab lapisan
-    // ini. `user` tetap kosong di sini: nginx oracle tidak mengautentikasi.
+    // NFR-4: the site of the request (same resolution as the Frappe cycle) in the span, also for responses answered by
+    // this layer. `user` stays empty here: the oracle's nginx does not authenticate.
     let authority = parts.uri.authority().map(|a| a.as_str());
     let site = site_name_from_headers(&parts.headers, authority, &state.server_name);
     tracing::Span::current().record("site", site.as_str());
@@ -237,8 +239,8 @@ pub async fn front(State(state): State<AppState>, req: Request, next: Next) -> R
     if uri.starts_with("/protected/") {
         return error_page(StatusCode::NOT_FOUND);
     }
-    // `client_max_body_size 50m`: diperiksa sesudah pemilihan location (`internal` 404 lebih dulu), sebelum rewrite
-    // 301, aset, dan proxy (K-G3-8).
+    // `client_max_body_size 50m`: checked after the location is chosen (`internal` 404 first), before the 301
+    // rewrites, assets, and the proxy (K-G3-8).
     if parts
         .headers
         .get(header::CONTENT_LENGTH)
@@ -286,14 +288,14 @@ pub async fn front(State(state): State<AppState>, req: Request, next: Next) -> R
         }
         return res;
     }
-    // `@webserver`: `proxy_set_header X-Forwarded-For $remote_addr`. Frappe (`auth.py:set_request_ip`) memercayai
-    // header ini, jadi nilai dari klien tidak boleh sampai ke siklus Frappe (temuan review SEC-3).
+    // `@webserver`: `proxy_set_header X-Forwarded-For $remote_addr`. Frappe (`auth.py:set_request_ip`) trusts
+    // this header, so a value from the client must not reach the Frappe cycle (review finding SEC-3).
     let mut parts = parts;
     set_forwarded_for(&mut parts.headers, remote, false);
     next.run(Request::from_parts(parts, body)).await
 }
 
-/// Alamat peer TCP koneksi (`ConnectInfo` dari [`crate::serve`]).
+/// The TCP peer address of the connection (`ConnectInfo` from [`crate::serve`]).
 fn peer_ip(parts: &Parts) -> Option<IpAddr> {
     parts
         .extensions
@@ -301,10 +303,11 @@ fn peer_ip(parts: &Parts) -> Option<IpAddr> {
         .map(|c| c.0.ip())
 }
 
-/// `$remote_addr` nginx oracle: alamat peer TCP; bila peer `127.0.0.1` (`set_real_ip_from 127.0.0.1`), modul realip
-/// (`real_ip_header X-Forwarded-For; real_ip_recursive off;`, `ngx_http_get_forwarded_addr_internal`) memakai
-/// alamat terakhir `X-Forwarded-For` (token setelah spasi/koma terakhir, `addr` atau `addr:port`); token yang
-/// bukan alamat membuat `$remote_addr` tetap alamat peer. None bila peer tidak diketahui (uji in-process).
+/// `$remote_addr` of the oracle's nginx: the TCP peer address; if the peer is `127.0.0.1`
+/// (`set_real_ip_from 127.0.0.1`), the realip module (`real_ip_header X-Forwarded-For; real_ip_recursive off;`,
+/// `ngx_http_get_forwarded_addr_internal`) uses the last address of `X-Forwarded-For` (the token after the last
+/// space/comma, `addr` or `addr:port`); a token that is not an address leaves `$remote_addr` at the peer address. None
+/// if the peer is unknown (in-process tests).
 pub fn remote_addr(peer: Option<IpAddr>, headers: &HeaderMap) -> Option<IpAddr> {
     let peer = peer?;
     if peer != IpAddr::V4(Ipv4Addr::LOCALHOST) {
@@ -335,9 +338,9 @@ fn parse_addr_port(s: &str) -> Option<IpAddr> {
     s.strip_prefix('[')?.strip_suffix(']')?.parse().ok()
 }
 
-/// Tulis `X-Forwarded-For` untuk upstream: `$remote_addr`, atau (`append`, `$proxy_add_x_forwarded_for`) nilai
-/// klien ditambah `, $remote_addr`. Tanpa alamat peer (uji in-process) header klien dibuang, termasuk
-/// `Remote-Addr`, supaya tidak pernah dipercaya `set_request_ip`.
+/// Write `X-Forwarded-For` for upstream: `$remote_addr`, or (`append`, `$proxy_add_x_forwarded_for`) the client
+/// value plus `, $remote_addr`. Without a peer address (in-process tests) the client headers are dropped, including
+/// `Remote-Addr`, so that `set_request_ip` never trusts them.
 fn set_forwarded_for(headers: &mut HeaderMap, remote: Option<IpAddr>, append: bool) {
     let xff = HeaderName::from_static("x-forwarded-for");
     let Some(remote) = remote else {
@@ -362,7 +365,7 @@ fn set_forwarded_for(headers: &mut HeaderMap, remote: Option<IpAddr>, append: bo
     }
 }
 
-/// `<sites>/<site>/public<uri>` untuk site request ini (resolusi sama dengan siklus Frappe), atau None.
+/// `<sites>/<site>/public<uri>` for the site of this request (same resolution as the Frappe cycle), or None.
 fn site_public_path(state: &AppState, site: &str, uri: &str) -> Option<PathBuf> {
     if uri.ends_with('/') {
         return None;
@@ -377,16 +380,15 @@ fn site_public_path(state: &AppState, site: &str, uri: &str) -> Option<PathBuf> 
     Some(state.sites.sites_path().join(site).join("public").join(rel))
 }
 
-/// `location /assets { try_files $uri =404; }` dengan root `sites/`: `/assets/<rel>` -> `KARAT_ASSETS/<rel>`.
+/// `location /assets { try_files $uri =404; }` with root `sites/`: `/assets/<rel>` -> `KARAT_ASSETS/<rel>` or
+/// an entry of the embedded bundle.
 async fn assets(state: &AppState, parts: &Parts, uri: &str) -> Response {
-    let rel = match uri.strip_prefix("/assets/") {
-        Some(r) if !r.is_empty() && !r.ends_with('/') => r,
-        _ => return error_page(StatusCode::NOT_FOUND),
-    };
-    let path = state.assets.join(rel);
-    match static_files::stat_file(&path).await {
-        Some(stamp) => static_files::serve(&parts.method, &parts.headers, &path, uri, stamp).await,
-        None => error_page(StatusCode::NOT_FOUND),
+    match uri.strip_prefix("/assets/") {
+        Some(rel) if !rel.is_empty() && !rel.ends_with('/') => {
+            let (method, version, headers) = (&parts.method, parts.version, &parts.headers);
+            static_files::serve_asset(method, version, headers, &state.assets, rel, uri).await
+        }
+        _ => error_page(StatusCode::NOT_FOUND),
     }
 }
 
@@ -402,15 +404,15 @@ mod tests {
         h
     }
 
-    /// SEC-3: `$remote_addr` nginx oracle. Peer selain `127.0.0.1` tidak bisa dipalsukan lewat header.
+    /// SEC-3: `$remote_addr` of the oracle's nginx. A peer other than `127.0.0.1` cannot be spoofed through a header.
     #[test]
-    fn remote_addr_seperti_realip_nginx() {
+    fn remote_addr_matches_nginx_realip() {
         let docker: IpAddr = "10.0.2.1".parse().unwrap();
         let lo = IpAddr::V4(Ipv4Addr::LOCALHOST);
         let ip = |s: &str| s.parse::<IpAddr>().unwrap();
         assert_eq!(remote_addr(Some(docker), &xff(&["6.6.6.6"])), Some(docker));
         assert_eq!(remote_addr(Some(docker), &xff(&[])), Some(docker));
-        // set_real_ip_from 127.0.0.1, real_ip_recursive off: alamat terakhir.
+        // set_real_ip_from 127.0.0.1, real_ip_recursive off: the last address.
         assert_eq!(
             remote_addr(Some(lo), &xff(&["6.6.6.6, 1.2.3.4"])),
             Some(ip("1.2.3.4"))
@@ -433,14 +435,14 @@ mod tests {
         );
         assert_eq!(remote_addr(Some(lo), &xff(&["bukan-ip"])), Some(lo));
         assert_eq!(remote_addr(Some(lo), &xff(&[])), Some(lo));
-        // Hanya 127.0.0.1 yang dipercaya, bukan ::1.
+        // Only 127.0.0.1 is trusted, not ::1.
         let v6lo: IpAddr = "::1".parse().unwrap();
         assert_eq!(remote_addr(Some(v6lo), &xff(&["1.2.3.4"])), Some(v6lo));
         assert_eq!(remote_addr(None, &xff(&["1.2.3.4"])), None);
     }
 
     #[test]
-    fn x_forwarded_for_ditimpa_atau_ditambah() {
+    fn x_forwarded_for_overwritten_or_appended() {
         let ip: IpAddr = "10.0.2.1".parse().unwrap();
         let mut h = xff(&["6.6.6.6", "7.7.7.7"]);
         h.insert("remote-addr", HeaderValue::from_static("8.8.8.8"));
@@ -460,7 +462,7 @@ mod tests {
     }
 
     #[test]
-    fn halaman_error_nginx_panjang_sama_oracle() {
+    fn nginx_error_page_length_matches_oracle() {
         assert_eq!(error_body(StatusCode::NOT_FOUND).len(), 146);
         assert_eq!(error_body(StatusCode::MOVED_PERMANENTLY).len(), 162);
         assert_eq!(error_body(StatusCode::METHOD_NOT_ALLOWED).len(), 150);
@@ -474,7 +476,7 @@ mod tests {
     }
 
     #[test]
-    fn normalisasi_uri() {
+    fn uri_normalization() {
         assert_eq!(normalize_uri("/a//b/").as_deref(), Some("/a/b/"));
         assert_eq!(normalize_uri("/a/./b/").as_deref(), Some("/a/b/"));
         assert_eq!(normalize_uri("/assets/../login").as_deref(), Some("/login"));
@@ -488,7 +490,7 @@ mod tests {
     }
 
     #[test]
-    fn rewrite_seperti_oracle() {
+    fn rewrite_matches_oracle() {
         assert_eq!(rewrite_target("/desk/"), Some("/desk"));
         assert_eq!(rewrite_target("/"), None);
         assert_eq!(rewrite_target("/login"), None);
@@ -500,7 +502,7 @@ mod tests {
     }
 
     #[test]
-    fn escape_location_seperti_oracle() {
+    fn escape_location_matches_oracle() {
         assert_eq!(escape_location("/desk x", "/desk%20x/"), "/desk%20x");
         assert_eq!(escape_location("/a?b", "/a%3Fb/"), "/a?b");
         assert_eq!(escape_location("/a'b<c", "/a%27b%3Cc/"), "/a'b<c");

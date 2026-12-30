@@ -1,0 +1,40 @@
+# Meta of the app's DocTypes (FR-META, docs/m6/sdk.md 7.10): fields and children, `__js` from the app files embedded in
+# the binary, workflow, permissions of a limited user, and the v2 meta endpoint.
+name: app/getdoctype_demo
+as: Administrator
+milestone: M6
+isolation: shared
+oracle: oe
+headers:
+  Accept: application/json
+vars:
+  lim: "token ktlimitedkey001:ktlimitedsec001"
+steps:
+  - name: Demo Task with child
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: { doctype: Demo Task, with_parent: 1 }
+    expect_same: [status, body]
+  - name: Demo Project
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: { doctype: Demo Project }
+    expect_same: [status, body]
+  - name: Demo Task for the limited user
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      headers: { Authorization: "${lim}", Cookie: "" }
+      query: { doctype: Demo Task }
+    expect_same: [status, body]
+  - name: meta v2
+    request: { method: GET, path: /api/v2/doctype/Demo Task/meta }
+    expect_same: [status, body]
+  - name: after_install seed documents
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      query: { doctype: Demo Project, name: Seed Project }
+    expect_same: [status, body]

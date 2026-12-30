@@ -1,24 +1,27 @@
-//! `ORDER BY` dan `GROUP BY` (`database/query.py`: `apply_group_by`, `apply_order_by`, `_apply_default_order_by`,
+//! `ORDER BY` and `GROUP BY` (`database/query.py`: `apply_group_by`, `apply_order_by`, `_apply_default_order_by`,
 //! `_validate_and_parse_field_for_clause`, `_validate_group_by`, `_validate_order_by`;
 //! `database/utils.py:get_doctype_sort_info`), FR-DB-5.
 //!
-//! - Digit (`"1"`) menjadi identifier kolom tabel utama apa adanya (pypika `orderby(str)` -> `Field(str,
-//!   table=_from[0])`), lalu ditolak MariaDB 1054 (tiruan allowlist FR-DB-4).
-//! - Alias field/fungsi -> `Field(alias)` tanpa tabel dan tanpa cek permission, kecuali alias yang merujuk kolom
-//!   ber-mask (K-M5-6, DEV-45 diperluas: [`masked_alias_guard`], juga untuk nama tanpa tabel yang sama dengan alias).
-//! - `` `tabX`.`f` `` -> kolom `tabX` (cek permission filter pada DocType X); kolom tabel asing di ORDER BY/GROUP
-//!   BY tidak memicu namespace pypika.
-//! - `link.f` / `table.f` -> join ([`super::dynamic`]) dengan cek permission field link dan target, atau field
-//!   child menurut permission parent.
-//! - Urutan default: `CORE_DOCTYPES` (query.py) -> `creation DESC`; selain itu `sort_field or "creation"`,
-//!   `sort_order or "DESC"`, `sort_field` berkoma dipecah `split(maxsplit=1)`. Tanpa arah: compat ASC, qb DESC.
-//! - ORDER BY atas field ber-mask bagi session user (K-M5-33, DEV-45 diperluas; G2D-3): deklarasi `sort_field` meta
-//!   ([`apply_default_order_by`]) dan deklarasi `order_by` eksplisit ([`apply_order_by`]) yang merujuk field ber-mask
-//!   diganti diam-diam di tempatnya dengan urutan bawaan upstream untuk DocType tanpa `sort_field` (`creation desc`,
-//!   sekali), tanpa 403; `search_widget` (`idx desc, <get_order_by>, name asc`) jadi persis urutan upstream untuk
-//!   DocType tanpa `sort_field`. GROUP BY atas field ber-mask tetap ditolak (K-M5-6).
+//! - Digits (`"1"`) become a column identifier of the main table as they are (pypika `orderby(str)` -> `Field(str,
+//!   table=_from[0])`), then MariaDB rejects them with 1054 (FR-DB-4 allowlist imitation).
+//! - Field/function alias -> `Field(alias)` without a table and without a permission check, except an alias that refers
+//!   to a masked column (K-M5-6, DEV-45 extended: [`masked_alias_guard`], also for a name without a table equal to an
+//!   alias).
+//! - `` `tabX`.`f` `` -> column of `tabX` (filter permission check on DocType X); a column of a foreign table in ORDER
+//!   BY/ GROUP BY does not trigger the pypika namespace.
+//! - `link.f` / `table.f` -> join ([`super::dynamic`]) with a permission check of the link field and the target, or a
+//!   child field by the parent's permissions.
+//! - Default order: `CORE_DOCTYPES` (query.py) -> `creation DESC`; otherwise `sort_field or "creation"`,
+//!   `sort_order or "DESC"`, a `sort_field` with commas is split by `split(maxsplit=1)`. No direction: compat ASC, qb
+//!   DESC.
+//! - ORDER BY on a field masked for the session user (K-M5-33, DEV-45 extended; G2D-3): declarations from `sort_field`
+//!   meta ([`apply_default_order_by`]) and explicit `order_by` declarations ([`apply_order_by`]) that refer to a masked
+//!   field are silently replaced in place with upstream's default order for a DocType without `sort_field`
+//!   (`creation desc`, once), without a 403; `search_widget` (`idx desc, <get_order_by>, name asc`) then has exactly
+//!   upstream's order for a DocType without `sort_field`. GROUP BY on a masked field is still rejected (K-M5-6).
 
-use super::ast::{Dir, TableRef, Term};
+use super::ast::{Column, Dir, TableRef, Term};
+use super::bounds::Parts;
 use super::dynamic::{self, DynamicField, LinkPerm};
 use super::engine::Engine;
 use super::env::QueryEnv;
@@ -27,29 +30,69 @@ use super::plan::DocPlanRequest;
 use super::py;
 use super::{QueryError, QueryMode, QueryResult};
 use karat_core::ExcType;
+use karat_core::busy::Pace;
 use serde_json::Value as Json;
+use std::collections::{HashMap, HashSet};
 
-/// Satu deklarasi `ORDER BY` hasil `_validate_order_by`: field dan arah (`None` = tanpa arah).
-pub(crate) fn split_order_declarations(order_by: &str) -> Vec<(String, Option<String>)> {
-    let mut out = Vec::new();
-    for declaration in order_by.split(',') {
+/// One `ORDER BY` declaration from `_validate_order_by`: field and direction (`None` = no direction).
+pub(crate) fn split_order_declarations(
+    order_by: &str,
+) -> impl Iterator<Item = (String, Option<String>)> {
+    order_by.split(',').filter_map(|declaration| {
         let d = karat_core::pystr::py_strip(declaration);
         if d.is_empty() {
-            continue;
+            return None;
         }
         let parts: Vec<&str> = d.split_whitespace().collect();
         let last = parts.last().map(|p| p.to_lowercase());
-        match last {
+        Some(match last {
             Some(dir) if parts.len() > 1 && (dir == "asc" || dir == "desc") => {
-                out.push((parts[..parts.len() - 1].join(" "), Some(dir)));
+                (parts[..parts.len() - 1].join(" "), Some(dir))
             }
-            _ => out.push((d.to_owned(), None)),
-        }
-    }
-    out
+            _ => (d.to_owned(), None),
+        })
+    })
 }
 
-/// Arah ORDER BY: compat `desc` -> DESC lainnya ASC; qb `asc` -> ASC lainnya DESC.
+/// Select aliases of one query for `ORDER BY`/`GROUP BY`, indexed once: each declaration looks them up by name.
+pub(crate) struct Aliases {
+    /// `Engine.function_aliases` and `Engine.field_aliases`.
+    known: HashSet<String>,
+    /// Columns that the select items refer to, per lower-case alias; empty without permissions.
+    columns: HashMap<String, Vec<Column>>,
+    /// Answers of [`alias_masked`] per lower-case name.
+    masked: HashMap<String, bool>,
+}
+
+impl Aliases {
+    pub(crate) fn new(e: &Engine<'_>) -> Self {
+        let mut columns: HashMap<String, Vec<Column>> = HashMap::new();
+        if e.applied.is_some() {
+            for s in &e.sel.select {
+                if let Some(a) = &s.alias {
+                    let mut refs = Vec::new();
+                    s.term.columns(&mut refs);
+                    columns
+                        .entry(a.to_lowercase())
+                        .or_default()
+                        .extend(refs.into_iter().cloned());
+                }
+            }
+        }
+        Self {
+            known: e
+                .function_aliases
+                .iter()
+                .chain(&e.field_aliases)
+                .cloned()
+                .collect(),
+            columns,
+            masked: HashMap::new(),
+        }
+    }
+}
+
+/// ORDER BY direction: compat `desc` -> DESC, anything else ASC; qb `asc` -> ASC, anything else DESC.
 fn direction(mode: QueryMode, dir: Option<&str>) -> Dir {
     match mode {
         QueryMode::Compat if dir == Some("desc") => Dir::Desc,
@@ -81,21 +124,21 @@ async fn check_filter(
     .await
 }
 
-/// Kolom select `c` ber-mask bagi session user (K-M5-6): tabel utama menurut plan filter dan plan select
-/// (`get_masked_fields` tanpa parent dan dengan `parent_doctype`), DocType lain (child atau target link) menurut
-/// `doc_plan` tabelnya (child dengan parent = DocType utama).
+/// Select column `c` is masked for the session user (K-M5-6): the main table by the filter plan and the select plan
+/// (`get_masked_fields` without a parent and with `parent_doctype`), another DocType (child or link target) by the
+/// `doc_plan` of its table (child with parent = the main DocType).
 pub(crate) async fn masked_column(
     e: &Engine<'_>,
     env: &mut dyn QueryEnv,
-    c: &super::ast::Column,
+    c: &Column,
 ) -> QueryResult<bool> {
     let doctype = c.table.as_ref().map_or(e.q.doctype, |t| t.doctype.as_str());
     masked_in(e, env, doctype, &c.name, false).await
 }
 
-/// Isi [`masked_column`]. `filterable_only` (G2D-3): field yang tidak lolos `_get_filterable_fields` (permlevel tak
-/// terbaca) dijawab `false`, supaya ORDER BY atasnya tetap 403 lewat jalur upstream ([`clause_field`]) dan tidak diganti
-/// diam-diam.
+/// Content of [`masked_column`]. `filterable_only` (G2D-3): a field that does not pass `_get_filterable_fields`
+/// (unreadable permlevel) is answered `false`, so that ORDER BY on it stays a 403 through the upstream path
+/// ([`clause_field`]) and is not silently replaced.
 async fn masked_in(
     e: &Engine<'_>,
     env: &mut dyn QueryEnv,
@@ -127,43 +170,53 @@ async fn masked_in(
     Ok(!unreadable(&plan) && plan.is_masked(fieldname))
 }
 
-/// K-M5-6 (DEV-45 diperluas): nama ORDER BY/GROUP BY yang sama dengan alias select field (tanpa beda huruf
-/// besar/kecil: MariaDB menyelesaikan nama kolom tanpa tabel di ORDER BY ke alias select lebih dulu) yang merujuk kolom
-/// ber-mask ditolak seperti alias field tak terbaca di upstream: `validate_args` membuang field itu sehingga aliasnya
-/// tidak terdaftar, lalu `check_filter_field_permission(self.doctype, alias)` melempar `You do not have permission to
-/// access field: <strong>DocType.alias</strong>`. Upstream melewati alias tanpa cek (`field_name in
-/// self.function_aliases or field_name in self.field_aliases`), sehingga urutan dan kelompok nilai ber-mask terbuka.
-async fn masked_alias_guard(e: &Engine<'_>, env: &mut dyn QueryEnv, name: &str) -> QueryResult<()> {
-    if alias_masked(e, env, name).await? {
+/// K-M5-6 (DEV-45 extended): an ORDER BY/GROUP BY name equal to the alias of a select field (ignoring upper/lower case:
+/// MariaDB resolves a column name without a table in ORDER BY to a select alias first) that refers to a masked column
+/// is rejected like the alias of an unreadable field in upstream: `validate_args` drops that field so that its alias is
+/// not registered, then `check_filter_field_permission(self.doctype, alias)` raises
+/// `You do not have permission to access field: <strong>DocType.alias</strong>`. Upstream lets an alias pass without a
+/// check (`field_name in self.function_aliases or field_name in self.field_aliases`), so the order and grouping of
+/// masked values are exposed.
+async fn masked_alias_guard(
+    e: &Engine<'_>,
+    env: &mut dyn QueryEnv,
+    aliases: &mut Aliases,
+    name: &str,
+) -> QueryResult<()> {
+    if alias_masked(e, env, aliases, name).await? {
         return Err(super::perm::no_field_permission(e.q.doctype, name));
     }
     Ok(())
 }
 
-/// Nama `name` sama dengan alias select (tanpa beda huruf besar/kecil) yang merujuk kolom ber-mask ([`masked_alias_guard`]).
-async fn alias_masked(e: &Engine<'_>, env: &mut dyn QueryEnv, name: &str) -> QueryResult<bool> {
-    if e.applied.is_none() {
-        return Ok(false);
-    }
+/// Name `name` equals a select alias (ignoring upper/lower case) that refers to a masked column
+/// ([`masked_alias_guard`]).
+async fn alias_masked(
+    e: &Engine<'_>,
+    env: &mut dyn QueryEnv,
+    aliases: &mut Aliases,
+    name: &str,
+) -> QueryResult<bool> {
     let wanted = name.to_lowercase();
-    let mut cols: Vec<super::ast::Column> = Vec::new();
-    for s in &e.sel.select {
-        if s.alias.as_deref().map(str::to_lowercase).as_deref() == Some(wanted.as_str()) {
-            let mut refs = Vec::new();
-            s.term.columns(&mut refs);
-            cols.extend(refs.into_iter().cloned());
-        }
+    if let Some(known) = aliases.masked.get(&wanted) {
+        return Ok(*known);
     }
-    for c in &cols {
+    let Some(cols) = aliases.columns.get(&wanted) else {
+        return Ok(false);
+    };
+    let mut masked = false;
+    for c in cols {
         if masked_column(e, env, c).await? {
-            return Ok(true);
+            masked = true;
+            break;
         }
     }
-    Ok(false)
+    aliases.masked.insert(wanted, masked);
+    Ok(masked)
 }
 
-/// Field `fieldname` DocType `doctype` ber-mask bagi session user dan boleh dipakai di klausa (lolos
-/// `_get_filterable_fields`), lihat [`masked_in`].
+/// Field `fieldname` of DocType `doctype` is masked for the session user and may be used in a clause (passes
+/// `_get_filterable_fields`), see [`masked_in`].
 async fn field_masked(
     e: &Engine<'_>,
     env: &mut dyn QueryEnv,
@@ -173,25 +226,23 @@ async fn field_masked(
     masked_in(e, env, doctype, fieldname, true).await
 }
 
-/// G2D-3 (K-M5-33): deklarasi ORDER BY `field_name` merujuk field ber-mask bagi session user, dengan resolusi nama yang
-/// sama seperti [`clause_field`]: alias select, `` `tabX`.`f` ``, `link.f`/`child.f` (field link di tabel utama dan
-/// field target), atau field tabel utama. Nama yang tidak sah dijawab `false` supaya [`clause_field`] melempar galatnya
-/// seperti biasa.
+/// G2D-3 (K-M5-33): the ORDER BY declaration `field_name` refers to a field masked for the session user, with the same
+/// name resolution as [`clause_field`]: select alias, `` `tabX`.`f` ``, `link.f`/`child.f` (the link field in the main
+/// table and the target field), or a field of the main table. An invalid name is answered `false` so that
+/// [`clause_field`] raises its error as usual.
 async fn order_field_masked(
     e: &Engine<'_>,
     env: &mut dyn QueryEnv,
+    aliases: &mut Aliases,
     field_name: &str,
 ) -> QueryResult<bool> {
     if e.applied.is_none() {
         return Ok(false);
     }
-    if alias_masked(e, env, field_name).await? {
+    if alias_masked(e, env, aliases, field_name).await? {
         return Ok(true);
     }
-    if py::is_digit(field_name)
-        || e.function_aliases.iter().any(|a| a == field_name)
-        || e.field_aliases.iter().any(|a| a == field_name)
-    {
+    if py::is_digit(field_name) || aliases.known.contains(field_name) {
         return Ok(false);
     }
     let main = e.q.doctype;
@@ -199,7 +250,7 @@ async fn order_field_masked(
         let Ok(Some((table_doctype, name))) = fields::parse_backtick_field(field_name) else {
             return Ok(false);
         };
-        if table_doctype == main && alias_masked(e, env, &name).await? {
+        if table_doctype == main && alias_masked(e, env, aliases, &name).await? {
             return Ok(true);
         }
         return field_masked(e, env, &table_doctype, &name).await;
@@ -226,9 +277,9 @@ async fn order_field_masked(
     field_masked(e, env, main, field_name).await
 }
 
-/// Urutan bawaan upstream untuk DocType tanpa `sort_field` (`get_doctype_sort_info` dan
-/// `frappe/model/db_query.py:get_order_by`: `creation desc`), pengganti deklarasi ORDER BY atas field ber-mask (G2D-3,
-/// K-M5-33).
+/// Upstream's default order for a DocType without `sort_field` (`get_doctype_sort_info` and
+/// `frappe/model/db_query.py:get_order_by`: `creation desc`), the replacement for an ORDER BY declaration on a masked
+/// field (G2D-3, K-M5-33).
 fn unmasked_default_order(e: &Engine<'_>) -> (Term, Dir) {
     (
         Term::col(&e.table, "creation"),
@@ -240,24 +291,24 @@ fn unmasked_default_order(e: &Engine<'_>) -> (Term, Dir) {
 async fn clause_field(
     e: &mut Engine<'_>,
     env: &mut dyn QueryEnv,
+    aliases: &mut Aliases,
     field_name: &str,
     clause: &str,
 ) -> QueryResult<Term> {
-    masked_alias_guard(e, env, field_name).await?;
+    masked_alias_guard(e, env, aliases, field_name).await?;
     if py::is_digit(field_name) {
         return Ok(Term::col(&e.table, field_name));
     }
-    if e.function_aliases.iter().any(|a| a == field_name)
-        || e.field_aliases.iter().any(|a| a == field_name)
-    {
+    if aliases.known.contains(field_name) {
         return Ok(Term::bare(field_name));
     }
     if field_name.contains('`') {
         if let Some((table_doctype, name)) = fields::parse_backtick_field(field_name)? {
             check_filter(e, env, &table_doctype, None, &name).await?;
             if table_doctype == e.q.doctype {
-                // Kolom tabel utama ditulis tanpa nama tabel bila query tanpa join (aturan pypika).
-                masked_alias_guard(e, env, &name).await?;
+                // A column of the main table is written without the table name if the query has no join (pypika's
+                // rule).
+                masked_alias_guard(e, env, aliases, &name).await?;
             }
             let table = if table_doctype == e.q.doctype {
                 e.table.clone()
@@ -340,18 +391,22 @@ pub(crate) async fn apply_group_by(
         ));
     };
     let mut exprs = Vec::new();
+    let mut aliases = Aliases::new(e);
+    let (mut parts, mut pace) = (Parts::default(), Pace::default());
     for part in g.split(',') {
         let f = karat_core::pystr::py_strip(part);
         if f.is_empty() {
             continue;
         }
-        exprs.push(clause_field(e, env, f, "Group By").await?);
+        parts.take(1)?;
+        pace.step().await;
+        exprs.push(clause_field(e, env, &mut aliases, f, "Group By").await?);
     }
     e.sel.group_by.extend(exprs);
     Ok(())
 }
 
-/// `apply_order_by(order_by)` untuk nilai truthy selain sentinel (`_validate_order_by`).
+/// `apply_order_by(order_by)` for truthy values other than the sentinel (`_validate_order_by`).
 pub(crate) async fn apply_order_by(
     e: &mut Engine<'_>,
     env: &mut dyn QueryEnv,
@@ -365,11 +420,15 @@ pub(crate) async fn apply_order_by(
     };
     let mut parsed = Vec::new();
     let mut replaced = false;
+    let mut aliases = Aliases::new(e);
+    let (mut parts, mut pace) = (Parts::default(), Pace::default());
     for (field, dir) in split_order_declarations(o) {
-        // G2D-3 (K-M5-33): deklarasi atas field ber-mask tidak ditolak seperti filter (403) dan tidak dipakai; di
-        // tempatnya dipasang `creation desc` sekali. Deklarasi lain tetap divalidasi (galatnya tetap dilempar seperti
-        // upstream) dan tidak membuka urutan nilai ber-mask.
-        if order_field_masked(e, env, &field).await? {
+        parts.take(1)?;
+        pace.step().await;
+        // G2D-3 (K-M5-33): a declaration on a masked field is not rejected like a filter (403) and not used;
+        // `creation desc` takes its place, once. Other declarations are still validated (their errors are still raised
+        // as upstream) and do not expose the order of masked values.
+        if order_field_masked(e, env, &mut aliases, &field).await? {
             if !replaced {
                 parsed.push(unmasked_default_order(e));
                 replaced = true;
@@ -377,15 +436,18 @@ pub(crate) async fn apply_order_by(
             continue;
         }
         let order = direction(e.q.mode, dir.as_deref());
-        parsed.push((clause_field(e, env, &field, "Order By").await?, order));
+        parsed.push((
+            clause_field(e, env, &mut aliases, &field, "Order By").await?,
+            order,
+        ));
     }
     e.sel.order_by.extend(parsed);
     Ok(())
 }
 
-/// `_apply_default_order_by()`: `get_doctype_sort_info`, kolom `self.table[field_name]` tanpa cek permission. G2D-3
-/// (K-M5-33, DEV-45): kolom `sort_field` yang ber-mask bagi session user (plan filter atau select tabel utama) diganti
-/// `creation desc` sekali (urutan upstream untuk DocType tanpa `sort_field`).
+/// `_apply_default_order_by()`: `get_doctype_sort_info`, column `self.table[field_name]` without a permission check.
+/// G2D-3 (K-M5-33, DEV-45): a `sort_field` column that is masked for the session user (filter or select plan of the
+/// main table) is replaced by `creation desc`, once (upstream's order for a DocType without `sort_field`).
 pub(crate) fn apply_default_order_by(e: &mut Engine<'_>) {
     let (sort_field, sort_order) = if super::is_query_core_doctype(e.q.doctype) {
         ("creation".to_owned(), "DESC".to_owned())
@@ -457,7 +519,8 @@ mod tests {
     use std::collections::HashMap;
     use std::sync::Arc;
 
-    /// `user_limited` tanpa izin unmask atas `title` (Data) KT Simple; field lain terbaca dan bisa difilter.
+    /// `user_limited` without unmask permission on `title` (Data) of KT Simple; other fields are readable and
+    /// filterable.
     fn masked_env() -> TestEnv {
         masked_env_with(&["title"])
     }
@@ -531,7 +594,7 @@ mod tests {
         })
     }
 
-    /// Argumen query uji: `(fields, filters, or_filters, order_by, group_by)`.
+    /// Arguments of the test query: `(fields, filters, or_filters, order_by, group_by)`.
     type Case = (Json, Option<Json>, Option<Json>, Option<Json>, Option<Json>);
 
     async fn build(env: &mut TestEnv, access: Access, c: &Case) -> QueryResult<()> {
@@ -549,12 +612,12 @@ mod tests {
         (fields, filters, None, order_by.map(|o| json!(o)), None)
     }
 
-    /// K-M5-6 (DEV-45 diperluas, R0A-2): filter, `or_filters`, GROUP BY, alias GROUP BY, dan argumen fungsi atas field
-    /// ber-mask ditolak seperti field permlevel tak terbaca (`You do not have permission to access field`, judul
-    /// `Permission Error`); select field ber-mask, field lain, Administrator, dan `ignore_permissions` tetap. ORDER BY
-    /// atas field ber-mask sejak K-M5-33: [`order_by_bermask_diganti_creation_desc_g2d3`].
+    /// K-M5-6 (DEV-45 extended, R0A-2): filters, `or_filters`, GROUP BY, GROUP BY aliases, and function arguments on a
+    /// masked field are rejected like a field of an unreadable permlevel (`You do not have permission to access field`,
+    /// title `Permission Error`); selecting a masked field, other fields, Administrator, and `ignore_permissions` stay
+    /// the same. ORDER BY on a masked field since K-M5-33: [`masked_order_by_replaced_with_creation_desc_g2d3`].
     #[tokio::test]
-    async fn field_bermask_di_filter_order_group_k_m5_6() {
+    async fn masked_field_in_filter_order_group_k_m5_6() {
         let mut env = masked_env();
         let name = || json!(["name"]);
         let denied: Vec<(Case, &str)> = vec![
@@ -604,8 +667,8 @@ mod tests {
                 ),
                 "title",
             ),
-            // Argumen fungsi/operator ber-mask (select): nilai ekspresi tidak bisa dimasker aman (`mask_field_value`
-            // membiarkan nilai falsy: LOCATE 0, NULLIF NULL, selisih 0).
+            // Masked function/operator arguments (select): the value of an expression cannot be masked safely
+            // (`mask_field_value` leaves falsy values alone: LOCATE 0, NULLIF NULL, difference 0).
             (case(json!([{"MAX": "title"}]), None, None), "title"),
             (
                 case(json!([{"MAX": "title", "as": "mx"}]), None, Some("mx desc")),
@@ -699,7 +762,7 @@ mod tests {
             assert!(r.is_ok(), "{c:?}: {r:?}");
         }
 
-        // `ignore_permissions` (query internal) dan Administrator (tanpa field ber-mask): tidak ada penolakan.
+        // `ignore_permissions` (internal queries) and Administrator (no masked fields): nothing is rejected.
         for (c, _) in &denied {
             let r = build(&mut env, Access::Ignore, c).await;
             assert!(r.is_ok(), "ignore {c:?}: {r:?}");
@@ -726,13 +789,14 @@ mod tests {
         Ok(get_query(&gq, env).await?.sql().unwrap().0)
     }
 
-    /// G2D-3 (K-M5-33, DEV-45): deklarasi ORDER BY eksplisit yang merujuk field ber-mask (langsung, backtick, alias
-    /// select, termasuk alias bernama field lain yang diselesaikan MariaDB ke alias lebih dulu) diganti di tempatnya
-    /// dengan `creation DESC` (sekali) tanpa 403; bentuk `search_widget` (`idx desc, <sort_field> asc, name asc`) jadi
-    /// urutan upstream untuk DocType tanpa `sort_field`. Deklarasi lain tetap divalidasi (field permlevel tak terbaca
-    /// tetap 403). Administrator dan `ignore_permissions` memakai urutan yang diminta.
+    /// G2D-3 (K-M5-33, DEV-45): an explicit ORDER BY declaration that refers to a masked field (directly, in backticks,
+    /// by a select alias, including an alias named after another field, which MariaDB resolves to the alias first) is
+    /// replaced in place by `creation DESC` (once) without a 403; the `search_widget` shape
+    /// (`idx desc, <sort_field> asc, name asc`) gets upstream's order for a DocType without `sort_field`. Other
+    /// declarations are still validated (a field of an unreadable permlevel stays 403). Administrator and
+    /// `ignore_permissions` use the requested order.
     #[tokio::test]
-    async fn order_by_bermask_diganti_creation_desc_g2d3() {
+    async fn masked_order_by_replaced_with_creation_desc_g2d3() {
         let mut env = masked_env();
         let name = || json!(["name"]);
         let replaced: Vec<(Case, &str)> = vec![
@@ -793,10 +857,10 @@ mod tests {
                 "admin {c:?}: {sql}"
             );
         }
-        // Deklarasi lain yang tidak sah tetap dilempar walau ada deklarasi ber-mask.
+        // Another invalid declaration still raises even if there is a masked declaration.
         let bad = case(name(), None, Some("title asc, nope.x"));
         assert!(build(&mut env, Access::Perm, &bad).await.is_err());
-        // Field ber-mask yang permlevel-nya tak terbaca tetap 403 lewat jalur upstream (tidak diganti diam-diam).
+        // A masked field whose permlevel is unreadable stays 403 through the upstream path (not silently replaced).
         let mut env2 = masked_env_with(&["title", "secret_note"]);
         for o in ["secret_note asc", "title asc, secret_note desc"] {
             let r = build(&mut env2, Access::Perm, &case(name(), None, Some(o))).await;
@@ -812,7 +876,7 @@ mod tests {
                 "{o}: {r:?}"
             );
         }
-        // GROUP BY field ber-mask tetap 403 (K-M5-6), ORDER BY field biasa tidak diganti.
+        // GROUP BY on a masked field stays 403 (K-M5-6), ORDER BY on an ordinary field is not replaced.
         let sql = sql_of(
             &mut env,
             Access::Perm,
@@ -824,10 +888,10 @@ mod tests {
         assert!(sql.ends_with(" ORDER BY `qty` ASC"), "{sql}");
     }
 
-    /// G2D-3: kolom `sort_field` meta ber-mask (sort default `_apply_default_order_by`) diganti `creation DESC` di
-    /// tempatnya; field biasa dan Administrator memakai `sort_field`.
+    /// G2D-3: a masked meta `sort_field` column (default sort `_apply_default_order_by`) is replaced by `creation DESC`
+    /// in place; ordinary fields and Administrator use `sort_field`.
     #[tokio::test]
-    async fn sort_field_meta_bermask_diganti_g2d3() {
+    async fn masked_meta_sort_field_replaced_g2d3() {
         for (sort_field, sort_order, masked_want, admin_want) in [
             ("title", "ASC", "`creation` DESC", "`title` ASC"),
             (
@@ -864,10 +928,10 @@ mod tests {
         }
     }
 
-    /// G2D-2 (K-M5-33, DEV-45): `SELECT DISTINCT` yang memuat kolom ber-mask (langsung, alias, backtick) ditolak seperti
-    /// GROUP BY; DISTINCT tanpa kolom ber-mask, Administrator, dan `ignore_permissions` tetap.
+    /// G2D-2 (K-M5-33, DEV-45): `SELECT DISTINCT` that contains a masked column (directly, alias, backticks) is
+    /// rejected like GROUP BY; DISTINCT without a masked column, Administrator, and `ignore_permissions` stay the same.
     #[tokio::test]
-    async fn distinct_bermask_ditolak_g2d2() {
+    async fn masked_distinct_rejected_g2d2() {
         let mut env = masked_env();
         for fields in [
             json!(["title"]),
@@ -890,7 +954,7 @@ mod tests {
             );
             assert!(
                 sql_of(&mut env, Access::Perm, &c, false).await.is_ok(),
-                "{fields} tanpa distinct"
+                "{fields} without distinct"
             );
             assert!(
                 sql_of(&mut env, Access::Ignore, &c, true).await.is_ok(),
@@ -906,9 +970,10 @@ mod tests {
     }
 
     #[test]
-    fn deklarasi_order() {
+    fn order_declarations() {
         assert_eq!(
-            split_order_declarations("`tabKT Simple`.`creation` desc, title,qty ASC, qty sideways"),
+            split_order_declarations("`tabKT Simple`.`creation` desc, title,qty ASC, qty sideways")
+                .collect::<Vec<_>>(),
             [
                 ("`tabKT Simple`.`creation`".into(), Some("desc".into())),
                 ("title".into(), None),

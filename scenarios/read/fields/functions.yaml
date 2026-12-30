@@ -1,8 +1,8 @@
-# Field dict fungsi SQL (`database/query.py:SQLFunctionParser.parse_function`, `FUNCTION_MAPPING`, FR-DB-2)
-# lewat `frappe.desk.reportview.get_list` (field dict dilewati `validate_fields`, mesin compat dengan
-# permission Administrator). Agregat COUNT/SUM/AVG/MAX/MIN, fungsi baris ABS/LOCATE/IFNULL/CONCAT/NULLIF/
-# MONTHNAME/QUARTER/MONTH/YEAR/TIMESTAMP, `EXTRACT` dengan satuan literal, alias `as`/`AS`, dan tipe hasil
-# (COUNT int, SUM/AVG DECIMAL -> float, MAX/MIN mengikuti kolom). Data seed `kt-simple-seed-%`, `kt-m2-%`.
+# SQL function dict fields (`database/query.py:SQLFunctionParser.parse_function`, `FUNCTION_MAPPING`, FR-DB-2)
+# through `frappe.desk.reportview.get_list` (dict fields are skipped by `validate_fields`, compat engine with
+# Administrator permission). Aggregates COUNT/SUM/AVG/MAX/MIN, row functions ABS/LOCATE/IFNULL/CONCAT/NULLIF/
+# MONTHNAME/QUARTER/MONTH/YEAR/TIMESTAMP, `EXTRACT` with a literal unit, aliases `as`/`AS`, and result types
+# (COUNT int, SUM/AVG DECIMAL -> float, MAX/MIN follow the column). Seed data `kt-simple-seed-%`, `kt-m2-%`.
 name: read/fields/functions
 milestone: M2
 as: Administrator
@@ -10,7 +10,7 @@ headers:
   Accept: application/json
   X-Requested-With: XMLHttpRequest
 steps:
-  - name: agregat dengan alias satu baris
+  - name: aggregates with aliases, one row
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.get_list
@@ -27,7 +27,7 @@ steps:
         filters: [[name, like, kt-simple-seed-%]]
     expect_same: [status, body]
 
-  - name: fungsi baris dengan alias
+  - name: row functions with aliases
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.get_list
@@ -51,7 +51,7 @@ steps:
         order_by: name asc
     expect_same: [status, body]
 
-  - name: fungsi pada data kt-m2 dengan NULL dan nilai negatif
+  - name: functions on kt-m2 data with NULL and negative values
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.get_list
@@ -70,7 +70,7 @@ steps:
         limit: 12
     expect_same: [status, body]
 
-  - name: EXTRACT dengan satuan literal dan agregat di dalam fungsi
+  - name: EXTRACT with a literal unit and an aggregate inside a function
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.get_list
@@ -85,7 +85,7 @@ steps:
         filters: [[name, like, kt-simple-seed-%]]
     expect_same: [status, body]
 
-  - name: argumen angka, digit, dan bool
+  - name: number, digit, and bool arguments
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.get_list
@@ -102,7 +102,7 @@ steps:
         filters: [[name, like, kt-simple-seed-%]]
     expect_same: [status, body]
 
-  - name: alias fungsi di ORDER BY dan GROUP BY
+  - name: function alias in ORDER BY and GROUP BY
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.get_list
@@ -115,7 +115,7 @@ steps:
         order_by: n desc, st asc
     expect_same: [status, body]
 
-  - name: reportview.get memakai alias sebagai keys
+  - name: reportview.get uses the aliases as keys
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.get

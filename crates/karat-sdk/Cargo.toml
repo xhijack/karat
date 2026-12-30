@@ -1,6 +1,6 @@
 [package]
 name = "karat-sdk"
-description = "Trait controller, registry hook, manifest app"
+description = "Controller traits, hook registry, app manifest"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -10,9 +10,12 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+# Report columns and dict rows, report filters (interfaces M6 section 5): the key order of a Python dict.
+indexmap.workspace = true
 karat-core = { path = "../karat-core" }
 karat-db = { path = "../karat-db" }
 karat-http = { path = "../karat-http" }
+karat-upstream = { path = "../karat-upstream" }
 serde_json.workspace = true
 thiserror.workspace = true
 tracing.workspace = true

@@ -1,8 +1,8 @@
-# Default dokumen baru dari User Permission (FR-DOC-5; tahap M3 S9). `create_new.py:get_user_default_value`:
-# `filter_allowed_docs_for_doctype(..., with_default_doc=True)` memberi `kt-m2-002` (`is_default`) untuk Link
-# KT Simple, mengalahkan DefaultValue global `kt_simple` = `kt-simple-seed-2`. Default `:KT Simple`
-# (`get_default_based_on_another_field`) tetap memakai `frappe.db.get_default("kt_simple")` untuk induk dan
-# `parent_doc.kt_simple` untuk baris child. KT Parent memakai counter `''` bersama dan user_perm `is_default`, jadi
+# Defaults of a new document from User Permissions (FR-DOC-5; stage M3 S9). `create_new.py:get_user_default_value`:
+# `filter_allowed_docs_for_doctype(..., with_default_doc=True)` gives `kt-m2-002` (`is_default`) for a Link to
+# KT Simple and wins over the global DefaultValue `kt_simple` = `kt-simple-seed-2`. The default `:KT Simple`
+# (`get_default_based_on_another_field`) still uses `frappe.db.get_default("kt_simple")` for the parent and
+# `parent_doc.kt_simple` for child rows. KT Parent uses the shared counter `''` and user_perm has `is_default`, so
 # `isolation: reset` (docs/difftest.md "Data tulis (M3)").
 name: write/perm/defaults_user_perm
 as: user_perm@example.com
@@ -15,7 +15,7 @@ headers:
   X-Frappe-CMD: ""
   X-Requested-With: XMLHttpRequest
 steps:
-  - name: user_perm insert KT Parent tanpa simple
+  - name: user_perm insert KT Parent without simple
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -35,7 +35,7 @@ steps:
     db_check:
       - { table: tabKT Parent, where: "name = '${p}'" }
 
-  - name: user_perm insert KT Validate dengan baris child
+  - name: user_perm insert KT Validate with child rows
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs

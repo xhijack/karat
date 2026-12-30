@@ -1,0 +1,145 @@
+# `allow_auto_repeat` of a DocType (FR-DESK-10): `core/doctype/doctype/doctype.py:make_repeatable` (1001-1018) creates
+# the Custom Field `auto_repeat` after the `updatedb` of its DocType, once only. That Custom Field runs its own
+# `ALTER TABLE`, is written to the Permission Log, and is followed by its creator (`model/document.py:insert`,
+# `follow_created_documents`) together with the new DocType. The deepest path of a DocType save: savedocs -> DocType ->
+# Custom Field -> Document Follow. user_follow (fixture v5 F9, all follow_* 1) gets System Manager first.
+name: write/doctype/auto_repeat
+as: Administrator
+milestone: M6
+isolation: reset
+ddl: true
+db_diff: auto
+headers:
+  Accept: "application/json"
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+  Origin: "${origin}"
+steps:
+  - name: new DocType with allow_auto_repeat
+    request:
+      method: POST
+      path: "/api/resource/DocType"
+      json:
+        doctype: DocType
+        name: KT6 Ulang
+        module: Karat Fixtures V4
+        custom: 1
+        naming_rule: Random
+        autoname: hash
+        allow_auto_repeat: 1
+        track_changes: 1
+        permissions: [{ role: System Manager, read: 1, write: 1, create: 1, delete: 1 }]
+        fields:
+          - { fieldname: title, label: Title, fieldtype: Data }
+          - { fieldname: qty, label: Qty, fieldtype: Int }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabCustom Field, where: "dt = 'KT6 Ulang'" }
+      - { table: tabPermission Log, where: "for_document like 'KT6 Ulang%'" }
+
+  - name: saving again does not create a second field
+    request: { method: PUT, path: "/api/resource/DocType/KT6 Ulang", json: { description: "dua" } }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabCustom Field, where: "dt = 'KT6 Ulang'", columns: [name, fieldname, insert_after, idx] }
+
+  - name: document with the auto_repeat field
+    request: { method: POST, path: "/api/resource/KT6 Ulang", json: { title: satu, qty: 1 } }
+    expect_same: [status, body]
+
+  - name: DocType without allow_auto_repeat
+    request:
+      method: POST
+      path: "/api/resource/DocType"
+      json:
+        doctype: DocType
+        name: KT6 Ikut
+        module: Karat Fixtures V4
+        custom: 1
+        naming_rule: Random
+        autoname: hash
+        permissions: [{ role: System Manager, read: 1, write: 1, create: 1, delete: 1 }]
+        fields: [{ fieldname: title, label: Title, fieldtype: Data }]
+    expect_same: [status, body]
+
+  - name: System Manager for user_follow
+    request:
+      method: PUT
+      path: "/api/resource/User/user_follow@example.com"
+      json: { roles: [{ role: KT User }, { role: System Manager }] }
+    expect_same: [status]
+    db_check:
+      # Job `create_contact` (`core/doctype/user/user.py:on_update`). `settle` waits until the oracle queue is empty: in
+      # a worker that is still running it, the old `db_tables` can be written to Redis again right before the DocType
+      # below creates its table.
+      - { table: tabContact, where: "user = 'user_follow@example.com'", columns: [first_name, full_name, user, status], settle: 5000 }
+
+  - name: login user_follow
+    request:
+      method: POST
+      path: /api/method/login
+      json: { usr: user_follow@example.com, pwd: "Karat#Test1" }
+    expect_same: [status]
+
+  - name: form of the existing DocType opened
+    request:
+      method: GET
+      path: "/api/method/frappe.desk.form.load.getdoc"
+      query: { doctype: DocType, name: KT6 Ikut }
+    expect_same: [status]
+    capture:
+      cr: "body.docs[0].creation"
+      mo: "body.docs[0].modified"
+      f0: "body.docs[0].fields[0]"
+      p0: "body.docs[0].permissions[0]"
+
+  - name: allow_auto_repeat checked via savedocs by a follower
+    request:
+      method: POST
+      path: "/api/method/frappe.desk.form.save.savedocs"
+      form:
+        doc:
+          doctype: DocType
+          name: KT6 Ikut
+          owner: Administrator
+          creation: "${cr}"
+          modified: "${mo}"
+          modified_by: Administrator
+          docstatus: 0
+          idx: 0
+          module: Karat Fixtures V4
+          custom: 1
+          issingle: 0
+          naming_rule: Random
+          autoname: hash
+          engine: InnoDB
+          sort_field: creation
+          sort_order: DESC
+          allow_auto_repeat: 1
+          fields: ["${f0}"]
+          permissions: ["${p0}"]
+          __unsaved: 1
+        action: Save
+    expect_same: [status, headers.content-type, body]
+    db_check:
+      - { table: tabCustom Field, where: "dt = 'KT6 Ikut'", settle: 5000 }
+      - { table: tabDocument Follow, where: "ref_docname like 'KT6 Ikut%'", columns: [ref_doctype, ref_docname, user, owner] }
+
+  - name: new DocType with allow_auto_repeat by a follower
+    request:
+      method: POST
+      path: "/api/resource/DocType"
+      json:
+        doctype: DocType
+        name: KT6 Ikut Baru
+        module: Karat Fixtures V4
+        custom: 1
+        naming_rule: Random
+        autoname: hash
+        allow_auto_repeat: 1
+        permissions: [{ role: System Manager, read: 1, write: 1, create: 1, delete: 1 }]
+        fields: [{ fieldname: title, label: Title, fieldtype: Data }]
+    expect_same: [status, body]
+    db_check:
+      - { table: tabCustom Field, where: "dt = 'KT6 Ikut Baru'" }
+      - { table: tabDocument Follow, where: "ref_docname like 'KT6 Ikut Baru%'", columns: [ref_doctype, ref_docname, user, owner] }

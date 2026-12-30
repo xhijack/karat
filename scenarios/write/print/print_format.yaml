@@ -1,0 +1,126 @@
+# FR-DESK-13 (S14, M6): the Print Format controller (`printing/doctype/print_format/print_format.py`) and rendering a
+# custom HTML Print Format (`www/printview.py:get_rendered_template`). The formats are for KT Ref Doc, which has no
+# documents in the fixture: the upstream `generate_preview` finds no sample document, so it does not run Chromium.
+name: write/print/print_format
+as: Administrator
+milestone: M6
+isolation: reset
+oracle: oe
+headers:
+  Accept: application/json
+vars:
+  f: "e2e-${uniq}-pf"
+  lim: "token ktlimitedkey001:ktlimitedsec001"
+  doc: '{"doctype": "KT Ref Doc", "name": "contoh-1", "title": "A & B", "docstatus": 0, "items": [{"doctype": "KT Ref Doc Item", "idx": 1, "note": "satu"}, {"doctype": "KT Ref Doc Item", "idx": 2, "note": null}]}'
+steps:
+  - name: save custom HTML
+    request:
+      method: POST
+      path: /api/resource/Print Format
+      json:
+        name: "${f}"
+        doc_type: KT Ref Doc
+        custom_format: 1
+        print_format_type: Jinja
+        html: |-
+          <h1>{{ doc.title }} | {{ doc.title | e }}</h1>
+          {%- set ns = namespace(total=0) %}
+          {% for d in doc.items %}{% set ns.total = ns.total + d.idx %}
+          <p class="{{ loop.cycle('a', 'b') }}">{{ d.idx }}. {{ d.note }} {{ d.note or "-" }} {{ d.parentfield }}</p>
+          {% endfor %}
+          <b>{{ ns.total }} {{ ns.total / 2 }} {{ doc.items | length }}</b>
+          {{ doc.get_formatted("title") }} {{ doc.get("ref_sub") }} {{ doc.docstatus }} {{ meta.name }}
+          {{ _("Title") }} {{ doc.meta.get_field("title").label }} {{ doc.meta.is_submittable }}
+          {% if not no_letterhead and letter_head %}{{ letter_head }}{% endif %}
+        css: ".print-format { margin-top: 5mm; page-size: A5; } @page { margin: 1cm 2cm; size: A4 landscape; } p { color: red }"
+        pdf_generator: chrome
+    expect_same: [status, body]
+    db_check:
+      - { table: tabPrint Format, where: "name = '${f}'" }
+  - name: render custom HTML
+    request: { method: POST, path: /api/method/frappe.www.printview.get_html_and_style, json: { doc: "${doc}", print_format: "${f}", letterhead: kt4-letter-head } }
+    expect_same: [status, body]
+  - name: css for wkhtmltopdf
+    request: { method: PUT, path: "/api/resource/Print Format/${f}", json: { pdf_generator: wkhtmltopdf } }
+    expect_same: [status, body]
+  - name: render after the generator change
+    request: { method: POST, path: /api/method/frappe.www.printview.get_html_and_style, json: { doc: "${doc}", print_format: "${f}" } }
+    expect_same: [status, body]
+  - name: a role restricts the format
+    request: { method: PUT, path: "/api/resource/Print Format/${f}", json: { roles: [ { role: System Manager } ], pdf_generator: chrome, css: "@page { size: 80mm 200mm; margin: 0 }" } }
+    expect_same: [status, body]
+    db_check:
+      # Job `generate_preview` (`print_format.py:enqueue_preview_generation`), one per save. `settle` waits until the
+      # oracle queue is empty: a job that is still running loads the metadata of KT Ref Doc and can write the old copy to
+      # Redis again right after `make_default` below has cleared it.
+      - { table: tabPrint Format, where: "name = '${f}'", settle: 5000 }
+  - name: KT User without the role
+    request: { method: POST, path: /api/method/frappe.www.printview.get_html_and_style, json: { doc: "${doc}", print_format: "${f}" }, headers: { Authorization: "${lim}", Cookie: "" } }
+    expect_same: [status, error_shape, body]
+  - name: make it the default
+    request: { method: POST, path: /api/method/frappe.printing.doctype.print_format.print_format.make_default, json: { name: "${f}" } }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabProperty Setter, where: "doc_type = 'KT Ref Doc' and property = 'default_print_format'" }
+  - name: the default is used without print_format
+    request: { method: POST, path: /api/method/frappe.www.printview.get_html_and_style, json: { doc: "${doc}" } }
+    expect_same: [status, body]
+  - name: KT User falls back to Standard for a default it may not use
+    request: { method: POST, path: /api/method/frappe.www.printview.get_html_and_style, json: { doc: "${doc}" }, headers: { Authorization: "${lim}", Cookie: "" } }
+    expect_same: [status, body]
+  - name: KT User make_default rejected
+    request: { method: POST, path: /api/method/frappe.printing.doctype.print_format.print_format.make_default, json: { name: "${f}" }, headers: { Authorization: "${lim}", Cookie: "" } }
+    expect_same: [status, error_shape, body]
+  - name: getdoc runs onload
+    request: { method: GET, path: /api/method/frappe.desk.form.load.getdoc, query: { doctype: Print Format, name: "${f}" } }
+    expect_same: [status, body]
+  - name: disabled
+    request: { method: PUT, path: "/api/resource/Print Format/${f}", json: { disabled: 1 } }
+    expect_same: [status, body]
+  - name: render a disabled format
+    request: { method: POST, path: /api/method/frappe.www.printview.get_html_and_style, json: { doc: "${doc}", print_format: "${f}" } }
+    expect_same: [status, error_shape, body]
+  - name: delete
+    request: { method: DELETE, path: "/api/resource/Print Format/${f}" }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabPrint Format, where: "name like 'e2e-%'", settle: 5000 }
+  - name: custom HTML without HTML
+    request: { method: POST, path: /api/resource/Print Format, json: { name: "${f}-x", doc_type: KT Ref Doc, custom_format: 1 } }
+    expect_same: [status, error_shape, body]
+  - name: raw without commands
+    request: { method: POST, path: /api/resource/Print Format, json: { name: "${f}-x", doc_type: KT Ref Doc, custom_format: 1, raw_printing: 1 } }
+    expect_same: [status, error_shape, body]
+  - name: Report without a report
+    request: { method: POST, path: /api/resource/Print Format, json: { name: "${f}-x", print_format_for: Report, html: x } }
+    expect_same: [status, error_shape, body]
+  - name: standard outside developer_mode
+    request: { method: POST, path: /api/resource/Print Format, json: { name: "${f}-x", doc_type: KT Ref Doc, standard: "Yes" } }
+    expect_same: [status, error_shape, body]
+  - name: wrong color
+    request: { method: POST, path: /api/resource/Print Format, json: { name: "${f}-x", doc_type: KT Ref Doc, label_color: merah } }
+    expect_same: [status, error_shape, body]
+  - name: without format_data uses the standard template
+    request: { method: POST, path: /api/resource/Print Format, json: { name: "${f}-std", doc_type: KT Ref Doc, show_section_headings: 1, line_breaks: 1, align_labels_right: 1, font: Arial } }
+    expect_same: [status, body]
+  - name: render the standard template with format options
+    request: { method: POST, path: /api/method/frappe.www.printview.get_html_and_style, json: { doc: "${doc}", print_format: "${f}-std" } }
+    expect_same: [status, body]
+  - name: letterhead with an empty footer
+    request: { method: POST, path: /api/resource/Letter Head, json: { letter_head_name: "${f}-lh", source: HTML, content: "<b>kop</b>", footer_source: HTML, footer: "" } }
+    expect_same: [status, body]
+  - name: PlutoPrint without blockers
+    request: { method: POST, path: /api/resource/Print Format, json: { name: "${f}-p", doc_type: KT Ref Doc, custom_format: 1, html: "{{ '<script' }}[{{ letter_head }}|{{ footer }}]", pdf_generator: PlutoPrint } }
+    expect_same: [status, body]
+  - name: empty footer is not None
+    request: { method: POST, path: /api/method/frappe.www.printview.get_html_and_style, json: { doc: "${doc}", print_format: "${f}-p", letterhead: "${f}-lh" } }
+    expect_same: [status, body]
+  - name: onload keeps PlutoPrint
+    request: { method: GET, path: /api/method/frappe.desk.form.load.getdoc, query: { doctype: Print Format, name: "${f}-p" } }
+    expect_same: [status, body]
+  - name: blocker in an existing format
+    request: { method: PUT, path: "/api/resource/Print Format/${f}-p", json: { css: "p { display: inline-grid }", html: "<p onclick='x'>" } }
+    expect_same: [status, error_shape, body]
+  - name: blocker in a new format
+    request: { method: POST, path: /api/resource/Print Format, json: { name: "${f}-q", doc_type: KT Ref Doc, custom_format: 1, html: "<p style='display: grid'>", pdf_generator: PlutoPrint } }
+    expect_same: [status, body]

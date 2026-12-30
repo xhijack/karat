@@ -1,0 +1,16 @@
+# The setup wizard page before it is run: Page `setup-wizard` and the data its slides read. The wizard methods
+# themselves are in `scenarios/read/setup_wizard` and `scenarios/write/setup_wizard`.
+name: newsite/setup_wizard_page
+as: Administrator
+site: fresh
+milestone: M6
+headers:
+  Accept: application/json
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: getpage setup-wizard
+    request: { method: GET, path: /api/method/frappe.desk.desk_page.getpage, query: { name: setup-wizard, _: "1" } }
+    expect_same: [status, headers.content-type, body, raw]
+  - name: countries and time zones
+    request: { method: GET, path: /api/method/frappe.geo.country_info.get_country_timezone_info }
+    expect_same: [status, body]

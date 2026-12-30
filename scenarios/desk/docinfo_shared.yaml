@@ -1,9 +1,9 @@
-# Docinfo dokumen ber-Comment `Shared` sebagai user_limited (token API, K-G1-6): `frappe/desk/form/load.py:getdoc`
+# Docinfo of documents with a `Shared` Comment as user_limited (API token, K-G1-6): `frappe/desk/form/load.py:getdoc`
 # -> `get_docinfo` -> `add_comments` (141-175) -> `core/doctype/comment/comment.py:get_document_comments` (181-219)
-# dengan hook `comment.py:has_permission` (134-160) per tipe Comment; `share_logs` berisi Comment Shared dari
-# fixture v3/v4 (KT Owned kto-admin-4, KT Types ktt-shared-1, KT Validate kt4-validate-1). Method whitelisted
-# `get_docinfo` (93-138) lewat QUERY (Desk `frm.sidebar.reload_docinfo`), GET, dan POST JSON. Hanya membaca
-# (tahap S13, FR-DESK-3, M4-D11).
+# with the hook `comment.py:has_permission` (134-160) per Comment type; `share_logs` contains the Shared Comments of
+# fixture v3/v4 (KT Owned kto-admin-4, KT Types ktt-shared-1, KT Validate kt4-validate-1). The whitelisted method
+# `get_docinfo` (93-138) through QUERY (Desk `frm.sidebar.reload_docinfo`), GET, and POST JSON. Read-only
+# (stage S13, FR-DESK-3, M4-D11).
 name: desk/docinfo_shared
 milestone: M4
 headers:
@@ -19,14 +19,14 @@ steps:
       query: { doctype: KT Owned, name: kto-admin-4, _: "1" }
     expect_same: [status, headers.content-type, body, raw]
 
-  - name: getdoc KT Types ktt-shared-1 (share_logs, field ber-mask)
+  - name: getdoc KT Types ktt-shared-1 (share_logs, masked field)
     request:
       method: GET
       path: /api/method/frappe.desk.form.load.getdoc
       query: { doctype: KT Types, name: ktt-shared-1, _: "1" }
     expect_same: [status, body, raw]
 
-  - name: getdoc KT Validate kt4-validate-1 (share_logs, versi)
+  - name: getdoc KT Validate kt4-validate-1 (share_logs, versions)
     request:
       method: GET
       path: /api/method/frappe.desk.form.load.getdoc
@@ -40,7 +40,7 @@ steps:
       query: { doctype: KT Owned, name: kto-admin-2, _: "1" }
     expect_same: [status, body, raw]
 
-  - name: get_docinfo QUERY seperti Desk
+  - name: get_docinfo QUERY like Desk
     request:
       method: QUERY
       path: /api/method/frappe.desk.form.load.get_docinfo
@@ -54,14 +54,14 @@ steps:
       query: { doctype: KT Types, name: ktt-shared-1 }
     expect_same: [status, body, raw]
 
-  - name: get_docinfo POST JSON dengan doc kosong (jalur lazy doc)
+  - name: get_docinfo POST JSON with an empty doc (lazy doc path)
     request:
       method: POST
       path: /api/method/frappe.desk.form.load.get_docinfo
       json: { doc: "", doctype: KT Validate, name: kt4-validate-1 }
     expect_same: [status, body, raw]
 
-  - name: get_docinfo POST JSON dengan doc dict kosong
+  - name: get_docinfo POST JSON with an empty doc dict
     request:
       method: POST
       path: /api/method/frappe.desk.form.load.get_docinfo

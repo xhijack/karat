@@ -1,77 +1,82 @@
-//! Parser `multipart/form-data` gaya Werkzeug 3.1.9 tanpa crate (M4-D9, FR-API-7): port
-//! `werkzeug/sansio/multipart.py:MultipartDecoder` dan `werkzeug/formparser.py:MultiPartParser.parse` /
-//! `FormDataParser.parse`, plus `werkzeug/http.py:parse_options_header` untuk `Content-Type` dan
-//! `Content-Disposition`. Versi di image oracle: Werkzeug 3.1.9, Python 3.14 (docs/m4/files.md 2.2).
+//! `multipart/form-data` parser in the style of Werkzeug 3.1.9 without a crate (M4-D9, FR-API-7): a port of
+//! `werkzeug/sansio/multipart.py:MultipartDecoder` and `werkzeug/formparser.py:MultiPartParser.parse` /
+//! `FormDataParser.parse`, plus `werkzeug/http.py:parse_options_header` for `Content-Type` and
+//! `Content-Disposition`. Versions in the oracle image: Werkzeug 3.1.9, Python 3.14 (docs/m4/files.md 2.2).
 //!
-//! Perilaku yang ditiru:
+//! Replicated behaviour:
 //!
-//! - `Request.max_form_parts = 1000`: bagian ke-1001 menghasilkan `RequestEntityTooLarge` (413), juga bila body
-//!   sesudahnya rusak (`MultipartDecoder.next_event` menghitung bagian saat header bagian selesai dibaca).
-//! - `max_form_memory_size = None` (dipatch `frappe/app.py:Request`): field besar hanya dibatasi
-//!   `max_content_length` (ditegakkan pipeline sebelum parse).
-//! - `ValueError` apa pun (boundary tidak ada, header bagian tanpa `Content-Disposition`, header bukan UTF-8,
-//!   bagian terakhir tanpa boundary penutup, sampah) ditelan `FormDataParser.parse(silent=True)`: form **dan** files
-//!   kosong, termasuk bagian yang sudah ter-parse sebelumnya.
-//! - Nilai field di-decode dengan charset bagian bila salah satu dari `ascii`, `us-ascii`, `utf-8`, `iso-8859-1`
-//!   (`MultiPartParser.get_part_charset`), selain itu UTF-8; galat diganti U+FFFD (`errors="replace"`).
-//! - Bagian ber-`filename` masuk `request.files`, sisanya `request.form`; urutan kiriman dipertahankan.
+//! - `Request.max_form_parts = 1000`: the 1001st part gives `RequestEntityTooLarge` (413), also if the body
+//!   after it is broken (`MultipartDecoder.next_event` counts a part once its headers have been read).
+//! - `max_form_memory_size = None` (patched by `frappe/app.py:Request`): large fields are only limited by
+//!   `max_content_length` (enforced by the pipeline before parsing).
+//! - Any `ValueError` (no boundary, a part header without `Content-Disposition`, headers that are not UTF-8, a last
+//!   part without a closing boundary, garbage) is swallowed by `FormDataParser.parse(silent=True)`: form **and** files
+//!   are empty, including the parts that were already parsed.
+//! - Field values are decoded with the charset of the part if it is one of `ascii`, `us-ascii`, `utf-8`, `iso-8859-1`
+//!   (`MultiPartParser.get_part_charset`), otherwise UTF-8; errors are replaced with U+FFFD (`errors="replace"`).
+//! - Parts with a `filename` go into `request.files`, the rest into `request.form`; the order sent is kept.
 //!
-//! Karat membaca body utuh sebelum parse (pipeline), lalu menjalankan mesin status yang sama atas seluruh buffer
-//! dengan "data selesai" sudah diketahui. Hasilnya sama dengan pemrosesan per potongan 64 KiB Werkzeug, karena
-//! setiap kecocokan boundary di buffer penuh juga ditemukan pada pemrosesan bertahap (3.1.4 menangani `\r\n` yang
-//! terbelah potongan). Isi berkas tidak disalin: [`FilePart::bytes`] adalah slice [`Bytes`] dari body request
+//! Karat reads the whole body before parsing (pipeline), then runs the same state machine over the full buffer
+//! with "end of data" already known. The result equals Werkzeug's processing in chunks of 64 KiB, because
+//! every boundary match in the full buffer is also found by the incremental processing (3.1.4 handles a `\r\n` that is
+//! split between chunks). File content is not copied: [`FilePart::bytes`] is a [`Bytes`] slice of the request body
 //! (files.md J16).
 
 use axum::body::Bytes;
+use karat_core::limits::PART_HEADER_BYTES;
+use std::collections::HashMap;
 
 /// `werkzeug.wrappers.Request.max_form_parts`.
 pub const MAX_FORM_PARTS: usize = 1000;
 
-/// Satu bagian ber-`filename` (`werkzeug.datastructures.FileStorage`).
+/// One part with a `filename` (`werkzeug.datastructures.FileStorage`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FilePart {
-    /// Parameter `name` `Content-Disposition`; None bila tidak ada (Werkzeug menyimpan key `None`).
+    /// The `name` parameter of `Content-Disposition`; None if absent (Werkzeug stores the key `None`).
     pub field: Option<String>,
-    /// `FileStorage.filename` (parameter `filename`, sesudah `parse_options_header`).
+    /// `FileStorage.filename` (the `filename` parameter, after `parse_options_header`).
     pub filename: String,
-    /// Header `Content-Type` bagian apa adanya.
+    /// The `Content-Type` header of the part as is.
     pub content_type: Option<String>,
-    /// Isi bagian (slice body request, tanpa salinan).
+    /// The content of the part (a slice of the request body, no copy).
     pub bytes: Bytes,
 }
 
-/// `request.form` dan `request.files` (urutan kiriman).
+/// `request.form` and `request.files` (in the order sent).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct FormData {
-    /// Field teks; nama None = bagian tanpa parameter `name`.
+    /// Text fields; name None = a part without the `name` parameter.
     pub fields: Vec<(Option<String>, String)>,
     pub files: Vec<FilePart>,
 }
 
 impl FormData {
-    /// `files[name]` (`MultiDict.__getitem__`: nilai pertama).
+    /// `files[name]` (`MultiDict.__getitem__`: the first value).
     pub fn file(&self, name: &str) -> Option<&FilePart> {
         self.files.iter().find(|f| f.field.as_deref() == Some(name))
     }
 }
 
-/// Galat parse yang tidak ditelan Werkzeug.
+/// Parse errors that Werkzeug does not swallow.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum MultipartError {
-    /// `RequestEntityTooLarge` dari `max_form_parts` (413 halaman Werkzeug).
-    #[error("multipart melewati max_form_parts")]
+    /// `RequestEntityTooLarge` from `max_form_parts` (the Werkzeug 413 page).
+    #[error("multipart exceeds max_form_parts")]
     TooManyParts,
+    /// The header block of one part exceeds [`PART_HEADER_BYTES`] (the same 413, DEV-82).
+    #[error("multipart part header exceeds the limit")]
+    PartHeaderTooLarge,
 }
 
-/// `FormDataParser.parse` untuk mimetype `multipart/form-data` (`mimetype`/`mimetype_params` dari `Content-Type`
-/// lewat [`parse_options_header`]). `ValueError` Werkzeug menjadi [`FormData`] kosong.
+/// `FormDataParser.parse` for the mimetype `multipart/form-data` (`mimetype`/`mimetype_params` from `Content-Type`
+/// through [`parse_options_header`]). A Werkzeug `ValueError` becomes an empty [`FormData`].
 pub fn parse(
     params: &[(String, String)],
     body: &Bytes,
     max_parts: usize,
 ) -> Result<FormData, MultipartError> {
-    // `options.get("boundary", "").encode("ascii")`: kosong -> ValueError; bukan ASCII -> UnicodeEncodeError
-    // (subkelas ValueError).
+    // `options.get("boundary", "").encode("ascii")`: empty -> ValueError; not ASCII -> UnicodeEncodeError
+    // (a subclass of ValueError).
     let boundary = params
         .iter()
         .rev()
@@ -84,14 +89,15 @@ pub fn parse(
     match decode(boundary.as_bytes(), body, max_parts) {
         Ok(form) => Ok(form),
         Err(Fail::Value) => Ok(FormData::default()),
-        Err(Fail::TooManyParts) => Err(MultipartError::TooManyParts),
+        Err(Fail::Entity(e)) => Err(e),
     }
 }
 
 enum Fail {
-    /// `ValueError` (ditelan `silent=True`).
+    /// `ValueError` (swallowed by `silent=True`).
     Value,
-    TooManyParts,
+    /// `RequestEntityTooLarge`.
+    Entity(MultipartError),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -102,7 +108,7 @@ enum State {
     Epilogue,
 }
 
-/// Bagian yang sedang dibaca.
+/// The part being read.
 struct Current {
     name: Option<String>,
     filename: Option<String>,
@@ -110,12 +116,13 @@ struct Current {
     charset: Charset,
 }
 
-/// Mesin status `MultipartDecoder` atas buffer penuh, digabung dengan pengumpul `MultiPartParser.parse`.
+/// The `MultipartDecoder` state machine over the full buffer, combined with the collector of `MultiPartParser.parse`.
 fn decode(boundary: &[u8], body: &Bytes, max_parts: usize) -> Result<FormData, Fail> {
     let buf: &[u8] = body.as_ref();
     let mut marker = Vec::with_capacity(boundary.len() + 2);
     marker.extend_from_slice(b"--");
     marker.extend_from_slice(boundary);
+    let marker = Needle::new(marker);
     let mut pos = 0usize;
     let mut state = State::Preamble;
     let mut parts = 0usize;
@@ -135,8 +142,12 @@ fn decode(boundary: &[u8], body: &Bytes, max_parts: usize) -> Result<FormData, F
             }
             State::Part => {
                 let (start, end) = find_blank_line(buf, pos).ok_or(Fail::Value)?;
+                if start - pos > PART_HEADER_BYTES {
+                    return Err(Fail::Entity(MultipartError::PartHeaderTooLarge));
+                }
                 let headers = parse_headers(&buf[pos..start])?;
-                // Header terakhir diakhiri satu CRLF; baris kosong menandai awal body, jadi akhirnya di tengah.
+                // The last header ends with one CRLF; the empty line marks the start of the body, so its end is in the
+                // middle.
                 pos = (start + end) / 2;
                 let disposition = header(&headers, "content-disposition").ok_or(Fail::Value)?;
                 let (_, extra) = parse_options_header(disposition);
@@ -146,7 +157,7 @@ fn decode(boundary: &[u8], body: &Bytes, max_parts: usize) -> Result<FormData, F
                 let charset = part_charset(content_type.as_deref());
                 parts += 1;
                 if parts > max_parts {
-                    return Err(Fail::TooManyParts);
+                    return Err(Fail::Entity(MultipartError::TooManyParts));
                 }
                 current = Some(Current {
                     name,
@@ -157,10 +168,10 @@ fn decode(boundary: &[u8], body: &Bytes, max_parts: usize) -> Result<FormData, F
                 state = State::Data;
             }
             State::Data => {
-                // `_parse_data(start=True)`: body bagian dimulai dengan line break.
+                // `_parse_data(start=True)`: the body of a part starts with a line break.
                 let data_start = pos + line_break_len(buf, pos).ok_or(Fail::Value)?;
-                // Seluruh data sudah diterima: tanpa kecocokan `boundary_re`, Werkzeug akhirnya meminta data lagi
-                // pada stream yang sudah habis -> ValueError.
+                // All data has been received: without a `boundary_re` match, Werkzeug ends up asking for more data
+                // from a stream that is exhausted -> ValueError.
                 let ((m_start, m_end), epilogue) =
                     find_boundary(buf, pos, &marker, true).ok_or(Fail::Value)?;
                 let data_end = m_start.max(data_start);
@@ -189,7 +200,7 @@ fn decode(boundary: &[u8], body: &Bytes, max_parts: usize) -> Result<FormData, F
     }
 }
 
-/// `(?:\r\n|\n|\r)` di `buf[i..]`: panjang kecocokan (alternatif pertama yang cocok).
+/// `(?:\r\n|\n|\r)` in `buf[i..]`: the length of the match (the first alternative that matches).
 fn line_break_len(buf: &[u8], i: usize) -> Option<usize> {
     match buf.get(i..)? {
         [b'\r', b'\n', ..] => Some(2),
@@ -198,12 +209,12 @@ fn line_break_len(buf: &[u8], i: usize) -> Option<usize> {
     }
 }
 
-/// `[^\S\n\r]` Python (bytes): spasi, tab, form feed, vertical tab.
+/// Python's `[^\S\n\r]` (bytes): space, tab, form feed, vertical tab.
 fn is_hspace(b: u8) -> bool {
     matches!(b, b' ' | b'\t' | 0x0b | 0x0c)
 }
 
-/// Ekor boundary `(--[^\S\n\r]*LB?|[^\S\n\r]*LB)` mulai `i`: `(akhir, epilogue)`.
+/// The boundary tail `(--[^\S\n\r]*LB?|[^\S\n\r]*LB)` starting at `i`: `(end, epilogue)`.
 fn boundary_suffix(buf: &[u8], i: usize) -> Option<(usize, bool)> {
     let skip_ws = |mut j: usize| {
         while buf.get(j).copied().is_some_and(is_hspace) {
@@ -219,55 +230,82 @@ fn boundary_suffix(buf: &[u8], i: usize) -> Option<(usize, bool)> {
     line_break_len(buf, j).map(|n| (j + n, false))
 }
 
-/// `preamble_re.search(buffer, pos)` (`lb_required = false`, line break di depan opsional) atau
-/// `boundary_re.search(data)` (`lb_required = true`): kecocokan paling kiri sebagai `((awal, akhir), epilogue)`.
+/// `preamble_re.search(buffer, pos)` (`lb_required = false`, the leading line break is optional) or
+/// `boundary_re.search(data)` (`lb_required = true`): the leftmost match as `((start, end), epilogue)`.
 fn find_boundary(
     buf: &[u8],
     from: usize,
-    marker: &[u8],
+    marker: &Needle,
     lb_required: bool,
 ) -> Option<((usize, usize), bool)> {
-    let mut k = from;
-    while k + marker.len() <= buf.len() {
-        let at = k + find(&buf[k..], marker)?;
-        // Awal kecocokan paling kiri untuk kemunculan ini: `\r\n`, lalu `\n`/`\r` tepat sebelum `--boundary`.
+    marker.matches(buf, from).find_map(|at| {
+        // The start of the leftmost match for this occurrence: `\r\n`, then `\n`/`\r` right before `--boundary`.
         let start = if at >= from + 2 && &buf[at - 2..at] == b"\r\n" {
-            Some(at - 2)
+            at - 2
         } else if at > from && matches!(buf[at - 1], b'\n' | b'\r') {
-            Some(at - 1)
+            at - 1
         } else if lb_required {
-            None
-        } else {
-            Some(at)
-        };
-        if let Some(start) = start
-            && let Some((end, epilogue)) = boundary_suffix(buf, at + marker.len())
-        {
-            return Some(((start, end), epilogue));
-        }
-        k = at + 1;
-    }
-    None
-}
-
-/// Posisi pertama `needle` di `hay`.
-fn find(hay: &[u8], needle: &[u8]) -> Option<usize> {
-    let first = *needle.first()?;
-    let mut i = 0;
-    while i + needle.len() <= hay.len() {
-        i += hay[i..].iter().position(|&b| b == first)?;
-        if i + needle.len() > hay.len() {
             return None;
-        }
-        if &hay[i..i + needle.len()] == needle {
-            return Some(i);
-        }
-        i += 1;
-    }
-    None
+        } else {
+            at
+        };
+        let (end, epilogue) = boundary_suffix(buf, at + marker.bytes.len())?;
+        Some(((start, end), epilogue))
+    })
 }
 
-/// `BLANK_LINE_RE.search(buffer, pos)`: `(?:\r\n\r\n|\r\r|\n\n)` paling kiri.
+/// A pattern that is searched for repeatedly in the body, with a Knuth-Morris-Pratt failure table: the cost is linear
+/// in the body whatever the length of the boundary and however many partial matches there are.
+struct Needle {
+    bytes: Vec<u8>,
+    /// `fail[i]`: the length of the longest proper prefix of `bytes` that is also a suffix of `bytes[..=i]`.
+    fail: Vec<usize>,
+}
+
+impl Needle {
+    fn new(bytes: Vec<u8>) -> Needle {
+        let mut fail = vec![0; bytes.len()];
+        let mut k = 0;
+        for i in 1..bytes.len() {
+            while k > 0 && bytes[i] != bytes[k] {
+                k = fail[k - 1];
+            }
+            if bytes[i] == bytes[k] {
+                k += 1;
+            }
+            fail[i] = k;
+        }
+        Needle { bytes, fail }
+    }
+
+    /// All occurrences (they may overlap) in `buf[from..]`, from left to right.
+    fn matches<'a>(&'a self, buf: &'a [u8], from: usize) -> impl Iterator<Item = usize> + 'a {
+        let mut i = from;
+        let mut k = 0;
+        std::iter::from_fn(move || {
+            let first = *self.bytes.first()?;
+            while i < buf.len() {
+                if k == 0 {
+                    i += buf[i..].iter().position(|&b| b == first)?;
+                }
+                while k > 0 && buf[i] != self.bytes[k] {
+                    k = self.fail[k - 1];
+                }
+                if buf[i] == self.bytes[k] {
+                    k += 1;
+                }
+                i += 1;
+                if k == self.bytes.len() {
+                    k = self.fail[k - 1];
+                    return Some(i - self.bytes.len());
+                }
+            }
+            None
+        })
+    }
+}
+
+/// `BLANK_LINE_RE.search(buffer, pos)`: the leftmost `(?:\r\n\r\n|\r\r|\n\n)`.
 fn find_blank_line(buf: &[u8], from: usize) -> Option<(usize, usize)> {
     let mut i = from;
     while i < buf.len() {
@@ -283,8 +321,8 @@ fn find_blank_line(buf: &[u8], from: usize) -> Option<(usize, usize)> {
     None
 }
 
-/// `MultipartDecoder._parse_headers`: sambungan `LB[ \t]` menjadi spasi, `splitlines()`, `strip(" \t")`,
-/// `line.decode()` ketat (UnicodeDecodeError = ValueError), `partition(":")`.
+/// `MultipartDecoder._parse_headers`: the continuation `LB[ \t]` becomes a space, `splitlines()`, `strip(" \t")`,
+/// strict `line.decode()` (UnicodeDecodeError = ValueError), `partition(":")`.
 fn parse_headers(raw: &[u8]) -> Result<Vec<(String, String)>, Fail> {
     let mut joined = Vec::with_capacity(raw.len());
     let mut i = 0;
@@ -315,7 +353,7 @@ fn parse_headers(raw: &[u8]) -> Result<Vec<(String, String)>, Fail> {
     Ok(out)
 }
 
-/// `bytes.splitlines()`: pemisah `\r\n`, `\r`, `\n`.
+/// `bytes.splitlines()`: separators `\r\n`, `\r`, `\n`.
 fn split_lines(data: &[u8]) -> Vec<&[u8]> {
     let mut out = Vec::new();
     let mut start = 0;
@@ -349,7 +387,7 @@ fn trim_bytes<'a>(mut s: &'a [u8], chars: &[u8]) -> &'a [u8] {
     s
 }
 
-/// `Headers.get(name)`: tanpa beda huruf, nilai pertama.
+/// `Headers.get(name)`: case-insensitive, the first value.
 fn header<'a>(headers: &'a [(String, String)], name: &str) -> Option<&'a str> {
     headers
         .iter()
@@ -357,7 +395,8 @@ fn header<'a>(headers: &'a [(String, String)], name: &str) -> Option<&'a str> {
         .map(|(_, v)| v.as_str())
 }
 
-/// `dict.get(key)` atas hasil [`parse_options_header`] (key sudah huruf kecil; nilai terakhir menang seperti dict).
+/// `dict.get(key)` on the result of [`parse_options_header`] (keys are already lowercase; the last value wins as in a
+/// dict).
 fn option<'a>(options: &'a [(String, String)], key: &str) -> Option<&'a str> {
     options
         .iter()
@@ -409,13 +448,13 @@ fn part_charset(content_type: Option<&str>) -> Charset {
     }
 }
 
-/// `[\w!#$%&'*+\-.^`|~]` dengan `re.ASCII`.
+/// `[\w!#$%&'*+\-.^`|~]` with `re.ASCII`.
 fn is_token_char(c: char) -> bool {
     c.is_ascii_alphanumeric() || "_!#$%&'*+-.^`|~".contains(c)
 }
 
-/// `werkzeug.http.parse_options_header(value)`: `(value, options)`; key huruf kecil, urutan sisip seperti dict
-/// (key yang sama ditimpa di tempat; [`option`] mengambil nilai terakhir).
+/// `werkzeug.http.parse_options_header(value)`: `(value, options)`; lowercase keys, insertion order as in a dict
+/// (the same key is overwritten in place; [`option`] takes the last value).
 pub fn parse_options_header(value: &str) -> (String, Vec<(String, String)>) {
     let (head, rest) = value.split_once(';').unwrap_or((value, ""));
     let head = head.trim_matches([' ', '\t']).to_owned();
@@ -428,7 +467,7 @@ pub fn parse_options_header(value: &str) -> (String, Vec<(String, String)>) {
     let mut parts: Vec<(String, String)> = Vec::new();
     let mut scan = 0usize;
     while scan < len {
-        // `_parameter_key_re.match(rest, scan_pos)`: token lalu `=`.
+        // `_parameter_key_re.match(rest, scan_pos)`: a token, then `=`.
         let mut k = scan;
         while k < len && is_token_char(chars[k]) {
             k += 1;
@@ -463,7 +502,7 @@ pub fn parse_options_header(value: &str) -> (String, Vec<(String, String)>) {
                 }
             }
         }
-        // `_parameter_delimiter_re.search(rest, scan_pos)`: `;[ \t]*` berikutnya.
+        // `_parameter_delimiter_re.search(rest, scan_pos)`: the next `;[ \t]*`.
         match chars[scan.min(len)..].iter().position(|&c| c == ';') {
             Some(p) => {
                 scan += p + 1;
@@ -474,23 +513,20 @@ pub fn parse_options_header(value: &str) -> (String, Vec<(String, String)>) {
             None => break,
         }
     }
-    let mut options: Vec<(String, String)> = Vec::new();
-    let mut continuations: Vec<(String, Vec<String>)> = Vec::new();
-    let mut continuation_encodings: Vec<(String, String)> = Vec::new();
+    let mut options: Options<String> = Options::default();
+    let mut continuations: Options<Vec<String>> = Options::default();
+    let mut continuation_encodings: Options<String> = Options::default();
     for (pk, pv) in parts {
         let (key, has_continuation, has_charset) = split_mark(&pk);
         let mut pv = pv;
         let mut encoding: Option<String> = None;
         if has_charset {
             if let Some((enc, val)) = charset_value(&pv) {
-                encoding = Some(enc.to_lowercase());
+                encoding = Some(known_encoding(enc));
                 pv = val.to_owned();
             }
             if encoding.as_deref().is_none_or(str::is_empty) && has_continuation {
-                encoding = continuation_encodings
-                    .iter()
-                    .find(|(k, _)| *k == key)
-                    .map(|(_, e)| e.clone());
+                encoding = continuation_encodings.get_mut(&key).cloned();
             }
             if let Some(enc) = encoding.as_deref()
                 && matches!(enc, "ascii" | "us-ascii" | "utf-8" | "iso-8859-1")
@@ -501,37 +537,81 @@ pub fn parse_options_header(value: &str) -> (String, Vec<(String, String)>) {
             pv = unquote_header_value(&pv).replace("%22", "\"");
         }
         if has_continuation {
-            options.retain(|(k, _)| *k != key);
-            match continuations.iter_mut().find(|(k, _)| *k == key) {
-                Some((_, list)) => list.push(pv),
-                None => continuations.push((key.clone(), vec![pv])),
-            }
+            options.remove(&key);
             if let Some(enc) = encoding.filter(|e| !e.is_empty()) {
-                match continuation_encodings.iter_mut().find(|(k, _)| *k == key) {
-                    Some((_, e)) => *e = enc,
-                    None => continuation_encodings.push((key.clone(), enc)),
-                }
+                continuation_encodings.set(&key, enc);
+            }
+            match continuations.get_mut(&key) {
+                Some(list) => list.push(pv),
+                None => continuations.set(&key, vec![pv]),
             }
         } else {
-            continuations.retain(|(k, _)| *k != key);
-            continuation_encodings.retain(|(k, _)| *k != key);
-            match options.iter_mut().find(|(k, _)| *k == key) {
-                Some((_, v)) => *v = pv,
-                None => options.push((key, pv)),
-            }
+            continuations.remove(&key);
+            continuation_encodings.remove(&key);
+            options.set(&key, pv);
         }
     }
-    for (key, list) in continuations {
-        let joined = list.concat();
-        match options.iter_mut().find(|(k, _)| *k == key) {
-            Some((_, v)) => *v = joined,
-            None => options.push((key, joined)),
-        }
+    for (key, list) in continuations.into_pairs() {
+        options.set(&key, list.concat());
     }
-    (head, options)
+    (head, options.into_pairs().collect())
 }
 
-/// `_parameter_mark_re = (?:\*(\d+))?(\*)?$` di akhir key: `(key tanpa penanda, lanjutan, charset)`.
+/// As much of a Python `dict` as [`parse_options_header`] needs: insertion order, the value of an old key is
+/// overwritten in place, a key that is deleted and then inserted again moves to the end. All operations are O(1), so a
+/// header is linear in the number of parameters.
+struct Options<V> {
+    items: Vec<Option<(String, V)>>,
+    index: HashMap<String, usize>,
+}
+
+impl<V> Default for Options<V> {
+    fn default() -> Self {
+        Options {
+            items: Vec::new(),
+            index: HashMap::new(),
+        }
+    }
+}
+
+impl<V> Options<V> {
+    fn get_mut(&mut self, key: &str) -> Option<&mut V> {
+        let at = *self.index.get(key)?;
+        self.items[at].as_mut().map(|(_, v)| v)
+    }
+
+    fn set(&mut self, key: &str, value: V) {
+        if let Some(old) = self.get_mut(key) {
+            *old = value;
+            return;
+        }
+        self.index.insert(key.to_owned(), self.items.len());
+        self.items.push(Some((key.to_owned(), value)));
+    }
+
+    fn remove(&mut self, key: &str) {
+        if let Some(at) = self.index.remove(key) {
+            self.items[at] = None;
+        }
+    }
+
+    fn into_pairs(self) -> impl Iterator<Item = (String, V)> {
+        self.items.into_iter().flatten()
+    }
+}
+
+/// The encoding of a continuation, stored per key: only names known to upstream have an effect, so other names are
+/// represented by one short marker that is not empty.
+fn known_encoding(enc: &str) -> String {
+    let enc = enc.to_lowercase();
+    if enc.is_empty() || matches!(enc.as_str(), "ascii" | "us-ascii" | "utf-8" | "iso-8859-1") {
+        enc
+    } else {
+        "?".to_owned()
+    }
+}
+
+/// `_parameter_mark_re = (?:\*(\d+))?(\*)?$` at the end of a key: `(key without marker, continuation, charset)`.
 fn split_mark(pk: &str) -> (String, bool, bool) {
     let mut end = pk.len();
     let has_charset = pk.ends_with('*');
@@ -550,7 +630,8 @@ fn split_mark(pk: &str) -> (String, bool, bool) {
     (pk[..end].to_owned(), has_continuation, has_charset)
 }
 
-/// `_charset_value_re`: `charset'lang'value` (charset/lang token tanpa `'`, value token minimal satu karakter).
+/// `_charset_value_re`: `charset'lang'value` (charset/lang tokens without `'`, the value token has at least one
+/// character).
 fn charset_value(pv: &str) -> Option<(&str, &str)> {
     let tok = |s: &str, quote_ok: bool| {
         s.chars()
@@ -597,7 +678,7 @@ fn hex(b: u8) -> Option<u8> {
     }
 }
 
-/// `unquote_header_value`: kutip ganda dibuang dan `\\(.)` menjadi karakternya (titik tanpa DOTALL).
+/// `unquote_header_value`: double quotes are dropped and `\\(.)` becomes its character (a dot without DOTALL).
 fn unquote_header_value(value: &str) -> String {
     if value.len() >= 2 && value.starts_with('"') && value.ends_with('"') {
         let inner = &value[1..value.len() - 1];
@@ -641,7 +722,7 @@ mod tests {
     }
 
     #[test]
-    fn bentuk_browser() {
+    fn browser_shape() {
         let body = b"--XyZ\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a b.txt\"\r\nContent-Type: text/plain\r\n\r\nisi\r\nbaris2\r\n--XyZ\r\nContent-Disposition: form-data; name=\"is_private\"\r\n\r\n1\r\n--XyZ\r\nContent-Disposition: form-data; name=\"folder\"\r\n\r\nHome/Attachments\r\n--XyZ--\r\n";
         let f = run(body).unwrap();
         assert_eq!(
@@ -658,25 +739,25 @@ mod tests {
     }
 
     #[test]
-    fn nilai_kosong_dan_tanpa_baris_kosong() {
+    fn empty_value_and_missing_blank_line() {
         let body = b"--XyZ\r\nContent-Disposition: form-data; name=\"a\"\r\n\r\n\r\n--XyZ\r\nContent-Disposition: form-data; name=\"b\"\r\n\r\n--XyZ--";
         let f = run(body).unwrap();
         assert_eq!(f.fields, vec![field("a", ""), field("b", "")]);
     }
 
     #[test]
-    fn value_error_mengosongkan_semua() {
-        // Bagian terakhir tanpa boundary penutup.
+    fn value_error_empties_everything() {
+        // A last part without a closing boundary.
         let body = b"--XyZ\r\nContent-Disposition: form-data; name=\"a\"\r\n\r\n1\r\n--XyZ\r\nContent-Disposition: form-data; name=\"b\"\r\n\r\npotong";
         assert_eq!(run(body).unwrap(), FormData::default());
-        // Tanpa Content-Disposition.
+        // Without Content-Disposition.
         let body = b"--XyZ\r\nContent-Disposition: form-data; name=\"a\"\r\n\r\n1\r\n--XyZ\r\nX-A: b\r\n\r\n2\r\n--XyZ--\r\n";
         assert_eq!(run(body).unwrap(), FormData::default());
-        // Header bukan UTF-8.
+        // Headers that are not UTF-8.
         let body =
             b"--XyZ\r\nContent-Disposition: form-data; name=\"\xff\"\r\n\r\n1\r\n--XyZ--\r\n";
         assert_eq!(run(body).unwrap(), FormData::default());
-        // Sampah dan boundary tidak ada.
+        // Garbage and no boundary.
         assert_eq!(run(b"sampah").unwrap(), FormData::default());
         let f = parse(
             &params("multipart/form-data"),
@@ -693,7 +774,7 @@ mod tests {
     }
 
     #[test]
-    fn batas_bagian() {
+    fn part_limit() {
         let part = b"--XyZ\r\nContent-Disposition: form-data; name=\"k\"\r\n\r\nv\r\n";
         let mut body = part.repeat(1000);
         body.extend_from_slice(b"--XyZ--\r\n");
@@ -701,13 +782,78 @@ mod tests {
         let mut body = part.repeat(1001);
         body.extend_from_slice(b"--XyZ--\r\n");
         assert_eq!(run(&body), Err(MultipartError::TooManyParts));
-        // 413 tetap walau body sesudahnya rusak.
+        // Still 413 although the body after it is broken.
         let body = part.repeat(1001);
         assert_eq!(run(&body), Err(MultipartError::TooManyParts));
     }
 
+    /// The header block of one part exactly at the limit is accepted; one more byte gives 413 (DEV-82). Without the
+    /// closing empty line it is still a `ValueError` as upstream, whatever the length.
     #[test]
-    fn charset_bagian_dan_utf8_rusak() {
+    fn part_header_limit() {
+        let head = "Content-Disposition: form-data; name=\"k\"\r\nX-Isi: ";
+        let body = |n: usize| {
+            let fill = "x".repeat(n - head.len());
+            format!("--XyZ\r\n{head}{fill}\r\n\r\nv\r\n--XyZ--\r\n").into_bytes()
+        };
+        let ok = run(&body(PART_HEADER_BYTES)).unwrap();
+        assert_eq!(ok.fields, vec![field("k", "v")]);
+        assert_eq!(
+            run(&body(PART_HEADER_BYTES + 1)),
+            Err(MultipartError::PartHeaderTooLarge)
+        );
+        let open = format!("--XyZ\r\n{head}{}", "x".repeat(2 * PART_HEADER_BYTES));
+        assert_eq!(run(open.as_bytes()).unwrap(), FormData::default());
+    }
+
+    /// The cost is linear in the number of parameters and in the body times the length of the boundary. The sizes are
+    /// chosen so that a quadratic implementation takes minutes; the time limit is generous for a busy machine.
+    #[test]
+    fn linear_cost() {
+        let start = std::time::Instant::now();
+        let n = 100_000;
+        let mut header = String::from("form-data");
+        for i in 0..n {
+            header.push_str(&format!(";a{i}=1;b{i}*0=2"));
+        }
+        let (_, options) = parse_options_header(&header);
+        assert_eq!(options.len(), 2 * n);
+        assert_eq!(options[0], ("a0".to_owned(), "1".to_owned()));
+        assert_eq!(options[n], ("b0".to_owned(), "2".to_owned()));
+
+        let boundary = format!("{}x", "-".repeat(200_000));
+        let body = Bytes::from(vec![b'-'; 4 << 20]);
+        let form = parse(&[("boundary".into(), boundary)], &body, MAX_FORM_PARTS);
+        assert_eq!(form.unwrap(), FormData::default());
+        let elapsed = start.elapsed();
+        assert!(elapsed.as_secs() < 20, "{elapsed:?}");
+    }
+
+    /// Overlapping occurrences of the boundary are all found, from left to right.
+    #[test]
+    fn overlapping_search() {
+        let at = |pat: &str, text: &str, from: usize| -> Vec<usize> {
+            Needle::new(pat.into())
+                .matches(text.as_bytes(), from)
+                .collect()
+        };
+        assert_eq!(at("--a", "--a--b---a", 0), [0, 7]);
+        assert_eq!(at("----", "-------", 0), [0, 1, 2, 3]);
+        assert_eq!(at("----", "-------", 2), [2, 3]);
+        assert_eq!(at("abab", "abababcabab", 1), [2, 7]);
+        assert_eq!(at("--a", "--", 0), Vec::<usize>::new());
+        // Content with the same prefix as the boundary: a match without a valid ending is skipped.
+        let body = b"-----\r\nContent-Disposition: form-data; name=a\r\n\r\n------x\r\n-------\r\n";
+        let f = parse(
+            &[("boundary".into(), "---".into())],
+            &Bytes::from_static(body),
+            1000,
+        );
+        assert_eq!(f.unwrap().fields, vec![field("a", "------x")]);
+    }
+
+    #[test]
+    fn part_charset_and_invalid_utf8() {
         let body = b"--XyZ\r\nContent-Disposition: form-data; name=\"a\"\r\n\r\n\xffx\r\n--XyZ\r\nContent-Disposition: form-data; name=\"b\"\r\nContent-Type: text/plain; charset=ISO-8859-1\r\n\r\n\xe9\r\n--XyZ\r\nContent-Disposition: form-data; name=\"c\"\r\nContent-Type: text/plain; charset=ascii\r\n\r\n\xe9z\r\n--XyZ\r\nContent-Disposition: form-data; name=\"d\"\r\nContent-Type: text/plain; charset=cp1252\r\n\r\n\xe9\r\n--XyZ--";
         let f = run(body).unwrap();
         assert_eq!(
@@ -722,21 +868,21 @@ mod tests {
     }
 
     #[test]
-    fn line_break_campuran_dan_preamble() {
+    fn mixed_line_breaks_and_preamble() {
         let body = b"preamble\n--XyZ  \nContent-Disposition: form-data;\n\tname=a\n\nv1\r--XyZ\rContent-Disposition: form-data; name=b\r\rv2\n--XyZ--  \r\nepilog";
         let f = run(body).unwrap();
         assert_eq!(f.fields, vec![field("a", "v1"), field("b", "v2")]);
     }
 
     #[test]
-    fn boundary_di_dalam_isi_tanpa_line_break() {
+    fn boundary_inside_content_without_line_break() {
         let body = b"--XyZ\r\nContent-Disposition: form-data; name=\"f\"; filename=\"x\"\r\n\r\nab--XyZcd\r\n--XyZx\r\n--XyZ--\r\n";
         let f = run(body).unwrap();
         assert_eq!(f.files[0].bytes.as_ref(), b"ab--XyZcd\r\n--XyZx");
     }
 
     #[test]
-    fn tanpa_name_dan_filename_kosong() {
+    fn without_name_and_empty_filename() {
         let body = b"--XyZ\r\nContent-Disposition: form-data\r\n\r\nv\r\n--XyZ\r\nContent-Disposition: form-data; name=\"file\"; filename=\"\"\r\n\r\n\r\n--XyZ--";
         let f = run(body).unwrap();
         assert_eq!(f.fields, vec![(None, "v".to_owned())]);
@@ -745,7 +891,7 @@ mod tests {
     }
 
     #[test]
-    fn options_header_seperti_werkzeug() {
+    fn options_header_matches_werkzeug() {
         assert_eq!(
             parse_options_header("text/html; charset=UTF-8"),
             ("text/html".into(), vec![("charset".into(), "UTF-8".into())])
@@ -755,7 +901,7 @@ mod tests {
             parse_options_header("form-data"),
             ("form-data".into(), vec![])
         );
-        // Kutip, escape, %22, key huruf kecil, bagian tidak sah dilewati.
+        // Quotes, escapes, %22, lowercase keys, invalid parts skipped.
         let (v, o) =
             parse_options_header(r#"form-data; NAME="a\"b"; filename="x%22y.txt"; bad; k=v"#);
         assert_eq!(v, "form-data");
@@ -767,7 +913,7 @@ mod tests {
                 ("k".into(), "v".into()),
             ]
         );
-        // RFC 2231 charset dan lanjutan.
+        // RFC 2231 charset and continuations.
         let (_, o) = parse_options_header(
             "attachment; filename*=UTF-8''r%C3%A9sum%C3%A9.txt; title*0*=us-ascii'en'a%20; title*1=b",
         );
@@ -778,16 +924,16 @@ mod tests {
                 ("title".into(), "a b".into()),
             ]
         );
-        // Charset tidak dikenal: prefiks charset dibuang, nilai tetap ter-percent-encode.
+        // Unknown charset: the charset prefix is dropped, the value stays percent-encoded.
         let (_, o) = parse_options_header("a; f*=cp1252''x%20y");
         assert_eq!(o, vec![("f".into(), "x%20y".into())]);
-        // Kutip tidak ditutup: berhenti.
+        // The quote is not closed: stop.
         let (_, o) = parse_options_header("a; x=1; y=\"abc; z=2");
         assert_eq!(o, vec![("x".into(), "1".into())]);
     }
 
     #[test]
-    fn isi_tidak_disalin() {
+    fn content_is_not_copied() {
         let body = Bytes::from_static(
             b"--XyZ\r\nContent-Disposition: form-data; name=\"file\"; filename=\"b\"\r\n\r\n0123456789\r\n--XyZ--",
         );

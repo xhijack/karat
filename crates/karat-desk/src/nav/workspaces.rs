@@ -1,17 +1,19 @@
-//! `desk/desktop.py:get_workspaces` (FR-DESK-2): workspace yang boleh dilihat session user untuk boot dan
-//! `DeskViews.allowed_workspaces`, beserta overlay Custom Workspace (`_overlay_customization_properties`,
-//! `custom_workspace.py:get_customization`) dan `Workspace.is_permitted`.
+//! `desk/desktop.py:get_workspaces` (FR-DESK-2): the workspaces that the session user may see, for boot and
+//! `DeskViews.allowed_workspaces`, with the Custom Workspace overlay (`_overlay_customization_properties`,
+//! `custom_workspace.py:get_customization`) and `Workspace.is_permitted`.
 
 use super::NavCtx;
 use karat_core::{Ctx, Document, ExcType, FrappeError, FrappeResult, Value};
 use karat_db::Row;
 use karat_db::query::ExecuteArgs;
+use karat_doc::Metas;
+pub use karat_doc::module_def::module_placement;
 use karat_meta::query_env::CtxEnv;
 use karat_perm::HasPerm;
 use serde_json::{Map, Value as Json, json};
 use std::collections::HashMap;
 
-/// Field `frappe.get_all("Workspace", fields=...)` di `get_workspaces`.
+/// The fields of `frappe.get_all("Workspace", fields=...)` in `get_workspaces`.
 const WORKSPACE_FIELDS: [&str; 16] = [
     "name",
     "title",
@@ -31,7 +33,7 @@ const WORKSPACE_FIELDS: [&str; 16] = [
     "external_link",
 ];
 
-/// Hasil `get_workspaces()`: `{"pages": [...], "has_access": bool, "has_create_access": bool}`.
+/// The result of `get_workspaces()`: `{"pages": [...], "has_access": bool, "has_create_access": bool}`.
 #[derive(Debug, Clone, Default)]
 pub struct Workspaces {
     pub pages: Vec<Map<String, Json>>,
@@ -48,7 +50,7 @@ impl Workspaces {
         })
     }
 
-    /// Nama halaman (`[page.name for page in get_workspaces()["pages"]]`).
+    /// Page names (`[page.name for page in get_workspaces()["pages"]]`).
     pub fn names(&self) -> impl Iterator<Item = &str> {
         self.pages
             .iter()
@@ -56,7 +58,7 @@ impl Workspaces {
     }
 }
 
-/// Baris DB sebagai dict JSON.
+/// DB rows as JSON dicts.
 pub(crate) fn row_json(r: &Row) -> Map<String, Json> {
     r.iter().map(|(k, v)| (k.clone(), v.to_json())).collect()
 }
@@ -87,7 +89,7 @@ fn json_text(v: Option<&Json>) -> Option<&str> {
     v.and_then(Json::as_str).filter(|s| !s.is_empty())
 }
 
-/// Satu Custom Workspace (`custom_workspace.py:CustomWorkspace`), bagian yang dibaca navigasi.
+/// One Custom Workspace (`custom_workspace.py:CustomWorkspace`), the part that navigation reads.
 #[derive(Debug, Clone)]
 pub struct Customization {
     pub content: Option<String>,
@@ -113,7 +115,7 @@ pub(crate) async fn customized_names(ctx: &mut Ctx) -> FrappeResult<Vec<String>>
         .collect())
 }
 
-/// Role child `Has Role` (`parenttype`/`parentfield`) dokumen `parent`, urut `idx`.
+/// Roles of the `Has Role` children (`parenttype`/`parentfield`) of the document `parent`, in `idx` order.
 async fn child_roles(
     ctx: &mut Ctx,
     parenttype: &str,
@@ -137,7 +139,7 @@ async fn child_roles(
         .collect())
 }
 
-/// `get_shown_customization(workspace)`: customization hanya untuk workspace standar.
+/// `get_shown_customization(workspace)`: customization only for standard workspaces.
 pub async fn shown_customization(
     ctx: &mut Ctx,
     names: &[String],
@@ -186,8 +188,8 @@ pub async fn shown_customization(
     }))
 }
 
-/// `custom_workspace.py:effective_roles`: `(base - removed) | added` (urutan set Python tidak stabil; Karat
-/// memakai urutan base lalu tambahan).
+/// `custom_workspace.py:effective_roles`: `(base - removed) | added` (Python set order is not stable; Karat
+/// uses the base order, then the additions).
 pub fn effective_roles(base: &[String], c: &Customization) -> Vec<String> {
     let mut out: Vec<String> = base
         .iter()
@@ -202,7 +204,7 @@ pub fn effective_roles(base: &[String], c: &Customization) -> Vec<String> {
     out
 }
 
-/// `_overlay_customization_properties(pages)`: True bila ada `sequence_id` yang ditimpa.
+/// `_overlay_customization_properties(pages)`: True if any `sequence_id` was overridden.
 fn overlay_properties(page: &mut Map<String, Json>, c: &Customization) -> bool {
     page.insert("is_customized".into(), Json::Bool(true));
     if let Some(content) = &c.content {
@@ -231,24 +233,31 @@ fn overlay_properties(page: &mut Map<String, Json>, c: &Customization) -> bool {
     false
 }
 
-/// Kolom `Custom Role` yang menautkan entri (`get_custom_allowed_roles(field, name)`).
+/// The `Custom Role` column that links the entry (`get_custom_allowed_roles(field, name)`).
 #[derive(Debug, Clone, Copy)]
 pub enum CustomRoleField {
     Page,
     Report,
 }
 
-/// `core/doctype/custom_role/custom_role.py:get_custom_allowed_roles(field, name)`.
+/// `core/doctype/custom_role/custom_role.py:get_custom_allowed_roles(field, name)`: `get_value` without `order_by`,
+/// so the newest row if there are several (`report` and `page` are not unique). The order is literally `creation`
+/// DESC, not the DocType's `sort_field`: `database/database.py:get_values` replaces `DefaultOrderBy` with
+/// `"creation"` for a dict filter, and `database/query.py:_validate_order_by` gives a column without a direction
+/// DESC.
 pub async fn custom_allowed_roles(
     ctx: &mut Ctx,
     field: CustomRoleField,
     name: &str,
 ) -> FrappeResult<Vec<String>> {
-    let sql = match field {
-        CustomRoleField::Page => "SELECT `name` FROM `tabCustom Role` WHERE `page` = ? LIMIT 1",
-        CustomRoleField::Report => "SELECT `name` FROM `tabCustom Role` WHERE `report` = ? LIMIT 1",
+    let column = match field {
+        CustomRoleField::Page => "page",
+        CustomRoleField::Report => "report",
     };
-    let Some(custom_role) = karat_db::sql(&mut ctx.db, sql, &[Value::from(name)])
+    let sql = format!(
+        "SELECT `name` FROM `tabCustom Role` WHERE `{column}` = ? ORDER BY `creation` DESC LIMIT 1"
+    );
+    let Some(custom_role) = karat_db::sql(&mut ctx.db, &sql, &[Value::from(name)])
         .await?
         .first()
         .and_then(|r| r.get("name").map(py_str))
@@ -259,28 +268,28 @@ pub async fn custom_allowed_roles(
     child_roles(ctx, "Custom Role", &custom_role, "roles").await
 }
 
-/// `utils/modules.py:is_module_visible(module)` untuk session user.
+/// `utils/modules.py:is_module_visible(module)` for the session user.
 pub async fn is_module_visible(ctx: &mut Ctx, module: Option<&str>) -> FrappeResult<bool> {
     let Some(module) = module.filter(|m| !m.is_empty()) else {
         return Ok(true);
     };
     let user = ctx.user.clone();
-    Ok(!karat_perm::hooks::desk::blocked_modules(ctx, &user)
+    Ok(!super::blocked_modules(ctx, &user)
         .await?
         .iter()
         .any(|m| m == module))
 }
 
-/// Data per request yang dipakai `Workspace.is_permitted()` untuk setiap halaman `get_workspaces` (review G1 D-2).
-/// Upstream membaca dokumen lewat `get_cached_doc` dan `get_blocked_modules(user)` sekali per halaman; Karat tanpa
-/// cache dokumen, jadi keduanya dihitung sekali per panggilan: `get_blocked_modules` hanya membaca
-/// `User.block_modules` session user, dan `Custom Role` ber-`page` diperiksa sekali agar `get_custom_allowed_roles`
-/// per halaman hanya dijalankan bila memang ada Custom Role halaman.
+/// Per-request data used by `Workspace.is_permitted()` for each page of `get_workspaces` (review G1 D-2).
+/// Upstream reads the documents through `get_cached_doc` and `get_blocked_modules(user)` once per page; Karat has
+/// no document cache, so both are computed once per call: `get_blocked_modules` only reads `User.block_modules` of
+/// the session user, and `Custom Role` rows with `page` are checked once, so that `get_custom_allowed_roles` runs
+/// per page only when page Custom Roles exist at all.
 #[derive(Debug, Default)]
 struct PermitMemo {
-    /// `get_blocked_modules(session.user)`; None = belum dibaca.
+    /// `get_blocked_modules(session.user)`; None = not read yet.
     blocked: Option<Vec<String>>,
-    /// Ada baris `Custom Role` dengan `page` tidak kosong; None = belum diperiksa.
+    /// There is a `Custom Role` row with a non-empty `page`; None = not checked yet.
     page_custom_roles: Option<bool>,
 }
 
@@ -291,7 +300,7 @@ impl PermitMemo {
         };
         if self.blocked.is_none() {
             let user = ctx.user.clone();
-            self.blocked = Some(karat_perm::hooks::desk::blocked_modules(ctx, &user).await?);
+            self.blocked = Some(super::blocked_modules(ctx, &user).await?);
         }
         Ok(!self
             .blocked
@@ -299,9 +308,9 @@ impl PermitMemo {
             .is_some_and(|b| b.iter().any(|m| m == module)))
     }
 
-    /// `get_custom_allowed_roles("page", name)`. Bila tidak ada satu pun `Custom Role` ber-`page`, setiap
-    /// `frappe.db.get_value("Custom Role", {"page": name})` bernilai None, jadi hasilnya kosong tanpa query per
-    /// halaman; selain itu query per halaman yang sama dengan upstream dijalankan (kolasi MariaDB tetap berlaku).
+    /// `get_custom_allowed_roles("page", name)`. If there is no `Custom Role` with `page` at all, every
+    /// `frappe.db.get_value("Custom Role", {"page": name})` is None, so the result is empty without a query per
+    /// page; otherwise the same query per page as upstream is run (the MariaDB collation still applies).
     async fn page_roles(&mut self, ctx: &mut Ctx, name: &str) -> FrappeResult<Vec<String>> {
         if self.page_custom_roles.is_none() {
             let any = !karat_db::sql(
@@ -320,7 +329,8 @@ impl PermitMemo {
     }
 }
 
-/// `Workspace.is_permitted()` (`desktop.py`) atas dokumen workspace (role efektif sudah termasuk customization).
+/// `Workspace.is_permitted()` (`desktop.py`) on a workspace document (the effective roles already include
+/// customization).
 pub async fn is_permitted(
     ctx: &mut Ctx,
     nav: &mut NavCtx,
@@ -333,7 +343,7 @@ pub async fn is_permitted(
     permitted_memo(ctx, nav, &mut memo, name, for_user, module, roles).await
 }
 
-/// [`is_permitted`] dengan memo per panggilan `get_workspaces`.
+/// [`is_permitted`] with a memo per `get_workspaces` call.
 async fn permitted_memo(
     ctx: &mut Ctx,
     nav: &mut NavCtx,
@@ -360,8 +370,8 @@ async fn permitted_memo(
     Ok(allowed.iter().any(|r| mine.contains(r)))
 }
 
-/// Role child `roles` semua Workspace dalam satu query (pengganti `get_doc("Workspace")` per halaman yang hanya
-/// dibaca `roles`-nya, review G1 D-2): nama workspace -> role urut `idx`.
+/// The child `roles` of all Workspaces in one query (instead of a `get_doc("Workspace")` per page of which only
+/// `roles` is read, review G1 D-2): workspace name -> roles in `idx` order.
 async fn workspace_roles(ctx: &mut Ctx) -> FrappeResult<HashMap<String, Vec<String>>> {
     let rows = karat_db::sql(
         &mut ctx.db,
@@ -380,49 +390,8 @@ async fn workspace_roles(ctx: &mut Ctx) -> FrappeResult<HashMap<String, Vec<Stri
     Ok(out)
 }
 
-/// Memo per request `frappe.db.get_value("Module Def", module, "app_name", cache=True)`: `Database.value_cache`
-/// (`database/database.py` 126, 659, 726) hidup selama objek `frappe.db` request, jadi boot membaca `Module Def`
-/// sekali per modul (komentar upstream `get_module_placement`: "boot asks it once per module"; review G2 A-5).
-#[derive(Default)]
-struct ModuleAppMemo(std::collections::HashMap<String, Option<String>>);
-
-/// `utils/modules.py:get_module_placement(module)`: app dari `modules.txt` (`frappe.local.module_app`), lalu
-/// `Module Def.app_name` (memo per request, [`ModuleAppMemo`]), lalu None.
-pub async fn module_placement(ctx: &mut Ctx, module: &str) -> FrappeResult<Option<String>> {
-    if let Some(paths) = karat_http::ServerPaths::of(ctx) {
-        let apps = paths.apps.clone();
-        let installed = karat_db::globals::installed_apps(&ctx.site, &mut ctx.db).await?;
-        if let Ok(app) = karat_meta::modules::module_app(&apps, &installed, module) {
-            return Ok(Some(app));
-        }
-    }
-    if let Some(hit) = ctx.ext.get::<ModuleAppMemo>().and_then(|m| m.0.get(module)) {
-        return Ok(hit.clone());
-    }
-    let app = karat_db::sql(
-        &mut ctx.db,
-        "SELECT `app_name` FROM `tabModule Def` WHERE `name` = ? LIMIT 1",
-        &[Value::from(module)],
-    )
-    .await?
-    .first()
-    .and_then(|r| r.get("app_name").map(py_str))
-    .filter(|s| !s.is_empty());
-    match ctx.ext.get_mut::<ModuleAppMemo>() {
-        Some(m) => {
-            m.0.insert(module.to_owned(), app.clone());
-        }
-        None => {
-            let mut m = ModuleAppMemo::default();
-            m.0.insert(module.to_owned(), app.clone());
-            ctx.ext.insert(m);
-        }
-    }
-    Ok(app)
-}
-
-/// Dokumen Workspace untuk `Workspace(page)` (`get_cached_doc`, atau `get_doc` + `apply_customization`): None
-/// bila tidak ada.
+/// The Workspace document for `Workspace(page)` (`get_cached_doc`, or `get_doc` + `apply_customization`): None
+/// if it does not exist.
 pub async fn load_workspace(
     ctx: &mut Ctx,
     name: &str,
@@ -434,12 +403,12 @@ pub async fn load_workspace(
     };
     let mut doc = loaded.doc;
     if let Some(c) = &customization {
-        apply_customization(&mut doc, c)?;
+        apply_customization(ctx, &mut doc, &loaded.metas, c).await?;
     }
     Ok(Some((doc, customization)))
 }
 
-/// Role child `roles` dokumen workspace.
+/// The child `roles` of the workspace document.
 pub fn doc_roles(doc: &Document) -> Vec<String> {
     doc.children
         .get("roles")
@@ -451,9 +420,13 @@ pub fn doc_roles(doc: &Document) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// `custom_workspace.py:apply_customization(doc, customization)`: role, properti, dan konten. Widget tambahan
-/// (`_append_widgets`) belum di-port.
-pub fn apply_customization(doc: &mut Document, c: &Customization) -> FrappeResult<()> {
+/// `custom_workspace.py:apply_customization(doc, customization)`: roles, properties, content, and added widgets.
+pub async fn apply_customization(
+    ctx: &mut Ctx,
+    doc: &mut Document,
+    metas: &Metas,
+    c: &Customization,
+) -> FrappeResult<()> {
     let roles = effective_roles(&doc_roles(doc), c);
     let rows = roles
         .into_iter()
@@ -481,19 +454,21 @@ pub fn apply_customization(doc: &mut Document, c: &Customization) -> FrappeResul
     if let Some(content) = &c.content {
         doc.set("content", Value::Str(content.clone()));
     }
-    let widgets = c.widgets.as_deref().unwrap_or("{}");
-    let parsed: Json = serde_json::from_str(widgets)
-        .map_err(|e| FrappeError::new(ExcType::JSONDecodeError, e.to_string()))?;
-    if json_truthy(Some(&parsed)) {
-        // STUB S-DESK-05: widget tambahan Custom Workspace (`_append_widgets`/`new_widget`) belum di-port.
-        return Err(FrappeError::not_implemented(
-            "Custom Workspace widgets (_append_widgets)",
-        ));
+    // `loads(customization.widgets or "{}")`; an empty `Customization::widgets` is already None.
+    let Some(widgets) = c.widgets.as_deref() else {
+        return Ok(());
+    };
+    match karat_meta::user_settings::json_loads_stdlib(widgets)? {
+        Json::Object(w) => karat_doc::workspace_widgets::append_widgets(ctx, doc, metas, &w).await,
+        other if json_truthy(Some(&other)) => Err(FrappeError::new(
+            ExcType::AttributeError,
+            "'list' object has no attribute 'get'",
+        )),
+        _ => Ok(()),
     }
-    Ok(())
 }
 
-/// `desktop.py:get_workspaces()` untuk session user.
+/// `desktop.py:get_workspaces()` for the session user.
 pub async fn get_workspaces(ctx: &mut Ctx, nav: &mut NavCtx) -> FrappeResult<Workspaces> {
     let has_access = nav.is_workspace_manager(ctx).await?;
     let mut args = ExecuteArgs::new()
@@ -527,7 +502,7 @@ pub async fn get_workspaces(ctx: &mut Ctx, nav: &mut NavCtx) -> FrappeResult<Wor
     let mut indexed: Vec<(Map<String, Json>, Option<Customization>)> =
         all_pages.into_iter().zip(customizations).collect();
     if resequenced {
-        // `sort(key=lambda page: page.get("sequence_id") or 0)` (stabil).
+        // `sort(key=lambda page: page.get("sequence_id") or 0)` (stable).
         indexed.sort_by(|(a, _), (b, _)| {
             let ka = a.get("sequence_id").and_then(Json::as_f64).unwrap_or(0.0);
             let kb = b.get("sequence_id").and_then(Json::as_f64).unwrap_or(0.0);
@@ -538,9 +513,9 @@ pub async fn get_workspaces(ctx: &mut Ctx, nav: &mut NavCtx) -> FrappeResult<Wor
     let session_user = ctx.user.clone();
     let mut pages = Vec::new();
     let mut private_pages = Vec::new();
-    // `Workspace(page, True)` membaca dokumen (dengan customization) hanya untuk `roles` di `is_permitted`, dan
-    // hanya bila user bukan Workspace Manager. Halaman berasal dari `get_all("Workspace")` di transaksi yang sama,
-    // jadi setiap halaman punya dokumen; halaman tanpa baris `Has Role` = tanpa role.
+    // `Workspace(page, True)` reads the document (with customization) only for `roles` in `is_permitted`, and
+    // only if the user is not a Workspace Manager. The pages come from `get_all("Workspace")` in the same transaction,
+    // so every page has a document; a page without `Has Role` rows = no roles.
     let mut base_roles = if has_access {
         HashMap::new()
     } else {
@@ -599,7 +574,7 @@ pub async fn get_workspaces(ctx: &mut Ctx, nav: &mut NavCtx) -> FrappeResult<Wor
             .await?
             .into_iter()
             .next() else {
-                // `report_type, ref_doctype = frappe.db.get_value(...)` atas None.
+                // `report_type, ref_doctype = frappe.db.get_value(...)` on None.
                 return Err(FrappeError::new(
                     ExcType::TypeError,
                     "cannot unpack non-iterable NoneType object",

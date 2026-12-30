@@ -1,11 +1,11 @@
-//! Tulis Single DocType ke `tabSingles` (FR-DOC-1, docs/m3/lifecycle.md 2.14): `Document.update_single`
-//! (`model/document.py` 1020–1035), dipanggil `insert`/`_save` dengan `self.get_valid_dict()`.
+//! Writes a Single DocType to `tabSingles` (FR-DOC-1, docs/m3/lifecycle.md 2.14): `Document.update_single`
+//! (`model/document.py` 1020–1035), called by `insert`/`_save` with `self.get_valid_dict()`.
 //!
-//! Upstream menghapus semua baris DocType itu lalu INSERT satu baris per key valid dict (urutan
-//! `meta.get_valid_fields()`: `name`, `owner`, `creation`, `modified`, `modified_by`, `docstatus`, `idx`, lalu field),
-//! nilai dikirim sebagai literal MySQLdb ke kolom teks `value`. Cache Single Karat dibuang di proses ini saat menulis
-//! (`singles::invalidate`) dan di semua proses setelah commit atau rollback (antrean after-commit/after-rollback,
-//! M2-D4/M3-D14).
+//! Upstream deletes all rows of the DocType and then INSERTs one row per key of the valid dict (order of
+//! `meta.get_valid_fields()`: `name`, `owner`, `creation`, `modified`, `modified_by`, `docstatus`, `idx`, then the
+//! fields), the values are sent as MySQLdb literals to the text column `value`. Karat's Single cache is dropped in this
+//! process at the time of the write (`singles::invalidate`) and in all processes after commit or rollback
+//! (after-commit/after-rollback queue, M2-D4/M3-D14).
 
 use crate::DocState;
 use crate::serialize::{ValidDict, get_valid_dict};
@@ -14,9 +14,9 @@ use karat_core::cache::{CacheKind, Invalidation};
 use karat_core::{Ctx, FrappeError, FrappeResult, Value};
 use serde_json::Value as Json;
 
-/// Nilai bind untuk kolom teks `tabSingles.value` setara literal MySQLdb: angka dan bool sebagai angka (MariaDB
-/// mengubahnya ke teks), tanggal/waktu sebagai `str()` Python. List/dict diselesaikan `db::mysqldb_args` lebih dulu
-/// (list satu elemen diratakan); yang masih sampai ke sini kesalahan internal.
+/// Bind value for the text column `tabSingles.value` equivalent to a MySQLdb literal: numbers and bools as numbers
+/// (MariaDB turns them into text), dates/times as Python `str()`. Lists/dicts are resolved by `db::mysqldb_args` first
+/// (a list of one element is flattened); any that still arrive here are an internal error.
 pub fn single_value(v: &Value) -> FrappeResult<Value> {
     Ok(match v {
         Value::Null | Value::Json(Json::Null) => Value::Null,
@@ -24,8 +24,8 @@ pub fn single_value(v: &Value) -> FrappeResult<Value> {
         Value::Date(_) | Value::Datetime(_) | Value::Time(_) => Value::Str(crate::pyval::cstr(v)),
         Value::Json(Json::Bool(b)) => Value::Int(i64::from(*b)),
         Value::Json(Json::String(s)) => Value::Str(s.clone()),
-        // u64 tetap angka JSON: `karat_db::bind_value` mengikatnya BIGINT UNSIGNED (digit utuh di tabSingles, seperti
-        // literal MySQLdb; temuan review L1e-01).
+        // u64 stays a JSON number: `karat_db::bind_value` binds it as BIGINT UNSIGNED (all digits intact in tabSingles,
+        // like the MySQLdb literal; review finding L1e-01).
         Value::Json(Json::Number(n)) => match (n.as_i64(), n.is_u64()) {
             (Some(i), _) => Value::Int(i),
             (None, true) => v.clone(),
@@ -33,7 +33,7 @@ pub fn single_value(v: &Value) -> FrappeResult<Value> {
         },
         Value::Json(_) => {
             return Err(FrappeError::internal(
-                "nilai list/dict field Single sampai ke bind tanpa mysqldb_args",
+                "a list/dict value of a Single field reached bind without mysqldb_args",
             ));
         }
     })
@@ -57,8 +57,8 @@ pub async fn update_single(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()>
         if field == "doctype" {
             continue;
         }
-        // Per field seperti upstream: list/dict field ke-N gagal setelah field sebelumnya ditulis (transaksi
-        // di-rollback oleh pemanggil).
+        // Per field as upstream: a list/dict in the Nth field fails after the previous fields were written (the caller
+        // rolls the transaction back).
         let args = [doctype.clone(), Value::Str(field.clone()), value.clone()];
         let mut checked =
             crate::db::mysqldb_args(&crate::db::Upstream::Single, &args, &mut ctx.debug_log)?;
@@ -70,18 +70,18 @@ pub async fn update_single(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()>
         )
         .await?;
     }
-    // `frappe.db.value_cache.pop(doctype)`; Karat: cache Single proses ini sekarang, semua proses setelah commit.
+    // `frappe.db.value_cache.pop(doctype)`; Karat: the Single cache of this process now, all processes after commit.
     karat_db::singles::invalidate(&ctx.site, &meta.name);
     invalidate_after_tx(ctx, &meta.name);
     Ok(())
 }
 
-/// Buang L1 Single `doctype` setelah transaksi selesai, commit **maupun rollback** (L5-02). Upstream mengosongkan
-/// `frappe.db.value_cache` di `database/database.py:Database.commit` dan `Database.rollback`, dan
-/// `model/document.py:clear_document_cache` mendaftarkan `clear_in_redis` ke `after_commit` dan `after_rollback`.
-/// L1 Karat dipakai bersama semua request proses ini: `singles::get` lewat transaksi yang sudah menulis `tabSingles`
-/// mengisi L1 dengan nilai yang belum di-commit, yang tanpa invalidasi after-rollback tetap dilayani setelah
-/// transaksi itu di-rollback.
+/// Drop the L1 of the Single `doctype` after the transaction ends, on commit **and on rollback** (L5-02). Upstream
+/// clears `frappe.db.value_cache` in `database/database.py:Database.commit` and `Database.rollback`, and
+/// `model/document.py:clear_document_cache` registers `clear_in_redis` for `after_commit` and `after_rollback`. Karat's
+/// L1 is shared by all requests of this process: a `singles::get` through a transaction that has written `tabSingles`
+/// fills L1 with values that are not committed yet, which without the after-rollback invalidation would still be served
+/// after that transaction is rolled back.
 pub(crate) fn invalidate_after_tx(ctx: &mut Ctx, doctype: &str) {
     let inv = Invalidate::Bus(Invalidation::doctype(CacheKind::Singles, doctype));
     ctx.db.after_commit(AfterCommit::Invalidate(inv.clone()));
@@ -94,7 +94,7 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn nilai_literal_mysqldb() {
+    fn mysqldb_literal_values() {
         assert_eq!(single_value(&Value::Int(0)).ok(), Some(Value::Int(0)));
         assert_eq!(
             single_value(&Value::Json(json!(true))).ok(),
@@ -105,12 +105,12 @@ mod tests {
             single_value(&Value::Json(json!(2.5))).ok(),
             Some(Value::Float(2.5))
         );
-        // L1e-01: u64 tetap angka JSON (bind_value: BIGINT UNSIGNED), bukan float.
+        // L1e-01: u64 stays a JSON number (bind_value: BIGINT UNSIGNED), not a float.
         assert_eq!(
             single_value(&Value::Json(json!(9_223_372_036_854_775_808_u64))).ok(),
             Some(Value::Json(json!(9_223_372_036_854_775_808_u64)))
         );
-        // List/dict sudah diratakan atau ditolak `db::mysqldb_args`; sisa di sini kesalahan internal.
+        // Lists/dicts were already flattened or rejected by `db::mysqldb_args`; what is left here is an internal error.
         assert!(single_value(&Value::Json(json!([1]))).is_err());
         let d = time::macros::date!(2026 - 12 - 08);
         assert_eq!(

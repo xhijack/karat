@@ -1,10 +1,10 @@
-# Customize Form menambah Custom Field semua fieldtype yang punya kolom maupun yang tidak (plan.md 3.2 S16):
-# `save_customization` -> `add_custom_field` per baris (`d.insert()`, Custom Field `on_update` -> `updatedb` per
-# field), tipe kolom dari `frappe.db.type_map`/`get_definition` (`database/mariadb/database.py`,
-# `database/schema.py`), default kolom Data `10%` (`%` di DDL, `mariadb/schema.py: MariaDBTable.alter`/`get_column_definition`),
-# default Check 1 dan Int 5, Select dengan default, Int `Big Int` (bigint), Table ke child DocType, break berlabel
-# (tanpa `random_string(5)`). Dokumen baru tanpa nilai memakai default kolom/field; dbdiff skema membandingkan semua
-# kolom baru (`ddl: true`).
+# Customize Form adds Custom Fields of all fieldtypes, with and without a column (plan.md 3.2 S16): `save_customization`
+# -> `add_custom_field` per row (`d.insert()`, Custom Field `on_update` -> `updatedb` per field), column types from
+# `frappe.db.type_map`/`get_definition` (`database/mariadb/database.py`, `database/schema.py`), a Data column default
+# `10%` (`%` in DDL, `mariadb/schema.py: MariaDBTable.alter`/`get_column_definition`), defaults Check 1 and Int 5,
+# Select with a default, Int `Big Int` (bigint), Table to a child DocType, breaks with a label (without
+# `random_string(5)`). A new document without values uses the column/field defaults; the schema dbdiff compares all new
+# columns (`ddl: true`).
 name: write/customize/add_field_types
 as: Administrator
 milestone: M5
@@ -14,7 +14,7 @@ db_diff: auto
 vars:
   t: "e2e-${uniq}-types"
 steps:
-  - name: save_customization tambah semua fieldtype
+  - name: save_customization adds all fieldtypes
     request:
       method: POST
       path: /api/method/run_doc_method
@@ -85,7 +85,7 @@ steps:
       path: "/api/method/frappe.desk.form.load.getdoctype?doctype=KT%20Customize"
     expect_same: [status, body]
 
-  - name: dokumen baru memakai default
+  - name: new document uses the defaults
     request:
       method: POST
       path: "/api/resource/KT Customize"
@@ -96,7 +96,7 @@ steps:
     db_check:
       - { table: tabKT Customize, where: "name = '${n}'" }
 
-  - name: dokumen dengan nilai field baru
+  - name: document with values in the new fields
     request:
       method: POST
       path: "/api/resource/KT Customize"
@@ -108,7 +108,7 @@ steps:
       - { table: tabKT Customize, where: "name = '${n2}'" }
       - { table: tabKT Customized Row, where: "parent = '${n2}'" }
 
-  - name: Int Big Int tetap dibatasi panjang Int (_validate_length, 417 di kedua sisi)
+  - name: Int Big Int is still limited to the Int length (_validate_length, 417 on both sides)
     request:
       method: POST
       path: "/api/resource/KT Customize"

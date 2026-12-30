@@ -1,39 +1,40 @@
-"""Pembangkit korpus emas python-dateutil 2.9.0.post0 (`dateutil.parser.parse`) dan pembungkus tanggal/waktu Frappe
-untuk Karat (S23, U3: S-META-09, S-QUERY-05, S-DOC-15; docs/m5/plan.md bagian 3.2 S23).
+"""Generator of the golden corpus of python-dateutil 2.9.0.post0 (`dateutil.parser.parse`) and of the Frappe date/time
+wrappers for Karat (S23, U3: S-META-09, S-QUERY-05, S-DOC-15; docs/m5/plan.md section 3.2 S23).
 
-Komputasi murni (tanpa site, tanpa DB, tanpa jaringan), jadi dijalankan di container sekali pakai dari image oracle
-terpatok, bukan di container oracle hidup (plan bagian 9 "Oracle, Redis, port, DB, disk, docker"):
+Pure computation (no site, no DB, no network), so it runs in a throw-away container of the pinned oracle image, not in
+the live oracle container (plan section 9 "Oracle, Redis, port, DB, disk, docker"):
 
     docker run --rm --network none -i -w /home/frappe/frappe-bench/sites --entrypoint ../env/bin/python \
       karat-oracle:v16.63.1 -I - < oracle/scripts/gen_dateutil_corpus.py \
       > crates/karat-core/tests/data/dateutil_corpus.jsonl
 
-Jalur upstream yang ditiru `crates/karat-core/src/dateutil/`:
+Upstream paths that `crates/karat-core/src/dateutil/` replicates:
 
 - `dateutil/parser/_parser.py:parser.parse` (`_timelex`, `parserinfo`, `_ymd.resolve_ymd`, `_parse`,
-  `_parse_numeric_token`, `_build_naive`, `_build_tzaware`) lewat `DEFAULTPARSER`, tanpa `tzinfos`, `fuzzy` mati;
-- pembungkus `frappe/utils/data.py`: `getdate` (dengan dan tanpa `parse_day_first`), `get_datetime`, `get_timedelta`,
-  `to_timedelta`, `get_time`, dan `convert_type_for_between_filters`.
+  `_parse_numeric_token`, `_build_naive`, `_build_tzaware`) through `DEFAULTPARSER`, without `tzinfos`, `fuzzy` off;
+- the wrappers in `frappe/utils/data.py`: `getdate` (with and without `parse_day_first`), `get_datetime`,
+  `get_timedelta`, `to_timedelta`, `get_time`, and `convert_type_for_between_filters`.
 
-Nilai yang bergantung waktu proses dipatok supaya korpus bisa dibangkitkan ulang identik:
+Values that depend on the time of the process are pinned so that the corpus can be generated again identically:
 
-- `default` `parser.parse` (bawaan `datetime.now()` tengah malam) diberikan eksplisit per baris (`default`); untuk
-  pembungkus Frappe `DEFAULTPARSER.parse` dibungkus sehingga `default=None` menjadi `FRAPPE_DEFAULT`;
-- `parserinfo._year`/`_century` (tahun `time.localtime()` saat impor, dipakai `convertyear` tahun dua digit) dipatok
-  2026/2000 (kolom `year`);
-- `time.tzname` container ini `('UTC', 'UTC')` (dicetak di baris `meta`), sama dengan container oracle hidup tanpa `TZ`.
+- `default` of `parser.parse` (by default `datetime.now()` at midnight) is given explicitly per line (`default`); for
+  the Frappe wrappers `DEFAULTPARSER.parse` is wrapped so that `default=None` becomes `FRAPPE_DEFAULT`;
+- `parserinfo._year`/`_century` (the year of `time.localtime()` at import, used by `convertyear` for two-digit years)
+  are pinned to 2026/2000 (column `year`);
+- `time.tzname` of this container is `('UTC', 'UTC')` (printed in the `meta` line), the same as in the live oracle
+  container without `TZ`.
 
-Setiap baris JSON:
+Each JSON line:
 
-- `{"kind": "meta", ...}`: versi pustaka dan Python.
-- `{"kind": "parse", "s": teks, "dayfirst": bool, "default": "YYYY-MM-DDTHH:MM:SS", "year": 2026, "r": hasil}`;
-- `{"kind": "frappe", "fn": nama, "s": teks, "r": hasil}` dengan `default` `FRAPPE_DEFAULT`.
+- `{"kind": "meta", ...}`: library and Python versions.
+- `{"kind": "parse", "s": text, "dayfirst": bool, "default": "YYYY-MM-DDTHH:MM:SS", "year": 2026, "r": result}`;
+- `{"kind": "frappe", "fn": name, "s": text, "r": result}` with `default` `FRAPPE_DEFAULT`.
 
-`r` = `{"ok": nilai}` atau `{"exc": nama kelas, "mod": modul, "args": [str(a)...], "str": str(e)}` (`str` hanya bila
-berbeda dari `args` satu unsur). Nilai datetime
-`{"dt": "YYYY-MM-DDTHH:MM:SS.ffffff", "tz": null | ["local"] | ["utc"] | ["offset", detik, nama]}`; date `{"date":
-"YYYY-MM-DD"}`; time `{"time": "HH:MM:SS.ffffff", "tz": ...}`; timedelta `{"td": mikrodetik}`; None `{"none": true}`.
-`frappe.throw` diganti penanda (`exc` `Throw`, `str` = pesan) supaya tidak butuh site.
+`r` = `{"ok": value}` or `{"exc": class name, "mod": module, "args": [str(a)...], "str": str(e)}` (`str` only if it
+differs from a one-element `args`). A datetime value is
+`{"dt": "YYYY-MM-DDTHH:MM:SS.ffffff", "tz": null | ["local"] | ["utc"] | ["offset", seconds, name]}`; date `{"date":
+"YYYY-MM-DD"}`; time `{"time": "HH:MM:SS.ffffff", "tz": ...}`; timedelta `{"td": microseconds}`; None `{"none": true}`.
+`frappe.throw` is replaced by a marker (`exc` `Throw`, `str` = the message) so that no site is needed.
 """
 
 import datetime
@@ -118,7 +119,7 @@ def enc(v):
 def run(fn):
 	try:
 		return {"ok": enc(fn())}
-	except Exception as e:  # noqa: BLE001 - korpus mencatat semua kelas error
+	except Exception as e:  # noqa: BLE001 - the corpus records every error class
 		out = {"exc": type(e).__name__, "mod": type(e).__module__, "args": [str(a) for a in e.args]}
 		if [str(e)] != out["args"]:
 			out["str"] = str(e)
@@ -126,7 +127,7 @@ def run(fn):
 
 
 FIXED = [
-	# Bentuk ISO dan turunannya
+	# ISO forms and their variants
 	"2026-12-07",
 	"2026-12-07 10:00",
 	"2026-12-07T10:00:00.123456",
@@ -175,7 +176,7 @@ FIXED = [
 	"10:00 +99:99",
 	"10:00 + 05",
 	"10:00+05:30",
-	# Nama bulan dan hari
+	# Month and day names
 	"Dec 7 2026",
 	"7 Dec 2026",
 	"December 7, 2026",
@@ -222,7 +223,7 @@ FIXED = [
 	"a.b.c",
 	"jan.feb",
 	"x",
-	# Angka
+	# Numbers
 	"01-12-2026",
 	"12/01/2026",
 	"01.12.2026",
@@ -285,7 +286,7 @@ FIXED = [
 	"1,5",
 	"12,5",
 	"12,5,6",
-	# Jam
+	# Times
 	"1:30",
 	"10:00",
 	"10:00:00",
@@ -339,7 +340,7 @@ FIXED = [
 	"36:00:00",
 	"100:00:00",
 	"10:00:00 day",
-	# `parse_timedelta` (float, regex `\\d` Unicode, galat float/overflow) lewat get_timedelta/get_time
+	# `parse_timedelta` (float, Unicode regex `\\d`, float/overflow errors) through get_timedelta/get_time
 	"- days, 1:2:3",
 	"--1 day, 1:2:3",
 	"1-1 day, 10:00:00",
@@ -363,7 +364,7 @@ FIXED = [
 	"-5 days, 1:00:00",
 	"3652059 days, 0:0:0",
 	"3652058 days, 23:59:59",
-	# Keanehan `date.fromisoformat` 3.14 (sisa teks tidak diperiksa) dan offset zona raksasa
+	# Oddities of `date.fromisoformat` in 3.14 (the rest of the text is not checked) and huge zone offsets
 	"20261207xx",
 	"2026120712",
 	"2026W011",
@@ -386,7 +387,7 @@ FIXED = [
 	"10:00+05:30:15.5",
 	"10:00+00:00:00.5",
 	"10:00-23:59:59.999999",
-	# Pemisah non-ASCII `datetime.fromisoformat` (`_sanitize_isoformat_str`)
+	# Non-ASCII separators in `datetime.fromisoformat` (`_sanitize_isoformat_str`)
 	"2026-01-01\u00e910:00",
 	"2026-01-01\u20ac10:00",
 	"20260101\u00e91000",
@@ -396,7 +397,7 @@ FIXED = [
 	"2026-01-01\u00e9\u00e910:00",
 	"2026-01-0\u00e9 10:00",
 	"2026-01-01\u00e910\u00e900",
-	# Kata dan galat
+	# Words and errors
 	"",
 	" ",
 	"  ",
@@ -460,7 +461,7 @@ def random_cases(rng, n):
 
 
 def structured_cases(rng, n):
-	"""Bentuk tanggal/jam yang masuk akal dengan nilai acak (lebih sering berhasil daripada kombinasi bebas)."""
+	"""Plausible date/time shapes with random values (they succeed more often than free combinations)."""
 	months = ["Jan", "February", "mar", "Apr", "May", "June", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
 	out = []
 	for _ in range(n):
@@ -563,5 +564,5 @@ def main():
 
 
 if __name__ == "__main__":
-	decimal.getcontext()  # konteks bawaan (presisi 28) seperti proses oracle
+	decimal.getcontext()  # default context (precision 28) as in the oracle process
 	main()

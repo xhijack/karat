@@ -1,6 +1,6 @@
-# Urutan Document.run_method insert/simpan User OE (frappe v16.63.1, image oracle terpatok),
-# direkam oracle/scripts/record_hook_order_user.sh. Transaksi bench console di-rollback; semua DocType
-# kecuali Version. Dibandingkan baris per baris oleh crates/karat-doc/src/user/db_tests.rs.
+# Order of Document.run_method calls when a User is inserted and saved on the OE (frappe v16.63.1, pinned oracle image),
+# recorded by oracle/scripts/record_hook_order_user.sh. The bench console transaction is rolled back; all DocTypes
+# except Version. Compared line by line by crates/karat-doc/src/user/db_tests.rs.
 == user_insert
 User.before_insert
 User.before_naming

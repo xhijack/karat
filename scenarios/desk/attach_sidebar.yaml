@@ -1,21 +1,22 @@
-# Urutan sidebar lampiran Desk (docs/m4/files.md 2.1 dan 7.2) sebagai user_limited (token API, K-G1-6) pada KT Simple
-# `e2e-${uniq}` miliknya:
+# Sequence of the Desk attachment sidebar (docs/m4/files.md 2.1 and 7.2) as user_limited (API token, K-G1-6) on its own
+# KT Simple `e2e-${uniq}`:
 # - `form/sidebar/attachments.js` -> `frappe.ui.FileUploader`: `POST google_settings.get_file_picker_settings`,
-#   `POST frappe.core.api.file.get_max_file_size`, lalu `POST /api/method/upload_file` (`frappe/handler.py:
-#   upload_file`) multipart tanpa `X-Requested-With`, field berurutan `file`, `is_private`, `folder`,
-#   `total_file_size`, `doctype`, `docname`. File `Attachment` menulis Comment `Attachment`
-#   (`file.py:File.add_comment_in_reference_doc`). `total_file_size` 1 (Desk: ukuran berkas) supaya
-#   `f.tell() >= int(total_file_size)` selalu benar walau panjang `${run_id}` berubah; nilai lebih besar dari isi
-#   membuat `upload_file` menjawab `{}` dan meninggalkan `.temp-<nama>` di `private/files`.
+#   `POST frappe.core.api.file.get_max_file_size`, then `POST /api/method/upload_file`
+#   (`frappe/handler.py: upload_file`) multipart without `X-Requested-With`, fields in the order `file`, `is_private`,
+#   `folder`, `total_file_size`, `doctype`, `docname`. An `Attachment` File writes a Comment `Attachment`
+#   (`file.py:File.add_comment_in_reference_doc`). `total_file_size` is 1 (Desk: the file size) so that
+#   `f.tell() >= int(total_file_size)` is always true even if the length of `${run_id}` changes; a value larger than the
+#   content makes `upload_file` answer `{}` and leave `.temp-<name>` in `private/files`.
 # - `frm.sidebar.reload_docinfo()` -> `QUERY frappe.desk.form.load.get_docinfo` (`load.py:get_docinfo` 93-138):
-#   `attachments` dan `attachment_logs` (`add_comments` 141-175) memuat lampiran baru.
-# - Hapus pill: `DELETE frappe.desk.form.utils.remove_attach` (`utils.py:remove_attach`, `frappe.delete_doc("File")`,
-#   Comment `Attachment Removed`), lalu `QUERY get_docinfo` lagi.
-# Oracle hidup (M4-D4 b, d, M4-D21): KT Simple bernama hash `e2e-${uniq}-…`, berkas privat ber-isi unik per run, File
-# dihapus `remove_attach` (berkas hilang setelah commit, `_delete_file_on_disk`) dan KT Simple dihapus di langkah
-# akhir. Pada self-check sisi B mengunggah isi yang sama, jadi `file_url` sisi B memakai ulang berkas sisi A
-# (duplikat `content_hash`). Gagal terhadap Karat sampai `upload_file`, `remove_attach`, `get_max_file_size`, dan
-# `get_file_picker_settings` S10 masuk (FR-API-7, S-HTTP-02). Tahap S13 (FR-DESK-3, M4-D11).
+#   `attachments` and `attachment_logs` (`add_comments` 141-175) contain the new attachment.
+# - Removing the pill: `DELETE frappe.desk.form.utils.remove_attach` (`utils.py:remove_attach`,
+#   `frappe.delete_doc("File")`, Comment `Attachment Removed`), then `QUERY get_docinfo` again.
+# Live oracle (M4-D4 b, d, M4-D21): the KT Simple has the hash name `e2e-${uniq}-…`, a private file with content unique
+# per run, the File is deleted by `remove_attach` (the file is gone after the commit, `_delete_file_on_disk`) and the KT
+# Simple is deleted in the last step. In the self-check side B uploads the same content, so the `file_url` of side B
+# reuses the file of side A (duplicate `content_hash`). Fails against Karat until `upload_file`, `remove_attach`,
+# `get_max_file_size`, and `get_file_picker_settings` of S10 are in (FR-API-7, S-HTTP-02). Stage S13 (FR-DESK-3,
+# M4-D11).
 name: desk/attach_sidebar
 milestone: M4
 headers:
@@ -26,7 +27,7 @@ vars:
   title: "e2e-${uniq}-attach"
   fname: "e2e-${uniq}-attach.txt"
 steps:
-  - name: buat KT Simple milik user_limited
+  - name: create KT Simple owned by user_limited
     request:
       method: POST
       path: /api/resource/KT Simple
@@ -49,7 +50,7 @@ steps:
       headers: { X-Requested-With: XMLHttpRequest }
     expect_same: [status, body]
 
-  - name: upload_file multipart privat ke dokumen (tanpa X-Requested-With)
+  - name: upload_file multipart private to the document (without X-Requested-With)
     request:
       method: POST
       path: /api/method/upload_file
@@ -68,7 +69,7 @@ steps:
     expect_same: [status, body]
     capture: { f: body.message.name }
 
-  - name: QUERY get_docinfo sesudah upload (attachments, attachment_logs)
+  - name: QUERY get_docinfo after the upload (attachments, attachment_logs)
     request:
       method: QUERY
       path: /api/method/frappe.desk.form.load.get_docinfo
@@ -84,7 +85,7 @@ steps:
       form: { fid: "${f}", dt: KT Simple, dn: "${n}" }
     expect_same: [status, body]
 
-  - name: QUERY get_docinfo sesudah hapus (Attachment Removed)
+  - name: QUERY get_docinfo after the delete (Attachment Removed)
     request:
       method: QUERY
       path: /api/method/frappe.desk.form.load.get_docinfo
@@ -92,7 +93,7 @@ steps:
       form: { doctype: KT Simple, name: "${n}" }
     expect_same: [status, body, raw]
 
-  - name: hapus KT Simple
+  - name: delete KT Simple
     request:
       method: DELETE
       path: "/api/resource/KT Simple/${n}"

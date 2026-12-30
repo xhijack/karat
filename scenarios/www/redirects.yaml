@@ -1,11 +1,11 @@
-# Redirect sebelum renderer halaman (www §2.1, §2.2):
-# - nginx oracle (conf.d/frappe.conf, location /): rewrite ^(.+)/$, ^(.+)/index\.html$, ^(.+)\.html$ permanent
-#   -> 301 halaman nginx, Location relatif + query; berlaku juga untuk /api dan POST;
-# - hook website_redirects (hooks.py; path_resolver.py:resolve_redirect): /app/(.*) -> /desk/\1 dengan query
-#   diteruskan, /apps dan /app -> /desk, X-Page-Name = path asal.
+# Redirects before the page renderers (www §2.1, §2.2):
+# - oracle nginx (conf.d/frappe.conf, location /): rewrite ^(.+)/$, ^(.+)/index\.html$, ^(.+)\.html$ permanent
+#   -> 301 nginx page, relative Location + query; also applies to /api and POST;
+# - hook website_redirects (hooks.py; path_resolver.py:resolve_redirect): /app/(.*) -> /desk/\1 with the query
+#   forwarded, /apps and /app -> /desk, X-Page-Name = the original path.
 name: www/redirects
 steps:
-  - name: nginx slash akhir /desk/
+  - name: nginx trailing slash /desk/
     request:
       method: GET
       path: /desk/
@@ -24,7 +24,7 @@ steps:
       path: /x/index.html
     expect_same: [status, raw, headers.location]
 
-  - name: nginx slash akhir di /api, POST
+  - name: nginx trailing slash on /api, POST
     request:
       method: POST
       path: /api/method/ping/
@@ -36,7 +36,7 @@ steps:
       path: /app
     expect_same: [status, raw, headers.location, headers.content-type, headers.x-page-name, headers.cache-control, headers.set-cookie]
 
-  - name: hook /app/kt-simple meneruskan query
+  - name: hook /app/kt-simple forwards the query
     request:
       method: GET
       path: /app/kt-simple

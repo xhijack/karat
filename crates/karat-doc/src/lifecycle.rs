@@ -1,11 +1,12 @@
-//! Orkestrasi lifecycle dokumen (FR-DOC-1, FR-DOC-2, FR-DOC-3, FR-DOC-6, FR-DOC-9): `Document.insert`, `save`
-//! (`_save`), `submit`, `cancel`, `discard`, dan `db_set` (`model/document.py`). Urutan langkah mengikuti upstream
-//! baris demi baris (docs/m3/lifecycle.md 2.3–2.8); event controller dan `doc_events` lewat
-//! [`dispatch::run_method`], transisi `docstatus` lewat [`docstatus`] (M3-D6).
+//! Orchestration of the document lifecycle (FR-DOC-1, FR-DOC-2, FR-DOC-3, FR-DOC-6, FR-DOC-9): `Document.insert`,
+//! `save` (`_save`), `submit`, `cancel`, `discard`, and `db_set` (`model/document.py`). The order of the steps
+//! follows upstream line by line (docs/m3/lifecycle.md 2.3–2.8); controller events and `doc_events` go through
+//! [`dispatch::run_method`], `docstatus` transitions through [`docstatus`] (M3-D6).
 //!
-//! Langkah milik modul lain dipanggil lewat modulnya ([`links`], [`perm_write`], [`validate::run_validate`],
-//! [`naming`], [`version`], [`db`], [`single`]); titik yang diisi tahap M3 lain ditandai `// M3 <tahap>: <fungsi>`
-//! (daftar di `docs/m3/interfaces.md` bagian 10). File ini milik S6 sejak gelombang 2.
+//! Steps owned by other modules are called through their module ([`links`], [`perm_write`],
+//! [`validate::run_validate`], [`naming`], [`version`], [`db`], [`single`]); points filled by another M3 stage are
+//! marked `// M3 <stage>: <function>` (list in `docs/m3/interfaces.md` section 10). This file belongs to S6 since
+//! wave 2.
 
 use crate::controller::{self, Event, Use};
 use crate::dispatch::{self, run_method};
@@ -20,10 +21,12 @@ use karat_core::after_commit::{AfterCommit, Realtime};
 use karat_core::messages::MsgPrint;
 use karat_core::pyrepr::{PyArg, py_float_repr, py_repr_str, py_str_exc_args};
 use karat_core::{Ctx, Document, ExcType, FrappeError, FrappeResult, Value};
+use karat_db::query::dbutil::{self, SetOpts};
+use karat_meta::query_env::CtxEnv;
 use serde_json::{Map, Value as Json, json};
 
-/// `frappe.flags.currently_saving`: `(doctype, name)` dokumen yang sedang disimpan di request ini (request-scoped,
-/// `ctx.ext`). `db_set` dari hook post-save tidak menaikkan `modified` untuk dokumen di daftar ini.
+/// `frappe.flags.currently_saving`: `(doctype, name)` of the documents being saved in this request (request-scoped,
+/// `ctx.ext`). `db_set` from a post-save hook does not raise `modified` for documents in this list.
 #[derive(Debug, Default)]
 struct CurrentlySaving(Vec<(String, Option<String>)>);
 
@@ -66,9 +69,9 @@ impl DocState {
         self.doc_before_save.as_ref()?.get(fieldname)
     }
 
-    /// `Document.has_value_changed(fieldname)`: True tanpa dokumen lama; nilai lama datetime/date/timedelta
-    /// membuat nilai baru dikonversi dulu (`get_datetime`/`getdate`/`get_timedelta`). Konversi yang gagal
-    /// (upstream melempar) dianggap berubah.
+    /// `Document.has_value_changed(fieldname)`: True without an old document; an old value of type
+    /// datetime/date/timedelta makes the new value be converted first (`get_datetime`/`getdate`/`get_timedelta`). A
+    /// conversion that fails (upstream raises) counts as changed.
     pub fn has_value_changed(&self, fieldname: &str) -> bool {
         let Some(previous) = self.doc_before_save.as_ref() else {
             return true;
@@ -93,8 +96,8 @@ impl DocState {
     }
 }
 
-/// `doc.check_permission(ptype)` (`Document.check_permission`): dilewati bila `flags.ignore_permissions`; selain
-/// itu `permissions.py:has_permission` nyata (`karat_perm::check_permission`, pesan dan flag upstream).
+/// `doc.check_permission(ptype)` (`Document.check_permission`): skipped when `flags.ignore_permissions`; otherwise
+/// the real `permissions.py:has_permission` (`karat_perm::check_permission`, upstream messages and flags).
 pub async fn check_permission(ctx: &mut Ctx, st: &DocState, ptype: &str) -> FrappeResult<()> {
     if st.flags.ignore_permissions {
         return Ok(());
@@ -102,14 +105,18 @@ pub async fn check_permission(ctx: &mut Ctx, st: &DocState, ptype: &str) -> Frap
     karat_perm::check_permission(ctx, &st.doc, ptype).await
 }
 
-/// `Document._set_defaults()`: dokumen baru -> `update_if_missing(frappe.new_doc(doctype, as_dict=True))`, lalu
-/// baris child baru (induk baru maupun lama) -> template child.
+/// `Document._set_defaults()`: new document -> `update_if_missing(frappe.new_doc(doctype, as_dict=True))`, then
+/// new child rows (of a new or an old parent) -> child template. `frappe.flags.in_import`: no defaults
+/// (`document.py` 1345).
 async fn set_defaults(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
+    if ctx.flags.in_import {
+        return Ok(());
+    }
     if st.is_new() {
         // M3 S9: defaults::new_doc_template (default `:DocType`, default user list, cache M3-D14).
         let template = defaults::new_doc_template(ctx, &st.metas.parent.clone()).await?;
         for (key, value) in template {
-            // `self.get("doctype")` adalah atribut kelas yang selalu terisi.
+            // `self.get("doctype")` is a class attribute that is always filled.
             if key == "doctype" || value.is_null() {
                 continue;
             }
@@ -130,7 +137,13 @@ fn set_user_and_timestamp(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> 
         st.doc.set("modified", Value::Str(defaults::now_str(ctx)?));
         st.doc.set("modified_by", Value::from(ctx.user.as_str()));
     }
-    if st.is_new() && !(keep && has(&st.doc, "creation")) {
+    let flags = &ctx.flags;
+    if st.is_new()
+        && !(flags.in_install.is_some()
+            || flags.in_patch
+            || flags.in_migrate
+            || (keep && has(&st.doc, "creation")))
+    {
         let modified = st.doc.get("modified").cloned().unwrap_or(Value::Null);
         let modified_by = st.doc.get("modified_by").cloned().unwrap_or(Value::Null);
         st.doc.set("creation", modified);
@@ -142,15 +155,16 @@ fn set_user_and_timestamp(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> 
     Ok(())
 }
 
-/// Properti `docstatus` (`DocStatus(value or 0)`, semantik `int()` Python, M3-D6).
+/// The property `docstatus` (`DocStatus(value or 0)`, Python `int()` semantics, M3-D6).
 fn docstatus_of(doc: &Document) -> FrappeResult<i64> {
     docstatus::docstatus_from_value(doc.get("docstatus").unwrap_or(&Value::Null))
 }
 
-/// `Document.set_docstatus()`: properti `docstatus` menormalkan nilainya ke int, lalu disalin ke semua child.
-/// `DocStatus` subkelas `int` tak terbatas, jadi nilai di luar i64 lolos di sini (nilai klien dibiarkan, child
-/// mendapat nilai yang sama) dan `ValidationError(("Invalid docstatus", n))` baru dilempar
-/// `check_docstatus_transition`, setelah `check_permission` dan pemuatan `check_if_latest` (temuan review L1a-22).
+/// `Document.set_docstatus()`: the property `docstatus` normalises its value to int, then it is copied to all
+/// children. `DocStatus` is a subclass of the unlimited `int`, so a value outside i64 passes here (the client value
+/// is left alone, children get the same value) and `ValidationError(("Invalid docstatus", n))` is only raised by
+/// `check_docstatus_transition`, after `check_permission` and the loading in `check_if_latest` (review finding
+/// L1a-22).
 fn set_docstatus(st: &mut DocState) -> FrappeResult<()> {
     let raw = st.doc.get("docstatus").cloned().unwrap_or(Value::Null);
     match docstatus::docstatus_value(&raw)? {
@@ -163,8 +177,8 @@ fn set_docstatus(st: &mut DocState) -> FrappeResult<()> {
     Ok(())
 }
 
-/// `Document.check_docstatus_transition(to_docstatus)` (`document.py` 1394–1432). Cabang `to_docstatus ==
-/// CANCELLED` tidak membaca `self.docstatus`, jadi docstatus di luar i64 baru gagal di cabang 0/1.
+/// `Document.check_docstatus_transition(to_docstatus)` (`document.py` 1394–1432). The branch `to_docstatus ==
+/// CANCELLED` does not read `self.docstatus`, so a docstatus outside i64 only fails in the 0/1 branches.
 async fn check_docstatus_transition(ctx: &mut Ctx, st: &mut DocState, to: i64) -> FrappeResult<()> {
     shadow::reach(st, "check_docstatus_transition")?;
     if docstatus::transition_is_noop(to) {
@@ -174,19 +188,19 @@ async fn check_docstatus_transition(ctx: &mut Ctx, st: &mut DocState, to: i64) -
     let (action, ptype) = docstatus::transition(to, current)?;
     st.action = Some(action);
     if let Some(ptype) = ptype {
-        // `Document._check_transition_permission` (`document.py` 1434–1437): nilai baru, lalu dokumen lama.
+        // `Document._check_transition_permission` (`document.py` 1434–1437): the new values, then the old document.
         shadow::reach(st, "_check_transition_permission")?;
         perm_write::check_transition_permission(ctx, st, ptype).await?;
     }
     Ok(())
 }
 
-/// `Document.load_doc_before_save(raise_exception)` (`document.py` 1744–1764). Tanpa `raise_exception`, dokumen
-/// yang tidak ada hanya membuang pesan terakhir.
+/// `Document.load_doc_before_save(raise_exception)` (`document.py` 1744–1764). Without `raise_exception`, a
+/// document that does not exist only drops the last message.
 ///
-/// `frappe.get_doc(self.doctype, self.name, for_update=True)` memakai `name` apa adanya ([`load::get_doc_by`]: nama
-/// int dibandingkan numerik oleh MariaDB); pesan `DoesNotExistError` memakai `str(name)` (`None` untuk nama kosong
-/// None, jalur `run_doc_method` atas dokumen klien).
+/// `frappe.get_doc(self.doctype, self.name, for_update=True)` uses `name` as is ([`load::get_doc_by`]: an int name
+/// is compared numerically by MariaDB); the `DoesNotExistError` message uses `str(name)` (`None` for the empty name
+/// None, the `run_doc_method` path on a client document).
 async fn load_doc_before_save(ctx: &mut Ctx, st: &mut DocState, raise: bool) -> FrappeResult<()> {
     st.doc_before_save = None;
     if st.is_new() {
@@ -194,7 +208,7 @@ async fn load_doc_before_save(ctx: &mut Ctx, st: &mut DocState, raise: bool) -> 
     }
     let name = st.doc.get("name").cloned().unwrap_or(Value::Null);
     let doctype = st.doc.doctype.clone();
-    // `load::get_doc_by` memuat child `ORDER BY idx` dan `FOR UPDATE` per Table (S8).
+    // `load::get_doc_by` loads children with `ORDER BY idx` and `FOR UPDATE` per Table (S8).
     match load::get_doc_by(ctx, &doctype, &name, true).await? {
         Some(loaded) => st.doc_before_save = Some(loaded.doc),
         None if raise => {
@@ -209,8 +223,8 @@ async fn load_doc_before_save(ctx: &mut Ctx, st: &mut DocState, raise: bool) -> 
     Ok(())
 }
 
-/// `Document.check_if_latest()` (`document.py` 1361–1392). Dipakai juga `ops::check_if_latest` (panggilan
-/// eksplisit `handler.py:run_doc_method` dan `api/v2.py:run_doc_method`).
+/// `Document.check_if_latest()` (`document.py` 1361–1392). Also used by `ops::check_if_latest` (the explicit
+/// call of `handler.py:run_doc_method` and `api/v2.py:run_doc_method`).
 pub(crate) async fn check_if_latest(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
     shadow::reach(st, "load_doc_before_save")?;
     load_doc_before_save(ctx, st, true).await?;
@@ -250,21 +264,21 @@ pub(crate) async fn check_if_latest(ctx: &mut Ctx, st: &mut DocState) -> FrappeR
         let prev = docstatus_of(&previous)?;
         check_docstatus_transition(ctx, st, prev).await?;
     } else if st.meta().issingle() && !discard && docstatus_big(&st.doc)?.is_some() {
-        // STUB S-DOC-20: docstatus di luar i64 pada Single (tanpa `check_docstatus_transition`, upstream menulis
-        // `DocStatus` tak terbatas itu ke tabSingles).
+        // STUB S-DOC-20: docstatus outside i64 on a Single (without `check_docstatus_transition`, upstream writes
+        // that unlimited `DocStatus` to tabSingles).
         return Err(FrappeError::not_implemented(
-            "docstatus di luar i64 pada Single",
+            "docstatus outside i64 on a Single",
         ));
     }
     Ok(())
 }
 
-/// Digit `docstatus` int Python di luar i64 (lihat [`set_docstatus`]), `None` untuk nilai dalam i64.
+/// Digits of a Python int `docstatus` outside i64 (see [`set_docstatus`]), `None` for a value within i64.
 fn docstatus_big(doc: &Document) -> FrappeResult<Option<String>> {
     Ok(docstatus::docstatus_value(doc.get("docstatus").unwrap_or(&Value::Null))?.err())
 }
 
-/// `a != b` untuk hasil `get_datetime`: naive vs aware tidak pernah sama.
+/// `a != b` for `get_datetime` results: naive vs aware is never equal.
 fn same_datetime(a: Option<PyDatetime>, b: Option<PyDatetime>) -> bool {
     match (a, b) {
         (Some(PyDatetime::Aware(x, ox)), Some(PyDatetime::Aware(y, oy))) => {
@@ -274,7 +288,8 @@ fn same_datetime(a: Option<PyDatetime>, b: Option<PyDatetime>) -> bool {
     }
 }
 
-/// `str(x)` Python untuk nilai `as_dict()` di `str.format` (`set_title_field`); None bila repr belum di-port.
+/// Python's `str(x)` for an `as_dict()` value in `str.format` (`set_title_field`); None when its repr is not ported
+/// yet.
 fn py_str_json(v: &Json) -> Option<String> {
     Some(match v {
         Json::Null => String::new(),
@@ -289,8 +304,8 @@ fn py_str_json(v: &Json) -> Option<String> {
     })
 }
 
-/// `template.format(**values)` Python untuk nama field polos (`{title}`), `{{`/`}}`, dan konversi `!s`/`!r`.
-/// Indeks posisi, atribut, item, dan format spec dijawab D-4.
+/// Python's `template.format(**values)` for plain field names (`{title}`), `{{`/`}}`, and the conversions
+/// `!s`/`!r`. Positional indexes, attributes, items, and format specs are answered with D-4.
 pub fn py_format_kwargs(template: &str, values: &Map<String, Json>) -> FrappeResult<String> {
     let mut out = String::new();
     let mut chars = template.chars().peekable();
@@ -319,9 +334,9 @@ pub fn py_format_kwargs(template: &str, values: &Map<String, Json>) -> FrappeRes
                         break;
                     }
                     if f == '{' {
-                        // STUB S-DOC-12: format spec bersarang di template `set_title_field`.
+                        // STUB S-DOC-12: nested format spec in the `set_title_field` template.
                         return Err(FrappeError::not_implemented(
-                            "set_title_field dengan format spec",
+                            "set_title_field with a format spec",
                         ));
                     }
                     field.push(f);
@@ -348,9 +363,9 @@ pub fn py_format_kwargs(template: &str, values: &Map<String, Json>) -> FrappeRes
                 if name.contains(['.', '[', ':'])
                     || conv.as_deref().is_some_and(|c| c.contains(':'))
                 {
-                    // STUB S-DOC-12: atribut, item, dan format spec di template `set_title_field`.
+                    // STUB S-DOC-12: attributes, items, and format specs in the `set_title_field` template.
                     return Err(FrappeError::not_implemented(
-                        "set_title_field dengan format spec",
+                        "set_title_field with a format spec",
                     ));
                 }
                 let Some(value) = values.get(&name) else {
@@ -374,9 +389,9 @@ pub fn py_format_kwargs(template: &str, values: &Map<String, Json>) -> FrappeRes
                     }
                 };
                 let Some(text) = text else {
-                    // STUB S-DOC-12: repr Python non-ASCII/list di template `set_title_field`.
+                    // STUB S-DOC-12: Python repr of non-ASCII/list in the `set_title_field` template.
                     return Err(FrappeError::not_implemented(
-                        "set_title_field dengan repr non-ASCII",
+                        "set_title_field with a non-ASCII repr",
                     ));
                 };
                 out.push_str(&text);
@@ -462,11 +477,17 @@ async fn run_before_save_methods(ctx: &mut Ctx, st: &mut DocState) -> FrappeResu
     set_title_field(st)
 }
 
-/// `Document.notify_update()` (`document.py` 1816–1836): `doc_update` dan `list_update` setelah commit (antrean
-/// M3-D4). Item diterbitkan runner after-commit `karat-http` lewat `RealtimeSink` (FR-RT-3, M4-D10); room diresolusi
-/// penerbit `karat-realtime` seperti `publish_realtime`: `doc:<doctype>/<name>` (`all` bila nama kosong) dan
-/// `doctype:<doctype>`.
+/// `Document.notify_update()` (`document.py` 1816–1836): `doc_update` and `list_update` after the commit (queue
+/// M3-D4). The items are published by the `karat-http` after-commit runner through `RealtimeSink` (FR-RT-3,
+/// M4-D10); the rooms are resolved by the `karat-realtime` publisher like `publish_realtime`:
+/// `doc:<doctype>/<name>` (`all` when the name is empty) and `doctype:<doctype>`.
+///
+/// Nothing is published during import, patches, migration, and app installation (1818-1824).
 pub fn notify_update(ctx: &mut Ctx, st: &DocState) {
+    let flags = &ctx.flags;
+    if flags.in_import || flags.in_patch || flags.in_migrate || flags.in_install.is_some() {
+        return;
+    }
     let meta = st.meta();
     let doctype = st.doc.doctype.clone();
     let name = st.doc.get("name").map(Value::to_json).unwrap_or(Json::Null);
@@ -508,7 +529,7 @@ async fn run_post_save_methods(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult
         }
         Some(Action::Cancel) => {
             run_method(ctx, st, Event::OnCancel).await?;
-            // M3 S12: backlinks::check_no_back_links_exist (dilewati bila `flags.ignore_links`).
+            // M3 S12: backlinks::check_no_back_links_exist (skipped when `flags.ignore_links`).
             backlinks::check_no_back_links_exist(ctx, st).await?;
         }
         Some(Action::UpdateAfterSubmit) => {
@@ -516,15 +537,21 @@ async fn run_post_save_methods(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult
         }
         Some(Action::Discard) | None => {}
     }
-    // clear_cache: Karat tidak meng-cache dokumen (bukan stub); Single dibuang single::update_single.
+    // `clear_cache()`: Karat does not cache documents; a Single is dropped by single::update_single.
+    if let Some(c) = controller::controller_of(&st.metas.parent.clone()) {
+        c.clear_cache(ctx).await?;
+    }
     if st.flags.notify_update {
         notify_update(ctx, st);
     }
-    // M5 S9: `utils/global_search.py:update_global_search` (LPUSH `global_search_queue` sebelum commit).
+    // M5 S9: `utils/global_search.py:update_global_search` (LPUSH `global_search_queue` before the commit).
     crate::global_search::update_global_search(ctx, st).await?;
     shadow::reach(st, "save_version")?;
-    // M3 S11: version::save_version (diff child, amend, judul Link).
-    version::save_version(ctx, st).await?;
+    // M3 S11: version::save_version (child diff, amend, Link titles); skipped while an app is being installed and for
+    // a document without an old version during a patch (`document.py:save_version` 1919-1920).
+    if !(ctx.flags.in_install.is_some() || (st.doc_before_save.is_none() && ctx.flags.in_patch)) {
+        version::save_version(ctx, st).await?;
+    }
     run_method(ctx, st, Event::OnChange).await?;
     let doctype = st.doc.doctype.clone();
     currently_saving_remove(ctx, &doctype, &doc_name(&st.doc));
@@ -545,7 +572,7 @@ async fn follow_created_documents(ctx: &mut Ctx) -> FrappeResult<bool> {
         .is_some_and(pyval::truthy))
 }
 
-/// `Document.validate_amended_from()` (`document.py` 859–864) dan `copy_attachments_from_amended_from` (866–885).
+/// `Document.validate_amended_from()` (`document.py` 859–864) and `copy_attachments_from_amended_from` (866–885).
 async fn validate_amended_from(ctx: &mut Ctx, st: &DocState) -> FrappeResult<()> {
     let amended_from = st.doc.get("amended_from").cloned().unwrap_or(Value::Null);
     let table = karat_db::quote_ident(&karat_db::table_name(&st.doc.doctype));
@@ -562,7 +589,7 @@ async fn validate_amended_from(ctx: &mut Ctx, st: &DocState) -> FrappeResult<()>
         .and_then(|r| r.get("docstatus"))
         .is_some_and(|v| matches!(v, Value::Int(2)));
     if !cancelled {
-        // M3 S12: karat_core::urls::get_link_to_form untuk pesan "Amendment Not Allowed".
+        // M3 S12: karat_core::urls::get_link_to_form for the message "Amendment Not Allowed".
         let name = pyval::cstr(&amended_from);
         let link = karat_core::urls::get_link_to_form(ctx, &st.doc.doctype, Some(&name), None);
         return Err(ctx.throw_with(
@@ -576,28 +603,28 @@ async fn validate_amended_from(ctx: &mut Ctx, st: &DocState) -> FrappeResult<()>
     crate::file::attach::copy_attachments_from_amended_from(ctx, st).await
 }
 
-/// `relink_mismatched_files(doc)` (`core/doctype/file/utils.py` 443–474): dokumen dengan `__temporary_name`
-/// menautkan ulang File lampiran field Attach ([`crate::file::attach::relink_mismatched_files`]), lalu
-/// `__temporary_name` dihapus.
+/// `relink_mismatched_files(doc)` (`core/doctype/file/utils.py` 443–474): a document with `__temporary_name`
+/// links the attached Files of its Attach fields again ([`crate::file::attach::relink_mismatched_files`]), then
+/// `__temporary_name` is deleted.
 async fn relink_mismatched_files(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
     if !st.doc.get("__temporary_name").is_some_and(pyval::truthy) {
         return Ok(());
     }
     crate::file::attach::relink_mismatched_files(ctx, st).await?;
-    // `doc.delete_key("__temporary_name")`: key klien `delete_key` menutupinya (temuan review L1a-42).
+    // `doc.delete_key("__temporary_name")`: a client key `delete_key` shadows it (review finding L1a-42).
     shadow::call(st, "delete_key")?;
     st.doc.fields.shift_remove("__temporary_name");
     Ok(())
 }
 
-/// `Document.set_new_name(set_child_names=True)` (`document.py` 970–994) beserta hook `naming.set_new_name`.
+/// `Document.set_new_name(set_child_names=True)` (`document.py` 970–994) with the hook `naming.set_new_name`.
 ///
-/// `run_method("before_naming")` dijalankan di awal `naming.set_new_name` (tidak untuk cabang Prompt `__newname`).
-/// `run_method("autoname")` jalan di posisi upstream (K-M5-45 b, `model/naming.py:set_new_name` 141-197): sesudah nama
-/// dikosongkan, cabang autoincrement/UUID/amendment, nama Single, dan Document Naming Rule, hanya bila nama masih
-/// kosong ([`naming::set_new_name_with_autoname`]); nama yang diisi controller lalu melewati `validate_name`, dan baris
-/// child dinamai sesudahnya. Baris child: `set_new_name(d)` menjalankan `before_naming`/`autoname` milik baris, dicek
-/// fail-closed lewat [`dispatch::check_child_method`].
+/// `run_method("before_naming")` runs at the start of `naming.set_new_name` (not for the Prompt branch
+/// `__newname`). `run_method("autoname")` runs at the upstream position (K-M5-45 b, `model/naming.py:set_new_name`
+/// 141-197): after the name is emptied, the autoincrement/UUID/amendment branches, the Single name, and Document
+/// Naming Rule, only when the name is still empty ([`naming::set_new_name_with_autoname`]); a name filled by the
+/// controller then goes through `validate_name`, and child rows are named afterwards. Child rows: `set_new_name(d)`
+/// runs the `before_naming`/`autoname` of the row, checked fail-closed through [`dispatch::check_child_method`].
 async fn set_new_name(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
     if st.flags.name_set {
         return Ok(());
@@ -607,11 +634,11 @@ async fn set_new_name(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
     let prompt = autoname.eq_ignore_ascii_case("prompt")
         && st.doc.get("__newname").is_some_and(pyval::truthy);
     if !prompt {
-        // `naming.set_new_name`: `before_naming` selalu; dilewati untuk Prompt + `__newname` (temuan review L1a-42).
+        // `naming.set_new_name`: `before_naming` always; skipped for Prompt + `__newname` (review finding L1a-42).
         shadow::call(st, "before_naming")?;
         run_method(ctx, st, Event::BeforeNaming).await?;
     }
-    // M3 S7: naming::document_set_new_name (Prompt, seri, autoincrement, UUID, DNR, `autoname`, `format:`, amend).
+    // M3 S7: naming::document_set_new_name (Prompt, series, autoincrement, UUID, DNR, `autoname`, `format:`, amend).
     if name_with_instance_attrs(ctx, st).await? {
         check_child_naming(ctx, st, false).await?;
         child::set_new_name_in_children(ctx, st).await?;
@@ -619,13 +646,14 @@ async fn set_new_name(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
     Ok(())
 }
 
-/// Atribut instance yang sudah ada di `Document.__dict__` induk saat `insert` memanggil `set_new_name`
-/// (`model/document.py:insert`: `set_user_and_timestamp` mengisi `_original_modified = self.modified`,
-/// `check_if_latest` -> `load_doc_before_save` mengisi `_doc_before_save = None` lalu `_action`). Bagian seri
-/// penamaan (`model/naming.py:parse_naming_series`, `doc.get(e, _sentinel) is not _sentinel`) membacanya seperti
-/// field: `_action` -> `"save"`/`"submit"`, `_doc_before_save` dan `_original_modified` None dibuang (temuan review
-/// L1c-22). Karat menyimpannya di [`DocState`], jadi selama penamaan induk nilainya dipasang di `doc.fields`
-/// (menimpa key klien `_original_modified`, seperti upstream), lalu isi `fields` dipulihkan.
+/// Instance attributes that already exist in the parent's `Document.__dict__` when `insert` calls `set_new_name`
+/// (`model/document.py:insert`: `set_user_and_timestamp` sets `_original_modified = self.modified`,
+/// `check_if_latest` -> `load_doc_before_save` sets `_doc_before_save = None` and then `_action`). The naming
+/// series parts (`model/naming.py:parse_naming_series`, `doc.get(e, _sentinel) is not _sentinel`) read them like
+/// fields: `_action` -> `"save"`/`"submit"`, `_doc_before_save` and `_original_modified` None are dropped (review
+/// finding L1c-22). Karat keeps them in [`DocState`], so while the parent is being named their values are set in
+/// `doc.fields` (overwriting a client key `_original_modified`, like upstream), then the contents of `fields` are
+/// restored.
 async fn name_with_instance_attrs(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<bool> {
     const ATTRS: [&str; 3] = ["_action", "_doc_before_save", "_original_modified"];
     let saved: Vec<(&str, Option<Value>)> = ATTRS
@@ -634,7 +662,7 @@ async fn name_with_instance_attrs(ctx: &mut Ctx, st: &mut DocState) -> FrappeRes
         .collect();
     let action = st.action.unwrap_or(Action::Save).as_str();
     st.doc.set("_action", Value::from(action));
-    // `insert`: dokumen baru, `_doc_before_save` selalu None.
+    // `insert`: a new document, `_doc_before_save` is always None.
     st.doc.set("_doc_before_save", Value::Null);
     st.doc
         .set("_original_modified", st.original_modified.clone());
@@ -652,10 +680,10 @@ async fn name_with_instance_attrs(ctx: &mut Ctx, st: &mut DocState) -> FrappeRes
     res
 }
 
-/// `naming.set_new_name(d)` untuk baris child: `d.run_method("before_naming")` lalu `d.run_method("autoname")`
-/// (nama baris dikosongkan dulu, jadi `autoname` selalu jalan untuk autoname selain Prompt/UUID). Semua baris
-/// (`set_child_names` di insert) atau hanya baris tanpa nama (`set_name_in_children` di `_save`, `db_insert` baris
-/// child). Baris child tidak punya controller Rust, jadi hanya pagar fail-closed [`dispatch::check_child_method`].
+/// `naming.set_new_name(d)` for child rows: `d.run_method("before_naming")` then `d.run_method("autoname")` (the
+/// row name is emptied first, so `autoname` always runs for an autoname other than Prompt/UUID). All rows
+/// (`set_child_names` in insert) or only rows without a name (`set_name_in_children` in `_save`, `db_insert` of
+/// child rows). Child rows have no Rust controller, so only the fail-closed guard [`dispatch::check_child_method`].
 async fn check_child_naming(ctx: &mut Ctx, st: &DocState, only_unnamed: bool) -> FrappeResult<()> {
     let rows: Vec<String> = st
         .doc
@@ -678,20 +706,34 @@ pub async fn insert(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
     insert_with(ctx, st, false).await
 }
 
-/// `Document.insert(ignore_if_duplicate=...)`: tabrakan primary key induk ditelan `db_insert(ignore_if_duplicate)`
-/// dan sisa siklus insert tetap jalan (mis. `core/api/file.py:create_new_folder`, S10).
+/// `Document.insert(ignore_if_duplicate=...)`: a primary key collision of the parent is swallowed by
+/// `db_insert(ignore_if_duplicate)` and the rest of the insert cycle still runs (e.g.
+/// `core/api/file.py:create_new_folder`, S10).
+///
+/// One call = one level of [`karat_core::ctx::MAX_NESTED`], and so is [`save`].
 pub async fn insert_with(
     ctx: &mut Ctx,
     st: &mut DocState,
     ignore_if_duplicate: bool,
 ) -> FrappeResult<()> {
-    // ADR 0004 varian D+ (K6): insert internal (`save_version`, feed Comment `Deleted`) memasang
-    // `flags.internal_use`; tanpa itu pemakaian registri adalah `Save`.
+    ctx.enter_nested()?;
+    let out = insert_doc(ctx, st, ignore_if_duplicate).await;
+    ctx.leave_nested();
+    out
+}
+
+async fn insert_doc(
+    ctx: &mut Ctx,
+    st: &mut DocState,
+    ignore_if_duplicate: bool,
+) -> FrappeResult<()> {
+    // ADR 0004 variant D+ (K6): internal inserts (`save_version`, the `Deleted` feed Comment) set
+    // `flags.internal_use`; without it the registry use is `Save`.
     let use_ = st.flags.internal_use.unwrap_or(Use::Save);
     shadow::reach(st, "insert")?;
     // Override `SubmissionQueue.insert(to_be_queued_doc, action)` (M5 S20).
     crate::submission_queue::bind_insert(ctx, st)?;
-    guard::check_save(ctx, &st.metas.clone(), use_).await?;
+    dispatch::check_guard(ctx, &st.metas.parent.clone(), use_).await?;
     st.doc.set("__islocal", Value::Json(Json::Bool(true)));
     shadow::reach(st, "_set_defaults")?;
     set_defaults(ctx, st).await?;
@@ -708,11 +750,13 @@ pub async fn insert_with(
     run_method(ctx, st, Event::BeforeInsert).await?;
     set_new_name(ctx, st).await?;
     child::set_parent_in_children(st);
-    // M3 S9: perm_write::validate_higher_perm_levels.
-    perm_write::validate_higher_perm_levels(ctx, st).await?;
+    // M3 S9: perm_write::validate_higher_perm_levels (`frappe.flags.in_install`: 1296).
+    if ctx.flags.in_install.is_none() {
+        perm_write::validate_higher_perm_levels(ctx, st).await?;
+    }
     st.flags.in_insert = true;
     run_before_save_methods(ctx, st).await?;
-    // M3 S10: validate::run_validate (induk lalu tiap child).
+    // M3 S10: validate::run_validate (the parent, then every child).
     validate::run_validate(ctx, st).await?;
     set_docstatus(st)?;
     st.flags.in_insert = false;
@@ -721,15 +765,15 @@ pub async fn insert_with(
         single::update_single(ctx, st).await?;
     } else {
         shadow::reach(st, "db_insert")?;
-        // M3 S7: db::db_insert (DuplicateEntryError/UniqueValidationError, M3-D9). M5 S7: `self.db_insert()` lewat
-        // kelas controller (`DocController::db_insert`, mis. `User.db_insert`), bawaan `db::db_insert_opts`.
+        // M3 S7: db::db_insert (DuplicateEntryError/UniqueValidationError, M3-D9). M5 S7: `self.db_insert()` through
+        // the controller class (`DocController::db_insert`, e.g. `User.db_insert`), default `db::db_insert_opts`.
         match controller::controller_of(&meta) {
             Some(c) => c.db_insert(ctx, st, ignore_if_duplicate).await?,
             None => db::db_insert_opts(ctx, &mut st.doc, &meta, ignore_if_duplicate).await?,
         }
     }
-    // `d.db_insert()` tiap baris child (juga untuk Single), kecuali induk virtual; baris yang belum bernama
-    // (cabang Prompt `__newname`, REST v2 ber-`name`) dinamai `set_new_name(d)` di sana.
+    // `d.db_insert()` of every child row (also for a Single), except for a virtual parent; rows without a name yet
+    // (the Prompt branch `__newname`, REST v2 with `name`) are named by `set_new_name(d)` there.
     if !st.metas.parent.is_virtual() {
         check_child_naming(ctx, st, true).await?;
     }
@@ -744,10 +788,13 @@ pub async fn insert_with(
     st.flags.in_insert = false;
     st.doc.fields.shift_remove("__islocal");
     st.doc.fields.shift_remove("__unsaved");
-    // `frappe.get_cached_value("User", frappe.session.user, "follow_created_documents")` lalu
+    // `frappe.get_cached_value("User", frappe.session.user, "follow_created_documents")` then
     // `_follow_document(self.doctype, self.name, frappe.session.user)` (`model/document.py:insert` 763-765; M5 S14,
-    // `collab::follow`). `in_migrate`/`in_install`/`in_setup_wizard` tidak pernah benar di Karat.
-    if follow_created_documents(ctx).await? {
+    // `collab::follow`), except during migration, app installation, and the setup wizard.
+    let flags = &ctx.flags;
+    if !(flags.in_migrate || flags.in_install.is_some() || flags.in_setup_wizard)
+        && follow_created_documents(ctx).await?
+    {
         let doctype = st.doc.doctype.clone();
         let name = doc_name(&st.doc).unwrap_or_default();
         let user = ctx.user.clone();
@@ -756,7 +803,7 @@ pub async fn insert_with(
     Ok(())
 }
 
-/// Pagar status controller untuk aksi hasil transisi (submit/cancel) setelah `check_if_latest`.
+/// Controller status guard for the action that results from the transition (submit/cancel) after `check_if_latest`.
 fn check_action_status(st: &DocState) -> FrappeResult<()> {
     match st.action {
         Some(Action::Submit) => guard::check_status(st.meta(), Use::Submit),
@@ -767,19 +814,34 @@ fn check_action_status(st: &DocState) -> FrappeResult<()> {
 
 /// `Document.save()` / `_save()` (`document.py` 798–857).
 pub async fn save(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
-    st.flags.ignore_version = false;
+    save_with(ctx, st, false).await
+}
+
+/// `Document.save(ignore_version=...)`.
+pub async fn save_with(ctx: &mut Ctx, st: &mut DocState, ignore_version: bool) -> FrappeResult<()> {
+    st.flags.ignore_version = ignore_version;
     shadow::reach(st, "_save")?;
     let has_name = st.doc.get("name").is_some_and(pyval::truthy);
     if st.is_new() || !has_name {
         return insert(ctx, st).await;
     }
-    guard::check_save(ctx, &st.metas.clone(), Use::Save).await?;
+    ctx.enter_nested()?;
+    let out = save_doc(ctx, st).await;
+    ctx.leave_nested();
+    out
+}
+
+async fn save_doc(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
+    let use_ = st.flags.internal_use.unwrap_or(Use::Save);
+    dispatch::check_guard(ctx, &st.metas.parent.clone(), use_).await?;
     crate::submission_queue::check_if_locked(ctx, st)?;
     shadow::reach(st, "_set_defaults")?;
     set_defaults(ctx, st).await?;
-    // M3 S9: perm_write::restore_masked_fields_from_db.
+    // M3 S9: perm_write::restore_masked_fields_from_db (`frappe.flags.in_install`: 1265).
     shadow::reach(st, "_restore_masked_fields_from_db")?;
-    perm_write::restore_masked_fields_from_db(ctx, st).await?;
+    if ctx.flags.in_install.is_none() {
+        perm_write::restore_masked_fields_from_db(ctx, st).await?;
+    }
     shadow::reach(st, "has_permission")?;
     check_permission(ctx, st, "write").await?;
     shadow::reach(st, "set_user_and_timestamp")?;
@@ -791,9 +853,14 @@ pub async fn save(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
     child::set_parent_in_children(st);
     check_child_naming(ctx, st, true).await?;
     child::set_name_in_children(ctx, st).await?;
-    // M3 S9: perm_write::validate_higher_perm_levels.
-    perm_write::validate_higher_perm_levels(ctx, st).await?;
-    if st.action != Some(Action::Cancel) {
+    // M3 S9: perm_write::validate_higher_perm_levels (`frappe.flags.in_install`: 1296).
+    if ctx.flags.in_install.is_none() {
+        perm_write::validate_higher_perm_levels(ctx, st).await?;
+    }
+    if st.action == Some(Action::Cancel) {
+        // DEV-95. After permlevel: state from the client that the user may not write is already back to its DB value.
+        crate::workflow::transition::check_cancel(ctx, st).await?;
+    } else {
         shadow::reach(st, "get_invalid_links")?;
         links::validate_links(ctx, st).await?;
     }
@@ -803,7 +870,7 @@ pub async fn save(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
         validate::run_validate(ctx, st).await?;
     }
     if st.action == Some(Action::UpdateAfterSubmit) {
-        // M3 S10: validate::validate_update_after_submit (diisi di docstatus.rs sampai S10 memindahkannya).
+        // M3 S10: validate::validate_update_after_submit (filled in docstatus.rs until S10 moves it).
         docstatus::validate_update_after_submit(ctx, st).await?;
     }
     set_docstatus(st)?;
@@ -815,20 +882,20 @@ pub async fn save(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
         // M3 S7: db::db_update (Value Too Long, M3-D9).
         db::db_update(ctx, &st.doc, &meta).await?;
     }
-    // `update_children` (DEV-25); `reset_computed_child_tables`: tanpa child virtual (S-DOC-07).
+    // `update_children` (DEV-25); `reset_computed_child_tables`: without virtual children (S-DOC-07).
     child::update_children(ctx, st).await?;
     run_post_save_methods(ctx, st).await?;
     st.doc.fields.shift_remove("__unsaved");
     Ok(())
 }
 
-/// `Document.submit()` (`_submit`): `docstatus = 1` lalu `save()`.
+/// `Document.submit()` (`_submit`): `docstatus = 1` then `save()`.
 pub async fn submit(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
     st.doc.set("docstatus", Value::Int(1));
     save(ctx, st).await
 }
 
-/// `Document.cancel()` (`_cancel`): `docstatus = 2` lalu `save()`.
+/// `Document.cancel()` (`_cancel`): `docstatus = 2` then `save()`.
 pub async fn cancel(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
     st.doc.set("docstatus", Value::Int(2));
     save(ctx, st).await
@@ -836,7 +903,7 @@ pub async fn cancel(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
 
 /// `Document.discard()` (`document.py` 1675–1693).
 pub async fn discard(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
-    guard::check_save(ctx, &st.metas.clone(), Use::Save).await?;
+    dispatch::check_guard(ctx, &st.metas.parent.clone(), Use::Save).await?;
     st.action = Some(Action::Discard);
     crate::submission_queue::check_if_locked(ctx, st)?;
     set_user_and_timestamp(ctx, st)?;
@@ -848,7 +915,7 @@ pub async fn discard(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
             ExcType::ValidationError,
             match ds {
                 Ok(n) => py_str_exc_args(&[PyArg::from(msg), PyArg::from(n)]),
-                // `DocStatus` di luar i64: repr int Python = digitnya.
+                // `DocStatus` outside i64: Python's int repr = its digits.
                 Err(digits) => format!("({}, {digits})", py_repr_str(msg)),
             },
         ));
@@ -875,7 +942,8 @@ pub async fn discard(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
     Ok(())
 }
 
-/// Argumen `Document.db_set(..., update_modified, notify)` (`commit` tidak didukung: Karat commit di akhir request).
+/// Arguments of `Document.db_set(..., update_modified, notify)` (`commit` is not supported: Karat commits at the
+/// end of the request).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DbSetOpts {
     pub update_modified: bool,
@@ -891,8 +959,8 @@ impl Default for DbSetOpts {
     }
 }
 
-/// `Document.db_set(values, update_modified, notify)` (`document.py` 1838–1903): nilai di memori, `modified`
-/// (kecuali dokumen sedang disimpan), `before_change`, `frappe.db.set_value`, `on_change`, tanpa Version.
+/// `Document.db_set(values, update_modified, notify)` (`document.py` 1838–1903): the values in memory, `modified`
+/// (unless the document is being saved), `before_change`, `frappe.db.set_value`, `on_change`, without a Version.
 pub async fn db_set(
     ctx: &mut Ctx,
     st: &mut DocState,
@@ -916,10 +984,7 @@ pub async fn db_set(
         return Ok(());
     };
     if st.meta().issingle() {
-        // STUB S-DOC-12: `db_set` pada Single (`frappe.db.set_single_value`), hanya dari controller.
-        return Err(FrappeError::not_implemented(format!(
-            "db_set Single {doctype}"
-        )));
+        return db_set_single(ctx, st, values, opts).await;
     }
     let mut sets: Vec<(String, Value)> = values
         .iter()
@@ -943,6 +1008,44 @@ pub async fn db_set(
     let mut params: Vec<Value> = sets.into_iter().map(|(_, v)| v).collect();
     params.push(Value::Str(name));
     karat_db::execute(&mut ctx.db, &sql, &params).await?;
+    run_method(ctx, st, Event::OnChange).await?;
+    if opts.notify {
+        notify_update(ctx, st);
+    }
+    Ok(())
+}
+
+/// The Single branch of [`db_set`]: `frappe.db.set_single_value(doctype, values)`.
+async fn db_set_single(
+    ctx: &mut Ctx,
+    st: &mut DocState,
+    values: &[(&str, Value)],
+    opts: DbSetOpts,
+) -> FrappeResult<()> {
+    let doctype = st.doc.doctype.clone();
+    let mut sets: Vec<(String, Value)> = values
+        .iter()
+        .map(|(f, v)| ((*f).to_owned(), v.clone()))
+        .collect();
+    if opts.update_modified {
+        for field in ["modified", "modified_by"] {
+            let value = st.doc.get(field).cloned().unwrap_or(Value::Null);
+            sets.push((field.to_owned(), value));
+        }
+    }
+    let site = ctx.site.clone();
+    let write = SetOpts {
+        update_modified: false,
+        ..SetOpts::default()
+    };
+    let mut log = Vec::new();
+    let res = {
+        let mut env = CtxEnv::new(ctx);
+        dbutil::set_single_value(&mut env, &site, &doctype, &sets, &write, &mut log).await
+    };
+    ctx.debug_log.extend(log);
+    res?;
+    single::invalidate_after_tx(ctx, &doctype);
     run_method(ctx, st, Event::OnChange).await?;
     if opts.notify {
         notify_update(ctx, st);

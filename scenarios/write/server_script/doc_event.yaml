@@ -1,0 +1,157 @@
+# Server Script DocType Event with `server_script_enabled` off (M6 S2, U11 option A', M6-D18, DEV-4, DEV-62;
+# `core/doctype/server_script/server_script_utils.py:run_server_script_for_doc_event`, `utils/safe_exec.py:safe_exec`
+# 105-109): 403 `ServerScriptNotEnabled` at the point of the event, not before validation. "Before Save" (`validate`)
+# comes before the mandatory check, so KT Simple without `title` is also 403; "After Save" (`on_update`) comes after it,
+# so KT Validate without `title` stays 417 `MandatoryError`. No row is written. Other DocTypes are not affected. The
+# scripts are planted through `seed` (K-M6-13): Karat cannot create a Server Script over HTTP (S-DOC-12, S-DOC-14). The
+# values are copied from rows that Frappe created over HTTP in OE (22 Dec 2026).
+name: write/server_script/doc_event
+as: Administrator
+milestone: M6
+isolation: reset
+oracle: oe
+headers:
+  Accept: application/json
+seed:
+  - table: tabServer Script
+    values:
+      name: s02-docevent
+      creation: "2026-12-22 10:24:20.079461"
+      modified: "2026-12-22 10:24:20.079461"
+      modified_by: Administrator
+      owner: Administrator
+      docstatus: 0
+      idx: 0
+      script_type: DocType Event
+      reference_doctype: KT Simple
+      event_frequency: All
+      cron_format: null
+      doctype_event: Before Save
+      api_method: null
+      allow_guest: 0
+      module: null
+      disabled: 0
+      script: 'doc.qty = 42'
+      enable_rate_limit: 0
+      rate_limit_count: 5
+      rate_limit_seconds: 86400
+  - table: tabServer Script
+    values:
+      name: s02-after-save
+      creation: "2026-12-22 10:24:20.204512"
+      modified: "2026-12-22 10:24:20.204512"
+      modified_by: Administrator
+      owner: Administrator
+      docstatus: 0
+      idx: 0
+      script_type: DocType Event
+      reference_doctype: KT Validate
+      event_frequency: All
+      cron_format: null
+      doctype_event: After Save
+      api_method: null
+      allow_guest: 0
+      module: null
+      disabled: 0
+      script: 'pass'
+      enable_rate_limit: 0
+      rate_limit_count: 5
+      rate_limit_seconds: 86400
+  - table: tabServer Script
+    values:
+      name: s02-docevent-off
+      creation: "2026-12-22 10:24:20.250117"
+      modified: "2026-12-22 10:24:20.250117"
+      modified_by: Administrator
+      owner: Administrator
+      docstatus: 0
+      idx: 0
+      script_type: DocType Event
+      reference_doctype: KT Titled
+      event_frequency: All
+      cron_format: null
+      doctype_event: Before Save
+      api_method: null
+      allow_guest: 0
+      module: null
+      disabled: 1
+      script: 'pass'
+      enable_rate_limit: 0
+      rate_limit_count: 5
+      rate_limit_seconds: 86400
+steps:
+  - name: insert rejected in Before Save
+    request:
+      method: POST
+      path: /api/resource/KT Simple
+      json: { title: s02 insert }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabKT Simple, where: "title = 's02 insert'" }
+
+  - name: insert without a required field is also 403 (validate before mandatory)
+    request:
+      method: POST
+      path: /api/resource/KT Simple
+      json: { status: Open }
+    expect_same: [status, body]
+
+  - name: update rejected, the row is unchanged
+    request:
+      method: PUT
+      path: /api/resource/KT Simple/kt-simple-seed-2
+      json: { title: s02 ubah }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabKT Simple, where: "name = 'kt-simple-seed-2'", columns: [name, title, modified, modified_by] }
+
+  - name: insert v2 rejected
+    request:
+      method: POST
+      path: /api/v2/document/KT Simple
+      json: { title: s02 insert v2 }
+    expect_same: [status, body]
+
+  - name: frappe.client.insert rejected
+    request:
+      method: POST
+      path: /api/method/frappe.client.insert
+      json: { doc: { doctype: KT Simple, title: s02 client } }
+    expect_same: [status, body]
+
+  - name: user_limited rejected the same way
+    request:
+      method: POST
+      path: /api/resource/KT Simple
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "" }
+      json: { title: s02 limited }
+    expect_same: [status, body]
+
+  - name: After Save, an invalid document is still MandatoryError 417
+    request:
+      method: POST
+      path: /api/resource/KT Validate
+      json: { status: Open }
+    expect_same: [status, body]
+
+  - name: After Save, a valid document is 403 and is not written
+    request:
+      method: POST
+      path: /api/resource/KT Validate
+      json: { title: s02 after }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabKT Validate, where: "title = 's02 after'" }
+
+  - name: reading KT Simple is not affected
+    request:
+      method: GET
+      path: /api/resource/KT Simple/kt-simple-seed-2
+    expect_same: [status, body]
+
+  - name: disabled script is not used
+    request:
+      method: POST
+      path: /api/resource/KT Titled
+      json: { title: s02 titled }
+    expect_same: [status]

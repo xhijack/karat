@@ -1,6 +1,6 @@
 {
   "user": "user_limited@example.com",
-  "source": "oracle frappe.boot.user.can_read (frappe/boot.py get_user), diurutkan",
+  "source": "oracle frappe.boot.user.can_read (frappe/boot.py get_user), sorted",
   "count": 88,
   "can_read": [
     "Address",

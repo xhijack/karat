@@ -1,12 +1,12 @@
-//! `frappe/desk/form/assign_to.py` dan `frappe/desk/doctype/todo/todo.py:new_todo` method whitelisted (M5 S14,
-//! FR-DESK-7): `add` (44-60), `add_multiple` (164-173), `remove` (198-204), `remove_multiple` (207-218), `close`
-//! (221-226), `new_todo` (175-177). Sidebar "Assigned To" form Desk (`form/sidebar/assign_to.js` 69, 88, 353, 361,
-//! 425) dan aksi massal list view. Inti di [`karat_doc::todo`].
+//! The whitelisted methods of `frappe/desk/form/assign_to.py` and `frappe/desk/doctype/todo/todo.py:new_todo` (M5
+//! S14, FR-DESK-7): `add` (44-60), `add_multiple` (164-173), `remove` (198-204), `remove_multiple` (207-218),
+//! `close` (221-226), `new_todo` (175-177). The "Assigned To" sidebar of the Desk form (`form/sidebar/assign_to.js`
+//! 69, 88, 353, 361, 425) and the bulk actions of the list view. The core is in [`karat_doc::todo`].
 //!
-//! DEV-46 (U5 K1, plan bagian 6): `remove`/`set_status` dengan `name` bukan str pada DocType ber-`name` teks
-//! menjawab `<DocType> <name> not found` tanpa query; `remove_multiple` melewati nama itu seperti dokumen tanpa
-//! assignment (`get()` kosong). Upstream mengikat angka: `get_doc(doctype, 0)` dan `get_value("ToDo",
-//! {"reference_name": 0, ...})` mencocokkan secara numerik, jadi assignment dokumen lain ikut `Cancelled`.
+//! DEV-46 (U5 K1, plan section 6): `remove`/`set_status` with a `name` that is not str on a DocType with a text
+//! `name` answers `<DocType> <name> not found` without a query; `remove_multiple` skips that name like a document
+//! without assignments (empty `get()`). Upstream binds the number: `get_doc(doctype, 0)` and `get_value("ToDo",
+//! {"reference_name": 0, ...})` match numerically, so assignments of other documents become `Cancelled` too.
 
 use karat_core::{BoxFuture, Ctx, ExcType, FrappeResult, Value};
 use karat_doc::todo;
@@ -32,7 +32,7 @@ fn arg_str(args: &Args, name: &str) -> String {
     }
 }
 
-/// `name: str | int` sebagai nilai Python.
+/// `name: str | int` as a Python value.
 fn arg_name(v: Option<&Json>) -> Value {
     match v {
         Some(Json::Number(n)) => n.as_i64().map_or(Value::Null, Value::Int),
@@ -42,7 +42,7 @@ fn arg_name(v: Option<&Json>) -> Value {
     }
 }
 
-/// `args` atau `frappe.local.form_dict` (`if not args: args = frappe.local.form_dict`).
+/// `args` or `frappe.local.form_dict` (`if not args: args = frappe.local.form_dict`).
 fn args_or_form(ctx: &Ctx, args: &Args) -> Map<String, Json> {
     match args.get("args") {
         Some(Json::Object(m)) if !m.is_empty() => m.clone(),
@@ -50,7 +50,7 @@ fn args_or_form(ctx: &Ctx, args: &Args) -> Map<String, Json> {
     }
 }
 
-/// `is_endpoint_call(method)` (63-69): request HTTP yang dilayani adalah endpoint itu (segmen terakhir path atau
+/// `is_endpoint_call(method)` (63-69): the HTTP request being served is that endpoint (the last path segment or
 /// `form_dict.cmd`).
 fn is_endpoint_call(ctx: &Ctx, method: &str) -> bool {
     if ctx.request.is_none() {
@@ -65,7 +65,7 @@ fn is_endpoint_call(ctx: &Ctx, method: &str) -> bool {
     last == method || ctx.form_dict.get("cmd").and_then(Json::as_str) == Some(method)
 }
 
-/// DEV-46: nama bukan str pada DocType ber-`name` teks.
+/// DEV-46: a name that is not str on a DocType with a text `name`.
 async fn comparable(ctx: &mut Ctx, doctype: &str, name: &Value) -> FrappeResult<bool> {
     let meta = karat_meta::get_meta(ctx, doctype).await?;
     let ok = karat_doc::naming::name_comparable(&meta, name);
@@ -73,7 +73,7 @@ async fn comparable(ctx: &mut Ctx, doctype: &str, name: &Value) -> FrappeResult<
         tracing::warn!(
             doctype,
             name = ?name,
-            "DEV-46: nama bukan str pada DocType ber-name teks diperlakukan sebagai dokumen tidak ada (assign_to)"
+            "DEV-46: a name that is not a str on a DocType with a text name is treated as a missing document (assign_to)"
         );
     }
     Ok(ok)
@@ -89,15 +89,14 @@ fn add<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
     })
 }
 
-/// `add_multiple(args=None)`: `json.loads(args["name"])`, lalu `_add(args, validate_assignees=True)` per nama
-/// dengan `args` yang sama (deskripsi kosong yang diganti di nama pertama terbawa, T-14); respons None.
+/// `add_multiple(args=None)`: `json.loads(args["name"])`, then `_add(args, validate_assignees=True)` per name
+/// with the same `args` (an empty description that was replaced at the first name carries over, T-14); response
+/// None.
 fn add_multiple<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
     Box::pin(async move {
         let mut a = args_or_form(ctx, &args);
         let names = match a.get("name") {
-            Some(Json::String(s)) => serde_json::from_str::<Json>(s).map_err(|e| {
-                karat_core::FrappeError::new(ExcType::JSONDecodeError, e.to_string())
-            })?,
+            Some(Json::String(s)) => karat_meta::user_settings::json_loads_stdlib(s)?,
             Some(other) => {
                 return Err(karat_core::FrappeError::new(
                     ExcType::TypeError,
@@ -114,7 +113,7 @@ fn add_multiple<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult>
         let Json::Array(list) = names else {
             return Err(karat_core::FrappeError::new(
                 ExcType::TypeError,
-                "add_multiple: name bukan list JSON",
+                "add_multiple: name is not a JSON list",
             ));
         };
         for docname in list {
@@ -137,7 +136,7 @@ fn py_type(v: &Json) -> &'static str {
     }
 }
 
-/// `remove(doctype, name, assign_to)` (inti untuk method dan `remove_multiple`).
+/// `remove(doctype, name, assign_to)` (the core for the method and `remove_multiple`).
 async fn remove_one(
     ctx: &mut Ctx,
     doctype: &str,
@@ -167,13 +166,12 @@ fn remove<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
     })
 }
 
-/// `remove_multiple(doctype, names)`: `json.loads(names)`, per nama `get(...)` (maks 5, T-13) lalu `remove(...)`
-/// per assignment; respons None.
+/// `remove_multiple(doctype, names)`: `json.loads(names)`, per name `get(...)` (at most 5, T-13), then
+/// `remove(...)` per assignment; response None.
 fn remove_multiple<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
     Box::pin(async move {
         let doctype = arg_str(&args, "doctype");
-        let names: Json = serde_json::from_str(&arg_str(&args, "names"))
-            .map_err(|e| karat_core::FrappeError::new(ExcType::JSONDecodeError, e.to_string()))?;
+        let names = karat_meta::user_settings::json_loads_stdlib(&arg_str(&args, "names"))?;
         let list = match names {
             Json::Array(l) => l,
             other => {
@@ -198,7 +196,7 @@ fn remove_multiple<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResu
     })
 }
 
-/// `close(doctype, name, assign_to)`: hanya assignee (`Only the assignee can complete this to-do.`), lalu
+/// `close(doctype, name, assign_to)`: only the assignee (`Only the assignee can complete this to-do.`), then
 /// `set_status(..., "Closed")`.
 fn close<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
     Box::pin(async move {
@@ -225,8 +223,8 @@ fn close<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
     })
 }
 
-/// `new_todo(description)`: `frappe.get_doc({"doctype": "ToDo", "description": description}).insert()` (dengan
-/// cek izin create); respons None.
+/// `new_todo(description)`: `frappe.get_doc({"doctype": "ToDo", "description": description}).insert()` (with
+/// the create permission check); response None.
 fn new_todo<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
     Box::pin(async move {
         let mut d = Map::new();
@@ -312,14 +310,14 @@ mod tests {
             .unwrap_or(Value::Null)
         }
 
-        /// DEV-46 (U5 K1, S14): `remove`/`remove_multiple` dengan nama int pada DocType ber-`name` teks. Upstream
-        /// `get_value("ToDo", {"reference_name": 0, ...})` mencocokkan `kt5-timeline-1` secara numerik lalu
-        /// membatalkan ToDo seed `kt5-todo-1`; Karat menjawab `DoesNotExistError` (remove) atau melewatinya
-        /// (remove_multiple) tanpa efek. Transaksi uji di-rollback saat `Ctx` di-drop.
+        /// DEV-46 (U5 K1, S14): `remove`/`remove_multiple` with an int name on a DocType with a text `name`. Upstream's
+        /// `get_value("ToDo", {"reference_name": 0, ...})` matches `kt5-timeline-1` numerically and then
+        /// cancels the seed ToDo `kt5-todo-1`; Karat answers `DoesNotExistError` (remove) or skips it
+        /// (remove_multiple) without effect. The test transaction is rolled back when `Ctx` is dropped.
         #[tokio::test]
-        async fn dev46_remove_nama_int_tanpa_efek() {
+        async fn dev46_remove_int_name_has_no_effect() {
             let Some(mut ctx) = ctx().await else {
-                eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+                eprintln!("KARAT_TEST_SITES is not set, skipped");
                 return;
             };
             assert_eq!(status(&mut ctx, "kt5-todo-1").await, Value::from("Open"));
@@ -338,7 +336,7 @@ mod tests {
     }
 
     #[test]
-    fn tipe_python() {
+    fn python_types() {
         assert_eq!(py_type(&Json::from(1)), "int");
         assert_eq!(py_type(&Json::from(1.5)), "float");
         assert_eq!(arg_name(Some(&Json::from(0))), Value::Int(0));

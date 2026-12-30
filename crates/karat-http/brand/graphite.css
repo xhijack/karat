@@ -1,0 +1,4124 @@
+/* Karat design layer: "Graphite".
+ *
+ * Karat is Indonesian for rust. A graphite frame, a light neutral work area, and the rust of the logo as the
+ * only colour that means "here" or "press this". Three rules carry the look:
+ *   1. Frame and work. The rail and the module sidebar are one charcoal frame, day and night. The work lies in it
+ *      as one pale grey bench with round corners, and on the bench lie round white sheets.
+ *   2. The tick. One short upright rust bar marks where you are, on the rail and in the sidebar, and which rows
+ *      are picked. Rust otherwise only fills the primary button, a ticked box and the ring of the field you type in.
+ *   3. The folder. A record is a folder from an archive: its tabs stick out above the sheet, and the open one is of
+ *      one piece with it. A field is a white box with one even line; the line turns rust with a soft glow all
+ *      round where you type. A value you cannot change has no line, only a grey ground.
+ * Status is a small square lamp and a word in ink: coloured when it asks for attention, grey when it is neutral.
+ * Greys are neutral. They never lean to blue, brown or cream.
+ *
+ * Load after every Desk stylesheet. Order:
+ *   1 font   2 palette   3 roles   4 mapping onto Desk tokens   5 components   6 other windows and directions
+ *   (4 to 6 on screen only)
+ * Raw colours live in the palette only. A component reads roles, never the palette. The one exception is a chart:
+ * karat-island.css gives its series their colours, because the chart script accepts nothing but a hex.
+ */
+
+/* ============================================================ 1. FONT */
+
+@font-face {
+	font-family: "Karat Sans";
+	src: url("/assets/karat/fonts/karat-sans.woff2?v=cf4b44ba") format("woff2");
+	font-weight: 400 700;
+	font-style: normal;
+	font-display: swap;
+}
+
+/* ============================================================ 2. PALETTE */
+
+:root {
+	/* Graphite: the neutrals by day, and the frame at any hour. */
+	--karat-graphite-0: #ffffff;
+	--karat-graphite-50: #f6f6f7;
+	--karat-graphite-75: #f2f2f3;
+	--karat-graphite-100: #ededee;
+	--karat-graphite-150: #e5e5e7;
+	--karat-graphite-200: #dcdcde;
+	--karat-graphite-300: #c7c7ca;
+	--karat-graphite-400: #a3a3a7;
+	--karat-graphite-450: #8a8a8f;
+	--karat-graphite-500: #7e7e83;
+	--karat-graphite-550: #68686d;
+	--karat-graphite-600: #5a5a5f;
+	--karat-graphite-700: #434347;
+	--karat-graphite-725: #414146;
+	--karat-graphite-750: #38383b;
+	--karat-graphite-775: #343438;
+	--karat-graphite-800: #2e2e31;
+	--karat-graphite-850: #29292c;
+	--karat-graphite-900: #1f1f21;
+	--karat-graphite-950: #151516;
+
+	/* Night: the same neutrals at night. The lower number is still the lighter one. */
+	--karat-night-50: #f9f9fa;
+	--karat-night-100: #e4e4e6;
+	--karat-night-200: #c1c1c4;
+	--karat-night-300: #a4a4a8;
+	--karat-night-400: #929297;
+	--karat-night-450: #7a7a7f;
+	--karat-night-475: #606065;
+	--karat-night-500: #4a4a4e;
+	--karat-night-600: #3a3a3d;
+	--karat-night-700: #303033;
+	--karat-night-800: #2a2a2c;
+	--karat-night-900: #242426;
+	--karat-night-950: #1e1e20;
+	--karat-night-1000: #18181a;
+	--karat-night-1050: #121213;
+	--karat-night-1100: #0c0c0d;
+
+	/* Karat: rust, from the logo (step 600). */
+	--karat-rust-25: #fffaf7;
+	--karat-rust-50: #fff4ee;
+	--karat-rust-100: #ffebe0;
+	--karat-rust-125: #ffdfcd;
+	--karat-rust-200: #ffc8a9;
+	--karat-rust-400: #f07d42;
+	--karat-rust-500: #d9591a;
+	--karat-rust-550: #c54c10;
+	--karat-rust-600: #b7410e;
+	--karat-rust-700: #98350a;
+	--karat-rust-800: #782b09;
+	--karat-rust-900: #452b22;
+	--karat-rust-950: #35231c;
+	--karat-rust-1000: #26201e;
+
+	/* Baja: steel. What Desk calls blue: information, and a chart that is asked for blue. */
+	--karat-steel-50: #e9eff4;
+	--karat-steel-100: #e1e8ed;
+	--karat-steel-200: #c6d7e3;
+	--karat-steel-300: #9dbacf;
+	--karat-steel-400: #6b93b0;
+	--karat-steel-500: #477492;
+	--karat-steel-600: #345b76;
+	--karat-steel-700: #294860;
+	--karat-steel-800: #21394c;
+	--karat-steel-900: #22303b;
+	--karat-steel-950: #1c262e;
+
+	/* Toska: teal, for what Desk calls cyan. */
+	--karat-teal-50: #ebfafc;
+	--karat-teal-100: #d1f3f7;
+	--karat-teal-200: #a5e4ed;
+	--karat-teal-300: #5cc6d5;
+	--karat-teal-400: #0c94a9;
+	--karat-teal-500: #007c8f;
+	--karat-teal-600: #025f6f;
+	--karat-teal-700: #014d5c;
+	--karat-teal-800: #003d4b;
+	--karat-teal-900: #042e39;
+	--karat-teal-950: #041e26;
+
+	/* Status. Red leans to crimson and amber to yellow, so neither is taken for rust. */
+	--karat-green-50: #ebf9f1;
+	--karat-green-100: #d9f3e4;
+	--karat-green-200: #b0e6c8;
+	--karat-green-300: #74c99d;
+	--karat-green-400: #379f70;
+	--karat-green-500: #178357;
+	--karat-green-600: #116543;
+	--karat-green-700: #094f34;
+	--karat-green-800: #083d28;
+	--karat-green-900: #0c2f21;
+	--karat-green-950: #061d14;
+	--karat-yellow-50: #fff8e7;
+	--karat-yellow-100: #feefc6;
+	--karat-yellow-200: #f9d77e;
+	--karat-yellow-300: #e7b63b;
+	--karat-yellow-400: #c9960f;
+	--karat-yellow-450: #b88708;
+	--karat-yellow-500: #9b6e04;
+	--karat-yellow-600: #7a5301;
+	--karat-yellow-700: #654203;
+	--karat-yellow-800: #513308;
+	--karat-yellow-900: #3c280d;
+	--karat-yellow-950: #28190a;
+	--karat-red-50: #fef3f4;
+	--karat-red-100: #ffe5e8;
+	--karat-red-200: #fecacf;
+	--karat-red-300: #fc959f;
+	--karat-red-400: #f04b64;
+	--karat-red-500: #cf2145;
+	--karat-red-600: #aa1336;
+	--karat-red-700: #8b0e2a;
+	--karat-red-800: #6d1022;
+	--karat-red-900: #4a151c;
+	--karat-red-950: #300d11;
+
+	/* Two of Desk's own violets at night, by value: the classic charts borrow the names (4c) */
+	--karat-purple-400: #6c4dd5;
+	--karat-purple-600: #403397;
+
+	/* Alpha mixes, written out because they need no theme logic */
+	--karat-white-35: rgb(255 255 255 / 0.35);
+	--karat-black-05: rgb(20 20 22 / 0.05);
+	--karat-black-08: rgb(20 20 22 / 0.08);
+	--karat-black-18: rgb(20 20 22 / 0.18);
+	--karat-black-30: rgb(0 0 0 / 0.3);
+	--karat-black-45: rgb(20 20 22 / 0.45);
+	--karat-black-60: rgb(0 0 0 / 0.6);
+
+	/* Two heights for everything that is clicked or filled in: a row of tools, and a form. Desk has one, 28px. */
+	--karat-control: 32px;
+	--karat-control-form: 36px;
+
+	/* Shape: controls, sheets, the corner where the work area meets the frame, and a lamp */
+	--karat-radius-1: 8px;
+	--karat-radius-2: 12px;
+	--karat-radius-frame: 16px;
+	--karat-radius-lamp: 4px;
+
+	/* What stands in a ticked box and in a half ticked one: white on rust day and night, like the word on a button */
+	--karat-tick-mark: url("data:image/svg+xml, <svg viewBox='0 0 8 7' fill='none' xmlns='http://www.w3.org/2000/svg'><path d='M1 4.00001L2.66667 5.80001L7 1.20001' stroke='white' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/></svg>");
+	--karat-half-mark: url("data:image/svg+xml, <svg viewBox='0 0 8 7' fill='none' xmlns='http://www.w3.org/2000/svg'><path d='M1.5 3.5H6.5' stroke='white' stroke-width='1.5' stroke-linecap='round'/></svg>");
+
+	/* Gradients and background positions know no reading direction, so RTL flips these */
+	--karat-start: 0%;
+	--karat-to-end: 90deg;
+}
+
+[dir="rtl"] {
+	--karat-start: 100%;
+	--karat-to-end: 270deg;
+}
+
+/* ============================================================ 3. ROLES */
+
+:root:root,
+[data-theme="light"] {
+	/* the work area: head, bench, and what a pointer or a choice does to them */
+	--karat-head: var(--karat-chrome);
+	--karat-chrome: var(--karat-graphite-75);
+	--karat-chrome-hover: var(--karat-graphite-150);
+	--karat-chrome-selected: var(--karat-rust-100);
+
+	/* sheet; hover is neutral on purpose, rust on the sheet means picked */
+	--karat-sheet: var(--karat-graphite-0);
+	--karat-sheet-sunken: var(--karat-graphite-50);
+	--karat-sheet-hover: var(--karat-graphite-75);
+	--karat-selected: var(--karat-rust-50);
+	--karat-selected-hover: var(--karat-rust-100);
+	--karat-selected-head: var(--karat-graphite-150);
+	--karat-selected-line: var(--karat-rust-125);
+	--karat-on-selected: var(--karat-rust-800);
+	--karat-float: var(--karat-graphite-0);
+	--karat-float-hover: var(--karat-graphite-100);
+	--karat-plate: var(--karat-graphite-200);
+	--karat-on-plate: var(--karat-graphite-900);
+
+	--karat-ink: var(--karat-graphite-900);
+	--karat-ink-strong: var(--karat-graphite-950);
+	--karat-ink-2: var(--karat-graphite-700);
+	--karat-ink-3: var(--karat-graphite-600);
+	--karat-ink-faint: var(--karat-graphite-550);
+
+	--karat-accent: var(--karat-rust-600);
+	--karat-accent-hover: var(--karat-rust-700);
+	--karat-accent-active: var(--karat-rust-800);
+	--karat-on-accent: var(--karat-graphite-0);
+	--karat-link: var(--karat-rust-600);
+	--karat-focus: var(--karat-rust-500);
+
+	/* hairline, divider, line under a table head, edge of a box to tick, edge of a button, sides of a field */
+	--karat-line: var(--karat-graphite-150);
+	--karat-line-strong: var(--karat-graphite-200);
+	--karat-ledger: var(--karat-graphite-300);
+	--karat-edge: var(--karat-graphite-500);
+	--karat-edge-soft: var(--karat-graphite-200);
+	--karat-edge-field: var(--karat-graphite-450);
+
+	/* status: ink for the word, dot for the lamp, fill for a ground, line for its edge */
+	--karat-ok-ink: var(--karat-green-600);
+	--karat-ok-dot: var(--karat-green-500);
+	--karat-ok-fill: var(--karat-green-100);
+	--karat-warn-ink: var(--karat-yellow-600);
+	--karat-warn-dot: var(--karat-yellow-450);
+	--karat-warn-fill: var(--karat-yellow-100);
+	--karat-warn-line: var(--karat-yellow-200);
+	--karat-bad-ink: var(--karat-red-600);
+	--karat-bad-dot: var(--karat-red-500);
+	--karat-bad-fill: var(--karat-red-100);
+	--karat-bad-ground: var(--karat-red-50); /* under text one types, so only a breath of it */
+	--karat-info-ink: var(--karat-steel-600);
+	--karat-info-dot: var(--karat-steel-500);
+	--karat-info-fill: var(--karat-steel-100);
+	--karat-mute-dot: var(--karat-graphite-450);
+	--karat-other-ink: var(--ink-violet-8); /* none of the four: Desk's violet */
+	--karat-other-dot: var(--surface-violet-7);
+
+	--karat-danger: var(--karat-red-600);
+	--karat-danger-active: var(--karat-red-800);
+
+	--karat-mark-text: var(--karat-yellow-100);
+	--karat-today-lane: var(--karat-rust-25);
+	--karat-faded: var(--karat-white-35);
+	--karat-shade: var(--karat-black-18);
+
+	/* a folder tab that is not open, and the line round it */
+	--karat-tab: var(--karat-graphite-150);
+	--karat-tab-line: var(--karat-graphite-200);
+
+	--karat-shadow-sheet: 0 0 0 1px var(--karat-line-strong), 0 1px 2px var(--karat-black-05), 0 18px 24px -24px var(--karat-black-30);
+	--karat-shadow-1: 0 1px 2px var(--karat-black-08);
+	--karat-shadow-2: 0 1px 2px var(--karat-black-08), 0 6px 16px -4px var(--karat-black-18);
+	--karat-shadow-3: 0 2px 4px var(--karat-black-05), 0 20px 40px -12px var(--karat-black-45);
+	--karat-veil: var(--karat-black-45);
+}
+
+:root:root[data-theme="dark"],
+[data-theme="dark"],
+.dark {
+	--karat-head: var(--karat-chrome);
+	--karat-chrome: var(--karat-night-1000);
+	--karat-chrome-hover: var(--karat-night-800);
+	--karat-chrome-selected: var(--karat-rust-900);
+
+	--karat-sheet: var(--karat-night-950);
+	--karat-sheet-sunken: var(--karat-night-900);
+	--karat-sheet-hover: var(--karat-night-800);
+	--karat-selected: var(--karat-rust-950);
+	--karat-selected-hover: var(--karat-rust-900);
+	--karat-selected-head: var(--karat-night-600);
+	--karat-selected-line: var(--karat-rust-900);
+	--karat-on-selected: var(--karat-rust-200);
+	--karat-float: var(--karat-night-900);
+	--karat-float-hover: var(--karat-night-600);
+	--karat-plate: var(--karat-night-600);
+	--karat-on-plate: var(--karat-night-100);
+
+	--karat-ink: var(--karat-night-100);
+	--karat-ink-strong: var(--karat-night-50);
+	--karat-ink-2: var(--karat-night-200);
+	--karat-ink-3: var(--karat-night-300);
+	--karat-ink-faint: var(--karat-night-400);
+
+	--karat-accent: var(--karat-rust-550);
+	--karat-accent-hover: var(--karat-rust-600);
+	--karat-accent-active: var(--karat-rust-700);
+	--karat-on-accent: var(--karat-graphite-0);
+	--karat-link: var(--karat-rust-400);
+	--karat-focus: var(--karat-rust-400);
+
+	--karat-line: var(--karat-night-800);
+	--karat-line-strong: var(--karat-night-600);
+	--karat-ledger: var(--karat-night-500);
+	--karat-edge: var(--karat-night-450);
+	--karat-edge-soft: var(--karat-night-500);
+	--karat-edge-field: var(--karat-night-450);
+
+	--karat-ok-ink: var(--karat-green-300);
+	--karat-ok-dot: var(--karat-green-400);
+	--karat-ok-fill: var(--karat-green-900);
+	--karat-warn-ink: var(--karat-yellow-300);
+	--karat-warn-dot: var(--karat-yellow-300);
+	--karat-warn-fill: var(--karat-yellow-900);
+	--karat-warn-line: var(--karat-yellow-700);
+	--karat-bad-ink: var(--karat-red-300);
+	--karat-bad-dot: var(--karat-red-400);
+	--karat-bad-fill: var(--karat-red-900);
+	--karat-bad-ground: var(--karat-red-950);
+	--karat-info-ink: var(--karat-steel-300);
+	--karat-info-dot: var(--karat-steel-400);
+	--karat-info-fill: var(--karat-steel-900);
+	--karat-mute-dot: var(--karat-night-450);
+	--karat-other-ink: var(--ink-violet-8);
+	--karat-other-dot: var(--ink-violet-8);
+
+	--karat-danger: var(--karat-red-500);
+	--karat-danger-active: var(--karat-red-700);
+
+	--karat-mark-text: var(--karat-yellow-800);
+	--karat-today-lane: var(--karat-rust-1000);
+	--karat-faded: var(--karat-black-30);
+	--karat-shade: var(--karat-black-30);
+
+	--karat-tab: var(--karat-night-1050);
+	--karat-tab-line: var(--karat-night-700);
+
+	--karat-shadow-sheet: 0 0 0 1px var(--karat-night-700);
+	--karat-shadow-1: 0 1px 2px var(--karat-black-30);
+	--karat-shadow-2: 0 1px 2px var(--karat-black-30), 0 8px 20px -4px var(--karat-black-60);
+	--karat-shadow-3: 0 2px 4px var(--karat-black-30), 0 20px 44px -10px var(--karat-black-60);
+	--karat-veil: var(--karat-black-60);
+}
+
+/* Same recipe in both themes. Listed for every selector so that nested theme containers resolve their own. */
+:root:root,
+:root:root[data-theme="dark"],
+[data-theme="light"],
+[data-theme="dark"],
+.dark {
+	/* The frame. It does not turn round at night, it only gets a step darker (below). */
+	--karat-rail: var(--karat-graphite-850);
+	--karat-rail-hover: var(--karat-graphite-775);
+	--karat-rail-tile: var(--karat-graphite-725);
+	--karat-on-rail-tile: var(--karat-graphite-0);
+	--karat-rail-ink: var(--karat-graphite-400);
+	--karat-rail-ink-strong: var(--karat-graphite-0);
+	--karat-rail-line: var(--karat-graphite-725);
+	--karat-rail-edge: var(--karat-graphite-500);
+	--karat-rail-focus: var(--karat-rust-400);
+	--karat-rail-bad-ink: var(--karat-red-300);
+	--karat-rail-warn-ink: var(--karat-yellow-300);
+	--karat-tick: var(--karat-rust-500);
+	--karat-frame-tick: var(--karat-rust-400); /* the same mark on the frame, where it needs more light */
+	--karat-mark: var(--karat-rust-600); /* the rust of the logo itself */
+
+	--karat-side: var(--karat-rail);
+	--karat-side-hover: var(--karat-graphite-775);
+	--karat-side-selected: var(--karat-graphite-725);
+	--karat-side-ink: var(--karat-graphite-300);
+	--karat-side-ink-faint: var(--karat-graphite-400);
+	--karat-side-line: var(--karat-graphite-725);
+
+	/* the two graphite plates of the K on the sign-in page; the third is rust */
+	--karat-tile-1: var(--karat-graphite-600);
+	--karat-tile-2: var(--karat-graphite-750);
+
+	/* what stands in a ticked box and in a half ticked one */
+	--karat-check: var(--karat-tick-mark);
+	--karat-check-half: var(--karat-half-mark);
+
+	/* status as a flat block on the rail colour, the same day and night */
+	--karat-ok-flat: var(--karat-green-500);
+	--karat-warn-flat: var(--karat-yellow-300);
+	--karat-bad-flat: var(--karat-red-500);
+	--karat-info-flat: var(--karat-steel-500);
+	--karat-on-flat: var(--karat-graphite-0);
+	--karat-on-warn-flat: var(--karat-graphite-950);
+
+	/* The edge of a field, as one shadow: an even line that passes 3:1 on the sheet and on the bench. The field you
+	   type in has a rust line all round with a soft glow outside it; where the box around it cuts that off, the
+	   glow lies inside. */
+	--karat-field: inset 0 0 0 1px var(--karat-edge-field);
+	--karat-field-hover: inset 0 0 0 1px var(--karat-edge);
+	--karat-focus-soft: color-mix(in srgb, var(--karat-focus) 24%, transparent);
+	--karat-bad-soft: color-mix(in srgb, var(--karat-bad-dot) 24%, transparent);
+	--karat-field-focus: inset 0 0 0 1px var(--karat-focus), 0 0 0 3px var(--karat-focus-soft);
+	--karat-field-focus-inside: inset 0 0 0 1px var(--karat-focus), inset 0 0 0 3px var(--karat-focus-soft);
+}
+
+:root:root[data-theme="dark"],
+[data-theme="dark"],
+.dark {
+	--karat-rail: var(--karat-night-1100);
+	--karat-side-line: var(--karat-night-800);
+	--karat-rail-hover: var(--karat-night-800);
+	--karat-rail-line: var(--karat-night-700);
+	--karat-side-hover: var(--karat-night-900);
+	--karat-side-selected: var(--karat-night-700);
+	--karat-rail-tile: var(--karat-night-700);
+}
+
+/* A reader who asked the system for more contrast gets every edge and rule at full strength. */
+@media (prefers-contrast: more) {
+	:root:root,
+	:root:root[data-theme="dark"],
+	[data-theme="light"],
+	[data-theme="dark"],
+	.dark {
+		--karat-edge-soft: var(--karat-edge);
+		--karat-edge-field: var(--karat-ink-3);
+		--karat-line-strong: var(--karat-edge);
+		--karat-ink-faint: var(--karat-ink-2);
+		--karat-ink-3: var(--karat-ink-2);
+		--karat-focus-soft: var(--karat-focus);
+		--karat-bad-soft: var(--karat-bad-dot);
+	}
+}
+
+/* ============================================================ 4. MAPPING ONTO DESK TOKENS */
+
+/* From here on screen only: on paper Desk's own tokens and components stand, untouched. */
+@media screen {
+	/* .print-format-main is the paper in the Print Format Builder. It shows what the PDF will look like, so it is
+	   left out here and gets Desk's own values; only the typeface has to be handed back to it (5.10). */
+
+	/* 4a. Raw ramps. frappe.ui.color_map and the classic charts read these with getComputedStyle and accept only
+	   #rrggbb, so they may point at a palette hex but never at a mix or an alpha. */
+	:root:root,
+	[data-theme="light"]:not(.print-format-main),
+	[data-theme="dark"],
+	.dark {
+		--blue-50: var(--karat-steel-50);
+		--blue-100: var(--karat-steel-100);
+		--blue-200: var(--karat-steel-200);
+		--blue-300: var(--karat-steel-300);
+		--blue-400: var(--karat-steel-400);
+		--blue-500: var(--karat-steel-500);
+		--blue-600: var(--karat-steel-600);
+		--blue-700: var(--karat-steel-700);
+		--blue-800: var(--karat-steel-800);
+		--blue-900: var(--karat-steel-900);
+		--blue-950: var(--karat-steel-950);
+		--green-50: var(--karat-green-50);
+		--green-100: var(--karat-green-100);
+		--green-200: var(--karat-green-200);
+		--green-300: var(--karat-green-300);
+		--green-400: var(--karat-green-400);
+		--green-500: var(--karat-green-500);
+		--green-600: var(--karat-green-600);
+		--green-700: var(--karat-green-700);
+		--green-800: var(--karat-green-800);
+		--green-900: var(--karat-green-900);
+		--green-950: var(--karat-green-950);
+		--dark-green-100: var(--karat-green-100);
+		--dark-green-300: var(--karat-green-300);
+		--dark-green-500: var(--karat-green-500);
+		--dark-green-600: var(--karat-green-600);
+		--dark-green-700: var(--karat-green-700);
+		--red-50: var(--karat-red-50);
+		--red-100: var(--karat-red-100);
+		--red-200: var(--karat-red-200);
+		--red-300: var(--karat-red-300);
+		--red-400: var(--karat-red-400);
+		--red-500: var(--karat-red-500);
+		--red-600: var(--karat-red-600);
+		--red-700: var(--karat-red-700);
+		--red-800: var(--karat-red-800);
+		--red-900: var(--karat-red-900);
+		--red-950: var(--karat-red-950);
+		--amber-50: var(--karat-yellow-50);
+		--amber-100: var(--karat-yellow-100);
+		--amber-200: var(--karat-yellow-200);
+		--amber-300: var(--karat-yellow-300);
+		--amber-400: var(--karat-yellow-400);
+		--amber-500: var(--karat-yellow-500);
+		--amber-600: var(--karat-yellow-600);
+		--amber-700: var(--karat-yellow-700);
+		--amber-800: var(--karat-yellow-800);
+		--amber-900: var(--karat-yellow-900);
+		--amber-950: var(--karat-yellow-950);
+		--yellow-50: var(--karat-yellow-50);
+		--yellow-100: var(--karat-yellow-100);
+		--yellow-200: var(--karat-yellow-200);
+		--yellow-300: var(--karat-yellow-300);
+		--yellow-400: var(--karat-yellow-400);
+		--yellow-500: var(--karat-yellow-500);
+		--yellow-600: var(--karat-yellow-600);
+		--yellow-700: var(--karat-yellow-700);
+		--yellow-800: var(--karat-yellow-800);
+		--yellow-900: var(--karat-yellow-900);
+		--yellow-950: var(--karat-yellow-950);
+		--cyan-50: var(--karat-teal-50);
+		--cyan-100: var(--karat-teal-100);
+		--cyan-200: var(--karat-teal-200);
+		--cyan-300: var(--karat-teal-300);
+		--cyan-400: var(--karat-teal-400);
+		--cyan-500: var(--karat-teal-500);
+		--cyan-600: var(--karat-teal-600);
+		--cyan-700: var(--karat-teal-700);
+		--cyan-800: var(--karat-teal-800);
+		--cyan-900: var(--karat-teal-900);
+		--cyan-950: var(--karat-teal-950);
+	}
+
+	:root:root,
+	[data-theme="light"]:not(.print-format-main) {
+		--gray-50: var(--karat-graphite-50);
+		--gray-100: var(--karat-graphite-100);
+		--gray-200: var(--karat-graphite-200);
+		--gray-300: var(--karat-graphite-300);
+		--gray-400: var(--karat-graphite-400);
+		--gray-500: var(--karat-graphite-500);
+		--gray-600: var(--karat-graphite-600);
+		--gray-700: var(--karat-graphite-700);
+		--gray-800: var(--karat-graphite-800);
+		--gray-900: var(--karat-graphite-900);
+		--gray-950: var(--karat-graphite-950);
+
+		--surface-gray-2: var(--karat-graphite-50);
+		--surface-gray-3: var(--karat-graphite-100);
+		--surface-gray-4: var(--karat-graphite-200);
+		--ink-gray-3: var(--karat-graphite-500);
+	}
+
+	/* Every name the light block sets has to come back here: :root:root outranks Desk's own dark block. */
+	:root:root[data-theme="dark"],
+	[data-theme="dark"],
+	.dark {
+		--gray-50: var(--karat-night-50);
+		--gray-100: var(--karat-night-100);
+		--gray-200: var(--karat-night-200);
+		--gray-300: var(--karat-night-300);
+		--gray-400: var(--karat-night-400);
+		--gray-450: var(--karat-night-500);
+		--gray-500: var(--karat-night-600);
+		--gray-600: var(--karat-night-700);
+		--gray-700: var(--karat-night-800);
+		--gray-800: var(--karat-night-900);
+		--gray-900: var(--karat-night-950);
+		--gray-950: var(--karat-night-1000);
+
+		--surface-gray-2: var(--karat-night-800);
+		--surface-gray-3: var(--karat-night-700);
+		--surface-gray-4: var(--karat-night-600);
+		--ink-gray-3: var(--karat-night-450);
+		--yellow-highlight-color: var(--karat-yellow-950);
+	}
+
+	/* What floats at night is as light as a hover or a hairline on the sheet, so there a hover, a sunken ground and a
+	   line each go up a step. The tokens Desk makes from them (4b) were worked out on <html> and have to be told
+	   again. */
+	[data-theme="dark"]
+		:is(.modal, .form-in-grid, .es-popover, .popover, .datepicker, .es-bottom-sheet, .sidebar-panel) {
+		--karat-line: var(--karat-line-strong);
+		--karat-sheet-hover: var(--karat-float-hover);
+		--karat-sheet-sunken: var(--karat-night-700);
+		--karat-chrome-hover: var(--karat-sheet-sunken);
+		--border-color: var(--karat-line);
+		--outline-gray-1: var(--karat-line);
+		--control-bg-on-gray: var(--karat-sheet-hover);
+		--input-disabled-bg: var(--karat-sheet-sunken);
+		--disabled-control-bg: var(--karat-sheet-sunken);
+		--highlight-color: var(--karat-sheet-hover);
+		--fg-hover-color: var(--karat-sheet-hover);
+		--btn-default-hover-bg: var(--karat-sheet-hover);
+		--btn-ghost-hover-bg: var(--karat-sheet-hover);
+		--awesomplete-hover-bg: var(--karat-sheet-hover);
+		--timeline-badge-bg: var(--karat-sheet-hover);
+	}
+
+	/* 4b. Names that mean the same thing in both themes. */
+	:root:root,
+	:root:root[data-theme="dark"],
+	[data-theme="light"]:not(.print-format-main),
+	[data-theme="dark"],
+	.dark {
+		/* Islands (charts, notifications, search) inherit all of this through karat-island.css. */
+		--surface-base: var(--karat-sheet);
+		--surface-sidebar: var(--karat-chrome);
+		--surface-elevation-2: var(--karat-float);
+		--desk-sidebar-bg: var(--karat-side);
+
+		--ink-gray-4: var(--karat-ink-faint);
+		--ink-gray-5: var(--karat-ink-3);
+		--ink-blue-link: var(--karat-link);
+
+		--outline-gray-1: var(--karat-line);
+		--outline-gray-2: var(--karat-line-strong);
+		--outline-gray-3: var(--karat-line-strong);
+		--outline-elevation-1: var(--karat-line-strong);
+		--outline-elevation-2: var(--karat-line-strong);
+
+		--primary: var(--karat-accent);
+		--primary-color: var(--karat-accent);
+		--btn-primary: var(--karat-accent);
+		--neutral: var(--karat-on-accent);
+		--invert-neutral: var(--karat-accent-active);
+		--progress-bar-bg: var(--karat-accent);
+
+		--control-bg: var(--karat-sheet);
+		--control-bg-on-gray: var(--karat-sheet-hover);
+		--input-disabled-bg: var(--karat-sheet-sunken);
+		--disabled-control-bg: var(--karat-sheet-sunken);
+		--highlight-color: var(--karat-sheet-hover);
+		--btn-default-bg: var(--karat-sheet);
+		--btn-default-hover-bg: var(--karat-sheet-hover);
+		--btn-ghost-hover-bg: var(--karat-sheet-hover);
+		--btn-group-border-color: var(--karat-edge-soft);
+		--btn-height: var(--karat-control);
+		--input-height: var(--karat-control);
+		--input-padding: 6px 8px;
+
+		--date-active-bg: var(--karat-accent);
+		--date-active-text: var(--karat-on-accent);
+		--date-range-bg: var(--karat-selected);
+		--awesomplete-hover-bg: var(--karat-sheet-hover);
+		--switch-bg: var(--karat-edge);
+		--scrollbar-track-color: transparent;
+		--checkbox-gradient: linear-gradient(var(--karat-accent), var(--karat-accent));
+		--timeline-badge-bg: var(--karat-sheet-hover);
+		--timeline-badge-color: var(--karat-ink-3);
+
+		/* Blue as a status is steel: information, never an action. */
+		--bg-blue: var(--karat-info-fill);
+		--bg-light-blue: var(--karat-info-fill);
+		--bg-cyan: var(--karat-info-fill);
+		--bg-orange: var(--karat-warn-fill);
+		--text-on-blue: var(--karat-info-ink);
+		--text-on-light-blue: var(--karat-info-ink);
+		--text-on-cyan: var(--karat-info-ink);
+		--text-on-green: var(--karat-ok-ink);
+		--text-on-orange: var(--karat-warn-ink);
+		--text-on-yellow: var(--karat-warn-ink);
+		--text-on-amber: var(--karat-warn-ink);
+		--text-on-red: var(--karat-bad-ink);
+
+		--shadow-xs: var(--karat-shadow-1);
+		--elevation-sm: var(--karat-shadow-1);
+		--elevation-base: var(--karat-shadow-1);
+		--elevation-md: var(--karat-shadow-2);
+		--elevation-lg: var(--karat-shadow-2);
+		--elevation-xl: var(--karat-shadow-3);
+		--elevation-2xl: var(--karat-shadow-3);
+
+		--focus-default: 0 0 0 2px var(--karat-focus);
+		--focus-outline-default: 2px solid var(--karat-focus);
+		--focus-blue: 0 0 0 2px var(--karat-focus);
+		--focus-outline-blue: 2px solid var(--karat-focus);
+		--focus-outline-red: 2px solid var(--karat-focus); /* the ring says "here", whatever the button would do */
+		--highlight-shadow: 0 0 0 2px var(--karat-focus); /* round the field a message sends you to */
+		--error-bg: var(--karat-bad-ground); /* at night Desk fills a rejected cell with full red */
+		--border-primary: var(--karat-accent); /* what is picked in the form builder */
+		--checkbox-focus-shadow: 0 0 0 2px var(--karat-sheet), 0 0 0 4px var(--karat-focus);
+
+		--radius-1: 2px;
+		--radius-2: var(--karat-radius-1);
+		--radius-3: var(--karat-radius-1);
+		--radius-4: var(--karat-radius-1);
+		--radius-5: var(--karat-radius-1);
+		--radius-6: var(--karat-radius-2);
+		--radius-7: var(--karat-radius-2);
+		--radius: var(--karat-radius-1);
+		--radius-md: var(--karat-radius-1);
+		--radius-lg: var(--karat-radius-2);
+		--radius-xl: var(--karat-radius-2);
+		--radius-2xl: var(--karat-radius-2);
+
+		--font-stack: "Karat Sans", "InterVariable", "Inter", system-ui, "Segoe UI", "Noto Sans", sans-serif;
+		--font-weight-regular: 460;
+		--font-weight-medium: 550;
+		--font-weight-semibold: 620;
+		--font-weight-bold: 680;
+
+		/* Desk picks a hue per person. Here people are graphite plates with their initials: next to status lamps a
+		   coloured plate would be read as one. */
+		--red-avatar-bg: var(--karat-plate);
+		--red-avatar-color: var(--karat-on-plate);
+		--pink-avatar-bg: var(--karat-plate);
+		--pink-avatar-color: var(--karat-on-plate);
+		--blue-avatar-bg: var(--karat-plate);
+		--blue-avatar-color: var(--karat-on-plate);
+		--orange-avatar-bg: var(--karat-plate);
+		--orange-avatar-color: var(--karat-on-plate);
+		--yellow-avatar-bg: var(--karat-plate);
+		--yellow-avatar-color: var(--karat-on-plate);
+		--purple-avatar-bg: var(--karat-plate);
+		--purple-avatar-color: var(--karat-on-plate);
+		--green-avatar-bg: var(--karat-plate);
+		--green-avatar-color: var(--karat-on-plate);
+		--dark-green-avatar-bg: var(--karat-plate);
+		--dark-green-avatar-color: var(--karat-on-plate);
+		--gray-avatar-bg: var(--karat-plate);
+		--gray-avatar-color: var(--karat-on-plate);
+		--avatar-frame-bg: var(--karat-plate);
+		--avatar-frame-color: var(--karat-on-plate);
+	}
+
+	/* 4c. The old chart library, which a site can still choose, takes its first two colours from <html>, by the names
+	   of two steps of blue. They are rust and graphite there, as in the new charts. At night the third, a dark
+	   green, and the fifth and sixth, two violets, would sink into the sheet. The page itself starts at <body>,
+	   where blue is steel and green is green again; the tokens Desk makes from them on <html> are told so by name.
+	   The violets need no way back: only those tokens read them. */
+	:root:root {
+		--blue-600: var(--karat-accent);
+		--blue-400: var(--karat-ink-2);
+	}
+
+	:root:root:not([data-theme="dark"]) {
+		--surface-blue-5: var(--karat-steel-400);
+		--surface-blue-7: var(--karat-steel-600);
+		--ink-blue-5: var(--karat-steel-400);
+		--ink-blue-7: var(--karat-steel-600);
+		--outline-blue-4: var(--karat-steel-400);
+		--outline-blue-6: var(--karat-steel-600);
+	}
+
+	:root:root[data-theme="dark"] {
+		--blue-600: var(--karat-tick);
+		--surface-blue-5: var(--karat-steel-600);
+		--surface-blue-7: var(--karat-steel-400);
+		--ink-blue-4: var(--karat-steel-600);
+		--ink-blue-6: var(--karat-steel-400);
+		--outline-blue-4: var(--karat-steel-600);
+		--outline-blue-6: var(--karat-steel-400);
+		--green-600: var(--karat-green-300);
+		--surface-green-5: var(--karat-green-600);
+		--ink-green-4: var(--karat-green-600);
+		--outline-green-4: var(--karat-green-600);
+		--violet-600: var(--violet-300);
+		--violet-400: var(--violet-200);
+		--surface-violet-5: var(--karat-purple-600);
+		--surface-violet-7: var(--karat-purple-400);
+		--ink-violet-4: var(--karat-purple-600);
+		--ink-violet-6: var(--karat-purple-400);
+		--outline-violet-4: var(--karat-purple-600);
+		--outline-violet-6: var(--karat-purple-400);
+	}
+
+	body {
+		--blue-600: var(--karat-steel-600);
+		--blue-400: var(--karat-steel-400);
+		--green-600: var(--karat-green-600);
+	}
+
+	/* ========================================================== 5. COMPONENTS */
+
+	/* ---------- 5.1 Type and ground ---------- */
+
+	html,
+	body {
+		background-color: var(--karat-chrome);
+		font-variation-settings: normal;
+	}
+
+	body {
+		color: var(--karat-ink-2);
+	}
+
+	/* Desk tracks its text for Inter; Karat Sans is already spaced. Pages outside Desk (body[data-path]) keep
+	   their own tracking. [class] weighs as much as one class, so a sheet of the site that comes later still wins.
+	   The rest of the list repeats the places where Desk writes it into a longer selector. */
+	body,
+	:where(body:not([data-path])) [class],
+	.page-card [class],
+	.body-sidebar .standard-sidebar-item .sidebar-item-label,
+	.sidebar-item-suffix .keyboard-shortcut,
+	.shell-header .header-title,
+	.body-sidebar .sidebar-user-button .avatar-name-email span,
+	.body-sidebar .sidebar-user-button .avatar-name-email span + span,
+	.standard-image,
+	.avatar .standard-image,
+	.form-section .section-head,
+	.form-in-grid .form-section .section-head,
+	.form-dashboard-section .section-head,
+	.comment-box .comment-input-header .comment-title,
+	.new-timeline .activity-title h4,
+	.layout-side-section .form-sidebar :is(.modified-by, .created-by, .pageview-count),
+	.awesomplete > [role="listbox"] > :is(li, [role="option"]),
+	.awesomplete > [role="listbox"] > :is(li, [role="option"]) strong,
+	.side-panel-detail .form-section .section-head,
+	.panel-header .panel-title,
+	.checkbox .label-area {
+		letter-spacing: 0;
+	}
+
+	/* Karat Sans hangs a little lower than Inter; a line box of exactly 1em cuts g, p and y */
+	.es-badge__label {
+		line-height: 1.5;
+	}
+
+	.body-sidebar .standard-sidebar-item .sidebar-item-label,
+	.shell-header .header-title {
+		line-height: 18px;
+	}
+
+	/* Desk takes the ring off every link and the browser's own is black. Buttons and tabs draw theirs. */
+	:where(:focus-visible),
+	a:focus-visible:not(.btn, .nav-link, .dropdown-item) {
+		outline: 2px solid var(--karat-focus);
+	}
+
+	/* "Must be filled" is said by the asterisk; the value itself does not need to shout */
+	.form-control.bold,
+	.like-disabled-input.bold,
+	.form-grid .grid-static-col.bold {
+		font-weight: 500 !important;
+	}
+
+	/* Figures line up wherever rows are compared */
+	.list-row,
+	.list-row-head,
+	.list-count,
+	.datatable,
+	.form-grid,
+	.fc,
+	.kn-card,
+	.number-widget-box,
+	.report-summary,
+	.frappe-control:is(
+			[data-fieldtype="Currency"],
+			[data-fieldtype="Float"],
+			[data-fieldtype="Int"],
+			[data-fieldtype="Percent"],
+			[data-fieldtype="Date"],
+			[data-fieldtype="Datetime"]
+		) {
+		font-variant-numeric: tabular-nums;
+	}
+
+	::selection {
+		color: var(--karat-on-selected);
+		background: var(--karat-chrome-selected);
+	}
+
+	/* Bootstrap classes that Desk does not use itself, but apps do. They were compiled from near-black and one grey,
+	   which leaves them unreadable at night. The first two are !important upstream, so the answer needs it too. */
+	.text-primary {
+		color: var(--karat-link) !important;
+	}
+
+	.border-primary {
+		border-color: var(--karat-accent) !important;
+	}
+
+	.dropdown-item.active,
+	.list-group-item.active {
+		border-color: var(--karat-selected);
+		background-color: var(--karat-selected);
+		color: var(--karat-on-selected);
+	}
+
+	/* a link inside a sentence; Desk leaves it in ink */
+	:is(.page-body, .modal-body) :is(p, li) > a:not([class]) {
+		color: var(--karat-link);
+	}
+
+	/* People are plates, not bubbles, and all of the same graphite */
+	.avatar .avatar-frame,
+	.avatar .standard-image,
+	.sidebar-image-wrapper .standard-image {
+		border-radius: var(--karat-radius-1);
+	}
+
+	.es-avatar,
+	.es-avatar-group {
+		--es-av-round: var(--karat-radius-1);
+		--es-ag-round: var(--karat-radius-1);
+	}
+
+	.profile-avatar-upload {
+		border-radius: var(--karat-radius-1);
+	}
+
+	/* the newer avatar picks its hue by theme name */
+	.es-avatar {
+		--es-av-bg: var(--karat-plate);
+		--es-av-fg: var(--karat-on-plate);
+	}
+
+	.es-avatar[data-theme] {
+		--es-av-bg: var(--karat-plate);
+		--es-av-fg: var(--karat-on-plate);
+	}
+
+	/* ---------- 5.2 The lamp ----------
+	   Colour names from Desk set two values; every place that shows a status reads them. A neutral state is a
+	   lamp that is off: grey, with a quieter word. Never a ring, which next to a list looks like a box to tick. */
+
+	:where(.es-badge, .indicator-pill, .indicator) {
+		--karat-dot: var(--karat-mute-dot);
+		--karat-word: var(--karat-ink-3);
+	}
+
+	.es-badge[data-theme="green"],
+	:is(.indicator-pill, .indicator).green {
+		--karat-dot: var(--karat-ok-dot);
+		--karat-word: var(--karat-ink);
+	}
+
+	.es-badge:is([data-theme="amber"], [data-theme="orange"], [data-theme="yellow"]),
+	:is(.indicator-pill, .indicator):is(.amber, .orange, .yellow) {
+		--karat-dot: var(--karat-warn-dot);
+		--karat-word: var(--karat-ink);
+	}
+
+	.es-badge[data-theme="red"],
+	:is(.indicator-pill, .indicator).red {
+		--karat-dot: var(--karat-bad-dot);
+		--karat-word: var(--karat-ink);
+	}
+
+	.es-badge:is([data-theme="blue"], [data-theme="cyan"]),
+	:is(.indicator-pill, .indicator):is(.blue, .light-blue, .cyan) {
+		--karat-dot: var(--karat-info-dot);
+		--karat-word: var(--karat-ink);
+	}
+
+	.es-badge[data-theme="violet"],
+	:is(.indicator-pill, .indicator):is(.violet, .purple, .pink) {
+		--karat-dot: var(--karat-other-dot);
+		--karat-word: var(--karat-ink);
+	}
+
+	/* [class] only lifts this over Desk's one rule per colour */
+	.indicator[class]::before,
+	.indicator-pill[class]:not(.no-indicator-dot)::before,
+	:is(.list-row, .page-head, .quick-list-item, .kn-card, .datatable)
+		.es-badge:not([data-variant="ghost"])::before,
+	.page-title .title-area .page-indicator-pill .indicator-doc-html {
+		content: "";
+		flex: none;
+		width: 8px;
+		height: 8px;
+		border-radius: var(--karat-radius-lamp);
+		background: var(--karat-dot);
+	}
+
+	/* A record's state is a lamp and a word. No chip. */
+	:is(.list-row, .page-head, .quick-list-item, .kn-card, .datatable)
+		:is(.es-badge:not([data-variant="ghost"]), .indicator-pill) {
+		background: none;
+		border-color: transparent;
+		border-radius: 0;
+		padding-inline: 0;
+		gap: 7px;
+		font-size: var(--text-sm);
+		color: var(--karat-word);
+	}
+
+	:is(.list-row, .page-head, .quick-list-item, .kn-card, .datatable) .indicator-pill[class]::before {
+		margin: 0;
+	}
+
+	/* A list column is 100px wide: "Belum Dibayar" and "Return Issued" have to fit beside the lamp */
+	.list-row .es-badge:not([data-variant="ghost"]) {
+		gap: 6px;
+		border-width: 0;
+		font-size: var(--text-sm);
+		font-weight: 500;
+	}
+
+	/* the board marks a level (priority) with a picture of its own, which says more than a lamp */
+	.kn-card .es-badge:has(> svg):not([data-variant="ghost"])::before {
+		content: none;
+	}
+
+	.kn-card .es-badge:has(> svg):not([data-variant="ghost"]) > svg {
+		color: var(--karat-dot);
+	}
+
+	/* On a phone the word is gone and Desk draws its own dot; one lamp is enough */
+	.page-head .page-indicator-pill:has(.indicator-doc-html)::before {
+		content: none;
+	}
+
+	/* that dot carries its colour inline, by the name of a grey or of a hue; the names answer with the lamp */
+	.page-title .title-area .page-indicator-pill .indicator-doc-html {
+		--gray-400: var(--karat-dot);
+		--green-400: var(--karat-dot);
+		--amber-400: var(--karat-dot);
+		--orange-400: var(--karat-dot);
+		--yellow-400: var(--karat-dot);
+		--red-400: var(--karat-dot);
+		--blue-400: var(--karat-dot);
+		--cyan-400: var(--karat-dot);
+		--purple-400: var(--karat-dot);
+		--violet-400: var(--karat-dot);
+		--pink-400: var(--karat-dot);
+	}
+
+	/* Badges that count or label rather than report a state stay chips */
+	.es-badge,
+	.indicator-pill {
+		border-radius: var(--karat-radius-1);
+		font-weight: var(--font-weight-medium);
+	}
+
+	.es-badge:is([data-theme="blue"], [data-theme="cyan"]) {
+		--c-fill: var(--karat-info-fill);
+		--c-fg: var(--karat-info-ink);
+	}
+
+	.es-badge:is([data-theme="amber"], [data-theme="orange"], [data-theme="yellow"]) {
+		--c-fill: var(--karat-warn-fill);
+		--c-line: var(--karat-warn-line);
+		--c-fg: var(--karat-warn-ink);
+	}
+
+	/* ---------- 5.3 Frame: the rail ---------- */
+
+	.dock {
+		--dock-bg: var(--karat-rail);
+		--dock-ink: var(--karat-rail-ink);
+		--dock-ink-hover: var(--karat-rail-ink-strong);
+		--dock-ink-active: var(--karat-rail-ink-strong);
+		--ink-gray-8: var(--karat-rail-ink);
+		--outline-gray-1: var(--karat-rail-line);
+		--surface-gray-2: var(--karat-rail-hover);
+		--surface-gray-3: var(--karat-rail-hover);
+		--karat-plate: var(--karat-rail-tile);
+		--karat-on-plate: var(--karat-rail-ink-strong);
+		border-radius: var(--karat-radius-2);
+	}
+
+	body.dock-pinned .dock {
+		border-inline-end-color: var(--karat-rail);
+	}
+
+	/* unpinned it floats over the sidebar, dark on dark, and needs an edge */
+	body:not(.dock-pinned) .dock {
+		box-shadow: 0 0 0 1px var(--karat-rail-line), var(--karat-shadow-3);
+	}
+
+	.dock .dock-logo {
+		border-bottom-color: transparent;
+	}
+
+	.dock .dock-item.active,
+	.dock .dock-utilities .dock-item[aria-expanded="true"] {
+		background: var(--karat-rail-tile);
+		color: var(--karat-on-rail-tile);
+		box-shadow: none;
+	}
+
+	/* The tick: a short rust bar at the edge of the window, beside the module you are in */
+	.dock-items .dock-item.active::before {
+		content: "";
+		position: absolute;
+		inset-block: 9px;
+		inset-inline-start: -8px;
+		width: 3px;
+		border-radius: 2px;
+		background: var(--karat-frame-tick);
+	}
+
+	.dock .dock-item:focus-visible,
+	.dock .dock-user-button:focus-visible,
+	.dock .dock-logo .shell-header:focus-visible {
+		outline: 2px solid var(--karat-rail-focus);
+		outline-offset: 1px;
+	}
+
+	.dock-item .dock-item-dot {
+		background: var(--karat-frame-tick);
+	}
+
+	body.desktop-page .desktop-navbar.navbar-container {
+		border-bottom-color: transparent;
+	}
+
+	@media (min-width: 768px) {
+		/* the desk home has no sidebar; its bar is the piece of frame it gets */
+		body.desktop-page .desktop-navbar.navbar-container {
+			--ink-gray-7: var(--karat-rail-ink);
+			--ink-gray-8: var(--karat-rail-ink-strong);
+			--ink-gray-9: var(--karat-rail-ink-strong);
+			--text-color: var(--karat-rail-ink-strong);
+			--text-light: var(--karat-rail-ink);
+			--icon-stroke: var(--karat-rail-ink);
+			--karat-focus: var(--karat-rail-focus);
+			--karat-plate: var(--karat-rail-tile);
+			--karat-on-plate: var(--karat-rail-ink-strong);
+			background: var(--karat-side);
+			color: var(--karat-rail-ink-strong);
+		}
+
+		/* carries the bar across the strip that is kept free for the scrollbar */
+		body:is([data-route=""], [data-route="desktop"]) .main-section {
+			background: linear-gradient(var(--karat-side), var(--karat-side)) 0 0 / 100% 49px no-repeat var(--karat-chrome);
+		}
+
+		.desktop-navbar .search-widget-button svg {
+			stroke: var(--karat-rail-ink);
+		}
+
+		.desktop-navbar .search-widget-button {
+			background-color: var(--karat-rail-hover);
+			box-shadow: inset 0 0 0 1px var(--karat-rail-edge);
+		}
+
+		.desktop-navbar .search-widget-button:hover {
+			background-color: var(--karat-rail-hover);
+			box-shadow: inset 0 0 0 1px var(--karat-rail-ink);
+		}
+
+		.desktop-navbar .desktop-notification-icon.text-muted {
+			color: var(--karat-rail-ink) !important; /* .text-muted is !important upstream */
+		}
+
+		.desktop-navbar .desktop-notification-icon:hover {
+			background: var(--karat-rail-hover);
+			border-radius: var(--karat-radius-1);
+		}
+	}
+
+	/* Without an icon Desk draws a letter on a grey plate, both coloured inline. A picture layer covers the grey,
+	   and the letter asks for --white by name. */
+	:is(.sidebar-header, .dock-item-icon) .icon-container:has(> .desktop-alphabet) {
+		--white: var(--karat-glyph);
+		background-image: linear-gradient(var(--karat-tile), var(--karat-tile));
+	}
+
+	.sidebar-header {
+		--karat-glyph: var(--karat-on-accent);
+		--karat-tile: var(--karat-accent);
+	}
+
+	:is(.dock-item, .desk-mobile-sheet-dock-item).active {
+		--karat-glyph: var(--karat-on-rail-tile);
+		--karat-tile: var(--karat-rail-tile);
+	}
+
+	.dock-item:not(.active) {
+		--karat-glyph: var(--karat-rail-ink);
+		--karat-tile: var(--karat-rail-hover);
+	}
+
+	.desk-mobile-sheet-dock-item:not(.active) {
+		--karat-glyph: var(--karat-ink-2);
+		--karat-tile: var(--surface-gray-2);
+	}
+
+	/* on a phone the tab bar is the rail; its utility classes read these tokens */
+	.desk-mobile-nav [data-slot="mobile-nav"] {
+		--surface-elevation-2: var(--karat-rail);
+		--outline-gray-2: var(--karat-rail);
+		--ink-gray-5: var(--karat-rail-ink);
+		--ink-gray-8: var(--karat-rail-ink-strong);
+		color: var(--karat-rail-ink);
+	}
+
+	.desk-mobile-nav [data-state="active"],
+	.desk-mobile-nav [data-state="active"] span {
+		font-weight: var(--font-weight-bold);
+	}
+
+	/* the tick lies on the top edge of the bar here */
+	.desk-mobile-nav [data-state="active"] {
+		position: relative;
+	}
+
+	.desk-mobile-nav [data-state="active"]::before {
+		content: "";
+		position: absolute;
+		top: 0;
+		inset-inline-start: calc(50% - 14px);
+		width: 28px;
+		height: 3px;
+		border-radius: 0 0 3px 3px;
+		background: var(--karat-frame-tick);
+	}
+
+	/* A label in a list borrows these names for its ground, but it is not a person: lighter, with a line round it */
+	.list-row .tag-pill {
+		--karat-plate: var(--karat-sheet-sunken);
+		--karat-on-plate: var(--karat-ink-2);
+	}
+
+	/* A token is worked out where it is declared, so the plates of people on the frame need their names again */
+	.list-row .tag-pill,
+	.dock,
+	.body-sidebar:not(.desk-mobile-sheet-sidebar),
+	body.desktop-page .desktop-navbar.navbar-container {
+		--red-avatar-bg: var(--karat-plate);
+		--red-avatar-color: var(--karat-on-plate);
+		--pink-avatar-bg: var(--karat-plate);
+		--pink-avatar-color: var(--karat-on-plate);
+		--blue-avatar-bg: var(--karat-plate);
+		--blue-avatar-color: var(--karat-on-plate);
+		--orange-avatar-bg: var(--karat-plate);
+		--orange-avatar-color: var(--karat-on-plate);
+		--yellow-avatar-bg: var(--karat-plate);
+		--yellow-avatar-color: var(--karat-on-plate);
+		--purple-avatar-bg: var(--karat-plate);
+		--purple-avatar-color: var(--karat-on-plate);
+		--green-avatar-bg: var(--karat-plate);
+		--green-avatar-color: var(--karat-on-plate);
+		--dark-green-avatar-bg: var(--karat-plate);
+		--dark-green-avatar-color: var(--karat-on-plate);
+		--gray-avatar-bg: var(--karat-plate);
+		--gray-avatar-color: var(--karat-on-plate);
+		--avatar-frame-bg: var(--karat-plate);
+		--avatar-frame-color: var(--karat-on-plate);
+	}
+
+	/* ---------- 5.4 Frame: the module sidebar ---------- */
+
+	/* The work area lies on the frame like a sheet on a desk: its two corners beside the sidebar are round, and the
+	   frame shows behind them. The strip Desk keeps free for the scrollbar takes the ground of the page. */
+	.main-section {
+		--karat-rim: var(--karat-chrome);
+		background: var(--karat-rim);
+	}
+
+	@media (min-width: 768px) {
+		body.dock-active:not([data-route=""], [data-route="desktop"]) {
+			background: var(--karat-side);
+		}
+
+		body.dock-active:not([data-route=""], [data-route="desktop"]) .main-section {
+			border-start-start-radius: var(--karat-radius-frame);
+			border-end-start-radius: var(--karat-radius-frame);
+		}
+	}
+
+	/* Same class, other place: on a phone the list of modules opens in a light sheet, which keeps the page's tokens */
+	.body-sidebar:not(.desk-mobile-sheet-sidebar) {
+		--ink-gray-4: var(--karat-side-ink-faint);
+		--ink-gray-5: var(--karat-side-ink-faint);
+		--ink-gray-6: var(--karat-side-ink);
+		--ink-gray-7: var(--karat-side-ink);
+		--ink-gray-8: var(--karat-rail-ink-strong);
+		--ink-gray-9: var(--karat-rail-ink-strong);
+		--text-color: var(--karat-rail-ink-strong);
+		--text-light: var(--karat-side-ink);
+		--text-muted: var(--karat-side-ink-faint);
+		--icon-stroke: var(--karat-side-ink-faint);
+		--surface-gray-2: var(--karat-side-hover);
+		--surface-gray-3: var(--karat-side-hover);
+		--outline-gray-1: var(--karat-side-line);
+		--outline-gray-2: var(--karat-side-line);
+		--karat-plate: var(--karat-side-selected);
+		--karat-on-plate: var(--karat-rail-ink-strong);
+		--karat-focus: var(--karat-rail-focus);
+		--karat-ink-2: var(--karat-side-ink);
+		--karat-ink-3: var(--karat-side-ink-faint);
+		--karat-ink-strong: var(--karat-rail-ink-strong);
+		--karat-chrome-hover: var(--karat-side-hover);
+		--karat-picked: var(--karat-side-selected);
+		--karat-on-picked: var(--karat-rail-ink-strong);
+		border-color: var(--karat-side);
+		color: var(--karat-side-ink);
+	}
+
+	.body-sidebar .sidebar-header .drop-icon {
+		color: var(--karat-side-ink-faint);
+	}
+
+	.shell-header:hover,
+	.shell-header.hover {
+		background: var(--karat-chrome-hover);
+	}
+
+	.shell-header .header-title {
+		font-weight: var(--font-weight-semibold);
+		color: var(--karat-ink-strong);
+		overflow: hidden; /* Desk lets a long name run on until the box round it cuts it */
+	}
+
+	.body-sidebar .standard-sidebar-item .item-anchor {
+		color: var(--karat-ink-2);
+	}
+
+	.body-sidebar .standard-sidebar-item .sidebar-item-label {
+		font-weight: 500;
+	}
+
+	.body-sidebar .standard-sidebar-item:not(.active-sidebar):has(a:not(.section-break)):hover,
+	.body-sidebar-container.expanded .dropdown-navbar-user .sidebar-user-button:is(:hover, .user-menu-active),
+	.settings-dialog-tab-item:not(.active):hover {
+		background-color: var(--karat-chrome-hover);
+	}
+
+	.body-sidebar .standard-sidebar-item:not(.active-sidebar) .item-anchor:not(.section-break):hover {
+		color: var(--karat-ink-strong);
+	}
+
+	/* You are here: a lighter plate with the tick at its start */
+	.active-sidebar,
+	.desk-mobile-sheet .desk-mobile-sheet-sidebar .standard-sidebar-item.active-sidebar,
+	.desk-mobile-sheet-dock-item.active .dock-item-icon,
+	.body-sidebar-container:not(.expanded)
+		.sidebar-item-container:has(> .nested-container.hidden .active-sidebar)
+		> .standard-sidebar-item,
+	.settings-dialog-tab-item:is(.active, .active:hover) {
+		background: var(--karat-picked, var(--karat-plate));
+		box-shadow: none;
+	}
+
+	.shell-header.active-sidebar {
+		background: transparent;
+	}
+
+	.standard-sidebar-item.active-sidebar::before,
+	.settings-dialog-tab-item.active::before {
+		content: "";
+		position: absolute;
+		inset-block: 7px;
+		inset-inline-start: -6px;
+		width: 3px;
+		border-radius: 2px;
+		background: var(--karat-frame-tick);
+	}
+
+	.settings-dialog-tab-item.active {
+		position: relative;
+	}
+
+	.body-sidebar .standard-sidebar-item.active-sidebar .item-anchor,
+	.desk-mobile-sheet .desk-mobile-sheet-sidebar .standard-sidebar-item.active-sidebar .item-anchor,
+	.desk-mobile-sheet-dock-item.active,
+	.settings-dialog-tab-item.active :is(.settings-dialog-tab-label, .settings-dialog-tab-icon) {
+		--icon-stroke: var(--karat-on-picked, var(--karat-on-plate));
+		color: var(--karat-on-picked, var(--karat-on-plate));
+	}
+
+	.body-sidebar .standard-sidebar-item.active-sidebar .sidebar-item-label {
+		font-weight: 580; /* a hair lighter than the other headings, or "Role Permissions Manager" loses its end */
+	}
+
+	.item-anchor:focus-visible,
+	.settings-dialog-tab-item:focus-visible,
+	.sidebar-user-button:focus-visible {
+		outline: 2px solid var(--karat-focus);
+		outline-offset: -2px;
+	}
+
+	/* a thin guide ties the pages of a group to its name */
+	.indent + .nested-container {
+		border-inline-start-color: var(--karat-side-selected);
+	}
+
+	.desk-mobile-sheet .indent + .nested-container {
+		border-inline-start-color: var(--karat-line-strong);
+	}
+
+	.sidebar-item-suffix .keyboard-shortcut {
+		color: var(--karat-ink-3);
+	}
+
+	.sidebar-edge:hover::after {
+		background: var(--karat-focus);
+	}
+
+	/* ---------- 5.4b Page head ---------- */
+
+	/* one ground with the page below it; no line */
+	.page-head {
+		background: var(--karat-head);
+		border-bottom-color: transparent;
+	}
+
+	.es-breadcrumbs li:not(:last-child) > a,
+	button.es-breadcrumbs__item {
+		color: var(--karat-ink-3);
+	}
+
+	a.es-breadcrumbs__item:hover,
+	button.es-breadcrumbs__item:hover {
+		color: var(--karat-link);
+	}
+
+	.es-breadcrumbs li:last-child .es-breadcrumbs__item {
+		font-size: 18px;
+		font-weight: var(--font-weight-bold);
+		color: var(--karat-ink-strong);
+	}
+
+	/* Desk thins the title of a record on a phone */
+	@media (max-width: 767.98px) {
+		body[data-route^="Form"] .page-title .es-breadcrumbs li:last-child .es-breadcrumbs__item {
+			font-weight: var(--font-weight-semibold);
+		}
+	}
+
+	.es-breadcrumbs__item:focus-visible {
+		outline-offset: -1px;
+	}
+
+	/* the button beside it has the same edge, so the same ink: a muted one looks switched off */
+	.page-head .icon-btn.text-muted {
+		color: var(--karat-ink) !important; /* .text-muted is !important upstream */
+	}
+
+	/* these head a group of labels and must not be quieter than what they head */
+	.print-sidebar-heading {
+		color: var(--karat-ink-strong);
+		font-weight: var(--font-weight-semibold);
+	}
+
+	/* paper is white day and night, so the lines on it take a colour that does not turn either */
+	.print-format-skeleton {
+		--border-color: var(--karat-side-ink);
+	}
+
+	/* the bars that stand for text while the paper loads; Desk's lean to blue */
+	.print-format-skeleton .skeleton-card:is(.dark, .light) {
+		background: var(--karat-side-ink);
+	}
+
+	.print-format-skeleton .skeleton-card.light {
+		opacity: 0.5;
+	}
+
+	/* ---------- 5.5 Sheets ---------- */
+
+	.page-container {
+		background-color: transparent;
+	}
+
+	.page-container > .page-body {
+		background-color: var(--karat-sheet);
+	}
+
+	@media (min-width: 768px) {
+		.page-container:not([data-page-route="desktop"]) > .page-body {
+			min-height: calc(100vh - var(--page-head-height) - 1px);
+		}
+	}
+
+	/* Pages whose sheet is smaller than the page: lists and boards, reports, dashboards, print preview, home. They
+	   go by route: a :has() this high up makes every tick in a long list check all of its rows again. */
+	.page-container:is(
+			[data-page-route^="List/"],
+			[data-page-route="query-report"],
+			[data-page-route="dashboard-view"],
+			[data-page-route="Workspaces"],
+			[data-page-route="print"],
+			[data-page-route="desktop"]
+		)
+		> .page-body {
+		background-color: transparent;
+	}
+
+	/* All other pages are one white sheet, and it runs on under the scrollbar */
+	body:not(
+			[data-route=""],
+			[data-route="desktop"],
+			[data-route^="List"],
+			[data-route^="Form"],
+			[data-route^="Workspaces"],
+			[data-route^="dashboard-view"],
+			[data-route^="query-report"],
+			[data-route^="print"]
+		)
+		.main-section {
+		--karat-rim: var(--karat-sheet);
+		--karat-head: var(--karat-sheet);
+	}
+
+	/* a workspace is cards on the bench, like a dashboard */
+	[data-page-route="Workspaces"] .layout-main-section {
+		background-color: transparent;
+	}
+
+	/* the first row of cards has a margin that would push the sheet down with it */
+	.page-container[data-page-route="dashboard-view"] > .page-body {
+		display: flow-root;
+	}
+
+	/* the icons of the home stand on a sheet of their own */
+	@media (min-width: 768px) {
+		.desktop-container > .icons-container {
+			background: var(--karat-sheet);
+			border-radius: var(--karat-radius-2);
+			box-shadow: 0 0 0 1px var(--karat-line-strong);
+		}
+	}
+
+	.page-form,
+	.report-summary,
+	.print-preview-wrapper,
+	.preview-beta-wrapper,
+	[data-theme="dark"] :is(.print-preview-wrapper, .preview-beta-wrapper),
+	.layout-side-section.print-preview-sidebar {
+		background-color: transparent;
+	}
+
+	.frappe-card {
+		border-radius: var(--karat-radius-2);
+	}
+
+	/* The ring is a shadow: it costs no width, so columns stay where Desk measured them */
+	.layout-main-list .result-container,
+	.layout-main-list .frappe-list > .no-result,
+	.report-view .layout-main-list .frappe-list > .result,
+	.report-wrapper > .datatable {
+		background-color: var(--karat-sheet);
+		border-radius: var(--karat-radius-2);
+		box-shadow: 0 0 0 1px var(--karat-line-strong);
+	}
+
+	/* A calendar has buttons above its sheet. By route again, because this box holds every row of a list; the DocType
+	   "Calendar View" and a folder with such a name are lists. */
+	[data-page-route^="List/"]:is([data-page-route*="/Calendar/"], [data-page-route$="/Calendar"]):not(
+			[data-page-route^="List/File/"]
+		)
+		.layout-main-list
+		.result-container {
+		background-color: transparent;
+		box-shadow: none;
+	}
+
+	.image-view .frappe-list {
+		padding: 0; /* or this sheet alone would stand 5px in from the filters above it */
+	}
+
+	.layout-main-list :is(.list-paging-area, .footnote-area) {
+		border-top-color: transparent;
+	}
+
+	/* A document is a folder on the bench, and its tabs stick out above it (5.8). What is known about it, its comments
+	   and its history lie beside and below it, on the bench. The page of a form is named after its DocType, so it
+	   goes by the route in body: a :has() here would make every tick in a long child table check all of its rows
+	   again. */
+	body[data-route^="Form/"] .page-container > .page-body {
+		background-color: transparent;
+	}
+
+	.layout-side-section {
+		border-color: transparent;
+	}
+
+	@media (min-width: 768px) {
+		body[data-route^="Form/"] .layout-main > .layout-main-section-wrapper {
+			padding: 2px 8px 24px 16px;
+		}
+
+		.std-form-layout > .form-layout > .form-page {
+			border-radius: var(--karat-radius-2);
+		}
+	}
+
+	/* ---------- 5.6 Buttons ---------- */
+
+	.es-button {
+		--bt-solid-bg: var(--karat-accent);
+		--bt-solid-bg-hover: var(--karat-accent-hover);
+		--bt-solid-bg-active: var(--karat-accent-active);
+		--bt-solid-fg: var(--karat-on-accent);
+		--bt-fill-bg: var(--karat-sheet);
+		--bt-fill-bg-hover: var(--karat-sheet-hover);
+		--bt-fill-bg-active: var(--karat-plate);
+		--bt-fg: var(--karat-ink);
+		--bt-border: var(--karat-edge-soft);
+		--bt-border-hover: var(--karat-edge);
+		--bt-outline-bg-active: var(--karat-plate);
+		--bt-disabled-bg: var(--karat-sheet-sunken);
+		--bt-disabled-fg: var(--karat-ink-faint);
+		font-weight: var(--font-weight-medium);
+	}
+
+	/* Height. Desk's `sm` is the size of a button that names none. */
+	.es-button:is(:not([data-size]), [data-size="sm"]) {
+		--es-bt-h: var(--karat-control);
+	}
+
+	.es-button[data-size="md"] {
+		--es-bt-h: var(--karat-control-form);
+	}
+
+	.es-button:is(:not([data-size]), [data-size="sm"], [data-size="md"]):not([data-icon-button="true"]) {
+		padding-inline: 10px;
+	}
+
+	.modal-footer .es-button:is(:not([data-size]), [data-size="sm"]) {
+		--es-bt-h: var(--karat-control-form);
+		padding-inline: 14px;
+	}
+
+	/* some buttons are links, and :enabled does not know links */
+	.es-button:is(:not([data-variant]), [data-variant="subtle"]):is(:enabled, a) {
+		border-color: var(--bt-border);
+	}
+
+	.es-button:is(:not([data-variant]), [data-variant="subtle"]):hover {
+		border-color: var(--bt-border-hover);
+	}
+
+	/* Rust is the only fill. Crimson next to it differs by hue alone, and not at all to some eyes, so what
+	   destroys is drawn instead of filled: a crimson frame of 2px round a crimson word. It fills when touched. The
+	   class is the older way to ask for it, which Desk keeps for apps. */
+	.es-button[data-theme="red"],
+	.es-button.btn-danger {
+		--bt-solid-bg: var(--karat-bad-ground);
+		--bt-solid-bg-hover: var(--karat-danger);
+		--bt-solid-bg-active: var(--karat-danger-active);
+		--bt-solid-fg: var(--karat-bad-ink);
+		--bt-fg: var(--karat-bad-ink);
+		--bt-fill-bg: var(--karat-bad-fill);
+		--bt-disabled-bg: var(--karat-sheet-sunken); /* off is off, whatever the button would have done */
+		--bt-disabled-fg: var(--karat-ink-faint);
+		--bt-disabled-border: var(--karat-line-strong);
+	}
+
+	.es-button[data-theme="red"]:is([data-variant="outline"], :hover) {
+		--bt-border: var(--karat-bad-dot);
+		--bt-border-hover: var(--karat-bad-dot);
+	}
+
+	.es-button[data-variant="solid"]:is([data-theme="red"], .btn-danger):not(:disabled, .disabled) {
+		border-color: var(--karat-bad-dot);
+		box-shadow: inset 0 0 0 1px var(--karat-bad-dot);
+	}
+
+	.es-button[data-variant="solid"]:is([data-theme="red"], .btn-danger):is(:hover, :active):not(:disabled, .disabled) {
+		border-color: transparent;
+		box-shadow: none;
+		color: var(--karat-on-flat);
+	}
+
+	/* The press colour is meant for a moment. A button that stays pressed while its menu is open would sit there
+	   dark brown. */
+	.es-button[data-variant="solid"][aria-haspopup][aria-expanded="true"] {
+		background: var(--bt-solid-bg-hover);
+	}
+
+	/* two pixels of ground between button and ring, or the ring round a rust button is just a thicker button */
+	.es-button:focus-visible,
+	.btn:focus-visible {
+		outline: 2px solid var(--karat-focus);
+		outline-offset: 2px;
+	}
+
+	/* of two buttons that touch, the one with the ring lies on top */
+	.sort-selector-group > .es-button:focus-visible {
+		position: relative;
+		z-index: 1;
+	}
+
+	.btn,
+	.btn-sm,
+	.btn-xs {
+		font-weight: var(--font-weight-medium);
+	}
+
+	.btn:not(.btn-md, .btn-lg, .btn-xs, .icon-btn) {
+		padding: 6px 10px;
+	}
+
+	.btn.icon-btn:not(.btn-md, .btn-lg, .btn-xs) {
+		min-width: var(--btn-height);
+		padding: 8px;
+	}
+
+	.btn:focus {
+		box-shadow: none;
+	}
+
+	.btn.btn-default,
+	.btn.btn-secondary {
+		box-shadow: inset 0 0 0 1px var(--karat-edge-soft);
+	}
+
+	.btn.btn-default:hover,
+	.btn.btn-secondary:hover {
+		background-color: var(--karat-sheet-hover);
+		box-shadow: inset 0 0 0 1px var(--karat-edge);
+	}
+
+	.btn.btn-default:active,
+	.btn.btn-secondary:active {
+		background-color: var(--karat-plate) !important; /* Desk's own press colour is !important */
+	}
+
+	.btn.btn-default:focus-visible {
+		box-shadow: inset 0 0 0 1px var(--karat-edge);
+	}
+
+	.btn.btn-secondary:focus-visible {
+		box-shadow: inset 0 0 0 1px var(--karat-edge) !important; /* Desk's ring is a shadow and !important */
+	}
+
+	.btn.btn-ghost:focus-visible {
+		box-shadow: none !important; /* the outline is the ring, one is enough */
+	}
+
+	.btn.btn-primary {
+		background-color: var(--karat-accent);
+		border-color: transparent;
+		color: var(--karat-on-accent);
+		box-shadow: none;
+	}
+
+	.btn.btn-primary:hover {
+		background-color: var(--karat-accent-hover);
+	}
+
+	.btn.btn-primary:active {
+		background-color: var(--karat-accent-active) !important;
+		color: var(--karat-on-accent) !important;
+	}
+
+	.btn.btn-danger {
+		border-color: transparent;
+		background-color: var(--karat-bad-ground);
+		box-shadow: inset 0 0 0 2px var(--karat-bad-dot);
+		color: var(--karat-bad-ink);
+	}
+
+	.btn.btn-danger:not(:disabled, .disabled):hover {
+		border-color: transparent;
+		background-color: var(--karat-danger);
+		box-shadow: none;
+		color: var(--karat-on-flat);
+	}
+
+	.btn.btn-danger:not(:disabled, .disabled):active {
+		background-color: var(--karat-danger-active) !important; /* Desk's own press colour is !important */
+		color: var(--karat-on-flat) !important;
+	}
+
+	.btn.btn-danger:is(:disabled, .disabled) {
+		background-color: var(--karat-sheet-sunken);
+		box-shadow: none;
+		color: var(--karat-ink-faint);
+	}
+
+	/* its edge is a shadow, which .btn:focus above would take */
+	.btn.btn-outline-primary {
+		color: var(--karat-link);
+		border-color: var(--karat-accent);
+		box-shadow: inset 0 0 0 1px var(--karat-accent);
+	}
+
+	.btn.btn-outline-primary:not(:disabled, .disabled):hover {
+		color: var(--karat-on-accent);
+		background-color: var(--karat-accent);
+		border-color: var(--karat-accent);
+	}
+
+	.btn.btn-outline-primary:not(:disabled, .disabled):active {
+		color: var(--karat-on-accent) !important; /* as above */
+		background-color: var(--karat-accent-active) !important;
+		border-color: var(--karat-accent-active);
+	}
+
+	/* one height for everything in a toolbar row */
+	.group-by-selector .group-by-button,
+	.kanban-v2-filter-section :is(.group-selector .es-button, .settings-button) {
+		height: var(--karat-control);
+		min-height: 0;
+		padding-block: 0;
+	}
+
+	/* its picture and its word are two loose pieces of text, which leaves them off the middle line and touching */
+	.group-by-selector .group-by-button {
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
+	}
+
+	/* Karat Sans makes the two buttons beside the filters 4px wider, which would push a fifth filter to a new line */
+	@media (min-width: 768px) {
+		.page-form .filter-section {
+			margin-inline-start: -4px;
+		}
+	}
+
+	/* Page tools with only an icon need no box until they are touched */
+	.form-sidebar .btn.btn-default.icon-btn {
+		box-shadow: none;
+	}
+
+	.form-sidebar .btn.btn-default.icon-btn:hover,
+	:is(.form-sidebar, .page-head) .es-button[data-variant="ghost"]:hover {
+		background-color: var(--karat-chrome-hover);
+	}
+
+	/* ---------- 5.7 Fields ---------- */
+
+	.form-control,
+	.es-combobox {
+		color: var(--karat-ink-strong);
+	}
+
+	.form-control,
+	.awesomplete .input-with-feedback,
+	.es-combobox {
+		background-color: var(--karat-sheet);
+		box-shadow: var(--karat-field);
+		transition: box-shadow 0.12s ease;
+	}
+
+	.form-control:hover:not(:disabled, [readonly], :focus),
+	.es-combobox:hover:not([data-disabled], :focus-within) {
+		box-shadow: var(--karat-field-hover);
+	}
+
+	.form-control:focus,
+	.form-control.table-multiselect:focus-within,
+	.frappe-control .es-combobox:not(.grid-body *):has(.es-combobox__value:focus),
+	.frappe-control .es-combobox:not(.grid-body *)[data-state="open"],
+	.es-combobox:focus-visible,
+	.es-combobox:has(.es-combobox__value:focus),
+	.es-combobox[data-state="open"] {
+		background-color: var(--karat-sheet);
+		color: var(--karat-ink-strong);
+		outline: none;
+		box-shadow: var(--karat-field-focus);
+	}
+
+	/* In a form and in a dialog a field is as tall as --karat-control-form. The cells of a child table keep Desk's
+	   height: there the row is the field. */
+	.std-form-layout .frappe-control:not(.grid-body *, .form-builder-container *),
+	.data-import-custom-page .frappe-control:not(.grid-body *),
+	.modal-body .frappe-control:not(.grid-body *) {
+		--input-height: var(--karat-control-form);
+		--input-padding: 8px 10px;
+	}
+
+	:is(.std-form-layout, .data-import-custom-page, .modal-body) .frappe-control:not(.grid-body *, .form-builder-container *) .es-combobox {
+		min-height: var(--karat-control-form);
+	}
+
+	:is(.std-form-layout, .data-import-custom-page, .modal-body) .frappe-control:not(.grid-body *) .like-disabled-input {
+		padding: 8px 10px;
+	}
+
+	:is(.grid-body, .form-builder-container) {
+		--input-height: 28px;
+		--btn-height: 28px;
+	}
+
+	/* Karat Sans rides a pixel higher in a select than in the field beside it, and so does the name of an empty one */
+	select.form-control {
+		padding-top: 2px;
+	}
+
+	.frappe-control[data-fieldtype="Select"] .control-input .placeholder.xs,
+	.frappe-control[data-fieldtype="Select"].form-group .placeholder.xs {
+		top: calc((var(--input-height) - 20px) / 2);
+	}
+
+	.frappe-control[data-fieldtype="Select"] :is(.select-icon, .select-icon.xs) {
+		top: calc((var(--input-height) - 22px) / 2);
+	}
+
+	/* the text box inside a combobox is not a second field */
+	.es-combobox .form-control,
+	.es-combobox__input,
+	.table-multiselect :is(.form-control, .input-with-feedback),
+	.table-multiselect :is(.form-control, .input-with-feedback):is(:hover, :focus):not(:disabled) {
+		background-color: transparent;
+		box-shadow: none;
+	}
+
+	.form-control::placeholder,
+	.es-combobox__value::placeholder,
+	.es-combobox__value[data-placeholder],
+	.es-combobox__input::placeholder {
+		color: var(--karat-ink-faint);
+		opacity: 1;
+	}
+
+	/* The text editor is two boxes, tools and text; together they are one field. So is the code editor, whose
+	   border is a Bootstrap utility and !important. */
+	.frappe-control :is(.ql-toolbar, .ql-container).ql-snow {
+		border-color: var(--karat-edge-field);
+	}
+
+	.frappe-control .ace-editor-target.border {
+		border-color: var(--karat-edge-field) !important;
+	}
+
+	.frappe-control .ace-editor-target.ace_focus {
+		border-color: var(--karat-focus) !important;
+		box-shadow: 0 0 0 2px var(--karat-focus-soft);
+	}
+
+	.frappe-control .ql-toolbar.ql-snow {
+		border-bottom-color: var(--karat-line);
+	}
+
+	.control-input:has(> .ql-toolbar + .ql-snow > .ql-editor:focus) {
+		position: relative;
+	}
+
+	.control-input:has(> .ql-toolbar + .ql-snow > .ql-editor:focus)::after {
+		content: "";
+		position: absolute;
+		inset: 0;
+		border-radius: var(--karat-radius-1);
+		box-shadow: var(--karat-field-focus);
+		pointer-events: none;
+	}
+
+	/* a mail is written on the window itself, not in a box in it */
+	.email-composer .email-composer-message-area .ql-container.ql-snow,
+	.email-composer .email-composer-message-area .frappe-control .ql-container.ql-snow .ql-editor {
+		background-color: transparent;
+	}
+
+	/* A filter that is set is a choice, so it takes the rust tint and line: you can see why the list is short */
+	.page-form .form-control:is(input):not(:placeholder-shown, :focus),
+	.page-form .frappe-control:has(> .placeholder[style*="none"]) > select.form-control:not(:focus),
+	.page-form .es-button.filter-button:has(+ .filter-x-button:not(.hidden)),
+	.page-form .filter-button.btn-primary-light {
+		background-color: var(--karat-chrome-selected);
+		box-shadow: inset 0 0 0 1px var(--karat-accent);
+		color: var(--karat-on-selected);
+		font-weight: 500;
+	}
+
+	/* a button has a border already */
+	.page-form .es-button.filter-button:has(+ .filter-x-button:not(.hidden)) {
+		border-color: var(--karat-accent);
+		box-shadow: none;
+	}
+
+	/* a chart always has filters, so there the button is just a button */
+	.widget .filter-button.btn-primary-light {
+		background-color: transparent;
+		box-shadow: none;
+		color: var(--karat-ink-2);
+	}
+
+	.frappe-control[data-fieldtype="Select"].form-group .placeholder.xs {
+		left: auto;
+		inset-inline-start: 8px;
+	}
+
+	.frappe-control[data-fieldtype="Select"].form-group .select-icon.xs {
+		right: auto;
+		inset-inline-end: 10px;
+	}
+
+	/* the form builder brings its own styles, and Desk's mirrored build does not reach those */
+	.form-builder-container .select-input .select-icon {
+		right: auto;
+		inset-inline-end: 10px;
+	}
+
+	[dir="rtl"] .page-form .input-group .form-control:first-child {
+		border-radius: 0 var(--karat-radius-1) var(--karat-radius-1) 0;
+	}
+
+	[dir="rtl"] .page-form .input-group .match-type-dropdown-btn {
+		border-radius: var(--karat-radius-1) 0 0 var(--karat-radius-1);
+	}
+
+	/* Not editable: a grey ground without the line to write on. The inset stays, so values keep one left edge
+	   whether or not they can be changed. */
+	.like-disabled-input,
+	.form-control:disabled,
+	.form-control[readonly],
+	.es-combobox[data-disabled] {
+		background-color: var(--karat-sheet-sunken);
+		box-shadow: none;
+		color: var(--karat-ink);
+	}
+
+	/* Code: the editor's own colours are made for one white page and fail on both of ours */
+	.ace_editor .ace_line .ace_comment {
+		color: var(--karat-ink-faint);
+	}
+
+	.ace_editor .ace_line .ace_string {
+		color: var(--karat-ok-ink);
+	}
+
+	.ace_editor .ace_line :is(.ace_constant.ace_numeric, .ace_constant.ace_language, .ace_parameter) {
+		color: var(--karat-warn-ink);
+	}
+
+	.ace_editor .ace_line :is(.ace_variable, .ace_meta, .ace_attribute-name, .ace_regexp) {
+		color: var(--karat-bad-ink);
+	}
+
+	.ace_editor .ace_line :is(.ace_keyword, .ace_storage) {
+		color: var(--karat-other-ink);
+	}
+
+	.ace_editor .ace_line :is(.ace_entity.ace_name.ace_function, .ace_support, .ace_operator) {
+		color: var(--karat-info-ink);
+	}
+
+	.control-label,
+	.settings-dialog-panel-body .control-label {
+		color: var(--karat-ink-2);
+		font-size: var(--text-sm);
+	}
+
+	.frappe-control .control-label.reqd::after,
+	.reqd-asterisk,
+	.form-builder-container .column .field .control .field-label .reqd-asterisk,
+	.grid-heading-row .grid-static-col .static-area.reqd::after {
+		color: var(--karat-bad-ink);
+	}
+
+	/* Rejected, or left empty. Red and rust are neighbours, so this does not rest on the hue: a rejected field has
+	   a flushed ground, and in front of its name a red plate with an exclamation mark. The field you type in is
+	   white with a glow. The selectors are as long as Desk's own, which would otherwise put a pale pink ring in
+	   place of this one. The form builder shows what a form will look like, and
+	   Desk marks every mandatory editor in it as empty: nobody has done anything wrong there, so it stays out. */
+	.frappe-control:not([data-fieldtype="MultiSelectPills"]):not([data-fieldtype="Table MultiSelect"]).has-error
+		:is(input:not([type="checkbox"], .es-combobox *), select, textarea, .es-combobox) {
+		border: 0;
+		background-color: var(--karat-bad-ground);
+		box-shadow: inset 0 0 0 2px var(--karat-bad-dot);
+	}
+
+	.frappe-control:not([data-fieldtype="MultiSelectPills"]):not([data-fieldtype="Table MultiSelect"]).has-error
+		:is(
+			input:not([type="checkbox"], .es-combobox *):focus,
+			:is(select, textarea):focus,
+			.es-combobox:is(:focus-within, [data-state="open"])
+		) {
+		background-color: var(--karat-sheet);
+		box-shadow: inset 0 0 0 1px var(--karat-bad-dot), 0 0 0 3px var(--karat-bad-soft);
+	}
+
+	/* these three are drawn by a box inside; Desk rings the one outside it as well */
+	.frappe-control:is([data-fieldtype="MultiSelectPills"], [data-fieldtype="Table MultiSelect"]).has-error .control-input {
+		border: 0;
+	}
+
+	.frappe-control.has-error .table-multiselect {
+		background-color: var(--karat-bad-ground);
+		box-shadow: inset 0 0 0 2px var(--karat-bad-dot);
+	}
+
+	/* a cell in a child table that names something that does not exist: Desk only tints it */
+	.grid-body .editable-row input.form-control.invalid:not(:focus) {
+		box-shadow: inset 0 0 0 2px var(--karat-bad-dot);
+	}
+
+	.frappe-control.has-error:not(.form-builder-container *) :is(.ql-toolbar, .ql-container).ql-snow {
+		border-color: var(--karat-bad-dot);
+	}
+
+	.frappe-control.has-error:not(.form-builder-container *) .ace-editor-target.border {
+		border-color: var(--karat-bad-dot) !important;
+	}
+
+	.frappe-control.has-error:not(.form-builder-container *) > .form-group :is(.control-label, .label-area) {
+		color: var(--karat-bad-ink);
+	}
+
+	.frappe-control.has-error:not(.form-builder-container *) > .form-group .control-label::before {
+		content: "!";
+		content: "!" / ""; /* the message says it in words; a screen reader need not read the sign */
+		display: inline-block;
+		width: 14px;
+		height: 14px;
+		margin-inline-end: 6px;
+		border-radius: var(--karat-radius-lamp);
+		background: var(--karat-bad-flat);
+		color: var(--karat-on-flat);
+		font-size: 11px;
+		font-weight: var(--font-weight-bold);
+		line-height: 14px;
+		text-align: center;
+	}
+
+	/* The list under a field leaves the foot of the field free: that line is what says where you type. The option
+	   that Enter would take carries the tick; under a finger or a pointer a grey ground is enough. */
+	.frappe-control .awesomplete > [role="listbox"] {
+		margin-top: 4px;
+	}
+
+	/* floats like a menu, so it has the ground of a menu */
+	.awesomplete > [role="listbox"] {
+		--awesomplete-hover-bg: var(--karat-float-hover);
+		background-color: var(--karat-float);
+	}
+
+	/* the list of people behind an @, which brings the typeface of the text editor */
+	.ql-mention-list-container {
+		border-color: transparent;
+		background-color: var(--karat-float);
+		font-family: var(--font-stack);
+	}
+
+	.ql-mention-list-item {
+		font-size: var(--text-sm);
+		color: var(--karat-ink);
+	}
+
+	.ql-mention-list-item.selected {
+		background-color: var(--karat-float-hover);
+		color: var(--karat-ink-strong);
+	}
+
+	.awesomplete > [role="listbox"] > :is(li, [role="option"])[aria-selected="true"],
+	.ql-mention-list-item.selected {
+		background-image: linear-gradient(var(--karat-tick), var(--karat-tick));
+		background-position: var(--karat-start) 50%;
+		background-size: 3px calc(100% - 12px);
+		background-repeat: no-repeat;
+	}
+
+	/* a menu moves the real focus from item to item */
+	.es-menu__item:focus-visible,
+	.dropdown-item:focus-visible {
+		outline: 2px solid var(--karat-focus);
+		outline-offset: -2px;
+	}
+
+	.datepicker,
+	.datepicker .datepicker--pointer {
+		background: var(--karat-float);
+	}
+
+	/* the arrow lies over the edge of the box, so it has to carry that edge on */
+	.datepicker .datepicker--pointer {
+		border-color: var(--karat-edge-soft);
+	}
+
+	.datepicker .datepicker--day-name {
+		text-transform: none;
+	}
+
+	/* the rail its time slides on */
+	.datepicker .datepicker--time-row {
+		background-image: linear-gradient(var(--karat-edge), var(--karat-edge));
+	}
+
+	.datepicker .datepicker--time-row input[type="range"]::-webkit-slider-thumb {
+		border-color: var(--karat-ink-3);
+		background: var(--karat-sheet);
+	}
+
+	.datepicker .datepicker--time-row input[type="range"]::-moz-range-thumb {
+		border-color: var(--karat-ink-3);
+		background: var(--karat-sheet);
+	}
+
+	.datepicker .datepicker--time-row input[type="range"]:focus::-webkit-slider-thumb {
+		border-color: var(--karat-focus);
+		background: var(--karat-focus);
+	}
+
+	.datepicker .datepicker--time-row input[type="range"]:focus::-moz-range-thumb {
+		border-color: var(--karat-focus);
+		background: var(--karat-focus);
+	}
+
+	/* Desk's yellow is almost white on white, and three stars out of five have to be told from none */
+	.rating .star-click {
+		--star-fill: var(--karat-warn-dot);
+	}
+
+	.rating .star-hover {
+		--star-fill: var(--karat-warn-line);
+	}
+
+	/* in a dialog Desk hangs flag and dialling code below the middle of the field */
+	.modal-body .frappe-control[data-fieldtype="Phone"] .control-input .selected-phone {
+		top: 0;
+	}
+
+	/* without a value this is only a gap, so it gets a ground to be a place */
+	.barcode-wrapper {
+		--control-bg: var(--karat-sheet-sunken);
+	}
+
+	/* where files are dropped */
+	.file-upload-area {
+		--dark-border-color: var(--karat-edge);
+	}
+
+	/* The form builder shows fields that cannot be typed in on grey columns: a hairline keeps the white ones and
+	   the "Add field" button from floating */
+	.form-builder-container .form-main .column .field .form-control[readonly]:not(.preview *),
+	.form-builder-container .form-main .column .add-new-field-btn button {
+		box-shadow: inset 0 0 0 1px var(--karat-edge-soft);
+	}
+
+	.match-type-dropdown-btn {
+		border-inline-start-color: transparent;
+	}
+
+	.input-group .btn.match-type-dropdown-btn {
+		background-color: var(--karat-sheet);
+		box-shadow: var(--karat-field);
+		margin-inline-start: -1px;
+	}
+
+	input[type="checkbox"] {
+		border-color: var(--karat-edge);
+		border-radius: 3px;
+	}
+
+	input[type="checkbox"]:not(:checked, :indeterminate, :disabled) {
+		background-color: var(--karat-sheet);
+	}
+
+	[data-theme="dark"] input[type="checkbox"]:checked:not(:disabled, .disabled-selected) {
+		background-image: var(--karat-check), var(--checkbox-gradient);
+	}
+
+	[data-theme="dark"] input[type="checkbox"]:indeterminate:not(:disabled) {
+		background-image: var(--karat-check-half), var(--checkbox-gradient);
+	}
+
+	input[type="checkbox"]:hover:not(:checked, :indeterminate, :disabled) {
+		border-color: var(--karat-ink-3);
+	}
+
+	input[type="radio"]::before {
+		border-color: var(--karat-edge);
+	}
+
+	input[type="radio"]:focus-visible {
+		outline: 2px solid var(--karat-focus);
+		outline-offset: 2px;
+		border-radius: 50%;
+	}
+
+	/* a mouse click does not need a ring; the tick is the answer */
+	input[type="checkbox"]:focus:not(:focus-visible) {
+		box-shadow: none;
+	}
+
+	/* the thumb of a switch is white; on needs more than a change of colour, and has it: the thumb moves */
+	input:checked + .slider,
+	.switch-control .input-area:has(input:checked) ~ .switch-visual,
+	.switch-control:hover .input-area:has(input:checked) ~ .switch-visual,
+	.email-composer .email-composer-menu-toggle.active .switch-visual {
+		background-color: var(--karat-accent);
+	}
+
+	:is(.switch-control, .email-composer-menu-toggle) .switch-visual,
+	.switch-control:hover .input-area:not(:has(input:checked)) ~ .switch-visual {
+		background-color: var(--karat-edge);
+	}
+
+	:is(.switch-control, .email-composer-menu-toggle) .switch-thumb {
+		background-color: var(--karat-on-accent);
+	}
+
+	.switch-control .input-area:has(input:focus-visible) ~ .switch-visual {
+		box-shadow: 0 0 0 2px var(--karat-sheet), 0 0 0 4px var(--karat-focus);
+	}
+
+	/* ---------- 5.8 Pickers of one among few ---------- */
+
+	.es-tab-buttons:not([data-type]) {
+		background: transparent;
+		gap: 2px;
+	}
+
+	/* In a picker of many records Desk rules the row and the box round it: two lines where one is meant. The
+	   place of the second stays, so the rows keep their height. */
+	.modal .results .list-item-container {
+		border-bottom-color: transparent;
+	}
+
+	/* The head over found records is a head, not one more row: Desk paints it with the hover, or lets it light up
+	   like a row. */
+	.list-item--head,
+	.global-search-list-header {
+		--modal-bg: var(--karat-sheet-sunken);
+		--highlight-color: var(--karat-sheet-sunken);
+	}
+
+	/* the row in it is the head of a list, whose own ground would cover this one */
+	.global-search-list-header .list-row-head {
+		background-color: transparent;
+	}
+
+	/* The kinds of record to search in are pills like the ones below; Desk gives them the colour of the sheet under
+	   the pointer, which is no change at all. */
+	.global-search-doctype-filters {
+		--fg-color: var(--karat-chrome-hover);
+		--subtle-fg: var(--karat-plate);
+	}
+
+	.es-pill {
+		border-radius: var(--karat-radius-1);
+	}
+
+	.es-pill:not([data-variant]):hover {
+		background: var(--karat-chrome-hover);
+		color: var(--karat-ink);
+	}
+
+	.es-pill:not([data-variant])[data-state="active"],
+	.es-pill[data-active-style="subtle"][data-state="active"] {
+		--ink-gray-5: var(--karat-on-plate); /* the count beside a column name */
+		background: var(--karat-plate);
+		color: var(--karat-on-plate);
+		font-weight: var(--font-weight-semibold);
+		box-shadow: none;
+	}
+
+	/* Form tabs are the tabs of a folder in an archive. Each is a slanted plate behind its word. The open one is of
+	   the same paper as the sheet, stands a little higher and covers the edge of the sheet, so the two are one piece;
+	   the others stand behind it. In a dialog or a row the tabs stand on a line across it. */
+	.form-tabs-list {
+		border: 0;
+		border-radius: 0;
+		background: linear-gradient(var(--karat-line-strong), var(--karat-line-strong)) 0 100% / 100% 1px no-repeat
+			var(--karat-float);
+	}
+
+	/* On a page the strip has the ground of the bench and stays in view when the sheet is scrolled, so it also draws
+	   the round corners and the edge of the sheet below it. */
+	.std-form-layout .form-tabs-list {
+		margin: -1px -1px 0;
+		background-color: var(--karat-chrome);
+		background-position: 50% 100%;
+		background-size: calc(100% - 26px) 1px;
+	}
+
+	/* a document with one page keeps the list and hides the tab: an empty strip would cover the top of the sheet */
+	.form-tabs-list:not(:has(.nav-item:not(.hide))) {
+		display: none;
+	}
+
+	.std-form-layout .form-tabs-list::before,
+	.std-form-layout .form-tabs-list::after {
+		content: "";
+		position: absolute;
+		bottom: -12px;
+		left: 0;
+		width: 13px;
+		height: 13px;
+		background: radial-gradient(
+			circle at 100% 100%,
+			transparent 11.75px,
+			var(--karat-line-strong) 12.25px 12.75px,
+			var(--karat-chrome) 13.25px
+		);
+		pointer-events: none;
+	}
+
+	.std-form-layout .form-tabs-list::after {
+		right: 0;
+		left: auto;
+		transform: scaleX(-1);
+	}
+
+	.form-tabs-list .form-tabs {
+		align-items: flex-end;
+		gap: 6px;
+		padding: 4px 22px 0;
+	}
+
+	/* The tabs inside a page or a dialog stand on a line across the sheet, and the open one breaks it. */
+	.es-tabs[data-orientation="horizontal"] > .es-tabs__list {
+		flex-shrink: 0;
+		align-items: flex-end;
+		gap: 6px;
+		padding: 2px 12px 0;
+		border-bottom: 0;
+		background: linear-gradient(var(--karat-line-strong), var(--karat-line-strong)) 0 100% / 100% 1px no-repeat;
+	}
+
+	.form-tabs-list .form-tabs .nav-item .nav-link,
+	.es-tabs[data-orientation="horizontal"] > .es-tabs__list > .es-tabs__tab {
+		position: relative;
+		isolation: isolate;
+		margin: 0;
+		padding: 0 14px;
+		height: 36px;
+		border: 0;
+		border-radius: 0;
+		background-color: transparent;
+		color: var(--karat-ink-3);
+		font-weight: 500;
+	}
+
+	.form-tabs-list .form-tabs .nav-item .nav-link::before,
+	.es-tabs[data-orientation="horizontal"] > .es-tabs__list > .es-tabs__tab::before {
+		content: "";
+		position: absolute;
+		inset: 4px 0 1px;
+		z-index: -1;
+		border: 1px solid var(--karat-tab-line);
+		border-bottom: 0;
+		border-radius: 9px 9px 0 0;
+		background: var(--karat-tab);
+		transform: perspective(48px) rotateX(9deg);
+		transform-origin: 50% 100%;
+	}
+
+	.form-tabs-list .form-tabs .nav-item .nav-link:hover,
+	.es-tabs[data-orientation="horizontal"] > .es-tabs__list > .es-tabs__tab:hover {
+		color: var(--karat-ink-strong);
+	}
+
+	.form-tabs-list .form-tabs .nav-item .nav-link.active,
+	.es-tabs[data-orientation="horizontal"] > .es-tabs__list > .es-tabs__tab[data-state="active"] {
+		z-index: 1;
+		border-bottom: 0;
+		padding-bottom: 0;
+		color: var(--karat-ink-strong);
+		font-weight: var(--font-weight-semibold);
+	}
+
+	.form-tabs-list .form-tabs .nav-item .nav-link.active::before,
+	.es-tabs[data-orientation="horizontal"] > .es-tabs__list > .es-tabs__tab[data-state="active"]::before {
+		inset: 0;
+		border-color: var(--karat-line-strong);
+		background: var(--karat-sheet);
+	}
+
+	.form-tabs-list .form-tabs .nav-item .nav-link:focus-visible,
+	.es-tabs[data-orientation="horizontal"] > .es-tabs__list > .es-tabs__tab:focus-visible {
+		outline: 2px solid var(--karat-focus);
+		outline-offset: -7px;
+		border-radius: 13px; /* the ring lies 7px inside, so 6px are left of it */
+	}
+
+	.es-tabs[data-orientation="horizontal"] > .es-tabs__list > .es-tabs__tab:disabled {
+		color: var(--karat-ink-faint);
+	}
+
+	/* the bar that slides along under the open tab has nothing left to say, except beside a column of tabs */
+	.es-tabs[data-orientation="horizontal"] > .es-tabs__list > .es-tabs__indicator {
+		display: none;
+	}
+
+	.es-tabs__indicator {
+		background: var(--karat-accent);
+	}
+
+	.es-tabs__tab[data-state="active"] {
+		font-weight: var(--font-weight-semibold);
+	}
+
+	/* ---------- 5.9 List ----------
+	   The box round a row carries the ground, and what lies on it inherits that, so the sticky cell at the end can
+	   never disagree with the row. Not through a variable: when one changes, the browser works out every element of
+	   the row again, and "select all" in a list of 500 rows is felt. */
+
+	.list-row-container {
+		border-radius: 0;
+		padding-inline: 0;
+	}
+
+	.frappe-list .result .list-row-container {
+		background-color: var(--karat-sheet);
+	}
+
+	.frappe-list .result .list-row-container :is(.list-row, .list-row-head, .level-right) {
+		background-color: inherit;
+	}
+
+	.list-row-container .list-row {
+		padding-inline: var(--padding-sm);
+	}
+
+	.frappe-list .result .list-row-container:has(.list-row-checkbox:checked) {
+		background-color: var(--karat-selected);
+	}
+
+	.frappe-list .result .list-row-container:active {
+		background-color: var(--karat-sheet-hover);
+	}
+
+	@media (hover: hover) {
+		.frappe-list .result .list-row-container:hover {
+			background-color: var(--karat-sheet-hover);
+		}
+
+		.frappe-list .result .list-row-container:has(.list-row-checkbox:checked):hover {
+			background-color: var(--karat-selected-hover);
+		}
+	}
+
+	/* the tick again: these are the rows an action will reach */
+	.list-row-container:has(.list-row-checkbox:checked) .list-row {
+		border-bottom-color: var(--karat-selected-line);
+		background-image: linear-gradient(var(--karat-tick), var(--karat-tick));
+		background-position: var(--karat-start) 50%;
+		background-size: 3px 20px;
+		background-repeat: no-repeat;
+	}
+
+	/* the lighter greys would fade on the tint */
+	.list-row-container:has(.list-row-checkbox:checked)
+		:is(.modified, .comment-count, .list-row-activity, .mx-2, .text-muted, .text-extra-muted) {
+		color: var(--karat-ink-2) !important; /* .text-muted is !important upstream */
+	}
+
+	/* Row or its link, both open the record. Drawn on top, because the sticky end of the row would cover an outline
+	   and the column cuts off the one around the link. */
+	.list-row-container:is(:focus-visible, :has(.list-subject a:focus-visible)) {
+		position: relative;
+		outline: 0;
+	}
+
+	.list-row .list-subject a:focus-visible {
+		outline: 0;
+	}
+
+	.list-row-container:is(:focus-visible, :has(.list-subject a:focus-visible))::after {
+		content: "";
+		position: absolute;
+		inset: 0;
+		box-shadow: inset 0 0 0 2px var(--karat-focus);
+		pointer-events: none;
+	}
+
+	.list-row .level-right {
+		border-inline-start-color: transparent;
+	}
+
+	.list-row:not(.list-row-head):hover .level-right {
+		box-shadow: none;
+	}
+
+	/* The head: sunken paper, normal small words, one line under it. Darker while rows are picked. */
+	.frappe-list .result .list-row-container:has(> .list-row-head) {
+		background-color: var(--karat-sheet-sunken);
+	}
+
+	.frappe-list .result .list-row-container:has(> .list-row-head .list-check-all:is(:checked, :indeterminate)) {
+		background-color: var(--karat-selected-head);
+	}
+
+	.list-row-head {
+		border-radius: 0;
+		border-bottom: 1px solid transparent;
+		font-size: var(--text-sm);
+		font-weight: var(--font-weight-medium);
+	}
+
+	.list-row-head .list-count,
+	.list-row-head .list-count span {
+		color: var(--karat-ink-2) !important; /* the head is .text-muted, which is !important upstream */
+	}
+
+	/* This half of the head is only shown while rows are picked, and the count and the heart come after it, so they
+	   need no :has() to know. */
+	.list-row-head .checkbox-actions :is(.list-header-meta, span),
+	.list-row-head .checkbox-actions[style*="block"] ~ .level-right :is(.list-count, .list-count span, .list-liked-by-me) {
+		color: var(--karat-ink-strong) !important;
+	}
+
+	.list-row-head .list-subject {
+		font-weight: inherit;
+	}
+
+	.list-row-container:has(> .list-row-head)::after {
+		content: "";
+		position: absolute;
+		inset: auto 0 0;
+		z-index: 2;
+		height: 1px;
+		background: var(--karat-ledger);
+		pointer-events: none;
+	}
+
+	.list-col-resize-handle::before {
+		opacity: 0;
+	}
+
+	.list-row-head:hover .list-col-resize-handle::before {
+		opacity: 0.4;
+	}
+
+	.list-row-col a {
+		color: var(--karat-ink-2);
+	}
+
+	/* The name of the record is what the eye looks for: ink, and the heaviest thing in the row. Rust comes with the
+	   pointer, together with the line that says it opens. */
+	.list-row .list-subject a,
+	.list-row .list-subject.bold,
+	.list-row .list-subject .bold {
+		color: var(--karat-ink-strong);
+		font-weight: var(--font-weight-semibold);
+	}
+
+	.list-row .list-subject a:hover {
+		color: var(--karat-link);
+		text-decoration: underline;
+		text-underline-offset: 3px;
+	}
+
+	/* Quieter than a status, and as tall as a label beside a form. A flex box cannot end its text in an ellipsis, and
+	   the column is narrow. */
+	.list-row .tag-pill.ellipsis {
+		display: inline-block;
+		padding: 0 5px;
+		line-height: 20px;
+		box-shadow: inset 0 0 0 1px var(--karat-line-strong);
+	}
+
+	/* phone rows keep the height the list measures */
+	@media (max-width: 575.98px) {
+		.list-row .mobile-layout-line {
+			min-height: 23.7px;
+		}
+	}
+
+	/* ---------- 5.10 Form ---------- */
+
+	.std-form-layout > .form-layout > .form-page {
+		display: flow-root; /* or the strip of tabs would pull the sheet up instead of covering its edge */
+		background-color: var(--karat-sheet);
+		box-shadow: var(--karat-shadow-sheet);
+	}
+
+	.std-form-layout .form-tab-content {
+		margin-top: 0;
+		padding-block: 10px 12px;
+	}
+
+	/* the import wizard paints two greys of its own between the bench and its sheet */
+	.data-import-custom-page:is(.layout-main-section),
+	.data-import-custom-page :is(.layout-main-section-wrapper, .data-import-custom-wrapper) {
+		background: transparent;
+	}
+
+	/* what was said and done stands on the bench under the folder, and its heading stays in view there */
+	.form-footer .new-timeline {
+		--bg-color: var(--karat-chrome);
+	}
+
+	.std-form-layout .form-page > .form-tab-content > .tab-pane > :last-child,
+	.std-form-layout .form-page > .form-section:last-child {
+		border-bottom-color: transparent;
+	}
+
+	.form-message-container {
+		margin-bottom: 10px;
+		overflow: hidden;
+		border-radius: var(--karat-radius-1);
+	}
+
+	.form-section .section-head,
+	.form-dashboard-section .section-head,
+	.comment-box .comment-input-header .comment-title,
+	.new-timeline .activity-title h4 {
+		color: var(--karat-ink-strong);
+		font-size: 15px;
+		font-weight: var(--font-weight-semibold);
+	}
+
+	.form-message.border-bottom {
+		padding-inline-start: 30px;
+	}
+
+	.form-message a:not(.close-message) {
+		color: inherit;
+		text-decoration: underline;
+		text-underline-offset: 3px;
+	}
+
+	/* Desk's blue message only informs, and it runs across the whole sheet: a grey band, not a blue one */
+	.form-message.blue,
+	[data-theme="dark"] .form-message.blue {
+		background: var(--karat-chrome-hover);
+		border-color: transparent;
+		color: var(--karat-ink);
+	}
+
+	.form-message.green,
+	[data-theme="dark"] .form-message.green {
+		background: var(--karat-ok-fill);
+		border-color: transparent;
+		color: var(--karat-ok-ink);
+	}
+
+	.form-message:is(.yellow, .orange),
+	[data-theme="dark"] .form-message:is(.yellow, .orange) {
+		background: var(--karat-warn-fill);
+		border-color: transparent;
+		color: var(--karat-warn-ink);
+	}
+
+	.form-message.red,
+	[data-theme="dark"] .form-message.red {
+		background: var(--karat-bad-fill);
+		border-color: transparent;
+		color: var(--karat-bad-ink);
+	}
+
+	.widget.links-widget-box .link-item:focus-visible {
+		outline: 2px solid var(--karat-focus);
+	}
+
+	.widget.shortcut-widget-box:focus-visible {
+		box-shadow: 0 0 0 2px var(--karat-focus); /* the workspace switches outlines off */
+	}
+
+	.comment-box .comment-input-container .frappe-control .ql-editor {
+		border-color: var(--karat-edge-field);
+	}
+
+	.comment-box .comment-input-container .frappe-control .ql-editor:focus {
+		border-color: var(--karat-focus);
+		box-shadow: 0 0 0 2px var(--karat-focus-soft);
+	}
+
+	/* Comments and history start on the same left edge as the fields above them. Once the footer hits its
+	   870px cap it is centred and already lines up, so the extra 15px goes away. */
+	@media (min-width: 768px) {
+		.form-footer .after-save {
+			padding-inline: clamp(0px, 870px - 100%, 15px);
+		}
+	}
+
+	.form-sidebar .sidebar-section.border-bottom,
+	.form-sidebar .border-bottom {
+		border-bottom-color: var(--karat-line-strong) !important; /* Bootstrap utility */
+	}
+
+	.form-sidebar .sidebar-section .form-sidebar-items,
+	.form-sidebar .sidebar-section .form-sidebar-items a {
+		color: var(--karat-ink-2);
+	}
+
+	.form-sidebar .form-title-text {
+		color: var(--karat-ink-strong);
+	}
+
+	.form-links .document-link {
+		background-color: var(--karat-sheet);
+		border-color: var(--karat-line-strong);
+	}
+
+	/* the paper in the Print Format Builder keeps the type it prints with */
+	.print-format-main {
+		--font-stack: "InterVariable", "Inter", system-ui, "Segoe UI", "Helvetica Neue", sans-serif;
+		color: var(--text-color);
+		font-family: var(--font-stack);
+	}
+
+	/* ---------- 5.11 Child table ---------- */
+
+	.form-grid {
+		border-color: var(--karat-line-strong);
+		background-color: var(--karat-sheet);
+	}
+
+	.grid-heading-row {
+		position: relative;
+		color: var(--karat-ink-3);
+		font-weight: var(--font-weight-medium);
+	}
+
+	/* laid over the head row's own border, so the rule costs no height */
+	.grid-heading-row::after {
+		content: "";
+		position: absolute;
+		inset: auto 0 -1px;
+		z-index: 3;
+		height: 1px;
+		background: var(--karat-ledger);
+		pointer-events: none;
+	}
+
+	.grid-heading-row .grid-row,
+	.grid-heading-row :is(.grid-static-col, .row-check, .row-index, .col) {
+		background-color: var(--karat-sheet-sunken);
+	}
+
+	.grid-row > .row .col:last-child {
+		border-inline-end-color: transparent;
+	}
+
+	.grid-body .data-row {
+		color: var(--karat-ink);
+	}
+
+	/* On a phone the table slides under its last column. A shade beside it says so, or 2,500 reads as 2,5. */
+	@media (max-width: 767.98px) {
+		.form-grid .grid-row > .row .col:last-child:not(.grid-data-last)::before {
+			content: "";
+			position: absolute;
+			inset-block: 0;
+			inset-inline-end: 100%;
+			width: 12px;
+			border-inline-end: 1px solid var(--karat-line-strong);
+			background: linear-gradient(calc(var(--karat-to-end) + 180deg), var(--karat-shade), transparent);
+			pointer-events: none;
+		}
+	}
+
+	.grid-body .btn-open-row {
+		--icon-stroke: var(--karat-ink-3);
+		color: var(--karat-ink-3);
+	}
+
+	.grid-body .grid-row:is(:hover, :focus-within) .btn-open-row {
+		--icon-stroke: var(--karat-link);
+		color: var(--karat-link);
+	}
+
+	.grid-body
+		.grid-row:not(.grid-row-open)
+		.data-row:not(.editable-row):hover
+		:is(.grid-static-col, .row-check, .row-index, .col:last-child) {
+		background-color: var(--karat-sheet-hover);
+	}
+
+	/* Picked. The row says so in one variable and its cells lay that colour over their own: with :has() in the
+	   selector of the cells, every tick made the browser check the cells of all rows. */
+	.grid-body .grid-row:not(.grid-row-open):has(.grid-row-check:checked) {
+		--karat-row-picked: var(--karat-selected);
+	}
+
+	.grid-body .grid-row:not(.grid-row-open):has(.grid-row-check:checked):hover {
+		--karat-row-picked: var(--karat-selected-hover);
+	}
+
+	.grid-body .data-row :is(.grid-static-col, .row-check, .row-index, .col:last-child) {
+		background-image: linear-gradient(var(--karat-row-picked, transparent), var(--karat-row-picked, transparent));
+	}
+
+	/* The row you are typing in: its number lights up */
+	.grid-body .grid-row:not(.grid-row-open) .editable-row :is(.row-index, .row-check) {
+		background-color: var(--karat-selected);
+		color: var(--karat-on-selected);
+	}
+
+	.grid-body .editable-row :is(.form-control, .es-combobox) {
+		box-shadow: inset 1px 0 0 var(--karat-line), inset -1px 0 0 var(--karat-line);
+	}
+
+	.grid-body .editable-row .form-control:focus,
+	.grid-body .editable-row .es-combobox:is(:focus-visible, :focus-within, [data-state="open"]) {
+		box-shadow: inset 0 0 0 2px var(--karat-focus);
+	}
+
+	.grid-static-col:focus-visible {
+		border: 0 !important; /* Desk's ring is !important */
+		box-shadow: inset 0 0 0 2px var(--karat-focus);
+	}
+
+	/* The buttons under a table stand on whatever the table stands on. Desk gives them the ground of a sheet, which is
+	   a dark patch in a dialog at night. */
+	.grid-footer,
+	.grid-custom-buttons,
+	.grid-pagination .page-number {
+		background-color: transparent;
+	}
+
+	/* A row opened up is a dialog that happens to stand in the table, and looks like the others */
+	.grid-row-open .form-in-grid {
+		padding: 0;
+		border-radius: var(--karat-radius-2);
+		background: var(--karat-float);
+		box-shadow: var(--karat-shadow-3);
+	}
+
+	.grid-row-open .form-in-grid .grid-form-heading {
+		padding-inline: 30px;
+		box-shadow: inset 0 -1px 0 var(--karat-line-strong);
+		color: var(--karat-ink-strong);
+		font-size: var(--text-lg);
+		font-weight: var(--font-weight-bold);
+	}
+
+	.grid-row-open .form-in-grid .grid-form-body {
+		padding: 0 15px 12px;
+	}
+
+	/* Desk dims the page to 80% ink behind an open row; the same veil as a dialog is enough */
+	#freeze.grid-form {
+		background-color: var(--karat-veil);
+	}
+
+	#freeze.grid-form.in {
+		opacity: 1;
+	}
+
+	/* A plain table. Desk's own head is the ground of a field, which is a plate there and plain white here. The paper
+	   of the Print Format Builder is left alone. */
+	.table thead:not(.print-format-main *) {
+		background-color: var(--karat-sheet-sunken);
+	}
+
+	/* painted, not a border: the row keeps its height */
+	.table-borderless thead:not(.print-format-main *) {
+		background-image: linear-gradient(var(--karat-ledger), var(--karat-ledger));
+		background-position: 0 100%;
+		background-size: 100% 1px;
+		background-repeat: no-repeat;
+	}
+
+	/* ---------- 5.12 Report ---------- */
+
+	.datatable {
+		--dt-primary-color: var(--karat-focus);
+		--dt-border-color: var(--karat-line);
+		--dt-header-cell-bg: var(--karat-sheet-sunken);
+		--dt-cell-bg: var(--karat-sheet);
+		--dt-light-bg: var(--karat-sheet-hover);
+		--dt-light-yellow: var(--karat-selected);
+		--dt-selection-highlight-color: var(--karat-selected);
+		--dt-text-color: var(--karat-ink);
+		--dt-border-radius: 0;
+	}
+
+	.datatable .dt-header {
+		position: relative;
+	}
+
+	/* The head is as wide as the window and slides away with the columns, so the rule has to run on past its end.
+	   The outset of a border image is only paint: it gives the table nothing more to scroll. */
+	.datatable .dt-header::after {
+		content: "";
+		position: absolute;
+		inset: auto 0 0;
+		z-index: 5;
+		height: 1px;
+		border-image: linear-gradient(var(--karat-ledger), var(--karat-ledger)) fill 0 / 0 / 0 9999px;
+		pointer-events: none;
+	}
+
+	.datatable .dt-header .dt-row-header,
+	.datatable .dt-header .dt-cell--header .dt-cell__content {
+		background-color: var(--karat-sheet-sunken);
+		color: var(--karat-ink-3);
+		font-size: var(--text-sm);
+		font-weight: var(--font-weight-medium);
+	}
+
+	.datatable .dt-row-filter .dt-filter.dt-input {
+		border-radius: var(--karat-radius-lamp);
+		box-shadow: var(--karat-field);
+	}
+
+	.datatable .dt-row-filter .dt-filter.dt-input:focus {
+		box-shadow: var(--karat-field-focus-inside);
+	}
+
+	/* no filter on the checkbox and number columns, so no box that promises one */
+	.datatable .dt-row-filter .dt-filter.dt-input:disabled {
+		background-color: transparent;
+		box-shadow: none;
+	}
+
+	/* row numbers sit on the same line as the row */
+	.datatable .dt-cell__content--col-0:not(:has(input)) {
+		padding-block: 5px;
+	}
+
+	/* A column of links would be a column of rust. Here they are ink on a thin grey line until you point at one. */
+	.datatable .dt-cell__content a {
+		color: var(--karat-ink-strong);
+		text-decoration: underline;
+		text-decoration-color: var(--karat-ledger);
+		text-underline-offset: 3px;
+	}
+
+	.datatable .dt-cell__content a:hover {
+		color: var(--karat-link);
+		text-decoration-color: currentColor;
+	}
+
+	.datatable .dt-scrollable .dt-row:hover .dt-cell {
+		background-color: var(--karat-sheet-hover);
+	}
+
+	.datatable .dt-scrollable .dt-row--highlight:hover .dt-cell {
+		background-color: var(--karat-selected-hover);
+	}
+
+	.datatable .dt-cell--focus .dt-cell__content,
+	.datatable .dt-cell__edit {
+		border-color: var(--karat-focus);
+	}
+
+	/* the total closes the ledger */
+	.datatable .dt-row-totalRow .dt-cell__content {
+		color: var(--karat-ink-strong);
+		font-weight: var(--font-weight-semibold);
+	}
+
+	/* Long text ends in an ellipsis. Left to wrap, it would lose its last words without a trace. */
+	.datatable .dt-cell__content > .ql-editor.read-mode {
+		line-height: inherit;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+
+	.datatable .dt-toast__message {
+		background-color: var(--karat-rail);
+		color: var(--karat-rail-ink-strong);
+		border-radius: var(--karat-radius-2);
+		box-shadow: var(--karat-shadow-2);
+	}
+
+	/* The figures and the chart above a report's table lie on sheets too, as wide as the table. Desk leaves both
+	   boxes in place when there is nothing in them. */
+	.layout-main-list > :is(.report-summary, .chart-wrapper):not(:empty) {
+		margin: 16px 15px;
+		border-color: transparent;
+		border-radius: var(--karat-radius-2);
+		background-color: var(--karat-sheet);
+		box-shadow: 0 0 0 1px var(--karat-line-strong);
+	}
+
+	/* Desk's middle steps are too dark for a figure at night */
+	.report-summary .summary-value.green {
+		color: var(--karat-ok-ink);
+	}
+
+	.report-summary .summary-value.red {
+		color: var(--karat-bad-ink);
+	}
+
+	.report-summary .summary-value.blue {
+		color: var(--karat-info-ink);
+	}
+
+	/* ---------- 5.13 Board ---------- */
+
+	.kn-column.bg-surface-gray-1,
+	[data-theme="dark"] .kn-column {
+		background: transparent;
+		border: 0;
+	}
+
+	/* The same line as under a table head, as wide as the cards below it */
+	.kn-column-header {
+		background: linear-gradient(var(--karat-ledger), var(--karat-ledger)) 50% 100% / calc(100% - 24px) 1px no-repeat;
+	}
+
+	.kn-column-title {
+		color: var(--karat-ink-strong);
+		font-weight: var(--font-weight-semibold);
+	}
+
+	/* 3px + the 12px inside each column: the first card stands under the first filter.
+	   Cards run off the foot of the page instead of stopping at a line. */
+	.kanban-v2-container {
+		padding: 0 3px !important; /* utility classes on the element are !important */
+	}
+
+	.kn-board,
+	.kn-column {
+		padding-bottom: 0 !important;
+	}
+
+	/* empty columns still need a place to drop on */
+	.kn-column:not(:has(.kn-card)) .kn-column-body {
+		margin-inline: 12px;
+		border: 1px dashed var(--karat-edge);
+		border-radius: var(--karat-radius-2);
+	}
+
+	.kn-card {
+		background: var(--karat-sheet);
+	}
+
+	.kn-card.kn-selected {
+		background: var(--karat-selected);
+		border-color: var(--karat-focus) !important;
+		box-shadow: none;
+	}
+
+	.kn-drop-slot {
+		border-color: var(--karat-focus);
+		background: var(--karat-selected);
+	}
+
+	/* a record without a picture is still a tile, not two letters adrift on the sheet */
+	.image-view .image-view-container .image-view-body.no-image {
+		background-color: var(--karat-sheet-sunken);
+	}
+
+	/* two greys that Desk forgets to turn round in the dark */
+	.image-view .image-view-container :is(.image-view-info, .placeholder-text) {
+		color: var(--karat-ink-3);
+	}
+
+	/* ---------- 5.14 Calendar and Gantt ---------- */
+
+	.fc.fc {
+		--fc-border-color: var(--karat-line);
+		--fc-page-bg-color: var(--karat-sheet);
+		--fc-highlight-color: var(--karat-selected);
+		--fc-today-bg-color: var(--karat-selected);
+	}
+
+	.fc.fc .fc-view-harness {
+		overflow: hidden;
+		background-color: var(--karat-sheet);
+		border-radius: var(--karat-radius-2);
+	}
+
+	/* the grid has square edges of its own; the ring lies over them and rounds the corners */
+	.fc.fc .fc-view-harness::after {
+		content: "";
+		position: absolute;
+		inset: 0;
+		z-index: 6;
+		border-radius: inherit;
+		box-shadow: inset 0 0 0 1px var(--karat-line-strong);
+		pointer-events: none;
+	}
+
+	/* In week and day view events lie on top of today, so its column takes only a breath of the tint */
+	.fc-theme-standard .fc-timegrid td.fc-day-today {
+		background-color: var(--karat-today-lane);
+	}
+
+	.fc-theme-standard .fc-timegrid-divider {
+		background: var(--karat-line-strong);
+	}
+
+	.fc-theme-standard th.fc-day-today {
+		background-color: var(--karat-selected);
+	}
+
+	/* Indonesian wall calendars print Sunday in red. Today is a place in time, so it takes the tint. */
+	.fc-theme-standard td.fc-day-sun {
+		background: transparent;
+	}
+
+	.fc-theme-standard .fc-day-sun:not(.fc-day-other) :is(.fc-col-header-cell-cushion, .fc-daygrid-day-number) {
+		color: var(--karat-bad-ink);
+	}
+
+	.fc-theme-standard .fc-day-today .fc-daygrid-day-number {
+		width: auto;
+		height: auto;
+		padding: 4px;
+		background-color: transparent;
+		font-weight: var(--font-weight-bold);
+	}
+
+	.fc-theme-standard .fc-day-today:not(.fc-day-sun) .fc-daygrid-day-number {
+		color: var(--karat-on-selected);
+	}
+
+	/* An event nobody gave a colour. Desk makes it blue, which here would look like a choice, so it is a graphite
+	   plate. A picked colour also sets the border, and that is how to tell them apart: blue stays blue. */
+	.fc-event:not([style*="border-color"]) {
+		--surface-blue-1: var(--karat-plate);
+		--ink-blue-7: var(--karat-on-plate);
+	}
+
+	/* three of the picked colours are under 4.5:1 as text on their own tint; one step on they are not */
+	.fc-event {
+		--ink-orange-7: var(--ink-orange-8);
+		--ink-pink-7: var(--ink-pink-8);
+		--ink-teal-7: var(--ink-teal-8);
+	}
+
+	/* What is over gets a paler ground, but the same ink: still readable. Made paler, graphite is the sheet itself
+	   and red is today's lane, so a line says where such an event starts and ends. */
+	.fc-event.fc-event-past {
+		opacity: 1;
+		box-shadow:
+			inset 0 0 0 1px var(--karat-edge-soft),
+			inset 0 0 0 9999px var(--karat-faded);
+	}
+
+	/* where events overlap, a line of sheet keeps them apart; the rule above would take it away */
+	.fc-timegrid-event.fc-event-past {
+		box-shadow:
+			0 0 0 1px var(--karat-sheet),
+			inset 0 0 0 1px var(--karat-edge-soft),
+			inset 0 0 0 9999px var(--karat-faded);
+	}
+
+	.fc-event .fc-event-time {
+		font-weight: 500;
+	}
+
+	/* The Gantt library is drawn for a white page only. Its stylesheet comes in after this one. A bar without a
+	   colour of its own is the same plate as in the calendar. */
+	.gantt-container {
+		--g-arrow-color: var(--karat-ink-3);
+		--g-bar-color: var(--karat-plate);
+		--g-tick-color: var(--karat-line);
+		--g-tick-color-thick: var(--karat-line-strong);
+		--g-actions-background: var(--karat-sheet-hover);
+		--g-border-color: var(--karat-line);
+		--g-text-muted: var(--karat-ink-3);
+		--g-text-light: var(--karat-on-accent);
+		--g-text-dark: var(--karat-ink);
+		--g-progress-color: var(--karat-ledger);
+		--g-handle-color: var(--karat-accent);
+		--g-header-background: var(--karat-sheet-sunken);
+		--g-row-color: var(--karat-sheet);
+		--g-row-border-color: var(--karat-edge);
+		--g-today-highlight: var(--karat-accent);
+		--g-weekend-highlight-color: var(--karat-sheet-sunken);
+	}
+
+	.frappe-list .gantt-container .grid-header {
+		border-bottom: 1px solid var(--karat-ledger);
+	}
+
+	.frappe-list .gantt-container .current-upper {
+		background: none;
+	}
+
+	.frappe-list .gantt-container .side-header * {
+		border-radius: var(--karat-radius-1);
+	}
+
+	.frappe-list .gantt-container .bar-label {
+		font-family: inherit;
+	}
+
+	/* a tooltip like the others */
+	.frappe-list .gantt-container .popup-wrapper {
+		--g-text-dark: var(--karat-rail-ink-strong);
+		--g-text-muted: var(--karat-rail-ink);
+		background: var(--karat-rail);
+		box-shadow: var(--karat-shadow-2);
+	}
+
+	/* ---------- 5.14a Classic charts (their colours are in 4c) ---------- */
+
+	.chart-container {
+		--charts-legend-value: var(--charts-legend-label); /* Desk's night leaves this one near black */
+		font-family: var(--font-stack);
+	}
+
+	/* ---------- 5.14b A workspace while it is edited ---------- */
+
+	/* A grey ground would be lighter than the bench by day and lighter than the cards at night. The dashes say the
+	   same, as they do on a spacer: this is the part you can move about. */
+	[data-page-route="Workspaces"] .layout-main .layout-main-section.edit-mode {
+		background-color: transparent !important;
+		outline: 1px dashed var(--karat-edge-field);
+		outline-offset: -1px;
+	}
+
+	/* a shortcut that is being edited loses the class that gives it an edge */
+	.widget.shortcut.edit-mode {
+		box-shadow: inset 0 0 0 1px var(--karat-line-strong);
+	}
+
+	/* the name of a group stands over its links, not 10px further in */
+	[data-page-route="Workspaces"]
+		.codex-editor
+		.codex-editor__redactor
+		.ce-block
+		.ce-block__content
+		.widget.links-widget-box.edit-mode
+		> .widget-head {
+		padding-inline: 0;
+	}
+
+	/* ---------- 5.15 Cards ---------- */
+
+	.widget.number-widget-box,
+	[data-page-route="Workspaces"] .widget.number-widget-box,
+	.widget.dashboard-widget-box,
+	.widget.shortcut-widget-box {
+		border-color: var(--karat-line-strong);
+		border-radius: var(--karat-radius-2);
+	}
+
+	.widget:is(.links-widget-box, .quick-list-widget-box, .onboarding-widget-box) {
+		border-radius: var(--karat-radius-2);
+		background-color: var(--karat-sheet);
+		box-shadow: inset 0 0 0 1px var(--karat-line-strong);
+	}
+
+	.widget.links-widget-box {
+		padding: 12px 16px;
+	}
+
+	/* headings, text and gaps lie on the bench itself */
+	.widget:is(.header, .paragraph, .spacer):not(.edit-mode) {
+		background-color: transparent;
+	}
+
+	.widget.shortcut-widget-box .widget-head {
+		min-height: 20px;
+	}
+
+	.widget.shortcut-widget-box:hover {
+		border-color: var(--karat-accent);
+	}
+
+	/* A group of links is a small table: its name is the head, with the same line under it */
+	.widget.links-widget-box > .widget-head {
+		margin-bottom: 2px;
+		padding-bottom: 6px;
+		border-bottom: 1px solid var(--karat-ledger);
+		flex-shrink: 999;
+	}
+
+	/* While a workspace is edited Desk stretches the head; let the list take that room, so the rules stay level */
+	.widget.links-widget-box.edit-mode > .widget-body {
+		flex-basis: 100%;
+	}
+
+	.widget.links-widget-box .link-item:hover {
+		color: var(--karat-link);
+	}
+
+	.widget .card-description-btn,
+	.widget .card-description-btn .icon {
+		--icon-stroke: var(--karat-ink-faint);
+		color: var(--karat-ink-faint);
+		stroke: var(--karat-ink-faint);
+	}
+
+	/* ---------- 5.16 Things that float ---------- */
+
+	.modal .modal-content {
+		border: 0;
+		border-radius: var(--karat-radius-2);
+		background: var(--karat-float);
+		box-shadow: var(--karat-shadow-3);
+	}
+
+	/* Search and settings have no head */
+	.settings-dialog-wrapper .modal-content.modal-content,
+	.modal .modal-content:has(> .modal-header[style*="none"]) {
+		--awesomplete-hover-bg: var(--karat-float-hover);
+	}
+
+	.settings-dialog-wrapper.modal :is(.modal-body, .settings-dialog, .settings-dialog-panels),
+	.modal .modal-content:has(> .modal-header[style*="none"]) > .modal-body {
+		background-color: transparent;
+	}
+
+	.modal .modal-header {
+		background: var(--karat-float);
+		border-bottom-color: var(--karat-line-strong);
+		border-radius: var(--karat-radius-2) var(--karat-radius-2) 0 0;
+	}
+
+	.modal .modal-header .modal-title {
+		color: var(--karat-ink-strong);
+		font-weight: var(--font-weight-bold);
+		font-size: var(--text-lg);
+	}
+
+	.modal .modal-body {
+		background-color: var(--karat-float);
+	}
+
+	.modal .modal-footer {
+		background: var(--karat-float);
+		border-top-color: var(--karat-line-strong);
+	}
+
+	.modal .modal-content > :last-child,
+	.modal .modal-body:not(:has(~ .modal-footer:not(.hide, .hidden))) {
+		border-radius: 0 0 var(--karat-radius-2) var(--karat-radius-2);
+	}
+
+	/* a picker of many records frames its list inline, in a grey for white paper; this is drawn over it */
+	.modal .results {
+		outline: 1px solid var(--karat-line-strong);
+		outline-offset: -1px;
+	}
+
+	.theme-card-wrapper .theme-card:focus-visible {
+		outline: 2px solid var(--karat-focus);
+		outline-offset: 3px;
+		box-shadow: none;
+	}
+
+	/* the one you have */
+	.theme-card-wrapper.selected .theme-card,
+	.print-style-picker .print-style-option.active {
+		border-color: var(--karat-accent);
+		box-shadow: 0 0 0 1px var(--karat-accent); /* outside, or the picture of the window lies over it */
+	}
+
+	.theme-card .theme-card-radio {
+		border-color: var(--karat-edge);
+	}
+
+	.theme-card-wrapper.selected .theme-card .theme-card-radio {
+		border-color: var(--karat-accent);
+	}
+
+	.modal-backdrop {
+		background-color: var(--karat-veil);
+	}
+
+	.modal-backdrop.show {
+		opacity: 1;
+	}
+
+	.es-menu,
+	.dropdown-menu,
+	.es-popover,
+	.popover,
+	.ql-mention-list-container,
+	.frappe-control .awesomplete > [role="listbox"],
+	.datepicker {
+		border-radius: var(--karat-radius-2);
+		box-shadow: 0 0 0 1px var(--karat-edge-soft), var(--karat-shadow-2);
+	}
+
+	/* the ring in that shadow is their edge */
+	.es-popover,
+	.datepicker {
+		border-color: transparent;
+	}
+
+	/* the drawer of notifications slides over the page, so it is no part of the sheet behind it */
+	.popover,
+	.sidebar-panel {
+		background-color: var(--karat-float);
+	}
+
+	.popover-header {
+		background: var(--karat-float);
+		border-bottom-color: var(--karat-line-strong);
+	}
+
+	.datatable .dt-dropdown__list {
+		--dt-cell-bg: var(--karat-float);
+		--dt-light-bg: var(--karat-float-hover);
+		box-shadow: 0 0 0 1px var(--karat-edge-soft), var(--karat-shadow-2);
+	}
+
+	/* what a search offers is a list to read, not a page of links */
+	.awesomplete > [role="listbox"] :is(li, [role="option"]) a {
+		color: var(--karat-ink);
+	}
+
+	.es-menu__item[data-highlighted],
+	.es-menu__item[data-state="open"],
+	.dropdown-item:is(:hover, :focus) {
+		background: var(--karat-float-hover);
+		color: var(--karat-ink-strong);
+	}
+
+	/* Desk paints this one with a grey that is darker than the drawer at night */
+	.recent-item:not(.no-hover):hover {
+		background-color: var(--karat-float-hover);
+	}
+
+	.es-menu__item[data-theme="red"] {
+		--ink-red-6: var(--karat-bad-ink);
+	}
+
+	.es-menu__item[data-state="checked"],
+	.es-menu__item[aria-selected="true"],
+	.dropdown-item:active {
+		background: var(--karat-selected);
+		color: var(--karat-on-selected);
+	}
+
+	.datepicker .datepicker--cell.-other-month-,
+	.datepicker .datepicker--nav-title i,
+	.datepicker .datepicker--day-name {
+		color: var(--karat-ink-faint);
+	}
+
+	.datepicker .datepicker--nav-action svg path {
+		stroke: var(--karat-ink-2);
+	}
+
+	.datepicker .datepicker--cell.-selected- {
+		border-radius: var(--karat-radius-1);
+		font-weight: var(--font-weight-bold);
+	}
+
+	.datepicker .datepicker--cell.-current-:not(.-selected-) {
+		box-shadow: inset 0 0 0 1px var(--karat-focus);
+	}
+
+	mark {
+		background-color: var(--karat-mark-text);
+		color: inherit;
+		border-radius: 2px;
+	}
+
+	kbd {
+		background-color: var(--karat-sheet-hover);
+		border-radius: 3px;
+		box-shadow: inset 0 0 0 1px var(--karat-edge-soft); /* a line would vanish on a row that is lit up at night */
+		letter-spacing: 0;
+	}
+
+	.awesomebar-modal-footer .help-navigation .help-item {
+		background-color: var(--karat-float-hover);
+	}
+
+	/* The system speaks from the rail. The block behind the icon says how it went. */
+	.es-tooltip,
+	.tooltip-inner {
+		background: var(--karat-rail);
+		color: var(--karat-rail-ink-strong);
+	}
+
+	.es-toast {
+		--ink-base: var(--karat-rail-ink-strong);
+		--ink-blue-link: var(--karat-rail-ink);
+		--surface-gray-8: var(--karat-rail-hover);
+		--outline-gray-3: var(--karat-rail-line);
+		--karat-block: var(--karat-info-flat);
+		--es-toast-icon: var(--karat-on-flat);
+		background: var(--karat-rail);
+		border-radius: var(--karat-radius-2);
+		box-shadow: 0 0 0 1px var(--karat-rail-line), var(--karat-shadow-3);
+		overflow: hidden;
+	}
+
+	.es-toast[data-type] {
+		--es-toast-icon: var(--karat-on-flat);
+	}
+
+	.es-toast[data-type="success"] {
+		--karat-block: var(--karat-ok-flat);
+	}
+
+	.es-toast[data-type="warning"] {
+		--karat-block: var(--karat-warn-flat);
+		--es-toast-icon: var(--karat-on-warn-flat);
+	}
+
+	.es-toast[data-type="error"] {
+		--karat-block: var(--karat-bad-flat);
+	}
+
+	/* 48px: the 16px icon with its 16px inset on both sides */
+	.es-toast:has(> svg, > .es-spinner) {
+		gap: 28px;
+		background: linear-gradient(var(--karat-block), var(--karat-block)) var(--karat-start) 0 / 48px 100% no-repeat
+			var(--karat-rail);
+	}
+
+	.es-toast button.es-toast__close.close {
+		color: var(--karat-rail-ink);
+	}
+
+	/* Greys that Bootstrap was compiled with and no token reaches */
+	hr {
+		border-top-color: var(--karat-line-strong);
+	}
+
+	/* the cross at the end of a rule in the permission manager; Desk draws it white, for a filled button */
+	.btn-remove-perm:not(:hover) .icon use {
+		stroke: currentColor;
+	}
+
+	/* a tree row lights up like a list row */
+	.tree {
+		--surface-gray-2: var(--karat-sheet-hover);
+	}
+
+	/* what is left to do has to be seen as well as what is done */
+	.progress,
+	[data-theme="dark"] .progress {
+		background-color: var(--karat-edge-soft);
+	}
+
+	/* the edge is as dark as the bar here, so it goes around what is left instead of filling it */
+	@media (prefers-contrast: more) {
+		.progress,
+		[data-theme="dark"] .progress {
+			background-color: var(--karat-sheet-sunken);
+			box-shadow: inset 0 0 0 1px var(--karat-edge);
+		}
+	}
+
+	.progress-bar {
+		color: var(--karat-on-accent);
+	}
+
+	/* ---------- 5.17 Doors: home, sign in, messages, account ---------- */
+
+	.search-widget-button {
+		box-shadow: inset 0 0 0 1px var(--karat-edge);
+	}
+
+	.search-widget-button:hover {
+		background-color: var(--karat-sheet-hover);
+	}
+
+	/* Every page outside Desk stands on the same bench. The pages set body, and some their container, in a style
+	   block of their own. */
+	body[data-path]:not([data-path="login"], [data-path="update-password"]) {
+		background-color: var(--karat-chrome);
+	}
+
+	.page-content-wrapper > .container:has(.portal-container),
+	body[data-path="message"] .page-content-wrapper > .container {
+		background-color: transparent;
+	}
+
+	.portal-container,
+	body[data-path] .page-card {
+		--outline-red-3: var(--karat-bad-dot); /* the edge of a rejected field */
+		border: 0;
+		border-radius: var(--karat-radius-2);
+		background: var(--karat-sheet);
+		box-shadow: 0 0 0 1px var(--karat-line-strong), var(--karat-shadow-1);
+	}
+
+	/* These inputs have a border of their own, so the edge sits there and not in a shadow. Two or three fields are
+	   all there is on such a page, and nothing measures them: they and their buttons are larger than in Desk. */
+	body[data-path] .page-card .page-card-body input:is([type="text"], [type="email"], [type="password"]) {
+		height: 40px;
+		padding-inline: 12px;
+		background-color: var(--karat-sheet);
+		border-color: var(--karat-edge-field);
+		box-shadow: none;
+		font-size: 15px;
+		letter-spacing: 0;
+	}
+
+	body[data-path] .page-card .page-card-body .password-field input {
+		padding-inline-end: 42px; /* the eye */
+	}
+
+	body[data-path] .page-card .page-card-body .password-field .toggle-password {
+		right: auto;
+		inset-inline-end: 13px;
+	}
+
+	body[data-path] .page-card .page-card-body input:is([type="text"], [type="email"], [type="password"]):focus {
+		border-color: var(--karat-focus);
+		box-shadow: 0 0 0 2px var(--karat-focus-soft);
+	}
+
+	/* rejected, the same as in a form: a heavy red ring and a flushed ground */
+	body[data-path] .page-card :is(.page-card-body.invalid, .page-card-body .form-group.invalid) input:not(:focus) {
+		background-color: var(--karat-bad-ground);
+		box-shadow: inset 0 0 0 1px var(--karat-bad-dot);
+	}
+
+	body[data-path] .page-card .es-button {
+		--es-bt-h: 40px;
+		padding-inline: 16px;
+		font-size: 15px;
+	}
+
+	body[data-path] .page-card .es-alert[data-theme="red"] {
+		background: var(--karat-bad-fill);
+	}
+
+	body[data-path] .page-card .es-alert[data-theme="green"] {
+		background: var(--karat-ok-fill);
+	}
+
+	.page-card a:focus-visible:not(.btn, .es-button) {
+		border-radius: var(--karat-radius-1);
+		outline-offset: 2px;
+	}
+
+	.error-page h4 {
+		color: var(--karat-ink-strong);
+	}
+
+	.page-card .sign-up-message {
+		color: var(--karat-ink-3) !important; /* .text-muted is !important upstream */
+	}
+
+	.error-page .details a:not(.btn) {
+		color: var(--karat-link) !important; /* .text-muted is !important upstream */
+	}
+
+	/* On a phone Desk stretches the card to a full-height strip; it stays a card on the bench */
+	@media (max-width: 575.98px) {
+		body[data-path] .page-card {
+			min-height: 0;
+			margin-top: 16px;
+			padding: 32px 24px;
+		}
+
+		/* Safari zooms the page into a field whose text is smaller than this */
+		body[data-path] .page-card .page-card-body input:is([type="text"], [type="email"], [type="password"]) {
+			font-size: 16px;
+		}
+	}
+
+	/* ---------- 5.17b Sign in, and choose a password ----------
+	   The window splits like Desk does: graphite at the start, the work at the end. On the graphite stands the K of
+	   the logo, cut from three plates; the one that carries the weight is rust. No card, the page itself is the sheet.
+	   A tall narrow window has no room beside the form, there the graphite lies above it. */
+	body:is([data-path="login"], [data-path="update-password"]) {
+		--karat-k: 0px; /* height of the K; it is 0.946 wide */
+		position: relative;
+		background: var(--karat-sheet);
+	}
+
+	body:is([data-path="login"], [data-path="update-password"]) .page-card {
+		max-width: 448px;
+		gap: 28px;
+		margin-top: 0;
+		padding-block: 0 24px;
+		background: transparent;
+		box-shadow: none;
+	}
+
+	body:is([data-path="login"], [data-path="update-password"]) .page-card-head .app-logo {
+		max-height: 40px;
+	}
+
+	body:is([data-path="login"], [data-path="update-password"]) .page-card-head h4 {
+		font-size: 30px;
+		line-height: 36px;
+	}
+
+	body:is([data-path="login"], [data-path="update-password"]) .page-card-subtitle {
+		font-size: 15px;
+		text-wrap: balance;
+	}
+
+	body:is([data-path="login"], [data-path="update-password"])::before {
+		content: "";
+		background: var(--karat-side);
+	}
+
+	body:is([data-path="login"], [data-path="update-password"])::after {
+		content: "";
+		width: calc(var(--karat-k) * 0.946);
+		height: var(--karat-k);
+		/* Stem, then the arm above, then the leg below its elbow in two pieces, so that no rust lies behind the free
+		   edges of the stem. A window rarely gives whole pixels, and there it would show as a rust hair. For the same
+		   reason the cut leaves those 2px free: the stem ends at its own edge, and the upper piece of the leg stands 2px
+		   higher, so that it ends where the cut meets them. */
+		background:
+			linear-gradient(var(--karat-tile-1), var(--karat-tile-1)) 0 0 / 26% 100% no-repeat,
+			linear-gradient(var(--karat-tile-2), var(--karat-tile-2)) 0 0 / 100% 48.5% no-repeat,
+			linear-gradient(var(--karat-mark), var(--karat-mark)) 100% calc(65.9% - 2px) / 80% 26.7% no-repeat,
+			linear-gradient(var(--karat-mark), var(--karat-mark)) 100% 100% / 57% 40% no-repeat;
+		clip-path: polygon(
+			0 0,
+			26% 0,
+			26% 43.1%,
+			64.6% 0,
+			97.6% 0,
+			53.3% 48.5%,
+			100% 100%,
+			66.3% 100%,
+			35.4% 65%,
+			calc(26% + 2px) calc(75% - 2px),
+			calc(26% + 2px) 100%,
+			0 100%
+		);
+		pointer-events: none;
+	}
+
+	/* beside: 222px is half of the form, so its middle and that of the K are level. An error makes it grow downwards. */
+	@media (min-width: 900px), (min-width: 640px) and (orientation: landscape) {
+		body:is([data-path="login"], [data-path="update-password"]) {
+			--karat-k: min(64vh, 38vw, 720px);
+		}
+
+		body:is([data-path="login"], [data-path="update-password"])::before {
+			position: fixed;
+			inset-block: 0;
+			inset-inline-start: 0;
+			width: 50%;
+		}
+
+		body:is([data-path="login"], [data-path="update-password"])::after {
+			position: fixed;
+			top: calc(50% - var(--karat-k) / 2);
+			inset-inline-start: calc(25% - var(--karat-k) * 0.473);
+		}
+
+		body:is([data-path="login"], [data-path="update-password"]) .page-content-wrapper {
+			min-height: 0;
+			margin-inline-start: 50%;
+			padding-top: max(24px, 50vh - 222px);
+		}
+	}
+
+	/* Above: the form and the air round it take 540px and go first, the graphite gets what is left. */
+	@media (max-width: 639.98px), (max-width: 899.98px) and (orientation: portrait) {
+		body:is([data-path="login"], [data-path="update-password"]) {
+			--karat-band: clamp(96px, 100svh - 540px, 30svh);
+			--karat-k: calc(var(--karat-band) * 0.68);
+		}
+
+		body:is([data-path="login"], [data-path="update-password"])::before {
+			position: absolute;
+			inset-block-start: 0;
+			inset-inline: 0;
+			height: var(--karat-band);
+		}
+
+		body:is([data-path="login"], [data-path="update-password"])::after {
+			position: absolute;
+			top: calc(var(--karat-band) * 0.16);
+			inset-inline-start: calc(50% - var(--karat-k) * 0.473);
+		}
+
+		body:is([data-path="login"], [data-path="update-password"]) .page-content-wrapper {
+			min-height: 0;
+			padding-top: calc(var(--karat-band) + 32px);
+		}
+	}
+
+	/* a small K right under the large one says it twice; a logo of the company's own stays */
+	@media (max-width: 639.98px) and (min-height: 600px), (max-width: 899.98px) and (min-height: 600px) and (orientation: portrait) {
+		body:is([data-path="login"], [data-path="update-password"]) .app-logo[src$="/frappe-framework-logo.svg"] {
+			display: none;
+		}
+	}
+
+	@media (max-width: 639.98px) and (max-height: 599.98px) {
+		body:is([data-path="login"], [data-path="update-password"]) {
+			--karat-band: 0px;
+		}
+	}
+
+	/* ---------- 5.18 Settings of the reader ---------- */
+
+	@media (prefers-reduced-motion: reduce) {
+		.form-control,
+		.es-combobox,
+		.es-button,
+		.dock-item {
+			transition: none;
+		}
+	}
+
+	/* Forced colours drop box-shadow, which is all the edge a field has here, and flatten every ground */
+	@media (forced-colors: active) {
+		.form-control,
+		.es-combobox,
+		.btn,
+		.es-button,
+		.modal .modal-content,
+		.portal-container,
+		body:not([data-path="login"], [data-path="update-password"]) .page-card,
+		.es-menu,
+		.dropdown-menu,
+		.es-popover,
+		.popover,
+		.awesomplete > [role="listbox"],
+		.datepicker,
+		.grid-row-open .form-in-grid,
+		.progress {
+			outline: 1px solid;
+		}
+
+		/* an open menu holds the focus itself, and Desk takes the outline off such a box with !important */
+		:is(.es-menu, .es-popover):focus:not(:focus-visible) {
+			outline: 1px solid !important;
+		}
+
+		/* the long ones are as long as the rules that trade the outline for a shadow: 5.7 here, the workspace in Desk */
+		:focus-visible,
+		.form-control:focus,
+		.form-control.table-multiselect:focus-within,
+		.es-combobox:is(:focus-visible, :has(.es-combobox__value:focus), [data-state="open"]),
+		.frappe-control .es-combobox:not(.grid-body *):is(:has(.es-combobox__value:focus), [data-state="open"]) {
+			outline: 2px solid Highlight;
+		}
+
+		.list-row-container:is(:focus-visible, :has(.list-subject a:focus-visible)),
+		.form-tabs-list .form-tabs .nav-item .nav-link:focus-visible,
+		.codex-editor .codex-editor__redactor .ce-block .ce-block__content .widget.shortcut-widget-box:focus-visible {
+			outline: 2px solid Highlight;
+			outline-offset: -2px;
+		}
+
+		.form-tabs-list .form-tabs .nav-item .nav-link.active::before,
+		.es-tabs[data-orientation="horizontal"] > .es-tabs__list > .es-tabs__tab[data-state="active"]::before {
+			border: 2px solid Highlight;
+			border-bottom: 0;
+		}
+
+		/* what says "ticked", "you are here", how far or how a record stands is a ground of its own, and so is the
+		   plate behind the initial of an app without a picture */
+		input[type="checkbox"],
+		input[type="radio"]::before,
+		.icon-container,
+		.progress-bar,
+		.dock-item::before,
+		.standard-sidebar-item.active-sidebar::before,
+		.settings-dialog-tab-item.active::before,
+		.desk-mobile-nav [data-state="active"]::before,
+		:is(.es-badge, .indicator-pill, .indicator)[class]::before {
+			forced-color-adjust: none;
+		}
+	}
+}
+
+/* ============================================================ 6. OTHER WINDOWS AND DIRECTIONS */
+
+@media screen {
+	/* ---------- 6.1 Tablets, and a window beside another one ----------
+	   The rail and the sidebar stay, so the page gets little more than 500px. */
+
+	/* Where the window is too narrow for all columns of a list Desk makes them 65px wide, and a lamp takes 14px of
+	   that. This is "Cancelled" beside its lamp. */
+	@media (min-width: 992px) and (max-width: 1279.98px) {
+		.layout-main-section-wrapper:not(.disable-scrolling)
+			.frappe-list
+			.result-container
+			.result
+			.list-row-container
+			.level-left
+			.list-row-col:not(.list-subject) {
+			min-width: 82px;
+		}
+	}
+
+	/* Here every pixel a column gains pushes the last one under the cell at the end of the row, so only the columns
+	   that carry a lamp gain any: room for "Cancelled", and for "Medium" where two of them stand beside a name. */
+	@media (min-width: 768px) and (max-width: 991.98px) {
+		.layout-main-section-wrapper:not(.disable-scrolling)
+			.frappe-list
+			.result-container
+			.result
+			.list-row-container
+			.level-left
+			.list-row-col:is([data-fieldname^="status"], [data-fieldname="workflow_state"], [data-fieldname="priority"]) {
+			min-width: 82px;
+		}
+	}
+
+	@media (min-width: 820px) and (max-width: 899.98px) {
+		.layout-main-section-wrapper:not(.disable-scrolling)
+			.frappe-list
+			.result-container
+			.result
+			.list-row-container
+			.level-left
+			.list-row-col:is([data-fieldname^="status"], [data-fieldname="workflow_state"], [data-fieldname="priority"]) {
+			min-width: 70px;
+		}
+	}
+
+	@media (min-width: 768px) and (max-width: 991.98px) {
+		/* What is known about a document slides in from the side here, but its empty column keeps its place */
+		body[data-route^="Form"] .layout-side-section {
+			flex: 0 0 0;
+			min-width: 0;
+			border: 0;
+		}
+
+		body[data-route^="Form"] .layout-main > .layout-main-section-wrapper {
+			flex: 1 1 100%;
+			width: 100%;
+		}
+
+		/* The filters take the whole width, or they stand one above the other beside the button for more */
+		.page-form.list-page-form {
+			flex-wrap: wrap;
+		}
+
+		.page-form.list-page-form .standard-filter-section {
+			flex: 1 0 100%;
+		}
+
+		.page-form.list-page-form .filter-section {
+			margin-inline-start: auto;
+		}
+
+		.desktop-container > .icons-container {
+			margin-inline: 16px;
+		}
+
+		/* The cell at the end of a row stays in view and covers what does not fit. Beside an open sidebar the name
+		   gives up what the columns after it need to be words and not two letters: one column on the narrowest, two
+		   from 820px on. The price: dragging the name wider stops here too. As long as Desk's own limit on a column. */
+		.body-sidebar-container.expanded
+			~ .main-section
+			.layout-main-section-wrapper:not(.disable-scrolling)
+			.frappe-list
+			.result-container
+			.result
+			.list-row-container
+			.level-left
+			.list-row-col.list-subject {
+			max-width: calc(100vw - var(--karat-list-rest));
+		}
+
+		.frappe-list {
+			--karat-list-rest: 668px;
+		}
+	}
+
+	@media (min-width: 768px) and (max-width: 899.98px) {
+		.frappe-list {
+			--karat-list-rest: 644px;
+		}
+	}
+
+	@media (min-width: 768px) and (max-width: 819.98px) {
+		.frappe-list {
+			--karat-list-rest: 570px;
+		}
+
+		/* with the sidebar closed there is room for two columns; on the narrowest the name gives up what "Medium" lacks */
+		.body-sidebar-container:not(.expanded)
+			~ .main-section
+			.layout-main-section-wrapper:not(.disable-scrolling)
+			.frappe-list
+			.result-container
+			.result
+			.list-row-container
+			.level-left
+			.list-row-col.list-subject {
+			max-width: calc(100vw - 480px);
+		}
+	}
+
+	/* the names before the last one are not shown here, so the stroke after them goes too */
+	@media (max-width: 991.98px) {
+		.navbar-breadcrumbs li + li::before {
+			content: none;
+		}
+	}
+
+	/* ---------- 6.2 Phones ---------- */
+
+	@media (max-width: 767.98px) {
+		/* Desk stops every title at 200px, with room to spare beside it */
+		.page-title .navbar-breadcrumbs,
+		.page-title .navbar-breadcrumbs li:last-child .es-breadcrumbs__label {
+			max-width: none;
+		}
+
+		.page-title {
+			padding-inline-end: 4px;
+		}
+
+		/* Desk leaves only the lamp of a status. There is room for its word, and for more of the title. */
+		body[data-route^="Form"] .page-title .title-area {
+			flex: 0 1 auto;
+			min-width: 0;
+		}
+
+		body[data-route^="Form"] .page-title .navbar-breadcrumbs {
+			flex: 0 1 auto;
+			width: auto;
+			min-width: 0;
+			max-width: none;
+		}
+
+		body[data-route^="Form"] .page-title .es-breadcrumbs li:last-child .es-breadcrumbs__label {
+			max-width: none;
+		}
+
+		body[data-route^="Form"] .page-title .page-indicator-pill {
+			flex: none;
+			max-width: 40vw;
+		}
+
+		body[data-route^="Form"] .page-title .page-indicator-pill::after {
+			content: attr(data-original-title);
+			overflow: hidden;
+			text-overflow: ellipsis;
+			white-space: nowrap;
+			line-height: 18px;
+		}
+
+		/* The word is in title until the tooltip has opened once and moved it. While title has a word, the moved one is old. */
+		body[data-route^="Form"] .page-title .page-indicator-pill[title]:not([title=""])::after {
+			content: attr(title);
+		}
+
+		/* the module you are in, marked the way the tab bar marks its page */
+		.desk-mobile-sheet-dock-item.active .dock-item-icon {
+			position: relative;
+		}
+
+		.desk-mobile-sheet-dock-item.active .dock-item-icon::after {
+			content: "";
+			position: absolute;
+			bottom: 0;
+			inset-inline-start: calc(50% - 10px);
+			width: 20px;
+			height: 3px;
+			border-radius: 2px 2px 0 0;
+			background: var(--karat-tick);
+		}
+
+		/* the menu of a number waits for a mouse, and there is none */
+		.widget.number-widget-box .widget-head .widget-control {
+			opacity: 1;
+		}
+
+		/* hints for keys that a phone does not have */
+		.cool-awesomebar-modal-footer {
+			display: none;
+		}
+
+		.theme-card-footer {
+			gap: 4px;
+			padding-inline: 8px;
+		}
+
+		.theme-card-label {
+			overflow: hidden;
+			text-overflow: ellipsis;
+		}
+	}
+
+	/* columns that stand under each other are equally wide */
+	@media (max-width: 575.98px) {
+		.modal .form-section .form-column {
+			padding-inline: 0;
+		}
+	}
+
+	/* ---------- 6.3 Right to left ----------
+	   Desk turns its own sheets around. This one gap it sets on a fixed side. */
+
+	[dir="rtl"] .sidebar-user-button .avatar-name-email {
+		margin-inline: 8px 0;
+	}
+}

@@ -1,0 +1,162 @@
+# Script Report of the app, `Demo Task Summary` (FR-DESK-12, FR-SDK-3): a Rust `execute` on the Karat side, a Python
+# `execute` in Frappe. `get_script` reads the `.js` file embedded in the binary; the total row is added by
+# `add_total_row`. `execution_time` = duration of `execute` (seconds), so its value has a tolerance and `raw` is not
+# compared. The filled project has two draft tasks, one approved, and one cancelled (not counted).
+name: app/report_run
+as: Administrator
+milestone: M6
+isolation: shared
+oracle: oe
+headers:
+  Accept: application/json
+vars:
+  p: "e2e-${uniq}-report"
+  lim: "token ktlimitedkey001:ktlimitedsec001"
+steps:
+  - name: project with content
+    request:
+      method: POST
+      path: /api/resource/Demo Project
+      json: { project_name: "${p}" }
+    expect_same: [status]
+  - name: project without tasks
+    request:
+      method: POST
+      path: /api/resource/Demo Project
+      json: { project_name: "${p}-kosong", status: Closed }
+    expect_same: [status]
+  - name: first task
+    request:
+      method: POST
+      path: /api/resource/Demo Task
+      json: { title: "${p}-1", project: "${p}", items: [{ description: a, hours: 1.25 }, { description: b, hours: 2 }] }
+    expect_same: [status]
+  - name: second task
+    request:
+      method: POST
+      path: /api/resource/Demo Task
+      json: { title: "${p}-2", project: "${p}", items: [{ description: c, hours: 0.5 }] }
+    expect_same: [status]
+  - name: third task
+    request:
+      method: POST
+      path: /api/resource/Demo Task
+      json: { title: "${p}-3", project: "${p}", items: [{ description: d, hours: 4 }] }
+    expect_same: [status]
+    capture: { setuju: body.data.name }
+  - name: third task approved
+    request:
+      method: POST
+      path: /api/method/frappe.model.workflow.apply_workflow
+      form: { doc: { doctype: Demo Task, name: "${setuju}" }, action: Approve }
+    expect_same: [status, body]
+  - name: fourth task
+    request:
+      method: POST
+      path: /api/resource/Demo Task
+      json: { title: "${p}-4", project: "${p}", items: [{ description: e, hours: 8 }] }
+    expect_same: [status]
+    capture: { batal: body.data.name }
+  - name: fourth task approved
+    request:
+      method: POST
+      path: /api/method/frappe.model.workflow.apply_workflow
+      form: { doc: { doctype: Demo Task, name: "${batal}" }, action: Approve }
+    expect_same: [status, body]
+  - name: fourth task cancelled
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.cancel
+      form: { doctype: Demo Task, name: "${batal}" }
+    expect_same: [status, body]
+  - name: get_script
+    request:
+      method: GET
+      path: /api/method/frappe.desk.query_report.get_script
+      query: { report_name: Demo Task Summary }
+    expect_same: [status, body]
+  - name: run with a filter
+    request:
+      method: GET
+      path: /api/method/frappe.desk.query_report.run
+      query: { report_name: Demo Task Summary, filters: { project: "${p}" } }
+    expect_same: [status, headers.content-type, body]
+    tolerance: { body.message.execution_time: 1 }
+  - name: run for a project without tasks
+    request:
+      method: GET
+      path: /api/method/frappe.desk.query_report.run
+      query: { report_name: Demo Task Summary, filters: { project: "${p}-kosong" } }
+    expect_same: [status, body]
+    tolerance: { body.message.execution_time: 1 }
+  - name: run without rows
+    request:
+      method: GET
+      path: /api/method/frappe.desk.query_report.run
+      query: { report_name: Demo Task Summary, filters: { project: "${p}-tidak-ada" } }
+    expect_same: [status, body]
+    tolerance: { body.message.execution_time: 1 }
+  - name: project starting with a number
+    request:
+      method: POST
+      path: /api/resource/Demo Project
+      json: { project_name: "${run_id} ${p}" }
+    expect_same: [status]
+  # MariaDB compares a name with a number through the digits at the start of the name, so only that project comes out.
+  - name: run with a number filter
+    request:
+      method: GET
+      path: /api/method/frappe.desk.query_report.run
+      query: { report_name: Demo Task Summary, filters: '{"project": ${run_id}}' }
+    expect_same: [status, body]
+    tolerance: { body.message.execution_time: 1 }
+  - name: project starting with a fraction
+    request:
+      method: POST
+      path: /api/resource/Demo Project
+      json: { project_name: "${run_id}.5 ${p}" }
+    expect_same: [status]
+  - name: run with a fraction filter
+    request:
+      method: GET
+      path: /api/method/frappe.desk.query_report.run
+      query: { report_name: Demo Task Summary, filters: '{"project": ${run_id}.5}' }
+    expect_same: [status, body]
+    tolerance: { body.message.execution_time: 1 }
+  # 0 and `false` mean no filter, like empty text.
+  - name: run with a zero filter
+    request:
+      method: GET
+      path: /api/method/frappe.desk.query_report.run
+      query: { report_name: Demo Task Summary, filters: { project: 0 } }
+    expect_same: [status, body]
+    tolerance: { body.message.execution_time: 1 }
+  - name: run with a false filter
+    request:
+      method: GET
+      path: /api/method/frappe.desk.query_report.run
+      query: { report_name: Demo Task Summary, filters: { project: false } }
+    expect_same: [status, body]
+    tolerance: { body.message.execution_time: 1 }
+  - name: run without filters
+    request:
+      method: POST
+      path: /api/v2/method/frappe.desk.query_report.run
+      json: { report_name: Demo Task Summary }
+    expect_same: [status, body]
+    tolerance: { body.data.execution_time: 1 }
+  - name: run as Desk User
+    request:
+      method: GET
+      path: /api/method/frappe.desk.query_report.run
+      headers: { Authorization: "${lim}", Cookie: "" }
+      query: { report_name: Demo Task Summary, filters: { project: "${p}" } }
+    expect_same: [status, body]
+    tolerance: { body.message.execution_time: 1 }
+  - name: Guest
+    request:
+      method: GET
+      path: /api/method/frappe.desk.query_report.run
+      headers: { Cookie: "" }
+      query: { report_name: Demo Task Summary }
+    expect_same: [status, error_shape, body]

@@ -1,32 +1,32 @@
-//! `karat set-config KEY VALUE [-g] [-p]` (`frappe/commands/utils.py:set_config`) dan `karat set-maintenance-mode
-//! on|off` (`frappe/commands/scheduler.py:set_maintenance_mode`), cli.md 2.3 dan [C] 3.4.
+//! `karat set-config KEY VALUE [-g] [-p]` (`frappe/commands/utils.py:set_config`) and `karat set-maintenance-mode
+//! on|off` (`frappe/commands/scheduler.py:set_maintenance_mode`), cli.md 2.3 and [C] 3.4.
 //!
-//! Keduanya hanya menulis berkas config lewat [`karat_core::config::update_site_config`] (kunci berkas
-//! `locks/site_config.lock`, koersi `"0"`/`"1"`/`"true"`/`"false"`/`"None"`, `json.dumps(indent=1, sort_keys=True)`,
-//! `<f>.<pid>.tmp` + `copymode` + `os.replace`). Proses Karat yang sedang hidup membaca nilai baru sesudah TTL cache
-//! config site (60 detik, `karat_db::Sites`), sama dengan upstream: request web membaca config lewat
-//! `frappe/config.py:_cached_get_site_config`/`_cached_get_common_site_config` (`site_cache(ttl=60, maxsize=16)`, per
-//! proses gunicorn), dan `clear_site_config_cache()` di `set_config` hanya membersihkan proses bench itu sendiri
-//! (review G4 butir C5; koreksi K-M5-76).
+//! Both only write the config file through [`karat_core::config::update_site_config`] (file lock
+//! `locks/site_config.lock`, coercion of `"0"`/`"1"`/`"true"`/`"false"`/`"None"`,
+//! `json.dumps(indent=1, sort_keys=True)`, `<f>.<pid>.tmp` + `copymode` + `os.replace`). A running Karat process reads
+//! the new value after the TTL of the site config cache (60 seconds, `karat_db::Sites`), the same as upstream: web
+//! requests read the config through `frappe/config.py:_cached_get_site_config`/`_cached_get_common_site_config`
+//! (`site_cache(ttl=60, maxsize=16)`, per gunicorn process), and `clear_site_config_cache()` in `set_config` only
+//! clears that bench process itself (review G4 item C5; correction K-M5-76).
 //!
-//! `-p` fail-closed (DEV-57, K-M5-76 a): int di luar i64/u64 dan float tak hingga ditolak `literal_eval`
-//! ([`super::literal::LiteralError::Unsupported`], `NotImplementedError`, exit 1) sebelum berkas apa pun ditulis,
-//! bukan ditulis diam-diam sebagai float.
+//! `-p` is fail-closed (DEV-57, K-M5-76 a): an int outside i64/u64 and an infinite float are rejected by `literal_eval`
+//! ([`super::literal::LiteralError::Unsupported`], `NotImplementedError`, exit 1) before any file is written,
+//! not silently written as a float.
 
 use super::literal::{LiteralError, literal_eval};
 use crate::sites::{get_site, get_sites};
 use crate::{CliError, GlobalOpts};
 use std::path::Path;
 
-/// Opsi `set-config`.
+/// Options of `set-config`.
 #[derive(clap::Args, Debug, Clone)]
 pub struct SetConfigArgs {
     pub key: String,
     pub value: String,
-    /// Tulis `common_site_config.json` direktori sites (bench: cwd `sites/`).
+    /// Write `common_site_config.json` in the sites directory (bench: cwd `sites/`).
     #[arg(short = 'g', long = "global")]
     pub global: bool,
-    /// Evaluasi nilai sebagai literal Python (`ast.literal_eval`).
+    /// Evaluate the value as a Python literal (`ast.literal_eval`).
     #[arg(short = 'p', long = "parse")]
     pub parse: bool,
 }
@@ -38,7 +38,7 @@ pub enum OnOff {
     Off,
 }
 
-/// Opsi `set-maintenance-mode`. `--site` adalah opsi global yang sama (upstream punya `--site` lokal yang menimpa
+/// Options of `set-maintenance-mode`. `--site` is the same global option (upstream has a local `--site` that overrides
 /// `get_site(context)`).
 #[derive(clap::Args, Debug, Clone)]
 pub struct MaintenanceArgs {
@@ -46,9 +46,9 @@ pub struct MaintenanceArgs {
     pub state: OnOff,
 }
 
-/// Nilai `set-config` sebagai teks JSON: `-p` -> `ast.literal_eval(value)`, selain itu string apa adanya (koersi
-/// `"0"`/`"1"`/`"true"`/`"false"`/`"None"` di `update_site_config`). Literal yang ditolak upstream: `ValueError`;
-/// literal sah upstream yang tidak bisa ditulis Karat tanpa berubah: `NotImplementedError` (DEV-57). Keduanya exit 1.
+/// The `set-config` value as JSON text: `-p` -> `ast.literal_eval(value)`, otherwise the string as is (coercion of
+/// `"0"`/`"1"`/`"true"`/`"false"`/`"None"` in `update_site_config`). A literal that upstream rejects: `ValueError`;
+/// a literal that is valid upstream but that Karat cannot write unchanged: `NotImplementedError` (DEV-57). Both exit 1.
 pub fn config_value_json(args: &SetConfigArgs) -> Result<String, CliError> {
     if args.parse {
         return literal_eval(&args.value).map_err(|e| {
@@ -62,8 +62,8 @@ pub fn config_value_json(args: &SetConfigArgs) -> Result<String, CliError> {
     Ok(karat_core::json::py_json_dumps(&args.value.clone().into()))
 }
 
-/// `update_site_config(key, value, validate=False)` untuk satu site; site tanpa `site_config.json` ->
-/// `IncorrectSitePath` (bench: `frappe.init` lalu `open()` gagal). `value` = teks JSON.
+/// `update_site_config(key, value, validate=False)` for one site; a site without `site_config.json` ->
+/// `IncorrectSitePath` (bench: `frappe.init`, then `open()` fails). `value` = JSON text.
 fn update_site(sites: &Path, site: &str, key: &str, value: &str) -> Result<(), CliError> {
     let dir = sites.join(site);
     if !dir.join("site_config.json").is_file() {
@@ -91,13 +91,13 @@ pub fn set_config(opts: &GlobalOpts, args: &SetConfigArgs) -> Result<(), CliErro
     Ok(())
 }
 
-/// `karat set-maintenance-mode on|off`: `update_site_config("maintenance_mode", 1 if on else 0)` (int; kunci tetap
-/// ada sesudah `off`). Pasangan HTTP-nya `karat_http::pipeline` (S-HTTP-05, S21).
+/// `karat set-maintenance-mode on|off`: `update_site_config("maintenance_mode", 1 if on else 0)` (int; the key stays
+/// present after `off`). Its HTTP counterpart is `karat_http::pipeline` (S-HTTP-05, S21).
 pub fn set_maintenance_mode(opts: &GlobalOpts, args: &MaintenanceArgs) -> Result<(), CliError> {
     let sites = get_sites(opts)?;
     let site = get_site(&sites)?.to_owned();
     let flag = if args.state == OnOff::On { "1" } else { "0" };
-    // Int (`1 if on else 0`), bukan string `"1"`.
+    // An int (`1 if on else 0`), not the string `"1"`.
     update_site(&opts.sites, &site, "maintenance_mode", flag)
 }
 
@@ -109,11 +109,11 @@ mod tests {
     use clap::Parser;
 
     #[test]
-    fn argumen_set_config() {
+    fn set_config_arguments() {
         let cli =
             Cli::try_parse_from(["karat", "set-config", "-g", "-p", "k", "{'a': 1}"]).unwrap();
         let Command::SetConfig(a) = cli.command else {
-            panic!("bukan set-config");
+            panic!("not set-config");
         };
         assert!(a.global && a.parse);
         assert_eq!((a.key.as_str(), a.value.as_str()), ("k", "{'a': 1}"));
@@ -127,7 +127,7 @@ mod tests {
         let e = config_value_json(&a).unwrap_err();
         assert_eq!(e.exit_code(), 1);
         assert_eq!(e.to_string(), "ValueError: malformed node or string");
-        // G4C-2 (K-M5-76 a, DEV-57): fail-closed, bukan float.
+        // G4C-2 (K-M5-76 a, DEV-57): fail-closed, not a float.
         for (value, msg) in [
             (
                 "18446744073709551616",
@@ -148,12 +148,12 @@ mod tests {
     }
 
     #[test]
-    fn argumen_maintenance() {
+    fn maintenance_arguments() {
         let cli =
             Cli::try_parse_from(["karat", "set-maintenance-mode", "on", "--site", "s"]).unwrap();
         assert_eq!(cli.global.site.as_deref(), Some("s"));
         let Command::SetMaintenanceMode(a) = cli.command else {
-            panic!("bukan set-maintenance-mode");
+            panic!("not set-maintenance-mode");
         };
         assert_eq!(a.state, OnOff::On);
         assert!(Cli::try_parse_from(["karat", "set-maintenance-mode", "x"]).is_err());

@@ -1,9 +1,10 @@
-//! Permission jalur tulis di tingkat field (FR-DOC-4, FR-PERM jalur tulis), `model/document.py`:
+//! Field-level permissions of the write path (FR-DOC-4, FR-PERM write path), `model/document.py`:
 //! `Document.validate_higher_perm_levels`, `reset_values_if_no_permlevel_access`, `_restore_masked_fields_from_db`,
-//! `_check_transition_permission`, `_has_fieldlevel_read_restrictions`, dan `copy_with_fieldlevel_read_permissions`.
+//! `_check_transition_permission`, `_has_fieldlevel_read_restrictions`, and `copy_with_fieldlevel_read_permissions`.
 //!
-//! Hak permlevel dibaca dari permission DocType induk untuk role session user (`Document.get_permlevel_access`,
-//! [`karat_perm::fields::doc_permlevel_access`]); `masked_fields` lewat [`karat_perm::fields::masked_fields`].
+//! Permlevel rights are read from the permissions of the parent DocType for the session user's roles
+//! (`Document.get_permlevel_access`, [`karat_perm::fields::doc_permlevel_access`]); `masked_fields` through
+//! [`karat_perm::fields::masked_fields`].
 
 use crate::{DocState, defaults, lifecycle, load, pyval};
 use karat_core::meta::permlevel_of;
@@ -22,8 +23,8 @@ fn high_permlevel_fields(meta: &DocMeta) -> Vec<&MetaRow> {
         .collect()
 }
 
-/// Bagian `to_reset` dari `reset_values_if_no_permlevel_access`: permlevel di luar `has_access_to` dan bukan
-/// fieldtype tampilan (`display_fieldtypes`). `flags.ignore_permlevel_for_fields` tidak pernah diisi jalur HTTP.
+/// The `to_reset` part of `reset_values_if_no_permlevel_access`: a permlevel outside `has_access_to` and not a
+/// display fieldtype (`display_fieldtypes`). The HTTP path never fills `flags.ignore_permlevel_for_fields`.
 fn fields_to_reset(high: &[&MetaRow], has_access_to: &[Option<i64>]) -> Vec<(String, bool)> {
     high.iter()
         .filter(|df| {
@@ -36,8 +37,8 @@ fn fields_to_reset(high: &[&MetaRow], has_access_to: &[Option<i64>]) -> Vec<(Str
         .collect()
 }
 
-/// Sumber nilai reset (`ref_doc`): template `frappe.new_doc(doctype)` untuk dokumen/baris baru, selain itu dokumen
-/// lama (`get_latest()` atau baris lama dengan `name` sama).
+/// Source of the reset values (`ref_doc`): the template `frappe.new_doc(doctype)` for a new document/row, otherwise the
+/// old document (`get_latest()` or the old row with the same `name`).
 enum RefDoc {
     Template(indexmap::IndexMap<String, Value>),
     Doc(Document),
@@ -59,8 +60,8 @@ impl RefDoc {
     }
 }
 
-/// `self.set(df.fieldname, ref_doc.get(df.fieldname))`: field Table menerima baris dokumen acuan (kosong untuk
-/// template).
+/// `self.set(df.fieldname, ref_doc.get(df.fieldname))`: a Table field receives the rows of the reference document
+/// (empty for a template).
 fn apply_reset(doc: &mut Document, to_reset: &[(String, bool)], ref_doc: &RefDoc) {
     for (fieldname, is_table) in to_reset {
         if *is_table {
@@ -72,7 +73,7 @@ fn apply_reset(doc: &mut Document, to_reset: &[(String, bool)], ref_doc: &RefDoc
     }
 }
 
-/// `self.get_latest()`: `_doc_before_save`, dimuat bila belum ada.
+/// `self.get_latest()`: `_doc_before_save`, loaded when it is not there yet.
 async fn latest(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<Document> {
     if let Some(d) = &st.doc_before_save {
         return Ok(d.clone());
@@ -88,10 +89,10 @@ async fn latest(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<Document> {
     }
 }
 
-/// `Document.validate_higher_perm_levels()`: user tanpa hak tulis permlevel > 0 mendapat nilai lama (dokumen lama)
-/// atau default (dokumen baru) untuk field itu. Child: hanya untuk dokumen lama; baris baru memakai template child
-/// tanpa `parent_doc`, baris lama memakai baris dengan `name` sama di dokumen lama (tidak ada -> dibiarkan).
-/// Administrator dan `flags.ignore_permissions` tidak terkena.
+/// `Document.validate_higher_perm_levels()`: a user without write permission on permlevel > 0 gets the old value
+/// (existing document) or the default (new document) for that field. Children: only for an existing document; a new row
+/// uses the child template without `parent_doc`, an existing row uses the row with the same `name` in the old document
+/// (none -> left alone). Does not apply to Administrator and `flags.ignore_permissions`.
 pub async fn validate_higher_perm_levels(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
     if st.flags.ignore_permissions || ctx.user == ADMINISTRATOR {
         return Ok(());
@@ -127,7 +128,7 @@ pub async fn validate_higher_perm_levels(ctx: &mut Ctx, st: &mut DocState) -> Fr
             let ref_doc = if row_is_new {
                 RefDoc::Template(defaults::new_doc_template(ctx, &child_meta).await?)
             } else {
-                // `self.parent_doc.get_latest()` lalu baris `d.name == self.name`.
+                // `self.parent_doc.get_latest()`, then the row with `d.name == self.name`.
                 let parent_latest = latest(ctx, st).await?;
                 let found = parent_latest
                     .children
@@ -156,9 +157,10 @@ pub async fn validate_higher_perm_levels(ctx: &mut Ctx, st: &mut DocState) -> Fr
     Ok(())
 }
 
-/// `Document._restore_masked_fields_from_db()`: dokumen lama milik user selain Administrator mengambil kembali nilai
-/// field ber-mask (induk, dan child dengan `parenttype` = DocType induk) dari `frappe.get_doc(doctype, name)`, supaya
-/// placeholder `XXXXXXXX` dari klien tidak tersimpan. Baris child baru (tanpa padanan nama di DB) dilewati.
+/// `Document._restore_masked_fields_from_db()`: when the session user is not Administrator, an existing document takes
+/// back the values of masked fields (parent, and children with `parenttype` = the parent DocType) from
+/// `frappe.get_doc(doctype, name)`, so that the `XXXXXXXX` placeholder from the client is not stored. New child rows
+/// (no matching name in the DB) are skipped.
 pub async fn restore_masked_fields_from_db(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
     if ctx.user == ADMINISTRATOR || st.is_new() {
         return Ok(());
@@ -200,7 +202,7 @@ pub async fn restore_masked_fields_from_db(ctx: &mut Ctx, st: &mut DocState) -> 
             if !pyval::truthy(&row_name) {
                 continue;
             }
-            // `{row.name: row for row in db_doc.get(fieldname)}`: nama terakhir menang.
+            // `{row.name: row for row in db_doc.get(fieldname)}`: the last name wins.
             let Some(db_row) = db_rows
                 .iter()
                 .rev()
@@ -218,8 +220,8 @@ pub async fn restore_masked_fields_from_db(ctx: &mut Ctx, st: &mut DocState) -> 
     Ok(())
 }
 
-/// `Document._check_transition_permission(permtype)`: `check_permission(permtype)` untuk dokumen sekarang, lalu
-/// (tanpa `ignore_permissions`) `frappe.has_permission(doctype, permtype, doc_before_save, throw=True)`.
+/// `Document._check_transition_permission(permtype)`: `check_permission(permtype)` for the current document, then
+/// (without `ignore_permissions`) `frappe.has_permission(doctype, permtype, doc_before_save, throw=True)`.
 pub async fn check_transition_permission(
     ctx: &mut Ctx,
     st: &DocState,
@@ -239,8 +241,8 @@ pub async fn check_transition_permission(
     Ok(())
 }
 
-/// `Document._has_fieldlevel_read_restrictions()`: ada field ber-mask (induk atau child dengan `parenttype`), atau
-/// permlevel bukan nol (induk dan semua child, termasuk tabel computed) yang tidak terbaca session user.
+/// `Document._has_fieldlevel_read_restrictions()`: there is a masked field (parent, or child with `parenttype`), or a
+/// non-zero permlevel (parent and all children, including computed tables) that the session user cannot read.
 pub async fn has_fieldlevel_read_restrictions(ctx: &mut Ctx, st: &DocState) -> FrappeResult<bool> {
     let meta = st.metas.parent.clone();
     if !fields::masked_fields(ctx, &meta, None).await?.is_empty() {
@@ -272,8 +274,8 @@ pub async fn has_fieldlevel_read_restrictions(ctx: &mut Ctx, st: &DocState) -> F
     Ok(permlevels.iter().any(|p| !access.contains(p)))
 }
 
-/// `copy_with_fieldlevel_read_permissions()` beserta fieldname yang di-mask (untuk serializer). Administrator atau
-/// tanpa batasan baca: salinan utuh tanpa mask.
+/// `copy_with_fieldlevel_read_permissions()` together with the masked fieldnames (for the serializer). Administrator or
+/// no read restrictions: a full copy without masks.
 pub async fn copy_with_fieldlevel_read_permissions_masked(
     ctx: &mut Ctx,
     st: &DocState,
@@ -281,14 +283,14 @@ pub async fn copy_with_fieldlevel_read_permissions_masked(
     if ctx.user == ADMINISTRATOR || !has_fieldlevel_read_restrictions(ctx, st).await? {
         return Ok((st.doc.clone(), MaskedNames::default()));
     }
-    // `get_doc(copy.deepcopy(self.as_dict()))`: dokumen terpisah, induk tetap utuh untuk job dan webhook.
+    // `get_doc(copy.deepcopy(self.as_dict()))`: a separate document, the original stays whole for jobs and webhooks.
     let mut doc = st.doc.clone();
     let masked = fields::apply_fieldlevel_read_permissions(ctx, &mut doc).await?;
     Ok((doc, masked))
 }
 
-/// `Document.copy_with_fieldlevel_read_permissions()`: salinan tanpa nilai yang tidak boleh dibaca session user
-/// (permlevel dan mask); dokumen asli tidak berubah.
+/// `Document.copy_with_fieldlevel_read_permissions()`: a copy without the values that the session user may not read
+/// (permlevel and mask); the original document does not change.
 pub async fn copy_with_fieldlevel_read_permissions(
     ctx: &mut Ctx,
     st: &DocState,
@@ -311,10 +313,10 @@ mod tests {
         MetaRow::new("DocField", v)
     }
 
-    /// `reset_values_if_no_permlevel_access`: hanya permlevel di luar hak tulis, tanpa fieldtype tampilan; Table
-    /// ditandai supaya barisnya ikut diganti.
+    /// `reset_values_if_no_permlevel_access`: only permlevels outside the write rights, without display fieldtypes; a
+    /// Table is marked so that its rows are replaced too.
     #[test]
-    fn pilih_field_yang_direset() {
+    fn selects_fields_to_reset() {
         let rows = [
             df("a", "Data", 1),
             df("b", "Data", 2),
@@ -327,9 +329,9 @@ mod tests {
         assert!(fields_to_reset(&high, &[Some(1), Some(2)]).is_empty());
     }
 
-    /// Template baru mengosongkan Table dan memberi `None` untuk field yang tidak ada; dokumen lama memberi nilainya.
+    /// A new template empties the Table and gives `None` for a missing field; an old document gives its value.
     #[test]
-    fn terapkan_reset() {
+    fn reset_is_applied() {
         let mut doc = Document::new("KT Simple");
         doc.set("secret_note", Value::from("baru"));
         doc.children
@@ -354,7 +356,7 @@ mod tests {
     }
 
     #[test]
-    fn field_permlevel_tinggi() {
+    fn fields_of_high_permlevel() {
         let mut meta = DocMeta::new("KT X");
         meta.fields = vec![df("a", "Data", 0), df("b", "Data", 1), df("c", "Int", 2)];
         let got: Vec<&str> = high_permlevel_fields(&meta)

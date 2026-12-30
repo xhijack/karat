@@ -1,15 +1,15 @@
-# Endpoint bantu Customize Form dan form Custom Field (M5 S16, FR-DESK-8, docs/m5/customize.md 2.1, 2.10, 2.11,
-# 3.3; U5 K9 tiru):
+# Helper endpoints of Customize Form and the Custom Field form (M5 S16, FR-DESK-8, docs/m5/customize.md 2.1, 2.10, 2.11,
+# 3.3; U5 K9 replicate):
 # - `frappe/core/doctype/doctype/doctype.py:get_row_size_utilization` (`frappe.has_permission("DocType", throw=True)`,
-#   lalu `flt(get_row_size / 65535 * 100, 2)`; galat apa pun -> 0.0; `frappe/database/mariadb/mysqlclient.py:
-#   get_row_size` tanpa filter TABLE_SCHEMA, jadi bergantung pada hak user DB site);
-# - `frappe/custom/doctype/custom_field/custom_field.py:get_fields_label` (meta `get_meta(doctype)`; DocType inti ->
-#   msgprint tanpa `message`; tanpa cek izin DocType, U5 K9);
+#   then `flt(get_row_size / 65535 * 100, 2)`; any error -> 0.0; `frappe/database/mariadb/mysqlclient.py:
+#   get_row_size` without a TABLE_SCHEMA filter, so it depends on the rights of the site DB user);
+# - `frappe/custom/doctype/custom_field/custom_field.py:get_fields_label` (meta `get_meta(doctype)`; core DocType ->
+#   msgprint without `message`; no DocType permission check, U5 K9);
 # - `frappe/custom/doctype/customize_form/customize_form.py:get_orphaned_columns` (`only_for("System Manager")`,
 #   `begin(read_only=True)`, `model/meta.py:trim_table(dry_run=True)`);
-# - `customize_form.py:get_link_filters_from_doc_without_customisations` (`get_doc("DocType")` tanpa cek izin,
-#   `field[0].link_filters`; field tidak ada -> IndexError).
-# Baca saja (tidak ada tulisan di jalur ini), aman di oracle hidup. Karat dulu 501 (S-HTTP-02).
+# - `customize_form.py:get_link_filters_from_doc_without_customisations` (`get_doc("DocType")` without a permission
+#   check, `field[0].link_filters`; missing field -> IndexError).
+# Read only (this path has no writes), safe on the live oracle. Karat used to answer 501 (S-HTTP-02).
 name: read/customize/helpers
 as: Administrator
 milestone: M5
@@ -26,7 +26,7 @@ steps:
       form: { doctype: KT Simple }
     expect_same: [status, body]
 
-  - name: get_row_size_utilization KT Types (banyak kolom)
+  - name: get_row_size_utilization KT Types (many columns)
     request:
       method: POST
       path: /api/method/frappe.core.doctype.doctype.doctype.get_row_size_utilization
@@ -34,7 +34,7 @@ steps:
       form: { doctype: KT Types }
     expect_same: [status, body]
 
-  - name: get_row_size_utilization Customize Form (Single tanpa tabel -> 0.0)
+  - name: get_row_size_utilization Customize Form (Single without a table -> 0.0)
     request:
       method: POST
       path: /api/method/frappe.core.doctype.doctype.doctype.get_row_size_utilization
@@ -42,7 +42,7 @@ steps:
       form: { doctype: Customize Form }
     expect_same: [status, body]
 
-  - name: get_row_size_utilization DocType tidak ada (0.0)
+  - name: get_row_size_utilization DocType does not exist (0.0)
     request:
       method: POST
       path: /api/method/frappe.core.doctype.doctype.doctype.get_row_size_utilization
@@ -50,7 +50,7 @@ steps:
       form: { doctype: KT Nope }
     expect_same: [status, body]
 
-  - name: get_row_size_utilization tanpa argumen
+  - name: get_row_size_utilization without arguments
     request:
       method: POST
       path: /api/method/frappe.core.doctype.doctype.doctype.get_row_size_utilization
@@ -58,14 +58,14 @@ steps:
       form: {}
     expect_same: [status, error_shape, body]
 
-  - name: get_fields_label KT Customized (Custom Field dan field_order)
+  - name: get_fields_label KT Customized (Custom Field and field_order)
     request:
       method: GET
       path: /api/method/frappe.custom.doctype.custom_field.custom_field.get_fields_label
       query: { doctype: KT Customized }
     expect_same: [status, body]
 
-  - name: get_fields_label lewat QUERY seperti form Custom Field
+  - name: get_fields_label through QUERY like the Custom Field form
     request:
       method: QUERY
       path: /api/method/frappe.custom.doctype.custom_field.custom_field.get_fields_label
@@ -73,34 +73,34 @@ steps:
       form: { doctype: KT Simple }
     expect_same: [status, body]
 
-  - name: get_fields_label ToDo (label kosong untuk break)
+  - name: get_fields_label ToDo (empty label for breaks)
     request:
       method: GET
       path: /api/method/frappe.custom.doctype.custom_field.custom_field.get_fields_label
       query: { doctype: ToDo }
     expect_same: [status, body]
 
-  - name: get_fields_label User (DocType inti, msgprint)
+  - name: get_fields_label User (core DocType, msgprint)
     request:
       method: GET
       path: /api/method/frappe.custom.doctype.custom_field.custom_field.get_fields_label
       query: { doctype: User }
     expect_same: [status, body]
 
-  - name: get_fields_label DocType tidak ada
+  - name: get_fields_label DocType does not exist
     request:
       method: GET
       path: /api/method/frappe.custom.doctype.custom_field.custom_field.get_fields_label
       query: { doctype: KT Nope }
     expect_same: [status, error_shape, body]
 
-  - name: get_fields_label tanpa doctype
+  - name: get_fields_label without doctype
     request:
       method: GET
       path: /api/method/frappe.custom.doctype.custom_field.custom_field.get_fields_label
     expect_same: [status, error_shape, body]
 
-  - name: get_orphaned_columns KT Simple (kosong)
+  - name: get_orphaned_columns KT Simple (empty)
     request:
       method: GET
       path: /api/method/frappe.custom.doctype.customize_form.customize_form.get_orphaned_columns
@@ -114,63 +114,63 @@ steps:
       query: { doctype: KT Customized }
     expect_same: [status, body]
 
-  - name: get_orphaned_columns KT Single (tabel tidak ada)
+  - name: get_orphaned_columns KT Single (table does not exist)
     request:
       method: GET
       path: /api/method/frappe.custom.doctype.customize_form.customize_form.get_orphaned_columns
       query: { doctype: KT Single }
     expect_same: [status, error_shape, body]
 
-  - name: get_orphaned_columns DocType tidak ada
+  - name: get_orphaned_columns DocType does not exist
     request:
       method: GET
       path: /api/method/frappe.custom.doctype.customize_form.customize_form.get_orphaned_columns
       query: { doctype: KT Nope }
     expect_same: [status, error_shape, body]
 
-  - name: get_link_filters_from_doc_without_customisations field Link tanpa filter
+  - name: get_link_filters_from_doc_without_customisations Link field without filters
     request:
       method: GET
       path: /api/method/frappe.custom.doctype.customize_form.customize_form.get_link_filters_from_doc_without_customisations
       query: { doctype: KT Simple, fieldname: user }
     expect_same: [status, body]
 
-  - name: get_link_filters_from_doc_without_customisations field tidak ada (IndexError)
+  - name: get_link_filters_from_doc_without_customisations field does not exist (IndexError)
     request:
       method: GET
       path: /api/method/frappe.custom.doctype.customize_form.customize_form.get_link_filters_from_doc_without_customisations
       query: { doctype: KT Simple, fieldname: nope }
     expect_same: [status, error_shape, body]
 
-  - name: get_link_filters_from_doc_without_customisations DocType tidak ada
+  - name: get_link_filters_from_doc_without_customisations DocType does not exist
     request:
       method: GET
       path: /api/method/frappe.custom.doctype.customize_form.customize_form.get_link_filters_from_doc_without_customisations
       query: { doctype: KT Nope, fieldname: user }
     expect_same: [status, error_shape, body]
 
-  - name: login user_limited (K9 tiru)
+  - name: login user_limited (K9 replicated)
     request:
       method: POST
       path: /api/method/login
       json: { usr: user_limited@example.com, pwd: "Karat#Test1" }
     expect_same: [status]
 
-  - name: user_limited get_fields_label KT Restricted (metadata terbuka, U5 K9)
+  - name: user_limited get_fields_label KT Restricted (metadata is open, U5 K9)
     request:
       method: GET
       path: /api/method/frappe.custom.doctype.custom_field.custom_field.get_fields_label
       query: { doctype: KT Restricted }
     expect_same: [status, body]
 
-  - name: user_limited get_link_filters KT Restricted (tanpa cek izin, U5 K9)
+  - name: user_limited get_link_filters KT Restricted (without a permission check, U5 K9)
     request:
       method: GET
       path: /api/method/frappe.custom.doctype.customize_form.customize_form.get_link_filters_from_doc_without_customisations
       query: { doctype: KT Restricted, fieldname: title }
     expect_same: [status, body]
 
-  - name: user_limited get_row_size_utilization ditolak (DocType)
+  - name: user_limited get_row_size_utilization rejected (DocType)
     request:
       method: POST
       path: /api/method/frappe.core.doctype.doctype.doctype.get_row_size_utilization
@@ -178,7 +178,7 @@ steps:
       form: { doctype: KT Simple }
     expect_same: [status, error_shape, body]
 
-  - name: user_limited get_orphaned_columns ditolak (only_for)
+  - name: user_limited get_orphaned_columns rejected (only_for)
     request:
       method: GET
       path: /api/method/frappe.custom.doctype.customize_form.customize_form.get_orphaned_columns

@@ -1,0 +1,110 @@
+# Controller class functions of Module Def, Workflow, and Email Queue that are not whitelisted (K-M6-91 b):
+# `frappe/handler.py:run_doc_method`, `Document.is_whitelisted` (REST v1 `run_method`, v2 `/method/`), and
+# `frappe/__init__.py:is_whitelisted`. The three classes have no whitelisted methods
+# (`core/doctype/module_def/module_def.py`, `workflow/doctype/workflow/workflow.py`,
+# `email/doctype/email_queue/email_queue.py`), so all of them are 403 "Function <module>.<function> is not whitelisted."
+# before any of them runs, also `@staticmethod` and `@classmethod`. A name that does not exist: 500 AttributeError
+# through `run_doc_method`, 404 through REST. Workflow and Email Queue are sent as new documents because the fixture has
+# none. The properties `to`, `cc`, `attachments_list`, and the class attribute `DOCTYPE` of Email Queue stay D-4
+# (S-HTTP-21). Read only.
+name: read/m6s21_controller_attrs
+as: Administrator
+milestone: M6
+headers:
+  Accept: application/json
+  X-Requested-With: XMLHttpRequest
+vars:
+  lim: "token ktlimitedkey001:ktlimitedsec001"
+  workflow: '{"doctype":"Workflow","name":"new-workflow-e2e","__islocal":1,"workflow_name":"E2E","document_type":"KT Simple","is_active":0}'
+  queue: '{"doctype":"Email Queue","name":"new-email-queue-e2e","__islocal":1,"status":"Not Sent"}'
+steps:
+  - name: Module Def on_update
+    request:
+      method: GET
+      path: /api/method/run_doc_method
+      query: { dt: Module Def, dn: Core, method: on_update }
+    expect_same: [status, body, error_shape]
+  - name: Module Def delete_module_from_file
+    request:
+      method: POST
+      path: /api/method/run_doc_method
+      form: { dt: Module Def, dn: Core, method: delete_module_from_file }
+    expect_same: [status, body, error_shape]
+  - name: Module Def function that does not exist
+    request:
+      method: GET
+      path: /api/method/run_doc_method
+      query: { dt: Module Def, dn: Core, method: nonexistent_xyz }
+    expect_same: [status, body, error_shape]
+  - name: Module Def REST v1 run_method
+    request:
+      method: GET
+      path: /api/resource/Module%20Def/Core
+      query: { run_method: create_modules_folder }
+    expect_same: [status, body, error_shape]
+  - name: Module Def REST v1 run_method that does not exist
+    request:
+      method: GET
+      path: /api/resource/Module%20Def/Core
+      query: { run_method: nonexistent_xyz }
+    expect_same: [status, body, error_shape]
+  - name: Module Def REST v2
+    request:
+      method: GET
+      path: /api/v2/document/Module%20Def/Core/method/before_rename
+    expect_same: [status, body, error_shape]
+  - name: Module Def user_limited, who may read Module Def
+    request:
+      method: GET
+      path: /api/method/run_doc_method
+      query: { dt: Module Def, dn: Core, method: on_update }
+      headers: { Authorization: "${lim}", Cookie: "sid=Guest" }
+    expect_same: [status, body, error_shape]
+  - name: Workflow set_active
+    request:
+      method: POST
+      path: /api/method/run_doc_method
+      form: { docs: "${workflow}", method: set_active }
+    expect_same: [status, body, error_shape]
+  - name: Workflow validate
+    request:
+      method: POST
+      path: /api/method/run_doc_method
+      form: { docs: "${workflow}", method: validate }
+    expect_same: [status, body, error_shape]
+  - name: Workflow create_custom_field_for_workflow_state
+    request:
+      method: POST
+      path: /api/method/run_doc_method
+      form: { docs: "${workflow}", method: create_custom_field_for_workflow_state }
+    expect_same: [status, body, error_shape]
+  - name: Workflow function that does not exist
+    request:
+      method: POST
+      path: /api/method/run_doc_method
+      form: { docs: "${workflow}", method: nonexistent_xyz }
+    expect_same: [status, body, error_shape]
+  - name: Email Queue send
+    request:
+      method: POST
+      path: /api/method/run_doc_method
+      form: { docs: "${queue}", method: send }
+    expect_same: [status, body, error_shape]
+  - name: Email Queue clear_old_logs, staticmethod
+    request:
+      method: POST
+      path: /api/method/run_doc_method
+      form: { docs: "${queue}", method: clear_old_logs }
+    expect_same: [status, body, error_shape]
+  - name: Email Queue new, classmethod
+    request:
+      method: POST
+      path: /api/method/run_doc_method
+      form: { docs: "${queue}", method: new }
+    expect_same: [status, body, error_shape]
+  - name: Email Queue function that does not exist
+    request:
+      method: POST
+      path: /api/method/run_doc_method
+      form: { docs: "${queue}", method: nonexistent_xyz }
+    expect_same: [status, body, error_shape]

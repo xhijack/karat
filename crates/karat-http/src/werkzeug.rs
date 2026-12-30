@@ -1,6 +1,6 @@
-//! Halaman HTML exception Werkzeug 3.1 (`werkzeug/exceptions.py:HTTPException.get_body`), dipakai saat
-//! upstream menjawab lewat `e.get_response(environ)`: site tidak dikenal (`IncorrectSitePath`), route non-API
-//! yang tidak ada (`NotFound`), body terlalu besar (`RequestEntityTooLarge`).
+//! HTML pages of Werkzeug 3.1 exceptions (`werkzeug/exceptions.py:HTTPException.get_body`), used when
+//! upstream answers through `e.get_response(environ)`: unknown site (`IncorrectSitePath`), a non-API route
+//! that does not exist (`NotFound`), body too large (`RequestEntityTooLarge`).
 
 use axum::body::Body;
 use axum::http::{HeaderValue, StatusCode, header};
@@ -27,7 +27,7 @@ pub fn escape(s: &str) -> String {
     out
 }
 
-/// Body `HTTPException.get_body`: deskripsi di-escape, baris baru menjadi `<br>`.
+/// The body of `HTTPException.get_body`: the description is escaped, newlines become `<br>`.
 pub fn body(code: u16, name: &str, description: &str) -> String {
     let desc = escape(description).replace('\n', "<br>");
     format!(
@@ -37,7 +37,7 @@ pub fn body(code: u16, name: &str, description: &str) -> String {
     )
 }
 
-/// Respons `HTTPException.get_response`: `Content-Type: text/html; charset=utf-8`.
+/// The response of `HTTPException.get_response`: `Content-Type: text/html; charset=utf-8`.
 pub fn response(status: StatusCode, name: &str, description: &str) -> Response {
     let mut res = Response::new(Body::from(body(status.as_u16(), name, description)));
     *res.status_mut() = status;
@@ -52,9 +52,9 @@ pub fn not_found(description: &str) -> Response {
     response(StatusCode::NOT_FOUND, "Not Found", description)
 }
 
-/// `MethodNotAllowed(valid_methods)`: halaman 405 dengan header `Allow` (`", ".join(valid_methods)`). Urutan
-/// `valid_methods` upstream berasal dari `set` Python (`StateMachineMatcher.match`, `have_match_for`); Karat memakai
-/// urutan rule (DEV-18).
+/// `MethodNotAllowed(valid_methods)`: the 405 page with the header `Allow` (`", ".join(valid_methods)`). The upstream
+/// order of `valid_methods` comes from a Python `set` (`StateMachineMatcher.match`, `have_match_for`); Karat uses the
+/// order of the rules (DEV-18).
 pub fn method_not_allowed(valid_methods: &[&str]) -> Response {
     let mut res = response(
         StatusCode::METHOD_NOT_ALLOWED,
@@ -90,7 +90,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn site_tidak_ada_120_byte() {
+    fn missing_site_120_bytes() {
         let b = body(404, "Not Found", "unknown.localhost does not exist.");
         assert_eq!(
             b,
@@ -111,7 +111,7 @@ mod tests {
     }
 
     #[test]
-    fn deskripsi_di_escape_dan_br() {
+    fn description_escaped_and_br() {
         assert_eq!(
             body(404, "Not Found", "a<b>\n* x"),
             "<!doctype html>\n<html lang=en>\n<title>404 Not Found</title>\n<h1>Not Found</h1>\n<p>a&lt;b&gt;<br>* x</p>\n"

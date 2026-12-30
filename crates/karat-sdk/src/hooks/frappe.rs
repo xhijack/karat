@@ -1,11 +1,11 @@
-//! Manifest hooks app `frappe` (D-12): port manual `frappe/hooks.py` pada tag v16.63.1.
+//! Hooks manifest of the app `frappe` (D-12): a manual port of `frappe/hooks.py` at tag v16.63.1.
 //!
-//! Satu entri per nama yang dikembalikan `inspect.getmembers(frappe.hooks)` (selain modul, fungsi, kelas, dan
-//! nama berawalan `_`), dengan nilai mentah seperti di `hooks.py` (skalar tetap skalar, list tetap list).
-//! `app_version` = `frappe.__version__`. Cabang `os.getenv("FRAPPE_SENTRY_DSN")` (menambah
-//! `frappe.utils.sentry.set_sentry_context` ke `before_request`/`before_job`) tidak berlaku: Karat tidak
-//! menjalankan Sentry, sama dengan oracle tanpa env itu. Diuji terhadap dump oracle di
-//! `tests/hooks_oracle.rs`. Copyright Frappe Technologies Pvt. Ltd., lisensi MIT (THIRD_PARTY_NOTICES.md).
+//! One entry per name returned by `inspect.getmembers(frappe.hooks)` (except modules, functions, classes, and
+//! names that start with `_`), with the raw values of `hooks.py` (scalars stay scalars, lists stay lists).
+//! `app_version` = `frappe.__version__`. The branch `os.getenv("FRAPPE_SENTRY_DSN")` (which adds
+//! `frappe.utils.sentry.set_sentry_context` to `before_request`/`before_job`) does not apply: Karat does not
+//! run Sentry, the same as the oracle without that env. Tested against the oracle dump in
+//! `tests/hooks_oracle.rs`. Copyright Frappe Technologies Pvt. Ltd., MIT license (THIRD_PARTY_NOTICES.md).
 
 use serde_json::{Value as Json, json};
 

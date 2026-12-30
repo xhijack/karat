@@ -1,7 +1,7 @@
 # Desk page "Download Backups" (`frappe/desk/page/backups/backups.json`, role System Manager; docs/m5/cli.md 4):
-# `frappe.desk.desk_page.getpage?name=backups` mengirim JS/HTML page dari app (`desk_page.py:getpage`,
-# `desk/form/meta.py`); `on_page_show` lalu memanggil `get_backup_files` (`desk/backups/page_admin`). user_limited
-# ditolak `Page.is_permitted`. Hanya baca.
+# `frappe.desk.desk_page.getpage?name=backups` sends the page JS/HTML from the app (`desk_page.py:getpage`,
+# `desk/form/meta.py`); `on_page_show` then calls `get_backup_files` (`desk/backups/page_admin`). user_limited is
+# refused by `Page.is_permitted`. Read-only.
 name: desk/backups/page_load
 as: Administrator
 milestone: M5

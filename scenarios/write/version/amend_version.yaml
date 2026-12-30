@@ -1,9 +1,10 @@
-# Version submit, cancel, dan amend (FR-DOC-9; tahap M3 S11, lifecycle.md 2.16, gaps V5). Upstream
-# `model/document.py:save_version`: tanpa `_doc_before_save` (insert) tetapi dengan `amended_from`, pembanding =
-# `frappe.get_doc(doctype, amended_from)` (dokumen cancelled dari DB). `core/doctype/version/version.py:get_diff`
-# memakai `_amended_from` baris child (diisi Desk `frappe.model.copy_doc(doc, from_amend)`) sebagai nama baris lama
-# bila `amended_from == old.name`; tanpa penanda itu semua baris baru `added` dan semua baris lama `removed`.
-# `changed` memuat `amended_from` (`cstr(None)` = `""`), lalu `name` dan `docstatus` mentah (2 -> 0).
+# Version on submit, cancel, and amend (FR-DOC-9; stage M3 S11, lifecycle.md 2.16, gaps V5). Upstream
+# `model/document.py:save_version`: without `_doc_before_save` (insert) but with `amended_from`, the document to compare
+# with = `frappe.get_doc(doctype, amended_from)` (the cancelled document from the DB).
+# `core/doctype/version/version.py:get_diff` uses `_amended_from` of a child row (filled by Desk
+# `frappe.model.copy_doc(doc, from_amend)`) as the old row name when `amended_from == old.name`; without that marker all
+# new rows are `added` and all old rows `removed`. `changed` contains `amended_from` (`cstr(None)` = `""`), then `name`
+# and the raw `docstatus` (2 -> 0).
 name: write/version/amend_version
 as: Administrator
 milestone: M3
@@ -14,7 +15,7 @@ headers:
   X-Frappe-CMD: ""
   X-Requested-With: XMLHttpRequest
 steps:
-  - name: insert dokumen A dengan dua baris dan satu tag
+  - name: insert document A with two rows and one tag
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -90,7 +91,7 @@ steps:
     db_check:
       - { table: tabVersion, where: "docname = '${a}'" }
 
-  - name: amend A dengan penanda _amended_from baris
+  - name: amend A with the _amended_from marker on the rows
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -124,7 +125,7 @@ steps:
     db_check:
       - { table: tabVersion, where: "docname = '${a1}'" }
 
-  - name: insert dokumen B
+  - name: insert document B
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -160,7 +161,7 @@ steps:
     db_check:
       - { table: tabVersion, where: "docname = '${b}'" }
 
-  - name: amend B tanpa penanda _amended_from (baris added dan removed)
+  - name: amend B without the _amended_from marker (rows added and removed)
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs

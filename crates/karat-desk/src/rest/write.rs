@@ -1,11 +1,11 @@
-//! REST tulis (FR-API-1/2 jalur tulis, M3 S13, docs/m3/writeapi.md 2.3-2.4): `create_doc`, `update_doc`,
-//! `delete_doc` `frappe/api/v1.py` dan `frappe/api/v2.py`, serta `get_request_form_data` v1.
+//! Write REST (write path of FR-API-1/2, M3 S13, docs/m3/writeapi.md 2.3-2.4): `create_doc`, `update_doc`,
+//! `delete_doc` of `frappe/api/v1.py` and `frappe/api/v2.py`, and `get_request_form_data` of v1.
 //!
-//! v1 membaca body lewat [`get_request_form_data`] (body mentah bila `form_dict.data` None, `frappe.parse_json`,
-//! `ValueError` -> `form_dict`), jadi hasilnya bisa objek Python apa pun; operasi dict (`pop`, `in`, `del`,
-//! `Document.update`) pada tipe lain gagal dengan pesan Python 3.14 yang sama ([`DictOps`]). v2 memakai
-//! `frappe.form_dict` apa adanya. Respons dibangun dari dokumen di memori (M3-D10): v1 `as_dict(no_nulls=True)`,
-//! v2 `as_dict()` dengan null.
+//! v1 reads the body through [`get_request_form_data`] (the raw body if `form_dict.data` is None,
+//! `frappe.parse_json`, `ValueError` -> `form_dict`), so the result can be any Python object; dict operations
+//! (`pop`, `in`, `del`, `Document.update`) on other types fail with the same Python 3.14 message ([`DictOps`]). v2
+//! uses `frappe.form_dict` as it is. The response is built from the document in memory (M3-D10): v1
+//! `as_dict(no_nulls=True)`, v2 `as_dict()` with nulls.
 
 use crate::client_write::{copy_read_dict, masked_as_dict};
 use karat_core::{BoxFuture, Ctx, ExcType, FrappeError, FrappeResult, Value};
@@ -19,12 +19,12 @@ fn path_arg(args: &ApiArgs, name: &str) -> String {
     args.get(name).unwrap_or_default().to_owned()
 }
 
-/// Objek Python hasil `get_request_form_data()`.
+/// The Python object from `get_request_form_data()`.
 #[derive(Debug, Clone, PartialEq)]
 pub enum FormData {
-    /// Hasil `orjson.loads`/`frappe.form_dict` (dict, list, str, angka, bool, None).
+    /// The result of `orjson.loads`/`frappe.form_dict` (dict, list, str, number, bool, None).
     Json(Json),
-    /// Body yang bukan UTF-8 sah: `frappe.safe_decode` mengembalikan `bytes` apa adanya.
+    /// A body that is not valid UTF-8: `frappe.safe_decode` returns the `bytes` as they are.
     Bytes,
 }
 
@@ -38,32 +38,31 @@ impl FormData {
     }
 }
 
-/// `api/v1.py:get_request_form_data()`: `frappe.form_dict.data` bila bukan None, selain itu
-/// `frappe.safe_decode(frappe.request.get_data())`; lalu `frappe.parse_json` (teks -> `orjson.loads`; `ValueError`
-/// -> `frappe.form_dict`).
-pub fn get_request_form_data(ctx: &Ctx) -> FormData {
+/// `api/v1.py:get_request_form_data()`: `frappe.form_dict.data` if not None, otherwise
+/// `frappe.safe_decode(frappe.request.get_data())`; then `frappe.parse_json` (text -> `orjson.loads`; `ValueError`
+/// -> `frappe.form_dict`). Text above the limit (DEV-82) becomes an error, not `form_dict`: a save must not answer
+/// 200 without the changes from the client.
+pub fn get_request_form_data(ctx: &Ctx) -> FrappeResult<FormData> {
     let data = match ctx.form_dict.get("data") {
         None | Some(Json::Null) => match std::str::from_utf8(karat_http::request_body(ctx)) {
             Ok(s) => Json::String(s.to_owned()),
-            Err(_) => return FormData::Bytes,
+            Err(_) => return Ok(FormData::Bytes),
         },
         Some(v) => v.clone(),
     };
-    match data {
-        Json::String(s) => match karat_core::json::orjson_loads(&s) {
-            Ok(v) => FormData::Json(v),
-            // `orjson.JSONDecodeError` (subkelas `ValueError`), termasuk teks kosong.
-            Err(_) => FormData::Json(Json::Object(ctx.form_dict.clone())),
-        },
-        other => FormData::Json(other),
-    }
+    Ok(FormData::Json(match data {
+        // `orjson.JSONDecodeError` (a subclass of `ValueError`), including empty text, falls back to `form_dict`.
+        Json::String(s) => karat_core::json::loads_if_json(&s)?
+            .unwrap_or_else(|| Json::Object(ctx.form_dict.clone())),
+        other => other,
+    }))
 }
 
-/// Operasi dict `create_doc`/`update_doc` v1 atas hasil [`get_request_form_data`].
+/// The dict operations of v1 `create_doc`/`update_doc` on the result of [`get_request_form_data`].
 pub trait DictOps {
-    /// `data.pop("doctype", None)` lalu dict-nya.
+    /// `data.pop("doctype", None)`, then the dict itself.
     fn pop_doctype(self) -> FrappeResult<Map<String, Json>>;
-    /// `if "flags" in data: del data["flags"]`, lalu dict yang diteruskan ke `doc.update(data)` (`d.items()`).
+    /// `if "flags" in data: del data["flags"]`, then the dict that is passed to `doc.update(data)` (`d.items()`).
     fn without_flags(self) -> FrappeResult<Map<String, Json>>;
 }
 
@@ -125,9 +124,9 @@ impl DictOps for FormData {
     }
 }
 
-/// `doc.flags.name_set = True` pada `frappe._dict` (`api/v2.py:create_doc` dengan `as_dict` truthy): `doc.flags` =
-/// `dict.get("flags")` (None bila body tidak membawa `flags`), dan nilai bawaan Python mana pun (None, dict, str, int,
-/// list) tidak punya `__dict__` (temuan review L3-06, K22).
+/// `doc.flags.name_set = True` on a `frappe._dict` (`api/v2.py:create_doc` with a truthy `as_dict`): `doc.flags` =
+/// `dict.get("flags")` (None if the body does not carry `flags`), and no built-in Python value (None, dict, str,
+/// int, list) has a `__dict__` (review finding L3-06, K22).
 fn name_set_on_dict_error(flags: Option<&Json>) -> FrappeError {
     let t = flags.map_or("NoneType", karat_db::query::py::type_name);
     FrappeError::new(
@@ -138,8 +137,8 @@ fn name_set_on_dict_error(flags: Option<&Json>) -> FrappeError {
     )
 }
 
-/// `frappe.new_doc(doctype, **data).insert()`: `as_dict` truthy membuat `.insert` dibaca dari `frappe._dict`. v2
-/// (`name_set`) menyetel `doc.flags.name_set` lebih dulu, di antara `new_doc` dan `insert`.
+/// `frappe.new_doc(doctype, **data).insert()`: a truthy `as_dict` means that `.insert` is read from a
+/// `frappe._dict`. v2 (`name_set`) sets `doc.flags.name_set` first, between `new_doc` and `insert`.
 async fn new_and_insert(
     ctx: &mut Ctx,
     doctype: &str,
@@ -164,7 +163,7 @@ async fn new_and_insert(
     }
 }
 
-/// `frappe.get_doc(doc.parenttype, doc.parent).save()` setelah update dokumen child (`update_doc` v1/v2).
+/// `frappe.get_doc(doc.parenttype, doc.parent).save()` after a child document update (`update_doc` v1/v2).
 async fn save_parent_of_child(ctx: &mut Ctx, st: &DocState) -> FrappeResult<()> {
     let Some(parenttype) = st
         .doc
@@ -195,9 +194,10 @@ async fn save_parent_of_child(ctx: &mut Ctx, st: &DocState) -> FrappeResult<()> 
         Value::Int(i) => Json::from(*i),
         Value::Null => Json::Null,
         other => {
-            // STUB S-HTTP-21: `frappe.get_doc(parenttype, parent)` dengan `parent` bukan str/int/None (tepi FR-API-1).
+            // STUB S-HTTP-21: `frappe.get_doc(parenttype, parent)` with a `parent` that is not str/int/None (edge of
+            // FR-API-1).
             return Err(FrappeError::not_implemented(format!(
-                "get_doc induk dengan parent bertipe {}",
+                "get_doc parent with a parent of type {}",
                 pyval::py_type_name(other)
             )));
         }
@@ -211,7 +211,7 @@ async fn save_parent_of_child(ctx: &mut Ctx, st: &DocState) -> FrappeResult<()> 
 pub fn create_v1<'a>(ctx: &'a mut Ctx, args: ApiArgs) -> BoxFuture<'a, MethodResult> {
     Box::pin(async move {
         let doctype = path_arg(&args, "doctype");
-        let data = get_request_form_data(ctx).pop_doctype()?;
+        let data = get_request_form_data(ctx)?.pop_doctype()?;
         let st = new_and_insert(ctx, &doctype, data, false).await?;
         let d = copy_read_dict(ctx, &st, AsDict { no_nulls: true }).await?;
         Ok(Some(Json::Object(d)))
@@ -223,7 +223,7 @@ pub fn update_v1<'a>(ctx: &'a mut Ctx, args: ApiArgs) -> BoxFuture<'a, MethodRes
     Box::pin(async move {
         let doctype = path_arg(&args, "doctype");
         let name = path_arg(&args, "name");
-        let data = get_request_form_data(ctx);
+        let data = get_request_form_data(ctx)?;
         let mut st = ops::get_doc_for_update(ctx, &doctype, &Json::String(name)).await?;
         lifecycle::check_permission(ctx, &st, "write").await?;
         let data = data.without_flags()?;
@@ -238,7 +238,7 @@ pub fn update_v1<'a>(ctx: &'a mut Ctx, args: ApiArgs) -> BoxFuture<'a, MethodRes
     })
 }
 
-/// `(name := data.get("name")) and isinstance(name, str | int)` (`bool` adalah `int`).
+/// `(name := data.get("name")) and isinstance(name, str | int)` (`bool` is an `int`).
 fn v2_name_set(data: &Map<String, Json>) -> bool {
     match data.get("name") {
         Some(Json::String(s)) => !s.is_empty(),
@@ -275,7 +275,7 @@ pub fn update_v2<'a>(ctx: &'a mut Ctx, args: ApiArgs) -> BoxFuture<'a, MethodRes
         st.shadow_tail = karat_doc::shadow::Tail::ApplyAsDict;
         st.email_frames = karat_doc::validators::EmailFrames::RestUpdate;
         lifecycle::save(ctx, &mut st).await?;
-        // `doc.apply_fieldlevel_read_permissions()` lalu `doc.as_dict()` (temuan review L1a-41).
+        // `doc.apply_fieldlevel_read_permissions()`, then `doc.as_dict()` (review finding L1a-41).
         karat_doc::shadow::reach(&st, "as_dict")?;
         let masked =
             karat_perm::fields::apply_fieldlevel_read_permissions(ctx, &mut st.doc).await?;
@@ -286,7 +286,7 @@ pub fn update_v2<'a>(ctx: &'a mut Ctx, args: ApiArgs) -> BoxFuture<'a, MethodRes
 }
 
 /// `api/v1.py:delete_doc(doctype, name)`: `frappe.delete_doc(doctype, name, ignore_missing=False)` ("TODO: child doc
-/// handling": baris child dihapus langsung tanpa menyimpan induk), lalu 202 `"ok"`.
+/// handling": a child row is deleted directly without saving its parent), then 202 `"ok"`.
 pub fn delete_v1<'a>(ctx: &'a mut Ctx, args: ApiArgs) -> BoxFuture<'a, MethodResult> {
     Box::pin(async move {
         let doctype = path_arg(&args, "doctype");
@@ -301,8 +301,8 @@ pub fn delete_v1<'a>(ctx: &'a mut Ctx, args: ApiArgs) -> BoxFuture<'a, MethodRes
     })
 }
 
-/// `api/v2.py:delete_doc(doctype, name)`: `frappe.client.delete_doc(doctype, name)` (baris child lewat induknya), lalu
-/// 202 `"ok"`.
+/// `api/v2.py:delete_doc(doctype, name)`: `frappe.client.delete_doc(doctype, name)` (a child row through its
+/// parent), then 202 `"ok"`.
 pub fn delete_v2<'a>(ctx: &'a mut Ctx, args: ApiArgs) -> BoxFuture<'a, MethodResult> {
     Box::pin(async move {
         let doctype = path_arg(&args, "doctype");
@@ -332,9 +332,10 @@ mod tests {
         FormData::Json(v)
     }
 
-    /// Pesan Python 3.14.8 container oracle (`v.name_set = True`), lihat `write/api/review_v2_as_dict_name`.
+    /// The Python 3.14.8 messages of the oracle container (`v.name_set = True`), see
+    /// `write/api/review_v2_as_dict_name`.
     #[test]
-    fn name_set_pada_dict_v2() {
+    fn name_set_on_v2_dict() {
         let line = |v: Option<Json>| name_set_on_dict_error(v.as_ref()).exception_line();
         let want = |t: &str| {
             format!(
@@ -352,7 +353,7 @@ mod tests {
     }
 
     #[test]
-    fn pop_doctype_seperti_python() {
+    fn pop_doctype_like_python() {
         let m = fd(json!({"doctype": "x", "title": "a"}))
             .pop_doctype()
             .unwrap();
@@ -378,7 +379,7 @@ mod tests {
     }
 
     #[test]
-    fn without_flags_seperti_python() {
+    fn without_flags_like_python() {
         let m = fd(json!({"flags": {"a": 1}, "qty": 2}))
             .without_flags()
             .unwrap();

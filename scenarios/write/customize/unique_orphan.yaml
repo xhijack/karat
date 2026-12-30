@@ -1,12 +1,13 @@
-# Custom Field `unique` dan kolom yatim (plan.md 3.2 S16, DEV-48): `save_customization` menambah Data `unique = 1`
-# (Custom Field `on_update` -> `updatedb`: ADD COLUMN + UNIQUE, `mariadb/schema.py: MariaDBTable.alter`), nilai ganda
-# ditolak (`DuplicateEntryError`), menghapus baris dari payload -> `delete_custom_fields` -> `frappe.delete_doc("Custom
-# Field")` (`custom_field.py: CustomField.on_trash`: kolom tidak di-drop), `get_orphaned_columns` (`trim_table`
-# dry_run, `model/meta.py: trim_table`), `CustomizeForm.trim_table` (DROP COLUMN, DEV-48: izin tulis Customize Form),
-# lalu Property Setter `unique` atas field standar `code` yang nilainya ganda (`KT5-DUP`): `updatedb` gagal (DUP_ENTRY
-# -> "field cannot be set as unique", `MariaDBTable.alter`), termasuk sisa Property Setter sesudah commit implisit DDL.
-# Tiga langkah terakhir (Custom Field REST dihapus, `trim_table` kedua) mengembalikan tabKT Customize ke skema pristine,
-# sehingga dbdiff isi tabel itu membaca "sebelum" dari pristine (K-M5-45 d, `runner.rs: DdlSnapshot::finish`).
+# A `unique` Custom Field and orphaned columns (plan.md 3.2 S16, DEV-48): `save_customization` adds a Data field with
+# `unique = 1` (Custom Field `on_update` -> `updatedb`: ADD COLUMN + UNIQUE, `mariadb/schema.py: MariaDBTable.alter`), a
+# duplicate value is rejected (`DuplicateEntryError`), dropping the row from the payload -> `delete_custom_fields` ->
+# `frappe.delete_doc("Custom Field")` (`custom_field.py: CustomField.on_trash`: the column is not dropped),
+# `get_orphaned_columns` (`trim_table` dry_run, `model/meta.py: trim_table`), `CustomizeForm.trim_table` (DROP COLUMN,
+# DEV-48: write permission on Customize Form), then a `unique` Property Setter on the standard field `code` whose values
+# are duplicated (`KT5-DUP`): `updatedb` fails (DUP_ENTRY -> "field cannot be set as unique", `MariaDBTable.alter`),
+# including the Property Setter that is left after the implicit commit of the DDL. The last three steps (the REST Custom
+# Field is deleted, a second `trim_table`) return tabKT Customize to the pristine schema, so the content dbdiff of that
+# table reads "before" from pristine (K-M5-45 d, `runner.rs: DdlSnapshot::finish`).
 name: write/customize/unique_orphan
 as: Administrator
 milestone: M5
@@ -16,7 +17,7 @@ db_diff: auto
 vars:
   k: "E2E-${uniq}-U"
 steps:
-  - name: save_customization tambah Data unique
+  - name: save_customization adds a unique Data field
     request:
       method: POST
       path: /api/method/run_doc_method
@@ -44,7 +45,7 @@ steps:
       - { table: tabCustom Field, where: "dt = 'KT Customize'" }
       - { table: tabPermission Log, where: "for_document = 'KT Customize'" }
 
-  - name: dokumen dengan kode unik
+  - name: document with a unique code
     request:
       method: POST
       path: "/api/resource/KT Customize"
@@ -53,7 +54,7 @@ steps:
     expect_same: [status, body]
     capture: { n1: body.data.name }
 
-  - name: kode unik ganda ditolak
+  - name: duplicate unique code rejected
     request:
       method: POST
       path: "/api/resource/KT Customize"
@@ -61,7 +62,7 @@ steps:
       json: { title: "e2e-${uniq}-u2", custom_e2e_kode_unik: "${k}" }
     expect_same: [status, body]
 
-  - name: save_customization tanpa baris kustom (hapus Custom Field)
+  - name: save_customization without the custom rows (deletes the Custom Fields)
     request:
       method: POST
       path: /api/method/run_doc_method
@@ -88,19 +89,19 @@ steps:
       - { table: tabCustom Field, where: "dt = 'KT Customize'" }
       - { table: tabPermission Log, where: "for_document = 'KT Customize'" }
 
-  - name: get_orphaned_columns sesudah hapus
+  - name: get_orphaned_columns after the delete
     request:
       method: GET
       path: "/api/method/frappe.custom.doctype.customize_form.customize_form.get_orphaned_columns?doctype=KT%20Customize"
     expect_same: [status, body]
 
-  - name: getdoctype KT Customize tanpa field terhapus
+  - name: getdoctype KT Customize without the deleted fields
     request:
       method: GET
       path: "/api/method/frappe.desk.form.load.getdoctype?doctype=KT%20Customize"
     expect_same: [status, body]
 
-  - name: dokumen tanpa nilai kolom yatim
+  - name: document without a value in the orphaned column
     request:
       method: POST
       path: "/api/resource/KT Customize"
@@ -122,13 +123,13 @@ steps:
           {"name": "Customize Form", "doctype": "Customize Form", "__unsaved": 1, "doc_type": "KT Customize"}
     expect_same: [status, body]
 
-  - name: get_orphaned_columns sesudah trim
+  - name: get_orphaned_columns after the trim
     request:
       method: GET
       path: "/api/method/frappe.custom.doctype.customize_form.customize_form.get_orphaned_columns?doctype=KT%20Customize"
     expect_same: [status, body]
 
-  - name: Property Setter unique code bernilai ganda (updatedb gagal)
+  - name: unique Property Setter on code with duplicate values (updatedb fails)
     request:
       method: POST
       path: /api/method/run_doc_method
@@ -155,17 +156,18 @@ steps:
       - { table: tabProperty Setter, where: "doc_type = 'KT Customize'" }
       - { table: tabPermission Log, where: "for_document = 'KT Customize'" }
 
-  - name: getdoctype KT Customize sesudah updatedb gagal
+  - name: getdoctype KT Customize after the failed updatedb
     request:
       method: GET
       path: "/api/method/frappe.desk.form.load.getdoctype?doctype=KT%20Customize"
     expect_same: [status, body]
 
-  # Sejak K-M5-45 (d) (G3-fix-h) `DdlSnapshot::finish` membaca isi "sebelum" tabel yang kembali ke skema pristine dari
-  # pristine (P3 handoff-s16: snapshot menjawab 1412 atau isi sekarang). Langkah ini dulu hanya membuat tabKT Customize
-  # tercatat ber-DDL; kini tetap ada (insert Custom Field lewat REST), dan dua langkah sesudahnya mengembalikan tabel ke
-  # skema pristine sehingga dbdiff isi tabKT Customize dibandingkan lewat jalur baru itu.
-  - name: Custom Field akhir lewat REST
+  # Since K-M5-45 (d) (G3-fix-h) `DdlSnapshot::finish` reads the "before" content of a table that returned to the
+  # pristine schema from pristine (P3 handoff-s16: the snapshot answered 1412 or the current content). This step used to
+  # exist only so that tabKT Customize was recorded as having DDL; now it stays (insert a Custom Field through REST),
+  # and the two steps after it return the table to the pristine schema so that the content dbdiff of tabKT Customize is
+  # compared through that new path.
+  - name: final Custom Field via REST
     request:
       method: POST
       path: "/api/resource/Custom Field"
@@ -175,7 +177,7 @@ steps:
     db_check:
       - { table: tabCustom Field, where: "dt = 'KT Customize'" }
 
-  - name: hapus Custom Field akhir (kolom yatim tetap)
+  - name: delete the final Custom Field (the orphaned column stays)
     request:
       method: DELETE
       path: "/api/resource/Custom Field/KT Customize-custom_e2e_akhir"
@@ -184,7 +186,7 @@ steps:
     db_check:
       - { table: tabCustom Field, where: "dt = 'KT Customize'" }
 
-  - name: trim_table kedua (skema kembali ke pristine)
+  - name: second trim_table (the schema is back to pristine)
     request:
       method: POST
       path: /api/method/run_doc_method
@@ -195,7 +197,7 @@ steps:
           {"name": "Customize Form", "doctype": "Customize Form", "__unsaved": 1, "doc_type": "KT Customize"}
     expect_same: [status, body]
 
-  - name: get_orphaned_columns sesudah trim kedua
+  - name: get_orphaned_columns after the second trim
     request:
       method: GET
       path: "/api/method/frappe.custom.doctype.customize_form.customize_form.get_orphaned_columns?doctype=KT%20Customize"

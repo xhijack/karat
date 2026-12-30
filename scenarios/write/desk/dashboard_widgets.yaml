@@ -1,0 +1,280 @@
+# Number cards, charts, and Dashboards from the Desk forms and dialogs as Administrator (M6 S34, K-M6-115):
+# `frappe/desk/doctype/{number_card,dashboard_chart,dashboard,dashboard_settings,dashboard_chart_source}/`.
+# - `create_number_card` and `create_dashboard_chart`: a name that is already used gets a number suffix
+#   (`append_number_if_name_exists`), and the chart's `custom_options` are stored as `json.dumps`.
+# - `create_report_number_card` and `create_report_chart` (Query Report) link their result to a Dashboard directly.
+# - `Dashboard.on_update` removes `is_default` from the other Dashboards. Standard documents are rejected outside
+#   developer_mode.
+name: write/desk/dashboard_widgets
+as: Administrator
+milestone: M6
+isolation: reset
+headers:
+  Accept: application/json
+  X-Requested-With: XMLHttpRequest
+vars:
+  card: frappe.desk.doctype.number_card.number_card
+  chart: frappe.desk.doctype.dashboard_chart.dashboard_chart
+steps:
+  - name: Document Type card
+    request:
+      method: POST
+      path: /api/method/${card}.create_number_card
+      form:
+        args: { label: S34 Kartu, type: Document Type, function: Count, document_type: KT Simple, is_public: 1, filters_json: "[]", dashboard: diabaikan }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabNumber Card, where: "name like 'S34%'" }
+      - { table: tabVersion, where: "ref_doctype = 'Number Card'" }
+
+  - name: same label gets a suffix
+    request:
+      method: POST
+      path: /api/method/${card}.create_number_card
+      json:
+        args: { label: S34 Kartu, type: Custom, method: frappe.ping, function: "" }
+    expect_same: [status, body]
+
+  - name: card without an aggregate field
+    request:
+      method: POST
+      path: /api/method/${card}.create_number_card
+      form: { args: { label: S34 Tolak, type: Document Type, function: Sum, document_type: KT Simple } }
+    expect_same: [status, body]
+
+  - name: child table card without a parent
+    request:
+      method: POST
+      path: /api/method/${card}.create_number_card
+      form: { args: { label: S34 Tolak, type: Document Type, function: Count, document_type: Has Role } }
+    expect_same: [status, body]
+
+  - name: Report card without a field
+    request:
+      method: POST
+      path: /api/method/${card}.create_number_card
+      form: { args: { label: S34 Tolak, type: Report } }
+    expect_same: [status, body]
+
+  - name: Custom card without a method
+    request:
+      method: POST
+      path: /api/resource/Number Card
+      json: { label: S34 Tolak, type: Custom }
+    expect_same: [status, body]
+
+  - name: card without a label
+    request:
+      method: POST
+      path: /api/resource/Number Card
+      json: { type: Custom, method: frappe.ping }
+    expect_same: [status, body]
+
+  - name: time series chart
+    request:
+      method: POST
+      path: /api/method/${chart}.create_dashboard_chart
+      form:
+        args: { chart_name: S34 Chart, chart_type: Count, document_type: KT Simple, based_on: creation, timeseries: 1, timespan: Last Year, time_interval: Monthly, type: Bar, is_public: 1, filters_json: "[]", custom_options: { colors: [blue], axisOptions: { shortenYAxisNumbers: 1 } } }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabDashboard Chart, where: "name like 'S34%'" }
+
+  - name: Group By chart with the same name
+    request:
+      method: POST
+      path: /api/method/${chart}.create_dashboard_chart
+      json:
+        args: "{\"chart_name\": \"S34 Chart\", \"chart_type\": \"Group By\", \"document_type\": \"KT Simple\", \"group_by_type\": \"Count\", \"group_by_based_on\": \"status\", \"type\": \"Pie\", \"filters_json\": \"[]\"}"
+    expect_same: [status, body]
+
+  - name: chart without a DocType
+    request:
+      method: POST
+      path: /api/method/${chart}.create_dashboard_chart
+      form: { args: { chart_name: S34 Tolak, chart_type: Count, filters_json: "[]" } }
+    expect_same: [status, body]
+
+  - name: Sum chart without a value field
+    request:
+      method: POST
+      path: /api/method/${chart}.create_dashboard_chart
+      form: { args: { chart_name: S34 Tolak, chart_type: Sum, document_type: KT Simple, based_on: creation, filters_json: "[]" } }
+    expect_same: [status, body]
+
+  - name: Group By chart without an aggregate field
+    request:
+      method: POST
+      path: /api/method/${chart}.create_dashboard_chart
+      form: { args: { chart_name: S34 Tolak, chart_type: Group By, group_by_type: Average, group_by_based_on: status, document_type: KT Simple, filters_json: "[]" } }
+    expect_same: [status, body]
+
+  - name: chart from a Single
+    request:
+      method: POST
+      path: /api/method/${chart}.create_dashboard_chart
+      form: { args: { chart_name: S34 Tolak, chart_type: Count, document_type: System Settings, based_on: modified, filters_json: "[]" } }
+    expect_same: [status, body]
+
+  - name: chart options that are not JSON
+    request:
+      method: PUT
+      path: /api/resource/Dashboard Chart/S34 Chart
+      json: { custom_options: "abc" }
+    expect_same: [status, body]
+
+  - name: standard chart rejected
+    request:
+      method: PUT
+      path: /api/resource/Dashboard Chart/Login Activity
+      json: { color: "#112233" }
+    expect_same: [status, body]
+
+  - name: default Dashboard
+    request:
+      method: POST
+      path: /api/resource/Dashboard
+      json: { dashboard_name: S34 Papan, is_default: 1, chart_options: "{\"height\": 200}", charts: [{ chart: S34 Chart, width: Full }], cards: [{ card: S34 Kartu }] }
+    expect_same: [status, body]
+
+  - name: second default Dashboard unsets the first
+    request:
+      method: POST
+      path: /api/resource/Dashboard
+      json: { dashboard_name: S34 Papan Dua, is_default: 1, charts: [{ chart: S34 Chart }] }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabDashboard }
+
+  - name: card from a Query Report to a Dashboard
+    request:
+      method: POST
+      path: /api/method/${card}.create_report_number_card
+      form:
+        args: { dashboard: S34 Papan, type: Report, report_name: Permitted Documents For User, filters_json: "{}", set_standard: 0, report_field: idx, report_function: Sum, label: S34 Kartu Report }
+    expect_same: [status, body]
+
+  - name: chart from a Query Report to a Dashboard
+    request:
+      method: POST
+      path: /api/method/${chart}.create_report_chart
+      form:
+        args: { dashboard: S34 Papan, chart_type: Report, report_name: Permitted Documents For User, type: Bar, filters_json: "{}", custom_options: { chart_type: Bar, x_field: name, y_fields: [idx], y_axis_fields: [{ y_field: idx, color: "#ff0000" }] }, set_standard: 0, chart_name: S34 Chart, x_field: name, y_axis: [{ y_field: idx, color: "#ff0000" }], use_report_chart: 0 }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabDashboard Chart Field, where: "parent like 'S34%'" }
+
+  - name: link an existing card
+    request:
+      method: POST
+      path: /api/method/${card}.add_card_to_dashboard
+      form: { args: { dashboard: S34 Papan Dua, name: S34 Kartu } }
+    expect_same: [status, body]
+
+  - name: link an existing chart
+    request:
+      method: POST
+      path: /api/method/${chart}.add_chart_to_dashboard
+      form: { args: { dashboard: S34 Papan Dua, name: S34 Chart-1 } }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabDashboard Chart Link, where: "parent like 'S34%'" }
+      - { table: tabNumber Card Link, where: "parent like 'S34%'" }
+      - { table: tabVersion, where: "ref_doctype = 'Dashboard'" }
+
+  - name: Dashboard does not exist
+    request:
+      method: POST
+      path: /api/method/${card}.add_card_to_dashboard
+      form: { args: { name: S34 Kartu } }
+    expect_same: [status, body]
+
+  - name: standard Dashboard rejected
+    request:
+      method: PUT
+      path: /api/resource/Dashboard/S34 Papan
+      json: { is_standard: 1, module: Desk }
+    expect_same: [status, body]
+
+  - name: getdoc Dashboard
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      query: { doctype: Dashboard, name: S34 Papan }
+    expect_same: [status, body.docs]
+
+  - name: get_permitted_charts
+    request:
+      method: GET
+      path: /api/method/frappe.desk.doctype.dashboard.dashboard.get_permitted_charts
+      query: { dashboard_name: S34 Papan }
+    expect_same: [status, body]
+
+  - name: get_permitted_cards
+    request:
+      method: GET
+      path: /api/method/frappe.desk.doctype.dashboard.dashboard.get_permitted_cards
+      query: { dashboard_name: S34 Papan }
+    expect_same: [status, body]
+
+  - name: get_parent_doctypes
+    request:
+      method: GET
+      path: /api/method/${chart}.get_parent_doctypes
+      query: { child_type: Has Role }
+    expect_same: [status, body]
+
+  - name: prepare Dashboard Settings
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.dashboard_settings.dashboard_settings.create_dashboard_settings
+      form: { user: Administrator }
+    expect_same: [status]
+
+  - name: save the chart filters
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.dashboard_settings.dashboard_settings.save_chart_config
+      form: { reset: "0", config: { timespan: Last Month, filters: [[KT Simple, status, "=", Open]] }, chart_name: S34 Chart }
+    expect_same: [status, body]
+
+  - name: change the time range of the chart
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.dashboard_settings.dashboard_settings.save_chart_config
+      form: { reset: "0", config: { timespan: Last Quarter }, chart_name: S34 Chart }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabDashboard Settings, where: "name = 'Administrator'" }
+
+  - name: null config rejected
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.dashboard_settings.dashboard_settings.save_chart_config
+      form: { reset: "0", config: "null", chart_name: S34 Chart-1 }
+    expect_same: [status, error_shape, body.exception]
+    db_check:
+      - { table: tabDashboard Settings, where: "name = 'Administrator'" }
+
+  - name: restore the chart filters
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.dashboard_settings.dashboard_settings.save_chart_config
+      form: { reset: "1", config: {}, chart_name: S34 Chart }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabDashboard Settings, where: "name = 'Administrator'" }
+
+  - name: chart source only in developer_mode
+    request:
+      method: POST
+      path: /api/resource/Dashboard Chart Source
+      json: { source_name: S34 Sumber, module: Desk }
+    expect_same: [status, body]
+
+  - name: get_config source does not exist
+    request:
+      method: GET
+      path: /api/method/frappe.desk.doctype.dashboard_chart_source.dashboard_chart_source.get_config
+      query: { name: S34 Sumber }
+    expect_same: [status, body]

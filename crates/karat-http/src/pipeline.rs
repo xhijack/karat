@@ -1,25 +1,29 @@
-//! Satu request, urutan persis `frappe/app.py:application`:
+//! One request, in the exact order of `frappe/app.py:application`:
 //!
-//! 1. `init_request`: resolusi site (404 HTML Werkzeug bila tidak dikenal), config, `is_ajax`, maintenance
-//!    mode, batas body, `make_form_dict`, lalu (selain OPTIONS) `HTTPRequest` lewat [`SessionLayer::resume`].
+//! 1. `init_request`: site resolution (Werkzeug 404 HTML if unknown), config, `is_ajax`, maintenance
+//!    mode, body limit, `make_form_dict`, then (except OPTIONS) `HTTPRequest` through [`SessionLayer::resume`].
 //! 2. `validate_auth`.
-//! 3. Dispatch: OPTIONS -> kosong; `form_dict.cmd` -> RPC lama; `/api/` -> `api.handle`; `/backups`,
+//! 3. Dispatch: OPTIONS -> empty; `form_dict.cmd` -> old RPC; `/api/` -> `api.handle`; `/backups`,
 //!    `/.well-known/` -> D-4; `/private/files/` -> `download_private_file` ([`crate::files`]); GET/HEAD/POST ->
-//!    halaman web; selain itu `NotFound`.
-//! 4. Exception: `handle_exception` (JSON atau HTML) lalu rollback. `HTTPException` Werkzeug (NotFound) dijawab
-//!    halaman Werkzeug.
-//! 5. Sukses: `sync_database` (commit untuk POST/PUT/DELETE/PATCH atau `flags.commit`, selain itu rollback),
-//!    lalu `SessionLayer::finish` dijadwalkan setelah respons.
-//! 6. `process_response`: Cache-Control default, `WWW-Authenticate`, header kustom, cookie, lalu header CORS
+//!    web page; otherwise `NotFound`.
+//! 4. Exception: `handle_exception` (JSON or HTML), then rollback. A Werkzeug `HTTPException` (NotFound) is answered
+//!    with the Werkzeug page.
+//! 5. Success: `sync_database` (commit for POST/PUT/DELETE/PATCH or `flags.commit`, otherwise rollback),
+//!    then `SessionLayer::finish` is scheduled after the response.
+//! 6. `process_response`: default Cache-Control, `WWW-Authenticate`, custom headers, cookies, then the CORS headers
 //!    ([`crate::cors::set_cors_headers`]).
 //!
 //! [`SessionLayer::resume`]: crate::session::SessionLayer::resume
 
 use crate::api::route::{self, Matched};
-use crate::bridge::{ApiArgs, Endpoint};
-use crate::form::{FormError, FormNoneKey, RequestFiles, make_form_dict_with_files};
+use crate::bridge::{ApiArgs, Endpoint, GateState};
+use crate::form::{
+    self, FormError, FormNoneKey, ParsedForm, RequestFiles, make_form_dict_with_files,
+};
 use crate::gunicorn;
+use crate::intake::{BodyBudget, BodyError, INTAKE, Received};
 use crate::pymodule::{self, Lookup};
+use crate::quota::Quota;
 use crate::registry::{MethodSpec, RegistryError, WebHandler};
 use crate::response::{
     self, PageRequest, ResponseType, build_json, process_response, report_error, respond_as_json,
@@ -31,34 +35,47 @@ use axum::body::{Body, Bytes};
 use axum::extract::{ConnectInfo, Request, State};
 use axum::http::StatusCode;
 use axum::response::Response;
-use http_body_util::BodyExt;
+use karat_core::busy::in_place;
+use karat_core::limits::{
+    JSON_VALUES_IN_FLIGHT, MULTIPART_BODY_COPIES, PLAIN_JSON_VALUES, TEXT_BODY_COPIES,
+};
 use karat_core::{Ctx, ExcType, FrappeError, FrappeResult, MsgPrint, RequestHead, Site};
 use serde_json::Value as Json;
 use std::net::SocketAddr;
 use std::sync::Arc;
-use std::time::Duration;
+use tokio::sync::SemaphorePermit;
+use tokio::time::Instant;
 use tracing::Instrument;
 
 /// `auth.py:UNSAFE_HTTP_METHODS`.
 pub const UNSAFE_HTTP_METHODS: [&str; 4] = ["POST", "PUT", "DELETE", "PATCH"];
 
-/// Batas body default (`request.max_content_length = cint(conf.max_file_size) or 25 * 1024 * 1024`, G15).
+/// The default body limit (`request.max_content_length = cint(conf.max_file_size) or 25 * 1024 * 1024`, G15).
 pub const DEFAULT_MAX_CONTENT_LENGTH: usize = 25 * 1024 * 1024;
 
-/// Hasil dispatch yang sukses.
+/// The result of a successful dispatch.
 enum Outcome {
     /// `build_response("json")`.
     Json,
-    /// Respons jadi (OPTIONS, halaman web).
+    /// A finished response (OPTIONS, web page).
     Raw(Response),
 }
 
-/// Kegagalan dispatch.
+/// A dispatch failure.
 enum Failure {
     /// Exception Frappe: `handle_exception`.
     Frappe(FrappeError),
     /// `werkzeug.exceptions.HTTPException`: `e.get_response(environ)`.
     Http(Response),
+}
+
+impl From<FormError> for Failure {
+    fn from(e: FormError) -> Self {
+        match e {
+            FormError::Frappe(e) => e.into(),
+            FormError::TooLarge => Failure::Http(werkzeug::too_large()),
+        }
+    }
 }
 
 impl From<FrappeError> for Failure {
@@ -67,39 +84,44 @@ impl From<FrappeError> for Failure {
     }
 }
 
-/// Handler axum untuk semua request yang tidak ditangkap route lain.
+/// Axum handler for all requests that no other route catches.
 ///
-/// Siklus request berjalan di task sendiri (RF2-2): upstream adalah aplikasi WSGI (`app.py:application` di bawah
-/// gunicorn) yang selalu menyelesaikan request, termasuk `sync_database` (commit), walau klien sudah memutus
-/// koneksi. Bila hyper men-drop future handler ini karena klien pergi, task tetap berjalan sampai selesai.
-/// Setelah body diterima, respons yang belum siap dalam `proxy_read_timeout` dijawab 504 halaman nginx
-/// (`frappe.conf`), sementara task tetap menyelesaikan request seperti worker gunicorn `gthread` (SEC-5).
+/// The request cycle runs in its own task (RF2-2): upstream is a WSGI application (`app.py:application` under gunicorn)
+/// that always completes a request, including `sync_database` (commit), even if the client has closed the connection.
+/// If hyper drops the future of this handler because the client left, the task keeps running until it is done. After
+/// the body has been received, a response that is not ready within `proxy_read_timeout` is answered with the nginx 504
+/// page (`frappe.conf`), while the task still completes the request like a gunicorn `gthread` worker (SEC-5).
 pub async fn handle(State(state): State<AppState>, req: Request) -> Response {
-    // O5 (K-M5-58): request penanda harness difftest menunggu task terdaftar lain selesai lalu menulis baris
-    // penanda, sebelum siklusnya sendiri didaftarkan (hanya dengan env `KARAT_LOG_BARRIER=1`).
+    // O5 (K-M5-58): the marker request of the difftest harness waits for the other registered tasks and the
+    // invalidation bus, then writes the marker line, before its own cycle is registered (only with the env
+    // `KARAT_LOG_BARRIER=1`).
     if let Some(id) = crate::log_barrier::requested(req.headers()) {
-        crate::log_barrier::mark(&id).await;
+        crate::log_barrier::mark(&id, &state.sites).await;
     }
     let span = tracing::Span::current();
-    // Task baru tidak mewarisi task-local: penghitung query span request (NFR-4) dipasang ulang.
+    // A new task does not inherit task-locals: the query counter of the request span (NFR-4) is installed again.
     let counter = karat_db::QueryCounter::current().unwrap_or_default();
     let proxy_read = state.timeouts.proxy_read;
     let (body_read_tx, body_read_rx) = tokio::sync::oneshot::channel();
-    // Terdaftar di `tasks`: shutdown menunggu siklus ini selesai walau klien sudah pergi (NFR-3, RF2-4).
+    // Registered in `tasks`: shutdown waits until this cycle is done even if the client has gone (NFR-3, RF2-4).
     let mut task = crate::tasks::spawn(
         counter
-            .scope(cycle(state, req, body_read_tx))
+            .scope(karat_core::html::per_request(cycle(
+                state,
+                req,
+                body_read_tx,
+            )))
             .instrument(span),
     );
     let finished = |joined: Result<Response, tokio::task::JoinError>| match joined {
         Ok(res) => res,
         Err(e) => {
-            // Padanan exception yang lolos dari WSGI app: halaman 500 gunicorn.
-            tracing::error!(error = %e, "task request gagal");
+            // Counterpart of an exception that escapes from the WSGI app: the gunicorn 500 page.
+            tracing::error!(error = %e, "request task failed");
             gunicorn::internal_error()
         }
     };
-    // `proxy_read_timeout` dihitung setelah nginx selesai menerima body (dikirim utuh ke gunicorn).
+    // `proxy_read_timeout` counts from when nginx has received the whole body (it is sent complete to gunicorn).
     tokio::select! {
         joined = &mut task => return finished(joined),
         _ = body_read_rx => {}
@@ -109,15 +131,15 @@ pub async fn handle(State(state): State<AppState>, req: Request) -> Response {
         Err(_) => {
             tracing::warn!(
                 timeout_s = proxy_read.as_secs(),
-                "respons melewati proxy_read_timeout, dijawab 504; request tetap berjalan"
+                "response exceeded proxy_read_timeout, answered 504; the request keeps running"
             );
             crate::nginx::error_page(StatusCode::GATEWAY_TIMEOUT)
         }
     }
 }
 
-/// Satu siklus `application`: site, `run`, `sync_database`, respons. `body_read` dikirim setelah body request
-/// selesai dibaca (atau dibuang bila request berhenti lebih dulu).
+/// One `application` cycle: site, `run`, `sync_database`, response. `body_read` is sent once the request body
+/// has been read, or is dropped unsent if the request stops earlier.
 async fn cycle(
     state: AppState,
     req: Request,
@@ -129,35 +151,37 @@ async fn cycle(
         .map(|c| c.0.ip());
     let (parts, body) = req.into_parts();
     let authority = parts.uri.authority().map(|a| a.as_str().to_owned());
-    let head = RequestHead::new(
+    let mut head = RequestHead::new(
         parts.method.as_str(),
         parts.uri.path(),
         parts.uri.query(),
         parts.headers,
         remote,
     );
+    head.path = wsgi_path(&head.path);
     let span = tracing::Span::current();
 
     // init_request: site.
     let site_name = resolve_site_name(&head, authority.as_deref(), &state.server_name);
     span.record("site", site_name.as_str());
     if !is_valid_site_name(&site_name) || !state.sites.exists(&site_name) {
-        // `IncorrectSitePath` (subkelas NotFound). Nama ilegal di upstream berakhir 500 gunicorn (bug);
-        // Karat menjawab 404 yang sama (DEV-6).
+        // `IncorrectSitePath` (a subclass of NotFound). An illegal name ends in a gunicorn 500 upstream (a bug);
+        // Karat answers the same 404 (DEV-6).
         return site_not_found(&state, &site_name);
     }
     let site = match state.sites.get(&site_name).await {
         Ok(site) => site,
         Err(e) => {
-            tracing::error!(error = %e, site = %site_name, "gagal memuat site");
+            tracing::error!(error = %e, site = %site_name, "failed to load the site");
             return finish_plain(werkzeug::internal_error());
         }
     };
-    // Belum ada transaksi request: cache dingin dibaca lewat koneksi sendiri yang langsung dilepas (RF2-1).
+    // There is no request transaction yet: a cold cache is read through its own connection, which is released right
+    // away (RF2-1).
     let system_settings = match karat_db::singles::get_detached(&site, "System Settings").await {
         Ok(s) => s,
         Err(e) => {
-            tracing::error!(error = %e, site = %site_name, "gagal membaca System Settings");
+            tracing::error!(error = %e, site = %site_name, "failed to read System Settings");
             return finish_plain(werkzeug::internal_error());
         }
     };
@@ -166,23 +190,27 @@ async fn cycle(
     crate::bridge::install(&state.registry, &mut ctx);
     crate::api::Dispatcher::install(&state, &mut ctx);
 
-    // Temuan review G1 A-5: panic di mana pun dalam siklus (handler, `handle_exception`, `sync_database`) dijawab
-    // seperti exception yang lolos dari `application` (500 gunicorn), tetapi sesudah rollback penuh termasuk item
-    // `after_rollback` (`AfterRollback::Fs`, M4-D9; DEV-40: Karat selalu rollback sebelum respons). Tanpa ini unwind
-    // men-drop `Ctx` beserta antreannya: sqlx me-rollback transaksi, tetapi berkas unggahan tertinggal di disk.
-    // Upstream: exception apa pun berujung `frappe.db.rollback()` yang menjalankan `after_rollback`
-    // (`frappe/app.py:application`, `frappe/database/database.py:Database.rollback`).
+    // Review finding G1 A-5: a panic anywhere in the cycle (handler, `handle_exception`, `sync_database`) is answered
+    // like an exception that escapes from `application` (gunicorn 500), but after a full rollback including the
+    // `after_rollback` items (`AfterRollback::Fs`, M4-D9; DEV-40: Karat always rolls back before the response). Without
+    // this, unwinding drops the `Ctx` with its queue: sqlx rolls the transaction back, but uploaded files stay on disk.
+    // Upstream: any exception ends in `frappe.db.rollback()`, which runs `after_rollback` (`frappe/app.py:application`,
+    // `frappe/database/database.py:Database.rollback`).
     let caught = CatchUnwind::new(respond(
         &state, &mut ctx, &site, &site_name, body, body_read,
     ))
     .await;
     match caught {
-        Ok(res) => res,
+        Ok(res) => {
+            // Freeing hundreds of thousands of rows is long work too.
+            in_place(response::has_many_rows(&ctx.response), || drop(ctx));
+            res
+        }
         Err(panic) => {
             tracing::error!(
                 panic = %panic_message(panic.as_ref()),
                 path = %ctx.request.path,
-                "panic di siklus request; rollback lalu 500"
+                "panic in the request cycle; rollback, then 500"
             );
             rollback(&state, &mut ctx).await;
             gunicorn::internal_error()
@@ -190,7 +218,14 @@ async fn cycle(
     }
 }
 
-/// `futures::FutureExt::catch_unwind` tanpa dependency: panic saat `poll` future dalam dikembalikan sebagai `Err`.
+/// `werkzeug/sansio/request.py:Request.__init__`: `self.path = "/" + path.lstrip("/")` on the `PATH_INFO` that is
+/// already percent-decoded. Only the start of the path: `/api//method/x` is still 404.
+fn wsgi_path(decoded: &str) -> String {
+    format!("/{}", decoded.trim_start_matches('/'))
+}
+
+/// `futures::FutureExt::catch_unwind` without the dependency: a panic during `poll` of the inner future is returned as
+/// `Err`.
 struct CatchUnwind<F>(std::pin::Pin<Box<F>>);
 
 impl<F: std::future::Future> CatchUnwind<F> {
@@ -215,16 +250,16 @@ impl<F: std::future::Future> std::future::Future for CatchUnwind<F> {
     }
 }
 
-/// Teks payload panic (`&str` atau `String`), untuk log.
+/// The text of a panic payload (`&str` or `String`), for the log.
 fn panic_message(panic: &(dyn std::any::Any + Send)) -> &str {
     panic
         .downcast_ref::<&str>()
         .copied()
         .or_else(|| panic.downcast_ref::<String>().map(String::as_str))
-        .unwrap_or("<payload panic bukan teks>")
+        .unwrap_or("<non-text panic payload>")
 }
 
-/// Bagian `cycle` setelah `Ctx` dibangun: `run`, `sync_database` atau `handle_exception` + rollback, lalu
+/// The part of `cycle` after the `Ctx` is built: `run`, `sync_database` or `handle_exception` + rollback, then
 /// `process_response`.
 async fn respond(
     state: &AppState,
@@ -235,8 +270,13 @@ async fn respond(
     body_read: tokio::sync::oneshot::Sender<()>,
 ) -> Response {
     let span = tracing::Span::current();
-    let result = run(state, ctx, body, body_read).await;
-    // NFR-4: user setelah autentikasi (juga untuk jalur keluar karena commit gagal di bawah).
+    let mut result = run(state, ctx, body, body_read).await;
+    if let Err(Failure::Frappe(err)) = &mut result {
+        // Messages can hold the client's whole input, and are copied to the response, the Error Log, and the process
+        // log.
+        karat_core::messages::clip(&mut err.message);
+    }
+    // NFR-4: the user after authentication (also for the exit path when the commit below fails).
     span.record("user", ctx.user.as_str());
     let (mut res, after) = match result {
         Ok(outcome) => match sync_database(state, ctx).await {
@@ -248,8 +288,8 @@ async fn respond(
                 (res, after)
             }
             Err(e) => {
-                // Upstream: exception di blok `else` lolos ke gunicorn sebagai 500 polos.
-                tracing::error!(error = %e, "commit/rollback akhir request gagal");
+                // Upstream: an exception in the `else` block escapes to gunicorn as a plain 500.
+                tracing::error!(error = %e, "commit/rollback at the end of the request failed");
                 return gunicorn::internal_error();
             }
         },
@@ -257,16 +297,16 @@ async fn respond(
             rollback(state, ctx).await;
             (res, None)
         }
-        // `form_dict` ber-key `None` (bagian multipart tanpa `name`): `handle_exception` → `log_error_snapshot`
-        // (status >= 500) → `SiteContextFilter.filter` → `sanitized_dict` melempar `TypeError` lagi dari blok
-        // `except`, jadi exception lolos ke gunicorn seperti cabang `uncaught`.
+        // `form_dict` with the key `None` (a multipart part without `name`): `handle_exception` → `log_error_snapshot`
+        // (status >= 500) → `SiteContextFilter.filter` → `sanitized_dict` raises `TypeError` again from the
+        // `except` block, so the exception escapes to gunicorn like the `uncaught` branch.
         Err(Failure::Frappe(err))
             if err.uncaught
                 || (ctx.ext.get::<FormNoneKey>().is_some() && err.http_status_code() >= 500) =>
         {
-            // `handle_exception` sendiri gagal (`report_error`): exception lolos dari `application` sebelum
-            // `db.rollback`, `log_request`, dan `process_response`; gunicorn menjawab tanpa respons Frappe.
-            tracing::error!(exc_type = err.exc.name(), error = %err, path = %ctx.request.path, "exception lolos ke server");
+            // `handle_exception` itself fails (`report_error`): the exception escapes from `application` before
+            // `db.rollback`, `log_request`, and `process_response`; gunicorn answers without a Frappe response.
+            tracing::error!(exc_type = err.exc.name(), error = %err, path = %ctx.request.path, "exception escaped to the server");
             rollback(state, ctx).await;
             return gunicorn::internal_error();
         }
@@ -276,9 +316,9 @@ async fn respond(
                 (res, None)
             }
             Err(e) => {
-                // Exception di dalam `handle_exception` (mis. render `ErrorPage` gagal, 429 tanpa rate limiter):
-                // lolos dari `application` seperti di atas.
-                tracing::error!(exc_type = e.exc.name(), error = %e, path = %ctx.request.path, "exception lolos ke server");
+                // An exception inside `handle_exception` (e.g. rendering `ErrorPage` fails, 429 without a rate
+                // limiter): escapes from `application` as above.
+                tracing::error!(exc_type = e.exc.name(), error = %e, path = %ctx.request.path, "exception escaped to the server");
                 rollback(state, ctx).await;
                 return gunicorn::internal_error();
             }
@@ -288,18 +328,18 @@ async fn respond(
     let oauth = oauth_resource_metadata(site, res.status()).await;
     let now = state.clock.now_utc();
     process_response(Some(ctx), &mut res, oauth, now);
-    // `DEFAULT_AFTER_RESPONSE_CALLBACKS`: `frappe.rate_limiter.update` (`conf.rate_limit`, M5 S8). Upstream berjalan
-    // sesudah respons terkirim dan galatnya hanya dicatat; Karat menjalankannya sebelum respons dikembalikan (satu
-    // `INCRBY`, hanya bila limiter terpasang) dengan durasi yang sama dengan header (`record_request_end` sekali).
+    // `DEFAULT_AFTER_RESPONSE_CALLBACKS`: `frappe.rate_limiter.update` (`conf.rate_limit`, M5 S8). Upstream runs it
+    // after the response is sent and only logs its errors; Karat runs it before the response is returned (one
+    // `INCRBY`, only if a limiter is installed) with the same duration as the header (`record_request_end` once).
     if let Some(limiter) = ctx.ext.get::<crate::rate_limiter::RateLimiter>()
         && let Err(e) = limiter.update(&ctx.site.cache, now).await
     {
-        tracing::error!(error = %e, "rate_limiter.update gagal");
+        tracing::error!(error = %e, "rate_limiter.update failed");
     }
-    // `process_response` -> `set_cors_headers` (S-HTTP-13 CORS di-port, S14).
+    // `process_response` -> `set_cors_headers` (S-HTTP-13, CORS is ported, S14).
     crate::cors::set_cors_headers(ctx, &mut res);
-    // `X-Accel-Redirect` `send_private_file` dilayani lapisan nginx sesudah respons Frappe lengkap (M4 S11). Hanya
-    // respons ber-penanda yang menyentuh path site (jalur panas lain tanpa alokasi).
+    // The `X-Accel-Redirect` of `send_private_file` is served by the nginx layer after the Frappe response is complete
+    // (M4 S11). Only responses with the marker touch the site path (other hot paths do not allocate).
     let res = if res
         .extensions()
         .get::<crate::files::AccelRedirect>()
@@ -326,7 +366,7 @@ fn finish_plain(mut res: Response) -> Response {
     res
 }
 
-/// 404 Werkzeug untuk site tidak dikenal. Bila `developer_mode` di common config, daftar site ditambahkan
+/// Werkzeug 404 for an unknown site. If `developer_mode` is set in the common config, the list of sites is added
 /// (`config.py:get_site_config`).
 fn site_not_found(state: &AppState, site: &str) -> Response {
     let mut desc = format!("{site} does not exist.");
@@ -348,7 +388,7 @@ fn site_not_found(state: &AppState, site: &str) -> Response {
     finish_plain(werkzeug::not_found(&desc))
 }
 
-/// `frappe.utils.get_sites()`: direktori (bukan symlink) yang punya `site_config.json`, terurut.
+/// `frappe.utils.get_sites()`: directories (not symlinks) that have a `site_config.json`, sorted.
 fn list_sites(sites_path: &std::path::Path) -> Vec<String> {
     let Ok(rd) = std::fs::read_dir(sites_path) else {
         return Vec::new();
@@ -365,8 +405,8 @@ fn list_sites(sites_path: &std::path::Path) -> Vec<String> {
     out
 }
 
-/// `is_oauth_metadata_enabled("resource")`, hanya dibaca untuk respons 401/403. Dipanggil setelah transaksi
-/// request ditutup (commit/rollback), jadi cache dingin boleh dibaca lewat koneksi sendiri.
+/// `is_oauth_metadata_enabled("resource")`, only read for 401/403 responses. Called after the request transaction
+/// is closed (commit/rollback), so a cold cache may be read through its own connection.
 async fn oauth_resource_metadata(site: &Site, status: StatusCode) -> bool {
     if status != StatusCode::UNAUTHORIZED && status != StatusCode::FORBIDDEN {
         return false;
@@ -374,23 +414,23 @@ async fn oauth_resource_metadata(site: &Site, status: StatusCode) -> bool {
     match karat_db::singles::get_detached(site, "OAuth Settings").await {
         Ok(doc) => doc.truthy("show_protected_resource_metadata"),
         Err(e) => {
-            tracing::warn!(error = %e, "gagal membaca OAuth Settings");
+            tracing::warn!(error = %e, "failed to read OAuth Settings");
             false
         }
     }
 }
 
-/// Bagian `try` dari `application`: `init_request` setelah site, `validate_auth`, dispatch.
+/// The `try` part of `application`: `init_request` after the site, `validate_auth`, dispatch.
 async fn run(
     state: &AppState,
     ctx: &mut Ctx,
     body: Body,
     body_read: tokio::sync::oneshot::Sender<()>,
 ) -> Result<Outcome, Failure> {
-    // conf.maintenance_mode (`app.py:init_request` 203-207).
-    setup_maintenance(ctx)?;
+    // conf.maintenance_mode (`app.py:init_request` 203-207) and the site gate.
+    setup_maintenance(ctx).await?;
 
-    // request.max_content_length lalu make_form_dict.
+    // request.max_content_length, then make_form_dict.
     let limit = max_content_length(ctx);
     let declared = ctx
         .request
@@ -399,15 +439,18 @@ async fn run(
     if declared.is_some_and(|n| n > limit) {
         return Err(Failure::Http(werkzeug::too_large()));
     }
-    // nginx oracle `client_max_body_size 50m` lebih dulu: body chunked yang melewatinya dijawab 413 nginx, walau
-    // `max_content_length` (System Settings `max_file_size` > 50) lebih besar (K-G3-8). `Content-Length` > 50 MiB
-    // sudah ditolak `nginx::front`.
+    // `client_max_body_size 50m` of the oracle's nginx comes first: a chunked body that exceeds it is answered with the
+    // nginx 413, even if `max_content_length` (System Settings `max_file_size` > 50) is larger (K-G3-8).
+    // `Content-Length` > 50 MiB was already rejected by `nginx::front`.
     let nginx_first = limit > crate::nginx::CLIENT_MAX_BODY_SIZE;
     let read_limit = limit.min(crate::nginx::CLIENT_MAX_BODY_SIZE);
-    let bytes = match read_body(body, read_limit, state.timeouts.client_body).await {
-        Ok(b) => b,
+    let spool_dir = state.sites.sites_path();
+    let received = INTAKE.receive(body, read_limit, state.timeouts.client_body, spool_dir);
+    let received = match received.await {
+        Ok(received) => received,
         Err(BodyError::Timeout) => {
-            // nginx `client_body_timeout`: request diakhiri (oracle menutup koneksi tanpa respons, DEV-17).
+            // nginx `client_body_timeout`: the request is ended (the oracle closes the connection without a response,
+            // DEV-17).
             let mut res = crate::nginx::error_page(StatusCode::REQUEST_TIMEOUT);
             res.headers_mut().insert(
                 axum::http::header::CONNECTION,
@@ -421,21 +464,20 @@ async fn run(
         Err(BodyError::TooLarge | BodyError::Read) => {
             return Err(Failure::Http(werkzeug::too_large()));
         }
+        Err(BodyError::Full) => {
+            tracing::error!("request body temporary files exceed the process limit, answered 503");
+            let status = StatusCode::SERVICE_UNAVAILABLE;
+            return Err(Failure::Http(crate::nginx::error_page(status)));
+        }
+        Err(BodyError::Io(e)) => return Err(spool_failed(e)),
     };
     let _ = body_read.send(());
-    // M3-D11: body mentah untuk `get_request_form_data` v1 dan upload (tanpa salinan, `Bytes` berbagi buffer).
-    ctx.ext.insert(RequestBody(bytes.clone()));
-    // `request.form`/`request.files` (multipart FR-API-7, M4 S10): `RequestEntityTooLarge` (`max_form_parts`) lolos
-    // sebagai halaman 413 Werkzeug dari `init_request`.
-    let parsed = match make_form_dict_with_files(
-        ctx.request.header("content-type"),
-        &ctx.request.query,
-        &bytes,
-    ) {
-        Ok(parsed) => parsed,
-        Err(FormError::Frappe(e)) => return Err(e.into()),
-        Err(FormError::TooLarge) => return Err(Failure::Http(werkzeug::too_large())),
-    };
+    // Waiting for a turn counts towards `proxy_read_timeout`, like the gunicorn worker queue. After that the client has
+    // already been answered with 504, so the cycle stops and its body is released.
+    let deadline = Instant::now() + state.timeouts.proxy_read;
+    // `request.form`/`request.files` (multipart FR-API-7, M4 S10): `RequestEntityTooLarge` (`max_form_parts`) escapes
+    // from `init_request` as the Werkzeug 413 page.
+    let parsed = read_form(ctx, received, deadline).await?;
     ctx.form_dict = parsed.form_dict;
     ctx.ext.insert(RequestFiles(parsed.files));
     if parsed.none_key {
@@ -446,7 +488,7 @@ async fn run(
     if method != "OPTIONS" {
         state.session.resume(ctx).await?;
     }
-    // Hook `before_request` frappe (`hooks.py`, urutan: `recorder.record`, `monitor.start`, `rate_limiter.apply`,
+    // frappe's `before_request` hooks (`hooks.py`, order: `recorder.record`, `monitor.start`, `rate_limiter.apply`,
     // `oauth2.set_cors_for_privileged_requests`).
     before_request(ctx).await?;
     state.session.validate_auth(ctx).await?;
@@ -463,11 +505,11 @@ async fn run(
         return api_handle(state, ctx, &path).await;
     }
     if path.starts_with("/backups") || path.starts_with(crate::files::PRIVATE_FILES_PREFIX) {
-        // `utils/response.py:download_backup` (FR-CLI-9, M5 S22; `app.py:application` 136-137, `/backups` dan
-        // `/backupsx`) dan `download_private_file` (FR-API-6, M4 S11) untuk semua method: handler
-        // `WebMatch::Prefix("/backups")` dari `karat_desk::backups` dan `WebMatch::Prefix("/private/files/")` dari
-        // `karat_desk::file_read`. `Forbidden` (penanda `files::HttpException`) dijawab seperti `HTTPException`
-        // (`e.get_response`, lalu rollback).
+        // `utils/response.py:download_backup` (FR-CLI-9, M5 S22; `app.py:application` 136-137, `/backups` and
+        // `/backupsx`) and `download_private_file` (FR-API-6, M4 S11) for all methods: the handlers
+        // `WebMatch::Prefix("/backups")` from `karat_desk::backups` and `WebMatch::Prefix("/private/files/")` from
+        // `karat_desk::file_read`. `Forbidden` (the marker `files::HttpException`) is answered like `HTTPException`
+        // (`e.get_response`, then rollback).
         let Some(handler) = state.registry.web_handler(&path) else {
             return Err(FrappeError::internal(RegistryError::MissingWebRenderer).into());
         };
@@ -482,7 +524,7 @@ async fn run(
         return Ok(Outcome::Raw(res));
     }
     if path == "/.well-known/security.txt" && method == "GET" {
-        // Hanya dilayani lewat https; Karat selalu http.
+        // Only served over https; Karat is always http.
         return Err(Failure::Http(werkzeug::not_found(
             werkzeug::NOT_FOUND_DESCRIPTION,
         )));
@@ -492,8 +534,8 @@ async fn run(
         return Err(ctx.not_implemented(format!("route {path}")).into());
     }
     if matches!(method.as_str(), "GET" | "HEAD" | "POST") {
-        // `website.serve.get_response()`: `AppState::new` menolak registry tanpa renderer `WebMatch::Any`, jadi
-        // selalu ada handler.
+        // `website.serve.get_response()`: `AppState::new` rejects a registry without a `WebMatch::Any` renderer, so
+        // there is always a handler.
         return match state.registry.web_handler(&path) {
             Some(handler) => web(handler, ctx).await,
             None => Err(FrappeError::internal(RegistryError::MissingWebRenderer).into()),
@@ -504,10 +546,19 @@ async fn run(
     )))
 }
 
-/// Kunci config `allow_reads_during_maintenance` (`app.py:init_request`).
+/// The config key `allow_reads_during_maintenance` (`app.py:init_request`).
 pub const ALLOW_READS_DURING_MAINTENANCE: &str = "allow_reads_during_maintenance";
 
-/// Mode maintenance `app.py:init_request` 203-207 (M5 S21, S-HTTP-05 bagian M5, FR-CLI-10):
+/// Marker in `ctx.ext`: the request was rejected because of [`GateState::Refused`] or [`GateState::InvalidApps`]. The
+/// Error Log and the `message` page read the hooks of all installed apps, so neither can be used for this site.
+struct SiteRefused;
+
+fn refuse_site(ctx: &mut Ctx) -> FrappeError {
+    ctx.ext.insert(SiteRefused);
+    FrappeError::new(ExcType::SessionStopped, "Session Stopped")
+}
+
+/// Maintenance mode of `app.py:init_request` 203-207 (M5 S21, the M5 part of S-HTTP-05, FR-CLI-10):
 ///
 /// ```python
 /// if frappe.local.conf.maintenance_mode:
@@ -517,20 +568,44 @@ pub const ALLOW_READS_DURING_MAINTENANCE: &str = "allow_reads_during_maintenance
 ///         raise frappe.SessionStopped("Session Stopped")
 /// ```
 ///
-/// Bawaan v16 (kunci tidak ada) adalah mode baca-saja ([`setup_read_only_mode`]); kunci yang ada dengan nilai falsy
-/// Python (`0`, `false`, `null`, `""`) menjawab `SessionStopped` 503. Dipanggil sebelum query pertama `ctx.db`
-/// (upstream: sesudah `frappe.connect`, sebelum `make_form_dict`). Juga dipakai jalur yang membangun `Ctx` request
-/// di luar siklus ini (lookup identitas Socket.IO, padanan `frappe.realtime.get_user_info` lewat HTTP di upstream).
-/// `conf.read_from_replica` tetap D-4 di [`before_request`] (S-HTTP-13), jadi `connect_replica()` tidak pernah
-/// tercapai.
-pub fn setup_maintenance(ctx: &mut Ctx) -> FrappeResult<()> {
+/// The v16 default (key absent) is read-only mode ([`setup_read_only_mode`]); a key that is present with a value falsy
+/// in Python (`0`, `false`, `null`, `""`) answers `SessionStopped` 503. Called before the first query of `ctx.db`
+/// (upstream: after `frappe.connect`, before `make_form_dict`). Also used by paths that build a request `Ctx` outside
+/// this cycle (the Socket.IO identity lookup, counterpart of `frappe.realtime.get_user_info` over HTTP upstream).
+/// `conf.read_from_replica` is still D-4 in [`before_request`] (S-HTTP-13), so `connect_replica()` is never reached.
+///
+/// The site gate ([`crate::bridge::MigrationGate`]) is checked first: a site that has an app installed that is not in
+/// this binary is not served at all, whatever its config says (DEV-72), and a site that is not migrated yet is treated
+/// like `maintenance_mode` 1 (FR-CLI-12). A gate that cannot be computed fails the request.
+pub async fn setup_maintenance(ctx: &mut Ctx) -> FrappeResult<()> {
+    let held = match crate::bridge::gate_state(ctx).await? {
+        GateState::Open => false,
+        GateState::Held => true,
+        GateState::Refused { app } => {
+            let site = &ctx.site.name;
+            tracing::error!(
+                site = %site,
+                app = %app,
+                "site not served: this installed app is not in the binary. Run a binary that contains it, or remove \
+                 the app with `karat --site {site} remove-from-installed-apps {app}`"
+            );
+            return Err(refuse_site(ctx));
+        }
+        GateState::InvalidApps { reason } => {
+            tracing::error!(
+                site = %ctx.site.name,
+                reason,
+                "site not served: the `installed_apps` row in `tabDefaultValue` is unusable. Fix its value (a JSON \
+                 list of app names that contains `frappe`), or restore a backup"
+            );
+            return Err(refuse_site(ctx));
+        }
+    };
     let conf = &ctx.site.config;
-    // STUB S-HTTP-05: mode maintenance hanya dari `maintenance_mode` di config (`karat set-config`,
-    // `karat set-maintenance-mode`); deteksi versi app tertinggal saat serve (FR-CLI-12) belum ada.
-    if !conf.truthy("maintenance_mode") {
+    if !held && !conf.truthy("maintenance_mode") {
         return Ok(());
     }
-    // `conf.get(key, True)`: kunci tidak ada = True; ada = truthiness Python nilainya (`null` -> None, falsy).
+    // `conf.get(key, True)`: key absent = True; present = the Python truthiness of its value (`null` -> None, falsy).
     let allow_reads = !conf.0.contains_key(ALLOW_READS_DURING_MAINTENANCE)
         || conf.truthy(ALLOW_READS_DURING_MAINTENANCE);
     if !allow_reads {
@@ -540,42 +615,45 @@ pub fn setup_maintenance(ctx: &mut Ctx) -> FrappeResult<()> {
     Ok(())
 }
 
-/// `app.py:setup_read_only_mode` 224-239 tanpa replika: `frappe.flags.read_only = True` lalu
-/// `frappe.db.begin(read_only=True)`. Di Karat `Tx` dipasang mode baca-saja ([`karat_core::tx::Tx::set_read_only`]):
-/// setiap transaksi request berikutnya, termasuk sesudah commit tengah request, dibuka `START TRANSACTION READ ONLY`,
-/// dan tulisan dijawab `InReadOnlyMode` 503 (MariaDB 1792, `database.py:sql`). Efek `flags.read_only` lain sudah ada
-/// di crate pemiliknya (sesi tidak diperbarui/dihapus, `bootinfo.read_only`, `log_error` ditunda, `track_seen`,
-/// Notification Log/Settings, `ErrorLog.onload`, cache dasbor, `read_only_mode` konteks web). `Ctx` job/after-commit
-/// yang diturunkan dari `ctx` mewarisi mode ini ([`inherit_read_only`]).
+/// `app.py:setup_read_only_mode` 224-239 without a replica: `frappe.flags.read_only = True`, then
+/// `frappe.db.begin(read_only=True)`. In Karat the `Tx` is put into read-only mode
+/// ([`karat_core::tx::Tx::set_read_only`]): every next request transaction, including after a commit in the middle of
+/// the request, is opened with `START TRANSACTION READ ONLY`, and writes are answered with `InReadOnlyMode` 503
+/// (MariaDB 1792, `database.py:sql`). Other effects of `flags.read_only` are already in the crates that own them (the
+/// session is not updated/deleted, `bootinfo.read_only`, `log_error` is deferred, `track_seen`, Notification
+/// Log/Settings, `ErrorLog.onload`, the dashboard cache, `read_only_mode` in the web context). A job/after-commit `Ctx`
+/// derived from `ctx` inherits this mode ([`inherit_read_only`]).
 pub fn setup_read_only_mode(ctx: &mut Ctx) {
     ctx.flags.read_only = true;
     ctx.db.set_read_only(true);
 }
 
-/// Wariskan mode baca-saja `from` (maintenance, [`setup_read_only_mode`]) ke `Ctx` turunan `to` (after-commit, job
-/// in-process). Upstream menjalankan callback after-commit di proses dan koneksi yang sama dengan request, dengan
-/// `frappe.flags.read_only` masih terpasang dan transaksi berikutnya baca-saja (`database.py:commit` -> `begin()`),
-/// jadi tulisan DB di callback itu gagal `InReadOnlyMode` (dicatat `run_after_transaction_callbacks`). `Ctx` turunan
-/// Karat memakai koneksi pool sendiri, sehingga mode ini wajib disalin agar jalur itu tidak menulis.
+/// Pass the read-only mode of `from` (maintenance, [`setup_read_only_mode`]) on to the derived `Ctx` `to`
+/// (after-commit, in-process job). Upstream runs after-commit callbacks in the same process and connection as the
+/// request, with `frappe.flags.read_only` still set and the next transaction read-only (`database.py:commit` ->
+/// `begin()`), so DB writes in such a callback fail with `InReadOnlyMode` (logged by
+/// `run_after_transaction_callbacks`). Karat's derived `Ctx` uses its own pool connection, so this mode must be copied
+/// to keep that path from writing.
 pub fn inherit_read_only(from: &Ctx, to: &mut Ctx) {
     if from.flags.read_only || from.db.is_read_only() {
         setup_read_only_mode(to);
     }
 }
 
-/// Hook `before_request` frappe (`hooks.py:before_request`) yang dijalankan `init_request` untuk semua method:
+/// frappe's `before_request` hooks (`hooks.py:before_request`), run by `init_request` for all methods:
 ///
-/// - `frappe.monitor.start` (`conf.monitor`: log transaksi `monitor.json.log` dan header `X-Frappe-Request-Id`),
-///   `conf.enable_frappe_logger` (`app.py:log_request`, logger `frappe.web`), dan `conf.read_from_replica`
-///   (`setup_read_only_mode`, `frappe.read_only`: koneksi replika) belum di-port; truthy dijawab D-4 (S-HTTP-13,
-///   pengecualian biaya bernama U4b) karena diabaikan berarti header, log, dan pemisahan baca berbeda diam-diam.
-/// - `frappe.rate_limiter.apply` (`conf.rate_limit`: kuota waktu request per window di Redis,
-///   `TooManyRequestsError` 429, header `X-RateLimit-*`): [`crate::rate_limiter`] (M5 S8, FR-AUTH-7). Limiter yang
-///   berhasil dibuat dipasang di `ctx.ext` sebelum `apply` menolak, seperti `frappe.local.rate_limiter`.
+/// - `frappe.monitor.start` (`conf.monitor`: the transaction log `monitor.json.log` and the header
+///   `X-Frappe-Request-Id`), `conf.enable_frappe_logger` (`app.py:log_request`, logger `frappe.web`), and
+///   `conf.read_from_replica` (`setup_read_only_mode`, `frappe.read_only`: replica connection) are not ported yet; a
+///   truthy value is answered with D-4 (S-HTTP-13, named cost exception U4b), because ignoring it means that headers,
+///   logs, and read separation differ silently.
+/// - `frappe.rate_limiter.apply` (`conf.rate_limit`: a request time quota per window in Redis,
+///   `TooManyRequestsError` 429, headers `X-RateLimit-*`): [`crate::rate_limiter`] (M5 S8, FR-AUTH-7). A limiter that
+///   was created is put in `ctx.ext` before `apply` rejects, like `frappe.local.rate_limiter`.
 /// - `oauth2.set_cors_for_privileged_requests`: [`crate::cors`].
 async fn before_request(ctx: &mut Ctx) -> FrappeResult<()> {
     if ctx.site.config.truthy("monitor") {
-        // STUB S-HTTP-13: monitor, logger request, dan replika belum di-port.
+        // STUB S-HTTP-13: monitor, request logger, and replica are not ported yet.
         return Err(
             ctx.not_implemented("monitor (frappe.monitor: monitor.json.log, X-Frappe-Request-Id)")
         );
@@ -589,30 +667,31 @@ async fn before_request(ctx: &mut Ctx) -> FrappeResult<()> {
             applied?;
         }
     }
-    for (key, fitur) in [
+    for (key, feature) in [
         (
             "enable_frappe_logger",
             "enable_frappe_logger (app.log_request, logger frappe.web)",
         ),
         (
             "read_from_replica",
-            "read_from_replica (koneksi replika, frappe.read_only)",
+            "read_from_replica (replica connection, frappe.read_only)",
         ),
     ] {
         if ctx.site.config.truthy(key) {
-            // STUB S-HTTP-13: monitor, logger request, dan replika belum di-port.
-            return Err(ctx.not_implemented(fitur));
+            // STUB S-HTTP-13: monitor, request logger, and replica are not ported yet.
+            return Err(ctx.not_implemented(feature));
         }
     }
     crate::cors::set_cors_for_privileged_requests(ctx).await
 }
 
-/// `request.max_content_length` (`frappe/app.py:init_request` 209-214). Path yang diawali
-/// `/api/method/upload_file` memakai `frappe.core.api.file.get_max_file_size()`: `cint(System Settings
-/// max_file_size) * 1 MiB or cint(conf.max_file_size) or 25 MiB` (temuan review G2 C-5); path lain (termasuk
-/// `/api/v2/method/upload_file` dan `/api/method/frappe.handler.upload_file`) `cint(conf.max_file_size) or 25 MiB`.
-/// System Settings dibaca dari salinan request (`ctx.system_settings`, `frappe.get_system_settings`). Nilai negatif
-/// (truthy di Python) menjadi batas 0: setiap body berisi ditolak 413.
+/// `request.max_content_length` (`frappe/app.py:init_request` 209-214). Paths that start with `/api/method/upload_file`
+/// use `frappe.core.api.file.get_max_file_size()`:
+/// `cint(System Settings max_file_size) * 1 MiB or cint(conf.max_file_size) or 25 MiB` (review finding G2 C-5); other
+/// paths (including `/api/v2/method/upload_file` and `/api/method/frappe.handler.upload_file`) use
+/// `cint(conf.max_file_size) or 25 MiB`. System Settings are read from the request's copy (`ctx.system_settings`,
+/// `frappe.get_system_settings`). A negative value (truthy in Python) becomes the limit 0: every body with content is
+/// rejected with 413.
 fn max_content_length(ctx: &Ctx) -> usize {
     let conf = ctx
         .site
@@ -637,45 +716,162 @@ fn max_content_length(ctx: &Ctx) -> usize {
     usize::try_from(limit).unwrap_or(if limit < 0 { 0 } else { usize::MAX })
 }
 
-/// Kegagalan membaca body request.
-enum BodyError {
-    /// Melewati `max_content_length`.
-    TooLarge,
-    /// Tidak ada data selama `client_body_timeout`.
-    Timeout,
-    /// Koneksi terputus atau encoding body rusak.
-    Read,
+/// The temporary body file failed (e.g. disk full): 500, not a fallback to holding it in memory.
+fn spool_failed(e: std::io::Error) -> Failure {
+    tracing::error!(error = %e, "request body temporary file failed");
+    FrappeError::internal(e).into()
 }
 
-/// `request.get_data()` dengan batas ukuran (`to_bytes` + `Limited`) dan batas jeda antar potongan seperti nginx
-/// `client_body_timeout` ("between two successive read operations"), bukan batas total.
-async fn read_body(mut body: Body, limit: usize, idle: Duration) -> Result<Bytes, BodyError> {
-    let mut buf: Vec<u8> = Vec::new();
-    loop {
-        let frame = match tokio::time::timeout(idle, body.frame()).await {
-            Err(_) => return Err(BodyError::Timeout),
-            Ok(None) => break,
-            Ok(Some(Err(_))) => return Err(BodyError::Read),
-            Ok(Some(Ok(frame))) => frame,
-        };
-        if let Ok(data) = frame.into_data() {
-            if buf.len().saturating_add(data.len()) > limit {
-                return Err(BodyError::TooLarge);
-            }
-            buf.extend_from_slice(&data);
+/// The nginx 504 page: no turn was obtained within `proxy_read_timeout`.
+fn gateway_timeout() -> Failure {
+    Failure::Http(crate::nginx::error_page(StatusCode::GATEWAY_TIMEOUT))
+}
+
+/// A body whose weight is certainly below [`PLAIN_JSON_VALUES`]: the densest value (`{},`) is 7 units per 3 bytes.
+const PLAIN_BODY_BYTES: usize = 16 * 1024;
+
+/// Bodies above this are parsed on a blocking thread, so that the runtime threads keep serving other requests.
+const BLOCKING_BODY_BYTES: usize = 256 * 1024;
+
+/// What is left of [`JSON_VALUES_IN_FLIGHT`].
+static JSON_BUDGET: Quota = Quota::new(JSON_VALUES_IN_FLIGHT);
+
+/// The share of [`JSON_BUDGET`] owned by one request. Kept in `ctx.ext`, so it is released with `form_dict` at the end
+/// of the cycle whatever the way out (success, error, panic, the client left, or 504 already answered).
+struct JsonBudget(#[allow(dead_code)] SemaphorePermit<'static>);
+
+/// The JSON weight `weight` fits in [`JSON_BUDGET`] without waiting, or is too light to count.
+fn try_json_budget(ctx: &mut Ctx, weight: usize) -> bool {
+    if weight <= PLAIN_JSON_VALUES {
+        return true;
+    }
+    let permit = JSON_BUDGET.try_take(weight);
+    let held = permit.is_some();
+    if let Some(permit) = permit {
+        ctx.ext.insert(JsonBudget(permit));
+    }
+    held
+}
+
+/// Wait, at most until `deadline`, until the JSON weight `weight` fits in [`JSON_BUDGET`]. Taken once per request
+/// and before a DB connection is used, so its holder never waits for a request that is queued. Normal requests do not
+/// touch it.
+async fn hold_json_budget(ctx: &mut Ctx, weight: usize, deadline: Instant) -> Result<(), Failure> {
+    let Ok(permit) = tokio::time::timeout_at(deadline, JSON_BUDGET.take(weight)).await else {
+        return Err(gateway_timeout());
+    };
+    ctx.ext
+        .insert(JsonBudget(permit.map_err(FrappeError::internal)?));
+    Ok(())
+}
+
+/// The body in memory with its byte share ([`Received::load`]), recorded in `ctx.ext`.
+async fn load_body(
+    ctx: &mut Ctx,
+    received: &Received,
+    copies: usize,
+    large: bool,
+    deadline: Instant,
+) -> Result<axum::body::Bytes, Failure> {
+    let loaded = received.load(copies, large, deadline).await;
+    let loaded = loaded.map_err(spool_failed)?;
+    let (body, budget) = loaded.ok_or_else(gateway_timeout)?;
+    if let Some(budget) = budget {
+        ctx.ext.insert(budget);
+    }
+    // M3-D11: the raw body for v1 `get_request_form_data` and uploads (no copy, `Bytes` shares the buffer).
+    ctx.ext.insert(RequestBody(body.clone()));
+    Ok(body)
+}
+
+/// The body is read into memory, then [`make_form_dict_with_files`]. A large body waits for its turn at each step: its
+/// bytes, then its weight ([`form::body_weight`]) before its values are built (DEV-82).
+async fn read_form(
+    ctx: &mut Ctx,
+    received: Received,
+    deadline: Instant,
+) -> Result<ParsedForm, Failure> {
+    let mimetype = form::mimetype(ctx.request.header("content-type"));
+    let multipart = mimetype == "multipart/form-data";
+    let copies = if multipart {
+        MULTIPART_BODY_COPIES
+    } else {
+        TEXT_BODY_COPIES
+    };
+    let mut body = load_body(ctx, &received, copies, false, deadline).await?;
+    let content_type = ctx.request.header("content-type");
+    if body.len() <= PLAIN_BODY_BYTES {
+        return Ok(make_form_dict_with_files(
+            content_type,
+            &ctx.request.query,
+            &body,
+        )?);
+    }
+    async fn run<T: Send + 'static>(
+        blocking: bool,
+        f: impl FnOnce() -> T + Send + 'static,
+    ) -> FrappeResult<T> {
+        if blocking {
+            crate::tasks::blocking(f).await
+        } else {
+            Ok(f())
         }
     }
-    Ok(Bytes::from(buf))
+    let blocking = body.len() > BLOCKING_BODY_BYTES;
+    let content_type = content_type.map(str::to_owned);
+    let query = ctx.request.query.clone();
+    // Multipart files are not copied and do not become JSON values: only the text fields are weighed, after they are
+    // separated. One that does not start with its boundary is weighed whole like other bodies, because REST v1 reads a
+    // body without the field `data` as JSON.
+    let parts = multipart && body.trim_ascii_start().starts_with(b"--");
+    let parse = move |body: axum::body::Bytes| {
+        make_form_dict_with_files(content_type.as_deref(), &query, &body)
+    };
+    let mut parsed = None;
+    let text = body.clone();
+    let weight = if parts {
+        let parse = parse.clone();
+        let (form, weight) = run(blocking, move || {
+            let form = parse(text)?;
+            let values = form.form_dict.values().filter_map(Json::as_str);
+            let weight: usize = values.map(|v| form::json_weight(v.as_bytes())).sum();
+            Ok::<_, FormError>((form, weight))
+        })
+        .await??;
+        parsed = Some(form);
+        weight
+    } else {
+        let json = form::is_json_mimetype(&mimetype);
+        run(blocking, move || form::body_weight(&text, json)).await??
+    };
+    if !try_json_budget(ctx, weight) {
+        let small = ctx.ext.get::<BodyBudget>().is_some_and(|b| b.small);
+        if small && !JSON_BUDGET.is_small(weight) {
+            // One that waits for the large weight share does not hold the small byte share: its content is released
+            // first, then read again from its file with the large share.
+            parsed = None;
+            ctx.ext.remove::<RequestBody>();
+            drop(std::mem::take(&mut body));
+            ctx.ext.remove::<BodyBudget>();
+            body = load_body(ctx, &received, copies, true, deadline).await?;
+        }
+        hold_json_budget(ctx, weight, deadline).await?;
+    }
+    drop(received);
+    match parsed {
+        Some(form) => Ok(form),
+        None => Ok(run(blocking, move || parse(body)).await??),
+    }
 }
 
 async fn web(handler: WebHandler, ctx: &mut Ctx) -> Result<Outcome, Failure> {
     Ok(Outcome::Raw(handler(ctx).await?))
 }
 
-/// `utils/response.py:build_response("json")` di akhir `handler.handle`/`api.handle`, di dalam blok `try`
-/// `application` (sebelum `sync_database`): `frappe.response.type` yang dipasang handler
-/// ([`response::set_response_type`]) menang atas `json`. Tipe `page` (`as_page`) dirender renderer website
-/// dengan [`PageRequest::Route`]; tipe lain dibangun [`response::build_typed`].
+/// `utils/response.py:build_response("json")` at the end of `handler.handle`/`api.handle`, inside the `try` block of
+/// `application` (before `sync_database`): the `frappe.response.type` set by the handler
+/// ([`response::set_response_type`]) wins over `json`. The type `page` (`as_page`) is rendered by the website renderer
+/// with [`PageRequest::Route`]; other types are built by [`response::build_typed`].
 async fn build_response(state: &AppState, ctx: &mut Ctx) -> Result<Outcome, Failure> {
     match response::take_response_type(ctx) {
         None => Ok(Outcome::Json),
@@ -690,17 +886,17 @@ async fn build_response(state: &AppState, ctx: &mut Ctx) -> Result<Outcome, Fail
     }
 }
 
-/// Panggil renderer website umum untuk [`PageRequest`] yang sudah dipasang di `ctx.ext`.
+/// Call the general website renderer for the [`PageRequest`] that is already in `ctx.ext`.
 async fn render_page(state: &AppState, ctx: &mut Ctx) -> Result<Outcome, Failure> {
-    // Hanya `WebMatch::Any` yang membaca `PageRequest`; path kosong tidak pernah cocok dengan route `Exact`/`Prefix`
-    // yang tidak kosong.
+    // Only `WebMatch::Any` reads `PageRequest`; an empty path never matches a non-empty `Exact`/`Prefix`
+    // route.
     match state.registry.web_handler("") {
         Some(handler) => web(handler, ctx).await,
         None => Err(FrappeError::internal(RegistryError::MissingWebRenderer).into()),
     }
 }
 
-/// `frappe.form_dict.cmd` bila truthy, sebagai teks.
+/// `frappe.form_dict.cmd` if truthy, as text.
 fn form_cmd(ctx: &Ctx) -> Option<String> {
     let v = ctx.form_dict.get("cmd")?;
     if !karat_core::pystr::truthy(v) {
@@ -712,10 +908,10 @@ fn form_cmd(ctx: &Ctx) -> Option<String> {
     })
 }
 
-/// `frappe.api.handle(request)` untuk prefix `/api`, `/api/v1`, `/api/v2` (`API_URL_MAP`, `strict_slashes`
-/// False, `merge_slashes` False): `bind_to_environ().match()`, `NotFound` -> `DoesNotExistError` tanpa pesan,
-/// `MethodNotAllowed` lolos sebagai halaman werkzeug 405, lalu `data = endpoint(**arguments)` ->
-/// `frappe.response["data"]` bila bukan `None`.
+/// `frappe.api.handle(request)` for the prefixes `/api`, `/api/v1`, `/api/v2` (`API_URL_MAP`, `strict_slashes`
+/// False, `merge_slashes` False): `bind_to_environ().match()`, `NotFound` -> `DoesNotExistError` without a message,
+/// `MethodNotAllowed` escapes as the werkzeug 405 page, then `data = endpoint(**arguments)` ->
+/// `frappe.response["data"]` if not `None`.
 async fn api_handle(state: &AppState, ctx: &mut Ctx, path: &str) -> Result<Outcome, Failure> {
     log_api_request(ctx).await?;
     let method = ctx.request.method.clone();
@@ -741,19 +937,19 @@ async fn api_handle(state: &AppState, ctx: &mut Ctx, path: &str) -> Result<Outco
             let m = args.get("method").unwrap_or_default().to_owned();
             rpc_v2(state, ctx, &m).await?
         }
-        // `frappe.ping` dipanggil langsung (tanpa cek whitelist dan metode HTTP).
+        // `frappe.ping` is called directly (without the whitelist and HTTP method checks).
         Endpoint::V2Ping => Some(Json::String("pong".into())),
-        // `api/v2.py:login`: login terjadi implisit (`auth.py` hanya untuk `/api/method/login`), tidak berbuat apa pun.
+        // `api/v2.py:login`: login happens implicitly (`auth.py` only for `/api/method/login`), this does nothing.
         Endpoint::V2Login => None,
-        // Endpoint yang men-splat `form_dict` sebelum pemeriksaan apa pun: `api/v1.py:document_list`
+        // Endpoints that splat `form_dict` before any check: `api/v1.py:document_list`
         // (`frappe.call(frappe.client.get_list, doctype, **frappe.form_dict)`), `api/v1.py:create_doc`
-        // (`get_request_form_data` jatuh ke `form_dict`, lalu `frappe.get_doc(data)`), `api/v2.py:create_doc`
-        // (`frappe.new_doc(doctype, **data)`), `api/v2.py:count` (`reportview.py:get_count` -> `execute(**args)`), dan
-        // rule `run_doc_method` (`frappe.call(run_doc_method, **frappe.form_dict)`). Dengan key `None` semuanya gagal
-        // `TypeError` sebelum menulis (diverifikasi ke oracle). `execute_doc_method` v1/v2 memeriksa dokumen,
-        // whitelist, dan izin lebih dulu (cek splat di `karat-desk` `rest/v1.rs`/`rest/v2.rs`), `handle_rpc_call`
-        // ber-doctype lewat [`call_whitelisted`]. Batas: untuk `count`, galat `validate_args` (417) yang mendahului
-        // splat di upstream dijawab 500 di sini.
+        // (`get_request_form_data` falls back to `form_dict`, then `frappe.get_doc(data)`), `api/v2.py:create_doc`
+        // (`frappe.new_doc(doctype, **data)`), `api/v2.py:count` (`reportview.py:get_count` -> `execute(**args)`), and
+        // the rule `run_doc_method` (`frappe.call(run_doc_method, **frappe.form_dict)`). With the key `None` all of
+        // them fail with `TypeError` before they write (verified against the oracle). `execute_doc_method` v1/v2 checks
+        // the document, whitelist, and permission first (the splat check is in `karat-desk` `rest/v1.rs`/`rest/v2.rs`),
+        // `handle_rpc_call` with a doctype goes through [`call_whitelisted`]. Limitation: for `count`, a
+        // `validate_args` error (417) that precedes the splat upstream is answered with 500 here.
         Endpoint::V1List
         | Endpoint::V1Create
         | Endpoint::V2Create
@@ -768,25 +964,25 @@ async fn api_handle(state: &AppState, ctx: &mut Ctx, path: &str) -> Result<Outco
             None => return Err(unported_endpoint(ctx, ep).into()),
         },
     };
-    // `if data is not None: frappe.response["data"] = data`: None Python = `null` JSON (QRY2-1).
+    // `if data is not None: frappe.response["data"] = data`: a Python None = JSON `null` (QRY2-1).
     if let Some(data) = data.filter(|d| !d.is_null()) {
         ctx.response.insert("data".into(), data);
     }
     build_response(state, ctx).await
 }
 
-/// Endpoint REST tanpa handler terdaftar (D-4 sempit, routing tetap nyata).
-/// Kunci antrean `deferred_insert` API Request Log (`frappe/deferred_insert.py:queue_prefix` + doctype).
+/// A REST endpoint without a registered handler (a narrow D-4, the routing is still real).
+/// The `deferred_insert` queue key of API Request Log (`frappe/deferred_insert.py:queue_prefix` + doctype).
 const API_REQUEST_LOG_QUEUE: &str = "insert_queue_for_API Request Log";
 
-/// `frappe/api/__init__.py:handle` 47-56: bila `frappe.get_system_settings("log_api_requests")`, dokumen
-/// `API Request Log` baru (`path`, `user` sesi, `method`) dikirim lewat `Document.deferred_insert`: sesudah
-/// `set_user_and_timestamp`, `json.dumps(doc.get_valid_dict(convert_dates_to_str=True, ignore_virtual=True))` di-`RPUSH`
-/// ke `insert_queue_for_API Request Log` (urutan kunci meta oracle: kolom bawaan lalu `path`, `method`, `user`;
-/// `modified`/`creation` = `frappe.utils.now()` zona System Settings, enam digit mikrodetik). Job `save_to_db` yang
-/// memindahkannya ke DB belum ada (S-MISC-04, M5); oracle juga scheduler mati, jadi tidak ada beda DB maupun HTTP.
-/// Redis tidak terjangkau: upstream `deferred_insert` mengiterasi key dict (str), `insert_record` gagal
-/// `record.update` dan hanya mencatat log, request berlanjut.
+/// `frappe/api/__init__.py:handle` 47-56: if `frappe.get_system_settings("log_api_requests")`, a new `API Request Log`
+/// document (`path`, session `user`, `method`) is sent through `Document.deferred_insert`: after
+/// `set_user_and_timestamp`, `json.dumps(doc.get_valid_dict(convert_dates_to_str=True, ignore_virtual=True))` is
+/// `RPUSH`ed to `insert_queue_for_API Request Log` (key order of the oracle meta: standard columns, then `path`,
+/// `method`, `user`; `modified`/`creation` = `frappe.utils.now()` in the System Settings time zone, six microsecond
+/// digits). The job `save_to_db` that moves it to the DB does not exist yet (S-MISC-04, M5); the oracle's scheduler is
+/// off too, so there is no DB or HTTP difference. Redis unreachable: upstream `deferred_insert` iterates over the dict
+/// keys (str), `insert_record` fails at `record.update` and only writes a log, the request continues.
 async fn log_api_request(ctx: &mut Ctx) -> FrappeResult<()> {
     if !ctx.system_settings.truthy("log_api_requests") {
         return Ok(());
@@ -817,7 +1013,7 @@ async fn log_api_request(ctx: &mut Ctx) -> FrappeResult<()> {
     match ctx.site.cache.rpush_raw(API_REQUEST_LOG_QUEUE, &text).await {
         Ok(_) => Ok(()),
         Err(karat_core::cache::CacheError::Connection(e)) => {
-            tracing::warn!(error = %e, "Redis Karat tidak terjangkau saat deferred_insert API Request Log");
+            tracing::warn!(error = %e, "Karat Redis unreachable during deferred_insert API Request Log");
             if let Json::Object(m) = &doc {
                 for _ in m.keys() {
                     tracing::error!(
@@ -834,11 +1030,11 @@ async fn log_api_request(ctx: &mut Ctx) -> FrappeResult<()> {
 fn unported_endpoint(ctx: &mut Ctx, ep: Endpoint) -> FrappeError {
     match ep {
         Endpoint::V2Mcp => {
-            // STUB S-HTTP-19: server MCP (`frappe/mcp`), keputusan U4 (M7 dinilai).
+            // STUB S-HTTP-19: MCP server (`frappe/mcp`), decision U4 (M7 assessed).
             ctx.not_implemented("/api/v2/mcp")
         }
-        // Endpoint baca didaftarkan `karat-desk` (`karat serve` selalu memasangnya); registry tanpa crate itu adalah
-        // kesalahan komposisi, seperti renderer website yang hilang.
+        // Read endpoints are registered by `karat-desk` (`karat serve` always installs it); a registry without that
+        // crate is a composition error, like a missing website renderer.
         other => FrappeError::internal(RegistryError::MissingApiEndpoint(other)),
     }
 }
@@ -846,21 +1042,36 @@ fn unported_endpoint(ctx: &mut Ctx, ep: Endpoint) -> FrappeError {
 /// `frappe/handler.py:handle`.
 async fn handler_handle(state: &AppState, ctx: &mut Ctx, cmd: &str) -> FrappeResult<()> {
     if cmd == "login" {
-        // Login dikerjakan lapisan sesi (`LoginManager` di `HTTPRequest`).
+        // Login is handled by the session layer (`LoginManager` in `HTTPRequest`).
         return Ok(());
     }
-    // `if data is not None: frappe.response["message"] = data`: None Python = `null` JSON (QRY2-1, mis.
-    // `frappe.client.get_value` kolom NULL, `get_single_value` field kosong).
+    // `if data is not None: frappe.response["message"] = data`: a Python None = JSON `null` (QRY2-1, e.g.
+    // `frappe.client.get_value` of a NULL column, `get_single_value` of an empty field).
     if let Some(data) = execute_cmd(state, ctx, cmd).await?.filter(|d| !d.is_null()) {
         ctx.response.insert("message".into(), data);
     }
     Ok(())
 }
 
+/// The start of `handler.py:execute_cmd` and `api/v2.py:handle_rpc_call`: `frappe.override_whitelisted_method(cmd)`,
+/// then the Server Script API map ([`crate::registry::ApiGate`], DEV-4/DEV-62) before `get_attr`. The result is the
+/// path that is called.
+async fn rpc_target(state: &AppState, ctx: &mut Ctx, cmd: &str) -> FrappeResult<String> {
+    let cmd = if state.registry.has_override(cmd) {
+        let installed = karat_db::globals::installed_apps(&ctx.site, &mut ctx.db).await?;
+        state.registry.site_override(cmd, &installed).to_owned()
+    } else {
+        cmd.to_owned()
+    };
+    if let Some(gate) = state.registry.get_api_gate() {
+        gate(ctx, &cmd).await?;
+    }
+    Ok(cmd)
+}
+
 /// `frappe/handler.py:execute_cmd`.
 async fn execute_cmd(state: &AppState, ctx: &mut Ctx, cmd: &str) -> FrappeResult<Option<Json>> {
-    let cmd = state.registry.resolve_override(cmd).to_owned();
-    // DEV-4: Server Script tipe API tidak dicari.
+    let cmd = rpc_target(state, ctx, cmd).await?;
     let spec = get_attr(state, ctx, &cmd, Rpc::V1).await?;
     if spec.unchecked {
         // `if method != run_doc_method: is_whitelisted(method); is_valid_http_method(method)`.
@@ -871,63 +1082,111 @@ async fn execute_cmd(state: &AppState, ctx: &mut Ctx, cmd: &str) -> FrappeResult
     call_whitelisted(ctx, &spec).await
 }
 
-/// `is_whitelisted(method)`, `is_valid_http_method(method)`, lalu `frappe.call(method, **frappe.form_dict)`.
+/// `is_whitelisted(method)`, `is_valid_http_method(method)`, then `frappe.call(method, **frappe.form_dict)`.
 async fn call_whitelisted(ctx: &mut Ctx, spec: &MethodSpec) -> FrappeResult<Option<Json>> {
     is_whitelisted(ctx, spec)?;
-    // Ekor `is_whitelisted` (sanitasi Guest) dipisah karena bisa berjalan di thread blocking (K7).
+    // The tail of `is_whitelisted` (Guest sanitization) is separate because it can run on a blocking thread (K7).
     sanitize_guest_form_dict(ctx, spec).await?;
     if !spec.methods.allows(&ctx.request.method) {
         return Err(ctx.permission_error());
     }
     crate::form::splat_form_dict(ctx)?;
-    // `frappe.call(method, **form_dict)`: validasi tipe, `@rate_limit` (M5 S8, FR-AUTH-7), lalu binding argumen.
+    // `frappe.call(method, **form_dict)`: type validation, `@rate_limit` (M5 S8, FR-AUTH-7), then argument binding.
     let args = crate::rate_limit::bind_checked(ctx, spec).await?;
     (spec.handler)(ctx, args).await
 }
 
-/// `api/v2.py:handle_rpc_call(method)` setelah path lengkap (lihat [`crate::api::rpc_v2`]).
+/// `api/v2.py:handle_rpc_call(method)` after the path is complete (see [`crate::api::rpc_v2`]).
 pub(crate) async fn rpc_v2(
     state: &AppState,
     ctx: &mut Ctx,
     method: &str,
 ) -> FrappeResult<Option<Json>> {
-    let method = state.registry.resolve_override(method).to_owned();
-    // DEV-4: Server Script tipe API (`_api`) tidak dicari.
+    let method = rpc_target(state, ctx, method).await?;
     let spec = get_attr(state, ctx, &method, Rpc::V2).await?;
     call_whitelisted(ctx, &spec).await
 }
 
-/// Versi jalur RPC: menentukan pemuatan fungsi dan teks `Failed to get method ...`.
+/// Version of the RPC path: decides how the function is loaded and the text `Failed to get method ...`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Rpc {
-    /// `handler.py:get_attr`: tanpa titik = `globals()` milik `frappe/handler.py`; pesan `Failed to get method for
+    /// `handler.py:get_attr`: no dot = the `globals()` of `frappe/handler.py`; message `Failed to get method for
     /// command {cmd} with {e}`.
     V1,
-    /// `frappe.get_attr` langsung (app = segmen pertama, juga tanpa titik); pesan `Failed to get method {method}
+    /// `frappe.get_attr` directly (app = the first segment, also without a dot); message `Failed to get method {method}
     /// with {e}`.
     V2,
 }
 
-/// `handler.py:get_attr` (v1) atau `frappe.get_attr` (v2), dibungkus `Failed to get method ...`.
+/// The first condition of `frappe/__init__.py:get_attr` (1143-1147): the app in the first segment of `path` is
+/// installed on this site, except during `flags.in_install`/`in_uninstall`. One binary can carry Rust apps that are not
+/// installed on every site.
+pub async fn check_app_installed(ctx: &mut Ctx, path: &str) -> FrappeResult<()> {
+    if ctx.flags.in_install.is_some() || ctx.flags.in_uninstall {
+        return Ok(());
+    }
+    let app = path.split('.').next().unwrap_or_default();
+    let installed = karat_db::globals::installed_apps(&ctx.site, &mut ctx.db).await?;
+    if installed.iter().any(|a| a == app) {
+        return Ok(());
+    }
+    Err(ctx.throw(
+        ExcType::AppNotInstalledError,
+        format!("App {app} is not installed"),
+    ))
+}
+
+/// [`check_app_installed`] for paths written by the apps themselves (hooks and jobs), which are checked many times per
+/// request. `frappe.*` does not read `installed_apps`: `frappe` is always in the `installed_apps` of a site that is
+/// served.
+pub async fn check_hook_app_installed(ctx: &mut Ctx, path: &str) -> FrappeResult<()> {
+    if path.starts_with("frappe.") {
+        return Ok(());
+    }
+    check_app_installed(ctx, path).await
+}
+
+/// The function behind a dotted path ([`find_attr`]).
+pub enum Attr {
+    /// Registered in the Karat registry, including all functions of Rust apps.
+    Method(Arc<MethodSpec>),
+    /// Not registered: what can be read from the source of a Python app.
+    Source(Lookup),
+}
+
+/// `getattr(frappe.get_module(module), attr)` after [`check_app_installed`].
+pub fn find_attr(state: &AppState, module: &str, attr: &str) -> Attr {
+    if let Some(spec) = state.registry.get(&format!("{module}.{attr}")) {
+        return Attr::Method(spec.clone());
+    }
+    Attr::Source(match pymodule::lookup(&state.apps, module, attr) {
+        // Modules of a Rust app have no `.py` files; only registered functions are known.
+        Lookup::NoModule { .. } if state.registry.has_module(module) => Lookup::NoAttribute {
+            module: module.to_owned(),
+            attr: attr.to_owned(),
+        },
+        found => found,
+    })
+}
+
+/// `handler.py:get_attr` (v1) or `frappe.get_attr` (v2), wrapped as `Failed to get method ...`.
 async fn get_attr(
     state: &AppState,
     ctx: &mut Ctx,
     cmd: &str,
     rpc: Rpc,
 ) -> FrappeResult<Arc<MethodSpec>> {
-    if cmd.contains('.') || rpc == Rpc::V2 {
-        let app = cmd.split('.').next().unwrap_or("");
-        let installed = karat_db::globals::installed_apps(&ctx.site, &mut ctx.db).await?;
-        if !installed.iter().any(|a| a == app) {
-            let inner = ctx.throw(
-                ExcType::AppNotInstalledError,
-                format!("App {app} is not installed"),
-            );
-            return Err(failed_to_get_method(ctx, cmd, &inner.message, rpc));
-        }
+    if (cmd.contains('.') || rpc == Rpc::V2)
+        && let Err(e) = check_app_installed(ctx, cmd).await
+    {
+        return Err(match e.exc {
+            ExcType::AppNotInstalledError => failed_to_get_method(ctx, cmd, &e.message, rpc),
+            _ => e,
+        });
     }
-    if let Some(spec) = state.registry.get(cmd)
-        && (rpc == Rpc::V1 || cmd.contains('.'))
+    // Aliases without a dot (the `globals()` of `frappe/handler.py`).
+    if rpc == Rpc::V1
+        && let Some(spec) = state.registry.get(cmd)
     {
         return Ok(spec.clone());
     }
@@ -936,13 +1195,16 @@ async fn get_attr(
         None if rpc == Rpc::V2 => ("", cmd),
         None => ("frappe.handler", cmd),
     };
-    let found = pymodule::lookup(&state.apps, module, attr);
+    let found = match find_attr(state, module, attr) {
+        Attr::Method(spec) => return Ok(spec),
+        Attr::Source(found) => found,
+    };
     let exists = matches!(found, Lookup::Function { .. } | Lookup::Other);
     if !exists {
         let reason = if cmd.contains('.') || rpc == Rpc::V2 {
             found.error_text().unwrap_or_default()
         } else {
-            // `globals()[cmd]` milik `frappe/handler.py` -> KeyError, `str(e) == "'cmd'"`.
+            // `globals()[cmd]` of `frappe/handler.py` -> KeyError, `str(e) == "'cmd'"`.
             format!("'{cmd}'")
         };
         return Err(failed_to_get_method(ctx, cmd, &reason, rpc));
@@ -950,9 +1212,9 @@ async fn get_attr(
     Err(unported(ctx, cmd, module, attr, found))
 }
 
-/// Fungsi ada di source upstream tetapi tidak terdaftar di registry Karat. Pemeriksaan `is_whitelisted` dan
-/// `is_valid_http_method` tetap dijalankan dengan argumen dekoratornya, sehingga 403 sama dengan oracle;
-/// yang lolos dijawab D-4.
+/// The function exists in the upstream source but is not registered in the Karat registry. The `is_whitelisted` and
+/// `is_valid_http_method` checks still run with the arguments of its decorator, so that the 403 equals the oracle;
+/// one that passes is answered with D-4.
 // STUB S-HTTP-02.
 fn unported(ctx: &mut Ctx, cmd: &str, module: &str, attr: &str, found: Lookup) -> FrappeError {
     match found {
@@ -987,7 +1249,7 @@ fn failed_to_get_method(ctx: &mut Ctx, cmd: &str, reason: &str, rpc: Rpc) -> Fra
     ctx.throw(ExcType::ValidationError, msg)
 }
 
-/// Pesan `is_whitelisted` untuk fungsi yang tidak boleh dipanggil.
+/// The `is_whitelisted` message for a function that may not be called.
 fn not_whitelisted(ctx: &mut Ctx, module: &str, name: &str) -> FrappeError {
     let msg = format!(
         "<p>You are not permitted to access this resource. Login to access</p><div>Function <strong>{module}.{name}</strong> is not whitelisted.</div>"
@@ -1000,12 +1262,12 @@ fn not_whitelisted(ctx: &mut Ctx, module: &str, name: &str) -> FrappeError {
     )
 }
 
-/// `frappe/__init__.py:is_whitelisted` sampai pemeriksaan whitelist (480-496); sanitasi Guest sesudahnya ada di
+/// `frappe/__init__.py:is_whitelisted` up to the whitelist check (480-496); the Guest sanitization after it is in
 /// [`sanitize_guest_form_dict`].
 fn is_whitelisted(ctx: &mut Ctx, spec: &MethodSpec) -> FrappeResult<()> {
     if spec.unchecked {
-        // Fungsi tanpa dekorator: `method not in whitelisted` untuk semua user (dan bukan `in whitelisted`, jadi
-        // tanpa `SessionExpired`).
+        // A function without a decorator: `method not in whitelisted` for all users (and not `in whitelisted`, so
+        // no `SessionExpired`).
         return Err(not_whitelisted(ctx, &spec.py_module, &spec.py_name));
     }
     let is_guest = ctx.is_guest();
@@ -1018,25 +1280,25 @@ fn is_whitelisted(ctx: &mut Ctx, spec: &MethodSpec) -> FrappeResult<()> {
     Ok(())
 }
 
-/// Total panjang nilai string bertag HTML (`has_html_tags`) di `form_dict` yang di atasnya sanitasi Guest berjalan
-/// di thread blocking (K7, ADR 0005). ammonia pada teks bertag ratusan KB memakan CPU ratusan milidetik; di bawah
-/// ambang ini biayanya kecil dibanding perpindahan thread.
+/// The total length of string values with HTML tags (`has_html_tags`) in `form_dict` above which the Guest sanitization
+/// runs on a blocking thread (K7, ADR 0005). ammonia on hundreds of KB of tagged text takes hundreds of milliseconds of
+/// CPU; below this threshold the cost is small compared to the thread switch.
 const GUEST_SANITIZE_BLOCKING_BYTES: usize = 64 * 1024;
 
-/// Batas sanitasi Guest yang berjalan bersamaan di thread blocking: `std::thread::available_parallelism()` (1 bila
-/// tidak diketahui), supaya body Guest besar yang datang serentak tidak menghabiskan pool blocking tokio (dipakai
-/// juga hash password) dan tidak memakai lebih dari jumlah core.
+/// Limit of Guest sanitizations that run at the same time on blocking threads: `std::thread::available_parallelism()`
+/// (1 if unknown), so that large Guest bodies that arrive together do not exhaust tokio's blocking pool (also used for
+/// password hashes) and do not use more than the number of cores.
 static GUEST_SANITIZE_PERMITS: std::sync::LazyLock<Arc<tokio::sync::Semaphore>> =
     std::sync::LazyLock::new(|| {
         let permits = std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get);
         Arc::new(tokio::sync::Semaphore::new(permits))
     });
 
-/// Ekor `frappe/__init__.py:is_whitelisted` (498-503): sesi Guest dan method tanpa `xss_safe` mengganti setiap
-/// nilai `str` `form_dict` dengan `sanitize_html(value)` sebelum `is_valid_http_method`
-/// ([`karat_core::html::sanitize_guest_form_dict`], `RecursionError` pertama menghentikan proses, DEV-28). Nilai
-/// bertag di atas [`GUEST_SANITIZE_BLOCKING_BYTES`] disanitasi lewat `spawn_blocking` dengan
-/// [`GUEST_SANITIZE_PERMITS`]; `form_dict` dipindah ke sana lalu dikembalikan.
+/// The tail of `frappe/__init__.py:is_whitelisted` (498-503): a Guest session and a method without `xss_safe` replace
+/// every `str` value of `form_dict` with `sanitize_html(value)` before `is_valid_http_method`
+/// ([`karat_core::html::sanitize_guest_form_dict`], the first `RecursionError` stops the sanitization, DEV-28). Tagged
+/// values above [`GUEST_SANITIZE_BLOCKING_BYTES`] are sanitized through `spawn_blocking` with
+/// [`GUEST_SANITIZE_PERMITS`]; `form_dict` is moved there and then returned.
 async fn sanitize_guest_form_dict(ctx: &mut Ctx, spec: &MethodSpec) -> FrappeResult<()> {
     if !ctx.is_guest() || spec.xss_safe {
         return Ok(());
@@ -1048,7 +1310,7 @@ async fn sanitize_guest_form_dict(ctx: &mut Ctx, spec: &MethodSpec) -> FrappeRes
     res
 }
 
-/// Panjang total nilai string bertag HTML.
+/// The total length of string values with HTML tags.
 fn html_bytes(form_dict: &serde_json::Map<String, Json>) -> usize {
     form_dict
         .values()
@@ -1058,7 +1320,8 @@ fn html_bytes(form_dict: &serde_json::Map<String, Json>) -> usize {
         .sum()
 }
 
-/// Sanitasi `form_dict` langsung atau di thread blocking; keduanya memberi hasil yang sama (diuji).
+/// Sanitize `form_dict` directly or on a blocking thread; both give the same result (tested) and use the same request
+/// cost allowance ([`karat_core::html::same_request`]).
 async fn sanitize_form_dict(
     mut form_dict: serde_json::Map<String, Json>,
     blocking: bool,
@@ -1072,22 +1335,22 @@ async fn sanitize_form_dict(
         Ok(permit) => permit,
         Err(e) => return (form_dict, Err(FrappeError::internal(e))),
     };
-    let task = tokio::task::spawn_blocking(move || {
+    let task = tokio::task::spawn_blocking(karat_core::html::same_request(move || {
         let _permit = permit;
         let res = karat_core::html::sanitize_guest_form_dict(&mut form_dict);
         (form_dict, res)
-    });
+    }));
     match task.await {
         Ok((form_dict, res)) => (form_dict, res.map_err(FrappeError::from)),
-        // Panic di thread blocking: request gagal 500, `form_dict` tidak dipakai lagi.
+        // A panic on the blocking thread: the request fails with 500, `form_dict` is not used any more.
         Err(e) => (serde_json::Map::new(), Err(FrappeError::internal(e))),
     }
 }
 
-/// `app.py:application` cabang `except`: `HTTPException` werkzeug dari dalam endpoint (mis. `NotFound("Method x
-/// not found")` dari `Document.is_whitelisted`) dijawab `e.get_response()` (HTML, walau klien meminta JSON);
-/// selain itu `handle_exception(e)` yang dibungkus `permissions.py:handle_does_not_exist_error`. `Err` bila
-/// `handle_exception` sendiri gagal (exception lolos ke gunicorn).
+/// The `except` branch of `app.py:application`: a werkzeug `HTTPException` from inside an endpoint (e.g.
+/// `NotFound("Method x not found")` from `Document.is_whitelisted`) is answered with `e.get_response()` (HTML, even if
+/// the client asks for JSON); otherwise `handle_exception(e)` wrapped by `permissions.py:handle_does_not_exist_error`.
+/// `Err` if `handle_exception` itself fails (the exception escapes to gunicorn).
 async fn handle_exception(
     state: &AppState,
     ctx: &mut Ctx,
@@ -1108,59 +1371,71 @@ async fn handle_exception(
     } else {
         None
     };
-    // `if http_status_code >= 500 or frappe.conf.developer_mode: log_error_snapshot(e)` (M5 S9, S-HTTP-12 dihapus):
-    // sesudah respons JSON dibangun, sebelum halaman HTML. D-4 Karat (`NotImplementedError` 501) bukan exception
-    // upstream, jadi tidak di-snapshot (hanya log proses dan `Karat M1:`).
+    // `if http_status_code >= 500 or frappe.conf.developer_mode: log_error_snapshot(e)` (M5 S9, S-HTTP-12 removed):
+    // after the JSON response is built, before the HTML page. A Karat D-4 (`NotImplementedError` 501) is not an
+    // upstream exception, so it gets no snapshot (only the process log and `Karat M1:`).
     let developer_mode = ctx
         .site
         .config
         .get("developer_mode")
         .is_some_and(karat_core::pystr::truthy);
-    if (status >= 500 || developer_mode) && err.exc != ExcType::NotImplementedError {
+    let refused = ctx.ext.get::<SiteRefused>().is_some();
+    if (status >= 500 || developer_mode) && err.exc != ExcType::NotImplementedError && !refused {
         error_snapshot(ctx, &err).await;
     }
     if let Some(response) = response {
         return Ok(response);
     }
+    if refused {
+        return Ok(werkzeug::response(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "Updating",
+            UPDATING_MESSAGE,
+        ));
+    }
     if err.exc == ExcType::NotImplementedError {
-        // D-4 Karat (bukan exception upstream): halaman 501 minimal dengan pesan `Karat M1:`, bukan `ErrorPage`
-        // "Uncaught Exception" yang menyembunyikan pesannya dari Guest (traceback tidak diizinkan).
+        // A Karat D-4 (not an upstream exception): a minimal 501 page with the `Karat M1:` message, not the `ErrorPage`
+        // "Uncaught Exception", which hides its message from Guest (traceback not allowed).
         return Ok(response::not_implemented_page(&err));
     }
     html_error_page(state, ctx, &err, status).await
 }
 
-/// `utils/error.py:log_error_snapshot(e)` milik `karat-doc` (penulis Error Log tunggal, M5-D16 a), didaftarkan lewat
-/// [`register_error_snapshot`] oleh komposisi (`karat_desk::misc::error_log::register`): `karat-doc` bergantung pada
-/// crate ini, jadi tidak bisa dipanggil langsung.
+/// `utils/error.py:log_error_snapshot(e)` owned by `karat-doc` (the single Error Log writer, M5-D16 a), registered
+/// through [`register_error_snapshot`] by the composition (`karat_desk::misc::error_log::register`): `karat-doc`
+/// depends on this crate, so it cannot be called directly.
 pub type ErrorSnapshotFn =
     for<'a> fn(&'a mut Ctx, &'a FrappeError) -> karat_core::BoxFuture<'a, ()>;
 
 static ERROR_SNAPSHOT: std::sync::OnceLock<ErrorSnapshotFn> = std::sync::OnceLock::new();
 
-/// Daftarkan penulis snapshot Error Log 5xx (sekali per proses; panggilan berikutnya diabaikan).
+/// Register the writer of Error Log snapshots for 5xx (once per process; later calls are ignored).
 pub fn register_error_snapshot(f: ErrorSnapshotFn) {
     let _ = ERROR_SNAPSHOT.set(f);
 }
 
-/// Jalankan snapshot terdaftar. Tanpa penyedia (uji crate ini tanpa komposisi) hanya dicatat; snapshot tidak pernah
-/// menggagalkan respons (upstream menelan galat snapshot dengan `logger.error`).
+/// Run the registered snapshot. Without a provider (tests of this crate without the composition) it is only logged; a
+/// snapshot never fails the response (upstream swallows snapshot errors with `logger.error`).
 async fn error_snapshot(ctx: &mut Ctx, err: &FrappeError) {
     match ERROR_SNAPSHOT.get().copied() {
         Some(f) => f(ctx, err).await,
         None => tracing::warn!(
             exc_type = err.exc.name(),
-            "snapshot Error Log tanpa penyedia (karat-doc belum terpasang)"
+            "Error Log snapshot without a provider (karat-doc is not installed)"
         ),
     }
 }
 
-/// Cabang non-JSON `app.py:handle_exception`: `utils/response.py:handle_session_stopped` (halaman `message` 503
-/// lewat `respond_as_web_page`) atau `ErrorPage(http_status_code, title, message).render()` dengan judul dan pesan
-/// per status (401, 403, 404, selain itu "Server Error"/"Uncaught Exception"). 429: `rate_limiter.respond()`
-/// (`Response("Too Many Requests", status=429)` bila limiter `conf.rate_limit` menolak request ini; M5 S8), selain
-/// itu None, jadi exception lolos ke server (mis. `@rate_limit` tanpa `conf.rate_limit`). Render yang gagal karena
-/// D-4 dijawab halaman 501 minimal dengan pesan `Karat M1:` supaya tetap terlihat.
+/// `utils/response.py:handle_session_stopped`.
+const UPDATING_MESSAGE: &str =
+    "The system is being updated. Please refresh again after a few moments.";
+
+/// The non-JSON branch of `app.py:handle_exception`: `utils/response.py:handle_session_stopped` (the `message` page 503
+/// through `respond_as_web_page`) or `ErrorPage(http_status_code, title, message).render()` with a title and message
+/// per status (401, 403, 404, otherwise "Server Error"/"Uncaught Exception"). 429: `rate_limiter.respond()`
+/// (`Response("Too Many Requests", status=429)` if the `conf.rate_limit` limiter rejected this request; M5 S8),
+/// otherwise None, so the exception escapes to the server (e.g. `@rate_limit` without `conf.rate_limit`). A render that
+/// fails with D-4 is answered with a minimal 501 page with the `Karat M1:` message so that it stays visible.
 async fn html_error_page(
     state: &AppState,
     ctx: &mut Ctx,
@@ -1171,7 +1446,7 @@ async fn html_error_page(
         response::respond_as_web_page(
             ctx,
             "Updating",
-            "The system is being updated. Please refresh again after a few moments.",
+            UPDATING_MESSAGE,
             response::WebPageOpts {
                 http_status_code: Some(503),
                 indicator_color: Some("orange".into()),
@@ -1227,15 +1502,15 @@ async fn html_error_page(
         Ok(Outcome::Json) => Ok(build_json(ctx)),
         Err(Failure::Http(res)) => Ok(res),
         Err(Failure::Frappe(e)) if e.exc == ExcType::NotImplementedError => {
-            tracing::warn!(error = %e, status, "halaman error tidak bisa dirender (D-4)");
+            tracing::warn!(error = %e, status, "error page cannot be rendered (D-4)");
             Ok(response::not_implemented_page(&e))
         }
         Err(Failure::Frappe(e)) => Err(e),
     }
 }
 
-/// `app.py:sync_database` untuk jalur sukses, lalu antrean after-commit yang sudah siap (M3-D4): juga bila commit
-/// akhir gagal, karena item dari commit di tengah handler tetap harus jalan.
+/// `app.py:sync_database` for the success path, then the after-commit queue that is ready (M3-D4): also when the final
+/// commit fails, because items from a commit in the middle of the handler still have to run.
 async fn sync_database(
     state: &AppState,
     ctx: &mut Ctx,
@@ -1250,20 +1525,20 @@ async fn sync_database(
     Ok(state.session.finish(ctx))
 }
 
-/// `frappe.db.rollback()` jalur error, lalu antrean after-commit yang sudah siap sebelum error (commit di tengah
-/// handler) dan item `after_rollback` (M3-D4).
+/// `frappe.db.rollback()` of the error path, then the after-commit queue that was ready before the error (a commit in
+/// the middle of the handler) and the `after_rollback` items (M3-D4).
 async fn rollback(state: &AppState, ctx: &mut Ctx) {
     if let Err(e) = ctx.db.rollback_and_chain().await {
-        tracing::error!(error = %e, "rollback gagal");
+        tracing::error!(error = %e, "rollback failed");
     }
     crate::after_commit::run_ready_in(state, ctx).await;
 }
 
-/// Body mentah request (M3-D11), disimpan [`run`] di `ctx.ext` sebelum `make_form_dict`.
+/// The raw request body (M3-D11), stored by [`run`] in `ctx.ext` before `make_form_dict`.
 #[derive(Debug, Clone)]
 pub struct RequestBody(pub Bytes);
 
-/// Body mentah request; kosong bila tidak ada (OPTIONS ditolak sebelum dibaca, uji tanpa pipeline).
+/// The raw request body; empty if there is none (OPTIONS is rejected before it is read, tests without the pipeline).
 pub fn request_body(ctx: &Ctx) -> &[u8] {
     ctx.ext.get::<RequestBody>().map_or(&[], |b| b.0.as_ref())
 }
@@ -1275,10 +1550,25 @@ mod tests {
     use karat_core::html::has_html_tags;
     use karat_core::{BoxFuture, RequestHead};
     use serde_json::{Map, json};
-    use std::time::Instant;
+    use std::time::{Duration, Instant};
 
     #[test]
-    fn pola_tag_html() {
+    fn leading_slashes_in_path() {
+        for (decoded, path) in [
+            ("/api/method/ping", "/api/method/ping"),
+            ("//api/method/ping", "/api/method/ping"),
+            ("///", "/"),
+            ("/", "/"),
+            ("", "/"),
+            ("*", "/*"),
+            ("//api//method/ping/", "/api//method/ping/"),
+        ] {
+            assert_eq!(wsgi_path(decoded), path);
+        }
+    }
+
+    #[test]
+    fn html_tag_pattern() {
         assert!(has_html_tags("a <b>x</b>"));
         assert!(!has_html_tags("a < b > c"));
         assert!(!has_html_tags("<1>"));
@@ -1292,8 +1582,8 @@ mod tests {
     }
 
     #[test]
-    fn pola_tag_html_linear() {
-        // SEC-2: `<a` berulang tanpa `>` dulu memindai sisa teks untuk setiap `<`.
+    fn html_tag_pattern_linear() {
+        // SEC-2: a repeated `<a` without `>` used to scan the rest of the text for every `<`.
         let s = "<a".repeat(1 << 20);
         let started = std::time::Instant::now();
         assert!(!has_html_tags(&s));
@@ -1305,16 +1595,16 @@ mod tests {
         v.as_object().cloned().unwrap_or_default()
     }
 
-    /// Nilai bertag ±`n` byte (atribut event dan `<script>` dibuang ammonia).
+    /// A tagged value of ±`n` bytes (ammonia drops event attributes and `<script>`).
     fn big_html(n: usize) -> String {
         let unit = "<p onclick=\"x()\">a <b>b</b> &amp; <script>z</script><i>c</i></p>";
         unit.repeat(n / unit.len() + 1)
     }
 
-    /// K7: jalur `spawn_blocking` dan jalur langsung memberi `form_dict` dan hasil yang sama, termasuk
-    /// `RecursionError` pertama yang menghentikan sanitasi (nilai sesudahnya tidak disentuh, DEV-28).
+    /// K7: the `spawn_blocking` path and the direct path give the same `form_dict` and result, including the first
+    /// `RecursionError`, which stops the sanitization (values after it are untouched, DEV-28).
     #[tokio::test]
-    async fn sanitasi_blocking_sama_dengan_langsung() {
+    async fn blocking_sanitize_matches_direct() {
         let recursion = json!({
             "a": "<b onclick=\"q\">x</b>",
             "deep": format!("{}<b>x</b>", "[".repeat(60_000)),
@@ -1338,7 +1628,7 @@ mod tests {
     }
 
     fn guest_ctx(path: &str, form_dict: Map<String, Json>) -> Ctx {
-        // Pool lazy tidak pernah tersambung dalam uji ini.
+        // The lazy pool never connects in this test.
         let opts = sqlx::mysql::MySqlConnectOptions::new()
             .host("127.0.0.1")
             .port(1);
@@ -1358,7 +1648,7 @@ mod tests {
         ctx
     }
 
-    /// Ctx uji untuk `path` dengan config site `conf` dan System Settings `max_file_size` = `ss` (None: tidak ada).
+    /// Test Ctx for `path` with site config `conf` and System Settings `max_file_size` = `ss` (None: absent).
     fn limit_ctx(path: &str, conf: Json, ss: Option<&str>) -> Ctx {
         let mut ctx = guest_ctx(path, Map::new());
         let site = karat_core::Site::with_memory_cache(
@@ -1375,10 +1665,10 @@ mod tests {
         ctx
     }
 
-    /// Temuan review G2 C-5 (`frappe/app.py:init_request` 209-214, `core/api/file.py:get_max_file_size`): hanya
-    /// path yang diawali `/api/method/upload_file` memakai System Settings (MiB), lalu conf, lalu 25 MiB.
+    /// Review finding G2 C-5 (`frappe/app.py:init_request` 209-214, `core/api/file.py:get_max_file_size`): only
+    /// paths that start with `/api/method/upload_file` use System Settings (MiB), then conf, then 25 MiB.
     #[tokio::test]
-    async fn batas_body_upload_file_dari_system_settings() {
+    async fn upload_file_body_limit_from_system_settings() {
         const MIB: usize = 1024 * 1024;
         let up = "/api/method/upload_file";
         let cases: [(&str, Json, Option<&str>, usize); 13] = [
@@ -1389,7 +1679,7 @@ mod tests {
             (up, json!({"max_file_size": 1000}), Some("0"), 1000),
             (up, json!({"max_file_size": 1000}), Some(""), 1000),
             (up, json!({"max_file_size": "2000"}), None, 2000),
-            // `startswith`: path lain yang berawalan sama juga memakai System Settings.
+            // `startswith`: another path with the same prefix uses System Settings too.
             ("/api/method/upload_file_x", json!({}), Some("30"), 30 * MIB),
             (
                 "/api/v2/method/upload_file",
@@ -1409,7 +1699,7 @@ mod tests {
                 Some("30"),
                 1000,
             ),
-            // cint(-1) truthy: batas negatif berarti setiap body berisi ditolak.
+            // cint(-1) is truthy: a negative limit means every body with content is rejected.
             (up, json!({}), Some("-1"), 0),
             ("/api/method/ping", json!({"max_file_size": -5}), None, 0),
         ];
@@ -1419,9 +1709,9 @@ mod tests {
         }
     }
 
-    /// S-HTTP-13 (S14): `monitor`, `enable_frappe_logger`, dan `read_from_replica` truthy dijawab D-4 di
-    /// `before_request`; nilai falsy (`0`, `""`, `[]`) dan config tanpa key itu lolos. `rate_limit` di-port M5 S8
-    /// ([`before_request_conf_rate_limit`]).
+    /// S-HTTP-13 (S14): truthy `monitor`, `enable_frappe_logger`, and `read_from_replica` are answered with D-4 in
+    /// `before_request`; falsy values (`0`, `""`, `[]`) and a config without these keys pass. `rate_limit` was ported
+    /// in M5 S8 ([`before_request_conf_rate_limit`]).
     #[tokio::test]
     async fn before_request_d4_per_key() {
         for key in ["monitor", "enable_frappe_logger", "read_from_replica"] {
@@ -1438,9 +1728,9 @@ mod tests {
         assert!(before_request(&mut ctx).await.is_ok());
     }
 
-    /// M5 S8 (`frappe/rate_limiter.py:apply`): `conf.rate_limit` truthy memasang `RateLimiter` di `ctx.ext`; bentuk salah
-    /// menjadi exception Python (`KeyError`/`TypeError`) tanpa limiter; request yang ditolak tetap meninggalkan limiter
-    /// (header `Retry-After` di `process_response`) dan menjawab `TooManyRequestsError` 429.
+    /// M5 S8 (`frappe/rate_limiter.py:apply`): a truthy `conf.rate_limit` puts a `RateLimiter` in `ctx.ext`; a wrong
+    /// shape becomes a Python exception (`KeyError`/`TypeError`) without a limiter; a rejected request still leaves the
+    /// limiter (the `Retry-After` header in `process_response`) and answers `TooManyRequestsError` 429.
     #[tokio::test]
     async fn before_request_conf_rate_limit() {
         use crate::rate_limiter::RateLimiter;
@@ -1452,7 +1742,7 @@ mod tests {
             .get::<RateLimiter>()
             .map(|l| l.key().to_owned())
             .unwrap();
-        // Jumlah durasi di jendela ini melewati 1 detik: request berikutnya (cache yang sama) ditolak.
+        // The total duration in this window exceeds 1 second: the next request (same cache) is rejected.
         ctx.site.cache.raw_incrby(&key, 1_000_001).await.unwrap();
         let site = ctx.site.clone();
         let mut next = limit_ctx("/api/method/ping", conf, None);
@@ -1483,11 +1773,11 @@ mod tests {
         }
     }
 
-    /// S-HTTP-08 (S14, `api/__init__.py:handle` 47-56): `log_api_requests` System Settings mengantrekan satu
-    /// API Request Log per request `/api` ke `insert_queue_for_API Request Log` (teks `json.dumps` urutan oracle);
-    /// tanpa setelan tidak ada antrean.
+    /// S-HTTP-08 (S14, `api/__init__.py:handle` 47-56): `log_api_requests` in System Settings queues one API Request
+    /// Log per `/api` request to `insert_queue_for_API Request Log` (the `json.dumps` text in oracle order); without
+    /// the setting there is no queue.
     #[tokio::test]
-    async fn log_api_requests_mengantre_deferred_insert() {
+    async fn log_api_requests_queues_deferred_insert() {
         let queued = |ctx: &Ctx| {
             let cache = ctx.site.cache.clone();
             async move {
@@ -1548,10 +1838,10 @@ mod tests {
         Box::pin(async { Ok(Some(json!("pong"))) })
     }
 
-    /// K7: di runtime `current_thread`, request Guest dengan nilai HTML ±720 KB disanitasi di thread blocking,
-    /// jadi `ping` yang datang bersamaan tetap dijawab sebelum sanitasi itu selesai.
+    /// K7: in a `current_thread` runtime, a Guest request with an HTML value of ±720 KB is sanitized on a blocking
+    /// thread, so a `ping` that arrives at the same time is still answered before that sanitization is done.
     #[tokio::test(flavor = "current_thread")]
-    async fn ping_tetap_dijawab_selama_sanitasi_guest_besar() {
+    async fn ping_still_answered_during_large_guest_sanitize() {
         let html = big_html(720 * 1024);
         let echo_spec = Arc::new(
             MethodSpec::new("frappe.test.echo", echo)
@@ -1564,7 +1854,7 @@ mod tests {
             let out = call_whitelisted(&mut ctx, &echo_spec).await;
             (out, started.elapsed())
         });
-        // Beri kesempatan request berat masuk ke `spawn_blocking`.
+        // Give the heavy request a chance to enter `spawn_blocking`.
         tokio::task::yield_now().await;
         tokio::task::yield_now().await;
         let ping_spec = MethodSpec::new("frappe.ping", pong).allow_guest();
@@ -1574,13 +1864,156 @@ mod tests {
         assert_eq!(pong, Some(json!("pong")));
         assert!(
             !heavy.is_finished(),
-            "sanitasi berat sudah selesai sebelum ping dijawab"
+            "heavy sanitizing had already finished before the ping was answered"
         );
         let (out, heavy_done) = heavy.await.unwrap();
         let out = out.unwrap().unwrap();
         let x = out["x"].as_str().unwrap();
         assert!(!x.contains("onclick") && !x.contains("<script>"));
         assert!(ping_done < heavy_done);
+    }
+
+    /// Tests that hold or check a process-wide allowance ([`INTAKE`], [`JSON_BUDGET`]) run one at a time.
+    static BUDGETS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+    /// Wait for `done`, at most 20 seconds. Other tasks in the test runtime run between the checks.
+    async fn until(what: &str, done: impl Fn() -> bool) {
+        let limit = tokio::time::Instant::now() + Duration::from_secs(20);
+        while !done() {
+            assert!(tokio::time::Instant::now() < limit, "{what}");
+            tokio::task::yield_now().await;
+        }
+    }
+
+    /// A body that waits for the large weight share releases its byte share for small bodies before it queues for the
+    /// large byte share; when its turn comes the body can still be read in full and its allowance comes from the large
+    /// share.
+    #[tokio::test]
+    async fn waiting_for_weight_without_small_byte_share() {
+        let _alone = BUDGETS.lock().await;
+        let list = format!("[0{}]", ",0".repeat(150_000));
+        let file =
+            format!("--b\r\nContent-Disposition: form-data; name=a\r\n\r\n{list}\r\n--b--\r\n");
+        let idle = Duration::from_secs(60);
+        for (content_type, body) in [
+            ("application/json", format!("{{\"a\":{list}}}")),
+            ("multipart/form-data; boundary=b", file),
+        ] {
+            let body = Bytes::from(body);
+            let direct = make_form_dict_with_files(Some(content_type), "", &body).unwrap();
+            let mut ctx = guest_ctx("/api/method/ping", Map::new());
+            let value = axum::http::HeaderValue::from_static(content_type);
+            ctx.request
+                .headers
+                .insert(axum::http::header::CONTENT_TYPE, value);
+            let dir = std::env::temp_dir();
+            let received = INTAKE.receive(Body::from(body.clone()), usize::MAX, idle, &dir);
+            let received = received.await.unwrap();
+            let bytes = INTAKE.bytes();
+            let whole = bytes.available();
+            let busy_bytes = bytes.take_large(usize::MAX).await.unwrap();
+            let busy = JSON_BUDGET.take(JSON_VALUES_IN_FLIGHT).await.unwrap();
+            let waiting = tokio::spawn(async move {
+                let deadline = tokio::time::Instant::now() + idle;
+                let Ok(parsed) = read_form(&mut ctx, received, deadline).await else {
+                    panic!("valid body rejected");
+                };
+                (ctx, parsed.form_dict)
+            });
+            until("body not read", || bytes.available()[0] < whole[0]).await;
+            until("small part still held", || bytes.available()[0] == whole[0]).await;
+            drop(busy_bytes);
+            until("not queued for the large part", || {
+                bytes.available()[1] < whole[1]
+            })
+            .await;
+            assert_eq!(bytes.available()[0], whole[0]);
+            assert!(!waiting.is_finished());
+            drop(busy);
+            let (ctx, form_dict) = waiting.await.unwrap();
+            assert_eq!(form_dict, direct.form_dict);
+            assert_eq!(ctx.ext.get::<RequestBody>().unwrap().0, body);
+            assert!(!ctx.ext.get::<BodyBudget>().unwrap().small);
+            assert!(ctx.ext.get::<JsonBudget>().is_some());
+            drop(ctx);
+            assert_eq!(bytes.available(), whole);
+        }
+    }
+
+    /// The memory allowance of a body follows the number of its copies while it is served.
+    #[tokio::test]
+    async fn body_quota_by_type() {
+        let _alone = BUDGETS.lock().await;
+        let text = "x".repeat(100_000);
+        let file = format!(
+            "--b\r\nContent-Disposition: form-data; name=f; filename=f\r\n\r\n{text}\r\n--b--\r\n"
+        );
+        let form = "application/x-www-form-urlencoded";
+        for (content_type, body, copies) in [
+            (form, format!("x={text}"), TEXT_BODY_COPIES),
+            (
+                "multipart/form-data; boundary=b",
+                file,
+                MULTIPART_BODY_COPIES,
+            ),
+        ] {
+            let mut ctx = guest_ctx("/api/method/ping", Map::new());
+            let value = axum::http::HeaderValue::from_static(content_type);
+            ctx.request
+                .headers
+                .insert(axum::http::header::CONTENT_TYPE, value);
+            let (len, idle) = (body.len(), Duration::from_secs(60));
+            let dir = std::env::temp_dir();
+            let received = INTAKE.receive(Body::from(body), len, idle, &dir);
+            let received = received.await.unwrap();
+            let deadline = tokio::time::Instant::now() + idle;
+            assert!(read_form(&mut ctx, received, deadline).await.is_ok());
+            let budget = ctx.ext.get::<BodyBudget>();
+            assert_eq!(budget.map(|b| b.bytes()), Some(copies * len));
+        }
+    }
+
+    /// A large JSON body is weighed and parsed outside the runtime threads, so other requests are still answered; the
+    /// result equals parsing it directly, and its budget is released with the `Ctx`.
+    #[tokio::test(flavor = "current_thread")]
+    async fn large_json_body_on_blocking_thread() {
+        let _alone = BUDGETS.lock().await;
+        let body = Bytes::from(format!("{{\"a\":[0{}],\"_\":1}}", ",0".repeat(400_000)));
+        let direct = make_form_dict_with_files(Some("application/json"), "", &body).unwrap();
+        let idle = Duration::from_secs(60);
+        let sites = std::env::temp_dir();
+        let spooled = INTAKE.receive(Body::from(body.clone()), usize::MAX, idle, &sites);
+        let spooled = spooled.await.unwrap();
+        for received in [Received::Memory(body), spooled] {
+            let is_spooled = matches!(received, Received::File(_));
+            let mut ctx = guest_ctx("/api/method/ping", Map::new());
+            let json = axum::http::HeaderValue::from_static("application/json");
+            ctx.request
+                .headers
+                .insert(axum::http::header::CONTENT_TYPE, json);
+            let heavy = tokio::spawn(async move {
+                let deadline = tokio::time::Instant::now() + idle;
+                let Ok(parsed) = read_form(&mut ctx, received, deadline).await else {
+                    panic!("valid body rejected");
+                };
+                (ctx, parsed.form_dict)
+            });
+            for _ in 0..3 {
+                tokio::task::yield_now().await;
+            }
+            assert!(
+                !heavy.is_finished(),
+                "a large body blocks the runtime thread"
+            );
+            let (ctx, form_dict) = heavy.await.unwrap();
+            assert_eq!(form_dict, direct.form_dict);
+            assert!(ctx.ext.get::<JsonBudget>().is_some());
+            let budget = ctx.ext.get::<BodyBudget>();
+            assert_eq!(budget.is_some(), is_spooled);
+            drop(ctx);
+            let whole = [1, 3].map(|n| JSON_VALUES_IN_FLIGHT / 4 * n);
+            assert_eq!(JSON_BUDGET.available(), whole);
+        }
     }
 
     struct NoSession;
@@ -1599,15 +2032,15 @@ mod tests {
                 .after_rollback(karat_core::after_commit::AfterRollback::Fs(
                     karat_core::after_commit::FsUndo::Remove(path),
                 ));
-            panic!("handler uji panic");
+            panic!("test handler panic");
         })
     }
 
-    /// Temuan review G1 A-5: handler yang mendaftarkan `AfterRollback::Fs(FsUndo::Remove)`, menulis berkas, lalu
-    /// panic dijawab 500 gunicorn, dan rollback menjalankan aksi berkas (berkas hilang dari disk), seperti
-    /// `frappe.db.rollback()` di cabang `except` `app.py:application`.
+    /// Review finding G1 A-5: a handler that registers `AfterRollback::Fs(FsUndo::Remove)`, writes a file, and then
+    /// panics is answered with the gunicorn 500, and the rollback runs the file action (the file is gone from disk),
+    /// like `frappe.db.rollback()` in the `except` branch of `app.py:application`.
     #[tokio::test]
-    async fn panic_handler_rollback_dan_aksi_berkas() {
+    async fn panic_handler_rollback_and_file_actions() {
         use tower::ServiceExt;
         let dir = std::env::temp_dir().join(format!("karat-pipeline-panic-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -1617,7 +2050,9 @@ mod tests {
         };
         write(
             dir.join("sites/common_site_config.json"),
-            r#"{"db_host":"127.0.0.1","db_port":1,"default_site":"test.localhost"}"#,
+            // `redis_cache` is not a URL: without an invalidation bus, which would drop the L1 the test filled each
+            // time it fails to connect.
+            r#"{"db_host":"127.0.0.1","db_port":1,"default_site":"test.localhost","redis_cache":"tanpa-bus"}"#,
         );
         write(
             dir.join("sites/test.localhost/site_config.json"),
@@ -1632,11 +2067,11 @@ mod tests {
         );
         reg.session_layer(Arc::new(NoSession));
         reg.web(crate::WebMatch::Any, |ctx| {
-            Box::pin(async move { Err(ctx.not_implemented("halaman web uji")) })
+            Box::pin(async move { Err(ctx.not_implemented("test web page")) })
         });
         let config = crate::AppConfig {
             sites: dir.join("sites"),
-            assets: dir.join("assets"),
+            assets: dir.join("assets").into(),
             apps: dir.join("apps"),
             ..crate::AppConfig::default()
         };
@@ -1661,11 +2096,11 @@ mod tests {
             .unwrap();
         assert!(
             String::from_utf8_lossy(&body).contains("Internal Server Error"),
-            "halaman gunicorn"
+            "gunicorn page"
         );
         assert!(
             !target.exists(),
-            "berkas unggahan dihapus aksi after_rollback"
+            "the uploaded file is deleted by the after_rollback action"
         );
         let _ = std::fs::remove_dir_all(&dir);
     }

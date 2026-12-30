@@ -1,37 +1,38 @@
-# Pasangan `write/harness/settle_job` untuk worker Karat (M5 S10, M5-D9 c/g, W5 `karat_jobs_idle`; docs/m5/acceptance.md
-# bagian 7.2). `desk/reportview.py:delete_items` dengan lebih dari 10 item: `frappe.enqueue("frappe.desk.reportview.
-# delete_bulk", doctype=doctype, items=items)` lalu body `{}`; job `delete_bulk` (`frappe.delete_doc` per item, commit per
-# item) meng-enqueue lagi `delete_dynamic_links` per dokumen yang benar-benar dihapus (`model/delete_doc.py:delete_doc`,
-# `enqueue_after_commit=True`), jadi Version dokumen baru hilang sesudah job tingkat kedua selesai. Sejak peralihan
-# `KARAT_JOBS_BACKEND=redis` kedua sisi menjalankan semua job ini di worker sesudah respons: `settle` menunggu antrean
-# RQ oracle dan antrean Karat `<db>|karat:jobs:*` (antre + dipegang worker) idle serentak, lalu mengulang dump sampai
-# kedua sisi sama. Nama eksplisit `${t}-NN` (KT Simple bernama hash, v2 `name`) supaya `where` sama di kedua sisi.
+# Partner of `write/harness/settle_job` for the Karat worker (M5 S10, M5-D9 c/g, W5 `karat_jobs_idle`;
+# docs/m5/acceptance.md section 7.2). `desk/reportview.py:delete_items` with more than 10 items:
+# `frappe.enqueue("frappe.desk.reportview. delete_bulk", doctype=doctype, items=items)` and then body `{}`; the job
+# `delete_bulk` (`frappe.delete_doc` per item, one commit per item) in turn enqueues `delete_dynamic_links` per document
+# that is really deleted (`model/delete_doc.py:delete_doc`, `enqueue_after_commit=True`), so the Versions of the
+# documents are gone only after the second-level jobs finish. Since the switch to `KARAT_JOBS_BACKEND=redis` both sides
+# run all these jobs in a worker after the response: `settle` waits until the oracle's RQ queue and Karat's queue
+# `<db>|karat:jobs:*` (queued + held by a worker) are idle at the same time, then repeats the dump until both sides are
+# the same. Explicit names `${t}-NN` (hash-named KT Simple, v2 `name`) keep `where` the same on both sides.
 #
-# Hanya dua dari sebelas nama yang ada (`${t}-01`, `${t}-02`); sembilan nama `${t}-xNN` tidak ada dan dilewati
-# `delete_doc` tanpa galat (`if not frappe.db.exists(doctype, name): ... return False`, `ignore_missing=True`), jadi
-# job tingkat kedua hanya dua. Rancangan awal (sebelas dokumen ada, 1 + 11 job) gagal self-check OE 15 Des 2026:
-# satu worker RQ butuh 5,4-12 detik untuk rantai itu (`delete_bulk` 1,3-12,2 detik + 11 x 0,3-0,4 detik) di host
-# bersama, di atas batas `settle` 5.000 ms (M3-D12, `scenario.rs:MAX_SETTLE_MS`).
+# Only two of the eleven names exist (`${t}-01`, `${t}-02`); the nine names `${t}-xNN` do not exist and are skipped by
+# `delete_doc` without an error (`if not frappe.db.exists(doctype, name): ... return False`, `ignore_missing=True`), so
+# there are only two second-level jobs. The first design (eleven existing documents, 1 + 11 jobs) failed the OE
+# self-check on 15 Dec 2026: one RQ worker needs 5.4-12 seconds for that chain (`delete_bulk` 1.3-12.2 seconds + 11 x
+# 0.3-0.4 seconds) on a shared host, above the `settle` limit of 5,000 ms (M3-D12, `scenario.rs:MAX_SETTLE_MS`).
 name: write/harness/settle_job_karat
 as: Administrator
 milestone: M5
 vars: { t: "e2e-${uniq}-skj" }
 steps:
-  - name: buat ${t}-01
+  - name: create ${t}-01
     request:
       method: POST
       path: /api/v2/document/KT Simple
       json: { name: "${t}-01", title: "${t}-01" }
     expect_same: [status]
 
-  - name: buat ${t}-02
+  - name: create ${t}-02
     request:
       method: POST
       path: /api/v2/document/KT Simple
       json: { name: "${t}-02", title: "${t}-02" }
     expect_same: [status]
 
-  - name: update membuat Version
+  - name: update creates a Version
     request:
       method: PUT
       path: "/api/resource/KT Simple/${t}-01"
@@ -40,7 +41,7 @@ steps:
     db_check:
       - { table: tabVersion, where: "ref_doctype = 'KT Simple' and docname like '${t}-%'", columns: [ref_doctype, docname] }
 
-  - name: hapus 11 item (2 ada) di-enqueue ke delete_bulk, lalu delete_dynamic_links per dokumen dari dalam job
+  - name: deleting 11 items (2 exist) is enqueued to delete_bulk, then delete_dynamic_links per document from inside the job
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.delete_items

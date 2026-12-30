@@ -1,8 +1,8 @@
-# Argumen posisional ke konstruktor pypika (`SQLFunctionParser.parse_function` memanggil `func_class(*args)`,
-# FR-DB-2): argumen kedua fungsi satu-argumen menjadi **alias** kolom. Alias str dipakai apa adanya, alias bukan
-# str ditulis `str(x)` pypika (`Field` -> `"rate"`, angka -> `5`, fungsi -> `MAX("rate")`), `None` berarti tanpa
-# alias. `TIMESTAMP(term, time=None, alias)` membuang `time` None. `Count("*")` dari literal `'*'` = `COUNT(*)`.
-# Alias `as` dict mengalahkan alias posisional. Diamati di oracle 8 Des 2026.
+# Positional arguments to the pypika constructors (`SQLFunctionParser.parse_function` calls `func_class(*args)`,
+# FR-DB-2): the second argument of a one-argument function becomes the column **alias**. A str alias is used as is, an
+# alias that is not a str is written as pypika `str(x)` (`Field` -> `"rate"`, number -> `5`, function -> `MAX("rate")`),
+# `None` means no alias. `TIMESTAMP(term, time=None, alias)` drops a None `time`. `Count("*")` from the literal `'*'` =
+# `COUNT(*)`. The `as` alias of the dict beats the positional alias. Observed on the oracle, 8 Dec 2026.
 name: read/fields/positional_alias
 milestone: M2
 as: Administrator
@@ -10,7 +10,7 @@ headers:
   Accept: application/json
   X-Requested-With: XMLHttpRequest
 steps:
-  - name: alias posisional str, field, angka, fungsi, None
+  - name: positional alias str, field, number, function, None
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.get_list
@@ -28,7 +28,7 @@ steps:
         filters: [[name, like, kt-simple-seed-%]]
     expect_same: [status, body]
 
-  - name: alias dict mengalahkan alias posisional
+  - name: dict alias overrides the positional alias
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.get_list
@@ -42,7 +42,7 @@ steps:
         limit: 3
     expect_same: [status, body]
 
-  - name: alias posisional bool dan float
+  - name: positional alias bool and float
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.get_list

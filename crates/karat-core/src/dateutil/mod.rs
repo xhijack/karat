@@ -1,21 +1,21 @@
-//! Port subset `dateutil.parser.parse` (python-dateutil 2.9.0.post0, `dateutil/parser/_parser.py`) yang dicapai
-//! pembungkus tanggal Frappe (`frappe/utils/data.py:getdate`, `get_datetime`, `get_timedelta`, `to_timedelta`,
-//! `get_time`, `convert_type_for_between_filters`), ditambah port `fromisoformat` CPython 3.14 ([`iso`]).
+//! Port of the subset of `dateutil.parser.parse` (python-dateutil 2.9.0.post0, `dateutil/parser/_parser.py`) that
+//! Frappe's date wrappers reach (`frappe/utils/data.py:getdate`, `get_datetime`, `get_timedelta`, `to_timedelta`,
+//! `get_time`, `convert_type_for_between_filters`), plus a port of `fromisoformat` from CPython 3.14 ([`iso`]).
 //!
-//! Subset: `parserinfo` bawaan, `dayfirst`/`yearfirst`, tanpa `tzinfos`, `fuzzy`, `fuzzy_with_tokens`, `ignoretz`
-//! (Frappe tidak pernah memakainya). Penentu hasil yang bergantung proses oracle dijadikan parameter eksplisit
-//! ([`ParseEnv`]): `default` = `datetime.now()` lokal proses jam 00:00 (proses oracle berjalan tanpa `TZ`, jadi UTC;
-//! preseden `karat-meta/src/loader.rs` dan `karat-doc/src/format.rs`), dan `parserinfo._year` (tahun saat modul
-//! diimpor, dipakai `convertyear` untuk tahun dua digit). `time.tzname` proses oracle `('UTC', 'UTC')`: nama zona
-//! `UTC` menjadi `tzlocal()`.
+//! Subset: the default `parserinfo`, `dayfirst`/`yearfirst`, without `tzinfos`, `fuzzy`, `fuzzy_with_tokens`,
+//! `ignoretz` (Frappe never uses them). What decides the result but depends on the oracle process is an explicit
+//! parameter ([`ParseEnv`]): `default` = the process's local `datetime.now()` at 00:00 (the oracle process runs without
+//! `TZ`, so UTC; precedent `karat-meta/src/loader.rs` and `karat-doc/src/format.rs`), and `parserinfo._year` (the year
+//! when the module was imported, used by `convertyear` for two-digit years). `time.tzname` of the oracle process is
+//! `('UTC', 'UTC')`: the zone name `UTC` becomes `tzlocal()`.
 //!
-//! Galat mengikuti kelas Python yang terlihat dari luar (`ParserError` 500 lewat `get_datetime`, `OverflowError`,
-//! `decimal.InvalidOperation`); `getdate` mengubah `ParserError` menjadi `ValidationError` 417 bertitel `Invalid
-//! Date` ([`data::getdate`]). Korpus emas `tests/data/dateutil_corpus.jsonl` dibangkitkan dari image oracle oleh
-//! `oracle/scripts/gen_dateutil_corpus.py` dan diuji penuh di modul `tests` di bawah.
+//! Errors follow the Python classes that are visible from outside (`ParserError` 500 through `get_datetime`,
+//! `OverflowError`, `decimal.InvalidOperation`); `getdate` turns `ParserError` into a `ValidationError` 417 with the
+//! title `Invalid Date` ([`data::getdate`]). The golden corpus `tests/data/dateutil_corpus.jsonl` is generated from the
+//! oracle image by `oracle/scripts/gen_dateutil_corpus.py` and tested in full in the `tests` module below.
 //!
-//! python-dateutil berlisensi Apache-2.0 dan BSD-3-Clause (dual), lihat `THIRD_PARTY_NOTICES.md`; struktur
-//! fungsi (`_timelex`, `_ymd`, `_parse`, `_build_naive`, `_build_tzaware`) dan nama cabang mengikuti upstream.
+//! python-dateutil is licensed under Apache-2.0 and BSD-3-Clause (dual), see `THIRD_PARTY_NOTICES.md`; the structure of
+//! the functions (`_timelex`, `_ymd`, `_parse`, `_build_naive`, `_build_tzaware`) and the branch names follow upstream.
 
 pub mod data;
 pub mod iso;
@@ -27,25 +27,25 @@ use crate::clock::{Clock, SystemClock};
 use crate::{ExcType, FrappeError};
 use time::{OffsetDateTime, PrimitiveDateTime, Time, UtcOffset};
 
-/// `tzinfo` hasil parse.
+/// `tzinfo` of the parse result.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TzInfo {
-    /// Datetime naif (tanpa zona, atau nama zona yang tidak dikenal: `UnknownTimezoneWarning`).
+    /// Naive datetime (no zone, or an unknown zone name: `UnknownTimezoneWarning`).
     Naive,
-    /// `dateutil.tz.tzlocal()`: nama zona sama dengan `time.tzname` proses oracle (`UTC`), offset 0.
+    /// `dateutil.tz.tzlocal()`: the zone name equals `time.tzname` of the oracle process (`UTC`), offset 0.
     Local,
-    /// `dateutil.tz.tzutc()` (offset 0, mis. `Z`, `GMT`, `+00:00`).
+    /// `dateutil.tz.tzutc()` (offset 0, e.g. `Z`, `GMT`, `+00:00`).
     Utc,
-    /// `dateutil.tz.tzoffset(name, seconds)`: offset bukan nol. Offset tidak dibatasi 24 jam (dateutil tidak
-    /// memeriksanya; `utcoffset()` baru menolaknya).
+    /// `dateutil.tz.tzoffset(name, seconds)`: non-zero offset. The offset is not limited to 24 hours (dateutil does not
+    /// check it; only `utcoffset()` rejects it).
     Offset { seconds: i64, name: Option<String> },
-    /// `datetime.timezone(timedelta(microseconds=...))` hasil `fromisoformat` (bukan dateutil), offset dalam
-    /// mikrodetik (`|offset|` < 24 jam, boleh berpecahan detik).
+    /// `datetime.timezone(timedelta(microseconds=...))` from `fromisoformat` (not dateutil), offset in
+    /// microseconds (`|offset|` < 24 hours, may have fractional seconds).
     Fixed(i64),
 }
 
 impl TzInfo {
-    /// Offset UTC dalam mikrodetik (None = naif). `tzlocal()` proses oracle = UTC.
+    /// UTC offset in microseconds (None = naive). `tzlocal()` of the oracle process = UTC.
     pub fn utcoffset_micros(&self) -> Option<i128> {
         match self {
             TzInfo::Naive => None,
@@ -61,15 +61,15 @@ impl TzInfo {
     }
 }
 
-/// `datetime.datetime` hasil parse: nilai naif (`replace(tzinfo=None)`) dan zonanya.
+/// `datetime.datetime` of the parse result: the naive value (`replace(tzinfo=None)`) and its zone.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Parsed {
     pub naive: PrimitiveDateTime,
     pub tz: TzInfo,
 }
 
-/// `repr(timedelta(microseconds=us))` (`datetime.timedelta(days=.., seconds=.., microseconds=..)`, komponen nol
-/// tidak ditulis, semuanya nol `datetime.timedelta(0)`).
+/// `repr(timedelta(microseconds=us))` (`datetime.timedelta(days=.., seconds=.., microseconds=..)`, zero components
+/// are not written, all zero gives `datetime.timedelta(0)`).
 pub fn timedelta_repr(us: i128) -> String {
     let days = us.div_euclid(86_400_000_000);
     let secs = us.rem_euclid(86_400_000_000) / 1_000_000;
@@ -91,9 +91,9 @@ pub fn timedelta_repr(us: i128) -> String {
 }
 
 impl Parsed {
-    /// `dt.utcoffset()` dalam mikrodetik dengan pemeriksaan `call_utcoffset` CPython: offset `tzoffset` dateutil
-    /// yang tidak di antara -24 jam dan 24 jam menjadi `ValueError` (setiap `str(dt)`, perbandingan, atau
-    /// `astimezone` memanggilnya; diamati di image oracle).
+    /// `dt.utcoffset()` in microseconds with CPython's `call_utcoffset` check: a dateutil `tzoffset` offset
+    /// that is not between -24 hours and 24 hours becomes a `ValueError` (every `str(dt)`, comparison, or
+    /// `astimezone` calls it; observed in the oracle image).
     pub fn utcoffset(&self) -> Result<Option<i64>, FrappeError> {
         let Some(us) = self.tz.utcoffset_micros() else {
             return Ok(None);
@@ -110,7 +110,7 @@ impl Parsed {
         Ok(i64::try_from(us).ok())
     }
 
-    /// `str(dt)` = `dt.isoformat(" ")`: mikrodetik hanya bila bukan nol, offset `+HH:MM[:SS[.ffffff]]`.
+    /// `str(dt)` = `dt.isoformat(" ")`: microseconds only if non-zero, offset `+HH:MM[:SS[.ffffff]]`.
     pub fn py_str(&self) -> Result<String, FrappeError> {
         let n = self.naive;
         let mut out = format!(
@@ -149,14 +149,15 @@ pub fn format_offset(us: i64) -> String {
     out
 }
 
-/// Exception yang lolos dari `dateutil.parser.parse`.
+/// Exceptions that escape from `dateutil.parser.parse`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DateutilError {
     /// `ParserError(template, timestr)`: `args = (template, timestr)`, `str(e) = template % timestr`.
     Parser { template: String, timestr: String },
-    /// `OverflowError` (konversi `int` C di `datetime.replace`, `date value out of range`, offset zona raksasa).
+    /// `OverflowError` (conversion to C `int` in `datetime.replace`, `date value out of range`, a huge zone offset).
     Overflow(String),
-    /// `decimal.InvalidOperation` (`Decimal % 1` dengan bagian bulat lebih dari 28 digit, `_parsems`/`_to_decimal`).
+    /// `decimal.InvalidOperation` (`Decimal % 1` with an integer part of more than 28 digits,
+    /// `_parsems`/`_to_decimal`).
     InvalidOperation,
 }
 
@@ -175,7 +176,7 @@ impl DateutilError {
         matches!(self, DateutilError::Parser { .. })
     }
 
-    /// Exception yang lolos ke `app.py:handle_exception` (500 tanpa `_server_messages`).
+    /// Exceptions that escape to `app.py:handle_exception` (500 without `_server_messages`).
     pub fn to_frappe(&self) -> FrappeError {
         let exc = match self {
             DateutilError::Parser { .. } => ExcType::ParserError,
@@ -200,19 +201,19 @@ impl From<DateutilError> for FrappeError {
     }
 }
 
-/// Bagian dari keadaan proses oracle yang menentukan hasil `parser.parse`.
+/// The part of the oracle process state that decides the result of `parser.parse`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ParseEnv {
-    /// `default` `parser.parse`: `datetime.datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)`
-    /// (waktu lokal proses = UTC).
+    /// `default` of `parser.parse`: `datetime.datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)`
+    /// (local time of the process = UTC).
     pub default: PrimitiveDateTime,
-    /// `parserinfo._year` (`time.localtime().tm_year` saat `dateutil.parser` diimpor). Karat memakai tahun jam
-    /// sekarang; beda hanya bila proses oracle hidup melewati pergantian tahun (D-2).
+    /// `parserinfo._year` (`time.localtime().tm_year` when `dateutil.parser` is imported). Karat uses the year of the
+    /// current clock; it only differs if the oracle process lives across a new year (D-2).
     pub current_year: i32,
 }
 
 impl ParseEnv {
-    /// Lingkungan untuk instan `now` (dikonversi ke UTC).
+    /// Environment for the instant `now` (converted to UTC).
     pub fn at(now: OffsetDateTime) -> Self {
         let now = now.to_offset(UtcOffset::UTC);
         Self {
@@ -221,18 +222,19 @@ impl ParseEnv {
         }
     }
 
-    /// Lingkungan dari jam (`ctx.clock`).
+    /// Environment from a clock (`ctx.clock`).
     pub fn from_clock(clock: &dyn Clock) -> Self {
         Self::at(clock.now_utc())
     }
 
-    /// Lingkungan dari jam sistem, untuk pemanggil tanpa `Ctx` (D-2: satu sumber waktu tetap [`SystemClock`]).
+    /// Environment from the system clock, for callers without a `Ctx` (D-2: the single source of time is still
+    /// [`SystemClock`]).
     pub fn process() -> Self {
         Self::from_clock(&SystemClock)
     }
 }
 
-/// `dateutil.parser.parse(timestr, dayfirst=dayfirst)` dengan `DEFAULTPARSER` (`yearfirst` False).
+/// `dateutil.parser.parse(timestr, dayfirst=dayfirst)` with `DEFAULTPARSER` (`yearfirst` False).
 pub fn parse(timestr: &str, env: &ParseEnv, dayfirst: bool) -> Result<Parsed, DateutilError> {
     parser::parse(timestr, env.default, dayfirst, false, env.current_year)
 }

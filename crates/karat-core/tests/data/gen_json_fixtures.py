@@ -1,14 +1,14 @@
-# Pembangkit fixture uji encoder JSON karat-core (D-11, gaps C13).
+# Generator of the fixture for the tests of the karat-core JSON encoder (D-11, gaps C13).
 #
-# Dijalankan di container backend oracle (baca saja, tanpa site):
+# Run in the oracle backend container (read only, without a site):
 #
 #   docker compose -p karat-oracle exec -T backend bash -lc \
 #     'cd /home/frappe/frappe-bench/sites && ../env/bin/python -I -' \
 #     < crates/karat-core/tests/data/gen_json_fixtures.py \
 #     > crates/karat-core/tests/data/json_fixtures.json
 #
-# Isi: keluaran asli `frappe.utils.orjson_dumps`, `frappe.as_json`, `json.dumps`, `repr(float)`,
-# `frappe.utils.format_timedelta`, `_server_messages` berlapis dua (`utils/response.py:_make_logs_v1`), dan
+# Content: the real output of `frappe.utils.orjson_dumps`, `frappe.as_json`, `json.dumps`, `repr(float)`,
+# `frappe.utils.format_timedelta`, the double-encoded `_server_messages` (`utils/response.py:_make_logs_v1`), and
 # `frappe.utils.html_utils.clean_html`.
 
 import datetime
@@ -53,9 +53,9 @@ for e in range(-30, 31):
 	floats.append(10.0**e)
 
 
-# G1D-3 (review G1): nilai yang tepat di tengah dua kandidat digit terpendek; `repr` (`Python/dtoa.c:_Py_dg_dtoa`
-# mode 0) dan orjson (ryu) memilih digit genap, `{:e}` Rust membulatkan ke atas. Dibuat dengan generator acak
-# terpisah supaya kasus di atas tidak bergeser.
+# G1D-3 (review G1): values exactly halfway between two shortest-digit candidates; `repr` (`Python/dtoa.c:_Py_dg_dtoa`
+# mode 0) and orjson (ryu) choose the even digit, Rust's `{:e}` rounds up. Made with a separate random generator so that
+# the cases above do not shift.
 def is_tie(f):
 	from decimal import Decimal
 

@@ -1,23 +1,23 @@
-//! G4C-1 (K-M5-76 b, lajur G4-fix-j): `schedule_files_backup` memakai registri antrean, bukan penanda cache site.
-//! Upstream `frappe/desk/page/backups/backups.py:schedule_files_backup` memeriksa `get_jobs(site, queue="long")`
-//! (`utils/background_jobs.py`: `q.job_ids` ditambah `get_running_jobs_in_queue`), yang tidak tersentuh
-//! `frappe.clear_cache`. Sebelum G4-fix-j Karat menyimpan id job berjalan di kunci cache site `karat:backups:files_job`
-//! yang ditulis badan job dan ikut terhapus `clear_site_cache` (`karat clear-cache`), sehingga job kedua di-enqueue
-//! selagi job pertama masih started (bukti review G4 di `karat_m5r43`).
+//! G4C-1 (K-M5-76 b, lane G4-fix-j): `schedule_files_backup` uses the queue registry, not a marker in the site cache.
+//! Upstream `frappe/desk/page/backups/backups.py:schedule_files_backup` checks `get_jobs(site, queue="long")`
+//! (`utils/background_jobs.py`: `q.job_ids` plus `get_running_jobs_in_queue`), which `frappe.clear_cache` does not
+//! touch. Before G4-fix-j Karat kept the id of the running job in the site cache key `karat:backups:files_job`,
+//! which the job body wrote and `clear_site_cache` (`karat clear-cache`) deleted too, so a second job was enqueued
+//! while the first was still started (evidence of review G4 on `karat_m5r43`).
 //!
-//! Uji ini mendorong envelope `backup_files_and_notify_user` ke antrean Redis site uji, mengambilnya sendiri (status
-//! `started`, tanpa badan job), lalu memeriksa [`files_backup_pending`] sebelum dan sesudah `clear_site_cache`, dan
-//! sesudah job selesai. Nama site acak (direktori sites sementara yang memakai DB dan Redis site sumber), jadi job
-//! yang terambil worker lain gagal mencari site dan tidak pernah menjalankan backup; kunci job dihapus di akhir.
-//! `clear_site_cache` menghapus kunci cache `<db>|*` non-persisten site sumber, jadi biner ini hanya berisi satu uji
-//! (serial, aturan A9, K-M5-9).
+//! This test pushes a `backup_files_and_notify_user` envelope to the Redis queue of the test site, takes it itself
+//! (status `started`, without the job body), and then checks [`files_backup_pending`] before and after
+//! `clear_site_cache`, and after the job is done. The site name is random (a temporary sites directory that uses the DB
+//! and Redis of the source site), so a job taken by another worker fails to find the site and never runs a backup; the
+//! job key is deleted at the end. `clear_site_cache` deletes the non-persistent cache keys `<db>|*` of the source site,
+//! so this binary holds only one test (serial, rule A9, K-M5-9).
 //!
 //! ```sh
 //! KARAT_TEST_SITES=$PWD/var/sites-karat_m5g42 cargo test -p karat-cli --test g4fixj_backup_job
 //! ```
 //!
-//! Tanpa `KARAT_TEST_SITES` (atau dengan `KARAT_JOBS_BACKEND=inline`) uji dilewati. Jangan jalankan selagi
-//! `karat worker` melayani DB yang sama (worker bisa mengambil job uji lebih dulu).
+//! Without `KARAT_TEST_SITES` (or with `KARAT_JOBS_BACKEND=inline`) the test is skipped. Do not run it while
+//! `karat worker` serves the same DB (the worker may take the test's job first).
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -28,7 +28,7 @@ use karat_jobs::queue::{Outcome, RedisClients, SiteQueue, redis_queue_url};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-/// Direktori sites sementara di bawah `target/` (bukan disk root), dihapus saat drop.
+/// A temporary sites directory below `target/` (not the root disk), deleted on drop.
 struct Work(PathBuf);
 
 impl Drop for Work {
@@ -42,16 +42,16 @@ fn workspace() -> PathBuf {
 }
 
 #[tokio::test]
-async fn penanda_job_backup_dari_registri_antrean() {
+async fn backup_job_marker_from_queue_registry() {
     let Ok(src) = std::env::var("KARAT_TEST_SITES") else {
-        eprintln!("dilewati: KARAT_TEST_SITES tidak diset");
+        eprintln!("skipped: KARAT_TEST_SITES is not set");
         return;
     };
     if !matches!(
         karat_jobs::JobsBackend::from_env(),
         Ok(karat_jobs::JobsBackend::Redis)
     ) {
-        eprintln!("dilewati: KARAT_JOBS_BACKEND bukan redis");
+        eprintln!("skipped: KARAT_JOBS_BACKEND is not redis");
         return;
     }
     let src = PathBuf::from(src);
@@ -107,6 +107,7 @@ async fn penanda_job_backup_dari_registri_antrean() {
         is_async: true,
         at_front: true,
         user: "Administrator".to_owned(),
+        max_attempts: None,
         kwargs: Default::default(),
     };
 
@@ -118,10 +119,10 @@ async fn penanda_job_backup_dari_registri_antrean() {
             .await
             .unwrap_or_else(|e| panic!("{what}: {e:?}"))
     };
-    assert!(check(&ctx, "antre").await, "job antre di q:long");
+    assert!(check(&ctx, "queued").await, "job queued in q:long");
 
-    // Ambil job (status started) tanpa menjalankan badannya. Job lain di depan antrean (tidak diharapkan di DB uji)
-    // dikembalikan ke depan.
+    // Takes the job (status started) without running its body. Other jobs at the front of the queue (not expected in
+    // the test DB) are put back at the front.
     let token = format!("tok-{tag}");
     let mut taken = Vec::new();
     loop {
@@ -129,7 +130,7 @@ async fn penanda_job_backup_dari_registri_antrean() {
             .dequeue(&[QueueName::Long], now, 600_000, &token, "g4fixj-uji")
             .await
             .unwrap()
-            .expect("job uji tidak ada di q:long");
+            .expect("the test job is not in q:long");
         if d.env.id == id {
             break;
         }
@@ -153,22 +154,22 @@ async fn penanda_job_backup_dari_registri_antrean() {
     );
     assert!(
         check(&ctx, "started").await,
-        "job berjalan (registri started)"
+        "job running (started registry)"
     );
 
-    // `karat clear-cache` = `clear_site_cache`: registri antrean persisten, jawaban tetap "already queued".
+    // `karat clear-cache` = `clear_site_cache`: the queue registry is persistent, the answer stays "already queued".
     karat_meta::cache::clear_site_cache(&mut ctx).await.unwrap();
     assert!(
-        check(&ctx, "sesudah clear-cache").await,
-        "job berjalan sesudah clear-cache"
+        check(&ctx, "after clear-cache").await,
+        "job running after clear-cache"
     );
 
-    // Selesai: tidak antre lagi.
+    // Done: not queued any more.
     assert!(
         q.finish(&id, QueueName::Long, &token, &Outcome::Finished, now)
             .await
             .unwrap()
     );
-    assert!(!check(&ctx, "selesai").await, "job selesai");
+    assert!(!check(&ctx, "selesai").await, "job finished");
     q.delete(&id).await.unwrap();
 }

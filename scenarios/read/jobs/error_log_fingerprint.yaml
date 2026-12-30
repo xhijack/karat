@@ -1,11 +1,12 @@
-# Error Log `get_fingerprint_stats` (M5 S9, M5-D16 a, FR-JOB-2; `core/doctype/error_log/error_log.py:
-# get_fingerprint_stats`, `@frappe.whitelist() @http_cache(max_age=5 * 60)`): `frappe.has_permission("Error Log",
-# throw=True)` (System Manager), ringkasan `COUNT(*)`/`MIN(creation)`/`MAX(creation)` dan linimasa `DATE(creation)`
-# 30 hari per fingerprint. `utils/caching.py:http_cache` memasang `Cache-Control: private,max-age=300` hanya untuk GET
-# yang path-nya memuat `frappe.core.doctype.error_log.error_log.get_fingerprint_stats`. Fingerprint `e2e-…` tidak
-# pernah ada (Karat dan oracle menghitung fingerprint berbeda, DEV-37), jadi hasilnya `count` 0, `first_seen`/
-# `last_seen` null, `timeline` kosong di kedua sisi. Hanya baca; token user_sysmgr (System Manager) dan user_limited
-# (KT User, 403 tanpa pesan izin dokumen). Request bertoken tanpa sesi tidak menulis apa pun.
+# Error Log `get_fingerprint_stats` (M5 S9, M5-D16 a, FR-JOB-2;
+# `core/doctype/error_log/error_log.py: get_fingerprint_stats`, `@frappe.whitelist() @http_cache(max_age=5 * 60)`):
+# `frappe.has_permission("Error Log", throw=True)` (System Manager), the summary
+# `COUNT(*)`/`MIN(creation)`/`MAX(creation)` and the 30-day `DATE(creation)` timeline per fingerprint.
+# `utils/caching.py:http_cache` sets `Cache-Control: private,max-age=300` only for a GET whose path contains
+# `frappe.core.doctype.error_log.error_log.get_fingerprint_stats`. The fingerprint `e2e-…` never exists (Karat and the
+# oracle compute fingerprints differently, DEV-37), so the result is `count` 0, `first_seen`/ `last_seen` null, and an
+# empty `timeline` on both sides. Read only; tokens of user_sysmgr (System Manager) and user_limited (KT User, 403
+# without a document permission message). A token request without a session writes nothing.
 name: read/jobs/error_log_fingerprint
 milestone: M5
 headers:
@@ -21,7 +22,7 @@ steps:
       headers: { Authorization: "token ktsysmgrkey0001:ktsysmgrsec0001" }
     expect_same: [status, body, headers.cache-control, headers.content-type]
 
-  - name: POST System Manager (tanpa Cache-Control)
+  - name: POST System Manager (without Cache-Control)
     request:
       method: POST
       path: /api/method/frappe.core.doctype.error_log.error_log.get_fingerprint_stats
@@ -29,7 +30,7 @@ steps:
       headers: { Authorization: "token ktsysmgrkey0001:ktsysmgrsec0001" }
     expect_same: [status, body, headers.cache-control]
 
-  - name: GET lewat REST v2 /api/v2/method (path tetap memuat nama method, Cache-Control)
+  - name: GET through REST v2 /api/v2/method (the path still holds the method name, Cache-Control)
     request:
       method: GET
       path: /api/v2/method/frappe.core.doctype.error_log.error_log.get_fingerprint_stats
@@ -37,7 +38,7 @@ steps:
       headers: { Authorization: "token ktsysmgrkey0001:ktsysmgrsec0001" }
     expect_same: [status, body, headers.cache-control]
 
-  - name: fingerprint bertipe int ditolak FrappeTypeError
+  - name: fingerprint of type int rejected FrappeTypeError
     request:
       method: POST
       path: /api/method/frappe.core.doctype.error_log.error_log.get_fingerprint_stats
@@ -45,7 +46,7 @@ steps:
       headers: { Authorization: "token ktsysmgrkey0001:ktsysmgrsec0001" }
     expect_same: [status, body.exc_type, body.exception, headers.cache-control]
 
-  - name: user_limited tanpa izin Error Log (PermissionError, tanpa Cache-Control)
+  - name: user_limited without Error Log permission (PermissionError, without Cache-Control)
     request:
       method: GET
       path: /api/method/frappe.core.doctype.error_log.error_log.get_fingerprint_stats
@@ -53,7 +54,7 @@ steps:
       headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001" }
     expect_same: [status, body.exc_type, body._server_messages, headers.cache-control]
 
-  - name: Guest tidak boleh memanggil (bukan allow_guest)
+  - name: Guest may not call it (not allow_guest)
     request:
       method: GET
       path: /api/method/frappe.core.doctype.error_log.error_log.get_fingerprint_stats

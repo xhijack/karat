@@ -1,13 +1,13 @@
-//! Semantik string dan `re` CPython yang dipakai zxcvbn-python 4.5.0.
+//! CPython string and `re` semantics that zxcvbn-python 4.5.0 uses.
 //!
-//! - Indeks per code point (`str` Python), jadi password diolah sebagai `[char]`.
-//! - `str.lower()` (pemetaan penuh, termasuk `İ` -> `i̇` dan sigma akhir), `str.isupper()`, dan `str.islower()` satu
-//!   karakter dari tabel CPython Python oracle (`data/unicode_case.json`, unidata 16.0.0; G1D-1 review G1, K-M5-27),
-//!   bukan std Rust: std memakai Unicode yang lebih baru, dan properti karakter yang sudah ada bisa berubah (U+0295
-//!   `ʕ` Ll di Unicode 16, Lo sesudahnya), sehingga skor dan kebijakan password berbeda dari oracle
-//!   ([`Data::lower`], [`Data::is_upper`], [`Data::is_lower`]).
-//! - `\d` (`str.isdecimal`), `\s` (`str.isspace`), dan `int()` dari tabel terbangkit `data/unicode.json`.
-//! - `re.match` dengan pola berjangkar `^...$`: `$` juga cocok sebelum `\n` terakhir.
+//! - Indexes are per code point (Python `str`), so the password is processed as `[char]`.
+//! - `str.lower()` (full mapping, including `İ` -> `i̇` and the final sigma), `str.isupper()`, and `str.islower()` of
+//!   one character come from the CPython tables of the oracle's Python (`data/unicode_case.json`, unidata 16.0.0; G1D-1
+//!   review G1, K-M5-27), not from Rust std: std uses a newer Unicode, and the properties of existing characters can
+//!   change (U+0295 `ʕ` is Ll in Unicode 16, Lo after that), which would make scores and the password policy differ
+//!   from the oracle ([`Data::lower`], [`Data::is_upper`], [`Data::is_lower`]).
+//! - `\d` (`str.isdecimal`), `\s` (`str.isspace`), and `int()` come from the generated tables `data/unicode.json`.
+//! - `re.match` with patterns anchored as `^...$`: `$` also matches before a final `\n`.
 
 use crate::data::{Data, in_ranges};
 
@@ -15,7 +15,7 @@ pub(crate) fn to_string(s: &[char]) -> String {
     s.iter().collect()
 }
 
-/// `re.match(r'^[X]+$', s)` untuk kelas karakter `pred`.
+/// `re.match(r'^[X]+$', s)` for the character class `pred`.
 pub(crate) fn anchored_plus(s: &[char], pred: impl Fn(char) -> bool) -> bool {
     let all = |t: &[char]| !t.is_empty() && t.iter().all(|&c| pred(c));
     all(s) || (s.last() == Some(&'\n') && all(&s[..s.len() - 1]))
@@ -55,8 +55,8 @@ pub(crate) fn all_lower(s: &[char]) -> bool {
 }
 
 impl Data {
-    /// `str.lower()` CPython (`Objects/unicodeobject.c:lower_ucs4`): U+03A3 lewat `handle_capital_sigma`, karakter lain
-    /// `_PyUnicode_ToLowerFull` dari tabel Python oracle.
+    /// CPython `str.lower()` (`Objects/unicodeobject.c:lower_ucs4`): U+03A3 through `handle_capital_sigma`, other
+    /// characters `_PyUnicode_ToLowerFull` from the table of the oracle's Python.
     pub(crate) fn lower(&self, s: &[char]) -> Vec<char> {
         let mut out = Vec::with_capacity(s.len());
         for (i, &c) in s.iter().enumerate() {
@@ -71,7 +71,7 @@ impl Data {
         out
     }
 
-    /// `handle_capital_sigma`: `\p{cased}\p{case-ignorable}*U+03A3!(\p{case-ignorable}*\p{cased})` -> `ς`, selain itu
+    /// `handle_capital_sigma`: `\p{cased}\p{case-ignorable}*U+03A3!(\p{case-ignorable}*\p{cased})` -> `ς`, otherwise
     /// `σ`.
     fn capital_sigma(&self, s: &[char], i: usize) -> char {
         let ignorable = |c: char| in_ranges(&self.case.case_ignorable, c);
@@ -87,17 +87,17 @@ impl Data {
         if final_sigma { '\u{3c2}' } else { '\u{3c3}' }
     }
 
-    /// `c.isupper()` satu karakter (`Py_UNICODE_ISUPPER`).
+    /// `c.isupper()` of one character (`Py_UNICODE_ISUPPER`).
     pub(crate) fn is_upper(&self, c: char) -> bool {
         in_ranges(&self.case.upper, c)
     }
 
-    /// `c.islower()` satu karakter (`Py_UNICODE_ISLOWER`).
+    /// `c.islower()` of one character (`Py_UNICODE_ISLOWER`).
     pub(crate) fn is_lower(&self, c: char) -> bool {
         in_ranges(&self.case.lower, c)
     }
 
-    /// Nilai `unicodedata.decimal(c)` bila `c.isdecimal()` (`\d` regex `str`).
+    /// Value of `unicodedata.decimal(c)` when `c.isdecimal()` (regex `\d` on `str`).
     pub(crate) fn decimal_value(&self, c: char) -> Option<u32> {
         let cp = c as u32;
         let idx = self.decimal.partition_point(|&(start, _, _)| start <= cp);
@@ -114,8 +114,8 @@ impl Data {
         self.space.binary_search(&(c as u32)).is_ok()
     }
 
-    /// `int(s)` untuk teks digit desimal Unicode berspasi di tepi (tanpa tanda/garis bawah: tidak pernah muncul di
-    /// pemanggil zxcvbn). `Err(repr)` = `ValueError: invalid literal for int() with base 10: <repr>`.
+    /// `int(s)` for Unicode decimal digit text with whitespace at the ends (without a sign/underscore: never occurs in
+    /// the zxcvbn callers). `Err(repr)` = `ValueError: invalid literal for int() with base 10: <repr>`.
     pub(crate) fn py_int(&self, s: &[char]) -> Result<i64, String> {
         let mut a = 0;
         let mut b = s.len();
@@ -138,8 +138,8 @@ impl Data {
     }
 }
 
-/// `repr(str)` CPython untuk pesan `ValueError` (kutip tunggal kecuali teks memuat `'` tanpa `"`; escape `\n`,
-/// `\r`, `\t`, `\\`, karakter tak tercetak ASCII `\xNN`).
+/// CPython `repr(str)` for the `ValueError` message (single quotes unless the text contains `'` without `"`; escapes
+/// `\n`, `\r`, `\t`, `\\`, unprintable ASCII characters `\xNN`).
 pub(crate) fn py_repr_str(s: &[char]) -> String {
     let quote = if s.contains(&'\'') && !s.contains(&'"') {
         '"'
@@ -178,7 +178,7 @@ mod tests {
     }
 
     #[test]
-    fn jangkar_dolar_sebelum_newline() {
+    fn dollar_anchor_before_newline() {
         assert!(end_upper(&c("abC")));
         assert!(end_upper(&c("abC\n")));
         assert!(!end_upper(&c("C")));
@@ -192,7 +192,7 @@ mod tests {
     }
 
     #[test]
-    fn lower_penuh() {
+    fn full_lower() {
         let d = crate::data::data().unwrap();
         assert_eq!(d.lower(&c("İ")), c("i\u{307}"));
         assert_eq!(to_string(&d.lower(&c("ΟΔΟΣ"))), "οδος");
@@ -206,10 +206,11 @@ mod tests {
         );
     }
 
-    /// G1D-1 (review G1): U+0295 `ʕ` berkategori Ll di unidata 16.0.0 Python oracle (huruf kecil, Cased), Lo di Unicode
-    /// yang dipakai std Rust. Oracle: `"aʕBc"` uppercase_variations 4.0; `"kqjzvxwʕΣ".lower()` berakhir sigma akhir.
+    /// G1D-1 (review G1): U+0295 `ʕ` has category Ll in unidata 16.0.0 of the oracle's Python (lower case, Cased), Lo
+    /// in the Unicode that Rust std uses. Oracle: `"aʕBc"` uppercase_variations 4.0; `"kqjzvxwʕΣ".lower()` ends with a
+    /// final sigma.
     #[test]
-    fn casing_mengikuti_unicode_python_oracle() {
+    fn casing_follows_oracle_python_unicode() {
         let d = crate::data::data().unwrap();
         assert!(d.is_lower('\u{295}'));
         assert!(!d.is_upper('\u{295}'));
@@ -217,9 +218,9 @@ mod tests {
         assert_eq!(to_string(&d.lower(&c("aʕBc"))), "aʕbc");
     }
 
-    /// G1D-1 (K-M5-27): casing Rust vs CPython Python oracle untuk SEMUA code point (tanpa surrogat), dari dump
-    /// `scripts/gen-zxcvbn-data.sh --check` (env `ZXCVBN_UNICODE_EXHAUSTIVE`; tanpa env dilewati). Per baris:
-    /// `[cp, islower, isupper, lower(c), lower("A"+c+"Σ"), lower("1"+c+"Σ"), lower("Σ"+c), lower("aΣ"+c)]`.
+    /// G1D-1 (K-M5-27): Rust casing vs CPython of the oracle's Python for ALL code points (without surrogates), from
+    /// the dump of `scripts/gen-zxcvbn-data.sh --check` (env `ZXCVBN_UNICODE_EXHAUSTIVE`; skipped without the env). Per
+    /// line: `[cp, islower, isupper, lower(c), lower("A"+c+"Σ"), lower("1"+c+"Σ"), lower("Σ"+c), lower("aΣ"+c)]`.
     #[test]
     fn unicode_exhaustive_cpython() {
         let Ok(path) = std::env::var("ZXCVBN_UNICODE_EXHAUSTIVE") else {
@@ -252,7 +253,7 @@ mod tests {
             checked += 1;
         }
         println!(
-            "unicode_exhaustive: {checked} code point dibandingkan (unidata {}), beda {}",
+            "unicode_exhaustive: {checked} code points compared (unidata {}), {} differ",
             head["unidata_version"],
             diffs.len()
         );
@@ -261,7 +262,7 @@ mod tests {
     }
 
     #[test]
-    fn int_dan_desimal_unicode() {
+    fn int_and_unicode_decimals() {
         let d = crate::data::data().unwrap();
         assert_eq!(d.py_int(&c("١٩٩١")).unwrap(), 1991);
         assert_eq!(d.py_int(&c("12\n")).unwrap(), 12);

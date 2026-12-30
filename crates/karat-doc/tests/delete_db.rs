@@ -1,30 +1,33 @@
-//! Uji DB hapus dan cek link balik (M3 S12, FR-DOC-1 bagian hapus, FR-DOC-11; docs/m3/delete.md 2.2-2.13, 6.7).
+//! DB tests of deleting and the back link check (M3 S12, the delete part of FR-DOC-1, FR-DOC-11; docs/m3/delete.md
+//! 2.2-2.13, 6.7).
 //!
-//! `golden_oracle` menjalankan 20 kasus yang sama dengan rekaman oracle di [`GOLDEN`] dan membandingkan hasilnya:
-//! `exc_type` dan `str(e)`, `message_log` (setelah `clean_html`, tanpa `__frappe_exc_id`), baris `tabDeleted
-//! Document` (termasuk `data` = `frappe.as_json(doc.as_dict())`) dan feed `tabComment` `Deleted` (tanpa `name`,
-//! `creation`, `modified`), serta sisa baris. Nama hash yang dibuat kasus diganti `<S>`/`<R>`, host URL `<HOST>`.
+//! `golden_oracle` runs the same 20 cases as the oracle recording in [`GOLDEN`] and compares the results: `exc_type`
+//! and `str(e)`, `message_log` (after `clean_html`, without `__frappe_exc_id`), the `tabDeleted Document` rows
+//! (including `data` = `frappe.as_json(doc.as_dict())`) and the `tabComment` `Deleted` feed (without `name`,
+//! `creation`, `modified`), and the remaining rows. Hash names created by a case are replaced by `<S>`/`<R>`, the URL
+//! host by `<HOST>`.
 //!
-//! Rekaman dibuat di `bench --site oracle.localhost console` (frappe v16.63.1), setiap kasus di-rollback
-//! (`frappe.db.rollback()`), dengan skrip yang setara dengan fungsi `case_*` di bawah: `frappe.delete_doc(dt, name,
-//! ignore_missing=False)`, `frappe.get_doc({...}).insert()`, `doc.submit()`, `frappe.get_doc(dt, n).cancel()`,
-//! `frappe.set_user(u)`; sebelum setiap kasus `frappe.local.message_log`, `frappe.local.dynamic_link_map`, dan
-//! `frappe.flags.link_fields` dikosongkan (setara request baru). Kasus `single_ok` memakai `force=True` karena oracle
-//! hidup memuat KT Types `e2e-` ber-Dynamic Link ke KT Single (bukan seed). Seed yang dipakai identik antara oracle
-//! hidup dan snapshot (`modified` sama saat direkam, 9 Des 2026).
+//! The recording was made in `bench --site oracle.localhost console` (frappe v16.63.1), every case rolled back
+//! (`frappe.db.rollback()`), with a script equivalent to the `case_*` functions below:
+//! `frappe.delete_doc(dt, name, ignore_missing=False)`, `frappe.get_doc({...}).insert()`, `doc.submit()`,
+//! `frappe.get_doc(dt, n).cancel()`, `frappe.set_user(u)`; before every case `frappe.local.message_log`,
+//! `frappe.local.dynamic_link_map`, and `frappe.flags.link_fields` were cleared (equivalent to a new request). The case
+//! `single_ok` uses `force=True` because the live oracle contains `e2e-` KT Types with a Dynamic Link to KT Single (not
+//! seeded). The seed that is used is identical on the live oracle and in the snapshot (the same `modified` at recording
+//! time, 9 Dec 2026).
 //!
-//! Uji lain (tanpa rekaman): lock `FOR UPDATE NOWAIT` dari koneksi kedua, revert seri, lampiran D-4 sebelum efek apa
-//! pun, job `delete_dynamic_links` lewat antrean sesudah commit (M5-D9 a; antrean uji Inline), dan `delete_bulk` (commit
-//! per item).
+//! Other tests (without a recording): the `FOR UPDATE NOWAIT` lock from a second connection, series revert, attachments
+//! D-4 before any effect, the job `delete_dynamic_links` through the queue after commit (M5-D9 a; Inline test queue),
+//! and `delete_bulk` (commit per item).
 //!
-//! Butuh DB pribadi berisi snapshot (`scripts/karat-env.sh`), bukan `karat_dev`:
+//! Needs a private DB with the snapshot (`scripts/karat-env.sh`), not `karat_dev`:
 //!
 //! ```sh
 //! KARAT_TEST_SITES=$PWD/var/sites-karat_m3sNN cargo test -p karat-doc --test delete_db
 //! ```
 //!
-//! Semua kasus golden di-rollback. Uji job dan `delete_bulk` commit dokumen `e2e-s12-` milik uji sendiri lalu
-//! menghapusnya lagi.
+//! All golden cases are rolled back. The job and `delete_bulk` tests commit the tests' own `e2e-s12-` documents and
+//! then delete them again.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -36,7 +39,7 @@ use serde_json::{Map, Value as Json, json};
 use std::path::PathBuf;
 use std::sync::Arc;
 
-/// Rekaman oracle, satu kasus per baris (JSON, key terurut).
+/// Oracle recording, one case per line (JSON, sorted keys).
 const GOLDEN: &str = r###"
 {"case": "simple_ok", "deleted": [{"_assign": null, "_comments": null, "_liked_by": null, "_user_tags": null, "data": "{\n \"amount\": -0.5,\n \"creation\": \"2026-12-01 01:00:30.000030\",\n \"docstatus\": 0,\n \"doctype\": \"KT Simple\",\n \"idx\": 0,\n \"modified\": \"2026-12-01 01:00:30.000030\",\n \"modified_by\": \"Administrator\",\n \"name\": \"kt-m2-030\",\n \"notes\": \"<p>Catatan <b>tebal</b> &amp; <i>miring</i></p>\",\n \"owner\": \"Administrator\",\n \"posting_date\": \"2025-01-01\",\n \"qty\": 1,\n \"rate\": 99.99,\n \"secret_note\": \"rahasia-030\",\n \"status\": \"Open\",\n \"title\": \"Eta\",\n \"user\": \"Guest\"\n}", "deleted_doctype": "KT Simple", "deleted_name": "kt-m2-030", "docstatus": 0, "idx": 0, "modified_by": "Administrator", "new_name": null, "owner": "Administrator", "restored": 0}], "feed": [{"_assign": null, "_comments": null, "_liked_by": null, "_user_tags": null, "comment_by": null, "comment_email": "Administrator", "comment_type": "Deleted", "content": null, "docstatus": 0, "idx": 0, "ip_address": null, "modified_by": "Administrator", "owner": "Administrator", "published": 0, "reference_doctype": "KT Simple", "reference_name": null, "reference_owner": null, "seen": 0, "subject": "KT Simple kt-m2-030"}], "left": 0, "messages": [], "ok": true}
 {"auth": 0, "case": "types_ok", "deleted": [{"_assign": null, "_comments": null, "_liked_by": null, "_user_tags": null, "data": "{\n \"amount\": 0.0,\n \"attach\": null,\n \"attach_image\": null,\n \"autocomplete\": null,\n \"barcode\": null,\n \"body\": null,\n \"code\": null,\n \"color\": null,\n \"count\": 0,\n \"creation\": \"2026-12-01 02:00:01.000001\",\n \"docstatus\": 0,\n \"doctype\": \"KT Types\",\n \"duration\": null,\n \"email\": null,\n \"end_dt\": null,\n \"flag\": 0,\n \"geolocation\": null,\n \"hidden_amount\": 0.0,\n \"html_editor\": null,\n \"icon\": null,\n \"idx\": 0,\n \"json_data\": null,\n \"kind\": null,\n \"markdown\": null,\n \"masked_note\": null,\n \"modified\": \"2026-12-01 02:00:01.000001\",\n \"modified_by\": \"Administrator\",\n \"name\": \"ktt-001\",\n \"owner\": \"Administrator\",\n \"password\": \"*********\",\n \"pct\": 0.0,\n \"phone\": null,\n \"posting_date\": null,\n \"posting_dt\": \"2024-02-29 00:00:00\",\n \"rating\": null,\n \"ratio\": 0.0,\n \"read_only_text\": null,\n \"ref_doctype\": null,\n \"ref_name\": null,\n \"ref_simple\": null,\n \"signature\": null,\n \"start_time\": null,\n \"summary\": null,\n \"tags\": [],\n \"text\": null,\n \"text_editor\": null,\n \"title\": \"Types 001\",\n \"tree_node\": null\n}", "deleted_doctype": "KT Types", "deleted_name": "ktt-001", "docstatus": 0, "idx": 0, "modified_by": "Administrator", "new_name": null, "owner": "Administrator", "restored": 0}], "feed": [{"_assign": null, "_comments": null, "_liked_by": null, "_user_tags": null, "comment_by": null, "comment_email": "Administrator", "comment_type": "Deleted", "content": null, "docstatus": 0, "idx": 0, "ip_address": null, "modified_by": "Administrator", "owner": "Administrator", "published": 0, "reference_doctype": "KT Types", "reference_name": null, "reference_owner": null, "seen": 0, "subject": "KT Types ktt-001"}], "messages": [], "ok": true, "tags": 0}
@@ -74,8 +77,8 @@ async fn ctx() -> Option<Ctx> {
         ss,
     );
     ctx.set_user("Administrator", Some("System User".into()));
-    // M5 S10 (M5-D9 a): `delete_doc` meng-enqueue `delete_dynamic_links` lewat `ctx.enqueue`; antrean uji Inline
-    // berisi job karat-doc (tanpa antrean terpasang enqueue gagal bertipe).
+    // M5 S10 (M5-D9 a): `delete_doc` enqueues `delete_dynamic_links` through `ctx.enqueue`; the Inline test queue
+    // contains the karat-doc jobs (without an installed queue the enqueue fails with a typed error).
     let mut jobs = karat_http::Registry::default();
     karat_doc::delete::register_jobs(&mut jobs);
     karat_jobs::testing::install(&mut ctx, &jobs);
@@ -91,7 +94,7 @@ fn strict() -> DeleteOpts {
 
 async fn insert(ctx: &mut Ctx, v: Json) -> FrappeResult<DocState> {
     let Json::Object(m) = v else {
-        panic!("bukan objek")
+        panic!("not an object")
     };
     let mut st = DocState::from_dict(ctx, m).await?;
     lifecycle::insert(ctx, &mut st).await?;
@@ -101,7 +104,7 @@ async fn insert(ctx: &mut Ctx, v: Json) -> FrappeResult<DocState> {
 async fn loaded(ctx: &mut Ctx, doctype: &str, name: &str) -> FrappeResult<DocState> {
     let l = karat_doc::get_doc(ctx, doctype, name, false)
         .await?
-        .expect("dokumen ada");
+        .expect("the document exists");
     Ok(DocState::from_loaded(l.doc, l.metas))
 }
 
@@ -109,7 +112,7 @@ fn name_of(st: &DocState) -> String {
     st.doc.get("name").unwrap().as_str().unwrap().to_owned()
 }
 
-/// `select * ... order by idx, name` tanpa `name`/`creation`/`modified`, key terurut, nilai seperti `str()` Python.
+/// `select * ... order by idx, name` without `name`/`creation`/`modified`, sorted keys, values like Python `str()`.
 async fn rows(ctx: &mut Ctx, table: &str, cond: &str, params: &[Value]) -> Json {
     let sql = format!("SELECT * FROM `{table}` WHERE {cond} ORDER BY `idx`, `name`");
     let out: Vec<Json> = karat_db::sql(&mut ctx.db, &sql, params)
@@ -180,7 +183,7 @@ async fn del(ctx: &mut Ctx, dt: &str, name: &str) -> FrappeResult<Deleted> {
     delete_doc(ctx, dt, &Value::from(name), &strict()).await
 }
 
-/// Satu kasus rekaman (`record_delete.py` oracle); nama fungsi Python = `case`.
+/// One recorded case (`record_delete.py` of the oracle); the Python function name = `case`.
 async fn run_case(
     ctx: &mut Ctx,
     case: &str,
@@ -364,12 +367,12 @@ async fn run_case(
             ctx.set_user("user_perm@example.com", Some("System User".into()));
             del(ctx, "KT Simple", "kt-m2-031").await?;
         }
-        other => panic!("kasus tidak dikenal: {other}"),
+        other => panic!("unknown case: {other}"),
     }
     Ok(())
 }
 
-/// Hasil satu kasus dengan bentuk rekaman oracle.
+/// Result of one case in the shape of the oracle recording.
 async fn karat_result(ctx: &mut Ctx, case: &str) -> Json {
     ctx.set_user("Administrator", Some("System User".into()));
     ctx.message_log.clear();
@@ -410,8 +413,8 @@ async fn karat_result(ctx: &mut Ctx, case: &str) -> Json {
     serde_json::from_str(&text).unwrap()
 }
 
-/// Key `data` (string JSON) diurai supaya selisih mudah dibaca; `link_force` membuat dokumen baru, jadi `creation`/
-/// `modified` di `data` diganti penanda.
+/// The key `data` (JSON string) is parsed so that differences are easy to read; `link_force` creates a new document, so
+/// `creation`/ `modified` in `data` are replaced by a marker.
 fn normalize(case: &str, mut v: Json) -> Json {
     for key in ["deleted"] {
         if let Some(Json::Array(rows)) = v.get_mut(key) {
@@ -432,7 +435,7 @@ fn normalize(case: &str, mut v: Json) -> Json {
     v
 }
 
-/// Bagian golden: 20 kasus oracle, juga `data` Deleted Document dibandingkan sebagai teks (indent 1, `sort_keys`,
+/// Golden part: 20 oracle cases, and the `data` of Deleted Document is compared as text (indent 1, `sort_keys`,
 /// `ensure_ascii`, float `repr`).
 async fn golden_oracle(ctx: &mut Ctx) {
     let mut failed = Vec::new();
@@ -441,7 +444,9 @@ async fn golden_oracle(ctx: &mut Ctx) {
         let case = want["case"].as_str().unwrap().to_owned();
         let got = karat_result(ctx, &case).await;
         if case != "link_force" && got["deleted"][0]["data"] != want["deleted"][0]["data"] {
-            failed.push(format!("== {case}: teks data Deleted Document beda"));
+            failed.push(format!(
+                "== {case}: the data text of Deleted Document differs"
+            ));
         }
         let (want, got) = (normalize(&case, want), normalize(&case, got));
         if want != got {
@@ -454,14 +459,14 @@ async fn golden_oracle(ctx: &mut Ctx) {
     }
     assert!(
         failed.is_empty(),
-        "{} kasus beda:\n{}",
+        "{} cases differ:\n{}",
         failed.len(),
         failed.join("\n")
     );
 }
 
-/// Lock `FOR UPDATE NOWAIT` (delete_doc.py 166-176): baris yang dikunci koneksi lain -> `QueryTimeoutError` dengan
-/// pesan "This document can not be deleted right now ..." di `message_log`, tanpa efek.
+/// `FOR UPDATE NOWAIT` lock (delete_doc.py 166-176): a row locked by another connection -> `QueryTimeoutError` with
+/// the message "This document can not be deleted right now ..." in `message_log`, without effects.
 async fn lock_nowait(ctx: &mut Ctx) {
     let mut other = super_ctx().await;
     karat_db::sql(
@@ -495,19 +500,19 @@ async fn series(ctx: &mut Ctx, key: &str) -> i64 {
     }
 }
 
-/// `update_naming_series` (delete_doc.py 287-293) lewat `naming::revert_series_if_last` (delete.md 2.6): hanya nomor
-/// terakhir yang memundurkan counter; `format:` dan nama amendment tidak pernah.
+/// `update_naming_series` (delete_doc.py 287-293) through `naming::revert_series_if_last` (delete.md 2.6): only the
+/// last number steps the counter back; `format:` and amendment names never do.
 async fn series_revert(ctx: &mut Ctx) {
     assert_eq!(series(ctx, "KT-").await, 2);
     del(ctx, "KT Series", "KT-0001").await.unwrap();
-    assert_eq!(series(ctx, "KT-").await, 2, "bukan nomor terakhir");
+    assert_eq!(series(ctx, "KT-").await, 2, "not the last number");
     del(ctx, "KT Series", "KT-0002").await.unwrap();
-    assert_eq!(series(ctx, "KT-").await, 1, "nomor terakhir");
+    assert_eq!(series(ctx, "KT-").await, 1, "the last number");
     del(ctx, "KT Series", "KT-SER-2026-00003").await.unwrap();
     assert_eq!(
         series(ctx, "KT-SER-2026-").await,
         2,
-        ".YYYY. dipotong dari nama"
+        ".YYYY. is cut from the name"
     );
     del(ctx, "KT Submittable", "KTS-00007-1").await.unwrap();
     assert_eq!(
@@ -518,18 +523,18 @@ async fn series_revert(ctx: &mut Ctx) {
     del(ctx, "KT Submittable", "KTS-00007").await.unwrap();
     assert_eq!(series(ctx, "KTS-").await, 6, "KTS-00007 = current");
     del(ctx, "KT Parent", "KTP-00012").await.unwrap();
-    assert_eq!(series(ctx, "").await, 12, "format: tidak pernah revert");
+    assert_eq!(series(ctx, "").await, 12, "format: never reverts");
     ctx.db.rollback_and_chain().await.unwrap();
 }
 
-/// Lampiran `tabFile` (`remove_all(dt, dn, from_delete=True)`, delete_doc.py 208-209, S10): File terlampir ikut
-/// dihapus lewat controller File (Deleted Document per File); berkas di disk baru dihapus setelah commit (di sini
-/// rollback, jadi tidak ada).
+/// `tabFile` attachments (`remove_all(dt, dn, from_delete=True)`, delete_doc.py 208-209, S10): attached Files are
+/// deleted too through the File controller (one Deleted Document per File); the files on disk are only deleted after
+/// commit (here a rollback, so there are none).
 async fn attachments_removed(ctx: &mut Ctx) {
     let p = [Value::from("ktt-002")];
     let attached = "`attached_to_doctype`='KT Types' AND `attached_to_name`=?";
     let files = count(ctx, "tabFile", attached, &p).await;
-    assert!(files > 0, "snapshot: ktt-002 berlampiran");
+    assert!(files > 0, "snapshot: ktt-002 has attachments");
     del(ctx, "KT Types", "ktt-002").await.unwrap();
     assert_eq!(count(ctx, "tabKT Types", "`name`=?", &p).await, 0);
     assert_eq!(count(ctx, "tabFile", attached, &p).await, 0);
@@ -548,7 +553,7 @@ async fn attachments_removed(ctx: &mut Ctx) {
     ctx.db.rollback_and_chain().await.unwrap();
 }
 
-/// Baris rujukan per tabel `delete_dynamic_links` (delete_doc.py 542-558), di-seed lewat SQL.
+/// The reference rows per table of `delete_dynamic_links` (delete_doc.py 542-558), seeded with SQL.
 const SEEDED: [(&str, &str, &str); 13] = [
     ("tabSubmission Queue", "ref_doctype", "ref_docname"),
     ("tabToDo", "reference_type", "reference_name"),
@@ -569,9 +574,9 @@ const SEEDED: [(&str, &str, &str); 13] = [
     ("tabActivity Log", "timeline_doctype", "timeline_name"),
 ];
 
-/// Job `delete_dynamic_links`: `enqueue_after_commit` (antrean uji Inline: satu item after-commit atas nama user
-/// peng-enqueue, siap sesudah commit), lalu menghapus baris
-/// rujukan (10 tabel) dan me-NULL-kan rujukan Communication/Activity Log.
+/// Job `delete_dynamic_links`: `enqueue_after_commit` (Inline test queue: one after-commit item in the name of the user
+/// who enqueues it, ready after commit), then it deletes the reference rows (10 tables) and sets the references of
+/// Communication/Activity Log to NULL.
 async fn dynamic_links_job(ctx: &mut Ctx) {
     seed_cleanup(ctx).await;
     let st = insert(ctx, json!({"doctype": "KT Simple", "title": "e2e-s12-job"}))
@@ -594,7 +599,7 @@ async fn dynamic_links_job(ctx: &mut Ctx) {
         .unwrap();
     }
     ctx.db.commit_and_chain().await.unwrap();
-    // Komentar feed dari insert lain tidak ada; hapus lalu commit: job baru siap setelah commit.
+    // There are no feed comments from other inserts; delete, then commit: the job is only ready after the commit.
     del(ctx, "KT Simple", &name).await.unwrap();
     assert!(ctx.db.after_commit_queue().pending_len() >= 1);
     ctx.db.commit_and_chain().await.unwrap();
@@ -610,7 +615,7 @@ async fn dynamic_links_job(ctx: &mut Ctx) {
     assert_eq!(jobs.len(), 1);
     assert_eq!(jobs[0].method(), delete::DELETE_DYNAMIC_LINKS);
     assert_eq!(jobs[0].user(), "Administrator");
-    // Sebelum job: rujukan masih ada (oracle: worker RQ setelah respons).
+    // Before the job: the references are still there (oracle: the RQ worker after the response).
     let p = [Value::from("KT Simple"), Value::from(name.as_str())];
     assert_eq!(
         count(
@@ -626,23 +631,23 @@ async fn dynamic_links_job(ctx: &mut Ctx) {
     let job = jobs.into_iter().next().unwrap();
     (job.into_run())(&mut jctx).await.unwrap();
     jctx.db.commit_and_chain().await.unwrap();
-    // Snapshot baca baru (REPEATABLE READ) supaya hasil commit job terlihat.
+    // A new read snapshot (REPEATABLE READ) so that the job's committed result is visible.
     ctx.db.commit_and_chain().await.unwrap();
     for (table, dt_col, dn_col) in SEEDED {
         let cond = format!("`{dt_col}`=? AND `{dn_col}`=?");
         assert_eq!(count(ctx, table, &cond, &p).await, 0, "{table}.{dn_col}");
     }
-    // Communication dan Activity Log tetap ada dengan rujukan NULL.
+    // Communication and Activity Log stay with a NULL reference.
     for (i, table) in [(10, "tabCommunication"), (11, "tabActivity Log")] {
         let id = [Value::from(format!("e2e-s12-job-{i}"))];
         assert_eq!(count(ctx, table, "`name`=?", &id).await, 1, "{table}");
     }
-    // Bersihkan baris uji (Deleted Document dan feed ikut).
+    // Clean up the test rows (including Deleted Document and the feed).
     seed_cleanup(ctx).await;
     cleanup_deleted(ctx, "KT Simple", &[name.as_str()]).await;
 }
 
-/// Hapus baris `e2e-s12-job-*` sisa run sebelumnya yang terputus.
+/// Delete `e2e-s12-job-*` rows left by an earlier interrupted run.
 async fn seed_cleanup(ctx: &mut Ctx) {
     for (table, _, _) in SEEDED {
         let sql = format!("DELETE FROM `{table}` WHERE `name` LIKE 'e2e-s12-job-%'");
@@ -672,8 +677,8 @@ async fn cleanup_deleted(ctx: &mut Ctx, dt: &str, names: &[&str]) {
     let _ = ctx.db.take_ready();
 }
 
-/// `delete_bulk` (reportview.py 822-861): commit per item yang sukses, item ter-link gagal dan dicoba ulang sekali
-/// setelah `clear_messages`, hasilnya daftar item gagal; hanya pesan percobaan terakhir yang tersisa.
+/// `delete_bulk` (reportview.py 822-861): a commit per successful item, linked items fail and are retried once
+/// after `clear_messages`, the result is the list of failed items; only the messages of the last attempt are left.
 async fn bulk(ctx: &mut Ctx) {
     let mut names = Vec::new();
     for t in ["a", "b", "c"] {
@@ -700,7 +705,7 @@ async fn bulk(ctx: &mut Ctx) {
     assert_eq!(
         ctx.message_log.len(),
         1,
-        "pesan dibersihkan sebelum rekursi"
+        "messages are cleared before the recursion"
     );
     ctx.message_log.clear();
     ctx.db.rollback_and_chain().await.unwrap();
@@ -708,7 +713,7 @@ async fn bulk(ctx: &mut Ctx) {
         let left = count(ctx, "tabKT Simple", "`name`=?", &[Value::from(n.as_str())]).await;
         assert_eq!(left, i64::from(i == 1), "{n}");
     }
-    // Bersihkan: KT Types lalu KT Simple b.
+    // Clean up: KT Types, then KT Simple b.
     del(ctx, "KT Types", "e2e-s12-bulk-t").await.unwrap();
     del(ctx, "KT Simple", &names[1]).await.unwrap();
     ctx.db.commit_and_chain().await.unwrap();
@@ -721,8 +726,8 @@ async fn super_ctx() -> Ctx {
     ctx().await.expect("KARAT_TEST_SITES")
 }
 
-/// Nama uji DEV-46: MariaDB membandingkan `1-dev46-a`/`1dev46b` dengan `1` dan `dev46-x` dengan `0` secara numerik
-/// (tanpa huruf `e` sesudah angka, yang dibaca sebagai eksponen).
+/// Names of the DEV-46 test: MariaDB compares `1-dev46-a`/`1dev46b` with `1` and `dev46-x` with `0` numerically
+/// (no letter `e` after the number, which would be read as an exponent).
 const DEV46_NAMES: [&str; 3] = ["1-dev46-a", "1dev46b", "dev46-x"];
 
 async fn dev46_cleanup(ctx: &mut Ctx) {
@@ -755,15 +760,15 @@ async fn dev46_left(ctx: &mut Ctx) -> i64 {
     .await
 }
 
-/// DEV-46 (U5 K1, K-GATE2-10): nama bukan `str` pada DocType ber-`name` teks diperlakukan sebagai dokumen yang tidak
-/// ada, tanpa query; upstream (`model/delete_doc.py:delete_doc` lewat `frappe/client.py:delete` dan
-/// `desk/reportview.py:delete_items`/`delete_bulk`) menghapus massal semua baris yang bernilai numerik sama. Juga
-/// `__Auth` (`utils/password.py:remove_encrypted_password`) mengikat teks, dan DocType autoincrement tetap menerima
-/// nama int (tepat satu baris).
+/// DEV-46 (U5 K1, K-GATE2-10): a name that is not a `str` on a DocType with a text `name` is treated as a document that
+/// does not exist, without a query; upstream (`model/delete_doc.py:delete_doc` through `frappe/client.py:delete` and
+/// `desk/reportview.py:delete_items`/`delete_bulk`) mass deletes all rows that are numerically equal. Also, `__Auth`
+/// (`utils/password.py:remove_encrypted_password`) binds text, and an autoincrement DocType still accepts an int name
+/// (exactly one row).
 #[tokio::test]
-async fn dev46_nama_bukan_str() {
+async fn dev46_non_str_name() {
     let Some(mut ctx) = ctx().await else {
-        eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+        eprintln!("KARAT_TEST_SITES is not set, skipped");
         return;
     };
     let ctx = &mut ctx;
@@ -781,8 +786,9 @@ async fn dev46_nama_bukan_str() {
     ctx.db.commit_and_chain().await.unwrap();
     assert_eq!(dev46_left(ctx).await, 4);
 
-    // frappe.client.delete (ignore_missing=False): DoesNotExistError tanpa pesan, tanpa query. Bukti tanpa query:
-    // baris `1-dev46-a` dikunci koneksi lain, tetapi tidak ada `LOCKED_MESSAGE` (lock `NOWAIT` tidak dicoba).
+    // frappe.client.delete (ignore_missing=False): DoesNotExistError without a message, without a query. Proof that
+    // there is no query: the row `1-dev46-a` is locked by another connection, but there is no `LOCKED_MESSAGE` (the
+    // `NOWAIT` lock is not attempted).
     let mut other = super_ctx().await;
     karat_db::sql(
         &mut other.db,
@@ -816,8 +822,8 @@ async fn dev46_nama_bukan_str() {
     ctx.db.rollback_and_chain().await.unwrap();
     assert_eq!(dev46_left(ctx).await, 4);
 
-    // delete_items/job delete_bulk (`delete_bulk_items` -> `delete_doc_json`): item true, 0, false, [0], [true] sukses
-    // tanpa menghapus apa pun (commit per item), hasil `[]`.
+    // delete_items/job delete_bulk (`delete_bulk_items` -> `delete_doc_json`): the items true, 0, false, [0], [true]
+    // succeed without deleting anything (commit per item), result `[]`.
     let items: Vec<(Json, delete::BulkTarget)> = [
         json!(true),
         json!(0),
@@ -850,7 +856,7 @@ async fn dev46_nama_bukan_str() {
     .await;
     assert_eq!(deleted, 0);
 
-    // `__Auth`: password kosong untuk dokumen bernama int 1 hanya menghapus baris bernama persis '1'.
+    // `__Auth`: an empty password for the document with int name 1 only deletes the row named exactly '1'.
     for n in ["1", "1-dev46-t"] {
         karat_db::execute(
             &mut ctx.db,
@@ -877,7 +883,7 @@ async fn dev46_nama_bukan_str() {
         &[],
     )
     .await;
-    assert_eq!(left, 1, "hanya '1' yang terhapus");
+    assert_eq!(left, 1, "only '1' is deleted");
     let kept = count(
         ctx,
         "__Auth",
@@ -888,7 +894,7 @@ async fn dev46_nama_bukan_str() {
     assert_eq!(kept, 1);
     ctx.db.rollback_and_chain().await.unwrap();
 
-    // DocType autoincrement (kolom bigint): nama int tetap sah, tepat satu baris (di-rollback).
+    // Autoincrement DocType (bigint column): an int name is still valid, exactly one row (rolled back).
     let st = insert(
         ctx,
         json!({"doctype": "KT AutoInc", "title": "e2e-dev46-auto"}),
@@ -896,7 +902,7 @@ async fn dev46_nama_bukan_str() {
     .await
     .unwrap();
     let Some(Value::Int(n)) = st.doc.get("name").cloned() else {
-        panic!("nama autoincrement bukan int: {:?}", st.doc.get("name"))
+        panic!("autoincrement name is not an int: {:?}", st.doc.get("name"))
     };
     assert_eq!(
         delete_doc(ctx, "KT AutoInc", &Value::Int(n), &strict())
@@ -911,11 +917,11 @@ async fn dev46_nama_bukan_str() {
     dev46_cleanup(ctx).await;
 }
 
-/// Satu uji berurutan: kasus golden memakai seed yang juga dikunci/dihapus bagian lain.
+/// One sequential test: the golden cases use a seed that other parts also lock/delete.
 #[tokio::test]
-async fn hapus_dan_cek_link() {
+async fn delete_and_check_links() {
     let Some(mut ctx) = ctx().await else {
-        eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+        eprintln!("KARAT_TEST_SITES is not set, skipped");
         return;
     };
     let ctx = &mut ctx;

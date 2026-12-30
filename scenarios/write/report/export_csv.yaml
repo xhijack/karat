@@ -1,0 +1,174 @@
+# FR-DESK-12 (S13, M6): `desk/query_report.py:export_query` in CSV format: `permissions.can_export` on the reference
+# DocType, the report is run again (row filtering and masks the same as `run`), `visible_idx` (client order, the total
+# row is recalculated), `format_fields` (Date, Datetime, Duration, Currency with precision, quoted Link),
+# `build_xlsx_data` (filter rows, `hidden` columns, `_(label)` header), CSV options `desk/utils.py:pop_csv_params`, a
+# file name with a suffix of filter values. Excel (S37): status and headers; the file contents are in
+# crates/karat-desk/tests/m6s37_xlsx_db.rs.
+name: write/report/export_csv
+as: Administrator
+milestone: M6
+isolation: reset
+oracle: oe
+vars:
+  r: "e2e-${uniq}-ex"
+  prm: "token ktpermkey000001:ktpermsec000001"
+  lim: "token ktlimitedkey001:ktlimitedsec001"
+steps:
+  - name: report KT Types for the export
+    request:
+      method: POST
+      path: /api/resource/Report
+      json:
+        report_name: "${r}"
+        ref_doctype: KT Types
+        report_type: Query Report
+        is_standard: "No"
+        add_total_row: 1
+        query: "select name, ref_simple, masked_note, count, ratio, amount, duration, posting_date, posting_dt, start_time, flag from `tabKT Types` where name < 'ktt-010' order by name"
+        roles: [{ role: KT User }]
+        columns:
+          - { fieldname: name, label: Dokumen, fieldtype: Link, options: KT Types, width: 200 }
+          - { fieldname: ref_simple, label: KT Simple, fieldtype: Link, options: KT Simple }
+          - { fieldname: masked_note, label: Note, fieldtype: Data }
+          - { fieldname: count, label: Jumlah, fieldtype: Int }
+          - { fieldname: ratio, label: Rasio, fieldtype: Float }
+          - { fieldname: amount, label: Nilai, fieldtype: Currency }
+          - { fieldname: duration, label: Durasi, fieldtype: Duration }
+          - { fieldname: posting_date, label: Tanggal, fieldtype: Date }
+          - { fieldname: posting_dt, label: Waktu, fieldtype: Datetime }
+          - { fieldname: start_time, label: Jam, fieldtype: Time }
+          - { fieldname: flag, label: Tanda, fieldtype: Check }
+    expect_same: [status]
+  - name: CSV export like the Desk dialog
+    request:
+      method: POST
+      path: /api/method/frappe.desk.query_report.export_query
+      form:
+        report_name: "${r}"
+        file_format_type: CSV
+        filters: "{}"
+        custom_columns: "[]"
+        applied_filters: "{}"
+        visible_idx: "[0, 1, 2, 3, 4, 5, 6, 7, 8]"
+        include_indentation: "0"
+        include_filters: "0"
+        include_hidden_columns: "0"
+        csv_delimiter: ","
+        csv_quoting: "2"
+        csv_decimal_sep: "."
+    expect_same: [status, headers.content-type, headers.content-disposition, raw]
+  - name: visible_idx order, index out of range, semicolon separator
+    request:
+      method: POST
+      path: /api/method/frappe.desk.query_report.export_query
+      form:
+        report_name: "${r}"
+        file_format_type: CSV
+        filters: "{}"
+        visible_idx: "[4, 2, 99, 1]"
+        csv_delimiter: ";"
+        csv_quoting: "0"
+        csv_decimal_sep: ","
+    expect_same: [status, headers.content-type, headers.content-disposition, raw]
+  - name: ignore_visible_idx
+    request:
+      method: POST
+      path: /api/method/frappe.desk.query_report.export_query
+      form: { report_name: "${r}", file_format_type: CSV, visible_idx: "[1]", ignore_visible_idx: "1" }
+    expect_same: [status, raw]
+  - name: with filter rows and a file name suffix
+    request:
+      method: POST
+      path: /api/method/frappe.desk.query_report.export_query
+      form:
+        report_name: "${r}"
+        file_format_type: CSV
+        filters: '{"kind": "Alpha", "daftar": ["a", "b"], "angka": 3, "ya": "Yes"}'
+        applied_filters: '{"Jenis": "Alpha", "Daftar": ["a", "b"], "Angka": 3, "Kosong": ""}'
+        include_filters: "1"
+    expect_same: [status, headers.content-type, headers.content-disposition, raw]
+  - name: user_perm only its own rows and masked
+    request:
+      method: POST
+      path: /api/method/frappe.desk.query_report.export_query
+      headers: { Authorization: "${prm}", Cookie: "" }
+      form: { report_name: "${r}", file_format_type: CSV, filters: "{}" }
+    expect_same: [status, raw]
+  - name: GET export
+    request:
+      method: GET
+      path: /api/method/frappe.desk.query_report.export_query
+      headers: { Authorization: "${lim}", Cookie: "" }
+      query: { report_name: "${r}", file_format_type: CSV }
+    expect_same: [status, headers.content-type, headers.content-disposition, raw]
+  - name: unknown format
+    request:
+      method: POST
+      path: /api/method/frappe.desk.query_report.export_query
+      headers: { Accept: application/json }
+      form: { report_name: "${r}", file_format_type: PDF }
+    expect_same: [status, error_shape, body]
+  - name: without a format
+    request:
+      method: POST
+      path: /api/method/frappe.desk.query_report.export_query
+      headers: { Accept: application/json }
+      form: { report_name: "${r}" }
+    expect_same: [status, error_shape, body]
+  - name: report does not exist
+    request:
+      method: POST
+      path: /api/method/frappe.desk.query_report.export_query
+      headers: { Accept: application/json }
+      form: { report_name: Tidak Ada, file_format_type: CSV }
+    expect_same: [status, error_shape, body]
+  - name: report KT Tree (KT User without export permission)
+    request:
+      method: POST
+      path: /api/resource/Report
+      json: { report_name: "${r}-tree", ref_doctype: KT Tree, report_type: Query Report, is_standard: "No", query: "select name from `tabKT Tree` order by name", roles: [{ role: KT User }] }
+    expect_same: [status]
+  - name: without export permission
+    request:
+      method: POST
+      path: /api/method/frappe.desk.query_report.export_query
+      headers: { Authorization: "${lim}", Cookie: "", Accept: application/json }
+      form: { report_name: "${r}-tree", file_format_type: CSV }
+    expect_same: [status, error_shape, body]
+  - name: empty result
+    request: { method: PUT, path: "/api/resource/Report/${r}-tree", json: { query: "select name from `tabKT Tree` where 1 = 0" } }
+    expect_same: [status]
+  - name: export of an empty result
+    request:
+      method: POST
+      path: /api/method/frappe.desk.query_report.export_query
+      form: { report_name: "${r}-tree", file_format_type: CSV }
+    expect_same: [status, headers.content-type, headers.content-disposition, raw]
+  - name: Excel export like the Desk dialog
+    request:
+      method: POST
+      path: /api/method/frappe.desk.query_report.export_query
+      form:
+        report_name: "${r}"
+        file_format_type: Excel
+        filters: '{"kind": "Alpha"}'
+        custom_columns: "[]"
+        applied_filters: '{"Jenis": "Alpha"}'
+        visible_idx: "[0, 1, 2, 3]"
+        include_indentation: "0"
+        include_filters: "1"
+        include_hidden_columns: "0"
+    expect_same: [status, headers.content-type, headers.content-disposition]
+  - name: Excel export of an empty result
+    request:
+      method: POST
+      path: /api/method/frappe.desk.query_report.export_query
+      form: { report_name: "${r}-tree", file_format_type: Excel }
+    expect_same: [status, headers.content-type, headers.content-disposition]
+  - name: Excel export without export permission
+    request:
+      method: POST
+      path: /api/method/frappe.desk.query_report.export_query
+      headers: { Authorization: "${lim}", Cookie: "", Accept: application/json }
+      form: { report_name: "${r}-tree", file_format_type: Excel }
+    expect_same: [status, error_shape, body]

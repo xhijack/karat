@@ -1,9 +1,8 @@
-# frappe.client baca untuk user_limited dan user_perm (token API): has_permission tanpa log (frappe.has_permission
-# throw=False), get_value/get_single_value "No permission for X" (frappe.throw), child tanpa parent 403, User
-# Permission user_perm membatasi get_list/get_value/get, get_doc_permissions if_owner.
-# Skenario tanpa login harness: token API hanya dipakai bila sesi belum login (auth.py:validate_api_key_secret
-# memanggil set_user hanya untuk login_manager.user Guest), jadi `as: Administrator` membuat langkah token berjalan
-# sebagai Administrator.
+# frappe.client reads for user_limited and user_perm (API token): has_permission without a log (frappe.has_permission
+# throw=False), get_value/get_single_value "No permission for X" (frappe.throw), child without a parent 403, the User
+# Permission of user_perm restricts get_list/get_value/get, get_doc_permissions if_owner. The scenario has no harness
+# login: an API token is only used when the session is not logged in yet (auth.py:validate_api_key_secret calls set_user
+# only when login_manager.user is Guest), so `as: Administrator` would make the token steps run as Administrator.
 name: read/client/as_users
 milestone: M2
 headers:
@@ -25,7 +24,7 @@ steps:
       query: { doctype: System Settings, field: country }
     expect_same: [status, body, raw]
 
-  - name: user_limited child tanpa parent
+  - name: user_limited child without parent
     request:
       method: GET
       path: /api/method/frappe.client.get_value
@@ -33,7 +32,7 @@ steps:
       query: { doctype: KT Child, fieldname: item }
     expect_same: [status, body, raw]
 
-  - name: user_limited child dengan parent
+  - name: user_limited child with parent
     request:
       method: GET
       path: /api/method/frappe.client.get_value
@@ -49,7 +48,7 @@ steps:
       query: { doctype: System Settings, docname: System Settings }
     expect_same: [status, raw]
 
-  - name: user_perm get_list dibatasi User Permission
+  - name: user_perm get_list limited by User Permission
     request:
       method: GET
       path: /api/method/frappe.client.get_list
@@ -57,7 +56,7 @@ steps:
       query: { doctype: KT Simple, fields: '["name","title"]', filters: '[["name","like","kt-simple-seed-%"]]', order_by: name asc }
     expect_same: [status, raw]
 
-  - name: user_perm get_value dokumen terlarang
+  - name: user_perm get_value forbidden document
     request:
       method: GET
       path: /api/method/frappe.client.get_value
@@ -65,7 +64,7 @@ steps:
       query: { doctype: KT Simple, fieldname: title, filters: kt-simple-seed-2 }
     expect_same: [status, raw]
 
-  - name: user_perm get dokumen terlarang
+  - name: user_perm get forbidden document
     request:
       method: GET
       path: /api/method/frappe.client.get
@@ -81,7 +80,7 @@ steps:
       query: { doctype: KT Simple, docname: kt-simple-seed-1 }
     expect_same: [status, raw]
 
-  - name: user_limited get_doc_permissions KT Owned bukan pemilik
+  - name: user_limited get_doc_permissions KT Owned not the owner
     request:
       method: GET
       path: /api/method/frappe.client.get_doc_permissions
@@ -89,7 +88,7 @@ steps:
       query: { doctype: KT Owned, docname: kto-perm-1 }
     expect_same: [status, raw]
 
-  - name: user_limited get_doc_permissions KT Owned milik sendiri
+  - name: user_limited get_doc_permissions own KT Owned
     request:
       method: GET
       path: /api/method/frappe.client.get_doc_permissions

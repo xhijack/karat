@@ -1,7 +1,8 @@
-# Operator nested set (database/query.py:get_nested_set_hierarchy_result dan cabang NESTED_SET_OPERATORS di
-# _build_criterion_for_simple_filter): query lft/rgt dijalankan saat query dibangun (juga get_count), DocType
-# referensi = options field Link atau DocType filter itu sendiri. KT Tree fixture v2 (12 node, lft/rgt ditulis
-# langsung), KT Types.tree_node (Link KT Tree), dan DocType tanpa kolom lft (KT Simple: 1054 dari MariaDB yang sama).
+# Nested set operators (database/query.py:get_nested_set_hierarchy_result and the NESTED_SET_OPERATORS branch in
+# _build_criterion_for_simple_filter): the lft/rgt query runs while the query is built (also for get_count), the
+# reference DocType = the options of the Link field or the filter's own DocType. KT Tree of fixture v2 (12 nodes,
+# lft/rgt written directly), KT Types.tree_node (Link KT Tree), and a DocType without an lft column (KT Simple: the same
+# 1054 from MariaDB).
 name: read/filter_shape/nested_set
 as: Administrator
 milestone: M2
@@ -11,7 +12,7 @@ headers:
   X-Requested-With: XMLHttpRequest
   X-Frappe-Doctype: KT%20Tree
 steps:
-  - name: descendants of dan ancestors of
+  - name: descendants of and ancestors of
     request:
       method: QUERY
       path: /api/method/frappe.desk.reportview.get_list
@@ -19,7 +20,7 @@ steps:
       form: { doctype: KT Tree, fields: [name, lft], or_filters: [[name, descendants of, tree-a], [name, ancestors of, tree-c-2]], order_by: lft asc }
     expect_same: [status, body, raw]
 
-  - name: not descendants of pada field Link
+  - name: not descendants of on a Link field
     request:
       method: QUERY
       path: /api/method/frappe.desk.reportview.get_list
@@ -27,7 +28,7 @@ steps:
       form: { doctype: KT Tree, fields: [name, parent_kt_tree], filters: [[parent_kt_tree, not descendants of, tree-root]], order_by: lft asc }
     expect_same: [status, body, raw]
 
-  - name: inclusive dan not ancestors of
+  - name: inclusive and not ancestors of
     request:
       method: QUERY
       path: /api/method/frappe.desk.reportview.get_list
@@ -35,7 +36,7 @@ steps:
       form: { doctype: KT Tree, fields: [name], filters: [[name, Descendants Of (Inclusive), tree-b], [name, not ancestors of, tree-b-1]], order_by: lft asc }
     expect_same: [status, body, raw]
 
-  - name: node tidak ada dan nama kosong
+  - name: node does not exist and empty name
     request:
       method: QUERY
       path: /api/method/frappe.desk.reportview.get_list
@@ -43,7 +44,7 @@ steps:
       form: { doctype: KT Tree, fields: [name], or_filters: [[name, descendants of, nope], [parent_kt_tree, descendants of, ""]], order_by: lft asc }
     expect_same: [status, body, raw]
 
-  - name: daun tanpa turunan dan not ancestors of akar
+  - name: leaf without descendants and not ancestors of the root
     request:
       method: QUERY
       path: /api/method/frappe.desk.reportview.get_list
@@ -51,7 +52,7 @@ steps:
       form: { doctype: KT Tree, fields: [name], filters: [[name, not descendants of, tree-a-1], [name, not ancestors of, tree-root]], order_by: lft asc }
     expect_same: [status, body, raw]
 
-  - name: field Link ke tree dari DocType lain
+  - name: Link field to a tree from another DocType
     request:
       method: QUERY
       path: /api/method/frappe.desk.reportview.get_list
@@ -67,7 +68,7 @@ steps:
       form: { doctype: KT Tree, filters: [[name, descendants of, tree-root]] }
     expect_same: [status, body, raw]
 
-  - name: DocType tanpa lft
+  - name: DocType without lft
     request:
       method: QUERY
       path: /api/method/frappe.desk.reportview.get_list

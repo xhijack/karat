@@ -1,11 +1,11 @@
-//! Activity Log autentikasi (FR-AUTH-1, M2-D17; docs/m2/auth.md 2.4): port
-//! `core/doctype/activity_log/feed.py:login_feed`, `logout_feed`, `activity_log.py:add_authentication_log`, dan
+//! Authentication Activity Log (FR-AUTH-1, M2-D17; docs/m2/auth.md 2.4): port of
+//! `core/doctype/activity_log/feed.py:login_feed`, `logout_feed`, `activity_log.py:add_authentication_log`, and
 //! `utils/__init__.py:get_fullname`.
 //!
-//! Insert dokumen Activity Log ada di `karat-doc` (yang bergantung pada crate ini), jadi lewat jembatan
-//! [`karat_http::AuthEvents`] yang dipasang `karat-cli` (M2-D7). Pemilik dokumen = `ctx.user` saat dipanggil;
-//! aturan commit milik pemanggil (`LoginManager.fail` commit sendiri, `delete_session` commit, login sukses ikut
-//! transaksi request).
+//! The insert of the Activity Log document lives in `karat-doc` (which depends on this crate), so it goes through the
+//! [`karat_http::AuthEvents`] bridge that `karat-cli` installs (M2-D7). The document owner is `ctx.user` at call time;
+//! the commit rules belong to the caller (`LoginManager.fail` commits by itself, `delete_session` commits, a successful
+//! login joins the request transaction).
 
 use karat_core::{Ctx, FrappeResult, GUEST, Value};
 use karat_http::AuthLog;
@@ -15,9 +15,9 @@ pub fn bold(text: &str) -> String {
     format!("<strong>{text}</strong>")
 }
 
-/// `" ".join(filter(None, [first_name, last_name])) or user` (`utils/__init__.py:get_fullname`): baris User
-/// yang tidak ada memberi `user` apa adanya. `user` kosong dipakai apa adanya (pemanggil di jalur auth selalu
-/// mengirim nama; upstream mengganti `None` dengan `frappe.session.user`).
+/// `" ".join(filter(None, [first_name, last_name])) or user` (`utils/__init__.py:get_fullname`): a missing User
+/// row gives `user` as is. An empty `user` is used as is (callers on the auth path always
+/// send a name; upstream replaces `None` with `frappe.session.user`).
 pub async fn get_fullname(ctx: &mut Ctx, user: &str) -> FrappeResult<String> {
     let rows = karat_db::sql(
         &mut ctx.db,
@@ -44,9 +44,9 @@ pub async fn get_fullname(ctx: &mut Ctx, user: &str) -> FrappeResult<String> {
     })
 }
 
-/// `activity_log.add_authentication_log(subject, user, operation, status)` lewat [`karat_http::AuthEvents`].
-/// Tanpa jembatan terpasang (uji yang tidak memakai `karat-cli`), tidak ada yang ditulis: komposisi `karat serve`
-/// selalu memasangnya (diuji di `karat-cli`).
+/// `activity_log.add_authentication_log(subject, user, operation, status)` through [`karat_http::AuthEvents`].
+/// Without an installed bridge (tests that do not use `karat-cli`) nothing is written: the composition of `karat serve`
+/// always installs it (tested in `karat-cli`).
 pub async fn add_authentication_log(
     ctx: &mut Ctx,
     subject: &str,
@@ -58,7 +58,7 @@ pub async fn add_authentication_log(
         tracing::warn!(
             subject,
             user,
-            "AuthEvents tidak terpasang, Activity Log tidak ditulis"
+            "AuthEvents is not installed, Activity Log is not written"
         );
         return Ok(());
     };
@@ -75,7 +75,7 @@ pub async fn add_authentication_log(
         .await
 }
 
-/// `feed.login_feed(login_manager)`: hook `on_session_creation`, kecuali Guest.
+/// `feed.login_feed(login_manager)`: the `on_session_creation` hook, except for Guest.
 pub async fn login_feed(ctx: &mut Ctx, user: &str) -> FrappeResult<()> {
     if user == GUEST {
         return Ok(());
@@ -84,10 +84,11 @@ pub async fn login_feed(ctx: &mut Ctx, user: &str) -> FrappeResult<()> {
     add_authentication_log(ctx, &subject, user, "Login", "Success").await
 }
 
-/// Prapemeriksaan D-4 [`login_feed`] tanpa efek samping (K-M5-75, aturan K-M5-70; review G4 G4B-2 b): pagar simpan
-/// Activity Log lewat [`karat_http::AuthEvents::precheck_authentication_log`], kecuali Guest. `login_feed` berjalan di
-/// `on_session_creation` sesudah commit `Session.start`, jadi pagar itu (Notification/Webhook/... atas Activity Log,
-/// User Type non-standar global; S-DOC-08) diperiksa sebelum commit supaya 501 tidak meninggalkan sesi yatim.
+/// D-4 precheck of [`login_feed`] without side effects (K-M5-75, rule K-M5-70; review G4 G4B-2 b): the save guard of
+/// Activity Log through [`karat_http::AuthEvents::precheck_authentication_log`], except for Guest. `login_feed` runs in
+/// `on_session_creation` after the `Session.start` commit, so that guard (Notification/Webhook/... on Activity Log,
+/// global non-standard User Type; S-DOC-08) is checked before the commit so that a 501 does not leave an orphan
+/// session.
 pub async fn login_feed_d4_precheck(ctx: &mut Ctx, user: &str) -> FrappeResult<()> {
     if user == GUEST {
         return Ok(());
@@ -98,7 +99,7 @@ pub async fn login_feed_d4_precheck(ctx: &mut Ctx, user: &str) -> FrappeResult<(
     }
 }
 
-/// `feed.logout_feed(user, reason)`: kecuali user kosong atau Guest.
+/// `feed.logout_feed(user, reason)`: except for an empty user or Guest.
 pub async fn logout_feed(ctx: &mut Ctx, user: Option<&str>, reason: &str) -> FrappeResult<()> {
     let Some(user) = user.filter(|u| !u.is_empty() && *u != GUEST) else {
         return Ok(());
@@ -112,7 +113,7 @@ pub fn logout_subject(full_name: &str, reason: &str) -> String {
     format!("{full_name} logged out: {}", bold(reason))
 }
 
-/// `LoginManager.fail`: `user` kosong menjadi `_("Unknown User")`.
+/// `LoginManager.fail`: an empty `user` becomes `_("Unknown User")`.
 pub fn failed_login_user(user: Option<&str>) -> &str {
     user.filter(|u| !u.is_empty()).unwrap_or("Unknown User")
 }

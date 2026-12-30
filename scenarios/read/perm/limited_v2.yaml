@@ -1,5 +1,5 @@
-# REST v1/v2 sebagai user_limited: v2 doctype meta (frappe.only_for("All")), list dan read seed, count Error Log
-# 403 (reportview.get_count), DocType tak dikenal 403 DocType (handle_does_not_exist_error), KT Owned if_owner.
+# REST v1/v2 as user_limited: v2 doctype meta (frappe.only_for("All")), list and read of the seeds, count of Error Log
+# 403 (reportview.get_count), unknown DocType 403 DocType (handle_does_not_exist_error), KT Owned if_owner.
 name: read/perm/limited_v2
 as: user_limited@example.com
 milestone: M2
@@ -38,13 +38,13 @@ steps:
       query: { fields: '["name", "owner"]', order_by: name asc }
     expect_same: [status, raw]
 
-  - name: v2 read KT Owned orang lain 403
+  - name: v2 read KT Owned of someone else 403
     request:
       method: GET
       path: /api/v2/document/KT Owned/kto-perm-1
     expect_same: [status, body]
 
-  - name: v1 list DocType tak dikenal 403 DocType
+  - name: v1 list unknown DocType 403 DocType
     request:
       method: GET
       path: /api/resource/Nope DT
@@ -56,7 +56,7 @@ steps:
       path: /api/resource/Error Log
     expect_same: [status, body]
 
-  - name: v1 read KT Owned sendiri
+  - name: v1 read own KT Owned
     request:
       method: GET
       path: /api/resource/KT Owned/kto-limited-2

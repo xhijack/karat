@@ -1,18 +1,20 @@
-//! Representasi antara query SELECT (padanan subset pypika yang dipakai `database/query.py:Engine`), docs/m2/query.md
-//! 7.1 (FR-DB-1, FR-DB-4).
+//! Intermediate representation of a SELECT query (the counterpart of the pypika subset that `database/query.py:Engine`
+//! uses), docs/m2/query.md 7.1 (FR-DB-1, FR-DB-4).
 //!
-//! Mesin query membangun [`Term`]/[`Criterion`]/[`Join`] lebih dulu, lalu dua hal diturunkan darinya:
+//! The query engine first builds [`Term`]/[`Criterion`]/[`Join`], then derives two things from it:
 //!
-//! - statement `sea-query` untuk eksekusi (D-6), dengan aturan namespace pypika
-//!   (`QueryBuilder.get_sql`): kolom ditulis `` `tabel`.`kolom` `` hanya bila query punya join atau merujuk tabel
-//!   di luar FROM/JOIN (`_foreign_table`); kolom tabel ber-alias selalu ber-namespace (`Field.get_sql`);
-//! - daftar rujukan kolom per klausa untuk allowlist kolom FR-DB-4 (`mysqldb::check_columns`, M2-D8).
+//! - the `sea-query` statement to run (D-6), with pypika's namespace rules
+//!   (`QueryBuilder.get_sql`): a column is written `` `table`.`column` `` only if the query has a join or refers to a
+//!   table outside FROM/JOIN (`_foreign_table`); a column of an aliased table always has a namespace (`Field.get_sql`);
+//! - the list of column references per clause for the FR-DB-4 column allowlist (`mysqldb::check_columns`, M2-D8).
 
+use super::flat;
+use karat_core::limits::QUERY_CRITERIA_DEPTH;
 use sea_query::{
     Alias, Asterisk, BinOper, Condition, Expr, ExprTrait, Func, LikeExpr, Query, SelectStatement,
 };
 
-/// Tabel di query: `tab<doctype>`, atau alias join link (`tab_<DT>_<n>`).
+/// Table in a query: `tab<doctype>`, or the alias of a link join (`tab_<DT>_<n>`).
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct TableRef {
     pub doctype: String,
@@ -36,7 +38,7 @@ impl TableRef {
         }
     }
 
-    /// Nama tabel di SQL (`Table.get_table_name`): alias atau `tab<doctype>`.
+    /// Table name in SQL (`Table.get_table_name`): the alias or `tab<doctype>`.
     pub fn sql_name(&self) -> String {
         self.alias
             .clone()
@@ -44,14 +46,14 @@ impl TableRef {
     }
 }
 
-/// Rujukan kolom. `table` None = `Field(nama)` tanpa tabel (alias field/fungsi di ORDER BY/GROUP BY).
+/// Column reference. `table` None = `Field(name)` without a table (field/function alias in ORDER BY/GROUP BY).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Column {
     pub table: Option<TableRef>,
     pub name: String,
 }
 
-/// Operator aritmetika (`pypika.enums.Arithmetic`).
+/// Arithmetic operator (`pypika.enums.Arithmetic`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ArithOp {
     Add,
@@ -95,15 +97,15 @@ impl ArithOp {
     }
 }
 
-/// Ekspresi (`pypika.terms.Term`).
+/// Expression (`pypika.terms.Term`).
 #[derive(Debug, Clone, PartialEq)]
 pub enum Term {
     Col(Column),
-    /// `*` atau `` `tabel`.* ``.
+    /// `*` or `` `table`.* ``.
     Star(Option<TableRef>),
-    /// Nilai bind.
+    /// Bind value.
     Val(sea_query::Value),
-    /// Fungsi SQL `NAME(arg, ...)` (nama dari `FUNCTION_MAPPING`, bukan masukan klien).
+    /// SQL function `NAME(arg, ...)` (the name comes from `FUNCTION_MAPPING`, not from client input).
     Func {
         name: &'static str,
         args: Vec<Term>,
@@ -113,15 +115,15 @@ pub enum Term {
         l: Box<Term>,
         r: Box<Term>,
     },
-    /// Literal SQL yang dibentuk mesin dari nilai bertipe, bukan teks klien (D-6): angka Python (`str(1.5)`,
-    /// `1e+20`), `true`/`false`, `null`, dan satuan `EXTRACT` yang sudah divalidasi `^\w+$`. pypika menulis
-    /// angka apa adanya (`ParameterizedValueWrapper` hanya mem-bind str), jadi tipe hasil MariaDB (DECIMAL untuk
-    /// `1.5`) sama dengan oracle.
+    /// SQL literal that the engine forms from a typed value, not client text (D-6): Python numbers (`str(1.5)`,
+    /// `1e+20`), `true`/`false`, `null`, and the `EXTRACT` unit already validated with `^\w+$`. pypika writes
+    /// numbers as they are (`ParameterizedValueWrapper` only binds str), so the MariaDB result type (DECIMAL for
+    /// `1.5`) is the same as in the oracle.
     Lit(String),
 }
 
 impl Term {
-    /// Kolom tabel `t`.
+    /// Column of table `t`.
     pub fn col(t: &TableRef, name: &str) -> Self {
         Term::Col(Column {
             table: Some(t.clone()),
@@ -129,7 +131,7 @@ impl Term {
         })
     }
 
-    /// `Field(name)` tanpa tabel.
+    /// `Field(name)` without a table.
     pub fn bare(name: &str) -> Self {
         Term::Col(Column {
             table: None,
@@ -141,7 +143,7 @@ impl Term {
         Term::Val(v.into())
     }
 
-    /// `getattr(side, "operator", None)`: operator aritmetika tingkat atas.
+    /// `getattr(side, "operator", None)`: the top-level arithmetic operator.
     pub fn arith_op(&self) -> Option<ArithOp> {
         match self {
             Term::Arith { op, .. } => Some(*op),
@@ -179,7 +181,7 @@ impl Term {
         }
     }
 
-    /// Rujukan kolom dalam urutan kemunculan (kiri ke kanan).
+    /// Column references in order of appearance (left to right).
     pub fn columns<'a>(&'a self, out: &mut Vec<&'a Column>) {
         match self {
             Term::Col(c) => out.push(c),
@@ -192,7 +194,16 @@ impl Term {
         }
     }
 
-    /// Tabel yang dirujuk (kolom dan `tabel.*`).
+    /// Functions or arithmetic nested more than `n` levels deep.
+    fn deeper_than(&self, n: usize) -> bool {
+        match self {
+            Term::Func { args, .. } => n == 0 || args.iter().any(|a| a.deeper_than(n - 1)),
+            Term::Arith { l, r, .. } => n == 0 || l.deeper_than(n - 1) || r.deeper_than(n - 1),
+            _ => false,
+        }
+    }
+
+    /// Referenced tables (columns and `table.*`).
     fn tables<'a>(&'a self, out: &mut Vec<&'a TableRef>) {
         match self {
             Term::Star(Some(t)) => out.push(t),
@@ -207,7 +218,7 @@ impl Term {
     }
 }
 
-/// Operator perbandingan.
+/// Comparison operator.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CmpOp {
     Eq,
@@ -218,7 +229,7 @@ pub enum CmpOp {
     Ge,
 }
 
-/// Kondisi (`pypika.terms.Criterion`).
+/// Condition (`pypika.terms.Criterion`).
 #[derive(Debug, Clone, PartialEq)]
 pub enum Criterion {
     Cmp {
@@ -251,27 +262,27 @@ pub enum Criterion {
     All(Vec<Criterion>),
     /// `Criterion.any(...)` / `a | b`.
     Any(Vec<Criterion>),
-    /// `term.isin(SELECT name FROM tab<doctype> WHERE cond)` (kondisi permission tabel ber-alias).
+    /// `term.isin(SELECT name FROM tab<doctype> WHERE cond)` (permission condition of an aliased table).
     InSelect {
         l: Term,
         doctype: String,
         cond: Box<Criterion>,
     },
-    /// Kondisi hook Rust tepercaya (D-6: teks statis + bind). Tidak diperiksa allowlist.
+    /// Trusted Rust hook condition (D-6: static text + binds). Not checked by the allowlist.
     Raw(Condition),
-    /// Ekspresi sebagai kondisi (`query.where(term)`): filter aritmetika `qty + 1` (`database/operator_map.py`
-    /// `OPERATOR_MAP["+"]` = `operator.add`), benar bila hasilnya bukan 0.
+    /// Expression as a condition (`query.where(term)`): the arithmetic filter `qty + 1` (`database/operator_map.py`
+    /// `OPERATOR_MAP["+"]` = `operator.add`), true if its result is not 0.
     Expr(Term),
-    /// `BasicCriterion(Matching.regex/ilike)` pypika (`operator_map.py:func_regex`, `ilike`): `REGEX`/`ILIKE`
-    /// tidak dikenal MariaDB, jadi query ditolak 1064 seperti oracle (teks pesan: DEV-23).
+    /// pypika's `BasicCriterion(Matching.regex/ilike)` (`operator_map.py:func_regex`, `ilike`): MariaDB does not know
+    /// `REGEX`/`ILIKE`, so the query is rejected with 1064 like the oracle (message text: DEV-23).
     Matching {
         l: Term,
         op: &'static str,
         r: Term,
     },
-    /// Nilai list/dict Python yang ditulis pypika apa adanya (`` `qty`=[1,2] ``, `` IN ([1,2],3) ``): SQL tidak
-    /// sah, MariaDB menolaknya 1064 (teks pesan: DEV-23). `template` hanya berisi tanda baca dan kata kunci statis
-    /// serta `?`; `?` pertama = `l`, sisanya `values` berurutan (D-6: tidak ada teks klien di SQL).
+    /// Python list/dict values that pypika writes as they are (`` `qty`=[1,2] ``, `` IN ([1,2],3) ``): invalid SQL,
+    /// which MariaDB rejects with 1064 (message text: DEV-23). `template` only holds static punctuation and keywords
+    /// and `?`; `?` in first position = `l`, the rest are `values` in order (D-6: no client text in the SQL).
     Malformed {
         l: Term,
         template: String,
@@ -284,7 +295,7 @@ impl Criterion {
         Criterion::Cmp { l, op, r }
     }
 
-    /// Rujukan kolom dalam urutan kemunculan (kiri ke kanan; [`Criterion::Raw`] dan isi subquery dilewati).
+    /// Column references in order of appearance (left to right; [`Criterion::Raw`] and subquery contents are skipped).
     pub fn columns<'a>(&'a self, out: &mut Vec<&'a Column>) {
         match self {
             Criterion::Cmp { l, r, .. } => {
@@ -320,7 +331,19 @@ impl Criterion {
         }
     }
 
-    fn tables<'a>(&'a self, out: &mut Vec<&'a TableRef>) {
+    /// Depth of the binary tree that the SQL writer builds: one condition is 1, each `AND`/`OR` connection adds one on
+    /// top of its deepest side (pypika's `Criterion.all`/`any` and sea-query's `From<Condition> for Expr` both
+    /// fold from the left).
+    pub(crate) fn depth(&self) -> usize {
+        match self {
+            Criterion::All(v) | Criterion::Any(v) => folded_depth(v),
+            Criterion::InSelect { cond, .. } => 1 + cond.depth(),
+            _ => 1,
+        }
+    }
+
+    /// Referenced tables, see [`Term::tables`].
+    pub(crate) fn tables<'a>(&'a self, out: &mut Vec<&'a TableRef>) {
         match self {
             Criterion::Cmp { l, r, .. } => {
                 l.tables(out);
@@ -356,16 +379,30 @@ impl Criterion {
     }
 }
 
-/// Jenis join.
+/// Depth of the left fold of `v` (see [`Criterion::depth`]).
+fn folded_depth(v: &[Criterion]) -> usize {
+    let mut depth = 0;
+    for c in v {
+        depth = join_depth(depth, c.depth());
+    }
+    depth
+}
+
+/// Depth after a condition of depth `next` is joined to a group of depth `acc` (0 = no condition yet).
+pub(crate) fn join_depth(acc: usize, next: usize) -> usize {
+    if acc == 0 { next } else { acc.max(next) + 1 }
+}
+
+/// Kind of join.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum JoinKind {
     /// `LEFT JOIN` (field child/link).
     Left,
-    /// `JOIN` (tabel parent untuk permission child, `add_permission_conditions`).
+    /// `JOIN` (the parent table for child permissions, `add_permission_conditions`).
     Inner,
 }
 
-/// Satu join (`query.left_join(table).on(...)`).
+/// One join (`query.left_join(table).on(...)`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Join {
     pub kind: JoinKind,
@@ -373,27 +410,27 @@ pub struct Join {
     pub on: Criterion,
 }
 
-/// Satu item SELECT.
+/// One SELECT item.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Selected {
     pub term: Term,
     pub alias: Option<String>,
 }
 
-/// Arah ORDER BY.
+/// ORDER BY direction.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Dir {
     Asc,
     Desc,
 }
 
-/// Query SELECT dalam bentuk AST.
+/// SELECT query as an AST.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Select {
     pub from: TableRef,
     pub select: Vec<Selected>,
     pub joins: Vec<Join>,
-    /// `WHERE` (di-AND).
+    /// `WHERE` (joined with AND).
     pub wheres: Vec<Criterion>,
     pub group_by: Vec<Term>,
     pub order_by: Vec<(Term, Dir)>,
@@ -417,25 +454,35 @@ impl Select {
         }
     }
 
+    /// Last depth guard (K-M6-36): the whole `WHERE` as one tree and the `ON` of each join, including conditions
+    /// that `apply_filters` does not form (permissions). `RecursionError` above [`QUERY_CRITERIA_DEPTH`].
+    pub(crate) fn check_depth(&self) -> super::QueryResult<()> {
+        let on = self.joins.iter().map(|j| j.on.depth()).max().unwrap_or(0);
+        if on.max(folded_depth(&self.wheres)) > QUERY_CRITERIA_DEPTH {
+            return Err(super::bounds::too_deep());
+        }
+        Ok(())
+    }
+
     /// `query.is_joined(table)`.
     pub fn is_joined(&self, table: &TableRef) -> bool {
         self.joins.iter().any(|j| &j.table == table)
     }
 
-    /// Tabel di FROM dan JOIN.
+    /// Tables in FROM and JOIN.
     pub fn known_tables(&self) -> Vec<&TableRef> {
         std::iter::once(&self.from)
             .chain(self.joins.iter().map(|j| &j.table))
             .collect()
     }
 
-    /// `with_namespace` pypika: ada join, atau ada rujukan ke tabel di luar FROM/JOIN.
+    /// pypika's `with_namespace`: there is a join, or a reference to a table outside FROM/JOIN.
     pub fn with_namespace(&self) -> bool {
         if !self.joins.is_empty() {
             return true;
         }
-        // `_foreign_table` hanya diset `QueryBuilder.where` (`_validate_table`); `select`, `groupby`, dan
-        // `orderby` tidak memeriksanya, jadi kolom tabel asing di sana ditulis tanpa namespace (diamati di oracle:
+        // `_foreign_table` is only set by `QueryBuilder.where` (`_validate_table`); `select`, `groupby`, and `orderby`
+        // do not check it, so a column of a foreign table there is written without a namespace (observed in the oracle:
         // `group_by="`tabUser`.`name`"` -> `GROUP BY `name``).
         let mut refs = Vec::new();
         for w in &self.wheres {
@@ -476,8 +523,8 @@ impl Select {
                 None => stmt.join(kind, table, on),
             };
         }
-        for w in &self.wheres {
-            stmt.cond_where(r.cond(w));
+        for c in r.wheres(&self.wheres) {
+            stmt.cond_where(c);
         }
         if !self.group_by.is_empty() {
             stmt.add_group_by(self.group_by.iter().map(|g| r.term(g)));
@@ -502,7 +549,7 @@ impl Select {
     }
 }
 
-/// Renderer AST ke `sea-query`.
+/// Renderer from the AST to `sea-query`.
 pub(crate) struct Render {
     /// `with_namespace`.
     pub ns: bool,
@@ -510,6 +557,9 @@ pub(crate) struct Render {
 
 impl Render {
     pub fn term(&self, t: &Term) -> Expr {
+        if t.deeper_than(flat::TREE_DEPTH) {
+            return self.flat_term(t);
+        }
         match t {
             Term::Col(c) => match &c.table {
                 Some(tbl) if self.ns || tbl.alias.is_some() => {
@@ -523,7 +573,7 @@ impl Render {
             Term::Lit(text) => Expr::cust(text.clone()),
             Term::Func { name, args } => {
                 if let ("EXTRACT", [Term::Lit(unit), field]) = (*name, args.as_slice()) {
-                    // `pypika.functions.Extract`: `EXTRACT(<satuan> FROM <field>)`; satuan sudah `^\w+$`.
+                    // `pypika.functions.Extract`: `EXTRACT(<unit> FROM <field>)`; the unit is already `^\w+$`.
                     return Expr::cust_with_expr(
                         format!("EXTRACT({unit} FROM ?)"),
                         self.term(field),
@@ -540,8 +590,8 @@ impl Render {
                 Expr::from(Func::cust(Alias::new(*name)).args(args))
             }
             Term::Arith { op, l, r } => {
-                // Kurung persis `pypika.terms.ArithmeticExpression.get_sql` (teks pypika yang dievaluasi
-                // MariaDB, termasuk presisi DECIMAL `a*b/c` tanpa kurung).
+                // Parentheses exactly as `pypika.terms.ArithmeticExpression.get_sql` (the pypika text that MariaDB
+                // evaluates, including the DECIMAL precision of `a*b/c` without parentheses).
                 let lp = op.left_needs_parens(l.arith_op());
                 let rp = op.right_needs_parens(r.arith_op());
                 let template = format!(
@@ -559,7 +609,25 @@ impl Render {
         Condition::all().add(e)
     }
 
+    /// Condition ready for `cond_where`/`ON`.
     pub fn cond(&self, c: &Criterion) -> Condition {
+        if c.depth() > flat::TREE_DEPTH {
+            Self::single(self.flat_cond(c))
+        } else {
+            self.tree_cond(c)
+        }
+    }
+
+    /// `WHERE` (joined with AND): attached in order through `cond_where`.
+    pub fn wheres(&self, wheres: &[Criterion]) -> Vec<Condition> {
+        if folded_depth(wheres) > flat::TREE_DEPTH {
+            vec![Self::single(self.flat_wheres(wheres))]
+        } else {
+            wheres.iter().map(|w| self.tree_cond(w)).collect()
+        }
+    }
+
+    pub(super) fn tree_cond(&self, c: &Criterion) -> Condition {
         match c {
             Criterion::Cmp { l, op, r } => {
                 let (l, r) = (self.term(l), self.term(r));
@@ -621,12 +689,12 @@ impl Render {
             }
             Criterion::All(v) => v
                 .iter()
-                .fold(Condition::all(), |acc, c| acc.add(self.cond(c))),
+                .fold(Condition::all(), |acc, c| acc.add(self.tree_cond(c))),
             Criterion::Any(v) => v
                 .iter()
-                .fold(Condition::any(), |acc, c| acc.add(self.cond(c))),
+                .fold(Condition::any(), |acc, c| acc.add(self.tree_cond(c))),
             Criterion::InSelect { l, doctype, cond } => {
-                // Subquery `SELECT name FROM tab<doctype> WHERE ...`: tabel tunggal, tanpa namespace.
+                // Subquery `SELECT name FROM tab<doctype> WHERE ...`: a single table, no namespace.
                 let inner = Render { ns: false };
                 let sub = Query::select()
                     .column(Alias::new("name"))
@@ -659,7 +727,7 @@ mod tests {
     use crate::qb;
 
     #[test]
-    fn namespace_hanya_bila_ada_join() {
+    fn namespace_only_with_join() {
         let main = TableRef::doctype("KT Simple");
         let mut q = Select::new("KT Simple");
         q.select.push(Selected {
@@ -691,9 +759,9 @@ mod tests {
         );
     }
 
-    /// `` `tabUser`.`name` `` di filter tanpa join: pypika menandai `_foreign_table`, semua kolom ber-namespace.
+    /// `` `tabUser`.`name` `` in a filter without a join: pypika marks `_foreign_table`, all columns get a namespace.
     #[test]
-    fn tabel_asing_memicu_namespace() {
+    fn foreign_table_triggers_namespace() {
         let main = TableRef::doctype("KT Simple");
         let mut q = Select::new("KT Simple");
         q.select.push(Selected {
@@ -710,7 +778,7 @@ mod tests {
     }
 
     #[test]
-    fn urutan_rujukan_kolom() {
+    fn column_reference_order() {
         let main = TableRef::doctype("KT Simple");
         let c = Criterion::All(vec![
             Term::col(&main, "a")

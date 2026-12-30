@@ -1,11 +1,11 @@
-//! Penamaan terhadap MariaDB nyata (FR-DOC-7, FR-DOC-8, FR-DOC-3 duplikat/unique; M3-D5, M3-D9): urutan
-//! statement transaksi sebelum `getseries`, 20 `getseries` paralel, autoincrement, UUID, Document Naming Rule,
-//! `format:` (counter `''`), `field:`, Prompt, amend, revert seri, DuplicateEntryError, UniqueValidationError,
-//! retry hash, data terlalu panjang, dan UPDATE baris child berfilter (DEV-25). Semua tulisan dokumen di-rollback;
-//! uji paralel memakai kunci seri unik dan menghapusnya. Sequence `autoincrement` tidak transaksional: uji hanya
-//! memeriksa selisih relatif.
+//! Naming against a real MariaDB (FR-DOC-7, FR-DOC-8, FR-DOC-3 duplicate/unique; M3-D5, M3-D9): the order of
+//! transaction statements before `getseries`, 20 parallel `getseries`, autoincrement, UUID, Document Naming Rule,
+//! `format:` (counter `''`), `field:`, Prompt, amend, series revert, DuplicateEntryError, UniqueValidationError, hash
+//! retry, data too long, and the filtered UPDATE of child rows (DEV-25). All document writes are rolled back; the
+//! parallel test uses a unique series key and deletes it. The `autoincrement` sequence is not transactional: the test
+//! only checks relative differences.
 //!
-//! Butuh DB pribadi berisi snapshot (`scripts/karat-env.sh`), bukan `karat_dev`:
+//! Needs a private DB that holds the snapshot (`scripts/karat-env.sh`), not `karat_dev`:
 //!
 //! ```text
 //! KARAT_DB=karat_m3s07 KARAT_SITES_DIR=var/sites-karat_m3s07 scripts/karat-env.sh
@@ -49,7 +49,7 @@ async fn ctx() -> Option<Ctx> {
 fn obj(v: Json) -> serde_json::Map<String, Json> {
     match v {
         Json::Object(m) => m,
-        _ => panic!("bukan objek"),
+        _ => panic!("not an object"),
     }
 }
 
@@ -87,7 +87,7 @@ async fn meta(ctx: &mut Ctx, doctype: &str) -> Arc<karat_core::DocMeta> {
     karat_meta::get_meta(ctx, doctype).await.unwrap()
 }
 
-/// SQL statement transaksi request (tanpa `Detached`) setelah `Begin` pertama.
+/// SQL statements of the request transaction (without `Detached`) after the first `Begin`.
 fn statements(events: &[TxEvent]) -> Vec<String> {
     events
         .iter()
@@ -101,10 +101,11 @@ fn statements(events: &[TxEvent]) -> Vec<String> {
 
 const GETSERIES_SQL: &str = "SELECT `current` FROM `tabSeries` WHERE `name`=? FOR UPDATE";
 
-/// Buat baris `tabSeries` `<key>` (`current` 0) di transaksi sendiri lalu commit. Uji yang berjalan serentak dengan
-/// kunci baru saling berebut gap lock `FOR UPDATE` lalu 1213 saat INSERT (naming.md 2.7, bahaya 2, sama dengan
-/// oracle); dengan baris yang sudah ada `getseries` hanya mengambil kunci baris. Statement pertama tetap `getseries`.
-async fn buat_kunci_seri(site: &Arc<karat_core::Site>, tag: &str) -> String {
+/// Create the `tabSeries` row `<key>` (`current` 0) in its own transaction and commit. Tests that run at the same time
+/// with a new key compete for the `FOR UPDATE` gap lock and then get 1213 at the INSERT (naming.md 2.7, hazard 2, same
+/// as the oracle); when the row already exists `getseries` only takes a row lock. The first statement is still
+/// `getseries`.
+async fn create_series_key(site: &Arc<karat_core::Site>, tag: &str) -> String {
     let key = format!("{}-", unique(tag));
     let mut setup = ctx_for(site.clone()).await;
     karat_db::execute(
@@ -118,7 +119,7 @@ async fn buat_kunci_seri(site: &Arc<karat_core::Site>, tag: &str) -> String {
     key
 }
 
-async fn hapus_kunci_seri(site: &Arc<karat_core::Site>, key: &str) {
+async fn delete_series_key(site: &Arc<karat_core::Site>, key: &str) {
     let mut setup = ctx_for(site.clone()).await;
     karat_db::execute(
         &mut setup.db,
@@ -130,12 +131,12 @@ async fn hapus_kunci_seri(site: &Arc<karat_core::Site>, key: &str) {
     setup.db.commit_and_chain().await.unwrap();
 }
 
-/// Rekam insert KT Series (seri `<key>.####`, sesi Administrator) di `ctx`; kembalikan statement transaksi sebelum
-/// `getseries`. `pemanasan` mengisi cache L1 lebih dulu (meta, hook, aturan DNR, default, setelan).
-async fn rekam_insert_seri(ctx: &mut Ctx, key: &str, pemanasan: bool) -> Vec<String> {
+/// Record an insert of KT Series (series `<key>.####`, Administrator session) in `ctx`; return the transaction
+/// statements before `getseries`. `warm_up` fills the L1 cache first (meta, hooks, DNR rules, defaults, settings).
+async fn record_series_insert(ctx: &mut Ctx, key: &str, warm_up: bool) -> Vec<String> {
     let payload = json!({"doctype": "KT Series", "naming_series": format!("{key}.####"),
                          "title": "e2e-naming-db-first"});
-    if pemanasan {
+    if warm_up {
         insert(ctx, payload.clone()).await.unwrap();
         ctx.db.rollback_and_chain().await.unwrap();
     }
@@ -148,35 +149,36 @@ async fn rekam_insert_seri(ctx: &mut Ctx, key: &str, pemanasan: bool) -> Vec<Str
     let pos = sqls
         .iter()
         .position(|s| s == GETSERIES_SQL)
-        .unwrap_or_else(|| panic!("getseries tidak terekam: {sqls:#?}"));
+        .unwrap_or_else(|| panic!("getseries was not recorded: {sqls:#?}"));
     sqls[..pos].to_vec()
 }
 
-/// Gerbang M3-D5: statement pertama transaksi insert KT Series oleh Administrator bersesi adalah
-/// `SELECT current ... FOR UPDATE` (`getseries`). Hooks, `GUARD_SQL` (S6), default dokumen baru
-/// (`defaults::get_defaults_for`, S9 sejak 85ec471), aturan Document Naming Rule (S7), dan meta dibaca lewat cache
-/// ber-epoch atau koneksi lepas, tidak di transaksi. Bila gagal, semua statement sebelum `getseries` dicetak.
+/// Gate M3-D5: the first statement of the insert transaction of KT Series by an Administrator with a session is
+/// `SELECT current ... FOR UPDATE` (`getseries`). Hooks, `GUARD_SQL` (S6), defaults of a new document
+/// (`defaults::get_defaults_for`, S9 since 85ec471), Document Naming Rule rules (S7), and meta are read through a cache
+/// with epochs or a detached connection, not in the transaction. On failure, all statements before `getseries` are
+/// printed.
 #[tokio::test]
-async fn statement_pertama_getseries() {
+async fn first_statement_is_getseries() {
     let Some(site) = site().await else {
-        eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+        eprintln!("KARAT_TEST_SITES is not set, skipped");
         return;
     };
-    let key = buat_kunci_seri(&site, "FS").await;
+    let key = create_series_key(&site, "FS").await;
     let mut ctx = ctx_for(site.clone()).await;
-    let before = rekam_insert_seri(&mut ctx, &key, true).await;
-    hapus_kunci_seri(&site, &key).await;
+    let before = record_series_insert(&mut ctx, &key, true).await;
+    delete_series_key(&site, &key).await;
     assert!(
         before.is_empty(),
-        "bacaan transaksi sebelum penamaan: {before:#?}"
+        "transaction reads before naming: {before:#?}"
     );
 }
 
-/// Site baru dengan cache memori kosong dan epoch sendiri (pool dan config sama): setiap bacaan konfigurasi adalah
-/// miss. Kembalikan statement transaksi sebelum `getseries` pada insert pertama site itu.
-async fn rekam_insert_seri_dingin(warm_meta: bool) -> Option<Vec<String>> {
+/// A new site with an empty memory cache and its own epochs (same pool and config): every configuration read is a
+/// miss. Return the transaction statements before `getseries` for the first insert of that site.
+async fn record_series_insert_cold(warm_meta: bool) -> Option<Vec<String>> {
     let warm = site().await?;
-    let key = buat_kunci_seri(&warm, "FC").await;
+    let key = create_series_key(&warm, "FC").await;
     let cold = Arc::new(karat_core::Site::with_memory_cache(
         warm.name.clone(),
         warm.config.clone(),
@@ -187,55 +189,57 @@ async fn rekam_insert_seri_dingin(warm_meta: bool) -> Option<Vec<String>> {
         meta(&mut ctx, "KT Series").await;
         ctx.db.rollback_and_chain().await.unwrap();
     }
-    let before = rekam_insert_seri(&mut ctx, &key, false).await;
-    hapus_kunci_seri(&warm, &key).await;
+    let before = record_series_insert(&mut ctx, &key, false).await;
+    delete_series_key(&warm, &key).await;
     Some(before)
 }
 
-/// Cache dingin kecuali meta: hooks/`installed_apps` (`naming_series_variables`, guard), `GUARD_SQL`, default dokumen
-/// baru, aturan Document Naming Rule, dan setelan yang miss wajib dibaca lewat koneksi lepas (`TxEvent::Detached`),
-/// bukan transaksi request (M3-D5), sehingga statement pertama transaksi tetap `getseries`.
+/// Cold cache except meta: hooks/`installed_apps` (`naming_series_variables`, guard), `GUARD_SQL`, defaults of a new
+/// document, Document Naming Rule rules, and settings that miss must be read through a detached connection
+/// (`TxEvent::Detached`), not the request transaction (M3-D5), so that the first statement of the transaction is still
+/// `getseries`.
 #[tokio::test]
-async fn statement_pertama_getseries_cache_dingin() {
-    let Some(before) = rekam_insert_seri_dingin(true).await else {
-        eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+async fn first_statement_is_getseries_cold_cache() {
+    let Some(before) = record_series_insert_cold(true).await else {
+        eprintln!("KARAT_TEST_SITES is not set, skipped");
         return;
     };
     assert!(
         before.is_empty(),
-        "bacaan transaksi sebelum penamaan (cache dingin): {before:#?}"
+        "transaction reads before naming (cold cache): {before:#?}"
     );
 }
 
-/// Cache dingin penuh, termasuk meta. Gagal secara sengaja: miss `karat_meta::get_meta` membaca 14 statement
-/// (tabDocType, tabDocField, tabDocPerm, tabCustom Field, Property Setter, information_schema, ...) lewat transaksi
-/// request (`crates/karat-meta/src/loader.rs`, `schema.rs`). Penutupan M3 (K19, catatan M3-D5 di
-/// `docs/m3/decisions.md`) menerimanya: upstream `model/meta.py:Meta.__init__` dengan Redis kosong juga membaca lewat
-/// `frappe.db` request, dan rekamannya tidak memuat tabel yang tidak dibaca upstream. Uji ini dipertahankan sebagai
-/// pengukur bila loader meta kelak pindah ke koneksi lepas; jalankan dengan `--ignored` untuk melihat daftarnya.
+/// Fully cold cache, including meta. Fails on purpose: a miss of `karat_meta::get_meta` reads 14 statements
+/// (tabDocType, tabDocField, tabDocPerm, tabCustom Field, Property Setter, information_schema, ...) through the request
+/// transaction (`crates/karat-meta/src/loader.rs`, `schema.rs`). The closing of M3 (K19, the M3-D5 note in
+/// `docs/m3/decisions.md`) accepts this: upstream `model/meta.py:Meta.__init__` with an empty Redis also reads through
+/// the request's `frappe.db`, and the recording contains no table that upstream does not read. This test is kept as a
+/// gauge for when the meta loader later moves to a detached connection; run it with `--ignored` to see the list.
 #[tokio::test]
-#[ignore = "M3-D5 catatan K19: bacaan meta dingin lewat transaksi request setara upstream (frappe.get_meta)"]
-async fn statement_pertama_getseries_meta_dingin() {
-    let Some(before) = rekam_insert_seri_dingin(false).await else {
-        eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+#[ignore = "M3-D5 note K19: cold meta reads through the request transaction match upstream (frappe.get_meta)"]
+async fn first_statement_is_getseries_cold_meta() {
+    let Some(before) = record_series_insert_cold(false).await else {
+        eprintln!("KARAT_TEST_SITES is not set, skipped");
         return;
     };
     assert!(
         before.is_empty(),
-        "bacaan transaksi sebelum penamaan (meta dingin): {before:#?}"
+        "transaction reads before naming (cold meta): {before:#?}"
     );
 }
 
-/// 20 task paralel, masing-masing transaksi sendiri: `getseries` lalu commit. Kunci baris `FOR UPDATE` membuat
-/// nomor unik dan berurutan; `current` akhir = awal + 20.
+/// 20 parallel tasks, each with its own transaction: `getseries` then commit. The `FOR UPDATE` row lock makes the
+/// numbers unique and consecutive; the final `current` = start + 20.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn getseries_paralel_20() {
+async fn getseries_parallel_20() {
     let Some(site) = site().await else {
-        eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+        eprintln!("KARAT_TEST_SITES is not set, skipped");
         return;
     };
-    // Baris kunci dibuat lebih dulu: INSERT serentak pada kunci baru berebut gap lock (1213), sama dengan oracle.
-    let key = buat_kunci_seri(&site, "PAR").await;
+    // The key row is created first: concurrent INSERTs on a new key compete for the gap lock (1213), same as the
+    // oracle.
+    let key = create_series_key(&site, "PAR").await;
     let mut setup = ctx_for(site.clone()).await;
 
     let mut tasks = Vec::new();
@@ -258,14 +262,14 @@ async fn getseries_paralel_20() {
     assert_eq!(names, expected);
     assert_eq!(current(&mut setup, &key).await, Some(20));
     setup.db.rollback_and_chain().await.unwrap();
-    hapus_kunci_seri(&site, &key).await;
+    delete_series_key(&site, &key).await;
 }
 
-/// `getseries` kunci baru: INSERT `current=1`; kunci lama: UPDATE +1; rollback memulihkan counter.
+/// `getseries` with a new key: INSERT `current=1`; with an old key: UPDATE +1; a rollback restores the counter.
 #[tokio::test]
-async fn seri_baru_lama_dan_rollback() {
+async fn new_and_existing_series_and_rollback() {
     let Some(mut ctx) = ctx().await else {
-        eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+        eprintln!("KARAT_TEST_SITES is not set, skipped");
         return;
     };
     let key = format!("{}-", unique("SR"));
@@ -274,7 +278,7 @@ async fn seri_baru_lama_dan_rollback() {
     ctx.db.rollback_and_chain().await.unwrap();
     assert_eq!(current(&mut ctx, &key).await, None);
 
-    // KT Series lewat lifecycle: naming_series klien + `.#####`? Tidak: seri sudah memuat `#`.
+    // KT Series through the lifecycle: the client's naming_series + `.#####`? No: the series already contains `#`.
     let st = insert(
         &mut ctx,
         json!({"doctype": "KT Series", "naming_series": format!("{key}.####"), "title": "e2e-naming-db"}),
@@ -284,7 +288,7 @@ async fn seri_baru_lama_dan_rollback() {
     assert_eq!(st.doc.name(), Some(format!("{key}0001").as_str()));
     ctx.db.rollback_and_chain().await.unwrap();
 
-    // Seri tanpa `#`: `naming_series + ".#####"`.
+    // A series without `#`: `naming_series + ".#####"`.
     let st = insert(
         &mut ctx,
         json!({"doctype": "KT Series", "naming_series": key.clone(), "title": "e2e-naming-db"}),
@@ -294,7 +298,7 @@ async fn seri_baru_lama_dan_rollback() {
     assert_eq!(st.doc.name(), Some(format!("{key}00001").as_str()));
     ctx.db.rollback_and_chain().await.unwrap();
 
-    // Seri bukan str: TypeError dari `doc.naming_series + ".#####"`.
+    // A series that is not a str: TypeError from `doc.naming_series + ".#####"`.
     let err = insert(
         &mut ctx,
         json!({"doctype": "KT Series", "naming_series": 5, "title": "e2e-naming-db"}),
@@ -309,11 +313,11 @@ async fn seri_baru_lama_dan_rollback() {
     ctx.db.rollback_and_chain().await.unwrap();
 }
 
-/// `revert_series_if_last`: hanya nomor terakhir yang memundurkan counter.
+/// `revert_series_if_last`: only the last number moves the counter back.
 #[tokio::test]
-async fn revert_seri_terakhir() {
+async fn revert_last_series() {
     let Some(mut ctx) = ctx().await else {
-        eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+        eprintln!("KARAT_TEST_SITES is not set, skipped");
         return;
     };
     let prefix = format!("{}-", unique("RV"));
@@ -336,11 +340,11 @@ async fn revert_seri_terakhir() {
     ctx.db.rollback_and_chain().await.unwrap();
 }
 
-/// KT AutoInc: `nextval` tanpa `validate_name`, nama int; nama int eksplisit memajukan sequence (`SETVAL`).
+/// KT AutoInc: `nextval` without `validate_name`, int name; an explicit int name advances the sequence (`SETVAL`).
 #[tokio::test]
-async fn autoincrement_relatif() {
+async fn autoincrement_relative() {
     let Some(mut ctx) = ctx().await else {
-        eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+        eprintln!("KARAT_TEST_SITES is not set, skipped");
         return;
     };
     let m = meta(&mut ctx, "KT AutoInc").await;
@@ -348,12 +352,12 @@ async fn autoincrement_relatif() {
     a.set("name", Value::from("diabaikan"));
     naming::set_new_name(&mut ctx, &mut a, &m).await.unwrap();
     let Some(Value::Int(first)) = a.get("name").cloned() else {
-        panic!("nama bukan int: {:?}", a.get("name"));
+        panic!("name is not an int: {:?}", a.get("name"));
     };
     let mut b = Document::new("KT AutoInc");
     naming::set_new_name(&mut ctx, &mut b, &m).await.unwrap();
     assert_eq!(b.get("name"), Some(&Value::Int(first + 1)));
-    // `validate_name(int)` pada DocType autoincrement: SETVAL(n, used) -> nextval berikutnya n + 1.
+    // `validate_name(int)` on an autoincrement DocType: SETVAL(n, used) -> the next nextval is n + 1.
     let target = first + 10;
     let v = naming::validate_name_value(&mut ctx, &m, &Value::Int(target))
         .await
@@ -362,7 +366,7 @@ async fn autoincrement_relatif() {
     let mut c = Document::new("KT AutoInc");
     naming::set_new_name(&mut ctx, &mut c, &m).await.unwrap();
     assert_eq!(c.get("name"), Some(&Value::Int(target + 1)));
-    // DocType varchar: nama int ditolak.
+    // A varchar DocType: an int name is rejected.
     let simple = meta(&mut ctx, "KT Simple").await;
     let err = naming::validate_name_value(&mut ctx, &simple, &Value::Int(5))
         .await
@@ -371,11 +375,11 @@ async fn autoincrement_relatif() {
     ctx.db.rollback_and_chain().await.unwrap();
 }
 
-/// KT UUID: tanpa nama -> uuid7; nama tidak valid -> InvalidUUIDValue 417; nama valid disimpan apa adanya.
+/// KT UUID: without a name -> uuid7; an invalid name -> InvalidUUIDValue 417; a valid name is stored as is.
 #[tokio::test]
-async fn uuid_nama() {
+async fn uuid_name() {
     let Some(mut ctx) = ctx().await else {
-        eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+        eprintln!("KARAT_TEST_SITES is not set, skipped");
         return;
     };
     let m = meta(&mut ctx, "KT UUID").await;
@@ -410,12 +414,12 @@ async fn uuid_nama() {
     ctx.db.rollback_and_chain().await.unwrap();
 }
 
-/// Document Naming Rule `kt-rule-naming` (KT Rule, `category = Rule`, `KTR-` 4 digit): counter `FOR UPDATE` +1 di
-/// transaksi; kondisi tidak cocok -> hash; rollback memulihkan counter.
+/// Document Naming Rule `kt-rule-naming` (KT Rule, `category = Rule`, `KTR-` 4 digits): the counter is `FOR UPDATE` +1
+/// in the transaction; the condition does not match -> hash; a rollback restores the counter.
 #[tokio::test]
 async fn document_naming_rule() {
     let Some(mut ctx) = ctx().await else {
-        eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+        eprintln!("KARAT_TEST_SITES is not set, skipped");
         return;
     };
     let counter = |rows: Vec<indexmap::IndexMap<String, Value>>| {
@@ -453,12 +457,12 @@ async fn document_naming_rule() {
     ctx.db.rollback_and_chain().await.unwrap();
 }
 
-/// `format:`: KT Format `KTF-{YYYY}-{category}-{code}` tanpa counter; KT Parent `KTP-{#####}` memakai counter kunci
-/// `''` (bug upstream ditiru).
+/// `format:`: KT Format `KTF-{YYYY}-{category}-{code}` without a counter; KT Parent `KTP-{#####}` uses the counter key
+/// `''` (upstream bug replicated).
 #[tokio::test]
-async fn format_dan_counter_kosong() {
+async fn format_and_empty_counter() {
     let Some(mut ctx) = ctx().await else {
-        eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+        eprintln!("KARAT_TEST_SITES is not set, skipped");
         return;
     };
     let m = meta(&mut ctx, "KT Format").await;
@@ -484,12 +488,12 @@ async fn format_dan_counter_kosong() {
     ctx.db.rollback_and_chain().await.unwrap();
 }
 
-/// `field:node_name` (strip; kosong -> "{label} is required"), Prompt (`__newname`/nama; kosong -> "Please set the
+/// `field:node_name` (strip; empty -> "{label} is required"), Prompt (`__newname`/name; empty -> "Please set the
 /// document name"), amend (`amended_from + "-1"`).
 #[tokio::test]
 async fn field_prompt_amend() {
     let Some(mut ctx) = ctx().await else {
-        eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+        eprintln!("KARAT_TEST_SITES is not set, skipped");
         return;
     };
     let tree = meta(&mut ctx, "KT Tree").await;
@@ -526,12 +530,12 @@ async fn field_prompt_amend() {
     ctx.db.rollback_and_chain().await.unwrap();
 }
 
-/// M3-D9: PK ganda non-hash -> DuplicateEntryError 409 (msgprint "Duplicate Name" tanpa raise); unique lain ->
-/// UniqueValidationError 417 "Title must be unique"; PK ganda autoname hash -> nama baru.
+/// M3-D9: duplicate PK, non-hash -> DuplicateEntryError 409 (msgprint "Duplicate Name" without raise); another unique
+/// -> UniqueValidationError 417 "Title must be unique"; duplicate PK with hash autoname -> a new name.
 #[tokio::test]
-async fn duplikat_unique_dan_retry_hash() {
+async fn duplicate_unique_and_hash_retry() {
     let Some(mut ctx) = ctx().await else {
-        eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+        eprintln!("KARAT_TEST_SITES is not set, skipped");
         return;
     };
     let err = insert(
@@ -577,7 +581,7 @@ async fn duplikat_unique_dan_retry_hash() {
     ctx.db.rollback_and_chain().await.unwrap();
     ctx.clear_messages();
 
-    // Retry hash: KT Simple (autoname hash) dengan nama seed -> nama baru.
+    // Hash retry: KT Simple (hash autoname) with the name of a seed -> a new name.
     let m = meta(&mut ctx, "KT Simple").await;
     let mut doc = Document::new("KT Simple");
     doc.set("name", Value::from("kt-simple-seed-1"));
@@ -594,11 +598,11 @@ async fn duplikat_unique_dan_retry_hash() {
     ctx.db.rollback_and_chain().await.unwrap();
 }
 
-/// M3-D9: data terlalu panjang. Insert -> `MySQLdb.DataError` 1406 (500); update -> "Value Too Long" 417.
+/// M3-D9: data too long. Insert -> `MySQLdb.DataError` 1406 (500); update -> "Value Too Long" 417.
 #[tokio::test]
-async fn data_terlalu_panjang() {
+async fn data_too_long() {
     let Some(mut ctx) = ctx().await else {
-        eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+        eprintln!("KARAT_TEST_SITES is not set, skipped");
         return;
     };
     let m = meta(&mut ctx, "KT Types").await;
@@ -642,8 +646,8 @@ async fn data_terlalu_panjang() {
     ctx.db.rollback_and_chain().await.unwrap();
 }
 
-/// `item` baris KT Child `t6c7ijk9kk` (seed, induk KTP-00001) di transaksi `ctx`.
-async fn item_baris_child(ctx: &mut Ctx) -> Option<Value> {
+/// `item` of the KT Child row `t6c7ijk9kk` (seed, parent KTP-00001) in the transaction of `ctx`.
+async fn child_row_item(ctx: &mut Ctx) -> Option<Value> {
     karat_db::sql(
         &mut ctx.db,
         "SELECT `item` FROM `tabKT Child` WHERE `name` = 't6c7ijk9kk'",
@@ -656,12 +660,12 @@ async fn item_baris_child(ctx: &mut Ctx) -> Option<Value> {
     .cloned()
 }
 
-/// `db::db_update_filtered` (UPDATE baris child DEV-25): filter induk yang tidak cocok tidak mengubah baris dan
-/// bukan error; filter cocok menulis; 1406 pada baris yang cocok menjadi "Value Too Long" 417 seperti `db_update`.
+/// `db::db_update_filtered` (UPDATE of child rows, DEV-25): a parent filter that does not match changes no row and is
+/// not an error; a filter that matches writes; 1406 on a matching row becomes "Value Too Long" 417 as in `db_update`.
 #[tokio::test]
-async fn update_baris_child_berfilter() {
+async fn filtered_child_row_update() {
     let Some(mut ctx) = ctx().await else {
-        eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+        eprintln!("KARAT_TEST_SITES is not set, skipped");
         return;
     };
     let m = meta(&mut ctx, "KT Child").await;
@@ -674,7 +678,7 @@ async fn update_baris_child_berfilter() {
         .find(|r| r.name() == Some("t6c7ijk9kk"))
         .cloned()
         .unwrap();
-    let before = item_baris_child(&mut ctx).await;
+    let before = child_row_item(&mut ctx).await;
     let filters = |p: &str| {
         [
             ("parent", Value::from(p)),
@@ -686,12 +690,12 @@ async fn update_baris_child_berfilter() {
     karat_doc::db::db_update_filtered(&mut ctx, &row, &m, &filters("KTP-00002"))
         .await
         .unwrap();
-    assert_eq!(item_baris_child(&mut ctx).await, before);
+    assert_eq!(child_row_item(&mut ctx).await, before);
     karat_doc::db::db_update_filtered(&mut ctx, &row, &m, &filters("KTP-00001"))
         .await
         .unwrap();
     assert_eq!(
-        item_baris_child(&mut ctx).await,
+        child_row_item(&mut ctx).await,
         Some(Value::from("e2e-naming-db-filter"))
     );
     row.set("item", Value::from("x".repeat(200).as_str()));
@@ -707,6 +711,6 @@ async fn update_baris_child_berfilter() {
         err.message
     );
     ctx.db.rollback_and_chain().await.unwrap();
-    assert_eq!(item_baris_child(&mut ctx).await, before);
+    assert_eq!(child_row_item(&mut ctx).await, before);
     ctx.db.rollback_and_chain().await.unwrap();
 }

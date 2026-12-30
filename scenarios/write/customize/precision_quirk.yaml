@@ -1,9 +1,10 @@
-# Presisi dan panjang lewat Customize Form (plan.md 3.2 S16, ditiru): `allow_property_change` `precision` > 6 dan
-# naik -> `update_db`, tetapi `get_definition` (`database/schema.py`) memberi decimal(21,9) untuk semua presisi > 6,
-# jadi tidak ada DDL (presisi tanpa DDL); presisi 10 -> `validate_decimal_length` (`core/doctype/doctype/doctype.py`);
-# `length` naik (MODIFY varchar(200)) lalu turun: `self.check_length_for_fieldtypes.append(...)` pada `CustomizeForm`
-# yang tidak punya atribut itu -> AttributeError 500 (bug upstream, ditiru); Custom Field Float presisi 3 lalu 9
-# (`update_in_custom_field`). Nilai Currency `kt5-cust-1` (10.125) dibaca ulang dengan presisi baru.
+# Precision and length through Customize Form (plan.md 3.2 S16, replicated): `allow_property_change` `precision` > 6 and
+# increasing -> `update_db`, but `get_definition` (`database/schema.py`) gives decimal(21,9) for every precision > 6, so
+# there is no DDL (precision without DDL); precision 10 -> `validate_decimal_length`
+# (`core/doctype/doctype/doctype.py`); `length` up (MODIFY varchar(200)) then down:
+# `self.check_length_for_fieldtypes.append(...)` on a `CustomizeForm` that does not have that attribute ->
+# AttributeError 500 (upstream bug, replicated); Float Custom Field precision 3 then 9 (`update_in_custom_field`). The
+# Currency value of `kt5-cust-1` (10.125) is read again with the new precision.
 name: write/customize/precision_quirk
 as: Administrator
 milestone: M5
@@ -11,7 +12,7 @@ isolation: reset
 ddl: true
 db_diff: auto
 steps:
-  - name: presisi rate 5 (Property Setter tanpa DDL)
+  - name: rate precision 5 (Property Setter without DDL)
     request:
       method: POST
       path: /api/method/run_doc_method
@@ -37,13 +38,13 @@ steps:
     db_check:
       - { table: tabProperty Setter, where: "doc_type = 'KT Customize'" }
 
-  - name: getdoc kt5-cust-1 presisi 5
+  - name: getdoc kt5-cust-1 precision 5
     request:
       method: GET
       path: "/api/method/frappe.desk.form.load.getdoc?doctype=KT%20Customize&name=kt5-cust-1"
     expect_same: [status, body]
 
-  - name: presisi rate 8 (update_db tanpa beda kolom)
+  - name: rate precision 8 (update_db without a column difference)
     request:
       method: POST
       path: /api/method/run_doc_method
@@ -69,7 +70,7 @@ steps:
     db_check:
       - { table: tabProperty Setter, where: "doc_type = 'KT Customize'" }
 
-  - name: presisi rate 10 ditolak
+  - name: rate precision 10 rejected
     request:
       method: POST
       path: /api/method/run_doc_method
@@ -121,7 +122,7 @@ steps:
     db_check:
       - { table: tabProperty Setter, where: "doc_type = 'KT Customize'" }
 
-  - name: length code turun ke 150 (AttributeError upstream)
+  - name: length of code goes down to 150 (upstream AttributeError)
     request:
       method: POST
       path: /api/method/run_doc_method
@@ -147,7 +148,7 @@ steps:
     db_check:
       - { table: tabProperty Setter, where: "doc_type = 'KT Customize'" }
 
-  - name: Custom Field Float presisi 3
+  - name: Custom Field Float precision 3
     request:
       method: POST
       path: /api/method/run_doc_method
@@ -174,7 +175,7 @@ steps:
     db_check:
       - { table: tabCustom Field, where: "dt = 'KT Customize'" }
 
-  - name: Custom Field Float presisi 9
+  - name: Custom Field Float precision 9
     request:
       method: POST
       path: /api/method/run_doc_method
@@ -201,7 +202,7 @@ steps:
     db_check:
       - { table: tabCustom Field, where: "dt = 'KT Customize'" }
 
-  - name: getdoctype KT Customize sesudah presisi
+  - name: getdoctype KT Customize after the precision changes
     request:
       method: GET
       path: "/api/method/frappe.desk.form.load.getdoctype?doctype=KT%20Customize"

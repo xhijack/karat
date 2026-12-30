@@ -1,13 +1,13 @@
-# Assignment yang memicu DocShare (FR-DESK-7, M5 S14; frappe/desk/form/assign_to.py _add 121-135: assignee tanpa
-# read -> frappe.share.add_docshare(doc.doctype, str(doc.name), assign_to) lalu msgprint "Shared with the following
-# Users with Read access"; share.py add_docshare 60-101 -> check_share_permission 244-278; notification_log.py
-# make_notification_logs -> _get_user_ids mencocokkan `email IN users`; timeline.md 7.2, T-3, T-12). KT Owned
-# (`if_owner` untuk KT User, KT User tanpa hak share): Administrator meng-assign user_limited ke dokumen miliknya
-# (DocShare read untuk user_limited, Comment Shared dan Assigned, Notification Log Assignment, tanpa Notification Log
-# Share karena notify=0); user_limited meng-assign user_perm ke dokumen miliknya sendiri (user_perm tidak bisa membaca,
-# add_docshare oleh user tanpa hak share: 403 PermissionError, ToDo ikut di-rollback); user_limited meng-assign
-# Administrator (tanpa Notification Log: name "Administrator" bukan email, T-12). Dokumen e2e- bernama hash dihapus di
-# akhir (ToDo, DocShare, Comment, Notification Log ikut terhapus lewat delete_dynamic_links, settle).
+# An assignment that triggers a DocShare (FR-DESK-7, M5 S14; frappe/desk/form/assign_to.py _add 121-135: assignee
+# without read -> frappe.share.add_docshare(doc.doctype, str(doc.name), assign_to) then msgprint "Shared with the
+# following Users with Read access"; share.py add_docshare 60-101 -> check_share_permission 244-278; notification_log.py
+# make_notification_logs -> _get_user_ids matches `email IN users`; timeline.md 7.2, T-3, T-12). KT Owned (`if_owner`
+# for KT User, KT User without share right): Administrator assigns user_limited to their own document (DocShare read for
+# user_limited, Comment Shared and Assigned, Notification Log Assignment, without a Notification Log Share because
+# notify=0); user_limited assigns user_perm to their own document (user_perm cannot read, add_docshare by a user without
+# share right: 403 PermissionError, the ToDo is rolled back too); user_limited assigns Administrator (without a
+# Notification Log: the name "Administrator" is not an email, T-12). The e2e- documents with hash names are deleted at
+# the end (ToDo, DocShare, Comment, Notification Log are deleted too through delete_dynamic_links, settle).
 name: write/timeline/assign_share
 as: Administrator
 milestone: M5
@@ -16,7 +16,7 @@ headers:
 vars:
   title: "e2e-${uniq}-assign-share"
 steps:
-  - name: dokumen KT Owned milik Administrator
+  - name: KT Owned document owned by Administrator
     request:
       method: POST
       path: /api/resource/KT Owned
@@ -24,7 +24,7 @@ steps:
     expect_same: [status]
     capture: { n: body.data.name }
 
-  - name: assign user_limited tanpa read (DocShare dan pesan Shared with)
+  - name: assign user_limited without read (DocShare and message Shared with)
     request:
       method: POST
       path: /api/method/frappe.desk.form.assign_to.add
@@ -37,14 +37,14 @@ steps:
       - { table: tabKT Owned, where: "name = '${n}'", columns: [_assign] }
       - { table: tabNotification Log, where: "document_name = '${n}'", columns: [type, for_user, from_user, subject, email_content, document_type], settle: 5000 }
 
-  - name: user_limited kini bisa membaca dokumen lewat share
+  - name: user_limited can now read the document through the share
     request:
       method: GET
       path: "/api/resource/KT Owned/${n}"
       headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "sid=Guest" }
     expect_same: [status, body]
 
-  - name: dokumen KT Owned milik user_limited
+  - name: KT Owned document owned by user_limited
     request:
       method: POST
       path: /api/resource/KT Owned
@@ -53,7 +53,7 @@ steps:
     expect_same: [status]
     capture: { m: body.data.name }
 
-  - name: user_limited meng-assign user_perm tanpa hak share (403, rollback)
+  - name: user_limited assigns user_perm without share permission (403, rollback)
     request:
       method: POST
       path: /api/method/frappe.desk.form.assign_to.add
@@ -65,7 +65,7 @@ steps:
       - { table: tabDocShare, where: "share_name = '${m}'", columns: [user] }
       - { table: tabComment, where: "reference_name = '${m}'", columns: [comment_type] }
 
-  - name: user_limited meng-assign Administrator (tanpa Notification Log, T-12)
+  - name: user_limited assigns Administrator (no Notification Log, T-12)
     request:
       method: POST
       path: /api/method/frappe.desk.form.assign_to.add
@@ -77,7 +77,7 @@ steps:
       - { table: tabComment, where: "reference_name = '${m}'", columns: [comment_type, content, owner] }
       - { table: tabNotification Log, where: "document_name = '${m}'", columns: [type, for_user], settle: 5000 }
 
-  - name: hapus dokumen user_limited
+  - name: delete the document of user_limited
     request:
       method: DELETE
       path: "/api/resource/KT Owned/${m}"
@@ -86,7 +86,7 @@ steps:
     db_check:
       - { table: tabToDo, where: "reference_name = '${m}'", columns: [allocated_to], settle: 5000 }
 
-  - name: hapus dokumen Administrator (DocShare ikut terhapus)
+  - name: delete the document of Administrator (DocShare is deleted too)
     request:
       method: DELETE
       path: "/api/resource/KT Owned/${n}"

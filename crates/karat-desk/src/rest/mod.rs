@@ -1,11 +1,11 @@
-//! REST API baca (FR-API-1/2): handler endpoint `frappe/api/v1.py` dan `frappe/api/v2.py` yang didaftarkan ke
-//! router `karat-http` lewat [`karat_http::Registry::api_endpoint`] (docs/m2/api.md 2.6-2.20).
+//! Read REST API (FR-API-1/2): the endpoint handlers of `frappe/api/v1.py` and `frappe/api/v2.py`, registered with
+//! the `karat-http` router through [`karat_http::Registry::api_endpoint`] (docs/m2/api.md 2.6-2.20).
 //!
 //! - [`v1`]: `document_list` (`/api/resource/<dt>`), `read_doc` (+ `expand_links`), `execute_doc_method`.
-//! - [`v2`]: `document_list` (mode qb, `has_next_page`), `read_doc`, `copy_doc`, `get_meta`, `count`,
+//! - [`v2`]: `document_list` (qb mode, `has_next_page`), `read_doc`, `copy_doc`, `get_meta`, `count`,
 //!   `/method/<doctype>/<method>`, `logout`, `execute_doc_method`, discovery.
-//! - [`expand`]: `utils/data.py:attach_expanded_links` (dipakai juga `frappe.client.get_list`).
-//! - [`write`]: `create_doc`/`update_doc` v1 dan v2 (M3 S13).
+//! - [`expand`]: `utils/data.py:attach_expanded_links` (also used by `frappe.client.get_list`).
+//! - [`write`]: `create_doc`/`update_doc` v1 and v2 (M3 S13).
 
 pub mod document_methods;
 pub mod expand;
@@ -15,21 +15,22 @@ pub mod write;
 
 use karat_core::{Ctx, DocMeta, Document, ExcType, FrappeError, FrappeResult, MsgPrint, Value};
 use karat_doc::load::Loaded;
+use karat_sdk::app::apps;
 use serde_json::Value as Json;
 
-/// Argumen `frappe.get_doc(doctype, ...)`.
+/// The arguments of `frappe.get_doc(doctype, ...)`.
 #[derive(Debug, Clone, PartialEq)]
 pub enum DocTarget {
-    /// `frappe.get_doc(doctype)` (nama = None untuk DocType biasa; Single memuat dokumennya).
+    /// `frappe.get_doc(doctype)` (name = None for a normal DocType; a Single loads its document).
     Single,
-    /// Nama `str | int` (`SELECT * ... WHERE name = %s`).
+    /// A `str | int` name (`SELECT * ... WHERE name = %s`).
     Name(Json),
     /// Filter dict/list (`frappe.db.get_value(doctype, filters, "*")`, `ORDER BY creation DESC LIMIT 1`).
     Filters(Json),
 }
 
 impl DocTarget {
-    /// Argumen kedua `frappe.get_doc` dari nilai JSON (hasil `frappe.parse_json`).
+    /// The second argument of `frappe.get_doc` from a JSON value (from `frappe.parse_json`).
     pub fn from_json(v: Json) -> Self {
         match v {
             Json::Object(_) | Json::Array(_) => DocTarget::Filters(v),
@@ -38,7 +39,7 @@ impl DocTarget {
     }
 }
 
-/// `str(name)` Python untuk pesan `{doctype} {name} not found`.
+/// Python `str(name)` for the message `{doctype} {name} not found`.
 fn name_repr(v: &Json) -> String {
     match v {
         Json::String(s) => s.clone(),
@@ -55,13 +56,14 @@ pub fn not_found(doctype: &str, name: &Json) -> FrappeError {
     .with_doctype(doctype)
 }
 
-/// `frappe.get_doc(doctype, target)`: `get_controller(doctype)` dulu (DocType tak dikenal -> `ImportError` modul
-/// `frappe.core.doctype.<scrub>`, `model/document.py:import_controller` dengan module default `Core`), lalu
-/// `load_from_db` (tidak ada -> `DoesNotExistError` ber-`doctype`). Single: nama string/int yang diminta diteruskan
-/// (`Document.__init__` memasang `self.name = args[1]`, lalu `init_from_dict(get_singles_dict)` hanya menimpa key yang
-/// ada, `model/document.py:load_from_db` 498-505), jadi tabSingles tanpa baris `name` mempertahankan nama permintaan
-/// (review G2 B-2; [`karat_doc::load::get_doc_by`], L1e-02); tanpa nama (`get_doc_str(doctype)`) nama None; filter
-/// memakai nama DocType. Baris `name` di tabSingles (Single yang pernah disimpan) tetap menimpa nama itu.
+/// `frappe.get_doc(doctype, target)`: `get_controller(doctype)` first (unknown DocType -> `ImportError` of the
+/// module `frappe.core.doctype.<scrub>`, `model/document.py:import_controller` with default module `Core`), then
+/// `load_from_db` (not there -> `DoesNotExistError` with `doctype`). Single: the requested string/int name is
+/// passed on (`Document.__init__` sets `self.name = args[1]`, then `init_from_dict(get_singles_dict)` only
+/// overrides keys that exist, `model/document.py:load_from_db` 498-505), so a tabSingles without a `name` row keeps
+/// the requested name (review G2 B-2; [`karat_doc::load::get_doc_by`], L1e-02); without a name
+/// (`get_doc_str(doctype)`) the name is None; a filter uses the DocType name. A `name` row in tabSingles (a Single
+/// that was saved before) still overrides that name.
 pub async fn get_doc(ctx: &mut Ctx, doctype: &str, target: DocTarget) -> FrappeResult<Loaded> {
     let meta = match karat_meta::get_meta(ctx, doctype).await {
         Ok(m) => m,
@@ -80,10 +82,10 @@ pub async fn get_doc(ctx: &mut Ctx, doctype: &str, target: DocTarget) -> FrappeR
                 DocTarget::Name(Json::Number(n)) if n.as_i64().is_some() => {
                     Value::Int(n.as_i64().unwrap_or_default())
                 }
-                // `get_doc_str(doctype)` = `controller(doctype, None)`: nama None (oracle `frappe.client.get`
-                // tanpa `name` pada KT Single V4 menjawab `name: null`).
+                // `get_doc_str(doctype)` = `controller(doctype, None)`: name None (on the oracle `frappe.client.get`
+                // without `name` on KT Single V4 answers `name: null`).
                 DocTarget::Single | DocTarget::Name(Json::Null) => Value::Null,
-                // `frappe.get_doc(doctype, {filter})` memasang dict sebagai nama; tidak ditiru (masukan eksotis).
+                // `frappe.get_doc(doctype, {filter})` sets the dict as the name; not replicated (exotic input).
                 _ => Value::from(doctype),
             };
             karat_doc::load::get_doc_by(ctx, doctype, &requested, false).await?
@@ -99,9 +101,9 @@ pub async fn get_doc(ctx: &mut Ctx, doctype: &str, target: DocTarget) -> FrappeR
             }
             Json::Null => None,
             other => {
-                // STUB S-HTTP-02: `frappe.get_doc` dengan nama bertipe lain (float, bool) di jalur REST.
+                // STUB S-HTTP-02: `frappe.get_doc` with a name of another type (float, bool) on the REST path.
                 return Err(FrappeError::not_implemented(format!(
-                    "frappe.get_doc dengan nama bertipe {}",
+                    "frappe.get_doc with a name of type {}",
                     karat_db::query::py::type_name(other)
                 )));
             }
@@ -120,12 +122,12 @@ pub async fn get_doc(ctx: &mut Ctx, doctype: &str, target: DocTarget) -> FrappeR
     }
 }
 
-/// `frappe.get_lazy_doc(doctype, name)`: `get_lazy_controller` (`frappe.get_meta(doctype)` dulu, lalu
-/// `get_controller`), lalu baris dokumen tanpa child (`LazyDocument` memuat child saat atributnya diakses), jadi
-/// child table virtual (mis. `User.active_sessions`) tidak tersentuh. Single memakai [`get_doc`].
+/// `frappe.get_lazy_doc(doctype, name)`: `get_lazy_controller` (`frappe.get_meta(doctype)` first, then
+/// `get_controller`), then the document row without children (`LazyDocument` loads children when their attribute is
+/// accessed), so virtual child tables (e.g. `User.active_sessions`) are not touched. A Single uses [`get_doc`].
 ///
-/// DocType tak dikenal: `DoesNotExistError` "DocType X not found" dari `get_meta` apa adanya (temuan review M2
-/// PERM-3), bukan `ImportError` seperti [`get_doc`] yang memanggil `get_controller` lebih dulu.
+/// Unknown DocType: `DoesNotExistError` "DocType X not found" from `get_meta` as it is (review finding M2
+/// PERM-3), not the `ImportError` of [`get_doc`], which calls `get_controller` first.
 pub async fn get_lazy_doc(
     ctx: &mut Ctx,
     doctype: &str,
@@ -158,11 +160,11 @@ pub async fn get_lazy_doc(
     Ok(doc)
 }
 
-/// `ImportError` dari `load_doctype_module(doctype, "Core")` untuk DocType yang tidak ada.
+/// `ImportError` from `load_doctype_module(doctype, "Core")` for a DocType that does not exist.
 async fn import_error(ctx: &mut Ctx, doctype: &str) -> FrappeResult<FrappeError> {
     let Some(package) = karat_meta::modules::doctype_package(ctx, "Core", doctype).await? else {
         return Ok(FrappeError::not_implemented(format!(
-            "modul DocType {doctype:?} di luar pipeline request"
+            "module of DocType {doctype:?} outside the request pipeline"
         )));
     };
     Ok(FrappeError::new(
@@ -173,8 +175,8 @@ async fn import_error(ctx: &mut Ctx, doctype: &str) -> FrappeResult<FrappeError>
     ))
 }
 
-/// `utils/data.py:sbool(x)`: string `true`/`1` -> True, `false`/`0` -> False (tanpa beda huruf), selain itu nilai
-/// apa adanya.
+/// `utils/data.py:sbool(x)`: strings `true`/`1` -> True, `false`/`0` -> False (case-insensitive), otherwise the
+/// value as it is.
 pub fn sbool(v: &Json) -> Json {
     match v {
         Json::String(s) => match s.to_lowercase().as_str() {
@@ -186,13 +188,13 @@ pub fn sbool(v: &Json) -> Json {
     }
 }
 
-/// Error iterasi Python (`py::iterate`) sebagai exception Frappe.
+/// A Python iteration error (`py::iterate`) as a Frappe exception.
 pub fn py_err(e: karat_db::query::py::PyErr) -> FrappeError {
     karat_db::query::QueryError::from(e).into()
 }
 
-/// `frappe/__init__.py:is_whitelisted` untuk method `Document` yang tidak di-whitelist: 403 dengan pesan
-/// `Function <strong>module.name</strong> is not whitelisted.` (judul `Method Not Allowed`).
+/// `frappe/__init__.py:is_whitelisted` for a `Document` method that is not whitelisted: 403 with the message
+/// `Function <strong>module.name</strong> is not whitelisted.` (title `Method Not Allowed`).
 pub fn not_whitelisted(ctx: &mut Ctx, module: &str, name: &str) -> FrappeError {
     let msg = format!(
         "<p>You are not permitted to access this resource. Login to access</p><div>Function <strong>{module}.{name}</strong> is not whitelisted.</div>"
@@ -205,13 +207,14 @@ pub fn not_whitelisted(ctx: &mut Ctx, module: &str, name: &str) -> FrappeError {
     )
 }
 
-/// `AttributeError` dari `frappe/__init__.py:is_whitelisted(<nilai atribut>)`: nilai bukan fungsi lolos `method not
-/// in whitelisted`, lalu pesan 403 membaca `method.__module__` (lalu `__name__`). Pesan per tipe Python diamati di
-/// oracle (8-9 Des 2026). List/dict (baris child, JSON dari dict klien) tidak bisa di-hash ([`unhashable`]).
+/// `AttributeError` from `frappe/__init__.py:is_whitelisted(<attribute value>)`: a value that is not a function
+/// passes `method not in whitelisted`, then the 403 message reads `method.__module__` (then `__name__`). The
+/// messages per Python type were observed on the oracle (8-9 Dec 2026). A list/dict (child rows, JSON from a client
+/// dict) is not hashable ([`unhashable`]).
 fn attr_not_function(method: &str, v: &Value) -> FrappeError {
     let (t, attr, hint) = match v {
         Value::Str(_) | Value::Json(Json::String(_)) => ("str", "__module__", "__mod__"),
-        // `Document.docstatus` adalah properti `DocStatus(int)`: kelasnya punya `__module__`, tidak punya `__name__`.
+        // `Document.docstatus` is a `DocStatus(int)` property: its class has `__module__`, but no `__name__`.
         Value::Int(_) if method == "docstatus" => ("DocStatus", "__name__", "__ne__"),
         Value::Int(_) => ("int", "__module__", "__mod__"),
         Value::Json(Json::Number(n)) if n.is_i64() || n.is_u64() => {
@@ -232,7 +235,7 @@ fn attr_not_function(method: &str, v: &Value) -> FrappeError {
     )
 }
 
-/// `TypeError` `method not in whitelisted` untuk nilai yang tidak bisa di-hash (`set.__contains__`).
+/// The `method not in whitelisted` `TypeError` for a value that is not hashable (`set.__contains__`).
 fn unhashable(t: &str) -> FrappeError {
     FrappeError::new(
         ExcType::TypeError,
@@ -240,49 +243,69 @@ fn unhashable(t: &str) -> FrappeError {
     )
 }
 
-/// Hasil `getattr(doc, method)` dilihat dari `frappe.is_whitelisted(getattr(fn, "__func__", fn))`.
+/// The result of `getattr(doc, method)` as seen by `frappe.is_whitelisted(getattr(fn, "__func__", fn))`.
 #[derive(Debug)]
 pub enum DocAttr {
-    /// Atribut tidak ada (kelas `Plain`): `getattr(doc, m, None)` None, `getattr(doc, m)` `AttributeError`.
+    /// No such attribute (class `Plain`): `getattr(doc, m, None)` None, `getattr(doc, m)` `AttributeError`.
     Missing,
-    /// Properti atau atribut instance: kebenaran Python nilainya dan error `is_whitelisted(<nilai>)`.
+    /// A property or instance attribute: the Python truthiness of its value and the error of `is_whitelisted(<value>)`.
     Value { truthy: bool, err: FrappeError },
-    /// Fungsi `Document` yang tidak di-whitelist (`fn.__name__`).
+    /// A `Document` function that is not whitelisted (`fn.__name__`).
     NotWhitelisted(&'static str),
-    /// Method `Document` yang di-whitelist (`submit`, `cancel`, `discard`, `rename`, `add_comment`).
+    /// A whitelisted `Document` method (`submit`, `cancel`, `discard`, `rename`, `add_comment`).
     Whitelisted,
-    /// Method whitelisted kelas controller yang di-port (`DocController::methods`, mis. `File.optimize_file`;
-    /// `fn.__module__` untuk pesan 403 Guest).
+    /// A whitelisted method of a ported controller class (`DocController::methods`, e.g. `File.optimize_file`;
+    /// `fn.__module__` for the Guest 403 message).
     WhitelistedIn { module: String },
-    /// Fungsi kelas controller yang tidak di-whitelist (`fn.__module__`, `fn.__name__`), mis.
+    /// A function of the controller class that is not whitelisted (`fn.__module__`, `fn.__name__`), e.g.
     /// `frappe.core.doctype.file.file.unzip` (review G4 A-1).
     NotWhitelistedIn { module: String, name: String },
 }
 
-/// DocType `Ported` yang atribut kelas controllernya dibaca dari manifest controller inti (`fingerprints`,
-/// `whitelisted`, `properties`, `class_attrs`), beserta penentu nilai atribut non-fungsi (properti, atribut kelas, dan
-/// atribut instance yang dipasang `__init__`, bukan field). DocType `Ported` lain tetap D-4 untuk atribut kelas
-/// controller (S-HTTP-21 bagian (a), M6).
+/// The `Ported` DocTypes whose controller class attributes are read from the core controller manifest
+/// (`fingerprints`, `whitelisted`, `properties`, `class_attrs`), with what decides the value of non-function
+/// attributes (properties, class attributes, and instance attributes set by `__init__` that are not fields). Other
+/// `Ported` DocTypes stay D-4 for controller class attributes (S-HTTP-21 part (a)).
 type ValueAttrs = fn(&Document, &str) -> FrappeResult<Option<DocAttr>>;
 const CONTROLLER_ATTRS: &[(&str, ValueAttrs)] = &[
     ("File", file_value_attr),
     ("Customize Form", no_value_attr),
+    ("Report", no_value_attr),
     ("Role", no_value_attr),
+    ("DocType", no_value_attr),
+    ("Module Def", no_value_attr),
+    ("Workflow", no_value_attr),
+    ("Print Format", no_value_attr),
     ("User", user_value_attr),
+    ("Email Account", no_value_attr),
+    ("Email Queue", no_value_attr),
+    ("Dashboard", no_value_attr),
+    ("Dashboard Chart", no_value_attr),
+    ("Dashboard Chart Source", no_value_attr),
+    ("Number Card", no_value_attr),
+    ("Custom HTML Block", no_value_attr),
+    ("Form Tour", no_value_attr),
+    ("Module Onboarding", no_value_attr),
+    ("Document Naming Settings", no_value_attr),
+    ("Role Permission for Page and Report", no_value_attr),
+    ("Email Group", no_value_attr),
 ];
 
-/// Kelas controller tanpa properti, atribut kelas, maupun atribut instance `__init__` (manifest: `properties`,
-/// `class_attrs`, `init` kosong), mis. `CustomizeForm` (M5 S16) dan `Role` (G3-fix-u, K-M5-45 a): semua atribut
-/// non-field adalah fungsi kelas.
+/// Controller classes without properties, class attributes, or `__init__` instance attributes (manifest:
+/// `properties`, `class_attrs`, `init` are empty), e.g. `CustomizeForm` (M5 S16), `Role` (G3-fix-u, K-M5-45 a),
+/// `DocType` (M6 S9; `doctype.js` calls `check_pending_migration` when the form is opened), `ModuleDef`,
+/// `Workflow`, `PrintFormat` (K-M6-91 b), and the dashboard, tour, and onboarding documents (K-M6-115): all
+/// non-field attributes are class functions. Also `EmailAccount` (M6 S11b) and `EmailQueue`: their properties and
+/// class attributes (`default_sender`, `to`, `DOCTYPE`) stay D-4 through the manifest.
 fn no_value_attr(_doc: &Document, _method: &str) -> FrappeResult<Option<DocAttr>> {
     Ok(None)
 }
 
-/// Atribut non-fungsi kelas `User` (`core/doctype/user/user.py`; G3-fix-u, K-M5-45 a). Manifest: `init`
-/// `__setup__` hanya mengisi `flags` (bukan atribut baru), properti `active_sessions` adalah field Table virtual yang
-/// sudah dijawab [`doc_attr`] sebelum kelas controller (penyedia `karat_doc::virtuals`), dan atribut kelas
-/// `__new_password = None` (158) yang di-mangle Python menjadi `_User__new_password` (nilai None). Nama tanpa mangle
-/// `__new_password` tidak ada di kelas maupun instance.
+/// Non-function attributes of the class `User` (`core/doctype/user/user.py`; G3-fix-u, K-M5-45 a). Manifest: `init`
+/// `__setup__` only fills `flags` (not a new attribute), the property `active_sessions` is a virtual Table field
+/// that [`doc_attr`] already answers before the controller class (provider `karat_doc::virtuals`), and the class
+/// attribute `__new_password = None` (158) is mangled by Python into `_User__new_password` (value None). The
+/// unmangled name `__new_password` exists neither in the class nor in the instance.
 fn user_value_attr(_doc: &Document, method: &str) -> FrappeResult<Option<DocAttr>> {
     Ok(match method {
         "_User__new_password" => Some(DocAttr::Value {
@@ -294,11 +317,12 @@ fn user_value_attr(_doc: &Document, method: &str) -> FrappeResult<Option<DocAttr
     })
 }
 
-/// Atribut non-fungsi kelas `File` (review G4 A-1; nilai dibaca `is_whitelisted(<nilai>)`, pesan per tipe Python
-/// diamati di oracle 13 Des 2026): `__init__` (80-87) memasang `content` (`self.get("content") or b""`) dan `decode`
-/// (`self.get("decode", False)`, di oracle `None`), properti `is_remote_file` (bool) dan `unique_url` (`file_url` +
-/// `?fid=` untuk privat), atribut kelas `no_feed_on_delete = True`. Key dokumen bernama sama sudah ditangani lebih dulu
-/// (instance `__dict__`).
+/// Non-function attributes of the class `File` (review G4 A-1; the value is read by `is_whitelisted(<value>)`, the
+/// messages per Python type were observed on the oracle 13 Dec 2026): `__init__` (80-87) sets `content`
+/// (`self.get("content") or b""`) and `decode` (`self.get("decode", False)`, on the oracle `None`), the properties
+/// `is_remote_file` (bool) and `unique_url` (`file_url` + `?fid=` for private files), the class attribute
+/// `no_feed_on_delete = True`. A document key with the same name has already been handled before this (instance
+/// `__dict__`).
 fn file_value_attr(doc: &Document, method: &str) -> FrappeResult<Option<DocAttr>> {
     let value = |truthy: bool, err: FrappeError| Ok(Some(DocAttr::Value { truthy, err }));
     let file_url = doc.get("file_url").filter(|v| karat_doc::pyval::truthy(v));
@@ -347,23 +371,26 @@ fn file_value_attr(doc: &Document, method: &str) -> FrappeResult<Option<DocAttr>
     }
 }
 
-/// Hasil pencarian atribut di kelas controller (lihat [`controller_attr`]).
+/// The result of an attribute lookup in the controller class (see [`controller_attr`]).
 enum ControllerAttr {
-    /// Atribut kelas controller yang sudah diputuskan.
+    /// A controller class attribute that has been decided.
     Attr(DocAttr),
-    /// Atribut controller yang belum bisa dibaca: D-4 (S-HTTP-21) bila tidak ditemukan di `Document`.
+    /// A controller attribute that cannot be read yet: D-4 (S-HTTP-21) if it is not found in `Document`.
     Stub,
-    /// Bukan atribut kelas controller (kelas `Plain`, atau controller manifest-lengkap yang tidak mendefinisikannya):
-    /// lanjut ke atribut `Document`, lalu `Missing`.
+    /// Not a controller class attribute (class `Plain`, or a controller with a complete manifest that does not define
+    /// it): go on to the `Document` attributes, then `Missing`.
     Absent,
 }
 
-/// Atribut kelas controller `meta.name` (kelas controller ada di depan `Document` pada MRO). Untuk DocType di
-/// [`CONTROLLER_ATTRS`] (kelas dasar hanya `Document`): method whitelisted yang di-port -> [`DocAttr::WhitelistedIn`];
-/// fungsi lain yang didefinisikan di kelas (`hook:`/`override:`/`init:`/`method:` di manifest) ->
-/// [`DocAttr::NotWhitelistedIn`] dengan modul controller; properti, atribut kelas, dan atribut instance `__init__` lewat
-/// penentu nilai DocType itu (yang belum ditentukan, dan method whitelisted yang belum di-port, ->
-/// [`ControllerAttr::Stub`]); selain itu [`ControllerAttr::Absent`].
+/// Class attributes of the controller `meta.name` (the controller class comes before `Document` in the MRO). For
+/// DocTypes in [`CONTROLLER_ATTRS`] (whose only base class is `Document`): a ported whitelisted method ->
+/// [`DocAttr::WhitelistedIn`]; another function defined in the class (`hook:`/`override:`/`init:`/`method:` in the
+/// manifest) -> [`DocAttr::NotWhitelistedIn`] with the controller module; properties, class attributes, and
+/// `__init__` instance attributes through that DocType's value function (those not decided yet, and whitelisted
+/// methods not ported yet, -> [`ControllerAttr::Stub`]); otherwise [`ControllerAttr::Absent`].
+///
+/// Rust app DocTypes have no manifest: their class = `DocController::methods` (whitelisted) plus the events that
+/// are implemented ([`app_class`]).
 fn controller_attr(doc: &Document, meta: &DocMeta, method: &str) -> FrappeResult<ControllerAttr> {
     use karat_doc::controller::{Status, core_manifest, registry};
     let ported = match registry().status(meta) {
@@ -371,6 +398,18 @@ fn controller_attr(doc: &Document, meta: &DocMeta, method: &str) -> FrappeResult
         Status::Ported(c) => c,
         _ => return Ok(ControllerAttr::Stub),
     };
+    if let Some((_, module)) = apps().doctype(meta.module().unwrap_or_default(), &meta.name) {
+        return Ok(if ported.methods().iter().any(|(n, _)| *n == method) {
+            ControllerAttr::Attr(DocAttr::WhitelistedIn { module })
+        } else if ported.events().iter().any(|ev| ev.as_str() == method) {
+            ControllerAttr::Attr(DocAttr::NotWhitelistedIn {
+                module,
+                name: method.to_owned(),
+            })
+        } else {
+            ControllerAttr::Absent
+        });
+    }
     let Some((_, value_attr)) = CONTROLLER_ATTRS.iter().find(|(d, _)| *d == meta.name) else {
         return Ok(ControllerAttr::Stub);
     };
@@ -409,12 +448,12 @@ fn controller_attr(doc: &Document, meta: &DocMeta, method: &str) -> FrappeResult
     Ok(ControllerAttr::Absent)
 }
 
-/// `getattr(doc, method)` untuk `Document.is_whitelisted` dan `run_doc_method`. Urutan Python: properti kelas (data
-/// descriptor: `meta`, `docstatus`, `parent_doc`) dulu, lalu `__dict__` (field, child table, key dict klien,
-/// `flags`, `doctype`), lalu atribut kelas (fungsi `Document`, [`document_methods`]).
+/// `getattr(doc, method)` for `Document.is_whitelisted` and `run_doc_method`. Python order: class properties (data
+/// descriptors: `meta`, `docstatus`, `parent_doc`) first, then `__dict__` (fields, child tables, client dict keys,
+/// `flags`, `doctype`), then class attributes (`Document` functions, [`document_methods`]).
 ///
-/// Dunder lain (`__class__`, `__doc__`, method dunder) dan atribut kelas controller yang tidak setara `Document`
-/// adalah D-4 (S-HTTP-21).
+/// Other dunders (`__class__`, `__doc__`, dunder methods) and controller class attributes that are not equivalent
+/// to `Document` are D-4 (S-HTTP-21).
 pub fn doc_attr(doc: &Document, meta: &DocMeta, method: &str) -> FrappeResult<DocAttr> {
     let value = |truthy: bool, err: FrappeError| Ok(DocAttr::Value { truthy, err });
     match method {
@@ -427,13 +466,13 @@ pub fn doc_attr(doc: &Document, meta: &DocMeta, method: &str) -> FrappeResult<Do
                 ),
             );
         }
-        // Properti `DocStatus(self.__dict__.get("docstatus") or 0)`.
+        // The property `DocStatus(self.__dict__.get("docstatus") or 0)`.
         "docstatus" => {
             let ds = doc.get("docstatus").cloned().unwrap_or(Value::Null);
             let n = karat_doc::docstatus::docstatus_from_value(&ds)?;
             return value(n != 0, attr_not_function(method, &Value::Int(n)));
         }
-        // `flags` adalah `frappe._dict`: `getattr(flags, "__func__", flags)` = `_dict.get("__func__")` = None.
+        // `flags` is a `frappe._dict`: `getattr(flags, "__func__", flags)` = `_dict.get("__func__")` = None.
         "flags" => return value(true, attr_not_function(method, &Value::Null)),
         "doctype" => {
             let v = Value::from(doc.doctype.as_str());
@@ -441,8 +480,8 @@ pub fn doc_attr(doc: &Document, meta: &DocMeta, method: &str) -> FrappeResult<Do
         }
         "dont_update_if_missing" => return value(false, unhashable("list")),
         "__dict__" => return value(true, unhashable("dict")),
-        // `is_locked`: `file_lock.lock_exists(signature)` False (Karat tidak pernah membuat lock dokumen; antrean
-        // `queue_in_background` D-4 S-DOC-18).
+        // `is_locked`: `file_lock.lock_exists(signature)` False (Karat never creates document locks; the
+        // `queue_in_background` queue is D-4 S-DOC-18).
         "is_locked" => {
             return value(
                 false,
@@ -452,10 +491,10 @@ pub fn doc_attr(doc: &Document, meta: &DocMeta, method: &str) -> FrappeResult<Do
                 ),
             );
         }
-        // `parent_doc`: `_parent_doc` tidak pernah dipasang `frappe.get_doc`.
+        // `parent_doc`: `frappe.get_doc` never sets `_parent_doc`.
         "parent_doc" => return value(false, attr_not_function(method, &Value::Null)),
-        // `set(get_permitted_fields(...))` selalu memuat `default_fields` (tidak pernah kosong); `set in set`
-        // dicari sebagai `frozenset`, lalu pesan 403 membaca `__module__`.
+        // `set(get_permitted_fields(...))` always contains `default_fields` (never empty); `set in set` is
+        // looked up as a `frozenset`, then the 403 message reads `__module__`.
         "permitted_fieldnames" => {
             return value(
                 true,
@@ -465,7 +504,7 @@ pub fn doc_attr(doc: &Document, meta: &DocMeta, method: &str) -> FrappeResult<Do
                 ),
             );
         }
-        // Atribut kelas `__module__` selalu teks.
+        // The class attribute `__module__` is always text.
         "__module__" => return value(true, attr_not_function(method, &Value::from("x"))),
         _ => {}
     }
@@ -475,8 +514,14 @@ pub fn doc_attr(doc: &Document, meta: &DocMeta, method: &str) -> FrappeResult<Do
     if let Some(v) = doc.get(method) {
         return value(karat_doc::pyval::truthy(v), attr_not_function(method, v));
     }
-    if meta.get_field(method).is_some() {
-        // Field tanpa nilai di `__dict__` (mis. Table yang belum dimuat): `getattr` memberi None.
+    // A field without a column (Section Break, Button) is not in `__dict__`, so a class method of the same name is
+    // used (`init_valid_columns` 2705-2716; e.g. `update_series` in Document Naming Settings).
+    let in_dict = |f: &karat_core::meta::MetaRow| {
+        let ft = f.fieldtype();
+        karat_core::model::is_table_fieldtype(ft) || !karat_core::model::is_no_value_fieldtype(ft)
+    };
+    if meta.get_field(method).is_some_and(in_dict) {
+        // A field without a value in `__dict__` (e.g. a Table that is not loaded yet): `getattr` gives None.
         return value(false, attr_not_function(method, &Value::Null));
     }
     let controller = controller_attr(doc, meta, method)?;
@@ -493,14 +538,14 @@ pub fn doc_attr(doc: &Document, meta: &DocMeta, method: &str) -> FrappeResult<Do
         return Ok(DocAttr::Whitelisted);
     }
     if method.starts_with("__") {
-        // STUB S-HTTP-21: dunder lain (`__class__`, `__doc__`, method dunder) diteruskan ke `is_whitelisted`.
+        // STUB S-HTTP-21: another dunder (`__class__`, `__doc__`, dunder methods) passed on to `is_whitelisted`.
         return Err(FrappeError::not_implemented(format!(
-            "execute_doc_method atribut {method}"
+            "execute_doc_method attribute {method}"
         )));
     }
     if matches!(controller, ControllerAttr::Stub) {
-        // STUB S-HTTP-21: atribut kelas controller (method whitelisted maupun tidak) belum dibaca dari controller
-        // (DocType `Ported` selain File; File dibaca dari manifest sejak review G4 A-1).
+        // STUB S-HTTP-21: controller class attributes (methods, whitelisted or not) are not read from the controller
+        // yet (`Ported` DocTypes other than File; File has been read from the manifest since review G4 A-1).
         return Err(FrappeError::not_implemented(format!(
             "execute_doc_method {}.{method} (controller)",
             meta.name
@@ -509,9 +554,9 @@ pub fn doc_attr(doc: &Document, meta: &DocMeta, method: &str) -> FrappeResult<Do
     Ok(DocAttr::Missing)
 }
 
-/// `frappe.is_whitelisted(fn)` untuk fungsi `Document` yang ditemukan [`doc_attr`]: 403 untuk fungsi yang tidak
-/// di-whitelist; method yang di-whitelist (semua tanpa `allow_guest`) ditolak bagi Guest, dengan `SessionExpired`
-/// bila sesi Guest berasal dari sid kedaluwarsa.
+/// `frappe.is_whitelisted(fn)` for a `Document` function found by [`doc_attr`]: 403 for a function that is not
+/// whitelisted; whitelisted methods (all without `allow_guest`) are rejected for Guest, with `SessionExpired`
+/// if the Guest session comes from an expired sid.
 fn is_whitelisted_fn(ctx: &mut Ctx, attr: DocAttr, method: &str) -> FrappeResult<()> {
     match attr {
         DocAttr::NotWhitelisted(qual) => Err(not_whitelisted(ctx, "frappe.model.document", qual)),
@@ -539,7 +584,7 @@ fn is_whitelisted_fn(ctx: &mut Ctx, attr: DocAttr, method: &str) -> FrappeResult
 }
 
 /// `Document.is_whitelisted(method)` (`model/document.py`): `getattr(self, method, None)` falsy ->
-/// `werkzeug.NotFound("Method x not found")` (HTML 404); selain itu `frappe.is_whitelisted(fn)` ([`doc_attr`]).
+/// `werkzeug.NotFound("Method x not found")` (HTML 404); otherwise `frappe.is_whitelisted(fn)` ([`doc_attr`]).
 pub fn is_whitelisted_doc_method(
     ctx: &mut Ctx,
     doc: &Document,
@@ -553,9 +598,9 @@ pub fn is_whitelisted_doc_method(
     is_whitelisted_fn(ctx, attr, method)
 }
 
-/// `handler.py:run_doc_method` / `api/v2.py:run_doc_method`: `method_obj = getattr(doc, method)` (atribut tidak
-/// ada -> `AttributeError: '<Kelas>' object has no attribute '<m>'`), `fn = getattr(method_obj, "__func__",
-/// method_obj)`, `is_whitelisted(fn)`. Nilai falsy tetap diteruskan ke `is_whitelisted` (tanpa 404).
+/// `handler.py:run_doc_method` / `api/v2.py:run_doc_method`: `method_obj = getattr(doc, method)` (missing attribute
+/// -> `AttributeError: '<Class>' object has no attribute '<m>'`), `fn = getattr(method_obj, "__func__",
+/// method_obj)`, `is_whitelisted(fn)`. A falsy value is still passed on to `is_whitelisted` (no 404).
 pub fn getattr_whitelisted(
     ctx: &mut Ctx,
     doc: &Document,
@@ -568,28 +613,30 @@ pub fn getattr_whitelisted(
     }
 }
 
-/// `AttributeError: '<Kelas>' object has no attribute '<m>'` beserta saran CPython 3.14 yang ditambahkan
-/// `traceback.TracebackException` ke teks exception (K-M5-45 c, P2 handoff-s16): `_compute_suggestion_error` atas
-/// `sorted(obj.__dir__())`; frame terdalam adalah `run_doc_method` (tanpa `self`), jadi nama berawalan `_` disembunyikan
-/// bila nama yang dicari tidak berawalan `_`; lalu `_suggestions._generate_suggestions`
-/// ([`karat_db::query::py::suggestion`]) -> `. Did you mean: '<kandidat>'?`. Kandidat: [`dir_public_names`].
+/// `AttributeError: '<Class>' object has no attribute '<m>'` with the CPython 3.14 suggestion that
+/// `traceback.TracebackException` adds to the exception text (K-M5-45 c, P2 handoff-s16):
+/// `_compute_suggestion_error` over `sorted(obj.__dir__())`; the innermost frame is `run_doc_method` (without
+/// `self`), so names that start with `_` are hidden if the name looked up does not start with `_`; then
+/// `_suggestions._generate_suggestions` ([`karat_db::query::py::suggestion`]) -> `. Did you mean: '<candidate>'?`.
+/// Candidates: [`dir_public_names`].
 ///
-/// Nama berawalan `_` membandingkan juga atribut bergaris bawah `dir(doc)` (dunder kelas, kolom `_user_tags` dan
-/// sejenisnya, atribut instans yang dipasang jalur pemanggil seperti `_original_modified`/`_action` pada jalur `docs`):
-/// D-4 (S-HTTP-21 bagian (c)), begitu juga kelas controller yang tidak dikenal manifest `dir()`.
+/// A name that starts with `_` is also compared with the underscore attributes of `dir(doc)` (class dunders, the
+/// `_user_tags` column and similar, instance attributes set by the calling path such as
+/// `_original_modified`/`_action` on the `docs` path): D-4 (S-HTTP-21 part (c)), and so is a controller class that
+/// the `dir()` manifest does not know.
 fn missing_attr_error(doc: &Document, meta: &DocMeta, method: &str) -> FrappeResult<FrappeError> {
     if method.starts_with('_') {
-        // STUB S-HTTP-21: saran `Did you mean` untuk atribut berawalan `_` (kandidat `dir(doc)` bergaris bawah
-        // bergantung jalur pemanggil).
+        // STUB S-HTTP-21: the `Did you mean` suggestion for an attribute that starts with `_` (the underscore
+        // candidates of `dir(doc)` depend on the calling path).
         return Err(FrappeError::not_implemented(format!(
-            "AttributeError {}.{method} (saran dir() bergaris bawah)",
+            "AttributeError {}.{method} (dir() suggestion with an underscore)",
             meta.name
         )));
     }
     let Some(names) = dir_public_names(doc, meta)? else {
-        // STUB S-HTTP-21: kelas controller di luar manifest `dir()` (app lain, `dir_error`).
+        // STUB S-HTTP-21: a controller class outside the `dir()` manifest (other apps, `dir_error`).
         return Err(FrappeError::not_implemented(format!(
-            "AttributeError {}.{method} (kelas controller tanpa manifest dir())",
+            "AttributeError {}.{method} (controller class without a dir() manifest)",
             meta.name
         )));
     };
@@ -604,24 +651,27 @@ fn missing_attr_error(doc: &Document, meta: &DocMeta, method: &str) -> FrappeRes
     Ok(FrappeError::new(ExcType::AttributeError, message))
 }
 
-/// Nama `dir(doc)` yang tidak berawalan `_`, terurut (`sorted(obj.__dir__())`), untuk dokumen dari `frappe.get_doc`:
-/// atribut kelas (manifest controller inti `dir_base.Document` properti dan callable; kelas controller: `dir_delta`,
-/// `class_attrs`, `dir_init_attrs`; DocType kustom tree: delta `NestedSet`; DocType kustom lain dan app fixture: kelas
-/// `pass` atas `Document`) ditambah atribut instans (`Document.__init__`: `doctype`, `name`, `flags`; `init_from_dict`:
-/// `dont_update_if_missing`; `SELECT *`/`init_valid_columns`: kolom valid; `load_children_from_db`/`init_child_tables`:
-/// field Table; key dokumen lain dari dict klien). Atribut data kelas `Document` di luar manifest hanya dunder
-/// (`__dict__`, `__doc__`, `__firstlineno__`, `__module__`, `__static_attributes__`, `__weakref__`, diamati di image
-/// oracle Python 3.14.8), jadi tidak ikut. `None`: kelas controller tidak dikenal.
+/// The names of `dir(doc)` that do not start with `_`, sorted (`sorted(obj.__dir__())`), for a document from
+/// `frappe.get_doc`: class attributes (core controller manifest: `dir_base.Document` properties and callables;
+/// controller class: `dir_delta`, `class_attrs`, `dir_init_attrs`; custom tree DocType: the `NestedSet` delta;
+/// other custom DocTypes and the fixture app: a `pass` class on `Document`; Rust app: [`app_class`]) plus instance
+/// attributes (`Document.__init__`: `doctype`, `name`, `flags`; `init_from_dict`: `dont_update_if_missing`;
+/// `SELECT *`/`init_valid_columns`: valid columns; `load_children_from_db`/`init_child_tables`: Table fields; other
+/// document keys from the client dict). Data attributes of the class `Document` outside the manifest are only
+/// dunders (`__dict__`, `__doc__`, `__firstlineno__`, `__module__`, `__static_attributes__`, `__weakref__`,
+/// observed in the oracle image with Python 3.14.8), so they are not included. `None`: unknown controller class.
 fn dir_public_names(doc: &Document, meta: &DocMeta) -> FrappeResult<Option<Vec<String>>> {
     let dirs = dir_manifest()?;
-    let class: Vec<&String> = if let Some(entry) = dirs.doctypes.get(&meta.name) {
+    let class: Vec<&str> = if let Some(entry) = dirs.doctypes.get(&meta.name) {
         match entry {
-            Some(names) => names.iter().collect(),
+            Some(names) => names.iter().map(String::as_str).collect(),
             None => return Ok(None),
         }
+    } else if let Some(names) = app_class(meta) {
+        names
     } else if meta.custom() {
         if meta.truthy("is_tree") {
-            dirs.nested.iter().collect()
+            dirs.nested.iter().map(String::as_str).collect()
         } else {
             Vec::new()
         }
@@ -634,7 +684,7 @@ fn dir_public_names(doc: &Document, meta: &DocMeta) -> FrappeResult<Option<Vec<S
         return Ok(None);
     };
     let mut names: std::collections::BTreeSet<String> = dirs.base.iter().cloned().collect();
-    names.extend(class.into_iter().cloned());
+    names.extend(class.into_iter().map(str::to_owned));
     names.extend(
         ["doctype", "name", "flags", "dont_update_if_missing"]
             .iter()
@@ -658,9 +708,25 @@ fn dir_public_names(doc: &Document, meta: &DocMeta) -> FrappeResult<Option<Vec<S
     ))
 }
 
-/// Kunci `dir_*` manifest controller inti (`gen_core_controllers.py:scan_dir`), hanya nama: `base` = properti dan
-/// callable `Document`; `nested` = delta dan atribut `__init__` `NestedSet`; per DocType nama delta, `class_attrs`, dan
-/// `dir_init_attrs` (`None` bila `dir_error`).
+/// Controller class attributes of a Rust app DocType: whitelisted methods and implemented events. None if the
+/// DocType does not belong to a Rust app.
+fn app_class(meta: &DocMeta) -> Option<Vec<&'static str>> {
+    use karat_doc::controller::{Status, registry};
+    apps().doctype(meta.module().unwrap_or_default(), &meta.name)?;
+    Some(match registry().status(meta) {
+        Status::Ported(c) => c
+            .methods()
+            .iter()
+            .map(|(name, _)| *name)
+            .chain(c.events().iter().map(|ev| ev.as_str()))
+            .collect(),
+        _ => Vec::new(),
+    })
+}
+
+/// The `dir_*` keys of the core controller manifest (`gen_core_controllers.py:scan_dir`), names only: `base` = the
+/// properties and callables of `Document`; `nested` = the delta and `__init__` attributes of `NestedSet`; per
+/// DocType the names of the delta, `class_attrs`, and `dir_init_attrs` (`None` if `dir_error`).
 struct DirManifest {
     base: Vec<String>,
     nested: Vec<String>,
@@ -671,7 +737,9 @@ fn dir_manifest() -> FrappeResult<&'static DirManifest> {
     static M: std::sync::OnceLock<Result<DirManifest, String>> = std::sync::OnceLock::new();
     M.get_or_init(|| parse_dir_manifest(karat_doc::controller::CORE_MANIFEST_JSON))
         .as_ref()
-        .map_err(|e| FrappeError::internal(format!("manifest dir() controller rusak: {e}")))
+        .map_err(|e| {
+            FrappeError::internal(format!("the controller dir() manifest is corrupt: {e}"))
+        })
 }
 
 fn parse_dir_manifest(raw: &str) -> Result<DirManifest, String> {
@@ -693,7 +761,7 @@ fn parse_dir_manifest(raw: &str) -> Result<DirManifest, String> {
     };
     let base_doc = root
         .pointer("/dir_base/Document")
-        .ok_or("manifest tanpa dir_base.Document")?;
+        .ok_or("manifest without dir_base.Document")?;
     let mut base = strs(base_doc.get("properties"));
     base.extend(strs(base_doc.get("callables")));
     base.extend(strs(base_doc.get("unknown")));
@@ -702,7 +770,7 @@ fn parse_dir_manifest(raw: &str) -> Result<DirManifest, String> {
     let dts = root
         .get("doctypes")
         .and_then(Json::as_object)
-        .ok_or("manifest tanpa doctypes")?;
+        .ok_or("manifest without doctypes")?;
     let mut doctypes = std::collections::HashMap::new();
     for (name, e) in dts {
         let entry = if e.get("dir_error").is_some_and(|v| !v.is_null()) {
@@ -722,8 +790,8 @@ fn parse_dir_manifest(raw: &str) -> Result<DirManifest, String> {
     })
 }
 
-/// `type(doc).__name__` untuk kelas `Plain` (`model/document.py:import_controller`): DocType kustom -> `Document`
-/// (`NestedSet` bila `is_tree`), selain itu `doctype.replace(" ", "").replace("-", "")`.
+/// `type(doc).__name__` for the class `Plain` (`model/document.py:import_controller`): custom DocType -> `Document`
+/// (`NestedSet` if `is_tree`), otherwise `doctype.replace(" ", "").replace("-", "")`.
 fn controller_class_name(meta: &DocMeta) -> String {
     if meta.custom() {
         return if meta.truthy("is_tree") {
@@ -747,10 +815,10 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    /// Review G4 A-1: atribut kelas controller File dari manifest controller inti (pesan per tipe diamati di oracle,
-    /// `read/file/run_doc_method_file`).
+    /// Review G4 A-1: class attributes of the File controller from the core controller manifest (the messages per type
+    /// were observed on the oracle, `read/file/run_doc_method_file`).
     #[test]
-    fn atribut_kelas_controller_file() {
+    fn file_controller_class_attributes() {
         let mut meta = DocMeta::new("File");
         meta.set_attr("module", Value::from("Core"));
         let mut doc = Document::new("File".to_owned());
@@ -782,7 +850,7 @@ mod tests {
         assert!(matches!(attr("nonexistent_xyz"), DocAttr::Missing));
         let value = |m: &str| match attr(m) {
             DocAttr::Value { truthy, err } => (truthy, err.message),
-            _ => panic!("{m} bukan nilai"),
+            _ => panic!("{m} is not a value"),
         };
         let msg = |t: &str, hint: &str| {
             format!("'{t}' object has no attribute '__module__'. Did you mean: '{hint}'?")
@@ -798,22 +866,87 @@ mod tests {
             doc_attr(&remote, &meta, "is_remote_file").unwrap(),
             DocAttr::Value { truthy: true, .. }
         ));
-        // DocType `Ported` lain (Report) tetap D-4 untuk atribut kelas controller.
-        let mut report = DocMeta::new("Report");
-        report.set_attr("module", Value::from("Core"));
+        // A `Ported` DocType outside `CONTROLLER_ATTRS` (Website Settings) stays D-4 for controller class attributes.
+        let mut settings = DocMeta::new("Website Settings");
+        settings.set_attr("module", Value::from("Website"));
         let err = doc_attr(
-            &Document::new("Report".to_owned()),
-            &report,
-            "toggle_disable",
+            &Document::new("Website Settings".to_owned()),
+            &settings,
+            "validate_footer_items",
         )
         .err()
         .unwrap();
         assert_eq!(err.exc, ExcType::NotImplementedError);
     }
 
-    /// K-M5-45 (c): saran CPython `Did you mean` atas `dir(doc)` tanpa nama bergaris bawah; nama berawalan `_` D-4.
+    /// Class attributes of the Report controller (M6 S13): the ported methods, and other functions that are not
+    /// whitelisted.
     #[test]
-    fn saran_attribute_error_dir_doc() {
+    fn report_controller_class_attributes() {
+        let mut meta = DocMeta::new("Report");
+        meta.set_attr("module", Value::from("Core"));
+        let doc = Document::new("Report".to_owned());
+        let attr = |m: &str| doc_attr(&doc, &meta, m).unwrap();
+        for m in ["set_doctype_roles", "set_print_defaults", "toggle_disable"] {
+            assert!(
+                matches!(
+                    attr(m),
+                    DocAttr::WhitelistedIn { module } if module == "frappe.core.doctype.report.report"
+                ),
+                "{m}"
+            );
+        }
+        for m in ["validate", "execute_query_report"] {
+            assert!(
+                matches!(attr(m), DocAttr::NotWhitelistedIn { name, .. } if name == m),
+                "{m}"
+            );
+        }
+        assert!(matches!(attr("nonexistent_xyz"), DocAttr::Missing));
+    }
+
+    /// M6 controller classes without whitelisted methods (K-M6-91 b): all their functions give 403, hooks and helpers
+    /// alike.
+    #[test]
+    fn m6_controller_class_attributes() {
+        for (doctype, module, path, names) in [
+            (
+                "Module Def",
+                "Core",
+                "frappe.core.doctype.module_def.module_def",
+                ["on_update", "before_rename", "delete_module_from_file"],
+            ),
+            (
+                "Workflow",
+                "Workflow",
+                "frappe.workflow.doctype.workflow.workflow",
+                ["validate", "set_active", "validate_docstatus"],
+            ),
+        ] {
+            let mut meta = DocMeta::new(doctype);
+            meta.set_attr("module", Value::from(module));
+            let doc = Document::new(doctype.to_owned());
+            let attr = |m: &str| doc_attr(&doc, &meta, m).unwrap();
+            for m in names {
+                assert!(
+                    matches!(
+                        attr(m),
+                        DocAttr::NotWhitelistedIn { module, name } if module == path && name == m
+                    ),
+                    "{doctype} {m}"
+                );
+            }
+            assert!(
+                matches!(attr("nonexistent_xyz"), DocAttr::Missing),
+                "{doctype}"
+            );
+        }
+    }
+
+    /// K-M5-45 (c): the CPython `Did you mean` suggestion over `dir(doc)` without underscore names; a name that starts
+    /// with `_` is D-4.
+    #[test]
+    fn attribute_error_suggestions_from_dir_doc() {
         let mut meta = DocMeta::new("Role");
         meta.set_attr("module", Value::from("Core"));
         let mut row = indexmap::IndexMap::new();
@@ -841,7 +974,7 @@ mod tests {
         assert_eq!(msg("nope"), attr("nope", None));
         let d4 = missing_attr_error(&doc, &meta, "_nope").err().unwrap();
         assert_eq!(d4.exc, ExcType::NotImplementedError);
-        // Kelas controller di luar manifest dan app fixture: D-4.
+        // A controller class outside the manifest and the fixture app: D-4.
         let mut other = DocMeta::new("App Lain");
         other.set_attr("module", Value::from("App Lain"));
         let d4 = missing_attr_error(&Document::new("App Lain".to_owned()), &other, "x")
@@ -851,7 +984,7 @@ mod tests {
     }
 
     #[test]
-    fn sbool_seperti_python() {
+    fn sbool_like_python() {
         assert_eq!(sbool(&json!("true")), json!(true));
         assert_eq!(sbool(&json!("TRUE")), json!(true));
         assert_eq!(sbool(&json!("1")), json!(true));
@@ -863,7 +996,7 @@ mod tests {
     }
 
     #[test]
-    fn target_dan_pesan_not_found() {
+    fn target_and_not_found_message() {
         assert_eq!(
             DocTarget::from_json(json!({"a": 1})),
             DocTarget::Filters(json!({"a": 1}))
@@ -892,9 +1025,10 @@ mod tests {
         assert!(document_methods::WHITELISTED.contains(&"submit"));
     }
 
-    /// Pesan `is_whitelisted(<nilai>)` per tipe Python, diamati di oracle 9 Des 2026 (`write/api/doc_method`).
+    /// The `is_whitelisted(<value>)` messages per Python type, observed on the oracle 9 Dec 2026
+    /// (`write/api/doc_method`).
     #[test]
-    fn atribut_bukan_fungsi_per_tipe() {
+    fn non_function_attribute_per_type() {
         let msg = |m: &str, v: Value| attr_not_function(m, &v).message;
         assert_eq!(
             msg("count", Value::Int(5)),

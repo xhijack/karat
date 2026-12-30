@@ -9,7 +9,7 @@ use crate::Row;
 use karat_core::{ExcType, Value};
 use serde_json::{Map, Value as Json};
 
-/// Nama parameter `DatabaseQuery.execute` dalam urutan signature (`self` tidak termasuk).
+/// Parameter names of `DatabaseQuery.execute` in signature order (`self` not included).
 const EXECUTE_PARAMS: [&str; 31] = [
     "fields",
     "filters",
@@ -44,8 +44,8 @@ const EXECUTE_PARAMS: [&str; 31] = [
     "ignore_user_permissions",
 ];
 
-/// Keyword argument `DatabaseQuery.execute(**kwargs)` (nilai Python hasil `json.loads`/form). Parameter yang
-/// tidak diisi memakai default signature.
+/// Keyword arguments of `DatabaseQuery.execute(**kwargs)` (Python values from `json.loads`/the form). A parameter that
+/// is not set uses the signature default.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ExecuteArgs(Map<String, Json>);
 
@@ -54,9 +54,9 @@ impl ExecuteArgs {
         Self::default()
     }
 
-    /// Binding `**kwargs` ke signature: key yang tidak dikenal -> `TypeError` seperti CPython (key pertama
-    /// dalam urutan dict), dengan saran `Did you mean '...'?` CPython 3.14 (`Python/ceval.c`, kandidat semua
-    /// parameter yang bisa dipakai sebagai keyword termasuk `self`).
+    /// Binding `**kwargs` to the signature: an unknown key -> `TypeError` like CPython (the first key
+    /// in dict order), with CPython 3.14's `Did you mean '...'?` suggestion (`Python/ceval.c`, the candidates are all
+    /// parameters that can be used as a keyword, including `self`).
     pub fn from_kwargs(kwargs: Map<String, Json>) -> QueryResult<Self> {
         if let Some(k) = kwargs
             .keys()
@@ -76,13 +76,13 @@ impl ExecuteArgs {
         Ok(Self(kwargs))
     }
 
-    /// Isi satu argumen (builder untuk pemanggil Rust, mis. `frappe.get_all`).
+    /// Set one argument (a builder for Rust callers, e.g. `frappe.get_all`).
     pub fn set(mut self, key: &str, value: Json) -> Self {
         self.0.insert(key.to_owned(), value);
         self
     }
 
-    /// Nilai argumen; `None` = tidak diisi.
+    /// Value of an argument; `None` = not set.
     pub fn get(&self, key: &str) -> Option<&Json> {
         self.0.get(key)
     }
@@ -92,22 +92,22 @@ impl ExecuteArgs {
     }
 }
 
-/// `DatabaseQuery(doctype)`: meta, kolom tabel, user sesi, dan permission diambil dari [`QueryEnv`].
+/// `DatabaseQuery(doctype)`: meta, table columns, the session user, and permissions come from [`QueryEnv`].
 #[derive(Debug, Clone, Copy)]
 pub struct DatabaseQuery<'a> {
-    /// Nama DocType seperti diminta (tabel `tab<doctype>`).
+    /// DocType name as requested (table `tab<doctype>`).
     pub doctype: &'a str,
 }
 
-/// Hasil persiapan `execute` sampai `frappe.qb.get_query`.
+/// Result of preparing `execute` up to `frappe.qb.get_query`.
 struct Prepared {
     query: SelectQuery,
     with_comment_count: bool,
 }
 
 impl DatabaseQuery<'_> {
-    /// Bagian `execute` sampai `query = frappe.qb.get_query(**kwargs)`; `Ok(None)` = tabel tidak ada dan
-    /// `ignore_ddl` (hasil `[]`).
+    /// The part of `execute` up to `query = frappe.qb.get_query(**kwargs)`; `Ok(None)` = the table does not exist and
+    /// `ignore_ddl` (result `[]`).
     async fn prepare(
         &self,
         env: &mut dyn QueryEnv,
@@ -136,14 +136,14 @@ impl DatabaseQuery<'_> {
         }
         let meta = require_meta(env, self.doctype).await?;
         if meta.is_virtual() {
-            // STUB S-QUERY-04: DocType virtual memanggil `controller.get_list` (`_handle_virtual_doctype`).
+            // STUB S-QUERY-04: a virtual DocType calls `controller.get_list` (`_handle_virtual_doctype`).
             return Err(QueryError::unsupported(format!(
-                "get_list DocType virtual {}",
+                "get_list virtual DocType {}",
                 self.doctype
             )));
         }
 
-        // Argumen lama: `limit_start`/`start` -> offset, `limit_page_length`/`page_length` -> limit.
+        // Old arguments: `limit_start`/`start` -> offset, `limit_page_length`/`page_length` -> limit.
         let mut offset = args.get("offset").cloned().unwrap_or(Json::Null);
         let mut limit = args.get("limit").cloned().unwrap_or(Json::Null);
         if args.truthy("limit_start") && offset.is_null() {
@@ -174,18 +174,19 @@ impl DatabaseQuery<'_> {
                 && !u.is_empty()
                 && env.perm().is_some_and(|p| p.user() != u)
             {
-                // Penyedia permission dibuat pemanggil untuk satu user; `user` lain belum didukung.
+                // The caller creates the permission provider for one user; another `user` is not supported yet.
                 return Err(QueryError::unsupported(format!(
-                    "argumen user {u} berbeda dari user penyedia permission"
+                    "user argument {u} differs from the user of the permission provider"
                 )));
             }
             Access::Perm
         };
         let distinct = args.truthy("distinct");
-        // `cint(limit)`/`cint(offset)` Python tanpa batas (QRY-3): satu sumber untuk nilai i64 query (saturasi) dan
-        // literal LIMIT/OFFSET di bawah. Dulu nilai i64 diambil dari `cint` i64 (`int(s)` gagal di luar i64 lalu
-        // `int(float(s))`), sehingga teks 310..4.300 digit (`float` = inf) menjadi 0 dan query berjalan tanpa LIMIT,
-        // padahal upstream menulis literalnya dan MariaDB menolak 1064 (G3A-1, review G3: pemanggil `cint_big`).
+        // Python's unbounded `cint(limit)`/`cint(offset)` (QRY-3): one source for the query's i64 value (saturating)
+        // and the LIMIT/OFFSET literals below. The i64 value used to come from an i64 `cint` (`int(s)` fails outside
+        // i64, then `int(float(s))`), so text of 310..4,300 digits (`float` = inf) became 0 and the query ran without a
+        // LIMIT, while upstream writes the literal and MariaDB rejects it with 1064 (G3A-1, review G3: callers of
+        // `cint_big`).
         let big_limit = karat_core::pystr::cint_big(&limit);
         let big_offset = karat_core::pystr::cint_big(&offset);
         let q = GetQuery {
@@ -205,9 +206,9 @@ impl DatabaseQuery<'_> {
             ignore_user_permissions: args.truthy("ignore_user_permissions"),
         };
         let mut query = get_query(&q, env).await?;
-        // pypika menulis LIMIT/OFFSET apa adanya; bilangan Python di atas 2^64-1 ditolak MariaDB saat query
-        // dijalankan (1064 `MySQLdb.ProgrammingError` `near '<nilai>...'`, QRY-3). Karat mengirim literal yang
-        // sama supaya pesan server sama; `_debug_messages` memuat teks SQL Karat (DEV-19).
+        // pypika writes LIMIT/OFFSET as they are; MariaDB rejects a Python number above 2^64-1 when the query runs
+        // (1064 `MySQLdb.ProgrammingError` `near '<value>...'`, QRY-3). Karat sends the same literal
+        // so that the server message is the same; `_debug_messages` holds Karat's SQL text (DEV-19).
         if big_limit.exceeds_u64() || big_offset.exceeds_u64() {
             let text = |p: &karat_core::pystr::PyInt| match p {
                 karat_core::pystr::PyInt::Small(i) => i.to_string(),
@@ -217,14 +218,14 @@ impl DatabaseQuery<'_> {
             let limit_text = if q.limit != 0 {
                 text(&big_limit)
             } else {
-                // `MAX_LIMIT` bila hanya OFFSET.
+                // `MAX_LIMIT` if there is only OFFSET.
                 u64::MAX.to_string()
             };
             query.set_literal_limit(limit_text, offset_text);
         }
 
-        // `with_comment_count`: tidak untuk `as_list`, dan baris `distinct` tanpa `name` sendiri bisa mewakili
-        // beberapa dokumen.
+        // `with_comment_count`: not for `as_list`, and a `distinct` row without its own `name` can stand for
+        // several documents.
         let with_comment_count = args.get("with_comment_count").is_some_and(py::sbool)
             && !args.truthy("as_list")
             && !self.doctype.is_empty()
@@ -241,8 +242,8 @@ impl DatabaseQuery<'_> {
         }))
     }
 
-    /// `execute(..., run=0)`: query tanpa dijalankan (`reportview.get_count`). `Ok(None)` bila tabel tidak
-    /// ada dan `ignore_ddl`.
+    /// `execute(..., run=0)`: the query without running it (`reportview.get_count`). `Ok(None)` if the table does not
+    /// exist and `ignore_ddl`.
     pub async fn get_query(
         &self,
         env: &mut dyn QueryEnv,
@@ -251,11 +252,11 @@ impl DatabaseQuery<'_> {
         Ok(self.prepare(env, args).await?.map(|p| p.query))
     }
 
-    /// `execute(...)`: `query.run(debug, as_dict=not as_list, update)` atau `pluck`, lalu
-    /// `_add_comment_count`. Pesan `debug`/error sintaks masuk `log` (`frappe.local.debug_log`).
+    /// `execute(...)`: `query.run(debug, as_dict=not as_list, update)` or `pluck`, then
+    /// `_add_comment_count`. `debug` messages/syntax errors go to `log` (`frappe.local.debug_log`).
     ///
-    /// `run` falsy (`if not run: return query`, setelah `ignore_ddl` dan `get_query` sehingga error validasi dan
-    /// permission tetap menang): [`QueryError::NotRun`]; pemanggil menerjemahkan objek query pypika itu.
+    /// A falsy `run` (`if not run: return query`, after `ignore_ddl` and `get_query`, so validation and permission
+    /// errors still win): [`QueryError::NotRun`]; the caller translates that pypika query object.
     pub async fn execute(
         &self,
         env: &mut dyn QueryEnv,
@@ -283,7 +284,7 @@ impl DatabaseQuery<'_> {
         Ok(out)
     }
 
-    /// [`Self::execute`] dengan hasil dict (pemanggil internal tanpa `pluck`/`as_list`).
+    /// [`Self::execute`] with a dict result (internal callers without `pluck`/`as_list`).
     pub async fn execute_dicts(
         &self,
         env: &mut dyn QueryEnv,
@@ -293,14 +294,14 @@ impl DatabaseQuery<'_> {
         match self.execute(env, args, &mut log).await? {
             QueryOutput::Dicts(rows) => Ok(rows),
             _ => Err(QueryError::unsupported(
-                "hasil get_list bukan dict (pluck/as_list) untuk pemanggil internal",
+                "get_list result is not a dict (pluck/as_list) for an internal caller",
             )),
         }
     }
 }
 
-/// `_add_comment_count(result)`: `_comments` dibuang, `_comment_count` = panjang list JSON (0 bila bukan
-/// list atau JSON rusak) di akhir baris.
+/// `_add_comment_count(result)`: `_comments` is dropped, `_comment_count` = the length of the JSON list (0 if it is not
+/// a list or the JSON is broken) at the end of the row.
 pub fn add_comment_count(rows: &mut [Row]) {
     for row in rows {
         let raw = row.shift_remove("_comments");
@@ -316,7 +317,7 @@ pub fn add_comment_count(rows: &mut [Row]) {
     }
 }
 
-/// `frappe.get_all(doctype, filters, fields, ...)` tanpa permission: `limit_page_length=0` bila tidak diisi.
+/// `frappe.get_all(doctype, filters, fields, ...)` without permissions: `limit_page_length=0` if not set.
 pub async fn run_list(
     env: &mut dyn QueryEnv,
     doctype: &str,
@@ -346,7 +347,7 @@ mod tests {
     }
 
     #[test]
-    fn kwarg_asing_typeerror() {
+    fn unknown_kwarg_typeerror() {
         let mut m = Map::new();
         m.insert("fields".into(), json!(["name"]));
         m.insert("docstatus".into(), json!(0));
@@ -359,7 +360,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn argumen_lama_dan_comment_count() {
+    async fn legacy_arguments_and_comment_count() {
         let a = ExecuteArgs::new()
             .set("fields", json!(["name", "title"]))
             .set("start", json!(2))
@@ -370,7 +371,7 @@ mod tests {
             built(a).await,
             "SELECT `name`, `title`, `_comments` FROM `tabKT Simple` ORDER BY `creation` DESC LIMIT ? OFFSET ?"
         );
-        // `limit` eksplisit menang atas `page_length`; distinct tanpa name: tanpa _comments.
+        // An explicit `limit` beats `page_length`; distinct without name: no _comments.
         let a = ExecuteArgs::new()
             .set("fields", json!(["status"]))
             .set("limit", json!(5))
@@ -381,7 +382,7 @@ mod tests {
             built(a).await,
             "SELECT DISTINCT `status` FROM `tabKT Simple` ORDER BY `creation` DESC LIMIT ?"
         );
-        // Field dan filter tertukar.
+        // Fields and filters swapped.
         let a = ExecuteArgs::new().set("fields", json!({"status": "Open"}));
         assert_eq!(
             built(a).await,
@@ -389,11 +390,11 @@ mod tests {
         );
     }
 
-    /// G3A-1 (review G3, pemanggil `cint_big`): LIMIT/OFFSET mengikuti `cint` Python tanpa batas. Teks 310..4.300
-    /// digit (`float` = inf) dulu menjadi 0 (tanpa LIMIT, 200); kini literal seperti pypika sehingga MariaDB menolak
-    /// 1064 seperti oracle. Lebih dari 4.300 digit: `int()` gagal, `float` = inf, `cint` 0 (tanpa LIMIT/OFFSET).
+    /// G3A-1 (review G3, callers of `cint_big`): LIMIT/OFFSET follow Python's unbounded `cint`. Text of 310..4,300
+    /// digits (`float` = inf) used to become 0 (no LIMIT, 200); now it is a literal like pypika's, so MariaDB rejects
+    /// it with 1064 like the oracle. More than 4,300 digits: `int()` fails, `float` = inf, `cint` 0 (no LIMIT/OFFSET).
     #[tokio::test]
-    async fn limit_offset_teks_panjang() {
+    async fn long_text_limit_offset() {
         async fn sql(args: ExecuteArgs) -> String {
             let mut env = super::super::testenv::TestEnv::new(vec![kt_simple()]);
             let dq = DatabaseQuery {
@@ -432,7 +433,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn run_falsy_setelah_get_query() {
+    async fn falsy_run_after_get_query() {
         let mut env = super::super::testenv::TestEnv::new(vec![kt_simple()]);
         let mut log = Vec::new();
         for run in [json!(false), json!(0), json!(null), json!("")] {
@@ -446,7 +447,7 @@ mod tests {
             .await;
             assert!(matches!(res, Err(QueryError::NotRun)), "run={run}");
         }
-        // Error dari get_query (DocType tidak ada) tetap menang atas `if not run: return query`.
+        // An error from get_query (missing DocType) still beats `if not run: return query`.
         let a = ExecuteArgs::new()
             .set("fields", json!(["name"]))
             .set("run", json!(false));
@@ -454,13 +455,13 @@ mod tests {
             .execute(&mut env, &a, &mut log)
             .await;
         assert!(!matches!(res, Err(QueryError::NotRun) | Ok(_)), "{res:?}");
-        // Tanpa penanganan pemanggil: exception lolos ke gunicorn.
+        // Without handling by the caller: the exception escapes to gunicorn.
         let e: karat_core::FrappeError = QueryError::NotRun.into();
         assert!(e.uncaught);
     }
 
     #[test]
-    fn comment_count_per_baris() {
+    fn comment_count_per_row() {
         let mut rows: Vec<Row> = vec![IndexMap::new(), IndexMap::new(), IndexMap::new()];
         rows[0].insert("name".into(), Value::from("a"));
         rows[0].insert("_comments".into(), Value::from("[{\"x\":1},{\"y\":2}]"));

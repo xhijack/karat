@@ -1,9 +1,9 @@
-# Nilai semua fieldtype KT Types lewat reportview (desk/reportview.py:get -> compress, get_list tanpa compress):
-# serialisasi Int/Float/Currency/Percent/Rating/Duration (int vs float, presisi decimal(21,9)), Date, Datetime
-# bermikrodetik, Time (timedelta, format str(timedelta)), Check, teks panjang/JSON/Geolocation/Password, Link dan
-# Dynamic Link, NULL vs "" vs 0. Administrator (System Manager) membaca hidden_amount (permlevel 2) dan masked_note
-# (mask) tanpa mask; user_limited (token, langkah terakhir dengan Cookie sid=Guest karena token diabaikan bila sesi
-# sudah login: auth.py:validate_api_key_secret) kehilangan hidden_amount (validate_fields) dan masked_note di-mask.
+# Values of all KT Types fieldtypes through reportview (desk/reportview.py:get -> compress, get_list without compress):
+# serialization of Int/Float/Currency/Percent/Rating/Duration (int vs float, precision decimal(21,9)), Date, Datetime
+# with microseconds, Time (timedelta, format str(timedelta)), Check, long text/JSON/Geolocation/Password, Link and
+# Dynamic Link, NULL vs "" vs 0. Administrator (System Manager) reads hidden_amount (permlevel 2) and masked_note (mask)
+# unmasked; user_limited (token, last steps with Cookie sid=Guest because the token is ignored when the session is
+# already logged in: auth.py:validate_api_key_secret) loses hidden_amount (validate_fields) and masked_note is masked.
 name: read/reportview/compress_types
 as: Administrator
 milestone: M2
@@ -12,7 +12,7 @@ headers:
   X-Frappe-CMD: ""
   X-Requested-With: XMLHttpRequest
 steps:
-  - name: reportview.get angka dan tanggal
+  - name: reportview.get numbers and dates
     request:
       method: QUERY
       path: /api/method/frappe.desk.reportview.get
@@ -28,7 +28,7 @@ steps:
         with_comment_count: 1
     expect_same: [status, body, raw]
 
-  - name: reportview.get teks, link, dan media
+  - name: reportview.get text, link, and media
     request:
       method: QUERY
       path: /api/method/frappe.desk.reportview.get
@@ -42,7 +42,7 @@ steps:
         page_length: 100
     expect_same: [status, body, raw]
 
-  - name: reportview.get teks panjang, JSON, Geolocation, Password
+  - name: reportview.get long text, JSON, Geolocation, Password
     request:
       method: QUERY
       path: /api/method/frappe.desk.reportview.get
@@ -56,7 +56,7 @@ steps:
         page_length: 100
     expect_same: [status, body, raw]
 
-  - name: reportview.get_list angka dan tanggal tanpa compress
+  - name: reportview.get_list numbers and dates without compress
     request:
       method: QUERY
       path: /api/method/frappe.desk.reportview.get_list
@@ -69,7 +69,7 @@ steps:
         limit: 100
     expect_same: [status, body, raw]
 
-  - name: reportview.get child Table MultiSelect lewat field anak
+  - name: reportview.get child Table MultiSelect through a child field
     request:
       method: QUERY
       path: /api/method/frappe.desk.reportview.get
@@ -83,7 +83,7 @@ steps:
         page_length: 100
     expect_same: [status, body, raw]
 
-  - name: reportview.get user_limited tanpa hidden_amount dan masked_note di-mask
+  - name: reportview.get user_limited without hidden_amount and with masked_note masked
     request:
       method: QUERY
       path: /api/method/frappe.desk.reportview.get

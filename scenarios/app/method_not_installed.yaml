@@ -1,0 +1,39 @@
+# The app is in the bench and in the binary, but not installed on the site yet (FR-SDK-1, docs/m6/sdk.md 7.10):
+# `frappe.get_attr` refuses before it checks `whitelist`. scripts/demo-parity.sh runs this scenario before
+# `install-app`.
+name: app/method_not_installed
+as: Administrator
+milestone: M6
+isolation: shared
+oracle: oe
+headers:
+  Accept: application/json
+steps:
+  - name: v1
+    request:
+      method: GET
+      path: /api/method/karat_demo.api.hello
+      query: { name: x }
+    expect_same: [status, error_shape, body]
+  - name: v2
+    request:
+      method: POST
+      path: /api/v2/method/karat_demo.api.hello
+      json: { name: x }
+    expect_same: [status, error_shape, body]
+  - name: Guest
+    request:
+      method: GET
+      path: /api/method/karat_demo.api.hello
+      headers: { Cookie: "" }
+      query: { name: x }
+    expect_same: [status, error_shape, body]
+  - name: DocType app
+    request: { method: GET, path: /api/resource/Demo Task }
+    expect_same: [status, error_shape, body]
+  - name: report app
+    request:
+      method: GET
+      path: /api/method/frappe.desk.query_report.run
+      query: { report_name: Demo Task Summary }
+    expect_same: [status, error_shape, body]

@@ -1,12 +1,13 @@
-# getdoc dan frappe.client.get Scheduled Job Type (M5 S11, FR-JOB-3, controller `SPEC.md:411`;
+# getdoc and frappe.client.get of Scheduled Job Type (M5 S11, FR-JOB-3, controller `SPEC.md:411`;
 # `frappe/core/doctype/scheduled_job_type/scheduled_job_type.py:next_execution`, `get_next_execution`, docs/m5/jobs.md
-# 3.2): properti virtual `next_execution` dihitung dari `creation` (semua `last_execution` NULL di snapshot) lewat
-# croniter; `cron_format` di respons tetap `""` untuk frekuensi non-Cron karena `as_dict` menyerialkan `cron_format`
-# sebelum properti memutasinya ke nilai `CRON_MAP`. Job Maintenance memakai offset `sha1(site) % 60` (oracle.localhost
-# 38, karat.localhost 34; beda nama site, bukan beda perilaku), jadi langkahnya membandingkan semua path kecuali
-# `next_execution` (key-nya tetap dibandingkan lewat `$keys`; nilainya diuji `crates/karat-doc/src/
-# scheduled_job_type.rs` dan `crates/karat-jobs/src/sjt.rs`). Scheduled Job Type tanpa `track_seen`/`track_views`,
-# jadi getdoc tidak menulis. Token user_sysmgr (System Manager); user_limited 403. Hanya baca.
+# 3.2): the virtual property `next_execution` is computed from `creation` (every `last_execution` is NULL in the
+# snapshot) through croniter; `cron_format` in the response stays `""` for non-Cron frequencies because `as_dict`
+# serializes `cron_format` before the property mutates it to the `CRON_MAP` value. Maintenance jobs use the offset
+# `sha1(site) % 60` (oracle.localhost 38, karat.localhost 34; a different site name, not different behaviour), so their
+# step compares every path except `next_execution` (the key is still compared through `$keys`; the value is tested in
+# `crates/karat-doc/src/ scheduled_job_type.rs` and `crates/karat-jobs/src/sjt.rs`). Scheduled Job Type has no
+# `track_seen`/`track_views`, so getdoc does not write. Token of user_sysmgr (System Manager); user_limited 403. Read
+# only.
 name: read/jobs/scheduled_job_type_getdoc
 milestone: M5
 headers:
@@ -125,28 +126,28 @@ steps:
       query: { doctype: Scheduled Job Type, name: rcqme25u9m }
     expect_same: [status, body]
 
-  - name: getdoc Hourly Maintenance (sync_user_settings) tanpa nilai next_execution (offset per nama site)
+  - name: getdoc Hourly Maintenance (sync_user_settings) without the next_execution value (offset per site name)
     request:
       method: GET
       path: /api/method/frappe.desk.form.load.getdoc
       query: { doctype: Scheduled Job Type, name: rcqmv46jgm }
     expect_same: [status, "body.docs[0].$keys", "body.docs[0].name", "body.docs[0].frequency", "body.docs[0].cron_format", "body.docs[0].create_log", "body.docs[0].method", "body.docs[0].creation", "body.docs[0].modified", "body.docs[0].stopped", body.docinfo]
 
-  - name: frappe.client.get Hourly Maintenance (sync_user_settings) tanpa nilai next_execution
+  - name: frappe.client.get Hourly Maintenance (sync_user_settings) without the next_execution value
     request:
       method: GET
       path: /api/method/frappe.client.get
       query: { doctype: Scheduled Job Type, name: rcqmv46jgm }
     expect_same: [status, body.message.$keys, body.message.name, body.message.frequency, body.message.cron_format, body.message.create_log, body.message.method, body.message.creation, body.message.modified, body.message.stopped]
 
-  - name: getdoc Daily Maintenance (clear_expired_sessions) tanpa nilai next_execution (offset per nama site)
+  - name: getdoc Daily Maintenance (clear_expired_sessions) without the next_execution value (offset per site name)
     request:
       method: GET
       path: /api/method/frappe.desk.form.load.getdoc
       query: { doctype: Scheduled Job Type, name: rcq34bsmhb }
     expect_same: [status, "body.docs[0].$keys", "body.docs[0].name", "body.docs[0].frequency", "body.docs[0].cron_format", "body.docs[0].create_log", "body.docs[0].method", "body.docs[0].creation", "body.docs[0].modified", "body.docs[0].stopped", body.docinfo]
 
-  - name: frappe.client.get Daily Maintenance (clear_expired_sessions) tanpa nilai next_execution
+  - name: frappe.client.get Daily Maintenance (clear_expired_sessions) without the next_execution value
     request:
       method: GET
       path: /api/method/frappe.client.get
@@ -159,7 +160,7 @@ steps:
       path: /api/resource/Scheduled Job Type/rcq1ia0p02
     expect_same: [status, body]
 
-  - name: getdoc user_limited ditolak
+  - name: getdoc user_limited rejected
     request:
       method: GET
       path: /api/method/frappe.desk.form.load.getdoc
@@ -167,7 +168,7 @@ steps:
       headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001" }
     expect_same: [status, body.exc_type, body._server_messages]
 
-  - name: frappe.client.get user_limited ditolak
+  - name: frappe.client.get user_limited rejected
     request:
       method: GET
       path: /api/method/frappe.client.get
@@ -175,7 +176,7 @@ steps:
       headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001" }
     expect_same: [status, body.exc_type, body._server_messages]
 
-  - name: getdoc nama tidak ada
+  - name: getdoc name does not exist
     request:
       method: GET
       path: /api/method/frappe.desk.form.load.getdoc

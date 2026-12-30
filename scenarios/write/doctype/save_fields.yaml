@@ -1,0 +1,396 @@
+# Save the form of a custom DocType from the form builder (FR-DESK-10): `desk/form/save.py:savedocs` with the whole
+# document and new field rows (`name = "new-docfield-<idx>"`, `__islocal`, `form_builder/store.js:get_updated_fields`).
+# `DocType.validate` (`core/doctype/doctype/doctype.py` 215-260): `scrub_field_names` (label without a fieldname, suffix
+# `_section`, a forbidden name gets `1`, dots are dropped, lowercase, `unique` turns off `search_index`),
+# `set_default_in_list_view`, `set_default_translatable`, `validate_document_type` (Transaction -> Document), Select
+# options are tidied. `on_update`: one `ALTER TABLE ... ADD COLUMN` then the indexes
+# (`mariadb/schema.py:MariaDBTable.alter`), Permission Log `Updated`, a Version with the client's raw `added` rows. A
+# document of the new DocType is created, read, and listed; a save with a stale `modified` is rejected; a save without
+# changes runs no DDL. `db_check` of the Permission Log leaves out the column `changes`: the order of its list is random
+# in the oracle, and its content is compared by `db_diff` (`write/dbdiff.yaml`, `unordered_sets`).
+name: write/doctype/save_fields
+as: Administrator
+milestone: M6
+isolation: reset
+ddl: true
+db_diff: auto
+headers:
+  Accept: "application/json"
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+  Origin: "${origin}"
+steps:
+  - name: DocType from the dialog with a named break
+    request:
+      method: POST
+      path: "/api/method/frappe.client.insert"
+      json:
+        doc:
+          doctype: DocType
+          name: KT6 Alpha
+          module: Karat Fixtures V4
+          custom: 1
+          editable_grid: 0
+          permissions:
+            - { role: System Manager, read: 1, write: 1, create: 1, delete: 1, report: 1, export: 1, share: 1, print: 1, email: 1, submit: 0 }
+          fields: [{ fieldtype: Section Break, fieldname: section_break_a }]
+    expect_same: [status, headers.content-type, body]
+
+  - name: form opened
+    request:
+      method: GET
+      path: "/api/method/frappe.desk.form.load.getdoc"
+      query: { doctype: DocType, name: KT6 Alpha }
+    expect_same: [status, headers.content-type, body]
+    capture:
+      cr: "body.docs[0].creation"
+      mo: "body.docs[0].modified"
+      s0: "body.docs[0].fields[0]"
+      p0: "body.docs[0].permissions[0]"
+
+  - name: savedocs fields of all types
+    request:
+      method: POST
+      path: "/api/method/frappe.desk.form.save.savedocs"
+      form:
+        doc:
+          read_only: 0
+          in_create: 0
+          protect_attached_files: 0
+          is_submittable: 0
+          istable: 0
+          issingle: 0
+          is_tree: 0
+          is_calendar_and_gantt: 0
+          quick_entry: 0
+          track_seen: 0
+          track_views: 0
+          beta: 0
+          deprecated: 0
+          is_virtual: 0
+          queue_in_background: 0
+          hide_toolbar: 0
+          allow_copy: 0
+          allow_import: 0
+          allow_events_in_timeline: 0
+          allow_auto_repeat: 0
+          make_attachments_public: 0
+          enable_upload_first_workflow: 0
+          show_title_field_in_link: 0
+          translated_doctype: 0
+          show_image_in_link: 0
+          force_re_route_to_default_view: 0
+          show_preview_popup: 0
+          show_name_in_global_search: 0
+          email_append_to: 0
+          has_web_view: 0
+          allow_guest_to_view: 0
+          doctype: DocType
+          name: KT6 Alpha
+          owner: Administrator
+          creation: "${cr}"
+          modified: "${mo}"
+          modified_by: Administrator
+          docstatus: 0
+          idx: 0
+          module: Karat Fixtures V4
+          custom: 1
+          naming_rule: Random
+          autoname: hash
+          allow_rename: 1
+          editable_grid: 0
+          grid_page_length: 50
+          rows_threshold_for_grid_search: 20
+          allow_bulk_edit: 1
+          track_changes: 1
+          title_field: title
+          search_fields: "title, ref_no"
+          link_display_mode: Search
+          sort_field: creation
+          sort_order: DESC
+          document_type: Transaction
+          index_web_pages_for_search: 1
+          engine: InnoDB
+          row_format: Dynamic
+          max_attachments: 0
+          __unsaved: 1
+          fields:
+            - "${s0}"
+            - doctype: DocField
+              name: new-docfield-2
+              __islocal: 1
+              __unsaved: 1
+              parent: KT6 Alpha
+              parentfield: fields
+              parenttype: DocType
+              idx: 2
+              fieldtype: Data
+              fieldname: title
+              label: Title
+              reqd: 1
+              in_global_search: 1
+            - { doctype: DocField, name: new-docfield-3, __islocal: 1, __unsaved: 1, parent: KT6 Alpha, parentfield: fields, parenttype: DocType, idx: 3, fieldtype: Int, fieldname: qty, label: Qty, non_negative: 1 }
+            - { doctype: DocField, name: new-docfield-4, __islocal: 1, __unsaved: 1, parent: KT6 Alpha, parentfield: fields, parenttype: DocType, idx: 4, fieldtype: Currency, fieldname: rate, label: Rate, precision: "3" }
+            - { doctype: DocField, name: new-docfield-5, __islocal: 1, __unsaved: 1, parent: KT6 Alpha, parentfield: fields, parenttype: DocType, idx: 5, fieldtype: Float, fieldname: ratio, label: Ratio, default: "1.5" }
+            - { doctype: DocField, name: new-docfield-6, __islocal: 1, __unsaved: 1, parent: KT6 Alpha, parentfield: fields, parenttype: DocType, idx: 6, fieldtype: Percent, fieldname: share, label: Share }
+            - { doctype: DocField, name: new-docfield-7, __islocal: 1, __unsaved: 1, parent: KT6 Alpha, parentfield: fields, parenttype: DocType, idx: 7, fieldtype: Check, fieldname: done, label: Done, default: "1" }
+            - doctype: DocField
+              name: new-docfield-8
+              __islocal: 1
+              __unsaved: 1
+              parent: KT6 Alpha
+              parentfield: fields
+              parenttype: DocType
+              idx: 8
+              fieldtype: Select
+              fieldname: status
+              label: Status
+              options: "Open\nClosed \n\n Batal"
+              default: Open
+            - { doctype: DocField, name: new-docfield-9, __islocal: 1, __unsaved: 1, parent: KT6 Alpha, parentfield: fields, parenttype: DocType, idx: 9, fieldtype: Link, fieldname: simple, label: Simple, options: KT Simple }
+            - doctype: DocField
+              name: new-docfield-10
+              __islocal: 1
+              __unsaved: 1
+              parent: KT6 Alpha
+              parentfield: fields
+              parenttype: DocType
+              idx: 10
+              fieldtype: Data
+              fieldname: simple_title
+              label: Simple Title
+              fetch_from: simple.title
+              read_only: 1
+            - { doctype: DocField, name: new-docfield-11, __islocal: 1, __unsaved: 1, parent: KT6 Alpha, parentfield: fields, parenttype: DocType, idx: 11, fieldtype: Column Break, fieldname: column_break_a }
+            - { doctype: DocField, name: new-docfield-12, __islocal: 1, __unsaved: 1, parent: KT6 Alpha, parentfield: fields, parenttype: DocType, idx: 12, fieldtype: Date, fieldname: due, label: Due, default: Today }
+            - { doctype: DocField, name: new-docfield-13, __islocal: 1, __unsaved: 1, parent: KT6 Alpha, parentfield: fields, parenttype: DocType, idx: 13, fieldtype: Datetime, fieldname: stamp, label: Stamp }
+            - { doctype: DocField, name: new-docfield-14, __islocal: 1, __unsaved: 1, parent: KT6 Alpha, parentfield: fields, parenttype: DocType, idx: 14, fieldtype: Time, fieldname: jam, label: Jam }
+            - { doctype: DocField, name: new-docfield-15, __islocal: 1, __unsaved: 1, parent: KT6 Alpha, parentfield: fields, parenttype: DocType, idx: 15, fieldtype: Duration, fieldname: lama, label: Lama }
+            - { doctype: DocField, name: new-docfield-16, __islocal: 1, __unsaved: 1, parent: KT6 Alpha, parentfield: fields, parenttype: DocType, idx: 16, fieldtype: Rating, fieldname: nilai, label: Nilai, options: "5" }
+            - doctype: DocField
+              name: new-docfield-17
+              __islocal: 1
+              __unsaved: 1
+              parent: KT6 Alpha
+              parentfield: fields
+              parenttype: DocType
+              idx: 17
+              fieldtype: Section Break
+              fieldname: section_break_b
+              label: Rincian
+              collapsible: 1
+            - { doctype: DocField, name: new-docfield-18, __islocal: 1, __unsaved: 1, parent: KT6 Alpha, parentfield: fields, parenttype: DocType, idx: 18, fieldtype: Small Text, fieldname: notes, label: Notes }
+            - { doctype: DocField, name: new-docfield-19, __islocal: 1, __unsaved: 1, parent: KT6 Alpha, parentfield: fields, parenttype: DocType, idx: 19, fieldtype: Text Editor, fieldname: body, label: Body }
+            - { doctype: DocField, name: new-docfield-20, __islocal: 1, __unsaved: 1, parent: KT6 Alpha, parentfield: fields, parenttype: DocType, idx: 20, fieldtype: Code, fieldname: kode, label: Kode, options: JSON }
+            - { doctype: DocField, name: new-docfield-21, __islocal: 1, __unsaved: 1, parent: KT6 Alpha, parentfield: fields, parenttype: DocType, idx: 21, fieldtype: JSON, fieldname: meta_json, label: Meta Json }
+            - doctype: DocField
+              name: new-docfield-22
+              __islocal: 1
+              __unsaved: 1
+              parent: KT6 Alpha
+              parentfield: fields
+              parenttype: DocType
+              idx: 22
+              fieldtype: Data
+              fieldname: code_name
+              label: Code Name
+              unique: 1
+              search_index: 1
+              length: 50
+            - { doctype: DocField, name: new-docfield-23, __islocal: 1, __unsaved: 1, parent: KT6 Alpha, parentfield: fields, parenttype: DocType, idx: 23, fieldtype: Data, fieldname: ref_no, label: Ref No, search_index: 1 }
+            - { doctype: DocField, name: new-docfield-24, __islocal: 1, __unsaved: 1, parent: KT6 Alpha, parentfield: fields, parenttype: DocType, idx: 24, fieldtype: Currency, label: Price Ex Tax }
+            - { doctype: DocField, name: new-docfield-25, __islocal: 1, __unsaved: 1, parent: KT6 Alpha, parentfield: fields, parenttype: DocType, idx: 25, fieldtype: Data, fieldname: Mixed_Case, label: Mixed Case }
+            - { doctype: DocField, name: new-docfield-26, __islocal: 1, __unsaved: 1, parent: KT6 Alpha, parentfield: fields, parenttype: DocType, idx: 26, fieldtype: Data, fieldname: a.b, label: Titik }
+            - { doctype: DocField, name: new-docfield-27, __islocal: 1, __unsaved: 1, parent: KT6 Alpha, parentfield: fields, parenttype: DocType, idx: 27, fieldtype: Data, label: Name }
+            - { doctype: DocField, name: new-docfield-28, __islocal: 1, __unsaved: 1, parent: KT6 Alpha, parentfield: fields, parenttype: DocType, idx: 28, fieldtype: Section Break, label: Items Section }
+            - { doctype: DocField, name: new-docfield-29, __islocal: 1, __unsaved: 1, parent: KT6 Alpha, parentfield: fields, parenttype: DocType, idx: 29, fieldtype: Table, fieldname: items, label: Items, options: KT Child }
+            - { doctype: DocField, name: new-docfield-30, __islocal: 1, __unsaved: 1, parent: KT6 Alpha, parentfield: fields, parenttype: DocType, idx: 30, fieldtype: Int, fieldname: besar, label: Besar, length: 20 }
+            - { doctype: DocField, name: new-docfield-31, __islocal: 1, __unsaved: 1, parent: KT6 Alpha, parentfield: fields, parenttype: DocType, idx: 31, fieldtype: Currency, fieldname: uang, label: Uang, length: 30 }
+            - { doctype: DocField, name: new-docfield-32, __islocal: 1, __unsaved: 1, parent: KT6 Alpha, parentfield: fields, parenttype: DocType, idx: 32, fieldtype: Attach, fieldname: lampiran, label: Lampiran }
+            - { doctype: DocField, name: new-docfield-33, __islocal: 1, __unsaved: 1, parent: KT6 Alpha, parentfield: fields, parenttype: DocType, idx: 33, fieldtype: Button, fieldname: tombol, label: Tombol }
+            - doctype: DocField
+              name: new-docfield-34
+              __islocal: 1
+              __unsaved: 1
+              parent: KT6 Alpha
+              parentfield: fields
+              parenttype: DocType
+              idx: 34
+              fieldtype: HTML
+              fieldname: isi_html
+              label: Isi Html
+              options: "<b>halo</b>"
+            - { doctype: DocField, name: new-docfield-35, __islocal: 1, __unsaved: 1, parent: KT6 Alpha, parentfield: fields, parenttype: DocType, idx: 35, fieldtype: Int, fieldname: terjemah, label: Terjemah, translatable: 1 }
+          permissions: ["${p0}"]
+          actions: []
+          links: []
+          states: []
+        action: Save
+    expect_same: [status, headers.content-type, body]
+    db_check:
+      # `DocType.sync_global_search` enqueues `rebuild_for_doctype`: it is awaited here, so that it does not run after
+      # the document is created.
+      - { table: __global_search, where: "doctype = 'KT6 Alpha'", settle: 5000 }
+      - { table: tabDocType, where: "name = 'KT6 Alpha'" }
+      - { table: tabDocField, where: "parent = 'KT6 Alpha'" }
+      - { table: tabDocPerm, where: "parent = 'KT6 Alpha'" }
+      - { table: tabVersion, where: "docname = 'KT6 Alpha'" }
+      - { table: tabPermission Log, where: "for_document = 'KT6 Alpha'", columns: [name, creation, owner, status, for_doctype, for_document, reference_type, reference, changed_by] }
+
+  - name: meta after the save
+    request:
+      method: GET
+      path: "/api/method/frappe.desk.form.load.getdoctype"
+      query: { doctype: KT6 Alpha, with_parent: "1" }
+    expect_same: [status, body]
+
+  - name: document with values
+    request:
+      method: POST
+      path: "/api/resource/KT6 Alpha"
+      json:
+        title: a
+        qty: 5
+        rate: 1.23456
+        status: Closed
+        simple: kt-simple-seed-1
+        due: "2026-12-22"
+        stamp: "2026-12-22 10:11:12"
+        jam: "08:09:10"
+        lama: 65
+        nilai: 0.6
+        code_name: K1
+        ref_no: R1
+        price_ex_tax: 10
+        mixed_case: x
+        ab: "y"
+        name1: z
+        items: [{ item: satu }]
+        besar: 5000000000
+        uang: 12
+    expect_same: [status, body]
+    capture:
+      n: body.data.name
+    db_check:
+      - { table: tabKT6 Alpha, where: "1 = 1" }
+
+  - name: document uses the defaults
+    request: { method: POST, path: "/api/resource/KT6 Alpha", json: { title: b } }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabKT6 Alpha, where: "title = 'b'" }
+
+  - name: duplicate unique value
+    request:
+      method: POST
+      path: "/api/resource/KT6 Alpha"
+      json: { title: c, code_name: K1 }
+    expect_same: [status, body]
+
+  - name: required field empty
+    request: { method: POST, path: "/api/resource/KT6 Alpha", json: { qty: 1 } }
+    expect_same: [status, body]
+
+  - name: negative value
+    request: { method: POST, path: "/api/resource/KT6 Alpha", json: { title: d, qty: -1 } }
+    expect_same: [status, body]
+
+  - name: document list
+    request:
+      method: GET
+      path: "/api/resource/KT6 Alpha"
+      query: { fields: "[\"*\"]", order_by: title asc }
+    expect_same: [status, body]
+
+  - name: stale modified rejected
+    request:
+      method: POST
+      path: "/api/method/frappe.desk.form.save.savedocs"
+      form:
+        doc:
+          read_only: 0
+          in_create: 0
+          protect_attached_files: 0
+          is_submittable: 0
+          istable: 0
+          issingle: 0
+          is_tree: 0
+          is_calendar_and_gantt: 0
+          quick_entry: 0
+          track_seen: 0
+          track_views: 0
+          beta: 0
+          deprecated: 0
+          is_virtual: 0
+          queue_in_background: 0
+          hide_toolbar: 0
+          allow_copy: 0
+          allow_import: 0
+          allow_events_in_timeline: 0
+          allow_auto_repeat: 0
+          make_attachments_public: 0
+          enable_upload_first_workflow: 0
+          show_title_field_in_link: 0
+          translated_doctype: 0
+          show_image_in_link: 0
+          force_re_route_to_default_view: 0
+          show_preview_popup: 0
+          show_name_in_global_search: 0
+          email_append_to: 0
+          has_web_view: 0
+          allow_guest_to_view: 0
+          doctype: DocType
+          name: KT6 Alpha
+          owner: Administrator
+          creation: "${cr}"
+          modified: "${mo}"
+          modified_by: Administrator
+          docstatus: 0
+          idx: 0
+          module: Karat Fixtures V4
+          custom: 1
+          naming_rule: Random
+          autoname: hash
+          allow_rename: 1
+          editable_grid: 0
+          grid_page_length: 50
+          rows_threshold_for_grid_search: 20
+          allow_bulk_edit: 1
+          track_changes: 1
+          title_field: title
+          search_fields: "title, ref_no"
+          link_display_mode: Search
+          sort_field: creation
+          sort_order: DESC
+          document_type: Transaction
+          index_web_pages_for_search: 1
+          engine: InnoDB
+          row_format: Dynamic
+          max_attachments: 0
+          __unsaved: 1
+          fields: ["${s0}"]
+          permissions: ["${p0}"]
+          actions: []
+          links: []
+          states: []
+        action: Save
+    expect_same: [status, headers.content-type, body]
+
+  - name: reload
+    request:
+      method: GET
+      path: "/api/method/frappe.desk.form.load.getdoc"
+      query: { doctype: DocType, name: KT6 Alpha }
+    expect_same: [status, headers.content-type, body]
+    capture:
+      d2: "body.docs[0]"
+
+  - name: save without changes
+    request:
+      method: POST
+      path: "/api/method/frappe.desk.form.save.savedocs"
+      form: { doc: "${d2}", action: Save }
+    expect_same: [status, headers.content-type, body]
+    db_check:
+      - { table: tabVersion, where: "docname = 'KT6 Alpha'" }
+      - { table: tabPermission Log, where: "for_document = 'KT6 Alpha'", columns: [name, creation, owner, status, for_doctype, for_document, reference_type, reference, changed_by] }

@@ -1,7 +1,7 @@
-# `fetch_from` / `fetch_if_empty` (FR-DOC-3 Link; tahap M3 S9), `Document.get_invalid_links` +
-# `set_fetch_from_value` (`model/document.py`): nilai field sumber Link diambil bersama validasinya; Data/Small
-# Text/Text dari Text Editor -> `unescape_html(strip_html(nilai))`; `fetch_if_empty` hanya bila field kosong; Link
-# tidak ada -> field fetch ikut None sebelum LinkValidationError. Baris child memakai Link barisnya sendiri.
+# `fetch_from` / `fetch_if_empty` (FR-DOC-3 Link; stage M3 S9), `Document.get_invalid_links` + `set_fetch_from_value`
+# (`model/document.py`): the values of the Link's source fields are fetched together with its validation; Data/Small
+# Text/Text from a Text Editor -> `unescape_html(strip_html(value))`; `fetch_if_empty` only when the field is empty;
+# missing Link -> the fetch fields become None too before LinkValidationError. A child row uses the Link of its own row.
 name: write/validate/fetch_from
 as: Administrator
 milestone: M3
@@ -12,7 +12,7 @@ headers:
   X-Frappe-CMD: ""
   X-Requested-With: XMLHttpRequest
 steps:
-  - name: fetch dari Text Editor dan fetch_if_empty kosong
+  - name: fetch from Text Editor and empty fetch_if_empty
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -26,7 +26,7 @@ steps:
     db_check:
       - { table: tabKT Validate, where: "name = '${a}'" }
 
-  - name: fetch_if_empty tidak menimpa nilai klien
+  - name: fetch_if_empty does not overwrite the client value
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -40,7 +40,7 @@ steps:
     db_check:
       - { table: tabKT Validate, where: "name = '${b}'" }
 
-  - name: fetch di baris child dan Link sumber kosong
+  - name: fetch in a child row and empty source Link
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -66,7 +66,7 @@ steps:
       - { table: tabKT Validate, where: "name = '${c}'" }
       - { table: tabKT Validate Row, where: "parent = '${c}'" }
 
-  - name: Link sumber tidak ada
+  - name: missing source Link
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs

@@ -1,16 +1,17 @@
-# DEV-45 (K-G4-1, review G3 A-6, review G4 D-1): field ber-mask (KT Types `masked_note` Data, KT Attach
-# `masked_amount` Currency; izin `mask` hanya System Manager) yang diminta lewat alias, fungsi, atau alias `name`
-# (`desk/listview.py:get_group_by_count` `f"{field} as name"`).
-# Upstream `model/utils/mask.py:mask_dict_results` mencari `field.fieldname` di key baris dan `query_builder/utils.py:
-# mask_fields` membangun `field_index_map` (as_list) dari alias, jadi oracle membocorkan nilai aslinya ("catatan
-# rahasia", 1234.5, baris total CSV). Karat fail-safe: `crates/karat-db/src/query/exec.rs:mask` juga memasker menurut
-# kolom sumber, sehingga langkah ber-alias ber-`deviation: DEV-45` (Karat `XXXXXXXX`, oracle nilai asli; laporan
-# difftest mencetak kedua nilai). Langkah kontrol tanpa alias, dan alias yang sama dengan nama field ber-mask (sudah
-# dimasker aturan nama upstream), identik dengan oracle.
-# Jalur: frappe.client.get_value v1/v2 (jalur paling langsung: satu panggilan per dokumen lewat filters),
-# frappe.client.get_list, /api/resource, /api/v2/document, frappe.desk.reportview.get/get_list/export_query (termasuk
-# baris total), dan get_group_by_count. Hanya baca; export_query menambah entri antrean Redis `insert_queue_for_Access
-# Log` di masing-masing sisi seperti read/reportview/export_query.
+# DEV-45 (K-G4-1, review G3 A-6, review G4 D-1): fields with mask (KT Types `masked_note` Data, KT Attach
+# `masked_amount` Currency; the `mask` permission only for System Manager) requested through an alias, a function, or
+# the alias `name` (`desk/listview.py:get_group_by_count` `f"{field} as name"`). Upstream
+# `model/utils/mask.py:mask_dict_results` looks for `field.fieldname` in the row keys and
+# `query_builder/utils.py: mask_fields` builds `field_index_map` (as_list) from the aliases, so the oracle leaks the
+# original values ("catatan rahasia", 1234.5, the CSV total row). Karat is fail-safe:
+# `crates/karat-db/src/query/exec.rs:mask` also masks by the source column, so the steps with an alias have
+# `deviation: DEV-45` (Karat `XXXXXXXX`, oracle the original value; the difftest report prints both values). The control
+# steps without an alias, and with an alias equal to the name of a masked field (already masked by the upstream name
+# rule), are identical to the oracle. Paths: frappe.client.get_value v1/v2 (the most direct path: one call per document
+# through filters), frappe.client.get_list, /api/resource, /api/v2/document,
+# frappe.desk.reportview.get/get_list/export_query (including the total row), and get_group_by_count. Read only;
+# export_query adds an entry to the Redis queue `insert_queue_for_Access Log` on each side, like
+# read/reportview/export_query.
 name: read/perm/mask_alias
 milestone: M4
 headers:
@@ -19,28 +20,28 @@ vars:
   one: '{"name": "ktt-003"}'
   two: '[["name", "in", ["ktt-003", "ktt-004"]]]'
 steps:
-  - name: kontrol get_value masked_note tanpa alias di-mask di kedua sisi
+  - name: control get_value masked_note without an alias is masked on both sides
     request:
       method: GET
       path: /api/method/frappe.client.get_value
       query: { doctype: KT Types, filters: "${one}", fieldname: '["name", "masked_note"]' }
     expect_same: [status, body]
 
-  - name: kontrol get_list alias sama dengan nama field ber-mask di-mask di kedua sisi
+  - name: control get_list alias equal to the name of the masked field is masked on both sides
     request:
       method: GET
       path: /api/method/frappe.client.get_list
       query: { doctype: KT Types, filters: "${two}", fields: '["name", "name as masked_note"]', order_by: name asc }
     expect_same: [status, body]
 
-  - name: kontrol reportview.get masked_note tanpa alias
+  - name: control reportview.get masked_note without an alias
     request:
       method: GET
       path: /api/method/frappe.desk.reportview.get
       query: { doctype: KT Types, filters: "${two}", fields: '["name", "masked_note"]', order_by: name asc }
     expect_same: [status, raw]
 
-  - name: kontrol export_query masked_amount tanpa alias dengan baris total
+  - name: control export_query masked_amount without an alias with a totals row
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.export_query
@@ -53,7 +54,7 @@ steps:
         add_totals_row: "1"
     expect_same: [status, headers.content-type, headers.content-disposition, raw]
 
-  - name: get_value v1 masked_note as m (oracle bocor, Karat di-mask)
+  - name: get_value v1 masked_note as m (oracle leaks, Karat masks)
     request:
       method: GET
       path: /api/method/frappe.client.get_value
@@ -61,7 +62,7 @@ steps:
     expect_same: [status, body]
     deviation: DEV-45
 
-  - name: get_value v2 masked_note as m (oracle bocor, Karat di-mask)
+  - name: get_value v2 masked_note as m (oracle leaks, Karat masks)
     request:
       method: GET
       path: /api/v2/method/frappe.client.get_value
@@ -77,7 +78,7 @@ steps:
     expect_same: [status, body]
     deviation: DEV-45
 
-  - name: frappe.client.get_list fungsi MAX atas masked_note
+  - name: frappe.client.get_list function MAX over masked_note
     request:
       method: GET
       path: /api/method/frappe.client.get_list
@@ -117,7 +118,7 @@ steps:
     expect_same: [status, raw]
     deviation: DEV-45
 
-  - name: export_query masked_amount ber-alias dengan baris total
+  - name: export_query masked_amount with an alias with a totals row
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.export_query

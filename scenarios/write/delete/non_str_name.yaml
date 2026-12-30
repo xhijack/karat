@@ -1,28 +1,31 @@
-# DEV-46 (U5 K1, K-GATE2-10, M5 S1): nama bukan `str` di `frappe/client.py:delete` (`name: str | int`; pydantic mode
-# lax mengubah `1.0` dan `True` menjadi `1`) dan `desk/reportview.py:delete_items` -> `delete_bulk` (`bool` hasil
-# `json.loads` adalah `int`) sampai ke `model/delete_doc.py:delete_doc`. pymysql mengirim angka, jadi
-# `frappe.db.exists` (`database/database.py:get_values` -> `database/query.py:Engine.apply_filters`:
-# `FilterValue` -> `{"name": convert_to_value(v)}`, `bool` -> `int`), `get_doc` (`model/document.py:load_from_db`
-# jalur cepat `WHERE name = %s` tanpa ORDER BY), `delete_from_table` (`frappe.db.delete(doctype, {"name": name})`),
-# child `parent = name`, dan `utils/password.py:delete_all_passwords_for` membandingkan kolom teks `name` secara
-# numerik: `0`/`false` cocok dengan nama berawalan huruf, `1` dengan `1-...`. Upstream menghapus dokumen pertama yang
-# cocok (Deleted Document hanya untuk dokumen itu) lalu SEMUA baris yang bernilai sama, tanpa cek izin selain dokumen
-# pertama. Karat (DEV-46): nama bukan str pada DocType ber-`name` teks = dokumen tidak ada, tanpa query
-# (`crates/karat-doc/src/naming/mod.rs:name_comparable`, `crates/karat-doc/src/delete.rs:delete_doc`): `client.delete`
-# menjawab `DoesNotExistError`, `delete_items` sukses tanpa menghapus apa pun.
+# DEV-46 (U5 K1, K-GATE2-10, M5 S1): a name that is not a `str` in `frappe/client.py:delete` (`name: str | int`;
+# pydantic lax mode turns `1.0` and `True` into `1`) and `desk/reportview.py:delete_items` -> `delete_bulk` (a `bool`
+# from `json.loads` is an `int`) reaches `model/delete_doc.py:delete_doc`. pymysql sends a number, so `frappe.db.exists`
+# (`database/database.py:get_values` -> `database/query.py:Engine.apply_filters`: `FilterValue` ->
+# `{"name": convert_to_value(v)}`, `bool` -> `int`), `get_doc` (`model/document.py:load_from_db` fast path
+# `WHERE name = %s` without ORDER BY), `delete_from_table` (`frappe.db.delete(doctype, {"name": name})`), child
+# `parent = name`, and `utils/password.py:delete_all_passwords_for` compare the text column `name` numerically:
+# `0`/`false` matches names that start with a letter, `1` matches `1-...`. Upstream deletes the first document that
+# matches (a Deleted Document only for that document) and then ALL rows with the same value, without a permission check
+# other than for the first document. Karat (DEV-46): a non-str name on a DocType with a text `name` = the document does
+# not exist, without a query (`crates/karat-doc/src/naming/mod.rs:name_comparable`,
+# `crates/karat-doc/src/delete.rs:delete_doc`): `client.delete` answers `DoesNotExistError`, `delete_items` succeeds
+# without deleting anything.
 #
-# DocType `KT V4 Misc` (nama hash, kosong di snapshot) dan TEPAT SATU dokumen skenario per nilai numerik saat setiap
-# hapus non-str: hapus massal upstream = tepat satu dokumen (yang juga mendapat Deleted Document), sehingga langkah
-# "bersihkan" (Karat menghapus dokumen yang sama lewat nama teks; oracle 404 karena sudah terhapus) menyamakan DB kedua
-# sisi termasuk `tabDeleted Document`, dan dbdiff skenario tetap aktif dan tegas. Dua dokumen bernilai sama sekaligus
-# akan membuat Deleted Document oracle hanya untuk dokumen pertama, sedangkan Karat mencatat keduanya saat
-# "bersihkan" (dbdiff tidak pernah sama); bukti hapus massal ada di uji DB `delete_db.rs:dev46_nama_bukan_str` dan
-# review pembuka M5 R0A-1. KT AutoInc (kolom `name` bigint): nama int tetap sah dan identik dengan oracle.
+# DocType `KT V4 Misc` (hash name, empty in the snapshot) and EXACTLY ONE scenario document per numeric value at the
+# time of each non-str delete: the upstream bulk delete = exactly one document (which also gets a Deleted Document), so
+# the "clean up" step (Karat deletes the same document by its text name; the oracle gives 404 because it is already
+# deleted) makes the DB of both sides equal, including `tabDeleted Document`, and the scenario dbdiff stays on and
+# strict. Two documents with the same value at the same time would give the oracle a Deleted Document only for the first
+# one, while Karat records both during "clean up" (dbdiff would never be equal); the evidence of the bulk delete is in
+# the DB test `delete_db.rs:dev46_non_str_name` and the M5 opening review R0A-1. KT AutoInc (`name` column bigint): an
+# int name stays valid and identical to the oracle.
 #
-# Langkah ber-`deviation: DEV-46` tidak memakai `error_shape`: selisih status (oracle 200/404, Karat 404/202) adalah isi
-# deviasi, dan runner tidak pernah memaafkan selisih `error_shape` (ADR 0002). Langkah `delete_items` responsnya identik
-# di kedua sisi, jadi dibandingkan tegas tanpa deviasi; selisih DB-nya diamati langkah baca berikutnya.
-# `isolation: reset` karena hasil upstream bergantung pada semua baris tabel (bukan hanya baris skenario).
+# Steps with `deviation: DEV-46` do not use `error_shape`: the status difference (oracle 200/404, Karat 404/202) is the
+# content of the deviation, and the runner never forgives an `error_shape` difference (ADR 0002). The `delete_items`
+# steps have identical responses on both sides, so they are compared strictly without a deviation; their DB difference
+# is observed by the next read step. `isolation: reset` because the upstream result depends on all rows of the table
+# (not only the scenario rows).
 name: write/delete/non_str_name
 as: Administrator
 milestone: M5
@@ -30,21 +33,21 @@ isolation: reset
 vars:
   t: "e2e-${uniq}-nsn"
 steps:
-  - name: buat KT V4 Misc bernilai 0 (berawalan huruf)
+  - name: create KT V4 Misc equal to 0 (starts with a letter)
     request:
       method: POST
       path: /api/v2/document/KT V4 Misc
       json: { name: "x-${t}", title: "x-${t}" }
     expect_same: [status]
 
-  - name: buat KT V4 Misc bernilai 1
+  - name: create KT V4 Misc equal to 1
     request:
       method: POST
       path: /api/v2/document/KT V4 Misc
       json: { name: "1-${t}", title: "1-${t}" }
     expect_same: [status]
 
-  - name: client.delete name 0 (oracle menghapus satu-satunya dokumen bernilai 0; Karat DoesNotExistError)
+  - name: client.delete name 0 (oracle deletes the only document equal to 0; Karat DoesNotExistError)
     request:
       method: POST
       path: /api/method/frappe.client.delete
@@ -55,7 +58,7 @@ steps:
       - { table: tabKT V4 Misc, where: "title like '%-${t}'", columns: [name, title], settle: 5000 }
       - { table: tabDeleted Document, where: "deleted_doctype = 'KT V4 Misc' and deleted_name like '%-${t}'", columns: [deleted_name, deleted_doctype], settle: 5000 }
 
-  - name: bersihkan x lewat nama teks (Karat menghapus, oracle 404 karena sudah terhapus)
+  - name: clean up x by text name (Karat deletes it, oracle 404 because it was already deleted)
     request:
       method: DELETE
       path: /api/v2/document/KT V4 Misc/x-${t}
@@ -65,21 +68,21 @@ steps:
       - { table: tabKT V4 Misc, where: "title like '%-${t}'", columns: [name, title], settle: 5000 }
       - { table: tabDeleted Document, where: "deleted_doctype = 'KT V4 Misc' and deleted_name like '%-${t}'", columns: [deleted_name, deleted_doctype], settle: 5000 }
 
-  - name: buat lagi KT V4 Misc bernilai 0
+  - name: create KT V4 Misc equal to 0 again
     request:
       method: POST
       path: /api/v2/document/KT V4 Misc
       json: { name: "z-${t}", title: "z-${t}" }
     expect_same: [status]
 
-  - name: delete_items false (respons sama; oracle menghapus z, Karat tidak menghapus apa pun)
+  - name: delete_items false (same response; oracle deletes z, Karat deletes nothing)
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.delete_items
       json: { doctype: "KT V4 Misc", items: "[false]" }
     expect_same: [status, error_shape, body]
 
-  - name: z sesudah delete_items false (oracle 404 karena terhapus, Karat masih ada)
+  - name: z after delete_items false (oracle 404 because it was deleted, still exists in Karat)
     request:
       method: GET
       path: /api/v2/document/KT V4 Misc/z-${t}
@@ -89,14 +92,14 @@ steps:
       - { table: tabKT V4 Misc, where: "title like '%-${t}'", columns: [name, title], settle: 5000 }
       - { table: tabDeleted Document, where: "deleted_doctype = 'KT V4 Misc' and deleted_name like '%-${t}'", columns: [deleted_name, deleted_doctype], settle: 5000 }
 
-  - name: bersihkan z lewat nama teks
+  - name: clean up z by text name
     request:
       method: DELETE
       path: /api/v2/document/KT V4 Misc/z-${t}
     expect_same: [status]
     deviation: DEV-46
 
-  - name: client.delete name 1.0 (pydantic str | int menjadi 1; oracle menghapus 1-...)
+  - name: client.delete name 1.0 (pydantic str | int turns it into 1; oracle deletes 1-...)
     request:
       method: POST
       path: /api/method/frappe.client.delete
@@ -106,7 +109,7 @@ steps:
     db_check:
       - { table: tabKT V4 Misc, where: "title like '%-${t}'", columns: [name, title], settle: 5000 }
 
-  - name: bersihkan 1 lewat nama teks
+  - name: clean up 1 by text name
     request:
       method: DELETE
       path: /api/v2/document/KT V4 Misc/1-${t}
@@ -116,7 +119,7 @@ steps:
       - { table: tabKT V4 Misc, where: "title like '%-${t}'", columns: [name, title], settle: 5000 }
       - { table: tabDeleted Document, where: "deleted_doctype = 'KT V4 Misc' and deleted_name like '%-${t}'", columns: [deleted_name, deleted_doctype], settle: 5000 }
 
-  - name: KT AutoInc baru
+  - name: new KT AutoInc
     request:
       method: POST
       path: /api/v2/document/KT AutoInc
@@ -124,7 +127,7 @@ steps:
     expect_same: [status, body.data.name]
     capture: { auto: "body.data.name" }
 
-  - name: client.delete KT AutoInc nama int identik dengan oracle
+  - name: client.delete KT AutoInc int name identical to the oracle
     request:
       method: POST
       path: /api/method/frappe.client.delete
@@ -134,7 +137,7 @@ steps:
       - { table: tabKT AutoInc, where: "title = '${t}-auto'", settle: 5000 }
       - { table: tabDeleted Document, where: "deleted_doctype = 'KT AutoInc' and deleted_name = '${auto}'", columns: [deleted_name, deleted_doctype], settle: 5000 }
 
-  - name: client.delete KT AutoInc nama int yang sudah tidak ada
+  - name: client.delete KT AutoInc int name that no longer exists
     request:
       method: POST
       path: /api/method/frappe.client.delete

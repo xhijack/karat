@@ -1,21 +1,21 @@
-//! Utilitas `frappe.db` (FR-DB-6, FR-DB-7): `database/database.py:Database` `sql` (log error sintaks),
+//! `frappe.db` utilities (FR-DB-6, FR-DB-7): `database/database.py:Database` `sql` (syntax error log),
 //! `get_value`, `get_values`, `get_values_from_single`, `get_singles_dict`, `get_single_value`, `exists`, `count`,
-//! `a_row_exists`, `set_value`, `set_single_value`, `delete`, `_get_update_dict`, serta `value_cache` per transaksi
-//! ([`karat_core::tx::ValueCache`]; savepoint ada di [`Tx`]).
+//! `a_row_exists`, `set_value`, `set_single_value`, `delete`, `_get_update_dict`, and the `value_cache` per transaction
+//! ([`karat_core::tx::ValueCache`]; savepoints are in [`Tx`]).
 //!
-//! Query dibangun mesin [`super::get_query`] seperti `frappe.qb.get_query` (tanpa permission, mode qb) lalu
-//! dijalankan [`super::exec::run`]. `Engine.get_query` upstream tidak mewajibkan meta DocType: `tabSingles` tidak
-//! punya DocType, dan DocType yang tidak ada baru gagal di MariaDB (1146). Karena itu lingkungan dibungkus
-//! [`Lenient`] yang memberi meta kosong untuk DocType tanpa meta (padanan `try: frappe.get_meta(...) except
-//! DoesNotExistError: meta = None` di `_validate_and_prepare_filter_field`). Fungsi yang upstream-nya memanggil
-//! `frappe.get_meta` tanpa `try` (`is_single_doctype`, `get_values_from_single`, `get_single_value`) tetap memakai
-//! lingkungan asli sehingga DocType yang tidak ada menjadi `DoesNotExistError`.
+//! Queries are built by the engine [`super::get_query`] like `frappe.qb.get_query` (no permissions, qb mode) and then
+//! run by [`super::exec::run`]. Upstream's `Engine.get_query` does not require DocType meta: `tabSingles` has no
+//! DocType, and a DocType that does not exist only fails in MariaDB (1146). So the environment is wrapped in
+//! [`Lenient`], which gives empty meta for a DocType without meta (the counterpart of `try: frappe.get_meta(...) except
+//! DoesNotExistError: meta = None` in `_validate_and_prepare_filter_field`). Functions whose upstream calls
+//! `frappe.get_meta` without `try` (`is_single_doctype`, `get_values_from_single`, `get_single_value`) keep using the
+//! original environment, so a DocType that does not exist becomes `DoesNotExistError`.
 //!
-//! Pesan `debug` dan `Syntax error in query` masuk `log` milik pemanggil (padanan `frappe.local.debug_log`, lihat
-//! [`super::exec`]).
+//! `debug` messages and `Syntax error in query` go to the caller's `log` (the counterpart of `frappe.local.debug_log`,
+//! see [`super::exec`]).
 //!
-//! Di luar cakupan M2 (jalur tulis M3): `for_update`/`skip_locked`/`wait`, `run=False`, `bulk_update`, mode
-//! `into` Engine selain `set_single_value`.
+//! Outside the scope of M2 (the M3 write path): `for_update`/`skip_locked`/`wait`, `run=False`, `bulk_update`, and the
+//! Engine's `into` mode other than `set_single_value`.
 
 use super::ast::{Render, Select, TableRef};
 use super::dates::format_datetime;
@@ -38,11 +38,11 @@ use serde_json::Value as Json;
 use std::sync::Arc;
 use time::{PrimitiveDateTime, Weekday};
 
-/// Nama tabel `tabSingles` tanpa awalan (`frappe.qb.get_query("Singles", ...)`).
+/// Name of the `tabSingles` table without its prefix (`frappe.qb.get_query("Singles", ...)`).
 const SINGLES: &str = "Singles";
 
-/// [`QueryEnv`] yang memberi meta kosong untuk DocType tanpa meta (lihat dokumentasi modul). Selain itu
-/// meneruskan ke lingkungan asli, tanpa permission (`frappe.qb.get_query`: `ignore_permissions=True`).
+/// A [`QueryEnv`] that gives empty meta for a DocType without meta (see the module docs). Everything else is
+/// forwarded to the original environment, without permissions (`frappe.qb.get_query`: `ignore_permissions=True`).
 struct Lenient<'e> {
     inner: &'e mut dyn QueryEnv,
 }
@@ -96,30 +96,30 @@ impl QueryEnv for Lenient<'_> {
     }
 }
 
-/// Argumen `order_by` `get_value`/`get_values`.
+/// The `order_by` argument of `get_value`/`get_values`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum OrderBy<'a> {
-    /// `DefaultOrderBy` (sentinel, default): filter list -> urutan meta (`_apply_default_order_by`); filter lain
-    /// -> `"creation"` (mode qb: `ORDER BY creation DESC`).
+    /// `DefaultOrderBy` (sentinel, default): list filters -> the meta order (`_apply_default_order_by`); other filters
+    /// -> `"creation"` (qb mode: `ORDER BY creation DESC`).
     #[default]
     Default,
-    /// `order_by=None` atau teks kosong: tanpa `ORDER BY`.
+    /// `order_by=None` or empty text: no `ORDER BY`.
     None,
-    /// Teks `order_by` apa adanya (`"modified desc"`).
+    /// The `order_by` text as it is (`"modified desc"`).
     By(&'a str),
 }
 
-/// Opsi `get_value`/`get_values` (selain `doctype`, `filters`, `fieldname`).
+/// Options of `get_value`/`get_values` (besides `doctype`, `filters`, `fieldname`).
 #[derive(Debug, Clone, Copy, Default)]
 pub struct ValuesOpts<'a> {
-    /// `ignore`: kolom/tabel tidak ada (1054/1146) atau `Invalid DocType` -> `None` (bukan untuk filter list).
+    /// `ignore`: missing column/table (1054/1146) or `Invalid DocType` -> `None` (not for list filters).
     pub ignore: bool,
     pub as_dict: bool,
     pub debug: bool,
     pub order_by: OrderBy<'a>,
-    /// `update` (`r.update(update)` per baris dict; tidak dipakai cabang filter list, seperti upstream).
+    /// `update` (`r.update(update)` per dict row; not used in the list filter branch, as upstream).
     pub update: Option<&'a Json>,
-    /// `cache`: `value_cache[doctype][filters][fieldname]`, hanya bila `filters` str.
+    /// `cache`: `value_cache[doctype][filters][fieldname]`, only if `filters` is str.
     pub cache: bool,
     pub pluck: bool,
     pub distinct: bool,
@@ -127,14 +127,14 @@ pub struct ValuesOpts<'a> {
     pub limit: Option<i64>,
 }
 
-/// Hasil `get_values`.
+/// Result of `get_values`.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Values {
-    /// `None` (DocType bukan Single tanpa filter, `ignore`, cabang `"*"` Single tanpa `as_dict`).
+    /// `None` (non-Single DocType without filters, `ignore`, the Single `"*"` branch without `as_dict`).
     None,
-    /// `{}`: filter list yang kosong setelah `None` dibuang.
+    /// `{}`: list filters that are empty after `None` is dropped.
     EmptyDict,
-    /// Baris query (`as_dict`, tuple, atau `pluck`) atau baris Single (`[]`, `[values]`, `[[...]]`).
+    /// Query rows (`as_dict`, tuple, or `pluck`) or Single rows (`[]`, `[values]`, `[[...]]`).
     Rows(QueryOutput),
 }
 
@@ -148,19 +148,19 @@ impl Values {
     }
 }
 
-/// Hasil `get_value`: baris pertama `get_values`.
+/// Result of `get_value`: the first row of `get_values`.
 #[derive(Debug, Clone, PartialEq)]
 pub enum OneValue {
-    /// `as_dict` atau dict lebih dari satu kolom.
+    /// `as_dict`, or a dict with more than one column.
     Dict(Row),
-    /// Tuple lebih dari satu kolom.
+    /// A tuple with more than one column.
     Tuple(Vec<Value>),
-    /// Satu kolom (atau nilai `pluck`).
+    /// One column (or a `pluck` value).
     Scalar(Value),
 }
 
 impl OneValue {
-    /// Nilai JSON respons.
+    /// JSON value for the response.
     pub fn to_json(&self) -> Json {
         match self {
             OneValue::Dict(r) => {
@@ -172,7 +172,7 @@ impl OneValue {
     }
 }
 
-/// Kunci `value_cache` (ruang nama terpisah per fungsi; upstream memakai satu `recursive_defaultdict`).
+/// `value_cache` key (a separate namespace per function; upstream uses one `recursive_defaultdict`).
 fn cache_key(kind: &str, parts: &[&str]) -> String {
     let mut k = String::from(kind);
     for p in parts {
@@ -183,8 +183,8 @@ fn cache_key(kind: &str, parts: &[&str]) -> String {
 }
 
 /// `frappe.db.sql(query, values)`: [`crate::sql`] plus `frappe.log("Syntax error in query:\n{query} {values}")`
-/// untuk error sintaks MariaDB (1064, `Database.sql`). Deadlock, lock wait timeout, dan mode baca-saja
-/// dipetakan saat error menjadi exception ([`FrappeError::from_db_error`]).
+/// for MariaDB syntax errors (1064, `Database.sql`). Deadlock, lock wait timeout, and read-only mode are
+/// mapped when the error becomes an exception ([`FrappeError::from_db_error`]).
 pub async fn sql(
     tx: &mut Tx,
     query: &str,
@@ -198,8 +198,8 @@ pub async fn sql(
     res
 }
 
-/// `is_single_doctype(doctype)` (`model/utils/__init__.py`): DocType inti -> False, selain itu
-/// `frappe.get_meta(doctype).issingle` (DocType tidak ada -> `DoesNotExistError`).
+/// `is_single_doctype(doctype)` (`model/utils/__init__.py`): core DocTypes -> False, otherwise
+/// `frappe.get_meta(doctype).issingle` (a missing DocType -> `DoesNotExistError`).
 pub async fn is_single_doctype(env: &mut dyn QueryEnv, doctype: &str) -> QueryResult<bool> {
     if DOCTYPES_FOR_DOCTYPE.contains(&doctype) {
         return Ok(false);
@@ -207,7 +207,7 @@ pub async fn is_single_doctype(env: &mut dyn QueryEnv, doctype: &str) -> QueryRe
     Ok(require_meta(env, doctype).await?.issingle())
 }
 
-/// `frappe.qb.get_query(table=doctype, fields=..., filters=..., order_by=..., distinct=..., limit=...)` lalu
+/// `frappe.qb.get_query(table=doctype, fields=..., filters=..., order_by=..., distinct=..., limit=...)`, then
 /// `.run(...)`.
 #[allow(clippy::too_many_arguments)]
 async fn qb_run(
@@ -238,7 +238,7 @@ async fn qb_run(
 fn ignorable(e: &QueryError) -> bool {
     match e {
         QueryError::Db(db) => db.is_missing_table_or_column(),
-        // Tiruan 1054 allowlist (FR-DB-4).
+        // Allowlist imitation of 1054 (FR-DB-4).
         QueryError::Frappe(f) => {
             f.exc == ExcType::OperationalError && f.message.starts_with("(1054, ")
         }
@@ -249,8 +249,8 @@ fn ignorable(e: &QueryError) -> bool {
 
 /// `frappe.db.get_values(doctype, filters, fieldname, ignore, as_dict, debug, order_by, update, cache, ...)`.
 ///
-/// `fieldname`: str (`"name"`, `"*"`, `"title"`) atau list (upstream mengubahnya menjadi tuple). `filters`:
-/// `None`, str/int (nama), dict, atau list.
+/// `fieldname`: str (`"name"`, `"*"`, `"title"`) or list (upstream turns it into a tuple). `filters`:
+/// `None`, str/int (a name), dict, or list.
 pub async fn get_values(
     env: &mut dyn QueryEnv,
     doctype: &str,
@@ -311,7 +311,7 @@ pub async fn get_values(
             }
         }
         Some(f) if f.as_str() != Some(doctype) || doctype == "DocType" => {
-            // `order_by = "creation" if order_by == DefaultOrderBy else order_by` (hanya bila truthy).
+            // `order_by = "creation" if order_by == DefaultOrderBy else order_by` (only if truthy).
             let order = match order_by {
                 OrderBy::Default => Some(Json::String("creation".into())),
                 OrderBy::None => None,
@@ -367,7 +367,7 @@ pub async fn get_values(
     Ok(out)
 }
 
-/// `type(x).__name__` untuk nilai baris.
+/// `type(x).__name__` for a row value.
 fn value_type_name(v: &Value) -> &'static str {
     match v {
         Value::Null => "NoneType",
@@ -381,8 +381,8 @@ fn value_type_name(v: &Value) -> &'static str {
     }
 }
 
-/// `frappe.db.get_value(...)` = `get_values(..., limit=1)` lalu baris pertama: dict bila `as_dict` atau lebih dari
-/// satu kolom, selain itu kolom pertama (`row[0]`).
+/// `frappe.db.get_value(...)` = `get_values(..., limit=1)`, then the first row: a dict if `as_dict` or more than
+/// one column, otherwise the first column (`row[0]`).
 pub async fn get_value(
     env: &mut dyn QueryEnv,
     doctype: &str,
@@ -420,7 +420,7 @@ pub async fn get_value(
                 OneValue::Scalar(row.pop().unwrap_or(Value::Null))
             }
         }
-        // `pluck`: baris = nilai kolom pertama; `len(row)` hanya sah untuk str.
+        // `pluck`: row = the value of the first column; `len(row)` is only valid for str.
         QueryOutput::Pluck(mut r) => {
             let v = r.swap_remove(0);
             if opts.as_dict {
@@ -445,17 +445,17 @@ pub async fn get_value(
     }))
 }
 
-/// Argumen `fields` `get_values_from_single`: `"*"`, list, atau tuple (list `fieldname` di `get_values`).
+/// The `fields` argument of `get_values_from_single`: `"*"`, list, or tuple (a list `fieldname` in `get_values`).
 #[derive(Debug, Clone, Copy)]
 pub enum SingleFields<'a> {
     Star,
-    /// List Python (`frappe.client.get_value`, atau `[fieldname]` dari `get_values`).
+    /// Python list (`frappe.client.get_value`, or `[fieldname]` from `get_values`).
     List(&'a [Json]),
-    /// Tuple (`get_values` dengan `fieldname` list): cabang filter dict tanpa `as_dict` mengembalikan `None`.
+    /// Tuple (`get_values` with a list `fieldname`): the dict filter branch without `as_dict` returns `None`.
     Tuple(&'a [Json]),
 }
 
-/// Opsi `get_values_from_single`.
+/// Options of `get_values_from_single`.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct SingleOpts<'a> {
     pub as_dict: bool,
@@ -465,7 +465,7 @@ pub struct SingleOpts<'a> {
     pub distinct: bool,
 }
 
-/// `values.get(key) != value` Python antara nilai Single (sudah `cast`) dan nilai filter JSON.
+/// Python's `values.get(key) != value` between a Single value (already `cast`) and a JSON filter value.
 fn py_ne(v: Option<&Value>, j: &Json) -> bool {
     let eq = match (v, j) {
         (None | Some(Value::Null), Json::Null) => true,
@@ -480,7 +480,7 @@ fn py_ne(v: Option<&Value>, j: &Json) -> bool {
     !eq
 }
 
-/// `_cast(field, val)`: `meta.get_field(field) or get_default_df(field)`, lalu `cast(fieldtype, val)`.
+/// `_cast(field, val)`: `meta.get_field(field) or get_default_df(field)`, then `cast(fieldtype, val)`.
 fn cast_single(meta: &DocMeta, field: &str, val: Value) -> QueryResult<Value> {
     let fieldtype = match meta.get_field(field) {
         Some(df) => df.fieldtype().to_owned(),
@@ -492,20 +492,20 @@ fn cast_single(meta: &DocMeta, field: &str, val: Value) -> QueryResult<Value> {
     cast_value(&fieldtype, &val)
 }
 
-/// `cast(fieldtype, value)` (`utils/data.py`); Date/Datetime/Time lewat `dateutil` dengan jam proses
-/// ([`ParseEnv::process`]: `default` `parser.parse` = hari ini waktu lokal proses oracle, UTC; [`QueryEnv`] tidak
-/// membawa jam UTC).
+/// `cast(fieldtype, value)` (`utils/data.py`); Date/Datetime/Time through `dateutil` with the process clock
+/// ([`ParseEnv::process`]: the `default` of `parser.parse` = today in the oracle process's local time, UTC;
+/// [`QueryEnv`] does not carry a UTC clock).
 fn cast_value(fieldtype: &str, val: &Value) -> QueryResult<Value> {
     Ok(cast(fieldtype, val, &ParseEnv::process())?)
 }
 
 /// `frappe.db.get_values_from_single(fields, filters, doctype, as_dict, debug, update, pluck, distinct)`.
 ///
-/// - `fields == "*"` atau `filters` dict: `get_singles_dict(cast=True)`; filter dict dicocokkan dengan `!=` Python
-///   (tipe ketat: `{"enabled": "1"}` tidak cocok `1`) -> `[]`; `as_dict` -> seluruh Single (`[values]`, bukan
-///   field yang diminta); list -> `[[values.get(f) ...]]`; selain itu (`"*"` atau tuple tanpa `as_dict`) `None`.
-/// - Selain itu `SELECT field, value FROM tabSingles WHERE field IN (...) AND doctype=?` (urutan baris MariaDB),
-///   nilai di-`cast`; `as_dict` -> `[r]` (field yang ada saja), selain itu `[[r.get(f) ...]]`.
+/// - `fields == "*"` or dict `filters`: `get_singles_dict(cast=True)`; a dict filter is matched with Python's `!=`
+///   (strict types: `{"enabled": "1"}` does not match `1`) -> `[]`; `as_dict` -> the whole Single (`[values]`, not
+///   the requested fields); list -> `[[values.get(f) ...]]`; otherwise (`"*"` or tuple without `as_dict`) `None`.
+/// - Otherwise `SELECT field, value FROM tabSingles WHERE field IN (...) AND doctype=?` (MariaDB row order),
+///   values are `cast`; `as_dict` -> `[r]` (only the fields that exist), otherwise `[[r.get(f) ...]]`.
 pub async fn get_values_from_single(
     env: &mut dyn QueryEnv,
     fields: SingleFields<'_>,
@@ -578,8 +578,8 @@ pub async fn get_values_from_single(
             .into_iter()
             .map(|r| r.into_values().collect())
             .collect(),
-        // `pluck=True`: `_dict(<list nama field>)` memecah setiap str menjadi pasangan karakter (`"ab"` -> `a: b`);
-        // panjang lain gagal seperti `dict()`.
+        // `pluck=True`: `_dict(<list of field names>)` splits each str into a pair of characters (`"ab"` -> `a: b`);
+        // any other length fails like `dict()`.
         QueryOutput::Pluck(names) => {
             let mut out = Vec::new();
             for (i, n) in names.iter().enumerate() {
@@ -609,7 +609,7 @@ pub async fn get_values_from_single(
             out
         }
     };
-    // `_dict(r)`: key pertama menentukan posisi, nilai terakhir menang.
+    // `_dict(r)`: the first key decides the position, the last value wins.
     let mut r = Row::new();
     for row in pairs {
         let mut it = row.into_iter();
@@ -641,10 +641,10 @@ pub async fn get_values_from_single(
     Ok(Values::Rows(QueryOutput::Dicts(vec![r])))
 }
 
-/// `frappe.db.get_singles_dict(doctype, cast=...)`: `SELECT field, value FROM tabSingles WHERE doctype=?` dalam
-/// urutan baris MariaDB (indeks `(doctype, field)`: alfabet field). Tanpa `cast` nilai mentah (teks/NULL);
-/// dengan `cast` hanya field meta (`meta.get_field`, tanpa `get_default_df`: `docstatus`/`idx` tetap teks) yang
-/// di-`cast`, dan DocType tanpa meta dikembalikan mentah.
+/// `frappe.db.get_singles_dict(doctype, cast=...)`: `SELECT field, value FROM tabSingles WHERE doctype=?` in
+/// MariaDB row order (index `(doctype, field)`: alphabetical by field). Without `cast` the raw values (text/NULL);
+/// with `cast` only meta fields (`meta.get_field`, without `get_default_df`: `docstatus`/`idx` stay text) are
+/// `cast`, and a DocType without meta is returned raw.
 pub async fn get_singles_dict(
     env: &mut dyn QueryEnv,
     doctype: &str,
@@ -700,9 +700,10 @@ pub async fn get_singles_dict(
     Ok(out)
 }
 
-/// `frappe.db.get_single_value(doctype, fieldname, cache=True)`: `SELECT value FROM tabSingles WHERE doctype=?
-/// AND field=?`, lalu `cast` menurut `meta.get_field(f) or get_default_df(f)`; field tidak dikenal -> 417
-/// `Field <strong>f</strong> does not exist on <strong>dt</strong>`. Hasil disimpan `value_cache` transaksi.
+/// `frappe.db.get_single_value(doctype, fieldname, cache=True)`:
+/// `SELECT value FROM tabSingles WHERE doctype=? AND field=?`, then `cast` by `meta.get_field(f) or get_default_df(f)`;
+/// an unknown field -> 417 `Field <strong>f</strong> does not exist on <strong>dt</strong>`. The result is kept in the
+/// transaction's `value_cache`.
 pub async fn get_single_value(
     env: &mut dyn QueryEnv,
     doctype: &str,
@@ -766,8 +767,8 @@ pub async fn get_single_value(
     Ok(val)
 }
 
-/// `frappe.db.exists(dt, dn, cache)`: `dt != "DocType" and dt == dn` -> `dn` (Single selalu ada); `dt` dict ->
-/// `dt.pop("doctype")` dan sisanya filter; lalu `get_value(dt, dn, "name", ignore=True, order_by=None)`.
+/// `frappe.db.exists(dt, dn, cache)`: `dt != "DocType" and dt == dn` -> `dn` (a Single always exists); a dict `dt` ->
+/// `dt.pop("doctype")` and the rest are filters; then `get_value(dt, dn, "name", ignore=True, order_by=None)`.
 pub async fn exists(
     env: &mut dyn QueryEnv,
     dt: &Json,
@@ -818,7 +819,7 @@ pub async fn exists(
 }
 
 /// `frappe.db.count(dt, filters, distinct=True, cache)`: `SELECT DISTINCT COUNT(*) FROM tab<dt> WHERE ...`
-/// (`DISTINCT` tidak berpengaruh); tanpa filter dan `cache` disimpan `value_cache[dt]["COUNT(*)"]`.
+/// (`DISTINCT` has no effect); without filters and with `cache` it is kept in `value_cache[dt]["COUNT(*)"]`.
 pub async fn count(
     env: &mut dyn QueryEnv,
     doctype: &str,
@@ -835,7 +836,7 @@ pub async fn count(
     {
         return Ok((*v).clone());
     }
-    // `fields=Count("*")` (satu fungsi pypika) = list satu field dict `COUNT`.
+    // `fields=Count("*")` (one pypika function) = a list with one `COUNT` dict field.
     let fields = serde_json::json!([{ "COUNT": "*" }]);
     let run = RunOpts {
         as_dict: false,
@@ -863,10 +864,10 @@ pub async fn count(
 }
 
 /// `frappe.db.a_row_exists(doctype)` = `frappe.get_all(doctype, limit=1, order_by=None, as_list=True)` (truthy
-/// bila ada baris).
+/// if there is a row).
 pub async fn a_row_exists(env: &mut dyn QueryEnv, doctype: &str) -> QueryResult<bool> {
-    // `frappe.get_all` = `get_list(..., ignore_permissions=True)`, `limit_page_length` 0 bila tidak diberikan
-    // (seperti [`super::run_list`], tetapi hasil tuple `as_list`).
+    // `frappe.get_all` = `get_list(..., ignore_permissions=True)`, `limit_page_length` 0 if not given
+    // (like [`super::run_list`], but with the tuple result of `as_list`).
     let args = ExecuteArgs::new()
         .set("limit", Json::from(1))
         .set("order_by", Json::Null)
@@ -880,7 +881,7 @@ pub async fn a_row_exists(env: &mut dyn QueryEnv, doctype: &str) -> QueryResult<
     Ok(!out.is_empty())
 }
 
-/// Opsi `set_value`/`set_single_value` (`_get_update_dict`).
+/// Options of `set_value`/`set_single_value` (`_get_update_dict`).
 #[derive(Debug, Clone, Copy)]
 pub struct SetOpts<'a> {
     /// `modified` (default `frappe.utils.now()`).
@@ -901,8 +902,8 @@ impl Default for SetOpts<'_> {
     }
 }
 
-/// `Database._get_update_dict(fieldname, value, modified, modified_by, update_modified)`: `modified` dan
-/// `modified_by` ditimpa di tempat atau ditambah di akhir.
+/// `Database._get_update_dict(fieldname, value, modified, modified_by, update_modified)`: `modified` and
+/// `modified_by` are overwritten in place or added at the end.
 fn update_dict(
     env: &mut dyn QueryEnv,
     values: &[(String, Value)],
@@ -931,8 +932,8 @@ fn update_dict(
     Ok(out)
 }
 
-/// Kolom `SET` dicocokkan ke kolom tabel sebelum SQL dikirim (FR-DB-4): tiruan 1054 `in 'SET'` (MariaDB 11.8
-/// melaporkan `SET` sebelum `WHERE`).
+/// `SET` columns are matched against the table columns before the SQL is sent (FR-DB-4): an imitation of 1054
+/// `in 'SET'` (MariaDB 11.8 reports `SET` before `WHERE`).
 fn check_set_columns(columns: Option<&[String]>, set: &[(String, Value)]) -> QueryResult<()> {
     let Some(cols) = columns else {
         return Ok(());
@@ -945,8 +946,8 @@ fn check_set_columns(columns: Option<&[String]>, set: &[(String, Value)]) -> Que
     Ok(())
 }
 
-/// `frappe.qb.get_query(table, filters=..., update=True/delete=True)`: kriteria `WHERE` tabel utama (mode qb,
-/// tanpa permission). Filter yang butuh join (link/child) tidak bisa dipakai `UPDATE`/`DELETE` satu tabel.
+/// `frappe.qb.get_query(table, filters=..., update=True/delete=True)`: the `WHERE` criteria of the main table (qb mode,
+/// no permissions). A filter that needs a join (link/child) cannot be used in a single-table `UPDATE`/`DELETE`.
 async fn where_for_write(
     env: &mut dyn QueryEnv,
     doctype: &str,
@@ -970,17 +971,18 @@ async fn where_for_write(
     };
     filters::apply_where(&cx, &mut sel, &mut links, &mut lenient, filters, None).await?;
     if !sel.joins.is_empty() {
-        // STUB S-QUERY-08: UPDATE/DELETE pypika dengan join filter link/child.
+        // STUB S-QUERY-08: pypika UPDATE/DELETE with the join of a link/child filter.
         return Err(QueryError::unsupported(
-            "set_value/delete dengan filter link atau child (join)",
+            "set_value/delete with a link or child filter (join)",
         ));
     }
+    sel.check_depth()?;
     let columns = lenient.table_columns(doctype).await?;
     Ok((sel, columns))
 }
 
-/// Nilai `query.set(column, value)` / `insert(...)` sebagai bind (mysqlclient: str apa adanya, angka, `None` NULL,
-/// tanggal `isoformat`).
+/// The value of `query.set(column, value)` / `insert(...)` as a bind (mysqlclient: str as it is, numbers, `None` NULL,
+/// dates `isoformat`).
 fn set_value_expr(v: &Value) -> Expr {
     use sea_query::Value as Q;
     Expr::val(match v {
@@ -992,10 +994,10 @@ fn set_value_expr(v: &Value) -> Expr {
     })
 }
 
-/// `frappe.db.set_value(dt, dn, field/dict, val, modified, modified_by, update_modified)`. `dn` `None` atau sama
-/// dengan `dt` -> `set_single_value` bila Single, selain itu tanpa efek. Selain itu `UPDATE tab<dt> SET ... WHERE
-/// <filters dn>` (`modified`/`modified_by` ikut bila `update_modified`). Upstream juga `clear_document_cache`:
-/// Karat M2 tidak punya cache dokumen lintas request (M2-D4).
+/// `frappe.db.set_value(dt, dn, field/dict, val, modified, modified_by, update_modified)`. `dn` `None` or equal
+/// to `dt` -> `set_single_value` for a Single, otherwise no effect. In all other cases `UPDATE tab<dt> SET ... WHERE
+/// <filters dn>` (with `modified`/`modified_by` if `update_modified`). Upstream also calls `clear_document_cache`:
+/// Karat M2 has no cross-request document cache (M2-D4).
 pub async fn set_value(
     env: &mut dyn QueryEnv,
     site: &Site,
@@ -1025,15 +1027,15 @@ pub async fn set_value(
     for (k, v) in &to_update {
         stmt.value(Alias::new(k), set_value_expr(v));
     }
-    for w in &sel.wheres {
-        stmt.cond_where(render.cond(w));
+    for c in render.wheres(&sel.wheres) {
+        stmt.cond_where(c);
     }
     let (q, params) = crate::qb::build(&stmt)?;
     execute(env.tx(), &q, &params, log).await?;
     Ok(())
 }
 
-/// `frappe.db.sql` untuk statement tulis (tanpa hasil): log error sintaks seperti [`sql`].
+/// `frappe.db.sql` for write statements (no result): logs syntax errors like [`sql`].
 async fn execute(
     tx: &mut Tx,
     query: &str,
@@ -1047,7 +1049,7 @@ async fn execute(
     res
 }
 
-/// `sbool(value)` untuk teks lalu tulisan mysqlclient: `"true"`/`"1"` -> `1`, `"false"`/`"0"` -> `0`.
+/// `sbool(value)` for text, then as mysqlclient writes it: `"true"`/`"1"` -> `1`, `"false"`/`"0"` -> `0`.
 fn sbool_value(v: &Value) -> Value {
     match v {
         Value::Str(s) => match s.to_lowercase().as_str() {
@@ -1060,9 +1062,9 @@ fn sbool_value(v: &Value) -> Value {
 }
 
 /// `frappe.db.set_single_value(doctype, field/dict, value, modified, modified_by, update_modified)`: `DELETE FROM
-/// tabSingles WHERE field IN (...) AND doctype=?` lalu `INSERT INTO tabSingles (doctype, field, value)` per field
-/// (`sbool(value)`), lalu `clear_document_cache(doctype, doctype)`: L1 Single proses ini dibuang
-/// ([`crate::singles::invalidate`]); proses lain dibersihkan pemanggil setelah commit
+/// tabSingles WHERE field IN (...) AND doctype=?`, then `INSERT INTO tabSingles (doctype, field, value)` per field
+/// (`sbool(value)`), then `clear_document_cache(doctype, doctype)`: the L1 Single of this process is dropped
+/// ([`crate::singles::invalidate`]); the caller clears other processes after the commit
 /// ([`crate::singles::clear_cache`], D-13).
 pub async fn set_single_value(
     env: &mut dyn QueryEnv,
@@ -1102,8 +1104,8 @@ pub async fn set_single_value(
     Ok(())
 }
 
-/// `frappe.db.delete(doctype, filters)`: `DELETE FROM tab<doctype> WHERE <filters>`; filter kosong menghapus semua
-/// baris. Jumlah baris terhapus (upstream mengembalikan `()`).
+/// `frappe.db.delete(doctype, filters)`: `DELETE FROM tab<doctype> WHERE <filters>`; empty filters delete all
+/// rows. The number of deleted rows (upstream returns `()`).
 pub async fn delete(
     env: &mut dyn QueryEnv,
     doctype: &str,
@@ -1119,8 +1121,8 @@ pub async fn delete(
     let render = Render { ns: false };
     let mut stmt = Query::delete();
     stmt.from_table(Alias::new(crate::table_name(doctype)));
-    for w in &sel.wheres {
-        stmt.cond_where(render.cond(w));
+    for c in render.wheres(&sel.wheres) {
+        stmt.cond_where(c);
     }
     let (q, params) = crate::qb::build(&stmt)?;
     Ok(execute(env.tx(), &q, &params, log).await?)

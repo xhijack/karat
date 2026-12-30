@@ -1,16 +1,17 @@
-//! `frappe/desk/doctype/bulk_update/bulk_update.py:submit_cancel_or_update_docs` dan `_bulk_action` (W9, aksi list
-//! Desk Submit/Cancel/Edit; FR-DESK-3/4).
+//! `frappe/desk/doctype/bulk_update/bulk_update.py:submit_cancel_or_update_docs` and `_bulk_action` (W9, the Desk list
+//! actions Submit/Cancel/Edit; FR-DESK-3/4).
 //!
-//! - Kurang dari 20 nama: `_bulk_action` sinkron, mengembalikan nama yang gagal.
-//! - 20..500 nama: msgprint alert "Bulk operation is enqueued in background." lalu `frappe.enqueue(_bulk_action,
-//!   ..., queue="short", timeout=1000)` ke antrean job (M5-D9 a), dijalankan worker.
-//! - Lebih dari 500: `ValidationError` "Too Many Documents".
+//! - Fewer than 20 names: a synchronous `_bulk_action`, returns the names that failed.
+//! - 20..500 names: msgprint alert "Bulk operation is enqueued in background.", then `frappe.enqueue(_bulk_action,
+//!   ..., queue="short", timeout=1000)` to the job queue (M5-D9 a), run by the worker.
+//! - More than 500: `ValidationError` "Too Many Documents".
 //!
-//! `_bulk_action`: `frappe.get_doc` di luar `try` (nama tidak ada menghentikan request setelah dokumen sebelumnya
-//! ter-commit); per dokumen submit (draft), cancel (submitted), atau update (bukan cancelled; `child_table_updates`
-//! lalu `doc.update(data)`), aksi lain/status tidak cocok masuk daftar gagal tanpa error; commit, lalu
-//! `publish_progress` ke room `task_progress:<task_id>` (atau room user). Exception: Error Log "Bulk action failed"
-//! ([`karat_doc::error_log::log_error`], K-2, DEV-37), daftar gagal, rollback. D-4 tidak ditelan (fail-closed).
+//! `_bulk_action`: `frappe.get_doc` outside the `try` (a missing name stops the request after the earlier documents are
+//! committed); per document submit (draft), cancel (submitted), or update (not cancelled; `child_table_updates`, then
+//! `doc.update(data)`), another action/a status that does not match goes into the failed list without an error; commit,
+//! then `publish_progress` to the room `task_progress:<task_id>` (or the user room). Exception: Error Log "Bulk action
+//! failed" ([`karat_doc::error_log::log_error`], K-2, DEV-37), failed list, rollback. D-4 is not swallowed
+//! (fail-closed).
 
 use crate::client_write::get_doc2;
 use karat_core::jobs::{EnqueueRequest, QueueName};
@@ -23,15 +24,15 @@ use karat_http::registry::JobSpec;
 use karat_http::{Args, Atom, MethodResult, MethodSpec, Param, ParamType, Registry};
 use serde_json::{Map, Value as Json, json};
 
-/// `len(docnames) < 20`: sinkron.
+/// `len(docnames) < 20`: synchronous.
 const SYNC_LIMIT: usize = 20;
 /// `len(docnames) <= 500`: job.
 const MAX_DOCUMENTS: usize = 500;
 /// Path job `frappe.enqueue(_bulk_action, ...)`.
 const BULK_ACTION: &str = "frappe.desk.doctype.bulk_update.bulk_update._bulk_action";
 
-/// `len(x)` Python untuk hasil `frappe.parse_json`.
-fn py_len(v: &Json) -> FrappeResult<usize> {
+/// Python's `len(x)` for the result of `frappe.parse_json`.
+pub(crate) fn py_len(v: &Json) -> FrappeResult<usize> {
     match v {
         Json::Array(a) => Ok(a.len()),
         Json::Object(m) => Ok(m.len()),
@@ -43,8 +44,8 @@ fn py_len(v: &Json) -> FrappeResult<usize> {
     }
 }
 
-/// `enumerate(x)`: list per elemen, dict per key, str per karakter (sudah lolos [`py_len`]).
-fn py_items(v: &Json) -> Vec<Json> {
+/// `enumerate(x)`: a list per element, a dict per key, a str per character (already passed [`py_len`]).
+pub(crate) fn py_items(v: &Json) -> Vec<Json> {
     match v {
         Json::Array(a) => a.clone(),
         Json::Object(m) => m.keys().map(|k| Json::String(k.clone())).collect(),
@@ -53,7 +54,7 @@ fn py_items(v: &Json) -> Vec<Json> {
     }
 }
 
-/// `x.items()` untuk dict, selain itu `AttributeError`.
+/// `x.items()` for a dict, otherwise `AttributeError`.
 fn py_dict_items(v: &Json) -> FrappeResult<Vec<(String, Json)>> {
     match v {
         Json::Object(m) => Ok(m.iter().map(|(k, v)| (k.clone(), v.clone())).collect()),
@@ -64,7 +65,7 @@ fn py_dict_items(v: &Json) -> FrappeResult<Vec<(String, Json)>> {
     }
 }
 
-/// Argumen `_bulk_action` (juga kwargs job).
+/// Arguments of `_bulk_action` (also the job kwargs).
 #[derive(Debug, Clone)]
 struct BulkArgs {
     doctype: String,
@@ -89,7 +90,7 @@ impl BulkArgs {
         m
     }
 
-    /// Kebalikan [`BulkArgs::into_kwargs`] di worker.
+    /// Inverse of [`BulkArgs::into_kwargs`] in the worker.
     fn from_kwargs(kw: &Map<String, Json>) -> Self {
         let text = |k: &str| kw.get(k).and_then(Json::as_str).map(str::to_owned);
         Self {
@@ -102,7 +103,7 @@ impl BulkArgs {
     }
 }
 
-/// Handler job `frappe.desk.doctype.bulk_update.bulk_update._bulk_action` (dijalankan worker).
+/// Handler of the job `frappe.desk.doctype.bulk_update.bulk_update._bulk_action` (run by the worker).
 fn bulk_action_job<'a>(
     ctx: &'a mut Ctx,
     kwargs: Map<String, Json>,
@@ -113,14 +114,15 @@ fn bulk_action_job<'a>(
     })
 }
 
-/// Hasil satu dokumen di dalam `try`: judul progress (`""` bila masuk daftar gagal tanpa error) dan apakah gagal.
+/// Result of one document inside the `try`: the progress title (`""` if it goes into the failed list without an error)
+/// and whether it failed.
 struct Step {
     message: String,
     failed: bool,
 }
 
-/// `child_table_updates`: per child DocType, field Table pertama yang `options`-nya cocok; setiap baris child
-/// mendapat nilai field yang ada di meta child (`child_meta.has_field`).
+/// `child_table_updates`: per child DocType, the first Table field whose `options` match; every child row
+/// gets the values of the fields that are in the child meta (`child_meta.has_field`).
 async fn apply_child_updates(ctx: &mut Ctx, st: &mut DocState, updates: &Json) -> FrappeResult<()> {
     for (child_doctype, field_updates) in py_dict_items(updates)? {
         let table_fieldname = st
@@ -154,7 +156,7 @@ async fn apply_child_updates(ctx: &mut Ctx, st: &mut DocState, updates: &Json) -
     Ok(())
 }
 
-/// Isi `try` satu dokumen `_bulk_action` (tanpa commit).
+/// Content of the `try` for one `_bulk_action` document (without the commit).
 async fn bulk_one(
     ctx: &mut Ctx,
     st: &mut DocState,
@@ -213,8 +215,8 @@ async fn bulk_one(
 }
 
 /// `frappe.publish_progress(percent, title, description, task_id)` (`realtime/__init__.py:publish_progress`):
-/// `{"percent", "title", "description"}`, user sesi, room `task_progress:<task_id>` bila `task_id` ada.
-async fn publish_progress(
+/// `{"percent", "title", "description"}`, the session user, room `task_progress:<task_id>` if there is a `task_id`.
+pub(crate) async fn publish_progress(
     ctx: &mut Ctx,
     percent: f64,
     title: &str,
@@ -229,13 +231,13 @@ async fn publish_progress(
     karat_http::bridge::publish_realtime(ctx, msg, PublishMode::Now).await;
 }
 
-/// `_bulk_action(doctype, docnames, action, data, task_id)`: daftar nama yang gagal.
+/// `_bulk_action(doctype, docnames, action, data, task_id)`: list of the names that failed.
 async fn bulk_action(ctx: &mut Ctx, args: &BulkArgs) -> FrappeResult<Vec<Json>> {
     let data = match &args.data {
         Some(d) if py::truthy(d) => Some(karat_core::json::parse_json(d)?),
         other => other.clone(),
     };
-    // `data.get("child_table_updates") if data else None` (di luar `try`).
+    // `data.get("child_table_updates") if data else None` (outside the `try`).
     let child_table_updates = match &data {
         Some(Json::Object(m)) if !m.is_empty() => m.get("child_table_updates").cloned(),
         Some(d) if py::truthy(d) => {
@@ -250,7 +252,7 @@ async fn bulk_action(ctx: &mut Ctx, args: &BulkArgs) -> FrappeResult<Vec<Json>> 
     let total = names.len();
     let mut failed = Vec::new();
     for (i, docname) in names.iter().enumerate() {
-        // `frappe.get_doc(doctype, docname)` di luar `try`.
+        // `frappe.get_doc(doctype, docname)` outside the `try`.
         let mut st = get_doc2(ctx, &Json::String(args.doctype.clone()), docname).await?;
         let res = match bulk_one(
             ctx,
@@ -279,7 +281,7 @@ async fn bulk_action(ctx: &mut Ctx, args: &BulkArgs) -> FrappeResult<Vec<Json>> 
                         .await;
                         Ok(())
                     }
-                    // Commit yang gagal tertangkap `except Exception` (nama bisa tercatat dua kali, seperti upstream).
+                    // `except Exception` catches a failed commit (a name can be recorded twice, as upstream).
                     Err(e) => Err(FrappeError::from(e)),
                 }
             }
@@ -327,7 +329,7 @@ fn submit_cancel_or_update_docs<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'
         if n <= MAX_DOCUMENTS {
             ctx.msgprint(MsgPrint::new("Bulk operation is enqueued in background.").alert())?;
             // `frappe.enqueue(_bulk_action, doctype=..., docnames=..., action=..., data=..., task_id=...,
-            // queue="short", timeout=1000)`: enqueue langsung, dijalankan worker.
+            // queue="short", timeout=1000)`: enqueued directly, run by the worker.
             let mut job = EnqueueRequest::new(BULK_ACTION);
             job.queue = QueueName::Short;
             job.timeout = Some(1000);
@@ -369,7 +371,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn len_dan_iterasi_seperti_python() {
+    fn len_and_iteration_like_python() {
         assert_eq!(py_len(&json!(["a", "b"])).unwrap(), 2);
         assert_eq!(py_len(&json!({"a": 1})).unwrap(), 1);
         assert_eq!(py_len(&json!("abé")).unwrap(), 3);

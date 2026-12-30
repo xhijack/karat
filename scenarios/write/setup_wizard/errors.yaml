@@ -1,0 +1,50 @@
+# A failing submit: the transaction is rolled back, the Error Log "Setup failed: ..." is written, and
+# `setup_wizard_failure_message` goes into the response if the stage had started to run. Setup stays incomplete. The
+# arguments hold no secrets, so `metadata` of the Error Log is compared in full.
+name: write/setup_wizard/errors
+as: Administrator
+site: fresh
+milestone: M6
+db_diff: auto
+headers:
+  Accept: application/json
+steps:
+  - name: unknown country
+    request:
+      method: POST
+      path: /api/method/frappe.desk.page.setup_wizard.setup_wizard.setup_complete
+      form: { args: { currency: INR, country: Atlantis, timezone: Asia/Kolkata, language: English } }
+    expect_same: [status, error_shape, body.setup_wizard_failure_message]
+    db_check:
+      - { table: tabError Log, columns: [method, metadata, owner] }
+      - { table: tabInstalled Application, columns: [app_name, is_setup_complete] }
+      - { table: tabSingles, where: "doctype = 'System Settings'" }
+  - name: invalid email
+    request:
+      method: POST
+      path: /api/method/frappe.desk.page.setup_wizard.setup_wizard.setup_complete
+      form: { args: { currency: INR, country: India, timezone: Asia/Kolkata, language: English, full_name: Budi, email: bukan email } }
+    expect_same: [status, error_shape, body.setup_wizard_failure_message]
+  - name: args not JSON
+    request: { method: POST, path: /api/method/frappe.desk.page.setup_wizard.setup_wizard.setup_complete, form: { args: "" } }
+    expect_same: [status, error_shape]
+  - name: args list
+    request: { method: POST, path: /api/method/frappe.desk.page.setup_wizard.setup_wizard.setup_complete, form: { args: "[1]" } }
+    expect_same: [status, error_shape]
+  - name: args is a number
+    request: { method: POST, path: /api/method/frappe.desk.page.setup_wizard.setup_wizard.setup_complete, form: { args: "5" } }
+    expect_same: [status, error_shape]
+  - name: args list via JSON
+    request: { method: POST, path: /api/method/frappe.desk.page.setup_wizard.setup_wizard.setup_complete, json: { args: [1] } }
+    expect_same: [status, error_shape]
+  - name: without args
+    request: { method: POST, path: /api/method/frappe.desk.page.setup_wizard.setup_wizard.setup_complete }
+    expect_same: [status, error_shape]
+  - name: succeeds after the failures
+    request:
+      method: POST
+      path: /api/method/frappe.desk.page.setup_wizard.setup_wizard.setup_complete
+      form: { args: { currency: INR, country: India, timezone: Asia/Kolkata, language: English } }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabInstalled Application, columns: [app_name, is_setup_complete], settle: 5000 }

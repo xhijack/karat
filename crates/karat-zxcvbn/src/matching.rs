@@ -1,9 +1,9 @@
-//! Port `zxcvbn/matching.py` (zxcvbn-python 4.5.0): `omnimatch` dan delapan matcher-nya.
+//! Port of `zxcvbn/matching.py` (zxcvbn-python 4.5.0): `omnimatch` and its eight matchers.
 //!
-//! Urutan hasil mengikuti upstream persis (urutan matcher, urutan kamus, `sorted(key=(i, j))` yang stabil), karena
-//! pemecah seri pemrograman dinamis `scoring.py` bergantung padanya. Pola `re` dengan backreference
-//! (`repeat_match`: `(.+)\1+`, `(.+?)\1+`, `^(.+?)\1+$`) ditulis manual dengan semantik `re.search` CPython: `.` tidak
-//! cocok dengan `\n`, greedy mencoba panjang grup terbesar dulu, lazy terkecil.
+//! The result order follows upstream exactly (matcher order, dictionary order, the stable `sorted(key=(i, j))`),
+//! because the tie-breaking of the dynamic programming in `scoring.py` depends on it. `re` patterns with backreferences
+//! (`repeat_match`: `(.+)\1+`, `(.+?)\1+`, `^(.+?)\1+$`) are written by hand with the semantics of CPython's
+//! `re.search`: `.` does not match `\n`, greedy tries the longest group first, lazy the shortest.
 
 use crate::ZxcvbnError;
 use crate::data::{DICT_NAMES, Data, GRAPH_NAMES, USER_INPUTS};
@@ -17,7 +17,7 @@ pub const DATE_MAX_YEAR: i64 = 2050;
 pub const DATE_MIN_YEAR: i64 = 1000;
 const MAX_DELTA: i64 = 5;
 
-/// `matching.py:L33T_TABLE` (urutan dict).
+/// `matching.py:L33T_TABLE` (dict order).
 const L33T_TABLE: &[(char, &[char])] = &[
     ('a', &['4', '@']),
     ('b', &['8']),
@@ -36,14 +36,14 @@ const L33T_TABLE: &[(char, &[char])] = &[
 /// `matching.py:SHIFTED_RX`.
 const SHIFTED: &str = "~!@#$%^&*()_+QWERTYUIOP{}|ASDFGHJKL:\"ZXCVBNM<>?";
 
-/// Satu match (dict Python di `sequence`). Field opsional diisi `scoring.py:estimate_guesses`.
+/// One match (a Python dict in `sequence`). Optional fields are filled by `scoring.py:estimate_guesses`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Match {
     pub i: usize,
     pub j: usize,
     pub token: String,
     pub kind: Kind,
-    /// `match['guesses']` (int, float, atau Decimal; `max(guesses, min_guesses)`).
+    /// `match['guesses']` (int, float, or Decimal; `max(guesses, min_guesses)`).
     pub guesses: Option<Num>,
     pub guesses_log10: Option<f64>,
 }
@@ -53,7 +53,7 @@ impl Match {
         self.token.chars().count()
     }
 
-    /// Nama pola (`match['pattern']`).
+    /// Pattern name (`match['pattern']`).
     pub fn pattern(&self) -> &'static str {
         match self.kind {
             Kind::Dictionary(_) => "dictionary",
@@ -67,7 +67,7 @@ impl Match {
     }
 }
 
-/// Isi khusus pola.
+/// Pattern-specific contents.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Kind {
     Dictionary(Dictionary),
@@ -91,7 +91,7 @@ pub enum Kind {
     },
     Regex {
         regex_name: &'static str,
-        /// `re.Match` diserialkan `json_handler` sebagai `.string`: teks yang dicari (password/base token).
+        /// `json_handler` serialises `re.Match` as `.string`: the searched text (password/base token).
         regex_match: String,
     },
     Date {
@@ -103,7 +103,7 @@ pub enum Kind {
     Bruteforce,
 }
 
-/// Match kamus (`dictionary_match`, `reverse_dictionary_match`, `l33t_match`).
+/// Dictionary match (`dictionary_match`, `reverse_dictionary_match`, `l33t_match`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Dictionary {
     pub matched_word: String,
@@ -111,33 +111,42 @@ pub struct Dictionary {
     pub dictionary_name: &'static str,
     pub reversed: bool,
     pub l33t: bool,
-    /// `sub` (karakter l33t -> huruf, urutan dict) dan `sub_display`, hanya untuk match l33t.
+    /// `sub` (l33t character -> letter, dict order) and `sub_display`, only for l33t matches.
     pub sub: Option<Vec<(char, char)>>,
     pub sub_display: Option<String>,
-    /// Diisi `dictionary_guesses`.
+    /// Filled by `dictionary_guesses`.
     pub base_guesses: Option<i64>,
     pub uppercase_variations: Option<Num>,
     pub l33t_variations: Option<Num>,
 }
 
-/// Konteks satu panggilan `zxcvbn()`: data global dan `RANKED_DICTIONARIES['user_inputs']`.
+/// Context of one `zxcvbn()` call: global data and `RANKED_DICTIONARIES['user_inputs']`.
 pub(crate) struct Cx<'a> {
     pub(crate) data: &'a Data,
+    /// Sorted static dictionary words ([`crate::data::sorted_words`]).
+    words: &'a [&'a str],
     pub(crate) user: HashMap<String, i64>,
     user_max_len: usize,
 }
 
 impl<'a> Cx<'a> {
-    /// `build_ranked_dict(sanitized_inputs)`: kata ganda memakai indeks terakhir.
-    pub(crate) fn new(data: &'a Data, sanitized: &[String]) -> Self {
+    /// `build_ranked_dict(sanitized_inputs)`: a duplicate word uses the last index. Words longer than
+    /// [`crate::MAX_LENGTH`] cannot match any slice of the password (`lower()` never
+    /// shortens text), so they are not stored; the rank of the other words is still their index.
+    pub(crate) fn new(data: &'a Data, words: &'a [&'a str], user_inputs: &[String]) -> Self {
         let mut user = HashMap::new();
         let mut user_max_len = 0;
-        for (idx, w) in sanitized.iter().enumerate() {
-            user_max_len = user_max_len.max(w.chars().count());
-            user.insert(w.clone(), idx as i64 + 1);
+        for (idx, w) in user_inputs.iter().enumerate() {
+            let w: Vec<char> = w.chars().take(crate::MAX_LENGTH + 1).collect();
+            let w = data.lower(&w);
+            if w.len() <= crate::MAX_LENGTH {
+                user_max_len = user_max_len.max(w.len());
+                user.insert(to_string(&w), idx as i64 + 1);
+            }
         }
         Cx {
             data,
+            words,
             user,
             user_max_len,
         }
@@ -191,8 +200,8 @@ fn dict_match(
     }
 }
 
-/// `dictionary_match`: setiap substring `password.lower()[i:j+1]` (indeks `i, j` menurut panjang password asli)
-/// yang ada di kamus; urutan hasil = urutan (i, j) lalu urutan kamus.
+/// `dictionary_match`: every substring `password.lower()[i:j+1]` (indexes `i, j` by the length of the original
+/// password) that is in a dictionary; result order = order of (i, j) and then dictionary order.
 pub(crate) fn dictionary_match(pw: &[char], cx: &Cx) -> Vec<Match> {
     let lower = cx.data.lower(pw);
     let max_len = cx.data.max_word_len.max(cx.user_max_len);
@@ -269,7 +278,7 @@ fn relevant_l33t_subtable(pw: &[char]) -> Vec<(char, Vec<char>)> {
         .collect()
 }
 
-/// `enumerate_l33t_subs`: daftar sub (urutan pasangan `l33t_chr -> huruf` = urutan dict hasil upstream).
+/// `enumerate_l33t_subs`: list of subs (order of the pairs `l33t_chr -> letter` = dict order of the upstream result).
 fn enumerate_l33t_subs(table: &[(char, Vec<char>)]) -> Vec<Vec<(char, char)>> {
     // sub = list [l33t_chr, letter]
     let mut subs: Vec<Vec<(char, char)>> = vec![Vec::new()];
@@ -293,7 +302,7 @@ fn enumerate_l33t_subs(table: &[(char, Vec<char>)]) -> Vec<Vec<(char, char)>> {
                 }
             }
         }
-        // dedup: label dari assoc (letter, l33t_chr) terurut.
+        // dedup: the label comes from the sorted assoc (letter, l33t_chr).
         let mut seen: HashSet<Vec<(char, char)>> = HashSet::new();
         subs = next
             .into_iter()
@@ -304,7 +313,7 @@ fn enumerate_l33t_subs(table: &[(char, Vec<char>)]) -> Vec<Vec<(char, char)>> {
             })
             .collect();
     }
-    // Konversi ke dict: kunci ganda tidak mungkin (dedup di atas menjaga l33t_chr unik per sub).
+    // Conversion to a dict: duplicate keys are impossible (the dedup above keeps l33t_chr unique per sub).
     subs.into_iter()
         .map(|sub| {
             let mut d: Vec<(char, char)> = Vec::new();
@@ -319,49 +328,173 @@ fn enumerate_l33t_subs(table: &[(char, Vec<char>)]) -> Vec<Vec<(char, char)>> {
         .collect()
 }
 
-/// `l33t_match`.
+/// `l33t_match`: `dictionary_match` on the substituted password, for every sub.
+///
+/// Many subs produce the same slice of text, and upstream repeats the same match for each of them. Identical repeats
+/// never change the result (`scoring.py:update` returns when an entry with the same or a smaller `g` already exists),
+/// so here every distinct match is produced once, at the position of its first occurrence. For every start `i`, subs
+/// are grouped by the text they produce, and a group that is not a prefix of any dictionary word is abandoned, so the
+/// cost follows the prefixes that really exist, not the number of subs times the number of slices.
 fn l33t_match(pw: &[char], cx: &Cx) -> Vec<Match> {
-    let mut out = Vec::new();
-    for sub in enumerate_l33t_subs(&relevant_l33t_subtable(pw)) {
-        if sub.is_empty() {
-            break;
-        }
-        let subbed: Vec<char> = pw
-            .iter()
-            .map(|c| sub.iter().find(|(k, _)| k == c).map_or(*c, |(_, v)| *v))
-            .collect();
-        for mut m in dictionary_match(&subbed, cx) {
-            let token_chars = &pw[m.i..=m.j];
-            let Kind::Dictionary(d) = &mut m.kind else {
-                continue;
-            };
-            if to_string(&cx.data.lower(token_chars)) == d.matched_word {
-                continue;
-            }
-            let match_sub: Vec<(char, char)> = sub
+    let subs = enumerate_l33t_subs(&relevant_l33t_subtable(pw));
+    if subs.iter().any(Vec::is_empty) {
+        // Upstream stops at an empty sub, which only exists when the table is empty.
+        return Vec::new();
+    }
+    let lowers: Vec<Vec<char>> = subs
+        .iter()
+        .map(|sub| {
+            let subbed: Vec<char> = pw
                 .iter()
-                .copied()
-                .filter(|(s, _)| token_chars.contains(s))
+                .map(|c| sub.iter().find(|(k, _)| k == c).map_or(*c, |(_, v)| *v))
                 .collect();
-            d.l33t = true;
-            d.sub_display = Some(
-                match_sub
-                    .iter()
-                    .map(|(k, v)| format!("{k} -> {v}"))
-                    .collect::<Vec<_>>()
-                    .join(", "),
-            );
-            d.sub = Some(match_sub);
-            m.token = to_string(token_chars);
-            out.push(m);
+            cx.data.lower(&subbed)
+        })
+        .collect();
+    let mut user_words: Vec<&str> = cx.user.keys().map(String::as_str).collect();
+    user_words.sort_unstable();
+    // A match with the number of its first sub: the upstream order is sub, then (i, j), then dictionary, followed by
+    // the stable `sorted(key=(i, j))`.
+    let mut out: Vec<(usize, Match)> = Vec::new();
+    for i in 0..pw.len() {
+        let mut groups = vec![Group {
+            subs: (0..subs.len()).collect(),
+            j: i,
+            fixed: Prefix::all(cx.words),
+            user: Prefix::all(&user_words),
+        }];
+        while let Some(group) = groups.pop() {
+            for (c, members) in split_by_char(&group.subs, |s| lowers[s].get(group.j).copied()) {
+                let fixed = group.fixed.push(c);
+                let user = group.user.push(c);
+                if fixed.words.is_empty() && user.words.is_empty() {
+                    continue;
+                }
+                let j = group.j;
+                if j > i
+                    && let Some(word) = fixed.word().or(user.word())
+                {
+                    l33t_hits(pw, cx, &subs, &members, (i, j), word, &mut out);
+                }
+                if j + 1 < pw.len() {
+                    groups.push(Group {
+                        subs: members,
+                        j: j + 1,
+                        fixed,
+                        user,
+                    });
+                }
+            }
         }
     }
-    out.retain(|m| m.token_len() > 1);
-    stable_sort(&mut out);
+    out.sort_by_key(|(sub, m)| (m.i, m.j, *sub));
+    out.into_iter().map(|(_, m)| m).collect()
+}
+
+/// Subs that produce the same text from the start of the slice up to before `j`, with the remaining dictionary words
+/// that start with that text.
+struct Group<'a> {
+    subs: Vec<usize>,
+    j: usize,
+    fixed: Prefix<'a>,
+    user: Prefix<'a>,
+}
+
+/// Range of sorted words that share the same prefix of `len` bytes.
+#[derive(Clone, Copy)]
+struct Prefix<'a> {
+    words: &'a [&'a str],
+    len: usize,
+}
+
+impl<'a> Prefix<'a> {
+    fn all(words: &'a [&'a str]) -> Self {
+        Prefix { words, len: 0 }
+    }
+
+    /// Narrow to the words whose next character is `c`.
+    fn push(self, c: char) -> Self {
+        let mut buf = [0u8; 4];
+        let next = c.encode_utf8(&mut buf).as_bytes();
+        let rest = |w: &&'a str| &w.as_bytes()[self.len..];
+        let start = self.words.partition_point(|w| rest(w) < next);
+        let tail = &self.words[start..];
+        let count = tail.partition_point(|w| rest(w).starts_with(next));
+        Prefix {
+            words: &tail[..count],
+            len: self.len + next.len(),
+        }
+    }
+
+    /// The word that is exactly equal to the prefix (always first in the range).
+    fn word(self) -> Option<&'a str> {
+        self.words.first().copied().filter(|w| w.len() == self.len)
+    }
+}
+
+/// Split the subs by the next character; the order of the subs in each part stays the same.
+fn split_by_char(subs: &[usize], next: impl Fn(usize) -> Option<char>) -> Vec<(char, Vec<usize>)> {
+    let mut out: Vec<(char, Vec<usize>)> = Vec::new();
+    for &s in subs {
+        let Some(c) = next(s) else { continue };
+        match out.iter_mut().find(|(k, _)| *k == c) {
+            Some((_, members)) => members.push(s),
+            None => out.push((c, vec![s])),
+        }
+    }
     out
 }
 
-/// `spatial_match` (empat graf, urutan `GRAPHS`).
+/// Matches for one slice `i..=j` that becomes `word` in every sub of `members`: one per distinct `match_sub`,
+/// per dictionary that contains the word.
+fn l33t_hits(
+    pw: &[char],
+    cx: &Cx,
+    subs: &[Vec<(char, char)>],
+    members: &[usize],
+    (i, j): (usize, usize),
+    word: &str,
+    out: &mut Vec<(usize, Match)>,
+) {
+    let token_chars = &pw[i..=j];
+    if to_string(&cx.data.lower(token_chars)) == word {
+        return;
+    }
+    let mut seen: Vec<Vec<(char, char)>> = Vec::new();
+    for &s in members {
+        let used = || {
+            subs[s]
+                .iter()
+                .copied()
+                .filter(|(c, _)| token_chars.contains(c))
+        };
+        if seen.iter().any(|m| m.iter().copied().eq(used())) {
+            continue;
+        }
+        let match_sub: Vec<(char, char)> = used().collect();
+        seen.push(match_sub.clone());
+        let display = match_sub
+            .iter()
+            .map(|(k, v)| format!("{k} -> {v}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let fixed = cx.data.freq.get(word).into_iter().flatten();
+        let ranks = fixed
+            .map(|&(d, rank)| (i64::from(rank), DICT_NAMES[usize::from(d)]))
+            .chain(cx.user.get(word).map(|&rank| (rank, USER_INPUTS)));
+        for (rank, name) in ranks {
+            let mut m = dict_match(i, j, to_string(token_chars), word.to_owned(), rank, name);
+            if let Kind::Dictionary(d) = &mut m.kind {
+                d.l33t = true;
+                d.sub = Some(match_sub.clone());
+                d.sub_display = Some(display.clone());
+            }
+            out.push((s, m));
+        }
+    }
+}
+
+/// `spatial_match` (four graphs, `GRAPHS` order).
 fn spatial_match(pw: &[char], data: &Data) -> Vec<Match> {
     let mut out = Vec::new();
     for (graph, name) in data.graphs.iter().zip(GRAPH_NAMES) {
@@ -427,12 +560,12 @@ fn spatial_match_helper(pw: &[char], graph: &crate::data::Graph, name: &'static 
     out
 }
 
-/// Panjang run tanpa `\n` mulai `s` (`.` regex).
+/// Length of the run without `\n` from `s` on (regex `.`).
 fn dot_run(pw: &[char], s: usize) -> usize {
     pw[s..].iter().take_while(|&&c| c != '\n').count()
 }
 
-/// Jumlah ulangan maksimum `pw[s..s+l]` mulai `s` dalam run `run` (minimal 2 agar cocok).
+/// Maximum number of repeats of `pw[s..s+l]` from `s` on within the run `run` (at least 2 for a match).
 fn reps(pw: &[char], s: usize, l: usize, run: usize) -> usize {
     let mut m = 1;
     while (m + 1) * l <= run && pw[s + m * l..s + (m + 1) * l] == pw[s..s + l] {
@@ -441,7 +574,7 @@ fn reps(pw: &[char], s: usize, l: usize, run: usize) -> usize {
     m
 }
 
-/// `re.compile(r'(.+)\1+').search(password, pos)` -> `(awal, akhir, panjang grup)`.
+/// `re.compile(r'(.+)\1+').search(password, pos)` -> `(start, end, group length)`.
 fn greedy_search(pw: &[char], pos: usize) -> Option<(usize, usize, usize)> {
     for s in pos..pw.len() {
         let run = dot_run(pw, s);
@@ -469,7 +602,7 @@ fn lazy_search(pw: &[char], pos: usize) -> Option<(usize, usize, usize)> {
     None
 }
 
-/// `re.compile(r'^(.+?)\1+$').search(s).group(1)` untuk teks yang memang berulang penuh.
+/// `re.compile(r'^(.+?)\1+$').search(s).group(1)` for text that repeats completely.
 fn lazy_anchored_base(s: &[char]) -> usize {
     let n = s.len();
     (1..=n / 2)
@@ -572,7 +705,7 @@ fn sequence_match(pw: &[char], data: &Data) -> Vec<Match> {
     out
 }
 
-/// `regex_match` dengan `REGEXEN = {'recent_year': r'19\d\d|200\d|201\d'}` (`finditer`, `\d` Unicode).
+/// `regex_match` with `REGEXEN = {'recent_year': r'19\d\d|200\d|201\d'}` (`finditer`, Unicode `\d`).
 fn regex_match(pw: &[char], data: &Data) -> Result<Vec<Match>, ZxcvbnError> {
     let mut out = Vec::new();
     let n = pw.len();
@@ -622,10 +755,10 @@ fn maybe_date_no_separator(t: &[char], data: &Data) -> bool {
     ok(t) || (t.last() == Some(&'\n') && ok(&t[..t.len() - 1]))
 }
 
-/// Grup 1, 2, 3, 4 regex tanggal berpemisah.
+/// Groups 1, 2, 3, 4 of the regex for dates with separators.
 type DateGroups<'t> = (&'t [char], char, &'t [char], &'t [char]);
 
-/// `re.compile(r'^(\d{1,4})([\s/\\_.-])(\d{1,2})\2(\d{1,4})$').match(token)` -> grup 1, 2, 3, 4.
+/// `re.compile(r'^(\d{1,4})([\s/\\_.-])(\d{1,2})\2(\d{1,4})$').match(token)` -> groups 1, 2, 3, 4.
 fn maybe_date_with_separator<'t>(t: &'t [char], data: &Data) -> Option<DateGroups<'t>> {
     let digit_run = |from: usize| {
         t[from..]
@@ -667,8 +800,8 @@ struct Dmy {
     day: i64,
 }
 
-/// `date_match`. `int()` atas potongan token boleh gagal persis seperti upstream (`"12345\n"`: potongan `"\n"`),
-/// menjadi [`ZxcvbnError::Python`] `ValueError`.
+/// `date_match`. `int()` on a slice of the token may fail exactly as upstream (`"12345\n"`: slice `"\n"`),
+/// which becomes [`ZxcvbnError::Python`] `ValueError`.
 fn date_match(pw: &[char], data: &Data) -> Result<Vec<Match>, ZxcvbnError> {
     let mut matches: Vec<Match> = Vec::new();
     let n = pw.len();
@@ -740,7 +873,7 @@ fn date_match(pw: &[char], data: &Data) -> Result<Vec<Match>, ZxcvbnError> {
             }
         }
     }
-    // Buang match yang merupakan sub-match match lain (`filter_fun`; `match == other` hanya objek yang sama).
+    // Drop matches that are a sub-match of another match (`filter_fun`; `match == other` only for the same object).
     let keep: Vec<bool> = (0..matches.len())
         .map(|a| {
             !(0..matches.len())
@@ -831,9 +964,151 @@ mod tests {
         s.chars().collect()
     }
 
-    /// Contoh komentar `repeat_match`: 'aabaab' greedy [aabaab, aab], lazy [aa, a].
+    /// The upstream `l33t_match` as it is: a full `dictionary_match` per sub, with identical repeats.
+    fn l33t_match_upstream(pw: &[char], cx: &Cx) -> Vec<Match> {
+        let mut out = Vec::new();
+        for sub in enumerate_l33t_subs(&relevant_l33t_subtable(pw)) {
+            if sub.is_empty() {
+                break;
+            }
+            let subbed: Vec<char> = pw
+                .iter()
+                .map(|c| sub.iter().find(|(k, _)| k == c).map_or(*c, |(_, v)| *v))
+                .collect();
+            for mut m in dictionary_match(&subbed, cx) {
+                let token_chars = &pw[m.i..=m.j];
+                let Kind::Dictionary(d) = &mut m.kind else {
+                    continue;
+                };
+                if to_string(&cx.data.lower(token_chars)) == d.matched_word {
+                    continue;
+                }
+                let match_sub: Vec<(char, char)> = sub
+                    .iter()
+                    .copied()
+                    .filter(|(s, _)| token_chars.contains(s))
+                    .collect();
+                d.l33t = true;
+                d.sub_display = Some(
+                    match_sub
+                        .iter()
+                        .map(|(k, v)| format!("{k} -> {v}"))
+                        .collect::<Vec<_>>()
+                        .join(", "),
+                );
+                d.sub = Some(match_sub);
+                m.token = to_string(token_chars);
+                out.push(m);
+            }
+        }
+        out.retain(|m| m.token_len() > 1);
+        stable_sort(&mut out);
+        out
+    }
+
+    /// The result of `l33t_match` equals upstream's after identical repeats are dropped, in the same order, and the
+    /// scores (`most_guessable_match_sequence`) of both lists are identical.
     #[test]
-    fn ulang_greedy_lazy() {
+    fn l33t_matches_upstream() {
+        let data = crate::data::data().unwrap();
+        let words = crate::data::sorted_words(data);
+        // Deterministic generator (xorshift) so that failures can be reproduced.
+        let mut state = 0x9e37_79b9_7f4a_7c15u64;
+        let mut next = |n: usize| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            (state % n as u64) as usize
+        };
+        let alphabet: Vec<char> = "4@8({[<3691!|70$5+%2aAbceEgiIlLosStxzZ\u{3a3}\u{130}\u{e9} \n"
+            .chars()
+            .collect();
+        let known = [
+            "password", "secret", "monkey", "football", "battle", "alaska", "castle",
+        ];
+        let back = |ch: char, r: usize| {
+            let subs = L33T_TABLE.iter().find(|(l, _)| *l == ch).map(|(_, s)| *s);
+            subs.map_or(ch, |s| s[r % s.len()])
+        };
+        let mut total = 0;
+        for round in 0..400 {
+            let mut pw: Vec<char> = Vec::new();
+            while pw.len() < 1 + round % 24 {
+                if next(3) == 0 {
+                    for ch in known[next(known.len())].chars() {
+                        let r = next(8);
+                        pw.push(if r < 5 { back(ch, r) } else { ch });
+                    }
+                } else {
+                    pw.push(alphabet[next(alphabet.len())]);
+                }
+            }
+            // User words: slices of the substituted password, so that the dictionary `user_inputs` matches too.
+            let subs = enumerate_l33t_subs(&relevant_l33t_subtable(&pw));
+            let inputs: Vec<String> = (0..next(6))
+                .map(|_| {
+                    let sub = &subs[next(subs.len())];
+                    let i = next(pw.len());
+                    let j = i + next(pw.len() - i);
+                    pw[i..=j]
+                        .iter()
+                        .map(|ch| sub.iter().find(|(k, _)| k == ch).map_or(*ch, |(_, v)| *v))
+                        .collect()
+                })
+                .collect();
+            let cx = Cx::new(data, words, &inputs);
+            let old = l33t_match_upstream(&pw, &cx);
+            let mut unique: Vec<Match> = Vec::new();
+            for m in &old {
+                if !unique.contains(m) {
+                    unique.push(m.clone());
+                }
+            }
+            let new = l33t_match(&pw, &cx);
+            assert_eq!(new, unique, "{:?} {inputs:?}", to_string(&pw));
+            total += new.len();
+            let score = |ms: Vec<Match>| {
+                let a = most_guessable_match_sequence(&pw, ms, false, data).unwrap();
+                (a.guesses, a.sequence)
+            };
+            assert_eq!(score(new), score(old), "{:?} {inputs:?}", to_string(&pw));
+        }
+        assert!(total > 1000, "the random cases cover too little: {total}");
+    }
+
+    /// l33t matches do not pile up with the number of subs: one relevant l33t letter with many choices for other subs
+    /// still gives one match per slice and word.
+    #[test]
+    fn l33t_without_repeats() {
+        let data = crate::data::data().unwrap();
+        let pw = c("p4ssword(8{[<3691!|70$5+%2@");
+        let cx = Cx::new(data, crate::data::sorted_words(data), &[]);
+        let new = l33t_match(&pw, &cx);
+        assert_eq!(
+            new.iter().filter(|m| m.i == 0 && m.j == 7).count(),
+            data.freq["password"].len()
+        );
+        assert!(l33t_match_upstream(&pw, &cx).len() > 50 * new.len());
+    }
+
+    /// Words longer than the password limit are not stored, but still take up one rank.
+    #[test]
+    fn too_long_user_word() {
+        let data = crate::data::data().unwrap();
+        let long = "x".repeat(crate::MAX_LENGTH + 1);
+        let cx = Cx::new(
+            data,
+            &[],
+            &[long, "Karat".into(), "x".repeat(crate::MAX_LENGTH)],
+        );
+        assert_eq!(cx.user.len(), 2);
+        assert_eq!(cx.user.get("karat"), Some(&2));
+        assert_eq!(cx.user_max_len, crate::MAX_LENGTH);
+    }
+
+    /// Example from the comment in `repeat_match`: 'aabaab' greedy [aabaab, aab], lazy [aa, a].
+    #[test]
+    fn repeat_greedy_lazy() {
         assert_eq!(greedy_search(&c("aabaab"), 0), Some((0, 6, 3)));
         assert_eq!(lazy_search(&c("aabaab"), 0), Some((0, 2, 1)));
         assert_eq!(lazy_anchored_base(&c("aabaabaabaab")), 3);
@@ -841,7 +1116,7 @@ mod tests {
         assert_eq!(greedy_search(&c("xabcabc"), 0), Some((1, 7, 3)));
     }
 
-    /// `enumerate_l33t_subs({'a': ['4', '@'], 'i': ['1'], 'l': ['1']})` di CPython:
+    /// `enumerate_l33t_subs({'a': ['4', '@'], 'i': ['1'], 'l': ['1']})` in CPython:
     /// [{'4': 'a', '1': 'i'}, {'4': 'a', '1': 'l'}, {'@': 'a', '1': 'i'}, {'@': 'a', '1': 'l'}].
     #[test]
     fn sub_l33t() {
@@ -859,7 +1134,7 @@ mod tests {
     }
 
     #[test]
-    fn tanggal_dmy() {
+    fn date_dmy() {
         let d = map_ints_to_dmy([1, 1, 1991]).unwrap();
         assert_eq!((d.year, d.month, d.day), (1991, 1, 1));
         let d = map_ints_to_dmy([11, 15, 4]).unwrap();

@@ -1,13 +1,13 @@
-# Nama ganda lewat REST v2 (acceptance M3 butir 2, K20; FR-API-2, FR-DOC-2). Upstream `frappe/api/v2.py:create_doc`:
-# `name` str/int dari body -> `doc.flags.name_set = True`, jadi `model/document.py:Document.set_new_name` tidak memanggil
-# `model/naming.py:set_new_name`/`validate_name` dan nama dipakai apa adanya. `Document.db_insert` menangkap 1062 pada
-# PRIMARY (collation MariaDB tidak peka huruf dan spasi belakang):
-# - autoname `hash` (KT Simple): `_handle_hash_conflict` membuang nama klien dan mengulang dengan nama hash baru, jadi
-#   POST ber-`name` yang sudah ada lulus 200 dengan nama hash (bukan 409);
-# - selain hash: msgprint "Duplicate Name" lalu `DuplicateEntryError` 409. KT Format
-#   (`format:KTF-{YYYY}-{category}-{code}`, nama dari field, tanpa `{#}`) dan KT Types (Prompt, `name` di body).
-# Hanya dokumen baru `e2e-${uniq}-…`, tanpa counter bawaan. Langkah token `user_limited` (KT User: create KT Simple
-# dan KT Format) di akhir.
+# Duplicate names through REST v2 (M3 acceptance item 2, K20; FR-API-2, FR-DOC-2). Upstream
+# `frappe/api/v2.py:create_doc`: a str/int `name` from the body -> `doc.flags.name_set = True`, so
+# `model/document.py:Document.set_new_name` does not call `model/naming.py:set_new_name`/`validate_name` and the name is
+# used as it is. `Document.db_insert` catches 1062 on PRIMARY (the MariaDB collation ignores case and trailing spaces):
+# - autoname `hash` (KT Simple): `_handle_hash_conflict` drops the client name and retries with a new hash name, so
+#   a POST with an existing `name` passes with 200 and a hash name (not 409);
+# - other than hash: msgprint "Duplicate Name" and then `DuplicateEntryError` 409. KT Format
+#   (`format:KTF-{YYYY}-{category}-{code}`, name from fields, without `{#}`) and KT Types (Prompt, `name` in the body).
+# Only new documents `e2e-${uniq}-…`, without the built-in counter. Token steps of `user_limited` (KT User: create KT
+# Simple and KT Format) at the end.
 name: write/errors/duplicate_v2
 as: Administrator
 milestone: M3
@@ -17,7 +17,7 @@ vars:
   t: "e2e-${uniq}-edv"
   up: "E2E-${uniq}-EDV"
 steps:
-  - name: POST dengan name
+  - name: POST with a name
     request:
       method: POST
       path: /api/v2/document/KT Simple
@@ -26,7 +26,7 @@ steps:
     db_check:
       - { table: tabKT Simple, where: "name = '${t}-dup'" }
 
-  - name: POST name sama pada autoname hash menjadi nama hash baru
+  - name: POST same name with autoname hash gets a new hash name
     request:
       method: POST
       path: /api/v2/document/KT Simple
@@ -35,7 +35,7 @@ steps:
     db_check:
       - { table: tabKT Simple, where: "name = '${t}-dup' or title = '${t}-2'", columns: [name, title, qty, owner, creation, modified] }
 
-  - name: POST name beda huruf bertabrakan (collation), nama hash baru
+  - name: POST name that differs in letter case collides (collation), new hash name
     request:
       method: POST
       path: /api/v2/document/KT Simple
@@ -44,7 +44,7 @@ steps:
     db_check:
       - { table: tabKT Simple, where: "title = '${t}-3'" }
 
-  - name: POST name berspasi belakang bertabrakan (PAD SPACE), nama hash baru
+  - name: POST name with a trailing space collides (PAD SPACE), new hash name
     request:
       method: POST
       path: /api/v2/document/KT Simple
@@ -53,7 +53,7 @@ steps:
     db_check:
       - { table: tabKT Simple, where: "title = '${t}-4'" }
 
-  - name: POST form dengan name sama, nama hash baru
+  - name: POST form with the same name, new hash name
     request:
       method: POST
       path: /api/v2/document/KT Simple
@@ -70,7 +70,7 @@ steps:
     db_check:
       - { table: tabKT Format, where: "name = '${f}'" }
 
-  - name: POST KT Format nama dari field sama (409)
+  - name: POST KT Format same name from the field (409)
     request:
       method: POST
       path: /api/v2/document/KT Format
@@ -88,7 +88,7 @@ steps:
     db_check:
       - { table: tabKT Types, where: "name = '${t}-prompt'", columns: [name, title, owner] }
 
-  - name: POST KT Types Prompt nama sama (409)
+  - name: POST KT Types Prompt same name (409)
     request:
       method: POST
       path: /api/v2/document/KT Types
@@ -97,7 +97,7 @@ steps:
     db_check:
       - { table: tabKT Types, where: "name = '${t}-prompt'", columns: [name, title, owner, creation, modified] }
 
-  - name: user_limited POST name milik Administrator, nama hash baru
+  - name: user_limited POST name owned by Administrator, new hash name
     request:
       method: POST
       path: /api/v2/document/KT Simple
@@ -107,7 +107,7 @@ steps:
     db_check:
       - { table: tabKT Simple, where: "name = '${t}-dup' or title = '${t}-lim-1'", columns: [name, title, owner, modified] }
 
-  - name: user_limited POST dengan name
+  - name: user_limited POST with a name
     request:
       method: POST
       path: /api/v2/document/KT Simple
@@ -117,7 +117,7 @@ steps:
     db_check:
       - { table: tabKT Simple, where: "name = '${t}-lim'" }
 
-  - name: user_limited POST name sendiri lagi, nama hash baru
+  - name: user_limited POST its own name again, new hash name
     request:
       method: POST
       path: /api/v2/document/KT Simple
@@ -127,7 +127,7 @@ steps:
     db_check:
       - { table: tabKT Simple, where: "name = '${t}-lim' or title = '${t}-lim-2'", columns: [name, title, owner, modified] }
 
-  - name: user_limited POST KT Format nama dari field sama (409)
+  - name: user_limited POST KT Format same name from the field (409)
     request:
       method: POST
       path: /api/v2/document/KT Format

@@ -1,0 +1,48 @@
+# A setup wizard submit with only language and region: all DB writes are compared (dbdiff), including the `set_timezone`
+# job, Gender, Salutation, and Global Search Settings. The boot after it opens a workspace, a second submit changes
+# nothing. The data of the first user is in `write/setup_wizard/first_user`.
+#
+# Boot must be the first request after the submit. Only a boot that does not come from the cache fills
+# `tabUser.last_known_versions` (`sessions.py:get`), and `utils/change_log.py:update_last_known_versions` swallows its
+# lost race (1020), so the column stays empty if another request is writing `tabUser`. `clear_cache` in `setup_complete`
+# drops the session from Redis: the first request after it, whatever it is, writes `tabUser` again after its response
+# (`Session.update`). The `set_timezone` job has already been waited for by the `settle` of the first step.
+name: write/setup_wizard/region
+as: Administrator
+site: fresh
+milestone: M6
+db_diff: auto
+headers:
+  Accept: application/json
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: submit
+    request:
+      method: POST
+      path: /api/method/frappe.desk.page.setup_wizard.setup_wizard.setup_complete
+      form:
+        args: { currency: INR, country: India, timezone: Asia/Kolkata, language: English, enable_telemetry: 0 }
+    expect_same: [status, headers.content-type, body, raw]
+    db_check:
+      - { table: tabUser, where: "name in ('Administrator', 'Guest')", columns: [name, time_zone, modified_by], settle: 5000 }
+      - { table: tabDefaultValue, where: "parent = '__default'", columns: [defkey, defvalue, parenttype, parentfield] }
+      - { table: tabSingles, where: "doctype = 'System Settings' and field <> 'modified'" }
+  - name: boot after the setup
+    request: { method: GET, path: /desk, headers: { Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8" } }
+    expect_same: [status, headers.x-page-name, boot]
+    unordered: &sets [boot.user.can_select, boot.user.can_create, boot.user.can_write, boot.user.can_read, boot.user.can_submit, boot.user.can_cancel, boot.user.can_delete, boot.user.can_get_report, boot.user.allow_modules, boot.user.all_read, boot.user.can_search, boot.user.in_create, boot.user.can_export, boot.user.can_import, boot.user.can_print, boot.user.can_email, boot.user.permitted_modules, boot.single_types, boot.desktop_icon_urls.frappe.subtle, boot.desktop_icon_urls.frappe.solid]
+    capture: { csrf: { path: raw, regex: 'frappe.csrf_token = "([0-9a-f]{56})"', secret: CSRF } }
+  # After boot the session has a CSRF token; without this header the answer is 400 on both sides and the submit is not
+  # tested.
+  - name: second submit
+    request:
+      method: POST
+      path: /api/method/frappe.desk.page.setup_wizard.setup_wizard.setup_complete
+      headers: { X-Frappe-CSRF-Token: "${csrf}" }
+      form:
+        args: { currency: JPY, country: Japan, timezone: Asia/Tokyo, language: English }
+    expect_same: [status, body]
+  - name: boot from cache
+    request: { method: GET, path: /desk, headers: { Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8" } }
+    expect_same: [status, headers.x-page-name, boot]
+    unordered: *sets

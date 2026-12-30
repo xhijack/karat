@@ -1,5 +1,5 @@
-# Hitungan dengan batas (desk/reportview.py:get_count: limit -> SET STATEMENT max_statement_time=1 FOR SELECT
-# COUNT(*) FROM (... LIMIT n), Cache-Control private,max-age=600,stale-while-revalidate=10800 bila count == limit):
+# Counts with a limit (desk/reportview.py:get_count: limit -> SET STATEMENT max_statement_time=1 FOR SELECT
+# COUNT(*) FROM (... LIMIT n), Cache-Control private,max-age=600,stale-while-revalidate=10800 when count == limit):
 # v2 count, frappe.client.get_count, reportview.get_count.
 name: read/paging/count_limit
 as: Administrator
@@ -7,14 +7,14 @@ milestone: M2
 headers:
   Accept: application/json
 steps:
-  - name: v2 count limit tercapai
+  - name: v2 count limit reached
     request:
       method: GET
       path: /api/v2/doctype/KT%20Simple/count
       query: { filters: '[["name","like","kt-m2-0%"]]', limit: "3" }
     expect_same: [status, headers.cache-control, raw]
 
-  - name: v2 count limit lebih besar
+  - name: v2 count limit larger
     request:
       method: GET
       path: /api/v2/doctype/KT%20Simple/count

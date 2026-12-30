@@ -1,0 +1,29 @@
+# S-HTTP-02 (S13, M6): Report has `allow_rename` 0, so `frappe.rename_doc` rejects it
+# (`model/rename_doc.py:validate_rename`) without changing its name or its Has Role rows. milestone M7: SPEC defers
+# document rename (`SPEC.md:82`, `SPEC.md:579`), so the second step is answered with D-4 in Karat. This label is not a
+# relaxation: the step still runs and is reported, it does not gate.
+name: write/report/rename_report
+as: Administrator
+milestone: M7
+isolation: reset
+oracle: oe
+headers:
+  Accept: application/json
+vars:
+  r: "e2e-${uniq}-rn"
+steps:
+  - name: create report
+    request:
+      method: POST
+      path: /api/resource/Report
+      json: { report_name: "${r}", ref_doctype: KT Simple, report_type: Query Report, is_standard: "No", query: "select 1 as a" }
+    expect_same: [status]
+  - name: Report may not be renamed
+    request:
+      method: POST
+      path: /api/method/frappe.rename_doc
+      form: { doctype: Report, old: "${r}", new: "${r}-baru" }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabReport, where: "name like '${r}%'", columns: [name, report_name] }
+      - { table: tabHas Role, where: "parent like '${r}%'", columns: [parent, role] }

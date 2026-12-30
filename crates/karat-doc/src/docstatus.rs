@@ -1,13 +1,14 @@
-//! `docstatus` dan transisinya (FR-DOC-1, FR-DOC-3, M3-D6): `frappe/model/docstatus.py:DocStatus`, properti
-//! `Document.docstatus` (`model/document.py` 2736–2751: `DocStatus(value or 0)`), dan
+//! `docstatus` and its transitions (FR-DOC-1, FR-DOC-3, M3-D6): `frappe/model/docstatus.py:DocStatus`, the property
+//! `Document.docstatus` (`model/document.py` 2736–2751: `DocStatus(value or 0)`), and
 //! `Document.check_docstatus_transition` (1394–1432).
 //!
-//! `DocStatus` adalah subkelas `int`, jadi koersinya `int()` Python, bukan `cint`: `"abc"`/`"1.0"` 500 `ValueError`,
-//! spasi di tepi, tanda, dan `_` di antara digit diterima, float dipotong, bool 0/1, list/dict `TypeError`.
+//! `DocStatus` is a subclass of `int`, so its coercion is Python's `int()`, not `cint`: `"abc"`/`"1.0"` 500
+//! `ValueError`, surrounding spaces, a sign, and `_` between digits are accepted, a float is truncated, bool 0/1,
+//! list/dict `TypeError`.
 //!
-//! Juga `Document.validate_update_after_submit` (`document.py` 1451–1464, `_validate_update_after_submit`
-//! 3396–3431) untuk aksi `update_after_submit` (plan S6; interfaces.md menyebut `validate::`, S10 boleh
-//! memindahkannya tanpa mengubah perilaku).
+//! Also `Document.validate_update_after_submit` (`document.py` 1451–1464, `_validate_update_after_submit`
+//! 3396–3431) for the action `update_after_submit` (plan S6; interfaces.md names `validate::`, S10 may
+//! move it without changing behaviour).
 
 use crate::flags::Action;
 use crate::validate;
@@ -17,17 +18,18 @@ use karat_core::pyrepr::{PyArg, py_repr_str, py_str_exc_args};
 use karat_core::{Ctx, DocMeta, Document, ExcType, FrappeError, FrappeResult, Value};
 use serde_json::Value as Json;
 
-/// `DocStatus(value or 0)` dengan semantik `int()` Python (M3-D6). Int di luar i64 (`DocStatus` subkelas `int` tak
-/// terbatas) menjadi `ValidationError(("Invalid docstatus", n))`, hasil akhir yang sama dengan
-/// `check_docstatus_transition`; jalur simpan memakai [`docstatus_value`] supaya error itu muncul di tempat upstream.
+/// `DocStatus(value or 0)` with Python `int()` semantics (M3-D6). An int outside i64 (`DocStatus` is a subclass of
+/// the unbounded `int`) becomes `ValidationError(("Invalid docstatus", n))`, the same final result as
+/// `check_docstatus_transition`; the save path uses [`docstatus_value`] so that the error appears at the upstream
+/// place.
 pub fn docstatus_from_value(v: &Value) -> FrappeResult<i64> {
     docstatus_value(v)?.map_err(|digits| invalid_docstatus_big(&digits))
 }
 
-/// `DocStatus(value or 0)`: `Ok(Ok(n))` untuk int dalam i64, `Ok(Err(digit))` untuk int Python di luar i64 (teks
-/// desimal bertanda, mis. `int("99999999999999999999")` atau `int(1e20)`), `Err` untuk `TypeError`/`ValueError`
-/// koersi (temuan review L1a-22: `DocStatus(10**20)` lolos `set_docstatus`; `Invalid docstatus` baru dilempar
-/// `check_docstatus_transition`).
+/// `DocStatus(value or 0)`: `Ok(Ok(n))` for an int within i64, `Ok(Err(digit))` for a Python int outside i64
+/// (signed decimal text, e.g. `int("99999999999999999999")` or `int(1e20)`), `Err` for a coercion
+/// `TypeError`/`ValueError` (review finding L1a-22: `DocStatus(10**20)` passes `set_docstatus`; `Invalid docstatus`
+/// is raised only by `check_docstatus_transition`).
 pub fn docstatus_value(v: &Value) -> FrappeResult<Result<i64, String>> {
     if !crate::pyval::truthy(v) {
         // `value or 0`.
@@ -61,7 +63,8 @@ fn type_error(tp: &str) -> FrappeError {
     )
 }
 
-/// `int(float)`: dipotong ke arah nol; di luar i64 menjadi teks digit int Python (`{:.0}` = nilai tepat double).
+/// `int(float)`: truncated toward zero; outside i64 it becomes Python int digit text (`{:.0}` = the exact double
+/// value).
 fn float_to_int(f: f64) -> FrappeResult<Result<i64, String>> {
     if f.is_nan() {
         return Err(FrappeError::new(
@@ -79,13 +82,13 @@ fn float_to_int(f: f64) -> FrappeResult<Result<i64, String>> {
     if t.abs() >= 9.223_372_036_854_776e18 {
         return Ok(Err(format!("{t:.0}")));
     }
-    // Rentang sudah diperiksa di atas.
+    // The range was already checked above.
     #[allow(clippy::cast_possible_truncation)]
     Ok(Ok(t as i64))
 }
 
-/// Nilai di luar i64 tidak pernah 0/1/2, jadi `check_docstatus_transition` berakhir di
-/// `ValidationError(("Invalid docstatus", n))` (repr tuple, `n` digit int Python).
+/// A value outside i64 is never 0/1/2, so `check_docstatus_transition` ends in
+/// `ValidationError(("Invalid docstatus", n))` (tuple repr, `n` the Python int digits).
 pub fn invalid_docstatus_big(digits: &str) -> FrappeError {
     FrappeError::new(
         ExcType::ValidationError,
@@ -93,11 +96,12 @@ pub fn invalid_docstatus_big(digits: &str) -> FrappeError {
     )
 }
 
-/// `int(str)` basis 10 (`Objects/longobject.c:PyLong_FromUnicodeObject`, temuan review L6-07): teks lebih dulu
-/// dinormalkan `_PyUnicode_TransformDecimalAndSpaceToASCII` ([`karat_core::pystr::to_ascii_decimal`]: digit desimal
-/// Unicode kategori Nd menjadi digit ASCII, spasi Unicode non-ASCII menjadi `' '`, karakter non-ASCII lain tidak
-/// sah), lalu `PyLong_FromString`: spasi ASCII `\t\n\v\f\r ` di tepi dibuang, satu tanda opsional, digit dengan `_`
-/// tunggal di antara digit. Pesan `ValueError` memakai repr teks **asli** dipotong 200 karakter (`%.200R`).
+/// `int(str)` in base 10 (`Objects/longobject.c:PyLong_FromUnicodeObject`, review finding L6-07): the text is first
+/// normalised by `_PyUnicode_TransformDecimalAndSpaceToASCII` ([`karat_core::pystr::to_ascii_decimal`]: Unicode
+/// decimal digits of category Nd become ASCII digits, non-ASCII Unicode spaces become `' '`, other non-ASCII
+/// characters are invalid), then `PyLong_FromString`: surrounding ASCII spaces `\t\n\v\f\r ` are dropped, one
+/// optional sign, digits with a single `_` between digits. The `ValueError` message uses the repr of the
+/// **original** text cut to 200 characters (`%.200R`).
 fn int_from_str(s: &str) -> FrappeResult<Result<i64, String>> {
     let invalid = || {
         FrappeError::new(
@@ -111,7 +115,7 @@ fn int_from_str(s: &str) -> FrappeResult<Result<i64, String>> {
     let Some(ascii) = karat_core::pystr::to_ascii_decimal(s) else {
         return Err(invalid());
     };
-    // Setelah normalisasi hanya tersisa ASCII: `char::is_whitespace` = `Py_ISSPACE` (`\t\n\v\f\r `).
+    // After normalisation only ASCII is left: `char::is_whitespace` = `Py_ISSPACE` (`\t\n\v\f\r `).
     let t = ascii.trim_matches(|c: char| c.is_whitespace());
     let (neg, digits) = match t.as_bytes().first() {
         Some(b'-') => (true, &t[1..]),
@@ -142,8 +146,8 @@ fn int_from_str(s: &str) -> FrappeResult<Result<i64, String>> {
     })
 }
 
-/// `frappe.ValidationError(_("Invalid docstatus"), self.docstatus)`: dua argumen, jadi `str(exc)` berupa repr tuple
-/// dan tidak ada `_server_messages`.
+/// `frappe.ValidationError(_("Invalid docstatus"), self.docstatus)`: two arguments, so `str(exc)` is a tuple repr
+/// and there is no `_server_messages`.
 pub fn invalid_docstatus(n: i64) -> FrappeError {
     FrappeError::new(
         ExcType::ValidationError,
@@ -151,8 +155,8 @@ pub fn invalid_docstatus(n: i64) -> FrappeError {
     )
 }
 
-/// Hasil tabel transisi (`check_docstatus_transition(to_docstatus)` dengan `self.docstatus` = `current`): aksi dan
-/// jenis izin transisi yang harus dicek (`_check_transition_permission`).
+/// Result of the transition table (`check_docstatus_transition(to_docstatus)` with `self.docstatus` = `current`):
+/// the action and the kind of transition permission to check (`_check_transition_permission`).
 pub fn transition(to: i64, current: i64) -> FrappeResult<(Action, Option<&'static str>)> {
     match to {
         0 => match current {
@@ -177,25 +181,26 @@ pub fn transition(to: i64, current: i64) -> FrappeResult<(Action, Option<&'stati
             ExcType::ValidationError,
             "Cannot edit cancelled document",
         )),
-        // Docstatus lama di luar 0..2 tidak cocok dengan cabang mana pun: tanpa aksi baru (`_action` tetap).
+        // An old docstatus outside 0..2 matches no branch: no new action (`_action` stays).
         _ => Ok((Action::Save, None)),
     }
 }
 
-/// `to_docstatus` lama di luar 0..2 (`check_docstatus_transition` tidak masuk cabang mana pun).
+/// An old `to_docstatus` outside 0..2 (`check_docstatus_transition` enters no branch).
 pub fn transition_is_noop(to: i64) -> bool {
     !(0..=2).contains(&to)
 }
 
-/// `str(x)` Python untuk pesan UAS (`frappe.bold`): None -> `None`, float repr, timedelta `H:MM:SS`, list/dict
-/// repr Python lengkap (non-ASCII tercetak bila `isprintable`, [`crate::validators::py_str`]; temuan review L1b-22).
+/// Python's `str(x)` for UAS messages (`frappe.bold`): None -> `None`, float repr, timedelta `H:MM:SS`, list/dict
+/// full Python repr (non-ASCII is printed when `isprintable`, [`crate::validators::py_str`]; review finding
+/// L1b-22).
 fn py_str(v: &Value) -> String {
     crate::validators::py_str(v)
 }
 
-/// Satu dokumen (induk atau baris child) `_validate_update_after_submit`. `db` = `frappe.get_doc(...)` dokumen ini
-/// dari DB (dimuat `FOR UPDATE` oleh `check_if_latest` di transaksi yang sama; baris child induk lain dimuat tanpa
-/// lock seperti `frappe.get_doc`).
+/// One document (parent or child row) of `_validate_update_after_submit`. `db` = `frappe.get_doc(...)` of this
+/// document from the DB (loaded `FOR UPDATE` by `check_if_latest` in the same transaction; a child row of another
+/// parent is loaded without a lock, like `frappe.get_doc`).
 fn validate_one(
     ctx: &mut Ctx,
     doc: &Document,
@@ -226,8 +231,8 @@ fn validate_one(
                 continue;
             }
             // `self.get_value(key)` = `Document.cast` = `cast_fieldtype(df.fieldtype, value)` (`model/document.py`
-            // 3656–3663, `utils/data.py:cast_fieldtype`): satu port dengan `_sync_autoname_field` (temuan review
-            // L1b-21/L1d-01: Datetime `""`/`0`/`False` -> None; L1b-22: teks `cstr(dict)` = repr Python).
+            // 3656–3663, `utils/data.py:cast_fieldtype`): one port shared with `_sync_autoname_field` (review findings
+            // L1b-21/L1d-01: Datetime `""`/`0`/`False` -> None; L1b-22: text `cstr(dict)` = Python repr).
             (validate::cast_fieldtype(ctx, df.fieldtype(), &cur)?, old)
         };
         if pyval::py_eq(&self_value, &db_value) {
@@ -260,21 +265,22 @@ fn validate_one(
     Ok(())
 }
 
-/// `Document.validate_update_after_submit()`: induk, lalu tiap baris child (baris baru di tabel `allow_on_submit`
-/// dilewati). `flags.ignore_validate_update_after_submit` melewati semuanya.
+/// `Document.validate_update_after_submit()`: the parent, then every child row (new rows in an `allow_on_submit`
+/// table are skipped). `flags.ignore_validate_update_after_submit` skips all of it.
 ///
-/// Pembanding baris = `frappe.get_doc(d.doctype, d.name)` (`model/document.py:_validate_update_after_submit`),
-/// yaitu baris DB ber-`name` itu apa pun induknya. Baris milik induk ini diambil dari `doc_before_save`; baris yang
-/// tidak ada di sana (milik induk lain, milik field Table lain, atau `name` yang hanya cocok lewat collation DB)
-/// dimuat dari DB (L4-01), dan baru `DoesNotExistError` bila tidak ada di DB. Baris asing yang lolos tidak
-/// dipindah ke induk ini (DEV-25).
+/// The row to compare with = `frappe.get_doc(d.doctype, d.name)`
+/// (`model/document.py:_validate_update_after_submit`), that is the DB row with that `name` whatever its parent.
+/// Rows of this parent are taken from `doc_before_save`; a row that is not there (it belongs to another parent,
+/// another Table field, or its `name` matches only through the DB collation) is loaded from the DB (L4-01), and
+/// `DoesNotExistError` comes only when it is not in the DB. A foreign row that passes is not moved to this parent
+/// (DEV-25).
 pub async fn validate_update_after_submit(ctx: &mut Ctx, st: &DocState) -> FrappeResult<()> {
     if st.flags.ignore_validate_update_after_submit {
         return Ok(());
     }
     let Some(before) = st.doc_before_save.as_ref() else {
         return Err(FrappeError::internal(
-            "validate_update_after_submit tanpa doc_before_save",
+            "validate_update_after_submit without doc_before_save",
         ));
     };
     let meta = st.metas.parent.clone();
@@ -299,7 +305,7 @@ pub async fn validate_update_after_submit(ctx: &mut Ctx, st: &DocState) -> Frapp
                 validate_one(ctx, row, &child_meta, &st.metas, old)?;
                 continue;
             }
-            // `frappe.get_doc(child_dt, name)`: baris DB mana pun ber-`name` itu (load_from_db -> not found).
+            // `frappe.get_doc(child_dt, name)`: any DB row with that `name` (load_from_db -> not found).
             let Some(loaded) = crate::load::get_doc_by(ctx, child_dt, &name_value, false).await?
             else {
                 return Err(crate::load::not_found(ctx, child_dt, &name));
@@ -315,9 +321,9 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    /// L1a-22: `DocStatus` tak terbatas; nilai di luar i64 dikembalikan sebagai digit int Python, bukan error.
+    /// L1a-22: `DocStatus` is unbounded; a value outside i64 is returned as Python int digits, not an error.
     #[test]
-    fn docstatus_di_luar_i64_ditunda() {
+    fn docstatus_outside_i64_is_deferred() {
         let big = |v: Value| docstatus_value(&v).map_err(|e| e.exc);
         assert_eq!(
             big(Value::from("99999999999999999999")),
@@ -346,9 +352,9 @@ mod tests {
         );
     }
 
-    /// L1b-22: pesan UAS memakai `str(dict)` Python (repr), juga untuk teks non-ASCII yang `isprintable`.
+    /// L1b-22: UAS messages use Python's `str(dict)` (repr), also for non-ASCII text that is `isprintable`.
     #[test]
-    fn pesan_uas_repr_python() {
+    fn uas_message_python_repr() {
         assert_eq!(
             py_str(&Value::Json(json!({"a": 1, "b": "x"}))),
             "{'a': 1, 'b': 'x'}"
@@ -367,7 +373,7 @@ mod tests {
     }
 
     #[test]
-    fn koersi_int_python() {
+    fn python_int_coercion() {
         assert_eq!(ds(Value::Null), Ok(0));
         assert_eq!(ds(Value::from("")), Ok(0));
         assert_eq!(ds(Value::Int(1)), Ok(1));
@@ -382,7 +388,7 @@ mod tests {
         assert_eq!(ds(Value::from("007")), Ok(7));
         assert_eq!(ds(Value::Json(json!([]))), Ok(0));
         assert_eq!(ds(Value::Json(json!(3))), Ok(3));
-        // L6-07: digit desimal Unicode dan spasi Unicode (oracle Python 3.14: `DocStatus("１") == 1`).
+        // L6-07: Unicode decimal digits and Unicode spaces (oracle Python 3.14: `DocStatus("１") == 1`).
         assert_eq!(ds(Value::from("１")), Ok(1));
         assert_eq!(ds(Value::from("١")), Ok(1));
         assert_eq!(ds(Value::from(" ١ ")), Ok(1));
@@ -393,7 +399,7 @@ mod tests {
     }
 
     #[test]
-    fn koersi_gagal_pesan_teks_asli() {
+    fn failed_coercion_message_has_original_text() {
         assert_eq!(
             ds(Value::from("１x")),
             Err((
@@ -405,7 +411,7 @@ mod tests {
             ds(Value::from("-\u{3000}１")).map_err(|e| e.1),
             Err("invalid literal for int() with base 10: '-\\u3000１'".into())
         );
-        // `%.200R`: repr dipotong 200 karakter.
+        // `%.200R`: the repr is cut to 200 characters.
         let long = format!("{}x", "1".repeat(250));
         let msg = ds(Value::from(long.as_str())).map_err(|e| e.1).unwrap_err();
         let shown = msg
@@ -415,7 +421,7 @@ mod tests {
     }
 
     #[test]
-    fn koersi_gagal() {
+    fn failed_coercion() {
         assert_eq!(
             ds(Value::from("abc")),
             Err((
@@ -465,7 +471,7 @@ mod tests {
     }
 
     #[test]
-    fn tabel_transisi() {
+    fn transition_table() {
         assert_eq!(transition(0, 0).ok(), Some((Action::Save, None)));
         assert_eq!(
             transition(0, 1).ok(),

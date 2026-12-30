@@ -1,0 +1,61 @@
+# M6 harness (stage S3, docs/m6/plan.md 3.2 S3, V8): tables and sequences that are born during a scenario.
+# - New custom DocType: `core/doctype/doctype/doctype.py: DocType.on_update` -> `frappe.db.updatedb` ->
+#   `mariadb/schema.py: MariaDBTable.create` (`CREATE TABLE`); `autoname: autoincrement` also creates the sequence
+#   `kt6_harness_urut_id_seq` (`database/sequence.py: create_sequence`).
+# - Scenario dbdiff: the "before" content of a new table is empty, so all its rows are `added`; tables without rows and
+#   sequences are compared through the list of objects that were born (`dbdiff::table_lifecycle`). Without that, a
+#   DocType whose table exists on only one side passes as long as it holds no documents.
+# - Its partner `m6_table_born_after` proves that the reset DROPs all of them. The DocType name is fixed (doctype.md 5.4
+#   item 4).
+name: write/harness/m6_table_born
+as: Administrator
+milestone: M6
+isolation: reset
+ddl: true
+db_diff: auto
+vars: { t: "e2e-${uniq}-lahir" }
+steps:
+  - name: custom DocType creates a table
+    request:
+      method: POST
+      path: /api/resource/DocType
+      json:
+        name: KT6 Harness
+        module: Karat Fixtures V4
+        custom: 1
+        naming_rule: Random
+        autoname: hash
+        fields:
+          - { fieldname: title, label: Title, fieldtype: Data }
+          - { fieldname: qty, label: Qty, fieldtype: Int }
+    expect_same: [status]
+    capture: { dt1: body.data.name }
+    db_check:
+      - { table: tabDocType, where: "name = 'KT6 Harness'" }
+
+  - name: autoincrement DocType creates an empty table and a sequence
+    request:
+      method: POST
+      path: /api/resource/DocType
+      json:
+        name: KT6 Harness Urut
+        module: Karat Fixtures V4
+        custom: 1
+        naming_rule: Autoincrement
+        autoname: autoincrement
+        fields:
+          - { fieldname: title, label: Title, fieldtype: Data }
+    expect_same: [status]
+    capture: { dt2: body.data.name }
+    db_check:
+      - { table: tabDocType, where: "name = 'KT6 Harness Urut'" }
+
+  - name: first document in the new table
+    request:
+      method: POST
+      path: /api/resource/KT6 Harness
+      json: { title: "${t}", qty: 6 }
+    expect_same: [status, body]
+    capture: { n: body.data.name }
+    db_check:
+      - { table: tabKT6 Harness, where: "name = '${n}'" }

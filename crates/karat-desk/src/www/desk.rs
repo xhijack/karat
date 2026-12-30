@@ -1,12 +1,13 @@
-//! `GET /desk` dan `/desk/*` (www §2.4, §3.2, §3.3): `www/desk.py:get_context` + `www/desk.html`.
+//! `GET /desk` and `/desk/*` (www §2.4, §3.2, §3.3): `www/desk.py:get_context` + `www/desk.html`.
 //!
-//! - Guest: 301 ke `/login?redirect-to=<quote_plus(path)>` (body kosong, `X-Page-Name: desk`).
+//! - Guest: 301 to `/login?redirect-to=<quote_plus(path)>` (empty body, `X-Page-Name: desk`).
 //! - Website User: `PermissionError`.
-//! - User Desk: boot sesi ([`session_boot`], diisi tahap boot), token CSRF ([`karat_auth::get_or_create_csrf_token`],
-//!   commit di tengah request seperti upstream), lalu shell `www/desk.html` lewat [`render_with_boot`].
+//! - Desk user: the session boot ([`session_boot`], filled by the boot stage), the CSRF token
+//!   ([`karat_auth::get_or_create_csrf_token`], a commit in the middle of the request as upstream), then the shell
+//!   `www/desk.html` through [`render_with_boot`].
 //!
-//! Sisipan Flow launcher (hook `after_request` `frappe.flow.launcher.add_to_page`) tidak ditambahkan (D-9,
-//! DEV-9). Sentry (`enable_telemetry` + env `FRAPPE_SENTRY_DSN`) tidak pernah aktif di Karat.
+//! The Flow launcher insert (`after_request` hook `frappe.flow.launcher.add_to_page`) is not added (D-9,
+//! DEV-9). Sentry (`enable_telemetry` + env `FRAPPE_SENTRY_DSN`) is never active in Karat.
 
 use super::env::WwwEnv;
 use super::page::{Page, PreloadAssets};
@@ -16,13 +17,14 @@ use super::urlparse::urlencode;
 use super::{RenderVars, WwwError, add_csrf_token, template_context};
 use axum::http::StatusCode;
 use karat_core::{Ctx, ExcType, FrappeError, FrappeResult};
+use karat_http::brand::{self, Look};
 use karat_sdk::hooks::Hooks;
 use serde_json::{Map, Value as Json, json};
 
-/// `www/desk.py:get_context` untuk `/desk` dan semua `/desk/*`.
+/// `www/desk.py:get_context` for `/desk` and all `/desk/*`.
 pub async fn render(ctx: &mut Ctx, page_name: &str) -> FrappeResult<Page> {
     if ctx.is_guest() {
-        // frappe.response["status_code"] = 403 dan msgprint tidak terlihat di respons redirect.
+        // frappe.response["status_code"] = 403 and the msgprint are not visible in the redirect response.
         let location = format!(
             "/login?{}",
             urlencode(&[("redirect-to", ctx.request.path.as_str())])
@@ -47,18 +49,18 @@ pub async fn render(ctx: &mut Ctx, page_name: &str) -> FrappeResult<Page> {
     render_with_boot(ctx, page_name, boot).await
 }
 
-/// `frappe.sessions.get()` (boot Desk, [`crate::boot::sessions_get`]) dibungkus `www/desk.py:get_context`: exception
-/// boot menjadi `SessionBootFailed` (500, `get_session_boot_failed_error`). Bila skema tertinggal
-/// (`is_schema_out_of_date`: MariaDB 1146 tabel atau 1054 kolom hilang) exception itu membawa judul "This site
-/// needs a migration", pesan, dan perintah `bench --site <site> migrate` ([`ExceptionAttrs`] di `ctx.ext`, dibaca
-/// `ErrorPage`). D-4 (`NotImplementedError`) dan exception yang lolos ke server tidak dibungkus supaya tetap
-/// terlihat.
+/// `frappe.sessions.get()` (Desk boot, [`crate::boot::sessions_get`]) as wrapped by `www/desk.py:get_context`: a
+/// boot exception becomes `SessionBootFailed` (500, `get_session_boot_failed_error`). If the schema is behind
+/// (`is_schema_out_of_date`: MariaDB 1146 missing table or 1054 missing column) that exception carries the title
+/// "This site needs a migration", a message, and the command `bench --site <site> migrate` ([`ExceptionAttrs`] in
+/// `ctx.ext`, read by `ErrorPage`). D-4 (`NotImplementedError`) and exceptions that pass through to the server are
+/// not wrapped, so that they stay visible.
 pub async fn session_boot(ctx: &mut Ctx) -> FrappeResult<Json> {
     match crate::boot::sessions_get(ctx).await {
         Ok(boot) => Ok(boot),
         Err(e) if e.uncaught || e.exc == ExcType::NotImplementedError => Err(e),
         Err(e) => {
-            tracing::error!(exc_type = e.exc.name(), error = %e, "boot sesi gagal (SessionBootFailed)");
+            tracing::error!(exc_type = e.exc.name(), error = %e, "session boot failed (SessionBootFailed)");
             let attrs = if is_schema_out_of_date(&e) {
                 ExceptionAttrs {
                     title: Some("This site needs a migration".into()),
@@ -75,15 +77,16 @@ pub async fn session_boot(ctx: &mut Ctx) -> FrappeResult<Json> {
 }
 
 /// `www/desk.py:is_schema_out_of_date`: `frappe.db.is_missing_table_or_column(e)` (MariaDB 1146
-/// `ER_NO_SUCH_TABLE`, 1054 `ER_BAD_FIELD_ERROR`). Karat tidak menyimpan rantai `__cause__`; error DB sampai ke
-/// sini apa adanya (`MySQLdb.ProgrammingError`/`OperationalError` dengan pesan `(errno, ...)`).
+/// `ER_NO_SUCH_TABLE`, 1054 `ER_BAD_FIELD_ERROR`). Karat does not keep the `__cause__` chain; DB errors get
+/// here as they are (`MySQLdb.ProgrammingError`/`OperationalError` with the message `(errno, ...)`).
 pub fn is_schema_out_of_date(e: &FrappeError) -> bool {
     matches!(e.exc, ExcType::ProgrammingError | ExcType::OperationalError)
         && (e.message.starts_with("(1146,") || e.message.starts_with("(1054,"))
 }
 
-/// Lanjutan `desk.py:get_context` setelah boot: token CSRF (dibuat dan di-commit bila belum ada), konteks,
-/// lalu render `www/desk.html`. Untuk tahap boot: panggil dengan boot hasil `sessions.get()`.
+/// The rest of `desk.py:get_context` after boot: the CSRF token (created and committed if there is none), the
+/// context, then the render of `www/desk.html`. For the boot stage: call it with the boot result of
+/// `sessions.get()`.
 pub async fn render_with_boot(ctx: &mut Ctx, page_name: &str, boot: Json) -> FrappeResult<Page> {
     // "this needs commit": sessions.get_csrf_token -> Session.update(force=True) -> commit.
     let csrf_token = karat_auth::get_or_create_csrf_token(ctx).await?;
@@ -103,6 +106,7 @@ pub async fn render_with_boot(ctx: &mut Ctx, page_name: &str, boot: Json) -> Fra
     .into_iter()
     .find(truthy)
     .unwrap_or_else(|| json!("Frappe"));
+    let look = super::theme::look(ctx).await?;
     let conf = |k: &str| ctx.site.config.get(k).cloned();
     let extra_js = conf("app_include_js");
     let extra_css = conf("app_include_css");
@@ -119,6 +123,7 @@ pub async fn render_with_boot(ctx: &mut Ctx, page_name: &str, boot: Json) -> Fra
             app_name,
             conf_app_include_js: extra_js,
             conf_app_include_css: extra_css,
+            look,
             google_analytics_id: ga_id,
             google_analytics_anonymize_ip: ga_anon,
         },
@@ -138,7 +143,7 @@ pub async fn render_with_boot(ctx: &mut Ctx, page_name: &str, boot: Json) -> Fra
     })
 }
 
-/// Masukan `desk.py:get_context` selain konteks website.
+/// The inputs of `desk.py:get_context` other than the website context.
 pub struct DeskInputs<'a> {
     pub hooks: &'a Hooks,
     pub build_version: String,
@@ -150,11 +155,14 @@ pub struct DeskInputs<'a> {
     /// `frappe.conf.get("app_include_js")`.
     pub conf_app_include_js: Option<Json>,
     pub conf_app_include_css: Option<Json>,
+    /// Karat's look ([`super::theme::look`]): its stylesheet and the script for choosing it are loaded after those of
+    /// the apps, before `app_include_css` and `app_include_js` of the site config.
+    pub look: Option<Look>,
     pub google_analytics_id: Json,
     pub google_analytics_anonymize_ip: Json,
 }
 
-/// `hooks.get(k, []) + frappe.conf.get(k, [])` (list + list; tipe lain TypeError di Python).
+/// `hooks.get(k, []) + frappe.conf.get(k, [])` (list + list; another type is a TypeError in Python).
 fn hooks_plus_conf(hooks: &Hooks, key: &str, conf: Option<&Json>) -> Result<Vec<Json>, WwwError> {
     let mut list = hooks.list(key).to_vec();
     match conf {
@@ -162,25 +170,31 @@ fn hooks_plus_conf(hooks: &Hooks, key: &str, conf: Option<&Json>) -> Result<Vec<
         Some(Json::Array(extra)) => list.extend(extra.iter().cloned()),
         Some(other) => {
             return Err(WwwError::Unsupported(format!(
-                "conf {key} bukan list ({other})"
+                "conf {key} is not a list ({other})"
             )));
         }
     }
     Ok(list)
 }
 
-/// Isi konteks `desk.py:get_context` (`context.update({...})`) ke `c`.
+/// Fills the context of `desk.py:get_context` (`context.update({...})`) into `c`.
 pub fn desk_context(c: &mut Map<String, Json>, input: &DeskInputs<'_>) -> Result<(), WwwError> {
-    let app_include_js = hooks_plus_conf(
+    let mut app_include_js = hooks_plus_conf(
         input.hooks,
         "app_include_js",
         input.conf_app_include_js.as_ref(),
     )?;
-    let app_include_css = hooks_plus_conf(
+    let mut app_include_css = hooks_plus_conf(
         input.hooks,
         "app_include_css",
         input.conf_app_include_css.as_ref(),
     )?;
+    if let Some(look) = input.look {
+        let at = input.hooks.list("app_include_css").len();
+        app_include_css.insert(at, json!(brand::theme_css(look)));
+        let at = input.hooks.list("app_include_js").len();
+        app_include_js.insert(at, json!(brand::look_js()));
+    }
     let app_include_icons = input.hooks.list("app_include_icons").to_vec();
     let rtl = super::assets::RTL_LANGUAGES.contains(&input.lang.as_str());
     let desk_theme = input
@@ -225,7 +239,7 @@ pub fn desk_context(c: &mut Map<String, Json>, input: &DeskInputs<'_>) -> Result
     Ok(())
 }
 
-/// Render `www/desk.html` dengan konteks jadi (tanpa akses DB; dipakai uji ekuivalensi).
+/// Renders `www/desk.html` with a ready-made context (without DB access; used by the equivalence tests).
 pub fn render_desk(
     www: &WwwEnv,
     vars: &RenderVars,
@@ -234,7 +248,7 @@ pub fn render_desk(
     www.render("www/desk.html", template_context(vars, context))
 }
 
-/// Error D-4/500 dari render menjadi `FrappeError` (dipakai pemanggil di luar modul).
+/// A D-4/500 error from the render becomes a `FrappeError` (used by callers outside the module).
 pub fn render_error(ctx: &mut Ctx, e: WwwError) -> FrappeError {
     e.into_frappe(ctx)
 }
@@ -244,7 +258,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn skema_tertinggal_1146_1054() {
+    fn outdated_schema_1146_1054() {
         assert!(is_schema_out_of_date(&FrappeError::mysqldb(
             1146,
             "Table 'x.tabFoo' doesn't exist"

@@ -1,13 +1,14 @@
-# frappe.desk.notifications.get_notification_info (FR-DESK-7, M5 S14, K-M5-8, review pembuka R0B-2;
+# frappe.desk.notifications.get_notification_info (FR-DESK-7, M5 S14, K-M5-8, opening review R0B-2;
 # frappe/desk/notifications.py get_notification_info 179-202, get_notifications 20-48, get_notifications_for_doctypes
 # 51-86, get_notification_config 205-231; frappe/core/notifications.py get_notification_config 7-16, get_things_todo
-# 19-34, get_todays_events 37-44): `open_count_doctype` per DocType `for_doctype` (Error Log, Communication, ToDo, Event,
-# Workflow Action) yang ada di `can_read` user (get_list berizin: PQC ToDo, Communication, Workflow Action, Event),
-# `targets` kosong, `conditions` dan `module_doctypes` dari `set(can_read + for_doctype)` (urutan set Python acak per
-# proses: key dan isi list dibandingkan tanpa urutan). Hitungan Error Log Administrator/user_sysmgr tidak dibandingkan:
-# Error Log `seen` 0 bergantung pada 5xx skenario lain di run yang sama (dan snapshot Error Log 5xx oracle masuk lewat
-# job `save_to_db` tanpa membuang `notification_count:Error Log`). Hitungan di-cache di hash Redis
-# `notification_count:<dt>` per user (tanpa tulisan DB). Guest 403. Baca saja.
+# 19-34, get_todays_events 37-44): `open_count_doctype` per `for_doctype` DocType (Error Log, Communication, ToDo,
+# Event, Workflow Action) that is in the user's `can_read` (get_list with permissions: PQC of ToDo, Communication,
+# Workflow Action, Event), empty `targets`, `conditions` and `module_doctypes` from `set(can_read + for_doctype)`
+# (Python set order, random per process: keys and list contents are compared without order). The Error Log counts of
+# Administrator/user_sysmgr are not compared: Error Log `seen` 0 depends on the 5xx of other scenarios in the same run
+# (and the oracle's 5xx Error Log snapshots come in through the job `save_to_db` without dropping
+# `notification_count:Error Log`). The counts are cached in the Redis hash `notification_count:<dt>` per user (no DB
+# write). Guest 403. Read only.
 name: read/timeline/notification_info
 as: Administrator
 milestone: M5
@@ -31,7 +32,7 @@ steps:
     unordered_keys: [body.message.conditions, body.message.module_doctypes]
     unordered: ["body.message.module_doctypes[*]"]
 
-  - name: user_limited (ToDo seed, Communication milik orang lain tersaring)
+  - name: user_limited (seed ToDo, Communication of another user filtered out)
     request:
       method: GET
       path: /api/method/frappe.desk.notifications.get_notification_info
@@ -40,7 +41,7 @@ steps:
     unordered_keys: [body.message.conditions, body.message.module_doctypes]
     unordered: ["body.message.module_doctypes[*]"]
 
-  - name: user_limited lagi (hitungan dari cache)
+  - name: user_limited again (counts from cache)
     request:
       method: GET
       path: /api/method/frappe.desk.notifications.get_notification_info

@@ -540,3 +540,97 @@ pengukuran; container `youthful_noyce` tidak ada, jadi K-M5-82 i "bench ulang se
 terpenuhi oleh run ini). Layanan produksi host tetap berjalan (container Postiz, Temporal, n8n, MariaDB dan Redis
 oracle, Redis Karat). Load 1 menit sebelum build 1,15; build release ±9 menit; penjaga beban menunda 15, 60, dan 75
 detik sebelum putaran 1, 2, dan 3; median load 1 menit per titik 2,3-7,4 (bench sendiri). Disk root sisa 11 GB.
+
+## 12. Bench M6
+
+Alatnya disiapkan S21 (25 Desember 2026); angka resmi `s22-20261228T125613Z` dan putusannya ada di 12.5. `scripts/nfr8.sh` lulus
+dengan 10 site (`20261226T070642Z`, biner debug) dan dengan 100 site (biner rilis, 29 Desember 2026).
+Kriteria NFR-2 dan E-20 tidak berubah.
+
+### 12.1 Titik dan memori baru
+
+| ID | Request atau proses | Auth | c | Fungsi |
+| --- | --- | --- | --- | --- |
+| T13 | Sama dengan T1, di site yang memasang `karat_demo` | Administrator sesi | 1, 8 | Biaya hook app per request; pembandingnya T1 |
+| T14 | `getdoc` `kt6-bench-1` dari DocType `KT6 Bench` buatan Desk | Administrator sesi | 1 (n = 2.000), 8 | Meta dari DB tanpa berkas JSON app; pembandingnya T7. Field, izin, dan isinya sama dengan KT Simple `kt-simple-seed-1` |
+| M6a | `karat serve` ber-bundle, idle sesudah semua aset tersemat diminta sekali | — | — | Halaman bundle yang tersentuh ikut VmRSS (FR-CLI-15) |
+| M6b | `karat-demo serve` dengan app terpasang, idle | — | — | Memori proses ber-app |
+| M6c | Satu `karat-demo serve` dengan dua site hangat, idle | — | — | Memori multi-site |
+
+- T13 dan T14 **hanya sisi Karat**. Angkanya masuk tabel "Pasangan" di ringkasan (rps, rasio, p99, CPU terhadap T1 dan T7 di
+  run yang sama), berlabel indikatif, dan tidak ikut putusan NFR-2 lawan oracle.
+- Kesetaraan T14 dijaga `scenarios/read/bench/t14_getdoc_desk_doctype.yaml` (`isolation: reset`, `ddl: true`). `bench.sh`
+  membaca badan DocType dan dokumennya dari skenario itu, jadi yang diukur dan yang diperiksa sama. Body T13 harus sama
+  md5-nya dengan T1 di run itu; bila berbeda, titiknya dilewati.
+- M6a-M6c dinilai terhadap 150 MB seperti titik lain (`SPEC.md:461`, MB = 1.000 kB). Putusannya "ya" hanya bila semua
+  permintaan pemanasan dijawab 200 (`m6_failed` di `env.txt`). Untuk M6a log `serve` juga harus menyebut aset `embedded`.
+
+### 12.2 Protokol
+
+- Titik M6 memakai server kedua, `karat-demo serve`, di DB `<BENCH_DB>_app` (snapshot, `install-app karat_demo`, lalu
+  DocType T14). Server utama dan DB-nya tidak berubah, jadi T1-T12 tetap sebanding dengan bench M5. Server kedua hanya
+  menyala bila T13, T14, atau M6b diminta, dan diam selama titik lain diukur.
+- M6a-M6c diukur bersama di satu jendela (`BENCH_SETTLE_S` 5 detik, `BENCH_IDLE_S` 60 detik), sesudah M5c dan sebelum M3/M4.
+- Portnya `BENCH_PORT_M6` dan dua port berikutnya (bawaan `BENCH_PORT` + 200).
+- Biner tambahan: `karat-demo` rilis (dibangun bersama `karat` oleh `BENCH_BUILD=1`) dan biner ber-bundle dari
+  `scripts/probe/bundle.sh`.
+- Hasil lama tidak berubah: `bench_summary.py summary` atas 68 run di `target/bench/` memberi TSV dan Markdown yang sama
+  persis sebelum dan sesudah titik M6 ditambahkan, dan untuk `s26-20261220T083204Z` sama dengan `docs/bench/`.
+
+### 12.3 NFR-8 (`scripts/nfr8.sh`)
+
+Satu `karat serve` melayani N site (bawaan 100) di MariaDB sekali pakai. Hasilnya data; gerbangnya M7 (U19, E-29 butir 2).
+Yang dicatat: login dan permintaan pertama per site, daftar ToDo bergiliran di semua site dibandingkan dengan satu site,
+VmRSS, berkas terbuka, dan koneksi DB. Setiap jawaban harus memuat penanda site-nya sendiri, sesi satu site harus ditolak
+site lain, dan site terakhir ditaruh sesudah server jalan (tanpa restart). Bila salah satunya tidak terpenuhi, exit 1.
+
+Datadir ada di `target/nfr8-db/` pada `/home` (ext4, U19), bukan `/mnt` seperti rancangan awal di `docs/m6/ci.md` 5.7.
+Ukuran terukur 24 Desember 2026: 44 MB per DB site baru, 46 MB per DB snapshot, ditambah ±0,3 GB berkas server. Skrip menolak
+mulai bila `/home` akan turun di bawah 21 GB (di sini 1 GB = 1.024 MB):
+
+| Site | Perkiraan data | `/home` bebas yang dibutuhkan |
+| --- | --- | --- |
+| 3 (uji skrip) | 0,8 GB | 21,8 GB |
+| 10 (`nightly`, `--ci`) | 1,2 GB | 22,2 GB |
+| 100 | 5,4 GB | 26,4 GB |
+
+### 12.4 Untuk S22b (bench resmi)
+
+Di slot tanpa agen lain, dari commit gerbang:
+
+```sh
+scripts/probe/bundle.sh
+BENCH_BUILD=1 BENCH_DB=karat_m6s22 BENCH_PORT=19322 BENCH_STAMP=s22-<UTC> make bench ARGS="--points all --mem m5,m6,M3,M4"
+KARAT_BIN=/mnt/01DBBA1D2B3C1F60/karat-release/release/karat M6_LOG_DIR=target/bench/s22-<UTC>/nfr8 \
+  NFR8_DB_ARGS=--max-connections=1000 scripts/nfr8.sh
+```
+
+`NFR8_DB_ARGS` perlu untuk 100 site: dengan `max_connections` 400 bawaan skrip, run-nya tidak sah (12.5, K-M6-149).
+
+Perkiraan tambahan terhadap bench M5, belum diukur: empat run per putaran (±3 menit untuk tiga putaran), titik memori
+±2 menit, dan build `karat-demo` rilis. NFR-8 dijalankan sesudah bench selesai, bukan bersamaan.
+
+Titik satu koneksi (T1 c 1, T7 c 1) berubah 30 % atau lebih antarsesi untuk biner yang sama, diduga keadaan daya CPU. Selisih
+antarbiner di titik itu dinilai dengan potongan pendek berselang, bukan satu putaran 10 detik (K-M6-107).
+
+### 12.5 Putusan NFR-2 dan NFR-8 M6
+
+Diisi dari bench resmi. Setiap baris menyebut `target/bench/<stempel>/` yang ringkasannya ada di `docs/bench/`.
+
+- **Putusan M6 throughput** (`target/bench/s22-20261228T125613Z/`, git `8b707763`): **lulus**. Daftar baca-saja 5,77x sampai 16,45x
+  (syarat 3x). T3 1,78x dengan p99 48,42 lawan 114,33 ms, dan T6 1,52x dengan p99 30,69 lawan 70,93 ms, keduanya memenuhi E-20
+  (1,5x, p99 di bawah oracle). Margin T6 1 %. T1 c 1 1,08x (312 lawan 288 rps) dilaporkan sebagai rentang
+  (K-G3-10): 1,01x sampai 2,44x sejak B0, ditentukan keadaan daya CPU. T13 lawan T1 1,00x di c 8 (indikatif)
+- **Putusan M6 p99 getdoc** (`target/bench/s22-20261228T125613Z/`, git `8b707763`): **lulus**. T7, T8, T9, dan T11 di c 8 9,47 sampai
+  10,40 ms lawan 51,77 sampai 55,68 ms; di c 1 18,98 sampai 21,16 ms lawan 43,53 sampai 58,23 ms. T14 9,48 ms lawan T7 9,94 ms di
+  c 8 (indikatif)
+- **Putusan M6 memori** (`target/bench/s22-20261228T125613Z/`, git `8b707763`): **lulus** (di bawah 150 MB per proses, MB = 1.000 kB). Idle
+  115,1; M5a 26,9; M5b 24,1; M5c 34,8; M5d 124,6; M6a 100,0; M6b 91,2; M6c 90,2. Idle naik dari 95,1 di M5. Di luar definisi
+  idle: 143,8 sesudah E2E
+  `desk-user-limited` (M3) dan 194,1 sesudah `getdoctype` 251 DocType (M4)
+- **Putusan M6 NFR-8** (`target/bench/s22-20261228T125613Z/`, git `8b707763`, tanpa ambang): 100 site di satu proses, 0 jawaban salah, 0 sesi
+  tertukar, dan 0 baris ERROR dengan `max_connections` 1.000. Bergiliran 3.096 rps dengan p99 4,74 ms, satu site 3.064 rps dengan p99
+  7,05 ms. VmRSS 216,2 MB sesudah 100 site hangat (1,7 MB per site) dan 226,8 MB sesudah beban. Puncak 410 koneksi DB, dan semuanya
+  masih terbuka sesudah 60 detik diam. **Dengan `max_connections` 400 (bawaan skrip) run-nya tidak sah**: fase bergiliran bersih,
+  tetapi di fase satu site 43.052 permintaan dijawab 500 galat 1040, karena koneksi diam site lain sudah memenuhi batas
+  (K-M6-149; [m6s22-nfr8-20261229.tsv](bench/m6s22-nfr8-20261229.tsv)). Diperbaiki di M7 (K-M7-2)

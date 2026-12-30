@@ -1,21 +1,22 @@
-# Temuan review K32 L1a-3 (M4 tahap S1; docs/m4/gaps.md V10, satu-satunya divergensi diam: Karat 200 dan menyisipkan
-# dokumen, oracle 500 HTML tanpa menulis). `frappe/api/v1.py:create_doc` mengembalikan objek `Document` hasil
-# `copy_with_fieldlevel_read_permissions()` (`model/document.py` 1238-1246), lalu `frappe/utils/response.py:
-# json_handler` menserialisasinya lewat `hasattr(obj, "__json__")` dan `obj.__json__()`. Key klien `__json__` masuk ke
-# `__dict__` lewat `Document.update` (bukan `RESERVED_KEYWORDS`) dan menutupi method `Document.__json__` (2338), jadi
-# serialisasi gagal `TypeError: '<tipe>' object is not callable`. `handle_exception` menserialisasi ulang respons yang
-# sama dan gagal lagi, sehingga exception lolos ke gunicorn (500 HTML) dan transaksi tidak di-commit. Administrator
-# selalu menerima dokumen itu sendiri. User dengan batasan baca field-level (KT Validate untuk KT User: `masked_note`
-# ber-mask, `level2_note` permlevel 2) menerima salinan `get_doc(copy.deepcopy(self.as_dict()))` yang tidak membawa key
-# non-field, jadi 200.
+# Review finding K32 L1a-3 (M4 stage S1; docs/m4/gaps.md V10, the only silent divergence: Karat 200 and inserts the
+# document, oracle 500 HTML without a write). `frappe/api/v1.py:create_doc` returns the `Document` object from
+# `copy_with_fieldlevel_read_permissions()` (`model/document.py` 1238-1246), then
+# `frappe/utils/response.py: json_handler` serializes it through `hasattr(obj, "__json__")` and `obj.__json__()`. The
+# client key `__json__` goes into `__dict__` through `Document.update` (it is not one of the `RESERVED_KEYWORDS`) and
+# shadows the method `Document.__json__` (2338), so serialization fails with
+# `TypeError: '<type>' object is not callable`. `handle_exception` serializes the same response again and fails again,
+# so the exception escapes to gunicorn (500 HTML) and the transaction is not committed. Administrator always receives
+# the document itself. A user with field-level read restrictions (KT Validate for KT User: `masked_note` with mask,
+# `level2_note` permlevel 2) receives the copy `get_doc(copy.deepcopy(self.as_dict()))`, which does not carry non-field
+# keys, so 200.
 #
-# Jalur `update_doc` (PUT) sama persis di Karat (`client_write.rs:copy_read_dict`) dan diuji di DB
-# (`karat_doc::shadow::tests::json_handler_key_klien_dunder_json`), tetapi tidak diskenariokan: exception yang lolos
-# ke gunicorn melewati `frappe.destroy`, jadi oracle membiarkan transaksinya terbuka (kunci `get_doc(for_update=True)`
-# atas baris itu) sampai objek koneksinya dikumpulkan GC beberapa detik kemudian. Penghapusan baris yang sama sesudahnya
-# acak 500 `QueryTimeoutError` di oracle (diamati 11 Des 2026). Transaksi create yang terbuka hanya memegang baris barunya
-# sendiri (`trx_rows_modified` 1, satu tabel). Langkah token `user_limited` di akhir, karena respons token menimpa cookie
-# sesi Administrator.
+# The `update_doc` path (PUT) is exactly the same in Karat (`client_write.rs:copy_read_dict`) and is tested on a DB
+# (`karat_doc::shadow::tests::json_handler_client_dunder_json_key`), but has no scenario: an exception that escapes to
+# gunicorn bypasses `frappe.destroy`, so the oracle leaves its transaction open (the `get_doc(for_update=True)` lock on
+# that row) until the connection object is collected by the GC a few seconds later. Deleting the same row afterwards
+# randomly gives 500 `QueryTimeoutError` on the oracle (observed 11 Dec 2026). An open create transaction only holds its
+# own new row (`trx_rows_modified` 1, one table). The `user_limited` token step is at the end, because the token
+# response overwrites the Administrator session cookie.
 name: write/api/review_shadow_json_key
 as: Administrator
 milestone: M4
@@ -23,7 +24,7 @@ isolation: shared
 vars:
   t: "e2e-${uniq}-rsj"
 steps:
-  - name: v1 create Administrator dengan __json__ teks (500 HTML, tanpa baris)
+  - name: v1 create Administrator with __json__ text (500 HTML, no row)
     request:
       method: POST
       path: /api/resource/KT Simple
@@ -32,7 +33,7 @@ steps:
     db_check:
       - { table: tabKT Simple, where: "title like '${t}-%'" }
 
-  - name: v1 create Administrator KT Validate dengan __json__ dict (dokumen itu sendiri, 500 HTML)
+  - name: v1 create Administrator KT Validate with __json__ dict (the document itself, 500 HTML)
     request:
       method: POST
       path: /api/resource/KT Validate
@@ -41,7 +42,7 @@ steps:
     db_check:
       - { table: tabKT Validate, where: "title like '${t}-%'" }
 
-  - name: v1 create user_limited tanpa batasan baca dengan __json__ null (500 HTML, tanpa baris)
+  - name: v1 create user_limited without read restrictions with __json__ null (500 HTML, no row)
     request:
       method: POST
       path: /api/resource/KT Simple
@@ -51,7 +52,7 @@ steps:
     db_check:
       - { table: tabKT Simple, where: "title like '${t}-%'" }
 
-  - name: v1 create user_limited KT Validate dengan __json__ (salinan tanpa key, 200)
+  - name: v1 create user_limited KT Validate with __json__ (copy without the key, 200)
     request:
       method: POST
       path: /api/resource/KT Validate
@@ -62,7 +63,7 @@ steps:
     db_check:
       - { table: tabKT Validate, where: "name = '${v}'" }
 
-  - name: hapus KT Validate
+  - name: delete KT Validate
     request:
       method: DELETE
       path: /api/resource/KT Validate/${v}

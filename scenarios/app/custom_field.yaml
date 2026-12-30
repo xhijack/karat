@@ -1,0 +1,91 @@
+# Extra fields on a DocType of the app (`frappe/core/doctype/doctype/doctype.py:check_fieldname_conflicts`, K-M6-82): a
+# name equal to a method of the app controller or of `Document` is rejected, other names are accepted through Custom
+# Field and Customize Form. The field name contains `${uniq}` and its Custom Field is deleted at the end, so the next
+# run on the same DB adds a new column again. The content of `docs` = the OE's `fetch_to_customize` response for Demo
+# Project (row names dropped) plus one row.
+name: app/custom_field
+as: Administrator
+milestone: M6
+isolation: shared
+oracle: oe
+ddl: true
+headers:
+  Accept: application/json
+vars:
+  f: "e2e_${uniq}"
+steps:
+  - name: name of a controller method
+    request:
+      method: POST
+      path: /api/resource/Custom Field
+      json: { dt: Demo Task, fieldname: validate, label: Validate, fieldtype: Data }
+    expect_same: [status, error_shape, body]
+  - name: name of a Document method
+    request:
+      method: POST
+      path: /api/resource/Custom Field
+      json: { dt: Demo Project, fieldname: save, label: Save, fieldtype: Data }
+    expect_same: [status, error_shape, body]
+  - name: valid name
+    request:
+      method: POST
+      path: /api/resource/Custom Field
+      json: { dt: Demo Task, fieldname: "${f}", label: E2E, fieldtype: Data, insert_after: title }
+    expect_same: [status, body]
+  - name: new document
+    request:
+      method: POST
+      path: /api/resource/Demo Task
+      json: { title: "e2e-${uniq}-kustom" }
+    expect_same: [status]
+    capture: { n: body.data.name }
+  - name: new field filled
+    request:
+      method: POST
+      path: /api/method/frappe.client.set_value
+      form: { doctype: Demo Task, name: "${n}", fieldname: "${f}", value: isi }
+    expect_same: [status]
+  - name: new field readable
+    request:
+      method: GET
+      path: /api/method/frappe.client.get_value
+      query: { doctype: Demo Task, filters: "${n}", fieldname: "${f}" }
+    expect_same: [status, body]
+  - name: through Customize Form
+    request:
+      method: POST
+      path: /api/method/run_doc_method
+      headers: { Origin: "${origin}" }
+      form:
+        method: save_customization
+        docs:
+          {"name": "Customize Form", "doc_type": "Demo Project", "label": "", "grid_page_length": 0, "rows_threshold_for_grid_search": 0, "istable": 0, "is_calendar_and_gantt": 0, "editable_grid": 0, "quick_entry": 0, "track_changes": 0, "track_views": 0, "allow_auto_repeat": 0, "allow_import": 0, "allow_bulk_edit": 0, "queue_in_background": 0, "naming_rule": "By fieldname", "autoname": "field:project_name", "max_attachments": 0, "hide_toolbar": 0, "allow_copy": 0, "make_attachments_public": 0, "protect_attached_files": 0, "enable_upload_first_workflow": 0, "show_title_field_in_link": 0, "translated_doctype": 0, "link_display_mode": "Search", "show_image_in_link": 0, "force_re_route_to_default_view": 0, "show_preview_popup": 0, "show_name_in_global_search": 0, "email_append_to": 0, "sort_field": "creation", "sort_order": "DESC", "doctype": "Customize Form", "actions": [], "links": [], "states": [], "__unsaved": 1, "fields": [
+            {"docstatus": 0, "idx": 1, "is_system_generated": 0, "label": "Project Name", "fieldtype": "Data", "fieldname": "project_name", "non_negative": 0, "reqd": 1, "unique": 1, "is_virtual": 0, "in_list_view": 1, "in_standard_filter": 0, "in_global_search": 0, "in_preview": 0, "bold": 0, "no_copy": 0, "set_only_once": 0, "allow_in_quick_entry": 0, "translatable": 0, "mask": 0, "length": 0, "sort_options": 0, "fetch_if_empty": 0, "show_dashboard": 0, "permlevel": 0, "hidden": 0, "read_only": 0, "collapsible": 0, "allow_bulk_edit": 0, "ignore_user_permissions": 0, "allow_on_submit": 0, "report_hide": 0, "in_import_template": 0, "remember_last_selected_value": 0, "hide_border": 0, "ignore_xss_filter": 0, "in_filter": 0, "hide_seconds": 0, "hide_days": 0, "print_hide": 0, "print_hide_if_no_value": 0, "columns": 0, "is_custom_field": 0, "parent": "Customize Form", "parentfield": "fields", "parenttype": "Customize Form", "doctype": "Customize Form Field"},
+            {"docstatus": 0, "idx": 2, "is_system_generated": 0, "label": "Status", "fieldtype": "Select", "fieldname": "status", "non_negative": 0, "reqd": 0, "unique": 0, "is_virtual": 0, "in_list_view": 1, "in_standard_filter": 0, "in_global_search": 0, "in_preview": 0, "bold": 0, "no_copy": 0, "set_only_once": 0, "allow_in_quick_entry": 0, "translatable": 0, "mask": 0, "default": "Open", "length": 0, "options": "Open\nClosed", "sort_options": 0, "fetch_if_empty": 0, "show_dashboard": 0, "permlevel": 0, "hidden": 0, "read_only": 0, "collapsible": 0, "allow_bulk_edit": 0, "ignore_user_permissions": 0, "allow_on_submit": 0, "report_hide": 0, "in_import_template": 0, "remember_last_selected_value": 0, "hide_border": 0, "ignore_xss_filter": 0, "in_filter": 0, "hide_seconds": 0, "hide_days": 0, "print_hide": 0, "print_hide_if_no_value": 0, "columns": 0, "is_custom_field": 0, "parent": "Customize Form", "parentfield": "fields", "parenttype": "Customize Form", "doctype": "Customize Form Field"},
+            {"docstatus": 0, "idx": 3, "is_system_generated": 0, "label": "Task Count", "fieldtype": "Int", "fieldname": "task_count", "non_negative": 0, "reqd": 0, "unique": 0, "is_virtual": 0, "in_list_view": 0, "in_standard_filter": 0, "in_global_search": 0, "in_preview": 0, "bold": 0, "no_copy": 0, "set_only_once": 0, "allow_in_quick_entry": 0, "translatable": 0, "mask": 0, "length": 0, "sort_options": 0, "fetch_if_empty": 0, "show_dashboard": 0, "permlevel": 0, "hidden": 0, "read_only": 1, "collapsible": 0, "allow_bulk_edit": 0, "ignore_user_permissions": 0, "allow_on_submit": 0, "report_hide": 0, "in_import_template": 0, "remember_last_selected_value": 0, "hide_border": 0, "ignore_xss_filter": 0, "in_filter": 0, "hide_seconds": 0, "hide_days": 0, "print_hide": 0, "print_hide_if_no_value": 0, "columns": 0, "is_custom_field": 0, "parent": "Customize Form", "parentfield": "fields", "parenttype": "Customize Form", "doctype": "Customize Form Field"},
+            {"docstatus": 0, "idx": 4, "is_system_generated": 0, "label": "Description", "fieldtype": "Small Text", "fieldname": "description", "non_negative": 0, "reqd": 0, "unique": 0, "is_virtual": 0, "in_list_view": 0, "in_standard_filter": 0, "in_global_search": 0, "in_preview": 0, "bold": 0, "no_copy": 0, "set_only_once": 0, "allow_in_quick_entry": 0, "translatable": 0, "mask": 0, "length": 0, "sort_options": 0, "fetch_if_empty": 0, "show_dashboard": 0, "permlevel": 0, "hidden": 0, "read_only": 0, "collapsible": 0, "allow_bulk_edit": 0, "ignore_user_permissions": 0, "allow_on_submit": 0, "report_hide": 0, "in_import_template": 0, "remember_last_selected_value": 0, "hide_border": 0, "ignore_xss_filter": 0, "in_filter": 0, "hide_seconds": 0, "hide_days": 0, "print_hide": 0, "print_hide_if_no_value": 0, "columns": 0, "is_custom_field": 0, "parent": "Customize Form", "parentfield": "fields", "parenttype": "Customize Form", "doctype": "Customize Form Field"},
+            {"docstatus": 0, "parent": "Customize Form", "parentfield": "fields", "parenttype": "Customize Form", "doctype": "Customize Form Field", "__islocal": 1, "__unsaved": 1, "is_custom_field": 1, "label": "E2E", "fieldname": "custom_e2e_${uniq}", "fieldtype": "Data", "idx": 5}
+          ]}
+    # Not `body`, and all its Custom Fields: in the self-check both sides share the DocType, so the second side gets the
+    # meta of the first side and then deletes its field.
+    expect_same: [status, body._server_messages]
+    db_check:
+      - { table: tabCustom Field, where: "dt = 'Demo Project'" }
+      - { table: tabProperty Setter, where: "doc_type = 'Demo Project' and property <> 'field_order'" }
+  - name: reset Demo Project to the defaults
+    request:
+      method: POST
+      path: /api/method/run_doc_method
+      headers: { Origin: "${origin}" }
+      form:
+        method: reset_to_defaults
+        docs: { name: Customize Form, doctype: Customize Form, __unsaved: 1, doc_type: Demo Project }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabCustom Field, where: "dt = 'Demo Project'" }
+      - { table: tabProperty Setter, where: "doc_type = 'Demo Project'" }
+  - name: delete the Demo Task field
+    request: { method: DELETE, path: "/api/resource/Custom Field/Demo Task-${f}" }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabCustom Field, where: "dt = 'Demo Task' and name like '%${uniq}'" }

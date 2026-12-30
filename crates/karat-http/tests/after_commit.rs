@@ -1,18 +1,19 @@
-//! Antrean after-commit (M3-D4, gaps G7) lewat pipeline nyata terhadap DB: job jalan setelah commit akhir di
-//! transaksi baru sebelum respons, dibuang saat rollback (termasuk GET), item yang sudah commit di tengah handler tetap
-//! jalan walau request akhirnya gagal, job gagal tidak mengubah respons, invalidasi menaikkan epoch.
+//! The after-commit queue (M3-D4, gaps G7) through the real pipeline against a DB: a job runs after the final commit in
+//! a new transaction before the response, is dropped on rollback (including GET), items already committed in the middle
+//! of the handler still run although the request fails in the end, a failed job does not change the response, an
+//! invalidation raises the epoch.
 //!
-//! Butuh DB pribadi, bukan `karat_dev`:
+//! Needs a private DB, not `karat_dev`:
 //!
 //! ```text
 //! FORCE=1 KARAT_DB=karat_m3s01 KARAT_SITES_DIR=var/sites-karat_m3s01 scripts/karat-env.sh
 //! KARAT_TEST_SITES=$PWD/var/sites-karat_m3s01 cargo test -p karat-http --test after_commit
 //! ```
 //!
-//! Juga body mentah `RequestBody` (M3-D11) yang disimpan pipeline di `ctx.ext`.
+//! Also the raw body `RequestBody` (M3-D11) that the pipeline stores in `ctx.ext`.
 //!
-//! Tanpa `KARAT_TEST_SITES` uji dilewati. Tabel `karat_probe` dibuat di awal uji yang memakainya dan dibuang di
-//! akhirnya, juga bila uji gagal ([`with_probe`], K-M5-17).
+//! Without `KARAT_TEST_SITES` the tests are skipped. The table `karat_probe` is created at the start of the tests that
+//! use it and dropped at their end, also if the test fails ([`with_probe`], K-M5-17).
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -49,8 +50,8 @@ async fn insert_probe(ctx: &mut Ctx, id: &str) -> FrappeResult<()> {
     Ok(())
 }
 
-/// Job: tulis `<id>` di transaksinya sendiri; bila `need` ada, hanya bila baris `need` sudah terlihat (commit
-/// request); `fail` = tulis lalu gagal (harus di-rollback).
+/// Job: write `<id>` in its own transaction; if `need` is given, only when the row `need` is already visible (the
+/// request's commit); `fail` = write and then fail (must be rolled back).
 fn probe_job(id: String, need: Option<String>, fail: bool) -> AfterCommit {
     AfterCommit::Job(Job::new(
         "frappe.karat_test.probe_job",
@@ -58,7 +59,7 @@ fn probe_job(id: String, need: Option<String>, fail: bool) -> AfterCommit {
         move |ctx: &mut Ctx| {
             Box::pin(async move {
                 if ctx.user != "Guest" {
-                    return Err(ctx.throw(ExcType::ValidationError, "user job salah"));
+                    return Err(ctx.throw(ExcType::ValidationError, "wrong job user"));
                 }
                 if let Some(need) = need {
                     let rows = karat_db::sql(
@@ -73,7 +74,7 @@ fn probe_job(id: String, need: Option<String>, fail: bool) -> AfterCommit {
                 }
                 insert_probe(ctx, &id).await?;
                 if fail {
-                    return Err(ctx.throw(ExcType::ValidationError, "job gagal"));
+                    return Err(ctx.throw(ExcType::ValidationError, "job failed"));
                 }
                 Ok(())
             }) as BoxFuture<'_, FrappeResult<()>>
@@ -114,13 +115,13 @@ fn enqueue<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
                 )));
         }
         if args.truthy("fail") {
-            return Err(ctx.throw(ExcType::ValidationError, "gagal"));
+            return Err(ctx.throw(ExcType::ValidationError, "failed"));
         }
         Ok(Some(serde_json::json!("ok")))
     })
 }
 
-/// Body mentah request apa adanya, plus `form_dict` hasil `make_form_dict` dari body yang sama.
+/// The raw request body as is, plus the `form_dict` that `make_form_dict` makes from the same body.
 fn body<'a>(ctx: &'a mut Ctx, _args: Args) -> BoxFuture<'a, MethodResult> {
     Box::pin(async move {
         let raw = String::from_utf8_lossy(karat_http::request_body(ctx)).into_owned();
@@ -134,7 +135,7 @@ fn body<'a>(ctx: &'a mut Ctx, _args: Args) -> BoxFuture<'a, MethodResult> {
 fn web_any<'a>(
     ctx: &'a mut Ctx,
 ) -> BoxFuture<'a, Result<axum::response::Response, karat_core::FrappeError>> {
-    Box::pin(async move { Err(ctx.not_implemented("halaman web uji")) })
+    Box::pin(async move { Err(ctx.not_implemented("test web page")) })
 }
 
 async fn setup() -> Option<(AppState, axum::Router)> {
@@ -161,15 +162,17 @@ async fn setup() -> Option<(AppState, axum::Router)> {
     Some((state, router))
 }
 
-/// Uji biner ini yang memakai tabel probe berjalan bergantian, supaya `DROP` satu uji tidak memotong uji lain.
+/// Tests in this binary that use the probe table run one at a time, so that the `DROP` of one test does not cut into
+/// another.
 static PROBE_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
-/// K-M5-17 (`docs/m5/decisions.md`): `karat_probe` hanya ada selama `body` berjalan. Tabel dibuat lewat koneksi lepas
-/// sebelum `body`, lalu dibuang sesudahnya, juga bila `body` panik (`body` berjalan sebagai task tersendiri; paniknya
-/// diteruskan sesudah `DROP`). Dengan begitu DB uji (`karat_citest` di tahap `rust` `scripts/ci.sh`) tidak menyisakan
-/// tabel di luar pristine, yang membuat `plan_reset` jatuh ke impor penuh (`restore:cadangan`). `lock_wait_timeout`
-/// sesi DDL 30 detik: transaksi yang tertinggal karena panik menggagalkan `DROP`, bukan membuatnya macet. Job
-/// after-commit uji ini selesai sebelum respons, jadi tidak ada penulis probe yang tersisa sesudah `body`.
+/// K-M5-17 (`docs/m5/decisions.md`): `karat_probe` only exists while `body` runs. The table is created through a
+/// detached connection before `body` and dropped after it, also if `body` panics (`body` runs as its own task; its
+/// panic is passed on after the `DROP`). This way the test DB (`karat_citest` in the `rust` stage of `scripts/ci.sh`)
+/// is not left with a table outside the pristine state, which would make `plan_reset` fall back to a full import
+/// (`restore:fallback`). The `lock_wait_timeout` of the DDL session is 30 seconds: a transaction left behind by a panic
+/// makes the `DROP` fail instead of hang. The after-commit jobs of this test finish before the response, so no probe
+/// writer is left after `body`.
 async fn with_probe<F>(state: &AppState, body: F)
 where
     F: Future<Output = ()> + Send + 'static,
@@ -191,7 +194,7 @@ where
     let dropped = karat_db::execute_conn(&mut ddl, "drop table if exists karat_probe", &[]).await;
     if let Err(e) = outcome {
         if let Err(d) = &dropped {
-            eprintln!("karat_probe tidak terbuang sesudah uji gagal: {d}");
+            eprintln!("karat_probe not dropped after the test failed: {d}");
         }
         match e.try_into_panic() {
             Ok(panic) => std::panic::resume_unwind(panic),
@@ -232,7 +235,7 @@ fn unique(tag: &str) -> String {
     )
 }
 
-/// Epoch `Www` naik oleh invalidasi uji lain (bus): uji yang memeriksa kenaikannya berjalan bergantian.
+/// The `Www` epoch is raised by invalidations of other tests (bus): tests that check that it rises run one at a time.
 static EPOCH_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 async fn www_epoch(state: &AppState) -> u64 {
@@ -240,11 +243,11 @@ async fn www_epoch(state: &AppState) -> u64 {
     site.epochs.current(CacheKind::Www)
 }
 
-/// POST: job jalan setelah commit akhir (melihat baris request), sebelum respons kembali.
+/// POST: the job runs after the final commit (it sees the request's row), before the response returns.
 #[tokio::test]
-async fn job_setelah_commit_sebelum_respons() {
+async fn job_after_commit_before_response() {
     let Some((state, router)) = setup().await else {
-        eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+        eprintln!("KARAT_TEST_SITES is not set, skipped");
         return;
     };
     with_probe(&state.clone(), async move {
@@ -253,18 +256,19 @@ async fn job_setelah_commit_sebelum_respons() {
         assert!(exists(&state, &id).await);
         assert!(
             exists(&state, &format!("{id}-job")).await,
-            "job harus sudah jalan saat respons diterima dan melihat commit request"
+            "the job must have run by the time the response arrives, and must see the request's commit"
         );
     })
     .await;
 }
 
-/// GET di-rollback: antrean tertunda dibuang, job tidak jalan. (Epoch tidak dibandingkan sama: bus Redis proses ini
-/// juga menerima invalidasi uji lain secara asinkron; semantik buang/siap diuji unit di `karat_core::after_commit`.)
+/// GET is rolled back: the pending queue is dropped, the job does not run. (The epoch is not compared for equality: the
+/// Redis bus of this process also receives invalidations of other tests asynchronously; the drop/ready semantics are
+/// unit tested in `karat_core::after_commit`.)
 #[tokio::test]
-async fn get_dirollback_job_dibuang() {
+async fn get_rolled_back_job_discarded() {
     let Some((state, router)) = setup().await else {
-        eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+        eprintln!("KARAT_TEST_SITES is not set, skipped");
         return;
     };
     with_probe(&state.clone(), async move {
@@ -279,11 +283,12 @@ async fn get_dirollback_job_dibuang() {
     .await;
 }
 
-/// Commit di tengah handler lalu error: job sebelum commit jalan, job sesudahnya dibuang, `after_rollback` jalan.
+/// A commit in the middle of the handler, then an error: the job before the commit runs, the job after it is dropped,
+/// `after_rollback` runs.
 #[tokio::test]
-async fn commit_di_tengah_lalu_gagal() {
+async fn commit_midway_then_failure() {
     let Some((state, router)) = setup().await else {
-        eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+        eprintln!("KARAT_TEST_SITES is not set, skipped");
         return;
     };
     with_probe(&state.clone(), async move {
@@ -294,28 +299,28 @@ async fn commit_di_tengah_lalu_gagal() {
             call(&router, "POST", &format!("id={id}&chain=1&fail=1")).await,
             417
         );
-        assert!(exists(&state, &id).await, "commit di tengah handler tetap");
+        assert!(
+            exists(&state, &id).await,
+            "the commit in the middle of the handler stays"
+        );
         assert!(
             exists(&state, &format!("{id}-job")).await,
-            "job sebelum commit jalan"
+            "the job before the commit runs"
         );
         assert!(
             !exists(&state, &format!("{id}-job2")).await,
-            "job sesudah commit dibuang"
+            "the job after the commit is dropped"
         );
-        assert!(
-            www_epoch(&state).await > before,
-            "after_rollback dijalankan"
-        );
+        assert!(www_epoch(&state).await > before, "after_rollback was run");
     })
     .await;
 }
 
-/// Commit di tengah handler lalu sukses: kedua job jalan.
+/// A commit in the middle of the handler, then success: both jobs run.
 #[tokio::test]
-async fn commit_di_tengah_lalu_sukses() {
+async fn commit_midway_then_success() {
     let Some((state, router)) = setup().await else {
-        eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+        eprintln!("KARAT_TEST_SITES is not set, skipped");
         return;
     };
     with_probe(&state.clone(), async move {
@@ -330,11 +335,11 @@ async fn commit_di_tengah_lalu_sukses() {
     .await;
 }
 
-/// Job gagal: tulisannya di-rollback, respons tetap 200, request tetap commit.
+/// A failed job: its write is rolled back, the response is still 200, the request still commits.
 #[tokio::test]
-async fn job_gagal_tidak_mengubah_respons() {
+async fn failed_job_does_not_change_response() {
     let Some((state, router)) = setup().await else {
-        eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+        eprintln!("KARAT_TEST_SITES is not set, skipped");
         return;
     };
     with_probe(&state.clone(), async move {
@@ -346,17 +351,17 @@ async fn job_gagal_tidak_mengubah_respons() {
         assert!(exists(&state, &id).await);
         assert!(
             !exists(&state, &format!("{id}-job")).await,
-            "tulisan job gagal di-rollback"
+            "the failed job's write is rolled back"
         );
     })
     .await;
 }
 
-/// Invalidasi setelah commit menaikkan epoch L1.
+/// An invalidation after the commit raises the L1 epoch.
 #[tokio::test]
-async fn invalidasi_setelah_commit() {
+async fn invalidation_after_commit() {
     let Some((state, router)) = setup().await else {
-        eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+        eprintln!("KARAT_TEST_SITES is not set, skipped");
         return;
     };
     with_probe(&state.clone(), async move {
@@ -372,11 +377,11 @@ async fn invalidasi_setelah_commit() {
     .await;
 }
 
-/// `run_ready` langsung: job yang meng-enqueue job lain diproses FIFO di `Ctx` barunya sendiri.
+/// `run_ready` directly: a job that enqueues another job is processed FIFO in its own new `Ctx`.
 #[tokio::test]
-async fn job_berantai_fifo() {
+async fn chained_jobs_fifo() {
     let Some((state, _router)) = setup().await else {
-        eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+        eprintln!("KARAT_TEST_SITES is not set, skipped");
         return;
     };
     with_probe(&state.clone(), async move {
@@ -423,11 +428,11 @@ async fn job_berantai_fifo() {
     .await;
 }
 
-/// `RequestBody`: body mentah tersedia di handler tanpa mengubah `form_dict`.
+/// `RequestBody`: the raw body is available in the handler without changing `form_dict`.
 #[tokio::test]
-async fn body_mentah_di_ctx() {
+async fn raw_body_in_ctx() {
     let Some((_state, router)) = setup().await else {
-        eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+        eprintln!("KARAT_TEST_SITES is not set, skipped");
         return;
     };
     let raw = r#"{"doc": {"doctype": "KT Simple", "title": "x"}, "n": 1}"#;

@@ -1,10 +1,10 @@
-//! Method baca `frappe/client.py` (FR-API-3/4, docs/m2/api.md 2.11-2.17): `get_list`, `get_count`, `get`,
+//! Read methods of `frappe/client.py` (FR-API-3/4, docs/m2/api.md 2.11-2.17): `get_list`, `get_count`, `get`,
 //! `get_value`, `get_single_value`, `has_permission`, `get_doc_permissions`, `get_time_zone`,
-//! `is_document_amended`. Method tulis `frappe.client.*` tetap jalur S-HTTP-02 (M3).
+//! `is_document_amended`. The write methods are in `client_write.rs`.
 //!
-//! Validasi argumen mengikuti anotasi upstream (`@frappe.whitelist()` + `validate_argument_types`, pydantic smart
-//! union mode lax) lewat [`ParamType::Union`]. Pemanggilan internal Python yang melewati wrapper validasi
-//! (`get_value` -> `get_list`, `/api/resource` -> `get_list`) memakai [`karat_http::call_method`].
+//! Argument validation follows upstream's annotations (`@frappe.whitelist()` + `validate_argument_types`, pydantic
+//! smart union in lax mode) through [`ParamType::Union`]. Internal Python calls that pass through the validation
+//! wrapper (`get_value` -> `get_list`, `/api/resource` -> `get_list`) use [`karat_http::call_method`].
 
 use crate::reportview;
 use crate::rest;
@@ -15,12 +15,13 @@ use karat_db::query::{DatabaseQuery, ExecuteArgs, QueryOutput, py};
 use karat_http::{Args, Atom, MethodResult, MethodSpec, Param, ParamType, Registry};
 use karat_perm::{HasPerm, PermEnv};
 use serde_json::{Map, Value as Json, json};
+use std::collections::HashSet;
 
 /// `str | list | dict[str, typing.Any] | None`.
 const FILTERS: ParamType = ParamType::Union(&[Atom::Str, Atom::List, Atom::DictStrAny, Atom::None]);
 /// `str | list[str] | None`.
 const STR_LIST: ParamType = ParamType::Union(&[Atom::Str, Atom::ListOf(&[Atom::Str]), Atom::None]);
-/// `bool | int` (anotasi `bool | int`, default bool).
+/// `bool | int` (annotation `bool | int`, default bool).
 const BOOL_INT: ParamType = ParamType::Union(&[Atom::Bool, Atom::Int]);
 /// `int | bool`.
 const INT_BOOL: ParamType = ParamType::Union(&[Atom::Int, Atom::Bool]);
@@ -66,15 +67,15 @@ pub const GET_LIST_PARAMS: [Param; 12] = [
     Param::with_default("expand", STR_LIST),
 ];
 
-/// Nama tipe `frappe.parse_json(dict)` di pesan pydantic.
+/// Type name of `frappe.parse_json(dict)` in the pydantic message.
 const FRAPPE_DICT: &str = "frappe.types.frappedict._dict";
 
 fn arg<'a>(args: &'a Args, name: &str, default: &'a Json) -> &'a Json {
     args.get(name).unwrap_or(default)
 }
 
-/// Error pydantic untuk argumen yang sudah melewati `frappe.parse_json` (dict menjadi `frappe._dict`): nama tipe
-/// nilai di pesan `FrappeTypeError` adalah `frappe.types.frappedict._dict`, bukan `dict`.
+/// Pydantic error for an argument that already went through `frappe.parse_json` (a dict becomes `frappe._dict`): the
+/// type name of the value in the `FrappeTypeError` message is `frappe.types.frappedict._dict`, not `dict`.
 pub fn frappe_dict_type_error(
     mut err: FrappeError,
     parsed: &[&str],
@@ -95,16 +96,27 @@ pub fn frappe_dict_type_error(
     err
 }
 
-/// `get_safe_filters(filters)` (`utils/__init__.py`): string JSON yang bukan angka -> nilai hasil parse; angka dan
-/// teks bukan JSON tetap string; nilai bukan string apa adanya.
-pub fn get_safe_filters(filters: &Json) -> Json {
+/// `get_safe_filters(filters)` (`utils/__init__.py`): a JSON string that is not a number -> the parsed value; numbers
+/// and text that is not JSON stay strings; a value that is not a string stays as it is. Text above the limit (DEV-82)
+/// is an error.
+pub fn get_safe_filters(filters: &Json) -> FrappeResult<Json> {
     let Json::String(s) = filters else {
-        return filters.clone();
+        return Ok(filters.clone());
     };
-    match karat_core::json::orjson_loads(s) {
-        Ok(Json::Number(_)) | Err(_) => filters.clone(),
-        Ok(v) => v,
-    }
+    Ok(match karat_core::json::loads_if_json(s)? {
+        Some(Json::Number(_)) | None => filters.clone(),
+        Some(v) => v,
+    })
+}
+
+/// `get_value`: `frappe.parse_json(fieldname)`; text that is not JSON (`TypeError`/`ValueError`) -> `[fieldname]`.
+fn value_fields(fieldname: &Json) -> FrappeResult<Json> {
+    Ok(match fieldname {
+        Json::String(s) => {
+            karat_core::json::loads_if_json(s)?.unwrap_or_else(|| json!([fieldname.clone()]))
+        }
+        other => other.clone(),
+    })
 }
 
 /// `@frappe.whitelist() def get_list(...)`.
@@ -112,7 +124,7 @@ fn get_list<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
     Box::pin(async move { Ok(Some(get_list_impl(ctx, &args).await?)) })
 }
 
-/// Isi `frappe.client.get_list` setelah validasi argumen.
+/// Body of `frappe.client.get_list` after argument validation.
 pub async fn get_list_impl(ctx: &mut Ctx, args: &Args) -> FrappeResult<Json> {
     let null = Json::Null;
     let doctype = args.str("doctype").unwrap_or_default().to_owned();
@@ -144,23 +156,30 @@ pub async fn get_list_impl(ctx: &mut Ctx, args: &Args) -> FrappeResult<Json> {
 
     reportview::validate_args(ctx, &mut data).await?;
     let out = frappe_get_list(ctx, &doctype, data).await?;
-    // B11 (K-G1-1): hasil query dipindah ke JSON, tidak disalin (profil S17: salinan key/nilai per sel ±18% CPU T3).
+    // B11 (K-G1-1): the query result is moved to JSON, not copied (S17 profile: copying keys/values per cell ±18% CPU
+    // of T3).
     let mut list = out.into_json();
 
     if !py::truthy(&expand) {
         return Ok(list);
     }
+    let meta = karat_meta::get_meta(ctx, &doctype).await?;
+    let links: HashSet<&str> = meta
+        .link_fields()
+        .into_iter()
+        .chain(meta.dynamic_link_fields())
+        .filter_map(|f| f.fieldname())
+        .collect();
+    let mut expand = expand_names(&expand, &links)?;
     // `if fields and not fields[0] == "*": expand = [f for f in expand if f in fields]`.
-    let expand = if py::truthy(&fields) && !first_is_star(&fields) {
-        filter_expand(&expand, &fields)
-    } else {
-        py::iterate(&expand).map_err(rest::py_err)?
-    };
+    if py::truthy(&fields) && !first_is_star(&fields) {
+        expand = filter_expand(expand, &fields);
+    }
     rest::expand::attach_expanded_links(ctx, &doctype, &mut list, &expand).await?;
     Ok(list)
 }
 
-/// `fields[0] == "*"` (string: karakter pertama, list: elemen pertama).
+/// `fields[0] == "*"` (string: the first character, list: the first element).
 fn first_is_star(fields: &Json) -> bool {
     match fields {
         Json::String(s) => s.starts_with('*'),
@@ -169,26 +188,54 @@ fn first_is_star(fields: &Json) -> bool {
     }
 }
 
-/// `[f for f in expand if f in fields]`: iterasi `expand` (string per karakter), `in` substring untuk string
-/// `fields` dan keanggotaan untuk list.
-fn filter_expand(expand: &Json, fields: &Json) -> Vec<Json> {
-    let items = match expand {
-        Json::String(s) => s.chars().map(|c| Json::String(c.to_string())).collect(),
-        Json::Array(a) => a.clone(),
-        _ => Vec::new(),
+/// Iteration of `expand` (a string per character), only what `attach_expanded_links` reads: the names in `links`, each
+/// once, and the elements that are not text. Other names and repeats do not change the result.
+fn expand_names(expand: &Json, links: &HashSet<&str>) -> FrappeResult<Vec<Json>> {
+    let mut seen = HashSet::new();
+    let mut keep = |name: &str| links.contains(name) && seen.insert(name.to_owned());
+    Ok(match expand {
+        Json::String(s) => {
+            let mut buf = [0; 4];
+            s.chars()
+                .filter_map(|c| {
+                    let name: &str = c.encode_utf8(&mut buf);
+                    keep(name).then(|| Json::from(name))
+                })
+                .collect()
+        }
+        Json::Array(a) => a
+            .iter()
+            .filter(|f| f.as_str().is_none_or(&mut keep))
+            .cloned()
+            .collect(),
+        other => py::iterate(other).map_err(rest::py_err)?,
+    })
+}
+
+/// `[f for f in expand if f in fields]`: `in` is a substring check for a string `fields` and membership for a list.
+fn filter_expand(expand: Vec<Json>, fields: &Json) -> Vec<Json> {
+    // JSON text with sorted keys: exactly equal if and only if the values are equal.
+    let key = |v: &Json| {
+        let mut v = v.clone();
+        v.sort_all_objects();
+        v.to_string()
     };
-    items
+    let known: HashSet<String> = match fields {
+        Json::Array(list) => list.iter().map(key).collect(),
+        _ => HashSet::new(),
+    };
+    expand
         .into_iter()
         .filter(|f| match (fields, f) {
             (Json::String(hay), Json::String(needle)) => hay.contains(needle.as_str()),
-            (Json::Array(list), item) => list.contains(item),
+            (Json::Array(_), item) => known.contains(&key(item)),
             _ => false,
         })
         .collect()
 }
 
-/// `frappe.get_list(**args)`: `qb_query.DatabaseQuery(doctype).execute(**kwargs)` ber-permission sebagai session
-/// user, lalu `_save_user_settings` (efek yang terlihat: cache `_user_settings` terisi; sisanya ditelan).
+/// `frappe.get_list(**args)`: `qb_query.DatabaseQuery(doctype).execute(**kwargs)` with the permissions of the session
+/// user, then `_save_user_settings` (the visible effect: the `_user_settings` cache is filled; the rest is swallowed).
 pub async fn frappe_get_list(
     ctx: &mut Ctx,
     doctype: &str,
@@ -210,13 +257,14 @@ pub async fn frappe_get_list(
         && !doctype.is_empty()
         && let Err(e) = karat_meta::user_settings::get_user_settings(ctx, doctype, false).await
     {
-        tracing::debug!(error = %e, "_save_user_settings ditelan seperti upstream");
+        tracing::debug!(error = %e, "_save_user_settings error swallowed as upstream does");
     }
     Ok(out)
 }
 
-/// `@frappe.whitelist() def get_count(doctype, filters, debug, cache)`: isi `form_dict` lalu
-/// `reportview.get_count()` yang membaca seluruh `form_dict` (key `cache` ikut ke `DatabaseQuery.execute`).
+/// `@frappe.whitelist() def get_count(doctype, filters, debug, cache)`: fills `form_dict`, then
+/// `reportview.get_count()`, which reads the whole `form_dict` (the key `cache` is passed on to
+/// `DatabaseQuery.execute`).
 fn get_count<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
     Box::pin(async move {
         let null = Json::Null;
@@ -224,7 +272,7 @@ fn get_count<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
         let doctype = args.str("doctype").unwrap_or_default().to_owned();
         ctx.form_dict
             .insert("doctype".into(), Json::String(doctype));
-        let filters = get_safe_filters(arg(&args, "filters", &null));
+        let filters = get_safe_filters(arg(&args, "filters", &null))?;
         ctx.form_dict.insert("filters".into(), filters);
         ctx.form_dict
             .insert("debug".into(), arg(&args, "debug", &no).clone());
@@ -280,18 +328,12 @@ fn get_value<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
         if !allowed {
             return Err(no_permission_for(ctx, &doctype));
         }
-        let mut filters = get_safe_filters(arg(&args, "filters", &null));
+        let mut filters = get_safe_filters(arg(&args, "filters", &null))?;
         if let Json::String(s) = &filters {
             filters = json!({ "name": s });
         }
         let fieldname = arg(&args, "fieldname", &null).clone();
-        // `frappe.parse_json(fieldname)`; gagal (TypeError/ValueError) -> `[fieldname]`.
-        let fields = match &fieldname {
-            Json::String(s) => {
-                karat_core::json::orjson_loads(s).unwrap_or_else(|_| json!([fieldname.clone()]))
-            }
-            other => other.clone(),
-        };
+        let fields = value_fields(&fieldname)?;
         let filters = py::truthy(&filters).then_some(filters);
         let as_dict = arg(&args, "as_dict", &yes).clone();
         let debug = arg(&args, "debug", &no).clone();
@@ -299,7 +341,7 @@ fn get_value<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
 
         let value: Vec<Json> = if meta.issingle() {
             let field_list: Vec<Json> = match &fields {
-                // pypika `isin("teks")` mengiterasi karakter.
+                // pypika's `isin("text")` iterates over the characters.
                 Json::String(s) if s != "*" => {
                     s.chars().map(|c| Json::String(c.to_string())).collect()
                 }
@@ -310,9 +352,9 @@ fn get_value<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
                 Json::String(s) if s == "*" => SingleFields::Star,
                 Json::String(_) | Json::Array(_) => SingleFields::List(&field_list),
                 other => {
-                    // STUB S-HTTP-02: `get_values_from_single` dengan `fields` bukan str/list (dict, angka, None).
+                    // STUB S-HTTP-02: `get_values_from_single` with `fields` that is not str/list (dict, number, None).
                     return Err(FrappeError::not_implemented(format!(
-                        "frappe.client.get_value Single dengan fieldname bertipe {}",
+                        "frappe.client.get_value Single with a fieldname of type {}",
                         py::type_name(other)
                     )));
                 }
@@ -344,7 +386,7 @@ fn get_value<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
             }
         } else {
             if fields.is_object() {
-                // `frappe.parse_json` mengubah dict menjadi `frappe._dict`; pydantic menolaknya untuk `fields`.
+                // `frappe.parse_json` turns a dict into `frappe._dict`; pydantic rejects that for `fields`.
                 let spec = get_list_spec();
                 if let Some(p) = spec.param("fields") {
                     return Err(spec.type_error(p, FRAPPE_DICT));
@@ -434,8 +476,8 @@ fn has_permission<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResul
         let docname = name_text(raw);
         let ptype = args.str("perm_type").unwrap_or("read").to_lowercase();
         let mut req = HasPerm::new(&doctype, &ptype).quiet();
-        // `permissions.py:has_permission` `if doc:`: int 0 (dan "", lihat `Target::truthy`) berarti tanpa dokumen
-        // (temuan review M2 PERM-1); teks "0" truthy.
+        // `permissions.py:has_permission` `if doc:`: int 0 (and "", see `Target::truthy`) means no document
+        // (review M2 finding PERM-1); the text "0" is truthy.
         if !is_int_zero(raw) {
             req = req.name(&docname);
         }
@@ -444,12 +486,12 @@ fn has_permission<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResul
     })
 }
 
-/// `docname` JSON bernilai int 0 (falsy Python; `str | int` pydantic).
+/// `docname` in JSON with the value int 0 (falsy in Python; pydantic `str | int`).
 fn is_int_zero(v: Option<&Json>) -> bool {
     matches!(v, Some(Json::Number(n)) if n.as_i64() == Some(0) || n.as_u64() == Some(0))
 }
 
-/// Nama dokumen `str | int` sebagai teks (`str | int` sudah divalidasi pydantic).
+/// Document name `str | int` as text (pydantic already validated `str | int`).
 fn name_text(v: Option<&Json>) -> String {
     match v {
         Some(Json::String(s)) => s.clone(),
@@ -458,13 +500,13 @@ fn name_text(v: Option<&Json>) -> String {
     }
 }
 
-/// `@frappe.whitelist() def get_doc_permissions(doctype, docname)`: dokumen tidak ada atau tanpa `read` ->
-/// `{"permissions": {}}` (pesan `not found` dari `frappe.throw` tetap di `message_log`).
+/// `@frappe.whitelist() def get_doc_permissions(doctype, docname)`: missing document or no `read` ->
+/// `{"permissions": {}}` (the `not found` message of `frappe.throw` stays in `message_log`).
 fn get_doc_permissions<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
     Box::pin(async move {
         let doctype = args.str("doctype").unwrap_or_default().to_owned();
         let docname = args.get("docname").cloned().unwrap_or(Json::Null);
-        // `frappe.get_lazy_doc(doctype, docname)`: tanpa child (child virtual tidak dimuat).
+        // `frappe.get_lazy_doc(doctype, docname)`: without children (virtual children are not loaded).
         let doc = match rest::get_lazy_doc(ctx, &doctype, &docname).await {
             Ok(d) => d,
             Err(mut e) if e.exc.is_a(ExcType::DoesNotExistError) => {
@@ -482,9 +524,9 @@ fn get_doc_permissions<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, Method
 }
 
 /// `@frappe.whitelist() def get_password(doctype: str, name: str | int, fieldname: str)` (`frappe/client.py` 356-364;
-/// FR-AUTH-6 dekripsi, M5 S8): `frappe.only_for("System Manager")` (403 tanpa `_server_messages`), `get_lazy_doc`
-/// (404 bila tidak ada; nama int dibandingkan seperti jalur cepat `load_from_db`), lalu `Document.get_password(
-/// fieldname)` dengan `raise_exception=True` (`karat_doc::password::get_password`).
+/// FR-AUTH-6 decryption, M5 S8): `frappe.only_for("System Manager")` (403 without `_server_messages`), `get_lazy_doc`
+/// (404 if missing; an int name is compared like the fast path of `load_from_db`), then `Document.get_password(
+/// fieldname)` with `raise_exception=True` (`karat_doc::password::get_password`).
 fn get_password<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
     Box::pin(async move {
         karat_perm::roles::only_for(ctx, &["System Manager"], false).await?;
@@ -543,7 +585,7 @@ fn is_document_amended<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, Method
                 }
             }
         }
-        // `http_cache`: hanya GET dan path memuat `frappe.client.is_document_amended`.
+        // `http_cache`: only GET, and the path contains `frappe.client.is_document_amended`.
         if ctx.request.method == "GET"
             && ctx
                 .request
@@ -559,7 +601,7 @@ fn is_document_amended<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, Method
     })
 }
 
-/// `MethodSpec` `frappe.client.get_list` (dipakai juga untuk teks error pemanggil internal).
+/// `MethodSpec` of `frappe.client.get_list` (also used for the error text of internal callers).
 pub fn get_list_spec() -> MethodSpec {
     MethodSpec::new("frappe.client.get_list", get_list).params(&GET_LIST_PARAMS)
 }
@@ -636,7 +678,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn get_safe_filters_angka_tetap_string() {
+    fn get_safe_filters_numbers_stay_strings() {
+        let get_safe_filters = |v: &Json| super::get_safe_filters(v).unwrap();
         assert_eq!(get_safe_filters(&json!("3E002")), json!("3E002"));
         assert_eq!(get_safe_filters(&json!("12")), json!("12"));
         assert_eq!(get_safe_filters(&json!("x")), json!("x"));
@@ -647,22 +690,38 @@ mod tests {
         assert_eq!(get_safe_filters(&json!([1])), json!([1]));
     }
 
+    /// The fallback value is only for text that is not JSON, not for JSON above the limit (DEV-82).
     #[test]
-    fn filter_expand_substring_dan_list() {
+    fn argument_over_limit_is_an_error() {
+        assert_eq!(value_fields(&json!("title")).unwrap(), json!(["title"]));
+        assert_eq!(value_fields(&json!("[\"a\"]")).unwrap(), json!(["a"]));
+        assert_eq!(value_fields(&json!(["a"])).unwrap(), json!(["a"]));
+        let over = json!(format!(
+            "[0{}]",
+            ",0".repeat(karat_core::limits::JSON_VALUES)
+        ));
+        for parse in [value_fields, super::get_safe_filters] {
+            let e = parse(&over).unwrap_err();
+            assert_eq!(e.exc, ExcType::OrjsonJSONDecodeError);
+        }
+    }
+
+    #[test]
+    fn filter_expand_substring_and_list() {
         assert_eq!(
-            filter_expand(&json!(["user", "x"]), &json!(["name", "user"])),
+            filter_expand(vec![json!("user"), json!("x")], &json!(["name", "user"])),
             vec![json!("user")]
         );
-        // `expand` string diiterasi per karakter; `in` substring pada string `fields`.
-        let chars = filter_expand(&json!("[\"u\"]"), &json!("[\"name\",\"user\"]"));
-        assert_eq!(chars.len(), 5);
+        // `in` as a substring check on a string `fields`.
+        let chars = py::iterate(&json!("[\"u\"]")).unwrap();
+        assert_eq!(filter_expand(chars, &json!("[\"name\",\"user\"]")).len(), 5);
         assert!(first_is_star(&json!(["*", "name"])));
         assert!(!first_is_star(&json!([{"COUNT": "*"}])));
         assert!(first_is_star(&json!("*")));
     }
 
     #[test]
-    fn teks_tipe_union_get_list() {
+    fn get_list_union_type_text() {
         let spec = get_list_spec();
         let e = spec
             .bind(
@@ -688,5 +747,47 @@ mod tests {
                  typing.Any]] | None' but got 'frappe.types.frappedict._dict' instead."
             )
         );
+    }
+
+    /// Membership is computed once for all `fields`: text, and function dicts in any key order.
+    #[test]
+    fn long_filter_expand() {
+        let fields = json!([{"SUM": "a", "as": "b"}, "owner", "name"]);
+        assert_eq!(
+            filter_expand(
+                vec![
+                    json!("name"),
+                    json!({"as": "b", "SUM": "a"}),
+                    json!({"SUM": "a"}),
+                    json!(1),
+                    json!("x"),
+                ],
+                &fields
+            ),
+            vec![json!("name"), json!({"as": "b", "SUM": "a"})]
+        );
+        let names: Vec<String> = (0..20_000).map(|i| format!("field_{i}")).collect();
+        let expand = vec![json!("tidak_ada"); 200_000];
+        let start = std::time::Instant::now();
+        assert!(filter_expand(expand, &json!(names)).is_empty());
+        assert!(start.elapsed().as_secs() < 10, "{:?}", start.elapsed());
+    }
+
+    /// Only link field names are looked up, each once; elements that are not text are still passed on.
+    #[test]
+    fn link_names_expanded_once() {
+        let links = HashSet::from(["user", "u"]);
+        assert_eq!(
+            expand_names(&json!(["user", "x", "user", 1, {"a": 1}, "u"]), &links).unwrap(),
+            vec![json!("user"), json!(1), json!({"a": 1}), json!("u")]
+        );
+        // A string per character.
+        assert_eq!(
+            expand_names(&json!("user_u"), &links).unwrap(),
+            vec![json!("u")]
+        );
+        assert!(expand_names(&json!("x"), &links).unwrap().is_empty());
+        let e = expand_names(&json!(1), &links).unwrap_err();
+        assert_eq!(e.exc, ExcType::TypeError);
     }
 }

@@ -1,23 +1,23 @@
-//! Port hook permission File (FR-PERM-6, FR-API-6, M4-D9, tahap S11): `frappe/core/doctype/file/file.py`
-//! `get_permission_query_conditions` (1169-1219) beserta `_scoped_attachment_condition` (1222-1238),
-//! `_split_doctypes_by_owner_constraint` (1241-1258), `_split_doctypes_by_user_permissions` (1261-1290), dan
-//! `_get_user_permission_field_conditions` (1293-1322), terdaftar di `frappe/hooks.py:permission_query_conditions`
-//! untuk DocType `File`.
+//! Port of the File permission hooks (FR-PERM-6, FR-API-6, M4-D9, stage S11): `frappe/core/doctype/file/file.py`
+//! `get_permission_query_conditions` (1169-1219) with `_scoped_attachment_condition` (1222-1238),
+//! `_split_doctypes_by_owner_constraint` (1241-1258), `_split_doctypes_by_user_permissions` (1261-1290), and
+//! `_get_user_permission_field_conditions` (1293-1322), registered in `frappe/hooks.py:permission_query_conditions`
+//! for the DocType `File`.
 //!
-//! - Administrator: tanpa kondisi (`""`).
-//! - Tanpa role `Desk User` (Website User): hanya File milik sendiri.
-//! - User Desk: OR dari File publik, File tak terlampir milik sendiri, File terlampir ke DocType yang terbaca
-//!   terbuka, ditambah per DocType ber-`if_owner` dan per DocType yang dibatasi User Permission klausa
+//! - Administrator: no condition (`""`).
+//! - Without the role `Desk User` (Website User): only the user's own Files.
+//! - Desk user: an OR of public Files, the user's own unattached Files, Files attached to a DocType that is openly
+//!   readable, plus per DocType with `if_owner` and per DocType restricted by User Permissions the clause
 //!   `attached_to_doctype = X AND (EXISTS (SELECT 1 FROM tabX WHERE tabX.name = tabFile.attached_to_name AND ...) OR
 //!   attached_to_name IN (<shared>))`.
 //!
-//! String SQL upstream ditulis sebagai `sea_query::Condition` dengan nilai bind (D-6); `repr(dt)` dan
-//! `frappe.db.escape(...)` menjadi nilai bind yang setara.
+//! The upstream SQL string is written as `sea_query::Condition` with bind values (D-6); `repr(dt)` and
+//! `frappe.db.escape(...)` become equivalent bind values.
 //!
-//! Hook `has_permission` File (`file.py:has_permission` 1129-1166) memuat dokumen terlampir (`get_lazy_doc`), jadi
-//! port-nya ada di `karat_doc::file::perm::has_permission` (S10) dan didaftarkan ke `karat_sdk::perm_hooks` oleh
-//! `karat_desk::file_read::register` (S11; karat-perm tidak bergantung pada karat-doc). Karena itu
-//! [`PORTED_HAS_PERMISSION`] kosong dan [`FILE_HAS_PERMISSION`] diekspor untuk pendaftaran itu.
+//! The File `has_permission` hook (`file.py:has_permission` 1129-1166) loads the attached document (`get_lazy_doc`), so
+//! its port is in `karat_doc::file::perm::has_permission` (S10) and is registered in `karat_sdk::perm_hooks` by
+//! `karat_desk::file_read::register` (S11; karat-perm does not depend on karat-doc). That is why
+//! [`PORTED_HAS_PERMISSION`] is empty and [`FILE_HAS_PERMISSION`] is exported for that registration.
 
 use super::col;
 use crate::roles::{self, SYSTEM_USER_ROLE};
@@ -27,38 +27,41 @@ use karat_db::query::plan::PermCond;
 use karat_sdk::perm_hooks::{HasPermissionHook, QueryConditionHook};
 use sea_query::{Alias, Condition, Expr, ExprTrait, Func, Query, SimpleExpr};
 
-/// Path manifest hook `has_permission` File (port di `karat_doc::file::perm`, pendaftaran lewat SDK).
+/// Manifest path of the File `has_permission` hook (port in `karat_doc::file::perm`, registered through the SDK).
 pub const FILE_HAS_PERMISSION: &str = "frappe.core.doctype.file.file.has_permission";
 const FILE_QUERY: &str = "frappe.core.doctype.file.file.get_permission_query_conditions";
 
-/// Path manifest `has_permission` yang di-port submodul ini (kosong: lihat dok modul).
+/// Manifest paths of `has_permission` ported by this submodule (empty: see the module docs).
 pub const PORTED_HAS_PERMISSION: [&str; 0] = [];
 
-/// Path manifest `permission_query_conditions` yang di-port submodul ini.
+/// Manifest paths of `permission_query_conditions` ported by this submodule.
 pub const PORTED_QUERY: [&str; 1] = [FILE_QUERY];
 
-/// Implementasi `has_permission` submodul ini (tidak ada; File didaftarkan lewat `karat_sdk::perm_hooks`).
+/// This submodule's `has_permission` implementation (none; File is registered through `karat_sdk::perm_hooks`).
 pub fn has_permission_hook(_path: &str) -> Option<HasPermissionHook> {
     None
 }
 
-/// Implementasi `permission_query_conditions` submodul ini untuk `path` manifest (None = bukan milik submodul ini).
+/// This submodule's `permission_query_conditions` implementation for the manifest `path` (None = not owned by this
+/// submodule).
 pub fn query_conditions_hook(path: &str) -> Option<QueryConditionHook> {
     (path == FILE_QUERY).then_some(file_query as QueryConditionHook)
 }
 
-/// Syarat User Permission satu DocType (`_get_user_permission_field_conditions`): kolom dan dokumen yang diizinkan.
+/// User Permission condition of one DocType (`_get_user_permission_field_conditions`): the column and the permitted
+/// documents.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FieldCondition {
-    /// Fieldname (`name` atau field Link).
+    /// Fieldname (`name` or a Link field).
     pub fieldname: String,
-    /// Nilai `doc` entri User Permission (None bila entri tanpa `doc`; `frappe.db.escape(None)` = `NULL`).
+    /// `doc` values of the User Permission entries (None for an entry without `doc`; `frappe.db.escape(None)` =
+    /// `NULL`).
     pub docs: Vec<Option<String>>,
 }
 
-/// `_get_user_permission_field_conditions(doctype, user_permissions, strict)` bagian murni: `link_fields` =
-/// `(options, fieldname)` dari `[{"options": doctype, "fieldname": "name"}, *meta.get_link_fields()]` tanpa field
-/// `ignore_user_permissions`. Entri dipakai bila `applicable_for` kosong atau sama dengan `doctype`.
+/// `_get_user_permission_field_conditions(doctype, user_permissions, strict)`, pure part: `link_fields` =
+/// `(options, fieldname)` from `[{"options": doctype, "fieldname": "name"}, *meta.get_link_fields()]` without
+/// `ignore_user_permissions` fields. An entry is used when `applicable_for` is empty or equals `doctype`.
 pub fn user_permission_field_conditions(
     up: &user_perm::UserPerms,
     doctype: &str,
@@ -93,7 +96,7 @@ pub fn user_permission_field_conditions(
     out
 }
 
-/// Nilai bind `frappe.db.escape(doc, percent=False)`.
+/// Bind value of `frappe.db.escape(doc, percent=False)`.
 fn doc_values(docs: &[Option<String>]) -> Vec<SimpleExpr> {
     docs.iter()
         .map(|d| match d {
@@ -103,7 +106,7 @@ fn doc_values(docs: &[Option<String>]) -> Vec<SimpleExpr> {
         .collect()
 }
 
-/// `{table}.`{fieldname}` IN (docs)` (strict) atau `(ifnull({field}, '') = '' OR {field} IN (docs))`.
+/// `{table}.`{fieldname}` IN (docs)` (strict) or `(ifnull({field}, '') = '' OR {field} IN (docs))`.
 fn field_condition(doctype: &str, fc: &FieldCondition, strict: bool) -> Condition {
     let field = || col(doctype, &fc.fieldname);
     let in_docs = field().is_in(doc_values(&fc.docs));
@@ -140,14 +143,14 @@ fn scoped_attachment_condition(
         .add(inner)
 }
 
-/// Hasil pemilahan DocType terbaca untuk klausa File.
+/// Result of splitting the readable DocTypes for the File clauses.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ReadableSplit {
-    /// Terbaca terbuka: `attached_to_doctype IN (...)`.
+    /// Openly readable: `attached_to_doctype IN (...)`.
     pub open: Vec<String>,
-    /// Hanya terbaca bagi pemilik (`if_owner`).
+    /// Readable by the owner only (`if_owner`).
     pub owner_restricted: Vec<String>,
-    /// Dibatasi User Permission: DocType dan syarat per field (di-AND).
+    /// Restricted by User Permissions: the DocType and the conditions per field (joined with AND).
     pub user_perm_restricted: Vec<(String, Vec<FieldCondition>)>,
 }
 
@@ -164,8 +167,8 @@ async fn existing_doctypes(ctx: &mut Ctx, candidates: &[String]) -> FrappeResult
     sql::pluck_stmt(ctx, &stmt).await
 }
 
-/// `_split_doctypes_by_owner_constraint` lalu `_split_doctypes_by_user_permissions` untuk DocType terbaca `user`
-/// (`get_doctypes_with_read`, difilter ke DocType yang ada).
+/// `_split_doctypes_by_owner_constraint` and then `_split_doctypes_by_user_permissions` for the DocTypes readable by
+/// `user` (`get_doctypes_with_read`, filtered to DocTypes that exist).
 pub async fn split_readable(ctx: &mut Ctx, user: &str) -> FrappeResult<ReadableSplit> {
     let candidates = super::desk::doctypes_with_read(ctx, user).await?;
     let existing = existing_doctypes(ctx, &candidates).await?;
@@ -224,7 +227,7 @@ pub async fn split_readable(ctx: &mut Ctx, user: &str) -> FrappeResult<ReadableS
     Ok(split)
 }
 
-/// `get_permission_query_conditions(user)` untuk user Desk bukan Administrator.
+/// `get_permission_query_conditions(user)` for a Desk user other than Administrator.
 pub async fn desk_user_condition(ctx: &mut Ctx, user: &str) -> FrappeResult<Condition> {
     let split = split_readable(ctx, user).await?;
     let strict = ctx.system_settings.truthy("apply_strict_user_permissions");
@@ -310,10 +313,10 @@ mod tests {
         assert!(PORTED_HAS_PERMISSION.is_empty());
     }
 
-    /// `_get_user_permission_field_conditions`: field `name` dan Link, `applicable_for` kosong atau sama dengan
-    /// DocType, field tanpa options dilewati, DocType tanpa entri tidak menghasilkan syarat.
+    /// `_get_user_permission_field_conditions`: the field `name` and Links, `applicable_for` empty or equal to the
+    /// DocType, fields without options are skipped, a DocType without entries gives no condition.
     #[test]
-    fn syarat_user_permission_per_field() {
+    fn user_permission_conditions_per_field() {
         let mut m = IndexMap::new();
         m.insert(
             "KT Simple".to_owned(),
@@ -348,16 +351,16 @@ mod tests {
                 },
             ]
         );
-        // KT Parent memakai entri applicable_for KT Parent untuk field `name` KT Simple-nya.
+        // KT Parent uses the applicable_for KT Parent entry for its KT Simple `name` field.
         let parent = vec![(Some("KT Simple".to_owned()), "simple".to_owned())];
         let got = user_permission_field_conditions(&up, "KT Parent", &parent);
         assert_eq!(got[0].docs.len(), 3);
         assert!(user_permission_field_conditions(&up, "KT Other", &[]).is_empty());
     }
 
-    /// Teks klausa setara string upstream (`_scoped_attachment_condition`, strict dan non-strict).
+    /// The clause text is equivalent to the upstream string (`_scoped_attachment_condition`, strict and non-strict).
     #[test]
-    fn klausa_exists_per_doctype() {
+    fn exists_clause_per_doctype() {
         let fc = FieldCondition {
             fieldname: "simple".into(),
             docs: vec![Some("a".into()), None],
@@ -392,7 +395,7 @@ mod tests {
         );
     }
 
-    /// Ctx DB pribadi (`KARAT_TEST_SITES`, site `karat.localhost` dari snapshot) dengan session user `user`.
+    /// Ctx on a private DB (`KARAT_TEST_SITES`, site `karat.localhost` from the snapshot) with session user `user`.
     async fn db_ctx(user: &str) -> Option<Ctx> {
         let sites = std::env::var("KARAT_TEST_SITES").ok()?;
         let sites = karat_db::Sites::new(std::path::PathBuf::from(sites));
@@ -411,7 +414,7 @@ mod tests {
         Some(ctx)
     }
 
-    /// Nama File seed v4 (`kt4-file-*`) yang lolos kondisi hook untuk `user`.
+    /// Names of the seed v4 Files (`kt4-file-*`) that pass the hook condition for `user`.
     async fn visible(ctx: &mut Ctx, user: &str) -> Vec<String> {
         let hook = query_conditions_hook(FILE_QUERY).unwrap();
         let cond = hook(ctx, user, "File").await.unwrap();
@@ -425,22 +428,22 @@ mod tests {
             Some(PermCond::Expr(c)) => {
                 stmt.cond_where(c);
             }
-            Some(other) => panic!("bukan PermCond::Expr: {other:?}"),
+            Some(other) => panic!("not a PermCond::Expr: {other:?}"),
         }
         let mut names = sql::pluck_stmt(ctx, &stmt).await.unwrap();
         names.sort();
         names
     }
 
-    /// Hasil hook terhadap seed v4 sama dengan list File oracle per user (files.md 2.5, diamati 12 Des 2026):
-    /// user_limited melihat publik, privat miliknya, dan privat terlampir ke KT Attach (terbaca terbuka), tetapi tidak
-    /// privat Administrator tak terlampir maupun yang terlampir ke KT Restricted. user_perm (User Permission KT Simple
-    /// `kt-simple-seed-1`) melihat lampiran privat `kt4-attach-1` (field `simple` = seed-1). user_website hanya
-    /// miliknya.
+    /// The hook result on seed v4 equals the oracle's File list per user (files.md 2.5, observed 12 Dec 2026):
+    /// user_limited sees public files, their own private ones, and private ones attached to KT Attach (openly
+    /// readable), but neither Administrator's unattached private ones nor those attached to KT Restricted. user_perm
+    /// (User Permission KT Simple `kt-simple-seed-1`) sees the private attachments of `kt4-attach-1` (field `simple` =
+    /// seed-1). user_website only sees their own.
     #[tokio::test]
     async fn seed_v4_per_user_db() {
         let Some(mut ctx) = db_ctx("Administrator").await else {
-            eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+            eprintln!("KARAT_TEST_SITES is not set, skipped");
             return;
         };
         let all = visible(&mut ctx, "Administrator").await;
@@ -473,14 +476,14 @@ mod tests {
         ctx.db.rollback_and_chain().await.unwrap();
     }
 
-    /// Cabang `if_owner` (KT Owned) dan DocShare: File privat terlampir ke KT Owned milik Administrator hanya tampil
-    /// bagi user_limited bila dokumen itu di-share kepadanya (fixture v3: `kto-admin-4`), dan lampiran dokumen KT
-    /// Owned miliknya selalu tampil. Baris sintetis di transaksi yang di-rollback.
+    /// Branches `if_owner` (KT Owned) and DocShare: a private File attached to a KT Owned of Administrator only shows
+    /// up for user_limited when that document is shared with them (fixture v3: `kto-admin-4`), and the attachments of
+    /// their own KT Owned documents always show up. Synthetic rows in a transaction that is rolled back.
     #[tokio::test]
-    async fn if_owner_dan_share_db() {
+    async fn if_owner_and_share_db() {
         let user = "user_limited@example.com";
         let Some(mut ctx) = db_ctx(user).await else {
-            eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+            eprintln!("KARAT_TEST_SITES is not set, skipped");
             return;
         };
         let owned: Vec<String> = sql::pluck(

@@ -1,11 +1,11 @@
-# Temuan review L1c-31 (gelombang 6, K30; skenario end-to-end K32 di M4, fixture v4 F5; FR-DOC-7): kondisi Document
-# Naming Rule atas field Table. `core/doctype/document_naming_rule/document_naming_rule.py:apply` ->
-# `utils/data.py:evaluate_filters` -> `compare(doc.get("rows"), "!=", "kt4-none")`: `doc.get` tabel selalu list
-# (`Document.init_child_tables`), jadi `list != str` benar untuk tabel kosong maupun terisi dan DNR `kt4-dnr-table`
-# (prioritas 4, `category = Table`) memberi `KT4T-####`. Counter DNR hanya maju untuk insert yang di-commit: nama di
-# MandatoryError memakai nomor berikutnya, lalu di-rollback. Diperiksa di konsol oracle dalam transaksi yang
-# di-rollback (S15, 12 Des 2026). `isolation: reset` (wajib, plan M4 bagian 3.2 S15): insert yang berhasil menaikkan
-# `counter` DNR fixture v4.
+# Review finding L1c-31 (wave 6, K30; end-to-end scenario K32 in M4, fixture v4 F5; FR-DOC-7): a Document Naming Rule
+# condition on a Table field. `core/doctype/document_naming_rule/document_naming_rule.py:apply` ->
+# `utils/data.py:evaluate_filters` -> `compare(doc.get("rows"), "!=", "kt4-none")`: `doc.get` of a table is always a
+# list (`Document.init_child_tables`), so `list != str` is true for both an empty and a filled table, and DNR
+# `kt4-dnr-table` (priority 4, `category = Table`) gives `KT4T-####`. The DNR counter advances only for an insert that
+# is committed: the name in the MandatoryError uses the next number and is then rolled back. Checked in the oracle
+# console in a transaction that was rolled back (S15, 12 Dec 2026). `isolation: reset` (required, plan M4 section 3.2
+# S15): a successful insert raises the `counter` of a DNR of fixture v4.
 name: write/naming/review_dnr_table_condition
 as: Administrator
 milestone: M4
@@ -13,35 +13,35 @@ isolation: reset
 vars:
   t: "e2e-${uniq}-rdtc"
 steps:
-  - name: tabel kosong memilih prefix KT4T-
+  - name: empty table selects prefix KT4T-
     request:
       method: POST
       path: /api/resource/KT Rule V4
       json: { title: "${t}-a", category: Table }
     expect_same: [status, body]
 
-  - name: tabel terisi juga KT4T-
+  - name: filled table is also KT4T-
     request:
       method: POST
       path: /api/resource/KT Rule V4
       json: { title: "${t}-b", category: Table, rows: [{ simple: kt-simple-seed-1 }] }
     expect_same: [status, body]
 
-  - name: kategori lain jatuh ke hash
+  - name: another category falls back to hash
     request:
       method: POST
       path: /api/resource/KT Rule V4
       json: { title: "${t}-c", category: Plain, rows: [{ simple: kt-simple-seed-1 }] }
     expect_same: [status, body]
 
-  - name: MandatoryError memakai nomor berikutnya lalu rollback
+  - name: MandatoryError uses the next number, then rollback
     request:
       method: POST
       path: /api/resource/KT Rule V4
       json: { category: Table, rows: [{ simple: kt-simple-seed-1 }] }
     expect_same: [status, body]
 
-  - name: savedocs tabel terisi memakai nomor yang sama
+  - name: savedocs with a filled table uses the same number
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs

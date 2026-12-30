@@ -1,0 +1,316 @@
+# FR-DESK-11 (S15, M6): the checks of the Workflow controller, the helper methods of Workflow Builder, and bulk
+# approval.
+#   workflow/doctype/workflow/workflow.py: Workflow.validate_docstatus (five messages), set_active (two Workflows for
+#   one DocType),
+#     get_workflow_state_count, get_workflow_methods
+#   model/workflow.py: bulk_workflow_approval, _bulk_workflow_action, print_workflow_log, get_common_transition_actions,
+#     validate_workflow (a document state that no longer exists in the Workflow), get_transitions (read permission before the Workflow,
+#     empty state)
+#   desk/form/meta.py: FormMeta.load_workflows (`_user_tags`, `_liked_by`)
+name: write/workflow/config_and_bulk
+as: Administrator
+milestone: M6
+isolation: reset
+oracle: oe
+ddl: true
+headers:
+  Accept: application/json
+vars:
+  sys: "token ktsysmgrkey0001:ktsysmgrsec0001"
+  lim: "token ktlimitedkey001:ktlimitedsec001"
+steps:
+  - name: Workflow State Cancelled
+    request: { method: POST, path: /api/resource/Workflow State, json: { workflow_state_name: Cancelled } }
+    expect_same: [status, body]
+  - name: docstatus 1 on a DocType that is not submittable
+    request:
+      method: POST
+      path: /api/resource/Workflow
+      json:
+        workflow_name: KT Salah
+        document_type: KT Simple
+        states:
+          - { state: Pending, doc_status: "0", allow_edit: KT User }
+          - { state: Approved, doc_status: "1", allow_edit: KT User }
+    expect_same: [status, error_shape, body]
+  - name: transition to a state that is not listed
+    request:
+      method: POST
+      path: /api/resource/Workflow
+      json:
+        workflow_name: KT Salah
+        document_type: KT Submittable
+        states:
+          - { state: Pending, doc_status: "0", allow_edit: KT User }
+        transitions:
+          - { state: Pending, action: Approve, next_state: Approved, allowed: KT User }
+    expect_same: [status, error_shape, body]
+  - name: transition without next_state
+    request:
+      method: POST
+      path: /api/resource/Workflow
+      json:
+        workflow_name: KT Salah
+        document_type: KT Submittable
+        states:
+          - { state: Pending, doc_status: "0", allow_edit: KT User }
+        transitions:
+          - { state: Pending, action: Approve, allowed: KT User }
+    expect_same: [status, error_shape, body]
+  - name: transition from a cancelled document
+    request:
+      method: POST
+      path: /api/resource/Workflow
+      json:
+        workflow_name: KT Salah
+        document_type: KT Submittable
+        states:
+          - { state: Pending, doc_status: "0", allow_edit: KT User }
+          - { state: Cancelled, doc_status: "2", allow_edit: KT User }
+        transitions:
+          - { state: Cancelled, action: Review, next_state: Pending, allowed: KT User }
+    expect_same: [status, error_shape, body]
+  - name: transition submitted to draft
+    request:
+      method: POST
+      path: /api/resource/Workflow
+      json:
+        workflow_name: KT Salah
+        document_type: KT Submittable
+        states:
+          - { state: Pending, doc_status: "0", allow_edit: KT User }
+          - { state: Approved, doc_status: "1", allow_edit: KT User }
+        transitions:
+          - { state: Approved, action: Review, next_state: Pending, allowed: KT User }
+    expect_same: [status, error_shape, body]
+  - name: transition draft to cancelled
+    request:
+      method: POST
+      path: /api/resource/Workflow
+      json:
+        workflow_name: KT Salah
+        document_type: KT Submittable
+        states:
+          - { state: Pending, doc_status: "0", allow_edit: KT User }
+          - { state: Cancelled, doc_status: "2", allow_edit: KT User }
+        transitions:
+          - { state: Pending, action: Reject, next_state: Cancelled, allowed: KT User }
+    expect_same: [status, error_shape, body]
+  - name: KT User may not create a Workflow
+    request:
+      method: POST
+      path: /api/resource/Workflow
+      headers: { Authorization: "${lim}", Cookie: "" }
+      json: { workflow_name: KT Salah, document_type: KT Simple }
+    expect_same: [status, error_shape, body]
+  - name: get_transitions without read permission and without a Workflow
+    request:
+      method: POST
+      path: /api/method/frappe.model.workflow.get_transitions
+      headers: { Authorization: "${lim}", Cookie: "" }
+      form: { doc: { doctype: KT Restricted, name: kt4-restricted-1 } }
+    expect_same: [status, error_shape, body]
+
+  - name: first Workflow on KT Simple (state field with another name)
+    request:
+      method: POST
+      path: /api/resource/Workflow
+      json:
+        workflow_name: KT Lama
+        document_type: KT Simple
+        is_active: 1
+        workflow_state_field: alur_kerja
+        states:
+          - { state: Pending, doc_status: "0", allow_edit: KT User }
+    expect_same: [status, body]
+  - name: second Workflow turns off the first
+    request:
+      method: POST
+      path: /api/resource/Workflow
+      json:
+        workflow_name: KT Baru
+        document_type: KT Simple
+        is_active: 1
+        workflow_state_field: alur_kerja
+        states:
+          - { state: Pending, doc_status: "0", allow_edit: KT User }
+          - { state: Approved, doc_status: "0", allow_edit: System Manager }
+          - { state: Rejected, doc_status: "0", allow_edit: System Manager }
+        transitions:
+          - { state: Pending, action: Approve, next_state: Approved, allowed: System Manager, allow_self_approval: 0 }
+          - { state: Pending, action: Reject, next_state: Rejected, allowed: KT Manager, allow_self_approval: 0 }
+          - { state: Pending, action: Review, next_state: Rejected, allowed: KT User, allow_self_approval: 1 }
+          - { state: Rejected, action: Review, next_state: Pending, allowed: KT User, allow_self_approval: 1 }
+    expect_same: [status, body]
+    db_check:
+      - tabWorkflow
+      - { table: tabCustom Field, where: "dt = 'KT Simple'" }
+      - { table: tabKT Simple, columns: [name, alur_kerja, modified] }
+  - name: get_workflow_state_count
+    request:
+      method: GET
+      path: /api/method/frappe.workflow.doctype.workflow.workflow.get_workflow_state_count
+      query: { doctype: KT Simple, workflow_state_field: alur_kerja, states: '["Approved"]' }
+    expect_same: [status, body]
+  - name: get_workflow_state_count without write permission on Workflow
+    request:
+      method: GET
+      path: /api/method/frappe.workflow.doctype.workflow.workflow.get_workflow_state_count
+      headers: { Authorization: "${lim}", Cookie: "" }
+      query: { doctype: KT Simple, workflow_state_field: alur_kerja, states: '["Approved"]' }
+    expect_same: [status, error_shape, body]
+  - name: get_workflow_state_count with a field that is not a column
+    request:
+      method: GET
+      path: /api/method/frappe.workflow.doctype.workflow.workflow.get_workflow_state_count
+      query: { doctype: KT Simple, workflow_state_field: tidak_ada, states: '[]' }
+    expect_same: [status, body]
+  - name: get_workflow_methods
+    request: { method: GET, path: /api/method/frappe.workflow.doctype.workflow.workflow.get_workflow_methods }
+    expect_same: [status, body]
+  - name: get_workflow_methods through POST rejected
+    request: { method: POST, path: /api/method/frappe.workflow.doctype.workflow.workflow.get_workflow_methods }
+    expect_same: [status, error_shape, body]
+
+  - name: bulk document 1
+    request: { method: POST, path: /api/resource/KT Simple, headers: { Authorization: "${lim}", Cookie: "" }, json: { title: massal 1 } }
+    expect_same: [status, body]
+    capture: { a: body.data.name }
+    db_check:
+      - { table: tabWorkflow Action, where: "reference_name = '${a}'" }
+  - name: bulk document 2
+    request: { method: POST, path: /api/resource/KT Simple, headers: { Authorization: "${lim}", Cookie: "" }, json: { title: massal 2 } }
+    expect_same: [status, body]
+    capture: { b: body.data.name }
+  - name: bulk document owned by the approver
+    request: { method: POST, path: /api/resource/KT Simple, headers: { Authorization: "${sys}", Cookie: "" }, json: { title: massal 3 } }
+    expect_same: [status, body]
+    capture: { c: body.data.name }
+  - name: common actions of two documents
+    request:
+      method: POST
+      path: /api/method/frappe.model.workflow.get_common_transition_actions
+      headers: { Authorization: "${sys}", Cookie: "" }
+      form: { doctype: KT Simple, docs: [{ name: "${a}", owner: user_limited@example.com }, { name: "${c}", owner: user_sysmgr@example.com }] }
+    expect_same: [status, body]
+  - name: bulk with five names, four missing (progress and summary through realtime)
+    request:
+      method: POST
+      path: /api/method/frappe.model.workflow.bulk_workflow_approval
+      headers: { Authorization: "${lim}", Cookie: "" }
+      form: { doctype: KT Simple, docnames: '["${b}", "tidak-ada-1", "tidak-ada-2", "tidak-ada-3", "tidak-ada-4"]', action: Review }
+    realtime:
+      as: user_limited@example.com
+      expect_events: [progress, msgprint]
+      within_ms: 3000
+      require: [progress, msgprint]
+    expect_same: [status, body, realtime]
+    db_check:
+      - { table: tabKT Simple, where: "name = '${b}'" }
+      - { table: tabError Log, columns: [method, reference_doctype, reference_name, owner] }
+  - name: bulk all succeed
+    request:
+      method: POST
+      path: /api/method/frappe.model.workflow.bulk_workflow_approval
+      headers: { Authorization: "${lim}", Cookie: "" }
+      form: { doctype: KT Simple, docnames: '["${b}"]', action: Review }
+    realtime: { as: user_limited@example.com, expect_events: [msgprint], within_ms: 3000, require: [msgprint] }
+    expect_same: [status, body, realtime]
+  - name: bulk with one's own document, which is rejected
+    request:
+      method: POST
+      path: /api/method/frappe.model.workflow.bulk_workflow_approval
+      headers: { Authorization: "${sys}", Cookie: "" }
+      form: { doctype: KT Simple, docnames: '["${a}", "${c}", "${b}"]', action: Approve }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabKT Simple, where: "name in ('${a}', '${b}', '${c}')" }
+      - { table: tabError Log, columns: [method, reference_doctype, reference_name, owner] }
+  - name: bulk with 20 names is queued
+    request:
+      method: POST
+      path: /api/method/frappe.model.workflow.bulk_workflow_approval
+      headers: { Authorization: "${lim}", Cookie: "" }
+      form: { doctype: KT Simple, docnames: '["${c}","${c}","${c}","${c}","${c}","${c}","${c}","${c}","${c}","${c}","${c}","${c}","${c}","${c}","${c}","${c}","${c}","${c}","${c}","${c}"]', action: Review }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabKT Simple, where: "name = '${c}'", settle: 5000 }
+      - { table: tabComment, where: "reference_name = '${c}'", settle: 5000 }
+  - name: bulk with 501 names rejected
+    request:
+      method: POST
+      path: /api/method/frappe.model.workflow.bulk_workflow_approval
+      headers: { Authorization: "${lim}", Cookie: "" }
+      form: { doctype: KT Simple, docnames: "[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]", action: Review }
+    expect_same: [status, error_shape, body]
+  - name: bulk through GET rejected
+    request:
+      method: GET
+      path: /api/method/frappe.model.workflow.bulk_workflow_approval
+      query: { doctype: KT Simple, docnames: '["${b}"]', action: Approve }
+    expect_same: [status, error_shape, body]
+
+  - name: Workflow gets a tag
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.tag.tag.add_tag
+      form: { tag: alur, dt: Workflow, dn: KT Baru }
+    expect_same: [status, body]
+  - name: Workflow disukai
+    request:
+      method: POST
+      path: /api/method/frappe.desk.like.toggle_like
+      form: { doctype: Workflow, name: KT Baru, add: "Yes" }
+    expect_same: [status, body]
+  - name: state Approved removed from the Workflow
+    request:
+      method: PUT
+      path: /api/resource/Workflow/KT Baru
+      json:
+        states:
+          - { state: Pending, doc_status: "0", allow_edit: KT User }
+        transitions:
+          - { state: Pending, action: Review, next_state: Pending, allowed: KT User, allow_self_approval: 1 }
+          - { state: Pending, action: Review, next_state: Pending, allowed: All, allow_self_approval: 1 }
+    expect_same: [status, body]
+  - name: __workflow_docs with tag and like
+    request: { method: GET, path: /api/method/frappe.desk.form.load.getdoctype, query: { doctype: KT Simple } }
+    expect_same: [status, body]
+  - name: common actions of one document do not drop duplicate actions
+    request:
+      method: POST
+      path: /api/method/frappe.model.workflow.get_common_transition_actions
+      headers: { Authorization: "${lim}", Cookie: "" }
+      form: { doctype: KT Simple, docs: [{ name: "${c}", owner: user_sysmgr@example.com }] }
+    expect_same: [status, body]
+  - name: document in a state that no longer exists cannot be saved
+    request: { method: PUT, path: "/api/resource/KT Simple/${b}", json: { qty: 9 } }
+    expect_same: [status, error_shape, body]
+  - name: can_cancel_document true without a transition to a cancelled state
+    request: { method: GET, path: /api/method/frappe.model.workflow.can_cancel_document, query: { doctype: KT Simple } }
+    expect_same: [status, body]
+
+  - name: Workflow on KT Submittable without a state for submitted documents
+    request:
+      method: POST
+      path: /api/resource/Workflow
+      json:
+        workflow_name: KT Draf
+        document_type: KT Submittable
+        is_active: 1
+        workflow_state_field: workflow_state
+        states:
+          - { state: Pending, doc_status: "0", allow_edit: KT User }
+    expect_same: [status, body]
+  - name: get_transitions of a document with an empty state
+    request:
+      method: POST
+      path: /api/method/frappe.model.workflow.get_transitions
+      form: { doc: { doctype: KT Submittable, name: KTS-00004 } }
+    expect_same: [status, error_shape, body]
+  - name: common actions of a document with an empty state
+    request:
+      method: POST
+      path: /api/method/frappe.model.workflow.get_common_transition_actions
+      form: { doctype: KT Submittable, docs: [{ name: KTS-00004 }] }
+    expect_same: [status, body]

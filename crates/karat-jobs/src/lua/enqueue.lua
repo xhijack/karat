@@ -1,23 +1,25 @@
--- enqueue: port RQ 2.6.1 Queue._enqueue_job + Queue.push_job_id (rq/queue.py), dipanggil RedisJobQueue::push
--- (frappe/utils/background_jobs.py:enqueue langkah 12, q.enqueue_call). Tanpa cek dedup/ukuran antrean: keduanya
--- sudah diperiksa run_enqueue saat frappe.enqueue dipanggil (M5-D9 b).
+-- enqueue: port of RQ 2.6.1 Queue._enqueue_job + Queue.push_job_id (rq/queue.py), called by RedisJobQueue::push
+-- (frappe/utils/background_jobs.py:enqueue step 12, q.enqueue_call). No dedup or queue size check: run_enqueue already
+-- did both when frappe.enqueue was called (M5-D9 b).
 --
--- Hash job ditimpa seperti Job.create + Job.save (job_id sama tanpa deduplicate = hash ditimpa, V1), status
--- `queued`, lalu id didorong ke antrean (RPUSH; at_front: LPUSH). id yang sudah ada di antrean didorong lagi seperti
--- push_job_id RQ, jadi worker bisa menjalankannya dua kali (rq/queue.py:dequeue_any tidak memeriksa status job).
+-- The job hash is overwritten like Job.create + Job.save (same job_id without deduplicate = overwritten hash, V1), with
+-- status `queued`, then the id is pushed to the queue (RPUSH; at_front: LPUSH). An id that is already in the queue is
+-- pushed again like RQ's push_job_id, so a worker may run it twice (rq/queue.py:dequeue_any does not check the job
+-- status).
 --
--- Tulis pertama wajib perintah denyoom (HSET), supaya Redis yang penuh (`maxmemory`, `noeviction`) menolak skrip
--- sebelum ada efek (G2A-4, M5-D9 e "enqueue saat Redis OOM = galat"): skrip tanpa shebang dicek deny-oom secara malas
--- pada tulis pertama, dan PERSIST/HDEL bukan denyoom, sehingga urutan lama (PERSIST dulu) lolos OOM. Upstream RQ
--- menulis lewat HSET/RPUSH (pipeline) yang ditolak OOM. Urutan HSET, HDEL, PERSIST setara urutan lama: field yang
--- dihapus HDEL tidak ditulis HSET, dan HSET tidak menyentuh TTL.
+-- The first write must be a denyoom command (HSET), so that a full Redis (`maxmemory`, `noeviction`) rejects the script
+-- before it has any effect (G2A-4, M5-D9 e "enqueue while Redis is OOM = error"): a script without a shebang is checked
+-- for deny-oom lazily at its first write, and PERSIST/HDEL are not denyoom, so the old order (PERSIST first) got past
+-- OOM. Upstream RQ writes through HSET/RPUSH (a pipeline), which OOM rejects. The order HSET, HDEL, PERSIST is equivalent
+-- to the old one: a field deleted by HDEL is not written by HSET, and HSET does not touch the TTL.
 --
--- Field sched_* (penanda slot job terjadwal, G3D-1) dibuang: hanya skrip enqueue_scheduled yang memasangnya sesudah
--- push, jadi job yang sama yang di-enqueue biasa (execute_event, dedup frappe.enqueue) tidak menandai kunci slot.
+-- The sched_* fields (slot marker of a scheduled job, G3D-1) are dropped: only the enqueue_scheduled script sets them
+-- after the push, so the same job enqueued in the ordinary way (execute_event, dedup of frappe.enqueue) does not mark a
+-- slot key.
 --
--- ARGV: 1 prefix `<db>|karat:jobs:`, 2 id, 3 antrean, 4 at_front ('1'/'0'), 5 envelope JSON, 6 sekarang (ms epoch),
---       7 result_ttl (detik), 8 failure_ttl (detik), 9.. semua nama antrean (registri yang dibersihkan).
--- Hasil: panjang antrean sesudah push.
+-- ARGV: 1 prefix `<db>|karat:jobs:`, 2 id, 3 queue, 4 at_front ('1'/'0'), 5 envelope JSON, 6 now (ms epoch),
+--       7 result_ttl (seconds), 8 failure_ttl (seconds), 9.. all queue names (registries to clean).
+-- Result: queue length after the push.
 local p, id, q = ARGV[1], ARGV[2], ARGV[3]
 local jk = p .. 'job:' .. id
 redis.call('HSET', jk, 'envelope', ARGV[5], 'status', 'queued', 'queue', q, 'created_at', ARGV[6],

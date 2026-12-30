@@ -1,21 +1,20 @@
-# K-M5-63 d, K-M5-45 (b) (FR-DOC-7): Document Naming Rule menang atas `autoname` controller. Upstream
-# `model/naming.py:set_new_name` 141-197: nama dikosongkan, lalu `if not doc.name: set_naming_from_document_naming_rule(doc)`
-# (236-257, `DocumentNamingRule.apply`: kondisi `evaluate_filters`, counter `FOR UPDATE`, `parse_naming_series(prefix)`
-# + `%03d`), baru `if not doc.name: doc.run_method("autoname")`. Property Setter punya `autoname` controller
+# K-M5-63 d, K-M5-45 (b) (FR-DOC-7): a Document Naming Rule wins over the controller's `autoname`. Upstream
+# `model/naming.py:set_new_name` 141-197: the name is emptied, then
+# `if not doc.name: set_naming_from_document_naming_rule(doc)` (236-257, `DocumentNamingRule.apply`: conditions
+# `evaluate_filters`, counter `FOR UPDATE`, `parse_naming_series(prefix)`
+# + `%03d`), and only then `if not doc.name: doc.run_method("autoname")`. Property Setter has a controller `autoname`
 # (`custom/doctype/property_setter/property_setter.py:PropertySetter.autoname`: `{doc_type}-{field_name}-{property}`),
-# jadi Property Setter yang cocok kondisi aturan bernama dari aturan (`<prefix>001`), yang tidak cocok tetap dari
-# `autoname`. Kondisi memakai field `value` berisi `${uniq}`, jadi hanya cocok dengan dokumen skenario ini; prefix juga
-# memuat `${uniq}` karena self-check menjalankan kedua sisi atas DB OE yang sama (counter per aturan, bukan `tabSeries`).
-# Property Setter `description` dan `label` atas field `title` KT Simple: bukan properti kolom (tanpa DDL), dan properti
-# berbeda supaya `PropertySetter.validate` (`delete_property_setter` dokumen baru) tidak menghapus yang pertama.
+# so a Property Setter that matches the rule's condition is named by the rule (`<prefix>001`), one that does not match
+# still by `autoname`. The condition uses the field `value` holding `${uniq}`, so it matches only documents of this
+# scenario; the prefix also holds `${uniq}` because a self-check runs both sides on the same OE DB (a counter per rule,
+# not `tabSeries`). The Property Setters `description` and `label` on the field `title` of KT Simple: not column
+# properties (no DDL), and different properties so that `PropertySetter.validate` (`delete_property_setter` for a new
+# document) does not delete the first one.
 #
-# Karat: controller Document Naming Rule (`validate`, `on_update`, `on_trash`) masih `Unported`, jadi insert aturan lewat
-# HTTP dijawab D-4 S-DOC-12 (controller DocType bawaan di luar tabel kelompok inti, M6 `SPEC.md:412`) dan langkah
-# sesudahnya berbeda (tanpa aturan, Property Setter pertama bernama `autoname`). milestone M6 = "Dihapus di" S-DOC-12:
-# langkah D-4 Karat dilaporkan, tidak menggerbangi (pola `write/user/change_password_outgoing`). Nilai skenario di M5:
-# self-check OE membuktikan urutan upstream; sisi Karat (aturan di-commit langsung ke DB) dibuktikan uji DB
-# `karat-doc --test g3fixu_autoname_db` (G3-fix-u `2607e3a`).
-# reset: menulis Document Naming Rule (+ Condition, counter), Property Setter, dan meta KT Simple (cache).
+# Karat: the Document Naming Rule controller was ported in M6 S9 (`crates/karat-doc/src/naming/rule.rs`), so the rules
+# are written through HTTP on both sides. Companion DB tests: `karat-doc --test g3fixu_autoname_db` (naming order) and
+# `--test m6s09_dnr_ps_db` (controller and rule cache). reset: writes Document Naming Rule (+ Condition, counter),
+# Property Setter, and the meta of KT Simple (cache).
 name: write/naming/dnr_property_setter
 as: Administrator
 milestone: M6
@@ -27,7 +26,7 @@ headers:
 vars:
   t: "e2e-${uniq}-dnrps"
 steps:
-  - name: Administrator insert Document Naming Rule bersyarat untuk Property Setter
+  - name: Administrator insert conditional Document Naming Rule for Property Setter
     request:
       method: POST
       path: /api/method/frappe.client.insert
@@ -43,7 +42,7 @@ steps:
             - { field: value, condition: "=", value: "${t}-cocok" }
     expect_same: [status, headers.content-type, body]
 
-  - name: Property Setter yang cocok kondisi bernama dari aturan, bukan autoname
+  - name: Property Setter that matches the condition is named by the rule, not by autoname
     request:
       method: POST
       path: /api/method/frappe.client.insert
@@ -61,7 +60,7 @@ steps:
     db_check:
       - { table: tabDocument Naming Rule, where: "document_type = 'Property Setter'" }
 
-  - name: Property Setter yang tidak cocok kondisi tetap bernama dari autoname
+  - name: Property Setter that does not match the condition is still named by autoname
     request:
       method: POST
       path: /api/method/frappe.client.insert

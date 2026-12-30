@@ -1,10 +1,10 @@
-//! Kontrak penerbitan realtime M4 (M4-D1, M4-D10; FR-RT-3, FR-RT-4): argumen `frappe.publish_realtime` dan mode
-//! penerbitannya. Tipe di sini tanpa perilaku; penerbitnya adalah trait `karat_http::bridge::RealtimeSink`, yang
-//! implementasi nyatanya ditulis tahap S12 (resolusi room `realtime/__init__.py:publish_realtime` 30-90, dedup
-//! `_realtime_log`, `emit_via_redis` 106-122) dan didaftarkan `karat_realtime::register`; tanpa pendaftaran (uji)
-//! `DiscardSink` membuang.
+//! M4 realtime publishing contract (M4-D1, M4-D10; FR-RT-3, FR-RT-4): the arguments of `frappe.publish_realtime` and
+//! the publish mode. The types here have no behaviour; the publisher is the trait `karat_http::bridge::RealtimeSink`,
+//! whose real implementation is written in stage S12 (room resolution `realtime/__init__.py:publish_realtime` 30-90,
+//! dedup `_realtime_log`, `emit_via_redis` 106-122) and registered by `karat_realtime::register`; without that
+//! registration (tests) `DiscardSink` discards.
 //!
-//! Pemakaian (S9 `delete_bulk`, S10 Comment lampiran, S12 `notify_update`):
+//! Usage (S9 `delete_bulk`, S10 attachment Comment, S12 `notify_update`):
 //!
 //! ```ignore
 //! let msg = RealtimeMsg::new("progress", json!({"progress": [1, 5]})).user(&ctx.user);
@@ -13,29 +13,30 @@
 
 use serde_json::Value as Json;
 
-/// Argumen `frappe.publish_realtime(event, message, room, user, doctype, docname, task_id)` sebelum resolusi room
-/// (`realtime/__init__.py:publish_realtime` 30-90). `None` berarti argumen tidak diberikan (default upstream `None`);
-/// `after_commit` menjadi [`PublishMode`].
+/// Arguments of `frappe.publish_realtime(event, message, room, user, doctype, docname, task_id)` before room resolution
+/// (`realtime/__init__.py:publish_realtime` 30-90). `None` means that the argument was not given (upstream default
+/// `None`); `after_commit` becomes [`PublishMode`].
 ///
-/// Resolusi (milik implementasi `RealtimeSink`): `message` None menjadi `{}`; `event` None menjadi `task_progress`
-/// (bila `task_id`) atau `global`; `msgprint` tanpa `user` memakai session user; `list_update` dan `docinfo_update`
-/// menimpa `room`; room kosong jatuh ke `task_progress:<id>`, `user:<user>`, `doc:<doctype>/<docname>`, lalu `all`.
+/// Resolution (belongs to the `RealtimeSink` implementation): `message` None becomes `{}`; `event` None becomes
+/// `task_progress` (if there is a `task_id`) or `global`; `msgprint` without `user` uses the session user;
+/// `list_update` and `docinfo_update` override `room`; an empty room falls to `task_progress:<id>`, `user:<user>`,
+/// `doc:<doctype>/<docname>`, and then `all`.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct RealtimeMsg {
     /// `event`.
     pub event: Option<String>,
     /// `message` (dict JSON upstream).
     pub message: Option<Json>,
-    /// `room` eksplisit.
+    /// Explicit `room`.
     pub room: Option<String>,
     /// `user`: room `user:<user>`.
     pub user: Option<String>,
-    /// `doctype`: room `doc:<doctype>/<docname>` bila `docname` juga truthy; untuk `list_update` room
+    /// `doctype`: room `doc:<doctype>/<docname>` if `docname` is truthy too; for `list_update` the room
     /// `doctype:<doctype>`.
     pub doctype: Option<String>,
-    /// `docname` sebagai teks (`cstr(docname)`); nama autoincrement ditulis sebagai angka desimal.
+    /// `docname` as text (`cstr(docname)`); an autoincrement name is written as a decimal number.
     pub docname: Option<String>,
-    /// `task_id`: room `task_progress:<id>`, memaksa penerbitan langsung (`after_commit = False`).
+    /// `task_id`: room `task_progress:<id>`, forces publishing at once (`after_commit = False`).
     pub task_id: Option<String>,
 }
 
@@ -68,7 +69,7 @@ impl RealtimeMsg {
         self
     }
 
-    /// `doctype=...` saja (mis. `list_update` dengan `message["doctype"]`).
+    /// Only `doctype=...` (e.g. `list_update` with `message["doctype"]`).
     pub fn doctype(mut self, doctype: impl Into<String>) -> Self {
         self.doctype = Some(doctype.into());
         self
@@ -81,15 +82,15 @@ impl RealtimeMsg {
     }
 }
 
-/// Argumen `after_commit` `publish_realtime`.
+/// The `after_commit` argument of `publish_realtime`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum PublishMode {
-    /// `after_commit=False` (default upstream): `emit_via_redis` saat dipanggil, sebelum commit, dan tetap terkirim
-    /// walau transaksi nanti di-rollback (C10).
+    /// `after_commit=False` (upstream default): `emit_via_redis` when called, before the commit, and still sent
+    /// even if the transaction is rolled back later (C10).
     #[default]
     Now,
-    /// `after_commit=True`: diantre di `_realtime_log` transaksi (dedup `[event, message, room]`), diterbitkan saat
-    /// commit berikutnya (flush per commit, M4-D10, `Ctx::flush_after_commit`), dibuang saat rollback.
+    /// `after_commit=True`: queued in the transaction's `_realtime_log` (dedup `[event, message, room]`), published at
+    /// the next commit (flush per commit, M4-D10, `Ctx::flush_after_commit`), discarded on rollback.
     AfterCommit,
 }
 
@@ -99,7 +100,7 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn builder_mengisi_argumen() {
+    fn builder_fills_arguments() {
         let m = RealtimeMsg::new("progress", json!({"progress": [1, 5]})).user("u@example.com");
         assert_eq!(m.event.as_deref(), Some("progress"));
         assert_eq!(m.user.as_deref(), Some("u@example.com"));

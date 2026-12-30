@@ -1,8 +1,8 @@
-# Error reportview yang terlihat dari luar (docs/m1/reportview.md §3.6): validate_fields/validate_filters
-# (DataError 417, DoesNotExistError untuk filter bersarang, KeyError/AttributeError Python), parse_json
-# (JSONDecodeError), mesin query (ValueError `is`, KeyError operator, PermissionError order_by,
-# ValidationError fungsi SQL dan order_by, TypeError limit), kwarg asing DatabaseQuery.execute (TypeError),
-# dan method HTTP PATCH (403).
+# reportview errors visible from outside (docs/m1/reportview.md §3.6): validate_fields/validate_filters
+# (DataError 417, DoesNotExistError for nested filters, Python KeyError/AttributeError), parse_json
+# (JSONDecodeError), query engine (ValueError `is`, KeyError operator, PermissionError order_by,
+# ValidationError of SQL functions and order_by, TypeError limit), unknown kwargs of DatabaseQuery.execute (TypeError),
+# and the HTTP method PATCH (403).
 name: read/reportview_errors
 as: Administrator
 headers:
@@ -11,7 +11,7 @@ headers:
   X-Requested-With: XMLHttpRequest
   X-Frappe-Doctype: KT%20Simple
 steps:
-  - name: field tidak dikenal
+  - name: unknown field
     request:
       method: QUERY
       path: /api/method/frappe.desk.reportview.get
@@ -21,7 +21,7 @@ steps:
         fields: ['`tabKT Simple`.`name`', '`tabKT Simple`.`nope`']
     expect_same: [status, body, raw]
 
-  - name: field filter tiga elemen tidak dikenal
+  - name: unknown field in a three-element filter
     request:
       method: QUERY
       path: /api/method/frappe.desk.reportview.get
@@ -32,7 +32,7 @@ steps:
         filters: [[nope, "=", x]]
     expect_same: [status, body, raw]
 
-  - name: field filter empat elemen dan karakter tidak sah
+  - name: field in a four-element filter and invalid character
     request:
       method: QUERY
       path: /api/method/frappe.desk.reportview.get
@@ -43,7 +43,7 @@ steps:
         or_filters: { ti-tle: x }
     expect_same: [status, body, raw]
 
-  - name: filter bersarang ditolak validate_filters
+  - name: nested filter rejected by validate_filters
     request:
       method: QUERY
       path: /api/method/frappe.desk.reportview.get
@@ -54,7 +54,7 @@ steps:
         filters: [[title, "=", Alpha], or, [title, "=", Beta]]
     expect_same: [status, body, raw]
 
-  - name: dict di dalam list filter
+  - name: dict inside a filter list
     request:
       method: QUERY
       path: /api/method/frappe.desk.reportview.get
@@ -65,7 +65,7 @@ steps:
         filters: [{ status: Open }]
     expect_same: [status, body, raw]
 
-  - name: backtick tanpa tab di filter
+  - name: backtick without tab in a filter
     request:
       method: QUERY
       path: /api/method/frappe.desk.reportview.get
@@ -76,7 +76,7 @@ steps:
         filters: [['`tabKT Simple`.`ti tle`', "=", x]]
     expect_same: [status, body, raw]
 
-  - name: is dengan nilai salah
+  - name: is with a wrong value
     request:
       method: QUERY
       path: /api/method/frappe.desk.reportview.get
@@ -87,7 +87,7 @@ steps:
         filters: [[title, is, foo]]
     expect_same: [status, body, raw]
 
-  - name: operator tidak dikenal
+  - name: unknown operator
     request:
       method: QUERY
       path: /api/method/frappe.desk.reportview.get
@@ -98,7 +98,7 @@ steps:
         filters: [[KT Simple, title, Foo, x]]
     expect_same: [status, body, raw]
 
-  - name: value dict dengan tiga elemen
+  - name: dict value with three elements
     request:
       method: QUERY
       path: /api/method/frappe.desk.reportview.get
@@ -109,7 +109,7 @@ steps:
         filters: { title: ["=", x, y] }
     expect_same: [status, body, raw]
 
-  - name: order_by kolom tidak diizinkan
+  - name: order_by column not permitted
     request:
       method: QUERY
       path: /api/method/frappe.desk.reportview.get
@@ -120,7 +120,7 @@ steps:
         order_by: nope asc
     expect_same: [status, body, raw]
 
-  - name: order_by injeksi
+  - name: order_by injection
     request:
       method: QUERY
       path: /api/method/frappe.desk.reportview.get
@@ -131,7 +131,7 @@ steps:
         order_by: (select 1)
     expect_same: [status, body, raw]
 
-  - name: fungsi SQL sebagai field
+  - name: SQL function as a field
     request:
       method: QUERY
       path: /api/method/frappe.desk.reportview.get
@@ -141,7 +141,7 @@ steps:
         fields: [count(name)]
     expect_same: [status, body, raw]
 
-  - name: page_length negatif
+  - name: negative page_length
     request:
       method: QUERY
       path: /api/method/frappe.desk.reportview.get
@@ -152,7 +152,7 @@ steps:
         page_length: -1
     expect_same: [status, body, raw]
 
-  - name: fields bukan JSON
+  - name: fields is not JSON
     request:
       method: QUERY
       path: /api/method/frappe.desk.reportview.get
@@ -162,7 +162,7 @@ steps:
         fields: abc
     expect_same: [status, body, raw]
 
-  - name: kwarg asing docstatus
+  - name: foreign kwarg docstatus
     request:
       method: QUERY
       path: /api/method/frappe.desk.reportview.get
@@ -173,7 +173,7 @@ steps:
         docstatus: 0
     expect_same: [status, body, raw]
 
-  - name: get_list tidak membuang with_link_titles
+  - name: get_list does not drop with_link_titles
     request:
       method: GET
       path: /api/method/frappe.desk.reportview.get_list
@@ -183,7 +183,7 @@ steps:
         with_link_titles: "1"
     expect_same: [status, body, raw]
 
-  - name: DocType tidak ada
+  - name: DocType does not exist
     request:
       method: QUERY
       path: /api/method/frappe.desk.reportview.get
@@ -193,7 +193,7 @@ steps:
         fields: ['`tabKT Nope`.`name`']
     expect_same: [status, body, raw]
 
-  - name: PATCH ditolak
+  - name: PATCH rejected
     request:
       method: PATCH
       path: /api/method/frappe.desk.reportview.get_count

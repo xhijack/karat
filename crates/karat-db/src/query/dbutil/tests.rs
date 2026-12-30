@@ -1,5 +1,5 @@
-//! Uji unit utilitas `frappe.db` tanpa DB (bagian murni). Perilaku terhadap DB snapshot dibandingkan dengan oracle
-//! di `crates/karat-meta/tests/dbutil_db.rs` (fixture `tests/data/dbutil.oracle.json`).
+//! Unit tests of the `frappe.db` utilities without a DB (the pure part). The behaviour against the DB snapshot is
+//! compared with the oracle in `crates/karat-meta/tests/dbutil_db.rs` (fixture `tests/data/dbutil.oracle.json`).
 
 #![allow(clippy::unwrap_used)]
 
@@ -8,7 +8,7 @@ use super::*;
 use serde_json::json;
 
 #[test]
-fn ne_python_untuk_filter_single() {
+fn python_ne_for_single_filter() {
     assert!(!py_ne(Some(&Value::Int(1)), &json!(1)));
     assert!(!py_ne(Some(&Value::Int(1)), &json!(1.0)));
     assert!(!py_ne(Some(&Value::Int(1)), &json!(true)));
@@ -18,13 +18,13 @@ fn ne_python_untuk_filter_single() {
     assert!(!py_ne(Some(&Value::Null), &json!(null)));
     assert!(py_ne(None, &json!("")));
     assert!(!py_ne(Some(&Value::from("PT")), &json!("PT")));
-    // Tanggal hasil cast tidak sama dengan teks.
+    // A cast date does not equal text.
     let d = time::Date::from_calendar_date(2026, time::Month::January, 1).unwrap();
     assert!(py_ne(Some(&Value::Date(d)), &json!("2026-01-01")));
 }
 
 #[test]
-fn sbool_seperti_mysqlclient() {
+fn sbool_like_mysqlclient() {
     assert_eq!(sbool_value(&Value::from("True")), Value::Int(1));
     assert_eq!(sbool_value(&Value::from("0")), Value::Int(0));
     assert_eq!(sbool_value(&Value::from("x")), Value::from("x"));
@@ -32,7 +32,7 @@ fn sbool_seperti_mysqlclient() {
 }
 
 #[tokio::test]
-async fn update_dict_modified_di_akhir_atau_ditimpa() {
+async fn update_dict_modified_last_or_overwritten() {
     let mut env = TestEnv::new(Vec::new());
     let opts = SetOpts::default();
     let d = update_dict(&mut env, &[("title".into(), Value::from("x"))], &opts).unwrap();
@@ -40,7 +40,7 @@ async fn update_dict_modified_di_akhir_atau_ditimpa() {
     assert_eq!(keys, ["title", "modified", "modified_by"]);
     assert_eq!(d[1].1, Value::from("2026-12-07 00:00:00.000000"));
     assert_eq!(d[2].1, Value::from("Administrator"));
-    // `modified` yang diminta ditimpa di tempat.
+    // A requested `modified` is overwritten in place.
     let d = update_dict(
         &mut env,
         &[
@@ -75,7 +75,7 @@ async fn update_dict_modified_di_akhir_atau_ditimpa() {
 }
 
 #[test]
-fn kolom_set_dicek_sebelum_where() {
+fn set_columns_checked_before_where() {
     let cols = vec!["name".to_owned(), "title".to_owned()];
     assert!(check_set_columns(Some(&cols), &[("TITLE".into(), Value::Null)]).is_ok());
     let e = FrappeError::from(
@@ -85,12 +85,12 @@ fn kolom_set_dicek_sebelum_where() {
         e.exception_line(),
         "MySQLdb.OperationalError: (1054, \"Unknown column 'nope' in 'SET'\")"
     );
-    // Tabel tidak ada: dibiarkan sampai MariaDB (1146).
+    // Missing table: left to MariaDB (1146).
     assert!(check_set_columns(None, &[("nope".into(), Value::Null)]).is_ok());
 }
 
 #[tokio::test]
-async fn lenient_memberi_meta_kosong() {
+async fn lenient_gives_empty_meta() {
     let mut env = TestEnv::new(Vec::new());
     let mut l = Lenient { inner: &mut env };
     let m = l.meta("Singles").await.unwrap().unwrap();
@@ -100,10 +100,10 @@ async fn lenient_memberi_meta_kosong() {
 }
 
 #[tokio::test]
-async fn doctype_tidak_sah_dan_ignore() {
+async fn invalid_doctype_and_ignore() {
     let mut env = TestEnv::new(Vec::new());
     let mut log = Vec::new();
-    // `frappe.qb.DocType("KT.Simple")` -> "Invalid DocType" (ditelan `ignore`).
+    // `frappe.qb.DocType("KT.Simple")` -> "Invalid DocType" (swallowed by `ignore`).
     let opts = ValuesOpts {
         ignore: true,
         ..ValuesOpts::default()
@@ -130,7 +130,7 @@ async fn doctype_tidak_sah_dan_ignore() {
     .await
     .unwrap_err();
     assert_eq!(FrappeError::from(e).message, "Invalid DocType: KT.Simple");
-    // Filter list kosong setelah `None` dibuang -> `{}` tanpa query; `get_value` -> None.
+    // List filters that are empty after `None` is dropped -> `{}` without a query; `get_value` -> None.
     let v = get_values(
         &mut env,
         "KT Simple",
@@ -156,7 +156,7 @@ async fn doctype_tidak_sah_dan_ignore() {
 }
 
 #[tokio::test]
-async fn exists_dt_sama_dn_dan_dict_tanpa_doctype() {
+async fn exists_dt_equals_dn_and_dict_without_doctype() {
     let mut env = TestEnv::new(Vec::new());
     let mut log = Vec::new();
     let v = exists(
@@ -180,7 +180,7 @@ async fn exists_dt_sama_dn_dan_dict_tanpa_doctype() {
 }
 
 #[tokio::test]
-async fn value_cache_dibersihkan_commit() {
+async fn value_cache_cleared_by_commit() {
     let mut env = TestEnv::new(Vec::new());
     env.tx()
         .value_cache_mut()

@@ -1,7 +1,7 @@
-# Query search_link form User Permission dan Role (M5 S15, FR-DESK-9, S-DESK-02 dipecah; docs/m5/users.md 2.6 dan
-# bagian 3): user_permission.py:get_applicable_for_doctype_list (kunci get_linked_doctypes(doctype, True) + child,
-# sort, irisan [start:page_len] J13: halaman kedua kosong, duplikat child dipertahankan) dan role.py:role_query
-# (get_all Role like txt, is_custom 0, bukan All). Karat dulu 501 (S-DESK-02). Baca saja.
+# search_link queries of the User Permission and Role forms (M5 S15, FR-DESK-9, S-DESK-02 split; docs/m5/users.md 2.6
+# and section 3): user_permission.py:get_applicable_for_doctype_list (keys of get_linked_doctypes(doctype, True) +
+# children, sort, slice [start:page_len] J13: the second page is empty, child duplicates are kept) and
+# role.py:role_query (get_all Role like txt, is_custom 0, not All). Karat used to answer 501 (S-DESK-02). Read only.
 name: read/user_permission/search_applicable_for
 as: Administrator
 milestone: M5
@@ -10,7 +10,7 @@ headers:
   X-Frappe-CMD: ""
   X-Requested-With: XMLHttpRequest
 steps:
-  - name: applicable_for KT Simple txt kosong page 10
+  - name: applicable_for KT Simple empty txt page 10
     request:
       method: GET
       path: /api/method/frappe.desk.search.search_link
@@ -34,7 +34,7 @@ steps:
         filters: '{"doctype":"KT Simple"}'
     expect_same: [status, body]
 
-  - name: applicable_for KT Simple start 5 (J13 irisan [start:page_len])
+  - name: applicable_for KT Simple start 5 (J13 slice [start:page_len])
     request:
       method: POST
       path: /api/method/frappe.desk.search.search_widget
@@ -48,7 +48,7 @@ steps:
         page_length: 8
     expect_same: [status, body]
 
-  - name: applicable_for halaman kedua kosong
+  - name: applicable_for second page empty
     request:
       method: POST
       path: /api/method/frappe.desk.search.search_widget
@@ -74,7 +74,7 @@ steps:
         page_length: 20
     expect_same: [status, body]
 
-  - name: applicable_for tanpa filters.doctype (FrappeTypeError get_linked_doctypes)
+  - name: applicable_for without filters.doctype (FrappeTypeError get_linked_doctypes)
     request:
       method: POST
       path: /api/method/frappe.desk.search.search_widget
@@ -98,7 +98,7 @@ steps:
         filters: '{"doctype": 5}'
     expect_same: [status, body]
 
-  - name: role_query txt kosong
+  - name: role_query empty txt
     request:
       method: GET
       path: /api/method/frappe.desk.search.search_link
@@ -112,7 +112,7 @@ steps:
       query: { txt: kt, doctype: Role, query: frappe.core.doctype.role.role.role_query }
     expect_same: [status, body]
 
-  - name: role_query sebagai user_limited
+  - name: role_query as user_limited
     request:
       method: GET
       path: /api/method/frappe.desk.search.search_link

@@ -1,23 +1,24 @@
-//! Port `frappe/utils/data.py`: `flt`, `cint`, `rounded` (`_bankers_rounding`, `_bankers_rounding_legacy`,
-//! `_round_away_from_zero`), plus `round()` dan `float()` Python yang dipakai di dalamnya.
+//! Port of `frappe/utils/data.py`: `flt`, `cint`, `rounded` (`_bankers_rounding`, `_bankers_rounding_legacy`,
+//! `_round_away_from_zero`), plus Python's `round()`, `float()`, and `sum()`.
 
 use crate::pyval;
 use karat_core::{ExcType, FrappeError, FrappeResult, Value};
 use serde_json::Value as Json;
+use std::cmp::Ordering;
 
-/// Metode pembulatan System Settings `rounding_method` (`utils/data.py:rounded`).
+/// The System Settings rounding method `rounding_method` (`utils/data.py:rounded`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RoundingMethod {
     /// `"Banker's Rounding"`.
     Bankers,
-    /// `"Banker's Rounding (legacy)"` (default bila setelan kosong).
+    /// `"Banker's Rounding (legacy)"` (the default when the setting is empty).
     BankersLegacy,
     /// `"Commercial Rounding"`.
     Commercial,
 }
 
 impl RoundingMethod {
-    /// `rounding_method or get_system_settings("rounding_method") or "Banker's Rounding (legacy)"`. Nilai lain:
+    /// `rounding_method or get_system_settings("rounding_method") or "Banker's Rounding (legacy)"`. Any other value:
     /// `frappe.throw(_("Unknown Rounding Method: {}"), exc=InvalidRoundingMethod)`.
     pub fn from_setting(s: Option<&str>) -> FrappeResult<Self> {
         match s.filter(|s| !s.is_empty()) {
@@ -34,7 +35,7 @@ impl RoundingMethod {
 
 pub use karat_core::pystr::{py_float_str, py_int_str};
 
-/// `flt(s)` tanpa presisi: `None` -> 0.0, koma dibuang dari string, `float(s)`, gagal -> 0.0.
+/// `flt(s)` without precision: `None` -> 0.0, commas are dropped from a string, `float(s)`, failure -> 0.0.
 pub fn flt(v: &Value) -> f64 {
     match v {
         Value::Null => 0.0,
@@ -50,15 +51,35 @@ pub fn flt(v: &Value) -> f64 {
     }
 }
 
-/// `flt(s, precision, rounding_method)`. `rounded` yang gagal (`math.floor` pada nilai tak hingga/NaN di
-/// `_bankers_rounding` dan `_bankers_rounding_legacy`: `OverflowError`/`ValueError`) ditelan `flt` menjadi 0.0.
+/// Python `sum(...)` over `float` (since CPython 3.12, `Python/bltinmodule.c`): Neumaier compensated summation, so
+/// 0.1 + 0.2 + 0.3 = 0.6. An empty series gives 0.0, not -0.0 like `Iterator::sum`.
+pub fn sum(values: impl IntoIterator<Item = f64>) -> f64 {
+    // `hi` is the running sum, `lo` the low digits lost from `hi` in each addition.
+    let (mut hi, mut lo) = (0.0_f64, 0.0_f64);
+    for x in values {
+        let t = hi + x;
+        lo += if hi.abs() >= x.abs() {
+            (hi - t) + x
+        } else {
+            (x - t) + hi
+        };
+        hi = t;
+    }
+    // `lo` becomes NaN as soon as there is an infinite value; without this guard the sum would become NaN too.
+    if lo.is_finite() { hi + lo } else { hi }
+}
+
+/// `flt(s, precision, rounding_method)`. A failing `rounded` (`math.floor` on an infinite/NaN value in
+/// `_bankers_rounding` and `_bankers_rounding_legacy`: `OverflowError`/`ValueError`) is swallowed by `flt` and gives
+/// 0.0.
 pub fn flt_prec(v: &Value, precision: i64, method: RoundingMethod) -> f64 {
     rounded_checked(flt(v), precision, method).unwrap_or(0.0)
 }
 
-/// `cint(s)`: `int(s)`, lalu `int(float(s))`, gagal -> 0. Hasil di luar i64 jenuh ke `i64::MIN`/`i64::MAX` (tanda dan
-/// "bukan nol" sama dengan `int` Python tak terbatas), termasuk teks bilangan bulat sah 310..4.300 digit yang dulu 0
-/// ([`karat_core::pystr::cint_str`], K-M5-63 c). Pemakai yang nilai tepatnya terlihat memakai [`cint_checked`].
+/// `cint(s)`: `int(s)`, then `int(float(s))`, failure -> 0. A result outside i64 saturates to `i64::MIN`/`i64::MAX`
+/// (the sign and "not zero" are the same as for Python's unbounded `int`), including valid integer text of 310..4,300
+/// digits, which used to be 0 ([`karat_core::pystr::cint_str`], K-M5-63 c). Callers whose exact value is visible use
+/// [`cint_checked`].
 pub fn cint(v: &Value) -> i64 {
     match v {
         Value::Null => 0,
@@ -74,21 +95,22 @@ pub fn cint(v: &Value) -> i64 {
     }
 }
 
-/// `int(float)`: dipotong ke nol; `inf`/`nan` gagal (OverflowError/ValueError) -> default 0.
+/// `int(float)`: truncated towards zero; `inf`/`nan` fail (OverflowError/ValueError) -> default 0.
 fn float_to_int(f: f64) -> i64 {
     if f.is_finite() { f.trunc() as i64 } else { 0 }
 }
 
-/// `int(f)` untuk float hingga berada di luar i64.
+/// `int(f)` for a finite float is outside i64.
 fn float_beyond_i64(f: f64) -> bool {
     f.is_finite()
         && !(-9_223_372_036_854_775_808.0..9_223_372_036_854_775_808.0).contains(&f.trunc())
 }
 
-/// `cint(v)` untuk pemakai yang nilai tepatnya terlihat dari luar (mis. `utils/data.py:cast_fieldtype` Int/Check, yang
-/// mengembalikan `int` Python apa adanya). Hasil di luar i64 (teks bilangan bulat sah sampai 4.300 digit, float hingga
-/// sebesar 2^63 atau lebih, int JSON di atas `i64::MAX`) tidak bisa diwakili: D-4 S-DOC-20 (K-M5-63 c), bukan nilai
-/// jenuh [`cint`]. Teks lebih dari 4.300 digit bukan `int` Python dan tetap mengikuti [`cint`] (G3A-1).
+/// `cint(v)` for callers whose exact value is visible from outside (e.g. `utils/data.py:cast_fieldtype` Int/Check,
+/// which returns the Python `int` as is). A result outside i64 (valid integer text of up to 4,300 digits, a finite
+/// float of 2^63 or more, a JSON int above `i64::MAX`) cannot be represented: D-4 S-DOC-20 (K-M5-63 c), not the
+/// saturated value of [`cint`]. Text of more than 4,300 digits is not a Python `int` and still follows [`cint`]
+/// (G3A-1).
 pub fn cint_checked(v: &Value) -> FrappeResult<i64> {
     let beyond = match v {
         Value::Float(f) => float_beyond_i64(*f),
@@ -103,36 +125,51 @@ pub fn cint_checked(v: &Value) -> FrappeResult<i64> {
         _ => false,
     };
     if beyond {
-        // STUB S-DOC-20: `cint(v)` di luar i64 di jalur yang memakai nilai tepatnya (int Python tak terbatas).
+        // STUB S-DOC-20: `cint(v)` outside i64 on a path that uses its exact value (unbounded Python int).
         return Err(FrappeError::not_implemented(
-            "nilai cint di luar i64 (int Python tak terbatas)",
+            "cint value outside i64 (unbounded Python int)",
         ));
     }
     Ok(cint(v))
 }
 
-/// `round(x, ndigits)` Python untuk float: dibulatkan benar dari nilai biner eksak, seri eksak ke genap.
+/// Python `round(x, ndigits)` for float (`floatobject.c:double_round`): correctly rounded from the exact binary value,
+/// exact ties to even. What is an `OverflowError` in Python becomes infinity.
 pub fn py_round(x: f64, ndigits: i64) -> f64 {
     if !x.is_finite() || x == 0.0 {
         return x;
     }
     if ndigits < 0 {
-        let p = 10f64.powf(-(ndigits as f64));
-        return (x / p).round_ties_even() * p;
+        let whole = format!("{:.0}", x.abs().trunc());
+        let dropped = usize::try_from(ndigits.unsigned_abs()).unwrap_or(usize::MAX);
+        return match whole.len().cmp(&dropped) {
+            Ordering::Greater => {
+                let kept = whole.len() - dropped - 1;
+                format!("{x:.kept$e}").parse().unwrap_or(x)
+            }
+            // All its digits are dropped: 0, or 10^dropped when it is more than half of that.
+            Ordering::Equal => {
+                let half = format!("{:0<dropped$}", 5);
+                let is_up = whole > half || (whole == half && x.fract() != 0.0);
+                let unit = format!("{}e{dropped}", u8::from(is_up));
+                unit.parse().map_or(x, |unit: f64| unit.copysign(x))
+            }
+            Ordering::Less => 0.0_f64.copysign(x),
+        };
     }
-    // Di atas ~17 digit signifikan pembulatan tidak mengubah apa pun (CPython: return x).
+    // Above ~17 significant digits rounding changes nothing (CPython: return x).
     let Ok(n) = usize::try_from(ndigits.min(340)) else {
         return x;
     };
     format!("{x:.n$}").parse().unwrap_or(x)
 }
 
-/// `round(x)` Python tanpa ndigits: ke integer terdekat, seri ke genap.
+/// Python `round(x)` without ndigits: to the nearest integer, ties to even.
 pub fn py_round0(x: f64) -> f64 {
     x.round_ties_even()
 }
 
-/// `math.ulp(x)` untuk x >= 0.
+/// `math.ulp(x)` for x >= 0.
 fn ulp(x: f64) -> f64 {
     let x = x.abs();
     if !x.is_finite() {
@@ -144,16 +181,16 @@ fn ulp(x: f64) -> f64 {
     x.next_up() - x
 }
 
-/// `rounded(num, precision, rounding_method)` untuk nilai yang tidak membuat upstream melempar exception (lihat
-/// [`rounded_checked`]); selain itu nilai masukan dikembalikan apa adanya.
+/// `rounded(num, precision, rounding_method)` for values that do not make upstream raise an exception (see
+/// [`rounded_checked`]); otherwise the input value is returned as is.
 pub fn rounded(num: f64, precision: i64, method: RoundingMethod) -> f64 {
     rounded_checked(num, precision, method).unwrap_or(num)
 }
 
-/// `rounded(num, precision, rounding_method)`. None bila upstream melempar: `_bankers_rounding` dan
-/// `_bankers_rounding_legacy` memanggil `math.floor` pada nilai yang sudah dikali `10**precision` dan
-/// dibulatkan; nilai tak hingga (`OverflowError`) atau NaN (`ValueError`) gagal di sana. `_round_away_from_zero`
-/// tidak memanggil `math.floor` untuk nilai tak hingga, jadi `inf`/`nan` dikembalikan.
+/// `rounded(num, precision, rounding_method)`. None when upstream raises: `_bankers_rounding` and
+/// `_bankers_rounding_legacy` call `math.floor` on the value after multiplying it by `10**precision` and
+/// rounding it; an infinite value (`OverflowError`) or NaN (`ValueError`) fails there. `_round_away_from_zero`
+/// does not call `math.floor` for an infinite value, so `inf`/`nan` are returned.
 pub fn rounded_checked(num: f64, precision: i64, method: RoundingMethod) -> Option<f64> {
     match method {
         RoundingMethod::Bankers => bankers_rounding(num, precision),
@@ -162,12 +199,12 @@ pub fn rounded_checked(num: f64, precision: i64, method: RoundingMethod) -> Opti
     }
 }
 
-/// `10**precision` Python: int untuk precision >= 0, float untuk negatif.
+/// Python `10**precision`: int for precision >= 0, float for a negative one.
 fn multiplier(precision: i64) -> f64 {
     10f64.powf(precision as f64)
 }
 
-/// `_bankers_rounding(num, precision)`; None = `math.floor` gagal (nilai tak hingga atau NaN).
+/// `_bankers_rounding(num, precision)`; None = `math.floor` failed (infinite value or NaN).
 fn bankers_rounding(num: f64, precision: i64) -> Option<f64> {
     if num == 0.0 {
         return Some(0.0);
@@ -196,8 +233,8 @@ fn bankers_rounding(num: f64, precision: i64) -> Option<f64> {
     Some(sign * n / m)
 }
 
-/// `_bankers_rounding_legacy(num, precision)`; None = `math.floor` gagal (nilai tak hingga atau NaN). Dengan
-/// presisi 0 upstream mengembalikan `int`; di sini tetap f64 bernilai bulat.
+/// `_bankers_rounding_legacy(num, precision)`; None = `math.floor` failed (infinite value or NaN). With
+/// precision 0 upstream returns an `int`; here it stays an f64 with a whole value.
 fn bankers_rounding_legacy(num: f64, precision: i64) -> Option<f64> {
     let m = multiplier(precision);
     let mut n = py_round(if precision != 0 { num * m } else { num }, 8);
@@ -233,8 +270,8 @@ fn round_away_from_zero(num: f64, precision: i64) -> f64 {
     py_round(num + epsilon.copysign(num), precision)
 }
 
-/// `float(Decimal(num).quantize(Decimal(1).scaleb(-precision), ROUND_HALF_UP))`: ekspansi desimal eksak nilai
-/// biner, dibulatkan setengah menjauhi nol.
+/// `float(Decimal(num).quantize(Decimal(1).scaleb(-precision), ROUND_HALF_UP))`: the exact decimal expansion of the
+/// binary value, rounded half away from zero.
 fn decimal_round_half_up(num: f64, precision: i64) -> f64 {
     if precision < 0 {
         let p = 10f64.powf(-(precision as f64));
@@ -244,8 +281,8 @@ fn decimal_round_half_up(num: f64, precision: i64) -> f64 {
     let Ok(p) = usize::try_from(precision) else {
         return num;
     };
-    // Nilai yang masuk cabang ini punya ulp >= 10^-p / 4, jadi digit pecahan biner-nya <= 3.33p + 2: format dengan
-    // 4p + 8 digit sudah eksak.
+    // Values that enter this branch have ulp >= 10^-p / 4, so they have <= 3.33p + 2 binary fraction digits: a format
+    // with 4p + 8 digits is already exact.
     let exact_digits = p.saturating_mul(4).saturating_add(8).min(1100);
     let s = format!("{:.exact_digits$}", num.abs());
     let (int_part, frac) = s.split_once('.').unwrap_or((s.as_str(), ""));
@@ -287,7 +324,7 @@ impl AddHalfFloor for f64 {
     }
 }
 
-/// `isinstance(v, int)` (termasuk bool), dipakai `get_valid_dict` untuk Int.
+/// `isinstance(v, int)` (including bool), used by `get_valid_dict` for Int.
 pub fn is_py_int(v: &Value) -> bool {
     matches!(v, Value::Int(_)) || pyval::as_bool(v).is_some()
 }
@@ -302,7 +339,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn flt_seperti_docstring() {
+    fn flt_like_docstring() {
         let m = RoundingMethod::BankersLegacy;
         assert_eq!(flt_prec(&Value::from("43.5"), 0, m), 44.0);
         assert_eq!(flt_prec(&Value::from("42.5"), 0, m), 42.0);
@@ -316,8 +353,64 @@ mod tests {
         assert!(flt(&Value::from("nan")).is_nan());
     }
 
+    /// CPython golden values (`tests/data/round_gen.py`), including the nearest neighbours of ties and the sign of
+    /// zero.
     #[test]
-    fn cint_seperti_docstring() {
+    fn negative_round_like_cpython() {
+        type Case = (String, i64, Option<String>);
+        let cases = include_str!("../tests/data/round.oracle.json");
+        let cases: Vec<Case> = serde_json::from_str(cases).unwrap();
+        assert_eq!(cases.len(), 590);
+        let mut wrong = Vec::new();
+        for (x, n, expected) in cases {
+            let expected = expected.map_or(f64::INFINITY, |s| s.parse().unwrap());
+            let got = py_round(x.parse().unwrap(), -n);
+            if got.to_bits() != expected.to_bits() {
+                wrong.push(format!("round({x}, -{n}) = {got:?}, CPython {expected:?}"));
+            }
+        }
+        assert!(wrong.is_empty(), "{}: {wrong:#?}", wrong.len());
+    }
+
+    /// Values from Python 3.14.8 `sum(x for x in series)` in OE.
+    #[test]
+    fn sum_like_cpython() {
+        let (inf, nan) = (f64::INFINITY, f64::NAN);
+        let cases: [(&[f64], f64); 21] = [
+            (&[], 0.0),
+            (&[0.1, 0.2, 0.3], 0.6),
+            (&[0.1; 10], 1.0),
+            (&[0.25, 0.3, 0.005], 0.5549999999999999),
+            (&[2.5, 1.7, 8.1, 0.3], 12.6),
+            (&[-0.1, -0.2, -0.3], -0.6),
+            (&[1.1, 2.2, -3.3], 4.440892098500626e-16),
+            (&[1e16, 1.0, -1e16], 1.0),
+            (&[1.0, 1e100, 1.0, -1e100], 2.0),
+            (&[5e-324, 1.0, -1.0], 5e-324),
+            (&[-0.0], 0.0),
+            (&[-0.0, -0.0], 0.0),
+            (&[1e308, 1e308], inf),
+            (&[1e308, 1e308, -1e308], inf),
+            (&[inf], inf),
+            (&[inf, 1.0], inf),
+            (&[1.0, inf, 2.0], inf),
+            (&[-inf, 1.0], -inf),
+            (&[inf, -inf], nan),
+            (&[1.0, nan], nan),
+            (&[nan, inf], nan),
+        ];
+        for (values, want) in cases {
+            let got = sum(values.iter().copied());
+            // `to_bits`: 0.0 and -0.0 are distinguished; any NaN counts as equal.
+            assert!(
+                got.to_bits() == want.to_bits() || (got.is_nan() && want.is_nan()),
+                "{values:?}: {got:?}, Python {want:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn cint_like_docstring() {
         assert_eq!(cint(&Value::from("100")), 100);
         assert_eq!(cint(&Value::from("a")), 0);
         assert_eq!(cint(&Value::Null), 0);
@@ -330,10 +423,10 @@ mod tests {
         assert_eq!(cint(&Value::Json(serde_json::json!(true))), 1);
     }
 
-    /// K-M5-63 c: `cint('1'*400)` Python adalah int besar bukan nol. [`cint`] jenuh (field Check menjadi 1 seperti
-    /// oracle), [`cint_checked`] menjawab D-4 S-DOC-20; teks lebih dari 4.300 digit tetap 0 (G3A-1).
+    /// K-M5-63 c: Python `cint('1'*400)` is a large non-zero int. [`cint`] saturates (a Check field becomes 1 like the
+    /// oracle), [`cint_checked`] answers D-4 S-DOC-20; text of more than 4,300 digits stays 0 (G3A-1).
     #[test]
-    fn cint_teks_int_besar() {
+    fn cint_large_int_text() {
         let ones = |n: usize| "1".repeat(n);
         assert_eq!(cint(&Value::from(ones(400))), i64::MAX);
         assert_eq!(cint(&Value::from(format!("-{}", ones(400)))), i64::MIN);
@@ -367,11 +460,11 @@ mod tests {
         }
     }
 
-    /// DOC-1: `flt("inf", 2)` = 0.0 untuk Banker's dan legacy (`math.floor(inf)` -> `OverflowError` ditelan
-    /// `flt`), tetapi `inf` untuk Commercial (`round(inf + inf)`). Juga nilai hingga yang meluap saat dikali
+    /// DOC-1: `flt("inf", 2)` = 0.0 for Banker's and legacy (`math.floor(inf)` -> `OverflowError` swallowed by
+    /// `flt`), but `inf` for Commercial (`round(inf + inf)`). Also a finite value that overflows when multiplied by
     /// `10**precision`.
     #[test]
-    fn flt_presisi_nilai_tak_hingga() {
+    fn flt_precision_of_infinite_values() {
         for m in [RoundingMethod::Bankers, RoundingMethod::BankersLegacy] {
             for s in ["inf", "-inf", "nan", "Infinity"] {
                 assert_eq!(flt_prec(&Value::from(s), 2, m), 0.0, "{s} {m:?}");
@@ -396,9 +489,9 @@ mod tests {
         assert_eq!(py_round0(3.5), 4.0);
     }
 
-    /// Kasus dari `frappe/tests/test_utils.py:TestMathUtils` (rounding).
+    /// Cases from `frappe/tests/test_utils.py:TestMathUtils` (rounding).
     #[test]
-    fn bankers_rounding_seperti_upstream() {
+    fn bankers_rounding_like_upstream() {
         let b = RoundingMethod::Bankers;
         assert_eq!(rounded(0.5, 0, b), 0.0);
         assert_eq!(rounded(1.5, 0, b), 2.0);
@@ -413,7 +506,7 @@ mod tests {
     }
 
     #[test]
-    fn bankers_legacy_dan_komersial() {
+    fn bankers_legacy_and_commercial() {
         let l = RoundingMethod::BankersLegacy;
         assert_eq!(rounded(0.5, 0, l), 0.0);
         assert_eq!(rounded(1.5, 0, l), 2.0);
@@ -425,13 +518,13 @@ mod tests {
         assert_eq!(rounded(1.245, 2, c), 1.25);
         assert_eq!(rounded(2.675, 2, c), 2.68);
         assert_eq!(rounded(1e16 + 2.0, 2, c), 1e16 + 2.0);
-        // Cabang Decimal ROUND_HALF_UP (ulp >= langkah/4): 2**51 + 0.5 -> 2**51 + 1.
+        // Decimal ROUND_HALF_UP branch (ulp >= step/4): 2**51 + 0.5 -> 2**51 + 1.
         assert_eq!(rounded(2251799813685248.5, 0, c), 2251799813685249.0);
         assert_eq!(rounded(-2251799813685248.5, 0, c), -2251799813685249.0);
     }
 
     #[test]
-    fn metode_dari_setelan() {
+    fn method_from_settings() {
         assert_eq!(
             RoundingMethod::from_setting(Some("Banker's Rounding")).ok(),
             Some(RoundingMethod::Bankers)

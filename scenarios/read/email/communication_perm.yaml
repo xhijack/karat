@@ -1,0 +1,38 @@
+# FR-JOB-4, S-PERM-01 (M6 S12): the read permission of a Communication follows the document it refers to
+# (`core/doctype/communication/communication.py:has_permission`). A rejection caused by the reference is tested in
+# `karat-perm/tests/m6s12_communication_db.rs`: the fixture has no Communication whose reference is closed to its
+# reader.
+name: read/email/communication_perm
+milestone: M6
+headers:
+  Accept: application/json
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: System Manager opens the Communication
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      query: { doctype: Communication, name: kt5-comm-1 }
+      headers: { Authorization: "token ktsysmgrkey0001:ktsysmgrsec0001" }
+    expect_same: [status, body.docs, body.docinfo.permissions]
+
+  - name: through REST
+    request:
+      method: GET
+      path: /api/resource/Communication/kt5-comm-2
+      headers: { Authorization: "token ktsysmgrkey0001:ktsysmgrsec0001" }
+    expect_same: [status, body]
+
+  - name: Desk User who is not its owner
+    request:
+      method: GET
+      path: /api/resource/Communication/kt5-comm-1
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "" }
+    expect_same: [status, body]
+
+  - name: guest
+    request:
+      method: GET
+      path: /api/resource/Communication/kt5-comm-1
+      headers: { Cookie: "" }
+    expect_same: [status, body]

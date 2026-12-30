@@ -1,0 +1,57 @@
+# Navbar Settings through the document door (M6 S10, FR-CLI-3, S-DOC-12;
+# `frappe/core/doctype/navbar_settings/navbar_settings.py`: class without hooks, `track_changes` 1, only System
+# Manager). The same save path is used by `sync_standard_items` in `karat migrate`, which writes the help menu from the
+# hook `standard_help_items`. reset: a Single of the whole site.
+name: write/migrate/navbar_settings
+as: Administrator
+milestone: M6
+isolation: reset
+headers:
+  Accept: application/json
+steps:
+  - name: replace the help menu (hidden standard item, item owned by the site, separator)
+    request:
+      method: PUT
+      path: /api/resource/Navbar Settings/Navbar Settings
+      headers: { Origin: "${origin}" }
+      json:
+        help_dropdown:
+          - { item_label: About, item_type: Action, action: "frappe.ui.toolbar.show_about()", is_standard: 1, hidden: 1 }
+          - { item_label: "", item_type: Separator }
+          - { item_label: Milik site, item_type: Route, route: /desk/kt-simple }
+        dismissible_announcement_widget: "1"
+    expect_same: [status, body]
+    db_check:
+      - { table: tabNavbar Item, where: "parent = 'Navbar Settings'" }
+      - { table: tabSingles, where: "doctype = 'Navbar Settings'" }
+      - { table: tabVersion, where: "ref_doctype = 'Navbar Settings'" }
+
+  - name: System Manager may, an empty user menu stays empty
+    request:
+      method: PUT
+      path: /api/resource/Navbar Settings/Navbar Settings
+      headers: { Cookie: "", Authorization: "token ktsysmgrkey0001:ktsysmgrsec0001" }
+      json: { announcement_widget: "<p>Uji <b>pengumuman</b></p>", settings_dropdown: [] }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabNavbar Item, where: "parent = 'Navbar Settings'" }
+      - { table: tabSingles, where: "doctype = 'Navbar Settings'" }
+
+  - name: item type outside the options rejected
+    request:
+      method: PUT
+      path: /api/resource/Navbar Settings/Navbar Settings
+      headers: { Origin: "${origin}" }
+      json: { help_dropdown: [{ item_label: x, item_type: Lain }] }
+    expect_same: [status, body.exc_type, body._server_messages]
+
+  - name: KT User may not
+    request:
+      method: PUT
+      path: /api/resource/Navbar Settings/Navbar Settings
+      headers: { Cookie: "", Authorization: "token ktlimitedkey001:ktlimitedsec001" }
+      json: { dismissible_announcement_widget: 0 }
+    expect_same: [status, body.exc_type, body._server_messages]
+    db_check:
+      - { table: tabNavbar Item, where: "parent = 'Navbar Settings'" }
+      - { table: tabSingles, where: "doctype = 'Navbar Settings'" }

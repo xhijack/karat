@@ -1,0 +1,64 @@
+# M6 harness (stage S3, V8): partner of `m6_table_born` (path order: it runs after it, also in the next round of
+# `--repeat`). The reset DROPs the tables and sequences of DocTypes that are not in pristine (`dbdiff::plan_reset`
+# action `Drop`). Without the DROP the old table is reused, because even the upstream delete of a DocType does not DROP
+# the table (doctype.md J3): the column `qty` and the old rows show up, and the sequence continues its numbers. That is
+# why the DocType is created again with the same name. A `capture` with a regex = an absolute assertion on every side
+# (being the same on both sides is not enough to prove the DROP).
+name: write/harness/m6_table_born_after
+as: Administrator
+milestone: M6
+isolation: reset
+ddl: true
+db_diff: auto
+vars: { t: "e2e-${uniq}-lahir-lagi" }
+steps:
+  - name: no DocType left over
+    request:
+      method: GET
+      path: /api/resource/DocType
+      query: { filters: '[["name","like","KT6 Harness%"]]' }
+    expect_same: [status, body]
+    capture: { sisa: { path: body.data, regex: '^\[\]$' } }
+
+  - name: DocType with the same name is created again with other columns
+    request:
+      method: POST
+      path: /api/resource/DocType
+      json:
+        name: KT6 Harness
+        module: Karat Fixtures V4
+        custom: 1
+        naming_rule: Random
+        autoname: hash
+        fields:
+          - { fieldname: title, label: Title, fieldtype: Data }
+          - { fieldname: code, label: Code, fieldtype: Data }
+    expect_same: [status]
+    capture: { dt1: body.data.name }
+
+  - name: its table is empty
+    request: { method: GET, path: /api/resource/KT6 Harness }
+    expect_same: [status, body]
+    capture: { baris: { path: body.data, regex: '^\[\]$' } }
+
+  - name: autoincrement DocType is created again
+    request:
+      method: POST
+      path: /api/resource/DocType
+      json:
+        name: KT6 Harness Urut
+        module: Karat Fixtures V4
+        custom: 1
+        naming_rule: Autoincrement
+        autoname: autoincrement
+        fields:
+          - { fieldname: title, label: Title, fieldtype: Data }
+    expect_same: [status]
+
+  - name: the sequence starts from one
+    request:
+      method: POST
+      path: /api/resource/KT6 Harness Urut
+      json: { title: "${t}" }
+    expect_same: [status, body]
+    capture: { nomor: { path: body.data.name, regex: '^1$' } }

@@ -1,14 +1,15 @@
-//! Controller File `Ported` (`frappe/core/doctype/file/file.py`, M4-D9, M4-D18, S10) dan helper
+//! File controller `Ported` (`frappe/core/doctype/file/file.py`, M4-D9, M4-D18, S10) and the helpers of
 //! `frappe/core/doctype/file/utils.py`.
 //!
-//! - [`FileController`] mengklaim semua event kecuali `before_rename`/`after_rename` (rename folder, D-4 M7): manifest
-//!   mencatat `__init__` (`self.content = self.get("content") or b""`, `self.decode = self.get("decode", False)`),
-//!   sehingga setiap event dianggap ber-hook (ADR 0004 varian D+); `__init__` di-port oleh [`ops::init_state`].
-//! - State Python di atribut instance (`content`, `_content`, `decode`, `flags.new_file`, `flags.original_content`,
-//!   `flags.original_path`, ...) dibawa [`FileFlags`] di `DocState.flags.file`, karena `content` bisa berupa
-//!   `bytes` yang tidak bisa disimpan di `Document`.
-//! - `on_rollback` (328-360) didaftarkan sebagai `AfterRollback::Fs` pada titik flag-nya terbentuk: berkas baru
-//!   (`FsUndo::Remove`), tulis ulang di tempat (`FsUndo::Restore`), pindah publik/privat (`FsUndo::Move`).
+//! - [`FileController`] claims all events except `before_rename`/`after_rename` (folder rename, D-4 M7): the
+//!   manifest records `__init__` (`self.content = self.get("content") or b""`,
+//!   `self.decode = self.get("decode", False)`), so every event counts as having a hook (ADR 0004 variant D+);
+//!   `__init__` is ported by [`ops::init_state`].
+//! - Python state in instance attributes (`content`, `_content`, `decode`, `flags.new_file`,
+//!   `flags.original_content`, `flags.original_path`, ...) is carried by [`FileFlags`] in `DocState.flags.file`,
+//!   because `content` can be `bytes`, which cannot be stored in a `Document`.
+//! - `on_rollback` (328-360) is registered as `AfterRollback::Fs` at the point where its flag is formed: a new file
+//!   (`FsUndo::Remove`), a rewrite in place (`FsUndo::Restore`), a public/private move (`FsUndo::Move`).
 
 pub mod attach;
 pub mod content;
@@ -26,25 +27,28 @@ use crate::controller::{DocController, Event};
 use karat_core::{BoxFuture, Ctx, FrappeError, FrappeResult};
 use serde_json::Value as Json;
 use std::path::PathBuf;
+use std::sync::Arc;
 
 pub use content::FileContent;
 pub use store::SiteFiles;
 
-/// Atribut instance `File` yang bukan field (lihat dokumentasi modul).
+/// Instance attributes of `File` that are not fields (see the module documentation).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct FileFlags {
-    /// `__init__` sudah dijalankan untuk dokumen ini.
+    /// `__init__` has already run for this document.
     pub init: bool,
-    /// `self.content` (None = `b""`).
+    /// `self.content` (None = `b""`), until the first `get_content` reads it and it moves to `source`.
     pub content: Option<FileContent>,
+    /// `self.content` that has already been read, shared with `loaded` without a copy.
+    pub source: Option<Arc<FileContent>>,
     /// `self.decode`.
     pub decode: bool,
     /// `self._content`.
-    pub loaded: Option<FileContent>,
+    pub loaded: Option<Arc<FileContent>>,
     /// `flags.new_file`.
     pub new_file: bool,
     /// `flags.original_content`.
-    pub original_content: Option<FileContent>,
+    pub original_content: Option<Arc<FileContent>>,
     /// `flags.original_path` (`old`, `new`).
     pub original_path: Option<(PathBuf, PathBuf)>,
     /// `flags.copy_from_existing_file` (`create_attachment_copy`).
@@ -55,11 +59,11 @@ pub struct FileFlags {
     pub skip_file_size_check: bool,
 }
 
-/// Controller `File` (lihat dokumentasi modul).
+/// `File` controller (see the module documentation).
 #[derive(Debug, Default, Clone, Copy)]
 pub struct FileController;
 
-/// Semua event kecuali rename.
+/// All events except rename.
 pub const EVENTS: &[Event] = &[
     Event::BeforeInsert,
     Event::BeforeNaming,
@@ -84,8 +88,8 @@ pub const EVENTS: &[Event] = &[
     Event::Onload,
 ];
 
-/// Method kelas `File` berdekorator `@frappe.whitelist()` (manifest `whitelisted`) yang di-port: dijalankan
-/// `run_doc_method` (`karat_doc::ops::run_method_on`).
+/// Methods of the class `File` decorated with `@frappe.whitelist()` (`whitelisted` in the manifest) that are
+/// ported: run by `run_doc_method` (`karat_doc::ops::run_method_on`).
 pub const METHODS: &[(&str, crate::controller::DocMethod)] =
     &[("optimize_file", ops::optimize_file)];
 
@@ -115,11 +119,11 @@ impl DocController for FileController {
                 Event::OnTrash => ops::on_trash(ctx, st).await?,
                 Event::BeforeRename | Event::AfterRename => {
                     return Err(FrappeError::internal(format!(
-                        "FileController tidak mengklaim {}",
+                        "FileController does not claim {}",
                         ev.as_str()
                     )));
                 }
-                // Tanpa badan di `File` (hanya `__init__`).
+                // No body in `File` (only `__init__`).
                 _ => {}
             }
             Ok(None)

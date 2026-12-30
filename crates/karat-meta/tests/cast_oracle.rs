@@ -1,9 +1,9 @@
-//! `karat_meta::cast::cast` dibandingkan dengan `frappe.utils.data.cast` oracle (500 kasus: 25 fieldtype x 20 nilai
-//! Property Setter; docs/m2/meta.md 2.1). Fixture `tests/data/cast.oracle.json`, pembangkit `gen_cast_cases.py`.
+//! `karat_meta::cast::cast` compared with the oracle's `frappe.utils.data.cast` (500 cases: 25 fieldtypes x 20 Property
+//! Setter values; docs/m2/meta.md 2.1). Fixture `tests/data/cast.oracle.json`, generator `gen_cast_cases.py`.
 //!
-//! Setiap kasus wajib sama persis, termasuk Date/Datetime/Time dengan teks non-ISO yang diurai `dateutil`
-//! ([`karat_core::dateutil`], M5 S23): hasilnya bergantung tanggal hari ini proses oracle saat fixture dibangkitkan
-//! (7 Des 2026, UTC), jadi lingkungan parse dipatok ke tanggal itu; error dibandingkan menurut kelasnya.
+//! Every case must be exactly equal, including Date/Datetime/Time with non-ISO text parsed by `dateutil`
+//! ([`karat_core::dateutil`], M5 S23): the result depends on today's date in the oracle process when the fixture was
+//! generated (7 Dec 2026, UTC), so the parse environment is pinned to that date; errors are compared by class.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -42,12 +42,12 @@ fn enc(v: &Value) -> Json {
 }
 
 #[test]
-fn cast_sama_dengan_oracle() {
+fn cast_matches_oracle() {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/cast.oracle.json");
     let cases: Vec<Json> = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
     assert_eq!(cases.len(), 500);
     let mut failures = Vec::new();
-    // `parser.parse` default = hari ini proses oracle saat fixture dibangkitkan.
+    // Default of `parser.parse` = today in the oracle process when the fixture was generated.
     let env = ParseEnv {
         default: PrimitiveDateTime::new(
             Date::from_calendar_date(2026, Month::December, 7).unwrap(),
@@ -60,7 +60,7 @@ fn cast_sama_dengan_oracle() {
         let input = match &c["value"] {
             Json::Null => Value::Null,
             Json::String(s) => Value::Str(s.clone()),
-            other => panic!("nilai fixture tak dikenal {other}"),
+            other => panic!("unknown fixture value {other}"),
         };
         let got = match cast(ft, &input, &env) {
             Ok(v) => enc(&v),

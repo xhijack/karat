@@ -1,8 +1,8 @@
-# GET /login sebagai Guest (www §2.5, §3.1; www/login.py:get_context, website/page_renderers/template_page.py:
-# TemplatePage.render, website/utils.py:build_response dan get_boot_data). HTML dibandingkan byte demi byte:
-# boot web (orjson, sitename disamarkan <HOST>), meta tag berurutan, footer web_block, token CSRF "None",
-# header Link (batas 1000 byte), X-Page-Name, X-From-Cache, cookie Guest. "/" untuk Guest merender halaman
-# yang sama (path_resolver.py:resolve_path -> get_home_page() == "login").
+# GET /login as Guest (www §2.5, §3.1; www/login.py:get_context, website/page_renderers/template_page.py:
+# TemplatePage.render, website/utils.py:build_response and get_boot_data). The HTML is compared byte for byte:
+# web boot (orjson, sitename masked as <HOST>), meta tags in order, web_block footer, CSRF token "None",
+# Link header (limit 1000 bytes), X-Page-Name, X-From-Cache, Guest cookies. "/" renders the same page for
+# Guest (path_resolver.py:resolve_path -> get_home_page() == "login").
 name: www/login
 headers:
   Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"
@@ -24,13 +24,13 @@ steps:
       - headers.referrer-policy
       - cookies
 
-  - name: GET / Guest = halaman login
+  - name: GET / Guest = login page
     request:
       method: GET
       path: /
     expect_same: [status, raw, headers.content-type, headers.x-page-name, headers.link, headers.cache-control]
 
-  - name: redirect-to diabaikan untuk Guest
+  - name: redirect-to is ignored for Guest
     request:
       method: GET
       path: /login

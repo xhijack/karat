@@ -1,12 +1,12 @@
-//! Jawaban permission untuk mesin query (FR-PERM-5, M2-D6, docs/m2/perm.md 2.10): bagian permission
+//! Permission answers for the query engine (FR-PERM-5, M2-D6, docs/m2/perm.md 2.10): the permission part of
 //! `database/query.py:Engine` (`check_select_permission`, `get_permission_type`, `_get_cached_permitted_fields`,
 //! `_get_filterable_fields`, `get_permission_conditions`, `requires_owner_constraint`,
-//! `get_user_permission_conditions`, `get_doctype_link_fields`, `get_permission_query_conditions`) sebagai data murni
-//! ([`PermPlan`], [`DocPlan`], [`CondPlan`]). Teks error dan urutan pemeriksaan tetap milik mesin query.
+//! `get_user_permission_conditions`, `get_doctype_link_fields`, `get_permission_query_conditions`) as pure data
+//! ([`PermPlan`], [`DocPlan`], [`CondPlan`]). The error texts and the order of the checks stay with the query engine.
 //!
-//! [`PermEnv`] mengimplementasikan [`QueryEnv`] **dan** [`QueryPermission`] di atas `&mut Ctx` (interfaces.md
-//! bagian 5): `perm()` = `Some(self)`. `Engine.user` boleh berbeda dari session user (argumen `user` `get_list`);
-//! mask tetap memakai session user seperti upstream.
+//! [`PermEnv`] implements [`QueryEnv`] **and** [`QueryPermission`] on top of `&mut Ctx` (interfaces.md part 5):
+//! `perm()` = `Some(self)`. `Engine.user` may differ from the session user (the `user` argument of `get_list`); masking
+//! still uses the session user as upstream.
 
 use crate::fields::{self, get_permission_type};
 use crate::role::{RolePerms, get_role_permissions_for};
@@ -22,7 +22,8 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use time::{PrimitiveDateTime, Weekday};
 
-/// `Engine.check_select_permission` + `parent_doctype`/`permission_doctype`/`permission_table` awal `get_query`.
+/// `Engine.check_select_permission` + `parent_doctype`/`permission_doctype`/`permission_table` at the start of
+/// `get_query`.
 pub async fn plan(ctx: &mut Ctx, user: &str, req: PlanRequest<'_>) -> FrappeResult<PermPlan> {
     let parent_doctype = match req.parent_doctype.filter(|p| !p.is_empty()) {
         Some(p) if karat_meta::is_table(ctx, req.doctype).await? => Some(p.to_owned()),
@@ -63,7 +64,7 @@ pub async fn plan(ctx: &mut Ctx, user: &str, req: PlanRequest<'_>) -> FrappeResu
     })
 }
 
-/// Field diizinkan, field terfilter, permlevel, keterbacaan (target link), dan mask untuk satu tabel.
+/// Permitted fields, filterable fields, permlevel, readability (link target), and masks for one table.
 pub async fn doc_plan(ctx: &mut Ctx, user: &str, req: DocPlanRequest<'_>) -> FrappeResult<DocPlan> {
     let parenttype = req.parenttype.filter(|p| !p.is_empty());
     let ptype = match req.ptype {
@@ -107,7 +108,7 @@ pub async fn doc_plan(ctx: &mut Ctx, user: &str, req: DocPlanRequest<'_>) -> Fra
     })
 }
 
-/// `frappe.has_permission(doctype, "select", user) or frappe.has_permission(doctype, "read", user)` (tanpa log).
+/// `frappe.has_permission(doctype, "select", user) or frappe.has_permission(doctype, "read", user)` (without a log).
 async fn readable(ctx: &mut Ctx, doctype: &str, user: &str) -> FrappeResult<bool> {
     for ptype in ["select", "read"] {
         if check::has_permission(ctx, check::HasPerm::new(doctype, ptype).user(user).quiet())
@@ -119,8 +120,8 @@ async fn readable(ctx: &mut Ctx, doctype: &str, user: &str) -> FrappeResult<bool
     Ok(false)
 }
 
-/// `Engine.requires_owner_constraint(role_permissions)`: `if_owner` aktif dan select maupun read tidak tersedia
-/// tanpa menjadi pemilik.
+/// `Engine.requires_owner_constraint(role_permissions)`: `if_owner` is active and neither select nor read is available
+/// without being the owner.
 pub fn requires_owner_constraint(perms: &RolePerms) -> bool {
     if !perms.has_if_owner_enabled {
         return false;
@@ -137,9 +138,9 @@ pub fn requires_owner_constraint(perms: &RolePerms) -> bool {
     true
 }
 
-/// `Engine.get_user_permission_conditions(doctype, table)`: untuk field `name` (options = DocType itu) dan setiap field
-/// Link yang tidak `ignore_user_permissions`, dokumen dari entri User Permission `options` yang `applicable_for`
-/// kosong, sama dengan `reference_doctype` (hanya field `name`), atau sama dengan `doctype`. Strict:
+/// `Engine.get_user_permission_conditions(doctype, table)`: for the field `name` (options = the DocType itself) and
+/// every Link field that is not `ignore_user_permissions`, the documents from the User Permission entries of `options`
+/// whose `applicable_for` is empty, equals `reference_doctype` (field `name` only), or equals `doctype`. Strict:
 /// `col IN (docs)`; non-strict: `IFNULL(col, '') = '' OR col IN (docs)`.
 pub async fn user_permission_conditions(
     ctx: &mut Ctx,
@@ -175,8 +176,8 @@ pub async fn user_permission_conditions(
     ))
 }
 
-/// Bagian murni [`user_permission_conditions`]: `link_fields` = `(options, fieldname)` dari
-/// `Engine.get_doctype_link_fields` (field `name` pertama) tanpa field `ignore_user_permissions`.
+/// Pure part of [`user_permission_conditions`]: `link_fields` = `(options, fieldname)` from
+/// `Engine.get_doctype_link_fields` (field `name` first) without `ignore_user_permissions` fields.
 pub fn user_permission_conditions_for(
     up: &user_perm::UserPerms,
     doctype: &str,
@@ -219,10 +220,10 @@ pub fn user_permission_conditions_for(
 
 /// `Engine.get_permission_conditions(doctype, table)`.
 ///
-/// 1. Tanpa role read/select: hanya dokumen di-share (`name IN (...)`), atau [`CondPlan::Denied`] bila tidak ada.
-/// 2. Owner constraint **atau** (bukan keduanya) kondisi User Permission, lalu kondisi hook.
-/// 3. Tanpa kondisi: [`CondPlan::Unrestricted`]. Ada: `AND` semua, lalu `OR name IN (shared)` bila ada dokumen
-///    di-share ("shared docs trump all other restrictions").
+/// 1. No role with read/select: only shared documents (`name IN (...)`), or [`CondPlan::Denied`] when there are none.
+/// 2. The owner constraint **or** (not both) the User Permission conditions, then the hook conditions.
+/// 3. No conditions: [`CondPlan::Unrestricted`]. Otherwise: `AND` of all, then `OR name IN (shared)` when there are
+///    shared documents ("shared docs trump all other restrictions").
 pub async fn conditions(ctx: &mut Ctx, user: &str, req: CondRequest<'_>) -> FrappeResult<CondPlan> {
     let role_perms = get_role_permissions_for(ctx, req.doctype, user, false).await?;
     if !(role_perms.has("read") || role_perms.has("select")) {
@@ -278,11 +279,11 @@ pub async fn conditions(ctx: &mut Ctx, user: &str, req: CondRequest<'_>) -> Frap
     ])))
 }
 
-/// Lingkungan mesin query ber-permission untuk satu pemanggilan `frappe.get_list` (`Engine.user` = `user`).
+/// Query engine environment with permissions for one `frappe.get_list` call (`Engine.user` = `user`).
 pub struct PermEnv<'c> {
     ctx: &'c mut Ctx,
     user: String,
-    /// `Engine.permitted_fields_cache` (per pemanggilan).
+    /// `Engine.permitted_fields_cache` (per call).
     doc_plans: HashMap<(String, Option<String>, Option<PlanType>), Arc<DocPlan>>,
 }
 
@@ -342,7 +343,7 @@ impl QueryPermission for PermEnv<'_> {
 }
 
 impl QueryEnv for PermEnv<'_> {
-    // Meta dan kolom tabel sama dengan lingkungan tanpa permission (`karat_meta::query_env::CtxEnv`).
+    // Meta and table columns are the same as in the environment without permissions (`karat_meta::query_env::CtxEnv`).
     fn meta<'a>(
         &'a mut self,
         doctype: &'a str,
@@ -370,7 +371,7 @@ impl QueryEnv for PermEnv<'_> {
     }
 
     fn first_day_of_week(&self) -> Weekday {
-        // `utils/data.py:get_first_day_of_the_week()`: System Settings `first_day_of_the_week` atau Minggu.
+        // `utils/data.py:get_first_day_of_the_week()`: System Settings `first_day_of_the_week` or Sunday.
         match self
             .ctx
             .system_settings
@@ -445,14 +446,14 @@ mod tests {
                     strict,
                     ..
                 } => (column.clone(), docs.clone(), *strict),
-                other => panic!("bukan UserPerm: {other:?}"),
+                other => panic!("not a UserPerm: {other:?}"),
             })
             .collect()
     }
 
-    /// perm.md 2.10 dan 4 [K]: `applicable_for`, `reference_doctype` (hanya field `name`), strict.
+    /// perm.md 2.10 and 4 [K]: `applicable_for`, `reference_doctype` (field `name` only), strict.
     #[test]
-    fn kondisi_user_permission() {
+    fn user_permission_condition_cases() {
         let up = up_user_perm();
         let name = vec![("KT Simple".to_owned(), "name".to_owned())];
         let c =
@@ -465,7 +466,7 @@ mod tests {
                 false
             )]
         );
-        // reference_doctype=KT Parent: entri applicable_for KT Parent berlaku pada field `name`.
+        // reference_doctype=KT Parent: the applicable_for KT Parent entry applies to the field `name`.
         let c = user_permission_conditions_for(
             &up,
             "KT Simple",
@@ -476,7 +477,8 @@ mod tests {
         );
         assert_eq!(docs_of(&c)[0].1.len(), 3);
         assert!(docs_of(&c)[0].2);
-        // reference_doctype lain: entri applicable_for tidak cocok, tanpa jatuh ke `applicable_for == doctype`.
+        // Another reference_doctype: the applicable_for entry does not match, without falling back to
+        // `applicable_for == doctype`.
         let c = user_permission_conditions_for(
             &up,
             "KT Parent",
@@ -500,7 +502,7 @@ mod tests {
                 false
             )]
         );
-        // DocType tanpa entri: tanpa kondisi.
+        // DocType without entries: no condition.
         assert!(
             user_permission_conditions_for(
                 &up,
@@ -517,21 +519,21 @@ mod tests {
     /// perm.md 4 S1/S2 [K].
     #[test]
     fn owner_constraint() {
-        // S1: hanya if_owner -> constraint.
+        // S1: only if_owner -> constraint.
         let s1 = perms(
             &[("read", 0), ("write", 0)],
             &[("select", 0), ("read", 1), ("write", 0)],
             true,
         );
         assert!(requires_owner_constraint(&s1));
-        // S2: read tanpa if_owner -> tanpa constraint.
+        // S2: read without if_owner -> no constraint.
         let s2 = perms(
             &[("write", 0)],
             &[("select", 0), ("read", 1), ("write", 0)],
             true,
         );
         assert!(!requires_owner_constraint(&s2));
-        // if_owner aktif tapi kosong (hanya create).
+        // if_owner is active but empty (create only).
         assert!(!requires_owner_constraint(&perms(
             &[],
             &[("read", 1)],

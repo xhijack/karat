@@ -1,19 +1,20 @@
-//! Antrean job latar (FR-JOB-1, M5-D1 a, M5-D9): padanan `frappe.enqueue` (`utils/background_jobs.py:enqueue`
-//! 42-176) dan `frappe.local.job` (`execute_job` 179-261).
+//! Background job queue (FR-JOB-1, M5-D1 a, M5-D9): the equivalent of `frappe.enqueue`
+//! (`utils/background_jobs.py:enqueue` 42-176) and `frappe.local.job` (`execute_job` 179-261).
 //!
-//! Kerangka M5 (S1): tipe kontrak dan trait jembatan [`JobQueue`] (pola `RealtimeSink`: `karat-core` tidak bergantung
-//! pada Redis maupun registri job `karat-http`). Badan (`Ctx::enqueue` langkah 1-13 jobs.md 2.1, antrean Inline untuk
-//! `KARAT_JOBS_BACKEND=inline`, antrean Redis S10) milik S5/S10. Signature dikunci di `docs/m5/interfaces.md`.
+//! M5 skeleton (S1): contract types and the bridge trait [`JobQueue`] (the `RealtimeSink` pattern: `karat-core` does
+//! not depend on Redis or on the `karat-http` job registry). The bodies (`Ctx::enqueue` steps 1-13 of jobs.md 2.1, the
+//! Inline queue for `KARAT_JOBS_BACKEND=inline`, the Redis queue S10) belong to S5/S10. Signatures are pinned in
+//! `docs/m5/interfaces.md`.
 //!
-//! Tanpa [`JobQueue`] terpasang di `ctx.ext` (uji, `Ctx` di luar pipeline) [`crate::Ctx::enqueue`] gagal dengan
-//! galat komposisi bertipe ([`queue_missing`]), bukan fail-open: upstream juga tidak pernah diam bila Redis antrean
-//! tidak terjangkau (`get_queue` -> `ConnectionError`, jobs.md 2.1 langkah 6).
+//! Without a [`JobQueue`] installed in `ctx.ext` (tests, a `Ctx` outside the pipeline) [`crate::Ctx::enqueue`] fails
+//! with a typed composition error ([`queue_missing`]), not fail-open: upstream is never silent either when the queue's
+//! Redis is unreachable (`get_queue` -> `ConnectionError`, jobs.md 2.1 step 6).
 //!
-//! Badan J0 (S5, M5-D9 b): langkah 1-13 `enqueue` ada di [`run_enqueue`], satu tempat untuk semua penyedia antrean.
-//! Penyedia ([`JobQueue`]: antrean Inline `karat-jobs` S5, antrean Redis S10) hanya mengisi primitif penyimpanan
-//! (`job_status`, `delete_job`, `queue_len`, `call_now`, `push`, `push_now`, `defer_after_commit`) lalu memanggil
-//! [`run_enqueue`] dari `JobQueue::enqueue`, sehingga dedup, `create_job_id`, `now`, `_check_queue_size`, dan
-//! `enqueue_after_commit` sama persis untuk setiap backend.
+//! Body J0 (S5, M5-D9 b): steps 1-13 of `enqueue` are in [`run_enqueue`], one place for all queue providers. A provider
+//! ([`JobQueue`]: the Inline queue of `karat-jobs` S5, the Redis queue S10) only fills in the storage primitives
+//! (`job_status`, `delete_job`, `queue_len`, `call_now`, `push`, `push_now`, `defer_after_commit`) and then calls
+//! [`run_enqueue`] from `JobQueue::enqueue`, so that dedup, `create_job_id`, `now`, `_check_queue_size`, and
+//! `enqueue_after_commit` are exactly the same for every backend.
 
 use crate::BoxFuture;
 use crate::after_commit::AfterCommit;
@@ -26,20 +27,24 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value as Json};
 use std::borrow::Cow;
 use std::fmt;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
-/// `RQ_JOB_FAILURE_TTL` (`utils/background_jobs.py` 36): 7 hari; `conf.rq_job_failure_ttl` menimpa.
+/// `RQ_JOB_FAILURE_TTL` (`utils/background_jobs.py` 36): 7 days; `conf.rq_job_failure_ttl` overrides it.
 pub const RQ_JOB_FAILURE_TTL: u64 = 7 * 24 * 60 * 60;
-/// `RQ_FAILED_JOBS_LIMIT` (37): failed registry dipangkas ke jumlah ini (`truncate_failed_registry`).
+/// `RQ_FAILED_JOBS_LIMIT` (37): the failed registry is trimmed to this number (`truncate_failed_registry`).
 pub const RQ_FAILED_JOBS_LIMIT: u64 = 1000;
-/// `RQ_RESULTS_TTL` (38): hasil job selesai disimpan 10 menit; `conf.rq_results_ttl` menimpa.
+/// `RQ_RESULTS_TTL` (38): the result of a finished job is kept for 10 minutes; `conf.rq_results_ttl` overrides it.
 pub const RQ_RESULTS_TTL: u64 = 10 * 60;
-/// `MAX_QUEUED_JOBS` (43): `enqueue` mulai gagal `QueueOverloaded` pada jumlah ini (ditambah 50 per site).
+/// `MAX_QUEUED_JOBS` (43): `enqueue` starts to fail with `QueueOverloaded` at this number (plus 50 per site).
 pub const MAX_QUEUED_JOBS: i64 = 500;
-/// `QUEUE_STARVATION_THRESHOLD` (46): `at_front_when_starved` membalik ke LIFO bila antrean lebih panjang dari ini.
+/// `QUEUE_STARVATION_THRESHOLD` (46): `at_front_when_starved` switches to LIFO if the queue is longer than this.
 pub const QUEUE_STARVATION_THRESHOLD: u64 = 16;
+/// Start of the error message of a queue provider whose Redis is unreachable, like the name of the Python class.
+pub const CONNECTION_ERROR: &str = "redis.exceptions.ConnectionError: ";
 
-/// Nama antrean (`validate_queue`, `background_jobs.py` 616-621; `get_queues_timeout` 524-541: `short` 300,
-/// `default` 300, `long` 1500). Antrean kustom `conf.workers` tidak didukung (oracle: kosong).
+/// Queue name (`validate_queue`, `background_jobs.py` 616-621; `get_queues_timeout` 524-541: `short` 300,
+/// `default` 300, `long` 1500). Custom queues from `conf.workers` are not supported (oracle: empty).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum QueueName {
@@ -49,7 +54,7 @@ pub enum QueueName {
 }
 
 impl QueueName {
-    /// Urutan `get_queues_timeout()` (juga urutan bawaan `karat worker`).
+    /// Order of `get_queues_timeout()` (also the default order of `karat worker`).
     pub const ALL: [QueueName; 3] = [QueueName::Short, QueueName::Default, QueueName::Long];
 
     pub fn as_str(self) -> &'static str {
@@ -60,12 +65,12 @@ impl QueueName {
         }
     }
 
-    /// Kebalikan [`QueueName::as_str`]; `None` untuk nama yang ditolak `validate_queue`.
+    /// Inverse of [`QueueName::as_str`]; `None` for a name that `validate_queue` rejects.
     pub fn parse(name: &str) -> Option<QueueName> {
         QueueName::ALL.into_iter().find(|q| q.as_str() == name)
     }
 
-    /// Timeout bawaan `get_queues_timeout()[queue]` (detik).
+    /// Default timeout `get_queues_timeout()[queue]` (seconds).
     pub fn default_timeout(self) -> u64 {
         match self {
             QueueName::Short | QueueName::Default => 300,
@@ -80,7 +85,7 @@ impl fmt::Display for QueueName {
     }
 }
 
-/// Id job hasil `create_job_id` (`background_jobs.py` 728-735): `"<site>||<job_id dengan ':' -> '|'>"` atau
+/// Job id made by `create_job_id` (`background_jobs.py` 728-735): `"<site>||<job_id with ':' -> '|'>"` or
 /// `"<site>||<uuid4>"`.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
@@ -98,10 +103,10 @@ impl fmt::Display for JobId {
     }
 }
 
-/// `create_job_id(job_id)` (`utils/background_jobs.py` 728-740): `job_id` kosong/`None` -> `uuid4()`, selain itu
-/// `:` diganti `|`; hasil `"<site>||<job_id>"` (`frappe.local.site` = nama site). Contoh oracle:
-/// `create_job_id("chart-last-synced:oracle.localhost:abc")` = `oracle.localhost||chart-last-synced|oracle.localhost|abc`
-/// (jobs.md 2.1 langkah 3).
+/// `create_job_id(job_id)` (`utils/background_jobs.py` 728-740): an empty/`None` `job_id` -> `uuid4()`, otherwise `:`
+/// is replaced with `|`; result `"<site>||<job_id>"` (`frappe.local.site` = site name). Example from the oracle:
+/// `create_job_id("chart-last-synced:oracle.localhost:abc")` =
+/// `oracle.localhost||chart-last-synced|oracle.localhost|abc` (jobs.md 2.1 step 3).
 pub fn create_job_id(site: &str, job_id: Option<&str>) -> FrappeResult<JobId> {
     let raw = match job_id.filter(|j| !j.is_empty()) {
         Some(j) => j.replace(':', "|"),
@@ -110,7 +115,7 @@ pub fn create_job_id(site: &str, job_id: Option<&str>) -> FrappeResult<JobId> {
     Ok(JobId(format!("{site}||{raw}")))
 }
 
-/// `str(uuid.uuid4())`: 36 karakter huruf kecil `xxxxxxxx-xxxx-4xxx-[89ab]xxx-xxxxxxxxxxxx` dari CSPRNG OS.
+/// `str(uuid.uuid4())`: 36 lower-case characters `xxxxxxxx-xxxx-4xxx-[89ab]xxx-xxxxxxxxxxxx` from the OS CSPRNG.
 pub fn uuid4() -> FrappeResult<String> {
     let mut b = [0u8; 16];
     getrandom::fill(&mut b).map_err(|e| FrappeError::internal(format!("uuid4: {e}")))?;
@@ -127,8 +132,8 @@ pub fn uuid4() -> FrappeResult<String> {
     ))
 }
 
-/// Status job (`rq.job.JobStatus`) yang dibaca `enqueue` (dedup) dan `is_job_enqueued`; nilai string sama dengan RQ
-/// (dipakai DocType virtual RQ Job dan hash antrean Redis S10, jobs.md 7.2).
+/// Job status (`rq.job.JobStatus`) read by `enqueue` (dedup) and `is_job_enqueued`; the string values equal those of RQ
+/// (used by the virtual DocType RQ Job and the hashes of the Redis queue S10, jobs.md 7.2).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum JobStatus {
@@ -156,7 +161,7 @@ impl JobStatus {
         }
     }
 
-    /// Kebalikan [`JobStatus::as_str`].
+    /// Inverse of [`JobStatus::as_str`].
     pub fn parse(s: &str) -> Option<JobStatus> {
         [
             JobStatus::Queued,
@@ -172,15 +177,15 @@ impl JobStatus {
         .find(|st| st.as_str() == s)
     }
 
-    /// `is_job_enqueued`: `status in (JobStatus.QUEUED, JobStatus.STARTED)` (juga syarat dedup `enqueue`).
+    /// `is_job_enqueued`: `status in (JobStatus.QUEUED, JobStatus.STARTED)` (also the dedup condition of `enqueue`).
     pub fn is_enqueued(self) -> bool {
         matches!(self, JobStatus::Queued | JobStatus::Started)
     }
 }
 
-/// `validate_queue(queue)` (`utils/background_jobs.py` 626-644) untuk nama antrean dari luar (argumen method, CLI):
-/// nama di luar `get_queues_timeout()` -> `frappe.throw(_("Queue should be one of {0}"))` (`ValidationError`, pesan
-/// merah tertunda). Antrean kustom `conf.workers` tidak didukung (oracle: kosong, jobs.md 2.1).
+/// `validate_queue(queue)` (`utils/background_jobs.py` 626-644) for a queue name from outside (method argument, CLI): a
+/// name not in `get_queues_timeout()` -> `frappe.throw(_("Queue should be one of {0}"))` (`ValidationError`, pending
+/// red message). Custom queues from `conf.workers` are not supported (oracle: empty, jobs.md 2.1).
 pub fn validate_queue(name: &str) -> FrappeResult<QueueName> {
     QueueName::parse(name).ok_or_else(|| {
         let names: Vec<&str> = QueueName::ALL.iter().map(|q| q.as_str()).collect();
@@ -191,8 +196,8 @@ pub fn validate_queue(name: &str) -> FrappeResult<QueueName> {
     })
 }
 
-/// Batas `_check_queue_size` (`utils/background_jobs.py` 796-814): `cint(frappe.conf.max_queued_jobs) or
-/// MAX_QUEUED_JOBS`, ditambah `_site_count() * 50`.
+/// Limit of `_check_queue_size` (`utils/background_jobs.py` 796-814): `cint(frappe.conf.max_queued_jobs) or
+/// MAX_QUEUED_JOBS`, plus `_site_count() * 50`.
 pub fn max_queued_jobs(conf: &SiteConfig, site_count: usize) -> i64 {
     let base = match conf.int("max_queued_jobs") {
         Some(n) if n != 0 => n,
@@ -202,13 +207,14 @@ pub fn max_queued_jobs(conf: &SiteConfig, site_count: usize) -> i64 {
     base.saturating_add(sites.saturating_mul(50))
 }
 
-/// Argumen `frappe.enqueue(method, queue="default", timeout=None, event=None, is_async=True, job_name=None,
+/// Arguments of `frappe.enqueue(method, queue="default", timeout=None, event=None, is_async=True, job_name=None,
 /// now=False, enqueue_after_commit=False, *, on_success=None, on_failure=None, at_front=False, job_id=None,
-/// deduplicate=False, at_front_when_starved=False, **kwargs)`. `on_success`/`on_failure` tidak dipakai jalur M5
-/// (bawaan `truncate_failed_registry` ditiru penyedia antrean).
+/// deduplicate=False, at_front_when_starved=False, **kwargs)`. No M5 path uses `on_success`/`on_failure`
+/// (the queue provider replicates the default `truncate_failed_registry`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct EnqueueRequest {
-    /// Path bertitik method (`method` string; untuk callable: `"<module>.<qualname>"`), kunci `Registry::get_job`.
+    /// Dotted path of the method (a `method` string; for a callable: `"<module>.<qualname>"`), the key for
+    /// `Registry::get_job`.
     pub method: Cow<'static, str>,
     pub queue: QueueName,
     /// `timeout`; `None` -> `get_queues_timeout()[queue] or 300`.
@@ -219,16 +225,18 @@ pub struct EnqueueRequest {
     pub now: bool,
     pub enqueue_after_commit: bool,
     pub at_front: bool,
-    /// `job_id` mentah (sebelum `create_job_id`).
+    /// Raw `job_id` (before `create_job_id`).
     pub job_id: Option<String>,
     pub deduplicate: bool,
     pub at_front_when_starved: bool,
-    /// `**kwargs` yang diteruskan ke method (urutan sisip).
+    /// [`JobEnvelope::max_attempts`].
+    pub max_attempts: Option<u64>,
+    /// `**kwargs` passed on to the method (insertion order).
     pub kwargs: Map<String, Json>,
 }
 
 impl EnqueueRequest {
-    /// Nilai bawaan signature `enqueue` untuk `method`.
+    /// Default values of the `enqueue` signature for `method`.
     pub fn new(method: impl Into<Cow<'static, str>>) -> Self {
         Self {
             method: method.into(),
@@ -243,34 +251,39 @@ impl EnqueueRequest {
             job_id: None,
             deduplicate: false,
             at_front_when_starved: false,
+            max_attempts: None,
             kwargs: Map::new(),
         }
     }
 }
 
-/// Isi job yang sudah divalidasi dan siap didorong ke antrean (padanan `queue_args` + opsi `enqueue_call`, jobs.md
-/// 2.1 langkah 10-12). Diserialisasi ke hash `<db>|karat:jobs:job:<id>` field `envelope` (jobs.md 7.2) dan dibawa
-/// [`crate::after_commit::AfterCommit::Enqueue`] untuk `enqueue_after_commit`.
+/// Content of a job that is validated and ready to be pushed to the queue (the equivalent of `queue_args` + the options
+/// of `enqueue_call`, jobs.md 2.1 steps 10-12). Serialised into the hash `<db>|karat:jobs:job:<id>`, field `envelope`
+/// (jobs.md 7.2), and carried by [`crate::after_commit::AfterCommit::Enqueue`] for `enqueue_after_commit`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct JobEnvelope {
     pub id: JobId,
-    /// `frappe.local.site` (nama site, bukan nama DB).
+    /// `frappe.local.site` (site name, not DB name).
     pub site: String,
     pub method: String,
     pub queue: QueueName,
-    /// Detik (sudah diisi bawaan antrean).
+    /// Seconds (the queue default is already filled in).
     pub timeout: u64,
     pub event: Option<String>,
     pub job_name: Option<String>,
     pub is_async: bool,
     pub at_front: bool,
-    /// `frappe.session.user` saat enqueue; job berjalan sebagai user ini.
+    /// `frappe.session.user` at enqueue time; the job runs as this user.
     pub user: String,
+    /// Maximum number of attempts of this job if lower than the site's `job_max_attempts` (DEV-47). 1 for a job whose
+    /// result changes when it is run again from the start: a worker that dies halfway makes the job `failed`, as in RQ.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_attempts: Option<u64>,
     pub kwargs: Map<String, Json>,
 }
 
-/// `frappe.local.job` di `Ctx` job (`execute_job`: `frappe.local.job = frappe._dict(site=..., method=...,
-/// job_name=..., kwargs=..., user=..., after_job=...)`), dipasang pelaksana job di `ctx.ext`; dibaca lewat
+/// `frappe.local.job` in the `Ctx` of a job (`execute_job`: `frappe.local.job = frappe._dict(site=..., method=...,
+/// job_name=..., kwargs=..., user=..., after_job=...)`), installed by the job executor in `ctx.ext`; read through
 /// [`crate::Ctx::job`].
 #[derive(Debug, Clone, PartialEq)]
 pub struct JobInfo {
@@ -283,31 +296,84 @@ pub struct JobInfo {
     pub user: String,
 }
 
-/// Jembatan antrean per site (pola `RealtimeSink`): dipasang di `ctx.ext` sebagai `Arc<dyn JobQueue>` oleh komposisi
-/// `karat-http`/`karat-cli`. Penyedia boleh menambah method ber-badan bawaan; mengubah method yang ada lewat ORCH
-/// (`docs/m5/interfaces.md`).
+/// Marker that the worker of this job has been asked to stop (SIGTERM), installed in the job's `ctx.ext`; read through
+/// [`crate::Ctx::job_stopping`]. A long job that commits per part uses it to stop at a part boundary and
+/// enqueue the rest before `--grace` runs out.
+#[derive(Debug, Clone, Default)]
+pub struct JobStop(Arc<AtomicBool>);
+
+impl JobStop {
+    pub fn request(&self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+
+    pub fn requested(&self) -> bool {
+        self.0.load(Ordering::Relaxed)
+    }
+}
+
+/// One worker process that serves the site (`frappe.get_all("RQ Worker")`, `core/doctype/rq_worker/rq_worker.py`).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct WorkerInfo {
+    pub name: String,
+    /// `queue_type`: queue names separated by commas.
+    pub queues: String,
+    /// `failed_job_count` since the worker started.
+    pub failed_jobs: u64,
+    /// `utilization_percent` (`compute_utilization`): working time divided by the age of the worker, percent.
+    pub utilization: f64,
+    pub pid: u64,
+    /// Start and last heartbeat, ms epoch; 0 when the worker does not report it.
+    pub birth_ms: u64,
+    pub seen_ms: u64,
+    /// `successful_job_count` since the worker started.
+    pub finished_jobs: u64,
+    /// `total_working_time`, in ms.
+    pub busy_ms: u64,
+    /// `get_state()`: `busy` or `idle`.
+    pub busy: bool,
+    /// `get_current_job_id()`: the job of this site that has been running longest (a worker runs several at a time).
+    pub current_job: Option<JobId>,
+}
+
+/// One job as the DocType RQ Job reads it (`rq.job.Job`, `core/doctype/rq_job/rq_job.py:serialize_job`). Times are ms
+/// epoch.
+#[derive(Debug, Clone, PartialEq)]
+pub struct JobView {
+    pub envelope: JobEnvelope,
+    pub status: JobStatus,
+    pub created_ms: u64,
+    pub started_ms: Option<u64>,
+    pub ended_ms: Option<u64>,
+    pub exc_info: Option<String>,
+}
+
+/// Queue bridge per site (the `RealtimeSink` pattern): installed in `ctx.ext` as `Arc<dyn JobQueue>` by the composition
+/// in `karat-http`/`karat-cli`. A provider may add methods with a default body; changes to existing methods go through
+/// ORCH (`docs/m5/interfaces.md`).
 pub trait JobQueue: Send + Sync + 'static {
-    /// `frappe.enqueue` langkah 1-13 (jobs.md 2.1): dedup, `create_job_id`, `now`/`call_directly` (sinkron di
-    /// transaksi pemanggil), `_check_queue_size` (`QueueOverloaded` 503), `enqueue_after_commit` (dorong
-    /// [`crate::after_commit::AfterCommit::Enqueue`] lalu `Ok(None)`), selain itu dorong segera. `Ok(None)` juga untuk
-    /// job dedup yang sudah antre.
+    /// `frappe.enqueue` steps 1-13 (jobs.md 2.1): dedup, `create_job_id`, `now`/`call_directly` (synchronous in the
+    /// caller's transaction), `_check_queue_size` (`QueueOverloaded` 503), `enqueue_after_commit` (push
+    /// [`crate::after_commit::AfterCommit::Enqueue`] and then `Ok(None)`), otherwise push at once. `Ok(None)` also for
+    /// a dedup job that is already queued.
     ///
-    /// Penyedia mengisinya dengan `Box::pin(run_enqueue(self, ctx, req))` ([`run_enqueue`]) dan primitif di bawah.
+    /// A provider implements it with `Box::pin(run_enqueue(self, ctx, req))` ([`run_enqueue`]) and the primitives
+    /// below.
     fn enqueue<'a>(
         &'a self,
         ctx: &'a mut Ctx,
         req: EnqueueRequest,
     ) -> BoxFuture<'a, FrappeResult<Option<JobId>>>;
 
-    /// Dorong envelope yang sudah divalidasi saat `enqueue` dipanggil, tanpa cek ulang (`enqueue_after_commit`
-    /// sesudah commit; `job_id` sama menimpa hash, V1).
+    /// Push an envelope that was validated when `enqueue` was called, without another check (`enqueue_after_commit`
+    /// after commit; the same `job_id` overwrites the hash, V1).
     fn push<'a>(&'a self, site: &'a Site, env: JobEnvelope) -> BoxFuture<'a, FrappeResult<()>>;
 
-    // --- Primitif [`run_enqueue`] (S5, aditif; bawaan = galat komposisi bertipe supaya penyedia yang lupa mengisi
-    // tidak pernah fail-open) ---
+    // --- Primitives of [`run_enqueue`] (S5, additive; default = a typed composition error, so that a provider that
+    // forgets to implement one is never fail-open) ---
 
-    /// `get_job(job_id).get_status(refresh=False)` (`background_jobs.py` 747-760) untuk id hasil
-    /// [`create_job_id`]; `None` bila job tidak ada (`NoSuchJobError`).
+    /// `get_job(job_id).get_status(refresh=False)` (`background_jobs.py` 747-760) for an id from
+    /// [`create_job_id`]; `None` if the job does not exist (`NoSuchJobError`).
     fn job_status<'a>(
         &'a self,
         _ctx: &'a Ctx,
@@ -316,12 +382,12 @@ pub trait JobQueue: Send + Sync + 'static {
         Box::pin(async { Err(primitive_missing("job_status")) })
     }
 
-    /// `job.delete()`: hapus job yang sudah selesai/gagal sebelum di-enqueue ulang (dedup, rq#793).
+    /// `job.delete()`: delete a job that is finished/failed before it is enqueued again (dedup, rq#793).
     fn delete_job<'a>(&'a self, _ctx: &'a Ctx, _id: &'a JobId) -> BoxFuture<'a, FrappeResult<()>> {
         Box::pin(async { Err(primitive_missing("delete_job")) })
     }
 
-    /// `q.count`: jumlah job yang antre di `queue` (dasar `_check_queue_size` dan `at_front_when_starved`).
+    /// `q.count`: number of jobs waiting in `queue` (the basis of `_check_queue_size` and `at_front_when_starved`).
     fn queue_len<'a>(
         &'a self,
         _ctx: &'a Ctx,
@@ -330,13 +396,50 @@ pub trait JobQueue: Send + Sync + 'static {
         Box::pin(async { Err(primitive_missing("queue_len")) })
     }
 
-    /// `_site_count()` (`background_jobs.py` 817-818, `len(get_sites())`, `site_cache(ttl=600)`): jumlah site bench.
+    /// Live workers that serve this site. Empty if the provider does not use worker processes.
+    fn workers<'a>(&'a self, _ctx: &'a Ctx) -> BoxFuture<'a, FrappeResult<Vec<WorkerInfo>>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+
+    /// `fetch_job_ids(queue, status)` (`rq_job.py`): the ids of the jobs of this site in the registry of `status`.
+    /// Empty if the provider keeps no jobs (`inline`).
+    fn job_ids<'a>(
+        &'a self,
+        _ctx: &'a Ctx,
+        _queue: QueueName,
+        _status: JobStatus,
+    ) -> BoxFuture<'a, FrappeResult<Vec<JobId>>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+
+    /// `Job.fetch_many(ids)`: in the order of `ids`, without the jobs that no longer exist.
+    fn fetch_jobs<'a>(
+        &'a self,
+        _ctx: &'a Ctx,
+        _ids: &'a [JobId],
+    ) -> BoxFuture<'a, FrappeResult<Vec<JobView>>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+
+    /// `send_stop_job_command(job_id)`: the job becomes `stopped` and its worker drops it. `false` if it is not running
+    /// (`InvalidJobOperation`).
+    fn stop_job<'a>(&'a self, _ctx: &'a Ctx, _id: &'a JobId) -> BoxFuture<'a, FrappeResult<bool>> {
+        Box::pin(async { Ok(false) })
+    }
+
+    /// `is_schduler_process_running()` (`utils/scheduler.py` 62-76).
+    fn scheduler_running<'a>(&'a self, _ctx: &'a Ctx) -> BoxFuture<'a, FrappeResult<bool>> {
+        Box::pin(async { Ok(false) })
+    }
+
+    /// `_site_count()` (`background_jobs.py` 817-818, `len(get_sites())`, `site_cache(ttl=600)`): number of sites of
+    /// the bench.
     fn site_count(&self) -> usize {
         1
     }
 
-    /// `frappe.call(method, **kwargs)` di proses dan transaksi pemanggil (`now=True`, atau `is_async=False`;
-    /// langkah 5). Nilai kembali method.
+    /// `frappe.call(method, **kwargs)` in the caller's process and transaction (`now=True`, or `is_async=False`;
+    /// step 5). The return value of the method.
     fn call_now<'a>(
         &'a self,
         _ctx: &'a mut Ctx,
@@ -346,9 +449,9 @@ pub trait JobQueue: Send + Sync + 'static {
         Box::pin(async move { Err(queue_missing(method)) })
     }
 
-    /// `enqueue_call()` langsung (langkah 12, tanpa `enqueue_after_commit`): bawaan [`JobQueue::push`] ke site
-    /// `ctx` segera, sebelum transaksi pemanggil selesai (upstream: job sudah di Redis walau request kemudian
-    /// rollback, jobs.md 2.1 langkah 13).
+    /// Direct `enqueue_call()` (step 12, without `enqueue_after_commit`): default [`JobQueue::push`] to the site of
+    /// `ctx` at once, before the caller's transaction ends (upstream: the job is already in Redis even if the request
+    /// then rolls back, jobs.md 2.1 step 13).
     fn push_now<'a>(
         &'a self,
         ctx: &'a mut Ctx,
@@ -358,54 +461,55 @@ pub trait JobQueue: Send + Sync + 'static {
         Box::pin(async move { self.push(&site, env).await })
     }
 
-    /// `frappe.db.after_commit.add(enqueue_call)` (langkah 13): bawaan [`AfterCommit::Enqueue`] (didorong runner
-    /// `karat-http` lewat `after_commit_jobs::push_after_commit` sesudah commit; dibuang saat rollback).
+    /// `frappe.db.after_commit.add(enqueue_call)` (step 13): default [`AfterCommit::Enqueue`] (pushed by the
+    /// `karat-http` runner through `after_commit_jobs::push_after_commit` after commit; dropped on rollback).
     fn defer_after_commit(&self, ctx: &mut Ctx, env: JobEnvelope) {
         ctx.db.after_commit(AfterCommit::Enqueue(env));
     }
 
-    /// Dipanggil runner after-commit sesudah [`JobQueue::push`] item `enqueue_after_commit`
-    /// (`after_commit_jobs::push_after_commit`). Bawaan no-op (antrean Redis: worker yang menjalankan); antrean
-    /// Inline menjalankan job site in-process di sini (DEV-29, `KARAT_JOBS_BACKEND=inline`).
+    /// Called by the after-commit runner after [`JobQueue::push`] of `enqueue_after_commit` items
+    /// (`after_commit_jobs::push_after_commit`). No-op by default (Redis queue: a worker runs them); the Inline queue
+    /// runs the site's jobs in-process here (DEV-29, `KARAT_JOBS_BACKEND=inline`).
     fn after_push<'a>(&'a self, _ctx: &'a mut Ctx) -> BoxFuture<'a, ()> {
         Box::pin(async {})
     }
 }
 
-/// Galat komposisi untuk primitif [`JobQueue`] yang tidak diisi penyedia (bukan perilaku upstream).
+/// Composition error for a [`JobQueue`] primitive that the provider does not implement (not upstream behaviour).
 fn primitive_missing(what: &str) -> FrappeError {
     FrappeError::internal(format!(
-        "JobQueue::{what} tidak diisi penyedia antrean (docs/m5/interfaces.md bagian 1)"
+        "JobQueue::{what} is not provided by the queue provider (docs/m5/interfaces.md section 1)"
     ))
 }
 
-/// `frappe.enqueue(...)` langkah 1-13 (`utils/background_jobs.py:enqueue` 121-255, jobs.md 2.1; M5-D9 b), dipanggil
-/// penyedia dari `JobQueue::enqueue`:
+/// `frappe.enqueue(...)` steps 1-13 (`utils/background_jobs.py:enqueue` 121-255, jobs.md 2.1; M5-D9 b), called by the
+/// provider from `JobQueue::enqueue`:
 ///
-/// 1. `is_async = kwargs.pop("async", is_async)` (kebenaran Python).
-/// 2. `deduplicate`: tanpa `job_id` -> `frappe.throw("`job_id` paramater is required for deduplication.")`; job
-///    `queued`/`started` -> log galat lalu `Ok(None)`; job berstatus lain dihapus lalu lanjut.
+/// 1. `is_async = kwargs.pop("async", is_async)` (Python truthiness).
+/// 2. `deduplicate`: without `job_id` -> `frappe.throw("`job_id` paramater is required for deduplication.")`; job
+///    `queued`/`started` -> log an error and then `Ok(None)`; a job in another status is deleted, then continue.
 /// 3. [`create_job_id`].
-/// 4. `job_name`: hanya peringatan deprecation.
-/// 5. `now` atau `not is_async` (Karat tidak punya `frappe.in_test`): `frappe.call` langsung di transaksi pemanggil
-///    ([`JobQueue::call_now`]), `enqueue_after_commit` diabaikan; nilai kembali method dibuang (`Ctx::enqueue`
-///    mengembalikan id job), jadi `Ok(None)`.
-/// 6. `get_queue`: nama antrean sudah bertipe ([`validate_queue`] untuk nama dari luar); primitif penyedia yang gagal
-///    (Redis tidak terjangkau) menaikkan galat, tidak pernah fail-open.
-/// 7. `_check_queue_size`: `q.count >= max_jobs` -> `QueueOverloaded` 503 "Too many queued background jobs (N).
-///    Please retry after some time." berjudul "Queue Overloaded". Diperiksa saat dipanggil, juga untuk
-///    `enqueue_after_commit` (V1). `primary_action` "Monitor System Health" (hanya bila user boleh membaca System
-///    Health Report) dipasang penyedia antrean Redis (`karat_jobs::queue::enqueue_redis`, S10 `dd4fb9d`), karena
-///    fungsi ini tidak punya jalur ke `karat-perm`; antrean Inline tanpa tombol (batasnya tidak terjangkau: `queue_len`
-///    Inline hanya menghitung envelope request itu).
+/// 4. `job_name`: only a deprecation warning.
+/// 5. `now` or `not is_async` (Karat has no `frappe.in_test`): `frappe.call` directly in the caller's transaction
+///    ([`JobQueue::call_now`]), `enqueue_after_commit` is ignored; the return value of the method is dropped
+///    (`Ctx::enqueue` returns a job id), so `Ok(None)`.
+/// 6. `get_queue`: queue names are already typed ([`validate_queue`] for names from outside); a provider primitive that
+///    fails (Redis unreachable) raises an error, it is never fail-open. During `in_migrate` the method runs in
+///    place as in step 5 (201-209), because migrate only requires `redis_cache`.
+/// 7. `_check_queue_size`: `q.count >= max_jobs` -> `QueueOverloaded` 503 "Too many queued background jobs (N). Please
+///    retry after some time." with the title "Queue Overloaded". Checked at call time, also for `enqueue_after_commit`
+///    (V1). The `primary_action` "Monitor System Health" (only if the user may read System Health Report) is added by
+///    the Redis queue provider (`karat_jobs::queue::enqueue_redis`, S10 `dd4fb9d`), because this function has no path
+///    to `karat-perm`; the Inline queue has no button (its limit is unreachable: the `queue_len` of Inline only counts
+///    the envelopes of that request).
 /// 8. `timeout = timeout or get_queues_timeout()[queue] or 300`.
-/// 9. `method_name` = path bertitik method (Karat hanya menerima string).
+/// 9. `method_name` = dotted path of the method (Karat only accepts strings).
 /// 10. `queue_args`: `site`, `user` (= `frappe.session.user`), `method`, `event`, `job_name or method_name`,
 ///     `is_async`, `kwargs`.
 /// 11. `at_front_when_starved and q.count > QUEUE_STARVATION_THRESHOLD` -> `at_front`.
-/// 12. `enqueue_after_commit` -> [`JobQueue::defer_after_commit`] lalu `Ok(None)` (dibuang saat rollback);
-///     selain itu [`JobQueue::push_now`] lalu `Ok(Some(id))`. `defer_enqueue_after_commit` (`setup_wizard`, M6)
-///     tidak di-port.
+/// 12. `enqueue_after_commit` -> [`JobQueue::defer_after_commit`] and then `Ok(None)` (dropped on rollback);
+///     otherwise [`JobQueue::push_now`] and then `Ok(Some(id))`. `defer_enqueue_after_commit` (`setup_wizard`, M6)
+///     is not ported.
 pub async fn run_enqueue(
     q: &dyn JobQueue,
     ctx: &mut Ctx,
@@ -424,6 +528,7 @@ pub async fn run_enqueue(
         job_id,
         deduplicate,
         at_front_when_starved,
+        max_attempts,
         mut kwargs,
     } = req;
     // 1.
@@ -473,7 +578,15 @@ pub async fn run_enqueue(
         return Ok(None);
     }
     // 6-7.
-    let count = q.queue_len(ctx, queue).await?;
+    let count = match q.queue_len(ctx, queue).await {
+        Ok(count) => count,
+        Err(e) if ctx.flags.in_migrate && e.message.starts_with(CONNECTION_ERROR) => {
+            println!("Redis queue is unreachable: Executing {method} synchronously");
+            q.call_now(ctx, &method, kwargs).await?;
+            return Ok(None);
+        }
+        Err(e) => return Err(e),
+    };
     let max_jobs = max_queued_jobs(&ctx.site.config, q.site_count());
     if i64::try_from(count).unwrap_or(i64::MAX) >= max_jobs {
         return Err(ctx.throw_with(
@@ -507,6 +620,7 @@ pub async fn run_enqueue(
         is_async,
         at_front,
         user: ctx.user.clone(),
+        max_attempts,
         kwargs,
     };
     // 12-13.
@@ -518,11 +632,11 @@ pub async fn run_enqueue(
     Ok(Some(id))
 }
 
-/// Galat bila `Ctx` tidak memasang [`JobQueue`] (galat komposisi, bukan perilaku upstream; tidak terjangkau dari
-/// `karat serve` sesudah S5 memasang antrean bawaan).
+/// Error if the `Ctx` has no [`JobQueue`] installed (a composition error, not upstream behaviour; not reachable from
+/// `karat serve` since S5 installs the default queue).
 pub fn queue_missing(method: &str) -> FrappeError {
     FrappeError::internal(format!(
-        "frappe.enqueue {method}: JobQueue belum dipasang di Ctx (komposisi karat-http/karat-cli)"
+        "frappe.enqueue {method}: JobQueue is not installed in Ctx (karat-http/karat-cli composition)"
     ))
 }
 
@@ -532,7 +646,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn nama_antrean_upstream() {
+    fn upstream_queue_names() {
         assert_eq!(QueueName::parse("long"), Some(QueueName::Long));
         assert_eq!(QueueName::parse("Long"), None);
         assert_eq!(QueueName::Default.default_timeout(), 300);
@@ -544,7 +658,7 @@ mod tests {
     }
 
     #[test]
-    fn bawaan_signature_enqueue() {
+    fn enqueue_signature_defaults() {
         let r = EnqueueRequest::new("frappe.x.y");
         assert_eq!(r.queue, QueueName::Default);
         assert!(r.is_async && !r.now && !r.enqueue_after_commit && !r.deduplicate);
@@ -552,7 +666,7 @@ mod tests {
     }
 
     #[test]
-    fn envelope_bolak_balik_json() {
+    fn envelope_json_round_trip() {
         let env = JobEnvelope {
             id: JobId("karat.localhost||abc".into()),
             site: "karat.localhost".into(),
@@ -564,36 +678,49 @@ mod tests {
             is_async: true,
             at_front: false,
             user: "Administrator".into(),
+            max_attempts: None,
             kwargs: Map::new(),
         };
         let s = serde_json::to_string(&env).unwrap();
         assert!(s.contains("\"id\":\"karat.localhost||abc\""), "{s}");
+        // An envelope without its own limit is written exactly as before the field existed, and old envelopes can still
+        // be read.
+        assert!(!s.contains("max_attempts"), "{s}");
         let back: JobEnvelope = serde_json::from_str(&s).unwrap();
         assert_eq!(back, env);
+        let once = JobEnvelope {
+            max_attempts: Some(1),
+            ..env
+        };
+        let s = serde_json::to_string(&once).unwrap();
+        assert!(s.contains("\"max_attempts\":1"), "{s}");
+        assert_eq!(serde_json::from_str::<JobEnvelope>(&s).unwrap(), once);
     }
 
-    // --- J0 (S5): langkah 1-13 `run_enqueue` terhadap antrean palsu ---
+    // --- J0 (S5): steps 1-13 of `run_enqueue` against a fake queue ---
 
     use crate::after_commit::AfterCommit;
     use crate::request::RequestHead;
     use std::sync::{Arc, Mutex};
 
-    /// `karat-core` tanpa runtime tokio: antrean palsu dan `Tx` tanpa transaksi terbuka selesai seketika, jadi future
-    /// cukup di-poll dengan waker kosong (pola `cache.rs`).
+    /// `karat-core` without a tokio runtime: the fake queue and a `Tx` without an open transaction finish at once, so
+    /// it is enough to poll the future with an empty waker (the `cache.rs` pattern).
     fn block<F: std::future::Future>(f: F) -> F::Output {
         let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
         let mut f = std::pin::pin!(f);
         match f.as_mut().poll(&mut cx) {
             std::task::Poll::Ready(v) => v,
-            std::task::Poll::Pending => panic!("future uji tidak selesai seketika"),
+            std::task::Poll::Pending => panic!("the test future does not complete immediately"),
         }
     }
 
-    /// Antrean palsu: status job dan panjang antrean diatur uji; push/hapus/`call_now` dicatat.
+    /// Fake queue: the test sets the job status and queue length; push/delete/`call_now` are recorded.
     #[derive(Default)]
     struct FakeQueue {
         status: Mutex<Option<JobStatus>>,
         len: Mutex<u64>,
+        /// Error of `queue_len`.
+        down: Mutex<Option<String>>,
         pushed: Mutex<Vec<JobEnvelope>>,
         deleted: Mutex<Vec<JobId>>,
         called: Mutex<Vec<(String, Map<String, Json>)>>,
@@ -640,8 +767,11 @@ mod tests {
             _ctx: &'a Ctx,
             _q: QueueName,
         ) -> BoxFuture<'a, FrappeResult<u64>> {
-            let n = *self.len.lock().unwrap();
-            Box::pin(async move { Ok(n) })
+            let n = match self.down.lock().unwrap().clone() {
+                Some(e) => Err(FrappeError::internal(e)),
+                None => Ok(*self.len.lock().unwrap()),
+            };
+            Box::pin(async move { n })
         }
 
         fn call_now<'a>(
@@ -654,16 +784,16 @@ mod tests {
                 .lock()
                 .unwrap()
                 .push((method.to_owned(), kwargs));
-            Box::pin(async { Ok(Some(Json::from("hasil"))) })
+            Box::pin(async { Ok(Some(Json::from("result"))) })
         }
     }
 
-    /// `Ctx` uji: pool lazy yang tidak pernah tersambung (commit/rollback tanpa transaksi terbuka tidak menyentuh DB).
+    /// Test `Ctx`: a lazy pool that never connects (commit/rollback without an open transaction does not touch the DB).
     fn ctx_with(conf: serde_json::Value, q: Option<Arc<FakeQueue>>) -> Ctx {
         let opts = sqlx::mysql::MySqlConnectOptions::new()
             .host("127.0.0.1")
             .port(1);
-        // Tanpa idle_timeout/max_lifetime sqlx tidak menyalakan task pemeliharaan (butuh runtime tokio).
+        // Without idle_timeout/max_lifetime sqlx does not start its maintenance task (which needs a tokio runtime).
         let pool = sqlx::mysql::MySqlPoolOptions::new()
             .idle_timeout(None)
             .max_lifetime(None)
@@ -691,7 +821,7 @@ mod tests {
     }
 
     #[test]
-    fn create_job_id_seperti_oracle() {
+    fn create_job_id_like_oracle() {
         let id = create_job_id(
             "oracle.localhost",
             Some("chart-last-synced:oracle.localhost:abc"),
@@ -721,7 +851,7 @@ mod tests {
     }
 
     #[test]
-    fn validate_queue_dan_status() {
+    fn validate_queue_and_status() {
         assert_eq!(validate_queue("short").unwrap(), QueueName::Short);
         let e = validate_queue("high").unwrap_err();
         assert_eq!(e.exc, ExcType::ValidationError);
@@ -737,7 +867,7 @@ mod tests {
     }
 
     #[test]
-    fn batas_antrean_conf_dan_site() {
+    fn queue_limit_from_conf_and_sites() {
         let conf = |v: serde_json::Value| match v {
             Json::Object(m) => SiteConfig(m),
             _ => SiteConfig::default(),
@@ -747,7 +877,7 @@ mod tests {
             max_queued_jobs(&conf(serde_json::json!({"max_queued_jobs": 10})), 3),
             160
         );
-        // `cint("x") or 500`; nol juga jatuh ke bawaan.
+        // `cint("x") or 500`; zero falls back to the default too.
         assert_eq!(
             max_queued_jobs(&conf(serde_json::json!({"max_queued_jobs": "x"})), 0),
             500
@@ -762,25 +892,25 @@ mod tests {
         );
     }
 
-    /// Tanpa `JobQueue` terpasang `Ctx::enqueue` gagal bertipe (bukan fail-open).
+    /// Without an installed `JobQueue`, `Ctx::enqueue` fails with a typed error (not fail-open).
     #[test]
-    fn tanpa_antrean_galat_komposisi() {
+    fn no_queue_is_composition_error() {
         block(async {
             let mut ctx = ctx_with(serde_json::json!({}), None);
             let e = ctx.enqueue(req("frappe.x.y")).await.unwrap_err();
             assert_eq!(e.exc, ExcType::Exception);
             assert!(
-                e.message.contains("JobQueue belum dipasang"),
+                e.message.contains("JobQueue is not installed"),
                 "{}",
                 e.message
             );
         });
     }
 
-    /// Langkah 3, 8-12: enqueue langsung didorong segera dengan id ber-site, timeout bawaan antrean, user sesi,
-    /// `job_name or method_name`; `Ok(Some(id))`.
+    /// Steps 3, 8-12: a direct enqueue is pushed at once with an id that contains the site, the queue's default
+    /// timeout, the session user, `job_name or method_name`; `Ok(Some(id))`.
     #[test]
-    fn enqueue_langsung_envelope() {
+    fn direct_enqueue_envelope() {
         block(async {
             let q = Arc::new(FakeQueue::default());
             let mut ctx = ctx_with(serde_json::json!({}), Some(q.clone()));
@@ -822,12 +952,13 @@ mod tests {
             assert_eq!(pushed[1].job_name.as_deref(), Some("nama"));
             assert_eq!(pushed[1].id.as_str(), "jobs.localhost||bulk|x");
             assert_eq!(pushed[2].timeout, 1000);
-            assert_eq!(pushed[3].timeout, 300, "timeout 0 = bawaan antrean");
+            assert_eq!(pushed[3].timeout, 300, "timeout 0 = queue default");
         });
     }
 
-    /// Langkah 2: dedup diperiksa saat dipanggil; tanpa `job_id` -> ValidationError dengan ejaan asli; job
-    /// `queued`/`started` dilewati (`Ok(None)`, tanpa push); job selesai/gagal dihapus lalu di-enqueue ulang.
+    /// Step 2: dedup is checked at call time; without `job_id` -> ValidationError with the original spelling; a
+    /// `queued`/`started` job is skipped (`Ok(None)`, no push); a finished/failed job is deleted and then enqueued
+    /// again.
     #[test]
     fn dedup_job_id() {
         block(async {
@@ -864,16 +995,16 @@ mod tests {
             assert_eq!(
                 q.deleted.lock().unwrap().len(),
                 1,
-                "job tidak ada: tanpa hapus"
+                "job does not exist: no delete"
             );
             assert_eq!(q.pushed.lock().unwrap().len(), 2);
         });
     }
 
-    /// Langkah 1 dan 5: `now=True` (juga `async=False` lewat kwargs lama) memanggil method di transaksi pemanggil,
-    /// mengabaikan `enqueue_after_commit` dan antrean; `async` dibuang dari kwargs.
+    /// Steps 1 and 5: `now=True` (also `async=False` through the old kwargs) calls the method in the caller's
+    /// transaction and ignores `enqueue_after_commit` and the queue; `async` is removed from the kwargs.
     #[test]
-    fn now_dan_async_false_langsung() {
+    fn now_and_async_false_run_directly() {
         block(async {
             let q = Arc::new(FakeQueue::default());
             *q.len.lock().unwrap() = 10_000;
@@ -898,8 +1029,42 @@ mod tests {
         });
     }
 
-    /// Langkah 7: `QueueOverloaded` 503 saat `q.count >= max_jobs`, juga untuk `enqueue_after_commit`; di bawah batas
-    /// lolos.
+    /// Step 6: an unreachable queue is an error, except during migrate: the method runs in place, also
+    /// for `enqueue_after_commit`. Other queue errors are still passed on.
+    #[test]
+    fn dead_queue_during_migrate_runs_in_place() {
+        block(async {
+            let q = Arc::new(FakeQueue::default());
+            let mut ctx = ctx_with(serde_json::json!({}), Some(q.clone()));
+            let queue_down = format!("{CONNECTION_ERROR}refused");
+            *q.down.lock().unwrap() = Some(queue_down.clone());
+            let e = ctx.enqueue(req("frappe.x.y")).await.unwrap_err();
+            assert_eq!(e.message, queue_down);
+            assert!(q.called.lock().unwrap().is_empty());
+
+            ctx.flags.in_migrate = true;
+            for after in [false, true] {
+                let mut r = req("frappe.x.y");
+                r.enqueue_after_commit = after;
+                r.kwargs.insert("a".into(), Json::from(1));
+                assert_eq!(ctx.enqueue(r).await.unwrap(), None);
+            }
+            let called = q.called.lock().unwrap().clone();
+            assert_eq!(called.len(), 2);
+            assert_eq!(called[1].0, "frappe.x.y");
+            assert_eq!(called[1].1["a"], 1);
+            assert_eq!(ctx.db.after_commit_queue().pending_len(), 0);
+
+            *q.down.lock().unwrap() = Some("redis.exceptions.ResponseError: OOM".into());
+            let e = ctx.enqueue(req("frappe.x.y")).await.unwrap_err();
+            assert_eq!(e.message, "redis.exceptions.ResponseError: OOM");
+            assert_eq!(q.called.lock().unwrap().len(), 2);
+            assert!(q.pushed.lock().unwrap().is_empty());
+        });
+    }
+
+    /// Step 7: `QueueOverloaded` 503 when `q.count >= max_jobs`, also for `enqueue_after_commit`; below the limit
+    /// it passes.
     #[test]
     fn queue_overloaded() {
         block(async {
@@ -925,7 +1090,7 @@ mod tests {
         });
     }
 
-    /// Langkah 11: `at_front_when_starved` hanya bila `q.count > 16`; `at_front` eksplisit selalu.
+    /// Step 11: `at_front_when_starved` only if `q.count > 16`; an explicit `at_front` always.
     #[test]
     fn at_front_when_starved() {
         block(async {
@@ -951,10 +1116,10 @@ mod tests {
         });
     }
 
-    /// Langkah 13: `enqueue_after_commit` -> `AfterCommit::Enqueue` tertunda dan `Ok(None)`; dibuang saat rollback,
-    /// siap sesudah commit; tidak didorong langsung.
+    /// Step 13: `enqueue_after_commit` -> `AfterCommit::Enqueue` pending and `Ok(None)`; dropped on rollback,
+    /// ready after commit; not pushed directly.
     #[test]
-    fn enqueue_after_commit_rollback_dan_commit() {
+    fn enqueue_after_commit_rollback_and_commit() {
         block(async {
             let q = Arc::new(FakeQueue::default());
             let mut ctx = ctx_with(serde_json::json!({}), Some(q.clone()));
@@ -964,7 +1129,7 @@ mod tests {
             assert_eq!(ctx.enqueue(r.clone()).await.unwrap(), None);
             assert_eq!(ctx.db.after_commit_queue().pending_len(), 1);
             ctx.db.rollback_and_chain().await.unwrap();
-            assert!(ctx.db.take_ready().is_empty(), "dibuang saat rollback");
+            assert!(ctx.db.take_ready().is_empty(), "dropped on rollback");
 
             assert_eq!(ctx.enqueue(r).await.unwrap(), None);
             ctx.db.commit_and_chain().await.unwrap();
@@ -981,9 +1146,9 @@ mod tests {
         });
     }
 
-    /// Primitif yang tidak diisi penyedia memberi galat komposisi (tidak fail-open).
+    /// A primitive that the provider does not implement gives a composition error (not fail-open).
     #[test]
-    fn primitif_bawaan_galat() {
+    fn default_primitives_are_errors() {
         block(async {
             struct Bare;
             impl JobQueue for Bare {

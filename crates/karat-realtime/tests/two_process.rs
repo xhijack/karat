@@ -1,22 +1,23 @@
-//! Realtime lintas proses dan lintas site (R12/R13, M4-D10, DEV-33): dua "proses" Karat (dua `AppState` dengan
-//! registri `Sites`, koneksi Redis, `Realtime`, dan bridge `*|events` sendiri) melayani dua site ber-DB sama di port
-//! TCP efemeral. Klien Socket.IO polling ditulis di atas TCP mentah.
+//! Realtime across processes and across sites (R12/R13, M4-D10, DEV-33): two Karat "processes" (two `AppState`s, each
+//! with its own `Sites` registry, Redis connection, `Realtime`, and `*|events` bridge) serve two sites with the same DB
+//! on ephemeral TCP ports. The Socket.IO polling client is written on raw TCP.
 //!
-//! - Event yang diterbitkan proses 1 (`RedisSink`, kanal `<db_name>|events`) sampai ke socket proses 2 di room yang
-//!   sudah di-join lewat cek izin loopback (`doctype_subscribe`, `doc_subscribe`), hanya di namespace site itu.
-//! - Pesan tanpa room sampai ke semua namespace ber-DB sama; kanal DB lain dibuang.
-//! - Cek izin per subscribe (`user_perm` ditolak untuk dokumen di luar User Permission).
-//! - `doc_viewers` hanya menghitung socket proses yang sama (DEV-33), urutan koneksi, dan "dont send update to self".
-//! - Setelah logout socket lama tetap menerima event room lamanya; subscribe baru diperiksa sebagai Guest.
+//! - An event published by process 1 (`RedisSink`, channel `<db_name>|events`) reaches a socket of process 2 in a room
+//!   that it joined through the loopback permission check (`doctype_subscribe`, `doc_subscribe`), only in the namespace
+//!   of that site.
+//! - A message without a room reaches all namespaces with the same DB; channels of other DBs are dropped.
+//! - Permission check per subscribe (`user_perm` is rejected for a document outside the User Permission).
+//! - `doc_viewers` only counts sockets of the same process (DEV-33), connection order, and "dont send update to self".
+//! - After logout the old socket still receives events of its old rooms; a new subscribe is checked as Guest.
 //!
 //! ```text
 //! KARAT_DB=karat_x KARAT_SITES_DIR=var/sites-x scripts/karat-env.sh
 //! KARAT_TEST_SITES=$PWD/var/sites-x cargo test -p karat-realtime --test two_process
 //! ```
 //!
-//! Tanpa `KARAT_TEST_SITES` uji ini dilewati. Site uji bernama acak (`rt<hex>-a.localhost`, `rt<hex>-b.localhost`)
-//! sehingga namespace-nya tidak bertabrakan dengan instans lain yang memakai DB dan Redis yang sama; prefix kanal
-//! tetap `db_name` (M4-D10). Login Administrator menambah satu baris `tabSessions` (logout di akhir).
+//! Without `KARAT_TEST_SITES` this test is skipped. The test sites have random names (`rt<hex>-a.localhost`,
+//! `rt<hex>-b.localhost`), so their namespaces do not collide with other instances that use the same DB and Redis; the
+//! channel prefix stays `db_name` (M4-D10). The Administrator login adds one `tabSessions` row (logout at the end).
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -32,7 +33,7 @@ use tokio::net::{TcpListener, TcpStream};
 const LIMITED: &str = "token ktlimitedkey001:ktlimitedsec001";
 const PERM: &str = "token ktpermkey000001:ktpermsec000001";
 
-/// Satu proses Karat uji.
+/// One Karat test process.
 struct Proc {
     state: AppState,
     rt: Realtime,
@@ -46,11 +47,11 @@ impl Drop for Proc {
     }
 }
 
-/// Renderer website uji (`WebMatch::Any` wajib): halaman web D-4.
+/// Website renderer for tests (`WebMatch::Any` is required): D-4 web page.
 fn web_any<'a>(
     ctx: &'a mut Ctx,
 ) -> BoxFuture<'a, Result<axum::response::Response, karat_core::FrappeError>> {
-    Box::pin(async move { Err(ctx.not_implemented("halaman web uji")) })
+    Box::pin(async move { Err(ctx.not_implemented("test web page")) })
 }
 
 async fn start(sites: &Path) -> Proc {
@@ -89,7 +90,7 @@ async fn start(sites: &Path) -> Proc {
     }
 }
 
-/// HTTP/1.1 mentah dengan `Connection: close`: (status, header huruf kecil, body).
+/// Raw HTTP/1.1 with `Connection: close`: (status, lower-case headers, body).
 async fn http(
     port: u16,
     method: &str,
@@ -145,7 +146,7 @@ fn dechunk(mut rest: &str) -> String {
     out
 }
 
-/// Klien Socket.IO polling minimal.
+/// Minimal Socket.IO polling client.
 struct Sock {
     port: u16,
     site: String,
@@ -215,7 +216,7 @@ impl Sock {
         self.post(&format!("42{},{args}", self.ns)).await;
     }
 
-    /// Satu long-poll; ping engine.io dijawab `3`, paket lain dikembalikan.
+    /// One long-poll; the engine.io ping is answered with `3`, other packets are returned.
     async fn poll(&self) -> Vec<String> {
         let (status, _, body) = http(self.port, "GET", &self.url(), &self.headers(), "").await;
         assert_eq!(status, 200, "{body}");
@@ -230,7 +231,7 @@ impl Sock {
         out
     }
 
-    /// Poll sampai ada paket yang memenuhi `want` (maks. 10 detik).
+    /// Poll until there is a packet that satisfies `want` (10 seconds at most).
     async fn until(&self, want: impl Fn(&str) -> bool) -> Vec<String> {
         let deadline = Instant::now() + Duration::from_secs(10);
         let mut all = Vec::new();
@@ -240,10 +241,10 @@ impl Sock {
                 return all;
             }
         }
-        panic!("paket yang ditunggu tidak tiba: {all:?}");
+        panic!("the expected packet did not arrive: {all:?}");
     }
 
-    /// Semua paket selama `dur`.
+    /// All packets during `dur`.
     async fn collect(&self, dur: Duration) -> Vec<String> {
         let deadline = Instant::now() + dur;
         let mut all = Vec::new();
@@ -258,7 +259,8 @@ impl Sock {
     }
 }
 
-/// Tunggu sampai `n` socket proses `rt` di namespace `ns` berada di `room` (join terjadi setelah loopback izin).
+/// Wait until `n` sockets of process `rt` in the namespace `ns` are in `room` (the join happens after the permission
+/// loopback).
 async fn wait_room(rt: &Realtime, ns: &str, room: &str, n: usize) {
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
@@ -272,7 +274,7 @@ async fn wait_room(rt: &Realtime, ns: &str, room: &str, n: usize) {
         }
         assert!(
             Instant::now() < deadline,
-            "room {room} di {ns}: {count} socket, bukan {n}"
+            "room {room} in {ns}: {count} sockets, not {n}"
         );
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
@@ -287,7 +289,8 @@ fn events<'a>(packets: &'a [String], ns: &str, event: &str) -> Vec<&'a str> {
         .collect()
 }
 
-/// Sites sementara: `common_site_config.json` dan dua site yang menyalin `site_config.json` site uji (DB sama).
+/// Temporary sites: `common_site_config.json` and two sites that copy the `site_config.json` of the test site (same
+/// DB).
 fn make_sites(src: &Path, tag: &str) -> (PathBuf, String, String) {
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("karat-rt-two-{tag}"));
     let _ = std::fs::remove_dir_all(&dir);
@@ -308,7 +311,7 @@ fn make_sites(src: &Path, tag: &str) -> (PathBuf, String, String) {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn event_lintas_proses_dan_site() {
+async fn events_across_processes_and_sites() {
     let Some(src) = std::env::var("KARAT_TEST_SITES").ok().map(PathBuf::from) else {
         return;
     };
@@ -318,7 +321,7 @@ async fn event_lintas_proses_dan_site() {
     let p1 = start(&dir).await;
     let p2 = start(&dir).await;
 
-    // Administrator lewat login (sesi dibagi kedua proses lewat DB dan Redis).
+    // Administrator through login (both processes share the session through the DB and Redis).
     let (status, hdrs, body) = http(
         p1.port,
         "POST",
@@ -337,7 +340,7 @@ async fn event_lintas_proses_dan_site() {
         .to_owned();
     let admin = || ("cookie", format!("sid={sid}"));
 
-    // --- Event lintas proses: subscribe di proses 2, terbit dari proses 1.
+    // --- Events across processes: subscribe in process 2, publish from process 1.
     let lim_a2 = Sock::connect(p2.port, &site_a, ("authorization", LIMITED.into())).await;
     let lim_b2 = Sock::connect(p2.port, &site_b, ("authorization", LIMITED.into())).await;
     let perm_a2 = Sock::connect(p2.port, &site_a, ("authorization", PERM.into())).await;
@@ -352,14 +355,14 @@ async fn event_lintas_proses_dan_site() {
     wait_room(&p2.rt, &ns_a, "doctype:KT Simple", 1).await;
     wait_room(&p2.rt, &ns_b, "doctype:KT Simple", 1).await;
     wait_room(&p2.rt, &ns_a, "doc:KT Simple/kt-simple-seed-1", 1).await;
-    // Izin dicek per subscribe: user_perm tidak boleh membaca kt-simple-seed-2 (User Permission).
+    // The permission is checked per subscribe: user_perm may not read kt-simple-seed-2 (User Permission).
     wait_room(&p2.rt, &ns_a, "doc:KT Simple/kt-simple-seed-2", 0).await;
 
     let deadline = Instant::now() + Duration::from_secs(10);
     while p1.rt.bridge_connects() == 0 || p2.rt.bridge_connects() == 0 {
         assert!(
             Instant::now() < deadline,
-            "bridge tidak tersambung ke Redis"
+            "the bridge did not connect to Redis"
         );
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
@@ -396,11 +399,11 @@ async fn event_lintas_proses_dan_site() {
             r#"42{ns_a},["doc_update",{{"doctype":"KT Simple","modified":"{marker}","name":"kt-simple-seed-1"}}]"#
         )]
     );
-    // Site lain di DB yang sama tidak menerima event ber-room milik site A.
+    // Another site on the same DB does not receive events for the rooms of site A.
     let got = lim_b2.collect(Duration::from_millis(900)).await;
     assert!(got.iter().all(|p| !p.contains(&marker)), "{got:?}");
 
-    // --- Tanpa room: semua namespace ber-DB sama; kanal DB lain dibuang.
+    // --- Without a room: all namespaces with the same DB; channels of other DBs are dropped.
     let redis_queue = site1.config.str("redis_queue").unwrap().to_owned();
     let raw = karat_db::cache::RedisBackend::new(&redis_queue);
     let db = site1.cache.db_name().to_owned();
@@ -418,7 +421,7 @@ async fn event_lintas_proses_dan_site() {
     let got = lim_a2.until(|p| p.contains(&want)).await;
     assert_eq!(events(&got, &ns_a, "build_event").len(), 1, "{got:?}");
 
-    // --- doc_viewers per proses (DEV-33).
+    // --- doc_viewers per process (DEV-33).
     let doc = json!(["doc_open", "KT Simple", "kt-simple-seed-1"]);
     let lim_a1 = Sock::connect(p1.port, &site_a, ("authorization", LIMITED.into())).await;
     let adm_a2 = Sock::connect(p2.port, &site_a, admin()).await;
@@ -437,11 +440,11 @@ async fn event_lintas_proses_dan_site() {
     assert_eq!(events(&got, &ns_a, "doc_viewers"), [viewers.as_str()]);
     let got = adm_a1.until(|p| p == viewers).await;
     assert_eq!(events(&got, &ns_a, "doc_viewers"), [viewers.as_str()]);
-    // Proses 2 hanya melihat dirinya sendiri: tidak ada doc_viewers ("dont send update to self").
+    // Process 2 only sees itself: no doc_viewers ("dont send update to self").
     let got = adm_a2.collect(Duration::from_millis(900)).await;
     assert!(events(&got, &ns_a, "doc_viewers").is_empty(), "{got:?}");
 
-    // doc_close Administrator: sisa penonton user_limited dikirim ke room (bukan hanya pengirim).
+    // doc_close by Administrator: the remaining viewer user_limited is sent to the room (not only to the sender).
     adm_a1
         .emit(json!(["doc_close", "KT Simple", "kt-simple-seed-1"]))
         .await;
@@ -450,8 +453,9 @@ async fn event_lintas_proses_dan_site() {
     );
     lim_a1.until(|p| p == only).await;
 
-    // --- Setelah logout (U6, risiko diterima): socket lama tetap di room-nya (`all`) dan tetap menerima; subscribe
-    // baru membaca ulang identitas dari sid yang sudah mati = Guest: KT Simple ditolak, KT Public (Guest read) lolos.
+    // --- After logout (U6, accepted risk): the old socket stays in its room (`all`) and keeps receiving; a new
+    // subscribe reads the identity again from the dead sid = Guest: KT Simple is rejected, KT Public (Guest read)
+    // passes.
     let (status, _, _) = http(
         p1.port,
         "POST",
@@ -469,7 +473,7 @@ async fn event_lintas_proses_dan_site() {
         .emit(json!(["doc_subscribe", "KT Public", "ktpub-1"]))
         .await;
     wait_room(&p2.rt, &ns_a, "doc:KT Public/ktpub-1", 2).await;
-    // Hanya lim_a2 di room doctype (adm_a2 ditolak sebagai Guest; KT Simple tanpa izin Guest).
+    // Only lim_a2 is in the doctype room (adm_a2 rejected as Guest; KT Simple has no Guest permission).
     wait_room(&p2.rt, &ns_a, "doctype:KT Simple", 1).await;
     sink.emit_via_redis(&site1, "eval_js", &json!({"m": marker}), "all")
         .await;
@@ -484,7 +488,7 @@ async fn event_lintas_proses_dan_site() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Bilangan acak tanpa crate tambahan (prefix site uji).
+/// Random numbers without an extra crate (prefix of the test sites).
 fn rand_u32() -> u32 {
     let h = karat_core::random::generate_hash(8).unwrap();
     u32::from_str_radix(&h, 16).unwrap()

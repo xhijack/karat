@@ -1,6 +1,6 @@
-# GET /api/v2/doctype/<doctype>/meta (api/v2.py:get_meta: frappe.only_for("All") lalu frappe.get_meta, diserialisasi
-# json_handler -> Meta.as_dict(no_nulls=True)): DocType KT (field, permission, child), Single, DocType inti, tidak
-# ada (404 DocType X not found), POST 405, HEAD.
+# GET /api/v2/doctype/<doctype>/meta (api/v2.py:get_meta: frappe.only_for("All"), then frappe.get_meta, serialized by
+# json_handler -> Meta.as_dict(no_nulls=True)): KT DocTypes (field, permission, child), Single, core DocTypes, missing
+# (404 DocType X not found), POST 405, HEAD.
 name: read/meta/v2_meta
 as: Administrator
 milestone: M2
@@ -11,7 +11,7 @@ steps:
     request: { method: GET, path: /api/v2/doctype/KT%20Simple/meta }
     expect_same: [status, raw]
 
-  - name: KT Parent dengan Table
+  - name: KT Parent with Table
     request: { method: GET, path: /api/v2/doctype/KT%20Parent/meta }
     expect_same: [status, raw]
 
@@ -19,7 +19,7 @@ steps:
     request: { method: GET, path: /api/v2/doctype/KT%20Child/meta }
     expect_same: [status, raw]
 
-  - name: KT Types semua fieldtype
+  - name: KT Types all fieldtypes
     request: { method: GET, path: /api/v2/doctype/KT%20Types/meta }
     expect_same: [status, raw]
 
@@ -31,11 +31,11 @@ steps:
     request: { method: GET, path: /api/v2/doctype/KT%20Series/meta }
     expect_same: [status, raw]
 
-  - name: DocType inti Role
+  - name: core DocType Role
     request: { method: GET, path: /api/v2/doctype/Role/meta }
     expect_same: [status, raw]
 
-  - name: tidak ada
+  - name: does not exist
     request: { method: GET, path: /api/v2/doctype/Nope%20Doc/meta }
     expect_same: [status, raw]
 

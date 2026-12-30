@@ -1,0 +1,56 @@
+# FR-DESK-12 (S13, M6): `_link_titles` of a report result (`desk/link_title.py:get_report_link_titles`, only DocTypes
+# with `show_title_field_in_link` that the user may read) and row filtering on several Link columns at once.
+name: write/report/query_report_links
+as: Administrator
+milestone: M6
+isolation: reset
+oracle: oe
+headers:
+  Accept: application/json
+vars:
+  r: "e2e-${uniq}-ql"
+  prm: "token ktpermkey000001:ktpermsec000001"
+  lim: "token ktlimitedkey001:ktlimitedsec001"
+steps:
+  - name: report KT Link V4
+    request:
+      method: POST
+      path: /api/resource/Report
+      json:
+        report_name: "${r}"
+        ref_doctype: KT Link V4
+        report_type: Query Report
+        is_standard: "No"
+        query: "select name, titled, submittable, any_simple, link_v4 from `tabKT Link V4` order by name"
+        roles: [{ role: KT User }]
+        columns:
+          - { fieldname: name, label: Dokumen, fieldtype: Link, options: KT Link V4 }
+          - { fieldname: titled, label: KT Titled, fieldtype: Link, options: KT Titled }
+          - { fieldname: submittable, label: KT Submittable, fieldtype: Link, options: KT Submittable }
+          - { fieldname: any_simple, label: KT Simple, fieldtype: Link, options: KT Simple }
+          - { fieldname: link_v4, label: Induk, fieldtype: Link, options: KT Link V4 }
+    expect_same: [status]
+  - name: Administrator
+    request: { method: GET, path: /api/method/frappe.desk.query_report.run, query: { report_name: "${r}" } }
+    expect_same: [status, body]
+  - name: user_limited
+    request:
+      method: GET
+      path: /api/method/frappe.desk.query_report.run
+      headers: { Authorization: "${lim}", Cookie: "" }
+      query: { report_name: "${r}" }
+    expect_same: [status, body]
+  - name: user_perm (KT Simple seed-3 outside its permissions)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.query_report.run
+      headers: { Authorization: "${prm}", Cookie: "" }
+      query: { report_name: "${r}" }
+    expect_same: [status, body]
+  - name: v2 user_limited
+    request:
+      method: GET
+      path: /api/v2/method/frappe.desk.query_report.run
+      headers: { Authorization: "${lim}", Cookie: "" }
+      query: { report_name: "${r}" }
+    expect_same: [status, body]

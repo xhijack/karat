@@ -1,0 +1,448 @@
+# S36 (M6, K-M6-115): Address, Address Template, and Contact through Desk. `contacts/doctype/address/address.py`
+# (autoname, validate, `get_address_display`, `get_default_address`, `address_query`),
+# `contacts/doctype/address_template/address_template.py` (Jinja syntax, single default,
+# `get_default_address_template`), `contacts/doctype/contact/contact.py` (`contact_query`, `address_query`,
+# `get_contact_details`, `download_vcard(s)`), `contacts/address_and_contact.py` (`filter_dynamic_link_doctypes`,
+# `remove_link`).
+#
+# Then small settings through REST and savedocs. Client Script (`custom/doctype/client_script/client_script.py`),
+# Translation, Language, Log Settings, Session Default Settings, Domain Settings, Activity Log, Custom Icon
+# (`core/doctype/*`), Country and Currency (`geo/doctype/*`), Notification Type
+# (`desk/doctype/notification_type/notification_type.py`), UTM Source (`website/doctype/utm_source/utm_source.py`),
+# Print Heading, Email Group and Email Group Member (`email/doctype/*`), and DocTypes without a controller.
+name: write/m6s36/master
+as: Administrator
+milestone: M6
+isolation: reset
+oracle: oe
+headers: { Accept: application/json, X-Requested-With: XMLHttpRequest }
+vars:
+  u: "e2e-${uniq}"
+  lim: "token ktlimitedkey001:ktlimitedsec001"
+  prm: "token ktpermkey000001:ktpermsec000001"
+steps:
+  - name: default address template
+    request: { method: GET, path: /api/method/frappe.contacts.doctype.address_template.address_template.get_default_address_template }
+    expect_same: [status, body]
+  - name: the first template becomes the default
+    request: { method: POST, path: /api/resource/Address Template, json: { country: Indonesia, template: "" } }
+    expect_same: [status, body]
+  - name: the second template takes over the default
+    request:
+      method: POST
+      path: /api/resource/Address Template
+      json: { country: Malaysia, is_default: 1, template: "{{ address_line1 }}<br>{{ city | upper }}{% if phone %} T {{ phone }}{% endif %}" }
+    expect_same: [status, body]
+    db_check: [{ table: tabAddress Template, columns: [name, is_default] }]
+  - name: the default may not be deleted
+    request: { method: DELETE, path: /api/resource/Address Template/Malaysia }
+    expect_same: [status, body]
+  - name: broken template
+    request: { method: POST, path: /api/resource/Address Template, json: { country: Singapore, template: "{% if city %}x" } }
+    expect_same: [status, error_shape]
+  - name: Contact
+    request:
+      method: POST
+      path: /api/resource/Contact
+      json:
+        first_name: "${u}"
+        last_name: Satu
+        company_name: Contoh
+        email_ids: [{ email_id: "${u}@example.com", is_primary: 1 }, { email_id: "${u}-b@example.com" }]
+        phone_nos: [{ phone: "021 555", is_primary_phone: 1 }, { phone: "0812 555", is_primary_mobile_no: 1 }]
+    expect_same: [status, body]
+    capture: { c: body.data.name }
+  - name: Address without links uses the title
+    request:
+      method: POST
+      path: /api/resource/Address
+      json: { address_title: "${u}", address_type: Office, address_line1: Jalan Satu 1, city: Bandung, country: Indonesia, phone: "022 1" }
+    expect_same: [status, body]
+    capture: { a: body.data.name }
+  - name: second Address for the Contact, without a title
+    request:
+      method: POST
+      path: /api/resource/Address
+      json:
+        address_type: Billing
+        address_line1: Jalan Dua 2
+        address_line2: Lantai 3
+        city: Jakarta
+        pincode: "10110"
+        country: Malaysia
+        is_primary_address: 1
+        links: [{ link_doctype: Contact, link_name: "${c}" }, { link_doctype: Contact, link_name: "${c}" }]
+    expect_same: [status, body]
+    capture: { b: body.data.name }
+  - name: title and links empty
+    request: { method: POST, path: /api/resource/Address, json: { address_type: Shop, address_line1: x, city: y, country: Indonesia } }
+    expect_same: [status, body]
+  - name: Contact linked to the Address
+    request: { method: PUT, path: "/api/resource/Contact/${c}", json: { address: "${b}", links: [{ link_doctype: Address, link_name: "${b}" }] } }
+    expect_same: [status, body]
+  - name: address display from the name
+    request: { method: POST, path: /api/method/frappe.contacts.doctype.address.address.get_address_display, form: { address_dict: "${b}" } }
+    expect_same: [status, body]
+  - name: address display from a dict
+    request:
+      method: POST
+      path: /api/method/frappe.contacts.doctype.address.address.get_address_display
+      json: { address_dict: { address_line1: "<b>x</b>", city: Kota, country: Indonesia, email_id: a@example.com } }
+    expect_same: [status, body]
+  - name: primary address of the Contact
+    request:
+      method: GET
+      path: /api/method/frappe.contacts.doctype.address.address.get_default_address
+      query: { doctype: Contact, name: "${c}" }
+    expect_same: [status, body]
+  - name: sort_key outside the list
+    request:
+      method: GET
+      path: /api/method/frappe.contacts.doctype.address.address.get_default_address
+      query: { doctype: Contact, name: "${c}", sort_key: city }
+    expect_same: [status, body]
+  - name: address_query via search_link
+    request:
+      method: POST
+      path: /api/method/frappe.desk.search.search_link
+      form:
+        doctype: Address
+        txt: Jak
+        query: frappe.contacts.doctype.address.address.address_query
+        filters: { link_doctype: Contact, link_name: "${c}" }
+    expect_same: [status, body]
+  - name: contact_query via search_link
+    request:
+      method: POST
+      path: /api/method/frappe.desk.search.search_link
+      form:
+        doctype: Contact
+        txt: "e2e"
+        query: frappe.contacts.doctype.contact.contact.contact_query
+        filters: { link_doctype: Address, link_name: "${b}" }
+    expect_same: [status, body]
+  - name: contact_query user_limited
+    request:
+      method: POST
+      path: /api/method/frappe.desk.search.search_link
+      headers: { Authorization: "${lim}", Cookie: "sid=Guest" }
+      form:
+        doctype: Contact
+        txt: ""
+        query: frappe.contacts.doctype.contact.contact.contact_query
+        filters: { link_doctype: Address, link_name: "${b}" }
+    expect_same: [status, body]
+  - name: DocType choices for dynamic links
+    request:
+      method: POST
+      path: /api/method/frappe.desk.search.search_link
+      form:
+        doctype: DocType
+        txt: ""
+        query: frappe.contacts.address_and_contact.filter_dynamic_link_doctypes
+        filters: { fieldtype: HTML, fieldname: address_html }
+    expect_same: [status, body]
+  - name: addresses from the Contact links
+    request:
+      method: POST
+      path: /api/method/frappe.contacts.doctype.contact.contact.address_query
+      form: { links: [{ link_doctype: Contact, link_name: "${c}" }] }
+    expect_same: [status, body]
+  - name: addresses from the Contact links user_limited
+    request:
+      method: POST
+      path: /api/method/frappe.contacts.doctype.contact.contact.address_query
+      form: { links: [{ link_doctype: Contact, link_name: "${c}" }] }
+      headers: { Authorization: "${lim}", Cookie: "sid=Guest" }
+    expect_same: [status, body]
+  - name: address display user_limited
+    request:
+      method: POST
+      path: /api/method/frappe.contacts.doctype.address.address.get_address_display
+      form: { address_dict: "${b}" }
+      headers: { Authorization: "${lim}", Cookie: "sid=Guest" }
+    expect_same: [status, body]
+  - name: Contact details
+    request: { method: GET, path: /api/method/frappe.contacts.doctype.contact.contact.get_contact_details, query: { contact: "${c}" } }
+    expect_same: [status, body]
+  - name: Contact details user_limited
+    request:
+      method: GET
+      path: /api/method/frappe.contacts.doctype.contact.contact.get_contact_details
+      query: { contact: "${c}" }
+      headers: { Authorization: "${lim}", Cookie: "sid=Guest" }
+    expect_same: [status, body]
+  - name: vCard
+    request: { method: GET, path: /api/method/frappe.contacts.doctype.contact.contact.download_vcard, query: { contact: "${c}" } }
+    expect_same: [status, headers.content-type, headers.content-disposition, raw]
+  - name: vCard user_limited
+    request:
+      method: GET
+      path: /api/method/frappe.contacts.doctype.contact.contact.download_vcards
+      query: { contacts: '["${c}"]' }
+      headers: { Authorization: "${lim}", Cookie: "sid=Guest" }
+    expect_same: [status, body]
+  - name: second Contact without an email
+    request: { method: POST, path: /api/resource/Contact, json: { first_name: "${u}", last_name: Dua, phone_nos: [{ phone: "021 556", is_primary_phone: 1 }] } }
+    expect_same: [status, body]
+    capture: { c2: body.data.name }
+  # The file name holds the time; the content of `filters` in the Access Log is checked by dbdiff.
+  - name: several vCards
+    request:
+      method: GET
+      path: /api/method/frappe.contacts.doctype.contact.contact.download_vcards
+      query: { contacts: '["${c}", "${c2}"]' }
+    expect_same: [status, headers.content-type, raw]
+  - name: Address owned by user_perm
+    request:
+      method: POST
+      path: /api/resource/Address
+      headers: { Authorization: "${prm}", Cookie: "sid=Guest" }
+      json: { address_title: "${u} izin", address_type: Shop, address_line1: x, city: Kupang, country: Indonesia }
+    expect_same: [status, body]
+  - name: Contact owned by user_perm
+    request:
+      method: POST
+      path: /api/resource/Contact
+      headers: { Authorization: "${prm}", Cookie: "sid=Guest" }
+      json: { first_name: "${u}", last_name: Izin }
+    expect_same: [status, body]
+  - name: User Permission on the country
+    request: { method: POST, path: /api/resource/User Permission, json: { user: user_perm@example.com, allow: Country, for_value: Malaysia } }
+    expect_same: [status, body.data.for_value]
+  - name: User Permission Contact
+    request: { method: POST, path: /api/resource/User Permission, json: { user: user_perm@example.com, allow: Contact, for_value: "${c}" } }
+    expect_same: [status, body.data.for_value]
+  - name: address_query with User Permission
+    request:
+      method: POST
+      path: /api/method/frappe.desk.search.search_link
+      headers: { Authorization: "${prm}", Cookie: "sid=Guest" }
+      form: { doctype: Address, txt: "", query: frappe.contacts.doctype.address.address.address_query, reference_doctype: Contact, link_fieldname: address }
+    expect_same: [status, body]
+  - name: Contact.address ignores User Permission
+    request:
+      method: POST
+      path: /api/resource/Property Setter
+      json: { doctype_or_field: DocField, doc_type: Contact, field_name: address, property: ignore_user_permissions, property_type: Check, value: "1" }
+    expect_same: [status, body]
+  - name: address_query ignores User Permission
+    request:
+      method: POST
+      path: /api/method/frappe.desk.search.search_link
+      headers: { Authorization: "${prm}", Cookie: "sid=Guest" }
+      form:
+        doctype: Address
+        txt: ""
+        query: frappe.contacts.doctype.address.address.address_query
+        reference_doctype: Contact
+        link_fieldname: address
+        ignore_user_permissions: 1
+    expect_same: [status, body]
+  - name: Link field to Contact
+    request:
+      method: POST
+      path: /api/resource/Property Setter
+      json: { doctype_or_field: DocField, doc_type: KT V4 Misc, field_name: kt_single, property: options, property_type: Text, value: Contact }
+    expect_same: [status, body]
+  - name: contact_query with User Permission
+    request:
+      method: POST
+      path: /api/method/frappe.desk.search.search_link
+      headers: { Authorization: "${prm}", Cookie: "sid=Guest" }
+      form: { doctype: Contact, txt: "", query: frappe.contacts.doctype.contact.contact.contact_query, reference_doctype: KT V4 Misc, link_fieldname: kt_single }
+    expect_same: [status, body]
+  - name: Link field to Contact ignores User Permission
+    request:
+      method: POST
+      path: /api/resource/Property Setter
+      json: { doctype_or_field: DocField, doc_type: KT V4 Misc, field_name: kt_single, property: ignore_user_permissions, property_type: Check, value: "1" }
+    expect_same: [status, body]
+  - name: contact_query ignores User Permission
+    request:
+      method: POST
+      path: /api/method/frappe.desk.search.search_link
+      headers: { Authorization: "${prm}", Cookie: "sid=Guest" }
+      form:
+        doctype: Contact
+        txt: ""
+        query: frappe.contacts.doctype.contact.contact.contact_query
+        reference_doctype: KT V4 Misc
+        link_fieldname: kt_single
+        ignore_user_permissions: 1
+    expect_same: [status, body]
+  - name: link removed
+    request:
+      method: POST
+      path: /api/method/frappe.contacts.address_and_contact.remove_link
+      form: { doctype: Address, name: "${b}", link_doctype: Contact, link_name: "${c}" }
+    expect_same: [status, body]
+    db_check: [{ table: tabDynamic Link, where: "parent in ('${b}', '${c}')" }]
+  - name: remove_link user_limited
+    request:
+      method: POST
+      path: /api/method/frappe.contacts.address_and_contact.remove_link
+      form: { doctype: Contact, name: "${c}", link_doctype: Address, link_name: "${b}" }
+      headers: { Authorization: "${lim}", Cookie: "sid=Guest" }
+    expect_same: [status, body]
+  - name: linked Address cannot be deleted
+    request: { method: DELETE, path: "/api/resource/Address/${b}" }
+    expect_same: [status, body]
+  - name: invitation without an email
+    request: { method: POST, path: /api/method/frappe.contacts.doctype.contact.contact.invite_user, form: { contact: "${c2}" } }
+    expect_same: [status, body]
+  - name: invitation
+    request: { method: POST, path: /api/method/frappe.contacts.doctype.contact.contact.invite_user, form: { contact: "${c}" } }
+    expect_same: [status, body]
+    db_check: [{ table: tabUser, where: "name = '${u}@example.com'", columns: [name, first_name, last_name, user_type, enabled] }]
+  - name: Client Script
+    request:
+      method: POST
+      path: /api/resource/Client Script
+      json: { name: S36 ToDo, dt: ToDo, view: Form, enabled: 1, script: "frappe.ui.form.on('ToDo', { refresh(frm) { frm.set_intro('S36'); } });" }
+    expect_same: [status, body]
+  - name: Client Script applies in the form
+    request: { method: GET, path: /api/method/frappe.desk.form.load.getdoctype, query: { doctype: ToDo } }
+    expect_same: [status, "body.docs[0].__custom_js"]
+  - name: Client Script disabled
+    request: { method: PUT, path: /api/resource/Client Script/S36 ToDo, json: { enabled: 0 } }
+    expect_same: [status, body]
+  - name: disabled Client Script is not sent
+    request: { method: GET, path: /api/method/frappe.desk.form.load.getdoctype, query: { doctype: ToDo } }
+    expect_same: [status, "body.docs[0].__custom_js"]
+  - name: Translation is sanitized
+    request:
+      method: POST
+      path: /api/resource/Translation
+      json: { language: id, source_text: S36 Teks, translated_text: "<script>x</script><b>Isi</b>" }
+    expect_same: [status, body.data.translated_text, body.data.source_text]
+  - name: Country
+    request: { method: POST, path: /api/resource/Country, json: { country_name: S36 Negeri, code: id } }
+    expect_same: [status, body]
+  - name: Country wrong code
+    request: { method: POST, path: /api/resource/Country, json: { country_name: S36 Salah, code: xk } }
+    expect_same: [status, body]
+  - name: Currency
+    request:
+      method: POST
+      path: /api/resource/Currency
+      json: { currency_name: S36, enabled: 1, fraction: Sen, fraction_units: 100, symbol: S6, number_format: "#.###,##" }
+    expect_same: [status, body]
+  - name: Language
+    request: { method: POST, path: /api/resource/Language, json: { language_code: qs, language_name: S36 Bahasa, enabled: 1 } }
+    expect_same: [status, body]
+  - name: Language wrong code
+    request: { method: POST, path: /api/resource/Language, json: { language_code: q1, language_name: S36 Salah } }
+    expect_same: [status, body]
+  - name: Language formats change the user defaults
+    request: { method: PUT, path: /api/resource/Language/en, json: { date_format: dd.mm.yyyy, first_day_of_the_week: Monday } }
+    expect_same: [status, body]
+    db_check: [{ table: tabDefaultValue, where: "defkey in ('date_format', 'time_format', 'number_format', 'first_day_of_the_week')", columns: [parent, defkey, defvalue] }]
+  - name: Log Settings
+    request:
+      method: PUT
+      path: /api/resource/Log Settings/Log Settings
+      json: { logs_to_clear: [{ ref_doctype: Error Log, days: 7 }, { ref_doctype: Error Log, days: 9 }, { ref_doctype: ToDo, days: 5 }] }
+    # The message "Added default log doctypes" lists the content of a Python `set`; its order is random per process in
+    # the oracle itself.
+    expect_same: [status, body.data]
+  - name: Log Settings choices
+    request:
+      method: POST
+      path: /api/method/frappe.desk.search.search_link
+      form: { doctype: DocType, txt: "", query: frappe.core.doctype.log_settings.log_settings.get_log_doctypes }
+    expect_same: [status, body]
+  - name: Error Log not viewed yet
+    request: { method: GET, path: /api/method/frappe.core.doctype.log_settings.log_settings.has_unseen_error_log }
+    expect_same: [status, body]
+  - name: Session Default Settings
+    request: { method: PUT, path: /api/resource/Session Default Settings/Session Default Settings, json: { session_defaults: [{ ref_doctype: Currency }] } }
+    expect_same: [status, body]
+  - name: Domain Settings
+    request: { method: PUT, path: /api/resource/Domain Settings/Domain Settings, json: { active_domains: [] } }
+    expect_same: [status, body.data.active_domains]
+  - name: Custom Icon
+    request:
+      method: POST
+      path: /api/resource/Custom Icon
+      json: { icon_name: s36-ikon, svg: "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8' onload='x()'><path d='M0 0h8v8z'/></svg>" }
+    expect_same: [status, body]
+  - name: Custom Icon wrong name
+    request: { method: POST, path: /api/resource/Custom Icon, json: { icon_name: "s36 ikon", svg: "<svg/>" } }
+    expect_same: [status, body]
+  - name: Notification Type
+    request: { method: POST, path: /api/resource/Notification Type, json: { type_name: S36 Jenis, enabled: 1 } }
+    expect_same: [status, body]
+  - name: Notification Type list
+    request: { method: GET, path: /api/method/frappe.desk.doctype.notification_type.notification_type.get_notification_types }
+    expect_same: [status, headers.cache-control, body]
+    unordered: [body.message]
+  - name: Notification Type email for all users
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.notification_type.notification_type.enable_email_for_all_users
+      json: { notification_type: S36 Jenis }
+    expect_same: [status, body]
+  - name: standard Notification Type cannot be deleted
+    request: { method: DELETE, path: /api/resource/Notification Type/Mention }
+    expect_same: [status, body]
+  - name: UTM Source
+    request: { method: POST, path: /api/resource/UTM Source, json: { name: S36 Sumber, slug: "S36 Sumber Baru" } }
+    expect_same: [status, body]
+  - name: Print Heading
+    request: { method: POST, path: /api/resource/Print Heading, json: { print_heading: S36 Kepala } }
+    expect_same: [status, body]
+  - name: Email Group
+    request: { method: POST, path: /api/resource/Email Group, json: { title: S36 Grup, welcome_url: "https://example.com/a?b=1", add_query_parameters: 1 } }
+    expect_same: [status, body]
+  - name: Email Group members
+    request: { method: POST, path: /api/resource/Email Group Member, json: { email_group: S36 Grup, email: s36@example.com } }
+    expect_same: [status, body.data.email]
+  - name: add members from text
+    request:
+      method: POST
+      path: /api/method/frappe.email.doctype.email_group.email_group.add_subscribers
+      json: { name: S36 Grup, email_list: "s36@example.com, s36b@example.com\ns36c@example.com" }
+    expect_same: [status, body]
+    db_check: [{ table: tabEmail Group, columns: [name, total_subscribers] }]
+  - name: load Email Group in the form
+    request: { method: GET, path: /api/method/frappe.desk.form.load.getdoc, query: { doctype: Email Group, name: S36 Grup } }
+    expect_same: [status, "body.docs[0].__onload", "body.docs[0].total_subscribers"]
+  - name: delete the Email Group
+    request: { method: DELETE, path: /api/resource/Email Group/S36 Grup }
+    expect_same: [status, body]
+  - name: Activity Log
+    request:
+      method: POST
+      path: /api/resource/Activity Log
+      json: { subject: S36, user: Administrator, reference_doctype: Contact, reference_name: User Terbatas, operation: Login }
+    expect_same: [status, body.data.status, body.data.full_name, body.data.timeline_doctype, body.data.timeline_name]
+  - name: Client Script by user_limited
+    request:
+      method: POST
+      path: /api/resource/Client Script
+      headers: { Authorization: "${lim}", Cookie: "sid=Guest" }
+      json: { name: S36 Lain, dt: ToDo, script: "1" }
+    expect_same: [status, body]
+  - name: Translation of the address type
+    request: { method: POST, path: /api/resource/Translation, json: { language: en, source_text: Office, translated_text: Kantor } }
+    expect_same: [status, body.data.translated_text]
+  - name: Translation of the address label
+    request: { method: POST, path: /api/resource/Translation, json: { language: en, source_text: Phone, translated_text: Telepon } }
+    expect_same: [status, body.data.translated_text]
+  - name: Address name uses the Translation
+    request:
+      method: POST
+      path: /api/resource/Address
+      json: { address_title: "${u}", address_type: Office, address_line1: x, city: y, country: Indonesia, phone: "022 2" }
+    expect_same: [status, body]
+    capture: { a2: body.data.name }
+  - name: Address name conflict
+    request:
+      method: POST
+      path: /api/resource/Address
+      json: { address_title: "${u}", address_type: Office, address_line1: x, city: y, country: Indonesia }
+    expect_same: [status, body]
+  - name: display label uses the Translation
+    request: { method: POST, path: /api/method/frappe.contacts.doctype.address.address.get_address_display, form: { address_dict: "${a2}" } }
+    expect_same: [status, body]

@@ -1,12 +1,12 @@
-//! Field child table dan link lewat join (`database/query.py`: `DynamicTableField.parse`, `ChildTableField`,
+//! Child table and link fields through joins (`database/query.py`: `DynamicTableField.parse`, `ChildTableField`,
 //! `LinkTableField`, `Engine.get_link_table_alias`), FR-DB-1/FR-DB-2.
 //!
-//! - `ChildTableField`: `LEFT JOIN tab<Child> ON parent = utama.name AND parenttype = '<utama>'`, ditambah
-//!   `AND parentfield = '<field>'` bila diakses lewat field Table (`items.qty`), tanpa bila lewat notasi
-//!   `tabChild.f`. Join pertama yang menang (`query.is_joined`).
-//! - `LinkTableField`: `` LEFT JOIN `tab<Target>` `tab_<Target>_<n>` ON alias.name = utama.<link> `` (+ kondisi
-//!   permission target, diisi mesin). Alias dikunci per `(doctype, link_fieldname)` dan dihitung per DocType
-//!   target ([`LinkAliases`]).
+//! - `ChildTableField`: `LEFT JOIN tab<Child> ON parent = main.name AND parenttype = '<main>'`, plus
+//!   `AND parentfield = '<field>'` if accessed through a Table field (`items.qty`), without it if accessed through the
+//!   `tabChild.f` notation. The first join wins (`query.is_joined`).
+//! - `LinkTableField`: `` LEFT JOIN `tab<Target>` `tab_<Target>_<n>` ON alias.name = main.<link> `` (+ the target's
+//!   permission condition, filled in by the engine). Aliases are keyed by `(doctype, link_fieldname)` and counted per
+//!   target DocType ([`LinkAliases`]).
 
 use super::ast::{Criterion, Join, JoinKind, Select, TableRef, Term};
 use super::env::QueryEnv;
@@ -28,10 +28,10 @@ static AS_SPLIT: LazyLock<Option<Regex>> = LazyLock::new(|| Regex::new(r"(?i)\s+
 
 fn re(r: &'static LazyLock<Option<Regex>>) -> QueryResult<&'static Regex> {
     r.as_ref()
-        .ok_or_else(|| QueryError::unsupported("pola regex mesin query gagal dikompilasi"))
+        .ok_or_else(|| QueryError::unsupported("a query engine regex pattern failed to compile"))
 }
 
-/// Hasil `DynamicTableField.parse`.
+/// Result of `DynamicTableField.parse`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DynamicField {
     /// `ChildTableField(doctype, fieldname, parent_doctype, parent_fieldname, alias)`.
@@ -53,14 +53,14 @@ pub enum DynamicField {
 }
 
 impl DynamicField {
-    /// DocType tabel target (child atau link).
+    /// DocType of the target table (child or link).
     pub fn doctype(&self) -> &str {
         match self {
             DynamicField::Child { doctype, .. } | DynamicField::Link { doctype, .. } => doctype,
         }
     }
 
-    /// Field di tabel target.
+    /// Field in the target table.
     pub fn fieldname(&self) -> &str {
         match self {
             DynamicField::Child { fieldname, .. } | DynamicField::Link { fieldname, .. } => {
@@ -78,7 +78,7 @@ impl DynamicField {
     }
 }
 
-/// `DynamicTableField.parse(field, doctype, allow_tab_notation)`; `meta` = meta `doctype` (tabel utama).
+/// `DynamicTableField.parse(field, doctype, allow_tab_notation)`; `meta` = the meta of `doctype` (the main table).
 pub fn parse(
     field: &str,
     doctype: &str,
@@ -93,7 +93,7 @@ pub fn parse(
     if field.to_lowercase().contains(" as ") {
         let parts: Vec<String> = re(&AS_SPLIT)?.split(&field).map(str::to_owned).collect();
         if parts.len() > 1 {
-            // Alias dari kemunculan ` as ` terakhir.
+            // Alias from the last occurrence of ` as `.
             alias = parts.last().map(|a| {
                 a.trim()
                     .trim_matches(|c| c == '`' || c == '"' || c == '\'')
@@ -174,7 +174,7 @@ impl LinkAliases {
     }
 }
 
-/// `ChildTableField.apply_join`: tabel child (tanpa alias) di-LEFT JOIN bila belum.
+/// `ChildTableField.apply_join`: the child table (without an alias) is LEFT JOINed if it is not yet.
 pub fn join_child(
     q: &mut Select,
     child: &str,
@@ -200,16 +200,16 @@ pub fn join_child(
     table
 }
 
-/// Argumen permission `Engine` yang dipakai join link (`apply_permissions`).
+/// The `Engine` permission arguments that a link join uses (`apply_permissions`).
 #[derive(Debug, Clone, Copy)]
 pub struct LinkPerm<'a> {
     pub reference_doctype: Option<&'a str>,
     pub ignore_user_permissions: bool,
 }
 
-/// `LinkTableField.apply_join`: alias `tab_<doctype>_<n>`; bila belum di-join, `LEFT JOIN ... ON alias.name =
-/// utama.<link>` ditambah kondisi permission target (`clause &= get_permission_conditions(doctype, alias)`)
-/// saat `perm` berisi. `CondPlan::Denied` -> `Insufficient Permission for <strong>target</strong>`.
+/// `LinkTableField.apply_join`: alias `tab_<doctype>_<n>`; if not joined yet, `LEFT JOIN ... ON alias.name =
+/// main.<link>` plus the target's permission condition (`clause &= get_permission_conditions(doctype, alias)`)
+/// when `perm` is set. `CondPlan::Denied` -> `Insufficient Permission for <strong>target</strong>`.
 pub async fn join_link(
     q: &mut Select,
     aliases: &mut LinkAliases,
@@ -233,7 +233,7 @@ pub async fn join_link(
             .map(|t| t.sql_name())
             .collect();
         let provider = env.perm().ok_or_else(|| {
-            QueryError::unsupported("join link dengan permission tanpa penyedia permission")
+            QueryError::unsupported("link join with permission but without a permission provider")
         })?;
         let cond = provider
             .conditions(CondRequest {
@@ -289,7 +289,7 @@ mod tests {
     }
 
     #[test]
-    fn parse_child_link_dan_alias_terakhir() {
+    fn parse_child_link_and_last_alias() {
         let m = meta();
         let p = |f: &str, tab: bool| parse(f, "KT Parent", &m, tab).unwrap();
         assert_eq!(
@@ -320,7 +320,7 @@ mod tests {
     }
 
     #[test]
-    fn alias_link_per_doctype_dan_field() {
+    fn link_alias_per_doctype_and_field() {
         let mut a = LinkAliases::default();
         assert_eq!(a.alias("User", "owner"), "tab_User_1");
         assert_eq!(a.alias("User", "modified_by"), "tab_User_2");
@@ -328,9 +328,9 @@ mod tests {
         assert_eq!(a.alias("KT Simple", "simple"), "tab_KT Simple_1");
     }
 
-    /// Join link dengan kondisi permission target di `ON` (perm.md 4, user_limited `user.full_name`).
+    /// Link join with the target's permission condition in `ON` (perm.md 4, user_limited `user.full_name`).
     #[tokio::test]
-    async fn join_link_dengan_kondisi_on() {
+    async fn link_join_with_on_condition() {
         use super::super::env::FixedPermission;
         use super::super::plan::{PermCond, PermPlan, PermTable, PlanType};
         let mut conds = HashMap::new();
@@ -367,7 +367,7 @@ mod tests {
         let t = join_link(&mut q, &mut aliases, &mut env, perm, "User", "user")
             .await
             .unwrap();
-        // Join kedua lewat field yang sama memakai alias yang sama tanpa join baru.
+        // A second join through the same field uses the same alias without a new join.
         let t2 = join_link(&mut q, &mut aliases, &mut env, perm, "User", "user")
             .await
             .unwrap();
@@ -383,9 +383,9 @@ mod tests {
         );
     }
 
-    /// `is_joined`: join child pertama menang, jadi `tabKT Child.item` lalu `items.qty` tanpa `parentfield`.
+    /// `is_joined`: the first child join wins, so `tabKT Child.item` and then `items.qty` has no `parentfield`.
     #[test]
-    fn join_child_pertama_menang() {
+    fn first_child_join_wins() {
         let mut q = Select::new("KT Parent");
         let t1 = join_child(&mut q, "KT Child", "KT Parent", None);
         let t2 = join_child(&mut q, "KT Child", "KT Parent", Some("items"));

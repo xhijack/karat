@@ -1,6 +1,7 @@
-# `order_by` eksplisit (`database/query.py:Engine.apply_order_by`, `_validate_order_by`, FR-DB-5) lewat reportview
-# (mode compat): beberapa kolom, tanpa arah (compat ASC), arah huruf besar/campur, spasi ganda, koma kosong,
-# backtick tabel utama, alias field, alias fungsi, dan nama alias yang juga kolom (MariaDB memakai alias di ORDER BY).
+# Explicit `order_by` (`database/query.py:Engine.apply_order_by`, `_validate_order_by`, FR-DB-5) through reportview
+# (compat mode): several columns, no direction (compat ASC), uppercase/mixed-case direction, double spaces, empty
+# commas, main table backticks, field alias, function alias, and an alias name that is also a column (MariaDB uses the
+# alias in ORDER BY).
 name: read/order/explicit
 milestone: M2
 as: Administrator
@@ -8,7 +9,7 @@ headers:
   Accept: application/json
   X-Requested-With: XMLHttpRequest
 steps:
-  - name: beberapa kolom dengan dan tanpa arah
+  - name: several columns with and without a direction
     request:
       method: GET
       path: /api/method/frappe.desk.reportview.get_list
@@ -19,7 +20,7 @@ steps:
         order_by: status, qty DESC, name
     expect_same: [status, body]
 
-  - name: arah huruf campur dan spasi ganda
+  - name: mixed-case direction and double spaces
     request:
       method: GET
       path: /api/method/frappe.desk.reportview.get_list
@@ -30,7 +31,7 @@ steps:
         order_by: "rate   Desc ,, name aSc"
     expect_same: [status, body]
 
-  - name: backtick tabel utama
+  - name: backtick main table
     request:
       method: GET
       path: /api/method/frappe.desk.reportview.get_list
@@ -41,7 +42,7 @@ steps:
         order_by: "`tabKT Simple`.`posting_date` desc, `tabKT Simple`.name asc"
     expect_same: [status, body]
 
-  - name: alias field dan alias fungsi
+  - name: field alias and function alias
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.get_list
@@ -54,7 +55,7 @@ steps:
         limit_page_length: 10
     expect_same: [status, body]
 
-  - name: alias yang juga nama kolom lain
+  - name: alias that is also the name of another column
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.get_list
@@ -66,7 +67,7 @@ steps:
         order_by: qty asc, name asc
     expect_same: [status, body]
 
-  - name: reportview.get dengan order_by bertitik backtick
+  - name: reportview.get with a dotted backtick order_by
     request:
       method: GET
       path: /api/method/frappe.desk.reportview.get

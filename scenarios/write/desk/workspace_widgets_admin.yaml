@@ -1,25 +1,26 @@
-# Widget workspace ber-chart sebagai Administrator (FR-DESK-2, FR-DESK-6, M4-D6; S5b N7), urutan seperti Desk membuka
-# `KT Workspace Charts`: `desk/desktop.py:get_desktop_page`, Dashboard Settings (`dashboard_utils.js`), lalu per chart
-# `frappe.desk.doctype.dashboard_chart.dashboard_chart.get` (QUERY form, `chart_widget.js:fetch`: `refresh: 1` dan
-# argumen kosong `""`).
-# - `utils/dashboard.py:cache_source`: `get_doc("Dashboard Chart", chart_name)` tanpa cek izin, kunci
-#   `chart-data:<chart>` dibaca (tidak pernah ditulis di v16.63.1, jadi `refresh: 0` menghitung ulang),
-#   `generate_and_cache_results`, lalu `frappe.enqueue(update_last_synced_on, synced_on=now(), job_id=
-#   "chart-last-synced:<site>:<chart>", deduplicate=True)`. Sejak M5 S10 job berjalan di worker sesudah respons di
-#   kedua sisi (oracle: RQ, Karat: `karat worker`); nilainya waktu enqueue per sisi, job kedua dibuang selama job
-#   pertama masih antre, dan bisa belum tertulis saat dibaca, jadi `last_synced_on` tetap volatile di
-#   `frappe.client.get` dan di dbdiff (`scenarios/write/dbdiff.yaml`; sisa ketidakdeterministikan DEV-29).
-# - `dashboard_chart.py:get` (`filters` kosong -> `filters_json` chart, `docstatus < 2`), `get_group_by_chart_config`
-#   (KT Simple `status`, label null dan kosong apa adanya, urutan `count desc`), `get_chart_config` dan `get_result`
-#   (Count: nilai `int` 0 bila tidak ada baris di periode, `float` bila ada), label Daily/Weekly
-#   `format_date(get_period(...), parse_day_first=True)`, `dates` = `get_period_beginning`; timespan Last
-#   Week/Month/Quarter/Year, All Time, Select Date Range (`get_datetime`), time_interval Daily..Yearly
-#   (`utils/dateutils.py`).
-# - `number_card.py:get_result`/`get_percentage_difference` atas Error Log: isinya hanya stabil di DB pulihan.
-# Chart di snapshot: Error Log, Activity Log, Notification Log, dan Web Page View kosong; Activity Log berisi login
-# setup harness (Login Activity); Scheduled Job Type 42 baris 07-12-2026 (Background Job Activity).
-# Menulis Dashboard Settings dan `last_synced_on` (M4-D4 b), jadi `isolation: reset`. Langkah tanpa 5xx: error 500
-# oracle menulis Error Log (`log_error_snapshot`) yang dihitung chart Error Log.
+# Widgets of a workspace with charts as Administrator (FR-DESK-2, FR-DESK-6, M4-D6; S5b N7), in the order in which Desk
+# opens `KT Workspace Charts`: `desk/desktop.py:get_desktop_page`, Dashboard Settings (`dashboard_utils.js`), then per
+# chart `frappe.desk.doctype.dashboard_chart.dashboard_chart.get` (QUERY form, `chart_widget.js:fetch`: `refresh: 1` and
+# empty arguments `""`).
+# - `utils/dashboard.py:cache_source`: `get_doc("Dashboard Chart", chart_name)` without a permission check, the key
+#   `chart-data:<chart>` is read (never written in v16.63.1, so `refresh: 0` computes again),
+#   `generate_and_cache_results`, then
+#   `frappe.enqueue(update_last_synced_on, synced_on=now(), job_id= "chart-last-synced:<site>:<chart>", deduplicate=True)`.
+#   Since M5 S10 the job runs in a worker after the response on both sides (oracle: RQ, Karat: `karat worker`); its
+#   value is the enqueue time per side, a second job is dropped while the first one is still queued, and it may not be
+#   written yet when it is read, so `last_synced_on` stays volatile in `frappe.client.get` and in dbdiff
+#   (`scenarios/write/dbdiff.yaml`; the remaining nondeterminism of DEV-29).
+# - `dashboard_chart.py:get` (empty `filters` -> the chart's `filters_json`, `docstatus < 2`),
+#   `get_group_by_chart_config` (KT Simple `status`, null and empty labels as they are, order `count desc`),
+#   `get_chart_config` and `get_result` (Count: the value is `int` 0 when there are no rows in the period, `float` when
+#   there are), labels Daily/Weekly `format_date(get_period(...), parse_day_first=True)`, `dates` =
+#   `get_period_beginning`; timespan Last Week/Month/Quarter/Year, All Time, Select Date Range (`get_datetime`),
+#   time_interval Daily..Yearly (`utils/dateutils.py`).
+# - `number_card.py:get_result`/`get_percentage_difference` over Error Log: its content is only stable in a restored DB.
+# Charts in the snapshot: Error Log, Activity Log, Notification Log, and Web Page View are empty; Activity Log holds the
+# login of the harness setup (Login Activity); Scheduled Job Type 42 rows of 07-12-2026 (Background Job Activity).
+# Writes Dashboard Settings and `last_synced_on` (M4-D4 b), so `isolation: reset`. No step gives a 5xx: a 500 error of
+# the oracle writes an Error Log (`log_error_snapshot`), which the Error Log chart counts.
 name: write/desk/workspace_widgets_admin
 as: Administrator
 milestone: M4
@@ -71,7 +72,7 @@ steps:
         from_date: ""
         to_date: ""
         heatmap_year: ""
-    # Kelompok ber-count sama (urutan tie `order by count desc` MariaDB tidak stabil sesudah reset).
+    # Groups with the same count (the MariaDB tie order of `order by count desc` is not stable after a reset).
     expect_same: [status, body]
     unordered: [body.message.labels, "body.message.datasets[*].values"]
 
@@ -90,7 +91,7 @@ steps:
         heatmap_year: ""
     expect_same: [status, raw]
 
-  - name: chart tanpa refresh menghitung ulang (kunci cache tidak pernah ditulis)
+  - name: chart without refresh is recomputed (the cache key is never written)
     request:
       method: QUERY
       path: /api/method/frappe.desk.doctype.dashboard_chart.dashboard_chart.get
@@ -132,7 +133,7 @@ steps:
         time_interval: Weekly
     expect_same: [status, raw]
 
-  - name: chart Select Date Range Quarterly tanpa baris
+  - name: chart Select Date Range Quarterly without rows
     request:
       method: QUERY
       path: /api/method/frappe.desk.doctype.dashboard_chart.dashboard_chart.get
@@ -159,7 +160,7 @@ steps:
       form: { chart_name: Background Job Activity, refresh: "1", timespan: Last Month, time_interval: Monthly }
     expect_same: [status, raw]
 
-  - name: chart Login Activity (filter 5 elemen, login setup)
+  - name: chart Login Activity (5-element filter, setup login)
     request:
       method: QUERY
       path: /api/method/frappe.desk.doctype.dashboard_chart.dashboard_chart.get
@@ -189,7 +190,7 @@ steps:
         heatmap_year: ""
     expect_same: [status, raw]
 
-  - name: chart Group By tanpa data (None)
+  - name: chart Group By without data (None)
     request:
       method: QUERY
       path: /api/method/frappe.desk.doctype.dashboard_chart.dashboard_chart.get
@@ -204,14 +205,14 @@ steps:
         heatmap_year: ""
     expect_same: [status, raw]
 
-  - name: chart Group By dengan filter klien
+  - name: chart Group By with a client filter
     request:
       method: QUERY
       path: /api/method/frappe.desk.doctype.dashboard_chart.dashboard_chart.get
       form: { chart_name: kt4-chart-simple, refresh: "1", filters: "[[\"KT Simple\",\"qty\",\">\",1]]" }
     expect_same: [status, raw]
 
-  - name: chart refresh bukan angka 417
+  - name: chart refresh not a number 417
     request:
       method: QUERY
       path: /api/method/frappe.desk.doctype.dashboard_chart.dashboard_chart.get

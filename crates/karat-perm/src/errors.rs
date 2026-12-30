@@ -6,18 +6,18 @@ use crate::bold;
 use crate::check::{HasPerm, Target, has_permission};
 use karat_core::{Ctx, Document, ExcType, FrappeError, FrappeResult};
 
-/// `raise frappe.PermissionError` (tanpa pesan, tanpa `msgprint`).
+/// `raise frappe.PermissionError` (without a message, without `msgprint`).
 fn permission_error() -> FrappeError {
     FrappeError::new(ExcType::PermissionError, "")
 }
 
-/// `permissions.py:check_doctype_permission(doctype, ptype)`: simpan `message_log`, kosongkan, lalu
+/// `permissions.py:check_doctype_permission(doctype, ptype)`: save `message_log`, empty it, then
 /// `frappe.has_permission(doctype, ptype, throw=True, ignore_share_permissions=True)`.
 ///
-/// - Lolos: `message_log` dipulihkan (log yang terkumpul selama pemeriksaan dibuang).
-/// - `PermissionError`: `flags.disable_traceback = True`, `message_log` berisi log izin baru (pesan lama hilang,
-///   perm.md jebakan 18), `flags.error_message` = `No permission for <doctype>`.
-/// - Exception lain menembus tanpa memulihkan `message_log`.
+/// - Passes: `message_log` is restored (the log collected during the check is dropped).
+/// - `PermissionError`: `flags.disable_traceback = True`, `message_log` holds the new permission log (the old messages
+///   are gone, perm.md pitfall 18), `flags.error_message` = `No permission for <doctype>`.
+/// - Other exceptions pass through without restoring `message_log`.
 pub async fn check_doctype_permission(
     ctx: &mut Ctx,
     doctype: &str,
@@ -42,9 +42,10 @@ pub async fn check_doctype_permission(
     }
 }
 
-/// `frappe/__init__.py:has_permission(doctype, ptype, doc, user, throw=True, ...)`: `print_logs = throw`. Gagal: bila
-/// ada dokumen, `check_doctype_permission(doctype, ptype)` dulu; lalu `flags.error_message = "No permission for
-/// <doctype>[ <name>]"` dan `PermissionError` tanpa pesan. `req.print_logs` diabaikan (selalu True).
+/// `frappe/__init__.py:has_permission(doctype, ptype, doc, user, throw=True, ...)`: `print_logs = throw`. On failure:
+/// when there is a document, `check_doctype_permission(doctype, ptype)` first; then
+/// `flags.error_message = "No permission for <doctype>[ <name>]"` and `PermissionError` without a message.
+/// `req.print_logs` is ignored (always True).
 pub async fn has_permission_or_throw(ctx: &mut Ctx, req: HasPerm<'_>) -> FrappeResult<bool> {
     let req = HasPerm {
         print_logs: true,
@@ -71,10 +72,10 @@ pub async fn has_permission_or_throw(ctx: &mut Ctx, req: HasPerm<'_>) -> FrappeR
     Err(permission_error())
 }
 
-/// `Document.check_permission(permtype)`: `Document.has_permission` (dilewati bila `flags.ignore_permissions`) lalu,
-/// bila gagal, `_handle_permission_failure`: `check_doctype_permission(parenttype bila child, selain itu doctype,
-/// ptype)` dan `raise_no_permission_to(ptype)` (`flags.error_message = "You need the '<ptype>' permission on
-/// <strong><doctype></strong> <name> to perform this action."`, child memakai parent).
+/// `Document.check_permission(permtype)`: `Document.has_permission` (skipped with `flags.ignore_permissions`) and then,
+/// when it fails, `_handle_permission_failure`: `check_doctype_permission(parenttype for a child, otherwise doctype,
+/// ptype)` and `raise_no_permission_to(ptype)` (`flags.error_message = "You need the '<ptype>' permission on
+/// <strong><doctype></strong> <name> to perform this action."`, a child uses its parent).
 pub async fn check_permission(ctx: &mut Ctx, doc: &Document, ptype: &str) -> FrappeResult<()> {
     if doc.flags.ignore_permissions {
         return Ok(());
@@ -82,7 +83,17 @@ pub async fn check_permission(ctx: &mut Ctx, doc: &Document, ptype: &str) -> Fra
     if has_permission(ctx, HasPerm::new(&doc.doctype, ptype).doc(doc)).await? {
         return Ok(());
     }
-    let meta = karat_meta::get_meta(ctx, &doc.doctype).await?;
+    Err(permission_failure(ctx, doc, ptype).await)
+}
+
+/// `Document._handle_permission_failure(perm_type)`: `check_doctype_permission` then `raise_no_permission_to`, without
+/// checking the document permission again. Always returns an error, also when the DocType permission turns out to
+/// exist.
+pub async fn permission_failure(ctx: &mut Ctx, doc: &Document, ptype: &str) -> FrappeError {
+    let meta = match karat_meta::get_meta(ctx, &doc.doctype).await {
+        Ok(meta) => meta,
+        Err(e) => return e.into(),
+    };
     let parenttype = if meta.istable() {
         doc.get("parenttype")
             .filter(|v| karat_core::meta::value_truthy(Some(v)))
@@ -91,13 +102,10 @@ pub async fn check_permission(ctx: &mut Ctx, doc: &Document, ptype: &str) -> Fra
         None
     };
     let check_dt = parenttype.clone().unwrap_or_else(|| doc.doctype.clone());
-    check_doctype_permission(ctx, &check_dt, ptype).await?;
-    Err(raise_no_permission_to(
-        ctx,
-        doc,
-        parenttype.as_deref(),
-        ptype,
-    ))
+    if let Err(e) = check_doctype_permission(ctx, &check_dt, ptype).await {
+        return e;
+    }
+    raise_no_permission_to(ctx, doc, parenttype.as_deref(), ptype)
 }
 
 /// `Document.raise_no_permission_to(perm_type)`.
@@ -111,9 +119,10 @@ fn raise_no_permission_to(
     permission_error()
 }
 
-/// Teks `flags.error_message` `raise_no_permission_to`: `.format(_(perm_type), frappe.bold(_(doctype)), name or "")`
-/// (`frappe/model/document.py`), jadi nama falsy (`None`, `0`, `0.0`, `False`, `""`) menjadi teks kosong (temuan
-/// review L1a-23); child memakai `parent` induk.
+/// Text of `flags.error_message` in `raise_no_permission_to`:
+/// `.format(_(perm_type), frappe.bold(_(doctype)), name or "")` (`frappe/model/document.py`), so a falsy name (`None`,
+/// `0`, `0.0`, `False`, `""`) becomes empty text (review finding L1a-23); a child uses its `parent` value, the parent
+/// document.
 fn no_permission_message(doc: &Document, parenttype: Option<&str>, ptype: &str) -> String {
     let (doctype, name) = match parenttype {
         Some(p) => (p.to_owned(), doc.get("parent")),
@@ -138,7 +147,7 @@ mod tests {
     /// L1a-23: `name or ""` (oracle: user_perm insert KT Simple name 0 -> `... <strong>KT Simple</strong>  to perform
     /// this action.`).
     #[test]
-    fn nama_falsy_menjadi_kosong() {
+    fn falsy_name_becomes_empty() {
         for v in [
             Value::Int(0),
             Value::Float(0.0),

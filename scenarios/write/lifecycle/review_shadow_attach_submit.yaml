@@ -1,19 +1,19 @@
-# Temuan review K32 L1a-2 (M4, S10): SUBMIT_INSERT, Submit, dan Update (UAS) KT Attach (fixture v4 F2: submittable,
-# `track_changes`, `attach` ber-`allow_on_submit`) dengan nilai field Attach yang berubah, lewat jalur controller File
-# (S-DOC-17):
-# - `desk/form/save.py: savedocs` (17-60): dokumen baru bernama `new-kt-attach-…` mendapat `__temporary_name`;
-#   `Document.insert` -> `relink_mismatched_files` (file/utils.py 443-474) memindahkan File yang diunggah ke nama
-#   sementara (field `attach_image`, dibuat < 60 menit) ke nama dokumen, lalu `on_update` -> `attach_files_to_document`
-#   (339-405) menautkan File tak terlampir milik user di field `attach`.
-# - Update sesudah submit: hook `on_update_after_submit` juga menjalankan `attach_files_to_document` (hooks.py
-#   250-254); Version mencatat perubahan `attach` (`track_changes`), terlihat di `getdoc` `docinfo.versions`.
-# - Cancel lalu amend: `Document.insert` -> `copy_attachments_from_amended_from` (document.py 866-885) menyalin setiap
-#   lampiran dokumen asal menjadi File baru ber-`file_url` sama (`save()` dengan izin user), Comment `Attachment` per
-#   salinan.
-# - Hapus dokumen amend dan asal: `remove_all(from_delete=True)` menghapus semua File; berkas di disk hilang setelah
-#   File terakhir ber-`content_hash` sama terhapus.
-# - Oracle hidup (M4-D4 b, d): dokumen hash `e2e-${uniq}`, isi berkas memuat `${uniq}` (tanpa dedup antar sisi pada
-#   self-check; `content_hash` disamarkan `secret`), semua dihapus di akhir.
+# Review finding K32 L1a-2 (M4, S10): SUBMIT_INSERT, Submit, and Update (UAS) of KT Attach (fixture v4 F2: submittable,
+# `track_changes`, `attach` with `allow_on_submit`) with a changed Attach field value, through the path of the File
+# controller (S-DOC-17):
+# - `desk/form/save.py: savedocs` (17-60): a new document named `new-kt-attach-…` gets `__temporary_name`;
+#   `Document.insert` -> `relink_mismatched_files` (file/utils.py 443-474) moves the Files uploaded to the temporary
+#   name (field `attach_image`, created < 60 minutes ago) to the document name, then `on_update` ->
+#   `attach_files_to_document` (339-405) links the user's unattached File in the field `attach`.
+# - Update after submit: the hook `on_update_after_submit` also runs `attach_files_to_document` (hooks.py
+#   250-254); the Version records the change of `attach` (`track_changes`), visible in `getdoc` `docinfo.versions`.
+# - Cancel then amend: `Document.insert` -> `copy_attachments_from_amended_from` (document.py 866-885) copies every
+#   attachment of the original document into a new File with the same `file_url` (`save()` with the user's permissions),
+#   one `Attachment` Comment per copy.
+# - Delete the amended and the original document: `remove_all(from_delete=True)` deletes all Files; the file on disk is
+#   gone after the last File with the same `content_hash` is deleted.
+# - Live oracle (M4-D4 b, d): hash documents `e2e-${uniq}`, the file content holds `${uniq}` (no dedup between the sides
+#   in a self-check; `content_hash` is masked with `secret`), all are deleted at the end.
 name: write/lifecycle/review_shadow_attach_submit
 as: Administrator
 milestone: M4
@@ -25,7 +25,7 @@ vars:
   t: "e2e-${uniq}-rsas"
   temp: "new-kt-attach-${uniq}"
 steps:
-  - name: unggah berkas pertama tanpa dokumen
+  - name: upload the first file without a document
     request:
       method: POST
       path: /api/method/upload_file
@@ -41,7 +41,7 @@ steps:
       h1: { path: body.message.content_hash, secret: HASHA }
       k1: { path: body.message.file_url, regex: '^/files/(.+)$' }
 
-  - name: unggah berkas kedua tanpa dokumen
+  - name: upload the second file without a document
     request:
       method: POST
       path: /api/method/upload_file
@@ -57,7 +57,7 @@ steps:
       h2: { path: body.message.content_hash, secret: HASHB }
       k2: { path: body.message.file_url, regex: '^/files/(.+)$' }
 
-  - name: unggah gambar ke nama sementara dokumen baru
+  - name: upload an image to the temporary name of a new document
     request:
       method: POST
       path: /api/method/upload_file
@@ -73,7 +73,7 @@ steps:
       h3: { path: body.message.content_hash, secret: HASHC }
       k3: { path: body.message.file_url, regex: '^/files/(.+)$' }
 
-  - name: savedocs Submit dokumen baru (SUBMIT_INSERT) dengan attach dan attach_image
+  - name: savedocs Submit new document (SUBMIT_INSERT) with attach and attach_image
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -84,15 +84,15 @@ steps:
     expect_same: [status, body]
     capture: { d: "body.docs[0].name", m: "body.docs[0].modified", c: "body.docs[0].creation" }
 
-  - name: File attach ditautkan attach_files_to_document
+  - name: attach File is linked by attach_files_to_document
     request: { method: GET, path: "/api/resource/File/${f1}" }
     expect_same: [status, body]
 
-  - name: File attach_image ditautkan ulang relink_mismatched_files
+  - name: attach_image File is linked again by relink_mismatched_files
     request: { method: GET, path: "/api/resource/File/${f3}" }
     expect_same: [status, body]
 
-  - name: savedocs Update (UAS) mengganti attach
+  - name: savedocs Update (UAS) replaces attach
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -102,11 +102,11 @@ steps:
         action: Update
     expect_same: [status, body]
 
-  - name: File kedua ditautkan saat UAS
+  - name: second File is linked during UAS
     request: { method: GET, path: "/api/resource/File/${f2}" }
     expect_same: [status, body]
 
-  - name: getdoc memuat Version dan lampiran
+  - name: getdoc holds the Version and the attachments
     request:
       method: GET
       path: /api/method/frappe.desk.form.load.getdoc
@@ -121,7 +121,7 @@ steps:
       json: { doctype: KT Attach, name: "${d}" }
     expect_same: [status, body]
 
-  - name: amend menyalin lampiran
+  - name: amend copies the attachments
     request:
       method: POST
       path: /api/resource/KT Attach
@@ -129,18 +129,18 @@ steps:
     expect_same: [status, body]
     capture: { d2: body.data.name }
 
-  - name: getdoc amend memuat salinan lampiran
+  - name: getdoc amend holds the copied attachments
     request:
       method: GET
       path: /api/method/frappe.desk.form.load.getdoc
       query: { doctype: KT Attach, name: "${d2}" }
     expect_same: [status, body]
 
-  - name: hapus dokumen amend
+  - name: delete the amended document
     request: { method: DELETE, path: "/api/resource/KT Attach/${d2}" }
     expect_same: [status, body]
 
-  - name: hapus dokumen asal menghapus berkas
+  - name: deleting the original document deletes the files
     request: { method: DELETE, path: "/api/resource/KT Attach/${d}" }
     expect_same: [status, body]
     fs_check:

@@ -1,12 +1,14 @@
-//! Bus invalidasi lintas proses (M2-D4, FR-META-3): satu koneksi pub/sub per URL Redis per registri `Sites`,
-//! `PSUBSCRIBE *|karat:invalidate`. Pesan `<db_name>|karat:invalidate` menaikkan epoch jenisnya untuk DB itu;
-//! setiap kali langganan tersambung (pertama kali dan setelah putus) semua epoch `All` dinaikkan, karena pesan
-//! selama putus tidak diketahui (setara `ClientCache._exception_handler` upstream yang mengosongkan cache lokal).
+//! Cross-process invalidation bus (M2-D4, FR-META-3): one pub/sub connection per Redis URL per `Sites` registry,
+//! `PSUBSCRIBE *|karat:invalidate`. The message `<db_name>|karat:invalidate` raises the epoch of its kind for that DB;
+//! every time the subscription connects (the first time and after a drop) all `All` epochs are raised, because messages
+//! sent during the drop are unknown (equivalent to upstream's `ClientCache._exception_handler`, which clears the local
+//! cache). During a drop, every failed connection attempt raises them too, so the age of L1 is bounded by the reconnect
+//! delay.
 //!
-//! Upstream memakai `CLIENT TRACKING` (`utils/redis_wrapper.py:ClientCache`) dan kanal global
-//! `clear_persistent_cache`; Karat hanya meniru efeknya: perubahan meta/Single/`installed_apps`/www di satu proses
-//! terlihat di proses lain tanpa restart. Kanal memakai `db_name`, bukan nama site, karena semua instans Karat di
-//! server ini menamai site-nya `karat.localhost` (docs/m2/infra.md jebakan 5).
+//! Upstream uses `CLIENT TRACKING` (`utils/redis_wrapper.py:ClientCache`) and the global channel
+//! `clear_persistent_cache`; Karat only replicates the effect: a change to meta/Single/`installed_apps`/www in one
+//! process is visible in other processes without a restart. The channel uses `db_name`, not the site name, because
+//! every Karat instance on this server names its site `karat.localhost` (docs/m2/infra.md pitfall 5).
 
 use futures_util::StreamExt;
 use karat_core::cache::{
@@ -20,15 +22,15 @@ use std::time::Duration;
 
 use super::backend::{CONNECT_TIMEOUT, RESPONSE_TIMEOUT, redact_url};
 
-/// Jeda sambung ulang awal dan maksimum.
+/// Initial and maximum reconnect delay.
 const BACKOFF_MIN: Duration = Duration::from_millis(200);
 const BACKOFF_MAX: Duration = Duration::from_secs(5);
-/// Interval `PING` di koneksi langganan: koneksi yang mati diam-diam terdeteksi dan disambung ulang.
+/// `PING` interval on the subscription connection: a connection that dies silently is detected and reconnected.
 const KEEPALIVE: Duration = Duration::from_secs(30);
-/// `lib-name` koneksi bus (`CLIENT SETINFO`), terlihat di `CLIENT LIST`.
+/// `lib-name` of the bus connection (`CLIENT SETINFO`), visible in `CLIENT LIST`.
 pub const BUS_LIB_NAME: &str = "karat-bus";
 
-/// Epoch per DB untuk satu registri `Sites` (satu "proses"). Semua `Site` ber-DB sama berbagi satu
+/// Epochs per DB for one `Sites` registry (one "process"). All `Site`s with the same DB share one
 /// [`CacheEpochs`].
 #[derive(Debug, Default)]
 pub struct EpochRegistry {
@@ -43,43 +45,48 @@ impl EpochRegistry {
         }
     }
 
-    /// Epoch DB `db_name`, dibuat bila belum ada.
+    /// Epochs of DB `db_name`, created if they do not exist yet.
     pub fn epochs(&self, db_name: &str) -> Arc<CacheEpochs> {
         self.lock().entry(db_name.to_owned()).or_default().clone()
     }
 
-    /// Naikkan `kind` untuk DB `db_name` bila DB itu dipakai registri ini.
+    /// Forget DB `db_name` (the temporary channel of [`super::CacheHub::sync`]).
+    pub(crate) fn forget(&self, db_name: &str) {
+        self.lock().remove(db_name);
+    }
+
+    /// Raise `kind` for DB `db_name` if this registry uses that DB.
     pub fn bump(&self, db_name: &str, kind: CacheKind) -> bool {
         let epochs = self.lock().get(db_name).cloned();
         epochs.map(|e| e.bump(kind)).is_some()
     }
 
-    /// Naikkan `kind` untuk semua DB.
+    /// Raise `kind` for all DBs. Inside the registry lock: a [`super::CacheHub::sync`] that sees its temporary channel
+    /// rise in the middle of this loop only finishes ([`EpochRegistry::forget`]) after all other DBs have risen too.
     pub fn bump_all(&self, kind: CacheKind) {
-        let all: Vec<Arc<CacheEpochs>> = self.lock().values().cloned().collect();
-        for e in all {
+        for e in self.lock().values() {
             e.bump(kind);
         }
     }
 }
 
-/// Angka keadaan bus (diagnosis dan uji).
+/// Bus state numbers (diagnosis and tests).
 #[derive(Debug, Default)]
 pub struct BusStats {
-    /// Berapa kali langganan berhasil dibuat.
+    /// How many times the subscription was established.
     pub connects: AtomicU64,
-    /// Pesan invalidasi untuk DB yang dipakai registri ini.
+    /// Invalidation messages for DBs that this registry uses.
     pub messages: AtomicU64,
 }
 
-/// Pesan pada kanal `channel`: DB-nya dan isi invalidasi. Isi yang tidak dikenali dibaca sebagai `All` (aman:
-/// L1 dimuat ulang).
+/// Message on channel `channel`: its DB and the invalidation content. Unknown content is read as `All` (safe:
+/// L1 is reloaded).
 pub(crate) fn parse_message(channel: &str, payload: &[u8]) -> Option<(String, Invalidation)> {
     let db = channel
         .strip_suffix(INVALIDATE_CHANNEL)?
         .strip_suffix('|')?;
     let msg = serde_json::from_slice::<Invalidation>(payload).unwrap_or_else(|e| {
-        tracing::debug!(%channel, error = %e, "pesan invalidasi tidak dikenal; L1 dikosongkan semua");
+        tracing::debug!(%channel, error = %e, "unknown invalidation message; all of L1 is cleared");
         Invalidation::new(CacheKind::All)
     });
     Some((db.to_owned(), msg))
@@ -90,12 +97,12 @@ pub(crate) fn dispatch(registry: &EpochRegistry, stats: &BusStats, channel: &str
         && registry.bump(&db, msg.kind)
     {
         stats.messages.fetch_add(1, Ordering::Relaxed);
-        tracing::debug!(db = %db, kind = ?msg.kind, doctype = ?msg.doctype, "invalidasi cache L1");
+        tracing::debug!(db = %db, kind = ?msg.kind, doctype = ?msg.doctype, "L1 cache invalidation");
     }
 }
 
-/// Klien pub/sub untuk `url` dengan `lib-name`/`lib-ver` sendiri (`lib-ver` = `tag`, unik per bus) supaya
-/// koneksinya bisa dikenali di `CLIENT LIST`.
+/// Pub/sub client for `url` with its own `lib-name`/`lib-ver` (`lib-ver` = `tag`, unique per bus) so that its
+/// connection can be recognised in `CLIENT LIST`.
 pub(crate) fn client(url: &str, tag: &str) -> redis::RedisResult<redis::Client> {
     let info = url.into_connection_info()?;
     let redis_settings = info
@@ -108,16 +115,16 @@ pub(crate) fn client(url: &str, tag: &str) -> redis::RedisResult<redis::Client> 
 async fn subscribe(client: &redis::Client) -> Result<redis::aio::PubSub, String> {
     let mut pubsub = tokio::time::timeout(CONNECT_TIMEOUT, client.get_async_pubsub())
         .await
-        .map_err(|_| "batas waktu sambung habis".to_owned())?
+        .map_err(|_| "connect timed out".to_owned())?
         .map_err(|e| e.to_string())?;
     tokio::time::timeout(RESPONSE_TIMEOUT, pubsub.psubscribe(INVALIDATE_PATTERN))
         .await
-        .map_err(|_| "batas waktu PSUBSCRIBE habis".to_owned())?
+        .map_err(|_| "PSUBSCRIBE timed out".to_owned())?
         .map_err(|e| e.to_string())?;
     Ok(pubsub)
 }
 
-/// Loop bus (task latar, berhenti saat di-abort pemiliknya).
+/// Bus loop (background task, stops when its owner aborts it).
 pub(crate) async fn run(
     client: Option<redis::Client>,
     url: String,
@@ -125,7 +132,7 @@ pub(crate) async fn run(
     stats: Arc<BusStats>,
 ) {
     let Some(client) = client else {
-        // URL tidak sah: sudah dicatat backend; tanpa bus, L1 hanya diinvalidasi lokal.
+        // Invalid URL: the backend already logged it; without a bus, L1 is only invalidated locally.
         return;
     };
     let url = redact_url(&url);
@@ -138,17 +145,19 @@ pub(crate) async fn run(
                 registry.bump_all(CacheKind::All);
                 stats.connects.fetch_add(1, Ordering::Relaxed);
                 if warned {
-                    tracing::info!(%url, "bus invalidasi Karat tersambung lagi; cache L1 dikosongkan");
+                    tracing::info!(%url, "the Karat invalidation bus is connected again; the L1 cache is cleared");
                 }
                 listen(pubsub, &registry, &stats).await;
-                // Pesan selama putus hilang: kosongkan L1 sekarang juga, dan lagi saat tersambung.
+                // Messages during the drop are lost: clear L1 right now, and again when connected.
                 registry.bump_all(CacheKind::All);
-                tracing::warn!(%url, "bus invalidasi Karat putus; cache L1 dikosongkan, sambung ulang");
+                tracing::warn!(%url, "the Karat invalidation bus was disconnected; the L1 cache is cleared, reconnecting");
                 warned = true;
             }
             Err(e) => {
+                // Another process can change meta, a Single, or the installed apps without being heard here.
+                registry.bump_all(CacheKind::All);
                 if !warned {
-                    tracing::warn!(%url, error = %e, "bus invalidasi Karat tidak tersambung; dicoba lagi");
+                    tracing::warn!(%url, error = %e, "the Karat invalidation bus is not connected; retrying");
                     warned = true;
                 }
             }
@@ -158,7 +167,7 @@ pub(crate) async fn run(
     }
 }
 
-/// Baca pesan sampai koneksi putus (aliran berakhir atau `PING` keepalive gagal).
+/// Read messages until the connection drops (the stream ends or the keepalive `PING` fails).
 async fn listen(pubsub: redis::aio::PubSub, registry: &EpochRegistry, stats: &BusStats) {
     let (mut sink, mut stream) = pubsub.split();
     let mut keepalive = tokio::time::interval(KEEPALIVE);
@@ -188,7 +197,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn pesan_ke_db_dan_jenis() {
+    fn message_to_db_and_kind() {
         assert_eq!(
             parse_message(
                 "karat_dev|karat:invalidate",
@@ -207,8 +216,32 @@ mod tests {
         assert_eq!(parse_message("karat:invalidate", b"{}"), None);
     }
 
+    /// Unreachable Redis: L1 is dropped on every connection attempt.
+    #[tokio::test]
+    async fn l1_dropped_while_bus_is_down() {
+        let registry = Arc::new(EpochRegistry::default());
+        let epochs = registry.epochs("karat_a");
+        // Nothing listens on port 1, so the connection is refused immediately.
+        let url = "redis://127.0.0.1:1".to_owned();
+        let stats = Arc::new(BusStats::default());
+        let bus = tokio::spawn(run(
+            client(&url, "uji").ok(),
+            url,
+            registry.clone(),
+            stats.clone(),
+        ));
+        let bumped = tokio::time::timeout(Duration::from_secs(20), async {
+            while epochs.current(CacheKind::All) < 2 {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        });
+        assert!(bumped.await.is_ok());
+        assert_eq!(stats.connects.load(Ordering::Relaxed), 0);
+        bus.abort();
+    }
+
     #[test]
-    fn dispatch_hanya_db_terdaftar() {
+    fn dispatch_only_to_registered_db() {
         let reg = EpochRegistry::default();
         let stats = BusStats::default();
         let a = reg.epochs("karat_a");

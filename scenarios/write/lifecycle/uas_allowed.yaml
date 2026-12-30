@@ -1,17 +1,17 @@
-# Update after submit pada field `allow_on_submit` (FR-DOC-3, fixture v3; tahap S6). Upstream `model/document.py:
-# validate_update_after_submit` (1451–1464) dan `_validate_update_after_submit` (3396–3431): induk lalu tiap baris,
-# nilai baru di-`cast_fieldtype` (Float -> `flt`, Data -> `cstr`), pesan `"{Row #idx: atau ''} Not allowed to change
-# <strong>{label}</strong> after submission from <strong>{db}</strong> to <strong>{baru}</strong>"` dengan `str()`
-# Python, tabel non-`allow_on_submit` hanya dibandingkan jumlah barisnya. KT Validate: `remarks` dan
-# `KT Validate Row.note` `allow_on_submit`, autoname hash, `track_changes` (Version UAS). Nilai default dinamis diisi
-# eksplisit supaya sisi A dan B sama.
+# Update after submit on `allow_on_submit` fields (FR-DOC-3, fixture v3; stage S6). Upstream
+# `model/document.py: validate_update_after_submit` (1451–1464) and `_validate_update_after_submit` (3396–3431): the
+# parent and then every row, the new value goes through `cast_fieldtype` (Float -> `flt`, Data -> `cstr`), message
+# `"{Row #idx: or ''} Not allowed to change <strong>{label}</strong> after submission from <strong>{db}</strong> to <strong>{new}</strong>"`
+# with Python's `str()`, for a non-`allow_on_submit` table only the number of rows is compared. KT Validate: `remarks`
+# and `KT Validate Row.note` have `allow_on_submit`, autoname hash, `track_changes` (Version UAS). The dynamic default
+# values are filled in explicitly so that sides A and B are the same.
 name: write/lifecycle/uas_allowed
 as: user_limited@example.com
 milestone: M3
 vars:
   title: "e2e-${uniq}-uas"
 steps:
-  - name: insert dan submit
+  - name: insert and submit
     request:
       method: POST
       path: /api/resource/KT Validate
@@ -32,7 +32,7 @@ steps:
       - { table: tabKT Validate, where: "name = '${n}'" }
       - { table: tabKT Validate Row, where: "parent = '${n}'" }
 
-  - name: ubah remarks (allow_on_submit)
+  - name: change remarks (allow_on_submit)
     request:
       method: PUT
       path: /api/resource/KT Validate/${n}
@@ -42,7 +42,7 @@ steps:
       - { table: tabKT Validate, where: "name = '${n}'" }
       - { table: tabVersion, where: "ref_doctype = 'KT Validate' and docname = '${n}'" }
 
-  - name: ubah catatan baris (allow_on_submit)
+  - name: change the row note (allow_on_submit)
     request:
       method: PUT
       path: /api/resource/KT Validate/${n}
@@ -51,35 +51,35 @@ steps:
     db_check:
       - { table: tabKT Validate Row, where: "parent = '${n}'" }
 
-  - name: ubah field Float induk
+  - name: change a Float field of the parent
     request:
       method: PUT
       path: /api/resource/KT Validate/${n}
       json: { qty: 2.5 }
     expect_same: [status, body.exc_type, body._server_messages, body.exception]
 
-  - name: ubah field baris tanpa allow_on_submit
+  - name: change a row field without allow_on_submit
     request:
       method: PUT
       path: /api/resource/KT Validate/${n}
       json: { items: [{ name: "${r1}", item: dua, qty: 2, note: n2 }] }
     expect_same: [status, body.exc_type, body._server_messages, body.exception]
 
-  - name: tambah baris ke tabel tanpa allow_on_submit
+  - name: add a row to a table without allow_on_submit
     request:
       method: PUT
       path: /api/resource/KT Validate/${n}
       json: { items: [{ name: "${r1}", item: satu, qty: 2, note: n2 }, { item: tiga }] }
     expect_same: [status, body.exc_type, body._server_messages, body.exception]
 
-  - name: baris tanpa qty dianggap berubah ke nol
+  - name: row without qty counts as changed to zero
     request:
       method: PUT
       path: /api/resource/KT Validate/${n}
       json: { items: [{ name: "${r1}", item: satu, note: n2 }] }
     expect_same: [status, body.exc_type, body._server_messages, body.exception]
 
-  - name: kosongkan title wajib (MandatoryError sebelum UAS)
+  - name: empty the required title (MandatoryError before UAS)
     request:
       method: PUT
       path: /api/resource/KT Validate/${n}

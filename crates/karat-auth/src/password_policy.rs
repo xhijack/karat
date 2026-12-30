@@ -1,21 +1,22 @@
-//! Kebijakan kekuatan password Frappe (FR-AUTH-6, M5-D14; docs/m5/auth.md 2.4).
+//! Frappe's password strength policy (FR-AUTH-6, M5-D14; docs/m5/auth.md 2.4).
 //!
-//! - [`password_strength`]: `frappe/utils/password_strength.py:test_password_strength` (potong 128 karakter,
-//!   `zxcvbn(password, user_inputs, max_length=128)` lewat crate `karat-zxcvbn`) dengan `get_feedback` Frappe
-//!   ([`get_feedback`]) menggantikan feedback zxcvbn.
-//! - [`test_password_strength`] (kontrak `docs/m5/interfaces.md` bagian 6): `frappe/core/doctype/user/user.py:
-//!   test_password_strength(new_password, key, old_password, user_data)` yang juga dipanggil `User.validate`
-//!   (`password_strength_test`, S17): `{}` bila `enable_password_policy` mati, `user_data` kosong -> data User sesi,
-//!   `None` untuk password kosong, `feedback.password_policy_validation_passed`.
+//! - [`password_strength`]: `frappe/utils/password_strength.py:test_password_strength` (cut to 128 characters,
+//!   `zxcvbn(password, user_inputs, max_length=128)` through the `karat-zxcvbn` crate) with Frappe's `get_feedback`
+//!   ([`get_feedback`]) replacing the zxcvbn feedback.
+//! - [`test_password_strength`] (contract in `docs/m5/interfaces.md` section 6): `frappe/core/doctype/user/user.py:
+//!   test_password_strength(new_password, key, old_password, user_data)`, which `User.validate` also calls
+//!   (`password_strength_test`, S17): `{}` if `enable_password_policy` is off, empty `user_data` -> data of the session
+//!   User, `None` for an empty password, `feedback.password_policy_validation_passed`.
 //! - [`handle_password_test_fail`]: `user.py:handle_password_test_fail` (417 "Password requirements not met").
-//! - Method `frappe.core.doctype.user.user.test_password_strength` (`@frappe.whitelist(allow_guest=True)`, semua
-//!   method bawaan), dipanggil Desk dari setiap Password control saat `keyup` (`public/js/frappe/form/controls/
+//! - The method `frappe.core.doctype.user.user.test_password_strength` (`@frappe.whitelist(allow_guest=True)`, all
+//!   default methods), called by Desk from every Password control on `keyup` (`public/js/frappe/form/controls/
 //!   password.js`).
 //!
-//! Respons yang memuat int di luar 64-bit (`10**n` bruteforce, token >= 20 karakter) dibangun sebagai teks
-//! `json.dumps` Python: `orjson.dumps` upstream melempar `JSONEncodeError` untuk int itu dan
-//! `frappe/utils/data.py:orjson_dumps` jatuh ke `json.dumps(obj, default=json_handler)` (`", "`, `ensure_ascii`).
+//! A response with an int outside 64 bits (`10**n` of bruteforce, token >= 20 characters) is built as the text of
+//! Python's `json.dumps`: upstream's `orjson.dumps` raises `JSONEncodeError` for such an int and
+//! `frappe/utils/data.py:orjson_dumps` falls back to `json.dumps(obj, default=json_handler)` (`", "`, `ensure_ascii`).
 
+use karat_core::limits::PASSWORD_USER_INPUTS;
 use karat_core::pyrepr::{PyArg, py_repr};
 use karat_core::{BoxFuture, Ctx, ExcType, FrappeError, FrappeResult, MsgPrint, Value};
 use karat_http::response::{ApiVersion, Raw, ResponseType, api_version, set_response_type};
@@ -26,7 +27,7 @@ use serde_json::Value as Json;
 /// Path method upstream.
 pub const METHOD: &str = "frappe.core.doctype.user.user.test_password_strength";
 
-/// Batas panjang `password_strength.py:test_password_strength` (`password[:128]`).
+/// Length limit of `password_strength.py:test_password_strength` (`password[:128]`).
 pub const MAX_CHECK_LENGTH: usize = 128;
 
 const MSG_BETTER: &str = "Better add a few more letters or another word";
@@ -39,7 +40,7 @@ fn list(items: &[&str]) -> PyValue {
     PyValue::List(items.iter().copied().map(s).collect())
 }
 
-/// `{"warning": ..., "suggestions": [...]}` dengan urutan key upstream.
+/// `{"warning": ..., "suggestions": [...]}` in the upstream key order.
 fn feedback(warning: &str, suggestions: &[&str]) -> PyValue {
     PyValue::Dict(vec![
         ("warning".into(), s(warning)),
@@ -60,7 +61,7 @@ fn zxcvbn_error(e: ZxcvbnError) -> FrappeError {
     }
 }
 
-/// `str(arg)` Python untuk satu elemen `user_inputs` (`zxcvbn/__init__.py`: bukan `str`/`bytes` -> `str(arg)`).
+/// Python's `str(arg)` for one element of `user_inputs` (`zxcvbn/__init__.py`: not `str`/`bytes` -> `str(arg)`).
 pub fn py_str(v: &Json) -> String {
     match v {
         Json::String(x) => x.clone(),
@@ -68,7 +69,7 @@ pub fn py_str(v: &Json) -> String {
     }
 }
 
-/// `str(value)` untuk kolom User hasil `frappe.db.get_value` (None -> `"None"`, date -> ISO).
+/// `str(value)` for a User column from `frappe.db.get_value` (None -> `"None"`, date -> ISO).
 fn py_str_value(v: &Value) -> String {
     match v {
         Value::Null => "None".into(),
@@ -83,7 +84,7 @@ fn py_str_value(v: &Value) -> String {
 }
 
 /// `frappe.db.get_value("User", frappe.session.user, ["first_name", "middle_name", "last_name", "email",
-/// "birth_date"])`: tuple atau `None` bila baris tidak ada.
+/// "birth_date"])`: a tuple, or `None` if the row does not exist.
 async fn session_user_data(ctx: &mut Ctx) -> FrappeResult<Option<Vec<String>>> {
     let user = ctx.user.clone();
     let rows = karat_db::sql(
@@ -131,7 +132,7 @@ fn feedback_minimum_score(ctx: &Ctx) -> FrappeResult<i64> {
 pub fn get_feedback(ctx: &Ctx, score: u8, sequence: &[Match]) -> FrappeResult<PyValue> {
     let minimum = feedback_minimum_score(ctx)?;
     let Some(first) = sequence.first() else {
-        // `default_feedback` global (`_lt`, bahasa Inggris sampai M7, S-MISC-05).
+        // The global `default_feedback` (`_lt`, English until M7, S-MISC-05).
         return Ok(feedback(
             "",
             &[
@@ -143,7 +144,7 @@ pub fn get_feedback(ctx: &Ctx, score: u8, sequence: &[Match]) -> FrappeResult<Py
     if i64::from(score) >= minimum {
         return Ok(feedback("", &[]));
     }
-    // `max(sequence, key=lambda seq: len(seq.get("token", "")))`: elemen maksimum pertama.
+    // `max(sequence, key=lambda seq: len(seq.get("token", "")))`: the first maximum element.
     let mut longest = first;
     for m in &sequence[1..] {
         if m.token.chars().count() > longest.token.chars().count() {
@@ -154,8 +155,8 @@ pub fn get_feedback(ctx: &Ctx, score: u8, sequence: &[Match]) -> FrappeResult<Py
         .unwrap_or_else(|| feedback("", &[MSG_BETTER])))
 }
 
-/// `get_match_feedback` Frappe. `repeated_char` dan `l33t_entropy` tidak pernah ada di match zxcvbn-python 4.5.0,
-/// jadi cabang itu tidak pernah terpilih (ditiru).
+/// Frappe's `get_match_feedback`. `repeated_char` and `l33t_entropy` never occur in a zxcvbn-python 4.5.0 match,
+/// so that branch is never taken (replicated).
 fn get_match_feedback(m: &Match, is_sole_match: bool) -> Option<PyValue> {
     match &m.kind {
         Kind::Bruteforce => None,
@@ -175,7 +176,7 @@ fn get_match_feedback(m: &Match, is_sole_match: bool) -> Option<PyValue> {
             "Repeats like \"abcabcabc\" are only slightly harder to guess than \"abc\"",
             &["Try to avoid repeated words and characters"],
         )),
-        // Tanpa key `warning` (upstream).
+        // Without the `warning` key (upstream).
         Kind::Sequence { .. } => Some(PyValue::Dict(vec![(
             "suggestions".into(),
             list(&["Avoid sequences like abc or 6543 as they are easy to guess"]),
@@ -196,8 +197,8 @@ fn get_match_feedback(m: &Match, is_sole_match: bool) -> Option<PyValue> {
     }
 }
 
-/// `get_dictionary_match_feedback` Frappe (`dictionary_name == "english"` tidak pernah cocok:
-/// zxcvbn-python memakai `english_wikipedia`).
+/// Frappe's `get_dictionary_match_feedback` (`dictionary_name == "english"` never matches:
+/// zxcvbn-python uses `english_wikipedia`).
 fn get_dictionary_match_feedback(m: &Match, is_sole_match: bool) -> PyValue {
     let Kind::Dictionary(d) = &m.kind else {
         return feedback("", &[]);
@@ -240,20 +241,38 @@ fn get_dictionary_match_feedback(m: &Match, is_sole_match: bool) -> PyValue {
     feedback(warning, &suggestions)
 }
 
-/// `frappe/utils/password_strength.py:test_password_strength(password, user_inputs)`: zxcvbn atas 128 karakter
-/// pertama, lalu feedback Frappe.
-pub fn password_strength(
-    ctx: &Ctx,
-    password: &str,
-    user_inputs: &[String],
-) -> FrappeResult<(Strength, PyValue)> {
+/// zxcvbn analyses that run at the same time on blocking threads: half the number of cores (at least 1), so that
+/// tokio's blocking pool (also used for password hashes) and the other cores stay available however many concurrent
+/// requests come.
+static STRENGTH_PERMITS: std::sync::LazyLock<tokio::sync::Semaphore> =
+    std::sync::LazyLock::new(|| {
+        let cores = std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get);
+        tokio::sync::Semaphore::new((cores / 2).max(1))
+    });
+
+/// `frappe/utils/password_strength.py:test_password_strength(password, user_inputs)` without feedback: zxcvbn over the
+/// first 128 characters. CPU-heavy: the request path uses [`analyze`].
+fn analyze_blocking(password: &str, user_inputs: &[String]) -> FrappeResult<Strength> {
     let pw: String = password.chars().take(MAX_CHECK_LENGTH).collect();
-    let strength = karat_zxcvbn::zxcvbn(&pw, user_inputs).map_err(zxcvbn_error)?;
-    let fb = get_feedback(ctx, strength.score, &strength.sequence)?;
-    Ok((strength, fb))
+    karat_zxcvbn::zxcvbn(&pw, user_inputs).map_err(zxcvbn_error)
 }
 
-/// `user.py:test_password_strength` sebagai nilai Python (`None` = password kosong).
+/// [`analyze_blocking`] on a blocking thread with [`STRENGTH_PERMITS`], not on a runtime thread.
+async fn analyze(password: &str, user_inputs: Vec<String>) -> FrappeResult<Strength> {
+    let pw: String = password.chars().take(MAX_CHECK_LENGTH).collect();
+    let permit = STRENGTH_PERMITS
+        .acquire()
+        .await
+        .map_err(FrappeError::internal)?;
+    tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        analyze_blocking(&pw, &user_inputs)
+    })
+    .await
+    .map_err(FrappeError::internal)?
+}
+
+/// `user.py:test_password_strength` as a Python value (`None` = empty password).
 pub async fn test_password_strength_py(
     ctx: &mut Ctx,
     password: &str,
@@ -262,7 +281,15 @@ pub async fn test_password_strength_py(
     if !ctx.system_settings.truthy("enable_password_policy") {
         return Ok(Some(PyValue::Dict(Vec::new())));
     }
-    // `if not user_data:` (None atau tuple kosong) -> data User sesi.
+    if let Some(items) = user_data
+        && items.len() > PASSWORD_USER_INPUTS
+    {
+        return Err(FrappeError::new(
+            ExcType::ValidationError,
+            format!("user_data accepts at most {PASSWORD_USER_INPUTS} values"),
+        ));
+    }
+    // `if not user_data:` (None or an empty tuple) -> data of the session User.
     let inputs = match user_data {
         Some(items) if !items.is_empty() => Some(items.iter().map(py_str).collect()),
         _ => session_user_data(ctx).await?,
@@ -270,8 +297,8 @@ pub async fn test_password_strength_py(
     if password.is_empty() {
         return Ok(None);
     }
-    let (strength, mut fb) =
-        password_strength(ctx, password, inputs.as_deref().unwrap_or_default())?;
+    let strength = analyze(password, inputs.unwrap_or_default()).await?;
+    let mut fb = get_feedback(ctx, strength.score, &strength.sequence)?;
     let minimum = ctx.system_settings.get_int("minimum_password_score");
     // `result.get("score") and result.get("score") >= minimum_password_score`
     let passed = strength.score != 0 && i64::from(strength.score) >= minimum;
@@ -281,8 +308,8 @@ pub async fn test_password_strength_py(
     Ok(Some(result))
 }
 
-/// Kontrak `docs/m5/interfaces.md` bagian 6: `user.py:test_password_strength(new_password, user_data=user_inputs)`
-/// sebagai JSON (`null` = `None` untuk password kosong; int di luar 64-bit menjadi float, lihat modul).
+/// Contract of `docs/m5/interfaces.md` section 6: `user.py:test_password_strength(new_password, user_data=user_inputs)`
+/// as JSON (`null` = `None` for an empty password; an int outside 64 bits becomes a float, see the module).
 pub async fn test_password_strength(
     ctx: &mut Ctx,
     password: &str,
@@ -294,7 +321,7 @@ pub async fn test_password_strength(
 }
 
 /// `user.py:handle_password_test_fail(feedback)`: `frappe.throw(msg, title=_("Password requirements not met"))`.
-/// Pakai `return Err(handle_password_test_fail(ctx, &feedback))`.
+/// Use it as `return Err(handle_password_test_fail(ctx, &feedback))`.
 pub fn handle_password_test_fail(ctx: &mut Ctx, feedback: &Json) -> FrappeError {
     // Backward compatibility: `if "feedback" in feedback: feedback = feedback["feedback"]`.
     let fb = feedback.get("feedback").unwrap_or(feedback);
@@ -328,9 +355,10 @@ pub fn handle_password_test_fail(ctx: &mut Ctx, feedback: &Json) -> FrappeError 
     )
 }
 
-/// `FrappeTypeError` validasi `user_data: tuple | None` (`typing_validations.py:raise_type_error`; tuple pydantic
-/// lax menerima list, menolak teks/angka/dict/bool). Sejak K-M5-8 binding registry (`Atom::Tuple`) sudah menolak
-/// nilai ini sebelum handler dipanggil; tetap di sini sebagai pertahanan bila handler dipanggil tanpa binding.
+/// The `FrappeTypeError` of validating `user_data: tuple | None` (`typing_validations.py:raise_type_error`; pydantic's
+/// lax tuple accepts a list and rejects text/number/dict/bool). Since K-M5-8 the registry binding (`Atom::Tuple`)
+/// already rejects this value before the handler is called; kept here as a defence for a handler that is called without
+/// a binding.
 fn user_data_type_error(v: &Json) -> FrappeError {
     let got = match v {
         Json::Bool(_) => "bool",
@@ -354,12 +382,11 @@ fn method<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
     Box::pin(async move {
         let user_data = match args.get("user_data") {
             None | Some(Json::Null) => None,
-            Some(Json::Array(items)) => Some(items.clone()),
+            Some(Json::Array(items)) => Some(items.as_slice()),
             Some(other) => return Err(user_data_type_error(other)),
         };
-        let password = args.str("new_password").unwrap_or_default().to_owned();
-        let Some(result) = test_password_strength_py(ctx, &password, user_data.as_deref()).await?
-        else {
+        let password = args.str("new_password").unwrap_or_default();
+        let Some(result) = test_password_strength_py(ctx, password, user_data).await? else {
             return Ok(None);
         };
         if result.has_big_int() && envelope_is_bare(ctx) {
@@ -389,11 +416,11 @@ fn method<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
     })
 }
 
-/// `frappe.local.response` hanya akan berisi hasil method (tanpa `docs` berisi, `_server_messages`, `exc`,
-/// `_debug_messages`, `_error_message`), sehingga teks `json.dumps({"message": result})` setara `as_json` upstream. Bila tidak,
-/// jalur JSON biasa dipakai (int besar menjadi float).
+/// `frappe.local.response` will only hold the method result (no non-empty `docs`, `_server_messages`, `exc`,
+/// `_debug_messages`, `_error_message`), so the text of `json.dumps({"message": result})` equals upstream's `as_json`.
+/// If not, the normal JSON path is used (a big int becomes a float).
 fn envelope_is_bare(ctx: &Ctx) -> bool {
-    // `build_response`: `docs` kosong (nilai awal `frappe.local.response`) dibuang sebelum `as_json`.
+    // `build_response`: an empty `docs` (the initial value of `frappe.local.response`) is dropped before `as_json`.
     let bare = ctx
         .response
         .iter()
@@ -408,21 +435,21 @@ fn envelope_is_bare(ctx: &Ctx) -> bool {
             message_log = ctx.message_log.len(),
             error_log = ctx.error_log.len(),
             debug_log = ctx.debug_log.len(),
-            "test_password_strength: int > 64-bit dengan log respons; jatuh ke JSON biasa"
+            "test_password_strength: int > 64-bit with the response log; falling back to plain JSON"
         );
     }
     bare
 }
 
-/// Daftarkan method crate ini.
+/// Registers the methods of this crate.
 pub fn register(reg: &mut Registry) {
     reg.method(MethodSpec::new(METHOD, method).allow_guest().params(&[
         Param::required("new_password", ParamType::Str),
         Param::optional("key", ParamType::Str),
         Param::optional("old_password", ParamType::Str),
-        // `user_data: tuple | None = None` divalidasi binding sebelum fungsi dipanggil
-        // (`utils/typing_validations.py:transform_parameter_types`, K-M5-8): teks/angka/dict/bool tanpa
-        // `new_password` = FrappeTypeError 417, bukan TypeError 500 argumen wajib.
+        // `user_data: tuple | None = None` is validated by the binding before the function is called
+        // (`utils/typing_validations.py:transform_parameter_types`, K-M5-8): text/number/dict/bool without
+        // `new_password` = FrappeTypeError 417, not the TypeError 500 of a required argument.
         Param::optional("user_data", ParamType::Union(&[Atom::Tuple])),
     ]));
 }
@@ -433,7 +460,7 @@ mod tests {
     use super::*;
 
     fn ctx_with(settings: &[(&str, &str)]) -> Ctx {
-        // Pool lazy tidak pernah tersambung dalam uji ini.
+        // The lazy pool never connects in this test.
         let opts = sqlx::mysql::MySqlConnectOptions::new()
             .host("127.0.0.1")
             .port(1);
@@ -456,13 +483,12 @@ mod tests {
     }
 
     fn fb_json(ctx: &Ctx, pw: &str) -> Json {
-        let (st, fb) = password_strength(ctx, pw, &[]).unwrap();
-        let _ = st;
-        fb.to_json()
+        let st = analyze_blocking(pw, &[]).unwrap();
+        get_feedback(ctx, st.score, &st.sequence).unwrap().to_json()
     }
 
-    /// `password_strength.py:get_feedback`: skor >= minimum -> kosong; password umum tunggal; longest match
-    /// bruteforce -> saran umum; sequence tanpa key `warning`; ALL_UPPER tanpa cek lower (digit).
+    /// `password_strength.py:get_feedback`: score >= minimum -> empty; a single common password; longest match
+    /// bruteforce -> general suggestions; sequence without the `warning` key; ALL_UPPER without a lower check (digits).
     #[tokio::test]
     async fn feedback_frappe() {
         let ctx = ctx_with(&[]);
@@ -487,24 +513,24 @@ mod tests {
             fb_json(&ctx, "x7#K"),
             serde_json::json!({"warning": "", "suggestions": [MSG_BETTER]})
         );
-        // `int(minimum_password_score or 2)`: nilai "0" berlaku (skor 0 >= 0 -> feedback kosong).
+        // `int(minimum_password_score or 2)`: the value "0" counts (score 0 >= 0 -> empty feedback).
         let lax = ctx_with(&[("minimum_password_score", "0")]);
         assert_eq!(
             fb_json(&lax, "password"),
             serde_json::json!({"warning": "", "suggestions": []})
         );
-        // Pemotongan 128: hasil 200 karakter = hasil 128 karakter pertama.
+        // The cut at 128: the result for 200 characters = the result for the first 128 characters.
         let long = "ab1!".repeat(50);
-        let (a, _) = password_strength(&ctx, &long, &[]).unwrap();
-        let (b, _) = password_strength(&ctx, &long[..128], &[]).unwrap();
+        let a = analyze(&long, Vec::new()).await.unwrap();
+        let b = analyze_blocking(&long[..128], &[]).unwrap();
         assert_eq!(a.guesses, b.guesses);
-        // Kegagalan upstream ditiru: ValueError 500 (`matching.py:date_match`).
-        let err = password_strength(&ctx, "12345\n", &[]).unwrap_err();
+        // An upstream failure is replicated: ValueError 500 (`matching.py:date_match`).
+        let err = analyze("12345\n", Vec::new()).await.unwrap_err();
         assert_eq!(err.exc, ExcType::ValueError);
     }
 
     #[tokio::test]
-    async fn kebijakan_mati_dict_kosong() {
+    async fn disabled_policy_gives_empty_dict() {
         let mut ctx = ctx_with(&[("enable_password_policy", "0")]);
         let r = test_password_strength(&mut ctx, "admin", None)
             .await
@@ -512,9 +538,30 @@ mod tests {
         assert_eq!(r, serde_json::json!({}));
     }
 
-    /// `user.py:handle_password_test_fail`: bentuk lama `{"feedback": ...}`, `<div>`/`<ul>`, saran cadangan.
+    /// `user_data` up to the limit is accepted, one more is rejected before the analysis (DEV-82); with the policy off
+    /// the answer is still `{}` without checking it.
     #[tokio::test]
-    async fn gagal_kebijakan_417() {
+    async fn user_data_is_limited() {
+        let pw = "qzkvx";
+        let mut ctx = ctx_with(&[("enable_password_policy", "1")]);
+        // The last element at the limit is still in the dictionary: a password equal to it scores 0.
+        let mut data = vec![serde_json::json!("lain"); PASSWORD_USER_INPUTS];
+        let r = test_password_strength(&mut ctx, pw, Some(&data)).await;
+        assert_eq!(r.unwrap()["score"], serde_json::json!(1));
+        data[PASSWORD_USER_INPUTS - 1] = pw.into();
+        let r = test_password_strength(&mut ctx, pw, Some(&data)).await;
+        assert_eq!(r.unwrap()["score"], serde_json::json!(0));
+        data.push(pw.into());
+        let err = test_password_strength(&mut ctx, pw, Some(&data)).await;
+        assert_eq!(err.unwrap_err().exc, ExcType::ValidationError);
+        let mut off = ctx_with(&[("enable_password_policy", "0")]);
+        let r = test_password_strength(&mut off, pw, Some(&data)).await;
+        assert_eq!(r.unwrap(), serde_json::json!({}));
+    }
+
+    /// `user.py:handle_password_test_fail`: the old form `{"feedback": ...}`, `<div>`/`<ul>`, the fallback suggestion.
+    #[tokio::test]
+    async fn policy_failure_417() {
         let mut ctx = ctx_with(&[]);
         let err = handle_password_test_fail(
             &mut ctx,
@@ -541,11 +588,12 @@ mod tests {
         );
     }
 
-    /// K-M5-8 (handoff-g1fixb permintaan lintas tahap 1): spec terdaftar mengikat `user_data: tuple | None` lewat
-    /// binding (`typing_validations.py:transform_parameter_types` mendahului cek argumen wajib), dicek ke oracle:
-    /// `{"user_data": "x"}` tanpa `new_password` 417 FrappeTypeError, `{"user_data": ["x"]}` 500 TypeError.
+    /// K-M5-8 (handoff-g1fixb, cross-stage request 1): the registered spec binds `user_data: tuple | None` through the
+    /// binding (`typing_validations.py:transform_parameter_types` comes before the required-argument check), checked
+    /// against the oracle: `{"user_data": "x"}` without `new_password` 417 FrappeTypeError, `{"user_data": ["x"]}` 500
+    /// TypeError.
     #[test]
-    fn user_data_tuple_divalidasi_binding() {
+    fn user_data_tuple_validated_by_binding() {
         let mut reg = Registry::new();
         register(&mut reg);
         let spec = reg.get(METHOD).unwrap();
@@ -592,7 +640,7 @@ mod tests {
     }
 
     #[test]
-    fn repr_float_sama_dengan_karat_core() {
+    fn float_repr_matches_karat_core() {
         for f in [
             716.0,
             2.8549130223078554,
@@ -612,7 +660,7 @@ mod tests {
     }
 
     #[test]
-    fn dumps_sama_dengan_karat_core() {
+    fn dumps_matches_karat_core() {
         let v = PyValue::Dict(vec![
             ("t".into(), PyValue::Str("é\"\n\u{7f}😀/".into())),
             ("f".into(), PyValue::Float(1e-7)),

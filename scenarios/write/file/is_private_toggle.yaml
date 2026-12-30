@@ -1,18 +1,19 @@
-# Mengubah `is_private` File yang sudah ada (FR-API-6, M4-D9 FsUndo::Move, S10).
-# - `File.validate` (file.py 179-205) -> `handle_is_private_changed` (395-454) bila `is_private` berubah:
-#   `shutil.move` berkas antara `public/files` dan `private/files`, `frappe.db.after_rollback.add(on_rollback)`,
-#   `file_url` baru, `update_existing_file_docs` (File lain ber-`file_url` sama ikut), lalu field dokumen terlampir
-#   yang nilainya sama dengan `file_url` lama diperbarui (`frappe.db.set_value`, kolom `attach` KT Attach).
-# - Rollback: `old_parent` 141 karakter lolos `validate`, lalu `_validate_length` (Document._validate, setelah
-#   `run_before_save_methods`) -> `CharacterLengthExceededError` 417; `File.on_rollback` (328-372) memindahkan berkas
-#   kembali (`flags.original_path`) dan nilai `attach` dokumen ikut di-rollback DB.
-# - Target sudah ada: berkas privat lain bernama sama -> `FileExistsError` ("A file with same name ... already
-#   exists", 500; exc bukan kelas Frappe).
-# - Oracle hidup (M4-D4 b, d): isi unik per run (`${run_id}`), semua dihapus di akhir. Self-check: sisi B mengunggah
-#   isi sama, jadi File-nya memakai `file_url` sisi A (dedup `content_hash`) dan ikut dipindah
-#   `update_existing_file_docs` sisi A; PUT sisi B lalu tidak mengubah `is_private` lagi, tetapi responsnya sama.
-#   Karena itu nilai `attach` dokumen (hanya dokumen sisi A yang diperbarui) tidak dibaca lewat GET; perubahannya dan
-#   rollback-nya dibandingkan dbdiff oracle vs Karat.
+# Change `is_private` of an existing File (FR-API-6, M4-D9 FsUndo::Move, S10).
+# - `File.validate` (file.py 179-205) -> `handle_is_private_changed` (395-454) when `is_private` changes: `shutil.move`
+#   of the file between `public/files` and `private/files`, `frappe.db.after_rollback.add(on_rollback)`, a new
+#   `file_url`, `update_existing_file_docs` (other Files with the same `file_url` follow), then the field of the
+#   attached document whose value equals the old `file_url` is updated (`frappe.db.set_value`, column `attach` of KT
+#   Attach).
+# - Rollback: an `old_parent` of 141 characters passes `validate`, then `_validate_length` (Document._validate, after
+#   `run_before_save_methods`) -> `CharacterLengthExceededError` 417; `File.on_rollback` (328-372) moves the file
+#   back (`flags.original_path`) and the document's `attach` value is rolled back by the DB.
+# - The target already exists: another private file with the same name -> `FileExistsError` ("A file with same name ...
+#   already exists", 500; exc is not a Frappe class).
+# - Live oracle (M4-D4 b, d): the content is unique per run (`${run_id}`), all are deleted at the end. Self-check: side
+#   B uploads the same content, so its File uses the `file_url` of side A (`content_hash` dedup) and is moved along by
+#   the `update_existing_file_docs` of side A; the PUT of side B then no longer changes `is_private`, but the response
+#   is the same. For that reason the document's `attach` value (only the document of side A is updated) is not read
+#   through GET; its change and rollback are compared by the oracle vs Karat dbdiff.
 name: write/file/is_private_toggle
 as: Administrator
 milestone: M4
@@ -21,7 +22,7 @@ vars:
   fname: "e2e-${uniq}-tog.txt"
   long: "e2e-${uniq}-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
 steps:
-  - name: dokumen KT Attach
+  - name: KT Attach document
     request:
       method: POST
       path: /api/resource/KT Attach
@@ -29,7 +30,7 @@ steps:
     expect_same: [status]
     capture: { d: body.data.name }
 
-  - name: upload publik terlampir ke field attach
+  - name: public upload attached to the attach field
     request:
       method: POST
       path: /api/method/upload_file
@@ -45,14 +46,14 @@ steps:
     fs_check:
       - { path: "public/files/${disk}" }
 
-  - name: field attach dokumen menunjuk berkas
+  - name: the attach field of the document points to the file
     request:
       method: PUT
       path: /api/resource/KT Attach/${d}
       json: { attach: "${furl}" }
     expect_same: [status, body]
 
-  - name: jadikan privat memindahkan berkas
+  - name: making it private moves the file
     request:
       method: PUT
       path: /api/resource/File/${f}
@@ -62,7 +63,7 @@ steps:
       - { path: "private/files/${disk}" }
       - { path: "public/files/${disk}", absent: true }
 
-  - name: jadikan publik lalu gagal panjang field, berkas kembali
+  - name: make it public then fail on the field length, the file moves back
     request:
       method: PUT
       path: /api/resource/File/${f}
@@ -72,11 +73,11 @@ steps:
       - { path: "private/files/${disk}" }
       - { path: "public/files/${disk}", absent: true }
 
-  - name: File tetap privat
+  - name: the File stays private
     request: { method: GET, path: "/api/resource/File/${f}" }
     expect_same: [status, body]
 
-  - name: jadikan publik kembali
+  - name: make it public again
     request:
       method: PUT
       path: /api/resource/File/${f}
@@ -86,7 +87,7 @@ steps:
       - { path: "public/files/${disk}" }
       - { path: "private/files/${disk}", absent: true }
 
-  - name: berkas privat lain bernama sama
+  - name: another private file with the same name
     request:
       method: POST
       path: /api/method/upload_file
@@ -101,7 +102,7 @@ steps:
     fs_check:
       - { path: "private/files/${gdisk}" }
 
-  - name: jadikan privat saat target sudah ada
+  - name: make it private when the target already exists
     request:
       method: PUT
       path: /api/resource/File/${f}
@@ -110,18 +111,18 @@ steps:
     fs_check:
       - { path: "public/files/${disk}" }
 
-  - name: hapus berkas privat lain
+  - name: delete the other private file
     request: { method: DELETE, path: "/api/resource/File/${g}" }
     expect_same: [status, body]
     fs_check:
       - { path: "private/files/${gdisk}", absent: true }
 
-  - name: hapus File
+  - name: delete the File
     request: { method: DELETE, path: "/api/resource/File/${f}" }
     expect_same: [status, body]
     fs_check:
       - { path: "public/files/${disk}", absent: true }
 
-  - name: hapus dokumen
+  - name: delete the document
     request: { method: DELETE, path: "/api/resource/KT Attach/${d}" }
     expect_same: [status, body]

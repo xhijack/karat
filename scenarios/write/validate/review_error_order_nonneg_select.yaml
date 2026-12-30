@@ -1,11 +1,11 @@
-# Sisa review L1a-1 (K32, plan M4 bagian 7; FR-DOC-3, FR-DOC-5): urutan galat saat satu update melanggar beberapa
-# aturan sekaligus. `model/document.py:_save` -> `validate_higher_perm_levels` -> `_validate_links` ->
+# Rest of review L1a-1 (K32, plan M4 section 7; FR-DOC-3, FR-DOC-5): the order of errors when one update breaks several
+# rules at once. `model/document.py:_save` -> `validate_higher_perm_levels` -> `_validate_links` ->
 # `run_before_save_methods` -> `_validate` (`_validate_mandatory`, `_validate_data_fields`, `_validate_selects`,
-# `_validate_non_negative`, ..., `_validate_length`, lalu validasi yang sama per baris child, dan terakhir
-# `validate_set_only_once` untuk dokumen lama). Hanya galat pertama yang sampai ke klien, jadi setiap langkah membuktikan
-# urutan dua pemeriksa: Select vs non_negative (induk dan child), non_negative vs set_only_once (field dan tabel),
-# Link (Table MultiSelect) vs Select, Mandatory vs non_negative, dan nilai list di Select. KT Validate (hash) dibuat dan
-# dihapus di skenario ini; waktu bawaan dipatok.
+# `_validate_non_negative`, ..., `_validate_length`, then the same validations per child row, and last
+# `validate_set_only_once` for an old document). Only the first error reaches the client, so each step proves the order
+# of two checks: Select vs non_negative (parent and child), non_negative vs set_only_once (field and table), Link (Table
+# MultiSelect) vs Select, Mandatory vs non_negative, and a list value in a Select. KT Validate (hash) is created and
+# deleted in this scenario; the default times are pinned.
 name: write/validate/review_error_order_nonneg_select
 as: Administrator
 milestone: M4
@@ -13,7 +13,7 @@ isolation: shared
 vars:
   t: "e2e-${uniq}-reon"
 steps:
-  - name: insert dasar
+  - name: basic insert
     request:
       method: POST
       path: /api/resource/KT Validate
@@ -30,63 +30,63 @@ steps:
     expect_same: [status, body.data.code, body.data.qty]
     capture: { a: body.data.name, m: body.data.modified, c: body.data.creation }
 
-  - name: Select salah dan qty negatif (Select lebih dulu)
+  - name: wrong Select and negative qty (Select first)
     request:
       method: PUT
       path: "/api/resource/KT Validate/${a}"
       json: { priority: Urgent, qty: -1 }
     expect_same: [status, body]
 
-  - name: qty negatif dan code set_only_once berubah (non_negative lebih dulu)
+  - name: negative qty and changed set_only_once code (non_negative first)
     request:
       method: PUT
       path: "/api/resource/KT Validate/${a}"
       json: { qty: -1, code: C2 }
     expect_same: [status, body]
 
-  - name: rate child negatif dan Select induk salah (induk lebih dulu)
+  - name: negative child rate and wrong parent Select (parent first)
     request:
       method: PUT
       path: "/api/resource/KT Validate/${a}"
       json: { priority: Urgent, items: [{ item: a, rate: -5 }] }
     expect_same: [status, body]
 
-  - name: rate child negatif dan code berubah (child lebih dulu)
+  - name: negative child rate and changed code (child first)
     request:
       method: PUT
       path: "/api/resource/KT Validate/${a}"
       json: { code: C3, items: [{ item: a, rate: -5 }] }
     expect_same: [status, body]
 
-  - name: tabel set_only_once berubah dan qty negatif
+  - name: changed set_only_once table and negative qty
     request:
       method: PUT
       path: "/api/resource/KT Validate/${a}"
       json: { qty: -2, fixed_tags: [{ simple: kt-simple-seed-2 }] }
     expect_same: [status, body]
 
-  - name: Link Table MultiSelect salah dan Select salah (Link lebih dulu)
+  - name: wrong Table MultiSelect Link and wrong Select (Link first)
     request:
       method: PUT
       path: "/api/resource/KT Validate/${a}"
       json: { priority: Urgent, tags: [{ simple: "tidak-ada-${uniq}" }] }
     expect_same: [status, body]
 
-  - name: judul kosong dan qty negatif (Mandatory lebih dulu)
+  - name: empty title and negative qty (Mandatory first)
     request:
       method: PUT
       path: "/api/resource/KT Validate/${a}"
       json: { title: "", qty: -3 }
     expect_same: [status, body]
 
-  - name: Select berisi list dan qty negatif
+  - name: Select with a list and negative qty
     request:
       method: PUT
       path: "/api/resource/KT Validate/${a}"
       json: { priority: [Low], qty: -4 }
     expect_same: [status, body]
 
-  - name: frappe.client.save Select salah dan rate child negatif
+  - name: frappe.client.save wrong Select and negative child rate
     request:
       method: POST
       path: /api/method/frappe.client.save
@@ -107,6 +107,6 @@ steps:
     db_check:
       - { table: tabKT Validate, where: "name = '${a}'", columns: [title, code, qty, priority] }
 
-  - name: hapus
+  - name: delete
     request: { method: DELETE, path: "/api/resource/KT Validate/${a}" }
     expect_same: [status, body]

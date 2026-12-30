@@ -1,14 +1,15 @@
-//! O4 (tahap S3b, docs/m5/plan.md bagian 3.2 S3b dan M5-D4, docs/m5/ci.md 6.1 butir 9 dan 7.5): uji runner lewat API
-//! publik terhadap dua server HTTP tiruan (thread std, port acak 127.0.0.1, tanpa oracle, Karat, atau MariaDB).
+//! O4 (stage S3b, docs/m5/plan.md section 3.2 S3b and M5-D4, docs/m5/ci.md 6.1 item 9 and 7.5): runner tests
+//! through the public API against two fake HTTP servers (std threads, random port on 127.0.0.1, without oracle,
+//! Karat, or MariaDB).
 //!
-//! - Serentak: server sisi A menahan request ke-n sampai sisi B menerima request ke-n (dan sebaliknya), paling lama
-//!   `wait`. Di O4 setiap request kedua sisi (login setup, langkah, logout teardown) saling melihat; di jalur berurutan
-//!   (`serial_sides`) sisi A tidak pernah melihat sisi B, jadi body langkah berbeda dan langkah gagal. Ini membuktikan
-//!   O4 benar-benar serentak dan jalan kembali benar-benar berurutan.
-//! - Urutan request per sisi sama persis di kedua mode (login, langkah berurutan, logout).
-//! - Kegagalan satu sisi tidak menutupi sisi lain: galat kirim kedua sisi dilaporkan, galat reset kedua sisi
-//!   dilaporkan, dan pagar oracle hidup satu sisi mencegah reset sisi mana pun.
-//! - Beda yang disuntik di satu sisi tetap terdeteksi saat O4 aktif (langkah lain tetap lulus).
+//! - Concurrent: the side A server holds the n-th request until side B receives the n-th request (and vice versa),
+//!   at most `wait`. In O4 every request of both sides (setup login, steps, teardown logout) sees the other; on the
+//!   sequential path (`serial_sides`) side A never sees side B, so the step bodies differ and the step fails. This
+//!   proves that O4 is really concurrent and the fallback path is really sequential.
+//! - The request order per side is exactly the same in both modes (login, steps in order, logout).
+//! - A failure of one side does not hide the other side: send errors of both sides are reported, reset errors of
+//!   both sides are reported, and the live oracle guard of one side prevents the reset of any side.
+//! - A difference injected on one side is still detected while O4 is active (other steps still pass).
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use karat_difftest::http::Target;
@@ -23,15 +24,15 @@ use std::path::PathBuf;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
-/// Keadaan bersama dua server tiruan: jumlah request per sisi dan log `<METHOD> <target> <+|->` per sisi (`+` = request
-/// ke-n sisi lain sudah tiba saat request ini dijawab).
+/// State shared by the two fake servers: the number of requests per side and a log `<METHOD> <target> <+|->` per
+/// side (`+` = the n-th request of the other side had already arrived when this request was answered).
 struct Shared {
     counts: Mutex<[u64; 2]>,
     cv: Condvar,
     log: Mutex<[Vec<String>; 2]>,
-    /// Batas tunggu request pasangan.
+    /// Wait limit for the paired request.
     wait: Duration,
-    /// Body sisi B yang berbeda untuk target ini (beda yang disuntik).
+    /// Side B body that differs for this target (the injected difference).
     inject_b: Option<&'static str>,
 }
 
@@ -70,7 +71,7 @@ fn respond(s: &mut TcpStream, extra: &str, body: &str) {
     );
 }
 
-/// Server tiruan sisi `side` (0 = oracle, 1 = karat). URL-nya dikembalikan.
+/// Fake server of side `side` (0 = oracle, 1 = karat). Its URL is returned.
 fn server(side: usize, shared: Arc<Shared>) -> String {
     let l = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}", l.local_addr().unwrap());
@@ -105,7 +106,7 @@ fn server(side: usize, shared: Arc<Shared>) -> String {
                 } else if target.starts_with("/api/method/logout") {
                     respond(&mut s, "", "{}");
                 } else if side == 1 && shared.inject_b.is_some_and(|t| target.starts_with(t)) {
-                    respond(&mut s, "", r#"{"message":"beda-disuntik"}"#);
+                    respond(&mut s, "", r#"{"message":"injected-difference"}"#);
                 } else {
                     respond(&mut s, "", &format!(r#"{{"saw_other":{saw}}}"#));
                 }
@@ -115,7 +116,7 @@ fn server(side: usize, shared: Arc<Shared>) -> String {
     url
 }
 
-/// Port lokal yang tidak didengar siapa pun (listener dibuka lalu ditutup).
+/// Local port that nobody listens on (a listener is opened and then closed).
 fn closed_url() -> String {
     let l = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}", l.local_addr().unwrap());
@@ -127,10 +128,10 @@ const TWO_STEPS: &str = r#"
 name: read/o4/dua_langkah
 as: user_limited@example.com
 steps:
-  - name: satu
+  - name: one
     request: { method: GET, path: /api/method/satu }
     expect_same: [status, body]
-  - name: dua
+  - name: two
     request: { method: GET, path: /api/method/dua }
     expect_same: [status, body]
 "#;
@@ -139,7 +140,7 @@ const GUEST_ONE: &str = r#"
 name: read/o4/guest
 as: Guest
 steps:
-  - name: satu
+  - name: one
     request: { method: GET, path: /api/method/satu }
     expect_same: [status, body]
 "#;
@@ -149,7 +150,7 @@ name: write/o4/reset
 as: Guest
 isolation: reset
 steps:
-  - name: satu
+  - name: one
     request: { method: GET, path: /api/method/satu }
     expect_same: [status]
 "#;
@@ -162,7 +163,7 @@ fn opts(serial: bool) -> Options {
     o.karat_log = None;
     o.reset = None;
     o.encryption_key = Some("AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=".into());
-    // Tanpa token jendela (pagar oracle hidup M5-D18 h aktif).
+    // Without a window token (the live oracle guard M5-D18 h is active).
     o.inside_window = || false;
     o.serial_sides = serial;
     o
@@ -220,7 +221,7 @@ fn statuses(r: &ScenarioReport) -> Vec<StepStatus> {
     r.steps.iter().map(|s| s.status).collect()
 }
 
-/// Log satu sisi tanpa penanda `+`/`-` (urutan request).
+/// Log of one side without the `+`/`-` markers (request order).
 fn order(log: &[String]) -> Vec<String> {
     log.iter()
         .map(|l| l.rsplit_once(' ').map_or(l.clone(), |(a, _)| a.to_owned()))
@@ -228,14 +229,14 @@ fn order(log: &[String]) -> Vec<String> {
 }
 
 #[test]
-fn serentak_dan_urutan_per_sisi_tetap() {
+fn concurrent_and_order_per_side_kept() {
     let expected = [
         "POST /api/method/login",
         "GET /api/method/satu",
         "GET /api/method/dua",
         "POST /api/method/logout",
     ];
-    // O4: setiap request sisi A menunggu pasangannya di sisi B (dan sebaliknya); semua saling melihat.
+    // O4: every request of side A waits for its pair on side B (and vice versa); all of them see each other.
     let (shared, a, b) = pair(Duration::from_secs(10), None);
     let (r, mode) = run(
         &a,
@@ -253,12 +254,12 @@ fn serentak_dan_urutan_per_sisi_tetap() {
         assert_eq!(order(side), expected, "{log:?}");
         assert!(
             side.iter().all(|l| l.ends_with('+')),
-            "tidak serentak: {log:?}"
+            "not concurrent: {log:?}"
         );
     }
 
-    // Jalan kembali berurutan: sisi A dijawab sebelum sisi B dikirim, jadi sisi A tidak pernah melihat sisi B dan body
-    // langkah berbeda (`saw_other` false vs true); urutan per sisi tetap sama.
+    // Sequential fallback path: side A is answered before side B is sent, so side A never sees side B and the step
+    // bodies differ (`saw_other` false vs true); the order per side stays the same.
     let (shared, a, b) = pair(Duration::from_millis(300), None);
     let (r, mode) = run(
         &a,
@@ -279,8 +280,8 @@ fn serentak_dan_urutan_per_sisi_tetap() {
 }
 
 #[test]
-fn kegagalan_satu_sisi_tidak_menutupi_sisi_lain() {
-    // Kedua sisi tidak bisa dihubungi: O4 melaporkan keduanya, berurutan hanya sisi A (sisi B tidak pernah dikirim).
+fn failure_of_one_side_does_not_hide_the_other() {
+    // Both sides unreachable: O4 reports both, the sequential path only side A (side B is never sent).
     let (a, b) = (closed_url(), closed_url());
     let (r, _) = run(
         &a,
@@ -306,8 +307,8 @@ fn kegagalan_satu_sisi_tidak_menutupi_sisi_lain() {
     assert!(lines.iter().any(|l| l.starts_with("oracle: ")), "{lines:?}");
     assert!(!lines.iter().any(|l| l.starts_with("karat: ")), "{lines:?}");
 
-    // Sisi A mati, sisi B hidup: O4 tetap mengirim request sisi B (urutan sisi B tidak bergantung pada sisi A), langkah
-    // gagal dengan galat sisi A.
+    // Side A down, side B up: O4 still sends the side B requests (the order of side B does not depend on side A), the
+    // step fails with the side A error.
     let (shared, _, b) = pair(Duration::from_millis(50), None);
     let (r, _) = run(
         &closed_url(),
@@ -329,7 +330,7 @@ fn kegagalan_satu_sisi_tidak_menutupi_sisi_lain() {
     );
 }
 
-/// Reset tiruan: mencatat `reset-<apa> <sisi>` lalu gagal untuk sisi di `fail`.
+/// Fake reset: records `reset-<what> <side>`, then fails for the sides in `fail`.
 fn fake_reset(
     log: Arc<Mutex<Vec<String>>>,
     what: &'static str,
@@ -338,7 +339,7 @@ fn fake_reset(
     Arc::new(move |i| {
         log.lock().unwrap().push(format!("reset-{what} {i}"));
         if fail.contains(&i) {
-            Err(format!("{what} {i} rusak"))
+            Err(format!("{what} {i} broken"))
         } else {
             Ok(())
         }
@@ -353,16 +354,16 @@ fn reset_setup(log: &Arc<Mutex<Vec<String>>>, fail: &'static [usize], a_db: &str
         live_oracle: false,
     };
     ResetSetup {
-        admin: ResetDb::Fake(fake_reset(log.clone(), "db", fail)),
+        admin: ResetDb::Fake(fake_reset(log.clone(), "db", fail), Arc::new(|_, _| Ok(()))),
         pristine: "karat_m5s27_pristine".into(),
         sides: [Ok(side(a_db)), Ok(side("karat_m5s27"))],
     }
 }
 
 #[test]
-fn reset_o4_galat_kedua_sisi_dan_pagar_sebelum_efek() {
+fn o4_reset_errors_of_both_sides_and_fence_before_effects() {
     let (_, a, b) = pair(Duration::from_millis(50), None);
-    // Kedua reset DB gagal: O4 mencoba keduanya dan melaporkan keduanya; berurutan berhenti di sisi A.
+    // Both DB resets fail: O4 tries both and reports both; the sequential path stops at side A.
     let log = Arc::new(Mutex::new(Vec::new()));
     let mut o = opts(false);
     o.reset = Some(reset_setup(&log, &[0, 1], "karat_m5s27_oe"));
@@ -376,7 +377,7 @@ fn reset_o4_galat_kedua_sisi_dan_pagar_sebelum_efek() {
     );
     let e = r.setup_error.unwrap_or_default();
     assert!(
-        e.contains("reset oracle: db 0 rusak") && e.contains("reset karat: db 1 rusak"),
+        e.contains("reset oracle: db 0 broken") && e.contains("reset karat: db 1 broken"),
         "{e}"
     );
     assert!(r.steps.is_empty());
@@ -391,10 +392,10 @@ fn reset_o4_galat_kedua_sisi_dan_pagar_sebelum_efek() {
         o,
         Duration::from_secs(5),
     );
-    assert_eq!(r.setup_error.as_deref(), Some("reset oracle: db 0 rusak"));
+    assert_eq!(r.setup_error.as_deref(), Some("reset oracle: db 0 broken"));
     assert_eq!(*log2.lock().unwrap(), ["reset-db 0"]);
 
-    // Pagar oracle hidup sisi A (DB tanpa awalan `karat_`, tanpa token jendela): tidak ada sisi yang direset.
+    // Live oracle guard on side A (a DB without the `karat_` prefix, without a window token): no side is reset.
     let log3 = Arc::new(Mutex::new(Vec::new()));
     let mut o = opts(false);
     o.reset = Some(reset_setup(&log3, &[], "_3e181f3821d6dfc2"));
@@ -407,14 +408,14 @@ fn reset_o4_galat_kedua_sisi_dan_pagar_sebelum_efek() {
         Duration::from_secs(5),
     );
     let e = r.setup_error.unwrap_or_default();
-    assert!(e.starts_with("reset oracle: TIDAK-DIJALANKAN"), "{e}");
+    assert!(e.starts_with("reset oracle: NOT-RUN"), "{e}");
     assert!(
         log3.lock().unwrap().is_empty(),
         "{:?}",
         log3.lock().unwrap()
     );
 
-    // Reset lulus: kedua sisi direset (DB lalu cache per sisi) sebelum request pertama.
+    // Reset passes: both sides are reset (DB, then cache per side) before the first request.
     let log4 = Arc::new(Mutex::new(Vec::new()));
     let mut o = opts(false);
     o.reset = Some(reset_setup(&log4, &[], "karat_m5s27_oe"));
@@ -443,7 +444,7 @@ fn reset_o4_galat_kedua_sisi_dan_pagar_sebelum_efek() {
 }
 
 #[test]
-fn beda_disuntik_satu_sisi_terdeteksi_saat_o4() {
+fn injected_one_sided_difference_detected_under_o4() {
     let (_, a, b) = pair(Duration::from_secs(10), Some("/api/method/dua"));
     let (r, mode) = run(
         &a,
@@ -461,14 +462,17 @@ fn beda_disuntik_satu_sisi_terdeteksi_saat_o4() {
         r.steps
     );
     assert!(
-        r.steps[1].lines.iter().any(|l| l.contains("beda-disuntik")),
+        r.steps[1]
+            .lines
+            .iter()
+            .any(|l| l.contains("injected-difference")),
         "{:?}",
         r.steps[1].lines
     );
 }
 
 #[test]
-fn flag_env_bergaya_clap() {
+fn clap_style_env_flags() {
     for v in [
         None,
         Some(""),
@@ -484,13 +488,13 @@ fn flag_env_bergaya_clap() {
     }
 }
 
-/// Regresi O4 (S3b, 15 Des): `DIFFTEST_SERIAL_SIDES=1` adalah jalan kembali yang dipakai `scripts/difftest.sh` dan
-/// `scripts/ci.sh`, jadi biner `karat-difftest` wajib menerimanya. Dengan parser `bool` bawaan clap, nilai selain
-/// `true`/`false` ditolak (`invalid value '1' for '--serial-sides'`, kode 2) sebelum run apa pun, termasuk
-/// `--fence-check` di `scripts/difftest.sh`. Jalur `--fence-check` dipakai karena berhenti sebelum kunci oracle dan
-/// request (skenario `read/` sementara, env anak dikosongkan).
+/// O4 regression (S3b, 15 Dec): `DIFFTEST_SERIAL_SIDES=1` is the fallback path that `scripts/difftest.sh` and
+/// `scripts/ci.sh` use, so the `karat-difftest` binary must accept it. With clap's built-in `bool` parser, values
+/// other than `true`/`false` are rejected (`invalid value '1' for '--serial-sides'`, code 2) before any run,
+/// including the `--fence-check` in `scripts/difftest.sh`. The `--fence-check` path is used because it stops before
+/// the oracle lock and any request (temporary `read/` scenario, empty child env).
 #[test]
-fn env_serial_sides_diterima_biner() {
+fn env_serial_sides_accepted_by_binary() {
     let root = std::env::temp_dir().join(format!(
         "karat-o4-env-{}-{}",
         std::process::id(),
@@ -531,7 +535,7 @@ fn env_serial_sides_diterima_biner() {
         let stdout = String::from_utf8_lossy(&out.stdout);
         let stderr = String::from_utf8_lossy(&out.stderr);
         assert!(
-            out.status.success() && stdout.contains("pagar oracle hidup"),
+            out.status.success() && stdout.contains("live oracle guard"),
             "DIFFTEST_SERIAL_SIDES={env:?} --serial-sides={flag}: {:?}\n{stdout}\n{stderr}",
             out.status.code()
         );

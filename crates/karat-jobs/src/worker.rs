@@ -1,67 +1,86 @@
-//! Worker antrean Redis (FR-JOB-2, M5-D9 c; tahap S10): padanan `bench worker` (`utils/background_jobs.py:
-//! start_worker` -> `rq.Worker.work`) untuk semua site direktori sites, dengan semantik at-least-once yang diminta
-//! SPEC (DEV-47):
+//! Redis queue worker (FR-JOB-2, M5-D9 c; stage S10): the counterpart of `bench worker`
+//! (`utils/background_jobs.py: start_worker` -> `rq.Worker.work`) for all sites in the sites directory, with the
+//! at-least-once semantics required by the SPEC (DEV-47):
 //!
-//! - antrean dicoba berurutan (`--queue`, bawaan `short,default,long`; urutan = prioritas seperti LPOP multi-kunci
-//!   RQ), site bergiliran (round-robin); konkurensi `--concurrency` (bawaan 1 = satu worker RQ);
-//! - setiap job dipegang lease `job_visibility_timeout` (config site, bawaan 60 detik) dengan token acak, diperpanjang
-//!   heartbeat setiap lease/3; ack (`finish` bertoken) sesudah commit job dan antrean after-commit commit terakhirnya
-//!   (G2A-1, K-M5-34: `enqueue_after_commit` anak, invalidasi, realtime, callback berkas), jadi job yang terputus
-//!   sebelum ack (abort grace, proses mati) diulang reaper beserta efek sampingnya;
-//! - reaper (setiap detik) mengantre ulang job yang lease-nya kedaluwarsa (worker mati atau macet) sampai
-//!   `job_max_attempts` (config site, bawaan 3), lalu `failed` "AbandonedJobError" dengan Error Log;
-//! - job gagal: Error Log (`frappe.log_error(title=method_name)`) lewat [`JobErrorLog`], `failed` dengan TTL
-//!   `failure_ttl`, lalu `truncate_failed_registry`;
-//! - `--burst`: keluar saat semua antrean semua site kosong dan tidak ada job berjalan (`worker.work(burst=True)`);
-//! - shutdown hangat: berhenti mengambil job, tunggu job berjalan sampai `grace` (bawaan 30 detik); job yang terputus
-//!   kembali lewat reaper (at-least-once);
-//! - registri worker (`<db>|karat:jobs:workers`) diperbarui setiap 5 detik untuk WARN `karat serve` (M5-D9 g).
+//! - queues are tried in order (`--queue`, default `short,default,long`; order = priority like the multi-key LPOP
+//!   of RQ), sites take turns (round-robin); concurrency is `--concurrency` (default 1 = one RQ worker);
+//! - every job is held by a lease of `job_visibility_timeout` (site config, default 60 seconds) with a random token,
+//!   extended by a heartbeat every lease/3; ack (`finish` with the token) comes after the job's commit and the
+//!   after-commit queue of its last commit (G2A-1, K-M5-34: child `enqueue_after_commit`, invalidation, realtime, file
+//!   callbacks), so a job that is interrupted before the ack (grace abort, dead process) is repeated by the reaper
+//!   together with its side effects;
+//! - the reaper (every second) requeues jobs whose lease has expired (worker dead or stuck) up to `job_max_attempts`
+//!   (site config, default 3), then `failed` "AbandonedJobError" with an Error Log. Jobs that are not safe to repeat
+//!   have their own limit (`JobEnvelope::max_attempts`);
+//! - failed job: Error Log (`frappe.log_error(title=method_name)`) through [`JobErrorLog`], `failed` with TTL
+//!   `failure_ttl`, then `truncate_failed_registry`;
+//! - `--burst`: exit when all queues of all sites are empty and no job is running (`worker.work(burst=True)`);
+//! - warm shutdown: stop taking jobs, wait for running jobs up to `grace` (default 30 seconds); interrupted jobs
+//!   come back through the reaper (at-least-once);
+//! - a site whose gate is closed (not migrated yet, FR-CLI-12, or not served, DEV-72) is skipped, including its reaper:
+//!   a job taken there could fail and use up its attempts, so it is left in the queue until the site opens. The
+//!   operator's own `maintenance_mode` does not hold back jobs, as upstream. A slow gate is computed in the background,
+//!   so that a dead DB of one site does not hold back jobs of other sites;
+//! - the worker registry (`<db>|karat:jobs:workers`) is refreshed every 5 seconds for the WARN of `karat serve` (M5-D9
+//!   g).
 //!
-//! Setiap job selesai mencatat satu baris log terstruktur `job selesai` (id, method, status, attempts) untuk atribusi
-//! harness (H5/H9) dan uji hitam acceptance 3 (S20).
+//! Every finished job writes one structured log line `job finished` (id, method, status, attempts) for attribution in
+//! the harness (H5/H9) and for the black-box test of acceptance 3 (S20).
 
 use crate::execute::{self, ExecOptions};
 use crate::queue::{
-    Dequeued, Outcome, RedisClients, SiteQueue, failed_jobs_limit, now_ms, redis_queue_url,
+    Dequeued, Lease, Outcome, RedisClients, SiteQueue, failed_jobs_limit, now_ms, redis_queue_url,
 };
 use karat_core::jobs::{QueueName, uuid4};
-use karat_core::{FrappeResult, Site};
-use karat_http::AppState;
+use karat_core::tx::HeldConnection;
+use karat_core::{FrappeError, FrappeResult, Site};
 use karat_http::jobs_bridge::{self, JobErrorLog};
+use karat_http::{AppState, GateState, site_gate};
+use std::collections::HashMap;
+use std::collections::hash_map::Entry;
 use std::future::Future;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 use tokio::sync::Semaphore;
-use tokio::task::JoinSet;
+use tokio::task::{JoinHandle, JoinSet};
 
-/// Bawaan `job_visibility_timeout` (detik, M5-D9 c).
+/// Longest time the worker loop waits for the gate of one site; after that the computation continues in the background.
+const GATE_WAIT: Duration = Duration::from_secs(1);
+/// A gate computation that takes longer than this is stopped and counts as failed.
+const GATE_LIMIT: Duration = Duration::from_secs(60);
+/// Largest interval between two failed gate computations.
+const GATE_RETRY_MAX: Duration = Duration::from_secs(60);
+/// Default of `job_visibility_timeout` (seconds, M5-D9 c).
 pub const DEFAULT_VISIBILITY_TIMEOUT: u64 = 60;
-/// Bawaan `job_max_attempts` (M5-D9 c, DEV-47).
+/// Default of `job_max_attempts` (M5-D9 c, DEV-47).
 pub const DEFAULT_MAX_ATTEMPTS: u64 = 3;
-/// Bawaan `--grace` (detik).
+/// Default of `--grace` (seconds).
 pub const DEFAULT_GRACE: Duration = Duration::from_secs(30);
-/// Jendela heartbeat worker yang dicek `karat serve` (M5-D9 g).
+/// Worker heartbeat window that `karat serve` checks (M5-D9 g).
 pub const WORKER_SEEN_WINDOW: Duration = Duration::from_secs(30);
 
-/// Opsi worker (`karat worker`).
+/// Worker options (`karat worker`).
 #[derive(Debug, Clone)]
 pub struct WorkerOptions {
-    /// Nama worker di registri dan log (`karat-<pid>-<acak>`).
+    /// Worker name in the registry and the log (`karat-<pid>-<random>`).
     pub name: String,
     pub queues: Vec<QueueName>,
     pub concurrency: usize,
     pub burst: bool,
     pub grace: Duration,
-    /// Jeda polling saat semua antrean kosong.
+    /// Polling pause when all queues are empty.
     pub poll: Duration,
-    /// Selang reaper dan heartbeat registri worker.
+    /// Interval of the reaper and of the worker registry heartbeat.
     pub reap_every: Duration,
     pub registry_every: Duration,
     pub exec: ExecOptions,
+    /// `db_name` values that are never served ([`check_db`]).
+    pub refused_dbs: &'static [&'static str],
 }
 
 impl WorkerOptions {
-    /// Bawaan untuk `queues` (kosong = semua antrean, urutan `get_queues_timeout`).
+    /// Default for `queues` (empty = all queues, in `get_queues_timeout` order).
     pub fn new(queues: Vec<QueueName>) -> FrappeResult<Self> {
         let queues = if queues.is_empty() {
             QueueName::ALL.to_vec()
@@ -79,16 +98,17 @@ impl WorkerOptions {
             reap_every: Duration::from_secs(1),
             registry_every: Duration::from_secs(5),
             exec: ExecOptions::default(),
+            refused_dbs: &[],
         })
     }
 }
 
-/// Ringkasan run worker.
+/// Summary of a worker run.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct WorkerStats {
     pub finished: u64,
     pub failed: u64,
-    /// Ack ditolak karena token basi (lease sudah diambil reaper atau job ditimpa enqueue ulang).
+    /// Acks rejected because the token was stale (the reaper took the lease or a repeated enqueue overwrote the job).
     pub lost: u64,
     pub requeued: u64,
     pub abandoned: u64,
@@ -111,33 +131,151 @@ fn max_attempts(site: &Site) -> u64 {
     }
 }
 
-/// Satu site yang dilayani: `Site` terbaru (config dibaca ulang lewat TTL `Sites`) dan antreannya.
-async fn site_and_queue(
-    state: &AppState,
-    clients: &RedisClients,
-    name: &str,
-) -> Option<(Arc<Site>, SiteQueue)> {
-    match state.sites.get(name).await {
-        Ok(site) => {
-            let q = SiteQueue::new(clients.get(redis_queue_url(&site)), site.cache.db_name());
-            Some((site, q))
+/// Error when the `db_name` of `site` is in `refused`. Checked every time a site is opened, because the site config may
+/// only become readable after the process has started.
+pub(crate) fn check_db(site: Arc<Site>, refused: &[&str]) -> Result<Arc<Site>, String> {
+    let db = site.cache.db_name();
+    if refused.contains(&db) {
+        return Err(format!("db_name {db} must not be served by this process"));
+    }
+    Ok(site)
+}
+
+/// Served sites with their queues.
+#[derive(Default)]
+struct SiteQueues {
+    clients: RedisClients,
+    refused_dbs: &'static [&'static str],
+    /// Sites whose config cannot be read (broken, or gone after `karat drop-site`) and when they were last tried.
+    unreadable: HashMap<String, Instant>,
+}
+
+impl SiteQueues {
+    /// The latest `Site` (config reread through the `Sites` TTL) and its queue. A site that cannot be read is tried
+    /// again at most once every `every`; only its first failure is logged, because the worker loop asks for it all the
+    /// time.
+    async fn get(
+        &mut self,
+        state: &AppState,
+        name: &str,
+        every: Duration,
+    ) -> Option<(Arc<Site>, SiteQueue)> {
+        let tried = self.unreadable.get(name);
+        if tried.is_some_and(|tried| tried.elapsed() < every) {
+            return None;
         }
-        Err(e) => {
-            tracing::error!(site = %name, error = %e, "site worker tidak terbaca");
-            None
+        let site = state.sites.get(name).await.map_err(|e| e.to_string());
+        match site.and_then(|site| check_db(site, self.refused_dbs)) {
+            Ok(site) => {
+                if self.unreadable.remove(name).is_some() {
+                    tracing::info!(site = %name, "site can be read again; its jobs are processed");
+                }
+                let client = self.clients.get(redis_queue_url(&site));
+                let q = SiteQueue::new(client, site.cache.db_name());
+                Some((site, q))
+            }
+            Err(e) => {
+                let before = self.unreadable.insert(name.to_owned(), Instant::now());
+                if before.is_none() {
+                    tracing::error!(site = %name, error = %e, "site cannot be read; its jobs are not processed until it can be read again");
+                }
+                None
+            }
         }
     }
 }
 
-/// Hasil satu task job.
+/// Site gate ([`site_gate`]) in its own task.
+fn check_gate(state: &AppState, site: &Arc<Site>) -> JoinHandle<FrappeResult<GateState>> {
+    let (state, site) = (state.clone(), site.clone());
+    tokio::spawn(async move {
+        tokio::time::timeout(GATE_LIMIT, site_gate(&state, &site))
+            .await
+            .unwrap_or_else(|_| Err(FrappeError::internal("site gate did not answer")))
+    })
+}
+
+/// Sites whose gate is closed.
+struct Closed {
+    checked: Instant,
+    /// Interval until the next computation.
+    wait: Duration,
+    /// Computations that have not answered within [`GATE_WAIT`].
+    check: Option<JoinHandle<FrappeResult<GateState>>>,
+}
+
+/// Closed sites. A gate that failed or has not finished computing also counts as closed.
+#[derive(Default)]
+struct Gates(HashMap<String, Closed>);
+
+impl Gates {
+    /// A closed site is checked again at most once every `every`; when its gate fails to compute, the interval keeps
+    /// doubling.
+    async fn is_open(&mut self, state: &AppState, site: &Arc<Site>, every: Duration) -> bool {
+        let mut check = match self.0.get_mut(&site.name) {
+            None => check_gate(state, site),
+            Some(closed) => match closed.check.take() {
+                Some(check) if !check.is_finished() => {
+                    closed.check = Some(check);
+                    return false;
+                }
+                Some(check) => check,
+                None if closed.checked.elapsed() < closed.wait => return false,
+                None => check_gate(state, site),
+            },
+        };
+        // `None` = no answer yet.
+        let gate = match tokio::time::timeout(GATE_WAIT, &mut check).await {
+            Ok(Ok(Ok(GateState::Open))) => {
+                if self.0.remove(&site.name).is_some() {
+                    tracing::info!(site = %site.name, "site is open again; its jobs are processed");
+                }
+                return true;
+            }
+            Ok(Ok(gate)) => Some(gate),
+            Ok(Err(e)) => Some(Err(FrappeError::internal(e))),
+            Err(_) => None,
+        };
+        let closed = match self.0.entry(site.name.clone()) {
+            Entry::Occupied(closed) => closed.into_mut(),
+            Entry::Vacant(open) => {
+                tracing::warn!(site = %site.name, ?gate, "the site's jobs stay in the queue until the site opens");
+                open.insert(Closed {
+                    checked: Instant::now(),
+                    wait: every,
+                    check: None,
+                })
+            }
+        };
+        closed.checked = Instant::now();
+        match gate {
+            None => closed.check = Some(check),
+            Some(Ok(_)) => closed.wait = every,
+            Some(Err(_)) => closed.wait = (closed.wait * 2).min(GATE_RETRY_MAX),
+        }
+        false
+    }
+
+    /// Some gates have not answered yet, so their queues are not necessarily empty.
+    fn checking(&self) -> bool {
+        self.0.values().any(|closed| closed.check.is_some())
+    }
+}
+
+/// Result of one job task.
 enum TaskEnd {
     Finished,
     Failed,
     Lost,
 }
 
-/// Jalankan satu job yang sudah dipegang lease: heartbeat setiap lease/3 selama eksekusi dan antrean after-commit
-/// `Ctx` job, ack bertoken, lalu `truncate_failed_registry` bila gagal.
+/// Longest time between two heartbeats of a running job, and so the time until a stopped job is dropped.
+const HEARTBEAT_MAX: Duration = Duration::from_secs(1);
+
+/// Run one job whose lease is already held: heartbeat during execution and during the after-commit queue of the job's
+/// `Ctx`, ack with the token, then `truncate_failed_registry` when it failed. A job that a user stopped is dropped where
+/// it waits, and its DB connection is killed: without that sqlx keeps the connection, and MariaDB the row locks, until
+/// the running query ends (RQ kills the work horse).
 async fn run_job(
     state: AppState,
     site: Arc<Site>,
@@ -148,14 +286,19 @@ async fn run_job(
     exec: ExecOptions,
 ) -> TaskEnd {
     let lease = lease_ms(&site);
-    let every = Duration::from_millis((lease / 3).max(100));
+    let every = Duration::from_millis((lease / 3).max(100)).min(HEARTBEAT_MAX);
     let started = Instant::now();
     let id = job.env.id.clone();
+    let connection = HeldConnection::default();
+    let exec = ExecOptions {
+        connection: connection.clone(),
+        ..exec
+    };
     let run = async {
         let mut executed =
             execute::execute(&state, site.clone(), &job.env, log.as_ref(), exec).await;
-        // G2A-1 (K-M5-34): sebelum ack, di bawah heartbeat (`Database.commit` menjalankan after_commit di dalam
-        // commit akhir `execute_job`, RQ menandai finished sesudahnya).
+        // G2A-1 (K-M5-34): before the ack, under the heartbeat (`Database.commit` runs after_commit inside
+        // the final commit of `execute_job`, RQ marks the job finished after that).
         if let Some(ctx) = executed.after_commit.as_mut() {
             jobs_bridge::run_after_commit(&state, ctx).await;
         }
@@ -164,14 +307,29 @@ async fn run_job(
     tokio::pin!(run);
     let mut tick = tokio::time::interval(every);
     tick.tick().await;
+    let mut lost = false;
     let executed = loop {
         tokio::select! {
             done = &mut run => break done,
             _ = tick.tick() => {
                 match sq.heartbeat(&id, job.queue, &token, now_ms(state.clock.as_ref()), lease).await {
-                    Ok(true) => {}
-                    Ok(false) => tracing::warn!(job_id = %id, "lease job tidak lagi milik worker ini"),
-                    Err(e) => tracing::warn!(job_id = %id, error = %e, "heartbeat job gagal"),
+                    Ok(Lease::Held) => {}
+                    Ok(Lease::Stopped) => {
+                        tracing::warn!(job_id = %id, method = %job.env.method, "job stopped by a user");
+                        // `run` is not polled any more, so the connection is still its own.
+                        if let Some(connection) = connection.id()
+                            && let Err(e) = jobs_bridge::kill_connection(&site, connection).await
+                        {
+                            tracing::warn!(job_id = %id, error = %e, "cannot end the query of the stopped job");
+                        }
+                        return TaskEnd::Failed;
+                    }
+                    Ok(Lease::Lost) => {
+                        if !std::mem::replace(&mut lost, true) {
+                            tracing::warn!(job_id = %id, "the job lease no longer belongs to this worker");
+                        }
+                    }
+                    Err(e) => tracing::warn!(job_id = %id, error = %e, "job heartbeat failed"),
                 }
             }
         }
@@ -197,16 +355,16 @@ async fn run_job(
         attempts = job.attempts,
         retries = executed.retries,
         ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
-        "job selesai"
+        "job finished"
     );
     match acked {
         Ok(true) => {}
         Ok(false) => {
-            tracing::warn!(job_id = %id, "ack job ditolak: token lease basi (diambil reaper atau ditimpa enqueue)");
+            tracing::warn!(job_id = %id, "job ack rejected: stale lease token (taken by the reaper or overwritten by an enqueue)");
             return TaskEnd::Lost;
         }
         Err(e) => {
-            tracing::error!(job_id = %id, error = %e, "ack job gagal; job kembali lewat reaper");
+            tracing::error!(job_id = %id, error = %e, "job ack failed; the job returns through the reaper");
             return TaskEnd::Lost;
         }
     }
@@ -215,14 +373,14 @@ async fn run_job(
         Outcome::Failed(_) => {
             let now = now_ms(state.clock.as_ref());
             if let Err(e) = sq.truncate_failed(failed_jobs_limit(&site), now).await {
-                tracing::warn!(error = %e, "truncate_failed_registry gagal");
+                tracing::warn!(error = %e, "truncate_failed_registry failed");
             }
             TaskEnd::Failed
         }
     }
 }
 
-/// Reaper satu site (DEV-47): lease kedaluwarsa diantre ulang atau menjadi `failed` dengan Error Log.
+/// Reaper of one site (DEV-47): an expired lease is requeued or becomes `failed` with an Error Log.
 async fn reap_site(
     state: &AppState,
     site: &Arc<Site>,
@@ -236,16 +394,16 @@ async fn reap_site(
     {
         Ok(r) => r,
         Err(e) => {
-            tracing::warn!(site = %site.name, error = %e, "reaper antrean gagal");
+            tracing::warn!(site = %site.name, error = %e, "queue reaper failed");
             return;
         }
     };
     for id in &reaped.requeued {
-        tracing::warn!(site = %site.name, job_id = %id, "lease job kedaluwarsa; diantre ulang (DEV-47)");
+        tracing::warn!(site = %site.name, job_id = %id, "job lease expired; queued again (DEV-47)");
     }
     stats.requeued += reaped.requeued.len() as u64;
     for (id, env) in &reaped.abandoned {
-        tracing::error!(site = %site.name, job_id = %id, "job ditinggalkan melewati job_max_attempts: failed (DEV-47)");
+        tracing::error!(site = %site.name, job_id = %id, "job abandoned and out of attempts: failed (DEV-47)");
         stats.abandoned += 1;
         if let Some(env) = env {
             execute::log_abandoned(state, site.clone(), env, log).await;
@@ -256,18 +414,18 @@ async fn reap_site(
             .truncate_failed(failed_jobs_limit(site), now_ms(state.clock.as_ref()))
             .await
     {
-        tracing::warn!(error = %e, "truncate_failed_registry gagal");
+        tracing::warn!(error = %e, "truncate_failed_registry failed");
     }
 }
 
-/// Galat worker yang menghentikan proses.
+/// Worker errors that stop the process.
 #[derive(Debug, thiserror::Error)]
 pub enum WorkerError {
-    #[error("karat worker: tidak ada site untuk dilayani")]
+    #[error("karat worker: no site to serve")]
     NoSites,
 }
 
-/// Jalankan worker untuk `sites` sampai `shutdown` selesai (atau antrean kosong bila `--burst`). Lihat dokumen modul.
+/// Run the worker for `sites` until `shutdown` completes (or the queues are empty with `--burst`). See the module docs.
 pub async fn run(
     state: AppState,
     sites: Vec<String>,
@@ -278,10 +436,17 @@ pub async fn run(
     if sites.is_empty() {
         return Err(WorkerError::NoSites);
     }
-    let clients = RedisClients::default();
+    let mut queues = SiteQueues {
+        refused_dbs: opts.refused_dbs,
+        ..SiteQueues::default()
+    };
     let sem = Arc::new(Semaphore::new(opts.concurrency.max(1)));
+    let birth_ms = now_ms(state.clock.as_ref());
+    // Working time of finished jobs (RQ `total_working_time`), for System Health Report.
+    let busy_ms = Arc::new(AtomicU64::new(0));
     let mut tasks: JoinSet<TaskEnd> = JoinSet::new();
     let mut stats = WorkerStats::default();
+    let mut gates = Gates::default();
     let mut next_site = 0usize;
     let mut last_reap: Option<Instant> = None;
     let mut last_registry: Option<Instant> = None;
@@ -299,17 +464,22 @@ pub async fn run(
         if last_registry.is_none_or(|t| t.elapsed() >= opts.registry_every) {
             last_registry = Some(Instant::now());
             for name in &sites {
-                if let Some((_, sq)) = site_and_queue(&state, &clients, name).await {
+                if let Some((_, sq)) = queues.get(&state, name, opts.reap_every).await {
+                    let now = now_ms(state.clock.as_ref());
                     let info = [
                         ("pid", std::process::id().to_string()),
                         ("queues", queue_list.clone()),
+                        ("birth_ms", birth_ms.to_string()),
+                        ("concurrency", opts.concurrency.max(1).to_string()),
+                        ("busy_ms", busy_ms.load(Ordering::Relaxed).to_string()),
+                        ("failed", stats.failed.to_string()),
+                        ("finished", stats.finished.to_string()),
+                        ("running", tasks.len().to_string()),
+                        ("seen_ms", now.to_string()),
                     ];
                     let ttl = opts.registry_every.as_secs().saturating_mul(3).max(15);
-                    if let Err(e) = sq
-                        .worker_heartbeat(&opts.name, now_ms(state.clock.as_ref()), &info, ttl)
-                        .await
-                    {
-                        tracing::warn!(site = %name, error = %e, "heartbeat registri worker gagal");
+                    if let Err(e) = sq.worker_heartbeat(&opts.name, now, &info, ttl).await {
+                        tracing::warn!(site = %name, error = %e, "worker registry heartbeat failed");
                     }
                 }
             }
@@ -317,7 +487,9 @@ pub async fn run(
         if last_reap.is_none_or(|t| t.elapsed() >= opts.reap_every) {
             last_reap = Some(Instant::now());
             for name in &sites {
-                if let Some((site, sq)) = site_and_queue(&state, &clients, name).await {
+                if let Some((site, sq)) = queues.get(&state, name, opts.reap_every).await
+                    && gates.is_open(&state, &site, opts.reap_every).await
+                {
                     reap_site(&state, &site, &sq, log.as_ref(), &mut stats).await;
                 }
             }
@@ -326,13 +498,16 @@ pub async fn run(
         if let Ok(permit) = sem.clone().try_acquire_owned() {
             for i in 0..sites.len() {
                 let name = &sites[(next_site + i) % sites.len()];
-                let Some((site, sq)) = site_and_queue(&state, &clients, name).await else {
+                let Some((site, sq)) = queues.get(&state, name, opts.reap_every).await else {
                     continue;
                 };
+                if !gates.is_open(&state, &site, opts.reap_every).await {
+                    continue;
+                }
                 let token = match uuid4() {
                     Ok(t) => t,
                     Err(e) => {
-                        tracing::error!(error = %e, "token lease tidak bisa dibuat");
+                        tracing::error!(error = %e, "lease token cannot be created");
                         continue;
                     }
                 };
@@ -348,40 +523,51 @@ pub async fn run(
                     .await
                 {
                     Ok(Some(job)) => {
-                        tracing::info!(site = %name, job_id = %job.env.id, method = %job.env.method, queue = %job.queue, attempts = job.attempts, "job mulai");
+                        tracing::info!(site = %name, job_id = %job.env.id, method = %job.env.method, queue = %job.queue, attempts = job.attempts, "job started");
                         next_site = (next_site + i + 1) % sites.len();
                         let state = state.clone();
                         let log = log.clone();
-                        let exec = opts.exec;
+                        let exec = opts.exec.clone();
+                        let busy_ms = busy_ms.clone();
                         tasks.spawn(async move {
                             let _permit = permit;
-                            run_job(state, site, sq, job, token, log, exec).await
+                            let started = Instant::now();
+                            let end = run_job(state, site, sq, job, token, log, exec).await;
+                            let ms =
+                                u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+                            busy_ms.fetch_add(ms, Ordering::Relaxed);
+                            end
                         });
                         got = true;
                         break;
                     }
                     Ok(None) => {}
-                    Err(e) => tracing::warn!(site = %name, error = %e, "dequeue gagal"),
+                    Err(e) => tracing::warn!(site = %name, error = %e, "dequeue failed"),
                 }
             }
         }
         if got {
             continue;
         }
-        if opts.burst && tasks.is_empty() && sem.available_permits() == opts.concurrency.max(1) {
-            tracing::info!(worker = %opts.name, "antrean kosong; worker --burst berhenti");
+        if opts.burst
+            && tasks.is_empty()
+            && !gates.checking()
+            && sem.available_permits() == opts.concurrency.max(1)
+        {
+            tracing::info!(worker = %opts.name, "queue is empty; worker --burst stops");
             break;
         }
         tokio::select! {
             () = &mut shutdown => {
-                tracing::info!(worker = %opts.name, running = tasks.len(), "worker berhenti; menunggu job berjalan");
+                tracing::info!(worker = %opts.name, running = tasks.len(), "worker is stopping; waiting for running jobs");
                 break;
             }
             Some(done) = tasks.join_next(), if !tasks.is_empty() => count(&mut stats, done),
             () = tokio::time::sleep(opts.poll) => {}
         }
     }
-    // Shutdown hangat: tunggu job berjalan sampai `grace`; sisanya dibatalkan dan kembali lewat reaper.
+    // Warm shutdown: wait for running jobs up to `grace`; the rest are cancelled and left to the reaper.
+    opts.exec.stop.request();
     let deadline = tokio::time::Instant::now() + opts.grace;
     while !tasks.is_empty() {
         match tokio::time::timeout_at(deadline, tasks.join_next()).await {
@@ -390,7 +576,7 @@ pub async fn run(
             Err(_) => {
                 tracing::warn!(
                     running = tasks.len(),
-                    "grace habis; job berjalan dibatalkan (kembali lewat reaper)"
+                    "grace expired; running jobs cancelled (the reaper queues them again up to their attempt limit)"
                 );
                 tasks.abort_all();
                 while tasks.join_next().await.is_some() {}
@@ -399,13 +585,13 @@ pub async fn run(
         }
     }
     for name in &sites {
-        if let Some((_, sq)) = site_and_queue(&state, &clients, name).await
+        if let Some((_, sq)) = queues.get(&state, name, opts.reap_every).await
             && let Err(e) = sq.worker_gone(&opts.name).await
         {
-            tracing::warn!(site = %name, error = %e, "worker tidak keluar dari registri");
+            tracing::warn!(site = %name, error = %e, "worker did not leave the registry");
         }
     }
-    tracing::info!(worker = %opts.name, ?stats, "worker selesai");
+    tracing::info!(worker = %opts.name, ?stats, "worker finished");
     Ok(stats)
 }
 
@@ -415,20 +601,20 @@ fn count(stats: &mut WorkerStats, done: Result<TaskEnd, tokio::task::JoinError>)
         Ok(TaskEnd::Failed) => stats.failed += 1,
         Ok(TaskEnd::Lost) => stats.lost += 1,
         Err(e) => {
-            tracing::error!(error = %e, "task job berhenti tidak normal");
+            tracing::error!(error = %e, "job task ended abnormally");
             stats.lost += 1;
         }
     }
 }
 
-/// `karat serve` ber-backend `redis` (M5-D9 g): sesudah [`WORKER_SEEN_WINDOW`], WARN sekali per site bila tidak ada
-/// heartbeat worker untuk site itu dalam jendela tersebut (job antre tidak akan dijalankan).
+/// `karat serve` with the `redis` backend (M5-D9 g): after [`WORKER_SEEN_WINDOW`], WARN once per site when there was no
+/// worker heartbeat for that site within the window (queued jobs will not run).
 pub fn spawn_worker_watch(state: AppState, sites: Vec<String>) {
     tokio::spawn(async move {
         tokio::time::sleep(WORKER_SEEN_WINDOW).await;
-        let clients = RedisClients::default();
+        let mut queues = SiteQueues::default();
         for name in &sites {
-            let Some((_, sq)) = site_and_queue(&state, &clients, name).await else {
+            let Some((_, sq)) = queues.get(&state, name, Duration::ZERO).await else {
                 continue;
             };
             let since = now_ms(state.clock.as_ref())
@@ -437,19 +623,22 @@ pub fn spawn_worker_watch(state: AppState, sites: Vec<String>) {
                 Ok(true) => {}
                 Ok(false) => tracing::warn!(
                     site = %name,
-                    "KARAT_JOBS_BACKEND=redis tanpa heartbeat worker dalam 30 detik: job antre tidak dijalankan sampai `karat worker` menyala"
+                    "KARAT_JOBS_BACKEND=redis without a worker heartbeat in the last 30 seconds: queued jobs do not run until `karat worker` is started"
                 ),
-                Err(e) => tracing::warn!(site = %name, error = %e, "registri worker tidak terbaca"),
+                Err(e) => {
+                    tracing::warn!(site = %name, error = %e, "worker registry cannot be read")
+                }
             }
         }
     });
 }
 
 #[cfg(test)]
-mod tests {
-    //! Uji eksekusi dan worker terhadap DB dan Redis Karat nyata (`KARAT_TEST_SITES` site `karat.localhost` dan
-    //! `KARAT_TEST_REDIS`; tanpa itu dilewati). Handler uji hanya membaca; antrean memakai prefix DB site uji, jadi
-    //! uji di modul ini berjalan serial (kunci [`SERIAL`]) dan membersihkan `<db>|karat:jobs:*` sebelum dan sesudah.
+pub(crate) mod tests {
+    //! Execution and worker tests against a real Karat DB and Redis (`KARAT_TEST_SITES` with site `karat.localhost` and
+    //! `KARAT_TEST_REDIS`; skipped without them). The test handlers only read; the queue uses the DB prefix of the test
+    //! site, so the tests in this module run serially (the [`SERIAL`] lock) and clean `<db>|karat:jobs:*` before and
+    //! after.
     #![allow(clippy::unwrap_used, clippy::expect_used)]
     use super::*;
     use crate::RedisJobQueue;
@@ -463,7 +652,7 @@ mod tests {
     use std::path::PathBuf;
     use std::sync::{LazyLock, Mutex};
 
-    static SERIAL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    pub(crate) static SERIAL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
     static LOG: LazyLock<Mutex<Vec<(String, String)>>> = LazyLock::new(|| Mutex::new(Vec::new()));
     static CALLS: LazyLock<Mutex<HashMap<String, u32>>> =
         LazyLock::new(|| Mutex::new(HashMap::new()));
@@ -507,7 +696,7 @@ mod tests {
         );
     }
 
-    /// Deadlock di panggilan pertama, sukses di kedua (`test_job_retries_framework_deadlock_errors`).
+    /// Deadlock on the first call, success on the second (`test_job_retries_framework_deadlock_errors`).
     fn deadlock_once<'a>(
         ctx: &'a mut Ctx,
         kw: Map<String, Json>,
@@ -534,7 +723,7 @@ mod tests {
             let tag = tag_of(&kw);
             let n = bump(&tag);
             record(&tag, ctx, n);
-            Err(FrappeError::new(ExcType::RetryBackgroundJobError, "ulang"))
+            Err(FrappeError::new(ExcType::RetryBackgroundJobError, "repeat"))
         })
     }
 
@@ -559,7 +748,7 @@ mod tests {
         })
     }
 
-    /// Meng-enqueue job lain `enqueue_after_commit` (didorong sesudah ack, lewat runner after-commit).
+    /// Enqueues another job with `enqueue_after_commit` (pushed by the after-commit runner, before the ack).
     fn nested<'a>(
         ctx: &'a mut Ctx,
         kw: Map<String, Json>,
@@ -567,7 +756,7 @@ mod tests {
         Box::pin(async move {
             let tag = tag_of(&kw);
             record(&tag, ctx, bump(&tag));
-            let mut r = EnqueueRequest::new("uji.rekam");
+            let mut r = EnqueueRequest::new("frappe.uji.record_job");
             r.enqueue_after_commit = true;
             r.kwargs.insert("tag".into(), json!(format!("{tag}-anak")));
             ctx.enqueue(r).await?;
@@ -575,7 +764,7 @@ mod tests {
         })
     }
 
-    fn rekam<'a>(
+    fn record_job<'a>(
         ctx: &'a mut Ctx,
         kw: Map<String, Json>,
     ) -> BoxFuture<'a, Result<Option<Json>, FrappeError>> {
@@ -590,9 +779,9 @@ mod tests {
         PathBuf::from(kw.get("dir").and_then(Json::as_str).unwrap_or_default())
     }
 
-    /// Callback in-process sesudah commit yang menghapus berkas (padanan `File._delete_file_on_disk`).
-    fn hapus_berkas(user: &str, path: PathBuf) -> AfterCommit {
-        AfterCommit::Job(Job::new("uji.hapus_berkas", user, move |_ctx: &mut Ctx| {
+    /// In-process callback after commit that deletes a file (counterpart of `File._delete_file_on_disk`).
+    fn delete_file(user: &str, path: PathBuf) -> AfterCommit {
+        AfterCommit::Job(Job::new("uji.delete_file", user, move |_ctx: &mut Ctx| {
             Box::pin(async move {
                 std::fs::remove_file(&path).map_err(FrappeError::internal)?;
                 Ok(())
@@ -600,9 +789,9 @@ mod tests {
         }))
     }
 
-    /// G2A-2: percobaan pertama meng-commit di tengah tanpa flush (item `Job` dan `Fs` siap), mendaftarkan
-    /// `after_rollback`, lalu deadlock; percobaan kedua sukses.
-    fn ulang_dengan_efek<'a>(
+    /// G2A-2: the first attempt commits midway without a flush (`Job` and `Fs` items are ready), registers an
+    /// `after_rollback`, then deadlocks; the second attempt succeeds.
+    fn retry_with_effects<'a>(
         ctx: &'a mut Ctx,
         kw: Map<String, Json>,
     ) -> BoxFuture<'a, Result<Option<Json>, FrappeError>> {
@@ -616,7 +805,7 @@ mod tests {
             let dir = dir_of(&kw);
             let user = ctx.user.clone();
             ctx.db
-                .after_commit(hapus_berkas(&user, dir.join("commit-job.txt")));
+                .after_commit(delete_file(&user, dir.join("commit-job.txt")));
             ctx.db
                 .after_commit(AfterCommit::Fs(FsUndo::Remove(dir.join("commit-fs.txt"))));
             ctx.db
@@ -632,16 +821,16 @@ mod tests {
         })
     }
 
-    /// G2A-1: meng-enqueue anak `enqueue_after_commit`, lalu callback after-commit yang macet (worker diabort di
-    /// dalamnya).
-    fn after_commit_macet<'a>(
+    /// G2A-1: enqueues a child with `enqueue_after_commit`, then an after-commit callback that hangs (the worker is
+    /// aborted inside it).
+    fn stuck_after_commit<'a>(
         ctx: &'a mut Ctx,
         kw: Map<String, Json>,
     ) -> BoxFuture<'a, Result<Option<Json>, FrappeError>> {
         Box::pin(async move {
             let tag = tag_of(&kw);
             record(&tag, ctx, bump(&tag));
-            let mut r = EnqueueRequest::new("uji.rekam");
+            let mut r = EnqueueRequest::new("frappe.uji.record_job");
             r.enqueue_after_commit = true;
             r.kwargs.insert("tag".into(), json!(format!("{tag}-anak")));
             ctx.enqueue(r).await?;
@@ -651,7 +840,7 @@ mod tests {
                 user,
                 move |_ctx: &mut Ctx| {
                     Box::pin(async move {
-                        log(&tag, "callback mulai".into());
+                        log(&tag, "callback started".into());
                         tokio::time::sleep(Duration::from_secs(60)).await;
                         Ok(())
                     })
@@ -661,9 +850,9 @@ mod tests {
         })
     }
 
-    /// G2A-1: padanan `delete_bulk` (`desk/reportview.py` 819-859): per dokumen callback hapus berkas, commit, flush
-    /// (`frappe.db.commit()`); macet sesudah dokumen kedua.
-    fn hapus_bertahap<'a>(
+    /// G2A-1: counterpart of `delete_bulk` (`desk/reportview.py` 819-859): per document a file deletion callback,
+    /// commit, flush (`frappe.db.commit()`); hangs after the second document.
+    fn delete_in_steps<'a>(
         ctx: &'a mut Ctx,
         kw: Map<String, Json>,
     ) -> BoxFuture<'a, Result<Option<Json>, FrappeError>> {
@@ -674,7 +863,7 @@ mod tests {
             let user = ctx.user.clone();
             for i in 0..3 {
                 ctx.db
-                    .after_commit(hapus_berkas(&user, dir.join(format!("berkas-{i}.txt"))));
+                    .after_commit(delete_file(&user, dir.join(format!("berkas-{i}.txt"))));
                 ctx.db
                     .commit_and_chain()
                     .await
@@ -689,7 +878,22 @@ mod tests {
         })
     }
 
-    /// Penulis Error Log uji: mencatat (judul, pesan, id job).
+    /// Locks a row in its transaction, then hangs.
+    fn hang_with_lock<'a>(
+        ctx: &'a mut Ctx,
+        kw: Map<String, Json>,
+    ) -> BoxFuture<'a, Result<Option<Json>, FrappeError>> {
+        Box::pin(async move {
+            karat_db::sql(&mut ctx.db, LOCK, &[]).await?;
+            log(&tag_of(&kw), "locked".into());
+            karat_db::sql(&mut ctx.db, "SELECT SLEEP(60)", &[]).await?;
+            Ok(None)
+        })
+    }
+
+    const LOCK: &str = "SELECT `name` FROM `tabUser` WHERE `name` = 'Guest' FOR UPDATE";
+
+    /// Test Error Log writer: records (title, message, job id).
     #[derive(Default)]
     struct RecLog(Mutex<Vec<(String, String, String)>>);
 
@@ -722,25 +926,75 @@ mod tests {
         Box::pin(async move { Err(ctx.not_implemented("uji")) })
     }
 
+    /// Sites whose gate never answers.
+    const STUCK: &str = "macet.localhost";
+
+    /// Site gate whose state the test changes; `None` = fails to compute.
+    pub(crate) struct Gate(Mutex<Option<GateState>>);
+
+    impl Gate {
+        pub(crate) fn new(state: GateState) -> Arc<Self> {
+            Arc::new(Self(Mutex::new(Some(state))))
+        }
+
+        pub(crate) fn set(&self, state: Option<GateState>) {
+            *self.0.lock().unwrap() = state;
+        }
+    }
+
+    impl karat_http::MigrationGate for Gate {
+        fn check<'a>(&'a self, ctx: &'a mut Ctx) -> BoxFuture<'a, FrappeResult<GateState>> {
+            if ctx.site.name == STUCK {
+                return Box::pin(std::future::pending());
+            }
+            let state = self.0.lock().unwrap().clone();
+            Box::pin(async move { state.ok_or_else(|| FrappeError::internal("DB down")) })
+        }
+
+        fn state<'a>(
+            &'a self,
+            _ctx: &'a mut Ctx,
+        ) -> BoxFuture<'a, Arc<karat_core::patch_state::MigrationState>> {
+            Box::pin(async { Arc::default() })
+        }
+    }
+
     async fn setup() -> Option<(AppState, Arc<Site>, SiteQueue)> {
         let sites = std::env::var("KARAT_TEST_SITES").ok()?;
+        setup_in(PathBuf::from(sites), None).await
+    }
+
+    pub(crate) async fn setup_in(
+        sites: PathBuf,
+        gate: Option<Arc<Gate>>,
+    ) -> Option<(AppState, Arc<Site>, SiteQueue)> {
         std::env::var("KARAT_TEST_REDIS").ok()?;
         let mut reg = Registry::new();
+        if let Some(gate) = gate {
+            reg.migration_gate(gate);
+        }
         reg.session_layer(Arc::new(Guest));
         reg.web(WebMatch::Any, web_any);
-        reg.job(JobSpec::new("uji.deadlock_sekali", deadlock_once));
-        reg.job(JobSpec::new("uji.selalu_deadlock", always_deadlock));
-        reg.job(JobSpec::new("uji.lambat", slow));
-        reg.job(JobSpec::new("uji.gagal", fail));
-        reg.job(JobSpec::new("uji.bertingkat", nested));
-        reg.job(JobSpec::new("uji.rekam", rekam));
-        reg.job(JobSpec::new("uji.ulang_dengan_efek", ulang_dengan_efek));
-        reg.job(JobSpec::new("uji.after_commit_macet", after_commit_macet));
-        reg.job(JobSpec::new("uji.hapus_bertahap", hapus_bertahap));
+        reg.job(JobSpec::new("frappe.uji.deadlock_sekali", deadlock_once));
+        reg.job(JobSpec::new("frappe.uji.selalu_deadlock", always_deadlock));
+        reg.job(JobSpec::new("frappe.uji.lambat", slow));
+        reg.job(JobSpec::new("frappe.uji.failed", fail));
+        reg.job(JobSpec::new("frappe.uji.bertingkat", nested));
+        reg.job(JobSpec::new("frappe.uji.record_job", record_job));
+        reg.job(JobSpec::new(
+            "frappe.uji.retry_with_effects",
+            retry_with_effects,
+        ));
+        reg.job(JobSpec::new(
+            "frappe.uji.stuck_after_commit",
+            stuck_after_commit,
+        ));
+        reg.job(JobSpec::new("frappe.uji.delete_in_steps", delete_in_steps));
+        reg.job(JobSpec::new("frappe.uji.hang_with_lock", hang_with_lock));
         let q = RedisJobQueue::from_registry(&reg, 1);
         reg.job_queue(Arc::new(q));
         let config = AppConfig {
-            sites: PathBuf::from(sites),
+            sites,
             db_max_connections: 4,
             ..AppConfig::default()
         };
@@ -754,7 +1008,7 @@ mod tests {
         Some((state, site, sq))
     }
 
-    async fn clean(sq: &SiteQueue) {
+    pub(crate) async fn clean(sq: &SiteQueue) {
         let mut c = redis::cmd("EVAL");
         c.arg("local n=0 for _,k in ipairs(redis.call('KEYS', ARGV[1])) do redis.call('DEL', k) n=n+1 end return n")
             .arg(0)
@@ -776,6 +1030,7 @@ mod tests {
             is_async: true,
             at_front: false,
             user: user.into(),
+            max_attempts: None,
             kwargs,
         }
     }
@@ -783,6 +1038,7 @@ mod tests {
     fn fast() -> ExecOptions {
         ExecOptions {
             retry_unit: Duration::from_millis(5),
+            ..ExecOptions::default()
         }
     }
 
@@ -790,48 +1046,53 @@ mod tests {
         format!("{tag}-{}", std::process::id())
     }
 
-    /// `execute_job`: ulang deadlock dengan user yang sama (`test_job_retry_preserves_user`), batas 5 ulang lalu
-    /// Error Log, timeout -> failed + Error Log, exception lain -> Error Log, method tidak terdaftar -> ImportError.
+    /// `execute_job`: deadlock retry with the same user (`test_job_retry_preserves_user`), limit of 5 retries and then
+    /// an Error Log, timeout -> failed + Error Log, other exceptions -> Error Log, unregistered method -> ImportError.
     #[tokio::test]
-    async fn eksekusi_retry_user_timeout_galat() {
+    async fn execution_retry_user_timeout_error() {
         let _g = SERIAL.lock().await;
         let Some((state, site, sq)) = setup().await else {
-            eprintln!("KARAT_TEST_SITES/KARAT_TEST_REDIS tidak diset, dilewati");
+            eprintln!("KARAT_TEST_SITES/KARAT_TEST_REDIS is not set, skipped");
             return;
         };
         let rec = RecLog::default();
         let t = uniq("retry1");
-        let e = env("uji.deadlock_sekali", &t, "user_limited@example.com", 60);
+        let e = env(
+            "frappe.uji.deadlock_sekali",
+            &t,
+            "user_limited@example.com",
+            60,
+        );
         let out = execute::execute(&state, site.clone(), &e, &rec, fast()).await;
         assert_eq!(out.outcome, Outcome::Finished);
         assert_eq!(out.retries, 1);
         assert_eq!(
             seen(&t),
             [
-                "call n=1 user=user_limited@example.com none=true job=uji.deadlock_sekali",
-                "call n=2 user=user_limited@example.com none=true job=uji.deadlock_sekali",
+                "call n=1 user=user_limited@example.com none=true job=frappe.uji.deadlock_sekali",
+                "call n=2 user=user_limited@example.com none=true job=frappe.uji.deadlock_sekali",
             ]
         );
         assert!(rec.0.lock().unwrap().is_empty());
 
         let t = uniq("retry6");
-        let e = env("uji.selalu_deadlock", &t, "Administrator", 60);
+        let e = env("frappe.uji.selalu_deadlock", &t, "Administrator", 60);
         let out = execute::execute(&state, site.clone(), &e, &rec, fast()).await;
         assert!(matches!(out.outcome, Outcome::Failed(_)));
         assert_eq!(out.retries, MAX_RETRY_FOR_TEST);
         assert_eq!(seen(&t).len(), 6);
         let logged = rec.0.lock().unwrap().clone();
         assert_eq!(logged.len(), 1);
-        assert_eq!(logged[0].0, "uji.selalu_deadlock");
+        assert_eq!(logged[0].0, "frappe.uji.selalu_deadlock");
         assert_eq!(logged[0].2, format!("karat.localhost||{t}"));
 
         let t = uniq("timeout");
-        let e = env("uji.lambat", &t, "Administrator", 1);
+        let e = env("frappe.uji.lambat", &t, "Administrator", 1);
         let started = Instant::now();
         let out = execute::execute(&state, site.clone(), &e, &rec, fast()).await;
         assert!(started.elapsed() < Duration::from_secs(5));
         let Outcome::Failed(exc) = &out.outcome else {
-            panic!("bukan failed")
+            panic!("not failed")
         };
         assert!(
             exc.contains("Task exceeded maximum timeout value (1 seconds)"),
@@ -839,39 +1100,39 @@ mod tests {
         );
         assert_eq!(rec.0.lock().unwrap().len(), 2);
 
-        let t = uniq("gagal");
+        let t = uniq("failed");
         let out = execute::execute(
             &state,
             site.clone(),
-            &env("uji.gagal", &t, "Administrator", 60),
+            &env("frappe.uji.failed", &t, "Administrator", 60),
             &rec,
             fast(),
         )
         .await;
         let Outcome::Failed(exc) = &out.outcome else {
-            panic!("bukan failed")
+            panic!("not failed")
         };
         assert!(exc.contains("division by zero"), "{exc}");
         let out = execute::execute(
             &state,
             site.clone(),
-            &env("uji.tidak_ada", &uniq("x"), "Administrator", 60),
+            &env("frappe.uji.tidak_ada", &uniq("x"), "Administrator", 60),
             &rec,
             fast(),
         )
         .await;
         let Outcome::Failed(exc) = &out.outcome else {
-            panic!("bukan failed")
+            panic!("not failed")
         };
         assert!(exc.contains("ImportError"), "{exc}");
         let titles: Vec<String> = rec.0.lock().unwrap().iter().map(|r| r.0.clone()).collect();
         assert_eq!(
             titles,
             [
-                "uji.selalu_deadlock",
-                "uji.lambat",
-                "uji.gagal",
-                "uji.tidak_ada"
+                "frappe.uji.selalu_deadlock",
+                "frappe.uji.lambat",
+                "frappe.uji.failed",
+                "frappe.uji.tidak_ada"
             ]
         );
         clean(&sq).await;
@@ -893,22 +1154,22 @@ mod tests {
         q.push(site, e.clone()).await.unwrap();
     }
 
-    /// Worker `--burst`: job sukses, gagal (Error Log + failed), dan job bertingkat `enqueue_after_commit`
-    /// (didorong sesudah ack lalu dijalankan pada putaran yang sama); antrean kosong lalu keluar.
+    /// Worker `--burst`: a successful job, a failed job (Error Log + failed), and a nested job with
+    /// `enqueue_after_commit` (pushed before the ack and run in the same round); exits once the queue is empty.
     #[tokio::test]
-    async fn worker_burst_sukses_gagal_bertingkat() {
+    async fn worker_burst_success_failure_nested() {
         let _g = SERIAL.lock().await;
         let Some((state, site, sq)) = setup().await else {
-            eprintln!("KARAT_TEST_SITES/KARAT_TEST_REDIS tidak diset, dilewati");
+            eprintln!("KARAT_TEST_SITES/KARAT_TEST_REDIS is not set, skipped");
             return;
         };
         let ok = uniq("w-ok");
         let bad = uniq("w-bad");
         let parent = uniq("w-induk");
         for e in [
-            env("uji.rekam", &ok, "user_perm@example.com", 60),
-            env("uji.gagal", &bad, "Administrator", 60),
-            env("uji.bertingkat", &parent, "Administrator", 60),
+            env("frappe.uji.record_job", &ok, "user_perm@example.com", 60),
+            env("frappe.uji.failed", &bad, "Administrator", 60),
+            env("frappe.uji.bertingkat", &parent, "Administrator", 60),
         ] {
             push(&state, &site, &e).await;
         }
@@ -925,7 +1186,7 @@ mod tests {
         assert_eq!((stats.finished, stats.failed, stats.lost), (3, 1, 0));
         assert_eq!(
             seen(&ok),
-            ["call n=1 user=user_perm@example.com none=true job=uji.rekam"]
+            ["call n=1 user=user_perm@example.com none=true job=frappe.uji.record_job"]
         );
         assert_eq!(seen(&format!("{parent}-anak")).len(), 1);
         assert_eq!(
@@ -944,26 +1205,26 @@ mod tests {
         assert_eq!(sq.pending().await.unwrap(), 0);
         assert!(
             !sq.worker_seen_since(0).await.unwrap(),
-            "keluar dari registri"
+            "removed from the registry"
         );
         clean(&sq).await;
     }
 
-    /// Reaper di worker (DEV-47): lease kedaluwarsa diantre ulang lalu dijalankan; sesudah `job_max_attempts`
-    /// percobaan ditinggalkan -> failed + Error Log AbandonedJobError.
+    /// Reaper in the worker (DEV-47): an expired lease is requeued and then run; after `job_max_attempts`
+    /// abandoned attempts -> failed + Error Log AbandonedJobError.
     #[tokio::test]
-    async fn worker_reaper_antre_ulang_dan_abandon() {
+    async fn worker_reaper_requeue_and_abandon() {
         let _g = SERIAL.lock().await;
         let Some((state, site, sq)) = setup().await else {
-            eprintln!("KARAT_TEST_SITES/KARAT_TEST_REDIS tidak diset, dilewati");
+            eprintln!("KARAT_TEST_SITES/KARAT_TEST_REDIS is not set, skipped");
             return;
         };
         let now = now_ms(state.clock.as_ref());
         let again = uniq("r-ulang");
-        let mut e_again = env("uji.rekam", &again, "Administrator", 60);
+        let mut e_again = env("frappe.uji.record_job", &again, "Administrator", 60);
         e_again.queue = QueueName::Long;
         push(&state, &site, &e_again).await;
-        // Worker lain mati sesudah mengambil job (lease 1 ms sudah lewat).
+        // Another worker died after taking the job (a 1 ms lease that has already passed).
         let d = sq
             .dequeue(&[QueueName::Long], now - 10, 1, "mati", "w-mati")
             .await
@@ -971,9 +1232,14 @@ mod tests {
             .unwrap();
         assert_eq!(d.attempts, 1);
         let gone = uniq("r-abandon");
-        push(&state, &site, &env("uji.rekam", &gone, "Administrator", 60)).await;
+        push(
+            &state,
+            &site,
+            &env("frappe.uji.record_job", &gone, "Administrator", 60),
+        )
+        .await;
         for attempt in 1..=DEFAULT_MAX_ATTEMPTS {
-            // `gone` (antrean default) diambil lalu ditinggalkan berulang; `again` (long) hanya diantre ulang reaper.
+            // `gone` (default queue) is taken and abandoned repeatedly; `again` (long) is only requeued by the reaper.
             let d = sq
                 .dequeue(&[QueueName::Default], now - 10, 1, "mati", "w-mati")
                 .await
@@ -1002,7 +1268,7 @@ mod tests {
         assert!(seen(&gone).is_empty());
         let logged = rec.0.lock().unwrap().clone();
         assert_eq!(logged.len(), 1);
-        assert_eq!(logged[0].0, "uji.rekam");
+        assert_eq!(logged[0].0, "frappe.uji.record_job");
         assert!(logged[0].1.contains("AbandonedJobError"), "{logged:?}");
         let r = sq
             .record(&JobId(format!("karat.localhost||{gone}")))
@@ -1012,7 +1278,279 @@ mod tests {
         clean(&sq).await;
     }
 
-    /// Direktori sementara per uji, dihapus saat drop.
+    /// A site with a broken config does not hold back other sites, is not reread in every loop round, and is served
+    /// again once it is repaired.
+    #[tokio::test]
+    async fn unreadable_site() {
+        let dir = std::env::temp_dir().join(uniq("karat-jobs-site-rusak"));
+        for (site, config) in [
+            ("a.localhost", r#"{"db_name": "_a"}"#),
+            ("b.localhost", "{rusak"),
+        ] {
+            std::fs::create_dir_all(dir.join(site)).unwrap();
+            std::fs::write(dir.join(site).join("site_config.json"), config).unwrap();
+        }
+        let mut reg = Registry::new();
+        reg.session_layer(Arc::new(Guest));
+        reg.web(WebMatch::Any, web_any);
+        let config = AppConfig {
+            sites: dir.clone(),
+            ..AppConfig::default()
+        };
+        let state = AppState::new(config, reg).unwrap();
+        let mut queues = SiteQueues::default();
+        let hour = Duration::from_secs(3600);
+        assert!(queues.get(&state, "b.localhost", hour).await.is_none());
+        assert!(queues.get(&state, "a.localhost", hour).await.is_some());
+        let fixed = r#"{"db_name": "_b"}"#;
+        std::fs::write(dir.join("b.localhost/site_config.json"), fixed).unwrap();
+        assert!(queues.get(&state, "b.localhost", hour).await.is_none());
+        assert_eq!(queues.unreadable.len(), 1);
+        let (_, sq) = queues
+            .get(&state, "b.localhost", Duration::ZERO)
+            .await
+            .unwrap();
+        assert!(sq.prefix.starts_with("_b|"), "{}", sq.prefix);
+        assert!(queues.unreadable.is_empty());
+        let mut queues = SiteQueues {
+            refused_dbs: &["_b"],
+            ..SiteQueues::default()
+        };
+        assert!(queues.get(&state, "a.localhost", hour).await.is_some());
+        assert!(queues.get(&state, "b.localhost", hour).await.is_none());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Site whose gate is closed, or fails to compute: neither queued jobs nor jobs with an expired lease are touched,
+    /// and their attempts do not increase. Once it opens both finish.
+    #[tokio::test]
+    async fn closed_site_job_left_in_queue() {
+        let _g = SERIAL.lock().await;
+        let gate = Gate::new(GateState::Held);
+        let sites = std::env::var("KARAT_TEST_SITES").ok().map(PathBuf::from);
+        let ready = match sites {
+            Some(sites) => setup_in(sites, Some(gate.clone())).await,
+            None => None,
+        };
+        let Some((state, site, sq)) = ready else {
+            eprintln!("KARAT_TEST_SITES/KARAT_TEST_REDIS is not set, skipped");
+            return;
+        };
+        let (waiting, interrupted) = (uniq("g-antre"), uniq("g-putus"));
+        let mut e_interrupted = env("frappe.uji.record_job", &interrupted, "Administrator", 60);
+        e_interrupted.queue = QueueName::Long;
+        push(&state, &site, &e_interrupted).await;
+        let now = now_ms(state.clock.as_ref());
+        let d = sq
+            .dequeue(&[QueueName::Long], now - 10, 1, "mati", "w-mati")
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(d.attempts, 1);
+        let e_queued = env("frappe.uji.record_job", &waiting, "Administrator", 60);
+        push(&state, &site, &e_queued).await;
+
+        let app = "erpnext".to_owned();
+        let reason = "installed_apps is empty".to_owned();
+        for closed in [
+            Some(GateState::Held),
+            Some(GateState::Refused { app }),
+            Some(GateState::InvalidApps { reason }),
+            None,
+        ] {
+            gate.set(closed.clone());
+            let stats = run(
+                state.clone(),
+                vec!["karat.localhost".into()],
+                opts(),
+                Arc::new(RecLog::default()),
+                std::future::pending(),
+            )
+            .await
+            .unwrap();
+            assert_eq!(stats, WorkerStats::default(), "{closed:?}");
+            // One queued, one with an expired lease.
+            assert_eq!(sq.pending().await.unwrap(), 2, "{closed:?}");
+            assert!(seen(&waiting).is_empty() && seen(&interrupted).is_empty());
+        }
+
+        gate.set(Some(GateState::Open));
+        let stats = run(
+            state.clone(),
+            vec!["karat.localhost".into()],
+            opts(),
+            Arc::new(RecLog::default()),
+            std::future::pending(),
+        )
+        .await
+        .unwrap();
+        assert_eq!((stats.finished, stats.requeued), (2, 1), "{stats:?}");
+        assert_eq!((seen(&waiting).len(), seen(&interrupted).len()), (1, 1));
+        clean(&sq).await;
+    }
+
+    /// A running worker works through the queue as soon as the site opens, without a restart.
+    #[tokio::test]
+    async fn reopened_site_is_processed_without_restart() {
+        let _g = SERIAL.lock().await;
+        let gate = Gate::new(GateState::Held);
+        let sites = std::env::var("KARAT_TEST_SITES").ok().map(PathBuf::from);
+        let ready = match sites {
+            Some(sites) => setup_in(sites, Some(gate.clone())).await,
+            None => None,
+        };
+        let Some((state, site, sq)) = ready else {
+            eprintln!("KARAT_TEST_SITES/KARAT_TEST_REDIS is not set, skipped");
+            return;
+        };
+        let tag = uniq("g-buka");
+        let e = env("frappe.uji.record_job", &tag, "Administrator", 60);
+        push(&state, &site, &e).await;
+        let mut o = opts();
+        o.burst = false;
+        o.reap_every = Duration::from_millis(50);
+        let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+        let worker = run(
+            state.clone(),
+            vec!["karat.localhost".into()],
+            o,
+            Arc::new(RecLog::default()),
+            async move { drop(stopped.await) },
+        );
+        let reopen = async {
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            assert!(seen(&tag).is_empty(), "job taken while the site is closed");
+            gate.set(Some(GateState::Open));
+            let deadline = Instant::now() + Duration::from_secs(20);
+            while seen(&tag).is_empty() {
+                assert!(Instant::now() < deadline, "job not processed");
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            stop.send(()).unwrap();
+        };
+        let (stats, ()) = tokio::join!(worker, reopen);
+        assert_eq!(stats.unwrap().finished, 1);
+        clean(&sq).await;
+    }
+
+    /// A site whose gate never answers (its DB is dead) does not hold back jobs of other sites, and the worker can
+    /// still be stopped.
+    #[tokio::test]
+    async fn stuck_gate_does_not_block_other_sites() {
+        let _g = SERIAL.lock().await;
+        let Some(origin) = std::env::var("KARAT_TEST_SITES").ok().map(PathBuf::from) else {
+            eprintln!("KARAT_TEST_SITES is not set, skipped");
+            return;
+        };
+        let dir = TempDir::new(&uniq("macet"));
+        for site in ["karat.localhost", STUCK] {
+            std::fs::create_dir_all(dir.0.join(site)).unwrap();
+        }
+        for file in [
+            "common_site_config.json",
+            "karat.localhost/site_config.json",
+        ] {
+            std::fs::copy(origin.join(file), dir.0.join(file)).unwrap();
+        }
+        let config = json!({"db_name": uniq("karat_macet"), "db_password": "x"}).to_string();
+        std::fs::write(dir.0.join(STUCK).join("site_config.json"), config).unwrap();
+        let gate = Gate::new(GateState::Open);
+        let Some((state, site, sq)) = setup_in(dir.0.clone(), Some(gate)).await else {
+            eprintln!("KARAT_TEST_REDIS is not set, skipped");
+            return;
+        };
+        let tags = ["g-lain-1", "g-lain-2"].map(uniq);
+        for tag in &tags {
+            let e = env("frappe.uji.record_job", tag, "Administrator", 60);
+            push(&state, &site, &e).await;
+        }
+        let mut o = opts();
+        o.burst = false;
+        o.reap_every = Duration::from_millis(50);
+        let done = async {
+            while tags.iter().any(|tag| seen(tag).is_empty()) {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        };
+        let sites = vec![STUCK.to_owned(), "karat.localhost".to_owned()];
+        let worker = run(state.clone(), sites, o, Arc::new(RecLog::default()), done);
+        let stats = tokio::time::timeout(GATE_WAIT * 10, worker).await;
+        assert_eq!(stats.expect("worker is stuck").unwrap().finished, 2);
+        clean(&sq).await;
+    }
+
+    /// A gate that keeps failing to compute is checked less and less often; once it succeeds the interval goes back.
+    #[tokio::test]
+    async fn failing_gate_is_checked_less_and_less_often() {
+        let _g = SERIAL.lock().await;
+        let gate = Gate::new(GateState::Held);
+        let sites = std::env::var("KARAT_TEST_SITES").ok().map(PathBuf::from);
+        let ready = match sites {
+            Some(sites) => setup_in(sites, Some(gate.clone())).await,
+            None => None,
+        };
+        let Some((state, site, _)) = ready else {
+            eprintln!("KARAT_TEST_SITES/KARAT_TEST_REDIS is not set, skipped");
+            return;
+        };
+        let every = Duration::from_millis(1);
+        let mut gates = Gates::default();
+        let mut intervals = Vec::new();
+        for answer in [None, None, None, Some(GateState::Held), None] {
+            gate.set(answer);
+            assert!(!gates.is_open(&state, &site, every).await);
+            let closed = &gates.0[&site.name];
+            intervals.push(closed.wait);
+            tokio::time::sleep(closed.wait).await;
+        }
+        assert_eq!(intervals, [2, 4, 8, 1, 2].map(Duration::from_millis));
+        gate.set(Some(GateState::Open));
+        assert!(gates.is_open(&state, &site, every).await);
+        assert!(gates.0.is_empty());
+    }
+
+    /// The operator's own `maintenance_mode` does not hold back jobs, as in `background_jobs.py:execute_job`.
+    #[tokio::test]
+    async fn operator_maintenance_does_not_hold_jobs() {
+        let _g = SERIAL.lock().await;
+        let Some(origin) = std::env::var("KARAT_TEST_SITES").ok().map(PathBuf::from) else {
+            eprintln!("KARAT_TEST_SITES is not set, skipped");
+            return;
+        };
+        let dir = TempDir::new(&uniq("maintenance"));
+        std::fs::create_dir_all(dir.0.join("karat.localhost")).unwrap();
+        for file in [
+            "common_site_config.json",
+            "karat.localhost/site_config.json",
+        ] {
+            let text = std::fs::read_to_string(origin.join(file)).unwrap();
+            let mut config: Json = serde_json::from_str(&text).unwrap();
+            config["maintenance_mode"] = json!(1);
+            std::fs::write(dir.0.join(file), config.to_string()).unwrap();
+        }
+        let gate = Gate::new(GateState::Open);
+        let Some((state, site, sq)) = setup_in(dir.0.clone(), Some(gate)).await else {
+            eprintln!("KARAT_TEST_REDIS is not set, skipped");
+            return;
+        };
+        assert!(site.config.truthy("maintenance_mode"));
+        let tag = uniq("g-operator");
+        let e = env("frappe.uji.record_job", &tag, "Administrator", 60);
+        push(&state, &site, &e).await;
+        let stats = run(
+            state.clone(),
+            vec!["karat.localhost".into()],
+            opts(),
+            Arc::new(RecLog::default()),
+            std::future::pending(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(stats.finished, 1, "{stats:?}");
+        clean(&sq).await;
+    }
+
+    /// Temporary directory per test, removed on drop.
     struct TempDir(PathBuf);
 
     impl TempDir {
@@ -1036,16 +1574,16 @@ mod tests {
         }
     }
 
-    /// Tunggu sampai `tag` mencatat `what` (paling lama 20 detik).
+    /// Wait until `tag` has recorded `what` (20 seconds at most).
     async fn wait_seen(tag: &str, what: &str) {
         let deadline = Instant::now() + Duration::from_secs(20);
         while !seen(tag).iter().any(|w| w == what) {
-            assert!(Instant::now() < deadline, "{tag}: {what} tidak tercatat");
+            assert!(Instant::now() < deadline, "{tag}: {what} not recorded");
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
     }
 
-    /// Dorong `e` lalu pegang lease-nya seperti worker (`dequeue` bertoken).
+    /// Push `e` and then hold its lease like a worker (`dequeue` with a token).
     async fn take(
         state: &AppState,
         site: &Site,
@@ -1069,20 +1607,20 @@ mod tests {
         (d, token)
     }
 
-    /// G2A-2 (K-M5-34): jalur ulang deadlock menjalankan item siap percobaan yang gagal sebelum `Ctx` dibuang:
-    /// `after_rollback` (`database.py:Database.rollback` 1260-1279) serta `Job` dan `Fs` dari commit tengah yang
-    /// sudah ter-commit. Sebelum perbaikan ketiga berkas tetap ada dan callback tidak pernah berjalan.
+    /// G2A-2 (K-M5-34): the deadlock retry path runs the ready items of the failed attempt before its `Ctx` is dropped:
+    /// `after_rollback` (`database.py:Database.rollback` 1260-1279) plus the `Job` and `Fs` items of an intermediate
+    /// commit that is already committed. Before the fix all three files remained and the callbacks never ran.
     #[tokio::test]
-    async fn ulang_deadlock_menjalankan_after_rollback_dan_commit_tengah() {
+    async fn deadlock_retry_runs_after_rollback_and_midway_commit() {
         let _g = SERIAL.lock().await;
         let Some((state, site, sq)) = setup().await else {
-            eprintln!("KARAT_TEST_SITES/KARAT_TEST_REDIS tidak diset, dilewati");
+            eprintln!("KARAT_TEST_SITES/KARAT_TEST_REDIS is not set, skipped");
             return;
         };
         let t = uniq("g2a2");
         let dir = TempDir::new(&t);
         let files = ["commit-job.txt", "commit-fs.txt", "rollback.txt"].map(|f| dir.touch(f));
-        let mut e = env("uji.ulang_dengan_efek", &t, "Administrator", 60);
+        let mut e = env("frappe.uji.retry_with_effects", &t, "Administrator", 60);
         e.kwargs
             .insert("dir".into(), json!(dir.0.to_string_lossy()));
         let rec = RecLog::default();
@@ -1090,25 +1628,26 @@ mod tests {
         assert_eq!(out.outcome, Outcome::Finished);
         assert_eq!(out.retries, 1);
         for f in &files {
-            assert!(!f.exists(), "{} masih ada", f.display());
+            assert!(!f.exists(), "{} still exists", f.display());
         }
         assert!(rec.0.lock().unwrap().is_empty());
         clean(&sq).await;
     }
 
-    /// G2A-1 (K-M5-34): antrean after-commit commit terakhir job berjalan sebelum ack. Saat callback after-commit
-    /// berjalan, anak `enqueue_after_commit` sudah antre dan induk masih `started` dengan lease; worker yang diabort
-    /// di situ (grace habis, proses mati) meninggalkan job `started` yang diantre ulang reaper (at-least-once, DEV-47).
-    /// Sebelum perbaikan induk sudah `finished` (ack lebih dulu) sehingga efek yang terputus hilang permanen.
+    /// G2A-1 (K-M5-34): the after-commit queue of the job's last commit runs before the ack. While the after-commit
+    /// callback runs, the `enqueue_after_commit` child is already queued and the parent is still `started` with a
+    /// lease; a worker aborted there (grace exhausted, process dead) leaves a `started` job that the reaper requeues
+    /// (at-least-once, DEV-47). Before the fix the parent was already `finished` (ack first), so the interrupted
+    /// effects were lost permanently.
     #[tokio::test]
-    async fn worker_abort_saat_after_commit_belum_ack() {
+    async fn worker_abort_while_after_commit_not_acked() {
         let _g = SERIAL.lock().await;
         let Some((state, site, sq)) = setup().await else {
-            eprintln!("KARAT_TEST_SITES/KARAT_TEST_REDIS tidak diset, dilewati");
+            eprintln!("KARAT_TEST_SITES/KARAT_TEST_REDIS is not set, skipped");
             return;
         };
         let t = uniq("g2a1-ack");
-        let e = env("uji.after_commit_macet", &t, "Administrator", 60);
+        let e = env("frappe.uji.stuck_after_commit", &t, "Administrator", 60);
         let (job, token) = take(&state, &site, &sq, &e).await;
         let task = tokio::spawn(run_job(
             state.clone(),
@@ -1119,12 +1658,12 @@ mod tests {
             Arc::new(RecLog::default()),
             fast(),
         ));
-        wait_seen(&t, "callback mulai").await;
+        wait_seen(&t, "callback started").await;
         assert_eq!(sq.status(&e.id).await.unwrap(), Some(JobStatus::Started));
         assert_eq!(
             sq.len(QueueName::Default).await.unwrap(),
             1,
-            "anak sudah didorong sebelum ack"
+            "the child is already pushed before the ack"
         );
         task.abort();
         assert!(matches!(task.await, Err(e) if e.is_cancelled()));
@@ -1137,15 +1676,47 @@ mod tests {
         clean(&sq).await;
     }
 
-    /// G2A-1 (K-M5-34, `delete_bulk`): di `Ctx` job callback `frappe.db.after_commit` berjalan di setiap commit
-    /// tengah, jadi worker yang diabort sesudah dua dokumen ter-commit tidak meninggalkan berkas keduanya di disk
-    /// (yatim: ulangan reaper tidak memanggil `on_trash` atas nama yang sudah terhapus). Sebelum perbaikan callback
-    /// ditunda ke akhir job dan hilang bersama task.
+    /// K-M7-5: a job that a user stops ends in the middle of a query. Its transaction is rolled back (the next job gets
+    /// the row lock) and its connection does not stay behind: there are more rounds than connections.
     #[tokio::test]
-    async fn worker_abort_commit_tengah_tidak_meninggalkan_berkas() {
+    async fn stopped_job_releases_its_transaction() {
         let _g = SERIAL.lock().await;
         let Some((state, site, sq)) = setup().await else {
-            eprintln!("KARAT_TEST_SITES/KARAT_TEST_REDIS tidak diset, dilewati");
+            eprintln!("KARAT_TEST_SITES/KARAT_TEST_REDIS is not set, skipped");
+            return;
+        };
+        for i in 0..6 {
+            let t = uniq(&format!("stop-{i}"));
+            let e = env("frappe.uji.hang_with_lock", &t, "Administrator", 60);
+            let (job, token) = take(&state, &site, &sq, &e).await;
+            let task = tokio::spawn(run_job(
+                state.clone(),
+                site.clone(),
+                sq.clone(),
+                job,
+                token,
+                Arc::new(RecLog::default()),
+                fast(),
+            ));
+            wait_seen(&t, "locked").await;
+            let now = now_ms(state.clock.as_ref());
+            assert!(sq.stop(&e.id, now).await.unwrap());
+            let end = tokio::time::timeout(Duration::from_secs(5), task).await;
+            assert!(matches!(end, Ok(Ok(TaskEnd::Failed))), "round {i}");
+            assert_eq!(sq.status(&e.id).await.unwrap(), Some(JobStatus::Stopped));
+        }
+        clean(&sq).await;
+    }
+
+    /// G2A-1 (K-M5-34, `delete_bulk`): in a job `Ctx` the `frappe.db.after_commit` callbacks run on every intermediate
+    /// commit, so a worker aborted after two committed documents does not leave the files of either on disk (orphans:
+    /// the reaper's repeat does not call `on_trash` for names that are already deleted). Before the fix the callbacks
+    /// were deferred to the end of the job and lost together with the task.
+    #[tokio::test]
+    async fn worker_abort_midway_commit_leaves_no_files() {
+        let _g = SERIAL.lock().await;
+        let Some((state, site, sq)) = setup().await else {
+            eprintln!("KARAT_TEST_SITES/KARAT_TEST_REDIS is not set, skipped");
             return;
         };
         let t = uniq("g2a1-berkas");
@@ -1153,7 +1724,7 @@ mod tests {
         let files: Vec<PathBuf> = (0..3)
             .map(|i| dir.touch(&format!("berkas-{i}.txt")))
             .collect();
-        let mut e = env("uji.hapus_bertahap", &t, "Administrator", 60);
+        let mut e = env("frappe.uji.delete_in_steps", &t, "Administrator", 60);
         e.kwargs
             .insert("dir".into(), json!(dir.0.to_string_lossy()));
         let (job, token) = take(&state, &site, &sq, &e).await;
@@ -1171,7 +1742,7 @@ mod tests {
         assert!(matches!(task.await, Err(e) if e.is_cancelled()));
         assert!(
             !files[0].exists() && !files[1].exists(),
-            "berkas dokumen ter-commit tertinggal"
+            "file of a committed document left behind"
         );
         assert!(files[2].exists());
         assert_eq!(sq.status(&e.id).await.unwrap(), Some(JobStatus::Started));

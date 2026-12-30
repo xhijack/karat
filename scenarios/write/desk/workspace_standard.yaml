@@ -1,0 +1,147 @@
+# A standard page owned by an app is edited on the site (M6 s35): `save_page`, `update_page`, and
+# `update_workspace_settings` write a Custom Workspace, not the page itself; `desktop.py:get_desktop_page` adds its
+# extra widgets (`_append_widgets`).
+# - The second save keeps only the widgets that are still referenced (`_prune_widgets`), the old ones are merged with
+#   the new ones.
+# - Roles are stored as a difference, and they open or close the page for user_limited (KT User).
+# - The content of the page itself, its module, and deleting it are rejected; `reset_workspace_customization` is only
+#   for Workspace Manager.
+name: write/desk/workspace_standard
+as: Administrator
+milestone: M6
+isolation: reset
+db_diff: auto
+headers:
+  Accept: "application/json"
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+  Origin: "${origin}"
+steps:
+  - name: save the Users layout
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.workspace.workspace.save_page
+      form:
+        name: Users
+        public: 1
+        new_widgets:
+          shortcut:
+            - { type: DocType, link_to: KT Simple, label: Sederhana, color: Grey }
+            - { type: DocType, link_to: ToDo, label: Dibuang }
+          number_card: [{ number_card_name: Users, label: Kartu Angka }]
+          card: [{ label: Kartu Site, link_count: 1, links: "[{\"label\":\"Satu\",\"link_type\":\"DocType\",\"link_to\":\"KT Simple\"}]" }]
+        blocks: "[{\"type\":\"header\",\"data\":{\"text\":\"<b>Site</b><img src=x onerror=alert(1)>\",\"col\":12}},{\"type\":\"shortcut\",\"data\":{\"shortcut_name\":\"Sederhana\",\"col\":3}},{\"type\":\"number_card\",\"data\":{\"number_card_name\":\"Kartu Angka\",\"col\":4}},{\"type\":\"card\",\"data\":{\"card_name\":\"Kartu Site\",\"col\":4}}]"
+    expect_same: [status, body]
+    db_check:
+      - { table: tabCustom Workspace, where: "name = 'Users'" }
+      - { table: tabWorkspace, where: "name = 'Users'" }
+
+  - name: loaded again with extra widgets
+    request:
+      method: GET
+      path: /api/method/frappe.desk.desktop.get_desktop_page
+      query: { page: "{\"name\":\"Users\",\"title\":\"Users\",\"public\":1}" }
+    expect_same: [status, body]
+
+  - name: second save
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.workspace.workspace.save_page
+      form:
+        name: Users
+        public: 1
+        new_widgets:
+          chart: [{ chart_name: kt4-chart-simple, label: Bagan }]
+          shortcut: [{ type: DocType, link_to: ToDo, label: Sederhana }]
+        blocks: "[{\"type\":\"chart\",\"data\":{\"chart_name\":\"Bagan\",\"col\":12}},{\"type\":\"shortcut\",\"data\":{\"shortcut_name\":\"Sederhana\",\"col\":3}}]"
+    expect_same: [status, body]
+    db_check:
+      - { table: tabCustom Workspace, where: "name = 'Users'" }
+
+  - name: appearance via update_page
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.workspace.workspace.update_page
+      form: { name: Users, title: Diabaikan, icon: list, indicator_color: red, parent: "", public: 1 }
+    expect_same: [status, body]
+
+  - name: roles via the dialog
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.workspace.workspace.update_workspace_settings
+      form: { name: Website, icon: globe, indicator_color: green, access: group, roles: [KT User] }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabCustom Workspace, where: "name = 'Website'" }
+      - { table: tabHas Role, where: "parent = 'Website'" }
+
+  # A dict is iterated by key, so the role name is "role"; an empty set would open the page to everyone.
+  - name: role in dict form rejected
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.workspace.workspace.update_workspace_settings
+      form: { name: Website, access: group, roles: "{\"role\": \"KT User\"}" }
+    expect_same: [status, body]
+
+  - name: effective settings
+    request:
+      method: GET
+      path: /api/method/frappe.desk.doctype.workspace.workspace.get_workspace_settings
+      query: { name: Website }
+    expect_same: [status, body]
+
+  - name: user_limited opens Website
+    request:
+      method: GET
+      path: /api/method/frappe.desk.desktop.get_desktop_page
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "sid=Guest" }
+      query: { page: "{\"name\":\"Website\",\"title\":\"Website\",\"public\":1}" }
+    expect_same: [status, body]
+
+  - name: content of a standard page is not edited directly
+    request: { method: PUT, path: /api/resource/Workspace/Users, json: { content: "[]" } }
+    expect_same: [status, body]
+
+  - name: non-standard page has no Custom Workspace
+    request: { method: POST, path: /api/resource/Custom Workspace, json: { workspace: KT Workspace } }
+    expect_same: [status, body]
+
+  - name: delete rejected
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.workspace.workspace.delete_page
+      form: { name: Users }
+    expect_same: [status, body]
+
+  - name: move to another module rejected
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.workspace.workspace.set_workspace_module
+      form: { name: Users, module: Website }
+    expect_same: [status, body]
+
+  - name: user_limited may not restore it
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.custom_workspace.custom_workspace.reset_workspace_customization
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "sid=Guest" }
+      form: { workspace: Users }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabCustom Workspace, where: "name = 'Users'" }
+
+  - name: back to standard
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.custom_workspace.custom_workspace.reset_workspace_customization
+      form: { workspace: Users }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabCustom Workspace, where: "name = 'Users'" }
+
+  - name: already standard
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.custom_workspace.custom_workspace.reset_workspace_customization
+      form: { workspace: Users }
+    expect_same: [status, body]

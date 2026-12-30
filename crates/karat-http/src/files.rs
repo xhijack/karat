@@ -1,28 +1,29 @@
-//! Penyajian berkas privat `/private/files/**` (FR-API-6, M4-D9, tahap S11): sisi Frappe
-//! `frappe/utils/response.py:send_private_file` (327-345, cabang `X-Use-X-Accel-Redirect`, yang selalu aktif karena
-//! nginx oracle mengirim `X-Use-X-Accel-Redirect: True` ke `@webserver`) dan sisi nginx yang melayani
-//! `X-Accel-Redirect` (`/etc/nginx/conf.d/frappe.conf`: `location ~ ^/protected/(.*) { internal; try_files
-//! /<site>/$1 =404; }`, nginx 1.26.3).
+//! Serving private files `/private/files/**` (FR-API-6, M4-D9, stage S11): the Frappe side
+//! `frappe/utils/response.py:send_private_file` (327-345, branch `X-Use-X-Accel-Redirect`, which is always active
+//! because the oracle's nginx sends `X-Use-X-Accel-Redirect: True` to `@webserver`) and the nginx side that serves
+//! `X-Accel-Redirect` (`/etc/nginx/conf.d/frappe.conf`:
+//! `location ~ ^/protected/(.*) { internal; try_files /<site>/$1 =404; }`, nginx 1.26.3).
 //!
-//! Alur Karat:
+//! The flow in Karat:
 //!
-//! 1. Handler `download_private_file` (`karat_desk::file_read`, karena butuh hook izin File) memanggil
-//!    [`send_private_file`]: respons 200 kosong ber-header Frappe (`Cache-Control`, `Accept-Ranges`, `Content-Type`,
-//!    `Content-Disposition` untuk [`FORCE_DOWNLOAD_EXTENSIONS`]) dengan penanda [`AccelRedirect`] (padanan header
-//!    `X-Accel-Redirect`, tidak pernah dikirim ke klien). Penolakan `werkzeug.exceptions.Forbidden` dibentuk
-//!    [`forbidden`] dan diberi penanda [`HttpException`] supaya pipeline me-rollback seperti `except Exception`
-//!    `app.py:application`.
-//! 2. Pipeline menyelesaikan siklus Frappe (`sync_database`, `process_response`: cookie sesi), lalu
-//!    [`accel_redirect`] meniru nginx (`ngx_http_upstream_process_headers`): hanya header upstream ber-`redirect`
-//!    (`Content-Type`, `Set-Cookie`, `Content-Disposition`, `Cache-Control`, `Expires`, `Accept-Ranges`) dibawa ke
-//!    respons internal redirect; URI diperiksa `ngx_http_parse_unsafe_uri` (`..`, `\0`, unescape berulang; tidak
-//!    aman = 404); metode selain HEAD menjadi GET; berkas `<sites>/<site>/<$1>` dilayani
-//!    [`crate::static_files::serve`] (ETag/Last-Modified gaya nginx, Range, 304, 412, 416). Berkas yang tidak ada
-//!    menjadi halaman 404 nginx yang tetap membawa `Cache-Control` dan `Set-Cookie` (diamati di oracle 12 Des 2026).
+//! 1. The handler `download_private_file` (`karat_desk::file_read`, because it needs the File permission hooks) calls
+//!    [`send_private_file`]: an empty 200 response with the Frappe headers (`Cache-Control`, `Accept-Ranges`,
+//!    `Content-Type`, `Content-Disposition` for [`FORCE_DOWNLOAD_EXTENSIONS`]) with the marker [`AccelRedirect`]
+//!    (counterpart of the header `X-Accel-Redirect`, never sent to the client). The rejection
+//!    `werkzeug.exceptions.Forbidden` is built by [`forbidden`] and marked with [`HttpException`] so that the pipeline
+//!    rolls back like `except Exception` in `app.py:application`.
+//! 2. The pipeline completes the Frappe cycle (`sync_database`, `process_response`: session cookie), then
+//!    [`accel_redirect`] mimics nginx (`ngx_http_upstream_process_headers`): only upstream headers with `redirect`
+//!    (`Content-Type`, `Set-Cookie`, `Content-Disposition`, `Cache-Control`, `Expires`, `Accept-Ranges`) are carried
+//!    over to the internal redirect response; the URI is checked by `ngx_http_parse_unsafe_uri` (`..`, `\0`, repeated
+//!    unescape; not safe = 404); methods other than HEAD become GET; the file `<sites>/<site>/<$1>` is served by
+//!    [`crate::static_files::serve`] (nginx style ETag/Last-Modified, Range, 304, 412, 416). A file that does not exist
+//!    becomes the nginx 404 page, which still carries `Cache-Control` and `Set-Cookie` (observed in the oracle, 12 Dec
+//!    2026).
 //!
-//! Symlink di dalam direktori site diikuti seperti nginx `disable_symlinks off` (bawaan), sama dengan `/files`
-//! publik ([`crate::static_files::stat_file`]); path disusun hanya dari segmen URI yang sudah lolos pemeriksaan `..`,
-//! jadi tidak pernah keluar dari `<sites>/<site>/` secara leksikal.
+//! Symlinks inside the site directory are followed like nginx `disable_symlinks off` (the default), same as public
+//! `/files` ([`crate::static_files::stat_file`]); the path is built only from URI segments that passed the `..` check,
+//! so it never leaves `<sites>/<site>/` lexically.
 
 use crate::nginx;
 use crate::static_files;
@@ -32,13 +33,13 @@ use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, header}
 use axum::response::Response;
 use std::path::Path;
 
-/// Prefix path yang dijawab `download_private_file` (`app.py:application`).
+/// The path prefix answered by `download_private_file` (`app.py:application`).
 pub const PRIVATE_FILES_PREFIX: &str = "/private/files/";
 
-/// Teks `Forbidden` `download_private_file` (`utils/response.py:298-305`).
+/// The `Forbidden` text of `download_private_file` (`utils/response.py:298-305`).
 pub const FORBIDDEN_DESCRIPTION: &str = "You don't have permission to access this file";
 
-/// `Cache-Control` `send_private_file` cabang X-Accel.
+/// The `Cache-Control` of `send_private_file`, X-Accel branch.
 pub const PRIVATE_CACHE_CONTROL: &str = "private,max-age=3600,stale-while-revalidate=86400";
 
 /// `utils/response.py:FORCE_DOWNLOAD_EXTENSIONS`.
@@ -47,32 +48,33 @@ pub const FORCE_DOWNLOAD_EXTENSIONS: [&str; 14] = [
     ".xml", ".xsl", ".xslt", ".swf",
 ];
 
-/// Prefix `X-Accel-Redirect` (`path = "/protected/" + path`) dan location `^/protected/(.*)` nginx oracle.
+/// The `X-Accel-Redirect` prefix (`path = "/protected/" + path`) and the location `^/protected/(.*)` of the oracle's
+/// nginx.
 const PROTECTED: &str = "/protected/";
 
-/// Penanda respons `werkzeug.exceptions.HTTPException` dari handler web: pipeline menjawabnya sebagai
-/// `e.get_response(environ)` lalu rollback (`app.py:application`, cabang `except`).
+/// Marks a `werkzeug.exceptions.HTTPException` response from a web handler: the pipeline answers it as
+/// `e.get_response(environ)`, then rolls back (`app.py:application`, the `except` branch).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct HttpException;
 
-/// Padanan header `X-Accel-Redirect` yang menunggu dilayani lapisan nginx ([`accel_redirect`]).
+/// Counterpart of the header `X-Accel-Redirect` that waits to be served by the nginx layer ([`accel_redirect`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AccelRedirect {
-    /// Nilai header (`quote(encode("/protected/" + path))`).
+    /// The header value (`quote(encode("/protected/" + path))`).
     pub uri: String,
-    /// `false`: berkas tidak boleh disajikan walau ada di disk; nginx menjawab seperti berkas yang hilang (404).
-    /// Dipakai Karat untuk pencocokan `file_url` yang tidak persis sama (lihat `karat_desk::file_read`).
+    /// `false`: the file may not be served although it is on disk; nginx answers as for a missing file (404).
+    /// Used by Karat for `file_url` matches that are not exactly equal (see `karat_desk::file_read`).
     pub serve: bool,
 }
 
-/// `raise Forbidden(description)` (halaman HTML Werkzeug 403) dengan penanda [`HttpException`].
+/// `raise Forbidden(description)` (the Werkzeug 403 HTML page) with the marker [`HttpException`].
 pub fn forbidden(description: &str) -> Response {
     let mut res = werkzeug::response(StatusCode::FORBIDDEN, "Forbidden", description);
     res.extensions_mut().insert(HttpException);
     res
 }
 
-/// `os.path.join(a, b)` POSIX untuk dua bagian.
+/// POSIX `os.path.join(a, b)` for two parts.
 fn py_join(a: &str, b: &str) -> String {
     if b.starts_with('/') || a.is_empty() {
         b.to_owned()
@@ -83,7 +85,7 @@ fn py_join(a: &str, b: &str) -> String {
     }
 }
 
-/// `os.path.splitext(p)[1]` POSIX: titik terakhir di nama dasar, bukan titik di awal nama.
+/// POSIX `os.path.splitext(p)[1]`: the last dot in the base name, not a dot at the start of the name.
 pub fn splitext_ext(p: &str) -> &str {
     let base_start = p.rfind('/').map_or(0, |i| i + 1);
     let base = &p[base_start..];
@@ -96,9 +98,9 @@ pub fn splitext_ext(p: &str) -> &str {
     &base[dot..]
 }
 
-/// `send_private_file(path, filename)` cabang X-Accel: `path` = bagian path request sesudah `/private` pertama,
-/// `private_path` = `frappe.local.conf.get("private_path", "private")`,
-/// `mimetype` = `mimetypes.guess_type(filename)[0]`.
+/// `send_private_file(path, filename)`, X-Accel branch: `path` = the part of the request path after the first
+/// `/private`, `private_path` = `frappe.local.conf.get("private_path", "private")`, `mimetype` =
+/// `mimetypes.guess_type(filename)[0]`.
 pub fn send_private_file(
     private_path: &str,
     path: &str,
@@ -134,8 +136,8 @@ pub fn send_private_file(
     res
 }
 
-/// `ngx_http_parse_unsafe_uri`: None bila tidak aman (kosong, diawali `?`, `..` sebagai segmen, byte nol); URI yang
-/// memuat `%` di-unescape lalu diperiksa ulang (berulang). Bagian sesudah `?` pertama adalah args dan dibuang.
+/// `ngx_http_parse_unsafe_uri`: None if not safe (empty, starts with `?`, `..` as a segment, a null byte); a URI that
+/// contains `%` is unescaped and then checked again (repeatedly). The part after the first `?` is args and is dropped.
 pub fn parse_unsafe_uri(uri: &[u8]) -> Option<Vec<u8>> {
     let mut cur = uri.to_vec();
     loop {
@@ -150,7 +152,7 @@ pub fn parse_unsafe_uri(uri: &[u8]) -> Option<Vec<u8>> {
         let mut i = 0;
         while i < cur.len() {
             let ch = cur[i];
-            let rest = cur.len() - i; // `len` nginx sebelum karakter ini dibaca
+            let rest = cur.len() - i; // nginx's `len` before this character is read
             if ch == b'%' {
                 quoted = true;
             } else if ch == b'?' {
@@ -182,7 +184,7 @@ pub fn parse_unsafe_uri(uri: &[u8]) -> Option<Vec<u8>> {
     }
 }
 
-/// `ngx_unescape_uri(..., 0)`: `%XX` heksadesimal menjadi byte; `%` tanpa dua digit heksadesimal dibiarkan.
+/// `ngx_unescape_uri(..., 0)`: hexadecimal `%XX` becomes a byte; a `%` without two hexadecimal digits is left alone.
 fn unescape_uri(s: &[u8]) -> Vec<u8> {
     let hex = |b: u8| match b {
         b'0'..=b'9' => Some(b - b'0'),
@@ -209,8 +211,8 @@ fn unescape_uri(s: &[u8]) -> Vec<u8> {
     out
 }
 
-/// Header upstream yang dibawa nginx ke respons internal redirect X-Accel (`ngx_http_upstream_headers_in` ber-flag
-/// `redirect`), urutan kemunculannya dipertahankan.
+/// The upstream headers that nginx carries over to the X-Accel internal redirect response
+/// (`ngx_http_upstream_headers_in` with the flag `redirect`), in their order of appearance.
 const REDIRECT_HEADERS: [HeaderName; 6] = [
     header::CONTENT_TYPE,
     header::SET_COOKIE,
@@ -230,9 +232,10 @@ fn carried(res: &Response) -> Vec<(HeaderName, HeaderValue)> {
     out
 }
 
-/// Tempel header upstream yang dibawa ke respons nginx. `with_type`: `Content-Type` upstream menggantikan MIME nginx
-/// (`ngx_http_set_content_type` tidak menimpa tipe yang sudah ada). `with_ranges`: `Accept-Ranges` upstream ikut
-/// (200 dan 206; 304, 404, dan 416 membersihkannya, `ngx_http_clear_accept_ranges`/`ngx_http_clean_header`).
+/// Attach the carried over upstream headers to the nginx response. `with_type`: the upstream `Content-Type` replaces
+/// the nginx MIME type (`ngx_http_set_content_type` does not overwrite an existing type). `with_ranges`: the upstream
+/// `Accept-Ranges` is included (200 and 206; 304, 404, and 416 clear it,
+/// `ngx_http_clear_accept_ranges`/`ngx_http_clean_header`).
 fn apply_carried(
     res: &mut Response,
     carried: &[(HeaderName, HeaderValue)],
@@ -250,15 +253,15 @@ fn apply_carried(
     }
 }
 
-/// Halaman 404 nginx sesudah X-Accel (berkas tidak ada, URI tidak aman): header daftar upstream tetap ikut.
+/// The nginx 404 page after X-Accel (missing file, unsafe URI): the listed upstream headers are still included.
 fn not_found(carried: &[(HeaderName, HeaderValue)]) -> Response {
     let mut res = nginx::error_page(StatusCode::NOT_FOUND);
     apply_carried(&mut res, carried, false, false);
     res
 }
 
-/// Lapisan nginx untuk respons Frappe yang membawa [`AccelRedirect`] (dipanggil pipeline sesudah
-/// `process_response`); respons lain dikembalikan apa adanya. `site_dir` = `<sites>/<site>`.
+/// The nginx layer for Frappe responses that carry [`AccelRedirect`] (called by the pipeline after
+/// `process_response`); other responses are returned as they are. `site_dir` = `<sites>/<site>`.
 pub async fn accel_redirect(
     site_dir: &Path,
     method: &str,
@@ -270,7 +273,7 @@ pub async fn accel_redirect(
     };
     let carried = carried(&res);
     let Some(uri) = parse_unsafe_uri(accel.uri.as_bytes()) else {
-        tracing::warn!(uri = %accel.uri, "X-Accel-Redirect tidak aman, dijawab 404 seperti nginx");
+        tracing::warn!(uri = %accel.uri, "unsafe X-Accel-Redirect, answered 404 like nginx");
         return not_found(&carried);
     };
     let Some(rel) = uri.strip_prefix(PROTECTED.as_bytes()) else {
@@ -284,15 +287,16 @@ pub async fn accel_redirect(
     let Some(stamp) = static_files::stat_file(&path).await else {
         return not_found(&carried);
     };
-    // Internal redirect: metode selain HEAD menjadi GET.
+    // Internal redirect: methods other than HEAD become GET.
     let method = if method == "HEAD" {
         Method::HEAD
     } else {
         Method::GET
     };
-    // nginx: `Content-Type` respons = tipe upstream (MIME ekstensi URI hanya bila upstream tidak mengirimnya), dan
-    // tipe itu juga yang dipakai tiap bagian `multipart/byteranges` (`ngx_http_range_multipart_header` mengganti
-    // `content_type` respons dengan `multipart/byteranges; boundary=...`; review G3 B-1).
+    // nginx: the response `Content-Type` = the upstream type (the MIME type of the URI extension only if upstream did
+    // not send one), and that type is also used for every part of `multipart/byteranges`
+    // (`ngx_http_range_multipart_header` replaces the response's `content_type` with
+    // `multipart/byteranges; boundary=...`; review G3 B-1).
     let upstream_type = carried
         .iter()
         .find(|(n, _)| *n == header::CONTENT_TYPE)
@@ -307,7 +311,8 @@ pub async fn accel_redirect(
     match out.status() {
         StatusCode::OK => apply_carried(&mut out, &carried, true, true),
         StatusCode::PARTIAL_CONTENT => apply_carried(&mut out, &carried, !multipart, true),
-        // `ngx_http_filter_finalize_request(r, NULL, NGX_HTTP_PRECONDITION_FAILED)`: header upstream tidak ikut.
+        // `ngx_http_filter_finalize_request(r, NULL, NGX_HTTP_PRECONDITION_FAILED)`: the upstream headers are not
+        // included.
         StatusCode::PRECONDITION_FAILED => {}
         _ => apply_carried(&mut out, &carried, false, false),
     }
@@ -336,7 +341,7 @@ mod tests {
         assert_eq!(splitext_ext("a.SVG"), ".SVG");
     }
 
-    /// `send_private_file`: header Frappe, `X-Accel-Redirect` ter-quote, lampiran paksa untuk ekstensi markup.
+    /// `send_private_file`: the Frappe headers, a quoted `X-Accel-Redirect`, a forced attachment for markup extensions.
     #[test]
     fn header_send_private_file() {
         let res = send_private_file(
@@ -362,7 +367,7 @@ mod tests {
             "application/octet-stream"
         );
         assert!(txt.headers().get(header::CONTENT_DISPOSITION).is_none());
-        // `path.strip("/")` dan `os.path.join` dengan `private_path` lain.
+        // `path.strip("/")` and `os.path.join` with another `private_path`.
         let r = send_private_file("/srv/priv/", "/files//x.TXT/", "x", None, true);
         assert_eq!(
             r.extensions().get::<AccelRedirect>().unwrap().uri,
@@ -370,10 +375,10 @@ mod tests {
         );
     }
 
-    /// Keamanan: `..` (juga ter-encode satu atau dua kali), byte nol, `?`, dan URI kosong ditolak seperti
-    /// `ngx_http_parse_unsafe_uri`; `.` tunggal, `...`, dan backslash bukan pemisah path di POSIX.
+    /// Security: `..` (also encoded once or twice), a null byte, `?`, and an empty URI are rejected like
+    /// `ngx_http_parse_unsafe_uri`; a single `.`, `...`, and a backslash are not path separators on POSIX.
     #[test]
-    fn uri_tidak_aman_ditolak() {
+    fn unsafe_uri_rejected() {
         let ok = |s: &str| parse_unsafe_uri(s.as_bytes()).map(|v| String::from_utf8(v).unwrap());
         assert_eq!(
             ok("/protected/private/files/a.txt").as_deref(),
@@ -437,10 +442,10 @@ mod tests {
         res
     }
 
-    /// 200 (dua `Accept-Ranges`), HEAD, 206, 304, 412, 416, berkas hilang 404, dan penolakan Karat (`serve: false`)
-    /// mengikuti header oracle (files.md 2.6; diamati 12 Des 2026).
+    /// 200 (two `Accept-Ranges`), HEAD, 206, 304, 412, 416, 404 for a missing file, and a Karat rejection
+    /// (`serve: false`) follow the oracle headers (files.md 2.6; observed 12 Dec 2026).
     #[tokio::test]
-    async fn layanan_x_accel_seperti_nginx() {
+    async fn x_accel_serving_matches_nginx() {
         let site = tmp_site("accel");
         std::fs::write(site.join("private/files/x.txt"), b"isi berkas privat").unwrap();
         let none = HeaderMap::new();
@@ -465,8 +470,9 @@ mod tests {
         assert_eq!(r.headers().get_all(header::ACCEPT_RANGES).iter().count(), 1);
         assert_eq!(body(r).await, b"isi ");
 
-        // Review G3 B-1: multi-range = `multipart/byteranges; boundary=...` (tidak ditimpa tipe upstream); tiap
-        // bagian memakai tipe upstream, termasuk berkas `.csv` yang MIME ekstensinya di nginx oracle berbeda.
+        // Review G3 B-1: multi-range = `multipart/byteranges; boundary=...` (not overwritten by the upstream type);
+        // every part uses the upstream type, including `.csv` files, whose extension has a different MIME type in the
+        // oracle's nginx.
         std::fs::write(site.join("private/files/y.csv"), b"a,b\n1,2\n").unwrap();
         for (rel, upstream) in [("/files/x.txt", "text/plain"), ("/files/y.csv", "text/csv")] {
             let mut res = send_private_file("private", rel, "y.csv", Some(upstream), true);
@@ -543,11 +549,11 @@ mod tests {
             assert!(r.headers().get(header::SET_COOKIE).is_some());
             assert!(r.headers().get(header::ACCEPT_RANGES).is_none());
         }
-        // Direktori bukan berkas (`try_files` tanpa `/`).
+        // A directory is not a file (`try_files` without `/`).
         std::fs::create_dir_all(site.join("private/files/dir")).unwrap();
         let r = accel_redirect(&site, "GET", &none, frappe_res("/files/dir", true)).await;
         assert_eq!(r.status(), StatusCode::NOT_FOUND);
-        // Respons tanpa penanda tidak disentuh.
+        // A response without the marker is untouched.
         let plain = forbidden(FORBIDDEN_DESCRIPTION);
         assert!(plain.extensions().get::<HttpException>().is_some());
         let r = accel_redirect(&site, "GET", &none, plain).await;
@@ -555,11 +561,11 @@ mod tests {
         let _ = std::fs::remove_dir_all(&site);
     }
 
-    /// Keamanan: traversal lewat nama berkas tidak pernah keluar dari direktori site (ditolak sebelum menyentuh
-    /// disk), path absolut di nama tetap relatif terhadap site, dan symlink di dalam site diikuti seperti nginx
+    /// Security: traversal through a file name never leaves the site directory (rejected before touching the disk), an
+    /// absolute path in the name stays relative to the site, and symlinks inside the site are followed like nginx
     /// `disable_symlinks off`.
     #[tokio::test]
-    async fn traversal_absolut_dan_symlink() {
+    async fn traversal_absolute_and_symlink() {
         let site = tmp_site("trav");
         std::fs::write(
             site.join("site_config.json"),
@@ -579,7 +585,8 @@ mod tests {
                 "{rel}"
             );
         }
-        // `/private/files//etc/passwd`: `os.path.join` tidak menjadi absolut (`strip("/")`), nginx tetap di bawah site.
+        // `/private/files//etc/passwd`: `os.path.join` does not become absolute (`strip("/")`), nginx stays under the
+        // site.
         let r = accel_redirect(&site, "GET", &none, frappe_res("/files//etc/passwd", true)).await;
         assert_eq!(r.status(), StatusCode::NOT_FOUND);
         #[cfg(unix)]
@@ -598,7 +605,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&site);
     }
 
-    /// Teks semua berkas sumber di bawah `dir` (rekursif).
+    /// The text of all source files under `dir` (recursive).
     fn source_texts(dir: &Path, out: &mut Vec<String>) {
         for entry in std::fs::read_dir(dir).unwrap() {
             let path = entry.unwrap().path();
@@ -610,17 +617,17 @@ mod tests {
         }
     }
 
-    /// Uji drift DEV-39 (K-G2-3, M4-D9): daftar izin `node_modules_paths` di `scripts/karat-env.sh` langkah 1b sama
-    /// dengan rujukan runtime `assets/frappe/node_modules/<path>` di `frappe/public/**` pada tag terpatok
-    /// (`reference/frappe`): setiap rujukan tercakup satu entri (sama, atau berkas di bawah direktori entri), dan
-    /// setiap entri dipakai minimal satu rujukan. Rujukan build-time `frappe/public/node_modules/...` di `.scss`
-    /// (di-bundle esbuild) bukan aset runtime dan tidak dihitung.
+    /// Drift test for DEV-39 (K-G2-3, M4-D9): the allowlist `node_modules_paths` in `scripts/karat-env.sh` step 1b
+    /// equals the runtime references `assets/frappe/node_modules/<path>` in `frappe/public/**` at the pinned tag
+    /// (`reference/frappe`): every reference is covered by one entry (equal, or a file under a directory entry), and
+    /// every entry is used by at least one reference. Build-time references `frappe/public/node_modules/...` in `.scss`
+    /// (bundled by esbuild) are not runtime assets and do not count.
     #[test]
-    fn daftar_izin_node_modules_sama_dengan_rujukan_public() {
+    fn node_modules_allowlist_matches_public_references() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let public = root.join("reference/frappe/frappe/public");
         if !public.exists() {
-            eprintln!("reference/frappe tidak ada, uji drift node_modules dilewati");
+            eprintln!("reference/frappe does not exist, node_modules drift test skipped");
             return;
         }
         let env_sh = std::fs::read_to_string(root.join("scripts/karat-env.sh")).unwrap();
@@ -654,13 +661,13 @@ mod tests {
         for r in &refs {
             assert!(
                 allow.iter().any(|a| covers(a, r)),
-                "rujukan node_modules/{r} di frappe/public tidak ada di daftar izin karat-env.sh"
+                "node_modules/{r} referenced in frappe/public is not in the karat-env.sh allowlist"
             );
         }
         for a in &allow {
             assert!(
                 refs.iter().any(|r| covers(a, r)),
-                "entri daftar izin {a} tidak dirujuk frappe/public (hapus dari karat-env.sh dan DEV-39)"
+                "allowlist entry {a} is not referenced by frappe/public (remove it from karat-env.sh and DEV-39)"
             );
         }
         assert!(refs.len() >= allow.len(), "{refs:?}");

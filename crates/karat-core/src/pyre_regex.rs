@@ -1,41 +1,43 @@
-//! `re.match`/`re.sub` Python lewat `fancy-regex` untuk pola yang lolos [`super::compile`] dan
-//! [`super::Pattern::translate`] (M5 S23; dipindah dari `karat-desk` `www/redirect.rs` di G4-fix-j, K-M5-68 (1)):
-//! satu fungsi build ([`PyRegex::new`]) dengan batas yang sama dipakai saat simpan Website Settings
-//! (`website/doctype/website_settings/website_settings.py:validate_redirects`, lewat [`super::check_redirect`]) dan
-//! saat request (`website/path_resolver.py:resolve_redirect`), jadi pola yang lolos simpan pasti bisa dievaluasi.
+//! Python's `re.match`/`re.sub` through `fancy-regex` for patterns that pass [`super::compile`] and
+//! [`super::Pattern::translate`] (M5 S23; moved from `karat-desk` `www/redirect.rs` in G4-fix-j, K-M5-68 (1)): one
+//! build function ([`PyRegex::new`]) with the same limits is used when Website Settings is saved
+//! (`website/doctype/website_settings/website_settings.py:validate_redirects`, through [`super::check_redirect`]) and
+//! at request time (`website/path_resolver.py:resolve_redirect`), so a pattern that passes the save can always be
+//! evaluated.
 //!
-//! Batas build: `delegate_size_limit` dan `delegate_dfa_size_limit` [`DELEGATE_SIZE_LIMIT`] dan
-//! [`DELEGATE_DFA_SIZE_LIMIT`] (bawaan crate `regex`, ditulis eksplisit). Pengulangan berhitung yang NFA-nya
-//! melewati batas itu (mis. `[\w.-]{1,255}` dan `slug/[\w-]{1,500}`: kelas `\w` Unicode ±700 rentang disalin per
-//! iterasi, butuh 16-32 MiB NFA dan ±45 MB RSS per regex) dibangun ulang dengan pengulangan berhitung di mesin
-//! backtracking `fancy-regex` (kelasnya didelegasikan sekali; < 1 MB, < 1 ms build), semantik sama (prioritas
-//! backtracking = `sre`). Hasil kompilasi, termasuk kegagalannya, di-cache per teks pola ([`compiled`], G4D-2).
+//! Build limits: `delegate_size_limit` and `delegate_dfa_size_limit`, [`DELEGATE_SIZE_LIMIT`] and
+//! [`DELEGATE_DFA_SIZE_LIMIT`] (the defaults of the `regex` crate, written out). A counted repeat whose NFA exceeds
+//! that limit (e.g. `[\w.-]{1,255}` and `slug/[\w-]{1,500}`: the Unicode class `\w` with ±700 ranges is copied per
+//! iteration, needing 16-32 MiB of NFA and ±45 MB of RSS per regex) is rebuilt with the counted repeats in the
+//! backtracking engine of `fancy-regex` (its class is delegated once; < 1 MB, < 1 ms to build), with the same semantics
+//! (backtracking priority = `sre`). The result of compiling, failures included, is cached per pattern text
+//! ([`compiled`], G4D-2).
 
 use super::{PyReError, TItem, Translate};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
 
-/// `delegate_size_limit` (ukuran NFA `regex-automata` per delegasi): bawaan crate `regex` 10 MiB, eksplisit
-/// supaya simpan dan request memakai angka yang sama.
+/// `delegate_size_limit` (size of the `regex-automata` NFA per delegate): default of the `regex` crate 10 MiB, explicit
+/// so that save and request use the same number.
 pub const DELEGATE_SIZE_LIMIT: usize = 10 << 20;
-/// `delegate_dfa_size_limit` (cache DFA malas per delegasi): bawaan crate `regex` 2 MiB.
+/// `delegate_dfa_size_limit` (lazy DFA cache per delegate): default of the `regex` crate 2 MiB.
 pub const DELEGATE_DFA_SIZE_LIMIT: usize = 2 << 20;
-/// `_MAXCACHE` `re` (`re/__init__.py`): cache dikosongkan saat penuh.
+/// `_MAXCACHE` of `re` (`re/__init__.py`): the cache is emptied when it is full.
 const MAX_CACHE: usize = 512;
 
-/// Pola `re` Python yang sudah dikompilasi ke `fancy-regex`.
+/// A Python `re` pattern compiled to `fancy-regex`.
 #[derive(Debug)]
 pub struct PyRegex {
     re: fancy_regex::Regex,
-    /// `(?:pola)(?!\G)` (dicari berjangkar; `\G...(?!\G)` keliru gagal di `fancy-regex` 0.21 lewat jalan pintas
-    /// `at_start`): kecocokan tidak kosong berprioritas tertinggi yang mulai tepat di posisi pencarian
-    /// (`must_advance` `sre` sesudah kecocokan kosong).
+    /// `(?:pattern)(?!\G)` (searched anchored; `\G...(?!\G)` wrongly fails in `fancy-regex` 0.21 through the `at_start`
+    /// shortcut): the non-empty match with the highest priority that starts exactly at the search position
+    /// (`must_advance` in `sre` after an empty match).
     nonempty: fancy_regex::Regex,
     pattern: super::Pattern,
 }
 
 fn runtime(e: fancy_regex::Error) -> PyReError {
-    PyReError::Limit(format!("batas eksekusi fancy-regex: {e}"))
+    PyReError::Limit(format!("fancy-regex execution limit: {e}"))
 }
 
 fn build(src: &str) -> Result<fancy_regex::Regex, PyReError> {
@@ -44,7 +46,9 @@ fn build(src: &str) -> Result<fancy_regex::Regex, PyReError> {
         .delegate_dfa_size_limit(DELEGATE_DFA_SIZE_LIMIT)
         .optimize(false)
         .build()
-        .map_err(|e| PyReError::Unsupported(format!("terjemahan regex ditolak fancy-regex: {e}")))
+        .map_err(|e| {
+            PyReError::Unsupported(format!("fancy-regex rejected the translated regex: {e}"))
+        })
 }
 
 fn build_pair(translated: &str) -> Result<(fancy_regex::Regex, fancy_regex::Regex), PyReError> {
@@ -55,8 +59,8 @@ fn build_pair(translated: &str) -> Result<(fancy_regex::Regex, fancy_regex::Rege
 }
 
 impl PyRegex {
-    /// `re.compile(pattern)` lalu terjemahan dan build `fancy-regex`; terjemahan yang tetap ditolak `fancy-regex`
-    /// sesudah pengulangan berhitung dipindah ke mesin backtracking-nya di luar subset (D-4 S-WWW-13).
+    /// `re.compile(pattern)`, then the translation and the `fancy-regex` build; a translation that `fancy-regex` still
+    /// rejects after the counted repeats have moved to its backtracking engine is outside the subset (D-4 S-WWW-13).
     pub fn new(pattern: &str) -> Result<Self, PyReError> {
         let pattern = super::compile(pattern)?;
         let translated = pattern.translate_with(Translate::default())?;
@@ -77,17 +81,17 @@ impl PyRegex {
         })
     }
 
-    /// `re.match(pattern, text) is not None`: dicoba hanya di posisi 0 seperti `sre` (`pattern_match`); pencarian
-    /// tanpa jangkar akan mencoba posisi lain dan bisa menghabiskan batas backtracking di posisi yang tidak pernah
-    /// dicoba Python (`(a*)*foo$` pada `s/aaaa...`). `find_input`, bukan `is_match_input`: yang terakhir
-    /// mengabaikan `anchored` untuk pola yang seluruhnya didelegasikan (`RegexImpl::Wrap`, `fancy-regex` 0.21).
+    /// `re.match(pattern, text) is not None`: only tried at position 0, like `sre` (`pattern_match`); an unanchored
+    /// search would try other positions and could use up the backtracking limit at positions that Python never
+    /// tries (`(a*)*foo$` on `s/aaaa...`). `find_input`, not `is_match_input`: the latter
+    /// ignores `anchored` for a pattern that is delegated entirely (`RegexImpl::Wrap`, `fancy-regex` 0.21).
     pub fn is_match(&self, text: &str) -> Result<bool, PyReError> {
         let input = fancy_regex::RegexInput::new(text).anchored(true);
         Ok(self.re.find_input(input).map_err(runtime)?.is_some())
     }
 
-    /// `re.match(pattern, text)`: `Match.span(g)` setiap grup (offset byte UTF-8; `None` untuk grup yang tidak
-    /// ikut), atau `None` bila tidak cocok.
+    /// `re.match(pattern, text)`: `Match.span(g)` of every group (UTF-8 byte offsets; `None` for a group that does not
+    /// take part), or `None` if it does not match.
     pub fn match_spans(&self, text: &str) -> Result<Option<Spans>, PyReError> {
         let input = fancy_regex::RegexInput::new(text).anchored(true);
         let Some(caps) = self.re.captures_input(input).map_err(runtime)? else {
@@ -117,7 +121,7 @@ impl PyRegex {
                     .get(0)
                     .is_some_and(|m| m.start() == pos && m.end() == pos)
             {
-                // `sre` mencari kecocokan tidak kosong di `pos` dulu, baru maju satu karakter.
+                // `sre` first looks for a non-empty match at `pos`, and only then moves one character forward.
                 let input = fancy_regex::RegexInput::new(text)
                     .from_pos(pos)
                     .anchored(true);
@@ -149,13 +153,13 @@ impl PyRegex {
 
 type Compiled = Result<Arc<PyRegex>, PyReError>;
 
-/// `Match.span(g)` per grup, indeks 0 = seluruh kecocokan; `None` untuk grup yang tidak ikut.
+/// `Match.span(g)` per group, index 0 = the whole match; `None` for a group that does not take part.
 pub type Spans = Vec<Option<(usize, usize)>>;
 
-/// `re._compile` memakai cache; di sini cache proses per teks pola, termasuk hasil gagal (G4D-2: request Guest
-/// tidak mengulang parse, terjemahan, dan build untuk aturan yang sama), dikosongkan di 512 entri seperti
-/// `_MAXCACHE`. Teks pola menentukan hasilnya sepenuhnya, jadi versi Website Settings yang memuat pola yang sama
-/// memakai entri yang sama dan pola baru mendapat entri baru (tanpa invalidasi).
+/// `re._compile` uses a cache; here a process cache per pattern text, failures included (G4D-2: a Guest request
+/// does not repeat the parse, translation, and build for the same rule), emptied at 512 entries like
+/// `_MAXCACHE`. The pattern text fully determines the result, so a version of Website Settings with the same pattern
+/// uses the same entry and a new pattern gets a new entry (no invalidation).
 pub fn compiled(pattern: &str) -> Compiled {
     static CACHE: OnceLock<Mutex<HashMap<String, Compiled>>> = OnceLock::new();
     let cache = CACHE.get_or_init(Mutex::default);
@@ -176,9 +180,9 @@ pub fn compiled(pattern: &str) -> Compiled {
 mod tests {
     use super::*;
 
-    /// `$` Python = akhir teks atau sebelum `\n` terakhir; `re.sub` mengganti kecocokan kosong di akhir juga.
+    /// Python's `$` = end of text or before the last `\n`; `re.sub` replaces the empty match at the end too.
     #[test]
-    fn semantik_sre() {
+    fn sre_semantics() {
         let re = PyRegex::new("(.*)$").unwrap();
         assert_eq!(re.sub(r"/x/\1", "abc").unwrap(), "/x/abc/x/");
         assert_eq!(
@@ -188,16 +192,16 @@ mod tests {
         assert!(PyRegex::new("app$").unwrap().is_match("app\n").unwrap());
         assert!(!PyRegex::new("app$").unwrap().is_match("app\n\n").unwrap());
         assert!(!PyRegex::new("b").unwrap().is_match("ab").unwrap());
-        // `re.match` hanya mencoba posisi 0: tidak ada backtracking eksponensial di posisi lain.
+        // `re.match` only tries position 0: no exponential backtracking at other positions.
         let long = format!("s/{}", "a".repeat(255));
         assert!(!PyRegex::new("(a*)*foo$").unwrap().is_match(&long).unwrap());
     }
 
-    /// `fancy-regex` 0.21 `optimize` menulis ulang pengulangan bersarang tanpa memperhatikan kuantor malas dan
-    /// prioritas `sre` (`(x+?)*` jadi `(x+?)?`; `(?:x+(?:,x+)?)*` jadi `x+(?:,x+)*`; `x+(a?)??x*` kehilangan
-    /// kemalasan tengah), jadi build mematikannya. Nilai harapan dari Python 3.14.8 (`re.match(...).span(g)`).
+    /// `optimize` of `fancy-regex` 0.21 rewrites nested repeats without regard for lazy quantifiers and `sre` priority
+    /// (`(x+?)*` becomes `(x+?)?`; `(?:x+(?:,x+)?)*` becomes `x+(?:,x+)*`; `x+(a?)??x*` loses the laziness in the
+    /// middle), so the build switches it off. Expected values from Python 3.14.8 (`re.match(...).span(g)`).
     #[test]
-    fn tanpa_optimasi_fancy_regex() {
+    fn without_fancy_regex_optimization() {
         let spans = |p: &str, x: &str| PyRegex::new(p).unwrap().match_spans(x).unwrap();
         assert_eq!(
             spans("(x+?)*", "xx"),
@@ -213,9 +217,9 @@ mod tests {
         );
     }
 
-    /// Kegagalan ikut di-cache: panggilan kedua mengembalikan galat yang sama tanpa build ulang.
+    /// Failures are cached too: the second call returns the same error without another build.
     #[test]
-    fn cache_menyimpan_kegagalan() {
+    fn cache_stores_failures() {
         let a = compiled("(?i)(a)\\1$");
         let b = compiled("(?i)(a)\\1$");
         assert!(matches!(a, Err(PyReError::Unsupported(_))), "{a:?}");

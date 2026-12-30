@@ -1,0 +1,94 @@
+# FR-DESK-12 (S13, M6; DEV-81): Query Report filter values are bound as parameters. Valid placeholders after literals,
+# backticks, and comments, `like concat(...)`, `order by` with text (a constant), `limit` with a number, and the 1064
+# errors are the same on both sides, also a `%` that someone forgot to double in a comment (`10% regular` is read as
+# `% r`). What Karat rejects is in `write/report/query_report_refused_placeholder`.
+name: write/report/query_report_placeholders
+as: Administrator
+milestone: M6
+isolation: reset
+oracle: oe
+headers:
+  Accept: application/json
+vars:
+  r: "e2e-${uniq}-qq"
+steps:
+  - name: placeholder after a double quote, escape, backtick, and comment
+    request:
+      method: POST
+      path: /api/resource/Report
+      json:
+        report_name: "${r}"
+        ref_doctype: KT Simple
+        report_type: Query Report
+        is_standard: "No"
+        query: "select 'it''s' as a, 'x\\'y' as b, \"q\"\"r\" as c, %(x)s as `d'` -- '\n, 1 as e # \"\n, 2 as f /* ' */, %(x)s as g"
+    expect_same: [status]
+  - name: text value
+    request: { method: GET, path: /api/method/frappe.desk.query_report.run, query: { report_name: "${r}", filters: '{"x": "O''Brien"}' } }
+    expect_same: [status, body]
+  - name: number value
+    request: { method: GET, path: /api/method/frappe.desk.query_report.run, query: { report_name: "${r}", filters: '{"x": 4}' } }
+    expect_same: [status, body]
+  - name: change to concat
+    request:
+      method: PUT
+      path: "/api/resource/Report/${r}"
+      json: { query: "select name, title from `tabKT Simple` where title like concat('%%', %(x)s, '%%') order by name" }
+    expect_same: [status]
+  - name: concat with text
+    request: { method: GET, path: /api/method/frappe.desk.query_report.run, query: { report_name: "${r}", filters: '{"x": "Alph"}' } }
+    expect_same: [status, body]
+  - name: change to order by with a placeholder
+    request:
+      method: PUT
+      path: "/api/resource/Report/${r}"
+      json: { query: "select name, title from `tabKT Simple` where name like 'kt-simple-seed-_' and qty > %(q)s order by %(k)s, name limit %(n)s" }
+    expect_same: [status]
+  - name: order by text (constant) and a numeric limit
+    request: { method: GET, path: /api/method/frappe.desk.query_report.run, query: { report_name: "${r}", filters: '{"k": "2", "n": 2, "q": -100}' } }
+    expect_same: [status, body]
+  - name: text limit (1064)
+    request: { method: GET, path: /api/method/frappe.desk.query_report.run, query: { report_name: "${r}", filters: '{"k": "2", "n": "2", "q": 1}' } }
+    expect_same: [status, error_shape, body]
+  - name: negative limit (1064)
+    request: { method: GET, path: /api/method/frappe.desk.query_report.run, query: { report_name: "${r}", filters: '{"k": "2", "n": -1, "q": 1}' } }
+    expect_same: [status, error_shape, body]
+  - name: change to a raw question mark
+    request:
+      method: PUT
+      path: "/api/resource/Report/${r}"
+      json: { query: "select '?' as a from `tabKT Simple`\nwhere name = ? and 1 = 1" }
+    expect_same: [status]
+  - name: raw question mark (1064)
+    request: { method: GET, path: /api/method/frappe.desk.query_report.run, query: { report_name: "${r}" } }
+    expect_same: [status, error_shape, body]
+  - name: change to a single percent sign in a comment
+    request:
+      method: PUT
+      path: "/api/resource/Report/${r}"
+      json: { query: "select name, title from `tabKT Simple` -- diskon 10% regular\nwhere name like 'kt-simple-seed-_' order by name" }
+    expect_same: [status]
+  - name: single percent sign in a comment with empty filters
+    request: { method: GET, path: /api/method/frappe.desk.query_report.run, query: { report_name: "${r}", filters: '{}' } }
+    expect_same: [status, body]
+  - name: single percent sign in a comment with non-empty filters
+    request: { method: GET, path: /api/method/frappe.desk.query_report.run, query: { report_name: "${r}", filters: '{"x": "Alph"}' } }
+    expect_same: [status, body]
+  - name: change to a single percent sign before the placeholder
+    request:
+      method: PUT
+      path: "/api/resource/Report/${r}"
+      json: { query: "select name /* 10% regular */ from `tabKT Simple` where name = %(x)s" }
+    expect_same: [status]
+  - name: single percent sign before the placeholder succeeds
+    request: { method: GET, path: /api/method/frappe.desk.query_report.run, query: { report_name: "${r}", filters: '{"x": "kt-simple-seed-1"}' } }
+    expect_same: [status, body]
+  - name: change to a single percent sign after the placeholder
+    request:
+      method: PUT
+      path: "/api/resource/Report/${r}"
+      json: { query: "select name from `tabKT Simple` where name = %(x)s /* 10% regular */" }
+    expect_same: [status]
+  - name: single percent sign after the placeholder runs out of arguments
+    request: { method: GET, path: /api/method/frappe.desk.query_report.run, query: { report_name: "${r}", filters: '{"x": "kt-simple-seed-1"}' } }
+    expect_same: [status, error_shape, body]

@@ -1,0 +1,31 @@
+# The Module Def form calls this method on every `refresh` (`core/doctype/module_def/module_def.js`) for the `app_name`
+# options: `core/doctype/module_def/module_def.py:get_installed_apps`, which is
+# `json.dumps(frappe.get_installed_apps())`. The answer is a JSON string, not an array, and the method is open to every
+# logged-in user. Guest 403.
+name: read/doctype/module_def_installed_apps
+milestone: M6
+headers:
+  Accept: "application/json"
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: user_sysmgr GET
+    request:
+      method: GET
+      path: "/api/method/frappe.core.doctype.module_def.module_def.get_installed_apps"
+      headers: { Authorization: "token ktsysmgrkey0001:ktsysmgrsec0001" }
+    expect_same: [status, headers.content-type, body]
+
+  - name: user_limited POST
+    request:
+      method: POST
+      path: "/api/method/frappe.core.doctype.module_def.module_def.get_installed_apps"
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001" }
+      json: {}
+    expect_same: [status, headers.content-type, body]
+
+  - name: Guest rejected
+    request:
+      method: GET
+      path: "/api/method/frappe.core.doctype.module_def.module_def.get_installed_apps"
+    expect_same: [status, headers.content-type, body]

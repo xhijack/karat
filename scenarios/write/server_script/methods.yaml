@@ -1,0 +1,35 @@
+# The whitelisted methods of `core/doctype/server_script/server_script.py` without any script (M6 S2, U11, S-MISC-06):
+# `enabled` `false` for those who may read Server Script, without `message` for those who may not, "not whitelisted" for
+# Guest. `get_autocompletion_items`: the contents of the list are not compared (Karat `[]`, S-MISC-06), only status and
+# headers.
+name: write/server_script/methods
+as: Administrator
+milestone: M6
+headers:
+  Accept: application/json
+steps:
+  - name: enabled Administrator
+    request:
+      method: GET
+      path: /api/method/frappe.core.doctype.server_script.server_script.enabled
+    expect_same: [status, body]
+
+  - name: enabled user_limited
+    request:
+      method: GET
+      path: /api/method/frappe.core.doctype.server_script.server_script.enabled
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "" }
+    expect_same: [status, body]
+
+  - name: enabled Guest
+    request:
+      method: GET
+      path: /api/method/frappe.core.doctype.server_script.server_script.enabled
+      headers: { Cookie: "" }
+    expect_same: [status, body]
+
+  - name: get_autocompletion_items
+    request:
+      method: GET
+      path: /api/method/frappe.core.doctype.server_script.server_script.get_autocompletion_items
+    expect_same: [status, headers.cache-control]

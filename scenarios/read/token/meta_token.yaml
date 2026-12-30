@@ -1,5 +1,5 @@
-# Meta dan identitas lewat token API (desk/form/load.py:getdoctype, auth.py:get_logged_user): user request
-# adalah user api_key, sehingga masked_fields/permlevel mengikuti role KT User.
+# Meta and identity through an API token (desk/form/load.py:getdoctype, auth.py:get_logged_user): the request user
+# is the api_key user, so masked_fields/permlevel follow the KT User role.
 name: read/token/meta_token
 milestone: M2
 headers:
@@ -12,7 +12,7 @@ steps:
       headers: { Authorization: "token ktpermkey000001:ktpermsec000001" }
     expect_same: [status, raw, headers.set-cookie]
 
-  - name: getdoctype KT Simple sebagai user_limited (token)
+  - name: getdoctype KT Simple as user_limited (token)
     request:
       method: GET
       path: /api/method/frappe.desk.form.load.getdoctype
@@ -20,7 +20,7 @@ steps:
       query: { doctype: KT Simple }
     expect_same: [status, "body.docs[0].name", "body.docs[0].fields", "body.docs[0].permissions"]
 
-  - name: getdoctype DocType tanpa hak baca sebagai user_perm (token) ditolak
+  - name: getdoctype of a DocType without read permission as user_perm (token) rejected
     request:
       method: GET
       path: /api/method/frappe.desk.form.load.getdoctype

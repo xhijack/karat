@@ -1,15 +1,18 @@
-//! Port BeautifulSoup 4.13.5 `html.parser` (Python 3.14 `html/parser.py:HTMLParser`, `convert_charrefs=False`;
-//! `bs4/builder/_htmlparser.py:BeautifulSoupHTMLParser`) dan `str(soup)` dengan formatter `minimal`. Dipindah dari
-//! `karat-desk/src/www/env.rs` (M4, `website/doctype/web_page/web_page.py:extract_script_and_style_tags`) ke
-//! `karat-core` (M5 S19) supaya `karat-doc` bisa memakainya untuk `desk/doctype/notification_log/...` dan
-//! `desk/notifications.py:extract_mentions` lewat [`find_all_class`]. Golden: `tests::soup_golden_oracle`
-//! (keluaran interpreter oracle).
+//! Port of BeautifulSoup 4.13.5 `html.parser` (Python 3.14 `html/parser.py:HTMLParser`, `convert_charrefs=False`;
+//! `bs4/builder/_htmlparser.py:BeautifulSoupHTMLParser`) and `str(soup)` with the formatter `minimal`. Moved from
+//! `karat-desk/src/www/env.rs` (M4, `website/doctype/web_page/web_page.py:extract_script_and_style_tags`) to
+//! `karat-core` (M5 S19) so that `karat-doc` can use it for `desk/doctype/notification_log/...` and
+//! `desk/notifications.py:extract_mentions` through [`find_all_class`]. Golden: `tests::soup_golden_oracle`
+//! (output of the oracle interpreter).
 
-use std::collections::HashMap;
+use super::{SanitizeError, guard};
+use crate::limits::HTML_NODES;
+use indexmap::IndexMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
 
-/// `html.entities.html5` (tabel bersama `karat-core`, dibangkitkan dari interpreter oracle).
-static HTML5: LazyLock<HashMap<&'static str, String>> = LazyLock::new(|| {
+/// `html.entities.html5` (the shared `karat-core` table, generated from the oracle interpreter).
+pub(super) static HTML5: LazyLock<HashMap<&'static str, String>> = LazyLock::new(|| {
     include_str!("entities.tsv")
         .lines()
         .filter_map(|line| {
@@ -29,11 +32,11 @@ const VOID: [&str; 24] = [
     "img", "input", "isindex", "keygen", "link", "menuitem", "meta", "nextid", "param", "source",
     "spacer", "track", "wbr",
 ];
-/// `HTMLParser.CDATA_CONTENT_ELEMENTS` dan `RCDATA_CONTENT_ELEMENTS`.
+/// `HTMLParser.CDATA_CONTENT_ELEMENTS` and `RCDATA_CONTENT_ELEMENTS`.
 const CDATA: [&str; 6] = ["script", "style", "xmp", "iframe", "noembed", "noframes"];
 const RCDATA: [&str; 2] = ["textarea", "title"];
 
-/// `HTMLTreeBuilder.DEFAULT_CDATA_LIST_ATTRIBUTES` (atribut multi-nilai, dipecah per whitespace).
+/// `HTMLTreeBuilder.DEFAULT_CDATA_LIST_ATTRIBUTES` (multi-valued attributes, split on whitespace).
 fn list_attribute(tag: &str, attr: &str) -> bool {
     matches!(attr, "class" | "dropzone" | "accesskey")
         || matches!(
@@ -50,15 +53,17 @@ fn list_attribute(tag: &str, attr: &str) -> bool {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Kind {
+pub(super) enum Kind {
     Text,
+    /// `<![CDATA[..]]>`: text for `get_text` and markdownify, but `smooth` does not merge it.
+    CData,
     Comment,
     Doctype,
     Pi,
 }
 
 #[derive(Debug)]
-enum Node {
+pub(super) enum Node {
     Tag {
         name: String,
         attrs: Vec<(String, String)>,
@@ -72,12 +77,30 @@ enum Node {
     },
 }
 
-/// Pohon `BeautifulSoup` (`[document]` di indeks 0).
-struct Soup {
-    nodes: Vec<Node>,
+/// `BeautifulSoup` tree (`[document]` at index 0). Questions about open tags (`preserve_whitespace_tags`,
+/// `_popToTag`) and `already_closed_empty_element` are answered from counts per name, not by scanning the stack,
+/// so that the parse stays linear in the number of tags.
+pub(super) struct Soup {
+    pub(super) nodes: Vec<Node>,
     stack: Vec<usize>,
+    /// Number of open tags in `stack` per name (without `[document]`).
+    open: HashMap<String, usize>,
     data: Option<String>,
-    closed_empty: Vec<String>,
+    /// Content of `already_closed_empty_element` per name; only the number matters.
+    closed_empty: HashMap<String, usize>,
+    /// Number of attributes of all tags.
+    attrs: usize,
+}
+
+/// Lower the count of `name`; false if there is none.
+fn take_one(counts: &mut HashMap<String, usize>, name: &str) -> bool {
+    match counts.get_mut(name) {
+        Some(n) if *n > 0 => {
+            *n -= 1;
+            true
+        }
+        _ => false,
+    }
 }
 
 impl Soup {
@@ -90,8 +113,10 @@ impl Soup {
                 parent: None,
             }],
             stack: vec![0],
+            open: HashMap::new(),
             data: None,
-            closed_empty: Vec::new(),
+            closed_empty: HashMap::new(),
+            attrs: 0,
         }
     }
 
@@ -100,6 +125,11 @@ impl Soup {
             Node::Tag { name, .. } => name,
             Node::Str { .. } => "",
         }
+    }
+
+    /// Whether a tag named `name` is still open.
+    fn is_open(&self, name: &str) -> bool {
+        self.open.get(name).is_some_and(|&n| n > 0)
     }
 
     fn current(&self) -> usize {
@@ -120,16 +150,13 @@ impl Soup {
         self.data.get_or_insert_with(String::new).push_str(s);
     }
 
-    /// `BeautifulSoup.endData`: teks yang seluruhnya whitespace ASCII (juga kosong) dipadatkan menjadi `"\n"`
-    /// atau `" "`, kecuali di dalam `pre`/`textarea`.
+    /// `BeautifulSoup.endData`: text that is entirely ASCII whitespace (also empty) is condensed to `"\n"`
+    /// or `" "`, except inside `pre`/`textarea`.
     fn end_data(&mut self, kind: Kind) {
         let Some(mut text) = self.data.take() else {
             return;
         };
-        let preserve = self
-            .stack
-            .iter()
-            .any(|&t| matches!(self.name(t), "pre" | "textarea"));
+        let preserve = self.is_open("pre") || self.is_open("textarea");
         if !preserve
             && text
                 .chars()
@@ -151,46 +178,45 @@ impl Soup {
             parent: Some(parent),
         });
         self.stack.push(idx);
+        *self.open.entry(name.to_owned()).or_default() += 1;
         idx
     }
 
-    /// `BeautifulSoup.handle_endtag` -> `_popToTag`: tutup sampai tag terbuka terdekat bernama sama; tanpa tag
-    /// terbuka bernama itu tidak ada yang ditutup.
+    /// `BeautifulSoup.handle_endtag` -> `_popToTag`: closes up to the nearest open tag with the same name; without an
+    /// open tag of that name nothing is closed.
     fn soup_endtag(&mut self, name: &str) {
         self.end_data(Kind::Text);
-        if !self.stack.iter().skip(1).any(|&t| self.name(t) == name) {
+        if !self.is_open(name) {
             return;
         }
         while self.stack.len() > 1 {
             let top = self.stack.pop().unwrap_or(0);
-            if self.name(top) == name {
-                break;
+            if let Node::Tag { name: closed, .. } = &self.nodes[top] {
+                take_one(&mut self.open, closed);
+                if closed == name {
+                    break;
+                }
             }
         }
     }
 
-    /// `BeautifulSoupHTMLParser.handle_starttag`: atribut tanpa nilai menjadi `""`, atribut ganda nilai
-    /// terakhir di posisi pertama; void element langsung ditutup dan dicatat.
+    /// `BeautifulSoupHTMLParser.handle_starttag`: an attribute without a value becomes `""`, a duplicate attribute has
+    /// the last value at the first position; a void element is closed at once and recorded.
     fn handle_starttag(&mut self, tag: &str, attrs: Vec<(String, Option<String>)>, empty: bool) {
-        let mut dict: Vec<(String, String)> = Vec::new();
+        let mut dict: IndexMap<String, String> = IndexMap::with_capacity(attrs.len());
         for (k, v) in attrs {
-            let v = v.unwrap_or_default();
-            match dict.iter_mut().find(|(n, _)| *n == k) {
-                Some(slot) => slot.1 = v,
-                None => dict.push((k, v)),
-            }
+            dict.insert(k, v.unwrap_or_default());
         }
-        self.soup_starttag(tag, dict);
+        self.attrs += dict.len();
+        self.soup_starttag(tag, dict.into_iter().collect());
         if empty && VOID.contains(&tag) {
             self.handle_endtag(tag, false);
-            self.closed_empty.push(tag.to_owned());
+            *self.closed_empty.entry(tag.to_owned()).or_default() += 1;
         }
     }
 
     fn handle_endtag(&mut self, tag: &str, check_already_closed: bool) {
-        if check_already_closed && let Some(p) = self.closed_empty.iter().position(|t| t == tag) {
-            self.closed_empty.remove(p);
-        } else {
+        if !(check_already_closed && take_one(&mut self.closed_empty, tag)) {
             self.soup_endtag(tag);
         }
     }
@@ -201,7 +227,7 @@ impl Soup {
         self.end_data(kind);
     }
 
-    /// `handle_charref`: < 256 lewat windows-1252 (byte tak terdefinisi jatuh ke `chr`), lalu `chr`, lalu
+    /// `handle_charref`: < 256 through windows-1252 (undefined bytes fall back to `chr`), then `chr`, then
     /// U+FFFD.
     fn handle_charref(&mut self, name: &str) {
         let num = if let Some(h) = name.strip_prefix(['x', 'X']) {
@@ -230,7 +256,7 @@ impl Soup {
     }
 }
 
-/// `bytearray([n]).decode("windows-1252")` (None untuk 0x81, 0x8D, 0x8F, 0x90, 0x9D).
+/// `bytearray([n]).decode("windows-1252")` (None for 0x81, 0x8D, 0x8F, 0x90, 0x9D).
 fn cp1252(n: u32) -> Option<char> {
     const HIGH: [u32; 32] = [
         0x20AC, 0, 0x201A, 0x0192, 0x201E, 0x2026, 0x2020, 0x2021, 0x02C6, 0x2030, 0x0160, 0x2039,
@@ -250,7 +276,7 @@ fn is_tag_space(c: char) -> bool {
     matches!(c, '\t' | '\n' | '\r' | '\x0c' | ' ')
 }
 
-/// Cocokkan `[\t\n\r\f ]*` mulai `i`, kembalikan posisi sesudahnya.
+/// Match `[\t\n\r\f ]*` starting at `i`, return the position after it.
 fn skip_space(b: &[char], mut i: usize) -> usize {
     while i < b.len() && is_tag_space(b[i]) {
         i += 1;
@@ -258,7 +284,7 @@ fn skip_space(b: &[char], mut i: usize) -> usize {
     i
 }
 
-/// Nilai atribut sesudah `=`: `'[^']*'`, `"[^"]*"`, atau `(?!['"])[^>\t\n\r\f ]*`. None bila tidak cocok.
+/// Attribute value after `=`: `'[^']*'`, `"[^"]*"`, or `(?!['"])[^>\t\n\r\f ]*`. None if it does not match.
 fn attr_value(b: &[char], i: usize) -> Option<usize> {
     match b.get(i) {
         Some(&q @ ('\'' | '"')) => b[i + 1..]
@@ -275,10 +301,10 @@ fn attr_value(b: &[char], i: usize) -> Option<usize> {
     }
 }
 
-/// Satu atribut hasil [`attr_at`]: `(akhir nama, rentang nilai mentah, akhir sebelum spasi pengikut)`.
+/// One attribute from [`attr_at`]: `(end of name, range of raw value, end before trailing whitespace)`.
 type Attr = (usize, Option<(usize, usize)>, usize);
 
-/// Satu atribut `attrfind_tolerant`/`locatetagend` mulai `i` (lookbehind dicek pemanggil).
+/// One attribute of `attrfind_tolerant`/`locatetagend` starting at `i` (the caller checks the lookbehind).
 fn attr_at(b: &[char], i: usize) -> Option<Attr> {
     let c = *b.get(i)?;
     if is_tag_space(c) || c == '/' || c == '>' {
@@ -307,7 +333,7 @@ fn lookbehind_ok(b: &[char], i: usize) -> bool {
         )
 }
 
-/// `locatetagend.match(rawdata, i)`: posisi akhir pola (sesudah `>` bila ada).
+/// `locatetagend.match(rawdata, i)`: end position of the pattern (after `>` if there is one).
 fn locate_tag_end(b: &[char], i: usize) -> usize {
     let mut j = i + 1;
     while j < b.len() && !is_tag_space(b[j]) && !matches!(b[j], '/' | '>') {
@@ -327,7 +353,7 @@ fn locate_tag_end(b: &[char], i: usize) -> usize {
     if b.get(j) == Some(&'>') { j + 1 } else { j }
 }
 
-/// `tagfind_tolerant`: `(nama, akhir)`; pengikut `(?:[\t\n\r\f ]|/(?!>))*`.
+/// `tagfind_tolerant`: `(name, end)`; the trailing part is `(?:[\t\n\r\f ]|/(?!>))*`.
 fn tag_find(b: &[char], i: usize) -> (String, usize) {
     let mut j = i + 1;
     while j < b.len() && !is_tag_space(b[j]) && !matches!(b[j], '/' | '>') {
@@ -344,8 +370,9 @@ fn skip_follow(b: &[char], mut j: usize) -> usize {
     j
 }
 
-/// `_unescape_attrvalue`: `attr_charref` `&(#[0-9]+|#[xX][0-9a-fA-F]+|[a-zA-Z][a-zA-Z0-9]*)[;=]?`; numerik
-/// selalu `unescape`, bernama hanya bila tidak diakhiri `=` dan namanya (dengan `;` bila ada) ada di `html5`.
+/// `_unescape_attrvalue`: `attr_charref` `&(#[0-9]+|#[xX][0-9a-fA-F]+|[a-zA-Z][a-zA-Z0-9]*)[;=]?`; numeric ones are
+/// always unescaped (`unescape`), named ones only if they do not end in `=` and the name (with `;` if present) is in
+/// `html5`.
 fn unescape_attr(s: &str) -> String {
     let b: Vec<char> = s.chars().collect();
     let mut out = String::new();
@@ -403,15 +430,20 @@ fn unescape_attr(s: &str) -> String {
     out
 }
 
-/// Hasil `extract_script_and_style_tags`.
+/// Result of `extract_script_and_style_tags`.
 pub struct Extracted {
     pub html: String,
     pub scripts: Vec<Option<String>>,
     pub styles: Vec<Option<String>>,
 }
 
-/// `HTMLParser.goahead` (sekali jalan dengan `end=True`, setara `feed` lalu `close` BeautifulSoup).
+/// `HTMLParser.goahead` (a single run with `end=True`, the same as BeautifulSoup's `feed` and then `close`).
 fn parse(raw: &str) -> Soup {
+    parse_within(raw, usize::MAX).unwrap_or_else(|_| Soup::new())
+}
+
+/// [`parse`] with a limit on the number of nodes and attributes.
+pub(super) fn parse_within(raw: &str, max: usize) -> Result<Soup, SanitizeError> {
     let b: Vec<char> = raw.chars().collect();
     let n = b.len();
     let mut soup = Soup::new();
@@ -422,6 +454,9 @@ fn parse(raw: &str) -> Soup {
         p.chars().enumerate().all(|(k, c)| b.get(i + k) == Some(&c))
     };
     while i < n {
+        if soup.nodes.len() + soup.attrs > max {
+            return Err(SanitizeError::TooComplex);
+        }
         let j = match &cdata {
             None => (i..n).find(|&k| matches!(b[k], '<' | '&')).unwrap_or(n),
             Some((elem, escapable)) => {
@@ -471,7 +506,7 @@ fn parse(raw: &str) -> Soup {
             i = match k {
                 Some(k) => k,
                 None => {
-                    // Konstruksi tidak lengkap di akhir masukan (`goahead(end=1)`).
+                    // Incomplete construct at the end of the input (`goahead(end=1)`).
                     if starts(i, "</") && i + 2 == n {
                         soup.handle_data("</");
                     } else if starts(i, "</")
@@ -487,6 +522,8 @@ fn parse(raw: &str) -> Soup {
                             }
                         }
                         soup.handle_comment(&s(i + 4, j), Kind::Comment);
+                    } else if starts(i, "<![CDATA[") {
+                        soup.handle_comment(&s(i + 9, n), Kind::CData);
                     } else if s(i, i + 9).eq_ignore_ascii_case("<!doctype") {
                         let d = s(i + 2, n);
                         soup.handle_comment(d.get(8..).unwrap_or(""), Kind::Doctype);
@@ -520,7 +557,7 @@ fn parse(raw: &str) -> Soup {
                 soup.handle_charref(&s(i + 2, j));
                 i = if b[j] == ';' { j + 1 } else { j };
             } else if j > start && j >= n {
-                // `incomplete_charref` di akhir masukan.
+                // `incomplete_charref` at the end of the input.
                 soup.handle_charref(&s(i + 2, n));
                 i = n;
             } else if i + 3 < n {
@@ -541,7 +578,7 @@ fn parse(raw: &str) -> Soup {
                     soup.handle_entityref(&s(i + 1, j));
                     i = if b[j] == ';' { j + 1 } else { j };
                 } else {
-                    // `incomplete` di akhir masukan: sisa teks sebagai nama entitas.
+                    // `incomplete` at the end of the input: the rest of the text as an entity name.
                     soup.handle_entityref(&s(i + 1, n));
                     i = n;
                 }
@@ -557,7 +594,7 @@ fn parse(raw: &str) -> Soup {
         soup.handle_data(&s(i, n));
     }
     soup.end_data(Kind::Text);
-    soup
+    Ok(soup)
 }
 
 fn parse_starttag(
@@ -647,7 +684,7 @@ fn parse_endtag(
 }
 
 fn parse_comment(b: &[char], i: usize, soup: &mut Soup) -> Option<usize> {
-    // `commentabruptclose` `-?>` tepat sesudah `<!--`.
+    // `commentabruptclose` `-?>` right after `<!--`.
     let k = i + 4;
     if b.get(k) == Some(&'>') {
         soup.handle_comment("", Kind::Comment);
@@ -675,9 +712,15 @@ fn parse_comment(b: &[char], i: usize, soup: &mut Soup) -> Option<usize> {
     None
 }
 
-/// `parse_html_declaration`: `<!doctype ...>` -> Doctype (`decl[len("DOCTYPE "):]`), selain itu komentar palsu.
+/// `parse_html_declaration`: `<![CDATA[...]]>` -> CData, `<!doctype ...>` -> Doctype (`decl[len("DOCTYPE "):]`),
+/// otherwise a bogus comment.
 fn parse_declaration(b: &[char], i: usize, soup: &mut Soup) -> Option<usize> {
     let head: String = b[i..(i + 9).min(b.len())].iter().collect();
+    if head == "<![CDATA[" {
+        let end = b[i + 9..].windows(3).position(|w| w == [']', ']', '>'])? + i + 9;
+        soup.handle_comment(&b[i + 9..end].iter().collect::<String>(), Kind::CData);
+        return Some(end + 3);
+    }
     if head.eq_ignore_ascii_case("<!doctype") {
         let gt = b[i + 9..].iter().position(|&c| c == '>')? + i + 9;
         let decl: String = b[i + 2..gt].iter().collect();
@@ -696,14 +739,14 @@ fn minimal(s: &str) -> String {
         .replace('>', "&gt;")
 }
 
-/// Langkah `Tag._event_stream` bs4 (`bs4/element.py`): `Enter` menulis tag pembuka atau string, `Exit` menulis
-/// tag penutup. Dipakai [`decode`] supaya kedalaman sarang tidak dibatasi tumpukan thread (review G3 C-1).
+/// Step of bs4's `Tag._event_stream` (`bs4/element.py`): `Enter` writes a start tag or string, `Exit` writes an
+/// end tag. Used by [`decode`] so that the thread's stack does not limit the nesting depth (review G3 C-1).
 enum Event {
     Enter(usize),
     Exit(usize),
 }
 
-/// Tag pembuka `<name a="..">` (atribut terurut, nilai `minimal`, kutip seperti `bs4` `quoted_attribute_value`).
+/// Start tag `<name a="..">` (attributes in order, `minimal` values, quotes as in `bs4` `quoted_attribute_value`).
 fn open_tag(out: &mut String, name: &str, attrs: &[(String, String)]) {
     out.push('<');
     out.push_str(name);
@@ -737,20 +780,20 @@ fn open_tag(out: &mut String, name: &str, attrs: &[(String, String)]) {
     }
 }
 
-/// `str.isspace` Python (kelas `\s` regex `str`): whitespace Unicode ditambah `\x1c`..`\x1f`, yang bukan
-/// `White_Space` Unicode tetapi dipakai `nonwhitespace_re` (`\S+`) bs4.
+/// Python's `str.isspace` (class `\s` of a `str` regex): Unicode whitespace plus `\x1c`..`\x1f`, which are not
+/// Unicode `White_Space` but are used by bs4's `nonwhitespace_re` (`\S+`).
 fn py_space(c: char) -> bool {
     c.is_whitespace() || ('\u{1c}'..='\u{1f}').contains(&c)
 }
 
-/// Nilai atribut multi-nilai: `bs4.builder.HTMLTreeBuilder._replace_cdata_list_attribute_values` memecah dengan
+/// Value of a multi-valued attribute: `bs4.builder.HTMLTreeBuilder._replace_cdata_list_attribute_values` splits it with
 /// `nonwhitespace_re.findall` (`\S+`).
-fn list_values(v: &str) -> Vec<&str> {
+pub(super) fn list_values(v: &str) -> Vec<&str> {
     v.split(py_space).filter(|p| !p.is_empty()).collect()
 }
 
-/// `str(soup)` (`Tag.decode`, formatter `minimal`) secara iteratif dengan tumpukan eksplisit, seperti
-/// `_event_stream` bs4 4.13.5 yang tidak bergantung pada kedalaman tumpukan Python.
+/// `str(soup)` (`Tag.decode`, formatter `minimal`), iterative with an explicit stack, like
+/// `_event_stream` of bs4 4.13.5, which does not depend on the depth of the Python stack.
 fn decode(soup: &Soup, idx: usize, out: &mut String) {
     let mut stack = vec![Event::Enter(idx)];
     while let Some(ev) = stack.pop() {
@@ -771,6 +814,11 @@ fn decode(soup: &Soup, idx: usize, out: &mut String) {
                     } else {
                         out.push_str(&minimal(text));
                     }
+                }
+                Kind::CData => {
+                    out.push_str("<![CDATA[");
+                    out.push_str(text);
+                    out.push_str("]]>");
                 }
                 Kind::Comment => {
                     out.push_str("<!--");
@@ -809,8 +857,8 @@ fn decode(soup: &Soup, idx: usize, out: &mut String) {
     }
 }
 
-/// Tag bernama `name` di pohon (urutan dokumen, `find_all`), yang masih tertaut ke akar. Penelusuran preorder
-/// dengan tumpukan eksplisit seperti `Tag.descendants` bs4 (review G3 C-1); `idx` sendiri tidak ikut dicocokkan.
+/// Tags named `name` in the tree (document order, `find_all`) that are still linked to the root. A preorder walk
+/// with an explicit stack like bs4's `Tag.descendants` (review G3 C-1); `idx` itself is not matched.
 fn find_all(soup: &Soup, idx: usize, name: &str, out: &mut Vec<usize>) {
     let mut stack: Vec<usize> = match &soup.nodes[idx] {
         Node::Tag { children, .. } => children.iter().rev().copied().collect(),
@@ -829,8 +877,8 @@ fn find_all(soup: &Soup, idx: usize, name: &str, out: &mut Vec<usize>) {
     }
 }
 
-/// `Tag.string`: satu anak string -> teksnya; satu anak tag -> turun ke anak itu; selain itu None (loop, tanpa
-/// rekursi; review G3 C-1).
+/// `Tag.string`: a single string child -> its text; a single tag child -> go down to that child; otherwise None (a
+/// loop, no recursion; review G3 C-1).
 fn tag_string(soup: &Soup, mut idx: usize) -> Option<String> {
     loop {
         let Node::Tag { children, .. } = &soup.nodes[idx] else {
@@ -846,23 +894,66 @@ fn tag_string(soup: &Soup, mut idx: usize) -> Option<String> {
     }
 }
 
-fn extract(soup: &mut Soup, idx: usize) {
-    let parent = match &soup.nodes[idx] {
-        Node::Tag { parent, .. } => *parent,
-        Node::Str { .. } => None,
-    };
-    if let Some(p) = parent
-        && let Node::Tag { children, .. } = &mut soup.nodes[p]
-    {
-        children.retain(|&c| c != idx);
+/// `tag.extract()` for all of `found`: every parent is filtered once.
+fn extract(soup: &mut Soup, found: &[usize]) {
+    let gone: HashSet<usize> = found.iter().copied().collect();
+    let parents: HashSet<usize> = found
+        .iter()
+        .filter_map(|&idx| match &soup.nodes[idx] {
+            Node::Tag { parent, .. } => *parent,
+            Node::Str { .. } => None,
+        })
+        .collect();
+    for p in parents {
+        if let Node::Tag { children, .. } = &mut soup.nodes[p] {
+            children.retain(|c| !gone.contains(c));
+        }
     }
 }
 
-/// `soup.find_all(class_=class)` atas `BeautifulSoup(html, "html.parser")`: atribut (nilai terakhir untuk atribut
-/// ganda) tiap tag yang daftar `class`-nya memuat `class`, urutan dokumen. Dipakai
-/// `desk/notifications.py:extract_mentions` (`class_="mention"`).
-pub fn find_all_class(html: &str, class: &str) -> Vec<Vec<(String, String)>> {
-    let soup = parse(html);
+/// `soup.find_all(class_=class)` over `BeautifulSoup(html, "html.parser")`: the attributes (last value for a duplicate
+/// attribute) of every tag whose `class` list contains `class`, in document order. Used by
+/// `desk/notifications.py:extract_mentions` (`class_="mention"`). Over [`HTML_NODES`] it is rejected, and large texts
+/// take turns, as in [`crate::html::sanitize_html`] (DEV-82).
+pub fn find_all_class(
+    html: &str,
+    class: &str,
+) -> Result<Vec<Vec<(String, String)>>, SanitizeError> {
+    read_within_limits(html, |soup| attrs_of_class(soup, class))
+}
+
+/// Content (`.string`) of every `<style>`, in document order. Limits and turns are the same as for [`find_all_class`].
+pub fn style_texts(html: &str) -> Result<Vec<String>, SanitizeError> {
+    read_within_limits(html, |soup| {
+        let mut found = Vec::new();
+        find_all(soup, 0, "style", &mut found);
+        found.iter().filter_map(|&t| tag_string(soup, t)).collect()
+    })
+}
+
+/// `str(BeautifulSoup(html, "html.parser"))`: unclosed tags become balanced. The limits are the same as for
+/// [`find_all_class`].
+pub fn balanced(html: &str) -> Result<String, SanitizeError> {
+    read_within_limits(html, |soup| {
+        let mut out = String::new();
+        decode(soup, 0, &mut out);
+        out
+    })
+}
+
+fn read_within_limits<T: Send>(
+    html: &str,
+    read: impl FnOnce(&Soup) -> T + Send,
+) -> Result<T, SanitizeError> {
+    // The parser copies its text into a `Vec<char>`.
+    let weight = guard::count_nodes(html) + html.len() * size_of::<char>() / guard::NODE_BYTES;
+    guard::in_turn(weight, || {
+        parse_within(html, HTML_NODES).map(|soup| read(&soup))
+    })?
+}
+
+/// Attributes of every tag whose `class` list contains `class`, in document order.
+fn attrs_of_class(soup: &Soup, class: &str) -> Vec<Vec<(String, String)>> {
     let mut out = Vec::new();
     let mut stack: Vec<usize> = match &soup.nodes[0] {
         Node::Tag { children, .. } => children.iter().rev().copied().collect(),
@@ -889,17 +980,15 @@ pub fn find_all_class(html: &str, class: &str) -> Vec<Vec<(String, String)>> {
     out
 }
 
-/// `web_page.py:extract_script_and_style_tags(html)`: parse `html.parser`, cabut semua `<script>` lalu
-/// `<style>` (isi `.string`), lalu `str(soup)`.
+/// `web_page.py:extract_script_and_style_tags(html)`: parse with `html.parser`, extract all `<script>` and then
+/// `<style>` tags (content `.string`), then `str(soup)`.
 pub fn extract_script_and_style_tags(html: &str) -> Extracted {
     let mut soup = parse(html);
     let mut take = |name: &str| -> Vec<Option<String>> {
         let mut found = Vec::new();
         find_all(&soup, 0, name, &mut found);
         let texts = found.iter().map(|&t| tag_string(&soup, t)).collect();
-        for t in found {
-            extract(&mut soup, t);
-        }
+        extract(&mut soup, &found);
         texts
     };
     let scripts = take("script");
@@ -922,10 +1011,54 @@ mod tests {
         (e.html, e.scripts, e.styles)
     }
 
-    /// `extract_script_and_style_tags` = BeautifulSoup 4.13.5 `html.parser` (Python 3.14.8) di container oracle
-    /// (`bs4.BeautifulSoup(html, "html.parser")`, cabut `script`/`style`, `str(soup)`): whitespace, urutan atribut,
-    /// atribut multi-nilai, void element dan `<br/>` yang membuka, entitas teks dan atribut, nesting, komentar,
-    /// `pre`/`textarea`, atribut ganda, script/style.
+    #[test]
+    fn tag_diseimbangkan() {
+        let logo = r#"<div class="logo">{}<p>&copy; &amp; <br>x"#;
+        let want = r#"<div class="logo">{}<p>© &amp; <br/>x</p></div>"#;
+        assert_eq!(balanced(logo).unwrap(), want);
+        assert_eq!(balanced("").unwrap(), "");
+    }
+
+    #[test]
+    fn style_content() {
+        let html = "<style>a{}</style><p><style media=print>b > c{}</style></p><style></style>\
+                    <script>'<style>d{}</style>'</script>";
+        assert_eq!(style_texts(html).unwrap(), ["a{}", "b > c{}"]);
+        let many = format!("<style>a{{}}</style>{}", "<br>".repeat(HTML_NODES));
+        assert_eq!(style_texts(&many), Err(SanitizeError::TooComplex));
+    }
+
+    /// The parse cost is linear in the number of tags, attributes, and extracted tags.
+    #[test]
+    fn linear_cost() {
+        const N: usize = 200_000;
+        let started = std::time::Instant::now();
+        let e = extract_script_and_style_tags(&"<b>x ".repeat(N));
+        assert_eq!(e.html.matches("</b>").count(), N);
+        let e = extract_script_and_style_tags(&format!("{}{}", "<b>".repeat(N), "</i> ".repeat(N)));
+        assert_eq!(e.html.matches("</b>").count(), N);
+        let e = extract_script_and_style_tags(&"<br></br>".repeat(N));
+        assert_eq!(e.html.matches("<br/>").count(), N);
+        // A void element that has not met its end tag is not scanned again by other end tags.
+        let e =
+            extract_script_and_style_tags(&format!("{}{}", "<br>".repeat(N), "</em>".repeat(N)));
+        assert_eq!(e.html.matches("<br/>").count(), N);
+        let attrs: String = (0..N).map(|i| format!(" a{i:06}=\"\"")).collect();
+        let html = format!("<p{attrs}></p>");
+        assert_eq!(extract_script_and_style_tags(&html).html, html);
+        let e = extract_script_and_style_tags(&"<script>1</script>".repeat(N));
+        assert_eq!((e.html.as_str(), e.scripts.len()), ("", N));
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(20),
+            "{:?}",
+            started.elapsed()
+        );
+    }
+
+    /// `extract_script_and_style_tags` = BeautifulSoup 4.13.5 `html.parser` (Python 3.14.8) in the oracle container
+    /// (`bs4.BeautifulSoup(html, "html.parser")`, extract `script`/`style`, `str(soup)`): whitespace, attribute order,
+    /// multi-valued attributes, void elements and a `<br/>` that opens, entities in text and attributes, nesting,
+    /// comments, `pre`/`textarea`, duplicate attributes, script/style.
     #[test]
     fn soup_golden_oracle() {
         type Case = (
@@ -1071,6 +1204,18 @@ mod tests {
                 vec![],
             ),
             (
+                "a <![CDATA[ b>c ]]> d<br><![CDATA[e]]><![CDATA[f]]>g",
+                "a <![CDATA[ b>c ]]> d<br/><![CDATA[e]]><![CDATA[f]]>g",
+                vec![],
+                vec![],
+            ),
+            (
+                "<p>a]]>b</p><![cdata[c]]><![CDATA[<b>y</b>",
+                "<p>a]]&gt;b</p><!--[cdata[c]]--><![CDATA[<b>y</b>]]>",
+                vec![],
+                vec![],
+            ),
+            (
                 "<span class=\"x\u{1c}mention\u{a0}y \">a</span>",
                 "<span class=\"x mention y\">a</span>",
                 vec![],
@@ -1085,11 +1230,11 @@ mod tests {
         }
     }
 
-    /// Review G3 C-1: `extract_script_and_style_tags` atas sarang 200.000 tingkat di thread bertumpukan 256 KiB
-    /// (bs4 4.13.5 iteratif: `_event_stream`/`descendants`). Bentuk keluaran = bs4 di container oracle
-    /// (`'<footer>' + '<div>'*n + 'a' + '</div>'*n + '</footer>'`, scripts `['x']`; `bs4deep.py` reviewer).
+    /// Review G3 C-1: `extract_script_and_style_tags` over 200,000 levels of nesting on a thread with a 256 KiB stack
+    /// (bs4 4.13.5 is iterative: `_event_stream`/`descendants`). The shape of the output = bs4 in the oracle container
+    /// (`'<footer>' + '<div>'*n + 'a' + '</div>'*n + '</footer>'`, scripts `['x']`; the reviewer's `bs4deep.py`).
     #[test]
-    fn soup_bersarang_dalam_tanpa_rekursi() {
+    fn deeply_nested_soup_without_recursion() {
         const N: usize = 200_000;
         let run = std::thread::Builder::new()
             .stack_size(256 * 1024)
@@ -1108,7 +1253,7 @@ mod tests {
         assert_eq!(run.0, want);
         assert_eq!(run.1, vec![Some("x".to_string())]);
         assert!(run.2.is_empty());
-        // `<style>` di dasar sarang 200.000 `<b>`: `find_all` menemukannya tanpa rekursi.
+        // `<style>` at the bottom of 200,000 nested `<b>`: `find_all` finds it without recursion.
         let chain = std::thread::Builder::new()
             .stack_size(256 * 1024)
             .spawn(|| {
@@ -1121,14 +1266,16 @@ mod tests {
         assert_eq!(chain.2, vec![Some("<i><i><i>s".to_string())]);
     }
 
-    /// `find_all(class_="mention")` = bs4 4.13.5 di container oracle: token `class` dipecah `\S+` (termasuk
-    /// `\x1c` dan NBSP), peka huruf besar, atribut ganda nilai terakhir, urutan dokumen termasuk tag bersarang.
+    /// `find_all(class_="mention")` = bs4 4.13.5 in the oracle container: `class` tokens are split by `\S+` (including
+    /// `\x1c` and NBSP), case-sensitive, duplicate attribute takes the last value, document order including nested
+    /// tags.
     #[test]
     fn find_all_class_oracle() {
         let html = "<span class=\"x\u{1c}mention\">a</span><span class=\"mention\u{a0}y\" data-id=\"b\">b</span>\
                     <p class=\" Mention \">c</p><i class=\"mention\" data-is-group=\"true\" data-id=\"g\"></i>\
                     <b class=\"mention\" data-id=\"1\" data-id=\"2\"><u class=\"mention\" data-id=\"in\"></u></b>";
         let got: Vec<Option<String>> = find_all_class(html, "mention")
+            .unwrap()
             .iter()
             .map(|a| {
                 a.iter()
@@ -1139,7 +1286,22 @@ mod tests {
         let want =
             [None, Some("b"), Some("g"), Some("2"), Some("in")].map(|v| v.map(str::to_owned));
         assert_eq!(got, want);
-        assert!(find_all_class("<p>tanpa</p><div class=\"\">x</div>", "mention").is_empty());
-        assert_eq!(find_all_class("<a class=\"a  b\">", "a b").len(), 1);
+        assert!(
+            find_all_class("<p>tanpa</p><div class=\"\">x</div>", "mention")
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(
+            find_all_class("<a class=\"a  b\">", "a b").unwrap().len(),
+            1
+        );
+        // Limits on the number of tags, text, and attributes.
+        let html = |n: usize| format!("<b a>{}", "<i b=c>x".repeat(n));
+        assert_eq!(
+            find_all_class(&html(HTML_NODES / 3 - 1), "x"),
+            Ok(Vec::new())
+        );
+        let over = find_all_class(&html(HTML_NODES / 3 + 1), "x");
+        assert_eq!(over, Err(SanitizeError::TooComplex));
     }
 }

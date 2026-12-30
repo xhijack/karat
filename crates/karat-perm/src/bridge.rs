@@ -1,6 +1,6 @@
-//! Implementasi `karat_http::PermBridge` (M2-D7): layanan permission untuk crate di bawah `karat-perm`
-//! (`karat-http` `handle_does_not_exist_error`, kanban dan `masked_fields` form meta `karat-meta`). Didaftarkan `karat-cli` dengan
-//! `reg.perm_bridge(Arc::new(karat_perm::Bridge))`.
+//! Implementation of `karat_http::PermBridge` (M2-D7): permission services for the crates below `karat-perm`
+//! (`karat-http` `handle_does_not_exist_error`, kanban and `masked_fields` of `karat-meta` form meta). `karat-cli`
+//! registers it with `reg.perm_bridge(Arc::new(karat_perm::Bridge))`.
 
 use crate::errors;
 use crate::query::PermEnv;
@@ -9,7 +9,7 @@ use karat_db::query::{DatabaseQuery, ExecuteArgs};
 use karat_http::PermBridge;
 use serde_json::Value as Json;
 
-/// `karat_http::PermBridge` di atas `karat-perm`.
+/// `karat_http::PermBridge` on top of `karat-perm`.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Bridge;
 
@@ -49,8 +49,8 @@ impl PermBridge for Bridge {
     }
 }
 
-/// `frappe.get_list(doctype, fields=fields, filters=filters)` ber-permission sebagai session user. `PermissionError`
-/// ditelan (`Ok(None)`); pesan `frappe.throw`-nya tetap di `message_log` seperti upstream
+/// `frappe.get_list(doctype, fields=fields, filters=filters)` with the permissions of the session user.
+/// `PermissionError` is swallowed (`Ok(None)`); its `frappe.throw` message stays in `message_log` as upstream
 /// (`desk/form/meta.py:load_kanban_column_fields`).
 pub async fn list_values(
     ctx: &mut Ctx,

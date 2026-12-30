@@ -1,9 +1,10 @@
-# `core/doctype/error_log/error_log.py:clear_error_logs` (M5 S9, M5-D16 a, FR-JOB-2; menu "Clear Error Logs" daftar
-# Error Log, `error_log_list.js`): `frappe.only_for("System Manager")` lalu `frappe.db.truncate("Error Log")` =
-# `database.py:sql_ddl` (commit dulu, lalu `TRUNCATE` tanpa commit sesudahnya; DDL commit implisit di MariaDB). Lewat
-# GET pun tabel tetap kosong (TRUNCATE tidak bisa di-rollback, padahal request GET di-rollback di akhir). Administrator
-# lolos `only_for` tanpa cek role; user_sysmgr lewat role. `isolation: reset` karena mengosongkan seluruh tabel. Langkah
-# "Workspace Missing" (S-DESK-05 a) menulis Error Log tanpa nama `e2e-`, jadi ikut di skenario `reset` ini.
+# `core/doctype/error_log/error_log.py:clear_error_logs` (M5 S9, M5-D16 a, FR-JOB-2; menu "Clear Error Logs" of the
+# Error Log list, `error_log_list.js`): `frappe.only_for("System Manager")` then `frappe.db.truncate("Error Log")` =
+# `database.py:sql_ddl` (commit first, then `TRUNCATE` without a commit after it; DDL commits implicitly in MariaDB).
+# Even through GET the table stays empty (TRUNCATE cannot be rolled back, although a GET request is rolled back at the
+# end). Administrator passes `only_for` without a role check; user_sysmgr through the role. `isolation: reset` because
+# it empties the whole table. The "Workspace Missing" step (S-DESK-05 a) writes an Error Log without an `e2e-` name, so
+# it is part of this `reset` scenario.
 name: write/jobs/error_log_clear
 as: Administrator
 milestone: M5
@@ -29,9 +30,9 @@ steps:
     db_check:
       - { table: tabError Log, where: "method like '${t}-%'", columns: [method, seen] }
 
-  - name: get_desktop_page workspace yang tidak ada (log_error "Workspace Missing", hasil {})
+  - name: get_desktop_page workspace does not exist (log_error "Workspace Missing", result {})
     # `desk/desktop.py:get_desktop_page` `except DoesNotExistError: frappe.log_error("Workspace Missing"); return {}`
-    # (S-DESK-05 a, M5 S9); pesan `not found` dari `frappe.throw` tidak dibersihkan.
+    # (S-DESK-05 a, M5 S9); the `not found` message from `frappe.throw` is not cleared.
     request:
       method: POST
       path: /api/method/frappe.desk.desktop.get_desktop_page
@@ -40,7 +41,7 @@ steps:
     db_check:
       - { table: tabError Log, where: "method = 'Workspace Missing'", columns: [method, reference_doctype, reference_name, seen, metadata] }
 
-  - name: user_limited ditolak (tabel tetap)
+  - name: user_limited rejected (the table is unchanged)
     request:
       method: POST
       path: /api/method/frappe.core.doctype.error_log.error_log.clear_error_logs
@@ -50,7 +51,7 @@ steps:
     db_check:
       - { table: tabError Log, where: "method like '${t}-%'", columns: [method] }
 
-  - name: Administrator POST mengosongkan tabel
+  - name: Administrator POST empties the table
     request:
       method: POST
       path: /api/method/frappe.core.doctype.error_log.error_log.clear_error_logs
@@ -66,7 +67,7 @@ steps:
       json: { method: "${t}-c", error: "isi c" }
     expect_same: [status]
 
-  - name: user_sysmgr GET juga mengosongkan (TRUNCATE tidak ikut rollback GET)
+  - name: user_sysmgr GET also empties it (TRUNCATE is not undone by the GET rollback)
     request:
       method: GET
       path: /api/method/frappe.core.doctype.error_log.error_log.clear_error_logs

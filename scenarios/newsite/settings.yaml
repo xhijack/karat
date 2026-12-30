@@ -1,0 +1,28 @@
+# Singles filled by the installation (`installer.py:init_singles`, `after_install`), some through form `getdoc`, and the
+# meta of DocTypes that get a Permission Type column (`impersonate`).
+name: newsite/settings
+as: Administrator
+site: fresh
+milestone: M6
+headers:
+  Accept: application/json
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: System Settings
+    request: { method: GET, path: /api/method/frappe.desk.form.load.getdoc, query: { doctype: System Settings, name: System Settings } }
+    expect_same: [status, body]
+  - name: Navbar Settings
+    request: { method: GET, path: /api/method/frappe.desk.form.load.getdoc, query: { doctype: Navbar Settings, name: Navbar Settings } }
+    expect_same: [status, body]
+  - name: Print Settings
+    request: { method: GET, path: /api/method/frappe.desk.form.load.getdoc, query: { doctype: Print Settings, name: Print Settings } }
+    expect_same: [status, body]
+  - name: Installed Applications
+    request: { method: GET, path: /api/method/frappe.desk.form.load.getdoc, query: { doctype: Installed Applications, name: Installed Applications } }
+    expect_same: [status, body]
+  - name: meta Custom DocPerm
+    request: { method: GET, path: /api/method/frappe.desk.form.load.getdoctype, query: { doctype: Custom DocPerm, with_parent: "1" } }
+    expect_same: [status, body, raw]
+  - name: meta User
+    request: { method: GET, path: /api/method/frappe.desk.form.load.getdoctype, query: { doctype: User, with_parent: "1" } }
+    expect_same: [status, body, raw]

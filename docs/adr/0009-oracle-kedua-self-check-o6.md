@@ -7,6 +7,8 @@
   user (agen gerbang tidak memutuskan).
   **Diputuskan user 19 Desember 2026 (K-M5-60): opsi C, anggaran gerbang M5 55 menit; O6 tidak diambil; O5 tetap
   dikerjakan (G3-fix-h, K-M5-58).**
+  **Diputuskan user 22 Desember 2026 untuk M6 (U2, K-M6-3): self-check pindah ke OE serentak dengan oracle vs Karat
+  (O9), anggaran tetap 55 menit; lihat "Adendum M6".**
 - Konteks keputusan: M5-D4 (anggaran CI 45 menit, dinilai terhadap run terlama dari tiga run penutupan), `docs/m5/ci.md`
   bagian 7.1 (O6) dan 6.1, `docs/m5/handoff-wave2.md` bagian 6 (angka G2).
 
@@ -136,3 +138,28 @@ Tahap baru yang menyalakan oracle kedua di awal `ci.sh full` (atau oracle kedua 
 dengan fungsi jendela dan pemulihan per oracle, `scripts/difftest.sh` yang menjalankan self-check terhadap oracle kedua
 serentak dengan oracle vs Karat, uji negatif bahwa self-check tetap membandingkan dua sisi oracle, dan baris
 `history.tsv` per oracle. Perkiraan kerja: L (satu tahap gelombang 3 atau 4).
+
+## Adendum M6 (22 Desember 2026): O9, self-check di OE (U2, K-M6-3)
+
+O6 di atas menuntut stack oracle kedua lengkap dengan MariaDB sendiri. O9 mengambil manfaat yang sama lebih murah: OE
+(`scripts/oracle-sandbox.sh`, image oracle yang sama, MariaDB bersama, DB dan Redis sendiri) menjalankan self-check,
+sementara oracle hidup dipakai oracle vs Karat. Rinci di `docs/m6/ci.md` 7.1.
+
+- **Topologi.** Langkah latar `self-check` `scripts/ci.sh full` di OE-1 (port 20080-20082, DB `karat_citest_m6oe`,
+  slot `oe` yang dipesan di awal run). DB OE wajib `JUMLAH BEDA` 0 terhadap `fixtures/verify-v<n>.sql` sebelum dan
+  sesudah self-check, dan sesudahnya direset lalu dicocokkan dengan manifest pristine. Skenario, kasus property, dan
+  pembandingnya sama dengan self-check di oracle hidup.
+- **OE yang gagal naik menggagalkan run.** Tidak ada jalan kembali otomatis ke oracle hidup.
+- **Syarat sah.** O9 menjadi bukti gerbang hanya bila di G1 self-check OE dan self-check oracle hidup atas HEAD yang
+  sama memberi himpunan skenario, putusan, dan status per langkah yang identik (`scripts/report/ci-stats.py setara`,
+  selisih 0). Selisih apa pun = O9 belum sah sampai sebabnya ditutup.
+- **Anggaran 55 menit**, dinilai terhadap run terlama. G2 berhenti dan bertanya ke user bila proyeksinya > 50 menit
+  (M6-D4).
+- **Cadangan (b').** Bila O9 tidak sah atau proyeksinya melewati anggaran: anggaran 90 menit dengan self-check di oracle
+  hidup, `KARAT_CI_SELF_ON_LIVE=1 scripts/ci.sh full` (tercatat `self-check:sumber`). Hanya berlaku sesudah G1 atau G2
+  memutuskannya dan mencatatnya di `docs/m6/decisions.md`.
+- **Tidak berubah.** Opsi yang melonggarkan perbandingan tetap ditolak: self-check tidak dipindah ke `nightly`, jumlah
+  skenario dan kasus property tidak dikurangi.
+
+Proyeksi saat adendum ditulis (`ci-stats.py proyeksi`, tiga run penutupan M5): 33-37 menit untuk suite M5, 43-50 menit
+dengan skenario M6 menurut `docs/m6/ci.md` 5.2. Self-check di oracle hidup dengan suite yang sama: 48-49 dan 63-66 menit.

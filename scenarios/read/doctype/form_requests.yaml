@@ -1,0 +1,126 @@
+# Requests sent by the form scripts of DocType, Module Def, and Document Naming Rule other than those already in
+# `desk/doctype_form_open` and `module_def_installed_apps`: `core/doctype/doctype/doctype.js` (role query),
+# `public/js/frappe/doctype/index.js` (`get_row_size_utilization`),
+# `core/doctype/document_naming_rule/document_naming_rule.js` (`with_doctype`), the Connections dashboard
+# (`public/js/frappe/form/dashboard.js:set_open_count`), and the Link fields in the three forms
+# (`public/js/frappe/form/controls/link.js`: GET).
+name: read/doctype/form_requests
+as: Administrator
+milestone: M6
+headers:
+  Accept: "application/json"
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+  Origin: "${origin}"
+steps:
+  - name: Connections DocType
+    request:
+      method: GET
+      path: "/api/method/frappe.desk.notifications.get_open_count"
+      query:
+        doctype: DocType
+        name: KT Customized
+        items: '["Report","Workflow","Notification","Custom Field","Client Script","Server Script","Webhook","Print Format","Web Form","Calendar View","Kanban Board","Onboarding Step","Auto Repeat","Assignment Rule"]'
+    expect_same: [status, headers.content-type, body]
+
+  - name: Connections Module Def
+    request:
+      method: GET
+      path: "/api/method/frappe.desk.notifications.get_open_count"
+      query:
+        doctype: Module Def
+        name: Karat Fixtures V5
+        items: '["DocType","Client Script","Server Script","Web Page","Web Template","Website Theme","Web Form","Workspace","Custom Field","Property Setter","Print Format","Notification","Sidebar"]'
+    expect_same: [status, headers.content-type, body]
+
+  - name: getdoctype Module Def
+    request:
+      method: GET
+      path: "/api/method/frappe.desk.form.load.getdoctype"
+      query: { doctype: Module Def, with_parent: "1" }
+    expect_same: [status, headers.content-type, body]
+
+  - name: getdoc Module Def
+    request:
+      method: GET
+      path: "/api/method/frappe.desk.form.load.getdoc"
+      query: { doctype: Module Def, name: Karat Fixtures V5 }
+    expect_same: [status, headers.content-type, body]
+
+  - name: getdoctype Document Naming Rule
+    request:
+      method: GET
+      path: "/api/method/frappe.desk.form.load.getdoctype"
+      query: { doctype: Document Naming Rule, with_parent: "1" }
+    expect_same: [status, headers.content-type, body]
+
+  - name: getdoc Document Naming Rule
+    request:
+      method: GET
+      path: "/api/method/frappe.desk.form.load.getdoc"
+      query: { doctype: Document Naming Rule, name: kt-rule-naming }
+    expect_same: [status, headers.content-type, body]
+
+  - name: getdoctype document_type of the rule
+    request:
+      method: GET
+      path: "/api/method/frappe.desk.form.load.getdoctype"
+      query: { doctype: KT Rule, with_parent: "1" }
+    expect_same: [status, headers.content-type, body]
+
+  - name: Link module
+    request:
+      method: GET
+      path: "/api/method/frappe.desk.search.search_link"
+      query: { txt: Karat, doctype: Module Def, ignore_user_permissions: "0", reference_doctype: DocType, page_length: "10", link_fieldname: module }
+    expect_same: [status, headers.content-type, body]
+
+  - name: Link module selected
+    request:
+      method: GET
+      path: "/api/method/frappe.client.validate_link_and_fetch"
+      query: { doctype: Module Def, docname: Karat Fixtures V5, fields_to_fetch: "[]" }
+    expect_same: [status, headers.content-type, body]
+
+  - name: Link document_type of the rule
+    request:
+      method: GET
+      path: "/api/method/frappe.desk.search.search_link"
+      query: { txt: KT Rul, doctype: DocType, ignore_user_permissions: "0", reference_doctype: Document Naming Rule, page_length: "10", link_fieldname: document_type }
+    expect_same: [status, headers.content-type, body]
+
+  - name: Link restrict_to_domain
+    request:
+      method: GET
+      path: "/api/method/frappe.desk.search.search_link"
+      query: { txt: "", doctype: Domain, ignore_user_permissions: "0", reference_doctype: DocType, page_length: "10", link_fieldname: restrict_to_domain }
+    expect_same: [status, headers.content-type, body]
+
+  - name: Link default_email_template
+    request:
+      method: GET
+      path: "/api/method/frappe.desk.search.search_link"
+      query: { txt: "", doctype: Email Template, ignore_user_permissions: "0", reference_doctype: DocType, page_length: "10", link_fieldname: default_email_template }
+    expect_same: [status, headers.content-type, body]
+
+  - name: Link package
+    request:
+      method: GET
+      path: "/api/method/frappe.desk.search.search_link"
+      query: { txt: "", doctype: Package, ignore_user_permissions: "0", reference_doctype: Module Def, page_length: "10", link_fieldname: package }
+    expect_same: [status, headers.content-type, body]
+
+  - name: role through role_query (System Manager)
+    request:
+      method: GET
+      path: "/api/method/frappe.desk.search.search_link"
+      headers: { Authorization: "token ktsysmgrkey0001:ktsysmgrsec0001" }
+      query: { txt: KT, doctype: Role, ignore_user_permissions: "0", reference_doctype: DocPerm, page_length: "10", link_fieldname: role, query: frappe.core.doctype.role.role.role_query }
+    expect_same: [status, headers.content-type, body]
+
+  - name: get_row_size_utilization Module Def
+    request:
+      method: POST
+      path: "/api/method/frappe.core.doctype.doctype.doctype.get_row_size_utilization"
+      form: { doctype: Module Def }
+    expect_same: [status, headers.content-type, body]

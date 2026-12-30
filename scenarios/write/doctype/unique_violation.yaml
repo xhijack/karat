@@ -1,0 +1,103 @@
+# `unique` on a column with duplicate values (doctype.md E6): `doctype.py:validate_fields.check_unique_and_text` -> 417
+# `NonUniqueError` before the first write. After the duplicate is gone `ALTER ... ADD UNIQUE INDEX IF NOT EXISTS`, a
+# duplicate value is rejected by the server (`UniqueValidationError`), and removing `unique` drops the index. A new row
+# (`__islocal`) is not checked against the table.
+name: write/doctype/unique_violation
+as: Administrator
+milestone: M6
+isolation: reset
+ddl: true
+db_diff: auto
+headers:
+  Accept: "application/json"
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+  Origin: "${origin}"
+steps:
+  - name: initial DocType
+    request:
+      method: POST
+      path: "/api/resource/DocType"
+      json:
+        doctype: DocType
+        name: KT6 Unik
+        module: Karat Fixtures V4
+        custom: 1
+        naming_rule: Random
+        autoname: hash
+        fields:
+          - { fieldname: title, label: Title, fieldtype: Data }
+          - { fieldname: mixed, label: Mixed, fieldtype: Data }
+    expect_same: [status, body]
+    capture:
+      r0: "body.data.fields[0]"
+      rn: "body.data.fields[1].name"
+
+  - name: document 1
+    request: { method: POST, path: "/api/resource/KT6 Unik", json: { title: a, mixed: sama } }
+    expect_same: [status, body]
+
+  - name: document 2
+    request: { method: POST, path: "/api/resource/KT6 Unik", json: { title: b, mixed: sama } }
+    expect_same: [status, body]
+    capture:
+      n2: body.data.name
+
+  - name: unique rejected
+    request:
+      method: PUT
+      path: "/api/resource/DocType/KT6 Unik"
+      json: { fields: ["${r0}", { fieldname: mixed, label: Mixed, fieldtype: Data, unique: 1, name: "${rn}" }] }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabDocType, where: "name = 'KT6 Unik'" }
+      - { table: tabDocField, where: "parent = 'KT6 Unik'" }
+
+  - name: duplicate value fixed
+    request: { method: PUT, path: "/api/resource/KT6 Unik/${n2}", json: { mixed: beda } }
+    expect_same: [status, body]
+
+  - name: unique accepted
+    request:
+      method: PUT
+      path: "/api/resource/DocType/KT6 Unik"
+      json:
+        fields:
+          - "${r0}"
+          - { fieldname: mixed, label: Mixed, fieldtype: Data, unique: 1, search_index: 1, name: "${rn}" }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabDocField, where: "parent = 'KT6 Unik'" }
+
+  - name: duplicate value rejected
+    request: { method: POST, path: "/api/resource/KT6 Unik", json: { title: c, mixed: sama } }
+    expect_same: [status, body]
+
+  - name: empty value may repeat
+    request: { method: POST, path: "/api/resource/KT6 Unik", json: { title: d } }
+    expect_same: [status, body]
+
+  - name: second empty value
+    request: { method: POST, path: "/api/resource/KT6 Unik", json: { title: e } }
+    expect_same: [status, body]
+
+  - name: unique removed
+    request:
+      method: PUT
+      path: "/api/resource/DocType/KT6 Unik"
+      json: { fields: ["${r0}", { fieldname: mixed, label: Mixed, fieldtype: Data, name: "${rn}" }] }
+    expect_same: [status, body]
+
+  - name: duplicate value accepted again
+    request: { method: POST, path: "/api/resource/KT6 Unik", json: { title: f, mixed: sama } }
+    expect_same: [status, body]
+
+  - name: unique on a new row with duplicate data
+    request:
+      method: PUT
+      path: "/api/resource/DocType/KT6 Unik"
+      json: { fields: ["${r0}", { fieldname: mixed, label: Mixed, fieldtype: Data, unique: 1 }] }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabDocType, where: "name = 'KT6 Unik'" }
+      - { table: tabDocField, where: "parent = 'KT6 Unik'" }

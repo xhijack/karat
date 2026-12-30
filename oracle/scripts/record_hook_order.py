@@ -1,16 +1,16 @@
-"""Perekam urutan `Document.run_method` oracle (M3 S6, docs/m3/lifecycle.md 6.5).
+"""Recorder of the oracle's `Document.run_method` order (M3 S6, docs/m3/lifecycle.md 6.5).
 
-Dijalankan lewat `oracle/scripts/record_hook_order.sh` di `bench console` oracle (frappe v16.63.1). Semua tulisan
-terjadi dalam satu transaksi yang di-rollback di blok `finally` sebelum hasil dicetak: tidak ada dokumen, seri, atau
-Version yang tersimpan. DocType yang dipakai hanya fixture ber-autoname hash (KT Simple, KT Ref Doc + KT Ref Doc
-Item), jadi counter seri tidak disentuh. KT Single sengaja tidak direkam (data Single bersama oracle tidak boleh
-disentuh, juga dalam transaksi); urutannya sama dengan `_save` biasa menurut source.
+Run through `oracle/scripts/record_hook_order.sh` in the oracle's `bench console` (frappe v16.63.1). All writes happen
+in one transaction that is rolled back in the `finally` block before the result is printed: no document, series or
+Version is saved. The DocTypes used are only fixtures with a hash autoname (KT Simple, KT Ref Doc + KT Ref Doc Item),
+so no series counter is touched. KT Single is left out on purpose (the shared Single data of the oracle must not be
+touched, not even in a transaction); its order is the same as a plain `_save` according to the source.
 
-Setiap baris keluaran: `== <bagian>` atau `<DocType>.<event>` untuk setiap panggilan `run_method` pada DocType
-berawalan `KT ` (induk dan baris child). Insert internal lain (Version untuk `track_changes`) disaring karena bukan
-bagian dari dokumen yang diuji. Bagian hapus (M3 S12, K6) juga mencatat `Comment` dan `Deleted Document`: feed
-`Deleted` (`delete_doc.py:insert_feed`) memakai `insert()` penuh, Deleted Document hanya `db_insert()` (tanpa
-`run_method`). Dicetak dengan awalan `HO| ` supaya mudah dipisahkan dari keluaran IPython.
+Each output line: `== <section>` or `<DocType>.<event>` for every `run_method` call on a DocType that starts with `KT `
+(parent and child rows). Other internal inserts (Version for `track_changes`) are filtered out because they are not part
+of the document under test. The delete section (M3 S12, K6) also records `Comment` and `Deleted Document`: the feed
+`Deleted` (`delete_doc.py:insert_feed`) uses a full `insert()`, Deleted Document only `db_insert()` (without
+`run_method`). Printed with the prefix `HO| ` so that it is easy to separate from the IPython output.
 """
 
 import frappe

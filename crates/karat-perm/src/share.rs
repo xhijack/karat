@@ -4,9 +4,9 @@ use crate::{check, sql};
 use karat_core::{Ctx, Document, FrappeResult, Value};
 use sea_query::{Alias, Asterisk, Cond, Expr, ExprTrait, Query};
 
-/// `share.py:get_shared(doctype, user, rights, filters=[["share_name", "=", name]], limit)`: nama dokumen yang
-/// di-share ke `user` (atau ke semua orang, kecuali untuk Guest) dengan semua hak `rights` (default `read`). Tanpa
-/// ORDER BY (`order_by=None`).
+/// `share.py:get_shared(doctype, user, rights, filters=[["share_name", "=", name]], limit)`: names of documents that
+/// are shared with `user` (or with everyone, except for Guest) with all `rights` (default `read`). Without ORDER BY
+/// (`order_by=None`).
 pub async fn get_shared(
     ctx: &mut Ctx,
     doctype: &str,
@@ -20,7 +20,7 @@ pub async fn get_shared(
         .column("share_name")
         .from(Alias::new("tabDocShare"))
         .to_owned();
-    // Kolom hak: pemanggil hanya mengirim hak DocShare (`check.rs`, daftar `share_rights`/custom rights).
+    // Right columns: callers only pass DocShare rights (`check.rs`, the list `share_rights`/custom rights).
     for r in rights {
         stmt.and_where(Expr::col(Alias::new(*r)).eq(1));
     }
@@ -43,7 +43,7 @@ pub async fn get_shared(
     sql::pluck_stmt(ctx, &stmt).await
 }
 
-/// `share.py:get_shared_doctypes(user)`: `DISTINCT share_doctype` yang di-share ke user atau ke semua orang.
+/// `share.py:get_shared_doctypes(user)`: `DISTINCT share_doctype` shared with the user or with everyone.
 pub async fn get_shared_doctypes(ctx: &mut Ctx, user: &str) -> FrappeResult<Vec<String>> {
     sql::pluck(
         ctx,
@@ -53,9 +53,9 @@ pub async fn get_shared_doctypes(ctx: &mut Ctx, user: &str) -> FrappeResult<Vec<
     .await
 }
 
-/// `share.py:_get_users(doc)` (`docinfo.shared`): bila session user boleh membaca dokumen
-/// (`has_permission(doctype, "read", doc, print_logs=False)`), semua baris DocShare dokumen itu (`fields=["*"]`,
-/// urutan default DocShare); selain itu `[]`.
+/// `share.py:_get_users(doc)` (`docinfo.shared`): when the session user may read the document
+/// (`has_permission(doctype, "read", doc, print_logs=False)`), all DocShare rows of the document (`fields=["*"]`,
+/// default DocShare order); otherwise `[]`.
 pub async fn get_users(ctx: &mut Ctx, doc: &Document) -> FrappeResult<Vec<karat_db::Row>> {
     let allowed = check::has_permission(
         ctx,

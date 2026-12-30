@@ -1,12 +1,12 @@
-# Matriks operator × fieldtype untuk scenarios/read/filter/ (M2, docs/m2/plan.md S10 dan bagian 5,
-# docs/m2/infra.md 7.4). `cargo run -q -p karat-difftest -- gen` menulis satu file per entri `files`
-# (`<op>_<target>[_<user>].yaml`, berkepala "# DIHASILKAN"); `gen --check` (tahap CI rust) gagal bila file yang
-# ter-commit berbeda. Jangan edit file hasil: ubah matriks ini, jalankan gen, lalu self-check --repeat 2.
+# Operator × fieldtype matrix for scenarios/read/filter/ (M2, docs/m2/plan.md S10 and section 5,
+# docs/m2/infra.md 7.4). `cargo run -q -p karat-difftest -- gen` writes one file per `files` entry
+# (`<op>_<target>[_<user>].yaml`, with the header "# GENERATED"); `gen --check` (CI stage rust) fails if a committed
+# file differs. Do not edit the generated files: change this matrix, run gen, then self-check --repeat 2.
 #
-# Setiap nilai menjadi tiga langkah: reportview.get (database/query.py mode db_query_compat, filter 4 elemen gaya
-# Desk), frappe.client.get_list dan GET /api/resource (model/qb_query.py, filter 3 elemen). Nilai diambil dari
-# fixture v2 (docs/difftest.md "Data fixture"); `timespan` tidak ada di sini karena hasilnya bergantung tanggal hari
-# ini (diuji property test). Operator `regex`/`ilike` gagal 1064 di MariaDB (S7, read/filter_shape).
+# Each value becomes three steps: reportview.get (database/query.py in db_query_compat mode, 4-element filters in Desk
+# style), frappe.client.get_list and GET /api/resource (model/qb_query.py, 3-element filters). The values come from
+# fixture v2 (docs/difftest.md "Data fixture"); `timespan` is not here because its result depends on today's date
+# (tested by the property test). The operators `regex`/`ilike` fail with 1064 in MariaDB (S7, read/filter_shape).
 out: read/filter
 milestone: M2
 limit: 100
@@ -28,7 +28,7 @@ targets:
   tree: { doctype: KT Types, field: tree_node, fieldtype: Link KT Tree (nested set), restrict: [name, like, "ktt-%"], fields: [name, tree_node] }
   treename: { doctype: KT Tree, field: name, fieldtype: name KT Tree (nested set), restrict: [name, like, "tree-%"], fields: [name, lft, rgt] }
 files:
-  # = (IFNULL compat untuk nilai kosong, kolasi utf8mb4_unicode_ci tidak peka huruf/aksen)
+  # = (IFNULL compat for empty values, collation utf8mb4_unicode_ci ignores case/accents)
   - { op: "=", target: data, values: ["Alpha", "", null, "O'Brien", "Unicode cafe", "  spasi di tepi  "] }
   - { op: "=", target: int, values: [0, -5, 2147483647, "42"] }
   - { op: "=", target: currency, values: [0, 1.0e-9, 1234567.123456789, -1] }
@@ -37,11 +37,11 @@ files:
   - { op: "=", target: datetime, values: ["2024-02-29 00:00:00", "2025-12-31 23:59:59.999999", "2024-02-29"] }
   - { op: "=", target: check, values: [1, 0, "1"] }
   - { op: "=", target: link, values: ["Administrator", "user_limited@example.com", ""] }
-  - { op: "=", target: data, user: user_perm@example.com, values: ["Alpha", "alpha", "Beta"], note: "user_perm: User Permission KT Simple (seed-1 dan kt-m2-002)." }
+  - { op: "=", target: data, user: user_perm@example.com, values: ["Alpha", "alpha", "Beta"], note: "user_perm: User Permission KT Simple (seed-1 and kt-m2-002)." }
   # !=
   - { op: "!=", target: data, values: ["Alpha", "", null] }
   - { op: "!=", target: select, values: ["Open", ""] }
-  # Perbandingan (=< dan => alias <= dan >=)
+  # Comparison (=< and => are aliases of <= and >=)
   - { op: "<", target: int, values: [1, 0, "2"] }
   - { op: ">", target: currency, values: [0, 1.0e-9, 1000] }
   - { op: "<=", target: date, values: ["2024-02-29", "2000-01-01"] }
@@ -50,14 +50,14 @@ files:
   - { op: "=>", target: float, values: [0.5, 3] }
   - { op: "<", target: data, values: ["B", "alpha"] }
   - { op: ">", target: time, values: ["08:00:00", "12:30:00"] }
-  # in / not in (list, teks berkoma, list kosong)
+  # in / not in (list, comma-separated text, empty list)
   - { op: "in", target: data, values: [["Alpha", "Beta"], [], "Alpha,Beta", ["", "Gamma"]] }
   - { op: "in", target: int, values: [[0, 2147483647], [], ["1", 2]] }
   - { op: "in", target: select, values: [["Open", ""], ["Closed"]] }
   - { op: "in", target: link, user: user_limited@example.com, values: [["user_limited@example.com", "Guest"], []] }
   - { op: "not in", target: data, values: [["Alpha"], [], ["", "Beta"]] }
   - { op: "not in", target: link, values: [["Guest", "Administrator"], []] }
-  # like / not like (escape `\%` dan `\_`, aksen)
+  # like / not like (escapes `\%` and `\_`, accents)
   - { op: "like", target: data, values: ["Alpha%", "%a", "%\\%%", "%\\_%", "_eta", "%cafe%"] }
   - { op: "like", target: data, user: user_perm@example.com, values: ["%lpha", "%"] }
   - { op: "not like", target: data, values: ["%a%", "A%"] }
@@ -67,7 +67,7 @@ files:
   - { op: "is", target: date, values: ["set", "not set"] }
   - { op: "is", target: duration, values: ["set", "not set"] }
   - { op: "is", target: select, user: user_perm@example.com, values: ["set", "not set"] }
-  # between (urutan terbalik, teks angka, tanggal untuk Datetime diperluas ke akhir hari)
+  # between (reversed order, numeric text, a date for Datetime is extended to the end of the day)
   - { op: "between", target: int, values: [[0, 7], [7, 0], ["1", "42"]] }
   - { op: "between", target: date, values: [["2024-01-01", "2025-12-31"], ["2025-12-31", "2024-01-01"]] }
   - { op: "between", target: date, user: user_limited@example.com, values: [["1999-12-31", "2024-02-29"]] }

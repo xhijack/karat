@@ -1,11 +1,12 @@
-# `Document._restore_masked_fields_from_db` (FR-PERM jalur tulis; tahap M3 S9): saat user tanpa permission `mask`
-# menyimpan ulang dokumen lama, field ber-mask induk (`masked_note`) dan baris child lama (`row_masked`, baris dengan
-# `name` sama di DB) diambil dari `frappe.get_doc(doctype, name)`, jadi placeholder `XXXXXXXX` dari `getdoc` tidak
-# tersimpan. Baris child baru tidak punya padanan di DB sehingga placeholder-nya tersimpan apa adanya (perilaku
-# upstream). Juga `validate_higher_perm_levels` child lama: `row_level2` (permlevel 2) diambil dari baris lama.
-# Respons `savedocs` dibandingkan utuh (temuan review L7-01): `desk/form/save.py:send_updated_docs` memanggil
-# `doc.apply_fieldlevel_read_permissions()` (`model/document.py`, `mask_fields`) sebelum `as_dict`, jadi
-# `masked_note`/`row_masked` berisi `XXXXXXXX` dan `level2_note`/`row_level2` null di respons user_limited.
+# `Document._restore_masked_fields_from_db` (FR-PERM write path; stage M3 S9): when a user without the `mask` permission
+# saves an existing document again, the masked fields of the parent (`masked_note`) and of existing child rows
+# (`row_masked`, rows with the same `name` in the DB) are taken from `frappe.get_doc(doctype, name)`, so the placeholder
+# `XXXXXXXX` from `getdoc` is not stored. A new child row has no counterpart in the DB, so its placeholder is stored as
+# it is (upstream behaviour). Also `validate_higher_perm_levels` of existing children: `row_level2` (permlevel 2) is
+# taken from the old row. The `savedocs` response is compared in full (review finding L7-01):
+# `desk/form/save.py:send_updated_docs` calls `doc.apply_fieldlevel_read_permissions()` (`model/document.py`,
+# `mask_fields`) before `as_dict`, so `masked_note`/`row_masked` hold `XXXXXXXX` and `level2_note`/`row_level2` are null
+# in the response for user_limited.
 name: write/perm/mask_restore
 as: user_limited@example.com
 milestone: M3
@@ -16,7 +17,7 @@ headers:
   X-Frappe-CMD: ""
   X-Requested-With: XMLHttpRequest
 steps:
-  - name: user_limited insert KT Validate dengan baris child
+  - name: user_limited insert KT Validate with child rows
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -29,10 +30,10 @@ steps:
           __islocal: 1
           __unsaved: 1
           title: "${t}"
-          # Default waktu (`posting_date` Today, `posting_dt` now, `start_time` Now) dipatok seperti `write/version/*`:
-          # langkah 3 tidak mengirim posting_*, jadi Version mencatat nilai lama lewat `format_value` (presisi detik,
-          # bukan token <TSn>). Runner mengirim oracle lalu Karat berurutan, sehingga `now` bisa beda satu detik
-          # (CI Gerbang 5 20261210T203002Z: 03:48:31 vs 03:48:32).
+          # The time defaults (`posting_date` Today, `posting_dt` now, `start_time` Now) are pinned as in
+          # `write/version/*`: step 3 does not send posting_*, so the Version records the old values through
+          # `format_value` (precision of seconds, not a <TSn> token). The runner sends to the oracle and then to Karat
+          # in order, so `now` can differ by one second (CI Gate 5 20261210T203002Z: 03:48:31 vs 03:48:32).
           posting_date: "2026-12-01"
           posting_dt: "2026-12-01 10:00:00"
           start_time: "10:00:00"
@@ -47,7 +48,7 @@ steps:
       - { table: tabKT Validate, where: "name = '${n}'" }
       - { table: tabKT Validate Row, where: "parent = '${n}'" }
 
-  - name: getdoc user_limited (nilai ber-mask)
+  - name: getdoc user_limited (masked values)
     request:
       method: GET
       path: /api/method/frappe.desk.form.load.getdoc
@@ -60,7 +61,7 @@ steps:
       rc: body.docs[0].items[0].creation
       rm: body.docs[0].items[0].modified
 
-  - name: simpan ulang dengan placeholder mask dan baris baru
+  - name: save again with mask placeholders and a new row
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs

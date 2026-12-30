@@ -1,34 +1,33 @@
-//! Controller User Group `Ported` (G3C-3, K-M5-50; ADR 0004 varian D+): `frappe/core/doctype/user_group/user_group.py`
-//! (kelas `UserGroup`, v16.63.1). Manifest: hook kelas hanya `after_insert` dan `on_trash`, keduanya
-//! `frappe.cache.delete_key("user_groups")` (24/27), yaitu cache `get_user_groups` milik
-//! `desk/search.py:get_names_for_mentions` (`karat-desk` `search/mentions.rs`). Simpan biasa (`on_update` tidak ada)
-//! tidak membuang cache, sama dengan upstream.
+//! `Ported` User Group controller (G3C-3, K-M5-50; ADR 0004 variant D+): `frappe/core/doctype/user_group/user_group.py`
+//! (class `UserGroup`, v16.63.1). Manifest: the only class hooks are `after_insert` and `on_trash`, both
+//! `frappe.cache.delete_key("user_groups")` (24/27), i.e. the `get_user_groups` cache of
+//! `desk/search.py:get_names_for_mentions` (`karat-desk` `search/mentions.rs`). An ordinary save (there is no
+//! `on_update`) does not drop the cache, the same as upstream.
 //!
-//! Pembuangan dijalankan di titik upstream dan diulang sesudah commit dan sesudah rollback (M5-D11 a): pembaca proses
-//! lain yang mengisi ulang dari data ter-commit lama di antara pembuangan pertama dan commit tidak meninggalkan nilai
-//! basi tanpa TTL.
+//! The drop runs at the upstream point and is repeated after commit and after rollback (M5-D11 a): a reader in another
+//! process that refills it from the old committed data between the first drop and the commit does not leave a stale
+//! value without a TTL.
 
 use crate::DocState;
 use crate::controller::{ControllerRegistry, DocController, Event};
-use karat_core::after_commit::{AfterCommit, AfterRollback, Invalidate};
 use karat_core::{BoxFuture, Ctx, FrappeError, FrappeResult};
 use serde_json::Value as Json;
 use std::sync::Arc;
 
-/// Nama DocType.
+/// DocType name.
 pub const DOCTYPE: &str = "User Group";
 
-/// Kunci `frappe.cache` daftar User Group mention (`desk/search.py:571`).
+/// `frappe.cache` key of the User Group mention list (`desk/search.py:571`).
 pub const USER_GROUPS_KEY: &str = "user_groups";
 
-/// Event yang diklaim (manifest User Group: `after_insert`, `on_trash`).
+/// Events claimed (User Group manifest: `after_insert`, `on_trash`).
 pub const EVENTS: &[Event] = &[Event::AfterInsert, Event::OnTrash];
 
-/// Kelas `UserGroup`.
+/// The `UserGroup` class.
 #[derive(Debug, Default)]
 pub struct UserGroupController;
 
-/// Daftarkan User Group `Ported` di registri bawaan.
+/// Register User Group as `Ported` in the built-in registry.
 pub fn register(reg: &mut ControllerRegistry) {
     reg.port(DOCTYPE, Arc::new(UserGroupController));
 }
@@ -51,7 +50,7 @@ impl DocController for UserGroupController {
                 }
                 _ => {
                     return Err(FrappeError::internal(format!(
-                        "UserGroupController tidak mengklaim {}",
+                        "UserGroupController does not claim {}",
                         ev.as_str()
                     )));
                 }
@@ -61,18 +60,10 @@ impl DocController for UserGroupController {
     }
 }
 
-/// `frappe.cache.delete_key(key)` untuk kunci site, diulang sesudah commit dan sesudah rollback (M5-D11 a). Redis
-/// tidak terjangkau: galat diteruskan seperti pembuangan cache controller lain (`user/update.rs`).
+/// `frappe.cache.delete_key(key)` for a site key, repeated after commit and after rollback (M5-D11 a). Redis
+/// unreachable: the error is passed on, as for the cache drops of other controllers (`user/update.rs`).
 pub async fn delete_cache_key(ctx: &mut Ctx, key: &str) -> FrappeResult<()> {
-    ctx.site
-        .cache
-        .delete(&[key])
-        .await
-        .map_err(FrappeError::from)?;
-    let inv = Invalidate::Keys(vec![key.to_owned()]);
-    ctx.db.after_commit(AfterCommit::Invalidate(inv.clone()));
-    ctx.db.after_rollback(AfterRollback::Invalidate(inv));
-    Ok(())
+    crate::cache_keys::delete(ctx, &[key]).await
 }
 
 #[cfg(test)]
@@ -81,18 +72,18 @@ mod tests {
     use super::*;
 
     #[test]
-    fn terdaftar_ported() {
+    fn ported_is_registered() {
         let mut reg = ControllerRegistry::default();
         register(&mut reg);
         assert_eq!(reg.ported_events(), vec![(DOCTYPE, EVENTS)]);
     }
 
-    /// Pin sidik jari logika yang di-port (ADR 0004 varian D+ butir 2): badan upstream berubah saat naik tag ->
-    /// uji gagal, periksa ulang modul ini.
+    /// Pins the fingerprint of the ported logic (ADR 0004 variant D+ item 2): when the upstream body changes at a tag
+    /// bump -> the test fails, check this module again.
     #[test]
-    fn sidik_jari_upstream_dipin() {
+    fn upstream_fingerprint_is_pinned() {
         let m = crate::controller::core_manifest().expect("manifest");
-        let c = m.get(DOCTYPE).expect("User Group di manifest");
+        let c = m.get(DOCTYPE).expect("User Group in the manifest");
         assert_eq!(
             c.hooks,
             vec!["after_insert".to_owned(), "on_trash".to_owned()]

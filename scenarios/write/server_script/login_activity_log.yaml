@@ -1,0 +1,49 @@
+# Server Script DocType Event on Activity Log with `server_script_enabled` off, login with the correct password (M6 S2,
+# FR-AUTH-1, U11, DEV-62; `core/doctype/activity_log/activity_log.py:add_authentication_log`, `feed.py:login_feed`,
+# `auth.py:LoginManager.post_login`): 403 `ServerScriptNotEnabled` on both sides. Login with a wrong password is in
+# `write/server_script/login_activity_log_fail` (strict dbdiff). DEV-62 b, measured in OE on 22 Dec 2026: Frappe's
+# mid-login commit happens before `login_feed`, so the `tabSessions` row (without a cookie in the answer) and
+# `tabUser.last_login`/`last_active` stay stored; Karat checks the script before that commit (K-M5-75) and writes
+# nothing. That difference is the only reason dbdiff is turned off for this scenario. The scenario runs as Guest: the
+# runner's setup login would be rejected too.
+name: write/server_script/login_activity_log
+milestone: M6
+isolation: reset
+oracle: oe
+db_diff: { mode: off, deviation: DEV-62 }
+headers:
+  Accept: application/json
+seed:
+  - table: tabServer Script
+    values:
+      name: s02-al
+      creation: "2026-12-22 10:24:20.611204"
+      modified: "2026-12-22 10:24:20.611204"
+      modified_by: Administrator
+      owner: Administrator
+      docstatus: 0
+      idx: 0
+      script_type: DocType Event
+      reference_doctype: Activity Log
+      event_frequency: All
+      cron_format: null
+      doctype_event: After Insert
+      api_method: null
+      allow_guest: 0
+      module: null
+      disabled: 0
+      script: 'pass'
+      enable_rate_limit: 0
+      rate_limit_count: 5
+      rate_limit_seconds: 86400
+steps:
+  - name: login with the correct password 403
+    request:
+      method: POST
+      path: /api/method/login
+      headers: { Cookie: "" }
+      form: { usr: user_limited@example.com, pwd: "Karat#Test1" }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabActivity Log, where: "user = 'user_limited@example.com' and operation = 'Login'" }
+      - { table: tabUser, where: "name = 'user_limited@example.com'", columns: [name, enabled, modified, reset_password_key] }

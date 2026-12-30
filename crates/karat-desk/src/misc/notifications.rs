@@ -1,22 +1,26 @@
 //! `frappe.desk.notifications.get_open_count` (`frappe/desk/notifications.py` 241-438; M5-D1 c, plan S7, gaps G2,
-//! U5 K11): jumlah dokumen tertaut untuk dashboard form (form User, Scheduled Job Type, Error Log, ToDo).
+//! U5 K11): the number of linked documents for the form dashboard (the User, Scheduled Job Type, Error Log, ToDo
+//! forms).
 //!
-//! - Izin hanya `frappe.get_lazy_doc(doctype, name, check_permission=True)` atas dokumen induk; hitungan tautan
-//!   eksternal memakai `frappe.get_all` **tanpa** cek izin (`get_doc_count`: `limit` 100, `distinct`,
-//!   `ignore_ifnull`, tanpa `order_by`), sehingga user melihat jumlah dokumen yang tidak boleh dibacanya (U5 K11:
-//!   ditiru, metadata jumlah; kandidat GHSA). `get_list` berizin hanya di `get_external_links_in_child_tables`.
-//! - Nama bukan str pada DocType ber-`name` teks (DEV-46, review pembuka R0A-3): dokumen dianggap tidak ada tanpa
-//!   query ([`karat_doc::naming::name_comparable`]), bukan dokumen pertama yang cocok secara numerik.
-//! - `@frappe.read_only()` tanpa replika: no-op. `frappe.db.execution_timeout(1)`: `max_statement_time` sesi 1 detik
-//!   selama hitungan lalu dipulihkan; timeout satu hitungan -> `"?"`, timeout pernyataan di luar hitungan (muat
-//!   dokumen, izin, meta) -> `{"count": []}` ([`is_statement_timeout`]).
+//! - `frappe.get_lazy_doc(doctype, name, check_permission=True)` on the parent document; the counts of external
+//!   links use `frappe.get_all` (`get_doc_count`: `limit` 100, `distinct`, `ignore_ifnull`, without `order_by`),
+//!   and `get_external_links_in_child_tables` uses `get_list` (U5 K11).
+//! - A name that is not str on a DocType with a text `name` (DEV-46, opening review R0A-3): the document counts as
+//!   missing without a query ([`karat_doc::naming::name_comparable`]), not the first document that matches
+//!   numerically.
+//! - `@frappe.read_only()` without a replica: no-op. `frappe.db.execution_timeout(1)` ([`StatementLimit`]):
+//!   session `max_statement_time` of 1 second during the counts, then restored; timeout of one count -> `"?"`,
+//!   timeout of a statement outside the counts (document load, permissions, meta) -> `{"count": []}`
+//!   ([`is_statement_timeout`]).
 
 use karat_core::{BoxFuture, Ctx, ExcType, FrappeError, FrappeResult, Value};
 use karat_db::query::{ExecuteArgs, QueryError, QueryOutput};
+use karat_db::report_sql::StatementLimit;
 use karat_http::registry::Atom;
 use karat_http::{Args, MethodResult, MethodSpec, Param, ParamType, Registry};
 use karat_meta::query_env::CtxEnv;
 use serde_json::{Map, Value as Json, json};
+use std::time::Duration;
 use time::{Date, PrimitiveDateTime};
 
 /// `get_doc_count`/`get_external_links_in_child_tables`: `limit=100`.
@@ -27,7 +31,7 @@ async fn get_filters_for(ctx: &mut Ctx, doctype: &str) -> FrappeResult<Option<Ma
     karat_doc::doc_events::notification_filters_for(ctx, doctype).await
 }
 
-/// `name: str | int` (pydantic) sebagai nilai query.
+/// `name: str | int` (pydantic) as a query value.
 fn name_value(name: &Json) -> Value {
     match name {
         Json::String(s) => Value::Str(s.clone()),
@@ -44,26 +48,20 @@ fn get_open_count<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResul
         let name = args.get("name").cloned().unwrap_or(Json::Null);
         let items = args.get("items").cloned().filter(|v| !v.is_null());
         // `with frappe.db.execution_timeout(1)`.
-        let previous = session_timeout(ctx).await?;
-        karat_db::execute(&mut ctx.db, "SET SESSION max_statement_time = 1", &[]).await?;
+        let limit = StatementLimit::set(&mut ctx.db, Duration::from_secs(1)).await?;
         let res = linked_document_counts(ctx, &doctype, &name, items).await;
-        karat_db::execute(
-            &mut ctx.db,
-            "SET SESSION max_statement_time = ?",
-            &[previous],
-        )
-        .await?;
+        limit.restore(&mut ctx.db).await?;
         timeout_as_empty_count(res).map(Some)
     })
 }
 
 /// `except Exception as e: if frappe.db.is_statement_timeout(e): return {"count": []}; raise`
-/// (`desk/notifications.py:get_open_count`): timeout pernyataan di mana pun di dalam `_get_linked_document_counts`
-/// (muat dokumen, izin, meta, hitungan internal) menjadi `{"count": []}`; galat lain diteruskan.
+/// (`desk/notifications.py:get_open_count`): a statement timeout anywhere inside `_get_linked_document_counts`
+/// (document load, permissions, meta, internal counts) becomes `{"count": []}`; other errors are passed on.
 fn timeout_as_empty_count(res: FrappeResult<Json>) -> FrappeResult<Json> {
     match res {
         Err(e) if is_statement_timeout(&e) => {
-            tracing::warn!(error = %e.message, "get_open_count: timeout pernyataan, count kosong");
+            tracing::warn!(error = %e.message, "get_open_count: statement timeout, empty count");
             Ok(json!({"count": []}))
         }
         other => other,
@@ -71,21 +69,12 @@ fn timeout_as_empty_count(res: FrappeResult<Json>) -> FrappeResult<Json> {
 }
 
 /// `frappe.db.is_statement_timeout(e)` (`database/mariadb/database.py:is_statement_timeout`, `e.args[0] == 1969`)
-/// atas galat yang sudah menjadi [`FrappeError`]: error server MariaDB 1969 (`ER_STATEMENT_TIMEOUT`) dipetakan
-/// [`FrappeError::from_db_error`]/[`FrappeError::mysqldb`] ke `OperationalError` berpesan `(1969, '...')` (seperti
-/// `str(MySQLdb.OperationalError)`), sedangkan exception Frappe dengan teks yang sama (`args[0]` str) bukan timeout.
+/// on an error that is already a [`FrappeError`]: MariaDB server error 1969 (`ER_STATEMENT_TIMEOUT`) is mapped by
+/// [`FrappeError::from_db_error`]/[`FrappeError::mysqldb`] to an `OperationalError` with the message
+/// `(1969, '...')` (like `str(MySQLdb.OperationalError)`), while a Frappe exception with the same text (`args[0]`
+/// is str) is not a timeout.
 fn is_statement_timeout(e: &FrappeError) -> bool {
     e.exc == ExcType::OperationalError && e.message.starts_with("(1969, ")
-}
-
-/// `frappe.db.get_execution_timeout()`: `select @@session.max_statement_time`.
-async fn session_timeout(ctx: &mut Ctx) -> FrappeResult<Value> {
-    let rows = karat_db::sql(&mut ctx.db, "SELECT @@session.max_statement_time AS t", &[]).await?;
-    Ok(rows
-        .into_iter()
-        .next()
-        .and_then(|r| r.get("t").cloned())
-        .unwrap_or(Value::Int(0)))
 }
 
 /// `_get_linked_document_counts(doctype, name, items)`.
@@ -95,20 +84,20 @@ async fn linked_document_counts(
     name: &Json,
     items: Option<Json>,
 ) -> FrappeResult<Json> {
-    // `frappe.get_lazy_doc(doctype, name, check_permission=True)`; DEV-46 sebelum query.
+    // `frappe.get_lazy_doc(doctype, name, check_permission=True)`; DEV-46 before the query.
     let meta = karat_meta::get_meta(ctx, doctype).await?;
     if !karat_doc::naming::name_comparable(&meta, &name_value(name)) {
         tracing::warn!(
             doctype,
             ?name,
-            "get_open_count: nama bukan str pada DocType ber-name teks (DEV-46)"
+            "get_open_count: name is not a str on a DocType with a text name (DEV-46)"
         );
         return Err(crate::rest::not_found(doctype, name));
     }
     let doc = crate::rest::get_lazy_doc(ctx, doctype, name).await?;
     karat_perm::check_permission(ctx, &doc, "read").await?;
-    // `meta.get_dashboard_data()` (aset `__dashboard` form meta: modul `<dt>_dashboard.py`, `links`, hook
-    // `override_doctype_dashboards`).
+    // `meta.get_dashboard_data()` (the `__dashboard` asset of the form meta: module `<dt>_dashboard.py`, `links`, the
+    // `override_doctype_dashboards` hook).
     let form = karat_meta::get_form_meta(ctx, doctype).await?;
     let links = match form.asset("__dashboard") {
         Some(karat_meta::Asset::Json(Json::Object(m))) => m.clone(),
@@ -147,8 +136,8 @@ async fn linked_document_counts(
     let mut external_found = Vec::new();
     let mut internal_found = Vec::new();
     for d in unique(&items)? {
-        // Item bukan str dipakai sebagai nama DocType lewat `str()` (`frappe.get_meta(d)` gagal untuk nama yang tidak
-        // ada, seperti upstream).
+        // An item that is not str is used as a DocType name through `str()` (`frappe.get_meta(d)` fails for a name that
+        // does not exist, as upstream).
         let d = d.as_str().map_or_else(|| py_str(&d), str::to_owned);
         let d = d.as_str();
         let internal_link = internal
@@ -188,8 +177,8 @@ async fn linked_document_counts(
     Ok(Json::Object(out))
 }
 
-/// `for d in items` untuk nilai hasil `json.loads`: list apa adanya, dict -> key, str -> karakter, selain itu
-/// `TypeError` tidak iterable.
+/// `for d in items` for a value from `json.loads`: list as it is, dict -> keys, str -> characters, anything else a
+/// "not iterable" `TypeError`.
 fn py_iter(v: Json) -> FrappeResult<Vec<Json>> {
     Ok(match v {
         Json::Array(a) => a,
@@ -207,7 +196,7 @@ fn py_iter(v: Json) -> FrappeResult<Vec<Json>> {
     })
 }
 
-/// `str(x)` Python untuk item skalar.
+/// Python `str(x)` for a scalar item.
 fn py_str(v: &Json) -> String {
     match v {
         Json::Null => "None".to_owned(),
@@ -222,7 +211,7 @@ fn py_str(v: &Json) -> String {
     }
 }
 
-/// `frappe.utils.unique(seq)` (`dict.fromkeys(seq)`): urutan pertama, tanpa duplikat; list/dict tidak hashable.
+/// `frappe.utils.unique(seq)` (`dict.fromkeys(seq)`): first-seen order, no duplicates; list/dict are not hashable.
 fn unique(items: &[Json]) -> FrappeResult<Vec<Json>> {
     let mut out: Vec<Json> = Vec::with_capacity(items.len());
     for i in items {
@@ -240,8 +229,8 @@ fn unique(items: &[Json]) -> FrappeResult<Vec<Json>> {
     Ok(out)
 }
 
-/// `get_internal_links(doc, link, link_doctype)`: nilai field induk (`link` str) atau field baris child
-/// (`[table_fieldname, link_fieldname]`; dokumen lazy memuat child saat diakses = muat penuh).
+/// `get_internal_links(doc, link, link_doctype)`: the value of a parent field (`link` is str) or of a child row
+/// field (`[table_fieldname, link_fieldname]`; a lazy document loads children on access = a full load).
 async fn get_internal_links(
     ctx: &mut Ctx,
     doc: &karat_core::Document,
@@ -290,7 +279,7 @@ async fn get_internal_links(
     Ok(data)
 }
 
-/// Pesan `ValueError` CPython untuk `a, b = seq` dengan panjang `n` != 2.
+/// The CPython `ValueError` message for `a, b = seq` with length `n` != 2.
 fn unpack_message(n: usize) -> String {
     if n > 2 {
         "too many values to unpack (expected 2)".to_owned()
@@ -309,8 +298,8 @@ fn external_link_fieldname(doctype: &str, links: &Map<String, Json>) -> Json {
         .unwrap_or_else(|| links.get("fieldname").cloned().unwrap_or(Json::Null))
 }
 
-/// `get_external_link_fieldnames(doctype, links)`: per grup `transactions` yang memuat `doctype`:
-/// `group.fieldnames[doctype] or group.fieldname or default`; unik, atau `[default]`.
+/// `get_external_link_fieldnames(doctype, links)`: for each `transactions` group that contains `doctype`:
+/// `group.fieldnames[doctype] or group.fieldname or default`; unique, or `[default]`.
 fn external_link_fieldnames(doctype: &str, links: &Map<String, Json>) -> Vec<Json> {
     let default = external_link_fieldname(doctype, links);
     let truthy = |v: &Json| karat_core::pystr::truthy(v);
@@ -365,10 +354,10 @@ async fn has_external_link_field(
             .is_empty())
 }
 
-/// `get_child_doctypes_with_field(doctype, fieldname)`: child table `doctype` yang punya `fieldname` (kosong bila
-/// induknya sendiri punya). `fieldname` None (`get_external_links` tanpa fieldname dashboard, G1A-1):
-/// `meta.has_field(None)` selalu False (`None in self._fields`), tetapi `frappe.get_meta` induk dan setiap child table
-/// tetap dipanggil (DocType yang tidak ada = `DoesNotExistError` 404, seperti upstream).
+/// `get_child_doctypes_with_field(doctype, fieldname)`: the child tables of `doctype` that have `fieldname` (empty
+/// if the parent itself has it). `fieldname` None (`get_external_links` without a dashboard fieldname, G1A-1):
+/// `meta.has_field(None)` is always False (`None in self._fields`), but `frappe.get_meta` of the parent and of each
+/// child table is still called (a DocType that does not exist = `DoesNotExistError` 404, as upstream).
 async fn child_doctypes_with_field(
     ctx: &mut Ctx,
     doctype: &str,
@@ -453,11 +442,11 @@ async fn get_external_links(
             Json::String(s) if !s.is_empty() => s,
             Json::Null => return none_fieldname_external_links(ctx, doctype).await,
             other => {
-                // `fieldname` dashboard berupa teks kosong atau bukan teks: `DocType Link.link_fieldname` wajib
-                // diisi dan modul `*_dashboard.py` frappe selalu memakai nama field, jadi tidak terjangkau dari app
-                // yang terpasang.
+                // A dashboard `fieldname` that is empty text or not text: `DocType Link.link_fieldname` is mandatory
+                // and frappe's `*_dashboard.py` modules always use a field name, so this is not reachable from an
+                // installed app.
                 return Err(FrappeError::internal(format!(
-                    "get_open_count: fieldname tautan {doctype} bukan nama field: {other}"
+                    "get_open_count: link fieldname of {doctype} is not a field name: {other}"
                 )));
             }
         },
@@ -478,28 +467,29 @@ async fn get_external_links(
     Ok(json!({"doctype": doctype, "fieldname": fieldname, "count": total, "open_count": open}))
 }
 
-/// `get_external_links(doctype, name, links, None)` untuk item tanpa fieldname dashboard (`non_standard_fieldnames`
-/// dan `fieldname` tidak ada: semua DocType tanpa dashboard atau `links`, dan `items` dari klien; review G1 G1A-1):
+/// `get_external_links(doctype, name, links, None)` for an item without a dashboard fieldname (no
+/// `non_standard_fieldnames` and no `fieldname`: every DocType without a dashboard or `links`, and `items` from the
+/// client; review G1 G1A-1):
 ///
-/// 1. `get_dynamic_link_filters(doctype, links, None)`: `dynamic_links.get(None)` tidak pernah ada (key dict dashboard
-///    teks) -> `{}`;
-/// 2. `get_child_doctypes_with_field(doctype, None)`: `frappe.get_meta` induk dan child table (DocType tidak ada =
-///    404), hasil selalu `[]`;
-/// 3. `filters[None] = name`, lalu `get_doc_count` -> `frappe.get_all` -> `qb_query.DatabaseQuery.execute`: DocType
-///    virtual ke `_handle_virtual_doctype` (Karat: D-4 STUB S-QUERY-04 lewat `run_list`), `get_table_columns`
-///    (`TableMissingError` untuk DocType Single), lalu `frappe.qb.get_query` ->
-///    `database/query.py:_validate_and_prepare_filter_field` (`` "`" in None ``) -> `TypeError`. Bukan timeout
-///    pernyataan, jadi diteruskan `get_doc_count` dan `get_open_count`.
+/// 1. `get_dynamic_link_filters(doctype, links, None)`: `dynamic_links.get(None)` never exists (dashboard dict keys
+///    are text) -> `{}`;
+/// 2. `get_child_doctypes_with_field(doctype, None)`: `frappe.get_meta` of the parent and child tables (missing
+///    DocType = 404), the result is always `[]`;
+/// 3. `filters[None] = name`, then `get_doc_count` -> `frappe.get_all` -> `qb_query.DatabaseQuery.execute`: a
+///    virtual DocType goes to `_handle_virtual_doctype` (Karat: D-4 STUB S-QUERY-04 through `run_list`),
+///    `get_table_columns` (`TableMissingError` for a Single DocType), then `frappe.qb.get_query` ->
+///    `database/query.py:_validate_and_prepare_filter_field` (`` "`" in None ``) -> `TypeError`. It is not a
+///    statement timeout, so `get_doc_count` and `get_open_count` pass it on.
 ///
-/// Dicek ke oracle hidup (15 Des 2026, KT Simple `kt-simple-seed-1`): items `["ToDo"]`/`["KT Parent"]` 500
-/// `TypeError`, `["KT Nonexistent"]` 404, `["System Settings"]` 500 `ProgrammingError ('DocType', 'System
+/// Checked against the live oracle (15 Dec 2026, KT Simple `kt-simple-seed-1`): items `["ToDo"]`/`["KT Parent"]`
+/// 500 `TypeError`, `["KT Nonexistent"]` 404, `["System Settings"]` 500 `ProgrammingError ('DocType', 'System
 /// Settings')`.
 async fn none_fieldname_external_links(ctx: &mut Ctx, doctype: &str) -> FrappeResult<Json> {
     child_doctypes_with_field(ctx, doctype, None).await?;
     let meta = karat_meta::get_meta(ctx, doctype).await?;
     if meta.is_virtual() {
-        // Jalur virtual (`controller.get_list` dengan `filters={None: name}`) belum di-port: `run_list` menjawab D-4
-        // S-QUERY-04 sebelum filter dibaca.
+        // The virtual path (`controller.get_list` with `filters={None: name}`) is not ported yet: `run_list` answers
+        // D-4 S-QUERY-04 before the filters are read.
         get_doc_count(ctx, doctype, &Map::new()).await?;
     } else if karat_db::query::QueryEnv::table_columns(&mut CtxEnv::new(ctx), doctype)
         .await?
@@ -513,8 +503,8 @@ async fn none_fieldname_external_links(ctx: &mut Ctx, doctype: &str) -> FrappeRe
     ))
 }
 
-/// `get_external_links_in_child_tables(...)`: `frappe.get_list` berizin per child table (`or_filters` child),
-/// paling banyak 100 nama unik; timeout -> `"?"`.
+/// `get_external_links_in_child_tables(...)`: permission-checked `frappe.get_list` per child table (child
+/// `or_filters`), at most 100 unique names; timeout -> `"?"`.
 async fn external_links_in_child_tables(
     ctx: &mut Ctx,
     doctype: &str,
@@ -546,7 +536,7 @@ async fn external_links_in_child_tables(
             QueryOutput::Pluck(v) => v.into_iter().map(|v| v.to_json()).collect::<Vec<_>>(),
             _ => {
                 return Err(FrappeError::internal(
-                    "get_open_count: get_list pluck bukan list",
+                    "get_open_count: get_list pluck is not a list",
                 ));
             }
         };
@@ -577,7 +567,7 @@ async fn external_links_in_child_tables(
 }
 
 /// `get_doc_count(doctype, filters)`: `len(frappe.get_all(doctype, filters, limit=100, distinct=True,
-/// ignore_ifnull=True, order_by=None))` tanpa cek izin (U5 K11); timeout pernyataan -> `"?"`.
+/// ignore_ifnull=True, order_by=None))` (U5 K11); statement timeout -> `"?"`.
 async fn get_doc_count(
     ctx: &mut Ctx,
     doctype: &str,
@@ -597,29 +587,31 @@ async fn get_doc_count(
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// `frappe.desk.notifications.get_notification_info` (M5 S14, K-M5-8, review pembuka R0B-2): klik hitungan open di
-// dashboard form dan indikator "open count" Desk.
+// `frappe.desk.notifications.get_notification_info` (M5 S14, K-M5-8, opening review R0B-2): a click on the open
+// count in the form dashboard and the Desk "open count" indicator.
 //
-// - `get_notification_config()` (205-231): hasil hook `notification_config` frappe (`frappe/core/notifications.py`
-//   7-16), `for_doctype` disaring `subscribed_documents` Notification Settings user bila ada; di-cache di hash Redis
-//   `notification_config` per user (dibuang `NotificationSettings.on_update` untuk user sesi,
-//   `karat_doc::notification_settings`). Hook `notification_config` app lain D-4 lewat pagar
-//   `karat_doc::doc_events::notification_filters_for` (baris S-DOC-12).
-// - `get_notifications()` (20-48): hitungan per DocType `for_doctype` yang ada di `can_read` user, dari hash
-//   `notification_count:<dt>` (field user) bila ada, selain itu `frappe.get_list(... COUNT ..., ignore_ifnull=True)`
-//   untuk kondisi dict atau fungsi (`get_things_todo`, `get_todays_events`) lalu `hset`; PermissionError ->
-//   `clear_messages` dan dilewati; galat DDL serentak 1412/1684 dilewati. Hash dibuang `clear_doctype_notifications`
-//   (ToDo, Error Log: `karat_doc::doc_events`) dan `clear_doctype_cache`; `clear_user_cache(user)` upstream juga
-//   memanggil `clear_notifications(user)` (belum di `karat_auth::session`, permintaan S14 di handoff).
-// - `conditions` dan `module_doctypes` (179-202) dari `set(can_read + for_doctype)`: urutan set Python acak per proses,
-//   jadi skenario membandingkan key dan isi list tanpa urutan.
+// - `get_notification_config()` (205-231): the result of frappe's `notification_config` hook
+//   (`frappe/core/notifications.py` 7-16), `for_doctype` filtered by the user's `subscribed_documents` in
+//   Notification Settings if there are any; cached per user in the Redis hash `notification_config` (dropped by
+//   `NotificationSettings.on_update` for the session user, `karat_doc::notification_settings`).
+//   `notification_config` hooks of other apps are D-4 through the guard
+//   `karat_doc::doc_events::notification_filters_for` (row S-DOC-12).
+// - `get_notifications()` (20-48): the count for each DocType in `for_doctype` that is in the user's `can_read`,
+//   from the hash `notification_count:<dt>` (field user) if present, otherwise
+//   `frappe.get_list(... COUNT ..., ignore_ifnull=True)` for a dict condition or a function (`get_things_todo`,
+//   `get_todays_events`), then `hset`; PermissionError -> `clear_messages` and skipped; the concurrent DDL errors
+//   1412/1684 are skipped. The hashes are dropped by `clear_doctype_notifications` (ToDo, Error Log:
+//   `karat_doc::doc_events`) and `clear_doctype_cache`; upstream's `clear_user_cache(user)` also calls
+//   `clear_notifications(user)` (here: `karat_auth::session`).
+// - `conditions` and `module_doctypes` (179-202) from `set(can_read + for_doctype)`: Python set order is random
+//   per process, so the scenarios compare the keys and the list contents without order.
 
 /// `frappe.core.notifications.get_things_todo`.
 const GET_THINGS_TODO: &str = "frappe.core.notifications.get_things_todo";
 /// `frappe.core.notifications.get_todays_events`.
 const GET_TODAYS_EVENTS: &str = "frappe.core.notifications.get_todays_events";
 
-/// `get_notification_config()["for_doctype"]` frappe (`frappe/core/notifications.py` 9-15), urutan dict.
+/// `get_notification_config()["for_doctype"]` of frappe (`frappe/core/notifications.py` 9-15), in dict order.
 fn frappe_for_doctype() -> Vec<(String, Json)> {
     vec![
         ("Error Log".to_owned(), json!({"seen": 0})),
@@ -633,8 +625,8 @@ fn frappe_for_doctype() -> Vec<(String, Json)> {
     ]
 }
 
-/// Saringan `subscribed_documents` (`get_notification_config._get` 217-226): daftar kosong -> semua; selain itu hanya
-/// dokumen berlangganan yang punya konfigurasi truthy, urutan kemunculan pertama di daftar langganan.
+/// The `subscribed_documents` filter (`get_notification_config._get` 217-226): empty list -> all; otherwise only
+/// the subscribed documents that have a truthy config, in order of first appearance in the subscription list.
 fn filter_subscribed(base: Vec<(String, Json)>, subscribed: &[String]) -> Vec<(String, Json)> {
     if subscribed.is_empty() {
         return base;
@@ -653,8 +645,8 @@ fn filter_subscribed(base: Vec<(String, Json)>, subscribed: &[String]) -> Vec<(S
     out
 }
 
-/// `notification_settings.py:get_subscribed_documents()` (145-158): dokumen child `subscribed_documents` Notification
-/// Settings user sesi (urutan `idx`), kosong bila tidak ada.
+/// `notification_settings.py:get_subscribed_documents()` (145-158): the `subscribed_documents` child documents of
+/// the session user's Notification Settings (in `idx` order), empty if there are none.
 async fn get_subscribed_documents(ctx: &mut Ctx) -> FrappeResult<Vec<String>> {
     let rows = karat_db::sql(
         &mut ctx.db,
@@ -671,10 +663,10 @@ async fn get_subscribed_documents(ctx: &mut Ctx) -> FrappeResult<Vec<String>> {
         .collect())
 }
 
-/// `get_notification_config()["for_doctype"]` user sesi (cache hash `notification_config`). Hook
-/// `notification_config` app lain dijawab D-4 oleh pagar baris S-DOC-12 yang sudah ada
-/// (`karat_doc::doc_events::notification_filters_for`, satu pemeriksaan hook untuk `get_filters_for`,
-/// `clear_doctype_notifications`, dan fungsi ini).
+/// `get_notification_config()["for_doctype"]` of the session user (cached in the hash `notification_config`).
+/// `notification_config` hooks of other apps are answered with D-4 by the existing guard of row S-DOC-12
+/// (`karat_doc::doc_events::notification_filters_for`, one hook check for `get_filters_for`,
+/// `clear_doctype_notifications`, and this function).
 async fn notification_config(ctx: &mut Ctx) -> FrappeResult<Vec<(String, Json)>> {
     karat_doc::doc_events::notification_filters_for(ctx, "ToDo").await?;
     let user = if ctx.user.is_empty() {
@@ -699,7 +691,7 @@ async fn notification_config(ctx: &mut Ctx) -> FrappeResult<Vec<(String, Json)>>
     Ok(config)
 }
 
-/// Galat DDL serentak yang ditelan `get_notifications_for_doctypes` (`e.args[0] in (1412, 1684)`).
+/// The concurrent DDL errors that `get_notifications_for_doctypes` swallows (`e.args[0] in (1412, 1684)`).
 fn is_concurrent_ddl(e: &FrappeError) -> bool {
     e.message.starts_with("(1412, ") || e.message.starts_with("(1684, ")
 }
@@ -716,14 +708,14 @@ async fn count_with_filters(ctx: &mut Ctx, doctype: &str, filters: &Json) -> Fra
             .and_then(|r| r.get("count"))
             .map_or(Json::Null, Value::to_json)),
         _ => Err(FrappeError::internal(
-            "get_notification_info: get_list COUNT bukan dict",
+            "get_notification_info: get_list COUNT is not a dict",
         )),
     }
 }
 
 /// `frappe/core/notifications.py:get_things_todo()` (19-34): `frappe.get_list("ToDo", fields=[{"COUNT": "*"}],
 /// filters=[["ToDo", "status", "=", "Open"]], or_filters=[allocated_to = user, assigned_by = user],
-/// as_list=True)[0][0]` (berizin, PQC ToDo).
+/// as_list=True)[0][0]` (permission-checked, ToDo PQC).
 async fn get_things_todo(ctx: &mut Ctx) -> FrappeResult<Json> {
     let user = ctx.user.clone();
     let mut kwargs = Map::new();
@@ -743,12 +735,12 @@ async fn get_things_todo(ctx: &mut Ctx) -> FrappeResult<Json> {
             .and_then(|r| r.first())
             .map_or(Json::Null, Value::to_json)),
         _ => Err(FrappeError::internal(
-            "get_notification_info: get_things_todo bukan list",
+            "get_notification_info: get_things_todo is not a list",
         )),
     }
 }
 
-/// Kandidat Event `event.py:get_events` (370-432) yang dibaca resolusi.
+/// The candidate Event of `event.py:get_events` (370-432) that the resolution reads.
 #[derive(Debug, Clone)]
 struct EventRow {
     starts_on: Option<PrimitiveDateTime>,
@@ -760,7 +752,7 @@ struct EventRow {
     weekdays: [bool; 7],
 }
 
-/// `relativedelta(months=n)` (`frappe.utils.add_months`/`add_years`): hari dipotong ke akhir bulan.
+/// `relativedelta(months=n)` (`frappe.utils.add_months`/`add_years`): the day is clipped to the end of the month.
 fn add_months(d: Date, months: i32) -> Option<Date> {
     let total = d.year() * 12 + (i32::from(u8::from(d.month())) - 1) + months;
     let year = total.div_euclid(12);
@@ -774,13 +766,13 @@ fn month_diff(ed: Date, st: Date) -> i32 {
         + 1
 }
 
-/// `timedelta.days` (floor) dari selisih dua datetime.
+/// `timedelta.days` (floor) of the difference between two datetimes.
 fn floor_days(a: PrimitiveDateTime, b: PrimitiveDateTime) -> i64 {
     let us = (a - b).whole_microseconds();
     i64::try_from(us.div_euclid(86_400_000_000)).unwrap_or(i64::MAX)
 }
 
-/// `resolve_event(e, target_date, repeat_till)` (434-460): apakah kemunculan pada `target` dicatat.
+/// `resolve_event(e, target_date, repeat_till)` (434-460): whether the occurrence on `target` is recorded.
 fn resolves(
     e: &EventRow,
     target: Date,
@@ -793,7 +785,7 @@ fn resolves(
         return Ok(false);
     }
     let Some(starts_on) = e.starts_on else {
-        // `e.starts_on.date()` pada None: AttributeError upstream.
+        // `e.starts_on.date()` on None: AttributeError upstream.
         return Err(FrappeError::new(
             ExcType::AttributeError,
             "'NoneType' object has no attribute 'date'",
@@ -820,9 +812,10 @@ fn resolves(
     Ok(true)
 }
 
-/// Jumlah kemunculan `event.py:get_events(start, end)` (462-518) dari kandidat SQL: Event tidak berulang satu baris,
-/// Event berulang per tanggal sasaran `repeat_on` (Daily/Weekly tiap hari, Monthly/Quarterly/Half Yearly/Yearly
-/// melompat dari kemunculan pertama dengan `month_diff`, `add_months` memotong hari).
+/// The number of occurrences in `event.py:get_events(start, end)` (462-518) from the SQL candidates: one row for an
+/// Event that does not repeat; for a recurring Event, per target date of `repeat_on` (Daily/Weekly every day,
+/// Monthly/Quarterly/Half Yearly/Yearly jump from the first occurrence with `month_diff`, `add_months` clips the
+/// day).
 fn count_events(rows: &[EventRow], start: Date, end: Date) -> FrappeResult<usize> {
     let mut n = 0usize;
     for e in rows {
@@ -856,7 +849,7 @@ fn count_events(rows: &[EventRow], start: Date, end: Date) -> FrappeResult<usize
                 };
                 let first = starts_on.date();
                 let diff = month_diff(start, first);
-                // Monthly: `month_diff - 1`; lainnya `month_diff // k` lalu `k * jump` (Yearly lewat add_years).
+                // Monthly: `month_diff - 1`; the others `month_diff // k`, then `k * jump` (Yearly through add_years).
                 let jump = if div == 1 {
                     diff - 1
                 } else {
@@ -892,10 +885,10 @@ fn row_dt(r: &karat_db::Row, f: &str) -> Option<PrimitiveDateTime> {
     }
 }
 
-/// `frappe/core/notifications.py:get_todays_events()` (37-44) = `len(event.get_events(today, today))`: kandidat SQL
-/// `desk/doctype/event/event.py:get_events` (370-432, tanpa filter, user sesi) dengan `start = end = getdate()`,
-/// lalu resolusi kemunculan ([`count_events`]). Event tidak bisa dibuat lewat Karat (controller Event `Unported`),
-/// jadi barisnya hanya datang dari luar Karat; `get_events` sebagai method (R0B-1) milik S19.
+/// `frappe/core/notifications.py:get_todays_events()` (37-44) = `len(event.get_events(today, today))`: the SQL
+/// candidates of `desk/doctype/event/event.py:get_events` (370-432, no filters, session user) with
+/// `start = end = getdate()`, then occurrence resolution ([`count_events`]). `get_events` as a method is separate
+/// (R0B-1).
 async fn get_todays_events(ctx: &mut Ctx) -> FrappeResult<Json> {
     let today_d = ctx.now()?.date();
     let today = Value::Date(today_d);
@@ -981,7 +974,7 @@ async fn notifications_for_doctypes(
             Json::String(path) if path == GET_THINGS_TODO => get_things_todo(ctx).await,
             Json::String(path) if path == GET_TODAYS_EVENTS => get_todays_events(ctx).await,
             other => Err(FrappeError::internal(format!(
-                "get_notification_info: kondisi tidak dikenal {other}"
+                "get_notification_info: unknown condition {other}"
             ))),
         };
         match result {
@@ -989,7 +982,8 @@ async fn notifications_for_doctypes(
                 ctx.site.cache.hset(&key, &user, &count).await?;
                 out.insert(d.clone(), count);
             }
-            Err(e) if e.exc == ExcType::PermissionError => ctx.clear_messages(),
+            // `except frappe.PermissionError` also catches its subclasses (`ServerScriptNotEnabled`, M6 S2).
+            Err(e) if e.exc.is_a(ExcType::PermissionError) => ctx.clear_messages(),
             Err(e) if is_concurrent_ddl(&e) => {}
             Err(e) => return Err(e),
         }
@@ -997,7 +991,7 @@ async fn notifications_for_doctypes(
     Ok(out)
 }
 
-/// `@frappe.whitelist() def get_notification_info()` (179-202) dengan `get_notifications()` (20-48).
+/// `@frappe.whitelist() def get_notification_info()` (179-202) with `get_notifications()` (20-48).
 fn get_notification_info<'a>(ctx: &'a mut Ctx, _args: Args) -> BoxFuture<'a, MethodResult> {
     Box::pin(async move {
         let config = notification_config(ctx).await?;
@@ -1007,14 +1001,14 @@ fn get_notification_info<'a>(ctx: &'a mut Ctx, _args: Args) -> BoxFuture<'a, Met
             .await?
             .can_read;
         let mut out = Map::new();
-        // `get_notifications()`: `frappe.flags.in_install or not frappe.is_setup_complete()` -> dict kosong.
+        // `get_notifications()`: `frappe.flags.in_install or not frappe.is_setup_complete()` -> empty dict.
         if karat_auth::hooks::is_setup_complete(ctx).await? && !config.is_empty() {
             let counts = notifications_for_doctypes(ctx, &config, &can_read).await?;
             out.insert("open_count_doctype".into(), Json::Object(counts));
         } else {
             out.insert("open_count_doctype".into(), json!({}));
         }
-        // `get_notifications_for_targets`: `config.targets` frappe kosong.
+        // `get_notifications_for_targets`: frappe's `config.targets` is empty.
         out.insert("targets".into(), json!({}));
         let rows = karat_db::sql(&mut ctx.db, "select name, module from tabDocType", &[]).await?;
         let doctype_info: std::collections::HashMap<String, String> = rows
@@ -1059,10 +1053,11 @@ fn get_notification_info<'a>(ctx: &'a mut Ctx, _args: Args) -> BoxFuture<'a, Met
 mod notification_info_tests {
     use super::*;
 
-    /// `get_notification_config._get` (217-226): tanpa langganan semua `for_doctype` frappe; dengan langganan hanya
-    /// dokumen yang punya konfigurasi, urutan kemunculan pertama di daftar langganan (dict `update`).
+    /// `get_notification_config._get` (217-226): without subscriptions all of frappe's `for_doctype`; with
+    /// subscriptions only the documents that have a config, in order of first appearance in the subscription list (dict
+    /// `update`).
     #[test]
-    fn saringan_langganan() {
+    fn subscription_filter() {
         let all = filter_subscribed(frappe_for_doctype(), &[]);
         let names: Vec<&str> = all.iter().map(|(d, _)| d.as_str()).collect();
         assert_eq!(
@@ -1075,7 +1070,8 @@ mod notification_info_tests {
                 "Workflow Action"
             ]
         );
-        // Grup yang dibuang `clear_user_cache` (`karat_auth::session`, `clear_notifications`) = kunci yang ditulis.
+        // The groups that `clear_user_cache` drops (`karat_auth::session`, `clear_notifications`) = the keys that are
+        // written.
         assert_eq!(names, karat_core::cache::NOTIFICATION_COUNT_GROUPS);
         let sub = ["Event", "Note", "ToDo", "Event"].map(str::to_owned);
         let some = filter_subscribed(frappe_for_doctype(), &sub);
@@ -1106,12 +1102,12 @@ mod notification_info_tests {
         }
     }
 
-    /// `event.py:get_events(today, today)` (462-518) untuk satu hari: tidak berulang satu baris; Daily; Weekly
-    /// menurut kolom hari; Monthly/Yearly lewat `month_diff` dan `add_months` yang memotong hari; `repeat_till`
-    /// lewat; `ends_on` sesudah `repeat_till`.
+    /// `event.py:get_events(today, today)` (462-518) for one day: not recurring is one row; Daily; Weekly by the
+    /// weekday columns; Monthly/Yearly through `month_diff` and `add_months`, which clips the day; `repeat_till`
+    /// passed; `ends_on` after `repeat_till`.
     #[test]
-    fn hitung_event_hari_ini() {
-        let today = d(2026, 12, 15); // Selasa
+    fn count_events_today() {
+        let today = d(2026, 12, 15); // Tuesday
         let count = |rows: &[EventRow], day: Date| count_events(rows, day, day).unwrap();
         assert_eq!(count(&[ev(today, "")], today), 1);
         assert_eq!(count(&[ev(d(2026, 1, 1), "Daily")], today), 1);
@@ -1135,7 +1131,7 @@ mod notification_info_tests {
             d(2026, 1, 2),
             time::Time::from_hms(9, 0, 0).unwrap(),
         ));
-        // ends_on - starts_on = 23 jam -> 0 hari: kemunculan 15 Des berakhir 15 Des <= repeat_till.
+        // ends_on - starts_on = 23 hours -> 0 days: the 15 Dec occurrence ends on 15 Dec <= repeat_till.
         assert_eq!(count(&[till.clone()], today), 1);
         till.ends_on = Some(PrimitiveDateTime::new(
             d(2026, 1, 3),
@@ -1146,9 +1142,9 @@ mod notification_info_tests {
         assert_eq!(count(&[ev(d(2026, 1, 1), "Fortnightly")], today), 0);
     }
 
-    /// `e.args[0] in (1412, 1684)`: hanya galat server MariaDB itu yang ditelan.
+    /// `e.args[0] in (1412, 1684)`: only those MariaDB server errors are swallowed.
     #[test]
-    fn ddl_serentak() {
+    fn concurrent_ddl() {
         let e = FrappeError::new(
             ExcType::OperationalError,
             "(1412, 'Table definition has changed, please retry transaction')",
@@ -1186,10 +1182,10 @@ mod tests {
         v.as_object().cloned().unwrap_or_default()
     }
 
-    /// `get_external_link_fieldnames`: per grup yang memuat DocType, `fieldnames[d] or fieldname or default`, unik;
-    /// tanpa grup -> `[default]` (`non_standard_fieldnames` lalu `fieldname`).
+    /// `get_external_link_fieldnames`: for each group that contains the DocType, `fieldnames[d] or fieldname or
+    /// default`, unique; no group -> `[default]` (`non_standard_fieldnames`, then `fieldname`).
     #[test]
-    fn nama_field_tautan_eksternal() {
+    fn external_link_field_names() {
         let l = links(json!({
             "fieldname": "user",
             "non_standard_fieldnames": {"ToDo": "allocated_to"},
@@ -1207,10 +1203,11 @@ mod tests {
         assert_eq!(external_link_fieldname("ToDo", &l), json!("allocated_to"));
     }
 
-    /// `frappe.db.is_statement_timeout(e)` (`e.args[0] == 1969`): hanya error server 1969; error MariaDB lain dan
-    /// exception Frappe berteks sama bukan timeout. Timeout menjadi `{"count": []}`, galat lain diteruskan.
+    /// `frappe.db.is_statement_timeout(e)` (`e.args[0] == 1969`): only server error 1969; other MariaDB errors and a
+    /// Frappe exception with the same text are not timeouts. A timeout becomes `{"count": []}`, other errors are passed
+    /// on.
     #[test]
-    fn timeout_pernyataan_menjadi_count_kosong() {
+    fn statement_timeout_becomes_empty_count() {
         let timeout = FrappeError::mysqldb(
             1969,
             "Query execution was interrupted (max_statement_time exceeded)",
@@ -1240,22 +1237,23 @@ mod tests {
         );
     }
 
-    /// Timeout pernyataan nyata di luar hitungan: muat dokumen menunggu metadata lock (`LOCK TABLES ... WRITE` di
-    /// koneksi lain) lalu diputus `max_statement_time` 1 detik dengan 1969 menjadi `{"count": []}` seperti upstream
-    /// (`desk/notifications.py:get_open_count`), dan `max_statement_time` sesi dipulihkan. Sesudah kunci lepas,
-    /// request yang sama `DoesNotExistError`. `tabKT V4 Misc` (fixture v4, tidak dipakai uji lain karat-desk)
-    /// dikunci ±1 detik oleh koneksi yang dilepas dari pool, sehingga kunci ikut lepas saat koneksi ditutup (juga
-    /// saat panik). Kunci diambil sebelum transaksi uji membaca tabel itu (MDL bersama transaksi terbuka membuat
-    /// `LOCK TABLES` menunggu); `lock_wait_timeout` 10 detik supaya uji gagal, bukan macet, bila tabel dipegang.
+    /// A real statement timeout outside the counts: the document load waits for a metadata lock
+    /// (`LOCK TABLES ... WRITE` on another connection), then the 1 second `max_statement_time` cuts it off with 1969,
+    /// which becomes `{"count": []}` as upstream (`desk/notifications.py:get_open_count`), and the session
+    /// `max_statement_time` is restored. After the lock is released, the same request gives `DoesNotExistError`.
+    /// `tabKT V4 Misc` (v4 fixture, not used by other karat-desk tests) is locked for about 1 second by a connection
+    /// detached from the pool, so the lock is released when the connection closes (also on panic). The lock is taken
+    /// before the test transaction reads that table (a shared MDL of an open transaction makes `LOCK TABLES` wait);
+    /// `lock_wait_timeout` is 10 seconds so that the test fails, not hangs, if the table is held.
     ///
     /// ```text
     /// KARAT_TEST_SITES=$PWD/var/sites-<db> cargo test -p karat-desk --lib misc::notifications
     /// ```
     #[tokio::test]
-    async fn timeout_muat_dokumen_menjadi_count_kosong_db() {
+    async fn document_load_timeout_becomes_empty_count_db() {
         #![allow(clippy::unwrap_used)]
         let Ok(sites) = std::env::var("KARAT_TEST_SITES") else {
-            eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+            eprintln!("KARAT_TEST_SITES is not set, skipped");
             return;
         };
         let sites = karat_db::Sites::new(std::path::PathBuf::from(sites));
@@ -1285,7 +1283,12 @@ mod tests {
             m.insert("name".into(), json!("s7-tidak-ada"));
             Args(m)
         };
-        let before = session_timeout(&mut ctx).await.unwrap();
+        async fn session_timeout(ctx: &mut Ctx) -> Value {
+            let sql = "SELECT @@session.max_statement_time AS t";
+            let rows = karat_db::sql(&mut ctx.db, sql, &[]).await.unwrap();
+            rows[0]["t"].clone()
+        }
+        let before = session_timeout(&mut ctx).await;
         karat_db::execute_conn(&mut lock, "SET SESSION lock_wait_timeout = 10", &[])
             .await
             .unwrap();
@@ -1298,26 +1301,27 @@ mod tests {
             .unwrap();
         drop(lock);
         assert_eq!(locked.unwrap(), Some(json!({"count": []})));
-        assert_eq!(session_timeout(&mut ctx).await.unwrap(), before);
+        assert_eq!(session_timeout(&mut ctx).await, before);
         let free = get_open_count(&mut ctx, args()).await.err().map(|e| e.exc);
         assert_eq!(free, Some(ExcType::DoesNotExistError));
     }
 
-    /// Review G1 G1A-1: item tanpa fieldname dashboard (`get_external_links(d, name, links, None)`) mengikuti urutan
-    /// upstream `desk/notifications.py`: `get_child_doctypes_with_field(d, None)` memanggil `frappe.get_meta(d)` dan meta
-    /// child table dulu (DocType tidak ada -> `DoesNotExistError`), lalu `get_doc_count` -> `frappe.get_all` dengan
-    /// `filters={None: name}`: DocType Single -> `ProgrammingError` (`get_table_columns`), selain itu `TypeError`
-    /// (`database/query.py` `"`" in None`). Bukan timeout, jadi tidak menjadi `{"count": []}`. KT Simple tanpa `links`
-    /// maupun modul dashboard; hanya baca (meta snapshot), dicek ke oracle hidup oleh `read/misc/get_open_count`.
+    /// Review G1 G1A-1: an item without a dashboard fieldname (`get_external_links(d, name, links, None)`) follows the
+    /// upstream order in `desk/notifications.py`: `get_child_doctypes_with_field(d, None)` first calls
+    /// `frappe.get_meta(d)` and the meta of the child tables (missing DocType -> `DoesNotExistError`), then
+    /// `get_doc_count` -> `frappe.get_all` with `filters={None: name}`: Single DocType -> `ProgrammingError`
+    /// (`get_table_columns`), otherwise `TypeError` (`database/query.py` `"`" in None`). It is not a timeout, so it
+    /// does not become `{"count": []}`. KT Simple has no `links` and no dashboard module; read only (meta snapshot),
+    /// checked against the live oracle by `read/misc/get_open_count`.
     ///
     /// ```text
     /// KARAT_TEST_SITES=$PWD/var/sites-<db> cargo test -p karat-desk --lib misc::notifications
     /// ```
     #[tokio::test]
-    async fn item_tanpa_fieldname_dashboard_db() {
+    async fn item_without_dashboard_fieldname_db() {
         #![allow(clippy::unwrap_used)]
         let Ok(sites) = std::env::var("KARAT_TEST_SITES") else {
-            eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+            eprintln!("KARAT_TEST_SITES is not set, skipped");
             return;
         };
         let sites = karat_db::Sites::new(std::path::PathBuf::from(sites));
@@ -1336,11 +1340,11 @@ mod tests {
             ss,
         );
         ctx.set_user("Administrator", Some("System User".into()));
-        // `meta.get_dashboard_data()` (FormMeta) membaca source app dan `PermBridge` dari pipeline (dipasang komposisi
-        // karat-cli di produksi, seperti `tests/boot_db.rs:ctx_as`).
+        // `meta.get_dashboard_data()` (FormMeta) reads the source apps and `PermBridge` from the pipeline (installed by
+        // the karat-cli composition in production, like `tests/boot_db.rs:ctx_as`).
         let repo = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
         if !repo.join("var/apps/frappe/frappe/modules.txt").exists() {
-            eprintln!("var/apps tidak ada, dilewati");
+            eprintln!("var/apps does not exist, skipped");
             return;
         }
         ctx.ext
@@ -1348,7 +1352,7 @@ mod tests {
                 as std::sync::Arc<dyn karat_http::PermBridge>);
         ctx.ext.insert(std::sync::Arc::new(karat_http::ServerPaths {
             apps: karat_core::AppFiles::new(repo.join("var/apps")),
-            assets: repo.join("var/assets"),
+            assets: repo.join("var/assets").into(),
             sites: std::path::PathBuf::new(),
         }));
         for (item, want, msg) in [
@@ -1381,9 +1385,9 @@ mod tests {
         }
     }
 
-    /// `unique` (`dict.fromkeys`) dan iterasi hasil `json.loads(items)` seperti Python.
+    /// `unique` (`dict.fromkeys`) and iteration over the result of `json.loads(items)`, as in Python.
     #[test]
-    fn items_seperti_python() {
+    fn items_like_python() {
         assert_eq!(
             unique(&[json!("a"), json!("b"), json!("a")]).unwrap_or_default(),
             vec![json!("a"), json!("b")]

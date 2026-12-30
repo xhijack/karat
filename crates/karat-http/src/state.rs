@@ -1,24 +1,27 @@
-//! State proses yang dibagi semua request.
+//! Process state shared by all requests.
 
+use crate::assets::AssetSource;
 use crate::registry::{Registry, RegistryError};
 use crate::session::SessionLayer;
 use karat_core::{AppFiles, Clock, SystemClock};
 use karat_db::Sites;
+use karat_upstream::Pack;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-/// Batas waktu transport yang di oracle ditegakkan nginx (`/etc/nginx/conf.d/frappe.conf` dan default nginx
-/// 1.26) dan gunicorn (SEC-5).
+/// Transport timeouts that in the oracle are enforced by nginx (`/etc/nginx/conf.d/frappe.conf` and the defaults of
+/// nginx 1.26) and gunicorn (SEC-5).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Timeouts {
-    /// `client_header_timeout` (default nginx 60 detik): header request harus lengkap dalam waktu ini; selain
-    /// itu koneksi ditutup tanpa respons. Juga dipakai hyper untuk koneksi keep-alive yang menganggur (DEV-17).
+    /// `client_header_timeout` (nginx default 60 seconds): the request headers must be complete within this time;
+    /// otherwise the connection is closed without a response. hyper also uses it for idle keep-alive connections
+    /// (DEV-17).
     pub header_read: Duration,
-    /// `client_body_timeout` (default nginx 60 detik): jeda maksimum antara dua potongan body.
+    /// `client_body_timeout` (nginx default 60 seconds): the maximum pause between two body chunks.
     pub client_body: Duration,
-    /// `proxy_read_timeout 120` (`frappe.conf`): setelah body diterima, respons harus mulai dalam waktu ini;
-    /// selain itu 504 halaman nginx. Request tetap berjalan sampai selesai, seperti worker gunicorn `gthread`.
+    /// `proxy_read_timeout 120` (`frappe.conf`): after the body is received, the response must start within this time;
+    /// otherwise the nginx 504 page. The request keeps running until it is done, like a gunicorn `gthread` worker.
     pub proxy_read: Duration,
 }
 
@@ -32,20 +35,23 @@ impl Default for Timeouts {
     }
 }
 
-/// Konfigurasi proses `karat serve` (kontrak antar-tahap "Konfigurasi proses").
+/// Process configuration of `karat serve` (contract between stages "Konfigurasi proses").
 #[derive(Debug, Clone)]
 pub struct AppConfig {
     /// `KARAT_SITES` (default `var/sites`).
     pub sites: PathBuf,
-    /// `KARAT_ASSETS` (default `var/assets`).
-    pub assets: PathBuf,
-    /// `KARAT_APPS` (default `var/apps`).
+    /// `KARAT_ASSETS` (default `var/assets`) or the embedded bundle ([`AssetSource::select`]).
+    pub assets: AssetSource,
+    /// `KARAT_APPS` (default `var/apps`): the `Dir` layer of [`AppFiles`].
     pub apps: PathBuf,
-    /// `SERVER_NAME` Werkzeug untuk request tanpa Host (alamat bind pertama).
+    /// Rust app packages embedded in the binary (K-M6-7), without `frappe`: the frappe package is always added by
+    /// [`AppState::with_clock`].
+    pub embedded_apps: Vec<(String, &'static Pack)>,
+    /// Werkzeug's `SERVER_NAME` for requests without a Host (the first bind address).
     pub server_name: String,
-    /// Ukuran pool MariaDB per site ([`karat_db::DEFAULT_MAX_CONNECTIONS`]).
+    /// The size of the MariaDB pool per site ([`karat_db::DEFAULT_MAX_CONNECTIONS`]).
     pub db_max_connections: u32,
-    /// Batas waktu body dan respons ([`crate::pipeline`]); batas header dipakai [`crate::serve`].
+    /// Body and response timeouts ([`crate::pipeline`]); the header timeout is used by [`crate::serve`].
     pub timeouts: Timeouts,
 }
 
@@ -53,8 +59,9 @@ impl Default for AppConfig {
     fn default() -> Self {
         Self {
             sites: PathBuf::from("var/sites"),
-            assets: PathBuf::from("var/assets"),
+            assets: PathBuf::from("var/assets").into(),
             apps: PathBuf::from("var/apps"),
+            embedded_apps: Vec::new(),
             server_name: "127.0.0.1".to_owned(),
             db_max_connections: karat_db::DEFAULT_MAX_CONNECTIONS,
             timeouts: Timeouts::default(),
@@ -67,32 +74,40 @@ pub struct AppInner {
     pub registry: Registry,
     pub session: Arc<dyn SessionLayer>,
     pub apps: AppFiles,
-    pub assets: PathBuf,
+    pub assets: AssetSource,
     pub clock: Arc<dyn Clock>,
     pub server_name: String,
-    /// Path proses untuk handler di dalam siklus Frappe (lihat [`ServerPaths`]).
+    /// Process paths for handlers inside the Frappe cycle (see [`ServerPaths`]).
     pub paths: Arc<ServerPaths>,
     pub timeouts: Timeouts,
 }
 
-/// Direktori proses (`KARAT_APPS`, `KARAT_ASSETS`, `KARAT_SITES`) untuk handler yang hanya menerima `Ctx`
-/// (mis. halaman web). Pipeline memasukkan `Arc<ServerPaths>` ke `ctx.ext` di setiap request; baca dengan
+/// App files from the directory `root` (`KARAT_APPS`) on top of the embedded packages: `frappe`, then `embedded`
+/// (M6-D8).
+pub fn layered_apps(root: PathBuf, embedded: Vec<(String, &'static Pack)>) -> AppFiles {
+    let mut packs = vec![("frappe".to_owned(), karat_upstream::frappe_app())];
+    packs.extend(embedded);
+    AppFiles::layered(root, packs)
+}
+
+/// The process sources (`KARAT_APPS`, `KARAT_ASSETS`, `KARAT_SITES`) for handlers that only receive a `Ctx`
+/// (e.g. web pages). The pipeline puts an `Arc<ServerPaths>` in `ctx.ext` for every request; read it with
 /// [`ServerPaths::of`].
 #[derive(Debug, Clone)]
 pub struct ServerPaths {
     pub apps: AppFiles,
-    pub assets: PathBuf,
+    pub assets: AssetSource,
     pub sites: PathBuf,
 }
 
 impl ServerPaths {
-    /// Path proses request ini. None hanya bila `Ctx` dibuat di luar pipeline (uji).
+    /// The process paths of this request. None only if the `Ctx` was created outside the pipeline (tests).
     pub fn of(ctx: &karat_core::Ctx) -> Option<Arc<ServerPaths>> {
         ctx.ext.get::<Arc<ServerPaths>>().cloned()
     }
 }
 
-/// State axum. Murah di-clone.
+/// Axum state. Cheap to clone.
 #[derive(Clone)]
 pub struct AppState(Arc<AppInner>);
 
@@ -113,7 +128,7 @@ impl std::ops::Deref for AppState {
 }
 
 impl AppState {
-    /// Bangun state dari registry yang sudah diisi crate fitur. Gagal bila ada pendaftaran ganda.
+    /// Build the state from a registry that the feature crates have filled. Fails if there are duplicate registrations.
     pub fn new(config: AppConfig, registry: Registry) -> Result<Self, Vec<RegistryError>> {
         Self::with_clock(config, registry, Arc::new(SystemClock))
     }
@@ -136,8 +151,9 @@ impl AppState {
                 return Err(errors);
             }
         };
+        let apps = layered_apps(config.apps, config.embedded_apps);
         let paths = Arc::new(ServerPaths {
-            apps: AppFiles::new(config.apps.clone()),
+            apps: apps.clone(),
             assets: config.assets.clone(),
             sites: config.sites.clone(),
         });
@@ -145,7 +161,7 @@ impl AppState {
             sites: Sites::with_max_connections(config.sites, config.db_max_connections),
             registry,
             session,
-            apps: AppFiles::new(config.apps),
+            apps,
             assets: config.assets,
             clock,
             server_name: config.server_name,

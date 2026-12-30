@@ -1,16 +1,17 @@
-//! Nilai default: `frappe/defaults.py` (`get_defaults_for`, `get_defaults`, `get_global_default`),
-//! `frappe.db.get_default`, dan template dokumen baru `model/create_new.py` (`get_new_doc`, `make_new_doc`,
+//! Default values: `frappe/defaults.py` (`get_defaults_for`, `get_defaults`, `get_global_default`),
+//! `frappe.db.get_default`, and the new document template of `model/create_new.py` (`get_new_doc`, `make_new_doc`,
 //! `set_user_and_static_default_values`, `get_static_default_value`, `set_dynamic_default_values`,
 //! `get_default_based_on_another_field`).
 //!
-//! Aturan listify sama dengan `karat_desk::boot::defaults` (tahap boot); karat-doc tidak bisa bergantung pada
-//! karat-desk (karat-desk memakai crate ini), jadi bagian kecil ini diduplikasi.
+//! The listify rules are the same as in `karat_desk::boot::defaults` (boot stage); karat-doc cannot depend on
+//! karat-desk (karat-desk uses this crate), so this small part is duplicated.
 //!
-//! Cache (M3-D5, M3-D14): upstream menyimpan `get_defaults_for(parent)` di `client_cache` dengan kunci
-//! `defaults::<parent>`. Karat menyimpannya di Redis Karat dengan kunci yang sama (invalidasi `karat_auth`
-//! `clear_default`/`clear_user_cache` dan `flush_karat_redis` saat restore ikut berlaku), tanpa L1 in-process; miss
-//! dibaca lewat koneksi lepas (`karat_db::detached`) supaya insert tidak melakukan consistent read sebelum
-//! `getseries`. Request yang sudah [`karat_perm::cache::bypass`] membaca di transaksinya sendiri tanpa Redis.
+//! Cache (M3-D5, M3-D14): upstream stores `get_defaults_for(parent)` in `client_cache` under the key
+//! `defaults::<parent>`. Karat stores it in Karat's Redis under the same key (the invalidation by `karat_auth`
+//! `clear_default`/`clear_user_cache` and `flush_karat_redis` on restore apply too), without an in-process L1; a
+//! miss is read through a detached connection (`karat_db::detached`) so that an insert does no consistent read
+//! before `getseries`. A request that is already in [`karat_perm::cache::bypass`] reads in its own transaction
+//! without Redis.
 
 use crate::serialize::{ValidDict, get_valid_dict};
 use crate::{load, pyval};
@@ -25,7 +26,7 @@ const DEFAULTS_SQL: &str =
     "SELECT `defkey`, `defvalue` FROM `tabDefaultValue` WHERE `parent` = ? ORDER BY `creation`";
 
 /// `get_defaults_for(parent)`: `SELECT defkey, defvalue FROM tabDefaultValue WHERE parent = %s ORDER BY creation`,
-/// key berulang menjadi list. Cache Redis `defaults::<parent>` (lihat dokumentasi modul).
+/// repeated keys become a list. Redis cache `defaults::<parent>` (see the module documentation).
 pub async fn get_defaults_for(ctx: &mut Ctx, parent: &str) -> FrappeResult<Map<String, Json>> {
     let key = format!("defaults::{parent}");
     let bypass = karat_perm::cache::bypassed(ctx);
@@ -40,7 +41,7 @@ pub async fn get_defaults_for(ctx: &mut Ctx, parent: &str) -> FrappeResult<Map<S
     };
     let defaults = listify(rows);
     if !bypass {
-        // Cache fail-open: gagal tulis hanya berarti miss berikutnya.
+        // Fail-open cache: a failed write only means that the next read is a miss.
         let _ = ctx
             .site
             .cache
@@ -50,7 +51,7 @@ pub async fn get_defaults_for(ctx: &mut Ctx, parent: &str) -> FrappeResult<Map<S
     Ok(defaults)
 }
 
-/// Aturan listify `get_defaults_for` atas baris berurutan `creation`.
+/// The listify rules of `get_defaults_for` over rows in `creation` order.
 fn listify(rows: Vec<karat_db::Row>) -> Map<String, Json> {
     let mut defaults = Map::new();
     for r in rows {
@@ -67,7 +68,7 @@ fn listify(rows: Vec<karat_db::Row>) -> Map<String, Json> {
                 }
                 let contained = match &*existing {
                     Json::Array(items) => items.contains(&new),
-                    // `d.defvalue not in defaults[key]` pada string: cek substring.
+                    // `d.defvalue not in defaults[key]` on a string: a substring check.
                     Json::String(s) => matches!(&new, Json::String(n) if s.contains(n.as_str())),
                     _ => false,
                 };
@@ -85,7 +86,7 @@ fn listify(rows: Vec<karat_db::Row>) -> Map<String, Json> {
     defaults
 }
 
-/// `frappe.defaults.get_defaults(user)`: global, ditimpa default user, lalu `user` dan `owner`.
+/// `frappe.defaults.get_defaults(user)`: global, overridden by the user's defaults, then `user` and `owner`.
 pub async fn get_defaults(ctx: &mut Ctx, user: &str) -> FrappeResult<Map<String, Json>> {
     let mut defaults = get_defaults_for(ctx, "__default").await?;
     for (k, v) in get_defaults_for(ctx, user).await? {
@@ -108,8 +109,8 @@ pub fn first_of(v: Option<&Json>) -> Option<Json> {
     }
 }
 
-/// `frappe.db.get_default(key)` (`parent='__default'`): `get_defaults(key)` = `defaults[key]` bila ada, selain itu
-/// `defaults.get(frappe.scrub(key))`, lalu `(isinstance(d, list) and d[0]) or d`.
+/// `frappe.db.get_default(key)` (`parent='__default'`): `get_defaults(key)` = `defaults[key]` if present, otherwise
+/// `defaults.get(frappe.scrub(key))`, then `(isinstance(d, list) and d[0]) or d`.
 pub async fn get_default(ctx: &mut Ctx, key: &str) -> FrappeResult<Option<Json>> {
     let defaults = get_defaults_for(ctx, "__default").await?;
     let d = match defaults.get(key) {
@@ -119,8 +120,8 @@ pub async fn get_default(ctx: &mut Ctx, key: &str) -> FrappeResult<Option<Json>>
     Ok(first_of(d))
 }
 
-/// `frappe.defaults.get_global_default(key)`: dari `get_defaults()` user sesi (global + user), lalu
-/// `not_in_user_permission(key, value)` (User Permission session user untuk `frappe.unscrub(key)`).
+/// `frappe.defaults.get_global_default(key)`: from `get_defaults()` of the session user (global + user), then
+/// `not_in_user_permission(key, value)` (the session user's User Permissions for `frappe.unscrub(key)`).
 pub async fn get_global_default(ctx: &mut Ctx, key: &str) -> FrappeResult<Option<Json>> {
     let user = ctx.user.clone();
     let defaults = get_defaults(ctx, &user).await?;
@@ -132,7 +133,7 @@ pub async fn get_global_default(ctx: &mut Ctx, key: &str) -> FrappeResult<Option
     Ok(value)
 }
 
-/// Nilai default sebagai teks (None bila tidak ada).
+/// A default value as text (None when there is none).
 pub fn as_text(v: Option<&Json>) -> Option<String> {
     match v {
         Some(Json::String(s)) => Some(s.clone()),
@@ -141,7 +142,7 @@ pub fn as_text(v: Option<&Json>) -> Option<String> {
     }
 }
 
-/// `frappe.utils.now()`: `now_datetime().strftime("%Y-%m-%d %H:%M:%S.%f")`, selalu 6 digit mikrodetik.
+/// `frappe.utils.now()`: `now_datetime().strftime("%Y-%m-%d %H:%M:%S.%f")`, always 6 microsecond digits.
 pub fn now_str(ctx: &Ctx) -> FrappeResult<String> {
     let dt = ctx.now()?;
     Ok(format!(
@@ -154,8 +155,8 @@ pub fn now_str(ctx: &Ctx) -> FrappeResult<String> {
     ))
 }
 
-/// `frappe.new_doc(doctype, as_dict=True)` tanpa parent: `get_new_doc` (`make_new_doc` +
-/// `set_dynamic_default_values`). Urutan key: valid field, `doctype`, `__islocal`, `__unsaved` (juga Single, lihat
+/// `frappe.new_doc(doctype, as_dict=True)` without a parent: `get_new_doc` (`make_new_doc` +
+/// `set_dynamic_default_values`). Key order: valid fields, `doctype`, `__islocal`, `__unsaved` (Single too, see
 /// [`make_new_doc`]).
 pub async fn new_doc_template(
     ctx: &mut Ctx,
@@ -164,10 +165,10 @@ pub async fn new_doc_template(
     new_doc_template_for(ctx, meta, None, None).await
 }
 
-/// Template baris child untuk `Document._set_defaults()` (`document.py` 1352–1359):
-/// `frappe.new_doc(df.options, parent_doc=self, parentfield=df.fieldname, as_dict=True)`. Default `:DocType` baris
-/// child dibaca dari `parent_doc.get(<ref_fieldname>)` (`create_new.py:get_default_based_on_another_field`), bukan
-/// `frappe.db.get_default`; lalu `parent = parent_doc.name`, `parenttype = parent_doc.doctype`, dan `parentfield`
+/// Child row template for `Document._set_defaults()` (`document.py` 1352–1359): `frappe.new_doc(df.options,
+/// parent_doc=self, parentfield=df.fieldname, as_dict=True)`. A `:DocType` default of a child row is read from
+/// `parent_doc.get(<ref_fieldname>)` (`create_new.py:get_default_based_on_another_field`), not
+/// `frappe.db.get_default`; then `parent = parent_doc.name`, `parenttype = parent_doc.doctype`, and `parentfield`
 /// (`create_new.py:set_dynamic_default_values`).
 pub async fn new_child_template(
     ctx: &mut Ctx,
@@ -178,9 +179,9 @@ pub async fn new_child_template(
     new_doc_template_for(ctx, child_meta, Some(parent), Some(parentfield)).await
 }
 
-/// `frappe.new_doc(doctype, parent_doc=parent_doc, parentfield=parentfield, as_dict=True)` (template baris child di
-/// `Document._set_defaults`): default `:DocType` membaca `parent_doc.get(<ref>)`, lalu `parent`/`parenttype` dari
-/// induk dan `parentfield`.
+/// `frappe.new_doc(doctype, parent_doc=parent_doc, parentfield=parentfield, as_dict=True)` (child row template in
+/// `Document._set_defaults`): a `:DocType` default reads `parent_doc.get(<ref>)`, then `parent`/`parenttype` from
+/// the parent, and `parentfield`.
 pub async fn new_doc_template_for(
     ctx: &mut Ctx,
     meta: &DocMeta,
@@ -192,9 +193,9 @@ pub async fn new_doc_template_for(
     Ok(out)
 }
 
-/// `create_new.py:make_new_doc(doctype)`: `__islocal`, `owner`, `docstatus`, default user dan statis,
-/// `_fix_numeric_types`, `get_valid_dict(sanitize=False)` (nilai list -> "Value for X cannot be a list"), lalu
-/// `__unsaved: 1` untuk semua DocType termasuk Single (K-M5-44).
+/// `create_new.py:make_new_doc(doctype)`: `__islocal`, `owner`, `docstatus`, user and static defaults,
+/// `_fix_numeric_types`, `get_valid_dict(sanitize=False)` (a list value -> "Value for X cannot be a list"), then
+/// `__unsaved: 1` for all DocTypes including Single (K-M5-44).
 async fn make_new_doc(ctx: &mut Ctx, meta: &DocMeta) -> FrappeResult<IndexMap<String, Value>> {
     let user = ctx.user.clone();
     let mut doc = Document::new(meta.name.clone());
@@ -203,7 +204,7 @@ async fn make_new_doc(ctx: &mut Ctx, meta: &DocMeta) -> FrappeResult<IndexMap<St
     doc.set("docstatus", Value::Int(0));
     load::init_valid_columns(&mut doc, meta);
 
-    // set_user_and_static_default_values: User Permission dan default session user.
+    // set_user_and_static_default_values: User Permissions and defaults of the session user.
     let user_permissions = karat_perm::get_user_permissions(ctx, &user).await?;
     let defaults = get_defaults(ctx, &user).await?;
     let title_field = meta.get_str("title_field").unwrap_or_default().to_owned();
@@ -216,14 +217,14 @@ async fn make_new_doc(ctx: &mut Ctx, meta: &DocMeta) -> FrappeResult<IndexMap<St
             continue;
         }
         let options = df.options().unwrap_or_default();
-        // `user_permissions.get(df.options, [])`, lalu `filter_allowed_docs_for_doctype(..., df.parent)`.
+        // `user_permissions.get(df.options, [])`, then `filter_allowed_docs_for_doctype(..., df.parent)`.
         let up = user_permissions.get(options);
         let (allowed, default_doc) =
             karat_perm::user_perm::filter_allowed_docs_for_doctype(up, &meta.name);
         let user_default = get_user_default_value(df, &defaults, up, &allowed, default_doc);
         if let Some(value) = user_default {
-            // `df.fieldtype != "Link" or frappe.db.exists(df.options, value, cache=True)`; nilai list (default
-            // ganda) ikut di-set lalu ditolak `get_valid_dict`.
+            // `df.fieldtype != "Link" or frappe.db.exists(df.options, value, cache=True)`; a list value (duplicate
+            // defaults) is set too and then rejected by `get_valid_dict`.
             if fieldtype != "Link" || db_exists(ctx, options, &value).await? {
                 doc.set(fieldname, pyval::from_json(&value));
             }
@@ -247,11 +248,12 @@ async fn make_new_doc(ctx: &mut Ctx, meta: &DocMeta) -> FrappeResult<IndexMap<St
     )?;
     out.insert("doctype".into(), Value::from(meta.name.as_str()));
     out.insert("__islocal".into(), Value::Int(1));
-    // `if not getattr(doc.meta, "issingle", False): doc["__unsaved"] = 1` (create_new.py 44-45) diperiksa atas
-    // `frappe._dict` hasil `get_valid_dict`: `_dict.__getattr__` = `dict.get`, jadi `doc.meta` None, `getattr(None,
-    // "issingle", False)` False, dan `__unsaved` selalu dipasang, juga untuk Single (K-M5-44, P1 handoff-s16). Terlihat
-    // di `getdoc`/`frappe.client.get`/REST Single tanpa baris `tabSingles` (`model/document.py:load_from_db` ->
-    // `frappe.new_doc(as_dict=True)`, mis. Customize Form) dan insert Single (`_set_defaults` -> `update_if_missing`).
+    // `if not getattr(doc.meta, "issingle", False): doc["__unsaved"] = 1` (create_new.py 44-45) is checked on the
+    // `frappe._dict` returned by `get_valid_dict`: `_dict.__getattr__` = `dict.get`, so `doc.meta` is None,
+    // `getattr(None, "issingle", False)` is False, and `__unsaved` is always set, for Single too (K-M5-44, P1
+    // handoff-s16). Visible in `getdoc`/`frappe.client.get`/REST of a Single without `tabSingles` rows
+    // (`model/document.py:load_from_db` -> `frappe.new_doc(as_dict=True)`, e.g. Customize Form) and in a Single insert
+    // (`_set_defaults` -> `update_if_missing`).
     out.insert("__unsaved".into(), Value::Int(1));
     Ok(out)
 }
@@ -323,10 +325,10 @@ async fn set_dynamic_default_values(
     Ok(())
 }
 
-/// `create_new.py:get_default_based_on_another_field(df, user_permissions, parent_doc)`: `ref_doctype =
-/// df.default[1:]`, nama acuan dari `parent_doc.get(scrub sederhana)` atau `frappe.db.get_default(...)`, lalu
-/// `frappe.db.get_value(ref_doctype, reference_name, df.fieldname)`. Nilai Link yang dibatasi User Permission harus
-/// ada di `get_allowed_docs_for_doctype`. `None` = tidak ada default.
+/// `create_new.py:get_default_based_on_another_field(df, user_permissions, parent_doc)`:
+/// `ref_doctype = df.default[1:]`, the reference name from `parent_doc.get(simple scrub)` or
+/// `frappe.db.get_default(...)`, then `frappe.db.get_value(ref_doctype, reference_name, df.fieldname)`. A Link
+/// value restricted by User Permission must be in `get_allowed_docs_for_doctype`. `None` = no default.
 async fn get_default_based_on_another_field(
     ctx: &mut Ctx,
     df: &MetaRow,
@@ -364,16 +366,16 @@ async fn get_default_based_on_another_field(
     Ok(if allowed { default_value } else { None })
 }
 
-/// `frappe.db.get_value(doctype, name, fieldname)` dengan `name` apa adanya, lewat port `database/database.py:
-/// get_values` ([`dbutil::get_value`], `order_by` default `creation` DESC). Aturan upstream yang dulu dilewati query
-/// buatan tangan (temuan review L1d-04, L1d-21, L1d-22):
+/// `frappe.db.get_value(doctype, name, fieldname)` with `name` as is, through the port of
+/// `database/database.py: get_values` ([`dbutil::get_value`], default `order_by` `creation` DESC). Upstream rules
+/// that the former hand-written query skipped (review findings L1d-04, L1d-21, L1d-22):
 ///
-/// - `database/query.py:Engine.apply_filters` + `database/utils.py:convert_to_value`: str/int/bool = `{name: v}` (bool
-///   menjadi 0/1, dibandingkan numerik oleh MariaDB); float dan tipe lain `ValueError: Unsupported filters type`; dict
-///   = filter dict (kolom tak dikenal 1054); list = satu filter `[f, op, v]`, `name IN (...)` untuk list nama, atau
-///   struktur bersarang ("Error parsing nested filters");
-/// - `None` atau nama DocType (bukan `DocType`): Single -> `get_values_from_single` dengan `cast` menurut fieldtype
-///   Single (`Data` NULL -> `""`, Int -> int, ...), DocType lain -> None tanpa query.
+/// - `database/query.py:Engine.apply_filters` + `database/utils.py:convert_to_value`: str/int/bool = `{name: v}`
+///   (bool becomes 0/1, compared numerically by MariaDB); float and other types
+///   `ValueError: Unsupported filters type`; dict = dict filter (unknown column 1054); list = one filter
+///   `[f, op, v]`, `name IN (...)` for a list of names, or a nested structure ("Error parsing nested filters");
+/// - `None` or the DocType name (not `DocType`): Single -> `get_values_from_single` with `cast` by the Single's
+///   fieldtype (`Data` NULL -> `""`, Int -> int, ...), other DocTypes -> None without a query.
 async fn db_get_value(
     ctx: &mut Ctx,
     doctype: &str,
@@ -382,9 +384,9 @@ async fn db_get_value(
 ) -> FrappeResult<Option<Value>> {
     let filters = match name {
         Value::Null | Value::Json(Json::Null) => None,
-        // `type(filters).__name__` untuk `date`/`datetime`/`timedelta` (nilai kolom Date/Datetime/Time induk dari DB
-        // atau default `now`): ditolak `Engine.apply_filters` sebelum query, bukan teks ISO yang dicari sebagai nama
-        // (temuan review L1d-42).
+        // `type(filters).__name__` for `date`/`datetime`/`timedelta` (the value of a parent Date/Datetime/Time column
+        // from the DB or the default `now`): rejected by `Engine.apply_filters` before the query, not ISO text looked
+        // up as a name (review finding L1d-42).
         Value::Date(_) | Value::Datetime(_) | Value::Time(_) => {
             let ty = pyval::py_type_name(name).trim_start_matches("datetime.");
             return Err(FrappeError::new(
@@ -422,8 +424,9 @@ fn user_permissions_exist(df: &MetaRow, up: &[UpEntry]) -> bool {
 }
 
 /// `create_new.py:validate_value_via_user_permissions(df, doctype_user_permissions, allowed_records,
-/// user_default)`: bila ada User Permission untuk target Link dan `allowed_records` tidak kosong, nilai
-/// (`user_default or df.default`) harus ada di `allowed_records` (`value in list`; list default tidak pernah cocok).
+/// user_default)`: when there is a User Permission for the Link target and `allowed_records` is not empty, the
+/// value (`user_default or df.default`) must be in `allowed_records` (`value in list`; a list default never
+/// matches).
 fn validate_value_via_user_permissions(
     df: &karat_core::MetaRow,
     up: &[UpEntry],
@@ -445,8 +448,8 @@ fn validate_value_via_user_permissions(
 }
 
 /// `create_new.py:get_user_default_value(df, defaults, doctype_user_permissions, allowed_records, default_doc)`:
-/// hanya Link bukan ke User; `default_doc` User Permission (`is_default` atau entri tunggal) didahulukan kecuali
-/// `ignore_user_permissions`, lalu default user bila diizinkan User Permission.
+/// only for a Link that does not point to User; the User Permission `default_doc` (`is_default` or a single entry)
+/// comes first unless `ignore_user_permissions`, then the user's default when User Permission allows it.
 fn get_user_default_value(
     df: &karat_core::MetaRow,
     defaults: &Map<String, Json>,
@@ -503,16 +506,16 @@ fn static_default(
     Ok(None)
 }
 
-/// `frappe.db.exists(doctype, name, cache=True)` (`database.py:exists`): `doctype == name` (bukan DocType) selalu
-/// ada; selain itu `get_value(..., ignore=True)`: list -> salah satu nama ada; tabel tidak ada (Single dengan nama
-/// lain) -> tidak ada.
+/// `frappe.db.exists(doctype, name, cache=True)` (`database.py:exists`): `doctype == name` (not DocType) always
+/// exists; otherwise `get_value(..., ignore=True)`: list -> one of the names exists; no table (a Single with
+/// another name) -> does not exist.
 async fn db_exists(ctx: &mut Ctx, doctype: &str, name: &Json) -> FrappeResult<bool> {
     if doctype != "DocType" && matches!(name, Json::String(s) if s == doctype) {
         return Ok(true);
     }
     let meta = karat_meta::get_meta(ctx, doctype).await?;
     if meta.issingle() || meta.is_virtual() {
-        // `get_value(..., ignore=True)`: tabel `tab<Single>` tidak ada (1146 ditelan).
+        // `get_value(..., ignore=True)`: table `tab<Single>` does not exist (1146 is swallowed).
         return Ok(false);
     }
     let names: Vec<Value> = match name {
@@ -535,15 +538,16 @@ async fn db_exists(ctx: &mut Ctx, doctype: &str, name: &Json) -> FrappeResult<bo
 }
 
 // ---------------------------------------------------------------------------------------------------------
-// Defaults tulis (M5 S17, plan bagian 9: `defaults.rs` gel. 3): `frappe/defaults.py:set_default` (149-178),
-// `add_default` (181-193), `clear_default` (196-234), `_clear_cache` (272-275), dan
+// Writing defaults (M5 S17, plan section 9: `defaults.rs` wave 3): `frappe/defaults.py:set_default` (149-178),
+// `add_default` (181-193), `clear_default` (196-234), `_clear_cache` (272-275), and
 // `cache_manager.py:clear_defaults_cache(user)` (124-129).
 
 /// `common_default_keys` (`frappe/cache_manager.py`): `["__default", "__global"]`.
 pub const COMMON_DEFAULT_KEYS: [&str; 2] = ["__default", "__global"];
 
-/// `clear_defaults_cache(user)` dengan `user` truthy: `defaults::<user>`, `defaults::__default`,
-/// `defaults::__global`; tanpa user (`in_install` tidak pernah benar di Karat): semua `defaults::*`.
+/// `clear_defaults_cache(user)` with a truthy `user`: `defaults::<user>`, `defaults::__default`,
+/// `defaults::__global`; without a user: all `defaults::*`, except while installing frappe (`cache_manager.py`
+/// 128).
 pub async fn clear_defaults_cache(ctx: &mut Ctx, user: Option<&str>) -> FrappeResult<()> {
     let cache = ctx.site.cache.clone();
     match user.filter(|u| !u.is_empty()) {
@@ -553,6 +557,7 @@ pub async fn clear_defaults_cache(ctx: &mut Ctx, user: Option<&str>) -> FrappeRe
                 .delete(&[k.as_str(), "defaults::__default", "defaults::__global"])
                 .await?;
         }
+        None if crate::dispatch::installing_frappe(&ctx.flags) => {}
         None => {
             cache.delete_keys("defaults::").await?;
         }
@@ -560,20 +565,33 @@ pub async fn clear_defaults_cache(ctx: &mut Ctx, user: Option<&str>) -> FrappeRe
     Ok(())
 }
 
-/// `_clear_cache(parent)`: `frappe.clear_cache(user=parent if parent not in common_default_keys else None)`, yaitu
-/// cache user `parent`, atau cache situs penuh (`clear_site_cache`) untuk `None`, `"__default"`, `"__global"`.
+/// `_clear_cache(parent)`: `frappe.clear_cache(user=parent if parent not in common_default_keys else None)`, that
+/// is the cache of user `parent`, or the full site cache ([`crate::custom::clear_cache_for`]) for `None`,
+/// `"__default"`, `"__global"`. While installing an app nothing is dropped (`defaults.py:_clear_cache` 273).
 async fn clear_cache_for(ctx: &mut Ctx, parent: Option<&str>) -> FrappeResult<()> {
+    if ctx.flags.in_install.is_some() {
+        return Ok(());
+    }
     match parent.filter(|p| !p.is_empty() && !COMMON_DEFAULT_KEYS.contains(p)) {
         Some(user) => karat_auth::session::clear_user_cache(ctx, user).await,
-        None => karat_meta::cache::clear_site_cache(ctx)
-            .await
-            .map(|_| ())
-            .map_err(FrappeError::from),
+        None => crate::custom::clear_cache_for(ctx, None).await,
     }
 }
 
+/// Dropping the defaults cache is repeated after the commit and after a rollback (M5-D11 a): before that, other
+/// readers still see the old value, and may already have filled a cache that does not expire with it.
+pub(crate) fn repeat_clear(ctx: &mut Ctx, parent: &str) {
+    let mut keys = COMMON_DEFAULT_KEYS.to_vec();
+    if !parent.is_empty() && !keys.contains(&parent) {
+        keys.push(parent);
+    }
+    let keys: Vec<String> = keys.iter().map(|k| format!("defaults::{k}")).collect();
+    let keys: Vec<&str> = keys.iter().map(String::as_str).collect();
+    crate::cache_keys::repeat(ctx, &keys);
+}
+
 /// `add_default(key, value, parent, parenttype=None)`: DocType DefaultValue `{parent, parenttype or "__default",
-/// parentfield: "system_defaults", defkey, defvalue}` di-`insert(ignore_permissions=True)`, lalu
+/// parentfield: "system_defaults", defkey, defvalue}` with `insert(ignore_permissions=True)`, then
 /// `_clear_cache(parent)`.
 pub async fn add_default(
     ctx: &mut Ctx,
@@ -594,14 +612,16 @@ pub async fn add_default(
     let mut d = crate::DocState::from_values(ctx, "DefaultValue", values).await?;
     d.flags.ignore_permissions = true;
     Box::pin(crate::lifecycle::insert(ctx, &mut d)).await?;
-    // Default baru dibaca sisa request di transaksinya sendiri (koneksi lepas cache defaults belum melihatnya).
+    // The rest of the request reads the new default in its own transaction (the detached defaults cache connection
+    // does not see it yet).
     karat_perm::cache::bypass(ctx);
+    repeat_clear(ctx, parent);
     clear_cache_for(ctx, Some(parent)).await
 }
 
-/// `set_default(key, value, parent, parenttype="__default")`: baris `(defkey, parent)` dibaca `FOR UPDATE`; sama
-/// dengan `cstr(value)` -> tidak ada apa-apa; ada -> dihapus; `value` None tanpa baris -> keluar; `value` bukan None
-/// -> [`add_default`], selain itu `_clear_cache(parent)`; lalu `clear_defaults_cache(parent)` bila `parent` truthy.
+/// `set_default(key, value, parent, parenttype="__default")`: the row `(defkey, parent)` is read `FOR UPDATE`;
+/// equal to `cstr(value)` -> nothing; exists -> deleted; `value` None without a row -> return; `value` not None ->
+/// [`add_default`], otherwise `_clear_cache(parent)`; then `clear_defaults_cache(parent)` when `parent` is truthy.
 pub async fn set_default(
     ctx: &mut Ctx,
     key: &str,
@@ -631,6 +651,7 @@ pub async fn set_default(
         return Ok(());
     }
     if value.is_null() {
+        repeat_clear(ctx, parent);
         clear_cache_for(ctx, Some(parent)).await?;
     } else {
         add_default(
@@ -648,7 +669,7 @@ pub async fn set_default(
     Ok(())
 }
 
-/// Argumen `clear_default(key=None, value=None, parent=None, name=None, parenttype=None)`.
+/// Arguments of `clear_default(key=None, value=None, parent=None, name=None, parenttype=None)`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct ClearDefault<'a> {
     pub key: Option<&'a str>,
@@ -658,9 +679,9 @@ pub struct ClearDefault<'a> {
     pub parenttype: Option<&'a str>,
 }
 
-/// `clear_default(...)`: filter `name` saja, atau gabungan `defkey`/`defvalue`/`parent`/`parenttype` yang truthy;
-/// cache defaults `parent` (atau `__default` dan `__global`) dibuang; tanpa filter -> `Exception("[clear_default] No
-/// key specified.")`; `DELETE`; lalu `_clear_cache(parent)`.
+/// `clear_default(...)`: filter on `name` only, or a combination of the truthy
+/// `defkey`/`defvalue`/`parent`/`parenttype`; the defaults cache of `parent` (or `__default` and `__global`) is
+/// dropped; no filter -> `Exception("[clear_default] No key specified.")`; `DELETE`; then `_clear_cache(parent)`.
 pub async fn clear_default(ctx: &mut Ctx, a: ClearDefault<'_>) -> FrappeResult<()> {
     let truthy = |v: Option<&str>| v.filter(|s| !s.is_empty()).map(str::to_owned);
     let mut filters: Vec<(&str, String)> = Vec::new();
@@ -699,6 +720,7 @@ pub async fn clear_default(ctx: &mut Ctx, a: ClearDefault<'_>) -> FrappeResult<(
     let params: Vec<Value> = filters.into_iter().map(|(_, v)| Value::Str(v)).collect();
     karat_db::execute(&mut ctx.db, &sql, &params).await?;
     karat_perm::cache::bypass(ctx);
+    repeat_clear(ctx, parent.as_deref().unwrap_or_default());
     clear_cache_for(ctx, parent.as_deref()).await
 }
 
@@ -729,10 +751,10 @@ mod tests {
         }
     }
 
-    /// `create_new.py:get_user_default_value`: `default_doc` User Permission menang kecuali
-    /// `ignore_user_permissions`; default user hanya dipakai bila ada di `allowed_records`.
+    /// `create_new.py:get_user_default_value`: the User Permission `default_doc` wins unless
+    /// `ignore_user_permissions`; the user's default is used only when it is in `allowed_records`.
     #[test]
-    fn default_user_dari_user_permission() {
+    fn user_default_from_user_permission() {
         let df = link("KT Simple", &[]);
         let entries = [up("seed-1", None, 0), up("m2-002", None, 1)];
         let (allowed, default_doc) =
@@ -743,7 +765,7 @@ mod tests {
             get_user_default_value(&df, &defaults, &entries, &allowed, default_doc),
             Some(json!("m2-002"))
         );
-        // ignore_user_permissions: default user tetap dicek tetapi tanpa batasan.
+        // ignore_user_permissions: the user's default is still checked but without a restriction.
         let ignore = link("KT Simple", &[("ignore_user_permissions", Value::Int(1))]);
         assert_eq!(
             get_user_default_value(
@@ -755,13 +777,13 @@ mod tests {
             ),
             Some(json!("seed-1"))
         );
-        // Default user di luar User Permission dibuang.
+        // A user default outside the User Permissions is dropped.
         defaults.insert("simple".into(), json!("seed-2"));
         assert_eq!(
             get_user_default_value(&df, &defaults, &entries, &allowed, None),
             None
         );
-        // Link ke User tidak pernah memakai User Permission.
+        // A Link to User never uses User Permission.
         let user = link("User", &[]);
         assert_eq!(
             get_user_default_value(&user, &defaults, &entries, &allowed, Some("x".into())),
@@ -769,7 +791,8 @@ mod tests {
         );
     }
 
-    /// Ctx uji atas DB pribadi (`KARAT_TEST_SITES`, snapshot v3) dengan session user `user`; `None` bila env tidak ada.
+    /// Test Ctx on a private DB (`KARAT_TEST_SITES`, snapshot v3) with session user `user`; `None` when the env is not
+    /// set.
     async fn db_ctx(user: &str) -> Option<Ctx> {
         let sites = std::env::var("KARAT_TEST_SITES").ok()?;
         let sites = karat_db::Sites::new(std::path::PathBuf::from(sites));
@@ -788,13 +811,13 @@ mod tests {
         Some(ctx)
     }
 
-    /// L1d-04, L1d-21, L1d-22: `frappe.db.get_value(ref_doctype, nilai, fieldname)` default `:DocType` memakai
-    /// dispatch `database.py:get_values`/`query.py:Engine.apply_filters` (nilai acuan konsol oracle, snapshot v3,
-    /// rollback): Single di-`cast` (`max_items` 25 int, `phone` NULL -> ""), bool -> `name = 0` (`ORDER BY creation
-    /// DESC`: `kt-simple-seed-3` qty 3), float -> ValueError, list operator -> validasi nama field, nama DocType bukan
-    /// Single -> None.
+    /// L1d-04, L1d-21, L1d-22: `frappe.db.get_value(ref_doctype, value, fieldname)` of a `:DocType` default uses the
+    /// dispatch of `database.py:get_values`/`query.py:Engine.apply_filters` (reference values from the oracle console,
+    /// snapshot v3, rollback): a Single is `cast` (`max_items` 25 int, `phone` NULL -> ""), bool -> `name = 0`
+    /// (`ORDER BY creation DESC`: `kt-simple-seed-3` qty 3), float -> ValueError, an operator list -> fieldname
+    /// validation, the name of a DocType that is not Single -> None.
     #[tokio::test]
-    async fn db_get_value_dispatch_tipe() {
+    async fn db_get_value_type_dispatch() {
         use serde_json::json;
         let Some(mut ctx) = db_ctx("Administrator").await else {
             return;
@@ -824,7 +847,8 @@ mod tests {
             .unwrap_err();
         assert_eq!(e.exc, karat_core::ExcType::ValueError);
         assert_eq!(e.message, "Unsupported filters type: float");
-        // Temuan review L1d-42: date/datetime/timedelta dari kolom induk juga `ValueError`, bukan dicari sebagai teks.
+        // Review finding L1d-42: date/datetime/timedelta from a parent column is also `ValueError`, not looked up as
+        // text.
         let cases = [
             (Value::Time(time::Duration::hours(1)), "timedelta"),
             (Value::Time(time::Duration::ZERO), "timedelta"),
@@ -862,14 +886,15 @@ mod tests {
         t.get(key).filter(|v| !v.is_null()).map(pyval::cstr)
     }
 
-    /// `Document._set_defaults()` baris child (`frappe.new_doc(df.options, parent_doc=self, parentfield=...)`):
-    /// default `:KT Simple` KT Validate Row.qty dibaca dari `parent_doc.kt_simple`, bukan `frappe.db.get_default`.
-    /// Nilai acuan dari konsol oracle (snapshot v3, user_perm, rollback): induk `kt_simple` = `kt-simple-seed-1` -> qty 1
-    /// dan `parent` = nama induk; `kt-m2-002` -> qty 0 dan `simple` = `kt-m2-002` (User Permission `is_default`);
-    /// `None`, `""`, atau nama yang tidak ada -> qty None; tanpa `parent_doc` -> `frappe.db.get_default("kt_simple")`
-    /// = `kt-simple-seed-2` -> qty 2, `parenttype` None. Template induk KT Validate memakai `kt-m2-002` (default user).
+    /// `Document._set_defaults()` of child rows (`frappe.new_doc(df.options, parent_doc=self, parentfield=...)`): the
+    /// `:KT Simple` default of KT Validate Row.qty is read from `parent_doc.kt_simple`, not `frappe.db.get_default`.
+    /// Reference values from the oracle console (snapshot v3, user_perm, rollback): parent `kt_simple` =
+    /// `kt-simple-seed-1` -> qty 1 and `parent` = the parent's name; `kt-m2-002` -> qty 0 and `simple` = `kt-m2-002`
+    /// (User Permission `is_default`); `None`, `""`, or a name that does not exist -> qty None; without `parent_doc` ->
+    /// `frappe.db.get_default("kt_simple")` = `kt-simple-seed-2` -> qty 2, `parenttype` None. The KT Validate parent
+    /// template uses `kt-m2-002` (user default).
     #[tokio::test]
-    async fn template_child_dari_parent_doc() {
+    async fn child_template_from_parent_doc() {
         let Some(mut ctx) = db_ctx("user_perm@example.com").await else {
             return;
         };
@@ -911,18 +936,20 @@ mod tests {
             assert!(row.get("qty").is_none_or(Value::is_null), "{row:?}");
         }
 
-        // Tanpa parent_doc (`reset_values_if_no_permlevel_access` baris baru): `frappe.db.get_default("kt_simple")`.
+        // Without parent_doc (`reset_values_if_no_permlevel_access` for a new row):
+        // `frappe.db.get_default("kt_simple")`.
         let row = new_doc_template(&mut ctx, &row_meta).await.unwrap();
         assert_eq!(row.get("qty"), Some(&Value::Int(2)));
         assert!(row.get("parenttype").is_none_or(Value::is_null));
     }
 
-    /// K-M5-44 (P1 handoff-s16): `create_new.py:make_new_doc` 44-45 memeriksa `doc.meta` atas `frappe._dict` hasil
-    /// `get_valid_dict` (selalu None), jadi `__unsaved: 1` dipasang untuk semua DocType, juga Single. Single tanpa baris
-    /// `tabSingles` (Customize Form di snapshot) dimuat lewat `load_from_db` -> `frappe.new_doc(as_dict=True)`:
-    /// `__unsaved` ikut, `__islocal` dibuang, nama = DocType. Single yang punya baris (KT Single) tidak memakai template.
+    /// K-M5-44 (P1 handoff-s16): `create_new.py:make_new_doc` 44-45 checks `doc.meta` on the `frappe._dict` returned by
+    /// `get_valid_dict` (always None), so `__unsaved: 1` is set for all DocTypes, Single too. A Single without
+    /// `tabSingles` rows (Customize Form in the snapshot) is loaded through `load_from_db` ->
+    /// `frappe.new_doc(as_dict=True)`: `__unsaved` comes along, `__islocal` is dropped, name = DocType. A Single that
+    /// has rows (KT Single) does not use the template.
     #[tokio::test]
-    async fn template_single_ber_unsaved() {
+    async fn single_template_with_unsaved() {
         let Some(mut ctx) = db_ctx("Administrator").await else {
             return;
         };
@@ -949,10 +976,10 @@ mod tests {
         assert!(single.doc.get("__unsaved").is_none());
     }
 
-    /// `validate_value_via_user_permissions`: tanpa User Permission atau `allowed_records` kosong selalu sah; nilai
-    /// list tidak pernah ada di `allowed_records`.
+    /// `validate_value_via_user_permissions`: without a User Permission or with empty `allowed_records` always valid; a
+    /// list value is never in `allowed_records`.
     #[test]
-    fn validasi_nilai_lewat_user_permission() {
+    fn value_validation_via_user_permission() {
         let df = link("KT Simple", &[("default", Value::from("seed-3"))]);
         let entries = [up("seed-1", None, 0), up("seed-3", Some("KT Parent"), 0)];
         let only_simple = vec![Some("seed-1".to_owned())];

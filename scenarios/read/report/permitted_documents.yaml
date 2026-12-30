@@ -1,0 +1,107 @@
+# FR-DESK-12 (S13, M6; R6): the report Permitted Documents For User
+# (`core/report/permitted_documents_for_user/permitted_documents_for_user.py:execute`): `only_for("System Manager")`,
+# `frappe.get_list(user=<user>)`, `in_list_view` columns with `data_fieldtypes` (`label:fieldtype:width or 100`),
+# `show_permissions` adds the `get_rights(doctype)` columns from `get_doc_permissions(doc, user)`. The rows are filtered
+# again by `get_filtered_data` for the session user. Execution errors: 500/403 from inside the `try` of `_run` (Error
+# Log `Report execution failed`).
+name: read/report/permitted_documents
+as: Administrator
+milestone: M6
+headers:
+  Accept: application/json
+steps:
+  - name: KT Simple for user_perm (User Permission)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.query_report.run
+      query: { report_name: Permitted Documents For User, filters: '{"user":"user_perm@example.com","doctype":"KT Simple"}' }
+    expect_same: [status, body]
+    tolerance: { body.message.execution_time: 15 }
+  - name: KT Simple with show_permissions
+    request:
+      method: GET
+      path: /api/method/frappe.desk.query_report.run
+      query: { report_name: Permitted Documents For User, filters: '{"user":"user_perm@example.com","doctype":"KT Simple","show_permissions":1}' }
+    expect_same: [status, body]
+    tolerance: { body.message.execution_time: 15 }
+  - name: KT Submittable with show_permissions (submit, cancel, amend)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.query_report.run
+      query: { report_name: Permitted Documents For User, filters: '{"user":"user_perm2@example.com","doctype":"KT Submittable","show_permissions":1}' }
+    expect_same: [status, body]
+    tolerance: { body.message.execution_time: 15 }
+  - name: KT Owned for user_limited (if_owner, DocShare) with show_permissions
+    request:
+      method: GET
+      path: /api/method/frappe.desk.query_report.run
+      query: { report_name: Permitted Documents For User, filters: '{"user":"user_limited@example.com","doctype":"KT Owned","show_permissions":1}' }
+    expect_same: [status, body]
+    tolerance: { body.message.execution_time: 15 }
+  - name: KT Types for user_limited (many fieldtypes in_list_view)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.query_report.run
+      query: { report_name: Permitted Documents For User, filters: '{"user":"user_limited@example.com","doctype":"KT Types"}' }
+    expect_same: [status, body]
+    tolerance: { body.message.execution_time: 15 }
+  - name: KT Parent (Link column) for user_perm
+    request:
+      method: GET
+      path: /api/method/frappe.desk.query_report.run
+      query: { report_name: Permitted Documents For User, filters: '{"user":"user_perm@example.com","doctype":"KT Parent"}' }
+    expect_same: [status, body]
+    tolerance: { body.message.execution_time: 15 }
+  - name: KT Titled (link title in _link_titles)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.query_report.run
+      query: { report_name: Permitted Documents For User, filters: '{"user":"user_limited@example.com","doctype":"KT Titled"}' }
+    expect_same: [status, body]
+    tolerance: { body.message.execution_time: 15 }
+  - name: DocType without permission for that user
+    request:
+      method: GET
+      path: /api/method/frappe.desk.query_report.run
+      query: { report_name: Permitted Documents For User, filters: '{"user":"user_limited@example.com","doctype":"KT Restricted"}' }
+    expect_same: [status, error_shape, body]
+  - name: without a filter (the empty filters list has no get)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.query_report.run
+      query: { report_name: Permitted Documents For User }
+    expect_same: [status, error_shape, body]
+  - name: without doctype
+    request:
+      method: GET
+      path: /api/method/frappe.desk.query_report.run
+      query: { report_name: Permitted Documents For User, filters: '{"user":"user_perm@example.com"}' }
+    expect_same: [status, error_shape, body]
+  - name: without user (session user)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.query_report.run
+      query: { report_name: Permitted Documents For User, filters: '{"doctype":"KT Titled"}' }
+    expect_same: [status, body]
+    tolerance: { body.message.execution_time: 15 }
+  - name: DocType does not exist
+    request:
+      method: GET
+      path: /api/method/frappe.desk.query_report.run
+      query: { report_name: Permitted Documents For User, filters: '{"user":"user_perm@example.com","doctype":"Tidak Ada"}' }
+    expect_same: [status, error_shape, body]
+  - name: by another System Manager
+    request:
+      method: GET
+      path: /api/method/frappe.desk.query_report.run
+      headers: { Authorization: "token ktsysmgrkey0001:ktsysmgrsec0001", Cookie: "" }
+      query: { report_name: Permitted Documents For User, filters: '{"user":"user_perm@example.com","doctype":"KT Simple"}' }
+    expect_same: [status, body]
+    tolerance: { body.message.execution_time: 15 }
+  - name: without a role
+    request:
+      method: GET
+      path: /api/method/frappe.desk.query_report.run
+      headers: { Authorization: "token ktpermkey000001:ktpermsec000001", Cookie: "" }
+      query: { report_name: Permitted Documents For User, filters: '{"user":"user_perm@example.com","doctype":"KT Simple"}' }
+    expect_same: [status, error_shape, body]

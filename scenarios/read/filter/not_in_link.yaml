@@ -1,8 +1,8 @@
-# DIHASILKAN: karat-difftest gen; jangan diedit (sumber: crates/karat-difftest/matrix/read-filter.yaml)
+# GENERATED: karat-difftest gen; do not edit (source: crates/karat-difftest/matrix/read-filter.yaml)
 name: read/filter/not_in_link
 as: Administrator
 milestone: M2
-description: "Matriks filter `not in` × Link User (KT Simple.user) lewat reportview.get (db_query_compat, filter 4 elemen), frappe.client.get_list, dan /api/resource (qb); dibatasi `name like kt-m2-%`."
+description: "Filter matrix `not in` × Link User (KT Simple.user) through reportview.get (db_query_compat, 4-element filter), frappe.client.get_list, and /api/resource (qb); restricted to `name like kt-m2-%`."
 headers: {Accept: application/json}
 steps:
   - name: "reportview.get [\"Guest\",\"Administrator\"]"

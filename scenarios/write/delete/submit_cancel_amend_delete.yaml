@@ -1,13 +1,14 @@
-# Alur submit, cancel, amend, hapus (FR-DOC-1, FR-DOC-11; tahap S12, docs/m3/delete.md 2.14, 2.15, urutan D7).
-# Transisi ilegal (`model/document.py: Document.check_docstatus_transition`, cancel draft 417), amend dari draft
-# atau nama tidak ada (`validate_amended_from`, "Amendment Not Allowed" dengan `get_link_to_form`), hapus dokumen
-# submitted (`delete_doc.py: check_permission_and_not_submitted`, "Submitted Record cannot be deleted"), ubah setelah
-# submit (`validate_update_after_submit`), nama amend (`naming.py: _set_amended_name`: `<asal>-1`, dari amendment
-# `<akar>-<n+1>`), amend ganda 409 (`DuplicateEntryError`), lalu hapus berurutan: amendment merujuk asalnya lewat
-# `amended_from`, dan cek link Delete tidak memfilter `docstatus`, jadi asal hanya bisa dihapus setelah
-# amendment-nya. Penyimpangan dari plan bagian 5 (`isolation: reset`): dokumen akar dibuat lewat v2 ber-`name`
-# (`flags.name_set`) dan nama amend diturunkan dari nama itu, jadi counter `KTS-` tidak tersentuh dan skenario
-# bisa jalan terhadap oracle hidup tanpa pemulihan; `revert_series_if_last` hanya membaca `tabSeries` (nomor 0).
+# The flow submit, cancel, amend, delete (FR-DOC-1, FR-DOC-11; stage S12, docs/m3/delete.md 2.14, 2.15, order D7).
+# Illegal transitions (`model/document.py: Document.check_docstatus_transition`, cancel a draft 417), amend from a draft
+# or from a missing name (`validate_amended_from`, "Amendment Not Allowed" with `get_link_to_form`), delete a submitted
+# document (`delete_doc.py: check_permission_and_not_submitted`, "Submitted Record cannot be deleted"), change after
+# submit (`validate_update_after_submit`), amendment names (`naming.py: _set_amended_name`: `<origin>-1`, from an
+# amendment `<root>-<n+1>`), duplicate amend 409 (`DuplicateEntryError`), then delete in order: an amendment refers to
+# its origin through `amended_from`, and the link check of Delete does not filter `docstatus`, so the origin can only be
+# deleted after its amendment. Difference from plan section 5 (`isolation: reset`): the root document is created through
+# v2 with a `name` (`flags.name_set`) and the amendment names are derived from that name, so the counter `KTS-` is not
+# touched and the scenario can run against the live oracle without a restore; `revert_series_if_last` only reads
+# `tabSeries` (number 0).
 name: write/delete/submit_cancel_amend_delete
 as: Administrator
 milestone: M3
@@ -21,28 +22,28 @@ steps:
       json: { name: "${t}", title: "${t}", amount: 10 }
     expect_same: [status, body]
 
-  - name: cancel draft lewat frappe.client.cancel (417)
+  - name: cancel draft via frappe.client.cancel (417)
     request:
       method: POST
       path: /api/method/frappe.client.cancel
       json: { doctype: KT Submittable, name: "${t}" }
     expect_same: [status, error_shape, body, raw]
 
-  - name: cancel draft lewat Desk (417)
+  - name: cancel draft via Desk (417)
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.cancel
       form: { doctype: KT Submittable, name: "${t}" }
     expect_same: [status, error_shape, body, raw]
 
-  - name: amend dari draft ditolak (417)
+  - name: amend from a draft rejected (417)
     request:
       method: POST
       path: /api/method/frappe.client.insert
       json: { doc: { doctype: KT Submittable, title: "${t}", amount: 10, amended_from: "${t}" } }
     expect_same: [status, error_shape, body, raw]
 
-  - name: amend dari nama tidak ada ditolak (417)
+  - name: amend from a name that does not exist rejected (417)
     request:
       method: POST
       path: /api/method/frappe.client.insert
@@ -51,7 +52,7 @@ steps:
     db_check:
       - { table: tabKT Submittable, where: "name like '${t}%'", settle: 5000 }
 
-  - name: submit lewat v1 run_method
+  - name: submit through v1 run_method
     request:
       method: POST
       path: "/api/resource/KT Submittable/${t}"
@@ -66,14 +67,14 @@ steps:
     request: { method: DELETE, path: "/api/v2/document/KT Submittable/${t}" }
     expect_same: [status, error_shape, body, raw]
 
-  - name: set_value title setelah submit (417)
+  - name: set_value title after submit (417)
     request:
       method: POST
       path: /api/method/frappe.client.set_value
       json: { doctype: KT Submittable, name: "${t}", fieldname: title, value: "${t}-ubah" }
     expect_same: [status, error_shape, body, raw]
 
-  - name: set_value amount sama setelah submit
+  - name: set_value same amount after submit
     request:
       method: POST
       path: /api/method/frappe.client.set_value
@@ -82,14 +83,14 @@ steps:
     db_check:
       - { table: tabKT Submittable, where: "name like '${t}%'", settle: 5000 }
 
-  - name: cancel lewat Desk
+  - name: cancel through Desk
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.cancel
       form: { doctype: KT Submittable, name: "${t}" }
     expect_same: [status, body]
 
-  - name: cancel lagi (417)
+  - name: cancel again (417)
     request:
       method: POST
       path: /api/method/frappe.client.cancel
@@ -103,7 +104,7 @@ steps:
       json: { run_method: submit }
     expect_same: [status, error_shape, body, raw]
 
-  - name: amend pertama
+  - name: first amend
     request:
       method: POST
       path: /api/method/frappe.client.insert
@@ -112,28 +113,28 @@ steps:
     db_check:
       - { table: tabKT Submittable, where: "name like '${t}%'", settle: 5000 }
 
-  - name: amend ganda dari asal yang sama (409)
+  - name: duplicate amend from the same original (409)
     request:
       method: POST
       path: /api/method/frappe.client.insert
       json: { doc: { doctype: KT Submittable, title: "${t}", amount: 12, amended_from: "${t}" } }
     expect_same: [status, error_shape, body, raw]
 
-  - name: submit amend pertama
+  - name: submit the first amend
     request:
       method: POST
       path: "/api/resource/KT Submittable/${t}-1"
       json: { run_method: submit }
     expect_same: [status, body]
 
-  - name: cancel amend pertama
+  - name: cancel the first amend
     request:
       method: POST
       path: /api/method/frappe.client.cancel
       json: { doctype: KT Submittable, name: "${t}-1" }
     expect_same: [status, body]
 
-  - name: amend kedua dari amendment
+  - name: second amend from the amendment
     request:
       method: POST
       path: /api/method/frappe.client.insert
@@ -142,26 +143,26 @@ steps:
     db_check:
       - { table: tabKT Submittable, where: "name like '${t}%'", settle: 5000 }
 
-  - name: hapus asal yang dirujuk amendment (417)
+  - name: delete the original referenced by an amendment (417)
     request: { method: DELETE, path: "/api/resource/KT Submittable/${t}" }
     expect_same: [status, error_shape, body, raw]
 
-  - name: hapus amend pertama yang dirujuk amend kedua (417)
+  - name: delete the first amend referenced by the second amend (417)
     request:
       method: POST
       path: /api/method/frappe.client.delete
       json: { doctype: KT Submittable, name: "${t}-1" }
     expect_same: [status, error_shape, body, raw]
 
-  - name: hapus amend kedua (draft)
+  - name: delete the second amend (draft)
     request: { method: DELETE, path: "/api/resource/KT Submittable/${t}-2" }
     expect_same: [status, body, raw]
 
-  - name: hapus amend pertama
+  - name: delete the first amend
     request: { method: DELETE, path: "/api/v2/document/KT Submittable/${t}-1" }
     expect_same: [status, body, raw]
 
-  - name: hapus asal
+  - name: delete the original
     request:
       method: POST
       path: /api/method/frappe.client.delete

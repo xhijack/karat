@@ -1,0 +1,17 @@
+# Puncak memori `karat serve` rilis 8b707763, 28 Des 2026 21.12-21.31 WIB (K-M6-59, K-M6-67). Proses baru per kasus, pool 16, dua putaran.
+# rss_awal, puncak_1 dan puncak_2 (VmHWM sesudah tiap putaran), dan rss_diam (VmRSS sesudah 60 dtk diam) dalam MiB.
+kasus	serentak	putaran	rss_awal	puncak_1	puncak_2	rss_diam	terlama_dtk	status	jawaban_mib	catatan
+teks 8 MiB x 4	4	2	46	262	280	249	0.8	{"200": 8}	8.0	32 MiB teks, jatah body penuh
+teks 8 MiB x 8	8	2	46	321	352	275	1.0	{"200": 16}	8.0	64 MiB teks, separuhnya antre
+teks 15 MiB x 2	2	2	46	249	401	342	1.0	{"200": 4}	15.0	di bawah max_allowed_packet 16 MiB
+teks 24 MiB x 1	1	2	46	241	265	146	0.4	{"500": 2}	0.0	di atas max_allowed_packet; hanya jatah body
+JSON padat 1,9 juta x 1	1	2	46	183	187	48	0.2	{"200": 2}	0.0	bobot satu body di batas
+JSON padat 1,4 juta x 4	4	2	46	261	273	86	0.2	{"200": 8}	0.0	dua serentak mengisi jatah besar
+JSON objek 1,9 juta x 1	1	2	45	427	568	493	0.5	{"417": 2}	0.0	satu body di batas, lewat REST
+JSON objek 1,4 juta x 4	4	2	45	914	1173	995	0.9	{"417": 8}	0.0	dua serentak mengisi jatah besar, lewat REST
+expand 1.880 baris x 1	1	2	45	421	548	174	0.4	{"200": 2}	184.2	tepat di bawah EXPAND_COPY_BYTES
+expand 1.880 baris x 4	4	2	45	1352	1862	565	0.7	{"200": 8}	184.2	tepat di bawah EXPAND_COPY_BYTES
+expand 2.200 baris x 1	1	2	45	243	440	440	0.1	{"417": 2}	0.0	di atas batas, ditolak
+report 100 ribu baris x 1	1	2	46	286	389	331	0.8	{"200": 2}	10.6	K-M6-67
+report 100 ribu baris x 4	4	2	46	706	1066	1018	1.4	{"200": 8}	10.6	K-M6-67
+report 100 ribu baris x 8	8	2	46	1236	1708	1521	1.9	{"200": 16}	10.6	K-M6-67

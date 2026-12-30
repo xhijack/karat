@@ -1,29 +1,29 @@
-# FR-DESK-5, review G2 B-3 (a): frappe/desk/search.py:get_link_title (672-684) hanya memberi judul bila title_field
-# ada di `get_permitted_fields` dan user punya izin `select` atas dokumen itu; selain itu nama dikembalikan.
-# `user_perm` (token API, K-G1-6) dibatasi User Permission KT Simple: KT Types `ktt-003` merujuk KT Simple di luar
-# izinnya sehingga judulnya tersembunyi, `ktt-001` tampil. Kasus negatif ini menjaga cek `has_permission(select, doc)`
-# di `crates/karat-desk/src/search/link.rs`. Hanya membaca (tahap G2-fix).
+# FR-DESK-5, review G2 B-3 (a): frappe/desk/search.py:get_link_title (672-684) only gives the title when title_field is
+# in `get_permitted_fields` and the user has `select` permission on that document; otherwise the name is returned.
+# `user_perm` (API token, K-G1-6) is restricted by the User Permission on KT Simple: KT Types `ktt-003` refers to a KT
+# Simple outside that permission, so its title is hidden, `ktt-001` is shown. This negative case guards the
+# `has_permission(select, doc)` check in `crates/karat-desk/src/search/link.rs`. Read only (stage G2-fix).
 name: read/link/get_link_title_user_perm
 milestone: M4
 headers:
   Accept: application/json
   Authorization: "token ktpermkey000001:ktpermsec000001"
 steps:
-  - name: judul tersembunyi User Permission (ktt-003)
+  - name: title hidden by User Permission (ktt-003)
     request:
       method: GET
       path: /api/method/frappe.desk.search.get_link_title
       query: { doctype: KT Types, docname: ktt-003 }
     expect_same: [status, body]
 
-  - name: judul tampil (ktt-001)
+  - name: title shown (ktt-001)
     request:
       method: GET
       path: /api/method/frappe.desk.search.get_link_title
       query: { doctype: KT Types, docname: ktt-001 }
     expect_same: [status, body]
 
-  - name: Scheduled Job Type tanpa izin baca (nama dikembalikan)
+  - name: Scheduled Job Type without read permission (name is returned)
     request:
       method: GET
       path: /api/method/frappe.desk.search.get_link_title

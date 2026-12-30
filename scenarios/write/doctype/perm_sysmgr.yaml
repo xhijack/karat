@@ -1,0 +1,240 @@
+# A System Manager who is not Administrator (doctype.md 2.1, E8-E10, J11):
+# `doctype.py:validate_permissions.validate_permission_for_all_role` rejects automatic roles and `is_custom` roles in a
+# custom DocType; System Manager is accepted. `user_limited` gets 403 for insert, save, and delete. A standard DocType
+# is still rejected by `check_developer_mode`. API key, so no session.
+name: write/doctype/perm_sysmgr
+milestone: M6
+isolation: reset
+ddl: true
+db_diff: auto
+headers:
+  Accept: "application/json"
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+  Origin: "${origin}"
+steps:
+  - name: user_limited insert rejected
+    request:
+      method: POST
+      path: "/api/method/frappe.client.insert"
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001" }
+      json:
+        doc:
+          doctype: DocType
+          name: KT6 Izin
+          module: Karat Fixtures V4
+          custom: 1
+          naming_rule: Random
+          autoname: hash
+          fields: [{ fieldname: title, label: Title, fieldtype: Data }]
+    expect_same: [status, headers.content-type, body]
+
+  - name: role All rejected
+    request:
+      method: POST
+      path: "/api/method/frappe.client.insert"
+      headers: { Authorization: "token ktsysmgrkey0001:ktsysmgrsec0001" }
+      json:
+        doc:
+          doctype: DocType
+          name: KT6 Izin
+          module: Karat Fixtures V4
+          custom: 1
+          naming_rule: Random
+          autoname: hash
+          permissions: [{ role: All, read: 1, write: 1, create: 1 }]
+          fields: [{ fieldname: title, label: Title, fieldtype: Data }]
+    expect_same: [status, headers.content-type, body]
+
+  - name: role Guest rejected
+    request:
+      method: POST
+      path: "/api/method/frappe.client.insert"
+      headers: { Authorization: "token ktsysmgrkey0001:ktsysmgrsec0001" }
+      json:
+        doc:
+          doctype: DocType
+          name: KT6 Izin
+          module: Karat Fixtures V4
+          custom: 1
+          naming_rule: Random
+          autoname: hash
+          permissions:
+            - { role: System Manager, read: 1, write: 1, create: 1 }
+            - { role: Guest, read: 1, write: 1, create: 1 }
+          fields: [{ fieldname: title, label: Title, fieldtype: Data }]
+    expect_same: [status, headers.content-type, body]
+
+  - name: custom role rejected
+    request:
+      method: POST
+      path: "/api/method/frappe.client.insert"
+      headers: { Authorization: "token ktsysmgrkey0001:ktsysmgrsec0001" }
+      json:
+        doc:
+          doctype: DocType
+          name: KT6 Izin
+          module: Karat Fixtures V4
+          custom: 1
+          naming_rule: Random
+          autoname: hash
+          permissions: [{ role: KT Custom Role, read: 1, write: 1, create: 1 }]
+          fields: [{ fieldname: title, label: Title, fieldtype: Data }]
+    expect_same: [status, headers.content-type, body]
+
+  - name: custom 0 rejected
+    request:
+      method: POST
+      path: "/api/method/frappe.client.insert"
+      headers: { Authorization: "token ktsysmgrkey0001:ktsysmgrsec0001" }
+      json:
+        doc:
+          doctype: DocType
+          name: KT6 Izin
+          module: Karat Fixtures V4
+          custom: 0
+          naming_rule: Random
+          autoname: hash
+          fields: [{ fieldname: title, label: Title, fieldtype: Data }]
+    expect_same: [status, headers.content-type, body]
+
+  - name: System Manager accepted
+    request:
+      method: POST
+      path: "/api/method/frappe.client.insert"
+      headers: { Authorization: "token ktsysmgrkey0001:ktsysmgrsec0001" }
+      json:
+        doc:
+          doctype: DocType
+          name: KT6 Izin
+          module: Karat Fixtures V4
+          custom: 1
+          naming_rule: Random
+          autoname: hash
+          permissions: [{ role: System Manager, read: 1, write: 1, create: 1 }]
+          fields: [{ fieldname: title, label: Title, fieldtype: Data }]
+    expect_same: [status, headers.content-type, body]
+    db_check:
+      - { table: tabDocType, where: "name = 'KT6 Izin'" }
+      - { table: tabDocField, where: "parent = 'KT6 Izin'" }
+      - { table: tabDocPerm, where: "parent = 'KT6 Izin'" }
+      - { table: tabPermission Log, where: "for_document = 'KT6 Izin'" }
+
+  - name: System Manager creates a document
+    request:
+      method: POST
+      path: "/api/resource/KT6 Izin"
+      headers: { Authorization: "token ktsysmgrkey0001:ktsysmgrsec0001" }
+      json: { title: a }
+    expect_same: [status, body]
+
+  - name: user_limited rejected in the new DocType
+    request:
+      method: POST
+      path: "/api/resource/KT6 Izin"
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001" }
+      json: { title: b }
+    expect_same: [status, body]
+
+  - name: System Manager adding role Desk User rejected
+    request:
+      method: PUT
+      path: "/api/resource/DocType/KT6 Izin"
+      headers: { Authorization: "token ktsysmgrkey0001:ktsysmgrsec0001" }
+      json:
+        permissions:
+          - { role: System Manager, read: 1, write: 1, create: 1 }
+          - { role: Desk User, read: 1, write: 1, create: 1 }
+    expect_same: [status, body]
+
+  - name: System Manager grants permission to KT User
+    request:
+      method: PUT
+      path: "/api/resource/DocType/KT6 Izin"
+      headers: { Authorization: "token ktsysmgrkey0001:ktsysmgrsec0001" }
+      json:
+        permissions:
+          - { role: System Manager, read: 1, write: 1, create: 1 }
+          - { role: KT User, read: 1, write: 1, create: 1 }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabDocPerm, where: "parent = 'KT6 Izin'" }
+      - { table: tabPermission Log, where: "for_document = 'KT6 Izin'" }
+
+  - name: user_limited is now allowed
+    request:
+      method: POST
+      path: "/api/resource/KT6 Izin"
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001" }
+      json: { title: c }
+    expect_same: [status, body]
+
+  - name: user_limited save DocType rejected
+    request:
+      method: PUT
+      path: "/api/resource/DocType/KT6 Izin"
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001" }
+      json: { description: x }
+    expect_same: [status, body]
+
+  - name: user_limited delete DocType rejected
+    request:
+      method: POST
+      path: "/api/method/frappe.client.delete"
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001" }
+      json: { doctype: DocType, name: KT6 Izin }
+    expect_same: [status, headers.content-type, body]
+
+  - name: System Manager save standard DocType rejected
+    request:
+      method: PUT
+      path: "/api/resource/DocType/KT Simple"
+      headers: { Authorization: "token ktsysmgrkey0001:ktsysmgrsec0001" }
+      json: { description: x }
+    expect_same: [status, body]
+
+  - name: System Manager delete standard DocType rejected
+    request:
+      method: POST
+      path: "/api/method/frappe.client.delete"
+      headers: { Authorization: "token ktsysmgrkey0001:ktsysmgrsec0001" }
+      json: { doctype: DocType, name: KT Simple }
+    expect_same: [status, headers.content-type, body]
+
+  - name: "user_limited deletes a standard DocType: guard before permission"
+    request:
+      method: POST
+      path: "/api/method/frappe.client.delete"
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001" }
+      json: { doctype: DocType, name: KT Simple }
+    expect_same: [status, headers.content-type, body]
+
+  - name: user_limited creating a Module Def rejected
+    request:
+      method: POST
+      path: "/api/method/frappe.client.insert"
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001" }
+      json: { doc: { doctype: Module Def, module_name: KT6 Modul L, custom: 1 } }
+    expect_same: [status, headers.content-type, body]
+
+  - name: System Manager creates a Module Def
+    request:
+      method: POST
+      path: "/api/method/frappe.client.insert"
+      headers: { Authorization: "token ktsysmgrkey0001:ktsysmgrsec0001" }
+      json: { doc: { doctype: Module Def, module_name: KT6 Modul S, custom: 1 } }
+    expect_same: [status, headers.content-type, body]
+    db_check:
+      - { table: tabWorkspace, where: "name = 'KT6 Modul S'" }
+
+  - name: System Manager deletes
+    request:
+      method: POST
+      path: "/api/method/frappe.client.delete"
+      headers: { Authorization: "token ktsysmgrkey0001:ktsysmgrsec0001" }
+      json: { doctype: DocType, name: KT6 Izin }
+    expect_same: [status, headers.content-type, body]
+    db_check:
+      - { table: tabDocType, where: "name = 'KT6 Izin'" }
+      - { table: tabDocField, where: "parent = 'KT6 Izin'" }
+      - { table: tabDocPerm, where: "parent = 'KT6 Izin'" }

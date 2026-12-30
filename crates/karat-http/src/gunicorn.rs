@@ -1,23 +1,24 @@
-//! Halaman error gunicorn 23.0.0 (`gunicorn/util.py:write_error`, dipanggil `gunicorn/workers/base.py:
-//! Worker.handle_error`): jawaban bila exception lolos dari WSGI app Frappe (`app.py:application`), mis. objek yang
-//! tidak bisa diserialisasi gagal lagi di `utils/response.py:report_error`, atau commit/rollback akhir request yang
-//! gagal di blok `else`. Tidak ada respons Frappe sama sekali: tanpa `process_response` (`Cache-Control`), cookie,
-//! atau header `X-Page-Name`. Header keamanan dan `Server` ditambahkan lapisan nginx seperti respons lain.
+//! The gunicorn 23.0.0 error page (`gunicorn/util.py:write_error`, called by
+//! `gunicorn/workers/base.py: Worker.handle_error`): the answer when an exception escapes from Frappe's WSGI app
+//! (`app.py:application`), e.g. an object that cannot be serialised fails again in `utils/response.py:report_error`, or
+//! the commit/rollback at the end of the request fails in the `else` block. There is no Frappe response at all: no
+//! `process_response` (`Cache-Control`), cookies, or `X-Page-Name` header. The security headers and `Server` are added
+//! by the nginx layer as for other responses.
 
 use axum::body::Body;
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::Response;
 
-/// `textwrap.dedent(html_error) % {"reason": reason, "mesg": html.escape(mesg)}` dengan `mesg` kosong untuk
-/// exception biasa (bukan error parsing request).
+/// `textwrap.dedent(html_error) % {"reason": reason, "mesg": html.escape(mesg)}` with an empty `mesg` for a
+/// normal exception (not a request parsing error).
 pub fn body(reason: &str) -> String {
     format!(
         "<html>\n  <head>\n    <title>{reason}</title>\n  </head>\n  <body>\n    <h1><p>{reason}</p></h1>\n    \n  </body>\n</html>\n"
     )
 }
 
-/// `write_error(sock, 500, "Internal Server Error", "")`: `Content-Type: text/html` (tanpa charset); `Connection:
-/// close` gunicorn tidak sampai ke klien (nginx menjaga koneksinya sendiri).
+/// `write_error(sock, 500, "Internal Server Error", "")`: `Content-Type: text/html` (without charset); gunicorn's
+/// `Connection: close` does not reach the client (nginx keeps its own connection).
 pub fn internal_error() -> Response {
     let mut res = Response::new(Body::from(body("Internal Server Error")));
     *res.status_mut() = StatusCode::INTERNAL_SERVER_ERROR;
@@ -31,8 +32,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn halaman_500_sama_dengan_oracle() {
-        // Direkam dari oracle: POST reportview.get_list {"run": false} (141 byte).
+    fn page_500_matches_oracle() {
+        // Recorded from the oracle: POST reportview.get_list {"run": false} (141 bytes).
         let b = body("Internal Server Error");
         assert_eq!(
             b,

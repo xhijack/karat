@@ -1,74 +1,74 @@
-//! Pemulihan berkas site (H3, docs/m4/plan.md tahap S2, M4-D1) dan aturan kunci oracle untuk pemanggil Rust
+//! Restore of site files (H3, docs/m4/plan.md stage S2, M4-D1) and the oracle lock rules for Rust callers
 //! (M4-D21 a).
 //!
-//! Snapshot berkas `fixtures/files.tar` dibuat `FORCE=1 scripts/snapshot.sh` dari `sites/oracle.localhost` di jendela
-//! fixture (tar deterministik, anggota `public/files/…` dan `private/files/…`, tanpa `.temp-*`) dan berpasangan dengan
-//! `fixtures/snapshot.sql.gz`: baris `tabFile` snapshot merujuk berkas di dalamnya. [`reset_files`] mengosongkan
-//! `public/files` dan `private/files` satu site lalu mengekstrak tar itu, sama dengan `scripts/harness.sh:
-//! reset_oracle_files` dan `reset_karat_files`. Tanpa ini berkas sisa skenario membuat
-//! `frappe/core/doctype/file/utils.py:generate_file_name` memberi akhiran hash (`path_exists` atas
-//! `frappe/utils/__init__.py:get_files_path`), sehingga `file_url` berbeda antar-run dan antar-sisi
+//! The file snapshot `fixtures/files.tar` is made by `FORCE=1 scripts/snapshot.sh` from `sites/oracle.localhost` in
+//! the fixture window (a deterministic tar, members `public/files/…` and `private/files/…`, without `.temp-*`) and
+//! is paired with `fixtures/snapshot.sql.gz`: the `tabFile` rows of the snapshot refer to the files in it.
+//! [`reset_files`] empties `public/files` and `private/files` of one site and then extracts that tar, the same as
+//! `scripts/harness.sh: reset_oracle_files` and `reset_karat_files`. Without this, leftover files of scenarios make
+//! `frappe/core/doctype/file/utils.py:generate_file_name` add a hash suffix (`path_exists` on
+//! `frappe/utils/__init__.py:get_files_path`), so that `file_url` differs between runs and between sides
 //! (docs/m4/files.md 5.5).
 //!
-//! Sisi oracle hanya boleh dipulihkan di jendela pemulihan (M4-D4 a/d): perintahnya
-//! `docker compose -p <proyek> exec -T -u frappe backend sh -c …` dengan tar lewat stdin. Sisi Karat memakai `tar`
-//! lokal. Keduanya menolak direktori yang tidak memuat `site_config.json`, dan setiap anggota tar diperiksa lebih
-//! dulu (hanya berkas biasa dan direktori di bawah `public/files` atau `private/files`, tanpa `..`).
+//! The oracle side may only be restored in a restore window (M4-D4 a/d): the command is `docker compose -p
+//! <project> exec -T -u frappe backend sh -c …` with the tar on stdin. The Karat side uses the local `tar`. Both
+//! reject a directory that does not contain `site_config.json`, and every tar member is checked first (only regular
+//! files and directories under `public/files` or `private/files`, without `..`).
 //!
-//! [`manifest`] memberi daftar `sha256sum` berkas kedua direktori (format `fixtures/files-v4.sha256`, urut path,
-//! `.temp-*` diabaikan karena `frappe/handler.py:upload_file` menulis lalu menghapusnya, docs/m4/acceptance.md jebakan
-//! 3).
+//! [`manifest`] gives the `sha256sum` list of the files in both directories (the format of
+//! `fixtures/files-v4.sha256`, sorted by path, `.temp-*` ignored because `frappe/handler.py:upload_file` writes and
+//! then deletes them, docs/m4/acceptance.md pitfall 3).
 //!
-//! **Pagar oracle hidup** (docs/m5/plan.md M5-D18 h butir 1, M5-D5 l): tulisan harness ke oracle hidup (reset DB
-//! `reset-db`, `FLUSHALL` cache, reset berkas) hanya di dalam jendela pemulihan sendiri ([`inside_oracle_window`]);
-//! di luar jendela [`guard_live_oracle`] menolak dengan pesan `TIDAK-DIJALANKAN` sebelum perintah apa pun dijalankan.
-//! Sasaran dianggap oracle hidup bila proyek compose = [`LIVE_ORACLE_PROJECT`] atau nama DB tidak berawalan `karat_`
-//! (DB site oracle dibuat `bench new-site` dengan nama acak `_<hex>`; DB Karat, pristine, dan OE selalu `karat_…`,
-//! M5-D6). **Penanda kotor** (M5-D5 k): [`oracle_dirty_path`] (`<kunci>.dirty`) ditulis `oracle_window_begin` dan
-//! dihapus `oracle_dirty_clear` di langkah akhir jendela; selama ada, kunci bersama ditolak
-//! (`crate::guard::acquire_shared`).
+//! **Live oracle guard** (docs/m5/plan.md M5-D18 h item 1, M5-D5 l): harness writes to the live oracle (DB reset
+//!  `reset-db`, cache `FLUSHALL`, file reset) are only allowed inside the harness's own restore window
+//!  ([`inside_oracle_window`]); outside a window [`guard_live_oracle`] rejects them with a `NOT-RUN` message before
+//!  any command runs. A target counts as the live oracle when the compose project = [`LIVE_ORACLE_PROJECT`] or the
+//!  DB name does not start with `karat_` (the oracle's site DB is made by `bench new-site` with a random name
+//!  `_<hex>`; the DBs of Karat, pristine, and the OE are always `karat_…`, M5-D6). **Dirty marker** (M5-D5 k):
+//!  [`oracle_dirty_path`] (`<lock>.dirty`) is written by `oracle_window_begin` and removed by `oracle_dirty_clear`
+//!  in the last step of the window; while it exists, the shared lock is refused (`crate::guard::acquire_shared`).
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-/// Direktori `sites` bench di container `backend` oracle.
+/// Bench `sites` directory in the oracle's `backend` container.
 pub const ORACLE_SITES_DIR: &str = "/home/frappe/frappe-bench/sites";
 
-/// File kunci oracle bawaan (`scripts/harness.sh: ORACLE_LOCK`); `KARAT_ORACLE_LOCK` menimpanya (uji).
+/// Default oracle lock file (`scripts/harness.sh: ORACLE_LOCK`); `KARAT_ORACLE_LOCK` overrides it (tests).
 pub const ORACLE_LOCK_DEFAULT: &str = "/tmp/karat-oracle.lock";
 
-/// Batas waktu satu perintah pemulihan (docker atau tar lokal).
+/// Time limit of one restore command (docker or local tar).
 pub const FS_TIMEOUT: Duration = Duration::from_secs(120);
 
-/// Direktori berkas site yang dipulihkan (`get_files_path` publik dan privat).
+/// Site file directories that are restored (`get_files_path`, public and private).
 pub const FILE_DIRS: [&str; 2] = ["public/files", "private/files"];
 
-/// Sisi yang berkasnya dipulihkan.
+/// The side whose files are restored.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FsSide {
-    /// Filesystem lokal (Karat, `var/sites-…/<site>`).
+    /// Local filesystem (Karat, `var/sites-…/<site>`).
     Local,
-    /// Container `backend` proyek compose oracle (bawaan `karat-oracle`); path site di dalam container
-    /// (`ORACLE_SITES_DIR/<site>`). Hanya di jendela pemulihan.
+    /// `backend` container of the oracle's compose project (default `karat-oracle`); the site path inside the container
+    /// (`ORACLE_SITES_DIR/<site>`). Only in a restore window.
     OracleCompose { project: String },
 }
 
-/// Hasil [`reset_files`].
+/// Result of [`reset_files`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FsReset {
-    /// Jumlah berkas biasa di `public/files` + `private/files` sesudah pemulihan.
+    /// Number of regular files in `public/files` + `private/files` after the restore.
     pub files: usize,
-    /// Anggota tar yang diekstrak (0 bila tanpa tar).
+    /// Tar members that were extracted (0 without a tar).
     pub members: usize,
 }
 
-/// Skrip pemulihan satu site, dijalankan `sh -c SKRIP sh <direktori site> <0|1 ada tar>` di sisi mana pun.
-/// `find -mindepth 1 -delete` juga menghapus berkas titik (`.temp-*`). Keluaran: jumlah berkas biasa sesudahnya.
+/// Restore script of one site, run as `sh -c SCRIPT sh <site directory> <0|1 has tar>` on either side.
+/// `find -mindepth 1 -delete` also deletes dot files (`.temp-*`). Output: the number of regular files afterwards.
 const RESET_SCRIPT: &str = r#"set -eu
 cd "$1"
-[ -f site_config.json ] || { echo "bukan direktori site (tanpa site_config.json): $1" >&2; exit 3; }
+[ -f site_config.json ] || { echo "not a site directory (no site_config.json): $1" >&2; exit 3; }
 for d in public/files private/files; do
   mkdir -p "$d"
   find "$d" -mindepth 1 -delete
@@ -79,29 +79,32 @@ fi
 find public/files private/files -type d -user "$(id -u)" -exec chmod a+rwx {} +
 find public/files private/files -type f | wc -l"#;
 
-/// Skrip manifest: `sha256sum` setiap berkas biasa (tanpa `.temp-*`), path relatif direktori site, urut `LC_ALL=C`.
+/// Manifest script: `sha256sum` of every regular file (without `.temp-*`), paths relative to the site directory,
+/// sorted with `LC_ALL=C`.
 const MANIFEST_SCRIPT: &str = r#"set -eu
 cd "$1"
-[ -f site_config.json ] || { echo "bukan direktori site (tanpa site_config.json): $1" >&2; exit 3; }
+[ -f site_config.json ] || { echo "not a site directory (no site_config.json): $1" >&2; exit 3; }
 find public/files private/files -type f ! -name '.temp-*' -print0 2>/dev/null | LC_ALL=C sort -z \
   | xargs -0 -r sha256sum"#;
 
-/// Kosongkan `public/files` dan `private/files` di `site_dir` (direktori site, `<sites>/<site>`) lalu ekstrak `tar`
-/// (bila ada). `tar = None` hanya mengosongkan (snapshot tanpa berkas, mis. fixture v3). Sesudahnya direktori berkas
-/// milik pemroses dibuka `a+rwx` (tar membawa mode 755): di OE (M5-D18) direktori kerja milik host, sedangkan
-/// gunicorn container berjalan sebagai uid `frappe` dan `frappe/handler.py:upload_file` menulis
-/// `public/files/.temp-*` di sana (M5 S9, `write/file/settings_reset`). Direktori milik uid lain dilewati.
+/// Empty `public/files` and `private/files` in `site_dir` (the site directory, `<sites>/<site>`), then extract
+/// `tar` (if any). `tar = None` only empties them (a snapshot without files, e.g. fixture v3). Afterwards the file
+/// directories owned by the process are opened to `a+rwx` (the tar carries mode 755): in the OE (M5-D18) the
+/// working directory belongs to the host, while the container's gunicorn runs as uid `frappe` and
+/// `frappe/handler.py:upload_file` writes `public/files/.temp-*` there (M5 S9, `write/file/settings_reset`).
+/// Directories owned by another uid are skipped.
 ///
-/// Dipanggil runner untuk `isolation: reset` (`runner.rs: reset_side`, tahap S3) sesudah `dbdiff::reset_db`, dengan
-/// `site_dir` = `--karat-sites/<karat-host>` untuk sisi Karat dan `ORACLE_SITES_DIR/<oracle-host>` untuk oracle.
+/// Called by the runner for `isolation: reset` (`runner.rs: reset_side`, stage S3) after `dbdiff::reset_db`, with
+/// `site_dir` = `--karat-sites/<karat-host>` for the Karat side and `ORACLE_SITES_DIR/<oracle-host>` for the
+/// oracle.
 ///
-/// Sisi oracle hidup ([`LIVE_ORACLE_PROJECT`]) di luar jendela sendiri ditolak `TIDAK-DIJALANKAN` sebelum `docker`
-/// dipanggil (M5-D18 h butir 1).
+/// The live oracle side ([`LIVE_ORACLE_PROJECT`]) outside its own window is rejected with `NOT-RUN` before `docker`
+/// is called (M5-D18 h item 1).
 pub fn reset_files(side: &FsSide, site_dir: &Path, tar: Option<&Path>) -> Result<FsReset, String> {
     reset_files_with("docker", side, site_dir, tar, inside_oracle_window())
 }
 
-/// Seperti [`reset_files`] dengan program `docker` dan keadaan jendela yang bisa diganti (uji).
+/// Like [`reset_files`], with a `docker` program and window state that can be replaced (tests).
 fn reset_files_with(
     docker: &str,
     side: &FsSide,
@@ -112,7 +115,7 @@ fn reset_files_with(
     if let FsSide::OracleCompose { project } = side {
         live_oracle_guard(
             &LiveOracleTarget::Compose(project),
-            "reset berkas oracle",
+            "reset oracle files",
             inside_window,
         )?;
     }
@@ -125,18 +128,18 @@ fn reset_files_with(
     let files = out
         .trim()
         .parse::<usize>()
-        .map_err(|_| format!("keluaran pemulihan berkas bukan angka: {:?}", out.trim()))?;
+        .map_err(|_| format!("file restore output is not a number: {:?}", out.trim()))?;
     Ok(FsReset { files, members })
 }
 
-/// Daftar `sha256  path` berkas `public/files` dan `private/files` site (tanpa `.temp-*`), satu baris per berkas,
-/// format `sha256sum` dan `fixtures/files-v4.sha256`.
+/// List of `sha256  path` of the files in `public/files` and `private/files` of the site (without `.temp-*`), one
+/// line per file, in the format of `sha256sum` and `fixtures/files-v4.sha256`.
 pub fn manifest(side: &FsSide, site_dir: &Path) -> Result<String, String> {
     run_script("docker", side, site_dir, MANIFEST_SCRIPT, &[], None)
 }
 
-/// Anggota tar yang sah: berkas biasa atau direktori, path relatif di bawah `public/files` atau `private/files`, tanpa
-/// komponen `..`. Mengembalikan jumlah anggota.
+/// Valid tar members: regular files or directories, relative paths under `public/files` or `private/files`, without
+/// `..` components. Returns the number of members.
 pub fn check_tar(tar: &Path) -> Result<usize, String> {
     let out = run(
         Command::new("tar").arg("-tvf").arg(tar).env("LC_ALL", "C"),
@@ -151,17 +154,19 @@ pub fn check_tar(tar: &Path) -> Result<usize, String> {
     Ok(n)
 }
 
-/// Satu baris `tar -tvf` (`<mode> <owner>/<group> <size> <date> <time> <name>`).
+/// One line of `tar -tvf` (`<mode> <owner>/<group> <size> <date> <time> <name>`).
 fn check_member_line(line: &str) -> Result<(), String> {
     let kind = line.chars().next().unwrap_or('?');
     if kind != '-' && kind != 'd' {
-        return Err(format!("anggota tar bukan berkas biasa/direktori: {line}"));
+        return Err(format!(
+            "tar member is not a regular file/directory: {line}"
+        ));
     }
-    let name = after_fields(line, 5).ok_or_else(|| format!("baris tar tidak dikenal: {line}"))?;
+    let name = after_fields(line, 5).ok_or_else(|| format!("unknown tar line: {line}"))?;
     check_member_name(name)
 }
 
-/// Sisa `line` sesudah `n` kolom berpemisah spasi (nama anggota boleh berspasi).
+/// The rest of `line` after `n` space-separated columns (a member name may contain spaces).
 fn after_fields(line: &str, n: usize) -> Option<&str> {
     let mut rest = line.trim_start();
     for _ in 0..n {
@@ -171,8 +176,8 @@ fn after_fields(line: &str, n: usize) -> Option<&str> {
     (!rest.is_empty()).then_some(rest)
 }
 
-/// Nama anggota tar: relatif, tanpa `..`, di bawah salah satu [`FILE_DIRS`] (direktori induk `public`/`private`
-/// sendiri juga boleh).
+/// Name of a tar member: relative, without `..`, under one of [`FILE_DIRS`] (the parent directories
+/// `public`/`private` themselves are allowed too).
 pub fn check_member_name(name: &str) -> Result<(), String> {
     let n = name.strip_prefix("./").unwrap_or(name);
     let n = n.trim_end_matches('/');
@@ -180,7 +185,7 @@ pub fn check_member_name(name: &str) -> Result<(), String> {
         return Ok(());
     }
     if n.starts_with('/') || n.split('/').any(|c| c == ".." || c.is_empty()) {
-        return Err(format!("nama anggota tar tidak sah: {name:?}"));
+        return Err(format!("invalid tar member name: {name:?}"));
     }
     let ok = matches!(n, "public" | "private")
         || FILE_DIRS
@@ -190,12 +195,13 @@ pub fn check_member_name(name: &str) -> Result<(), String> {
         Ok(())
     } else {
         Err(format!(
-            "anggota tar di luar public/files dan private/files: {name:?}"
+            "tar member outside public/files and private/files: {name:?}"
         ))
     }
 }
 
-/// Jalankan skrip pemulihan/manifest di sisi `side` dengan argumen `site_dir` lalu `args`; `stdin` = isi berkas.
+/// Run a restore/manifest script on side `side` with the arguments `site_dir` and then `args`; `stdin` = file
+/// content.
 fn run_script(
     docker: &str,
     side: &FsSide,
@@ -206,13 +212,11 @@ fn run_script(
 ) -> Result<String, String> {
     let dir = site_dir
         .to_str()
-        .ok_or_else(|| format!("path site bukan UTF-8: {}", site_dir.display()))?;
+        .ok_or_else(|| format!("site path is not UTF-8: {}", site_dir.display()))?;
     let mut cmd = match side {
         FsSide::Local => {
             if !site_dir.join("site_config.json").is_file() {
-                return Err(format!(
-                    "bukan direktori site (tanpa site_config.json): {dir}"
-                ));
+                return Err(format!("not a site directory (no site_config.json): {dir}"));
             }
             let mut c = Command::new("sh");
             c.arg("-c").arg(script).arg("sh").arg(dir);
@@ -221,7 +225,7 @@ fn run_script(
         FsSide::OracleCompose { project } => {
             if !site_dir.starts_with(ORACLE_SITES_DIR) {
                 return Err(format!(
-                    "path site oracle di luar {ORACLE_SITES_DIR}: {dir}"
+                    "oracle site path outside {ORACLE_SITES_DIR}: {dir}"
                 ));
             }
             let mut c = Command::new(docker);
@@ -240,7 +244,7 @@ fn run_script(
     run(&mut cmd, stdin)
 }
 
-/// Jalankan `cmd` berbatas [`FS_TIMEOUT`]; stdout bila status 0.
+/// Run `cmd` limited by [`FS_TIMEOUT`]; stdout when the status is 0.
 fn run(cmd: &mut Command, stdin: Option<&Path>) -> Result<String, String> {
     let input = match stdin {
         Some(p) => {
@@ -254,7 +258,7 @@ fn run(cmd: &mut Command, stdin: Option<&Path>) -> Result<String, String> {
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|e| format!("{:?}: {e}", cmd.get_program()))?;
-    // Pembaca stdout/stderr di thread supaya pipa penuh tidak menahan proses.
+    // Readers of stdout/stderr on threads, so that a full pipe does not block the process.
     let mut out_pipe = child.stdout.take();
     let mut err_pipe = child.stderr.take();
     let out_t = std::thread::spawn(move || {
@@ -278,7 +282,7 @@ fn run(cmd: &mut Command, stdin: Option<&Path>) -> Result<String, String> {
             Ok(None) if start.elapsed() >= FS_TIMEOUT => {
                 let _ = child.kill();
                 let _ = child.wait();
-                return Err(format!("batas waktu {} dtk", FS_TIMEOUT.as_secs()));
+                return Err(format!("timed out after {} s", FS_TIMEOUT.as_secs()));
             }
             Ok(None) => std::thread::sleep(Duration::from_millis(20)),
             Err(e) => return Err(e.to_string()),
@@ -293,17 +297,17 @@ fn run(cmd: &mut Command, stdin: Option<&Path>) -> Result<String, String> {
     Ok(String::from_utf8_lossy(&out).into_owned())
 }
 
-/// File kunci oracle (`KARAT_ORACLE_LOCK` atau [`ORACLE_LOCK_DEFAULT`]), sama dengan `scripts/harness.sh`.
+/// Oracle lock file (`KARAT_ORACLE_LOCK` or [`ORACLE_LOCK_DEFAULT`]), the same as `scripts/harness.sh`.
 pub fn oracle_lock_path() -> PathBuf {
     std::env::var_os("KARAT_ORACLE_LOCK")
         .filter(|v| !v.is_empty())
         .map_or_else(|| PathBuf::from(ORACLE_LOCK_DEFAULT), PathBuf::from)
 }
 
-/// Benar bila proses ini membawa token jendela oracle yang sedang aktif (`KARAT_ORACLE_WINDOW` sama dengan `token=`
-/// di `<kunci>.window` dan proses penahannya hidup), sama dengan `scripts/harness.sh: inside_oracle_window`. Pemanggil
-/// `File::lock_shared` (M4-D21 a) tidak mengambil kunci bersama bila benar, karena kunci eksklusif dipegang jendelanya
-/// sendiri.
+/// True when this process carries the token of the active oracle window (`KARAT_ORACLE_WINDOW` equals `token=` in
+/// `<lock>.window` and the process that holds it is alive), the same as `scripts/harness.sh: inside_oracle_window`.
+/// When true, callers of `File::lock_shared` (M4-D21 a) do not take the shared lock, because their own window holds
+/// the exclusive lock.
 pub fn inside_oracle_window() -> bool {
     let Some(want) = std::env::var("KARAT_ORACLE_WINDOW")
         .ok()
@@ -321,24 +325,24 @@ pub fn inside_oracle_window() -> bool {
     })
 }
 
-/// Proyek compose oracle hidup (`oracle/compose.yaml`, `scripts/harness.sh: compose`).
+/// Compose project of the live oracle (`oracle/compose.yaml`, `scripts/harness.sh: compose`).
 pub const LIVE_ORACLE_PROJECT: &str = "karat-oracle";
 
-/// Awalan nama DB milik Karat (DB tahap, gerbang, CI, pristine, OE; M5-D6). DB lain di server MariaDB 3320 dianggap
-/// DB site oracle hidup.
+/// Name prefix of Karat's DBs (stage, gate, CI, pristine, and OE DBs; M5-D6). Any other DB on the MariaDB server
+/// 3320 is taken to be the site DB of the live oracle.
 pub const KARAT_DB_PREFIX: &str = "karat_";
 
-/// Sasaran tulis harness yang mungkin oracle hidup.
+/// A harness write target that may be the live oracle.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LiveOracleTarget<'a> {
-    /// Nama DB di server MariaDB oracle (`reset-db`, pemulihan DB).
+    /// DB name on the oracle's MariaDB server (`reset-db`, DB restore).
     Db(&'a str),
-    /// Proyek `docker compose -p` (`FLUSHALL` `redis-cache`, reset berkas `backend`).
+    /// `docker compose -p` project (`FLUSHALL` of `redis-cache`, file reset of `backend`).
     Compose(&'a str),
 }
 
 impl LiveOracleTarget<'_> {
-    /// Benar bila sasaran ini oracle hidup.
+    /// True when this target is the live oracle.
     pub fn is_live(&self) -> bool {
         match self {
             LiveOracleTarget::Db(db) => is_live_oracle_db(db),
@@ -347,14 +351,14 @@ impl LiveOracleTarget<'_> {
     }
 }
 
-/// Benar bila `db` bukan DB milik Karat ([`KARAT_DB_PREFIX`]), jadi diperlakukan sebagai DB site oracle hidup
-/// (nama acak `bench new-site`, mis. `_3e18…`). Nama kosong juga dianggap hidup (tidak pernah boleh ditulis).
+/// True when `db` is not a Karat DB ([`KARAT_DB_PREFIX`]), so it is treated as the site DB of the live oracle
+/// (a random `bench new-site` name, e.g. `_3e18…`). An empty name counts as live too (it may never be written).
 pub fn is_live_oracle_db(db: &str) -> bool {
     !db.starts_with(KARAT_DB_PREFIX)
 }
 
-/// Pagar oracle hidup (M5-D18 h butir 1): `what` terhadap `target` hanya boleh di dalam jendela sendiri. Galat memuat
-/// `TIDAK-DIJALANKAN`; pemanggil wajib berhenti sebelum menjalankan perintah apa pun.
+/// Live oracle guard (M5-D18 h item 1): `what` on `target` is only allowed inside its own window. The error
+/// contains `NOT-RUN`; the caller must stop before running any command.
 pub fn live_oracle_guard(
     target: &LiveOracleTarget<'_>,
     what: &str,
@@ -364,33 +368,34 @@ pub fn live_oracle_guard(
         return Ok(());
     }
     let t = match target {
-        LiveOracleTarget::Db(db) => format!("DB oracle hidup `{db}`"),
-        LiveOracleTarget::Compose(p) => format!("proyek compose oracle hidup `{p}`"),
+        LiveOracleTarget::Db(db) => format!("live oracle DB `{db}`"),
+        LiveOracleTarget::Compose(p) => format!("live oracle compose project `{p}`"),
     };
     Err(format!(
-        "TIDAK-DIJALANKAN: {what} terhadap {t} di luar jendela oracle (M5-D18 h; hanya agen gerbang di dalam \
+        "NOT-RUN: {what} against {t} outside the oracle window (M5-D18 h; only the gate agent inside \
          oracle_window_begin, token KARAT_ORACLE_WINDOW)"
     ))
 }
 
-/// [`live_oracle_guard`] dengan keadaan jendela proses ini ([`inside_oracle_window`]).
+/// [`live_oracle_guard`] with the window state of this process ([`inside_oracle_window`]).
 pub fn guard_live_oracle(target: &LiveOracleTarget<'_>, what: &str) -> Result<(), String> {
     live_oracle_guard(target, what, inside_oracle_window())
 }
 
-/// Penanda kotor oracle (`<kunci>.dirty`, M5-D5 k), sama dengan `scripts/harness.sh: oracle_is_dirty`.
+/// Oracle dirty marker (`<lock>.dirty`, M5-D5 k), the same as `scripts/harness.sh: oracle_is_dirty`.
 pub fn oracle_dirty_path() -> PathBuf {
     dirty_path_of(&oracle_lock_path())
 }
 
-/// `<kunci>.dirty` untuk file kunci `lock`.
+/// `<lock>.dirty` for the lock file `lock`.
 pub fn dirty_path_of(lock: &Path) -> PathBuf {
     let mut p = lock.as_os_str().to_owned();
     p.push(".dirty");
     PathBuf::from(p)
 }
 
-/// Isi `<kunci>.window` cocok dengan token `want` dan pid penahannya hidup menurut `alive`.
+/// The content of `<lock>.window` matches the token `want`, and the pid that holds it is alive according to
+/// `alive`.
 fn window_matches(state: &str, want: &str, alive: impl Fn(&str) -> bool) -> bool {
     let get = |k: &str| {
         state
@@ -411,7 +416,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn nama_anggota_tar() {
+    fn tar_member_names() {
         for ok in [
             "public/files/a.txt",
             "./private/files/kt4/b.png",
@@ -435,7 +440,7 @@ mod tests {
     }
 
     #[test]
-    fn baris_tar_verbose() {
+    fn verbose_tar_lines() {
         assert!(
             check_member_line("-rw-rw-r-- 0/0 5 1970-01-01 00:00 public/files/a b.txt").is_ok()
         );
@@ -443,7 +448,7 @@ mod tests {
         let e =
             check_member_line("lrwxrwxrwx 0/0 0 1970-01-01 00:00 public/files/l -> /etc/passwd")
                 .unwrap_err();
-        assert!(e.contains("bukan berkas biasa"), "{e}");
+        assert!(e.contains("not a regular file"), "{e}");
         assert!(
             check_member_line("hrw-r--r-- 0/0 0 1970-01-01 00:00 public/files/h link to x")
                 .is_err()
@@ -451,7 +456,7 @@ mod tests {
     }
 
     #[test]
-    fn token_jendela() {
+    fn window_token() {
         let st = "pid=123\ntoken=w1-2-3\nlabel=G1\nsince=x\n";
         assert!(window_matches(st, "w1-2-3", |p| p == "123"));
         assert!(!window_matches(st, "w1-2-4", |_| true));
@@ -461,7 +466,7 @@ mod tests {
     }
 
     #[test]
-    fn pagar_oracle_hidup() {
+    fn live_oracle_fence_targets() {
         let live = [
             LiveOracleTarget::Db("_3e181f3821d6dfc2"),
             LiveOracleTarget::Db(""),
@@ -472,7 +477,7 @@ mod tests {
         for t in live {
             assert!(t.is_live(), "{t:?}");
             let e = live_oracle_guard(&t, "reset-db", false).unwrap_err();
-            assert!(e.starts_with("TIDAK-DIJALANKAN: reset-db"), "{e}");
+            assert!(e.starts_with("NOT-RUN: reset-db"), "{e}");
             assert!(live_oracle_guard(&t, "reset-db", true).is_ok(), "{t:?}");
         }
         for t in [
@@ -490,10 +495,10 @@ mod tests {
         );
     }
 
-    /// Sisi lokal: isi lama dibuang, tar diekstrak, dan direktori berkas bisa ditulis uid lain (OE, M5 S9) walau tar
-    /// membawa mode 755.
+    /// Local side: old content is removed, the tar is extracted, and the file directories are writable for another uid
+    /// (OE, M5 S9) even though the tar carries mode 755.
     #[test]
-    fn sisi_lokal_direktori_berkas_terbuka() {
+    fn local_side_file_directory_is_open() {
         use std::os::unix::fs::PermissionsExt;
         let base = std::env::temp_dir().join(format!(
             "karat-fsrestore-lokal-{}-{}",
@@ -538,10 +543,11 @@ mod tests {
         std::fs::remove_dir_all(&base).unwrap();
     }
 
-    /// Sisi oracle lewat program `docker` tiruan yang menjalankan `sh -c` lokal: susunan argumen
-    /// `compose -p <proyek> exec -T -u frappe backend sh -c …` dan stdin tar diuji tanpa menyentuh oracle.
+    /// Oracle side through a fake `docker` program that runs `sh -c` locally: the argument layout
+    /// `compose -p <project> exec -T -u frappe backend sh -c …` and the tar on stdin are tested without touching the
+    /// oracle.
     #[test]
-    fn sisi_oracle_lewat_docker_tiruan() {
+    fn oracle_side_through_fake_docker() {
         let base = std::env::temp_dir().join(format!(
             "karat-fsrestore-unit-{}-{}",
             std::process::id(),
@@ -554,7 +560,7 @@ mod tests {
         std::fs::create_dir_all(&bin).unwrap();
         let log = base.join("argv.txt");
         let docker = bin.join("docker");
-        // Argumen 1-8 harus persis; sisanya (`sh -c SKRIP sh DIR …`) dijalankan lokal dengan DIR dipetakan ke $ROOT.
+        // Arguments 1-8 must be exact; the rest (`sh -c SCRIPT sh DIR …`) runs locally with DIR mapped to $ROOT.
         std::fs::write(
             &docker,
             format!(
@@ -581,10 +587,10 @@ mod tests {
         let side = FsSide::OracleCompose {
             project: "karat-oracle".into(),
         };
-        // Tanpa token jendela: TIDAK-DIJALANKAN, docker tidak pernah dipanggil (M5-D18 h butir 1).
+        // Without a window token: NOT-RUN, docker is never called (M5-D18 h item 1).
         let e = reset_files_with(docker.to_str().unwrap(), &side, &site, None, false).unwrap_err();
-        assert!(e.contains("TIDAK-DIJALANKAN"), "{e}");
-        assert!(!log.exists(), "docker terpanggil tanpa jendela");
+        assert!(e.contains("NOT-RUN"), "{e}");
+        assert!(!log.exists(), "docker was called without a window");
         assert!(local.join("public/files/sisa.txt").exists());
 
         let r = reset_files_with(docker.to_str().unwrap(), &side, &site, None, true).unwrap();
@@ -603,7 +609,7 @@ mod tests {
             "compose -p karat-oracle exec -T -u frappe backend"
         );
 
-        // Path di luar ORACLE_SITES_DIR ditolak sebelum docker dipanggil.
+        // A path outside ORACLE_SITES_DIR is rejected before docker is called.
         let e = reset_files_with(
             docker.to_str().unwrap(),
             &side,
@@ -612,7 +618,7 @@ mod tests {
             true,
         )
         .unwrap_err();
-        assert!(e.contains("di luar"), "{e}");
+        assert!(e.contains("outside"), "{e}");
         std::fs::remove_dir_all(&base).unwrap();
     }
 }

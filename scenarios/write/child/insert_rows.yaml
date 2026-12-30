@@ -1,11 +1,11 @@
-# Insert dokumen dengan baris child (FR-DOC-6, M3-D7; tahap S8). Upstream `model/document.py`: `Document.update` ->
-# `extend` -> `append` -> `_init_child` (parent/parenttype/parentfield dari induk menimpa nilai klien, `docstatus`
-# None -> 0, tanpa name -> `__islocal`), `append` mengisi `idx = len(table)` hanya bila `idx` falsy (tanpa penomoran
-# ulang, errata E-11), `_set_defaults` (template child ber-`__unsaved: 1` untuk baris `is_new()`),
-# `set_new_name(set_child_names=True)` (nama child kiriman klien ditimpa hash), `set_user_and_timestamp`
-# (owner/creation klien dipertahankan, kosong -> milik induk), `set_docstatus` (docstatus induk ke child), lalu
-# `db_insert` per baris. Baca ulang: `load_children_from_db` ORDER BY idx lewat `_init_child`, jadi `idx` 0 di DB
-# dibaca sebagai posisinya (`len(table)`).
+# Inserts documents with child rows (FR-DOC-6, M3-D7; stage S8). Upstream `model/document.py`: `Document.update` ->
+# `extend` -> `append` -> `_init_child` (parent/parenttype/parentfield from the parent overwrite the client values,
+# `docstatus` None -> 0, without name -> `__islocal`), `append` fills `idx = len(table)` only when `idx` is falsy (no
+# renumbering, errata E-11), `_set_defaults` (child template with `__unsaved: 1` for `is_new()` rows),
+# `set_new_name(set_child_names=True)` (child names sent by the client are overwritten with a hash),
+# `set_user_and_timestamp` (client owner/creation are kept, empty -> those of the parent), `set_docstatus` (docstatus of
+# the parent to the children), then `db_insert` per row. Read back: `load_children_from_db` ORDER BY idx through
+# `_init_child`, so an `idx` of 0 in the DB is read as its position (`len(table)`).
 name: write/child/insert_rows
 as: user_limited@example.com
 milestone: M3
@@ -13,7 +13,7 @@ vars:
   title: "e2e-${uniq}-rows"
   row_name: "e2e-${uniq}-klien"
 steps:
-  - name: insert v1 dengan aturan idx dan nilai klien di baris
+  - name: insert v1 with the idx rules and client values in the rows
     request:
       method: POST
       path: /api/resource/KT Ref Doc
@@ -34,18 +34,18 @@ steps:
       - { table: tabKT Ref Doc Item, where: "parent = '${n}'" }
       - { table: tabKT Ref Doc Item, where: "name = '${row_name}'" }
 
-  - name: baca ulang v1 urut idx, idx 0 jadi posisinya
+  - name: read again v1 ordered by idx, idx 0 becomes its position
     request: { method: GET, path: "/api/resource/KT Ref Doc/${n}" }
     expect_same: [status, body, raw]
 
-  - name: getdoc Desk dengan baris child
+  - name: getdoc Desk with child rows
     request:
       method: GET
       path: /api/method/frappe.desk.form.load.getdoc
       query: { doctype: KT Ref Doc, name: "${n}" }
     expect_same: [status, body.docs, body.docinfo.versions]
 
-  - name: insert tanpa key items dan dengan items kosong
+  - name: insert without key items and with empty items
     request:
       method: POST
       path: /api/resource/KT Ref Doc
@@ -55,7 +55,7 @@ steps:
     db_check:
       - { table: tabKT Ref Doc Item, where: "parent = '${k}'" }
 
-  - name: insert v2 dengan baris child
+  - name: insert v2 with child rows
     request:
       method: POST
       path: /api/v2/document/KT Ref Doc

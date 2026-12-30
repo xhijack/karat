@@ -1,6 +1,6 @@
-//! Role User lewat dokumen: `add_roles`/`remove_roles` (`user.py` 826-838) dan method modul `bulk_add_roles`/
-//! `bulk_remove_roles` (`user.py` 1791-1882, `user_list.js:74`) beserta `_validate_bulk_role_args`, `_assign_roles`,
-//! `_unassign_roles` (job antrean `long` untuk lebih dari 20 user).
+//! User roles through the document: `add_roles`/`remove_roles` (`user.py` 826-838) and the module methods
+//! `bulk_add_roles`/ `bulk_remove_roles` (`user.py` 1791-1882, `user_list.js:74`) with `_validate_bulk_role_args`,
+//! `_assign_roles`, `_unassign_roles` (a `long` queue job for more than 20 users).
 
 use super::row_str;
 use crate::DocState;
@@ -14,18 +14,18 @@ pub const ASSIGN_ROLES: &str = "frappe.core.doctype.user.user._assign_roles";
 /// Path job `_unassign_roles`.
 pub const UNASSIGN_ROLES: &str = "frappe.core.doctype.user.user._unassign_roles";
 
-/// `add_roles(*roles)`: `append_roles(*roles)` lalu `self.save()`.
+/// `add_roles(*roles)`: `append_roles(*roles)`, then `self.save()`.
 pub async fn add_roles(ctx: &mut Ctx, st: &mut DocState, roles: &[String]) -> FrappeResult<()> {
     super::validate::append_roles(st, roles)?;
     Box::pin(crate::lifecycle::save(ctx, st)).await
 }
 
-/// `remove_roles(*roles)`: baris role yang disebut dibuang (baris pertama per role, seperti dict `{d.role: d}` yang
-/// menyimpan baris terakhir per role), lalu `self.save()`.
+/// `remove_roles(*roles)`: the rows of the given roles are dropped (the last row per role, like the dict `{d.role: d}`
+/// that keeps the last row per role), then `self.save()`.
 pub async fn remove_roles(ctx: &mut Ctx, st: &mut DocState, roles: &[String]) -> FrappeResult<()> {
     if let Some(table) = st.doc.children.get_mut("roles") {
         for role in roles {
-            // `existing_roles = {d.role: d for d in self.get("roles")}`: baris terakhir dengan role itu.
+            // `existing_roles = {d.role: d for d in self.get("roles")}`: the last row with that role.
             if let Some(idx) = table
                 .iter()
                 .rposition(|r| row_str(r, "role").as_deref() == Some(role.as_str()))
@@ -37,15 +37,15 @@ pub async fn remove_roles(ctx: &mut Ctx, st: &mut DocState, roles: &[String]) ->
     Box::pin(crate::lifecycle::save(ctx, st)).await
 }
 
-/// `_validate_bulk_role_args(users, roles)` (1855-1868): str -> `frappe.parse_json`; bukan list str ->
+/// `_validate_bulk_role_args(users, roles)` (1855-1868): str -> `frappe.parse_json`; not a list of str ->
 /// `throw("Users must be a list of string identifiers.")` / `"Roles must be a list of string identifiers."`.
 pub fn validate_bulk_role_args(
     ctx: &mut Ctx,
     users: &Json,
     roles: &Json,
 ) -> FrappeResult<(Vec<String>, Vec<String>)> {
-    let users = parse_list(users);
-    let roles = parse_list(roles);
+    let users = karat_core::json::parse_json(users)?;
+    let roles = karat_core::json::parse_json(roles)?;
     let Some(users) = str_list(&users) else {
         return Err(ctx.throw(
             ExcType::ValidationError,
@@ -61,14 +61,6 @@ pub fn validate_bulk_role_args(
     Ok((users, roles))
 }
 
-/// `frappe.parse_json(x)` untuk str: JSON valid -> nilainya, selain itu str apa adanya.
-fn parse_list(v: &Json) -> Json {
-    match v {
-        Json::String(s) => serde_json::from_str(s).unwrap_or_else(|_| v.clone()),
-        other => other.clone(),
-    }
-}
-
 fn str_list(v: &Json) -> Option<Vec<String>> {
     match v {
         Json::Array(items) => items
@@ -79,7 +71,7 @@ fn str_list(v: &Json) -> Option<Vec<String>> {
     }
 }
 
-/// Arah operasi bulk.
+/// Direction of the bulk operation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BulkOp {
     Add,
@@ -96,8 +88,8 @@ impl BulkOp {
 }
 
 /// `bulk_add_roles`/`bulk_remove_roles` (1791-1852): `frappe.has_permission("User", "write", throw=True)`,
-/// validasi argumen, kosong -> None; lebih dari 500 user -> throw; lebih dari 20 -> enqueue `long` after-commit
-/// dan alert "queued"; selain itu sinkron dan alert hijau.
+/// argument validation, empty -> None; more than 500 users -> throw; more than 20 -> enqueue `long` after commit
+/// and the alert "queued"; otherwise synchronous and a green alert.
 pub async fn bulk_roles(ctx: &mut Ctx, users: &Json, roles: &Json, op: BulkOp) -> FrappeResult<()> {
     karat_perm::has_permission_or_throw(ctx, karat_perm::HasPerm::new(super::DOCTYPE, "write"))
         .await?;
@@ -140,7 +132,7 @@ pub async fn bulk_roles(ctx: &mut Ctx, users: &Json, roles: &Json, op: BulkOp) -
     ctx.msgprint(MsgPrint::new(msg).alert().indicator("green"))
 }
 
-/// `_assign_roles(users, roles)` / `_unassign_roles(users, roles)`: `frappe.get_doc("User", user_id)` lalu
+/// `_assign_roles(users, roles)` / `_unassign_roles(users, roles)`: `frappe.get_doc("User", user_id)`, then
 /// `add_roles(*roles)` / `remove_roles(*roles)` per user.
 pub async fn run_bulk(
     ctx: &mut Ctx,
@@ -161,7 +153,7 @@ pub async fn run_bulk(
     Ok(())
 }
 
-/// Argumen job `users`/`roles` (list str).
+/// Job arguments `users`/`roles` (list of str).
 pub fn job_args(kwargs: &Map<String, Json>) -> FrappeResult<(Vec<String>, Vec<String>)> {
     let get = |k: &str| {
         kwargs.get(k).and_then(str_list).ok_or_else(|| {
@@ -179,10 +171,35 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    /// `_validate_bulk_role_args`: `frappe.parse_json` for text, then a list of texts.
+    #[tokio::test]
+    async fn bulk_arguments() {
+        let mut ctx = crate::error_log::tests::mem_ctx();
+        let mut parse = |users: Json, roles: Json| {
+            validate_bulk_role_args(&mut ctx, &users, &roles).map_err(|e| e.exc)
+        };
+        let list = |v: &str| vec![v.to_owned()];
+        assert_eq!(
+            parse(json!("[\"a\"]"), json!(["b"])),
+            Ok((list("a"), list("b")))
+        );
+        assert_eq!(
+            parse(json!("\"a\""), json!([])),
+            Err(ExcType::ValidationError)
+        );
+        assert_eq!(
+            parse(json!([1]), json!("x")),
+            Err(ExcType::OrjsonJSONDecodeError)
+        );
+        let over = format!("[0{}]", ",0".repeat(karat_core::limits::JSON_VALUES));
+        assert_eq!(
+            parse(json!(over), json!([])),
+            Err(ExcType::OrjsonJSONDecodeError)
+        );
+    }
+
     #[test]
-    fn parse_json_list_dan_str() {
-        assert_eq!(parse_list(&json!("[\"a\"]")), json!(["a"]));
-        assert_eq!(parse_list(&json!("abc")), json!("abc"));
+    fn list_of_text() {
         assert_eq!(
             str_list(&json!(["a", "b"])),
             Some(vec!["a".into(), "b".into()])

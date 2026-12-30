@@ -1,6 +1,6 @@
-//! Hook permission tujuh DocType navigasi Desk (FR-DESK-6 "permission penuh", `SPEC.md:542`; bagian M4 S-PERM-01,
-//! docs/m4/boot.md 2.3 dan 5.1 W8, plan M4 S5a N1) beserta data permission Desk yang dipakai hook dan
-//! `karat_desk::nav` (`desk_views.py:_build_user_pages_or_reports`, `permissions.py:get_doctypes_with_read`,
+//! Permission hooks of the seven Desk navigation DocTypes (FR-DESK-6 "full permissions", `SPEC.md:542`; the M4 part of
+//! S-PERM-01, docs/m4/boot.md 2.3 and 5.1 W8, plan M4 S5a N1) together with the Desk permission data used by the hooks
+//! and by `karat_desk::nav` (`desk_views.py:_build_user_pages_or_reports`, `permissions.py:get_doctypes_with_read`,
 //! `utils/modules.py:get_modules_from_all_apps_for_user`).
 //!
 //! | DocType | `has_permission` | `permission_query_conditions` |
@@ -13,21 +13,22 @@
 //! | Number Card | `desk/doctype/number_card/number_card.py:has_permission` | `number_card.py:get_permission_query_conditions` |
 //! | Dashboard Settings | `desk/doctype/dashboard_settings/dashboard_settings.py:has_permission` | `dashboard_settings.py:get_permission_query_conditions` |
 //!
-//! Kondisi string SQL upstream menjadi `sea_query::Condition` dengan nilai bind (D-6), dengan kualifikasi kolom
-//! seperti teks upstream: string tangan Workspace/Dock/Custom Sidebar/Dashboard/Dashboard Chart/Dashboard Settings
-//! menulis `` `tab<DocType>`.`kolom` ``, sedangkan Number Card dirender pypika `get_sql(quote_char="`")` tanpa
-//! namespace (`` `type` ``, `` `report_name` ``).
+//! The upstream SQL string conditions become `sea_query::Condition` with bind values (D-6), with column qualification
+//! as in the upstream text: the handwritten strings of Workspace/Dock/Custom Sidebar/Dashboard/Dashboard
+//! Chart/Dashboard Settings write `` `tab<DocType>`.`column` ``, while Number Card is rendered by pypika
+//! `get_sql(quote_char="`")` without a namespace (`` `type` ``, `` `report_name` ``).
 //!
-//! Bug upstream yang ditiru (docs/m4/boot.md bagian 6 butir 10): `isin([])` pypika menulis `IN ()`, yang ditolak
-//! parser MariaDB dengan 1064 `ProgrammingError`. PQC Number Card untuk user tanpa report yang diizinkan
-//! menghasilkan `` `report_name` IN () ``, jadi `GET /api/resource/Number Card` oracle 500. Di fixture v4 cabang ini
-//! tidak tercapai lewat HTTP: semua user uji memegang KT User, dan `kt4-report-norole` tanpa Has Role tetap diizinkan
-//! (`desk_views.py: DeskViews._build_user_pages_or_reports`, cabang `rows_with_no_roles`), sehingga skenario
-//! `read/perm/desk_doctypes_*` menjawab 200 (review G1 A-3/D-1). Cabang `IN ()` diuji `tests/perm_db.rs:
-//! number_card_tanpa_report_diizinkan_1064` (semua report dinonaktifkan di transaksi yang di-rollback; golden bench
-//! console oracle). Karat mengirim teks `IN ()` yang sama ke MariaDB (teks statis tanpa nilai klien, D-6 aman),
-//! sehingga kelas, kode, dan pesan sampai awal teks `near '...'` sama; sisa teks `near` mengikuti DEV-23. Daftar
-//! kosong di PQC Dashboard Chart upstream menjadi literal `False` (bukan `IN ()`), dan itu juga ditiru.
+//! Replicated upstream bug (docs/m4/boot.md part 6 item 10): pypika `isin([])` writes `IN ()`, which the MariaDB parser
+//! rejects with 1064 `ProgrammingError`. The Number Card PQC for a user without any permitted report produces ``
+//! `report_name` IN () ``, so `GET /api/resource/Number Card` gives 500 on the oracle. In fixture v4 this branch is not
+//! reached over HTTP: all test users have KT User, and `kt4-report-norole` without a Has Role is still permitted
+//! (`desk_views.py: DeskViews._build_user_pages_or_reports`, branch `rows_with_no_roles`), so the scenarios
+//! `read/perm/desk_doctypes_*` answer 200 (review G1 A-3/D-1). The `IN ()` branch is tested by
+//! `tests/perm_db.rs: number_card_without_permitted_report_1064` (all reports disabled in a transaction that is rolled
+//! back; golden from the bench console of the oracle). Karat sends the same `IN ()` text to MariaDB (static text
+//! without client values, safe under D-6), so the class, the code, and the message up to the start of the `near '...'`
+//! text are the same; the rest of the `near` text follows DEV-23. An empty list in the upstream Dashboard Chart PQC
+//! becomes the literal `False` (not `IN ()`), and that is replicated too.
 
 use super::{col, text};
 use crate::query::PermEnv;
@@ -66,7 +67,7 @@ const DASHBOARD_SETTINGS_HAS_PERMISSION: &str =
 const DASHBOARD_SETTINGS_QUERY: &str =
     "frappe.desk.doctype.dashboard_settings.dashboard_settings.get_permission_query_conditions";
 
-/// Path manifest `has_permission` yang di-port modul ini.
+/// Manifest paths of `has_permission` ported by this module.
 pub const PORTED_HAS_PERMISSION: [&str; 6] = [
     WORKSPACE_HAS_PERMISSION,
     DOCK_HAS_PERMISSION,
@@ -76,7 +77,7 @@ pub const PORTED_HAS_PERMISSION: [&str; 6] = [
     DASHBOARD_SETTINGS_HAS_PERMISSION,
 ];
 
-/// Path manifest `permission_query_conditions` yang di-port modul ini.
+/// Manifest paths of `permission_query_conditions` ported by this module.
 pub const PORTED_QUERY: [&str; 7] = [
     WORKSPACE_QUERY,
     DOCK_QUERY,
@@ -87,7 +88,7 @@ pub const PORTED_QUERY: [&str; 7] = [
     DASHBOARD_SETTINGS_QUERY,
 ];
 
-/// Implementasi `has_permission` modul ini untuk `path` manifest (None = bukan milik modul ini).
+/// This module's `has_permission` implementation for the manifest `path` (None = not owned by this module).
 pub fn has_permission_hook(path: &str) -> Option<HasPermissionHook> {
     Some(match path {
         WORKSPACE_HAS_PERMISSION => workspace_has_permission,
@@ -100,7 +101,8 @@ pub fn has_permission_hook(path: &str) -> Option<HasPermissionHook> {
     })
 }
 
-/// Implementasi `permission_query_conditions` modul ini untuk `path` manifest (None = bukan milik modul ini).
+/// This module's `permission_query_conditions` implementation for the manifest `path` (None = not owned by this
+/// module).
 pub fn query_conditions_hook(path: &str) -> Option<QueryConditionHook> {
     Some(match path {
         WORKSPACE_QUERY => workspace_query,
@@ -114,13 +116,13 @@ pub fn query_conditions_hook(path: &str) -> Option<QueryConditionHook> {
     })
 }
 
-/// Role pengurus navigasi (`workspace.py:is_workspace_manager`).
+/// Role that manages the navigation (`workspace.py:is_workspace_manager`).
 pub const WORKSPACE_MANAGER: &str = "Workspace Manager";
 const SYSTEM_MANAGER: &str = "System Manager";
 /// `custom_sidebar/address.py:DEFAULT_EDITOR_ROLES`.
 const DEFAULT_EDITOR_ROLES: [&str; 1] = [WORKSPACE_MANAGER];
 
-/// `user or frappe.session.user` (Karat memberi `""` untuk `None`).
+/// `user or frappe.session.user` (Karat gives `""` for `None`).
 fn user_or_session(ctx: &Ctx, user: &str) -> String {
     if user.is_empty() {
         ctx.user.clone()
@@ -139,12 +141,12 @@ pub async fn is_workspace_manager(ctx: &mut Ctx, user: &str) -> FrappeResult<boo
     has_role(ctx, &user, WORKSPACE_MANAGER).await
 }
 
-/// `Administrator` atau punya role System Manager (cabang awal hook Dashboard/Number Card).
+/// `Administrator` or has the role System Manager (first branch of the Dashboard/Number Card hooks).
 async fn is_admin_or_system_manager(ctx: &mut Ctx, user: &str) -> FrappeResult<bool> {
     Ok(user == ADMINISTRATOR || has_role(ctx, user, SYSTEM_MANAGER).await?)
 }
 
-/// Field teks yang truthy (bukan None dan bukan `""`).
+/// Truthy text field (not None and not `""`).
 fn truthy_text(doc: &Document, field: &str) -> Option<String> {
     text(doc, field).filter(|s| !s.is_empty())
 }
@@ -172,7 +174,8 @@ fn workspace_has_permission<'a>(
     Box::pin(async move {
         let user = user_or_session(ctx, user);
         let for_user = truthy_text(doc, "for_user");
-        // Evaluasi pendek `or` Python: `is_workspace_manager` hanya dipanggil bila tiga syarat awal gagal.
+        // Short-circuit evaluation of Python `or`: `is_workspace_manager` is only called when the first three
+        // conditions fail.
         if karat_core::meta::value_truthy(doc.get("public"))
             || for_user.is_none()
             || for_user.as_deref() == Some(user.as_str())
@@ -184,7 +187,7 @@ fn workspace_has_permission<'a>(
     })
 }
 
-/// `workspace.py:get_permission_query_conditions`: Workspace Manager `""`; lain `` (`tabWorkspace`.`public` = 1 or
+/// `workspace.py:get_permission_query_conditions`: Workspace Manager `""`; others `` (`tabWorkspace`.`public` = 1 or
 /// ifnull(`tabWorkspace`.`for_user`, '') = '' or `tabWorkspace`.`for_user` = <user>) ``.
 pub fn workspace_condition(user: &str) -> PermCond {
     PermCond::Expr(
@@ -209,7 +212,7 @@ fn workspace_query<'a>(
     })
 }
 
-/// `dock.py:has_permission`: Administrator atau Workspace Manager; lain `bool(doc.user) and doc.user == user`.
+/// `dock.py:has_permission`: Administrator or Workspace Manager; others `bool(doc.user) and doc.user == user`.
 fn dock_has_permission<'a>(
     ctx: &'a mut Ctx,
     doc: &'a Document,
@@ -225,12 +228,13 @@ fn dock_has_permission<'a>(
     })
 }
 
-/// Kondisi layer milik `user` sendiri (`` `tabDock`.`user` = <user> ``, `` `tabCustom Sidebar`.`user` = <user> ``).
+/// Condition for the layers owned by `user` (`` `tabDock`.`user` = <user> ``, `` `tabCustom Sidebar`.`user` = <user>
+/// ``).
 pub fn own_layer_condition(doctype: &str, user: &str) -> PermCond {
     PermCond::Expr(Condition::all().add(col(doctype, "user").eq(user)))
 }
 
-/// PQC `dock.py`/`custom_sidebar.py`: Administrator atau Workspace Manager `""`; lain [`own_layer_condition`].
+/// PQC of `dock.py`/`custom_sidebar.py`: Administrator or Workspace Manager `""`; others [`own_layer_condition`].
 async fn layer_query(ctx: &mut Ctx, user: &str, doctype: &str) -> FrappeResult<Option<PermCond>> {
     let user = user_or_session(ctx, user);
     if user == ADMINISTRATOR || is_workspace_manager(ctx, &user).await? {
@@ -255,13 +259,13 @@ fn custom_sidebar_query<'a>(
     Box::pin(layer_query(ctx, user, "Custom Sidebar"))
 }
 
-/// `custom_sidebar/address.py:SidebarAddress.editor_roles` untuk `site_address(layer)`: role `Has Role`
-/// (`parenttype` Sidebar, `parentfield` `editor_roles`) dokumen `layer.sidebar`, atau
-/// [`DEFAULT_EDITOR_ROLES`] bila sidebar kosong atau tanpa baris.
+/// `custom_sidebar/address.py:SidebarAddress.editor_roles` for `site_address(layer)`: the `Has Role` roles
+/// (`parenttype` Sidebar, `parentfield` `editor_roles`) of the document `layer.sidebar`, or
+/// [`DEFAULT_EDITOR_ROLES`] when the sidebar is empty or has no rows.
 async fn sidebar_editor_roles(ctx: &mut Ctx, sidebar: Option<&str>) -> FrappeResult<Vec<String>> {
     let mut found = Vec::new();
     if let Some(sidebar) = sidebar {
-        // `frappe.get_all("Has Role", filters=..., pluck="role")`: urutan default tidak memengaruhi irisan.
+        // `frappe.get_all("Has Role", filters=..., pluck="role")`: the default order does not affect the intersection.
         found = sql::pluck(
             ctx,
             "SELECT `role` FROM `tabHas Role` WHERE `parenttype` = 'Sidebar' AND `parent` = ? \
@@ -279,9 +283,9 @@ async fn sidebar_editor_roles(ctx: &mut Ctx, sidebar: Option<&str>) -> FrappeRes
     Ok(found)
 }
 
-/// `custom_sidebar.py:has_permission`: layer situs (`not doc.user`) -> `site_address(doc).is_site_editor(user)`
-/// (Administrator, atau role editor sidebar beririsan dengan role user); layer user -> Administrator, Workspace
-/// Manager, atau `doc.user == user`.
+/// `custom_sidebar.py:has_permission`: site layer (`not doc.user`) -> `site_address(doc).is_site_editor(user)`
+/// (Administrator, or the sidebar's editor roles intersect with the user's roles); user layer -> Administrator,
+/// Workspace Manager, or `doc.user == user`.
 fn custom_sidebar_has_permission<'a>(
     ctx: &'a mut Ctx,
     doc: &'a Document,
@@ -307,16 +311,16 @@ fn custom_sidebar_has_permission<'a>(
 // Dashboard, Dashboard Chart, Number Card, Dashboard Settings
 // ---------------------------------------------------------------------------------------------------------------
 
-/// Baris `utils/modules.py:get_modules_from_app(app)`: `module_name` dan `app`.
+/// Row of `utils/modules.py:get_modules_from_app(app)`: `module_name` and `app`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AppModule {
     pub module_name: String,
     pub app: String,
 }
 
-/// `core/doctype/user/user.py:User.get_blocked_modules` atas `frappe.get_cached_doc("User", user)` (baris
-/// `Block Module` urut `idx`). User tidak ada: daftar kosong (upstream `DoesNotExistError` tidak tercapai dari
-/// sesi yang sah).
+/// `core/doctype/user/user.py:User.get_blocked_modules` on `frappe.get_cached_doc("User", user)` (rows of
+/// `Block Module` ordered by `idx`). User does not exist: an empty list (the upstream `DoesNotExistError` cannot be
+/// reached from a valid session).
 pub async fn blocked_modules(ctx: &mut Ctx, user: &str) -> FrappeResult<Vec<String>> {
     sql::pluck(
         ctx,
@@ -328,7 +332,7 @@ pub async fn blocked_modules(ctx: &mut Ctx, user: &str) -> FrappeResult<Vec<Stri
 }
 
 /// `utils/modules.py:get_modules_from_all_apps()`: `get_all("Module Def", filters={"app_name": app},
-/// fields=["module_name", "app_name as app"])` per app terpasang (urutan `get_installed_apps`).
+/// fields=["module_name", "app_name as app"])` per installed app (`get_installed_apps` order).
 pub async fn modules_from_all_apps(ctx: &mut Ctx) -> FrappeResult<Vec<AppModule>> {
     let installed = karat_db::globals::installed_apps(&ctx.site, &mut ctx.db).await?;
     let order = sql::default_order(ctx, "Module Def").await?;
@@ -351,8 +355,8 @@ pub async fn modules_from_all_apps(ctx: &mut Ctx) -> FrappeResult<Vec<AppModule>
     Ok(out)
 }
 
-/// `utils/modules.py:get_modules_from_all_apps_for_user(user)`: modul semua app kecuali yang di-block user
-/// (`get_visible_modules`).
+/// `utils/modules.py:get_modules_from_all_apps_for_user(user)`: the modules of all apps except those blocked for the
+/// user (`get_visible_modules`).
 pub async fn modules_from_all_apps_for_user(
     ctx: &mut Ctx,
     user: &str,
@@ -366,8 +370,8 @@ pub async fn modules_from_all_apps_for_user(
         .collect())
 }
 
-/// `permissions.py:get_doctypes_with_read(user)`: `parent` baris `get_valid_perms(user=user)` ber-`read`
-/// (`list(set(...))`; urutan set Python tidak stabil antar proses, Karat memakai urutan kemunculan pertama).
+/// `permissions.py:get_doctypes_with_read(user)`: `parent` of the `get_valid_perms(user=user)` rows with `read`
+/// (`list(set(...))`; Python's set order is not stable between processes, Karat uses the order of first occurrence).
 pub async fn doctypes_with_read(ctx: &mut Ctx, user: &str) -> FrappeResult<Vec<String>> {
     let user = user_or_session(ctx, user);
     let roles = roles::get_roles(ctx, &user).await?;
@@ -385,8 +389,8 @@ pub async fn doctypes_with_read(ctx: &mut Ctx, user: &str) -> FrappeResult<Vec<S
     Ok(out)
 }
 
-/// `permissions.py:get_perms_for(roles, perm_doctype)`: kolom `parent` dan `read` baris permlevel 0, docstatus 0,
-/// role dalam `roles` (hanya dua kolom itu yang dibaca `get_doctypes_with_read`).
+/// `permissions.py:get_perms_for(roles, perm_doctype)`: columns `parent` and `read` of the rows with permlevel 0,
+/// docstatus 0, and a role in `roles` (`get_doctypes_with_read` only reads those two columns).
 async fn perms_for(
     ctx: &mut Ctx,
     perm_doctype: &str,
@@ -407,7 +411,7 @@ async fn perms_for(
     Ok(karat_db::qb::select(&mut ctx.db, &stmt).await?)
 }
 
-/// `permissions.py:get_valid_perms(user=user)` tanpa doctype: Custom DocPerm, lalu DocPerm untuk DocType tanpa
+/// `permissions.py:get_valid_perms(user=user)` without a doctype: Custom DocPerm, then DocPerm for DocTypes without
 /// Custom DocPerm (`get_doctypes_with_custom_docperms`).
 async fn valid_perms(ctx: &mut Ctx, roles: &[String]) -> FrappeResult<Vec<karat_db::Row>> {
     let perms = perms_for(ctx, "DocPerm", roles).await?;
@@ -431,7 +435,7 @@ async fn valid_perms(ctx: &mut Ctx, roles: &[String]) -> FrappeResult<Vec<karat_
     Ok(custom)
 }
 
-/// Cache `@frappe.request_cache` per request untuk data permission Desk (kunci user).
+/// `@frappe.request_cache` cache per request for Desk permission data (key: user).
 #[derive(Debug, Default)]
 struct DeskPermCache {
     doctypes_with_read: HashMap<String, Arc<Vec<String>>>,
@@ -459,7 +463,7 @@ pub async fn cached_doctypes_with_read(
     Ok(v)
 }
 
-/// Tulis cache request (dibuat bila belum ada).
+/// Write the request cache (created when it does not exist yet).
 fn cache_write(ctx: &mut Ctx, f: impl FnOnce(&mut DeskPermCache)) {
     match ctx.ext.get_mut::<DeskPermCache>() {
         Some(c) => f(c),
@@ -495,8 +499,8 @@ impl PageOrReport {
     }
 }
 
-/// Kolom `columns` upstream (`(report.name.as_("title"), report.ref_doctype, report.report_type, report.module)`
-/// atau `(page.title.as_("title"), page.module, page.system_page, page.shared_page)`).
+/// The upstream `columns` (`(report.name.as_("title"), report.ref_doctype, report.report_type, report.module)`
+/// or `(page.title.as_("title"), page.module, page.system_page, page.shared_page)`).
 fn add_columns(stmt: &mut SelectStatement, parent: PageOrReport, table: &str) {
     let c = |f: &str| Expr::col((Alias::new(table), Alias::new(f)));
     match parent {
@@ -515,7 +519,7 @@ fn add_columns(stmt: &mut SelectStatement, parent: PageOrReport, table: &str) {
     }
 }
 
-/// `shell_flags(row)`: hanya flag `system_page`/`shared_page` yang truthy, bernilai 1.
+/// `shell_flags(row)`: only the truthy flags `system_page`/`shared_page`, with value 1.
 fn shell_flags(row: &karat_db::Row, entry: &mut Map<String, Json>) {
     for flag in ["system_page", "shared_page"] {
         if karat_core::meta::value_truthy(row.get(flag)) {
@@ -528,10 +532,11 @@ fn json_of(row: &karat_db::Row, key: &str) -> Json {
     row.get(key).map_or(Json::Null, Value::to_json)
 }
 
-/// `desk_views.py:DeskViews._build_user_pages_or_reports(parent, user)`: tiga query (Custom Role, role standar,
-/// tanpa role) dengan aturan "yang pertama menang"; untuk Report disaring `has_permission("Report")` dan
-/// `frappe.get_list("Report", ...)` atas nama user (kolom `report_type` disisipkan, report yang tidak lolos dibuang).
-/// Urutan entri = urutan hasil query (urutan key JSON boot, D-11), jadi bentuk SQL mengikuti pypika upstream.
+/// `desk_views.py:DeskViews._build_user_pages_or_reports(parent, user)`: three queries (Custom Role, standard roles, no
+/// role) with the rule "the first one wins"; for Report filtered by `has_permission("Report")` and
+/// `frappe.get_list("Report", ...)` as the user (the column `report_type` is inserted, reports that do not pass are
+/// dropped). Entry order = order of the query results (JSON key order of boot, D-11), so the SQL shape follows upstream
+/// pypika.
 pub async fn user_pages_or_reports(
     ctx: &mut Ctx,
     parent: PageOrReport,
@@ -559,7 +564,7 @@ pub async fn user_pages_or_reports(
 
     let mut has_role: IndexMap<String, Map<String, Json>> = IndexMap::new();
 
-    // Halaman/report dengan Custom Role.
+    // Pages/reports with a Custom Role.
     let mut stmt = Query::select()
         .expr_as(cr(field), Alias::new("name"))
         .expr(cr("modified"))
@@ -585,7 +590,7 @@ pub async fn user_pages_or_reports(
         has_role.insert(name, entry);
     }
 
-    // Role standar (DISTINCT tanpa ORDER BY; urutan mengikuti rencana MariaDB atas SQL yang sama).
+    // Standard roles (DISTINCT without ORDER BY; the order follows MariaDB's plan for the same SQL).
     let subq = Query::select()
         .column(Alias::new(field))
         .from(Alias::new("tabCustom Role"))
@@ -619,7 +624,7 @@ pub async fn user_pages_or_reports(
         has_role.insert(name, entry);
     }
 
-    // Tanpa role: `(SELECT COUNT(*) FROM tabHas Role WHERE parent = tab<Parent>.name) = 0`.
+    // Without a role: `(SELECT COUNT(*) FROM tabHas Role WHERE parent = tab<Parent>.name) = 0`.
     let no_of_roles = Query::select()
         .expr(Func::count(Expr::cust("*")))
         .from(Alias::new("tabHas Role"))
@@ -677,7 +682,7 @@ pub async fn user_pages_or_reports(
     Ok(has_role)
 }
 
-/// `DeskViews.get_allowed_report_names(user=user)`: nama report yang diizinkan (`cstr`, tanpa nama kosong).
+/// `DeskViews.get_allowed_report_names(user=user)`: names of permitted reports (`cstr`, without empty names).
 pub async fn allowed_report_names(ctx: &mut Ctx, user: &str) -> FrappeResult<Vec<String>> {
     Ok(user_pages_or_reports(ctx, PageOrReport::Report, user)
         .await?
@@ -707,7 +712,7 @@ pub async fn cached_allowed_report_names(
     Ok(v)
 }
 
-/// `pypika` `Term.isin(values)` tanpa namespace: daftar kosong ditulis `IN ()` apa adanya (MariaDB 1064).
+/// `pypika` `Term.isin(values)` without a namespace: an empty list is written as `IN ()` as it is (MariaDB 1064).
 fn isin_bare(column: &'static str, values: &[String]) -> Expr {
     if values.is_empty() {
         return Expr::cust(match column {
@@ -719,7 +724,7 @@ fn isin_bare(column: &'static str, values: &[String]) -> Expr {
     Expr::col(column).is_in(values.iter().map(String::as_str))
 }
 
-/// `number_card.py:get_permission_query_conditions` (pypika, tanpa namespace):
+/// `number_card.py:get_permission_query_conditions` (pypika, without a namespace):
 /// `((type='Report' AND report_name IN reports) OR (type='Custom' AND document_type IN doctypes) OR
 /// (type='Document Type' AND document_type IN doctypes)) AND (module IN modules OR module IS NULL OR module='')`.
 pub fn number_card_condition(
@@ -805,14 +810,14 @@ fn number_card_has_permission<'a>(
     })
 }
 
-/// Literal `False` yang ditulis upstream untuk kondisi kosong PQC Dashboard Chart.
+/// The literal `False` that upstream writes for an empty condition in the Dashboard Chart PQC.
 fn sql_false() -> Expr {
     Expr::cust("False")
 }
 
-/// `dashboard_chart.py:get_permission_query_conditions` (string tangan, kolom berkualifikasi):
+/// `dashboard_chart.py:get_permission_query_conditions` (handwritten string, qualified columns):
 /// `((chart_type in ('Count','Sum','Average','Group By') and <doctype>) or (chart_type = 'Report' and <report>))
-/// and (<module>)`, dengan kondisi daftar kosong menjadi `False`.
+/// and (<module>)`, where the condition of an empty list becomes `False`.
 pub fn dashboard_chart_condition(
     doctypes: &[String],
     reports: &[String],
@@ -860,7 +865,7 @@ fn dashboard_chart_query<'a>(
         if user == ADMINISTRATOR || has_role(ctx, &user, SYSTEM_MANAGER).await? {
             return Ok(None);
         }
-        // `frappe.permissions.get_doctypes_with_read()` tanpa `user`: session user, bukan argumen hook.
+        // `frappe.permissions.get_doctypes_with_read()` without `user`: the session user, not the hook argument.
         let session = ctx.user.clone();
         let doctypes = doctypes_with_read(ctx, &session).await?;
         let reports = allowed_report_names(ctx, &user).await?;
@@ -875,8 +880,8 @@ fn dashboard_chart_query<'a>(
     })
 }
 
-/// Baris child `roles` Dashboard Chart: dari dokumen bila sudah dimuat penuh, selain itu dibaca seperti
-/// `LazyDocument` (`Has Role`, `parentfield` `roles`, urut `idx`).
+/// Child rows `roles` of a Dashboard Chart: from the document when it is fully loaded, otherwise read like
+/// `LazyDocument` (`Has Role`, `parentfield` `roles`, ordered by `idx`).
 async fn chart_roles(ctx: &mut Ctx, doc: &Document) -> FrappeResult<Vec<String>> {
     if let Some(rows) = doc.children.get("roles") {
         return Ok(rows.iter().filter_map(|r| text(r, "role")).collect());
@@ -891,9 +896,9 @@ async fn chart_roles(ctx: &mut Ctx, doc: &Document) -> FrappeResult<Vec<String>>
     .await
 }
 
-/// `dashboard_chart.py:has_permission(doc, ptype, user)`: System Manager; bila `doc.roles` ada, irisan role
-/// (tanpa jatuh ke cabang lain); chart Report -> `report_name` di report yang diizinkan; lain -> `document_type`
-/// di DocType ber-read.
+/// `dashboard_chart.py:has_permission(doc, ptype, user)`: System Manager; when `doc.roles` exists, the role
+/// intersection (without falling through to other branches); a Report chart -> `report_name` in the permitted reports;
+/// others -> `document_type` in the DocTypes with read.
 fn dashboard_chart_has_permission<'a>(
     ctx: &'a mut Ctx,
     doc: &'a Document,
@@ -921,9 +926,9 @@ fn dashboard_chart_has_permission<'a>(
     })
 }
 
-/// `dashboard.py:get_permission_query_conditions`: Administrator/System Manager None; lain
-/// `` (`tabDashboard`.`module` in (<modul>) or ifnull(`tabDashboard`.`module`, '') = '') ``, atau hanya bagian
-/// `ifnull` bila user tidak punya modul.
+/// `dashboard.py:get_permission_query_conditions`: Administrator/System Manager None; others
+/// `` (`tabDashboard`.`module` in (<modules>) or ifnull(`tabDashboard`.`module`, '') = '') ``, or only the `ifnull`
+/// part when the user has no modules.
 pub fn dashboard_condition(modules: &[String]) -> PermCond {
     let module_not_set = Expr::expr(Func::if_null(col("Dashboard", "module"), "")).eq("");
     if modules.is_empty() {
@@ -946,7 +951,7 @@ fn dashboard_query<'a>(
         if is_admin_or_system_manager(ctx, &user).await? {
             return Ok(None);
         }
-        // `get_modules_from_all_apps_for_user()` tanpa argumen: session user.
+        // `get_modules_from_all_apps_for_user()` without an argument: the session user.
         let session = ctx.user.clone();
         let modules: Vec<String> = modules_from_all_apps_for_user(ctx, &session)
             .await?
@@ -970,8 +975,8 @@ fn dashboard_settings_has_permission<'a>(
     })
 }
 
-/// `dashboard_settings.py:get_permission_query_conditions`: `` (`tabDashboard Settings`.name = <user>) ``, juga
-/// untuk Administrator.
+/// `dashboard_settings.py:get_permission_query_conditions`: `` (`tabDashboard Settings`.name = <user>) ``, also
+/// for Administrator.
 pub fn dashboard_settings_condition(user: &str) -> PermCond {
     PermCond::Expr(Condition::all().add(col("Dashboard Settings", "name").eq(user)))
 }
@@ -987,7 +992,7 @@ fn dashboard_settings_query<'a>(
     })
 }
 
-/// `ExcType` dipakai pemanggil yang menelan `PermissionError` (`get_allowed_dashboards`).
+/// `ExcType` is used by callers that swallow `PermissionError` (`get_allowed_dashboards`).
 pub fn is_permission_error(err: &FrappeError) -> bool {
     err.exc.is_a(ExcType::PermissionError)
 }
@@ -999,7 +1004,7 @@ mod tests {
 
     fn render(cond: &PermCond) -> String {
         let PermCond::Expr(c) = cond else {
-            panic!("bukan Expr");
+            panic!("not an Expr");
         };
         Query::select()
             .column("name")
@@ -1018,7 +1023,7 @@ mod tests {
     }
 
     #[test]
-    fn semua_path_terdaftar() {
+    fn all_paths_registered() {
         for p in PORTED_HAS_PERMISSION {
             assert!(has_permission_hook(p).is_some(), "{p}");
         }
@@ -1029,7 +1034,7 @@ mod tests {
         assert!(query_conditions_hook("frappe.core.doctype.user.user.has_permission").is_none());
     }
 
-    /// Path hook dari entri dict manifest (string, atau list satu item setelah penggabungan `get_hooks`).
+    /// Hook paths from a manifest dict entry (a string, or a list with one item after the `get_hooks` merge).
     fn first_path(v: Option<&Json>) -> Option<&str> {
         match v? {
             Json::Array(items) if items.len() == 1 => items[0].as_str(),
@@ -1039,7 +1044,7 @@ mod tests {
     }
 
     #[test]
-    fn path_cocok_dengan_manifest_frappe() {
+    fn paths_match_frappe_manifest() {
         let hooks = karat_sdk::hooks::app_hooks("frappe").expect("manifest frappe");
         let hp = hooks.dict("has_permission").expect("has_permission");
         let pqc = hooks.dict("permission_query_conditions").expect("pqc");
@@ -1068,7 +1073,7 @@ mod tests {
     }
 
     #[test]
-    fn kondisi_workspace_dan_layer() {
+    fn workspace_and_layer_conditions() {
         assert_eq!(
             render(&workspace_condition("u@x")),
             "SELECT `name` FROM `t` WHERE `tabWorkspace`.`public` = 1 OR IFNULL(`tabWorkspace`.`for_user`, '') = '' \
@@ -1085,7 +1090,7 @@ mod tests {
     }
 
     #[test]
-    fn kondisi_number_card_daftar_kosong_ditulis_in_kosong() {
+    fn number_card_conditions_empty_list_written_as_empty_in() {
         let sql = render(&number_card_condition(
             &[],
             &["KT Simple".into()],
@@ -1103,7 +1108,7 @@ mod tests {
     }
 
     #[test]
-    fn kondisi_dashboard_chart_daftar_kosong_jadi_false() {
+    fn dashboard_chart_conditions_empty_list_becomes_false() {
         let sql = render(&dashboard_chart_condition(
             &["Notification Log".into()],
             &[],
@@ -1121,7 +1126,7 @@ mod tests {
     }
 
     #[test]
-    fn kondisi_dashboard() {
+    fn dashboard_conditions() {
         assert_eq!(
             render(&dashboard_condition(&["Core".into(), "Desk".into()])),
             "SELECT `name` FROM `t` WHERE `tabDashboard`.`module` IN ('Core', 'Desk') OR \
@@ -1134,7 +1139,7 @@ mod tests {
     }
 
     #[test]
-    fn keputusan_workspace() {
+    fn workspace_decisions() {
         let public = doc(&[("public", Value::Int(1)), ("for_user", Value::from("b"))]);
         let private_b = doc(&[("public", Value::Int(0)), ("for_user", Value::from("b"))]);
         let no_owner = doc(&[("public", Value::Int(0)), ("for_user", Value::from(""))]);

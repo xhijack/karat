@@ -1,19 +1,20 @@
-//! Controller Role `Ported` (M5 S17, FR-DESK-9, M5-D12; ADR 0004 varian D+): `frappe/core/doctype/role/role.py`
-//! (kelas `Role`, v16.63.1; docs/m5/users.md baris `role.py`, W5).
+//! `Ported` Role controller (M5 S17, FR-DESK-9, M5-D12; ADR 0004 variant D+): `frappe/core/doctype/role/role.py`
+//! (class `Role`, v16.63.1; docs/m5/users.md row `role.py`, W5).
 //!
 //! - `after_insert` (36-37): `frappe.cache.hdel("roles", "Administrator")`.
-//! - `validate` (39-44): `disable_role` (46-50; role standar ditolak, selain itu `remove_roles` 64-66 = `DELETE` Has
-//!   Role + `frappe.clear_cache()` penuh), atau `set_desk_properties` (59-61, Guest tanpa `desk_access`); lalu
+//! - `validate` (39-44): `disable_role` (46-50; a standard role is rejected, otherwise `remove_roles` 64-66 = `DELETE`
+//!   of Has Role + a full `frappe.clear_cache()`), or `set_desk_properties` (59-61, Guest without `desk_access`); then
 //!   `validate_homepage` (52-57).
 //! - `on_update` (68-73): `has_value_changed("desk_access")` -> `update_user_type_on_change` (75-89).
-//! - Method dokumen `replicate_role` (91-116, whitelisted): [`METHODS`], dijalankan `run_doc_method` v1/v2 dengan
-//!   argumennya sejak G3-fix-u (K-M5-45 a; `ops::method_params`, baris `CONTROLLER_ATTRS` Role).
-//! - `before_rename` (32-34) tidak diklaim: D-4 lewat dispatcher (rename M7, `SPEC.md:82`).
+//! - Document method `replicate_role` (91-116, whitelisted): [`METHODS`], run by `run_doc_method` v1/v2 with
+//!   its arguments since G3-fix-u (K-M5-45 a; `ops::method_params`, the Role line of `CONTROLLER_ATTRS`).
+//! - `before_rename` (32-34) is not claimed: D-4 through the dispatcher (rename M7, `SPEC.md:82`).
 //!
-//! Cache: `remove_roles` dan `after_insert` mengubah sumber cache role (Has Role, daftar role Administrator) di
-//! transaksi request, jadi sisa request membaca role di transaksinya sendiri ([`karat_perm::cache::bypass`]) dan
-//! pembuangan cache user diulang sesudah commit dan rollback (M5-D11 a, K-M5-35): pembaca proses lain yang mengisi
-//! Redis dari data ter-commit lama di antara pembuangan pertama dan commit tidak meninggalkan nilai basi.
+//! Cache: `remove_roles` and `after_insert` change the source of the role cache (Has Role, the role list of
+//! Administrator) in the request transaction, so the rest of the request reads roles in its own transaction
+//! ([`karat_perm::cache::bypass`]) and dropping the user cache is repeated after commit and rollback (M5-D11 a,
+//! K-M5-35): a reader in another process that fills Redis from the old committed data between the first drop and the
+//! commit does not leave a stale value.
 
 use crate::controller::{ControllerRegistry, DocController, DocMethod, Event};
 use crate::{DocState, lifecycle, pyval};
@@ -33,16 +34,16 @@ pub const STANDARD_ROLES: [&str; 5] = [
     "Guest",
 ];
 
-/// Event yang diklaim (manifest Role: `after_insert`, `before_rename`, `on_update`, `validate`; rename tidak).
+/// Events claimed (Role manifest: `after_insert`, `before_rename`, `on_update`, `validate`; not the rename).
 pub const EVENTS: &[Event] = &[Event::AfterInsert, Event::Validate, Event::OnUpdate];
 
-/// Method kelas `@frappe.whitelist()` yang di-port.
+/// The ported `@frappe.whitelist()` methods of the class.
 pub const METHODS: &[(&str, DocMethod)] = &[("replicate_role", replicate_role_method)];
 
 /// Controller Role.
 pub struct RoleController;
 
-/// Daftarkan Role `Ported` di registri bawaan.
+/// Register Role as `Ported` in the built-in registry.
 pub fn register(reg: &mut ControllerRegistry) {
     reg.port(DOCTYPE, Arc::new(RoleController));
 }
@@ -69,7 +70,7 @@ impl DocController for RoleController {
                 Event::OnUpdate => on_update(ctx, st).await?,
                 _ => {
                     return Err(FrappeError::internal(format!(
-                        "RoleController tidak mengklaim {}",
+                        "RoleController does not claim {}",
                         ev.as_str()
                     )));
                 }
@@ -83,8 +84,8 @@ fn doc_name(st: &DocState) -> String {
     st.doc.get("name").map(pyval::cstr).unwrap_or_default()
 }
 
-/// `after_insert`: `frappe.cache.hdel("roles", "Administrator")` (Administrator memegang semua role). Diulang sesudah
-/// commit lewat `clear_user_cache("Administrator")` (superset: kunci cache user Administrator lain ikut dibuang).
+/// `after_insert`: `frappe.cache.hdel("roles", "Administrator")` (Administrator holds all roles). Repeated after commit
+/// through `clear_user_cache("Administrator")` (a superset: Administrator's other user cache keys are dropped too).
 async fn after_insert(ctx: &mut Ctx) -> FrappeResult<()> {
     ctx.site
         .cache
@@ -105,7 +106,7 @@ async fn validate(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
     validate_homepage(ctx, st).await
 }
 
-/// `disable_role` (46-50): role standar -> "Standard roles cannot be disabled"; selain itu `remove_roles`.
+/// `disable_role` (46-50): a standard role -> "Standard roles cannot be disabled"; otherwise `remove_roles`.
 async fn disable_role(ctx: &mut Ctx, st: &DocState) -> FrappeResult<()> {
     let name = doc_name(st);
     if STANDARD_ROLES.contains(&name.as_str()) {
@@ -117,8 +118,8 @@ async fn disable_role(ctx: &mut Ctx, st: &DocState) -> FrappeResult<()> {
     remove_roles(ctx, &name).await
 }
 
-/// `remove_roles` (64-66): `frappe.db.delete("Has Role", {"role": self.name})` (semua `parenttype`: User, Role
-/// Profile, Custom Role, Page, Report, ...) lalu `frappe.clear_cache()` penuh (`clear_site_cache`, termasuk
+/// `remove_roles` (64-66): `frappe.db.delete("Has Role", {"role": self.name})` (every `parenttype`: User, Role
+/// Profile, Custom Role, Page, Report, ...), then a full `frappe.clear_cache()` (`clear_site_cache`, including
 /// `local.role_permissions = {}`).
 pub async fn remove_roles(ctx: &mut Ctx, role: &str) -> FrappeResult<()> {
     karat_db::sql(
@@ -131,8 +132,8 @@ pub async fn remove_roles(ctx: &mut Ctx, role: &str) -> FrappeResult<()> {
         .await
         .map_err(FrappeError::from)?;
     karat_perm::cache::bypass(ctx);
-    // Pengulangan sesudah commit/rollback (hash `roles` semua user, M5-D11 a); `clear_user_cache_all` juga
-    // membuang ulang sekarang, yang tidak mengubah apa pun sesudah `clear_site_cache`.
+    // Repeat after commit/rollback (the `roles` hash of all users, M5-D11 a); `clear_user_cache_all` also
+    // drops it again now, which changes nothing after `clear_site_cache`.
     karat_auth::session::clear_user_cache_all(ctx).await
 }
 
@@ -145,39 +146,38 @@ fn set_desk_properties(st: &mut DocState) {
 
 /// `validate_homepage` (52-57): `frappe.request and self.home_page` -> `validate_path(home_page)`
 /// (`website/path_resolver.py:validate_path`, `PathResolver(path).is_valid_path()`); `has_value_changed("home_page")`
-/// -> `clear_routing_cache()` (`website/router.py`: cache fungsi `redis_cache` routing yang tidak dipunyai Karat, lalu
-/// `frappe.cache.delete_value("home_page")`).
+/// -> `clear_routing_cache()` (`website/router.py`: the routing `redis_cache` function caches, which Karat does not
+/// have, then `frappe.cache.delete_value("home_page")`).
 async fn validate_homepage(ctx: &mut Ctx, st: &DocState) -> FrappeResult<()> {
     let home_page = st.doc.get("home_page").filter(|v| pyval::truthy(v));
     if let Some(path) = home_page
         && !ctx.request.is_none()
     {
-        // STUB S-HTTP-24: `validate_path(home_page)` butuh resolver website `karat-desk` (seperti `home_page`
-        // Website Settings, bagian c).
+        // STUB S-HTTP-24: `validate_path(home_page)` needs the website resolver of `karat-desk` (like `home_page` of
+        // Website Settings, part c).
         return Err(FrappeError::not_implemented(format!(
             "Role.validate_homepage: validate_path({})",
             pyval::cstr(path)
         )));
     }
     if st.has_value_changed("home_page") {
-        ctx.site
-            .cache
-            .delete(&[karat_auth::home::HOME_PAGE_HASH])
-            .await
-            .map_err(FrappeError::from)?;
+        crate::cache_keys::delete(ctx, &[karat_auth::home::HOME_PAGE_HASH]).await?;
     }
     Ok(())
 }
 
-/// `on_update` (68-73; `frappe.flags.in_install` tidak pernah benar di Karat).
+/// `on_update` (68-73; does nothing while an app is being installed).
 async fn on_update(ctx: &mut Ctx, st: &DocState) -> FrappeResult<()> {
+    if ctx.flags.in_install.is_some() {
+        return Ok(());
+    }
     if st.has_value_changed("desk_access") {
         update_user_type_on_change(ctx, st).await?;
     }
     Ok(())
 }
 
-/// Kolom teks dari baris SQL.
+/// Text column of an SQL row.
 fn row_text(row: &karat_db::Row, key: &str) -> Option<String> {
     match row.get(key) {
         Some(Value::Str(s)) => Some(s.clone()),
@@ -197,10 +197,10 @@ pub async fn get_users(ctx: &mut Ctx, role: &str) -> FrappeResult<Vec<String>> {
     Ok(rows.iter().filter_map(|r| row_text(r, "parent")).collect())
 }
 
-/// `update_user_type_on_change` (75-89): user yang memegang role ini dikurangi user yang `user_type`-nya sudah sama
-/// dengan akses desk role (`frappe.get_all("User", {"user_type": ...}, pluck="name")`), lalu per user `set_system_user()`
-/// dan `save()` (cek izin session user) bila `user_type` berubah. Upstream mengiterasi `set` Python (urutan bergantung
-/// seed hash per proses); Karat urut nama (deterministik).
+/// `update_user_type_on_change` (75-89): the users that hold this role minus the users whose `user_type` already
+/// matches the role's desk access (`frappe.get_all("User", {"user_type": ...}, pluck="name")`), then per user
+/// `set_system_user()` and `save()` (checks the session user's permission) when `user_type` changes. Upstream iterates
+/// a Python `set` (the order depends on the per-process hash seed); Karat orders by name (deterministic).
 async fn update_user_type_on_change(ctx: &mut Ctx, st: &DocState) -> FrappeResult<()> {
     let role = doc_name(st);
     let mut users = get_users(ctx, &role).await?;
@@ -233,7 +233,7 @@ async fn update_user_type_on_change(ctx: &mut Ctx, st: &DocState) -> FrappeResul
     Ok(())
 }
 
-/// Argumen teks wajib `replicate_role(self, cur_role, new_role)`.
+/// Required text argument of `replicate_role(self, cur_role, new_role)`.
 fn str_arg(args: &Map<String, Json>, key: &str) -> Option<String> {
     match args.get(key) {
         Some(Json::String(s)) => Some(s.clone()),
@@ -242,7 +242,7 @@ fn str_arg(args: &Map<String, Json>, key: &str) -> Option<String> {
     }
 }
 
-/// `TypeError` Python untuk argumen posisional wajib yang tidak diberikan.
+/// The Python `TypeError` for a required positional argument that was not given.
 fn missing_args(missing: &[&str]) -> FrappeError {
     let names: Vec<String> = missing.iter().map(|m| format!("'{m}'")).collect();
     let msg = match names.as_slice() {
@@ -255,14 +255,14 @@ fn missing_args(missing: &[&str]) -> FrappeError {
     FrappeError::new(ExcType::TypeError, msg)
 }
 
-/// Parameter `replicate_role(self, cur_role: str, new_role: str)` (urutan anotasi).
+/// Parameters of `replicate_role(self, cur_role: str, new_role: str)` (annotation order).
 const REPLICATE_PARAMS: [&str; 2] = ["cur_role", "new_role"];
 
-/// Method dokumen `replicate_role(cur_role, new_role)` lewat `run_method` (G3-fix-u, K-M5-45 a): kwargs dari
-/// `run_doc_method` (v1 `**args` atau satu argumen posisional yang dipetakan pemanggil ke `cur_role`, v2
-/// `get_newargs`). Urutan upstream: `validate_argument_types` whitelist (`typing_validations.py:
-/// transform_parameter_types`, anotasi `str`, pydantic tanpa koersi angka) untuk argumen yang ada, lalu binding
-/// CPython (key tak dikenal, lalu argumen wajib yang hilang).
+/// Document method `replicate_role(cur_role, new_role)` through `run_method` (G3-fix-u, K-M5-45 a): kwargs from
+/// `run_doc_method` (v1 `**args` or one positional argument that the caller maps to `cur_role`, v2 `get_newargs`).
+/// Upstream order: the whitelist `validate_argument_types` (`typing_validations.py: transform_parameter_types`, `str`
+/// annotation, pydantic without number coercion) for the arguments that are present, then the CPython binding (unknown
+/// keys, then missing required arguments).
 fn replicate_role_method<'a>(
     ctx: &'a mut Ctx,
     _st: &'a mut DocState,
@@ -307,12 +307,13 @@ fn replicate_role_method<'a>(
     })
 }
 
-/// `replicate_role(cur_role, new_role)` (91-116): `only_for("System Manager")`; role baru sudah ada ->
-/// `frappe.errprint("Role {new_role} already exist.")` (masuk `exc` respons, hasil None); selain itu insert Role
-/// `{role_name: new_role}`, lalu setiap aturan `get_permissions(role=cur_role)` (= `permissions.py:get_all_perms`):
-/// `setup_custom_perms(perm.parent)` dan insert Custom DocPerm salinan dengan `role = new_role` (`name`, `creation`,
-/// `modified`, `modified_by`, `owner` dikosongkan; insert memeriksa izin `create` session user). `linked_doctypes`
-/// yang dihitung `get_permissions` dibuang sebelum insert, jadi tidak dihitung.
+/// `replicate_role(cur_role, new_role)` (91-116): `only_for("System Manager")`; the new role already exists ->
+/// `frappe.errprint("Role {new_role} already exist.")` (goes into `exc` of the response, result None); otherwise insert
+/// the Role `{role_name: new_role}`, then for every rule of `get_permissions(role=cur_role)` (=
+/// `permissions.py:get_all_perms`): `setup_custom_perms(perm.parent)` and insert a Custom DocPerm copy with
+/// `role = new_role` (`name`, `creation`, `modified`, `modified_by`, `owner` are cleared; the insert checks the session
+/// user's `create` permission). The `linked_doctypes` computed by `get_permissions` is dropped before the insert, so it
+/// is not computed.
 pub async fn replicate_role(
     ctx: &mut Ctx,
     cur_role: &str,
@@ -361,7 +362,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn registri_mengklaim_hook_tanpa_rename() {
+    fn registry_claims_hooks_without_rename() {
         let mut reg = ControllerRegistry::default();
         register(&mut reg);
         assert_eq!(RoleController.events(), EVENTS);
@@ -370,7 +371,7 @@ mod tests {
     }
 
     #[test]
-    fn pesan_argumen_hilang_seperti_python() {
+    fn missing_argument_message_like_python() {
         assert_eq!(
             missing_args(&["new_role"]).message,
             "Role.replicate_role() missing 1 required positional argument: 'new_role'"

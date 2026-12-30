@@ -1,8 +1,8 @@
-//! Nilai dinamis satu field dokumen (D6) dan serialisasinya ke JSON yang sama dengan oracle.
+//! Dynamic value of one document field (D6) and its serialisation to the same JSON as the oracle.
 //!
-//! Oracle membentuk JSON respons dengan `orjson` + `OPT_PASSTHROUGH_DATETIME`, jadi tanggal dan waktu
-//! lewat `frappe.utils.response.json_handler`: `str(obj)` untuk date/datetime/time, dan
-//! `frappe.utils.data.format_timedelta` untuk `timedelta` (kolom MariaDB `time`). `Decimal` jadi `float`.
+//! The oracle builds response JSON with `orjson` + `OPT_PASSTHROUGH_DATETIME`, so dates and times go
+//! through `frappe.utils.response.json_handler`: `str(obj)` for date/datetime/time, and
+//! `frappe.utils.data.format_timedelta` for `timedelta` (MariaDB column `time`). `Decimal` becomes `float`.
 
 use serde_json::Value as Json;
 use time::{Date, Duration, PrimitiveDateTime};
@@ -15,7 +15,7 @@ pub enum Value {
     Str(String),
     Date(Date),
     Datetime(PrimitiveDateTime),
-    /// Kolom `time` MariaDB dibaca Python sebagai `timedelta`: bisa negatif atau lebih dari 24 jam.
+    /// Python reads a MariaDB `time` column as a `timedelta`: it can be negative or more than 24 hours.
     Time(Duration),
     Json(Json),
 }
@@ -25,7 +25,7 @@ impl Value {
         matches!(self, Value::Null)
     }
 
-    /// Representasi JSON persis seperti respons oracle.
+    /// JSON representation exactly as in the oracle's responses.
     pub fn to_json(&self) -> Json {
         match self {
             Value::Null => Json::Null,
@@ -39,7 +39,7 @@ impl Value {
         }
     }
 
-    /// Nilai sebagai teks untuk perbandingan dan kunci, seperti `cstr()` Frappe untuk tipe sederhana.
+    /// The value as text for comparisons and keys, like Frappe's `cstr()` for simple types.
     pub fn as_str(&self) -> Option<&str> {
         match self {
             Value::Str(s) => Some(s),
@@ -84,7 +84,7 @@ pub fn py_str_date(d: &Date) -> String {
     format!("{:04}-{:02}-{:02}", d.year(), u8::from(d.month()), d.day())
 }
 
-/// `str(datetime)` Python: mikrodetik hanya ditulis bila tidak nol.
+/// Python's `str(datetime)`: microseconds are only written if they are not zero.
 pub fn py_str_datetime(dt: &PrimitiveDateTime) -> String {
     let base = format!(
         "{} {:02}:{:02}:{:02}",
@@ -99,7 +99,7 @@ pub fn py_str_datetime(dt: &PrimitiveDateTime) -> String {
     }
 }
 
-/// Port `frappe/utils/data.py:format_timedelta`, termasuk quirk float-nya (gaps C13):
+/// Port of `frappe/utils/data.py:format_timedelta`, including its float quirk (gaps C13):
 ///
 /// ```text
 /// total_seconds = o.total_seconds()
@@ -110,11 +110,11 @@ pub fn py_str_datetime(dt: &PrimitiveDateTime) -> String {
 /// return f"{int(hours):01}:{int(minutes):02}:{seconds:02}"
 /// ```
 ///
-/// `f"{float:02}"` memakai `repr()` (lebar minimum 2), sehingga 1 mikrodetik menjadi `0:00:1e-06`.
-/// Nilai negatif mengikuti `divmod` Python (floor): -1 mikrodetik menjadi `-1:59:59.999999`.
+/// `f"{float:02}"` uses `repr()` (minimum width 2), so 1 microsecond becomes `0:00:1e-06`.
+/// Negative values follow Python's `divmod` (floor): -1 microsecond becomes `-1:59:59.999999`.
 pub fn format_timedelta(td: Duration) -> String {
-    // timedelta.total_seconds(): pembagian int/int yang dibulatkan benar; |micros| < 2^53 untuk rentang TIME
-    // MariaDB, sehingga cast ke f64 eksak.
+    // timedelta.total_seconds(): correctly rounded int/int division; |micros| < 2^53 for the range of MariaDB's
+    // TIME, so the cast to f64 is exact.
     let total = td.whole_microseconds() as f64 / 1_000_000.0;
     let (hours, remainder) = py_float_divmod(total, 3600.0);
     let (minutes, seconds) = py_float_divmod(remainder, 60.0);
@@ -123,15 +123,15 @@ pub fn format_timedelta(td: Duration) -> String {
     let seconds_str = if rounded == int_seconds {
         format!("{:02}", int_seconds as i64)
     } else {
-        // repr float selalu memuat '.' atau 'e', jadi lebar minimum 2 tidak pernah menambah padding.
+        // The repr of a float always contains '.' or 'e', so the minimum width 2 never adds padding.
         crate::json::py_float_repr(rounded)
     };
     format!("{}:{:02}:{}", hours as i64, minutes as i64, seconds_str)
 }
 
-/// `divmod(x, y)` untuk float, port `Objects/floatobject.c:float_divmod`.
+/// `divmod(x, y)` for floats, port of `Objects/floatobject.c:float_divmod`.
 fn py_float_divmod(vx: f64, wx: f64) -> (f64, f64) {
-    // `%` pada f64 Rust = fmod C.
+    // `%` on f64 in Rust = fmod in C.
     let mut modulo = vx % wx;
     let mut div = (vx - modulo) / wx;
     if modulo != 0.0 {
@@ -154,8 +154,8 @@ fn py_float_divmod(vx: f64, wx: f64) -> (f64, f64) {
     (floordiv, modulo)
 }
 
-/// `round(x, ndigits)` Python untuk float: dibulatkan benar lewat konversi desimal (half-even untuk seri
-/// eksak), lalu di-parse kembali. Format presisi Rust juga eksak dan half-even.
+/// Python's `round(x, ndigits)` for floats: correctly rounded through decimal conversion (half-even for exact
+/// ties), then parsed back. Rust's precision format is also exact and half-even.
 fn py_round(x: f64, ndigits: usize) -> f64 {
     format!("{x:.ndigits$}").parse().unwrap_or(x)
 }
@@ -165,7 +165,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn datetime_seperti_str_python() {
+    fn datetime_like_python_str() {
         let d = Date::from_calendar_date(2026, time::Month::December, 7).unwrap();
         let dt = d.with_hms_micro(9, 5, 3, 0).unwrap();
         assert_eq!(py_str_datetime(&dt), "2026-12-07 09:05:03");
@@ -174,7 +174,7 @@ mod tests {
     }
 
     #[test]
-    fn timedelta_seperti_format_timedelta() {
+    fn timedelta_like_format_timedelta() {
         assert_eq!(
             format_timedelta(Duration::seconds(9 * 3600 + 5 * 60)),
             "9:05:00"
@@ -190,12 +190,12 @@ mod tests {
     }
 
     #[test]
-    fn nan_jadi_null() {
+    fn nan_becomes_null() {
         assert_eq!(Value::Float(f64::NAN).to_json(), Json::Null);
     }
 
     #[test]
-    fn float_tetap_float() {
+    fn float_stays_float() {
         assert_eq!(Value::Float(3.0).to_json().to_string(), "3.0");
         assert_eq!(Value::Float(1000.5).to_json().to_string(), "1000.5");
     }

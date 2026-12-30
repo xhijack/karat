@@ -1,8 +1,8 @@
-# Error `order_by` (`database/query.py:Engine._validate_order_by`, `_validate_and_parse_field_for_clause`, FR-DB-5):
-# bukan str (`TypeError` 500), arah tidak dikenal menjadi bagian nama field (417 `Invalid field format in Order
-# By`), injeksi dan fungsi (417), backtick tanpa tabel (417 `Order By has invalid backtick notation`), digit
-# diteruskan lalu 1054 `'ORDER BY'`, kolom tidak dikenal 403, kolom tabel lain/link/child tidak dikenal 403, dan
-# field bertitik yang bukan link/child (417).
+# `order_by` errors (`database/query.py:Engine._validate_order_by`, `_validate_and_parse_field_for_clause`, FR-DB-5):
+# not a str (`TypeError` 500), an unknown direction becomes part of the field name (417
+# `Invalid field format in Order By`), injection and functions (417), backticks without a table (417
+# `Order By has invalid backtick notation`), digits are passed on and then 1054 `'ORDER BY'`, unknown column 403,
+# unknown column of another table/link/child 403, and a dotted field that is not a link/child (417).
 name: read/order/errors
 milestone: M2
 as: Administrator
@@ -18,84 +18,84 @@ steps:
       json: { doctype: KT Simple, fields: [name], order_by: [name] }
     expect_same: [status, body]
 
-  - name: arah tidak dikenal
+  - name: unknown direction
     request:
       method: GET
       path: /api/method/frappe.desk.reportview.get_list
       query: { doctype: KT Simple, fields: '["name"]', order_by: qty sideways }
     expect_same: [status, body]
 
-  - name: injeksi titik koma
+  - name: semicolon injection
     request:
       method: GET
       path: /api/method/frappe.desk.reportview.get_list
       query: { doctype: KT Simple, fields: '["name"]', order_by: "qty desc; select 1" }
     expect_same: [status, body]
 
-  - name: fungsi rand
+  - name: rand function
     request:
       method: GET
       path: /api/method/frappe.desk.reportview.get_list
       query: { doctype: KT Simple, fields: '["name"]', order_by: "rand()" }
     expect_same: [status, body]
 
-  - name: backtick tanpa tabel
+  - name: backtick without a table
     request:
       method: GET
       path: /api/method/frappe.desk.reportview.get_list
       query: { doctype: KT Simple, fields: '["name"]', order_by: "`qty` desc" }
     expect_same: [status, body]
 
-  - name: digit sampai ke MariaDB
+  - name: digit reaches MariaDB
     request:
       method: GET
       path: /api/method/frappe.desk.reportview.get_list
       query: { doctype: KT Simple, fields: '["name"]', order_by: "1 desc" }
     expect_same: [status, body]
 
-  - name: kolom tidak dikenal 403
+  - name: unknown column 403
     request:
       method: GET
       path: /api/method/frappe.desk.reportview.get_list
       query: { doctype: KT Simple, fields: '["name"]', order_by: nope desc }
     expect_same: [status, body]
 
-  - name: kolom tabel lain tidak dikenal 403
+  - name: unknown column of another table 403
     request:
       method: GET
       path: /api/method/frappe.desk.reportview.get_list
       query: { doctype: KT Simple, fields: '["name"]', order_by: "`tabUser`.`nope`" }
     expect_same: [status, body]
 
-  - name: field link tidak dikenal 403
+  - name: unknown link field 403
     request:
       method: GET
       path: /api/method/frappe.desk.reportview.get_list
       query: { doctype: KT Simple, fields: '["name"]', order_by: user.nope }
     expect_same: [status, body]
 
-  - name: field child tidak dikenal 403
+  - name: unknown child field 403
     request:
       method: GET
       path: /api/method/frappe.desk.reportview.get_list
       query: { doctype: KT Parent, fields: '["name"]', order_by: items.nope }
     expect_same: [status, body]
 
-  - name: field bertitik bukan link atau child
+  - name: dotted field is not a link or child
     request:
       method: GET
       path: /api/method/frappe.desk.reportview.get_list
       query: { doctype: KT Simple, fields: '["name"]', order_by: title.x }
     expect_same: [status, body]
 
-  - name: tab-notation child tidak didukung di order_by
+  - name: child tab-notation not supported in order_by
     request:
       method: GET
       path: /api/method/frappe.desk.reportview.get_list
       query: { doctype: KT Parent, fields: '["name"]', order_by: tabKT Child.qty }
     expect_same: [status, body]
 
-  - name: order_by kosong setelah koma saja
+  - name: order_by empty after only a comma
     request:
       method: GET
       path: /api/method/frappe.desk.reportview.get_list

@@ -1,7 +1,7 @@
-//! Method HTTP realtime (FR-RT-2): `frappe.realtime.has_permission` dan `frappe.realtime.get_user_info`
-//! (`frappe/realtime/__init__.py` 125-167). Keduanya `@whitelist(allow_guest=True)`. `has_permission` dipakai loopback
-//! handler socket ([`crate::handlers`]); `get_user_info` hanya berguna untuk server realtime eksternal (Karat
-//! memeriksa identitas CONNECT in-process, `server.rs:lookup_identity`).
+//! Realtime HTTP methods (FR-RT-2): `frappe.realtime.has_permission` and `frappe.realtime.get_user_info`
+//! (`frappe/realtime/__init__.py` 125-167). Both are `@whitelist(allow_guest=True)`. `has_permission` is used by the
+//! loopback of the socket handlers ([`crate::handlers`]); `get_user_info` is only useful for an external realtime
+//! server (Karat checks the CONNECT identity in-process, `server.rs:lookup_identity`).
 
 use karat_core::cache::CacheBackend;
 use karat_core::{BoxFuture, Ctx, FrappeError};
@@ -9,10 +9,10 @@ use karat_http::registry::{Args, MethodResult, MethodSpec, Param, ParamType};
 use karat_perm::HasPerm;
 use serde_json::{Value as Json, json};
 
-/// `SOCKETIO_SECRET_KEY` (kunci mentah di `redis_queue`, dibagi dengan server realtime eksternal).
+/// `SOCKETIO_SECRET_KEY` (raw key in `redis_queue`, shared with an external realtime server).
 pub const SOCKETIO_SECRET_KEY: &str = "socketio_auth_secret";
 
-/// Daftarkan kedua method.
+/// Register both methods.
 pub fn register(reg: &mut karat_http::Registry) {
     reg.method(
         MethodSpec::new("frappe.realtime.has_permission", has_permission)
@@ -27,8 +27,8 @@ pub fn register(reg: &mut karat_http::Registry) {
 }
 
 /// `has_permission(doctype, name, ptype="read")`: `frappe.has_permission(doctype, doc=name, ptype=ptype,
-/// throw=True)` lalu `True`. `name` kosong = cek level DocType (`doc` falsy); nama yang tidak ada melempar
-/// `DoesNotExistError` dari `frappe.get_doc` (404).
+/// throw=True)` and then `True`. Empty `name` = DocType-level check (`doc` is falsy); a name that does not exist raises
+/// `DoesNotExistError` from `frappe.get_doc` (404).
 fn has_permission<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
     Box::pin(async move {
         let doctype = args.str("doctype").unwrap_or_default().to_owned();
@@ -43,7 +43,7 @@ fn has_permission<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResul
     })
 }
 
-/// `hmac.compare_digest` untuk teks.
+/// `hmac.compare_digest` for text.
 fn compare_digest(a: &[u8], b: &[u8]) -> bool {
     if a.len() != b.len() {
         return false;
@@ -51,10 +51,10 @@ fn compare_digest(a: &[u8], b: &[u8]) -> bool {
     a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
 }
 
-/// `get_socketio_secret()`: baca `socketio_auth_secret` di `redis_queue`, buat `generate_hash(32)` bila belum ada
-/// dengan `SET NX` lalu `GET` ulang seperti upstream (penulis pertama menang: dua proses, atau server realtime lain
-/// di `redis_queue` yang sama, tidak menimpa rahasia yang sudah dipakai; review G2 D-2). None: Redis tidak
-/// terjangkau.
+/// `get_socketio_secret()`: read `socketio_auth_secret` in `redis_queue`, create `generate_hash(32)` when it does not
+/// exist yet with `SET NX` and then `GET` again as upstream (the first writer wins: two processes, or another realtime
+/// server on the same `redis_queue`, do not overwrite a secret that is already in use; review G2 D-2). None: Redis is
+/// unreachable.
 async fn get_socketio_secret(ctx: &Ctx) -> Option<String> {
     let url = ctx
         .site
@@ -66,7 +66,7 @@ async fn get_socketio_secret(ctx: &Ctx) -> Option<String> {
         Ok(Some(v)) => return Some(String::from_utf8_lossy(&v).into_owned()),
         Ok(None) => {}
         Err(e) => {
-            tracing::warn!(error = %e, "socketio_auth_secret tidak terbaca");
+            tracing::warn!(error = %e, "socketio_auth_secret cannot be read");
             return None;
         }
     }
@@ -75,7 +75,7 @@ async fn get_socketio_secret(ctx: &Ctx) -> Option<String> {
         .set_nx(SOCKETIO_SECRET_KEY, fresh.into_bytes())
         .await
     {
-        tracing::warn!(error = %e, "socketio_auth_secret tidak tertulis");
+        tracing::warn!(error = %e, "socketio_auth_secret cannot be written");
         return None;
     }
     match backend.get(SOCKETIO_SECRET_KEY).await {
@@ -84,12 +84,12 @@ async fn get_socketio_secret(ctx: &Ctx) -> Option<String> {
     }
 }
 
-/// `get_user_info()`: `{}` bila header `X-Frappe-Socket-Secret` kosong atau tidak cocok; selain itu `{user,
+/// `get_user_info()`: `{}` when the header `X-Frappe-Socket-Secret` is empty or does not match; otherwise `{user,
 /// user_type, installed_apps}`.
 ///
-/// Urutan berbeda dari upstream (yang membaca rahasia dulu): tanpa header, Redis tidak disentuh, jadi kunci
-/// `socketio_auth_secret` tidak dibuat oleh request yang pasti dijawab `{}` (hasil HTTP sama; Redis yang mati
-/// membuat upstream 500 untuk request tanpa header, Karat `{}`).
+/// The order differs from upstream (which reads the secret first): without the header Redis is not touched, so the key
+/// `socketio_auth_secret` is not created by a request that is certain to get `{}` (same HTTP result; a dead Redis
+/// makes upstream answer 500 to a request without the header, Karat `{}`).
 fn get_user_info<'a>(ctx: &'a mut Ctx, _args: Args) -> BoxFuture<'a, MethodResult> {
     Box::pin(async move {
         let provided = ctx
@@ -102,7 +102,7 @@ fn get_user_info<'a>(ctx: &'a mut Ctx, _args: Args) -> BoxFuture<'a, MethodResul
         };
         let Some(trusted) = get_socketio_secret(ctx).await else {
             return Err(FrappeError::internal(
-                "redis.exceptions.ConnectionError: redis_queue tidak terjangkau",
+                "redis.exceptions.ConnectionError: redis_queue is unreachable",
             ));
         };
         if !compare_digest(trusted.as_bytes(), provided.as_bytes()) {
@@ -122,7 +122,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn compare_digest_panjang_dan_isi() {
+    fn compare_digest_length_and_content() {
         assert!(compare_digest(b"abc", b"abc"));
         assert!(!compare_digest(b"abc", b"abd"));
         assert!(!compare_digest(b"abc", b"abcd"));
@@ -130,7 +130,7 @@ mod tests {
     }
 
     #[test]
-    fn method_terdaftar_allow_guest() {
+    fn registered_methods_allow_guest() {
         let mut reg = karat_http::Registry::new();
         register(&mut reg);
         for path in [

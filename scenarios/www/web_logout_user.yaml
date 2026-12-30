@@ -1,7 +1,7 @@
-# `web_logout` untuk System User tanpa token CSRF (sesi belum membuka /desk, jadi `validate_csrf_token` lolos):
-# `delete_session(reason="User Manually Logged Out")` (Activity Log `logout_feed`, `DELETE tabSessions`, commit),
-# `clear_cookies`, `login_as_guest`, lalu halaman `message` "Logged Out" (www.md 2.10, 3.2). Sesudahnya `/desk`
-# 301 ke `/login?redirect-to=%2Fdesk` dengan jar yang sama.
+# `web_logout` for a System User without a CSRF token (the session has not opened /desk yet, so `validate_csrf_token`
+# passes): `delete_session(reason="User Manually Logged Out")` (Activity Log `logout_feed`, `DELETE tabSessions`,
+# commit), `clear_cookies`, `login_as_guest`, then the `message` page "Logged Out" (www.md 2.10, 3.2). After it `/desk`
+# is 301 to `/login?redirect-to=%2Fdesk` with the same jar.
 name: www/web_logout_user
 as: user_perm@example.com
 milestone: M4
@@ -24,13 +24,13 @@ steps:
         where: "name in (select name from (select name from `tabActivity Log` where user = 'user_perm@example.com' order by creation desc limit 1) t)"
         columns: [subject, operation, status, user, full_name, docstatus]
 
-  - name: sesi sudah Guest
+  - name: session is now Guest
     request:
       method: GET
       path: /api/method/frappe.auth.get_logged_user
       headers: { Accept: application/json }
     expect_same: [status, raw]
 
-  - name: /desk sesudah web_logout dialihkan ke login
+  - name: /desk after web_logout redirected to login
     request: { method: GET, path: /desk }
     expect_same: [status, raw, headers.location, headers.x-page-name, headers.set-cookie]

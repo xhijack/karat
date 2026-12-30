@@ -1,11 +1,12 @@
-# W8 (S9, M4; FR-DESK-4 Report Builder "Save As"): desk/reportview.py:save_report (POST/PUT, `name: str | int`) sebagai
-# user_limited (token, KT User + Desk User: Report read tanpa create/write). Semua langkah berhenti sebelum
-# `report.save`, jadi tidak ada yang tertulis (isolation shared):
-# - `frappe.db.exists("Report", name)` (`dt == dn` -> "Report" selalu "ada"; int dibandingkan numerik oleh MariaDB);
-# - report standar, report milik Administrator tanpa izin write, nama baru tanpa izin create;
-# - report milik sendiri (`kt4-report-limited`, pemilik boleh menyimpan tanpa izin write): `json.loads(report_settings)`
-#   lalu `_validate_group_by_args` (`aggregate_function` bukan str/tidak didukung, `_validate_group_by_field`:
-#   bukan str/kosong, `parse_field` ValueError, `_FIELDNAME_RE`, `has_column` dengan TableMissingError).
+# W8 (S9, M4; FR-DESK-4 Report Builder "Save As"): desk/reportview.py:save_report (POST/PUT, `name: str | int`) as
+# user_limited (token, KT User + Desk User: Report read without create/write). All steps stop before
+# `report.save`, so nothing is written (isolation shared):
+# - `frappe.db.exists("Report", name)` (`dt == dn` -> "Report" always "exists"; MariaDB compares an int numerically);
+# - a standard report, a report owned by Administrator without write permission, a new name without create permission;
+# - the user's own report (`kt4-report-limited`, the owner may save without write permission):
+#   `json.loads(report_settings)` then `_validate_group_by_args` (`aggregate_function` not a str/not supported,
+#   `_validate_group_by_field`: not a str/empty, `parse_field` ValueError, `_FIELDNAME_RE`, `has_column` with
+#   TableMissingError).
 name: write/report/save_report_limited_reject
 milestone: M4
 headers:
@@ -14,7 +15,7 @@ headers:
 vars:
   n: "e2e-${uniq}-rep"
 steps:
-  - name: nama baru tanpa izin create Report
+  - name: new name without create permission on Report
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.save_report
@@ -22,69 +23,69 @@ steps:
     expect_same: [status, error_shape, body]
     db_check:
       - { table: tabReport, where: "name = '${n}'", columns: [name] }
-  - name: report standar tidak boleh diubah
+  - name: standard report may not be changed
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.save_report
       form: { name: Document Share Report, doctype: KT Simple, report_settings: "{}" }
     expect_same: [status, error_shape, body]
-  - name: report milik Administrator tanpa izin write
+  - name: report owned by Administrator without write permission
     request:
       method: PUT
       path: /api/method/frappe.desk.reportview.save_report
       form: { name: kt4-report-admin, doctype: KT Simple, report_settings: "{}" }
     expect_same: [status, error_shape, body]
-  - name: report tanpa Has Role milik Administrator
+  - name: report without Has Role owned by Administrator
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.save_report
       form: { name: kt4-report-norole, doctype: KT Simple, report_settings: "{}" }
     expect_same: [status, error_shape, body]
-  - name: nama sama dengan DocType selalu ada lalu tidak ditemukan
+  - name: name equal to a DocType always exists, then is not found
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.save_report
       form: { name: Report, doctype: KT Simple, report_settings: "{}" }
     expect_same: [status, error_shape, body]
-  - name: nama int 0 cocok numerik dengan report standar pertama
+  - name: int name 0 numerically matches the first standard report
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.save_report
       json: { name: 0, doctype: KT Simple, report_settings: "{}" }
     expect_same: [status, error_shape, body]
-  - name: nama list ditolak validasi tipe
+  - name: list name rejected by type validation
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.save_report
       json: { name: ["kt4-report-limited"], doctype: KT Simple, report_settings: "{}" }
     expect_same: [status, error_shape, body]
-  - name: GET ditolak
+  - name: GET rejected
     request:
       method: GET
       path: /api/method/frappe.desk.reportview.save_report
       query: { name: kt4-report-limited, doctype: KT Simple, report_settings: "{}" }
     expect_same: [status, error_shape, body]
-  - name: report_settings bukan JSON (json.loads Expecting value, kasus umum)
+  - name: report_settings not JSON (json.loads Expecting value, common case)
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.save_report
       form: { name: kt4-report-limited, doctype: KT Simple, report_settings: abc }
     expect_same: [status, error_shape, body]
-  - name: report_settings kosong (posisi decoder Tier B)
+  - name: empty report_settings (Tier B decoder position)
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.save_report
       form: { name: kt4-report-limited, doctype: KT Simple, report_settings: "" }
     expect_same: [status, error_shape, body]
     deviation: DEV-23
-  - name: report_settings bukan JSON (pesan decoder Tier B)
+  - name: report_settings not JSON (Tier B decoder message)
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.save_report
       form: { name: kt4-report-limited, doctype: KT Simple, report_settings: "{bad" }
     expect_same: [status, error_shape, body]
     deviation: DEV-23
-  - name: aggregate_function bukan str
+  - name: aggregate_function not a str
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.save_report
@@ -93,7 +94,7 @@ steps:
         doctype: KT Simple
         report_settings: '{"group_by": {"group_by": "title", "aggregate_function": ["count"]}}'
     expect_same: [status, error_shape, body]
-  - name: aggregate_function tidak didukung (pesan huruf kecil)
+  - name: unsupported aggregate_function (lowercase message)
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.save_report
@@ -102,7 +103,7 @@ steps:
         doctype: KT Simple
         report_settings: '{"group_by": {"group_by": "title", "aggregate_function": "MAX"}}'
     expect_same: [status, error_shape, body]
-  - name: aggregate_function tanpa nilai
+  - name: aggregate_function without a value
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.save_report
@@ -111,7 +112,7 @@ steps:
         doctype: KT Simple
         report_settings: '{"group_by": {"group_by": "title"}}'
     expect_same: [status, error_shape, body]
-  - name: group_by bukan str (dict)
+  - name: group_by not a str (dict)
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.save_report
@@ -120,7 +121,7 @@ steps:
         doctype: KT Simple
         report_settings: '{"group_by": {"group_by": {"a": 1}, "aggregate_function": "count"}}'
     expect_same: [status, error_shape, body]
-  - name: group_by list dan angka
+  - name: group_by list and number
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.save_report
@@ -129,7 +130,7 @@ steps:
         doctype: KT Simple
         report_settings: '{"group_by": {"group_by": ["a", 1.5, null, true], "aggregate_function": "count"}}'
     expect_same: [status, error_shape, body]
-  - name: group_by agregat (parse_field ValueError)
+  - name: group_by aggregate (parse_field ValueError)
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.save_report
@@ -138,7 +139,7 @@ steps:
         doctype: KT Simple
         report_settings: '{"group_by": {"group_by": "count(name) as c", "aggregate_function": "count"}}'
     expect_same: [status, error_shape, body]
-  - name: group_by nama kolom berspasi
+  - name: group_by column name with a space
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.save_report
@@ -147,7 +148,7 @@ steps:
         doctype: KT Simple
         report_settings: '{"group_by": {"group_by": "`tabKT Simple`.`ti tle`", "aggregate_function": "count"}}'
     expect_same: [status, error_shape, body]
-  - name: group_by tabel tidak ada
+  - name: group_by table does not exist
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.save_report
@@ -156,7 +157,7 @@ steps:
         doctype: KT Simple
         report_settings: '{"group_by": {"group_by": "`tabNope ${uniq}`.`title`", "aggregate_function": "count"}}'
     expect_same: [status, error_shape, body]
-  - name: group_by kolom tidak ada
+  - name: group_by column does not exist
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.save_report
@@ -165,7 +166,7 @@ steps:
         doctype: KT Simple
         report_settings: '{"group_by": {"group_by": "`tabKT Simple`.`nope`", "aggregate_function": "count"}}'
     expect_same: [status, error_shape, body]
-  - name: sum tanpa aggregate_on
+  - name: sum without aggregate_on
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.save_report
@@ -174,7 +175,7 @@ steps:
         doctype: KT Simple
         report_settings: '{"group_by": {"group_by": "title", "aggregate_function": "Sum"}}'
     expect_same: [status, error_shape, body]
-  - name: avg dengan aggregate_on kolom tidak ada di tabel lain
+  - name: avg with an aggregate_on column that does not exist in another table
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.save_report

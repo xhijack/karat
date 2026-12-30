@@ -1,87 +1,101 @@
-//! `karat restore` dan `karat partial-restore` (FR-CLI-9, M5-D15, cli C3/C4; port `frappe/commands/site.py:restore`
+//! `karat restore` and `karat partial-restore` (FR-CLI-9, M5-D15, cli C3/C4; port of `frappe/commands/site.py:restore`
 //! 160-231, `_restore` 234-330, `restore_backup` 333-384, `partial_restore` 387-447, `_is_encrypted`,
 //! `_get_encryption_key`; `frappe/installer.py:_is_scheduler_enabled`, `_new_site`, `install_db`, `install_app`
-//! (cabang "already installed"), `clear_site_locks`, `make_site_dirs`, `remove_missing_apps`, `extract_files`,
+//! (the "already installed" branch), `clear_site_locks`, `make_site_dirs`, `remove_missing_apps`, `extract_files`,
 //! `is_downgrade`, `is_partial`, `partial_restore`, `validate_database_sql`; `frappe/database/mariadb/setup_db.py:
 //! setup_database`, `bootstrap_database`, `import_db_from_sql`, `check_compatible_versions`, `get_root_connection`;
 //! `frappe/database/db_manager.py:DbManager.restore_database`; `frappe/utils/backups.py:decrypt_backup`).
 //!
-//! Urutan `restore`: kunci `locks/site_restore.lock` (1 detik), jalur alternatif, deteksi paket OpenPGP + dekripsi
-//! `gpg`, `is_partial`, `is_downgrade` (+ konfirmasi kecuali `--force`), `validate_database_sql`; lalu `_new_site`:
-//! `enable_scheduler` dibaca dari DB site sebelum drop, `locks/` dihapus, direktori site dibuat, kunci
-//! `bench_new_site`, `setup_database` (koneksi root, host dari `select user()`), impor (`MultiGzDecoder` -> buang baris
-//! sandbox dan `DEFINER` seperti dua `sed` upstream -> stdin biner `mariadb`), semua kunci Redis site dihapus
-//! (`frappe.cache.delete_keys("")`; kunci Karat `karat:jobs:*`/`karat:sched:*` yang di upstream berada di luar
-//! keyspace site tetap), cek `tabDefaultValue`, `remove_missing_apps`, tabel bantu `IF NOT EXISTS`, `install_app`
-//! (`frappe.clear_cache()`; app yang belum terpasang = D-4 S-CLI-01), `toggle_scheduler` + commit, invalidasi L1
-//! proses lain; ekstraksi tar `--strip 2`.
+//! Order of `restore`: the lock `locks/site_restore.lock` (1 second) and the two migrate locks, alternative paths,
+//! refusal of leftovers of a decryption (DEV-91), detection of an OpenPGP packet + `gpg` decryption, `is_partial`,
+//! `is_downgrade` (+ confirmation unless `--force`), `validate_database_sql`; then `_new_site`: `enable_scheduler` is
+//! read from the site DB before the drop, `locks/` except the migrate locks is deleted, the site directories are
+//! created, the `bench_new_site` lock, `setup_database` (root connection, host from `select user()`), the import
+//! (`MultiGzDecoder` -> drop the sandbox line and `DEFINER` like the two upstream `sed`s -> stdin of the `mariadb`
+//! binary), all Redis keys of the site are deleted (`frappe.cache.delete_keys("")`; Karat's keys
+//! `karat:jobs:*`/`karat:sched:*`, which upstream are outside the site keyspace, stay), the `tabDefaultValue` check,
+//! `remove_missing_apps`, helper tables with `IF NOT EXISTS`, `install_app` (`frappe.clear_cache()`; a backup without
+//! `frappe` = D-4 S-CLI-07), `toggle_scheduler` + commit, L1 invalidation in other processes; tar extraction with
+//! `--strip 2`. A site that is being served is also told before and after its old content is dropped and if its import
+//! fails ([`announce`], [`import_served`]). From before the old DB is dropped until its content is complete again,
+//! [`marker::begin_restore`] marks the site.
 //!
-//! `--db-name` dan `--admin-password` diterima dan tidak berpengaruh, seperti upstream (cli.md 6 butir 7). Galat
-//! `_new_site` dicetak lalu exit 1 (`print(err); sys.exit(1)`).
+//! `--db-name` and `--admin-password` are accepted and have no effect, as upstream (cli.md 6 item 7). Errors of
+//! `_new_site` are printed and then exit 1 (`print(err); sys.exit(1)`).
 //!
-//! SIGINT/SIGTERM/SIGHUP ([`crate::signals`], G3E-3): child client/`gpg`/`tar` dimatikan, berkas opsi DEV-51 dihapus,
-//! dan dekripsi yang aktif dibersihkan seperti `finally` `decrypt_backup` (plaintext dihapus, `<f>.gpg` kembali ke
-//! `<f>`), lalu exit seperti click (`Aborted!`, 1) atau 128 + nomor sinyal.
+//! SIGINT/SIGTERM/SIGHUP ([`crate::signals`], G3E-3): the client/`gpg`/`tar` child is killed, the option file of DEV-51
+//! is deleted, and an active decryption is cleaned up like the `finally` of `decrypt_backup` (the plaintext is deleted,
+//! `<f>.gpg` goes back to `<f>`), then exit like click (`Aborted!`, 1) or 128 + the signal number.
 
 use crate::backup::header::{Version, backup_version, is_partial, read_dump_header};
 use crate::backup::{BackupError, exit_now, frappe_version, gpg_run};
+use crate::install::{InstallOpts, install_app};
 use crate::mariadb::{ClientCommand, DbParams, MariaDbError, Tool, run_sql, sql_str, which};
+use crate::migrate::marker::{self, Restoring};
+use crate::site_lock::{self, SiteLocks};
 use crate::sites::{SiteRunner, get_site, get_sites};
 use crate::{CliError, GlobalOpts};
-use std::io::{BufRead, BufReader, IsTerminal, Read, Write};
+use karat_core::config::ConfigError;
+use karat_db::manager::ident;
+use std::io::{BufRead, BufReader, ErrorKind, IsTerminal, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::time::Duration;
 
-/// Opsi `bench restore`. `--force` dan `--verbose` adalah opsi global yang sama ([`GlobalOpts`]).
+/// `filelock(name, timeout=1)`.
+const LOCK_TIMEOUT: Duration = Duration::from_secs(1);
+
+/// Options of `bench restore`. `--force` and `--verbose` are the same global options ([`GlobalOpts`]).
 #[derive(clap::Args, Debug, Clone, Default)]
 pub struct RestoreArgs {
-    /// Berkas backup database (`.sql` atau `.sql.gz`).
+    /// Database backup file (`.sql` or `.sql.gz`).
     pub sql_file_path: PathBuf,
-    /// User root MariaDB (bawaan `root`).
+    /// MariaDB root user (default `root`).
     #[arg(long, visible_alias = "mariadb-root-username")]
     pub db_root_username: Option<String>,
     /// Password root MariaDB.
     #[arg(long, visible_alias = "mariadb-root-password")]
     pub db_root_password: Option<String>,
-    /// Diterima dan diabaikan seperti upstream (`frappe.conf.db_name` yang dipakai).
+    /// Accepted and ignored, as upstream (`frappe.conf.db_name` is used).
     #[arg(long)]
     pub db_name: Option<String>,
-    /// Diterima dan tidak berpengaruh untuk backup Frappe (password Administrator dari backup).
+    /// Accepted, but has no effect for a Frappe backup (the Administrator password comes from the backup).
     #[arg(long)]
     pub admin_password: Option<String>,
-    /// Pasang app sesudah restore (D-4 S-CLI-01 bila app belum terpasang di backup).
+    /// Install an app after the restore, after `install_apps` of the site config.
     #[arg(long)]
     pub install_app: Vec<String>,
-    /// Tar berkas public yang dipulihkan.
+    /// Tar of public files to restore.
     #[arg(long)]
     pub with_public_files: Option<PathBuf>,
-    /// Tar berkas private yang dipulihkan.
+    /// Tar of private files to restore.
     #[arg(long)]
     pub with_private_files: Option<PathBuf>,
-    /// Kunci enkripsi backup.
+    /// Backup encryption key.
     #[arg(long, env = "FRAPPE_BACKUP_ENCRYPTION_KEY")]
     pub encryption_key: Option<String>,
-    /// Gagal alih-alih meminta kunci enkripsi.
+    /// Fail instead of asking for the encryption key.
     #[arg(long)]
     pub non_interactive: bool,
 }
 
-/// Opsi `bench partial-restore`.
+/// Options of `bench partial-restore`.
 #[derive(clap::Args, Debug, Clone, Default)]
 pub struct PartialRestoreArgs {
-    /// Berkas backup partial.
+    /// Partial backup file.
     pub sql_file_path: PathBuf,
-    /// Kunci enkripsi backup.
+    /// Backup encryption key.
     #[arg(long, env = "FRAPPE_BACKUP_ENCRYPTION_KEY")]
     pub encryption_key: Option<String>,
-    /// Gagal alih-alih meminta kunci enkripsi.
+    /// Fail instead of asking for the encryption key.
     #[arg(long)]
     pub non_interactive: bool,
 }
 
-/// Akhir perintah: exit dengan kode (pesan sudah dicetak) atau galat bertipe.
+/// How a command ends: exit with a code (the message is already printed) or a typed error. Also used by
+/// `karat new-site`.
 #[derive(Debug)]
-enum Stop {
+pub(crate) enum Stop {
     Exit(i32),
     Err(String),
 }
@@ -107,12 +121,13 @@ impl From<BackupError> for Stop {
     }
 }
 
-fn io_stop(path: &Path) -> impl FnOnce(std::io::Error) -> Stop + '_ {
+pub(crate) fn io_stop(path: &Path) -> impl FnOnce(std::io::Error) -> Stop + '_ {
     move |e| Stop::Err(format!("{}: {e}", path.display()))
 }
 
-/// Paket OpenPGP terenkripsi simetris di awal berkas (`gpg -c`): tag 3 format lama (`0x8c`-`0x8f`) atau format baru
-/// (`0xc3`). Padanan `_is_encrypted` (`file <path>` memuat `encrypted data`) tanpa biner `file`.
+/// A symmetrically encrypted OpenPGP packet at the start of the file (`gpg -c`): tag 3 in the old format
+/// (`0x8c`-`0x8f`) or the new format (`0xc3`). Equivalent of `_is_encrypted` (`file <path>` contains `encrypted data`)
+/// without the `file` binary.
 pub fn is_encrypted(path: &Path) -> std::io::Result<bool> {
     let mut first = [0u8; 2];
     let mut f = std::fs::File::open(path)?;
@@ -123,8 +138,8 @@ pub fn is_encrypted(path: &Path) -> std::io::Result<bool> {
     Ok(matches!(first[0], 0x8c..=0x8f | 0xc3))
 }
 
-/// Baris yang dibuang dua `sed` `DbManager.restore_database`: `/\*M\{0,1\}!999999\\- enable the sandbox mode \*/` dan
-/// `/\*![0-9]* DEFINER=[^ ]* SQL SECURITY DEFINER \*/`.
+/// Lines dropped by the two `sed`s of `DbManager.restore_database`: `/\*M\{0,1\}!999999\\- enable the sandbox mode \*/`
+/// and `/\*![0-9]* DEFINER=[^ ]* SQL SECURITY DEFINER \*/`.
 pub fn drop_line(line: &[u8]) -> bool {
     if contains_sandbox(line) {
         return true;
@@ -149,7 +164,7 @@ pub fn drop_line(line: &[u8]) -> bool {
     false
 }
 
-/// Semua kemunculan `!999999\- enable the sandbox mode */` didahului `/*` atau `/*M`.
+/// Every occurrence of `!999999\- enable the sandbox mode */` preceded by `/*` or `/*M`.
 fn contains_sandbox(line: &[u8]) -> bool {
     const SANDBOX: &[u8] = b"!999999\\- enable the sandbox mode */";
     let mut from = 0;
@@ -167,7 +182,7 @@ fn find(hay: &[u8], needle: &[u8]) -> Option<usize> {
     hay.windows(needle.len()).position(|w| w == needle)
 }
 
-/// Pembaca isi SQL: `.gz` lewat `MultiGzDecoder` (dua member: header + dump), selain itu apa adanya (`cat`).
+/// Reader of the SQL content: `.gz` through `MultiGzDecoder` (two members: header + dump), otherwise as is (`cat`).
 fn open_sql(path: &Path) -> std::io::Result<Box<dyn Read>> {
     let f = std::fs::File::open(path)?;
     if path.to_string_lossy().ends_with(".gz") {
@@ -179,7 +194,7 @@ fn open_sql(path: &Path) -> std::io::Result<Box<dyn Read>> {
     }
 }
 
-/// `zgrep -m1 __Auth <path>` / `grep`: substring di mana saja dalam isi terdekompresi.
+/// `zgrep -m1 __Auth <path>` / `grep`: the substring anywhere in the decompressed content.
 pub fn contains_auth(path: &Path) -> std::io::Result<bool> {
     const NEEDLE: &[u8] = b"__Auth";
     let mut r = open_sql(path)?;
@@ -199,61 +214,45 @@ pub fn contains_auth(path: &Path) -> std::io::Result<bool> {
     }
 }
 
-/// Kunci `filelock(name, timeout=1)` di `<site>/locks/<name>.lock`; dilepas saat drop.
-#[derive(Debug)]
-struct FileLock(std::fs::File);
-
-impl FileLock {
-    fn acquire(site_dir: &Path, name: &str) -> Result<FileLock, Stop> {
-        let path = site_dir.join("locks").join(format!("{name}.lock"));
-        if let Some(dir) = path.parent() {
-            std::fs::create_dir_all(dir).map_err(io_stop(dir))?;
-        }
-        let file = std::fs::OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .open(&path)
-            .map_err(io_stop(&path))?;
-        let started = std::time::Instant::now();
-        loop {
-            match file.try_lock() {
-                Ok(()) => return Ok(FileLock(file)),
-                Err(std::fs::TryLockError::WouldBlock)
-                    if started.elapsed() < std::time::Duration::from_secs(1) =>
-                {
-                    std::thread::sleep(std::time::Duration::from_millis(50));
-                }
-                Err(std::fs::TryLockError::WouldBlock) => {
-                    return Err(Stop::Err(
-                        karat_core::config::ConfigError::LockTimeout {
-                            lock_name: name.to_owned(),
-                            path: std::path::absolute(&path).unwrap_or(path),
-                        }
-                        .to_string(),
-                    ));
-                }
-                Err(std::fs::TryLockError::Error(e)) => return Err(io_stop(&path)(e)),
-            }
+impl From<site_lock::Refused> for Stop {
+    fn from(e: site_lock::Refused) -> Self {
+        match e.error {
+            ConfigError::Write { path, source } => io_stop(&path)(source),
+            _ => Stop::Err(e.to_string()),
         }
     }
 }
 
-impl Drop for FileLock {
-    fn drop(&mut self) {
-        let _ = self.0.unlock();
-    }
-}
-
-/// `str.rstrip(".gz")` Python (himpunan karakter).
+/// Python's `str.rstrip(".gz")` (a set of characters).
 fn rstrip_chars<'a>(s: &'a str, chars: &str) -> &'a str {
     s.trim_end_matches(|c| chars.contains(c))
 }
 
-/// `decrypt_backup(file_path, passphrase)`: `<f>` -> `<f>.gpg`, `gpg -o <f> -d <f>.gpg`; saat drop atau saat sinyal
-/// ([`crate::signals::guarded`], G3E-3) [`restore_encrypted`] dijalankan. Penggantian nama dan pendaftaran pembersih
-/// terjadi di bawah kunci yang sama, jadi sinyal tidak bisa meninggalkan `<f>.gpg` tanpa pembersih.
+/// `<f>.gpg`: name of the encrypted backup `<f>` while it is being decrypted.
+fn encrypted_path(path: &Path) -> PathBuf {
+    PathBuf::from(format!("{}.gpg", path.display()))
+}
+
+/// DEV-91: a `<f>.gpg` next to `<f>` can be the original backup left by a decryption that died suddenly, with `<f>`
+/// its incomplete result. Upstream overwrites it.
+fn refuse_leftover(path: &Path) -> Result<(), Stop> {
+    let gpg = encrypted_path(path);
+    match std::fs::symlink_metadata(&gpg) {
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(io_stop(&gpg)(e)),
+        Ok(_) => Err(Stop::Err(format!(
+            "{gpg} already exists next to {path}, so restore stopped before changing anything. If {gpg} is the original \
+             backup left behind by an interrupted decryption: move {path} away, then rename {gpg} to {path}. If \
+             not: move {gpg} away.",
+            gpg = gpg.display(),
+            path = path.display()
+        ))),
+    }
+}
+
+/// `decrypt_backup(file_path, passphrase)`: `<f>` -> `<f>.gpg`, `gpg -o <f> -d <f>.gpg`; on drop or on a signal
+/// ([`crate::signals::guarded`], G3E-3) [`restore_encrypted`] runs. The rename and the registration of the cleaner
+/// happen under the same lock, so a signal cannot leave `<f>.gpg` without a cleaner.
 #[derive(Debug)]
 struct Decrypted {
     _guard: crate::signals::Guard,
@@ -265,10 +264,13 @@ impl Decrypted {
             println!("Please install `gpg` and ensure its available in your PATH");
             return Err(Stop::Exit(1));
         };
-        let gpg_path = PathBuf::from(format!("{}.gpg", path.display()));
+        let gpg_path = encrypted_path(path);
         let (p, g) = (path.to_owned(), gpg_path.clone());
         let ((), guard) = crate::signals::guarded(
-            || std::fs::rename(path, &gpg_path).map_err(io_stop(path)),
+            || {
+                refuse_leftover(path)?;
+                std::fs::rename(path, &gpg_path).map_err(io_stop(path))
+            },
             move || restore_encrypted(&p, &g),
         )?;
         let dec = Decrypted { _guard: guard };
@@ -286,8 +288,8 @@ impl Decrypted {
     }
 }
 
-/// Blok `finally` `decrypt_backup`: bila `<f>.gpg` ada, berkas terdekripsi (dan `<f>` tanpa akhiran `.gz`) dihapus lalu
-/// `<f>.gpg` dikembalikan ke `<f>`.
+/// The `finally` block of `decrypt_backup`: if `<f>.gpg` exists, the decrypted file (and `<f>` without the `.gz`
+/// suffix) is deleted and then `<f>.gpg` goes back to `<f>`.
 fn restore_encrypted(path: &Path, gpg_path: &Path) {
     if gpg_path.exists() {
         let _ = std::fs::remove_file(path);
@@ -297,7 +299,7 @@ fn restore_encrypted(path: &Path, gpg_path: &Path) {
     }
 }
 
-/// `sys.__stdin__.isatty()` dan bukan `CI`/`--non-interactive`.
+/// `sys.__stdin__.isatty()` and not `CI`/`--non-interactive`.
 fn may_prompt(non_interactive: bool) -> bool {
     !non_interactive && std::env::var_os("CI").is_none() && std::io::stdin().is_terminal()
 }
@@ -331,7 +333,7 @@ fn get_encryption_key(
     Err(Stop::Exit(1))
 }
 
-/// Konteks satu site.
+/// Context of one site.
 struct SiteCtx<'a> {
     opts: &'a GlobalOpts,
     site: String,
@@ -348,6 +350,9 @@ impl<'a> SiteCtx<'a> {
                 }
                 other => Stop::Err(other.to_string()),
             })?;
+        // Before the old DB is dropped: the site pool would reject this config afterwards, or the DB user would be
+        // created without a password.
+        crate::newsite::database::check_conf(&conf)?;
         let site_dir =
             std::path::absolute(opts.sites.join(site)).unwrap_or_else(|_| opts.sites.join(site));
         Ok(SiteCtx {
@@ -367,7 +372,8 @@ impl<'a> SiteCtx<'a> {
     }
 }
 
-/// `_restore`: jalur alternatif `<site>/private/backups/<p>` lalu `../<p>` (relatif direktori sites, cwd bench).
+/// `_restore`: the alternative paths `<site>/private/backups/<p>` and then `../<p>` (relative to the sites directory,
+/// the bench cwd).
 fn resolve_path(sc: &SiteCtx<'_>, given: &Path) -> Result<PathBuf, Stop> {
     if given.exists() {
         return Ok(std::path::absolute(given).unwrap_or_else(|_| given.to_owned()));
@@ -389,22 +395,27 @@ fn resolve_path(sc: &SiteCtx<'_>, given: &Path) -> Result<PathBuf, Stop> {
     Err(Stop::Exit(1))
 }
 
-/// `get_bench_relative_path(file_path)`: ada -> absolut; tidak ada -> `<sites>/../<p>`; tetap tidak ada -> `Invalid
-/// path <p>` exit 1.
-fn bench_relative(opts: &GlobalOpts, p: &Path) -> Result<PathBuf, Stop> {
+/// `get_bench_relative_path(file_path)`: exists -> absolute; does not exist -> `<sites>/../<p>`.
+fn bench_path(opts: &GlobalOpts, p: &Path) -> PathBuf {
     let full = if p.exists() {
         p.to_owned()
     } else {
         opts.sites.join("..").join(p)
     };
+    std::path::absolute(&full).unwrap_or(full)
+}
+
+/// [`bench_path`]; does not exist -> `Invalid path <p>` exit 1.
+fn bench_relative(opts: &GlobalOpts, p: &Path) -> Result<PathBuf, Stop> {
+    let full = bench_path(opts, p);
     if !full.exists() {
         println!("Invalid path {}", p.display());
         return Err(Stop::Exit(1));
     }
-    Ok(std::path::absolute(&full).unwrap_or(full))
+    Ok(full)
 }
 
-/// `click.confirm(warn_message, abort=True)`: `y`/`yes` lanjut, selain itu `Aborted!` exit 1.
+/// `click.confirm(warn_message, abort=True)`: `y`/`yes` goes on, anything else is `Aborted!` exit 1.
 fn confirm(message: &str) -> Result<(), Stop> {
     print!("{message} [y/N]: ");
     let _ = std::io::stdout().flush();
@@ -421,7 +432,7 @@ fn confirm(message: &str) -> Result<(), Stop> {
     Err(Stop::Exit(1))
 }
 
-/// `restore_backup` bagian validasi (sebelum DB disentuh).
+/// The validation part of `restore_backup` (before the DB is touched).
 fn validate(sql: &Path, force: bool, current: &str) -> Result<(), Stop> {
     let header = read_dump_header(sql).map_err(io_stop(sql))?;
     if is_partial(&header) {
@@ -460,7 +471,8 @@ fn validate(sql: &Path, force: bool, current: &str) -> Result<(), Stop> {
     Ok(())
 }
 
-/// `_is_scheduler_enabled(site)`: `System Settings.enable_scheduler` DB site sebelum restore; galat apa pun -> False.
+/// `_is_scheduler_enabled(site)`: `System Settings.enable_scheduler` of the site DB before the restore; any error ->
+/// False.
 fn scheduler_enabled_before(sc: &SiteCtx<'_>) -> bool {
     let sql = "select value from tabSingles where doctype = 'System Settings' and field = 'enable_scheduler';\n";
     run_sql(&sc.params(), Some(sc.db_name()), sql)
@@ -499,7 +511,7 @@ fn root_params(sc: &SiteCtx<'_>, args: &RestoreArgs) -> Result<DbParams, Stop> {
         .or_else(|| conf_str("root_password"))
     {
         Some(p) => p,
-        // `getpass("MySQL root password: ")`: `/dev/tty`, lalu stdin (G4C-4, K-M5-76).
+        // `getpass("MySQL root password: ")`: `/dev/tty`, then stdin (G4C-4, K-M5-76).
         None => crate::admin::getpass::getpass("MySQL root password: ")
             .map_err(|e| Stop::Err(format!("MySQL root password: {e}")))?,
     };
@@ -510,13 +522,23 @@ fn root_params(sc: &SiteCtx<'_>, args: &RestoreArgs) -> Result<DbParams, Stop> {
     })
 }
 
-/// Identifier MariaDB berkutip backtick.
-fn ident(s: &str) -> String {
-    format!("`{}`", s.replace('`', "``"))
+/// Number of tables in the DB `db_name`, as the client prints it.
+fn count_tables(root: &DbParams, db_name: &str) -> Result<String, MariaDbError> {
+    let schema = sql_str(db_name);
+    let sql =
+        format!("select count(*) from information_schema.tables where table_schema = {schema};\n");
+    run_sql(root, None, &sql)
 }
 
-/// `setup_database(force=True, verbose)`.
-fn setup_database(sc: &SiteCtx<'_>, root: &DbParams, verbose: bool) -> Result<(), Stop> {
+/// `setup_database(force=True, verbose)`. `restoring` is recorded and announced after the root credentials have proven
+/// good and before the old DB is dropped: only an announcement makes a gate answer of "open" stale.
+async fn setup_database(
+    runner: &SiteRunner,
+    sc: &SiteCtx<'_>,
+    root: &DbParams,
+    restoring: &Restoring,
+    verbose: bool,
+) -> Result<(), Stop> {
     let db_user = sc.params().user;
     let db_name = sc.db_name().to_owned();
     let who = run_sql(root, None, "select user();\n")?;
@@ -537,13 +559,29 @@ fn setup_database(sc: &SiteCtx<'_>, root: &DbParams, verbose: bool) -> Result<()
     if verbose {
         println!("Created or updated user {db_user}");
     }
+    let tables = count_tables(root, &db_name)?;
+    let repeated = marker::restoring(&sc.site_dir)?.is_some();
+    marker::begin_restore(&sc.site_dir, restoring)?;
+    announce(runner, &sc.site).await;
+    let db = ident(&db_name);
+    if let Err(e) = run_sql(root, None, &format!("DROP DATABASE IF EXISTS {db};\n")) {
+        // The marker of this run is only removed if the old DB is proven untouched. A client that died or was cut off
+        // does not prove it: the server may still be running the DROP.
+        let refused =
+            matches!(&e, MariaDbError::Failed { stderr, .. } if stderr.contains("ERROR 1"));
+        if refused
+            && !repeated
+            && count_tables(root, &db_name).is_ok_and(|now| now == tables)
+            && marker::finish_restore(&sc.site_dir).is_ok()
+        {
+            announce(runner, &sc.site).await;
+        }
+        return Err(e.into());
+    }
     run_sql(
         root,
         None,
-        &format!(
-            "DROP DATABASE IF EXISTS {db};\nCREATE DATABASE {db} CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;\n",
-            db = ident(&db_name)
-        ),
+        &format!("CREATE DATABASE {db} CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;\n"),
     )?;
     if verbose {
         println!("Created database {db_name}");
@@ -557,10 +595,7 @@ fn setup_database(sc: &SiteCtx<'_>, root: &DbParams, verbose: bool) -> Result<()
     run_sql(
         root,
         None,
-        &format!(
-            "GRANT {perms} ON {}.* TO {account};\nFLUSH PRIVILEGES;\n",
-            ident(&db_name)
-        ),
+        &format!("GRANT {perms} ON {db}.* TO {account};\nFLUSH PRIVILEGES;\n"),
     )?;
     if verbose {
         println!("Granted privileges to user {db_user} and database {db_name}");
@@ -568,33 +603,19 @@ fn setup_database(sc: &SiteCtx<'_>, root: &DbParams, verbose: bool) -> Result<()
     Ok(())
 }
 
-/// `check_compatible_versions()`: peringatan versi server di luar 10.6-11.8.
+/// `check_compatible_versions()`.
 fn check_compatible_versions(sc: &SiteCtx<'_>) {
-    let version = run_sql(&sc.params(), Some(sc.db_name()), "select version();\n")
-        .ok()
-        .and_then(|o| o.lines().next().map(str::to_owned));
-    let parsed = version.as_deref().and_then(|v| {
-        let base = v.split('-').next().unwrap_or_default();
-        let major = base.rsplit_once('.').map_or(base, |(m, _)| m).to_owned();
-        let nums: Option<Vec<u32>> = major.split('.').map(|n| n.parse().ok()).collect();
-        nums.map(|n| (major, n))
-    });
-    match parsed {
-        Some((v, n)) if n < vec![10, 6] => println!(
-            "Warning: MariaDB version {v} is older than 10.6 which is not supported by Frappe"
-        ),
-        Some((v, n)) if n > vec![11, 8] => println!(
-            "Warning: MariaDB version {v} is newer than 11.8 which is not yet tested with Frappe Framework."
-        ),
-        Some(_) => {}
-        None => println!(
-            "MariaDB version compatibility checks failed, make sure you're running a supported version."
-        ),
+    let version =
+        run_sql(&sc.params(), Some(sc.db_name()), "select version();\n").unwrap_or_default();
+    let version = version.lines().next().unwrap_or_default();
+    if let Some(warning) = crate::newsite::database::version_warning(version) {
+        println!("{warning}");
     }
 }
 
-/// `import_db_from_sql` -> `DbManager.restore_database` tanpa `delete_keys` (pemanggil membersihkan cache): isi SQL
-/// terdekompresi disaring baris demi baris lalu dialirkan ke stdin biner client (argumen `get_command` non-dump).
+/// `import_db_from_sql` -> `DbManager.restore_database` without `delete_keys` (the caller clears the cache): the
+/// decompressed SQL is filtered line by line and streamed to the stdin of the client binary (non-dump `get_command`
+/// arguments).
 fn import_sql(sc: &SiteCtx<'_>, sql: &Path, verbose: bool) -> Result<(), Stop> {
     if verbose {
         println!("Starting database import...");
@@ -666,7 +687,7 @@ fn import_sql(sc: &SiteCtx<'_>, sql: &Path, verbose: bool) -> Result<(), Stop> {
     Ok(())
 }
 
-/// Salin baris `r` ke `w` kecuali [`drop_line`].
+/// Copies the lines of `r` to `w` except those of [`drop_line`].
 fn feed(r: Box<dyn Read>, w: impl Write) -> std::io::Result<()> {
     let mut r = BufReader::with_capacity(1 << 20, r);
     let mut w = std::io::BufWriter::with_capacity(1 << 20, w);
@@ -683,12 +704,13 @@ fn feed(r: Box<dyn Read>, w: impl Write) -> std::io::Result<()> {
     w.flush()
 }
 
-/// `frappe.cache.delete_keys("")` sesudah impor: semua kunci `<db>|*` kecuali kunci Karat di luar keyspace site
-/// upstream (`karat:jobs:*`, `karat:sched:*`), lalu L1 semua jenis di semua proses dibuang (padanan invalidasi
-/// `client_cache` lewat `CLIENT TRACKING`). Kunci slot scheduler `<db>|karat:sched:slot:*` di Redis antrean ikut
-/// dibuang (G3D-1, K-M5-53): `last_execution` pulihan membuat slot tersimpan basi, dan upstream tidak punya memori
-/// slot (`ScheduledJobType.enqueue` hanya `is_event_due()` dan `is_job_in_queue()`). Lease dan antrean tetap.
-async fn purge_site_cache(runner: &SiteRunner, site: &str) -> Result<(), Stop> {
+/// `frappe.cache.delete_keys("")` after the import: all `<db>|*` keys except Karat's keys outside the upstream site
+/// keyspace (`karat:jobs:*`, `karat:sched:*`), then L1 of all kinds is dropped in all processes (the equivalent of
+/// invalidating `client_cache` through `CLIENT TRACKING`). The scheduler slot keys `<db>|karat:sched:slot:*` in the
+/// queue Redis are dropped too (G3D-1, K-M5-53): the restored `last_execution` makes the stored slots stale, and
+/// upstream has no slot memory (`ScheduledJobType.enqueue` only does `is_event_due()` and `is_job_in_queue()`). The
+/// lease and queues stay.
+pub(crate) async fn purge_site_cache(runner: &SiteRunner, site: &str) -> Result<(), Stop> {
     let s = runner
         .state()
         .sites
@@ -703,9 +725,9 @@ async fn purge_site_cache(runner: &SiteRunner, site: &str) -> Result<(), Stop> {
         karat_jobs::queue::RedisClients::default().get(karat_jobs::queue::redis_queue_url(&s)),
         s.cache.db_name(),
     );
-    // Pagar slot sudah mengabaikan slot yang job-nya berakhir sebelum keadaan DB dibaca, jadi Redis antrean yang tidak
-    // terjangkau di sini hanya dicatat ke stderr (restore DB sudah selesai; upstream tidak menyentuh `redis_queue`, jadi
-    // stdout tetap sama dengan `bench restore`).
+    // The slot guard already ignores slots whose job ended before the DB state was read, so an unreachable queue Redis
+    // is only logged to stderr here (the DB restore is done; upstream does not touch `redis_queue`, so stdout stays the
+    // same as `bench restore`).
     if let Err(e) = sched.purge_slots().await {
         eprintln!(
             "Warning: scheduler slot keys {} not purged: {e}",
@@ -722,9 +744,53 @@ async fn purge_site_cache(runner: &SiteRunner, site: &str) -> Result<(), Stop> {
     Ok(())
 }
 
-/// Tabel bantu `install_db` (`create_auth_table`, `create_global_search_table`, `create_user_settings_table`;
-/// `create_sequence_table` no-op MariaDB).
-const AUX_TABLES_SQL: &str = "create table if not exists `__Auth` (
+/// L1 of every process that serves the site is dropped, without touching Redis keys; the site config is read again too
+/// (`karat_db::Sites::get`).
+pub(crate) async fn invalidate(runner: &SiteRunner, site: &str) -> Result<(), String> {
+    let s = runner
+        .state()
+        .sites
+        .get(site)
+        .await
+        .map_err(|e| e.to_string())?;
+    s.epochs.bump(karat_core::CacheKind::All);
+    s.cache
+        .publish_invalidate(&karat_core::cache::Invalidation::new(
+            karat_core::CacheKind::All,
+        ))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// An [`invalidate`] whose error is only logged, because it does not change the result of the command. Before the DB is
+/// replaced: without this the old site gate (DEV-72), hooks, and meta stay in use on top of DB content that is being
+/// replaced.
+pub(crate) async fn announce(runner: &SiteRunner, site: &str) {
+    if let Err(e) = invalidate(runner, site).await {
+        tracing::warn!(site, error = %e, "site cache invalidation was not sent");
+    }
+}
+
+/// [`import_sql`]; an import that stops halfway has already changed the DB, so the site cache is dropped anyway.
+async fn import_served(
+    runner: &SiteRunner,
+    sc: &SiteCtx<'_>,
+    sql: &Path,
+    verbose: bool,
+) -> Result<(), Stop> {
+    let imported = import_sql(sc, sql, verbose);
+    if imported.is_err()
+        && let Err(Stop::Err(e)) = purge_site_cache(runner, &sc.site).await
+    {
+        // The import error is still the one reported.
+        tracing::warn!(site = %sc.site, error = %e, "site cache not cleared after a failed import");
+    }
+    imported
+}
+
+/// Helper tables of `install_db` (`create_auth_table`, `create_global_search_table`, `create_user_settings_table`;
+/// `create_sequence_table` is a no-op on MariaDB).
+pub(crate) const AUX_TABLES_SQL: &str = "create table if not exists `__Auth` (
 `doctype` VARCHAR(140) NOT NULL,
 `name` VARCHAR(255) NOT NULL,
 `fieldname` VARCHAR(140) NOT NULL,
@@ -752,17 +818,27 @@ UNIQUE(user, doctype)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 ";
 
-/// App yang dibuang `remove_missing_apps` bila tidak bisa di-import (Karat tidak punya keduanya).
+/// Apps that `remove_missing_apps` drops if they cannot be imported (Karat has neither of them).
 const MISSING_APPS: [&str; 2] = ["frappe_subscription", "shopping_cart"];
 
-/// Kerja DB sesudah impor dalam satu `Ctx` (commit di akhir): `remove_missing_apps`, `install_app` (cabang "already
-/// installed"; selain itu D-4 S-CLI-01), `toggle_scheduler`, `frappe.clear_cache()`. Hasil: pesan per app.
+/// Result of [`post_import`].
+struct Imported {
+    /// Installed apps that are not in this binary: their site will not be served (DEV-72).
+    missing: Vec<String>,
+    /// Requested apps (`--install-app`, `install_apps` in the config) that were not installed because `missing` is not
+    /// empty: installing an app reads the hooks of all installed apps.
+    skipped: Vec<String>,
+}
+
+/// The DB work after the import in one `Ctx` (commit at the end): `remove_missing_apps`, `install_app` (a backup
+/// without `frappe` = D-4 S-CLI-07), `toggle_scheduler`, `frappe.clear_cache()`.
 async fn post_import(
     runner: &SiteRunner,
     site: &str,
     apps: Vec<String>,
     enable_scheduler: bool,
-) -> Result<Vec<String>, CliError> {
+    verbose: bool,
+) -> Result<Imported, CliError> {
     runner
         .run(site, move |ctx| {
             Box::pin(async move {
@@ -799,28 +875,43 @@ async fn post_import(
                     )
                     .await?;
                 }
-                let mut messages = Vec::new();
-                for app in &apps {
-                    if !installed.iter().any(|a| a == app) {
-                        // STUB S-CLI-01: install_app dari nol (sinkron DocType JSON, patch, fixtures) adalah M6
-                        // (SPEC.md:389, :395); D-4 fail-closed sebelum toggle_scheduler dan commit.
-                        return Err(karat_core::FrappeError::not_implemented(format!(
-                            "install_app {app} saat restore (S-CLI-01, M6 FR-CLI-2/FR-CLI-8)"
-                        )));
+                // STUB S-CLI-07: in Karat the initial data of frappe comes from the seed, which cannot be written on
+                // top of backup content.
+                if !installed.iter().any(|a| a == "frappe") {
+                    return Err(karat_core::FrappeError::not_implemented(
+                        "install_app frappe during restore",
+                    ));
+                }
+                let paths = crate::install::server_paths(ctx)?;
+                let missing = crate::serve_versions::missing_apps(&paths.apps, &installed);
+                let mut skipped = Vec::new();
+                // `_new_site` (113): `set_as_patched=not source_sql`, `force=False`.
+                let install = InstallOpts {
+                    verbose,
+                    set_as_patched: false,
+                    force: false,
+                };
+                for app in apps {
+                    if missing.contains(&app) || skipped.contains(&app) {
+                        continue;
                     }
-                    messages.push(format!("App {app} already installed"));
+                    if !missing.is_empty() && !installed.contains(&app) {
+                        skipped.push(app);
+                        continue;
+                    }
+                    install_app(ctx, &app, &install).await?;
                 }
                 crate::scheduler_cmd::toggle_scheduler(ctx, enable_scheduler).await?;
                 karat_meta::cache::clear_site_cache(ctx)
                     .await
                     .map_err(karat_core::FrappeError::internal)?;
-                Ok(messages)
+                Ok(Imported { missing, skipped })
             })
         })
         .await
 }
 
-/// `os.path.normpath` untuk jalur absolut (leksikal: `.` dibuang, `..` memotong satu komponen, tidak melewati akar).
+/// `os.path.normpath` for absolute paths (lexical: `.` is dropped, `..` cuts one component, never past the root).
 fn normpath(p: &Path) -> PathBuf {
     use std::path::Component;
     let mut out = PathBuf::new();
@@ -838,8 +929,8 @@ fn normpath(p: &Path) -> PathBuf {
     out
 }
 
-/// `shutil._samefile(src, dst)`: `os.path.samefile` (stat mengikuti symlink, `st_dev` dan `st_ino` sama); galat stat
-/// -> bukan berkas yang sama.
+/// `shutil._samefile(src, dst)`: `os.path.samefile` (stat follows symlinks, same `st_dev` and `st_ino`); stat error
+/// -> not the same file.
 fn same_file(a: &Path, b: &Path) -> bool {
     use std::os::unix::fs::MetadataExt;
     match (std::fs::metadata(a), std::fs::metadata(b)) {
@@ -848,15 +939,15 @@ fn same_file(a: &Path, b: &Path) -> bool {
     }
 }
 
-/// `extract_files(site, tar)`: salin tar ke direktori site, `tar xvf <tar> --strip 2` (`.tgz`: `zxvf`) dengan cwd
-/// direktori site, lalu salinan dihapus (pada galat salinan tertinggal seperti upstream). Salinan lewat
-/// `shutil.copy2(abspath(tar), abs_site_path)`: bila tar sudah berkas yang sama dengan `<site>/<nama>`, `copyfile`
-/// melempar `SameFileError` (`'<src>' and '<dst>' are the same file`, `repr`) sebelum menyentuh berkas (G3E-2;
-/// `std::fs::copy` akan memotong tar menjadi 0 byte). Child `tar` terdaftar di [`crate::signals`].
+/// `extract_files(site, tar)`: copies the tar to the site directory, runs `tar xvf <tar> --strip 2` (`.tgz`: `zxvf`)
+/// with the site directory as cwd, then deletes the copy (on an error the copy stays, as upstream). The copy goes
+/// through `shutil.copy2(abspath(tar), abs_site_path)`: if the tar already is the same file as `<site>/<name>`,
+/// `copyfile` raises `SameFileError` (`'<src>' and '<dst>' are the same file`, `repr`) before it touches the file
+/// (G3E-2; `std::fs::copy` would truncate the tar to 0 bytes). The `tar` child is registered in [`crate::signals`].
 fn extract_files(site_dir: &Path, tar: &Path) -> Result<(), Stop> {
     let name = tar
         .file_name()
-        .ok_or_else(|| Stop::Err(format!("{}: bukan berkas", tar.display())))?;
+        .ok_or_else(|| Stop::Err(format!("{}: not a file", tar.display())))?;
     let copy = site_dir.join(name);
     if same_file(tar, &copy) {
         let src = normpath(&std::path::absolute(tar).unwrap_or_else(|_| tar.to_owned()));
@@ -895,7 +986,7 @@ fn extract_files(site_dir: &Path, tar: &Path) -> Result<(), Stop> {
     std::fs::remove_file(&copy).map_err(io_stop(&copy))
 }
 
-/// Langkah tar `--with-public-files`/`--with-private-files` (dekripsi bila terenkripsi dan kunci ada).
+/// The tar steps of `--with-public-files`/`--with-private-files` (decrypted if encrypted and there is a key).
 fn restore_files(sc: &SiteCtx<'_>, tar: &Path, key: Option<&str>) -> Result<(), Stop> {
     let tar = bench_relative(sc.opts, tar)?;
     match key {
@@ -907,32 +998,35 @@ fn restore_files(sc: &SiteCtx<'_>, tar: &Path, key: Option<&str>) -> Result<(), 
     }
 }
 
-/// `_new_site(...)` untuk restore: semua langkah sesudah validasi.
+/// `_new_site(...)` for restore: all steps after the validation. The result is `false` if a requested app was not
+/// installed. An interrupted restore empties the DB, so its retry uses the `enable_scheduler` value that the first run
+/// recorded.
 async fn new_site(
     sc: &SiteCtx<'_>,
     args: &RestoreArgs,
     sql: &Path,
     verbose: bool,
-) -> Result<(), Stop> {
-    let enable_scheduler = scheduler_enabled_before(sc);
-    // `clear_site_locks()` + `make_site_dirs()`.
-    let _ = std::fs::remove_dir_all(sc.site_dir.join("locks"));
-    for d in [
-        "public/files",
-        "private/backups",
-        "private/files",
-        "locks",
-        "logs",
-    ] {
-        let p = sc.site_dir.join(d);
-        std::fs::create_dir_all(&p).map_err(io_stop(&p))?;
-    }
-    let _lock = FileLock::acquire(&sc.site_dir, "bench_new_site")?;
+) -> Result<bool, Stop> {
+    let enable_scheduler = match marker::restoring(&sc.site_dir)? {
+        Some(restoring) => restoring.enable_scheduler,
+        None => scheduler_enabled_before(sc),
+    };
+    crate::newsite::make_site_dirs(&sc.site_dir)?;
     let root = root_params(sc, args)?;
-    setup_database(sc, &root, verbose)?;
-    check_compatible_versions(sc);
-    import_sql(sc, sql, verbose)?;
+    let tar = |file: &Option<PathBuf>| file.as_ref().map(|file| bench_path(sc.opts, file));
+    let restoring = Restoring {
+        dump: std::path::absolute(sql).map_err(io_stop(sql))?,
+        public_files: tar(&args.with_public_files),
+        private_files: tar(&args.with_private_files),
+        install_app: args.install_app.clone(),
+        enable_scheduler,
+    };
     let runner = SiteRunner::new(sc.opts).await?;
+    setup_database(&runner, sc, &root, &restoring, verbose).await?;
+    // Once more: hooks, meta, and installed apps may have been cached again from the old DB before it was dropped.
+    announce(&runner, &sc.site).await;
+    check_compatible_versions(sc);
+    import_served(&runner, sc, sql, verbose).await?;
     purge_site_cache(&runner, &sc.site).await?;
     let tables = run_sql(
         &sc.params(),
@@ -953,24 +1047,46 @@ async fn new_site(
         apps.extend(list.iter().filter_map(|v| v.as_str().map(str::to_owned)));
     }
     apps.extend(args.install_app.iter().cloned());
-    let messages = post_import(&runner, &sc.site, apps, enable_scheduler).await?;
-    for m in messages {
-        println!("{m}");
+    let imported = post_import(&runner, &sc.site, apps, enable_scheduler, verbose).await?;
+    for app in &imported.missing {
+        eprintln!(
+            "App {app} from the backup is not in this binary, so site {0} is not served yet (503). Run a binary that \
+             contains it, or remove it with `karat --site {0} remove-from-installed-apps {app}`",
+            sc.site
+        );
     }
-    // `is_scheduler_disabled()` (`cprint` alasan hanya di terminal).
-    let disabled = sc.conf.truthy("disable_scheduler") || !enable_scheduler;
+    if !imported.skipped.is_empty() {
+        eprintln!(
+            "Requested apps not installed yet: {0}. First resolve the unknown apps above, then run \
+             `karat --site {1} install-app {0}`",
+            imported.skipped.join(" "),
+            sc.site
+        );
+    }
+    print_scheduler_status(&sc.conf, &sc.site, enable_scheduler);
+    marker::finish_restore(&sc.site_dir)?;
+    announce(&runner, &sc.site).await;
+    Ok(imported.skipped.is_empty())
+}
+
+/// The last line of `_new_site`: `is_scheduler_disabled()` (the reason through `cprint` only in a terminal).
+pub(crate) fn print_scheduler_status(
+    conf: &karat_core::config::SiteConfig,
+    site: &str,
+    enable_scheduler: bool,
+) {
+    let disabled = conf.truthy("disable_scheduler") || !enable_scheduler;
     if disabled && std::io::stdout().is_terminal() {
-        if sc.conf.truthy("disable_scheduler") {
-            println!("{}: frappe.conf.disable_scheduler is SET", sc.site);
+        if conf.truthy("disable_scheduler") {
+            println!("{site}: frappe.conf.disable_scheduler is SET");
         } else {
-            println!("{}: SystemSettings.enable_scheduler is UNSET", sc.site);
+            println!("{site}: SystemSettings.enable_scheduler is UNSET");
         }
     }
     println!(
         "*** Scheduler is {} ***",
         if disabled { "disabled" } else { "enabled" }
     );
-    Ok(())
 }
 
 /// `karat restore`.
@@ -990,13 +1106,20 @@ async fn restore_inner(opts: &GlobalOpts, args: &RestoreArgs) -> Result<(), Stop
     let sites = get_sites(opts)?;
     let site = get_site(&sites)?.to_owned();
     let sc = SiteCtx::new(opts, &site)?;
-    let _lock = FileLock::acquire(&sc.site_dir, "site_restore")?;
+    let _locks = SiteLocks::from(&sc.site_dir, site_lock::RESTORE, LOCK_TIMEOUT)?;
     let verbose = opts.verbose;
     let force = opts.force;
-    let current = frappe_version(&opts.apps)?;
+    let current = frappe_version(&crate::app_config::app_files(opts))?;
     let sql = resolve_path(&sc, &args.sql_file_path)?;
+    refuse_leftover(&sql)?;
+    for tar in [&args.with_public_files, &args.with_private_files]
+        .into_iter()
+        .flatten()
+    {
+        refuse_leftover(&bench_path(opts, tar))?;
+    }
     let mut key = args.encryption_key.clone();
-    if is_encrypted(&sql).map_err(io_stop(&sql))? {
+    let complete = if is_encrypted(&sql).map_err(io_stop(&sql))? {
         let k = get_encryption_key(key.as_deref(), &sc.conf, args.non_interactive)?;
         key = Some(k.clone());
         let _dec = Decrypted::new(&sql, &k)?;
@@ -1005,11 +1128,11 @@ async fn restore_inner(opts: &GlobalOpts, args: &RestoreArgs) -> Result<(), Stop
             return Err(Stop::Exit(1));
         }
         validate(&sql, force, &current)?;
-        new_site(&sc, args, &sql, verbose).await?;
+        new_site(&sc, args, &sql, verbose).await?
     } else {
         validate(&sql, force, &current)?;
-        new_site(&sc, args, &sql, verbose).await?;
-    }
+        new_site(&sc, args, &sql, verbose).await?
+    };
     if let Some(tar) = &args.with_public_files {
         restore_files(&sc, tar, key.as_deref())?;
     }
@@ -1021,7 +1144,14 @@ async fn restore_inner(opts: &GlobalOpts, args: &RestoreArgs) -> Result<(), Stop
         "Site {site} has been restored{}",
         if with_files { " with files" } else { "" }
     );
-    Ok(())
+    if complete {
+        let runner = SiteRunner::new(opts).await?;
+        crate::migrate::all_sites::after_replace(&runner, &site).await?;
+        Ok(())
+    } else {
+        // The DB and its files are restored, but the requested installation was not done.
+        Err(Stop::Exit(1))
+    }
 }
 
 /// `karat partial-restore`.
@@ -1044,6 +1174,7 @@ async fn partial_inner(opts: &GlobalOpts, args: &PartialRestoreArgs) -> Result<(
         return Err(Stop::Exit(1));
     }
     let sql = std::path::absolute(sql).unwrap_or_else(|_| sql.clone());
+    refuse_leftover(&sql)?;
     let sites = get_sites(opts)?;
     let site = get_site(&sites)?.to_owned();
     let sc = SiteCtx::new(opts, &site)?;
@@ -1069,12 +1200,12 @@ async fn partial_inner(opts: &GlobalOpts, args: &PartialRestoreArgs) -> Result<(
         if !is_partial(&read_dump_header(&sql).map_err(io_stop(&sql))?) {
             return Err(full());
         }
-        import_sql(&sc, &sql, verbose)?;
+        import_served(&runner, &sc, &sql, verbose).await?;
     } else {
         if !is_partial(&read_dump_header(&sql).map_err(io_stop(&sql))?) {
             return Err(full());
         }
-        import_sql(&sc, &sql, verbose)?;
+        import_served(&runner, &sc, &sql, verbose).await?;
     }
     purge_site_cache(&runner, &site).await
 }
@@ -1084,9 +1215,10 @@ mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
 
-    /// Dua `sed` `restore_database`: baris sandbox (dengan/tanpa `M`) dan `DEFINER` view dibuang, baris lain tetap.
+    /// The two `sed`s of `restore_database`: the sandbox line (with/without `M`) and the `DEFINER` of views are
+    /// dropped, other lines stay.
     #[test]
-    fn filter_baris_seperti_sed() {
+    fn line_filter_matches_sed() {
         assert!(drop_line(b"/*M!999999\\- enable the sandbox mode */ \n"));
         assert!(drop_line(b"/*!999999\\- enable the sandbox mode */\n"));
         assert!(!drop_line(b"/*X!999999\\- enable the sandbox mode */\n"));
@@ -1111,9 +1243,9 @@ mod tests {
         d
     }
 
-    /// `__Auth` di mana saja (juga menyeberang batas potongan baca) pada berkas gzip dua member; paket OpenPGP.
+    /// `__Auth` anywhere (also across the boundary of read chunks) in a two-member gzip file; an OpenPGP packet.
     #[test]
-    fn cari_auth_dan_enkripsi() {
+    fn find_auth_and_encryption() {
         let d = tmp("auth");
         let p = d.join("a.sql.gz");
         let mut out = Vec::new();
@@ -1139,10 +1271,11 @@ mod tests {
         std::fs::remove_dir_all(&d).unwrap();
     }
 
-    /// G3E-2: tar yang sudah berada di `<site>/<nama>` (juga lewat jalur ber-`..`) -> `SameFileError` dengan `repr`
-    /// `shutil.copyfile`, berkas tidak tersentuh; tar di tempat lain disalin, salinan dihapus, aslinya utuh.
+    /// G3E-2: a tar that is already at `<site>/<name>` (also through a path with `..`) -> `SameFileError` with the
+    /// `repr` of `shutil.copyfile`, the file is untouched; a tar elsewhere is copied, the copy is deleted, the original
+    /// is intact.
     #[test]
-    fn extract_files_berkas_sama() {
+    fn extract_files_same_file() {
         let d = tmp("same");
         let site = d.join("site");
         std::fs::create_dir_all(&site).unwrap();
@@ -1155,7 +1288,7 @@ mod tests {
             .join("kept-files.tar");
         for given in [&tar, &via] {
             let Err(Stop::Err(msg)) = extract_files(&site, given) else {
-                panic!("harus SameFileError");
+                panic!("must be SameFileError");
             };
             assert_eq!(
                 msg,
@@ -1170,7 +1303,7 @@ mod tests {
         let quoted = site.join("it's.tar");
         std::fs::write(&quoted, b"x").unwrap();
         let Err(Stop::Err(msg)) = extract_files(&site, &quoted) else {
-            panic!("harus SameFileError");
+            panic!("must be SameFileError");
         };
         assert_eq!(
             msg,
@@ -1201,9 +1334,9 @@ mod tests {
         assert_eq!(ident("a`b"), "`a``b`");
     }
 
-    /// Penyaring impor: baris sandbox dibuang, baris panjang dan byte non-UTF-8 diteruskan apa adanya.
+    /// Import filter: the sandbox line is dropped, long lines and non-UTF-8 bytes are passed on as is.
     #[test]
-    fn feed_menyaring() {
+    fn feed_filters_lines() {
         let input =
             b"/*M!999999\\- enable the sandbox mode */ \nINSERT INTO t VALUES ('\xff\xfe');\nlast"
                 .to_vec();

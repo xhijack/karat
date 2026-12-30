@@ -1,59 +1,63 @@
 #!/usr/bin/env bash
-# Pemeriksa dokumen penutupan M4 (docs/m4/plan.md M4-D23 b, bagian 11 butir 7; docs/m4/decisions.md K-G4-5,
-# K-G4-7). Dipanggil tahap `rust` scripts/ci.sh bila KARAT_MILESTONE >= M4 (sesudah `--self-test`).
+# Checker of the closing documents of M4 (docs/m4/plan.md M4-D23 b, section 11 item 7; docs/m4/decisions.md K-G4-5,
+# K-G4-7). Called by the stage `rust` of scripts/ci.sh if KARAT_MILESTONE >= M4 (after `--self-test`).
 #
-#   scripts/check-m4-docs.sh [--mode auto|draf|pra-stempel|final] [--final] [--root DIR] [--stamp-rev REV]
-#                                               (--stamp-rev hanya untuk kasus --self-test, yang mengisi
-#                                               CHECK_M4_DOCS_SELF_TEST=1; di luar itu ditolak kode 2, review G1
-#                                               B11; bawaan commit stempel M4)
-#   scripts/check-m4-docs.sh --self-test        uji negatif: dokumen palsu harus ditolak, dokumen sah diterima
-#                                               (CHECK_M4_DOCS_VERBOSE=1 mencetak keluaran setiap kasus)
+#   scripts/check-m4-docs.sh [--mode auto|draft|pre-stamp|final] [--final] [--root DIR] [--stamp-rev REV]
+#                                               (--stamp-rev only for the --self-test cases, which set
+#                                               CHECK_M4_DOCS_SELF_TEST=1; otherwise it is refused with code 2,
+#                                               review G1 B11; default the M4 stamp commit)
+#   scripts/check-m4-docs.sh --self-test        negative tests: fake documents must be rejected, valid documents
+#                                               accepted (CHECK_M4_DOCS_VERBOSE=1 prints the output of every case)
 #
-# Mode (bawaan `auto` = nilai baris `Status dokumen: <mode>` di docs/m4/report.md):
-#   draf         isian `{{diisi S18b:<kategori>: ...}}` boleh tersisa (dihitung per kategori). Selisih angka
-#                registri/DEV antara laporan dan registri hanya PERINGATAN (agen paralel masih menulis registri).
-#   pra-stempel  dipakai S18b untuk tiga run CI penutupan: hanya isian kategori `stempel` (stempel tiga run, commit
-#                stempel, biaya sampai titik potong) yang boleh tersisa; angka bench resmi wajib terisi.
-#   final        tanpa isian sama sekali; dipakai sesudah commit stempel (`scripts/ci.sh rust` untuk HEAD akhir,
+# Mode (default `auto` = the value of the line `Status dokumen: <draf|pra-stempel|final>` in docs/m4/report.md):
+#   draft        blanks `{{diisi S18b:<category>: ...}}` may remain (counted per category). A difference in registry/DEV
+#                numbers between the report and the registry is only a WARNING (parallel agents are still writing the
+#                registry).
+#   pre-stamp    used by S18b for the three closing CI runs: only blanks of the category `stempel` (stamps of the three
+#                runs, stamp commit, cost up to the cut-off point) may remain; the official bench numbers must be
+#                filled in.
+#   final        no blanks at all; used after the stamp commit (`scripts/ci.sh rust` for the final HEAD,
 #                M4-D23 c). `--final` = `--mode final`.
-# Kategori isian: `bench` (angka bench resmi S18b), `gelombang5` (gabungan handoff gelombang 5 sebelum tiga run),
-# `stempel` (diisi di commit stempel).
+# Blank categories: `bench` (official bench numbers of S18b), `gelombang5` (merged handoffs of wave 5 before the three
+# runs), `stempel` (filled in in the stamp commit).
 #
-# Yang diperiksa (galat di semua mode kecuali disebut lain):
-#  1. docs/m4/report.md: baris status dokumen, bagian wajib (bench.md 7.6 dan plan bagian 11: ringkasan dan
-#     rekomendasi, acceptance, kecepatan, biaya, performa, deviasi, mutu, waktu CI, beda dari SPEC, risiko, keputusan
-#     user yang menunggu, tindakan manual, stempel), subbagian "Rekomendasi" dan "Status acceptance 3".
-#  2. Pernyataan status acceptance 3 (plan bagian 11 butir 7): tabel keputusan E-15, E-21, U4a, U4b. "lulus" hanya bila
-#     keempatnya berstatus "diputuskan user ...", selain itu "lulus bersyarat ..." yang menyebut setiap keputusan yang
-#     menunggu, dan sel "Baris yang bergantung" keputusan yang menunggu wajib sama dengan hitungan mesin: E-15 = jumlah
-#     baris registri, E-21 = baris ber-`Permanen (SPEC.md:<n>)` di kolom "Dihapus di", U4a = baris tabel ADR 0003
-#     "Registri yang bertahan melewati M4" yang menyebut U4a, U4b = baris tabel ADR 0003 "Pengecualian biaya bernama"
-#     yang menyebut U4b. Status di laporan wajib selaras dengan docs/spec-errata.md (E-15, E-21) dan ADR 0003 (U4b).
-#  3. Baris `Angka registri: ...` laporan = hitungan docs/stubs.md (baris, kolom Kelas), ADR 0003 (pengecualian biaya
-#     bernama, asal M3/U4b), dan docs/deviations.md (jumlah baris DEV, nomor tertinggi). CLAUDE.md bagian Status
-#     menyebut jumlah baris registri dan `DEV-1..<tertinggi>` yang sama. Peringatan di mode draf. Sesudah laporan punya
-#     bagian "## 14. Keputusan Gate 2" (K-M5-5, docs/m5/decisions.md), ketiga registri dan cek bagian Status CLAUDE.md
-#     di butir ini dan butir 7 dibaca pada commit stempel M4 `9f123c9` (`git show`), bukan working tree, karena baris
-#     DEV/stub M5 menambah registri sesudah stempel. Stempel tak terbaca = galat. Cek Gate 2 butir 9 tetap atas working
-#     tree.
-#  4. Setiap path skenario ber-backtick di laporan (`desk/...`, `read/...`, `write/...`, `auth/...`, `www/...`) ada
-#     sebagai scenarios/<path>.yaml atau direktori (review G4 D-4). Teks "7 dari 17" tidak ada di laporan dan errata
+# What is checked (an error in all modes unless stated otherwise):
+#  1. docs/m4/report.md: the document status line, the required sections (bench.md 7.6 and plan section 11: summary and
+#     recommendation, acceptance, speed, cost, performance, deviations, quality, CI time, differences from SPEC, risks,
+#     pending user decisions, manual actions, stamp), the subsections "Rekomendasi" and "Status acceptance 3".
+#  2. The status statement of acceptance 3 (plan section 11 item 7): the decision table E-15, E-21, U4a, U4b. "lulus"
+#     only if all four have the status "diputuskan user ...", otherwise "lulus bersyarat ..." that names every pending
+#     decision, and the cell "Baris yang bergantung" of a pending decision must equal the machine count: E-15 = the
+#     number of registry rows, E-21 = rows with `Permanen (SPEC.md:<n>)` in the column "Dihapus di", U4a = rows of the
+#     ADR 0003 table "Registri yang bertahan melewati M4" that name U4a, U4b = rows of the ADR 0003 table "Pengecualian
+#     biaya bernama" that name U4b. The status in the report must agree with docs/spec-errata.md (E-15, E-21) and ADR
+#     0003 (U4b).
+#  3. The report line `Angka registri: ...` = the count of docs/stubs.md (rows, column Kelas), ADR 0003 (named cost
+#     exceptions, origin M3/U4b), and docs/deviations.md (number of DEV rows, highest number). The Status section of
+#     CLAUDE.md states the same number of registry rows and the same `DEV-1..<highest>`. A warning in mode draft. Once
+#     the report has the section "## 14. Keputusan Gate 2" (K-M5-5, docs/m5/decisions.md), the three registries and the
+#     CLAUDE.md Status checks of this item and item 7 are read at the M4 stamp commit `9f123c9` (`git show`), not the
+#     working tree, because the DEV/stub rows of M5 add to the registry after the stamp. An unreadable stamp = an error.
+#     The Gate 2 checks of item 9 stay on the working tree.
+#  4. Every scenario path in backticks in the report (`desk/...`, `read/...`, `write/...`, `auth/...`, `www/...`) exists
+#     as scenarios/<path>.yaml or a directory (review G4 D-4). The text "7 dari 17" is not in the report or the errata
 #     (review G4 D-5).
-#  5. docs/spec-errata.md memuat E-16..E-21; E-20 berstatus usulan menunggu Gate 2 (K-G4-3) selama laporan belum punya
-#     bagian "## 14. Keputusan Gate 2", dan berstatus "diterima user" sesudahnya.
-#  6. docs/bench.md memuat baris putusan throughput, p99 getdoc, dan memori idle (M4-D23 b). Di mode pra-stempel dan
-#     final setiap baris menyebut stempel data mentah `target/bench/<stempel>/` yang ringkasannya ada di
-#     docs/bench/*<stempel>*.tsv.
-#  7. CLAUDE.md bagian Status (review G4 D-9): status M4, port 8023, tanpa `M3-D18`.
-#  8. Isian `{{diisi S18b:...}}` di laporan, bench.md, CHANGELOG.md, CLAUDE.md, spec-errata.md, upstream-map.md,
-#     ADR 0003, dan handoff-keputusan.md menurut mode.
-#  9. Keputusan Gate 2 (sesudah user memutuskan, 13 Des 2026): keputusan acceptance 3 berstatus "diputuskan user ..."
-#     hanya sah bila laporan punya bagian "## 14. Keputusan Gate 2" berisi baris "Diputuskan user <tanggal>." dan tabel
-#     yang menyebut E-15, E-20, E-21, U4a, dan U4b. Bila bagian itu ada: keempat keputusan acceptance 3 diputuskan user;
-#     setiap sel status tabel bagian 11 berawalan "diputuskan user"; baris E-14..E-21 docs/spec-errata.md berstatus
-#     "diterima user" tanpa "menunggu Gate 2/keputusan/user"; tabel "Pengecualian biaya bernama" ADR 0003 tanpa
-#     "menunggu Gate 2"; CLAUDE.md bagian Status tanpa "menunggu keputusan Gate 2".
-# Baris terakhir keluaran: ringkasan satu baris (dicatat scripts/ci.sh di target/ci/history.tsv).
+#  5. docs/spec-errata.md has E-16..E-21; E-20 has the status of a proposal waiting for Gate 2 (K-G4-3) as long as the
+#     report has no section "## 14. Keputusan Gate 2", and the status "diterima user" after that.
+#  6. docs/bench.md has the decision lines for throughput, p99 getdoc and idle memory (M4-D23 b). In the modes pre-stamp
+#     and final every line names the raw data stamp `target/bench/<stamp>/` whose summary is in
+#     docs/bench/*<stamp>*.tsv.
+#  7. The Status section of CLAUDE.md (review G4 D-9): M4 status, port 8023, no `M3-D18`.
+#  8. The blanks `{{diisi S18b:...}}` in the report, bench.md, CHANGELOG.md, CLAUDE.md, spec-errata.md, upstream-map.md,
+#     ADR 0003 and handoff-keputusan.md according to the mode.
+#  9. Gate 2 decisions (after the user decided, 13 Dec 2026): an acceptance 3 decision with the status "diputuskan user
+#     ..." is only valid if the report has the section "## 14. Keputusan Gate 2" with the line "Diputuskan user
+#     <tanggal>." and a table that names E-15, E-20, E-21, U4a and U4b. If that section exists: the four acceptance 3
+#     decisions are decided by the user; every status cell of the table in section 11 starts with "diputuskan user"; the
+#     rows E-14..E-21 of docs/spec-errata.md have the status "diterima user" without "menunggu Gate 2/keputusan/user";
+#     the table "Pengecualian biaya bernama" of ADR 0003 is without "menunggu Gate 2"; the Status section of CLAUDE.md
+#     is without "menunggu keputusan Gate 2".
+# Last output line: a one-line summary (recorded by scripts/ci.sh in target/ci/history.tsv).
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 root="$(cd "$here/.." && pwd)"
@@ -68,14 +72,14 @@ while [ $# -gt 0 ]; do
     --mode) args+=(--mode "$2"); shift 2 ;;
     --final) args+=(--mode final); shift ;;
     --stamp-rev)
-      # Review G1 B11: commit stempel M4 hanya boleh diganti uji negatif --self-test (repo sementara), supaya
-      # pemeriksaan K-M5-5 di ci.sh tidak bisa diarahkan ke commit lain.
+      # Review G1 B11: the M4 stamp commit may only be replaced by the negative tests of --self-test (temporary repo),
+      # so that the K-M5-5 check in ci.sh cannot be pointed to another commit.
       if [ "${CHECK_M4_DOCS_SELF_TEST:-}" != 1 ]; then
-        echo "check-m4-docs: --stamp-rev hanya untuk --self-test" >&2
+        echo "check-m4-docs: --stamp-rev is only for --self-test" >&2
         exit 2
       fi
       args+=(--stamp-rev "$2"); shift 2 ;;
-    *) echo "check-m4-docs: argumen tidak dikenal: $1" >&2; exit 2 ;;
+    *) echo "check-m4-docs: unknown argument: $1" >&2; exit 2 ;;
   esac
 done
 exec python3 -I - --root "$root" "${args[@]}" <<<"$(sed -n '/^# ===== PYTHON =====$/,$p' "$0" | tail -n +2)"
@@ -89,8 +93,10 @@ import tempfile
 
 PLACEHOLDER = re.compile(r"\{\{diisi S18b:([a-z0-9]+):[^}]*\}\}")
 CATEGORIES = ("bench", "gelombang5", "stempel")
-MODES = ("draf", "pra-stempel", "final")
-ALLOWED = {"draf": set(CATEGORIES), "pra-stempel": {"stempel"}, "final": set()}
+MODES = ("draft", "pre-stamp", "final")
+# The documents are Indonesian: value of the line `Status dokumen` -> mode.
+DOC_MODES = {"draf": "draft", "pra-stempel": "pre-stamp", "final": "final"}
+ALLOWED = {"draft": set(CATEGORIES), "pre-stamp": {"stempel"}, "final": set()}
 SECTIONS = [
     "## 1. Ringkasan dan rekomendasi",
     "## 2. Acceptance M4 dan DoD",
@@ -125,7 +131,8 @@ SCANNED = [
 STUB_ID = re.compile(r"\bS-[A-Z]+-\d+\b")
 SCEN = re.compile(r"`((?:desk|read|write|auth|www)/[A-Za-z0-9_./-]+?)(#\d+)?`")
 STAMP = re.compile(r"\b\d{8}T\d{6}Z\b")
-# Commit stempel M4 (docs/m4/report.md bagian 13; K-M5-5): sumber angka registri dan status CLAUDE.md sesudah Gate 2.
+# The M4 stamp commit (docs/m4/report.md section 13; K-M5-5): source of the registry numbers and the CLAUDE.md status
+# after Gate 2.
 M4_STAMP_REV = "9f123c9"
 STAMPED = ("docs/stubs.md", "docs/adr/0003-stub-m1-melewati-m4.md", "docs/deviations.md", "CLAUDE.md")
 
@@ -143,18 +150,18 @@ def read(root, rel):
 
 
 def read_at(root, rev, rel):
-    """Isi rel pada commit rev lewat `git show`; (None, pesan) bila tidak terbaca."""
+    """Content of rel at commit rev through `git show`; (None, message) if it cannot be read."""
     try:
         p = subprocess.run(["git", "-C", root, "show", f"{rev}:{rel}"], capture_output=True, text=True)
     except OSError as e:
         return None, str(e)
     if p.returncode != 0:
-        return None, (p.stderr.strip().splitlines() or ["git show gagal"])[-1]
+        return None, (p.stderr.strip().splitlines() or ["git show failed"])[-1]
     return p.stdout, None
 
 
 def section(text, heading_prefix, level="## "):
-    """Isi bagian berjudul awalan heading_prefix sampai judul setingkat berikutnya."""
+    """Content of the section whose heading starts with heading_prefix, up to the next heading of the same level."""
     out, inside = [], False
     for line in text.splitlines():
         if line.startswith(level) or (level == "### " and line.startswith("## ")):
@@ -191,22 +198,23 @@ def check(root, mode_arg, stamp_rev=M4_STAMP_REV):
     errors, warnings = [], []
     report = read(root, "docs/m4/report.md")
     if report is None:
-        return ["docs/m4/report.md tidak ada"], [], "?", {}
+        return ["docs/m4/report.md does not exist"], [], "?", {}
     m = re.search(r"^Status dokumen: (\S+)\s*$", report, re.M)
     declared = m.group(1) if m else None
-    if declared not in MODES:
-        errors.append(f"report.md: baris 'Status dokumen: <{'|'.join(MODES)}>' tidak ada atau tidak sah ({declared!r})")
-    # Mode eksplisit hanya bisa memperketat status dokumen, tidak melonggarkannya; status tidak sah = final.
-    mode = declared if declared in MODES else "final"
+    if declared not in DOC_MODES:
+        errors.append(f"report.md: the line 'Status dokumen: <{'|'.join(DOC_MODES)}>' is missing or invalid "
+                      f"({declared!r})")
+    # An explicit mode can only make the document status stricter, not looser; an invalid status = final.
+    mode = DOC_MODES.get(declared, "final")
     if mode_arg != "auto" and MODES.index(mode_arg) > MODES.index(mode):
         mode = mode_arg
-    soft = warnings if mode == "draf" else errors
+    soft = warnings if mode == "draft" else errors
 
-    # 1. bagian wajib
+    # 1. required sections
     heads = [l for l in report.splitlines() if l.startswith("## ") or l.startswith("### ")]
     for s in SECTIONS + SUBSECTIONS:
         if not any(h.startswith(s) for h in heads):
-            errors.append(f"report.md: bagian wajib tidak ada: {s!r}")
+            errors.append(f"report.md: required section missing: {s!r}")
 
     stubs = read(root, "docs/stubs.md") or ""
     adr = read(root, "docs/adr/0003-stub-m1-melewati-m4.md") or ""
@@ -216,15 +224,15 @@ def check(root, mode_arg, stamp_rev=M4_STAMP_REV):
     bench = read(root, "docs/bench.md") or ""
     rows = registry(stubs)
     if not rows:
-        errors.append("docs/stubs.md: registri kosong atau tanpa header '| ID |'")
+        errors.append("docs/stubs.md: the registry is empty or has no header '| ID |'")
     exc = adr_table(adr, "Pengecualian biaya bernama")
-    bertahan = adr_table(adr, "Registri yang bertahan melewati M4")
+    surviving = adr_table(adr, "Registri yang bertahan melewati M4")
     if not exc:
-        errors.append("ADR 0003: tabel 'Pengecualian biaya bernama' kosong")
+        errors.append("ADR 0003: the table 'Pengecualian biaya bernama' is empty")
     expected = {
         "E-15": None,
         "E-21": {i for i, r in rows.items() if "Permanen (SPEC.md:" in r["_last"]},
-        "U4a": {i for i, l in bertahan.items() if "U4a" in l},
+        "U4a": {i for i, l in surviving.items() if "U4a" in l},
         "U4b": {i for i, l in exc.items() if "U4b" in l},
     }
 
@@ -236,80 +244,81 @@ def check(root, mode_arg, stamp_rev=M4_STAMP_REV):
         if line.startswith("| ") and cells(line)[0] in DECISIONS:
             c = cells(line)
             if len(c) < 3:
-                errors.append(f"report.md: baris keputusan {c[0]} kurang dari tiga kolom")
+                errors.append(f"report.md: the decision row {c[0]} has fewer than three columns")
                 continue
             status[c[0]] = c[1]
             dep[c[0]] = c[2]
     for d in DECISIONS:
         if d not in status:
-            errors.append(f"report.md: tabel 'Status acceptance 3' tanpa baris {d}")
+            errors.append(f"report.md: the table 'Status acceptance 3' has no row {d}")
     decided = {d for d, s in status.items() if s.lower().startswith("diputuskan user")}
     pending = [d for d in DECISIONS if d in status and d not in decided]
     gate2 = any(h.startswith(GATE2) for h in heads)
     if decided and not gate2:
-        errors.append(f"report.md: {', '.join(sorted(decided))} berstatus 'diputuskan user' tanpa bagian {GATE2!r}")
+        errors.append(f"report.md: {', '.join(sorted(decided))} has the status 'diputuskan user' without the section "
+                      f"{GATE2!r}")
     sm = re.search(r"^Status acceptance 3: \*\*(.+?)\*\*", acc, re.M)
     if not sm:
-        errors.append("report.md: pernyataan 'Status acceptance 3: **...**' tidak ada")
+        errors.append("report.md: the statement 'Status acceptance 3: **...**' is missing")
     else:
         stmt = sm.group(1).strip()
         if not pending and len(status) == len(DECISIONS):
             if stmt != "lulus":
-                errors.append(f"report.md: semua keputusan acceptance 3 sudah diputuskan user, pernyataan harus "
-                              f"'lulus', bukan {stmt!r}")
+                errors.append(f"report.md: the user has decided all acceptance 3 decisions, the statement must be "
+                              f"'lulus', not {stmt!r}")
         elif not stmt.startswith("lulus bersyarat"):
-            errors.append(f"report.md: keputusan menunggu user ({', '.join(pending)}), pernyataan harus 'lulus "
-                          f"bersyarat ...', bukan {stmt!r}")
+            errors.append(f"report.md: decisions are waiting for the user ({', '.join(pending)}), the statement must "
+                          f"be 'lulus bersyarat ...', not {stmt!r}")
         else:
             named = set(re.findall(r"E-15|E-21|U4a|U4b", stmt))
             if "U4a/U4b" in stmt:
                 named |= {"U4a", "U4b"}
             for d in pending:
                 if d not in named:
-                    errors.append(f"report.md: pernyataan 'lulus bersyarat' tidak menyebut {d} yang masih menunggu")
+                    errors.append(f"report.md: the statement 'lulus bersyarat' does not name {d}, which is pending")
             for d in named & decided:
-                errors.append(f"report.md: pernyataan 'lulus bersyarat' menyebut {d} yang sudah diputuskan user")
+                errors.append(f"report.md: the statement 'lulus bersyarat' names {d}, which the user has decided")
     for d in pending:
         cell = dep.get(d, "")
         if d == "E-15":
             if not re.search(rf"\b{len(rows)} baris\b", cell):
-                soft.append(f"report.md: baris yang bergantung pada E-15 harus menyebut '{len(rows)} baris' registri")
+                soft.append(f"report.md: the rows that depend on E-15 must state '{len(rows)} baris' of the registry")
         else:
             got = set(STUB_ID.findall(cell))
             if got != expected[d]:
-                errors.append(f"report.md: baris yang bergantung pada {d}: laporan {sorted(got)}, hitungan mesin "
+                errors.append(f"report.md: rows that depend on {d}: report {sorted(got)}, machine count "
                               f"{sorted(expected[d])}")
-    # selaras dengan errata dan ADR
+    # agrees with the errata and the ADR
     for d in ("E-15", "E-21"):
         row = next((l for l in errata.splitlines() if l.startswith(f"| {d} |")), None)
         if row is None:
-            errors.append(f"docs/spec-errata.md: baris {d} tidak ada")
+            errors.append(f"docs/spec-errata.md: the row {d} is missing")
         elif d in decided and re.search(r"menunggu", row, re.I):
-            errors.append(f"report.md menyatakan {d} diputuskan user, tetapi docs/spec-errata.md masih 'menunggu'")
+            errors.append(f"report.md says that the user decided {d}, but docs/spec-errata.md still has 'menunggu'")
     if "U4b" in decided and any("menunggu Gate 2" in l for i, l in exc.items() if "U4b" in l):
-        errors.append("report.md menyatakan U4b diputuskan user, tetapi ADR 0003 masih 'menunggu Gate 2'")
+        errors.append("report.md says that the user decided U4b, but ADR 0003 still has 'menunggu Gate 2'")
 
-    # 3. angka registri. Sesudah Gate 2 (K-M5-5): registri dan status CLAUDE.md pada commit stempel M4.
+    # 3. registry numbers. After Gate 2 (K-M5-5): the registries and the CLAUDE.md status at the M4 stamp commit.
     r_rows, r_exc, r_devs, r_claude, src = rows, exc, devs, claude, ""
     if gate2:
-        src = f" (stempel M4 {stamp_rev})"
+        src = f" (M4 stamp {stamp_rev})"
         at = {}
         for rel in STAMPED:
             text, err = read_at(root, stamp_rev, rel)
             if text is None:
-                errors.append(f"{rel} pada stempel M4 {stamp_rev} tidak terbaca (git show): {err}")
+                errors.append(f"{rel} at the M4 stamp {stamp_rev} cannot be read (git show): {err}")
             at[rel] = text or ""
         r_rows = registry(at["docs/stubs.md"])
         r_exc = adr_table(at["docs/adr/0003-stub-m1-melewati-m4.md"], "Pengecualian biaya bernama")
         r_devs = at["docs/deviations.md"]
         r_claude = at["CLAUDE.md"]
-    kelas = {}
+    classes = {}
     for r in r_rows.values():
-        kelas[r.get("Kelas", "?")] = kelas.get(r.get("Kelas", "?"), 0) + 1
+        classes[r.get("Kelas", "?")] = classes.get(r.get("Kelas", "?"), 0) + 1
     dev_ids = sorted(int(x) for x in re.findall(r"^\| DEV-(\d+) \|", r_devs, re.M))
     computed = {
-        "baris": len(r_rows), "d4": kelas.get("D-4", 0), "diam": kelas.get("diam", 0),
-        "d4diam": kelas.get("D-4+diam", 0), "exc": len(r_exc),
+        "rows": len(r_rows), "d4": classes.get("D-4", 0), "silent": classes.get("diam", 0),
+        "d4silent": classes.get("D-4+diam", 0), "exc": len(r_exc),
         "exc_m3": sum(1 for l in r_exc.values() if re.search(r"Usulan M3", l)),
         "exc_u4b": sum(1 for l in r_exc.values() if "U4b" in l), "dev": len(dev_ids),
         "devmax": dev_ids[-1] if dev_ids else 0,
@@ -317,59 +326,61 @@ def check(root, mode_arg, stamp_rev=M4_STAMP_REV):
     am = re.search(r"^Angka registri: (\d+) baris stub \(D-4 (\d+), diam (\d+), D-4\+diam (\d+)\); (\d+) pengecualian "
                    r"biaya bernama \((\d+) asal M3, (\d+) U4b\); (\d+) baris DEV \(DEV-1\.\.DEV-(\d+)\b", report, re.M)
     if not am:
-        errors.append("report.md: baris 'Angka registri: N baris stub (D-4 a, diam b, D-4+diam c); k pengecualian biaya "
-                      "bernama (x asal M3, y U4b); n baris DEV (DEV-1..DEV-m; ...' tidak ada")
+        errors.append("report.md: the line 'Angka registri: N baris stub (D-4 a, diam b, D-4+diam c); k pengecualian "
+                      "biaya bernama (x asal M3, y U4b); n baris DEV (DEV-1..DEV-m; ...' is missing")
     else:
-        keys = ["baris", "d4", "diam", "d4diam", "exc", "exc_m3", "exc_u4b", "dev", "devmax"]
+        keys = ["rows", "d4", "silent", "d4silent", "exc", "exc_m3", "exc_u4b", "dev", "devmax"]
         for k, v in zip(keys, am.groups()):
             if int(v) != computed[k]:
-                soft.append(f"report.md 'Angka registri': {k} = {v}, hitungan mesin{src} {computed[k]}")
+                soft.append(f"report.md 'Angka registri': {k} = {v}, machine count{src} {computed[k]}")
     r_st = section(r_claude, "## Status")
     if not r_st:
-        errors.append(f"CLAUDE.md{src}: bagian '## Status' tidak ada")
+        errors.append(f"CLAUDE.md{src}: the section '## Status' is missing")
     else:
         if not re.search(r"^- \*\*M4\*\*", r_st, re.M):
-            errors.append(f"CLAUDE.md{src} Status: tanpa butir '- **M4**'")
+            errors.append(f"CLAUDE.md{src} Status: no item '- **M4**'")
         if "8023" not in r_claude:
-            errors.append(f"CLAUDE.md{src}: port 8023 (proses B e2e-karat, KARAT_URL_B) tidak disebut")
+            errors.append(f"CLAUDE.md{src}: port 8023 (process B of e2e-karat, KARAT_URL_B) is not named")
         if "M3-D18" in r_st:
-            errors.append(f"CLAUDE.md{src} Status: masih menyebut M3-D18 (kerja paralel M4: M4-D5, docs/m4/owners.tsv)")
+            errors.append(f"CLAUDE.md{src} Status: still names M3-D18 (parallel work of M4: M4-D5, docs/m4/owners.tsv)")
         if f"DEV-1..{computed['devmax']}" not in r_st:
-            soft.append(f"CLAUDE.md{src} Status: tidak menyebut DEV-1..{computed['devmax']}")
-        if not re.search(rf"\b{computed['baris']} baris\b", r_st):
-            soft.append(f"CLAUDE.md{src} Status: tidak menyebut registri {computed['baris']} baris")
-    # Cek Gate 2 butir 9 atas CLAUDE.md working tree.
+            soft.append(f"CLAUDE.md{src} Status: does not name DEV-1..{computed['devmax']}")
+        if not re.search(rf"\b{computed['rows']} baris\b", r_st):
+            soft.append(f"CLAUDE.md{src} Status: does not state the registry size '{computed['rows']} baris'")
+    # Gate 2 check of item 9 on the CLAUDE.md of the working tree.
     st = section(claude, "## Status")
 
-    # 4. path skenario dan angka basi
+    # 4. scenario paths and stale numbers
     for mm in SCEN.finditer(report):
         p = mm.group(1).rstrip("/")
-        # Nama skenario tanpa titik; path upstream (`desk/search.py`) ditulis dengan awalan `frappe/` atau berekstensi.
+        # Scenario names have no dot; an upstream path (`desk/search.py`) is written with the prefix `frappe/` or has an
+        # extension.
         if "." in p:
             continue
         if not (os.path.isfile(os.path.join(root, "scenarios", p + ".yaml"))
                 or os.path.isdir(os.path.join(root, "scenarios", p))):
-            errors.append(f"report.md: skenario `{p}` tidak ada (scenarios/{p}.yaml)")
+            errors.append(f"report.md: the scenario `{p}` does not exist (scenarios/{p}.yaml)")
     for rel, text in (("docs/m4/report.md", report), ("docs/spec-errata.md", errata)):
         if "7 dari 17" in text:
-            errors.append(f"{rel}: angka basi '7 dari 17' (review G4 D-5; pakai angka akhir handoff-wave4 bagian 6)")
+            errors.append(f"{rel}: stale number '7 dari 17' (review G4 D-5; use the final number of handoff-wave4 "
+                          f"section 6)")
 
     # 5. errata
     for e in ("E-16", "E-17", "E-18", "E-19", "E-20", "E-21"):
         row = next((l for l in errata.splitlines() if l.startswith(f"| {e} |")), None)
         if row is None:
-            errors.append(f"docs/spec-errata.md: baris {e} tidak ada")
+            errors.append(f"docs/spec-errata.md: the row {e} is missing")
         elif e == "E-20" and not gate2 and not re.search(r"usulan, menunggu Gate 2", row):
-            errors.append("docs/spec-errata.md: E-20 harus berstatus 'usulan, menunggu Gate 2' (K-G4-3) selama laporan "
-                          f"belum punya bagian {GATE2!r}")
+            errors.append("docs/spec-errata.md: E-20 must have the status 'usulan, menunggu Gate 2' (K-G4-3) as long "
+                          f"as the report has no section {GATE2!r}")
 
-    # 6. putusan bench
+    # 6. bench decisions
     for label in ("Putusan throughput", "Putusan p99 getdoc", "Putusan memori idle"):
         line = next((l for l in bench.splitlines() if l.startswith(f"- **{label}**")), None)
         if line is None:
-            errors.append(f"docs/bench.md: baris '- **{label}**' tidak ada")
+            errors.append(f"docs/bench.md: the line '- **{label}**' is missing")
             continue
-        if mode == "draf":
+        if mode == "draft":
             continue
         bdir = os.path.join(root, "docs/bench")
         tsvs = [f for f in os.listdir(bdir) if f.endswith(".tsv")] if os.path.isdir(bdir) else []
@@ -379,77 +390,79 @@ def check(root, mode_arg, stamp_rev=M4_STAMP_REV):
             if core and any(core.group(0) in f for f in tsvs):
                 ok = True
         if not ok:
-            errors.append(f"docs/bench.md: '{label}' tanpa stempel data mentah target/bench/<stempel>/ yang "
-                          f"ringkasannya ada di docs/bench/")
+            errors.append(f"docs/bench.md: '{label}' names no raw data stamp target/bench/<stamp>/ whose summary is "
+                          f"in docs/bench/")
 
-    # 9. keputusan Gate 2
+    # 9. Gate 2 decisions
     if gate2:
         g2 = section(report, GATE2)
         if not re.search(r"^Diputuskan user \d{1,2} \S+ \d{4}\b", g2, re.M):
-            errors.append(f"report.md {GATE2!r}: baris 'Diputuskan user <tanggal>.' tidak ada")
+            errors.append(f"report.md {GATE2!r}: the line 'Diputuskan user <tanggal>.' is missing")
         g2rows = [l for l in g2.splitlines() if l.startswith("| ") and not l.startswith("| ---")]
         if len(g2rows) < 2:
-            errors.append(f"report.md {GATE2!r}: tabel keputusan kosong")
+            errors.append(f"report.md {GATE2!r}: the decision table is empty")
         g2text = "\n".join(g2rows)
         for d in GATE2_IDS:
             if not re.search(rf"(?<![\w-]){re.escape(d)}\b", g2text):
-                errors.append(f"report.md {GATE2!r}: tabel tidak menyebut {d}")
+                errors.append(f"report.md {GATE2!r}: the table does not name {d}")
         for d in pending:
-            errors.append(f"report.md: bagian {GATE2!r} ada, tetapi keputusan acceptance 3 {d} belum 'diputuskan user'")
+            errors.append(f"report.md: the section {GATE2!r} exists, but the acceptance 3 decision {d} is not "
+                          f"'diputuskan user' yet")
         for line in section(report, "## 11. Keputusan user yang menunggu").splitlines():
             if line.startswith("| ") and not line.startswith("| ---") and not line.startswith("| Butir"):
                 c = cells(line)
                 if not c[-1].lower().startswith("diputuskan user"):
-                    errors.append(f"report.md bagian 11: sel status {c[0]!r} tidak berawalan 'diputuskan user' "
-                                  f"padahal bagian {GATE2!r} ada")
+                    errors.append(f"report.md section 11: the status cell of {c[0]!r} does not start with 'diputuskan "
+                                  f"user' although the section {GATE2!r} exists")
         for e in GATE2_ERRATA:
             row = next((l for l in errata.splitlines() if l.startswith(f"| {e} |")), None)
             if row is None:
-                errors.append(f"docs/spec-errata.md: baris {e} tidak ada")
+                errors.append(f"docs/spec-errata.md: the row {e} is missing")
             elif "diterima user" not in row or PENDING.search(row):
-                errors.append(f"docs/spec-errata.md: {e} harus berstatus 'diterima user' (tanpa 'menunggu ...') "
-                              f"sesudah Gate 2")
+                errors.append(f"docs/spec-errata.md: {e} must have the status 'diterima user' (without 'menunggu "
+                              f"...') after Gate 2")
         for i, line in exc.items():
             if "menunggu Gate 2" in line:
-                errors.append(f"ADR 0003 'Pengecualian biaya bernama': {i} masih 'menunggu Gate 2' sesudah Gate 2")
+                errors.append(f"ADR 0003 'Pengecualian biaya bernama': {i} still has 'menunggu Gate 2' after Gate 2")
         if re.search(r"menunggu keputusan Gate 2", st or "", re.I):
-            errors.append("CLAUDE.md Status: masih 'menunggu keputusan Gate 2' padahal laporan memuat keputusan Gate 2")
+            errors.append("CLAUDE.md Status: still has 'menunggu keputusan Gate 2' although the report has the Gate 2 "
+                          "decisions")
 
-    # 8. isian
+    # 8. blanks
     counts = {}
     for rel in SCANNED:
         text = read(root, rel)
         if text is None:
             if rel != "docs/m4/handoff-keputusan.md":
-                errors.append(f"{rel} tidak ada")
+                errors.append(f"{rel} does not exist")
             continue
         for pm in PLACEHOLDER.finditer(text):
             cat = pm.group(1)
             counts[cat] = counts.get(cat, 0) + 1
             if cat not in CATEGORIES:
-                errors.append(f"{rel}: kategori isian tidak dikenal {cat!r}: {pm.group(0)}")
+                errors.append(f"{rel}: unknown blank category {cat!r}: {pm.group(0)}")
             elif cat not in ALLOWED[mode]:
-                errors.append(f"{rel}: isian belum terisi di mode {mode}: {pm.group(0)}")
+                errors.append(f"{rel}: unfilled blank in mode {mode}: {pm.group(0)}")
         if re.search(r"\{\{diisi S18b(?!:[a-z0-9]+:)", text):
-            errors.append(f"{rel}: isian S18b tanpa format '{{{{diisi S18b:<kategori>: ...}}}}'")
+            errors.append(f"{rel}: S18b blank without the format '{{{{diisi S18b:<category>: ...}}}}'")
     return errors, warnings, mode, counts
 
 
 def run(root, mode_arg, stamp_rev=M4_STAMP_REV):
     errors, warnings, mode, counts = check(root, mode_arg, stamp_rev)
     for w in warnings:
-        print(f"PERINGATAN: {w}", file=sys.stderr)
+        print(f"WARNING: {w}", file=sys.stderr)
     for e in errors:
-        print(f"GAGAL: {e}", file=sys.stderr)
+        print(f"FAILED: {e}", file=sys.stderr)
     n = sum(counts.values())
-    rinci = ", ".join(f"{k} {v}" for k, v in sorted(counts.items())) or "-"
-    verdict = "LULUS" if not errors else f"GAGAL ({len(errors)} galat)"
-    print(f"check-m4-docs: mode {mode}, {n} isian S18b ({rinci}), {len(warnings)} peringatan, {verdict}")
+    detail = ", ".join(f"{k} {v}" for k, v in sorted(counts.items())) or "-"
+    verdict = "PASSED" if not errors else f"FAILED ({len(errors)} errors)"
+    print(f"check-m4-docs: mode {mode}, {n} blanks S18b ({detail}), {len(warnings)} warnings, {verdict}")
     return 0 if not errors else 1
 
 
 # ---------------------------------------------------------------------------------------------------------------------
-# Uji negatif (--self-test): dokumen palsu minimal di direktori sementara.
+# Negative tests (--self-test): minimal fake documents in a temporary directory, in Indonesian like the real ones.
 FAKE = {
     "docs/stubs.md": """# Stub
 
@@ -533,7 +546,7 @@ Status acceptance 3: **{stmt}**
 
 ## 6. Deviasi, errata, dan stub
 
-Angka registri: {angka}.
+Angka registri: {numbers}.
 
 ## 7. Mutu
 ## 8. Waktu CI
@@ -545,14 +558,15 @@ Angka registri: {angka}.
 ## 13. Stempel penutupan
 {extra}
 """
+# `mode` is the value of the document line `Status dokumen` (Indonesian); the option --mode of a case is `cli`.
 GOOD = dict(mode="draf", stmt="lulus bersyarat E-15, E-21, dan U4a/U4b", s15="menunggu user",
             s21="menunggu user", s4a="menunggu user (diterapkan ORCH atas delegasi)", s4b="menunggu user",
             e21="S-WWW-02, S-WWW-12", u4b="S-QUERY-05", bench="Angka bench resmi diisi S18b.",
-            angka="5 baris stub (D-4 4, diam 1, D-4+diam 0); 2 pengecualian biaya bernama (1 asal M3, 1 U4b); "
-                  "2 baris DEV (DEV-1..DEV-3; DEV-2 tidak dipakai)", extra="", s11="")
-# Keadaan sah sesudah Gate 2 (13 Des 2026): bagian 14, keempat keputusan acceptance 3 diputuskan user, sel bagian 11
-# diputuskan user, errata E-14..E-21 diterima user, ADR 0003 tanpa "menunggu Gate 2", CLAUDE.md tanpa "menunggu
-# keputusan Gate 2".
+            numbers="5 baris stub (D-4 4, diam 1, D-4+diam 0); 2 pengecualian biaya bernama (1 asal M3, 1 U4b); "
+                    "2 baris DEV (DEV-1..DEV-3; DEV-2 tidak dipakai)", extra="", s11="")
+# The valid state after Gate 2 (13 Dec 2026): section 14, the four acceptance 3 decisions decided by the user, the cells
+# of section 11 decided by the user, the errata E-14..E-21 accepted by the user, ADR 0003 without "menunggu Gate 2",
+# CLAUDE.md without "menunggu keputusan Gate 2".
 SEC14 = """
 ## 14. Keputusan Gate 2
 
@@ -594,66 +608,70 @@ def self_test(script):
     final_bench = FAKE["docs/bench.md"].replace("{{diisi S18b:bench: T1}}", "5,9x")
     final_files = {"docs/bench.md": final_bench, "CHANGELOG.md": "# Changelog\n\n### M4\n- tiga run\n"}
     final_kw = dict(mode="final")
-    case("draf sah", 0)
-    case("draf sah dengan --mode final ditolak (isian)", 1, cli="final")
-    case("final sah dengan --mode draf tetap final", 0, cli="draf", files=final_files, mode="final")
-    case("final sah", 0, files=final_files, **final_kw)
-    case("final: isian stempel tersisa", 1, files={"docs/bench.md": final_bench}, **final_kw)
-    case("pra-stempel: hanya isian stempel", 0, files={"docs/bench.md": final_bench}, mode="pra-stempel")
-    case("pra-stempel: isian bench tersisa", 1, mode="pra-stempel")
-    case("status dokumen tidak sah", 1, mode="selesai")
-    case("lulus padahal keputusan menunggu", 1, stmt="lulus")
-    case("lulus bersyarat tanpa E-21", 1, stmt="lulus bersyarat E-15 dan U4a/U4b")
-    case("Gate 2 sah: semua diputuskan user, bagian 14, dan lulus", 0, files=G2_FILES, **G2_KW)
-    case("Gate 2 sah di mode final", 0, files=dict(G2_FILES, **final_files), **dict(G2_KW, mode="final"))
-    case("diputuskan user tanpa bagian 14", 1, files=G2_FILES, **dict(G2_KW, extra=""))
-    case("Gate 2 tetapi pernyataan lulus bersyarat", 1, files=G2_FILES, **dict(G2_KW, stmt="lulus bersyarat E-15"))
-    case("bagian 14 tanpa baris tanggal", 1, files=G2_FILES,
+    case("valid draft", 0)
+    case("valid draft with --mode final rejected (blanks)", 1, cli="final")
+    case("valid final with --mode draft stays final", 0, cli="draft", files=final_files, mode="final")
+    case("valid final", 0, files=final_files, **final_kw)
+    case("final: stamp blank left", 1, files={"docs/bench.md": final_bench}, **final_kw)
+    case("pre-stamp: only stamp blanks", 0, files={"docs/bench.md": final_bench}, mode="pra-stempel")
+    case("pre-stamp: bench blank left", 1, mode="pra-stempel")
+    case("invalid document status", 1, mode="selesai")
+    case("passed although decisions are pending", 1, stmt="lulus")
+    case("passed with conditions without E-21", 1, stmt="lulus bersyarat E-15 dan U4a/U4b")
+    case("valid Gate 2: all decided by the user, section 14, and passed", 0, files=G2_FILES, **G2_KW)
+    case("valid Gate 2 in mode final", 0, files=dict(G2_FILES, **final_files), **dict(G2_KW, mode="final"))
+    case("decided by the user without section 14", 1, files=G2_FILES, **dict(G2_KW, extra=""))
+    case("Gate 2 but the statement is passed with conditions", 1, files=G2_FILES,
+         **dict(G2_KW, stmt="lulus bersyarat E-15"))
+    case("section 14 without a date line", 1, files=G2_FILES,
          **dict(G2_KW, extra=SEC14.replace("Diputuskan user 13 Desember 2026.", "Diputuskan nanti.")))
-    case("bagian 14 tanpa E-20 di tabel", 1, files=G2_FILES,
+    case("section 14 without E-20 in the table", 1, files=G2_FILES,
          **dict(G2_KW, extra=SEC14.replace("| 4 | E-20 (NFR-2) | User | Diterima |\n", "")))
-    case("bagian 14 tetapi U4b masih menunggu", 1, files=G2_FILES,
+    case("section 14 but U4b still pending", 1, files=G2_FILES,
          **dict(G2_KW, stmt="lulus bersyarat U4b", s4b="menunggu user"))
-    case("bagian 14 tetapi E-20 masih usulan", 1, files=dict(G2_FILES, **{"docs/spec-errata.md": G2_ERRATA.replace(
+    case("section 14 but E-20 still a proposal", 1, files=dict(G2_FILES, **{"docs/spec-errata.md": G2_ERRATA.replace(
         "| E-20 | x | y | z | w | Status: diterima user 13 Des 2026 (Gate 2) |",
         "| E-20 | x | y | z | w | usulan, menunggu Gate 2 |")}), **G2_KW)
-    case("bagian 14 tetapi E-16 masih menunggu", 1, files=dict(G2_FILES, **{"docs/spec-errata.md": G2_ERRATA.replace(
+    case("section 14 but E-16 still pending", 1, files=dict(G2_FILES, **{"docs/spec-errata.md": G2_ERRATA.replace(
         "| E-16 | x | y | z | w | Status: diterima user 13 Des 2026 (Gate 2) |",
         "| E-16 | x | y | z | w | diterima user; usulan, menunggu Gate 2 |")}), **G2_KW)
-    case("bagian 14 tetapi errata tanpa E-14", 1, files=dict(G2_FILES, **{"docs/spec-errata.md": G2_ERRATA.replace(
+    case("section 14 but errata without E-14", 1, files=dict(G2_FILES, **{"docs/spec-errata.md": G2_ERRATA.replace(
         "| E-14 | x | y | z | w | Status: diterima user 13 Des 2026 (Gate 2) |\n", "")}), **G2_KW)
-    case("bagian 14 tetapi sel bagian 11 masih menunggu", 1, files=G2_FILES,
+    case("section 14 but a cell of section 11 still pending", 1, files=G2_FILES,
          **dict(G2_KW, s11=S11_DONE.replace("diputuskan user 13 Des 2026 (Gate 2): dilakukan. Semula: menunggu user",
                                             "Menunggu user")))
-    case("bagian 14 tetapi pengecualian M3 ADR masih menunggu Gate 2", 1, files=dict(G2_FILES, **{
+    case("section 14 but the M3 exception of the ADR still waits for Gate 2", 1, files=dict(G2_FILES, **{
         "docs/adr/0003-stub-m1-melewati-m4.md": FAKE["docs/adr/0003-stub-m1-melewati-m4.md"].replace(
             "Usulan M4 (U4b), menunggu Gate 2", "Usulan M4 (U4b), disetujui Gate 2 (13 Des 2026)")}), **G2_KW)
-    case("bagian 14 tetapi CLAUDE.md masih menunggu keputusan Gate 2", 1,
+    case("section 14 but CLAUDE.md still waits for the Gate 2 decision", 1,
          files=dict(G2_FILES, **{"CLAUDE.md": FAKE["CLAUDE.md"]}), **G2_KW)
-    case("E-20 diterima tanpa bagian 14", 1, files={"docs/spec-errata.md": FAKE["docs/spec-errata.md"].replace(
+    case("E-20 accepted without section 14", 1, files={"docs/spec-errata.md": FAKE["docs/spec-errata.md"].replace(
         "usulan, menunggu Gate 2", "Status: diterima user 13 Des 2026 (Gate 2)")})
-    case("semua diputuskan user tetapi lulus bersyarat", 1, s15="diputuskan user", s21="diputuskan user",
+    case("all decided by the user but passed with conditions", 1, s15="diputuskan user", s21="diputuskan user",
          s4a="diputuskan user", s4b="diputuskan user")
-    case("E-15 diputuskan user tetapi errata masih menunggu", 1, stmt="lulus bersyarat E-21 dan U4a/U4b",
+    case("E-15 decided by the user but errata still pending", 1, stmt="lulus bersyarat E-21 dan U4a/U4b",
          s15="diputuskan user (14 Des 2026)")
-    case("baris E-21 kurang", 1, e21="S-WWW-12")
-    case("baris U4b kurang", 1, u4b="S-DOC-13")
-    case("angka registri salah di final", 1, files=final_files, angka=GOOD["angka"].replace("5 baris", "6 baris"),
-         **final_kw)
-    case("angka registri salah di draf hanya peringatan", 0, angka=GOOD["angka"].replace("5 baris", "6 baris"))
-    case("skenario fiktif", 1, extra="Lihat `desk/realtime/doc_viewers`.")
-    case("angka basi 7 dari 17", 1, extra="5xx tiruan (7 dari 17 file desk/).")
-    case("bagian wajib hilang", 1, extra="", drop="## 4. Biaya")
-    case("bench final tanpa ringkasan stempel", 1, **final_kw,
+    case("too few E-21 rows", 1, e21="S-WWW-12")
+    case("wrong U4b rows", 1, u4b="S-DOC-13")
+    case("wrong registry numbers in final", 1, files=final_files,
+         numbers=GOOD["numbers"].replace("5 baris", "6 baris"), **final_kw)
+    case("wrong registry numbers in draft are only a warning", 0,
+         numbers=GOOD["numbers"].replace("5 baris", "6 baris"))
+    case("fictitious scenario", 1, extra="Lihat `desk/realtime/doc_viewers`.")
+    case("stale number 7 of 17", 1, extra="5xx tiruan (7 dari 17 file desk/).")
+    case("required section missing", 1, extra="", drop="## 4. Biaya")
+    case("final bench without a stamp summary", 1, **final_kw,
          files=dict(final_files, **{"docs/bench/s18-20261213T000000Z.tsv": None}))
-    case("CLAUDE.md masih M3-D18", 1, files={"CLAUDE.md": FAKE["CLAUDE.md"].replace("port 8023", "port 8023; M3-D18")})
-    case("CLAUDE.md tanpa 8023", 1, files={"CLAUDE.md": FAKE["CLAUDE.md"].replace("port 8023", "port 8021")})
-    case("E-20 bukan usulan", 1, files={"docs/spec-errata.md": FAKE["docs/spec-errata.md"].replace(
+    case("CLAUDE.md still has M3-D18", 1,
+         files={"CLAUDE.md": FAKE["CLAUDE.md"].replace("port 8023", "port 8023; M3-D18")})
+    case("CLAUDE.md without 8023", 1, files={"CLAUDE.md": FAKE["CLAUDE.md"].replace("port 8023", "port 8021")})
+    case("E-20 not a proposal", 1, files={"docs/spec-errata.md": FAKE["docs/spec-errata.md"].replace(
         "usulan, menunggu Gate 2", "diterima")})
-    case("isian tanpa kategori", 1, extra="{{diisi S18b nanti}}")
-    case("kategori isian tidak dikenal", 1, extra="{{diisi S18b:lain: x}}")
-    # K-M5-5: sesudah Gate 2 angka registri dan status CLAUDE.md dibaca pada commit stempel M4 (git show), bukan working
-    # tree. Stempel bawaan setiap kasus = isi working tree kasus itu; `stamp` menimpa berkas di commit stempel saja.
+    case("blank without a category", 1, extra="{{diisi S18b nanti}}")
+    case("unknown blank category", 1, extra="{{diisi S18b:lain: x}}")
+    # K-M5-5: after Gate 2 the registry numbers and the CLAUDE.md status are read at the M4 stamp commit (git show), not
+    # the working tree. The default stamp of each case = the content of its working tree; `stamp` overrides files only
+    # in the stamp commit.
     m5_stubs = FAKE["docs/stubs.md"] + "| S-M5-01 | a | b | c | D-4 | M5 (`SPEC.md:369`) |\n"
     m5_devs = FAKE["docs/deviations.md"] + "| DEV-4 | a | b | M5 |\n"
     m5_claude = G2_FILES["CLAUDE.md"].replace("registri 5 baris; DEV-1..3", "registri 6 baris; DEV-1..4")
@@ -662,25 +680,25 @@ def self_test(script):
     at_stamp = {rel: FAKE[rel] for rel in ("docs/stubs.md", "docs/deviations.md", "CLAUDE.md",
                                            "docs/adr/0003-stub-m1-melewati-m4.md")}
     g2_final = dict(G2_KW, mode="final")
-    case("Gate 2: registri HEAD bertambah baris M5, angka dari stempel cocok", 0, files=m5_head, stamp=at_stamp,
-         **g2_final)
-    case("Gate 2: registri HEAD bertambah baris M5 dan stempel = HEAD", 1, files=m5_head, **g2_final)
-    case("Gate 2: baris stub stempel tidak cocok dengan laporan", 1, files=m5_head,
+    case("Gate 2: the HEAD registry gained an M5 row, the numbers of the stamp match", 0, files=m5_head,
+         stamp=at_stamp, **g2_final)
+    case("Gate 2: the HEAD registry gained an M5 row and stamp = HEAD", 1, files=m5_head, **g2_final)
+    case("Gate 2: stub rows of the stamp do not match the report", 1, files=m5_head,
          stamp=dict(at_stamp, **{"docs/stubs.md": m5_stubs}), **g2_final)
-    case("Gate 2: nomor DEV tertinggi stempel tidak cocok", 1, files=m5_head,
+    case("Gate 2: highest DEV number of the stamp does not match", 1, files=m5_head,
          stamp=dict(at_stamp, **{"docs/deviations.md": m5_devs}), **g2_final)
-    case("Gate 2: CLAUDE.md stempel tanpa DEV-1..3", 1, files=m5_head,
+    case("Gate 2: CLAUDE.md of the stamp without DEV-1..3", 1, files=m5_head,
          stamp=dict(at_stamp, **{"CLAUDE.md": FAKE["CLAUDE.md"].replace("DEV-1..3", "DEV-1..2")}), **g2_final)
-    case("Gate 2: CLAUDE.md stempel tanpa butir M4", 1, files=m5_head,
+    case("Gate 2: CLAUDE.md of the stamp without the item M4", 1, files=m5_head,
          stamp=dict(at_stamp, **{"CLAUDE.md": FAKE["CLAUDE.md"].replace("- **M4** ", "- M4 ")}), **g2_final)
-    case("Gate 2: CLAUDE.md stempel tanpa port 8023", 1, files=m5_head,
+    case("Gate 2: CLAUDE.md of the stamp without port 8023", 1, files=m5_head,
          stamp=dict(at_stamp, **{"CLAUDE.md": FAKE["CLAUDE.md"].replace("port 8023", "port 8021")}), **g2_final)
-    case("Gate 2: commit stempel tidak terbaca", 1, files=m5_head, stamp=at_stamp, stamp_rev="0123abc", **g2_final)
-    case("Gate 2: CLAUDE.md HEAD masih menunggu keputusan Gate 2 walau stempel sah", 1,
+    case("Gate 2: stamp commit unreadable", 1, files=m5_head, stamp=at_stamp, stamp_rev="0123abc", **g2_final)
+    case("Gate 2: CLAUDE.md of HEAD still waits for the Gate 2 decision although the stamp is valid", 1,
          files=dict(m5_head, **{"CLAUDE.md": m5_claude.replace("Gate 2 diputuskan 13 Des 2026",
                                                                "menunggu keputusan Gate 2")}), stamp=at_stamp,
          **g2_final)
-    case("tanpa bagian 14: registri working tree tetap dinilai walau stempel cocok", 1,
+    case("without section 14: the working tree registry still counts although the stamp matches", 1,
          files=dict(final_files, **{"docs/stubs.md": m5_stubs}), stamp={"docs/stubs.md": FAKE["docs/stubs.md"]},
          **final_kw)
 
@@ -695,16 +713,17 @@ def self_test(script):
             with open(path, "w", encoding="utf-8") as f:
                 f.write(text)
 
-    git = ["git", "-c", "user.name=uji", "-c", "user.email=uji@example.invalid", "-c", "commit.gpgsign=false",
+    git = ["git", "-c", "user.name=test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false",
            "-c", "core.hooksPath=/dev/null"]
     fails = 0
     for name, want_rc, cli, files, kw in cases:
         with tempfile.TemporaryDirectory() as tmp:
             merged = dict(FAKE)
             merged.update(files)
-            # Commit stempel: isi working tree kasus, ditimpa `stamp`; lalu working tree ditulis ulang.
+            # Stamp commit: the content of the case's working tree, overridden by `stamp`; then the working tree is
+            # written again.
             write_tree(tmp, dict(merged, **kw.get("stamp", {})))
-            for argv in (["init", "-q"], ["add", "-A"], ["commit", "-q", "-m", "stempel"]):
+            for argv in (["init", "-q"], ["add", "-A"], ["commit", "-q", "-m", "stamp"]):
                 subprocess.run(git + ["-C", tmp] + argv, check=True, capture_output=True)
             rev = subprocess.run(git + ["-C", tmp, "rev-parse", "HEAD"], check=True, capture_output=True,
                                  text=True).stdout.strip()
@@ -726,18 +745,18 @@ def self_test(script):
                 print(f"--- {name}: rc {p.returncode}\n{p.stderr}{p.stdout}", file=sys.stderr)
             if p.returncode != want_rc:
                 fails += 1
-                print(f"GAGAL: {name}: rc {p.returncode}, harap {want_rc}\n{p.stderr}{p.stdout}", file=sys.stderr)
-    # Review G1 B11: --stamp-rev di luar --self-test (tanpa CHECK_M4_DOCS_SELF_TEST=1) ditolak kode 2.
+                print(f"FAILED: {name}: rc {p.returncode}, want {want_rc}\n{p.stderr}{p.stdout}", file=sys.stderr)
+    # Review G1 B11: --stamp-rev outside --self-test (without CHECK_M4_DOCS_SELF_TEST=1) is refused with code 2.
     env = {k: v for k, v in os.environ.items() if k != "CHECK_M4_DOCS_SELF_TEST"}
     with tempfile.TemporaryDirectory() as tmp:
         p = subprocess.run(["bash", script, "--root", tmp, "--stamp-rev", "0123abc"], capture_output=True,
                            text=True, env=env)
     total = len(cases) + 1
-    if p.returncode != 2 or "hanya untuk --self-test" not in p.stderr:
+    if p.returncode != 2 or "only for --self-test" not in p.stderr:
         fails += 1
-        print(f"GAGAL: --stamp-rev di luar --self-test: rc {p.returncode}, harap 2\n{p.stderr}{p.stdout}",
+        print(f"FAILED: --stamp-rev outside --self-test: rc {p.returncode}, want 2\n{p.stderr}{p.stdout}",
               file=sys.stderr)
-    print(f"check-m4-docs --self-test: {total - fails} lulus, {fails} gagal")
+    print(f"check-m4-docs --self-test: {total - fails} passed, {fails} failed")
     return 1 if fails else 0
 
 
@@ -757,10 +776,10 @@ def main(argv):
             mode = argv[i + 1]
             i += 2
         else:
-            print(f"argumen tidak dikenal: {argv[i]}", file=sys.stderr)
+            print(f"unknown argument: {argv[i]}", file=sys.stderr)
             return 2
     if mode not in MODES + ("auto",):
-        print(f"mode tidak dikenal: {mode}", file=sys.stderr)
+        print(f"unknown mode: {mode}", file=sys.stderr)
         return 2
     return run(root, mode, stamp_rev)
 

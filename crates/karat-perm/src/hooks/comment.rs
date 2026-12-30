@@ -1,14 +1,15 @@
-//! Port hook permission Comment (FR-PERM-6, M4-D11, tahap S13): `frappe/core/doctype/comment/comment.py`
-//! `has_permission` (134-160) dan `get_permission_query_conditions` (163-178), terdaftar di
-//! `frappe/hooks.py:has_permission`/`permission_query_conditions` untuk DocType `Comment`.
+//! Port of the Comment permission hooks (FR-PERM-6, M4-D11, stage S13): `frappe/core/doctype/comment/comment.py`
+//! `has_permission` (134-160) and `get_permission_query_conditions` (163-178), registered in
+//! `frappe/hooks.py:has_permission`/`permission_query_conditions` for the DocType `Comment`.
 //!
-//! - `has_permission`: hanya `ptype == "read"` yang diperiksa; Comment dapat dibaca sejauh dokumen yang dirujuknya
-//!   dapat dibaca (`frappe.has_permission(reference_doctype, "read", doc=reference_name, user=user)`, tanpa log).
-//!   Rantai Comment -> Comment diikuti paling banyak [`MAX_COMMENT_CHAIN_DEPTH`] langkah; rantai yang berputar atau
-//!   rujukan Comment yang hilang ditolak. Dipakai juga `comment.py:get_document_comments` (probe per tipe Comment,
+//! - `has_permission`: only `ptype == "read"` is checked; a Comment is readable as far as the document it refers to
+//!   is readable (`frappe.has_permission(reference_doctype, "read", doc=reference_name, user=user)`, without a log).
+//!   A Comment -> Comment chain is followed for at most [`MAX_COMMENT_CHAIN_DEPTH`] steps; a circular chain or a
+//!   missing Comment reference is rejected. Also used by `comment.py:get_document_comments` (a probe per Comment type,
 //!   `karat_desk::form::docinfo`).
-//! - `get_permission_query_conditions`: Administrator tanpa kondisi; user lain hanya Comment tanpa rujukan atau yang
-//!   `reference_doctype`-nya ada di `permissions.py:get_doctypes_with_read(user)` (bukan versi `request_cache`).
+//! - `get_permission_query_conditions`: Administrator without a condition; other users only Comments without a
+//!   reference or whose `reference_doctype` is in `permissions.py:get_doctypes_with_read(user)` (not the
+//!   `request_cache` version).
 
 use super::{col, text};
 use crate::{ADMINISTRATOR, HasPerm, has_permission, sql};
@@ -23,29 +24,30 @@ const COMMENT_QUERY: &str = "frappe.core.doctype.comment.comment.get_permission_
 /// `comment.py:MAX_COMMENT_CHAIN_DEPTH`.
 pub const MAX_COMMENT_CHAIN_DEPTH: usize = 10;
 
-/// Path manifest `has_permission` yang di-port submodul ini.
+/// Manifest paths of `has_permission` ported by this submodule.
 pub const PORTED_HAS_PERMISSION: [&str; 1] = [COMMENT_HAS_PERMISSION];
 
-/// Path manifest `permission_query_conditions` yang di-port submodul ini.
+/// Manifest paths of `permission_query_conditions` ported by this submodule.
 pub const PORTED_QUERY: [&str; 1] = [COMMENT_QUERY];
 
-/// Implementasi `has_permission` submodul ini untuk `path` manifest (None = bukan milik submodul ini).
+/// This submodule's `has_permission` implementation for the manifest `path` (None = not owned by this submodule).
 pub fn has_permission_hook(path: &str) -> Option<HasPermissionHook> {
     (path == COMMENT_HAS_PERMISSION).then_some(comment_has_permission as HasPermissionHook)
 }
 
-/// Implementasi `permission_query_conditions` submodul ini untuk `path` manifest (None = bukan milik submodul ini).
+/// This submodule's `permission_query_conditions` implementation for the manifest `path` (None = not owned by this
+/// submodule).
 pub fn query_conditions_hook(path: &str) -> Option<QueryConditionHook> {
     (path == COMMENT_QUERY).then_some(comment_query as QueryConditionHook)
 }
 
-/// Nilai teks yang truthy Python (bukan None dan bukan `""`).
+/// Text value that is truthy in Python (not None and not `""`).
 fn truthy_text(doc: &Document, field: &str) -> Option<String> {
     text(doc, field).filter(|s| !s.is_empty())
 }
 
-/// `frappe.db.get_value("Comment", name, ["reference_doctype", "reference_name"])`: `None` bila baris tidak ada,
-/// selain itu pasangan nilai (None/`""` tetap apa adanya, diperiksa truthy oleh pemanggil).
+/// `frappe.db.get_value("Comment", name, ["reference_doctype", "reference_name"])`: `None` when the row does not exist,
+/// otherwise the pair of values (None/`""` stay as they are, the caller checks truthiness).
 async fn comment_reference(
     ctx: &mut Ctx,
     name: &str,
@@ -78,7 +80,7 @@ pub async fn comment_allows(
     }
     let mut reference_doctype = truthy_text(doc, "reference_doctype");
     let mut reference_name = truthy_text(doc, "reference_name");
-    // `seen = {doc.name}`: probe `get_document_comments` bernama None (tidak pernah sama dengan nama rujukan).
+    // `seen = {doc.name}`: the `get_document_comments` probe has the name None (never equal to a referenced name).
     let mut seen: Vec<String> = text(doc, "name").into_iter().collect();
     for _ in 0..MAX_COMMENT_CHAIN_DEPTH {
         let (Some(rdt), Some(rdn)) = (reference_doctype.take(), reference_name.take()) else {
@@ -114,9 +116,9 @@ fn comment_has_permission<'a>(
     Box::pin(comment_allows(ctx, doc, ptype, user))
 }
 
-/// `comment.py:get_permission_query_conditions(user)` untuk user bukan Administrator: Comment tanpa rujukan
-/// (`` `tabComment`.`reference_doctype` IS NULL OR `tabComment`.`reference_doctype` = '' ``), ditambah
-/// `` OR `tabComment`.`reference_doctype` IN (<readable>) `` bila `readable` tidak kosong.
+/// `comment.py:get_permission_query_conditions(user)` for a user other than Administrator: Comments without a reference
+/// (`` `tabComment`.`reference_doctype` IS NULL OR `tabComment`.`reference_doctype` = '' ``), plus
+/// `` OR `tabComment`.`reference_doctype` IN (<readable>) `` when `readable` is not empty.
 pub fn comment_condition(readable: &[String]) -> PermCond {
     let unreferenced = Condition::any()
         .add(col("Comment", "reference_doctype").is_null())
@@ -157,7 +159,7 @@ mod tests {
 
     fn where_sql(cond: PermCond) -> String {
         let PermCond::Expr(c) = cond else {
-            panic!("bukan PermCond::Expr");
+            panic!("not a PermCond::Expr");
         };
         Query::select()
             .column(Asterisk)
@@ -166,9 +168,10 @@ mod tests {
             .to_string(MysqlQueryBuilder)
     }
 
-    /// Teks kondisi setara string upstream: tanpa DocType terbaca hanya cabang `unreferenced`.
+    /// The condition text is equivalent to the upstream string: without readable DocTypes only the `unreferenced`
+    /// branch.
     #[test]
-    fn kondisi_tanpa_doctype_terbaca() {
+    fn conditions_without_readable_doctype() {
         assert_eq!(
             where_sql(comment_condition(&[])),
             "SELECT * FROM `tabComment` WHERE `tabComment`.`reference_doctype` IS NULL OR \
@@ -177,7 +180,7 @@ mod tests {
     }
 
     #[test]
-    fn kondisi_dengan_doctype_terbaca() {
+    fn conditions_with_readable_doctype() {
         let readable = vec!["KT Simple".to_owned(), "KT Owned".to_owned()];
         assert_eq!(
             where_sql(comment_condition(&readable)),
@@ -194,7 +197,7 @@ mod tests {
         assert!(query_conditions_hook(COMMENT_HAS_PERMISSION).is_none());
     }
 
-    /// Ctx DB pribadi (`KARAT_TEST_SITES`, site `karat.localhost` dari snapshot) dengan session user `user`.
+    /// Ctx on a private DB (`KARAT_TEST_SITES`, site `karat.localhost` from the snapshot) with session user `user`.
     async fn db_ctx(user: &str) -> Option<Ctx> {
         let sites = std::env::var("KARAT_TEST_SITES").ok()?;
         let sites = karat_db::Sites::new(std::path::PathBuf::from(sites));
@@ -213,7 +216,7 @@ mod tests {
         Some(ctx)
     }
 
-    /// Probe `Comment` seperti dokumen yang dimuat: `name` dan rujukannya.
+    /// A `Comment` probe like a loaded document: `name` and its reference.
     fn probe(name: &str, rdt: &str, rdn: &str) -> Document {
         let mut d = Document::new("Comment");
         d.set("name", name);
@@ -222,14 +225,14 @@ mod tests {
         d
     }
 
-    /// `comment.py:has_permission` (134-160) atas baris Comment sintetis di transaksi yang di-rollback, sebagai
-    /// user_perm (User Permission KT Simple `kt-simple-seed-1`): rujukan langsung, rantai Comment, rujukan hilang,
-    /// rantai berputar, rujukan kosong, ptype selain read, dan batas MAX_COMMENT_CHAIN_DEPTH (10 lompatan).
+    /// `comment.py:has_permission` (134-160) on synthetic Comment rows in a transaction that is rolled back, as
+    /// user_perm (User Permission KT Simple `kt-simple-seed-1`): direct reference, Comment chain, missing reference,
+    /// circular chain, empty reference, a ptype other than read, and the limit MAX_COMMENT_CHAIN_DEPTH (10 hops).
     #[tokio::test]
-    async fn rantai_comment_db() {
+    async fn comment_chain_db() {
         let user = "user_perm@example.com";
         let Some(mut ctx) = db_ctx(user).await else {
-            eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+            eprintln!("KARAT_TEST_SITES is not set, skipped");
             return;
         };
         let mut rows: Vec<(String, &str, String)> = vec![
@@ -280,7 +283,7 @@ mod tests {
             let got = comment_allows(&mut ctx, &doc, "read", user).await.unwrap();
             assert_eq!(got, want, "{name}");
         }
-        // ptype selain read tidak diperiksa; Comment tanpa rujukan boleh dibaca.
+        // A ptype other than read is not checked; a Comment without a reference may be read.
         let deny = get("s13-c-deny");
         assert!(
             comment_allows(&mut ctx, &deny, "write", user)

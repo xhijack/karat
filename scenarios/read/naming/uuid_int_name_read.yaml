@@ -1,13 +1,13 @@
-# Sisa review L1c-1 (K32, plan M4 bagian 7; FR-DB-4, FR-API-1): akar L1c-42 di jalur baca M2, nama int pada DocType
-# UUID (KT UUID, kolom `name` bertipe `uuid`). mysqlclient merender int sebagai literal teks
-# (`MySQLdb/connections.py:Connection.literal`) sehingga MariaDB membandingkan `uuid` dengan `int`:
-# - `frappe.client.get_value` dengan `filters` int 5: 417 FrappeTypeError sebelum query (docs/m4/acceptance.md 3.6);
-#   dengan `filters` dict `{name: 5}`: WHERE `name` = 5 -> 500 OperationalError 4078 `uuid and int`;
-# - `frappe.client.get` nama int: `frappe.get_doc` -> `Document.load_from_db` -> WHERE `name` = 5: 500 4078;
-# - REST v1/v2 GET `/KT UUID/5`: nama dari path selalu str, `'5'` tidak cocok baris mana pun -> 404;
-# - Desk `getdoc` nama `"5"` (str dari query string): `desk/form/load.py:getdoc` menelan DoesNotExistError ->
-#   200 `{"message": []}`.
-# Kunci "tutup" (sama di kedua sisi), tanpa tulisan.
+# Rest of review L1c-1 (K32, plan M4 section 7; FR-DB-4, FR-API-1): the root of L1c-42 in the M2 read path, an int name
+# on a UUID DocType (KT UUID, column `name` of type `uuid`). mysqlclient renders the int as a text literal
+# (`MySQLdb/connections.py:Connection.literal`), so MariaDB compares `uuid` with `int`:
+# - `frappe.client.get_value` with `filters` int 5: 417 FrappeTypeError before the query (docs/m4/acceptance.md 3.6);
+#   with a `filters` dict `{name: 5}`: WHERE `name` = 5 -> 500 OperationalError 4078 `uuid and int`;
+# - `frappe.client.get` with an int name: `frappe.get_doc` -> `Document.load_from_db` -> WHERE `name` = 5: 500 4078;
+# - REST v1/v2 GET `/KT UUID/5`: a name from the path is always a str, `'5'` matches no row -> 404;
+# - Desk `getdoc` with the name `"5"` (str from the query string): `desk/form/load.py:getdoc` swallows DoesNotExistError
+#   -> 200 `{"message": []}`.
+# Pins the "closed" verdict (the same on both sides), no writes.
 name: read/naming/uuid_int_name_read
 as: Administrator
 milestone: M4
@@ -19,29 +19,29 @@ steps:
       json: { doctype: KT UUID, filters: 5, fieldname: title }
     expect_same: [status, body]
 
-  - name: frappe.client.get nama int
+  - name: frappe.client.get name int
     request:
       method: POST
       path: /api/method/frappe.client.get
       json: { doctype: KT UUID, name: 5 }
     expect_same: [status, body]
 
-  - name: frappe.client.get_value nama int lewat filters dict
+  - name: frappe.client.get_value name int through filters dict
     request:
       method: POST
       path: /api/method/frappe.client.get_value
       json: { doctype: KT UUID, filters: { name: 5 }, fieldname: title }
     expect_same: [status, body]
 
-  - name: REST v1 GET nama 5
+  - name: REST v1 GET name 5
     request: { method: GET, path: "/api/resource/KT UUID/5" }
     expect_same: [status, body]
 
-  - name: REST v2 GET nama 5
+  - name: REST v2 GET name 5
     request: { method: GET, path: "/api/v2/document/KT UUID/5" }
     expect_same: [status, body]
 
-  - name: Desk getdoc nama 5
+  - name: Desk getdoc name 5
     request:
       method: GET
       path: /api/method/frappe.desk.form.load.getdoc

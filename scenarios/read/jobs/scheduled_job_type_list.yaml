@@ -1,14 +1,14 @@
-# Daftar Scheduled Job Type (M5 S11, FR-JOB-3; `frappe/desk/reportview.py:get`, `get_count`,
-# `frappe/desk/listview.py:get_group_by_count`, docs/m5/jobs.md 3.2): kolom virtual `next_execution` yang diminta di
-# `fields` dibuang diam-diam dari `keys` (bukan kolom tabel), filter `frequency`, jumlah, dan hitungan sidebar per
-# frekuensi. user_limited 403 "Insufficient Permission for Scheduled Job Type". Hanya baca; token API.
+# Scheduled Job Type list (M5 S11, FR-JOB-3; `frappe/desk/reportview.py:get`, `get_count`,
+# `frappe/desk/listview.py:get_group_by_count`, docs/m5/jobs.md 3.2): the virtual column `next_execution` requested in
+# `fields` is silently dropped from `keys` (not a table column), `frequency` filter, count, and sidebar counts per
+# frequency. user_limited 403 "Insufficient Permission for Scheduled Job Type". Read only; API token.
 name: read/jobs/scheduled_job_type_list
 milestone: M5
 headers:
   Accept: application/json
   Authorization: "token ktsysmgrkey0001:ktsysmgrsec0001"
 steps:
-  - name: reportview.get dengan next_execution di fields (dibuang)
+  - name: reportview.get with next_execution in fields (dropped)
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.get
@@ -28,7 +28,7 @@ steps:
         with_comment_count: 1
     expect_same: [status, body]
 
-  - name: reportview.get semua job urut nama (list view)
+  - name: reportview.get all jobs ordered by name (list view)
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.get
@@ -61,7 +61,7 @@ steps:
         filters: [["Scheduled Job Type", "frequency", "=", "Cron"]]
     expect_same: [status, body]
 
-  - name: get_count semua
+  - name: get_count all
     request:
       method: GET
       path: /api/method/frappe.desk.reportview.get_count
@@ -77,8 +77,8 @@ steps:
         current_filters: []
         field: frequency
     expect_same: [status, body]
-    # `listview.py:get_group_by_count` ORDER BY `count` DESC: urutan frekuensi berjumlah sama (All/Daily 4,
-    # Hourly/Monthly 1) tidak deterministik di oracle sendiri (self-check 15 Des), jadi dibandingkan sebagai multiset.
+    # `listview.py:get_group_by_count` ORDER BY `count` DESC: the order of frequencies with equal counts (All/Daily 4,
+    # Hourly/Monthly 1) is not deterministic on the oracle itself (self-check 15 Dec), so it is compared as a multiset.
     unordered: [body.message]
 
   - name: frappe.client.get_list stopped = 0 (pluck name)
@@ -92,7 +92,7 @@ steps:
         order_by: name asc
     expect_same: [status, body]
 
-  - name: reportview.get user_limited ditolak
+  - name: reportview.get user_limited rejected
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.get
@@ -103,7 +103,7 @@ steps:
         filters: []
     expect_same: [status, body.exc_type, body._server_messages]
 
-  - name: get_count user_limited ditolak
+  - name: get_count user_limited rejected
     request:
       method: GET
       path: /api/method/frappe.desk.reportview.get_count

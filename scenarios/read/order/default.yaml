@@ -1,7 +1,8 @@
-# Urutan default `reportview` (`database/query.py:Engine._apply_default_order_by`, `database/utils.py:
-# get_doctype_sort_info`, FR-DB-5): tanpa `order_by` = `DefaultOrderBy` (`sort_field`/`sort_order` meta, KT Simple
-# `creation DESC`), sentinel `KEEP_DEFAULT_ORDERING` eksplisit sama dengan absen, dan nilai falsy (`""`, `null`,
-# `0`) tanpa ORDER BY (urutan indeks yang dipilih MariaDB; dibatasi `name like` sehingga lewat primary key).
+# Default order of `reportview` (`database/query.py:Engine._apply_default_order_by`,
+# `database/utils.py: get_doctype_sort_info`, FR-DB-5): without `order_by` = `DefaultOrderBy` (`sort_field`/`sort_order`
+# of the meta, KT Simple `creation DESC`), an explicit `KEEP_DEFAULT_ORDERING` sentinel is the same as absent, and falsy
+# values (`""`, `null`, `0`) give no ORDER BY (the order of the index MariaDB picks; limited by `name like` so that it
+# goes through the primary key).
 name: read/order/default
 milestone: M2
 as: Administrator
@@ -9,7 +10,7 @@ headers:
   Accept: application/json
   X-Requested-With: XMLHttpRequest
 steps:
-  - name: tanpa order_by memakai creation desc
+  - name: without order_by uses creation desc
     request:
       method: GET
       path: /api/method/frappe.desk.reportview.get_list
@@ -19,7 +20,7 @@ steps:
         filters: '[["name", "like", "kt-m2-00%"]]'
     expect_same: [status, body]
 
-  - name: sentinel KEEP_DEFAULT_ORDERING sama dengan absen
+  - name: sentinel KEEP_DEFAULT_ORDERING equals absent
     request:
       method: GET
       path: /api/method/frappe.desk.reportview.get_list
@@ -30,7 +31,7 @@ steps:
         order_by: KEEP_DEFAULT_ORDERING
     expect_same: [status, body]
 
-  - name: order_by kosong tanpa ORDER BY
+  - name: empty order_by without ORDER BY
     request:
       method: GET
       path: /api/method/frappe.desk.reportview.get_list
@@ -41,7 +42,7 @@ steps:
         order_by: ""
     expect_same: [status, body]
 
-  - name: order_by null dan nol tanpa ORDER BY
+  - name: order_by null and zero without ORDER BY
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.get_list
@@ -53,7 +54,7 @@ steps:
         order_by: null
     expect_same: [status, body]
 
-  - name: order_by angka nol tanpa ORDER BY
+  - name: order_by number zero without ORDER BY
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.get_list
@@ -65,7 +66,7 @@ steps:
         order_by: 0
     expect_same: [status, body]
 
-  - name: reportview.get tanpa order_by pada KT Parent
+  - name: reportview.get without order_by on KT Parent
     request:
       method: GET
       path: /api/method/frappe.desk.reportview.get

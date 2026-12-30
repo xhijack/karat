@@ -1,35 +1,35 @@
-//! Controller Customize Form `Ported` (M5 S16, FR-DESK-8, M5-D10 e, M5-D11 d, DEV-48; ADR 0004 varian D+):
+//! Customize Form controller `Ported` (M5 S16, FR-DESK-8, M5-D10 e, M5-D11 d, DEV-48; ADR 0004 variant D+):
 //! `frappe/custom/doctype/customize_form/customize_form.py`.
 //!
-//! Single tanpa data tersimpan: Desk mengirim dokumen lewat `run_doc_method` (`docs`), method mengisi ulang dokumen
-//! itu, lalu `handler.py:run_doc_method` mengembalikannya di `docs` (`as_dict(no_nulls=True)`).
+//! A Single without stored data: Desk sends the document through `run_doc_method` (`docs`), the method refills that
+//! document, then `handler.py:run_doc_method` returns it in `docs` (`as_dict(no_nulls=True)`).
 //!
 //! | Method | Upstream |
 //! | --- | --- |
-//! | `on_update` | 101-103: hapus `tabSingles` Customize Form dan semua `tabCustomize Form Field` |
+//! | `on_update` | 101-103: delete the Customize Form `tabSingles` rows and all `tabCustomize Form Field` rows |
 //! | [`fetch_to_customize`] | 105-124, `validate_doctype` 126-137, `load_properties` 139-160, `create_auto_repeat_custom_field_if_required` 162-185, `get_name_translation` 187-194, `clear_existing_doc` 220-230 |
 //! | `save_customization` | 232-276, `set_property_setters*` 278-460, `update_custom_fields` 485-560, `make_property_setter` 562-599, `validate_fieldtype_change` 601-623, `validate_fieldtype_length` 625-651 |
 //! | `reset_to_defaults` | 653-659, `reset_customization` 710-732 |
 //! | `reset_layout` | 661-676 |
 //! | `trim_table` | 678-689 (`model/meta.py:trim_table`) |
 //!
-//! DEV-48 (U5 K3): method yang menulis (`save_customization`, `reset_to_defaults`, `reset_layout`, `trim_table`)
-//! menuntut `frappe.has_permission("Customize Form", "write", throw=True)` sebelum langkah pertama; upstream cukup
-//! `read` dari `run_doc_method`. `label`/Translation (label tidak kosong atau Translation `doc_type` ada untuk
-//! bahasa sesi) dijawab D-4 (STUB S-DESK-08) sebelum tulisan pertama.
+//! DEV-48 (U5 K3): the methods that write (`save_customization`, `reset_to_defaults`, `reset_layout`, `trim_table`)
+//! require `frappe.has_permission("Customize Form", "write", throw=True)` before the first step; for upstream
+//! `read` from `run_doc_method` is enough. `label`/Translation (a non-empty label, or a Translation of `doc_type`
+//! for the session language) is answered with D-4 (STUB S-DESK-08) before the first write.
 //!
-//! `self.check_length_for_fieldtypes` tidak pernah dipasang upstream: memperpendek `length` field standar atau
-//! mengganti fieldtype ke tipe yang panjang `type_map`-nya lebih kecil melempar `AttributeError` (ditiru).
+//! Upstream never sets `self.check_length_for_fieldtypes`: shortening the `length` of a standard field or
+//! changing its fieldtype to one with a smaller `type_map` length raises `AttributeError` (replicated).
 
 use super::custom_field::{
     allow_fieldtype_change, create_custom_field, keep_alnum_underscore, supports_translation,
 };
 use super::property_setter::{
-    MakePs, PsFilters, delete_property_setter, make_property_setter as frappe_make_ps,
+    MakePs, PsFilters, delete_property_setter, int_out_of_range, int_range_error,
+    make_property_setter as frappe_make_ps,
 };
 use super::{clear_cache_for, docfield_value, py_str, text};
-use crate::DocState;
-use crate::controller::{ControllerRegistry, DocController, DocMethod, Event};
+use crate::controller::{ControllerRegistry, DocController, DocMethod, Event, Use};
 use crate::delete::{DeleteOpts, delete_doc};
 use crate::doctype_validate::{
     Row, check_email_append_to, get_fields_not_allowed_in_list_view,
@@ -37,6 +37,7 @@ use crate::doctype_validate::{
     validate_series,
 };
 use crate::pyval::{cstr, py_eq, truthy};
+use crate::{DocState, guard};
 use indexmap::IndexMap;
 use karat_core::jobs::EnqueueRequest;
 use karat_core::{
@@ -51,13 +52,13 @@ pub const DOCTYPE: &str = "Customize Form";
 /// Child `fields`.
 pub const FIELD_DOCTYPE: &str = "Customize Form Field";
 
-/// Event yang diklaim (manifest Customize Form: `on_update`).
+/// Claimed events (Customize Form manifest: `on_update`).
 pub const EVENTS: &[Event] = &[Event::OnUpdate];
 
-/// Job `frappe.utils.global_search.rebuild_for_doctype` (handler S9 di `karat-desk`).
+/// Job `frappe.utils.global_search.rebuild_for_doctype` (handler from S9 in `karat-desk`).
 pub const REBUILD_FOR_DOCTYPE: &str = "frappe.utils.global_search.rebuild_for_doctype";
 
-/// `doctype_properties` (urutan dict upstream).
+/// `doctype_properties` (upstream dict order).
 pub const DOCTYPE_PROPERTIES: &[(&str, &str)] = &[
     ("search_fields", "Data"),
     ("title_field", "Data"),
@@ -99,7 +100,7 @@ pub const DOCTYPE_PROPERTIES: &[(&str, &str)] = &[
     ("rows_threshold_for_grid_search", "Int"),
 ];
 
-/// `docfield_properties` (urutan dict upstream).
+/// `docfield_properties` (upstream dict order).
 pub const DOCFIELD_PROPERTIES: &[(&str, &str)] = &[
     ("idx", "Int"),
     ("label", "Data"),
@@ -193,7 +194,7 @@ pub const ALLOWED_FIELDTYPE_CHANGE: &[&[&str]] = &[
 /// `ALLOWED_OPTIONS_CHANGE`.
 pub const ALLOWED_OPTIONS_CHANGE: &[&str] = &["Read Only", "HTML", "Data"];
 
-/// Method whitelisted kelas `CustomizeForm`.
+/// Whitelisted methods of the class `CustomizeForm`.
 const METHODS: &[(&str, DocMethod)] = &[
     ("fetch_to_customize", m_fetch_to_customize),
     ("save_customization", m_save_customization),
@@ -205,8 +206,8 @@ const METHODS: &[(&str, DocMethod)] = &[
 /// Controller Customize Form.
 pub struct CustomizeFormController;
 
-/// Daftarkan Customize Form `Ported` serta child DocType Link/Action/State `Plain` (kelas tanpa hook di manifest;
-/// baris custom disimpan langsung oleh `set_property_setters_for_actions_and_links`).
+/// Register Customize Form as `Ported` and the child DocTypes Link/Action/State as `Plain` (classes without hooks
+/// in the manifest; custom rows are saved directly by `set_property_setters_for_actions_and_links`).
 pub fn register(reg: &mut ControllerRegistry) {
     reg.port(DOCTYPE, Arc::new(CustomizeFormController));
     reg.plain("DocType Link")
@@ -246,7 +247,7 @@ impl DocController for CustomizeFormController {
                 }
                 other => {
                     return Err(FrappeError::internal(format!(
-                        "CustomizeFormController tidak mengklaim {}",
+                        "CustomizeFormController does not claim {}",
                         other.as_str()
                     )));
                 }
@@ -339,6 +340,7 @@ fn m_trim_table<'a>(
         let Some(dt) = doc_type(st) else {
             return Ok(None);
         };
+        precheck_fetch(ctx, &dt).await?;
         karat_meta::schema::trim_table(ctx, &dt, false).await?;
         fetch_to_customize(ctx, st).await?;
         Ok(None)
@@ -351,7 +353,7 @@ async fn require_write(ctx: &mut Ctx) -> FrappeResult<()> {
     Ok(())
 }
 
-/// `self.doc_type` bila truthy (`str()` untuk nilai bukan teks).
+/// `self.doc_type` when truthy (`str()` for a value that is not text).
 fn doc_type(st: &DocState) -> Option<String> {
     st.doc.get("doc_type").filter(|v| truthy(v)).map(cstr)
 }
@@ -370,7 +372,7 @@ fn meta_row_get(d: &karat_core::MetaRow) -> impl Fn(&str) -> Option<Value> + '_ 
     move |k| d.get(k).cloned()
 }
 
-/// Nilai `d.get(k)` (None -> `Value::Null`).
+/// The value of `d.get(k)` (None -> `Value::Null`).
 fn val(d: Option<&Value>) -> Value {
     d.cloned().unwrap_or(Value::Null)
 }
@@ -403,7 +405,7 @@ async fn name_translation(ctx: &mut Ctx, dt: &str) -> FrappeResult<Option<String
     Ok(rows.first().and_then(|r| r.get("name")).map(cstr))
 }
 
-/// `clear_existing_doc()`: semua kolom valid -> None, tabel -> `[]`, `doc_type` dipulihkan, `name = "Customize
+/// `clear_existing_doc()`: all valid columns -> None, tables -> `[]`, `doc_type` restored, `name = "Customize
 /// Form"`.
 fn clear_existing_doc(st: &mut DocState) {
     let doc_type = st.doc.get("doc_type").cloned();
@@ -420,7 +422,7 @@ fn clear_existing_doc(st: &mut DocState) {
     st.doc.set("name", Value::from(DOCTYPE));
 }
 
-/// `BaseDocument._init_child(value, key)` untuk baris yang ditambahkan `self.append(key, value)`.
+/// `BaseDocument._init_child(value, key)` for a row added by `self.append(key, value)`.
 fn append_child(st: &mut DocState, key: &str, mut d: Document) {
     let parent = st.doc.get("name").cloned().unwrap_or(Value::Null);
     d.set("parent", parent);
@@ -439,7 +441,38 @@ fn append_child(st: &mut DocState, key: &str, mut d: Document) {
     rows.push(d);
 }
 
-/// `fetch_to_customize()`: lihat dok modul.
+/// D-4 for the Customize Form label: Translation of the DocType name.
+fn label_not_implemented(dt: &str) -> FrappeError {
+    // STUB S-DESK-08: `get_name_translation`/`set_name_translation` (Customize Form label) are not ported yet.
+    FrappeError::not_implemented(format!("Customize Form label/Translation {dt}"))
+}
+
+/// The D-4s that [`fetch_to_customize`] can answer with, for callers that commit DDL before it (`trim_table`): the
+/// Translation of the DocType name, and the `auto_repeat` Custom Field with its side documents. Upstream errors
+/// (`validate_doctype`, a DocType or table that does not exist) are not moved forward: upstream answers them at
+/// their own place too.
+async fn precheck_fetch(ctx: &mut Ctx, dt: &str) -> FrappeResult<()> {
+    let Ok(meta) = karat_meta::get_meta_uncached(ctx, dt).await else {
+        return Ok(());
+    };
+    if karat_core::model::CORE_DOCTYPES.contains(&dt) || meta.issingle() || meta.custom() {
+        return Ok(());
+    }
+    if name_translation(ctx, dt).await?.is_some() {
+        return Err(label_not_implemented(dt));
+    }
+    let has_field = meta.has_field("auto_repeat");
+    if meta.get("allow_auto_repeat").is_some_and(truthy) && !has_field {
+        let mut doctypes = vec![super::custom_field::DOCTYPE];
+        if guard::follows_created_documents(ctx).await? {
+            doctypes.push("Document Follow");
+        }
+        guard::precheck_after_ddl(ctx, &doctypes, &[guard::PERMISSION_LOG]).await?;
+    }
+    Ok(())
+}
+
+/// `fetch_to_customize()`: see the module docs.
 pub async fn fetch_to_customize(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
     clear_existing_doc(st);
     let Some(dt) = doc_type(st) else {
@@ -491,12 +524,9 @@ pub async fn fetch_to_customize(ctx: &mut Ctx, st: &mut DocState) -> FrappeResul
             append_child(st, key, d);
         }
     }
-    // Label dari Translation (S-DESK-08).
+    // Label from Translation (S-DESK-08).
     if name_translation(ctx, &dt).await?.is_some() {
-        // STUB S-DESK-08: Translation nama DocType (label Customize Form) belum di-port.
-        return Err(FrappeError::not_implemented(format!(
-            "Customize Form label/Translation {dt}"
-        )));
+        return Err(label_not_implemented(&dt));
     }
     st.doc.set("label", Value::Str(String::new()));
     // create_auto_repeat_custom_field_if_required(meta)
@@ -529,7 +559,7 @@ pub async fn fetch_to_customize(ctx: &mut Ctx, st: &mut DocState) -> FrappeResul
 
 // --- save_customization ---
 
-/// Status `self.flags` selama `save_customization`.
+/// State of `self.flags` during `save_customization`.
 #[derive(Debug, Default)]
 struct SaveFlags {
     update_db: bool,
@@ -537,7 +567,7 @@ struct SaveFlags {
     field_order_unchanged: bool,
 }
 
-/// Fieldname baris `fields` (None bila bukan teks).
+/// Fieldnames of the `fields` rows (None when not text).
 fn row_fieldnames(st: &DocState) -> Vec<Option<String>> {
     st.doc
         .children
@@ -557,17 +587,14 @@ pub async fn save_customization(ctx: &mut Ctx, st: &mut DocState) -> FrappeResul
     };
     let autoname = text(st.doc.get("autoname")).map(str::to_owned);
     validate_series(ctx, &mut st.doc, autoname.as_deref(), Some(&dt)).await?;
-    // Nilai balik diabaikan seperti upstream (`save_customization` 238): untuk Customize Form
-    // `doctype.py:validate_autoincrement_autoname` melempar "Cannot change to/from autoincrement autoname in Customize
-    // Form" atau mengembalikan False, jadi `change_column_type` tidak pernah tercapai dari sini.
+    // The return value is ignored like upstream (`save_customization` 238): for Customize Form
+    // `doctype.py:validate_autoincrement_autoname` raises "Cannot change to/from autoincrement autoname in Customize
+    // Form" or returns False, so `change_column_type` is never reached from here.
     validate_autoincrement_autoname(ctx, &st.doc, None).await?;
-    // `set_name_translation()` (S-DESK-08) diperiksa sebelum tulisan pertama.
+    // `set_name_translation()` (S-DESK-08) is checked before the first write.
     let label_set = st.doc.get("label").is_some_and(truthy);
     if label_set || name_translation(ctx, &dt).await?.is_some() {
-        // STUB S-DESK-08: label Customize Form menulis/menghapus Translation nama DocType.
-        return Err(FrappeError::not_implemented(format!(
-            "Customize Form label/Translation {dt}"
-        )));
+        return Err(label_not_implemented(&dt));
     }
     let fieldnames = row_fieldnames(st);
     let meta = karat_meta::get_meta(ctx, &dt).await?;
@@ -576,6 +603,8 @@ pub async fn save_customization(ctx: &mut Ctx, st: &mut DocState) -> FrappeResul
         .iter()
         .map(|f| f.fieldname().map(str::to_owned))
         .collect();
+    check_int_ranges(ctx, st, &dt, &meta).await?;
+    precheck_writes_after_ddl(ctx, st, &dt, &meta).await?;
     let mut flags = SaveFlags {
         field_order_unchanged: fieldnames
             .iter()
@@ -611,13 +640,254 @@ pub async fn save_customization(ctx: &mut Ctx, st: &mut DocState) -> FrappeResul
     clear_cache_for(ctx, Some(&dt)).await?;
     fetch_to_customize(ctx, st).await?;
     if flags.rebuild_doctype_for_global_search {
-        let mut job = EnqueueRequest::new(REBUILD_FOR_DOCTYPE);
-        job.enqueue_after_commit = true;
-        job.kwargs
-            .insert("doctype".into(), Json::String(dt.clone()));
-        ctx.enqueue(job).await?;
+        enqueue_rebuild(ctx, &dt).await?;
     }
     Ok(())
+}
+
+/// `global_search_settings.py:update_global_search_fields` after the difference is computed: one Property Setter
+/// per field (`name` = the DocType property `show_name_in_global_search`), the DocType cache is dropped, and its
+/// index is rebuilt after the commit.
+pub async fn set_global_search_fields(
+    ctx: &mut Ctx,
+    dt: &str,
+    changes: &[(&str, bool)],
+) -> FrappeResult<()> {
+    for (field, on) in changes {
+        let value = Value::Int(i64::from(*on));
+        let (prop, field) = match *field {
+            "name" => ("show_name_in_global_search", None),
+            f => ("in_global_search", Some(Value::from(f))),
+        };
+        cf_make_property_setter(ctx, dt, prop, value, "Check", field.as_ref(), None, None).await?;
+    }
+    clear_cache_for(ctx, Some(dt)).await?;
+    enqueue_rebuild(ctx, dt).await
+}
+
+async fn enqueue_rebuild(ctx: &mut Ctx, dt: &str) -> FrappeResult<()> {
+    let mut job = EnqueueRequest::new(REBUILD_FOR_DOCTYPE);
+    job.enqueue_after_commit = true;
+    job.kwargs
+        .insert("doctype".into(), Json::String(dt.to_owned()));
+    ctx.enqueue(job).await?;
+    Ok(())
+}
+
+/// Names of the Int/Check properties in `props` whose value in `new` differs from `old` and is outside i64
+/// (DEV-78).
+fn out_of_range<'p>(
+    props: &'p [(&'p str, &'p str)],
+    new: impl Fn(&str) -> Option<Value>,
+    old: impl Fn(&str) -> Option<Value>,
+) -> impl Iterator<Item = &'p str> {
+    props.iter().filter_map(move |(prop, prop_type)| {
+        let v = new(prop);
+        (int_out_of_range(prop_type, v.as_ref())
+            && !py_eq(&val(v.as_ref()), &val(old(prop).as_ref())))
+        .then_some(*prop)
+    })
+}
+
+/// DEV-78 (K-M6-18): reject Int/Check values outside i64 that would become a Property Setter, before the first
+/// write. `PropertySetter.validate` rejects them too, but `update_custom_fields` runs earlier
+/// (`customize_form.py:save_customization` 246-247) and the insert of a Custom Field runs ALTER TABLE (implicit
+/// commit), so a rollback does not undo the custom fields of the same request. Only values that
+/// `set_property_setters` really writes: DocType properties, rows of standard fields, and `hidden` of
+/// `links`/`actions` rows that are not custom (`states` has no Int/Check property). Field properties that
+/// [`allow_property_change`] rejects are not written by upstream, so they are skipped; their message appears when
+/// `set_property_setters` gets to them.
+async fn check_int_ranges(
+    ctx: &mut Ctx,
+    st: &DocState,
+    dt: &str,
+    meta: &DocMeta,
+) -> FrappeResult<()> {
+    let bad = out_of_range(DOCTYPE_PROPERTIES, row_get(&st.doc), |k| {
+        meta.get(k).cloned()
+    })
+    .next();
+    if let Some(prop) = bad {
+        return Err(int_range_error(ctx, dt, prop));
+    }
+    for df in st.doc.children.get("fields").into_iter().flatten() {
+        let fieldname = text(df.get("fieldname"));
+        let Some(meta_df) = meta.fields.iter().find(|f| f.fieldname() == fieldname) else {
+            continue;
+        };
+        if !standard_or_system(meta_row_get(meta_df)) {
+            continue;
+        }
+        let bad: Vec<&str> =
+            out_of_range(DOCFIELD_PROPERTIES, row_get(df), meta_row_get(meta_df)).collect();
+        for prop in bad.into_iter().filter(|p| *p != "idx") {
+            // `set_property_setters_for_docfield` checks the decimal length first (upstream message).
+            validate_decimal_length(ctx, &df.fields, Some(&meta_df.values))?;
+            let messages = ctx.message_log.len();
+            let mut scratch = SaveFlags::default();
+            let written =
+                allow_property_change(ctx, dt, meta, prop, meta_df, df, &mut scratch).await;
+            ctx.message_log.truncate(messages);
+            if matches!(written, Ok(true)) {
+                return Err(int_range_error(ctx, dt, prop));
+            }
+        }
+    }
+    for (doctype, key, props) in [
+        ("DocType Link", "links", DOCTYPE_LINK_PROPERTIES),
+        ("DocType Action", "actions", DOCTYPE_ACTION_PROPERTIES),
+    ] {
+        for d in st.doc.children.get(key).into_iter().flatten() {
+            let Some(name) = d.get("name").filter(|v| truthy(v)).map(cstr) else {
+                continue;
+            };
+            if d.get("custom").is_some_and(truthy)
+                || out_of_range(props, row_get(d), |_| None).next().is_none()
+            {
+                continue;
+            }
+            let Some(original) = crate::load::get_doc(ctx, doctype, &name, false).await? else {
+                continue;
+            };
+            let bad = out_of_range(props, row_get(d), row_get(&original.doc)).next();
+            if let Some(prop) = bad {
+                return Err(int_range_error(ctx, dt, prop));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The S-DOC-08 guard before the first write (ADR 0003 "Perluasan K-M5-70") for documents written after the first
+/// DDL of this request:
+///
+/// - A new custom row runs `ALTER TABLE` (implicit commit) in `update_custom_fields`. Property Setters
+///   (`set_property_setters`), Deleted Documents, and `Deleted` Comments (replaced Property Setters, dropped custom
+///   fields) are written after it. Property Setter is checked even if nothing changes in the end; the other two
+///   only when there is something that can be deleted. A dropped custom field is also removed from DocType Layout,
+///   which is not ported yet.
+/// - `links`, `actions`, and `states` rows are saved as DocType Link, DocType Action, and DocType State in the
+///   same step ([`row_saves`]); an old custom row whose contents changed also writes a Version.
+/// - `allow_auto_repeat` without the `auto_repeat` field creates a Custom Field in `fetch_to_customize`, after
+///   `updatedb`.
+/// - Every new Custom Field of these is followed by a Permission Log and a Document Follow (a user who follows
+///   documents they create) after its own `updatedb`. The pre-check of the Custom Field controller is too late for
+///   the second row and for `auto_repeat`, because the earlier DDL has already committed.
+///
+/// Without new rows, a D-4 at the point of writing is still undone by a rollback.
+async fn precheck_writes_after_ddl(
+    ctx: &mut Ctx,
+    st: &DocState,
+    dt: &str,
+    meta: &DocMeta,
+) -> FrappeResult<()> {
+    let rows = row_fieldnames(st);
+    let has_row = |f: Option<&str>| rows.iter().any(|r| r.as_deref() == f);
+    let adds = st
+        .doc
+        .children
+        .get("fields")
+        .into_iter()
+        .flatten()
+        .any(|r| {
+            let f = text(r.get("fieldname"));
+            !standard_or_system(row_get(r)) && !meta.fields.iter().any(|m| m.fieldname() == f)
+        });
+    let mut doctypes = Vec::new();
+    let mut logs = Vec::new();
+    if adds {
+        doctypes.push(super::property_setter::DOCTYPE);
+        let removed: Vec<&str> = meta
+            .fields
+            .iter()
+            .filter(|m| !standard_or_system(meta_row_get(m)) && !has_row(m.fieldname()))
+            .filter_map(|m| m.fieldname())
+            .collect();
+        if !removed.is_empty() || has_property_setter(ctx, dt).await? {
+            doctypes.push("Comment");
+            logs.push("Deleted Document");
+        }
+        super::custom_field::precheck_doctype_layouts(ctx, dt, &removed).await?;
+        for (doctype, key) in [
+            ("DocType Link", "links"),
+            ("DocType Action", "actions"),
+            ("DocType State", "states"),
+        ] {
+            let rows = st.doc.children.get(key).map_or(&[][..], Vec::as_slice);
+            let saves = row_saves(ctx, doctype, rows).await?;
+            if saves.insert {
+                doctypes.push(doctype);
+            } else if saves.update {
+                let meta = karat_meta::get_meta(ctx, doctype).await?;
+                guard::precheck_save(ctx, &meta, Use::Save).await?;
+            }
+            if saves.version {
+                doctypes.push("Version");
+            }
+        }
+    }
+    let auto_repeat =
+        st.doc.get("allow_auto_repeat").is_some_and(truthy) && !has_row(Some("auto_repeat"));
+    if auto_repeat {
+        doctypes.push(super::custom_field::DOCTYPE);
+    }
+    let inserts = adds || auto_repeat;
+    if inserts && guard::follows_created_documents(ctx).await? {
+        doctypes.push("Document Follow");
+    }
+    if inserts {
+        logs.push(guard::PERMISSION_LOG);
+    }
+    guard::precheck_after_ddl(ctx, &doctypes, &logs).await
+}
+
+/// Documents that [`set_property_setters_for_actions_and_links`] writes for the rows of one table, besides Property
+/// Setters.
+#[derive(Debug, Default)]
+struct RowSaves {
+    /// Rows that are not in the DB yet.
+    insert: bool,
+    /// Custom rows that already exist.
+    update: bool,
+    /// Custom rows that already exist and whose contents changed (`track_changes`).
+    version: bool,
+}
+
+/// Rows that `customize_form.py:set_property_setters_for_actions_and_links` will save: those not in the DB yet or
+/// those with `custom`. A standard row only produces Property Setters.
+async fn row_saves(ctx: &mut Ctx, doctype: &str, rows: &[Document]) -> FrappeResult<RowSaves> {
+    let mut out = RowSaves::default();
+    for d in rows {
+        let name = d.get("name").filter(|v| truthy(v)).map(cstr);
+        let stored = match &name {
+            Some(n) => crate::load::get_doc(ctx, doctype, n, false).await?,
+            None => None,
+        };
+        let Some(stored) = stored else {
+            out.insert = true;
+            continue;
+        };
+        if d.get("custom").is_some_and(truthy) {
+            out.update = true;
+            let fields = &stored.metas.parent.fields;
+            out.version |= fields.iter().filter_map(|f| f.fieldname()).any(|f| {
+                let old = or_empty(&val(stored.doc.get(f)));
+                !py_eq(&or_empty(&val(d.get(f))), &old)
+            });
+        }
+    }
+    Ok(out)
+}
+
+/// There is a Property Setter for `dt`.
+async fn has_property_setter(ctx: &mut Ctx, dt: &str) -> FrappeResult<bool> {
+    let rows = karat_db::sql(
+        &mut ctx.db,
+        "SELECT `name` FROM `tabProperty Setter` WHERE `doc_type` = ? LIMIT 1",
+        &[Value::from(dt)],
+    )
+    .await?;
+    Ok(!rows.is_empty())
 }
 
 /// `update_custom_fields()`.
@@ -673,7 +943,7 @@ async fn custom_field_exists(ctx: &mut Ctx, dt: &str, fieldname: &Value) -> Frap
     Ok(!rows.is_empty())
 }
 
-/// Fieldname baris `fields[i]`.
+/// Fieldname of row `fields[i]`.
 fn fieldname_at(st: &DocState, i: usize) -> Value {
     st.doc
         .children
@@ -764,7 +1034,7 @@ async fn update_in_custom_field(
     };
     let mut cf = loaded.doc;
     let cf_meta = loaded.metas.parent.clone();
-    validate_decimal_length(&df.fields, Some(&cf.fields)).map_err(|f| f.into_error(ctx))?;
+    validate_decimal_length(ctx, &df.fields, Some(&cf.fields))?;
     let mut changed = false;
     for (prop, _) in DOCFIELD_PROPERTIES {
         let new = val(df.get(prop));
@@ -794,9 +1064,9 @@ async fn update_in_custom_field(
     Ok(())
 }
 
-/// `delete_custom_fields()`: field meta yang tidak ada lagi di `self.fields` dan bukan field standar/sistem dihapus
-/// lewat `frappe.delete_doc("Custom Field", df.name)` (izin `delete` user). Upstream mengiterasi `set` (urutan hash);
-/// Karat memakai urutan meta.
+/// `delete_custom_fields()`: meta fields that are no longer in `self.fields` and are not standard/system fields are
+/// deleted through `frappe.delete_doc("Custom Field", df.name)` (the user's `delete` permission). Upstream iterates
+/// over a `set` (hash order); Karat uses meta order.
 async fn delete_custom_fields(ctx: &mut Ctx, st: &DocState, dt: &str) -> FrappeResult<()> {
     let meta = karat_meta::get_meta(ctx, dt).await?;
     let keep = row_fieldnames(st);
@@ -865,7 +1135,7 @@ fn validate_fieldtype_change(
     ))
 }
 
-/// `cint(frappe.db.type_map.get(fieldtype)[1])` (tipe tanpa entri -> `TypeError` subscript None).
+/// `cint(frappe.db.type_map.get(fieldtype)[1])` (a type without an entry -> `TypeError` for subscripting None).
 fn type_map_length(fieldtype: &str) -> FrappeResult<i64> {
     match karat_db::schema::type_map::type_of(fieldtype) {
         Some((_, len)) => Ok(karat_core::pystr::cint_str(len)),
@@ -876,7 +1146,7 @@ fn type_map_length(fieldtype: &str) -> FrappeResult<i64> {
     }
 }
 
-/// `self.check_length_for_fieldtypes.append(...)`: atribut tidak pernah dipasang upstream.
+/// `self.check_length_for_fieldtypes.append(...)`: upstream never sets the attribute.
 fn check_length_attr_error() -> FrappeError {
     FrappeError::new(
         ExcType::AttributeError,
@@ -936,7 +1206,7 @@ async fn set_property_setters_for_docfield(
     flags: &mut SaveFlags,
 ) -> FrappeResult<()> {
     let old_row: Row = meta_df.values.clone();
-    validate_decimal_length(&df.fields, Some(&old_row)).map_err(|f| f.into_error(ctx))?;
+    validate_decimal_length(ctx, &df.fields, Some(&old_row))?;
     let fieldname = val(df.get("fieldname"));
     for (prop, prop_type) in DOCFIELD_PROPERTIES {
         if *prop == "idx" {
@@ -1249,7 +1519,7 @@ async fn set_property_setters_for_actions_and_links(
     Ok(())
 }
 
-/// `json.dumps(x)` Python bawaan (pemisah `", "` dan `": "`, `ensure_ascii=True`).
+/// Python's default `json.dumps(x)` (separators `", "` and `": "`, `ensure_ascii=True`).
 pub fn py_json_dumps(v: &Json) -> String {
     match v {
         Json::Array(a) => format!(
@@ -1294,9 +1564,9 @@ pub fn py_json_dumps(v: &Json) -> String {
     }
 }
 
-/// `set_property_setter_for_field_order(meta)` dengan meta segar. `default_order` = fieldname `meta._fields` yang
-/// bukan Custom Field: cached property itu terisi sebelum `sort_fields`, jadi urutannya urutan `idx` baris
-/// `tabDocField`.
+/// `set_property_setter_for_field_order(meta)` with fresh meta. `default_order` = the fieldnames of `meta._fields`
+/// that are not Custom Fields: that cached property is filled before `sort_fields`, so the order is the `idx` order
+/// of the `tabDocField` rows.
 async fn set_property_setter_for_field_order(
     ctx: &mut Ctx,
     st: &DocState,
@@ -1322,7 +1592,7 @@ async fn set_property_setter_for_field_order(
     let mut default_order: Vec<Json> = Vec::new();
     for r in &rows {
         let f = r.get("fieldname").map_or(Json::Null, Value::to_json);
-        // `dict` per fieldname: kunci ganda mempertahankan posisi pertama.
+        // `dict` per fieldname: a duplicate key keeps the first position.
         if !default_order.contains(&f) {
             default_order.push(f);
         }
@@ -1363,8 +1633,9 @@ async fn set_property_setter_for_field_order(
     frappe_make_ps(ctx, args).await
 }
 
-/// `reset_customization(doctype)`: Property Setter non-sistem (selain `naming_series` dan `options`) dan Custom Field
-/// non-sistem dihapus dengan `frappe.delete_doc` (izin `delete` user), lalu `frappe.clear_cache(doctype)`.
+/// `reset_customization(doctype)`: non-system Property Setters (except `naming_series` and `options`) and
+/// non-system Custom Fields are deleted with `frappe.delete_doc` (the user's `delete` permission), then
+/// `frappe.clear_cache(doctype)`.
 async fn reset_customization(ctx: &mut Ctx, dt: &str) -> FrappeResult<()> {
     let setters = karat_db::sql(
         &mut ctx.db,
@@ -1408,7 +1679,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn json_dumps_seperti_python() {
+    fn json_dumps_like_python() {
         let v = serde_json::json!(["title", "custom_x", null, "é"]);
         assert_eq!(
             py_json_dumps(&v),
@@ -1418,7 +1689,7 @@ mod tests {
     }
 
     #[test]
-    fn standar_atau_sistem() {
+    fn standard_or_system_rows() {
         let mut d = Document::new(FIELD_DOCTYPE);
         assert!(standard_or_system(row_get(&d)));
         d.set("is_custom_field", Value::Int(1));
@@ -1428,24 +1699,24 @@ mod tests {
     }
 
     #[test]
-    fn panjang_type_map() {
+    fn type_map_lengths() {
         assert_eq!(type_map_length("Data").unwrap(), 140);
         assert_eq!(type_map_length("Text").unwrap(), 0);
         assert!(type_map_length("Section Break").is_err());
     }
 
     #[test]
-    fn tabel_properti_sesuai_upstream() {
+    fn property_tables_match_upstream() {
         assert_eq!(DOCTYPE_PROPERTIES.len(), 38);
-        // `customize_form.py` 791-846: 54 kunci.
+        // `customize_form.py` 791-846: 54 keys.
         assert_eq!(DOCFIELD_PROPERTIES.len(), 54);
         assert_eq!(DOCFIELD_PROPERTIES[0].0, "idx");
     }
 
     #[test]
-    fn sidik_jari_upstream_dipin() {
+    fn upstream_fingerprint_is_pinned() {
         let m = crate::controller::core_manifest().expect("manifest");
-        let e = m.get(DOCTYPE).expect("Customize Form di manifest");
+        let e = m.get(DOCTYPE).expect("Customize Form in the manifest");
         for (k, v) in [
             ("whitelisted:fetch_to_customize", "fc56c78e84ffc6e0"),
             ("whitelisted:reset_layout", "df248ad4605ea670"),

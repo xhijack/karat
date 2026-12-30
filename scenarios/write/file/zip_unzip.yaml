@@ -1,23 +1,23 @@
-# Ekstrak dan bungkus ZIP (FR-API-7, U5 c, DEV-36, S10): `frappe/core/api/file.py`.
-# - `unzip_file` (9-13, `methods=["POST"]`) -> `File.unzip` (file.py 726-799): hanya `file_url` berakhiran `.zip`
-#   (ValidationError), `check_permission("read")`, anggota direktori, `__MACOSX/`, dan nama dasar berawalan titik
-#   dilewati; batas `get_max_extract_members`/`get_max_extract_size`; tiap anggota jadi File baru (`file_name` =
-#   nama dasar, `folder`/`is_private`/lampiran dari ZIP), lalu File ZIP dihapus. Arsip rusak: `zipfile.BadZipFile`
-#   500 dari `zipfile.ZipFile(zip_path)`.
-# - `zip_files` (134-139) -> `File.zip_files` (1101-1121): nama ganda dan folder dilewati, respons `download`
-#   `files.zip`. Byte ZIP (timestamp, deflate) berbeda dari `zipfile` (DEV-36), jadi yang dibandingkan status dan
-#   header saja; isi arsip Karat diuji unit `file::zip`.
-# Isi ZIP tetap (`content_hex`, dibuat `zipfile` Python dengan `date_time` 2026-01-01): anggota
+# Extract and pack ZIP (FR-API-7, U5 c, DEV-36, S10): `frappe/core/api/file.py`.
+# - `unzip_file` (9-13, `methods=["POST"]`) -> `File.unzip` (file.py 726-799): only a `file_url` ending in `.zip`
+#   (ValidationError), `check_permission("read")`, directory members, `__MACOSX/`, and base names that start with a dot
+#   are skipped; limits `get_max_extract_members`/`get_max_extract_size`; each member becomes a new File (`file_name` =
+#   base name, `folder`/`is_private`/attachment from the ZIP), then the ZIP File is deleted. Broken archive:
+#   `zipfile.BadZipFile` 500 from `zipfile.ZipFile(zip_path)`.
+# - `zip_files` (134-139) -> `File.zip_files` (1101-1121): duplicate names and folders are skipped, response `download`
+#   `files.zip`. The ZIP bytes (timestamp, deflate) differ from `zipfile` (DEV-36), so only the status and the
+#   headers are compared; the content of Karat's archive is unit tested in `file::zip`.
+# The ZIP content is fixed (`content_hex`, made by Python `zipfile` with `date_time` 2026-01-01): members
 # `e2e-s10-unzip-a.txt` (deflate), `sub/`, `sub/e2e-s10-unzip-b.txt` (stored), `__MACOSX/._e2e-s10-unzip-a.txt`,
-# `sub/.tersembunyi`. Self-check: sisi B mengekstrak isi yang sama sehingga dedup `save_file` memakai `file_url`
-# sisi A. Oracle hidup (M4-D4 b, d): folder `Home/e2e-${uniq}-z` milik skenario; semua File dihapus di akhir.
+# `sub/.tersembunyi`. Self-check: side B extracts the same content, so the `save_file` dedup uses the `file_url` of
+# side A. Live oracle (M4-D4 b, d): folder `Home/e2e-${uniq}-z` of the scenario; all Files are deleted at the end.
 name: write/file/zip_unzip
 as: Administrator
 milestone: M4
 vars:
   zipname: "e2e-${uniq}.zip"
 steps:
-  - name: folder tujuan
+  - name: target folder
     request:
       method: POST
       path: /api/method/frappe.core.api.file.create_new_folder
@@ -25,7 +25,7 @@ steps:
     expect_same: [status, body]
     capture: { fz: body.message.name }
 
-  - name: unggah ZIP ke folder
+  - name: upload a ZIP to the folder
     request:
       method: POST
       path: /api/method/upload_file
@@ -43,7 +43,7 @@ steps:
     fs_check:
       - { path: "public/files/${zdisk}" }
 
-  - name: unggah teks bukan ZIP
+  - name: upload text that is not a ZIP
     request:
       method: POST
       path: /api/method/upload_file
@@ -54,7 +54,7 @@ steps:
     expect_same: [status, body]
     capture: { t: body.message.name }
 
-  - name: unggah ZIP rusak
+  - name: upload a broken ZIP
     request:
       method: POST
       path: /api/method/upload_file
@@ -65,35 +65,35 @@ steps:
     expect_same: [status, body]
     capture: { r: body.message.name }
 
-  - name: unzip_file GET ditolak
+  - name: unzip_file GET rejected
     request:
       method: GET
       path: /api/method/frappe.core.api.file.unzip_file
       query: { name: "${z}" }
     expect_same: [status, body]
 
-  - name: unzip berkas bukan ZIP
+  - name: unzip a file that is not a ZIP
     request:
       method: POST
       path: /api/method/frappe.core.api.file.unzip_file
       form: { name: "${t}" }
     expect_same: [status, body]
 
-  - name: unzip ZIP rusak
+  - name: unzip a broken ZIP
     request:
       method: POST
       path: /api/method/frappe.core.api.file.unzip_file
       form: { name: "${r}" }
     expect_same: [status, body]
 
-  - name: unzip File tidak ada
+  - name: unzip File does not exist
     request:
       method: POST
       path: /api/method/frappe.core.api.file.unzip_file
       form: { name: "e2e-${uniq}-tidak-ada" }
     expect_same: [status, body]
 
-  - name: unzip ZIP menjadi dua File
+  - name: unzip the ZIP into two Files
     request:
       method: POST
       path: /api/method/frappe.core.api.file.unzip_file
@@ -107,43 +107,43 @@ steps:
       - { path: "public/files/e2e-s10-unzip-b.txt" }
       - { path: "public/files/${zdisk}", absent: true }
 
-  - name: ZIP sudah dihapus
+  - name: the ZIP is already deleted
     request: { method: GET, path: "/api/resource/File/${z}" }
     expect_same: [status, body]
 
-  - name: zip_files bungkus berkas
+  - name: zip_files packs the files
     request:
       method: GET
       path: /api/method/frappe.core.api.file.zip_files
       query: { files: '["${a}", "${b}", "${a}", "${fz}", "${t}"]' }
     expect_same: [status, headers.content-type, headers.content-disposition]
 
-  - name: zip_files File tidak ada
+  - name: zip_files File does not exist
     request:
       method: GET
       path: /api/method/frappe.core.api.file.zip_files
       query: { files: '["e2e-${uniq}-tidak-ada"]' }
     expect_same: [status, body]
 
-  - name: hapus hasil ekstrak
+  - name: delete the extracted file
     request: { method: DELETE, path: "/api/resource/File/${a}" }
     expect_same: [status, body]
 
-  - name: hapus hasil ekstrak kedua
+  - name: delete the second extracted file
     request: { method: DELETE, path: "/api/resource/File/${b}" }
     expect_same: [status, body]
     fs_check:
       - { path: "public/files/e2e-s10-unzip-a.txt", absent: true }
       - { path: "public/files/e2e-s10-unzip-b.txt", absent: true }
 
-  - name: hapus teks dan ZIP rusak
+  - name: delete the text and the broken ZIP
     request: { method: DELETE, path: "/api/resource/File/${t}" }
     expect_same: [status, body]
 
-  - name: hapus ZIP rusak
+  - name: delete the broken ZIP
     request: { method: DELETE, path: "/api/resource/File/${r}" }
     expect_same: [status, body]
 
-  - name: hapus folder
+  - name: delete the folder
     request: { method: DELETE, path: "/api/resource/File/${fz}" }
     expect_same: [status, body]

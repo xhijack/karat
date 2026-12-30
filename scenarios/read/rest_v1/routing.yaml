@@ -1,7 +1,7 @@
-# Routing werkzeug /api/resource (api/__init__.py:API_URL_MAP, routing/matcher.py:StateMachineMatcher): metode salah
-# pada rule tanpa slash akhir = 405 HTML + Allow (dibandingkan sebagai himpunan, DEV-18), pada rule ber-slash = 404
-# bare; execute_doc_method tanpa run_method (KeyError), run_method atribut tidak ada (404 HTML werkzeug),
-# method Document tidak di-whitelist (403), atribut teks (AttributeError); path tak dikenal.
+# werkzeug routing of /api/resource (api/__init__.py:API_URL_MAP, routing/matcher.py:StateMachineMatcher): a wrong
+# method on a rule without a trailing slash = 405 HTML + Allow (compared as a set, DEV-18), on a rule with a slash =
+# bare 404; execute_doc_method without run_method (KeyError), run_method with a missing attribute (werkzeug 404 HTML), a
+# Document method that is not whitelisted (403), a text attribute (AttributeError); unknown path.
 name: read/rest_v1/routing
 as: Administrator
 milestone: M2
@@ -16,60 +16,60 @@ steps:
     request: { method: DELETE, path: /api/resource/KT%20Simple }
     expect_same: [status, headers.allow, raw]
 
-  - name: PATCH dokumen 404 bare
+  - name: PATCH document 404 bare
     request: { method: PATCH, path: /api/resource/KT%20Simple/kt-m2-001 }
     expect_same: [status, raw]
 
-  - name: QUERY dokumen tanpa run_method
+  - name: QUERY document without run_method
     request:
       method: QUERY
       path: /api/resource/KT%20Simple/kt-m2-001
       json: {}
     expect_same: [status, body, raw]
 
-  - name: run_method tidak ada
+  - name: run_method does not exist
     request:
       method: GET
       path: /api/resource/KT%20Simple/kt-m2-001
       query: { run_method: nope }
     expect_same: [status, headers.content-type, raw]
 
-  - name: run_method field kosong
+  - name: run_method empty field
     request:
       method: GET
       path: /api/resource/KT%20Simple/kt-m2-001
       query: { run_method: notes }
     expect_same: [status, raw]
 
-  - name: run_method method Document tidak di-whitelist
+  - name: run_method Document method not whitelisted
     request:
       method: GET
       path: /api/resource/KT%20Simple/kt-m2-001
       query: { run_method: get_title }
     expect_same: [status, body, raw]
 
-  - name: run_method field teks
+  - name: run_method text field
     request:
       method: GET
       path: /api/resource/KT%20Simple/kt-m2-001
       query: { run_method: title }
     expect_same: [status, body, raw]
 
-  - name: run_method dokumen tidak ada
+  - name: run_method document does not exist
     request:
       method: GET
       path: /api/resource/KT%20Simple/nope-x
       query: { run_method: nope }
     expect_same: [status, body, raw]
 
-  - name: resource tanpa doctype
+  - name: resource without doctype
     request: { method: GET, path: /api/resource }
     expect_same: [status, raw]
 
-  - name: path api tak dikenal
+  - name: unknown api path
     request: { method: GET, path: /api/nope/x }
     expect_same: [status, raw]
 
-  - name: slash akhir dialihkan nginx
+  - name: trailing slash redirected by nginx
     request: { method: GET, path: /api/resource/KT%20Simple/, query: { limit: "1" } }
     expect_same: [status, headers.location]

@@ -1,24 +1,24 @@
-//! Nilai Python hasil zxcvbn dan encoder JSON-nya.
+//! Python values that zxcvbn returns, and their JSON encoders.
 //!
-//! [`Num`] menyimpan tipe angka Python yang terlihat dari luar: `int` (termasuk `10**n` di luar rentang 64-bit dari
-//! `scoring.py:bruteforce_guesses`), `float`, dan `decimal.Decimal`. [`PyValue`] adalah pohon dict/list hasil
-//! (urutan key dict Python). Dua encoder:
+//! [`Num`] keeps the Python number types visible from outside: `int` (including `10**n` outside the 64-bit range from
+//! `scoring.py:bruteforce_guesses`), `float`, and `decimal.Decimal`. [`PyValue`] is the resulting dict/list tree
+//! (Python dict key order). Two encoders:
 //!
-//! - [`PyValue::to_json`]: `serde_json::Value` untuk jalur `orjson.dumps` respons Karat (Decimal -> float seperti
-//!   `frappe/utils/response.py:json_handler`). Int di luar 64-bit menjadi float (lossy): orjson upstream gagal untuk
-//!   nilai itu dan `frappe/utils/data.py:orjson_dumps` jatuh ke `json.dumps`, lihat [`PyValue::has_big_int`].
-//! - [`PyValue::dumps`]: teks `json.dumps(obj, default=json_handler)` Python (`", "`/`": "`, `ensure_ascii`,
-//!   `float.__repr__`, int presisi penuh, `Infinity`/`NaN`).
+//! - [`PyValue::to_json`]: a `serde_json::Value` for the `orjson.dumps` path of Karat's responses (Decimal -> float as
+//!   in `frappe/utils/response.py:json_handler`). An int outside 64 bits becomes a float (lossy): upstream orjson fails
+//!   on such a value and `frappe/utils/data.py:orjson_dumps` falls back to `json.dumps`, see [`PyValue::has_big_int`].
+//! - [`PyValue::dumps`]: the text of Python's `json.dumps(obj, default=json_handler)` (`", "`/`": "`, `ensure_ascii`,
+//!   `float.__repr__`, full-precision int, `Infinity`/`NaN`).
 
 use crate::decimal::Dec;
 use serde_json::{Map, Number, Value as Json};
 
-/// Angka Python di hasil zxcvbn.
+/// Python number in a zxcvbn result.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Num {
-    /// `int` dalam rentang i64.
+    /// An `int` in the i64 range.
     Int(i64),
-    /// `int` `10**n` (n > 18), hanya dari `bruteforce_guesses`.
+    /// An `int` `10**n` (n > 18), only from `bruteforce_guesses`.
     Pow10(u32),
     /// `float`.
     Float(f64),
@@ -27,7 +27,7 @@ pub enum Num {
 }
 
 impl Num {
-    /// `Decimal(x)` (eksak).
+    /// `Decimal(x)` (exact).
     pub fn to_dec(&self) -> Dec {
         match self {
             Num::Int(v) => Dec::from_u64((*v).max(0) as u64),
@@ -37,7 +37,7 @@ impl Num {
         }
     }
 
-    /// `float(x)` (dibulatkan benar; `PyLong_AsDouble` dan `Decimal.__float__`).
+    /// `float(x)` (correctly rounded; `PyLong_AsDouble` and `Decimal.__float__`).
     pub fn to_f64(&self) -> f64 {
         match self {
             Num::Int(v) => *v as f64,
@@ -47,7 +47,7 @@ impl Num {
         }
     }
 
-    /// `max(self, min)` Python: `min` hanya dipilih bila lebih besar (sama -> operand pertama).
+    /// Python `max(self, min)`: `min` is only chosen when it is greater (equal -> the first operand).
     pub fn max_int(self, min: i64) -> Num {
         let less = match &self {
             Num::Int(v) => *v < min,
@@ -60,7 +60,7 @@ impl Num {
         if less { Num::Int(min) } else { self }
     }
 
-    /// Nilai JSON (`json_handler`: Decimal -> float).
+    /// JSON value (`json_handler`: Decimal -> float).
     pub fn to_py(&self) -> PyValue {
         match self {
             Num::Int(v) => PyValue::Int(*v),
@@ -71,18 +71,18 @@ impl Num {
     }
 }
 
-/// `math.log(x, 10)` CPython: `log(x) / log(10.0)` (libm), bukan `log10`.
+/// CPython `math.log(x, 10)`: `log(x) / log(10.0)` (libm), not `log10`.
 pub fn log10_py(x: f64) -> f64 {
     x.ln() / std::hint::black_box(10.0_f64).ln()
 }
 
-/// Pohon nilai Python (dict berurutan sisip).
+/// Tree of Python values (dicts in insertion order).
 #[derive(Clone, Debug, PartialEq)]
 pub enum PyValue {
     None,
     Bool(bool),
     Int(i64),
-    /// `int` di luar rentang 64-bit, digit desimal.
+    /// An `int` outside the 64-bit range, decimal digits.
     BigInt(String),
     Float(f64),
     Str(String),
@@ -91,7 +91,7 @@ pub enum PyValue {
 }
 
 impl PyValue {
-    /// Isi/ganti key dict (posisi key lama dipertahankan seperti dict Python).
+    /// Set/replace a dict key (an existing key keeps its position, as in a Python dict).
     pub fn dict_set(&mut self, key: &str, value: PyValue) {
         if let PyValue::Dict(items) = self {
             match items.iter_mut().find(|(k, _)| k == key) {
@@ -101,7 +101,7 @@ impl PyValue {
         }
     }
 
-    /// Hapus key dict (`dict.pop(key, None)`).
+    /// Remove a dict key (`dict.pop(key, None)`).
     pub fn dict_remove(&mut self, key: &str) -> Option<PyValue> {
         if let PyValue::Dict(items) = self {
             let pos = items.iter().position(|(k, _)| k == key)?;
@@ -110,7 +110,7 @@ impl PyValue {
         None
     }
 
-    /// Ambil nilai key dict.
+    /// Get the value of a dict key.
     pub fn dict_get(&self, key: &str) -> Option<&PyValue> {
         match self {
             PyValue::Dict(items) => items.iter().find(|(k, _)| k == key).map(|(_, v)| v),
@@ -118,10 +118,10 @@ impl PyValue {
         }
     }
 
-    /// Ada int di luar rentang `[-2^63, 2^64 - 1]`: `orjson.dumps` upstream (orjson 3.11.9) melempar `JSONEncodeError`
-    /// ("Integer exceeds 64-bit range") dan `utils/data.py:orjson_dumps` memakai `json.dumps` ([`PyValue::dumps`]).
-    /// `10 ** 19` (token bruteforce 19 karakter, `zxcvbn/scoring.py:bruteforce_guesses`) masih diterima orjson (G1D-2
-    /// review G1).
+    /// There is an int outside the range `[-2^63, 2^64 - 1]`: upstream `orjson.dumps` (orjson 3.11.9) raises
+    /// `JSONEncodeError` ("Integer exceeds 64-bit range") and `utils/data.py:orjson_dumps` uses `json.dumps`
+    /// ([`PyValue::dumps`]). orjson still accepts `10 ** 19` (a bruteforce token of 19 characters,
+    /// `zxcvbn/scoring.py:bruteforce_guesses`) (G1D-2 review G1).
     pub fn has_big_int(&self) -> bool {
         match self {
             PyValue::BigInt(s) => orjson_int(s).is_none(),
@@ -131,7 +131,7 @@ impl PyValue {
         }
     }
 
-    /// `serde_json::Value` (int besar menjadi float, NaN/inf menjadi null seperti orjson).
+    /// `serde_json::Value` (a big int becomes a float, NaN/inf become null as in orjson).
     pub fn to_json(&self) -> Json {
         match self {
             PyValue::None => Json::Null,
@@ -156,7 +156,7 @@ impl PyValue {
         }
     }
 
-    /// `json.dumps(obj)` Python dengan argumen bawaan.
+    /// Python `json.dumps(obj)` with default arguments.
     pub fn dumps(&self) -> String {
         let mut out = String::new();
         self.dumps_into(&mut out);
@@ -198,7 +198,7 @@ impl PyValue {
     }
 }
 
-/// Int teks desimal yang masih diterima `orjson.dumps` (`[-2^63, 2^64 - 1]`) sebagai angka JSON bulat.
+/// An int as decimal text that `orjson.dumps` still accepts (`[-2^63, 2^64 - 1]`), as a whole JSON number.
 fn orjson_int(s: &str) -> Option<Json> {
     if let Ok(v) = s.parse::<u64>() {
         return Some(Json::from(v));
@@ -245,8 +245,8 @@ fn json_float(f: f64) -> String {
     }
 }
 
-/// `float.__repr__` CPython (`float_repr_style == 'short'`, `Python/pystrtod.c:format_float_short` mode `r`): satu
-/// implementasi dengan `karat_core::json::py_float_repr` (digit terpendek dengan tie setengah-ke-genap seperti
+/// CPython `float.__repr__` (`float_repr_style == 'short'`, `Python/pystrtod.c:format_float_short` mode `r`): the same
+/// implementation as `karat_core::json::py_float_repr` (shortest digits with ties half-to-even as in
 /// `_Py_dg_dtoa` mode 0, G1D-3 review G1).
 pub fn py_float_repr(f: f64) -> String {
     karat_core::json::py_float_repr(f)
@@ -297,9 +297,10 @@ mod tests {
         assert_eq!(v.to_json()["b"], serde_json::json!(1e20));
     }
 
-    /// G1D-2: orjson 3.11.9 menerima int `[-2^63, 2^64 - 1]`; hanya di luar itu `orjson_dumps` jatuh ke `json.dumps`.
+    /// G1D-2: orjson 3.11.9 accepts ints in `[-2^63, 2^64 - 1]`; only outside that `orjson_dumps` falls back to
+    /// `json.dumps`.
     #[test]
-    fn batas_int_orjson() {
+    fn orjson_int_limits() {
         let big = |s: &str| PyValue::BigInt(s.to_owned());
         assert!(!big("10000000000000000000").has_big_int());
         assert!(!big("18446744073709551615").has_big_int());
@@ -318,7 +319,7 @@ mod tests {
     }
 
     #[test]
-    fn num_max_dan_log() {
+    fn num_max_and_log() {
         assert_eq!(Num::Float(50.0).max_int(50), Num::Float(50.0));
         assert_eq!(Num::Float(2.0).max_int(50), Num::Int(50));
         assert_eq!(

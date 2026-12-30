@@ -1,0 +1,20 @@
+# DEV-66 (S14, M6): Print Settings read from the DB, with a `settings` argument in the request.
+name: read/print/settings_argument
+as: Administrator
+milestone: M6
+isolation: reset
+headers:
+  Accept: application/json
+steps:
+  - name: cancelled document with the settings argument
+    request: { method: GET, path: /api/method/frappe.www.printview.get_html_and_style, query: { doc: KT Submittable, name: KTS-00007, settings: '{"allow_print_for_cancelled": 1}' } }
+    expect_same: [status, body]
+    deviation: DEV-66
+  - name: draft document with the settings argument
+    request: { method: GET, path: /api/method/frappe.www.printview.get_html_and_style, query: { doc: KT Submittable, name: KTS-00001, settings: '{"allow_print_for_draft": 0}' } }
+    expect_same: [status, body]
+    deviation: DEV-66
+  - name: header and footer with the settings argument
+    request: { method: GET, path: /api/method/frappe.www.printview.get_html_and_style, query: { doc: KT Submittable, name: KTS-00001, settings: '{"repeat_header_footer": 0, "add_draft_heading": 0}' } }
+    expect_same: [status, body]
+    deviation: DEV-66

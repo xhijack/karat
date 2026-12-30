@@ -1,13 +1,13 @@
-# Spesifikasi property test filter (M2-D15, docs/m2/plan.md S10): `karat-difftest --property N [--seed HEX]`.
-# Dibaca crates/karat-difftest/src/property.rs; bukan skenario (load_all melewati scenarios/property/).
+# Specification of the filter property test (M2-D15, docs/m2/plan.md S10): `karat-difftest --property N [--seed HEX]`.
+# Read by crates/karat-difftest/src/property.rs; not a scenario (load_all skips scenarios/property/).
 #
-# Tipe field dan kumpulan nilai dibaca dari DB oracle saat mulai (tabDocField + SELECT DISTINCT yang dibatasi
-# `restrict`), jadi file ini hanya memilih user, endpoint, DocType, field, dan bobot. Operator per keluarga tipe,
-# nilai tepi, bentuk filter, or_filters, paging: lihat docs/difftest.md bagian "Property test".
+# The field types and value sets are read from the oracle DB at start (tabDocField + SELECT DISTINCT limited by
+# `restrict`), so this file only chooses the users, endpoints, DocTypes, fields, and weights. Operators per type family,
+# edge values, filter shapes, or_filters, paging: see docs/difftest.md section "Property test".
 #
-# Data: fixture v2 (docs/difftest.md "Data fixture"). `restrict` selalu menjadi filter pertama supaya data
-# riset/e2e di oracle hidup tidak ikut. Language dan Country adalah data inti snapshot (tanpa pembatas).
-# Field yang ditolak untuk KT User sebagai filter (permlevel 2 `hidden_amount`) hanya ada di `fields`.
+# Data: fixture v2 (docs/difftest.md "Data fixture"). `restrict` is always the first filter so that research/e2e
+# data on the live oracle is not included. Language and Country are core data of the snapshot (no restriction).
+# Fields that KT User may not use as a filter (permlevel 2 `hidden_amount`) are only in `fields`.
 seed: "6b61726174"
 max_shrink_iters: 128
 milestone: M2

@@ -1,10 +1,11 @@
-# Link, Action, dan State lewat Customize Form (plan.md 3.2 S16): `set_property_setters_for_actions_and_links`
-# (baris standar: Property Setter ber-`row_name` per properti `doctype_link_properties`/`doctype_action_properties`/
-# `doctype_state_properties`; baris kustom: `custom = 1`, `d.save(ignore_permissions=True)`), `update_order_property_setter`
-# (`links_order`/`actions_order`/`states_order`, `json.dumps`), `clear_removed_items` (hapus baris kustom yang dibuang),
-# `validate_links_table_fieldnames` (`core/doctype/doctype/doctype.py`), dan meta yang memuat link/action kustom
-# (`model/meta.py: add_custom_links_and_actions`). Scheduled Job Type (1 link, 2 action standar) dan Permission Log
-# (3 state standar).
+# Links, Actions, and States through Customize Form (plan.md 3.2 S16): `set_property_setters_for_actions_and_links`
+# (standard rows: a Property Setter with `row_name` per property of
+# `doctype_link_properties`/`doctype_action_properties`/ `doctype_state_properties`; custom rows: `custom = 1`,
+# `d.save(ignore_permissions=True)`), `update_order_property_setter` (`links_order`/`actions_order`/`states_order`,
+# `json.dumps`), `clear_removed_items` (deletes the custom rows that were removed), `validate_links_table_fieldnames`
+# (`core/doctype/doctype/doctype.py`), and the meta that holds the custom links/actions
+# (`model/meta.py: add_custom_links_and_actions`). Scheduled Job Type (1 link, 2 standard actions) and Permission Log (3
+# standard states).
 name: write/customize/links_actions_states
 as: Administrator
 milestone: M5
@@ -12,7 +13,7 @@ isolation: reset
 ddl: true
 db_diff: auto
 steps:
-  - name: "Scheduled Job Type: link hidden, label action, action dan link kustom"
+  - name: "Scheduled Job Type: hidden link, action label, custom action and link"
     request:
       method: POST
       path: /api/method/run_doc_method
@@ -40,13 +41,13 @@ steps:
       - { table: tabDocType Link, where: "parent = 'Scheduled Job Type'" }
     capture: { ca: "body.docs[0].actions[0]" }
 
-  - name: getdoctype Scheduled Job Type memuat link dan action kustom
+  - name: getdoctype Scheduled Job Type holds the custom link and action
     request:
       method: GET
       path: "/api/method/frappe.desk.form.load.getdoctype?doctype=Scheduled%20Job%20Type"
     expect_same: [status, body]
 
-  - name: "Scheduled Job Type: link kustom dibuang, action kustom ke akhir"
+  - name: "Scheduled Job Type: custom link removed, custom action moved to the end"
     request:
       method: POST
       path: /api/method/run_doc_method
@@ -73,7 +74,7 @@ steps:
       - { table: tabDocType Action, where: "parent = 'Scheduled Job Type'" }
       - { table: tabDocType Link, where: "parent = 'Scheduled Job Type'" }
 
-  - name: "Permission Log: warna state standar dan state kustom"
+  - name: "Permission Log: standard state colour and custom state"
     request:
       method: POST
       path: /api/method/run_doc_method
@@ -103,13 +104,13 @@ steps:
       - { table: tabProperty Setter, where: "doc_type = 'Permission Log'" }
       - { table: tabDocType State, where: "parent = 'Permission Log'" }
 
-  - name: getdoctype Permission Log memuat state kustom
+  - name: getdoctype Permission Log holds the custom state
     request:
       method: GET
       path: "/api/method/frappe.desk.form.load.getdoctype?doctype=Permission%20Log"
     expect_same: [status, body]
 
-  - name: "Permission Log: payload pristine (state kustom dihapus)"
+  - name: "Permission Log: pristine payload (custom state deleted)"
     request:
       method: POST
       path: /api/method/run_doc_method

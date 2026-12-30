@@ -1,12 +1,13 @@
-//! Bridge pelanggan event per proses (FR-RT-3, M4-D10): padanan `realtime/index.js` 72-88
-//! (`subscriber.subscribe("events", ...)` lalu `io.of("/" + namespace).to(room).emit(event, message)`).
+//! Event subscriber bridge per process (FR-RT-3, M4-D10): the counterpart of `realtime/index.js` 72-88
+//! (`subscriber.subscribe("events", ...)` and then `io.of("/" + namespace).to(room).emit(event, message)`).
 //!
-//! Satu langganan `PSUBSCRIBE *|events` ke `redis_queue` config common (`node_utils.js:get_redis_subscriber` membaca
-//! `common_site_config.json`), lewat [`karat_db::cache::pubsub`]. Kanal `<db_name>|events` (bukan `events` global):
-//! semua instans Karat di server ini berbagi Redis 6320 dan menamai site-nya `karat.localhost` (realtime.md jebakan
-//! 19), jadi pesan hanya diteruskan ke namespace `/<namespace>` yang ada di proses ini dan yang site-nya memakai DB
-//! `<db_name>`. Pesan tanpa room (`if (message.room)` falsy) dikirim ke semua namespace site ber-DB sama (Node:
-//! semua namespace anak). Pesan berurutan (satu konsumen); pesan selama Redis putus hilang, sama dengan Node.
+//! One `PSUBSCRIBE *|events` subscription to the `redis_queue` of the common config
+//! (`node_utils.js:get_redis_subscriber` reads `common_site_config.json`), through [`karat_db::cache::pubsub`]. The
+//! channel is `<db_name>|events` (not the global `events`): all Karat instances on this server share Redis 6320 and
+//! name their site `karat.localhost` (realtime.md pitfall 19), so a message is only passed on to a namespace
+//! `/<namespace>` that exists in this process and whose site uses the DB `<db_name>`. A message without a room
+//! (`if (message.room)` falsy) goes to all namespaces of sites with the same DB (Node: all child namespaces). Messages
+//! stay in order (one consumer); messages while Redis is disconnected are lost, the same as Node.
 
 use crate::publish::EVENTS_SUFFIX;
 use karat_db::cache::pubsub::{PatternSubscriber, PubMessage, psubscribe};
@@ -14,22 +15,22 @@ use karat_http::AppState;
 use serde_json::Value as Json;
 use socketioxide::SocketIo;
 
-/// Pola langganan.
+/// Subscription pattern.
 pub const EVENTS_PATTERN: &str = "*|events";
 
-/// Pesan kanal event yang sudah dibaca.
+/// An event channel message that has been read.
 #[derive(Debug, Clone, PartialEq)]
 pub struct EventMsg {
     pub db: String,
     pub event: String,
     pub message: Json,
-    /// None: `room` falsy (tidak ada, `null`, atau kosong).
+    /// None: `room` is falsy (absent, `null`, or empty).
     pub room: Option<String>,
     pub namespace: String,
 }
 
-/// `JSON.parse(message)` pesan kanal `<db>|events`. None bila kanal atau isi tidak dikenali (Node melempar dan
-/// pesan hilang).
+/// `JSON.parse(message)` of a message on the channel `<db>|events`. None when the channel or contents are not
+/// recognised (Node throws and the message is lost).
 pub fn parse_event(channel: &str, payload: &[u8]) -> Option<EventMsg> {
     let db = channel.strip_suffix(EVENTS_SUFFIX)?;
     let Json::Object(mut m) = serde_json::from_slice::<Json>(payload).ok()? else {
@@ -56,7 +57,7 @@ pub fn parse_event(channel: &str, payload: &[u8]) -> Option<EventMsg> {
     })
 }
 
-/// Task bridge; berhenti saat di-drop.
+/// Bridge task; stops on drop.
 #[derive(Debug)]
 pub struct EventBridge {
     sub: PatternSubscriber,
@@ -64,7 +65,7 @@ pub struct EventBridge {
 }
 
 impl EventBridge {
-    /// Berapa kali langganan tersambung (uji menunggu sebelum menerbitkan).
+    /// How many times the subscription has connected (tests wait for it before publishing).
     pub fn connects(&self) -> u64 {
         self.sub.connects()
     }
@@ -76,7 +77,7 @@ impl Drop for EventBridge {
     }
 }
 
-/// `redis_queue` config common (default upstream bila tidak ada).
+/// `redis_queue` of the common config (the upstream default when absent).
 fn common_redis_queue(state: &AppState) -> String {
     state
         .sites
@@ -86,7 +87,7 @@ fn common_redis_queue(state: &AppState) -> String {
         .unwrap_or_else(|| "redis://127.0.0.1:11311".to_owned())
 }
 
-/// Mulai bridge untuk `io` (wajib di dalam runtime tokio).
+/// Start the bridge for `io` (must be inside the tokio runtime).
 pub fn start(io: SocketIo, state: AppState) -> EventBridge {
     let url = common_redis_queue(&state);
     let tag = format!("events-{}", std::process::id());
@@ -99,7 +100,8 @@ pub fn start(io: SocketIo, state: AppState) -> EventBridge {
     EventBridge { sub, task }
 }
 
-/// Namespace `/<site>` milik DB `db`: site ada di registri proses ini dan `db_name`-nya sama.
+/// Namespaces `/<site>` that belong to the DB `db`: the site is in the registry of this process and has the same
+/// `db_name`.
 async fn site_uses_db(state: &AppState, site: &str, db: &str) -> bool {
     if !karat_http::site::is_valid_site_name(site) || !state.sites.exists(site) {
         return false;
@@ -112,7 +114,7 @@ async fn site_uses_db(state: &AppState, site: &str, db: &str) -> bool {
 
 async fn dispatch(io: &SocketIo, state: &AppState, msg: PubMessage) {
     let Some(ev) = parse_event(&msg.channel, &msg.payload) else {
-        tracing::debug!(channel = %msg.channel, "pesan event realtime tidak dikenali; dibuang");
+        tracing::debug!(channel = %msg.channel, "unrecognized realtime event message; dropped");
         return;
     };
     match &ev.room {
@@ -123,7 +125,7 @@ async fn dispatch(io: &SocketIo, state: &AppState, msg: PubMessage) {
                 return;
             }
             if let Err(e) = op.to(room.clone()).emit(&ev.event, &ev.message).await {
-                tracing::debug!(error = %e, event = %ev.event, %room, "emit realtime gagal");
+                tracing::debug!(error = %e, event = %ev.event, %room, "realtime emit failed");
             }
         }
         None => {
@@ -136,7 +138,7 @@ async fn dispatch(io: &SocketIo, state: &AppState, msg: PubMessage) {
                     continue;
                 }
                 if let Err(e) = op.emit(&ev.event, &ev.message).await {
-                    tracing::debug!(error = %e, event = %ev.event, ns = %path, "emit realtime gagal");
+                    tracing::debug!(error = %e, event = %ev.event, ns = %path, "realtime emit failed");
                 }
             }
         }
@@ -149,7 +151,7 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn baca_pesan_kanal_event() {
+    fn read_event_channel_message() {
         let ev = parse_event(
             "karat_x|events",
             br#"{"event":"list_update","message":{"doctype":"D"},"namespace":"karat.localhost","room":"doctype:D"}"#,

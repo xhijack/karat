@@ -1,14 +1,15 @@
-//! Tipe parameter bilangan bulat yang diikat Karat terhadap MariaDB nyata (temuan review L1c-42): mysqlclient merender
-//! `int` Python sebagai literal teks, dan MariaDB memberi literal sampai 9 karakter (termasuk tanda minus) handler
-//! `int`, selebihnya `bigint` (`Item_int::type_handler`). Nama tipe itu muncul di pesan error MariaDB (4078 `Cannot
-//! cast 'int' as 'uuid'`, `Illegal parameter data types uuid and int`), jadi parameter biner harus bertipe sama.
+//! The type of integer parameters that Karat binds, against a real MariaDB (review finding L1c-42): mysqlclient renders
+//! a Python `int` as a text literal, and MariaDB gives a literal of up to 9 characters (including the minus sign) the
+//! `int` handler, anything longer `bigint` (`Item_int::type_handler`). That type name appears in MariaDB error messages
+//! (4078 `Cannot cast 'int' as 'uuid'`, `Illegal parameter data types uuid and int`), so the binary parameter must have
+//! the same type.
 //!
 //! ```text
 //! KARAT_TEST_SITES=$PWD/var/sites-<db> cargo test -p karat-db --test bind_int_db
 //! ```
 //!
-//! Tulisan selalu gagal (tidak ada baris yang tersimpan) dan transaksi di-rollback. Tanpa `KARAT_TEST_SITES` uji
-//! dilewati.
+//! The writes always fail (no row is stored) and the transaction is rolled back. Without `KARAT_TEST_SITES` the tests
+//! are skipped.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -24,10 +25,10 @@ async fn tx() -> Option<Tx> {
     Some(Tx::new(site.pool.clone()))
 }
 
-/// Nilai literal oracle (MariaDB 11.8, `INSERT INTO tabKT UUID (name) VALUES (<literal>)`, diamati 11 Des 2026):
+/// Oracle literal values (MariaDB 11.8, `INSERT INTO tabKT UUID (name) VALUES (<literal>)`, observed 11 Dec 2026):
 /// 5, -5, 999999999, -99999999 -> `int`; 1000000000, -999999999, 2147483647 -> `bigint`.
 #[tokio::test]
-async fn tipe_parameter_int_seperti_literal_mysqlclient() {
+async fn int_parameter_type_like_mysqlclient_literal() {
     let Some(mut tx) = tx().await else {
         return;
     };

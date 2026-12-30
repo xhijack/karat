@@ -1,7 +1,7 @@
-# frappe.client.get_count (frappe/client.py:get_count -> desk/reportview.py:get_count membaca seluruh form_dict):
-# filters lewat utils/__init__.py:get_safe_filters (angka tetap teks), filters bukan JSON (json.loads reportview),
-# cache=1 (TypeError DatabaseQuery.execute, bug upstream), limit (Cache-Control), debug tanpa _debug_messages,
-# Single (ProgrammingError).
+# frappe.client.get_count (frappe/client.py:get_count -> desk/reportview.py:get_count reads the whole form_dict):
+# filters through utils/__init__.py:get_safe_filters (numbers stay text), filters that are not JSON (json.loads in
+# reportview), cache=1 (TypeError DatabaseQuery.execute, upstream bug), limit (Cache-Control), debug without
+# _debug_messages, Single (ProgrammingError).
 name: read/client/get_count
 as: Administrator
 milestone: M2
@@ -22,14 +22,14 @@ steps:
       query: { doctype: KT Parent, filters: '[["simple","is","not set"]]' }
     expect_same: [status, raw]
 
-  - name: filter angka tetap teks
+  - name: number filter stays text
     request:
       method: GET
       path: /api/method/frappe.client.get_count
       query: { doctype: KT Parent, filters: '12' }
     expect_same: [status, body, raw]
 
-  - name: filter bukan JSON
+  - name: filter is not JSON
     request:
       method: GET
       path: /api/method/frappe.client.get_count
@@ -44,14 +44,14 @@ steps:
       query: { doctype: KT Simple, cache: "1" }
     expect_same: [status, body, raw]
 
-  - name: limit tercapai
+  - name: limit reached
     request:
       method: GET
       path: /api/method/frappe.client.get_count
       query: { doctype: KT Simple, filters: '[["name","like","kt-m2-%"]]', limit: "4" }
     expect_same: [status, headers.cache-control, raw]
 
-  - name: debug tanpa pesan debug
+  - name: debug without debug messages
     request:
       method: GET
       path: /api/method/frappe.client.get_count
@@ -65,7 +65,7 @@ steps:
       query: { doctype: KT Single }
     expect_same: [status, body, raw]
 
-  - name: debug teks ditolak pydantic
+  - name: debug text rejected by pydantic
     request:
       method: GET
       path: /api/method/frappe.client.get_count

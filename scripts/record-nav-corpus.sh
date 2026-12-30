@@ -1,19 +1,20 @@
 #!/usr/bin/env bash
-# Rekam korpus navigasi Desk oracle (rencana M4 S5a N0, docs/m4/boot.md bagian 8) ke crates/karat-desk/tests/data/:
+# Record the oracle's Desk navigation corpus (plan M4 S5a N0, docs/m4/boot.md section 8) to
+# crates/karat-desk/tests/data/:
 #
-#   perm_deskviews_<user>.json  key DeskViews boot (`page_info`, `allowed_reports`, `workspaces`, `dashboards`) dari
-#                               HTML `GET /desk` (boot.py:get_bootinfo -> DeskViews().build_entities())
-#   desktop_page_<user>.json    `frappe.desk.desktop.get_desktop_page` per workspace di tabWorkspace (termasuk yang
-#                               tidak terlihat user): {workspace: {"status": kode HTTP, "body": respons JSON}}
+#   perm_deskviews_<user>.json  the DeskViews keys of boot (`page_info`, `allowed_reports`, `workspaces`, `dashboards`)
+#                               from the HTML of `GET /desk` (boot.py:get_bootinfo -> DeskViews().build_entities())
+#   desktop_page_<user>.json    `frappe.desk.desktop.get_desktop_page` per workspace in tabWorkspace (including those
+#                               the user cannot see): {workspace: {"status": HTTP code, "body": JSON response}}
 #
-# untuk Administrator (login sandi), user_limited, dan user_perm (token API). Semua lewat API, tanpa browser:
-# `get_desktop_page` hanya membaca (`@frappe.read_only`), sedangkan membuka workspace ber-chart di browser menulis
-# Dashboard Settings dan `last_synced_on` (M4-D4 b). Dibaca uji DB crates/karat-desk/tests/nav_db.rs.
+# for Administrator (password login), user_limited, and user_perm (API tokens). Everything goes through the API, without
+# a browser: `get_desktop_page` only reads (`@frappe.read_only`), while opening a workspace with charts in a browser
+# writes Dashboard Settings and `last_synced_on` (M4-D4 b). Read by the DB test crates/karat-desk/tests/nav_db.rs.
 #
-#   scripts/record-nav-corpus.sh                  oracle di http://127.0.0.1:8020 (Host oracle.localhost)
-#   ORACLE_DB=_xxx scripts/record-nav-corpus.sh   DB site oracle lain
+#   scripts/record-nav-corpus.sh                  oracle at http://127.0.0.1:8020 (Host oracle.localhost)
+#   ORACLE_DB=_xxx scripts/record-nav-corpus.sh   DB of another oracle site
 #
-# Memegang kunci bersama oracle (scripts/harness.sh:oracle_lock_shared, M4-D21 a) selama merekam.
+# Holds the oracle shared lock (scripts/harness.sh:oracle_lock_shared, M4-D21 a) while recording.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -30,7 +31,7 @@ oracle_lock_shared
 work="$(mktemp -d)"
 jar="$work/jar"
 cleanup() {
-  # Logout butuh token CSRF setelah /desk (auth.py:validate_csrf_token); sesi tidak ditinggal di oracle.
+  # Logout needs the CSRF token after /desk (auth.py:validate_csrf_token); no session is left behind on the oracle.
   if [ -f "$work/desk-administrator.html" ]; then
     token="$(grep -o 'frappe.csrf_token = "[0-9a-f]*"' "$work/desk-administrator.html" | cut -d'"' -f2 || true)"
     curl -s -o /dev/null -b "$jar" -H "Host: $HOST" -H "X-Frappe-CSRF-Token: $token" \
@@ -48,7 +49,7 @@ for _ in 1 2 3 4 5; do
   if [ "$code" = 200 ]; then ok=1; break; fi
   sleep 2
 done
-[ "$ok" = 1 ] || { echo "gagal login Administrator ke oracle" >&2; exit 1; }
+[ "$ok" = 1 ] || { echo "Administrator login on the oracle failed" >&2; exit 1; }
 
 "${compose[@]}" exec -T db mariadb -uroot -pkarat-oracle -N -B -r "$DB" \
   -e "SELECT name, IFNULL(title, ''), public FROM tabWorkspace ORDER BY name" >"$work/workspaces.tsv"
@@ -92,12 +93,12 @@ pages = {}
 for line in open(pages_path, encoding="utf-8"):
     row = json.loads(line)
     body = row["body"]
-    # Hanya bagian yang dibandingkan: hasil (`message`) dan jenis galat; traceback dan id pesan bervariasi.
+    # Only the parts that are compared: the result (`message`) and the error type; the traceback and message ids vary.
     keep = {k: body[k] for k in ("message", "exc_type") if k in body}
     pages[row["name"]] = {"status": row["status"], "body": keep}
 with open(f"{out}/desktop_page_{user}.json", "w", encoding="utf-8") as f:
     json.dump({"user": boot["user"]["name"], "pages": pages}, f, ensure_ascii=False, indent=1)
     f.write("\n")
-print(f"{user}: {len(keys)} key DeskViews, {len(pages)} workspace")
+print(f"{user}: {len(keys)} DeskViews keys, {len(pages)} workspaces")
 PY
 done

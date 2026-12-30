@@ -1,37 +1,37 @@
-# Temuan review M2 RULE2-1/QRY2-6: nilai `between` non-ASCII pada creation/modified (Guest, KT Public). Upstream
-# utils/data.py:convert_type_for_between_filters -> getdate (`date.fromisoformat` gagal, `dateutil.parser.parse` gagal ->
-# frappe.throw "<strong>…</strong> is not a valid date string." 417) atau get_datetime (`datetime.fromisoformat` gagal,
-# ParserError dateutil tidak ditangkap -> 500). Karat sebelum perbaikan panik di dates.rs (pemotongan per byte) dan
-# menjawab halaman 500 HTML; sesudahnya teks non-ISO dijawab D-4 (S-QUERY-05, dateutil belum di-port), jadi skenario ini
-# bermilestone M5. M5 S23 (U3, K-M5-39) mem-port `dateutil.parser.parse` (`karat_core::dateutil`) dan menghapus baris
-# S-QUERY-05; lulus OE vs Karat 19 Des 2026.
+# M2 review finding RULE2-1/QRY2-6: non-ASCII `between` values on creation/modified (Guest, KT Public). Upstream
+# utils/data.py:convert_type_for_between_filters -> getdate (`date.fromisoformat` fails, `dateutil.parser.parse` fails
+# -> frappe.throw "<strong>…</strong> is not a valid date string." 417) or get_datetime (`datetime.fromisoformat` fails,
+# the dateutil ParserError is not caught -> 500). Before the fix Karat panicked in dates.rs (slicing by byte) and
+# answered with a 500 HTML page; after it non-ISO text was answered with D-4 (S-QUERY-05, dateutil not ported yet), so
+# this scenario has milestone M5. M5 S23 (U3, K-M5-39) ported `dateutil.parser.parse` (`karat_core::dateutil`) and
+# removed the S-QUERY-05 row; passed OE vs Karat 19 Dec 2026.
 name: read/filter_shape/between_non_ascii
 milestone: M5
 headers:
   Accept: application/json
 steps:
-  - name: v1 creation between minggu ISO dengan é (getdate 417)
+  - name: v1 creation between ISO week with é (getdate 417)
     request:
       method: GET
       path: /api/resource/KT%20Public
       query: { filters: '[["creation","between",["2026W1é","2026-12-31"]]]' }
     expect_same: [status, error_shape, body]
 
-  - name: v2 creation between minggu ISO dengan € (getdate 417)
+  - name: v2 creation between ISO week with € (getdate 417)
     request:
       method: GET
       path: /api/v2/document/KT%20Public
       query: { filters: '[["creation","between",["2026W€","2026-12-31"]]]', fields: '["name"]' }
     expect_same: [status, error_shape, body]
 
-  - name: v1 modified between tanggal-jam dengan é di jam (get_datetime ParserError 500)
+  - name: v1 modified between datetime with é in the time (get_datetime ParserError 500)
     request:
       method: GET
       path: /api/resource/KT%20Public
       query: { filters: '[["modified","between",["2026W1é 10:00","2026-12-31"]]]' }
     expect_same: [status, error_shape, body]
 
-  - name: v2 modified between jam non-ASCII (get_datetime ParserError 500)
+  - name: v2 modified between non-ASCII time (get_datetime ParserError 500)
     request:
       method: GET
       path: /api/v2/document/KT%20Public

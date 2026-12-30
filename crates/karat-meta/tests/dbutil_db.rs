@@ -1,16 +1,16 @@
-//! Utilitas `frappe.db` Karat (`karat_db::query::dbutil`, FR-DB-6, FR-DB-7, tahap M2 S7) dibandingkan dengan
-//! keluaran oracle atas snapshot yang sama (`tests/data/dbutil.oracle.json`, pembangkit
-//! `tests/data/gen_dbutil_oracle.py`), plus jalur tulis (`set_value`, `set_single_value`, `delete`, savepoint)
-//! di transaksi uji yang di-rollback.
+//! Karat's `frappe.db` utilities (`karat_db::query::dbutil`, FR-DB-6, FR-DB-7, stage M2 S7) compared with the
+//! oracle output on the same snapshot (`tests/data/dbutil.oracle.json`, generator
+//! `tests/data/gen_dbutil_oracle.py`), plus the write paths (`set_value`, `set_single_value`, `delete`, savepoint)
+//! in a test transaction that is rolled back.
 //!
-//! Butuh DB pribadi berisi snapshot (bukan `karat_dev`):
+//! Needs a private DB with the snapshot (not `karat_dev`):
 //!
 //! ```text
 //! KARAT_DB=karat_m2s07 KARAT_SITES_DIR=var/sites-karat_m2s07 scripts/karat-env.sh
 //! KARAT_TEST_SITES=$PWD/var/sites-karat_m2s07 cargo test -p karat-meta --test dbutil_db
 //! ```
 //!
-//! Tanpa `KARAT_TEST_SITES` uji dilewati.
+//! Without `KARAT_TEST_SITES` the tests are skipped.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -43,7 +43,7 @@ async fn ctx() -> Option<Ctx> {
     Some(ctx)
 }
 
-/// Tag tipe Python seperti `gen_dbutil_oracle.py:tag`.
+/// Python type tag as in `gen_dbutil_oracle.py:tag`.
 fn tag(v: &Value) -> Json {
     match v {
         Value::Null => Json::Null,
@@ -105,7 +105,7 @@ fn values_opts(a: &Json) -> ValuesOpts<'_> {
     }
 }
 
-/// Satu kasus fixture lewat `dbutil` Karat: hasil bertag atau error `{exc, msg}`.
+/// One fixture case through Karat's `dbutil`: a tagged result or the error `{exc, msg}`.
 async fn run_case(ctx: &mut Ctx, case: &Json) -> Json {
     let db_name = ctx.site.config.db_name().unwrap_or("").to_owned();
     let a = &case["args"];
@@ -175,7 +175,7 @@ async fn run_case(ctx: &mut Ctx, case: &Json) -> Json {
         "a_row_exists" => dbutil::a_row_exists(&mut env, doctype)
             .await
             .map(|b| json!({ "bool": b })),
-        other => panic!("fungsi tidak dikenal {other}"),
+        other => panic!("unknown function {other}"),
     };
     match res {
         Ok(v) => json!({ "res": v }),
@@ -187,9 +187,9 @@ async fn run_case(ctx: &mut Ctx, case: &Json) -> Json {
 }
 
 #[tokio::test]
-async fn dbutil_sama_dengan_oracle() {
+async fn dbutil_matches_oracle() {
     let Some(mut ctx) = ctx().await else {
-        eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+        eprintln!("KARAT_TEST_SITES is not set, skipped");
         return;
     };
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/data/dbutil.oracle.json");
@@ -200,7 +200,7 @@ async fn dbutil_sama_dengan_oracle() {
         let want = match (case.get("res"), case.get("err")) {
             (Some(r), _) => json!({ "res": r }),
             (_, Some(e)) => json!({ "err": e }),
-            _ => panic!("kasus tanpa hasil: {case}"),
+            _ => panic!("case without a result: {case}"),
         };
         if got != want {
             failures.push(format!(
@@ -212,26 +212,26 @@ async fn dbutil_sama_dengan_oracle() {
     ctx.db.rollback_and_chain().await.unwrap();
     assert!(
         failures.is_empty(),
-        "{} dari {} kasus beda:\n{}",
+        "{} of {} cases differ:\n{}",
         failures.len(),
         cases.len(),
         failures.join("\n")
     );
 }
 
-/// Jalur tulis di transaksi uji yang di-rollback: `set_single_value`, `set_value`, `delete`, savepoint, dan
+/// Write paths in a test transaction that is rolled back: `set_single_value`, `set_value`, `delete`, savepoint, and
 /// `value_cache`.
 #[tokio::test]
-async fn tulis_dan_savepoint_dirollback() {
+async fn write_and_savepoint_rolled_back() {
     let Some(mut ctx) = ctx().await else {
-        eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+        eprintln!("KARAT_TEST_SITES is not set, skipped");
         return;
     };
     let site = ctx.site.clone();
     let mut log = Vec::new();
     {
         let mut env = CtxEnv::new(&mut ctx);
-        // get_single_value ber-cache: nilai lama tetap sampai cache dibersihkan.
+        // Cached get_single_value: the old value stays until the cache is cleared.
         let before =
             dbutil::get_single_value(&mut env, "KT Single", "company_name", true, &mut log)
                 .await
@@ -263,7 +263,7 @@ async fn tulis_dan_savepoint_dirollback() {
             Some(&Value::from("2026-12-08 01:02:03.000004"))
         );
         assert_eq!(raw.get("modified_by"), Some(&Value::from("Administrator")));
-        // `value_cache` masih memegang nilai lama (upstream sama: set_single_value tidak menyentuhnya).
+        // `value_cache` still holds the old value (the same upstream: set_single_value does not touch it).
         let cached =
             dbutil::get_single_value(&mut env, "KT Single", "company_name", true, &mut log)
                 .await
@@ -275,7 +275,7 @@ async fn tulis_dan_savepoint_dirollback() {
                 .unwrap();
         assert_eq!(fresh, Value::from("PT Ubah"));
 
-        // set_value biasa + savepoint.
+        // Ordinary set_value + savepoint.
         env_tx(&mut env).savepoint("sp_s7").await.unwrap();
         dbutil::set_value(
             &mut env,
@@ -316,7 +316,7 @@ async fn tulis_dan_savepoint_dirollback() {
         .unwrap();
         assert_eq!(t, Some(OneValue::Scalar(Value::from("Alpha"))));
 
-        // Kolom SET tidak dikenal: tiruan 1054 'SET'; filter kolom tidak dikenal: 'WHERE'.
+        // Unknown SET column: imitated 1054 'SET'; filter on an unknown column: 'WHERE'.
         let e = dbutil::set_value(
             &mut env,
             &site,
@@ -359,7 +359,7 @@ async fn tulis_dan_savepoint_dirollback() {
         .await
         .unwrap();
         assert_eq!(c, Value::Int(31));
-        // Single lewat set_value (dn None): ke set_single_value; bukan Single: tanpa efek.
+        // Single through set_value (dn None): goes to set_single_value; not a Single: no effect.
         dbutil::set_value(
             &mut env,
             &site,

@@ -1,8 +1,8 @@
-# DIHASILKAN: karat-difftest gen; jangan diedit (sumber: crates/karat-difftest/matrix/read-meta.yaml)
+# GENERATED: karat-difftest gen; do not edit (source: crates/karat-difftest/matrix/read-meta.yaml)
 name: read/meta/getdoctype_all_2
 as: Administrator
 milestone: M2
-description: "Semua DocType snapshot (383 DocType), bagian 2/4 (96 DocType, `Email Group Member`..`KT Validate`): frappe.desk.form.load.getdoctype (desk/form/load.py:getdoctype → get_meta_bundle, FormMeta.as_dict)."
+description: "All DocTypes of the snapshot (383 DocTypes), part 2/4 (96 DocTypes, `Email Group Member`..`KT Validate`): frappe.desk.form.load.getdoctype (desk/form/load.py:getdoctype → get_meta_bundle, FormMeta.as_dict)."
 headers: {Accept: application/json, X-Frappe-CMD: "", X-Requested-With: XMLHttpRequest}
 steps:
   - name: Email Group Member

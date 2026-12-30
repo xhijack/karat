@@ -1,12 +1,12 @@
-# Oracle Karat: Frappe asli pada tag di UPSTREAM.md, site oracle.localhost.
-# Buka lewat http://oracle.localhost:8020 (bukan 127.0.0.1): nginx menulis ulang Origin
-# socket.io ke nama site, dan realtime/middlewares/authenticate.js menolak bila Host beda.
-# webserver_host/port membuat server socket.io memanggil backend langsung (realtime/utils.js).
-# Jangan dijalankan bersama Karat pada database/Redis yang sama (SPEC: Larangan berbagi state).
+# The Karat oracle: the real Frappe at the tag in UPSTREAM.md, site oracle.localhost.
+# Open it through http://oracle.localhost:8020 (not 127.0.0.1): nginx rewrites the Origin
+# of socket.io to the site name, and realtime/middlewares/authenticate.js rejects if Host differs.
+# webserver_host/port make the socket.io server call the backend directly (realtime/utils.js).
+# Do not run it together with Karat on the same database/Redis (SPEC: Larangan berbagi state).
 name: karat-oracle
 
 x-frappe: &frappe
-  image: ${ORACLE_IMAGE:?jalankan lewat oracle/up.sh}
+  image: ${ORACLE_IMAGE:?run it through oracle/up.sh}
   pull_policy: never
   volumes:
     - sites:/home/frappe/frappe-bench/sites

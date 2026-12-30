@@ -1,14 +1,15 @@
-//! Halaman web (FR-DESK-1, docs/m1/www.md, docs/m4/www.md): `/login`, `/desk`, `/desk/*`, `/website_script.js`,
-//! redirect `website_redirects`, dan sejak M4 halaman `404`, `error`, `message`, `logout`, `me` (`/profile`) beserta
-//! `NotFoundPage`, `NotPermittedPage`, dan `ErrorPage` ([`template_page`]). Port `frappe/website/serve.py:
+//! Web pages (FR-DESK-1, docs/m1/www.md, docs/m4/www.md): `/login`, `/desk`, `/desk/*`, `/website_script.js`,
+//! the `website_redirects` redirects, and since M4 the pages `404`, `error`, `message`, `logout`, `me` (`/profile`)
+//! with `NotFoundPage`, `NotPermittedPage`, and `ErrorPage` ([`template_page`]). Since M6 `/printview` and
+//! `/<DocType>/<name>` are served by [`crate::print::page`]. A port of `frappe/website/serve.py:
 //! get_response`/`handle_exception`, `website/path_resolver.py:PathResolver.resolve`/`resolve_path`/
-//! `resolve_from_map`, dan `www/{login,desk,website_script}.py`.
+//! `resolve_from_map`, and `www/{login,desk,website_script}.py`.
 //!
-//! Template upstream dirender minijinja dari source app (D-3, D-10 SPEC, [`env`]). Path yang bisa dirender
-//! renderer website lain (Studio App, `StaticPage`, `WebFormPage`, `DocumentPage`, `TemplatePage` di luar daftar
-//! M4-D7, `PrintPage`, `ListPage`) dijawab D-4 (S-WWW-12, non-goal modul website `SPEC.md:74`); path yang tidak
-//! bisa dirender renderer mana pun dijawab `NotFoundPage`. Aset `/assets/**` dan perilaku nginx lain ada di
-//! `karat_http::nginx`.
+//! Upstream templates are rendered by minijinja from the app source (D-3, D-10 SPEC, [`env`]). Paths that
+//! another website renderer can render (Studio App, `StaticPage`, `WebFormPage`, `DocumentPage`, `TemplatePage`
+//! outside the M4-D7 list, `ListPage`) are answered with D-4 (S-WWW-12, website module non-goal `SPEC.md:74`);
+//! paths that no renderer can render are answered with `NotFoundPage`. The assets `/assets/**` and other nginx
+//! behavior are in `karat_http::nginx`.
 
 pub mod assets;
 pub mod desk;
@@ -18,6 +19,7 @@ pub mod page;
 pub mod redirect;
 pub mod settings;
 pub mod template_page;
+pub mod theme;
 pub mod update_password;
 pub mod urlparse;
 pub mod website_script;
@@ -35,9 +37,9 @@ use minijinja::value::{Kwargs, Serde, Value};
 use serde_json::{Map, Value as Json};
 use template_page::{ErrorInit, Ported, TemplateFile};
 
-/// Daftarkan renderer website untuk semua path GET/HEAD/POST di luar `/api` (cabang
-/// `website.serve.get_response` di `app.py:application`), juga `as_page` dan `ErrorPage` `app.py:handle_exception`
-/// lewat [`PageRequest`].
+/// Registers the website renderer for all GET/HEAD/POST paths outside `/api` (the
+/// `website.serve.get_response` branch of `app.py:application`), and also `as_page` and the `ErrorPage` of
+/// `app.py:handle_exception` through [`PageRequest`].
 pub fn register(reg: &mut Registry) {
     reg.web(WebMatch::Any, serve);
 }
@@ -81,10 +83,10 @@ pub fn strip_path(path: &str) -> &str {
     path.trim_matches(|c| c == '/' || c == ' ')
 }
 
-/// Renderer pilihan `PathResolver.resolve`.
+/// The renderer chosen by `PathResolver.resolve`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Renderer {
-    /// `TemplatePage("desk")` (hardcoded, juga endpoint `desk` dari `get_home_page()`).
+    /// `TemplatePage("desk")` (hardcoded, also the endpoint `desk` from `get_home_page()`).
     Desk,
     /// `RedirectPage` (`website_redirects`, `route_redirects`).
     Redirect(Page),
@@ -92,14 +94,16 @@ enum Renderer {
     Login,
     /// `TemplatePage("website_script.js")`.
     WebsiteScript,
-    /// `TemplatePage` halaman yang di-port.
+    /// `TemplatePage` of a ported page.
     Template(Ported),
+    /// `PrintPage`: DocType and document name.
+    Print(String, String),
     /// `NotFoundPage(endpoint)`.
     NotFound,
 }
 
-/// `website/serve.py:get_response(path, http_status_code)`: resolve lalu render; exception dari keduanya ke
-/// [`handle_exception`]. D-4 (`NotImplementedError`) tidak diubah menjadi halaman supaya tetap terlihat 501.
+/// `website/serve.py:get_response(path, http_status_code)`: resolve, then render; exceptions from both go to
+/// [`handle_exception`]. D-4 (`NotImplementedError`) is not turned into a page, so that it stays visible as 501.
 pub async fn get_response(
     ctx: &mut Ctx,
     path: &str,
@@ -119,8 +123,8 @@ pub async fn get_response(
     }
 }
 
-/// `website/serve.py:handle_exception` (dibungkus `permissions.py:handle_does_not_exist_error`):
-/// `PermissionError` -> `NotPermittedPage`, `PageDoesNotExistError` -> `NotFoundPage`, selain itu
+/// `website/serve.py:handle_exception` (wrapped by `permissions.py:handle_does_not_exist_error`):
+/// `PermissionError` -> `NotPermittedPage`, `PageDoesNotExistError` -> `NotFoundPage`, otherwise
 /// `ErrorPage(exception=e)`.
 pub async fn handle_exception(
     ctx: &mut Ctx,
@@ -155,11 +159,21 @@ async fn render(
             let page = template_page::template_page(ctx, p, http_status_code).await?;
             template_page::render(ctx, page).await
         }
+        Renderer::Print(doctype, name) => {
+            // `PrintPage.render`: there is no file `<DocType>/<name>`, so only its arguments differ from `/printview`.
+            ctx.form_dict
+                .insert("doctype".into(), Json::String(doctype));
+            ctx.form_dict.insert("name".into(), Json::String(name));
+            let mut page =
+                template_page::template_page(ctx, Ported::Printview, http_status_code).await?;
+            page.file = None;
+            template_page::render(ctx, page).await
+        }
         Renderer::NotFound => template_page::not_found(ctx, None).await,
     }
 }
 
-/// `PathResolver.resolve` (tanpa cache `website_404`, DEV-32): endpoint dan renderer.
+/// `PathResolver.resolve` (without the `website_404` cache, DEV-32): endpoint and renderer.
 async fn resolve(ctx: &mut Ctx, path: &str) -> FrappeResult<(String, Renderer)> {
     let path = strip_path(path).to_owned();
     // "WARN: Hardcoded for better performance".
@@ -172,7 +186,7 @@ async fn resolve(ctx: &mut Ctx, path: &str) -> FrappeResult<(String, Renderer)> 
         return Ok((location, Renderer::Redirect(page)));
     }
     if !hooks.list("website_path_resolver").is_empty() {
-        // STUB S-WWW-12: hook website_path_resolver (frappe dan karat_fixtures tidak memakainya).
+        // STUB S-WWW-12: the website_path_resolver hook (frappe and karat_fixtures do not use it).
         return Err(ctx.not_implemented("hook website_path_resolver"));
     }
     let endpoint = resolve_path(ctx, &hooks, &path).await?;
@@ -183,8 +197,8 @@ async fn resolve(ctx: &mut Ctx, path: &str) -> FrappeResult<(String, Renderer)> 
         return Ok((endpoint, Renderer::NotFound));
     }
     if let Some(renderer) = probe_before_template(ctx, &hooks, &endpoint).await? {
-        // STUB S-WWW-12: renderer website di luar daftar M4-D7 (Studio App, StaticPage, WebFormPage, DocumentPage).
-        return Err(ctx.not_implemented(format!("halaman web /{endpoint} ({renderer})")));
+        // STUB S-WWW-12: website renderers outside the M4-D7 list (Studio App, StaticPage, WebFormPage, DocumentPage).
+        return Err(ctx.not_implemented(format!("web page /{endpoint} ({renderer})")));
     }
     if let Some(file) = template_page::find_template(ctx, &endpoint).await?
         && !file.is_python()
@@ -192,19 +206,22 @@ async fn resolve(ctx: &mut Ctx, path: &str) -> FrappeResult<(String, Renderer)> 
         return match template_renderer(&endpoint, &file) {
             Some(r) => Ok((endpoint, r)),
             None => {
-                // STUB S-WWW-12: TemplatePage di luar halaman yang di-port.
-                Err(ctx.not_implemented(format!("halaman web /{endpoint} (TemplatePage)")))
+                // STUB S-WWW-12: TemplatePage outside the ported pages.
+                Err(ctx.not_implemented(format!("web page /{endpoint} (TemplatePage)")))
             }
         };
     }
-    if let Some(renderer) = probe_after_template(ctx, &endpoint).await? {
-        // STUB S-WWW-12: PrintPage dan ListPage.
-        return Err(ctx.not_implemented(format!("halaman web /{endpoint} ({renderer})")));
+    if let Some((doctype, name)) = print_page(ctx, &endpoint).await? {
+        return Ok((endpoint, Renderer::Print(doctype, name)));
+    }
+    if is_list_page(ctx, &endpoint).await? {
+        // STUB S-WWW-12: ListPage.
+        return Err(ctx.not_implemented(format!("web page /{endpoint} (ListPage)")));
     }
     Ok((endpoint, Renderer::NotFound))
 }
 
-/// Renderer Karat untuk berkas template frappe yang di-port.
+/// Karat's renderer for a ported frappe template file.
 fn template_renderer(endpoint: &str, file: &TemplateFile) -> Option<Renderer> {
     if file.app != "frappe" {
         return None;
@@ -237,7 +254,7 @@ async fn is_frappe_test_fixture(ctx: &mut Ctx, endpoint: &str) -> FrappeResult<b
         return Ok(false);
     }
     let (files, _) = template_page::app_files(ctx).await?;
-    // os.path.normpath + commonpath: `..` yang keluar dari www bukan fixture.
+    // os.path.normpath + commonpath: a `..` that leaves www is not a fixture.
     if endpoint.split('/').any(|p| p == "..") {
         return Ok(false);
     }
@@ -249,10 +266,11 @@ async fn is_frappe_test_fixture(ctx: &mut Ctx, endpoint: &str) -> FrappeResult<b
 /// `hooks.page_renderer` frappe (`hooks.py`).
 const STUDIO_RENDERER: &str = "frappe.studio.doctype.studio_app.studio_app.StudioAppRenderer";
 
-/// Renderer sebelum `TemplatePage` yang mungkin bisa merender `endpoint`: `page_renderer` hook (Studio App dengan
-/// route segmen pertama atau kedua; renderer app lain selalu), `StaticPage` (berkas biner di `www`), `WebFormPage`
-/// (Web Form terbit yang route-nya awalan path), `DocumentPage` (dokumen ber-route di DocType `has_web_view`, Web
-/// Page `dynamic_route`). Superset upstream: kondisi izin dan `condition_field` tidak dicek.
+/// Renderers before `TemplatePage` that might be able to render `endpoint`: the `page_renderer` hook (Studio App
+/// with the route of the first or second segment; renderers of other apps always), `StaticPage` (binary files in
+/// `www`), `WebFormPage` (a published Web Form whose route is a prefix of the path), `DocumentPage` (a document
+/// with a route in a DocType with `has_web_view`, a Web Page with `dynamic_route`). A superset of upstream:
+/// permission conditions and `condition_field` are not checked.
 async fn probe_before_template(
     ctx: &mut Ctx,
     hooks: &Hooks,
@@ -336,7 +354,7 @@ async fn probe_before_template(
             }
         }
     }
-    // `get_dynamic_web_pages()`: Web Page dengan `dynamic_route` (superset: status terbit tidak dicek).
+    // `get_dynamic_web_pages()`: Web Pages with `dynamic_route` (superset: the published status is not checked).
     let dynamic = karat_db::sql(
         &mut ctx.db,
         "select `name` from `tabWeb Page` where `dynamic_route` = 1 limit 1",
@@ -349,26 +367,28 @@ async fn probe_before_template(
     Ok(None)
 }
 
-/// Renderer sesudah `TemplatePage`: `PrintPage` (`<DocType>/<name>`, nama DocType persis) dan `ListPage` (DocType
-/// `has_web_view`, atau DocType standar yang controller-nya punya `get_list_context`).
-async fn probe_after_template(ctx: &mut Ctx, endpoint: &str) -> FrappeResult<Option<&'static str>> {
-    if let Some((doctype, _)) = endpoint.split_once('/') {
-        let rows = karat_db::sql(
-            &mut ctx.db,
-            "select `name` from `tabDocType` where `name` = ?",
-            &[DbValue::from(doctype)],
-        )
-        .await?;
-        if rows
-            .first()
-            .and_then(|r| r.get("name"))
-            .is_some_and(|v| matches!(v, DbValue::Str(s) if s == doctype))
-        {
-            return Ok(Some("PrintPage"));
-        }
-    }
-    if endpoint.is_empty() || endpoint == "Web Page" {
+/// `PrintPage.can_render`: `<DocType>/<name>` with the exact DocType name.
+async fn print_page(ctx: &mut Ctx, endpoint: &str) -> FrappeResult<Option<(String, String)>> {
+    let Some((doctype, name)) = endpoint.split_once('/') else {
         return Ok(None);
+    };
+    let rows = karat_db::sql(
+        &mut ctx.db,
+        "select `name` from `tabDocType` where `name` = ?",
+        &[DbValue::from(doctype)],
+    )
+    .await?;
+    let found = rows
+        .first()
+        .and_then(|r| r.get("name"))
+        .is_some_and(|v| matches!(v, DbValue::Str(s) if s == doctype));
+    Ok(found.then(|| (doctype.to_owned(), name.to_owned())))
+}
+
+/// `ListPage`: a DocType with `has_web_view`, or a standard DocType whose controller has `get_list_context`.
+async fn is_list_page(ctx: &mut Ctx, endpoint: &str) -> FrappeResult<bool> {
+    if endpoint.is_empty() || endpoint == "Web Page" {
+        return Ok(false);
     }
     let rows = karat_db::sql(
         &mut ctx.db,
@@ -377,14 +397,14 @@ async fn probe_after_template(ctx: &mut Ctx, endpoint: &str) -> FrappeResult<Opt
     )
     .await?;
     let Some(r) = rows.into_iter().next() else {
-        return Ok(None);
+        return Ok(false);
     };
     let flag = |k: &str| matches!(r.get(k), Some(DbValue::Int(1)));
     if flag("has_web_view") {
-        return Ok(Some("ListPage"));
+        return Ok(true);
     }
     if flag("custom") {
-        return Ok(None);
+        return Ok(false);
     }
     let s = |k: &str| match r.get(k) {
         Some(DbValue::Str(s)) => s.clone(),
@@ -399,7 +419,7 @@ async fn probe_after_template(ctx: &mut Ctx, endpoint: &str) -> FrappeResult<Opt
     .await?;
     let app = match app_rows.first().and_then(|r| r.get("app_name")) {
         Some(DbValue::Str(a)) => a.clone(),
-        _ => return Ok(Some("ListPage")),
+        _ => return Ok(true),
     };
     let scrub = |s: &str| s.to_lowercase().replace([' ', '-'], "_");
     let rel = format!(
@@ -409,10 +429,25 @@ async fn probe_after_template(ctx: &mut Ctx, endpoint: &str) -> FrappeResult<Opt
         scrub(&name)
     );
     let (files, _) = template_page::app_files(ctx).await?;
-    match files.read_to_string(&app, &rel) {
-        Ok(Some(src)) if !src.contains("def get_list_context") => Ok(None),
-        // Modul tidak terbaca atau punya get_list_context: ListPage mungkin bisa merender.
-        _ => Ok(Some("ListPage")),
+    let rust = karat_sdk::app::apps().get(&app).is_some();
+    Ok(controller_may_list(&files, &app, &rel, rust))
+}
+
+/// `load_doctype_module(doctype)`, then `hasattr(module, "get_list_context")`
+/// (`list_renderer.py:ListPage.can_render`). Also `true` if the answer cannot be known: a missing Python app module
+/// makes upstream raise ImportError, not `False`.
+///
+/// Two kinds of missing files whose answer is known: a Rust app (`rust`) simply has no Python modules, and modules
+/// that are excluded from the embedded package (K-M6-11) do not contain `get_list_context` (test
+/// `excluded_modules`).
+fn controller_may_list(files: &karat_core::AppFiles, app: &str, rel: &str, rust: bool) -> bool {
+    if files.excluded(app, rel) {
+        return false;
+    }
+    match files.read_to_string(app, rel) {
+        Ok(Some(src)) => src.contains("def get_list_context"),
+        Ok(None) => !rust,
+        Err(_) => true,
     }
 }
 
@@ -422,8 +457,8 @@ async fn exists(ctx: &mut Ctx, sql: &str, arg: &str) -> FrappeResult<bool> {
         .is_empty())
 }
 
-/// `path_resolver.py:resolve_path`: `""`/`index` -> `get_home_page()`, akhiran `.html` dibuang,
-/// `frappe.local.path` diisi, lalu `resolve_from_map`.
+/// `path_resolver.py:resolve_path`: `""`/`index` -> `get_home_page()`, the suffix `.html` is dropped,
+/// `frappe.local.path` is filled, then `resolve_from_map`.
 async fn resolve_path(ctx: &mut Ctx, hooks: &Hooks, path: &str) -> FrappeResult<String> {
     let mut path = if path.is_empty() { "index" } else { path }.to_owned();
     if let Some(stem) = path.strip_suffix(".html") {
@@ -440,14 +475,14 @@ async fn resolve_path(ctx: &mut Ctx, hooks: &Hooks, path: &str) -> FrappeResult<
     Ok(path)
 }
 
-/// Satu aturan `werkzeug.routing.Rule(from_route, endpoint=to_route)`.
+/// One rule `werkzeug.routing.Rule(from_route, endpoint=to_route)`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct RouteRule {
     from: String,
     to: String,
 }
 
-/// Bagian `from_route`: teks statis, `<name>` (`UnicodeConverter`, `[^/]+`), atau `<path:name>` (`[^/].*?`).
+/// A part of `from_route`: static text, `<name>` (`UnicodeConverter`, `[^/]+`), or `<path:name>` (`[^/].*?`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum RulePart {
     Static(String),
@@ -455,7 +490,8 @@ enum RulePart {
     Path(String),
 }
 
-/// Pecah `from_route`; converter selain bawaan dan `path`, atau argumen converter, tidak didukung (None).
+/// Splits `from_route`; converters other than the default and `path`, or converter arguments, are not supported
+/// (None).
 fn parse_rule(from: &str) -> Option<Vec<RulePart>> {
     let mut parts = Vec::new();
     let mut rest = from;
@@ -478,7 +514,7 @@ fn parse_rule(from: &str) -> Option<Vec<RulePart>> {
     Some(parts)
 }
 
-/// Cocokkan `url` (diawali `/`) dengan bagian aturan; argumen dinamis bila cocok.
+/// Matches `url` (starting with `/`) against the parts of the rule; returns the dynamic arguments if it matches.
 fn match_rule(parts: &[RulePart], url: &str) -> Option<Vec<(String, String)>> {
     fn go(parts: &[RulePart], url: &str, args: &mut Vec<(String, String)>) -> bool {
         let Some((first, rest)) = parts.split_first() else {
@@ -521,22 +557,23 @@ fn match_rule(parts: &[RulePart], url: &str) -> Option<Vec<(String, String)>> {
     go(parts, url, &mut args).then_some(args)
 }
 
-/// `path_resolver.py:resolve_from_map` (`website_route_rules` hook dan route DocType `has_web_view`, lalu
-/// `router.py:evaluate_dynamic_routes`): endpoint aturan yang cocok, argumen dinamis ke `form_dict` dan
-/// `frappe.local.no_cache`. Pola yang tidak bisa dicocokkan setara werkzeug (converter lain, `defaults`, aturan
-/// berakhiran `/`, lebih dari satu aturan cocok, `//` yang digabung werkzeug) dijawab D-4.
+/// `path_resolver.py:resolve_from_map` (the `website_route_rules` hook and the routes of `has_web_view` DocTypes,
+/// then `router.py:evaluate_dynamic_routes`): the endpoint of the matching rule, dynamic arguments go to
+/// `form_dict` and `frappe.local.no_cache`. Patterns that cannot be matched the way werkzeug does (other
+/// converters, `defaults`, rules that end with `/`, more than one matching rule, `//` that werkzeug merges) are
+/// answered with D-4.
 async fn resolve_from_map(ctx: &mut Ctx, hooks: &Hooks, path: &str) -> FrappeResult<String> {
     let mut rules: Vec<RouteRule> = Vec::new();
     for r in hooks.list("website_route_rules") {
         let from = r.get("from_route").and_then(Json::as_str);
         let to = r.get("to_route").and_then(Json::as_str);
         let (Some(from), Some(to)) = (from, to) else {
-            // STUB S-WWW-12: aturan website_route_rules tanpa from_route/to_route teks.
-            return Err(ctx.not_implemented("website_route_rules tidak standar"));
+            // STUB S-WWW-12: a website_route_rules rule without from_route/to_route text.
+            return Err(ctx.not_implemented("non-standard website_route_rules"));
         };
         if r.get("defaults").is_some_and(karat_core::pystr::truthy) {
-            // STUB S-WWW-12: `defaults` aturan route.
-            return Err(ctx.not_implemented("website_route_rules dengan defaults"));
+            // STUB S-WWW-12: `defaults` of a route rule.
+            return Err(ctx.not_implemented("website_route_rules with defaults"));
         }
         rules.push(RouteRule {
             from: from.to_owned(),
@@ -564,15 +601,15 @@ async fn resolve_from_map(ctx: &mut Ctx, hooks: &Hooks, path: &str) -> FrappeRes
     let mut hits: Vec<(&RouteRule, Vec<(String, String)>)> = Vec::new();
     for rule in &rules {
         let Some(parts) = parse_rule(&rule.from) else {
-            // STUB S-WWW-12: converter werkzeug selain bawaan dan `path`.
+            // STUB S-WWW-12: werkzeug converters other than the default and `path`.
             return Err(ctx.not_implemented(format!("route website {}", rule.from)));
         };
         if rule.from.ends_with('/') && rule.from.len() > 1 {
-            // STUB S-WWW-12: `strict_slashes` (RequestRedirect ke path ber-`/`).
+            // STUB S-WWW-12: `strict_slashes` (RequestRedirect to the path with `/`).
             return Err(ctx.not_implemented(format!("route website {}", rule.from)));
         }
         if url.contains("//") && match_rule(&parts, &merge_slashes(&url)).is_some() {
-            // STUB S-WWW-12: `merge_slashes` werkzeug (RequestRedirect 308).
+            // STUB S-WWW-12: werkzeug `merge_slashes` (RequestRedirect 308).
             return Err(ctx.not_implemented(format!("route website {url}")));
         }
         if let Some(args) = match_rule(&parts, &url) {
@@ -580,10 +617,10 @@ async fn resolve_from_map(ctx: &mut Ctx, hooks: &Hooks, path: &str) -> FrappeRes
         }
     }
     if hits.len() > 1 {
-        // STUB S-WWW-12: urutan pencocokan Map werkzeug untuk aturan yang tumpang tindih.
-        return Err(ctx.not_implemented(format!(
-            "route website /{path} cocok dengan lebih dari satu aturan"
-        )));
+        // STUB S-WWW-12: the matching order of the werkzeug Map for overlapping rules.
+        return Err(
+            ctx.not_implemented(format!("website route /{path} matches more than one rule"))
+        );
     }
     let Some((rule, args)) = hits.pop() else {
         return Ok(path.to_owned());
@@ -608,13 +645,13 @@ fn merge_slashes(url: &str) -> String {
     out
 }
 
-/// `website/utils.py:get_home_page()` (port di `karat_auth::home`, cache Redis `home_page` per user).
+/// `website/utils.py:get_home_page()` (port in `karat_auth::home`, Redis cache `home_page` per user).
 async fn get_home_page(ctx: &mut Ctx) -> FrappeResult<String> {
     karat_auth::home::get_home_page(ctx).await
 }
 
-/// Nilai request yang dibaca template di luar konteks halaman: namespace `frappe` (`session.user`,
-/// `socketio_port`, `lang`) dan `frappe.local.lang` untuk `is_rtl`.
+/// Request values that templates read outside the page context: the `frappe` namespace (`session.user`,
+/// `socketio_port`, `lang`) and `frappe.local.lang` for `is_rtl`.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct RenderVars {
     pub user: String,
@@ -633,8 +670,8 @@ impl RenderVars {
     }
 }
 
-/// Nilai DB yang dibaca template lewat `frappe.*` saat render (minijinja tidak bisa menunggu query async), diambil
-/// renderer halaman sebelum render: `frappe.db.get_single_value(doctype, field)` dan
+/// DB values that templates read through `frappe.*` while rendering (minijinja cannot wait for an async query),
+/// fetched by the page renderer before the render: `frappe.db.get_single_value(doctype, field)` and
 /// `frappe.utils.get_user_info_for_avatar(user)`.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Prefetch {
@@ -655,13 +692,13 @@ pub fn get_abbr(s: &str, max_len: usize) -> String {
     if abbr.is_empty() { "?".into() } else { abbr }
 }
 
-/// Konteks template: nilai JSON konteks halaman, `boot` sebagai [`BootJson`], namespace `frappe`, salinan
-/// `_context_dict`, dan bahasa request untuk `is_rtl`.
+/// The template context: the JSON values of the page context, `boot` as [`BootJson`], the `frappe` namespace, a
+/// copy of `_context_dict`, and the request language for `is_rtl`.
 pub fn template_context(vars: &RenderVars, map: &Map<String, Json>) -> Value {
     template_context_with(vars, &Prefetch::default(), map)
 }
 
-/// [`template_context`] dengan nilai [`Prefetch`] untuk `frappe.db.get_single_value` dan
+/// [`template_context`] with [`Prefetch`] values for `frappe.db.get_single_value` and
 /// `frappe.utils.get_user_info_for_avatar`.
 pub fn template_context_with(
     vars: &RenderVars,
@@ -684,7 +721,7 @@ pub fn template_context_with(
     Value::from(m)
 }
 
-/// Bagian `utils/safe_exec.py:render_safe_globals()["frappe"]` yang dipakai template M1.
+/// The part of `utils/safe_exec.py:render_safe_globals()["frappe"]` that the M1 templates use.
 fn frappe_namespace(vars: &RenderVars, prefetch: &Prefetch) -> Value {
     let mut utils: IndexMap<Value, Value> = IndexMap::new();
     utils.insert(
@@ -708,9 +745,9 @@ fn frappe_namespace(vars: &RenderVars, prefetch: &Prefetch) -> Value {
         Value::from_function(move |user: String| -> Result<Value, minijinja::Error> {
             match avatars.iter().find(|(u, _)| *u == user) {
                 Some((_, info)) => Ok(Value::from(Serde(info))),
-                // STUB S-WWW-12: pemanggilan di luar nilai prefetch halaman yang di-port.
+                // STUB S-WWW-12: calls outside the prefetched values of the ported pages.
                 None => Err(env::unsupported(format!(
-                    "frappe.utils.get_user_info_for_avatar({user}) di template"
+                    "frappe.utils.get_user_info_for_avatar({user}) in a template"
                 ))),
             }
         }),
@@ -737,9 +774,9 @@ fn frappe_namespace(vars: &RenderVars, prefetch: &Prefetch) -> Value {
                     .find(|((d, f), _)| *d == doctype && *f == field)
                 {
                     Some((_, v)) => Ok(Value::from(Serde(v))),
-                    // STUB S-WWW-12: pemanggilan di luar nilai prefetch halaman yang di-port.
+                    // STUB S-WWW-12: calls outside the prefetched values of the ported pages.
                     None => Err(env::unsupported(format!(
-                        "frappe.db.get_single_value({doctype}, {field}) di template"
+                        "frappe.db.get_single_value({doctype}, {field}) in a template"
                     ))),
                 }
             },
@@ -762,8 +799,8 @@ fn frappe_namespace(vars: &RenderVars, prefetch: &Prefetch) -> Value {
     Value::from(ns)
 }
 
-/// `base_template_page.py:add_csrf_token`: ganti `<!-- csrf_token -->` bila sesi punya data. Python f-string:
-/// token None (Guest) tercetak `"None"`.
+/// `base_template_page.py:add_csrf_token`: replaces `<!-- csrf_token -->` if the session has data. Python f-string:
+/// a None token (Guest) is printed as `"None"`.
 pub fn add_csrf_token(ctx: &Ctx, html: String) -> String {
     let Some(session) = karat_auth::session(ctx) else {
         return html;
@@ -778,7 +815,7 @@ pub fn add_csrf_token(ctx: &Ctx, html: String) -> String {
     )
 }
 
-/// Argumen query pertama (`request.args.get(name)`).
+/// The first query argument (`request.args.get(name)`).
 pub fn query_arg(ctx: &Ctx, name: &str) -> Option<String> {
     karat_http::form::parse_qsl(&ctx.request.query)
         .into_iter()
@@ -791,7 +828,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn abbr_seperti_frappe() {
+    fn abbr_like_frappe() {
         assert_eq!(get_abbr("User Terbatas", 2), "UT");
         assert_eq!(get_abbr("Jenny Jane Doe", 3), "JJD");
         assert_eq!(get_abbr("  a", 2), "a");
@@ -799,7 +836,7 @@ mod tests {
     }
 
     #[test]
-    fn aturan_route_werkzeug() {
+    fn werkzeug_route_rules() {
         let p = parse_rule("/kb/<category>").unwrap();
         assert_eq!(
             match_rule(&p, "/kb/x"),
@@ -821,10 +858,83 @@ mod tests {
     }
 
     #[test]
-    fn strip_path_seperti_python() {
+    fn strip_path_like_python() {
         assert_eq!(strip_path("/desk/"), "desk");
         assert_eq!(strip_path("/ login "), "login");
         assert_eq!(strip_path("//"), "");
         assert_eq!(strip_path("/desk/kt-simple"), "desk/kt-simple");
+    }
+
+    const SMS_LOG: &str = "core/doctype/sms_log/sms_log.py";
+
+    /// `ListPage.can_render`: a Rust app without Python modules, a Python app whose module is missing, and an existing
+    /// module.
+    #[test]
+    fn list_page_by_controller_module() {
+        let dir = std::env::temp_dir().join(format!("karat-m6s06-www-{}", std::process::id()));
+        let module = dir.join("uji/uji/m/doctype");
+        std::fs::create_dir_all(&module).unwrap();
+        std::fs::write(
+            module.join("ada.py"),
+            "def get_list_context(context):\n\tpass\n",
+        )
+        .unwrap();
+        std::fs::write(module.join("tanpa.py"), "class X:\n\tpass\n").unwrap();
+        // A symlink out of the app root = read error (`AppFilesError::Escape`).
+        std::os::unix::fs::symlink("/etc/hostname", module.join("rusak.py")).unwrap();
+        let files = karat_core::AppFiles::new(&dir);
+        let may = |name: &str, rust| {
+            controller_may_list(&files, "uji", &format!("m/doctype/{name}.py"), rust)
+        };
+        for rust in [false, true] {
+            assert!(may("ada", rust));
+            assert!(!may("tanpa", rust));
+            assert!(may("rusak", rust), "a read error stays D-4");
+        }
+        assert!(may("hilang", false), "an upstream ImportError stays D-4");
+        assert!(!may("hilang", true));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// DocType controllers that are excluded from the package (K-M6-11) are answered "without `get_list_context`"
+    /// without reading their content. The list is pinned here, and the content is checked if the upstream checkout is
+    /// there; both fail if a new tag makes that answer wrong.
+    #[test]
+    fn excluded_modules() {
+        let pack = karat_upstream::frappe_app();
+        let controllers: Vec<&str> = pack
+            .excluded()
+            .iter()
+            .copied()
+            .filter(|p| p.contains("/doctype/") && p.ends_with(".py"))
+            .collect();
+        assert_eq!(
+            controllers,
+            [SMS_LOG],
+            "check get_list_context of the new files"
+        );
+        let files = karat_core::AppFiles::layered(
+            std::env::temp_dir().join("karat-m6s06-tidak-ada"),
+            vec![("frappe".to_owned(), pack)],
+        );
+        assert!(!controller_may_list(&files, "frappe", SMS_LOG, false));
+        assert!(controller_may_list(
+            &files,
+            "frappe",
+            "core/doctype/x/x.py",
+            false
+        ));
+        let upstream =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../reference/frappe/frappe");
+        if !upstream.is_dir() {
+            eprintln!(
+                "reference/frappe does not exist: the content of excluded files is not checked"
+            );
+            return;
+        }
+        for path in controllers {
+            let src = std::fs::read_to_string(upstream.join(path)).unwrap();
+            assert!(!src.contains("get_list_context"), "{path}");
+        }
     }
 }

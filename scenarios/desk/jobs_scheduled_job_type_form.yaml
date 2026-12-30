@@ -1,14 +1,15 @@
-# Form Scheduled Job Type di Desk (M5 S11, FR-JOB-3, controller `SPEC.md:411`): `scheduled_job_type.json` "actions"
-# (`action_type` "Server Action", grup "Actions": Execute -> `execute_event`, Skip Next Execution ->
-# `skip_next_execution`) dipanggil `public/js/frappe/form/form.js:execute_action` sebagai `frappe.xcall(action, {doc:
-# this.doc})` (POST form, `doc` = JSON dokumen form utuh); dokumen balikan bertipe `doctype` di-`frappe.model.sync`
-# tanpa request. Alur atas job `sync_global_search` (Cron 0/15, `create_log` 0; handler job Karat ada sejak S9, jadi
-# efek worker sama di kedua sisi): meta (`getdoctype`, membawa `actions`), `getdoc` (properti `next_execution`),
-# dashboard Scheduled Job Log, Skip Next Execution (`cron_format` Cron tetap, `last_execution` = `next_execution` lama,
-# Version), simpan form `stopped` 1 lewat `savedocs` (validate, `next_execution` dari `last_execution` baru), Execute
-# (echo dokumen form; job `run_scheduled_job` antrean `default` dijalankan worker kedua sisi, `last_execution` ditulis
-# di Start dan Complete). Method reset-only (`crates/karat-difftest/src/scenario.rs:RESET_ONLY_METHODS`), jadi
-# `isolation: reset` (OE atau jendela gerbang, worker kedua sisi).
+# Form of Scheduled Job Type in Desk (M5 S11, FR-JOB-3, controller `SPEC.md:411`): the "actions" of
+# `scheduled_job_type.json` (`action_type` "Server Action", group "Actions": Execute -> `execute_event`, Skip Next
+# Execution -> `skip_next_execution`) are called by `public/js/frappe/form/form.js:execute_action` as
+# `frappe.xcall(action, {doc: this.doc})` (POST form, `doc` = JSON of the whole form document); a returned document with
+# a `doctype` goes to `frappe.model.sync` without a request. The flow on the job `sync_global_search` (Cron 0/15,
+# `create_log` 0; Karat has had the job handler since S9, so the worker effect is the same on both sides): meta
+# (`getdoctype`, carries `actions`), `getdoc` (property `next_execution`), Scheduled Job Log dashboard, Skip Next
+# Execution (`cron_format` Cron stays, `last_execution` = the old `next_execution`, Version), form save with `stopped` 1
+# through `savedocs` (validate, `next_execution` from the new `last_execution`), Execute (echo of the form document; the
+# job `run_scheduled_job` in the queue `default` is run by the worker of both sides, `last_execution` is written at
+# Start and Complete). Reset-only method (`crates/karat-difftest/src/scenario.rs:RESET_ONLY_METHODS`), so
+# `isolation: reset` (OE or gate window, workers on both sides).
 name: desk/jobs_scheduled_job_type_form
 as: Administrator
 milestone: M5
@@ -19,7 +20,7 @@ headers:
   X-Requested-With: XMLHttpRequest
   X-Frappe-Doctype: Scheduled%20Job%20Type
 steps:
-  - name: getdoctype Scheduled Job Type (actions form)
+  - name: getdoctype Scheduled Job Type (form actions)
     request:
       method: GET
       path: /api/method/frappe.desk.form.load.getdoctype
@@ -40,7 +41,7 @@ steps:
       query: { doctype: Scheduled Job Type, name: rcpm93lfb0 }
     expect_same: [status, body]
 
-  - name: Skip Next Execution dari form (doc JSON utuh)
+  - name: Skip Next Execution from the form (full doc JSON)
     request:
       method: POST
       path: /api/method/frappe.core.doctype.scheduled_job_type.scheduled_job_type.skip_next_execution
@@ -64,7 +65,7 @@ steps:
     db_check:
       - { table: tabScheduled Job Type, where: "name = 'rcpm93lfb0'", columns: [name, stopped, cron_format, last_execution, create_log] }
 
-  - name: Execute dari form (echo doc JSON, job di worker)
+  - name: Execute from the form (echo of the doc JSON, job in the worker)
     request:
       method: POST
       path: /api/method/frappe.core.doctype.scheduled_job_type.scheduled_job_type.execute_event
@@ -75,7 +76,7 @@ steps:
       - { table: tabScheduled Job Type, where: "name = 'rcpm93lfb0'", columns: [name, stopped, last_execution, modified], settle: 5000 }
       - { table: tabScheduled Job Log, where: "scheduled_job_type = 'rcpm93lfb0'", columns: [status], settle: 5000 }
 
-  - name: daftar Scheduled Job Type sesudah (stopped, last_execution)
+  - name: list Scheduled Job Type afterwards (stopped, last_execution)
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.get

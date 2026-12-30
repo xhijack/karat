@@ -1,14 +1,14 @@
-# FR-DESK-4 (S8 W4): frappe/desk/reportview.py:get dengan with_link_titles -> send_compressed_link_titles
-# (get_field_info, get_result_key) dan frappe/desk/link_title.py:get_report_link_titles (get_link_title_field,
-# get_link_titles, send_link_titles): kunci _link_titles sebelum message, {} tanpa kolom berjudul, tidak ada untuk
-# hasil kosong, alias, child table, agregat dict, default df owner (Link User), fields tidak ada (TypeError).
+# FR-DESK-4 (S8 W4): frappe/desk/reportview.py:get with with_link_titles -> send_compressed_link_titles
+# (get_field_info, get_result_key) and frappe/desk/link_title.py:get_report_link_titles (get_link_title_field,
+# get_link_titles, send_link_titles): the key _link_titles before message, {} without titled columns, absent for an
+# empty result, aliases, child table, dict aggregates, default df owner (Link User), missing fields (TypeError).
 name: read/link/report_view_link_titles
 as: user_limited@example.com
 milestone: M4
 headers:
   Accept: application/json
 steps:
-  - name: dua DocType berjudul dan owner
+  - name: two titled DocTypes and owner
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.get
@@ -19,7 +19,7 @@ steps:
         with_link_titles: "1"
     expect_same: [status, body, raw]
 
-  - name: alias kolom Link
+  - name: Link column alias
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.get
@@ -30,7 +30,7 @@ steps:
         with_link_titles: "1"
     expect_same: [status, body]
 
-  - name: child table dan kolom berjudul
+  - name: child table and titled column
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.get
@@ -41,7 +41,7 @@ steps:
         with_link_titles: "1"
     expect_same: [status, body]
 
-  - name: agregat dict dengan group_by
+  - name: aggregate dict with group_by
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.get
@@ -53,7 +53,7 @@ steps:
         with_link_titles: "1"
     expect_same: [status, body]
 
-  - name: tanpa kolom berjudul memberi objek kosong
+  - name: without titled columns gives an empty object
     request:
       method: GET
       path: /api/method/frappe.desk.reportview.get
@@ -65,7 +65,7 @@ steps:
         with_link_titles: "true"
     expect_same: [status, body, raw]
 
-  - name: hasil kosong tanpa _link_titles
+  - name: empty result without _link_titles
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.get
@@ -87,7 +87,7 @@ steps:
         with_link_titles: "0"
     expect_same: [status, body]
 
-  - name: fields tidak ada TypeError
+  - name: fields missing TypeError
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.get

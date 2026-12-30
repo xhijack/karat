@@ -1,13 +1,13 @@
-// @generated oracle/scripts/gen_unicode_tables.py: JANGAN disunting tangan.
+// @generated oracle/scripts/gen_unicode_tables.py: do NOT edit by hand.
 // Python 3.14.8, Unicode 16.0.0 (karat-oracle:v16.63.1, container sandbox).
-// Rentang inklusif (awal, akhir) code point; digest sha256 atas b"1"/b"0" per code point U+0000..U+10FFFF.
+// Inclusive code point ranges (start, end); sha256 digest over b"1"/b"0" per code point U+0000..U+10FFFF.
 
-/// Versi Python pembangkit tabel.
+/// Version of the Python that generated the tables.
 pub const PY_VERSION: &str = "3.14.8";
-/// `unicodedata.unidata_version` Python pembangkit tabel.
+/// `unicodedata.unidata_version` of the Python that generated the tables.
 pub const PY_UNIDATA_VERSION: &str = "16.0.0";
 
-/// `str.isalpha`: 141028 code point, 677 rentang.
+/// `str.isalpha`: 141028 code points, 677 ranges.
 pub(crate) const ALPHA: &[(u32, u32)] = &[
     (0x41, 0x5A), (0x61, 0x7A), (0xAA, 0xAA), (0xB5, 0xB5), (0xBA, 0xBA), (0xC0, 0xD6), (0xD8, 0xF6), (0xF8, 0x2C1),
     (0x2C6, 0x2D1), (0x2E0, 0x2E4), (0x2EC, 0x2EC), (0x2EE, 0x2EE), (0x370, 0x374), (0x376, 0x377), (0x37A, 0x37D),
@@ -132,7 +132,7 @@ pub(crate) const ALPHA: &[(u32, u32)] = &[
 #[cfg(test)]
 pub(crate) const SHA256_ALPHA: &str = "d521a700448743db51b638e11228c7e8141179c99a7e97127e00cbc922cdb9d0";
 
-/// `str.isdecimal`: 760 code point, 71 rentang.
+/// `str.isdecimal`: 760 code points, 71 ranges.
 pub(crate) const DECIMAL: &[(u32, u32)] = &[
     (0x30, 0x39), (0x660, 0x669), (0x6F0, 0x6F9), (0x7C0, 0x7C9), (0x966, 0x96F), (0x9E6, 0x9EF), (0xA66, 0xA6F),
     (0xAE6, 0xAEF), (0xB66, 0xB6F), (0xBE6, 0xBEF), (0xC66, 0xC6F), (0xCE6, 0xCEF), (0xD66, 0xD6F), (0xDE6, 0xDEF),
@@ -151,7 +151,7 @@ pub(crate) const DECIMAL: &[(u32, u32)] = &[
 #[cfg(test)]
 pub(crate) const SHA256_DECIMAL: &str = "37a572748ca15781cb81554f7076724aeb9efba7ca41c67165e8282d39753ddc";
 
-/// `str.isdigit`: 888 code point, 90 rentang.
+/// `str.isdigit`: 888 code points, 90 ranges.
 pub(crate) const DIGIT: &[(u32, u32)] = &[
     (0x30, 0x39), (0xB2, 0xB3), (0xB9, 0xB9), (0x660, 0x669), (0x6F0, 0x6F9), (0x7C0, 0x7C9), (0x966, 0x96F),
     (0x9E6, 0x9EF), (0xA66, 0xA6F), (0xAE6, 0xAEF), (0xB66, 0xB6F), (0xBE6, 0xBEF), (0xC66, 0xC6F), (0xCE6, 0xCEF),
@@ -173,7 +173,7 @@ pub(crate) const DIGIT: &[(u32, u32)] = &[
 #[cfg(test)]
 pub(crate) const SHA256_DIGIT: &str = "82a6d0384d147a9276436c69b74f996bb4462ffe0c4fa37b9b40385cb2c0132b";
 
-/// `str.isnumeric`: 2002 code point, 226 rentang.
+/// `str.isnumeric`: 2002 code points, 226 ranges.
 pub(crate) const NUMERIC: &[(u32, u32)] = &[
     (0x30, 0x39), (0xB2, 0xB3), (0xB9, 0xB9), (0xBC, 0xBE), (0x660, 0x669), (0x6F0, 0x6F9), (0x7C0, 0x7C9),
     (0x966, 0x96F), (0x9E6, 0x9EF), (0x9F4, 0x9F9), (0xA66, 0xA6F), (0xAE6, 0xAEF), (0xB66, 0xB6F), (0xB72, 0xB77),
@@ -220,10 +220,10 @@ pub(crate) const NUMERIC: &[(u32, u32)] = &[
 #[cfg(test)]
 pub(crate) const SHA256_NUMERIC: &str = "cfd89f4ac2e52135669c8161975ba1f07f21d6ff223fc8c98fc6c4d7bf0f5e3e";
 
-/// `str.isalnum`: 142939 code point, 770 rentang.
+/// `str.isalnum`: 142939 code points, 770 ranges.
 #[cfg(test)]
 pub(crate) const SHA256_ALNUM: &str = "ec682c360f62231346a19ee958e9b46a6587fc9580a78b54bb3571ff69644b76";
 
-/// `re \w`: 142940 code point, 771 rentang.
+/// `re \w`: 142940 code points, 771 ranges.
 #[cfg(test)]
 pub(crate) const SHA256_WORD: &str = "639caf94691bb12cfe405fa316cfe10ea38e207d0280e1415bdb23c6b6bf6429";

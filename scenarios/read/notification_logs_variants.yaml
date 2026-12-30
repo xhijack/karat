@@ -1,6 +1,6 @@
-# get_notification_logs (misc §2.3, §3.3; notification_log.py:get_notification_logs): limit default 20, read
-# opsional, validasi tipe argumen int (417 FrappeTypeError), POST. Hasil oracle kosong (tabNotification Log
-# kosong); Administrator tetap difilter for_user.
+# get_notification_logs (misc §2.3, §3.3; notification_log.py:get_notification_logs): default limit 20, optional
+# read, type validation of int arguments (417 FrappeTypeError), POST. The oracle result is empty (tabNotification Log
+# is empty); Administrator is still filtered by for_user.
 name: read/notification_logs_variants
 as: Administrator
 headers:
@@ -8,7 +8,7 @@ headers:
   X-Frappe-CMD: ""
   X-Requested-With: XMLHttpRequest
 steps:
-  - name: tanpa argumen
+  - name: without arguments
     request:
       method: GET
       path: /api/method/frappe.desk.doctype.notification_log.notification_log.get_notification_logs
@@ -25,19 +25,19 @@ steps:
       path: /api/method/frappe.desk.doctype.notification_log.notification_log.get_notification_logs
       query: { limit: "20", read: "1" }
     expect_same: [status, headers.content-type, body, raw]
-  - name: limit 0 (tanpa batas)
+  - name: limit 0 (no limit)
     request:
       method: GET
       path: /api/method/frappe.desk.doctype.notification_log.notification_log.get_notification_logs
       query: { limit: "0" }
     expect_same: [status, headers.content-type, body, raw]
-  - name: limit bukan int 417
+  - name: limit is not int 417
     request:
       method: GET
       path: /api/method/frappe.desk.doctype.notification_log.notification_log.get_notification_logs
       query: { limit: abc }
     expect_same: [status, headers.content-type, body]
-  - name: read bukan int 417
+  - name: read is not int 417
     request:
       method: GET
       path: /api/method/frappe.desk.doctype.notification_log.notification_log.get_notification_logs

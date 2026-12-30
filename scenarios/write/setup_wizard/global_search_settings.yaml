@@ -1,0 +1,31 @@
+# Global Search Settings, the document that the wizard saves at the end
+# (`install_fixtures.py:update_global_search_doctypes`): `validate` rejects DocTypes of the Core module and a DocType
+# that is named twice.
+name: write/setup_wizard/global_search_settings
+as: Administrator
+site: fresh
+milestone: M6
+db_diff: auto
+headers:
+  Accept: application/json
+steps:
+  - name: save
+    request:
+      method: PUT
+      path: /api/resource/Global Search Settings/Global Search Settings
+      json: { allowed_in_global_search: [{ document_type: ToDo }, { document_type: Note }] }
+    expect_same: [status, "body.data.$keys"]
+    db_check:
+      - { table: tabGlobal Search DocType, columns: [parent, idx, document_type] }
+  - name: Core module
+    request:
+      method: PUT
+      path: /api/resource/Global Search Settings/Global Search Settings
+      json: { allowed_in_global_search: [{ document_type: ToDo }, { document_type: User }, { document_type: Role }] }
+    expect_same: [status, error_shape, body._server_messages]
+  - name: duplicate
+    request:
+      method: PUT
+      path: /api/resource/Global Search Settings/Global Search Settings
+      json: { allowed_in_global_search: [{ document_type: ToDo }, { document_type: Note }, { document_type: ToDo }] }
+    expect_same: [status, error_shape, body._server_messages]

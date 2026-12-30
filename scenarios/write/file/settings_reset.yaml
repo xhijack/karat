@@ -1,22 +1,25 @@
-# Setelan unggah System Settings (K-G2-7 M4 ditunda ke M5; M5 S9, gaps G4, controller System Settings `Ported`).
-# - Simpan: `core/doctype/system_settings/system_settings.py:SystemSettings.validate` (`validate_file_extensions`:
-#   `"\n".join(ext.strip().upper() for ext in value.strip().splitlines())`; `link_field_results_limit` > 50 -> 50 dan
-#   pesan alert; `validate_backup_limit` 0 -> 1 dan pesan) lalu `on_update` (`set_defaults`: setiap field bernilai yang
-#   berubah -> `frappe.db.set_default` menulis DefaultValue `__default`; `clear_system_settings_cache`).
-# - `frappe/handler.py:upload_file`: Guest hanya bila `allow_guests_to_upload_files`; `allowed_doctypes_for_guest_uploads`
-#   (baris di-strip) membatasi `form_dict.doctype` (PermissionError "Guests are not allowed to upload files for {0}
-#   Doctype"); Guest/website user hanya `ALLOWED_MIMETYPES`.
-# - `core/doctype/file/file.py:File.validate_file_extension` (`before_insert`, hanya bila `frappe.request`):
-#   ekstensi di luar `allowed_file_extensions` -> `FileTypeNotAllowed` "File type of {0} is not allowed";
-#   `enforce_public_file_restrictions` (`validate`): berkas publik saat
-#   `only_allow_system_managers_to_upload_public_files` -> `frappe.only_for("System Manager")` gagal -> "Only System
-#   Managers can make this file public." (Guest dan user_limited); Administrator lolos.
-# - `core/api/file.py:get_max_file_size`: `cint(SS.max_file_size) * 1024 * 1024 or conf or 25 MiB` (juga batas body
-#   `/api/method/upload_file` di `app.py:init_request`; body > 1 MiB tidak diuji karena isi skenario literal).
-# - G2E-1 (K-M5-32): nilai Check Single lain (`LDAP Settings.enabled`) di-cast `cint` di `validate_user_pass_login`.
-# Menulis System Settings, jadi `isolation: reset` (M5-D5 c): hanya di OE, jendela gerbang, atau CI. Berkas unggahan
-# memuat `${run_id}` (sama di kedua sisi; tiap sisi mulai dari pristine) dan dihapus di akhir (Deleted Document ikut
-# dbdiff).
+# Upload settings of System Settings (K-G2-7 of M4, postponed to M5; M5 S9, gaps G4, System Settings controller
+# `Ported`).
+# - Save: `core/doctype/system_settings/system_settings.py:SystemSettings.validate` (`validate_file_extensions`:
+#   `"\n".join(ext.strip().upper() for ext in value.strip().splitlines())`; `link_field_results_limit` > 50 -> 50 and an
+#   alert message; `validate_backup_limit` 0 -> 1 and a message) then `on_update` (`set_defaults`: every field with a
+#   value that changed -> `frappe.db.set_default` writes a DefaultValue `__default`; `clear_system_settings_cache`).
+# - `frappe/handler.py:upload_file`: Guest only with `allow_guests_to_upload_files`;
+#   `allowed_doctypes_for_guest_uploads` (lines are stripped) restricts `form_dict.doctype` (PermissionError "Guests are
+#   not allowed to upload files for {0} Doctype"); Guest/website users only `ALLOWED_MIMETYPES`.
+# - `core/doctype/file/file.py:File.validate_file_extension` (`before_insert`, only with `frappe.request`):
+#   an extension outside `allowed_file_extensions` -> `FileTypeNotAllowed` "File type of {0} is not allowed";
+#   `enforce_public_file_restrictions` (`validate`): a public file with
+#   `only_allow_system_managers_to_upload_public_files` -> `frappe.only_for("System Manager")` fails -> "Only System
+#   Managers can make this file public." (Guest and user_limited); Administrator passes.
+# - `core/api/file.py:get_max_file_size`: `cint(SS.max_file_size) * 1024 * 1024 or conf or 25 MiB` (also the body limit
+#   of `/api/method/upload_file` in `app.py:init_request`; a body > 1 MiB is not tested because scenario content is
+#   literal).
+# - G2E-1 (K-M5-32): the Check value of another Single (`LDAP Settings.enabled`) is cast with `cint` in
+#   `validate_user_pass_login`.
+# Writes System Settings, so `isolation: reset` (M5-D5 c): only on the OE, in the gate window, or in CI. The uploaded
+# files hold `${run_id}` (the same on both sides; each side starts from pristine) and are deleted at the end (Deleted
+# Document is part of the dbdiff).
 name: write/file/settings_reset
 as: Administrator
 milestone: M5
@@ -26,14 +29,14 @@ headers:
 vars:
   t: "e2e-${uniq}-sr"
 steps:
-  - name: batas unggah bawaan 25 MiB
+  - name: default upload limit 25 MiB
     request:
       method: POST
       path: /api/method/frappe.core.api.file.get_max_file_size
       json: {}
     expect_same: [status, body]
 
-  - name: Guest ditolak sebelum allow_guests_to_upload_files
+  - name: Guest rejected before allow_guests_to_upload_files
     request:
       method: POST
       path: /api/method/upload_file
@@ -44,7 +47,7 @@ steps:
         fields: { doctype: KT Public, is_private: 1 }
     expect_same: [status, body.exc_type, body._server_messages]
 
-  - name: simpan System Settings setelan unggah
+  - name: save the upload settings in System Settings
     request:
       method: PUT
       path: /api/resource/System Settings/System Settings
@@ -69,14 +72,14 @@ steps:
         where: "parent = '__default' and defkey in ('allow_guests_to_upload_files', 'allowed_doctypes_for_guest_uploads', 'allowed_file_extensions', 'only_allow_system_managers_to_upload_public_files', 'max_file_size', 'link_field_results_limit', 'backup_limit')"
         columns: [defkey, defvalue, parenttype, parentfield]
 
-  - name: batas unggah dari System Settings (1 MiB)
+  - name: upload limit from System Settings (1 MiB)
     request:
       method: POST
       path: /api/method/frappe.core.api.file.get_max_file_size
       json: {}
     expect_same: [status, body]
 
-  - name: Guest untuk DocType di luar daftar ditolak
+  - name: Guest for a DocType outside the list rejected
     request:
       method: POST
       path: /api/method/upload_file
@@ -87,7 +90,7 @@ steps:
         fields: { doctype: KT Parent, is_private: 1 }
     expect_same: [status, body.exc_type, body._server_messages]
 
-  - name: Guest berkas publik ditolak (hanya System Manager)
+  - name: Guest public file rejected (System Manager only)
     request:
       method: POST
       path: /api/method/upload_file
@@ -98,7 +101,7 @@ steps:
         fields: { doctype: KT Public }
     expect_same: [status, body.exc_type, body._server_messages]
 
-  - name: Guest ekstensi di luar daftar ditolak
+  - name: Guest extension outside the list rejected
     request:
       method: POST
       path: /api/method/upload_file
@@ -109,7 +112,7 @@ steps:
         fields: { doctype: KT Simple, is_private: 1 }
     expect_same: [status, body.exc_type, body._server_messages]
 
-  - name: Guest berkas privat ke DocType yang diizinkan
+  - name: Guest private file to an allowed DocType
     request:
       method: POST
       path: /api/method/upload_file
@@ -121,7 +124,7 @@ steps:
     expect_same: [status, body.message.file_name, body.message.is_private, body.message.attached_to_doctype, body.message.owner]
     capture: { fg: body.message.name }
 
-  - name: user_limited berkas publik ditolak (hanya System Manager)
+  - name: user_limited public file rejected (System Manager only)
     request:
       method: POST
       path: /api/method/upload_file
@@ -132,7 +135,7 @@ steps:
         fields: { doctype: KT Simple }
     expect_same: [status, body.exc_type, body._server_messages]
 
-  - name: Administrator ekstensi di luar daftar ditolak
+  - name: Administrator extension outside the list rejected
     request:
       method: POST
       path: /api/method/upload_file
@@ -142,7 +145,7 @@ steps:
         fields: { doctype: KT Simple, is_private: 1 }
     expect_same: [status, body.exc_type, body._server_messages]
 
-  - name: Administrator berkas publik diterima (System Manager)
+  - name: Administrator public file accepted (System Manager)
     request:
       method: POST
       path: /api/method/upload_file
@@ -153,22 +156,22 @@ steps:
     expect_same: [status, body.message.file_name, body.message.is_private, body.message.file_url]
     capture: { fa: body.message.name }
 
-  - name: hapus berkas Guest
+  - name: delete the file of Guest
     request:
       method: DELETE
       path: /api/resource/File/${fg}
     expect_same: [status]
 
-  - name: hapus berkas Administrator
+  - name: delete the file of Administrator
     request:
       method: DELETE
       path: /api/resource/File/${fa}
     expect_same: [status]
 
-  - name: disable_user_pass_login tanpa metode login lain ditolak (G2E-1, LDAP enabled '0' di-cast)
-    # `SystemSettings.validate_user_pass_login`: `frappe.db.get_single_value("LDAP Settings", "enabled")` di-cast
-    # `cast_fieldtype("Check")` (snapshot '0' -> 0), Social Login Key aktif tidak ada, `self.login_with_email_link` 0
-    # -> ValidationError; Karat sebelum G2-fix membaca '0' sebagai str truthy dan menyimpan.
+  - name: disable_user_pass_login without another login method rejected (G2E-1, LDAP enabled '0' is cast)
+    # `SystemSettings.validate_user_pass_login`: `frappe.db.get_single_value("LDAP Settings", "enabled")` is cast with
+    # `cast_fieldtype("Check")` (snapshot '0' -> 0), there is no active Social Login Key, `self.login_with_email_link` 0
+    # -> ValidationError; before G2-fix Karat read '0' as a truthy str and saved.
     request:
       method: PUT
       path: /api/resource/System Settings/System Settings
@@ -181,9 +184,9 @@ steps:
         where: "doctype = 'System Settings' and field in ('disable_user_pass_login', 'login_with_email_link')"
         columns: [field, value]
 
-  - name: pulihkan setelan unggah ke nilai snapshot (runner tidak me-reset sesudah skenario reset)
-    # Skenario `shared` sesudahnya (`upload_*`, `zip_*`) memakai setelan bawaan; tanpa langkah ini ekstensi ZIP ditolak
-    # `validate_file_extension` dan batas 1 MiB berlaku sampai skenario reset berikutnya.
+  - name: restore the upload settings to the snapshot values (the runner does not reset after a reset scenario)
+    # The `shared` scenarios after this one (`upload_*`, `zip_*`) use the default settings; without this step the ZIP
+    # extension is rejected by `validate_file_extension` and the 1 MiB limit applies until the next reset scenario.
     request:
       method: PUT
       path: /api/resource/System Settings/System Settings

@@ -1,8 +1,8 @@
-# Child query `{table_field: [fields]}` (`database/query.py:ChildQuery`, `query_builder/utils.py:
-# execute_child_queries`, FR-DB-2): satu query per field Table setelah query utama (`parent in names`, urutan
-# `idx asc`), list anak per baris (kosong untuk induk tanpa anak), `name` disisipkan lalu dibuang bila tidak
-# diminta, `parent`/`parentfield` hanya bila diminta, dua child query pada DocType inti, Table MultiSelect, dan
-# field anak yang tidak diizinkan dibuang (`apply_field_permissions`).
+# Child query `{table_field: [fields]}` (`database/query.py:ChildQuery`,
+# `query_builder/utils.py: execute_child_queries`, FR-DB-2): one query per Table field after the main query
+# (`parent in names`, order `idx asc`), a list of children per row (empty for a parent without children), `name` is
+# added and then dropped when it was not requested, `parent`/`parentfield` only when requested, two child queries on a
+# core DocType, Table MultiSelect, and child fields without permission are dropped (`apply_field_permissions`).
 name: read/child/child_query
 milestone: M2
 as: Administrator
@@ -10,7 +10,7 @@ headers:
   Accept: application/json
   X-Requested-With: XMLHttpRequest
 steps:
-  - name: child query dengan name
+  - name: child query with name
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.get_list
@@ -22,7 +22,7 @@ steps:
         order_by: name asc
     expect_same: [status, body]
 
-  - name: name disisipkan lalu dibuang
+  - name: name inserted then dropped
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.get_list
@@ -34,7 +34,7 @@ steps:
         order_by: title asc
     expect_same: [status, body]
 
-  - name: parent dan parentfield diminta
+  - name: parent and parentfield requested
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.get_list
@@ -45,7 +45,7 @@ steps:
         filters: [[name, "=", KTP-00005]]
     expect_same: [status, body]
 
-  - name: field anak tidak dikenal dibuang dan list kosong
+  - name: unknown child field dropped and empty list
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.get_list
@@ -56,7 +56,7 @@ steps:
         filters: [[name, "=", KTP-00001]]
     expect_same: [status, body]
 
-  - name: child query dengan list field kosong diabaikan
+  - name: child query with an empty field list ignored
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.get_list
@@ -67,7 +67,7 @@ steps:
         filters: [[name, "=", KTP-00001]]
     expect_same: [status, body]
 
-  - name: dua child query pada DocType inti
+  - name: two child queries on a core DocType
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.get_list
@@ -79,7 +79,7 @@ steps:
         order_by: name asc
     expect_same: [status, body]
 
-  - name: Table MultiSelect sebagai child query
+  - name: Table MultiSelect as a child query
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.get_list
@@ -91,7 +91,7 @@ steps:
         order_by: name asc
     expect_same: [status, body]
 
-  - name: hasil utama kosong tanpa child query
+  - name: empty main result without a child query
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.get_list
@@ -102,7 +102,7 @@ steps:
         filters: [[name, "=", tidak-ada]]
     expect_same: [status, body]
 
-  - name: reportview.get dengan child query
+  - name: reportview.get with a child query
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.get

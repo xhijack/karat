@@ -1,78 +1,72 @@
-//! Peta bundle ber-hash dan `build_version` (www §2.9).
+//! The map of hashed bundles and `build_version` (www §2.9).
 //!
-//! - `frappe/utils/__init__.py:get_assets_json`: `assets/assets.json` lalu `.update(assets/assets-rtl.json)`
-//!   (urutan key: semua key `assets.json`, lalu key `rtl_*` yang baru). Upstream menyimpannya di
-//!   `client_cache` (kunci `assets_json` shared) sampai `bench build`/`clear_cache` menghapusnya; Karat memuatnya
-//!   bersama lingkungan www dan memuat ulang bila mtime salah satu file berubah ([`AssetManifest::is_fresh`]).
-//! - `get_build_version`: `str(os.path.getmtime("sites/assets/assets.json"))`, dibaca setiap panggilan.
+//! - `frappe/utils/__init__.py:get_assets_json`: `assets/assets.json`, then `.update(assets/assets-rtl.json)`
+//!   (key order: all `assets.json` keys, then the new `rtl_*` keys). Upstream keeps it in
+//!   `client_cache` (the shared key `assets_json`) until `bench build`/`clear_cache` deletes it; Karat loads it
+//!   together with the www environment and reloads it if the mtime of one of the files changes
+//!   ([`AssetManifest::is_fresh`]).
+//! - `get_build_version`: `str(os.path.getmtime("sites/assets/assets.json"))`, read on every call.
 //! - `jinja_globals.bundled_asset` + `website/utils.py:abs_url`.
 
 use karat_core::json::py_float_repr;
+use karat_http::{AssetSource, AssetStat};
 use serde_json::{Map, Value as Json};
-use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::path::PathBuf;
 
-/// `jinja_globals.is_rtl`: bahasa kanan-ke-kiri.
+/// `jinja_globals.is_rtl`: right-to-left languages.
 pub const RTL_LANGUAGES: [&str; 4] = ["ar", "he", "fa", "ps"];
 
 #[derive(Debug, Clone)]
 pub struct AssetManifest {
-    dir: PathBuf,
+    source: AssetSource,
     map: Map<String, Json>,
-    /// mtime `assets.json` dan `assets-rtl.json` saat dimuat (None = tidak ada).
-    mtimes: [Option<SystemTime>; 2],
+    /// mtime and size of `assets.json` and `assets-rtl.json` when loaded (None = missing).
+    stats: [Option<AssetStat>; 2],
 }
 
-/// File peta bundle, urutan [`AssetManifest::mtimes`].
+/// The bundle map files, in the order of [`AssetManifest::stats`].
 const MANIFEST_FILES: [&str; 2] = ["assets.json", "assets-rtl.json"];
 
 #[derive(Debug, thiserror::Error)]
 pub enum AssetsError {
-    #[error("gagal membaca {path}: {source}")]
+    #[error("failed to read {path}: {source}")]
     Io {
         path: PathBuf,
         source: std::io::Error,
     },
-    #[error("{path} bukan objek JSON: {reason}")]
+    #[error("{path} is not a JSON object: {reason}")]
     Parse { path: PathBuf, reason: String },
 }
 
 impl AssetManifest {
-    /// Muat `<assets>/assets.json` dan `<assets>/assets-rtl.json` (yang kedua boleh tidak ada).
-    pub fn load(dir: &Path) -> Result<Self, AssetsError> {
-        // mtime diambil sebelum membaca: file yang berubah di antara keduanya membuat peta dimuat ulang lagi.
-        let mtimes = MANIFEST_FILES.map(|f| super::env::mtime(&dir.join(f)));
-        let main = dir.join("assets.json");
-        let mut map = read_map(&main)?.unwrap_or_default();
-        let rtl = dir.join("assets-rtl.json");
-        if let Some(extra) = read_map(&rtl)? {
-            for (k, v) in extra {
-                map.insert(k, v);
-            }
+    /// Loads `assets.json` and `assets-rtl.json` from the asset source (both may be missing).
+    pub fn load(source: &AssetSource) -> Result<Self, AssetsError> {
+        // The mtime is taken before reading: a file that changes between the two makes the map load once more.
+        let stats = stats(source);
+        let mut map = Map::new();
+        for f in MANIFEST_FILES {
+            map.extend(read_map(source, f)?.unwrap_or_default());
         }
         Ok(Self {
-            dir: dir.to_owned(),
+            source: source.clone(),
             map,
-            mtimes,
+            stats,
         })
     }
 
-    /// Untuk uji: peta yang sudah jadi.
-    pub fn from_map(dir: &Path, map: Map<String, Json>) -> Self {
+    /// For tests: a ready-made map.
+    pub fn from_map(source: AssetSource, map: Map<String, Json>) -> Self {
         Self {
-            dir: dir.to_owned(),
+            stats: stats(&source),
+            source,
             map,
-            mtimes: MANIFEST_FILES.map(|f| super::env::mtime(&dir.join(f))),
         }
     }
 
-    /// `assets.json` dan `assets-rtl.json` masih ber-mtime sama dengan saat dimuat (file yang muncul atau hilang
-    /// juga dihitung berubah).
+    /// `assets.json` and `assets-rtl.json` still have the same mtime as when they were loaded (a file that appears or
+    /// disappears also counts as changed).
     pub fn is_fresh(&self) -> bool {
-        MANIFEST_FILES
-            .iter()
-            .zip(&self.mtimes)
-            .all(|(f, m)| super::env::mtime(&self.dir.join(f)) == *m)
+        stats(&self.source) == self.stats
     }
 
     /// `frappe.boot.assets_json`.
@@ -80,8 +74,8 @@ impl AssetManifest {
         &self.map
     }
 
-    /// `jinja_globals.bundled_asset(path, rtl)`: bundle `*.bundle.*` di luar `/assets` diganti nama
-    /// ber-hash (`rtl_` untuk CSS bila RTL), lalu `abs_url`.
+    /// `jinja_globals.bundled_asset(path, rtl)`: a `*.bundle.*` bundle outside `/assets` is replaced by its
+    /// hashed name (`rtl_` for CSS if RTL), then `abs_url`.
     pub fn bundled_asset(&self, path: &str, rtl: bool) -> String {
         let mut path = path.to_owned();
         if path.contains(".bundle.") && !path.starts_with("/assets") {
@@ -97,51 +91,47 @@ impl AssetManifest {
         abs_url(&path)
     }
 
-    /// `frappe.utils.get_build_version()`: repr float Python dari mtime `assets.json`. Bila gagal, upstream
-    /// memakai `random_string(8)`.
+    /// `frappe.utils.get_build_version()`: the Python float repr of the mtime of `assets.json`. On failure upstream
+    /// uses `random_string(8)`.
     pub fn build_version(&self) -> String {
-        let mtime = std::fs::metadata(self.dir.join("assets.json"))
-            .and_then(|m| m.modified())
-            .ok()
-            .and_then(|t| t.duration_since(UNIX_EPOCH).ok());
-        match mtime {
-            // os.stat: st_mtime = sec + nsec * 1e-9 (dihitung sebagai double, sama seperti CPython).
-            Some(d) => py_float_repr(d.as_secs() as f64 + f64::from(d.subsec_nanos()) * 1e-9),
-            None => random_string(8),
+        match self.source.stat(MANIFEST_FILES[0]) {
+            // os.stat: st_mtime = sec + nsec * 1e-9 (computed as a double, the same as CPython).
+            Ok(Some(s)) => py_float_repr(s.mtime as f64 + f64::from(s.mtime_nanos) * 1e-9),
+            _ => random_string(8),
         }
     }
 }
 
-fn read_map(path: &Path) -> Result<Option<Map<String, Json>>, AssetsError> {
-    let text = match std::fs::read_to_string(path) {
-        Ok(t) => t,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(source) => {
-            return Err(AssetsError::Io {
-                path: path.to_owned(),
-                source,
-            });
-        }
+/// A file that cannot be read counts as missing (`load` reports the read error).
+fn stats(source: &AssetSource) -> [Option<AssetStat>; 2] {
+    MANIFEST_FILES.map(|f| source.stat(f).ok().flatten())
+}
+
+fn read_map(assets: &AssetSource, rel: &str) -> Result<Option<Map<String, Json>>, AssetsError> {
+    let bytes = assets.read(rel).map_err(|source| AssetsError::Io {
+        path: assets.locate(rel),
+        source,
+    })?;
+    let Some(bytes) = bytes else {
+        return Ok(None);
     };
-    match serde_json::from_str::<Json>(&text) {
+    let parse = |reason: String| AssetsError::Parse {
+        path: assets.locate(rel),
+        reason,
+    };
+    match serde_json::from_slice::<Json>(&bytes) {
         Ok(Json::Object(m)) => Ok(Some(m)),
-        Ok(_) => Err(AssetsError::Parse {
-            path: path.to_owned(),
-            reason: "bukan objek".into(),
-        }),
-        Err(e) => Err(AssetsError::Parse {
-            path: path.to_owned(),
-            reason: e.to_string(),
-        }),
+        Ok(_) => Err(parse("not an object".into())),
+        Err(e) => Err(parse(e.to_string())),
     }
 }
 
-/// `frappe.utils.random_string(length)`: huruf dan angka acak.
+/// `frappe.utils.random_string(length)`: random letters and digits.
 fn random_string(len: usize) -> String {
     karat_core::random::generate_hash(len).unwrap_or_else(|_| "0".repeat(len))
 }
 
-/// `website/utils.py:abs_url`. Path kosong: upstream mengembalikan `None`, yang tercetak `"None"` di f-string
+/// `website/utils.py:abs_url`. Empty path: upstream returns `None`, which is printed as `"None"` in the f-string of
 /// `include_*`.
 pub fn abs_url(path: &str) -> String {
     if path.is_empty() {
@@ -162,6 +152,7 @@ pub fn abs_url(path: &str) -> String {
 mod tests {
     use super::*;
     use serde_json::json;
+    use std::time::UNIX_EPOCH;
 
     fn manifest() -> AssetManifest {
         let Json::Object(map) = json!({
@@ -171,11 +162,11 @@ mod tests {
         }) else {
             unreachable!()
         };
-        AssetManifest::from_map(Path::new("/nonexistent"), map)
+        AssetManifest::from_map(PathBuf::from("/nonexistent").into(), map)
     }
 
     #[test]
-    fn bundled_asset_seperti_jinja_globals() {
+    fn bundled_asset_like_jinja_globals() {
         let m = manifest();
         assert_eq!(
             m.bundled_asset("desk.bundle.js", false),
@@ -185,9 +176,9 @@ mod tests {
             m.bundled_asset("desk.bundle.css", true),
             "/assets/frappe/dist/css-rtl/desk.bundle.ABC.css"
         );
-        // Tidak ada di peta: path asli + abs_url.
+        // Not in the map: the original path + abs_url.
         assert_eq!(m.bundled_asset("nope.bundle.js", false), "/nope.bundle.js");
-        // Bukan bundle: hanya abs_url.
+        // Not a bundle: only abs_url.
         assert_eq!(
             m.bundled_asset("website_script.js", false),
             "/website_script.js"
@@ -196,7 +187,7 @@ mod tests {
             m.bundled_asset("/assets/frappe/icons/lucide/icons.svg", false),
             "/assets/frappe/icons/lucide/icons.svg"
         );
-        // Path /assets tidak dipetakan walau memuat .bundle.
+        // An /assets path is not mapped even if it contains .bundle.
         assert_eq!(
             m.bundled_asset("/assets/x.bundle.js", false),
             "/assets/x.bundle.js"
@@ -204,16 +195,16 @@ mod tests {
     }
 
     #[test]
-    fn abs_url_seperti_upstream() {
+    fn abs_url_like_upstream() {
         assert_eq!(abs_url("https://x/y"), "https://x/y");
         assert_eq!(abs_url("tel:123"), "tel:123");
         assert_eq!(abs_url("a/b"), "/a/b");
         assert_eq!(abs_url(""), "None");
     }
 
-    /// Peta dimuat ulang bila mtime `assets.json` berubah atau `assets-rtl.json` muncul (S-WWW-13 dihapus).
+    /// The map is reloaded if the mtime of `assets.json` changes or `assets-rtl.json` appears (S-WWW-13 removed).
     #[test]
-    fn segar_selama_mtime_sama() {
+    fn fresh_while_mtime_is_unchanged() {
         let dir = std::env::temp_dir().join(format!("karat-assets-fresh-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
@@ -228,14 +219,14 @@ mod tests {
                 .unwrap();
         };
         set_mtime(1_796_609_268);
-        let m = AssetManifest::load(&dir).unwrap();
+        let m = AssetManifest::load(&dir.clone().into()).unwrap();
         assert!(m.is_fresh());
         set_mtime(1_796_609_269);
         assert!(!m.is_fresh());
-        let m = AssetManifest::load(&dir).unwrap();
+        let m = AssetManifest::load(&dir.clone().into()).unwrap();
         assert!(m.is_fresh());
         std::fs::write(dir.join("assets-rtl.json"), "{}").unwrap();
-        assert!(!m.is_fresh(), "file rtl baru");
+        assert!(!m.is_fresh(), "new rtl file");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -252,7 +243,7 @@ mod tests {
             .unwrap()
             .set_modified(t)
             .unwrap();
-        let m = AssetManifest::load(&dir).unwrap();
+        let m = AssetManifest::load(&dir.clone().into()).unwrap();
         assert_eq!(m.build_version(), "1796609268.0");
         std::fs::remove_dir_all(&dir).unwrap();
     }

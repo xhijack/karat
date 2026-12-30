@@ -1,8 +1,8 @@
-# Discard draft lewat Desk (FR-DOC-1, FR-DOC-3; tahap S6). Upstream `model/document.py: Document.discard` (1675–1693):
-# `_action="discard"`, `set_user_and_timestamp`, `check_if_latest` tanpa transisi, docstatus selain 0 ->
-# `ValidationError(("Only draft documents can be discarded", n))` (repr tuple, tanpa `_server_messages`),
-# `before_discard`, `db_set("docstatus", 2)` (UPDATE `docstatus`, `modified`, `modified_by`; tanpa Version),
-# `on_discard`. `desk/form/save.py: discard` memuat dokumen dari DB.
+# Discard a draft through Desk (FR-DOC-1, FR-DOC-3; stage S6). Upstream `model/document.py: Document.discard`
+# (1675–1693): `_action="discard"`, `set_user_and_timestamp`, `check_if_latest` without a transition, a docstatus other
+# than 0 -> `ValidationError(("Only draft documents can be discarded", n))` (repr of a tuple, no `_server_messages`),
+# `before_discard`, `db_set("docstatus", 2)` (UPDATE of `docstatus`, `modified`, `modified_by`; no Version),
+# `on_discard`. `desk/form/save.py: discard` loads the document from the DB.
 name: write/lifecycle/discard
 as: user_limited@example.com
 milestone: M3
@@ -37,7 +37,7 @@ steps:
     db_check:
       - { table: tabKT Ref Doc, where: "name = '${n}'" }
 
-  - name: desk discard dokumen yang sudah discarded
+  - name: desk discard an already discarded document
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.discard
@@ -45,7 +45,7 @@ steps:
       form: { doctype: KT Ref Doc, name: "${n}" }
     expect_same: [status, body.exc_type, body._server_messages, body.exception]
 
-  - name: savedocs save pada dokumen discarded
+  - name: savedocs save on a discarded document
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -55,7 +55,7 @@ steps:
         action: Save
     expect_same: [status, body.exc_type, body._server_messages, body.exception]
 
-  - name: savedocs insert langsung submit
+  - name: savedocs insert submits directly
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -68,7 +68,7 @@ steps:
     db_check:
       - { table: tabKT Ref Doc, where: "name = '${s}'" }
 
-  - name: desk discard dokumen submitted
+  - name: desk discard submitted document
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.discard
@@ -78,7 +78,7 @@ steps:
     db_check:
       - { table: tabKT Ref Doc, where: "name = '${s}'" }
 
-  - name: desk discard dokumen yang tidak ada
+  - name: desk discard document that does not exist
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.discard

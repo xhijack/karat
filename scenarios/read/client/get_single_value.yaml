@@ -1,6 +1,6 @@
-# frappe.client.get_single_value (frappe/client.py:get_single_value -> database/database.py:get_single_value):
-# cast per fieldtype meta atau get_default_df, Date NULL -> 0001-01-01, field tidak ada (417), DocType bukan Single
-# (tidak ada baris tabSingles -> "" untuk Data).
+# frappe.client.get_single_value (frappe/client.py:get_single_value -> database/database.py:get_single_value): cast per
+# fieldtype from the meta or get_default_df, Date NULL -> 0001-01-01, missing field (417), DocType that is not a Single
+# (no tabSingles row -> "" for Data).
 name: read/client/get_single_value
 as: Administrator
 milestone: M2
@@ -27,11 +27,11 @@ steps:
     request: { method: GET, path: /api/method/frappe.client.get_single_value, query: { doctype: KT Single, field: modified } }
     expect_same: [status, raw]
 
-  - name: field tidak ada
+  - name: field does not exist
     request: { method: GET, path: /api/method/frappe.client.get_single_value, query: { doctype: KT Single, field: nope } }
     expect_same: [status, body, raw]
 
-  - name: DocType bukan Single
+  - name: DocType is not a Single
     request: { method: GET, path: /api/method/frappe.client.get_single_value, query: { doctype: KT Simple, field: title } }
     expect_same: [status, raw]
 
@@ -39,6 +39,6 @@ steps:
     request: { method: GET, path: /api/method/frappe.client.get_single_value, query: { doctype: System Settings, field: time_zone } }
     expect_same: [status, raw]
 
-  - name: field tanpa argumen
+  - name: field without an argument
     request: { method: GET, path: /api/method/frappe.client.get_single_value, query: { doctype: KT Single } }
     expect_same: [status, body, raw]

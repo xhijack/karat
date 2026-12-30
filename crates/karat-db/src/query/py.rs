@@ -1,9 +1,9 @@
-//! Perilaku Python yang terlihat dari luar mesin query: nama tipe, `repr`, `sbool`, dan operasi `len`/indeks
-//! pada nilai hasil `json.loads` (pesan `TypeError`/`KeyError`/`IndexError` ikut masuk body error).
+//! Python behaviour that is visible from outside the query engine: type names, `repr`, `sbool`, and `len`/index
+//! operations on `json.loads` values (the `TypeError`/`KeyError`/`IndexError` messages end up in the error body).
 
 use serde_json::Value as Json;
 
-/// `type(x).__name__` untuk nilai hasil `json.loads`.
+/// `type(x).__name__` for a `json.loads` value.
 pub fn type_name(v: &Json) -> &'static str {
     match v {
         Json::Null => "NoneType",
@@ -21,8 +21,8 @@ pub fn truthy(v: &Json) -> bool {
     karat_core::pystr::truthy(v)
 }
 
-/// `bool(frappe.utils.sbool(x))`: `"true"`/`"1"` -> True, `"false"`/`"0"` -> False (tanpa peka huruf), selain
-/// itu kebenaran nilai aslinya.
+/// `bool(frappe.utils.sbool(x))`: `"true"`/`"1"` -> True, `"false"`/`"0"` -> False (case insensitive), otherwise
+/// the truth value of the original value.
 pub fn sbool(v: &Json) -> bool {
     match v {
         Json::String(s) => match s.to_lowercase().as_str() {
@@ -34,8 +34,8 @@ pub fn sbool(v: &Json) -> bool {
     }
 }
 
-/// `isinstance(x, FilterValue)` dengan `FilterValue = str | int | bool` (`database/utils.py`). Float dan None
-/// bukan FilterValue.
+/// `isinstance(x, FilterValue)` with `FilterValue = str | int | bool` (`database/utils.py`). Float and None
+/// are not a FilterValue.
 pub fn is_filter_value(v: &Json) -> bool {
     match v {
         Json::String(_) | Json::Bool(_) => true,
@@ -46,32 +46,50 @@ pub fn is_filter_value(v: &Json) -> bool {
 
 pub use karat_core::pystr::repr_str;
 
-/// `repr(x)` untuk nilai hasil `json.loads` (dipakai pesan `ValueError`/`KeyError` upstream).
+/// `repr(x)` for a `json.loads` value (used by upstream's `ValueError`/`KeyError` messages).
 pub fn repr(v: &Json) -> String {
+    let mut out = String::new();
+    write_repr(&mut out, v);
+    out
+}
+
+/// All levels write to one `out`, so the cost is the length of the result, not multiplied by its depth.
+fn write_repr(out: &mut String, v: &Json) {
     match v {
-        Json::Null => "None".into(),
-        Json::Bool(true) => "True".into(),
-        Json::Bool(false) => "False".into(),
+        Json::Null => out.push_str("None"),
+        Json::Bool(true) => out.push_str("True"),
+        Json::Bool(false) => out.push_str("False"),
         Json::Number(n) => match n.as_f64() {
-            Some(f) if n.is_f64() => karat_core::json::py_float_repr(f),
-            _ => n.to_string(),
+            Some(f) if n.is_f64() => out.push_str(&karat_core::json::py_float_repr(f)),
+            _ => out.push_str(&n.to_string()),
         },
-        Json::String(s) => repr_str(s),
+        Json::String(s) => out.push_str(&repr_str(s)),
         Json::Array(items) => {
-            let parts: Vec<String> = items.iter().map(repr).collect();
-            format!("[{}]", parts.join(", "))
+            out.push('[');
+            for (i, v) in items.iter().enumerate() {
+                if i > 0 {
+                    out.push_str(", ");
+                }
+                write_repr(out, v);
+            }
+            out.push(']');
         }
         Json::Object(m) => {
-            let parts: Vec<String> = m
-                .iter()
-                .map(|(k, v)| format!("{}: {}", repr_str(k), repr(v)))
-                .collect();
-            format!("{{{}}}", parts.join(", "))
+            out.push('{');
+            for (i, (k, v)) in m.iter().enumerate() {
+                if i > 0 {
+                    out.push_str(", ");
+                }
+                out.push_str(&repr_str(k));
+                out.push_str(": ");
+                write_repr(out, v);
+            }
+            out.push('}');
         }
     }
 }
 
-/// `str(x)` (`cstr` untuk nilai bukan None).
+/// `str(x)` (`cstr` for a value that is not None).
 pub fn str_of(v: &Json) -> String {
     match v {
         Json::String(s) => s.clone(),
@@ -79,7 +97,7 @@ pub fn str_of(v: &Json) -> String {
     }
 }
 
-/// Kelas exception builtin dari operasi Python pada nilai JSON.
+/// Builtin exception class of a Python operation on a JSON value.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PyExc {
     TypeError,
@@ -88,7 +106,7 @@ pub enum PyExc {
     IndexError,
 }
 
-/// Kegagalan operasi Python pada nilai JSON: kelas exception builtin dan pesannya.
+/// Failure of a Python operation on a JSON value: the builtin exception class and its message.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PyErr {
     pub exc: PyExc,
@@ -117,7 +135,7 @@ pub fn len(v: &Json) -> Result<usize, PyErr> {
     }
 }
 
-/// `x[i]` untuk indeks int non-negatif.
+/// `x[i]` for a non-negative int index.
 pub fn index(v: &Json, i: usize) -> Result<Json, PyErr> {
     match v {
         Json::String(s) => s
@@ -129,7 +147,7 @@ pub fn index(v: &Json, i: usize) -> Result<Json, PyErr> {
             .get(i)
             .cloned()
             .ok_or_else(|| PyErr::new(PyExc::IndexError, "list index out of range")),
-        // Key dict hasil JSON selalu str, jadi indeks int tidak pernah cocok.
+        // Dict keys from JSON are always str, so an int index never matches.
         Json::Object(_) => Err(PyErr::new(PyExc::KeyError, i.to_string())),
         other => Err(PyErr::new(
             PyExc::TypeError,
@@ -138,7 +156,7 @@ pub fn index(v: &Json, i: usize) -> Result<Json, PyErr> {
     }
 }
 
-/// `for x in v`: elemen list, key dict, atau karakter str.
+/// `for x in v`: list elements, dict keys, or str characters.
 pub fn iterate(v: &Json) -> Result<Vec<Json>, PyErr> {
     match v {
         Json::String(s) => Ok(s.chars().map(|c| Json::String(c.to_string())).collect()),
@@ -151,7 +169,7 @@ pub fn iterate(v: &Json) -> Result<Vec<Json>, PyErr> {
     }
 }
 
-/// `str.isdigit()` (versi ASCII; digit Unicode lain tidak dipakai nama field Frappe).
+/// `str.isdigit()` (ASCII version; Frappe field names do not use other Unicode digits).
 pub fn is_digit(s: &str) -> bool {
     !s.is_empty() && s.chars().all(|c| c.is_ascii_digit())
 }
@@ -161,7 +179,7 @@ pub fn is_alnum(s: &str) -> bool {
     !s.is_empty() && s.chars().all(char::is_alphanumeric)
 }
 
-/// `Python/suggestions.c`: biaya pindah dan beda huruf besar/kecil.
+/// `Python/suggestions.c`: the cost of a move and of an upper/lower case difference.
 const MOVE_COST: usize = 2;
 const CASE_COST: usize = 1;
 const MAX_STRING_SIZE: usize = 40;
@@ -182,7 +200,7 @@ fn substitution_cost(a: u8, b: u8) -> usize {
     }
 }
 
-/// `levenshtein_distance(a, b, max_cost)` CPython: afiks bersama dibuang, hasil > `max_cost` berarti gagal.
+/// CPython's `levenshtein_distance(a, b, max_cost)`: common affixes are dropped, a result > `max_cost` means failure.
 fn levenshtein(a: &[u8], b: &[u8], max_cost: usize) -> usize {
     let (mut a, mut b) = (a, b);
     while let (Some(x), Some(y)) = (a.first(), b.first()) {
@@ -232,9 +250,9 @@ fn levenshtein(a: &[u8], b: &[u8], max_cost: usize) -> usize {
     result
 }
 
-/// `_Py_CalculateSuggestions(dir, name)`: kandidat terdekat untuk pesan `Did you mean '...'?` (CPython 3.14:
-/// `got an unexpected keyword argument`, `AttributeError`). Kandidat sama dengan `name` dilewati; yang pertama
-/// menang bila jaraknya sama.
+/// `_Py_CalculateSuggestions(dir, name)`: the closest candidate for the `Did you mean '...'?` message (CPython 3.14:
+/// `got an unexpected keyword argument`, `AttributeError`). A candidate equal to `name` is skipped; the first one
+/// wins if the distance is the same.
 pub fn suggestion<'a>(name: &str, candidates: &[&'a str]) -> Option<&'a str> {
     if candidates.len() >= MAX_CANDIDATE_ITEMS {
         return None;
@@ -265,7 +283,7 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn repr_seperti_python() {
+    fn repr_like_python() {
         assert_eq!(repr(&json!("foo")), "'foo'");
         assert_eq!(repr(&json!("it's")), "\"it's\"");
         assert_eq!(
@@ -274,10 +292,43 @@ mod tests {
         );
         assert_eq!(repr(&json!({"k": [1]})), "{'k': [1]}");
         assert_eq!(repr(&json!(1e16)), "1e+16");
+        assert_eq!(
+            repr(&json!({"a": {"b": [], "c": {}}, "d\n": [[1, 2], "x"]})),
+            "{'a': {'b': [], 'c': {}}, 'd\\n': [[1, 2], 'x']}"
+        );
+    }
+
+    /// The innermost content is copied once, not once per level: 1,000 levels are almost as fast as the content alone.
+    #[test]
+    fn repr_proportional_to_its_output() {
+        let leaf = json!("x".repeat(1024 * 1024));
+        let deep = (0..1_000).fold(leaf.clone(), |v, i| {
+            if i % 2 == 0 {
+                Json::Array(vec![v])
+            } else {
+                Json::Object([("k".to_owned(), v)].into_iter().collect())
+            }
+        });
+        let fastest = |v| {
+            let run = |_| {
+                let start = std::time::Instant::now();
+                let text = repr(v);
+                (start.elapsed(), text.len())
+            };
+            (0..3).map(run).min().unwrap()
+        };
+        let ((leaf, short), (deep, long)) = (fastest(&leaf), fastest(&deep));
+        println!(
+            "TIME repr {} us, its content only {} us",
+            deep.as_micros(),
+            leaf.as_micros()
+        );
+        assert_eq!(long, short + 500 * "[]".len() + 500 * "{'k': }".len());
+        assert!(deep < leaf * 3, "{deep:?} {leaf:?}");
     }
 
     #[test]
-    fn sbool_dan_filtervalue() {
+    fn sbool_and_filtervalue() {
         assert!(sbool(&json!("1")));
         assert!(!sbool(&json!("false")));
         assert!(sbool(&json!("yes")));
@@ -287,9 +338,10 @@ mod tests {
         assert!(!is_filter_value(&json!(null)));
     }
 
-    /// Pembanding CPython 3.14.8 oracle (`execute(None, **{k: 1})` dengan signature `DatabaseQuery.execute`).
+    /// Comparison with the oracle's CPython 3.14.8 (`execute(None, **{k: 1})` with the signature of
+    /// `DatabaseQuery.execute`).
     #[test]
-    fn saran_seperti_cpython() {
+    fn suggestions_like_cpython() {
         let params = [
             "self",
             "fields",
@@ -331,7 +383,7 @@ mod tests {
     }
 
     #[test]
-    fn len_dan_indeks() {
+    fn len_and_index() {
         assert_eq!(len(&json!("abc")), Ok(3));
         assert_eq!(index(&json!("abc"), 1), Ok(json!("b")));
         assert_eq!(

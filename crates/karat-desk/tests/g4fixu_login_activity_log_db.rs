@@ -1,15 +1,17 @@
-//! K-M5-75 (G4-fix-u; review G4 G4B-2 bagian b, aturan K-M5-70): login dengan pagar S-DOC-08 atas Activity Log tidak
-//! meninggalkan sesi yatim. Upstream `auth.py:LoginManager.post_login` -> `make_session` -> `Session.start`
-//! (`sessions.py`: `insert_session_record`, `frappe.db.set_value("User", ...)` `last_login`, `frappe.db.commit()`), lalu
-//! `run_trigger("on_session_creation")` -> `core/doctype/activity_log/feed.py:login_feed` (insert Activity Log). Di
-//! Karat insert Activity Log dengan Notification aktif atas Activity Log atau User Type non-standar (sumber
-//! `GUARD_SQL`) dijawab D-4 S-DOC-08; sejak G4-fix-u pagar itu diperiksa sebelum commit `Session.start`
-//! (`feed::login_feed_d4_precheck` lewat `AuthEvents::precheck_authentication_log`), jadi 501 tanpa sesi baru,
-//! tanpa Activity Log, dan `last_login` tetap. Kode lama: sesi dan `last_login` ter-commit sebelum D-4.
+//! K-M5-75 (G4-fix-u; review G4 G4B-2 part b, rule K-M5-70): a login with an S-DOC-08 guard on Activity Log does
+//! not leave an orphan session. Upstream `auth.py:LoginManager.post_login` -> `make_session` -> `Session.start`
+//! (`sessions.py`: `insert_session_record`, `frappe.db.set_value("User", ...)` `last_login`, `frappe.db.commit()`),
+//! then `run_trigger("on_session_creation")` -> `core/doctype/activity_log/feed.py:login_feed` (Activity Log
+//! insert). In Karat an Activity Log insert with an enabled Notification on Activity Log or a non-standard User
+//! Type (sources of `GUARD_SQL`) is answered with D-4 S-DOC-08; since G4-fix-u that guard is checked before the
+//! commit of `Session.start` (`feed::login_feed_d4_precheck` through `AuthEvents::precheck_authentication_log`), so
+//! it is a 501 without a new session, without an Activity Log, and with `last_login` unchanged. Old code: the
+//! session and `last_login` were committed before the D-4.
 //!
-//! Request lewat router lengkap (`POST /api/method/login` `user_limited`, fixture v2) seperti produksi. Baris
-//! konfigurasi di-commit (dibaca lewat koneksi lepas) lalu dihapus; baris yang mungkin ter-commit kode lama (sesi,
-//! Activity Log, kolom login User) dipulihkan di akhir. Tanpa `KARAT_TEST_SITES` uji dilewati.
+//! The requests go through the full router (`POST /api/method/login` `user_limited`, fixture v2) as in production.
+//! The configuration rows are committed (read over a detached connection) and then deleted; rows that the old code
+//! may have committed (session, Activity Log, login columns of User) are restored at the end. Without
+//! `KARAT_TEST_SITES` the tests are skipped.
 //!
 //! ```text
 //! KARAT_TEST_SITES=$PWD/var/sites-karat_x cargo test -p karat-desk --test g4fixu_login_activity_log_db
@@ -34,8 +36,8 @@ fn repo_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
-/// Router seperti `karat serve` (tanpa realtime), pola `g4fixu_add_comment_db.rs`, dengan jembatan `AuthEvents`
-/// Activity Log dari `karat-doc`.
+/// Router as in `karat serve` (without realtime), the pattern of `g4fixu_add_comment_db.rs`, with the Activity Log
+/// `AuthEvents` bridge from `karat-doc`.
 fn router() -> Option<axum::Router> {
     let sites = std::env::var("KARAT_TEST_SITES").ok()?;
     let mut reg = Registry::new();
@@ -48,7 +50,7 @@ fn router() -> Option<axum::Router> {
     karat_jobs::install(&mut reg, karat_jobs::JobsBackend::Inline, 1).unwrap();
     let config = AppConfig {
         sites: PathBuf::from(sites),
-        assets: repo_root().join("var/assets"),
+        assets: repo_root().join("var/assets").into(),
         apps: repo_root().join("var/apps"),
         db_max_connections: 2,
         ..AppConfig::default()
@@ -105,7 +107,7 @@ async fn names(ctx: &mut Ctx, sql: &str) -> Vec<String> {
         .collect()
 }
 
-/// Isi yang bisa ditulis login: sid sesi, nama Activity Log, dan kolom login User.
+/// What a login can write: the session sid, the Activity Log name, and the login columns of User.
 #[derive(Debug, PartialEq)]
 struct Snapshot {
     sessions: Vec<String>,
@@ -134,12 +136,12 @@ async fn snapshot(ctx: &mut Ctx) -> Snapshot {
     }
 }
 
-/// Konfigurasi pagar S-DOC-08 atas Activity Log yang diuji.
+/// The S-DOC-08 guard configurations on Activity Log under test.
 #[derive(Debug, Clone, Copy)]
 enum Config {
-    /// Notification atas Activity Log (event New, System Notification).
+    /// Notification on Activity Log (event New, System Notification).
     NotificationActivityLog,
-    /// User Type non-standar (sumber `GUARD_SQL` global).
+    /// Non-standard User Type (a global `GUARD_SQL` source).
     UserType,
 }
 
@@ -181,7 +183,7 @@ async fn set_config(config: Config, on: bool) {
     c.db.commit_and_chain().await.unwrap();
 }
 
-/// Pulihkan baris yang ditulis login (hanya terjadi dengan kode lama atau bila uji gagal).
+/// Restore the rows written by the login (only happens with the old code or when the test fails).
 async fn restore(before: &Snapshot) {
     let mut c = new_ctx().await;
     let after = snapshot(&mut c).await;
@@ -209,9 +211,9 @@ async fn restore(before: &Snapshot) {
 }
 
 #[tokio::test]
-async fn g4fixu_login_pagar_activity_log_tanpa_sesi_yatim() {
+async fn g4fixu_login_activity_log_guard_without_orphan_session() {
     if router().is_none() {
-        eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+        eprintln!("KARAT_TEST_SITES is not set, skipped");
         return;
     }
     let mut c = new_ctx().await;
@@ -227,24 +229,26 @@ async fn g4fixu_login_pagar_activity_log_tanpa_sesi_yatim() {
     for config in [Config::NotificationActivityLog, Config::UserType] {
         let before = snapshot(&mut c).await;
         set_config(config, true).await;
-        // Router baru per konfigurasi: cache L1 pagar `GUARD_SQL` dibaca ulang lewat koneksi lepas.
+        // A new router per configuration: the L1 cache of the `GUARD_SQL` guard is read again over a detached
+        // connection.
         let router = router().unwrap();
         let (status, body) = login(&router).await;
         set_config(config, false).await;
         let after = snapshot(&mut c).await;
-        if status != 501 || !body.contains("simpan Activity Log") {
+        if status != 501 || !body.contains("saving Activity Log") {
             failures.push(format!(
-                "{config:?}: status {status}, body {body}; harap 501 pagar Activity Log"
+                "{config:?}: status {status}, body {body}; expected 501 from the Activity Log guard"
             ));
         }
         if after != before {
             failures.push(format!(
-                "{config:?}: tulisan ter-commit sebelum D-4 (sesi yatim): sebelum {before:?}, sesudah {after:?}"
+                "{config:?}: writes were committed before D-4 (orphan session): before {before:?}, after {after:?}"
             ));
         }
         restore(&before).await;
     }
-    // Kolom login User dipulihkan ke nilai awal (kode lama meng-commit `last_login`/`last_ip`/`last_active`).
+    // The login columns of User are restored to their initial values (the old code committed
+    // `last_login`/`last_ip`/`last_active`).
     exec(
         &mut c,
         "UPDATE `tabUser` SET `last_login` = ?, `last_ip` = ?, `last_active` = ? WHERE `name` = ?",

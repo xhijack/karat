@@ -1,0 +1,130 @@
+# A private File attached to itself, and two Files attached to each other (K-M6-32).
+# `core/doctype/file/file.py:has_permission` (1129-1166) passes on to the `has_permission` of the document it refers to,
+# so a reader who is neither the owner nor Administrator goes round without end: Python stops it with `RecursionError`
+# (500), Karat with the limit `karat_core::ctx::MAX_NESTED`. Before that limit existed, Karat's stack ran out and its
+# process died for all users. Both sides are exactly the same, so there is no deviation. The File list uses an SQL
+# condition (`get_permission_query_conditions`), not `has_permission`, so it still works. The owner passes before the
+# reference is read, and may delete.
+name: write/file/nested_cycle
+milestone: M6
+isolation: reset
+db_diff: auto
+headers:
+  Accept: "application/json"
+  Authorization: "token ktlimitedkey001:ktlimitedsec001"
+steps:
+  - name: upload one private File
+    request:
+      method: POST
+      path: /api/method/upload_file
+      multipart:
+        files:
+          - { field: file, filename: "kt6-siklus-a.txt", content: "kt6-siklus-a ${run_id}\n", content_type: text/plain }
+        fields: { is_private: 1 }
+    expect_same: [status, body]
+    capture: { a: body.message.name }
+
+  - name: attached to itself
+    request:
+      method: PUT
+      path: "/api/resource/File/${a}"
+      json: { attached_to_doctype: File, attached_to_name: "${a}" }
+    expect_same: [status, body]
+
+  - name: another user reads that File
+    request:
+      method: GET
+      path: "/api/resource/File/${a}"
+      headers: { Authorization: "token ktsysmgrkey0001:ktsysmgrsec0001" }
+    expect_same: [status, headers.content-type, body]
+
+  - name: the server still responds
+    request:
+      method: GET
+      path: "/api/method/frappe.auth.get_logged_user"
+    expect_same: [status, body]
+
+  - name: getdoc by another user
+    request:
+      method: GET
+      path: "/api/method/frappe.desk.form.load.getdoc"
+      headers: { Authorization: "token ktsysmgrkey0001:ktsysmgrsec0001" }
+      query: { doctype: File, name: "${a}" }
+    expect_same: [status, headers.content-type, body]
+
+  - name: File list by another user
+    request:
+      method: GET
+      path: "/api/resource/File"
+      headers: { Authorization: "token ktsysmgrkey0001:ktsysmgrsec0001" }
+      query: { filters: "[[\"name\",\"=\",\"${a}\"]]", fields: "[\"name\",\"attached_to_name\"]" }
+    expect_same: [status, headers.content-type, body]
+
+  - name: the owner reads that File
+    request:
+      method: GET
+      path: "/api/resource/File/${a}"
+    expect_same: [status, headers.content-type, body]
+
+  - name: second File
+    request:
+      method: POST
+      path: /api/method/upload_file
+      multipart:
+        files:
+          - { field: file, filename: "kt6-siklus-b.txt", content: "kt6-siklus-b ${run_id}\n", content_type: text/plain }
+        fields: { is_private: 1 }
+    expect_same: [status, body]
+    capture: { b: body.message.name }
+
+  - name: third File attached to the second File
+    request:
+      method: POST
+      path: /api/method/upload_file
+      multipart:
+        files:
+          - { field: file, filename: "kt6-siklus-c.txt", content: "kt6-siklus-c ${run_id}\n", content_type: text/plain }
+        fields: { doctype: File, docname: "${b}", is_private: 1 }
+    expect_same: [status, body]
+    capture: { c: body.message.name }
+
+  - name: second File attached to the third File
+    request:
+      method: PUT
+      path: "/api/resource/File/${b}"
+      json: { attached_to_doctype: File, attached_to_name: "${c}" }
+    expect_same: [status, body]
+
+  - name: another user reads the second File
+    request:
+      method: GET
+      path: "/api/resource/File/${b}"
+      headers: { Authorization: "token ktsysmgrkey0001:ktsysmgrsec0001" }
+    expect_same: [status, headers.content-type, body]
+
+  - name: another user reads the third File
+    request:
+      method: GET
+      path: "/api/resource/File/${c}"
+      headers: { Authorization: "token ktsysmgrkey0001:ktsysmgrsec0001" }
+    expect_same: [status, headers.content-type, body]
+
+  - name: delete the File attached to itself
+    request: { method: DELETE, path: "/api/resource/File/${a}" }
+    expect_same: [status, body]
+
+  - name: delete the second File with its attachments
+    request: { method: DELETE, path: "/api/resource/File/${b}" }
+    expect_same: [status, body]
+
+  - name: the third File is deleted too
+    request:
+      method: GET
+      path: "/api/resource/File/${c}"
+    expect_same: [status, headers.content-type, body]
+
+  - name: the server still responds at the end
+    request:
+      method: GET
+      path: "/api/method/frappe.auth.get_logged_user"
+    expect_same: [status, body]

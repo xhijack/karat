@@ -1,11 +1,11 @@
-# Cek link statis saat hapus (FR-DOC-11; tahap S12, docs/m3/delete.md 2.3, 2.5). `model/delete_doc.py:
-# check_if_doc_is_linked`: field Link ke DocType yang dihapus dari `get_link_fields` (Link biasa dan Link di tabel
-# child), tanpa filter `docstatus` untuk Delete; baris child dilaporkan lewat induknya (tanpa nomor baris).
-# `raise_link_exists_exception` -> 417 `LinkExistsError` "Cannot delete or cancel because {dt} {link} is linked with
-# {dt2} {link2} {row}" (spasi di akhir bila tanpa baris). Pesan sama lewat `frappe.client.delete`, v1, dan v2. KT
-# Parent (`format:KTP-{#####}`) dibuat lewat v2 ber-`name` (`flags.name_set`), jadi counter `''` tidak tersentuh;
-# hapusnya hanya membaca `tabSeries` (`revert_series_if_last`, kunci `format:...` tidak ada). KT Types (Prompt) diberi
-# nama dari `${uniq}`.
+# Static link check on delete (FR-DOC-11; stage S12, docs/m3/delete.md 2.3, 2.5).
+# `model/delete_doc.py: check_if_doc_is_linked`: Link fields to the DocType being deleted from `get_link_fields` (normal
+# Links and Links in child tables), without a `docstatus` filter for Delete; a child row is reported through its parent
+# (without a row number). `raise_link_exists_exception` -> 417 `LinkExistsError` "Cannot delete or cancel because {dt}
+# {link} is linked with {dt2} {link2} {row}" (a trailing space when there is no row). The message is the same through
+# `frappe.client.delete`, v1, and v2. KT Parent (`format:KTP-{#####}`) is created through v2 with a `name`
+# (`flags.name_set`), so the counter `''` is not touched; its delete only reads `tabSeries` (`revert_series_if_last`,
+# the key `format:...` does not exist). KT Types (Prompt) gets a name from `${uniq}`.
 name: write/delete/link_static
 as: Administrator
 milestone: M3
@@ -19,7 +19,7 @@ steps:
       json: { name: "${t}-s", title: "${t}-s" }
     expect_same: [status, body]
 
-  - name: KT Parent merujuk lewat field simple
+  - name: KT Parent references via field simple
     request:
       method: POST
       path: /api/v2/document/KT Parent
@@ -31,25 +31,25 @@ steps:
           - { item: "${t}-i1", qty: 1 }
     expect_same: [status, body]
 
-  - name: frappe.client.delete ter-link (417)
+  - name: frappe.client.delete linked (417)
     request:
       method: POST
       path: /api/method/frappe.client.delete
       json: { doctype: KT Simple, name: "${t}-s" }
     expect_same: [status, error_shape, body, raw]
 
-  - name: v1 DELETE ter-link (417)
+  - name: v1 DELETE linked (417)
     request: { method: DELETE, path: "/api/resource/KT Simple/${t}-s" }
     expect_same: [status, error_shape, body, raw]
 
-  - name: v2 DELETE ter-link (417), dokumen tetap
+  - name: v2 DELETE linked (417), the document stays
     request: { method: DELETE, path: "/api/v2/document/KT Simple/${t}-s" }
     expect_same: [status, error_shape, body, raw]
     db_check:
       - { table: tabKT Simple, where: "name = '${t}-s'", settle: 5000 }
       - { table: tabDeleted Document, where: "deleted_name like '${t}-%'", settle: 5000 }
 
-  - name: hapus KT Parent beserta baris child
+  - name: delete KT Parent with its child rows
     request: { method: DELETE, path: "/api/resource/KT Parent/${t}-p" }
     expect_same: [status, body, raw]
     db_check:
@@ -58,38 +58,38 @@ steps:
       - { table: tabSeries, where: "name in ('', 'format:KTP-{#####}')", settle: 5000 }
       - { table: tabDeleted Document, where: "deleted_doctype = 'KT Parent' and deleted_name = '${t}-p'", settle: 5000 }
 
-  - name: target tanpa link terhapus
+  - name: target without links is deleted
     request: { method: DELETE, path: "/api/resource/KT Simple/${t}-s" }
     expect_same: [status, body, raw]
     db_check:
       - { table: tabKT Simple, where: "name = '${t}-s'", settle: 5000 }
 
-  - name: KT Simple kedua
+  - name: second KT Simple
     request:
       method: POST
       path: /api/v2/document/KT Simple
       json: { name: "${t}-s2", title: "${t}-s2" }
     expect_same: [status, body]
 
-  - name: KT Types merujuk lewat ref_simple
+  - name: KT Types references via ref_simple
     request:
       method: POST
       path: /api/resource/KT Types
       json: { name: "${t}-k1", title: "${t}-k1", ref_simple: "${t}-s2" }
     expect_same: [status, body]
 
-  - name: hapus yang dirujuk KT Types (417)
+  - name: delete a document referenced by KT Types (417)
     request: { method: DELETE, path: "/api/resource/KT Simple/${t}-s2" }
     expect_same: [status, error_shape, body, raw]
 
-  - name: KT Simple ketiga
+  - name: third KT Simple
     request:
       method: POST
       path: /api/v2/document/KT Simple
       json: { name: "${t}-s3", title: "${t}-s3" }
     expect_same: [status, body]
 
-  - name: KT Types merujuk dari baris child tags
+  - name: KT Types references from child row tags
     request:
       method: POST
       path: /api/resource/KT Types
@@ -100,7 +100,7 @@ steps:
           - { simple: "${t}-s3" }
     expect_same: [status, body]
 
-  - name: hapus yang dirujuk baris child (417, dilaporkan lewat induk)
+  - name: delete a document referenced by a child row (417, reported through the parent)
     request:
       method: POST
       path: /api/method/frappe.client.delete
@@ -109,22 +109,22 @@ steps:
     db_check:
       - { table: tabKT Types Tag, where: "parent = '${t}-k2'", settle: 5000 }
 
-  - name: bersihkan KT Types pertama
+  - name: clean up the first KT Types
     request: { method: DELETE, path: "/api/resource/KT Types/${t}-k1" }
     expect_same: [status, body, raw]
 
-  - name: bersihkan KT Types kedua beserta tags
+  - name: clean up the second KT Types with its tags
     request: { method: DELETE, path: "/api/resource/KT Types/${t}-k2" }
     expect_same: [status, body, raw]
     db_check:
       - { table: tabKT Types, where: "name like '${t}-%'", settle: 5000 }
       - { table: tabKT Types Tag, where: "parent = '${t}-k2'", settle: 5000 }
 
-  - name: bersihkan KT Simple kedua
+  - name: clean up the second KT Simple
     request: { method: DELETE, path: "/api/resource/KT Simple/${t}-s2" }
     expect_same: [status, body, raw]
 
-  - name: bersihkan KT Simple ketiga
+  - name: clean up the third KT Simple
     request: { method: DELETE, path: "/api/resource/KT Simple/${t}-s3" }
     expect_same: [status, body, raw]
     db_check:

@@ -1,0 +1,13 @@
+# Measuring point NFR-2 M6 T13 (docs/bench.md section 12, scripts/bench.sh): request T1 on a site with the sample app
+# installed. The `doc_events` hooks, Custom Fields, and modules of that app must not change the list of a DocType that
+# is not its own, so the response must equal that of a Frappe with the Python twin installed
+# (`frappe/api/v1.py:document_list`). `scripts/bench.sh` compares the T13 body with T1. Read-only.
+name: app/bench_t13
+as: Administrator
+milestone: M6
+isolation: shared
+oracle: oe
+steps:
+  - name: T13 default list KT Simple
+    request: { method: GET, path: /api/resource/KT%20Simple }
+    expect_same: [status, headers.content-type, body, raw]

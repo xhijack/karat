@@ -1,24 +1,24 @@
-# PDF dengan dan tanpa JavaScript (FR-API-7, U5 b, DEV-36, S10).
-# - `File.write_file` (file.py 877-893) memanggil `check_content` (565-569) sebelum menulis: `file_type` PDF dan
+# PDFs with and without JavaScript (FR-API-7, U5 b, DEV-36, S10).
+# - `File.write_file` (file.py 877-893) calls `check_content` (565-569) before writing: `file_type` PDF and
 #   `utils/pdf.py:pdf_contains_js` (486-540, pypdf) -> ValidationError "This PDF cannot be uploaded as it contains
-#   unsafe content.", tanpa berkas di disk. Kunci `/JS` di katalog (`/OpenAction`) dan di halaman (`/AA` lewat objek
-#   tidak langsung dengan stream) ditolak; teks "/JS" di dalam string literal bukan kunci dan lolos. Nama ber-escape
-#   `#xx` (`/J#53`, `/#4AS`, PDF 1.2+) didekode pypdf (`NameObject.unnumber`) dan juga ditolak (review G2 C-3; berkas
-#   uji reviewer `mkpdf.py`, pypdf 6.21.4 oracle True).
-# - Karat memakai pemindai token minimal `file/pdf.rs` (DEV-36); PDF di sini dibuat tangan (xref benar) dan dicek
-#   dengan pypdf container oracle (clean False, js_root True, js_page True). Baris komentar kedua memuat `${run_id}`
-#   (10 digit, offset xref tetap) supaya isi unik per run.
-# - Object stream (K-G3-1, review G3 B-4): `/JS` hanya di `/ObjStm` dengan tujuh varian filter ditolak 417 di kedua
-#   sisi; bom dekompresi object stream 500 `pypdf.errors.LimitReachedError` di kedua sisi (DEV-36).
-# - Review G4 B-1 (G4-fix): objek ber-`/JS` yang hanya terlihat lewat xref (sampah di antara objek, `stream` di luar
-#   objek, objek di dalam data stream lain, object stream ber-`/Type` tak langsung, sampah di isi object stream) ditolak
-#   417 di kedua sisi (Karat fail-closed, DEV-36).
-# Oracle hidup (M4-D4 b, d): berkas `e2e-${uniq}-*.pdf` tanpa dokumen, dihapus di akhir.
+#   unsafe content.", no file on disk. The key `/JS` in the catalog (`/OpenAction`) and in a page (`/AA` through an
+#   indirect object with a stream) is rejected; the text "/JS" inside a string literal is not a key and passes. Names
+#   with the escape `#xx` (`/J#53`, `/#4AS`, PDF 1.2+) are decoded by pypdf (`NameObject.unnumber`) and are rejected too
+#   (review G2 C-3; the reviewer's test file `mkpdf.py`, pypdf 6.21.4 of the oracle gives True).
+# - Karat uses the minimal token scanner `file/pdf.rs` (DEV-36); the PDFs here are made by hand (correct xref) and
+#   checked with the pypdf of the oracle container (clean False, js_root True, js_page True). The second comment line
+#   holds `${run_id}` (10 digits, xref offsets fixed) so that the content is unique per run.
+# - Object stream (K-G3-1, review G3 B-4): `/JS` only in an `/ObjStm` with seven filter variants is rejected with 417 on
+#   both sides; an object stream decompression bomb gives 500 `pypdf.errors.LimitReachedError` on both sides (DEV-36).
+# - Review G4 B-1 (G4-fix): objects with `/JS` that are only visible through the xref (garbage between objects, `stream`
+#   outside an object, an object inside the data of another stream, an object stream with an indirect `/Type`, garbage
+#   in the content of an object stream) are rejected with 417 on both sides (Karat fails closed, DEV-36).
+# Live oracle (M4-D4 b, d): files `e2e-${uniq}-*.pdf` without a document, deleted at the end.
 name: write/file/pdf
 as: Administrator
 milestone: M4
 steps:
-  - name: PDF tanpa JavaScript diterima
+  - name: PDF without JavaScript accepted
     request:
       method: POST
       path: /api/method/upload_file
@@ -36,7 +36,7 @@ steps:
     fs_check:
       - { path: "private/files/${disk}" }
 
-  - name: PDF dengan JavaScript di katalog ditolak
+  - name: PDF with JavaScript in the catalog rejected
     request:
       method: POST
       path: /api/method/upload_file
@@ -51,7 +51,7 @@ steps:
     fs_check:
       - { path: "private/files/e2e-${uniq}-js1.pdf", absent: true }
 
-  - name: PDF dengan JavaScript di aksi halaman ditolak
+  - name: PDF with JavaScript in a page action rejected
     request:
       method: POST
       path: /api/v2/method/upload_file
@@ -65,7 +65,7 @@ steps:
     fs_check:
       - { path: "public/files/e2e-${uniq}-js2.pdf", absent: true }
 
-  - name: PDF dengan nama /J#53 ber-escape ditolak
+  - name: PDF with the escaped name /J#53 rejected
     request:
       method: POST
       path: /api/method/upload_file
@@ -79,7 +79,7 @@ steps:
     fs_check:
       - { path: "public/files/e2e-${uniq}-js3.pdf", absent: true }
 
-  - name: PDF dengan nama /#4AS ber-escape ditolak
+  - name: PDF with the escaped name /#4AS rejected
     request:
       method: POST
       path: /api/method/upload_file
@@ -93,11 +93,12 @@ steps:
     fs_check:
       - { path: "public/files/e2e-${uniq}-js4.pdf", absent: true }
 
-  # K-G3-1, review G3 B-4: objek aksi `<< /S /JavaScript /JS (...) >>` hanya di dalam /ObjStm (PDF 1.7, xref
-  # stream; pypdf _reader.py:_get_object_from_stream -> filters.py:decode_stream_data). Berkas dari
-  # crates/karat-doc/tests/data/pdf_objstm_gen.py (pypdf oracle: True untuk ketujuh filter; bom -> LimitReachedError
-  # "Limit reached while decompressing. 4 bytes remaining." dari batas zlib 75.000.000 byte). Ditolak sebelum menulis.
-  - name: PDF dengan /JS hanya di object stream tanpa filter ditolak
+  # K-G3-1, review G3 B-4: the action object `<< /S /JavaScript /JS (...) >>` only inside an /ObjStm (PDF 1.7, xref
+  # stream; pypdf _reader.py:_get_object_from_stream -> filters.py:decode_stream_data). Files from
+  # crates/karat-doc/tests/data/pdf_objstm_gen.py (pypdf of the oracle: True for all seven filters; bomb ->
+  # LimitReachedError "Limit reached while decompressing. 4 bytes remaining." from the zlib limit of 75,000,000 bytes).
+  # Rejected before writing.
+  - name: PDF with /JS only in an unfiltered object stream rejected
     request:
       method: POST
       path: /api/method/upload_file
@@ -111,7 +112,7 @@ steps:
     fs_check:
       - { path: "public/files/e2e-${uniq}-objstm-none.pdf", absent: true }
 
-  - name: PDF dengan /JS hanya di object stream ASCIIHexDecode ditolak
+  - name: PDF with /JS only in an ASCIIHexDecode object stream rejected
     request:
       method: POST
       path: /api/method/upload_file
@@ -125,7 +126,7 @@ steps:
     fs_check:
       - { path: "public/files/e2e-${uniq}-objstm-hex.pdf", absent: true }
 
-  - name: PDF dengan /JS hanya di object stream ASCII85Decode ditolak
+  - name: PDF with /JS only in an ASCII85Decode object stream rejected
     request:
       method: POST
       path: /api/method/upload_file
@@ -139,7 +140,7 @@ steps:
     fs_check:
       - { path: "public/files/e2e-${uniq}-objstm-a85.pdf", absent: true }
 
-  - name: PDF dengan /JS hanya di object stream FlateDecode ditolak
+  - name: PDF with /JS only in a FlateDecode object stream rejected
     request:
       method: POST
       path: /api/method/upload_file
@@ -153,7 +154,7 @@ steps:
     fs_check:
       - { path: "public/files/e2e-${uniq}-objstm-flate.pdf", absent: true }
 
-  - name: PDF dengan /JS hanya di object stream LZWDecode ditolak
+  - name: PDF with /JS only in an LZWDecode object stream rejected
     request:
       method: POST
       path: /api/method/upload_file
@@ -167,7 +168,7 @@ steps:
     fs_check:
       - { path: "public/files/e2e-${uniq}-objstm-lzw.pdf", absent: true }
 
-  - name: PDF dengan /JS hanya di object stream RunLengthDecode ditolak
+  - name: PDF with /JS only in a RunLengthDecode object stream rejected
     request:
       method: POST
       path: /api/method/upload_file
@@ -181,7 +182,7 @@ steps:
     fs_check:
       - { path: "public/files/e2e-${uniq}-objstm-rl.pdf", absent: true }
 
-  - name: PDF dengan /JS hanya di object stream rantai [/ASCIIHexDecode /FlateDecode] ditolak
+  - name: PDF with /JS only in an object stream with the chain [/ASCIIHexDecode /FlateDecode] rejected
     request:
       method: POST
       path: /api/method/upload_file
@@ -195,7 +196,7 @@ steps:
     fs_check:
       - { path: "public/files/e2e-${uniq}-objstm-hexflate.pdf", absent: true }
 
-  - name: object stream bom dekompresi [/FlateDecode /FlateDecode] (LimitReachedError pypdf)
+  - name: decompression bomb object stream [/FlateDecode /FlateDecode] (LimitReachedError pypdf)
     request:
       method: POST
       path: /api/method/upload_file
@@ -209,10 +210,10 @@ steps:
     fs_check:
       - { path: "public/files/e2e-${uniq}-objstm-bomb.pdf", absent: true }
 
-  # Review G4 B-1 (G4-fix): PDF yang dibaca pypdf lewat xref tetapi tersembunyi dari pemindai linear Karat lama (golden
-  # `g4b1_*` di crates/karat-doc/tests/data/pdf_objstm.oracle.json, pypdf oracle True untuk keenamnya). Karat kini
-  # fail-closed (DEV-36), jadi respons sama dengan oracle: 417 ValidationError, tanpa berkas di disk.
-  - name: "PDF dengan /JS tersembunyi: sampah ( tak seimbang di antara objek ditolak"
+  # Review G4 B-1 (G4-fix): PDFs that pypdf reads through the xref but that were hidden from Karat's old linear scanner
+  # (golden `g4b1_*` in crates/karat-doc/tests/data/pdf_objstm.oracle.json, pypdf of the oracle gives True for all six).
+  # Karat now fails closed (DEV-36), so the response is the same as the oracle's: 417 ValidationError, no file on disk.
+  - name: "PDF with hidden /JS: unbalanced ( garbage between objects is refused"
     request:
       method: POST
       path: /api/method/upload_file
@@ -226,7 +227,7 @@ steps:
     fs_check:
       - { path: "public/files/e2e-${uniq}-c2-paren.pdf", absent: true }
 
-  - name: "PDF dengan /JS tersembunyi: kata kunci stream di luar objek ditolak"
+  - name: "PDF with hidden /JS: stream keyword outside an object is refused"
     request:
       method: POST
       path: /api/method/upload_file
@@ -240,7 +241,7 @@ steps:
     fs_check:
       - { path: "public/files/e2e-${uniq}-c3-stream.pdf", absent: true }
 
-  - name: "PDF dengan /JS tersembunyi: objek /JS di dalam data stream lain lewat xref ditolak"
+  - name: "PDF with hidden /JS: /JS object inside the data of another stream via xref is refused"
     request:
       method: POST
       path: /api/method/upload_file
@@ -254,7 +255,7 @@ steps:
     fs_check:
       - { path: "public/files/e2e-${uniq}-c4-overlap.pdf", absent: true }
 
-  - name: "PDF dengan /JS tersembunyi: object stream ber-/Type tak langsung ditolak"
+  - name: "PDF with hidden /JS: object stream with an indirect /Type is refused"
     request:
       method: POST
       path: /api/method/upload_file
@@ -268,7 +269,7 @@ steps:
     fs_check:
       - { path: "public/files/e2e-${uniq}-c5-objstm-type.pdf", absent: true }
 
-  - name: "PDF dengan /JS tersembunyi: ( tak seimbang di isi object stream ditolak"
+  - name: "PDF with hidden /JS: unbalanced ( inside object stream content is refused"
     request:
       method: POST
       path: /api/method/upload_file
@@ -282,7 +283,7 @@ steps:
     fs_check:
       - { path: "public/files/e2e-${uniq}-c6-objstm-paren.pdf", absent: true }
 
-  - name: "PDF dengan /JS tersembunyi: kata kunci stream di isi object stream ditolak"
+  - name: "PDF with hidden /JS: stream keyword inside object stream content is refused"
     request:
       method: POST
       path: /api/method/upload_file
@@ -296,7 +297,7 @@ steps:
     fs_check:
       - { path: "public/files/e2e-${uniq}-c7-objstm-stream.pdf", absent: true }
 
-  - name: hapus PDF
+  - name: delete the PDF
     request: { method: DELETE, path: "/api/resource/File/${f}" }
     expect_same: [status, body]
     fs_check:

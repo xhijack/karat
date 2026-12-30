@@ -1,0 +1,213 @@
+# FR-JOB-4 (M6 S11b): Email Account controller, outgoing side, without an SMTP session
+# (`frappe/email/doctype/email_account/email_account.py`: `autoname`, `validate`, `before_save`, `on_update`,
+# `on_trash`, `set_email_password`, `get_domain_values`).
+# - Name from `email_id` when `email_account_name` is empty; unique index (`email_id`, `enable_incoming`,
+#   `enable_outgoing`).
+# - `default_outgoing` of another account is removed when a new account becomes the default; a default without an active
+#   side is dropped.
+# - `awaiting_password` and a User with the same `email`: rows in `user_emails`, the default `email_user_password`
+#   (`ask_pass_update`), then the UPDATE branch when the inbox already exists.
+# - Deleting the account removes the `user_emails` rows; upstream does not compute the default `email_user_password`
+#   again.
+# smtp_server uses the sink of this run; the SMTP session itself is tested by `write/email/account_validate_smtp`.
+# reset: writes Email Account, User, User Email, DefaultValue, __Auth, Version, and Deleted Document.
+name: write/email/account_crud
+as: Administrator
+milestone: M6
+isolation: reset
+headers:
+  Accept: application/json
+  Origin: "${origin}"
+  X-Requested-With: XMLHttpRequest
+vars:
+  bawaan: Kt S11B Satu Dua
+  inbox: KT S11b Inbox
+steps:
+  - name: insert default account, name from email_id
+    request:
+      method: POST
+      path: /api/method/frappe.client.insert
+      json:
+        doc:
+          doctype: Email Account
+          email_id: kt-s11b.satu_dua@example.com
+          enable_outgoing: 1
+          default_outgoing: 1
+          no_smtp_authentication: 1
+          smtp_server: "${smtp_host}"
+          smtp_port: "${smtp_port}"
+          login_id: dibuang
+          use_starttls: 1
+          always_bcc: arsip@example.com
+          reply_to_addresses: [{ _name: Balas, email: balas@example.com }]
+    expect_same: [status, body]
+
+  - name: without name and email_id
+    request:
+      method: POST
+      path: /api/method/frappe.client.insert
+      json: { doc: { doctype: Email Account, enable_outgoing: 1 } }
+    expect_same: [status, error_shape, body]
+
+  - name: invalid email_id
+    request:
+      method: POST
+      path: /api/method/frappe.client.insert
+      json: { doc: { doctype: Email Account, email_account_name: KT S11b Rusak, email_id: bukan-email } }
+    expect_same: [status, body]
+
+  - name: same email and direction rejected by the unique index
+    request:
+      method: POST
+      path: /api/method/frappe.client.insert
+      json:
+        doc:
+          doctype: Email Account
+          email_account_name: KT S11b Kembar
+          email_id: kt-s11b.satu_dua@example.com
+          enable_outgoing: 1
+          no_smtp_authentication: 1
+          smtp_server: "${smtp_host}"
+          smtp_port: "${smtp_port}"
+    expect_same: [status, body]
+
+  - name: outgoing account without a password
+    request:
+      method: POST
+      path: /api/method/frappe.client.insert
+      json:
+        doc:
+          doctype: Email Account
+          email_account_name: KT S11b Tanpa Sandi
+          email_id: kt-s11b-tanpa@example.com
+          enable_outgoing: 1
+          smtp_server: "${smtp_host}"
+          smtp_port: "${smtp_port}"
+    expect_same: [status, body]
+
+  - name: login_id_is_different without login_id
+    request:
+      method: POST
+      path: /api/method/frappe.client.insert
+      json: { doc: { doctype: Email Account, email_account_name: KT S11b Login, email_id: kt-s11b-login@example.com, login_id_is_different: 1 } }
+    expect_same: [status, body]
+
+  - name: empty reply address
+    request:
+      method: POST
+      path: /api/method/frappe.client.insert
+      json:
+        doc:
+          doctype: Email Account
+          email_account_name: KT S11b Balas
+          email_id: kt-s11b-balas@example.com
+          enable_outgoing: 1
+          no_smtp_authentication: 1
+          smtp_server: "${smtp_host}"
+          smtp_port: "${smtp_port}"
+          reply_to_addresses: [{ _name: Kosong }]
+    expect_same: [status, body]
+
+  - name: notify_if_unreplied with one broken address
+    request:
+      method: POST
+      path: /api/method/frappe.client.insert
+      json:
+        doc:
+          doctype: Email Account
+          email_account_name: KT S11b Kabar
+          email_id: kt-s11b-kabar@example.com
+          notify_if_unreplied: 1
+          send_notification_to: "a@example.com, rusak"
+    expect_same: [status, body]
+
+  - name: both defaults dropped because both directions are off
+    request:
+      method: POST
+      path: /api/method/frappe.client.insert
+      json:
+        doc:
+          doctype: Email Account
+          email_account_name: KT S11b Mati
+          email_id: kt-s11b-mati@example.com
+          default_incoming: 1
+          default_outgoing: 1
+          service: Sendgrid
+    expect_same: [status, body]
+  - name: one default dropped, its message is not a list
+    request:
+      method: POST
+      path: /api/method/frappe.client.set_value
+      json: { doctype: Email Account, name: KT S11b Mati, fieldname: { default_outgoing: 1 } }
+    expect_same: [status, body]
+
+  - name: new default account owned by the user, password comes later
+    request:
+      method: POST
+      path: /api/method/frappe.client.insert
+      json:
+        doc:
+          doctype: Email Account
+          email_account_name: "${inbox}"
+          email_id: user_nonotif@example.com
+          enable_outgoing: 1
+          default_outgoing: 1
+          awaiting_password: 1
+          smtp_server: "${smtp_host}"
+          smtp_port: "${smtp_port}"
+    expect_same: [status, body]
+    db_check:
+      - { table: tabEmail Account, where: "enable_outgoing = 1", columns: [name, default_outgoing, awaiting_password] }
+      - { table: tabUser Email, columns: [parent, idx, email_id, email_account, awaiting_password, used_oauth, enable_outgoing] }
+      - { table: tabDefaultValue, where: "defkey = 'email_user_password'", columns: [parent, defvalue] }
+
+  - name: saving again updates the existing inbox
+    request:
+      method: POST
+      path: /api/method/frappe.client.set_value
+      json: { doctype: Email Account, name: "${inbox}", fieldname: enable_outgoing, value: 0 }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabUser Email, columns: [parent, idx, email_id, email_account, awaiting_password, used_oauth, enable_outgoing] }
+
+  - name: set_email_password without permission
+    request:
+      method: POST
+      path: /api/method/frappe.email.doctype.email_account.email_account.set_email_password
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "" }
+      json: { email_account: "${inbox}", password: apa-saja }
+    expect_same: [status, body]
+
+  - name: set_email_password fills in the password of the waiting account
+    request:
+      method: POST
+      path: /api/method/frappe.email.doctype.email_account.email_account.set_email_password
+      json: { email_account: "${inbox}", password: "Karat#Sink1" }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabEmail Account, where: "name = 'KT S11b Inbox'", columns: [name, awaiting_password] }
+      - { table: tabDefaultValue, where: "defkey = 'email_user_password'", columns: [parent, defvalue] }
+
+  - name: get_domain_values domain does not exist
+    request:
+      method: POST
+      path: /api/method/run_doc_method
+      json: { dt: Email Account, dn: "${bawaan}", method: get_domain_values, args: { domain: tidak-ada.example.com } }
+    expect_same: [status, body]
+
+  - name: password is awaited again
+    request:
+      method: POST
+      path: /api/method/frappe.client.set_value
+      json: { doctype: Email Account, name: "${inbox}", fieldname: { awaiting_password: 1 } }
+    expect_same: [status, body]
+
+  - name: delete the account with an inbox, the password default stays behind
+    request:
+      method: POST
+      path: /api/method/frappe.client.delete
+      json: { doctype: Email Account, name: "${inbox}" }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabUser Email, columns: [parent, email_account] }
+      - { table: tabDefaultValue, where: "defkey = 'email_user_password'", columns: [parent, defvalue] }

@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
-# Dijalankan DI DALAM container REUSE_IMAGE oleh oracle/build.sh (mode workdir).
-# apps/frappe, assets/, dan ~/.cache/yarn adalah bind-mount ke ORACLE_BUILD_DIR.
+# Run INSIDE the REUSE_IMAGE container by oracle/build.sh (mode workdir).
+# apps/frappe, assets/ and ~/.cache/yarn are bind mounts to ORACLE_BUILD_DIR.
 set -euxo pipefail
 cd /home/frappe/frappe-bench
-# Bind-mount dari disk tanpa kepemilikan Unix (mis. NTFS) tampak milik root; git (dipakai yarn
-# untuk dependency git) menolak repo milik user lain. Hanya berlaku di container sekali-pakai ini.
+# A bind mount from a disk without Unix ownership (e.g. NTFS) looks owned by root; git (which yarn uses
+# for git dependencies) refuses a repo owned by another user. Only applies in this throw-away container.
 git config --global --add safe.directory '*'
 env/bin/pip install --quiet --no-cache-dir -e apps/frappe
 printf 'frappe\n' > sites/apps.txt
-# studio/frontend mengimpor socketio_port dari common_site_config.json saat build.
+# studio/frontend imports socketio_port from common_site_config.json during the build.
 echo '{"socketio_port": 9000}' > sites/common_site_config.json
 rm -rf sites/assets
 ln -s /home/frappe/frappe-bench/assets sites/assets

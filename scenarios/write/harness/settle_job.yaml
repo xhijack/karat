@@ -1,8 +1,10 @@
-# Harness M3 (tahap S3, docs/m3/suite.md H5, gaps V12, M3-D12): hapus dokumen meng-enqueue job
-# `delete_dynamic_links` setelah commit (`model/delete_doc.py: delete_doc`, `frappe.enqueue(..., enqueue_after_commit=True)`).
-# Di oracle job itu jalan di worker RQ, jadi Version dokumen yang dihapus baru hilang ±0,1-3 detik setelah respons;
-# sejak M5 S10 Karat juga menjalankannya di `karat worker` (antrean Redis; DEV-29 dipersempit). `settle` menunggu antrean
-# RQ oracle dan antrean Karat idle (hanya baca, W5) lalu mengulang dump sampai kedua sisi sama. Comment `Deleted` (`insert_feed`) tidak punya `reference_name`, jadi tetap ada.
+# M3 harness (stage S3, docs/m3/suite.md H5, gaps V12, M3-D12): deleting a document enqueues the job
+# `delete_dynamic_links` after commit (`model/delete_doc.py: delete_doc`,
+# `frappe.enqueue(..., enqueue_after_commit=True)`). In the oracle the job runs in an RQ worker, so the Versions of the
+# deleted document are gone only ±0.1-3 seconds after the response; since M5 S10 Karat also runs it in `karat worker`
+# (Redis queue; DEV-29 was narrowed). `settle` waits until the oracle's RQ queue and Karat's queue are idle (read only,
+# W5) and then repeats the dump until both sides are the same. The `Deleted` Comment (`insert_feed`) has no
+# `reference_name`, so it stays.
 name: write/harness/settle_job
 as: Administrator
 milestone: M3
@@ -16,7 +18,7 @@ steps:
     expect_same: [status, body]
     capture: { n: body.data.name }
 
-  - name: update membuat Version
+  - name: update creates a Version
     request:
       method: PUT
       path: "/api/resource/KT Simple/${n}"
@@ -25,7 +27,7 @@ steps:
     db_check:
       - { table: tabVersion, where: "ref_doctype = 'KT Simple' and docname = '${n}'" }
 
-  - name: hapus, Version dihapus job setelah commit
+  - name: delete, the Version is deleted by a job after the commit
     request: { method: DELETE, path: "/api/resource/KT Simple/${n}" }
     expect_same: [status, body, raw]
     db_check:

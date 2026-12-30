@@ -1,15 +1,15 @@
-//! Task yang dipisah dari koneksi tetapi wajib selesai sebelum proses berhenti (NFR-3, temuan review RF2-4).
+//! Tasks that are detached from the connection but must finish before the process stops (NFR-3, review finding RF2-4).
 //!
-//! Upstream adalah aplikasi WSGI di bawah gunicorn: siklus request (`app.py:application`) dan callback
-//! `request.after_response` (`app.py:after_response_wrapper` -> `run_after_response_callbacks`, mis.
-//! `Session.update` dari `sync_database`) berjalan di `ClosingIterator` request, dan graceful shutdown gunicorn
-//! menunggu worker menyelesaikan request itu (`graceful_timeout`, default 30 detik; oracle tidak mengubahnya).
-//! Karat menjalankan keduanya di task tokio terpisah (siklus request: [`crate::pipeline::handle`], RF2-2;
-//! after-response: [`crate::spawn_after_response`]), jadi task itu didaftarkan di sini dan [`crate::serve`]
-//! menunggunya setelah semua koneksi selesai, sebelum runtime di-drop.
+//! Upstream is a WSGI application under gunicorn: the request cycle (`app.py:application`) and the callbacks of
+//! `request.after_response` (`app.py:after_response_wrapper` -> `run_after_response_callbacks`, e.g. `Session.update`
+//! from `sync_database`) run in the request's `ClosingIterator`, and gunicorn's graceful shutdown waits until the
+//! worker has finished that request (`graceful_timeout`, default 30 seconds; the oracle does not change it). Karat runs
+//! both in separate tokio tasks (request cycle: [`crate::pipeline::handle`], RF2-2; after-response:
+//! [`crate::spawn_after_response`]), so those tasks are registered here and [`crate::serve`] waits for them after all
+//! connections are done, before the runtime is dropped.
 //!
-//! Pelacaknya per proses (satu `karat serve` per proses); uji yang menjalankan beberapa server di satu binary ikut
-//! menunggu task server lain, dibatasi [`DRAIN_TIMEOUT`].
+//! The tracker is per process (one `karat serve` per process); tests that run several servers in one binary also
+//! wait for the tasks of the other servers, limited by [`DRAIN_TIMEOUT`].
 
 use std::future::Future;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -17,13 +17,13 @@ use std::time::Duration;
 use tokio::sync::Notify;
 use tokio::task::JoinHandle;
 
-/// `graceful_timeout` gunicorn (default 30 detik): setelah itu worker dihentikan paksa.
+/// gunicorn's `graceful_timeout` (default 30 seconds): after that the worker is stopped by force.
 pub const DRAIN_TIMEOUT: Duration = Duration::from_secs(30);
 
 static PENDING: AtomicUsize = AtomicUsize::new(0);
 static IDLE: Notify = Notify::const_new();
 
-/// Mengurangi hitungan saat task selesai, panik, atau di-drop.
+/// Lowers the count when the task finishes, panics, or is dropped.
 struct Pending;
 
 impl Drop for Pending {
@@ -34,7 +34,7 @@ impl Drop for Pending {
     }
 }
 
-/// `tokio::spawn` yang ditunggu [`drain`].
+/// A `tokio::spawn` that [`drain`] waits for.
 pub fn spawn<F>(fut: F) -> JoinHandle<F::Output>
 where
     F: Future + Send + 'static,
@@ -48,13 +48,13 @@ where
     })
 }
 
-/// Jumlah task terdaftar yang belum selesai.
+/// The number of registered tasks that have not finished.
 pub fn pending() -> usize {
     PENDING.load(Ordering::Acquire)
 }
 
-/// Tunggu semua task terdaftar selesai, paling lama `timeout`. `false` bila batas waktu lewat (task yang tersisa
-/// ikut berhenti bersama runtime, seperti worker gunicorn yang dihentikan paksa).
+/// Wait until all registered tasks have finished, at most `timeout`. `false` if the timeout passes (the remaining tasks
+/// stop with the runtime, like gunicorn workers that are stopped by force).
 pub async fn drain(timeout: Duration) -> bool {
     let wait = async {
         loop {
@@ -70,8 +70,8 @@ pub async fn drain(timeout: Duration) -> bool {
     tokio::time::timeout(timeout, wait).await.is_ok()
 }
 
-/// Pekerjaan CPU-berat sinkron (dekode/encode gambar, review G2 C-1) di thread blocking tokio, supaya worker async
-/// yang melayani request lain tidak tertahan. Panic di dalamnya menjadi galat internal (500), bukan abort.
+/// Synchronous CPU-heavy work (decoding/encoding images, review G2 C-1) on a tokio blocking thread, so that the async
+/// workers that serve other requests are not held up. A panic inside becomes an internal error (500), not an abort.
 pub async fn blocking<T, F>(f: F) -> karat_core::FrappeResult<T>
 where
     F: FnOnce() -> T + Send + 'static,
@@ -89,7 +89,7 @@ mod tests {
     use std::sync::atomic::AtomicBool;
 
     #[tokio::test]
-    async fn drain_menunggu_task_terdaftar() {
+    async fn drain_waits_for_registered_tasks() {
         let done = Arc::new(AtomicBool::new(false));
         let d = done.clone();
         spawn(async move {
@@ -101,7 +101,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn drain_berhenti_di_batas_waktu() {
+    async fn drain_stops_at_timeout() {
         let h = spawn(std::future::pending::<()>());
         assert!(!drain(Duration::from_millis(50)).await);
         h.abort();

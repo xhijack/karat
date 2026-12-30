@@ -1,0 +1,25 @@
+# The setup wizard methods are not open to Guest, and `complete_app_setup` only accepts POST.
+name: read/setup_wizard/guest
+site: fresh
+milestone: M6
+headers:
+  Accept: application/json
+steps:
+  - name: load_languages
+    request: { method: GET, path: /api/method/frappe.desk.page.setup_wizard.setup_wizard.load_languages }
+    expect_same: [status, body]
+  - name: load_user_details
+    request: { method: GET, path: /api/method/frappe.desk.page.setup_wizard.setup_wizard.load_user_details }
+    expect_same: [status, body]
+  - name: load_messages
+    request: { method: POST, path: /api/method/frappe.desk.page.setup_wizard.setup_wizard.load_messages, form: { language: English } }
+    expect_same: [status, body]
+  - name: setup_complete
+    request: { method: POST, path: /api/method/frappe.desk.page.setup_wizard.setup_wizard.setup_complete, form: { args: { country: India } } }
+    expect_same: [status, body]
+  - name: complete_app_setup
+    request: { method: POST, path: /api/method/frappe.desk.page.setup_wizard.setup_wizard.complete_app_setup, form: { country: India } }
+    expect_same: [status, body]
+  - name: initialize_system_settings_and_user
+    request: { method: POST, path: /api/method/frappe.desk.page.setup_wizard.setup_wizard.initialize_system_settings_and_user, form: { system_settings_data: { country: India }, user_data: {} } }
+    expect_same: [status, body]

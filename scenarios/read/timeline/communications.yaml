@@ -1,16 +1,17 @@
 # frappe.desk.form.load.get_communications (FR-DESK-7, M5 S19, S-DOC-10; frappe/desk/form/load.py:get_communications
 # 327-336 -> _get_communications 339-357 -> get_communication_data 360-427): get_lazy_doc + check_permission read,
-# `start`/`limit` lewat cint, Communication dan Automated Message dokumen rujukan urut creation desc dengan
-# `attachments` (JSON File `file_url`/`is_private` per Communication). Fixture v5 KT Timeline `kt5-timeline-2`:
-# `kt5-comm-1` (Received, lampiran URL remote `kt5-file-comm-1`), `kt5-comm-2` (Sent), `kt5-comm-3` (Automated
-# Message). Timeline form memanggilnya lewat "Load more" (`form/footer/form_timeline.js`). Baca saja.
+# `start`/`limit` through cint, the Communications and Automated Messages of the reference document ordered by creation
+# desc with `attachments` (JSON of File `file_url`/`is_private` per Communication). Fixture v5 KT Timeline
+# `kt5-timeline-2`: `kt5-comm-1` (Received, attachment with a remote URL `kt5-file-comm-1`), `kt5-comm-2` (Sent),
+# `kt5-comm-3` (Automated Message). The form timeline calls it through "Load more" (`form/footer/form_timeline.js`).
+# Read only.
 name: read/timeline/communications
 as: Administrator
 milestone: M5
 headers:
   Accept: application/json
 steps:
-  - name: semua communication kt5-timeline-2
+  - name: all communications of kt5-timeline-2
     request:
       method: GET
       path: /api/method/frappe.desk.form.load.get_communications
@@ -24,28 +25,28 @@ steps:
       query: { doctype: KT Timeline, name: kt5-timeline-2, start: "1", limit: "1" }
     expect_same: [status, body]
 
-  - name: start teks bukan angka (cint 0)
+  - name: start text that is not a number (cint 0)
     request:
       method: POST
       path: /api/method/frappe.desk.form.load.get_communications
       form: { doctype: KT Timeline, name: kt5-timeline-2, start: "x", limit: "2" }
     expect_same: [status, body]
 
-  - name: dokumen tanpa communication
+  - name: document without communications
     request:
       method: GET
       path: /api/method/frappe.desk.form.load.get_communications
       query: { doctype: KT Timeline, name: kt5-timeline-1 }
     expect_same: [status, body]
 
-  - name: dokumen tidak ada (404)
+  - name: document does not exist (404)
     request:
       method: GET
       path: /api/method/frappe.desk.form.load.get_communications
       query: { doctype: KT Timeline, name: kt5-tidak-ada }
     expect_same: [status, error_shape]
 
-  - name: user_limited membaca (KT User read KT Timeline)
+  - name: user_limited reads (KT User read KT Timeline)
     request:
       method: GET
       path: /api/method/frappe.desk.form.load.get_communications
@@ -61,7 +62,7 @@ steps:
       headers: { Cookie: "sid=Guest" }
     expect_same: [status, error_shape]
 
-  - name: tanpa name (TypeError 500)
+  - name: without name (TypeError 500)
     request:
       method: GET
       path: /api/method/frappe.desk.form.load.get_communications

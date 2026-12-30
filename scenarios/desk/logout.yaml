@@ -1,6 +1,6 @@
-# Logout dari menu Desk (desk.js: frappe.call({method: "logout"}) → POST tanpa body; auth §2.8).
-# Respons: sid=Guest lalu enam cookie dihapus (Expires kemarin). Urutan cookie hapus berasal
-# dari set() Python, jadi set-cookie dibandingkan sebagai multiset; isi jar dibandingkan juga.
+# Logout from the Desk menu (desk.js: frappe.call({method: "logout"}) → POST without a body; auth §2.8).
+# Response: sid=Guest, then six cookies are deleted (Expires yesterday). The order of the deletion cookies comes
+# from a Python set(), so set-cookie is compared as a multiset; the jar content is compared too.
 name: desk/logout
 as: Administrator
 headers:
@@ -24,7 +24,7 @@ steps:
       - headers.set-cookie
       - cookies
 
-  - name: setelah logout menjadi Guest
+  - name: becomes Guest after logout
     request:
       method: GET
       path: /api/method/frappe.core.doctype.session_default_settings.session_default_settings.get_session_default_values

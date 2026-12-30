@@ -1,14 +1,15 @@
-# Gambar data URL di field Text Editor (S-DOC-17, FR-API-7, S10).
+# Data URL images in a Text Editor field (S-DOC-17, FR-API-7, S10).
 # - `Document._validate` -> `_extract_images_from_text_editor` (document.py 3665-3670) -> `extract_images_from_doc`
-#   (file/utils.py 246-252, privat kecuali `make_attachments_public`) -> `extract_images_from_html` (255-312): setiap
-#   `<img src="data:...">` disimpan sebagai File (`file_name` dari `filename=` header, `decode: False`,
-#   `save(ignore_permissions=True)`) dan tag diganti `<img src="<unique_url>"` (privat: `file_url?fid=<name>`).
-#   Saat insert dokumen belum ada di DB, jadi Comment `Attachment` dilewati (`add_comment_in_reference_doc` menelan
-#   `DoesNotExistError`); saat update Comment ditulis.
-# - Isi kosong sesudah koma: tag dibiarkan; base64 rusak (`binascii.Error`): `<img src="#broken-image" alt="Image:
-#   Corrupted Data Stream"`; koma lebih dari satu: `ValueError` unpack 500.
-# - Oracle hidup (M4-D4 b, d): nama berkas memuat `${uniq}`; isi tetap (self-check: sisi B memakai `file_url` sisi A
-#   lewat dedup `content_hash`). Dokumen dan File-nya dihapus di akhir (`remove_all`).
+#   (file/utils.py 246-252, private unless `make_attachments_public`) -> `extract_images_from_html` (255-312): every
+#   `<img src="data:...">` is stored as a File (`file_name` from the `filename=` header, `decode: False`,
+#   `save(ignore_permissions=True)`) and the tag is replaced with `<img src="<unique_url>"` (private:
+#   `file_url?fid=<name>`). On insert the document is not in the DB yet, so the `Attachment` Comment is skipped
+#   (`add_comment_in_reference_doc` swallows `DoesNotExistError`); on update the Comment is written.
+# - Empty content after the comma: the tag is left as it is; broken base64 (`binascii.Error`):
+#   `<img src="#broken-image" alt="Image: Corrupted Data Stream"`; more than one comma: `ValueError` of the unpack, 500.
+# - Live oracle (M4-D4 b, d): the file names hold `${uniq}`; the content is fixed (self-check: side B uses the
+#   `file_url` of side A through `content_hash` dedup). The documents and their Files are deleted at the end
+#   (`remove_all`).
 name: write/file/text_editor_dataurl
 as: Administrator
 milestone: M4
@@ -17,7 +18,7 @@ vars:
   img: "e2e-${uniq}-te.png"
   img2: "e2e-${uniq}-te2.png"
 steps:
-  - name: insert dengan data URL di notes
+  - name: insert with a data URL in notes
     request:
       method: POST
       path: /api/resource/KT Attach
@@ -32,11 +33,11 @@ steps:
     fs_check:
       - { path: "private/files/${disk}" }
 
-  - name: File privat terlampir
+  - name: private File attached
     request: { method: GET, path: "/api/resource/File/${fid}" }
     expect_same: [status, body]
 
-  - name: update dengan data URL kedua dan base64 rusak
+  - name: update with a second data URL and broken base64
     request:
       method: PUT
       path: /api/resource/KT Attach/${d}
@@ -46,7 +47,7 @@ steps:
     capture:
       fid2: { path: body.data.notes, regex: 'fid=([0-9a-z]+)' }
 
-  - name: data URL dengan dua koma
+  - name: data URL with two commas
     request:
       method: PUT
       path: /api/resource/KT Attach/${d}
@@ -54,19 +55,19 @@ steps:
         notes: "<p><img src=\"data:image/png;base64,ZTJl,ZTJl\"></p>"
     expect_same: [status, error_shape, body]
 
-  - name: getdoc memuat Comment Attachment untuk update
+  - name: getdoc holds the Comment Attachment for the update
     request:
       method: GET
       path: /api/method/frappe.desk.form.load.getdoc
       query: { doctype: KT Attach, name: "${d}" }
     expect_same: [status, body]
 
-  - name: hapus dokumen menghapus File data URL
+  - name: deleting the document deletes the data URL File
     request: { method: DELETE, path: "/api/resource/KT Attach/${d}" }
     expect_same: [status, body]
     fs_check:
       - { path: "private/files/${disk}", absent: true }
 
-  - name: File sudah tidak ada
+  - name: File no longer exists
     request: { method: GET, path: "/api/resource/File/${fid2}" }
     expect_same: [status, error_shape, body]

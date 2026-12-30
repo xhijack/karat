@@ -1,14 +1,15 @@
-# W14 (S9, M4): desk/reportview.py:compress untuk nilai yang bukan list/str. `_assign` diisi lewat argumen `update`
-# (database.py:Database.sql `r.update(update)`) supaya tidak menulis data: json.loads(row._assign) angka/None/dict lalu
-# utils/__init__.py:add_user_info. `pluck` kolom Float/Currency: mysqlclient memberi Decimal, `list(Decimal)` TypeError.
-# Key `update` bukan str (S-QUERY-09): float, None, `1 == True == 1.0`. Token user_limited.
+# W14 (S9, M4): desk/reportview.py:compress for values that are not a list/str. `_assign` is filled through the `update`
+# argument (database.py:Database.sql `r.update(update)`) so that no data is written: json.loads(row._assign)
+# number/None/dict, then utils/__init__.py:add_user_info. `pluck` of a Float/Currency column: mysqlclient gives Decimal,
+# `list(Decimal)` TypeError. `update` keys that are not str (S-QUERY-09): float, None, `1 == True == 1.0`. Token of
+# user_limited.
 name: read/reportview/compress_non_str
 milestone: M4
 headers:
   Accept: application/json
   Authorization: "token ktlimitedkey001:ktlimitedsec001"
 steps:
-  - name: _assign angka
+  - name: _assign number
     request: { method: POST, path: /api/method/frappe.desk.reportview.get, json: { doctype: KT Simple, fields: [name], filters: [[name, "=", kt-simple-seed-1]], update: [[_assign, "5"]] } }
     expect_same: [status, error_shape, body]
   - name: _assign null JSON
@@ -17,16 +18,16 @@ steps:
   - name: _assign dict
     request: { method: POST, path: /api/method/frappe.desk.reportview.get, json: { doctype: KT Simple, fields: [name], filters: [[name, "=", kt-simple-seed-1]], update: [[_assign, '{"Administrator": 1}']] } }
     expect_same: [status, raw]
-  - name: _assign list bersarang
+  - name: _assign nested list
     request: { method: POST, path: /api/method/frappe.desk.reportview.get, json: { doctype: KT Simple, fields: [name], filters: [[name, "=", kt-simple-seed-1]], update: [[_assign, '[["Administrator", "user_limited@example.com"], 0, null]']] } }
     expect_same: [status, raw]
-  - name: _assign list berisi list di dalam list
+  - name: _assign list holding a list inside a list
     request: { method: POST, path: /api/method/frappe.desk.reportview.get, json: { doctype: KT Simple, fields: [name], filters: [[name, "=", kt-simple-seed-1]], update: [[_assign, '[[["x"]]]']] } }
     expect_same: [status, error_shape, body]
-  - name: _assign list berisi angka truthy
+  - name: _assign list holding a truthy number
     request: { method: POST, path: /api/method/frappe.desk.reportview.get, json: { doctype: KT Simple, fields: [name], filters: [[name, "=", kt-simple-seed-1]], update: [[_assign, '[7]']] } }
     expect_same: [status, error_shape, body]
-  - name: pluck kolom Float
+  - name: pluck Float column
     request: { method: POST, path: /api/method/frappe.desk.reportview.get, json: { doctype: KT Simple, fields: [rate], filters: [[name, "=", kt-simple-seed-1]], pluck: rate } }
     expect_same: [status, error_shape, body]
   - name: update key float, None, bool (get)
@@ -35,6 +36,6 @@ steps:
   - name: update key float, None, bool (get_list)
     request: { method: POST, path: /api/method/frappe.desk.reportview.get_list, json: { doctype: KT Simple, fields: [name], filters: [[name, "=", kt-simple-seed-1]], update: [[1.5, x], [null, y], [true, z], [1.0, w], [2, v]] } }
     expect_same: [status, raw]
-  - name: update key str dan int kembar (get)
+  - name: update duplicate str and int key (get)
     request: { method: POST, path: /api/method/frappe.desk.reportview.get, json: { doctype: KT Simple, fields: [name], filters: [[name, "=", kt-simple-seed-1]], update: [["1", a], [1, b]] } }
     expect_same: [status, raw]

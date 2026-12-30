@@ -1,20 +1,21 @@
-// Acceptance 4 M5 (docs/m5/decisions.md M5-D2 butir 4, U8 a / E-22; docs/m5/plan.md bagian 3.2 S19; timeline.md
-// 7.3): timeline form KT Simple di Desk, satu browser Administrator.
-// - Comment lewat kotak komentar Quill (`frappe.desk.form.utils.add_comment`, form/footer/footer.js) muncul di
-//   timeline tanpa reload: timeline diisi event `docinfo_update` `comments` `add` (comment.py Comment.notify_change),
-//   bukan respons xcall, jadi langkah ini juga membuktikan realtime satu proses;
-// - Edit comment (`update_comment`, form_timeline.js setup_comment_actions) mengganti isinya;
-// - Like dari sidebar (`frappe.desk.like.toggle_like`) -> baris "You Liked" lewat `docinfo_update` `like_logs`;
-// - Assign ke user_limited lewat dialog "Add to ToDo" (`frappe.desk.form.assign_to.add`) -> avatar di sidebar, baris
-//   assignment di timeline, ToDo Open untuk user_limited;
-// - Tag seed `kt4-tag-a` (tanpa master Tag baru, M5-D13 C7) lewat TagEditor sidebar (`add_tag`) -> pill di bagian
-//   Tags sidebar dan di kolom tag list view, tetapi tidak di timeline (E-22: upstream tidak menulis Comment/Version
-//   untuk tag);
-// - Hapus comment dari menu comment (`frappe.client.delete`) -> hilang dari timeline lewat `docinfo_update` `delete`.
-// Aman di oracle hidup (dokumen `e2e-` KT Simple ber-nama hash dan Tag seed; ToDo, Comment, Tag Link, dan Notification
-// Log assignment ikut terhapus bersama dokumen lewat `delete_dynamic_links`). OE (E2E_TARGET_KIND=oe) butuh
-// `scripts/oracle-sandbox.sh socketio` dan `E2E_OE_SOCKETIO_PORT` (proksi socket.io helpers.ts routeOeSocketIo, S24)
-// karena timeline bergantung pada realtime.
+// Acceptance 4 M5 (docs/m5/decisions.md M5-D2 item 4, U8 a / E-22; docs/m5/plan.md section 3.2 S19; timeline.md
+// 7.3): the timeline of the KT Simple form in Desk, one Administrator browser.
+// - A comment through the Quill comment box (`frappe.desk.form.utils.add_comment`, form/footer/footer.js) appears in
+//   the timeline without a reload: the timeline is filled by the event `docinfo_update` `comments` `add` (comment.py
+//   Comment.notify_change), not by the xcall response, so this step also proves realtime within one process;
+// - Edit of a comment (`update_comment`, form_timeline.js setup_comment_actions) replaces its content;
+// - Like from the sidebar (`frappe.desk.like.toggle_like`) -> the row "You Liked" through `docinfo_update` `like_logs`;
+// - Assign to user_limited through the dialog "Add to ToDo" (`frappe.desk.form.assign_to.add`) -> an avatar in the
+//   sidebar, an assignment row in the timeline, an open ToDo for user_limited;
+// - The seed tag `kt4-tag-a` (no new master Tag, M5-D13 C7) through the TagEditor of the sidebar (`add_tag`) -> a pill
+//   in the Tags section of the sidebar and in the tag column of the list view, but not in the timeline (E-22: upstream
+//   writes no Comment/Version for tags);
+// - Delete of a comment from the comment menu (`frappe.client.delete`) -> gone from the timeline through
+//   `docinfo_update` `delete`.
+// Safe on the live oracle (`e2e-` documents of KT Simple with hash names and a seed Tag; the ToDo, Comment, Tag Link
+// and Notification Log of the assignment are deleted with the document through `delete_dynamic_links`). OE
+// (E2E_TARGET_KIND=oe) needs `scripts/oracle-sandbox.sh socketio` and `E2E_OE_SOCKETIO_PORT` (the socket.io proxy of
+// helpers.ts routeOeSocketIo, S24) because the timeline depends on realtime.
 import { expect, test, type Page } from "@playwright/test";
 import { apiAs, eventually, login, logout, watchErrors } from "./helpers";
 
@@ -44,13 +45,13 @@ async function openForm(page: Page, name: string) {
   await page.waitForFunction(() => frappe?.realtime?.socket?.connected === true, null, { timeout: 20_000 });
 }
 
-/** Item timeline form yang terlihat (form/footer/base_timeline.js: `.new-timeline .timeline-items .timeline-item`), tanpa
- * baris tombol aksi. */
+/** Visible items of the form timeline (form/footer/base_timeline.js: `.new-timeline .timeline-items .timeline-item`),
+ * without the row of action buttons. */
 function timeline(page: Page) {
   return page.locator(".new-timeline .timeline-items:not(.timeline-actions) > .timeline-item:visible");
 }
 
-test("timeline: comment, edit, like, assign, tag di sidebar dan list view, hapus comment", { tag: "@M5" }, async ({
+test("timeline: comment, edit, like, assign, tag in the sidebar and list view, delete comment", { tag: "@M5" }, async ({
   browser,
 }) => {
   const uniq = `${Date.now()}`;
@@ -67,9 +68,9 @@ test("timeline: comment, edit, like, assign, tag di sidebar dan list view, hapus
   created.push(name);
 
   await openForm(page, name);
-  const text = `e2e komentar ${uniq}`;
+  const text = `e2e comment ${uniq}`;
 
-  await test.step("comment lewat kotak komentar muncul di timeline tanpa reload", async () => {
+  await test.step("a comment from the comment box appears in the timeline without a reload", async () => {
     const editor = page.locator(".comment-box .ql-editor");
     await editor.click();
     await editor.fill(text);
@@ -83,19 +84,19 @@ test("timeline: comment, edit, like, assign, tag di sidebar dan list view, hapus
     await expect(editor).toHaveText("");
   });
 
-  await test.step("edit comment mengganti isinya", async () => {
+  await test.step("editing a comment replaces its content", async () => {
     const item = timeline(page).filter({ hasText: text });
     await item.hover();
     await item.locator(".custom-actions .edit").click();
     const box = item.locator(".comment-edit-box .ql-editor");
-    await box.fill(`${text} diubah`);
+    await box.fill(`${text} changed`);
     const updated = page.waitForResponse((r) => r.url().includes("frappe.desk.form.utils.update_comment"));
     await item.locator(".custom-actions .edit").click();
     expect((await updated).status()).toBe(200);
-    await expect(item.locator(".content")).toContainText(`${text} diubah`);
+    await expect(item.locator(".content")).toContainText(`${text} changed`);
   });
 
-  await test.step("like dari sidebar menambah baris Liked di timeline", async () => {
+  await test.step("a like from the sidebar adds a Liked row to the timeline", async () => {
     const liked = page.waitForResponse((r) => r.url().includes("frappe.desk.like.toggle_like"));
     await page.locator(".form-sidebar .form-stats-likes .like-action").first().click();
     expect((await liked).status()).toBe(200);
@@ -105,10 +106,10 @@ test("timeline: comment, edit, like, assign, tag di sidebar dan list view, hapus
     });
   });
 
-  await test.step("assign ke user_limited lewat dialog: avatar sidebar, baris timeline, ToDo", async () => {
+  await test.step("assign to user_limited through the dialog: sidebar avatar, timeline row, ToDo", async () => {
     await page.locator(".form-sidebar .add-assignment-btn").first().click();
     await expect(page.locator(".modal:visible .modal-title")).toHaveText("Add to ToDo");
-    // `cur_dialog` baru diisi pada `shown.bs.modal` (ui/dialog.js); dialog diambil dari AssignTo milik form
+    // `cur_dialog` is only set at `shown.bs.modal` (ui/dialog.js); the dialog is taken from the AssignTo of the form
     // (form/sidebar/assign_to.js: `frm.assign_to.assign_to.dialog`).
     await page.evaluate(() => cur_frm.assign_to.assign_to.dialog.set_value("assign_to", ["user_limited@example.com"]));
     const assigned = page.waitForResponse((r) => r.url().includes("frappe.desk.form.assign_to.add"));
@@ -127,7 +128,7 @@ test("timeline: comment, edit, like, assign, tag di sidebar dan list view, hapus
     expect((await todo.json()).message).toEqual([{ allocated_to: "user_limited@example.com", status: "Open" }]);
   });
 
-  await test.step("tag seed di sidebar dan list view, tidak di timeline", async () => {
+  await test.step("seed tag in the sidebar and list view, not in the timeline", async () => {
     const before = await timeline(page).count();
     await page.locator(".form-sidebar .form-tags .add-tags-btn").click();
     const input = page.locator(".form-sidebar .form-tags input.tags-input");
@@ -136,18 +137,18 @@ test("timeline: comment, edit, like, assign, tag di sidebar dan list view, hapus
     await input.press("Enter");
     expect((await tagged).status()).toBe(200);
     await expect(page.locator(".form-sidebar .form-tags .form-tag-row").filter({ hasText: TAG })).toBeVisible();
-    // Tidak ada item timeline baru dan tidak ada teks tag di timeline (E-22).
+    // No new timeline item and no tag text in the timeline (E-22).
     await page.waitForTimeout(1000);
     expect(await timeline(page).count()).toBe(before);
     await expect(timeline(page).filter({ hasText: TAG })).toHaveCount(0);
-    // Sesudah reload pill tetap ada (docinfo `tags`).
+    // After a reload the pill is still there (docinfo `tags`).
     await openForm(page, name);
     await expect(page.locator(".form-sidebar .form-tags .form-tag-row").filter({ hasText: TAG })).toBeVisible();
     await expect(timeline(page).filter({ hasText: TAG })).toHaveCount(0);
-    // List view: kolom tag baris dokumen memuat pill `kt4-tag-a` (list_view.js get_tags_html; kolom disembunyikan
-    // bila List View Settings `show_tags` mati, jadi diperiksa ada di DOM, bukan terlihat).
-    // Router v16 boleh menaruh awalan workspace sidebar terakhir (`/desk/kt-sidebar/kt-simple`), jadi hanya akhir path
-    // yang dicocokkan (bukan waitListLoaded).
+    // List view: the tag column of the document row has the pill `kt4-tag-a` (list_view.js get_tags_html; the column is
+    // hidden if `show_tags` in List View Settings is off, so it is checked for presence in the DOM, not for
+    // visibility). The v16 router may add the prefix of the last sidebar workspace (`/desk/kt-sidebar/kt-simple`), so
+    // only the end of the path is matched (not waitListLoaded).
     await page.goto(`/desk/${SLUG}`);
     await expect(page).toHaveURL(new RegExp(`/${SLUG}(\\?|/view/list|$)`));
     await expect(page.locator(".list-row-container:visible").first()).toBeVisible({ timeout: 15_000 });
@@ -157,8 +158,8 @@ test("timeline: comment, edit, like, assign, tag di sidebar dan list view, hapus
     await openForm(page, name);
   });
 
-  await test.step("hapus comment dari menu comment", async () => {
-    const item = timeline(page).filter({ hasText: `${text} diubah` });
+  await test.step("delete the comment from the comment menu", async () => {
+    const item = timeline(page).filter({ hasText: `${text} changed` });
     await item.hover();
     await item.locator(".more-actions .action-btn").click();
     await item.locator(".more-actions .dropdown-item").filter({ hasText: "Delete" }).click();

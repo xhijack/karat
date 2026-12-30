@@ -1,13 +1,14 @@
-# Baca list lewat token API tanpa sesi cookie (auth.py:validate_auth_via_api_keys, set_user;
-# desk/reportview.py:get, get_count; permission jalur baca untuk user token). user_limited (KT User) membaca semua
-# seed; user_perm dibatasi User Permission KT Simple ke kt-simple-seed-1 (dan kt-m2-002 is_default ikut UP).
+# Reads lists through an API token without a cookie session (auth.py:validate_auth_via_api_keys, set_user;
+# desk/reportview.py:get, get_count; read path permissions for the token user). user_limited (KT User) reads all seeds;
+# user_perm is restricted by the User Permission KT Simple to kt-simple-seed-1 (and kt-m2-002 is_default is part of the
+# UP).
 name: read/token/reportview_token
 milestone: M2
 headers:
   Accept: application/json
   X-Requested-With: XMLHttpRequest
 steps:
-  - name: reportview.get seed sebagai user_limited (token)
+  - name: reportview.get seed as user_limited (token)
     request:
       method: GET
       path: /api/method/frappe.desk.reportview.get
@@ -19,7 +20,7 @@ steps:
         order_by: name asc
     expect_same: [status, raw, headers.set-cookie]
 
-  - name: reportview.get seed sebagai user_perm (token, UP membatasi)
+  - name: reportview.get seed as user_perm (token, restricted by UP)
     request:
       method: GET
       path: /api/method/frappe.desk.reportview.get
@@ -31,7 +32,7 @@ steps:
         order_by: name asc
     expect_same: [status, raw]
 
-  - name: get_count kt-m2 sebagai user_perm (token)
+  - name: get_count kt-m2 as user_perm (token)
     request:
       method: GET
       path: /api/method/frappe.desk.reportview.get_count
@@ -41,7 +42,7 @@ steps:
         filters: '[["name", "like", "kt-m2-%"]]'
     expect_same: [status, raw]
 
-  - name: QUERY reportview.get tanpa CSRF (tanpa sesi cookie)
+  - name: QUERY reportview.get without CSRF (no cookie session)
     request:
       method: QUERY
       path: /api/method/frappe.desk.reportview.get

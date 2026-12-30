@@ -1,4 +1,4 @@
-# Field mask=1 (KT Types.masked_note, hak mask hanya System Manager): hasil query di-mask
+# Field with mask=1 (KT Types.masked_note, the mask right only for System Manager): query results are masked
 # (query_builder/utils.py:execute_query -> mask_fields, model/utils/mask.py:mask_field_value), getdoc
 # Document.mask_fields, getdoctype masked_fields (Meta.get_masked_fields per session user).
 name: read/perm/mask
@@ -9,7 +9,7 @@ headers:
   X-Frappe-CMD: ""
   X-Requested-With: XMLHttpRequest
 steps:
-  - name: reportview masked_note di-mask
+  - name: reportview masked_note masked
     request:
       method: GET
       path: /api/method/frappe.desk.reportview.get

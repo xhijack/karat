@@ -1,24 +1,25 @@
-//! Error MariaDB di jalur query sebagai kelas mysqlclient (FR-DB-4, M2-D8, temuan review M1 QRY-4).
+//! MariaDB errors on the query path as mysqlclient classes (FR-DB-4, M2-D8, review M1 finding QRY-4).
 //!
-//! - Kelas per errno: [`karat_core::ExcType::from_mysql_errno`] (`MySQLdb/_mysql.c:_mysql_Exception`), dipakai
-//!   `From<DbError> for FrappeError` untuk error server apa pun.
-//! - Allowlist kolom (FR-DB-4): setiap rujukan kolom di AST dicocokkan ke `table_columns` tabelnya sebelum SQL
-//!   dikirim. Kolom tak dikenal dijawab tiruan error MariaDB 11.8 `MySQLdb.OperationalError: (1054, "Unknown
-//!   column '<x>' in '<klausa>'")` dengan urutan pelaporan server: `SELECT`, `WHERE`, `ON`, `ORDER BY`,
-//!   `GROUP BY`, `HAVING` (diamati di MariaDB 11.8.9 oracle; `setup_fields` -> `setup_conds` (WHERE lalu ON) ->
-//!   `setup_order` -> `setup_group`). `<x>` = nama seperti tertulis di SQL: `kolom` atau `tabel.kolom` bila
-//!   ber-namespace. Nama kolom tidak peka huruf (aturan MariaDB), nama tabel peka huruf.
-//! - Tabel tidak ada: `database/database.py:get_table_columns` -> `TableMissingError("DocType", dt)` =
+//! - Class per errno: [`karat_core::ExcType::from_mysql_errno`] (`MySQLdb/_mysql.c:_mysql_Exception`), used by
+//!   `From<DbError> for FrappeError` for any server error.
+//! - Column allowlist (FR-DB-4): every column reference in the AST is matched against the `table_columns` of its table
+//!   before the SQL is sent. An unknown column is answered with an imitation of the MariaDB 11.8 error
+//!   `MySQLdb.OperationalError: (1054, "Unknown column '<x>' in '<clause>'")` in the server's reporting order:
+//!   `SELECT`, `WHERE`, `ON`, `ORDER BY`, `GROUP BY`, `HAVING` (observed in the oracle's MariaDB 11.8.9; `setup_fields`
+//!   -> `setup_conds` (WHERE, then ON) -> `setup_order` -> `setup_group`). `<x>` = the name as written in the SQL:
+//!   `column`, or `table.column` if it has a namespace. Column names are case insensitive (MariaDB's rule), table names
+//!   are case sensitive.
+//! - Missing table: `database/database.py:get_table_columns` -> `TableMissingError("DocType", dt)` =
 //!   `MySQLdb.ProgrammingError: ('DocType', '<dt>')`.
 
 use super::QueryError;
 use super::ast::{Column, Select, TableRef};
 use karat_core::pystr::repr_str;
 use karat_core::{ExcType, FrappeError};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-/// Klausa di pesan 1054 MariaDB 11.8.
+/// Clause in the MariaDB 11.8 message 1054.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Clause {
     Select,
@@ -27,7 +28,7 @@ pub enum Clause {
     OrderBy,
     GroupBy,
     Having,
-    /// `UPDATE ... SET` (`frappe.db.set_value`, dilaporkan sebelum `WHERE`).
+    /// `UPDATE ... SET` (`frappe.db.set_value`, reported before `WHERE`).
     Set,
 }
 
@@ -45,7 +46,7 @@ impl Clause {
     }
 }
 
-/// `MySQLdb.OperationalError: (1054, "Unknown column '<x>' in '<klausa>'")`.
+/// `MySQLdb.OperationalError: (1054, "Unknown column '<x>' in '<clause>'")`.
 pub fn unknown_column(reported: &str, clause: Clause) -> QueryError {
     QueryError::Frappe(FrappeError::mysqldb(
         1054,
@@ -61,13 +62,17 @@ pub fn table_missing(doctype: &str) -> QueryError {
     ))
 }
 
-/// Kolom tabel yang dikenal per nama tabel SQL (`tab<dt>` atau alias). Tabel yang kolomnya tidak diketahui
-/// (tabel tidak ada di DB) tidak dimasukkan: rujukan ke sana dibiarkan sampai ke MariaDB (1146).
+/// Known table columns per SQL table name (`tab<dt>` or an alias). A table whose columns are not known
+/// (the table is not in the DB) is not included: references to it are left to MariaDB (1146).
 pub type TableColumns = HashMap<String, Arc<Vec<String>>>;
 
 fn has_column(cols: &[String], name: &str) -> bool {
-    cols.iter()
-        .any(|c| c.eq_ignore_ascii_case(name) || c.to_lowercase() == name.to_lowercase())
+    cols.iter().any(|c| c == name)
+        || cols.iter().any(|c| c.eq_ignore_ascii_case(name))
+        || ((!name.is_ascii() || cols.iter().any(|c| !c.is_ascii())) && {
+            let lower = name.to_lowercase();
+            cols.iter().any(|c| c.to_lowercase() == lower)
+        })
 }
 
 struct Checker<'a> {
@@ -75,15 +80,17 @@ struct Checker<'a> {
     ns: bool,
     known: Vec<&'a TableRef>,
     columns: &'a TableColumns,
-    aliases: Vec<&'a str>,
+    /// SELECT aliases in lower case (ASCII).
+    aliases: HashSet<String>,
 }
 
 impl Checker<'_> {
-    /// Satu rujukan kolom; `Err` = tiruan 1054.
+    /// One column reference; `Err` = the 1054 imitation.
     fn check(&self, c: &Column, clause: Clause) -> Result<(), QueryError> {
         match &c.table {
-            // Tanpa namespace kolom tabel asing tertulis `` `kolom` `` saja (SELECT/ORDER BY/GROUP BY pypika tidak
-            // menandai `_foreign_table`): MariaDB mencarinya di tabel FROM/JOIN seperti `Field(nama)`.
+            // Without a namespace a column of a foreign table is written as just `` `column` `` (pypika's SELECT/ORDER
+            // BY/GROUP BY do not mark `_foreign_table`): MariaDB looks for it in the FROM/JOIN tables like
+            // `Field(name)`.
             Some(t) if !self.ns && t.alias.is_none() && !self.known.contains(&t) => self.check(
                 &Column {
                     table: None,
@@ -108,9 +115,9 @@ impl Checker<'_> {
                 }
             }
             None => {
-                // `Field(nama)` tanpa tabel: alias SELECT (hanya ORDER BY/GROUP BY) atau kolom tabel mana pun.
+                // `Field(name)` without a table: a SELECT alias (only ORDER BY/GROUP BY) or a column of any table.
                 if matches!(clause, Clause::OrderBy | Clause::GroupBy | Clause::Having)
-                    && self.aliases.iter().any(|a| a.eq_ignore_ascii_case(&c.name))
+                    && self.aliases.contains(&c.name.to_ascii_lowercase())
                 {
                     return Ok(());
                 }
@@ -129,14 +136,18 @@ impl Checker<'_> {
     }
 }
 
-/// Periksa semua rujukan kolom `q` dalam urutan pelaporan MariaDB (FR-DB-4, M2-D8).
+/// Check every column reference of `q` in MariaDB's reporting order (FR-DB-4, M2-D8).
 pub fn check_columns(q: &Select, columns: &TableColumns) -> Result<(), QueryError> {
     let ck = Checker {
         q,
         ns: q.with_namespace(),
         known: q.known_tables(),
         columns,
-        aliases: q.select.iter().filter_map(|s| s.alias.as_deref()).collect(),
+        aliases: q
+            .select
+            .iter()
+            .filter_map(|s| s.alias.as_deref().map(str::to_ascii_lowercase))
+            .collect(),
     };
     let mut cols = Vec::new();
     for s in &ck.q.select {
@@ -199,7 +210,7 @@ mod tests {
     }
 
     #[test]
-    fn urutan_klausa_mariadb() {
+    fn mariadb_clause_order() {
         let main = TableRef::doctype("KT Simple");
         let mut q = Select::new("KT Simple");
         q.select.push(Selected {
@@ -227,9 +238,9 @@ mod tests {
         assert!(check_columns(&q, &cols()).is_ok());
     }
 
-    /// Dengan join kolom dilaporkan `tabel.kolom`; WHERE sebelum ON.
+    /// With a join the column is reported as `table.column`; WHERE before ON.
     #[test]
-    fn namespace_dan_on() {
+    fn namespace_and_on() {
         let main = TableRef::doctype("KT Simple");
         let user = TableRef::aliased("User", "tab_User_1");
         let mut q = Select::new("KT Simple");
@@ -255,7 +266,7 @@ mod tests {
     }
 
     #[test]
-    fn tabel_asing_dan_tabel_hilang() {
+    fn foreign_and_missing_tables() {
         let main = TableRef::doctype("KT Simple");
         let mut q = Select::new("KT Simple");
         q.select.push(Selected {

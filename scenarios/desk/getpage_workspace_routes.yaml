@@ -1,9 +1,9 @@
-# `getpage` untuk nama workspace/modul yang bukan Page (S5a, boot.md 7.5 dan jebakan 11). `views/pageview.js` meminta
-# `frappe.desk.desk_page.getpage` untuk rute `/desk/<x>` yang tidak dikenali sebagai workspace, sehingga rute modul
-# (`/desk/users`, `/desk/karat-fixtures`) dan workspace (`/desk/build`) sampai ke `desk_page.py:get`:
-# `frappe.get_doc("Page", name)` gagal `DoesNotExistError(doctype="Page")`. `app.py:handle_exception` dibungkus
-# `permissions.py:handle_does_not_exist_error`: Administrator menerima 404 "Page <x> not found", user tanpa read
-# DocType Page (user_limited, user_perm) menerima 403 `check_doctype_permission`. Hanya membaca.
+# `getpage` for workspace/module names that are not a Page (S5a, boot.md 7.5 and pitfall 11). `views/pageview.js`
+# requests `frappe.desk.desk_page.getpage` for a route `/desk/<x>` that is not recognised as a workspace, so module
+# routes (`/desk/users`, `/desk/karat-fixtures`) and workspaces (`/desk/build`) get to `desk_page.py:get`:
+# `frappe.get_doc("Page", name)` fails with `DoesNotExistError(doctype="Page")`. `app.py:handle_exception` is wrapped by
+# `permissions.py:handle_does_not_exist_error`: Administrator gets 404 "Page <x> not found", a user without read on
+# DocType Page (user_limited, user_perm) gets 403 `check_doctype_permission`. Read-only.
 name: desk/getpage_workspace_routes
 as: Administrator
 milestone: M4

@@ -1,55 +1,55 @@
-//! `json.loads` Python 3.14 sebagai pemeriksa saja, untuk `utils/html_utils.py:is_json` (jalan pintas
+//! Python 3.14's `json.loads` as a check only, for `utils/html_utils.py:is_json` (the shortcut of
 //! `sanitize_html`).
 //!
-//! Port `json/decoder.py:JSONDecoder.decode` dan `Modules/_json.c:scan_once_unicode` (`strict=True`):
+//! Port of `json/decoder.py:JSONDecoder.decode` and `Modules/_json.c:scan_once_unicode` (`strict=True`):
 //!
-//! - spasi hanya `[ \t\n\r]`, BOM di awal ditolak (`Unexpected UTF-8 BOM`), sisa teks = `Extra data`;
-//! - literal `null`, `true`, `false`, `NaN`, `Infinity`, `-Infinity`;
-//! - angka `-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][-+]?[0-9]+)?` (digit ASCII saja); bilangan bulat (tanpa pecahan dan
-//!   eksponen) lebih dari 4.300 digit ditolak `int()` (`ValueError: Exceeds the limit (4300 digits)`), float tidak
-//!   dibatasi (`1e400` = `inf`);
-//! - string: karakter kontrol `< 0x20` ditolak, escape `\" \\ \/ \b \f \n \r \t \uXXXX`;
-//! - koma di akhir array/objek ditolak, key objek wajib string.
+//! - whitespace is only `[ \t\n\r]`, a leading BOM is rejected (`Unexpected UTF-8 BOM`), leftover text = `Extra data`;
+//! - the literals `null`, `true`, `false`, `NaN`, `Infinity`, `-Infinity`;
+//! - numbers `-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][-+]?[0-9]+)?` (ASCII digits only); `int()` rejects integers (without
+//!   fraction and exponent) of more than 4,300 digits (`ValueError: Exceeds the limit (4300 digits)`), floats are not
+//!   limited (`1e400` = `inf`);
+//! - strings: control characters `< 0x20` are rejected, escapes `\" \\ \/ \b \f \n \r \t \uXXXX`;
+//! - a trailing comma in an array/object is rejected, object keys must be strings.
 //!
-//! `is_json` hanya menangkap `ValueError`. Nesting yang terlalu dalam menghasilkan `RecursionError` (lolos menjadi
-//! 500), dimodelkan sebagai [`JsonRecursionError`]. Pemindai Karat iteratif (tumpukan eksplisit) dan linear, jadi
-//! batasnya ditegakkan sendiri ([`PY_JSON_MAX_DEPTH`], DEV-28).
+//! `is_json` only catches `ValueError`. Nesting that is too deep gives a `RecursionError` (which escapes as a
+//! 500), modelled as [`JsonRecursionError`]. Karat's scanner is iterative (explicit stack) and linear, so it enforces
+//! the limit itself ([`PY_JSON_MAX_DEPTH`], DEV-28).
 
 use crate::error::{ExcType, FrappeError};
-// `int()` Python menolak teks bilangan bulat lebih dari 4.300 digit: konstanta bersama dengan `cint` (G3A-1).
+// Python's `int()` rejects integer text of more than 4,300 digits: a constant shared with `cint` (G3A-1).
 use crate::pystr::PY_INT_MAX_STR_DIGITS;
 use std::fmt;
 
-/// Kedalaman nesting `[`/`{` terdalam yang masih diterima; satu tingkat lebih dalam menjadi `RecursionError`.
+/// The deepest nesting of `[`/`{` that is still accepted; one level deeper becomes a `RecursionError`.
 ///
-/// CPython 3.14 tidak memakai hitungan rekursi tetap untuk pemindai JSON C: `_Py_EnterRecursiveCall` memeriksa sisa
-/// stack C thread (8 MiB, `RLIMIT_STACK`), jadi batasnya bergantung pada dalamnya stack saat `json.loads` dipanggil.
-/// Diukur 8 Des 2026 pada oracle v16.63.1, POST Guest `/api/method/frappe.ping` dengan `x="[" * n`
-/// (`is_whitelisted` → `sanitize_html` → `is_json`), enam kali per `n`: 52145 selalu 200, 52146 kadang 200 kadang
-/// 500, 52147 ke atas selalu 500 `RecursionError`. Interpreter polos di container yang sama: 52152 lolos, 52153
-/// `RecursionError` (run lain: 52180/52181). Batasnya per jumlah kontainer terbuka: `[`, `{"a":`, dan campuran
-/// `[{"a":` memberi jumlah yang sama, jadi satu hitungan untuk keduanya. Karat memilih batas deterministik: lolos
-/// sampai 52145, `RecursionError` mulai 52146 (DEV-28).
+/// CPython 3.14 does not use a fixed recursion count for the C JSON scanner: `_Py_EnterRecursiveCall` checks what is
+/// left of the thread's C stack (8 MiB, `RLIMIT_STACK`), so the limit depends on how deep the stack is when
+/// `json.loads` is called. Measured on 8 Dec 2026 on oracle v16.63.1, Guest POST `/api/method/frappe.ping` with
+/// `x="[" * n` (`is_whitelisted` → `sanitize_html` → `is_json`), six times per `n`: 52145 always 200, 52146 sometimes
+/// 200 and sometimes 500, 52147 and up always 500 `RecursionError`. A bare interpreter in the same container: 52152
+/// passes, 52153 `RecursionError` (another run: 52180/52181). The limit counts open containers: `[`, `{"a":`, and the
+/// mix `[{"a":` give the same number, so one count serves both. Karat picks a deterministic limit: passes up to 52145,
+/// `RecursionError` from 52146 on (DEV-28).
 pub const PY_JSON_MAX_DEPTH: usize = 52145;
 
-/// Jenis kontainer yang membuat `json.loads` melewati batas stack.
+/// Kind of the container that makes `json.loads` exceed the stack limit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum JsonContainer {
     Array,
     Object,
 }
 
-/// `RecursionError` dari `json.loads` di dalam `sanitize_html` (HTTP 500).
+/// `RecursionError` from `json.loads` inside `sanitize_html` (HTTP 500).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct JsonRecursionError {
     pub container: JsonContainer,
 }
 
 impl fmt::Display for JsonRecursionError {
-    /// Teks CPython 3.14 (`Python/ceval.c:_Py_CheckRecursiveCall`, `Stack overflow (used %d kB)%s`) dengan pesan
-    /// `_json.c`. Angka kB diukur di oracle lewat insert KT Simple sebagai Administrator (`notes` = `"[" * 60000 +
-    /// "<b>x</b>"`): `used 8156 kB`. Interpreter polos memberi 8152, 8156, atau 8160 bergantung pada stack pemanggil
-    /// (DEV-28).
+    /// CPython 3.14 text (`Python/ceval.c:_Py_CheckRecursiveCall`, `Stack overflow (used %d kB)%s`) with the message of
+    /// `_json.c`. The kB number was measured on the oracle by inserting a KT Simple as Administrator (`notes` =
+    /// `"[" * 60000 + "<b>x</b>"`): `used 8156 kB`. A bare interpreter gives 8152, 8156, or 8160 depending on the
+    /// caller's stack (DEV-28).
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let what = match self.container {
             JsonContainer::Array => "array",
@@ -65,24 +65,24 @@ impl fmt::Display for JsonRecursionError {
 impl std::error::Error for JsonRecursionError {}
 
 impl From<JsonRecursionError> for FrappeError {
-    /// `RecursionError` tanpa `msgprint` (500, `exc_type` `RecursionError`).
+    /// `RecursionError` without `msgprint` (500, `exc_type` `RecursionError`).
     fn from(e: JsonRecursionError) -> Self {
         FrappeError::new(ExcType::RecursionError, e.to_string())
     }
 }
 
-/// Hasil `json.loads(text)` di `is_json`.
+/// Result of `json.loads(text)` in `is_json`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum JsonCheck {
-    /// Diterima: `is_json` → `True`.
+    /// Accepted: `is_json` → `True`.
     Valid,
-    /// `ValueError` (`JSONDecodeError` atau batas digit `int`): `is_json` → `False`.
+    /// `ValueError` (`JSONDecodeError` or the `int` digit limit): `is_json` → `False`.
     Invalid,
-    /// `RecursionError`: tidak ditangkap `is_json`.
+    /// `RecursionError`: not caught by `is_json`.
     TooDeep(JsonRecursionError),
 }
 
-/// `json.loads(text)` dengan hasil tiga arah ([`JsonCheck`]).
+/// `json.loads(text)` with a three-way result ([`JsonCheck`]).
 pub fn check_json_py(s: &str) -> JsonCheck {
     match Scanner::new(s).document() {
         Ok(true) => JsonCheck::Valid,
@@ -91,21 +91,21 @@ pub fn check_json_py(s: &str) -> JsonCheck {
     }
 }
 
-/// `html_utils.py:is_json(text)`: `Ok(true)` bila `json.loads` menerima teks, `Ok(false)` bila `ValueError`, `Err`
-/// bila `RecursionError` (diteruskan pemanggil seperti upstream).
+/// `html_utils.py:is_json(text)`: `Ok(true)` if `json.loads` accepts the text, `Ok(false)` on `ValueError`, `Err`
+/// on `RecursionError` (the caller passes it on, like upstream).
 pub fn is_json_py(s: &str) -> Result<bool, JsonRecursionError> {
     Scanner::new(s).document()
 }
 
-/// Kontainer yang sedang dipindai.
+/// The container being scanned.
 enum Frame {
-    /// `first`: tepat setelah `[`, belum ada elemen.
+    /// `first`: right after `[`, no elements yet.
     Array { first: bool },
-    /// `first`: tepat setelah `{`, belum ada pasangan key/nilai.
+    /// `first`: right after `{`, no key/value pairs yet.
     Object { first: bool },
 }
 
-/// Galat satu langkah: `None` = `ValueError`, `Some` = `RecursionError`.
+/// Error of one step: `None` = `ValueError`, `Some` = `RecursionError`.
 type Step<T> = Result<T, Option<JsonRecursionError>>;
 
 struct Scanner<'a> {
@@ -159,13 +159,13 @@ impl<'a> Scanner<'a> {
         found
     }
 
-    /// Satu nilai lengkap. Pemindai C rekursif membaca kiri ke kanan dan berhenti di galat pertama; tumpukan
-    /// eksplisit di sini menjaga urutan itu, termasuk `RecursionError` saat membuka kontainer di kedalaman
-    /// `PY_JSON_MAX_DEPTH + 1` sebelum isinya dibaca.
+    /// One complete value. The recursive C scanner reads left to right and stops at the first error; the explicit
+    /// stack here keeps that order, including the `RecursionError` when a container is opened at depth
+    /// `PY_JSON_MAX_DEPTH + 1`, before its content is read.
     fn value(&mut self) -> Step<()> {
         let mut stack: Vec<Frame> = Vec::new();
         loop {
-            // Mengharapkan satu nilai; spasi sebelumnya sudah dilewati.
+            // Expects one value; the whitespace before it is already skipped.
             match self.peek() {
                 Some(open @ (b'[' | b'{')) => {
                     let container = if open == b'[' {
@@ -185,7 +185,7 @@ impl<'a> Scanner<'a> {
                 }
                 _ => self.scalar()?,
             }
-            // Tutup kontainer selama bisa; berhenti saat nilai berikutnya diharapkan.
+            // Close containers as long as possible; stop when a next value is expected.
             loop {
                 let Some(top) = stack.last_mut() else {
                     return Ok(());
@@ -263,7 +263,7 @@ impl<'a> Scanner<'a> {
         }
     }
 
-    /// String, angka, atau literal.
+    /// String, number, or literal.
     fn scalar(&mut self) -> Step<()> {
         match self.peek() {
             Some(b'"') => self.string(),
@@ -314,7 +314,7 @@ impl<'a> Scanner<'a> {
             if self.digits() > 0 {
                 is_float = true;
             } else {
-                // `1e` = angka `1` lalu `e` sisa (`Extra data`).
+                // `1e` = the number `1` and then a leftover `e` (`Extra data`).
                 self.i = save;
             }
         }
@@ -368,7 +368,7 @@ mod tests {
     }
 
     #[test]
-    fn literal_dan_angka() {
+    fn literals_and_numbers() {
         for (s, want) in [
             ("", false),
             (" 1 ", true),
@@ -396,7 +396,7 @@ mod tests {
     }
 
     #[test]
-    fn batas_digit_int() {
+    fn int_digit_limit() {
         assert!(is_json_py(&"1".repeat(4300)).unwrap());
         assert!(!is_json_py(&"1".repeat(4301)).unwrap());
         assert!(is_json_py(&format!("-{}", "1".repeat(4300))).unwrap());
@@ -405,10 +405,10 @@ mod tests {
         assert!(is_json_py(&format!("{}e0", "1".repeat(4301))).unwrap());
     }
 
-    /// DEV-28: batas deterministik Karat. Oracle (jalur HTTP Guest): 52145 selalu lolos, 52146 tidak
-    /// deterministik, 52147 selalu `RecursionError`.
+    /// DEV-28: Karat's deterministic limit. Oracle (Guest HTTP path): 52145 always passes, 52146 is not
+    /// deterministic, 52147 is always a `RecursionError`.
     #[test]
-    fn batas_kedalaman_deterministik() {
+    fn depth_limit_is_deterministic() {
         let ok = deep("[", PY_JSON_MAX_DEPTH, "");
         assert_eq!(check_json_py(&ok), JsonCheck::Invalid);
         let ok_full = format!("{}{}", ok, "]".repeat(PY_JSON_MAX_DEPTH));
@@ -430,7 +430,7 @@ mod tests {
         let fe = FrappeError::from(err);
         assert_eq!(fe.exc, ExcType::RecursionError);
         assert_eq!(fe.http_status_code(), 500);
-        // Objek dan campuran dihitung per kontainer terbuka, sama dengan array (diukur di oracle).
+        // Objects and mixes are counted per open container, the same as arrays (measured on the oracle).
         let obj_ok = format!(
             "{}1{}",
             "{\"a\":".repeat(PY_JSON_MAX_DEPTH),
@@ -447,7 +447,7 @@ mod tests {
                 container: JsonContainer::Object
             })
         );
-        // Galat sintaks sebelum kedalaman batas menang (urutan kiri ke kanan pemindai C).
+        // A syntax error before the depth limit wins (the C scanner works left to right).
         let early = format!("[1 2{}", "[".repeat(PY_JSON_MAX_DEPTH + 10));
         assert_eq!(check_json_py(&early), JsonCheck::Invalid);
     }

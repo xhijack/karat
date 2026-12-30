@@ -1,10 +1,10 @@
-# Temuan review M2 PERM-3: frappe.client.get_doc_permissions dengan DocType tak dikenal. client.py:get_doc_permissions
-# membungkus frappe.get_lazy_doc dengan `except frappe.DoesNotExistError: return {"permissions": {}}`;
-# model/document.py:get_lazy_doc -> get_lazy_controller menjalankan frappe.get_meta(doctype) lebih dulu
-# (DoesNotExistError "DocType X not found", ditangkap: 200 dengan _server_messages), bukan get_controller
-# (ImportError) seperti frappe.get_doc. Pembanding: DocType ada dengan nama beda huruf (get_meta lolos lewat
-# collation, get_controller gagal) dan dokumen tak ada. Langkah token di akhir: Set-Cookie respons token mengganti
-# sesi di jar.
+# M2 review finding PERM-3: frappe.client.get_doc_permissions with an unknown DocType. client.py:get_doc_permissions
+# wraps frappe.get_lazy_doc in `except frappe.DoesNotExistError: return {"permissions": {}}`;
+# model/document.py:get_lazy_doc -> get_lazy_controller runs frappe.get_meta(doctype) first (DoesNotExistError "DocType
+# X not found", caught: 200 with _server_messages), not get_controller (ImportError) like frappe.get_doc. For
+# comparison: an existing DocType with a name in different case (get_meta passes through the collation, get_controller
+# fails) and a missing document. The token steps are at the end: the Set-Cookie of a token response replaces the session
+# in the jar.
 name: read/perm/doc_permissions_unknown_doctype
 as: user_limited@example.com
 milestone: M2
@@ -13,28 +13,28 @@ headers:
   X-Frappe-CMD: ""
   X-Requested-With: XMLHttpRequest
 steps:
-  - name: DocType tak dikenal
+  - name: unknown DocType
     request:
       method: GET
       path: /api/method/frappe.client.get_doc_permissions
       query: { doctype: Nope DT, docname: x }
     expect_same: [status, body, raw]
 
-  - name: nama DocType beda huruf
+  - name: DocType name in a different case
     request:
       method: GET
       path: /api/method/frappe.client.get_doc_permissions
       query: { doctype: kt simple, docname: kt-simple-seed-1 }
     expect_same: [status, error_shape]
 
-  - name: dokumen tak ada
+  - name: document missing
     request:
       method: GET
       path: /api/method/frappe.client.get_doc_permissions
       query: { doctype: KT Simple, docname: nope-x }
     expect_same: [status, body, raw]
 
-  - name: DocType tak dikenal lewat token
+  - name: unknown DocType through a token
     request:
       method: GET
       path: /api/method/frappe.client.get_doc_permissions
@@ -42,7 +42,7 @@ steps:
       headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "" }
     expect_same: [status, body, raw]
 
-  - name: DocType tak dikenal POST form
+  - name: unknown DocType POST form
     request:
       method: POST
       path: /api/method/frappe.client.get_doc_permissions

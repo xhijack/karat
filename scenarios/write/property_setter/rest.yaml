@@ -1,9 +1,10 @@
-# Property Setter lewat REST (plan.md 3.2 S16; `custom/doctype/property_setter/property_setter.py`): `autoname`
-# (`<doc_type>-<field_name|main>-<property>`), `validate` (`validate_fieldtype_change`: `naming_series` ditolak; Property
-# Setter baru menghapus setter lama yang sama lewat `delete_property_setter`, lalu `frappe.clear_cache(doctype=)`),
-# `on_update` (`validate_fields_for_doctype` kecuali `flags.validate_fields_for_doctype` False), `on_trash`
-# (`clear_cache`), Permission Log hanya untuk `permlevel`/`ignore_user_permissions` (`get_permission_log_options`),
-# meta yang memuat setter (`model/meta.py: apply_property_setters`), dan akses user tanpa izin Property Setter.
+# Property Setter over REST (plan.md 3.2 S16; `custom/doctype/property_setter/property_setter.py`): `autoname`
+# (`<doc_type>-<field_name|main>-<property>`), `validate` (`validate_fieldtype_change`: `naming_series` is rejected; a
+# new Property Setter deletes the same old setter through `delete_property_setter`, then
+# `frappe.clear_cache(doctype=)`), `on_update` (`validate_fields_for_doctype` unless `flags.validate_fields_for_doctype`
+# is False), `on_trash` (`clear_cache`), Permission Log only for `permlevel`/`ignore_user_permissions`
+# (`get_permission_log_options`), meta that includes the setter (`model/meta.py: apply_property_setters`), and access by
+# a user without permission on Property Setter.
 name: write/property_setter/rest
 as: Administrator
 milestone: M5
@@ -26,14 +27,14 @@ steps:
       path: /api/resource/Property Setter/KT Customize-title-bold
     expect_same: [status, body]
 
-  - name: PUT nilai 0
+  - name: PUT value 0
     request:
       method: PUT
       path: /api/resource/Property Setter/KT Customize-title-bold
       json: { value: "0" }
     expect_same: [status, body]
 
-  - name: POST setter yang sama lagi (setter lama dihapus dulu)
+  - name: POST the same setter again (the old setter is deleted first)
     request:
       method: POST
       path: /api/resource/Property Setter
@@ -51,28 +52,28 @@ steps:
     db_check:
       - { table: tabPermission Log, where: "for_document = 'KT Customize'" }
 
-  - name: Property Setter tingkat DocType title_field
+  - name: Property Setter at DocType level title_field
     request:
       method: POST
       path: /api/resource/Property Setter
       json: { doctype_or_field: DocType, doc_type: KT Customize, property: title_field, property_type: Data, value: code }
     expect_same: [status, body]
 
-  - name: Property Setter title_field ke field yang tidak ada (validate_fields_for_doctype)
+  - name: Property Setter title_field to a field that does not exist (validate_fields_for_doctype)
     request:
       method: POST
       path: /api/resource/Property Setter
       json: { doctype_or_field: DocType, doc_type: KT Customize, property: sort_field, property_type: Data, value: nope_field }
     expect_same: [status, body]
 
-  - name: Property Setter fieldtype naming_series ditolak
+  - name: Property Setter fieldtype naming_series rejected
     request:
       method: POST
       path: /api/resource/Property Setter
       json: { doctype_or_field: DocField, doc_type: KT Customize, field_name: naming_series, property: fieldtype, property_type: Select, value: Data }
     expect_same: [status, body]
 
-  - name: getdoctype KT Customize memuat setter
+  - name: getdoctype KT Customize holds the setters
     request:
       method: GET
       path: /api/method/frappe.desk.form.load.getdoctype?doctype=KT%20Customize
@@ -101,13 +102,13 @@ steps:
       json: { usr: user_limited@example.com, pwd: "Karat#Test1" }
     expect_same: [status, body]
 
-  - name: user_limited list Property Setter ditolak
+  - name: user_limited list Property Setter rejected
     request:
       method: GET
       path: /api/resource/Property Setter
     expect_same: [status, body]
 
-  - name: user_limited buat Property Setter ditolak
+  - name: user_limited create Property Setter rejected
     request:
       method: POST
       path: /api/resource/Property Setter

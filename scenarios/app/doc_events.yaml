@@ -1,0 +1,45 @@
+# `doc_events` of the app (`Demo Task.on_update` -> `karat_demo.events.log_total`, FR-SDK-4): one Comment of type Info
+# per save, in the document timeline, also when a limited user saves. A failed save leaves no Comment behind.
+name: app/doc_events
+as: Administrator
+milestone: M6
+isolation: shared
+oracle: oe
+headers:
+  Accept: application/json
+vars:
+  t: "e2e-${uniq}-event"
+  lim: "token ktlimitedkey001:ktlimitedsec001"
+steps:
+  - name: insert
+    request:
+      method: POST
+      path: /api/resource/Demo Task
+      json: { title: "${t}", items: [{ description: a, hours: 1.5 }] }
+    expect_same: [status, body]
+    capture: { n: body.data.name }
+    db_check:
+      - { table: tabComment, where: "reference_name = '${n}'" }
+  - name: save by the limited user
+    request:
+      method: PUT
+      path: "/api/resource/Demo Task/${n}"
+      headers: { Authorization: "${lim}", Cookie: "" }
+      json: { items: [{ description: a, hours: 1.5 }, { description: b, hours: 0.125 }] }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabComment, where: "reference_name = '${n}'" }
+  - name: failing save
+    request:
+      method: PUT
+      path: "/api/resource/Demo Task/${n}"
+      json: { title: "" }
+    expect_same: [status, error_shape, body]
+    db_check:
+      - { table: tabComment, where: "reference_name = '${n}'" }
+  - name: timeline
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      query: { doctype: Demo Task, name: "${n}" }
+    expect_same: [status, body]

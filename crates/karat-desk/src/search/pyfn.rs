@@ -1,11 +1,12 @@
-//! Fungsi murni `frappe/desk/search.py` dan pembantu Python yang dipakainya (FR-DESK-5, S8 W1).
+//! Pure functions of `frappe/desk/search.py` and the Python helpers they use (FR-DESK-5, S8 W1).
 //!
-//! - `relevance_sorter` (`str.casefold`, perbandingan `str` per code point), `filter_translated` (`re.search(re.escape
-//!   (txt) + ".*", text, re.IGNORECASE)`), `page_translated` (irisan list Python);
+//! - `relevance_sorter` (`str.casefold`, `str` comparison per code point), `filter_translated`
+//!   (`re.search(re.escape (txt) + ".*", text, re.IGNORECASE)`), `page_translated` (Python list slice);
 //! - `get_std_fields_list`, `build_for_autosuggest` (`to_string`: `cstr`, `unique`);
-//! - needle relevansi `frappe.db.escape` (`database/mariadb/database.py:MariaDBDatabase.escape`, `pymysql.converters.
-//!   escape_string`) tanpa kutip luar dibuang (bug escape upstream ditiru: needle berisi backslash literal);
-//! - `frappe/utils/data.py:make_filter_tuple` dan `frappe/model/db_query.py:get_order_by`.
+//! - the relevance needle `frappe.db.escape` (`database/mariadb/database.py:MariaDBDatabase.escape`,
+//!   `pymysql.converters. escape_string`) with the outer quotes removed (upstream escape bug, replicated: the
+//!   needle contains literal backslashes);
+//! - `frappe/utils/data.py:make_filter_tuple` and `frappe/model/db_query.py:get_order_by`.
 
 use super::translate::Translator;
 use karat_core::{DocMeta, ExcType, FrappeError, FrappeResult, Value};
@@ -14,11 +15,11 @@ use serde_json::{Map, Value as Json};
 /// `PAGE_LENGTH_FOR_LINK_VALIDATION`.
 pub const PAGE_LENGTH_FOR_LINK_VALIDATION: i64 = 25_000;
 
-/// Nilai satu kolom hasil query beserta fieldtype-nya (untuk `cstr(Decimal)`).
+/// The value of one query result column with its fieldtype (for `cstr(Decimal)`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Cell {
     pub value: Value,
-    /// Kolom `decimal(21,9)` (Float/Currency/Percent): mysqlclient mengembalikan `Decimal`.
+    /// A `decimal(21,9)` column (Float/Currency/Percent): mysqlclient returns `Decimal`.
     pub decimal: bool,
 }
 
@@ -43,7 +44,7 @@ impl Cell {
         }
     }
 
-    /// `cstr(x)` (`str(x)`; None menjadi `""`).
+    /// `cstr(x)` (`str(x)`; None becomes `""`).
     pub fn cstr(&self) -> String {
         match &self.value {
             Value::Null => String::new(),
@@ -59,7 +60,7 @@ impl Cell {
         }
     }
 
-    /// `a == b` Python untuk dua nilai kolom (int dan float setara numerik).
+    /// Python `a == b` for two column values (int and float are equal numerically).
     pub fn py_eq(&self, other: &Cell) -> bool {
         match (&self.value, &other.value) {
             (Value::Int(a), Value::Float(b)) | (Value::Float(b), Value::Int(a)) => {
@@ -70,8 +71,8 @@ impl Cell {
     }
 }
 
-/// `str(Decimal)` untuk nilai kolom `decimal(_, scale)`: notasi biasa bila eksponen tersesuaikan >= -6, selain itu
-/// notasi ilmiah (`Decimal("0E-9")`, `Decimal("1E-9")`).
+/// `str(Decimal)` for the value of a `decimal(_, scale)` column: plain notation if the adjusted exponent is >= -6,
+/// otherwise scientific notation (`Decimal("0E-9")`, `Decimal("1E-9")`).
 pub fn decimal_str(f: f64, scale: u32) -> String {
     let factor = 10f64.powi(scale as i32);
     let scaled = (f * factor).round();
@@ -90,7 +91,7 @@ pub fn decimal_str(f: f64, scale: u32) -> String {
         ""
     };
     if adjusted < -6 {
-        // Notasi ilmiah: d[.ddd]E-n.
+        // Scientific notation: d[.ddd]E-n.
         let c = if coeff.is_empty() { "0" } else { coeff };
         let (head, tail) = c.split_at(1);
         let mantissa = if tail.is_empty() {
@@ -106,8 +107,8 @@ pub fn decimal_str(f: f64, scale: u32) -> String {
     format!("{sign}{int_part}.{frac}")
 }
 
-/// Pemetaan `str.casefold()` yang berbeda dari `str.lower()` (Unicode, dibangkitkan dengan Python; Cherokee
-/// ditangani terpisah di [`casefold_char`]).
+/// The `str.casefold()` mappings that differ from `str.lower()` (Unicode, generated with Python; Cherokee
+/// is handled separately in [`casefold_char`]).
 const CASEFOLD_EXTRA: &[(char, &str)] = &[
     ('\u{b5}', "\u{3bc}"),
     ('\u{df}', "\u{73}\u{73}"),
@@ -236,11 +237,11 @@ const CASEFOLD_EXTRA: &[(char, &str)] = &[
     ('\u{fb17}', "\u{574}\u{56d}"),
 ];
 
-/// `c.casefold()` untuk satu karakter.
+/// `c.casefold()` for one character.
 fn casefold_char(c: char, out: &mut String) {
     let cp = c as u32;
     match cp {
-        // Huruf besar Cherokee terlipat ke dirinya sendiri; huruf kecil Cherokee ke huruf besarnya.
+        // Cherokee upper case folds to itself; Cherokee lower case to its upper case.
         0x13A0..=0x13F5 => out.push(c),
         0x13F8..=0x13FD => out.extend(char::from_u32(cp - 8)),
         0xAB70..=0xABBF => out.extend(char::from_u32(cp - 0xAB70 + 0x13A0)),
@@ -260,7 +261,7 @@ pub fn casefold(s: &str) -> String {
     out
 }
 
-/// Kunci `relevance_sorter(key, query, as_dict)`: `name = cstr(key[0])`, `value = _(name)`, lalu
+/// The key of `relevance_sorter(key, query, as_dict)`: `name = cstr(key[0])`, `value = _(name)`, then
 /// `(not any(text.casefold().startswith(query.casefold()) for text in (name, value)), value)`.
 pub fn relevance_key(name: &str, query: &str, tr: &Translator) -> (bool, String) {
     let q = casefold(query);
@@ -269,7 +270,7 @@ pub fn relevance_key(name: &str, query: &str, tr: &Translator) -> (bool, String)
     (!hit, value)
 }
 
-/// `sorted(values, key=relevance_sorter)` (sort stabil) atas baris dengan nama di kolom pertama.
+/// `sorted(values, key=relevance_sorter)` (stable sort) on rows with the name in the first column.
 pub fn sort_by_relevance<T>(
     rows: &mut [T],
     query: &str,
@@ -279,8 +280,8 @@ pub fn sort_by_relevance<T>(
     rows.sort_by_cached_key(|r| relevance_key(&name_of(r), query, tr));
 }
 
-/// `re._casefix._EXTRA_CASES` Python 3.14 (oracle): huruf kecil yang huruf besarnya sama, dipakai
-/// `re._compiler._compile` untuk literal `IGNORECASE` (mis. `i`/`ı`, `s`/`ſ`, `σ`/`ς`).
+/// `re._casefix._EXTRA_CASES` of Python 3.14 (oracle): lower-case letters with the same upper case, used by
+/// `re._compiler._compile` for `IGNORECASE` literals (e.g. `i`/`ı`, `s`/`ſ`, `σ`/`ς`).
 const EXTRA_CASES: &[(char, &[char])] = &[
     ('\u{69}', &['\u{131}']),
     ('\u{73}', &['\u{17f}']),
@@ -334,8 +335,8 @@ const EXTRA_CASES: &[(char, &[char])] = &[
     ('\u{fb06}', &['\u{fb05}']),
 ];
 
-/// Code point yang baru ber-huruf di Unicode 17 (std Rust) tetapi belum di Unicode 16.0.0 milik Python 3.14 oracle:
-/// bagi `_sre` keduanya tak ber-huruf dan `tolower` mengembalikan dirinya sendiri.
+/// Code points that became cased only in Unicode 17 (Rust std) but not in the Unicode 16.0.0 of the oracle's Python
+/// 3.14: for `_sre` both are uncased and `tolower` returns the character itself.
 const UNCASED_IN_PY314: &[(char, char)] = &[
     ('\u{277}', '\u{277}'),
     ('\u{27c}', '\u{27c}'),
@@ -360,8 +361,8 @@ fn uncased_in_py314(c: char) -> bool {
     UNCASED_IN_PY314.iter().any(|&(a, b)| (a..=b).contains(&c))
 }
 
-/// `_sre.unicode_tolower`: CPython `_PyUnicode_ToLowercase`, yaitu code point pertama pemetaan huruf kecil penuh
-/// (`İ` -> `i`).
+/// `_sre.unicode_tolower`: CPython `_PyUnicode_ToLowercase`, i.e. the first code point of the full lower-case
+/// mapping (`İ` -> `i`).
 fn sre_lower(c: char) -> char {
     if uncased_in_py314(c) {
         return c;
@@ -369,17 +370,18 @@ fn sre_lower(c: char) -> char {
     c.to_lowercase().next().unwrap_or(c)
 }
 
-/// `_sre.unicode_iscased`: `ch != tolower(ch) or ch != toupper(ch)` (`toupper` code point pertama, `ß` -> `S`).
+/// `_sre.unicode_iscased`: `ch != tolower(ch) or ch != toupper(ch)` (`toupper` is the first code point, `ß` ->
+/// `S`).
 fn sre_iscased(c: char) -> bool {
     !uncased_in_py314(c) && (c != sre_lower(c) || c.to_uppercase().next().is_some_and(|u| u != c))
 }
 
-/// Satu literal pola `IGNORECASE` hasil `re._compiler._compile`.
+/// One literal of an `IGNORECASE` pattern from `re._compiler._compile`.
 #[derive(Debug, Clone)]
 enum SreLiteral {
-    /// `not iscased(av)`: `LITERAL`, sama persis.
+    /// `not iscased(av)`: `LITERAL`, exactly equal.
     Exact(char),
-    /// `LITERAL_UNI_IGNORE lo` atau `IN_UNI_IGNORE (lo,) + fixes[lo]`: `tolower(ch)` harus salah satunya.
+    /// `LITERAL_UNI_IGNORE lo` or `IN_UNI_IGNORE (lo,) + fixes[lo]`: `tolower(ch)` must be one of them.
     Lower(Vec<char>),
 }
 
@@ -392,10 +394,10 @@ impl SreLiteral {
     }
 }
 
-/// `re.search(re.escape(txt) + ".*", text, re.IGNORECASE)` (`filter_translated`). `.*` boleh kosong, jadi sama
-/// dengan "txt muncul di text" dengan aturan literal `IGNORECASE` mesin `_sre` Python 3.14: tiap huruf pola
-/// dibandingkan per code point lewat `tolower` plus `_EXTRA_CASES`. Mesin regex Rust (lipatan huruf sederhana
-/// Unicode) berbeda untuk `İ`/`ı` dan sejenisnya, jadi tidak dipakai.
+/// `re.search(re.escape(txt) + ".*", text, re.IGNORECASE)` (`filter_translated`). `.*` may be empty, so this equals
+/// "txt occurs in text" under the `IGNORECASE` literal rules of Python 3.14's `_sre` engine: each pattern letter is
+/// compared per code point through `tolower` plus `_EXTRA_CASES`. The Rust regex engine (simple Unicode case
+/// folding) differs for `İ`/`ı` and similar, so it is not used.
 #[derive(Debug, Clone)]
 pub struct TranslatedMatcher {
     pattern: Vec<SreLiteral>,
@@ -435,7 +437,7 @@ impl TranslatedMatcher {
     }
 }
 
-/// Irisan `values[start : start + page_length]` Python (indeks negatif dihitung dari belakang).
+/// Python slice `values[start : start + page_length]` (negative indexes count from the end).
 pub fn py_slice<T>(values: Vec<T>, start: i64, page_length: i64) -> Vec<T> {
     let len = values.len() as i64;
     let norm = |i: i64| -> i64 { if i < 0 { (i + len).max(0) } else { i.min(len) } };
@@ -451,8 +453,8 @@ pub fn py_slice<T>(values: Vec<T>, start: i64, page_length: i64) -> Vec<T> {
         .collect()
 }
 
-/// `get_std_fields_list(meta, key)`: `name`, `title_field` (atribut DocType), `key`, lalu `search_fields`
-/// (`split(",")` + `strip()`, tanpa duplikat; segmen kosong ikut seperti upstream).
+/// `get_std_fields_list(meta, key)`: `name`, `title_field` (DocType attribute), `key`, then `search_fields`
+/// (`split(",")` + `strip()`, without duplicates; empty segments are included, as upstream).
 pub fn get_std_fields_list(meta: &DocMeta, key: &str) -> Vec<String> {
     let mut sflist = vec!["name".to_owned()];
     if let Some(t) = meta.get_str("title_field").filter(|t| !t.is_empty())
@@ -489,8 +491,8 @@ pub fn to_string(parts: &[Cell], translated: Option<&Translator>) -> String {
     seen.join(", ")
 }
 
-/// `build_for_autosuggest(res, doctype)` untuk baris list (`as_dict=False`). `translated` = `Some(_())` untuk DocType
-/// `translated_doctype` (label dan bagian description diterjemahkan).
+/// `build_for_autosuggest(res, doctype)` for list rows (`as_dict=False`). `translated` = `Some(_())` for a
+/// `translated_doctype` DocType (the label and the description parts are translated).
 pub fn build_for_autosuggest(
     rows: Vec<Vec<Cell>>,
     show_title_field_in_link: bool,
@@ -509,7 +511,7 @@ pub fn build_for_autosuggest(
                 item.push(first);
             }
             let Some(label) = item.get(1).map(tr_cell) else {
-                // `item[1]` pada baris kosong: IndexError di upstream; query bawaan selalu memberi `name`.
+                // `item[1]` on an empty row: IndexError upstream; the default query always gives `name`.
                 continue;
             };
             item[1] = item[0].clone();
@@ -540,7 +542,8 @@ pub fn build_for_autosuggest(
     results
 }
 
-/// `frappe.db.escape(s)` tanpa kutip luar: `pymysql.converters.escape_string` lalu `` ` `` menjadi `` \` ``.
+/// `frappe.db.escape(s)` without the outer quotes: `pymysql.converters.escape_string`, then `` ` `` becomes `` \`
+/// ``.
 pub fn mysqldb_escape_inner(s: &str) -> String {
     let mut out = String::with_capacity(s.len() + 2);
     for c in s.chars() {
@@ -559,8 +562,8 @@ pub fn mysqldb_escape_inner(s: &str) -> String {
     out
 }
 
-/// Argumen `LOCATE` relevansi: `frappe.db.escape((txt or "").replace("%", "").replace("@", ""))` (berkutip;
-/// parser fungsi qb membuang kutip luar dan memakai isinya sebagai literal).
+/// The `LOCATE` argument for relevance: `frappe.db.escape((txt or "").replace("%", "").replace("@", ""))` (quoted;
+/// the qb function parser removes the outer quotes and uses the content as a literal).
 pub fn relevance_needle(txt: &str) -> String {
     let cleaned: String = txt.chars().filter(|c| *c != '%' && *c != '@').collect();
     format!("'{}'", mysqldb_escape_inner(&cleaned))
@@ -571,7 +574,7 @@ fn index_error() -> FrappeError {
     FrappeError::new(ExcType::IndexError, "list index out of range")
 }
 
-/// `make_filter_tuple(doctype, key, value)`: list/tuple -> `[doctype, key, value[0], value[1]]`, selain itu
+/// `make_filter_tuple(doctype, key, value)`: list/tuple -> `[doctype, key, value[0], value[1]]`, otherwise
 /// `[doctype, key, "=", value]`.
 pub fn make_filter_tuple(doctype: &str, key: &str, value: &Json) -> FrappeResult<Json> {
     match value {
@@ -601,7 +604,7 @@ pub fn get_order_by(meta: &DocMeta) -> FrappeResult<String> {
     if !sort_field.is_empty() && sort_field.contains(',') {
         let mut parts = Vec::new();
         for f in sort_field.split(',') {
-            // `f.split(maxsplit=2)`: segmen kosong dilewati (`if f_split`), satu kata -> IndexError.
+            // `f.split(maxsplit=2)`: empty segments are skipped (`if f_split`), a single word -> IndexError.
             let words: Vec<&str> = f.split_whitespace().collect();
             if words.is_empty() {
                 continue;
@@ -609,7 +612,7 @@ pub fn get_order_by(meta: &DocMeta) -> FrappeResult<String> {
             let Some(dir) = words.get(1) else {
                 return Err(index_error());
             };
-            // maxsplit=2: kata kedua utuh bila hanya dua kata; kata ketiga dan seterusnya dibuang.
+            // maxsplit=2: the second word is whole if there are only two words; the third word and later are dropped.
             parts.push(format!("{} {}", words[0], dir));
         }
         return Ok(parts.join(", "));
@@ -635,7 +638,7 @@ mod tests {
     }
 
     #[test]
-    fn needle_seperti_mysqldb_escape() {
+    fn needle_like_mysqldb_escape() {
         assert_eq!(relevance_needle("Alpha"), "'Alpha'");
         assert_eq!(relevance_needle("it's"), "'it\\'s'");
         assert_eq!(relevance_needle("a\\b"), "'a\\\\b'");
@@ -646,7 +649,7 @@ mod tests {
 
     /// Golden `str.casefold()` Python 3.10 (`python3 -c 'print(repr(s.casefold()))'`).
     #[test]
-    fn casefold_seperti_python() {
+    fn casefold_like_python() {
         let cases = [
             ("Alpha", "alpha"),
             ("STRASSE Straße ẞ", "strasse strasse ss"),
@@ -665,8 +668,8 @@ mod tests {
     }
 
     #[test]
-    fn relevance_stabil_prefiks_dulu() {
-        // `txt=Alpha&page_length=2` (list.md 6 jebakan 2): halaman SQL lalu diurutkan ulang.
+    fn relevance_stable_prefix_first() {
+        // `txt=Alpha&page_length=2` (list.md 6 pitfall 2): the SQL page is then sorted again.
         let mut rows = vec!["kt-m2-004", "Alpha-2", "kt-simple-seed-1", "alpha"];
         let id = Translator::identity();
         sort_by_relevance(&mut rows, "alpha", &id, |r| (*r).to_owned());
@@ -675,7 +678,7 @@ mod tests {
             relevance_key("Straße", "STRASS", &id),
             (false, "Straße".into())
         );
-        // `_(name)` ikut menentukan prefiks dan menjadi kunci urut (nama negara CLDR `en`).
+        // `_(name)` also decides the prefix and becomes the sort key (CLDR country names of `en`).
         let tr = Translator::from_pairs(&[("Virgin Islands, British", "British Virgin Islands")]);
         let mut rows = vec!["Cayman Islands", "Virgin Islands, British", "Bouvet Island"];
         sort_by_relevance(&mut rows, "br", &tr, |r| (*r).to_owned());
@@ -691,8 +694,8 @@ mod tests {
     }
 
     #[test]
-    fn matcher_ignorecase_setara_python() {
-        // Golden `bool(re.search(f"{re.escape(t)}.*", x, re.IGNORECASE))` dari Python 3.14.8 oracle.
+    fn ignorecase_matcher_equals_python() {
+        // Golden `bool(re.search(f"{re.escape(t)}.*", x, re.IGNORECASE))` from the oracle's Python 3.14.8.
         let cases: &[(&str, &str, bool)] = &[
             ("i", "\u{130}", true),
             ("i", "\u{131}", true),
@@ -752,7 +755,7 @@ mod tests {
     }
 
     #[test]
-    fn irisan_python() {
+    fn python_slice() {
         let v: Vec<i32> = (0..10).collect();
         assert_eq!(py_slice(v.clone(), 2, 3), [2, 3, 4]);
         assert_eq!(py_slice(v.clone(), 8, 10), [8, 9]);
@@ -762,7 +765,7 @@ mod tests {
     }
 
     #[test]
-    fn autosuggest_bentuk() {
+    fn autosuggest_shape() {
         // KT Titled: `[name, label, title]`.
         let rows = vec![vec![s("kt-titled-2"), s("Titled Two"), s("Titled Two")]];
         let out = build_for_autosuggest(rows, true, None);
@@ -770,7 +773,7 @@ mod tests {
             out[0],
             serde_json::json!({"value": "kt-titled-2", "description": "kt-titled-2", "label": "Titled Two"})
         );
-        // Panjang 1 digandakan; label kosong tidak ditulis.
+        // Length 1 is doubled; an empty label is not written.
         let out = build_for_autosuggest(vec![vec![s("x")]], true, None);
         assert_eq!(
             out[0],
@@ -785,7 +788,7 @@ mod tests {
             out[0],
             serde_json::json!({"value": "y", "description": "y, t"})
         );
-        // Nilai falsy dan duplikat dibuang, angka lewat `cstr`.
+        // Falsy values and duplicates are dropped, numbers go through `cstr`.
         let rows = vec![vec![
             s("kt-1"),
             s("Xi"),
@@ -800,7 +803,7 @@ mod tests {
             out[0],
             serde_json::json!({"value": "kt-1", "description": "Xi, -5, Closed", "label": "kt-1"})
         );
-        // DocType `translated_doctype`: label dan bagian description lewat `_()`; value tetap.
+        // A `translated_doctype` DocType: the label and description parts go through `_()`; value stays.
         let tr = Translator::from_pairs(&[
             ("Virgin Islands, British", "British Virgin Islands"),
             ("Xi", "Ksi"),
@@ -819,7 +822,7 @@ mod tests {
     }
 
     #[test]
-    fn decimal_seperti_python() {
+    fn decimal_like_python() {
         assert_eq!(decimal_str(1000.5, 9), "1000.500000000");
         assert_eq!(decimal_str(-5.0, 9), "-5.000000000");
         assert_eq!(decimal_str(0.0, 9), "0E-9");
@@ -834,7 +837,7 @@ mod tests {
     }
 
     #[test]
-    fn filter_tuple_dan_order_by() {
+    fn filter_tuple_and_order_by() {
         assert_eq!(
             make_filter_tuple("KT Simple", "status", &serde_json::json!(["!=", "Open", 3]))
                 .unwrap(),

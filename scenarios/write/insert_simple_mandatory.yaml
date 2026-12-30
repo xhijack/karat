@@ -1,12 +1,13 @@
-# Contoh dari SPEC.md lampiran C (FR-API jalur tulis, M3). Judul memakai `${uniq}` (M3-D12): unik per eksekusi
-# skenario, literal sama di oracle vs Karat, `<UNIQ>` di self-check. `db_check` difilter judul dan nama tangkapan
-# (docs/m3/gaps.md G9): dump tabel penuh tidak stabil di self-check oracle hidup dan tidak cocok untuk dbdiff.
+# Example from SPEC.md appendix C (FR-API write path, M3). The title uses `${uniq}` (M3-D12): unique per scenario
+# execution, the same literal in oracle vs Karat, `<UNIQ>` in a self-check. `db_check` is filtered by the title and the
+# captured name (docs/m3/gaps.md G9): a full table dump is not stable in a self-check on the live oracle and does not
+# fit dbdiff.
 name: write/insert_simple_mandatory
 as: user_limited@example.com
 milestone: M3
 vars: { title: "e2e-${uniq}-satu" }
 steps:
-  - name: insert tanpa field wajib
+  - name: insert without a required field
     request:
       method: POST
       path: /api/resource/KT Simple

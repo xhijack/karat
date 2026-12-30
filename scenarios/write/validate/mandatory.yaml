@@ -1,9 +1,9 @@
-# Field wajib (FR-DOC-3; tahap M3 S10). Upstream `model/document.py:_validate_mandatory` dan
-# `model/base_document.py:_get_missing_mandatory_fields`: induk lalu tiap baris child, nilai `None`, teks kosong
-# sesudah `strip_html(cstr(v)).strip()` (Data `"   "`, `<p> </p>`), tabel `reqd` tanpa baris. Pesan per field
-# (`Error: Value missing for ...`, baris child `Error: Data missing in table ..., Row N`) lalu
-# `MandatoryError("[doctype, name]: f1, f2")`. Sebagai user_limited (sesi Desk dan CSRF): savedocs insert/update, REST v2,
-# dan `frappe.client.insert`; REST v1 di `write/insert_simple_mandatory`, Administrator di `desk/savedocs_errors`.
+# Required fields (FR-DOC-3; stage M3 S10). Upstream `model/document.py:_validate_mandatory` and
+# `model/base_document.py:_get_missing_mandatory_fields`: the parent, then each child row, the value `None`, text that
+# is empty after `strip_html(cstr(v)).strip()` (Data `"   "`, `<p> </p>`), a `reqd` table without rows. One message per
+# field (`Error: Value missing for ...`, child row `Error: Data missing in table ..., Row N`) then
+# `MandatoryError("[doctype, name]: f1, f2")`. As user_limited (Desk session and CSRF): savedocs insert/update, REST v2,
+# and `frappe.client.insert`; REST v1 is in `write/insert_simple_mandatory`, Administrator in `desk/savedocs_errors`.
 name: write/validate/mandatory
 as: user_limited@example.com
 milestone: M3
@@ -14,7 +14,7 @@ headers:
   X-Frappe-CMD: ""
   X-Requested-With: XMLHttpRequest
 steps:
-  - name: induk spasi, baris child tanpa item, Table MultiSelect tanpa simple
+  - name: parent with spaces, child row without item, Table MultiSelect without simple
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -41,7 +41,7 @@ steps:
     db_check:
       - { table: tabKT Validate, where: "title like '${t}%'" }
 
-  - name: judul HTML kosong (strip_html)
+  - name: empty HTML title (strip_html)
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -60,7 +60,7 @@ steps:
         action: Save
     expect_same: [status, error_shape, body, raw]
 
-  - name: KT Simple judul null dan Text Editor kosong
+  - name: KT Simple title null and empty Text Editor
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -70,7 +70,7 @@ steps:
         action: Save
     expect_same: [status, error_shape, body, raw]
 
-  - name: judul angka nol bukan kosong
+  - name: title number zero is not empty
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -87,7 +87,7 @@ steps:
     db_check:
       - { table: tabKT Simple, where: "name = '${z}'", columns: [name, title, notes] }
 
-  - name: insert valid lalu update mengosongkan judul
+  - name: valid insert, then an update empties the title
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -112,7 +112,7 @@ steps:
       n: body.docs[0].name
       m: body.docs[0].modified
 
-  - name: update mengosongkan judul
+  - name: update empties the title
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -132,14 +132,14 @@ steps:
     db_check:
       - { table: tabKT Validate, where: "name = '${n}'", columns: [name, title, modified] }
 
-  - name: REST v2 tanpa judul
+  - name: REST v2 without a title
     request:
       method: POST
       path: /api/v2/document/KT Simple
       json: { title: "", qty: 1 }
     expect_same: [status, body]
 
-  - name: frappe.client.insert baris child tanpa item
+  - name: frappe.client.insert child row without item
     request:
       method: POST
       path: /api/method/frappe.client.insert

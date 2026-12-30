@@ -1,4 +1,4 @@
-//! Parsing timestamp untuk cek pergeseran (`ts_tolerance`) dan masa berlaku cookie.
+//! Timestamp parsing for the drift check (`ts_tolerance`) and cookie lifetimes.
 
 use time::{Date, Month, PrimitiveDateTime, Time};
 
@@ -14,11 +14,11 @@ fn to_unix(date: Date, h: u8, m: u8, s: u8, nanos: u32) -> Option<f64> {
     let ns = PrimitiveDateTime::new(date, t)
         .assume_utc()
         .unix_timestamp_nanos();
-    // f64 cukup untuk selisih detik; presisi mikrodetik tidak dibutuhkan di sini.
+    // f64 is enough for differences in seconds; microsecond precision is not needed here.
     Some(ns as f64 / 1e9)
 }
 
-/// `YYYY-MM-DD HH:MM:SS[.ffffff]` atau dengan `T` (zona diabaikan: naive) ke detik.
+/// `YYYY-MM-DD HH:MM:SS[.ffffff]` or with `T` (the zone is ignored: naive) to seconds.
 pub fn parse_datetime(s: &str) -> Option<f64> {
     let s = s.trim_end_matches('Z');
     if s.len() < 19 {
@@ -50,7 +50,7 @@ pub fn parse_datetime(s: &str) -> Option<f64> {
     to_unix(date, h, mi, se, nanos)
 }
 
-/// HTTP-date `Mon, 14 Dec 2026 06:38:51 GMT` (juga varian `14-Dec-2026`) ke detik.
+/// HTTP-date `Mon, 14 Dec 2026 06:38:51 GMT` (also the `14-Dec-2026` variant) to seconds.
 pub fn parse_http_date(s: &str) -> Option<f64> {
     let rest = s.split_once(", ")?.1;
     let rest = rest.strip_suffix(" GMT")?;
@@ -84,7 +84,7 @@ pub fn parse_http_date(s: &str) -> Option<f64> {
     to_unix(date, h, mi, se, 0)
 }
 
-/// Detik Unix sekarang (jam dinding host harness).
+/// Unix seconds now (wall clock of the harness host).
 pub fn now_unix() -> f64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -92,10 +92,50 @@ pub fn now_unix() -> f64 {
         .unwrap_or(0.0)
 }
 
+/// Largest time zone offset (seconds) between the site's wall clock and UTC, and the multiple of every zone offset.
+const ZONE_MAX: f64 = 14.0 * 3600.0;
+const ZONE_STEP: f64 = 900.0;
+/// Slack (seconds) at both ends of [`is_within_run`].
+const RUN_SLACK: f64 = 2.0;
+
+/// True when the wall clock `x` (read as if it were UTC, [`parse_datetime`]) can fall inside `[start, end]` Unix in
+/// some time zone. The site zone need not be known: every zone offset is a multiple of 15 minutes, at most 14
+/// hours.
+pub fn is_within_run(x: f64, start: f64, end: f64) -> bool {
+    let (lo, hi) = (start - RUN_SLACK, end + RUN_SLACK);
+    x >= lo - ZONE_MAX && x <= hi + ZONE_MAX && (x - lo).rem_euclid(ZONE_STEP) <= hi - lo
+}
+
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
+
+    #[test]
+    fn run_time_without_zone() {
+        let at = |s: &str| parse_datetime(s).unwrap();
+        // Run from 12:23:00Z to 12:23:10Z.
+        let (start, end) = (at("2026-12-22 12:23:00"), at("2026-12-22 12:23:10"));
+        let hit = |s: &str| is_within_run(at(s), start, end);
+        // UTC, WIB, India (+5:30), Nepal (+5:45), and New York (-5).
+        for s in [
+            "12:23:05",
+            "19:23:07.471358",
+            "17:53:05",
+            "18:08:05",
+            "07:23:05",
+        ] {
+            assert!(hit(&format!("2026-12-22 {s}")), "{s}");
+        }
+        for s in [
+            "2026-12-22 19:22:50",
+            "2026-12-22 19:23:20",
+            "2026-12-07 19:23:05",
+            "2026-12-23 19:23:05",
+        ] {
+            assert!(!hit(s), "{s}");
+        }
+    }
 
     #[test]
     fn datetime_variants() {

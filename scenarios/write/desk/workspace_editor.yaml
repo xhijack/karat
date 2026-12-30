@@ -1,0 +1,241 @@
+# Workspace editor as Administrator (M6 s35): a new public page until it is deleted, in the call order of
+# `workspace.js`.
+# - `new_page` in a module that has a Sidebar document (Karat Fixtures: rows in the site layer) and in one that has none
+#   (Karat Fixtures V4).
+# - `save_page`: `desktop.py:save_new_widget` for all six widget types, then a second save that replaces the card with
+#   the same label, replaces a shortcut, and drops a chart (`clean_up`, `build_links_table_from_card`).
+# - Workspace form (`savedocs`): `is_hidden`, a duplicate label is rejected.
+# - `update_workspace_settings` renames the page and moves its child pages, `update_page` makes it private
+#   (`rename_doc`).
+name: write/desk/workspace_editor
+as: Administrator
+milestone: M6
+isolation: reset
+db_diff: auto
+headers:
+  Accept: "application/json"
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+  Origin: "${origin}"
+steps:
+  - name: modules offered in the dialog
+    request: { method: GET, path: /api/method/frappe.desk.doctype.workspace.workspace.get_assignable_modules }
+    expect_same: [status, body]
+
+  - name: new public page
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.workspace.workspace.new_page
+      form:
+        new_page:
+          content: "[{\"type\":\"header\",\"data\":{\"text\":\"<b>KT35</b><script>x()</script>\"}}]"
+          name: KT35 Publik
+          label: KT35 Publik
+          title: KT35 Publik
+          public: 1
+          for_user: ""
+          roles: []
+          parent_page: ""
+          module: Karat Fixtures
+          is_editable: true
+          selected: true
+          type: Workspace
+    expect_same: [status, body]
+    db_check:
+      - { table: tabWorkspace, where: "name = 'KT35 Publik'" }
+      - { table: tabCustom Sidebar, where: "module = 'Karat Fixtures'" }
+      - { table: tabSidebar Item, where: "link_to = 'KT35 Publik'" }
+
+  - name: name that already exists
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.workspace.workspace.new_page
+      form:
+        new_page: { content: "[]", label: KT35 Publik, title: KT35 Publik, public: 1, module: Karat Fixtures, type: Workspace }
+    expect_same: [status, body]
+
+  - name: role that is not a dict rejected
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.workspace.workspace.new_page
+      form:
+        new_page: { content: "[]", label: KT35 Terbatas, title: KT35 Terbatas, public: 1, module: Karat Fixtures V4, type: Workspace, roles: [System Manager] }
+    expect_same: [status, body]
+
+  - name: save all widget types
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.workspace.workspace.save_page
+      form:
+        name: KT35 Publik
+        public: 1
+        new_widgets:
+          shortcut:
+            - { type: DocType, link_to: KT Simple, label: Sederhana, color: Grey, doc_view: List, format: "{} Open", stats_filter: "[]" }
+            - { type: Report, link_to: Permitted Documents For User, label: Laporan }
+            - { type: URL, url: "https://example.com", label: Luar, name: dibuang }
+          chart: [{ chart_name: kt4-chart-simple, label: Bagan }]
+          quick_list: [{ document_type: KT Simple, label: Daftar, quick_list_filter: "[]" }]
+          number_card: [{ number_card_name: Users, label: Pengguna }]
+          custom_block: [{ custom_block_name: kt4-html-user, label: Blok }]
+          card:
+            - label: Kartu
+              icon: list
+              description: "<p>Isi</p>"
+              hidden: false
+              link_count: 2
+              links: "[{\"label\":\"Satu\",\"link_type\":\"DocType\",\"link_to\":\"KT Simple\",\"onboard\":0,\"dependencies\":\"\"},{\"label\":\"Dua\",\"link_type\":\"Report\",\"link_to\":\"Permitted Documents For User\",\"is_query_report\":0}]"
+            - { label: Lain, link_count: 1, links: "[{\"label\":\"Tiga\",\"link_type\":\"Page\",\"link_to\":\"permission-manager\"}]" }
+        blocks: "[{\"id\":\"a\",\"type\":\"header\",\"data\":{\"text\":\"KT35\",\"col\":12}},{\"type\":\"shortcut\",\"data\":{\"shortcut_name\":\"Sederhana\",\"col\":3}},{\"type\":\"shortcut\",\"data\":{\"shortcut_name\":\"Laporan\",\"col\":3}},{\"type\":\"shortcut\",\"data\":{\"shortcut_name\":\"Luar\",\"col\":3}},{\"type\":\"chart\",\"data\":{\"chart_name\":\"Bagan\",\"col\":12}},{\"type\":\"quick_list\",\"data\":{\"quick_list_name\":\"Daftar\",\"col\":4}},{\"type\":\"number_card\",\"data\":{\"number_card_name\":\"Pengguna\",\"col\":4}},{\"type\":\"custom_block\",\"data\":{\"custom_block_name\":\"Blok\",\"col\":12}},{\"type\":\"card\",\"data\":{\"card_name\":\"Kartu\",\"col\":4}},{\"type\":\"card\",\"data\":{\"card_name\":\"Lain\",\"col\":4}}]"
+    expect_same: [status, body]
+    db_check:
+      - { table: tabWorkspace, where: "name = 'KT35 Publik'" }
+      - { table: tabWorkspace Shortcut, where: "parent = 'KT35 Publik'" }
+      - { table: tabWorkspace Link, where: "parent = 'KT35 Publik'" }
+
+  - name: page loaded again
+    request:
+      method: GET
+      path: /api/method/frappe.desk.desktop.get_desktop_page
+      query: { page: "{\"name\":\"KT35 Publik\",\"title\":\"KT35 Publik\",\"public\":1}" }
+    expect_same: [status, body]
+
+  - name: second save replaces and drops widgets
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.workspace.workspace.save_page
+      form:
+        name: KT35 Publik
+        public: 1
+        new_widgets:
+          shortcut: [{ type: DocType, link_to: ToDo, label: Sederhana, color: Red }]
+          card: [{ label: Kartu, link_count: 1, links: "[{\"label\":\"Baru\",\"link_type\":\"DocType\",\"link_to\":\"ToDo\"}]" }]
+        blocks: "[{\"type\":\"card\",\"data\":{\"card_name\":\"Kartu\",\"col\":4}},{\"type\":\"shortcut\",\"data\":{\"shortcut_name\":\"Luar\",\"col\":3}},{\"type\":\"shortcut\",\"data\":{\"shortcut_name\":\"Sederhana\",\"col\":3}},{\"type\":\"number_card\",\"data\":{\"number_card_name\":\"Pengguna\",\"col\":4}}]"
+    expect_same: [status, body]
+    db_check:
+      - { table: tabWorkspace Shortcut, where: "parent = 'KT35 Publik'" }
+      - { table: tabWorkspace Link, where: "parent = 'KT35 Publik'" }
+      - { table: tabWorkspace Chart, where: "parent = 'KT35 Publik'" }
+
+  - name: form opened
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      query: { doctype: Workspace, name: KT35 Publik }
+    expect_same: [status, body]
+    capture:
+      d: "body.docs[0]"
+
+  - name: form saved
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      form: { doc: "${d}", action: Save }
+    expect_same: [status, body]
+
+  - name: hidden
+    request: { method: PUT, path: "/api/resource/Workspace/KT35 Publik", json: { is_hidden: 1 } }
+    expect_same: [status, body]
+
+  - name: duplicate label rejected
+    request:
+      method: PUT
+      path: "/api/resource/Workspace/KT35 Publik"
+      json:
+        shortcuts:
+          - { type: DocType, link_to: KT Simple, label: Sama }
+          - { type: DocType, link_to: ToDo, label: "Sama " }
+    expect_same: [status, body]
+
+  - name: page settings
+    request:
+      method: GET
+      path: /api/method/frappe.desk.doctype.workspace.workspace.get_workspace_settings
+      query: { name: KT35 Publik }
+    expect_same: [status, body]
+
+  - name: child page
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.workspace.workspace.new_page
+      form:
+        new_page: { content: "[]", label: KT35 Anak, title: KT35 Anak, public: 1, parent_page: KT35 Publik, module: Karat Fixtures, type: Link, link_type: DocType, link_to: KT Simple }
+    expect_same: [status, body]
+
+  - name: rename with its children, roles, and module
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.workspace.workspace.update_workspace_settings
+      form:
+        name: KT35 Publik
+        title: "<b>KT35</b> Baru"
+        icon: list
+        indicator_color: green
+        access: group
+        roles: [{ role: System Manager }, { role: KT User }]
+        module: Karat Fixtures V4
+    expect_same: [status, body]
+    db_check:
+      - { table: tabWorkspace, where: "name like 'KT35%'" }
+      - { table: tabWorkspace Shortcut, where: "parent like 'KT35%'" }
+      - { table: tabSidebar Item, where: "link_to like 'KT35%'" }
+      - { table: tabCustom Sidebar, where: "module = 'Karat Fixtures'" }
+
+  # The child's `parent_page` holds the title, and the name of a private parent ends with its owner: the Link is not
+  # found.
+  - name: making it private while it has children rejected
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.workspace.workspace.update_page
+      form: { name: KT35 Baru, title: KT35 Sendiri, icon: grid, indicator_color: "", parent: "", public: 0 }
+    expect_same: [status, body]
+
+  - name: child deleted
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.workspace.workspace.delete_page
+      form: { name: KT35 Anak }
+    expect_same: [status, body]
+
+  - name: update_page makes it private
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.workspace.workspace.update_page
+      form: { name: KT35 Baru, title: KT35 Sendiri, icon: grid, indicator_color: "", parent: "", public: 0 }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabWorkspace, where: "name like 'KT35%'" }
+      - { table: tabSidebar Item, where: "link_to like 'KT35%'" }
+      - { table: tabCustom Sidebar, where: "user = 'Administrator'" }
+
+  - name: unknown module
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.workspace.workspace.set_workspace_module
+      form: { name: KT35 Sendiri-Administrator, module: KT35 Tidak Ada }
+    expect_same: [status, body]
+
+  - name: move to another module
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.workspace.workspace.set_workspace_module
+      form: { name: KT35 Sendiri-Administrator, module: Private }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabSidebar Item, where: "link_to like 'KT35%'" }
+      - { table: tabCustom Sidebar, where: "user = 'Administrator'" }
+
+  - name: manageable list
+    request: { method: GET, path: /api/method/frappe.desk.doctype.workspace.workspace.get_manageable_workspaces }
+    expect_same: [status, body]
+
+  - name: delete
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.workspace.workspace.delete_page
+      form: { name: KT35 Sendiri-Administrator }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabWorkspace, where: "name like 'KT35%'" }
+      - { table: tabWorkspace Shortcut, where: "parent like 'KT35%'" }
+      - { table: tabCustom Sidebar, where: "user = 'Administrator'" }

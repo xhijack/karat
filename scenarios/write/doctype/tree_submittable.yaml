@@ -1,0 +1,163 @@
+# Tree and Submittable (doctype.md 2.7, E13, E14): `DocType.validate_nestedset`/`add_nestedset_fields` adds `lft`,
+# `rgt`, `is_group`, `old_parent`, `parent_<name>` and fills `nsm_parent_field`; if `lft` already exists,
+# `nsm_parent_field` must be filled in by hand (`MandatoryError`) and must be an existing fieldname. `make_amendable`
+# adds an indexed `amended_from`. The new submittable DocType is used: submit, cancel, amend. Documents of a tree
+# DocType are in `tree_nodes` (NestedSet, S-DOC-12).
+name: write/doctype/tree_submittable
+as: Administrator
+milestone: M6
+isolation: reset
+ddl: true
+db_diff: auto
+headers:
+  Accept: "application/json"
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+  Origin: "${origin}"
+steps:
+  - name: tree
+    request:
+      method: POST
+      path: "/api/method/frappe.client.insert"
+      json:
+        doc:
+          doctype: DocType
+          name: KT6 Pohon
+          module: Karat Fixtures V4
+          custom: 1
+          naming_rule: By fieldname
+          autoname: "field:tname"
+          is_tree: 1
+          fields: [{ fieldname: tname, label: Tname, fieldtype: Data, reqd: 1 }]
+    expect_same: [status, headers.content-type, body]
+    db_check:
+      - { table: tabDocType, where: "name = 'KT6 Pohon'" }
+      - { table: tabDocField, where: "parent = 'KT6 Pohon'" }
+
+  - name: lft exists without nsm_parent_field
+    request:
+      method: POST
+      path: "/api/method/frappe.client.insert"
+      json:
+        doc:
+          doctype: DocType
+          name: KT6 Pohon B
+          module: Karat Fixtures V4
+          custom: 1
+          naming_rule: Random
+          autoname: hash
+          is_tree: 1
+          fields:
+            - { fieldname: tname, label: Tname, fieldtype: Data }
+            - { fieldname: lft, label: Lft, fieldtype: Int }
+            - { fieldname: rgt, label: Rgt, fieldtype: Int }
+    expect_same: [status, headers.content-type, body]
+
+  - name: unknown nsm_parent_field
+    request:
+      method: POST
+      path: "/api/method/frappe.client.insert"
+      json:
+        doc:
+          doctype: DocType
+          name: KT6 Pohon B
+          module: Karat Fixtures V4
+          custom: 1
+          naming_rule: Random
+          autoname: hash
+          is_tree: 1
+          nsm_parent_field: induk
+          fields:
+            - { fieldname: tname, label: Tname, fieldtype: Data }
+            - { fieldname: lft, label: Lft, fieldtype: Int }
+            - { fieldname: rgt, label: Rgt, fieldtype: Int }
+    expect_same: [status, headers.content-type, body]
+
+  - name: tree saved again
+    request: { method: PUT, path: "/api/resource/DocType/KT6 Pohon", json: { description: x } }
+    expect_same: [status, body]
+
+  - name: submittable
+    request:
+      method: POST
+      path: "/api/method/frappe.client.insert"
+      json:
+        doc:
+          doctype: DocType
+          name: KT6 Submit
+          module: Karat Fixtures V4
+          custom: 1
+          naming_rule: Random
+          autoname: hash
+          is_submittable: 1
+          track_changes: 1
+          permissions:
+            - { role: System Manager, read: 1, write: 1, create: 1, delete: 1, report: 1, export: 1, share: 1, print: 1, email: 1, submit: 1, cancel: 1, amend: 1 }
+          fields:
+            - { fieldname: title, label: Title, fieldtype: Data }
+            - { fieldname: qty, label: Qty, fieldtype: Int, allow_on_submit: 1 }
+    expect_same: [status, headers.content-type, body]
+    db_check:
+      - { table: tabDocType, where: "name = 'KT6 Submit'" }
+      - { table: tabDocField, where: "parent = 'KT6 Submit'" }
+      - { table: tabDocPerm, where: "parent = 'KT6 Submit'" }
+
+  - name: document submitted directly
+    request:
+      method: POST
+      path: "/api/resource/KT6 Submit"
+      json: { title: s, docstatus: 1 }
+    expect_same: [status, body]
+    capture:
+      n: body.data.name
+
+  - name: cancel
+    request: { method: PUT, path: "/api/resource/KT6 Submit/${n}", json: { docstatus: 2 } }
+    expect_same: [status, body]
+
+  - name: amend
+    request:
+      method: POST
+      path: "/api/resource/KT6 Submit"
+      json: { title: s2, amended_from: "${n}" }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabKT6 Submit, where: "1 = 1" }
+
+  - name: default permissions of a submittable DocType
+    request:
+      method: POST
+      path: "/api/method/frappe.client.insert"
+      json:
+        doc:
+          doctype: DocType
+          name: KT6 Submit B
+          module: Karat Fixtures V4
+          custom: 1
+          naming_rule: Random
+          autoname: hash
+          is_submittable: 1
+          fields: [{ fieldname: title, label: Title, fieldtype: Data }]
+    expect_same: [status, headers.content-type, body]
+    db_check:
+      - { table: tabDocPerm, where: "parent = 'KT6 Submit B'" }
+
+  - name: amended_from with other options
+    request:
+      method: POST
+      path: "/api/method/frappe.client.insert"
+      json:
+        doc:
+          doctype: DocType
+          name: KT6 Submit C
+          module: Karat Fixtures V4
+          custom: 1
+          naming_rule: Random
+          autoname: hash
+          is_submittable: 1
+          fields:
+            - { fieldname: title, label: Title, fieldtype: Data }
+            - { fieldname: amended_from, label: Amended From, fieldtype: Link, options: KT Simple }
+    expect_same: [status, headers.content-type, body]
+    db_check:
+      - { table: tabDocField, where: "parent = 'KT6 Submit C'" }

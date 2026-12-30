@@ -1,0 +1,53 @@
+# Limit `max_file_size` for chunked uploads (K-M6-36, DEV-83): final size = `chunk_byte_offset` + chunk content.
+# `File.check_max_file_size` answers `MaxFileSizeReachedError`; the advice to raise the limit is only for those who may
+# write System Settings, and that permission refusal itself writes no message (`frappe.has_permission` without `throw`).
+# `seek` to a negative position: `OSError` Errno 22. No temporary file is left behind on either side.
+name: write/file/upload_size_limit
+milestone: M6
+headers:
+  Authorization: "token ktlimitedkey001:ktlimitedsec001"
+vars:
+  fname: "e2e-${uniq}-batas.txt"
+steps:
+  - name: final size above the default 25 MiB limit, System Manager
+    request:
+      method: POST
+      path: /api/method/upload_file
+      headers: { Authorization: "token ktsysmgrkey0001:ktsysmgrsec0001" }
+      multipart:
+        files:
+          - { field: file, filename: "${fname}", content: "isi ${run_id}\n", content_type: text/plain }
+        fields: { is_private: 1, chunk_index: 0, total_chunk_count: 1, chunk_byte_offset: 26214400, total_file_size: 0 }
+    expect_same: [status, body.exc_type, body._server_messages]
+    fs_check:
+      - { path: "private/files/${fname}", absent: true }
+
+  - name: final size above the limit, user without permission on System Settings
+    request:
+      method: POST
+      path: /api/method/upload_file
+      multipart:
+        files:
+          - { field: file, filename: "${fname}", content: "isi ${run_id}\n", content_type: text/plain }
+        fields: { is_private: 1, chunk_index: 0, total_chunk_count: 1, chunk_byte_offset: 26214400, total_file_size: 0 }
+    expect_same: [status, body.exc_type, body._server_messages]
+
+  - name: first chunk of an image file above the limit
+    request:
+      method: POST
+      path: /api/method/upload_file
+      multipart:
+        files:
+          - { field: file, filename: "${fname}.png", content: "isi ${run_id}\n", content_type: image/png }
+        fields: { is_private: 1, chunk_index: 0, total_chunk_count: 1, chunk_byte_offset: 26214400, total_file_size: 0 }
+    expect_same: [status, body.exc_type, body._server_messages]
+
+  - name: negative position
+    request:
+      method: POST
+      path: /api/method/upload_file
+      multipart:
+        files:
+          - { field: file, filename: "${fname}", content: "isi ${run_id}\n", content_type: text/plain }
+        fields: { is_private: 1, chunk_index: 0, total_chunk_count: 1, chunk_byte_offset: -1, total_file_size: 0 }
+    expect_same: [status, body.exc_type]

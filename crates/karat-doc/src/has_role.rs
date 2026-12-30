@@ -1,8 +1,8 @@
-//! Controller Has Role `Ported` (M5 S17, M5-D12; ADR 0004 varian D+): `frappe/core/doctype/has_role/has_role.py`.
+//! Has Role controller `Ported` (M5 S17, M5-D12; ADR 0004 variant D+): `frappe/core/doctype/has_role/has_role.py`.
 //!
-//! Satu hook, `before_insert`: hanya jalan bila Has Role di-`insert()` sebagai dokumen sendiri (mis.
-//! `frappe.get_doc({"doctype": "Has Role", ...}).insert()`); baris child yang ikut disimpan bersama induknya
-//! (`User.roles`, Role Profile, Custom Role, Page, Report) ditulis `db_insert` tanpa `before_insert`.
+//! One hook, `before_insert`: runs only when a Has Role is `insert()`ed as a document of its own (e.g.
+//! `frappe.get_doc({"doctype": "Has Role", ...}).insert()`); child rows that are saved together with their parent
+//! (`User.roles`, Role Profile, Custom Role, Page, Report) are written with `db_insert` without `before_insert`.
 
 use crate::controller::{ControllerRegistry, DocController, Event};
 use crate::{DocState, pyval};
@@ -12,13 +12,13 @@ use std::sync::Arc;
 
 pub const DOCTYPE: &str = "Has Role";
 
-/// Event yang diklaim (manifest Has Role: `before_insert`).
+/// Claimed events (Has Role manifest: `before_insert`).
 pub const EVENTS: &[Event] = &[Event::BeforeInsert];
 
 /// Controller Has Role.
 pub struct HasRoleController;
 
-/// Daftarkan Has Role `Ported` di registri bawaan.
+/// Register Has Role as `Ported` in the built-in registry.
 pub fn register(reg: &mut ControllerRegistry) {
     reg.port(DOCTYPE, Arc::new(HasRoleController));
 }
@@ -39,7 +39,7 @@ impl DocController for HasRoleController {
                 Event::BeforeInsert => before_insert(ctx, st).await?,
                 _ => {
                     return Err(FrappeError::internal(format!(
-                        "HasRoleController tidak mengklaim {}",
+                        "HasRoleController does not claim {}",
                         ev.as_str()
                     )));
                 }
@@ -49,7 +49,7 @@ impl DocController for HasRoleController {
     }
 }
 
-/// Kondisi `frappe.db.exists` untuk satu kolom: None -> `IS NULL`, selain itu `= ?`.
+/// The `frappe.db.exists` condition for one column: None -> `IS NULL`, otherwise `= ?`.
 fn cond(col: &str, v: &Value, params: &mut Vec<Value>) -> String {
     if matches!(v, Value::Null) {
         format!("`{col}` IS NULL")
@@ -59,7 +59,7 @@ fn cond(col: &str, v: &Value, params: &mut Vec<Value>) -> String {
     }
 }
 
-/// `str.format` satu nilai: None -> `"None"`, selain itu `cstr`.
+/// `str.format` of one value: None -> `"None"`, otherwise `cstr`.
 fn py_format(v: &Value) -> String {
     if matches!(v, Value::Null) {
         "None".to_owned()
@@ -98,7 +98,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn kondisi_null_dan_nilai() {
+    fn null_and_value_conditions() {
         let mut params = Vec::new();
         assert_eq!(
             cond("parent", &Value::Null, &mut params),
@@ -110,7 +110,7 @@ mod tests {
     }
 
     #[test]
-    fn registri_mengklaim_before_insert() {
+    fn registry_claims_before_insert() {
         let mut reg = ControllerRegistry::default();
         register(&mut reg);
         assert_eq!(HasRoleController.events(), EVENTS);

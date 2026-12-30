@@ -1,4 +1,4 @@
-# frappe.desk.listview.get_list_settings (meta §2.7, §3.2): tanpa List View Settings → {}.
+# frappe.desk.listview.get_list_settings (meta §2.7, §3.2): no List View Settings → {}.
 name: read/get_list_settings
 as: Administrator
 headers:

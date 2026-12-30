@@ -1,20 +1,21 @@
-//! Cache Redis per site (M2-D3), padanan `frappe.cache` (`utils/redis_wrapper.py:RedisWrapper`).
+//! Redis cache per site (M2-D3), the equivalent of `frappe.cache` (`utils/redis_wrapper.py:RedisWrapper`).
 //!
-//! - [`CacheBackend`]: perintah Redis mentah (byte) sebagai objek trait, supaya karat-core tidak bergantung pada
-//!   crate `redis`. Backend Redis nyata (`ConnectionManager`, fail-open, bus pub/sub) ada di `karat_db::cache`;
-//!   [`MemoryBackend`] untuk uji tanpa Redis.
-//! - [`SiteCache`]: fasad per site. Kunci diberi prefix `<db_name>|` seperti `RedisWrapper.make_key` (satu server
-//!   Redis dipakai semua instans Karat di server ini, M2-D1); `user:<user>:<key>` lewat [`SiteCache::user_key`].
-//!   Nilai disimpan sebagai JSON kompak, bukan pickle: Karat tidak berbagi Redis dengan Frappe (SPEC "Larangan
-//!   berbagi state"), jadi format internal bebas. List (`rpush`) menyimpan teks apa adanya seperti upstream.
-//! - Fail-open seperti `RedisWrapper`: [`CacheError::Connection`] ditelan (miss/no-op) **hanya** pada perintah yang
-//!   upstream bungkus `suppress(redis.exceptions.ConnectionError)` (`get_value`, `set_value`, `hget`, `hset`,
+//! - [`CacheBackend`]: raw Redis commands (bytes) as a trait object, so that karat-core does not depend on the
+//!   `redis` crate. The real Redis backend (`ConnectionManager`, fail-open, pub/sub bus) is in `karat_db::cache`;
+//!   [`MemoryBackend`] is for tests without Redis.
+//! - [`SiteCache`]: facade per site. Keys get the prefix `<db_name>|` as in `RedisWrapper.make_key` (all Karat
+//!   instances on this server share one Redis server, M2-D1); `user:<user>:<key>` through [`SiteCache::user_key`].
+//!   Values are stored as compact JSON, not pickle: Karat does not share Redis with Frappe (SPEC "Larangan berbagi
+//!   state", the ban on sharing state), so the internal format is free. Lists (`rpush`) store the text as is, like
+//!   upstream.
+//! - Fail-open like `RedisWrapper`: [`CacheError::Connection`] is swallowed (miss/no-op) **only** for the commands that
+//!   upstream wraps in `suppress(redis.exceptions.ConnectionError)` (`get_value`, `set_value`, `hget`, `hset`,
 //!   `hdel`, `hdel_names`, `delete_value`, `get_keys`, `delete_keys`, `exists`, `hkeys`). `hgetall`, `rpush`,
-//!   `lrange`, `llen` meneruskannya, seperti upstream. Error protokol dan serialisasi tidak pernah ditelan (gaps C2).
-//!   Peringatan log untuk Redis yang tidak terjangkau dicatat backend (sekali per putus).
-//! - [`CacheEpochs`], [`EpochMap`]: cache L1 per proses yang dikosongkan saat pesan invalidasi lintas proses
-//!   (kanal `<db_name>|karat:invalidate`, [`Invalidation`]) tiba atau saat bus pub/sub tersambung ulang (M2-D4,
-//!   FR-META-3). Padanan efek `ClientCache` upstream (`CLIENT TRACKING`) tanpa meniru mekanismenya.
+//!   `lrange`, `llen` pass it on, like upstream. Protocol and serialisation errors are never swallowed (gaps C2).
+//!   The backend logs the warning about an unreachable Redis (once per disconnect).
+//! - [`CacheEpochs`], [`EpochMap`]: L1 cache per process that is emptied when a cross-process invalidation message
+//!   (channel `<db_name>|karat:invalidate`, [`Invalidation`]) arrives or when the pub/sub bus reconnects (M2-D4,
+//!   FR-META-3). It has the effect of upstream's `ClientCache` (`CLIENT TRACKING`) without replicating its mechanism.
 
 use crate::BoxFuture;
 use serde::de::DeserializeOwned;
@@ -25,16 +26,16 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 
-/// Nama kanal invalidasi (tanpa prefix). Kanal lengkap `<db_name>|karat:invalidate`; bus berlangganan pola
-/// [`INVALIDATE_PATTERN`].
+/// Name of the invalidation channel (without prefix). Full channel `<db_name>|karat:invalidate`; the bus subscribes to
+/// the pattern [`INVALIDATE_PATTERN`].
 pub const INVALIDATE_CHANNEL: &str = "karat:invalidate";
-/// Pola `PSUBSCRIBE` bus invalidasi: semua DB pada satu server Redis.
+/// `PSUBSCRIBE` pattern of the invalidation bus: all DBs on one Redis server.
 pub const INVALIDATE_PATTERN: &str = "*|karat:invalidate";
 
-/// Pola kunci site (tanpa prefix `<db_name>|`) yang tidak dihapus `frappe.clear_cache()` (M5-D11 b): padanan
-/// `hooks.py:persistent_cache_keys` frappe (`changelog-*`, `insert_queue_for_*`, `recorder-*`, `global_search_queue`,
-/// `monitor-transactions`, `rate-limit-counter-*`, `rl:*`, `concurrency:*`, `pulse-client:*`) ditambah
-/// [`KARAT_RESERVED_KEYS`]. Satu sumber untuk [`SiteCache::clear_site`].
+/// Site key patterns (without the `<db_name>|` prefix) that `frappe.clear_cache()` does not delete (M5-D11 b): the
+/// equivalent of frappe's `hooks.py:persistent_cache_keys` (`changelog-*`, `insert_queue_for_*`, `recorder-*`,
+/// `global_search_queue`, `monitor-transactions`, `rate-limit-counter-*`, `rl:*`, `concurrency:*`, `pulse-client:*`)
+/// plus [`KARAT_RESERVED_KEYS`]. The single source for [`SiteCache::clear_site`].
 pub const PERSISTENT_CACHE_KEYS: &[&str] = &[
     "changelog-*",
     "insert_queue_for_*",
@@ -49,12 +50,12 @@ pub const PERSISTENT_CACHE_KEYS: &[&str] = &[
     "karat:sched:*",
 ];
 
-/// Kunci milik Karat yang upstream simpan di luar keyspace site (antrean RQ `rq:*`, lock scheduler berkas): antrean
-/// job (`<db>|karat:jobs:*`, M5-D9) dan lease scheduler (`<db>|karat:sched:*`). Pembuangan cache berpola yang di
-/// upstream tidak pernah menjangkau RQ (mis. `client_cache.delete_keys("*{doctype}*")`) melewati kunci ini.
+/// Karat's own keys that upstream stores outside the site keyspace (RQ queues `rq:*`, the scheduler's file lock): the
+/// job queue (`<db>|karat:jobs:*`, M5-D9) and the scheduler lease (`<db>|karat:sched:*`). Pattern-based cache clearing
+/// that never reaches RQ upstream (e.g. `client_cache.delete_keys("*{doctype}*")`) skips these keys.
 pub const KARAT_RESERVED_KEYS: &[&str] = &["karat:jobs:*", "karat:sched:*"];
 
-/// `cache_manager.py:user_cache_keys`: hash yang field-nya per user (satu sumber untuk `karat_auth::session` dan
+/// `cache_manager.py:user_cache_keys`: hashes whose fields are per user (one source for `karat_auth::session` and
 /// `karat_meta::cache`, M5-D11 b).
 pub const USER_CACHE_KEYS: [&str; 17] = [
     "bootinfo",
@@ -76,11 +77,11 @@ pub const USER_CACHE_KEYS: [&str; 17] = [
     "contacts",
 ];
 
-/// Hash `notification_count:<grup>` (field user) yang ditulis `frappe.desk.notifications.get_notification_info`
-/// (M5 S14): grup = `get_notification_config()["for_doctype"]` frappe (`frappe/core/notifications.py` 9-15, tanpa
-/// `for_module`). Dibuang `cache_manager.py:clear_user_cache` -> `desk/notifications.py:clear_notifications(user)`
-/// (G2). Upstream memakai konfigurasi user sesi (tersaring `subscribed_documents`), Karat selalu kelima grup: hanya
-/// lebih segar (pola M5-D11 a), tidak pernah menyimpan hitungan yang upstream buang.
+/// The hashes `notification_count:<group>` (user field) written by `frappe.desk.notifications.get_notification_info`
+/// (M5 S14): group = frappe's `get_notification_config()["for_doctype"]` (`frappe/core/notifications.py` 9-15, without
+/// `for_module`). Cleared by `cache_manager.py:clear_user_cache` -> `desk/notifications.py:clear_notifications(user)`
+/// (G2). Upstream uses the config of the session user (filtered by `subscribed_documents`), Karat always uses all five
+/// groups: only fresher (pattern M5-D11 a), it never keeps a count that upstream drops.
 pub const NOTIFICATION_COUNT_GROUPS: [&str; 5] = [
     "Error Log",
     "Communication",
@@ -91,14 +92,14 @@ pub const NOTIFICATION_COUNT_GROUPS: [&str; 5] = [
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum CacheError {
-    /// `redis.exceptions.ConnectionError`: Redis tidak terjangkau, koneksi putus, atau batas waktu habis.
-    #[error("Redis tidak terjangkau: {0}")]
+    /// `redis.exceptions.ConnectionError`: Redis unreachable, connection lost, or timeout.
+    #[error("Redis is unreachable: {0}")]
     Connection(String),
-    /// Redis menjawab error (`ResponseError`, `WRONGTYPE`, ...) atau balasan tidak terduga.
-    #[error("Redis menolak perintah: {0}")]
+    /// Redis answered with an error (`ResponseError`, `WRONGTYPE`, ...) or an unexpected reply.
+    #[error("Redis rejected the command: {0}")]
     Protocol(String),
-    /// Nilai cache bukan JSON yang diharapkan pemanggil (padanan `pickle.loads` yang gagal).
-    #[error("nilai cache {key} tidak bisa di-(de)serialisasi: {message}")]
+    /// The cached value is not the JSON the caller expects (the equivalent of a failed `pickle.loads`).
+    #[error("cannot (de)serialize cache value {key}: {message}")]
     Serde { key: String, message: String },
 }
 
@@ -108,7 +109,7 @@ impl CacheError {
     }
 }
 
-/// Error cache yang tidak ditelan menjadi exception 500 di jalur request (oracle: `redis.exceptions.*` atau
+/// A cache error that is not swallowed becomes a 500 exception on the request path (oracle: `redis.exceptions.*` or
 /// `pickle.UnpicklingError`).
 impl From<CacheError> for crate::FrappeError {
     fn from(err: CacheError) -> Self {
@@ -119,10 +120,10 @@ impl From<CacheError> for crate::FrappeError {
 
 pub type CacheResult<T> = Result<T, CacheError>;
 
-/// Isi hash Redis: pasangan (field, nilai mentah).
+/// Content of a Redis hash: pairs (field, raw value).
 pub type HashEntries = Vec<(String, Vec<u8>)>;
 
-/// Fail-open seperti `suppress(redis.exceptions.ConnectionError)`: koneksi gagal menjadi `fallback`.
+/// Fail-open like `suppress(redis.exceptions.ConnectionError)`: a failed connection becomes `fallback`.
 fn swallow<T>(res: CacheResult<T>, fallback: T) -> CacheResult<T> {
     match res {
         Err(CacheError::Connection(_)) => Ok(fallback),
@@ -130,7 +131,7 @@ fn swallow<T>(res: CacheResult<T>, fallback: T) -> CacheResult<T> {
     }
 }
 
-/// Perintah Redis mentah. Semua kunci sudah lengkap (dengan prefix); nilai berupa byte.
+/// Raw Redis commands. All keys are already complete (with prefix); values are bytes.
 pub trait CacheBackend: Send + Sync + fmt::Debug + 'static {
     /// `GET`.
     fn get<'a>(&'a self, key: &'a str) -> BoxFuture<'a, CacheResult<Option<Vec<u8>>>>;
@@ -141,9 +142,9 @@ pub trait CacheBackend: Send + Sync + fmt::Debug + 'static {
         value: Vec<u8>,
         ttl: Option<Duration>,
     ) -> BoxFuture<'a, CacheResult<()>>;
-    /// `UNLINK key...`; jumlah kunci yang terhapus.
+    /// `UNLINK key...`; the number of keys deleted.
     fn delete<'a>(&'a self, keys: &'a [String]) -> BoxFuture<'a, CacheResult<u64>>;
-    /// Kunci yang cocok dengan pola glob Redis (`SCAN MATCH`, tidak memblokir server seperti `KEYS`).
+    /// Keys that match a Redis glob pattern (`SCAN MATCH`, does not block the server as `KEYS` does).
     fn keys<'a>(&'a self, pattern: &'a str) -> BoxFuture<'a, CacheResult<Vec<String>>>;
     /// `EXISTS key`.
     fn exists<'a>(&'a self, key: &'a str) -> BoxFuture<'a, CacheResult<bool>>;
@@ -160,7 +161,7 @@ pub trait CacheBackend: Send + Sync + fmt::Debug + 'static {
         field: &'a str,
         value: Vec<u8>,
     ) -> BoxFuture<'a, CacheResult<()>>;
-    /// `HDEL key field...`; jumlah field yang terhapus.
+    /// `HDEL key field...`; the number of fields deleted.
     fn hdel<'a>(&'a self, key: &'a str, fields: &'a [String]) -> BoxFuture<'a, CacheResult<u64>>;
     /// `MULTI; HDEL k1 field; HDEL k2 field; ...; EXEC` (`RedisWrapper.hdel_names`).
     fn hdel_names<'a>(
@@ -168,13 +169,13 @@ pub trait CacheBackend: Send + Sync + fmt::Debug + 'static {
         keys: &'a [String],
         field: &'a str,
     ) -> BoxFuture<'a, CacheResult<()>>;
-    /// `HGETALL` sebagai pasangan berurutan (urutan hash Redis tidak bermakna).
+    /// `HGETALL` as an ordered list of pairs (the order of a Redis hash has no meaning).
     fn hgetall<'a>(&'a self, key: &'a str) -> BoxFuture<'a, CacheResult<HashEntries>>;
     /// `HKEYS`.
     fn hkeys<'a>(&'a self, key: &'a str) -> BoxFuture<'a, CacheResult<Vec<String>>>;
-    /// `RPUSH key value...`; panjang list sesudahnya.
+    /// `RPUSH key value...`; the length of the list afterwards.
     fn rpush<'a>(&'a self, key: &'a str, values: &'a [Vec<u8>]) -> BoxFuture<'a, CacheResult<u64>>;
-    /// `LRANGE key start stop` (indeks negatif dari akhir seperti Redis).
+    /// `LRANGE key start stop` (negative indexes count from the end, as in Redis).
     fn lrange<'a>(
         &'a self,
         key: &'a str,
@@ -183,17 +184,21 @@ pub trait CacheBackend: Send + Sync + fmt::Debug + 'static {
     ) -> BoxFuture<'a, CacheResult<Vec<Vec<u8>>>>;
     /// `LLEN`.
     fn llen<'a>(&'a self, key: &'a str) -> BoxFuture<'a, CacheResult<u64>>;
-    /// `LPUSH key value`; panjang list sesudahnya. M5 S9 (`utils/global_search.py:sync_value_in_queue`).
+    /// `LPUSH key value`; the length of the list afterwards. M5 S9 (`utils/global_search.py:sync_value_in_queue`).
     fn lpush<'a>(&'a self, key: &'a str, value: Vec<u8>) -> BoxFuture<'a, CacheResult<u64>>;
-    /// `RPOP key`: elemen terakhir, `None` bila list kosong atau tidak ada (list kosong dihapus seperti Redis). M5 S9
-    /// (`utils/global_search.py:sync_global_search`).
+    /// `RPOP key`: the last element, `None` if the list is empty or missing (an empty list is deleted, as in Redis). M5
+    /// S9 (`utils/global_search.py:sync_global_search`).
     fn rpop<'a>(&'a self, key: &'a str) -> BoxFuture<'a, CacheResult<Option<Vec<u8>>>>;
     /// `PING`.
     fn ping(&self) -> BoxFuture<'_, CacheResult<()>>;
-    /// `PUBLISH channel payload`; jumlah penerima.
+    /// `INFO MEMORY`, field `used_memory_human`; `None` if the backend is not Redis.
+    fn memory_used(&self) -> BoxFuture<'_, CacheResult<Option<String>>> {
+        Box::pin(async { Ok(None) })
+    }
+    /// `PUBLISH channel payload`; the number of receivers.
     fn publish<'a>(&'a self, channel: &'a str, payload: &'a str)
     -> BoxFuture<'a, CacheResult<u64>>;
-    /// `SET key value EX secs NX` (redis-py `set(name, value, ex=secs, nx=True)`); `true` bila tertulis. M5 S8
+    /// `SET key value EX secs NX` (redis-py `set(name, value, ex=secs, nx=True)`); `true` if written. M5 S8
     /// (`frappe/rate_limiter.py:rate_limit`).
     fn set_nx_ex<'a>(
         &'a self,
@@ -201,15 +206,15 @@ pub trait CacheBackend: Send + Sync + fmt::Debug + 'static {
         value: Vec<u8>,
         secs: u64,
     ) -> BoxFuture<'a, CacheResult<bool>>;
-    /// `INCRBY key by`; nilai sesudahnya (kunci baru mulai dari 0, expiry kunci lama dipertahankan).
+    /// `INCRBY key by`; the value afterwards (a new key starts from 0, the expiry of an existing key is kept).
     fn incrby<'a>(&'a self, key: &'a str, by: i64) -> BoxFuture<'a, CacheResult<i64>>;
-    /// `TTL key`: detik tersisa (dibulatkan seperti Redis), -1 tanpa expiry, -2 bila kunci tidak ada.
+    /// `TTL key`: seconds left (rounded as Redis does), -1 without expiry, -2 if the key does not exist.
     fn ttl<'a>(&'a self, key: &'a str) -> BoxFuture<'a, CacheResult<i64>>;
-    /// `EXPIRE key secs`; `true` bila kunci ada.
+    /// `EXPIRE key secs`; `true` if the key exists.
     fn expire<'a>(&'a self, key: &'a str, secs: u64) -> BoxFuture<'a, CacheResult<bool>>;
 }
 
-/// Fasad cache satu site (`frappe.cache` dengan `conf.db_name` site itu). Murah di-clone.
+/// Cache facade of one site (`frappe.cache` with that site's `conf.db_name`). Cheap to clone.
 #[derive(Clone)]
 pub struct SiteCache {
     backend: Arc<dyn CacheBackend>,
@@ -226,7 +231,7 @@ impl fmt::Debug for SiteCache {
 }
 
 impl SiteCache {
-    /// Cache untuk DB `db_name` di atas `backend`. `db_name` = `conf.db_name` site (prefix `<db_name>|`).
+    /// Cache for the DB `db_name` on top of `backend`. `db_name` = the site's `conf.db_name` (prefix `<db_name>|`).
     pub fn new(backend: Arc<dyn CacheBackend>, db_name: &str) -> Self {
         Self {
             backend,
@@ -234,7 +239,7 @@ impl SiteCache {
         }
     }
 
-    /// Cache di atas [`MemoryBackend`] baru (uji tanpa Redis).
+    /// Cache on top of a new [`MemoryBackend`] (tests without Redis).
     pub fn memory(db_name: &str) -> Self {
         Self::new(Arc::new(MemoryBackend::default()), db_name)
     }
@@ -252,18 +257,18 @@ impl SiteCache {
         format!("{}|{key}", self.db_name)
     }
 
-    /// Bagian kunci per user `RedisWrapper.make_key(key, user=user)`: `"user:<user>:<key>"` (prefix DB ditambahkan
-    /// method lain seperti kunci biasa).
+    /// The per-user key part of `RedisWrapper.make_key(key, user=user)`: `"user:<user>:<key>"` (other methods add the
+    /// DB prefix, as for any key).
     pub fn user_key(user: &str, key: &str) -> String {
         format!("user:{user}:{key}")
     }
 
-    /// Kanal invalidasi DB ini: `"<db_name>|karat:invalidate"`.
+    /// Invalidation channel of this DB: `"<db_name>|karat:invalidate"`.
     pub fn invalidate_channel(&self) -> String {
         self.make_key(INVALIDATE_CHANNEL)
     }
 
-    /// `get_value(key)` tanpa generator: None bila tidak ada atau Redis tidak terjangkau.
+    /// `get_value(key)` without a generator: None if the key is missing or Redis is unreachable.
     pub async fn get<T: DeserializeOwned>(&self, key: &str) -> CacheResult<Option<T>> {
         let key = self.make_key(key);
         match swallow(self.backend.get(&key).await, None)? {
@@ -284,7 +289,7 @@ impl SiteCache {
         swallow(self.backend.set(&key, bytes, ttl).await, ())
     }
 
-    /// `hget(name, key)`: None bila tidak ada atau Redis tidak terjangkau.
+    /// `hget(name, key)`: None if it is missing or Redis is unreachable.
     pub async fn hget<T: DeserializeOwned>(
         &self,
         name: &str,
@@ -319,7 +324,7 @@ impl SiteCache {
         swallow(self.backend.hdel(&key, &fields).await.map(|_| ()), ())
     }
 
-    /// `hdel_names(names, key)`: hapus `field` dari beberapa hash dalam satu `MULTI`/`EXEC`
+    /// `hdel_names(names, key)`: delete `field` from several hashes in one `MULTI`/`EXEC`
     /// (`cache_manager.py:clear_user_cache`).
     pub async fn hdel_names(&self, names: &[&str], field: &str) -> CacheResult<()> {
         if names.is_empty() {
@@ -329,7 +334,7 @@ impl SiteCache {
         swallow(self.backend.hdel_names(&keys, field).await, ())
     }
 
-    /// `hgetall(name)`. Seperti upstream, Redis yang tidak terjangkau **tidak** ditelan.
+    /// `hgetall(name)`. Like upstream, an unreachable Redis is **not** swallowed.
     pub async fn hgetall<T: DeserializeOwned>(&self, name: &str) -> CacheResult<Vec<(String, T)>> {
         let key = self.make_key(name);
         self.backend
@@ -340,13 +345,13 @@ impl SiteCache {
             .collect()
     }
 
-    /// `hkeys(name)`: `[]` bila Redis tidak terjangkau.
+    /// `hkeys(name)`: `[]` if Redis is unreachable.
     pub async fn hkeys(&self, name: &str) -> CacheResult<Vec<String>> {
         let key = self.make_key(name);
         swallow(self.backend.hkeys(&key).await, Vec::new())
     }
 
-    /// `exists(key)`: false bila Redis tidak terjangkau.
+    /// `exists(key)`: false if Redis is unreachable.
     pub async fn exists(&self, key: &str) -> CacheResult<bool> {
         let key = self.make_key(key);
         swallow(self.backend.exists(&key).await, false)
@@ -361,20 +366,20 @@ impl SiteCache {
         swallow(self.backend.delete(&keys).await.map(|_| ()), ())
     }
 
-    /// `get_keys(key)`: kunci lengkap (dengan prefix) yang diawali `key`, pola glob `<db_name>|<key>*` apa adanya
-    /// seperti upstream (karakter glob di `key` tidak di-escape). `[]` bila Redis tidak terjangkau.
+    /// `get_keys(key)`: full keys (with prefix) that start with `key`, glob pattern `<db_name>|<key>*` as is,
+    /// like upstream (glob characters in `key` are not escaped). `[]` if Redis is unreachable.
     pub async fn get_keys(&self, key: &str) -> CacheResult<Vec<String>> {
         let pattern = self.make_key(&format!("{key}*"));
         swallow(self.backend.keys(&pattern).await, Vec::new())
     }
 
-    /// `delete_keys(key)`: hapus semua kunci `<db_name>|<key>*`; jumlah yang terhapus.
+    /// `delete_keys(key)`: delete all keys `<db_name>|<key>*`; the number deleted.
     pub async fn delete_keys(&self, key: &str) -> CacheResult<u64> {
         self.delete_pattern(&format!("{key}*")).await
     }
 
-    /// Hapus semua kunci yang cocok dengan pola glob `<db_name>|<pattern>` (mis. `*KT Simple*` untuk
-    /// `_clear_doctype_cache_from_redis`); jumlah yang terhapus, 0 bila Redis tidak terjangkau.
+    /// Delete all keys that match the glob pattern `<db_name>|<pattern>` (e.g. `*KT Simple*` for
+    /// `_clear_doctype_cache_from_redis`); the number deleted, 0 if Redis is unreachable.
     pub async fn delete_pattern(&self, pattern: &str) -> CacheResult<u64> {
         let pattern = self.make_key(pattern);
         let keys = swallow(self.backend.keys(&pattern).await, Vec::new())?;
@@ -384,8 +389,8 @@ impl SiteCache {
         swallow(self.backend.delete(&keys).await, 0)
     }
 
-    /// Hapus semua kunci `<db_name>|<pattern>` kecuali yang cocok dengan salah satu pola `keep` (relatif prefix, glob
-    /// Redis); jumlah yang terhapus, 0 bila Redis tidak terjangkau.
+    /// Delete all keys `<db_name>|<pattern>` except those that match one of the `keep` patterns (relative to the
+    /// prefix, Redis globs); the number deleted, 0 if Redis is unreachable.
     pub async fn delete_pattern_keep(&self, pattern: &str, keep: &[&str]) -> CacheResult<u64> {
         let full = self.make_key(pattern);
         let keys = swallow(self.backend.keys(&full).await, Vec::new())?;
@@ -400,20 +405,20 @@ impl SiteCache {
         swallow(self.backend.delete(&keys).await, 0)
     }
 
-    /// `frappe.clear_cache()` penuh (`cache_manager.py:clear_cache` 311-316): `get_keys("")` (semua `<db_name>|*`)
-    /// dikurangi `get_keys(<pola>)` setiap pola `persistent` (biasanya [`PERSISTENT_CACHE_KEYS`]), lalu dihapus.
-    /// Hanya keyspace DB ini; tidak pernah `FLUSHALL`. Jumlah kunci yang terhapus.
+    /// Full `frappe.clear_cache()` (`cache_manager.py:clear_cache` 311-316): `get_keys("")` (all `<db_name>|*`)
+    /// minus `get_keys(<pattern>)` for each `persistent` pattern (usually [`PERSISTENT_CACHE_KEYS`]), then deleted.
+    /// Only the keyspace of this DB; never `FLUSHALL`. Returns the number of keys deleted.
     pub async fn clear_site(&self, persistent: &[&str]) -> Result<u64, CacheError> {
         self.delete_pattern_keep("*", persistent).await
     }
 
-    /// `rpush(key, value)` dengan teks apa adanya (deferred insert menyimpan `json.dumps`). Tidak ditelan.
+    /// `rpush(key, value)` with the text as is (deferred insert stores `json.dumps`). Not swallowed.
     pub async fn rpush_raw(&self, key: &str, value: &str) -> CacheResult<u64> {
         let key = self.make_key(key);
         self.backend.rpush(&key, &[value.as_bytes().to_vec()]).await
     }
 
-    /// `lrange(key, start, stop)` sebagai teks. Tidak ditelan.
+    /// `lrange(key, start, stop)` as text. Not swallowed.
     pub async fn lrange_raw(&self, key: &str, start: i64, stop: i64) -> CacheResult<Vec<String>> {
         let key = self.make_key(key);
         self.backend
@@ -429,20 +434,20 @@ impl SiteCache {
             .collect()
     }
 
-    /// `llen(key)`. Tidak ditelan.
+    /// `llen(key)`. Not swallowed.
     pub async fn llen(&self, key: &str) -> CacheResult<u64> {
         let key = self.make_key(key);
         self.backend.llen(&key).await
     }
 
-    /// `lpush(key, value)` dengan teks apa adanya (`frappe.cache.lpush`, `global_search_queue`). Tidak ditelan:
-    /// `utils/global_search.py:sync_value_in_queue` menangkap `ConnectionError` sendiri. M5 S9.
+    /// `lpush(key, value)` with the text as is (`frappe.cache.lpush`, `global_search_queue`). Not swallowed:
+    /// `utils/global_search.py:sync_value_in_queue` catches `ConnectionError` itself. M5 S9.
     pub async fn lpush_raw(&self, key: &str, value: &str) -> CacheResult<u64> {
         let key = self.make_key(key);
         self.backend.lpush(&key, value.as_bytes().to_vec()).await
     }
 
-    /// `rpop(key)` sebagai teks (`frappe.cache.rpop`, `sync_global_search`). Tidak ditelan. M5 S9.
+    /// `rpop(key)` as text (`frappe.cache.rpop`, `sync_global_search`). Not swallowed. M5 S9.
     pub async fn rpop_raw(&self, key: &str) -> CacheResult<Option<String>> {
         let key = self.make_key(key);
         match self.backend.rpop(&key).await? {
@@ -456,10 +461,10 @@ impl SiteCache {
         }
     }
 
-    /// Perintah mentah `frappe.cache.<redis-py>` atas kunci `<db_name>|key` (`frappe/rate_limiter.py` memanggil
-    /// `make_key` lalu `set(..., ex=, nx=True)`, `incrby`, `ttl`, `get`, `expire` milik redis-py langsung). Berbeda
-    /// dari method `RedisWrapper` di atas, galat apa pun termasuk Redis yang tidak terjangkau **diteruskan** (500),
-    /// seperti upstream (perintah ini tidak dibungkus `suppress`). M5 S8.
+    /// Raw command `frappe.cache.<redis-py>` on the key `<db_name>|key` (`frappe/rate_limiter.py` calls
+    /// `make_key` and then redis-py's own `set(..., ex=, nx=True)`, `incrby`, `ttl`, `get`, `expire`). Unlike the
+    /// `RedisWrapper` methods above, any error, including an unreachable Redis, is **passed on** (500), like upstream
+    /// (these commands are not wrapped in `suppress`). M5 S8.
     pub async fn raw_set_nx_ex(&self, key: &str, value: &str, secs: u64) -> CacheResult<bool> {
         let key = self.make_key(key);
         self.backend
@@ -467,25 +472,25 @@ impl SiteCache {
             .await
     }
 
-    /// `INCRBY <db_name>|key by` mentah (lihat [`SiteCache::raw_set_nx_ex`]).
+    /// Raw `INCRBY <db_name>|key by` (see [`SiteCache::raw_set_nx_ex`]).
     pub async fn raw_incrby(&self, key: &str, by: i64) -> CacheResult<i64> {
         let key = self.make_key(key);
         self.backend.incrby(&key, by).await
     }
 
-    /// `TTL <db_name>|key` mentah (lihat [`SiteCache::raw_set_nx_ex`]).
+    /// Raw `TTL <db_name>|key` (see [`SiteCache::raw_set_nx_ex`]).
     pub async fn raw_ttl(&self, key: &str) -> CacheResult<i64> {
         let key = self.make_key(key);
         self.backend.ttl(&key).await
     }
 
-    /// `EXPIRE <db_name>|key secs` mentah (lihat [`SiteCache::raw_set_nx_ex`]).
+    /// Raw `EXPIRE <db_name>|key secs` (see [`SiteCache::raw_set_nx_ex`]).
     pub async fn raw_expire(&self, key: &str, secs: u64) -> CacheResult<bool> {
         let key = self.make_key(key);
         self.backend.expire(&key, secs).await
     }
 
-    /// `GET <db_name>|key` mentah sebagai teks (redis-py `get`, tanpa `pickle`; lihat [`SiteCache::raw_set_nx_ex`]).
+    /// Raw `GET <db_name>|key` as text (redis-py `get`, without `pickle`; see [`SiteCache::raw_set_nx_ex`]).
     pub async fn raw_get(&self, key: &str) -> CacheResult<Option<String>> {
         let key = self.make_key(key);
         match self.backend.get(&key).await? {
@@ -499,13 +504,18 @@ impl SiteCache {
         }
     }
 
-    /// `RedisWrapper.connected()`: PING berhasil.
+    /// `RedisWrapper.connected()`: PING succeeds.
     pub async fn ping(&self) -> bool {
         self.backend.ping().await.is_ok()
     }
 
-    /// Kirim pesan invalidasi ke semua proses Karat yang memakai DB ini (termasuk proses ini). Redis yang tidak
-    /// terjangkau ditelan: bus proses lain juga putus dan mengosongkan L1-nya saat tersambung ulang.
+    /// `frappe.cache.execute_command("INFO", "MEMORY").get("used_memory_human")`; an unreachable Redis = error.
+    pub async fn memory_used(&self) -> CacheResult<Option<String>> {
+        self.backend.memory_used().await
+    }
+
+    /// Send an invalidation message to all Karat processes that use this DB (this process included). An unreachable
+    /// Redis is swallowed: the bus of the other processes is down too, and they empty their L1 when it reconnects.
     pub async fn publish_invalidate(&self, msg: &Invalidation) -> CacheResult<()> {
         let channel = self.invalidate_channel();
         let payload = encode(&channel, msg)?;
@@ -534,20 +544,20 @@ fn decode<T: DeserializeOwned>(key: &str, bytes: &[u8]) -> CacheResult<T> {
     })
 }
 
-// --- Invalidasi lintas proses (M2-D4) ----------------------------------------------------------------------------
+// --- Cross-process invalidation (M2-D4) --------------------------------------------------------------------------
 
-/// Jenis cache L1 per proses yang diinvalidasi lewat bus. `All` mengosongkan semuanya (juga saat bus tersambung
-/// ulang, karena pesan selama putus tidak diketahui).
+/// Kind of per-process L1 cache that is invalidated through the bus. `All` empties everything (also when the bus
+/// reconnects, because the messages sent while it was down are unknown).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CacheKind {
-    /// Meta, form meta, `is_table`, kolom tabel (karat-meta).
+    /// Meta, form meta, `is_table`, table columns (karat-meta).
     Meta,
     /// Single DocType (`karat_db::singles`).
     Singles,
     /// `installed_apps` (`karat_db::globals`).
     InstalledApps,
-    /// Lingkungan www: template dan `assets.json`.
+    /// The www environment: templates and `assets.json`.
     Www,
     All,
 }
@@ -572,8 +582,8 @@ impl CacheKind {
     }
 }
 
-/// Isi pesan kanal `<db_name>|karat:invalidate`, mis. `{"kind":"meta","doctype":"KT Simple"}` atau
-/// `{"kind":"all"}`. `doctype` informatif (L1 dikosongkan per jenis).
+/// Message content on the channel `<db_name>|karat:invalidate`, e.g. `{"kind":"meta","doctype":"KT Simple"}` or
+/// `{"kind":"all"}`. `doctype` is informative (L1 is emptied per kind).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Invalidation {
     pub kind: CacheKind,
@@ -597,23 +607,33 @@ impl Invalidation {
     }
 }
 
-/// Penanda versi cache L1 sebuah jenis: berubah bila jenis itu atau `All` dinaikkan.
+/// Version stamp of an L1 cache kind: changes when that kind or `All` is bumped.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct EpochStamp {
     kind: u64,
     all: u64,
 }
 
-/// Epoch per jenis cache untuk satu DB di satu proses. Dibagi semua `Site` ber-DB sama dalam satu registri
-/// (`karat_db::Sites`); bus invalidasi menaikkannya.
+/// Order of events in this process: every call returns a larger value than all calls that finished before it.
+/// Used to compare the moment a transaction opened ([`crate::Tx::opened_at`]) with the moment an epoch was bumped
+/// ([`CacheEpochs::bump`]).
+pub(crate) fn tick() -> u64 {
+    static TICK: AtomicU64 = AtomicU64::new(0);
+    TICK.fetch_add(1, Ordering::AcqRel) + 1
+}
+
+/// Epoch per cache kind for one DB in one process. Shared by all `Site`s with the same DB in one registry
+/// (`karat_db::Sites`); the invalidation bus bumps it.
 #[derive(Debug, Default)]
 pub struct CacheEpochs {
     counters: [AtomicU64; 5],
+    /// [`tick`] of the last bump per kind (0: never).
+    bumped: [AtomicU64; 5],
 }
 
 impl CacheEpochs {
-    /// Penanda saat ini. Pengisi L1 mengambilnya **sebelum** memuat nilai dari DB; bila invalidasi tiba selama
-    /// memuat, penanda itu sudah basi dan nilai tidak disimpan ([`EpochMap::insert`]).
+    /// The current stamp. Whoever fills L1 takes it **before** loading the value from the DB; if an invalidation
+    /// arrives during the load, that stamp is stale and the value is not stored ([`EpochMap::insert`]).
     pub fn stamp(&self, kind: CacheKind) -> EpochStamp {
         EpochStamp {
             kind: self.counters[kind.index()].load(Ordering::Acquire),
@@ -621,24 +641,46 @@ impl CacheEpochs {
         }
     }
 
+    /// [`CacheEpochs::stamp`] for a value that will be read through the request transaction `tx`. `None` if that
+    /// transaction was already open before the last bump of epoch `kind` (or `All`): its read view (REPEATABLE READ)
+    /// may be older than the announced change, so the value may only be used by that request and is not stored
+    /// (K-M6-111). Without this, an old value is stored with a new stamp and served to all requests until the next
+    /// invalidation.
+    pub fn stamp_for(&self, kind: CacheKind, tx: &crate::Tx) -> Option<EpochStamp> {
+        self.stamp_opened(kind, tx.opened_at())
+    }
+
+    fn stamp_opened(&self, kind: CacheKind, opened: Option<u64>) -> Option<EpochStamp> {
+        // Stamp first: `bump` writes `bumped` before it increments `counters`, so every bump visible in this stamp is
+        // also visible in `bumped`. A later bump makes this stamp stale.
+        let stamp = self.stamp(kind);
+        let last = [kind, CacheKind::All]
+            .map(|k| self.bumped[k.index()].load(Ordering::Acquire))
+            .into_iter()
+            .max()
+            .unwrap_or(0);
+        opened.is_none_or(|at| at > last).then_some(stamp)
+    }
+
     pub fn is_current(&self, kind: CacheKind, stamp: EpochStamp) -> bool {
         self.stamp(kind) == stamp
     }
 
-    /// Naikkan epoch `kind` (`All`: semua jenis menjadi basi).
+    /// Bump epoch `kind` (`All`: every kind becomes stale).
     pub fn bump(&self, kind: CacheKind) {
+        self.bumped[kind.index()].fetch_max(tick(), Ordering::AcqRel);
         self.counters[kind.index()].fetch_add(1, Ordering::AcqRel);
     }
 
-    /// Nilai mentah epoch `kind` (uji dan diagnosis).
+    /// Raw value of epoch `kind` (tests and diagnosis).
     pub fn current(&self, kind: CacheKind) -> u64 {
         self.counters[kind.index()].load(Ordering::Acquire)
     }
 }
 
-/// Peta L1 per proses yang dianggap kosong begitu epoch jenisnya (atau `All`) naik. Opsional berbatas
-/// ([`EpochMap::bounded`], M5-D11 c): umur entri dan jumlah kunci maksimum dengan pengusiran FIFO, seperti
-/// `utils/redis_wrapper.py:ClientCache` upstream (`ttl=10 * 60`, `maxsize=1024`, "simple FIFO eviction policy").
+/// Per-process L1 map that counts as empty as soon as the epoch of its kind (or `All`) is bumped. Optionally bounded
+/// ([`EpochMap::bounded`], M5-D11 c): entry age and maximum number of keys with FIFO eviction, like upstream's
+/// `utils/redis_wrapper.py:ClientCache` (`ttl=10 * 60`, `maxsize=1024`, "simple FIFO eviction policy").
 #[derive(Debug)]
 pub struct EpochMap<V> {
     kind: CacheKind,
@@ -646,14 +688,14 @@ pub struct EpochMap<V> {
     inner: RwLock<EpochMapInner<V>>,
 }
 
-/// Batas L1 berbatas: umur entri dan jumlah kunci.
+/// Limits of a bounded L1: entry age and number of keys.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct L1Limits {
     pub ttl: Duration,
     pub max_keys: usize,
 }
 
-/// Batas `ClientCache` upstream: TTL lokal 600 detik, 1.024 kunci (M5-D11 c).
+/// Limits of upstream's `ClientCache`: local TTL 600 seconds, 1,024 keys (M5-D11 c).
 pub const CLIENT_CACHE_LIMITS: L1Limits = L1Limits {
     ttl: Duration::from_secs(600),
     max_keys: 1024,
@@ -663,7 +705,8 @@ pub const CLIENT_CACHE_LIMITS: L1Limits = L1Limits {
 struct EpochMapInner<V> {
     stamp: Option<EpochStamp>,
     map: HashMap<String, (Option<Instant>, V)>,
-    /// Urutan sisip kunci (FIFO) untuk peta berbatas; bisa memuat kunci yang sudah dihapus (dilewati saat usir).
+    /// Insertion order of keys (FIFO) for a bounded map; may contain keys that are already deleted (skipped on
+    /// eviction).
     order: std::collections::VecDeque<String>,
 }
 
@@ -680,7 +723,7 @@ impl<V: Clone> EpochMap<V> {
         }
     }
 
-    /// Peta berbatas `limits` (umur entri dan jumlah kunci, pengusiran FIFO).
+    /// Map bounded by `limits` (entry age and number of keys, FIFO eviction).
     pub fn bounded(kind: CacheKind, limits: L1Limits) -> Self {
         let mut m = Self::new(kind);
         m.limits = Some(limits);
@@ -691,12 +734,12 @@ impl<V: Clone> EpochMap<V> {
         self.kind
     }
 
-    /// Nilai `key` bila masih sah untuk epoch sekarang (dan belum kedaluwarsa untuk peta berbatas).
+    /// Value of `key` if it is still valid for the current epoch (and not expired, for a bounded map).
     pub fn get(&self, epochs: &CacheEpochs, key: &str) -> Option<V> {
         self.get_at(epochs, key, Instant::now())
     }
 
-    /// [`EpochMap::get`] pada waktu `now` (uji).
+    /// [`EpochMap::get`] at time `now` (tests).
     pub fn get_at(&self, epochs: &CacheEpochs, key: &str, now: Instant) -> Option<V> {
         let inner = match self.inner.read() {
             Ok(g) => g,
@@ -711,14 +754,14 @@ impl<V: Clone> EpochMap<V> {
         }
     }
 
-    /// Simpan nilai yang dimuat setelah `stamp` diambil. Bila epoch sudah naik sejak itu, nilai mungkin basi dan
-    /// tidak disimpan (false). Isi lama dari epoch sebelumnya dibuang.
+    /// Store a value that was loaded after `stamp` was taken. If the epoch has been bumped since, the value may be
+    /// stale and is not stored (false). Old content from an earlier epoch is dropped.
     pub fn insert(&self, epochs: &CacheEpochs, stamp: EpochStamp, key: String, value: V) -> bool {
         self.insert_at(epochs, stamp, key, value, Instant::now())
     }
 
-    /// [`EpochMap::insert`] pada waktu `now` (uji). Peta berbatas: kunci baru yang membuat jumlah melewati batas
-    /// mengusir kunci tertua (FIFO); entri kedaluwarsa `now + ttl`.
+    /// [`EpochMap::insert`] at time `now` (tests). Bounded map: a new key that pushes the count over the limit
+    /// evicts the oldest key (FIFO); an entry expires at `now + ttl`.
     pub fn insert_at(
         &self,
         epochs: &CacheEpochs,
@@ -756,7 +799,7 @@ impl<V: Clone> EpochMap<V> {
         true
     }
 
-    /// Jumlah entri yang sah untuk epoch sekarang (uji dan diagnosis memori; review G3 D-1).
+    /// Number of entries valid for the current epoch (tests and memory diagnosis; review G3 D-1).
     pub fn len(&self, epochs: &CacheEpochs) -> usize {
         let inner = match self.inner.read() {
             Ok(g) => g,
@@ -787,7 +830,7 @@ impl<V: Clone> EpochMap<V> {
     }
 }
 
-// --- Backend memori ----------------------------------------------------------------------------------------------
+// --- Memory backend ----------------------------------------------------------------------------------------------
 
 #[derive(Debug, Clone)]
 enum Entry {
@@ -801,8 +844,8 @@ enum Entry {
 
 const WRONGTYPE: &str = "WRONGTYPE Operation against a key holding the wrong kind of value";
 
-/// Backend memori dengan semantik perintah Redis yang dipakai [`SiteCache`] (uji tanpa Redis). `set_unreachable`
-/// mensimulasikan Redis mati (semua perintah gagal [`CacheError::Connection`]).
+/// Memory backend with the semantics of the Redis commands that [`SiteCache`] uses (tests without Redis).
+/// `set_unreachable` simulates a dead Redis (every command fails with [`CacheError::Connection`]).
 #[derive(Debug, Default)]
 pub struct MemoryBackend {
     data: Mutex<HashMap<String, Entry>>,
@@ -815,7 +858,7 @@ impl MemoryBackend {
         self.unreachable.store(down, Ordering::SeqCst);
     }
 
-    /// Pesan yang di-`PUBLISH` (kanal, isi), berurutan.
+    /// Messages sent with `PUBLISH` (channel, content), in order.
     pub fn published(&self) -> Vec<(String, String)> {
         match self.published.lock() {
             Ok(g) => g.clone(),
@@ -823,7 +866,7 @@ impl MemoryBackend {
         }
     }
 
-    /// Semua kunci yang ada (terurut), untuk uji.
+    /// All existing keys (sorted), for tests.
     pub fn all_keys(&self) -> Vec<String> {
         let Ok(mut data) = self.with_data() else {
             return Vec::new();
@@ -992,8 +1035,8 @@ impl CacheBackend for MemoryBackend {
         let keys = keys.to_vec();
         let field = field.to_owned();
         self.run(move |data| {
-            // MULTI/EXEC: semua atau tidak sama sekali; tipe salah di satu kunci tidak membatalkan yang lain di
-            // Redis (error per perintah), jadi lewati kunci yang bukan hash.
+            // MULTI/EXEC: all or nothing; in Redis a wrong type on one key does not cancel the others (errors are per
+            // command), so skip keys that are not hashes.
             for key in keys {
                 if let Ok(Some(h)) = hash_mut(data, &key) {
                     h.retain(|(f, _)| *f != field);
@@ -1189,18 +1232,18 @@ impl CacheBackend for MemoryBackend {
                 *expires = Some(Instant::now() + Duration::from_secs(secs));
                 Ok(true)
             }
-            // Backend uji: expiry hanya untuk string (pemakai M5 hanya counter rate limit).
+            // Test backend: expiry only for strings (the only M5 user is the rate limit counter).
             Some(_) => Err(CacheError::Protocol(
-                "MemoryBackend: EXPIRE hanya untuk kunci string".to_owned(),
+                "MemoryBackend: EXPIRE only supports string keys".to_owned(),
             )),
         })
     }
 }
 
-/// Pencocokan glob Redis (`util.c:stringmatchlen`): `*`, `?`, `[abc]`, `[^a]`, `[a-z]`, dan `\` untuk escape.
+/// Redis glob matching (`util.c:stringmatchlen`): `*`, `?`, `[abc]`, `[^a]`, `[a-z]`, and `\` as escape.
 pub fn glob_match(pattern: &[u8], s: &[u8]) -> bool {
     let (mut p, mut i) = (0usize, 0usize);
-    // Posisi untuk backtrack setelah `*` terakhir.
+    // Positions to backtrack to after the last `*`.
     let mut star: Option<(usize, usize)> = None;
     while i < s.len() {
         if p < pattern.len() {
@@ -1259,8 +1302,8 @@ pub fn glob_match(pattern: &[u8], s: &[u8]) -> bool {
     p == pattern.len()
 }
 
-/// Kelas karakter `[...]` mulai `pattern[start] == b'['`: (cocok, indeks sesudah `]`). Kelas yang tidak ditutup
-/// berakhir di ujung pola, seperti Redis.
+/// Character class `[...]` starting at `pattern[start] == b'['`: (matches, index after `]`). An unclosed class
+/// ends at the end of the pattern, as in Redis.
 fn match_class(pattern: &[u8], start: usize, c: u8) -> (bool, usize) {
     let mut p = start + 1;
     let negate = p < pattern.len() && pattern[p] == b'^';
@@ -1305,13 +1348,13 @@ mod tests {
     use serde_json::{Value as Json, json};
 
     fn block<T>(f: BoxFuture<'_, T>) -> T {
-        // Backend memori selesai seketika (`std::future::ready`); cukup satu poll.
+        // The memory backend finishes at once (`std::future::ready`); one poll is enough.
         let waker = std::task::Waker::noop();
         let mut cx = std::task::Context::from_waker(waker);
         let mut f = f;
         match f.as_mut().poll(&mut cx) {
             std::task::Poll::Ready(v) => v,
-            std::task::Poll::Pending => panic!("future memori tidak siap"),
+            std::task::Poll::Pending => panic!("the memory future is not ready"),
         }
     }
 
@@ -1321,7 +1364,7 @@ mod tests {
     }
 
     #[test]
-    fn make_key_seperti_redis_wrapper() {
+    fn make_key_like_redis_wrapper() {
         let (c, _) = cache();
         assert_eq!(c.make_key("session"), "_abc|session");
         assert_eq!(
@@ -1335,9 +1378,9 @@ mod tests {
         ));
     }
 
-    /// Nilai JSON kompak: int dan float tetap berbeda, urutan key objek dipertahankan (D-11).
+    /// Compact JSON values: int and float stay distinct, the key order of objects is kept (D-11).
     #[test]
-    fn json_bolak_balik() {
+    fn json_round_trip() {
         let (c, b) = cache();
         let v = json!({"z": 1, "a": 1.0, "s": "x", "n": null, "l": [1, 2.5]});
         block(Box::pin(c.set("k", &v, None))).unwrap();
@@ -1357,10 +1400,10 @@ mod tests {
         assert_eq!(none, None);
     }
 
-    /// Fail-open `suppress(ConnectionError)` hanya pada perintah yang upstream bungkus; `rpush`/`llen`/`hgetall`
-    /// meneruskan error koneksi.
+    /// Fail-open `suppress(ConnectionError)` only for the commands that upstream wraps; `rpush`/`llen`/`hgetall`
+    /// pass on connection errors.
     #[test]
-    fn fail_open_hanya_koneksi() {
+    fn fail_open_only_for_connection() {
         let (c, b) = cache();
         b.set_unreachable(true);
         assert_eq!(block(Box::pin(c.get::<Json>("k"))).unwrap(), None);
@@ -1394,9 +1437,9 @@ mod tests {
         assert!(block(Box::pin(c.ping())));
     }
 
-    /// Error protokol dan serialisasi tidak ditelan.
+    /// Protocol and serialisation errors are not swallowed.
     #[test]
-    fn protokol_dan_serde_diteruskan() {
+    fn protocol_and_serde_errors_propagate() {
         let (c, b) = cache();
         block(Box::pin(c.rpush_raw("q", "x"))).unwrap();
         let err = block(Box::pin(c.get::<Json>("q"))).unwrap_err();
@@ -1413,9 +1456,9 @@ mod tests {
         ));
     }
 
-    /// `delete_keys`/`delete_pattern` hanya menyentuh prefix DB sendiri (M2-D2).
+    /// `delete_keys`/`delete_pattern` only touch the prefix of their own DB (M2-D2).
     #[test]
-    fn hapus_pola_per_prefix() {
+    fn delete_pattern_per_prefix() {
         let backend = Arc::new(MemoryBackend::default());
         let a = SiteCache::new(backend.clone(), "karat_a");
         let a2 = SiteCache::new(backend.clone(), "karat_ab");
@@ -1446,7 +1489,7 @@ mod tests {
     }
 
     #[test]
-    fn hash_dan_list() {
+    fn hash_and_list() {
         let (c, _) = cache();
         for (f, v) in [("a", 1), ("b", 2), ("c", 3)] {
             block(Box::pin(c.hset("roles", f, &v))).unwrap();
@@ -1475,7 +1518,7 @@ mod tests {
         assert_eq!(block(Box::pin(c.lrange_raw(q, -1, -1))).unwrap(), ["[2]"]);
         assert!(block(Box::pin(c.lrange_raw(q, 5, 9))).unwrap().is_empty());
 
-        // `global_search_queue` (M5 S9): LPUSH di kepala, RPOP dari ekor (FIFO), list kosong hilang.
+        // `global_search_queue` (M5 S9): LPUSH at the head, RPOP from the tail (FIFO), an empty list disappears.
         let g = "global_search_queue";
         assert_eq!(block(Box::pin(c.lpush_raw(g, "a"))).unwrap(), 1);
         assert_eq!(block(Box::pin(c.lpush_raw(g, "b"))).unwrap(), 2);
@@ -1494,7 +1537,7 @@ mod tests {
     }
 
     #[test]
-    fn ttl_kedaluwarsa() {
+    fn ttl_expiry() {
         let (c, _) = cache();
         block(Box::pin(c.set("k", &1, Some(Duration::from_millis(1))))).unwrap();
         std::thread::sleep(Duration::from_millis(5));
@@ -1504,7 +1547,7 @@ mod tests {
     }
 
     #[test]
-    fn publish_invalidate_ke_kanal_db() {
+    fn publish_invalidate_to_db_channel() {
         let (c, b) = cache();
         block(Box::pin(c.publish_invalidate(&Invalidation::doctype(
             CacheKind::Meta,
@@ -1533,7 +1576,7 @@ mod tests {
     }
 
     #[test]
-    fn epoch_per_jenis_dan_all() {
+    fn epoch_per_kind_and_all() {
         let e = CacheEpochs::default();
         let meta = e.stamp(CacheKind::Meta);
         let singles = e.stamp(CacheKind::Singles);
@@ -1545,9 +1588,9 @@ mod tests {
         assert_eq!(e.current(CacheKind::All), 1);
     }
 
-    /// M5-D11 c: L1 berbatas seperti `ClientCache` (TTL lokal, jumlah kunci maksimum, pengusiran FIFO).
+    /// M5-D11 c: bounded L1 like `ClientCache` (local TTL, maximum number of keys, FIFO eviction).
     #[test]
-    fn epoch_map_berbatas_ttl_dan_fifo() {
+    fn epoch_map_bounded_by_ttl_and_fifo() {
         let e = CacheEpochs::default();
         let limits = L1Limits {
             ttl: Duration::from_secs(600),
@@ -1559,17 +1602,21 @@ mod tests {
         for (i, k) in ["a", "b", "c"].into_iter().enumerate() {
             assert!(m.insert_at(&e, s, k.into(), i as i64, t0));
         }
-        // Menimpa kunci yang ada tidak mengusir; kunci keempat mengusir yang tertua (FIFO, bukan LRU).
+        // Overwriting an existing key does not evict; the fourth key evicts the oldest (FIFO, not LRU).
         assert!(m.insert_at(&e, s, "a".into(), 10, t0));
         assert_eq!(m.get_at(&e, "a", t0), Some(10));
         assert!(m.insert_at(&e, s, "d".into(), 3, t0));
         assert_eq!(m.len(&e), 3);
-        assert_eq!(m.get_at(&e, "b", t0), None, "b tertua sesudah a ditimpa");
+        assert_eq!(
+            m.get_at(&e, "b", t0),
+            None,
+            "b is the oldest after a is overwritten"
+        );
         assert_eq!(m.get_at(&e, "c", t0), Some(2));
-        // TTL: kedaluwarsa tepat `ttl` sesudah disisipkan.
+        // TTL: expires exactly `ttl` after insertion.
         assert_eq!(m.get_at(&e, "c", t0 + Duration::from_secs(599)), Some(2));
         assert_eq!(m.get_at(&e, "c", t0 + Duration::from_secs(600)), None);
-        // Tanpa batas (`new`): tanpa TTL dan tanpa pengusiran.
+        // Unbounded (`new`): no TTL and no eviction.
         let u: EpochMap<i64> = EpochMap::new(CacheKind::Meta);
         for i in 0..2000 {
             assert!(u.insert_at(&e, s, format!("k{i}"), i, t0));
@@ -1583,10 +1630,11 @@ mod tests {
         assert_eq!(CLIENT_CACHE_LIMITS.ttl, Duration::from_secs(600));
     }
 
-    /// M5-D11 b: `frappe.clear_cache()` penuh menghapus keyspace DB ini kecuali pola persisten (termasuk antrean job
-    /// dan lease scheduler Karat), tidak menyentuh DB lain; `delete_pattern_keep` melewati kunci cadangan Karat.
+    /// M5-D11 b: a full `frappe.clear_cache()` deletes the keyspace of this DB except the persistent patterns
+    /// (including Karat's job queue and scheduler lease) and does not touch other DBs; `delete_pattern_keep` skips
+    /// Karat's reserved keys.
     #[test]
-    fn clear_site_tidak_menghapus_antrean() {
+    fn clear_site_does_not_delete_queues() {
         block(Box::pin(async {
             let (c, backend) = cache();
             let other = SiteCache::new(backend.clone(), "_lain");
@@ -1603,7 +1651,7 @@ mod tests {
                 c.set(k, &1, None).await.unwrap();
             }
             other.set("bootinfo", &1, None).await.unwrap();
-            // `*KT Simple*` tanpa menyentuh antrean Karat.
+            // `*KT Simple*` without touching Karat's queue.
             let n = c
                 .delete_pattern_keep("*KT Simple*", KARAT_RESERVED_KEYS)
                 .await
@@ -1611,7 +1659,7 @@ mod tests {
             assert_eq!(n, 1);
             assert!(c.exists("karat:jobs:job:s||KT Simple-1").await.unwrap());
             let n = c.clear_site(PERSISTENT_CACHE_KEYS).await.unwrap();
-            assert_eq!(n, 1, "hanya bootinfo");
+            assert_eq!(n, 1, "only bootinfo");
             assert!(!c.exists("bootinfo").await.unwrap());
             for k in [
                 "insert_queue_for_Route History",
@@ -1624,13 +1672,13 @@ mod tests {
             }
             assert!(
                 other.exists("bootinfo").await.unwrap(),
-                "DB lain tidak tersentuh"
+                "another DB is not touched"
             );
         }));
     }
 
     #[test]
-    fn epoch_map_kosong_saat_epoch_naik() {
+    fn epoch_map_empty_when_epoch_rises() {
         let e = CacheEpochs::default();
         let m: EpochMap<i64> = EpochMap::new(CacheKind::Meta);
         let s = e.stamp(CacheKind::Meta);
@@ -1640,16 +1688,20 @@ mod tests {
         assert_eq!(
             m.get(&e, "KT Simple"),
             Some(1),
-            "jenis lain tidak berpengaruh"
+            "another kind has no effect"
         );
         e.bump(CacheKind::Meta);
         assert_eq!(m.get(&e, "KT Simple"), None);
-        // Nilai yang dimuat sebelum invalidasi tidak disimpan.
-        let basi = s;
-        assert!(!m.insert(&e, basi, "KT Simple".into(), 2));
+        // A value loaded before the invalidation is not stored.
+        let stale = s;
+        assert!(!m.insert(&e, stale, "KT Simple".into(), 2));
         let s2 = e.stamp(CacheKind::Meta);
         assert!(m.insert(&e, s2, "User".into(), 3));
-        assert_eq!(m.get(&e, "KT Simple"), None, "isi epoch lama dibuang");
+        assert_eq!(
+            m.get(&e, "KT Simple"),
+            None,
+            "content from an old epoch is dropped"
+        );
         assert_eq!(m.get(&e, "User"), Some(3));
         e.bump(CacheKind::All);
         assert_eq!(m.get(&e, "User"), None);
@@ -1660,9 +1712,40 @@ mod tests {
         assert_eq!(m.get(&e, "X"), None);
     }
 
-    /// Pola glob Redis (`stringmatchlen`).
+    /// A transaction that was open before the epoch of the kind (or `All`) was bumped gets no stamp: its read view may
+    /// be older than the announced change (K-M6-111).
     #[test]
-    fn glob_seperti_redis() {
+    fn transaction_older_than_invalidation_gets_no_stamp() {
+        let e = CacheEpochs::default();
+        let old = Some(tick());
+        let marker = |kind, open_time| e.stamp_opened(kind, open_time);
+        assert_eq!(
+            marker(CacheKind::Singles, old),
+            Some(e.stamp(CacheKind::Singles)),
+            "never invalidated"
+        );
+        e.bump(CacheKind::Meta);
+        assert!(marker(CacheKind::Singles, old).is_some(), "another kind");
+        e.bump(CacheKind::Singles);
+        assert_eq!(marker(CacheKind::Singles, old), None);
+        assert!(marker(CacheKind::InstalledApps, old).is_some());
+        assert!(
+            marker(CacheKind::Singles, None).is_some(),
+            "the new transaction is opened after the marker"
+        );
+        let new = Some(tick());
+        assert_eq!(
+            marker(CacheKind::Singles, new),
+            Some(e.stamp(CacheKind::Singles))
+        );
+        e.bump(CacheKind::All);
+        assert_eq!(marker(CacheKind::Singles, new), None);
+        assert_eq!(marker(CacheKind::InstalledApps, new), None);
+    }
+
+    /// Redis glob patterns (`stringmatchlen`).
+    #[test]
+    fn glob_like_redis() {
         let cases: &[(&str, &str, bool)] = &[
             ("*", "", true),
             ("*", "abc", true),
@@ -1693,11 +1776,11 @@ mod tests {
         }
     }
 
-    /// M5 S8 (`frappe/rate_limiter.py`): `SET NX EX` hanya menulis kunci baru, `INCRBY` mempertahankan expiry dan
-    /// menolak nilai bukan bilangan bulat, `TTL` -2/-1/sisa detik, `EXPIRE` hanya kunci yang ada; Redis mati
-    /// diteruskan (tidak ditelan) di semua perintah mentah.
+    /// M5 S8 (`frappe/rate_limiter.py`): `SET NX EX` only writes a new key, `INCRBY` keeps the expiry and rejects a
+    /// value that is not an integer, `TTL` -2/-1/seconds left, `EXPIRE` only on an existing key; a dead Redis is passed
+    /// on (not swallowed) by all raw commands.
     #[test]
-    fn perintah_mentah_rate_limit() {
+    fn raw_commands_for_rate_limit() {
         let (c, b) = cache();
         assert!(block(Box::pin(c.raw_set_nx_ex("rl:a", "0", 60))).unwrap());
         assert!(!block(Box::pin(c.raw_set_nx_ex("rl:a", "0", 60))).unwrap());
@@ -1708,7 +1791,7 @@ mod tests {
             block(Box::pin(c.raw_get("rl:a"))).unwrap().as_deref(),
             Some("2")
         );
-        // Kunci baru dari INCRBY: tanpa expiry; EXPIRE memasangnya.
+        // A new key from INCRBY: no expiry; EXPIRE sets it.
         assert_eq!(block(Box::pin(c.raw_incrby("rl:b", 0))).unwrap(), 0);
         assert_eq!(block(Box::pin(c.raw_ttl("rl:b"))).unwrap(), -1);
         assert!(block(Box::pin(c.raw_expire("rl:b", 30))).unwrap());
@@ -1717,7 +1800,7 @@ mod tests {
         assert_eq!(block(Box::pin(c.raw_ttl("rl:none"))).unwrap(), -2);
         assert_eq!(block(Box::pin(c.raw_get("rl:none"))).unwrap(), None);
         assert_eq!(b.all_keys(), vec!["_abc|rl:a", "_abc|rl:b"]);
-        // Nilai bukan bilangan bulat dan tipe salah.
+        // A value that is not an integer, and a wrong type.
         block(Box::pin(c.set("rl:j", &json!("x"), None))).unwrap();
         assert!(matches!(
             block(Box::pin(c.raw_incrby("rl:j", 1))),

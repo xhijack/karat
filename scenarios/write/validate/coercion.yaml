@@ -1,10 +1,11 @@
-# Koersi nilai simpan (FR-DOC-10; tahap M3 S10). Upstream `model/base_document.py:get_valid_dict` (dipakai
-# `_sanitize_content`, `_validate_length`, `db_insert`/`db_update`, `as_dict`): Check/Int -> `cint` (bool di Int lolos
-# apa adanya), Float/Currency/Percent -> `flt` (koma dibuang, teks lain 0.0), Duration tidak dikoersi, Datetime/Time/Date
-# kosong -> None, Read Only bukan str -> `str()` (repr Python untuk dict), JSON dict -> `json.dumps` ringkas
-# `ensure_ascii` urutan sisip, list -> `Value for X cannot be a list`. `_fix_rating_value` (`max(0, min(flt(v), 1))`),
-# `_validate_non_negative` (`NonNegativeError`, child `Row #N`). Nilai yang lolos koersi tetapi ditolak MariaDB (1292,
-# 1366, 4025) menjadi 500 dengan nama DB di pesan (disamarkan `<DB>`, M3-D9).
+# Value coercion on save (FR-DOC-10; stage M3 S10). Upstream `model/base_document.py:get_valid_dict` (used by
+# `_sanitize_content`, `_validate_length`, `db_insert`/`db_update`, `as_dict`): Check/Int -> `cint` (a bool in Int
+# passes as it is), Float/Currency/Percent -> `flt` (commas are dropped, other text 0.0), Duration is not coerced, empty
+# Datetime/Time/Date -> None, Read Only that is not a str -> `str()` (Python repr for a dict), JSON dict -> compact
+# `json.dumps` `ensure_ascii` in insertion order, list -> `Value for X cannot be a list`. `_fix_rating_value`
+# (`max(0, min(flt(v), 1))`), `_validate_non_negative` (`NonNegativeError`, child `Row #N`). A value that passes
+# coercion but that MariaDB rejects (1292, 1366, 4025) becomes 500 with the DB name in the message (masked as `<DB>`,
+# M3-D9).
 name: write/validate/coercion
 as: Administrator
 milestone: M3
@@ -15,7 +16,7 @@ headers:
   X-Frappe-CMD: ""
   X-Requested-With: XMLHttpRequest
 steps:
-  - name: KT Types teks ke angka, Rating, Read Only, JSON dict
+  - name: KT Types text to number, Rating, Read Only, JSON dict
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -58,7 +59,7 @@ steps:
     db_check:
       - { table: tabKT Types, where: "name = '${t}-1'", columns: [name, flag, count, ratio, pct, amount, duration, rating, posting_dt, start_time, read_only_text, json_data] }
 
-  - name: KT Types bool, float, dan batas Rating
+  - name: KT Types bool, float, and Rating limits
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -93,7 +94,7 @@ steps:
     db_check:
       - { table: tabKT Types, where: "name = '${t}-2'", columns: [name, flag, count, ratio, pct, rating, read_only_text, json_data] }
 
-  - name: KT Types Rating negatif dan Int float
+  - name: KT Types negative Rating and Int float
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -110,7 +111,7 @@ steps:
     db_check:
       - { table: tabKT Types, where: "name = '${t}-3'", columns: [name, flag, count, rating] }
 
-  - name: JSON list ditolak
+  - name: JSON list rejected
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -120,7 +121,7 @@ steps:
         action: Save
     expect_same: [status, error_shape, body._server_messages, body.exc_type, body.exception]
 
-  - name: Data list ditolak
+  - name: Data list rejected
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -130,7 +131,7 @@ steps:
         action: Save
     expect_same: [status, error_shape, body._server_messages, body.exc_type, body.exception]
 
-  - name: JSON teks bukan JSON ditolak MariaDB 4025
+  - name: JSON text that is not JSON rejected by MariaDB 4025
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -140,7 +141,7 @@ steps:
         action: Save
     expect_same: [status, error_shape, body._server_messages, body.exc_type, body.exception]
 
-  - name: tanggal bukan ISO ditolak MariaDB 1292
+  - name: non-ISO date rejected by MariaDB 1292
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -152,7 +153,7 @@ steps:
     db_check:
       - { table: tabKT Simple, where: "title like '${t}%'", columns: [title, posting_date] }
 
-  - name: Duration bukan angka ditolak MariaDB 1366
+  - name: non-numeric Duration rejected by MariaDB 1366
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -162,7 +163,7 @@ steps:
         action: Save
     expect_same: [status, error_shape, body._server_messages, body.exc_type, body.exception]
 
-  - name: KT Simple Int dan Currency dari teks
+  - name: KT Simple Int and Currency from text
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -181,7 +182,7 @@ steps:
     db_check:
       - { table: tabKT Simple, where: "name = '${s}'", columns: [name, title, qty, rate, amount] }
 
-  - name: KT Validate presisi kolom, Currency ber-options, Int length 12
+  - name: KT Validate column precision, Currency with options, Int length 12
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -220,7 +221,7 @@ steps:
       - { table: tabKT Validate, where: "name = '${v}'", columns: [name, ratio, qty, currency, price, big_count] }
       - { table: tabKT Validate Row, where: "parent = '${v}'", columns: [parent, qty, rate] }
 
-  - name: KT Validate non_negative induk
+  - name: KT Validate non_negative parent
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -230,7 +231,7 @@ steps:
         action: Save
     expect_same: [status, error_shape, body._server_messages, body.exc_type, body.exception]
 
-  - name: KT Validate non_negative baris child
+  - name: KT Validate non_negative child row
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs

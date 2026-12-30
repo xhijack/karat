@@ -1,20 +1,20 @@
-# Hook permission Notification Settings dan Event (S-PERM-01, S14) untuk Administrator: tanpa kondisi
-# `permission_query_conditions` dan `has_permission` selalu True (`notification_settings.py`); lihat
-# `read/perm/hooks_misc` untuk user_limited. Baca saja; login skenario di-logout teardown harness.
+# Permission hooks of Notification Settings and Event (S-PERM-01, S14) for Administrator: no
+# `permission_query_conditions` condition and `has_permission` is always True (`notification_settings.py`); see
+# `read/perm/hooks_misc` for user_limited. Read only; the harness teardown logs the scenario login out.
 name: read/perm/hooks_misc_admin
 as: Administrator
 milestone: M4
 headers:
   Accept: application/json
 steps:
-  - name: Administrator list Notification Settings (tanpa kondisi)
+  - name: Administrator list Notification Settings (without a condition)
     request:
       method: GET
       path: /api/resource/Notification Settings
       query: { fields: '["name"]', order_by: name asc, limit_page_length: "0" }
     expect_same: [status, raw]
 
-  - name: Administrator baca Notification Settings Administrator
+  - name: Administrator reads Notification Settings of Administrator
     request:
       method: GET
       path: /api/resource/Notification Settings/Administrator

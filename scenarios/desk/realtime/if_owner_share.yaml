@@ -1,18 +1,18 @@
-# `if_owner` dan realtime (FR-RT-1, docs/m4/realtime.md 2.4 dan 3.3; U6 risiko diterima): KT Owned memberi KT User
-# read dengan `if_owner`. `doctype_subscribe` hanya memeriksa level DocType (`frappe.realtime.has_permission` dengan
-# `name=""`), yang lolos untuk `if_owner`, jadi `user_limited` menerima `list_update` dokumen milik Administrator
-# tanpa share (kebocoran nama, ditiru). `doc_subscribe` memeriksa dokumen (`has_permission(doctype, doc=name)`), jadi
-# dokumen Administrator ditolak (hanya `list_update`), sedangkan dokumen milik `user_limited` sendiri diterima.
-# Dokumen `user_limited` dibuat dengan token API (K-G1-6) tanpa jar sesi Administrator (`Cookie: ""`, K-G1-5): sesi
-# cookie mengalahkan token (`auth.py:validate_api_key_secret` hanya `set_user` bila `login_manager.user` Guest), jadi
-# sebelum S15 dokumen ini milik Administrator dan langkah 4 tidak menguji `doc_subscribe` pemilik.
-# Asersi per sisi (K-G2-6, S15): `require` untuk event yang wajib tiba, nilai dari self-check oracle hidup.
+# `if_owner` and realtime (FR-RT-1, docs/m4/realtime.md 2.4 and 3.3; U6 accepted risk): KT Owned gives KT User read with
+# `if_owner`. `doctype_subscribe` only checks the DocType level (`frappe.realtime.has_permission` with `name=""`), which
+# passes for `if_owner`, so `user_limited` receives the `list_update` of Administrator's documents without a share (name
+# leak, replicated). `doc_subscribe` checks the document (`has_permission(doctype, doc=name)`), so an Administrator
+# document is rejected (only `list_update`), while `user_limited`'s own document is accepted. The `user_limited`
+# document is created with an API token (K-G1-6) without the Administrator session jar (`Cookie: ""`, K-G1-5): the
+# session cookie beats the token (`auth.py:validate_api_key_secret` only calls `set_user` when `login_manager.user` is
+# Guest), so before S15 this document belonged to Administrator and step 4 did not test the owner's `doc_subscribe`.
+# Per-side assertions (K-G2-6, S15): `require` for events that must arrive, values from the live oracle self-check.
 name: desk/realtime/if_owner_share
 as: Administrator
 milestone: M4
 vars: { title: "e2e-${uniq}-rtio" }
 steps:
-  - name: insert KT Owned milik Administrator
+  - name: insert KT Owned owned by Administrator
     request:
       method: POST
       path: /api/resource/KT Owned
@@ -20,7 +20,7 @@ steps:
     expect_same: [status]
     capture: { a: body.data.name }
 
-  - name: user_limited hanya list_update dokumen Administrator
+  - name: user_limited only list_update for the Administrator document
     request:
       method: PUT
       path: "/api/resource/KT Owned/${a}"
@@ -34,10 +34,10 @@ steps:
       match: ["${a}"]
       within_ms: 2500
       require: [list_update]
-      forbid: [doc_update]   # doc_subscribe dokumen Administrator ditolak if_owner (K-G3-7)
+      forbid: [doc_update]   # doc_subscribe on an Administrator document rejected by if_owner (K-G3-7)
     expect_same: [status, realtime]
 
-  - name: insert KT Owned milik user_limited (token)
+  - name: insert KT Owned owned by user_limited (token)
     request:
       method: POST
       path: /api/resource/KT Owned
@@ -46,7 +46,7 @@ steps:
     expect_same: [status, body.data.owner]
     capture: { l: body.data.name }
 
-  - name: user_limited menerima doc_update dokumen miliknya
+  - name: user_limited receives doc_update for its own document
     request:
       method: PUT
       path: "/api/resource/KT Owned/${l}"
@@ -62,10 +62,10 @@ steps:
       require: [doc_update, list_update]
     expect_same: [status, realtime]
 
-  - name: hapus KT Owned user_limited
+  - name: delete KT Owned of user_limited
     request: { method: DELETE, path: "/api/resource/KT Owned/${l}" }
     expect_same: [status, body]
 
-  - name: hapus KT Owned Administrator
+  - name: delete KT Owned of Administrator
     request: { method: DELETE, path: "/api/resource/KT Owned/${a}" }
     expect_same: [status, body]

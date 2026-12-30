@@ -1,8 +1,8 @@
-# `format:KTP-{#####}` memakai counter kunci `''` (FR-DOC-7, FR-DOC-3 unique; tahap S7). `model/naming.py:
-# _format_autoname` mem-parse setiap kurung sendiri (`parse_naming_series(["#####"])` dengan nama awal kosong), jadi
-# kunci counter `''` bersama semua DocType `format:` ber-`{#}` (bug upstream ditiru; snapshot 12 -> 13). Title unique
-# yang bentrok gagal di `db_insert` setelah penamaan: `UniqueValidationError` 417 "Title must be unique" (M3-D9), dan
-# rollback mengembalikan counter. Counter bersama -> `isolation: reset`.
+# `format:KTP-{#####}` uses the counter key `''` (FR-DOC-7, FR-DOC-3 unique; stage S7).
+# `model/naming.py: _format_autoname` parses each brace by itself (`parse_naming_series(["#####"])` with an empty
+# initial name), so the counter key `''` is shared by all `format:` DocTypes with `{#}` (upstream bug, replicated;
+# snapshot 12 -> 13). A clashing unique title fails in `db_insert` after the naming: `UniqueValidationError` 417 "Title
+# must be unique" (M3-D9), and the rollback restores the counter. Shared counter -> `isolation: reset`.
 name: write/naming/format_shared_counter
 as: Administrator
 milestone: M3
@@ -14,7 +14,7 @@ headers:
 vars:
   t: "e2e-${uniq}-fmtsh"
 steps:
-  - name: KT Parent memakai counter kunci kosong
+  - name: KT Parent uses the counter with the empty key
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -33,7 +33,7 @@ steps:
     db_check:
       - { table: tabSeries, where: "name = ''" }
 
-  - name: title unique bentrok 417, nomor dikembalikan
+  - name: unique title conflict 417, the number is given back
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -51,7 +51,7 @@ steps:
     db_check:
       - { table: tabSeries, where: "name = ''" }
 
-  - name: insert berikutnya mendapat nomor setelahnya
+  - name: the next insert gets the number after it
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs

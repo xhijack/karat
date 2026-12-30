@@ -1,0 +1,87 @@
+# Server Script Permission Query with `server_script_enabled` off (M6 S2, FR-PERM-6, U11, M6-D18, formerly S-PERM-02;
+# `model/db_query.py:get_permission_query_conditions`, `database/query.py:Engine.get_permission_query_conditions`,
+# `server_script.py:ServerScript.get_permission_query_conditions`): every list on that DocType is 403
+# `ServerScriptNotEnabled`, also for Administrator. Reading one document and other DocTypes are not affected.
+name: write/server_script/permission_query
+as: Administrator
+milestone: M6
+isolation: reset
+oracle: oe
+headers:
+  Accept: application/json
+seed:
+  - table: tabServer Script
+    values:
+      name: s02-pq
+      creation: "2026-12-22 10:24:20.521205"
+      modified: "2026-12-22 10:24:20.521205"
+      modified_by: Administrator
+      owner: Administrator
+      docstatus: 0
+      idx: 0
+      script_type: Permission Query
+      reference_doctype: KT Parent
+      event_frequency: All
+      cron_format: null
+      doctype_event: Before Insert
+      api_method: null
+      allow_guest: 0
+      module: null
+      disabled: 0
+      script: 'conditions = "1=0"'
+      enable_rate_limit: 0
+      rate_limit_count: 5
+      rate_limit_seconds: 86400
+steps:
+  - name: list v1
+    request:
+      method: GET
+      path: /api/resource/KT Parent
+    expect_same: [status, body]
+
+  - name: list v2
+    request:
+      method: GET
+      path: /api/v2/document/KT Parent
+    expect_same: [status, body]
+
+  - name: frappe.client.get_list
+    request:
+      method: GET
+      path: /api/method/frappe.client.get_list
+      query: { doctype: KT Parent }
+    expect_same: [status, body]
+
+  - name: frappe.client.get_count
+    request:
+      method: GET
+      path: /api/method/frappe.client.get_count
+      query: { doctype: KT Parent }
+    expect_same: [status, body]
+
+  - name: reportview.get
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get
+      json: { doctype: KT Parent, fields: ["name"] }
+    expect_same: [status, body]
+
+  - name: search_link
+    request:
+      method: POST
+      path: /api/method/frappe.desk.search.search_link
+      json: { doctype: KT Parent, txt: "" }
+    expect_same: [status, body]
+
+  - name: user_limited list v1
+    request:
+      method: GET
+      path: /api/resource/KT Parent
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "" }
+    expect_same: [status, body]
+
+  - name: another DocType
+    request:
+      method: GET
+      path: /api/resource/KT Titled
+    expect_same: [status, body]

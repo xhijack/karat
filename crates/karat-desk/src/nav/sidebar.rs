@@ -1,31 +1,31 @@
-//! Sidebar modul Desk v16 untuk satu user (FR-DESK-6, `boot.module_sidebars`; docs/m4/boot.md 2.5 dan bagian 6;
-//! rencana M4 S6a N3).
+//! The v16 Desk module sidebars for one user (FR-DESK-6, `boot.module_sidebars`; docs/m4/boot.md 2.5 and section 6;
+//! plan M4 S6a N3).
 //!
-//! Upstream `desk/doctype/sidebar/sidebar.py` (basis dokumen dan terhitung, filter, resolve, shell `Private`),
-//! `desk/doctype/sidebar_item_type/{visibility,sidebar_item_type}.py` (aturan visibilitas per item type),
-//! `desk/doctype/module_onboarding/module_onboarding.py:get_permitted_onboardings`, dan `boot.py`
+//! Upstream `desk/doctype/sidebar/sidebar.py` (document bases and computed bases, filter, resolve, the `Private`
+//! shell), `desk/doctype/sidebar_item_type/{visibility,sidebar_item_type}.py` (visibility rules per item type),
+//! `desk/doctype/module_onboarding/module_onboarding.py:get_permitted_onboardings`, and `boot.py`
 //! (`get_module_sidebars`, `build_entity_module_map`).
 //!
-//! Alurnya sama dengan upstream:
+//! The flow is the same as upstream:
 //!
-//! 1. [`get_navigable_modules`]: semua `Module Def` urut nama, dikurangi modul yang di-block user dan modul
-//!    code-only (`Private` dipertahankan).
-//! 2. [`SidebarContext::for_modules`]: basis per shell ([`get_sidebar_bases`]: dokumen `Sidebar` + `Sidebar Item`,
-//!    atau basis terhitung dari isi modul), workspace per modul, workspace pribadi user, onboarding yang diizinkan,
-//!    dan alamat lapisan Custom Sidebar.
-//! 3. [`resolve_sidebar`]: filter izin per item type, item `hidden` dibuang, workspace pribadi ditambahkan
-//!    (`derived`), shell tanpa item navigable dibuang.
+//! 1. [`get_navigable_modules`]: every `Module Def` in name order, minus the modules that the user has blocked and
+//!    code-only modules (`Private` is kept).
+//! 2. [`SidebarContext::for_modules`]: the base per shell ([`get_sidebar_bases`]: the `Sidebar` document +
+//!    `Sidebar Item`, or a base computed from the module contents), the workspaces per module, the user's private
+//!    workspaces, the permitted onboardings, and the addresses of the Custom Sidebar layers.
+//! 3. [`resolve_sidebar`]: permission filter per item type, `hidden` items dropped, private workspaces added
+//!    (`derived`), shells without navigable items dropped.
 //!
-//! Bug upstream yang ditiru (boot.md bagian 6): basis terhitung tanpa dokumen membawa `computed: 0` (butir 2), item
-//! terhitung membawa `null` untuk kolom yang tidak dibuat `generate_items` (butir 3). Query lewat `run_list` dengan
-//! argumen persis upstream supaya urutan tie MariaDB sama (butir 1). Tanpa cache Redis (`sidebar_computed_base`,
-//! `sidebar_item_types`): dihitung segar per [`NavCtx`] (M4-D6). `_()` label = identitas (`en`; boot bahasa lain
-//! ditahan guard S-BOOT-14).
+//! Upstream bugs that are replicated (boot.md section 6): a computed base without a document carries `computed: 0`
+//! (item 2), a computed item carries `null` for columns that `generate_items` does not create (item 3). Queries go
+//! through `run_list` with exactly the upstream arguments, so that MariaDB orders ties the same way (item 1). No
+//! Redis cache (`sidebar_computed_base`, `sidebar_item_types`): computed fresh per [`NavCtx`] (M4-D6). `_()` of
+//! labels = identity (`en`; boot in other languages is held back by guard S-BOOT-14).
 //!
-//! Lapisan Custom Sidebar (`custom_sidebar.py:merged_for_viewer`/`merged_arrangement`, `desk/layers.py` termasuk
-//! mode anchor) diterapkan lewat [`super::layers`] (S6b N4). Belum di-port, dijawab D-4 (fail-closed): item type
-//! ber-aturan `Custom` (`can_see` Python milik app; M6 `SPEC.md:383`, D-12; cabang [`D4_CUSTOM_RULE`] bertanda
-//! `STUB S-BOOT-28`).
+//! Custom Sidebar layers (`custom_sidebar.py:merged_for_viewer`/`merged_arrangement`, `desk/layers.py` including
+//! anchor mode) are applied through [`super::layers`] (S6b N4). Not ported yet, answered with D-4 (fail-closed):
+//! item types with the `Custom` rule (a Python `can_see` of an app; M6 `SPEC.md:383`, D-12; the [`D4_CUSTOM_RULE`]
+//! branch marked `STUB S-BOOT-28`).
 
 use indexmap::IndexMap;
 use karat_core::{Ctx, FrappeError, FrappeResult, Value};
@@ -46,11 +46,11 @@ use super::workspaces::{json_truthy, module_placement, row_json};
 /// `workspace.py:PRIVATE_MODULE`.
 pub const PRIVATE_MODULE: &str = "Private";
 
-/// `sidebar.py:MODULE_CONTENT_ENTITIES`: jenis isi modul, urutan sidebar terhitung.
+/// `sidebar.py:MODULE_CONTENT_ENTITIES`: the kinds of module contents, in computed sidebar order.
 pub const MODULE_CONTENT_ENTITIES: [&str; 5] =
     ["Workspace", "Dashboard", "DocType", "Report", "Page"];
 
-/// `sidebar.py:COMPUTED_DOCTYPE_LIMIT`: batas tampilan DocType sidebar terhitung.
+/// `sidebar.py:COMPUTED_DOCTYPE_LIMIT`: the display limit for DocTypes in a computed sidebar.
 pub const COMPUTED_DOCTYPE_LIMIT: usize = 15;
 
 /// `sidebar.py:DEFAULT_HEADER_ICON`.
@@ -59,21 +59,21 @@ pub const DEFAULT_HEADER_ICON: &str = "hammer";
 /// `sidebar.py:PRIVATE_HEADER_ICON`.
 pub const PRIVATE_HEADER_ICON: &str = "user";
 
-/// Awal pesan D-4 cabang Sidebar Item Type ber-aturan `Custom` (`can_see` app).
+/// Start of the D-4 message for the branch of a Sidebar Item Type with the `Custom` rule (the app's `can_see`).
 pub const D4_CUSTOM_RULE: &str =
-    "module_sidebars: Sidebar Item Type ber-aturan Custom (can_see app)";
+    "module_sidebars: Sidebar Item Type with a Custom rule (app can_see)";
 
 /// `module_onboarding.py:IMPLICIT_ROLE`.
 const ONBOARDING_IMPLICIT_ROLE: &str = "System Manager";
 
-/// `visibility.py`: aturan `Sidebar Item Type.permission_rule`.
+/// `visibility.py`: the `Sidebar Item Type.permission_rule` rules.
 const READABLE_DOCTYPE: &str = "Readable DocType";
 const PERMITTED_PAGE: &str = "Permitted Page";
 const DERIVED_FROM_CHILDREN: &str = "Derived From Children";
 const ALWAYS_VISIBLE: &str = "Always Visible";
 const CUSTOM: &str = "Custom";
 
-/// Kolom `get_sidebar_items` (`frappe.get_all("Sidebar Item", fields=...)`), urutan upstream.
+/// The columns of `get_sidebar_items` (`frappe.get_all("Sidebar Item", fields=...)`), upstream order.
 const SIDEBAR_ITEM_FIELDS: [&str; 23] = [
     "parent",
     "idx",
@@ -123,21 +123,21 @@ fn json_text(v: Option<&Json>) -> Option<String> {
     }
 }
 
-/// `frappe.get_all(doctype, ...)` (`run_list`, tanpa izin, tanpa batas).
+/// `frappe.get_all(doctype, ...)` (`run_list`, no permissions, no limit).
 async fn get_all(ctx: &mut Ctx, doctype: &str, args: ExecuteArgs) -> FrappeResult<Vec<Row>> {
     Ok(karat_db::query::run_list(&mut CtxEnv::new(ctx), doctype, args).await?)
 }
 
-/// `_(text)` untuk bahasa `en`: identitas (S-MISC-05; boot bahasa lain ditahan guard S-BOOT-14).
+/// `_(text)`: identity (S-DESK-07).
 fn translate(v: Json) -> Json {
     v
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// Isi modul dan sidebar terhitung
+// Module contents and the computed sidebar
 // ---------------------------------------------------------------------------------------------------------------
 
-/// Satu baris isi modul (`get_module_contents`): `name`, plus `title` (Page) dan `icon` (Workspace).
+/// One row of module contents (`get_module_contents`): `name`, plus `title` (Page) and `icon` (Workspace).
 #[derive(Debug, Clone, PartialEq)]
 pub struct ContentRow {
     pub name: String,
@@ -155,8 +155,8 @@ impl ContentRow {
     }
 }
 
-/// Isi satu modul setelah `arrange_contents`: entitas dalam urutan sidebar dan jumlah DocType yang terbuang
-/// (`OVERFLOW_KEY`, 0 = tidak ada).
+/// The contents of one module after `arrange_contents`: the entities in sidebar order and the number of dropped
+/// DocTypes (`OVERFLOW_KEY`, 0 = none).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Contents {
     pub held: Vec<(String, Vec<ContentRow>)>,
@@ -172,8 +172,8 @@ impl Contents {
     }
 }
 
-/// `sidebar.py:arrange_contents(held)`: DocType dipotong ke [`COMPUTED_DOCTYPE_LIMIT`]; tanpa Workspace, DocType
-/// dipindah ke depan (`{"DocType": ..., **held}`). `held` berurutan [`MODULE_CONTENT_ENTITIES`].
+/// `sidebar.py:arrange_contents(held)`: DocTypes are cut to [`COMPUTED_DOCTYPE_LIMIT`]; without a Workspace,
+/// DocTypes move to the front (`{"DocType": ..., **held}`). `held` is in [`MODULE_CONTENT_ENTITIES`] order.
 pub fn arrange_contents(held: Vec<(String, Vec<ContentRow>)>) -> Contents {
     let mut held = held;
     let mut dropped = 0;
@@ -193,11 +193,12 @@ pub fn arrange_contents(held: Vec<(String, Vec<ContentRow>)>) -> Contents {
     Contents { held, dropped }
 }
 
-/// `sidebar.py:generate_items(held, module)`: item sidebar terhitung dari isi modul.
+/// `sidebar.py:generate_items(held, module)`: the computed sidebar items from the module contents.
 ///
-/// Report selalu di bawah Section Break "Reports" (`child: 1`); Dashboard dan Page diberi section bila lebih dari
-/// satu. Workspace bernama modul diberi label `_("Home")`, DocType bernama "settings" ikon `settings`. Setelah blok
-/// DocType yang terpotong: item `"{n} more not shown"` ke list `DocType` dengan `filters` `json.dumps`.
+/// Reports are always under the Section Break "Reports" (`child: 1`); Dashboards and Pages get a section if there
+/// is more than one. The workspace with the module's name gets the label `_("Home")`, a DocType named "settings"
+/// the icon `settings`. After a DocType block that was cut: an item `"{n} more not shown"` to the `DocType` list
+/// with `filters` from `json.dumps`.
 pub fn generate_items(contents: &Contents, module: Option<&str>) -> Vec<Item> {
     let section_of = |e: &str| match e {
         "Report" => Some("Reports"),
@@ -271,7 +272,7 @@ pub fn generate_items(contents: &Contents, module: Option<&str>) -> Vec<Item> {
     items
 }
 
-/// `sidebar.py:own_page_icon(module, held)`: ikon workspace bernama modul.
+/// `sidebar.py:own_page_icon(module, held)`: the icon of the workspace with the module's name.
 pub fn own_page_icon(module: &str, contents: &Contents) -> Json {
     contents
         .rows("Workspace")
@@ -280,19 +281,19 @@ pub fn own_page_icon(module: &str, contents: &Contents) -> Json {
         .map_or(Json::Null, |r| r.icon.clone())
 }
 
-/// Basis satu shell (`get_sidebar_bases`): dokumen `Sidebar` atau basis terhitung (`build_computed_base`).
+/// The base of one shell (`get_sidebar_bases`): a `Sidebar` document or a computed base (`build_computed_base`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct SidebarBase {
-    /// Nama dokumen `Sidebar`; None untuk basis terhitung.
+    /// The name of the `Sidebar` document; None for a computed base.
     pub name: Option<String>,
     pub module: String,
     pub title: Json,
     pub app: Json,
     pub header_icon: Json,
-    /// Baris item berbentuk payload (`as_payload_row`) atau item terhitung (`generate_items`).
+    /// Item rows in payload form (`as_payload_row`) or computed items (`generate_items`).
     pub rows: Vec<Item>,
-    /// `base.computed`. Basis terhitung tanpa dokumen tidak pernah diberi atribut ini (bug upstream ditiru: hanya
-    /// basis yang barisnya kosong diberi 1).
+    /// `base.computed`. A computed base without a document never gets this attribute (upstream bug, replicated: only
+    /// a base whose rows are empty gets 1).
     pub computed: bool,
 }
 
@@ -315,8 +316,8 @@ pub fn build_computed_base(module: &str, contents: &Contents, app: Option<String
     }
 }
 
-/// `sidebar.py:get_module_contents(modules)`: lima query (satu per entitas, `creation asc`), lalu
-/// [`arrange_contents`] per modul.
+/// `sidebar.py:get_module_contents(modules)`: five queries (one per entity, `creation asc`), then
+/// [`arrange_contents`] per module.
 pub async fn get_module_contents(
     ctx: &mut Ctx,
     modules: &[String],
@@ -383,7 +384,7 @@ pub async fn get_module_contents(
         .collect())
 }
 
-/// `sidebar.py:get_computed_bases(modules)` tanpa cache `sidebar_computed_base` (M4-D6).
+/// `sidebar.py:get_computed_bases(modules)` without the `sidebar_computed_base` cache (M4-D6).
 pub async fn get_computed_bases(
     ctx: &mut Ctx,
     modules: &[String],
@@ -398,8 +399,8 @@ pub async fn get_computed_bases(
     Ok(out)
 }
 
-/// `sidebar.py:get_sidebar_items(sidebar_names)`: baris `Sidebar Item` per sidebar (`idx asc`), berbentuk payload.
-/// Baris tanpa `item_type` (patch belum sampai) mendapat `key = None`.
+/// `sidebar.py:get_sidebar_items(sidebar_names)`: the `Sidebar Item` rows per sidebar (`idx asc`), in payload form.
+/// A row without `item_type` (the patch has not reached it) gets `key = None`.
 pub async fn get_sidebar_items(
     ctx: &mut Ctx,
     names: &[String],
@@ -431,8 +432,8 @@ pub async fn get_sidebar_items(
     Ok(items)
 }
 
-/// `sidebar.py:get_sidebar_bases(modules)`: basis setiap shell di bawah `modules`, dikunci identitas shell (nama
-/// dokumen, atau nama modul untuk basis terhitung), urut modul lalu nama shell.
+/// `sidebar.py:get_sidebar_bases(modules)`: the base of each shell under `modules`, keyed by shell identity (the
+/// name of the document, or the module name for a computed base), ordered by module, then shell name.
 pub async fn get_sidebar_bases(
     ctx: &mut Ctx,
     modules: &[String],
@@ -516,11 +517,11 @@ pub async fn get_sidebar_bases(
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// Konteks: modul, workspace, onboarding, lapisan
+// Context: modules, workspaces, onboarding, layers
 // ---------------------------------------------------------------------------------------------------------------
 
-/// Modul `code_only_modules` (`utils/modules.py:get_code_only_modules`, kunci hook gabungan app terpasang) dan
-/// pewarisnya (`get_code_only_module_heirs`, nilai hook tanpa filter, urutan app).
+/// The `code_only_modules` modules (`utils/modules.py:get_code_only_modules`, the combined hook keys of the
+/// installed apps) and their heirs (`get_code_only_module_heirs`, the hook values without a filter, app order).
 pub async fn code_only_module_heirs(ctx: &mut Ctx) -> FrappeResult<IndexMap<String, Vec<String>>> {
     let hooks = karat_sdk::hooks::site_hooks(&ctx.site, &mut ctx.db).await?;
     Ok(hooks
@@ -540,11 +541,11 @@ pub async fn code_only_module_heirs(ctx: &mut Ctx) -> FrappeResult<IndexMap<Stri
         .unwrap_or_default())
 }
 
-/// `sidebar.py:get_navigable_modules()`: `Module Def` urut nama, tanpa modul yang di-block user
-/// (`get_visible_modules`) dan tanpa modul code-only; `Private` dipertahankan di tempatnya.
+/// `sidebar.py:get_navigable_modules()`: `Module Def` in name order, without the modules that the user has blocked
+/// (`get_visible_modules`) and without code-only modules; `Private` is kept in its place.
 pub async fn get_navigable_modules(ctx: &mut Ctx, nav: &NavCtx) -> FrappeResult<Vec<String>> {
     let code_only: HashSet<String> = code_only_module_heirs(ctx).await?.into_keys().collect();
-    // `pluck="name"` = `fields=["name"]` (SQL sama); `run_list` pemanggil internal mengembalikan baris dict.
+    // `pluck="name"` = `fields=["name"]` (same SQL); `run_list` for internal callers returns dict rows.
     let modules: Vec<String> = get_all(
         ctx,
         "Module Def",
@@ -556,7 +557,7 @@ pub async fn get_navigable_modules(ctx: &mut Ctx, nav: &NavCtx) -> FrappeResult<
     .iter()
     .filter_map(|r| text(r.get("name")))
     .collect();
-    let blocked: HashSet<String> = karat_perm::hooks::desk::blocked_modules(ctx, &nav.user)
+    let blocked: HashSet<String> = super::blocked_modules(ctx, &nav.user)
         .await?
         .into_iter()
         .collect();
@@ -573,8 +574,8 @@ pub async fn get_navigable_modules(ctx: &mut Ctx, nav: &NavCtx) -> FrappeResult<
     Ok(navigable)
 }
 
-/// `sidebar.py:get_module_workspaces()`: workspace ber-`module` yang ada di `get_workspaces()["pages"]`, per modul,
-/// urut `sequence_id asc, creation asc`.
+/// `sidebar.py:get_module_workspaces()`: workspaces with a `module` that are in `get_workspaces()["pages"]`, per
+/// module, order `sequence_id asc, creation asc`.
 pub async fn get_module_workspaces(
     ctx: &mut Ctx,
     nav: &mut NavCtx,
@@ -606,8 +607,8 @@ pub async fn get_module_workspaces(
     Ok(out)
 }
 
-/// `sidebar.py:get_private_workspaces(user)`: workspace pribadi `user` dari `get_workspaces()["pages"]`, per modul,
-/// berbentuk baris item (`Link`/`Workspace`). Hanya tipe `Workspace` (atau tipe kosong).
+/// `sidebar.py:get_private_workspaces(user)`: the private workspaces of `user` from `get_workspaces()["pages"]`,
+/// per module, in item row form (`Link`/`Workspace`). Only type `Workspace` (or an empty type).
 pub async fn get_private_workspaces(
     ctx: &mut Ctx,
     nav: &mut NavCtx,
@@ -638,8 +639,8 @@ pub async fn get_private_workspaces(
     Ok(rows)
 }
 
-/// `module_onboarding.py:get_permitted_onboardings()`: onboarding per modul yang boleh dilihat user (yang paling
-/// awal dibuat), lewat `Onboarding Permission` atau role implisit System Manager.
+/// `module_onboarding.py:get_permitted_onboardings()`: the onboarding per module that the user may see (the one
+/// that was created first), through `Onboarding Permission` or the implicit System Manager role.
 pub async fn get_permitted_onboardings(
     ctx: &mut Ctx,
     nav: &mut NavCtx,
@@ -697,9 +698,9 @@ pub async fn get_permitted_onboardings(
     Ok(permitted)
 }
 
-/// Alamat lapisan Custom Sidebar per shell (`custom_sidebar/address.py:get_layers_for(user, modules, shells)` tanpa
-/// `get_cached_doc`): nama dokumen lapisan situs lalu user, per shell. Lapisan milik shell itu sendiri menang atas
-/// lapisan lama yang dikunci modul.
+/// The addresses of the Custom Sidebar layers per shell (`custom_sidebar/address.py:get_layers_for(user, modules,
+/// shells)` without `get_cached_doc`): the names of the site layer document, then the user's, per shell. A layer
+/// that belongs to the shell itself wins over an old layer keyed by module.
 pub async fn layer_names_for(
     ctx: &mut Ctx,
     user: &str,
@@ -757,7 +758,7 @@ pub async fn layer_names_for(
     Ok(layers)
 }
 
-/// Satu `Sidebar Item Type` (`sidebar_item_type.py:load_item_types`).
+/// One `Sidebar Item Type` (`sidebar_item_type.py:load_item_types`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct ItemType {
     pub name: String,
@@ -767,7 +768,7 @@ pub struct ItemType {
     pub addable: bool,
 }
 
-/// `sidebar_item_type.py:load_item_types()` (tanpa cache `sidebar_item_types`, M4-D6).
+/// `sidebar_item_type.py:load_item_types()` (without the `sidebar_item_types` cache, M4-D6).
 pub async fn load_item_types(ctx: &mut Ctx) -> FrappeResult<IndexMap<String, ItemType>> {
     let rows = get_all(
         ctx,
@@ -804,26 +805,26 @@ pub async fn load_item_types(ctx: &mut Ctx) -> FrappeResult<IndexMap<String, Ite
         .collect())
 }
 
-/// `sidebar.py:SidebarContext`: semua yang dibaca resolusi, diambil sekali untuk satu set modul dan satu user.
+/// `sidebar.py:SidebarContext`: everything the resolution reads, fetched once for one set of modules and one user.
 #[derive(Debug, Clone)]
 pub struct SidebarContext {
     pub user: String,
-    /// Basis per shell, urut modul lalu nama shell.
+    /// The base per shell, ordered by module, then shell name.
     pub bases: IndexMap<String, SidebarBase>,
-    /// Workspace per modul (`get_module_workspaces`).
+    /// Workspaces per module (`get_module_workspaces`).
     pub workspaces: IndexMap<String, Vec<String>>,
-    /// Workspace pribadi user per modul (`get_private_workspaces`).
+    /// The user's private workspaces per module (`get_private_workspaces`).
     pub private_rows: IndexMap<String, Vec<Item>>,
-    /// Onboarding per modul (`get_permitted_onboardings`).
+    /// Onboarding per module (`get_permitted_onboardings`).
     pub onboardings: IndexMap<String, String>,
-    /// `Sidebar Item Type` situs (`ItemVisibility.types`).
+    /// The site's `Sidebar Item Type` records (`ItemVisibility.types`).
     pub item_types: Arc<IndexMap<String, ItemType>>,
-    /// Lapisan Custom Sidebar per shell, situs lalu user (`address.py:get_layers_for`).
+    /// Custom Sidebar layers per shell, site then user (`address.py:get_layers_for`).
     pub layers: IndexMap<String, Vec<Arc<SidebarLayer>>>,
 }
 
 impl SidebarContext {
-    /// `SidebarContext.for_modules(modules, user)` untuk session user `nav.user`.
+    /// `SidebarContext.for_modules(modules, user)` for the session user `nav.user`.
     pub async fn for_modules(
         ctx: &mut Ctx,
         nav: &mut NavCtx,
@@ -853,10 +854,10 @@ impl SidebarContext {
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// Visibilitas dan filter item
+// Item visibility and filter
 // ---------------------------------------------------------------------------------------------------------------
 
-/// `desk/utils.py:is_item_allowed(name, item_type, ctx)` untuk nama yang bisa None (`row.get("link_to")`).
+/// `desk/utils.py:is_item_allowed(name, item_type, ctx)` for a name that can be None (`row.get("link_to")`).
 async fn item_allowed(
     ctx: &mut Ctx,
     nav: &mut NavCtx,
@@ -865,7 +866,7 @@ async fn item_allowed(
 ) -> FrappeResult<bool> {
     match name {
         Json::String(s) => nav.is_item_allowed(ctx, s, kind).await,
-        // `None in ...` selalu False; Administrator lolos untuk jenis selain workspace; help/url selalu.
+        // `None in ...` is always False; Administrator passes for kinds other than workspace; help/url always pass.
         _ => {
             let kind = kind.to_lowercase();
             if kind == "workspace" {
@@ -876,9 +877,9 @@ async fn item_allowed(
     }
 }
 
-/// `visibility.py:sections_holding_something(rows, verdicts)`: Section Break ber-aturan Derived From Children yang
-/// punya minimal satu anggota (`child`) yang tampil. Sidebar Desk datar: baris `child` milik section terdekat di
-/// atasnya.
+/// `visibility.py:sections_holding_something(rows, verdicts)`: Section Breaks with the rule Derived From Children
+/// that have at least one visible member (`child`). The Desk sidebar is flat: a `child` row belongs to the nearest
+/// section above it.
 pub fn sections_holding_something(rows: &[Item], verdicts: &[Option<bool>]) -> HashSet<usize> {
     let mut holding = HashSet::new();
     let mut section: Option<usize> = None;
@@ -898,8 +899,8 @@ pub fn sections_holding_something(rows: &[Item], verdicts: &[Option<bool>]) -> H
         .collect()
 }
 
-/// `visibility.py:ItemVisibility(perm_ctx).visible(rows)`: indeks baris yang boleh dilihat user, menurut aturan item
-/// type masing-masing.
+/// `visibility.py:ItemVisibility(perm_ctx).visible(rows)`: the indexes of the rows that the user may see, according
+/// to the rule of each item type.
 pub async fn visible(
     ctx: &mut Ctx,
     nav: &mut NavCtx,
@@ -913,8 +914,8 @@ pub async fn visible(
         let rule = known.and_then(|t| t.permission_rule.as_deref());
         let verdict = match rule {
             Some(CUSTOM) => {
-                // STUB S-BOOT-28: aturan `Custom` memanggil `can_see` Python milik app
-                // (`visibility.py:ItemVisibility.ask_the_type`); app code lewat SDK (M6 `SPEC.md:383`, D-12).
+                // STUB S-BOOT-28: the `Custom` rule calls the app's Python `can_see`
+                // (`visibility.py:ItemVisibility.ask_the_type`); app code through the SDK (M6 `SPEC.md:383`, D-12).
                 return Err(ctx.not_implemented(format!(
                     "{D4_CUSTOM_RULE}: {}",
                     item_type.as_str().unwrap_or_default()
@@ -971,12 +972,12 @@ async fn decide(
         };
         return item_allowed(ctx, nav, &get(row, "link_to"), &kind).await;
     }
-    // Aturan kosong atau tidak dikenal: hanya Administrator.
+    // An empty or unknown rule: only Administrator.
     Ok(nav.is_administrator())
 }
 
-/// `sidebar.py:attach_report(entry, link_type, link_to)`: blok `report` untuk baris Report yang ada dan tidak
-/// disabled.
+/// `sidebar.py:attach_report(entry, link_type, link_to)`: the `report` block for a Report row that exists and is
+/// not disabled.
 pub async fn attach_report(
     ctx: &mut Ctx,
     entry: &mut Item,
@@ -1012,8 +1013,8 @@ pub async fn attach_report(
     Ok(())
 }
 
-/// `sidebar.py:filter_sidebar_items(items, perm_ctx, check_permission, keep_unseen)`: baris item menjadi entri
-/// payload boot, tanpa duplikat (identitas [`item_key`], yang pertama menang) dan tanpa yang tidak boleh dilihat.
+/// `sidebar.py:filter_sidebar_items(items, perm_ctx, check_permission, keep_unseen)`: item rows become boot payload
+/// entries, without duplicates (identity [`item_key`], the first wins) and without those that the user may not see.
 pub async fn filter_sidebar_items(
     ctx: &mut Ctx,
     nav: &mut NavCtx,
@@ -1078,8 +1079,8 @@ pub async fn filter_sidebar_items(
     Ok(filtered)
 }
 
-/// `sidebar.py:append_derived_items(items, rows, perm_ctx, hidden)`: tambahkan `rows` (workspace pribadi) yang
-/// belum ada atau tidak disembunyikan, ditandai `derived: 1`.
+/// `sidebar.py:append_derived_items(items, rows, perm_ctx, hidden)`: adds the `rows` (private workspaces) that are
+/// not there yet and not hidden, marked `derived: 1`.
 pub async fn append_derived_items(
     ctx: &mut Ctx,
     nav: &mut NavCtx,
@@ -1108,10 +1109,10 @@ pub async fn append_derived_items(
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// Resolusi
+// Resolution
 // ---------------------------------------------------------------------------------------------------------------
 
-/// `sidebar.py:ResolvedSidebar`: sidebar satu modul untuk satu user.
+/// `sidebar.py:ResolvedSidebar`: the sidebar of one module for one user.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ResolvedSidebar {
     pub name: String,
@@ -1127,7 +1128,7 @@ pub struct ResolvedSidebar {
 }
 
 impl ResolvedSidebar {
-    /// `ResolvedSidebar.as_boot_entry()`: bentuk `bootinfo.module_sidebars[shell]`.
+    /// `ResolvedSidebar.as_boot_entry()`: the form of `bootinfo.module_sidebars[shell]`.
     pub fn as_boot_entry(&self) -> Json {
         let mut m = Map::new();
         m.insert("name".into(), json!(self.name));
@@ -1171,11 +1172,11 @@ fn base_label(base: &SidebarBase, shell: &str) -> Json {
     }
 }
 
-/// `sidebar.py:resolve_sidebar(shell, user, context)`: filter izin, lapisan (`merged_for_viewer` lalu
-/// `allowed_added_item`), workspace pribadi (`append_derived_items`, kecuali yang disembunyikan lapisan), lalu label
-/// dan ikon lapisan terakhir yang mengisinya.
+/// `sidebar.py:resolve_sidebar(shell, user, context)`: permission filter, layers (`merged_for_viewer`, then
+/// `allowed_added_item`), private workspaces (`append_derived_items`, except those that the layers hide), then the
+/// label and icon of the last layer that sets them.
 ///
-/// None bila shell tidak punya item selain Section Break/Spacer setelah filter.
+/// None if the shell has no items other than Section Break/Spacer after the filter.
 pub async fn resolve_sidebar(
     ctx: &mut Ctx,
     nav: &mut NavCtx,
@@ -1254,9 +1255,9 @@ pub async fn resolve_sidebar(
     }))
 }
 
-/// `sidebar.py:resolve_private_sidebar(shell, user, context, base)`: semua workspace pribadi user (apa pun
-/// modulnya), hanya lapisan milik user sendiri (`merged_arrangement([], layers)`), tidak pernah dibuang, ikon `user`.
-/// Baris basis dibuang.
+/// `sidebar.py:resolve_private_sidebar(shell, user, context, base)`: all private workspaces of the user (whatever
+/// their module), only the user's own layers (`merged_arrangement([], layers)`), never dropped, icon `user`.
+/// The base rows are dropped.
 pub async fn resolve_private_sidebar(
     ctx: &mut Ctx,
     nav: &mut NavCtx,
@@ -1310,7 +1311,7 @@ pub async fn resolve_private_sidebar(
     })
 }
 
-/// Label dan ikon kepala sesudah lapisan: lapisan belakangan yang mengisinya menang.
+/// The header label and icon after the layers: a later layer that sets them wins.
 fn layer_label_icon(label: Json, header_icon: Json, layers: &[Arc<SidebarLayer>]) -> (Json, Json) {
     let (mut label, mut header_icon) = (label, header_icon);
     for layer in layers {
@@ -1324,7 +1325,7 @@ fn layer_label_icon(label: Json, header_icon: Json, layers: &[Arc<SidebarLayer>]
     (label, header_icon)
 }
 
-/// `boot.py:get_module_sidebars()`: `bootinfo.module_sidebars` untuk session user, dikunci identitas shell.
+/// `boot.py:get_module_sidebars()`: `bootinfo.module_sidebars` for the session user, keyed by shell identity.
 pub async fn get_module_sidebars(
     ctx: &mut Ctx,
     nav: &mut NavCtx,
@@ -1344,8 +1345,9 @@ pub async fn get_module_sidebars(
     Ok(payload)
 }
 
-/// `boot.py:build_entity_module_map(module_sidebars)` atas indeks pemasangan app (`frappe.get_installed_apps()`):
-/// entitas item ber-`is_default_module` -> shell pemenang (app terpasang paling akhir, lalu nama shell terkecil).
+/// `boot.py:build_entity_module_map(module_sidebars)` over the app install index (`frappe.get_installed_apps()`):
+/// entity of an item with `is_default_module` -> the winning shell (the last installed app, then the smallest shell
+/// name).
 pub fn entity_module(
     module_sidebars: &Map<String, Json>,
     installed_apps: &[String],
@@ -1379,7 +1381,7 @@ pub fn entity_module(
     claims
         .into_iter()
         .filter_map(|(entity, cs)| {
-            // `min(claims, key=lambda claim: (-claim[0], claim[1]))`: yang pertama di antara yang sama.
+            // `min(claims, key=lambda claim: (-claim[0], claim[1]))`: the first among equals.
             let mut best: Option<&(i64, String)> = None;
             for c in &cs {
                 if best.is_none_or(|b| (-c.0, &c.1) < (-b.0, &b.1)) {
@@ -1391,7 +1393,7 @@ pub fn entity_module(
         .collect()
 }
 
-/// `boot.py:build_entity_module_map(module_sidebars)` untuk app terpasang site.
+/// `boot.py:build_entity_module_map(module_sidebars)` for the apps installed on the site.
 pub async fn build_entity_module_map(
     ctx: &mut Ctx,
     module_sidebars: &Map<String, Json>,
@@ -1456,21 +1458,21 @@ mod tests {
     }
 
     #[test]
-    fn arrange_urutan_dan_potong() {
-        // Dengan workspace: urutan MODULE_CONTENT_ENTITIES.
+    fn arrange_order_and_cut() {
+        // With a workspace: MODULE_CONTENT_ENTITIES order.
         let c = arrange_contents(held(&["M"], &[], &["A"], &[], &[]));
         assert_eq!(
             order(&c),
             ["Workspace", "Dashboard", "DocType", "Report", "Page"]
         );
         assert_eq!(c.dropped, 0);
-        // Tanpa workspace: DocType di depan.
+        // Without a workspace: DocType first.
         let c = arrange_contents(held(&[], &[], &["A"], &[], &[]));
         assert_eq!(
             order(&c),
             ["DocType", "Workspace", "Dashboard", "Report", "Page"]
         );
-        // 16 DocType: 15 ditampilkan, satu terbuang; 15 tepat: tidak ada yang terbuang.
+        // 16 DocTypes: 15 are shown, one is dropped; exactly 15: none is dropped.
         let names16: Vec<String> = (0..16).map(|i| format!("D{i:02}")).collect();
         let n16: Vec<&str> = names16.iter().map(String::as_str).collect();
         let c = arrange_contents(held(&[], &[], &n16, &[], &[]));
@@ -1480,8 +1482,9 @@ mod tests {
     }
 
     #[test]
-    fn generate_items_kasus() {
-        // 0/1/2 Page, Report selalu ber-section, Dashboard tunggal tanpa section, label Home, ikon settings, overflow.
+    fn generate_items_cases() {
+        // 0/1/2 Pages, Reports always with a section, a single Dashboard without a section, the Home label, the
+        // settings icon, overflow.
         let names17: Vec<String> = (0..17).map(|i| format!("KT {i:02}")).collect();
         let mut dts: Vec<&str> = vec!["KT Settings"];
         dts.extend(names17.iter().map(String::as_str));
@@ -1495,14 +1498,14 @@ mod tests {
         let items = generate_items(&c, Some("Karat"));
         let l = labels(&items);
         assert_eq!(&l[..4], ["Home", "Lain", "Dash", "KT Settings"]);
-        // Ikon item workspace selalu "wallpaper" (ikon workspace hanya untuk header).
+        // The icon of a workspace item is always "wallpaper" (the workspace icon is only for the header).
         assert_eq!(items[0]["icon"], json!("wallpaper"));
         assert_eq!(items[3]["icon"], json!("settings"));
         assert!(
             items[2].get("child").is_none(),
-            "dashboard tunggal tanpa section"
+            "a single dashboard without a section"
         );
-        // 15 DocType lalu "3 more not shown" dengan filters json.dumps (pemisah ", ").
+        // 15 DocTypes, then "3 more not shown" with json.dumps filters (separator ", ").
         let more = &items[3 + 15];
         assert_eq!(more["label"], json!("3 more not shown"));
         assert_eq!(more["link_to"], json!("DocType"));
@@ -1538,7 +1541,7 @@ mod tests {
             (p1["icon"].clone(), p1["child"].clone(), p1["label"].clone()),
             (json!("panel-top"), json!(1), json!("Halaman 1"))
         );
-        // Satu Page tanpa section dan tanpa child; tanpa modul: Home tidak diberikan, filters None.
+        // One Page without a section and without child; without a module: no Home label, filters None.
         let c = arrange_contents(held(
             &[],
             &[],
@@ -1553,14 +1556,14 @@ mod tests {
         let last = items.last().unwrap();
         assert_eq!(last["link_type"], json!("Page"));
         assert!(last.get("child").is_none());
-        // Modul tanpa isi: tanpa item.
+        // A module without contents: no items.
         assert!(
             generate_items(&arrange_contents(held(&[], &[], &[], &[], &[])), Some("X")).is_empty()
         );
     }
 
     #[test]
-    fn basis_terhitung_ikon_header() {
+    fn computed_base_header_icon() {
         let c = arrange_contents(held(&["Karat", "Lain"], &[], &[], &[], &[]));
         let b = build_computed_base("Karat", &c, Some("karat_fixtures".into()));
         assert_eq!(b.header_icon, json!("ikon-Karat"));
@@ -1568,10 +1571,10 @@ mod tests {
             (b.name.clone(), b.title.clone(), b.app.clone(), b.computed),
             (None, json!("Karat"), json!("karat_fixtures"), false)
         );
-        // Tanpa workspace bernama modul: "hammer".
+        // No workspace with the module's name: "hammer".
         let b = build_computed_base("Tanpa", &c, None);
         assert_eq!((b.header_icon, b.app), (json!("hammer"), Json::Null));
-        // Ikon workspace kosong: tetap "hammer".
+        // Empty workspace icon: still "hammer".
         let mut c = c;
         c.held[0].1[0].icon = json!("");
         assert_eq!(
@@ -1588,7 +1591,7 @@ mod tests {
     }
 
     #[test]
-    fn section_berisi_sesuatu() {
+    fn section_has_something() {
         let rows = vec![
             item(json!({"type": "Section Break", "label": "A"})),
             item(json!({"type": "Link", "link_to": "x", "child": 1})),
@@ -1598,8 +1601,8 @@ mod tests {
             item(json!({"type": "Section Break", "label": "C"})),
             item(json!({"type": "Link", "link_to": "w", "child": 1})),
         ];
-        // A dan C Derived From Children (None), B Always Visible; x tampil, y tidak, z tampil tapi bukan child,
-        // w tampil.
+        // A and C are Derived From Children (None), B is Always Visible; x is visible, y is not, z is visible but not a
+        // child, w is visible.
         let verdicts = [
             None,
             Some(true),
@@ -1613,7 +1616,7 @@ mod tests {
         let mut h: Vec<usize> = h.into_iter().collect();
         h.sort_unstable();
         assert_eq!(h, [0, 5]);
-        // Section yang tidak ada anak tampil tidak dihitung.
+        // A section without a visible child does not count.
         let verdicts = [
             None,
             Some(false),
@@ -1627,7 +1630,7 @@ mod tests {
     }
 
     #[test]
-    fn entity_module_klaim() {
+    fn entity_module_claims() {
         let ms = item(json!({
             "A": {"app": "frappe", "items": [{"link_to": "X", "is_default_module": 1}, {"link_to": "Y", "is_default_module": 0}]},
             "C": {"app": "hrms", "items": [{"link_to": "X", "is_default_module": 1}, {"link_to": "Z", "is_default_module": 1}]},
@@ -1636,13 +1639,13 @@ mod tests {
             "E": {"app": null, "items": [{"link_to": "W", "is_default_module": 1}, {"link_to": null, "is_default_module": 1}]}
         }));
         let em = entity_module(&ms, &["frappe".into(), "erpnext".into(), "hrms".into()]);
-        // X: hrms (terpasang belakangan) menang; Z: sama app, nama shell terkecil; W: -1 dan -1, nama terkecil.
+        // X: hrms (installed later) wins; Z: same app, smallest shell name; W: -1 and -1, smallest name.
         assert_eq!(Json::Object(em), json!({"X": "C", "Z": "B", "W": "D"}));
         assert!(entity_module(&Map::new(), &[]).is_empty());
     }
 
     #[test]
-    fn boot_entry_urutan_key() {
+    fn boot_entry_key_order() {
         let r = ResolvedSidebar {
             name: "S".into(),
             module: "M".into(),

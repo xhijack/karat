@@ -1,0 +1,65 @@
+# Bodies above `limits::BODY_BYTES_UNSPOOLED` (64 KiB, DEV-82): Karat holds them in a temporary file before parsing, so
+# the content must arrive intact through all three body shapes. Upstream: `frappe/app.py:make_form_dict` (JSON and
+# urlencoded), `frappe/handler.py:upload_file` (multipart). Written data: one ToDo and one private File of the scenario
+# (content unique per run through `${run_id}`), deleted at the end.
+name: write/file/spooled_body
+as: Administrator
+milestone: M6
+vars:
+  # Each variable is four times the previous one: 0.5 KiB, 2 KiB, 8 KiB, then 32 KiB.
+  a: "isi & é ✓ % + = ; 'q' [x]{y} isi & é ✓ % + = ; 'q' [x]{y} isi & é ✓ % + = ; 'q' [x]{y} isi & é ✓ % + = ; 'q' [x]{y} isi & é ✓ % + = ; 'q' [x]{y} isi & é ✓ % + = ; 'q' [x]{y} isi & é ✓ % + = ; 'q' [x]{y} isi & é ✓ % + = ; 'q' [x]{y} isi & é ✓ % + = ; 'q' [x]{y} isi & é ✓ % + = ; 'q' [x]{y} isi & é ✓ % + = ; 'q' [x]{y} isi & é ✓ % + = ; 'q' [x]{y} isi & é ✓ % + = ; 'q' [x]{y} isi & é ✓ % + = ; 'q' [x]{y} isi & é ✓ % + = ; 'q' [x]{y} isi & é ✓ % + = ; 'q' [x]{y} "
+  b: "${a}${a}${a}${a}"
+  c: "${b}${b}${b}${b}"
+  d: "${c}${c}${c}${c}"
+steps:
+  - name: insert JSON 100 KiB
+    request:
+      method: POST
+      path: /api/resource/ToDo
+      json: { description: "e2e-${uniq} ${d}${d}${d}" }
+    expect_same: [status, body]
+    capture: { t: body.data.name }
+    db_check:
+      - { table: tabToDo, where: "name = '${t}'" }
+
+  - name: set_value urlencoded 100 KiB
+    request:
+      method: POST
+      path: /api/method/frappe.client.set_value
+      form: { doctype: ToDo, name: "${t}", fieldname: description, value: "ubah e2e-${uniq} ${d}${d}${d}" }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabToDo, where: "name = '${t}'" }
+
+  - name: upload multipart 100 KiB
+    request:
+      method: POST
+      path: /api/method/upload_file
+      multipart:
+        files:
+          - { field: file, filename: "e2e-${uniq}-besar.txt", content: "${run_id}\n${d}${d}${d}", content_type: text/plain }
+        fields: { is_private: 1 }
+    expect_same: [status, body]
+    capture:
+      f: body.message.name
+      disk: { path: body.message.file_url, regex: '^/private/files/(.+)$' }
+    fs_check:
+      - { path: "private/files/${disk}" }
+
+  - name: broken JSON 100 KiB
+    request:
+      method: POST
+      path: /api/method/ping
+      headers: { Content-Type: application/json }
+      body: "[\"${d}${d}${d}"
+    expect_same: [status, body]
+
+  - name: delete the File
+    request: { method: DELETE, path: "/api/resource/File/${f}" }
+    expect_same: [status, body]
+    fs_check:
+      - { path: "private/files/${disk}", absent: true }
+
+  - name: delete the ToDo
+    request: { method: DELETE, path: "/api/resource/ToDo/${t}" }
+    expect_same: [status, body]

@@ -1,16 +1,16 @@
-//! Resolusi site per request (FR-SITE-2). Port `frappe/app.py:init_request`:
-//! `site = request.headers.get("X-Frappe-Site-Name") or get_site_name(get_request_host(request))`, dengan
-//! `utils/__init__.py:get_site_name` = `hostname.split(":", 1)[0]`. `default_site` tidak dipakai jalur HTTP.
+//! Site resolution per request (FR-SITE-2). Port of `frappe/app.py:init_request`:
+//! `site = request.headers.get("X-Frappe-Site-Name") or get_site_name(get_request_host(request))`, with
+//! `utils/__init__.py:get_site_name` = `hostname.split(":", 1)[0]`. The HTTP path does not use `default_site`.
 
 use karat_core::RequestHead;
 
-/// Nama site dari request: `X-Frappe-Site-Name` bila tidak kosong, selain itu Host tanpa port. Tanpa Host
-/// (HTTP/1.0), Werkzeug memakai `SERVER_NAME`; di sini `server_name`.
+/// The site name from the request: `X-Frappe-Site-Name` if not empty, otherwise the Host without the port. Without a
+/// Host (HTTP/1.0), Werkzeug uses `SERVER_NAME`; here `server_name`.
 pub fn resolve_site_name(req: &RequestHead, authority: Option<&str>, server_name: &str) -> String {
     site_name_from_headers(&req.headers, authority, server_name)
 }
 
-/// [`resolve_site_name`] langsung dari header (dipakai lapisan nginx sebelum `RequestHead` dibuat).
+/// [`resolve_site_name`] directly from the headers (used by the nginx layer before the `RequestHead` is created).
 pub fn site_name_from_headers(
     headers: &axum::http::HeaderMap,
     authority: Option<&str>,
@@ -41,7 +41,7 @@ mod tests {
     }
 
     #[test]
-    fn header_site_menang_kecuali_kosong() {
+    fn site_header_wins_unless_empty() {
         let r = req(&[
             ("host", "unknown.localhost"),
             ("x-frappe-site-name", "karat.localhost"),
@@ -52,7 +52,7 @@ mod tests {
     }
 
     #[test]
-    fn host_tanpa_normalisasi() {
+    fn host_without_normalization() {
         let r = req(&[("host", "KARAT.localhost.")]);
         assert_eq!(resolve_site_name(&r, None, "0.0.0.0"), "KARAT.localhost.");
         let r = req(&[]);
@@ -64,13 +64,13 @@ mod tests {
     }
 
     #[test]
-    fn pola_nama_site() {
+    fn site_name_pattern() {
         assert!(is_valid_site_name("karat.localhost"));
         assert!(is_valid_site_name("a_b-c.9"));
         assert!(!is_valid_site_name("bad/site"));
         assert!(!is_valid_site_name("bad!host"));
         assert!(!is_valid_site_name(""));
-        // Lolos pola seperti di Python; `Sites::exists` yang menolaknya (404).
+        // Passes the pattern as in Python; `Sites::exists` is what rejects it (404).
         assert!(is_valid_site_name(".."));
     }
 }

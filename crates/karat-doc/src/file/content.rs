@@ -1,6 +1,6 @@
-//! Isi berkas `File`: `content`/`_content` (`bytes | str`), `get_content_hash`, `decode_file_content`/`safe_b64decode`
-//! (`core/doctype/file/utils.py`, `utils/__init__.py`), dekode teks `FILE_ENCODING_OPTIONS` dan deteksi biner
-//! `filetype.guess` 1.2.0 (`File.get_content` 804-840).
+//! Contents of a `File`: `content`/`_content` (`bytes | str`), `get_content_hash`,
+//! `decode_file_content`/`safe_b64decode` (`core/doctype/file/utils.py`, `utils/__init__.py`), text decoding with
+//! `FILE_ENCODING_OPTIONS` and binary detection with `filetype.guess` 1.2.0 (`File.get_content` 804-840).
 
 use karat_core::{ExcType, FrappeError, FrappeResult};
 use md5::{Digest, Md5};
@@ -13,7 +13,7 @@ pub enum FileContent {
 }
 
 impl FileContent {
-    /// `content.encode()` untuk `str` (UTF-8), apa adanya untuk `bytes`.
+    /// `content.encode()` for `str` (UTF-8), as is for `bytes`.
     pub fn to_bytes(&self) -> Vec<u8> {
         match self {
             FileContent::Bytes(b) => b.clone(),
@@ -21,7 +21,15 @@ impl FileContent {
         }
     }
 
-    /// `len(content)`: jumlah karakter untuk `str`, jumlah byte untuk `bytes` (`File.check_max_file_size`).
+    /// The bytes of `content.encode()` without a copy.
+    pub fn as_bytes(&self) -> &[u8] {
+        match self {
+            FileContent::Bytes(b) => b,
+            FileContent::Text(s) => s.as_bytes(),
+        }
+    }
+
+    /// `len(content)`: number of characters for `str`, number of bytes for `bytes` (`File.check_max_file_size`).
     pub fn py_len(&self) -> usize {
         match self {
             FileContent::Bytes(b) => b.len(),
@@ -38,9 +46,15 @@ impl FileContent {
     }
 }
 
-/// `utils.py:get_content_hash`: `hashlib.md5(content).hexdigest()` (`str` di-encode UTF-8).
+impl AsRef<[u8]> for FileContent {
+    fn as_ref(&self) -> &[u8] {
+        self.as_bytes()
+    }
+}
+
+/// `utils.py:get_content_hash`: `hashlib.md5(content).hexdigest()` (`str` is encoded as UTF-8).
 pub fn content_hash(content: &FileContent) -> String {
-    md5_hex(&content.to_bytes())
+    md5_hex(content.as_bytes())
 }
 
 /// `hashlib.md5(b).hexdigest()`.
@@ -49,26 +63,26 @@ pub fn md5_hex(b: &[u8]) -> String {
     digest.iter().map(|x| format!("{x:02x}")).collect()
 }
 
-/// `utils.py:decode_file_content`: `str` di-encode UTF-8, bagian setelah koma pertama (`split(b",")[1]`), lalu
-/// `safe_b64decode`.
+/// `utils.py:decode_file_content`: `str` is encoded as UTF-8, the part after the first comma (`split(b",")[1]`),
+/// then `safe_b64decode`.
 pub fn decode_file_content(content: &FileContent) -> FrappeResult<Vec<u8>> {
-    let raw = content.to_bytes();
+    let raw = content.as_bytes();
     let part = match raw.iter().position(|&b| b == b',') {
         Some(i) => {
             let rest = &raw[i + 1..];
-            // `split(b",")[1]`: hanya sampai koma berikutnya.
+            // `split(b",")[1]`: only up to the next comma.
             match rest.iter().position(|&b| b == b',') {
                 Some(j) => &rest[..j],
                 None => rest,
             }
         }
-        None => &raw[..],
+        None => raw,
     };
     safe_b64decode(part)
 }
 
-/// `utils/__init__.py:safe_b64decode`: `base64.b64decode(binary + b"===")` = `binascii.a2b_base64` mode tidak
-/// ketat (CPython 3.14): karakter di luar alfabet dibuang, padding lengkap mengakhiri dekode.
+/// `utils/__init__.py:safe_b64decode`: `base64.b64decode(binary + b"===")` = `binascii.a2b_base64` in non-strict
+/// mode (CPython 3.14): characters outside the alphabet are dropped, complete padding ends the decoding.
 pub fn safe_b64decode(input: &[u8]) -> FrappeResult<Vec<u8>> {
     let mut data = input.to_vec();
     data.extend_from_slice(b"===");
@@ -142,8 +156,8 @@ fn b64_value(ch: u8) -> Option<u8> {
 /// `OLE_FILE_SIGNATURE` (`file.py` 47).
 const OLE_FILE_SIGNATURE: &[u8] = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1";
 
-/// Isi berkas dari disk (`File.get_content` 822-838): bila `filetype.guess` tidak mengenali dan bukan OLE2, coba
-/// `utf-8-sig`, `utf-8`, `windows-1250`, `windows-1252`; gagal semua = `bytes`.
+/// File contents from disk (`File.get_content` 822-838): when `filetype.guess` does not recognise them and they are
+/// not OLE2, try `utf-8-sig`, `utf-8`, `windows-1250`, `windows-1252`; all fail = `bytes`.
 pub fn from_disk(bytes: Vec<u8>) -> FileContent {
     if filetype_known(&bytes) || bytes.starts_with(OLE_FILE_SIGNATURE) {
         return FileContent::Bytes(bytes);
@@ -154,7 +168,7 @@ pub fn from_disk(bytes: Vec<u8>) -> FileContent {
     }
 }
 
-/// `bytes.decode(enc)` untuk `FILE_ENCODING_OPTIONS` berurutan.
+/// `bytes.decode(enc)` for `FILE_ENCODING_OPTIONS` in order.
 pub fn decode_text(bytes: &[u8]) -> Option<String> {
     let body = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes);
     if let Ok(s) = std::str::from_utf8(body) {
@@ -179,7 +193,7 @@ fn decode_cp(bytes: &[u8], high: &[u16; 128]) -> Option<String> {
     Some(s)
 }
 
-/// `bytes([b]).decode("cp1250")` untuk 0x80-0xFF (0 = tidak terdefinisi, `UnicodeDecodeError`).
+/// `bytes([b]).decode("cp1250")` for 0x80-0xFF (0 = undefined, `UnicodeDecodeError`).
 const CP1250: [u16; 128] = [
     0x20AC, 0, 0x201A, 0, 0x201E, 0x2026, 0x2020, 0x2021, 0, 0x2030, 0x0160, 0x2039, 0x015A,
     0x0164, 0x017D, 0x0179, 0, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2013, 0x2014, 0, 0x2122,
@@ -194,7 +208,7 @@ const CP1250: [u16; 128] = [
     0x00FA, 0x0171, 0x00FC, 0x00FD, 0x0163, 0x02D9,
 ];
 
-/// `bytes([b]).decode("cp1252")` untuk 0x80-0xFF.
+/// `bytes([b]).decode("cp1252")` for 0x80-0xFF.
 const CP1252: [u16; 128] = {
     let mut t = [0u16; 128];
     let low: [u16; 32] = [
@@ -210,8 +224,8 @@ const CP1252: [u16; 128] = {
     t
 };
 
-/// `filetype.guess(buf) is not None` (filetype 1.2.0, `match(obj, TYPES)` atas 8192 byte pertama): urutan matcher
-/// tidak berpengaruh karena hanya keberadaan kecocokan yang dipakai.
+/// `filetype.guess(buf) is not None` (filetype 1.2.0, `match(obj, TYPES)` over the first 8192 bytes): the matcher
+/// order has no effect because only the existence of a match is used.
 pub fn filetype_known(buf: &[u8]) -> bool {
     if buf.is_empty() {
         return false;
@@ -304,7 +318,7 @@ fn zstd(b: &[u8]) -> bool {
     false
 }
 
-/// `search_signature(buf, start, 6000)`: posisi `PK\x03\x04` pertama di `buf[start:start+6000]`.
+/// `search_signature(buf, start, 6000)`: position of the first `PK\x03\x04` in `buf[start:start+6000]`.
 fn zip_sig(b: &[u8], start: usize) -> Option<usize> {
     let end = (start + 6000).min(b.len());
     b.get(start..end)?
@@ -313,9 +327,9 @@ fn zip_sig(b: &[u8], start: usize) -> Option<usize> {
         .map(|p| p + start)
 }
 
-/// `OfficeOpenXml` (docx/xlsx/pptx) digabung: salah satunya cocok bila nama berkas pertama, atau salah satu dari
-/// empat header lokal berikutnya setelah `[Content_Types].xml`/`_rels/.rels`/`docProps`, berawalan `word/`, `ppt/`,
-/// atau `xl/`.
+/// `OfficeOpenXml` (docx/xlsx/pptx) combined: one of them matches when the name of the first file, or of one of
+/// the next four local headers after `[Content_Types].xml`/`_rels/.rels`/`docProps`, starts with `word/`, `ppt/`,
+/// or `xl/`.
 fn ooxml(b: &[u8]) -> bool {
     if zip_sig(b, 0) != Some(0) {
         return false;
@@ -347,7 +361,7 @@ fn ooxml(b: &[u8]) -> bool {
     false
 }
 
-/// `OpenDocument` (odt/ods/odp): berkas pertama `mimetype` berisi MIME jenisnya.
+/// `OpenDocument` (odt/ods/odp): the first file `mimetype` holds the MIME type of the kind.
 fn odf(b: &[u8]) -> bool {
     zip_sig(b, 0) == Some(0)
         && seq(b, 30, b"mimetype")
@@ -515,7 +529,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn b64_tidak_ketat_seperti_binascii() {
+    fn lenient_b64_like_binascii() {
         assert_eq!(safe_b64decode(b"aGVsbG8").unwrap(), b"hello");
         assert_eq!(safe_b64decode(b"aGVs bG8=\n").unwrap(), b"hello");
         assert_eq!(safe_b64decode(b"").unwrap(), b"");
@@ -526,12 +540,12 @@ mod tests {
             e.to_string()
                 .contains("number of data characters (5) cannot be 1 more")
         );
-        // Data setelah padding lengkap diabaikan.
+        // Data after complete padding is ignored.
         assert_eq!(safe_b64decode(b"aGk=aGk=").unwrap(), b"hi");
     }
 
     #[test]
-    fn data_url_dan_md5() {
+    fn data_url_and_md5() {
         let c = FileContent::Text("data:text/plain;base64,aGVsbG8=".into());
         assert_eq!(decode_file_content(&c).unwrap(), b"hello");
         assert_eq!(
@@ -542,7 +556,7 @@ mod tests {
     }
 
     #[test]
-    fn teks_dan_biner_dari_disk() {
+    fn text_and_binary_from_disk() {
         assert_eq!(
             from_disk(b"\xef\xbb\xbfhai".to_vec()),
             FileContent::Text("hai".into())
@@ -551,7 +565,7 @@ mod tests {
             from_disk(b"caf\xe9".to_vec()),
             FileContent::Text("caf\u{e9}".into())
         );
-        // 0x81 tidak terdefinisi di cp1250 maupun cp1252.
+        // 0x81 is undefined in both cp1250 and cp1252.
         assert_eq!(
             from_disk(b"x\x81".to_vec()),
             FileContent::Bytes(b"x\x81".to_vec())

@@ -1,13 +1,15 @@
-# Mention di komentar (FR-DESK-7, M5 S19, M5-D13; frappe/core/doctype/comment/comment.py Comment.after_insert dan
-# Comment.on_update -> frappe/desk/notifications.py notify_mentions 460-504 (hanya mention baru dibanding
-# previous_content; penerima User enabled, System User, allowed_in_mentions) dan extract_mentions 507-530 (BeautifulSoup
-# class `mention`, `data-is-group` -> anggota User Group, `mention["data-id"]` KeyError tanpa atribut); job
-# make_notification_logs (Notification Settings `enabled` 0 dilewati); U5 K8 tiru: penerima tanpa read tetap
-# diberi tahu; timeline.md 7.2). Bentuk span mengikuti Quill mention Desk (text_editor.js). KT Simple e2e- milik
-# Administrator: mention user_limited (dan Administrator sendiri), update_comment menambah user_perm (hanya mention baru),
-# mention grup kt5-group, mention user_disabled/user_nonotif/user_website/user tidak ada (tanpa Notification Log),
-# span tanpa data-id (500 KeyError, Comment ikut rollback), user_limited me-mention user_perm (tanpa read dokumen).
-# Notification Log ditulis job (settle). Dokumen dihapus di akhir (Notification Log ikut terhapus).
+# Mentions in comments (FR-DESK-7, M5 S19, M5-D13; frappe/core/doctype/comment/comment.py Comment.after_insert and
+# Comment.on_update -> frappe/desk/notifications.py notify_mentions 460-504 (only mentions that are new compared with
+# previous_content; recipients User enabled, System User, allowed_in_mentions) and extract_mentions 507-530
+# (BeautifulSoup class `mention`, `data-is-group` -> members of the User Group, `mention["data-id"]` KeyError without
+# the attribute); job make_notification_logs (Notification Settings `enabled` 0 is skipped); U5 K8 replicate: a
+# recipient without read is still notified; timeline.md 7.2). The span shape follows the Desk Quill mention
+# (text_editor.js). A KT Simple e2e- owned by Administrator: mention of user_limited (and Administrator itself),
+# update_comment adds user_perm (only the new mention), mention of the group kt5-group, mention of
+# user_disabled/user_nonotif/user_website/a missing user (without a Notification Log), span without data-id (500
+# KeyError, the Comment is rolled back too), user_limited mentions user_perm (without read on the document).
+# Notification Log is written by the job (settle). The document is deleted at the end (Notification Logs are deleted
+# too).
 name: write/timeline/comment_mention
 as: Administrator
 milestone: M5
@@ -16,7 +18,7 @@ headers:
 vars:
   title: "e2e-${uniq}-mention"
 steps:
-  - name: dokumen KT Simple
+  - name: KT Simple document
     request:
       method: POST
       path: /api/resource/KT Simple
@@ -24,7 +26,7 @@ steps:
     expect_same: [status]
     capture: { n: body.data.name }
 
-  - name: mention user_limited dan Administrator
+  - name: mention user_limited and Administrator
     request:
       method: POST
       path: /api/method/frappe.desk.form.utils.add_comment
@@ -39,7 +41,7 @@ steps:
     db_check:
       - { table: tabNotification Log, where: "document_name = '${n}'", columns: [type, document_type, source_doctype, for_user, from_user, read, subject, email_content], settle: 5000 }
 
-  - name: update_comment menambah mention user_perm (hanya mention baru diberi tahu)
+  - name: update_comment adds a mention of user_perm (only the new mention is notified)
     request:
       method: POST
       path: /api/method/frappe.desk.form.utils.update_comment
@@ -50,7 +52,7 @@ steps:
     db_check:
       - { table: tabNotification Log, where: "document_name = '${n}'", columns: [type, for_user, from_user, subject], settle: 5000 }
 
-  - name: update_comment dengan mention yang sama tidak memberi tahu lagi
+  - name: update_comment with the same mentions does not notify again
     request:
       method: POST
       path: /api/method/frappe.desk.form.utils.update_comment
@@ -61,7 +63,7 @@ steps:
     db_check:
       - { table: tabNotification Log, where: "document_name = '${n}'", columns: [type, for_user], settle: 5000 }
 
-  - name: mention grup kt5-group
+  - name: mention the group kt5-group
     request:
       method: POST
       path: /api/method/frappe.desk.form.utils.add_comment
@@ -75,7 +77,7 @@ steps:
     db_check:
       - { table: tabNotification Log, where: "document_name = '${n}' and for_user <> 'user_perm@example.com'", columns: [type, for_user, from_user, email_content], settle: 5000 }
 
-  - name: mention user nonaktif, notifikasi mati, Website User, dan user tidak ada
+  - name: mention a disabled user, a user with notifications off, a Website User, and a user that does not exist
     request:
       method: POST
       path: /api/method/frappe.desk.form.utils.add_comment
@@ -89,7 +91,7 @@ steps:
     db_check:
       - { table: tabNotification Log, where: "document_name = '${n}'", columns: [type, for_user], settle: 5000 }
 
-  - name: span mention tanpa data-id (KeyError, Comment ikut rollback)
+  - name: mention span without data-id (KeyError, the Comment is rolled back too)
     request:
       method: POST
       path: /api/method/frappe.desk.form.utils.add_comment
@@ -103,7 +105,7 @@ steps:
     db_check:
       - { table: tabComment, where: "reference_name = '${n}' and content like '%e2e-${uniq}-rusak%'", columns: [name] }
 
-  - name: user_limited me-mention user_perm yang tidak bisa membaca dokumen (tetap diberi tahu, U5 K8)
+  - name: user_limited mentions user_perm, who cannot read the document (still notified, U5 K8)
     request:
       method: POST
       path: /api/method/frappe.desk.form.utils.add_comment
@@ -118,7 +120,7 @@ steps:
     db_check:
       - { table: tabNotification Log, where: "document_name = '${n}' and from_user = 'user_limited@example.com'", columns: [type, for_user, from_user, subject, email_content], settle: 5000 }
 
-  - name: hapus dokumen (Notification Log ikut terhapus)
+  - name: delete the document (the Notification Logs are deleted too)
     request:
       method: DELETE
       path: "/api/resource/KT Simple/${n}"

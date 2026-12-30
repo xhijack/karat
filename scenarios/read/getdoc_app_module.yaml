@@ -1,0 +1,30 @@
+# getdoc of the DocTypes written by the app installer (M6 S7a, FR-DESK-3; `installer.py:add_module_defs`,
+# `update_versions`): their narrow controller registration (`Internal`) must not change reads. Both classes have no
+# `onload`.
+name: read/getdoc_app_module
+as: Administrator
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: Module Def built into the app
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      query: { doctype: Module Def, name: Core, _: "1" }
+    expect_same: [status, headers.content-type, body, raw]
+
+  - name: Module Def custom
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      query: { doctype: Module Def, name: Private, _: "1" }
+    expect_same: [status, headers.content-type, body, raw]
+
+  - name: Installed Applications (Single with child)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      query: { doctype: Installed Applications, name: Installed Applications, _: "1" }
+    expect_same: [status, headers.content-type, body, raw]

@@ -1,0 +1,6 @@
+core/doctype/package/licenses/GNU Affero General Public License.md
+core/doctype/package/licenses/GNU General Public License.md
+core/doctype/sms_log/sms_log.py
+desk/doctype/todo/todo_calendar.js
+gettext/extractors/javascript.py
+utils/inplacevar.py

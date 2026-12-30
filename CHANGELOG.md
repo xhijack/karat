@@ -12,6 +12,156 @@
 - Oracle hidup (`make oracle-up`, idempoten), `fixtures/snapshot.sql.gz`, `docs/desk-contract.md`
   dari HAR (208 request, 18 endpoint backend, socket.io). Slice Desk M1 lulus terhadap oracle.
 
+### M7 (pengerasan; dimulai 29 Desember 2026)
+
+Keputusan: [docs/m7/decisions.md](docs/m7/decisions.md).
+
+- **NFR-8**: satu proses dengan banyak site tidak lagi menjawab 500 bila MariaDB mencapai batas koneksinya. Koneksi diam
+  ditutup sesudah 10 detik, dan koneksi yang ditolak dicoba lagi (K-M7-2, DEV-123).
+- **FR-DESK**: isian yang sedang diketik di rupa Grafit bercincin lembut di keempat sisinya (K-M7-3).
+- **FR-DESK**: halaman Flow Tool dan Flow Agent terbuka tanpa galat (`unavailable_tools`, K-M7-4).
+- **FR-DESK**: bentuk baru untuk kedua rupa: tab dokumen seperti map arsip, sudut lebih bulat, isian lebih lega (K-M7-6).
+- **FR-DESK**: tombol dan saringan daftar 32 px, isian dan tombol dialog 36 px, dari 28 dan 32 px (K-M7-7).
+- **FR-CLI-15**: berkas Desk dibangun dari source Frappe dengan Node saja, tanpa bench (`scripts/build-desk-bundle.sh`, K-M7-8).
+- **FR-JOB-3**: daftar dan form RQ Job dan RQ Worker, hapus dan hentikan pekerjaan, dan Remove Failed Jobs (K-M7-5, DEV-124).
+
+### M6 (mandiri tanpa oracle; selesai 29 Desember 2026, ditutup atas permintaan user, K-M6-148)
+
+Karat kini membuat site, memasang app Rust, memigrasikan, dan melayani Desk tanpa Python dan Node di server. Di akhir
+M6, DocType bawaan yang dibutuhkan untuk memakai Desk sehari-hari ikut di-port. Run penutupan untuk kode akhir `9e827387`, lulus berturut-turut:
+`20261229T032702Z` (3.192 dtk), `20261229T042026Z` (3.099 dtk), dan `20261229T051214Z` (3.082 dtk). Bench resmi:
+`s22-20261228T125613Z`, NFR-2 lulus (T6 1,52x). NFR-8 dengan 100 site: 3.096 rps bergiliran, 0 jawaban salah, 410 koneksi DB, dengan
+`max_connections` 1.000; dengan 400 satu site yang ramai dijawab 500 (K-M6-149).
+
+Laporan: [docs/m6/laporan.md](docs/m6/laporan.md). Bukti per FR:
+[docs/m6/acceptance-map.md](docs/m6/acceptance-map.md) bagian 3. M6 dan awal M7 diterbitkan sebagai satu commit; hash commit
+lain yang disebut di dokumen berasal dari riwayat kerja. Yang pindah ke M7, termasuk FR-SDK-4 dan FR-CLI-14, tercatat di E-29
+([docs/spec-errata.md](docs/spec-errata.md)).
+
+App dan project:
+
+- **FR-SDK-1, FR-SDK-3**: satu crate Rust mendaftarkan modul, DocType, controller, hook, job, report, dan patch lewat
+  `karat::app!`, dan method lewat `#[karat::whitelist]`. Contohnya `examples/karat_demo`. Hook yang belum dijalankan Karat
+  membuat app ditolak saat start.
+- **FR-SDK-2**: berkas DocType JSON dari Frappe dipakai tanpa diubah. Controller Python-nya tidak ikut dan harus ditulis
+  dalam Rust.
+- **FR-CLI-6, FR-CLI-7**: `karat new` membuat project dan `karat new-app` menambahkan app ke dalamnya. App baru aktif
+  sesudah binary project dibangun ulang dan app dipasang dengan `karat install-app` (DEV-90).
+- **FR-CLI-8**: `install-app`, `uninstall-app`, `list-apps`, dan `remove-from-installed-apps` bekerja per site.
+  `uninstall-app` membuat backup baru lebih dulu, kecuali dengan `--no-backup`. Site yang memasang app di luar binary tidak
+  dilayani (DEV-72, DEV-73, DEV-88, DEV-93).
+
+Site dan rilis:
+
+- **FR-CLI-2**: `karat new-site` membuat site yang skemanya sama dengan `bench new-site`, lalu setup wizard di Desk
+  menyelesaikannya. Site berisi frappe saja lolos `bench migrate` tanpa perubahan skema. Memasang `frappe` di atas database
+  yang sudah berisi data belum bisa (S-CLI-07).
+- **FR-CLI-3, FR-SDK-5**: `karat migrate` menyinkronkan DocType dan menjalankan patch. Patch app adalah fungsi Rust yang
+  dicatat di Patch Log. Patch Python yang belum tercatat menghentikan perintah sebelum ada data yang diubah (S-CLI-02,
+  DEV-75).
+- **FR-CLI-11, FR-CLI-12**: `karat migrate --all-sites` menutup, mem-backup, memigrasikan, dan membuka lagi setiap site. Site
+  yang gagal tidak menghentikan site berikutnya. Sampai dimigrasikan, site yang versinya tertinggal dari binary dilayani
+  baca-saja (DEV-74).
+- **FR-CLI-4, FR-CLI-13**: `karat doctor` melaporkan isi site yang tidak didukung dengan kode `DR-*`. Kode keluarnya 3 bila
+  ada temuan kelas `UNSUPPORTED`, `PERMANENT`, atau `M7`, dan 1 bila site atau salah satu cek tidak bisa dibaca.
+  `karat execute` menjalankan fungsi yang terdaftar di binary, tanpa ekspresi Python (DEV-63). `karat db-console` membuka
+  klien MariaDB.
+- **FR-CLI-15**: bundle Desk disematkan ke binary lewat fitur `desk-bundle` dan `KARAT_DESK_BUNDLE` (DEV-64). Project hasil
+  `karat new` menyalakan fitur itu dari bawaan. Rilis pertama Karat akan dibagikan tanpa bundle; README project
+  menjelaskan cara membuatnya dari bench sendiri (K-M6-114).
+
+Desk dan email:
+
+- **FR-DESK-10**: System Manager membuat dan mengubah DocType dari Desk, termasuk tabel dan kolomnya di database (DEV-78,
+  DEV-79). DocType dengan halaman web (`has_web_view`) dan penulisan berkas app lewat `developer_mode` ditolak (S-DOC-23).
+- **FR-DESK-11**: Workflow berjalan dengan state, transisi, dan aksi dari form maupun massal dari list (DEV-68, DEV-95,
+  DEV-101). `condition` transisi dan email workflow belum di-port (S-DOC-24). Transition Tasks berupa webhook, hook app, atau
+  tugas asinkron juga belum (S-DOC-27).
+- **FR-DESK-12**: SQL Query Report dan Script Report yang ditulis dalam Rust berjalan di Desk, dengan ekspor CSV (DEV-67,
+  DEV-81). Dari report bawaan frappe, yang di-port adalah ToDo dan Permitted Documents For User. Custom Report dan Prepared
+  Report belum (S-DESK-12, S-DESK-14). List (Report view) dan Query Report bisa diekspor ke
+  Excel (DEV-103).
+- **FR-DESK-13**: dokumen dicetak sebagai HTML lewat `/printview` dengan Print Format, Letter Head, Print Settings, dan Print
+  Style (DEV-66, DEV-99). Template buatan user hanya dilayani untuk bentuk yang terbukti sama dengan Jinja2; bentuk
+  lain dijawab 501 (S-DESK-10). PDF, raw printing, dan Print Format Builder ada di M7 (S-DESK-11).
+- **FR-JOB-4**: Email Queue mengirim lewat SMTP dari Email Account (DEV-69, DEV-70, DEV-71, DEV-94, DEV-96). Yang
+  dikirim adalah email lupa sandi, selamat datang, tautan login, pendaftaran, Security Alert, Notification Log, dan backup.
+  Email lupa sandi dan selamat datang bisa memakai Email Template dari System Settings, dan tautan berhenti berlangganan
+  berfungsi. Email masuk dan akun OAuth ada di M7 (S-DOC-25), begitu juga template dengan sintaks Jinja yang belum didukung
+  (S-DOC-26, S-DOC-28). Penulis email Desk juga berfungsi (DEV-117).
+- **Bahasa**: bahasa selain Inggris bisa dipilih, tetapi teksnya tetap Inggris kecuali Translation buatan site
+  (S-DESK-07, K-M6-116).
+
+Gelombang 5 (K-M6-115), DocType bawaan yang "di-port saat dibutuhkan" (`SPEC.md:406`). Method yang di-port keluar dari
+"Rincian E-29" di `docs/spec-errata.md`.
+
+- S31: aksi massal Workflow tidak diulang sesudah worker mati (DEV-47); satu site yang rusak tidak menghentikan `dev`, `worker`, dan
+  `schedule` untuk site lain; dialog 501 berbahasa Inggris; peringatan `host_name` untuk tautan email; `karat doctor` melaporkan field HTML
+  ber-Jinja (DR-PR-04).
+- S32: Event, tampilan kalender dan gantt, Calendar View, Note, Reminder (`send_reminders`), dan DocType custom "Is Tree" (nested set dan
+  tampilan pohon). Sinkron Google Calendar dijawab 501.
+- S33: papan Kanban, layout list tersimpan, List Settings, menu Links, hapus beserta perujuknya (di atas 50 dokumen lewat job), kartu
+  pratinjau, galeri lampiran, pencarian isi dokumen, dan pulihkan dari Deleted Document.
+- S34: Number Card, Dashboard Chart, Dashboard, Custom HTML Block, Module Onboarding, dan Form Tour bisa dibuat dan diubah dari Desk; app
+  yang membawa kartu, chart, atau dashboard bisa dipasang. Izinnya di DEV-106 dan DEV-107; tawaran papan Insights
+  tidak dikirim (DEV-105).
+- S35: editor Workspace: buat, ubah, susun ulang, ganti nama, dan hapus halaman, setelan akses, dan susunan pribadi (Custom Workspace).
+  Ganti nama lewat Karat baru untuk Workspace.
+- S36: Address, Address Template, vCard dan undangan User dari Contact, Document Naming Settings, Role Profile, Module Profile, Custom Role,
+  Role Permission for Page and Report, Client Script, Translation, Language, Country, Currency, Log Settings, Domain Settings, Notification
+  Type, Email Group, dan DocType setelan kecil lain. Seri ganda: DEV-112. User Type masih 501.
+- S37: ekspor Excel untuk list (Report view) dan Query Report: penulis XLSX port sebagian xlsxwriter, isi HTML lewat port markdownify
+  (FR-DESK-4, FR-DESK-12). Beda kecil: DEV-103. Ekspor latar belakang tetap 501.
+- S38: penulis email Desk: New Email, Reply, Reply All, Forward, Undo, Relink, Mark as Spam, dan Move To Trash, dengan saran penerima, Email
+  Template, tanda tangan, dan lampiran (DEV-117). Cetakan PDF sebagai lampiran masih 501.
+
+Perbaikan dari uji manual user:
+
+- Workspace Flow terbuka untuk System Manager dan user lain: hook izin `frappe/flow/permissions.py` di-port, jadi tiap user hanya melihat
+  Flow Session, Flow Run, dan Flow Agent Memory miliknya sendiri (K-M6-124).
+- Logo, ikon tab, dan nama app bawaan site baru adalah Karat (DEV-118, K-M6-125). README menjelaskan cara memasang Karat.
+- System Settings, Notification Settings, dan tab Global Search di dialog setelan DocType terbuka tanpa galat: enam method yang dipanggil
+  Desk sendiri saat layar itu dibuka di-port, termasuk daftar zona waktu dan pengaturan field Global Search (K-M6-126).
+- System Health Report terbuka: job latar, worker, scheduler, email, galat, ukuran database dan berkas, cache, dan user (DEV-119, K-M6-128).
+- Desk, login, dan halaman akun memakai tema Karat dengan font Karat Sans, terang dan gelap. Ada dua rupa: Graphite (bawaan) dan
+  White Paper. Tiap user memilih di Switch Theme; bawaan site diatur dengan `karat --site <site> set-config karat_theme paper`,
+  dan `0` mengembalikan tampilan Frappe (DEV-120, DEV-122, K-M6-129, K-M6-131, K-M6-132,
+  [docs/design-system.md](docs/design-system.md)).
+- Menu Studio tidak tampil lagi, karena editornya tidak ada di Karat (DEV-121, K-M6-130).
+- Pesan, log, dan bantuan CLI Karat berbahasa Inggris, begitu juga nama dan komentar di kodenya (K-M6-135).
+- Sambungan realtime Desk tidak lagi sesekali putus lalu tersambung ulang saat halaman dibuka di server yang sibuk
+  (K-M6-141).
+
+Lainnya:
+
+- **Controller inti (`SPEC.md:412`)**: DocType, Module Def, Workflow dan turunannya, Report, Print Format, Email Queue, Email
+  Account, dan Patch Log di-port. DocType bawaan lain di-port saat dibutuhkan (E-24).
+- **Q1**: Server Script tidak dijalankan, permanen ([ADR 0010](docs/adr/0010-server-script.md), K-M6-109).
+- **NFR-8**: `scripts/nfr8.sh` mengukur satu proses yang melayani banyak site. Dengan 10 site tidak ada jawaban yang salah
+  atau tertukar (`20261226T070642Z`). Dengan 100 site juga tidak, asalkan `max_connections` MariaDB cukup (K-M6-149). Gerbangnya ada
+  di M7.
+
+Registri stub: 72 baris (D-4 62, D-4+diam 6, diam 4), dari 66 di M5. Dihapus 13: S-AUTH-13, S-AUTH-15,
+S-BOOT-14, S-BOOT-16, S-BOOT-27, S-DESK-04, S-HTTP-05, S-JOB-03, S-META-05, S-META-08, S-META-10, S-MISC-01, S-PERM-02. Baru
+19: S-CLI-02..07, S-DESK-10..14, S-DOC-23..28, S-MISC-06, S-MISC-07. Deviasi baru: DEV-59..75, DEV-77..88, DEV-90..122; DEV-21
+dihapus. `docs/deviations.md` berisi 117 baris saat M6 ditutup.
+
+Errata baru: E-24..E-27 dan E-29; E-28 tidak dipakai. Kelimanya diterima user 29 Desember 2026
+(K-M6-148). ADR baru: 0010 dan
+[0011](docs/adr/0011-titik-henti-m6-di-g2.md) (titik henti di G2; user memilih melanjutkan, K-M6-62). ADR 0005 (versi
+`ammonia`) dan ADR 0009 (oracle sandbox) mendapat adendum.
+
+Infrastruktur dan alat uji M6:
+
+- Crate baru: `karat` (`crates/karat-sdk/karat`, dipakai penulis app), `karat-upstream` (data Frappe yang dipatok,
+  ber-manifest sha256), dan `karat-email`. Dependency baru: `lettre`, `nix`, `html5ever`, `syn`, `quote`, dan
+  `proc-macro2`, serta `tokio-rustls` hanya untuk uji (`docs/deps.md`).
+- Acceptance: `scripts/m6-acceptance{1,3,5,6}.sh`, `scripts/appcycle.sh`, dan `scripts/demo-parity.sh`. App ujinya
+  `examples/karat_demo` dengan kembaran Python di `oracle/oe-apps/karat_demo`, dan `examples/karat_release_probe`.
+- CI: gerbang `KARAT_MILESTONE=M6` dengan anggaran 3.300 detik, skenario yang dijalankan di oracle sandbox, `ci.sh nightly`
+  dengan `scripts/migrate-parity.sh`, dan `scripts/check-m6-docs.sh`.
+- E2E: delapan spec fitur bertanda `@M6` dan satu spec sapuan (`e2e/tests/desk-sweep-m6.spec.ts`).
+
 ### M5 (kustomisasi dan kolaborasi; selesai 20 Des 2026, menunggu keputusan user U8 b-d, E-22, Q1)
 
 Gelombang 1–4 (S1–S25, plus lajur perbaikan review G1-fix sampai G3-fix-*) dan gerbang G1–G3 selesai; Gerbang 4
@@ -345,7 +495,7 @@ Temuan review M2 yang diverifikasi (batch 1), satu butir per temuan atau kelompo
   yang sudah logout tetap hidup dari salinan Redis, cek CSRF mati untuk sesi itu). Kini setiap perintah mencoba
   Redis, dan koneksi yang putus disambung ulang lalu perintahnya dikirim sekali lagi (redis-py
   `ConnectionPool.get_connection`). Batas waktu sambung 1 detik/balasan 3 detik dicatat sebagai DEV-24. Uji
-  integrasi `cache_redis.rs:koneksi_putus_redis_sehat_perintah_tetap_sampai` (proxy TCP yang memutus koneksi).
+  integrasi `cache_redis.rs:dropped_connection_healthy_redis_commands_still_arrive` (proxy TCP yang memutus koneksi).
 - QRY2-1 (FR-API-3, FR-API-2): hasil method `null` tidak lagi dikirim sebagai `{"message": null}`/`{"data": null}`
   (`handler.py:handle`, `api/__init__.py:handle` `if data is not None`): `frappe.client.get_value` as_dict falsy
   dengan kolom NULL dan `get_single_value` field kosong kini `{}` seperti oracle. Skenario `read/client/null_values`.
@@ -354,7 +504,7 @@ Temuan review M2 yang diverifikasi (batch 1), satu butir per temuan atau kelompo
   500 `TypeError`/`ValueError`).
 - RULE2-7 (FR-PERM-1..7, D-6): SQL dinamis `karat-perm` (nama tabel `tab<DocType>`, `ORDER BY` default meta, kolom
   hak DocShare, `IN` role, `LIMIT`) kini dibangun `sea_query` lewat `karat_db::qb`, bukan `format!`/`push_str`;
-  komentar `sql.rs` yang mengklaim "teks SQL statis" dikoreksi. Uji `sql::tests::tanpa_sql_dirangkai` menjaga crate
+  komentar `sql.rs` yang mengklaim "teks SQL statis" dikoreksi. Uji `sql::tests::no_concatenated_sql` menjaga crate
   ini. Pola yang sama dari M1 di karat-doc/karat-desk/karat-meta belum diubah.
 - RULE2-6 (NFR-6): kolom "Dipakai di" `docs/deps.md` dimutakhirkan (karat-perm: indexmap, sea-query, serde_json,
   time, tokio dev; karat-auth: getrandom) dan kini diuji `crates/karat-cli/tests/deps_registry.rs` terhadap
@@ -362,7 +512,7 @@ Temuan review M2 yang diverifikasi (batch 1), satu butir per temuan atau kelompo
 - RULE2-5 (FR-AUTH-3): `Frappe-Authorization-Source` yang gagal `TABLE_NAME_PATTERN` kini satu pesan
   `Invalid DocType: X` seperti `query_builder/builder.py:validate_doctype` (dulu dua pesan `not found`), dan lookup
   `api_key`/`user` pada tabel dari header dibangun sea-query (D-6). Skenario `auth/authorization_source_pattern`, uji
-  DB `auth_db.rs:sumber_otorisasi_gagal_pola_satu_pesan` (header non-ASCII).
+  DB `auth_db.rs:authorization_source_fails_with_one_message_pattern` (header non-ASCII).
 - RULE2-4 (FR-API-2): `/api/v2/document` memakai `cint` tanpa batas untuk `start`/`limit` dan `limit + 1` tanpa
   saturasi (`PyInt::plus_one`); nilai di atas 2^64-1 ditulis literal ke LIMIT/OFFSET sehingga 500
   `ProgrammingError` seperti oracle (dulu 200). Skenario `read/rest_v2/list_big_limits`.
@@ -389,7 +539,7 @@ Batch 2:
   `Target::Name("")` diperlakukan tanpa dokumen (Single memakai `meta.name`, DocType biasa cek tingkat DocType, parent
   child yatim `''` juga), dan `frappe.client.has_permission` dengan JSON `docname: 0` tidak memuat dokumen `"0"`
   (dulu 404/500). Skenario `read/perm/has_permission_falsy_name`, uji DB
-  `perm_db.rs:nama_falsy_dan_single_nama_bebas` (child yatim di transaksi uji).
+  `perm_db.rs:falsy_name_and_single_with_any_name` (child yatim di transaksi uji).
 - QRY2-7 (FR-API-2): `/api/v2/document/<doctype>` menjalankan padanan `get_controller(doctype)` sesudah `get_query`
   dan sebelum query (`api/v2.py:document_list`), sehingga nama DocType beda huruf (`kt simple`, `user`) kini 500
   `ImportError` seperti oracle, bukan `ProgrammingError` 1146 yang memuat nama DB Karat. Skenario
@@ -399,7 +549,7 @@ Batch 2:
 - QRY2-2 (FR-DB-1, FR-DB-6): kolom `DATETIME` bertanggal `0001-01-01` (jam berapa pun, juga hasil `TIMESTAMP()`,
   `MIN`/`MAX`) kini didekode `null` seperti `mysqlclient.py:CONVERSION_MAP` `DATETIME: get_datetime` ->
   `is_invalid_date_string` (dulu teks `"0001-01-01 00:00:00"`); `DATE` dan `TIMESTAMP` tidak berubah. Uji DB
-  `query_db.rs:datetime_0001_01_01_menjadi_null` (nilai oracle dari `bench console`) dan uji unit `decode.rs`.
+  `query_db.rs:datetime_0001_01_01_becomes_null` (nilai oracle dari `bench console`) dan uji unit `decode.rs`.
   Belum ada skenario difftest: snapshot tidak memuat nilai `0001-01-01` dan data seed tidak boleh diubah.
 - QRY2-5 (FR-DESK-4, FR-DB-2): `extract_fieldname` (tiruan `desk/reportview.py:extract_fieldnames`) membuang
   whitespace ASCII di tepi field seperti `sql_metadata`, sehingga `["name", " title"]`, `"name "`, `"name\t"` di
@@ -418,7 +568,7 @@ Batch 3:
   pemotongan per byte di `parse_iso_date`/`parse_iso_time`). Diverifikasi ulang terhadap Karat HEAD dan oracle:
   `"2024W1é"`, `"2024-01-01 1é1"`, `"2024-01-01 NT(é)"` (Guest, KT Public) kini D-4 S-QUERY-05, bukan 500 HTML;
   465 masukan fuzz reviewer tanpa panik. Masukan reviewer ditambahkan ke uji unit
-  `dates.rs:non_ascii_tidak_panik` (jam `"(é)"` lewat pemisah `T`), tanpa perubahan kode.
+  `dates.rs:non_ascii_does_not_panic` (jam `"(é)"` lewat pemisah `T`), tanpa perubahan kode.
 - SEC2-3 (FR-PERM-1, FR-API-3): sudah tertutup oleh PERM-1 batch 2 (`c54fabd`, `Target::truthy` dan JSON
   `docname: 0` tanpa dokumen di `frappe.client.has_permission`, seperti `permissions.py:has_permission` `if doc:`).
   Diverifikasi ulang terhadap Karat HEAD dan oracle (token user_limited): GET `docname=` KT Simple/KT Owned dan POST

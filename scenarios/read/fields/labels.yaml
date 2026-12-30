@@ -1,8 +1,9 @@
-# Nama kolom ekspresi tanpa alias (FR-DB-2, docs/m2/query.md 2.7): MariaDB menamai kolom dengan teks ekspresi
-# yang dikirim pypika (`Function.get_function_sql` tanpa spasi), setelah `database/database.py:IFNULL_PATTERN`
-# mengganti `ifnull(` menjadi `coalesce(` dan mysqlclient menyisipkan nilai str (`'it\'s'`). Angka ditulis
-# `str(x)` Python (`1e+20`, `true`, `null`), kolom ber-namespace bila query punya join, dan nama otomatis dipotong
-# 255 karakter oleh MariaDB. Key ganda (`COUNT(1)` dua kali) menjadi satu key (`_dict(zip(...))`).
+# Column names of expressions without an alias (FR-DB-2, docs/m2/query.md 2.7): MariaDB names the column after the
+# expression text that pypika sends (`Function.get_function_sql` without spaces), after
+# `database/database.py:IFNULL_PATTERN` replaces `ifnull(` with `coalesce(` and mysqlclient inserts the str values
+# (`'it\'s'`). Numbers are written as Python `str(x)` (`1e+20`, `true`, `null`), columns get a namespace when the query
+# has a join, and automatic names are cut to 255 characters by MariaDB. Duplicate keys (`COUNT(1)` twice) become one key
+# (`_dict(zip(...))`).
 name: read/fields/labels
 milestone: M2
 as: Administrator
@@ -10,7 +11,7 @@ headers:
   Accept: application/json
   X-Requested-With: XMLHttpRequest
 steps:
-  - name: label fungsi dan agregat
+  - name: labels of functions and aggregates
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.get_list
@@ -29,7 +30,7 @@ steps:
         group_by: name
     expect_same: [status, body]
 
-  - name: label literal str dengan escape mysqlclient
+  - name: label of a str literal with mysqlclient escaping
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.get_list
@@ -45,7 +46,7 @@ steps:
         order_by: name asc
     expect_same: [status, body]
 
-  - name: label angka, bool, dan null
+  - name: labels of numbers, bool, and null
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.get_list
@@ -69,7 +70,7 @@ steps:
         group_by: name
     expect_same: [status, body]
 
-  - name: label ber-namespace saat ada join link
+  - name: label with a namespace when there is a link join
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.get_list
@@ -82,7 +83,7 @@ steps:
         order_by: name asc
     expect_same: [status, body]
 
-  - name: label panjang dipotong 255 karakter
+  - name: long label cut at 255 characters
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.get_list
@@ -97,7 +98,7 @@ steps:
         filters: [[name, "=", kt-simple-seed-3]]
     expect_same: [status, body]
 
-  - name: reportview.get keys memakai label
+  - name: reportview.get keys use the labels
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.get

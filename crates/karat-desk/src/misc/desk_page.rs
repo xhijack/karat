@@ -1,33 +1,34 @@
-//! `frappe/desk/desk_page.py:getpage` (`get`) dan `core/doctype/page/page.py` (`is_permitted`, `load_assets`,
-//! `as_dict`, `get_island_name`), docs/m1/misc-realtime.md §2.2, §4.2. Dipanggil `views/pageview.js:with_page`
-//! sekali per profil browser (hasilnya di-cache `localStorage["_page:<nama>"]`).
+//! `frappe/desk/desk_page.py:getpage` (`get`) and `core/doctype/page/page.py` (`is_permitted`, `load_assets`,
+//! `as_dict`, `get_island_name`), docs/m1/misc-realtime.md §2.2, §4.2. Called by `views/pageview.js:with_page`
+//! once per browser profile (the result is cached in `localStorage["_page:<name>"]`).
 //!
-//! Dokumen Page, `roles`, cek role, script/style dari file page, template HTML, island page `Frappe UI`, dan hook
-//! `page_js` nyata. Template bertanda `<!-- jinja -->` page `desktop` frappe dirender Jinja (FR-DESK-6, S5a N6,
-//! boot.md 2.10/W10): `desk/page/desktop/desktop.py:get_context` di-port, lalu `utils/jinja.py:render_template`
-//! lewat minijinja dengan semantik lingkungan Frappe (`_get_jenv`: tanpa autoescape, `DebugUndefined`, filter `e`
-//! MarkupSafe, `str()` Python untuk keluaran, `_` = `utils/translations.py:_`). Template Jinja page app lain
-//! (`get_context` Python app itu) dijawab D-4 (STUB S-MISC-03, "Saat app").
+//! The Page document, `roles`, role check, script/style from the page files, HTML template, `Frappe UI` page
+//! islands, and the `page_js` hook are real. The template of frappe's `desktop` page, marked `<!-- jinja -->`, is
+//! rendered with Jinja (FR-DESK-6, S5a N6, boot.md 2.10/W10): `desk/page/desktop/desktop.py:get_context` is ported,
+//! then `utils/jinja.py:render_template` runs through minijinja with the semantics of the Frappe environment
+//! (`_get_jenv`: no autoescape, `DebugUndefined`, the MarkupSafe `e` filter, Python `str()` for output, `_` =
+//! `utils/translations.py:_`). Jinja page templates of other apps (the Python `get_context` of that app) are
+//! answered with D-4 (STUB S-MISC-03, "With the app").
 
 use crate::boot::doc::cast_valid;
 use crate::boot::query;
+use crate::nav::workspaces::{CustomRoleField, custom_allowed_roles};
+use crate::search::translate::Translator;
 use karat_core::meta::value_truthy;
 use karat_core::{BoxFuture, Ctx, DocMeta, ExcType, FrappeError, FrappeResult, Value};
-use karat_db::query::ExecuteArgs;
 use karat_http::{Args, MethodResult, MethodSpec, Param, ParamType, Registry, ServerPaths};
 use karat_meta::include::{html_to_js_template, render_include};
 use karat_meta::modules::{module_app, scrub};
-use karat_meta::query_env::CtxEnv;
 use serde_json::{Map, Value as Json, json};
 use std::collections::HashMap;
 
 /// Path method.
 pub const METHOD: &str = "frappe.desk.desk_page.getpage";
 
-/// Penanda template yang dirender Jinja di `Page.load_assets`.
+/// Marker of templates that `Page.load_assets` renders with Jinja.
 const JINJA_MARKER: &str = "<!-- jinja -->";
 
-/// `getpage(name: str)`: `frappe.response.docs.append(get(name))`, tanpa `message`.
+/// `getpage(name: str)`: `frappe.response.docs.append(get(name))`, without `message`.
 fn getpage<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
     Box::pin(async move {
         let name = args.str("name").unwrap_or_default().to_owned();
@@ -37,10 +38,10 @@ fn getpage<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
     })
 }
 
-/// `desk_page.py:get(name)` (juga dipakai `boot.py:add_home_page`).
+/// `desk_page.py:get(name)` (also used by `boot.py:add_home_page`).
 pub async fn get(ctx: &mut Ctx, name: &str) -> FrappeResult<Map<String, Json>> {
-    // `frappe.get_doc("Page", name)` -> `load_from_db`: `get_value("Page", name, "*")` (collation DB: tidak peka
-    // huruf besar; `self.name` menjadi nilai DB).
+    // `frappe.get_doc("Page", name)` -> `load_from_db`: `get_value("Page", name, "*")` (DB collation: not case
+    // sensitive; `self.name` becomes the DB value).
     let Some(row) = karat_db::sql(
         &mut ctx.db,
         "SELECT * FROM `tabPage` WHERE `name` = ?",
@@ -49,9 +50,9 @@ pub async fn get(ctx: &mut Ctx, name: &str) -> FrappeResult<Map<String, Json>> {
     .await?
     .into_iter()
     .next() else {
-        // `DoesNotExistError(doctype="Page")`: `app.py:handle_exception` dibungkus
-        // `permissions.py:handle_does_not_exist_error`, sehingga user tanpa read DocType Page menerima 403
-        // (`karat_http::bridge::handle_does_not_exist_error` di pipeline).
+        // `DoesNotExistError(doctype="Page")`: `app.py:handle_exception` is wrapped in
+        // `permissions.py:handle_does_not_exist_error`, so a user without read on DocType Page gets 403
+        // (`karat_http::bridge::handle_does_not_exist_error` in the pipeline).
         return Err(karat_doc::load::not_found(ctx, "Page", name));
     };
     let page = Page::from_row(row);
@@ -71,7 +72,7 @@ pub async fn get(ctx: &mut Ctx, name: &str) -> FrappeResult<Map<String, Json>> {
     Ok(docs)
 }
 
-/// Baris `tabPage` yang sudah dimuat.
+/// A loaded `tabPage` row.
 struct Page {
     name: String,
     row: karat_db::Row,
@@ -94,7 +95,7 @@ impl Page {
     }
 }
 
-/// Hasil `Page.load_assets`: atribut yang ditambahkan ke dokumen.
+/// The result of `Page.load_assets`: the attributes added to the document.
 #[derive(Debug, Default)]
 struct Assets {
     script: String,
@@ -103,8 +104,8 @@ struct Assets {
     dynamic_page: bool,
 }
 
-/// `Page.is_permitted`: role dari `Has Role` dengan `parent = name` (tanpa `parenttype`, upstream apa adanya)
-/// ditambah `Custom Role` page; kosong = boleh, selain itu irisan dengan `frappe.get_roles()`.
+/// `Page.is_permitted`: roles from `Has Role` with `parent = name` (without `parenttype`, as upstream) plus the
+/// page's `Custom Role`; empty = allowed, otherwise the intersection with `frappe.get_roles()`.
 async fn is_permitted(ctx: &mut Ctx, page_name: &str) -> FrappeResult<bool> {
     let mut allowed = query::pluck(
         ctx,
@@ -112,7 +113,7 @@ async fn is_permitted(ctx: &mut Ctx, page_name: &str) -> FrappeResult<bool> {
         &[Value::from(page_name)],
     )
     .await?;
-    allowed.extend(custom_allowed_roles(ctx, page_name).await?);
+    allowed.extend(custom_allowed_roles(ctx, CustomRoleField::Page, page_name).await?);
     if allowed.is_empty() {
         return Ok(true);
     }
@@ -121,41 +122,19 @@ async fn is_permitted(ctx: &mut Ctx, page_name: &str) -> FrappeResult<bool> {
     Ok(roles.iter().any(|r| allowed.contains(r)))
 }
 
-/// `custom_role.py:get_custom_allowed_roles("page", name)`: `get_value("Custom Role", {"page": name}, "name")`
-/// (urutan default) lalu `roles` dokumen itu.
-async fn custom_allowed_roles(ctx: &mut Ctx, page_name: &str) -> FrappeResult<Vec<String>> {
-    let order = query::default_order(ctx, "Custom Role").await?;
-    let custom = query::pluck(
-        ctx,
-        &format!("SELECT `name` FROM `tabCustom Role` WHERE `page` = ? ORDER BY {order} LIMIT 1"),
-        &[Value::from(page_name)],
-    )
-    .await?;
-    let Some(custom) = custom.into_iter().next() else {
-        return Ok(Vec::new());
-    };
-    query::pluck(
-        ctx,
-        "SELECT `role` FROM `tabHas Role` WHERE `parent` = ? AND `parenttype` = 'Custom Role' \
-         AND `parentfield` = 'roles' ORDER BY `idx` ASC",
-        &[Value::from(custom)],
-    )
-    .await
-}
-
 /// `Page.load_assets`.
 async fn load_assets(ctx: &mut Ctx, page: &Page) -> FrappeResult<Assets> {
     let mut assets = Assets::default();
     let installed = karat_db::globals::installed_apps(&ctx.site, &mut ctx.db).await?;
     let Some(paths) = ServerPaths::of(ctx) else {
-        return Err(FrappeError::internal("ServerPaths tidak ada di ctx"));
+        return Err(FrappeError::internal("ServerPaths is missing from ctx"));
     };
     let apps = &paths.apps;
     let module = page.str("module").unwrap_or_default().to_owned();
 
     if page.str("type") == Some("Frappe UI") {
-        // `get_island_name`: `island` atau `<app>.page.<name>` (`utils/island.py:page_island_name`); app tidak
-        // terpasang -> None.
+        // `get_island_name`: `island` or `<app>.page.<name>` (`utils/island.py:page_island_name`); app not installed ->
+        // None.
         assets.island = match page.str("island").filter(|s| !s.is_empty()) {
             Some(island) => Some(island.to_owned()),
             None => module_app(apps, &installed, &module)
@@ -167,9 +146,9 @@ async fn load_assets(ctx: &mut Ctx, page: &Page) -> FrappeResult<Assets> {
     }
 
     let page_name = scrub(&page.name);
-    // `get_module_path(module)` -> `modules/utils.py:get_module_app`: modul tanpa app (mis. Module Def kustom tanpa
-    // folder) -> `frappe.throw(_("Module {} not found"), DoesNotExistError)` (`MetaError::ModuleNotFound`), tanpa
-    // `doctype`, jadi `handle_does_not_exist_error` tidak menggantinya: 404.
+    // `get_module_path(module)` -> `modules/utils.py:get_module_app`: a module without an app (e.g. a custom Module
+    // Def without a folder) -> `frappe.throw(_("Module {} not found"), DoesNotExistError)`
+    // (`MetaError::ModuleNotFound`), without `doctype`, so `handle_does_not_exist_error` does not replace it: 404.
     let app = module_app(apps, &installed, &module)?;
     let dir = format!("{}/page/{page_name}", scrub(&module));
 
@@ -189,10 +168,10 @@ async fn load_assets(ctx: &mut Ctx, page: &Page) -> FrappeResult<Assets> {
         assets.style = Some(css);
     }
 
-    // `get_context` page Jinja dihitung sekali per request (upstream memanggilnya per file `.html` bertanda; hanya
-    // membaca DB, hasilnya sama).
+    // `get_context` of a Jinja page is computed once per request (upstream calls it for each marked `.html` file; it
+    // only reads the DB, the result is the same).
     let mut jinja: Option<JinjaInput> = None;
-    // `for fname in os.listdir(path)`: urutan direktori apa adanya (`AppFiles::list_dir`).
+    // `for fname in os.listdir(path)`: the directory order as it is (`AppFiles::list_dir`).
     let files = apps
         .list_dir(&app, &dir)
         .map_err(FrappeError::internal)?
@@ -221,7 +200,7 @@ async fn load_assets(ctx: &mut Ctx, page: &Page) -> FrappeResult<Assets> {
         assets.dynamic_page = true;
     }
 
-    // `get_code_files_via_hooks("page_js", self.name)` per app terpasang, lalu `get_js(path)`.
+    // `get_code_files_via_hooks("page_js", self.name)` for each installed app, then `get_js(path)`.
     for app_name in installed.iter() {
         let hooks = karat_sdk::hooks::app_hooks(app_name).map_err(FrappeError::internal)?;
         let Some(map) = hooks.dict("page_js") else {
@@ -233,7 +212,7 @@ async fn load_assets(ctx: &mut Ctx, page: &Page) -> FrappeResult<Assets> {
             None => Vec::new(),
         };
         for f in files.into_iter().filter_map(Json::as_str) {
-            // `frappe.read_file(path)`: file tidak ada -> None, dilewati.
+            // `frappe.read_file(path)`: missing file -> None, skipped.
             if let Some(js) = apps
                 .read_to_string(app_name, f.trim_matches('/'))
                 .map_err(FrappeError::internal)?
@@ -247,15 +226,16 @@ async fn load_assets(ctx: &mut Ctx, page: &Page) -> FrappeResult<Assets> {
     Ok(assets)
 }
 
-/// Masukan render template Jinja satu page: konteks `get_context` dan kamus `_()` bahasa render.
+/// Input for rendering the Jinja template of one page: the `get_context` context and the `_()` dictionary of the
+/// render language.
 struct JinjaInput {
     context: Map<String, Json>,
     translations: HashMap<String, String>,
 }
 
-/// `Page.load_assets` untuk template bertanda `<!-- jinja -->`: `context = frappe._dict({})`, lalu
-/// `frappe.get_attr("{app}.{module}.page.{page}.{page}.get_context")(context)`. Hanya page `desktop` frappe yang punya
-/// `get_context` di-port (satu-satunya page frappe bertanda, boot.md 2.10).
+/// `Page.load_assets` for a template marked `<!-- jinja -->`: `context = frappe._dict({})`, then
+/// `frappe.get_attr("{app}.{module}.page.{page}.{page}.get_context")(context)`. Only frappe's `desktop` page has a
+/// ported `get_context` (the only marked frappe page, boot.md 2.10).
 async fn jinja_input(
     ctx: &mut Ctx,
     app: &str,
@@ -263,21 +243,14 @@ async fn jinja_input(
     page_name: &str,
 ) -> FrappeResult<JinjaInput> {
     if !(app == "frappe" && scrub(module) == "desk" && page_name == "desktop") {
-        // STUB S-MISC-03: `get_context` page Jinja app lain (kode Python app itu; D-12 "Saat app").
+        // STUB S-MISC-03: `get_context` of Jinja pages of other apps (Python code of that app; D-12 "With the app").
         return Err(ctx.not_implemented(format!(
-            "getpage {page_name}: template Jinja page app {app} (get_context belum di-port)"
+            "getpage {page_name}: Jinja page template of app {app} (get_context is not ported yet)"
         )));
     }
     let context = desktop_get_context(ctx).await?;
-    // `_()` di template memakai `translate.py:get_all_translations(frappe.local.lang)`.
-    if ctx.lang != "en" {
-        // STUB S-DESK-05: `_()` template page desktop untuk bahasa selain en (katalog `.mo` app; terjemahan M7).
-        return Err(ctx.not_implemented(format!(
-            "getpage desktop: render Jinja untuk bahasa {} (terjemahan)",
-            ctx.lang
-        )));
-    }
-    let translations = user_translations(ctx, "en").await?;
+    // `_()` in the template uses `translate.py:get_all_translations(frappe.local.lang)`.
+    let translations = Translator::load(ctx, "getpage desktop").await?.into_map();
     Ok(JinjaInput {
         context,
         translations,
@@ -287,12 +260,12 @@ async fn jinja_input(
 /// `desk/page/desktop/desktop.py:get_context(context)`.
 async fn desktop_get_context(ctx: &mut Ctx) -> FrappeResult<Map<String, Json>> {
     if ctx.user == "Guest" {
-        // `frappe.local.flags.redirect_location = "/app"; raise frappe.Redirect` (tanpa pesan, 301). Tidak terjangkau
-        // dengan Has Role bawaan page desktop (`All`): Guest ditolak `Page.is_permitted` lebih dulu.
+        // `frappe.local.flags.redirect_location = "/app"; raise frappe.Redirect` (no message, 301). Not reachable with
+        // the standard Has Role of the desktop page (`All`): `Page.is_permitted` rejects Guest first.
         return Err(FrappeError::new(ExcType::Redirect, ""));
     }
     let mut c = Map::new();
-    // `frappe.get_single_value("Navbar Settings", "app_logo")`, kosong -> `frappe.get_hooks("app_logo_url",
+    // `frappe.get_single_value("Navbar Settings", "app_logo")`, empty -> `frappe.get_hooks("app_logo_url",
     // app_name="frappe")[0]`.
     let logo = query::single_value(ctx, "Navbar Settings", "app_logo").await?;
     let brand_logo = if karat_core::pystr::truthy(&logo) {
@@ -324,8 +297,8 @@ async fn desktop_get_context(ctx: &mut Ctx) -> FrappeResult<Map<String, Json>> {
     .unwrap_or(Json::Null);
     c.insert("show_search_bar".into(), search_bar);
     if crate::nav::desktop_icons::is_desktop_icons_page(ctx).await? {
-        // `frappe.get_doc("Desktop Layout", frappe.session.user).layout or {}`; dokumen tidak ada ->
-        // `DoesNotExistError` -> `frappe.clear_last_message()` dan `{}`.
+        // `frappe.get_doc("Desktop Layout", frappe.session.user).layout or {}`; missing document ->
+        // `DoesNotExistError` -> `frappe.clear_last_message()` and `{}`.
         let layout = karat_db::sql(
             &mut ctx.db,
             "SELECT `layout` FROM `tabDesktop Layout` WHERE `name` = ?",
@@ -344,74 +317,31 @@ async fn desktop_get_context(ctx: &mut Ctx) -> FrappeResult<Map<String, Json>> {
     Ok(c)
 }
 
-/// `translate.py:get_user_translations(lang)`: `frappe.get_all("Translation", fields=["source_text",
-/// "translated_text", "context"], filters={"language": lang})`, kunci `source_text` (ditambah `:context` bila
-/// terisi); baris berikutnya menimpa kunci yang sama.
-///
-/// Untuk `en` kamus `get_all_translations` = terjemahan user ini ditimpa nama negara CLDR
-/// (`get_translated_countries`); `en` tidak punya katalog app (`.csv`/`.mo`). Literal `_()` template desktop
-/// bukan nama negara (uji `literal_template_desktop_bukan_nama_negara`), jadi hasil `_()`-nya sama.
-async fn user_translations(ctx: &mut Ctx, lang: &str) -> FrappeResult<HashMap<String, String>> {
-    let args = ExecuteArgs::new()
-        .set(
-            "fields",
-            json!(["source_text", "translated_text", "context"]),
-        )
-        .set("filters", json!({ "language": lang }));
-    let rows = karat_db::query::run_list(&mut CtxEnv::new(ctx), "Translation", args).await?;
-    let text = |r: &karat_db::Row, k: &str| match r.get(k) {
-        None | Some(Value::Null) => None,
-        Some(v) => Some(crate::nav::workspaces::py_str(v)),
-    };
-    let mut out = HashMap::new();
-    for r in &rows {
-        let context = text(r, "context").filter(|c| !c.is_empty());
-        let Some(source) = text(r, "source_text") else {
-            if context.is_some() {
-                // `None + ":" + context` -> TypeError di dalam `with suppress(Exception)` `get_all_translations`:
-                // kamus tidak mendapat terjemahan user sama sekali.
-                return Ok(HashMap::new());
-            }
-            // Kunci None tidak pernah cocok dengan pesan str.
-            continue;
-        };
-        let key = match context {
-            Some(c) => format!("{source}:{c}"),
-            None => source,
-        };
-        // Nilai None/"" falsy: sama dengan tidak ada (`if translated_string`), tetapi tetap menimpa nilai lama.
-        match text(r, "translated_text") {
-            Some(t) => out.insert(key, t),
-            None => out.remove(&key),
-        };
-    }
-    Ok(out)
-}
-
-/// `utils/jinja.py:render_template(template, context)` untuk isi template (bukan path): `safe_render` menolak
-/// `.__`, lalu render di lingkungan Frappe ([`jinja::render`]).
+/// `utils/jinja.py:render_template(template, context)` for template content (not a path): `safe_render` rejects
+/// `.__`, then it renders in the Frappe environment ([`jinja::render`]).
 fn render_template(ctx: &mut Ctx, template: &str, input: &JinjaInput) -> FrappeResult<String> {
     if template.contains(".__") {
         return Err(ctx.throw(ExcType::ValidationError, "Illegal template"));
     }
     jinja::render(template, &input.context, &input.translations).map_err(|e| match e {
         jinja::RenderError::Unsupported(feature) => {
-            // STUB S-DESK-05: `_(msg, lang)` dengan bahasa selain en (terjemahan M7).
+            // STUB S-DESK-05: `_(msg, lang)` with a language other than en (M7 translations).
             ctx.not_implemented(format!("getpage desktop: {feature}"))
         }
         jinja::RenderError::Jinja(e) => {
-            // Template frappe yang diterima Jinja2 tetapi ditolak minijinja adalah bug Karat (uji
-            // `render_sama_dengan_jinja2`); `_throw_render_error` upstream tidak terjangkau dengan source terpatok.
-            tracing::error!(error = %format!("{e:#}"), "render Jinja page gagal");
+            // A frappe template that Jinja2 accepts but minijinja rejects is a Karat bug (test
+            // `render_matches_jinja2`); upstream's `_throw_render_error` is not reachable with the pinned source.
+            tracing::error!(error = %format!("{e:#}"), "Jinja page render failed");
             FrappeError::internal(format!("render Jinja page: {e:#}"))
         }
     })
 }
 
-/// Lingkungan Jinja Frappe (`utils/jinja.py:_get_jenv`/`get_jenv`) untuk template page: `FrappeSandboxedEnvironment`
-/// tanpa autoescape, `undefined=DebugUndefined`, `keep_trailing_newline=False`, keluaran `{{ x }}` = `str(x)` Python,
-/// filter `e`/`escape` = `markupsafe.escape`, dan global `_` (`get_safe_globals`). Global lain (`frappe`, filter
-/// `set_filters`, hook `jinja`) tidak dipakai template page desktop dan tidak disediakan.
+/// Frappe's Jinja environment (`utils/jinja.py:_get_jenv`/`get_jenv`) for page templates:
+/// `FrappeSandboxedEnvironment` without autoescape, `undefined=DebugUndefined`, `keep_trailing_newline=False`,
+/// output `{{ x }}` = Python `str(x)`, filter `e`/`escape` = `markupsafe.escape`, and the global `_`
+/// (`get_safe_globals`). The other globals (`frappe`, the `set_filters` filter, the `jinja` hook) are not used by
+/// the desktop page template and are not provided.
 mod jinja {
     use minijinja::value::{Kwargs, Object, Rest, Serde, Value, ValueKind};
     use minijinja::{AutoEscape, Environment, Error, ErrorKind, UndefinedBehavior};
@@ -420,17 +350,17 @@ mod jinja {
     use std::fmt;
     use std::sync::Arc;
 
-    /// Awalan detail error minijinja untuk cabang D-4.
+    /// Prefix of the minijinja error detail for the D-4 branch.
     const UNSUPPORTED: &str = "karat-unsupported:";
 
-    /// Global yang bukan variabel konteks: `_` dan global bawaan minijinja.
+    /// Globals that are not context variables: `_` and minijinja's built-in globals.
     const GLOBALS: [&str; 5] = ["_", "range", "dict", "namespace", "debug"];
 
     #[derive(Debug)]
     pub(super) enum RenderError {
-        /// Cabang yang belum di-port (D-4).
+        /// A branch that is not ported yet (D-4).
         Unsupported(String),
-        /// Galat kompilasi/render minijinja.
+        /// A minijinja compile/render error.
         Jinja(Error),
     }
 
@@ -449,8 +379,8 @@ mod jinja {
         }
     }
 
-    /// Variabel yang tidak ada di konteks (`jinja2.DebugUndefined`): dicetak `{{ nama }}`, falsy, dan
-    /// `is defined` false.
+    /// A variable that is not in the context (`jinja2.DebugUndefined`): printed as `{{ name }}`, falsy, and
+    /// `is defined` is false.
     #[derive(Debug)]
     struct DebugUndefined(String);
 
@@ -474,7 +404,7 @@ mod jinja {
         context: &Map<String, Json>,
         translations: &HashMap<String, String>,
     ) -> Result<String, RenderError> {
-        // Lexer Jinja2 menormalkan baris baru data template ke `newline_sequence` ("\n").
+        // The Jinja2 lexer normalizes newlines in template data to `newline_sequence` ("\n").
         let source = source.replace("\r\n", "\n").replace('\r', "\n");
         let mut env = Environment::new();
         env.set_auto_escape_callback(|_| AutoEscape::None);
@@ -505,8 +435,8 @@ mod jinja {
         Ok(tmpl.render(Value::from_pairs(vars))?)
     }
 
-    /// `utils/translations.py:_(msg, lang=None, context=None)` dengan kamus bahasa render (`en`): kunci
-    /// `msg.strip()` (dengan `:context` lebih dulu bila ada); tidak ada atau falsy -> `msg` asli.
+    /// `utils/translations.py:_(msg, lang=None, context=None)` with the dictionary of the render language (`en`): key
+    /// `msg.strip()` (with `:context` first if there is one); missing or falsy -> the original `msg`.
     fn translate(
         tr: &HashMap<String, String>,
         args: &[Value],
@@ -532,7 +462,7 @@ mod jinja {
         {
             return Err(Error::new(
                 ErrorKind::InvalidOperation,
-                format!("{UNSUPPORTED}_() dengan lang {}", py_str(&lang)),
+                format!("{UNSUPPORTED}_() with lang {}", py_str(&lang)),
             ));
         }
         let text = py_strip(&py_str(&msg)).to_owned();
@@ -549,12 +479,12 @@ mod jinja {
         Ok(msg)
     }
 
-    /// `str.strip()` Python: whitespace Unicode ditambah pemisah U+001C..U+001F.
+    /// Python `str.strip()`: Unicode whitespace plus the separators U+001C..U+001F.
     fn py_strip(s: &str) -> &str {
         s.trim_matches(|c: char| c.is_whitespace() || ('\u{1c}'..='\u{1f}').contains(&c))
     }
 
-    /// `markupsafe.escape(v)`: nilai `Markup` apa adanya, selain itu `str(v)` dengan `& < > " '` di-escape.
+    /// `markupsafe.escape(v)`: a `Markup` value as it is, otherwise `str(v)` with `& < > " '` escaped.
     fn escape(v: Value) -> Value {
         if v.is_safe() {
             return v;
@@ -589,69 +519,51 @@ mod jinja {
         }
     }
 
-    /// `repr(v)` Python untuk nilai hasil JSON (None, bool, angka, str, list, dict).
+    /// Python `repr(v)` for a value that came from JSON (None, bool, number, str, list, dict).
     fn py_repr(v: &Value) -> String {
-        match v.kind() {
-            ValueKind::Undefined => py_str(v),
-            ValueKind::None => "None".into(),
-            ValueKind::Bool => if v.is_true() { "True" } else { "False" }.into(),
-            ValueKind::String => str_repr(v.as_str().unwrap_or_default()),
-            ValueKind::Seq | ValueKind::Iterable => {
-                let items: Vec<String> = v
-                    .try_iter()
-                    .map(|it| it.map(|x| py_repr(&x)).collect())
-                    .unwrap_or_default();
-                format!("[{}]", items.join(", "))
-            }
-            ValueKind::Map => {
-                let items: Vec<String> = v
-                    .try_iter()
-                    .map(|it| {
-                        it.map(|k| {
-                            let val = v.get_item(&k).unwrap_or(Value::UNDEFINED);
-                            format!("{}: {}", py_repr(&k), py_repr(&val))
-                        })
-                        .collect()
-                    })
-                    .unwrap_or_default();
-                format!("{{{}}}", items.join(", "))
-            }
-            _ => v.to_string(),
-        }
+        let mut out = String::new();
+        write_repr(&mut out, v);
+        out
     }
 
-    /// `repr(str)` CPython: kutip tunggal kecuali teks memuat `'` tanpa `"`.
-    fn str_repr(s: &str) -> String {
-        let quote = if s.contains('\'') && !s.contains('"') {
-            '"'
-        } else {
-            '\''
-        };
-        let mut out = String::with_capacity(s.len() + 2);
-        out.push(quote);
-        for c in s.chars() {
-            match c {
-                '\\' => out.push_str("\\\\"),
-                '\n' => out.push_str("\\n"),
-                '\r' => out.push_str("\\r"),
-                '\t' => out.push_str("\\t"),
-                c if c == quote => {
-                    out.push('\\');
-                    out.push(c);
+    /// All levels write to one `out`, so the cost is the length of the result, not multiplied by its depth.
+    fn write_repr(out: &mut String, v: &Value) {
+        match v.kind() {
+            ValueKind::Undefined => out.push_str(&py_str(v)),
+            ValueKind::None => out.push_str("None"),
+            ValueKind::Bool => out.push_str(if v.is_true() { "True" } else { "False" }),
+            ValueKind::String => out.push_str(&karat_core::pyrepr::py_repr_str(
+                v.as_str().unwrap_or_default(),
+            )),
+            ValueKind::Seq | ValueKind::Iterable => {
+                out.push('[');
+                for (i, x) in v.try_iter().into_iter().flatten().enumerate() {
+                    if i > 0 {
+                        out.push_str(", ");
+                    }
+                    write_repr(out, &x);
                 }
-                c if (c as u32) < 0x20 || c == '\u{7f}' => {
-                    out.push_str(&format!("\\x{:02x}", c as u32));
-                }
-                c => out.push(c),
+                out.push(']');
             }
+            ValueKind::Map => {
+                out.push('{');
+                for (i, k) in v.try_iter().into_iter().flatten().enumerate() {
+                    if i > 0 {
+                        out.push_str(", ");
+                    }
+                    write_repr(out, &k);
+                    out.push_str(": ");
+                    write_repr(out, &v.get_item(&k).unwrap_or(Value::UNDEFINED));
+                }
+                out.push('}');
+            }
+            _ => out.push_str(&v.to_string()),
         }
-        out.push(quote);
-        out
     }
 }
 
-/// `Page.as_dict()` = `Document.as_dict()` (null dipertahankan): `get_valid_dict`, `doctype`, child `roles`,
-/// properti privat, lalu `script`, `style`, `content` dan `island` dari `_island`.
+/// `Page.as_dict()` = `Document.as_dict()` (nulls are kept): `get_valid_dict`, `doctype`, child `roles`,
+/// private properties, then `script`, `style`, `content` and `island` from `_island`.
 async fn as_dict(ctx: &mut Ctx, page: &Page, assets: &Assets) -> FrappeResult<Map<String, Json>> {
     let meta = karat_meta::get_meta(ctx, "Page").await?;
     let mut d = valid_dict(ctx, &meta, &page.row)?;
@@ -687,7 +599,7 @@ async fn as_dict(ctx: &mut Ctx, page: &Page, assets: &Assets) -> FrappeResult<Ma
         "style".into(),
         assets.style.clone().map_or(Json::Null, Json::String),
     );
-    // Kolom `content` tidak ada di `tabPage` v16: `self.get("content")` selalu None.
+    // `tabPage` in v16 has no `content` column: `self.get("content")` is always None.
     d.insert("content".into(), Json::Null);
     if let Some(island) = &assets.island {
         d.insert("island".into(), Json::String(island.clone()));
@@ -695,7 +607,7 @@ async fn as_dict(ctx: &mut Ctx, page: &Page, assets: &Assets) -> FrappeResult<Ma
     Ok(d)
 }
 
-/// `get_valid_dict()` tanpa `ignore_nulls`: semua field valid dalam urutan `as_dict`, cast per fieldtype.
+/// `get_valid_dict()` without `ignore_nulls`: all valid fields in `as_dict` order, cast per fieldtype.
 fn valid_dict(
     ctx: &mut Ctx,
     meta: &DocMeta,
@@ -706,9 +618,9 @@ fn valid_dict(
         let mut value = row.get(&fieldname).cloned().unwrap_or(Value::Null);
         if let Some(df) = meta.get_field(&fieldname) {
             if df.truthy("is_virtual") {
-                // STUB S-MISC-03: field virtual (properti kelas) belum di-port; Page dan Has Role tidak punya.
+                // STUB S-MISC-03: virtual fields (class properties) are not ported yet; Page and Has Role have none.
                 return Err(ctx.not_implemented(format!(
-                    "as_dict {} dengan field virtual {fieldname}",
+                    "as_dict {} with virtual field {fieldname}",
                     meta.name
                 )));
             }
@@ -719,7 +631,8 @@ fn valid_dict(
     Ok(d)
 }
 
-/// Properti privat `as_dict` yang terisi (`_user_tags`, `_liked_by`; `__islocal` dkk. tidak ada pada dokumen DB).
+/// The private `as_dict` properties that are set (`_user_tags`, `_liked_by`; a DB document has no `__islocal`
+/// etc.).
 fn private_properties(d: &mut Map<String, Json>, row: &karat_db::Row) {
     for key in ["_user_tags", "_liked_by"] {
         if let Some(v) = row.get(key)
@@ -743,7 +656,7 @@ pub fn register(reg: &mut Registry) {
 mod tests {
     use super::*;
 
-    /// Korpus `scripts/record-page-desktop.sh`.
+    /// Corpus from `scripts/record-page-desktop.sh`.
     const CORPUS: &str = include_str!("../../tests/data/desktop_page_jinja.json");
 
     fn corpus() -> Json {
@@ -762,8 +675,8 @@ mod tests {
     }
 
     #[test]
-    fn render_sama_dengan_getpage_oracle_tiga_user() {
-        // Render + `html_to_js_template` sama byte demi byte dengan `getpage?name=desktop` oracle per user.
+    fn render_matches_oracle_getpage_for_three_users() {
+        // Render + `html_to_js_template` is byte-for-byte equal to the oracle's `getpage?name=desktop` per user.
         let c = corpus();
         let users = c["getpage"].as_array().expect("getpage");
         assert_eq!(users.len(), 3);
@@ -786,9 +699,9 @@ mod tests {
     }
 
     #[test]
-    fn render_sama_dengan_jinja2() {
-        // Kasus sintetis (escape, search_bar 0/None, Desktop Icons dengan `desktop_layout` str dan `{}`, kamus
-        // `_()`) dirender Jinja2 oracle (`SandboxedEnvironment`, `DebugUndefined`).
+    fn render_matches_jinja2() {
+        // Synthetic cases (escape, search_bar 0/None, Desktop Icons with `desktop_layout` as str and `{}`, the
+        // `_()` dictionary) rendered by the oracle's Jinja2 (`SandboxedEnvironment`, `DebugUndefined`).
         let c = corpus();
         let cases = c["jinja2"].as_array().expect("jinja2");
         assert!(cases.len() >= 7);
@@ -816,8 +729,8 @@ mod tests {
     }
 
     #[test]
-    fn korpus_cocok_dengan_source_var_apps() {
-        // Uji drift: source template di var/apps (salinan source app oracle) sama dengan korpus.
+    fn corpus_matches_var_apps_source() {
+        // Drift test: the template source in var/apps (a copy of the oracle's source app) equals the corpus.
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../var/apps/frappe/frappe/desk/page/desktop");
         if !dir.is_dir() {
@@ -825,7 +738,7 @@ mod tests {
         }
         let c = corpus();
         for (fname, t) in c["templates"].as_object().expect("templates") {
-            let bytes = std::fs::read(dir.join(fname)).expect("template ada");
+            let bytes = std::fs::read(dir.join(fname)).expect("the template exists");
             assert_eq!(
                 String::from_utf8_lossy(&bytes),
                 t["source"].as_str().unwrap_or_default(),
@@ -835,35 +748,7 @@ mod tests {
     }
 
     #[test]
-    fn literal_template_desktop_bukan_nama_negara() {
-        // Untuk `en`, `get_all_translations` = terjemahan user ditimpa nama negara CLDR (boot `__messages`,
-        // S-BOOT-14). Literal `_()` template desktop tidak termasuk, jadi kamus user saja sudah setara.
-        let boot =
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("data/boot-administrator.json");
-        let Ok(text) = std::fs::read_to_string(boot) else {
-            return;
-        };
-        let boot: Json = serde_json::from_str(&text).expect("boot json");
-        let countries = boot["keys"]["__messages"]
-            .as_object()
-            .cloned()
-            .unwrap_or_default();
-        assert!(!countries.is_empty());
-        let c = corpus();
-        let mut literals = 0;
-        for t in c["templates"].as_object().expect("templates").values() {
-            let src = t["source"].as_str().unwrap_or_default();
-            for part in src.split("_(\"").skip(1) {
-                let lit = part.split('"').next().unwrap_or_default();
-                literals += 1;
-                assert!(!countries.contains_key(lit), "{lit}");
-            }
-        }
-        assert!(literals >= 7);
-    }
-
-    #[test]
-    fn terjemahan_underscore() {
+    fn underscore_translation() {
         let mut tr = HashMap::new();
         tr.insert("Save".to_owned(), "Simpan".to_owned());
         tr.insert("Save:Tombol".to_owned(), "Simpan!".to_owned());
@@ -873,7 +758,7 @@ mod tests {
         assert_eq!(r("{{ _(\" Save \") }}"), "Simpan");
         assert_eq!(r("{{ _(\"Save\", context=\"Tombol\") }}"), "Simpan!");
         assert_eq!(r("{{ _(\"Save\", None, \"Lain\") }}"), "Simpan");
-        // Nilai kosong falsy: pesan asli (tidak di-strip).
+        // An empty value is falsy: the original message (not stripped).
         assert_eq!(r("{{ _(\" Kosong\") }}"), " Kosong");
         assert_eq!(r("{{ _(\"Save\", \"en\") }}"), "Simpan");
         assert!(matches!(
@@ -883,14 +768,14 @@ mod tests {
     }
 
     #[test]
-    fn keluaran_str_python_dan_debug_undefined() {
+    fn python_str_output_and_debug_undefined() {
         let mut ctx = Map::new();
         ctx.insert("n".into(), Json::Null);
         ctx.insert("b".into(), json!(true));
         ctx.insert("i".into(), json!(3));
         ctx.insert(
             "d".into(),
-            json!({"a": [1, "x'y", null, false], "q": "it's \"q\""}),
+            json!({"a": [1, "x'y", null, false], "q": "it's \"q\"", "e": [[], {}]}),
         );
         ctx.insert("s".into(), json!("<a href='x'>&</a>"));
         let tr = HashMap::new();
@@ -898,7 +783,7 @@ mod tests {
         assert_eq!(r("{{ n }}|{{ b }}|{{ i }}"), "None|True|3");
         assert_eq!(
             r("{{ d }}"),
-            r#"{'a': [1, "x'y", None, False], 'q': 'it\'s "q"'}"#
+            r#"{'a': [1, "x'y", None, False], 'q': 'it\'s "q"', 'e': [[], {}]}"#
         );
         assert_eq!(r("{{ s |e }}"), "&lt;a href=&#39;x&#39;&gt;&amp;&lt;/a&gt;");
         assert_eq!(
@@ -915,7 +800,54 @@ mod tests {
             ),
             "c"
         );
-        // keep_trailing_newline=False dan normalisasi baris baru lexer Jinja2.
+        // keep_trailing_newline=False and the newline normalization of the Jinja2 lexer.
         assert_eq!(r("a\r\nb\n"), "a\nb");
+    }
+
+    /// `repr` of a text inside a list uses the same CPython rules as the rest of Karat.
+    #[test]
+    fn repr_of_unprintable_text() {
+        let list = minijinja::Value::from(vec!["é\u{a0}\u{200b}"]);
+        assert_eq!(jinja::py_str(&list), "['é\\xa0\\u200b']");
+    }
+
+    /// The deepest content is copied once, not once per level: 1,000 levels are almost as fast as the content alone.
+    /// The test stack is made larger because minijinja values use much stack per level; JSON from a client is at most
+    /// 128 levels deep.
+    #[test]
+    fn repr_proportional_to_its_output() {
+        let work = || {
+            use minijinja::Value;
+            let leaf = Value::from(vec!["x".repeat(1024 * 1024)]);
+            let deep = (0..1_000).fold(leaf.clone(), |v, i| {
+                if i % 2 == 0 {
+                    Value::from(vec![v])
+                } else {
+                    Value::from_pairs([("k", v)])
+                }
+            });
+            let fastest = |v| {
+                let run = |_| {
+                    let start = std::time::Instant::now();
+                    let text = jinja::py_str(v);
+                    (start.elapsed(), text.len())
+                };
+                (0..3).map(run).min().unwrap()
+            };
+            let ((leaf, short), (deep, long)) = (fastest(&leaf), fastest(&deep));
+            println!(
+                "TIME repr {} us, its content only {} us",
+                deep.as_micros(),
+                leaf.as_micros()
+            );
+            assert_eq!(long, short + 500 * "[]".len() + 500 * "{'k': }".len());
+            assert!(deep < leaf * 3, "{deep:?} {leaf:?}");
+        };
+        std::thread::Builder::new()
+            .stack_size(64 * 1024 * 1024)
+            .spawn(work)
+            .unwrap()
+            .join()
+            .unwrap();
     }
 }

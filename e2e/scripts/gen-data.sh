@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# `npm run gen-data` (docs/m4/plan.md S4): bangkitkan ulang data ekspektasi E2E dari oracle.
+# `npm run gen-data` (docs/m4/plan.md S4): regenerates the E2E expected data from the oracle.
 #   1. project `gen-data` (scripts/gen-data.spec.ts): tests/data/limited-can-read.json, limited-sidebar.json;
-#   2. semua spec @M4 project `desk` dan `www` dengan E2E_RECORD_METHODS (spec `www-*` merekam method sejak S16
-#      `f29cc58`): rekaman method -> tests/data/oracle-methods.json
-#      (audit G12; daftar method yang belum ada di registri Karat diserahkan ke orchestrator).
-# Keduanya lewat scripts/e2e-oracle-local.sh (kunci oracle bersama, kunci Playwright, penjaga counter).
-# Argumen tambahan diteruskan ke run kedua (mis. --output DIR).
+#   2. all @M4 specs of the projects `desk` and `www` with E2E_RECORD_METHODS (the `www-*` specs record methods since
+#      S16 `f29cc58`): method records -> tests/data/oracle-methods.json (G12 audit; the list of methods that are not in
+#      Karat's registry yet goes to the orchestrator).
+# Both go through scripts/e2e-oracle-local.sh (shared oracle lock, Playwright lock, counter guard).
+# Extra arguments are passed on to the second run (e.g. --output DIR).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 root="$(cd .. && pwd)"

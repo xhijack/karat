@@ -1,8 +1,8 @@
 {% extends base_template_path %}
-{#- Override Karat untuk templates/web.html frappe v16.63.1 (docs/m1/www.md §5.4, §6.2). minijinja menolak
-    {% block %} di dalam {% macro %}, jadi macro main_content() di-inline dan macro sidebar() dibuang.
-    Teks di luar block tidak dirender (template ini meng-extend), jadi komentar ini aman. Keluaran harus
-    identik byte demi byte dengan upstream (uji tests/www_render.rs). Copyright Frappe Technologies, MIT. -#}
+{#- Karat override of templates/web.html of frappe v16.63.1 (docs/m1/www.md §5.4, §6.2). minijinja rejects
+    {% block %} inside {% macro %}, so the macro main_content() is inlined and the macro sidebar() is dropped.
+    Text outside a block is not rendered (this template extends another), so this comment is safe. The output must be
+    identical byte for byte with upstream (test tests/www_render.rs). Copyright Frappe Technologies, MIT. -#}
 
 {% block content %}
 

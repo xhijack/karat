@@ -1,0 +1,65 @@
+# FR-DESK-13 (S14, M6): `utils/print_format.py:render_letterhead_for_print`, used by the Preview button of the Letter
+# Head form and by printing a report with a letterhead. Tags that Jinja leaves open are closed; css and scripts are
+# appended after it.
+name: write/print/letterhead_report
+as: Administrator
+milestone: M6
+isolation: reset
+oracle: oe
+headers:
+  Accept: application/json
+vars:
+  l: "e2e-${uniq}-lr"
+  lim: "token ktlimitedkey001:ktlimitedsec001"
+steps:
+  - name: without a default letterhead
+    request: { method: GET, path: /api/method/frappe.utils.print_format.render_letterhead_for_print }
+    expect_same: [status, body]
+  - name: letterhead becomes the default
+    request: { method: POST, path: /api/resource/Letter Head, json: { letter_head_name: "${l}", source: HTML } }
+    expect_same: [status, body]
+  - name: letterhead content
+    request:
+      method: PUT
+      path: "/api/resource/Letter Head/${l}"
+      json:
+        source: HTML
+        content: "<div class=\"logo\">{% if doc.company %}<img src='/files/logo.png'></div>{% endif %}<p>{{ doc.company }}|{{ doc.n }}|{{ doc.l }}|{{ doc.kosong }}<br>&copy; &amp; <b>x"
+        footer_source: HTML
+        footer: "<DIV>{% if doc.company %}Mumbai</DIV>{% endif %}"
+        custom_css: ".x > a { color: red }"
+        header_script: "var a = 1 < 2;"
+        footer_script: "var b = 2;"
+    expect_same: [status, body]
+  - name: default letterhead without doc
+    request: { method: GET, path: /api/method/frappe.utils.print_format.render_letterhead_for_print }
+    expect_same: [status, body]
+  - name: named letterhead, doc from the JSON body
+    request: { method: POST, path: /api/method/frappe.utils.print_format.render_letterhead_for_print, json: { letterhead: "${l}", doc: { company: "A & <i>B</i>", n: 1.5, l: [1, null, "x"] } } }
+    expect_same: [status, body]
+  - name: doc JSON text, as KT User
+    request: { method: GET, path: /api/method/frappe.utils.print_format.render_letterhead_for_print, query: { letterhead: "${l}", doc: '{"company": "C", "n": true}' }, headers: { Authorization: "${lim}", Cookie: "" } }
+    expect_same: [status, body]
+  - name: doc is not JSON
+    request: { method: GET, path: /api/method/frappe.utils.print_format.render_letterhead_for_print, query: { letterhead: "${l}", doc: "bukan json" } }
+    expect_same: [status, body]
+  - name: letterhead does not exist
+    request: { method: GET, path: /api/method/frappe.utils.print_format.render_letterhead_for_print, query: { letterhead: "${l}-x" } }
+    expect_same: [status, body]
+  - name: Guest
+    request: { method: GET, path: /api/method/frappe.utils.print_format.render_letterhead_for_print, headers: { Cookie: "" } }
+    expect_same: [status, error_shape, body]
+  - name: broken template saved
+    request: { method: PUT, path: "/api/resource/Letter Head/${l}", json: { footer: "{% if doc.company %}" } }
+    expect_same: [status, body]
+  - name: template error
+    request: { method: GET, path: /api/method/frappe.utils.print_format.render_letterhead_for_print, query: { letterhead: "${l}" } }
+    # The upstream `exception` is the last line of the template traceback (`</pre>`), Karat's is the class and its
+    # message (DEV-99).
+    expect_same: [status, error_shape.status, error_shape.exc_type, error_shape.keys, error_shape.count]
+  - name: log in as a user without permission on Letter Head
+    request: { method: POST, path: /api/method/login, json: { usr: user_website@example.com, pwd: "Karat#Test1" } }
+    expect_same: [status, body]
+  - name: without read permission on Letter Head
+    request: { method: GET, path: /api/method/frappe.utils.print_format.render_letterhead_for_print, query: { letterhead: "${l}" } }
+    expect_same: [status, body]

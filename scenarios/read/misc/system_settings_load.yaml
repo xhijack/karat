@@ -1,0 +1,27 @@
+# Values of the System Settings form (`core/doctype/system_settings/system_settings.py:load`, called by
+# `system_settings.js:refresh`): the time zone list and the values of all Select and Data fields. System Manager only;
+# other users 403. Read only, API token.
+name: read/misc/system_settings_load
+milestone: M6
+headers:
+  Accept: application/json
+steps:
+  - name: System Manager
+    request:
+      method: GET
+      path: /api/method/frappe.core.doctype.system_settings.system_settings.load
+      headers: { Authorization: "token ktsysmgrkey0001:ktsysmgrsec0001" }
+    expect_same: [status, headers.content-type, body]
+
+  - name: user without role System Manager
+    request:
+      method: GET
+      path: /api/method/frappe.core.doctype.system_settings.system_settings.load
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001" }
+    expect_same: [status, body]
+
+  - name: Guest
+    request:
+      method: GET
+      path: /api/method/frappe.core.doctype.system_settings.system_settings.load
+    expect_same: [status, body]

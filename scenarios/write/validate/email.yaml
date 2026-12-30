@@ -1,10 +1,10 @@
-# Opsi Data `Email` (FR-DOC-3; tahap M3 S10). Upstream `model/base_document.py:_validate_data_fields`: field Data
-# ber-opsi Email yang truthy dilewati bila `owner` dan nilainya sama-sama Administrator/Guest; selain itu
-# `utils/__init__.py:split_emails` (pecah di koma/newline di luar kutip) lalu `validate_email_address(throw=True)` per
-# bagian (`email.utils.getaddresses` strict Python 3.14, alamat kosong -> pesan dengan `escape_html(name or email)`,
-# `EMAIL_MATCH_PATTERN.match`). Galat `InvalidEmailAddressError` 417 `{email} is not a valid Email Address`. Field
-# ber-opsi Email juga dikecualikan dari `_sanitize_content`, jadi `A <a@b.co>` tersimpan apa adanya. KT Validate
-# (fixture v3) sebagai Administrator; user_limited lewat token API.
+# Data option `Email` (FR-DOC-3; stage M3 S10). Upstream `model/base_document.py:_validate_data_fields`: a truthy Data
+# field with the option Email is skipped when `owner` and the value are the same one of Administrator/Guest; otherwise
+# `utils/__init__.py:split_emails` (split at commas/newlines outside quotes) then `validate_email_address(throw=True)`
+# per part (`email.utils.getaddresses` strict Python 3.14, empty address -> message with `escape_html(name or email)`,
+# `EMAIL_MATCH_PATTERN.match`). Error `InvalidEmailAddressError` 417 `{email} is not a valid Email Address`. A field
+# with the option Email is also exempt from `_sanitize_content`, so `A <a@b.co>` is stored as it is. KT Validate
+# (fixture v3) as Administrator; user_limited with an API token.
 name: write/validate/email
 as: Administrator
 milestone: M3
@@ -15,7 +15,7 @@ headers:
   X-Frappe-CMD: ""
   X-Requested-With: XMLHttpRequest
 steps:
-  - name: daftar alamat sah tidak disanitasi
+  - name: list of valid addresses is not sanitized
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -34,7 +34,7 @@ steps:
     db_check:
       - { table: tabKT Validate, where: "name = '${a}'", columns: [name, title, email] }
 
-  - name: Administrator oleh Administrator dilewati
+  - name: Administrator by Administrator is skipped
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -51,7 +51,7 @@ steps:
     db_check:
       - { table: tabKT Validate, where: "name = '${b}'", columns: [name, title, email, owner] }
 
-  - name: tanpa domain bertitik
+  - name: domain without a dot
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -61,7 +61,7 @@ steps:
         action: Save
     expect_same: [status, error_shape, body._server_messages, body.exc_type, body.exception]
 
-  - name: titik koma bukan pemisah
+  - name: semicolon is not a separator
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -71,7 +71,7 @@ steps:
         action: Save
     expect_same: [status, error_shape, body._server_messages, body.exc_type, body.exception]
 
-  - name: alamat kedua tidak sah (titik ganda)
+  - name: second address invalid (double dot)
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -81,7 +81,7 @@ steps:
         action: Save
     expect_same: [status, error_shape, body._server_messages, body.exc_type, body.exception]
 
-  - name: bertag HTML di-escape di pesan
+  - name: HTML tags are escaped in the message
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -91,7 +91,7 @@ steps:
         action: Save
     expect_same: [status, error_shape, body._server_messages, body.exc_type, body.exception]
 
-  - name: kutip tak seimbang lolos getaddresses strict
+  - name: unbalanced quote passes strict getaddresses
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -107,7 +107,7 @@ steps:
     db_check:
       - { table: tabKT Validate, where: "title = '${t}-x5'", columns: [title, email] }
 
-  - name: nama tanpa alamat dan non-ASCII
+  - name: name without an address and non-ASCII
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -117,7 +117,7 @@ steps:
         action: Save
     expect_same: [status, error_shape, body._server_messages, body.exc_type, body.exception]
 
-  - name: komentar, kutip, dan spasi lolos
+  - name: comments, quotes, and spaces pass
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -136,7 +136,7 @@ steps:
     db_check:
       - { table: tabKT Validate, where: "title like '${t}%'", columns: [title, email] }
 
-  - name: update dengan email tidak sah
+  - name: update with an invalid email
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -148,7 +148,7 @@ steps:
     db_check:
       - { table: tabKT Validate, where: "name = '${a}'", columns: [name, title, email] }
 
-  - name: Administrator oleh user_limited ditolak
+  - name: Administrator by user_limited rejected
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs

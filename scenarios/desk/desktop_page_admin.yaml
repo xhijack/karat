@@ -1,7 +1,7 @@
-# `frappe.desk.desktop.get_desktop_page` (desk/desktop.py:get_desktop_page, Workspace.build_workspace) untuk
-# Administrator, satu langkah per workspace oracle v3 (S5a N2). Hanya membaca (`@frappe.read_only`): chart dan number
-# card hanya diperiksa izinnya, datanya tidak dihitung, jadi workspace ber-chart (Users, Website, System) aman lewat
-# API. Membukanya di browser menulis Dashboard Settings dan `last_synced_on` (M4-D4 b).
+# `frappe.desk.desktop.get_desktop_page` (desk/desktop.py:get_desktop_page, Workspace.build_workspace) for
+# Administrator, one step per workspace of oracle v3 (S5a N2). Read-only (`@frappe.read_only`): charts and number cards
+# only get a permission check, their data is not computed, so workspaces with charts (Users, Website, System) are safe
+# through the API. Opening them in a browser writes Dashboard Settings and `last_synced_on` (M4-D4 b).
 name: desk/desktop_page_admin
 as: Administrator
 milestone: M4
@@ -64,7 +64,7 @@ steps:
       path: /api/method/frappe.desk.desktop.get_desktop_page
       query: { page: "{\"name\":\"Email\",\"title\":\"Email\",\"public\":1}" }
     expect_same: [status, body]
-  - name: Build Administrator lewat POST
+  - name: Build Administrator through POST
     request:
       method: POST
       path: /api/method/frappe.desk.desktop.get_desktop_page

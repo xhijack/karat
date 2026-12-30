@@ -1,6 +1,6 @@
-# Child table dengan permission parent (permissions.py:has_child_permission, Engine.get_query parent_doctype):
-# KT Types Tag lewat KT Types (KT User read), KT Child lewat KT Parent; field child di list parent; parent tak
-# dikenal 404; child tanpa parent 403.
+# Child tables with the parent permission (permissions.py:has_child_permission, Engine.get_query parent_doctype):
+# KT Types Tag through KT Types (KT User read), KT Child through KT Parent; child fields in the parent list; unknown
+# parent 404; child without a parent 403.
 name: read/perm/limited_child
 as: user_limited@example.com
 milestone: M2
@@ -9,7 +9,7 @@ headers:
   X-Frappe-CMD: ""
   X-Requested-With: XMLHttpRequest
 steps:
-  - name: reportview KT Types Tag dengan parent_doctype
+  - name: reportview KT Types Tag with parent_doctype
     request:
       method: GET
       path: /api/method/frappe.desk.reportview.get
@@ -21,7 +21,7 @@ steps:
         order_by: parent asc, idx asc
     expect_same: [status, body.message.keys, body.message.values]
 
-  - name: reportview field child dari parent
+  - name: reportview child field from the parent
     request:
       method: GET
       path: /api/method/frappe.desk.reportview.get
@@ -45,21 +45,21 @@ steps:
         order_by: parent asc, idx asc
     expect_same: [status, raw]
 
-  - name: reportview KT Child parent tidak dikenal 404
+  - name: reportview KT Child unknown parent 404
     request:
       method: GET
       path: /api/method/frappe.desk.reportview.get
       query: { doctype: KT Child, parent_doctype: Nope Parent, fields: '["name"]' }
     expect_same: [status, body]
 
-  - name: reportview KT Types Tag tanpa parent 403
+  - name: reportview KT Types Tag without parent 403
     request:
       method: GET
       path: /api/method/frappe.desk.reportview.get_count
       query: { doctype: KT Types Tag }
     expect_same: [status, body]
 
-  - name: reportview KT Child dengan parent salah (KT Types) 403
+  - name: reportview KT Child with a wrong parent (KT Types) 403
     request:
       method: GET
       path: /api/method/frappe.desk.reportview.get

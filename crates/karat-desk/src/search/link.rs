@@ -1,10 +1,10 @@
-//! Method whitelisted pencarian Link (FR-DESK-5, S8 W1/W3):
+//! Whitelisted methods for Link search (FR-DESK-5, S8 W1/W3):
 //!
 //! - `frappe/desk/search.py:search_link` (`@http_cache(max_age=60, stale_while_revalidate=300)`), `add_images`,
 //!   `get_image_field`;
-//! - `frappe/desk/search.py:search_widget` (whitelisted; isi di [`super::widget`]);
+//! - `frappe/desk/search.py:search_widget` (whitelisted; the body is in [`super::widget`]);
 //! - `frappe/desk/search.py:get_link_title`;
-//! - `frappe/client.py:validate_link_and_fetch` (`methods=["GET", "QUERY"]`, E-16: pengganti `validate_link`
+//! - `frappe/client.py:validate_link_and_fetch` (`methods=["GET", "QUERY"]`, E-16: replaces `validate_link` of
 //!   SPEC FR-DESK-5).
 
 use super::pyfn::{Cell, PAGE_LENGTH_FOR_LINK_VALIDATION};
@@ -30,16 +30,16 @@ const STR_INT: ParamType = ParamType::Union(&[Atom::Str, Atom::Int]);
 
 /// `Cache-Control` `@http_cache(max_age=60, stale_while_revalidate=5 * 60)`.
 const SEARCH_CACHE_CONTROL: &str = "private,max-age=60,stale-while-revalidate=300";
-/// `Cache-Control` `validate_link_and_fetch` tanpa `fields_to_fetch` (GET).
+/// `Cache-Control` of `validate_link_and_fetch` without `fields_to_fetch` (GET).
 const LINK_CACHE_CONTROL: &str = "private,max-age=1800,stale-while-revalidate=7200";
 
 const SEARCH_LINK: &str = "frappe.desk.search.search_link";
 const SEARCH_WIDGET: &str = "frappe.desk.search.search_widget";
 const VALIDATE_LINK: &str = "frappe.client.validate_link_and_fetch";
 
-/// Anotasi `filters` tanpa parameter tipe (`dict`, `list`) belum ada di [`Atom`]: parameter didaftarkan
-/// `ParamType::Any` lalu divalidasi di sini dengan teks tipe persis upstream. Urutan error berbeda dari pydantic
-/// hanya bila `filters` dan parameter sesudahnya sama-sama salah tipe (masukan JSON eksotis).
+/// A `filters` annotation without type parameters (`dict`, `list`) does not exist in [`Atom`] yet: the parameter is
+/// registered as `ParamType::Any` and then validated here with the exact upstream type text. The error order
+/// differs from pydantic only if `filters` and a later parameter both have a wrong type (exotic JSON input).
 fn check_filters(method: &str, display: &str, args: &Args) -> FrappeResult<()> {
     match args.get("filters") {
         None | Some(Json::Null | Json::String(_) | Json::Object(_) | Json::Array(_)) => Ok(()),
@@ -61,8 +61,9 @@ fn opt_str(args: &Args, name: &str) -> Option<String> {
     args.get(name).and_then(Json::as_str).map(str::to_owned)
 }
 
-/// `http_cache`: header hanya untuk request GET yang path-nya memuat nama method dan fungsi selesai tanpa error.
-fn set_http_cache(ctx: &mut Ctx, qualified_name: &str, value: &'static str) {
+/// `http_cache`: the header is only for GET requests whose path contains the method name and whose function ends
+/// without an error.
+pub(crate) fn set_http_cache(ctx: &mut Ctx, qualified_name: &str, value: &'static str) {
     if ctx.request.method == "GET" && ctx.request.path.contains(qualified_name) {
         ctx.response_headers
             .insert(header::CACHE_CONTROL, HeaderValue::from_static(value));
@@ -96,11 +97,11 @@ fn search_link<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> 
         .await?;
         let rows = match outcome {
             Outcome::Rows(Rows::Lists(rows)) => rows,
-            // `as_dict=False`: baris list; halaman 404 sudah dipasang (`return []`).
+            // `as_dict=False`: list rows; the 404 page has already been set (`return []`).
             Outcome::Rows(Rows::Dicts(_)) | Outcome::NotFoundPage => Vec::new(),
         };
         let meta = karat_meta::get_meta(ctx, &doctype).await?;
-        // `_()` label/description untuk DocType `translated_doctype` (dimuat hanya bila ada baris).
+        // `_()` of label/description for a `translated_doctype` DocType (loaded only if there are rows).
         let tr = if meta.truthy("translated_doctype") && !rows.is_empty() {
             Some(Translator::load(ctx, "search_link").await?)
         } else {
@@ -119,10 +120,9 @@ fn search_link<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> 
     })
 }
 
-/// `get_image_field(doctype)`: `image_field` DocType bila kolom nyata yang boleh dibaca user. `frappe.has_permission`
-/// meneruskan `print_logs=throw` (False, `frappe/__init__.py:has_permission`), jadi penolakan tidak menulis msgprint
-/// "does not have doctype access" (catatan S6b; dulu bocor ke `_server_messages` `search_link` `include_image` atas
-/// DocType tanpa izin baca, mis. `DocType` untuk user_limited). Dipakai juga boot `link_settings`.
+/// `get_image_field(doctype)`: the DocType's `image_field` if it is a real column that the user may read.
+/// `frappe.has_permission` passes on `print_logs=throw` (False, `frappe/__init__.py:has_permission`), so a denial
+/// does not write the msgprint "does not have doctype access" (S6b note). Also used by boot `link_settings`.
 pub(crate) async fn get_image_field(ctx: &mut Ctx, doctype: &str) -> FrappeResult<Option<String>> {
     let user = ctx.user.clone();
     if karat_perm::role::only_has_select_perm(ctx, doctype, &user).await?
@@ -150,7 +150,7 @@ pub(crate) async fn get_image_field(ctx: &mut Ctx, doctype: &str) -> FrappeResul
     Ok(Some(image_field.to_owned()))
 }
 
-/// `add_images(rows, doctype)`: `image` per baris lewat `frappe.get_list` terpisah (nilai truthy saja).
+/// `add_images(rows, doctype)`: `image` per row through a separate `frappe.get_list` (truthy values only).
 async fn add_images(ctx: &mut Ctx, rows: &mut [Json], doctype: &str) -> FrappeResult<()> {
     let Some(image_field) = get_image_field(ctx, doctype).await? else {
         return Ok(());
@@ -172,7 +172,7 @@ async fn add_images(ctx: &mut Ctx, rows: &mut [Json], doctype: &str) -> FrappeRe
         for r in list {
             let mut it = r.into_iter();
             if let (Some(name), Some(image)) = (it.next(), it.next()) {
-                // `dict(...)`: kunci terakhir menang.
+                // `dict(...)`: the last key wins.
                 let (name, image) = (name.to_json(), image.to_json());
                 images.retain(|(n, _)| *n != name);
                 images.push((name, image));
@@ -191,7 +191,7 @@ async fn add_images(ctx: &mut Ctx, rows: &mut [Json], doctype: &str) -> FrappeRe
     Ok(())
 }
 
-/// Argumen `search_widget` dari parameter yang sudah diikat.
+/// The `search_widget` arguments from parameters that are already bound.
 fn widget_args(args: &Args) -> SearchArgs {
     SearchArgs {
         doctype: args.str("doctype").unwrap_or_default().to_owned(),
@@ -226,7 +226,7 @@ fn search_widget<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult
     })
 }
 
-/// Nama dokumen sebagai teks (`str | int`).
+/// The document name as text (`str | int`).
 fn name_text(v: &Json) -> String {
     match v {
         Json::String(s) => s.clone(),
@@ -272,7 +272,7 @@ fn get_link_title<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResul
     })
 }
 
-/// Nama `**search_args` yang bukan parameter bernama `validate_link_and_fetch`.
+/// Names in `**search_args` that are not named parameters of `validate_link_and_fetch`.
 const VALIDATE_NAMED: [&str; 5] = ["doctype", "docname", "fields_to_fetch", "query", "filters"];
 
 /// `@frappe.whitelist(methods=["GET", "QUERY"]) def validate_link_and_fetch(...)`.
@@ -329,7 +329,7 @@ fn validate_link_and_fetch<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, Me
         if meta.is_virtual() {
             // STUB S-QUERY-03: `validate_link_and_fetch` DocType virtual (`frappe.get_doc` + `check_permission`).
             return Err(
-                ctx.not_implemented(format!("validate_link_and_fetch DocType virtual {doctype}"))
+                ctx.not_implemented(format!("validate_link_and_fetch virtual DocType {doctype}"))
             );
         }
         let mut columns = vec![json!("name")];
@@ -385,7 +385,7 @@ fn validate_link_and_fetch<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, Me
             return Ok(Some(Json::Object(values)));
         }
 
-        // `frappe.client.get_value(doctype, fields_to_fetch, docname, parent=parenttype)` (whitelisted, divalidasi).
+        // `frappe.client.get_value(doctype, fields_to_fetch, docname, parent=parenttype)` (whitelisted, validated).
         let mut gv = Map::new();
         gv.insert("doctype".into(), Json::String(doctype.clone()));
         gv.insert("fieldname".into(), fields_to_fetch);
@@ -402,7 +402,7 @@ fn validate_link_and_fetch<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, Me
             }
             Ok(Some(Json::Null) | None) => {}
             Ok(Some(other)) => {
-                // `dict.update(<bukan mapping>)`.
+                // `dict.update(<not a mapping>)`.
                 return Err(FrappeError::new(
                     ExcType::TypeError,
                     format!("'{}' object is not iterable", py::type_name(&other)),
@@ -427,7 +427,7 @@ fn validate_link_and_fetch<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, Me
     })
 }
 
-/// Parameter `search_widget` (urutan signature; setelah `*` keyword-only).
+/// The `search_widget` parameters (signature order; keyword-only after `*`).
 const SEARCH_WIDGET_PARAMS: [Param; 15] = [
     Param::required("doctype", ParamType::Str),
     Param::required("txt", ParamType::Str),
@@ -490,7 +490,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn filters_tipe_salah() {
+    fn filters_of_wrong_type() {
         let args = Args(serde_json::from_value(json!({"filters": 5})).unwrap_or_default());
         let e = check_filters(SEARCH_LINK, "str | dict | list | None", &args).unwrap_err();
         assert_eq!(
@@ -503,7 +503,7 @@ mod tests {
     }
 
     #[test]
-    fn nama_dokumen_teks() {
+    fn document_name_text() {
         assert_eq!(name_text(&json!("a")), "a");
         assert_eq!(name_text(&json!(5)), "5");
     }

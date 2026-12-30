@@ -1,28 +1,29 @@
-//! Peta URL `/api` (`frappe/api/__init__.py:API_URL_MAP`) dan port pencocok werkzeug 3.1.9 (versi di container
-//! oracle): `werkzeug/routing/rules.py:Rule._parse_rule` dan `werkzeug/routing/matcher.py:StateMachineMatcher`.
+//! The URL map of `/api` (`frappe/api/__init__.py:API_URL_MAP`) and a port of the werkzeug 3.1.9 matcher (the version
+//! in the oracle container): `werkzeug/routing/rules.py:Rule._parse_rule` and
+//! `werkzeug/routing/matcher.py:StateMachineMatcher`.
 //!
 //! `Map([Submount("/api", v1), Submount("/api/v1", v1), Submount("/api/v2", v2)], strict_slashes=False,
-//! merge_slashes=False)`. Semantik yang terlihat dari luar (docs/m2/api.md 2.2):
+//! merge_slashes=False)`. The semantics visible from outside (docs/m2/api.md 2.2):
 //!
-//! - Path dipecah per `/`; transisi statis dicoba dulu, lalu dinamis menurut bobot (`Weighting`). `<path:x>`
-//!   (`PathConverter`, `[^/].*?`) menelan sisa path.
-//! - Rule berakhiran `/` dicocokkan lewat bagian statis `""` sesudah bagian `suffixed`; cabang itu **tidak**
-//!   mencatat `have_match_for`, jadi metode yang salah menjadi `NotFound` (404), bukan 405.
-//! - Rule tanpa slash akhir yang path-nya cocok tetapi metodenya tidak mengisi `have_match_for` -> 405 dengan
-//!   `Allow`. Urutan `Allow` upstream berasal dari `set` Python (`PYTHONHASHSEED` acak); Karat memakai urutan
-//!   rule (DEV-18).
-//! - Rule yang `methods`-nya memuat `GET` otomatis mendapat `HEAD` (`Rule.__init__`).
+//! - The path is split at `/`; static transitions are tried first, then dynamic ones by weight (`Weighting`).
+//!   `<path:x>` (`PathConverter`, `[^/].*?`) swallows the rest of the path.
+//! - A rule ending in `/` is matched through the static part `""` after the `suffixed` part; that branch does **not**
+//!   record `have_match_for`, so a wrong method becomes `NotFound` (404), not 405.
+//! - A rule without a trailing slash whose path matches but whose method does not fills `have_match_for` -> 405 with
+//!   `Allow`. The upstream order of `Allow` comes from a Python `set` (random `PYTHONHASHSEED`); Karat uses the order
+//!   of the rules (DEV-18).
+//! - A rule whose `methods` contains `GET` automatically gets `HEAD` (`Rule.__init__`).
 //!
-//! Pencocok regex converter diganti pencocok berpotongan tanpa regex (`[^/]+` rakus, `[^/].*?` malas tanpa `\n`,
-//! literal, `(?<!/)(/?)\Z` untuk bagian `suffixed`), dengan backtracking yang sama dengan mesin `re`.
+//! The regex matcher of the converters is replaced with a piecewise matcher without regex (`[^/]+` greedy, `[^/].*?`
+//! lazy without `\n`, literals, `(?<!/)(/?)\Z` for the `suffixed` part), with the same backtracking as the `re` engine.
 
 use crate::bridge::Endpoint;
 use std::sync::LazyLock;
 
-/// Satu rule `url_rules` (tanpa prefix submount).
+/// One rule of `url_rules` (without the submount prefix).
 struct RuleDef {
     rule: &'static str,
-    /// `None` = semua metode.
+    /// `None` = all methods.
     methods: Option<&'static [&'static str]>,
     endpoint: Endpoint,
 }
@@ -153,26 +154,27 @@ const V2_RULES: [RuleDef; 23] = [
     ),
 ];
 
-/// Hasil pencocokan.
+/// The match result.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Matched {
-    /// Rule cocok: endpoint dan argumen path (`to_python` converter default/path = teks apa adanya).
+    /// A rule matches: the endpoint and the path arguments (`to_python` of the default/path converter = the text as
+    /// is).
     Hit {
         endpoint: Endpoint,
         args: Vec<(&'static str, String)>,
     },
-    /// `MethodNotAllowed(valid_methods=list(have_match_for))`. Urutan = urutan rule yang dicoba (DEV-18).
+    /// `MethodNotAllowed(valid_methods=list(have_match_for))`. The order = the order in which rules are tried (DEV-18).
     MethodNotAllowed(Vec<&'static str>),
-    /// `NotFound` (`api.handle` mengubahnya menjadi `DoesNotExistError` tanpa pesan).
+    /// `NotFound` (`api.handle` turns it into a `DoesNotExistError` without a message).
     NotFound,
 }
 
-/// Converter werkzeug yang dipakai rule Frappe.
+/// The werkzeug converters that Frappe's rules use.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Conv {
-    /// `UnicodeConverter`: `[^/]+`, bobot 100, `part_isolating`.
+    /// `UnicodeConverter`: `[^/]+`, weight 100, `part_isolating`.
     Default,
-    /// `PathConverter`: `[^/].*?`, bobot 200, tidak `part_isolating` (bagian final).
+    /// `PathConverter`: `[^/].*?`, weight 200, not `part_isolating` (final part).
     Path,
 }
 
@@ -185,31 +187,31 @@ impl Conv {
     }
 }
 
-/// Potongan isi satu bagian dinamis.
+/// A content piece of one dynamic part.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Piece {
     Lit(String),
     Var(&'static str, Conv),
 }
 
-/// `Weighting(number_static_weights, static_weights, number_argument_weights, argument_weights)`, dibandingkan
-/// leksikografis seperti tuple Python.
+/// `Weighting(number_static_weights, static_weights, number_argument_weights, argument_weights)`, compared
+/// lexicographically like a Python tuple.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 struct Weighting(i64, Vec<(i64, i64)>, i64, Vec<i64>);
 
 /// `RulePart`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Part {
-    /// Bagian statis: teks persis.
+    /// Static part: exact text.
     static_text: Option<String>,
-    /// Bagian dinamis: potongan.
+    /// Dynamic part: pieces.
     pieces: Vec<Piece>,
     final_: bool,
     suffixed: bool,
     weight: Weighting,
 }
 
-/// Keadaan pengurai satu bagian (`Rule._parse_rule`: `content`, `static`, bobot, `final`).
+/// The parser state of one part (`Rule._parse_rule`: `content`, `static`, weights, `final`).
 #[derive(Default)]
 struct PartBuilder {
     pieces: Vec<Piece>,
@@ -230,7 +232,7 @@ impl PartBuilder {
         )
     }
 
-    /// `yield RulePart(...)` lalu reset.
+    /// `yield RulePart(...)`, then reset.
     fn finish(&mut self, suffixed: bool) -> Part {
         let weight = self.weight();
         let part = Part {
@@ -268,7 +270,7 @@ fn parse_rule(rule: &'static str) -> Vec<Part> {
                 None => (Conv::Default, inner),
             };
             if !b.dynamic {
-                // Isi statis sejauh ini menjadi bagian pola.
+                // The static content so far becomes part of the pattern.
                 if !b.static_text.is_empty() {
                     let text = std::mem::take(&mut b.static_text);
                     b.pieces.push(Piece::Lit(text));
@@ -294,7 +296,7 @@ fn parse_rule(rule: &'static str) -> Vec<Part> {
             pos = end;
         }
     }
-    // Bagian terakhir: converter non-isolating yang diakhiri `/` -> `(?<!/)(/?)` plus bagian statis `""`.
+    // The last part: a non-isolating converter followed by `/` -> `(?<!/)(/?)` plus the static part `""`.
     let suffixed = b.final_ && matches!(b.pieces.last(), Some(Piece::Lit(l)) if l == "/");
     if suffixed {
         b.pieces.pop();
@@ -314,10 +316,10 @@ fn parse_rule(rule: &'static str) -> Vec<Part> {
     parts
 }
 
-/// Rule terikat ke map.
+/// A rule bound to the map.
 struct BoundRule {
     endpoint: Endpoint,
-    /// Metode (huruf besar) dengan `HEAD` otomatis; `None` = semua.
+    /// Methods (uppercase) with the automatic `HEAD`; `None` = all.
     methods: Option<Vec<&'static str>>,
 }
 
@@ -361,11 +363,11 @@ impl Matcher {
         m
     }
 
-    /// `Submount(prefix, rules)`: rule `prefix + def.rule`. Prefix dan rule diurai terpisah (prefix seluruhnya
-    /// statis tanpa slash akhir, rule selalu diawali `/`, jadi bagian kosong pertama rule dibuang); bobot dihitung
-    /// per bagian, sehingga hasilnya sama dengan mengurai teks gabungannya.
+    /// `Submount(prefix, rules)`: the rule `prefix + def.rule`. The prefix and the rule are parsed separately (the
+    /// prefix is entirely static without a trailing slash, a rule always starts with `/`, so its empty first part is
+    /// dropped); weights are computed per part, so the result equals parsing the joined text.
     fn add(&mut self, prefix: &'static str, def: &RuleDef) {
-        // Bagian domain (subdomain kosong) lalu bagian path.
+        // The domain part (empty subdomain), then the path parts.
         let mut parts = vec![Part {
             static_text: Some(String::new()),
             pieces: Vec::new(),
@@ -416,7 +418,7 @@ impl Matcher {
         self.states[state].rules.push(idx);
     }
 
-    /// `update()`: transisi dinamis diurutkan menurut bobot (sort stabil).
+    /// `update()`: dynamic transitions are sorted by weight (stable sort).
     fn update(&mut self) {
         for s in &mut self.states {
             s.dynamic.sort_by(|a, b| a.0.weight.cmp(&b.0.weight));
@@ -426,13 +428,13 @@ impl Matcher {
 
 static MATCHER: LazyLock<Matcher> = LazyLock::new(Matcher::new);
 
-/// Satu percobaan pencocokan bagian dinamis: nilai variabel (urut) dan apakah sufiks `/` tertangkap.
+/// One attempt to match a dynamic part: the variable values (in order) and whether the suffix `/` was captured.
 struct PartMatch {
     values: Vec<String>,
     slash_suffix: bool,
 }
 
-/// `re.compile(test_part.content).match(target)` untuk potongan bagian dinamis.
+/// `re.compile(test_part.content).match(target)` for the pieces of a dynamic part.
 fn match_part(part: &Part, target: &str) -> Option<PartMatch> {
     let mut values = Vec::new();
     let suffix = match_pieces(&part.pieces, target, 0, part.suffixed, &mut values)?;
@@ -442,8 +444,8 @@ fn match_part(part: &Part, target: &str) -> Option<PartMatch> {
     })
 }
 
-/// Backtracking seperti mesin `re`: `[^/]+` rakus, `[^/].*?` malas (`.` tanpa `\n`), lalu (bila `suffixed`)
-/// `(?<!/)(/?)`, lalu `\Z`. Mengembalikan apakah grup sufiks berisi `/`.
+/// Backtracking like the `re` engine: `[^/]+` greedy, `[^/].*?` lazy (`.` without `\n`), then (if `suffixed`)
+/// `(?<!/)(/?)`, then `\Z`. Returns whether the suffix group contains `/`.
 fn match_pieces(
     pieces: &[Piece],
     s: &str,
@@ -453,11 +455,11 @@ fn match_pieces(
 ) -> Option<bool> {
     let Some((first, rest)) = pieces.split_first() else {
         if suffixed {
-            // `(?<!/)`: karakter sebelum posisi ini bukan `/`.
+            // `(?<!/)`: the character before this position is not `/`.
             if s[..pos].ends_with('/') {
                 return None;
             }
-            // `(/?)` rakus lalu `\Z`.
+            // Greedy `(/?)`, then `\Z`.
             if &s[pos..] == "/" {
                 return Some(true);
             }
@@ -474,7 +476,7 @@ fn match_pieces(
         }
         Piece::Var(_, Conv::Default) => {
             let run = s[pos..].find('/').unwrap_or(s.len() - pos);
-            // Rakus: terpanjang dulu, berhenti di batas karakter UTF-8.
+            // Greedy: longest first, stopping at UTF-8 character boundaries.
             let mut ends: Vec<usize> = s[pos..pos + run]
                 .char_indices()
                 .map(|(i, c)| pos + i + c.len_utf8())
@@ -495,7 +497,7 @@ fn match_pieces(
             if c0 == '/' {
                 return None;
             }
-            // `.*?` malas: terpendek dulu, tidak melewati `\n`.
+            // Lazy `.*?`: shortest first, does not pass `\n`.
             let mut end = pos + c0.len_utf8();
             loop {
                 values.push(s[pos..end].to_owned());
@@ -513,7 +515,7 @@ fn match_pieces(
     }
 }
 
-/// Nama variabel bagian dinamis, urut.
+/// The variable names of a dynamic part, in order.
 fn var_names(part: &Part) -> impl Iterator<Item = &'static str> + '_ {
     part.pieces.iter().filter_map(|p| match p {
         Piece::Var(n, _) => Some(*n),
@@ -521,7 +523,7 @@ fn var_names(part: &Part) -> impl Iterator<Item = &'static str> + '_ {
     })
 }
 
-/// Keadaan satu pencocokan (`have_match_for`).
+/// The state of one match (`have_match_for`).
 struct Run<'m> {
     m: &'m Matcher,
     method: &'m str,
@@ -558,7 +560,7 @@ impl Run<'_> {
                     return Some((r, values));
                 }
             }
-            // Rule dengan slash akhir (strict_slashes False): cocok tanpa mencatat `have_match_for`.
+            // A rule with a trailing slash (strict_slashes False): matches without recording `have_match_for`.
             if let Some((_, s)) = st.static_.iter().find(|(t, _)| t.is_empty()) {
                 for &r in &self.m.states[*s].rules {
                     if self.m.rules[r].allows(self.method) {
@@ -594,7 +596,7 @@ impl Run<'_> {
             }
         }
         if parts == [""] {
-            // Slash akhir: rule tanpa strict_slashes di state ini.
+            // Trailing slash: a rule without strict_slashes in this state.
             for &r in &st.rules {
                 let rule = &self.m.rules[r];
                 if !rule.allows(self.method) {
@@ -608,10 +610,10 @@ impl Run<'_> {
     }
 }
 
-/// `API_URL_MAP.bind_to_environ(environ).match()` untuk `path` (sudah ter-percent-decode) dan `method`.
+/// `API_URL_MAP.bind_to_environ(environ).match()` for `path` (already percent-decoded) and `method`.
 pub fn match_api(path: &str, method: &str) -> Matched {
     let m = &*MATCHER;
-    // `MapAdapter.match`: `path_part = "/" + path_info.lstrip("/")`, lalu `[domain, *path.split("/")]`.
+    // `MapAdapter.match`: `path_part = "/" + path_info.lstrip("/")`, then `[domain, *path.split("/")]`.
     let path_part = format!("/{}", path.trim_start_matches('/'));
     let mut parts: Vec<&str> = vec![""];
     parts.extend(path_part.split('/'));
@@ -656,7 +658,7 @@ mod tests {
     }
 
     #[test]
-    fn bobot_bagian() {
+    fn part_weights() {
         let parts = parse_rule("/document/<doctype>/<path:name>/method/<method>/");
         let fin = &parts[3];
         assert!(fin.final_ && fin.suffixed);
@@ -668,7 +670,7 @@ mod tests {
     }
 
     #[test]
-    fn rute_v1() {
+    fn routes_v1() {
         let (e, a) = hit("/api/resource/KT Simple", "GET");
         assert_eq!(e, Endpoint::V1List);
         assert_eq!(arg(&a, "doctype"), Some("KT Simple"));
@@ -689,8 +691,8 @@ mod tests {
     }
 
     #[test]
-    fn metode_salah() {
-        // Rule tanpa slash akhir: 405 dengan Allow.
+    fn wrong_method() {
+        // A rule without a trailing slash: 405 with Allow.
         assert_eq!(
             allow("/api/resource/Nope Doc", "PUT"),
             ["GET", "HEAD", "POST", "QUERY"]
@@ -709,7 +711,7 @@ mod tests {
             allow("/api/v2/mcp", "PUT"),
             ["DELETE", "GET", "HEAD", "POST"]
         );
-        // Rule ber-slash akhir: NotFound.
+        // A rule with a trailing slash: NotFound.
         assert_eq!(match_api("/api/resource/X/n", "PATCH"), Matched::NotFound);
         assert_eq!(match_api("/api/v2/document/X/n", "POST"), Matched::NotFound);
         assert_eq!(
@@ -719,7 +721,7 @@ mod tests {
     }
 
     #[test]
-    fn rute_v2_statis_dulu() {
+    fn routes_v2_static_first() {
         assert_eq!(
             hit("/api/v2/method/run_doc_method", "GET").0,
             Endpoint::V2RunDocMethod
@@ -742,7 +744,7 @@ mod tests {
     }
 
     #[test]
-    fn path_final_dan_copy() {
+    fn final_path_and_copy() {
         let (e, a) = hit("/api/v2/document/KT Simple/a/copy/copy", "GET");
         assert_eq!(e, Endpoint::V2Copy);
         assert_eq!(arg(&a, "name"), Some("a/copy"));
@@ -759,14 +761,14 @@ mod tests {
         let (e, a) = hit("/api/v2/document/X/n/copy", "DELETE");
         assert_eq!(e, Endpoint::V2Delete);
         assert_eq!(arg(&a, "name"), Some("n/copy"));
-        // `.` tanpa `\n` di `[^/].*?`.
+        // `.` without `\n` in `[^/].*?`.
         assert_eq!(match_api("/api/resource/X/a\nb", "GET"), Matched::NotFound);
         let (_, a) = hit("/api/resource/X/\nab", "GET");
         assert_eq!(arg(&a, "name"), Some("\nab"));
     }
 
     #[test]
-    fn tidak_dikenal() {
+    fn unknown_route() {
         for p in [
             "/api/resource",
             "/api/v2",
@@ -779,7 +781,7 @@ mod tests {
         ] {
             assert_eq!(match_api(p, "GET"), Matched::NotFound, "{p}");
         }
-        // `lstrip("/")` di MapAdapter.
+        // `lstrip("/")` in MapAdapter.
         assert_eq!(hit("//api/resource/X", "GET").0, Endpoint::V1List);
     }
 }

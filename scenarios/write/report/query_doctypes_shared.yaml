@@ -1,0 +1,42 @@
+# S-DESK-02, the Report part (S13, M6): `permitted_documents_for_user.py:query_doctypes` adds the DocTypes shared with
+# `filters.user` (`UserPermissions.shared`, only DocShare with `read`) to the list according to the session user's
+# permissions. The session user cannot read the DocType used, so only that DocShare makes it appear. The read part:
+# `read/report/query_doctypes`.
+name: write/report/query_doctypes_shared
+as: Administrator
+milestone: M6
+isolation: reset
+oracle: oe
+headers:
+  Accept: application/json
+vars:
+  q: frappe.core.report.permitted_documents_for_user.permitted_documents_for_user.query_doctypes
+  prm: "token ktpermkey000001:ktpermsec000001"
+steps:
+  - name: before sharing
+    request:
+      method: GET
+      path: /api/method/frappe.desk.search.search_link
+      headers: { Authorization: "${prm}", Cookie: "" }
+      query: { doctype: DocType, txt: Restr, query: "${q}", filters: '{"user":"user_limited@example.com"}' }
+    expect_same: [status, body]
+  - name: share one KT Restricted document with user_limited
+    request:
+      method: POST
+      path: /api/method/frappe.share.add
+      form: { doctype: KT Restricted, name: kt4-restricted-1, user: user_limited@example.com, read: 1 }
+    expect_same: [status]
+  - name: DocType shared with the checked user is included
+    request:
+      method: GET
+      path: /api/method/frappe.desk.search.search_link
+      headers: { Authorization: "${prm}", Cookie: "" }
+      query: { doctype: DocType, txt: Restr, query: "${q}", filters: '{"user":"user_limited@example.com"}' }
+    expect_same: [status, body]
+  - name: not included for another user
+    request:
+      method: GET
+      path: /api/method/frappe.desk.search.search_link
+      headers: { Authorization: "${prm}", Cookie: "" }
+      query: { doctype: DocType, txt: Restr, query: "${q}", filters: '{"user":"user_perm@example.com"}' }
+    expect_same: [status, body]

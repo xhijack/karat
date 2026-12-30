@@ -1,8 +1,8 @@
-# Temuan review L1c-21 (K26, FR-DOC-7; tahap S22). `frappe/model/naming.py:validate_name` melempar `NameError`
-# "Invalid name type (integer) for varchar name column" (409) untuk setiap `isinstance(name, int)` pada DocType bukan
-# autoincrement. Body REST di-parse `orjson.loads` (`app.py:make_form_dict`): angka 2^63..2^64-1 tetap `int`,
-# angka di atas u64 menjadi `float` (`'float' object has no attribute 'startswith'`, 500, paritas). KT Types
-# (autoname Prompt): `name` maupun `__newname`. Tidak ada dokumen yang tercipta.
+# Review finding L1c-21 (K26, FR-DOC-7; stage S22). `frappe/model/naming.py:validate_name` raises `NameError` "Invalid
+# name type (integer) for varchar name column" (409) for every `isinstance(name, int)` on a DocType that is not
+# autoincrement. The REST body is parsed by `orjson.loads` (`app.py:make_form_dict`): the numbers 2^63..2^64-1 stay
+# `int`, numbers above u64 become `float` (`'float' object has no attribute 'startswith'`, 500, parity). KT Types
+# (autoname Prompt): both `name` and `__newname`. No document is created.
 name: write/naming/review_name_u64
 as: Administrator
 milestone: M3
@@ -34,7 +34,7 @@ steps:
       headers: { Content-Type: application/json }
     expect_same: [status, body]
 
-  - name: name 2^63-1 (NameError, kontrol i64)
+  - name: name 2^63-1 (NameError, i64 control)
     request:
       method: POST
       path: /api/resource/KT Types
@@ -42,7 +42,7 @@ steps:
       headers: { Content-Type: application/json }
     expect_same: [status, body]
 
-  - name: name 2^64 menjadi float (AttributeError, paritas)
+  - name: name 2^64 becomes a float (AttributeError, parity)
     request:
       method: POST
       path: /api/resource/KT Types

@@ -1,11 +1,9 @@
-//! `frappe/desk/doctype/tag/tag.py` method whitelisted (M5 S19, FR-DESK-7, `docs/m5/timeline.md` 2.7): `add_tag`,
-//! `add_tags`, `remove_tag`, `get_tags`, `get_tagged_docs`, `get_documents_for_tag`, `get_tags_list_for_awesomebar`.
-//! Logika `DocTags` di [`karat_doc::tags`].
+//! The whitelisted methods of `frappe/desk/doctype/tag/tag.py` (M5 S19, FR-DESK-7, `docs/m5/timeline.md` 2.7):
+//! `add_tag`, `add_tags`, `remove_tag`, `get_tags`, `get_tagged_docs`, `get_documents_for_tag`,
+//! `get_tags_list_for_awesomebar`. The `DocTags` logic is in [`karat_doc::tags`].
 //!
-//! DEV-50 (U5 K2, fail-safe): upstream `get_tagged_docs` hanya memeriksa izin tingkat DocType lalu menjalankan `LIKE`
-//! mentah, dan `get_documents_for_tag` hanya memakai PQC Tag Link (tingkat DocType), sehingga nama dan judul dokumen
-//! yang ditolak User Permission/`if_owner` bocor. Karat menyaring setiap baris dengan `has_permission(dt, "read",
-//! name)` user sesi (tanpa msgprint); bentuk respons dan urutan tetap.
+//! DEV-50 (U5 K2): `get_tagged_docs` and `get_documents_for_tag` filter every row with `has_permission(dt, "read",
+//! name)` of the session user (without msgprint); the response shape and the order stay the same.
 
 use karat_core::{BoxFuture, Ctx, FrappeResult, Value};
 use karat_db::query::{DatabaseQuery, ExecuteArgs};
@@ -31,7 +29,7 @@ fn arg_str(args: &Args, name: &str) -> String {
     args.str(name).unwrap_or_default().to_owned()
 }
 
-/// `frappe.get_list(doctype, **kwargs)` sebagai list JSON (izin user sesi berlaku).
+/// `frappe.get_list(doctype, **kwargs)` as a JSON list (the session user's permissions apply).
 async fn get_list(ctx: &mut Ctx, doctype: &str, kwargs: Map<String, Json>) -> FrappeResult<Json> {
     let args = ExecuteArgs::from_kwargs(kwargs)?;
     let mut log = Vec::new();
@@ -45,7 +43,7 @@ async fn get_list(ctx: &mut Ctx, doctype: &str, kwargs: Map<String, Json>) -> Fr
     Ok(res?.into_json())
 }
 
-/// DEV-50: `frappe.has_permission(doctype, "read", doc=name)` user sesi tanpa msgprint.
+/// DEV-50: `frappe.has_permission(doctype, "read", doc=name)` of the session user without msgprint.
 async fn can_read(ctx: &mut Ctx, doctype: &str, name: &str) -> FrappeResult<bool> {
     let mut req = HasPerm::new(doctype, "read").name(name);
     req.print_logs = false;
@@ -60,12 +58,12 @@ fn name_text(v: &Json) -> String {
     }
 }
 
-/// `frappe.parse_json(x)`: teks di-parse JSON, nilai lain apa adanya.
+/// `frappe.parse_json(x)`: text is parsed as JSON, other values stay as they are.
 fn parse_list(v: Option<&Json>) -> FrappeResult<Vec<Json>> {
     let parsed = karat_core::json::parse_json(v.unwrap_or(&Json::Null))?;
     Ok(match parsed {
         Json::Array(a) => a,
-        // `for x in <str>` mengiterasi karakter.
+        // `for x in <str>` iterates over characters.
         Json::String(s) => s.chars().map(|c| Json::String(c.to_string())).collect(),
         Json::Object(o) => o.keys().map(|k| Json::String(k.clone())).collect(),
         Json::Null => {
@@ -92,7 +90,7 @@ fn parse_list(v: Option<&Json>) -> FrappeResult<Vec<Json>> {
     })
 }
 
-/// `add_tag(tag, dt, dn, color=None)` (35-40): respons argumen `tag` apa adanya (T-8).
+/// `add_tag(tag, dt, dn, color=None)` (35-40): the response is the `tag` argument as it is (T-8).
 fn add_tag<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
     Box::pin(async move {
         let tag = arg_str(&args, "tag");
@@ -103,8 +101,8 @@ fn add_tag<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
     })
 }
 
-/// `add_tags(tags, dt, docs, color=None)` (43-50): `parse_json` keduanya, lalu `DocTags(dt).add(doc, tag)` per
-/// pasangan; respons `{}`.
+/// `add_tags(tags, dt, docs, color=None)` (43-50): `parse_json` of both, then `DocTags(dt).add(doc, tag)` per
+/// pair; response `{}`.
 fn add_tags<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
     Box::pin(async move {
         let tags = parse_list(args.get("tags"))?;
@@ -121,7 +119,7 @@ fn add_tags<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
     })
 }
 
-/// `remove_tag(tag, dt, dn)` (53-56): respons `{}`.
+/// `remove_tag(tag, dt, dn)` (53-56): response `{}`.
 fn remove_tag<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
     Box::pin(async move {
         let tag = arg_str(&args, "tag");
@@ -132,8 +130,9 @@ fn remove_tag<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
     })
 }
 
-/// `get_tagged_docs(doctype, tag)` (59-63): `frappe.has_permission(doctype, throw=True)` lalu `SELECT name FROM
-/// tab<dt> WHERE _user_tags LIKE <tag>` (list of list). DEV-50: baris yang tidak boleh dibaca user sesi dibuang.
+/// `get_tagged_docs(doctype, tag)` (59-63): `frappe.has_permission(doctype, throw=True)`, then `SELECT name FROM
+/// tab<dt> WHERE _user_tags LIKE <tag>` (list of lists). DEV-50: rows that the session user may not read are
+/// dropped.
 fn get_tagged_docs<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
     Box::pin(async move {
         let doctype = arg_str(&args, "doctype");
@@ -145,7 +144,7 @@ fn get_tagged_docs<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResu
         let mut out = Vec::new();
         for row in rows {
             let name = row.get("name").cloned().unwrap_or(Value::Null);
-            // DEV-50 (U5 K2): saring per dokumen.
+            // DEV-50 (U5 K2): filter per document.
             if can_read(ctx, &doctype, &karat_doc::pyval::cstr(&name)).await? {
                 out.push(json!([name.to_json()]));
             }
@@ -154,7 +153,7 @@ fn get_tagged_docs<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResu
     })
 }
 
-/// `str.casefold()` untuk perbandingan `txt in t` (huruf kecil Unicode, `ß` -> `ss`).
+/// `str.casefold()` for the comparison `txt in t` (Unicode lower case, `ß` -> `ss`).
 fn casefold(s: &str) -> String {
     s.to_lowercase().replace('ß', "ss")
 }
@@ -173,7 +172,7 @@ fn filter_tags(names: Vec<String>, txt: &str) -> Vec<String> {
 }
 
 /// `get_tags(doctype, txt)` (66-71): `frappe.get_list("Tag", filters=[["name", "like", f"%{txt}%"]])` (`doctype`
-/// diabaikan), lalu saring `casefold` dan urutkan.
+/// is ignored), then filter with `casefold` and sort.
 fn get_tags<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
     Box::pin(async move {
         let txt = arg_str(&args, "txt");
@@ -195,9 +194,9 @@ fn get_tags<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
     })
 }
 
-/// `get_documents_for_tag(tag)` (178-198): karakter pertama (`#`) dibuang, `frappe.get_list("Tag Link",
+/// `get_documents_for_tag(tag)` (178-198): the first character (`#`) is dropped, `frappe.get_list("Tag Link",
 /// filters={"tag": tag}, fields=[document_type, document_name, title, tag])` -> `[{doctype, name, content}]`.
-/// DEV-50: baris yang dokumennya tidak boleh dibaca user sesi dibuang.
+/// DEV-50: rows whose document the session user may not read are dropped.
 fn get_documents_for_tag<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
     Box::pin(async move {
         let tag: String = arg_str(&args, "tag").chars().skip(1).collect();
@@ -212,7 +211,7 @@ fn get_documents_for_tag<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, Meth
         for r in rows.as_array().cloned().unwrap_or_default() {
             let dt = r.get("document_type").cloned().unwrap_or(Json::Null);
             let dn = r.get("document_name").cloned().unwrap_or(Json::Null);
-            // DEV-50 (U5 K2): DocType kosong atau dokumen yang tidak boleh dibaca tidak ditampilkan.
+            // DEV-50 (U5 K2): an empty DocType or a document that may not be read is not shown.
             let allowed = match &dt {
                 Json::String(d) if !d.is_empty() => can_read(ctx, d, &name_text(&dn)).await?,
                 _ => false,
@@ -281,7 +280,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn saring_tag_casefold_unik_terurut() {
+    fn filter_tags_casefold_unique_sorted() {
         let names = vec![
             "Beta".to_owned(),
             "alpha".to_owned(),
@@ -298,7 +297,7 @@ mod tests {
     }
 
     #[test]
-    fn parse_json_daftar() {
+    fn parse_json_list() {
         assert_eq!(
             parse_list(Some(&json!("[\"a\",\"b\"]"))).unwrap(),
             vec![json!("a"), json!("b")]
@@ -308,7 +307,7 @@ mod tests {
             vec![json!("a"), json!("b")]
         );
         assert!(parse_list(Some(&Json::Null)).is_err());
-        // Teks bukan JSON: `orjson.JSONDecodeError`.
+        // Text that is not JSON: `orjson.JSONDecodeError`.
         assert!(parse_list(Some(&json!("ab"))).is_err());
     }
 }

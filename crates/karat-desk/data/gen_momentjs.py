@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Bangkitkan crates/karat-desk/data/momentjs.json dari frappe/utils/momentjs.py (STUB S-BOOT-15 dihapus, gaps G1).
+"""Generates crates/karat-desk/data/momentjs.json from frappe/utils/momentjs.py (STUB S-BOOT-15 removed, gaps G1).
 
-Tabel `data` (salinan statis moment-timezone: `zones`, `rules`, `links`) dibaca dengan `ast.literal_eval`, tanpa
-mengeksekusi modul. Urutan dict Python dipertahankan. `source_sha256` dipakai uji drift
-`karat_desk::boot::momentjs::tests` terhadap `var/apps` (salinan source app oracle).
+The table `data` (a static copy of moment-timezone: `zones`, `rules`, `links`) is read with `ast.literal_eval`, without
+executing the module. The Python dict order is kept. `source_sha256` is used by the drift test
+`karat_desk::boot::momentjs::tests` against `var/apps` (a copy of the app source of the oracle).
 
     python3 -I crates/karat-desk/data/gen_momentjs.py var/apps/frappe/frappe/utils/momentjs.py \
         > crates/karat-desk/data/momentjs.json
@@ -29,7 +29,7 @@ def main() -> None:
         ):
             data = ast.literal_eval(node.value)
     if not isinstance(data, dict) or list(data) != ["zones", "rules", "links"]:
-        raise SystemExit(f"{path}: `data` tidak berbentuk {{zones, rules, links}}")
+        raise SystemExit(f"{path}: `data` does not have the form {{zones, rules, links}}")
     out = {
         "source": "frappe/utils/momentjs.py",
         "source_sha256": hashlib.sha256(raw).hexdigest(),

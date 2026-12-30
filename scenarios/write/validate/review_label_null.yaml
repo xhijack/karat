@@ -1,8 +1,9 @@
-# Temuan review L1b-03 (gelombang 5, K26; skenario end-to-end K32 di M4, fixture v4 F9; FR-DOC-3): DocField tanpa
-# label (`tabDocField.label` NULL) tercetak `None` di pesan validasi karena `frappe/utils/translations.py:_`
-# mengembalikan None apa adanya (`model/document.py:_validate_non_negative`, `get_valid_dict` "Value for {0} cannot be
-# a list"). KT V4 Misc `nolabel_qty` (Float, `non_negative`, label NULL). Sebelumnya hanya uji unit
-# `label_null_menjadi_none` (meta sintetis, `ca9bb2d`). Dokumen KT V4 Misc (hash) dibuat dan dihapus di skenario ini.
+# Review finding L1b-03 (wave 5, K26; end-to-end scenario K32 in M4, fixture v4 F9; FR-DOC-3): a DocField without a
+# label (`tabDocField.label` NULL) is printed as `None` in validation messages because `frappe/utils/translations.py:_`
+# returns None as it is (`model/document.py:_validate_non_negative`, `get_valid_dict` "Value for {0} cannot be a list").
+# KT V4 Misc `nolabel_qty` (Float, `non_negative`, label NULL). Before this there was only the unit test
+# `null_label_becomes_none` (synthetic meta, `ca9bb2d`). The KT V4 Misc documents (hash) are created and deleted in this
+# scenario.
 name: write/validate/review_label_null
 as: Administrator
 milestone: M4
@@ -10,21 +11,21 @@ isolation: shared
 vars:
   t: "e2e-${uniq}-rln"
 steps:
-  - name: insert nilai negatif
+  - name: insert negative value
     request:
       method: POST
       path: /api/resource/KT V4 Misc
       json: { title: "${t}-a", nolabel_qty: -1.5 }
     expect_same: [status, body]
 
-  - name: insert nilai list
+  - name: insert list value
     request:
       method: POST
       path: /api/resource/KT V4 Misc
       json: { title: "${t}-b", nolabel_qty: [1] }
     expect_same: [status, body]
 
-  - name: insert sah
+  - name: valid insert
     request:
       method: POST
       path: /api/resource/KT V4 Misc
@@ -32,14 +33,14 @@ steps:
     expect_same: [status, body]
     capture: { c: body.data.name }
 
-  - name: update negatif lewat set_value
+  - name: negative update through set_value
     request:
       method: POST
       path: /api/method/frappe.client.set_value
       json: { doctype: KT V4 Misc, name: "${c}", fieldname: nolabel_qty, value: -3 }
     expect_same: [status, body]
 
-  - name: savedocs negatif
+  - name: negative savedocs
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -48,7 +49,7 @@ steps:
         action: Save
     expect_same: [status, body]
 
-  - name: hapus
+  - name: delete
     request: { method: DELETE, path: "/api/resource/KT V4 Misc/${c}" }
     expect_same: [status, body]
     db_check:

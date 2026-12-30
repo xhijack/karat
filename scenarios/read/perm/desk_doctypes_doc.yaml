@@ -1,9 +1,9 @@
-# Hook has_permission DocType navigasi Desk per dokumen lewat GET /api/resource/<DT>/<nama> dan
-# frappe.client.has_permission sebagai user_limited dan user_perm (token API), S5a N1. Upstream:
-# workspace.py:has_permission (publik atau tanpa for_user: Users dan Flow yang ber-role tetap boleh dibaca),
-# dock.py:has_permission (layer situs hanya Administrator/Workspace Manager), dashboard_chart.py:has_permission
-# (DocType chart ber-read: Notifications By Type boleh, Login Activity tidak), number_card.py:has_permission
-# (DocType kartu tidak ber-read untuk KT User).
+# has_permission hooks of the Desk navigation DocTypes per document through GET /api/resource/<DT>/<name> and
+# frappe.client.has_permission as user_limited and user_perm (API token), S5a N1. Upstream:
+# workspace.py:has_permission (public or without for_user: Users and Flow, which have roles, can still be read),
+# dock.py:has_permission (site layer only for Administrator/Workspace Manager), dashboard_chart.py:has_permission
+# (chart DocType with read: Notifications By Type allowed, Login Activity not), number_card.py:has_permission
+# (the card's DocType has no read for KT User).
 name: read/perm/desk_doctypes_doc
 milestone: M4
 headers:
@@ -18,14 +18,14 @@ steps:
       headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001" }
     expect_same: [status, raw]
 
-  - name: Workspace Users ber-role tetap boleh dibaca
+  - name: Workspace Users with roles is still readable
     request:
       method: GET
       path: /api/resource/Workspace/Users
       headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001" }
     expect_same: [status, raw]
 
-  - name: Dock frappe layer situs ditolak
+  - name: Dock frappe of the site layer rejected
     request:
       method: GET
       path: /api/resource/Dock/frappe
@@ -39,21 +39,21 @@ steps:
       headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001" }
     expect_same: [status, raw]
 
-  - name: Dashboard Chart Login Activity ditolak
+  - name: Dashboard Chart Login Activity rejected
     request:
       method: GET
       path: /api/resource/Dashboard Chart/Login Activity
       headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001" }
     expect_same: [status, body]
 
-  - name: Number Card Users ditolak
+  - name: Number Card Users rejected
     request:
       method: GET
       path: /api/resource/Number Card/Users
       headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001" }
     expect_same: [status, body]
 
-  - name: Number Card Error Logs ditolak
+  - name: Number Card Error Logs rejected
     request:
       method: GET
       path: /api/resource/Number Card/Error Logs
@@ -92,8 +92,8 @@ steps:
       query: { doctype: Number Card, docname: Users, perm_type: read }
     expect_same: [status, raw]
 
-  # getdoc Workspace memanggil `onload` controller (STUB S-DOC-12, bukan cakupan S5a); client.get memeriksa hook
-  # has_permission Workspace yang sama lewat `doc.check_permission("read")`.
+  # getdoc of Workspace calls the controller `onload` (STUB S-DOC-12, not in the scope of S5a); client.get checks the
+  # same Workspace has_permission hook through `doc.check_permission("read")`.
   - name: client.get Workspace Build user_perm
     request:
       method: GET
@@ -102,7 +102,7 @@ steps:
       query: { doctype: Workspace, name: Build }
     expect_same: [status, body]
 
-  - name: getdoc Dock frappe user_perm ditolak
+  - name: getdoc Dock frappe user_perm rejected
     request:
       method: GET
       path: /api/method/frappe.desk.form.load.getdoc

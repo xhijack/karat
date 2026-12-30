@@ -1,55 +1,55 @@
-# Izin hapus (FR-DOC-11, FR-PERM; tahap S12, docs/m3/delete.md 2.17). `model/delete_doc.py: delete_doc` ->
-# `check_permission_and_not_submitted`: `doc.has_permission("delete")` (tidak untuk Administrator) sebelum
-# `on_trash` dan sebelum cek link, jadi user tanpa izin mendapat 403 walau dokumennya ter-link. User Permission
-# (`user_perm` hanya `kt-simple-seed-1`), izin role (KT User hanya `read` di KT Types), `if_owner` (KT Owned), Website
-# User. Nama tidak ada -> 404 sebelum cek izin (`frappe.db.exists`), kecuali Website User yang ditolak di
-# `api/v1.py`/`handle_does_not_exist_error` (403). Baris child lewat v1: izin `delete` dicek pada `parenttype`;
-# lewat v2: `parent.has_permission("write")`. Deleted Document `owner` dan Comment `comment_email` = user yang
-# menghapus. Dokumen KT Parent dan KT Owned dibuat lewat v2 ber-`name` (tanpa counter). Semua dokumen Administrator
-# dibuat lebih dulu: langkah ber-token mengirim `Cookie: ""` dan respons Guest-nya menimpa cookie jar sesi, jadi
-# bersih-bersih memakai login Administrator ulang.
+# Delete permission (FR-DOC-11, FR-PERM; stage S12, docs/m3/delete.md 2.17). `model/delete_doc.py: delete_doc` ->
+# `check_permission_and_not_submitted`: `doc.has_permission("delete")` (not for Administrator) before `on_trash` and
+# before the link check, so a user without permission gets 403 even if the document is linked. User Permission
+# (`user_perm` only `kt-simple-seed-1`), role permission (KT User has only `read` on KT Types), `if_owner` (KT Owned),
+# Website User. A missing name -> 404 before the permission check (`frappe.db.exists`), except for a Website User, who
+# is rejected in `api/v1.py`/`handle_does_not_exist_error` (403). Child rows through v1: the `delete` permission is
+# checked on `parenttype`; through v2: `parent.has_permission("write")`. Deleted Document `owner` and Comment
+# `comment_email` = the user who deletes. KT Parent and KT Owned documents are created through v2 with a `name` (no
+# counter). All Administrator documents are created first: a step with a token sends `Cookie: ""` and its Guest response
+# overwrites the session cookie jar, so the cleanup uses a new Administrator login.
 name: write/delete/permission
 as: Administrator
 milestone: M3
 vars:
   t: "e2e-${uniq}-dperm"
 steps:
-  - name: Administrator membuat KT Simple tanpa perujuk
+  - name: Administrator creates KT Simple without references
     request:
       method: POST
       path: /api/v2/document/KT Simple
       json: { name: "${t}-s0", title: "${t}-s0" }
     expect_same: [status, body]
 
-  - name: Administrator membuat KT Simple yang akan dirujuk
+  - name: Administrator creates KT Simple that will be referenced
     request:
       method: POST
       path: /api/v2/document/KT Simple
       json: { name: "${t}-s1", title: "${t}-s1" }
     expect_same: [status, body]
 
-  - name: Administrator membuat KT Types tanpa link
+  - name: Administrator creates KT Types without links
     request:
       method: POST
       path: /api/resource/KT Types
       json: { name: "${t}-k1", title: "${t}-k1" }
     expect_same: [status, body]
 
-  - name: Administrator membuat KT Types yang merujuk KT Simple
+  - name: Administrator creates KT Types that references KT Simple
     request:
       method: POST
       path: /api/resource/KT Types
       json: { name: "${t}-k2", title: "${t}-k2", ref_simple: "${t}-s1" }
     expect_same: [status, body]
 
-  - name: Administrator membuat KT Owned
+  - name: Administrator creates KT Owned
     request:
       method: POST
       path: /api/v2/document/KT Owned
       json: { name: "${t}-o", title: "${t}-o", qty: 1 }
     expect_same: [status, body]
 
-  - name: Administrator membuat KT Parent dengan tiga baris
+  - name: Administrator creates KT Parent with three rows
     request:
       method: POST
       path: /api/v2/document/KT Parent
@@ -62,14 +62,14 @@ steps:
           - { name: "${t}-c3", item: "${t}-i3" }
     expect_same: [status, body]
 
-  - name: user_perm hapus di luar User Permission (403)
+  - name: user_perm delete outside User Permission (403)
     request:
       method: DELETE
       path: "/api/resource/KT Simple/${t}-s0"
       headers: { Authorization: "token ktpermkey000001:ktpermsec000001", Cookie: "" }
     expect_same: [status, error_shape, body, raw]
 
-  - name: user_perm hapus dokumen ter-link, izin dicek lebih dulu (403)
+  - name: user_perm delete linked document, permission is checked first (403)
     request:
       method: POST
       path: /api/method/frappe.client.delete
@@ -77,28 +77,28 @@ steps:
       json: { doctype: KT Simple, name: "${t}-s1" }
     expect_same: [status, error_shape, body, raw]
 
-  - name: user_limited hapus KT Types tanpa izin delete (403)
+  - name: user_limited delete KT Types without delete permission (403)
     request:
       method: DELETE
       path: "/api/resource/KT Types/${t}-k1"
       headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "" }
     expect_same: [status, error_shape, body, raw]
 
-  - name: user_limited hapus KT Owned milik Administrator (if_owner, 403)
+  - name: user_limited delete KT Owned owned by Administrator (if_owner, 403)
     request:
       method: DELETE
       path: "/api/resource/KT Owned/${t}-o"
       headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "" }
     expect_same: [status, error_shape, body, raw]
 
-  - name: user_limited hapus nama tidak ada (404)
+  - name: user_limited delete name does not exist (404)
     request:
       method: DELETE
       path: "/api/resource/KT Simple/${t}-tidak-ada"
       headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "" }
     expect_same: [status, error_shape, body, raw]
 
-  - name: user_limited hapus dokumen ter-link (417)
+  - name: user_limited delete linked document (417)
     request:
       method: DELETE
       path: "/api/resource/KT Simple/${t}-s1"
@@ -110,7 +110,7 @@ steps:
       - { table: tabKT Owned, where: "name like '${t}-%'", settle: 5000 }
       - { table: tabDeleted Document, where: "deleted_name like '${t}-%'", settle: 5000 }
 
-  - name: user_limited membuat KT Simple sendiri
+  - name: user_limited creates its own KT Simple
     request:
       method: POST
       path: /api/v2/document/KT Simple
@@ -118,7 +118,7 @@ steps:
       json: { name: "${t}-s2", title: "${t}-s2" }
     expect_same: [status, body]
 
-  - name: user_limited v2 DELETE miliknya (202)
+  - name: user_limited v2 DELETE its own document (202)
     request:
       method: DELETE
       path: "/api/v2/document/KT Simple/${t}-s2"
@@ -129,7 +129,7 @@ steps:
       - { table: tabDeleted Document, where: "deleted_doctype = 'KT Simple' and deleted_name = '${t}-s2'", settle: 5000 }
       - { table: tabComment, where: "comment_type = 'Deleted' and subject = 'KT Simple ${t}-s2'", settle: 5000 }
 
-  - name: user_limited v1 DELETE baris child (izin delete KT Parent, 202)
+  - name: user_limited v1 DELETE child row (delete permission on KT Parent, 202)
     request:
       method: DELETE
       path: "/api/resource/KT Child/${t}-c1"
@@ -139,7 +139,7 @@ steps:
       - { table: tabKT Child, where: "parent = '${t}-p'", settle: 5000 }
       - { table: tabDeleted Document, where: "deleted_doctype = 'KT Child' and deleted_name = '${t}-c1'", settle: 5000 }
 
-  - name: user_limited v2 DELETE baris child lewat induk (202)
+  - name: user_limited v2 DELETE child row through the parent (202)
     request:
       method: DELETE
       path: "/api/v2/document/KT Child/${t}-c2"
@@ -155,52 +155,52 @@ steps:
       json: { usr: user_website@example.com, pwd: "Karat#Test1" }
     expect_same: [status]
 
-  - name: user_website hapus dokumen yang ada (403)
+  - name: user_website delete existing document (403)
     request: { method: DELETE, path: "/api/resource/KT Simple/${t}-s1" }
     expect_same: [status, error_shape, body, raw]
 
-  - name: user_website hapus nama tidak ada (403)
+  - name: user_website delete name does not exist (403)
     request: { method: DELETE, path: "/api/resource/KT Simple/${t}-tidak-ada" }
     expect_same: [status, error_shape, body, raw]
 
-  - name: user_website v2 DELETE baris child (403)
+  - name: user_website v2 DELETE child row (403)
     request: { method: DELETE, path: "/api/v2/document/KT Child/${t}-c3" }
     expect_same: [status, error_shape, body, raw]
 
-  - name: user_website v1 DELETE baris child (403 lewat parenttype)
+  - name: user_website v1 DELETE child row (403 through parenttype)
     request: { method: DELETE, path: "/api/resource/KT Child/${t}-c3" }
     expect_same: [status, error_shape, body, raw]
     db_check:
       - { table: tabKT Child, where: "parent = '${t}-p'", settle: 5000 }
 
-  - name: login Administrator lagi untuk bersih-bersih
+  - name: login Administrator again for the cleanup
     request:
       method: POST
       path: /api/method/login
       json: { usr: Administrator, pwd: admin }
     expect_same: [status]
 
-  - name: bersihkan KT Parent
+  - name: clean up KT Parent
     request: { method: DELETE, path: "/api/resource/KT Parent/${t}-p" }
     expect_same: [status, body, raw]
 
-  - name: bersihkan KT Types perujuk
+  - name: clean up the referencing KT Types
     request: { method: DELETE, path: "/api/resource/KT Types/${t}-k2" }
     expect_same: [status, body, raw]
 
-  - name: bersihkan KT Types
+  - name: clean up KT Types
     request: { method: DELETE, path: "/api/resource/KT Types/${t}-k1" }
     expect_same: [status, body, raw]
 
-  - name: bersihkan KT Owned
+  - name: clean up KT Owned
     request: { method: DELETE, path: "/api/resource/KT Owned/${t}-o" }
     expect_same: [status, body, raw]
 
-  - name: bersihkan KT Simple tanpa perujuk
+  - name: clean up KT Simple without references
     request: { method: DELETE, path: "/api/resource/KT Simple/${t}-s0" }
     expect_same: [status, body, raw]
 
-  - name: bersihkan KT Simple
+  - name: clean up KT Simple
     request: { method: DELETE, path: "/api/resource/KT Simple/${t}-s1" }
     expect_same: [status, body, raw]
     db_check:

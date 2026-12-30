@@ -1,13 +1,14 @@
-"""Perekam urutan `Document.run_method` insert dan simpan User (M5 S17, syarat selesai plan bagian 3.2 S17).
+"""Recorder of the `Document.run_method` order of a User insert and save (M5 S17, completion condition of plan section
+3.2 S17).
 
-Pola `oracle/scripts/record_hook_order.py` (M3 S6), tetapi dijalankan di oracle efemeral (OE) lewat
-`oracle/scripts/record_hook_order_user.sh`, karena User tidak ditulis di oracle hidup (M5-D5 b), juga tidak dalam
-transaksi yang di-rollback (`frappe.clear_cache(user=...)` membuang kunci Redis oracle). Semua tulisan berada dalam satu
-transaksi yang di-rollback di blok `finally` sebelum hasil dicetak.
+The method of `oracle/scripts/record_hook_order.py` (M3 S6), but run on the ephemeral oracle (OE) through
+`oracle/scripts/record_hook_order_user.sh`, because no User is written on the live oracle (M5-D5 b), not even in a
+transaction that is rolled back (`frappe.clear_cache(user=...)` drops Redis keys of the oracle). All writes are in one
+transaction that is rolled back in the `finally` block before the result is printed.
 
-Setiap baris keluaran: `== <bagian>` atau `<DocType>.<event>` untuk setiap panggilan `run_method` pada dokumen apa pun
-kecuali Version (`track_changes`, disaring seperti perekam M3). Dokumen internal yang dibuat User (DocShare
-`share_with_self`, Notification Settings `create_notification_settings`) ikut tercatat. Dicetak dengan awalan `HO| `.
+Each output line: `== <section>` or `<DocType>.<event>` for every `run_method` call on any document except Version
+(`track_changes`, filtered out as in the M3 recorder). Internal documents that User creates (DocShare `share_with_self`,
+Notification Settings `create_notification_settings`) are recorded too. Printed with the prefix `HO| `.
 """
 
 import frappe

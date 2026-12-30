@@ -1,12 +1,12 @@
-# Role Permission Manager tulis (M5 S15, FR-DESK-9; docs/m5/users.md 2.1 C, 2.5, J9-J11): permission_manager.py:add
-# (permissions.add_permission: setup_custom_perms menyalin DocPerm ke Custom DocPerm, Permission Log per baris
-# for_doctype DocType, aturan baru read; aturan ganda -> alert), update (larangan Report + If Owner dibandingkan
-# string J10; update_permission_property mengubah aturan terbaru tanpa saringan if_owner; if_owner=1 -> report 0;
-# validate_permissions_for_doctype memvalidasi DocPerm standar, bukan Custom DocPerm J9), remove (J11: aturan
-# terakhir -> 417 "There must be atleast one permission rule." dan rollback), reset (reset_perms +
-# clear_permissions_cache). Custom DocPerm.on_update -> frappe.clear_cache(doctype=parent). DocType KT Perm Target
-# (fixture v5, tanpa Custom DocPerm) dan KT Simple; role KT Manager (tanpa aturan). Karat dulu 501 (S-HTTP-02 /
-# S-DOC-12 controller Custom DocPerm). reset: menulis Custom DocPerm, Permission Log, dan Deleted Document.
+# Role Permission Manager writes (M5 S15, FR-DESK-9; docs/m5/users.md 2.1 C, 2.5, J9-J11): permission_manager.py:add
+# (permissions.add_permission: setup_custom_perms copies DocPerm to Custom DocPerm, a Permission Log per row with
+# for_doctype DocType, new rule read; duplicate rule -> alert), update (the ban on Report + If Owner is compared as
+# strings J10; update_permission_property changes the newest rule without filtering on if_owner; if_owner=1 -> report 0;
+# validate_permissions_for_doctype validates the standard DocPerm, not Custom DocPerm J9), remove (J11: the last rule ->
+# 417 "There must be atleast one permission rule." and a rollback), reset (reset_perms + clear_permissions_cache).
+# Custom DocPerm.on_update -> frappe.clear_cache(doctype=parent). DocTypes KT Perm Target (fixture v5, without Custom
+# DocPerm) and KT Simple; role KT Manager (no rules). Karat used to give 501 (S-HTTP-02 / S-DOC-12 Custom DocPerm
+# controller). reset: writes Custom DocPerm, Permission Log, and Deleted Document.
 name: write/perm_manager/add_update_remove
 as: Administrator
 milestone: M5
@@ -16,7 +16,7 @@ headers:
   X-Frappe-CMD: ""
   X-Requested-With: XMLHttpRequest
 steps:
-  - name: get_permissions KT Perm Target sebelum (DocPerm standar)
+  - name: get_permissions KT Perm Target before (standard DocPerm)
     request:
       method: POST
       path: /api/method/frappe.core.page.permission_manager.permission_manager.get_permissions
@@ -25,7 +25,7 @@ steps:
     expect_same: [status, body]
     unordered: ["body.message[*].linked_doctypes"]
 
-  - name: add KT Manager level 0 (salin DocPerm lalu aturan baru)
+  - name: add KT Manager level 0 (copies the DocPerm, then the new rule)
     request:
       method: POST
       path: /api/method/frappe.core.page.permission_manager.permission_manager.add
@@ -36,7 +36,7 @@ steps:
       - { table: tabCustom DocPerm, where: "parent = 'KT Perm Target'" }
       - { table: tabPermission Log, where: "for_document = 'KT Perm Target'" }
 
-  - name: add aturan yang sama lagi (alert, tanpa tulis)
+  - name: add the same rule again (alert, no write)
     request:
       method: POST
       path: /api/method/frappe.core.page.permission_manager.permission_manager.add
@@ -46,17 +46,17 @@ steps:
     db_check:
       - { table: tabCustom DocPerm, where: "parent = 'KT Perm Target'", columns: [name, role, permlevel, read] }
 
-  - name: get_permissions KT Perm Target sesudah add (Custom DocPerm tanpa parenttype)
+  - name: get_permissions KT Perm Target after the add (Custom DocPerm without parenttype)
     request:
       method: POST
       path: /api/method/frappe.core.page.permission_manager.permission_manager.get_permissions
       headers: { Origin: "${origin}" }
       form: { doctype: KT Perm Target }
     expect_same: [status, body]
-    # Urutan baris berpermlevel sama tidak ditentukan upstream: `get_permissions` memakai
-    # `frappe.get_all("Custom DocPerm", order_by="permlevel")` dan nama baris salinan `copy_perms` serta aturan baru
-    # adalah hash acak, jadi System Manager dan KT Manager level 0 bertukar tempat antar-run (self-check G2 putaran
-    # 3/3, 15 Des 2026). Isi tiap baris tetap dibandingkan (multiset).
+    # Upstream does not define the order of rows with the same permlevel: `get_permissions` uses
+    # `frappe.get_all("Custom DocPerm", order_by="permlevel")` and the names of the rows copied by `copy_perms` and of
+    # the new rule are random hashes, so System Manager and KT Manager level 0 swap places between runs (self-check G2
+    # round 3/3, 15 Dec 2026). The content of every row is still compared (multiset).
     unordered: ["body.message", "body.message[*].linked_doctypes"]
 
   - name: update write 1 (string form)
@@ -70,7 +70,7 @@ steps:
       - { table: tabCustom DocPerm, where: "parent = 'KT Perm Target' and role = 'KT Manager'" }
       - { table: tabPermission Log, where: "for_document = 'KT Perm Target' and status = 'Updated'" }
 
-  - name: update report dengan if_owner string 1 ditolak
+  - name: update report with if_owner string 1 rejected
     request:
       method: POST
       path: /api/method/frappe.core.page.permission_manager.permission_manager.update
@@ -78,7 +78,7 @@ steps:
       form: { doctype: KT Perm Target, role: KT Manager, permlevel: "0", ptype: report, value: "1", if_owner: "1" }
     expect_same: [status, body]
 
-  - name: update report dengan if_owner JSON angka lolos (J10)
+  - name: update report with if_owner JSON number passes (J10)
     request:
       method: POST
       path: /api/method/frappe.core.page.permission_manager.permission_manager.update
@@ -88,7 +88,7 @@ steps:
     db_check:
       - { table: tabCustom DocPerm, where: "parent = 'KT Perm Target' and role = 'KT Manager'", columns: [name, report, if_owner] }
 
-  - name: update if_owner 1 (report ikut 0)
+  - name: update if_owner 1 (report also becomes 0)
     request:
       method: POST
       path: /api/method/frappe.core.page.permission_manager.permission_manager.update
@@ -98,7 +98,7 @@ steps:
     db_check:
       - { table: tabCustom DocPerm, where: "parent = 'KT Perm Target' and role = 'KT Manager'", columns: [name, report, if_owner, write] }
 
-  - name: update submit di DocType tidak submittable lolos (J9)
+  - name: update submit on a DocType that is not submittable passes (J9)
     request:
       method: POST
       path: /api/method/frappe.core.page.permission_manager.permission_manager.update
@@ -108,7 +108,7 @@ steps:
     db_check:
       - { table: tabCustom DocPerm, where: "parent = 'KT Perm Target' and role = 'KT Manager'", columns: [name, submit] }
 
-  - name: update value null (Check menjadi 0)
+  - name: update value null (Check becomes 0)
     request:
       method: POST
       path: /api/method/frappe.core.page.permission_manager.permission_manager.update
@@ -149,7 +149,7 @@ steps:
     db_check:
       - { table: tabCustom DocPerm, where: "parent = 'KT Perm Target'", columns: [name, role, permlevel] }
 
-  - name: remove aturan terakhir ditolak dan rollback (J11)
+  - name: remove of the last rule rejected and rolled back (J11)
     request:
       method: POST
       path: /api/method/frappe.core.page.permission_manager.permission_manager.remove
@@ -159,7 +159,7 @@ steps:
     db_check:
       - { table: tabCustom DocPerm, where: "parent = 'KT Perm Target'", columns: [name, role, permlevel] }
 
-  - name: reset KT Perm Target (semua Custom DocPerm dihapus)
+  - name: reset KT Perm Target (all Custom DocPerm deleted)
     request:
       method: POST
       path: /api/method/frappe.core.page.permission_manager.permission_manager.reset
@@ -169,7 +169,7 @@ steps:
     db_check:
       - { table: tabCustom DocPerm, where: "parent = 'KT Perm Target'", columns: [name] }
 
-  - name: update KT Simple tanpa Custom DocPerm (salin, refresh)
+  - name: update KT Simple without Custom DocPerm (copy, refresh)
     request:
       method: POST
       path: /api/method/frappe.core.page.permission_manager.permission_manager.update
@@ -179,7 +179,7 @@ steps:
     db_check:
       - { table: tabCustom DocPerm, where: "parent = 'KT Simple'" }
 
-  - name: add oleh user_sysmgr (changed_by bukan Administrator)
+  - name: add by user_sysmgr (changed_by is not Administrator)
     request:
       method: POST
       path: /api/method/frappe.core.page.permission_manager.permission_manager.add
@@ -190,7 +190,7 @@ steps:
       - { table: tabCustom DocPerm, where: "parent = 'KT Simple' and role = 'KT Manager'" }
       - { table: tabPermission Log, where: "for_document = 'KT Simple' and changed_by = 'user_sysmgr@example.com'" }
 
-  - name: add oleh user_limited ditolak
+  - name: add by user_limited rejected
     request:
       method: POST
       path: /api/method/frappe.core.page.permission_manager.permission_manager.add
@@ -198,7 +198,7 @@ steps:
       form: { parent: KT Simple, role: KT User, permlevel: "0" }
     expect_same: [status, body]
 
-  - name: add parent tidak ada (DocType not found, rollback)
+  - name: add parent does not exist (DocType not found, rollback)
     request:
       method: POST
       path: /api/method/frappe.core.page.permission_manager.permission_manager.add
@@ -208,7 +208,7 @@ steps:
     db_check:
       - { table: tabCustom DocPerm, where: "parent = 'Tidak Ada S15'", columns: [name] }
 
-  - name: add role tidak ada (validasi Link, rollback)
+  - name: add role does not exist (Link validation, rollback)
     request:
       method: POST
       path: /api/method/frappe.core.page.permission_manager.permission_manager.add
@@ -218,7 +218,7 @@ steps:
     db_check:
       - { table: tabCustom DocPerm, where: "parent = 'KT Perm Target'", columns: [name] }
 
-  - name: add permlevel bukan int
+  - name: add permlevel not an int
     request:
       method: POST
       path: /api/method/frappe.core.page.permission_manager.permission_manager.add

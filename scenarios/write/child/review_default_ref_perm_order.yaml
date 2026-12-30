@@ -1,8 +1,8 @@
-# Temuan review L1e-21 (K26, FR-DOC-4, FR-DOC-6; tahap S22). `model/document.py:insert` menjalankan `_set_defaults`
-# (template child untuk setiap field tabel, `create_new.py:get_default_based_on_another_field` -> `frappe.db.
-# get_value("KT Simple", parent_doc.kt_simple, "qty")`) sebelum `check_permission("create")`. Nilai float
-# membuat `database/query.py:Engine.apply_filters` melempar `ValueError` (500) lebih dulu daripada PermissionError
-# untuk Website User tanpa izin create KT Validate. Kontrol: nilai teks sah -> 403.
+# Review finding L1e-21 (K26, FR-DOC-4, FR-DOC-6; stage S22). `model/document.py:insert` runs `_set_defaults`
+# (a child template for every table field, `create_new.py:get_default_based_on_another_field` -> `frappe.db.
+# get_value("KT Simple", parent_doc.kt_simple, "qty")`) before `check_permission("create")`. A float value
+# makes `database/query.py:Engine.apply_filters` raise `ValueError` (500) before the PermissionError
+# for a Website User without create permission on KT Validate. Control: a valid text value -> 403.
 name: write/child/review_default_ref_perm_order
 as: user_website@example.com
 milestone: M3
@@ -10,14 +10,14 @@ isolation: shared
 vars:
   t: "e2e-${uniq}-rdrp"
 steps:
-  - name: kt_simple float tanpa izin create (ValueError sebelum PermissionError)
+  - name: kt_simple float without create permission (ValueError before PermissionError)
     request:
       method: POST
       path: /api/resource/KT Validate
       json: { title: "${t}-1", kt_simple: 1.5 }
     expect_same: [status, body]
 
-  - name: kt_simple teks tanpa izin create (PermissionError)
+  - name: kt_simple text without create permission (PermissionError)
     request:
       method: POST
       path: /api/resource/KT Validate

@@ -1,7 +1,7 @@
-# Argumen reportview selain filter (docs/m1/reportview.md §2.5-2.12): start/page_length/limit (offset tanpa
-# limit memakai MAX_LIMIT), order_by absen (urutan meta) vs kosong vs multi kolom, alias, distinct dan
-# group_by bersama with_comment_count, fields "*" (get_permitted_fields), fields kosong, body JSON, dan
-# filters="" (`name = ''`). Semua dibatasi ke seed.
+# reportview arguments other than filters (docs/m1/reportview.md §2.5-2.12): start/page_length/limit (an offset without
+# a limit uses MAX_LIMIT), order_by absent (meta order) vs empty vs several columns, aliases, distinct and
+# group_by together with with_comment_count, fields "*" (get_permitted_fields), empty fields, JSON body, and
+# filters="" (`name = ''`). All are limited to the seeds.
 name: read/reportview_options
 as: Administrator
 headers:
@@ -10,7 +10,7 @@ headers:
   X-Requested-With: XMLHttpRequest
   X-Frappe-Doctype: KT%20Simple
 steps:
-  - name: start dan page_length
+  - name: start and page_length
     request:
       method: QUERY
       path: /api/method/frappe.desk.reportview.get
@@ -24,7 +24,7 @@ steps:
         page_length: 1
     expect_same: [status, body, raw]
 
-  - name: offset tanpa limit
+  - name: offset without limit
     request:
       method: QUERY
       path: /api/method/frappe.desk.reportview.get
@@ -38,7 +38,7 @@ steps:
         page_length: 0
     expect_same: [status, body, raw]
 
-  - name: limit menang atas page_length
+  - name: limit wins over page_length
     request:
       method: QUERY
       path: /api/method/frappe.desk.reportview.get
@@ -52,7 +52,7 @@ steps:
         page_length: 2
     expect_same: [status, body, raw]
 
-  - name: order_by absen memakai urutan meta
+  - name: absent order_by uses the meta order
     request:
       method: QUERY
       path: /api/method/frappe.desk.reportview.get
@@ -63,7 +63,7 @@ steps:
         filters: [[KT Simple, name, like, kt-simple-seed-%]]
     expect_same: [status, body, raw]
 
-  - name: order_by kosong tanpa ORDER BY
+  - name: empty order_by without ORDER BY
     request:
       method: QUERY
       path: /api/method/frappe.desk.reportview.get
@@ -75,7 +75,7 @@ steps:
         order_by: ""
     expect_same: [status, body, raw]
 
-  - name: order_by multi kolom
+  - name: order_by several columns
     request:
       method: QUERY
       path: /api/method/frappe.desk.reportview.get
@@ -87,7 +87,7 @@ steps:
         order_by: 'status asc, `tabKT Simple`.`qty` desc'
     expect_same: [status, body, raw]
 
-  - name: alias dan order_by alias
+  - name: alias and order_by alias
     request:
       method: QUERY
       path: /api/method/frappe.desk.reportview.get
@@ -99,7 +99,7 @@ steps:
         order_by: t asc
     expect_same: [status, body, raw]
 
-  - name: distinct tanpa name membuang _comment_count
+  - name: distinct without name drops _comment_count
     request:
       method: QUERY
       path: /api/method/frappe.desk.reportview.get
@@ -112,7 +112,7 @@ steps:
         with_comment_count: 1
     expect_same: [status, body, raw]
 
-  - name: distinct dengan name tetap menghitung komentar
+  - name: distinct with name still counts comments
     request:
       method: QUERY
       path: /api/method/frappe.desk.reportview.get
@@ -125,7 +125,7 @@ steps:
         with_comment_count: "true"
     expect_same: [status, body, raw]
 
-  - name: group_by dengan comment count
+  - name: group_by with comment count
     request:
       method: QUERY
       path: /api/method/frappe.desk.reportview.get
@@ -139,7 +139,7 @@ steps:
         with_comment_count: 1
     expect_same: [status, body, raw]
 
-  - name: fields bintang lewat get_list
+  - name: star fields through get_list
     request:
       method: GET
       path: /api/method/frappe.desk.reportview.get_list
@@ -150,7 +150,7 @@ steps:
         _: "1"
     expect_same: [status, headers.content-type, body, raw]
 
-  - name: tanpa fields hanya name
+  - name: without fields only name
     request:
       method: QUERY
       path: /api/method/frappe.desk.reportview.get
@@ -161,7 +161,7 @@ steps:
         with_comment_count: 1
     expect_same: [status, body, raw]
 
-  - name: body JSON dengan nilai asli
+  - name: JSON body with native values
     request:
       method: QUERY
       path: /api/method/frappe.desk.reportview.get
@@ -176,7 +176,7 @@ steps:
         page_length: 5
     expect_same: [status, headers.content-type, body, raw]
 
-  - name: filters kosong berarti name kosong
+  - name: empty filters mean empty name
     request:
       method: QUERY
       path: /api/method/frappe.desk.reportview.get
@@ -187,7 +187,7 @@ steps:
         filters: ""
     expect_same: [status, body, raw]
 
-  - name: GET dengan query string seperti QUERY
+  - name: GET with a query string like QUERY
     request:
       method: GET
       path: /api/method/frappe.desk.reportview.get

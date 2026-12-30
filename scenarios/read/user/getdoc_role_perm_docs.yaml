@@ -1,7 +1,8 @@
-# getdoc dokumen administrasi izin (M5 S15, FR-DESK-9; docs/m5/users.md bagian 3): Role (KT User, System Manager,
-# All; controller Role tanpa onload), Custom DocPerm seed t6jo83rihn (controller Ported S15), User Permission seed
-# t6j42j44d9, dan DocShare seed; docinfo standar, _link_titles, tanpa __onload. Karat dulu 501 untuk Custom DocPerm
-# (S-DOC-12). user_limited ditolak. Baca saja (getdoc DocType tanpa track_seen/track_views tidak menulis).
+# getdoc of the permission administration documents (M5 S15, FR-DESK-9; docs/m5/users.md section 3): Role (KT User,
+# System Manager, All; Role controller without onload), Custom DocPerm seed t6jo83rihn (controller Ported S15), User
+# Permission seed t6j42j44d9, and the seed DocShare; standard docinfo, _link_titles, no __onload. Karat used to answer
+# 501 for Custom DocPerm (S-DOC-12). user_limited is rejected. Read only (getdoc of a DocType without
+# track_seen/track_views does not write).
 name: read/user/getdoc_role_perm_docs
 as: Administrator
 milestone: M5
@@ -65,7 +66,7 @@ steps:
       query: { doctype: User Permission, name: rdjrrcek6d }
     expect_same: [status, body]
 
-  - name: getdoc Custom DocPerm sebagai user_limited ditolak
+  - name: getdoc Custom DocPerm as user_limited rejected
     request:
       method: GET
       path: /api/method/frappe.desk.form.load.getdoc
@@ -73,7 +74,7 @@ steps:
       headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "sid=Guest" }
     expect_same: [status, body]
 
-  - name: getdoc Role sebagai user_limited ditolak
+  - name: getdoc Role as user_limited rejected
     request:
       method: GET
       path: /api/method/frappe.desk.form.load.getdoc

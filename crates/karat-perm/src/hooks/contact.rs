@@ -1,12 +1,13 @@
-//! Port hook permission Contact dan Address (FR-PERM-6, M4 W13, tahap S9): `frappe/contacts/address_and_contact.py`
-//! `has_permission` (71-89), `get_permission_query_conditions_for_contact`/`_for_address` (92-97),
-//! `get_permission_query_conditions` (100-120), dan `get_permitted_and_not_permitted_links` (123-139), terdaftar di
-//! `frappe/hooks.py:has_permission`/`permission_query_conditions` untuk `Contact` dan `Address`.
+//! Port of the Contact and Address permission hooks (FR-PERM-6, M4 W13, stage S9):
+//! `frappe/contacts/address_and_contact.py` `has_permission` (71-89),
+//! `get_permission_query_conditions_for_contact`/`_for_address` (92-97), `get_permission_query_conditions` (100-120),
+//! and `get_permitted_and_not_permitted_links` (123-139), registered in
+//! `frappe/hooks.py:has_permission`/`permission_query_conditions` for `Contact` and `Address`.
 //!
-//! Hanya field Link (`Meta.get_link_fields`) ber-`options` Customer, Supplier, Company, atau Sales Partner yang
-//! dihitung. DocType tujuan yang ada di `frappe.permissions.get_doctypes_with_read()` (tanpa argumen user: selalu user
-//! sesi, juga saat hook dipanggil untuk user lain) menjadi "permitted", sisanya "not permitted". Tanpa link "not
-//! permitted" kedua hook tidak membatasi apa pun (site frappe saja: Contact/Address tidak punya field seperti itu).
+//! Only Link fields (`Meta.get_link_fields`) with `options` Customer, Supplier, Company, or Sales Partner count. Target
+//! DocTypes that are in `frappe.permissions.get_doctypes_with_read()` (without a user argument: always the session
+//! user, also when the hook is called for another user) become "permitted", the rest "not permitted". Without a "not
+//! permitted" link neither hook restricts anything (a site with frappe only: Contact/Address have no such fields).
 
 use super::{col, text};
 use crate::{HasPerm, has_permission};
@@ -21,21 +22,22 @@ const QUERY_CONTACT: &str =
 const QUERY_ADDRESS: &str =
     "frappe.contacts.address_and_contact.get_permission_query_conditions_for_address";
 
-/// Path manifest `has_permission` yang di-port submodul ini (Contact dan Address memakai fungsi yang sama).
+/// Manifest paths of `has_permission` ported by this submodule (Contact and Address use the same function).
 pub const PORTED_HAS_PERMISSION: [&str; 1] = [HAS_PERMISSION];
 
-/// Path manifest `permission_query_conditions` yang di-port submodul ini.
+/// Manifest paths of `permission_query_conditions` ported by this submodule.
 pub const PORTED_QUERY: [&str; 2] = [QUERY_CONTACT, QUERY_ADDRESS];
 
-/// DocType tujuan Link yang diperiksa (`get_permitted_and_not_permitted_links`).
+/// Link target DocTypes that are checked (`get_permitted_and_not_permitted_links`).
 const LINKED: [&str; 4] = ["Customer", "Supplier", "Company", "Sales Partner"];
 
-/// Implementasi `has_permission` submodul ini untuk `path` manifest (None = bukan milik submodul ini).
+/// This submodule's `has_permission` implementation for the manifest `path` (None = not owned by this submodule).
 pub fn has_permission_hook(path: &str) -> Option<HasPermissionHook> {
     (path == HAS_PERMISSION).then_some(contact_has_permission as HasPermissionHook)
 }
 
-/// Implementasi `permission_query_conditions` submodul ini untuk `path` manifest (None = bukan milik submodul ini).
+/// This submodule's `permission_query_conditions` implementation for the manifest `path` (None = not owned by this
+/// submodule).
 pub fn query_conditions_hook(path: &str) -> Option<QueryConditionHook> {
     match path {
         QUERY_CONTACT => Some(contact_query as QueryConditionHook),
@@ -44,7 +46,7 @@ pub fn query_conditions_hook(path: &str) -> Option<QueryConditionHook> {
     }
 }
 
-/// Satu field Link: `(fieldname, options)`.
+/// One Link field: `(fieldname, options)`.
 type LinkField = (String, String);
 
 /// `{"permitted_links": [...], "not_permitted_links": [...]}`.
@@ -54,7 +56,7 @@ pub struct Links {
     pub not_permitted: Vec<LinkField>,
 }
 
-/// Pilah field Link `(fieldname, options)` menurut daftar DocType yang dapat dibaca user sesi.
+/// Split the Link fields `(fieldname, options)` by the list of DocTypes the session user can read.
 pub fn split_links(link_fields: &[LinkField], readable: &[String]) -> Links {
     let mut out = Links::default();
     for (fieldname, options) in link_fields {
@@ -84,14 +86,14 @@ async fn permitted_links(ctx: &mut Ctx, doctype: &str) -> FrappeResult<Links> {
             )
         })
         .collect();
-    // `frappe.permissions.get_doctypes_with_read()` tanpa user: user sesi.
+    // `frappe.permissions.get_doctypes_with_read()` without a user: the session user.
     let readable = super::desk::doctypes_with_read(ctx, "").await?;
     Ok(split_links(&fields, &readable))
 }
 
-/// `address_and_contact.py:has_permission(doc, ptype, user)`: benar bila tidak ada link "not permitted", bila salah
-/// satu field link terisi dan `frappe.has_permission(options, ptype, doc=name)` (user sesi, `print_logs` bawaan),
-/// atau bila semua field link kosong.
+/// `address_and_contact.py:has_permission(doc, ptype, user)`: true when there is no "not permitted" link, when one
+/// of the link fields has a value and `frappe.has_permission(options, ptype, doc=name)` holds (session user, default
+/// `print_logs`), or when all link fields are empty.
 async fn allows(ctx: &mut Ctx, doc: &Document, ptype: &str) -> FrappeResult<bool> {
     let links = permitted_links(ctx, &doc.doctype).await?;
     if links.not_permitted.is_empty() {
@@ -119,9 +121,9 @@ fn contact_has_permission<'a>(
     Box::pin(allows(ctx, doc, ptype))
 }
 
-/// `get_permission_query_conditions(doctype)` atas hasil [`split_links`]: `None` (string kosong) bila tidak ada link
-/// "not permitted"; tanpa link "permitted" `` ( ifnull(`tab<dt>`.`f`, '')='' and ... ) ``; selain itu
-/// `` ( ifnull(`tab<dt>`.`f`, '')!='' or ... ) `` atas link "permitted".
+/// `get_permission_query_conditions(doctype)` on the result of [`split_links`]: `None` (empty string) when there is no
+/// "not permitted" link; without a "permitted" link `` ( ifnull(`tab<dt>`.`f`, '')='' and ... ) ``; otherwise `` (
+/// ifnull(`tab<dt>`.`f`, '')!='' or ... ) `` over the "permitted" links.
 pub fn link_condition(doctype: &str, links: &Links) -> Option<PermCond> {
     if links.not_permitted.is_empty() {
         return None;
@@ -173,7 +175,7 @@ mod tests {
 
     fn where_sql(cond: PermCond) -> String {
         let PermCond::Expr(c) = cond else {
-            panic!("bukan PermCond::Expr");
+            panic!("not a PermCond::Expr");
         };
         Query::select()
             .column(Asterisk)
@@ -183,7 +185,7 @@ mod tests {
     }
 
     #[test]
-    fn link_di_luar_empat_doctype_diabaikan() {
+    fn link_outside_four_doctypes_ignored() {
         let fields = [lf("user", "User"), lf("address", "Address")];
         let links = split_links(&fields, &["User".into()]);
         assert_eq!(links, Links::default());
@@ -191,11 +193,11 @@ mod tests {
     }
 
     #[test]
-    fn kondisi_tanpa_dan_dengan_link_permitted() {
+    fn conditions_without_and_with_permitted_link() {
         let fields = [lf("customer", "Customer"), lf("company", "Company")];
         let none = split_links(&fields, &[]);
         assert_eq!(none.not_permitted.len(), 2);
-        let sql = where_sql(link_condition("Contact", &none).expect("kondisi"));
+        let sql = where_sql(link_condition("Contact", &none).expect("condition"));
         assert!(
             sql.ends_with(
                 "WHERE IFNULL(`tabContact`.`customer`, '') = '' AND IFNULL(`tabContact`.`company`, '') = ''"
@@ -204,7 +206,7 @@ mod tests {
         );
         let some = split_links(&fields, &["Company".into()]);
         assert_eq!(some.permitted, vec![lf("company", "Company")]);
-        let sql = where_sql(link_condition("Contact", &some).expect("kondisi"));
+        let sql = where_sql(link_condition("Contact", &some).expect("condition"));
         assert!(
             sql.ends_with("WHERE IFNULL(`tabContact`.`company`, '') <> ''"),
             "{sql}"

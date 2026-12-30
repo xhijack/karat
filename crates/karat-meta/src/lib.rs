@@ -1,18 +1,18 @@
-//! Memuat dan meng-cache meta efektif (FR-META-1, FR-META-4).
+//! Loads and caches the effective meta (FR-META-1, FR-META-4).
 //!
-//! Port `frappe/model/meta.py` (`get_meta`, `Meta.process`, `sort_fields`, ...), `frappe/desk/form/meta.py`
-//! (`FormMeta`), `frappe/desk/form/load.py:get_meta_bundle`, dan `frappe/model/utils/user_settings.py`.
-//! Endpoint whitelisted (`getdoctype`, `get_list_settings`, `user_settings.get/save`) ada di `karat-desk`.
+//! Port of `frappe/model/meta.py` (`get_meta`, `Meta.process`, `sort_fields`, ...), `frappe/desk/form/meta.py`
+//! (`FormMeta`), `frappe/desk/form/load.py:get_meta_bundle`, and `frappe/model/utils/user_settings.py`.
+//! The whitelisted endpoints (`getdoctype`, `get_list_settings`, `user_settings.get/save`) are in `karat-desk`.
 //!
-//! Antarmuka untuk tahap lain:
+//! Interface for other stages:
 //!
-//! - [`get_meta`]: `frappe.get_meta(doctype)` (L1 per proses ber-epoch, FR-META-3).
-//! - [`clear_doctype_cache`]: `frappe.clear_cache(doctype=...)`, membersihkan semua proses lewat Redis pub/sub;
-//!   [`metadata_version`]/[`reset_metadata_version`] di Redis Karat.
-//! - [`get_form_meta`] dan [`get_meta_bundle`]: `FormMeta`/`get_meta_bundle` untuk `getdoctype` dan
-//!   `boot.docs` (meta Page + Has Role).
+//! - [`get_meta`]: `frappe.get_meta(doctype)` (L1 per process with epochs, FR-META-3).
+//! - [`clear_doctype_cache`]: `frappe.clear_cache(doctype=...)`, clears all processes through Redis pub/sub;
+//!   [`metadata_version`]/[`reset_metadata_version`] in the Karat Redis.
+//! - [`get_form_meta`] and [`get_meta_bundle`]: `FormMeta`/`get_meta_bundle` for `getdoctype` and
+//!   `boot.docs` (Page meta + Has Role).
 //! - [`get_parent_dt`], [`is_table`].
-//! - [`user_settings`]: `get_user_settings`/`update_user_settings` (dipakai juga `save_user_settings` reportview).
+//! - [`user_settings`]: `get_user_settings`/`update_user_settings` (also used by reportview's `save_user_settings`).
 
 pub mod cache;
 pub mod cast;
@@ -26,6 +26,7 @@ pub mod query_env;
 pub mod schema;
 pub mod sort;
 pub mod user_settings;
+mod workflow;
 
 pub use cache::{METADATA_VERSION, clear_doctype_cache, metadata_version, reset_metadata_version};
 pub use error::MetaError;
@@ -35,14 +36,14 @@ use karat_core::{Ctx, DocMeta, Site, Value};
 use serde_json::Value as Json;
 use std::sync::Arc;
 
-/// Crate ini tidak mendaftarkan method; endpoint meta ada di `karat-desk` (`karat_desk::register`). Memasang jembatan
-/// pembuangan cache `karat_http::after_commit_cache` (M5-D11, S7).
+/// This crate registers no methods; the meta endpoints are in `karat-desk` (`karat_desk::register`). Installs the cache
+/// clearing bridge `karat_http::after_commit_cache` (M5-D11, S7).
 pub fn register(reg: &mut karat_http::Registry) {
     cache::register_hooks();
     user_settings::register(reg);
 }
 
-/// `frappe.get_meta(doctype, cached=True)`: dari cache per site, atau dimuat lalu disimpan dengan key
+/// `frappe.get_meta(doctype, cached=True)`: from the per-site cache, or loaded and then stored under the key
 /// `meta.name`.
 pub async fn get_meta(ctx: &mut Ctx, doctype: &str) -> Result<Arc<DocMeta>, MetaError> {
     if let Some(m) = cache::of(&ctx.site).meta(&ctx.site.epochs, doctype) {
@@ -51,11 +52,12 @@ pub async fn get_meta(ctx: &mut Ctx, doctype: &str) -> Result<Arc<DocMeta>, Meta
     get_meta_uncached(ctx, doctype).await
 }
 
-/// `frappe.get_meta(doctype, cached=False)`: selalu dibaca dari DB, hasilnya tetap disimpan ke cache.
+/// `frappe.get_meta(doctype, cached=False)`: always read from the DB, the result is still stored in the cache.
 ///
-/// G2D-1 (K-M5-31, DEV-55): dibaca lewat read view yang lebih baru dari stamp epoch ([`cache::FreshRead`]: transaksi
-/// segar di pool lepas, atau transaksi request bila sudah menulis) dan disimpan ke L1 hanya bila epoch tidak berubah
-/// selama memuat; meta dari read view transaksi request yang lebih tua dari invalidasi terakhir tidak pernah masuk L1.
+/// G2D-1 (K-M5-31, DEV-55): read through a read view that is newer than the epoch stamp ([`cache::FreshRead`]: a fresh
+/// transaction in the detached pool, or the request transaction when it has already written meta sources, K-M6-77) and
+/// stored in the L1 only when the epoch did not change while loading; meta from a request transaction read view that is
+/// older than the last invalidation never enters the L1.
 pub async fn get_meta_uncached(ctx: &mut Ctx, doctype: &str) -> Result<Arc<DocMeta>, MetaError> {
     let (meta, fill) = load_meta_fresh(ctx, doctype).await?;
     let meta = Arc::new(meta);
@@ -65,34 +67,38 @@ pub async fn get_meta_uncached(ctx: &mut Ctx, doctype: &str) -> Result<Arc<DocMe
     Ok(meta)
 }
 
-/// `loader::load_meta` di dalam [`cache::FreshRead`] (G2D-1): meta beserta cara menyimpannya ke L1.
+/// `loader::load_meta` with the meta sources read inside [`cache::FreshRead`] (G2D-1): the meta and how to store it in
+/// the L1. The age of the rows in its document table is read after that scope is closed ([`loader::check_recent_row`]).
 async fn load_meta_fresh(
     ctx: &mut Ctx,
     doctype: &str,
 ) -> Result<(DocMeta, cache::Fill), MetaError> {
     let mut fr = cache::FreshRead::begin(ctx);
-    let meta = loader::load_meta(fr.ctx(), doctype).await;
+    let meta = loader::load_sources(fr.ctx(), doctype).await;
     let fill = fr.finish().await;
-    Ok((meta?, fill))
+    let mut meta = meta?;
+    loader::check_recent_row(ctx, &mut meta).await?;
+    Ok((meta, fill))
 }
 
-/// `frappe.desk.form.meta.get_meta(doctype)`: `FormMeta` dari cache `doctype_form_meta::<doctype>`, atau dibangun
-/// dari meta yang baru dibaca DB. Dengan `developer_mode` tidak di-cache dan memakai meta ber-cache.
+/// `frappe.desk.form.meta.get_meta(doctype)`: `FormMeta` from the cache `doctype_form_meta::<doctype>`, or built
+/// from meta just read from the DB. With `developer_mode` it is not cached and uses the cached meta.
 ///
-/// Review G3 D-1: L1 form berkunci nama kanonik `meta.name`, bukan nama yang diminta. Upstream berkunci nama yang
-/// diminta, tetapi L1 per worker-nya `ClientCache` berbatas (`utils/redis_wrapper.py`: 1024 kunci FIFO, TTL lokal
-/// 600 dtk); L1 Karat ([`karat_core::cache::EpochMap`]) tanpa batas, jadi varian huruf/spasi akhir nama DocType
-/// (collation `utf8mb4_unicode_ci` PAD SPACE) yang tak terhingga akan menumpuk pohon meta per varian. Isi `FormMeta`
-/// hanya bergantung pada meta (nama kanonik), jadi respons tidak berubah; varian yang bukan nama kanonik membaca
-/// meta dari DB setiap kali (satu `load_meta`, seperti [`get_meta`] untuk varian) lalu memakai entri kanonik. Kunci
-/// varian upstream tidak ikut dibuang `clear_doctype_cache(dt)` (`delete_keys("*{dt}*")` peka huruf); Karat selalu
-/// segar (DEV-22).
+/// Review G3 D-1: the form L1 uses the canonical name `meta.name` as its key, not the requested name. Upstream uses the
+/// requested name, but its L1 per worker is a bounded `ClientCache` (`utils/redis_wrapper.py`: 1024 keys FIFO, local
+/// TTL 600 s); Karat's L1 ([`karat_core::cache::EpochMap`]) is unbounded, so the endless letter case/trailing space
+/// variants of a DocType name (collation `utf8mb4_unicode_ci` PAD SPACE) would pile up a meta tree per variant. The
+/// contents of `FormMeta` depend only on the meta (canonical name), so the response does not change; a variant that is
+/// not the canonical name reads the meta from the DB every time (one `load_meta`, like [`get_meta`] for a variant) and
+/// then uses the canonical entry. Upstream's variant keys are not dropped by `clear_doctype_cache(dt)`
+/// (`delete_keys("*{dt}*")` is case-sensitive); Karat is always fresh (DEV-22).
 pub async fn get_form_meta(ctx: &mut Ctx, doctype: &str) -> Result<Arc<FormMeta>, MetaError> {
     let cache = cache::of(&ctx.site);
     let epochs = ctx.site.epochs.clone();
     if ctx.site.config.truthy("developer_mode") {
         let stamp = cache::MetaCache::stamp(&epochs);
-        // `get_meta` dengan cara simpan L1-nya (G2D-1): hit L1 sah untuk `stamp`; miss dimuat segar.
+        // `get_meta` with the way to store it in the L1 (G2D-1): an L1 hit is valid for `stamp`; a miss is loaded
+        // fresh.
         let (meta, fill) = match cache.meta(&epochs, doctype) {
             Some(m) => (m, cache::Fill::Store(stamp)),
             None => {
@@ -105,7 +111,8 @@ pub async fn get_form_meta(ctx: &mut Ctx, doctype: &str) -> Result<Arc<FormMeta>
             }
         };
         let form = Arc::new(form::build(ctx, (*meta).clone()).await?);
-        // Upstream memutasi dokumen link meta ber-cache (atribut `added`); simpan meta hasil FormMeta.
+        // Upstream mutates the link documents of the cached meta (attribute `added`); store the meta that FormMeta
+        // produced.
         if let cache::Fill::Store(s) = fill {
             cache.set_meta(&epochs, s, form.meta.clone());
         }
@@ -114,36 +121,47 @@ pub async fn get_form_meta(ctx: &mut Ctx, doctype: &str) -> Result<Arc<FormMeta>
     if let Some(f) = cache.form(&epochs, doctype) {
         return Ok(f);
     }
-    // G2D-1: meta dari read view yang lebih baru dari stamp ([`load_meta_fresh`]). Bagian form lain (`form::build`:
-    // skrip, print format, workflow, dashboard) tetap dibaca lewat transaksi request, karena `form::build` memakai
-    // pembacaan lepas sendiri (`installed_apps`, hook site) yang akan menunggu koneksi lepas kedua di dalam cakupan
-    // segar; bagian itu bukan data izin.
+    // G2D-1: meta from a read view that is newer than the stamp ([`load_meta_fresh`]). The other parts of the form
+    // (`form::build`: scripts, print formats, workflow, dashboard) are still read through the request transaction,
+    // because `form::build` uses its own detached reads (`installed_apps`, site hooks), which would wait for a second
+    // detached connection inside a fresh scope; those parts are not permission data.
     let (meta, fill) = load_meta_fresh(ctx, doctype).await?;
     if meta.name != doctype
         && let Some(f) = cache.form(&epochs, &meta.name)
     {
         return Ok(f);
     }
-    // `FormMeta(doctype, cached=False)` memanggil `frappe.get_meta(doctype, cached=False)`, yang menyimpan meta
-    // ke cache (L2 Redis, pickle) **sebelum** `load_dashboard` memutasi baris `links` (`added`). Perilaku tunak
-    // oracle: meta biasa (REST v2 `doctype/<dt>/meta`, `get_meta` konsumen lain) tanpa `added`, form meta dengan
-    // `added` (docs/m2/meta.md 2.5, gaps V14). L1 proses pembangun upstream sempat memegang objek yang sama
-    // (dengan `added`) paling lama 600 detik; Karat tidak meniru jendela itu.
+    // `FormMeta(doctype, cached=False)` calls `frappe.get_meta(doctype, cached=False)`, which stores the meta in the
+    // cache (L2 Redis, pickle) **before** `load_dashboard` mutates the `links` rows (`added`). Steady-state behaviour
+    // of the oracle: plain meta (REST v2 `doctype/<dt>/meta`, `get_meta` of other consumers) without `added`, form meta
+    // with `added` (docs/m2/meta.md 2.5, gaps V14). The L1 of the upstream process that built it holds the same object
+    // (with `added`) for 600 seconds at most; Karat does not replicate that window.
     if let cache::Fill::Store(stamp) = fill {
         cache.set_meta(&epochs, stamp, Arc::new(meta.clone()));
     }
+    // `form::build` reads Client Script, Print Format, and Workflow through the request transaction: a form from a
+    // transaction that has already written is not stored, whatever it wrote; neither is a form from a transaction that
+    // was already open before the last invalidation, because its read view may be older than the announced change
+    // (K-M6-111, DEV-55).
+    let own_writes = ctx.db.has_writes();
+    let old_view = epochs
+        .stamp_for(karat_core::cache::CacheKind::Meta, &ctx.db)
+        .is_none();
     let form = Arc::new(form::build(ctx, meta).await?);
-    if let cache::Fill::Store(stamp) = fill {
+    if let cache::Fill::Store(stamp) = fill
+        && !own_writes
+        && !old_view
+    {
         cache.set_form(&epochs, stamp, form.clone());
     }
     Ok(form)
 }
 
-/// `frappe/desk/form/load.py:get_meta_bundle(doctype)`: form meta DocType lalu form meta setiap child table
-/// (field Table/Table MultiSelect, urutan field), `as_dict(no_nulls=True)`. DocType target Link tidak ikut.
+/// `frappe/desk/form/load.py:get_meta_bundle(doctype)`: the form meta of the DocType and then of every child table
+/// (Table/Table MultiSelect fields, in field order), `as_dict(no_nulls=True)`. Link target DocTypes are not included.
 pub async fn get_meta_bundle(ctx: &mut Ctx, doctype: &str) -> Result<Vec<Json>, MetaError> {
     let form = get_form_meta(ctx, doctype).await?;
-    // `FormMeta.as_dict`: `masked_fields` per session user (`Meta.get_masked_fields`, lewat `PermBridge`).
+    // `FormMeta.as_dict`: `masked_fields` per session user (`Meta.get_masked_fields`, through `PermBridge`).
     let masked = karat_http::bridge::masked_fields(ctx, &form.meta, None).await?;
     let mut bundle = vec![Json::Object(form.to_json(true, &masked))];
     let children: Vec<String> = form
@@ -155,8 +173,8 @@ pub async fn get_meta_bundle(ctx: &mut Ctx, doctype: &str) -> Result<Vec<Json>, 
         .collect();
     for child in children {
         let child_form = get_form_meta(ctx, &child).await?;
-        // `as_dict(no_nulls=True, parenttype=doctype)`: parenttype hanya memengaruhi `masked_fields` (izin mask
-        // dari DocPerm induk).
+        // `as_dict(no_nulls=True, parenttype=doctype)`: parenttype only affects `masked_fields` (mask permission
+        // from the parent's DocPerm).
         let masked =
             karat_http::bridge::masked_fields(ctx, &child_form.meta, Some(doctype)).await?;
         bundle.push(Json::Object(child_form.to_json(true, &masked)));
@@ -164,14 +182,14 @@ pub async fn get_meta_bundle(ctx: &mut Ctx, doctype: &str) -> Result<Vec<Json>, 
     Ok(bundle)
 }
 
-/// `frappe.is_table(doctype)`: nama ada di daftar DocType `istable=1` (cache `is_table`, peka huruf).
+/// `frappe.is_table(doctype)`: the name is in the list of DocTypes with `istable=1` (cache `is_table`, case-sensitive).
 pub async fn is_table(ctx: &mut Ctx, doctype: &str) -> Result<bool, MetaError> {
     let cache = cache::of(&ctx.site);
     let epochs = ctx.site.epochs.clone();
     let tables = match cache.is_table(&epochs) {
         Some(t) => t,
         None => {
-            // G2D-1: read view segar seperti `get_meta_uncached` (juga dari dalam `load_meta` bersarang).
+            // G2D-1: a fresh read view like `get_meta_uncached` (also from inside a nested `load_meta`).
             let mut fr = cache::FreshRead::begin(ctx);
             let rows = karat_db::sql(
                 &mut fr.ctx().db,
@@ -198,8 +216,8 @@ pub async fn is_table(ctx: &mut Ctx, doctype: &str) -> Result<bool, MetaError> {
     Ok(tables.iter().any(|t| t == doctype))
 }
 
-/// `frappe.model.meta.get_parent_dt(dt)`: parent DocType yang punya field Table ke `dt` (DocField dengan
-/// `creation` terbaru; Custom Field tidak dicari). `""` bila `dt` bukan child table atau tidak dipakai.
+/// `frappe.model.meta.get_parent_dt(dt)`: the parent DocType that has a Table field to `dt` (the DocField with the
+/// latest `creation`; Custom Fields are not searched). `""` when `dt` is not a child table or is not used.
 pub async fn get_parent_dt(ctx: &mut Ctx, doctype: &str) -> Result<String, MetaError> {
     if !is_table(ctx, doctype).await? {
         return Ok(String::new());
@@ -224,8 +242,8 @@ pub async fn get_parent_dt(ctx: &mut Ctx, doctype: &str) -> Result<String, MetaE
         .unwrap_or_default())
 }
 
-/// Buang L1 meta dan form meta proses ini saja untuk satu DocType atau semuanya (tanpa Redis, tanpa publish).
-/// Perubahan DocType memakai [`clear_doctype_cache`], yang juga membersihkan proses lain (FR-META-3).
+/// Drop the meta and form meta L1 of this process only, for one DocType or all of them (no Redis, no publish).
+/// A DocType change uses [`clear_doctype_cache`], which also clears other processes (FR-META-3).
 pub fn clear_cache(site: &Site, doctype: Option<&str>) {
     cache::of(site).clear(doctype);
 }

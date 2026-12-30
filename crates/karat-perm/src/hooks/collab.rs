@@ -1,24 +1,25 @@
-//! Port hook permission frappe M5 S14 (S-PERM-01, FR-DESK-7, `docs/m5/plan.md` bagian 3.2 S14): Tag Link dan
+//! Port of the frappe permission hooks of M5 S14 (S-PERM-01, FR-DESK-7, `docs/m5/plan.md` part 3.2 S14): Tag Link and
 //! Document Follow.
 //!
 //! | DocType | `has_permission` | `permission_query_conditions` |
 //! | --- | --- | --- |
-//! | Tag Link | (tidak ada) | `desk/doctype/tag_link/tag_link.py:get_permission_query_conditions` |
+//! | Tag Link | (none) | `desk/doctype/tag_link/tag_link.py:get_permission_query_conditions` |
 //! | Document Follow | `email/doctype/document_follow/document_follow.py:has_permission` | `get_permission_query_conditions` |
-//! | Communication | (belum: D-4 S-PERM-01, M6) | `core/doctype/communication/communication.py:get_permission_query_conditions_for_communication` |
-//! | Workflow Action | (belum: D-4 S-PERM-01, M6) | `workflow/doctype/workflow_action/workflow_action.py:get_permission_query_conditions` |
+//! | Communication | `core/doctype/communication/communication.py:has_permission` (M6 S12) | `core/doctype/communication/communication.py:get_permission_query_conditions_for_communication` |
+//! | Workflow Action | `workflow/doctype/workflow_action/workflow_action.py:has_permission` (M6 S15) | `get_permission_query_conditions` |
 //!
-//! Kondisi query Communication dan Workflow Action di-port karena `frappe.desk.notifications.get_notification_info`
-//! (R0B-2, K-M5-8) menghitung kedua DocType itu dengan `frappe.get_list` untuk setiap user yang bisa membacanya
-//! (Communication: role All `if_owner`; Workflow Action: Desk User); `has_permission` per dokumen keduanya tetap D-4.
+//! The query conditions of Communication and Workflow Action are also used by
+//! `frappe.desk.notifications.get_notification_info` (R0B-2, K-M5-8), which counts both DocTypes with `frappe.get_list`
+//! for every user who can read them (Communication: role All `if_owner`; Workflow Action: Desk User).
 
 use super::{col, text};
-use crate::{ADMINISTRATOR, roles, sql};
+use crate::{ADMINISTRATOR, HasPerm, has_permission, roles, sql};
+use karat_core::ctx::MAX_NESTED;
 use karat_core::{BoxFuture, Ctx, Document, FrappeResult, Value};
 use karat_db::query::plan::PermCond;
 use karat_sdk::perm_hooks::{HasPermissionHook, QueryConditionHook};
 use sea_query::{Alias, Asterisk, Condition, Expr, ExprTrait, Query};
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 
 const TAG_LINK_QUERY: &str =
     "frappe.desk.doctype.tag_link.tag_link.get_permission_query_conditions";
@@ -26,14 +27,22 @@ const DF_HAS_PERMISSION: &str =
     "frappe.email.doctype.document_follow.document_follow.has_permission";
 const DF_QUERY: &str =
     "frappe.email.doctype.document_follow.document_follow.get_permission_query_conditions";
+const COMMUNICATION_HAS_PERMISSION: &str =
+    "frappe.core.doctype.communication.communication.has_permission";
 const COMMUNICATION_QUERY: &str = "frappe.core.doctype.communication.communication.get_permission_query_conditions_for_communication";
+const WORKFLOW_ACTION_HAS_PERMISSION: &str =
+    "frappe.workflow.doctype.workflow_action.workflow_action.has_permission";
 const WORKFLOW_ACTION_QUERY: &str =
     "frappe.workflow.doctype.workflow_action.workflow_action.get_permission_query_conditions";
 
-/// Path manifest `has_permission` yang di-port submodul ini.
-pub const PORTED_HAS_PERMISSION: [&str; 1] = [DF_HAS_PERMISSION];
+/// Manifest paths of `has_permission` ported by this submodule.
+pub const PORTED_HAS_PERMISSION: [&str; 3] = [
+    DF_HAS_PERMISSION,
+    COMMUNICATION_HAS_PERMISSION,
+    WORKFLOW_ACTION_HAS_PERMISSION,
+];
 
-/// Path manifest `permission_query_conditions` yang di-port submodul ini.
+/// Manifest paths of `permission_query_conditions` ported by this submodule.
 pub const PORTED_QUERY: [&str; 4] = [
     TAG_LINK_QUERY,
     DF_QUERY,
@@ -41,15 +50,18 @@ pub const PORTED_QUERY: [&str; 4] = [
     WORKFLOW_ACTION_QUERY,
 ];
 
-/// Implementasi `has_permission` submodul ini untuk `path` manifest (None = bukan milik submodul ini).
+/// This submodule's `has_permission` implementation for the manifest `path` (None = not owned by this submodule).
 pub fn has_permission_hook(path: &str) -> Option<HasPermissionHook> {
     Some(match path {
         DF_HAS_PERMISSION => document_follow_has_permission,
+        COMMUNICATION_HAS_PERMISSION => communication_has_permission,
+        WORKFLOW_ACTION_HAS_PERMISSION => workflow_action_has_permission,
         _ => return None,
     })
 }
 
-/// Implementasi `permission_query_conditions` submodul ini untuk `path` manifest (None = bukan milik submodul ini).
+/// This submodule's `permission_query_conditions` implementation for the manifest `path` (None = not owned by this
+/// submodule).
 pub fn query_conditions_hook(path: &str) -> Option<QueryConditionHook> {
     Some(match path {
         TAG_LINK_QUERY => tag_link_query,
@@ -76,7 +88,7 @@ async fn is_system_manager(ctx: &mut Ctx, user: &str) -> FrappeResult<bool> {
         .any(|r| r == "System Manager"))
 }
 
-/// `document_follow.py:has_permission(doc, ptype, user)`: System Manager semua; selain itu `doc.user == user`.
+/// `document_follow.py:has_permission(doc, ptype, user)`: System Manager everything; otherwise `doc.user == user`.
 fn document_follow_allows(system_manager: bool, doc: &Document, user: &str) -> bool {
     system_manager || text(doc, "user").as_deref() == Some(user)
 }
@@ -94,7 +106,62 @@ fn document_follow_has_permission<'a>(
     })
 }
 
-/// `document_follow.py:get_permission_query_conditions(user)`: System Manager tanpa kondisi; selain itu
+/// `communication.py:has_permission(doc, ptype, user)`: read follows the read permission of the referenced document. A
+/// circular reference chain is rejected (upstream: `RecursionError`); other chains are followed to their end, as deep
+/// as `MAX_NESTED` (DEV-80).
+fn communication_has_permission<'a>(
+    ctx: &'a mut Ctx,
+    doc: &'a Document,
+    ptype: &'a str,
+    user: &'a str,
+) -> BoxFuture<'a, FrappeResult<bool>> {
+    Box::pin(async move {
+        let reference = |field| text(doc, field).filter(|v| !v.is_empty());
+        let (Some(doctype), Some(name)) =
+            (reference("reference_doctype"), reference("reference_name"))
+        else {
+            return Ok(true);
+        };
+        if ptype != "read" {
+            return Ok(true);
+        }
+        if doctype == "Communication" {
+            if doc.name() == Some(name.as_str()) {
+                return Ok(true);
+            }
+            if is_circular(ctx, &name).await? {
+                return Ok(false);
+            }
+        }
+        let user = user_or_session(ctx, user);
+        let req = HasPerm::new(&doctype, "read")
+            .name(&name)
+            .user(&user)
+            .quiet();
+        has_permission(ctx, req).await
+    })
+}
+
+/// The Communication reference chain that starts at `name` returns to a name it has already passed. A reference to
+/// itself is the end. A chain longer than `MAX_NESTED` is not traced: [`has_permission`] rejects it.
+async fn is_circular(ctx: &mut Ctx, name: &str) -> FrappeResult<bool> {
+    let sql = "SELECT `reference_name` FROM `tabCommunication` WHERE `name` = ? \
+               AND `reference_doctype` = 'Communication' AND `reference_name` != `name`";
+    let mut seen = HashSet::new();
+    let mut name = name.to_owned();
+    for _ in 0..MAX_NESTED {
+        let rows = karat_db::sql(&mut ctx.db, sql, &[name.as_str().into()]).await?;
+        let Some(Value::Str(next)) = rows.first().and_then(|r| r.get("reference_name")) else {
+            return Ok(false);
+        };
+        if !seen.insert(std::mem::replace(&mut name, next.clone())) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// `document_follow.py:get_permission_query_conditions(user)`: System Manager without a condition; otherwise
 /// `` `tabDocument Follow`.`user` = <user> ``.
 fn document_follow_condition(system_manager: bool, user: &str) -> Option<PermCond> {
     (!system_manager)
@@ -113,8 +180,8 @@ fn document_follow_query<'a>(
     })
 }
 
-/// `get_perms_for(roles, perm_doctype)` (`permissions.py` 591-598): baris permlevel 0, docstatus 0, role dalam
-/// `roles` (kolom `parent` dan `read` saja yang dibaca pemanggil).
+/// `get_perms_for(roles, perm_doctype)` (`permissions.py` 591-598): rows with permlevel 0, docstatus 0, and a role in
+/// `roles` (the callers only read the columns `parent` and `read`).
 async fn perms_for(
     ctx: &mut Ctx,
     perm_doctype: &str,
@@ -136,8 +203,8 @@ async fn perms_for(
 }
 
 /// `permissions.py:get_doctypes_with_read(user)` (503-504): `{p.parent for p in get_valid_perms(user=user) if
-/// p.parent and p.read}`, dengan `get_valid_perms` (513-533) memakai Custom DocPerm untuk DocType yang punya Custom
-/// DocPerm dan DocPerm untuk selebihnya. Urutan set Python tidak terlihat (dipakai di `IN (...)`).
+/// p.parent and p.read}`, where `get_valid_perms` (513-533) uses Custom DocPerm for DocTypes that have Custom
+/// DocPerms and DocPerm for the rest. Python's set order is not visible (used in `IN (...)`).
 pub async fn get_doctypes_with_read(ctx: &mut Ctx, user: &str) -> FrappeResult<Vec<String>> {
     let roles = roles::get_roles(ctx, user).await?;
     let perms = perms_for(ctx, "DocPerm", &roles).await?;
@@ -171,8 +238,8 @@ pub async fn get_doctypes_with_read(ctx: &mut Ctx, user: &str) -> FrappeResult<V
     Ok(out.into_iter().collect())
 }
 
-/// `tag_link.py:get_permission_query_conditions(user)` (35-45): Administrator `""` (tanpa kondisi); tanpa DocType
-/// terbaca `" 1 = 0 "`; selain itu `` `tabTag Link`.`document_type` in (<DocType terbaca>) ``.
+/// `tag_link.py:get_permission_query_conditions(user)` (35-45): Administrator `""` (no condition); without a readable
+/// DocType `" 1 = 0 "`; otherwise `` `tabTag Link`.`document_type` in (<readable DocTypes>) ``.
 fn tag_link_condition(user: &str, readable: &[String]) -> Option<PermCond> {
     if user == ADMINISTRATOR {
         return None;
@@ -203,9 +270,9 @@ fn tag_link_query<'a>(
 }
 
 /// `communication.py:get_permission_query_conditions_for_communication(user)` (512-534): role `Super Email User`
-/// atau System Manager tanpa kondisi; tanpa User Email `` `tabCommunication`.communication_medium!='Email' ``
-/// (baris `communication_medium` NULL ikut tersaring, sama dengan `!=` SQL); selain itu
-/// `` `tabCommunication`.email_account in ("<akun>", ...) `` (akun None ditulis `"None"` oleh `str.format`).
+/// or System Manager without a condition; without a User Email `` `tabCommunication`.communication_medium!='Email' ``
+/// (rows with a NULL `communication_medium` are filtered out too, the same as SQL `!=`); otherwise
+/// `` `tabCommunication`.email_account in ("<account>", ...) `` (`str.format` writes the account None as `"None"`).
 fn communication_condition(privileged: bool, accounts: &[String]) -> Option<PermCond> {
     if privileged {
         return None;
@@ -251,10 +318,10 @@ fn communication_query<'a>(
     })
 }
 
-/// `workflow_action.py:get_permission_query_conditions(user)` (59-81): Administrator `""` (tanpa kondisi); selain itu
+/// `workflow_action.py:get_permission_query_conditions(user)` (59-81): Administrator `""` (no condition); otherwise
 /// `` `tabWorkflow Action`.`name` in (SELECT `tabWorkflow Action`.`name` FROM `tabWorkflow Action` JOIN `tabWorkflow
 /// Action Permitted Role` ON ...`name`=...`parent` WHERE ...`role` IN (<roles>)) and `tabWorkflow
-/// Action`.`status`='Open' `` (subquery pypika `get_sql()`).
+/// Action`.`status`='Open' `` (the subquery as pypika `get_sql()` renders it).
 fn workflow_action_condition(user: &str, roles: &[String]) -> Option<PermCond> {
     if user == ADMINISTRATOR {
         return None;
@@ -292,6 +359,34 @@ fn workflow_action_query<'a>(
     })
 }
 
+/// `workflow_action.py:has_permission(doc, user)`: Administrator, or `user` holds one of the `permitted_roles`. Applies
+/// to every ptype, also write. The role rows are read from the DB when `doc` was loaded without children, like the lazy
+/// property upstream.
+fn workflow_action_has_permission<'a>(
+    ctx: &'a mut Ctx,
+    doc: &'a Document,
+    _ptype: &'a str,
+    user: &'a str,
+) -> BoxFuture<'a, FrappeResult<bool>> {
+    Box::pin(async move {
+        if user == ADMINISTRATOR {
+            return Ok(true);
+        }
+        let rows = match doc.children.get("permitted_roles") {
+            Some(rows) => rows.clone(),
+            None => {
+                let meta = karat_meta::get_meta(ctx, &doc.doctype).await?;
+                crate::check::load_children(ctx, doc, &meta).await?
+            }
+        };
+        let roles = roles::get_roles(ctx, user).await?;
+        Ok(rows
+            .iter()
+            .filter_map(|r| text(r, "role"))
+            .any(|r| roles.contains(&r)))
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -299,7 +394,7 @@ mod tests {
 
     fn render(cond: &PermCond) -> String {
         let PermCond::Expr(c) = cond else {
-            panic!("bukan Expr");
+            panic!("not an Expr");
         };
         Query::select()
             .column(Alias::new("name"))
@@ -309,7 +404,7 @@ mod tests {
     }
 
     #[test]
-    fn communication_kondisi() {
+    fn communication_conditions() {
         assert!(communication_condition(true, &[]).is_none());
         assert_eq!(
             render(&communication_condition(false, &[]).unwrap()),
@@ -322,7 +417,7 @@ mod tests {
     }
 
     #[test]
-    fn workflow_action_kondisi() {
+    fn workflow_action_conditions() {
         assert!(workflow_action_condition(ADMINISTRATOR, &[]).is_none());
         assert_eq!(
             render(
@@ -344,7 +439,7 @@ mod tests {
     }
 
     #[test]
-    fn document_follow_izin_per_user() {
+    fn document_follow_permission_per_user() {
         assert!(document_follow_allows(
             true,
             &df(Some("a@x.com")),
@@ -366,7 +461,7 @@ mod tests {
     }
 
     #[test]
-    fn tag_link_kondisi() {
+    fn tag_link_conditions() {
         assert!(tag_link_condition(ADMINISTRATOR, &[]).is_none());
         assert!(matches!(
             tag_link_condition("a@x.com", &[]),
@@ -379,8 +474,9 @@ mod tests {
     }
 
     #[test]
-    fn hook_terdaftar() {
+    fn hooks_registered() {
         assert!(has_permission_hook(DF_HAS_PERMISSION).is_some());
+        assert!(has_permission_hook(WORKFLOW_ACTION_HAS_PERMISSION).is_some());
         assert!(has_permission_hook(TAG_LINK_QUERY).is_none());
         assert!(query_conditions_hook(TAG_LINK_QUERY).is_some());
         assert!(query_conditions_hook(DF_QUERY).is_some());

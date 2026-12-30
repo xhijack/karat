@@ -1,0 +1,42 @@
+[package]
+name = "karat-email"
+description = "Outgoing email: HTML and MIME of frappe.sendmail, Email Account, Email Queue, SMTP"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+# Top crate (interfaces.md section 11): only `karat-cli` may depend on it.
+[dependencies]
+karat-auth = { path = "../karat-auth" }
+karat-core = { path = "../karat-core" }
+karat-db = { path = "../karat-db" }
+# The engine for user-made text templates, the same as for printing (K-M6-101).
+karat-desk = { path = "../karat-desk" }
+karat-doc = { path = "../karat-doc" }
+karat-http = { path = "../karat-http" }
+karat-jobs = { path = "../karat-jobs" }
+karat-meta = { path = "../karat-meta" }
+karat-perm = { path = "../karat-perm" }
+base64.workspace = true
+# Read and write of lettre's `AsyncNetworkStream` (futures-io traits); lettre already turns on the `io` feature.
+futures-util = { workspace = true, features = ["io"] }
+getrandom.workspace = true
+lettre.workspace = true
+minijinja.workspace = true
+minijinja-contrib.workspace = true
+serde_json.workspace = true
+time.workspace = true
+tokio = { workspace = true, features = ["time"] }
+tracing.workspace = true
+
+[dev-dependencies]
+# Sink SMTP (`karat_difftest::smtp_sink`, S11b).
+karat-difftest = { path = "../karat-difftest" }
+karat-upstream = { path = "../karat-upstream" }
+regex.workspace = true
+# Test TLS server (S11b); the version that lettre brings.
+tokio-rustls.workspace = true

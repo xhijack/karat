@@ -1,5 +1,5 @@
-//! Wadah state per site bertipe (cache meta, store sesi, dll.) tanpa membuat karat-core bergantung pada
-//! crate pemiliknya. Kunci = tipe. NFR-8: setiap site punya wadah sendiri, jadi cache terisolasi.
+//! Container of typed per-site state (meta cache, session store, etc.) that does not make karat-core depend on
+//! the crate that owns it. Key = type. NFR-8: every site has its own container, so caches are isolated.
 
 use std::any::{Any, TypeId};
 use std::collections::HashMap;
@@ -18,7 +18,7 @@ impl std::fmt::Debug for Extensions {
 }
 
 impl Extensions {
-    /// Ambil state bertipe `T`, buat dengan `Default` bila belum ada.
+    /// Get the state of type `T`, create it with `Default` if it does not exist yet.
     pub fn get_or_default<T: Default + Send + Sync + 'static>(&self) -> Arc<T> {
         let id = TypeId::of::<T>();
         if let Ok(map) = self.map.read()
@@ -47,7 +47,7 @@ mod tests {
     use std::sync::Mutex;
 
     #[test]
-    fn sama_untuk_tipe_sama() {
+    fn same_for_same_type() {
         let ext = Extensions::default();
         let a = ext.get_or_default::<Mutex<Vec<u8>>>();
         a.lock().unwrap().push(1);

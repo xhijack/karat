@@ -1,20 +1,20 @@
-//! Unduh backup dan page "Download Backups" (S-HTTP-06 bagian M5, FR-CLI-9, M5 S22; docs/m5/cli.md 2.5):
+//! Backup downloads and the "Download Backups" page (M5 part of S-HTTP-06, FR-CLI-9, M5 S22; docs/m5/cli.md 2.5):
 //!
-//! - rute `/backups*` (`frappe/app.py:application` 136-137, semua method, sesudah `/api/` dan sebelum
-//!   `/private/files/`): `utils/response.py:download_backup` = `frappe.only_for(("System Manager",
-//!   "Administrator"))` + `access_log.py:make_access_log(report_name="Backup")` (gagal `PermissionError` ->
-//!   `werkzeug.exceptions.Forbidden`), `path.split("/backups/", 1)[1]` (`IndexError` 500 untuk `/backups`,
-//!   `/backupsx`: bug upstream yang terlihat, ditiru), `core/doctype/file/utils.py:check_path_safety` (realpath di luar
-//!   `private/backups` -> Error Log "Attempted Unauthorized File Access" lalu `PermissionError` "Invalid backup path"),
-//!   lalu `send_private_file(path)` cabang X-Accel ([`karat_http::files::send_private_file`]; nginx menyajikan
-//!   `<site>/private/backups/<berkas>` atau 404);
-//! - metode `desk/page/backups/backups.py:get_backup_files` dan `utils/backups.py:fetch_latest_backups`
-//!   (`BackupGenerator.__init__` membuat direktori backup, `get_recent_backup`);
-//! - job `hourly_maintenance` `desk/page/backups/backups.py:delete_downloadable_backups` (`cleanup_old_backups`),
-//!   status manifest Ported (`karat_jobs::manifest`).
+//! - route `/backups*` (`frappe/app.py:application` 136-137, all methods, after `/api/` and before `/private/files/`):
+//!   `utils/response.py:download_backup` = `frappe.only_for(("System Manager", "Administrator"))` +
+//!   `access_log.py:make_access_log(report_name="Backup")` (failure `PermissionError` ->
+//!   `werkzeug.exceptions.Forbidden`), `path.split("/backups/", 1)[1]` (`IndexError` 500 for `/backups`, `/backupsx`: a
+//!   visible upstream bug, replicated), `core/doctype/file/utils.py:check_path_safety` (realpath outside
+//!   `private/backups` -> Error Log "Attempted Unauthorized File Access", then `PermissionError` "Invalid backup
+//!   path"), then the X-Accel branch of `send_private_file(path)` ([`karat_http::files::send_private_file`]; nginx
+//!   serves `<site>/private/backups/<file>` or 404);
+//! - methods `desk/page/backups/backups.py:get_backup_files` and `utils/backups.py:fetch_latest_backups`
+//!   (`BackupGenerator.__init__` creates the backup directory, `get_recent_backup`);
+//! - the `hourly_maintenance` job `desk/page/backups/backups.py:delete_downloadable_backups` (`cleanup_old_backups`),
+//!   manifest status Ported (`karat_jobs::manifest`).
 //!
-//! `get_backup_encryption_key` dan `schedule_files_backup` (butuh pembangkit kunci dan `BackupGenerator` karat-cli)
-//! didaftarkan `karat_cli::admin::backups_page`.
+//! `get_backup_encryption_key` and `schedule_files_backup` (which need karat-cli's key generator and `BackupGenerator`)
+//! are registered by `karat_cli::admin::backups_page`.
 
 use crate::deferred_insert;
 use karat_core::{BoxFuture, Ctx, ExcType, FrappeError, FrappeResult, Value};
@@ -27,14 +27,14 @@ use karat_http::{Registry, WebMatch};
 use serde_json::{Map, Value as Json, json};
 use std::path::{Path, PathBuf};
 
-/// Prefix rute `download_backup` (`request.path.startswith("/backups")`).
+/// Route prefix of `download_backup` (`request.path.startswith("/backups")`).
 pub const BACKUPS_PREFIX: &str = "/backups";
 
-/// Teks `Forbidden` `download_backup`.
+/// `Forbidden` text of `download_backup`.
 pub const FORBIDDEN_DESCRIPTION: &str =
     "You need to be logged in and have System Manager Role to be able to access backups.";
 
-/// Judul Error Log `check_path_safety`.
+/// Error Log title of `check_path_safety`.
 pub const UNAUTHORIZED_TITLE: &str = "Attempted Unauthorized File Access";
 
 /// Method page backups.
@@ -44,10 +44,10 @@ pub const FETCH_LATEST_BACKUPS: &str = "frappe.utils.backups.fetch_latest_backup
 pub const DELETE_DOWNLOADABLE_BACKUPS: &str =
     "frappe.desk.page.backups.backups.delete_downloadable_backups";
 
-/// `older_than=24 * 30` jam `fetch_latest_backups`.
+/// `older_than=24 * 30` hours of `fetch_latest_backups`.
 const RECENT_HOURS: i64 = 24 * 30;
 
-/// Daftarkan rute `/backups`, method page, dan job `delete_downloadable_backups`.
+/// Register the `/backups` route, the page methods, and the `delete_downloadable_backups` job.
 pub fn register(reg: &mut Registry) {
     reg.web(WebMatch::Prefix(BACKUPS_PREFIX.to_owned()), download_backup);
     reg.method(MethodSpec::new(GET_BACKUP_FILES, get_backup_files));
@@ -72,8 +72,8 @@ pub fn backup_path(ctx: &Ctx, files: &SiteFiles) -> String {
     files.site_path(&[&rel])
 }
 
-/// `make_access_log(report_name="Backup")` lewat `Document.deferred_insert` (antrean Redis
-/// `insert_queue_for_Access Log`, ke DB oleh job `save_to_db`).
+/// `make_access_log(report_name="Backup")` through `Document.deferred_insert` (the Redis queue
+/// `insert_queue_for_Access Log`, moved to the DB by the `save_to_db` job).
 async fn make_access_log(ctx: &mut Ctx) -> FrappeResult<()> {
     let mut values = indexmap::IndexMap::new();
     values.insert("doctype".into(), Value::from("Access Log"));
@@ -104,8 +104,8 @@ async fn make_access_log(ctx: &mut Ctx) -> FrappeResult<()> {
     deferred_insert::deferred_insert(ctx, "Access Log", &Json::Object(record)).await
 }
 
-/// `check_path_safety(base_path, requested_path)`: `os.path.realpath` keduanya; `commonpath` berbeda dari base ->
-/// `frappe.log_error(title=..., message="Blocked access to: <realpath>")` dan `False`.
+/// `check_path_safety(base_path, requested_path)`: `os.path.realpath` of both; a `commonpath` that differs from the
+/// base -> `frappe.log_error(title=..., message="Blocked access to: <realpath>")` and `False`.
 async fn check_path_safety(
     ctx: &mut Ctx,
     files: &SiteFiles,
@@ -131,7 +131,7 @@ async fn check_path_safety(
     Ok(false)
 }
 
-/// `download_backup(path)` (rute `/backups*`, semua method).
+/// `download_backup(path)` (route `/backups*`, all methods).
 fn download_backup(ctx: &mut Ctx) -> BoxFuture<'_, Result<axum::response::Response, FrappeError>> {
     Box::pin(async move {
         let path = ctx.request.path.clone();
@@ -183,7 +183,7 @@ fn download_backup(ctx: &mut Ctx) -> BoxFuture<'_, Result<axum::response::Respon
     })
 }
 
-/// Hari dan bulan `strftime` locale C.
+/// Day and month of `strftime` in the C locale.
 const WEEKDAYS: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 const MONTHS: [&str; 12] = [
     "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
@@ -211,7 +211,7 @@ pub fn format_mtime(mtime_nanos: i128, tz: &str) -> FrappeResult<String> {
     ))
 }
 
-/// `get_size(path)`: `> 1 MiB` -> `"{:.1f}M"`, selain itu `"{:.1f}K"`.
+/// `get_size(path)`: `> 1 MiB` -> `"{:.1f}M"`, otherwise `"{:.1f}K"`.
 pub fn format_size(size: u64) -> String {
     const MBASE: u64 = 1024 * 1024;
     #[allow(clippy::cast_precision_loss)]
@@ -223,7 +223,7 @@ pub fn format_size(size: u64) -> String {
     }
 }
 
-/// `list[:n]` Python (n negatif dihitung dari belakang).
+/// Python's `list[:n]` (a negative n counts from the end).
 fn py_head<T>(mut v: Vec<T>, n: i64) -> Vec<T> {
     let len = i64::try_from(v.len()).unwrap_or(i64::MAX);
     let end = if n < 0 { (len + n).max(0) } else { n.min(len) };
@@ -231,8 +231,8 @@ fn py_head<T>(mut v: Vec<T>, n: i64) -> Vec<T> {
     v
 }
 
-/// `Path(p).iterdir()` dengan galat Python (`FileNotFoundError: [Errno 2] No such file or directory: '<p>'`, `p`
-/// dalam bentuk `str(Path)`, tanpa `./` di depan).
+/// `Path(p).iterdir()` with the Python error (`FileNotFoundError: [Errno 2] No such file or directory: '<p>'`, `p`
+/// in the form `str(Path)`, without a leading `./`).
 fn read_dir(files: &SiteFiles, p: &str) -> FrappeResult<Vec<std::fs::DirEntry>> {
     let shown = karat_doc::file::store::pathlib_str(p);
     let rd = std::fs::read_dir(files.real(p))
@@ -241,8 +241,8 @@ fn read_dir(files: &SiteFiles, p: &str) -> FrappeResult<Vec<std::fs::DirEntry>> 
         .map_err(|e| karat_doc::file::store::io_error(&shown, &e))
 }
 
-/// `get_backup_files()` (System Manager): berkas `*sql.gz` di `private/backups` sebagai `["/backups/<nama>",
-/// <waktu>, <"-enc" in nama>, <ukuran>]`, urut string waktu turun (stabil), dipotong `backup_limit`.
+/// `get_backup_files()` (System Manager): the `*sql.gz` files in `private/backups` as `["/backups/<name>",
+/// <time>, <"-enc" in name>, <size>]`, sorted by time string descending (stable), cut to `backup_limit`.
 fn get_backup_files(ctx: &mut Ctx, _args: Args) -> BoxFuture<'_, MethodResult> {
     Box::pin(async move {
         karat_perm::roles::only_for(ctx, &["System Manager"], false).await?;
@@ -278,7 +278,7 @@ fn get_backup_files(ctx: &mut Ctx, _args: Args) -> BoxFuture<'_, MethodResult> {
     })
 }
 
-/// `fnmatch` subset: hanya `*` (nama site dan slug tidak memuat `?`/`[`), case-sensitive (POSIX).
+/// `fnmatch` subset: only `*` (site names and slugs do not contain `?`/`[`), case sensitive (POSIX).
 fn wildcard(pattern: &str, name: &str) -> bool {
     let parts: Vec<&str> = pattern.split('*').collect();
     let (first, rest) = match parts.split_first() {
@@ -300,12 +300,12 @@ fn wildcard(pattern: &str, name: &str) -> bool {
     tail.len() >= last.len() && tail.ends_with(last)
 }
 
-/// Waktu nama berkas backup (tahun, bulan, hari, jam, menit, detik), urut seperti `datetime`.
+/// Time in a backup file name (year, month, day, hour, minute, second), ordered like `datetime`.
 pub type BackupStamp = (i32, u8, u8, u8, u8, u8);
 
-/// `backup_time(file_path)`: `datetime.strptime(name.split("-", 1)[0], "%Y%m%d_%H%M%S")` sebagai kunci urut
-/// (`timegm` monoton terhadap tuple). Hanya bentuk 8+6 digit yang dibangkitkan `BackupGenerator`; bentuk lain
-/// `ValueError` seperti `_strptime`.
+/// `backup_time(file_path)`: `datetime.strptime(name.split("-", 1)[0], "%Y%m%d_%H%M%S")` as the sort key
+/// (`timegm` is monotonic in the tuple). `BackupGenerator` only generates the 8+6 digit form; any other form is a
+/// `ValueError` like `_strptime`.
 pub fn backup_time(file_name: &str) -> FrappeResult<BackupStamp> {
     let stamp = file_name.split('-').next().unwrap_or("");
     let err = || {
@@ -358,7 +358,7 @@ pub fn backup_time(file_name: &str) -> FrappeResult<BackupStamp> {
     ))
 }
 
-/// `is_file_old(file_path, older_than)`: berkas tidak ada = tua; `datetime.today() - fromtimestamp(st_ctime) >=
+/// `is_file_old(file_path, older_than)`: a missing file = old; `datetime.today() - fromtimestamp(st_ctime) >=
 /// timedelta(hours=older_than)`.
 fn is_file_old(path: &Path, older_than_hours: i64) -> bool {
     use std::os::unix::fs::MetadataExt;
@@ -375,9 +375,9 @@ fn is_file_old(path: &Path, older_than_hours: i64) -> bool {
     now - ctime >= i128::from(older_than_hours) * 3_600 * 1_000_000_000
 }
 
-/// `BackupGenerator.get_recent_backup(older_than, partial)`: berkas terbaru per jenis (urut cap waktu nama berkas,
-/// yang pertama menang bila seri) yang belum lebih tua dari `older_than` jam; jalur gaya `glob`
-/// (`os.path.join(backup_path, <nama>)`).
+/// `BackupGenerator.get_recent_backup(older_than, partial)`: the newest file of each kind (ordered by the time stamp in
+/// the file name, the first one wins on a tie) that is not older than `older_than` hours yet; `glob`-style paths
+/// (`os.path.join(backup_path, <name>)`).
 pub fn get_recent_backup(
     files: &SiteFiles,
     backup_path: &str,
@@ -394,7 +394,7 @@ pub fn get_recent_backup(
         format!("*-{site_slug}-private-files{suffix}.tar"),
         format!("*-{site_slug}-site_config_backup{suffix}.json"),
     ];
-    // `glob` pada direktori yang tidak ada = daftar kosong; nama berawalan titik tidak cocok dengan `*`.
+    // `glob` on a directory that does not exist = empty list; names that start with a dot do not match `*`.
     let names: Vec<String> = match std::fs::read_dir(files.real(backup_path)) {
         Ok(rd) => rd
             .filter_map(Result::ok)
@@ -422,8 +422,9 @@ pub fn get_recent_backup(
     Ok(out)
 }
 
-/// `fetch_latest_backups(partial=False)` (System Manager): `BackupGenerator(...)` (`setup_backup_directory` membuat
-/// `get_backup_path()` bila belum ada; `setup_backup_tables` tanpa efek), lalu `get_recent_backup(older_than=720)`.
+/// `fetch_latest_backups(partial=False)` (System Manager): `BackupGenerator(...)` (`setup_backup_directory` creates
+/// `get_backup_path()` if it does not exist; `setup_backup_tables` has no effect), then
+/// `get_recent_backup(older_than=720)`.
 fn fetch_latest_backups(ctx: &mut Ctx, args: Args) -> BoxFuture<'_, MethodResult> {
     Box::pin(async move {
         karat_perm::roles::only_for(ctx, &["System Manager"], false).await?;
@@ -448,16 +449,16 @@ fn fetch_latest_backups(ctx: &mut Ctx, args: Args) -> BoxFuture<'_, MethodResult
     })
 }
 
-/// Satu kelompok backup (`backups[backup_name]`): berkas dan `max(st_ctime)`.
+/// One backup group (`backups[backup_name]`): its files and `max(st_ctime)`.
 #[derive(Debug)]
 struct Group {
     files: Vec<PathBuf>,
     newest_ctime: i128,
 }
 
-/// `delete_downloadable_backups()` + `cleanup_old_backups(backups, backup_limit)`: berkas `private/backups`
-/// dikelompokkan per awalan sebelum `-<site_slug>` (pemisahan terakhir), kelompok dengan `max(st_ctime)` terbaru
-/// disimpan sebanyak `backup_limit`, sisanya dihapus. Direktori tidak ada -> `FileNotFoundError` (job gagal).
+/// `delete_downloadable_backups()` + `cleanup_old_backups(backups, backup_limit)`: the files in `private/backups`
+/// are grouped by the prefix before `-<site_slug>` (last separator), the groups with the newest `max(st_ctime)` are
+/// kept, up to `backup_limit`, the rest are deleted. Missing directory -> `FileNotFoundError` (the job fails).
 pub fn delete_downloadable_backups(
     files: &SiteFiles,
     site: &str,
@@ -500,7 +501,7 @@ pub fn delete_downloadable_backups(
     if to_delete <= 0 {
         return Ok(0);
     }
-    // `sorted(..., key=max ctime, reverse=True)` stabil, lalu `list(values)[-n:]`.
+    // `sorted(..., key=max ctime, reverse=True)` is stable, then `list(values)[-n:]`.
     groups.sort_by_key(|g| std::cmp::Reverse(g.1.newest_ctime));
     let n = usize::try_from(to_delete)
         .unwrap_or(usize::MAX)
@@ -536,7 +537,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn ukuran_seperti_get_size() {
+    fn size_like_get_size() {
         assert_eq!(format_size(0), "0.0K");
         assert_eq!(format_size(1536), "1.5K");
         assert_eq!(format_size(1024 * 1024), "1024.0K");
@@ -545,8 +546,8 @@ mod tests {
     }
 
     #[test]
-    fn waktu_seperti_strftime() {
-        // 2026-12-13 15:28:00 UTC = Minggu 22:28 Asia/Jakarta.
+    fn time_like_strftime() {
+        // 2026-12-13 15:28:00 UTC = Sunday 22:28 Asia/Jakarta.
         let t = time::macros::datetime!(2026-12-13 15:28:00 UTC);
         assert_eq!(
             format_mtime(t.unix_timestamp_nanos(), "Asia/Jakarta").unwrap(),
@@ -559,7 +560,7 @@ mod tests {
     }
 
     #[test]
-    fn potong_seperti_slice_python() {
+    fn cut_like_python_slice() {
         assert_eq!(py_head(vec![1, 2, 3], 2), vec![1, 2]);
         assert_eq!(py_head(vec![1, 2, 3], 0), Vec::<i32>::new());
         assert_eq!(py_head(vec![1, 2, 3], 9), vec![1, 2, 3]);
@@ -568,7 +569,7 @@ mod tests {
     }
 
     #[test]
-    fn pola_glob_bintang() {
+    fn star_glob_pattern() {
         let p = "*-karat_localhost-database.sql.gz";
         assert!(wildcard(
             p,
@@ -596,7 +597,7 @@ mod tests {
     }
 
     #[test]
-    fn cap_waktu_nama_berkas() {
+    fn file_name_timestamp() {
         assert_eq!(
             backup_time("20261219_101112-x-database.sql.gz").unwrap(),
             (2026, 12, 19, 10, 11, 12)
@@ -619,7 +620,7 @@ mod tests {
     }
 
     #[test]
-    fn hapus_kelompok_lama_sisakan_batas() {
+    fn delete_old_groups_keep_limit() {
         let (d, f) = tmp_sites("del");
         let dir = d.join("s.local/private/backups");
         for (i, ts) in ["20261201_000000", "20261202_000000", "20261203_000000"]
@@ -629,7 +630,7 @@ mod tests {
             for kind in ["database.sql.gz", "site_config_backup.json"] {
                 std::fs::write(dir.join(format!("{ts}-s_local-{kind}")), b"x").unwrap();
             }
-            // ctime berbeda per kelompok.
+            // A different ctime per group.
             if i < 2 {
                 std::thread::sleep(std::time::Duration::from_millis(20));
             }
@@ -658,7 +659,7 @@ mod tests {
     }
 
     #[test]
-    fn backup_terbaru_per_jenis() {
+    fn latest_backup_per_kind() {
         let (d, f) = tmp_sites("recent");
         let dir = d.join("s.local/private/backups");
         for n in [
@@ -689,7 +690,7 @@ mod tests {
             r[0].as_deref(),
             Some("./s.local/private/backups/20261203_000000-s_local-database.sql.gz")
         );
-        // older_than 0: semua berkas dianggap tua.
+        // older_than 0: all files count as old.
         let r = get_recent_backup(&f, &base, "s_local", false, false, 0).unwrap();
         assert_eq!(r, [None, None, None, None]);
         std::fs::write(dir.join("bukan-s_local-database.sql.gz"), b"x").unwrap();

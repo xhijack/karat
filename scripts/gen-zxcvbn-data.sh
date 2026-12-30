@@ -1,45 +1,47 @@
 #!/usr/bin/env bash
-# Data terbangkit crate `karat-zxcvbn` (port zxcvbn-python 4.5.0, FR-AUTH-6, M5-D14, docs/m5/plan.md bagian 3.2 S6).
+# Generated data of the crate `karat-zxcvbn` (port of zxcvbn-python 4.5.0, FR-AUTH-6, M5-D14, docs/m5/plan.md section
+# 3.2 S6).
 #
-# Sumber: paket `zxcvbn` 4.5.0 di Python image oracle (`oracle/image.sh`, `env/lib/python3.*/site-packages/zxcvbn`),
-# dijalankan di container SANDBOX sekali pakai (`docker run --rm --network none`, M5-D21), bukan di container oracle
-# hidup. Tidak menyentuh DB, Redis, atau berkas oracle.
+# Source: the `zxcvbn` 4.5.0 package in the Python of the oracle image (`oracle/image.sh`,
+# `env/lib/python3.*/site-packages/zxcvbn`), run in a single-use SANDBOX container (`docker run --rm --network none`,
+# M5-D21), not in the live oracle container. Does not touch the oracle's DB, Redis, or files.
 #
-#   scripts/gen-zxcvbn-data.sh            tulis ulang crates/karat-zxcvbn/data/*.json dan data/SHA256SUMS
-#   scripts/gen-zxcvbn-data.sh --golden   bangkitkan vektor emas crates/karat-zxcvbn/tests/data/golden.jsonl dari
-#                                         tests/data/golden-input.jsonl (hasil `zxcvbn(pw, user_inputs, 128)`)
-#   scripts/gen-zxcvbn-data.sh --check    bangkitkan ke direktori sementara dan bandingkan data, SHA256SUMS, dan vektor
-#                                         emas dengan yang di-commit, lalu bandingkan casing Rust (`Data::lower`,
-#                                         `is_upper`, `is_lower`) dengan CPython untuk SEMUA code point (dump
-#                                         `unicode_exhaustive.jsonl` dari Python image, uji unit karat-zxcvbn
-#                                         `pystr::tests::unicode_exhaustive_cpython`, G1D-1); exit 1 bila beda (tanpa
-#                                         menulis apa pun; `cargo` memakai CARGO_TARGET_DIR pemanggil)
+#   scripts/gen-zxcvbn-data.sh            rewrite crates/karat-zxcvbn/data/*.json and data/SHA256SUMS
+#   scripts/gen-zxcvbn-data.sh --golden   generate the golden vectors crates/karat-zxcvbn/tests/data/golden.jsonl from
+#                                         tests/data/golden-input.jsonl (the result of `zxcvbn(pw, user_inputs, 128)`)
+#   scripts/gen-zxcvbn-data.sh --check    generate to a temporary directory and compare the data, SHA256SUMS, and golden
+#                                         vectors with the committed ones, then compare the Rust casing (`Data::lower`,
+#                                         `is_upper`, `is_lower`) with CPython for ALL code points (the dump
+#                                         `unicode_exhaustive.jsonl` from the image's Python, karat-zxcvbn unit test
+#                                         `pystr::tests::unicode_exhaustive_cpython`, G1D-1); exit 1 if different (writes
+#                                         nothing; `cargo` uses the CARGO_TARGET_DIR of the caller)
 #
-# Berkas data:
-#   frequency_lists.json  `zxcvbn/frequency_lists.py:FREQUENCY_LISTS` (urutan dict dan urutan kata dipertahankan; tiap
-#                         daftar satu teks berpisah koma seperti sumbernya)
+# Data files:
+#   frequency_lists.json  `zxcvbn/frequency_lists.py:FREQUENCY_LISTS` (dict order and word order are kept; each list is
+#                         one comma-separated text as in its source)
 #   adjacency_graphs.json `zxcvbn/adjacency_graphs.py:ADJACENCY_GRAPHS`
-#   unicode.json          predikat CPython yang dipakai regex `re` dan `int()` zxcvbn tetapi tidak ada padanannya di
-#                         std Rust: `str.isdecimal` (`\d`, `int()`; rentang dengan nilai `unicodedata.decimal`) dan
-#                         `str.isspace` (`\s`, `int()` strip), dari `unicodedata.unidata_version` Python oracle
-#   unicode_case.json     casing CPython (G1D-1 review G1, K-M5-27; terpisah dari tabel S13 `crates/karat-core/data/
-#                         unicode_*`): rentang `str.islower()`/`str.isupper()` per karakter (`Py_UNICODE_ISLOWER`/
-#                         `ISUPPER`), `Case_Ignorable` dan `Cased` untuk karakter yang tidak case-ignorable (konteks sigma
-#                         akhir `Objects/unicodeobject.c:handle_capital_sigma`, diturunkan dari `str.lower()` atas
-#                         `"A" + c + "Σ"` dan `"1" + c + "Σ"`), dan pemetaan `chr(c).lower()` yang berubah
-#                         (`_PyUnicode_ToLowerFull`, tanpa U+03A3). Surrogat dilewati (bukan `char` Rust)
-#   SHA256SUMS            sha256 berkas sumber upstream (`zxcvbn/*.py`) dan berkas data di atas
+#   unicode.json          CPython predicates used by the `re` regexes and `int()` of zxcvbn that have no equivalent in
+#                         the Rust std: `str.isdecimal` (`\d`, `int()`; ranges with the value of `unicodedata.decimal`)
+#                         and `str.isspace` (`\s`, the strip of `int()`), from `unicodedata.unidata_version` of the
+#                         oracle's Python
+#   unicode_case.json     CPython casing (G1D-1 review G1, K-M5-27; separate from the S13 tables
+#                         `crates/karat-core/data/unicode_*`): ranges of `str.islower()`/`str.isupper()` per
+#                         character (`Py_UNICODE_ISLOWER`/`ISUPPER`), `Case_Ignorable`, and `Cased` for characters that
+#                         are not case-ignorable (the final sigma context of
+#                         `Objects/unicodeobject.c:handle_capital_sigma`, derived from `str.lower()` on `"A" + c + "Σ"`
+#                         and `"1" + c + "Σ"`), and the `chr(c).lower()` mappings that change
+#                         (`_PyUnicode_ToLowerFull`, without U+03A3). Surrogates are skipped (not a Rust `char`)
+#   SHA256SUMS            sha256 of the upstream source files (`zxcvbn/*.py`) and of the data files above
 #
-# Vektor emas: satu baris JSON per kasus `{"password", "user_inputs", "result"|"error"}`; `error` = exception
-# upstream (`"<tipe>: <pesan>"`); `result` = teks
-# `json.dumps(hasil, default=...)` (Decimal -> float, `re.Match` -> `.string` seperti
-# `frappe/utils/response.py:json_handler`) tanpa `calc_time` (waktu) dan `password` (dibuang
-# `user.py:test_password_strength`).
+# Golden vectors: one JSON line per case `{"password", "user_inputs", "result"|"error"}`; `error` = the upstream
+# exception (`"<type>: <message>"`); `result` = the text of `json.dumps(result, default=...)` (Decimal -> float,
+# `re.Match` -> `.string` like `frappe/utils/response.py:json_handler`) without `calc_time` (time) and `password`
+# (dropped by `user.py:test_password_strength`).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
 mode="${1:-data}"
-case "$mode" in data | --golden | --check) ;; *) echo "pemakaian: $0 [--golden|--check]" >&2; exit 2 ;; esac
+case "$mode" in data | --golden | --check) ;; *) echo "usage: $0 [--golden|--check]" >&2; exit 2 ;; esac
 
 image="${ZXCVBN_IMAGE:-$(oracle/image.sh)}"
 crate=crates/karat-zxcvbn
@@ -84,7 +86,7 @@ def sha(path):
 
 if mode == "data":
     files = {}
-    # Daftar disimpan sebagai teks berpisah koma seperti sumbernya (`"...".split(",")`), kata tidak memuat koma.
+    # The lists are stored as comma-separated text as in their source (`"...".split(",")`); words contain no comma.
     assert all("," not in w for lst in FREQUENCY_LISTS.values() for w in lst)
     files["frequency_lists.json"] = dump({k: ",".join(v) for k, v in FREQUENCY_LISTS.items()}) + "\n"
     files["adjacency_graphs.json"] = dump(ADJACENCY_GRAPHS) + "\n"
@@ -106,8 +108,8 @@ if mode == "data":
                 add_run(case["lower"], cp)
             if c.isupper():
                 add_run(case["upper"], cp)
-            # handle_capital_sigma: ("A" + c + "Σ") final bila c case-ignorable (dilewati sampai "A") atau c Cased;
-            # ("1" + c + "Σ") final hanya bila c tidak case-ignorable dan Cased ("1" tidak Cased).
+            # handle_capital_sigma: ("A" + c + "Σ") is final if c is case-ignorable (skipped back to "A") or c is Cased;
+            # ("1" + c + "Σ") is final only if c is not case-ignorable and is Cased ("1" is not Cased).
             p_a = ("A" + c + "\u03a3").lower().endswith("\u03c2")
             p_1 = ("1" + c + "\u03a3").lower().endswith("\u03c2")
             if p_a and not p_1:
@@ -146,8 +148,8 @@ if mode == "data":
     with open(os.path.join(out, "SHA256SUMS"), "w") as f:
         f.write("\n".join(sums) + "\n")
 elif mode == "exhaustive":
-    # Satu baris per code point (tanpa surrogat): [cp, islower, isupper, lower(c), lower("A"+c+"Σ"),
-    # lower("1"+c+"Σ"), lower("Σ"+c), lower("aΣ"+c)] untuk uji Rust `unicode_exhaustive` (G1D-1).
+    # One line per code point (without surrogates): [cp, islower, isupper, lower(c), lower("A"+c+"Σ"),
+    # lower("1"+c+"Σ"), lower("Σ"+c), lower("aΣ"+c)] for the Rust test `unicode_exhaustive` (G1D-1).
     with open(os.path.join(out, "unicode_exhaustive.jsonl"), "w", encoding="utf-8") as f:
         f.write(dump({"unidata_version": unicodedata.unidata_version}) + "\n")
         for cp in range(0x110000):
@@ -186,7 +188,7 @@ elif mode == "golden":
             rec = {"password": case["password"], "user_inputs": inputs}
             try:
                 res = zxcvbn.zxcvbn(pw, inputs, max_length=128)
-            except Exception as e:  # noqa: BLE001 - exception upstream juga dibandingkan
+            except Exception as e:  # noqa: BLE001 - the upstream exception is compared too
                 rec["error"] = f"{type(e).__name__}: {e}"
             else:
                 res.pop("calc_time", None)
@@ -197,7 +199,7 @@ elif mode == "golden":
         f.write("\n".join(lines) + "\n")
 PY
 
-run_gen() { # <mode> <direktori keluaran> [masukan]
+run_gen() { # <mode> <output directory> [input]
   local m="$1" outdir="$2"
   mkdir -p "$outdir"
   chmod a+rwx "$outdir"
@@ -206,11 +208,12 @@ run_gen() { # <mode> <direktori keluaran> [masukan]
     cp "$3" "$work/input.jsonl"
     extra=(/in/input.jsonl)
   fi
-  # Hanya masukan milik host yang dibuka; keluaran run sebelumnya milik uid container.
+  # Only the input, which the host owns, is opened up; the output of a previous run belongs to the container's uid.
   chmod a+rx "$work"
   chmod a+r "$work/gen.py"
   [ -e "$work/input.jsonl" ] && chmod a+r "$work/input.jsonl"
-  # User bawaan image (frappe) membaca env bench; keluaran dibuka untuk host (pola roundtrip.sh).
+  # The image's default user (frappe) reads the bench env; the output is opened up for the host (the pattern of
+  # roundtrip.sh).
   docker run --rm --name "$name" --network none \
     -v "$work:/in:ro" -v "$(realpath "$outdir"):/out" \
     --entrypoint bash "$image" -c '
@@ -222,13 +225,13 @@ case "$mode" in
     run_gen data "$work/data"
     mkdir -p "$data"
     cp "$work"/data/{frequency_lists.json,adjacency_graphs.json,unicode.json,unicode_case.json,SHA256SUMS} "$data/"
-    echo "ditulis: $data (image $image)"
+    echo "written: $data (image $image)"
     cat "$data/SHA256SUMS"
     ;;
   --golden)
     run_gen golden "$work/golden" "$golden_in"
     cp "$work/golden/golden.jsonl" "$golden_out"
-    echo "ditulis: $golden_out ($(wc -l <"$golden_out") kasus, image $image)"
+    echo "written: $golden_out ($(wc -l <"$golden_out") cases, image $image)"
     ;;
   --check)
     run_gen data "$work/data"
@@ -239,18 +242,18 @@ case "$mode" in
       cmp -s "$work/data/$f" "$data/$f" || { echo "DRIFT: $data/$f" >&2; rc=1; }
     done
     cmp -s "$work/golden/golden.jsonl" "$golden_out" || { echo "DRIFT: $golden_out" >&2; rc=1; }
-    # G1D-1: casing Rust vs CPython untuk semua code point (uji membaca dump lewat ZXCVBN_UNICODE_EXHAUSTIVE; tanpa
-    # env itu uji dilewati, jadi `make check` tidak butuh image).
+    # G1D-1: Rust casing vs CPython for all code points (the test reads the dump through ZXCVBN_UNICODE_EXHAUSTIVE;
+    # without that env the test is skipped, so `make check` does not need the image).
     if ZXCVBN_UNICODE_EXHAUSTIVE="$work/exhaustive/unicode_exhaustive.jsonl" \
       cargo test -q -p karat-zxcvbn --lib -- pystr::tests::unicode_exhaustive_cpython --exact --nocapture \
         >"$work/exhaustive.log" 2>&1; then
       grep -h "unicode_exhaustive:" "$work/exhaustive.log" || true
     else
       cat "$work/exhaustive.log" >&2
-      echo "BEDA: casing Rust karat-zxcvbn vs CPython (unicode_exhaustive_cpython)" >&2
+      echo "DIFF: casing of Rust karat-zxcvbn vs CPython (unicode_exhaustive_cpython)" >&2
       rc=1
     fi
-    [ "$rc" = 0 ] && echo "data, vektor emas, dan casing Unicode zxcvbn sama dengan image $image"
+    [ "$rc" = 0 ] && echo "zxcvbn data, golden vectors, and Unicode casing equal the image $image"
     exit "$rc"
     ;;
 esac

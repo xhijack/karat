@@ -1,22 +1,22 @@
-# run_doc_method v1 dan v2 (FR-API-1, FR-API-2 jalur method dokumen; tahap M3 S13, gaps G5). Upstream
-# `frappe/handler.py:run_doc_method(method, docs, dt, dn, arg, args)` (`execute_cmd` melewati `is_whitelisted` bila
-# `method == run_doc_method`; `dt`: `dn` kosong -> `dt`, `dn` harus str/int, `get_doc(dt, dn, check_permission=True)`;
-# `docs`: `parse_json`, `get_doc(docs)`, `has_permission(read)` bila tersimpan, `_original_modified`,
-# `check_if_latest()`; lalu `getattr(doc, method)`, `is_whitelisted(fn)`, `is_valid_http_method(fn)`, `run_method`,
-# `apply_fieldlevel_read_permissions`, `response.docs.append(doc)`, `message` = hasil) dan
-# `frappe/api/v2.py:run_doc_method(method, document, kwargs)` (`frappe.call` tanpa validasi tipe, `PERMISSION_MAP`,
-# `create` untuk dokumen yang belum tersimpan, `get_newargs(fn, kwargs)`, `data` = hasil). Dokumen baru yang
-# di-`cancel` gagal `DocstatusTransitionError` sebelum penamaan (tanpa tulisan). KT Ref Doc: submittable, nama hash.
-# user_limited (token) atas KT Owned milik Administrator yang dibuat skenario: izin read ditolak.
-# Galat Tier A v1 (pengikatan argumen, exception builtin) dibandingkan dengan `body`: `body.exception` = baris terakhir
-# traceback (`utils/response.py:report_error`), teksnya wajib identik (ADR 0002; temuan review L7-03).
+# run_doc_method v1 and v2 (FR-API-1, FR-API-2 document method path; stage M3 S13, gaps G5). Upstream
+# `frappe/handler.py:run_doc_method(method, docs, dt, dn, arg, args)` (`execute_cmd` skips `is_whitelisted` when
+# `method == run_doc_method`; `dt`: empty `dn` -> `dt`, `dn` must be str/int, `get_doc(dt, dn, check_permission=True)`;
+# `docs`: `parse_json`, `get_doc(docs)`, `has_permission(read)` when saved, `_original_modified`, `check_if_latest()`;
+# then `getattr(doc, method)`, `is_whitelisted(fn)`, `is_valid_http_method(fn)`, `run_method`,
+# `apply_fieldlevel_read_permissions`, `response.docs.append(doc)`, `message` = result) and
+# `frappe/api/v2.py:run_doc_method(method, document, kwargs)` (`frappe.call` without type validation, `PERMISSION_MAP`,
+# `create` for a document that is not saved yet, `get_newargs(fn, kwargs)`, `data` = result). A new document on which
+# `cancel` is called fails with `DocstatusTransitionError` before naming (no write). KT Ref Doc: submittable, hash name.
+# user_limited (token) on a KT Owned of Administrator that the scenario creates: the read permission is refused. v1 Tier
+# A errors (argument binding, builtin exceptions) are compared with `body`: `body.exception` = the last line of the
+# traceback (`utils/response.py:report_error`), its text must be identical (ADR 0002; review finding L7-03).
 name: write/api/run_doc_method
 as: Administrator
 milestone: M3
 headers: { Accept: application/json }
 vars: { t: "e2e-${uniq}-rdm" }
 steps:
-  - name: buat draft 1
+  - name: create draft 1
     request:
       method: POST
       path: /api/v2/document/KT Ref Doc
@@ -24,7 +24,7 @@ steps:
     expect_same: [status, body]
     capture: { n1: body.data.name }
 
-  - name: buat draft 2
+  - name: create draft 2
     request:
       method: POST
       path: /api/v2/document/KT Ref Doc
@@ -32,7 +32,7 @@ steps:
     expect_same: [status, body]
     capture: { n2: body.data.name, m2: body.data.modified, c2: body.data.creation }
 
-  - name: buat draft 3
+  - name: create draft 3
     request:
       method: POST
       path: /api/v2/document/KT Ref Doc
@@ -40,7 +40,7 @@ steps:
     expect_same: [status, body]
     capture: { n3: body.data.name, m3: body.data.modified, c3: body.data.creation }
 
-  - name: buat draft 4
+  - name: create draft 4
     request:
       method: POST
       path: /api/v2/document/KT Ref Doc
@@ -48,7 +48,7 @@ steps:
     expect_same: [status, body]
     capture: { n4: body.data.name }
 
-  - name: v1 dt/dn POST submit (docs dan message no_nulls)
+  - name: v1 dt/dn POST submit (docs and message no_nulls)
     request:
       method: POST
       path: /api/method/run_doc_method
@@ -57,7 +57,7 @@ steps:
     db_check:
       - { table: tabKT Ref Doc, where: "name = '${n1}'" }
 
-  - name: v1 path lengkap GET cancel (di-rollback)
+  - name: v1 full path GET cancel (rolled back)
     request:
       method: GET
       path: /api/method/frappe.handler.run_doc_method
@@ -66,7 +66,7 @@ steps:
     db_check:
       - { table: tabKT Ref Doc, where: "name = '${n1}'" }
 
-  - name: v1 PATCH ditolak is_valid_http_method (403)
+  - name: v1 PATCH rejected by is_valid_http_method (403)
     request:
       method: PATCH
       path: /api/method/run_doc_method
@@ -87,24 +87,24 @@ steps:
       json: { method: submit, dt: KT Ref Doc, dn: { a: 1 } }
     expect_same: [status, error_shape, body]
 
-  # `dn` int diikat sebagai angka (`WHERE name = 12345678901`) dan MariaDB membandingkan nama varchar secara numerik.
-  # Angka 11 digit berakhiran 1 tidak bisa sama dengan nama hash 10 karakter (b32hex tanpa titik; awalan `<digit>e<exp>`
-  # pun butuh mantisa 11 digit), jadi langkah ini tidak bergantung pada nama acak yang kebetulan berawalan digit
-  # (temuan Gerbang 4 M3: `dn: 5` cocok dengan nama `5qea…` di oracle).
-  - name: v1 dn int tidak ada (404)
+  # An int `dn` is bound as a number (`WHERE name = 12345678901`) and MariaDB compares the varchar name numerically. An
+  # 11-digit number ending in 1 cannot equal a 10-character hash name (b32hex without a dot; even a prefix
+  # `<digit>e<exp>` needs an 11-digit mantissa), so this step does not depend on a random name that happens to start
+  # with a digit (finding of Gate 4 M3: `dn: 5` matched the name `5qea…` on the oracle).
+  - name: v1 int dn does not exist (404)
     request:
       method: POST
       path: /api/method/run_doc_method
       json: { method: submit, dt: KT Ref Doc, dn: 12345678901 }
     expect_same: [status, error_shape, body]
 
-  # Jalur cepat `Document.load_from_db` (`model/document.py`, `isinstance(self.name, str | int)`): SQL mentah
-  # `SELECT * FROM tab WHERE name = %s` tanpa `ORDER BY`, lalu `d[0]`. Dua nama berawalan angka yang sama cocok; yang
-  # dimuat (lalu di-submit) adalah baris pertama urutan pindai tabel (urutan kunci primer, `...a`), bukan yang terbaru
-  # (`...b`, yang akan dipilih `get_value` ber-`ORDER BY creation DESC`). Angkanya dirakit seperti
-  # write/delete/review_items_int_join: digit pid `${uniq}` dan mikrodetik `creation` dokumen pembantu (disamarkan
-  # `<US>`), berawalan 7, 12 digit (di bawah 2^53).
-  - name: KT Ref Doc pembantu, sumber digit nama angka
+  # Fast path of `Document.load_from_db` (`model/document.py`, `isinstance(self.name, str | int)`): raw SQL
+  # `SELECT * FROM tab WHERE name = %s` without `ORDER BY`, then `d[0]`. Two names that start with the same number
+  # match; the one loaded (and then submitted) is the first row in table scan order (primary key order, `...a`), not the
+  # newest (`...b`, which `get_value` with `ORDER BY creation DESC` would pick). The number is built as in
+  # write/delete/review_items_int_join: the pid digits of `${uniq}` and the microseconds of `creation` of a helper
+  # document (masked `<US>`), starting with 7, 12 digits (below 2^53).
+  - name: helper KT Ref Doc, source of the digits for the numeric name
     request:
       method: POST
       path: /api/v2/document/KT Ref Doc
@@ -114,21 +114,21 @@ steps:
       pd: { path: body.data.title, regex: 'e2e-[0-9]{10}([0-9]{5})' }
       us: { path: body.data.creation, regex: '\.([0-9]{6})$', secret: US }
 
-  - name: KT Ref Doc bernama angka, terurut lebih dulu dan lebih lama
+  - name: KT Ref Doc with a numeric name, sorted first and older
     request:
       method: POST
       path: /api/v2/document/KT Ref Doc
       json: { name: "7${pd}${us}a", title: "${t}-na" }
     expect_same: [status, body]
 
-  - name: KT Ref Doc bernama angka, terurut belakangan dan lebih baru
+  - name: KT Ref Doc with a numeric name, sorted last and newer
     request:
       method: POST
       path: /api/v2/document/KT Ref Doc
       json: { name: "7${pd}${us}b", title: "${t}-nb" }
     expect_same: [status, body]
 
-  - name: v1 dn int cocok dua nama (baris pertama urutan pindai yang di-submit)
+  - name: v1 int dn matches two names (the first row in scan order is submitted)
     request:
       method: POST
       path: /api/method/run_doc_method
@@ -138,70 +138,70 @@ steps:
     db_check:
       - { table: tabKT Ref Doc, where: "name like '7${pd}${us}%'", columns: [name, title, docstatus] }
 
-  - name: v1 tanpa method (TypeError)
+  - name: v1 without method (TypeError)
     request:
       method: POST
       path: /api/method/run_doc_method
       json: { dt: KT Ref Doc, dn: "${n2}" }
     expect_same: [status, error_shape, body]
 
-  - name: v1 method tidak ada (AttributeError kelas controller)
+  - name: v1 method does not exist (AttributeError controller class)
     request:
       method: POST
       path: /api/method/run_doc_method
       json: { method: nope, dt: KT Ref Doc, dn: "${n2}" }
     expect_same: [status, error_shape, body]
 
-  - name: v1 method atribut falsy (NoneType)
+  - name: v1 method that is a falsy attribute (NoneType)
     request:
       method: POST
       path: /api/method/run_doc_method
       json: { method: amended_from, dt: KT Ref Doc, dn: "${n2}" }
     expect_same: [status, error_shape, body]
 
-  - name: v1 method child table kosong (list unhashable)
+  - name: v1 method that is an empty child table (list unhashable)
     request:
       method: POST
       path: /api/method/run_doc_method
       json: { method: items, dt: KT Ref Doc, dn: "${n2}" }
     expect_same: [status, error_shape, body]
 
-  - name: v1 method tidak di-whitelist (403)
+  - name: v1 method not whitelisted (403)
     request:
       method: POST
       path: /api/method/run_doc_method
       json: { method: get_title, dt: KT Ref Doc, dn: "${n2}" }
     expect_same: [status, error_shape, body]
 
-  - name: v1 method bukan teks (TypeError)
+  - name: v1 method not text (TypeError)
     request:
       method: POST
       path: /api/method/run_doc_method
       json: { method: 5, dt: KT Ref Doc, dn: "${n2}" }
     expect_same: [status, error_shape, body]
 
-  - name: v1 hanya method (ValueError get_doc)
+  - name: v1 method only (ValueError get_doc)
     request:
       method: POST
       path: /api/method/run_doc_method
       json: { method: submit }
     expect_same: [status, error_shape, body]
 
-  - name: v1 docs JSON rusak (JSONDecodeError)
+  - name: v1 docs broken JSON (JSONDecodeError)
     request:
       method: POST
       path: /api/method/run_doc_method
       json: { method: submit, docs: "{bad" }
     expect_same: [status, error_shape]
 
-  - name: v1 docs teks nama DocType (get_doc tanpa nama, 404)
+  - name: v1 docs text with a DocType name (get_doc without name, 404)
     request:
       method: POST
       path: /api/method/run_doc_method
       json: { method: submit, docs: '"KT Simple"' }
     expect_same: [status, error_shape, body]
 
-  - name: v1 docs modified basi (417 TimestampMismatchError)
+  - name: v1 docs stale modified (417 TimestampMismatchError)
     request:
       method: POST
       path: /api/method/run_doc_method
@@ -210,7 +210,7 @@ steps:
         docs: { doctype: KT Ref Doc, name: "${n3}", title: "${t}-3", modified: "2020-01-01 00:00:00" }
     expect_same: [status, error_shape, body]
 
-  - name: v1 docs docstatus 2 atas draft (417 DocstatusTransitionError)
+  - name: v1 docs docstatus 2 on a draft (417 DocstatusTransitionError)
     request:
       method: POST
       path: /api/method/run_doc_method
@@ -219,7 +219,7 @@ steps:
         docs: { doctype: KT Ref Doc, name: "${n3}", title: "${t}-3", modified: "${m3}", docstatus: 2 }
     expect_same: [status, error_shape, body]
 
-  - name: v1 docs key is_new menutupi method (TypeError)
+  - name: v1 docs key is_new shadows the method (TypeError)
     request:
       method: POST
       path: /api/method/run_doc_method
@@ -228,7 +228,7 @@ steps:
         docs: { doctype: KT Ref Doc, name: "${n3}", title: "${t}-3", modified: "${m3}", is_new: 1 }
     expect_same: [status, error_shape, body]
 
-  - name: v1 docs baru cancel (417 tanpa tulisan)
+  - name: v1 docs new cancel (417 nothing written)
     request:
       method: POST
       path: /api/method/run_doc_method
@@ -237,7 +237,7 @@ steps:
         docs: '{"doctype": "KT Simple", "title": "${t}-new", "__islocal": 1}'
     expect_same: [status, error_shape, body]
 
-  - name: v1 docs tanpa creation (417 CannotChangeConstantError)
+  - name: v1 docs without creation (417 CannotChangeConstantError)
     request:
       method: POST
       path: /api/method/run_doc_method
@@ -257,7 +257,7 @@ steps:
     db_check:
       - { table: tabKT Ref Doc, where: "name = '${n2}'" }
 
-  - name: v1 dt/dn discard (tanpa message)
+  - name: v1 dt/dn discard (no message)
     request:
       method: POST
       path: /api/method/frappe.handler.run_doc_method
@@ -266,7 +266,7 @@ steps:
     db_check:
       - { table: tabKT Ref Doc, where: "name = '${n4}'" }
 
-  - name: v2 POST submit (docs dan data)
+  - name: v2 POST submit (docs and data)
     request:
       method: POST
       path: /api/v2/method/run_doc_method
@@ -278,7 +278,7 @@ steps:
     db_check:
       - { table: tabKT Ref Doc, where: "name = '${n3}'" }
 
-  - name: v2 GET cancel dokumen teks (di-rollback)
+  - name: v2 GET cancel text document (rolled back)
     request:
       method: GET
       path: /api/v2/method/run_doc_method
@@ -289,7 +289,7 @@ steps:
     db_check:
       - { table: tabKT Ref Doc, where: "name = '${n3}'" }
 
-  - name: v2 tanpa modified (417 TimestampMismatchError)
+  - name: v2 without modified (417 TimestampMismatchError)
     request:
       method: POST
       path: /api/v2/method/run_doc_method
@@ -298,7 +298,7 @@ steps:
         document: { doctype: KT Ref Doc, name: "${n3}", title: "${t}-3", docstatus: 1 }
     expect_same: [status, error_shape, body]
 
-  - name: v2 GET dict tanpa nama (404 None)
+  - name: v2 GET dict without name (404 None)
     request:
       method: GET
       path: /api/v2/method/run_doc_method
@@ -315,7 +315,7 @@ steps:
         kwargs: [self]
     expect_same: [status, error_shape]
 
-  - name: v2 kwargs teks (AttributeError)
+  - name: v2 text kwargs (AttributeError)
     request:
       method: POST
       path: /api/v2/method/run_doc_method
@@ -335,7 +335,7 @@ steps:
         kwargs: { self: 1 }
     expect_same: [status, error_shape]
 
-  - name: v2 kwargs flags dibuang get_newargs (417 tanpa tulisan)
+  - name: v2 kwargs flags dropped by get_newargs (417 nothing written)
     request:
       method: POST
       path: /api/v2/method/run_doc_method
@@ -352,7 +352,7 @@ steps:
       json: { method: cancel, document: [1] }
     expect_same: [status, error_shape]
 
-  - name: v2 method bukan teks (TypeError)
+  - name: v2 method not text (TypeError)
     request:
       method: POST
       path: /api/v2/method/run_doc_method
@@ -361,21 +361,21 @@ steps:
         document: { doctype: KT Simple, title: "${t}-new", __islocal: 1 }
     expect_same: [status, error_shape]
 
-  - name: v2 tanpa argumen (TypeError)
+  - name: v2 without arguments (TypeError)
     request:
       method: POST
       path: /api/v2/method/run_doc_method
       json: {}
     expect_same: [status, error_shape]
 
-  - name: v2 lewat handle_rpc_call (403 tidak di-whitelist)
+  - name: v2 via handle_rpc_call (403 not whitelisted)
     request:
       method: POST
       path: /api/v2/method/frappe.handler.run_doc_method
       json: { method: submit, dt: KT Ref Doc, dn: "${n2}" }
     expect_same: [status, error_shape, body]
 
-  - name: buat KT Owned milik Administrator (tidak di-share)
+  - name: create KT Owned owned by Administrator (not shared)
     request:
       method: POST
       path: /api/v2/document/KT Owned
@@ -383,7 +383,7 @@ steps:
     expect_same: [status, body]
     capture: { o: body.data.name, mo: body.data.modified }
 
-  - name: user_limited docs dokumen orang lain (403 izin read)
+  - name: user_limited docs of another user's document (403 read permission)
     request:
       method: POST
       path: /api/method/run_doc_method
@@ -393,7 +393,7 @@ steps:
       headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "" }
     expect_same: [status, error_shape, body]
 
-  - name: user_limited dt/dn dokumen orang lain (403 izin read)
+  - name: user_limited dt/dn of another user's document (403 read permission)
     request:
       method: POST
       path: /api/method/run_doc_method
@@ -401,7 +401,7 @@ steps:
       headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "" }
     expect_same: [status, error_shape, body]
 
-  - name: user_limited v2 dokumen baru KT Owned lalu cancel (417 tanpa tulisan)
+  - name: user_limited v2 new KT Owned document then cancel (417 nothing written)
     request:
       method: POST
       path: /api/v2/method/run_doc_method
@@ -411,7 +411,7 @@ steps:
       headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "" }
     expect_same: [status, error_shape, body]
 
-  - name: user_limited v2 GET dokumen orang lain (403 izin read)
+  - name: user_limited v2 GET another user's document (403 read permission)
     request:
       method: GET
       path: /api/v2/method/run_doc_method
@@ -419,8 +419,8 @@ steps:
       headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "" }
     expect_same: [status, error_shape, body]
 
-# Langkah Guest di akhir: respons Guest memasang cookie `sid=Guest` di jar skenario.
-  - name: v1 Guest submit (403 izin read)
+# The Guest step is at the end: a Guest response sets the cookie `sid=Guest` in the scenario jar.
+  - name: v1 Guest submit (403 read permission)
     request:
       method: POST
       path: /api/method/run_doc_method
@@ -428,7 +428,7 @@ steps:
       headers: { Cookie: "" }
     expect_same: [status, error_shape, body]
 
-  - name: v2 Guest dokumen baru (403 izin create)
+  - name: v2 Guest new document (403 create permission)
     request:
       method: POST
       path: /api/v2/method/run_doc_method

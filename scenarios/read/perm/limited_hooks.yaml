@@ -1,5 +1,5 @@
-# Hook permission_query_conditions yang di-port (M2-D16): Kanban Board, ToDo, Note, Notification Log, plus
-# owner constraint if_owner (Engine.requires_owner_constraint). Hasil kosong tetapi SQL melewati hook.
+# The ported permission_query_conditions hooks (M2-D16): Kanban Board, ToDo, Note, Notification Log, plus the
+# if_owner owner constraint (Engine.requires_owner_constraint). The results are empty but the SQL goes through the hook.
 name: read/perm/limited_hooks
 as: user_limited@example.com
 milestone: M2

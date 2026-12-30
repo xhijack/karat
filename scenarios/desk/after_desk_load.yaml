@@ -1,4 +1,4 @@
-# Panggilan XHR setelah /desk dimuat (HAR #41-#43, misc §2.1-2.3).
+# XHR calls after /desk is loaded (HAR #41-#43, misc §2.1-2.3).
 name: desk/after_desk_load
 as: Administrator
 headers:
@@ -19,9 +19,9 @@ steps:
       path: /api/method/frappe.desk.desk_page.getpage
       query: { name: desktop, _: "1796610073855" }
     expect_same: [status, headers.content-type, headers.cache-control, body, raw]
-    # K21 (pola K12): dua template HTML page desktop (desktop, desktop_icons) ditambahkan di depan script menurut
-    # os.listdir (urutan hash htree ext4, beda per filesystem); himpunan dan isi template serta JS page tetap
-    # dibandingkan (docs/difftest.md "Normalisasi lingkungan").
+    # K21 (pattern K12): the two HTML templates of the page desktop (desktop, desktop_icons) are put in front of the
+    # script in os.listdir order (ext4 htree hash order, different per filesystem); the set and content of the templates
+    # and the page JS are still compared (docs/difftest.md "Normalisasi lingkungan").
     listdir_order: [{ path: "body.docs[0].script", form: js_templates, source: "core/doctype/page/page.py:Page.load_assets" }]
 
   - name: get_notification_logs

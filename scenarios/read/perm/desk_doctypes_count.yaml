@@ -1,7 +1,7 @@
-# reportview.get_count atas tujuh DocType navigasi Desk sebagai user_limited (token API): PQC lewat jalur count
-# (desk/reportview.py:get_count -> frappe.get_list(..., fields=["count(*)"])), S5a N1. Number Card 200 biasa: daftar
-# report user_limited tidak pernah kosong di fixture v4; cabang `report_name IN ()` (1064) diuji DB ber-rollback
-# crates/karat-perm/tests/perm_db.rs (review G1 A-3/D-1).
+# reportview.get_count of the seven Desk navigation DocTypes as user_limited (API token): the PQC through the count path
+# (desk/reportview.py:get_count -> frappe.get_list(..., fields=["count(*)"])), S5a N1. Number Card is an ordinary 200:
+# the report list of user_limited is never empty in fixture v4; the `report_name IN ()` branch (1064) is tested on a DB
+# with rollback in crates/karat-perm/tests/perm_db.rs (review G1 A-3/D-1).
 name: read/perm/desk_doctypes_count
 milestone: M4
 headers:
@@ -17,7 +17,7 @@ steps:
       query: { doctype: Workspace }
     expect_same: [status, raw]
 
-  - name: get_count Workspace publik
+  - name: get_count public Workspace
     request:
       method: GET
       path: /api/method/frappe.desk.reportview.get_count

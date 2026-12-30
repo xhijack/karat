@@ -1,5 +1,5 @@
-//! Role user (FR-PERM-7, docs/m2/perm.md 2.1): `permissions.py:get_roles`, `is_system_user`, `get_doctype_roles`,
-//! `check_app_permission`, dan `frappe/__init__.py:only_for`.
+//! User roles (FR-PERM-7, docs/m2/perm.md 2.1): `permissions.py:get_roles`, `is_system_user`, `get_doctype_roles`,
+//! `check_app_permission`, and `frappe/__init__.py:only_for`.
 
 use crate::{ADMINISTRATOR, cache, sql};
 use karat_core::{Ctx, DocMeta, ExcType, FrappeError, FrappeResult, MsgPrint, Value};
@@ -9,24 +9,24 @@ use std::sync::Arc;
 
 /// `permissions.py:GUEST_ROLE`.
 pub const GUEST_ROLE: &str = "Guest";
-/// `permissions.py:ALL_USER_ROLE` (termasuk Website User).
+/// `permissions.py:ALL_USER_ROLE` (including Website Users).
 pub const ALL_USER_ROLE: &str = "All";
 /// `permissions.py:SYSTEM_USER_ROLE`.
 pub const SYSTEM_USER_ROLE: &str = "Desk User";
 /// `permissions.py:ADMIN_ROLE`.
 pub const ADMIN_ROLE: &str = "Administrator";
-/// `permissions.py:AUTOMATIC_ROLES`: diberikan menurut jenis user, baris `Has Role` berisi role ini diabaikan.
+/// `permissions.py:AUTOMATIC_ROLES`: given by user type; `Has Role` rows with these roles are ignored.
 pub const AUTOMATIC_ROLES: [&str; 4] = [GUEST_ROLE, ALL_USER_ROLE, SYSTEM_USER_ROLE, ADMIN_ROLE];
 
 /// `permissions.py:get_roles(user)`:
 ///
-/// - kosong atau Guest: `["Guest"]`;
-/// - Administrator: semua `tabRole.name` (urutan default `get_all`, termasuk Role nonaktif);
-/// - user lain: `Has Role` (parenttype User) tanpa role otomatis, urutan tabel, lalu `All`, `Guest`, dan
-///   `Desk User` bila `user_type == "System User"`.
+/// - empty or Guest: `["Guest"]`;
+/// - Administrator: all `tabRole.name` (default `get_all` order, including disabled Roles);
+/// - other users: `Has Role` (parenttype User) without automatic roles, in table order, then `All`, `Guest`, and
+///   `Desk User` when `user_type == "System User"`.
 ///
-/// Cache: per request ([`cache`]) lalu Redis hash `roles` field `user` seperti upstream (`frappe.cache.hget("roles",
-/// user, get)`, M3-D14); miss dibaca lewat koneksi lepas (M3-D5).
+/// Cache: per request ([`cache`]) and then the Redis hash `roles`, field `user`, as upstream
+/// (`frappe.cache.hget("roles", user, get)`, M3-D14); a miss is read through a detached connection (M3-D5).
 pub async fn get_roles(ctx: &mut Ctx, user: &str) -> FrappeResult<Arc<Vec<String>>> {
     if user.is_empty() || user == GUEST_ROLE {
         return Ok(Arc::new(vec![GUEST_ROLE.to_owned()]));
@@ -53,9 +53,9 @@ pub async fn get_roles(ctx: &mut Ctx, user: &str) -> FrappeResult<Arc<Vec<String
         &Json::Array(roles.iter().cloned().map(Json::String).collect()),
     )
     .await;
-    // K-M5-31/K-M5-35 (race cache user/role, pola G2D-1): baca ulang sesudah HSET ([`cache::needs_recheck`]).
+    // K-M5-31/K-M5-35 (user/role cache race, G2D-1 pattern): read again after the HSET ([`cache::needs_recheck`]).
     let roles = if cache::needs_recheck(ctx) {
-        let again = load_roles(ctx, user).await?;
+        let again = reload_roles(ctx, user).await?;
         cache::refill_checked(ctx, "roles", user, roles, again).await
     } else {
         roles
@@ -69,9 +69,32 @@ pub async fn get_roles(ctx: &mut Ctx, user: &str) -> FrappeResult<Arc<Vec<String
     Ok(roles)
 }
 
-/// Fungsi `get` di dalam `permissions.py:get_roles`: Administrator semua `tabRole.name`, user lain Has Role (tanpa role
-/// otomatis) lalu `All`, `Guest`, dan `Desk User` untuk System User. Lewat koneksi lepas kecuali [`cache::bypass`].
+/// The function `get` inside `permissions.py:get_roles`: Administrator all `tabRole.name`, other users Has Role
+/// (without automatic roles) and then `All`, `Guest`, and `Desk User` for a System User. Through a detached connection
+/// except with [`cache::bypass`].
 async fn load_roles(ctx: &mut Ctx, user: &str) -> FrappeResult<Vec<String>> {
+    let user_type = match user {
+        ADMINISTRATOR => None,
+        _ => user_type(ctx, user).await?,
+    };
+    roles_for_type(ctx, user, user_type).await
+}
+
+/// [`load_roles`] for the recheck: `user_type` is also read again from the DB, not the one recorded at the start of the
+/// request (DEV-102).
+async fn reload_roles(ctx: &mut Ctx, user: &str) -> FrappeResult<Vec<String>> {
+    let user_type = match user {
+        ADMINISTRATOR => None,
+        _ => read_user_type(ctx, user).await?,
+    };
+    roles_for_type(ctx, user, user_type).await
+}
+
+async fn roles_for_type(
+    ctx: &mut Ctx,
+    user: &str,
+    user_type: Option<String>,
+) -> FrappeResult<Vec<String>> {
     if user == ADMINISTRATOR {
         let order = sql::default_order(ctx, "Role").await?;
         let mut stmt = Query::select()
@@ -90,13 +113,13 @@ async fn load_roles(ctx: &mut Ctx, user: &str) -> FrappeResult<Vec<String>> {
     .await?;
     roles.push(ALL_USER_ROLE.to_owned());
     roles.push(GUEST_ROLE.to_owned());
-    if is_system_user(ctx, user).await? {
+    if user_type.as_deref() == Some("System User") {
         roles.push(SYSTEM_USER_ROLE.to_owned());
     }
     Ok(roles)
 }
 
-/// Isi Redis `roles` (array string); bentuk lain dianggap miss.
+/// Contents of Redis `roles` (array of strings); any other shape counts as a miss.
 fn roles_from_json(j: &Json) -> Option<Vec<String>> {
     match j {
         Json::Array(items) => items
@@ -107,7 +130,7 @@ fn roles_from_json(j: &Json) -> Option<Vec<String>> {
     }
 }
 
-/// `frappe.get_roles()` tanpa argumen: role session user.
+/// `frappe.get_roles()` without an argument: roles of the session user.
 pub async fn session_roles(ctx: &mut Ctx) -> FrappeResult<Arc<Vec<String>>> {
     let user = ctx.user.clone();
     get_roles(ctx, &user).await
@@ -121,15 +144,7 @@ pub async fn user_type(ctx: &mut Ctx, user: &str) -> FrappeResult<Option<String>
     if let Some(t) = cache::read(ctx, |c| c.user_type.get(user).cloned()) {
         return Ok(t);
     }
-    // `frappe.get_cached_value("User", user, "user_type")`: data cache upstream, jadi lewat koneksi lepas (M3-D5).
-    let t = sql::config_pluck(
-        ctx,
-        "SELECT `user_type` FROM `tabUser` WHERE `name` = ?",
-        &[Value::from(user)],
-    )
-    .await?
-    .into_iter()
-    .next();
+    let t = read_user_type(ctx, user).await?;
     let key = user.to_owned();
     let value = t.clone();
     cache::write(ctx, |c| {
@@ -138,13 +153,26 @@ pub async fn user_type(ctx: &mut Ctx, user: &str) -> FrappeResult<Option<String>
     Ok(t)
 }
 
+/// `tabUser.user_type` from the DB. `frappe.get_cached_value` uses the cache upstream, so through a detached connection
+/// (M3-D5).
+async fn read_user_type(ctx: &mut Ctx, user: &str) -> FrappeResult<Option<String>> {
+    Ok(sql::config_pluck(
+        ctx,
+        "SELECT `user_type` FROM `tabUser` WHERE `name` = ?",
+        &[Value::from(user)],
+    )
+    .await?
+    .into_iter()
+    .next())
+}
+
 /// `permissions.py:is_system_user(user)`.
 pub async fn is_system_user(ctx: &mut Ctx, user: &str) -> FrappeResult<bool> {
     Ok(user_type(ctx, user).await?.as_deref() == Some("System User"))
 }
 
-/// `permissions.py:get_doctype_roles(doctype, access_type)`: role dari `meta.permissions` (sesudah Custom DocPerm)
-/// yang punya hak `access_type`, urutan baris, tanpa saringan permlevel.
+/// `permissions.py:get_doctype_roles(doctype, access_type)`: roles from `meta.permissions` (after Custom DocPerm)
+/// that have the right `access_type`, in row order, without a permlevel filter.
 pub fn get_doctype_roles(meta: &DocMeta, access_type: &str) -> Vec<String> {
     meta.permissions
         .iter()
@@ -153,9 +181,9 @@ pub fn get_doctype_roles(meta: &DocMeta, access_type: &str) -> Vec<String> {
         .collect()
 }
 
-/// `frappe/__init__.py:only_for(roles, message)`: Administrator (session) selalu lolos; selain itu
-/// `PermissionError` bila tidak ada irisan dengan `frappe.get_roles()`. Tanpa `message`: exception tanpa pesan
-/// (`raise PermissionError`); dengan `message`: `frappe.throw` berjudul `Not Permitted`.
+/// `frappe/__init__.py:only_for(roles, message)`: Administrator (session) always passes; otherwise `PermissionError`
+/// when there is no intersection with `frappe.get_roles()`. Without `message`: an exception without a message
+/// (`raise PermissionError`); with `message`: `frappe.throw` with the title `Not Permitted`.
 pub async fn only_for(ctx: &mut Ctx, roles: &[&str], message: bool) -> FrappeResult<()> {
     if ctx.user == ADMINISTRATOR {
         return Ok(());
@@ -180,7 +208,7 @@ pub async fn only_for(ctx: &mut Ctx, roles: &[&str], message: bool) -> FrappeRes
     ))
 }
 
-/// `permissions.py:check_app_permission()`: session user System User dan punya role System Manager.
+/// `permissions.py:check_app_permission()`: the session user is a System User and has the role System Manager.
 pub async fn check_app_permission(ctx: &mut Ctx) -> FrappeResult<bool> {
     let user = ctx.user.clone();
     let roles = get_roles(ctx, &user).await?;
@@ -193,7 +221,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn role_otomatis_sesuai_upstream() {
+    fn automatic_roles_match_upstream() {
         assert_eq!(
             AUTOMATIC_ROLES,
             ["Guest", "All", "Desk User", "Administrator"]
@@ -201,7 +229,7 @@ mod tests {
     }
 
     #[test]
-    fn roles_dari_redis() {
+    fn roles_from_redis() {
         assert_eq!(
             roles_from_json(&serde_json::json!(["KT User", "All", "Guest"])),
             Some(vec!["KT User".to_owned(), "All".into(), "Guest".into()])
@@ -211,16 +239,16 @@ mod tests {
         assert_eq!(roles_from_json(&serde_json::json!({"a": 1})), None);
     }
 
-    /// K-M5-31/K-M5-35 (race cache user/role, pola G2D-1) atas DB pribadi (`KARAT_TEST_SITES`): pengisi B membaca role
-    /// sebelum commit A (Has Role dicabut) lalu baru menulis HSET sesudah pembuangan sesudah-commit A. Langkah yang
-    /// sama dengan [`get_roles`] (muat, HSET, [`cache::needs_recheck`], muat ulang, [`cache::refill_checked`]) dijalankan
-    /// dengan urutan itu: field Redis dibuang dan request B memakai role baru. Kontrol tanpa perubahan: field tetap.
-    /// User uji acak; field-nya di hash `roles` dibuang di akhir (aturan A9, K-M5-9).
+    /// K-M5-31/K-M5-35 (user/role cache race, G2D-1 pattern) on a private DB (`KARAT_TEST_SITES`): filler B reads the
+    /// roles before A commits (Has Role revoked) and only writes the HSET after A's after-commit clearing. The same
+    /// steps as in [`get_roles`] (load, HSET, [`cache::needs_recheck`], load again, [`cache::refill_checked`]) run in
+    /// that order: the Redis field is dropped and request B uses the new roles. Control without a change: the field
+    /// stays. The test user is random; its field in the hash `roles` is dropped at the end (rule A9, K-M5-9).
     #[tokio::test]
-    async fn isi_redis_roles_diperiksa_ulang_db() {
+    async fn redis_roles_content_rechecked_db() {
         use karat_core::{RequestHead, SystemClock};
         let Some(sites) = std::env::var("KARAT_TEST_SITES").ok() else {
-            eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+            eprintln!("KARAT_TEST_SITES is not set, skipped");
             return;
         };
         let sites = karat_db::Sites::new(std::path::PathBuf::from(sites));
@@ -261,11 +289,11 @@ mod tests {
         };
         let to_json = |r: &[String]| Json::Array(r.iter().cloned().map(Json::String).collect());
 
-        // B: muat sebelum commit A.
+        // B: load before A commits.
         cache::clear(&mut ctx);
         let first = load_roles(&mut ctx, &user).await.unwrap();
         assert_eq!(first, ["KT User", "All", "Guest"]);
-        // A: cabut Has Role, commit, lalu pembuangan sesudah commit (field belum ada).
+        // A: revoke Has Role, commit, then the after-commit clearing (the field does not exist yet).
         karat_db::execute(
             &mut ctx.db,
             "DELETE FROM `tabHas Role` WHERE `parent` = ?",
@@ -279,9 +307,9 @@ mod tests {
             .hdel("roles", &[user.as_str()])
             .await
             .unwrap();
-        // B: HSET nilai lama sesudah pembuangan A, lalu pemeriksaan ulang.
+        // B: HSET of the old value after A's clearing, then the recheck.
         cache::shared_hset(&ctx, "roles", &user, &to_json(&first)).await;
-        // Tanpa pemeriksaan ulang nilai ini bertahan tanpa TTL.
+        // Without the recheck this value would survive without a TTL.
         assert_eq!(cached(&ctx, user.clone()).await, Some(to_json(&first)));
         assert!(cache::needs_recheck(&ctx));
         let again = load_roles(&mut ctx, &user).await.unwrap();
@@ -290,10 +318,10 @@ mod tests {
         assert_eq!(
             cached(&ctx, user.clone()).await,
             None,
-            "nilai basi tertinggal di Redis"
+            "stale value left behind in Redis"
         );
 
-        // Kontrol: tanpa perubahan di antara muat dan muat ulang, field tetap.
+        // Control: without a change between the load and the second load, the field stays.
         let first = load_roles(&mut ctx, &user).await.unwrap();
         cache::shared_hset(&ctx, "roles", &user, &to_json(&first)).await;
         let again = load_roles(&mut ctx, &user).await.unwrap();
@@ -301,7 +329,7 @@ mod tests {
         assert_eq!(used, first);
         assert_eq!(cached(&ctx, user.clone()).await, Some(to_json(&first)));
 
-        // `get_roles` utuh: miss -> isi -> hit.
+        // Whole `get_roles`: miss -> fill -> hit.
         ctx.site
             .cache
             .hdel("roles", &[user.as_str()])
@@ -313,6 +341,24 @@ mod tests {
             cached(&ctx, user.clone()).await,
             Some(serde_json::json!(["All", "Guest"]))
         );
+
+        // The `user_type` recorded at the start of the request (here "System User") is no longer valid in the DB: the
+        // request uses the roles according to the DB and Redis does not store the old automatic roles (DEV-102).
+        ctx.site
+            .cache
+            .hdel("roles", &[user.as_str()])
+            .await
+            .unwrap();
+        ctx.set_user(&user, Some("System User".into()));
+        cache::clear(&mut ctx);
+        assert_eq!(
+            load_roles(&mut ctx, &user).await.unwrap(),
+            ["All", "Guest", "Desk User"]
+        );
+        assert_eq!(*get_roles(&mut ctx, &user).await.unwrap(), ["All", "Guest"]);
+        assert_eq!(cached(&ctx, user.clone()).await, None);
+        ctx.set_user(ADMINISTRATOR, Some("System User".into()));
+        cache::clear(&mut ctx);
 
         karat_db::execute(
             &mut ctx.db,
@@ -333,7 +379,7 @@ mod tests {
     }
 
     #[test]
-    fn doctype_roles_tanpa_saringan_permlevel() {
+    fn doctype_roles_without_permlevel_filter() {
         use indexmap::IndexMap;
         use karat_core::MetaRow;
         let row = |role: &str, read: i64, pl: i64| {

@@ -1,10 +1,10 @@
-# `frappe.desk.desk_page.getpage name=desktop` untuk tiga user Desk dan Guest (S5a N6, boot.md 2.10, W10). Page
-# `desktop` satu-satunya page frappe bertanda `<!-- jinja -->`: `core/doctype/page/page.py:Page.load_assets` memanggil
-# `desk/page/desktop/desktop.py:get_context` (brand_logo dari Navbar Settings atau hook `app_logo_url`,
-# `show_search_bar` dari `User.search_bar` user sesi, `desktop_layout` hanya untuk Desktop Icons) lalu
-# `utils/jinja.py:render_template` (`DebugUndefined`, escape MarkupSafe) dan `bundler.py:html_to_js_template` per file.
-# Konteks berbeda per user lewat `search_bar`, jadi render Jinja Karat diuji untuk ketiga user. Guest tidak punya role
-# `All` (Has Role page desktop), jadi ditolak sebelum `get_context`. Hanya membaca.
+# `frappe.desk.desk_page.getpage name=desktop` for three Desk users and Guest (S5a N6, boot.md 2.10, W10). The page
+# `desktop` is the only page of frappe marked `<!-- jinja -->`: `core/doctype/page/page.py:Page.load_assets` calls
+# `desk/page/desktop/desktop.py:get_context` (brand_logo from Navbar Settings or the hook `app_logo_url`,
+# `show_search_bar` from `User.search_bar` of the session user, `desktop_layout` only for Desktop Icons), then
+# `utils/jinja.py:render_template` (`DebugUndefined`, MarkupSafe escaping) and `bundler.py:html_to_js_template` per
+# file. The context differs per user through `search_bar`, so Karat's Jinja render is tested for all three users. Guest
+# does not have the role `All` (Has Role of the page desktop), so it is refused before `get_context`. Read-only.
 name: desk/getpage_desktop_users
 as: Administrator
 milestone: M4
@@ -19,7 +19,7 @@ steps:
       path: /api/method/frappe.desk.desk_page.getpage
       query: { name: desktop, _: "1796610073855" }
     expect_same: [status, headers.content-type, body]
-    # K21 (pola K12): urutan dua template (desktop, desktop_icons) dari os.listdir dikanonikkan.
+    # K21 (pattern K12): the order of the two templates (desktop, desktop_icons) from os.listdir is made canonical.
     listdir_order: [{ path: "body.docs[0].script", form: js_templates, source: "core/doctype/page/page.py:Page.load_assets" }]
 
   - name: desktop user_limited
@@ -49,7 +49,7 @@ steps:
     expect_same: [status, body]
     listdir_order: [{ path: "body.docs[0].script", form: js_templates, source: "core/doctype/page/page.py:Page.load_assets" }]
 
-  - name: desktop Guest ditolak (role All)
+  - name: desktop Guest rejected (role All)
     request:
       method: GET
       path: /api/method/frappe.desk.desk_page.getpage

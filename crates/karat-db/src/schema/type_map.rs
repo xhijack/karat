@@ -1,7 +1,7 @@
-//! Konstanta skema MariaDB Frappe v16 (FR-DB-8, M5-D10 a).
+//! MariaDB schema constants of Frappe v16 (FR-DB-8, M5-D10 a).
 //!
-//! - `frappe/database/mariadb/mysqlclient.py:MariaDBDatabase.setup_type_map` (209-246): `type_map` konektor bawaan
-//!   v16 (`use_mysqlclient` bawaan 1, `database/__init__.py:78-94`), dan `MAX_ROW_SIZE_LIMIT` (207).
+//! - `frappe/database/mariadb/mysqlclient.py:MariaDBDatabase.setup_type_map` (209-246): `type_map` of the default v16
+//!   connector (`use_mysqlclient` defaults to 1, `database/__init__.py:78-94`), and `MAX_ROW_SIZE_LIMIT` (207).
 //! - `frappe/database/database.py:Database` (92-99): `VARCHAR_LEN`, `MAX_COLUMN_LENGTH`, `OPTIONAL_COLUMNS`,
 //!   `DEFAULT_SHORTCUTS`, `STANDARD_VARCHAR_COLUMNS`, `DEFAULT_COLUMNS`, `CHILD_TABLE_COLUMNS`.
 //! - `frappe/database/schema.py` (11-14, 179): `CONFIGURABLE_DECIMAL_TYPES`, `DEFAULT_DECIMAL_LENGTH`,
@@ -38,21 +38,21 @@ pub const DEFAULT_COLUMNS: [&str; 7] = [
 ];
 /// `Database.CHILD_TABLE_COLUMNS`.
 pub const CHILD_TABLE_COLUMNS: [&str; 3] = ["parent", "parenttype", "parentfield"];
-/// `schema.py:CONFIGURABLE_DECIMAL_TYPES` (bukan Duration dan Rating).
+/// `schema.py:CONFIGURABLE_DECIMAL_TYPES` (not Duration and Rating).
 pub const CONFIGURABLE_DECIMAL_TYPES: [&str; 3] = ["Currency", "Float", "Percent"];
 /// `schema.py:DEFAULT_DECIMAL_LENGTH`.
 pub const DEFAULT_DECIMAL_LENGTH: i64 = 21;
 /// `schema.py:DEFAULT_DECIMAL_PRECISION`.
 pub const DEFAULT_DECIMAL_PRECISION: i64 = 9;
-/// `schema.py:MAX_DECIMAL_LENGTH` (dipakai `validate_decimal_length` S13).
+/// `schema.py:MAX_DECIMAL_LENGTH` (used by `validate_decimal_length`, S13).
 pub const MAX_DECIMAL_LENGTH: i64 = 65;
 /// `schema.py:NOT_NULL_TYPES`.
 pub const NOT_NULL_TYPES: [&str; 5] = ["Check", "Int", "Currency", "Float", "Percent"];
 /// `MariaDBDatabase.MAX_ROW_SIZE_LIMIT` (byte).
 pub const MAX_ROW_SIZE_LIMIT: i64 = 65_535;
 
-/// `frappe.db.type_map` MariaDB: fieldtype -> (tipe dasar, ukuran; `""` = tanpa ukuran). Fieldtype lain (break,
-/// Table, Button, HTML, Image, Fold, Heading, tak dikenal) tidak punya kolom.
+/// MariaDB `frappe.db.type_map`: fieldtype -> (base type, size; `""` = no size). Other fieldtypes (breaks,
+/// Table, Button, HTML, Image, Fold, Heading, unknown) have no column.
 pub const TYPE_MAP: [(&str, (&str, &str)); 34] = [
     ("Currency", ("decimal", "21,9")),
     ("Int", ("int", "11")),
@@ -90,7 +90,7 @@ pub const TYPE_MAP: [(&str, (&str, &str)); 34] = [
     ("JSON", ("json", "")),
 ];
 
-/// `frappe.db.type_map.get(fieldtype)`: (tipe dasar, ukuran) atau None.
+/// `frappe.db.type_map.get(fieldtype)`: (base type, size) or None.
 pub fn type_of(fieldtype: &str) -> Option<(&'static str, &'static str)> {
     TYPE_MAP
         .iter()
@@ -98,7 +98,7 @@ pub fn type_of(fieldtype: &str) -> Option<(&'static str, &'static str)> {
         .map(|(_, t)| *t)
 }
 
-/// Tipe dasar `type_map` (elemen pertama tuple) bila ada.
+/// The `type_map` base type (first tuple element), if any.
 pub fn base_type(fieldtype: &str) -> Option<&'static str> {
     type_of(fieldtype).map(|(t, _)| t)
 }
@@ -113,7 +113,7 @@ pub fn is_configurable_decimal(fieldtype: &str) -> bool {
     CONFIGURABLE_DECIMAL_TYPES.contains(&fieldtype)
 }
 
-/// Hasil `utils/defaults.py:get_not_null_defaults(column_type)`: `""` (tipe `str`), `0` (`int`/`float`), atau `None`
+/// Result of `utils/defaults.py:get_not_null_defaults(column_type)`: `""` (type `str`), `0` (`int`/`float`), or `None`
 /// (`list`: Table, Table MultiSelect).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NotNullDefault {
@@ -122,7 +122,7 @@ pub enum NotNullDefault {
     None,
 }
 
-/// `get_not_null_defaults(column_type)`: peta `column_type.replace(" ", "")`, tipe tak dikenal dianggap `str`.
+/// `get_not_null_defaults(column_type)`: a map of `column_type.replace(" ", "")`, an unknown type counts as `str`.
 pub fn get_not_null_defaults(column_type: &str) -> NotNullDefault {
     let key: String = column_type.chars().filter(|c| *c != ' ').collect();
     match key.as_str() {

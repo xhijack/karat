@@ -1,0 +1,83 @@
+# Read permission on DocType documents (doctype.md 2.1, E9): `desk/form/load.py:getdoc` and `frappe.client.get` check
+# the permission of DocType "DocType" (`core/doctype/doctype/doctype.json`: System Manager and Administrator), while
+# `getdoctype` (meta) is open to Desk users. `user_limited` 403, `user_sysmgr` (System Manager, not Administrator) 200,
+# Guest 403. Through an API key so that there is no session.
+name: read/doctype/getdoc_perm
+milestone: M6
+headers:
+  Accept: "application/json"
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: user_limited getdoc DocType rejected
+    request:
+      method: GET
+      path: "/api/method/frappe.desk.form.load.getdoc"
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001" }
+      query: { doctype: DocType, name: KT Simple }
+    expect_same: [status, headers.content-type, body]
+
+  - name: user_limited getdoc DocType does not exist
+    request:
+      method: GET
+      path: "/api/method/frappe.desk.form.load.getdoc"
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001" }
+      query: { doctype: DocType, name: KT6 Tidak Ada }
+    expect_same: [status, headers.content-type, body]
+
+  - name: user_limited frappe.client.get rejected
+    request:
+      method: GET
+      path: "/api/method/frappe.client.get"
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001" }
+      query: { doctype: DocType, name: KT Simple }
+    expect_same: [status, body]
+
+  - name: user_limited list of DocTypes rejected
+    request:
+      method: GET
+      path: "/api/resource/DocType"
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001" }
+      query: { filters: "[[\"name\",\"=\",\"KT Simple\"]]" }
+    expect_same: [status, body]
+
+  - name: user_limited getdoctype allowed
+    request:
+      method: GET
+      path: "/api/method/frappe.desk.form.load.getdoctype"
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001" }
+      query: { doctype: KT Simple, with_parent: "1" }
+    expect_same: [status, "body.docs[0].name", "body.docs[0].permissions"]
+
+  - name: user_sysmgr getdoc DocType
+    request:
+      method: GET
+      path: "/api/method/frappe.desk.form.load.getdoc"
+      headers: { Authorization: "token ktsysmgrkey0001:ktsysmgrsec0001" }
+      query: { doctype: DocType, name: KT Simple }
+    expect_same: [status, headers.content-type, body]
+    capture:
+      d: "body.docs[0]"
+
+  - name: user_sysmgr check_pending_migration
+    request:
+      method: POST
+      path: "/api/method/run_doc_method"
+      headers: { Authorization: "token ktsysmgrkey0001:ktsysmgrsec0001" }
+      form: { docs: "${d}", method: check_pending_migration }
+    expect_same: [status, headers.content-type, body]
+
+  - name: user_limited check_pending_migration rejected
+    request:
+      method: POST
+      path: "/api/method/run_doc_method"
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001" }
+      form: { docs: "${d}", method: check_pending_migration }
+    expect_same: [status, headers.content-type, body]
+
+  - name: Guest frappe.client.get
+    request:
+      method: GET
+      path: "/api/method/frappe.client.get"
+      query: { doctype: DocType, name: KT Simple }
+    expect_same: [status, body]

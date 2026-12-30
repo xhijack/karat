@@ -1,13 +1,13 @@
-//! Format nilai untuk diff Version (FR-DOC-9): port `utils/formatters.py:format_value`,
+//! Value formatting for the Version diff (FR-DOC-9): a port of `utils/formatters.py:format_value`,
 //! `model/document.py:get_formatted`, `model/meta.py:{get_field_currency, get_field_precision,
 //! get_precision_from_currency_format}`, `utils/data.py:{fmt_money, format_date, format_time, format_datetime,
 //! format_duration, getdate, get_time, flt}`, `utils/number_format.py:NumberFormat`, `locale.py:get_number_format`,
-//! dan pola tanggal Babel 2.18 (`babel/dates.py:{format_date, format_time, format_datetime, parse_pattern,
+//! and the date patterns of Babel 2.18 (`babel/dates.py:{format_date, format_time, format_datetime, parse_pattern,
 //! tokenize_pattern, DateTimeFormat, get_timezone_gmt}`).
 //!
-//! Akses DB (`tabCurrency`, meta, `get_cached_value`, judul Link) lewat [`FormatEnv`]: jalur request memakai
-//! [`CtxEnv`], uji corpus golden (`tests/format_oracle.rs`, gaps G6) memakai data corpus oracle. Cache
-//! `frappe.local.field_currency` hidup sepanjang request ([`FieldCurrency`] di `Ctx::ext`).
+//! DB access (`tabCurrency`, meta, `get_cached_value`, Link titles) goes through [`FormatEnv`]: the request path
+//! uses [`CtxEnv`], the golden corpus test (`tests/format_oracle.rs`, gaps G6) uses the data of the oracle corpus.
+//! The cache `frappe.local.field_currency` lives for the whole request ([`FieldCurrency`] in `Ctx::ext`).
 
 use crate::num::{self, RoundingMethod};
 use crate::{defaults, pyval, serialize, validate};
@@ -32,7 +32,7 @@ pub struct NumberFormat {
 }
 
 impl NumberFormat {
-    /// `NumberFormat.from_string(number_format)`: format di luar peta = `KeyError` (`NUMBER_FORMAT_MAP[s]`).
+    /// `NumberFormat.from_string(number_format)`: a format outside the map = `KeyError` (`NUMBER_FORMAT_MAP[s]`).
     pub fn from_string(s: &str) -> FrappeResult<Self> {
         let (decimal_separator, thousands_separator, precision) = match s {
             "#,###.##" => (".", ",", 2),
@@ -62,10 +62,10 @@ impl NumberFormat {
     }
 }
 
-/// Baris `tabCurrency` yang dibaca `fmt_money`, `get_formatted`, dan `get_precision_from_currency_format`.
+/// `tabCurrency` row read by `fmt_money`, `get_formatted`, and `get_precision_from_currency_format`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CurrencyRow {
-    /// Nama kanonik (`frappe.db.get_value("Currency", x)`; MariaDB membandingkan tanpa beda huruf).
+    /// Canonical name (`frappe.db.get_value("Currency", x)`; MariaDB compares case-insensitively).
     pub name: String,
     pub symbol: Option<String>,
     pub symbol_on_right: bool,
@@ -73,16 +73,24 @@ pub struct CurrencyRow {
     pub number_format: Option<String>,
 }
 
-/// Setelan site/user yang dibaca `format_value` (dimuat sekali per pemakaian lewat [`FormatSettings::load`]).
+karat_core::wire_struct!(CurrencyRow {
+    name,
+    symbol,
+    symbol_on_right,
+    fraction_units,
+    number_format,
+});
+
+/// Site/user settings read by `format_value` (loaded once per use through [`FormatSettings::load`]).
 #[derive(Debug, Clone, PartialEq)]
 pub struct FormatSettings {
     /// `frappe.local.lang` (locale Babel: `lang.replace("-", "_")`).
     pub lang: String,
-    /// `get_locale_value("number_format")`; di-parse saat dipakai (format tak dikenal = `KeyError`).
+    /// `get_locale_value("number_format")`; parsed when used (unknown format = `KeyError`).
     pub number_format: String,
-    /// `get_user_date_format()`: Language, lalu default `date_format`, lalu `yyyy-mm-dd`.
+    /// `get_user_date_format()`: Language, then the default `date_format`, then `yyyy-mm-dd`.
     pub date_format: String,
-    /// `get_user_time_format()`: Language, lalu default `time_format`, lalu `HH:mm:ss`.
+    /// `get_user_time_format()`: Language, then the default `time_format`, then `HH:mm:ss`.
     pub time_format: String,
     /// `get_currency_precision()`.
     pub currency_precision: Option<i64>,
@@ -94,12 +102,26 @@ pub struct FormatSettings {
     pub hide_currency_symbol: bool,
     /// `frappe.db.get_default("currency")`.
     pub default_currency: Option<String>,
-    /// System Settings `rounding_method` (diperiksa saat `flt` membulatkan).
+    /// System Settings `rounding_method` (checked when `flt` rounds).
     pub rounding_method: Option<String>,
-    /// `datetime.now(UTC)` naif: instan Babel untuk tanggal yang `getdate`/`get_datetime`-nya None (proses oracle
-    /// berjalan di UTC, jadi `date.today()` = tanggal UTC).
+    /// Naive `datetime.now(UTC)`: the Babel instant for dates whose `getdate`/`get_datetime` is None (the oracle
+    /// process runs in UTC, so `date.today()` = the UTC date).
     pub now_utc: PrimitiveDateTime,
 }
+
+karat_core::wire_struct!(FormatSettings {
+    lang,
+    number_format,
+    date_format,
+    time_format,
+    currency_precision,
+    float_precision,
+    use_number_format_from_currency,
+    hide_currency_symbol,
+    default_currency,
+    rounding_method,
+    now_utc,
+});
 
 impl FormatSettings {
     pub async fn load(ctx: &mut Ctx) -> FrappeResult<Self> {
@@ -185,7 +207,7 @@ impl FormatSettings {
         NumberFormat::from_string(&self.number_format)
     }
 
-    /// `rounding_method or get_system_settings("rounding_method")` di `rounded`.
+    /// `rounding_method or get_system_settings("rounding_method")` in `rounded`.
     pub fn rounding(&self) -> FrappeResult<RoundingMethod> {
         RoundingMethod::from_setting(self.rounding_method.as_deref())
     }
@@ -202,8 +224,9 @@ async fn text_default(ctx: &mut Ctx, key: &str) -> FrappeResult<Option<String>> 
     )
 }
 
-/// `frappe.local.field_currency`: `{(doctype, name): {fieldname: currency}}`, diisi `get_field_currency` dan hidup
-/// sepanjang request (dokumen lama yang diformat lebih dulu oleh `get_diff` menentukan mata uang dokumen baru).
+/// `frappe.local.field_currency`: `{(doctype, name): {fieldname: currency}}`, filled by `get_field_currency` and
+/// alive for the whole request (the old document, which `get_diff` formats first, decides the currency of the new
+/// document).
 #[derive(Debug, Clone, Default)]
 pub struct FieldCurrency {
     map: HashMap<(String, String), IndexMap<String, Value>>,
@@ -217,7 +240,7 @@ impl FieldCurrency {
         )
     }
 
-    /// `field_currency.get((doctype, name), {}).get(fieldname)` bila truthy.
+    /// `field_currency.get((doctype, name), {}).get(fieldname)` when truthy.
     pub fn get(&self, doctype: &str, name: &Value, fieldname: &str) -> Option<&Value> {
         self.map
             .get(&Self::key(doctype, name))
@@ -235,19 +258,19 @@ impl FieldCurrency {
     }
 }
 
-/// Sumber data `format_value` dan `get_diff`. Semua method mengikuti panggilan upstream satu per satu.
+/// Data source of `format_value` and `get_diff`. All methods follow the upstream calls one by one.
 pub trait FormatEnv: Send {
     fn settings(&self) -> &FormatSettings;
     /// `frappe.local.field_currency`.
     fn field_currency(&mut self) -> &mut FieldCurrency;
-    /// Baris `tabCurrency` bernama `name` (`frappe.db.get_value("Currency", name, ..., cache=True)`).
+    /// The `tabCurrency` row named `name` (`frappe.db.get_value("Currency", name, ..., cache=True)`).
     fn currency<'a>(
         &'a mut self,
         name: &'a str,
     ) -> BoxFuture<'a, FrappeResult<Option<CurrencyRow>>>;
     /// `frappe.get_meta(doctype)`.
     fn meta<'a>(&'a mut self, doctype: &'a str) -> BoxFuture<'a, FrappeResult<Arc<DocMeta>>>;
-    /// `frappe.get_cached_value(doctype, name, fieldname)` (None bila dokumen tidak ada).
+    /// `frappe.get_cached_value(doctype, name, fieldname)` (None when the document does not exist).
     fn cached_value<'a>(
         &'a mut self,
         doctype: &'a str,
@@ -263,7 +286,8 @@ pub trait FormatEnv: Send {
     ) -> BoxFuture<'a, FrappeResult<Vec<(Value, Value)>>>;
 }
 
-/// [`FormatEnv`] jalur request di atas `Ctx`. [`FieldCurrency`] diambil dari `Ctx::ext` dan dikembalikan saat drop.
+/// [`FormatEnv`] of the request path on top of `Ctx`. [`FieldCurrency`] is taken from `Ctx::ext` and returned on
+/// drop.
 pub struct CtxEnv<'c> {
     ctx: &'c mut Ctx,
     settings: FormatSettings,
@@ -384,8 +408,8 @@ impl FormatEnv for CtxEnv<'_> {
     }
 }
 
-/// `frappe.db.get_value("Currency", currency, ...)` untuk nilai mata uang dari dokumen (`cstr` untuk bukan teks:
-/// nilai Link sudah divalidasi `str | int` sebelum `save_version`).
+/// `frappe.db.get_value("Currency", currency, ...)` for a currency value from the document (`cstr` for non-text:
+/// Link values are already validated as `str | int` before `save_version`).
 async fn currency_row(
     env: &mut dyn FormatEnv,
     currency: &Value,
@@ -394,8 +418,8 @@ async fn currency_row(
     env.currency(&name).await
 }
 
-/// `flt(value, precision)`: `float(s)` gagal -> 0.0 tanpa membaca metode pembulatan; selain itu `rounded` dengan
-/// metode System Settings (`InvalidRoundingMethod` diteruskan `flt`).
+/// `flt(value, precision)`: `float(s)` fails -> 0.0 without reading the rounding method; otherwise `rounded` with
+/// the System Settings method (`InvalidRoundingMethod` is passed on by `flt`).
 fn flt_prec(settings: &FormatSettings, v: &Value, precision: i64) -> FrappeResult<f64> {
     let parses = match v {
         Value::Null => false,
@@ -411,7 +435,7 @@ fn flt_prec(settings: &FormatSettings, v: &Value, precision: i64) -> FrappeResul
     Ok(num::flt_prec(v, precision, settings.rounding()?))
 }
 
-/// `fmt_money(amount, precision, currency)` dengan `number_format` user.
+/// `fmt_money(amount, precision, currency)` with the user's `number_format`.
 pub async fn fmt_money(
     env: &mut dyn FormatEnv,
     amount: &Value,
@@ -504,7 +528,7 @@ pub async fn fmt_money(
             .as_ref()
             .and_then(|r| r.symbol.clone())
             .unwrap_or_else(|| pyval::cstr(c));
-        // STUB S-MISC-05: `frappe._(symbol)` = identitas (katalog terjemahan belum dibaca).
+        // STUB S-MISC-05: `frappe._(symbol)` = identity (the translation catalogue is not read yet).
         out = if row.is_some_and(|r| r.symbol_on_right) {
             format!("{out} {symbol}")
         } else {
@@ -514,8 +538,8 @@ pub async fn fmt_money(
     Ok(out)
 }
 
-/// `get_field_currency(df, doc)`: mata uang dari `options` (`fieldname` lain di dokumen, atau `doctype:link:field`),
-/// lewat cache [`FieldCurrency`]. Hanya nilai truthy yang dikembalikan.
+/// `get_field_currency(df, doc)`: the currency from `options` (another `fieldname` in the document, or
+/// `doctype:link:field`), through the [`FieldCurrency`] cache. Only truthy values are returned.
 pub async fn get_field_currency(
     env: &mut dyn FormatEnv,
     df: &MetaRow,
@@ -556,8 +580,8 @@ pub async fn get_field_currency(
                 if pyval::truthy(&currency) {
                     ref_docname = name.clone();
                 } else {
-                    // Baris child tanpa `parent_doc` (Karat selalu meneruskan induk lewat `get_formatted`, jadi
-                    // cabang ini hanya untuk pemanggil lain): nilai field induk dari DB.
+                    // A child row without `parent_doc` (Karat always passes the parent through `get_formatted`, so
+                    // this branch is only for other callers): the value of the parent field from the DB.
                     let parenttype = pyval::cstr(parenttype);
                     if env.meta(&parenttype).await?.has_field(options)
                         && let Some(p) = &parent
@@ -621,15 +645,15 @@ fn has_block_tags(s: &str) -> bool {
     s.contains("<br") || s.contains("<div") || s.contains("<p")
 }
 
-/// `str(value)` Python (f-string) untuk nilai dokumen.
+/// Python's `str(value)` (f-string) for a document value.
 fn py_str(v: &Value) -> FrappeResult<String> {
     Ok(match v {
         Value::Time(td) => serialize::py_str_timedelta(*td),
         Value::Json(j @ (Json::Array(_) | Json::Object(_))) => {
             pyval::py_repr_json(j).ok_or_else(|| {
-                // Hanya Text Editor (diblacklist get_diff) dan kunci `__link_titles` untuk nilai Link (divalidasi
-                // `str | int` sebelum save_version) yang memakai str() pada list/dict.
-                FrappeError::internal("str() list/dict dengan teks non-ASCII di format_value")
+                // Only Text Editor (blacklisted by get_diff) and the `__link_titles` key for Link values (validated as
+                // `str | int` before save_version) use str() on a list/dict.
+                FrappeError::internal("str() of a list/dict with non-ASCII text in format_value")
             })?
         }
         other => pyval::cstr(other),
@@ -643,7 +667,7 @@ fn attribute_error(type_name: &str, attr: &str) -> FrappeError {
     )
 }
 
-/// `Document.get_formatted(fieldname)` untuk field `df` milik `doc`; `parent` = `doc.parent_doc` (baris child).
+/// `Document.get_formatted(fieldname)` for field `df` of `doc`; `parent` = `doc.parent_doc` (child row).
 pub async fn get_formatted(
     env: &mut dyn FormatEnv,
     doc: &Document,
@@ -656,7 +680,7 @@ pub async fn get_formatted(
         && let Some(currency_field) = df.options().filter(|o| !o.is_empty())
         && let Some(currency_value) = doc.get(currency_field).filter(|v| pyval::truthy(v))
     {
-        // `frappe.db.get_value("Currency", currency_value, cache=True)`: nama kanonik atau None.
+        // `frappe.db.get_value("Currency", currency_value, cache=True)`: canonical name or None.
         currency = currency_row(env, currency_value).await?.map(|r| r.name);
     }
     let mut value = doc.get(fieldname).cloned().unwrap_or(Value::Null);
@@ -674,8 +698,8 @@ pub async fn get_formatted(
 
 /// `format_value(value, df, doc, currency)` (`translated=False`, `format=None`).
 ///
-/// `Markdown Editor` dan `Table MultiSelect` tidak terjangkau dari `get_diff` (fieldtype diblacklist dan field
-/// tabel yang tidak pernah diformat); keduanya error internal, bukan tiruan perilaku.
+/// `Markdown Editor` and `Table MultiSelect` are not reachable from `get_diff` (a blacklisted fieldtype and a table
+/// field that is never formatted); both are internal errors, not replicated behaviour.
 pub async fn format_value(
     env: &mut dyn FormatEnv,
     value: &Value,
@@ -734,7 +758,7 @@ pub async fn format_value(
                 None => get_field_currency(env, df, doc).await?,
             };
             if df.options().is_none_or(str::is_empty) {
-                // Tampilkan 1.000000 sebagai 1.
+                // Show 1.000000 as 1.
                 let text = pyval::cstr(&value);
                 let mut parts = text.split('.');
                 parts.next();
@@ -773,7 +797,7 @@ pub async fn format_value(
             Ok(value)
         }
         "Markdown Editor" | "Table MultiSelect" => Err(FrappeError::internal(format!(
-            "format_value {fieldtype} tidak terjangkau dari diff Version"
+            "format_value {fieldtype} is not reachable from the Version diff"
         ))),
         "Duration" => Ok(Value::Str(format_duration(
             num::cint(&value),
@@ -784,12 +808,12 @@ pub async fn format_value(
             py_str(&value)?
         ))),
         "Link" | "Dynamic Link" => format_link(env, value, df, doc).await,
-        // STUB S-MISC-05: `frappe._(value, context=df.parent)` untuk Select = identitas.
+        // STUB S-MISC-05: `frappe._(value, context=df.parent)` for Select = identity.
         _ => Ok(value),
     }
 }
 
-/// Cabang Link/Dynamic Link `format_value`: judul dari `doc.__link_titles` (`"<doctype>::<value>"`).
+/// The Link/Dynamic Link branch of `format_value`: the title from `doc.__link_titles` (`"<doctype>::<value>"`).
 async fn format_link(
     env: &mut dyn FormatEnv,
     value: Value,
@@ -855,20 +879,21 @@ pub fn format_duration(seconds: i64, hide_days: bool) -> String {
     }
 }
 
-/// `datetime.date.fromisoformat(s)` CPython 3.14 ([`karat_core::dateutil::iso::date_fromisoformat`]: 7, 8, atau
-/// 10 byte, tanggal minggu ISO, sisa teks sesudah tanggal tidak diperiksa).
+/// `datetime.date.fromisoformat(s)` of CPython 3.14 ([`karat_core::dateutil::iso::date_fromisoformat`]: 7, 8, or
+/// 10 bytes, ISO week dates, the rest of the text after the date is not checked).
 pub fn parse_iso_date(s: &str) -> Option<Date> {
     iso::date_fromisoformat(s)
 }
 
-/// Lingkungan `dateutil.parser.parse` untuk jam [`FormatSettings::now_utc`] (hari ini UTC proses oracle).
+/// Environment of `dateutil.parser.parse` for the clock [`FormatSettings::now_utc`] (today in UTC of the oracle
+/// process).
 fn parse_env(settings: &FormatSettings) -> ParseEnv {
     ParseEnv::at(settings.now_utc.assume_utc())
 }
 
-/// `getdate(value)` untuk nilai truthy: None untuk `is_invalid_date_string` (bukan teks, `0001-01-01...`), teks
-/// lewat `date.fromisoformat` lalu `dateutil.parser.parse(...).date()` ([`karat_core::dateutil::data::getdate`];
-/// teks rusak `ValidationError` "... is not a valid date string.").
+/// `getdate(value)` for a truthy value: None for `is_invalid_date_string` (not text, `0001-01-01...`), text through
+/// `date.fromisoformat` and then `dateutil.parser.parse(...).date()` ([`karat_core::dateutil::data::getdate`];
+/// broken text `ValidationError` "... is not a valid date string.").
 pub(crate) fn getdate(value: &Value, env: &ParseEnv) -> FrappeResult<Option<Date>> {
     match value {
         Value::Datetime(dt) => Ok(Some(dt.date())),
@@ -880,10 +905,22 @@ pub(crate) fn getdate(value: &Value, env: &ParseEnv) -> FrappeResult<Option<Date
     }
 }
 
+/// `getdate(value)`: falsy value = `today`.
+pub fn getdate_or(
+    settings: &FormatSettings,
+    value: &Value,
+    today: Date,
+) -> FrappeResult<Option<Date>> {
+    match pyval::truthy(value) {
+        true => getdate(value, &parse_env(settings)),
+        false => Ok(Some(today)),
+    }
+}
+
 pub use karat_core::dateutil::iso::{PyTime, datetime_fromisoformat, time_fromisoformat};
 
-/// `get_time(value)` untuk nilai truthy: teks lewat `time.fromisoformat`, `dateutil.parser.parse(...).time()`, lalu
-/// `parse_timedelta` ([`karat_core::dateutil::data::get_time`]).
+/// `get_time(value)` for a truthy value: text through `time.fromisoformat`, `dateutil.parser.parse(...).time()`,
+/// then `parse_timedelta` ([`karat_core::dateutil::data::get_time`]).
 fn get_time(value: &Value, env: &ParseEnv) -> FrappeResult<PyTime> {
     match value {
         Value::Datetime(dt) => Ok(PyTime {
@@ -920,7 +957,8 @@ fn get_time(value: &Value, env: &ParseEnv) -> FrappeResult<PyTime> {
     }
 }
 
-/// `format_timedelta(o)` untuk teks (`total_seconds = cint(o)`), cabang `except ParserError` `format_value` Time.
+/// `format_timedelta(o)` for text (`total_seconds = cint(o)`), the `except ParserError` branch of `format_value`
+/// for Time.
 fn format_timedelta_str(s: &str) -> String {
     let total = karat_core::pystr::cint_str(s);
     let (hours, rest) = (total.div_euclid(3600), total.rem_euclid(3600));
@@ -931,13 +969,22 @@ fn overflow_error(message: &str) -> FrappeError {
     FrappeError::new(ExcType::OverflowError, message)
 }
 
-/// `format_date(value)` (`formatdate`) dengan `date_format` user.
+/// `format_date(value)` (`formatdate`) with the user's `date_format`.
 pub fn format_date(settings: &FormatSettings, value: &Value) -> FrappeResult<String> {
+    format_date_as(settings, value, &settings.date_format)
+}
+
+/// `format_date(value, pattern)`.
+pub fn format_date_as(
+    settings: &FormatSettings,
+    value: &Value,
+    pattern: &str,
+) -> FrappeResult<String> {
     if !pyval::truthy(value) {
         return Ok(String::new());
     }
     let date = getdate(value, &parse_env(settings))?;
-    let pattern = settings.date_format.replace("mm", "MM").replace('Y', "y");
+    let pattern = pattern.replace("mm", "MM").replace('Y', "y");
     let instant = babel::Instant::date(date.unwrap_or_else(|| settings.today()));
     match babel::format(&settings.lang, &pattern, &instant)? {
         Some(out) => Ok(out),
@@ -954,8 +1001,8 @@ pub fn format_date(settings: &FormatSettings, value: &Value) -> FrappeResult<Str
     }
 }
 
-/// `format_time(value)` dengan `time_format` user. `ParserError` dari `dateutil` lolos ke [`format_value`] (cabang
-/// `format_timedelta`).
+/// `format_time(value)` with the user's `time_format`. `ParserError` from `dateutil` passes on to [`format_value`]
+/// (the `format_timedelta` branch).
 pub fn format_time(settings: &FormatSettings, value: &Value) -> FrappeResult<String> {
     if !pyval::truthy(value) {
         return Ok(String::new());
@@ -968,13 +1015,13 @@ pub fn format_time(settings: &FormatSettings, value: &Value) -> FrappeResult<Str
     }
 }
 
-/// `format_datetime(value)`: None (JSON `null`) untuk nilai falsy.
+/// `format_datetime(value)`: None (JSON `null`) for a falsy value.
 pub fn format_datetime(settings: &FormatSettings, value: &Value) -> FrappeResult<Option<String>> {
     if !pyval::truthy(value) {
         return Ok(None);
     }
     if matches!(value, Value::Time(_)) {
-        // `get_datetime(timedelta)` mengembalikan timedelta; Babel `_ensure_datetime_tzinfo` membaca `.tzinfo`.
+        // `get_datetime(timedelta)` returns a timedelta; Babel's `_ensure_datetime_tzinfo` reads `.tzinfo`.
         return Err(attribute_error("datetime.timedelta", "tzinfo"));
     }
     let dt = validate::get_datetime_env(value, &parse_env(settings))?;
@@ -998,12 +1045,12 @@ pub fn format_datetime(settings: &FormatSettings, value: &Value) -> FrappeResult
     }
 }
 
-/// Pola tanggal Babel 2.18 (`babel/dates.py`) dengan data CLDR `en`.
+/// Babel 2.18 date patterns (`babel/dates.py`) with the CLDR data of `en`.
 mod babel {
     use karat_core::{FrappeError, FrappeResult};
     use time::{Date, Month, PrimitiveDateTime};
 
-    /// Kode bahasa dasar yang punya data locale di Babel 2.18 (`localedata.locale_identifiers()` tanpa `_`).
+    /// Base language codes that have locale data in Babel 2.18 (`localedata.locale_identifiers()` without `_`).
     const BASE_LOCALES: &[&str] = &[
         "aa", "ab", "af", "agq", "ak", "am", "an", "ann", "apc", "ar", "arn", "as", "asa", "ast",
         "az", "ba", "bal", "bas", "be", "bem", "bew", "bez", "bg", "bgc", "bgn", "bho", "blo",
@@ -1030,7 +1077,7 @@ mod babel {
         "yo", "yrl", "yue", "za", "zgh", "zh", "zu",
     ];
 
-    /// Bahasa berwilayah di `tabLanguage` oracle yang diterima `Locale.parse` (corpus `languages`).
+    /// Languages with a territory in the oracle's `tabLanguage` that `Locale.parse` accepts (corpus `languages`).
     const REGIONAL_LOCALES: &[&str] = &[
         "en-gb", "en-us", "es-ar", "es-bo", "es-cl", "es-co", "es-do", "es-ec", "es-gt", "es-mx",
         "es-ni", "es-pe", "pt-br", "sr-cs", "zh-tw",
@@ -1058,7 +1105,7 @@ mod babel {
         ],
         ["J", "F", "M", "A", "M", "J", "J", "A", "S", "O", "N", "D"],
     ];
-    /// `weekday()` 0 = Senin; lebar abbreviated, wide, narrow, short.
+    /// `weekday()` 0 = Monday; widths abbreviated, wide, narrow, short.
     const DAYS: [[&str; 7]; 4] = [
         ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"],
         [
@@ -1074,7 +1121,7 @@ mod babel {
         ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"],
     ];
 
-    /// Locale yang diterima `Locale.parse`: `en` (data di-port) atau lain (hanya field numerik).
+    /// Locales accepted by `Locale.parse`: `en` (data ported) or another one (numeric fields only).
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     enum Loc {
         En,
@@ -1089,13 +1136,13 @@ mod babel {
         if BASE_LOCALES.contains(&norm.as_str()) || REGIONAL_LOCALES.contains(&norm.as_str()) {
             return Ok(Loc::Other);
         }
-        Err(not_ported(format!("locale Babel {lang:?}")))
+        Err(not_ported(format!("Babel locale {lang:?}")))
     }
 
-    /// Data CLDR selain `en` dan bagian Babel yang belum di-port.
+    /// CLDR data other than `en` and the parts of Babel that are not ported yet.
     fn not_ported(what: String) -> FrappeError {
-        // STUB S-MISC-05: lokalisasi format_value Version (data CLDR selain `en`, nama zona, periode hari, pola
-        // standar, direktif strftime lain) dijawab D-4.
+        // STUB S-MISC-05: localisation of format_value for Version (CLDR data other than `en`, zone names, day periods,
+        // standard patterns, other strftime directives) is answered with D-4.
         FrappeError::not_implemented(what)
     }
 
@@ -1106,7 +1153,7 @@ mod babel {
         Datetime,
     }
 
-    /// Nilai yang diformat `DateTimeFormat` (`date`, `time` ber-tzinfo, atau `datetime` ber-tzinfo).
+    /// Value formatted by `DateTimeFormat` (`date`, `time` with tzinfo, or `datetime` with tzinfo).
     #[derive(Debug, Clone, Copy)]
     pub(super) struct Instant {
         kind: Kind,
@@ -1115,7 +1162,7 @@ mod babel {
         minute: u8,
         second: u8,
         micro: u32,
-        /// Offset zona dalam detik (naif = UTC, `_ensure_datetime_tzinfo`).
+        /// Zone offset in seconds (naive = UTC, `_ensure_datetime_tzinfo`).
         offset: i32,
     }
 
@@ -1132,7 +1179,7 @@ mod babel {
             }
         }
 
-        /// `time` (tanggal `today` hanya untuk `_get_datetime(time)` di field zona).
+        /// `time` (the date `today` is only for `_get_datetime(time)` in zone fields).
         pub(super) fn time(today: Date, t: super::PyTime) -> Self {
             Self {
                 kind: Kind::Time,
@@ -1159,7 +1206,7 @@ mod babel {
             }
         }
 
-        /// Atribut tanggal (`self.value.year`, ...): `time` tidak punya.
+        /// Date attributes (`self.value.year`, ...): `time` does not have them.
         fn d(&self, attr: &str) -> Result<Date, Eval> {
             if self.kind == Kind::Time {
                 return Err(Eval::Err(super::attribute_error("datetime.time", attr)));
@@ -1167,7 +1214,7 @@ mod babel {
             Ok(self.date)
         }
 
-        /// Atribut jam (`self.value.hour`, ...): `date` tidak punya.
+        /// Time attributes (`self.value.hour`, ...): `date` does not have them.
         fn t(&self, attr: &str) -> Result<(), Eval> {
             if self.kind == Kind::Date {
                 return Err(Eval::Err(super::attribute_error("datetime.date", attr)));
@@ -1176,7 +1223,7 @@ mod babel {
         }
     }
 
-    /// Hasil evaluasi field: `ValueError` (Frappe jatuh ke strftime) atau exception lain.
+    /// Result of evaluating a field: `ValueError` (Frappe falls back to strftime) or another exception.
     enum Eval {
         Fallback,
         Err(FrappeError),
@@ -1193,7 +1240,7 @@ mod babel {
         Field(char, usize),
     }
 
-    /// `PATTERN_CHARS`: panjang yang diizinkan (None = bebas).
+    /// `PATTERN_CHARS`: allowed lengths (None = any).
     fn limits(c: char) -> Option<Option<&'static [usize]>> {
         Some(match c {
             'G' | 'Q' | 'q' | 'M' | 'L' | 'a' | 'b' | 'B' | 'Z' | 'x' | 'X' => {
@@ -1284,7 +1331,7 @@ mod babel {
     }
 
     /// `babel.dates.format_{date,time,datetime}(instant, pattern, locale=lang.replace("-", "_"))`. None =
-    /// `UnknownLocaleError`/`ValueError` (pemanggil memakai strftime).
+    /// `UnknownLocaleError`/`ValueError` (the caller uses strftime).
     pub(super) fn format(
         lang: &str,
         pattern: &str,
@@ -1292,7 +1339,7 @@ mod babel {
     ) -> FrappeResult<Option<String>> {
         let loc = locale(lang)?;
         if matches!(pattern, "full" | "long" | "medium" | "short") {
-            return Err(not_ported(format!("pola Babel standar {pattern:?}")));
+            return Err(not_ported(format!("standard Babel pattern {pattern:?}")));
         }
         let Some(toks) = parse_pattern(pattern) else {
             return Ok(None);
@@ -1328,7 +1375,7 @@ mod babel {
         match loc {
             Loc::En => Ok(()),
             Loc::Other => Err(Eval::Err(not_ported(format!(
-                "field Babel {what} untuk locale selain en"
+                "Babel field {what} for a locale other than en"
             )))),
         }
     }
@@ -1339,7 +1386,7 @@ mod babel {
 
     /// `(locale.first_week_day, locale.min_week_days)`.
     fn week_data(loc: Loc) -> Result<(i64, i64), Eval> {
-        en(loc, "minggu")?;
+        en(loc, "week")?;
         Ok((0, 1))
     }
 
@@ -1354,7 +1401,7 @@ mod babel {
         Ok(week)
     }
 
-    /// `get_week_of_year()`; `date(year ± 1, ...)` di luar 1..9999 = `ValueError`.
+    /// `get_week_of_year()`; `date(year ± 1, ...)` outside 1..9999 = `ValueError`.
     fn week_of_year(d: Date, loc: Loc) -> Result<i64, Eval> {
         let mut week = week_number(i64::from(d.ordinal()), weekday(d), loc)?;
         if week == 0 {
@@ -1413,7 +1460,7 @@ mod babel {
                 if n <= 2 {
                     pad(quarter as i64, n)
                 } else {
-                    en(loc, "kuartal")?;
+                    en(loc, "quarter")?;
                     match n {
                         3 => format!("Q{quarter}"),
                         4 => QUARTERS_WIDE[quarter - 1].to_owned(),
@@ -1426,15 +1473,16 @@ mod babel {
                 if n <= 2 {
                     pad(month as i64, n)
                 } else {
-                    en(loc, "bulan")?;
+                    en(loc, "month")?;
                     MONTHS[n - 3][month - 1].to_owned()
                 }
             }
             'w' => {
                 if v.kind == Kind::Time {
-                    // `time.replace(month=1, day=1)` di `get_day_of_year`: TypeError dengan pesan yang belum dicek.
+                    // `time.replace(month=1, day=1)` in `get_day_of_year`: TypeError with a message that is not checked
+                    // yet.
                     return Err(Eval::Err(not_ported(
-                        "field Babel w pada nilai Time".into(),
+                        "Babel field w on a Time value".into(),
                     )));
                 }
                 pad(week_of_year(v.date, loc)?, n)
@@ -1447,7 +1495,7 @@ mod babel {
             'D' => {
                 if v.kind == Kind::Time {
                     return Err(Eval::Err(not_ported(
-                        "field Babel D pada nilai Time".into(),
+                        "Babel field D on a Time value".into(),
                     )));
                 }
                 pad(i64::from(v.date.ordinal()), n)
@@ -1460,13 +1508,13 @@ mod babel {
                     pad(value % 7 + 1, n)
                 } else {
                     let wd = weekday(v.d("weekday")?) as usize;
-                    en(loc, "hari")?;
+                    en(loc, "day")?;
                     DAYS[n.max(3) - 3][wd].to_owned()
                 }
             }
             'a' => {
                 v.t("hour")?;
-                en(loc, "periode")?;
+                en(loc, "period")?;
                 let pm = v.hour >= 12;
                 match (n.max(3), pm) {
                     (5, false) => "a",
@@ -1476,7 +1524,7 @@ mod babel {
                 }
                 .to_owned()
             }
-            'b' | 'B' => return Err(Eval::Err(not_ported(format!("field Babel {c}")))),
+            'b' | 'B' => return Err(Eval::Err(not_ported(format!("Babel field {c}")))),
             'h' | 'H' | 'K' | 'k' => {
                 v.t("hour")?;
                 let h = i64::from(v.hour);
@@ -1508,7 +1556,7 @@ mod babel {
                     + i64::from(v.hour) * 3_600_000;
                 pad(msecs, n)
             }
-            'z' | 'v' | 'V' => return Err(Eval::Err(not_ported(format!("field Babel {c}")))),
+            'z' | 'v' | 'V' => return Err(Eval::Err(not_ported(format!("Babel field {c}")))),
             'Z' | 'x' | 'X' | 'O' => timezone(c, n, v.offset, loc)?,
             _ => {
                 return Err(Eval::Err(FrappeError::new(
@@ -1545,7 +1593,7 @@ mod babel {
         IsoShort,
     }
 
-    /// `format_timezone` untuk `Z`, `O`, `x`, `X` (`get_timezone_gmt`).
+    /// `format_timezone` for `Z`, `O`, `x`, `X` (`get_timezone_gmt`).
     fn timezone(c: char, n: usize, offset: i32, loc: Loc) -> Result<String, Eval> {
         let hours = offset.div_euclid(3600);
         let seconds = offset.rem_euclid(3600);
@@ -1559,7 +1607,7 @@ mod babel {
                     Width::Short | Width::IsoShort => format!("{hours:+03}{:02}", seconds / 60),
                     Width::Iso => format!("{hours:+03}:{:02}", seconds / 60),
                     Width::Long => {
-                        en(loc, "zona GMT")?;
+                        en(loc, "GMT zone")?;
                         format!("GMT{hours:+03}:{:02}", seconds / 60)
                     }
                 }
@@ -1570,7 +1618,7 @@ mod babel {
             'Z' if n == 4 => gmt(Width::Long, false),
             'Z' => gmt(Width::Short, false),
             'O' if n == 4 => gmt(Width::Long, false),
-            // `O` panjang 1: cabang belum diimplementasi Babel, `format_timezone` mengembalikan None.
+            // `O` of length 1: a branch that Babel has not implemented, `format_timezone` returns None.
             'O' => Ok("None".to_owned()),
             _ => {
                 let width = match n {
@@ -1583,7 +1631,7 @@ mod babel {
         }
     }
 
-    /// `date.strftime` / `datetime.strftime` untuk direktif numerik (`%Y` 4 digit, CPython 3.14).
+    /// `date.strftime` / `datetime.strftime` for numeric directives (`%Y` 4 digits, CPython 3.14).
     pub(super) fn strftime(fmt: &str, v: &Instant) -> FrappeResult<String> {
         let mut out = String::new();
         let mut chars = fmt.chars();
@@ -1602,7 +1650,7 @@ mod babel {
                 Some('%') => out.push('%'),
                 other => {
                     return Err(not_ported(format!(
-                        "direktif strftime %{}",
+                        "strftime directive %{}",
                         other.map(String::from).unwrap_or_default()
                     )));
                 }
@@ -1626,9 +1674,9 @@ mod babel {
         }
 
         #[test]
-        fn tokenize_seperti_babel() {
+        fn tokenize_like_babel() {
             assert_eq!(toks("dd-MM-yyyy"), ["f:d2", "c:-", "f:M2", "c:-", "f:y4"]);
-            // Spasi sebelum kutip menjadi token chars sendiri (`append_chars` saat kutip dibuka).
+            // A space before a quote becomes a chars token of its own (`append_chars` when the quote opens).
             assert_eq!(toks("dd 'de' MM"), ["f:d2", "c: ", "c:de ", "f:M2"]);
             assert_eq!(toks("dd 'it''s' MM"), ["f:d2", "c: ", "c:it's ", "f:M2"]);
             assert_eq!(toks("HH 'h'"), ["f:H2", "c: ", "c:h"]);
@@ -1637,10 +1685,10 @@ mod babel {
         }
 
         #[test]
-        fn minggu_en() {
+        fn weeks_en() {
             let d =
                 |y, m, day| Date::from_calendar_date(y, Month::try_from(m).unwrap(), day).unwrap();
-            // 1 Des 2026 Selasa; minggu pertama 2026 dimulai Senin 29 Des 2025 (fwd 0, min 1).
+            // 1 Dec 2026 is a Tuesday; the first week of 2026 starts on Monday 29 Dec 2025 (fwd 0, min 1).
             assert_eq!(week_of_year(d(2026, 12, 1), Loc::En).ok(), Some(49));
             assert_eq!(week_of_year(d(2026, 1, 1), Loc::En).ok(), Some(1));
             assert_eq!(week_of_year(d(2026, 12, 31), Loc::En).ok(), Some(1));
@@ -1672,7 +1720,7 @@ pub(crate) mod tests {
         }
     }
 
-    /// [`FormatEnv`] uji: mata uang dan meta tetap, tanpa DB.
+    /// [`FormatEnv`] for tests: fixed currencies and meta, without a DB.
     pub(crate) struct TestEnv {
         pub settings: FormatSettings,
         pub currencies: Vec<CurrencyRow>,
@@ -1767,9 +1815,9 @@ pub(crate) mod tests {
         format_value(env, &v, &df(ft, &[]), None, None).await
     }
 
-    /// Nilai Version nyata dari oracle (document.md §2.10, §3.4).
+    /// Real Version values from the oracle (document.md §2.10, §3.4).
     #[tokio::test]
-    async fn fmt_money_seperti_oracle() {
+    async fn fmt_money_like_oracle() {
         let mut env = TestEnv::new();
         let idr = Value::from("IDR");
         for (v, want) in [
@@ -1799,7 +1847,7 @@ pub(crate) mod tests {
             "1,23,45,678.50"
         );
         env.settings.number_format = "#,###.##".into();
-        // precision > 2 dengan desimal pendek: presisi dari fraction_units (100 -> 2).
+        // precision > 2 with short decimals: precision from fraction_units (100 -> 2).
         assert_eq!(
             fmt_money(&mut env, &Value::Float(1.5), 4, Some(&idr))
                 .await
@@ -1883,7 +1931,7 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
-    async fn currency_dari_options_dan_cache() {
+    async fn currency_from_options_and_cache() {
         let mut env = TestEnv::new();
         let price = df("Currency", &[("options", Value::from("currency"))]);
         let mut doc = Document::new("KT Validate");
@@ -1894,7 +1942,7 @@ pub(crate) mod tests {
             get_formatted(&mut env, &doc, None, &price).await.unwrap(),
             Value::from("$ 1.000,50")
         );
-        // Cache `field_currency` (KT Validate, x) tetap `usd` walau field berubah.
+        // The `field_currency` cache (KT Validate, x) stays `usd` although the field changes.
         doc.set("currency", Value::from("EUR"));
         assert_eq!(
             get_field_currency(&mut env, &price, Some(&doc))
@@ -1909,7 +1957,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn format_tanggal_pola_babel() {
+    fn date_format_babel_patterns() {
         let mut s = oracle_settings();
         let d = Value::Date(time::macros::date!(2026 - 12 - 01));
         for (pattern, want) in [
@@ -1938,7 +1986,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn format_jam_pola_babel() {
+    fn time_format_babel_patterns() {
         let mut s = oracle_settings();
         let t = Value::Time(time::Duration::microseconds(46_800_123_456));
         for (pattern, want) in [
@@ -1965,7 +2013,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn durasi() {
+    fn durations() {
         assert_eq!(format_duration(0, false), "");
         assert_eq!(format_duration(-3700, false), "-1h 1m 40s");
         assert_eq!(format_duration(86_400, true), "24h");

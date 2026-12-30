@@ -1,27 +1,27 @@
-//! Dokumen tertaut untuk aksi Cancel Desk (FR-DESK-3, S8 W11, M4-D8): `frappe/desk/form/linked_with.py`.
+//! Linked documents for Desk's Cancel action (FR-DESK-3, S8 W11, M4-D8): `frappe/desk/form/linked_with.py`.
 //!
-//! - `get_submitted_linked_docs` (whitelisted, 20-54) dan `collect_cancellation_blockers` (57-75);
-//! - `SubmittableDocumentTree` (78-201): telusur bertingkat dokumen submitted yang merujuk root, hanya lewat
-//!   DocType submittable (`get_link_sources`), dengan batas `MAX_LINKED_DOCUMENTS_LISTED` dan `truncated`;
+//! - `get_submitted_linked_docs` (whitelisted, 20-54) and `collect_cancellation_blockers` (57-75);
+//! - `SubmittableDocumentTree` (78-201): a level by level traversal of the submitted documents that refer to the root,
+//!   only through submittable DocTypes (`get_link_sources`), with the limit `MAX_LINKED_DOCUMENTS_LISTED` and
+//!   `truncated`;
 //! - `get_child_tables_of_doctypes`, `get_references_across_doctypes(_by_link_field|_by_dynamic_link_field)`,
-//!   `get_referencing_documents` (204-418, `LinkedDocumentsOverflow` dari `model/delete_doc.py`);
+//!   `get_referencing_documents` (204-418, `LinkedDocumentsOverflow` from `model/delete_doc.py`);
 //! - `cancel_all_linked_docs` (whitelisted, 424-459), `cancel_linked_doc`, `is_cancelled_in_background`,
-//!   `keep_currently_linked`, `deduplicated`, `validate_linked_doc`, `get_exempted_doctypes`, dan
-//!   `process_linked_docs_in_dependency_order` (savepoint `process_linked_doc`, penundaan atas `DEFERRABLE_ERRORS`,
+//!   `keep_currently_linked`, `deduplicated`, `validate_linked_doc`, `get_exempted_doctypes`, and
+//!   `process_linked_docs_in_dependency_order` (savepoint `process_linked_doc`, deferral on `DEFERRABLE_ERRORS`,
 //!   `frappe.publish_progress`).
 //!
-//! Urutan dokumen dalam satu kedalaman di oracle berasal dari iterasi `set` Python (hash string ber-seed per proses),
-//! jadi tidak tetap; Karat memakai urutan temuan (urutan baris DB). Skenario membandingkan `docs` tanpa urutan.
+//! The order of documents within one depth in the oracle comes from iterating a Python `set` (string hashes are seeded
+//! per process), so it is not stable; Karat uses the order in which they are found (DB row order). Scenarios compare
+//! `docs` without order.
 //!
-//! Jalur antrean (`enqueue_discovery`/`enqueue_linked_docs_processing`: `docs=None`, lebih dari
-//! [`MAX_SYNCHRONOUS_LINKED_DOCS`], root ber-`queue_in_background`, atau graf root melewati batas daftar) memanggil
-//! fungsi job `process_linked_docs_in_background` lewat `frappe.call` Karat ([`karat_http::call_method`]). Fungsi
-//! itu belum di-port (butuh worker dan `enqueue_create_notification`), jadi dijawab D-4 oleh `Dispatcher::call`
-//! (baris S-HTTP-02). `_()` judul progress bahasa selain `en` dijawab D-4 lewat [`Translator::load`] (S-DESK-07).
+//! The queue path (`enqueue_discovery`/`enqueue_linked_docs_processing`: `docs=None`, more than
+//! [`MAX_SYNCHRONOUS_LINKED_DOCS`], a root with `queue_in_background`, or a root graph above the list limit) is in
+//! [`super::linked_job`].
 //!
-//! `capture_pending_side_effects`/`discard_side_effects_since` hanya memulihkan `message_log`: antrean after-commit
-//! dan after-rollback transaksi Karat (`AfterCommitQueue`, termasuk realtime after-commit) belum punya API potong,
-//! dan `frappe.flags.currently_saving` privat di `karat-doc` (handoff S8, catatan untuk karat-core/karat-doc).
+//! `capture_pending_side_effects`/`discard_side_effects_since` only restore `message_log`: the after-commit and
+//! after-rollback queues of Karat's transaction (`AfterCommitQueue`, including after-commit realtime) have no truncate
+//! API yet, and `frappe.flags.currently_saving` is private in `karat-doc` (handoff S8, note for karat-core/karat-doc).
 
 use crate::client_write;
 use crate::search::translate::Translator;
@@ -30,28 +30,30 @@ use karat_core::realtime::{PublishMode, RealtimeMsg};
 use karat_core::{BoxFuture, Ctx, ExcType, FrappeError, FrappeResult, Value};
 use karat_db::Row;
 use karat_db::query::{ExecuteArgs, py, run_list};
+use karat_doc::delete::{DeleteOpts, delete_doc};
+use karat_doc::pyval;
 use karat_http::{Args, Atom, MethodResult, MethodSpec, Param, ParamType, Registry};
 use karat_meta::query_env::CtxEnv;
 use karat_perm::HasPerm;
 use serde_json::{Map, Value as Json, json};
 
-/// `MAX_LINKED_DOCUMENTS_LISTED`: batas daftar `get_submitted_linked_docs` (lebih dari ini: kosong + `truncated`).
+/// `MAX_LINKED_DOCUMENTS_LISTED`: list limit of `get_submitted_linked_docs` (more than this: empty + `truncated`).
 pub const MAX_LINKED_DOCUMENTS_LISTED: usize = 500;
-/// `MAX_SYNCHRONOUS_LINKED_DOCS`: lebih dari ini `cancel_all_linked_docs` pindah ke job.
+/// `MAX_SYNCHRONOUS_LINKED_DOCS`: above this, `cancel_all_linked_docs` moves to a job.
 pub const MAX_SYNCHRONOUS_LINKED_DOCS: usize = 50;
-/// Nama savepoint per dokumen `process_linked_docs_in_dependency_order`.
+/// Savepoint name per document in `process_linked_docs_in_dependency_order`.
 const SAVE_POINT: &str = "process_linked_doc";
-const JOB_METHOD: &str = "frappe.desk.form.linked_with.process_linked_docs_in_background";
 
 /// `str | list[str] | None`.
 const STR_LIST_NONE: ParamType =
     ParamType::Union(&[Atom::Str, Atom::ListOf(&[Atom::Str]), Atom::None]);
 /// `str | list | None`.
-const STR_ANYLIST_NONE: ParamType = ParamType::Union(&[Atom::Str, Atom::List, Atom::None]);
+pub(super) const STR_ANYLIST_NONE: ParamType =
+    ParamType::Union(&[Atom::Str, Atom::List, Atom::None]);
 /// `str | None`.
-const STR_NONE: ParamType = ParamType::Union(&[Atom::Str, Atom::None]);
+pub(super) const STR_NONE: ParamType = ParamType::Union(&[Atom::Str, Atom::None]);
 
-/// Satu referensi antar-DocType (`{"doctype", "fieldname", "doctype_fieldname"?, "is_child"}`).
+/// One reference between DocTypes (`{"doctype", "fieldname", "doctype_fieldname"?, "is_child"}`).
 #[derive(Debug, Clone, PartialEq)]
 struct LinkInfo {
     doctype: String,
@@ -60,10 +62,26 @@ struct LinkInfo {
     is_child: bool,
 }
 
-/// Nama dokumen per DocType (urutan sisip dict Python).
+/// The `action` argument for processing linked documents: `cancel_linked_doc` or `delete_linked_doc`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Action {
+    Cancel,
+    Delete,
+}
+
+impl Action {
+    pub(super) fn as_str(self) -> &'static str {
+        match self {
+            Action::Cancel => "cancel",
+            Action::Delete => "delete",
+        }
+    }
+}
+
+/// Document names per DocType (insertion order of a Python dict).
 type DocsByType = IndexMap<String, Vec<Json>>;
 
-/// Kegagalan telusur: `LinkedDocumentsOverflow` atau exception biasa.
+/// Traversal failure: `LinkedDocumentsOverflow` or an ordinary exception.
 #[derive(Debug)]
 enum TreeError {
     Overflow,
@@ -76,9 +94,9 @@ impl From<FrappeError> for TreeError {
     }
 }
 
-/// Kunci hash Python untuk nilai JSON (`(doctype, name)` di `set`/`dict`): `1 == 1.0 == True`, str beda dari
-/// angka. `Err(tipe)` untuk nilai unhashable (list, dict).
-fn py_key(v: &Json) -> Result<String, &'static str> {
+/// Python hash key for a JSON value (`(doctype, name)` in a `set`/`dict`): `1 == 1.0 == True`, a str differs from a
+/// number. `Err(type)` for unhashable values (list, dict).
+pub(super) fn py_key(v: &Json) -> Result<String, &'static str> {
     Ok(match v {
         Json::Null => "N".into(),
         Json::Bool(b) => format!("n:{}", u8::from(*b)),
@@ -97,7 +115,7 @@ fn py_key(v: &Json) -> Result<String, &'static str> {
     })
 }
 
-/// `a == b` Python atas nilai JSON (angka lintas tipe, `True == 1`).
+/// Python's `a == b` on JSON values (numbers across types, `True == 1`).
 fn py_eq(a: &Json, b: &Json) -> bool {
     let num = |v: &Json| match v {
         Json::Bool(b) => Some(f64::from(u8::from(*b))),
@@ -121,7 +139,7 @@ fn py_eq(a: &Json, b: &Json) -> bool {
     }
 }
 
-/// `item in container` Python untuk nilai JSON (`container` hasil `parse_json`).
+/// Python's `item in container` for JSON values (`container` from `parse_json`).
 fn py_in(item: &Json, container: &Json) -> FrappeResult<bool> {
     let type_error = |m: String| FrappeError::new(ExcType::TypeError, m);
     match container {
@@ -168,8 +186,12 @@ fn row_json(row: &Row, key: &str) -> Json {
     row.get(key).map_or(Json::Null, Value::to_json)
 }
 
-/// `frappe.get_all(doctype, ...)` (tanpa izin, `limit_page_length=0` bila tidak diisi).
-async fn get_all(ctx: &mut Ctx, doctype: &str, args: ExecuteArgs) -> FrappeResult<Vec<Row>> {
+/// `frappe.get_all(doctype, ...)` (without permissions, `limit_page_length=0` if not given).
+pub(super) async fn get_all(
+    ctx: &mut Ctx,
+    doctype: &str,
+    args: ExecuteArgs,
+) -> FrappeResult<Vec<Row>> {
     Ok(run_list(&mut CtxEnv::new(ctx), doctype, args).await?)
 }
 
@@ -197,7 +219,7 @@ async fn get_exempted_doctypes(ctx: &mut Ctx) -> FrappeResult<Vec<Json>> {
     Ok(hooks.list("auto_cancel_exempted_doctypes").to_vec())
 }
 
-/// `get_child_tables_of_doctypes(doctypes)`: field `Table` (DocField lalu Custom Field), per DocType induk.
+/// `get_child_tables_of_doctypes(doctypes)`: `Table` fields (DocField, then Custom Field), per parent DocType.
 async fn get_child_tables_of_doctypes(
     ctx: &mut Ctx,
     doctypes: &[String],
@@ -267,7 +289,7 @@ async fn references_by_link_field(
         )
         .await?;
         for r in rows {
-            // `links_by_doctype[None]` tidak pernah dibaca `get_doctype_references` (kunci selalu str).
+            // `links_by_doctype[None]` is never read by `get_doctype_references` (the key is always a str).
             let Some(linked_to) = row_str(&r, "linked_to") else {
                 continue;
             };
@@ -282,8 +304,8 @@ async fn references_by_link_field(
     Ok(out)
 }
 
-/// `get_references_across_doctypes_by_dynamic_link_field(to_doctypes, limit_link_doctypes)`: DocType tujuan dibaca
-/// dari isi kolom DocType tiap field Dynamic Link (`distinct`); `ProgrammingError` dilewati.
+/// `get_references_across_doctypes_by_dynamic_link_field(to_doctypes, limit_link_doctypes)`: the target DocTypes are
+/// read from the content of the DocType column of each Dynamic Link field (`distinct`); `ProgrammingError` is skipped.
 async fn references_by_dynamic_link_field(
     ctx: &mut Ctx,
     to_doctypes: &[String],
@@ -317,7 +339,7 @@ async fn references_by_dynamic_link_field(
     for r in fields {
         let doctype = row_str(&r, "doctype").unwrap_or_default();
         let fieldname = row_str(&r, "fieldname").unwrap_or_default();
-        // Field Dynamic Link selalu punya `options` (validasi DocType `check_dynamic_link_options`).
+        // A Dynamic Link field always has `options` (DocType validation `check_dynamic_link_options`).
         let Some(doctype_fieldname) = row_str(&r, "doctype_fieldname") else {
             continue;
         };
@@ -358,8 +380,8 @@ async fn references_by_dynamic_link_field(
     Ok(out)
 }
 
-/// `get_references_across_doctypes(to_doctypes, limit_link_doctypes)`: referensi link dan dynamic link per DocType
-/// tujuan; `is_child` bila DocType perujuk adalah child table salah satu induk.
+/// `get_references_across_doctypes(to_doctypes, limit_link_doctypes)`: link and dynamic link references per target
+/// DocType; `is_child` if the referring DocType is a child table of one of the parents.
 async fn get_references_across_doctypes(
     ctx: &mut Ctx,
     to_doctypes: &[String],
@@ -418,7 +440,7 @@ async fn get_referencing_documents(
     if overflow(res.len()) {
         return Err(TreeError::Overflow);
     }
-    // `itertools.groupby(res, key=parenttype)`: kelompok berurutan.
+    // `itertools.groupby(res, key=parenttype)`: consecutive groups.
     let mut groups: Vec<(Json, Vec<Json>)> = Vec::new();
     for row in &res {
         let parenttype = row_json(row, "parenttype");
@@ -429,7 +451,7 @@ async fn get_referencing_documents(
         }
     }
     for (parenttype, parents) in groups {
-        // Baris yatim (`parenttype` None) tidak pernah ada di `allowed_parents` (selalu berisi DocType submittable).
+        // An orphan row (`parenttype` None) is never in `allowed_parents` (it always holds submittable DocTypes).
         let Json::String(parent_dt) = parenttype else {
             continue;
         };
@@ -450,7 +472,7 @@ struct SubmittableDocumentTree {
     root_docname: String,
     to_be_visited: DocsByType,
     visited: DocsByType,
-    /// `depth_by_document[(doctype, name)]`, kunci nama = [`py_key`].
+    /// `depth_by_document[(doctype, name)]`, name key = [`py_key`].
     depth_by_document: IndexMap<(String, String), usize>,
     truncated: bool,
     fetch_limit: Option<usize>,
@@ -530,7 +552,7 @@ impl SubmittableDocumentTree {
                 return Ok(DocsByType::new());
             }
         }
-        // Buang root dari dokumen yang dikunjungi (`list.remove`: kemunculan pertama).
+        // Remove the root from the visited documents (`list.remove`: the first occurrence).
         let root_key = format!("s:{}", self.root_docname);
         if let Some(list) = self.visited.get_mut(&self.root_doctype)
             && let Some(pos) = list
@@ -542,7 +564,7 @@ impl SubmittableDocumentTree {
         Ok(std::mem::take(&mut self.visited))
     }
 
-    /// `visit_current_level`: tandai semua dokumen tingkat ini sebagai dikunjungi sebelum diperluas.
+    /// `visit_current_level`: mark all documents of this level as visited before they are expanded.
     fn visit_current_level(&mut self, ignore: &Json) -> FrappeResult<DocsByType> {
         let mut current = DocsByType::new();
         for (parent_dt, parent_docs) in &self.to_be_visited {
@@ -571,7 +593,7 @@ impl SubmittableDocumentTree {
         let allowed = self.get_link_sources(ctx).await?;
         let mut child_docs = DocsByType::new();
         for field in &fields {
-            // perf upstream: `amended_from` selalu menunjuk dokumen yang sudah dibatalkan.
+            // upstream perf: `amended_from` always points to a document that is already cancelled.
             if field.fieldname == "amended_from" {
                 continue;
             }
@@ -591,7 +613,7 @@ impl SubmittableDocumentTree {
         Ok(child_docs)
     }
 
-    /// `get_doctype_references(doctype)` (dihitung sekali per pohon).
+    /// `get_doctype_references(doctype)` (computed once per tree).
     async fn get_doctype_references(
         &mut self,
         ctx: &mut Ctx,
@@ -615,7 +637,7 @@ impl SubmittableDocumentTree {
             .unwrap_or_default())
     }
 
-    /// `get_link_sources()`: DocType submittable dikurangi `auto_cancel_exempted_doctypes`.
+    /// `get_link_sources()`: submittable DocTypes minus `auto_cancel_exempted_doctypes`.
     async fn get_link_sources(&mut self, ctx: &mut Ctx) -> FrappeResult<Vec<String>> {
         if let Some(s) = &self.link_sources {
             return Ok(s.clone());
@@ -633,9 +655,9 @@ impl SubmittableDocumentTree {
     }
 }
 
-/// `collect_cancellation_blockers(doctype, name, ignore_doctypes_on_cancel_all, limit)`: dokumen submitted yang
-/// merujuk, terdalam lebih dulu; `(docs, truncated)`.
-async fn collect_cancellation_blockers(
+/// `collect_cancellation_blockers(doctype, name, ignore_doctypes_on_cancel_all, limit)`: submitted documents that
+/// refer to it, deepest first; `(docs, truncated)`.
+pub(super) async fn collect_cancellation_blockers(
     ctx: &mut Ctx,
     doctype: &str,
     name: &str,
@@ -661,7 +683,8 @@ async fn collect_cancellation_blockers(
             ));
         }
     }
-    // Terdalam dulu (`sort(reverse=True)` stabil), agar perujuk dibatalkan sebelum yang dirujuk.
+    // Deepest first (stable `sort(reverse=True)`), so that the referring document is cancelled before the one it refers
+    // to.
     docs.sort_by_key(|(depth, _)| std::cmp::Reverse(*depth));
     Ok((docs.into_iter().map(|(_, d)| d).collect(), false))
 }
@@ -692,8 +715,8 @@ fn get_submitted_linked_docs<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, 
     })
 }
 
-/// `deduplicated(docs)`: iterasi `parse_json(docs)`, buang `(doctype, name)` berulang (urutan dipertahankan).
-fn deduplicated(docs: &Json) -> FrappeResult<Vec<Map<String, Json>>> {
+/// `deduplicated(docs)`: iterate `parse_json(docs)`, drop repeated `(doctype, name)` pairs (the order is kept).
+pub(super) fn deduplicated(docs: &Json) -> FrappeResult<Vec<Map<String, Json>>> {
     let items = py::iterate(docs).map_err(|e| FrappeError::new(ExcType::TypeError, e.message))?;
     let mut seen = IndexSet::new();
     let mut unique = Vec::new();
@@ -721,7 +744,7 @@ fn deduplicated(docs: &Json) -> FrappeResult<Vec<Map<String, Json>>> {
     Ok(unique)
 }
 
-/// `frappe.get_meta(x)` untuk nilai JSON apa pun: bukan teks -> `str(x)` (pesan `DocType <x> not found`).
+/// `frappe.get_meta(x)` for any JSON value: not text -> `str(x)` (message `DocType <x> not found`).
 async fn get_meta_any(
     ctx: &mut Ctx,
     doctype: &Json,
@@ -750,32 +773,10 @@ async fn validate_linked_doc(
     Ok(!py_in(&doctype, exempted)?)
 }
 
-/// `enqueue_linked_docs_processing(...)`: `frappe.enqueue(process_linked_docs_in_background, ...)`; fungsi job
-/// belum di-port, panggilannya dijawab D-4 oleh `Dispatcher::call` (S-HTTP-02).
-async fn enqueue_linked_docs_processing(
+/// `enqueue_discovery(action, root_doctype, root_name, ignore)`.
+pub(super) async fn enqueue_discovery(
     ctx: &mut Ctx,
-    docs: Vec<Json>,
-    root_doctype: Option<&str>,
-    root_name: Option<&str>,
-    ignore: &Json,
-    discover: bool,
-) -> MethodResult {
-    let root = match (root_doctype, root_name) {
-        (Some(dt), Some(n)) if !dt.is_empty() && !n.is_empty() => json!([dt, n]),
-        _ => Json::Null,
-    };
-    let mut kwargs = Map::new();
-    kwargs.insert("docs".into(), Json::Array(docs));
-    kwargs.insert("action".into(), json!("cancel"));
-    kwargs.insert("root".into(), root);
-    kwargs.insert("discover".into(), json!(discover));
-    kwargs.insert("ignore_doctypes_on_cancel_all".into(), ignore.clone());
-    karat_http::call_method(ctx, JOB_METHOD, Vec::new(), kwargs).await
-}
-
-/// `enqueue_discovery("cancel", root_doctype, root_name, ignore)`.
-async fn enqueue_discovery(
-    ctx: &mut Ctx,
+    action: Action,
     root_doctype: Option<&str>,
     root_name: Option<&str>,
     ignore: &Json,
@@ -790,11 +791,12 @@ async fn enqueue_discovery(
         ));
     };
     karat_perm::has_permission_or_throw(ctx, HasPerm::new(dt, "read").name(name)).await?;
-    enqueue_linked_docs_processing(ctx, Vec::new(), Some(dt), Some(name), ignore, true).await
+    let root = (Some(dt), Some(name));
+    super::linked_job::enqueue(ctx, Vec::new(), action, root, ignore, true).await
 }
 
-/// `cancel_linked_doc(docinfo)`: batalkan bila masih submitted (hook `on_cancel` dokumen lain bisa sudah
-/// membatalkannya).
+/// `cancel_linked_doc(docinfo)`: cancel if still submitted (the `on_cancel` hook of another document may have
+/// cancelled it already).
 async fn cancel_linked_doc(ctx: &mut Ctx, doc: &Map<String, Json>) -> FrappeResult<()> {
     let doctype = doc.get("doctype").cloned().unwrap_or(Json::Null);
     let name = doc.get("name").cloned().unwrap_or(Json::Null);
@@ -805,8 +807,29 @@ async fn cancel_linked_doc(ctx: &mut Ctx, doc: &Map<String, Json>) -> FrappeResu
     Ok(())
 }
 
+/// `delete_linked_doc(docinfo)`: permissions and status are checked by `frappe.delete_doc`; a document that the
+/// `on_trash` of another document has already deleted is skipped.
+async fn delete_linked_doc(ctx: &mut Ctx, doc: &Map<String, Json>) -> FrappeResult<()> {
+    let doctype = doc.get("doctype").map(py::str_of).unwrap_or_default();
+    let name = doc.get("name").map_or(Value::Null, pyval::from_json);
+    delete_doc(ctx, &doctype, &name, &DeleteOpts::default()).await?;
+    Ok(())
+}
+
+/// `process(doc)`.
+async fn process_linked_doc(
+    ctx: &mut Ctx,
+    action: Action,
+    doc: &Map<String, Json>,
+) -> FrappeResult<()> {
+    match action {
+        Action::Cancel => cancel_linked_doc(ctx, doc).await,
+        Action::Delete => delete_linked_doc(ctx, doc).await,
+    }
+}
+
 /// `DEFERRABLE_ERRORS = (ValidationError, PermissionError, QueryTimeoutError)`.
-fn is_deferrable(e: &FrappeError) -> bool {
+pub(super) fn is_deferrable(e: &FrappeError) -> bool {
     [
         ExcType::ValidationError,
         ExcType::PermissionError,
@@ -816,8 +839,12 @@ fn is_deferrable(e: &FrappeError) -> bool {
     .any(|t| e.exc.is_a(*t))
 }
 
-/// `frappe.publish_progress(percent, title=...)`: event `progress` ke room user sesi, segera (bukan after-commit).
-async fn publish_progress(ctx: &mut Ctx, processed: usize, total: usize, title: &str) {
+/// `frappe.publish_progress(percent, title=...)`: a `progress` event to the room of the session user, immediately (not
+/// after-commit).
+async fn publish_progress(ctx: &mut Ctx, processed: usize, total: usize, title: Option<&str>) {
+    let Some(title) = title else {
+        return;
+    };
     let percent = processed as f64 / total as f64 * 100.0;
     let msg = RealtimeMsg::new(
         "progress",
@@ -827,13 +854,14 @@ async fn publish_progress(ctx: &mut Ctx, processed: usize, total: usize, title: 
     karat_http::bridge::publish_realtime(ctx, msg, PublishMode::Now).await;
 }
 
-/// `process_linked_docs_in_dependency_order(docs, cancel_linked_doc, _("Cancelling documents"))`: dokumen yang gagal
-/// dengan error yang bisa ditunda di-rollback ke savepoint dan dicoba lagi di putaran berikut; putaran tanpa kemajuan
-/// mengulang dokumen tertunda pertama tanpa savepoint supaya error-nya naik.
-async fn process_in_dependency_order(
+/// `process_linked_docs_in_dependency_order(docs, process, progress_title)`: a document that fails with an error that
+/// can be deferred is rolled back to the savepoint and tried again in the next round; a round without progress repeats
+/// the first deferred document without a savepoint, so that its error is raised.
+pub(super) async fn process_in_dependency_order(
     ctx: &mut Ctx,
     mut docs: Vec<Map<String, Json>>,
-    title: &str,
+    action: Action,
+    title: Option<&str>,
 ) -> FrappeResult<()> {
     let total = docs.len();
     let mut processed = 0usize;
@@ -842,7 +870,7 @@ async fn process_in_dependency_order(
         for doc in &docs {
             let message_log = ctx.message_log.clone();
             ctx.db.savepoint(SAVE_POINT).await?;
-            match cancel_linked_doc(ctx, doc).await {
+            match process_linked_doc(ctx, action, doc).await {
                 Ok(()) => {}
                 Err(e) if is_deferrable(&e) => {
                     ctx.db.rollback_to(SAVE_POINT).await?;
@@ -857,9 +885,9 @@ async fn process_in_dependency_order(
             publish_progress(ctx, processed, total, title).await;
         }
         if deferred.len() == docs.len() {
-            // Tampilkan error pemblokir; bila kini lulus, blokirnya sementara.
+            // Show the blocking error; if it passes now, the block was temporary.
             let first = deferred.remove(0);
-            cancel_linked_doc(ctx, &first).await?;
+            process_linked_doc(ctx, action, &first).await?;
             processed += 1;
             publish_progress(ctx, processed, total, title).await;
         }
@@ -868,26 +896,30 @@ async fn process_in_dependency_order(
     Ok(())
 }
 
-/// `keep_currently_linked(docs, "cancel", root_doctype, root_name, ignore, limit)`: buang entri yang tidak lagi
-/// tertaut ke root (daftar dari request sebelumnya bisa basi). `Ok(None)` = `LinkedDocumentsOverflow`.
-async fn keep_currently_linked(
+/// `keep_currently_linked(docs, action, root_doctype, root_name, ignore, limit)`: drop entries that are no longer
+/// linked to the root (the list from the previous request can be stale). `Ok(None)` = `LinkedDocumentsOverflow`.
+pub(super) async fn keep_currently_linked(
     ctx: &mut Ctx,
     docs: Vec<Map<String, Json>>,
-    root_doctype: &str,
-    root_name: &str,
+    action: Action,
+    (root_doctype, root_name): (&str, &str),
     ignore: &Json,
+    limit: Option<usize>,
 ) -> FrappeResult<Option<Vec<Map<String, Json>>>> {
-    let (current_docs, truncated) = collect_cancellation_blockers(
-        ctx,
-        root_doctype,
-        root_name,
-        ignore,
-        Some(MAX_LINKED_DOCUMENTS_LISTED),
-    )
-    .await?;
-    if truncated {
+    let current_docs = match action {
+        Action::Cancel => {
+            let (docs, truncated) =
+                collect_cancellation_blockers(ctx, root_doctype, root_name, ignore, limit).await?;
+            (!truncated).then_some(docs)
+        }
+        Action::Delete => {
+            super::linked_docs::collect_deletion_blockers(ctx, root_doctype, root_name, limit)
+                .await?
+        }
+    };
+    let Some(current_docs) = current_docs else {
         return Ok(None);
-    }
+    };
     let key_of = |d: &Map<String, Json>| {
         (
             py_key(d.get("doctype").unwrap_or(&Json::Null)).ok(),
@@ -918,7 +950,9 @@ fn cancel_all_linked_docs<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, Met
         let root_name = args.str("root_name").map(str::to_owned);
         let (rdt, rname) = (root_doctype.as_deref(), root_name.as_deref());
         let docs_arg = match args.get("docs") {
-            None | Some(Json::Null) => return enqueue_discovery(ctx, rdt, rname, &ignore).await,
+            None | Some(Json::Null) => {
+                return enqueue_discovery(ctx, Action::Cancel, rdt, rname, &ignore).await;
+            }
             Some(v) => karat_core::json::parse_json(v)?,
         };
         let docs = deduplicated(&docs_arg)?;
@@ -933,17 +967,29 @@ fn cancel_all_linked_docs<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, Met
             || is_cancelled_in_background(ctx, rdt).await?
         {
             let docs = to_cancel.into_iter().map(Json::Object).collect();
-            return enqueue_linked_docs_processing(ctx, docs, rdt, rname, &ignore, false).await;
+            return super::linked_job::enqueue(
+                ctx,
+                docs,
+                Action::Cancel,
+                (rdt, rname),
+                &ignore,
+                false,
+            )
+            .await;
         }
         if let (Some(dt), Some(name)) = (
             rdt.filter(|s| !s.is_empty()),
             rname.filter(|s| !s.is_empty()),
         ) {
-            let Some(kept) = keep_currently_linked(ctx, to_cancel, dt, name, &ignore).await? else {
-                return enqueue_discovery(ctx, rdt, rname, &ignore).await;
+            let limit = Some(MAX_LINKED_DOCUMENTS_LISTED);
+            let root = (dt, name);
+            let Some(kept) =
+                keep_currently_linked(ctx, to_cancel, Action::Cancel, root, &ignore, limit).await?
+            else {
+                return enqueue_discovery(ctx, Action::Cancel, rdt, rname, &ignore).await;
             };
             to_cancel = kept;
-            // Root terakhir, dalam transaksi yang sama dengan dokumen tertautnya.
+            // Root last, in the same transaction as its linked documents.
             let mut root = Map::new();
             root.insert("doctype".into(), json!(dt));
             root.insert("name".into(), json!(name));
@@ -952,39 +998,40 @@ fn cancel_all_linked_docs<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, Met
         let title = if to_cancel.is_empty() {
             String::new()
         } else {
-            Translator::load(ctx, "cancel_all_linked_docs (judul progress)")
+            Translator::load(ctx, "cancel_all_linked_docs (progress title)")
                 .await?
                 .tr("Cancelling documents")
         };
-        process_in_dependency_order(ctx, to_cancel, &title).await?;
+        process_in_dependency_order(ctx, to_cancel, Action::Cancel, Some(&title)).await?;
         Ok(None)
     })
 }
 
-/// `is_cancelled_in_background(doctype)`: DocType root ber-`queue_in_background` (scheduler dianggap aktif).
+/// `is_cancelled_in_background(doctype)`: the root DocType has `queue_in_background` and the scheduler is active.
 async fn is_cancelled_in_background(ctx: &mut Ctx, doctype: Option<&str>) -> FrappeResult<bool> {
     match doctype.filter(|s| !s.is_empty()) {
         Some(dt) => Ok(karat_meta::get_meta(ctx, dt)
             .await?
-            .truthy("queue_in_background")),
+            .truthy("queue_in_background")
+            && !crate::misc::scheduler::is_scheduler_inactive(ctx)),
         None => Ok(false),
     }
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// `get_linked_doctypes` (M5 S15, FR-DESK-9; dipakai form User Permission dan `check_applicable_doc_perm`)
+// `get_linked_doctypes` (M5 S15, FR-DESK-9; used by the User Permission form and `check_applicable_doc_perm`)
 // ---------------------------------------------------------------------------------------------------------------
 
 /// `frappe.model.table_fields`.
 const TABLE_FIELDS: [&str; 2] = ["Table", "Table MultiSelect"];
-/// Hash Redis `get_linked_doctypes` (`cache_manager.py:doctype_cache_keys` memuat `linked_doctypes`, dibuang
-/// `clear_doctype_cache(doctype)`; varian tanpa `ignore_user_permissions` dibuang `clear_linked_doctype_cache` dan
-/// `frappe.clear_cache()` penuh).
+/// Redis hash `get_linked_doctypes` (`cache_manager.py:doctype_cache_keys` holds `linked_doctypes`, cleared by
+/// `clear_doctype_cache(doctype)`; the variant without `ignore_user_permissions` is cleared by
+/// `clear_linked_doctype_cache` and a full `frappe.clear_cache()`).
 const LINKED_DOCTYPES_KEY: &str = "linked_doctypes";
 const LINKED_DOCTYPES_NO_IGNORE_KEY: &str =
     "linked_doctypes_without_ignore_user_permissions_enabled";
 
-/// Filter `ignore_user_permissions != 1` bila `without_ignore_user_permissions_enabled`.
+/// Filter `ignore_user_permissions != 1` if `without_ignore_user_permissions_enabled`.
 fn with_ignore_filter(mut filters: Vec<Json>, without: bool) -> Json {
     if without {
         filters.push(json!(["ignore_user_permissions", "!=", 1]));
@@ -992,7 +1039,7 @@ fn with_ignore_filter(mut filters: Vec<Json>, without: bool) -> Json {
     Json::Array(filters)
 }
 
-/// `get_all(doctype, fields, filters, as_list=1)` sebagai pasangan string dua kolom pertama.
+/// `get_all(doctype, fields, filters, as_list=1)` as string pairs of the first two columns.
 async fn pairs(
     ctx: &mut Ctx,
     doctype: &str,
@@ -1016,9 +1063,9 @@ async fn pairs(
         .collect())
 }
 
-/// `get_parent_doctypes(child_doctypes, without)`: DocType yang menanam tiap child di field Table (DocField lalu
-/// Custom Field `dt as parent`). `parents[row.options]` dengan kunci persis: `options` yang beda huruf dari
-/// kunci (MariaDB tidak peka huruf) menjadi `KeyError` seperti upstream.
+/// `get_parent_doctypes(child_doctypes, without)`: the DocTypes that embed each child in a Table field (DocField, then
+/// Custom Field `dt as parent`). `parents[row.options]` with the exact key: an `options` whose case differs from the
+/// key (MariaDB is case insensitive) becomes a `KeyError`, as upstream.
 async fn get_parent_doctypes(
     ctx: &mut Ctx,
     children: &[String],
@@ -1062,9 +1109,9 @@ async fn get_parent_doctypes(
     Ok(parents)
 }
 
-/// `get_linked_fields(doctype, without)`: DocType yang punya field Link ke `doctype` (`{"fieldname": [...]}`), entri
-/// child table dipindah ke induknya (`child_doctype`, `child_links` bila lewat lebih dari satu child table), DocType
-/// virtual dibuang.
+/// `get_linked_fields(doctype, without)`: the DocTypes that have a Link field to `doctype` (`{"fieldname": [...]}`),
+/// child table entries are moved to their parents (`child_doctype`, `child_links` if through more than one child
+/// table), virtual DocTypes are dropped.
 async fn get_linked_fields(
     ctx: &mut Ctx,
     doctype: &str,
@@ -1131,7 +1178,7 @@ async fn get_linked_fields(
     {
         let parent = parent.unwrap_or_default();
         let options = options.unwrap_or_default();
-        // `links_dict[options]` (KeyError bila `options` beda huruf dari kunci).
+        // `links_dict[options]` (KeyError if the case of `options` differs from the key).
         let Some(fieldnames) = links_dict.get(&options) else {
             return Err(FrappeError::new(ExcType::KeyError, format!("'{options}'")));
         };
@@ -1164,9 +1211,9 @@ async fn get_linked_fields(
     Ok(ret)
 }
 
-/// Nilai atribut modul `exclude_from_linked_with` (`getattr(load_doctype_module(dt), "exclude_from_linked_with",
-/// False)`) dibaca dari source app (`KARAT_APPS`, D-3). `Ok(None)` = modul tidak bisa diimpor (`ImportError`,
-/// dilewati upstream).
+/// The value of the module attribute `exclude_from_linked_with`
+/// (`getattr(load_doctype_module(dt), "exclude_from_linked_with", False)`) is read from the app source (`KARAT_APPS`,
+/// D-3). `Ok(None)` = the module cannot be imported (`ImportError`, skipped by upstream).
 async fn exclude_from_linked_with(ctx: &mut Ctx, dt: &str) -> FrappeResult<Option<bool>> {
     let rows = karat_db::sql(
         &mut ctx.db,
@@ -1182,7 +1229,7 @@ async fn exclude_from_linked_with(ctx: &mut Ctx, dt: &str) -> FrappeResult<Optio
             _ => None,
         });
     let Some(module) = module else {
-        // `get_doctype_module`: `frappe.throw("DocType {} not found", DoesNotExistError)` (tidak ditangkap).
+        // `get_doctype_module`: `frappe.throw("DocType {} not found", DoesNotExistError)` (not caught).
         return Err(FrappeError::throw(
             ExcType::DoesNotExistError,
             format!("DocType {dt} not found"),
@@ -1190,7 +1237,7 @@ async fn exclude_from_linked_with(ctx: &mut Ctx, dt: &str) -> FrappeResult<Optio
     };
     let Some(paths) = karat_http::ServerPaths::of(ctx) else {
         return Err(FrappeError::internal(
-            "get_linked_doctypes di luar pipeline (ServerPaths)",
+            "get_linked_doctypes outside the pipeline (ServerPaths)",
         ));
     };
     let apps = paths.apps.clone();
@@ -1200,7 +1247,7 @@ async fn exclude_from_linked_with(ctx: &mut Ctx, dt: &str) -> FrappeResult<Optio
     let source = match apps.read_to_string(&dir.app, &rel) {
         Ok(Some(t)) => t,
         Ok(None) => return Ok(None),
-        Err(e) => return Err(FrappeError::internal(format!("baca {rel}: {e}"))),
+        Err(e) => return Err(FrappeError::internal(format!("read {rel}: {e}"))),
     };
     for line in source.lines() {
         let Some(rest) = line.strip_prefix("exclude_from_linked_with") else {
@@ -1213,17 +1260,18 @@ async fn exclude_from_linked_with(ctx: &mut Ctx, dt: &str) -> FrappeResult<Optio
         return match value {
             "True" | "1" => Ok(Some(true)),
             "False" | "0" | "None" => Ok(Some(false)),
-            // STUB S-HTTP-02: atribut modul Python dibaca heuristik; nilai bukan literal tidak dievaluasi.
+            // STUB S-HTTP-02: a Python module attribute is read heuristically; a value that is not a literal is not
+            // evaluated.
             other => Err(FrappeError::not_implemented(format!(
-                "exclude_from_linked_with = {other} di {rel}"
+                "exclude_from_linked_with = {other} in {rel}"
             ))),
         };
     }
     Ok(Some(false))
 }
 
-/// `remove_excluded_doctypes(linked_doctypes)`: buang DocType yang modulnya `exclude_from_linked_with` (File,
-/// DocShare, Communication, ToDo di frappe); DocType kustom dan modul yang gagal diimpor dilewati.
+/// `remove_excluded_doctypes(linked_doctypes)`: drop the DocTypes whose module has `exclude_from_linked_with` (File,
+/// DocShare, Communication, ToDo in frappe); custom DocTypes and modules that fail to import are skipped.
 async fn remove_excluded_doctypes(
     ctx: &mut Ctx,
     mut linked: Map<String, Json>,
@@ -1242,7 +1290,7 @@ async fn remove_excluded_doctypes(
         }
         let excluded = match exclude_from_linked_with(ctx, &dt).await {
             Ok(v) => v,
-            // `except (ImportError, KeyError)`: modul tidak ada atau `Module ... not found` peta modul.
+            // `except (ImportError, KeyError)`: the module does not exist, or `Module ... not found` of the module map.
             Err(e) if e.exc.is_a(ExcType::ImportError) || e.exc.is_a(ExcType::KeyError) => None,
             Err(e) => return Err(e),
         };
@@ -1253,8 +1301,8 @@ async fn remove_excluded_doctypes(
     Ok(linked)
 }
 
-/// `_get_linked_doctypes(doctype, without)`: field Link ke DocType ini, lalu induk yang menanamnya sebagai child
-/// (`{"get_parent": True}`), lalu `remove_excluded_doctypes`.
+/// `_get_linked_doctypes(doctype, without)`: Link fields to this DocType, then the parents that embed it as a child
+/// (`{"get_parent": True}`), then `remove_excluded_doctypes`.
 async fn get_linked_doctypes_uncached(
     ctx: &mut Ctx,
     doctype: &str,
@@ -1271,8 +1319,8 @@ async fn get_linked_doctypes_uncached(
     remove_excluded_doctypes(ctx, ret).await
 }
 
-/// `get_dynamic_linked_fields(doctype, without)`: field Dynamic Link yang pernah menunjuk `doctype`
-/// (`get_dynamic_link_map`, Single dilewati), entri child dipindah ke setiap induknya.
+/// `get_dynamic_linked_fields(doctype, without)`: the Dynamic Link fields that have ever pointed to `doctype`
+/// (`get_dynamic_link_map`, Singles are skipped), child entries are moved to each of their parents.
 async fn get_dynamic_linked_fields(
     ctx: &mut Ctx,
     doctype: &str,
@@ -1324,9 +1372,9 @@ async fn get_dynamic_linked_fields(
     Ok(ret)
 }
 
-/// `get_linked_doctypes(doctype, without_ignore_user_permissions_enabled)`: bagian statis dari cache Redis
-/// (`frappe.cache.hget(<hash>, doctype, generator)`), digabung (`|`) dengan dynamic link yang selalu dihitung ulang
-/// lalu disaring `remove_excluded_doctypes`.
+/// `get_linked_doctypes(doctype, without_ignore_user_permissions_enabled)`: the static part from the Redis cache
+/// (`frappe.cache.hget(<hash>, doctype, generator)`), merged (`|`) with the dynamic links, which are always computed
+/// again, then filtered by `remove_excluded_doctypes`.
 pub async fn get_linked_doctypes_map(
     ctx: &mut Ctx,
     doctype: &str,
@@ -1419,7 +1467,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn kunci_dan_kesamaan_python() {
+    fn python_keys_and_equality() {
         assert_eq!(py_key(&json!(1)), py_key(&json!(true)));
         assert_eq!(py_key(&json!(1)), py_key(&json!(1.0)));
         assert_ne!(py_key(&json!("1")), py_key(&json!(1)));
@@ -1448,7 +1496,7 @@ mod tests {
     }
 
     #[test]
-    fn dedup_urutan_dan_galat() {
+    fn dedup_order_and_errors() {
         let docs = json!([
             {"doctype": "A", "name": 1},
             {"doctype": "A", "name": true},
@@ -1476,7 +1524,7 @@ mod tests {
     }
 
     #[test]
-    fn error_yang_ditunda() {
+    fn deferred_errors() {
         assert!(is_deferrable(&FrappeError::new(
             ExcType::DoesNotExistError,
             ""

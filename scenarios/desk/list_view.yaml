@@ -1,7 +1,7 @@
-# Membuka /desk/kt-simple: urutan request Desk dari HAR #115-#129 (docs/desk-contract.md),
-# payload persis. user_settings.save terpanggil karena __UserSettings snapshot kosong (gaps C15).
-# `filters=[]` membaca semua KT Simple; kedua sisi harus berisi data yang sama (snapshot yang
-# dipulihkan, plus tulisan skenario sebelumnya yang identik di kedua sisi).
+# Opens /desk/kt-simple: the Desk request order from HAR #115-#129 (docs/desk-contract.md),
+# exact payloads. user_settings.save is called because __UserSettings in the snapshot is empty (gaps C15).
+# `filters=[]` reads all of KT Simple; both sides must hold the same data (the restored
+# snapshot, plus the writes of earlier scenarios, which are identical on both sides).
 name: desk/list_view
 as: Administrator
 headers:
@@ -40,7 +40,7 @@ steps:
         _: "1796610075660"
     expect_same: [status, headers.content-type, headers.cache-control, body, raw]
 
-  - name: QUERY reportview.get seperti list view
+  - name: QUERY reportview.get like the list view
     request:
       method: QUERY
       path: /api/method/frappe.desk.reportview.get

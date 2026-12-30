@@ -1,0 +1,45 @@
+# FR-DESK-12 (S13, M6; Q1 option A', M6-D18): a Script Report made on the site (`is_standard` No) uses `safe_exec`
+# (`core/doctype/report/report.py:execute_script`), so with `server_script_enabled` off the answer is 403
+# `ServerScriptNotEnabled` on both sides, before the script contents are looked at; `get_script` still works. The report
+# is created without `report_script`: saving a filled Python code field is still D-4 in Karat (S-DOC-14, ADR 0010).
+name: write/report/script_report_disabled
+as: Administrator
+milestone: M6
+isolation: reset
+oracle: oe
+headers:
+  Accept: application/json
+vars:
+  r: "e2e-${uniq}-sr"
+steps:
+  - name: create Script Report
+    request:
+      method: POST
+      path: /api/resource/Report
+      json:
+        report_name: "${r}"
+        ref_doctype: KT Simple
+        report_type: Script Report
+        is_standard: "No"
+        columns: [{ fieldname: a, label: A, fieldtype: Data }]
+        roles: [{ role: KT User }]
+    expect_same: [status, body]
+  - name: run rejected
+    request: { method: GET, path: /api/method/frappe.desk.query_report.run, query: { report_name: "${r}" } }
+    expect_same: [status, error_shape, body]
+    db_check:
+      - { table: tabError Log, where: "method = 'Report execution failed for: ${r}'", columns: [owner, method, reference_doctype, reference_name, seen], settle: 3000 }
+  - name: run user_limited rejected the same way
+    request:
+      method: GET
+      path: /api/method/frappe.desk.query_report.run
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "" }
+      query: { report_name: "${r}" }
+    expect_same: [status, error_shape, body]
+  - name: get_script still works
+    request:
+      method: GET
+      path: /api/method/frappe.desk.query_report.get_script
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "" }
+      query: { report_name: "${r}" }
+    expect_same: [status, body]

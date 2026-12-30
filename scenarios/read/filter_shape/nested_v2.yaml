@@ -1,15 +1,16 @@
-# Filter bersarang dan bentuk filter di luar validate_filters reportview, lewat GET /api/v2/document/<dt> (mode qb,
-# tanpa validate_args; api/v2.py:document_list -> database/query.py:Engine.apply_filters, _parse_nested_filters,
-# _condition_to_criterion): and/or kiri ke kanan tanpa presedensi, grup tunggal, bersarang dua tingkat, kondisi 2
-# dan 4 elemen, or_filters bersarang (AND), list nama (name IN), filter tunggal, skalar; error bersarang dengan dua
-# pesan (asli lalu "Error parsing nested filters: <repr Python>") dan kelas exception asli.
+# Nested filters and filter shapes outside validate_filters of reportview, through GET /api/v2/document/<dt> (qb mode,
+# without validate_args; api/v2.py:document_list -> database/query.py:Engine.apply_filters, _parse_nested_filters,
+# _condition_to_criterion): and/or from left to right without precedence, single group, two levels of nesting,
+# conditions of 2 and 4 elements, nested or_filters (AND), a list of names (name IN), single filter, scalar; nested
+# errors with two messages (the original, then "Error parsing nested filters: <repr Python>") and the original exception
+# class.
 name: read/filter_shape/nested_v2
 as: Administrator
 milestone: M2
 headers:
   Accept: application/json
 steps:
-  - name: or sederhana
+  - name: simple or
     request:
       method: GET
       path: /api/v2/document/KT%20Simple
@@ -19,7 +20,7 @@ steps:
         order_by: name asc
     expect_same: [status, body, raw]
 
-  - name: kiri ke kanan tanpa presedensi
+  - name: left to right without precedence
     request:
       method: GET
       path: /api/v2/document/KT%20Simple
@@ -29,7 +30,7 @@ steps:
         order_by: name asc
     expect_same: [status, body, raw]
 
-  - name: grup tunggal dan kondisi dua dan empat elemen
+  - name: single group and conditions with two and four elements
     request:
       method: GET
       path: /api/v2/document/KT%20Simple
@@ -39,7 +40,7 @@ steps:
         order_by: name asc
     expect_same: [status, body, raw]
 
-  - name: dict lalu grup bersarang bukan struktur bersarang (TypeError)
+  - name: dict then nested group is not a nested structure (TypeError)
     request:
       method: GET
       path: /api/v2/document/KT%20Simple
@@ -49,7 +50,7 @@ steps:
         order_by: name asc
     expect_same: [status, body, raw]
 
-  - name: list nama
+  - name: list of names
     request:
       method: GET
       path: /api/v2/document/KT%20Simple
@@ -59,7 +60,7 @@ steps:
         order_by: name asc
     expect_same: [status, body, raw]
 
-  - name: filter tunggal tiga elemen
+  - name: single three-element filter
     request:
       method: GET
       path: /api/v2/document/KT%20Simple
@@ -69,7 +70,7 @@ steps:
         order_by: name asc
     expect_same: [status, body, raw]
 
-  - name: filter skalar teks
+  - name: scalar text filter
     request:
       method: GET
       path: /api/v2/document/KT%20Simple
@@ -78,7 +79,7 @@ steps:
         filters: '"kt-m2-001"'
     expect_same: [status, body, raw]
 
-  - name: child otomatis tanpa DocType
+  - name: automatic child without DocType
     request:
       method: GET
       path: /api/v2/document/KT%20Parent
@@ -88,42 +89,42 @@ steps:
         order_by: name asc
     expect_same: [status, body, raw]
 
-  - name: error awal bukan list
+  - name: error first element is not a list
     request:
       method: GET
       path: /api/v2/document/KT%20Simple
       query: { filters: '["or",["qty","=",1]]' }
     expect_same: [status, body, raw]
 
-  - name: error operator logika
+  - name: error logical operator
     request:
       method: GET
       path: /api/v2/document/KT%20Simple
       query: { filters: '[["title","=","it''s"],"xor",["qty","=",1.0],"or",[null,true]]' }
     expect_same: [status, body, raw]
 
-  - name: error kondisi hilang dan bukan list
+  - name: error condition missing and not a list
     request:
       method: GET
       path: /api/v2/document/KT%20Simple
       query: { filters: '[["qty","=",1],"or",{"qty":2}]' }
     expect_same: [status, body, raw]
 
-  - name: error format kondisi sederhana
+  - name: error simple condition format
     request:
       method: GET
       path: /api/v2/document/KT%20Simple
       query: { filters: '[["qty","=",1,2,3,4],"or",["qty","=",2]]' }
     expect_same: [status, body, raw]
 
-  - name: error Python dibungkus dengan kelas asli
+  - name: Python error wrapped with the original class
     request:
       method: GET
       path: /api/v2/document/KT%20Simple
       query: { filters: '[["qty","in",5],"or",["qty","=",2]]' }
     expect_same: [status, body, raw]
 
-  - name: error field dibungkus
+  - name: field error wrapped
     request:
       method: GET
       path: /api/v2/document/KT%20Simple

@@ -1,36 +1,40 @@
-//! Jembatan antar crate yang dipasang lewat [`crate::Registry`] (M2-D7, pola [`crate::SessionLayer`]).
+//! Bridges between crates installed through [`crate::Registry`] (M2-D7, the pattern of [`crate::SessionLayer`]).
 //!
-//! Graf crate M2: `core <- db <- http <- sdk <- meta <- perm <- doc <- desk`; `auth -> perm` boleh, `doc -> auth`
-//! tetap. Crate di bawah yang butuh layanan crate di atasnya memanggilnya lewat trait di sini:
+//! The M2 crate graph: `core <- db <- http <- sdk <- meta <- perm <- doc <- desk`; `auth -> perm` is allowed,
+//! `doc -> auth` stays. A lower crate that needs a service of a higher crate calls it through the traits here:
 //!
-//! | Trait | Implementasi (tahap) | Pemakai |
+//! | Trait | Implementation (stage) | Users |
 //! | --- | --- | --- |
-//! | [`PermBridge`] | `karat-perm` (S8), didaftarkan `karat-cli` (S9) | `karat-http` `handle_exception` (`handle_does_not_exist_error`, S11), `karat-meta` kanban dan `masked_fields` form meta (S9) |
-//! | [`AuthEvents`] | `karat-doc/src/activity_log.rs` (S12), didaftarkan `karat-cli` | `karat-auth` (Activity Log login/logout/gagal) |
-//! | [`MethodCaller`] | `karat-http` (S11, di atas registry; pipeline menaruh `Arc<dyn MethodCaller>` di `ctx.ext`) | `karat-desk` REST (`frappe.call` ke `frappe.client.get_list`) |
-//! | [`RealtimeSink`] | penerbit Redis `karat-realtime` (S12), didaftarkan `karat_realtime::register` lewat [`Registry::realtime_sink`]; tanpa pendaftaran (uji) [`crate::after_commit::DiscardSink`] membuang | `karat-doc` `notify_update`, `delete_bulk`, Comment lampiran; runner after-commit |
-//! | `AfterCommitFlush` (`karat-core`) | [`crate::after_commit::CommitFlush`] (badan S12, M4-D10) | `Ctx::flush_after_commit` (S9 `delete_bulk`) |
+//! | [`PermBridge`] | `karat-perm` (S8), registered by `karat-cli` (S9) | `karat-http` `handle_exception` (`handle_does_not_exist_error`, S11), `karat-meta` kanban and `masked_fields` of the form meta (S9) |
+//! | [`AuthEvents`] | `karat-doc/src/activity_log.rs` (S12), registered by `karat-cli` | `karat-auth` (Activity Log login/logout/failed) |
+//! | [`MethodCaller`] | `karat-http` (S11, on top of the registry; the pipeline puts `Arc<dyn MethodCaller>` in `ctx.ext`) | `karat-desk` REST (`frappe.call` to `frappe.client.get_list`) |
+//! | [`RealtimeSink`] | the `karat-realtime` Redis publisher (S12), registered by `karat_realtime::register` through [`Registry::realtime_sink`]; without a registration (tests) [`crate::after_commit::DiscardSink`] drops | `karat-doc` `notify_update`, `delete_bulk`, attachment Comments; the after-commit runner |
+//! | [`MigrationGate`] | `karat-cli/src/serve_versions.rs` (M6 S16), registered by `karat_cli::registry` | `pipeline::setup_maintenance`, the `karat-realtime` identity lookup, scheduled jobs and the scheduler status; the scheduler and worker through [`site_gate`] |
+//! | `AfterCommitFlush` (`karat-core`) | [`crate::after_commit::CommitFlush`] (body S12, M4-D10) | `Ctx::flush_after_commit` (S9 `delete_bulk`) |
 //!
-//! Pipeline memanggil [`install`] di setiap request (setelah `ServerPaths`), sehingga handler yang hanya menerima
-//! `Ctx` membaca jembatan dari `ctx.ext` lewat [`perm_bridge`], [`auth_events`], [`method_caller`],
-//! [`realtime_sink`]. Uji di luar pipeline memasukkan sendiri: `ctx.ext.insert(Arc::new(X) as Arc<dyn PermBridge>)`.
+//! The pipeline calls [`install`] in every request (after `ServerPaths`), so that handlers that only receive a `Ctx`
+//! read the bridges from `ctx.ext` through [`perm_bridge`], [`auth_events`], [`method_caller`], [`realtime_sink`].
+//! Tests outside the pipeline insert them themselves: `ctx.ext.insert(Arc::new(X) as Arc<dyn PermBridge>)`.
 //!
-//! Endpoint REST (`/api/resource`, `/api/v2/...`) didaftarkan crate fitur lewat
-//! [`crate::Registry::api_endpoint`] dengan kunci [`Endpoint`] (tabel rule werkzeug ada di router S11).
+//! REST endpoints (`/api/resource`, `/api/v2/...`) are registered by feature crates through
+//! [`crate::Registry::api_endpoint`] with the key [`Endpoint`] (the werkzeug rule table is in the S11 router).
 
 use crate::registry::{MethodResult, Registry};
 use karat_core::after_commit::{AfterCommitFlush, Realtime};
+use karat_core::patch_state::MigrationState;
 use karat_core::realtime::{PublishMode, RealtimeMsg};
-use karat_core::{BoxFuture, Ctx, ExcType, FrappeError, FrappeResult, Site};
+use karat_core::{
+    BoxFuture, Ctx, ExcType, FrappeError, FrappeResult, RequestHead, SingleDoc, Site,
+};
 use serde_json::{Map, Value as Json};
 use std::sync::Arc;
 
-/// Layanan permission untuk crate di bawah `karat-perm`.
+/// Permission services for crates below `karat-perm`.
 pub trait PermBridge: Send + Sync + 'static {
-    /// `permissions.py:check_doctype_permission(doctype, ptype)`: simpan `message_log`, kosongkan,
-    /// `frappe.has_permission(doctype, ptype, throw=True, ignore_share_permissions=True)`. Lolos: `Ok(())` dan
-    /// `message_log` dipulihkan. Gagal: `ctx.flags.disable_traceback = true`, `message_log` berisi log izin baru,
-    /// `ctx.flags.error_message` diisi, lalu `Err(PermissionError)` tanpa pesan (docs/m2/perm.md 2.11).
+    /// `permissions.py:check_doctype_permission(doctype, ptype)`: save `message_log`, empty it,
+    /// `frappe.has_permission(doctype, ptype, throw=True, ignore_share_permissions=True)`. Passes: `Ok(())` and
+    /// `message_log` is restored. Fails: `ctx.flags.disable_traceback = true`, `message_log` holds the new permission
+    /// log, `ctx.flags.error_message` is set, then `Err(PermissionError)` without a message (docs/m2/perm.md 2.11).
     fn check_doctype_permission<'a>(
         &'a self,
         ctx: &'a mut Ctx,
@@ -38,9 +42,9 @@ pub trait PermBridge: Send + Sync + 'static {
         ptype: &'a str,
     ) -> BoxFuture<'a, FrappeResult<()>>;
 
-    /// `frappe.get_list(doctype, fields=fields, filters=filters)` ber-permission sebagai `ctx.user`, urutan
-    /// default meta. `Ok(None)`: `frappe.PermissionError` tertangkap (`desk/form/meta.py:load_kanban_column_fields`
-    /// lalu tidak mengisi asetnya); efek `message_log` dari `frappe.throw` dibiarkan seperti upstream.
+    /// `frappe.get_list(doctype, fields=fields, filters=filters)` with permissions as `ctx.user`, in the default order
+    /// of the meta. `Ok(None)`: a `frappe.PermissionError` was caught (`desk/form/meta.py:load_kanban_column_fields`
+    /// then does not fill its asset); the `message_log` effect of `frappe.throw` is left as upstream.
     fn list_values<'a>(
         &'a self,
         ctx: &'a mut Ctx,
@@ -49,9 +53,9 @@ pub trait PermBridge: Send + Sync + 'static {
         filters: &'a Json,
     ) -> BoxFuture<'a, FrappeResult<Option<Vec<karat_db::Row>>>>;
 
-    /// `Meta.get_masked_fields(parenttype)` untuk **session user** (`ctx.user`) sebagai daftar fieldname, urutan
-    /// meta: field ber-`mask` yang permlevel-nya di luar `get_permlevel_access("mask", parenttype)`; Administrator
-    /// kosong (`desk/form/meta.py:FormMeta.as_dict`, dipakai `get_meta_bundle` di `karat-meta`, tahap S9).
+    /// `Meta.get_masked_fields(parenttype)` for the **session user** (`ctx.user`) as a list of fieldnames, in meta
+    /// order: fields with `mask` whose permlevel is outside `get_permlevel_access("mask", parenttype)`; empty for
+    /// Administrator (`desk/form/meta.py:FormMeta.as_dict`, used by `get_meta_bundle` in `karat-meta`, stage S9).
     fn masked_fields<'a>(
         &'a self,
         ctx: &'a mut Ctx,
@@ -60,32 +64,32 @@ pub trait PermBridge: Send + Sync + 'static {
     ) -> BoxFuture<'a, FrappeResult<Vec<String>>>;
 }
 
-/// Satu entri `core/doctype/activity_log/activity_log.py:add_authentication_log(subject, user, operation,
+/// One entry of `core/doctype/activity_log/activity_log.py:add_authentication_log(subject, user, operation,
 /// status)`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AuthLog<'a> {
     pub subject: &'a str,
     pub user: &'a str,
-    /// `"Login"` atau `"Logout"`.
+    /// `"Login"` or `"Logout"`.
     pub operation: &'a str,
-    /// `"Success"` atau `"Failed"`.
+    /// `"Success"` or `"Failed"`.
     pub status: &'a str,
 }
 
-/// Peristiwa autentikasi yang menulis dokumen (butuh `karat-doc`, yang bergantung pada `karat-auth`).
+/// Authentication events that write documents (needs `karat-doc`, which depends on `karat-auth`).
 pub trait AuthEvents: Send + Sync + 'static {
-    /// Insert dokumen Activity Log di transaksi request (`owner` = `ctx.user` saat itu). Aturan commit milik
-    /// pemanggil (docs/m2/auth.md 2.4).
+    /// Insert an Activity Log document in the request transaction (`owner` = `ctx.user` at that moment). The commit
+    /// rules belong to the caller (docs/m2/auth.md 2.4).
     fn add_authentication_log<'a>(
         &'a self,
         ctx: &'a mut Ctx,
         log: AuthLog<'a>,
     ) -> BoxFuture<'a, FrappeResult<()>>;
 
-    /// Prapemeriksaan D-4 [`AuthEvents::add_authentication_log`] tanpa efek samping (K-M5-75, aturan K-M5-70; review
-    /// G4 G4B-2 b): pagar simpan Activity Log yang sama, untuk pemanggil yang meng-insert Activity Log sesudah commit
-    /// tengah (`login_feed` di `on_session_creation` sesudah commit `Session.start`). Bawaan tidak memeriksa apa pun
-    /// (jembatan uji tanpa `karat-doc`).
+    /// The D-4 pre-check of [`AuthEvents::add_authentication_log`] without side effects (K-M5-75, rule K-M5-70; review
+    /// G4 G4B-2 b): the same Activity Log save guard, for callers that insert an Activity Log after a mid-way
+    /// commit (`login_feed` in `on_session_creation` after the commit of `Session.start`). The default checks nothing
+    /// (test bridges without `karat-doc`).
     fn precheck_authentication_log<'a>(
         &'a self,
         ctx: &'a mut Ctx,
@@ -95,8 +99,9 @@ pub trait AuthEvents: Send + Sync + 'static {
     }
 }
 
-/// `frappe.call(fn, *args, **kwargs)` atas method terdaftar: `get_newargs`, validasi tipe pydantic, `got multiple
-/// values for argument`, argumen wajib; **tanpa** cek whitelist, Guest, dan metode HTTP (docs/m2/api.md 7.2).
+/// `frappe.call(fn, *args, **kwargs)` on a registered method: `get_newargs`, pydantic type validation,
+/// `got multiple values for argument`, required arguments; **without** the whitelist, Guest, and HTTP method checks
+/// (docs/m2/api.md 7.2).
 pub trait MethodCaller: Send + Sync + 'static {
     fn call<'a>(
         &'a self,
@@ -107,16 +112,17 @@ pub trait MethodCaller: Send + Sync + 'static {
     ) -> BoxFuture<'a, MethodResult>;
 }
 
-/// Penerbit realtime (M4-D1, M4-D10; FR-RT-3, FR-RT-4): padanan `frappe.publish_realtime`
-/// (`realtime/__init__.py:publish_realtime` 30-90) dan `emit_via_redis` (106-122). Crate di bawah `karat-realtime`
-/// (`karat-doc`, `karat-desk`) menerbitkan lewat [`publish_realtime`] tanpa bergantung pada server socket.
+/// Realtime publisher (M4-D1, M4-D10; FR-RT-3, FR-RT-4): counterpart of `frappe.publish_realtime`
+/// (`realtime/__init__.py:publish_realtime` 30-90) and `emit_via_redis` (106-122). Crates below `karat-realtime`
+/// (`karat-doc`, `karat-desk`) publish through [`publish_realtime`] without depending on the socket server.
 ///
-/// Implementasi nyata milik S12 (`karat-realtime`, didaftarkan `karat-cli` lewat [`Registry::realtime_sink`]): resolusi
-/// room saat dipanggil dengan session user `ctx.user`, `PublishMode::Now` terbit langsung ke kanal `<db>|events`
-/// (`redis_queue`), `PublishMode::AfterCommit` diantre di `ctx.db` sebagai `AfterCommit::Realtime` (dedup
-/// `_realtime_log` per transaksi) lalu diterbitkan [`RealtimeSink::emit`] oleh runner after-commit dan flush per
-/// commit. Tanpa pendaftaran (uji, router tanpa `karat-cli`), [`crate::after_commit::DiscardSink`] membuang
-/// semuanya. Galat koneksi Redis ditelan seperti `emit_via_redis` (event hilang, request tetap sukses).
+/// The real implementation belongs to S12 (`karat-realtime`, registered by `karat-cli` through
+/// [`Registry::realtime_sink`]): the room is resolved at the call with the session user `ctx.user`, `PublishMode::Now`
+/// publishes directly to the channel `<db>|events` (`redis_queue`), `PublishMode::AfterCommit` is queued in `ctx.db` as
+/// `AfterCommit::Realtime` (`_realtime_log` dedup per transaction) and then published with [`RealtimeSink::emit`] by
+/// the after-commit runner and the flush per commit. Without a registration (tests, a router without `karat-cli`),
+/// [`crate::after_commit::DiscardSink`] drops everything. Redis connection errors are swallowed as in `emit_via_redis`
+/// (the event is lost, the request still succeeds).
 pub trait RealtimeSink: Send + Sync + 'static {
     /// `frappe.publish_realtime(**msg, after_commit=mode == PublishMode::AfterCommit)`.
     fn publish<'a>(
@@ -126,17 +132,45 @@ pub trait RealtimeSink: Send + Sync + 'static {
         mode: PublishMode,
     ) -> BoxFuture<'a, ()>;
 
-    /// Terbitkan item `AfterCommit::Realtime` yang sudah siap (`flush_realtime_log` -> `emit_via_redis`) untuk site
-    /// `site` (namespace = nama site, kanal = `<db_name>|events`).
+    /// Publish an `AfterCommit::Realtime` item that is ready (`flush_realtime_log` -> `emit_via_redis`) for the site
+    /// `site` (namespace = site name, channel = `<db_name>|events`).
     fn emit<'a>(&'a self, site: &'a Site, item: Realtime) -> BoxFuture<'a, ()>;
 }
 
-/// Endpoint rule werkzeug `api/v1.py:url_rules` dan `api/v2.py:url_rules` (prefix `/api` dan `/api/v1` sama).
-/// Router (S11) memetakan path + metode ke varian ini; handler REST didaftarkan dengan
+/// Whether this binary may serve a site (docs/m6/interfaces.md section 8).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum GateState {
+    Open,
+    /// The site is not migrated yet: read-only like `maintenance_mode` (FR-CLI-12, S18).
+    Held,
+    /// `app` is installed but not in this binary: its permission hooks cannot run, so the site is not served
+    /// (DEV-72).
+    Refused {
+        app: String,
+    },
+    /// `installed_apps` is broken, empty, or does not contain `frappe`: the permission hooks that apply are unknown, so
+    /// the site is not served either (DEV-72).
+    InvalidApps {
+        reason: String,
+    },
+}
+
+/// The site gate per request (R0A-15). CLI commands bypass it on purpose: that is where the state is repaired.
+pub trait MigrationGate: Send + Sync + 'static {
+    /// Called before the first query of the request transaction, so it must not open it. Its error becomes the request
+    /// error: a site whose state cannot be read is never treated as [`GateState::Open`].
+    fn check<'a>(&'a self, ctx: &'a mut Ctx) -> BoxFuture<'a, FrappeResult<GateState>>;
+
+    /// Details for the log and `karat doctor`.
+    fn state<'a>(&'a self, ctx: &'a mut Ctx) -> BoxFuture<'a, Arc<MigrationState>>;
+}
+
+/// Endpoints of the werkzeug rules `api/v1.py:url_rules` and `api/v2.py:url_rules` (the prefixes `/api` and `/api/v1`
+/// are the same). The router (S11) maps path + method to these variants; REST handlers are registered with
 /// [`crate::Registry::api_endpoint`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Endpoint {
-    /// `/method/<path:method>` (`handle_rpc_call`, jalur M1).
+    /// `/method/<path:method>` (`handle_rpc_call`, the M1 path).
     V1Rpc,
     /// `GET|QUERY /resource/<doctype>` (`document_list`).
     V1List,
@@ -176,7 +210,7 @@ pub enum Endpoint {
     V2Rpc,
     /// `GET|POST|QUERY /method/run_doc_method`.
     V2RunDocMethod,
-    /// `/method/<doctype>/<method>` (`handle_rpc_call` dengan doctype).
+    /// `/method/<doctype>/<method>` (`handle_rpc_call` with a doctype).
     V2DoctypeRpc,
     /// `GET|QUERY /document/<doctype>` (`document_list`).
     V2List,
@@ -198,7 +232,7 @@ pub enum Endpoint {
     V2Count,
 }
 
-/// Argumen path rule werkzeug (`doctype`, `name`, `method`), diteruskan ke endpoint sebagai kwargs.
+/// Path arguments of a werkzeug rule (`doctype`, `name`, `method`), passed to the endpoint as kwargs.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ApiArgs(pub Vec<(&'static str, String)>);
 
@@ -211,12 +245,12 @@ impl ApiArgs {
     }
 }
 
-/// Handler endpoint REST. `Ok(Some(v))` menjadi `frappe.response["data"] = v` (`api/__init__.py:handle`),
-/// `Ok(None)` tanpa `data`. Key respons lain (mis. v2 `has_next_page` sebelum `data`) lewat `ctx.set_response`.
+/// REST endpoint handler. `Ok(Some(v))` becomes `frappe.response["data"] = v` (`api/__init__.py:handle`),
+/// `Ok(None)` has no `data`. Other response keys (e.g. v2 `has_next_page` before `data`) go through `ctx.set_response`.
 pub type ApiHandler = for<'a> fn(&'a mut Ctx, ApiArgs) -> BoxFuture<'a, MethodResult>;
 
-/// Taruh jembatan terdaftar di `ctx.ext` (dipanggil pipeline di setiap request dan untuk `Ctx` job after-commit),
-/// termasuk penjalan flush per commit `Ctx::flush_after_commit` (M4-D10).
+/// Put the registered bridges in `ctx.ext` (called by the pipeline in every request and for the `Ctx` of after-commit
+/// jobs), including the runner of the flush per commit, `Ctx::flush_after_commit` (M4-D10).
 pub fn install(reg: &Registry, ctx: &mut Ctx) {
     if let Some(b) = reg.get_perm_bridge() {
         ctx.ext.insert(b.clone());
@@ -227,32 +261,59 @@ pub fn install(reg: &Registry, ctx: &mut Ctx) {
     if let Some(r) = reg.get_realtime_sink() {
         ctx.ext.insert(r.clone());
     }
-    // M5-D9 g (S5): antrean `frappe.enqueue` (`Ctx::enqueue`); job ber-`Ctx` turunan mewarisinya lewat
+    // M5-D9 g (S5): the `frappe.enqueue` queue (`Ctx::enqueue`); jobs with a derived `Ctx` inherit it through
     // `after_commit_jobs::inherit_bridges`.
     if let Some(q) = reg.get_job_queue() {
         ctx.ext.insert(q.clone());
+    }
+    if let Some(g) = reg.get_migration_gate() {
+        ctx.ext.insert(g.clone());
     }
     ctx.ext
         .insert::<Arc<dyn AfterCommitFlush>>(crate::after_commit::commit_flush());
 }
 
-/// [`PermBridge`] request ini. None bila tidak terdaftar (uji, atau sebelum S9 memasang `karat-perm`).
+/// The [`PermBridge`] of this request. None if not registered (tests, or before S9 installs `karat-perm`).
 pub fn perm_bridge(ctx: &Ctx) -> Option<Arc<dyn PermBridge>> {
     ctx.ext.get::<Arc<dyn PermBridge>>().cloned()
 }
 
-/// [`AuthEvents`] request ini.
+/// The [`AuthEvents`] of this request.
 pub fn auth_events(ctx: &Ctx) -> Option<Arc<dyn AuthEvents>> {
     ctx.ext.get::<Arc<dyn AuthEvents>>().cloned()
 }
 
-/// [`MethodCaller`] request ini (dipasang pipeline, S11).
+/// The [`MethodCaller`] of this request (installed by the pipeline, S11).
 pub fn method_caller(ctx: &Ctx) -> Option<Arc<dyn MethodCaller>> {
     ctx.ext.get::<Arc<dyn MethodCaller>>().cloned()
 }
 
-/// [`RealtimeSink`] request ini: yang didaftarkan `karat-cli`, atau [`crate::after_commit::DiscardSink`] (membuang)
-/// bila tidak ada, sehingga penerbit tidak perlu memeriksa komposisi.
+/// The gate state of the site of `ctx`; without a registered [`MigrationGate`] (tests) always [`GateState::Open`].
+pub async fn gate_state(ctx: &mut Ctx) -> FrappeResult<GateState> {
+    match ctx.ext.get::<Arc<dyn MigrationGate>>().cloned() {
+        Some(gate) => gate.check(ctx).await,
+        None => Ok(GateState::Open),
+    }
+}
+
+/// [`gate_state`] for background processes that have no `Ctx` yet (scheduler, worker). Its System Settings are empty:
+/// the gate does not read them.
+pub async fn site_gate(state: &crate::AppState, site: &Arc<Site>) -> FrappeResult<GateState> {
+    let Some(gate) = state.registry.get_migration_gate() else {
+        return Ok(GateState::Open);
+    };
+    let mut ctx = Ctx::new(
+        site.clone(),
+        RequestHead::none(),
+        state.clock.clone(),
+        Arc::new(SingleDoc::new("System Settings")),
+    );
+    ctx.ext.insert(state.paths.clone());
+    gate.check(&mut ctx).await
+}
+
+/// The [`RealtimeSink`] of this request: the one registered by `karat-cli`, or [`crate::after_commit::DiscardSink`]
+/// (drops) if there is none, so that publishers do not have to check the composition.
 pub fn realtime_sink(ctx: &Ctx) -> Arc<dyn RealtimeSink> {
     ctx.ext
         .get::<Arc<dyn RealtimeSink>>()
@@ -260,23 +321,24 @@ pub fn realtime_sink(ctx: &Ctx) -> Arc<dyn RealtimeSink> {
         .unwrap_or_else(crate::after_commit::discard_sink)
 }
 
-/// `frappe.publish_realtime(...)` lewat [`realtime_sink`] (M4-D1): dipakai `karat-doc`/`karat-desk` (S9, S10, S12).
+/// `frappe.publish_realtime(...)` through [`realtime_sink`] (M4-D1): used by `karat-doc`/`karat-desk` (S9, S10, S12).
 pub async fn publish_realtime(ctx: &mut Ctx, msg: RealtimeMsg, mode: PublishMode) {
     let sink = realtime_sink(ctx);
     sink.publish(ctx, msg, mode).await;
 }
 
-/// Jembatan wajib yang tidak dipasang komposisi (`karat-cli` selalu mendaftarkan [`PermBridge`] dan [`AuthEvents`],
-/// pipeline selalu memasang [`MethodCaller`]): error internal 500 tanpa `_server_messages`, bukan D-4. Tidak ada fitur
-/// upstream yang belum di-port di jalur ini, jadi tidak ada baris stub; hanya terjangkau oleh uji atau router yang
-/// dirakit tanpa jembatan (penutupan M2, S15).
+/// A required bridge that the composition did not install (`karat-cli` always registers [`PermBridge`] and
+/// [`AuthEvents`], the pipeline always installs [`MethodCaller`]): an internal 500 error without `_server_messages`,
+/// not D-4. No upstream feature is unported on this path, so there is no stub entry; only reachable by tests or a
+/// router assembled without bridges (closing of M2, S15).
 pub fn missing(what: impl std::fmt::Display) -> FrappeError {
     FrappeError::internal(format!(
-        "Karat: {what} belum terpasang (komposisi karat-cli)"
+        "Karat: {what} is not installed (karat-cli composition)"
     ))
 }
 
-/// `frappe.call(method, *args, **kwargs)` lewat [`MethodCaller`] di `ctx.ext`. Tanpa caller terpasang: [`missing`].
+/// `frappe.call(method, *args, **kwargs)` through the [`MethodCaller`] in `ctx.ext`. Without an installed caller:
+/// [`missing`].
 pub async fn call_method(
     ctx: &mut Ctx,
     method: &str,
@@ -285,14 +347,14 @@ pub async fn call_method(
 ) -> MethodResult {
     let Some(caller) = method_caller(ctx) else {
         return Err(missing(format_args!(
-            "MethodCaller untuk frappe.call {method}"
+            "MethodCaller for frappe.call {method}"
         )));
     };
     caller.call(ctx, method, args, kwargs).await
 }
 
-/// `frappe.get_list` ber-permission lewat [`PermBridge::list_values`]; tanpa jembatan terpasang: [`missing`] dengan
-/// nama DocType.
+/// `frappe.get_list` with permissions through [`PermBridge::list_values`]; without an installed bridge: [`missing`]
+/// with the DocType name.
 pub async fn list_values(
     ctx: &mut Ctx,
     doctype: &str,
@@ -301,14 +363,14 @@ pub async fn list_values(
 ) -> FrappeResult<Option<Vec<karat_db::Row>>> {
     let Some(bridge) = perm_bridge(ctx) else {
         return Err(missing(format_args!(
-            "PermBridge untuk frappe.get_list {doctype}"
+            "PermBridge for frappe.get_list {doctype}"
         )));
     };
     bridge.list_values(ctx, doctype, fields, filters).await
 }
 
-/// `Meta.get_masked_fields(parenttype)` session user lewat [`PermBridge::masked_fields`]. Tanpa jembatan: `[]` bila
-/// user Administrator atau meta tidak punya field ber-`mask` (hasil upstream untuk user mana pun), selain itu
+/// `Meta.get_masked_fields(parenttype)` of the session user through [`PermBridge::masked_fields`]. Without a bridge:
+/// `[]` if the user is Administrator or the meta has no field with `mask` (the upstream result for any user), otherwise
 /// [`missing`].
 pub async fn masked_fields(
     ctx: &mut Ctx,
@@ -322,15 +384,15 @@ pub async fn masked_fields(
         return Ok(Vec::new());
     }
     Err(missing(format_args!(
-        "PermBridge untuk masked_fields {}",
+        "PermBridge for masked_fields {}",
         meta.name
     )))
 }
 
-/// `permissions.py:handle_does_not_exist_error`: bila `err` adalah `DoesNotExistError` ber-`doctype` dan
-/// [`PermBridge`] terpasang, `check_doctype_permission(doctype)`; `PermissionError` darinya menggantikan error asal.
-/// Error lain dari pemeriksaan itu juga menggantikannya (upstream: exception lolos dari `handle_exception`, 500).
-/// Dipanggil `handle_exception` (S11) sebelum body error dibangun.
+/// `permissions.py:handle_does_not_exist_error`: if `err` is a `DoesNotExistError` with a `doctype` and [`PermBridge`]
+/// is installed, `check_doctype_permission(doctype)`; a `PermissionError` from it replaces the original error. Other
+/// errors from that check replace it too (upstream: the exception escapes from `handle_exception`, 500). Called by
+/// `handle_exception` (S11) before the error body is built.
 pub async fn handle_does_not_exist_error(ctx: &mut Ctx, err: FrappeError) -> FrappeError {
     if !err.exc.is_a(ExcType::DoesNotExistError) {
         return err;
@@ -354,7 +416,7 @@ pub(crate) mod tests {
     use karat_core::RequestHead;
 
     fn ctx() -> Ctx {
-        // Pool lazy tidak pernah tersambung dalam uji ini.
+        // The lazy pool never connects in this test.
         let opts = sqlx::mysql::MySqlConnectOptions::new()
             .host("127.0.0.1")
             .port(1);
@@ -372,7 +434,7 @@ pub(crate) mod tests {
         )
     }
 
-    /// Menolak semua DocType kecuali `KT Simple`, seperti `check_doctype_permission` untuk user terbatas.
+    /// Rejects all DocTypes except `KT Simple`, like `check_doctype_permission` for a restricted user.
     struct OnlyKtSimple;
 
     impl PermBridge for OnlyKtSimple {
@@ -428,7 +490,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn slot_registry_dan_duplikat() {
+    fn registry_slots_and_duplicates() {
         let mut reg = Registry::new();
         reg.perm_bridge(Arc::new(OnlyKtSimple))
             .perm_bridge(Arc::new(OnlyKtSimple))
@@ -454,7 +516,7 @@ pub(crate) mod tests {
         );
     }
 
-    /// Menghitung panggilan dan mencatat event terakhir.
+    /// Counts the calls and records the last event.
     #[derive(Default)]
     pub(crate) struct CountSink {
         pub(crate) seen: std::sync::Mutex<Vec<(String, PublishMode)>>,
@@ -485,10 +547,10 @@ pub(crate) mod tests {
         }
     }
 
-    /// Tanpa sink terdaftar `publish_realtime` dibuang (`DiscardSink`); dengan sink terdaftar, `install` memasangnya
-    /// dan `flush_after_commit` (`CommitFlush`) menerbitkan item AfterCommit yang siap.
+    /// Without a registered sink `publish_realtime` is dropped (`DiscardSink`); with a registered sink, `install`
+    /// installs it and `flush_after_commit` (`CommitFlush`) publishes the AfterCommit items that are ready.
     #[tokio::test]
-    async fn realtime_sink_bawaan_dan_terdaftar() {
+    async fn default_and_registered_realtime_sink() {
         let mut c = ctx();
         publish_realtime(
             &mut c,
@@ -516,10 +578,10 @@ pub(crate) mod tests {
         );
     }
 
-    /// `masked_fields` lewat jembatan; tanpa jembatan hanya jawaban yang sama untuk user mana pun (Administrator, meta
-    /// tanpa field ber-`mask`) yang dijawab, selain itu error internal komposisi.
+    /// `masked_fields` through the bridge; without a bridge only answers that are the same for any user (Administrator,
+    /// meta without a field with `mask`) are given, otherwise an internal composition error.
     #[tokio::test]
-    async fn masked_fields_lewat_jembatan() {
+    async fn masked_fields_through_bridge() {
         let mut meta = karat_core::DocMeta::new("KT Types");
         let mut c = ctx();
         c.set_user("user_limited@example.com", Some("System User".into()));
@@ -540,7 +602,7 @@ pub(crate) mod tests {
         assert_eq!(err.exc, ExcType::Exception);
         assert_eq!(
             err.message,
-            "Karat: PermBridge untuk masked_fields KT Types belum terpasang (komposisi karat-cli)"
+            "Karat: PermBridge for masked_fields KT Types is not installed (karat-cli composition)"
         );
         let mut admin = ctx();
         admin.set_user("Administrator", Some("System User".into()));
@@ -572,9 +634,9 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
-    async fn install_dan_does_not_exist() {
+    async fn install_and_does_not_exist() {
         let mut c = ctx();
-        // Tanpa jembatan: error asal; pemanggil yang wajib mendapat error internal komposisi (bukan D-4).
+        // Without a bridge: the original error; callers that require it get an internal composition error (not D-4).
         let err = FrappeError::throw(ExcType::DoesNotExistError, "DocType X not found")
             .with_doctype("DocType");
         let out = handle_does_not_exist_error(&mut c, err.clone()).await;
@@ -586,7 +648,7 @@ pub(crate) mod tests {
         assert_eq!(no_caller.http_status_code(), 500);
         assert_eq!(
             no_caller.message,
-            "Karat: MethodCaller untuk frappe.call frappe.client.get_list belum terpasang (komposisi karat-cli)"
+            "Karat: MethodCaller for frappe.call frappe.client.get_list is not installed (karat-cli composition)"
         );
         assert_eq!(
             list_values(&mut c, "Kanban Board", &["field_name"], &Json::Null)
@@ -604,17 +666,17 @@ pub(crate) mod tests {
         assert!(auth_events(&c).is_some());
         assert!(method_caller(&c).is_none());
 
-        // DocType tanpa hak: PermissionError menggantikan 404.
+        // A DocType without rights: PermissionError replaces the 404.
         let out = handle_does_not_exist_error(&mut c, err.clone()).await;
         assert_eq!(out.exc, ExcType::PermissionError);
         assert!(c.flags.disable_traceback);
-        // Hak ada: 404 tetap.
+        // Rights exist: the 404 stays.
         let ok = FrappeError::new(ExcType::DoesNotExistError, "").with_doctype("KT Simple");
         assert_eq!(
             handle_does_not_exist_error(&mut c, ok).await.exc,
             ExcType::DoesNotExistError
         );
-        // Tanpa atribut doctype atau bukan DoesNotExistError: tidak disentuh.
+        // Without a doctype attribute or not a DoesNotExistError: untouched.
         let plain = FrappeError::new(ExcType::DoesNotExistError, "");
         assert_eq!(
             handle_does_not_exist_error(&mut c, plain).await.exc,

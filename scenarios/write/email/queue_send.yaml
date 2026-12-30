@@ -1,0 +1,217 @@
+# FR-JOB-4 (M6 S12): one Email Queue from the claim to the retry limit (`email_queue.py`: `send`, `SendMailContext`,
+# `send_now`, `retry_sending`, `toggle_sending`, `on_trash`; `frappe/email/queue.py:unsubscribe`,
+# `utils/verified_command.py`). The queue entry is written directly so that the placeholders per recipient, a recipient
+# that the server rejects (`refuse…`, sink 550), and the unsubscribe link are tested without the composer (M7).
+# `Email Queue.error` holds a Python traceback (DEV-37) and is masked in dbdiff; its last line is checked by a separate
+# step. reset: writes Email Account, Email Queue, Email Unsubscribe, Comment, Notification Log, Activity Log,
+# DefaultValue.
+name: write/email/queue_send
+as: Administrator
+milestone: M6
+isolation: reset
+headers:
+  Accept: application/json
+  Origin: "${origin}"
+  X-Requested-With: XMLHttpRequest
+vars:
+  kirim: frappe.email.doctype.email_queue.email_queue
+steps:
+  - name: outgoing account
+    request:
+      method: POST
+      path: /api/method/frappe.client.insert
+      json:
+        doc:
+          doctype: Email Account
+          email_account_name: KT S12
+          email_id: kt-s12@example.com
+          enable_outgoing: 1
+          default_outgoing: 1
+          password: "Karat#Sink1"
+          smtp_server: "${smtp_host}"
+          smtp_port: "${smtp_port}"
+    expect_same: [status]
+
+  - name: queue with three recipients, the second will be rejected
+    request:
+      method: POST
+      path: /api/method/frappe.client.insert
+      json:
+        doc:
+          doctype: Email Queue
+          sender: kt-s12@example.com
+          email_account: KT S12
+          priority: 1
+          status: Not Sent
+          reference_doctype: KT Timeline
+          reference_name: kt5-timeline-2
+          add_unsubscribe_link: 1
+          unsubscribe_method: /api/method/frappe.email.queue.unsubscribe
+          expose_recipients: footer
+          show_as_cc: satu@example.com
+          message: |
+            From: KT S12 <kt-s12@example.com>
+            To: <!--recipient-->
+            Reply-To: satu@example.com
+            Subject: Antrean langsung
+            Message-Id: <kt-s12-antrean@example.com>
+            Date: Thu, 24 Dec 2026 10:00:00 +0000
+            X-Frappe-Site: ${origin}
+            MIME-Version: 1.0
+            Content-Type: text/plain; charset="utf-8"
+            Content-Transfer-Encoding: quoted-printable
+
+            Isi untuk semua penerima. <!--cc_message-->
+            Berhenti: <!--unsubscribe_url-->
+          recipients:
+            - { recipient: satu@example.com, status: Not Sent }
+            - { recipient: refuse-dua@example.com, status: Not Sent }
+            - { recipient: tiga@example.com, status: Not Sent }
+    expect_same: [status, "body.message.status", "body.message.recipients.$len"]
+    capture:
+      antrean: { path: body.message.name }
+
+  - name: send_now, one recipient is rejected and the others are still sent to
+    request:
+      method: POST
+      path: "/api/method/${kirim}.send_now"
+      json: { name: "${antrean}" }
+    expect_mail: { count: 2 }
+    expect_same: [status, body, mail]
+    capture:
+      berhenti: { path: "mail[0].text", regex: '/api/method/(frappe\.email\.queue\.unsubscribe\?\S+)' }
+    db_check:
+      - { table: tabEmail Queue, where: "name = '${antrean}'", columns: [status, retry] }
+      - { table: tabEmail Queue Recipient, where: "parent = '${antrean}'", columns: [idx, recipient, status] }
+
+  # The last line of the `error` column (class and message) must be exactly this on both sides: a capture that does not
+  # match = failure.
+  - name: the recorded error names the rejected recipient
+    request:
+      method: POST
+      path: /api/method/frappe.client.get_value
+      json: { doctype: Email Queue, filters: "${antrean}", fieldname: error }
+    expect_same: [status]
+    capture:
+      galat: { path: body.message.error, regex: "(smtplib\\.SMTPRecipientsRefused: \\{'refuse-dua@example\\.com': \\(550, b'[^\\n]*'\\)\\})\\s*$" }
+
+  - name: second attempt goes only to recipients not sent to yet
+    request:
+      method: POST
+      path: "/api/method/${kirim}.send_now"
+      json: { name: "${antrean}" }
+    expect_mail: { count: 0 }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabEmail Queue, where: "name = '${antrean}'", columns: [status, retry] }
+
+  - name: unsubscribe link without a session
+    request:
+      method: GET
+      path: "/api/method/${berhenti}"
+      headers: { Cookie: "s12=1", Accept: text/html }
+    expect_same: [status, raw]
+    db_check:
+      - { table: tabEmail Unsubscribe, columns: [email, reference_doctype, reference_name, global_unsubscribe, owner] }
+      - { table: tabComment, where: "reference_name = 'kt5-timeline-2' AND comment_type = 'Label'", columns: [content, comment_email, comment_by, owner] }
+
+  - name: the same link once more
+    request:
+      method: GET
+      path: "/api/method/${berhenti}"
+      headers: { Cookie: "s12=1", Accept: text/html }
+    expect_same: [status, raw]
+
+  - name: changed link rejected
+    request:
+      method: GET
+      path: "/api/method/${berhenti}0"
+      headers: { Cookie: "s12=1", Accept: text/html }
+    expect_same: [status, raw]
+
+  - name: without a signature rejected
+    request:
+      method: GET
+      path: /api/method/frappe.email.queue.unsubscribe
+      query: { doctype: KT Timeline, name: kt5-timeline-2, email: tiga@example.com }
+      headers: { Cookie: "s12=1", Accept: text/html }
+    expect_same: [status, raw]
+
+  - name: third attempt
+    request:
+      method: POST
+      path: "/api/method/${kirim}.send_now"
+      json: { name: "${antrean}" }
+    expect_mail: { count: 0 }
+    expect_same: [status, body]
+
+  - name: fourth attempt exceeds the limit
+    request:
+      method: POST
+      path: "/api/method/${kirim}.send_now"
+      json: { name: "${antrean}" }
+    expect_mail: { count: 0 }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabEmail Queue, where: "name = '${antrean}'", columns: [status, retry] }
+      - { table: tabNotification Log, where: "document_type = 'Email Queue'", columns: [type, for_user, from_user, subject] }
+
+  - name: Error queue is not sent again
+    request:
+      method: POST
+      path: "/api/method/${kirim}.send_now"
+      json: { name: "${antrean}", force_send: 1 }
+    expect_mail: { count: 0 }
+    expect_same: [status, body]
+
+  - name: retry_sending puts it back to Not Sent
+    request:
+      method: POST
+      path: "/api/method/${kirim}.retry_sending"
+      json: { queues: ["${antrean}"] }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabEmail Queue, where: "name = '${antrean}'", columns: [status, retry] }
+
+  - name: sending suspended for the whole site
+    request:
+      method: POST
+      path: "/api/method/${kirim}.toggle_sending"
+      json: { enable: 0 }
+    expect_same: [status, body]
+
+  - name: send_now while suspended
+    request:
+      method: POST
+      path: "/api/method/${kirim}.send_now"
+      json: { name: "${antrean}" }
+    expect_mail: { count: 0 }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabEmail Queue, where: "name = '${antrean}'", columns: [status, retry] }
+
+  - name: sending resumed
+    request:
+      method: POST
+      path: "/api/method/${kirim}.toggle_sending"
+      json: { enable: 1 }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabActivity Log, where: "subject LIKE 'Email Queue sending%'", columns: [subject, status, user] }
+      - { table: tabDefaultValue, where: "defkey = 'suspend_email_queue'", columns: [parent, defkey, defvalue] }
+
+  - name: System Manager may not delete the queue
+    request:
+      method: DELETE
+      path: "/api/resource/Email Queue/${antrean}"
+      headers: { Authorization: "token ktsysmgrkey0001:ktsysmgrsec0001", Cookie: "s12=1" }
+    expect_same: [status, body]
+
+  - name: Desk User may not send
+    request:
+      method: POST
+      path: "/api/method/${kirim}.send_now"
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "s12=1" }
+      json: { name: "${antrean}" }
+    expect_mail: { count: 0 }
+    expect_same: [status, body]

@@ -1,7 +1,7 @@
-//! Uji klien socket.io polling H4 (`karat_difftest::sio`, docs/m4/plan.md S4) terhadap server engine.io v4 tiruan di
-//! loopback: handshake, CONNECT dengan ping sebelum ack (perilaku Karat, acceptance.md jebakan 12), ack, emit
-//! subscribe, balasan ping, saringan `expect_events`/`match`, event sebelum pemicu dibuang, penolakan CONNECT, dan
-//! penutupan (`41` lalu `1`). Tanpa oracle dan tanpa DB: jalan di `make check`.
+//! Tests of the H4 socket.io polling client (`karat_difftest::sio`, docs/m4/plan.md S4) against a fake engine.io v4
+//! server on loopback: handshake, CONNECT with a ping before the ack (Karat behaviour, acceptance.md pitfall 12),
+//! ack, subscribe emit, ping reply, the `expect_events`/`match` filter, events before the trigger dropped, CONNECT
+//! rejection, and closing (`41`, then `1`). Without oracle and without DB: runs in `make check`.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -19,25 +19,25 @@ use tokio::net::{TcpListener, TcpStream};
 const HOST: &str = "site.test";
 const NS: &str = "/site.test";
 
-/// Perilaku server tiruan.
+/// Behaviour of the fake server.
 #[derive(Clone, Copy)]
 struct Mode {
-    /// Kirim ping engine.io sebelum ack CONNECT (Karat).
+    /// Send an engine.io ping before the CONNECT ack (Karat).
     ping_before_ack: bool,
-    /// Tolak CONNECT dengan `44` (cookie hilang).
+    /// Reject CONNECT with `44` (missing cookie).
     require_cookie: bool,
-    /// `pingInterval` (ms): GET tanpa data menunggu selama ini lalu dijawab ping `2`.
+    /// `pingInterval` (ms): a GET without data waits this long and is then answered with ping `2`.
     ping_interval_ms: u64,
-    /// Pemicu juga mengirim `doc_update` ganda yang terlambat sekian ms (K-G2-10: event ekstra terlambat).
+    /// The trigger also sends a duplicate `doc_update` that is late by this many ms (K-G2-10: a late extra event).
     late_dup_ms: Option<u64>,
-    /// Pemicu juga mengirim event bernama ini (dokumen `e2e-1`) yang terlambat sekian ms (K-G3-7: event terlarang
-    /// yang datang sesudah jendela tenang).
+    /// The trigger also sends an event with this name (document `e2e-1`) that is late by this many ms (K-G3-7: a
+    /// forbidden event that arrives after the quiet window).
     late_event: Option<(u64, &'static str)>,
-    /// Tolak sekian CONNECT pertama dengan `44` "Unauthorized: TypeError: fetch failed" (galat transport loopback
-    /// `authenticate.js` oracle, gladi resik G4).
+    /// Reject this many first CONNECTs with `44` "Unauthorized: TypeError: fetch failed" (loopback transport error of
+    /// the oracle's `authenticate.js`, G4 dress rehearsal).
     fetch_failed_connects: u32,
-    /// Jawab `doc_open` dengan `doc_viewers` (regresi "dont send update to self" `realtime/handlers.js:
-    /// notify_subscribed_doc_users`; review G4 C-1): event terlarang yang lahir di fase subscribe.
+    /// Answer `doc_open` with `doc_viewers` (a regression of "dont send update to self" in `realtime/handlers.js:
+    /// notify_subscribed_doc_users`; review G4 C-1): a forbidden event born in the subscribe phase.
     doc_viewers_on_open: bool,
 }
 
@@ -46,7 +46,7 @@ struct Session {
     outbox: Vec<String>,
     closed: bool,
     subscribed: Vec<String>,
-    /// Semua paket yang di-POST klien, berurutan.
+    /// All packets that the client POSTs, in order.
     posted: Vec<String>,
     pongs: usize,
 }
@@ -55,10 +55,10 @@ struct Session {
 struct Server {
     sessions: HashMap<String, Session>,
     next: u32,
-    /// Header `Origin` dan `Cookie` yang terlihat di request socket.
+    /// `Origin` and `Cookie` headers seen in socket requests.
     origins: Vec<String>,
     cookies: Vec<String>,
-    /// CONNECT yang sudah ditolak "fetch failed".
+    /// CONNECTs already rejected with "fetch failed".
     fetch_failed_sent: u32,
 }
 
@@ -140,12 +140,12 @@ fn sid_of(target: &str) -> Option<String> {
         .map(str::to_owned)
 }
 
-/// Respons langsung (bukan long-poll) untuk request `req`; `None` = GET polling yang harus menunggu data.
+/// Immediate response (not a long poll) for request `req`; `None` = a polling GET that must wait for data.
 fn immediate(shared: &Shared, req: &Req, mode: Mode) -> Option<(u16, String)> {
     let mut s = shared.lock().unwrap();
     if req.target.starts_with("/api/method/trigger") {
-        // Pemicu: event untuk doctype yang di-subscribe, ditambah event agen lain (nama berbeda) dan event yang
-        // tidak diminta (`progress`). Dikirim sebelum respons, seperti oracle (realtime.md 0 butir 3).
+        // Trigger: events for the subscribed doctype, plus an event of another agent (different name) and an event that
+        // was not asked for (`progress`). Sent before the response, like the oracle (realtime.md 0 item 3).
         for sess in s.sessions.values_mut() {
             for dt in sess.subscribed.clone() {
                 sess.outbox.push(format!(
@@ -261,7 +261,7 @@ fn immediate(shared: &Shared, req: &Req, mode: Mode) -> Option<(u16, String)> {
                 }
                 Some("doctype_subscribe") => {
                     let dt = args[1].as_str().unwrap().to_owned();
-                    // Event yang tiba sebelum pemicu: harus dibuang klien.
+                    // An event that arrives before the trigger: the client must drop it.
                     sess.outbox.push(format!(
                         "42{NS},[\"list_update\",{{\"doctype\":\"{dt}\",\"name\":\"e2e-1\",\"user\":\"sebelum\"}}]"
                     ));
@@ -274,7 +274,8 @@ fn immediate(shared: &Shared, req: &Req, mode: Mode) -> Option<(u16, String)> {
     Some((200, "ok".to_owned()))
 }
 
-/// GET polling: isi outbox bila ada; 400 bila sesi tidak ada atau sudah ditutup tanpa data; ping saat habis waktu.
+/// Polling GET: outbox contents if any; 400 when the session does not exist or is closed without data; ping on
+/// timeout.
 fn poll_once(shared: &Shared, sid: &str) -> Option<(u16, String)> {
     let mut s = shared.lock().unwrap();
     match s.sessions.get_mut(sid) {
@@ -325,7 +326,7 @@ async fn start(mode: Mode) -> (Target, Shared) {
             tokio::spawn(handle(stream, srv.clone(), mode));
         }
     });
-    let target = Target::new("tiruan", &format!("http://127.0.0.1:{port}"), HOST).unwrap();
+    let target = Target::new("fake", &format!("http://127.0.0.1:{port}"), HOST).unwrap();
     (target, shared)
 }
 
@@ -361,6 +362,7 @@ fn step(expect: &[&str], matches: &[&str], within_ms: u64) -> RealtimeStep {
         require: Vec::new(),
         expect_none: false,
         forbid: Vec::new(),
+        count: Default::default(),
     }
 }
 
@@ -375,7 +377,7 @@ const KARAT: Mode = Mode {
 };
 
 #[tokio::test]
-async fn langkah_realtime_menyaring_nama_dan_match() {
+async fn realtime_step_filters_name_and_match() {
     let (target, shared) = start(KARAT).await;
     let started = Instant::now();
     let out = sio::run_step_with(
@@ -385,7 +387,7 @@ async fn langkah_realtime_menyaring_nama_dan_match() {
     )
     .await
     .unwrap();
-    // Berhenti dini setelah jendela tenang, jauh sebelum within_ms 5 detik.
+    // Stops early after the quiet window, long before the within_ms of 5 seconds.
     assert!(
         started.elapsed() < Duration::from_secs(3),
         "{:?}",
@@ -400,7 +402,7 @@ async fn langkah_realtime_menyaring_nama_dan_match() {
         ])
     );
     let s = shared.lock().unwrap();
-    // Ping sebelum ack dibalas `3`; socket ditutup `41` lalu `1`.
+    // The ping before the ack is answered with `3`; the socket is closed with `41`, then `1`.
     let sess = s.sessions.get("S1").unwrap();
     assert!(sess.pongs >= 1);
     let posted: Vec<&str> = sess
@@ -418,13 +420,13 @@ async fn langkah_realtime_menyaring_nama_dan_match() {
             "1",
         ]
     );
-    // Origin dikirim sesuai Host (socket.io oracle menolak bila berbeda), cookie sesi dipakai.
+    // Origin is sent to match Host (the oracle's socket.io rejects a difference), the session cookie is used.
     assert!(s.origins.iter().all(|o| o.starts_with("http://site.test:")));
     assert!(s.cookies.iter().all(|c| c == "sid=abc"));
 }
 
 #[tokio::test]
-async fn tanpa_expect_events_menunggu_within_dan_mengumpulkan_semua() {
+async fn without_expect_events_waits_within_and_collects_all() {
     let (target, _shared) = start(KARAT).await;
     let started = Instant::now();
     let out = sio::run_step_with(&step(&[], &[], 400), &ctx(&target, Some("sid=abc")), fast())
@@ -436,7 +438,7 @@ async fn tanpa_expect_events_menunggu_within_dan_mengumpulkan_semua() {
         .iter()
         .map(|e| e["event"].as_str().unwrap())
         .collect();
-    // Event sebelum pemicu (user "sebelum") dibuang; sesudah pemicu semua dikumpulkan.
+    // The event before the trigger (user "sebelum") is dropped; after the trigger all are collected.
     assert_eq!(
         names,
         ["list_update", "doc_update", "list_update", "progress"]
@@ -445,7 +447,7 @@ async fn tanpa_expect_events_menunggu_within_dan_mengumpulkan_semua() {
 }
 
 #[tokio::test]
-async fn guest_memakai_cookie_sid_guest() {
+async fn guest_uses_sid_guest_cookie() {
     let (target, shared) = start(KARAT).await;
     let out = sio::run_step_with(
         &step(&["progress"], &[], 2_000),
@@ -469,7 +471,7 @@ async fn guest_memakai_cookie_sid_guest() {
 }
 
 #[tokio::test]
-async fn connect_ditolak_menjadi_error() {
+async fn rejected_connect_becomes_error() {
     let (target, _shared) = start(KARAT).await;
     let err = Socket::connect(
         &target,
@@ -481,11 +483,11 @@ async fn connect_ditolak_menjadi_error() {
     .await
     .err()
     .unwrap();
-    assert!(err.to_string().contains("ditolak"), "{err}");
+    assert!(err.to_string().contains("refused"), "{err}");
 }
 
 #[tokio::test]
-async fn ping_saat_menunggu_dibalas_dan_socket_tetap_hidup() {
+async fn ping_while_waiting_answered_and_socket_stays_alive() {
     let mode = Mode {
         ping_before_ack: false,
         require_cookie: false,
@@ -520,10 +522,10 @@ async fn ping_saat_menunggu_dibalas_dan_socket_tetap_hidup() {
     assert!(sess.closed);
 }
 
-/// Review G1 B-1: `require` gagal per sisi bila event tidak tiba dalam `within_ms`, walau hasilnya kosong yang "sama";
-/// lulus bila semua nama tiba.
+/// Review G1 B-1: `require` fails per side when the event does not arrive within `within_ms`, even if both results
+/// are equally empty; it passes when all names arrive.
 #[tokio::test]
-async fn require_gagal_bila_event_tidak_tiba() {
+async fn require_fails_when_event_does_not_arrive() {
     let (target, _shared) = start(KARAT).await;
     let mut st = step(&["doc_update", "list_update"], &["e2e-1"], 600);
     st.require = vec!["doc_update".into(), "list_update".into()];
@@ -531,7 +533,7 @@ async fn require_gagal_bila_event_tidak_tiba() {
         .await
         .unwrap();
     assert_eq!(out.events.len(), 2);
-    // `match` salah: tidak ada event yang lolos saringan -> Err, bukan `[]`.
+    // Wrong `match`: no event passes the filter -> Err, not `[]`.
     let mut st = step(&["doc_update", "list_update"], &["bukan-dokumen-ini"], 400);
     st.require = vec!["list_update".into()];
     let started = Instant::now();
@@ -540,22 +542,55 @@ async fn require_gagal_bila_event_tidak_tiba() {
         .unwrap_err();
     assert!(started.elapsed() >= Duration::from_millis(400));
     assert!(
-        err.contains("realtime require: event [list_update] tidak tiba dalam 400 ms"),
+        err.contains("realtime require: events [list_update] did not arrive within 400 ms"),
         "{err}"
     );
-    // Sebagian tiba: nama yang hilang saja yang disebut.
+    // Some arrive: only the missing names are listed.
     let mut st = step(&["doc_update", "docinfo_update"], &["e2e-1"], 400);
     st.require = vec!["doc_update".into(), "docinfo_update".into()];
     let err = sio::run_step_with(&st, &ctx(&target, Some("sid=abc")), fast())
         .await
         .unwrap_err();
-    assert!(err.contains("event [docinfo_update] tidak tiba"), "{err}");
-    assert!(err.contains("diterima: [doc_update]"), "{err}");
+    assert!(
+        err.contains("events [docinfo_update] did not arrive"),
+        "{err}"
+    );
+    assert!(err.contains("received: [doc_update]"), "{err}");
 }
 
-/// Review G1 B-1: langkah negatif `expect_none` gagal bila ada event yang lolos saringan, lulus bila tidak ada.
+/// `count` keeps collection going past the quiet window (150 ms) until the number is reached: a duplicate event 350
+/// ms later is collected too. One that never arrives fails the step on that side.
 #[tokio::test]
-async fn expect_none_gagal_bila_ada_event() {
+async fn count_waits_for_all_events() {
+    let mode = Mode {
+        late_dup_ms: Some(350),
+        ..KARAT
+    };
+    let counted = |n: usize| {
+        let mut st = step(&["doc_update"], &["e2e-1"], 1_000);
+        st.require = vec!["doc_update".into()];
+        st.count = [("doc_update".to_owned(), n)].into_iter().collect();
+        st
+    };
+    let (target, _shared) = start(mode).await;
+    let out = sio::run_step_with(&counted(2), &ctx(&target, Some("sid=abc")), fast())
+        .await
+        .unwrap();
+    assert_eq!(out.events.len(), 2, "{:?}", out.events);
+    let (target, _shared) = start(mode).await;
+    let err = sio::run_step_with(&counted(3), &ctx(&target, Some("sid=abc")), fast())
+        .await
+        .unwrap_err();
+    assert!(
+        err.starts_with("realtime count: [doc_update 2/3] within 1000 ms"),
+        "{err}"
+    );
+}
+
+/// Review G1 B-1: a negative `expect_none` step fails when an event passes the filter, and passes when there is
+/// none.
+#[tokio::test]
+async fn expect_none_fails_when_event_arrives() {
     let (target, _shared) = start(KARAT).await;
     let mut st = step(&[], &["e2e-1"], 400);
     st.expect_none = true;
@@ -571,13 +606,13 @@ async fn expect_none_gagal_bila_ada_event() {
     assert!(out.events.is_empty());
 }
 
-/// K-G2-10 (G2-fix): jendela tenang bawaan ([`sio::DEFAULT_QUIET_MS`] 500 ms) tetap menangkap `doc_update` ganda yang
-/// terlambat 350 ms sesudah event yang diharapkan (di dalam batas lama), sehingga perbandingan antarsisi melihatnya.
-/// Jendela yang dipendekkan (150 ms) kehilangan event itu: alasan bawaan tidak dipendekkan tanpa bukti
-/// (handoff-g2fix.md, latensi terukur oracle dan Karat). Uji ini gagal bila `DEFAULT_QUIET_MS` diturunkan di bawah
-/// ±400 ms (margin 150 ms untuk jitter penjadwalan di kedua arah).
+/// K-G2-10 (G2-fix): the default quiet window ([`sio::DEFAULT_QUIET_MS`] 500 ms) still catches a duplicate
+/// `doc_update` that comes 350 ms after the expected event (within the old limit), so the comparison between the
+/// sides sees it. A shortened window (150 ms) loses that event: the reason the default is not shortened without
+/// evidence (handoff-g2fix.md, measured latencies of oracle and Karat). This test fails if `DEFAULT_QUIET_MS` is
+/// lowered below ±400 ms (150 ms margin for scheduling jitter in both directions).
 #[tokio::test]
-async fn jendela_tenang_bawaan_menangkap_event_ganda_terlambat() {
+async fn default_quiet_window_catches_late_duplicate_event() {
     let mode = Mode {
         late_dup_ms: Some(350),
         ..KARAT
@@ -588,51 +623,51 @@ async fn jendela_tenang_bawaan_menangkap_event_ganda_terlambat() {
             .filter(|e| e["event"] == "doc_update")
             .count()
     };
-    let bawaan = Pacing {
+    let defaults = Pacing {
         subscribe_gap: Duration::from_millis(20),
         ..Pacing::default()
     };
     assert_eq!(
-        bawaan.quiet,
+        defaults.quiet,
         Some(Duration::from_millis(sio::DEFAULT_QUIET_MS))
     );
     let (target, _shared) = start(mode).await;
     let out = sio::run_step_with(
         &step(&["doc_update"], &["e2e-1"], 5_000),
         &ctx(&target, Some("sid=abc")),
-        bawaan,
+        defaults,
     )
     .await
     .unwrap();
     assert_eq!(docs(&out), 2, "{:?}", out.events);
     let (target, _shared) = start(mode).await;
-    let pendek = Pacing {
+    let short = Pacing {
         quiet: Some(Duration::from_millis(150)),
-        ..bawaan
+        ..defaults
     };
     let out = sio::run_step_with(
         &step(&["doc_update"], &["e2e-1"], 5_000),
         &ctx(&target, Some("sid=abc")),
-        pendek,
+        short,
     )
     .await
     .unwrap();
     assert_eq!(docs(&out), 1, "{:?}", out.events);
 }
 
-/// K-G3-7 (permintaan R2 handoff-s15.md): `forbid` bersama `require`. Event terlarang yang datang terlambat (sesudah
-/// jendela tenang yang biasanya menghentikan pengumpulan, tetapi masih di dalam `within_ms`) tetap terdeteksi dan
-/// menggagalkan langkah di sisi itu; event terlarang sesudah `within_ms` tidak terlihat; tanpa event terlarang langkah
-/// lulus dan menunggu `within_ms` penuh.
+/// K-G3-7 (request R2 of handoff-s15.md): `forbid` together with `require`. A forbidden event that arrives late
+/// (after the quiet window that normally stops collection, but still inside `within_ms`) is still detected and
+/// fails the step on that side; a forbidden event after `within_ms` is not seen; without a forbidden event the step
+/// passes and waits the full `within_ms`.
 #[tokio::test]
-async fn forbid_menangkap_event_terlarang_yang_terlambat() {
+async fn forbid_catches_late_forbidden_event() {
     let forbid_step = |within_ms: u64| {
         let mut st = step(&["list_update", "doc_viewers"], &["e2e-1"], within_ms);
         st.require = vec!["list_update".into()];
         st.forbid = vec!["doc_viewers".into()];
         st
     };
-    // `doc_viewers` 600 ms sesudah pemicu: jauh sesudah jendela tenang 150 ms sejak `list_update` terakhir.
+    // `doc_viewers` 600 ms after the trigger: long after the quiet window of 150 ms since the last `list_update`.
     let late = Mode {
         late_event: Some((600, "doc_viewers")),
         ..KARAT
@@ -642,15 +677,15 @@ async fn forbid_menangkap_event_terlarang_yang_terlambat() {
         .await
         .unwrap_err();
     assert!(
-        err.starts_with("realtime forbid: event terlarang [doc_viewers] tiba dalam 1500 ms"),
+        err.starts_with("realtime forbid: forbidden events [doc_viewers] arrived within 1500 ms"),
         "{err}"
     );
     assert!(
-        err.contains("diterima: [list_update, doc_viewers]"),
+        err.contains("received: [list_update, doc_viewers]"),
         "{err}"
     );
 
-    // Event terlarang sesudah `within_ms`: di luar jendela, langkah lulus.
+    // Forbidden event after `within_ms`: outside the window, the step passes.
     let (target, _shared) = start(late).await;
     let out = sio::run_step_with(&forbid_step(500), &ctx(&target, Some("sid=abc")), fast())
         .await
@@ -661,7 +696,7 @@ async fn forbid_menangkap_event_terlarang_yang_terlambat() {
         out.events
     );
 
-    // Tanpa event terlarang: lulus, dan pengumpulan tidak berhenti dini walau `require` sudah terpenuhi.
+    // Without a forbidden event: passes, and collection does not stop early although `require` is already satisfied.
     let (target, _shared) = start(KARAT).await;
     let started = Instant::now();
     let out = sio::run_step_with(&forbid_step(900), &ctx(&target, Some("sid=abc")), fast())
@@ -670,9 +705,9 @@ async fn forbid_menangkap_event_terlarang_yang_terlambat() {
     assert!(started.elapsed() >= Duration::from_millis(900));
     assert!(!out.events.is_empty());
 
-    // Berhenti dini dimatikan oleh `forbid` sendiri, bukan hanya oleh `expect_events` yang belum lengkap: tanpa
-    // `expect_events` yang memuat nama terlarang (bentuk yang ditolak skema, dibangun langsung di sini) pengumpulan
-    // tetap menunggu penuh, dan larangan yang namanya disaring tidak pernah gagal.
+    // The early stop is switched off by `forbid` itself, not only by incomplete `expect_events`: without
+    // `expect_events` that include the forbidden name (a shape the schema rejects, built directly here) collection
+    // still waits the full time, and a prohibition whose name is filtered out never fails.
     let (target, _shared) = start(late).await;
     let mut st = step(&["list_update"], &["e2e-1"], 900);
     st.require = vec!["list_update".into()];
@@ -683,7 +718,8 @@ async fn forbid_menangkap_event_terlarang_yang_terlambat() {
         .unwrap();
     assert!(started.elapsed() >= Duration::from_millis(900));
 
-    // Event terlarang yang langsung tiba bersama event wajib (bentuk doc_list_update#4: `doc_update` untuk user_perm).
+    // A forbidden event that arrives right along with the required events (shape of doc_list_update#4: `doc_update`
+    // for user_perm).
     let (target, _shared) = start(KARAT).await;
     let mut st = step(&["doc_update", "list_update"], &["e2e-1"], 600);
     st.require = vec!["list_update".into()];
@@ -692,16 +728,17 @@ async fn forbid_menangkap_event_terlarang_yang_terlambat() {
         .await
         .unwrap_err();
     assert!(
-        err.starts_with("realtime forbid: event terlarang [doc_update]"),
+        err.starts_with("realtime forbid: forbidden events [doc_update]"),
         "{err}"
     );
 }
 
-/// Review G4 C-1: `forbid [doc_viewers]` dengan `doc_open` di `subscribe` (bentuk `desk/limited/realtime_doc` #2/#4).
-/// Server yang menjawab `doc_open` dengan `doc_viewers` (regresi skip-self) kini menggagalkan langkah walau event itu
-/// tiba sebelum pemicu; tanpa event itu langkah lulus dan `require` tetap dihitung dari event sesudah pemicu.
+/// Review G4 C-1: `forbid [doc_viewers]` with `doc_open` in `subscribe` (shape of `desk/limited/realtime_doc`
+/// #2/#4). A server that answers `doc_open` with `doc_viewers` (skip-self regression) now fails the step even
+/// though the event arrives before the trigger; without that event the step passes and `require` is still counted
+/// from events after the trigger.
 #[tokio::test]
-async fn forbid_menangkap_event_fase_subscribe() {
+async fn forbid_catches_subscribe_phase_event() {
     let viewers_step = || {
         let mut st = step(&["list_update", "doc_viewers"], &["e2e-1"], 600);
         st.subscribe = vec![
@@ -722,7 +759,7 @@ async fn forbid_menangkap_event_fase_subscribe() {
         .unwrap_err();
     assert!(
         err.starts_with(
-            "realtime forbid: event terlarang [doc_viewers] tiba di fase subscribe sebelum pemicu"
+            "realtime forbid: forbidden events [doc_viewers] arrived in the subscribe phase before the trigger"
         ),
         "{err}"
     );
@@ -733,11 +770,11 @@ async fn forbid_menangkap_event_fase_subscribe() {
             .sessions
             .values()
             .any(|s| s.posted.iter().any(|p| p.contains("\"doc_open\""))),
-        "doc_open dikirim"
+        "doc_open was sent"
     );
 
-    // Tanpa regresi: lulus; `list_update` "sebelum" dari doctype_subscribe (fase subscribe) tidak dihitung `require`
-    // maupun dibandingkan.
+    // Without the regression: passes; the `list_update` "sebelum" from doctype_subscribe (subscribe phase) is neither
+    // counted for `require` nor compared.
     let (target, _shared) = start(KARAT).await;
     let out = sio::run_step_with(&viewers_step(), &ctx(&target, Some("sid=abc")), fast())
         .await
@@ -750,14 +787,14 @@ async fn forbid_menangkap_event_fase_subscribe() {
     assert!(out.events.iter().any(|e| e["event"] == "list_update"));
 }
 
-/// Gladi resik G4: CONNECT oracle ditolak `Unauthorized: TypeError: fetch failed` (galat transport loopback
-/// `realtime/middlewares/authenticate.js`, bukan keputusan autentikasi) diulang paling banyak
-/// `CONNECT_TRANSIENT_ATTEMPTS` kali sebelum subscribe dan pemicu; penolakan lain tidak diulang.
+/// G4 dress rehearsal: an oracle CONNECT rejected with `Unauthorized: TypeError: fetch failed` (loopback transport
+/// error of `realtime/middlewares/authenticate.js`, not an authentication decision) is retried at most
+/// `CONNECT_TRANSIENT_ATTEMPTS` times before the subscribes and the trigger; other rejections are not retried.
 #[tokio::test]
-async fn connect_fetch_failed_diulang_penolakan_lain_tidak() {
+async fn connect_fetch_failed_retried_other_rejections_not() {
     let mut st = step(&["list_update"], &["e2e-1"], 1_000);
     st.require = vec!["list_update".into()];
-    // Dua penolakan transport lalu sukses: langkah lulus dengan event dari satu sesi socket.
+    // Two transport rejections, then success: the step passes with the events of one socket session.
     let mode = Mode {
         fetch_failed_connects: sio::CONNECT_TRANSIENT_ATTEMPTS - 1,
         ..KARAT
@@ -771,7 +808,7 @@ async fn connect_fetch_failed_diulang_penolakan_lain_tidak() {
         shared.lock().unwrap().fetch_failed_sent,
         sio::CONNECT_TRANSIENT_ATTEMPTS - 1
     );
-    // Penolakan transport yang terus-menerus: gagal sesudah batas percobaan.
+    // Transport rejections that never stop: fails after the attempt limit.
     let mode = Mode {
         fetch_failed_connects: sio::CONNECT_TRANSIENT_ATTEMPTS,
         ..KARAT
@@ -785,10 +822,10 @@ async fn connect_fetch_failed_diulang_penolakan_lain_tidak() {
         shared.lock().unwrap().fetch_failed_sent,
         sio::CONNECT_TRANSIENT_ATTEMPTS
     );
-    // Penolakan autentikasi bukan galat transport: tidak diulang.
+    // An authentication rejection is not a transport error: not retried.
     let rejected = sio::SioError::ConnectRejected {
         ns: NS.into(),
-        data: "{\"message\":\"Unauthorized: Error: sesi tidak sah\"}".into(),
+        data: "{\"message\":\"Unauthorized: Error: invalid session\"}".into(),
     };
     assert!(!sio::transient_connect_rejection(&rejected));
     let transient = sio::SioError::ConnectRejected {

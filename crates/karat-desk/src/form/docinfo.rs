@@ -1,19 +1,21 @@
-//! `frappe/desk/form/load.py:get_docinfo` (FR-DESK-3): 23 key `docinfo` dalam urutan upstream, dihitung dari
-//! query nyata (document.md §2.4, §4.1). `permissions` dan `shared` dari `karat-perm` (FR-PERM, M2 S9). Comment
-//! dibagi `add_comments` (141-175) lewat `core/doctype/comment/comment.py:get_document_comments` (181-219) dengan hook
-//! `has_permission` Comment (`karat_perm::hooks::comment`, M4 S13). Sejak M5 S19 Comment tipe `Comment` lewat
-//! `frappe.utils.markdown` ([`karat_core::markdown::markdown`]; sintaks di luar subset D-4 S-DESK-09) dan
-//! Communication beserta lampirannya (`_get_communications`, juga method `get_communications`) nyata. Hook
-//! `additional_timeline_content` app lain tetap D-4 hanya bila terdaftar (STUB S-DOC-10).
+//! `frappe/desk/form/load.py:get_docinfo` (FR-DESK-3): the 23 `docinfo` keys in upstream order, computed from real
+//! queries (document.md §2.4, §4.1). `permissions` and `shared` come from `karat-perm` (FR-PERM, M2 S9). Comments are
+//! divided by `add_comments` (141-175) through `core/doctype/comment/comment.py:get_document_comments` (181-219) with
+//! the `has_permission` hook of Comment (`karat_perm::hooks::comment`, M4 S13). Since M5 S19, Comments of type
+//! `Comment` go through `frappe.utils.markdown` ([`karat_core::markdown::markdown`]; syntax outside the subset is D-4
+//! S-DESK-09), and Communications with their attachments (`_get_communications`, also the method `get_communications`)
+//! are real. The `additional_timeline_content` hook of other apps stays D-4 only if it is registered (STUB S-DOC-10).
 //!
-//! Method whitelisted `frappe.desk.form.load.get_docinfo` ([`register`]) memuat dokumen lewat
-//! `frappe.get_lazy_doc(doctype, name, check_permission=True)` (`model/document.py:get_lazy_doc` 380-391) lalu menaruh
-//! hasilnya di `frappe.response["docinfo"]` (respons `{"docinfo": ...}` tanpa `message`).
+//! The whitelisted method `frappe.desk.form.load.get_docinfo` ([`register`]) loads the document through
+//! `frappe.get_lazy_doc(doctype, name, check_permission=True)` (`model/document.py:get_lazy_doc` 380-391), then puts
+//! the result in `frappe.response["docinfo"]` (response `{"docinfo": ...}` without `message`).
 
 use karat_core::{BoxFuture, Ctx, DocMeta, Document, ExcType, FrappeError, FrappeResult, Value};
 use karat_doc::pyval;
 use karat_http::{Args, MethodResult, MethodSpec, Param, ParamType, Registry};
 use serde_json::{Map, Value as Json};
+use std::collections::HashMap;
+use std::time::{Duration, Instant};
 
 fn row_json(row: karat_db::Row) -> Json {
     Json::Object(row.into_iter().map(|(k, v)| (k, v.to_json())).collect())
@@ -23,8 +25,8 @@ fn rows_json(rows: Vec<karat_db::Row>) -> Vec<Json> {
     rows.into_iter().map(row_json).collect()
 }
 
-/// `frappe.get_all(dt, fields, filters)` statis: SQL tetap dengan parameter bind (D-6), urutan dan kolom sama
-/// dengan query oracle (document.md §4.1).
+/// Static `frappe.get_all(dt, fields, filters)`: fixed SQL with bind parameters (D-6), with the same order and columns
+/// as the oracle's query (document.md §4.1).
 async fn query(ctx: &mut Ctx, sql: &str, params: &[Value]) -> FrappeResult<Vec<karat_db::Row>> {
     Ok(karat_db::sql(&mut ctx.db, sql, params).await?)
 }
@@ -76,9 +78,9 @@ async fn communication_data(
     .await
 }
 
-/// `_get_communications(doctype, name, start, limit)` (`load.py` 287-300): setiap baris `Communication`/`Automated
-/// Message` diberi `attachments = json.dumps(frappe.get_all("File", fields=["file_url", "is_private"], filters=
-/// {"attached_to_doctype": "Communication", "attached_to_name": c.name}))` (urut default File `creation desc`).
+/// `_get_communications(doctype, name, start, limit)` (`load.py` 287-300): every `Communication`/`Automated
+/// Message` row gets `attachments = json.dumps(frappe.get_all("File", fields=["file_url", "is_private"], filters=
+/// {"attached_to_doctype": "Communication", "attached_to_name": c.name}))` (default order of File `creation desc`).
 pub async fn get_communications_rows(
     ctx: &mut Ctx,
     doctype: &str,
@@ -115,7 +117,7 @@ pub async fn get_communications_rows(
     Ok(out)
 }
 
-/// `get_document_email(doctype, name)`: `<lokal>+<quote(doctype)>=<quote(name)>@<domain>`.
+/// `get_document_email(doctype, name)`: `<local>+<quote(doctype)>=<quote(name)>@<domain>`.
 async fn document_email(ctx: &mut Ctx, doctype: &str, name: &str) -> FrappeResult<Json> {
     let rows = query(
         ctx,
@@ -143,7 +145,7 @@ async fn document_email(ctx: &mut Ctx, doctype: &str, name: &str) -> FrappeResul
     )))
 }
 
-/// `frappe.utils.add_user_info(users, user_info)`: `get_all("User", {"name": ("in", users)}, [...])` urut
+/// `frappe.utils.add_user_info(users, user_info)`: `get_all("User", {"name": ("in", users)}, [...])` ordered by
 /// `creation desc`.
 async fn user_info(ctx: &mut Ctx, users: &[String]) -> FrappeResult<Map<String, Json>> {
     let mut out = Map::new();
@@ -181,7 +183,7 @@ async fn user_info(ctx: &mut Ctx, users: &[String]) -> FrappeResult<Map<String, 
     Ok(out)
 }
 
-/// Kumpulkan nilai `key` dari baris JSON (`d.owner for d in docinfo.versions`).
+/// Collect the values of `key` from JSON rows (`d.owner for d in docinfo.versions`).
 fn collect(rows: &[Json], key: &str, users: &mut Vec<String>) {
     for r in rows {
         if let Some(Json::String(s)) = r.get(key)
@@ -192,8 +194,14 @@ fn collect(rows: &[Json], key: &str, users: &mut Vec<String>) {
     }
 }
 
-/// `get_docinfo(doc)` -> nilai `frappe.response["docinfo"]`.
-pub async fn get_docinfo(ctx: &mut Ctx, doc: &Document, meta: &DocMeta) -> FrappeResult<Json> {
+/// `get_docinfo(doc)` -> the value of `frappe.response["docinfo"]`. `ready`: the result of [`get_docinfo_d4_precheck`]
+/// in this request, or empty.
+pub async fn get_docinfo(
+    ctx: &mut Ctx,
+    doc: &Document,
+    meta: &DocMeta,
+    ready: CommentHtml,
+) -> FrappeResult<Json> {
     let doctype = doc.doctype.clone();
     let name = pyval::cstr(doc.get("name").unwrap_or(&Value::Null));
     let dt = Value::from(doctype.as_str());
@@ -205,10 +213,10 @@ pub async fn get_docinfo(ctx: &mut Ctx, doc: &Document, meta: &DocMeta) -> Frapp
     let (automated_messages, communications): (Vec<Json>, Vec<Json>) =
         all_communications.into_iter().partition(is_auto);
 
-    // `docinfo = frappe._dict(user_info={})`, lalu `add_comments(doc, docinfo)` (tujuh key log), lalu `update`.
+    // `docinfo = frappe._dict(user_info={})`, then `add_comments(doc, docinfo)` (seven log keys), then `update`.
     let mut d = Map::new();
     d.insert("user_info".into(), Json::Object(Map::new()));
-    add_comments(ctx, doc, &mut d).await?;
+    add_comments(ctx, doc, &mut d, ready).await?;
 
     let attachments = rows_json(
         query(
@@ -242,8 +250,8 @@ pub async fn get_docinfo(ctx: &mut Ctx, doc: &Document, meta: &DocMeta) -> Frapp
         )
         .await?,
     );
-    // `get_doc_permissions(doc)` (hook `has_permission` lewat `karat-perm`: port frappe atau D-4 S-PERM-01) dan
-    // `share._get_users(doc)` (kosong bila session user tidak boleh membaca dokumen).
+    // `get_doc_permissions(doc)` (`has_permission` hooks through `karat-perm`: a frappe port or D-4 S-PERM-01) and
+    // `share._get_users(doc)` (empty if the session user may not read the document).
     let permissions = karat_perm::get_doc_permissions(ctx, doc, None, None)
         .await?
         .to_json();
@@ -326,7 +334,8 @@ pub async fn get_docinfo(ctx: &mut Ctx, doc: &Document, meta: &DocMeta) -> Frapp
     d.insert("tags".into(), Json::String(tags));
     d.insert("document_email".into(), document_email);
 
-    // update_user_info: owner, modified_by, lalu pemilik baris setiap list (`set`; urutan hasil dari query User).
+    // update_user_info: owner, modified_by, then the row owners of every list (`set`; the result order comes from the
+    // User query).
     let mut users: Vec<String> = Vec::new();
     for field in ["owner", "modified_by"] {
         if let Some(v) = doc.get(field).filter(|v| pyval::truthy(v)) {
@@ -357,7 +366,7 @@ pub async fn get_docinfo(ctx: &mut Ctx, doc: &Document, meta: &DocMeta) -> Frapp
     Ok(Json::Object(d))
 }
 
-/// Kunci `docinfo` per tipe Comment di `load.py:add_comments` (141-175), dalam urutan inisialisasi upstream.
+/// The `docinfo` key per Comment type in `load.py:add_comments` (141-175), in upstream's initialisation order.
 const LOG_KEYS: [&str; 7] = [
     "comments",
     "share_logs",
@@ -368,11 +377,11 @@ const LOG_KEYS: [&str; 7] = [
     "workflow_logs",
 ];
 
-/// Kolom `fields` yang diminta `add_comments` dari `get_document_comments`.
+/// The `fields` columns that `add_comments` requests from `get_document_comments`.
 const COMMENT_FIELDS: &str = "`name`, `creation`, `content`, `owner`, `comment_type`, `published`";
 
-/// Kunci log `add_comments` untuk satu `comment_type` (`match c.comment_type`); None = tidak masuk docinfo
-/// (Created, Submitted, Cancelled, Updated, Deleted, Bot, Relinked, atau tipe lain).
+/// The `add_comments` log key for one `comment_type` (`match c.comment_type`); None = not part of docinfo
+/// (Created, Submitted, Cancelled, Updated, Deleted, Bot, Relinked, or another type).
 pub fn log_key(comment_type: &str) -> Option<&'static str> {
     Some(match comment_type {
         "Comment" => "comments",
@@ -386,15 +395,15 @@ pub fn log_key(comment_type: &str) -> Option<&'static str> {
     })
 }
 
-/// `core/doctype/comment/comment.py:get_document_comments(reference_doctype, reference_name, fields)` (181-219) untuk
-/// session user, dengan kolom `add_comments`:
+/// `core/doctype/comment/comment.py:get_document_comments(reference_doctype, reference_name, fields)` (181-219) for the
+/// session user, with the `add_comments` columns:
 ///
 /// 1. `comment_types = frappe.get_all("Comment", filters, pluck="comment_type", distinct=True)`;
-/// 2. setiap tipe diperiksa `permissions.py:has_controller_permissions(probe, "read")` dengan probe
-///    `{doctype: Comment, name: None, reference_doctype, reference_name, comment_type}` (hook Comment
-///    `karat_perm::hooks::comment`, lalu hook `*`); tanpa tipe yang lolos -> `[]`;
-/// 3. `frappe.get_all("Comment", fields, filters + comment_type IN allowed)` urut default Comment
-///    (`creation DESC`, sort_field DocType Comment).
+/// 2. every type is checked with `permissions.py:has_controller_permissions(probe, "read")` and the probe
+///    `{doctype: Comment, name: None, reference_doctype, reference_name, comment_type}` (the Comment hook
+///    `karat_perm::hooks::comment`, then the `*` hooks); no type that passes -> `[]`;
+/// 3. `frappe.get_all("Comment", fields, filters + comment_type IN allowed)` in the default order of Comment
+///    (`creation DESC`, sort_field of DocType Comment).
 pub async fn get_document_comments(
     ctx: &mut Ctx,
     reference_doctype: &str,
@@ -429,7 +438,7 @@ pub async fn get_document_comments(
             allowed.push(comment_type);
         }
     }
-    // `comment_type IN (..., None)` tidak pernah cocok dengan NULL: hanya tipe teks yang ikut disaring.
+    // `comment_type IN (..., None)` never matches NULL: only text types take part in the filter.
     let named: Vec<Value> = allowed.into_iter().flatten().map(Value::from).collect();
     if named.is_empty() {
         return Ok(Vec::new());
@@ -444,42 +453,76 @@ pub async fn get_document_comments(
     query(ctx, &sql, &params).await
 }
 
-/// `load.py:add_comments(doc, docinfo)` (141-175): tujuh list log diisi ulang dari [`get_document_comments`] menurut
-/// [`log_key`]. Tipe `Comment`: `c.content = frappe.utils.markdown(c.content)` ([`karat_core::markdown::markdown`]).
+/// Content of the Comments of type `Comment` and its HTML, per Comment name. Built by [`get_docinfo_d4_precheck`] and
+/// reused by [`get_docinfo`] in the same request as long as the content has not changed: the conversion can be heavy,
+/// and a second decision can differ because the HTML cost budget is summed per request (DEV-82).
+#[derive(Default)]
+pub struct CommentHtml(HashMap<String, (Option<String>, String)>);
+
+/// `c.content = frappe.utils.markdown(c.content)` ([`karat_core::markdown::markdown`]) for Comments of type `Comment`
+/// in `comments`; content that is not text becomes `None`. One document can have thousands of Comments, so this worker
+/// is handed to another request every time it has been used for `TURN`.
+async fn comments_html(
+    comments: &[karat_db::Row],
+    mut ready: CommentHtml,
+) -> FrappeResult<CommentHtml> {
+    const TURN: Duration = Duration::from_millis(10);
+    let mut started = Instant::now();
+    let mut html = HashMap::new();
+    for c in comments {
+        let get = |key: &str| c.get(key).map(pyval::cstr).unwrap_or_default();
+        if log_key(&get("comment_type")) != Some("comments") {
+            continue;
+        }
+        let content = match c.get("content").map(Value::to_json) {
+            Some(Json::String(s)) => Some(s),
+            _ => None,
+        };
+        let name = get("name");
+        let converted = match ready.0.remove(&name) {
+            Some((before, html)) if before == content => html,
+            _ => karat_core::markdown::markdown(content.as_deref())?,
+        };
+        html.insert(name, (content, converted));
+        if started.elapsed() >= TURN {
+            karat_core::markdown::give_way().await;
+            started = Instant::now();
+        }
+    }
+    Ok(CommentHtml(html))
+}
+
+/// `load.py:add_comments(doc, docinfo)` (141-175): the seven log lists are filled again from [`get_document_comments`]
+/// by [`log_key`]. Content of type `Comment` goes through [`comments_html`].
 pub async fn add_comments(
     ctx: &mut Ctx,
     doc: &Document,
     docinfo: &mut Map<String, Json>,
+    ready: CommentHtml,
 ) -> FrappeResult<()> {
     for key in LOG_KEYS {
         docinfo.insert(key.into(), Json::Array(Vec::new()));
     }
     let name = pyval::cstr(doc.get("name").unwrap_or(&Value::Null));
     let comments = get_document_comments(ctx, &doc.doctype, &name).await?;
-    for c in comments {
-        let comment_type = c.get("comment_type").map(pyval::cstr).unwrap_or_default();
+    let mut html = comments_html(&comments, ready).await?;
+    for mut c in comments {
+        let get = |key: &str| c.get(key).map(pyval::cstr).unwrap_or_default();
+        let (comment_type, name) = (get("comment_type"), get("name"));
         let Some(key) = log_key(&comment_type) else {
             continue;
         };
-        let mut row = row_json(c);
-        if key == "comments"
-            && let Json::Object(m) = &mut row
-        {
-            let content = match m.get("content") {
-                Some(Json::String(s)) => Some(s.clone()),
-                _ => None,
-            };
-            let html = karat_core::markdown::markdown(content.as_deref())?;
-            m.insert("content".into(), Json::String(html));
+        if let Some((_, html)) = html.0.remove(&name) {
+            c.insert("content".into(), Value::Str(html));
         }
         if let Some(Json::Array(list)) = docinfo.get_mut(key) {
-            list.push(row);
+            list.push(row_json(c));
         }
     }
     Ok(())
 }
 
-/// Hook `additional_timeline_content` untuk `doctype` atau `*` (STUB S-DOC-10).
+/// `additional_timeline_content` hook for `doctype` or `*` (STUB S-DOC-10).
 async fn additional_timeline_content_d4(ctx: &mut Ctx, doctype: &str) -> FrappeResult<()> {
     let hooks = karat_sdk::hooks::site_hooks(&ctx.site, &mut ctx.db).await?;
     if let Some(h) = hooks.dict("additional_timeline_content")
@@ -495,40 +538,32 @@ async fn additional_timeline_content_d4(ctx: &mut Ctx, doctype: &str) -> FrappeR
     Ok(())
 }
 
-/// Prapemeriksaan D-4 [`get_docinfo`] yang bergantung pada data dokumen atau hook, tanpa efek samping (K-M5-63 b,
-/// aturan ADR 0003 K-M5-52): markdown isi Comment tipe `Comment` (S-DESK-09, [`add_comments`]) dan hook
-/// `additional_timeline_content` (S-DOC-10). Dipanggil `getdoc` sebelum `run_onload` yang meng-commit di tengah
-/// request (`ErrorLog.onload` `seen=1`), supaya 501 tidak menyusul tulisan yang sudah ter-commit.
-pub async fn get_docinfo_d4_precheck(ctx: &mut Ctx, doc: &Document) -> FrappeResult<()> {
+/// D-4 precheck of [`get_docinfo`] that depends on document data or hooks, without side effects (K-M5-63 b, the rule of
+/// ADR 0003 K-M5-52): markdown content of Comments of type `Comment` (S-DESK-09, [`add_comments`]) and the hook
+/// `additional_timeline_content` (S-DOC-10). Called by `getdoc` before a `run_onload` that commits in the middle of the
+/// request (`ErrorLog.onload` `seen=1`), so that this error does not come after a write that is already committed. The
+/// result is for [`get_docinfo`] after the commit.
+pub async fn get_docinfo_d4_precheck(ctx: &mut Ctx, doc: &Document) -> FrappeResult<CommentHtml> {
     let name = pyval::cstr(doc.get("name").unwrap_or(&Value::Null));
-    for c in get_document_comments(ctx, &doc.doctype, &name).await? {
-        let comment_type = c.get("comment_type").map(pyval::cstr).unwrap_or_default();
-        if log_key(&comment_type) != Some("comments") {
-            continue;
-        }
-        // Sama dengan [`add_comments`]: hanya isi teks yang diteruskan, selain itu `None`.
-        let content = match c.get("content").map(Value::to_json) {
-            Some(Json::String(s)) => Some(s),
-            _ => None,
-        };
-        karat_core::markdown::markdown(content.as_deref())?;
-    }
-    additional_timeline_content_d4(ctx, &doc.doctype).await
+    let comments = get_document_comments(ctx, &doc.doctype, &name).await?;
+    let html = comments_html(&comments, CommentHtml::default()).await?;
+    additional_timeline_content_d4(ctx, &doc.doctype).await?;
+    Ok(html)
 }
 
 /// `frappe.desk.form.load.get_docinfo`.
 const GET_DOCINFO: &str = "frappe.desk.form.load.get_docinfo";
 
-/// Parameter bertipe `get_docinfo` kecuali `doc` (`doctype: str | None`, `name: str | int | None`), divalidasi
-/// [`MethodSpec::call_bind`] sesudah `doc` supaya urutan pesan `transform_parameter_types` sama.
+/// Typed parameters of `get_docinfo` except `doc` (`doctype: str | None`, `name: str | int | None`), validated by
+/// [`MethodSpec::call_bind`] after `doc`, so that the message order of `transform_parameter_types` is the same.
 const TYPED_PARAMS: [Param; 3] = [
     Param::optional("doc", ParamType::Any),
     Param::optional("doctype", ParamType::Str),
     Param::optional("name", ParamType::StrOrInt),
 ];
 
-/// `doc: Document | dict | str | None`: dari JSON hanya string, objek, dan null yang lolos pydantic (Document tidak
-/// pernah datang dari klien). Selain itu `FrappeTypeError` dengan nama tipe nilai (`typing_validations.py:
+/// `doc: Document | dict | str | None`: from JSON only strings, objects, and null pass pydantic (a Document never
+/// comes from a client). Anything else is a `FrappeTypeError` with the type name of the value (`typing_validations.py:
 /// raise_type_error`).
 fn check_doc_type(v: &Json) -> FrappeResult<()> {
     let got = match v {
@@ -551,7 +586,7 @@ fn check_doc_type(v: &Json) -> FrappeResult<()> {
 fn get_docinfo_method<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
     Box::pin(async move {
         let raw = args.into_map();
-        // `transform_parameter_types`: dilewati bila tidak ada argumen; urutan signature doc, doctype, name.
+        // `transform_parameter_types`: skipped if there are no arguments; signature order doc, doctype, name.
         if !raw.is_empty()
             && let Some(doc) = raw.get("doc")
         {
@@ -561,7 +596,7 @@ fn get_docinfo_method<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodR
             .params(&TYPED_PARAMS)
             .call_bind(Vec::new(), &raw)?;
         match args.get("doc") {
-            // `doc.doctype` pada str/dict yang truthy: AttributeError (500).
+            // `doc.doctype` on a truthy str/dict: AttributeError (500).
             Some(Json::String(s)) if !s.is_empty() => {
                 return Err(FrappeError::new(
                     ExcType::AttributeError,
@@ -577,7 +612,7 @@ fn get_docinfo_method<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodR
             _ => {}
         }
         // `frappe.get_lazy_doc(doctype, name, check_permission=True)`: doctype None -> `get_meta(None)`
-        // ("DocType None not found", 403 untuk user tanpa hak baca DocType).
+        // ("DocType None not found", 403 for a user without the right to read DocType).
         let doctype = match args.get("doctype") {
             Some(Json::String(s)) => s.clone(),
             _ => "None".to_owned(),
@@ -588,18 +623,18 @@ fn get_docinfo_method<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodR
         let meta = karat_meta::get_meta(ctx, &doc.doctype)
             .await
             .map_err(FrappeError::from)?;
-        let info = get_docinfo(ctx, &doc, &meta).await?;
+        let info = get_docinfo(ctx, &doc, &meta, CommentHtml::default()).await?;
         ctx.set_response("docinfo", info);
         Ok(None)
     })
 }
 
-/// Daftarkan `frappe.desk.form.load.get_docinfo` (semua parameter divalidasi di handler, lihat [`TYPED_PARAMS`]).
+/// Register `frappe.desk.form.load.get_docinfo` (all parameters are validated in the handler, see [`TYPED_PARAMS`]) and
 /// `frappe.desk.form.load.get_communications`.
 const GET_COMMUNICATIONS: &str = "frappe.desk.form.load.get_communications";
 
 /// `@frappe.whitelist() def get_communications(doctype: str, name: str | int, start: str | int = 0, limit: str | int =
-/// 20)` (`load.py` 236-241): `frappe.get_lazy_doc(doctype, name).check_permission()` (read), lalu
+/// 20)` (`load.py` 236-241): `frappe.get_lazy_doc(doctype, name).check_permission()` (read), then
 /// `_get_communications(doctype, name, cint(start), cint(limit))`.
 fn get_communications_method<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
     Box::pin(async move {
@@ -609,7 +644,7 @@ fn get_communications_method<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, 
         karat_perm::check_permission(ctx, &doc, "read").await?;
         let start = args.get("start").map_or(0, karat_core::pystr::cint);
         let limit = args.get("limit").map_or(20, karat_core::pystr::cint);
-        // `str(name)` di `get_communication_data`.
+        // `str(name)` in `get_communication_data`.
         let name_s = match &name {
             Json::String(s) => s.clone(),
             other => other.to_string(),
@@ -641,7 +676,7 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn kunci_log_per_tipe_comment() {
+    fn log_key_per_comment_type() {
         assert_eq!(log_key("Comment"), Some("comments"));
         assert_eq!(log_key("Shared"), Some("share_logs"));
         assert_eq!(log_key("Unshared"), Some("share_logs"));
@@ -668,9 +703,9 @@ mod tests {
         }
     }
 
-    /// `doc` hanya str/dict/None; pesan memakai nama tipe Python nilai JSON.
+    /// `doc` is only str/dict/None; the message uses the Python type name of the JSON value.
     #[test]
-    fn validasi_tipe_doc() {
+    fn doc_type_validation() {
         for v in [
             json!(null),
             json!(""),
@@ -698,9 +733,9 @@ mod tests {
         }
     }
 
-    /// `doctype`/`name` divalidasi sesudah `doc` lewat [`MethodSpec::call_bind`] (pesan tipe pydantic).
+    /// `doctype`/`name` are validated after `doc` through [`MethodSpec::call_bind`] (pydantic type messages).
     #[test]
-    fn validasi_tipe_doctype_dan_name() {
+    fn doctype_and_name_type_validation() {
         let spec = MethodSpec::new(GET_DOCINFO, get_docinfo_method).params(&TYPED_PARAMS);
         let bind = |v: Json| {
             let Json::Object(m) = v else { unreachable!() };
@@ -723,7 +758,52 @@ mod tests {
         assert_eq!(ok.get("doc"), Some(&json!({"x": 1})));
     }
 
-    /// Ctx DB pribadi (`KARAT_TEST_SITES`) sebagai Administrator.
+    fn comment(name: &str, comment_type: &str, content: Value) -> karat_db::Row {
+        [
+            ("name", Value::from(name)),
+            ("comment_type", Value::from(comment_type)),
+            ("content", content),
+        ]
+        .map(|(k, v)| (k.to_owned(), v))
+        .into()
+    }
+
+    /// The precheck result is reused as long as the content is still the same; only the type `Comment` is converted.
+    #[tokio::test]
+    async fn comment_html_is_reused() {
+        let rows = [
+            comment("c1", "Comment", Value::from("*a*")),
+            comment("c2", "Comment", Value::from("*b*")),
+            comment("c3", "Info", Value::from("a | b\n--- | ---")),
+            comment("c4", "Comment", Value::Null),
+        ];
+        let mut ready = comments_html(&rows, CommentHtml::default()).await.unwrap();
+        let html =
+            |ready: &CommentHtml, name: &str| ready.0.get(name).map(|(_, html)| html.clone());
+        assert_eq!(html(&ready, "c1").unwrap(), "<p><em>a</em></p>\n");
+        assert_eq!(html(&ready, "c3"), None);
+        for (content, html) in ready.0.values_mut() {
+            *html = "siap".into();
+            *content = content.take().filter(|c| c != "*b*");
+        }
+        let again = comments_html(&rows, ready).await.unwrap();
+        assert_eq!(html(&again, "c1").unwrap(), "siap");
+        assert_eq!(html(&again, "c2").unwrap(), "<p><em>b</em></p>\n");
+        assert_eq!(html(&again, "c4").unwrap(), "siap");
+    }
+
+    /// A document with many heavy Comments does not hold the worker until all of them are finished.
+    #[tokio::test]
+    async fn comment_conversion_yields_turns() {
+        let rows: Vec<_> = (0..20)
+            .map(|i| comment(&format!("c{i}"), "Comment", Value::from("[".repeat(1_500))))
+            .collect();
+        let other = tokio::spawn(async {});
+        comments_html(&rows, CommentHtml::default()).await.unwrap();
+        assert!(other.is_finished());
+    }
+
+    /// Private DB Ctx (`KARAT_TEST_SITES`) as Administrator.
     async fn db_ctx() -> Option<Ctx> {
         let sites = std::env::var("KARAT_TEST_SITES").ok()?;
         let sites = karat_db::Sites::new(std::path::PathBuf::from(sites));
@@ -741,13 +821,14 @@ mod tests {
         Some(ctx)
     }
 
-    /// `load.py:add_comments` (141-175) atas Comment sintetis di transaksi yang di-rollback: setiap tipe masuk list
-    /// lognya dengan urutan `creation desc` dan kolom `name, creation, content, owner, comment_type, published`;
-    /// tipe di luar `match` (Created, Bot) dan `comment_type` NULL tidak masuk; tipe `Comment` lewat markdown.
+    /// `load.py:add_comments` (141-175) on synthetic Comments in a transaction that is rolled back: every type goes
+    /// into its log list in the order `creation desc` with the columns
+    /// `name, creation, content, owner, comment_type, published`; types outside the `match` (Created, Bot) and a NULL
+    /// `comment_type` do not; the type `Comment` goes through markdown.
     #[tokio::test]
-    async fn add_comments_per_tipe_db() {
+    async fn add_comments_per_type_db() {
         let Some(mut ctx) = db_ctx().await else {
-            eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+            eprintln!("KARAT_TEST_SITES is not set, skipped");
             return;
         };
         let types = [
@@ -784,7 +865,9 @@ mod tests {
         let mut doc = Document::new("KT Simple");
         doc.set("name", "kt-simple-seed-1");
         let mut d = Map::new();
-        add_comments(&mut ctx, &doc, &mut d).await.unwrap();
+        add_comments(&mut ctx, &doc, &mut d, CommentHtml::default())
+            .await
+            .unwrap();
         let names = |key: &str| -> Vec<String> {
             d[key]
                 .as_array()
@@ -821,8 +904,8 @@ mod tests {
             ]
         );
         assert_eq!(row["content"], json!("isi 8"));
-        // Comment tipe `Comment` lewat `frappe.utils.markdown` (M5 S19); isi NULL -> `md_to_html("")`, sintaks di
-        // luar subset D-4 S-DESK-09.
+        // Comments of type `Comment` go through `frappe.utils.markdown` (M5 S19); NULL content -> `md_to_html("")`,
+        // syntax outside the subset is D-4 S-DESK-09.
         karat_db::sql(
             &mut ctx.db,
             "INSERT INTO `tabComment` (`name`, `creation`, `modified`, `comment_type`, `reference_doctype`, \
@@ -834,7 +917,9 @@ mod tests {
         .await
         .unwrap();
         let mut d = Map::new();
-        add_comments(&mut ctx, &doc, &mut d).await.unwrap();
+        add_comments(&mut ctx, &doc, &mut d, CommentHtml::default())
+            .await
+            .unwrap();
         let by_name = |n: &str| {
             d["comments"]
                 .as_array()
@@ -860,7 +945,7 @@ mod tests {
         )
         .await
         .unwrap();
-        let e = add_comments(&mut ctx, &doc, &mut Map::new())
+        let e = add_comments(&mut ctx, &doc, &mut Map::new(), CommentHtml::default())
             .await
             .unwrap_err();
         assert_eq!(e.exc, ExcType::NotImplementedError);

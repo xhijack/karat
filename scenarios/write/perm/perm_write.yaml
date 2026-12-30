@@ -1,8 +1,9 @@
-# Permission write jalur tulis (FR-PERM jalur tulis; tahap M3 S9). `Document._save` (`model/document.py`):
-# `check_permission("write")` sebelum `check_if_latest`, jadi penolakan terjadi sebelum dokumen lama dibaca dan
-# seed tidak berubah. KT Owned: KT User `if_owner` (dokumen Administrator ditolak); `kto-admin-1` hanya dibagikan
-# `read` ke user_limited (share tidak memberi `write`, `permissions.py:has_permission` langkah share). KT Types: KT
-# User hanya read. `_restore_masked_fields_from_db` jalan lebih dulu (KT Types punya `masked_note`) tanpa tulis.
+# Write permission on the write path (FR-PERM write path; stage M3 S9). `Document._save` (`model/document.py`):
+# `check_permission("write")` before `check_if_latest`, so the refusal happens before the old document is read and the
+# seed does not change. KT Owned: KT User has `if_owner` (a document of Administrator is rejected); `kto-admin-1` is
+# only shared with `read` to user_limited (the share does not give `write`, `permissions.py:has_permission` share step).
+# KT Types: KT User has only read. `_restore_masked_fields_from_db` runs first (KT Types has `masked_note`) without a
+# write.
 name: write/perm/perm_write
 as: user_limited@example.com
 milestone: M3
@@ -34,7 +35,7 @@ steps:
       c: body.docs[0].creation
       m: body.docs[0].modified
 
-  - name: user_limited ubah dokumennya sendiri
+  - name: user_limited changes its own document
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -56,7 +57,7 @@ steps:
     db_check:
       - { table: tabKT Simple, where: "name = '${n}'" }
 
-  - name: KT Owned milik Administrator (if_owner) ditolak
+  - name: KT Owned owned by Administrator (if_owner) rejected
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -68,7 +69,7 @@ steps:
     db_check:
       - { table: tabKT Owned, where: "name = 'kto-admin-3'" }
 
-  - name: KT Owned yang hanya dibagikan read ditolak
+  - name: KT Owned shared with read only rejected
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -80,7 +81,7 @@ steps:
     db_check:
       - { table: tabKT Owned, where: "name = 'kto-admin-1'" }
 
-  - name: KT Types read-only ditolak (masked_note dipulihkan dulu)
+  - name: KT Types read-only rejected (masked_note is restored first)
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs

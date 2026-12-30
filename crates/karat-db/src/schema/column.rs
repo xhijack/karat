@@ -1,5 +1,5 @@
-//! Kolom tabel DocType (FR-DB-8): port `frappe/database/schema.py` (`get_definition` 417-465, `DbColumn` 179-389,
-//! `validate_column_name` 400-410) dan `frappe.db.escape` konektor mysqlclient
+//! Columns of a DocType table (FR-DB-8): port of `frappe/database/schema.py` (`get_definition` 417-465, `DbColumn`
+//! 179-389, `validate_column_name` 400-410) and `frappe.db.escape` of the mysqlclient connector
 //! (`frappe/database/mariadb/mysqlclient.py:MariaDBDatabase.escape` 273-289).
 
 use super::describe::CurrentColumn;
@@ -11,43 +11,43 @@ use karat_core::pyrepr::py_float_repr;
 use karat_core::pystr::{PyInt, cint_str, cint_str_big, py_float_str, repr_str};
 use karat_core::{ExcType, FrappeError};
 
-/// Satu kolom yang diinginkan meta (`DbColumn.__init__`): field ber-nilai, kolom opsional (`_comments`, ...), atau
-/// `_seen`. Nilai mengikuti atribut DocField apa adanya; `None` = atribut tidak ada (`field.get(...)` -> None,
-/// mis. kolom opsional `{"fieldname": ..., "fieldtype": "Text"}`).
+/// One column that the meta wants (`DbColumn.__init__`): a field with a value, an optional column (`_comments`, ...),
+/// or `_seen`. Values follow the DocField attributes as they are; `None` = the attribute does not exist
+/// (`field.get(...)` -> None, e.g. the optional column `{"fieldname": ..., "fieldtype": "Text"}`).
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct ColumnSpec {
     pub fieldname: String,
     pub fieldtype: String,
-    /// `length` DocField (`Int`); None/0 = tidak diisi.
+    /// DocField `length` (`Int`); None/0 = not set.
     pub length: Option<i64>,
-    /// `default` DocField (teks).
+    /// DocField `default` (text).
     pub default: Option<String>,
     /// `search_index` (`set_index`).
     pub search_index: bool,
     pub options: Option<String>,
     pub unique: bool,
-    /// `precision` DocField (Select, teks).
+    /// DocField `precision` (Select, text).
     pub precision: Option<String>,
-    /// `not_nullable` DocField; None untuk kolom tanpa atribut itu (kolom opsional).
+    /// DocField `not_nullable`; None for a column without that attribute (optional columns).
     pub not_nullable: Option<bool>,
-    /// Hasil `frappe.db.exists("DocType", options) and frappe.get_meta(options).autoname == "UUID"` untuk field
-    /// Link (`get_definition` 427-436), diisi pemanggil yang punya meta (`karat_meta::schema::table_spec`).
+    /// Result of `frappe.db.exists("DocType", options) and frappe.get_meta(options).autoname == "UUID"` for a Link
+    /// field (`get_definition` 427-436), filled in by the caller that has the meta (`karat_meta::schema::table_spec`).
     pub link_is_uuid: bool,
 }
 
-/// Nama upstream `DbColumn` (`database/schema.py`).
+/// Upstream name `DbColumn` (`database/schema.py`).
 pub type DbColumn = ColumnSpec;
 
-/// `cint(length)` untuk kolom: None = 0.
+/// `cint(length)` for a column: None = 0.
 fn len_of(length: Option<i64>) -> i64 {
     length.unwrap_or(0)
 }
 
-/// `database/schema.py:get_definition(fieldtype, precision, length, options=options)` tanpa resolusi Link UUID:
-/// `frappe.db.exists("DocType", options) and frappe.get_meta(options).autoname == "UUID"` butuh meta, yang tidak ada di
-/// `karat-db` (M5-D10 a). `options` karena itu tidak mengubah hasil di sini; jalur skema memakai
-/// [`get_definition_resolved`] lewat [`ColumnSpec::column_type`] dengan `link_is_uuid` yang sudah diresolusi
-/// `karat_meta::schema::table_spec`.
+/// `database/schema.py:get_definition(fieldtype, precision, length, options=options)` without Link UUID resolution:
+/// `frappe.db.exists("DocType", options) and frappe.get_meta(options).autoname == "UUID"` needs meta, which `karat-db`
+/// does not have (M5-D10 a). So `options` does not change the result here; the schema path uses
+/// [`get_definition_resolved`] through [`ColumnSpec::column_type`] with the `link_is_uuid` that
+/// `karat_meta::schema::table_spec` has already resolved.
 pub fn get_definition(
     fieldtype: &str,
     precision: Option<&str>,
@@ -58,12 +58,12 @@ pub fn get_definition(
     get_definition_resolved(fieldtype, precision, length, false)
 }
 
-/// `get_definition` dengan resolusi Link UUID dari pemanggil (`link_is_uuid`, `schema.py:427-436`).
+/// `get_definition` with the Link UUID resolution from the caller (`link_is_uuid`, `schema.py:427-436`).
 ///
-/// - Link ke DocType UUID -> `uuid`;
-/// - Int dengan `length > 11` -> `type_map["Long Int"]` (`bigint(20)`);
-/// - Currency/Float/Percent: `decimal(<length or 21>,<precision or 9>)`, precision dibatasi `<= width`;
-/// - `length` diisi: varchar minimal 64, `int` dengan `length < 11` -> `int(<length>)`.
+/// - Link to a UUID DocType -> `uuid`;
+/// - Int with `length > 11` -> `type_map["Long Int"]` (`bigint(20)`);
+/// - Currency/Float/Percent: `decimal(<length or 21>,<precision or 9>)`, precision is limited to `<= width`;
+/// - `length` is set: varchar at least 64, `int` with `length < 11` -> `int(<length>)`.
 pub fn get_definition_resolved(
     fieldtype: &str,
     precision: Option<&str>,
@@ -110,10 +110,10 @@ pub fn get_definition_resolved(
     })
 }
 
-/// `frappe.db.escape(s, percent=True)` MariaDB mysqlclient (`mysqlclient.py:273-289`): `escape_string` MySQLdb
-/// (`mysql_escape_string`: `\0`, `\n`, `\r`, `\\`, `'`, `"`, `\x1a` diawali backslash), backtick menjadi `` \` ``,
-/// `%` menjadi `%%`, dibungkus kutip tunggal. Teks kosong (falsy) -> `''`. Karena DDL dijalankan tanpa parameter
-/// (`database.py:sql`: `values` kosong -> None), `%%` tersimpan literal di DEFAULT kolom (M5-D10 b).
+/// `frappe.db.escape(s, percent=True)` of MariaDB mysqlclient (`mysqlclient.py:273-289`): MySQLdb's `escape_string`
+/// (`mysql_escape_string`: `\0`, `\n`, `\r`, `\\`, `'`, `"`, `\x1a` get a leading backslash), a backtick becomes ``
+/// \` ``, `%` becomes `%%`, wrapped in single quotes. Empty text (falsy) -> `''`. Because DDL runs without parameters
+/// (`database.py:sql`: `values` empty -> None), `%%` is stored literally in the column DEFAULT (M5-D10 b).
 pub fn escape_default(s: &str) -> String {
     let mut out = String::with_capacity(s.len() + 2);
     out.push('\'');
@@ -140,11 +140,11 @@ pub(crate) fn bold(text: &str) -> String {
     format!("<strong>{text}</strong>")
 }
 
-/// `database/schema.py:validate_column_name(n)` (400-410): setiap karakter yang cocok `[\W]` dikumpulkan (urutan dan
-/// duplikat apa adanya, `re.findall`), lalu `frappe.throw(_("Fieldname {0} cannot have special characters like
+/// `database/schema.py:validate_column_name(n)` (400-410): every character that matches `[\W]` is collected (order and
+/// duplicates as they are, `re.findall`), then `frappe.throw(_("Fieldname {0} cannot have special characters like
 /// {1}").format(frappe.bold(cstr(n)), ...), frappe.db.InvalidColumnName)`. `SPECIAL_CHAR_PATTERN` =
-/// `re.compile(r"[\W]", flags=re.UNICODE)`: karakter kata = [`karat_core::pystr::py_word_char`] (tabel CPython S13,
-/// K-M5-27; G2 mengganti predikat ASCII S12 atas permintaan S12/S13).
+/// `re.compile(r"[\W]", flags=re.UNICODE)`: word character = [`karat_core::pystr::py_word_char`] (CPython table S13,
+/// K-M5-27; G2 replaced the ASCII predicate of S12 at the request of S12/S13).
 pub fn validate_column_name(n: &str) -> Result<&str, FrappeError> {
     let special: Vec<String> = n
         .chars()
@@ -164,22 +164,22 @@ pub fn validate_column_name(n: &str) -> Result<&str, FrappeError> {
     ))
 }
 
-/// `cint(x)` untuk teks opsional (`cint(None)` = 0) sebagai int Python tanpa batas (`utils/data.py:cint` 1166-1192:
-/// `int(s)` lalu `int(float(s))`). Default Int/Check di luar i64 tidak diklem (G2B-1, K-M5-34): `get_definition`
-/// menulis teks desimalnya apa adanya sehingga MariaDB menolak DDL dengan 1067 seperti upstream, dan `default_changed`
-/// membandingkan nilai utuh (`9223372036854775808` != `9223372036854775807`).
+/// `cint(x)` for optional text (`cint(None)` = 0) as an unbounded Python int (`utils/data.py:cint` 1166-1192:
+/// `int(s)`, then `int(float(s))`). An Int/Check default outside i64 is not clamped (G2B-1, K-M5-34): `get_definition`
+/// writes its decimal text as it is, so MariaDB rejects the DDL with 1067 like upstream, and `default_changed`
+/// compares the full value (`9223372036854775808` != `9223372036854775807`).
 fn cint_opt(s: Option<&str>) -> PyInt {
     s.map_or(PyInt::Small(0), cint_str_big)
 }
 
-/// `flt(x)` (`utils/data.py:flt` 1123-1163) untuk teks opsional: koma dibuang lalu `float()`, gagal -> 0.0.
+/// `flt(x)` (`utils/data.py:flt` 1123-1163) for optional text: commas are dropped, then `float()`, failure -> 0.0.
 pub(crate) fn flt_opt(s: Option<&str>) -> f64 {
     let Some(s) = s else { return 0.0 };
     let cleaned: String = s.chars().filter(|c| *c != ',').collect();
     py_float_str(&cleaned).unwrap_or(0.0)
 }
 
-/// Default kolom bentuk SQL hasil `DbColumn.get_definition`: angka (`cint`/`flt`) atau literal ter-escape.
+/// Column default in the SQL form of `DbColumn.get_definition`: a number (`cint`/`flt`) or an escaped literal.
 fn sql_default(spec: &ColumnSpec) -> Option<String> {
     let ft = spec.fieldtype.as_str();
     if matches!(ft, "Check" | "Int") {
@@ -196,14 +196,14 @@ fn sql_default(spec: &ColumnSpec) -> Option<String> {
     }
 }
 
-/// Tipe dasar teks (`text`, `longtext`): tanpa UNIQUE dan tanpa index.
+/// Text base types (`text`, `longtext`): no UNIQUE and no index.
 pub(crate) fn is_text_type(column_type: &str) -> bool {
     matches!(column_type, "text" | "longtext")
 }
 
 impl ColumnSpec {
     /// `get_definition(self.fieldtype, precision=self.precision, length=self.length, options=self.options)`
-    /// dengan resolusi Link UUID dari [`ColumnSpec::link_is_uuid`].
+    /// with the Link UUID resolution from [`ColumnSpec::link_is_uuid`].
     pub fn column_type(&self) -> Option<String> {
         get_definition_resolved(
             &self.fieldtype,
@@ -213,10 +213,10 @@ impl ColumnSpec {
         )
     }
 
-    /// `DbColumn.get_definition(for_modification)` (`schema.py:212-259`): tipe kolom, `NOT NULL` untuk
-    /// `NOT_NULL_TYPES` dan `not_nullable`, `DEFAULT` (Check/Int `cint`, Currency/Float/Percent `flt` selalu ada;
-    /// tipe lain bila default tidak kosong, bukan `DEFAULT_SHORTCUTS`, tidak diawali `:`; `not_nullable` tanpa default
-    /// memakai `get_not_null_defaults`), `UNIQUE` bila `unique`, bukan `for_modification`, dan tipe bukan teks.
+    /// `DbColumn.get_definition(for_modification)` (`schema.py:212-259`): column type, `NOT NULL` for `NOT_NULL_TYPES`
+    /// and `not_nullable`, `DEFAULT` (always there for Check/Int `cint`, Currency/Float/Percent `flt`; other types if
+    /// the default is not empty, not in `DEFAULT_SHORTCUTS`, and does not start with `:`; `not_nullable` without a
+    /// default uses `get_not_null_defaults`), `UNIQUE` if `unique`, not `for_modification`, and the type is not text.
     pub fn definition(&self, for_modification: bool) -> Option<String> {
         let mut column_def = self.column_type()?;
         let mut null = !is_not_null_type(&self.fieldtype);
@@ -245,16 +245,17 @@ impl ColumnSpec {
         Some(column_def)
     }
 
-    /// Tipe dasar `type_map` fieldtype kolom ini (`frappe.db.type_map.get(fieldtype)[0]`).
+    /// The `type_map` base type of this column's fieldtype (`frappe.db.type_map.get(fieldtype)[0]`).
     pub fn base_type(&self) -> Option<&'static str> {
         base_type(&self.fieldtype)
     }
 
-    /// `DbColumn.default_changed(current_def)` (`schema.py:323-347`): kolom `decimal` lewat
-    /// [`ColumnSpec::default_changed_for_decimal`]; selain itu default DB dibuang kutipnya (`lstrip("'")`/`rstrip("'")`,
-    /// `\\` -> `\`; `NULL`/None = None) lalu dibandingkan per fieldtype: Int/Check `cint`, Currency/Float/Percent
-    /// `flt`, Time [`default_changed_for_time`], varchar/text/longtext sebagai teks (`cstr`; default DB None dibiarkan
-    /// None bila kolom NOT NULL), fieldtype lain apa adanya. Galat hanya dari cabang decimal (`ValueError`).
+    /// `DbColumn.default_changed(current_def)` (`schema.py:323-347`): `decimal` columns through
+    /// [`ColumnSpec::default_changed_for_decimal`]; otherwise the DB default loses its quotes
+    /// (`lstrip("'")`/`rstrip("'")`, `\\` -> `\`; `NULL`/None = None) and is compared per fieldtype: Int/Check `cint`,
+    /// Currency/Float/Percent `flt`, Time [`default_changed_for_time`], varchar/text/longtext as text (`cstr`; a None
+    /// DB default stays None if the column is NOT NULL), other fieldtypes as they are. Errors only come from the
+    /// decimal branch (`ValueError`).
     pub fn default_changed(&self, current: &CurrentColumn) -> Result<bool, FrappeError> {
         if current.column_type.contains("decimal") {
             return self.default_changed_for_decimal(current);
@@ -293,8 +294,8 @@ impl ColumnSpec {
         Ok(cur_default.as_deref() != new_default)
     }
 
-    /// `DbColumn.default_changed_for_decimal(current_def)` (`schema.py:349-378`). `float()` yang gagal di cabang
-    /// terakhir lolos sebagai `ValueError` (hanya `TypeError` yang ditangkap upstream).
+    /// `DbColumn.default_changed_for_decimal(current_def)` (`schema.py:349-378`). A `float()` that fails in the last
+    /// branch escapes as `ValueError` (upstream only catches `TypeError`).
     pub fn default_changed_for_decimal(
         &self,
         current: &CurrentColumn,
@@ -312,7 +313,7 @@ impl ColumnSpec {
             return Ok(false);
         }
         if empty(cur) {
-            // `float(self.default)` berhasil -> True, `ValueError` -> False.
+            // `float(self.default)` succeeds -> True, `ValueError` -> False.
             return Ok(py_float_str(new.unwrap_or_default()).is_some());
         }
         if empty(new) {
@@ -324,7 +325,7 @@ impl ColumnSpec {
     }
 }
 
-/// `float(s)` Python: `ValueError: could not convert string to float: '<s>'` bila gagal.
+/// Python's `float(s)`: `ValueError: could not convert string to float: '<s>'` on failure.
 fn py_float(s: &str) -> Result<f64, FrappeError> {
     py_float_str(s).ok_or_else(|| {
         FrappeError::new(
@@ -334,8 +335,8 @@ fn py_float(s: &str) -> Result<f64, FrappeError> {
     })
 }
 
-/// Satu komponen `%H`/`%M`/`%S` `_strptime`: 1-2 digit ASCII, dua digit dibatasi `first_max` untuk digit pertama
-/// (`%H`: `2[0-3]|[0-1]\d|\d`, `%M`: `[0-5]\d|\d`, `%S`: `6[0-1]|[0-5]\d|\d`).
+/// One `%H`/`%M`/`%S` component of `_strptime`: 1-2 ASCII digits, two digits are limited by `first_max` for the first
+/// digit (`%H`: `2[0-3]|[0-1]\d|\d`, `%M`: `[0-5]\d|\d`, `%S`: `6[0-1]|[0-5]\d|\d`).
 fn strptime_part(p: &str, kind: char) -> Option<u32> {
     let b = p.as_bytes();
     if b.is_empty() || b.len() > 2 || !b.iter().all(u8::is_ascii_digit) {
@@ -355,9 +356,9 @@ fn strptime_part(p: &str, kind: char) -> Option<u32> {
     Some(v)
 }
 
-/// `datetime.strptime(val, fmt).time().strftime("%H:%M:%S.%f")` untuk tiga format `default_changed_for_time`
-/// (`%H:%M:%S.%f`, `%H:%M:%S`, `%H:%M`); detik 60/61 lolos regex tetapi `datetime(...)` menolaknya (`ValueError`).
-/// Digit hanya ASCII (regex `\d` Python juga menerima digit Unicode; tidak dipakai default Time).
+/// `datetime.strptime(val, fmt).time().strftime("%H:%M:%S.%f")` for the three `default_changed_for_time` formats
+/// (`%H:%M:%S.%f`, `%H:%M:%S`, `%H:%M`); seconds 60/61 pass the regex but `datetime(...)` rejects them (`ValueError`).
+/// Only ASCII digits (Python's regex `\d` also accepts Unicode digits; Time defaults do not use them).
 fn strptime_time(val: &str, fmt: usize) -> Option<String> {
     let parts: Vec<&str> = val.split(':').collect();
     let (h, m, s, us) = match (fmt, parts.as_slice()) {
@@ -385,8 +386,8 @@ fn strptime_time(val: &str, fmt: usize) -> Option<String> {
     Some(format!("{h:02}:{m:02}:{s:02}.{us:06}"))
 }
 
-/// `normalize_time(val)` di `DbColumn.default_changed_for_time`: kosong -> None, tiga format dicoba berurutan, gagal
-/// semua -> teks apa adanya.
+/// `normalize_time(val)` in `DbColumn.default_changed_for_time`: empty -> None, three formats are tried in order, all
+/// fail -> the text as it is.
 fn normalize_time(val: Option<&str>) -> Option<String> {
     let v = val.filter(|v| !v.is_empty())?;
     (0..3)
@@ -405,7 +406,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn get_definition_aturan_dasar() {
+    fn get_definition_basic_rules() {
         assert_eq!(
             get_definition("Data", None, None, None).unwrap(),
             "varchar(140)"
@@ -471,7 +472,7 @@ mod tests {
     }
 
     #[test]
-    fn escape_seperti_mysqlclient() {
+    fn escape_like_mysqlclient() {
         assert_eq!(escape_default(""), "''");
         assert_eq!(escape_default("10%"), "'10%%'");
         assert_eq!(escape_default("10%`x"), "'10%%\\`x'");
@@ -482,8 +483,8 @@ mod tests {
         assert_eq!(escape_default("a\0b\r\u{1a}é"), "'a\\0b\\r\\Zé'");
     }
 
-    /// `SPECIAL_CHAR_PATTERN` `[\W]` `re.UNICODE`: huruf/digit Unicode lolos (golden `câmpo`, `名前`), tanda baca dan
-    /// spasi Unicode tidak.
+    /// `SPECIAL_CHAR_PATTERN` `[\W]` `re.UNICODE`: Unicode letters/digits pass (golden `câmpo`, `名前`), punctuation and
+    /// Unicode spaces do not.
     #[test]
     fn validate_column_name_unicode() {
         assert_eq!(validate_column_name("custom_x1").unwrap(), "custom_x1");

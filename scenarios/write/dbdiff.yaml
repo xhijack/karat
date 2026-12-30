@@ -1,73 +1,75 @@
-# Aturan dbdiff (tahap S4, docs/m3/suite.md H6, docs/m3/plan.md M3-D13 butir 1-2). Bukan skenario: dilewati pemuat
-# skenario `karat-difftest`, divalidasi `--check` (crates/karat-difftest/src/dbdiff.rs: Config::problems).
+# Dbdiff rules (stage S4, docs/m3/suite.md H6, docs/m3/plan.md M3-D13 items 1-2). Not a scenario: skipped by the
+# scenario loader of `karat-difftest`, validated by `--check` (crates/karat-difftest/src/dbdiff.rs: Config::problems).
 #
-# Per tabel (nama tabel MariaDB, mis. `tabKT Simple`):
-#   exclude: true          tabel tidak dibandingkan sama sekali
-#   exclude_columns: [..]  kolom dibuang dari kedua sisi
-#   mask_columns: [..]     nilai tidak-NULL diganti <MASK> (ada/tidaknya nilai tetap dibandingkan)
-#   mask_patterns: {kolom: [regex, ..]}  kecocokan regex diganti <MASK>
-#   decrypt: [..]          token Fernet `gAAAAA...` didekripsi dengan encryption_key bersama (M3-D17)
-#   decrypt_invalid: [..]  token Fernet literal dari kunci lain (fixture); dibandingkan literal, token gagal lain dilaporkan
-#   full:                  hanya dbdiff penuh (`karat-difftest dbdiff`), hanya tabSessions (K14):
-#     number_columns: {kolom: PREFIX}   nilai -> <PREFIXn> per sisi menurut urutan baris; kolom tidak ikut urutan
-#     json_keys: {kolom: {key: PH}}     nilai string tidak kosong key JSON di kolom teks -> <PH>
-#   reason / deviation     wajib salah satu; deviation = DEV-n terdaftar dan belum dicabut di docs/deviations.md
+# Per table (MariaDB table name, e.g. `tabKT Simple`):
+#   exclude: true          the table is not compared at all exclude_columns: [..]  the columns are dropped from both
+#   sides mask_columns: [..]     non-NULL values are replaced with <MASK> (whether there is a value is still compared)
+#   mask_patterns: {column: [regex, ..]}  regex matches are replaced with <MASK> decrypt: [..]          Fernet tokens
+#   `gAAAAA...` are decrypted with the shared encryption_key (M3-D17) decrypt_invalid: [..]  literal Fernet tokens of
+#   another key (fixture); compared literally, other failing tokens are reported full:                  full dbdiff only
+#   (`karat-difftest dbdiff`), only tabSessions (K14):
+#     number_columns: {column: PREFIX}  value -> <PREFIXn> per side in row order; the column does not take part in the ordering
+#     json_keys: {column: {key: PH}}    non-empty string value of a JSON key in a text column -> <PH>
+#   reason / deviation     one of them is required; deviation = a DEV-n registered and not yet withdrawn in
+#   docs/deviations.md
 #
-# Selain aturan ini, baris kedua sisi selalu dinormalisasi seperti db_check (nama hash <Hn>, timestamp <TSn>,
-# masker sisi <SID>/<CLIENT_IP>/<DB>/<UNIQ>). Aturan baru hanya untuk nilai yang acak per tulis atau beda yang
-# tercatat sebagai deviasi; jangan menambah aturan supaya selisih perilaku hilang.
+# Besides these rules, the rows of both sides are always normalised like db_check (hash names <Hn>, timestamps <TSn>,
+# side masks <SID>/<CLIENT_IP>/<DB>/<UNIQ>). Add a rule only for values that are random per write or for differences
+# recorded as a deviation; do not add rules to make a behaviour difference go away.
 tables:
   __Auth:
-    # utils/password.py: encrypt (Fernet, IV acak per tulis) untuk field Password terenkripsi (encrypted = 1),
-    # passlibctx.hash (salt acak) untuk password login (encrypted = 0).
+    # utils/password.py: encrypt (Fernet, random IV per write) for encrypted Password fields (encrypted = 1),
+    # passlibctx.hash (random salt) for login passwords (encrypted = 0).
     decrypt: [password]
-    # Fixture v5 F7 (`seed.py:BADTOKEN`, KT Types `kt5-badtoken`): token dari kunci Fernet lain, sengaja tidak bisa
-    # didekripsi (`utils/password.py:decrypt` -> 417 di kedua sisi). Hanya token persis ini dibandingkan literal; token
-    # lain yang gagal didekripsi tetap dilaporkan (G1 M5).
+    # Fixture v5 F7 (`seed.py:BADTOKEN`, KT Types `kt5-badtoken`): a token from another Fernet key that deliberately
+    # cannot be decrypted (`utils/password.py:decrypt` -> 417 on both sides). Only exactly this token is compared
+    # literally; other tokens that fail to decrypt are still reported (G1 M5).
     decrypt_invalid:
       - "gAAAAABpLiwAAAAAAAAAAAAAAAAAAAAAABvOxqql6glKC3nYSR_dSWFpp3hY5QDzeYspJ4YmfBqnB9C2_fxGaDsvJeCNenZrFjOXW_LPvUmrX2gOgJJJ5oc="
     mask_patterns:
       password: ['^\$pbkdf2-sha256\$[0-9]+\$[^$]+\$[^$]+$']
-    reason: "IV Fernet dan salt pbkdf2 acak per tulis; isi terenkripsi dibandingkan setelah dekripsi; kt5-badtoken literal (F7)"
+    reason: "Fernet IV and pbkdf2 salt are random per write; encrypted content is compared after decryption; kt5-badtoken literal (F7)"
   tabSessions:
-    # sessions.py: Session.start (csrf_token = frappe.generate_hash()); sid sudah disamarkan <SID> dari cookie.
+    # sessions.py: Session.start (csrf_token = frappe.generate_hash()); the sid is already masked as <SID> from the
+    # cookie.
     mask_patterns:
       sessiondata: ["'csrf_token': '[0-9a-f]+'", '"csrf_token": "[0-9a-f]+"']
-    # K14 (docs/m3/handoff-keputusan.md "Adendum orchestrator", docs/difftest.md "Normalisasi lingkungan"): dbdiff
-    # penuh berjalan sebagai proses terpisah tanpa cookie skenario, jadi masker runner <SID_HASH> (sid tersimpan =
-    # sessions.py: hash_sid, dari Session.insert_session_record) dan <CLIENT_IP> (session_ip =
-    # frappe.local.request_ip, sessions.py: Session.start dan Session.update) tidak ada untuk sesi yang tersisa di akhir
-    # suite. Timestamp di sessiondata (creation, last_updated) dan lastupdate sudah menjadi <TSn> lewat token biasa.
-    # user, status, key lain, dan jumlah baris tetap dibandingkan.
+    # K14 (docs/m3/handoff-keputusan.md "Adendum orchestrator", docs/difftest.md "Normalisasi lingkungan"): the full
+    # dbdiff runs as a separate process without scenario cookies, so the runner masks <SID_HASH> (the stored sid =
+    # sessions.py: hash_sid, from Session.insert_session_record) and <CLIENT_IP> (session_ip = frappe.local.request_ip,
+    # sessions.py: Session.start and Session.update) are not there for sessions left at the end of the suite. The
+    # timestamps in sessiondata (creation, last_updated) and lastupdate already become <TSn> through the normal tokens.
+    # user, status, the other keys, and the row count are still compared.
     full:
       number_columns: { sid: SID }
       json_keys: { sessiondata: { session_ip: CLIENT_IP } }
-    reason: "csrf_token sesi acak per login (sessions.py: Session.start); dbdiff penuh: sid acak dan IP klien per sisi (K14)"
+    reason: "session csrf_token is random per login (sessions.py: Session.start); full dbdiff: random sid and client IP per side (K14)"
   tabDashboard Chart:
     # utils/dashboard.py:cache_source -> generate_and_cache_results: frappe.enqueue(update_last_synced_on,
-    # synced_on=frappe.utils.now(), job_id="chart-last-synced:<site>:<chart>", deduplicate=True). Kedua sisi
-    # menjalankannya di worker (oracle RQ, Karat `karat worker` sejak M5 S10; job kedua dengan job_id yang masih antre
-    # dibuang), jadi nilainya waktu enqueue yang berbeda per sisi dan per dedup (sisa ketidakdeterministikan DEV-29).
-    # Ada/tidaknya nilai tetap dibandingkan (M4-D6, S5b).
+    # synced_on=frappe.utils.now(), job_id="chart-last-synced:<site>:<chart>", deduplicate=True). Both sides run it in a
+    # worker (oracle RQ, Karat `karat worker` since M5 S10; a second job with a job_id that is still queued is dropped),
+    # so the value is the enqueue time, which differs per side and per dedup (the remaining nondeterminism of DEV-29).
+    # Whether there is a value is still compared (M4-D6, S5b).
     mask_columns: [last_synced_on]
     deviation: DEV-29
   tabError Log:
-    # utils/error.py:log_error (frappe.log_error, mis. desk/doctype/bulk_update/bulk_update.py:_bulk_action "Bulk action
-    # failed"): `error` = frappe.get_traceback() dan `fingerprint` = sha1 frame traceback Python
-    # (utils/error.py:get_error_fingerprint). Karat tidak punya traceback Python (D-1): `error` berisi teks error gaya
-    # Karat dan `fingerprint` md5 jenis exception + lokasi (DEV-37, diperluas M5 S9). Baris tetap dibandingkan (jumlah,
-    # method, reference_*, seen, owner, metadata, trace_id); `error` hanya ada/tidaknya. Muncul di dbdiff penuh segmen
-    # sejak skenario M4 bergerbang (G4: `write/bulk/submit_error_log`, tabel MyISAM sehingga baris bertahan lintas
-    # rollback). M5 S9: Error Log lewat REST (`write/jobs/error_log_*`) membawa `error`/`fingerprint` dari klien (sama di
-    # kedua sisi); snapshot 5xx tidak pernah menulis tabel ini (antrean Redis `insert_queue_for_Error Log`), jadi celah
-    # MyISAM W4 menangkap tulisan Error Log per skenario tanpa aturan tambahan.
-    # M5 S10: Error Log job gagal dari worker (`utils/background_jobs.py:execute_job` -> `frappe.log_error(title=
-    # method_name)`, `write/bulk/submit_missing_doc_error_log`) membawa `metadata` `background_job`
-    # (`utils/error.py:get_error_metadata`, `frappe.as_json` indent 1 key terurut). Nilai acak atau khas proses dimasker:
-    # `job_id` (`<site>||<uuid4>`), `queue` (`<bench_id>:<antrean>`, path bench berbeda per sisi), `kwargs.site`
-    # (nama site per sisi), serta `job_name` dan `kwargs.method` (oracle: repr fungsi `<function _bulk_action at
-    # 0x...>` untuk `frappe.enqueue(<fungsi>)`, alamat acak per proses; Karat: path bertitik, DEV-37). `method`,
-    # `kwargs.job_name`, `kwargs.kwargs`, `kwargs.user`, `type`, dan `user` tetap dibandingkan.
+    # utils/error.py:log_error (frappe.log_error, e.g. desk/doctype/bulk_update/bulk_update.py:_bulk_action "Bulk action
+    # failed"): `error` = frappe.get_traceback() and `fingerprint` = sha1 of the Python traceback frames
+    # (utils/error.py:get_error_fingerprint). Karat has no Python traceback (D-1): `error` holds Karat-style error text
+    # and `fingerprint` the md5 of the exception type + location (DEV-37, extended in M5 S9). The rows are still
+    # compared (count, method, reference_*, seen, owner, metadata, trace_id); for `error` only whether it is there. It
+    # has appeared in the full segment dbdiff since the M4 scenarios are gated (G4: `write/bulk/submit_error_log`, a
+    # MyISAM table, so the rows survive a rollback). M5 S9: an Error Log through REST (`write/jobs/error_log_*`) carries
+    # `error`/`fingerprint` from the client (the same on both sides); a 5xx snapshot never writes this table (Redis
+    # queue `insert_queue_for_Error Log`), so the MyISAM gap W4 catches Error Log writes per scenario without extra
+    # rules. M5 S10: the Error Log of a failed job from the worker (`utils/background_jobs.py:execute_job` ->
+    # `frappe.log_error(title= method_name)`, `write/bulk/submit_missing_doc_error_log`) carries `metadata`
+    # `background_job` (`utils/error.py:get_error_metadata`, `frappe.as_json` indent 1, sorted keys). Values that are
+    # random or specific to a process are masked: `job_id` (`<site>||<uuid4>`), `queue` (`<bench_id>:<queue>`, the bench
+    # path differs per side), `kwargs.site` (the site name per side), and `job_name` and `kwargs.method` (oracle: the
+    # function repr `<function _bulk_action at 0x...>` for `frappe.enqueue(<function>)`, a random address per process;
+    # Karat: a dotted path, DEV-37). `method`, `kwargs.job_name`, `kwargs.kwargs`, `kwargs.user`, `type`, and `user` are
+    # still compared.
     mask_columns: [error]
     mask_patterns:
       metadata:
@@ -79,50 +81,105 @@ tables:
     exclude_columns: [fingerprint]
     deviation: DEV-37
   tabDeleted Document:
-    # File hasil File.optimize_file (`write/file/optimize_file`, berkas `e2e-<uniq>-opt.jpg`): byte encoder PIL vs crate
-    # `image` berbeda (DEV-35), jadi `content_hash` dan `file_size` di JSON `data` Deleted Document File itu berbeda
-    # (oracle 6.463 byte, Karat 11.158 byte). Skenarionya `db_diff: off` (DEV-35), tetapi tulisannya ikut dbdiff penuh
-    # segmen sebelum reset berikutnya (L7-04; ditemukan run penutupan S18b `20261212T232153Z`). Pola hanya cocok untuk
-    # rentang `content_hash` .. `file_size` (kunci terurut `frappe.as_json`, indent 1) baris File bernama `e2e-*-opt.jpg`;
-    # Deleted Document lain (dedup `content_hash`, unggahan biasa, DocType lain) tetap dibandingkan utuh.
+    # The File produced by File.optimize_file (`write/file/optimize_file`, file `e2e-<uniq>-opt.jpg`): the encoder bytes
+    # of PIL and of the `image` crate differ (DEV-35), so `content_hash` and `file_size` in the JSON `data` of the
+    # Deleted Document of that File differ (oracle 6,463 bytes, Karat 11,158 bytes). The scenario has `db_diff: off`
+    # (DEV-35), but its writes are part of the full segment dbdiff before the next reset (L7-04; found by the S18b
+    # closing run `20261212T232153Z`). The pattern matches only the range `content_hash` .. `file_size` (sorted keys of
+    # `frappe.as_json`, indent 1) of a File row named `e2e-*-opt.jpg`; other Deleted Documents (`content_hash` dedup,
+    # normal uploads, other DocTypes) are still compared in full. The four patterns after it: the Email Queue and
+    # Communication deleted by `undo_email_send` (write/email/composer_undo_relink) store the MIME and `message_id` in
+    # the JSON `data`. What is random per send is the same as for `tabEmail Queue.message` below; here only the local
+    # part of the Message-Id (`make_msgid`: time.pid.random) is masked, its domain is still compared.
     mask_patterns:
-      data: ['"content_hash": "[0-9a-f]{32}",\n "creation": "[^"]*",\n "docstatus": 0,\n "doctype": "File",\n "file_name": "e2e-[^"]*-opt\.jpg",\n "file_size": [0-9]+']
+      data:
+        - '"content_hash": "[0-9a-f]{32}",\n "creation": "[^"]*",\n "docstatus": 0,\n "doctype": "File",\n "file_name": "e2e-[^"]*-opt\.jpg",\n "file_size": [0-9]+'
+        - '===============[0-9]{19}=='
+        - 'Message-Id: <[0-9]+\.[0-9]+\.[0-9]+@'
+        - '"message_id": "[0-9]+\.[0-9]+\.[0-9]+@'
+        - 'Date: [A-Z][a-z]{2}, [0-9]{2} [A-Z][a-z]{2} [0-9]{4} [0-9]{2}:[0-9]{2}:[0-9]{2} [-+][0-9]{4}'
     deviation: DEV-35
-  # --- Bagian User (M5 S17, plan.md 3.2 S17 dan 5.1). `tabUser.reset_password_key` = sha256 kunci acak
-  # (`user.py:reset_password`: `key = frappe.generate_hash()`, `db_set("reset_password_key", sha256_hash(key))`; ditulis
-  # juga bila email sambutan gagal karena Email Account keluar tidak ada) dan Version yang mencatat perubahannya
-  # (`db_set` -> `track_changes` User); `tabUser Social Login.userid` provider `frappe` =
-  # `frappe.generate_hash(length=39)` (`user.py:set_frappe_social_login_userid`). Ada/tidaknya nilai tetap dibandingkan.
+    reason: "MIME boundary, Message-Id make_msgid, and sending Date are random per send in the JSON of deleted Email Queue and Communication documents (email_body.py, delete_doc.py:add_to_deleted_document)"
+  # --- User part (M5 S17, plan.md 3.2 S17 and 5.1). `tabUser.reset_password_key` = sha256 of a random key
+  # (`user.py:reset_password`: `key = frappe.generate_hash()`, `db_set("reset_password_key", sha256_hash(key))`; also
+  # written when the welcome email fails because there is no outgoing Email Account) and the Version that records its
+  # change (`db_set` -> `track_changes` of User); `tabUser Social Login.userid` of provider `frappe` =
+  # `frappe.generate_hash(length=39)` (`user.py:set_frappe_social_login_userid`). Whether there is a value is still
+  # compared.
   tabUser:
     mask_columns: [reset_password_key]
-    reason: "reset_password_key sha256 kunci acak per run (user.py:reset_password)"
+    reason: "reset_password_key is the sha256 of a key that is random per run (user.py:reset_password)"
   tabUser Social Login:
     mask_columns: [userid]
-    reason: "userid provider frappe acak per insert User (user.py:set_frappe_social_login_userid, generate_hash(length=39))"
+    reason: "userid of the frappe provider is random per User insert (user.py:set_frappe_social_login_userid, generate_hash(length=39))"
   tabVersion:
     mask_patterns:
       data:
         - '"reset_password_key",(null|""|"[0-9a-f]{64}"),"[0-9a-f]{64}"'
+        # The key that was already used (`user.py:update_password`); its replacement value is still compared.
+        - '"reset_password_key","[0-9a-f]{64}'
         - '"last_reset_password_key_generated_on",(null|"[^"]*"),"[0-9]{2}-[0-9]{2}-[0-9]{4} [0-9]{2}:[0-9]{2}:[0-9]{2}"'
-    reason: "Version db_set reset_password_key: sha256 kunci acak per run (user.py:reset_password); waktu pembuatannya diformat format tanggal sistem (dd-mm-yyyy), tidak dikenali token timestamp"
-  # --- Bagian customize (M5 S16, plan.md 3.2 S16 dan 5.1): tanpa aturan. `tabCustom Field`, `tabProperty Setter`,
-  # `tabPermission Log` (Custom Field dan Property Setter, `get_permission_log_options`), `tabDocType Link`/`Action`/
-  # `State` kustom, `tabSingles` (Customize Form, `CustomizeForm.on_update` menghapus barisnya), dan kolom tabel DocType
-  # yang di-ALTER (`ddl: true`, dbdiff skema) dibandingkan utuh: nama Custom Field `<dt>-<fieldname>` dan Property
-  # Setter `<doc_type>-<field>-<property>` deterministik, nama hash baris kustom dan Permission Log menjadi <Hn>,
-  # `changes` Permission Log (`frappe.as_json({"from", "to"}, indent=0)` tanpa field bawaan) tidak memuat nilai acak.
-  # Fieldname break tanpa label (`custom_field.py: set_fieldname`, `random_string(5)`) tidak dipakai skenario S16.
-  # --- Bagian Email Queue (G3-fix-u, K-M5-52: write/user/reset_password_outgoing dan change_password_outgoing, milestone
-  # M6). `message` = MIME utuh (`email_body.py:EMail.as_string`): boundary `email.generator` acak, header `Message-Id`
-  # (`get_message_id` = `email.utils.make_msgid`, acak per kirim) dan `Date` (`formatdate` detik kirim), serta kunci
-  # reset `key=` (`user.py:_reset_password`, `frappe.generate_hash`) dalam quoted-printable dengan soft line break.
-  # Hanya bagian itu yang disamarkan; subjek, pengirim, penerima, dan isi tetap dibandingkan.
+    reason: "Version of db_set reset_password_key: sha256 of a key that is random per run (user.py:reset_password); its creation time is formatted with the system date format (dd-mm-yyyy), which the timestamp token does not recognise"
+  # --- Customize part (M5 S16, plan.md 3.2 S16 and 5.1): no rules. `tabCustom Field`, `tabProperty Setter`,
+  # `tabPermission Log` (Custom Field and Property Setter, `get_permission_log_options`), custom
+  # `tabDocType Link`/`Action`/ `State`, `tabSingles` (Customize Form, `CustomizeForm.on_update` deletes its rows), and
+  # the columns of ALTERed DocType tables (`ddl: true`, schema dbdiff) are compared in full: the names of Custom Fields
+  # `<dt>-<fieldname>` and Property Setters `<doc_type>-<field>-<property>` are deterministic, the hash names of custom
+  # rows and Permission Log become <Hn>, `changes` of Permission Log (`frappe.as_json({"from", "to"}, indent=0)` without
+  # default fields) holds no random value except the order of the list of child rows (`tabPermission Log` below). The
+  # fieldname of a break without a label (`custom_field.py: set_fieldname`, `random_string(5)`) is not used by the S16
+  # scenarios.
+  tabPermission Log:
+    # core/doctype/permission_log/permission_log.py:get_changes_diff 110-111: when a document is changed, the lists of
+    # child rows in `from` and `to` = `[dict(i) for i in previous - current]` over two `set`s, so their order is random
+    # per Python process (random string hash). These lists are compared as multisets; the content, the number of
+    # occurrences, and all other text stay strict, and so does the list order of new or deleted documents
+    # (`get_changes`, not from a `set`).
+    unordered_sets: [changes]
+    reason: "order of the child row list in changes comes from a Python set (permission_log.py:get_changes_diff)"
+  # --- Email Queue part (G3-fix-u, K-M5-52: write/user/reset_password_outgoing and change_password_outgoing, milestone
+  # M6). `message` = the full MIME (`email_body.py:EMail.as_string`): random `email.generator` boundary, the headers
+  # `Message-Id` (`get_message_id` = `email.utils.make_msgid`, random per send) and `Date` (`formatdate`, the second of
+  # sending), and the reset key `key=` (`user.py:_reset_password`, `frappe.generate_hash`) in quoted-printable. Only
+  # those parts are masked; subject, sender, recipient, and content are still compared. The position of soft line breaks
+  # follows the length of the host, which differs by one letter between the sides, so the lines are joined first.
   tabEmail Queue:
-    mask_columns: [message_id]
+    # `error` = Python traceback; Karat writes its last line (DEV-37).
+    mask_columns: [message_id, error]
+    join_soft_breaks: [message]
     mask_patterns:
       message:
         - '===============[0-9]+=='
         - 'Message-Id: <[^>]+>'
+        # Message-Id of the Communication that is replied to; its header is compared by `expect_mail`
+        # (write/email/composer).
+        - '(In-Reply-To|References): <[^>]+>'
         - 'Date: [A-Z][a-z]{2}, [0-9]{2} [A-Z][a-z]{2} [0-9]{4} [0-9]{2}:[0-9]{2}:[0-9]{2} [-+][0-9]{4}'
-        - 'key=3D(?:[0-9a-f]|=\r?\n)+'
-    reason: "MIME boundary, Message-Id make_msgid, Date kirim, dan kunci reset generate_hash acak per kirim (email_body.py, user.py:_reset_password)"
+        - 'key=3D[0-9a-f]+'
+    reason: "MIME boundary, Message-Id make_msgid, sending Date, and the generate_hash reset key are random per send (email_body.py, user.py:_reset_password)"
+  # --- Communication part (M6 s38, write/email/composer): `email.py:_make` fills `message_id` with `make_msgid`.
+  tabCommunication:
+    mask_columns: [message_id]
+    reason: "Message-Id make_msgid is random per email (email_body.py:get_message_id)"
+  # The recipients of one queue entry come from `list(set(to + cc + bcc))`, so their order is random per process
+  # (K-M6-88). `status` and `error` go with the recipient; `idx`, `parent`, and the row count are still compared.
+  tabEmail Queue Recipient:
+    unordered_children: [recipient, status, error]
+    reason: "order of recipients from a Python set (email_queue.py:QueueBuilder.process, send_emails)"
+  # The links of one Communication are rebuilt from a `set` of DocType and name pairs, so their order is random per
+  # process (K-M6-123). The title goes with its link; `idx`, `parent`, and the row count are still compared.
+  tabCommunication Link:
+    unordered_children: [link_doctype, link_name, link_title]
+    reason: "order of links from a Python set (communication.py:deduplicate_timeline_links)"
+  # DocType made for write/email/composer_recipients: the seconds between the creation of the ticket, the incoming
+  # email, and its reply, that is, how long the scenario steps take on each side. Whether there is a value is still
+  # compared; the step "response time filled in" checks the range.
+  tabKT S38 Tiket:
+    mask_columns: [first_response_time, avg_response_time]
+    reason: "difference in seconds between steps (communication.py:update_first_response_time, set_avg_response_time)"
+  # --- Workflow part (M6 S15, write/workflow/*). `process_workflow_actions` collects the roles of the transitions in a
+  # Python `set` (`roles = {t.allowed for t in ...}`), so the order of the roles in `permitted_roles` is random per
+  # process (K-M6-78). `idx`, `parent`, the row count, and the set of roles per parent are still compared.
+  tabWorkflow Action Permitted Role:
+    unordered_children: [role]
+    reason: "order of permitted_roles from a Python set (workflow_action.py:process_workflow_actions)"

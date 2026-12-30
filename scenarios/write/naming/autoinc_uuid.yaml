@@ -1,10 +1,10 @@
-# Autoname `autoincrement` dan `UUID` (FR-DOC-7, fixture v3; tahap S7). `model/naming.py: set_new_name`:
-# autoincrement -> `frappe.db.get_next_sequence_val` (`SELECT nextval(kt_autoinc_id_seq)`, nama int, tanpa
-# `validate_name`; sequence tidak transaksional, jadi `isolation: reset` memulihkannya lewat
-# `ALTER SEQUENCE … RESTART`). UUID -> tanpa nama `str(uuid7())` (acak per sisi: DEV-2, nama disamarkan per sisi
-# lewat `capture` ber-`secret`), `__newname` dari `savedocs` divalidasi `UUID(name)` lalu dipakai apa adanya: respons
-# memuat nama asli, kolom `uuid` MariaDB menyimpan bentuk kanonis; bentuk yang lolos `UUID()` Python tetapi ditolak
-# MariaDB (kurung kurawal) -> 1292 500 OperationalError; bukan UUID -> `InvalidUUIDValue` 417.
+# Autoname `autoincrement` and `UUID` (FR-DOC-7, fixture v3; stage S7). `model/naming.py: set_new_name`: autoincrement
+# -> `frappe.db.get_next_sequence_val` (`SELECT nextval(kt_autoinc_id_seq)`, int name, without `validate_name`; a
+# sequence is not transactional, so `isolation: reset` restores it with `ALTER SEQUENCE … RESTART`). UUID -> without a
+# name `str(uuid7())` (random per side: DEV-2, the name is masked per side through a `capture` with `secret`),
+# `__newname` from `savedocs` is validated with `UUID(name)` and then used as it is: the response holds the original
+# name, MariaDB's `uuid` column stores the canonical form; a form that passes Python's `UUID()` but is rejected by
+# MariaDB (curly braces) -> 1292 500 OperationalError; not a UUID -> `InvalidUUIDValue` 417.
 name: write/naming/autoinc_uuid
 as: Administrator
 milestone: M3
@@ -16,7 +16,7 @@ headers:
 vars:
   t: "e2e-${uniq}-auto"
 steps:
-  - name: KT AutoInc nama int dari sequence
+  - name: KT AutoInc int name from the sequence
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -35,7 +35,7 @@ steps:
     db_check:
       - { table: tabKT AutoInc, where: "title like '${t}-%'" }
 
-  - name: KT AutoInc berikutnya
+  - name: next KT AutoInc
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -53,7 +53,7 @@ steps:
     db_check:
       - { table: tabKT AutoInc, where: "title like '${t}-%'" }
 
-  - name: KT UUID tanpa nama memakai uuid7
+  - name: KT UUID without a name uses uuid7
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -68,14 +68,14 @@ steps:
           title: "${t}-u1"
         action: Save
     expect_same: [status, headers.content-type, body]
-    # uuid7 acak per sisi (DEV-2): nilainya disamarkan per sisi menjadi <UUID> di body, db_check, dan dbdiff, jadi
-    # posisi nama tetap dibandingkan (docs, docinfo, kolom name).
+    # uuid7 is random per side (DEV-2): its value is masked per side as <UUID> in the body, db_check, and dbdiff, so
+    # the position of the name is still compared (docs, docinfo, the name column).
     capture:
       u1: { path: "body.docs[0].name", secret: UUID }
     db_check:
       - { table: tabKT UUID, where: "title = '${t}-u1'" }
 
-  - name: KT UUID __newname valid huruf besar, respons apa adanya, kolom uuid menormalkan
+  - name: KT UUID valid uppercase __newname, response as is, the uuid column normalizes it
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -94,7 +94,7 @@ steps:
     db_check:
       - { table: tabKT UUID, where: "title = '${t}-u2'" }
 
-  - name: KT UUID __newname berkurung lolos UUID Python, ditolak kolom uuid 1292
+  - name: KT UUID __newname in braces passes the Python UUID, rejected by the uuid column 1292
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -113,7 +113,7 @@ steps:
     db_check:
       - { table: tabKT UUID, where: "title = '${t}-u4'" }
 
-  - name: KT UUID __newname bukan UUID 417 InvalidUUIDValue
+  - name: KT UUID __newname is not a UUID 417 InvalidUUIDValue
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs

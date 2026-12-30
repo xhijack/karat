@@ -1,0 +1,1211 @@
+# Kepemilikan file M6 (docs/m6/plan.md bagian 3.2 dan 9, M6-D22). Bawaan scripts/commit-own.sh sejak S1 (22 Des
+# 2026); tabel M5, M4, dan M3 hanya lewat COMMIT_OWN_OWNERS.
+#
+# Format: tiga kolom dipisah TAB: <tahap> <pola> <catatan>. Baris kosong dan baris berawalan # diabaikan, kecuali
+# direktif `#@` di bawah yang dibaca `scripts/commit-own.sh --check-owners`.
+# - <tahap>: nama kanonis (S1..S22 dengan S7a/S7b, S11a/S11b, S22a/S22b; S31..S38; G1..G4, G<n>-fix, G<n>-fix-<huruf>; ORCH),
+#   atau `*` untuk file bersama (boleh dipakai semua tahap, hanya hunk miliknya). `-s` menormalkan S07A -> S7a,
+#   G01 -> G1, G02-FIX-C -> G2-fix-c. S7, S11, dan S22 tanpa sufiks tidak punya baris dan ditolak. R0 dan reviewer baca
+#   saja: tanpa baris (docs/m6/review-*.md di-commit ORCH atau agen gerbang).
+# - Tahap G<n>-fix memakai baris G<n> ditambah baris G<n>-fix bila ada; G<n>-fix-<huruf> memakai barisnya sendiri
+#   ditambah baris G<n>, tidak pernah baris G<n>-fix. Sesudah gerbang G<n> ditutup, ORCH menghapus baris G<n>. Lajur
+#   perbaikan paralel dibatasi dengan pengecualian `!` di barisnya sendiri (pola G4-fix M5).
+# - <pola>: path relatif akar repo, dicocokkan dengan pola glob bash `[[ path == pola ]]`. `*` juga melewati `/`, jadi
+#   `dir/*` mencakup seluruh isi pohon `dir/` (plan menulisnya `dir/**`). Kurung kurawal tidak dikenal: satu file satu
+#   baris. Pola berawalan `!` mengecualikan path dari kepemilikan tahap itu dan menang atas semua pola positif tahap
+#   itu, termasuk baris `*`.
+# - <catatan> bertanda `(baru)`: pola belum cocok dengan berkas mana pun di `git ls-files` (berkas dibuat tahap itu).
+#   Pola tanpa berkas yang cocok dan tanpa tanda itu ditolak --check-owners. Tanda boleh tertinggal sesudah berkasnya
+#   ada.
+# - <catatan> memuat kata `hunk`: tahap itu hanya memiliki hunk yang disebut di file bersama (`--patch`). Pola dua tahap
+#   yang serentak dalam satu gelombang (direktif `#@`) hanya boleh bertumpang tindih bila paling sedikit satu barisnya
+#   bercatatan `hunk` (plan bagian 9 "Satu penulis per file bersama"); selain itu ditolak --check-owners.
+# - Skrip hanya memeriksa path; aturan hunk tetap tanggung jawab tahap. Skrip yang mungkin sedang dijalankan agen lain
+#   disunting baca-ubah-`mv` di dalam `flock target/locks/<nama>.lock` (M5-D22 f).
+# - Uji integrasi Rust baru yang tidak disebut plan memakai nama `crates/<crate>/tests/m6sNN_*` (NN = nomor tahap), dan
+#   skenario baru memakai direktori area tahapnya. Path lain diminta ke ORCH lewat bagian "Permintaan" handoff.
+# - Baris hunk yang tidak ada di butir "Pemilik" plan (turunan docs/m6/interfaces.md, dan berkas pemuat komentar
+#   `STUB S-*` baris registri tahap itu menurut plan 4.1) bercatatan "S1:".
+#
+# Gelombang dan lajur (plan 3.1): `#@lajur <gelombang> <A|B> <tahap>...` (lajur A dan B satu gelombang serentak; tahap
+# dalam satu lajur berurutan) dan `#@sendiri <tahap>...` (tidak pernah serentak dengan tahap lain). Setiap tahap S<n>
+# yang punya baris disebut tepat sekali. `#@serentak <tahap>...` menambah pasangan serentak di luar aturan lajur.
+#@sendiri S1 S22a S22b
+#@lajur 1 A S3 S2 S4
+#@lajur 1 B S5 S6
+#@lajur 2 A S7a S7b S9
+#@lajur 2 B S8 S10
+#@lajur 3 A S17 S13
+#@lajur 3 B S16 S18 S20
+#@lajur 4 A S11a S11b S12
+#@lajur 4 B S15 S19 S14 S21
+#@lajur 5 A S31 S32 S33 S34 S35 S36 S37 S38
+#@serentak S2 S3 S4 S5 S6
+#@serentak S7a S13
+#@serentak S7b S9
+#@serentak S7b S13
+#@serentak S9 S13
+#@serentak S10 S13
+#@serentak S31 S32 S33 S34 S35 S36 S37 S38
+# K-M6-10: batas agen serentak 4, jadi S2..S6 bisa berjalan serentak walau S3, S2, S4 selajur dan S5, S6 selajur. Direktif
+# `#@serentak` menambah pasangan selajur itu ke aturan `hunk`; tambah barisnya bila ORCH menyerentakkan tahap lain.
+
+# --- File bersama (hanya hunk milik tahap; plan bagian 9) ---
+*	crates/*/src/lib.rs	
+*	crates/*/src/*/mod.rs	
+*	crates/karat-doc/src/controller.rs	
+*	crates/karat-doc/src/virtuals.rs	
+*	crates/karat-doc/src/doc_events.rs	
+*	crates/karat-doc/tests/core_controllers.rs	hunk
+*	crates/karat-doc/tests/d4_paths.rs	hunk
+*	crates/karat-doc/tests/hook_order.rs	hunk
+*	crates/karat-difftest/data/reset-only-doctypes.txt	(baru)
+*	crates/karat-difftest/data/ddl-doctypes.txt	(baru)
+*	docs/stubs.md	
+*	docs/deviations.md	
+
+# --- Orchestrator dan gerbang ---
+ORCH	*	
+G1	*	
+G2	*	
+G3	*	
+G4	*	
+
+# --- Gelombang 0: S1 ---
+S1	docs/m6/decisions.md	
+S1	docs/m6/interfaces.md	(baru)
+S1	docs/m6/owners.tsv	(baru)
+S1	docs/m6/plan.md	hunk
+S1	docs/m6/handoff-s01.md	(baru)
+S1	scripts/commit-own.sh
+S1	scripts/commit-own-test.sh
+S1	crates/karat-cli/tests/stub_registry.rs	
+S1	docs/spec-errata.md	
+S1	docs/adr/0003-stub-m1-melewati-m4.md	hunk
+S1	scenarios/write/user/reset_password_guard_s_doc_08.yaml	
+S1	scenarios/write/user/update_password_guard_s_doc_08.yaml	
+S1	scenarios/write/user/save_side_writes_guard_s_doc_08.yaml	
+S1	docs/m5/decisions.md	
+S1	docs/m5/workflows.tsv	
+S1	docs/m5/handoff-keputusan.md	
+S1	THIRD_PARTY_NOTICES.md	hunk
+
+# --- Gelombang 1 lajur A: S3, S2, S4 ---
+S3	scripts/oracle-sandbox.sh
+S3	docs/m6/handoff-s03b.md	(baru)
+S3	scripts/harness.sh	hunk
+S3	crates/karat-difftest/src/dbdiff*
+S3	crates/karat-difftest/src/runner*
+S3	crates/karat-difftest/src/fsrestore.rs	
+S3	crates/karat-difftest/src/reset*	(baru)
+S3	crates/karat-difftest/src/scenario*
+S3	crates/karat-difftest/src/main.rs	hunk
+S3	crates/karat-difftest/src/suite.rs	
+S3	crates/karat-difftest/src/template.rs	
+S3	crates/karat-difftest/src/gen.rs	
+S3	crates/karat-difftest/src/guard.rs	
+S3	crates/karat-difftest/src/property.rs	hunk
+S3	oracle/scripts/oracle_cache_clear*	
+S3	crates/karat-difftest/tests/dbdiff_db.rs	
+S3	crates/karat-difftest/tests/runner_o4.rs	
+S3	scenarios/write/dbdiff.yaml	hunk
+S3	scenarios/write/harness/m6_*	(baru)
+S3	scripts/res-lock.sh	
+S3	docs/difftest.md	
+S3	crates/karat-difftest/src/oracle_jobs.rs	hunk
+S3	e2e/tests/target-kind.ts	hunk
+S3	e2e/scripts/target-kind-selftest.ts	
+S3	e2e/tests/helpers.ts	hunk
+S3	docs/m6/handoff-s03.md	(baru)
+S3	crates/*/tests/m6s03_*	(baru)
+S2	docs/adr/0003-stub-m1-melewati-m4.md	hunk
+S2	docs/adr/0010-*.md	(baru)
+S2	crates/karat-doc/src/server_script.rs	(baru)
+S2	crates/karat-perm/src/hooks/mod.rs	hunk
+S2	crates/karat-core/src/server_script.rs	(baru)
+S2	crates/karat-core/src/error.rs	hunk
+S2	crates/karat-doc/src/guard.rs	hunk
+S2	crates/karat-doc/src/user/validate.rs	hunk
+S2	crates/karat-doc/src/validate.rs	hunk
+S2	scenarios/write/server_script/*	(baru)
+S2	crates/karat-doc/src/dispatch.rs	hunk
+S2	crates/karat-doc/src/scheduled_job_type.rs	hunk
+S2	crates/karat-perm/src/cache.rs	hunk
+S2	crates/karat-desk/tests/g4fixu_user_save_side_writes_db.rs	hunk
+S2	docs/m6/handoff-s02.md	(baru)
+S2	crates/*/tests/m6s02_*	(baru)
+S2	crates/karat-doc/src/activity_log.rs	hunk
+S12	crates/karat-doc/src/activity_log.rs	hunk
+S12	crates/karat-doc/src/system_settings.rs	hunk
+S2	crates/karat-desk/src/misc/notifications.rs	hunk
+S2	crates/karat-perm/src/rights.rs	hunk
+S2	crates/karat-doc/src/user/side_writes.rs	hunk
+S2	crates/karat-desk/src/user_admin/account.rs	hunk
+S4	scripts/ci.sh	hunk
+S4	scripts/ci-parallel-test.sh	
+S4	scripts/report/ci-stats.py
+S4	scripts/report/cost.py
+S4	scripts/report/loc.py
+S4	scripts/report/test-cost.sh	
+S4	scripts/check-m6-docs.sh	(baru)
+S4	scripts/ci-acceptance-map-m6.tsv	(baru)
+S4	scripts/acceptance5.sh	hunk
+S4	Makefile	
+S4	scripts/prune-target.sh	
+S4	docs/adr/0009-*.md	
+S4	scripts/difftest.sh	hunk
+S4	docs/m6/handoff-s04.md	(baru)
+S4	crates/*/tests/m6s04_*	(baru)
+
+# --- Gelombang 1 lajur B: S5, S6 ---
+S5	crates/karat-upstream/*	(baru)
+S5	scripts/vendor-upstream.sh	(baru)
+S5	.gitattributes	(baru)
+S5	crates/karat-core/src/apps.rs
+S5	crates/karat-db/src/schema/table.rs
+S5	crates/karat-db/src/schema/ddl.rs
+S5	crates/karat-db/src/sequence.rs	
+S5	crates/karat-meta/src/schema.rs
+S5	crates/karat-meta/src/loader.rs
+S5	crates/karat-desk/src/boot/mod.rs	hunk
+S5	Cargo.toml	hunk
+S5	Cargo.lock	hunk
+S5	crates/*/Cargo.toml	hunk
+S5	docs/deps.md	hunk
+S5	deny.toml	hunk
+S5	THIRD_PARTY_NOTICES.md	hunk
+S5	crates/karat-http/src/state.rs	hunk
+S5	crates/karat-http/src/static_files.rs	hunk
+S5	crates/karat-cli/src/admin/backups_page.rs	hunk
+S5	crates/karat-desk/src/www/env.rs	hunk
+S5	crates/karat-core/src/ctx.rs	
+S5	crates/karat-http/src/assets.rs	(baru)
+S5	crates/karat-cli/src/app_config.rs	(baru)
+S5	crates/karat-cli/src/lib.rs	hunk
+S5	crates/karat-cli/src/serve.rs	hunk
+S5	crates/karat-cli/src/dev.rs	hunk
+S5	crates/karat-cli/src/worker.rs	hunk
+S5	crates/karat-cli/src/schedule.rs	hunk
+S5	crates/karat-cli/src/sites.rs	hunk
+S5	crates/karat-cli/src/backup/mod.rs	hunk
+S5	crates/karat-cli/src/restore.rs	hunk
+S5	crates/karat-cli/src/admin/scheduled.rs	hunk
+S5	crates/karat-cli/src/admin/version.rs	hunk
+S5	crates/karat-http/src/nginx.rs	hunk
+S5	crates/karat-desk/src/www/assets.rs	hunk
+S5	crates/karat-doc/src/doctype_validate.rs	hunk
+S5	crates/karat-http/tests/nginx.rs	hunk
+S5	crates/karat-http/tests/maintenance.rs	hunk
+S5	scripts/record-boot.sh	
+S5	crates/karat-desk/data/boot-administrator.json	
+S5	crates/karat-desk/tests/boot_db.rs	hunk
+S5	crates/karat-desk/src/misc/notifications.rs	hunk
+S5	crates/karat-desk/src/nav/widgets.rs	hunk
+S5	crates/karat-meta/src/cache.rs	hunk
+S5	crates/karat-http/src/pipeline.rs	hunk
+S5	crates/karat-desk/tests/nav_db.rs	hunk
+S5	crates/karat-desk/tests/pool_db.rs	hunk
+S5	crates/karat-desk/tests/misc_db.rs	hunk
+S5	crates/karat-desk/tests/sidebar_db.rs	hunk
+S5	crates/karat-desk/tests/g4fixu_add_comment_db.rs	hunk
+S5	crates/karat-desk/tests/g4fixu_login_activity_log_db.rs	hunk
+S5	crates/karat-desk/tests/www_render.rs	hunk
+S5	crates/karat-http/tests/common/mod.rs	hunk
+S5	crates/karat-meta/tests/meta_db.rs	hunk
+S5	crates/karat-meta/tests/meta_cache_added.rs	hunk
+S5	crates/karat-meta/tests/cache_redis.rs	hunk
+S5	crates/karat-realtime/tests/socketio.rs	hunk
+S5	crates/karat-http/tests/perm_two_appstate.rs	hunk
+S5	crates/karat-http/tests/customize_two_appstate.rs	hunk
+S5	crates/karat-http/tests/customize_two_appstate_perm.rs	hunk
+S5	crates/karat-db/tests/schema_db.rs	hunk
+S5	docs/m6/handoff-s05.md	(baru)
+S5	crates/*/tests/m6s05_*	(baru)
+S5	crates/karat-meta/src/form.rs	hunk
+S5	crates/karat-http/src/pymodule.rs	hunk
+S6	crates/karat-sdk/*	
+S6	crates/karat-macros/*
+S6	crates/karat-http/src/pymodule.rs
+S6	crates/karat-http/src/pipeline.rs	hunk
+S6	crates/karat-http/src/registry.rs	hunk
+S6	crates/karat-cli/src/app.rs	(baru)
+S6	crates/karat-cli/src/app/*	(baru)
+S6	crates/karat-cli/tests/deps_registry.rs	hunk
+S6	crates/karat-desk/src/www/mod.rs	hunk
+S6	oracle/scripts/record_shadow_run_doc_method.*	(baru)
+S6	crates/karat-cli/src/main.rs	hunk
+S6	crates/karat-core/src/patch.rs	(baru)
+S6	Cargo.toml	hunk
+S6	Cargo.lock	hunk
+S6	crates/*/Cargo.toml	hunk
+S6	crates/karat-perm/src/hooks/mod.rs	hunk
+S6	crates/karat-auth/src/apps.rs	hunk
+S6	crates/karat-auth/src/home.rs	hunk
+S6	crates/karat-auth/src/hooks.rs	hunk
+S6	crates/karat-desk/src/boot/mod.rs	hunk
+S6	crates/karat-desk/src/boot/keys.rs	hunk
+S6	crates/karat-desk/src/nav/apps.rs	hunk
+S6	crates/karat-desk/src/nav/sidebar.rs	hunk
+S6	crates/karat-http/src/api/mod.rs	hunk
+S6	crates/karat-desk/src/handler.rs	hunk
+S6	crates/karat-desk/src/rest/mod.rs	hunk
+S6	crates/karat-desk/src/rest/v1.rs	hunk
+S6	crates/karat-desk/src/rest/write.rs	hunk
+S6	crates/karat-desk/src/rest/document_methods.rs	hunk
+S6	crates/karat-doc/src/ops.rs	hunk
+S6	crates/karat-doc/src/shadow.rs	hunk
+S6	crates/karat-meta/src/dashboard.rs	hunk
+S6	crates/karat-meta/src/form.rs	hunk
+S6	crates/karat-jobs/src/manifest.rs	hunk
+S6	scenarios/read/sdk/*	(baru)
+S6	scenarios/write/sdk/*	(baru)
+S6	crates/karat-doc/src/controller.rs	hunk
+S6	crates/karat-doc/src/dispatch.rs	hunk
+S6	crates/karat-cli/src/app_config.rs	(baru) hunk
+S6	crates/karat-desk/src/boot/versions.rs	hunk
+S6	crates/karat-cli/src/admin/version.rs	hunk
+S6	crates/karat-cli/src/backup/mod.rs	hunk
+S6	crates/karat-desk/src/search/widget.rs	hunk
+S6	crates/karat-auth/src/login.rs	hunk
+S6	scenarios/read/search/search_link_query.yaml	hunk
+S6	crates/karat-desk/src/search/queries.rs	hunk
+S6	crates/karat-desk/src/rest/v2.rs	hunk
+S6	crates/karat-desk/src/nav/desktop_icons.rs	hunk
+S6	crates/karat-jobs/src/execute.rs	hunk
+S6	crates/karat-jobs/src/queue.rs	hunk
+S6	crates/karat-jobs/src/inline.rs	hunk
+S6	crates/karat-jobs/src/lib.rs	hunk
+S6	crates/karat-jobs/src/worker.rs	hunk
+S6	crates/karat-doc/src/scheduled_job_type.rs	hunk
+S6	docs/m6/handoff-s06.md	(baru)
+S6	crates/*/tests/m6s06_*	(baru)
+S6	docs/deps.md	hunk
+
+# --- Gelombang 2 lajur A: S7a, S7b, S9 ---
+S7a	crates/karat-cli/src/newsite/*	(baru)
+S7a	crates/karat-cli/src/install/*	(baru)
+S7a	crates/karat-cli/src/post_schema_updates.rs	(baru)
+S7a	crates/karat-meta/src/loader.rs	hunk
+S7a	crates/karat-cli/src/doctor/checks.rs	hunk
+S7a	crates/karat-db/src/manager.rs	(baru)
+S7a	crates/karat-db/src/lib.rs	hunk
+S7a	crates/karat-db/src/sites.rs	hunk
+S7a	crates/karat-db/src/schema/ddl.rs	hunk
+S7a	crates/karat-cli/Cargo.toml	hunk
+S7a	crates/karat-doc/src/validate.rs	hunk
+S7a	crates/karat-auth/src/crypto.rs	hunk
+S7a	crates/karat-core/src/meta.rs	
+S7a	crates/karat-core/src/config.rs	
+S7a	crates/karat-cli/src/restore.rs	hunk
+S7a	crates/karat-cli/src/mariadb.rs	hunk
+S7a	crates/karat-doc/src/doctype/*	(baru)
+S7a	crates/karat-doc/src/module_def.rs	(baru)
+S7a	crates/karat-doc/src/load.rs	hunk
+S7a	crates/karat-doc/src/delete.rs	hunk
+S7a	crates/karat-doc/src/lifecycle.rs	hunk
+S7a	crates/karat-doc/src/dispatch.rs	hunk
+S7a	crates/karat-doc/src/doc_events.rs	hunk
+S7a	crates/karat-doc/src/defaults.rs	hunk
+S7a	crates/karat-doc/src/role.rs	hunk
+S7a	crates/karat-doc/src/naming/mod.rs	hunk
+S7a	crates/karat-cli/src/app.rs	hunk
+S7a	crates/karat-cli/src/sites.rs	hunk
+S7a	crates/karat-cli/src/worker.rs	hunk
+S7a	crates/karat-cli/src/schedule.rs	hunk
+S7a	crates/karat-cli/src/dev.rs	hunk
+S7a	crates/karat-cli/src/admin/drop_site.rs	hunk
+S7a	docs/m6/interfaces.md	hunk
+S7a	docs/m6/handoff-s07a.md	(baru)
+S7a	scenarios/read/getdoc_app_module.yaml	(baru)
+S7a	scenarios/read/getdoc_app_module_limited.yaml	(baru)
+S7a	crates/*/tests/m6s07_*	(baru)
+S7b	fixtures/newsite-v16.63.1/*	(baru)
+S7b	scripts/m6-acceptance3.sh	(baru)
+S7b	scripts/roundtrip.sh	hunk
+S7b	crates/karat-cli/src/newsite/*	(baru)
+S7b	crates/karat-cli/src/install/*	(baru) hunk
+S7b	crates/karat-core/src/apps.rs	hunk
+S7b	crates/karat-cli/src/post_schema_updates.rs	(baru) hunk
+S7b	crates/karat-cli/src/restore.rs	hunk
+S7b	crates/karat-desk/src/boot/keys.rs	hunk
+S7b	crates/karat-desk/src/boot/mod.rs	hunk
+S7b	crates/karat-meta/src/loader.rs	hunk
+S7b	docs/adr/0003-stub-m1-melewati-m4.md	hunk
+S7b	scenarios/newsite/*	(baru)
+S7b	crates/karat-doc/src/load.rs	hunk
+S7b	crates/karat-doc/src/delete.rs	hunk
+S7b	scripts/record-boot.sh	hunk
+S7b	crates/karat-desk/data/boot-administrator.json	hunk
+S7b	docs/m6/handoff-s07b.md	(baru)
+S7b	crates/*/tests/m6s07_*	(baru)
+S9	crates/karat-doc/src/doctype/*	(baru)
+S9	crates/karat-doc/src/module_def.rs	(baru)
+S9	crates/karat-doc/src/workspace.rs	(baru)
+S9	crates/karat-meta/src/loader.rs	hunk
+S9	crates/karat-doc/src/doctype_validate.rs
+S9	crates/karat-core/src/meta.rs	hunk
+S9	crates/karat-desk/src/nav/workspaces.rs	hunk
+S9	crates/karat-doc/src/custom/property_setter.rs	
+S9	crates/karat-doc/src/custom/customize_form.rs	hunk
+S9	crates/karat-doc/src/custom/custom_field.rs	hunk
+S9	crates/karat-doc/src/naming/rule.rs	
+S9	crates/karat-doc/src/lifecycle.rs	hunk
+S9	crates/karat-doc/src/guard.rs	hunk
+S9	crates/karat-core/src/tx.rs	hunk
+S9	crates/karat-core/src/error.rs	hunk
+S9	scenarios/write/dbdiff.yaml	hunk
+S9	scenarios/read/doctype/*	(baru)
+S9	scenarios/write/doctype/*	(baru)
+S9	e2e/tests/desk-doctype.spec.ts	(baru)
+S9	crates/karat-desk/src/form/save.rs	hunk
+S9	crates/karat-doc/src/load.rs	hunk
+S9	crates/karat-doc/src/delete.rs	hunk
+S9	crates/karat-core/src/ctx.rs	hunk
+S9	crates/karat-doc/src/file/attach.rs	hunk
+S9	crates/karat-perm/src/check.rs	hunk
+S9	crates/karat-doc/src/file/perm.rs	hunk
+S11a	crates/karat-doc/src/file/store.rs	hunk
+S9	crates/karat-perm/tests/m6s09_*	(baru)
+S9	crates/karat-cli/src/app.rs	hunk
+S9	crates/karat-cli/src/app/tests.rs	hunk
+S9	crates/karat-doc/src/doc_events.rs	hunk
+S9	scenarios/desk/doctype_*	(baru)
+S9	scenarios/write/naming/dnr_property_setter*	
+S9	scenarios/write/customize/dev48_*	(baru)
+S9	crates/karat-desk/src/misc/module_def.rs	(baru)
+S9	scenarios/write/file/nested_*	(baru)
+S9	crates/karat-difftest/src/dbdiff.rs	hunk
+S9	crates/karat-doc/src/naming/series.rs	hunk
+S9	crates/karat-doc/src/perm_log.rs	hunk
+S9	crates/karat-doc/src/shadow.rs	hunk
+S9	crates/karat-desk/src/client_write.rs	hunk
+S9	crates/karat-desk/src/rest/mod.rs	hunk
+S9	docs/m5/customize.md	hunk
+S9	docs/m6/handoff-s09.md	(baru)
+S9	crates/*/tests/m6s09_*	(baru)
+
+# --- Gelombang 2 lajur B: S8, S10 ---
+S8	crates/karat-cli/src/doctor/*	(baru)
+S8	crates/karat-cli/src/execute.rs	(baru)
+S8	crates/karat-cli/src/db_console.rs	(baru)
+S8	fixtures/doctor-v1/*	(baru)
+S8	crates/karat-cli/tests/doctor_acceptance4.rs	(baru)
+S8	crates/karat-cli/tests/execute.rs	(baru)
+S8	crates/karat-cli/tests/db_console.rs	(baru)
+S8	crates/karat-cli/src/app.rs	hunk
+S8	crates/karat-sdk/tests/app_min/src/api.rs	hunk
+S8	crates/karat-sdk/tests/app_min/src/lib.rs	hunk
+S8	crates/karat-sdk/tests/app_min/tests/m6s06_app_min.rs	hunk
+S8	crates/karat-cli/Cargo.toml	hunk
+S8	crates/karat-cli/src/app/tests.rs	hunk
+S8	crates/karat-cli/src/mariadb.rs	hunk
+S8	crates/karat-cli/src/signals.rs	hunk
+S8	crates/karat-jobs/src/queue.rs	hunk
+S8	docs/m6/handoff-s08.md	(baru)
+S8	crates/*/tests/m6s08_*	(baru)
+S10	crates/karat-cli/src/migrate/*	(baru)
+S10	!crates/karat-cli/src/migrate/all_sites.rs	(baru)
+S10	crates/karat-core/src/patch*.rs	(baru)
+S10	scripts/migrate-parity.sh	(baru)
+S10	crates/karat-cli/src/post_schema_updates.rs	(baru) hunk
+S10	crates/karat-cli/Cargo.toml	hunk
+S10	crates/karat-cli/src/admin/version.rs	hunk
+S10	crates/karat-desk/src/boot/versions.rs	hunk
+S10	crates/karat-doc/src/guard.rs	hunk
+S10	scenarios/write/dbdiff.yaml	hunk
+S10	scenarios/read/migrate/*	(baru)
+S10	scenarios/write/migrate/*	(baru)
+S10	crates/karat-cli/src/install/*	(baru) hunk
+S10	crates/karat-db/src/lib.rs	hunk
+S10	crates/karat-db/src/touched.rs	(baru)
+S10	crates/karat-db/src/schema/ddl.rs	hunk
+S10	crates/karat-sdk/src/hooks/keys.rs	hunk
+S10	crates/karat-db/src/sites.rs	hunk
+S10	crates/karat-core/src/jobs.rs	hunk
+S10	crates/karat-db/src/detached.rs	hunk
+S10	crates/karat-db/src/schema/table.rs	hunk
+S10	crates/karat-doc/src/report.rs	hunk
+S10	crates/karat-doc/src/website_settings.rs	hunk
+S10	crates/karat-cli/src/app.rs	hunk
+S10	crates/karat-cli/src/app/validate.rs	hunk
+S10	crates/karat-cli/tests/m6s07_newsite_db.rs	hunk
+S10	crates/karat-doc/src/delete.rs	hunk
+S10	crates/karat-doc/src/version.rs	hunk
+S10	crates/karat-cli/src/app/tests.rs	hunk
+S10	crates/karat-doc/src/workspace.rs	(baru) hunk
+S10	docs/m6/handoff-s10.md	(baru)
+S10	crates/karat-doc/src/language.rs	(baru)
+S10	crates/karat-doc/src/controller.rs	hunk
+S10	crates/karat-doc/src/lib.rs	hunk
+S10	crates/karat-doc/src/custom/property_setter.rs	hunk
+S10	crates/karat-cli/src/lib.rs	hunk
+S10	crates/*/tests/m6s10_*	(baru)
+
+# --- Gelombang 3 lajur A: S17, S13 ---
+S17	crates/karat-desk/src/setup_wizard/*	(baru)
+S17	crates/karat-http/src/static_files.rs	hunk
+S17	scripts/probe/*	(baru)
+S17	scripts/m6-acceptance1.sh	(baru)
+S17	crates/karat-difftest/src/smoke_site.rs	(baru)
+S17	scripts/gen-notices.*	(baru)
+S17	THIRD_PARTY_NOTICES.md	hunk
+S17	crates/karat-difftest/src/main.rs	hunk
+S17	crates/karat-desk/src/boot/keys.rs	hunk
+S17	crates/karat-desk/src/boot/mod.rs	hunk
+S17	crates/karat-auth/src/hooks.rs	hunk
+S17	crates/karat-auth/src/login.rs	hunk
+S17	crates/karat-desk/src/user_admin/account.rs	hunk
+S17	crates/karat-desk/src/user_admin/impersonate.rs	hunk
+S17	crates/karat-doc/src/user/update.rs	hunk
+S17	scripts/ci.sh	hunk
+S17	scenarios/www/assets.yaml	
+S17	scenarios/read/setup_wizard/*	(baru)
+S17	scenarios/write/setup_wizard/*	(baru)
+S17	e2e/tests/desk-newsite.spec.ts	(baru)
+S17	crates/karat-http/src/assets.rs	(baru)
+S17	crates/karat-http/src/nginx.rs	hunk
+S17	crates/karat-desk/src/www/assets.rs	hunk
+S17	crates/karat-desk/src/www/env.rs	hunk
+S17	crates/karat-doc/src/doctype_validate.rs	hunk
+S17	crates/karat-cli/src/serve.rs	hunk
+S17	crates/karat-cli/src/dev.rs	hunk
+S17	scenarios/newsite/*	(baru) hunk
+S17	docs/m6/handoff-s17.md	(baru)
+S17	crates/*/tests/m6s17_*	(baru)
+S17	crates/karat-doc/src/global_search_settings.rs	(baru)
+S17	crates/karat-doc/src/system_settings.rs	hunk
+S17	crates/karat-core/src/error.rs	hunk
+S17	docs/m6/ops.md	
+S17	crates/karat-doc/src/redact.rs	(baru)
+S17	crates/karat-doc/src/lib.rs	hunk
+S17	crates/karat-doc/src/error_log.rs	hunk
+S17	crates/karat-upstream/src/pack.rs	hunk
+S17	crates/karat-upstream/src/lib.rs	hunk
+S17	scenarios-bundle/*	(baru)
+S17	scripts/difftest.sh	hunk
+S17	scripts/ci-parallel-test.sh	hunk
+S17	scripts/report/ci-stats.py	hunk
+S17	scripts/ci-acceptance-map-m6.tsv	hunk
+S17	crates/karat-core/src/tx.rs	hunk
+S17	crates/karat-db/src/lib.rs	hunk
+S17	crates/karat-db/src/decode.rs	hunk
+S17	crates/karat-desk/src/boot/versions.rs	hunk
+S17	crates/karat-auth/src/session.rs	hunk
+S17	crates/karat-auth/tests/auth_db.rs	hunk
+S17	crates/karat-db/src/report_sql.rs	hunk
+S17	crates/karat-desk/src/misc/notifications.rs	hunk
+S17	scripts/harness.sh	hunk
+S17	scripts/m6-acceptance5.sh	hunk
+S17	docs/m6/ci.md	
+S17	docs/difftest.md	hunk
+S17	docs/m6/migrate.md	hunk
+S13	crates/karat-desk/src/query_report/*	(baru)
+S13	crates/karat-doc/src/report.rs
+S13	crates/karat-db/src/sites.rs	hunk
+S13	crates/karat-db/src/report_sql.rs	(baru)
+S13	crates/karat-db/src/decode.rs	hunk
+S13	crates/karat-desk/src/export.rs	hunk
+S13	crates/karat-desk/src/reportview.rs	hunk
+S13	crates/karat-desk/src/search/link_title.rs	hunk
+S13	crates/karat-desk/src/rest/mod.rs	hunk
+S13	crates/karat-desk/src/nav/workspaces.rs	hunk
+S13	crates/karat-desk/src/misc/desk_page.rs	hunk
+S13	crates/karat-desk/src/search/queries.rs	hunk
+S13	crates/karat-doc/src/guard.rs	hunk
+S13	scenarios/write/report/*
+S13	scenarios/read/report/*	(baru)
+S13	e2e/tests/desk-report.spec.ts	(baru)
+S13	e2e/tests/desk-sweep-m5.spec.ts	hunk
+S13	crates/karat-cli/src/install/*	(baru) hunk
+S13	docs/m6/handoff-s13.md	(baru)
+S13	docs/m6/ops.md	hunk
+S13	crates/karat-doc/tests/m6s10_migrate_flags_db.rs	hunk
+S13	crates/karat-cli/tests/m6s07_install_app_db.rs	hunk
+S13	crates/*/tests/m6s13_*	(baru)
+
+# --- Gelombang 3 lajur B: S16, S18, S20 ---
+S16	crates/karat-cli/src/apps/*	(baru)
+S16	crates/karat-sdk/src/install*.rs	(baru)
+S16	scripts/appcycle.sh	(baru)
+S16	examples/karat_demo/*	(baru)
+S16	examples/karat_release_probe/*	(baru)
+S16	Cargo.toml	hunk
+S16	Cargo.lock	hunk
+S16	crates/karat-cli/Cargo.toml	hunk
+S16	crates/karat-cli/src/restore.rs	hunk
+S16	crates/karat-cli/src/install/*	(baru) hunk
+S16	crates/karat-cli/src/post_schema_updates.rs	(baru) hunk
+S16	crates/karat-http/src/pipeline.rs	hunk
+S16	crates/karat-http/src/registry.rs	hunk
+S16	crates/karat-http/src/bridge.rs	hunk
+S16	crates/karat-realtime/src/server.rs	hunk
+S16	crates/karat-cli/src/serve_versions.rs	(baru)
+S16	crates/karat-doc/src/delete.rs	hunk
+S16	crates/karat-cli/src/lib.rs	hunk
+S16	crates/karat-meta/src/modules.rs	hunk
+S16	crates/karat-desk/src/deferred_insert.rs	hunk
+S16	crates/karat-cli/src/app.rs	hunk
+S16	crates/karat-doc/src/module_def.rs	hunk
+S16	crates/karat-http/src/lib.rs	hunk
+S16	crates/karat-http/src/after_commit_jobs.rs	hunk
+S16	crates/karat-sdk/karat/src/lib.rs	hunk
+S16	crates/karat-sdk/tests/app_min/*	hunk
+S16	oracle/oe-apps/karat_demo/*	(baru)
+S16	crates/karat-http/tests/maintenance.rs	hunk
+S16	crates/karat-http/tests/common/mod.rs	hunk
+S16	crates/karat-http/tests/request_limits.rs	hunk
+S16	crates/karat-http/tests/router.rs	hunk
+S16	crates/karat-desk/tests/argument_limits.rs	hunk
+S16	docs/m6/handoff-s16.md	(baru)
+S16	crates/*/tests/m6s16_*	(baru)
+S16	crates/karat-db/src/globals.rs	hunk
+S16	crates/karat-db/src/cache/bus.rs	hunk
+S16	crates/karat-doc/src/guard.rs	hunk
+S16	crates/karat-cli/src/migrate/preflight.rs	hunk
+S16	crates/karat-cli/src/app/tests.rs	hunk
+S16	crates/karat-realtime/tests/socketio.rs	hunk
+S16	crates/karat-cli/src/site_lock.rs	(baru)
+S16	crates/karat-cli/src/migrate/mod.rs	hunk
+S16	crates/karat-cli/src/migrate/all_sites.rs	hunk
+S16	crates/karat-cli/src/migrate/status.rs	hunk
+S16	crates/karat-cli/src/newsite/mod.rs	hunk
+S16	crates/karat-cli/src/doctor/*	hunk
+S16	crates/karat-cli/tests/doctor_acceptance4.rs	hunk
+S16	crates/karat-cli/tests/m6s07_newsite_db.rs	hunk
+S16	crates/karat-cli/tests/m6s10_migrate_db.rs	hunk
+S16	docs/m6/interfaces.md	hunk
+S16	docs/m6/migrate.md	hunk
+S16	docs/m6/ops.md	hunk
+S16	crates/karat-cli/tests/m6s07_install_app_db.rs	hunk
+S16	crates/karat-cli/src/execute.rs	hunk
+S16	scripts/ci.sh	hunk
+S16	scripts/ci-parallel-test.sh	hunk
+S18	crates/karat-cli/src/migrate/all_sites.rs	(baru)
+S18	crates/karat-cli/src/serve_versions.rs	(baru)
+S18	crates/karat-desk/src/boot/versions.rs
+S18	crates/karat-cli/src/admin/version.rs	hunk
+S18	crates/karat-http/src/site.rs	hunk
+S18	crates/karat-http/src/pipeline.rs	hunk
+S18	crates/karat-http/src/registry.rs	hunk
+S18	crates/karat-realtime/src/server.rs	hunk
+S18	scripts/m6-acceptance6.sh	(baru)
+S18	scripts/ci-parallel-test.sh	hunk
+S18	examples/karat_release_probe/*	(baru)
+S18	crates/karat-cli/tests/release.rs	(baru)
+S18	e2e/tests/desk-maintenance.spec.ts	(baru)
+S18	crates/karat-cli/src/serve.rs	hunk
+S18	scripts/ci.sh	hunk
+S18	crates/karat-http/src/bridge.rs	hunk
+S18	crates/karat-jobs/src/scheduler.rs	hunk
+S18	crates/karat-doc/src/scheduled_job_type.rs	hunk
+S18	crates/karat-desk/src/misc/scheduler.rs	hunk
+S18	crates/karat-cli/src/scheduler_cmd.rs	hunk
+S18	crates/karat-db/src/sites.rs	hunk
+S18	scenarios/write/migrate/*	(baru) hunk
+S18	docs/m6/handoff-s18.md	(baru)
+S18	crates/karat-cli/src/migrate/marker.rs	(baru)
+S18	crates/karat-cli/src/migrate/mod.rs	hunk
+S18	crates/karat-cli/src/migrate/status.rs	hunk
+S18	crates/karat-cli/src/migrate/preflight.rs	hunk
+S18	crates/karat-core/src/patch_state.rs	hunk
+S18	crates/karat-core/src/config.rs	hunk
+S18	crates/karat-cli/src/signals.rs	hunk
+S18	crates/karat-cli/src/restore.rs	hunk
+S18	crates/karat-cli/src/newsite/mod.rs	hunk
+S18	crates/karat-cli/src/backup/mod.rs	hunk
+S18	crates/karat-cli/src/admin/scheduled.rs	hunk
+S18	crates/karat-cli/src/apps/install.rs	hunk
+S18	crates/karat-cli/src/apps/uninstall.rs	hunk
+S18	crates/karat-jobs/src/worker.rs	hunk
+S18	crates/karat-jobs/src/queue.rs	hunk
+S18	crates/karat-cli/tests/g3fixj_signals.rs	hunk
+S18	crates/karat-cli/tests/m6s07_newsite_db.rs	hunk
+S18	crates/karat-cli/tests/m6s10_migrate_db.rs	hunk
+S18	crates/karat-http/tests/m6s16_gate.rs	hunk
+S18	crates/karat-sdk/tests/app_min/tests/m6s06_app_min.rs	hunk
+S18	scripts/migrate-parity.sh	hunk
+S18	docs/deviations.md	hunk
+S18	docs/stubs.md	hunk
+S18	docs/adr/0003-stub-m1-melewati-m4.md	hunk
+S18	docs/m6/interfaces.md	hunk
+S18	docs/m6/migrate.md	hunk
+S18	docs/m6/handoff-s07a.md	hunk
+S18	crates/*/tests/m6s18_*	(baru)
+S20	crates/karat-cli/src/scaffold/*	(baru)
+S20	crates/karat-cli/templates/*	(baru)
+S20	crates/karat-sdk/src/gen_types.rs	(baru)
+S20	scripts/m6-acceptance5.sh	(baru)
+S20	scripts/ci.sh	hunk
+S20	Cargo.toml	hunk
+S20	docs/m6/handoff-s20.md	(baru)
+S20	docs/m6/sdk.md	hunk
+S20	crates/karat-cli/src/app.rs	hunk
+S20	crates/karat-cli/src/app/tests.rs	hunk
+S20	crates/karat-sdk/karat/Cargo.toml	hunk
+S20	crates/karat-sdk/karat/src/lib.rs	hunk
+S20	crates/*/tests/m6s20_*	(baru)
+S20	README.md	hunk
+S20	scripts/vendor-upstream.sh	hunk
+S20	scripts/karat-env.sh	hunk
+S20	scripts/ci-parallel-test.sh	hunk
+S20	docs/deviations.md	hunk
+
+# --- Gelombang 4 lajur A: S11a, S11b, S12 ---
+S11a	crates/karat-email/*	(baru)
+S11a	!crates/karat-email/src/queue*.rs	(baru)
+S11a	!crates/karat-email/src/account*.rs	(baru)
+S11a	crates/karat-core/src/email.rs	(baru)
+S11a	Cargo.toml	hunk
+S11a	Cargo.lock	hunk
+S11b	Cargo.lock	hunk
+S11a	docs/deps.md	hunk
+S11a	deny.toml	hunk
+S11a	THIRD_PARTY_NOTICES.md	hunk
+S11a	docs/m6/handoff-s11a.md	(baru)
+S11a	crates/*/tests/m6s11_*	(baru)
+S11a	crates/karat-core/src/lib.rs	hunk
+S11a	crates/karat-core/src/html/plain_text.rs	(baru)
+S11a	crates/karat-core/src/html/soup.rs	hunk
+S11a	crates/karat-core/src/html/mod.rs	hunk
+S11a	crates/karat-doc/src/validators.rs	hunk
+S11a	docs/stubs.md	
+S11a	crates/karat-core/src/limits.rs	hunk
+S11b	crates/karat-email/src/account*.rs	(baru)
+S11b	crates/karat-difftest/src/smtp_sink.rs	(baru)
+S11b	crates/karat-difftest/src/main.rs	hunk
+S11b	crates/*/Cargo.toml	hunk
+S11b	crates/karat-doc/src/guard.rs	hunk
+S11b	scenarios/read/email/*	(baru)
+S11b	scenarios/write/email/*	(baru)
+S11b	docs/m6/handoff-s11b.md	(baru)
+S11b	crates/*/tests/m6s11_*	(baru)
+S11b	crates/karat-core/src/error.rs	hunk
+S11b	crates/karat-doc/src/user/validate.rs	hunk
+S11b	crates/karat-cli/src/lib.rs	hunk
+S11b	crates/karat-cli/src/app.rs	hunk
+S11b	crates/karat-difftest/src/mime_norm.rs	(baru)
+S11b	crates/karat-difftest/src/lib.rs	hunk
+S11b	crates/karat-difftest/src/path.rs	hunk
+S11b	crates/karat-difftest/src/runner.rs	hunk
+S11b	crates/karat-difftest/src/scenario.rs	hunk
+S11b	scripts/difftest.sh	hunk
+S11b	scripts/ci.sh	hunk
+S11b	scripts/ci-parallel-test.sh	hunk
+S11b	docs/difftest.md	hunk
+S11b	docs/m6/email.md	hunk
+S11b	crates/karat-desk/src/rest/mod.rs	hunk
+S11b	crates/karat-core/src/messages.rs	hunk
+S11b	crates/karat-core/tests/json_oracle.rs	hunk
+S11b	crates/karat-doc/src/validators.rs	hunk
+S11b	crates/karat-email/src/lib.rs	hunk
+S12	crates/karat-email/src/queue*.rs	(baru)
+S12	crates/karat-auth/src/verified_command.rs	(baru)
+S12	crates/*/Cargo.toml	hunk
+S12	crates/karat-auth/src/hooks.rs	hunk
+S12	crates/karat-auth/src/login.rs	hunk
+S12	crates/karat-desk/src/user_admin/account.rs	hunk
+S12	crates/karat-desk/src/user_admin/impersonate.rs	hunk
+S12	crates/karat-doc/src/user/update.rs	hunk
+S12	crates/karat-doc/src/notification_log.rs	hunk
+S12	crates/karat-cli/src/admin/backups_page.rs	hunk
+S12	crates/karat-jobs/src/manifest.rs	hunk
+S12	crates/karat-jobs/src/scheduler.rs	hunk
+S12	crates/karat-perm/src/check.rs	hunk
+S12	crates/karat-perm/src/hooks/mod.rs	hunk
+S12	crates/karat-desk/src/search/queries.rs	hunk
+S12	crates/karat-doc/src/guard.rs	hunk
+S12	scenarios/write/dbdiff.yaml	hunk
+S12	scenarios/read/email/*	(baru)
+S12	scenarios/write/email/*	(baru)
+S12	scenarios/write/user/*_outgoing.yaml	
+S12	e2e/tests/desk-email.spec.ts	(baru)
+S12	docs/m6/handoff-s12.md	(baru)
+S12	crates/*/tests/m6s12_*	(baru)
+S12	crates/karat-doc/src/user/mail.rs	(baru)
+S12	crates/karat-doc/src/user/db_tests.rs	hunk
+S12	crates/karat-core/src/error.rs	hunk
+S12	crates/karat-doc/src/user/mod.rs	hunk
+S12	crates/karat-email/src/account.rs	hunk
+S12	crates/karat-email/src/mime.rs	hunk
+S12	crates/karat-email/tests/m6s11_smtp*	hunk
+S12	crates/karat-desk/src/user_admin/login_link.rs	(baru)
+S12	crates/karat-desk/src/user_admin/mod.rs	hunk
+S12	crates/karat-core/src/email.rs	(baru) hunk
+S12	crates/karat-core/src/urls.rs	hunk
+S12	crates/karat-cli/src/lib.rs	hunk
+S12	crates/karat-auth/src/lib.rs	hunk
+S12	crates/karat-email/src/lib.rs	(baru) hunk
+S12	crates/karat-perm/src/hooks/collab.rs	hunk
+S12	crates/karat-doc/src/user/validate.rs	hunk
+S12	docs/spec-errata.md	hunk
+S12	crates/karat-cli/src/doctor/*	hunk
+S12	crates/karat-desk/tests/g3fixu_account_db.rs	hunk
+S12	crates/karat-desk/tests/g4fixu_account_db.rs	hunk
+S12	scenarios/write/auth/rate_limit_reset_password.yaml	hunk
+S12	scenarios/write/auth/send_login_link_rate.yaml	hunk
+S12	scenarios/write/user/insert_minimal.yaml	hunk
+S12	crates/karat-cli/tests/m6s17_setup_wizard_db.rs	hunk
+S12	crates/karat-desk/src/setup_wizard/*	hunk
+S12	crates/karat-email/src/template_syntax.rs	(baru)
+
+# --- Gelombang 4 lajur B: S15, S19, S14, S21 ---
+S15	crates/karat-doc/src/workflow/*	(baru)
+S15	crates/karat-meta/src/form.rs	hunk
+S15	crates/karat-doc/src/guard.rs	hunk
+S15	crates/karat-doc/src/user/mod.rs	hunk
+S15	crates/karat-doc/src/user/validate.rs	hunk
+S15	crates/karat-perm/src/check.rs	hunk
+S15	crates/karat-perm/src/hooks/mod.rs	hunk
+S15	scenarios/write/dbdiff.yaml	hunk
+S15	scenarios/read/workflow/*	(baru)
+S15	scenarios/write/workflow/*	(baru)
+S15	e2e/tests/desk-workflow.spec.ts	(baru)
+S15	crates/karat-desk/src/form/save.rs	hunk
+S15	crates/karat-doc/src/validate.rs	hunk
+S15	crates/karat-doc/src/doc_events.rs	hunk
+S15	scenarios/desk/workflow_*	(baru)
+S15	docs/m6/handoff-s15.md	(baru)
+S15	crates/*/tests/m6s15_*	(baru)
+S15	crates/karat-perm/src/hooks/collab.rs	hunk
+S15	crates/karat-doc/src/dispatch.rs	hunk
+S15	crates/karat-doc/src/lifecycle.rs	hunk
+S15	crates/karat-meta/src/workflow.rs	(baru)
+S15	crates/karat-meta/src/lib.rs	hunk
+S15	crates/karat-cli/src/doctor/*	hunk
+S15	crates/karat-core/src/tx.rs	hunk
+S15	crates/karat-meta/src/cache.rs	hunk
+S15	crates/karat-difftest/src/dbdiff.rs	hunk
+S12	crates/karat-difftest/src/dbdiff.rs	hunk
+S15	docs/difftest.md	hunk
+S12	crates/karat-doc/src/defaults.rs	hunk
+S12	docs/difftest.md	hunk
+S12	docs/adr/0003-stub-m1-melewati-m4.md	hunk
+S15	crates/karat-cli/tests/doctor_acceptance4.rs	hunk
+S15	crates/karat-sdk/src/hooks/keys.rs	hunk
+S15	crates/karat-core/src/error.rs	hunk
+S15	crates/karat-desk/src/workflow.rs	(baru)
+S15	crates/karat-desk/src/lib.rs	hunk
+S15	crates/karat-desk/src/bulk.rs	hunk
+S15	crates/karat-doc/src/user/side_writes.rs	hunk
+S15	crates/karat-meta/src/loader.rs	hunk
+S15	crates/karat-db/src/detached.rs	hunk
+S15	crates/karat-db/src/sites.rs	hunk
+S15	crates/karat-sdk/karat/src/lib.rs	hunk
+S15	crates/karat-perm/src/fields.rs	hunk
+S15	crates/karat-doc/src/custom/customize_form.rs	hunk
+S15	scenarios/write/customize/*	hunk
+S15	docs/adr/0003-stub-m1-melewati-m4.md	hunk
+S19	examples/karat_demo/*	(baru)
+S19	oracle/oe-apps/*	(baru) hunk
+S19	scenarios/app/*	(baru)
+S19	scripts/demo-parity.sh	(baru)
+S19	e2e/tests/desk-demo-app.spec.ts	(baru)
+S19	scripts/ci.sh	hunk
+S19	docs/m6/handoff-s19.md	(baru)
+S19	crates/*/tests/m6s19_*	(baru)
+S19	crates/karat-sdk/src/report.rs	hunk
+S19	crates/karat-sdk/karat/src/lib.rs	hunk
+S19	scripts/ci-parallel-test.sh	hunk
+S19	crates/karat-difftest/src/main.rs	hunk
+S19	crates/karat-difftest/src/suite.rs	hunk
+S19	scripts/difftest.sh	hunk
+S19	crates/karat-doc/src/doctype_validate.rs	hunk
+S19	crates/karat-difftest/src/scenario.rs	hunk
+S19	docs/stubs.md	hunk
+S19	crates/karat-doc/src/num.rs	hunk
+S19	docs/difftest.md	hunk
+S19	docs/m6/sdk.md	hunk
+S19	docs/deviations.md	hunk
+S14	crates/karat-desk/src/print/*	(baru)
+S14	crates/karat-doc/src/letter_head.rs	(baru)
+S14	crates/karat-doc/src/print_settings.rs	(baru)
+S14	crates/karat-doc/src/print_style.rs	(baru)
+S14	crates/karat-desk/src/boot/keys.rs	hunk
+S14	crates/karat-desk/src/boot/mod.rs	hunk
+S14	crates/karat-desk/src/www/mod.rs	hunk
+S14	crates/karat-desk/src/www/template_page.rs	hunk
+S14	crates/karat-desk/src/www/login.rs	hunk
+S14	crates/karat-doc/src/guard.rs	hunk
+S14	scenarios/read/print/*	(baru)
+S14	scenarios/write/print/*	(baru)
+S14	e2e/tests/desk-print.spec.ts	(baru)
+S14	docs/m6/handoff-s14.md	(baru)
+S14	crates/karat-email/src/html.rs	hunk
+S14	crates/karat-email/src/lib.rs	hunk
+S14	crates/karat-email/src/queue_controller.rs	hunk
+S14	crates/*/tests/m6s14_*	(baru)
+S14	crates/karat-desk/src/www/env.rs	hunk
+S14	crates/karat-desk/src/lib.rs	hunk
+S14	crates/karat-doc/src/lib.rs	hunk
+S14	crates/karat-desk/tests/boot_db.rs	hunk
+S14	crates/karat-desk/data/boot-administrator.json	hunk
+S14	scripts/record-boot.sh	hunk
+S14	scenarios/newsite/settings.yaml	hunk
+S14	crates/karat-cli/src/doctor/checks.rs	hunk
+S14	Cargo.toml	hunk
+S11b	Cargo.toml	hunk
+S14	docs/deps.md	hunk
+S11b	docs/deps.md	hunk
+S14	crates/karat-cli/src/lib.rs	hunk
+S14	crates/karat-cli/src/app.rs	hunk
+S14	crates/karat-desk/src/form/load.rs	hunk
+S14	crates/karat-desk/src/query_report/access_log.rs	hunk
+S14	crates/karat-desk/src/query_report/mod.rs	hunk
+S14	crates/karat-desk/tests/data/print_jinja.json	(baru)
+S14	crates/karat-desk/tests/data/print_css.json	(baru)
+S14	crates/karat-perm/src/errors.rs	hunk
+S14	crates/karat-perm/src/lib.rs	hunk
+S14	crates/karat-cli/tests/doctor_acceptance4.rs	hunk
+S14	crates/karat-cli/tests/m6s10_migrate_db.rs	hunk
+S14	crates/karat-cli/src/install/sync.rs	hunk
+S14	docs/adr/0003-stub-m1-melewati-m4.md	hunk
+S14	crates/karat-core/src/render/*	(baru)
+S14	crates/karat-cli/src/render_child.rs	(baru)
+S14	crates/karat-perm/src/fields.rs	hunk
+S14	crates/karat-doc/src/format.rs	hunk
+S14	crates/karat-desk/src/search/translate.rs	hunk
+S14	crates/karat-core/src/html/soup.rs	hunk
+S14	crates/karat-core/src/html/mod.rs	hunk
+S14	crates/karat-core/src/lib.rs	hunk
+S14	crates/karat-core/Cargo.toml	hunk
+S14	crates/karat-core/src/limits.rs	hunk
+S14	docs/difftest.md	hunk
+S14	Cargo.lock	hunk
+S14	crates/karat-desk/Cargo.toml	hunk
+S14	crates/karat-desk/tests/gen_print_jinja.py	(baru)
+S14	crates/karat-desk/tests/data/print_jinja_random.json	(baru)
+S14	crates/karat-desk/tests/data/python_format.json	(baru)
+S14	crates/karat-doc/src/controller.rs	hunk
+S14	crates/karat-doc/src/num.rs	hunk
+S14	crates/karat-doc/tests/core_controllers.rs	hunk
+S14	crates/karat-doc/tests/d4_paths.rs	hunk
+S14	crates/karat-doc/tests/data/round.oracle.json	(baru)
+S14	crates/karat-doc/tests/data/round_gen.py	(baru)
+S14	crates/karat-core/src/markdown/mod.rs	hunk
+S14	crates/karat-core/tests/m6s12_template_syntax.json	
+S14	crates/karat-desk/src/user_admin/account.rs	hunk
+S14	crates/karat-email/Cargo.toml	hunk
+S14	crates/karat-email/src/builder.rs	hunk
+S14	crates/karat-email/src/queue.rs	hunk
+S14	crates/karat-email/src/tests.rs	hunk
+S14	crates/karat-email/tests/m6s12_queue_db.rs	hunk
+S14	crates/karat-jobs/src/execute.rs	hunk
+S21	scripts/check-m6-docs.sh	(baru)
+S21	docs/m6/acceptance-map.md	(baru)
+S21	scenarios/read/bench/t1[34]*	(baru)
+S21	docs/stubs.md	hunk
+S21	crates/karat-cli/tests/stub_registry.rs	
+S21	scripts/bench.sh	
+S21	docs/bench.md	hunk
+S21	e2e/tests/desk-sweep-m6.spec.ts	(baru)
+S21	docs/m6/handoff-s21.md	(baru)
+S21	crates/*/tests/m6s21_*	(baru)
+S21	crates/karat-auth/src/apps.rs	hunk
+S21	crates/karat-desk/src/user_admin/user_read.rs	hunk
+S21	crates/karat-desk/src/rest/mod.rs	hunk
+S21	scenarios/read/m6s21_*	(baru)
+S21	scripts/bench_summary.py	hunk
+S21	scripts/nfr8.sh	(baru)
+S21	scripts/ci.sh	hunk
+S21	scenarios/app/bench_t13.yaml	(baru) hunk
+
+# --- Gelombang 5 (K-M6-115): S31, perbaikan review G4 ---
+S31	docs/m6/handoff-s31.md	(baru)
+S31	README.md	hunk
+S31	crates/karat-cli/src/dev.rs	hunk
+S31	crates/karat-cli/src/doctor/checks.rs	hunk
+S31	crates/karat-cli/src/doctor/codes.rs	hunk
+S31	crates/karat-cli/src/schedule.rs	hunk
+S31	crates/karat-cli/src/serve.rs	hunk
+S31	crates/karat-cli/src/worker.rs	hunk
+S31	crates/karat-cli/templates/new/README.md	hunk
+S31	crates/karat-cli/tests/doctor_acceptance4.rs	hunk
+S31	crates/karat-cli/tests/g4fixj_backup_job.rs	hunk
+S31	crates/karat-cli/tests/m6s07_newsite_db.rs	hunk
+S31	crates/karat-cli/tests/m6s12_worker_kill.rs	hunk
+S31	crates/karat-cli/tests/m6s14_render_child_db.rs	hunk
+S31	crates/karat-cli/tests/release.rs	hunk
+S31	crates/karat-core/src/after_commit.rs	hunk
+S31	crates/karat-core/src/ctx.rs	hunk
+S31	crates/karat-core/src/error.rs	hunk
+S31	crates/karat-core/src/html/mod.rs	hunk
+S31	crates/karat-core/src/jobs.rs	hunk
+S31	crates/karat-core/src/messages.rs	hunk
+S31	crates/karat-core/src/urls.rs	hunk
+S31	crates/karat-desk/src/misc/scheduler.rs	hunk
+S31	crates/karat-desk/src/workflow.rs	hunk
+S31	crates/karat-doc/src/server_script.rs	hunk
+S31	crates/karat-doc/src/submission_queue.rs	hunk
+S31	crates/karat-doc/tests/m6s15_workflow_db.rs	hunk
+S31	crates/karat-email/src/queue_controller.rs	hunk
+S31	crates/karat-email/tests/m6s12_queue_db.rs	hunk
+S31	crates/karat-http/src/after_commit.rs	hunk
+S31	crates/karat-http/src/after_commit_jobs.rs	hunk
+S31	crates/karat-http/src/jobs_bridge.rs	hunk
+S31	crates/karat-http/tests/maintenance.rs	hunk
+S31	crates/karat-http/tests/router.rs	hunk
+S31	crates/karat-jobs/src/execute.rs	hunk
+S31	crates/karat-jobs/src/inline.rs	hunk
+S31	crates/karat-jobs/src/lua/reap.lua	hunk
+S31	crates/karat-jobs/src/queue.rs	hunk
+S31	crates/karat-jobs/src/scheduler.rs	hunk
+S31	crates/karat-jobs/src/worker.rs	hunk
+S31	crates/karat-jobs/tests/m6s06_app_not_installed_db.rs	hunk
+S31	docs/bench.md	hunk
+S31	docs/m6/acceptance-map.md	hunk
+S31	docs/m6/decisions.md	hunk
+S31	docs/m6/handoff-s17.md	hunk
+S31	docs/m6/ops.md	hunk
+S31	docs/m6/workflows.tsv	hunk
+S31	scripts/ci-parallel-test.sh	hunk
+S31	scripts/ci.sh	hunk
+S31	scripts/probe/bundle.sh	hunk
+
+# --- Gelombang 5 (K-M6-115): S32, Event, kalender, Note, Reminder, pohon ---
+S32	crates/karat-desk/src/calendar.rs	(baru)
+S32	crates/karat-desk/src/event.rs	(baru)
+S32	crates/karat-desk/src/treeview.rs	(baru)
+S32	crates/karat-doc/src/communication.rs	(baru)
+S32	crates/karat-doc/src/event.rs	(baru)
+S32	crates/karat-doc/src/nestedset.rs	(baru)
+S32	crates/karat-doc/src/note.rs	(baru)
+S32	crates/karat-doc/src/reminder.rs	(baru)
+S32	docs/m6/handoff-s32.md	(baru)
+S32	scenarios/write/desk/event.yaml	(baru)
+S32	crates/*/tests/m6s32_*	(baru)
+S32	crates/karat-cli/src/doctor/checks.rs	hunk
+S32	crates/karat-cli/src/doctor/codes.rs	hunk
+S32	crates/karat-cli/tests/doctor_acceptance4.rs	hunk
+S32	crates/karat-core/src/error.rs	hunk
+S32	crates/karat-db/src/query/ast.rs	hunk
+S32	crates/karat-db/src/query/engine.rs	hunk
+S32	crates/karat-db/src/query/mod.rs	hunk
+S32	crates/karat-desk/src/misc/notification_log.rs	hunk
+S32	crates/karat-doc/src/comment.rs	hunk
+S32	crates/karat-doc/src/custom/custom_field.rs	hunk
+S32	crates/karat-doc/src/delete.rs	hunk
+S32	crates/karat-doc/src/lifecycle.rs	hunk
+S32	crates/karat-email/src/queue_controller.rs	hunk
+S32	crates/karat-jobs/src/manifest.rs	hunk
+S32	crates/karat-perm/src/user_perm.rs	hunk
+S32	scenarios/write/doctype/tree_nodes.yaml	hunk
+
+# --- Gelombang 5 (K-M6-115): S33, Kanban, layout list, tautan, pencarian, pulihkan ---
+S33	crates/karat-desk/src/deleted_document.rs	(baru)
+S33	crates/karat-desk/src/form/linked_docs.rs	(baru)
+S33	crates/karat-desk/src/form/linked_job.rs	(baru)
+S33	crates/karat-desk/src/kanban.rs	(baru)
+S33	crates/karat-desk/src/list_layout.rs	(baru)
+S33	crates/karat-desk/src/preview.rs	(baru)
+S33	crates/karat-desk/src/search/global.rs	(baru)
+S33	crates/karat-doc/src/kanban_board.rs	(baru)
+S33	crates/karat-doc/src/list_filter.rs	(baru)
+S33	docs/m6/handoff-s33.md	(baru)
+S33	scenarios/write/kanban/board.yaml	(baru)
+S33	scenarios/write/list/search_layouts_links.yaml	(baru)
+S33	crates/*/tests/m6s33_*	(baru)
+S33	crates/karat-cli/tests/m6s10_migrate_db.rs	hunk
+S33	crates/karat-desk/src/boot/keys.rs	hunk
+S33	crates/karat-desk/src/boot/mod.rs	hunk
+S33	crates/karat-desk/src/client_write.rs	hunk
+S33	crates/karat-desk/src/form/linked_with.rs	hunk
+S33	crates/karat-desk/src/form/load.rs	hunk
+S33	crates/karat-desk/src/form/mod.rs	hunk
+S33	crates/karat-desk/src/reportview.rs	hunk
+S33	crates/karat-desk/src/search/link.rs	hunk
+S33	crates/karat-desk/src/search/mod.rs	hunk
+S33	crates/karat-doc/src/backlinks.rs	hunk
+S33	crates/karat-doc/src/dispatch.rs	hunk
+S33	crates/karat-doc/src/global_search.rs	hunk
+S33	crates/karat-meta/src/user_settings.rs	hunk
+
+# --- Gelombang 5 (K-M6-115): S34, dashboard, chart, number card, onboarding, tur ---
+S34	crates/karat-desk/src/nav/dashboards.rs	(baru)
+S34	crates/karat-desk/src/nav/form_tour.rs	(baru)
+S34	crates/karat-desk/src/search/widget_queries.rs	(baru)
+S34	crates/karat-doc/src/dashboards/chart_source.rs	(baru)
+S34	crates/karat-doc/src/dashboards/dashboard.rs	(baru)
+S34	crates/karat-doc/src/dashboards/dashboard_chart.rs	(baru)
+S34	crates/karat-doc/src/dashboards/html_block.rs	(baru)
+S34	crates/karat-doc/src/dashboards/mod.rs	(baru)
+S34	crates/karat-doc/src/dashboards/number_card.rs	(baru)
+S34	crates/karat-doc/src/form_tour.rs	(baru)
+S34	docs/m6/handoff-s34.md	(baru)
+S34	scenarios/write/desk/dashboard_widgets.yaml	(baru)
+S34	scenarios/write/desk/dashboard_widgets_limited.yaml	(baru)
+S34	scenarios/write/desk/onboarding_tours.yaml	(baru)
+S34	crates/*/tests/m6s34_*	(baru)
+S34	crates/karat-cli/tests/m6s07_install_app_db.rs	hunk
+S34	crates/karat-cli/tests/m6s17_setup_wizard_db.rs	hunk
+S34	crates/karat-desk/src/nav/desk_views.rs	hunk
+S34	crates/karat-desk/src/nav/mod.rs	hunk
+S34	crates/karat-desk/src/nav/onboarding.rs	hunk
+S34	crates/karat-desk/src/nav/widgets.rs	hunk
+S34	crates/karat-desk/src/rest/mod.rs	hunk
+S34	crates/karat-desk/src/search/mod.rs	hunk
+S34	crates/karat-desk/src/search/queries.rs	hunk
+S34	crates/karat-doc/src/desk_widgets.rs	hunk
+S34	crates/karat-doc/src/module_onboarding.rs	hunk
+S34	crates/karat-doc/src/ops.rs	hunk
+
+# --- Gelombang 5 (K-M6-115): S35, editor Workspace ---
+S35	crates/karat-desk/src/nav/workspace_editor.rs	(baru)
+S35	crates/karat-doc/src/custom_sidebar.rs	(baru)
+S35	crates/karat-doc/src/custom_workspace.rs	(baru)
+S35	crates/karat-doc/src/rename.rs	(baru)
+S35	crates/karat-doc/src/sidebar_keys.rs	(baru)
+S35	crates/karat-doc/src/workspace_widgets.rs	(baru)
+S35	docs/m6/handoff-s35.md	(baru)
+S35	scenarios/write/desk/workspace_editor.yaml	(baru)
+S35	scenarios/write/desk/workspace_private.yaml	(baru)
+S35	scenarios/write/desk/workspace_standard.yaml	(baru)
+S35	Cargo.lock	hunk
+S35	crates/karat-cli/src/doctor/checks.rs	hunk
+S35	crates/karat-cli/src/doctor/codes.rs	hunk
+S35	crates/karat-cli/src/doctor/tests.rs	hunk
+S35	crates/karat-cli/src/install/import_file.rs	hunk
+S35	crates/karat-cli/src/install/precheck.rs	hunk
+S35	crates/karat-cli/tests/doctor_acceptance4.rs	hunk
+S35	crates/karat-cli/tests/m6s10_migrate_db.rs	hunk
+S35	crates/karat-desk/Cargo.toml	hunk
+S35	crates/karat-desk/src/nav/apps.rs	hunk
+S35	crates/karat-desk/src/nav/desktop_page.rs	hunk
+S35	crates/karat-desk/src/nav/keys.rs	hunk
+S35	crates/karat-desk/src/nav/mod.rs	hunk
+S35	crates/karat-desk/src/nav/workspaces.rs	hunk
+S35	crates/karat-doc/Cargo.toml	hunk
+S35	crates/karat-doc/src/module_def.rs	hunk
+S35	crates/karat-doc/src/pyval.rs	hunk
+S35	crates/karat-doc/src/workspace.rs	hunk
+S35	crates/karat-doc/tests/m6s09_doctype_db.rs	hunk
+S35	crates/karat-doc/tests/m6s10_migrate_flags_db.rs	hunk
+S35	crates/karat-http/src/registry.rs	hunk
+
+# --- Gelombang 5 (K-M6-115): S36, master dan setelan ---
+S36	crates/karat-desk/data/address_template.jinja	(baru)
+S36	crates/karat-desk/src/masters/address.rs	(baru)
+S36	crates/karat-desk/src/masters/contact.rs	(baru)
+S36	crates/karat-desk/src/masters/country.rs	(baru)
+S36	crates/karat-desk/src/masters/custom_icon.rs	(baru)
+S36	crates/karat-desk/src/masters/mod.rs	(baru)
+S36	crates/karat-desk/src/masters/queries.rs	(baru)
+S36	crates/karat-desk/src/masters/vcard.rs	(baru)
+S36	crates/karat-doc/src/masters/address.rs	(baru)
+S36	crates/karat-doc/src/masters/custom_role.rs	(baru)
+S36	crates/karat-doc/src/masters/dbapi.rs	(baru)
+S36	crates/karat-doc/src/masters/email_group.rs	(baru)
+S36	crates/karat-doc/src/masters/linked_contacts.rs	(baru)
+S36	crates/karat-doc/src/masters/log_settings.rs	(baru)
+S36	crates/karat-doc/src/masters/mod.rs	(baru)
+S36	crates/karat-doc/src/masters/naming_settings.rs	(baru)
+S36	crates/karat-doc/src/masters/notification_type.rs	(baru)
+S36	crates/karat-doc/src/masters/page_report_roles.rs	(baru)
+S36	crates/karat-doc/src/masters/plain.rs	(baru)
+S36	crates/karat-doc/src/masters/profiles.rs	(baru)
+S36	crates/karat-doc/src/masters/settings.rs	(baru)
+S36	crates/karat-doc/src/translate.rs	(baru)
+S36	crates/karat-perm/src/hooks/queues.rs	(baru)
+S36	docs/m6/handoff-s36.md	(baru)
+S36	scenarios/write/m6s36/master.yaml	(baru)
+S36	scenarios/write/m6s36/naming_roles.yaml	(baru)
+S36	crates/*/tests/m6s36_*	(baru)
+S36	crates/karat-cli/src/doctor/checks.rs	hunk
+S36	crates/karat-db/src/query/mod.rs	hunk
+S36	crates/karat-db/src/query/perm.rs	hunk
+S36	crates/karat-desk/src/export.rs	hunk
+S36	crates/karat-desk/src/misc/country_info.rs	hunk
+S36	crates/karat-desk/src/print/job.rs	hunk
+S36	crates/karat-desk/src/print/mod.rs	hunk
+S36	crates/karat-desk/src/print/print_format.rs	hunk
+S36	crates/karat-desk/src/rest/mod.rs	hunk
+S36	crates/karat-desk/src/search/queries.rs	hunk
+S36	crates/karat-desk/src/search/translate.rs	hunk
+S36	crates/karat-doc/src/contact.rs	hunk
+S36	crates/karat-doc/src/custom/mod.rs	hunk
+S36	crates/karat-doc/src/custom/property_setter.rs	hunk
+S36	crates/karat-doc/src/custom_docperm.rs	hunk
+S36	crates/karat-doc/src/language.rs	hunk
+S36	crates/karat-doc/src/lifecycle.rs	hunk
+S36	crates/karat-doc/src/naming/series.rs	hunk
+S36	crates/karat-doc/src/submission_queue.rs	hunk
+S36	crates/karat-doc/src/validators.rs	hunk
+S36	crates/karat-doc/src/website_settings.rs	hunk
+S36	crates/karat-perm/src/hooks/mod.rs	hunk
+S36	scripts/karat-env.sh	hunk
+
+# --- Gelombang 5 (K-M6-115): S37, ekspor Excel ---
+S37	crates/karat-core/src/html/markdown.rs	(baru)
+S37	crates/karat-core/tests/data/gen_markdown_oracle.py	(baru)
+S37	crates/karat-core/tests/data/markdown.oracle.jsonl	(baru)
+S37	crates/karat-core/tests/markdown_oracle.rs	(baru)
+S37	crates/karat-desk/src/xlsx.rs	(baru)
+S37	crates/karat-desk/tests/data/gen_xlsx_export.py	(baru)
+S37	crates/karat-desk/tests/data/xlsx_export.oracle.json	(baru)
+S37	crates/karat-doc/src/xlsx.rs	(baru)
+S37	crates/karat-doc/src/xlsx_theme.xml	(baru)
+S37	crates/karat-doc/tests/data/xlsx.oracle.json	(baru)
+S37	crates/karat-doc/tests/data/xlsx_gen.py	(baru)
+S37	docs/m6/handoff-s37.md	(baru)
+S37	crates/*/tests/m6s37_*	(baru)
+S37	Cargo.lock	hunk
+S37	THIRD_PARTY_NOTICES.md	hunk
+S37	crates/karat-core/src/error.rs	hunk
+S37	crates/karat-core/src/html/mod.rs	hunk
+S37	crates/karat-core/src/html/plain_text.rs	hunk
+S37	crates/karat-core/src/html/soup.rs	hunk
+S37	crates/karat-desk/Cargo.toml	hunk
+S37	crates/karat-desk/src/export.rs	hunk
+S37	crates/karat-desk/src/query_report/export.rs	hunk
+S37	crates/karat-desk/src/query_report/mod.rs	hunk
+S37	crates/karat-desk/tests/m6s13_query_report_db.rs	hunk
+S37	scenarios/read/reportview/export_query.yaml	hunk
+S37	scenarios/write/report/export_csv.yaml	hunk
+
+# --- Gelombang 5 (K-M6-115): S38, penulis email Desk ---
+S38	crates/karat-doc/src/communication/parent.rs	(baru)
+S38	crates/karat-doc/src/communication/timeline.rs	(baru)
+S38	crates/karat-email/src/composer.rs	(baru)
+S38	crates/karat-email/src/contacts.rs	(baru)
+S38	crates/karat-email/src/inbox.rs	(baru)
+S38	docs/m6/handoff-s38.md	(baru)
+S38	scenarios/write/email/composer.yaml	(baru)
+S38	scenarios/write/email/composer_undo_relink.yaml	(baru)
+S38	scenarios/write/email/composer_recipients.yaml	(baru)
+S38	crates/*/tests/m6s38_*	(baru)
+S38	crates/karat-core/src/email.rs	hunk
+S38	crates/karat-core/src/limits.rs	hunk
+S38	crates/karat-desk/src/form/load.rs	hunk
+S38	crates/karat-desk/src/reportview.rs	hunk
+S38	crates/karat-desk/src/search/queries.rs	hunk
+S38	crates/karat-difftest/src/mime_norm.rs	hunk
+S38	crates/karat-doc/src/communication.rs	hunk
+S38	crates/karat-doc/src/flags.rs	hunk
+S38	crates/karat-doc/src/validators.rs	hunk
+S38	crates/karat-doc/tests/m6s32_db.rs	hunk
+S38	crates/karat-email/src/account.rs	hunk
+S38	crates/karat-email/src/builder.rs	hunk
+S38	crates/karat-email/src/html.rs	hunk
+S38	crates/karat-email/src/mime.rs	hunk
+S38	crates/karat-email/src/queue.rs	hunk
+S38	crates/karat-email/src/queue_controller.rs	hunk
+S38	crates/karat-email/src/queue_send.rs	hunk
+S38	crates/karat-email/src/tests.rs	hunk
+S38	scenarios/write/dbdiff.yaml	hunk
+
+# --- Sesudah gelombang 5: S22a, S22b ---
+S22a	docs/m6/laporan.md	(baru)
+S22a	CHANGELOG.md	
+S22a	README.md	
+S22a	CLAUDE.md	
+S22a	docs/spec-errata.md	
+S22a	docs/upstream-map.md
+S22a	docs/deviations.md	
+S22a	docs/m6/handoff-s22.md	(baru)
+S22b	docs/m6/laporan.md	(baru)
+S22b	scripts/ci.sh	hunk
+S22b	docs/bench.md	
+S22b	docs/bench/*	
+S22b	CHANGELOG.md	
+S22b	CLAUDE.md	
+S22b	scripts/check-m6-docs.sh	(baru)
+S22b	docs/m6/handoff-s22.md	(baru)

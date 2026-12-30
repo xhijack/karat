@@ -1,14 +1,23 @@
-//! Layar apps (FR-AUTH-1, `home_page` login dan boot): port `apps.py:get_apps`, `get_route`, `is_desk_apps`,
-//! `get_default_path`, `get_default_app`, dan `installed_applications.py:get_setup_wizard_completed_apps`,
-//! `get_setup_wizard_not_required_apps`.
+//! Apps screen (FR-AUTH-1, `home_page` of login and boot): port of `apps.py:get_apps`, `get_route`, `is_desk_apps`,
+//! `get_default_path`, `get_default_app`, `get_incomplete_setup_route`, and
+//! `installed_applications.py:get_setup_wizard_completed_apps`, `get_setup_wizard_not_required_apps`,
+//! `get_setup_wizard_pending_apps`.
 //!
-//! Hook `add_to_apps_screen` dibaca dari manifest D-12 per app; `has_permission` dijalankan lewat port Rust
-//! (`frappe.permissions.check_app_permission`); path lain dijawab D-4 (STUB S-AUTH-14).
+//! The `add_to_apps_screen` hook is read from the D-12 manifest of each app; `has_permission` runs through the Rust
+//! port (`frappe.permissions.check_app_permission`) or the `Callable::AppPermission` of a Rust app; any other path is
+//! answered with D-4 (STUB S-AUTH-14).
 
-use karat_core::{Ctx, FrappeError, FrappeResult, Value};
+use karat_core::pystr::repr_str;
+use karat_core::{Ctx, ExcType, FrappeError, FrappeResult, Value};
+use karat_http::pipeline::Attr;
+use karat_http::pymodule::Lookup;
+use karat_sdk::app::{Callable, site_callable};
 use serde_json::{Map, Value as Json};
 
-/// Baris `Installed Application` (child `Installed Applications.installed_applications`).
+/// The only `has_permission` that frappe has.
+const CHECK_APP_PERMISSION: &str = "frappe.permissions.check_app_permission";
+
+/// An `Installed Application` row (child of `Installed Applications.installed_applications`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InstalledApp {
     pub app_name: String,
@@ -16,7 +25,7 @@ pub struct InstalledApp {
     pub is_setup_complete: bool,
 }
 
-/// `frappe.client_cache.get_doc("Installed Applications").installed_applications` (urutan `idx`).
+/// `frappe.client_cache.get_doc("Installed Applications").installed_applications` (`idx` order).
 pub async fn installed_applications(ctx: &mut Ctx) -> FrappeResult<Vec<InstalledApp>> {
     let rows = karat_db::sql(
         &mut ctx.db,
@@ -41,16 +50,31 @@ pub async fn installed_applications(ctx: &mut Ctx) -> FrappeResult<Vec<Installed
         .collect())
 }
 
-/// `apps.py:get_apps()`: app terpasang (urutan `installed_apps`) yang setup wizard-nya selesai atau tidak
-/// dibutuhkan (atau user System Manager), selain frappe, dengan entri `add_to_apps_screen` yang lolos
-/// `has_permission`.
+/// Result of [`get_apps`] in `ctx.ext`.
+struct RequestCache(Vec<Json>);
+
+/// `apps.py:get_apps()` with `@request_cache` (`utils/caching.py:54-66`): once per `Ctx`. The key is the function and
+/// its arguments, not the user, and errors are not stored. `frappe.local.request_cache` is created by every
+/// `frappe.init` (`__init__.py:211`), so jobs and the CLI use it too; one `Ctx` equals one `init`.
+/// `frappe.clear_cache()` empties it, but no path calls `get_apps` both before and after that in the same request.
 pub async fn get_apps(ctx: &mut Ctx) -> FrappeResult<Vec<Json>> {
+    if let Some(cached) = ctx.ext.get::<RequestCache>() {
+        return Ok(cached.0.clone());
+    }
+    let apps = load_apps(ctx).await?;
+    ctx.ext.insert(RequestCache(apps.clone()));
+    Ok(apps)
+}
+
+/// Body of `get_apps`: installed apps (`installed_apps` order) whose setup wizard is complete or not required (or the
+/// user is a System Manager), except frappe, with an `add_to_apps_screen` entry that passes `has_permission`.
+async fn load_apps(ctx: &mut Ctx) -> FrappeResult<Vec<Json>> {
     let apps = karat_db::globals::installed_apps(&ctx.site, &mut ctx.db).await?;
     let mut setup: Option<Vec<InstalledApp>> = None;
     let mut is_system_manager: Option<bool> = None;
     let mut out = Vec::new();
     for app in apps.iter() {
-        // Syarat pertama dan kedua dicek sebelum role (`and` Python berhenti lebih awal).
+        // The first and second conditions are checked before the roles (Python's `and` stops early).
         if setup.is_none() {
             setup = Some(installed_applications(ctx).await?);
         }
@@ -86,7 +110,7 @@ pub async fn get_apps(ctx: &mut Ctx) -> FrappeResult<Vec<Json>> {
             if let Some(path) = detail
                 .get("has_permission")
                 .filter(|v| karat_core::pystr::truthy(v))
-                && !app_permission(ctx, path).await?
+                && !entry_allowed(ctx, app, path).await?
             {
                 continue;
             }
@@ -96,7 +120,7 @@ pub async fn get_apps(ctx: &mut Ctx) -> FrappeResult<Vec<Json>> {
     Ok(out)
 }
 
-/// Satu entri `get_apps` (`title` dan `setup_wizard_text` lewat `_()`, identitas untuk `en`).
+/// One `get_apps` entry (`title` and `setup_wizard_text` through `_()`, the identity for `en`).
 fn app_entry(app: &str, detail: &Map<String, Json>) -> Json {
     let get = |k: &str| detail.get(k).cloned().unwrap_or(Json::Null);
     let setup_text = detail
@@ -113,26 +137,55 @@ fn app_entry(app: &str, detail: &Map<String, Json>) -> Json {
     Json::Object(m)
 }
 
-/// `frappe.get_attr(has_permission_path)()`.
-async fn app_permission(ctx: &mut Ctx, path: &Json) -> FrappeResult<bool> {
-    match path.as_str() {
-        Some("frappe.permissions.check_app_permission") => {
-            karat_perm::roles::check_app_permission(ctx).await
-        }
-        // STUB S-AUTH-14: has_permission add_to_apps_screen app lain belum punya port Rust.
-        other => Err(ctx.not_implemented(format!(
-            "has_permission add_to_apps_screen {}",
-            other.unwrap_or_default()
-        ))),
+/// `frappe.get_attr(has_permission_path)()` for an `add_to_apps_screen` entry: the frappe port or the
+/// `Callable::AppPermission` of a Rust app. None if the path has no implementation in this binary.
+pub async fn call_app_permission(ctx: &mut Ctx, path: &str) -> FrappeResult<Option<bool>> {
+    if path == CHECK_APP_PERMISSION {
+        return Ok(Some(karat_perm::roles::check_app_permission(ctx).await?));
+    }
+    match site_callable(ctx, path).await? {
+        Some(Callable::AppPermission(hook)) => Ok(Some(hook(ctx).await?)),
+        _ => Ok(None),
     }
 }
 
-/// Prapemeriksaan D-4 [`get_apps`] tanpa efek samping (K-M5-63 b, K-M5-70): entri `add_to_apps_screen` app
-/// terpasang selain frappe dengan `has_permission` yang belum di-port (STUB S-AUTH-14), pesan sama dengan
-/// [`app_permission`]. Lebih luas dari `get_apps` (tanpa syarat setup wizard dan System Manager), jadi D-4 yang
-/// mungkin jatuh sesudah commit tengah (`get_default_path` di `set_user_info`/`update_password`) jatuh di sini
-/// lebih dulu.
-pub async fn hooks_d4_precheck(ctx: &mut Ctx) -> FrappeResult<()> {
+/// `has_permission` of one entry. The `try` in `get_apps` (54-72) wraps `frappe.get_attr` and its call: any error,
+/// including `AppNotInstalledError`, becomes an Error Log and the entry is skipped. D-4 is not an upstream error, so it
+/// propagates.
+async fn entry_allowed(ctx: &mut Ctx, app: &str, path: &Json) -> FrappeResult<bool> {
+    match app_permission(ctx, path).await {
+        Err(e) if e.uncaught || e.exc == ExcType::NotImplementedError => Err(e),
+        Err(mut e) => {
+            ctx.absorb_pending_message(&mut e);
+            let path = path.as_str().unwrap_or_default();
+            let title = format!("Failed to call has_permission hook ({path}) for {app}");
+            karat_sdk::error_log::log_error(ctx, &title, &e).await?;
+            Ok(false)
+        }
+        allowed => allowed,
+    }
+}
+
+async fn app_permission(ctx: &mut Ctx, path: &Json) -> FrappeResult<bool> {
+    let path = path.as_str().unwrap_or_default();
+    match call_app_permission(ctx, path).await? {
+        Some(allowed) => Ok(allowed),
+        // STUB S-AUTH-14: has_permission of add_to_apps_screen for an app that is not compiled into this binary.
+        None => Err(ctx.not_implemented(format!("has_permission add_to_apps_screen {path}"))),
+    }
+}
+
+/// D-4 precheck of [`get_apps`] without side effects (K-M5-63 b, K-M5-70): an `add_to_apps_screen` entry of an
+/// installed app other than frappe whose `has_permission` is not ported yet (STUB S-AUTH-14), with the same message as
+/// [`app_permission`]. Broader than `get_apps` (no setup wizard or System Manager condition), so a D-4 that could fall
+/// after a mid-request commit (`get_default_path` in `set_user_info`/`update_password`) falls here first. The path of
+/// an app that is not installed is not a D-4: `get_apps` logs its `AppNotInstalledError`.
+///
+/// The Error Log of a failing hook ([`entry_allowed`]) can also be a D-4 (S-DOC-08). Its guard is checked when there is
+/// a hook that can fail and `user` reaches `get_apps`: `always`, or according to [`login_calls_get_apps`]. Without that
+/// condition a Notification on Error Log would reject the login of every user.
+pub async fn hooks_d4_precheck(ctx: &mut Ctx, user: &str, always: bool) -> FrappeResult<()> {
+    let mut can_fail = false;
     let apps = karat_db::globals::installed_apps(&ctx.site, &mut ctx.db).await?;
     for app in apps.iter().filter(|a| a.as_str() != "frappe") {
         let hooks = karat_sdk::hooks::app_hooks(app).map_err(FrappeError::internal)?;
@@ -144,8 +197,19 @@ pub async fn hooks_d4_precheck(ctx: &mut Ctx) -> FrappeResult<()> {
             else {
                 continue;
             };
-            if path.as_str() != Some("frappe.permissions.check_app_permission") {
-                // STUB S-AUTH-14: sama dengan [`app_permission`].
+            if path.as_str() == Some(CHECK_APP_PERMISSION) {
+                continue;
+            }
+            let answered = |p: &str| {
+                !apps.iter().any(|a| p.split('.').next() == Some(a.as_str()))
+                    || matches!(
+                        karat_sdk::app::apps().callable(p),
+                        Some(Callable::AppPermission(_))
+                    )
+            };
+            can_fail = true;
+            if !path.as_str().is_some_and(answered) {
+                // STUB S-AUTH-14: same as [`app_permission`].
                 return Err(ctx.not_implemented(format!(
                     "has_permission add_to_apps_screen {}",
                     path.as_str().unwrap_or_default()
@@ -153,15 +217,32 @@ pub async fn hooks_d4_precheck(ctx: &mut Ctx) -> FrappeResult<()> {
             }
         }
     }
+    if can_fail && (always || login_calls_get_apps(ctx, user).await?) {
+        karat_sdk::error_log::precheck(ctx).await?;
+    }
     Ok(())
 }
 
-/// `apps.py:get_default_app()`: `User.default_app` session user, lalu System Settings `default_app`.
+/// `auth.py:set_user_info` (203-216) calls `get_default_path`: always for a Website User (also Guest), for a System
+/// User only with `default_app`. The role home page and the default workspace, which come before it, are not
+/// considered.
+async fn login_calls_get_apps(ctx: &mut Ctx, user: &str) -> FrappeResult<bool> {
+    let info = crate::user::get_user_info(ctx, user).await?;
+    let website = info.is_some_and(|i| i.user_type.as_deref() == Some("Website User"));
+    Ok(website || default_app_of(ctx, user).await?.is_some())
+}
+
+/// `apps.py:get_default_app()`: `User.default_app` of the session user, then `default_app` of System Settings.
 pub async fn get_default_app(ctx: &mut Ctx) -> FrappeResult<Option<String>> {
+    let user = ctx.user.clone();
+    default_app_of(ctx, &user).await
+}
+
+async fn default_app_of(ctx: &mut Ctx, user: &str) -> FrappeResult<Option<String>> {
     let rows = karat_db::sql(
         &mut ctx.db,
         "select `default_app` from `tabUser` where `name` = ? limit 1",
-        &[Value::from(ctx.user.as_str())],
+        &[Value::from(user)],
     )
     .await?;
     let user_app = rows
@@ -198,8 +279,82 @@ pub async fn get_route(ctx: &mut Ctx, app_name: &str) -> FrappeResult<String> {
     Ok(route.unwrap_or_else(|| "/apps".to_owned()))
 }
 
-/// `re.match(DESK_APP_PATTERN, route)` dengan `DESK_APP_PATTERN = r"^/desk(/.*)?$"`: `.` tidak melewati newline,
-/// `$` juga cocok sebelum satu newline di akhir.
+/// `apps.py:get_incomplete_setup_route(current_app, app_route)`.
+///
+/// Upstream means to give the route of a prerequisite app whose setup wizard is not complete. In v16.63.1 that branch
+/// is unreachable: `installed_applications.py:get_setup_wizard_pending_apps(apps)` overwrites its `apps` argument with
+/// the Installed Applications document, so as soon as one app is not complete, `a in apps` raises `TypeError`. The
+/// behaviour is replicated, not the intent: the answer is `app_route`, or a 500.
+pub async fn get_incomplete_setup_route(
+    ctx: &mut Ctx,
+    current_app: &str,
+    app_route: &str,
+) -> FrappeResult<String> {
+    check_app_hooks(ctx, current_app)?;
+    let pending = installed_applications(ctx)
+        .await?
+        .iter()
+        .any(|a| a.has_setup_wizard && !a.is_setup_complete);
+    if pending {
+        return Err(FrappeError::new(
+            ExcType::TypeError,
+            "argument of type 'InstalledApplications' is not a container or iterable",
+        ));
+    }
+    Ok(app_route.to_owned())
+}
+
+/// `frappe.get_hooks("required_apps", app_name=app)`. The result is never used
+/// ([`get_incomplete_setup_route`]), so only the import error of `<app>.hooks` matters here. An empty `app` means the
+/// merged hooks of the installed apps, which do not fail.
+fn check_app_hooks(ctx: &Ctx, app: &str) -> FrappeResult<()> {
+    if app.is_empty() {
+        return Ok(());
+    }
+    let Err(no_manifest) = karat_sdk::hooks::app_hooks(app) else {
+        return Ok(());
+    };
+    let module = format!("{app}.hooks");
+    // `importlib.import_module` on a relative name fails before it looks for the module.
+    let found = if app.starts_with('.') {
+        None
+    } else {
+        match karat_http::api::find_attr(ctx, &module, "required_apps")? {
+            Attr::Source(found) => Some(found),
+            Attr::Method(_) => return Err(FrappeError::internal(no_manifest)),
+        }
+    };
+    Err(import_error(&module, found.as_ref()).unwrap_or_else(|| FrappeError::internal(no_manifest)))
+}
+
+/// The error of `importlib.import_module(module)`: `found` is None for a relative name. None if the module exists.
+fn import_error(module: &str, found: Option<&Lookup>) -> Option<FrappeError> {
+    let (exc, message) = match found {
+        None => (
+            ExcType::TypeError,
+            format!(
+                "the 'package' argument is required to perform a relative import for {}",
+                repr_str(module)
+            ),
+        ),
+        Some(Lookup::NoModule { name, not_package }) => (
+            ExcType::ModuleNotFoundError,
+            match not_package {
+                None => format!("No module named {}", repr_str(name)),
+                Some(parent) => format!(
+                    "No module named {}; {} is not a package",
+                    repr_str(name),
+                    repr_str(parent)
+                ),
+            },
+        ),
+        Some(_) => return None,
+    };
+    Some(FrappeError::new(exc, message))
+}
+
+/// `re.match(DESK_APP_PATTERN, route)` with `DESK_APP_PATTERN = r"^/desk(/.*)?$"`: `.` does not cross a newline,
+/// `$` also matches before a single trailing newline.
 fn is_desk_route(route: &str) -> bool {
     let r = route.strip_suffix('\n').unwrap_or(route);
     r == "/desk"
@@ -207,7 +362,7 @@ fn is_desk_route(route: &str) -> bool {
             .is_some_and(|rest| !rest.contains('\n'))
 }
 
-/// `apps.py:is_desk_apps(apps)`: semua `route` yang terisi berbentuk `/desk` atau `/desk/...`.
+/// `apps.py:is_desk_apps(apps)`: every non-empty `route` has the form `/desk` or `/desk/...`.
 pub fn is_desk_apps(apps: &[Json]) -> bool {
     apps.iter().all(
         |a| match a.get("route").filter(|r| karat_core::pystr::truthy(r)) {
@@ -256,7 +411,7 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn rute_desk() {
+    fn desk_routes() {
         assert!(is_desk_route("/desk"));
         assert!(is_desk_route("/desk/build"));
         assert!(is_desk_route("/desk\n"));
@@ -274,8 +429,51 @@ mod tests {
         assert!(is_desk_apps(&[]));
     }
 
+    /// The CPython 3.14 message for `import_module("<app>.hooks")`.
     #[test]
-    fn entri_app() {
+    fn app_hooks_import_error() {
+        let message = |module: &str, found: Option<Lookup>| {
+            import_error(module, found.as_ref()).map(|e| (e.exc, e.message))
+        };
+        let missing = |name: &str, not_package: Option<&str>| Lookup::NoModule {
+            name: name.to_owned(),
+            not_package: not_package.map(str::to_owned),
+        };
+        assert_eq!(
+            message("tidak_ada.hooks", Some(missing("tidak_ada", None))),
+            Some((
+                ExcType::ModuleNotFoundError,
+                "No module named 'tidak_ada'".to_owned()
+            ))
+        );
+        assert_eq!(
+            message("a.b.hooks", Some(missing("a.b.hooks", Some("a.b")))),
+            Some((
+                ExcType::ModuleNotFoundError,
+                "No module named 'a.b.hooks'; 'a.b' is not a package".to_owned()
+            ))
+        );
+        // The name is printed with `repr`.
+        assert_eq!(
+            message("it's\n.hooks", Some(missing("it's\n", None))),
+            Some((
+                ExcType::ModuleNotFoundError,
+                r#"No module named "it's\n""#.to_owned()
+            ))
+        );
+        assert_eq!(
+            message(".x.hooks", None),
+            Some((
+                ExcType::TypeError,
+                "the 'package' argument is required to perform a relative import for '.x.hooks'"
+                    .to_owned()
+            ))
+        );
+        assert_eq!(message("x.hooks", Some(Lookup::Other)), None);
+    }
+
+    #[test]
+    fn app_entries() {
         let d = json!({"name": "x", "logo": "/l.svg", "title": "X", "route": "/x", "has_permission": "p"});
         assert_eq!(
             app_entry("x", d.as_object().unwrap_or(&Map::new())),

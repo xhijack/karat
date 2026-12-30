@@ -1,21 +1,21 @@
-//! Nama UUID (FR-DOC-7): `uuid.uuid7()` CPython 3.14 (dibaca dari interpreter oracle, `inspect.getsource`) dan
-//! validasi `uuid.UUID(str)` yang dipakai `model/naming.py:set_new_name` (cabang `meta.autoname == "UUID"`).
+//! UUID names (FR-DOC-7): CPython 3.14 `uuid.uuid7()` (read from the oracle's interpreter, `inspect.getsource`) and the
+//! `uuid.UUID(str)` validation used by `model/naming.py:set_new_name` (the `meta.autoname == "UUID"` branch).
 //!
-//! `uuid7`: 48 bit `unix_ts_ms` | versi 7 | `counter_hi` 12 bit | varian | `counter_lo` 30 bit | 32 bit acak.
-//! Counter 42 bit (MSB 0) diacak ulang setiap milidetik baru, +1 dalam milidetik yang sama; timestamp maju bila
-//! counter meluap atau jam mundur. State `_last_timestamp_v7`/`_last_counter_v7` per proses (upstream: per worker
-//! gunicorn). Nilainya acak per sisi (DEV-2 diperluas, M3-D17).
+//! `uuid7`: 48 bits `unix_ts_ms` | version 7 | `counter_hi` 12 bits | variant | `counter_lo` 30 bits | 32 random bits.
+//! The 42-bit counter (MSB 0) is randomised again every new millisecond, +1 within the same millisecond; the timestamp
+//! advances when the counter overflows or the clock goes back. The state `_last_timestamp_v7`/`_last_counter_v7` is per
+//! process (upstream: per gunicorn worker). The value is random on each side (DEV-2 extended, M3-D17).
 
 use karat_core::pystr::py_strip;
 use karat_core::{ExcType, FrappeError, FrappeResult};
 use std::sync::Mutex;
 
-/// Kelas exception `model/naming.py:InvalidUUIDValue(frappe.ValidationError)`.
+/// The exception class `model/naming.py:InvalidUUIDValue(frappe.ValidationError)`.
 pub const INVALID_UUID_VALUE: ExcType = ExcType::InvalidUUIDValue;
 
-/// `_RFC_4122_VERSION_7_FLAGS`: versi 7 di bit 76–79, varian `10` di bit 62–63.
+/// `_RFC_4122_VERSION_7_FLAGS`: version 7 in bits 76–79, variant `10` in bits 62–63.
 const VERSION_7_FLAGS: u128 = (7 << 76) | (0x8000 << 48);
-/// Counter 42 bit maksimum.
+/// Maximum of the 42-bit counter.
 const COUNTER_MAX: u64 = 0x3ff_ffff_ffff;
 
 #[derive(Debug, Default)]
@@ -29,20 +29,20 @@ static STATE: Mutex<State> = Mutex::new(State {
     last_counter: 0,
 });
 
-/// `nbytes` byte acak dari CSPRNG OS sebagai bilangan big-endian (`int.from_bytes(os.urandom(n))`).
+/// `nbytes` random bytes from the OS CSPRNG as a big-endian number (`int.from_bytes(os.urandom(n))`).
 fn urandom(nbytes: usize) -> FrappeResult<u128> {
     let hex = karat_core::random::generate_hash(nbytes * 2).map_err(FrappeError::internal)?;
     u128::from_str_radix(&hex, 16).map_err(FrappeError::internal)
 }
 
-/// `_uuid7_get_counter_and_tail()`: 10 byte acak, counter 42 bit (MSB 0) dan tail 32 bit.
+/// `_uuid7_get_counter_and_tail()`: 10 random bytes, a 42-bit counter (MSB 0) and a 32-bit tail.
 fn counter_and_tail() -> FrappeResult<(u64, u128)> {
     let rand = urandom(10)?;
     let counter = u64::try_from((rand >> 32) & 0x1ff_ffff_ffff).map_err(FrappeError::internal)?;
     Ok((counter, rand & 0xffff_ffff))
 }
 
-/// `uuid7()` pada waktu `now_ns` (`time.time_ns()`), sebagai `str(UUID)`.
+/// `uuid7()` at time `now_ns` (`time.time_ns()`), as `str(UUID)`.
 pub fn uuid7(now_ns: i128) -> FrappeResult<String> {
     let mut timestamp_ms = i64::try_from(now_ns.div_euclid(1_000_000)).unwrap_or(i64::MAX);
     let mut state = STATE
@@ -69,7 +69,7 @@ pub fn uuid7(now_ns: i128) -> FrappeResult<String> {
     Ok(format_uuid(int))
 }
 
-/// Susun integer UUIDv7 dari timestamp, counter 42 bit, dan tail 32 bit.
+/// Build the UUIDv7 integer from the timestamp, the 42-bit counter, and the 32-bit tail.
 fn compose(timestamp_ms: i64, counter: u64, tail: u128) -> u128 {
     let unix_ts_ms = u128::from(timestamp_ms.max(0).cast_unsigned()) & 0xffff_ffff_ffff;
     let counter_hi = u128::from((counter >> 30) & 0x0fff);
@@ -81,7 +81,7 @@ fn compose(timestamp_ms: i64, counter: u64, tail: u128) -> u128 {
         | VERSION_7_FLAGS
 }
 
-/// `str(UUID)`: `8-4-4-4-12` hex huruf kecil.
+/// `str(UUID)`: `8-4-4-4-12` lower case hex.
 pub fn format_uuid(int: u128) -> String {
     let h = format!("{int:032x}");
     format!(
@@ -94,9 +94,9 @@ pub fn format_uuid(int: u128) -> String {
     )
 }
 
-/// `UUID(hex)` tidak melempar `ValueError`: `urn:`/`uuid:` dibuang, kurung kurawal di tepi dibuang, tanda hubung
-/// dibuang, panjang harus 32 code point, lalu `int(hex, 16)` Python (spasi tepi, tanda `+`, awalan `0x`, garis
-/// bawah tunggal di antara digit).
+/// `UUID(hex)` does not raise `ValueError`: `urn:`/`uuid:` are dropped, braces at the edges are dropped, hyphens are
+/// dropped, the length must be 32 code points, then Python `int(hex, 16)` (spaces at the edges, a `+` sign, a `0x`
+/// prefix, single underscores between digits).
 pub fn is_valid_py_uuid(name: &str) -> bool {
     let hex = name.replace("urn:", "").replace("uuid:", "");
     let hex = hex.trim_matches(['{', '}']).replace('-', "");
@@ -106,10 +106,11 @@ pub fn is_valid_py_uuid(name: &str) -> bool {
     py_int_base16(&hex).is_some()
 }
 
-/// `int(s, 16)` Python: None bila `ValueError`. `PyLong_FromUnicodeObject` lebih dulu menormalkan teks lewat
-/// `_PyUnicode_TransformDecimalAndSpaceToASCII` ([`karat_core::pystr::to_ascii_decimal`]: digit desimal Unicode
-/// kategori Nd, mis. `０` fullwidth atau `٠` Arab-Indik, menjadi digit ASCII; spasi Unicode menjadi spasi; karakter
-/// non-ASCII lain tidak sah), temuan review L1c-02. Huruf hex fullwidth (`ａ`) bukan Nd, jadi tetap tidak sah.
+/// Python `int(s, 16)`: None on `ValueError`. `PyLong_FromUnicodeObject` first normalises the text with
+/// `_PyUnicode_TransformDecimalAndSpaceToASCII` ([`karat_core::pystr::to_ascii_decimal`]: Unicode decimal digits of
+/// category Nd, e.g. fullwidth `０` or Arabic-Indic `٠`, become ASCII digits; Unicode spaces become a space; any other
+/// non-ASCII character is invalid), review finding L1c-02. Fullwidth hex letters (`ａ`) are not Nd, so they stay
+/// invalid.
 fn py_int_base16(s: &str) -> Option<u128> {
     let ascii = karat_core::pystr::to_ascii_decimal(s)?;
     let s = py_strip(&ascii);
@@ -142,7 +143,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn uuid7_versi_varian_dan_monoton() {
+    fn uuid7_version_variant_and_monotonic() {
         let t = 1_796_610_078_259_123_456_i128; // 2026-12-07
         let a = uuid7(t).unwrap();
         let b = uuid7(t).unwrap();
@@ -150,23 +151,23 @@ mod tests {
         assert_eq!(&a[14..15], "7");
         assert!(matches!(&a[19..20], "8" | "9" | "a" | "b"));
         assert!(b > a, "{b} > {a}");
-        // 48 bit pertama = milidetik.
+        // The first 48 bits = milliseconds.
         let ms = u64::from_str_radix(&a.replace('-', "")[..12], 16).unwrap();
         assert!(i128::from(ms) >= t / 1_000_000);
-        // Jam mundur: timestamp tetap maju.
+        // Clock goes back: the timestamp still advances.
         let c = uuid7(t - 10_000_000_000).unwrap();
         assert!(c > b);
     }
 
     #[test]
-    fn susun_bit() {
+    fn bit_layout() {
         let int = compose(0x0193_4f2a_1b2c, 0x3ff_ffff_ffff, 0xdead_beef);
         assert_eq!(format_uuid(int), "01934f2a-1b2c-7fff-bfff-ffffdeadbeef");
         assert_eq!(VERSION_7_FLAGS, 528_914_269_453_437_118_709_760);
     }
 
     #[test]
-    fn validasi_gaya_python() {
+    fn python_style_validation() {
         let ok = "01a231e7-bee8-7000-8000-000000000001";
         assert!(is_valid_py_uuid(ok));
         assert!(is_valid_py_uuid("{01A231E7-BEE8-7000-8000-000000000001}"));
@@ -185,7 +186,8 @@ mod tests {
         assert!(!is_valid_py_uuid("01a231e7-bee8-7000-8000-00000000000g"));
         assert!(!is_valid_py_uuid("01a231e7-bee8-7000-8000-0000000000001"));
         assert!(!is_valid_py_uuid(""));
-        // L1c-02: digit Nd dinormalkan `int()` (oracle: `UUID('０1a2…')` sah); panjang dihitung atas teks asli.
+        // L1c-02: `int()` normalises Nd digits (oracle: `UUID('０1a2…')` is valid); the length is counted on the
+        // original text.
         assert!(is_valid_py_uuid(
             "\u{ff10}1a231e7-bee8-7000-8000-000000000001"
         ));

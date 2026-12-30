@@ -1,27 +1,29 @@
-# Hentikan/ubah Scheduled Job Type dan aktivasi scheduler (M5 S11, FR-JOB-3, controller `SPEC.md:411`;
+# Stop/change a Scheduled Job Type and activate the scheduler (M5 S11, FR-JOB-3, controller `SPEC.md:411`;
 # `frappe/core/doctype/scheduled_job_type/scheduled_job_type.py:validate`, `on_trash`, `next_execution`;
 # `frappe/utils/scheduler.py:activate_scheduler`, `get_scheduler_status`):
-# - `stopped` satu-satunya field yang bisa diubah di form; simpan lewat `frappe.client.set_value` dan REST v1 menjalankan
-#   `validate` (frekuensi selain All/Cron -> `create_log` 1) dan respons membawa `next_execution` (properti, dari
-#   `creation` snapshot); Version dibuat (`track_changes`);
-# - `validate` Cron: `cron_format` kosong -> "Cron format is required for job types with Cron frequency." (417),
-#   `croniter` gagal `CroniterBadCronError` -> "<code>..</code> is not a valid Cron expression." berjudul "Bad Cron
-#   Expression"; cron sah tetapi tanpa tanggal berikut (`0 0 31 2 *`) -> `CroniterBadDateError` saat properti dihitung;
-# - hapus Scheduled Job Type: `on_trash` menghapus Scheduled Job Log miliknya sebelum cek tautan;
-# - `activate_scheduler`: hanya Administrator (`only_for` tanpa pesan untuk System Manager/user biasa), lalu
-#   `enable_scheduler()` (`System Settings.enable_scheduler` 1; snapshot 0) sehingga `get_scheduler_status` menjadi
-#   `active`; `pause_scheduler` tidak di-set, jadi `site_config.json` tidak ditulis.
-# Reset: menulis Scheduled Job Type, Scheduled Job Log, Version, Deleted Document, dan System Settings (method
-# `activate_scheduler` reset-only, `crates/karat-difftest/src/scenario.rs:RESET_ONLY_METHODS`).
-# DEV-56 (K-M5-30 G2-fix-c, handoff-wave2 bagian 9 butir 5): PUT `cron_format` `0 0 31 2 *` di oracle menyimpan dokumen,
-# lalu serialisasi respons (`frappe/utils/response.py:build_response` -> orjson `default=json_handler` ->
-# `Document.__json__` -> `as_dict` -> properti `next_execution`) melempar `CroniterBadDateError` yang orjson ubah menjadi
-# `TypeError`; `frappe/app.py:application` -> `handle_exception` gagal lagi membangun respons sehingga gunicorn menjawab
-# 500 HTML tanpa `exc_type` dan transaksi request tertinggal terbuka (kunci baris dokumen tertahan sampai koneksi
-# worker gunicorn itu dilepas). Karat: 500 JSON `CroniterBadDateError` dan rollback. Langkah itu ber-`deviation:
-# DEV-56`; tidak ada langkah sesudahnya yang menulis `rcp9602nlc` (cron sah baru dipindah ke sebelumnya), jadi oracle tidak
-# lagi menunggu `innodb_lock_wait_timeout` 50 detik (dulu ±105 dtk per self-check dan ±53 dtk oracle vs Karat), dan
-# "tanpa tulis" diperiksa db_check ketat di langkah ping sesudahnya (baca konsisten, tanpa menunggu kunci).
+# - `stopped` is the only field that can be changed in the form; a save through `frappe.client.set_value` and REST v1
+#   runs `validate` (frequencies other than All/Cron -> `create_log` 1) and the response carries `next_execution` (a
+#   property, from the snapshot `creation`); a Version is created (`track_changes`);
+# - `validate` Cron: empty `cron_format` -> "Cron format is required for job types with Cron frequency." (417),
+#   `croniter` fails with `CroniterBadCronError` -> "<code>..</code> is not a valid Cron expression." titled "Bad Cron
+#   Expression"; a valid cron without a next date (`0 0 31 2 *`) -> `CroniterBadDateError` when the property is
+#   computed;
+# - delete a Scheduled Job Type: `on_trash` deletes its Scheduled Job Logs before the link check;
+# - `activate_scheduler`: only Administrator (`only_for` without a message for System Manager/normal users), then
+#   `enable_scheduler()` (`System Settings.enable_scheduler` 1; snapshot 0) so that `get_scheduler_status` becomes
+#   `active`; `pause_scheduler` is not set, so `site_config.json` is not written.
+# Reset: writes Scheduled Job Type, Scheduled Job Log, Version, Deleted Document, and System Settings (the method
+# `activate_scheduler` is reset-only, `crates/karat-difftest/src/scenario.rs:RESET_ONLY_METHODS`). DEV-56 (K-M5-30
+# G2-fix-c, handoff-wave2 section 9 item 5): a PUT of `cron_format` `0 0 31 2 *` in the oracle stores the document, then
+# the serialisation of the response (`frappe/utils/response.py:build_response` -> orjson `default=json_handler` ->
+# `Document.__json__` -> `as_dict` -> property `next_execution`) raises `CroniterBadDateError`, which orjson turns into
+# `TypeError`; `frappe/app.py:application` -> `handle_exception` fails again while building the response, so gunicorn
+# answers 500 HTML without `exc_type` and the request transaction is left open (the row lock of the document is held
+# until the connection of that gunicorn worker is released). Karat: 500 JSON `CroniterBadDateError` and a rollback. That
+# step has `deviation: DEV-56`; no step after it writes `rcp9602nlc` (the valid cron was moved before it), so the oracle
+# no longer waits for the 50 seconds of `innodb_lock_wait_timeout` (it used to take ±105 s per self-check and ±53 s
+# oracle vs Karat), and "no write" is checked by a strict db_check in the ping step after it (consistent read, without
+# waiting for the lock).
 name: write/jobs/scheduled_job_type_stop
 as: Administrator
 milestone: M5
@@ -29,7 +31,7 @@ isolation: reset
 headers:
   Accept: application/json
 steps:
-  - name: set_value stopped Hourly (validate, next_execution di respons)
+  - name: set_value stopped Hourly (validate, next_execution in the response)
     request:
       method: POST
       path: /api/method/frappe.client.set_value
@@ -39,7 +41,7 @@ steps:
       - { table: tabScheduled Job Type, where: "name = 'rcqjapgrbl'", columns: [name, stopped, create_log, cron_format, last_execution, modified_by] }
       - { table: tabVersion, where: "ref_doctype = 'Scheduled Job Type' and docname = 'rcqjapgrbl'", columns: [ref_doctype, docname, data] }
 
-  - name: REST v1 PUT stopped Daily lewat token user_sysmgr
+  - name: REST v1 PUT stopped Daily via token user_sysmgr
     request:
       method: PUT
       path: /api/resource/Scheduled Job Type/rcq1ia0p02
@@ -49,35 +51,35 @@ steps:
     db_check:
       - { table: tabScheduled Job Type, where: "name = 'rcq1ia0p02'", columns: [name, stopped, create_log, modified_by] }
 
-  - name: REST v1 PUT jalankan lagi Hourly (stopped 0)
+  - name: REST v1 PUT starts Hourly again (stopped 0)
     request:
       method: PUT
       path: /api/resource/Scheduled Job Type/rcqjapgrbl
       json: { stopped: 0 }
     expect_same: [status, body]
 
-  - name: Cron tanpa cron_format ditolak
+  - name: Cron without cron_format rejected
     request:
       method: PUT
       path: /api/resource/Scheduled Job Type/rcp9602nlc
       json: { cron_format: "" }
     expect_same: [status, body.exc_type, body.exception, body._server_messages]
 
-  - name: Cron tidak sah ditolak (Bad Cron Expression)
+  - name: invalid Cron rejected (Bad Cron Expression)
     request:
       method: PUT
       path: /api/resource/Scheduled Job Type/rcp9602nlc
       json: { cron_format: "60 * * * *" }
     expect_same: [status, body.exc_type, body.exception, body._server_messages]
 
-  - name: Cron nama hari salah ditolak (CroniterNotAlphaError turunan BadCron)
+  - name: Cron with a wrong day name rejected (CroniterNotAlphaError derived from BadCron)
     request:
       method: PUT
       path: /api/resource/Scheduled Job Type/rcp9602nlc
       json: { cron_format: "0 0 * * xyz" }
     expect_same: [status, body.exc_type, body.exception, body._server_messages]
 
-  - name: Cron sah baru (next_execution dari cron baru)
+  - name: new valid Cron (next_execution from the new cron)
     request:
       method: PUT
       path: /api/resource/Scheduled Job Type/rcp9602nlc
@@ -86,7 +88,7 @@ steps:
     db_check:
       - { table: tabScheduled Job Type, where: "name = 'rcp9602nlc'", columns: [name, cron_format, create_log] }
 
-  - name: Cron tanpa tanggal berikut (CroniterBadDateError saat serialisasi respons, DEV-56)
+  - name: Cron without a next date (CroniterBadDateError while the response is serialized, DEV-56)
     request:
       method: PUT
       path: /api/resource/Scheduled Job Type/rcp9602nlc
@@ -94,7 +96,7 @@ steps:
     expect_same: [status, body.exc_type]
     deviation: DEV-56
 
-  - name: sesudah cron tanpa tanggal berikut tidak ada tulisan yang ter-commit (baca konsisten)
+  - name: after a cron without a next date nothing written is committed (consistent read)
     request:
       method: GET
       path: /api/method/ping
@@ -103,14 +105,14 @@ steps:
       - { table: tabScheduled Job Type, where: "name = 'rcp9602nlc'", columns: [name, cron_format, modified] }
       - { table: tabVersion, where: "ref_doctype = 'Scheduled Job Type' and docname = 'rcp9602nlc'", columns: [ref_doctype, docname, data] }
 
-  - name: ubah frekuensi All ke Weekly (create_log dipaksa 1)
+  - name: change frequency All to Weekly (create_log forced to 1)
     request:
       method: PUT
       path: /api/resource/Scheduled Job Type/rcq39omfe0
       json: { frequency: Weekly }
     expect_same: [status, body]
 
-  - name: Scheduled Job Log milik job (insert REST)
+  - name: Scheduled Job Log of the job (insert REST)
     request:
       method: POST
       path: /api/resource/Scheduled Job Log
@@ -118,7 +120,7 @@ steps:
     expect_same: [status, body]
     capture: { l: body.data.name }
 
-  - name: hapus job dengan Scheduled Job Log (on_trash sebelum cek tautan)
+  - name: delete a job with a Scheduled Job Log (on_trash before the link check)
     request:
       method: DELETE
       path: /api/resource/Scheduled Job Type/rcq9qahtib
@@ -127,7 +129,7 @@ steps:
       - { table: tabScheduled Job Log, where: "name = '${l}' or scheduled_job_type = 'rcq9qahtib'" }
       - { table: tabScheduled Job Type, where: "name = 'rcq9qahtib'" }
 
-  - name: user_limited tidak bisa set_value
+  - name: user_limited cannot set_value
     request:
       method: POST
       path: /api/method/frappe.client.set_value
@@ -135,7 +137,7 @@ steps:
       json: { doctype: Scheduled Job Type, name: rcqjapgrbl, fieldname: stopped, value: 1 }
     expect_same: [status, body.exc_type, body._server_messages]
 
-  - name: activate_scheduler System Manager ditolak (hanya Administrator, tanpa pesan)
+  - name: activate_scheduler System Manager rejected (Administrator only, no message)
     request:
       method: POST
       path: /api/method/frappe.utils.scheduler.activate_scheduler
@@ -143,7 +145,7 @@ steps:
       json: {}
     expect_same: [status, body]
 
-  - name: activate_scheduler user_limited ditolak
+  - name: activate_scheduler user_limited rejected
     request:
       method: POST
       path: /api/method/frappe.utils.scheduler.activate_scheduler
@@ -151,7 +153,7 @@ steps:
       json: {}
     expect_same: [status, body]
 
-  - name: activate_scheduler Guest ditolak (not whitelisted)
+  - name: activate_scheduler Guest rejected (not whitelisted)
     request:
       method: POST
       path: /api/method/frappe.utils.scheduler.activate_scheduler
@@ -159,7 +161,7 @@ steps:
       json: {}
     expect_same: [status, body.exc_type, body._server_messages]
 
-  - name: status scheduler sebelum aktivasi (inactive)
+  - name: scheduler status before activation (inactive)
     request:
       method: GET
       path: /api/method/frappe.utils.scheduler.get_scheduler_status
@@ -174,14 +176,14 @@ steps:
     db_check:
       - { table: tabSingles, where: "doctype = 'System Settings' and field = 'enable_scheduler'", columns: [doctype, field, value] }
 
-  - name: status scheduler sesudah aktivasi (active)
+  - name: scheduler status after activation (active)
     request:
       method: GET
       path: /api/method/frappe.utils.scheduler.get_scheduler_status
       headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "" }
     expect_same: [status, body]
 
-  - name: activate_scheduler kedua kali (sudah aktif, tanpa tulis)
+  - name: activate_scheduler a second time (already active, no write)
     request:
       method: POST
       path: /api/method/frappe.utils.scheduler.activate_scheduler

@@ -1,20 +1,22 @@
-//! `karat-difftest parallel` (H9, docs/m3/plan.md M3-D13 butir 3, docs/m3/suite.md 2.5, docs/m3/naming.md 2.7).
+//! `karat-difftest parallel` (H9, docs/m3/plan.md M3-D13 item 3, docs/m3/suite.md 2.5, docs/m3/naming.md 2.7).
 //!
-//! N insert serentak (`POST /api/resource/<DocType>`, satu koneksi TCP per request, semua task dilepas bersamaan)
-//! ke satu kunci seri, lalu periksa hasilnya terhadap DB target. Upstream mengunci baris `tabSeries` dengan
-//! `SELECT … FOR UPDATE` di transaksi request (`model/naming.py: getseries`), tanpa retry; 1020/1213 dijawab 500
-//! `QueryDeadlockError` (`database/mariadb/database.py: is_deadlocked`) dan increment ikut di-rollback.
+//! N concurrent inserts (`POST /api/resource/<DocType>`, one TCP connection per request, all tasks released
+//! together) on one series key, then a check of the result against the target DB. Upstream locks the `tabSeries`
+//! row with `SELECT … FOR UPDATE` in the request's transaction (`model/naming.py: getseries`), without a retry;
+//! 1020/1213 is answered with 500 `QueryDeadlockError` (`database/mariadb/database.py: is_deadlocked`) and the
+//! increment is rolled back too.
 //!
-//! | Varian | Auth | DocType, kunci | Gerbang |
+//! | Variant | Auth | DocType, key | Gate |
 //! | --- | --- | --- | --- |
-//! | P1 | sesi Administrator | KT Series `KT-.####` (kunci ada) | N/N 2xx; terhadap Karat juga pemanasan (K-M5-77) |
-//! | P2 | sesi Administrator | KT Series `E2E-PAR-<uniq>-.####` (kunci baru) | dicatat |
-//! | P3 | token `user_limited` | KT Submittable `KTS-.#####` | dicatat (oracle: sebagian 500 1020) |
-//! | P4 | sesi `user_limited` | KT Submittable `KTS-.#####` | dicatat |
+//! | P1 | Administrator session | KT Series `KT-.####` (existing key) | N/N 2xx; on Karat also warm-up (K-M5-77) |
+//! | P2 | Administrator session | KT Series `E2E-PAR-<uniq>-.####` (new key) | recorded |
+//! | P3 | `user_limited` token | KT Submittable `KTS-.#####` | recorded (oracle: some 500 1020) |
+//! | P4 | `user_limited` session | KT Submittable `KTS-.#####` | recorded |
 //!
-//! Invarian yang selalu diperiksa (pelanggaran = exit 1 di semua varian): tidak ada nama ganda; nama sukses =
-//! `{awal+1 … awal+sukses}` tanpa celah; `tabSeries.current` = awal + sukses; baris baru di DB = nama sukses.
-//! Varian ini menulis counter seri bawaan (`KT-`, `KTS-`): terhadap oracle hanya di jendela CI berpemulihan.
+//! Invariants that are always checked (a violation = exit 1 in every variant): no duplicate names; the names of the
+//! successful inserts = `{initial+1 … initial+success}` without gaps; `tabSeries.current` = initial + success; new
+//! rows in the DB = the names of the successful inserts. These variants write the default series counters (`KT-`,
+//! `KTS-`): against the oracle only in a CI window with a restore.
 
 use crate::http::{CookieJar, HttpRequest, Target, send};
 use crate::scenario::default_password;
@@ -26,7 +28,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
-/// Varian uji paralel.
+/// Variant of the parallel test.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
 pub enum Variant {
     P1,
@@ -35,10 +37,10 @@ pub enum Variant {
     P4,
 }
 
-/// Cara autentikasi request.
+/// How a request is authenticated.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Auth {
-    /// Login sekali (`/api/method/login`), semua request memakai cookie sesi yang sama.
+    /// One login (`/api/method/login`), all requests use the same session cookie.
     Session { user: String },
     /// `Authorization: token <key>:<secret>` (`auth.py: validate_auth_via_api_keys`).
     Token {
@@ -51,57 +53,57 @@ pub enum Auth {
 impl Auth {
     fn describe(&self) -> String {
         match self {
-            Auth::Session { user } => format!("sesi {user}"),
+            Auth::Session { user } => format!("session {user}"),
             Auth::Token { user, .. } => format!("token {user}"),
         }
     }
 }
 
-/// Rencana satu varian.
+/// Plan of one variant.
 #[derive(Debug, Clone)]
 pub struct Plan {
     pub variant: Variant,
     pub doctype: String,
     pub auth: Auth,
-    /// `naming_series` yang dikirim (`None`: bawaan DocType).
+    /// The `naming_series` that is sent (`None`: the DocType's default).
     pub naming_series: Option<String>,
-    /// Kunci baris `tabSeries` (prefix sebelum `.###`).
+    /// Key of the `tabSeries` row (the prefix before `.###`).
     pub key: String,
     pub digits: usize,
-    /// Judul dokumen ke-i: `<title_prefix><i>` (`e2e-par-<uniq>-`).
+    /// Title of the i-th document: `<title_prefix><i>` (`e2e-par-<uniq>-`).
     pub title_prefix: String,
-    /// Semua request wajib 2xx (gerbang P1).
+    /// All requests must be 2xx (gate of P1).
     pub all_success: bool,
-    /// Body satu insert pemanasan (tidak dihitung) sebelum `tabSeries` awal dibaca; `None` mematikannya
-    /// (`DIFFTEST_PARALLEL_WARMUP=0`). Judulnya `e2e-parwarm-<uniq>` (di luar `title_prefix`); P2 memakai
-    /// kunci lain `E2E-PARW-<uniq>-` supaya kunci P2 tetap baru. Alasannya: setelah skenario `isolation: reset`
-    /// (FLUSHALL cache oracle, `PUBLISH all` Karat) request pertama memuat meta di dalam transaksi sebelum
-    /// `getseries … FOR UPDATE`, sehingga oracle sendiri menjawab sebagian 500 `QueryDeadlockError` (1020,
-    /// `innodb_snapshot_isolation`). Gerbang P1 mengukur keadaan tunak, sama dengan oracle bercache hangat.
+    /// Body of one warm-up insert (not counted) before the initial `tabSeries` is read; `None` turns it off
+    /// (`DIFFTEST_PARALLEL_WARMUP=0`). Its title is `e2e-parwarm-<uniq>` (outside `title_prefix`); P2 uses another key,
+    /// `E2E-PARW-<uniq>-`, so that the key of P2 stays new. The reason: after an `isolation: reset` scenario (FLUSHALL
+    /// of the oracle cache, `PUBLISH all` on Karat) the first request loads the meta inside the transaction before
+    /// `getseries … FOR UPDATE`, so the oracle itself answers some requests with 500 `QueryDeadlockError` (1020,
+    /// `innodb_snapshot_isolation`). The P1 gate measures the steady state, the same as an oracle with a warm cache.
     pub warmup: Option<Value>,
-    /// Ronde pemanasan serentak sesudah insert pemanasan (G3-fix-d; 0 = tidak): ronde [`WARMUP_WIDTH`] insert body
-    /// `warmup` dilepas bersamaan, diulang sampai satu ronde (paling sedikit ronde ke-[`WARMUP_MIN_ROUNDS`]) semuanya
-    /// 2xx, paling banyak sekian ronde. Alasannya: satu insert hanya menghangatkan satu proses worker gunicorn oracle
-    /// (2 worker x 4 thread). Cache per proses yang tidak lewat Redis, terutama kelas controller
-    /// (`frappe/model/document.py: get_controller` -> `import_controller` membaca `tabDocType` lewat
-    /// `frappe.db.get_value`), dikosongkan di semua worker oleh `frappe.clear_cache(doctype=…)`
-    /// (`cache_manager.py: clear_doctype_cache` -> `ClientCache.erase_persistent_caches`, pesan
-    /// `clear_persistent_cache`), mis. sesudah simpan Custom DocPerm KT Series. Request di worker yang dingin membuka
-    /// read view sebelum `getseries … FOR UPDATE` lalu dijawab 500 1020 (terbukti di OE G3: sesudah
-    /// `clear_cache(doctype="KT Series")` P1 46/50 dengan satu insert pemanasan). Hanya varian bergerbang (P1).
+    /// Concurrent warm-up rounds after the warm-up insert (G3-fix-d; 0 = none): rounds of [`WARMUP_WIDTH`] inserts with
+    /// the body `warmup` released together, repeated until one round (at the earliest round [`WARMUP_MIN_ROUNDS`]) is
+    /// entirely 2xx, for at most this many rounds. The reason: one insert only warms up one gunicorn worker process of
+    /// the oracle (2 workers x 4 threads). Per-process caches that do not go through Redis, mainly the controller class
+    /// (`frappe/model/document.py: get_controller` -> `import_controller` reads `tabDocType` through
+    /// `frappe.db.get_value`), are emptied in all workers by `frappe.clear_cache(doctype=…)`
+    /// (`cache_manager.py: clear_doctype_cache` -> `ClientCache.erase_persistent_caches`, message
+    /// `clear_persistent_cache`), e.g. after a KT Series Custom DocPerm is saved. A request in a cold worker opens its
+    /// read view before `getseries … FOR UPDATE` and is then answered with 500 1020 (proven on the G3 OE: after
+    /// `clear_cache(doctype="KT Series")` P1 gave 46/50 with one warm-up insert). Only for the gated variant (P1).
     pub warmup_rounds: usize,
-    /// Pemanasan ikut dinilai (K-M5-77, review G4 G4E-4, merevisi K-M5-55): insert pemanasan dan setiap ronde serentak
-    /// wajib semuanya 2xx, kegagalan masuk `Verdict::gate`. Diisi [`Plan::for_target`]: hanya varian bergerbang terhadap
-    /// Karat. Alasan pemanasan (cache per worker gunicorn yang dingin) hanya berlaku untuk oracle; tanpa penilaian,
-    /// kegagalan Karat pada burst dingin pertama tersembunyi di baris "tidak dihitung".
+    /// The warm-up is judged too (K-M5-77, review G4 G4E-4, revises K-M5-55): the warm-up insert and every concurrent
+    /// round must be entirely 2xx, failures go into `Verdict::gate`. Set by [`Plan::for_target`]: only the gated
+    /// variant against Karat. The reason for a warm-up (cold per-worker gunicorn caches) only applies to the oracle;
+    /// without this judgment, a Karat failure in the first cold burst stays hidden in the "not counted" line.
     pub warmup_gated: bool,
 }
 
-/// Jumlah insert per ronde pemanasan serentak: dua kali `workers x threads` gunicorn oracle (K18: 8), supaya setiap
-/// worker menerima request di ronde yang sama.
+/// Number of inserts per concurrent warm-up round: twice the oracle's gunicorn `workers x threads` (K18: 8), so
+/// that every worker receives a request in the same round.
 pub const WARMUP_WIDTH: usize = 16;
-/// Ronde pemanasan serentak minimum sebelum boleh berhenti (ronde yang semuanya 2xx belum tentu mengenai setiap
-/// worker; dua ronde membuat peluang worker tanpa request dapat diabaikan).
+/// Minimum number of concurrent warm-up rounds before stopping is allowed (a round that is entirely 2xx did not
+/// necessarily reach every worker; with two rounds the chance of a worker without a request is negligible).
 pub const WARMUP_MIN_ROUNDS: usize = 2;
 
 impl Variant {
@@ -114,7 +116,7 @@ impl Variant {
         }
     }
 
-    /// Rencana varian; `uniq` = penanda run (hanya digit), dipakai di judul dan kunci baru P2.
+    /// Plan of a variant; `uniq` = run marker (digits only), used in the titles and in the new key of P2.
     pub fn plan(self, uniq: &str) -> Plan {
         let title_prefix = format!("e2e-par-{uniq}-");
         let admin = Auth::Session {
@@ -185,7 +187,7 @@ impl Variant {
     }
 }
 
-/// Body insert pemanasan: judul di luar `title_prefix` varian mana pun.
+/// Body of the warm-up insert: a title outside the `title_prefix` of any variant.
 fn warmup_body(uniq: &str, naming_series: Option<&str>) -> Value {
     let mut b = json!({ "title": format!("e2e-parwarm-{uniq}") });
     if let (Some(ns), Some(o)) = (naming_series, b.as_object_mut()) {
@@ -195,9 +197,9 @@ fn warmup_body(uniq: &str, naming_series: Option<&str>) -> Value {
 }
 
 impl Plan {
-    /// Rencana untuk target `parallel --target`: terhadap Karat (`karat` = true) pemanasan varian bergerbang (P1)
-    /// ikut dinilai (K-M5-77 G4E-4); terhadap oracle tetap tidak dihitung (K-M5-55: oracle sendiri menjawab sebagian
-    /// 500 1020 di worker yang dingin).
+    /// Plan for the target of `parallel --target`: against Karat (`karat` = true) the warm-up of the gated variant (P1)
+    /// is judged too (K-M5-77 G4E-4); against the oracle it is still not counted (K-M5-55: the oracle itself answers
+    /// some 500 1020 in a cold worker).
     pub fn for_target(mut self, karat: bool) -> Self {
         self.warmup_gated = karat && self.all_success && self.warmup.is_some();
         self
@@ -216,18 +218,18 @@ impl Plan {
     }
 }
 
-/// Hasil satu request.
+/// Result of one request.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Outcome {
-    /// Status HTTP, atau `None` bila gagal sebelum respons (koneksi, batas waktu).
+    /// HTTP status, or `None` when it failed before a response (connection, timeout).
     pub status: Option<u16>,
-    /// `data.name` respons 2xx.
+    /// `data.name` of a 2xx response.
     pub name: Option<String>,
-    /// `exc_type` respons gagal, atau pesan kegagalan koneksi.
+    /// `exc_type` of a failed response, or the message of a connection failure.
     pub error: Option<String>,
-    /// Rincian respons gagal (G3-fix-d): baris terakhir traceback (`exception`) dan frame terdalam `exc`, yang
-    /// dikirim oracle v1 bila traceback diizinkan (`frappe/utils/response.py: report_error`,
-    /// `is_traceback_allowed`: System Settings `allow_error_traceback` dan user System User). `None` bila tidak ada.
+    /// Details of a failed response (G3-fix-d): the last line of the traceback (`exception`) and the deepest frame of
+    /// `exc`, which the v1 oracle sends when tracebacks are allowed (`frappe/utils/response.py: report_error`,
+    /// `is_traceback_allowed`: System Settings `allow_error_traceback` and a System User). `None` when there are none.
     pub detail: Option<String>,
 }
 
@@ -237,33 +239,33 @@ impl Outcome {
     }
 }
 
-/// Bahan penilaian: keadaan DB sebelum/sesudah dan hasil request.
+/// Input of the judgment: the state of the DB before/after and the request results.
 #[derive(Debug, Clone, Default)]
 pub struct Observed {
-    /// Hasil insert pemanasan (`None`: tidak dijalankan). Tidak ikut dinilai.
+    /// Result of the warm-up insert (`None`: not run). Not judged.
     pub warmup: Option<Outcome>,
-    /// Ronde pemanasan serentak: (jumlah 2xx, jumlah request) per ronde. Tidak ikut dinilai.
+    /// Concurrent warm-up rounds: (number of 2xx, number of requests) per round. Not judged.
     pub warmup_rounds: Vec<(usize, usize)>,
-    /// `tabSeries.current` sebelum (`None`: kunci belum ada = 0), dibaca sesudah pemanasan.
+    /// `tabSeries.current` before (`None`: the key does not exist yet = 0), read after the warm-up.
     pub start: Option<i64>,
     pub end: Option<i64>,
-    /// Nama dokumen berjudul `title_prefix*` di DB setelah uji.
+    /// Names of the documents with the title `title_prefix*` in the DB after the test.
     pub db_names: Vec<String>,
     pub outcomes: Vec<Outcome>,
     pub elapsed: Duration,
 }
 
-/// Penilaian satu varian.
+/// Judgment of one variant.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Verdict {
-    /// Pelanggaran invarian (nama ganda, celah, counter, baris DB).
+    /// Invariant violations (duplicate names, gaps, counter, DB rows).
     pub violations: Vec<String>,
-    /// Kegagalan gerbang varian (P1: tidak semua 2xx).
+    /// Gate failures of the variant (P1: not everything 2xx).
     pub gate: Vec<String>,
     pub success: usize,
-    /// Kegagalan per kelas: `"<status> <exc_type>"` → jumlah.
+    /// Failures per class: `"<status> <exc_type>"` → count.
     pub failures: BTreeMap<String, usize>,
-    /// Rincian kegagalan (`Outcome::detail`) → jumlah; hanya dicetak, tidak ikut penilaian.
+    /// Failure details (`Outcome::detail`) → count; only printed, not judged.
     pub details: BTreeMap<String, usize>,
 }
 
@@ -273,7 +275,7 @@ impl Verdict {
     }
 }
 
-/// Nilai hasil terhadap invarian dan gerbang varian.
+/// Judges the results against the invariants and the gate of the variant.
 pub fn judge(plan: &Plan, n: usize, o: &Observed) -> Verdict {
     let mut v = Verdict::default();
     let mut names: Vec<&str> = Vec::new();
@@ -282,7 +284,9 @@ pub fn judge(plan: &Plan, n: usize, o: &Observed) -> Verdict {
             v.success += 1;
             match &out.name {
                 Some(name) => names.push(name),
-                None => v.violations.push("respons 2xx tanpa data.name".to_owned()),
+                None => v
+                    .violations
+                    .push("2xx response without data.name".to_owned()),
             }
         } else {
             let class = format!(
@@ -301,7 +305,7 @@ pub fn judge(plan: &Plan, n: usize, o: &Observed) -> Verdict {
         let mut seen = BTreeSet::new();
         let dups: BTreeSet<&str> = names.iter().copied().filter(|n| !seen.insert(*n)).collect();
         v.violations.push(format!(
-            "nama ganda: {}",
+            "duplicate names: {}",
             dups.into_iter().collect::<Vec<_>>().join(", ")
         ));
     }
@@ -314,7 +318,7 @@ pub fn judge(plan: &Plan, n: usize, o: &Observed) -> Verdict {
         let missing: Vec<&String> = expected.difference(&got).collect();
         let extra: Vec<&String> = got.difference(&expected).collect();
         v.violations.push(format!(
-            "nama sukses bukan {}{:0w$}..+{} tanpa celah: tidak ada {missing:?}, di luar urutan {extra:?}",
+            "successful names are not {}{:0w$}..+{} without gaps: missing {missing:?}, out of sequence {extra:?}",
             plan.key,
             start + 1,
             v.success,
@@ -324,7 +328,7 @@ pub fn judge(plan: &Plan, n: usize, o: &Observed) -> Verdict {
     let end = o.end.unwrap_or(0);
     if end != start + v.success as i64 {
         v.violations.push(format!(
-            "tabSeries.current `{}` {} -> {} (harus {})",
+            "tabSeries.current `{}` {} -> {} (must be {})",
             plan.key,
             start,
             end,
@@ -332,24 +336,22 @@ pub fn judge(plan: &Plan, n: usize, o: &Observed) -> Verdict {
         ));
     }
     let db: BTreeSet<String> = o.db_names.iter().cloned().collect();
-    // Satu baris DB per respons sukses: nama ganda di respons tidak boleh tertutup oleh satu baris.
+    // One DB row per successful response: a duplicate name in the responses must not be hidden by a single row.
     if db.len() != o.db_names.len() || o.db_names.len() != names.len() || db != got {
         v.violations.push(format!(
-            "baris DB ({}) tidak sama dengan nama sukses ({})",
+            "DB rows ({}) differ from the successful names ({})",
             o.db_names.len(),
             names.len()
         ));
     }
     if plan.all_success && v.success != n {
-        v.gate.push(format!(
-            "hanya {}/{n} request 2xx (gerbang: semua)",
-            v.success
-        ));
+        v.gate
+            .push(format!("only {}/{n} requests 2xx (gate: all)", v.success));
     }
     if plan.warmup_gated {
         if let Some(w) = o.warmup.as_ref().filter(|w| !w.ok()) {
             v.gate.push(format!(
-                "insert pemanasan {} {} (gerbang pemanasan Karat: 2xx)",
+                "warm-up insert {} {} (Karat warm-up gate: 2xx)",
                 w.status.map_or_else(|| "-".to_owned(), |x| x.to_string()),
                 w.error.as_deref().unwrap_or("?")
             ));
@@ -357,7 +359,7 @@ pub fn judge(plan: &Plan, n: usize, o: &Observed) -> Verdict {
         for (i, (ok, all)) in o.warmup_rounds.iter().enumerate() {
             if ok != all {
                 v.gate.push(format!(
-                    "pemanasan serentak ronde {} hanya {ok}/{all} 2xx (gerbang pemanasan Karat: semua)",
+                    "concurrent warm-up round {} only {ok}/{all} 2xx (Karat warm-up gate: all)",
                     i + 1
                 ));
             }
@@ -366,13 +368,13 @@ pub fn judge(plan: &Plan, n: usize, o: &Observed) -> Verdict {
     v
 }
 
-/// Laporan satu varian (dicetak `render`).
+/// Report of one variant (printed by `render`).
 #[derive(Debug, Clone)]
 pub struct Report {
     pub plan: Plan,
     pub target: String,
     pub n: usize,
-    /// Batas request terbuka sekaligus (`--in-flight`), `None` = semua n serentak.
+    /// Limit on requests that are open at the same time (`--in-flight`), `None` = all n concurrent.
     pub in_flight: Option<usize>,
     pub observed: Observed,
     pub verdict: Verdict,
@@ -386,11 +388,11 @@ impl Report {
         let mut s = String::new();
         let _ = writeln!(
             s,
-            "parallel {} {}: {} `{}` (kunci `{}`), {}, n={}{}",
+            "parallel {} {}: {} `{}` (key `{}`), {}, n={}{}",
             p.variant.label(),
             self.target,
             p.doctype,
-            p.naming_series.as_deref().unwrap_or("bawaan"),
+            p.naming_series.as_deref().unwrap_or("default"),
             p.key,
             p.auth.describe(),
             self.n,
@@ -410,7 +412,7 @@ impl Report {
         };
         let _ = writeln!(
             s,
-            "  2xx {}/{}; gagal: {fails}; tabSeries.current {} -> {}; baris DB {}; {:.2} s",
+            "  2xx {}/{}; failed: {fails}; tabSeries.current {} -> {}; DB rows {}; {:.2} s",
             v.success,
             self.n,
             o.start.map_or_else(|| "-".to_owned(), |x| x.to_string()),
@@ -419,24 +421,24 @@ impl Report {
             o.elapsed.as_secs_f64()
         );
         for (d, c) in v.details.iter().take(MAX_DETAILS) {
-            let _ = writeln!(s, "  rincian gagal: {c}x {d}");
+            let _ = writeln!(s, "  failure detail: {c}x {d}");
         }
         if v.details.len() > MAX_DETAILS {
             let _ = writeln!(
                 s,
-                "  rincian gagal: {} rincian lain tidak dicetak",
+                "  failure detail: {} other details not printed",
                 v.details.len() - MAX_DETAILS
             );
         }
         let counted = if p.warmup_gated {
-            "dinilai, gerbang Karat"
+            "judged, Karat gate"
         } else {
-            "tidak dihitung"
+            "not counted"
         };
         if let Some(w) = &o.warmup {
             let _ = writeln!(
                 s,
-                "  pemanasan ({counted}): {} {}",
+                "  warm-up ({counted}): {} {}",
                 w.status.map_or_else(|| "-".to_owned(), |x| x.to_string()),
                 w.name.as_deref().or(w.error.as_deref()).unwrap_or("?")
             );
@@ -446,40 +448,40 @@ impl Report {
                 .warmup_rounds
                 .iter()
                 .enumerate()
-                .map(|(i, (ok, all))| format!("ronde {} {ok}/{all}", i + 1))
+                .map(|(i, (ok, all))| format!("round {} {ok}/{all}", i + 1))
                 .collect::<Vec<_>>()
                 .join(", ");
-            let _ = writeln!(s, "  pemanasan serentak ({counted}): {rounds} 2xx");
+            let _ = writeln!(s, "  concurrent warm-up ({counted}): {rounds} 2xx");
         }
         for l in v.violations.iter().chain(&v.gate) {
-            let _ = writeln!(s, "  PELANGGARAN: {l}");
+            let _ = writeln!(s, "  VIOLATION: {l}");
         }
         let _ = writeln!(
             s,
             "  => {}",
             if v.ok() {
-                "LULUS"
+                "PASSED"
             } else if v.violations.is_empty() {
-                "GAGAL (gerbang varian)"
+                "FAILED (variant gate)"
             } else {
-                "GAGAL (invarian)"
+                "FAILED (invariant)"
             }
         );
         s
     }
 }
 
-/// Jumlah task pengirim: `in_flight` (dibatasi 1..=n) atau n bila tidak dibatasi.
+/// Number of sender tasks: `in_flight` (limited to 1..=n), or n without a limit.
 fn workers(n: usize, in_flight: Option<usize>) -> usize {
     in_flight.map_or(n, |k| k.clamp(1, n.max(1)))
 }
 
-/// Jalankan satu varian terhadap `target` (HTTP) dan `conn` (DB site target yang sama).
+/// Runs one variant against `target` (HTTP) and `conn` (the DB of the same target site).
 ///
-/// `in_flight` (K19): paling banyak sekian request terbuka sekaligus; request berikutnya dikirim begitu satu respons
-/// diterima. Meniru antrean gunicorn oracle (`workers × threads` request diproses serentak, sisanya menunggu)
-/// untuk target yang tidak membatasi request serentak (Karat: hanya pool DB yang dibatasi, K18). `None` = semua n
-/// request dilepas bersamaan.
+/// `in_flight` (K19): at most this many requests are open at the same time; the next request is sent as soon as a
+/// response arrives. This imitates the oracle's gunicorn queue (`workers × threads` requests are processed
+/// concurrently, the rest waits) for a target that does not limit concurrent requests (Karat: only the DB pool is
+/// limited, K18). `None` = all n requests are released together.
 pub async fn run(
     plan: &Plan,
     target: &Target,
@@ -548,8 +550,8 @@ pub async fn run(
             })
             .collect(),
     );
-    // Satu task per slot; tiap task mengambil request berikutnya sampai habis. Tanpa `in_flight` ada n task dengan
-    // satu request masing-masing (semua dilepas bersamaan).
+    // One task per slot; every task takes the next request until none are left. Without `in_flight` there are n tasks
+    // with one request each (all released together).
     let go = Arc::new(AtomicBool::new(false));
     let next = Arc::new(AtomicUsize::new(0));
     let mut tasks = Vec::new();
@@ -568,7 +570,7 @@ pub async fn run(
             done
         }));
     }
-    // Beri semua task kesempatan menunggu di gerbang, lalu lepas bersamaan.
+    // Give all tasks the chance to wait at the gate, then release them together.
     tokio::time::sleep(Duration::from_millis(50)).await;
     let t0 = Instant::now();
     go.store(true, Ordering::Release);
@@ -595,7 +597,7 @@ pub async fn run(
                 error: Some(
                     task_err
                         .clone()
-                        .unwrap_or_else(|| "task: tidak berjalan".into()),
+                        .unwrap_or_else(|| "task: did not run".into()),
                 ),
                 detail: None,
             })
@@ -627,12 +629,12 @@ pub async fn run(
     })
 }
 
-/// Ronde pemanasan serentak ke-`round` (mulai 1) dengan `ok` dari `all` request 2xx mengakhiri pemanasan.
+/// Concurrent warm-up round `round` (starting at 1) with `ok` of `all` requests 2xx ends the warm-up.
 fn warmup_round_done(round: usize, ok: usize, all: usize) -> bool {
     round >= WARMUP_MIN_ROUNDS && ok == all
 }
 
-/// `width` salinan `req` dilepas bersamaan (satu koneksi per request), untuk ronde pemanasan serentak.
+/// `width` copies of `req` released together (one connection per request), for a concurrent warm-up round.
 async fn burst(
     target: &Target,
     req: &HttpRequest,
@@ -693,12 +695,13 @@ fn outcome(r: Result<crate::http::HttpResponse, crate::http::HttpError>) -> Outc
     }
 }
 
-/// Paling banyak sekian rincian kegagalan berbeda yang dicetak per varian.
+/// At most this many different failure details are printed per variant.
 const MAX_DETAILS: usize = 5;
 
-/// Rincian respons gagal (G3-fix-d): `exception` (v1, baris terakhir traceback) ditambah tiga frame terdalam
-/// traceback pertama di `exc` (string JSON berisi daftar traceback, `frappe/utils/response.py: build_response` dari
-/// `frappe.local.error_log`), path dipotong sesudah `/apps/`. Respons tanpa keduanya: `None`.
+/// Details of a failed response (G3-fix-d): `exception` (v1, last line of the traceback) plus the three deepest
+/// frames of the first traceback in `exc` (a JSON string with a list of tracebacks,
+/// `frappe/utils/response.py: build_response` from `frappe.local.error_log`), with paths cut after `/apps/`. A
+/// response without either: `None`.
 fn failure_detail(body: &Value) -> Option<String> {
     let exception = body
         .get("exception")
@@ -719,7 +722,8 @@ fn failure_detail(body: &Value) -> Option<String> {
     }
 }
 
-/// `n` frame terdalam traceback Python (`  File "<path>", line <n>, in <fungsi>`), terdalam dulu, dipisah ` < `.
+/// The `n` deepest frames of a Python traceback (`  File "<path>", line <n>, in <function>`), deepest first,
+/// separated by ` < `.
 fn traceback_frames(tb: &str, n: usize) -> String {
     let frames: Vec<String> = tb
         .lines()
@@ -782,7 +786,7 @@ async fn login(
     user: &str,
     timeout: Duration,
 ) -> Result<(), String> {
-    let pwd = default_password(user).ok_or_else(|| format!("password `{user}` tidak diketahui"))?;
+    let pwd = default_password(user).ok_or_else(|| format!("password of `{user}` is not known"))?;
     let req = HttpRequest {
         method: "POST".into(),
         target: "/api/method/login".into(),
@@ -845,8 +849,8 @@ mod tests {
         }
     }
 
-    /// G3-fix-d: ronde pemanasan serentak hanya untuk varian bergerbang (P1), minimal dua ronde, berhenti di ronde
-    /// pertama yang semuanya 2xx; ronde dicetak dan tidak ikut dinilai.
+    /// G3-fix-d: concurrent warm-up rounds only for the gated variant (P1), at least two rounds, stopping at the first
+    /// round that is entirely 2xx; the rounds are printed and not judged.
     #[test]
     fn concurrent_warmup_rounds_only_for_gated_variant() {
         assert_eq!(Variant::P1.plan("9").warmup_rounds, 6);
@@ -871,15 +875,15 @@ mod tests {
             verdict: v,
         };
         assert!(
-            r.render().contains(
-                "  pemanasan serentak (tidak dihitung): ronde 1 12/16, ronde 2 16/16 2xx\n"
-            ),
+            r.render()
+                .contains("  concurrent warm-up (not counted): round 1 12/16, round 2 16/16 2xx\n"),
             "{}",
             r.render()
         );
     }
 
-    /// G3-fix-d: rincian 500 oracle diambil dari `exception` dan frame terdalam `exc`; dicetak, tidak dinilai.
+    /// G3-fix-d: details of an oracle 500 are taken from `exception` and the deepest frame of `exc`; printed, not
+    /// judged.
     #[test]
     fn failure_detail_from_oracle_traceback() {
         let tb = "Traceback (most recent call last):\n  File \"apps/frappe/frappe/app.py\", line 120, in application\n    response = frappe.api.handle(request)\n  File \"/home/frappe/frappe-bench/apps/frappe/frappe/model/naming.py\", line 418, in getseries\n    .run()\n  File \"/home/frappe/frappe-bench/apps/frappe/frappe/database/database.py\", line 330, in sql\n    raise frappe.QueryDeadlockError(e) from e\nfrappe.exceptions.QueryDeadlockError: (1020, \"Record has changed since last read in table 'tabSeries'\")\n";
@@ -908,14 +912,14 @@ mod tests {
             verdict: v,
         };
         assert!(
-            r.render().contains("  rincian gagal: 1x d\n"),
+            r.render().contains("  failure detail: 1x d\n"),
             "{}",
             r.render()
         );
     }
 
-    /// K-M5-77 (review G4 G4E-4): terhadap Karat pemanasan P1 dinilai; ronde serentak yang tidak N/N 2xx dan insert
-    /// pemanasan yang gagal menjadi kegagalan gerbang. Terhadap oracle dan varian tak bergerbang tetap tidak dihitung.
+    /// K-M5-77 (review G4 G4E-4): against Karat the P1 warm-up is judged; a concurrent round that is not N/N 2xx and a
+    /// failed warm-up insert become gate failures. Against the oracle and for ungated variants it is still not counted.
     #[test]
     fn karat_warmup_rounds_are_gated() {
         let p1k = Variant::P1.plan("1").for_target(true);
@@ -927,7 +931,7 @@ mod tests {
         let mut no_warm = Variant::P1.plan("1");
         no_warm.warmup = None;
         assert!(!no_warm.for_target(true).warmup_gated);
-        // Kasus bukti proksi review G4: ronde 1 0/16, ronde 2 12/16, ronde 3 16/16, lalu 50/50.
+        // The case of the proxy evidence from review G4: round 1 0/16, round 2 12/16, round 3 16/16, then 50/50.
         let mut o = observed(Some(2), Some(3), &["KT-0003"], vec![ok("KT-0003")]);
         o.warmup = Some(ok("KT-0002"));
         o.warmup_rounds = vec![(0, 16), (12, 16), (16, 16)];
@@ -937,10 +941,8 @@ mod tests {
         assert_eq!(
             v.gate,
             vec![
-                "pemanasan serentak ronde 1 hanya 0/16 2xx (gerbang pemanasan Karat: semua)"
-                    .to_owned(),
-                "pemanasan serentak ronde 2 hanya 12/16 2xx (gerbang pemanasan Karat: semua)"
-                    .to_owned(),
+                "concurrent warm-up round 1 only 0/16 2xx (Karat warm-up gate: all)".to_owned(),
+                "concurrent warm-up round 2 only 12/16 2xx (Karat warm-up gate: all)".to_owned(),
             ]
         );
         let r = Report {
@@ -953,22 +955,20 @@ mod tests {
         };
         let out = r.render();
         assert!(
-            out.contains("  pemanasan serentak (dinilai, gerbang Karat): ronde 1 0/16, ronde 2 12/16, ronde 3 16/16 2xx\n"),
+            out.contains("  concurrent warm-up (judged, Karat gate): round 1 0/16, round 2 12/16, round 3 16/16 2xx\n"),
             "{out}"
         );
-        assert!(out.contains("  => GAGAL (gerbang varian)\n"), "{out}");
-        // Oracle dengan pengamatan yang sama: tetap lulus (K-M5-55).
+        assert!(out.contains("  => FAILED (variant gate)\n"), "{out}");
+        // The oracle with the same observation: still passes (K-M5-55).
         assert!(judge(&Variant::P1.plan("1").for_target(false), 1, &o).ok());
-        // Insert pemanasan tunggal Karat yang gagal.
+        // A single failed warm-up insert on Karat.
         o.warmup = Some(err(500, "QueryDeadlockError"));
         o.warmup_rounds = vec![(16, 16), (16, 16)];
         assert_eq!(
             judge(&p1k, 1, &o).gate,
-            vec![
-                "insert pemanasan 500 QueryDeadlockError (gerbang pemanasan Karat: 2xx)".to_owned()
-            ]
+            vec!["warm-up insert 500 QueryDeadlockError (Karat warm-up gate: 2xx)".to_owned()]
         );
-        // Semua pemanasan Karat 2xx: lulus.
+        // The whole Karat warm-up is 2xx: passes.
         o.warmup = Some(ok("KT-0002"));
         assert!(judge(&p1k, 1, &o).ok());
     }
@@ -1017,7 +1017,7 @@ mod tests {
         );
     }
 
-    /// K19: tanpa `--in-flight` semua n dilepas bersamaan; dengan batas, jumlah task = batas (1..=n).
+    /// K19: without `--in-flight` all n are released together; with a limit, the number of tasks = the limit (1..=n).
     #[test]
     fn in_flight_bounds_sender_tasks() {
         assert_eq!(workers(50, None), 50);
@@ -1034,7 +1034,7 @@ mod tests {
             p1.warmup,
             Some(json!({"title": "e2e-parwarm-9", "naming_series": "KT-.####"}))
         );
-        // P2 menguji kunci baru: pemanasan tidak boleh membuat kunci `E2E-PAR-9-`.
+        // P2 tests a new key: the warm-up must not create the key `E2E-PAR-9-`.
         let p2 = Variant::P2.plan("9");
         assert_eq!(
             p2.warmup,
@@ -1081,12 +1081,9 @@ mod tests {
         );
         let v = judge(&p, 3, &o);
         assert!(v.violations.is_empty(), "{v:?}");
-        assert_eq!(
-            v.gate,
-            vec!["hanya 2/3 request 2xx (gerbang: semua)".to_owned()]
-        );
+        assert_eq!(v.gate, vec!["only 2/3 requests 2xx (gate: all)".to_owned()]);
         assert_eq!(v.failures.get("500 QueryDeadlockError"), Some(&1));
-        // P3 tidak bergerbang: kegagalan 1020 hanya dicatat.
+        // P3 is not gated: 1020 failures are only recorded.
         let p3 = Variant::P3.plan("1");
         let o = observed(
             Some(7),
@@ -1108,10 +1105,10 @@ mod tests {
         );
         let v = judge(&p, 2, &o);
         let joined = v.violations.join("\n");
-        assert!(joined.contains("nama ganda: KT-0003"), "{joined}");
-        assert!(joined.contains("tanpa celah"), "{joined}");
-        assert!(joined.contains("baris DB (1)"), "{joined}");
-        // Celah: KT-0003, KT-0005; counter melompat.
+        assert!(joined.contains("duplicate names: KT-0003"), "{joined}");
+        assert!(joined.contains("without gaps"), "{joined}");
+        assert!(joined.contains("DB rows (1)"), "{joined}");
+        // Gap: KT-0003, KT-0005; the counter jumps.
         let o = observed(
             Some(2),
             Some(5),
@@ -1122,14 +1119,16 @@ mod tests {
         assert!(
             v.violations
                 .iter()
-                .any(|l| l.contains("tidak ada [\"KT-0004\"]")),
+                .any(|l| l.contains("missing [\"KT-0004\"]")),
             "{v:?}"
         );
         assert!(
-            v.violations.iter().any(|l| l.contains("2 -> 5 (harus 4)")),
+            v.violations
+                .iter()
+                .any(|l| l.contains("2 -> 5 (must be 4)")),
             "{v:?}"
         );
-        // Kunci baru (P2): awal None = 0.
+        // New key (P2): initial None = 0.
         let p2 = Variant::P2.plan("9");
         let o = observed(
             None,
@@ -1138,7 +1137,7 @@ mod tests {
             vec![ok("E2E-PAR-9-0002"), ok("E2E-PAR-9-0001")],
         );
         assert!(judge(&p2, 2, &o).ok());
-        // 2xx tanpa nama.
+        // 2xx without a name.
         let o = observed(
             None,
             Some(1),
@@ -1154,7 +1153,7 @@ mod tests {
             judge(&p2, 1, &o)
                 .violations
                 .iter()
-                .any(|l| l.contains("tanpa data.name"))
+                .any(|l| l.contains("without data.name"))
         );
     }
 

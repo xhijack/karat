@@ -1,0 +1,21 @@
+# Submit without a country: the defaults are written directly and empty required fields of System Settings are filled
+# with the values the site currently uses.
+name: write/setup_wizard/no_country
+as: Administrator
+site: fresh
+milestone: M6
+db_diff: auto
+headers:
+  Accept: application/json
+steps:
+  - name: submit
+    request:
+      method: POST
+      path: /api/method/frappe.desk.page.setup_wizard.setup_wizard.setup_complete
+      form: { args: { language: English } }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabSingles, where: "doctype = 'System Settings' and field <> 'modified'", settle: 5000 }
+  - name: time zone of the site
+    request: { method: GET, path: /api/method/frappe.client.get_time_zone }
+    expect_same: [status, body]

@@ -1,6 +1,6 @@
-# Field permlevel 2 (KT Types.hidden_amount, hanya System Manager): reportview.validate_fields membuang field
+# Field at permlevel 2 (KT Types.hidden_amount, only System Manager): reportview.validate_fields drops the field
 # (get_permlevel_access(parenttype=data.doctype)), filter/order/group 403 (Engine.check_filter_field_permission),
-# getdoc membuang nilai (Document.apply_fieldlevel_read_permissions) sehingga Currency tersembunyi bocor 0.0.
+# getdoc drops the value (Document.apply_fieldlevel_read_permissions), so a hidden Currency leaks as 0.0.
 name: read/perm/permlevel_hidden
 as: user_limited@example.com
 milestone: M2
@@ -9,7 +9,7 @@ headers:
   X-Frappe-CMD: ""
   X-Requested-With: XMLHttpRequest
 steps:
-  - name: reportview hidden_amount dibuang
+  - name: reportview hidden_amount dropped
     request:
       method: GET
       path: /api/method/frappe.desk.reportview.get
@@ -20,7 +20,7 @@ steps:
         order_by: name asc
     expect_same: [status, raw]
 
-  - name: reportview fields * tanpa hidden_amount
+  - name: reportview fields * without hidden_amount
     request:
       method: GET
       path: /api/method/frappe.desk.reportview.get
@@ -51,14 +51,14 @@ steps:
       query: { doctype: KT Types, fields: '["name"]', group_by: hidden_amount }
     expect_same: [status, body]
 
-  - name: getdoc ktt-004 hidden_amount bocor 0.0
+  - name: getdoc ktt-004 hidden_amount leaks 0.0
     request:
       method: GET
       path: /api/method/frappe.desk.form.load.getdoc
       query: { doctype: KT Types, name: ktt-004 }
     expect_same: [status, body.docs, body.docinfo.permissions]
 
-  - name: get_count dengan filter hidden_amount 403
+  - name: get_count with filter hidden_amount 403
     request:
       method: GET
       path: /api/method/frappe.desk.reportview.get_count

@@ -1,6 +1,7 @@
-//! `frappe/desk/doctype/route_history/route_history.py:deferred_insert`. Dipanggil Desk
-//! (`public/js/frappe/router_history.js:save_routes`, debounce 10 detik) setelah route yang "berguna" (mis. list
-//! KT Simple), jadi muncul saat user diam di list atau form. Respons `{}` (fungsi mengembalikan None).
+//! `frappe/desk/doctype/route_history/route_history.py:deferred_insert`. Called by Desk
+//! (`public/js/frappe/router_history.js:save_routes`, 10 second debounce) after a "useful" route (e.g. the KT
+//! Simple list), so it appears while the user idles on a list or form. The response is `{}` (the function returns
+//! None).
 //!
 //! ```python
 //! @frappe.whitelist()
@@ -21,7 +22,7 @@ use serde_json::{Map, Value as Json};
 /// Path method.
 pub const METHOD: &str = "frappe.desk.doctype.route_history.route_history.deferred_insert";
 
-/// `type(x).__name__` untuk nilai hasil `parse_json`.
+/// `type(x).__name__` for a value from `parse_json`.
 fn py_type(v: &Json) -> &'static str {
     match v {
         Json::Null => "NoneType",
@@ -34,7 +35,7 @@ fn py_type(v: &Json) -> &'static str {
     }
 }
 
-/// Karakter `str` Python satu per satu, malas (tanpa menyalin seluruh teks menjadi list).
+/// The characters of a Python `str` one by one, lazily (without copying the whole text into a list).
 struct PyStrIter {
     s: String,
     pos: usize,
@@ -50,10 +51,10 @@ impl Iterator for PyStrIter {
     }
 }
 
-/// `for route in parsed`: list per elemen, dict (`frappe._dict`) per key, str per karakter; skalar lain
-/// `TypeError: 'X' object is not iterable`. Malas seperti iterasi Python (SEC-4): list comprehension upstream
-/// berhenti di elemen pertama yang bukan dict, jadi string 2 juta karakter tidak boleh lebih dulu diubah menjadi
-/// 2 juta nilai JSON (~100 byte per karakter).
+/// `for route in parsed`: list per element, dict (`frappe._dict`) per key, str per character; other scalars give
+/// `TypeError: 'X' object is not iterable`. Lazy like Python iteration (SEC-4): upstream's list comprehension
+/// stops at the first element that is not a dict, so a string of 2 million characters must not first be turned into
+/// 2 million JSON values (~100 bytes per character).
 fn py_iter(parsed: Json) -> Result<Box<dyn Iterator<Item = Json> + Send>, FrappeError> {
     match parsed {
         Json::Array(items) => Ok(Box::new(items.into_iter())),
@@ -66,8 +67,8 @@ fn py_iter(parsed: Json) -> Result<Box<dyn Iterator<Item = Json> + Send>, Frappe
     }
 }
 
-/// Isi list `routes` upstream (urutan key dict literal: user, route, creation). `route.get(...)` pada elemen
-/// bukan dict -> `AttributeError` (berhenti di elemen itu).
+/// The contents of upstream's `routes` list (key order of the dict literal: user, route, creation).
+/// `route.get(...)` on an element that is not a dict -> `AttributeError` (stops at that element).
 fn route_records(user: &str, items: impl Iterator<Item = Json>) -> Result<Vec<Json>, FrappeError> {
     items
         .map(|item| match item {
@@ -96,14 +97,14 @@ fn deferred_insert<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResu
     Box::pin(async move {
         let routes = args.get("routes").cloned().unwrap_or(Json::Null);
         let records = route_records(&ctx.user, py_iter(parse_json(&routes)?)?)?;
-        // `frappe/deferred_insert.py:deferred_insert`: list -> `json.dumps(records)` lalu rpush.
+        // `frappe/deferred_insert.py:deferred_insert`: list -> `json.dumps(records)`, then rpush.
         push_deferred(ctx, "Route History", &Json::Array(records)).await?;
         Ok(None)
     })
 }
 
 pub fn register(reg: &mut Registry) {
-    // `@frappe.whitelist()` tanpa batasan method HTTP.
+    // `@frappe.whitelist()` without an HTTP method restriction.
     reg.method(
         MethodSpec::new(METHOD, deferred_insert)
             .params(&[Param::required("routes", ParamType::StrOrListOfDict)]),
@@ -122,7 +123,7 @@ mod tests {
     }
 
     #[test]
-    fn iterasi_seperti_python() {
+    fn iteration_like_python() {
         assert_eq!(list(json!([1, 2])), vec![json!(1), json!(2)]);
         assert_eq!(list(json!({"a": 1})), vec![json!("a")]);
         assert_eq!(list(json!("ab")), vec![json!("a"), json!("b")]);
@@ -138,7 +139,7 @@ mod tests {
             (json!(1.5), "float"),
         ] {
             let Err(e) = py_iter(v) else {
-                panic!("{t} harus TypeError");
+                panic!("{t} must be a TypeError");
             };
             assert_eq!(e.exc, ExcType::TypeError);
             assert_eq!(e.message, format!("'{t}' object is not iterable"));
@@ -166,9 +167,9 @@ mod tests {
         assert_eq!(e.message, "'NoneType' object has no attribute 'get'");
     }
 
-    /// SEC-4: string panjang gagal di karakter pertama tanpa dimaterialisasi per karakter.
+    /// SEC-4: a long string fails at the first character without being materialized per character.
     #[test]
-    fn string_panjang_berhenti_di_karakter_pertama() {
+    fn long_string_stops_at_first_character() {
         struct Counted<I>(I, usize);
         impl<I: Iterator> Iterator for Counted<I> {
             type Item = I::Item;
@@ -180,7 +181,7 @@ mod tests {
         let mut it = Counted(py_iter(json!("a".repeat(1 << 20))).unwrap(), 0);
         let e = route_records("Administrator", &mut it).unwrap_err();
         assert_eq!(e.message, "'str' object has no attribute 'get'");
-        assert_eq!(it.1, 1, "hanya elemen pertama yang diambil");
+        assert_eq!(it.1, 1, "only the first element is taken");
         let e =
             route_records("Administrator", py_iter(json!({"a": 1, "b": 2})).unwrap()).unwrap_err();
         assert_eq!(e.message, "'str' object has no attribute 'get'");

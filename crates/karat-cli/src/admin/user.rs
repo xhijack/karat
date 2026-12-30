@@ -1,33 +1,33 @@
 //! `karat set-admin-password [PASSWORD] [--logout-all-sessions]` (`frappe/commands/site.py:set_admin_password`,
-//! `set_user_password`) dan `karat add-system-manager EMAIL [--first-name] [--last-name] [--password]
+//! `set_user_password`) and `karat add-system-manager EMAIL [--first-name] [--last-name] [--password]
 //! [--send-welcome-email]` (`site.py:add_system_manager`, `frappe/utils/user.py:add_system_manager`); cli.md 2.3, [C]
 //! 3.4.
 //!
-//! K-M5-52 (aturan umum ADR 0003: D-4 di jalur bercommit tengah diperiksa sebelum commit pertama):
-//! - `set-admin-password` memanggil `utils/password.py:update_password` langsung (bukan controller User), jadi tidak
-//!   ada email Security Alert dan tidak ada D-4 di jalurnya: upsert `__Auth`, `clear_sessions(force=True)` (commit per
-//!   sesi, Activity Log), lalu `set_value("User", ..., "last_password_reset_date", today())`.
-//! - `add-system-manager` lewat controller User (S17): `insert` (D-4 S-AUTH-13 email selamat datang bila
-//!   `--send-welcome-email` dan Email Account keluar ada; tanpa akun -> `OutgoingEmailError` seperti `frappe.sendmail`
-//!   upstream) dan `add_roles` (simpan) tanpa commit tengah (user baru aktif: tanpa `logout_user`; password lewat
-//!   `update_password` tanpa `logout_all_sessions`). Semua galat (D-4 juga) me-rollback seluruh perintah
-//!   (`SiteRunner`).
+//! K-M5-52 (general rule of ADR 0003: a D-4 on a path with a mid-request commit is checked before the first commit):
+//! - `set-admin-password` calls `utils/password.py:update_password` directly (not the User controller), so there is
+//!   no Security Alert email and no D-4 on its path: upsert `__Auth`, `clear_sessions(force=True)` (a commit per
+//!   session, Activity Log), then `set_value("User", ..., "last_password_reset_date", today())`.
+//! - `add-system-manager` goes through the User controller: `insert` (with `--send-welcome-email` the welcome email
+//!   goes to the Email Queue; without an outgoing Email Account only a message and an Error Log,
+//!   `user.py:send_password_notification`) and `add_roles` (a save) without a commit in between (the new user is
+//!   enabled: no `logout_user`; the password goes through `update_password` without `logout_all_sessions`). Every error
+//!   (D-4 too) rolls back the whole command (`SiteRunner`).
 
 use crate::sites::{SiteRunner, get_sites};
 use crate::{CliError, GlobalOpts};
 use karat_core::{Ctx, FrappeError, FrappeResult, Value};
 
-/// Opsi `set-admin-password`.
+/// Options of `set-admin-password`.
 #[derive(clap::Args, Debug, Clone)]
 pub struct SetAdminPasswordArgs {
-    /// Password baru (tanpa argumen: prompt tanpa echo per site).
+    /// New password (without it: a prompt without echo per site).
     pub admin_password: Option<String>,
-    /// Keluarkan semua sesi Administrator.
+    /// Log out all sessions of Administrator.
     #[arg(long)]
     pub logout_all_sessions: bool,
 }
 
-/// Opsi `add-system-manager`.
+/// Options of `add-system-manager`.
 #[derive(clap::Args, Debug, Clone)]
 pub struct AddSystemManagerArgs {
     pub email: String,
@@ -41,14 +41,15 @@ pub struct AddSystemManagerArgs {
     pub send_welcome_email: bool,
 }
 
-/// `frappe.db.set_value("User", user, values)` (perbarui `modified`/`modified_by`) lalu buang cache info User.
+/// `frappe.db.set_value("User", user, values)` (updates `modified`/`modified_by`), then drops the user info cache.
 async fn set_user_values(
     ctx: &mut Ctx,
     user: &str,
     values: &[(String, Value)],
 ) -> FrappeResult<()> {
     let site = ctx.site.clone();
-    // `serde_json::Value::String` (tipe disimpulkan dari `set_value`; karat-cli tanpa dependensi langsung serde_json).
+    // `serde_json::Value::String` (the type is inferred from `set_value`; karat-cli has no direct serde_json
+    // dependency).
     let dn = user.to_owned().into();
     let opts = karat_db::query::dbutil::SetOpts::default();
     let mut log = Vec::new();
@@ -83,8 +84,8 @@ async fn user_exists(ctx: &mut Ctx, user: &str) -> FrappeResult<bool> {
     Ok(!rows.is_empty())
 }
 
-/// Badan `set_user_password` sesudah `frappe.connect()`: `false` bila user tidak ada (pemanggil mencetak pesan dan
-/// keluar 1).
+/// Body of `set_user_password` after `frappe.connect()`: `false` if the user does not exist (the caller prints the
+/// message and exits with 1).
 pub async fn set_user_password(
     ctx: &mut Ctx,
     user: &str,
@@ -141,10 +142,11 @@ pub async fn set_admin_password(
     .await
 }
 
-/// Loop `set_admin_password`: untuk setiap site `set_user_password(site, "Administrator", admin_password, ...)`, yang
-/// memanggil `frappe.init(site)` (site tidak ada gagal sebelum prompt) lalu `while not password: password =
-/// getpass(...)` dengan `password` LOKAL per panggilan. Tanpa argumen sandi setiap site ditanya sendiri (G4C-3,
-/// K-M5-76; dulu sandi site pertama dipakai diam-diam untuk site berikutnya); dengan argumen semua site memakainya.
+/// The `set_admin_password` loop: for every site `set_user_password(site, "Administrator", admin_password, ...)`, which
+/// calls `frappe.init(site)` (a missing site fails before the prompt) and then
+/// `while not password: password = getpass(...)` with a `password` LOCAL to the call. Without a password argument every
+/// site is asked separately (G4C-3, K-M5-76; the first site's password used to be silently used for the next sites);
+/// with the argument all sites use it.
 async fn each_site_password<A>(
     sites_dir: &std::path::Path,
     sites: &[String],
@@ -197,8 +199,8 @@ pub async fn add_system_manager(
         Value::Int(i64::from(args.send_welcome_email)),
     );
     karat_doc::lifecycle::insert(ctx, &mut st).await?;
-    // `frappe.get_all("Role", fields=["name"], filters={"name": ["not in", AUTOMATIC_ROLES]})`: tanpa cek izin,
-    // urutan bawaan `creation desc`.
+    // `frappe.get_all("Role", fields=["name"], filters={"name": ["not in", AUTOMATIC_ROLES]})`: without a permission
+    // check, default order `creation desc`.
     let placeholders = vec!["?"; karat_perm::roles::AUTOMATIC_ROLES.len()].join(", ");
     let params: Vec<Value> = karat_perm::roles::AUTOMATIC_ROLES
         .iter()
@@ -262,10 +264,11 @@ mod tests {
     use clap::Parser;
     use std::cell::RefCell;
 
-    /// G4C-3 (K-M5-76): tanpa argumen sandi setiap site ditanya (`set_user_password` per site dengan `password`
-    /// lokal), jawaban kosong ditanya ulang (`while not password`), site tanpa `site_config.json` gagal sebelum prompt.
+    /// G4C-3 (K-M5-76): without a password argument every site is asked (`set_user_password` per site with a local
+    /// `password`), an empty answer is asked again (`while not password`), a site without `site_config.json` fails
+    /// before the prompt.
     #[tokio::test]
-    async fn sandi_ditanya_per_site() {
+    async fn password_asked_per_site() {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../target")
             .join(format!("g4fixj-sap-{}", std::process::id()));
@@ -314,7 +317,7 @@ mod tests {
             applied,
             [pair("a.localhost", "x"), pair("b.localhost", "x")]
         );
-        // stdin habis: EOFError, site berikutnya tidak disentuh.
+        // stdin exhausted: EOFError, the next site is not touched.
         let (r, _, applied) = run(None, &["p1"], &sites).await;
         assert_eq!(r, Err("<stdin>: EOFError".to_owned()));
         assert_eq!(applied, [pair("a.localhost", "p1")]);
@@ -326,7 +329,7 @@ mod tests {
     }
 
     #[test]
-    fn argumen_admin_user() {
+    fn admin_user_arguments() {
         let cli = Cli::try_parse_from([
             "karat",
             "set-admin-password",
@@ -335,13 +338,13 @@ mod tests {
         ])
         .unwrap();
         let Command::SetAdminPassword(a) = cli.command else {
-            panic!("bukan set-admin-password");
+            panic!("not set-admin-password");
         };
         assert_eq!(a.admin_password.as_deref(), Some("rahasia"));
         assert!(a.logout_all_sessions);
         let cli = Cli::try_parse_from(["karat", "set-admin-password"]).unwrap();
         let Command::SetAdminPassword(a) = cli.command else {
-            panic!("bukan set-admin-password");
+            panic!("not set-admin-password");
         };
         assert_eq!(a.admin_password, None);
 
@@ -355,7 +358,7 @@ mod tests {
         ])
         .unwrap();
         let Command::AddSystemManager(a) = cli.command else {
-            panic!("bukan add-system-manager");
+            panic!("not add-system-manager");
         };
         assert_eq!(a.email, "sm@example.com");
         assert_eq!(a.first_name.as_deref(), Some("Riset"));

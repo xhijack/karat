@@ -1,9 +1,10 @@
-//! Uji integrasi Redis milik Karat (docs/m2/decisions.md M2-D1..M2-D4) terhadap Redis nyata.
+//! Integration tests of Karat's Redis (docs/m2/decisions.md M2-D1..M2-D4) against a real Redis.
 //!
-//! Butuh `KARAT_TEST_REDIS` (Redis Karat `redis://127.0.0.1:6320`, diekspor `scripts/ci.sh` tahap rust); tanpa itu
-//! uji yang butuh Redis dilewati dengan pesan. Setiap uji memakai DB/prefix acak `karat_test_<pid>_<n>|` dan
-//! menghapus kuncinya sendiri sesudahnya, juga di jalur gagal lewat penjaga `A9Keys` (aturan A9, G3-fix-b). Redis tidak pernah di-FLUSHALL, dan koneksi yang diputus uji hanya
-//! koneksi bus milik uji itu (dikenali dari `lib-ver` di `CLIENT LIST`).
+//! Needs `KARAT_TEST_REDIS` (Karat's Redis `redis://127.0.0.1:6320`, exported by the rust stage of `scripts/ci.sh`);
+//! without it, tests that need Redis are skipped with a message. Each test uses a random DB/prefix
+//! `karat_test_<pid>_<n>|` and deletes its own keys afterwards, also on the failure path through the `A9Keys` guard
+//! (rule A9, G3-fix-b). Redis is never FLUSHALLed, and the only connection a test drops is that test's own bus
+//! connection (recognised by `lib-ver` in `CLIENT LIST`).
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -20,14 +21,14 @@ fn redis_url() -> Option<String> {
         .ok()
         .filter(|u| !u.is_empty());
     if url.is_none() {
-        eprintln!("KARAT_TEST_REDIS tidak diset, uji Redis dilewati");
+        eprintln!("KARAT_TEST_REDIS is not set, Redis test skipped");
     }
     url
 }
 
 static SEQ: AtomicU64 = AtomicU64::new(0);
 
-/// Nama DB acak per uji: prefix kunci `karat_test_<pid>_<n>|`.
+/// Random DB name per test: key prefix `karat_test_<pid>_<n>|`.
 fn test_db() -> String {
     format!(
         "karat_test_{}_{}",
@@ -40,10 +41,10 @@ async fn cleanup(cache: &SiteCache) {
     cache.delete_pattern("*").await.unwrap();
 }
 
-/// Aturan A9 (K-M5-9) di jalur gagal (usulan G3-fix-b, review G3 bagian 4.5): saat di-drop, juga ketika uji panik
-/// sebelum pembersihan biasanya, penjaga menghapus semua kunci `<prefix>|*` di Redis `url` (pola penjaga `Work`
-/// di `karat-cli/tests/backup_restore.rs`). Klien Redis baru di thread dan runtime sendiri: klien uji terikat ke
-/// runtime uji, dan runtime `current_thread` itu tertahan sampai drop ini selesai.
+/// Rule A9 (K-M5-9) on the failure path (proposal G3-fix-b, review G3 section 4.5): on drop, also when a test panics
+/// before its normal cleanup, the guard deletes all keys `<prefix>|*` in the Redis at `url` (the pattern of the `Work`
+/// guard in `karat-cli/tests/backup_restore.rs`). A new Redis client in its own thread and runtime: the test's client
+/// is tied to the test's runtime, and that `current_thread` runtime is blocked until this drop finishes.
 pub(crate) struct A9Keys {
     url: String,
     prefix: String,
@@ -77,21 +78,24 @@ impl Drop for A9Keys {
         })
         .join();
         if !matches!(done, Ok(Ok(_))) {
-            eprintln!("A9: kunci Redis {}|* tidak terhapus: {done:?}", self.prefix);
+            eprintln!(
+                "A9: Redis keys {}|* were not deleted: {done:?}",
+                self.prefix
+            );
         }
     }
 }
 
-/// Uji negatif A9 (usulan G3-fix-b): uji yang panik sesudah menulis kunci berprefiks acak tidak meninggalkan
-/// kuncinya di Redis Karat bersama bila memegang [`A9Keys`]; tanpa penjaga kuncinya tertinggal (bukti uji ini
-/// menangkap jalur gagal). Panik terjadi di dalam runtime `current_thread`, sama dengan `#[tokio::test]`.
+/// Negative test of A9 (proposal G3-fix-b): a test that panics after it wrote keys with a random prefix leaves no keys
+/// in the shared Karat Redis if it holds an [`A9Keys`]; without the guard the keys stay behind (proof that this test
+/// catches the failure path). The panic happens inside a `current_thread` runtime, the same as `#[tokio::test]`.
 #[test]
-fn a9_penjaga_membuang_kunci_saat_uji_panik() {
+fn a9_guard_drops_keys_when_test_panics() {
     let Some(url) = std::env::var("KARAT_TEST_REDIS")
         .ok()
         .filter(|u| !u.is_empty())
     else {
-        eprintln!("KARAT_TEST_REDIS tidak diset, uji A9 dilewati");
+        eprintln!("KARAT_TEST_REDIS is not set, A9 test skipped");
         return;
     };
     let on_runtime = |url: String, prefix: String, guarded: bool, panic: bool| {
@@ -107,7 +111,7 @@ fn a9_penjaga_membuang_kunci_saat_uji_panik() {
                 let cache = karat_core::cache::SiteCache::new(backend, &prefix);
                 if panic {
                     assert!(cache.raw_set_nx_ex("a9", "1", 300).await.unwrap());
-                    panic!("panik sengaja sebelum pembersihan biasa (uji A9)");
+                    panic!("deliberate panic before the normal cleanup (A9 test)");
                 }
                 cache
                     .backend()
@@ -126,7 +130,7 @@ fn a9_penjaga_membuang_kunci_saat_uji_panik() {
             u8::from(guarded)
         );
         let died = on_runtime(url.clone(), prefix.clone(), guarded, true);
-        assert!(died.is_err(), "uji tiruan harus panik");
+        assert!(died.is_err(), "the mock test must panic");
         let left = on_runtime(url.clone(), prefix.clone(), false, false).unwrap();
         assert_eq!(left, usize::from(!guarded), "guarded={guarded}");
         drop(A9Keys::new(&url, &prefix));
@@ -134,13 +138,13 @@ fn a9_penjaga_membuang_kunci_saat_uji_panik() {
     }
 }
 
-/// Tunggu sampai `cond` benar (maks 10 detik).
+/// Wait until `cond` is true (at most 10 seconds).
 async fn wait_until(what: &str, mut cond: impl FnMut() -> bool) {
     let deadline = Instant::now() + Duration::from_secs(10);
     while !cond() {
         assert!(
             Instant::now() < deadline,
-            "tidak terjadi dalam 10 detik: {what}"
+            "did not happen within 10 seconds: {what}"
         );
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
@@ -155,7 +159,7 @@ async fn raw(url: &str) -> redis::aio::MultiplexedConnection {
 }
 
 #[tokio::test]
-async fn perintah_dasar_redis_nyata() {
+async fn basic_commands_on_real_redis() {
     let Some(url) = redis_url() else { return };
     assert!(ping_url(&url).await.is_ok());
     let hub = CacheHub::new(&url);
@@ -163,7 +167,7 @@ async fn perintah_dasar_redis_nyata() {
     let _a9 = A9Keys::new(&url, &db);
     let c = hub.site_cache(&db);
 
-    // Nilai JSON: urutan key dan int vs float dipertahankan.
+    // JSON values: key order and int vs float are kept.
     let v = json!({"z": 1, "a": 1.0, "s": "x"});
     c.set("bootinfo_test", &v, None).await.unwrap();
     let back: Json = c.get("bootinfo_test").await.unwrap().unwrap();
@@ -206,7 +210,7 @@ async fn perintah_dasar_redis_nyata() {
     c.hdel("session", &["sid1"]).await.unwrap();
     assert_eq!(c.hkeys("session").await.unwrap(), ["sid2"]);
 
-    // `hdel_names` (`clear_user_cache`): satu field dari beberapa hash.
+    // `hdel_names` (`clear_user_cache`): one field from several hashes.
     for name in ["roles", "user_doc", "home_page"] {
         c.hset(name, "u@x", &1).await.unwrap();
         c.hset(name, "lain", &1).await.unwrap();
@@ -218,7 +222,7 @@ async fn perintah_dasar_redis_nyata() {
         assert_eq!(c.hkeys(name).await.unwrap(), ["lain"]);
     }
 
-    // List mentah (`insert_queue_for_*`).
+    // Raw list (`insert_queue_for_*`).
     let q = "insert_queue_for_Route History";
     assert_eq!(c.rpush_raw(q, r#"[{"a": 1}]"#).await.unwrap(), 1);
     assert_eq!(c.rpush_raw(q, "[]").await.unwrap(), 2);
@@ -228,14 +232,14 @@ async fn perintah_dasar_redis_nyata() {
         [r#"[{"a": 1}]"#, "[]"]
     );
 
-    // Tipe salah: error protokol, tidak ditelan.
+    // Wrong type: a protocol error, not swallowed.
     let err = c.get::<Json>(q).await.unwrap_err();
     assert!(
         matches!(err, CacheError::Protocol(ref m) if m.contains("WRONGTYPE")),
         "{err}"
     );
 
-    // `get_keys`/`delete_keys` dengan pola apa adanya.
+    // `get_keys`/`delete_keys` with the pattern as it is.
     c.set("doctype_meta::KT Simple", &1, None).await.unwrap();
     c.set("doctype_meta::User", &1, None).await.unwrap();
     let mut keys = c.get_keys("doctype_meta::").await.unwrap();
@@ -262,9 +266,9 @@ async fn perintah_dasar_redis_nyata() {
     assert!(left.is_empty(), "{left:?}");
 }
 
-/// M2-D2: mengosongkan satu DB (`<db>|*`) tidak menyentuh DB lain, termasuk DB yang namanya diawali nama itu.
+/// M2-D2: clearing one DB (`<db>|*`) does not touch other DBs, including a DB whose name starts with that name.
 #[tokio::test]
-async fn hapus_per_prefix_tidak_menyentuh_prefix_lain() {
+async fn delete_per_prefix_leaves_other_prefixes() {
     let Some(url) = redis_url() else { return };
     let hub = CacheHub::new(&url);
     let db = test_db();
@@ -294,9 +298,10 @@ async fn hapus_per_prefix_tidak_menyentuh_prefix_lain() {
     cleanup(&a_more).await;
 }
 
-/// M2-D4: pesan invalidasi dari satu "proses" (hub) menaikkan epoch jenisnya di hub lain untuk DB yang sama saja.
+/// M2-D4: an invalidation message from one "process" (hub) raises the epoch of its kind in other hubs, only for the
+/// same DB.
 #[tokio::test]
-async fn invalidasi_lintas_proses() {
+async fn invalidation_across_processes() {
     let Some(url) = redis_url() else { return };
     let a = CacheHub::new(&url);
     let b = CacheHub::new(&url);
@@ -305,7 +310,7 @@ async fn invalidasi_lintas_proses() {
     let other = test_db();
     let _a9o = A9Keys::new(&url, &other);
     let (ea, eb, e_other) = (a.epochs(&db), b.epochs(&db), b.epochs(&other));
-    wait_until("kedua bus tersambung", || {
+    wait_until("both buses connected", || {
         a.stats().connects.load(Ordering::Relaxed) >= 1
             && b.stats().connects.load(Ordering::Relaxed) >= 1
     })
@@ -320,30 +325,30 @@ async fn invalidasi_lintas_proses() {
         .publish_invalidate(&Invalidation::doctype(CacheKind::Meta, "KT Simple"))
         .await
         .unwrap();
-    wait_until("epoch Meta di hub B naik", || {
+    wait_until("Meta epoch in hub B goes up", || {
         eb.current(CacheKind::Meta) > meta_b
     })
     .await;
-    wait_until("epoch Meta di hub A (pengirim) naik", || {
+    wait_until("Meta epoch in hub A (the sender) goes up", || {
         ea.current(CacheKind::Meta) >= 1
     })
     .await;
     assert!(!eb.is_current(CacheKind::Meta, stamp));
     assert_eq!(eb.current(CacheKind::Singles), singles_b);
-    // Pesan DB lain tidak berpengaruh (ditunggu sebentar supaya pesan sempat tiba bila salah alamat).
+    // A message for another DB has no effect (wait briefly so that a misaddressed message has time to arrive).
     tokio::time::sleep(Duration::from_millis(100)).await;
     assert_eq!(e_other.current(CacheKind::Meta), meta_other);
 }
 
-/// M2-D4: bus yang tersambung ulang menaikkan `All` (pesan selama putus tidak diketahui).
+/// M2-D4: a bus that reconnects raises `All` (messages during the drop are unknown).
 #[tokio::test]
-async fn sambung_ulang_bus_menaikkan_all() {
+async fn bus_reconnect_bumps_all() {
     let Some(url) = redis_url() else { return };
     let hub = CacheHub::new(&url);
     let db = test_db();
     let _a9 = A9Keys::new(&url, &db);
     let e = hub.epochs(&db);
-    wait_until("bus tersambung", || {
+    wait_until("bus connected", || {
         hub.stats().connects.load(Ordering::Relaxed) >= 1
     })
     .await;
@@ -362,7 +367,7 @@ async fn sambung_ulang_bus_menaikkan_all() {
     let line = list
         .lines()
         .find(|l| l.contains(&want))
-        .unwrap_or_else(|| panic!("koneksi bus {want} tidak ada di CLIENT LIST:\n{list}"));
+        .unwrap_or_else(|| panic!("bus connection {want} is not in CLIENT LIST:\n{list}"));
     let id = line
         .split(' ')
         .find_map(|f| f.strip_prefix("id="))
@@ -377,28 +382,28 @@ async fn sambung_ulang_bus_menaikkan_all() {
         .unwrap();
     assert_eq!(killed, 1);
 
-    wait_until("bus tersambung ulang", || {
+    wait_until("bus reconnected", || {
         hub.stats().connects.load(Ordering::Relaxed) >= 2
     })
     .await;
-    // Naik saat putus dan lagi saat tersambung.
+    // Rises when dropped and again when connected.
     assert!(e.current(CacheKind::All) >= all0 + 2);
     assert!(!e.is_current(CacheKind::Meta, stamp));
-    // Bus yang tersambung ulang tetap menerima pesan.
+    // A bus that reconnected still receives messages.
     let meta = e.current(CacheKind::Meta);
     hub.site_cache(&db)
         .publish_invalidate(&Invalidation::new(CacheKind::Meta))
         .await
         .unwrap();
-    wait_until("pesan setelah sambung ulang", || {
+    wait_until("message after the reconnect", || {
         e.current(CacheKind::Meta) > meta
     })
     .await;
 }
 
-/// Proxy TCP uji di depan Redis Karat. [`DropProxy::drop_connections`] memutus koneksi yang sedang terbuka (seperti
-/// `timeout` Redis, NAT/LB yang memutus koneksi diam, `CLIENT KILL`, atau failover) sementara listener dan Redis tetap
-/// hidup, jadi hanya koneksi milik uji ini yang terdampak.
+/// Test TCP proxy in front of Karat's Redis. [`DropProxy::drop_connections`] cuts the open connections (like Redis
+/// `timeout`, a NAT/LB that cuts idle connections, `CLIENT KILL`, or a failover) while the listener and Redis stay up,
+/// so only this test's own connections are affected.
 struct DropProxy {
     url: String,
     conns: Arc<Mutex<Vec<TcpStream>>>,
@@ -406,7 +411,7 @@ struct DropProxy {
 
 impl DropProxy {
     fn start(redis_url: &str) -> Self {
-        // `redis://[auth@]host:port[/db]`: alamat diganti alamat proxy, sisanya tetap.
+        // `redis://[auth@]host:port[/db]`: the address is replaced by the proxy's address, the rest stays.
         let (scheme, rest) = redis_url.split_once("://").unwrap();
         let (auth, rest) = rest.rsplit_once('@').map_or(("", rest), |(a, r)| (a, r));
         let (upstream, path) = rest.split_once('/').map_or((rest, ""), |(h, p)| (h, p));
@@ -451,25 +456,25 @@ impl DropProxy {
         }
     }
 
-    /// Putus semua koneksi yang sedang terbuka lewat proxy; koneksi baru tetap diterima.
+    /// Cut every connection that is open through the proxy; new connections are still accepted.
     async fn drop_connections(&self) {
         for s in self.conns.lock().unwrap().drain(..) {
             let _ = s.shutdown(Shutdown::Both);
         }
-        // Koneksi diam yang putus: klien sempat melihat EOF sebelum perintah berikutnya (kasus `can_read()`
-        // redis-py `ConnectionPool.get_connection`).
+        // An idle connection that drops: the client has time to see EOF before the next command (the `can_read()` case
+        // of redis-py's `ConnectionPool.get_connection`).
         tokio::time::sleep(Duration::from_millis(200)).await;
     }
 }
 
-/// STATE-1: koneksi yang putus sementara Redis sehat tidak boleh membuat perintah tulis/hapus sesudahnya dilewati.
-/// Upstream (redis-py 7.1.1 `ConnectionPool.get_connection`: `can_read()` -> `disconnect(); connect()`) menyambung
-/// ulang koneksi yang sudah ditutup sebelum mengirim perintah, jadi `frappe.cache.hdel("session", sid_hash)` di
-/// `sessions.py:delete_session` dan `hset` di `Session.update` tetap sampai ke Redis. Dulu jeda `RETRY_AFTER` 1 detik
-/// melewati semua perintah setelah kegagalan pertama: sid yang sudah logout tetap hidup dari salinan Redis dan
-/// `csrf_token` tidak pernah masuk ke salinan itu.
+/// STATE-1: a connection that drops while Redis is healthy must not make later write/delete commands be skipped.
+/// Upstream (redis-py 7.1.1 `ConnectionPool.get_connection`: `can_read()` -> `disconnect(); connect()`) reconnects a
+/// closed connection before it sends a command, so `frappe.cache.hdel("session", sid_hash)` in
+/// `sessions.py:delete_session` and the `hset` in `Session.update` still reach Redis. The 1-second `RETRY_AFTER` pause
+/// used to skip every command after the first failure: a logged-out sid stayed alive from the Redis copy and
+/// `csrf_token` never got into that copy.
 #[tokio::test]
-async fn koneksi_putus_redis_sehat_perintah_tetap_sampai() {
+async fn dropped_connection_healthy_redis_commands_still_arrive() {
     let Some(url) = redis_url() else { return };
     let proxy = DropProxy::start(&url);
     let hub = CacheHub::new(&proxy.url);
@@ -491,7 +496,7 @@ async fn koneksi_putus_redis_sehat_perintah_tetap_sampai() {
         }
     };
 
-    // Logout: resume membaca sesi (HGET), lalu `delete_session` menghapus field-nya (HDEL).
+    // Logout: the resume reads the session (HGET), then `delete_session` deletes its field (HDEL).
     c.hset(
         "session",
         "sid-logout",
@@ -504,12 +509,12 @@ async fn koneksi_putus_redis_sehat_perintah_tetap_sampai() {
     assert_eq!(
         c.hget::<Json>("session", "sid-logout").await.unwrap(),
         Some(json!({"user": "user_limited@example.com"})),
-        "perintah pertama setelah putus disambung ulang lalu dikirim"
+        "the first command after a disconnect reconnects and is then sent"
     );
     c.hdel("session", &["sid-logout"]).await.unwrap();
     assert_eq!(exists(&mut direct, "sid-logout").await, 0);
 
-    // `/desk`: `Session.update(force)` menulis `csrf_token` ke salinan Redis setelah putus.
+    // `/desk`: `Session.update(force)` writes `csrf_token` to the Redis copy after the drop.
     c.hset("session", "sid-desk", &json!({"user": "Administrator"}))
         .await
         .unwrap();
@@ -530,7 +535,7 @@ async fn koneksi_putus_redis_sehat_perintah_tetap_sampai() {
         .unwrap();
     assert_eq!(stored, r#"{"user":"Administrator","csrf_token":"t"}"#);
 
-    // Perintah lain (hapus pola, publish, hdel_names) juga tidak dilewati setelah putus.
+    // Other commands (pattern delete, publish, hdel_names) are not skipped after a drop either.
     proxy.drop_connections().await;
     c.hdel_names(&["session"], "sid-desk").await.unwrap();
     assert_eq!(exists(&mut direct, "sid-desk").await, 0);
@@ -540,11 +545,11 @@ async fn koneksi_putus_redis_sehat_perintah_tetap_sampai() {
     cleanup(&c).await;
 }
 
-/// Fail-open (M2-D3): Redis yang tidak terjangkau = cache miss / no-op untuk perintah yang upstream bungkus
-/// `suppress(ConnectionError)`, error untuk `rpush`/`llen`/`hgetall`. Koneksi yang ditolak tidak menunggu batas
-/// waktu, jadi perintah berikutnya tetap cepat walau setiap perintah mencoba Redis lagi. Tidak butuh Redis.
+/// Fail-open (M2-D3): an unreachable Redis = cache miss / no-op for commands that upstream wraps in
+/// `suppress(ConnectionError)`, an error for `rpush`/`llen`/`hgetall`. A refused connection does not wait for the
+/// timeout, so the next command stays fast even though every command tries Redis again. Does not need Redis.
 #[tokio::test]
-async fn fail_open_saat_redis_tidak_terjangkau() {
+async fn fail_open_when_redis_is_unreachable() {
     let url = "redis://127.0.0.1:1";
     assert!(matches!(
         ping_url(url).await,
@@ -579,9 +584,9 @@ async fn fail_open_saat_redis_tidak_terjangkau() {
     );
 }
 
-/// URL `redis_cache` yang tidak sah: fail-open, bukan panic.
+/// Invalid `redis_cache` URL: fail-open, not a panic.
 #[tokio::test]
-async fn url_tidak_sah_fail_open() {
+async fn invalid_url_fails_open() {
     let hub = CacheHub::new("bukan-url");
     let c = hub.site_cache("karat_test_url");
     assert_eq!(c.get::<Json>("k").await.unwrap(), None);
@@ -589,10 +594,10 @@ async fn url_tidak_sah_fail_open() {
     assert!(ping_url("bukan-url").await.is_err());
 }
 
-/// `RedisBackend::set_nx` (redis-py `set(nx=True)`, frappe/realtime/__init__.py:get_socketio_secret): penulis
-/// pertama menang, kunci yang sudah ada tidak ditimpa, juga bila dua penulis berbalapan (review G2 D-2).
+/// `RedisBackend::set_nx` (redis-py `set(nx=True)`, frappe/realtime/__init__.py:get_socketio_secret): the first
+/// writer wins, an existing key is not overwritten, also if two writers race (review G2 D-2).
 #[tokio::test]
-async fn set_nx_penulis_pertama_menang() {
+async fn set_nx_first_writer_wins() {
     use karat_core::cache::CacheBackend;
     let Some(url) = redis_url() else { return };
     let backend = karat_db::cache::RedisBackend::new(&url);
@@ -603,7 +608,7 @@ async fn set_nx_penulis_pertama_menang() {
     assert!(!backend.set_nx(&key, b"b".to_vec()).await.unwrap());
     assert_eq!(backend.get(&key).await.unwrap(), Some(b"a".to_vec()));
     backend.delete(std::slice::from_ref(&key)).await.unwrap();
-    // Balapan: 16 penulis serentak atas kunci kosong, tepat satu yang tertulis dan semua membaca nilai itu.
+    // Race: 16 concurrent writers on an empty key, exactly one writes and all of them read that value.
     let tasks: Vec<_> = (0..16u8)
         .map(|i| {
             let (url, key) = (url.clone(), key.clone());

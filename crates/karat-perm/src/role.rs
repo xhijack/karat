@@ -1,5 +1,5 @@
-//! Permission dari role (FR-PERM-1, FR-PERM-2 `if_owner`; docs/m2/perm.md 2.3): `permissions.py:
-//! get_role_permissions`, `allow_everything`, dan `frappe/__init__.py:only_has_select_perm`.
+//! Permissions from roles (FR-PERM-1, FR-PERM-2 `if_owner`; docs/m2/perm.md 2.3): `permissions.py:
+//! get_role_permissions`, `allow_everything`, and `frappe/__init__.py:only_has_select_perm`.
 
 use crate::{ADMINISTRATOR, cache, rights, roles};
 use indexmap::IndexMap;
@@ -8,19 +8,19 @@ use karat_core::{Ctx, DocMeta, FrappeResult, MetaRow};
 use serde_json::{Map, Value as Json};
 use std::sync::Arc;
 
-/// Hasil `get_role_permissions`. Urutan key JSON: `if_owner`, `has_if_owner_enabled`, lalu hak dalam urutan
-/// `get_rights`. Administrator (`allow_everything`) hanya berisi hak (tanpa `if_owner`/`has_if_owner_enabled`).
+/// Result of `get_role_permissions`. JSON key order: `if_owner`, `has_if_owner_enabled`, then the rights in
+/// `get_rights` order. Administrator (`allow_everything`) only has rights (without `if_owner`/`has_if_owner_enabled`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RolePerms {
-    /// `None` untuk `allow_everything` (Administrator).
+    /// `None` for `allow_everything` (Administrator).
     pub if_owner: Option<IndexMap<String, i64>>,
     pub has_if_owner_enabled: bool,
-    /// Hak -> 0/1 dalam urutan `get_rights(doctype)`.
+    /// Right -> 0/1 in `get_rights(doctype)` order.
     pub rights: IndexMap<String, i64>,
 }
 
 impl RolePerms {
-    /// `permissions.get(ptype)` sebagai int (key tidak ada = 0).
+    /// `permissions.get(ptype)` as an int (missing key = 0).
     pub fn get(&self, ptype: &str) -> i64 {
         self.rights.get(ptype).copied().unwrap_or(0)
     }
@@ -35,12 +35,12 @@ impl RolePerms {
         self.if_owner.is_none()
     }
 
-    /// `role_permissions.get("if_owner")` (kosong untuk Administrator).
+    /// `role_permissions.get("if_owner")` (empty for Administrator).
     pub fn if_owner(&self) -> IndexMap<String, i64> {
         self.if_owner.clone().unwrap_or_default()
     }
 
-    /// Bentuk dict Python (`docinfo.permissions`, `frappe.client.get_doc_permissions`).
+    /// Python dict form (`docinfo.permissions`, `frappe.client.get_doc_permissions`).
     pub fn to_json(&self) -> Map<String, Json> {
         let mut out = Map::new();
         if let Some(if_owner) = &self.if_owner {
@@ -75,12 +75,13 @@ pub async fn allow_everything(ctx: &mut Ctx, doctype: &str) -> FrappeResult<Role
     })
 }
 
-/// Bagian murni `get_role_permissions` untuk user selain Administrator: `permissions` = `meta.permissions`
-/// (sesudah Custom DocPerm), `roles` = `frappe.get_roles(user)`, `rights` = `get_rights(doctype)`.
+/// Pure part of `get_role_permissions` for users other than Administrator: `permissions` = `meta.permissions`
+/// (after Custom DocPerm), `roles` = `frappe.get_roles(user)`, `rights` = `get_rights(doctype)`.
 ///
-/// Baris berlaku: role user dan `cint(permlevel) == 0`. Untuk tiap hak: nilai = ada baris yang memberi. Bila ada
-/// baris `if_owner` dan hak itu hanya diberi baris `if_owner` (kecuali `create`): `if_owner[ptype] = is_owner`, lalu
-/// hak itu 1 untuk `select`/`read` (supaya list tetap bisa dibuka lalu disaring owner) dan 0 untuk lainnya.
+/// Rows that apply: a role of the user and `cint(permlevel) == 0`. For each right: value = some row grants it. When
+/// there is an `if_owner` row and only `if_owner` rows grant the right (except `create`): `if_owner[ptype] = is_owner`,
+/// then the right is 1 for `select`/`read` (so that the list can still be opened and is then filtered by owner) and 0
+/// for the others.
 pub fn compute_role_permissions(
     permissions: &[MetaRow],
     roles: &[String],
@@ -117,8 +118,8 @@ pub fn compute_role_permissions(
     }
 }
 
-/// `permissions.py:get_role_permissions(meta, user, is_owner)`. Administrator: `allow_everything`. Cache per
-/// request dengan kunci `(doctype, user, bool(is_owner))` (`frappe.local.role_permissions`).
+/// `permissions.py:get_role_permissions(meta, user, is_owner)`. Administrator: `allow_everything`. Cached per
+/// request with the key `(doctype, user, bool(is_owner))` (`frappe.local.role_permissions`).
 pub async fn get_role_permissions(
     ctx: &mut Ctx,
     meta: &DocMeta,
@@ -147,7 +148,7 @@ pub async fn get_role_permissions(
     Ok(perms)
 }
 
-/// `get_role_permissions` dengan nama DocType (meta dimuat).
+/// `get_role_permissions` with a DocType name (the meta is loaded).
 pub async fn get_role_permissions_for(
     ctx: &mut Ctx,
     doctype: &str,
@@ -158,7 +159,7 @@ pub async fn get_role_permissions_for(
     get_role_permissions(ctx, &meta, user, is_owner).await
 }
 
-/// `frappe.only_has_select_perm(doctype, user)`: `select` tanpa `read` dari role (permlevel 0).
+/// `frappe.only_has_select_perm(doctype, user)`: `select` without `read` from roles (permlevel 0).
 pub async fn only_has_select_perm(ctx: &mut Ctx, doctype: &str, user: &str) -> FrappeResult<bool> {
     let perms = get_role_permissions_for(ctx, doctype, user, false).await?;
     Ok(perms.has("select") && !perms.has("read"))
@@ -193,9 +194,9 @@ mod tests {
         ]
     }
 
-    /// perm.md 2.3 [K]: KT User hanya punya baris permlevel 0 `if_owner` read/write/create/delete/report.
+    /// perm.md 2.3 [K]: KT User only has permlevel 0 `if_owner` rows with read/write/create/delete/report.
     #[test]
-    fn hanya_if_owner() {
+    fn only_if_owner() {
         let perms = vec![perm(
             "KT User",
             0,
@@ -220,9 +221,9 @@ mod tests {
         assert_eq!(p.get("read"), 1);
     }
 
-    /// perm.md 2.3 [K]: read tanpa `if_owner`, write/delete dengan `if_owner`.
+    /// perm.md 2.3 [K]: read without `if_owner`, write/delete with `if_owner`.
     #[test]
-    fn campuran_if_owner() {
+    fn mixed_if_owner() {
         let perms = vec![
             perm("KT User", 0, 0, &["read", "report", "create"]),
             perm("KT User", 0, 1, &["write", "delete"]),
@@ -234,9 +235,9 @@ mod tests {
         ));
     }
 
-    /// Baris permlevel 1 dan role lain tidak dihitung; permlevel NULL = 0 (`cint`).
+    /// Rows with permlevel 1 and of other roles do not count; permlevel NULL = 0 (`cint`).
     #[test]
-    fn hanya_permlevel_nol_dan_role_sendiri() {
+    fn only_permlevel_zero_and_own_roles() {
         let mut null_level = perm("KT User", 0, 0, &["email"]);
         null_level.set("permlevel", Value::Null);
         let perms = vec![
@@ -255,7 +256,7 @@ mod tests {
     }
 
     #[test]
-    fn allow_everything_tanpa_key_if_owner() {
+    fn allow_everything_without_if_owner_key() {
         let p = RolePerms {
             if_owner: None,
             has_if_owner_enabled: false,

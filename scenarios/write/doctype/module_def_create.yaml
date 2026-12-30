@@ -1,0 +1,105 @@
+# Custom Module Def from Desk (doctype.md 2.10): `core/doctype/module_def/module_def.py:ModuleDef.after_insert` ->
+# `desk/doctype/workspace/workspace.py:make_module_workspace` (a public Workspace named after the module),
+# `validate_placement` empties the `app_name` of an app that is not installed. A new DocType is created in that module.
+name: write/doctype/module_def_create
+as: Administrator
+milestone: M6
+isolation: reset
+ddl: true
+db_diff: auto
+headers:
+  Accept: "application/json"
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+  Origin: "${origin}"
+steps:
+  - name: custom Module Def
+    request:
+      method: POST
+      path: "/api/method/frappe.desk.form.save.savedocs"
+      form:
+        doc:
+          doctype: Module Def
+          name: new-module-def-1
+          __islocal: 1
+          __unsaved: 1
+          module_name: KT6 Modul
+          custom: 1
+          app_name: ""
+        action: Save
+    expect_same: [status, headers.content-type, body]
+    db_check:
+      - { table: tabModule Def, where: "name = 'KT6 Modul'" }
+      - { table: tabWorkspace, where: "name = 'KT6 Modul'" }
+
+  - name: Module Def opened
+    request:
+      method: GET
+      path: "/api/method/frappe.desk.form.load.getdoc"
+      query: { doctype: Module Def, name: KT6 Modul }
+    expect_same: [status, headers.content-type, body]
+    capture:
+      d: "body.docs[0]"
+
+  - name: module Workspace
+    request: { method: GET, path: "/api/resource/Workspace/KT6 Modul" }
+    expect_same: [status, body]
+
+  - name: saved again without a second Workspace
+    request:
+      method: POST
+      path: "/api/method/frappe.desk.form.save.savedocs"
+      form: { doc: "${d}", action: Save }
+    expect_same: [status, headers.content-type, body]
+    db_check:
+      - { table: tabWorkspace, where: "module = 'KT6 Modul'" }
+
+  - name: app that is not installed is cleared
+    request:
+      method: POST
+      path: "/api/method/frappe.client.insert"
+      json: { doc: { doctype: Module Def, module_name: KT6 Modul App, custom: 1, app_name: erpnext } }
+    expect_same: [status, headers.content-type, body]
+
+  - name: not custom
+    request:
+      method: POST
+      path: "/api/method/frappe.client.insert"
+      json: { doc: { doctype: Module Def, module_name: KT6 Modul Standar, app_name: frappe } }
+    expect_same: [status, headers.content-type, body]
+
+  - name: not custom without an app
+    request:
+      method: POST
+      path: "/api/method/frappe.client.insert"
+      json: { doc: { doctype: Module Def, module_name: KT6 Modul Tanpa App } }
+    expect_same: [status, headers.content-type, body]
+
+  - name: name is already in use
+    request:
+      method: POST
+      path: "/api/method/frappe.client.insert"
+      json: { doc: { doctype: Module Def, module_name: KT6 Modul, custom: 1 } }
+    expect_same: [status, headers.content-type, body]
+
+  - name: without a name
+    request:
+      method: POST
+      path: "/api/method/frappe.client.insert"
+      json: { doc: { doctype: Module Def, custom: 1 } }
+    expect_same: [status, headers.content-type, body]
+
+  - name: DocType in the new module
+    request:
+      method: POST
+      path: "/api/method/frappe.client.insert"
+      json:
+        doc:
+          doctype: DocType
+          name: KT6 Isi Modul
+          module: KT6 Modul
+          custom: 1
+          naming_rule: Random
+          autoname: hash
+          fields: [{ fieldname: title, label: Title, fieldtype: Data }]
+    expect_same: [status, headers.content-type, body]

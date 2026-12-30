@@ -1,15 +1,15 @@
-# Header Authorization bersama sesi cookie user_limited (auth.py:validate_auth, validate_api_key_secret;
-# docs/m2/auth.md 2.10 tabel kombinasi, A17-A19): Bearer tak dikenal diabaikan karena user sudah bukan Guest;
-# token/Basic yang benar diverifikasi tetapi user tetap user cookie (set_user hanya bila login_manager.user Guest);
-# token salah 401 dengan traceback (System User, allow_error_traceback) dan enam cookie dihapus, tetapi baris sesi
-# tetap hidup sehingga cookie sid lama masih bisa dipakai.
+# Authorization header together with a user_limited cookie session (auth.py:validate_auth, validate_api_key_secret;
+# docs/m2/auth.md 2.10 table of combinations, A17-A19): an unknown Bearer is ignored because the user is no longer
+# Guest; a right token/Basic is verified but the user is still the cookie user (set_user only if login_manager.user is
+# Guest); a wrong token gives 401 with a traceback (System User, allow_error_traceback) and six cookies are deleted, but
+# the session row stays alive, so the old sid cookie can still be used.
 name: auth/authorization_with_session
 as: user_limited@example.com
 milestone: M2
 headers:
   Accept: application/json
 steps:
-  - name: sesi cookie user_limited
+  - name: cookie session of user_limited
     request:
       method: GET
       path: /api/method/frappe.auth.get_logged_user
@@ -17,49 +17,49 @@ steps:
     capture:
       sid: { path: cookies.sid, secret: SID }
 
-  - name: Bearer tak dikenal diabaikan
+  - name: unknown Bearer is ignored
     request:
       method: GET
       path: /api/method/frappe.auth.get_logged_user
       headers: { Authorization: "Bearer xyz" }
     expect_same: [status, raw, headers.set-cookie]
 
-  - name: token user_perm benar, user tetap user_limited
+  - name: correct token of user_perm, user stays user_limited
     request:
       method: GET
       path: /api/method/frappe.auth.get_logged_user
       headers: { Authorization: "token ktpermkey000001:ktpermsec000001" }
     expect_same: [status, raw, headers.set-cookie]
 
-  - name: Basic user_perm benar, user tetap user_limited
+  - name: correct Basic of user_perm, user stays user_limited
     request:
       method: GET
       path: /api/method/frappe.auth.get_logged_user
       headers: { Authorization: "Basic a3RwZXJta2V5MDAwMDAxOmt0cGVybXNlYzAwMDAwMQ==" }
     expect_same: [status, raw, headers.set-cookie]
 
-  - name: Basic padding rusak dengan sesi 400 tanpa hapus cookie
+  - name: Basic broken padding with a session 400 without clearing cookies
     request:
       method: GET
       path: /api/method/frappe.auth.get_logged_user
       headers: { Authorization: "Basic abc" }
     expect_same: [status, raw, headers.set-cookie, cookies]
 
-  - name: token salah dengan sesi 401 bertraceback dan hapus cookie
+  - name: wrong token with a session 401 with traceback and cleared cookies
     request:
       method: GET
       path: /api/method/frappe.auth.get_logged_user
       headers: { Authorization: "token a:b" }
     expect_same: [status, body, headers.content-type, headers.www-authenticate, headers.set-cookie, cookies]
 
-  - name: cookie sid lama masih hidup
+  - name: old sid cookie is still alive
     request:
       method: GET
       path: /api/method/frappe.auth.get_logged_user
       headers: { Cookie: "sid=${sid}" }
     expect_same: [status, raw, headers.set-cookie]
 
-  - name: POST dengan sesi tanpa token CSRF (sesi belum membuka /desk) dan token benar
+  - name: POST with a session without a CSRF token (the session has not opened /desk) and a correct token
     request:
       method: POST
       path: /api/method/frappe.auth.get_logged_user

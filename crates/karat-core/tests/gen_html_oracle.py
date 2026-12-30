@@ -1,32 +1,33 @@
-# Pembangkit corpus golden `karat_core::html` dan `karat_core::pyrepr` (M3-D8, M3-D9).
+# Generator of the golden corpus for `karat_core::html` and `karat_core::pyrepr` (M3-D8, M3-D9).
 #
-# Mode 1, di container backend oracle (hanya baca, tanpa site dan tanpa DB):
+# Mode 1, in the oracle backend container (read only, without a site and without a DB):
 #
 #   docker compose -p karat-oracle exec -T backend bash -lc \
 #     'cd /home/frappe/frappe-bench/sites && ../env/bin/python -I - corpus' \
 #     < crates/karat-core/tests/gen_html_oracle.py \
 #     > crates/karat-core/tests/data/html.oracle.json
 #
-# Isinya keluaran asli interpreter oracle (Python 3.14, nh3 0.3.7 = ammonia 4.1.4 + html5ever 0.39.0):
-# - allowlist `frappe/utils/html_utils.py` (`acceptable_elements`, `svg_elements`, `mathml_elements`,
+# It holds the real output of the oracle interpreter (Python 3.14, nh3 0.3.7 = ammonia 4.1.4 + html5ever 0.39.0):
+# - the allowlists of `frappe/utils/html_utils.py` (`acceptable_elements`, `svg_elements`, `mathml_elements`,
 #   `acceptable_attributes`, `svg_attributes`), `bleach_allowlist.all_styles`, `nh3.ALLOWED_URL_SCHEMES`;
-# - `sanitize_html` (bawaan, Comment `disallowed_tags=["form","input","button"]`, User `disallowed_tags="*"`),
-#   `clean_html`, `clean_email_html`, `sanitize_svg`, `has_html_tags`, `strip_html`, `is_json` per masukan;
-# - `html.unescape`, `json.loads` (diterima/ditolak), tabel `html.entities.html5`;
-# - `repr()` str/tuple/dict/exception (`MySQLdb.IntegrityError`) dan rentang code point `not str.isprintable()`.
+# - `sanitize_html` (default, Comment `disallowed_tags=["form","input","button"]`, User `disallowed_tags="*"`),
+#   `clean_html`, `clean_email_html`, `sanitize_svg`, `has_html_tags`, `strip_html`, `is_json` per input;
+# - `html.unescape`, `json.loads` (accepted/rejected), the table `html.entities.html5`;
+# - `repr()` of str/tuple/dict/exception (`MySQLdb.IntegrityError`) and the code point ranges with
+#   `not str.isprintable()`.
 #
-# Mode 2, lokal (Python mana pun, tanpa frappe): bangkitkan data sumber dari JSON oracle di atas.
+# Mode 2, local (any Python, without frappe): generate the source data from the oracle JSON above.
 #
 #   python3 -I crates/karat-core/tests/gen_html_oracle.py emit crates/karat-core/tests/data/html.oracle.json
-#   cargo fmt -p karat-core   # rustfmt meringkas array pendek (EXTRA_TAGS); hasilnya stabil setelah itu
+#   cargo fmt -p karat-core   # rustfmt compacts short arrays (EXTRA_TAGS); the result is stable after that
 #
-# menulis `crates/karat-core/src/html/allowlist.rs`, `crates/karat-core/src/html/entities.tsv`, dan wilayah
-# bertanda `NOT_PRINTABLE` di `crates/karat-core/src/pyrepr.rs`. Uji `tests/html_oracle.rs` memastikan berkas sumber itu
-# sama dengan JSON.
+# writes `crates/karat-core/src/html/allowlist.rs`, `crates/karat-core/src/html/entities.tsv`, and the region marked
+# `NOT_PRINTABLE` in `crates/karat-core/src/pyrepr.rs`. The test `tests/html_oracle.rs` makes sure that those source
+# files equal the JSON.
 #
-# Masukan besar (nesting JSON sampai melewati batas stack CPython) ditulis sebagai spesifikasi
-# `["rep", potongan, n, akhiran]` (= potongan * n + akhiran); keluaran lebih dari 2.048 karakter disimpan sebagai
-# `{"sha256": ..., "len": ...}` supaya file tetap kecil. Uji Rust membangun ulang masukan yang sama.
+# Large inputs (JSON nesting beyond the CPython stack limit) are written as the specification
+# `["rep", piece, n, suffix]` (= piece * n + suffix); output of more than 2.048 characters is stored as
+# `{"sha256": ..., "len": ...}` so that the file stays small. The Rust test rebuilds the same input.
 
 import hashlib
 import json
@@ -50,7 +51,7 @@ def digest(value):
 
 def corpus_inputs():
 	inputs = [
-		# docs/m3/validation.md 2.6 (contoh oracle).
+		# docs/m3/validation.md 2.6 (oracle examples).
 		"<script>alert(1)</script><b>x</b>",
 		'<a href="javascript:alert(1)">x</a>',
 		'<a href="https://example.com" target="_blank">x</a>',
@@ -81,7 +82,7 @@ def corpus_inputs():
 		"1 <2",
 		'["<b>x</b>"]',
 		'"<b>x</b>"',
-		# Teks polos, entitas, kurung sudut tanpa tag.
+		# Plain text, entities, angle brackets without a tag.
 		"",
 		"plain",
 		"a & b",
@@ -115,7 +116,7 @@ def corpus_inputs():
 		" <b> </b>",
 		"<p>\x0c\x01\x7f</p>",
 		"<p>﻿bom</p>",
-		# Komentar, doctype, PI, CDATA.
+		# Comments, doctype, PI, CDATA.
 		"<!---->",
 		"<!-->",
 		"<!--->",
@@ -126,7 +127,7 @@ def corpus_inputs():
 		"<svg><![CDATA[x<y]]></svg>",
 		"<![CDATA[x]]><b>y</b>",
 		"<!-- markdown --><b>md</b>",
-		# Atribut.
+		# Attributes.
 		"<p title='a\"b'>q</p>",
 		"<p title=\"a'b\">q</p>",
 		'<p title="a&amp;b &lt;">q</p>',
@@ -177,7 +178,7 @@ def corpus_inputs():
 		'<p style="font-weight: bold; font-size: 14px; text-decoration: underline">s</p>',
 		'<p style="color:\\72 ed">s</p>',
 		'<p style="color: rgb(1, 2, 3)">s</p>',
-		# Struktur dan parser html5ever.
+		# Structure and the html5ever parser.
 		"<table><td>x</td></table>",
 		"<tr><td>x</td></tr>",
 		"<table><caption>c</caption><colgroup><col span=2></colgroup><thead><tr><th>h</th></tr></thead></table>",
@@ -241,7 +242,7 @@ def corpus_inputs():
 		"  <b>lead</b>  ",
 		"<p> </p>",
 		"<p>&nbsp;</p>",
-		# SVG dan MathML.
+		# SVG and MathML.
 		'<svg viewBox="0 0 10 10" width="10"><path d="M0 0L10 10" fill="red" stroke-width="2"/></svg>',
 		"<svg><foreignObject><b>x</b></foreignObject></svg>",
 		"<svg><script>x</script></svg>",
@@ -257,7 +258,7 @@ def corpus_inputs():
 		'<math href="javascript:x"><mrow><msup><mi>e</mi><mn>2</mn></msup></mrow></math>',
 		'<math><annotation-xml encoding="text/html"><b>x</b></annotation-xml></math>',
 		"<math><mtext><b>t</b></mtext></math>",
-		# Bentuk JSON (sanitize_html melewatinya bila json.loads menerima).
+		# JSON shapes (sanitize_html skips them if json.loads accepts them).
 		'{"a":"<b>x</b>"}',
 		'[NaN, "<b>x</b>"]',
 		'[Infinity, -Infinity, "<b>x</b>"]',
@@ -278,12 +279,12 @@ def corpus_inputs():
 		'<img src="data:image/png;base64,AAAA" style="width: 10px; height: 5px; max-width: 100%">',
 		'<button style="background-color: #fff; border-radius: 4px">b</button>',
 		'<h3 id="h">h</h3><pre style="font-family: monospace">p</pre>',
-		# Panjang dan pengulangan.
+		# Length and repetition.
 		"<b>" * 30 + "x" + "</b>" * 30,
 		"<div>" * 30 + "x",
 		"&" * 40 + "<b>x</b>",
 		"<i>" + "a" * 500 + "</i>",
-		# Pesan msgprint Karat/Frappe yang umum (clean_html).
+		# Common Karat/Frappe msgprint messages (clean_html).
 		"Could not find User: <script>x</script><i>nobody</i>",
 		"Invalid field type: <class 'int'>",
 		"<p>Halo</p> & <script>alert(1)</script> &amp; 1 < 2 > 0",
@@ -294,8 +295,8 @@ def corpus_inputs():
 		"<p> nbsp ls​zw‮rtl</p>",
 		"<p>&#0;&#x110000;&#xD800;&#128;&#x80;&#65;&#x41;&amp;amp;</p>",
 		"<p>&notit; &notin; &amp &copy &copy; &AElig &#X41</p>",
-		# Kasus yang menyentuh perbaikan advisory ammonia 4.1.5-4.1.9 (DEV-27).
-		# RUSTSEC-2021-0157: kutip di url() CSS.
+		# Cases that touch the fixes for the advisories of ammonia 4.1.5-4.1.9 (DEV-27).
+		# RUSTSEC-2021-0157: quotes in CSS url().
 		"<p style='background:url(\"cid:\\\");EVIL_CSS_HERE;background:url(\\\"cid:\")'>x</p>",
 		"<p style=\"background: url(&quot;https://e.com/a.png&quot;)\">x</p>",
 		"<p style=\"background: url('https://e.com/a.png')\">x</p>",
@@ -306,45 +307,45 @@ def corpus_inputs():
 		"<p style=\"background-image: url(/files/a.png)\">x</p>",
 		"<p style=\"background:image-set(url('x.png') 1x)\">x</p>",
 		"<div style=\"border: 1px solid #ccc; margin-top: 4px; padding: 0 2px; font-family: 'Inter', sans-serif\">x</div>",
-		# RUSTSEC-2026-0373: URL( huruf besar.
+		# RUSTSEC-2026-0373: URL( in upper case.
 		"<p style='background:URL(\"https://evil.com/ping\");'>x</p>",
 		"<p style='background:Url(\"javascript:x\");'>x</p>",
-		# RUSTSEC-2021-0158: animasi SVG.
+		# RUSTSEC-2021-0158: SVG animation.
 		"<svg><set attributeName=\"href\" to=\"javascript:alert(1)\"/></svg>",
 		'<svg xmlns="http://www.w3.org/2000/svg"><a><animateMotion attributeName="href" '
 		"to=\"javascript:alert('X')\"></animateMotion><text y=\"30\">Click</text></a></svg>",
 		'<svg><animateTransform attributeName="transform" type="rotate" from="0" to="360" dur="1s"/></svg>',
 		'<svg><animateColor attributeName="fill" from="red" to="blue"/></svg>',
 		'<svg><animate attributeName="fill" values="red;blue" dur="1s"/></svg>',
-		# RUSTSEC-2026-0533: MathML/SVG bertukar namespace (mXSS).
+		# RUSTSEC-2026-0533: MathML/SVG namespace switches (mXSS).
 		"<math><mi><svg><title><b>x</b></title></svg></mi></math>",
 		"<math><mtext><table><mglyph><style><img src=x onerror=alert(1)>",
 		"<svg><foreignObject><math><mi>x</mi></math></foreignObject></svg>",
 		"<math><mi><svg><style><img src=x></style></svg></mi></math>",
 		"<svg><foreignObject><svg><title>t</title></svg></foreignObject></svg>",
-		# Atribut ber-URL lain (4.1.10 mensanitasi cite/srcset; 4.1.9 belum).
+		# Other attributes with a URL (filtered since 4.1.10).
 		'<blockquote cite="javascript:x">q</blockquote>',
 		'<img srcset="a.png 1x, javascript:alert(1) 2x">',
-		# SVG/MathML tambahan.
+		# More SVG/MathML.
 		'<svg><use xlink:href="#a"></use><use href="javascript:x"></use></svg>',
 		'<svg><a xlink:href="javascript:alert(1)"><text y="10">t</text></a></svg>',
 		'<svg style="color:red"><rect style="fill:red" x="1"/></svg>',
 		'<SVG><Circle R="5"></Circle></SVG>',
 		'<svg/onload=alert(1)>',
 		'<img/src/onerror=alert(1)>',
-		# Struktur tambahan.
+		# More structure.
 		'<meta http-equiv="refresh" content="0;url=javascript:x">',
 		'<body onload="x()">b</body>',
 		"<html><head><title>T</title><base href=\"x\"></head><body>b</body></html>",
 		'<picture><source srcset="a.webp"><img src="a.png"></picture>',
 		'<form action="javascript:x" method="post"><input name="a"><button type="submit">b</button></form>',
 		"<!--[if IE]>x<![endif]--><b>k</b>",
-		# JSON tambahan.
+		# More JSON.
 		" [\"<b>x</b>\"] ",
 		"[\"<b>x</b>\",]",
 		"{'a': '<b>x</b>'}",
 		"1e400 <b>x</b>",
-		# Masukan besar (spesifikasi `rep`): nesting JSON dan pengulangan.
+		# Large inputs (the `rep` specification): JSON nesting and repetition.
 		["rep", "[", 1000, '"<b>x</b>"' + "]" * 1000],
 		["rep", "[", 10000, "<b>x</b>"],
 		["rep", "[", 60000, "<b>x</b>"],
@@ -476,8 +477,8 @@ def is_json_inputs():
 		"{\"a\":1}{\"b\":2}",
 		"0." + "1" * 5000,
 		"[0," + "1" * 4301 + "]",
-		# Nesting dalam: interpreter polos (pembangkit ini) melempar RecursionError mulai kedalaman 52153; jalur HTTP
-		# oracle lebih rendah (DEV-28). Corpus hanya memuat kedalaman yang jauh dari batas.
+		# Deep nesting: a plain interpreter (this generator) raises RecursionError from depth 52153; the HTTP path of the
+		# oracle is lower (DEV-28). The corpus only has depths far from the limit.
 		["rep", "[", 1000, "]" * 1000],
 		["rep", "[", 10000, ""],
 		["rep", "[", 60000, ""],
@@ -775,13 +776,13 @@ def emit(json_path):
 		return "\n".join(lines)
 
 	parts = [
-		"//! Allowlist sanitasi HTML, dibangkitkan dari interpreter oracle oleh `tests/gen_html_oracle.py emit`.",
-		"//! Jangan diedit manual; `tests/html_oracle.rs` membandingkannya dengan `tests/data/html.oracle.json`.",
+		"//! HTML sanitising allowlists, generated from the oracle interpreter by `tests/gen_html_oracle.py emit`.",
+		"//! Do not edit by hand; `tests/html_oracle.rs` compares them with `tests/data/html.oracle.json`.",
 		"//!",
-		"//! Sumber: `frappe/utils/html_utils.py` (`acceptable_elements`, `svg_elements`, `mathml_elements`,",
-		"//! `acceptable_attributes`, `svg_attributes`), diadaptasi upstream dari html5lib `sanitizer.py` (MIT);",
-		"//! `bleach_allowlist.all_styles` (bleach-allowlist 1.0.3, BSD-2-Clause, lihat THIRD_PARTY_NOTICES.md); dan",
-		"//! `nh3.ALLOWED_URL_SCHEMES` (= `ammonia::Builder::default` url_schemes).",
+		"//! Sources: `frappe/utils/html_utils.py` (`acceptable_elements`, `svg_elements`, `mathml_elements`,",
+		"//! `acceptable_attributes`, `svg_attributes`), which upstream adapted from html5lib's `sanitizer.py` (MIT);",
+		"//! `bleach_allowlist.all_styles` (bleach-allowlist 1.0.3, BSD-2-Clause, see THIRD_PARTY_NOTICES.md); and",
+		"//! `nh3.ALLOWED_URL_SCHEMES` (= url_schemes of `ammonia::Builder::default`).",
 		"",
 		arr("ACCEPTABLE_ELEMENTS", "`html_utils.acceptable_elements`.", al["acceptable_elements"]),
 		"",
@@ -791,11 +792,15 @@ def emit(json_path):
 		"",
 		arr(
 			"EXTRA_TAGS",
-			'Tambahan `sanitize_html`: `["html", "head", "meta", "link", "body", "o:p"]`.',
+			'Additions of `sanitize_html`: `["html", "head", "meta", "link", "body", "o:p"]`.',
 			al["extra_tags"],
 		),
 		"",
-		arr("ACCEPTABLE_ATTRIBUTES", "`html_utils.acceptable_attributes` (atribut generik `*`).", al["acceptable_attributes"]),
+		arr(
+			"ACCEPTABLE_ATTRIBUTES",
+			"`html_utils.acceptable_attributes` (generic attributes `*`).",
+			al["acceptable_attributes"],
+		),
 		"",
 		arr("SVG_ATTRIBUTES", "`html_utils.svg_attributes`.", al["svg_attributes"]),
 		"",
@@ -816,18 +821,18 @@ def emit(json_path):
 			cps = " ".join(f"{ord(c):X}" for c in data["entities"][name])
 			f.write(f"{name}\t{cps}\n")
 
-	# Tabel `str.isprintable()` ditulis ke wilayah bertanda di `src/pyrepr.rs`.
+	# The `str.isprintable()` table is written into the marked region in `src/pyrepr.rs`.
 	ranges = data["not_printable"]
 	begin = "// BEGIN GENERATED NOT_PRINTABLE"
 	end = "// END GENERATED NOT_PRINTABLE"
 	lines = [
 		begin,
-		"/// Rentang code point dengan `str.isprintable() == False` di Python oracle (Python "
+		"/// Code point ranges with `str.isprintable() == False` in the oracle's Python (Python "
 		+ data["versions"]["python"]
 		+ ", Unicode "
 		+ data["versions"]["unicode"]
 		+ "),",
-		"/// `(awal, akhir)` inklusif, terurut, tidak tumpang tindih. Dibangkitkan `tests/gen_html_oracle.py emit`.",
+		"/// inclusive `(start, end)`, sorted, not overlapping. Generated by `tests/gen_html_oracle.py emit`.",
 		"#[rustfmt::skip]",
 		"const NOT_PRINTABLE: &[(u32, u32)] = &[",
 	]

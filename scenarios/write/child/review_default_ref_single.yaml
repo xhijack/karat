@@ -1,8 +1,9 @@
-# Temuan review L1d-21 (gelombang 5, K26; skenario end-to-end K32 di M4, fixture v4 F9; FR-DOC-3, FR-DOC-4): default
-# `:KT Single` (`model/create_new.py:get_default_based_on_another_field` -> `frappe.db.get_value("KT Single",
-# parent_doc.get(<field Link ke KT Single>), df.fieldname)`) pada Single lewat `get_values_from_single` dengan
-# `cast` (Data NULL -> ""). KT V4 Misc `company_name` berdefault `:KT Single`, `kt_single` Link -> KT Single. Sebelumnya
-# hanya uji DB `db_get_value_dispatch_tipe` (`e7ee8af`). Dokumen KT V4 Misc dibuat dan dihapus di skenario ini.
+# Review finding L1d-21 (wave 5, K26; end-to-end scenario K32 in M4, fixture v4 F9; FR-DOC-3, FR-DOC-4): the default
+# `:KT Single` (`model/create_new.py:get_default_based_on_another_field` ->
+# `frappe.db.get_value("KT Single", parent_doc.get(<Link field to KT Single>), df.fieldname)`) on a Single goes through
+# `get_values_from_single` with `cast` (Data NULL -> ""). KT V4 Misc `company_name` has the default `:KT Single`,
+# `kt_single` is a Link -> KT Single. Before this there was only the DB test `db_get_value_type_dispatch` (`e7ee8af`).
+# The KT V4 Misc document is created and deleted in this scenario.
 name: write/child/review_default_ref_single
 as: Administrator
 milestone: M4
@@ -10,7 +11,7 @@ isolation: shared
 vars:
   t: "e2e-${uniq}-rdrs"
 steps:
-  - name: tanpa Link, default dari Single
+  - name: without Link, default from the Single
     request:
       method: POST
       path: /api/resource/KT V4 Misc
@@ -18,7 +19,7 @@ steps:
     expect_same: [status, body]
     capture: { a: body.data.name }
 
-  - name: Link nama Single persis
+  - name: Link with the exact Single name
     request:
       method: POST
       path: /api/resource/KT V4 Misc
@@ -26,14 +27,14 @@ steps:
     expect_same: [status, body]
     capture: { b: body.data.name }
 
-  - name: Link nilai lain (query tabel, bukan Single)
+  - name: Link with another value (table query, not a Single)
     request:
       method: POST
       path: /api/resource/KT V4 Misc
       json: { title: "${t}-c", kt_single: tidak-ada }
     expect_same: [status, body]
 
-  - name: nilai eksplisit tidak ditimpa default
+  - name: explicit value is not overwritten by the default
     request:
       method: POST
       path: /api/resource/KT V4 Misc
@@ -41,7 +42,7 @@ steps:
     expect_same: [status, body]
     capture: { d: body.data.name }
 
-  - name: frappe.client.insert dengan Link Single
+  - name: frappe.client.insert with Link Single
     request:
       method: POST
       path: /api/method/frappe.client.insert
@@ -51,16 +52,16 @@ steps:
     db_check:
       - { table: tabKT V4 Misc, where: "title like '${t}-%'", columns: [title, kt_single, company_name, single_int] }
 
-  - name: hapus a
+  - name: delete a
     request: { method: DELETE, path: "/api/resource/KT V4 Misc/${a}" }
     expect_same: [status]
-  - name: hapus b
+  - name: delete b
     request: { method: DELETE, path: "/api/resource/KT V4 Misc/${b}" }
     expect_same: [status]
-  - name: hapus d
+  - name: delete d
     request: { method: DELETE, path: "/api/resource/KT V4 Misc/${d}" }
     expect_same: [status]
-  - name: hapus e
+  - name: delete e
     request: { method: DELETE, path: "/api/resource/KT V4 Misc/${e}" }
     expect_same: [status]
     db_check:

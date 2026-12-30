@@ -1,15 +1,15 @@
-//! Controller Website Settings `Ported` (M5 S9, bagian M5 S-DOC-12, gaps G4, U4a):
+//! `Ported` Website Settings controller (M5 S9, the M5 part of S-DOC-12, gaps G4, U4a):
 //! `frappe/website/doctype/website_settings/website_settings.py:WebsiteSettings`.
 //!
-//! - `validate`: `validate_top_bar_items` dan `validate_footer_items` (`parent_label` harus ada dan tanpa URL),
-//!   `validate_home_page` (`PathResolver(home_page).is_valid_path()` milik renderer website `karat-desk`: D-4 STUB
-//!   S-HTTP-24 bila `home_page` terisi), `validate_google_settings` (`enable_google_indexing` butuh Google Settings
-//!   `enable`), `validate_redirects` (`re.compile(source.strip("/ ") + "$")` dan `re.sub(source, target, "")` lewat
-//!   parser `re` Python [`karat_core::pyre`], M5 S23, lalu build `fancy-regex` yang sama dengan saat request,
-//!   G4-fix-j K-M5-68; pola yang tidak bisa dievaluasi D-4 STUB S-WWW-13 sebelum tulisan).
-//! - `on_update` -> `clear_cache()`: `frappe.clear_cache(user="Guest")`, `website.utils.clear_cache()`, lalu
-//!   `frappe.clear_cache()` penuh; yang terakhir mencakup keduanya ([`karat_meta::cache::clear_site_cache`]: semua kunci
-//!   non-persisten dan L1 semua jenis, termasuk cache halaman dan rute website).
+//! - `validate`: `validate_top_bar_items` and `validate_footer_items` (`parent_label` must exist and have no URL),
+//!   `validate_home_page` (`PathResolver(home_page).is_valid_path()` belongs to the website renderer `karat-desk`: D-4
+//!   STUB S-HTTP-24 when `home_page` is set), `validate_google_settings` (`enable_google_indexing` needs Google
+//!   Settings `enable`), `validate_redirects` (`re.compile(source.strip("/ ") + "$")` and `re.sub(source, target, "")`
+//!   through the Python `re` parser [`karat_core::pyre`], M5 S23, then the same `fancy-regex` build as at request time,
+//!   G4-fix-j K-M5-68; a pattern that cannot be evaluated is D-4 STUB S-WWW-13 before the write).
+//! - `on_update` -> `clear_cache()`: `frappe.clear_cache(user="Guest")`, `website.utils.clear_cache()`, then a
+//!   full `frappe.clear_cache()`; the last one covers both ([`crate::custom::clear_cache_for`]: all
+//!   non-persistent keys and the L1 of all kinds, including the website page and route caches).
 
 use crate::DocState;
 use crate::controller::{ControllerRegistry, DocController, Event};
@@ -27,7 +27,7 @@ pub const EVENTS: &[Event] = &[Event::Validate, Event::OnUpdate];
 /// Controller Website Settings.
 pub struct WebsiteSettingsController;
 
-/// Daftarkan Website Settings `Ported`.
+/// Register Website Settings as `Ported`.
 pub fn register(reg: &mut ControllerRegistry) {
     reg.port(DOCTYPE, Arc::new(WebsiteSettingsController));
 }
@@ -36,14 +36,14 @@ fn field_str(d: &Document, f: &str) -> Option<String> {
     d.get(f).filter(|v| pyval::truthy(v)).map(pyval::cstr)
 }
 
-/// Satu filter `{"label": parent_label}` di `Document.get(table, filters)` -> `model/document.py:_filter`: nilai str
-/// berawalan `^` menjadi `("^", v[1:])`, yaitu `(label or "").startswith(v[1:])` (`utils/data.py:compare`,
-/// `operator_map["^"]`); nilai lain `("=", v)`, yaitu `label == v` (G2E-2, K-M5-32).
+/// One filter `{"label": parent_label}` in `Document.get(table, filters)` -> `model/document.py:_filter`: a str value
+/// starting with `^` becomes `("^", v[1:])`, i.e. `(label or "").startswith(v[1:])` (`utils/data.py:compare`,
+/// `operator_map["^"]`); any other value `("=", v)`, i.e. `label == v` (G2E-2, K-M5-32).
 fn label_matches(label: Option<&Value>, parent_label: &Value) -> bool {
     match parent_label {
         Value::Str(s) if s.starts_with('^') => {
             let prefix = &s['^'.len_utf8()..];
-            // `(a or "")`: label kosong atau tidak ada menjadi "" (label adalah field Data, selalu str).
+            // `(a or "")`: an empty or missing label becomes "" (label is a Data field, always str).
             label
                 .filter(|l| pyval::truthy(l))
                 .map(pyval::cstr)
@@ -54,7 +54,7 @@ fn label_matches(label: Option<&Value>, parent_label: &Value) -> bool {
     }
 }
 
-/// `validate_top_bar_items`/`validate_footer_items` untuk tabel `table`.
+/// `validate_top_bar_items`/`validate_footer_items` for the table `table`.
 fn validate_items(ctx: &mut Ctx, st: &DocState, table: &str) -> FrappeResult<()> {
     let rows = st.doc.children.get(table).cloned().unwrap_or_default();
     for item in &rows {
@@ -62,7 +62,7 @@ fn validate_items(ctx: &mut Ctx, st: &DocState, table: &str) -> FrappeResult<()>
             continue;
         };
         let idx = item.get("idx").map(pyval::cstr).unwrap_or_default();
-        // `self.get(table, {"label": parent_label})`: baris pertama yang cocok menurut `_filter`.
+        // `self.get(table, {"label": parent_label})`: the first row that matches according to `_filter`.
         let parent = rows
             .iter()
             .find(|r| label_matches(r.get("label"), parent_label));
@@ -86,11 +86,10 @@ fn validate_items(ctx: &mut Ctx, st: &DocState, table: &str) -> FrappeResult<()>
     Ok(())
 }
 
-/// `validate_redirects`: per baris `re.compile(source.strip("/ ") + "$")` dan `re.sub(source, target, "")`
-/// ([`karat_core::pyre::check_redirect`], parser `re` Python 3.14, lalu terjemahan dan build `fancy-regex` yang sama
-/// dengan saat request); galat Python menjadi `frappe.throw("Invalid redirect regex in row #{idx}: {str(e)}")`
-/// dengan `idx` dari `enumerate` (mulai 0). Upstream melewatkan galat saat `frappe.flags.in_migrate`; Karat tidak
-/// menjalankan migrasi, jadi cabang itu tidak ada.
+/// `validate_redirects`: per row `re.compile(source.strip("/ ") + "$")` and `re.sub(source, target, "")`
+/// ([`karat_core::pyre::check_redirect`], the Python 3.14 `re` parser, then the same `fancy-regex` translation and
+/// build as at request time); a Python error becomes `frappe.throw("Invalid redirect regex in row #{idx}: {str(e)}")`
+/// with `idx` from `enumerate` (starting at 0), except during `frappe.flags.in_migrate`.
 fn validate_redirects(ctx: &mut Ctx, st: &DocState) -> FrappeResult<()> {
     let rows = st
         .doc
@@ -102,6 +101,7 @@ fn validate_redirects(ctx: &mut Ctx, st: &DocState) -> FrappeResult<()> {
         let field = |f: &str| row.get(f).cloned().unwrap_or(Value::Null);
         match karat_core::pyre::check_redirect(&field("source"), &field("target")) {
             Ok(()) => {}
+            Err(PyReError::Pattern(_) | PyReError::Raise(_)) if ctx.flags.in_migrate => {}
             Err(PyReError::Pattern(e) | PyReError::Raise(e)) => {
                 return Err(ctx.throw(
                     ExcType::ValidationError,
@@ -109,14 +109,14 @@ fn validate_redirects(ctx: &mut Ctx, st: &DocState) -> FrappeResult<()> {
                 ));
             }
             Err(PyReError::Unsupported(e) | PyReError::Limit(e)) => {
-                // STUB S-WWW-13: pola yang tidak bisa dievaluasi Karat (`\N{...}`, nama grup non-ASCII, sarang > 100,
-                // referensi grup dengan IGNORECASE, grup di pengulangan terbatas yang bisa kosong, iterasi wajib
-                // kosong dan prefix charset flag lokal `sre` (VW-1, VW-2, K-M5-85), terjemahan yang ditolak
-                // `fancy-regex`), dijawab sebelum tulisan apa pun (K-M5-68 (1)): `check_redirect` memakai fungsi build
-                // dan batas yang sama dengan `resolve_redirect` saat request. `Limit` tidak muncul saat simpan (hanya
-                // build, tanpa pencocokan).
+                // STUB S-WWW-13: patterns that Karat cannot evaluate (`\N{...}`, non-ASCII group names, nesting > 100,
+                // group references with IGNORECASE, a group in a bounded repeat that can be empty, mandatory empty
+                // iterations and the charset prefix of local `sre` flags (VW-1, VW-2, K-M5-85), translations that
+                // `fancy-regex` rejects), answered before anything is written (K-M5-68 (1)): `check_redirect` uses the
+                // same build function and limits as `resolve_redirect` at request time. `Limit` does not occur on save
+                // (only the build, no matching).
                 return Err(FrappeError::not_implemented(format!(
-                    "simpan Website Settings dengan route_redirects: {e}"
+                    "saving Website Settings with route_redirects: {e}"
                 )));
             }
         }
@@ -124,8 +124,8 @@ fn validate_redirects(ctx: &mut Ctx, st: &DocState) -> FrappeResult<()> {
     Ok(())
 }
 
-/// Nilai Check Single seperti `frappe.get_cached_value("Google Settings", None, "enable")`: dokumen Single lewat
-/// `Document._fix_numeric_types` (Check = `cint`), jadi teks `'0'` dari `tabSingles` bernilai 0 (G2E-1, K-M5-32).
+/// Check value of a Single like `frappe.get_cached_value("Google Settings", None, "enable")`: the Single document goes
+/// through `Document._fix_numeric_types` (Check = `cint`), so the text `'0'` from `tabSingles` is 0 (G2E-1, K-M5-32).
 fn check_value(raw: Option<&Value>) -> bool {
     raw.is_some_and(|v| karat_core::pystr::cint(&v.to_json()) != 0)
 }
@@ -137,7 +137,7 @@ async fn validate(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
     if field_str(&st.doc, "home_page").is_some() {
         // STUB S-HTTP-24: `validate_home_page` (`PathResolver(home_page).is_valid_path()`, renderer website).
         return Err(FrappeError::not_implemented(
-            "simpan Website Settings dengan home_page (PathResolver.is_valid_path)",
+            "saving Website Settings with home_page (PathResolver.is_valid_path)",
         ));
     }
     if st
@@ -177,13 +177,11 @@ impl DocController for WebsiteSettingsController {
             match ev {
                 Event::Validate => validate(ctx, st).await?,
                 Event::OnUpdate => {
-                    karat_meta::cache::clear_site_cache(ctx)
-                        .await
-                        .map_err(FrappeError::from)?;
+                    crate::custom::clear_cache_for(ctx, None).await?;
                 }
                 other => {
                     return Err(FrappeError::internal(format!(
-                        "WebsiteSettingsController tidak mengklaim {}",
+                        "WebsiteSettingsController does not claim {}",
                         other.as_str()
                     )));
                 }
@@ -197,9 +195,9 @@ impl DocController for WebsiteSettingsController {
 mod tests {
     use super::*;
 
-    /// G2E-1: `Google Settings.enable` mentah `'0'` (fixture oracle) tidak menyalakan Google API.
+    /// G2E-1: a raw `Google Settings.enable` of `'0'` (oracle fixture) does not turn the Google API on.
     #[test]
-    fn check_single_di_cast() {
+    fn single_check_is_cast() {
         assert!(!check_value(None));
         assert!(!check_value(Some(&Value::from("0"))));
         assert!(!check_value(Some(&Value::from(""))));
@@ -208,10 +206,10 @@ mod tests {
         assert!(check_value(Some(&Value::Int(1))));
     }
 
-    /// G2E-2: `parent_label` berawalan `^` = startswith (review G2: `^Men` cocok dengan `Menu`, `^Menu` tidak cocok
-    /// dengan label persis `^Menu`), selain itu kesetaraan.
+    /// G2E-2: a `parent_label` starting with `^` = startswith (review G2: `^Men` matches `Menu`, `^Menu` does not match
+    /// a label that is exactly `^Menu`), otherwise equality.
     #[test]
-    fn parent_label_seperti_filter_document_get() {
+    fn parent_label_like_filter_document_get() {
         let s = |v: &str| Value::from(v);
         assert!(label_matches(Some(&s("Menu")), &s("Menu")));
         assert!(!label_matches(Some(&s("Menu ")), &s("Menu")));

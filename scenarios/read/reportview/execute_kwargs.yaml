@@ -1,12 +1,13 @@
-# Argumen DatabaseQuery.execute lewat reportview (desk/reportview.py:get_form_params -> parse_json, model/qb_query.py:
-# DatabaseQuery.execute): urutan alias paging usang (limit_start -> offset, limit_page_length -> limit, start,
-# page_length; nilai form tetap teks sehingga limit_start "0" truthy menang atas start), argumen yang diterima tetapi
-# tidak dipakai engine qb (with_childnames, ignore_ifnull, strict yang ditimpa None, reference_doctype untuk
-# Administrator), save_user_settings/user_settings teks (json.loads di parse_json dan execute), docstatus dan
-# applied_filters yang di-parse lalu ditolak execute, dan `run` JSON falsy (execute mengembalikan objek query pypika:
-# get_list gagal diserialisasi dua kali, di build_response lalu di report_error, sehingga exception lolos dari
-# app.py:application ke gunicorn yang menjawab 500 HTML polos; get memanggil compress -> data[0] ->
-# pypika/terms.py:Term.__getitem__ TypeError). Teks "0" lewat form tetap truthy.
+# Arguments of DatabaseQuery.execute through reportview (desk/reportview.py:get_form_params -> parse_json,
+# model/qb_query.py: DatabaseQuery.execute): the order of the deprecated paging aliases (limit_start -> offset,
+# limit_page_length -> limit, start, page_length; form values stay text, so limit_start "0" is truthy and beats start),
+# arguments that are accepted but not used by the qb engine (with_childnames, ignore_ifnull, strict overwritten with
+# None, reference_doctype for Administrator), save_user_settings/user_settings as text (json.loads in parse_json and
+# execute), docstatus and applied_filters, which are parsed and then rejected by execute, and a falsy JSON `run`
+# (execute returns the pypika query object: get_list fails to serialize it twice, in build_response and then in
+# report_error, so the exception escapes from app.py:application to gunicorn, which answers with a plain 500 HTML page;
+# get calls compress -> data[0] -> pypika/terms.py:Term.__getitem__ TypeError). The text "0" through a form is still
+# truthy.
 name: read/reportview/execute_kwargs
 as: Administrator
 milestone: M2
@@ -15,7 +16,7 @@ headers:
   X-Frappe-CMD: ""
   X-Requested-With: XMLHttpRequest
 steps:
-  - name: limit_start menang atas start
+  - name: limit_start wins over start
     request:
       method: QUERY
       path: /api/method/frappe.desk.reportview.get_list
@@ -23,7 +24,7 @@ steps:
       form: { doctype: KT Simple, fields: ["name"], filters: [["name", "like", "kt-m2-%"]], order_by: name asc, start: 1, limit_start: 3, page_length: 2 }
     expect_same: [status, body, raw]
 
-  - name: offset menang atas limit_start
+  - name: offset wins over limit_start
     request:
       method: QUERY
       path: /api/method/frappe.desk.reportview.get_list
@@ -31,7 +32,7 @@ steps:
       form: { doctype: KT Simple, fields: ["name"], filters: [["name", "like", "kt-m2-%"]], order_by: name asc, offset: 5, limit_start: 3, limit: 2 }
     expect_same: [status, body, raw]
 
-  - name: limit_page_length menang atas page_length
+  - name: limit_page_length wins over page_length
     request:
       method: QUERY
       path: /api/method/frappe.desk.reportview.get_list
@@ -39,7 +40,7 @@ steps:
       form: { doctype: KT Simple, fields: ["name"], filters: [["name", "like", "kt-m2-%"]], order_by: name asc, limit_page_length: 3, page_length: 5 }
     expect_same: [status, body, raw]
 
-  - name: limit menang atas limit_page_length dan page_length
+  - name: limit wins over limit_page_length and page_length
     request:
       method: QUERY
       path: /api/method/frappe.desk.reportview.get_list
@@ -47,7 +48,7 @@ steps:
       form: { doctype: KT Simple, fields: ["name"], filters: [["name", "like", "kt-m2-%"]], order_by: name asc, limit: 2, limit_page_length: 3, page_length: 4 }
     expect_same: [status, body, raw]
 
-  - name: limit_start teks 0 truthy menang atas start
+  - name: limit_start text 0 truthy wins over start
     request:
       method: QUERY
       path: /api/method/frappe.desk.reportview.get_list
@@ -55,7 +56,7 @@ steps:
       form: { doctype: KT Simple, fields: ["name"], filters: [["name", "like", "kt-m2-%"]], order_by: name asc, limit_start: "0", start: 2, page_length: 2 }
     expect_same: [status, body, raw]
 
-  - name: limit_start JSON 0 falsy, start dipakai
+  - name: limit_start JSON 0 falsy, start is used
     request:
       method: QUERY
       path: /api/method/frappe.desk.reportview.get_list
@@ -63,7 +64,7 @@ steps:
       json: { doctype: KT Simple, fields: ["name"], filters: [["name", "like", "kt-m2-%"]], order_by: name asc, limit_start: 0, start: 2, page_length: 2 }
     expect_same: [status, body, raw]
 
-  - name: page_length 0 tanpa batas
+  - name: page_length 0 no limit
     request:
       method: QUERY
       path: /api/method/frappe.desk.reportview.get
@@ -71,7 +72,7 @@ steps:
       form: { doctype: KT Simple, fields: ["`tabKT Simple`.`name`"], filters: [["KT Simple", "name", "like", "kt-m2-%"]], order_by: "`tabKT Simple`.`name` asc", start: 0, page_length: 0 }
     expect_same: [status, body, raw]
 
-  - name: with_childnames, strict, dan reference_doctype diabaikan
+  - name: with_childnames, strict, and reference_doctype ignored
     request:
       method: QUERY
       path: /api/method/frappe.desk.reportview.get
@@ -79,7 +80,7 @@ steps:
       form: { doctype: KT Parent, fields: ["`tabKT Parent`.`name`", "`tabKT Child`.`qty`"], filters: [["KT Parent", "name", "in", ["KTP-00001", "KTP-00002", "KTP-00003"]]], order_by: "`tabKT Parent`.`name` asc, `tabKT Child`.`idx` asc", with_childnames: 1, strict: 0, reference_doctype: KT Simple, start: 0, page_length: 20 }
     expect_same: [status, body, raw]
 
-  - name: ignore_ifnull tidak mengubah IFNULL compat
+  - name: ignore_ifnull does not change IFNULL compat
     request:
       method: QUERY
       path: /api/method/frappe.desk.reportview.get_list
@@ -87,7 +88,7 @@ steps:
       form: { doctype: KT Simple, fields: ["name", "status"], filters: [["name", "like", "kt-m2-%"], ["status", "!=", "Open"]], ignore_ifnull: 1, order_by: name asc, limit: 100 }
     expect_same: [status, body, raw]
 
-  - name: save_user_settings teks false dan user_settings JSON
+  - name: save_user_settings text false and user_settings JSON
     request:
       method: QUERY
       path: /api/method/frappe.desk.reportview.get_list
@@ -95,7 +96,7 @@ steps:
       form: { doctype: KT Simple, fields: ["name"], filters: [["name", "like", "kt-simple-seed-%"]], order_by: name asc, save_user_settings: "false", user_settings: '{"order_by": "name asc"}' }
     expect_same: [status, body, raw]
 
-  - name: save_user_settings 1 dengan save_user_settings_fields
+  - name: save_user_settings 1 with save_user_settings_fields
     request:
       method: QUERY
       path: /api/method/frappe.desk.reportview.get_list
@@ -103,7 +104,7 @@ steps:
       form: { doctype: KT Simple, fields: ["name", "title"], filters: [["name", "like", "kt-simple-seed-%"]], order_by: name asc, save_user_settings: "1", save_user_settings_fields: 1 }
     expect_same: [status, body, raw]
 
-  - name: docstatus di-parse lalu ditolak execute
+  - name: docstatus parsed then rejected by execute
     request:
       method: QUERY
       path: /api/method/frappe.desk.reportview.get_list
@@ -111,7 +112,7 @@ steps:
       form: { doctype: KT Simple, fields: ["name"], filters: [["name", "like", "kt-simple-seed-%"]], docstatus: "[0, 1]" }
     expect_same: [status, body, raw]
 
-  - name: applied_filters di-parse lalu ditolak execute
+  - name: applied_filters parsed then rejected by execute
     request:
       method: QUERY
       path: /api/method/frappe.desk.reportview.get
@@ -119,7 +120,7 @@ steps:
       form: { doctype: KT Simple, fields: ["`tabKT Simple`.`name`"], filters: [], applied_filters: '[["KT Simple", "name", "=", "x"]]' }
     expect_same: [status, body, raw]
 
-  - name: run false JSON get_list lolos ke gunicorn
+  - name: run false JSON get_list passes through to gunicorn
     request:
       method: QUERY
       path: /api/method/frappe.desk.reportview.get_list
@@ -127,7 +128,7 @@ steps:
       json: { doctype: KT Simple, fields: ["name"], filters: [["name", "like", "kt-simple-seed-%"]], run: false }
     expect_same: [status, headers.content-type, headers.content-length, headers.cache-control, headers.set-cookie, raw]
 
-  - name: run 0 JSON get gagal di compress
+  - name: run 0 JSON get fails in compress
     request:
       method: QUERY
       path: /api/method/frappe.desk.reportview.get
@@ -135,7 +136,7 @@ steps:
       json: { doctype: KT Simple, fields: ["name"], filters: [["name", "like", "kt-simple-seed-%"]], run: 0 }
     expect_same: [status, body, raw]
 
-  - name: run teks 0 lewat form tetap truthy
+  - name: run text 0 through the form is still truthy
     request:
       method: QUERY
       path: /api/method/frappe.desk.reportview.get_list

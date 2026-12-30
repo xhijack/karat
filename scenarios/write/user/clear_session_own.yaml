@@ -1,9 +1,10 @@
-# Sign Out per sesi di form User (M5 S18, FR-DESK-9, K-G2-8; user.py:clear_session 1773-1788, `@rate_limit(limit=10,
-# seconds=3600, methods="POST")`; User.active_sessions 160-196 hanya untuk user itu sendiri, `name` = hash sid
-# tersimpan): User baru login (sesi pertama), membaca active_sessions dirinya (satu baris, hash sid ditangkap), login
-# kedua, lalu dari sesi kedua clear_session(hash sesi pertama) -> sessions.py:delete_session (logout_feed Activity Log
-# "Force Logged out by the user") + frappe.toast "Successfully signed out". Hash yang bukan miliknya: tanpa efek,
-# tanpa toast. Sesi pertama mati, sesi kedua hidup. reset: menulis User, Has Role, __Auth, Sessions, Activity Log.
+# Sign Out per session in the User form (M5 S18, FR-DESK-9, K-G2-8; user.py:clear_session 1773-1788,
+# `@rate_limit(limit=10, seconds=3600, methods="POST")`; User.active_sessions 160-196 only for that user, `name` = hash
+# of the stored sid): a new User logs in (first session), reads their own active_sessions (one row, the sid hash is
+# captured), logs in a second time, then from the second session clear_session(hash of the first session) ->
+# sessions.py:delete_session (logout_feed Activity Log "Force Logged out by the user") + frappe.toast "Successfully
+# signed out". A hash that is not theirs: no effect, no toast. The first session is dead, the second session is alive.
+# reset: writes User, Has Role, __Auth, Sessions, Activity Log.
 name: write/user/clear_session_own
 as: Administrator
 milestone: M5
@@ -13,7 +14,7 @@ headers:
   X-Frappe-CMD: ""
   X-Requested-With: XMLHttpRequest
 steps:
-  - name: insert User ber-password
+  - name: insert User with a password
     request:
       method: POST
       path: /api/method/frappe.client.insert
@@ -21,14 +22,14 @@ steps:
       json:
         doc: { doctype: User, email: s18-cs@example.com, first_name: "S18 Sesi", send_welcome_email: 0, new_password: "S18-Sesi#Kuat-41x", roles: [{ role: KT User }] }
     expect_same: [status, "body.message.name", "body.message.user_type"]
-    # Job create_contact (`user.py:User.on_update`, `frappe.enqueue(..., enqueue_after_commit=True)`) ditunggu di sini:
-    # `settle` menunggu antrean RQ oracle dan antrean Karat idle sesudah request langkah ini
-    # (`runner.rs:wait_oracle_jobs`), sedangkan request langkah berikut tidak menunggu sendiri; tanpa ini GET Contact
-    # berlomba dengan worker (gerbang flake G3, run `full` 20261218T160317Z: oracle 0 baris, Karat 1).
+    # The create_contact job (`user.py:User.on_update`, `frappe.enqueue(..., enqueue_after_commit=True)`) is waited for
+    # here: `settle` waits until the oracle's RQ queue and Karat's queue are idle after the request of this step
+    # (`runner.rs:wait_oracle_jobs`), while the request of the next step does not wait by itself; without this GET
+    # Contact races with the worker (flake gate G3, run `full` 20261218T160317Z: oracle 0 rows, Karat 1).
     db_check:
       - { table: tabContact, where: "user = 's18-cs@example.com'", settle: 5000 }
 
-  - name: Contact dari job create_contact (antrean job ditunggu, dbdiff stabil)
+  - name: Contact from the create_contact job (the job queue is waited for, stable dbdiff)
     request:
       method: GET
       path: /api/method/frappe.client.get_list
@@ -38,7 +39,7 @@ steps:
       - { table: tabContact, where: "user = 's18-cs@example.com'", settle: 5000 }
       - { table: tabContact Email, where: "email_id = 's18-cs@example.com'", settle: 5000 }
 
-  - name: login sesi pertama
+  - name: login first session
     request:
       method: POST
       path: /api/method/login
@@ -48,7 +49,7 @@ steps:
     capture:
       c1: { path: cookies.sid, secret: CSIDA }
 
-  - name: active_sessions sesi pertama
+  - name: active_sessions of the first session
     request:
       method: GET
       path: /api/method/frappe.client.get
@@ -58,7 +59,7 @@ steps:
     capture:
       h1: { path: "body.message.active_sessions[0].name", secret: HSIDA }
 
-  - name: login sesi kedua
+  - name: login second session
     request:
       method: POST
       path: /api/method/login
@@ -68,7 +69,7 @@ steps:
     capture:
       c2: { path: cookies.sid, secret: CSIDB }
 
-  - name: clear_session hash bukan milik sendiri tanpa efek
+  - name: clear_session with a hash that is not one's own has no effect
     request:
       method: POST
       path: /api/method/frappe.core.doctype.user.user.clear_session
@@ -76,7 +77,7 @@ steps:
       form: { sid_hash: "s18-bukan-hash" }
     expect_same: [status, headers.content-type, body]
 
-  - name: clear_session sesi pertama
+  - name: clear_session of the first session
     request:
       method: POST
       path: /api/method/frappe.core.doctype.user.user.clear_session
@@ -87,14 +88,14 @@ steps:
       - { table: tabSessions, where: "user = 's18-cs@example.com'", columns: [user, status] }
       - { table: tabActivity Log, where: "user = 's18-cs@example.com'", columns: [user, status, subject, operation] }
 
-  - name: sesi pertama mati
+  - name: first session is dead
     request:
       method: GET
       path: /api/method/frappe.auth.get_logged_user
       headers: { Cookie: "sid=${c1}" }
     expect_same: [status, body]
 
-  - name: sesi kedua hidup
+  - name: second session is alive
     request:
       method: GET
       path: /api/method/frappe.auth.get_logged_user

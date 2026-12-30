@@ -1,28 +1,29 @@
-//! Controller Custom Field `Ported` (M5 S16, FR-DESK-8, M5-D10 e, M5-D11 d; ADR 0004 varian D+):
+//! Custom Field controller `Ported` (M5 S16, FR-DESK-8, M5-D10 e, M5-D11 d; ADR 0004 variant D+):
 //! `frappe/custom/doctype/custom_field/custom_field.py`.
 //!
-//! - `autoname` (131-133) dan `before_insert` (167-168): [`set_fieldname`] (134-165), nama `"{dt}-{fieldname}"`.
-//! - `validate` (170-211): meta segar (`get_meta(dt, cached=False)`) untuk dokumen baru atau `insert_after ==
-//!   "append"` (fieldname ganda, `idx` dari `insert_after`), perubahan fieldtype (`CustomizeForm.
-//!   allow_fieldtype_change`), fieldname kosong, `translatable`, `check_fieldname_conflicts`,
+//! - `autoname` (131-133) and `before_insert` (167-168): [`set_fieldname`] (134-165), name `"{dt}-{fieldname}"`.
+//! - `validate` (170-211): fresh meta (`get_meta(dt, cached=False)`) for a new document or `insert_after ==
+//!   "append"` (duplicate fieldname, `idx` from `insert_after`), fieldtype changes (`CustomizeForm.
+//!   allow_fieldtype_change`), empty fieldname, `translatable`, `check_fieldname_conflicts`,
 //!   `validate_decimal_length`.
-//! - `on_update` (213-223): `validate_fields_for_doctype(dt)` kecuali `flags.ignore_validate`, lalu
-//!   `frappe.clear_cache(doctype=dt)` dan `frappe.db.updatedb(dt)` (`frappe.flags.in_create_custom_fields` tidak
-//!   pernah aktif di jalur Karat). Kolom tidak dibuang saat Custom Field dihapus (`on_trash`).
-//! - `on_trash` (225-247): Custom Field milik Administrator hanya bisa dihapus Administrator, Property Setter
-//!   field itu dihapus, baris DocType Layout yang menunjuk field itu dibuang (simpan DocType Layout; controller-nya
-//!   belum di-port sehingga D-4 S-DOC-12 bila ada), lalu `frappe.clear_cache(doctype=dt)`.
+//! - `on_update` (213-223): `validate_fields_for_doctype(dt)` unless `flags.ignore_validate`, then
+//!   `frappe.clear_cache(doctype=dt)` and `frappe.db.updatedb(dt)` (`frappe.flags.in_create_custom_fields` is
+//!   never active on Karat's paths). The column is not dropped when the Custom Field is deleted (`on_trash`).
+//! - `on_trash` (225-247): a Custom Field owned by Administrator can be deleted only by Administrator, the Property
+//!   Setters of that field are deleted, DocType Layout rows that point to the field are dropped (saves the DocType
+//!   Layout; its controller is not ported yet, so D-4 S-DOC-12 when there is one), then
+//!   `frappe.clear_cache(doctype=dt)`.
 //! - `get_permission_log_options` (263-276).
-//! - Fungsi modul: [`create_custom_field`] (305-325), [`rename_fieldname`] (405-437, DEV-49).
+//! - Module functions: [`create_custom_field`] (305-325), [`rename_fieldname`] (405-437, DEV-49).
 
 use super::property_setter::{PsFilters, delete_property_setter};
 use super::{bold, clear_cache_for, py_str, text};
-use crate::DocState;
-use crate::controller::{ControllerRegistry, DocController, Event};
+use crate::controller::{ControllerRegistry, DocController, Event, Use};
 use crate::doctype_validate::{
     Row, check_fieldname_conflicts, validate_decimal_length, validate_fields_for_doctype,
 };
 use crate::perm_log::PermLogOptions;
+use crate::{DocState, guard};
 use indexmap::IndexMap;
 use karat_core::pystr::{py_isalnum, py_isalpha, py_isdigit};
 use karat_core::{BoxFuture, Ctx, ExcType, FrappeError, FrappeResult, MsgPrint, Value};
@@ -31,7 +32,7 @@ use std::sync::Arc;
 
 pub const DOCTYPE: &str = "Custom Field";
 
-/// Event yang diklaim (manifest Custom Field: `autoname`, `before_insert`, `on_trash`, `on_update`, `validate`).
+/// Claimed events (Custom Field manifest: `autoname`, `before_insert`, `on_trash`, `on_update`, `validate`).
 pub const EVENTS: &[Event] = &[
     Event::Autoname,
     Event::BeforeInsert,
@@ -40,7 +41,7 @@ pub const EVENTS: &[Event] = &[
     Event::OnTrash,
 ];
 
-/// `restricted` di `set_fieldname`.
+/// `restricted` in `set_fieldname`.
 pub const RESTRICTED: &[&str] = &[
     "name",
     "parent",
@@ -54,7 +55,7 @@ pub const RESTRICTED: &[&str] = &[
     "docstatus",
 ];
 
-/// Fieldtype tanpa Permission Log (`get_permission_log_options`).
+/// Fieldtypes without a Permission Log (`get_permission_log_options`).
 const NO_PERM_LOG_TYPES: &[&str] = &["Section Break", "Column Break", "Tab Break", "Fold"];
 
 /// `frappe/model/docfield.py:supports_translation`.
@@ -65,7 +66,7 @@ pub fn supports_translation(fieldtype: &str) -> bool {
 /// Controller Custom Field.
 pub struct CustomFieldController;
 
-/// Daftarkan Custom Field `Ported` di registri bawaan.
+/// Register Custom Field as `Ported` in the built-in registry.
 pub fn register(reg: &mut ControllerRegistry) {
     reg.port(DOCTYPE, Arc::new(CustomFieldController));
 }
@@ -75,8 +76,8 @@ impl DocController for CustomFieldController {
         EVENTS
     }
 
-    /// `get_permission_log_options(event)`: selain `after_delete` dan fieldtype break -> `{"fields":
-    /// ("ignore_user_permissions", "permlevel"), "for_doctype": "DocType", "for_document": self.dt}`; selain itu
+    /// `get_permission_log_options(event)`: except for `after_delete` and break fieldtypes -> `{"fields":
+    /// ("ignore_user_permissions", "permlevel"), "for_doctype": "DocType", "for_document": self.dt}`; otherwise
     /// `self._no_perm_log = True`.
     fn perm_log_options(&self, st: &DocState, ev: Event) -> Option<PermLogOptions> {
         let ft = text(st.doc.get("fieldtype")).unwrap_or_default();
@@ -105,7 +106,7 @@ impl DocController for CustomFieldController {
                 Event::OnTrash => on_trash(ctx, st).await?,
                 other => {
                     return Err(FrappeError::internal(format!(
-                        "CustomFieldController tidak mengklaim {}",
+                        "CustomFieldController does not claim {}",
                         other.as_str()
                     )));
                 }
@@ -115,8 +116,8 @@ impl DocController for CustomFieldController {
     }
 }
 
-/// Fieldname dari label: spasi -> `_`, hanya karakter `isdigit()`/`isalpha()`/`_` (predikat Unicode Python),
-/// diawali `custom_`.
+/// Fieldname from the label: space -> `_`, only `isdigit()`/`isalpha()`/`_` characters (Python Unicode predicates),
+/// prefixed with `custom_`.
 pub fn fieldname_from_label(label: &str) -> String {
     let body: String = label
         .replace(' ', "_")
@@ -126,7 +127,7 @@ pub fn fieldname_from_label(label: &str) -> String {
     format!("custom_{body}")
 }
 
-/// Fieldname akhir: `fieldname.lower()`, lalu nama terlarang diberi akhiran `1`.
+/// Final fieldname: `fieldname.lower()`, then a restricted name gets the suffix `1`.
 pub fn normalize_fieldname(fieldname: &str) -> String {
     let lower = fieldname.to_lowercase();
     if RESTRICTED.contains(&lower.as_str()) {
@@ -136,8 +137,9 @@ pub fn normalize_fieldname(fieldname: &str) -> String {
     }
 }
 
-/// `CustomField.set_fieldname`: tanpa fieldname -> dari label (break tanpa label: `<fieldtype>_<random_string(5)>`;
-/// tipe lain tanpa label: "Label is mandatory"); selalu huruf kecil dan bukan nama terlarang.
+/// `CustomField.set_fieldname`: without a fieldname -> from the label (a break without a label:
+/// `<fieldtype>_<random_string(5)>`; other types without a label: "Label is mandatory"); always lower case and not
+/// a restricted name.
 pub fn set_fieldname(ctx: &mut Ctx, doc: &mut karat_core::Document) -> FrappeResult<()> {
     if !doc.get("fieldname").is_some_and(crate::pyval::truthy) {
         let label = doc
@@ -165,9 +167,9 @@ pub fn set_fieldname(ctx: &mut Ctx, doc: &mut karat_core::Document) -> FrappeRes
     Ok(())
 }
 
-/// `autoname`: `set_fieldname()`, `self.name = self.dt + "-" + self.fieldname`. Dipanggil
-/// `naming::set_new_name_with_autoname` di posisi upstream (sesudah Document Naming Rule, hanya bila nama masih kosong;
-/// K-M5-45 b); `validate_name` dikerjakan penamaan umum sesudahnya.
+/// `autoname`: `set_fieldname()`, `self.name = self.dt + "-" + self.fieldname`. Called by
+/// `naming::set_new_name_with_autoname` at the upstream position (after Document Naming Rule, only when the name is
+/// still empty; K-M5-45 b); `validate_name` is done by the general naming afterwards.
 async fn autoname(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
     set_fieldname(ctx, &mut st.doc)?;
     let Some(dt) = text(st.doc.get("dt")).map(str::to_owned) else {
@@ -182,7 +184,26 @@ async fn autoname(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
     Ok(())
 }
 
-/// `CustomizeForm.allow_fieldtype_change(old, new)`: keduanya dalam satu kelompok `ALLOWED_FIELDTYPE_CHANGE`.
+/// The name that [`autoname`] will give a new Custom Field, without side effects. `None` = cannot be known yet:
+/// `dt` is empty, or a break without a label (random suffix).
+pub fn planned_name(doc: &karat_core::Document) -> Option<String> {
+    let get = |key: &str| {
+        doc.get(key)
+            .filter(|v| crate::pyval::truthy(v))
+            .map(crate::pyval::cstr)
+    };
+    let fieldname = match get("fieldname") {
+        Some(f) => f,
+        None => fieldname_from_label(&get("label")?),
+    };
+    Some(format!(
+        "{}-{}",
+        get("dt")?,
+        normalize_fieldname(&fieldname)
+    ))
+}
+
+/// `CustomizeForm.allow_fieldtype_change(old, new)`: both are in the same `ALLOWED_FIELDTYPE_CHANGE` group.
 pub fn allow_fieldtype_change(old: &str, new: &str) -> bool {
     super::customize_form::ALLOWED_FIELDTYPE_CHANGE
         .iter()
@@ -256,7 +277,7 @@ async fn validate(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
     check_fieldname_conflicts(ctx, &dt, fieldname.as_deref(), is_virtual).await?;
     let row: Row = st.doc.fields.clone();
     let before: Option<Row> = st.doc_before_save.as_ref().map(|d| d.fields.clone());
-    validate_decimal_length(&row, before.as_ref()).map_err(|f| f.into_error(ctx))
+    validate_decimal_length(ctx, &row, before.as_ref())
 }
 
 async fn on_update(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
@@ -264,9 +285,31 @@ async fn on_update(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
     if !st.flags.ignore_validate {
         validate_fields_for_doctype(ctx, &dt).await?;
     }
+    precheck_writes_after_ddl(ctx, st).await?;
     let dt_opt = text(st.doc.get("dt")).map(str::to_owned);
     clear_cache_for(ctx, dt_opt.as_deref()).await?;
     karat_meta::schema::updatedb(ctx, &dt).await
+}
+
+/// `updatedb` commits, while the Permission Log (`make_perm_log`), Version (old document), and Document Follow (new
+/// document) are written after it: D-4 S-DOC-08 and the Server Script 403 on all three are answered here, while the
+/// Custom Field row can still be rolled back (ADR 0003 "Perluasan K-M5-70").
+async fn precheck_writes_after_ddl(ctx: &mut Ctx, st: &DocState) -> FrappeResult<()> {
+    let mut doctypes = Vec::new();
+    if st.doc_before_save.is_some() && st.meta().truthy("track_changes") {
+        doctypes.push("Version");
+    }
+    if st.flags.in_insert && guard::follows_created_documents(ctx).await? {
+        doctypes.push("Document Follow");
+    }
+    let mut logs = Vec::new();
+    if CustomFieldController
+        .perm_log_options(st, Event::OnUpdate)
+        .is_some()
+    {
+        logs.push(guard::PERMISSION_LOG);
+    }
+    guard::precheck_after_ddl(ctx, &doctypes, &logs).await
 }
 
 async fn on_trash(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
@@ -289,8 +332,32 @@ async fn on_trash(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
     clear_cache_for(ctx, dt_opt.as_deref()).await
 }
 
-/// `frappe.get_all("DocType Layout", filters={"document_type": dt}, pluck="name")`, lalu baris `fields` pertama
-/// yang fieldname-nya sama dibuang dan DocType Layout disimpan (`layout_doc.save()`).
+/// The D-4 that [`remove_from_doctype_layouts`] will answer with when Custom Fields `fieldnames` are deleted
+/// (DocType Layout is not ported yet, S-DOC-12), for callers that have already committed DDL before that deletion.
+pub(crate) async fn precheck_doctype_layouts(
+    ctx: &mut Ctx,
+    dt: &str,
+    fieldnames: &[&str],
+) -> FrappeResult<()> {
+    for fieldname in fieldnames {
+        let rows = karat_db::sql(
+            &mut ctx.db,
+            "SELECT `l`.`name` FROM `tabDocType Layout` `l` INNER JOIN `tabDocType Layout Field` `f` \
+             ON `f`.`parent` = `l`.`name` AND `f`.`parenttype` = 'DocType Layout' AND `f`.`parentfield` = 'fields' \
+             WHERE `l`.`document_type` = ? AND `f`.`fieldname` = ? LIMIT 1",
+            &[Value::from(dt), Value::from(*fieldname)],
+        )
+        .await?;
+        if !rows.is_empty() {
+            let meta = karat_meta::get_meta(ctx, "DocType Layout").await?;
+            return guard::precheck_save(ctx, &meta, Use::Save).await;
+        }
+    }
+    Ok(())
+}
+
+/// `frappe.get_all("DocType Layout", filters={"document_type": dt}, pluck="name")`, then the first `fields` row
+/// with the same fieldname is dropped and the DocType Layout is saved (`layout_doc.save()`).
 async fn remove_from_doctype_layouts(
     ctx: &mut Ctx,
     dt: &str,
@@ -329,8 +396,8 @@ async fn remove_from_doctype_layouts(
     Ok(())
 }
 
-/// `create_custom_field(doctype, df, ignore_validate=False, is_system_generated=True)`: fieldname dari
-/// `frappe.scrub(label)` bila kosong; Custom Field `{dt, fieldname}` yang sudah ada -> `None`; selain itu
+/// `create_custom_field(doctype, df, ignore_validate=False, is_system_generated=True)`: fieldname from
+/// `frappe.scrub(label)` when empty; an existing Custom Field `{dt, fieldname}` -> `None`; otherwise
 /// `frappe.get_doc({"doctype": "Custom Field", "dt", "permlevel": 0, "fieldtype": "Data", "hidden": 0,
 /// "is_system_generated"})`, `update(df)`, `flags.ignore_validate`, `insert()`.
 pub async fn create_custom_field(
@@ -387,13 +454,14 @@ pub fn scrub(txt: &str) -> String {
 }
 
 /// `rename_fieldname(custom_field: str, fieldname: str)` (POST, `custom_field.py` 405-437):
-/// `frappe.only_for("System Manager")`, `frappe.get_doc("Custom Field", custom_field)`, fieldname baru lewat
-/// `set_fieldname`; Custom Field `is_system_generated` ditolak, kolom bernama `fieldname` (argumen mentah) yang sudah
-/// ada ditolak, fieldname sama -> toast "Old and new fieldnames are same."; lalu DEV-49 (U5 K4):
-/// `validate_column_name(new_fieldname)` sebelum DDL (upstream menyisipkannya mentah ke `ALTER TABLE ... CHANGE
-/// COLUMN`), `rename_column` bila kolom lama ada (commit tersirat lewat `sql_ddl`), `db_set("fieldname", notify=True)`,
-/// `_update_fieldname_references` (`__Auth` untuk Password, `insert_after` Custom Field lain lewat
-/// `frappe.db.set_value`), toast sukses, `frappe.db.commit()`, `frappe.clear_cache()` penuh.
+/// `frappe.only_for("System Manager")`, `frappe.get_doc("Custom Field", custom_field)`, the new fieldname through
+/// `set_fieldname`; a Custom Field with `is_system_generated` is rejected, an existing column named `fieldname`
+/// (the raw argument) is rejected, the same fieldname -> toast "Old and new fieldnames are same."; then DEV-49 (U5
+/// K4): `validate_column_name(new_fieldname)` before the DDL (upstream inserts it raw into
+/// `ALTER TABLE ... CHANGE COLUMN`), `rename_column` when the old column exists (implicit commit through
+/// `sql_ddl`), `db_set("fieldname", notify=True)`, `_update_fieldname_references` (`__Auth` for Password,
+/// `insert_after` of other Custom Fields through `frappe.db.set_value`), success toast, `frappe.db.commit()`, full
+/// `frappe.clear_cache()`.
 pub async fn rename_fieldname(
     ctx: &mut Ctx,
     custom_field: &str,
@@ -429,8 +497,11 @@ pub async fn rename_fieldname(
         ctx.msgprint(MsgPrint::new("Old and new fieldnames are same.").alert())?;
         return Ok(());
     }
-    // DEV-49 (U5 K4): fieldname baru divalidasi sebelum DDL.
+    // DEV-49 (U5 K4): the new fieldname is validated before the DDL.
     karat_db::schema::validate_column_name(&new_fieldname)?;
+    // `rename_column` commits: the D-4 that the later `db_set` answers with must fall here (ADR 0003, K-M5-70).
+    let meta = st.metas.parent.clone();
+    crate::dispatch::precheck_db_set(ctx, &meta).await?;
     if has_column(ctx, &parent_doctype, &old_fieldname).await? {
         karat_db::schema::rename_column(ctx, &parent_doctype, &old_fieldname, &new_fieldname)
             .await?;
@@ -454,9 +525,9 @@ pub async fn rename_fieldname(
     Ok(())
 }
 
-/// `frappe.db.has_column(doctype, column)`: `column in get_table_columns(doctype)` (tabel tidak ada ->
+/// `frappe.db.has_column(doctype, column)`: `column in get_table_columns(doctype)` (the table does not exist ->
 /// `TableMissingError`).
-async fn has_column(ctx: &mut Ctx, doctype: &str, column: &str) -> FrappeResult<bool> {
+pub async fn has_column(ctx: &mut Ctx, doctype: &str, column: &str) -> FrappeResult<bool> {
     let cols = karat_meta::schema::table_columns(ctx, doctype).await?;
     if cols.is_empty() {
         return Err(FrappeError::new(
@@ -483,8 +554,8 @@ async fn update_fieldname_references(
         )
         .await?;
     }
-    // `frappe.db.set_value("Custom Field", {"insert_after": old, "dt": dt}, "insert_after", new)`: `modified` dan
-    // `modified_by` ikut diperbarui (`update_modified=True`).
+    // `frappe.db.set_value("Custom Field", {"insert_after": old, "dt": dt}, "insert_after", new)`: `modified` and
+    // `modified_by` are updated too (`update_modified=True`).
     let now = crate::defaults::now_str(ctx)?;
     let user = ctx.user.clone();
     karat_db::sql(
@@ -503,7 +574,7 @@ async fn update_fieldname_references(
     Ok(())
 }
 
-/// `c.isalnum() or c == "_"` (fieldname `custom_` di `CustomizeForm.add_custom_field`).
+/// `c.isalnum() or c == "_"` (the `custom_` fieldname in `CustomizeForm.add_custom_field`).
 pub fn keep_alnum_underscore(s: &str) -> String {
     s.chars().filter(|c| py_isalnum(*c) || *c == '_').collect()
 }
@@ -514,13 +585,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn fieldname_dari_label_unicode_dan_terlarang() {
+    fn fieldname_from_unicode_and_forbidden_label() {
         assert_eq!(fieldname_from_label("Kode Gudang"), "custom_Kode_Gudang");
         assert_eq!(
             normalize_fieldname("custom_Kode_Gudang"),
             "custom_kode_gudang"
         );
-        // Karakter non-ASCII huruf/angka (predikat Unicode Python) dipertahankan, tanda baca dibuang.
+        // Non-ASCII letters/digits (Python Unicode predicates) are kept, punctuation is dropped.
         assert_eq!(fieldname_from_label("Café (Rp)"), "custom_Café_Rp");
         assert_eq!(fieldname_from_label("٣ x"), "custom_٣_x");
         assert_eq!(normalize_fieldname("Name"), "name1");
@@ -529,8 +600,33 @@ mod tests {
         assert_eq!(keep_alnum_underscore("custom_a-b c!"), "custom_abc");
     }
 
+    /// Same as the name that `set_fieldname` + `autoname` give; `None` when the name cannot be known yet.
     #[test]
-    fn perubahan_fieldtype_per_kelompok() {
+    fn planned_names() {
+        let doc = |values: &[(&str, &str)]| {
+            let mut d = karat_core::Document::new(DOCTYPE);
+            for (k, v) in values {
+                d.set(*k, Value::from(*v));
+            }
+            planned_name(&d)
+        };
+        assert_eq!(
+            doc(&[("dt", "KT Simple"), ("label", "Kode Gudang")]).as_deref(),
+            Some("KT Simple-custom_kode_gudang")
+        );
+        assert_eq!(
+            doc(&[("dt", "KT Simple"), ("label", "x"), ("fieldname", "Name")]).as_deref(),
+            Some("KT Simple-name1")
+        );
+        assert_eq!(
+            doc(&[("dt", "KT Simple"), ("fieldtype", "Tab Break")]),
+            None
+        );
+        assert_eq!(doc(&[("label", "Kode")]), None);
+    }
+
+    #[test]
+    fn fieldtype_change_per_group() {
         assert!(allow_fieldtype_change("Data", "Select"));
         assert!(allow_fieldtype_change("Text", "Long Text"));
         assert!(allow_fieldtype_change("Currency", "Percent"));
@@ -540,15 +636,15 @@ mod tests {
     }
 
     #[test]
-    fn scrub_seperti_frappe() {
+    fn scrub_like_frappe() {
         assert_eq!(scrub("Auto Repeat"), "auto_repeat");
         assert_eq!(scrub("A-B c"), "a_b_c");
     }
 
     #[test]
-    fn sidik_jari_upstream_dipin() {
+    fn upstream_fingerprint_is_pinned() {
         let m = crate::controller::core_manifest().expect("manifest");
-        let e = m.get(DOCTYPE).expect("Custom Field di manifest");
+        let e = m.get(DOCTYPE).expect("Custom Field in the manifest");
         for (k, v) in [
             ("hook:autoname", "f4537a58c3aeaaf7"),
             ("hook:before_insert", "012d2744061585c4"),

@@ -1,9 +1,9 @@
-//! Lapisan Custom Sidebar, jalur baca (FR-DESK-6; docs/m4/boot.md 2.5 butir 7, rencana M4 S6b N4).
+//! Custom Sidebar layers, read path (FR-DESK-6; docs/m4/boot.md 2.5 item 7, plan M4 S6b N4).
 //!
 //! Upstream:
 //!
-//! - `desk/doctype/custom_sidebar/address.py:get_layers_for`: dokumen lapisan per shell, situs lalu user (alamatnya
-//!   [`super::sidebar::layer_names_for`]; isi dokumen dibaca di sini tanpa `get_cached_doc`).
+//! - `desk/doctype/custom_sidebar/address.py:get_layers_for`: the layer documents per shell, site then user (their
+//!   address is [`super::sidebar::layer_names_for`]; the document contents are read here without `get_cached_doc`).
 //! - `desk/doctype/custom_sidebar/custom_sidebar.py`: `merged_for_viewer`, `merged_arrangement`,
 //!   `resolve_arrangement`, `without_hidden`.
 //! - `desk/doctype/custom_sidebar/arrangement.py`: `resolve_rows`, `resolve_for_viewer`, `is_seen`, `key_aliases`,
@@ -12,16 +12,17 @@
 //!   `section_target`.
 //! - `desk/doctype/sidebar/sidebar.py:allowed_added_item`.
 //!
-//! Penggabungnya `desk/layers.py` ([`super::keys::apply_layer`] dan [`super::keys::apply_layer_anchored`]). Dua
-//! bentuk lapisan: lapisan lama (tanpa `anchors` di semua baris) menyimpan seluruh susunan, lapisan simpanan editor
-//! hanya menyimpan perubahan (`overrides`, `anchors`) dan diterapkan sebagai pohon section (`nest` lalu `flatten`).
+//! The merger is `desk/layers.py` ([`super::keys::apply_layer`] and [`super::keys::apply_layer_anchored`]). There
+//! are two layer forms: an old layer (no `anchors` in any row) stores the whole arrangement; a layer saved by the
+//! editor stores only the changes (`overrides`, `anchors`) and is applied as a section tree (`nest`, then
+//! `flatten`).
 //!
-//! `attach_report` untuk baris tambahan (`shape_added_item`) butuh DB, sedangkan penggabung sinkron. Karat
-//! menjalankannya sesudah penggabungan untuk setiap entri `added` yang belum ber-`report` ([`attach_added_reports`]):
-//! hasilnya sama, karena `report` adalah key terakhir `shape_added_item` dan key yang ditambahkan sesudahnya selama
-//! penggabungan (`parent_key`, `above_sections`) dibuang `flatten`.
+//! `attach_report` for added rows (`shape_added_item`) needs the DB, while the merger is synchronous. Karat
+//! runs it after the merge for every `added` entry that has no `report` yet ([`attach_added_reports`]):
+//! the result is the same, because `report` is the last key of `shape_added_item` and the keys added after it
+//! during the merge (`parent_key`, `above_sections`) are dropped by `flatten`.
 //!
-//! Jalur tulis (editor, `reduce_arrangement`, `delta_row`, `save_*`) tidak di-port (K-b, S-HTTP-02).
+//! The write path (editor, `reduce_arrangement`, `delta_row`, `save_*`) is not ported (K-b, S-HTTP-02).
 
 use indexmap::IndexMap;
 use karat_core::{Ctx, FrappeResult, Value};
@@ -40,7 +41,7 @@ use super::workspaces::json_truthy;
 /// `arrangement.py:SECTION`.
 pub const SECTION: &str = "Section Break";
 
-/// `arrangement.py:ADDED_ITEM_FIELDS`: kolom baris yang berupa item (bukan rujukan), urutan upstream.
+/// `arrangement.py:ADDED_ITEM_FIELDS`: the columns of a row that is an item (not a reference), upstream order.
 const ADDED_ITEM_FIELDS: [&str; 15] = [
     "type",
     "label",
@@ -59,10 +60,11 @@ const ADDED_ITEM_FIELDS: [&str; 15] = [
     "open_in_new_tab",
 ];
 
-/// `arrangement.py:REFERENCE_FIELDS`: yang ditimpa baris rujukan lapisan lama (label atau ikon tidak kosong).
+/// `arrangement.py:REFERENCE_FIELDS`: what a reference row of an old layer overrides (label or icon that is not
+/// empty).
 const REFERENCE_FIELDS: [&str; 2] = ["label", "icon"];
 
-/// `arrangement.py:OVERRIDE_FIELDS`: kolom yang boleh diubah baris ber-anchor.
+/// `arrangement.py:OVERRIDE_FIELDS`: the columns that an anchored row may change.
 const OVERRIDE_FIELDS: [&str; 9] = [
     "label",
     "icon",
@@ -75,7 +77,7 @@ const OVERRIDE_FIELDS: [&str; 9] = [
     "open_in_new_tab",
 ];
 
-/// Kolom `Sidebar Item` yang dibaca dari baris lapisan (`CustomSidebar.sidebar_items`).
+/// The `Sidebar Item` columns read from layer rows (`CustomSidebar.sidebar_items`).
 const LAYER_ROW_FIELDS: [&str; 25] = [
     "name",
     "idx",
@@ -104,14 +106,14 @@ const LAYER_ROW_FIELDS: [&str; 25] = [
     "overrides",
 ];
 
-/// Satu dokumen `Custom Sidebar` (`frappe.get_cached_doc("Custom Sidebar", name)`): kolom kepala dan baris
-/// `sidebar_items` urut `idx`.
+/// One `Custom Sidebar` document (`frappe.get_cached_doc("Custom Sidebar", name)`): the header columns and the
+/// `sidebar_items` rows in `idx` order.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SidebarLayer {
     pub name: String,
     pub module: Option<String>,
     pub sidebar: Option<String>,
-    /// `user` apa adanya (`""` untuk lapisan situs).
+    /// `user` as it is (`""` for the site layer).
     pub user: String,
     pub label: Json,
     pub header_icon: Json,
@@ -129,7 +131,7 @@ fn text(v: Option<&Value>) -> Option<String> {
     }
 }
 
-/// Baca satu dokumen lapisan beserta barisnya. None bila dokumennya sudah tidak ada.
+/// Reads one layer document with its rows. None if the document no longer exists.
 pub async fn load_layer(ctx: &mut Ctx, name: &str) -> FrappeResult<Option<SidebarLayer>> {
     let head = karat_db::sql(
         &mut ctx.db,
@@ -168,8 +170,8 @@ pub async fn load_layer(ctx: &mut Ctx, name: &str) -> FrappeResult<Option<Sideba
     }))
 }
 
-/// Lapisan per shell: `address.py:get_layers_for(user, modules, shells)`. Dokumen yang sama (lapisan modul lama
-/// untuk beberapa shell) dibaca sekali.
+/// Layers per shell: `address.py:get_layers_for(user, modules, shells)`. The same document (an old module layer
+/// for several shells) is read once.
 pub async fn get_layers_for(
     ctx: &mut Ctx,
     user: &str,
@@ -185,8 +187,8 @@ pub async fn get_layers_for(
                 let doc = load_layer(ctx, &name).await?.map(Arc::new);
                 docs.insert(name.clone(), doc);
             }
-            // `get_cached_doc` untuk dokumen yang hilang di antara dua query: DoesNotExistError upstream; di sini
-            // tidak terjadi dalam satu transaksi baca.
+            // `get_cached_doc` for a document that disappears between the two queries: DoesNotExistError upstream; here
+            // it does not happen within one read transaction.
             if let Some(Some(doc)) = docs.get(&name) {
                 out.entry(shell.clone()).or_default().push(Arc::clone(doc));
             }
@@ -196,7 +198,7 @@ pub async fn get_layers_for(
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// Section sebagai pohon
+// Sections as a tree
 // ---------------------------------------------------------------------------------------------------------------
 
 /// `arrangement.py:is_section(item)`.
@@ -204,8 +206,8 @@ pub fn is_section(item: &Item) -> bool {
     item.get("type").and_then(Json::as_str) == Some(SECTION)
 }
 
-/// `arrangement.py:nest(items)`: setiap item diberi section tempatnya digambar sebagai `parent_key`. Baris `child`
-/// tanpa section di atasnya ditandai `above_sections`.
+/// `arrangement.py:nest(items)`: each item gets the section it is drawn in as its `parent_key`. A `child` row
+/// without a section above it is marked `above_sections`.
 pub fn nest(items: &mut [Item]) {
     let mut section: Option<String> = None;
     for item in items.iter_mut() {
@@ -227,8 +229,8 @@ pub fn nest(items: &mut [Item]) {
     }
 }
 
-/// `arrangement.py:flatten(items)`: pohon yang sudah ditempatkan ditulis kembali sebagai daftar datar (section lalu
-/// anggotanya). `child` diisi dari tempat akhir, `parent_key` dibuang.
+/// `arrangement.py:flatten(items)`: the placed tree is written back as a flat list (a section, then its
+/// members). `child` is set from the final place, `parent_key` is dropped.
 pub fn flatten(items: Vec<Item>) -> Vec<Item> {
     let sections: HashSet<String> = items
         .iter()
@@ -267,10 +269,10 @@ pub fn flatten(items: Vec<Item>) -> Vec<Item> {
     flat
 }
 
-/// `arrangement.py:section_target(item, name, field, present)`: hanya section yang menampung anggota, dan section
-/// tidak pernah di dalam section lain.
+/// `arrangement.py:section_target(item, name, field, present)`: only a section holds members, and a section
+/// is never inside another section.
 pub fn section_target(item: &Item, name: &str, field: &str, present: &[Item]) -> Option<String> {
-    // `present = {key(item): item for item in merged}`: entri terakhir per kunci.
+    // `present = {key(item): item for item in merged}`: the last entry per key.
     let target = present.iter().rev().find(|i| item_key(i) == name)?;
     if field == "parent_key" {
         return (is_section(target) && !is_section(item)).then(|| name.to_owned());
@@ -287,17 +289,17 @@ pub fn section_target(item: &Item, name: &str, field: &str, present: &[Item]) ->
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// Apa yang dilakukan satu baris terhadap item yang dinamainya
+// What one row does to the item it names
 // ---------------------------------------------------------------------------------------------------------------
 
-/// `arrangement.py:is_anchored(rows)`: lapisan yang hanya menyimpan perubahannya (ada baris dengan `anchors` bukan
+/// `arrangement.py:is_anchored(rows)`: a layer that stores only its changes (some row has `anchors` that is not
 /// None).
 pub fn is_anchored(rows: &[Item]) -> bool {
     rows.iter()
         .any(|r| r.get("anchors").is_some_and(|a| !a.is_null()))
 }
 
-/// `arrangement.py:overrides(row)`: label/ikon tidak kosong yang ditimpa baris rujukan lapisan lama.
+/// `arrangement.py:overrides(row)`: the non-empty label/icon that a reference row of an old layer overrides.
 pub fn overrides(row: &Item) -> Vec<(String, Json)> {
     REFERENCE_FIELDS
         .iter()
@@ -309,12 +311,13 @@ pub fn overrides(row: &Item) -> Vec<(String, Json)> {
         .collect()
 }
 
-/// `arrangement.py:overridden(row)`: kolom yang diubah baris ber-anchor, None bila tanpa daftar; rusak = kosong.
+/// `arrangement.py:overridden(row)`: the columns that an anchored row changes, None if there is no list; broken =
+/// empty.
 pub fn overridden(row: &Item) -> Option<Vec<String>> {
     let raw = row.get("overrides")?;
     let fields = match raw {
         Json::Null => return None,
-        // `json.loads` gagal (ValueError, termasuk teks kosong) = [].
+        // `json.loads` fails (ValueError, including empty text) = [].
         Json::String(s) => match serde_json::from_str::<Json>(s) {
             Ok(v) => v,
             Err(_) => return Some(Vec::new()),
@@ -330,8 +333,8 @@ pub fn overridden(row: &Item) -> Option<Vec<String>> {
     })
 }
 
-/// `arrangement.py:hidden_opinion(row)`: pendapat baris ber-anchor tentang hidden, None bila diserahkan ke lapisan di
-/// bawahnya.
+/// `arrangement.py:hidden_opinion(row)`: the opinion of an anchored row about hidden, None if it is left to the
+/// layer below.
 pub fn hidden_opinion(row: &Item) -> Option<bool> {
     let fields = overridden(row);
     if json_truthy(row.get("added"))
@@ -344,8 +347,8 @@ pub fn hidden_opinion(row: &Item) -> Option<bool> {
     None
 }
 
-/// `arrangement.py:shape_added_item(row)` tanpa `attach_report` (dijalankan [`attach_added_reports`] sesudah
-/// penggabungan): baris tambahan dalam bentuk payload item basis.
+/// `arrangement.py:shape_added_item(row)` without `attach_report` (run by [`attach_added_reports`] after
+/// the merge): an added row in the form of a base item payload.
 pub fn shape_added_item(row: &Item) -> Item {
     let mut item = Item::new();
     for f in ADDED_ITEM_FIELDS {
@@ -355,7 +358,7 @@ pub fn shape_added_item(row: &Item) -> Item {
     item.insert("type".into(), t);
     item.insert("link_type".into(), lt);
     item.insert("key".into(), Json::String(item_key(row)));
-    // `_(row.get("label"))`: identitas untuk `en` (boot bahasa lain ditahan guard S-BOOT-14).
+    // `_(row.get("label"))`: identity (S-DESK-07).
     item.insert(
         "label".into(),
         row.get("label").cloned().unwrap_or(Json::Null),
@@ -368,7 +371,7 @@ pub fn shape_added_item(row: &Item) -> Item {
     item
 }
 
-/// `arrangement.py:apply_sidebar_row(row, item)`: satu baris lapisan lama.
+/// `arrangement.py:apply_sidebar_row(row, item)`: one row of an old layer.
 pub fn apply_sidebar_row(row: &Item, item: Option<&Item>) -> Option<Item> {
     if json_truthy(row.get("added")) {
         return Some(shape_added_item(row));
@@ -384,7 +387,7 @@ pub fn apply_sidebar_row(row: &Item, item: Option<&Item>) -> Option<Item> {
     Some(out)
 }
 
-/// `int(row.child or 0)` untuk nilai sel Check.
+/// `int(row.child or 0)` for the value of a Check cell.
 fn int_of(v: &Json) -> i64 {
     match v {
         Json::Number(n) => n
@@ -397,7 +400,7 @@ fn int_of(v: &Json) -> i64 {
     }
 }
 
-/// `arrangement.py:apply_anchored_row(row, item)`: satu baris lapisan ber-anchor, hanya kolom di `overrides`.
+/// `arrangement.py:apply_anchored_row(row, item)`: one row of an anchored layer, only the columns in `overrides`.
 pub fn apply_anchored_row(row: &Item, item: Option<&Item>) -> Option<Item> {
     if json_truthy(row.get("added")) {
         let mut shaped = shape_added_item(row);
@@ -431,8 +434,8 @@ pub fn apply_anchored_row(row: &Item, item: Option<&Item>) -> Option<Item> {
     Some(out)
 }
 
-/// `arrangement.py:apply_sidebar_layer(items, rows, hidden)`: lewat anchor bila lapisan menyimpan perubahan saja,
-/// selain itu sebagai susunan utuh.
+/// `arrangement.py:apply_sidebar_layer(items, rows, hidden)`: through anchors if the layer stores only changes,
+/// otherwise as a whole arrangement.
 pub fn apply_sidebar_layer(
     mut items: Vec<Item>,
     rows: &[Item],
@@ -454,7 +457,7 @@ pub fn apply_sidebar_layer(
     flatten(placed)
 }
 
-/// `arrangement.py:key_aliases(items)`: identitas lama item berkunci tetap -> kunci tetapnya.
+/// `arrangement.py:key_aliases(items)`: the old identity of an item with a fixed key -> its fixed key.
 pub fn key_aliases(items: &[Item]) -> HashMap<String, String> {
     let mut aliases = HashMap::new();
     for item in items {
@@ -474,8 +477,8 @@ pub fn key_aliases(items: &[Item]) -> HashMap<String, String> {
     aliases
 }
 
-/// `arrangement.py:by_fixed_key(row, aliases)`: baris yang menamai (dan meng-anchor ke) item berkunci tetap lewat
-/// identitas lamanya dibaca dengan kunci tetap itu.
+/// `arrangement.py:by_fixed_key(row, aliases)`: a row that names (and anchors to) an item with a fixed key by
+/// its old identity is read with that fixed key.
 pub fn by_fixed_key(row: &Item, aliases: &HashMap<String, String>) -> Item {
     let named = item_key(row);
     let attempts = anchor_attempts(row.get("anchors"));
@@ -504,7 +507,7 @@ pub fn by_fixed_key(row: &Item, aliases: &HashMap<String, String>) -> Item {
         copy.insert("key".into(), Json::String(k.clone()));
     }
     if renamed != attempts {
-        // `json.dumps(renamed)`; `anchor_attempts` membacanya kembali apa adanya.
+        // `json.dumps(renamed)`; `anchor_attempts` reads it back as it is.
         let list = Json::Array(renamed.iter().map(Attempt::to_json).collect());
         copy.insert(
             "anchors".into(),
@@ -514,8 +517,8 @@ pub fn by_fixed_key(row: &Item, aliases: &HashMap<String, String>) -> Item {
     copy
 }
 
-/// `arrangement.py:resolve_rows(items, layers, visible)`: lipat setiap lapisan ke `items`, masing-masing dengan
-/// aturannya sendiri. `visible` hanya untuk penggabungan atas nama user yang tidak melihat semuanya.
+/// `arrangement.py:resolve_rows(items, layers, visible)`: folds each layer onto `items`, each by its own
+/// rules. `visible` is only for a merge on behalf of a user who does not see everything.
 pub fn resolve_rows(
     items: &[Item],
     layers: &[&[Item]],
@@ -548,12 +551,13 @@ pub fn resolve_rows(
     (resolved, hidden)
 }
 
-/// `arrangement.py:is_seen(item)`: baris yang lolos filter izin, atau tambahan lapisan (dicek pemanggil).
+/// `arrangement.py:is_seen(item)`: a row that passes the permission filter, or a layer addition (checked by the
+/// caller).
 pub fn is_seen(item: &Item) -> bool {
     json_truthy(item.get("added")) || !json_truthy(item.get("unseen"))
 }
 
-/// `custom_sidebar.py:without_hidden(resolved, hidden)`: item yang dirender dan kunci yang disembunyikan lapisan.
+/// `custom_sidebar.py:without_hidden(resolved, hidden)`: the rendered items and the keys that the layers hide.
 pub fn without_hidden(resolved: Vec<Item>, hidden: &HiddenMap) -> (Vec<Item>, HashSet<String>) {
     let mut kept = Vec::with_capacity(resolved.len());
     for mut item in resolved {
@@ -571,7 +575,7 @@ pub fn without_hidden(resolved: Vec<Item>, hidden: &HiddenMap) -> (Vec<Item>, Ha
     (kept, keys)
 }
 
-/// `attach_report` untuk entri tambahan lapisan (`shape_added_item`), sesudah penggabungan (lihat dokumen modul).
+/// `attach_report` for entries added by a layer (`shape_added_item`), after the merge (see the module docs).
 pub async fn attach_added_reports(ctx: &mut Ctx, items: &mut [Item]) -> FrappeResult<()> {
     for item in items.iter_mut() {
         if !json_truthy(item.get("added")) || item.contains_key("report") {
@@ -588,8 +592,8 @@ fn layer_rows(layers: &[Arc<SidebarLayer>]) -> Vec<&[Item]> {
     layers.iter().map(|l| l.rows.as_slice()).collect()
 }
 
-/// `arrangement.py:resolve_for_viewer(rows, layers, perm_ctx, check_permission)`: baris basis sidebar dengan
-/// lapisan, seperti yang boleh dilihat user. Lapisan ber-anchor diterapkan sebelum filter izin.
+/// `arrangement.py:resolve_for_viewer(rows, layers, perm_ctx, check_permission)`: the sidebar base rows with
+/// their layers, as the user may see them. An anchored layer is applied before the permission filter.
 pub async fn resolve_for_viewer(
     ctx: &mut Ctx,
     nav: &mut NavCtx,
@@ -608,8 +612,8 @@ pub async fn resolve_for_viewer(
     Ok((resolved.into_iter().filter(is_seen).collect(), hidden))
 }
 
-/// `custom_sidebar.py:merged_for_viewer(rows, layers, perm_ctx)`: susunan yang dirender untuk satu user dan kunci
-/// yang disembunyikan lapisan.
+/// `custom_sidebar.py:merged_for_viewer(rows, layers, perm_ctx)`: the arrangement rendered for one user and the
+/// keys that the layers hide.
 pub async fn merged_for_viewer(
     ctx: &mut Ctx,
     nav: &mut NavCtx,
@@ -623,8 +627,8 @@ pub async fn merged_for_viewer(
     Ok((kept, hidden))
 }
 
-/// `custom_sidebar.py:merged_arrangement(items, layers)`: susunan yang dirender dari `items` dan kunci yang
-/// disembunyikan.
+/// `custom_sidebar.py:merged_arrangement(items, layers)`: the arrangement rendered from `items` and the hidden
+/// keys.
 pub async fn merged_arrangement(
     ctx: &mut Ctx,
     items: &[Item],
@@ -636,8 +640,8 @@ pub async fn merged_arrangement(
     Ok((kept, hidden))
 }
 
-/// `sidebar.py:allowed_added_item(item, perm_ctx)`: item tambahan lapisan hanya bila user boleh melihatnya. Baris
-/// yang tidak menaut (Section Break, spacer) tidak pernah diblok.
+/// `sidebar.py:allowed_added_item(item, perm_ctx)`: a layer addition only if the user may see it. Rows
+/// that link to nothing (Section Break, spacer) are never blocked.
 pub async fn allowed_added_item(
     ctx: &mut Ctx,
     nav: &mut NavCtx,
@@ -662,7 +666,7 @@ mod tests {
     fn item(v: Json) -> Item {
         match v {
             Json::Object(m) => m,
-            _ => panic!("bukan objek"),
+            _ => panic!("not an object"),
         }
     }
 
@@ -700,7 +704,7 @@ mod tests {
     }
 
     #[test]
-    fn nest_dan_flatten_bolak_balik() {
+    fn nest_and_flatten_round_trip() {
         let mut a = link("A");
         a.insert("child".into(), json!(1));
         let s = section("S");
@@ -720,8 +724,8 @@ mod tests {
     }
 
     #[test]
-    fn lapisan_anchor_hanya_memindah_yang_ber_anchor() {
-        // Rekaman fixture v4 kt4-layer-4: relabel, sembunyikan, pindah Workspace sesudah URL, tambah sesudahnya.
+    fn anchor_layer_moves_only_anchored_items() {
+        // Recording of the v4 fixture kt4-layer-4: relabel, hide, move Workspace after URL, add after it.
         let base = vec![
             link("KT Simple"),
             link("KT Submittable"),
@@ -802,7 +806,7 @@ mod tests {
     }
 
     #[test]
-    fn hidden_opinion_dan_overridden() {
+    fn hidden_opinion_and_overridden() {
         let r = row(json!({"overrides": "[\"label\"]", "hidden": 1}));
         assert_eq!(hidden_opinion(&r), None);
         let r = row(json!({"overrides": "[\"hidden\"]", "hidden": 1}));
@@ -817,7 +821,7 @@ mod tests {
     }
 
     #[test]
-    fn lapisan_lama_tambahan_saja_ke_akhir() {
+    fn old_layer_pure_additions_go_last() {
         let base = vec![link("A"), link("B")];
         let rows = vec![row(
             json!({"item_type": "Workspace", "link_doctype": "Workspace",
@@ -826,7 +830,7 @@ mod tests {
         )];
         let (resolved, _) = resolve_rows(&base, &[&rows], None);
         assert_eq!(labels(&resolved), vec!["A", "B", "P"]);
-        // Rujukan: label tidak kosong menimpa; child dinyatakan baris.
+        // Reference: a non-empty label overrides; child is stated by the row.
         let rows = vec![row(
             json!({"type": "Link", "link_type": "DocType", "link_to": "B",
                                     "label": "Bee", "icon": "", "child": 1, "added": 0}),
@@ -836,13 +840,13 @@ mod tests {
     }
 
     #[test]
-    fn section_target_aturan_desk() {
+    fn section_target_desk_rules() {
         let s = section("S");
         let mut m = link("M");
         m.insert("parent_key".into(), s["key"].clone());
         let present = vec![s.clone(), m.clone()];
         let sk = s["key"].as_str().unwrap();
-        // parent_key hanya ke section, dan bukan untuk section.
+        // parent_key only to a section, and not for a section.
         assert_eq!(
             section_target(&link("X"), sk, "parent_key", &present),
             Some(sk.to_owned())
@@ -855,7 +859,7 @@ mod tests {
             section_target(&link("X"), "Link|DocType|M||", "parent_key", &present),
             None
         );
-        // Section di samping anggota pindah ke samping section anggota itu.
+        // A section placed next to a member moves next to that member's section.
         assert_eq!(
             section_target(&section("T"), "Link|DocType|M||", "after", &present),
             Some(sk.to_owned())
@@ -866,8 +870,8 @@ mod tests {
         );
     }
 
-    // Kasus `desk/doctype/custom_sidebar/test_anchored_layers.py` (TestSectionMembershipTravelsWithMoves,
-    // TestPlacement), diterjemahkan ke baris lapisan tersimpan: `#Nama` section, `  Nama` anggota section di atasnya.
+    // The cases of `desk/doctype/custom_sidebar/test_anchored_layers.py` (TestSectionMembershipTravelsWithMoves,
+    // TestPlacement), translated to stored layer rows: `#Name` is a section, `  Name` a member of the section above.
 
     fn spec_item(spec: &str) -> Item {
         let name = spec.trim();
@@ -911,7 +915,7 @@ mod tests {
         drawn(&kept)
     }
 
-    /// Baris ber-anchor yang hanya memindah `spec` (tanpa override).
+    /// An anchored row that only moves `spec` (no override).
     fn moved(spec: &str, anchors: Json) -> Item {
         let mut r = spec_item(spec);
         r.insert("overrides".into(), json!("[]"));
@@ -923,7 +927,7 @@ mod tests {
     }
 
     #[test]
-    fn section_yang_dipindah_membawa_anggotanya() {
+    fn moved_section_carries_its_members() {
         let base = sidebar(&["A", "#S", "  B", "  C", "#T", "  D"]);
         let rows = vec![moved("#T", json!([{"before": key_of("A")}]))];
         assert_eq!(
@@ -933,19 +937,19 @@ mod tests {
     }
 
     #[test]
-    fn item_masuk_dan_keluar_section() {
+    fn items_enter_and_leave_section() {
         let base = sidebar(&["A", "B", "#S", "  C"]);
         let into = vec![moved("B", json!([{"after": key_of("  C")}]))];
         assert_eq!(shown(&base, &[&into]), ["A", "#S", "  C", "  B"]);
-        // Keluar dari section tanpa pindah tempat: anchor `after` ke section, bukan ke anggota.
+        // Leaving a section without changing place: anchor `after` to the section, not to a member.
         let base = sidebar(&["A", "#S", "  B", "  C"]);
         let out = vec![moved("  C", json!([{"after": key_of("#S")}]))];
         assert_eq!(shown(&base, &[&out]), ["A", "#S", "  B", "C"]);
     }
 
     #[test]
-    fn anchor_cadangan_menjaga_keanggotaan() {
-        // A pernah dipindah ke S di antara B dan C; B lalu C dibuang app.
+    fn fallback_anchor_keeps_membership() {
+        // A was once moved to S between B and C; the app then removed B and later C.
         let rows = vec![moved(
             "A",
             json!([{"after": key_of("  B")}, {"before": key_of("  C")}, {"parent_key": key_of("#S")}]),
@@ -957,7 +961,7 @@ mod tests {
     }
 
     #[test]
-    fn section_tidak_pernah_di_dalam_section_lain() {
+    fn section_is_never_inside_another_section() {
         let base = sidebar(&["#S", "  A", "#T", "  B", "  C"]);
         let beside = vec![moved("#S", json!([{"after": key_of("  B")}]))];
         assert_eq!(shown(&base, &[&beside]), ["#T", "  B", "  C", "#S", "  A"]);
@@ -966,8 +970,8 @@ mod tests {
     }
 
     #[test]
-    fn dua_lapisan_anchor_tersusun() {
-        // Situs memindah S ke atas, user menukar B dan C di dalamnya.
+    fn two_anchor_layers_stack() {
+        // The site moves S up, the user swaps B and C inside it.
         let base = sidebar(&["A", "#S", "  B", "  C", "D"]);
         let site = vec![moved("#S", json!([{"before": key_of("A")}]))];
         let user = vec![moved("  B", json!([{"after": key_of("  C")}]))];
@@ -978,7 +982,7 @@ mod tests {
     }
 
     #[test]
-    fn menyembunyikan_section_dan_relabel_tanpa_pendapat_hidden() {
+    fn hiding_section_and_relabel_without_hidden_opinion() {
         let base = sidebar(&["A", "#S", "  B"]);
         let mut hide = moved("#S", json!([]));
         hide.insert("overrides".into(), json!("[\"hidden\"]"));
@@ -986,7 +990,7 @@ mod tests {
         let (resolved, hidden) = resolve_rows(&base, &[std::slice::from_ref(&hide)], None);
         assert_eq!(hidden.get(&key_of("#S")), Some(&true));
         assert_eq!(drawn(&resolved), ["A", "#S", "  B"]);
-        // Lapisan situs menyembunyikan A; relabel user tanpa `hidden` di overrides tidak membukanya.
+        // The site layer hides A; a user relabel without `hidden` in overrides does not show it.
         let mut site_hide = moved("A", json!([]));
         site_hide.insert("overrides".into(), json!("[\"hidden\"]"));
         site_hide.insert("hidden".into(), json!(1));
@@ -997,7 +1001,7 @@ mod tests {
             shown(&base, &[&[site_hide.clone()], &[relabel]]),
             ["#S", "  B"]
         );
-        // Baris user yang menyatakan hidden 0 membukanya kembali.
+        // A user row that states hidden 0 shows it again.
         let mut unhide = moved("A", json!([]));
         unhide.insert("overrides".into(), json!("[\"hidden\"]"));
         unhide.insert("hidden".into(), json!(0));
@@ -1005,14 +1009,14 @@ mod tests {
     }
 
     #[test]
-    fn nest_flatten_mengikuti_gambar_desk() {
+    fn nest_flatten_follows_desk_drawing() {
         let mut items = sidebar(&["#S", "  A", "B", "  C"]);
         nest(&mut items);
         assert_eq!(drawn(&flatten(items)), ["#S", "  A", "  C", "B"]);
     }
 
     #[test]
-    fn kunci_tetap_alias() {
+    fn fixed_key_alias() {
         let mut fixed = link("A");
         fixed.insert("key".into(), json!("kunci-a"));
         let aliases = key_aliases(&[fixed]);

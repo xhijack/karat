@@ -1,18 +1,19 @@
-//! Bagian murni Scheduled Job Type (M5 S11, FR-JOB-3, docs/m5/plan.md S11, jobs.md 2.4 dan 6.2 butir 1-3):
+//! Pure part of Scheduled Job Type (M5 S11, FR-JOB-3, docs/m5/plan.md S11, jobs.md 2.4 and 6.2 items 1-3):
 //! `frappe/core/doctype/scheduled_job_type/scheduled_job_type.py`.
 //!
-//! - [`CRON_MAP`]/[`cron_map`] dan [`all_cron_format`]: kamus `CRON_MAP` di `get_next_execution` (113-127), termasuk
-//!   `All` = `*/{(frappe.get_conf().scheduler_interval or 240) // 60} * * * *` yang dievaluasi setiap panggilan;
+//! - [`CRON_MAP`]/[`cron_map`] and [`all_cron_format`]: the `CRON_MAP` dict in `get_next_execution` (113-127),
+//!   including `All` = `*/{(frappe.get_conf().scheduler_interval or 240) // 60} * * * *`, which is evaluated on every
+//!   call;
 //! - [`maintenance_offset`]: `int(hashlib.sha1(frappe.local.site.encode()).hexdigest(), 16) % 60` (111);
-//! - [`get_next_execution`]: `if not self.cron_format: self.cron_format = CRON_MAP.get(self.frequency)`, lalu
-//!   `get_datetime(self.last_execution or self.creation)` (dasar dari pemanggil), offset Hourly Maintenance dikurangkan
-//!   sebelum dan ditambahkan sesudah, Daily Maintenance hanya ditambahkan (asimetri upstream ditiru), `parse_cron(...)
-//!   .get_next(datetime, start_time=...)` (`parse_cron = lru_cache(croniter)`, [`parse_cron`]);
+//! - [`get_next_execution`]: `if not self.cron_format: self.cron_format = CRON_MAP.get(self.frequency)`, then
+//!   `get_datetime(self.last_execution or self.creation)` (base from the caller), the Hourly Maintenance offset is
+//!   subtracted before and added after, Daily Maintenance is only added (the upstream asymmetry is replicated),
+//!   `parse_cron(...) .get_next(datetime, start_time=...)` (`parse_cron = lru_cache(croniter)`, [`parse_cron`]);
 //! - [`get_queue_name`] (190-191), [`rq_job_id`] (98-101), [`is_event_due`] (90-93), [`RUN_SCHEDULED_JOB`].
 //!
-//! Nilai `cron_format` sesudah mutasi dikembalikan ke pemanggil ([`NextExecution::cron_format`]); controller di
-//! `karat_doc::scheduled_job_type` memutuskan kapan mutasi itu terlihat (properti `next_execution` dievaluasi
-//! sesudah `cron_format` diserialkan `as_dict`, dan `skip_next_execution` menyimpannya).
+//! The `cron_format` value after the mutation is returned to the caller ([`NextExecution::cron_format`]); the
+//! controller in `karat_doc::scheduled_job_type` decides when that mutation becomes visible (the `next_execution`
+//! property is evaluated after `cron_format` is serialised by `as_dict`, and `skip_next_execution` saves it).
 
 use crate::cron::{Cron, CronError};
 use serde_json::Value as Json;
@@ -20,11 +21,11 @@ use sha1::{Digest, Sha1};
 use std::sync::{Arc, Mutex, OnceLock};
 use time::{Duration, PrimitiveDateTime};
 
-/// Path bertitik handler job `run_scheduled_job` (`scheduled_job_type.py:214`).
+/// Dotted path of the `run_scheduled_job` job handler (`scheduled_job_type.py:214`).
 pub const RUN_SCHEDULED_JOB: &str =
     "frappe.core.doctype.scheduled_job_type.scheduled_job_type.run_scheduled_job";
 
-/// `CRON_MAP` tanpa `All` (yang bergantung pada `scheduler_interval`, [`all_cron_format`]).
+/// `CRON_MAP` without `All` (which depends on `scheduler_interval`, [`all_cron_format`]).
 pub const CRON_MAP: &[(&str, &str)] = &[
     ("Yearly", "0 0 1 1 *"),
     ("Annual", "0 0 1 1 *"),
@@ -40,26 +41,26 @@ pub const CRON_MAP: &[(&str, &str)] = &[
     ("Hourly Maintenance", "0 * * * *"),
 ];
 
-/// Galat `get_next_execution` (exception Python yang lolos ke pemanggil).
+/// Errors of `get_next_execution` (Python exceptions that escape to the caller).
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum SjtError {
-    /// Galat croniter (`CroniterBadCronError` dan turunannya, `CroniterBadDateError`).
+    /// Croniter errors (`CroniterBadCronError` and its descendants, `CroniterBadDateError`).
     #[error(transparent)]
     Cron(#[from] CronError),
-    /// `croniter(None)`: `CRON_MAP.get(frequency)` None (frekuensi `Cron` tanpa `cron_format`, atau tidak dikenal):
+    /// `croniter(None)`: `CRON_MAP.get(frequency)` is None (frequency `Cron` without `cron_format`, or an unknown one):
     /// `AttributeError: 'NoneType' object has no attribute 'lower'`.
     #[error("'NoneType' object has no attribute 'lower'")]
     NoneCron,
-    /// `TypeError` Python (mis. `scheduler_interval` teks: `unsupported operand type(s) for //`).
+    /// Python `TypeError` (e.g. a text `scheduler_interval`: `unsupported operand type(s) for //`).
     #[error("{0}")]
     Type(String),
-    /// `OverflowError` `datetime + timedelta` di luar tahun 1..9999.
+    /// `OverflowError` of `datetime + timedelta` outside the years 1..9999.
     #[error("date value out of range")]
     Overflow,
 }
 
 impl SjtError {
-    /// Nama exception berkualifikasi (`response.exception`/`exc_type`).
+    /// Qualified exception name (`response.exception`/`exc_type`).
     pub fn qualified_name(&self) -> String {
         match self {
             SjtError::Cron(e) => e.qualified_name(),
@@ -70,12 +71,12 @@ impl SjtError {
     }
 }
 
-/// `scheduled_job||<name>`: id RQ dedup job terjadwal (`rq_job_id`).
+/// `scheduled_job||<name>`: RQ id that deduplicates scheduled jobs (`rq_job_id`).
 pub fn rq_job_id(name: &str) -> String {
     format!("scheduled_job||{name}")
 }
 
-/// `int(hashlib.sha1(site.encode()).hexdigest(), 16) % 60` (menit): `oracle.localhost` 38, `karat.localhost` 34.
+/// `int(hashlib.sha1(site.encode()).hexdigest(), 16) % 60` (minutes): `oracle.localhost` 38, `karat.localhost` 34.
 pub fn maintenance_offset(site: &str) -> i64 {
     let digest = Sha1::digest(site.as_bytes());
     let rem = digest
@@ -84,9 +85,9 @@ pub fn maintenance_offset(site: &str) -> i64 {
     i64::from(rem)
 }
 
-/// `f"*/{(frappe.get_conf().scheduler_interval or 240) // 60} * * * *"` (`All`). `interval` = nilai config apa
-/// adanya (`None` bila tidak ada): falsy -> 240; int/bool -> pembagian bulat ke bawah; float -> `float // 60`
-/// (repr float Python); selain itu `TypeError` seperti Python.
+/// `f"*/{(frappe.get_conf().scheduler_interval or 240) // 60} * * * *"` (`All`). `interval` = the config value as it
+/// is (`None` when absent): falsy -> 240; int/bool -> floor division; float -> `float // 60`
+/// (Python float repr); anything else is a `TypeError` as in Python.
 pub fn all_cron_format(interval: Option<&Json>) -> Result<String, SjtError> {
     let truthy = interval.is_some_and(karat_core::pystr::truthy);
     let step = match interval {
@@ -126,12 +127,12 @@ fn py_type_name(v: &Json) -> &'static str {
     }
 }
 
-/// `CRON_MAP.get(frequency)` (dengan `All` dari [`all_cron_format`]).
+/// `CRON_MAP.get(frequency)` (with `All` from [`all_cron_format`]).
 pub fn cron_map(
     frequency: Option<&str>,
     interval: Option<&Json>,
 ) -> Result<Option<String>, SjtError> {
-    // Kamus dibangun utuh di setiap panggilan, jadi `scheduler_interval` yang salah tipe gagal untuk semua frekuensi.
+    // The dict is built whole on every call, so a `scheduler_interval` of the wrong type fails for every frequency.
     let all = all_cron_format(interval)?;
     Ok(match frequency {
         Some("All") => Some(all),
@@ -143,7 +144,7 @@ pub fn cron_map(
     })
 }
 
-/// `get_queue_name`: `long` bila frekuensi memuat `Long` atau `Maintenance`, selain itu `default`.
+/// `get_queue_name`: `long` when the frequency contains `Long` or `Maintenance`, otherwise `default`.
 pub fn get_queue_name(frequency: &str) -> &'static str {
     if frequency.contains("Long") || frequency.contains("Maintenance") {
         "long"
@@ -157,14 +158,14 @@ pub fn is_event_due(next_execution: PrimitiveDateTime, now: PrimitiveDateTime) -
     next_execution <= now
 }
 
-/// Ukuran `functools.lru_cache` bawaan (`maxsize=128`).
+/// Default size of `functools.lru_cache` (`maxsize=128`).
 const PARSE_CACHE_SIZE: usize = 128;
 
-/// Isi cache [`parse_cron`]: pasangan (teks, hasil) terurut dari yang paling lama dipakai.
+/// Contents of the [`parse_cron`] cache: (text, result) pairs ordered from the least recently used.
 type ParseCache = Mutex<Vec<(String, Arc<Cron>)>>;
 
-/// `parse_cron = lru_cache(croniter)`: satu objek croniter per teks per proses (ekspresi `R` acak sekali per proses
-/// selama masih di cache). Galat tidak di-cache, seperti `lru_cache`.
+/// `parse_cron = lru_cache(croniter)`: one croniter object per text per process (an `R` expression is randomised once
+/// per process while it stays in the cache). Errors are not cached, like `lru_cache`.
 pub fn parse_cron(expr: &str) -> Result<Arc<Cron>, CronError> {
     static CACHE: OnceLock<ParseCache> = OnceLock::new();
     let cache = CACHE.get_or_init(|| Mutex::new(Vec::new()));
@@ -186,17 +187,17 @@ pub fn parse_cron(expr: &str) -> Result<Arc<Cron>, CronError> {
     Ok(cron)
 }
 
-/// Hasil [`get_next_execution`].
+/// Result of [`get_next_execution`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NextExecution {
-    /// Nilai `self.cron_format` sesudah `if not self.cron_format: self.cron_format = CRON_MAP.get(...)`; `None`
-    /// bila tidak berubah (teks asli tidak kosong).
+    /// Value of `self.cron_format` after `if not self.cron_format: self.cron_format = CRON_MAP.get(...)`; `None`
+    /// when unchanged (the original text is not empty).
     pub mutated_cron_format: Option<String>,
     pub next: PrimitiveDateTime,
 }
 
-/// `ScheduledJobType.get_next_execution()`. `base` = `get_datetime(self.last_execution or self.creation)` (sudah
-/// diselesaikan pemanggil; `now_datetime()` bila keduanya kosong).
+/// `ScheduledJobType.get_next_execution()`. `base` = `get_datetime(self.last_execution or self.creation)` (already
+/// resolved by the caller; `now_datetime()` when both are empty).
 pub fn get_next_execution(
     site: &str,
     frequency: Option<&str>,
@@ -233,8 +234,8 @@ pub fn get_next_execution(
 
 #[cfg(test)]
 mod tests {
-    //! Port `core/doctype/scheduled_job_type/test_scheduled_job_type.py` (bagian yang tidak butuh `sync_jobs`/DB:
-    //! daily, weekly, monthly, cron, maintenance, per site, cold start) dan offset jobs.md 2.4.
+    //! Port of `core/doctype/scheduled_job_type/test_scheduled_job_type.py` (the parts that need no `sync_jobs`/DB:
+    //! daily, weekly, monthly, cron, maintenance, per site, cold start) and the offsets of jobs.md 2.4.
     #![allow(clippy::unwrap_used, clippy::expect_used)]
     use super::*;
     use time::macros::datetime;
@@ -354,7 +355,7 @@ mod tests {
 
     #[test]
     fn test_cold_start() {
-        // `creation` dari `set_user_and_timestamp()`; dasar = creation karena `last_execution` kosong.
+        // `creation` from `set_user_and_timestamp()`; base = creation because `last_execution` is empty.
         let creation = datetime!(2026-12-07 15:00:00);
         let n = get_next_execution(SITE, Some("Daily"), None, creation, None).unwrap();
         assert!(!is_event_due(n.next, datetime!(2026-12-07 11:59:30)));
@@ -362,8 +363,8 @@ mod tests {
     }
 
     #[test]
-    fn asimetri_hourly_dan_daily_maintenance() {
-        // jobs.md 2.5: `oracle.localhost` dari creation 2026-12-07 07:49:46.6 -> Hourly Maintenance 08:38,
+    fn hourly_and_daily_maintenance_asymmetry() {
+        // jobs.md 2.5: `oracle.localhost` from creation 2026-12-07 07:49:46.6 -> Hourly Maintenance 08:38,
         // Daily Maintenance 2026-12-08 00:38, Monthly 2027-01-01, Cron 0/5 07:50, All 07:52.
         let c = datetime!(2026-12-07 07:49:46.614779);
         let n = |f: &str, cron: Option<&str>| {
@@ -385,7 +386,7 @@ mod tests {
     }
 
     #[test]
-    fn cron_map_dan_scheduler_interval() {
+    fn cron_map_and_scheduler_interval() {
         assert_eq!(all_cron_format(None).unwrap(), "*/4 * * * *");
         assert_eq!(
             all_cron_format(Some(&Json::from(0))).unwrap(),
@@ -408,7 +409,7 @@ mod tests {
             cron_map(Some("Hourly Long"), None).unwrap().as_deref(),
             Some("0 * * * *")
         );
-        // `croniter(None)` dan `*/0` (scheduler_interval < 60).
+        // `croniter(None)` and `*/0` (scheduler_interval < 60).
         let base = datetime!(2026-12-07 07:49:46);
         assert_eq!(
             get_next_execution(SITE, Some("Cron"), Some(""), base, None),
@@ -423,7 +424,7 @@ mod tests {
     }
 
     #[test]
-    fn antrean_dan_id() {
+    fn queue_and_id() {
         assert_eq!(get_queue_name("Hourly Maintenance"), "long");
         assert_eq!(get_queue_name("Weekly Long"), "long");
         assert_eq!(get_queue_name("Cron"), "default");
@@ -432,7 +433,7 @@ mod tests {
     }
 
     #[test]
-    fn parse_cron_di_cache() {
+    fn parse_cron_is_cached() {
         let a = parse_cron("R * * * *").unwrap();
         let b = parse_cron("R * * * *").unwrap();
         assert!(Arc::ptr_eq(&a, &b));

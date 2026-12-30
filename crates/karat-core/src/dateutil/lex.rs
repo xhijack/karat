@@ -1,8 +1,8 @@
-//! `dateutil/parser/_parser.py:_timelex` (python-dateutil 2.9.0.post0): pemecah teks tanggal menjadi token.
+//! `dateutil/parser/_parser.py:_timelex` (python-dateutil 2.9.0.post0): splits date text into tokens.
 //!
-//! Token dibatasi pergantian jenis karakter: huruf (`str.isalpha`), angka (`str.isdigit`), spasi (`str.isspace`,
-//! dinormalkan menjadi `" "`), atau satu karakter lain. Titik dan koma di dalam angka/kata ditahan dulu lalu dipecah
-//! ulang (`_split_decimal`). Karakter NUL dilewati seperti `instream.read(1)` di upstream.
+//! A token ends where the kind of character changes: letters (`str.isalpha`), digits (`str.isdigit`), whitespace
+//! (`str.isspace`, normalised to `" "`), or one other character. Dots and commas inside a number/word are first kept
+//! and then split again (`_split_decimal`). NUL characters are skipped, as `instream.read(1)` does upstream.
 
 use crate::pystr::{is_py_space, py_isalpha, py_isdigit};
 
@@ -45,7 +45,7 @@ pub(crate) fn split(s: &str) -> Vec<String> {
                 },
             };
             let Some(st) = state else {
-                // Karakter pertama token.
+                // First character of the token.
                 if py_isalpha(nextchar) {
                     token = Some(nextchar.to_string());
                     state = Some(State::Word);
@@ -117,7 +117,7 @@ pub(crate) fn split(s: &str) -> Vec<String> {
         if matches!(state, Some(State::WordDot | State::NumDot))
             && (seenletters || tok.matches('.').count() > 1 || tok.ends_with(['.', ',']))
         {
-            // `_split_decimal.split(token)` dengan grup penangkap `([.,])`.
+            // `_split_decimal.split(token)` with the capture group `([.,])`.
             let mut parts: Vec<String> = Vec::new();
             let mut cur = String::new();
             for c in tok.chars() {
@@ -150,8 +150,8 @@ mod tests {
     use super::split;
 
     #[test]
-    fn token_seperti_upstream() {
-        // Contoh docstring `_timelex.get_token` dan kasus pecah ulang.
+    fn tokens_like_upstream() {
+        // Examples from the `_timelex.get_token` docstring and re-split cases.
         assert_eq!(split("Sep.20.2009"), ["Sep", ".", "20", ".", "2009"]);
         assert_eq!(split("4:30:21.447"), ["4", ":", "30", ":", "21.447"]);
         assert_eq!(split("12,5"), ["12.5"]);

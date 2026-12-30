@@ -1,0 +1,115 @@
+# Side effects of a DocType save on data (doctype.md 2.5, E11, J4, J5): `DocType.setup_fields_to_fetch` ->
+# `update_fields_to_fetch` (`UPDATE ... INNER JOIN` for a new `fetch_from`), `make_repeatable` (Custom Field
+# `auto_repeat` with `allow_auto_repeat`), and `sync_global_search` (`in_global_search` changed -> job
+# `rebuild_for_doctype` fills `__global_search`).
+name: write/doctype/fetch_repeat_search
+as: Administrator
+milestone: M6
+isolation: reset
+ddl: true
+db_diff: auto
+headers:
+  Accept: "application/json"
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+  Origin: "${origin}"
+steps:
+  - name: initial DocType
+    request:
+      method: POST
+      path: "/api/resource/DocType"
+      json:
+        doctype: DocType
+        name: KT6 Ambil
+        module: Karat Fixtures V4
+        custom: 1
+        naming_rule: Random
+        autoname: hash
+        fields:
+          - { fieldname: title, label: Title, fieldtype: Data }
+          - { fieldname: simple, label: Simple, fieldtype: Link, options: KT Simple }
+    expect_same: [status, body]
+    capture:
+      r0: "body.data.fields[0]"
+      r1: "body.data.fields[1]"
+
+  - name: source KT Simple
+    request: { method: POST, path: "/api/resource/KT Simple", json: { title: KT6 sumber } }
+    expect_same: [status, body]
+    capture:
+      s: body.data.name
+
+  - name: document with a link
+    request:
+      method: POST
+      path: "/api/resource/KT6 Ambil"
+      json: { title: a, simple: "${s}" }
+    expect_same: [status, body]
+
+  - name: document without a link
+    request: { method: POST, path: "/api/resource/KT6 Ambil", json: { title: b } }
+    expect_same: [status, body]
+
+  - name: new fetch_from
+    request:
+      method: PUT
+      path: "/api/resource/DocType/KT6 Ambil"
+      json:
+        fields:
+          - "${r0}"
+          - "${r1}"
+          - { fieldname: judul, label: Judul, fieldtype: Data, fetch_from: simple.title, read_only: 1 }
+    expect_same: [status, body]
+    capture:
+      r2: "body.data.fields[2]"
+    db_check:
+      - { table: tabKT6 Ambil, where: "1 = 1" }
+
+  - name: fetch_from to an unknown field
+    request:
+      method: PUT
+      path: "/api/resource/DocType/KT6 Ambil"
+      json:
+        fields:
+          - "${r0}"
+          - "${r1}"
+          - "${r2}"
+          - { fieldname: kosong, label: Kosong, fieldtype: Data, fetch_from: simple.tidak_ada }
+    expect_same: [status, body]
+
+  - name: allow_auto_repeat
+    request:
+      method: PUT
+      path: "/api/resource/DocType/KT6 Ambil"
+      json: { allow_auto_repeat: 1 }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabCustom Field, where: "dt = 'KT6 Ambil'" }
+
+  - name: in_global_search turned on
+    request:
+      method: PUT
+      path: "/api/resource/DocType/KT6 Ambil"
+      json:
+        show_name_in_global_search: 1
+        fields: [{ fieldname: title, label: Title, fieldtype: Data, in_global_search: 1 }, "${r1}", "${r2}"]
+    expect_same: [status, body]
+    db_check:
+      - { table: "__global_search", where: "doctype = 'KT6 Ambil'", settle: 5000 }
+
+  - name: later documents are indexed
+    request: { method: POST, path: "/api/resource/KT6 Ambil", json: { title: c } }
+    expect_same: [status, body]
+    db_check:
+      - { table: "__global_search", where: "doctype = 'KT6 Ambil'", settle: 5000 }
+
+  - name: in_global_search turned off
+    request:
+      method: PUT
+      path: "/api/resource/DocType/KT6 Ambil"
+      json:
+        show_name_in_global_search: 0
+        fields: [{ fieldname: title, label: Title, fieldtype: Data }, "${r1}", "${r2}"]
+    expect_same: [status, body]
+    db_check:
+      - { table: "__global_search", where: "doctype = 'KT6 Ambil'", settle: 5000 }

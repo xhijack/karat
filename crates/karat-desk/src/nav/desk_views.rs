@@ -1,9 +1,9 @@
-//! `desk/desk_views.py:DeskViews` (FR-DESK-2): halaman, report, workspace, dan dashboard yang boleh dilihat user
-//! untuk payload boot (`page_info`, `allowed_reports`, `workspaces`, `dashboards`), ditambah pembantu yang dibaca
-//! `is_item_allowed` ([`super::NavCtx`]).
+//! `desk/desk_views.py:DeskViews` (FR-DESK-2): the pages, reports, workspaces, and dashboards that the user may
+//! see, for the boot payload (`page_info`, `allowed_reports`, `workspaces`, `dashboards`), plus the helpers that
+//! `is_item_allowed` reads ([`super::NavCtx`]).
 //!
-//! `_build_user_pages_or_reports` dan `get_cached_allowed_report_names` dipakai juga oleh hook Number Card/Dashboard
-//! Chart, jadi tinggal di `karat_perm::hooks::desk` ([`karat_perm::hooks::desk::user_pages_or_reports`]).
+//! `_build_user_pages_or_reports` and `get_cached_allowed_report_names` are also used by the Number Card/Dashboard
+//! Chart hooks, so they live in `karat_perm::hooks::desk` ([`karat_perm::hooks::desk::user_pages_or_reports`]).
 
 use super::{NavCtx, PageInfo};
 use karat_core::{Ctx, ExcType, FrappeResult, Value};
@@ -13,7 +13,7 @@ use karat_perm::HasPerm;
 use serde_json::{Map, Value as Json, json};
 use std::sync::Arc;
 
-/// Satu baris `get_allowed_dashboards`: `{"name": d.name, "module": d.module}`.
+/// One row of `get_allowed_dashboards`: `{"name": d.name, "module": d.module}`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AllowedDashboard {
     pub name: String,
@@ -26,7 +26,7 @@ impl AllowedDashboard {
     }
 }
 
-/// Hasil `DeskViews().build_entities()` untuk `add_to_boot`.
+/// The result of `DeskViews().build_entities()` for `add_to_boot`.
 #[derive(Debug, Clone)]
 pub struct DeskViews {
     pub pages: Arc<PageInfo>,
@@ -36,7 +36,7 @@ pub struct DeskViews {
 }
 
 impl DeskViews {
-    /// `DeskViews.build_entities()`: urutan upstream (pages, reports, workspaces, dashboards).
+    /// `DeskViews.build_entities()`: upstream order (pages, reports, workspaces, dashboards).
     pub async fn build_entities(ctx: &mut Ctx, nav: &mut NavCtx) -> FrappeResult<Self> {
         let pages = nav.allowed_pages(ctx).await?;
         let reports = nav.allowed_reports(ctx).await?;
@@ -50,7 +50,7 @@ impl DeskViews {
         })
     }
 
-    /// `DeskViews.add_to_boot(bootinfo)`: kunci `page_info`, `allowed_reports`, `workspaces`, `dashboards`.
+    /// `DeskViews.add_to_boot(bootinfo)`: keys `page_info`, `allowed_reports`, `workspaces`, `dashboards`.
     pub fn add_to_boot(&self, boot: &mut Map<String, Json>) {
         boot.insert("page_info".into(), page_info_json(&self.pages));
         boot.insert("allowed_reports".into(), page_info_json(&self.reports));
@@ -67,7 +67,7 @@ impl DeskViews {
     }
 }
 
-/// `page_info`/`allowed_reports` sebagai dict JSON.
+/// `page_info`/`allowed_reports` as a JSON dict.
 pub fn page_info_json(info: &PageInfo) -> Json {
     Json::Object(
         info.iter()
@@ -91,7 +91,7 @@ pub async fn domain_restricted(ctx: &mut Ctx, doctype: &str) -> FrappeResult<Vec
         .collect())
 }
 
-/// `frappe.db.get_value("Report", name, "disabled", cache=True)` dibaca truthy (report tidak ada = None = falsy).
+/// `frappe.db.get_value("Report", name, "disabled", cache=True)` read as truthy (missing report = None = falsy).
 pub async fn report_disabled(ctx: &mut Ctx, name: &str) -> FrappeResult<bool> {
     let rows = karat_db::sql(
         &mut ctx.db,
@@ -104,7 +104,7 @@ pub async fn report_disabled(ctx: &mut Ctx, name: &str) -> FrappeResult<bool> {
         .is_some_and(|r| karat_core::meta::value_truthy(r.get("disabled"))))
 }
 
-/// Tautan dashboard yang diperiksa `get_permitted_charts`/`get_permitted_cards`.
+/// The dashboard links that `get_permitted_charts`/`get_permitted_cards` check.
 #[derive(Debug, Clone, Copy)]
 enum DashboardLink {
     /// `dashboard.charts` (`Dashboard Chart Link.chart`).
@@ -113,7 +113,7 @@ enum DashboardLink {
     Card,
 }
 
-/// Nama tautan child milik dashboard, urut `idx` (`dashboard.charts`/`dashboard.cards` dari
+/// Names of the child links of a dashboard, in `idx` order (`dashboard.charts`/`dashboard.cards` from
 /// `frappe.get_doc("Dashboard", name)`).
 async fn dashboard_links(
     ctx: &mut Ctx,
@@ -148,11 +148,16 @@ fn py_str(v: &Value) -> String {
     }
 }
 
-/// `frappe.has_permission(doctype, doc=name)` untuk tautan chart/card dashboard. DoesNotExistError (chart/card
-/// hilang atau DocType sumbernya hilang) ditangkap `dashboard.py:get_permitted_charts`/`get_permitted_cards`
-/// (M5 S9): chart memanggil `frappe.clear_last_message()` dulu, card tidak; keduanya lalu `frappe.log_error(f"{dt}
-/// '{name}' not found or its source DocType is missing")` dan tautan itu tidak diizinkan.
-async fn linked_permitted(ctx: &mut Ctx, doctype: &str, name: &str) -> FrappeResult<bool> {
+/// `frappe.has_permission(doctype, doc=name)` for a chart/card link of a dashboard. DoesNotExistError (the
+/// chart/card or its source DocType is missing) is caught by
+/// `dashboard.py:get_permitted_charts`/`get_permitted_cards` (M5 S9): charts call `frappe.clear_last_message()`
+/// first, cards do not; both then call `frappe.log_error(f"{dt} '{name}' not found or its source DocType is
+/// missing")` and that link is not permitted.
+pub(super) async fn linked_permitted(
+    ctx: &mut Ctx,
+    doctype: &str,
+    name: &str,
+) -> FrappeResult<bool> {
     match karat_perm::has_permission(ctx, HasPerm::new(doctype, "read").name(name).quiet()).await {
         Ok(v) => Ok(v),
         Err(mut e) if e.exc.is_a(ExcType::DoesNotExistError) => {
@@ -176,8 +181,9 @@ async fn linked_permitted(ctx: &mut Ctx, doctype: &str, name: &str) -> FrappeRes
     }
 }
 
-/// `get_permitted_charts(name) or get_permitted_cards(name)`: setiap fungsi memeriksa semua tautannya (tanpa
-/// berhenti di yang pertama, efek samping `has_permission` ikut), card hanya bila tidak ada chart yang diizinkan.
+/// `get_permitted_charts(name) or get_permitted_cards(name)`: each function checks all of its links (it does not
+/// stop at the first one, and the side effects of `has_permission` happen too); cards only if no chart is
+/// permitted.
 async fn dashboard_has_permitted_links(ctx: &mut Ctx, dashboard: &str) -> FrappeResult<bool> {
     let mut any = false;
     for chart in dashboard_links(ctx, DashboardLink::Chart, dashboard).await? {

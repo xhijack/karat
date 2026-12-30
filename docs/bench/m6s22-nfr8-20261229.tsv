@@ -1,0 +1,41 @@
+# NFR-8, 100 sites in one `karat serve` (scripts/nfr8.sh, release binary 8b707763, sha256 f0c4b419..., 29 Dec 2026 13.36-15.10 WIB).
+# Run A: MariaDB max_connections 400 (script default), INVALID: one site was refused new connections. Run B: NFR8_DB_ARGS=--max-connections=1000, VALID.
+metric	run_a_400	run_b_1000	unit
+site	100	100	count
+binary	f0c4b4195b68	f0c4b4195b68	
+rev	aacd73c0	aacd73c0	git
+mariadbd	-	--max-connections=1000	
+mariadb.table_definition_cache	400	400	variable
+mariadb.table_open_cache	2000	2000	variable
+mariadb.innodb_buffer_pool_size	536870912	536870912	variable
+mariadb.max_connections	400	1000	variable
+new_site	31	47	seconds
+copy	2541	2649	seconds for 99 sites
+datadir	4216	4212	MB (295 tables and sequences per site)
+vmrss_start	27032	27968	kB before the first request
+vmrss_1_site	45668	46044	kB
+vmrss_10_site	62068	62236	kB
+vmrss_25_site	87724	87944	kB
+vmrss_50_site	130484	130724	kB
+vmrss_100_site	215960	216212	kB
+first_login_p50	85.3	85.3	ms per site
+first_login_max	146.3	276.8	ms per site
+first_list_p50	11.9	12.0	ms per site
+first_list_max	26.2	29.8	ms per site
+cross_sessions_rejected	100	100	of 100 sites
+round_robin_rps	3387.5	3095.9	requests per second, 8 clients
+round_robin_p50	2.23	2.41	ms
+round_robin_p99	3.93	4.74	ms
+one_site_rps	3434.6	3064.3	requests per second, 8 clients
+one_site_p50	2.2	2.36	ms
+one_site_p99	3.96	7.05	ms
+vmrss_load	226804	226660	kB after the load
+wrong_answers	43052	0	requests
+db_connections_peak	401	410	connections
+vmhwm	226972	226828	kB
+vmrss_idle	226972	226828	kB after the idle time
+thread	10	10	count
+open_files	413	422	count
+db_connections_idle	401	410	connections
+tables_opened	33337	33320	times since MariaDB started
+log_error	129168	0	ERROR lines in the serve log

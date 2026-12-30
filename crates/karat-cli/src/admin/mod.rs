@@ -1,7 +1,7 @@
-//! Perintah admin CLI II (FR-CLI-10, M5 S22; docs/m5/cli.md 2.3, C5) dan method page backups yang butuh komponen
-//! karat-cli (FR-CLI-9, S-HTTP-06 bagian M5):
+//! Admin commands of CLI II (FR-CLI-10, M5 S22; docs/m5/cli.md 2.3, C5) and the backups page methods that need
+//! components of karat-cli (FR-CLI-9, S-HTTP-06, M5 part):
 //!
-//! | Perintah | Upstream |
+//! | Command | Upstream |
 //! | --- | --- |
 //! | `set-admin-password` | `frappe/commands/site.py:set_admin_password`, `set_user_password` |
 //! | `add-system-manager` | `site.py:add_system_manager`, `frappe/utils/user.py:add_system_manager` |
@@ -11,8 +11,9 @@
 //! | `drop-site` | `site.py:drop_site`, `_drop_site`, `move` |
 //! | `version` | `utils.py:get_version` |
 //!
-//! Method `frappe.utils.backups.get_backup_encryption_key`, `frappe.desk.page.backups.backups.schedule_files_backup`
-//! dan job `backup_files_and_notify_user`: [`backups_page`] (pasangan `karat_desk::backups`).
+//! The methods `frappe.utils.backups.get_backup_encryption_key`,
+//! `frappe.desk.page.backups.backups.schedule_files_backup` and the job `backup_files_and_notify_user`:
+//! [`backups_page`] (counterpart of `karat_desk::backups`).
 
 pub mod backups_page;
 pub mod config_cmd;
@@ -26,19 +27,20 @@ pub mod version;
 use crate::sites::{SiteRunner, get_sites};
 use crate::{CliError, GlobalOpts};
 
-/// Daftarkan method dan job admin ke registri komposisi ([`crate::registry`]).
+/// Registers the admin methods and job in the composition registry ([`crate::registry`]).
 pub fn register(reg: &mut karat_http::Registry) {
     backups_page::register(reg);
 }
 
-/// `karat clear-cache`: untuk setiap site `frappe.clear_cache()` lalu `clear_website_cache()`.
+/// `karat clear-cache`: for every site `frappe.clear_cache()` and then `clear_website_cache()`.
 ///
-/// `clear_cache()` tanpa argumen = [`karat_meta::cache::clear_site_cache`]: semua kunci `<db>|*` kecuali
-/// `persistent_cache_keys` (dan kunci cadangan Karat `karat:jobs:*`/`karat:sched:*`), `reset_metadata_version`, cache
-/// lokal, `_SITE_CACHE`, `client_cache`; kunci bersama `assets_json` (`bench_cache_keys`) di Karat adalah L1 `Www`
-/// per proses yang ikut dibuang lewat epoch `All` dan pesan invalidasi ke proses lain. `clear_website_cache()`
-/// sesudahnya hanya menghapus kunci website dan cache user Guest yang sudah terhapus (hook `website_clear_cache` dan
-/// `clear_cache` tidak ada di frappe maupun `karat_fixtures`), jadi tidak ada langkah tambahan.
+/// `clear_cache()` without arguments = [`karat_meta::cache::clear_site_cache`]: all `<db>|*` keys except the
+/// `persistent_cache_keys` (and Karat's reserved keys `karat:jobs:*`/`karat:sched:*`), `reset_metadata_version`, the
+/// local cache, `_SITE_CACHE`, `client_cache`; the shared key `assets_json` (`bench_cache_keys`) is in Karat the
+/// per-process `Www` L1, which is dropped too through the `All` epoch and the invalidation message to other processes.
+/// The `clear_website_cache()` after it only deletes website keys and the Guest user cache, which are already gone (the
+/// hooks `website_clear_cache` and `clear_cache` exist neither in frappe nor in `karat_fixtures`), so there is no extra
+/// step.
 pub async fn clear_cache(opts: &GlobalOpts) -> anyhow::Result<()> {
     let sites = get_sites(opts)?;
     if !sites.is_empty() {

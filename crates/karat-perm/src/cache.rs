@@ -1,19 +1,21 @@
-//! Cache permission per request di `ctx.ext` (M2-D4, docs/m2/perm.md 7.6).
+//! Permission cache per request in `ctx.ext` (M2-D4, docs/m2/perm.md 7.6).
 //!
-//! Padanan `frappe.local.role_permissions` (per request) dan cache Redis upstream `roles`, `user_permissions`,
-//! `masked_fields::`, `get_doctype_ptype_map` (`site_cache`), `server_script_map` (`client_cache`). [`clear`] dipakai
-//! pemanggil yang mengubah data permission di tengah request.
+//! Counterpart of `frappe.local.role_permissions` (per request) and of the upstream Redis caches `roles`,
+//! `user_permissions`, `masked_fields::`, `get_doctype_ptype_map` (`site_cache`), `server_script_map` (`client_cache`).
+//! [`clear`] is for callers that change permission data in the middle of a request.
 //!
-//! Sejak M3 (M3-D5, M3-D14) role, User Permission, dan `masked_fields` juga disimpan lintas request di Redis Karat
-//! dengan kunci upstream (hash `roles` dan `user_permissions` per user, kunci `masked_fields::{dt}::{parenttype}::
-//! {user}`), jadi invalidasi yang sudah ada (`karat_auth::session::clear_user_cache`, `flush_karat_redis` saat
-//! restore) ikut berlaku. Miss dibaca lewat koneksi lepas (`karat_db::detached`) supaya transaksi request tidak
-//! melakukan consistent read sebelum `getseries`. Tanpa L1 in-process: setiap request membaca Redis sekali per kunci
-//! lalu menyimpannya di cache request ini. Request yang mengubah data sumbernya memanggil [`bypass`]: sisa request
-//! membaca di transaksinya sendiri (melihat tulisannya) dan tidak mengisi Redis dengan nilai yang belum di-commit.
+//! Since M3 (M3-D5, M3-D14) roles, User Permissions, and `masked_fields` are also stored across requests in the Karat
+//! Redis under the upstream keys (hashes `roles` and `user_permissions` per user, keys
+//! `masked_fields::{dt}::{parenttype}:: {user}`), so the existing invalidations
+//! (`karat_auth::session::clear_user_cache`, `flush_karat_redis` on restore) apply to them too. A miss is read through
+//! a detached connection (`karat_db::detached`) so that the request transaction does no consistent read before
+//! `getseries`. No in-process L1: every request reads Redis once per key and then keeps the value in this request
+//! cache. A request that changes the source data calls [`bypass`]: the rest of the request reads in its own transaction
+//! (it sees its writes) and does not fill Redis with uncommitted values.
 //!
-//! Log `has_permission` (`frappe.flags.has_permission_check_logs`) juga per request ([`PermLogs`]).
+//! The `has_permission` log (`frappe.flags.has_permission_check_logs`) is also per request ([`PermLogs`]).
 
+use crate::hooks::ServerScriptMap;
 use crate::role::RolePerms;
 use crate::user_perm::UserPerms;
 use indexmap::IndexMap;
@@ -22,7 +24,7 @@ use serde_json::Value as Json;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-/// Isi cache satu request.
+/// Cache contents of one request.
 #[derive(Debug, Default)]
 pub struct PermCache {
     pub(crate) roles: HashMap<String, Arc<Vec<String>>>,
@@ -30,18 +32,18 @@ pub struct PermCache {
     pub(crate) role_perms: HashMap<(String, String, bool), Arc<RolePerms>>,
     pub(crate) user_perms: HashMap<String, Arc<UserPerms>>,
     pub(crate) ptype_map: Option<Arc<IndexMap<String, Vec<String>>>>,
-    /// Kunci `(doctype, parenttype, session user)`.
+    /// Key `(doctype, parenttype, session user)`.
     pub(crate) masked: HashMap<(String, Option<String>, String), Arc<Vec<MetaRow>>>,
-    /// `get_server_script_map()["permission_query"]`: `reference_doctype -> nama Server Script`.
-    pub(crate) pq_scripts: Option<Arc<HashMap<String, String>>>,
+    /// `get_server_script_map()`: the three-part map of enabled Server Scripts ([`crate::hooks::server_script_map`]).
+    pub(crate) server_scripts: Option<Arc<ServerScriptMap>>,
 }
 
-/// Baca cache (None bila belum ada atau kunci belum terisi).
+/// Read the cache (None when it does not exist yet or the key is not filled).
 pub(crate) fn read<T>(ctx: &Ctx, f: impl FnOnce(&PermCache) -> Option<T>) -> Option<T> {
     ctx.ext.get::<PermCache>().and_then(f)
 }
 
-/// Tulis cache (dibuat bila belum ada).
+/// Write the cache (created when it does not exist yet).
 pub(crate) fn write(ctx: &mut Ctx, f: impl FnOnce(&mut PermCache)) {
     match ctx.ext.get_mut::<PermCache>() {
         Some(c) => f(c),
@@ -53,30 +55,30 @@ pub(crate) fn write(ctx: &mut Ctx, f: impl FnOnce(&mut PermCache)) {
     }
 }
 
-/// Buang seluruh cache permission request ini (`frappe.clear_cache(user=...)`, `frappe.local.role_permissions =
+/// Drop the whole permission cache of this request (`frappe.clear_cache(user=...)`, `frappe.local.role_permissions =
 /// {}`).
 pub fn clear(ctx: &mut Ctx) {
     ctx.ext.remove::<PermCache>();
 }
 
-/// Penanda [`bypass`]: request ini mengubah data sumber cache permission di transaksinya.
+/// Marker of [`bypass`]: this request changes the source data of the permission cache in its transaction.
 #[derive(Debug, Clone, Copy, Default)]
 struct Bypass;
 
-/// Request ini menulis data sumber cache (Has Role, User Permission, DefaultValue) di transaksinya: buang cache request
-/// dan, sampai request selesai, baca di transaksi request tanpa membaca atau mengisi Redis.
+/// This request writes source data of the cache (Has Role, User Permission, DefaultValue) in its transaction: drop the
+/// request cache and, until the request ends, read in the request transaction without reading or filling Redis.
 pub fn bypass(ctx: &mut Ctx) {
     clear(ctx);
     ctx.ext.insert(Bypass);
 }
 
-/// True bila [`bypass`] sudah dipanggil di request ini.
+/// True when [`bypass`] has been called in this request.
 pub fn bypassed(ctx: &Ctx) -> bool {
     ctx.ext.get::<Bypass>().is_some()
 }
 
-/// `frappe.cache.hget(name, field)` lintas request (None bila [`bypassed`], miss, Redis tak terjangkau, atau isi
-/// rusak; isi rusak diperlakukan sebagai miss dan ditimpa).
+/// `frappe.cache.hget(name, field)` across requests (None when [`bypassed`], on a miss, when Redis is unreachable, or
+/// when the contents are broken; broken contents count as a miss and are overwritten).
 pub(crate) async fn shared_hget(ctx: &Ctx, name: &str, field: &str) -> Option<Json> {
     if bypassed(ctx) {
         return None;
@@ -89,8 +91,8 @@ pub(crate) async fn shared_hget(ctx: &Ctx, name: &str, field: &str) -> Option<Js
         .flatten()
 }
 
-/// `frappe.cache.hset(name, field, value)` (dilewati bila [`bypassed`]; gagal tulis diabaikan seperti cache
-/// fail-open).
+/// `frappe.cache.hset(name, field, value)` (skipped when [`bypassed`]; a failed write is ignored, as in a fail-open
+/// cache).
 pub(crate) async fn shared_hset(ctx: &Ctx, name: &str, field: &str, value: &Json) {
     if bypassed(ctx) {
         return;
@@ -98,29 +100,30 @@ pub(crate) async fn shared_hset(ctx: &Ctx, name: &str, field: &str, value: &Json
     let _ = ctx.site.cache.hset(name, field, value).await;
 }
 
-/// Buang field hash Redis yang baru diisi request ini karena pemeriksaan ulang menemukan data sumber berubah
-/// ([`refill_checked`]; gagal diabaikan seperti [`shared_hset`]).
+/// Drop the Redis hash field that this request just filled, because the recheck found that the source data changed
+/// ([`refill_checked`]; failures are ignored as in [`shared_hset`]).
 pub(crate) async fn shared_hdel(ctx: &Ctx, name: &str, field: &str) {
     let _ = ctx.site.cache.hdel(name, &[field]).await;
 }
 
-/// Pemeriksaan ulang isi hash Redis bersama (K-M5-31, K-M5-35; pola G2D-1 `crates/karat-meta/src/cache.rs` "Pemuatan
-/// segar untuk L1" untuk cache tanpa L1 per proses). Hash `roles` dan `user_permissions` dibagi semua proses dan
-/// dibuang penulis sebelum commit lalu diulang sesudah commit (`karat_auth::session::clear_user_cache`, M5-D11 a).
-/// Miss dibaca lewat koneksi lepas autocommit ([`crate::sql::config_rows`]), jadi read view transaksi request yang
-/// lama (mekanisme G2D-1) tidak berlaku. Sisa jendelanya klasik: pengisi yang membaca sebelum commit proses lain lalu
-/// tertahan (CPU, swap, Redis lambat) sampai sesudah pembuangan sesudah-commit itu menulis nilai lama tanpa TTL, dan
-/// izin yang dicabut bertahan sampai invalidasi berikutnya (upstream punya race yang sama dengan jendela lebih lebar:
-/// generator `frappe.cache.hget` membaca lewat transaksi request). Penanda di sini adalah data sumbernya sendiri:
-/// sesudah HSET data dibaca ulang (statement baru, read view sesudah HSET); bila berbeda, field dibuang dan hasil baca
-/// ulang dipakai request ini. Bila commit proses lain jatuh sesudah baca ulang, pembuangan sesudah-commit-nya pasti
-/// sesudah HSET ini, jadi nilai lama ikut terbuang. Tanpa efek bila [`bypassed`] (tidak ada HSET).
+/// Recheck of the contents of a shared Redis hash (K-M5-31, K-M5-35; the G2D-1 pattern of
+/// `crates/karat-meta/src/cache.rs` "Fresh loading for the L1", for a cache without an L1 per process). The hashes
+/// `roles` and `user_permissions` are shared by all processes; the writer drops them before commit and again after
+/// commit (`karat_auth::session::clear_user_cache`, M5-D11 a). A miss is read through a detached autocommit connection
+/// ([`crate::sql::config_rows`]), so an old read view of the request transaction (the G2D-1 mechanism) does not apply.
+/// The remaining window is the classic one: a filler that reads before another process commits and is then held up
+/// (CPU, swap, slow Redis) until after that after-commit clearing writes the old value without a TTL, and the revoked
+/// permission survives until the next invalidation (upstream has the same race with a wider window: the generator of
+/// `frappe.cache.hget` reads through the request transaction). The marker here is the source data itself: after the
+/// HSET the data is read again (a new statement, a read view after the HSET); when it differs, the field is dropped and
+/// this request uses the second read. When another process commits after the second read, its after-commit clearing
+/// certainly comes after this HSET, so the old value is dropped too. No effect when [`bypassed`] (there is no HSET).
 pub(crate) fn needs_recheck(ctx: &Ctx) -> bool {
     !bypassed(ctx)
 }
 
-/// Hasil pemeriksaan ulang: `first` dipakai bila sama dengan `again`, selain itu field `name`/`field` dibuang dan
-/// `again` dipakai (lihat [`needs_recheck`]).
+/// Result of the recheck: `first` is used when it equals `again`, otherwise the field `name`/`field` is dropped and
+/// `again` is used (see [`needs_recheck`]).
 pub(crate) async fn refill_checked<T: PartialEq>(
     ctx: &Ctx,
     name: &str,
@@ -136,7 +139,7 @@ pub(crate) async fn refill_checked<T: PartialEq>(
     }
 }
 
-/// `frappe.cache.get_value(key)` lintas request (aturan sama dengan [`shared_hget`]).
+/// `frappe.cache.get_value(key)` across requests (same rules as [`shared_hget`]).
 pub(crate) async fn shared_get(ctx: &Ctx, key: &str) -> Option<Json> {
     if bypassed(ctx) {
         return None;
@@ -144,7 +147,7 @@ pub(crate) async fn shared_get(ctx: &Ctx, key: &str) -> Option<Json> {
     ctx.site.cache.get::<Json>(key).await.ok().flatten()
 }
 
-/// `frappe.cache.set_value(key, value)` tanpa kedaluwarsa (aturan sama dengan [`shared_hset`]).
+/// `frappe.cache.set_value(key, value)` without expiry (same rules as [`shared_hset`]).
 pub(crate) async fn shared_set(ctx: &Ctx, key: &str, value: &Json) {
     if bypassed(ctx) {
         return;
@@ -152,7 +155,7 @@ pub(crate) async fn shared_set(ctx: &Ctx, key: &str, value: &Json) {
     let _ = ctx.site.cache.set(key, value, None).await;
 }
 
-/// `frappe.flags.has_permission_check_logs`: `None` di luar `has_permission(print_logs=True)`.
+/// `frappe.flags.has_permission_check_logs`: `None` outside `has_permission(print_logs=True)`.
 #[derive(Debug, Default)]
 pub(crate) struct PermLogs(pub(crate) Option<Vec<String>>);
 
@@ -166,12 +169,12 @@ pub(crate) fn set_logs(ctx: &mut Ctx, value: Option<Vec<String>>) {
     }
 }
 
-/// `frappe.flags.get("has_permission_check_logs")` lalu `pop`.
+/// `frappe.flags.get("has_permission_check_logs")` and then `pop`.
 pub(crate) fn take_logs(ctx: &mut Ctx) -> Option<Vec<String>> {
     ctx.ext.get_mut::<PermLogs>().and_then(|l| l.0.take())
 }
 
-/// `not frappe.flags.get("has_permission_check_logs")`: None atau kosong.
+/// `not frappe.flags.get("has_permission_check_logs")`: None or empty.
 pub(crate) fn logs_empty(ctx: &Ctx) -> bool {
     ctx.ext
         .get::<PermLogs>()
@@ -179,7 +182,7 @@ pub(crate) fn logs_empty(ctx: &Ctx) -> bool {
         .is_none_or(Vec::is_empty)
 }
 
-/// `permissions.py:push_perm_check_log`: hanya bila log aktif.
+/// `permissions.py:push_perm_check_log`: only when the log is active.
 pub(crate) fn push_log(ctx: &mut Ctx, log: impl Into<String>) {
     if let Some(list) = ctx.ext.get_mut::<PermLogs>().and_then(|l| l.0.as_mut()) {
         list.push(log.into());

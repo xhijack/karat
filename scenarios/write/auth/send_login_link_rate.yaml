@@ -1,73 +1,73 @@
-# FR-AUTH-7 (M5 S8, docs/m5/auth.md 2.7, 3.4; memecah S-AUTH-15): `frappe/www/login.py:send_login_link`
-# (`@whitelist(allow_guest=True, methods=["POST"])`, `@rate_limit(limit=get_login_with_email_link_ratelimit,
-# seconds=60 * 60)`; System Settings fixture `rate_limit_email_link_login` 0 -> limit 5) dan
-# `frappe/rate_limiter.py:rate_limit` (104-191). `whitelist` memasang `validate_argument_types` di luar
-# `rate_limit.wrapper` (`frappe/__init__.py:whitelist.innerfn`): tipe `email` yang salah ditolak `FrappeTypeError`
-# 417 sebelum counter (tidak menaikkan), sedangkan `email` yang hilang naik counter dulu lalu `TypeError` 500 dari
-# binding CPython `fn(*args, **kwargs)` (dikonfirmasi oracle M4 G2, review G1 C-4). Request ke-6 dalam jam yang sama
-# dari IP yang sama: `RateLimitExceededError` 429 dengan header `Retry-After` (TTL kunci
-# `<db>|rl:frappe.www.login.send_login_link:<ip>:3600`, `max(ttl, 1)`), counter tetap naik; tipe salah tetap 417
-# walau kuota habis. Header `Retry-After` (`str(max(frappe.cache.ttl(cache_key), 1))`, `rate_limiter.py:rate_limit`
-# baris 177) dibandingkan di kedua langkah 429 dengan `tolerance: { headers.retry-after: 5 }` (M5-D18 h, field
-# langkah S3 `85a25e3`, docs/difftest.md "Toleransi angka"): 3600 vs 3599 bergantung jeda antar-request dan
-# pembulatan TTL Redis, sedangkan nilai yang salah (mis. 60, atau header hilang di satu sisi) tetap beda.
+# FR-AUTH-7 (M5 S8, docs/m5/auth.md 2.7, 3.4; continued in M6 S12): `frappe/www/login.py:send_login_link`
+# (`@whitelist(allow_guest=True, methods=["POST"])`,
+# `@rate_limit(limit=get_login_with_email_link_ratelimit, seconds=60 * 60)`; System Settings fixture
+# `rate_limit_email_link_login` 0 -> limit 5) and `frappe/rate_limiter.py:rate_limit` (104-191). `whitelist` puts
+# `validate_argument_types` outside `rate_limit.wrapper` (`frappe/__init__.py:whitelist.innerfn`): a wrong `email` type
+# is rejected with `FrappeTypeError` 417 before the counter (it does not go up), while a missing `email` raises the
+# counter first and then gives `TypeError` 500 from the CPython binding of `fn(*args, **kwargs)` (confirmed on the
+# oracle in M4 G2, review G1 C-4). Request 6 within the same hour from the same IP: `RateLimitExceededError` 429 with
+# the header `Retry-After` (TTL of the key `<db>|rl:frappe.www.login.send_login_link:<ip>:3600`, `max(ttl, 1)`), the
+# counter still goes up; a wrong type is still 417 even when the quota is used up. The header `Retry-After`
+# (`str(max(frappe.cache.ttl(cache_key), 1))`, `rate_limiter.py:rate_limit` line 177) is compared in both 429 steps with
+# `tolerance: { headers.retry-after: 5 }` (M5-D18 h, step field S3 `85a25e3`, docs/difftest.md "Toleransi angka"): 3600
+# vs 3599 depends on the pause between requests and the rounding of the Redis TTL, while a wrong value (e.g. 60, or the
+# header missing on one side) is still a difference.
 #
-# `email` tidak pernah dikirim sebagai str: fixture `login_with_email_link` = 1, jadi upstream mengantre
-# `_send_login_link` (Email Queue, M6) dan Karat menjawab D-4 (sisa S-AUTH-15). Error Log 500 upstream ditunda ke
-# `insert_queue_for_Error Log` (Redis, `log_error_snapshot`), tidak ke DB selama scheduler mati.
+# A valid `email` is tested in `write/email/guest_mails`. Upstream defers the Error Log of the 500 to
+# `insert_queue_for_Error Log` (Redis, `log_error_snapshot`), not to the DB while the scheduler is off.
 #
-# `isolation: reset` (M5-D5 c): counter `rl:*` dipakai bersama semua klien host (IP oracle 10.0.2.1); reset
-# mem-FLUSHALL Redis cache oracle dan menghapus `<db>|*` Karat sebelum skenario. Sesudah skenario kuota IP itu habis
-# selama satu jam; skenario lain hanya memakai GET (403 sebelum `frappe.call`, M4-D4 f).
+# `isolation: reset` (M5-D5 c): the `rl:*` counters are shared by all host clients (oracle IP 10.0.2.1); the reset runs
+# FLUSHALL on the oracle's Redis cache and deletes Karat's `<db>|*` before the scenario. After the scenario the quota of
+# that IP is used up for one hour; other scenarios only use GET (403 before `frappe.call`, M4-D4 f).
 name: write/auth/send_login_link_rate
 milestone: M5
 isolation: reset
 headers:
   Accept: application/json
 steps:
-  - name: email bertipe int ditolak FrappeTypeError sebelum counter
+  - name: int email rejected with FrappeTypeError before the counter
     request:
       method: POST
       path: /api/method/frappe.www.login.send_login_link
       json: { email: 5 }
     expect_same: [status, raw]
 
-  - name: tanpa email 1 (counter 1, TypeError 500)
+  - name: without email 1 (counter 1, TypeError 500)
     request:
       method: POST
       path: /api/method/frappe.www.login.send_login_link
       json: {}
     expect_same: [status, raw]
 
-  - name: tanpa email 2
+  - name: without email 2
     request:
       method: POST
       path: /api/method/frappe.www.login.send_login_link
       json: {}
     expect_same: [status, raw]
 
-  - name: tanpa email 3
+  - name: without email 3
     request:
       method: POST
       path: /api/method/frappe.www.login.send_login_link
       json: {}
     expect_same: [status, raw]
 
-  - name: tanpa email 4
+  - name: without email 4
     request:
       method: POST
       path: /api/method/frappe.www.login.send_login_link
       json: {}
     expect_same: [status, raw]
 
-  - name: tanpa email 5 (counter 5 = limit, masih TypeError 500)
+  - name: without email 5 (counter 5 = limit, still TypeError 500)
     request:
       method: POST
       path: /api/method/frappe.www.login.send_login_link
       json: {}
     expect_same: [status, raw]
 
-  - name: tanpa email 6 ditolak RateLimitExceededError 429
+  - name: without email 6 rejected RateLimitExceededError 429
     request:
       method: POST
       path: /api/method/frappe.www.login.send_login_link
@@ -75,7 +75,7 @@ steps:
     expect_same: [status, body, headers.retry-after]
     tolerance: { headers.retry-after: 5 }
 
-  - name: redirect_to saja juga 429 (counter naik sebelum binding argumen)
+  - name: redirect_to alone is also 429 (the counter goes up before argument binding)
     request:
       method: POST
       path: /api/method/frappe.www.login.send_login_link
@@ -83,7 +83,7 @@ steps:
     expect_same: [status, body, headers.retry-after]
     tolerance: { headers.retry-after: 5 }
 
-  - name: tipe salah tetap FrappeTypeError walau kuota habis
+  - name: wrong type is still FrappeTypeError even when the quota is used up
     request:
       method: POST
       path: /api/method/frappe.www.login.send_login_link

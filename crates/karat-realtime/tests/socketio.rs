@@ -1,7 +1,7 @@
-//! Uji integrasi `/socket.io` lewat router lengkap `karat_http::app` (lapisan nginx, trace, route tambahan):
-//! handshake engine.io, CONNECT namespace site dengan penolakan berteks oracle, room awal, event client
-//! diterima, dan upgrade websocket lewat TCP sungguhan. Tanpa DB: sesi dari lapisan sesi uji, System Settings dan
-//! `installed_apps` di-prime (pola `crates/karat-http/tests/common`).
+//! Integration tests of `/socket.io` through the full `karat_http::app` router (nginx layer, trace, extra routes):
+//! engine.io handshake, CONNECT to a site namespace with the oracle's rejection texts, initial rooms, client events
+//! accepted, and websocket upgrade over real TCP. Without a DB: the session comes from a test session layer, System
+//! Settings and `installed_apps` are primed (the pattern of `crates/karat-http/tests/common`).
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -9,8 +9,9 @@ use axum::Router;
 use axum::body::{Body, to_bytes};
 use axum::http::{Request, StatusCode};
 use karat_core::clock::FixedClock;
+use karat_core::patch_state::MigrationState;
 use karat_core::{BoxFuture, Ctx, FrappeResult, SingleDoc};
-use karat_http::{AppConfig, AppState, Registry, SessionLayer, WebMatch};
+use karat_http::{AppConfig, AppState, GateState, MigrationGate, Registry, SessionLayer, WebMatch};
 use karat_realtime::{Realtime, RealtimeConfig};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -21,10 +22,10 @@ use tower::ServiceExt;
 const SITE: &str = "test.localhost";
 const NS: &str = "/test.localhost";
 
-/// (Host, namespace, header handshake, paket balasan CONNECT).
+/// (Host, namespace, handshake headers, reply packet to CONNECT).
 type RejectCase<'a> = (&'a str, &'a str, &'a [(&'a str, &'a str)], &'a str);
 
-/// Sesi uji: cookie `sid=admin-sid` menjadi Administrator (System User), sid lain Guest.
+/// Test session: the cookie `sid=admin-sid` becomes Administrator (System User), any other sid Guest.
 struct TestSession;
 
 impl SessionLayer for TestSession {
@@ -40,19 +41,39 @@ impl SessionLayer for TestSession {
     }
 }
 
+/// Site gate with a fixed state.
+struct FixedGate(GateState);
+
+impl MigrationGate for FixedGate {
+    fn check<'a>(&'a self, _ctx: &'a mut Ctx) -> BoxFuture<'a, FrappeResult<GateState>> {
+        let state = self.0.clone();
+        Box::pin(async move { Ok(state) })
+    }
+
+    fn state<'a>(&'a self, _ctx: &'a mut Ctx) -> BoxFuture<'a, Arc<MigrationState>> {
+        Box::pin(async { Arc::default() })
+    }
+}
+
 fn write(path: PathBuf, text: &str) {
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     std::fs::write(path, text).unwrap();
 }
 
-/// Sites sementara (DB tidak terjangkau) + router lengkap dengan route realtime. Ping cepat supaya long-poll
-/// tidak menunggu 25 detik.
+/// Temporary sites (DB unreachable) + the full router with the realtime routes. Fast pings so that a long-poll
+/// does not wait 25 seconds.
 async fn setup(name: &str) -> (Router, Realtime) {
+    setup_gated(name, GateState::Open).await
+}
+
+async fn setup_gated(name: &str, gate: GateState) -> (Router, Realtime) {
     let dir = std::env::temp_dir().join(format!("karat-rt-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     write(
         dir.join("sites/common_site_config.json"),
-        r#"{"db_host":"127.0.0.1","db_port":1}"#,
+        // `redis_cache` is not a URL: no invalidation bus, which would drop the L1 entries set by the test every time
+        // it fails to connect.
+        r#"{"db_host":"127.0.0.1","db_port":1,"redis_cache":"tanpa-bus"}"#,
     );
     write(
         dir.join(format!("sites/{SITE}/site_config.json")),
@@ -60,13 +81,14 @@ async fn setup(name: &str) -> (Router, Realtime) {
     );
     let config = AppConfig {
         sites: dir.join("sites"),
-        assets: dir.join("assets"),
+        assets: dir.join("assets").into(),
         apps: dir.join("apps"),
         server_name: "127.0.0.1".into(),
         ..AppConfig::default()
     };
     let mut reg = Registry::new();
     reg.session_layer(Arc::new(TestSession));
+    reg.migration_gate(Arc::new(FixedGate(gate)));
     reg.web(WebMatch::Any, web_any);
     let clock = Arc::new(FixedClock::new(
         time::macros::datetime!(2026-12-07 05:01:37.123456 UTC),
@@ -125,7 +147,8 @@ fn engine_sid(open: &str) -> String {
     v["sid"].as_str().unwrap().to_owned()
 }
 
-/// Handshake polling, POST `40<ns>,`, lalu long-poll sampai ada paket Socket.IO (`40`/`44`); ping `2` dilewati.
+/// Polling handshake, POST `40<ns>,`, then long-poll until there is a Socket.IO packet (`40`/`44`); the ping `2` is
+/// skipped.
 async fn connect(
     router: &Router,
     host: &str,
@@ -170,7 +193,7 @@ async fn connect(
             return (sid, pkt.to_owned());
         }
     }
-    panic!("tidak ada balasan CONNECT");
+    panic!("no CONNECT reply");
 }
 
 fn rooms(rt: &Realtime, ns: &str) -> Vec<Vec<String>> {
@@ -190,7 +213,7 @@ fn rooms(rt: &Realtime, ns: &str) -> Vec<Vec<String>> {
 }
 
 #[tokio::test]
-async fn handshake_seperti_oracle() {
+async fn handshake_matches_oracle() {
     let (router, _rt) = setup("handshake").await;
     let res = send(
         &router,
@@ -209,12 +232,12 @@ async fn handshake_seperti_oracle() {
         "{}",
         res.body
     );
-    // Lapisan nginx tetap menambah header keamanan (`security_headers.conf` berlaku di server oracle).
+    // The nginx layer still adds security headers (`security_headers.conf` applies on the oracle server).
     assert_eq!(res.headers["x-frame-options"], "SAMEORIGIN");
 }
 
 #[tokio::test]
-async fn config_default_sama_dengan_node() {
+async fn default_config_matches_node() {
     let cfg = RealtimeConfig::default();
     assert_eq!(cfg.ping_interval, Duration::from_millis(25_000));
     assert_eq!(cfg.ping_timeout, Duration::from_millis(20_000));
@@ -222,7 +245,7 @@ async fn config_default_sama_dengan_node() {
 }
 
 #[tokio::test]
-async fn connect_system_user_dan_room() {
+async fn connect_system_user_and_rooms() {
     let (router, rt) = setup("connect-admin").await;
     let (_sid, pkt) = connect(
         &router,
@@ -243,7 +266,7 @@ async fn connect_system_user_dan_room() {
 }
 
 #[tokio::test]
-async fn sid_tak_dikenal_diterima_sebagai_guest() {
+async fn unknown_sid_accepted_as_guest() {
     let (router, rt) = setup("connect-guest").await;
     let (_sid, pkt) = connect(&router, SITE, NS, &[("cookie", "sid=deadbeef")]).await;
     assert!(pkt.starts_with("40/test.localhost,{\"sid\":\""), "{pkt}");
@@ -254,7 +277,7 @@ async fn sid_tak_dikenal_diterima_sebagai_guest() {
 }
 
 #[tokio::test]
-async fn penolakan_berteks_authenticate_js() {
+async fn rejections_with_authenticate_js_text() {
     let (router, _rt) = setup("reject").await;
     let cases: [RejectCase; 5] = [
         (
@@ -281,7 +304,7 @@ async fn penolakan_berteks_authenticate_js() {
             &[("cookie", "sid=Guest")],
             r#"44/other.site,{"message":"Invalid namespace"}"#,
         ),
-        // Site Host tidak dikenal: handshake tetap jalan, CONNECT ditolak di dalam protokol.
+        // Site of an unknown Host: the handshake still works, CONNECT is rejected inside the protocol.
         (
             "unknown.localhost",
             "/unknown.localhost",
@@ -295,8 +318,29 @@ async fn penolakan_berteks_authenticate_js() {
     }
 }
 
+/// DEV-72: a site that is not served also rejects sockets, even when the session is valid ([`TestSession`] accepts any
+/// identity).
 #[tokio::test]
-async fn origin_berport_sama_host_lolos() {
+async fn closed_site_rejects_socket() {
+    let refused = GateState::Refused {
+        app: "erpnext".into(),
+    };
+    let invalid = GateState::InvalidApps {
+        reason: "kosong".into(),
+    };
+    for (name, gate) in [("refused", refused), ("invalid-apps", invalid)] {
+        let (router, rt) = setup_gated(name, gate).await;
+        let (_sid, pkt) = connect(&router, SITE, NS, &[("cookie", "sid=admin-sid")]).await;
+        assert!(
+            pkt.starts_with(r#"44/test.localhost,{"message":"Unauthorized"#),
+            "{name}: {pkt}"
+        );
+        assert!(rooms(&rt, NS).concat().is_empty(), "{name}");
+    }
+}
+
+#[tokio::test]
+async fn origin_with_port_same_host_passes() {
     let (router, _rt) = setup("origin-port").await;
     let (_sid, pkt) = connect(
         &router,
@@ -312,17 +356,17 @@ async fn origin_berport_sama_host_lolos() {
 }
 
 #[tokio::test]
-async fn namespace_root_diterima_seperti_node() {
+async fn root_namespace_accepted_like_node() {
     let (router, _rt) = setup("root").await;
     let (_sid, pkt) = connect(&router, SITE, "", &[]).await;
     assert!(pkt.starts_with("40{\"sid\":\""), "{pkt}");
 }
 
-/// Event client diterima (`realtime/handlers.js`): `ping` dijawab `pong` tanpa argumen; subscribe ber-izin lewat
-/// loopback `frappe.realtime.has_permission` yang di uji ini tidak terdaftar dan tanpa DB, jadi tidak ada join dan
-/// tidak ada `doc_viewers`; event lain diabaikan tanpa balasan.
+/// Client events are accepted (`realtime/handlers.js`): `ping` is answered with `pong` without arguments; a subscribe
+/// with a permission check goes through the loopback `frappe.realtime.has_permission`, which is not registered in this
+/// test and has no DB, so there is no join and no `doc_viewers`; other events are ignored without a reply.
 #[tokio::test]
-async fn event_client_ping_pong_dan_subscribe_diam() {
+async fn client_events_ping_pong_and_silent_subscribe() {
     let (router, _rt) = setup("events").await;
     let h = [("host", SITE), ("cookie", "sid=admin-sid")];
     let (sid, _) = connect(&router, SITE, NS, &[("cookie", "sid=admin-sid")]).await;
@@ -352,7 +396,7 @@ async fn event_client_ping_pong_dan_subscribe_diam() {
     assert_eq!(packets, [r#"42/test.localhost,["pong"]"#]);
 }
 
-/// Long-poll berulang sampai paket `want` tiba; semua paket selain ping engine.io (`2`) dikembalikan.
+/// Long-poll repeatedly until the packet `want` arrives; all packets other than the engine.io ping (`2`) are returned.
 async fn poll_until(router: &Router, sid: &str, h: &[(&str, &str)], want: &str) -> Vec<String> {
     let mut packets = Vec::new();
     for i in 0..20 {
@@ -374,10 +418,10 @@ async fn poll_until(router: &Router, sid: &str, h: &[(&str, &str)], want: &str) 
             return packets;
         }
     }
-    panic!("paket {want} tidak tiba: {packets:?}");
+    panic!("packet {want} did not arrive: {packets:?}");
 }
 
-/// `flow:subscribe` dengan ack dijawab `{"subscribed": false}` (DEV-34); tanpa ack tidak ada balasan.
+/// `flow:subscribe` with an ack is answered with `{"subscribed": false}` (DEV-34); without an ack there is no reply.
 #[tokio::test]
 async fn flow_subscribe_ack_false() {
     let (router, _rt) = setup("flow").await;
@@ -402,10 +446,10 @@ async fn flow_subscribe_ack_false() {
     assert_eq!(poll_until(&router, &sid, &h, want).await, [want]);
 }
 
-/// R10: CONNECT ke namespace yang bukan site menghapus namespace anak itu; namespace site sah yang ditolak karena
-/// Host lain tetap ada dan socket di dalamnya tidak terputus.
+/// R10: a CONNECT to a namespace that is not a site removes that child namespace; the namespace of a valid site that is
+/// rejected because of another Host stays and the sockets in it are not disconnected.
 #[tokio::test]
-async fn namespace_bukan_site_dibersihkan() {
+async fn non_site_namespace_is_cleaned_up() {
     let (router, rt) = setup("cleanup").await;
     let (_sid, pkt) = connect(&router, SITE, NS, &[("cookie", "sid=admin-sid")]).await;
     assert!(pkt.starts_with("40/test.localhost,"), "{pkt}");
@@ -416,7 +460,7 @@ async fn namespace_bukan_site_dibersihkan() {
         assert_eq!(pkt, format!(r#"44{ns},{{"message":"Invalid namespace"}}"#));
     }
     assert_eq!(rt.io().nsps().len(), before);
-    // Host lain (site tidak dikenal) ke namespace site sah: ditolak, namespace site tidak dihapus.
+    // Another Host (unknown site) to the namespace of a valid site: rejected, the site namespace is not removed.
     let (_sid, pkt) = connect(
         &router,
         "lain.localhost",
@@ -430,7 +474,7 @@ async fn namespace_bukan_site_dibersihkan() {
 }
 
 #[tokio::test]
-async fn sid_engine_tak_dikenal_400() {
+async fn unknown_engine_sid_400() {
     let (router, _rt) = setup("unknown-sid").await;
     let res = send(
         &router,
@@ -444,29 +488,35 @@ async fn sid_engine_tak_dikenal_400() {
     assert_eq!(res.body, r#"{"code":"1","message":"Session ID unknown"}"#);
 }
 
-/// Frame websocket teks dari client (wajib di-mask, RFC 6455 §5.3).
+/// Websocket text frame from the client (must be masked, RFC 6455 §5.3).
 fn ws_text(payload: &str) -> Vec<u8> {
     let p = payload.as_bytes();
-    assert!(p.len() < 126);
     let mask = [0x12u8, 0x34, 0x56, 0x78];
-    let mut f = vec![0x81, 0x80 | p.len() as u8];
+    let mut f = vec![0x81];
+    match p.len() {
+        n @ 0..126 => f.push(0x80 | n as u8),
+        n => {
+            f.push(0x80 | 127);
+            f.extend_from_slice(&(n as u64).to_be_bytes());
+        }
+    }
     f.extend_from_slice(&mask);
     f.extend(p.iter().enumerate().map(|(i, b)| b ^ mask[i % 4]));
     f
 }
 
-/// Satu frame teks dari server (tanpa mask).
+/// One text frame from the server (unmasked).
 async fn ws_read(stream: &mut tokio::net::TcpStream) -> String {
     let mut head = [0u8; 2];
     stream.read_exact(&mut head).await.unwrap();
-    assert_eq!(head[0] & 0x0f, 0x1, "bukan frame teks: {head:?}");
+    assert_eq!(head[0] & 0x0f, 0x1, "not a text frame: {head:?}");
     let len = match head[1] & 0x7f {
         126 => {
             let mut b = [0u8; 2];
             stream.read_exact(&mut b).await.unwrap();
             usize::from(u16::from_be_bytes(b))
         }
-        127 => panic!("frame terlalu besar"),
+        127 => panic!("frame is too large"),
         n => usize::from(n),
     };
     let mut buf = vec![0u8; len];
@@ -475,7 +525,7 @@ async fn ws_read(stream: &mut tokio::net::TcpStream) -> String {
 }
 
 #[tokio::test]
-async fn websocket_lewat_tcp() {
+async fn websocket_over_tcp() {
     let (router, rt) = setup("websocket").await;
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
@@ -538,13 +588,147 @@ async fn websocket_lewat_tcp() {
             "website".into()
         ]]
     );
+    // Websocket messages are limited by the same `maxPayload` as polling (Node `maxHttpBufferSize`, DEV-82): exactly at
+    // the limit is answered, one byte more breaks the connection without an answer.
+    let max = usize::try_from(RealtimeConfig::default().max_payload).unwrap();
+    let ping = |len: usize| {
+        let (head, tail) = (r#"42/test.localhost,["ping",""#, r#""]"#);
+        ws_text(&format!(
+            "{head}{}{tail}",
+            "x".repeat(len - head.len() - tail.len())
+        ))
+    };
+    stream.write_all(&ping(max)).await.unwrap();
+    let mut reply = ws_read(&mut stream).await;
+    while reply == "2" {
+        stream.write_all(&ws_text("3")).await.unwrap();
+        reply = ws_read(&mut stream).await;
+    }
+    assert_eq!(reply, r#"42/test.localhost,["pong"]"#);
+    // The server may disconnect before the whole message is sent.
+    let _ = stream.write_all(&ping(max + 1)).await;
+    let mut rest = Vec::new();
+    let end = tokio::time::timeout(Duration::from_secs(5), stream.read_to_end(&mut rest)).await;
+    assert!(
+        !rest.windows(4).any(|w| w == b"pong"),
+        "a message over the limit was answered"
+    );
+    assert!(
+        end.is_ok(),
+        "a message over the limit did not close the connection"
+    );
+    assert_eq!(rooms(&rt, NS), Vec::<Vec<String>>::new());
     rt.close().await;
     server.abort();
 }
 
-/// Renderer website uji (`WebMatch::Any` wajib, `RegistryError::MissingWebRenderer`): halaman web D-4.
+/// Head of the response, up to the empty line.
+async fn read_head(stream: &mut tokio::net::TcpStream) -> String {
+    let mut head = Vec::new();
+    while !head.ends_with(b"\r\n\r\n") {
+        head.push(stream.read_u8().await.unwrap());
+    }
+    String::from_utf8(head).unwrap()
+}
+
+/// The browser client sends the first long poll and the websocket upgrade at the same moment. Whatever comes first,
+/// the poll is answered with 200, the probe is answered, and the session stays.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn upgrade_together_with_a_poll_keeps_the_session() {
+    let (router, rt) = setup("upgrade").await;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let service = router
+        .clone()
+        .into_make_service_with_connect_info::<std::net::SocketAddr>();
+    let server = tokio::spawn(async move { axum::serve(listener, service).await });
+    let headers = [("host", "test.localhost"), ("cookie", "sid=admin-sid")];
+    let session = |router: Router| async move {
+        let uri = "/socket.io/?EIO=4&transport=polling";
+        let open = send(&router, "GET", uri, &headers, "").await;
+        let sid = engine_sid(&open.body);
+        let request = |transport: &str, extra: &str| {
+            format!(
+                "GET /socket.io/?EIO=4&transport={transport}&sid={sid} HTTP/1.1\r\nHost: test.localhost\r\n\
+                 Cookie: sid=admin-sid\r\n{extra}\r\n"
+            )
+        };
+        let poll_request = request("polling", "Connection: close\r\n");
+        let upgrade_request = request(
+            "websocket",
+            "Upgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\n\
+             Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n",
+        );
+        let mut poll = tokio::net::TcpStream::connect(addr).await.unwrap();
+        let mut socket = tokio::net::TcpStream::connect(addr).await.unwrap();
+        let connect = format!("{uri}&sid={sid}");
+        let ok = send(&router, "POST", &connect, &headers, "40/test.localhost,").await;
+        assert_eq!(ok.body, "ok");
+        let sent = tokio::join!(
+            poll.write_all(poll_request.as_bytes()),
+            socket.write_all(upgrade_request.as_bytes())
+        );
+        assert!(sent.0.is_ok() && sent.1.is_ok());
+
+        let mut answer = String::new();
+        poll.read_to_string(&mut answer).await.unwrap();
+        assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
+        let head = read_head(&mut socket).await;
+        assert!(head.starts_with("HTTP/1.1 101"), "{head}");
+        socket.write_all(&ws_text("2probe")).await.unwrap();
+        assert_eq!(ws_read(&mut socket).await, "3probe");
+    };
+    for _ in 0..10 {
+        let mut sessions = tokio::task::JoinSet::new();
+        for _ in 0..20 {
+            sessions.spawn(session(router.clone()));
+        }
+        while let Some(done) = sessions.join_next().await {
+            done.unwrap();
+        }
+    }
+    rt.close().await;
+    server.abort();
+}
+
+/// Rooms per socket are limited (DEV-82): subscriptions above the limit are ignored, and after leaving one room the
+/// next subscription is accepted again.
+#[tokio::test]
+async fn rooms_per_socket_are_limited() {
+    let (router, rt) = setup("rooms").await;
+    let h = [("host", SITE), ("cookie", "sid=admin-sid")];
+    let (sid, _) = connect(&router, SITE, NS, &[("cookie", "sid=admin-sid")]).await;
+    let own = rooms(&rt, NS)[0].len();
+    let send_all = async |t: &str, events: Vec<String>| {
+        let uri = format!("/socket.io/?EIO=4&transport=polling&t={t}&sid={sid}");
+        let post = send(&router, "POST", &uri, &h, &events.join("\u{1e}")).await;
+        assert_eq!(post.body, "ok");
+        // `pong` arrives after all events before it have been processed.
+        poll_until(&router, &sid, &h, r#"42/test.localhost,["pong"]"#).await;
+        rooms(&rt, NS)[0].clone()
+    };
+    let max = karat_core::limits::ROOMS_PER_SOCKET;
+    let mut events: Vec<String> = (0..=max)
+        .map(|i| format!(r#"42/test.localhost,["task_subscribe","t{i}"]"#))
+        .collect();
+    events.push(r#"42/test.localhost,["ping"]"#.into());
+    let joined = send_all("r1", events).await;
+    assert_eq!(joined.len(), own + max);
+    assert!(joined.contains(&"task_progress:t0".to_owned()));
+    assert!(!joined.contains(&format!("task_progress:t{max}")));
+    let events = [
+        r#"42/test.localhost,["task_unsubscribe","t0"]"#,
+        r#"42/test.localhost,["progress_subscribe","lain"]"#,
+        r#"42/test.localhost,["ping"]"#,
+    ];
+    let joined = send_all("r2", events.map(str::to_owned).to_vec()).await;
+    assert_eq!(joined.len(), own + max);
+    assert!(joined.contains(&"task_progress:lain".to_owned()));
+}
+
+/// Website renderer for tests (`WebMatch::Any` is required, `RegistryError::MissingWebRenderer`): D-4 web page.
 fn web_any<'a>(
     ctx: &'a mut Ctx,
 ) -> BoxFuture<'a, Result<axum::response::Response, karat_core::FrappeError>> {
-    Box::pin(async move { Err(ctx.not_implemented("halaman web uji")) })
+    Box::pin(async move { Err(ctx.not_implemented("test web page")) })
 }

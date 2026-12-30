@@ -1,10 +1,10 @@
-//! Atribut kelas `frappe.model.document.Document` (v16.63.1), direkam dari oracle lewat `dir(Document)` dan
-//! `inspect.getattr_static` di bench console (baca saja, 8 Des 2026). Dipakai `Document.is_whitelisted` (S-HTTP-17):
-//! method yang tidak di-whitelist menghasilkan 403 `Function <strong>frappe.model.document.<__name__></strong> is not
-//! whitelisted`.
+//! Class attributes of `frappe.model.document.Document` (v16.63.1), recorded from the oracle with `dir(Document)`
+//! and `inspect.getattr_static` in the bench console (read only, 8 Dec 2026). Used by `Document.is_whitelisted`
+//! (S-HTTP-17): a method that is not whitelisted gives 403 `Function
+//! <strong>frappe.model.document.<__name__></strong> is not whitelisted`.
 
-/// `(nama atribut, fn.__name__)` fungsi `Document` dengan `__module__ == "frappe.model.document"` yang tidak
-/// di-whitelist.
+/// `(attribute name, fn.__name__)` of the `Document` functions with `__module__ == "frappe.model.document"` that
+/// are not whitelisted.
 pub const NOT_WHITELISTED: &[(&str, &str)] = &[
     ("__annotate_func__", "__annotate__"),
     ("__getstate__", "__getstate__"),
@@ -206,5 +206,5 @@ pub const NOT_WHITELISTED: &[(&str, &str)] = &[
     ("validate_workflow", "validate_workflow"),
 ];
 
-/// Method `Document` ber-`@frappe.whitelist()` (`submit`, `cancel`, ...).
+/// `Document` methods with `@frappe.whitelist()` (`submit`, `cancel`, ...).
 pub const WHITELISTED: &[&str] = &["add_comment", "cancel", "discard", "rename", "submit"];

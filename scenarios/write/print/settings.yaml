@@ -1,0 +1,49 @@
+# FR-DESK-13, S-BOOT-16 (S14, M6): the controllers of Print Settings and Print Style, the boot `print_css` that follows
+# both, and the draft/cancelled guard that reads Print Settings.
+name: write/print/settings
+as: Administrator
+milestone: M6
+isolation: reset
+oracle: oe
+headers:
+  Accept: application/json
+vars:
+  s: "e2e-${uniq}-style"
+steps:
+  - name: getdoc Print Settings
+    request: { method: GET, path: /api/method/frappe.desk.form.load.getdoc, query: { doctype: Print Settings, name: Print Settings } }
+    expect_same: [status, body]
+  - name: Custom size without a width
+    request: { method: PUT, path: /api/resource/Print Settings/Print Settings, json: { pdf_page_size: Custom } }
+    expect_same: [status, error_shape, body]
+  - name: standard Print Style may not be changed
+    request: { method: PUT, path: /api/resource/Print Style/Classic, json: { css: x } }
+    expect_same: [status, error_shape, body]
+  - name: new Print Style
+    request: { method: POST, path: /api/resource/Print Style, json: { print_style_name: "${s}", css: '@import url("https://contoh.test/f.css"); .print-format { color: #123456 }' } }
+    expect_same: [status, body]
+  - name: save Print Settings
+    request: { method: PUT, path: /api/resource/Print Settings/Print Settings, json: { print_style: "${s}", font: Arial, font_size: 11.5, allow_print_for_draft: 0, allow_print_for_cancelled: 1, repeat_header_footer: 0, allow_page_break_inside_tables: 1, pdf_page_size: Custom, pdf_page_width: 100, pdf_page_height: 150, with_letterhead: 0 } }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabSingles, where: "doctype = 'Print Settings'" }
+  - name: boot holds the new print_css
+    request: { method: GET, path: /desk, headers: { Accept: text/html, Authorization: "token ktsysmgrkey0001:ktsysmgrsec0001", Cookie: "" } }
+    expect_same: [status, boot.print_css, boot.docs]
+    # `boot.py:load_print` returns the raw rows of `get_singles_dict("Print Settings")`, a SELECT without ORDER BY. Their
+    # order is that of the index or that of the insertion: right after the rows of the table were deleted and written
+    # again (reset), MariaDB reads the whole table instead of the index in about half of the tries. All keys, values,
+    # and types are still compared.
+    unordered_keys: ["boot.docs[0]"]
+  - name: draft is now rejected
+    request: { method: GET, path: /api/method/frappe.www.printview.get_html_and_style, query: { doc: KT Submittable, name: KTS-00001 } }
+    expect_same: [status, error_shape, body]
+  - name: cancelled is now allowed
+    request: { method: GET, path: /api/method/frappe.www.printview.get_html_and_style, query: { doc: KT Submittable, name: KTS-00007 } }
+    expect_same: [status, body]
+  - name: Print Style disabled
+    request: { method: PUT, path: "/api/resource/Print Style/${s}", json: { disabled: 1 } }
+    expect_same: [status, body]
+  - name: print without the Print Style css
+    request: { method: GET, path: /api/method/frappe.www.printview.get_html_and_style, query: { doc: KT Simple, name: kt-m2-001 } }
+    expect_same: [status, body]

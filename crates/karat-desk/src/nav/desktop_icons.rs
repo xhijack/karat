@@ -1,12 +1,13 @@
-//! Halaman Desktop Icons (FR-DESK-6, S5a N6; boot.md 2.8, W6): `desk/doctype/desktop_icon/desktop_icon.py:
-//! get_desktop_icons` untuk key boot `desktop_icons` (`boot.py:get_bootinfo`, hanya bila `is_desktop_icons_page()`;
-//! dipasang di boot oleh S6b bersama bagian M4 S-BOOT-22) dan `desktop_settings.py:get_desktop_page`/
-//! `is_desktop_icons_page` (juga dibaca `getpage desktop` untuk konteks `desktop_layout`).
+//! The Desktop Icons page (FR-DESK-6, S5a N6; boot.md 2.8, W6): `desk/doctype/desktop_icon/desktop_icon.py:
+//! get_desktop_icons` for the boot key `desktop_icons` (`boot.py:get_bootinfo`, only if `is_desktop_icons_page()`;
+//! added to boot by S6b together with the M4 part of S-BOOT-22) and `desktop_settings.py:get_desktop_page`/
+//! `is_desktop_icons_page` (also read by `getpage desktop` for the `desktop_layout` context).
 //!
-//! Cache: upstream menyimpan hasil di hash Redis `desktop_icons` per user (dibersihkan `clear_cache` dan
-//! `Desktop Icon.on_update`/`on_trash`; hasil kosong selalu dihitung ulang karena `if not user_icons`). Karat
-//! menghitung per boot segar, dan boot sendiri di-cache di hash `bootinfo`, seperti modul navigasi lain (boot.md 7.1).
-//! Seeding grid saat Desktop Settings diubah (`seed_desktop_icons`, enqueue) adalah jalur tulis M5/M6 (boot.md 9).
+//! Cache: upstream stores the result in the Redis hash `desktop_icons` per user (cleared by `clear_cache` and
+//! `Desktop Icon.on_update`/`on_trash`; an empty result is always computed again because of `if not user_icons`).
+//! Karat computes it for each fresh boot, and boot itself is cached in the hash `bootinfo`, like the other
+//! navigation modules (boot.md 7.1). Seeding the grid when Desktop Settings change (`seed_desktop_icons`, enqueue)
+//! is an M5/M6 write path (boot.md 9).
 
 use super::NavCtx;
 use super::workspaces::{json_truthy, py_str};
@@ -22,7 +23,8 @@ pub const APPS: &str = "Apps";
 /// `desktop_settings.py:DESKTOP_ICONS`.
 pub const DESKTOP_ICONS: &str = "Desktop Icons";
 
-/// Field `frappe.get_all("Desktop Icon", fields=[*fields, "owner"])` di `get_desktop_icons`, urutan upstream.
+/// The fields of `frappe.get_all("Desktop Icon", fields=[*fields, "owner"])` in `get_desktop_icons`, upstream
+/// order.
 const FIELDS: [&str; 16] = [
     "label",
     "bg_color",
@@ -42,12 +44,12 @@ const FIELDS: [&str; 16] = [
     "icon_image",
 ];
 
-/// `desktop_settings.py:get_desktop_page()`: `Apps` atau `Desktop Icons`; DocType/field tidak ada atau nilai lain
+/// `desktop_settings.py:get_desktop_page()`: `Apps` or `Desktop Icons`; missing DocType/field or another value
 /// -> `Apps`.
 pub async fn get_desktop_page(ctx: &mut Ctx) -> FrappeResult<String> {
     let meta = match karat_meta::get_meta(ctx, "Desktop Settings").await {
         Ok(m) => m,
-        // `except frappe.DoesNotExistError: frappe.clear_last_message()` (MetaError belum menulis pesan).
+        // `except frappe.DoesNotExistError: frappe.clear_last_message()` (MetaError has not written a message yet).
         Err(karat_meta::MetaError::NotFound { .. }) => return Ok(APPS.into()),
         Err(e) => return Err(e.into()),
     };
@@ -66,7 +68,7 @@ pub async fn is_desktop_icons_page(ctx: &mut Ctx) -> FrappeResult<bool> {
     Ok(get_desktop_page(ctx).await? == DESKTOP_ICONS)
 }
 
-/// Satu baris `Desktop Icon` hasil `get_all`: 16 field (urutan key payload) dan `owner` (dihapus dari payload).
+/// One `Desktop Icon` row from `get_all`: 16 fields (payload key order) and `owner` (removed from the payload).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct IconRow {
     pub fields: Map<String, Json>,
@@ -86,7 +88,7 @@ impl IconRow {
         self.text("icon_type") == Some("Link")
     }
 
-    /// `icon.link_to` bila truthy.
+    /// `icon.link_to` if truthy.
     fn link_to(&self) -> Option<String> {
         self.fields
             .get("link_to")
@@ -103,7 +105,7 @@ fn json_text(v: &Json) -> String {
     }
 }
 
-/// App terpasang untuk `_has_app_permission`: hook `app_title` dan `add_to_apps_screen[0].has_permission`.
+/// Installed app for `_has_app_permission`: the `app_title` hook and `add_to_apps_screen[0].has_permission`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct AppEntry {
     pub name: String,
@@ -112,16 +114,16 @@ pub struct AppEntry {
     pub permission: AppPermission,
 }
 
-/// Hasil `_has_app_permission` bila app ini cocok dengan ikon.
+/// The result of `_has_app_permission` if this app matches the icon.
 #[derive(Debug, Clone, PartialEq)]
 pub enum AppPermission {
-    /// Tanpa `add_to_apps_screen`, tanpa `has_permission`, atau method yang sudah di-port (hasilnya).
+    /// Without `add_to_apps_screen` or without `has_permission`, or the result of its method.
     Allowed(bool),
-    /// Method `has_permission` yang belum punya port Rust (path).
-    Unported(String),
+    /// The `has_permission` method (path) that has not been called yet.
+    Method(String),
 }
 
-/// Data yang dibaca `is_icon_permitted` untuk seluruh grid.
+/// The data that `is_icon_permitted` reads for the whole grid.
 #[derive(Debug, Clone, Default)]
 pub struct PermData {
     /// `frappe.get_roles()`.
@@ -130,16 +132,17 @@ pub struct PermData {
     pub blocked_modules: Vec<String>,
     /// `bootinfo.module_sidebars or {}`.
     pub module_sidebars: Map<String, Json>,
-    /// App terpasang, urutan `frappe.get_installed_apps()`.
+    /// Installed apps, in `frappe.get_installed_apps()` order.
     pub apps: Vec<AppEntry>,
     /// `get_roles_by_icon(user_icons)`.
     pub roles_by_icon: HashMap<String, Vec<String>>,
-    /// `get_linked_workspace_modules(user_icons)`: nama ikon -> modul workspace (None bila workspace tidak ada).
+    /// `get_linked_workspace_modules(user_icons)`: icon name -> workspace module (None if the workspace does not
+    /// exist).
     pub modules_by_icon: HashMap<String, Option<String>>,
 }
 
-/// Saringan pertama `get_desktop_icons`: `row.standard or row.owner in ("Administrator", user) or
-/// is_shared_icon(row, private_workspaces)`, lalu urut `idx` (stabil).
+/// The first filter of `get_desktop_icons`: `row.standard or row.owner in ("Administrator", user) or
+/// is_shared_icon(row, private_workspaces)`, then sorted by `idx` (stable).
 pub fn visible_rows(
     rows: Vec<IconRow>,
     user: &str,
@@ -158,8 +161,8 @@ pub fn visible_rows(
     out
 }
 
-/// `is_shared_icon(icon, private_workspaces)`: ikon Link yang `link_to`-nya bukan workspace privat (`link_to` None
-/// tidak pernah ada di himpunan, jadi ikut dibagi).
+/// `is_shared_icon(icon, private_workspaces)`: a Link icon whose `link_to` is not a private workspace (`link_to`
+/// None is never in the set, so it is shared too).
 fn is_shared_icon(icon: &IconRow, private_workspaces: &HashSet<String>) -> bool {
     icon.is_link()
         && !icon
@@ -169,8 +172,8 @@ fn is_shared_icon(icon: &IconRow, private_workspaces: &HashSet<String>) -> bool 
             .is_some_and(|l| private_workspaces.contains(l))
 }
 
-/// `sidebar.py:sidebar_for_module(payload, module)`: entri `payload[module]`, atau entri pertama yang `module`-nya
-/// sama (`entry.get("module") == module`; None cocok dengan entri tanpa `module`).
+/// `sidebar.py:sidebar_for_module(payload, module)`: the entry `payload[module]`, or the first entry with the same
+/// `module` (`entry.get("module") == module`; None matches an entry without `module`).
 pub fn sidebar_for_module<'a>(
     payload: &'a Map<String, Json>,
     module: Option<&str>,
@@ -189,8 +192,8 @@ pub fn sidebar_for_module<'a>(
         })
 }
 
-/// `_has_app_permission(icon)`: app terpasang pertama yang `app_title`-nya sama dengan `icon.label` atau namanya
-/// sama dengan `icon.app`; tanpa app cocok -> False.
+/// `_has_app_permission(icon)`: the first installed app whose `app_title` equals `icon.label` or whose name
+/// equals `icon.app`; no matching app -> False. `Err(path)` = the method of that app must be called first.
 fn has_app_permission(icon: &IconRow, apps: &[AppEntry]) -> Result<bool, String> {
     let label = icon.fields.get("label").filter(|v| !v.is_null());
     for a in apps {
@@ -202,7 +205,7 @@ fn has_app_permission(icon: &IconRow, apps: &[AppEntry]) -> Result<bool, String>
         if title_match || icon.text("app") == Some(a.name.as_str()) {
             return match &a.permission {
                 AppPermission::Allowed(v) => Ok(*v),
-                AppPermission::Unported(path) => Err(path.clone()),
+                AppPermission::Method(path) => Err(path.clone()),
             };
         }
     }
@@ -245,9 +248,9 @@ fn is_icon_permitted(
     }
 }
 
-/// Bagian `if bootinfo:` `get_desktop_icons`: ikon yang lolos `is_icon_permitted` (dengan key `module`), lalu ikon
-/// anak yang induknya (label ikon tanpa `parent_icon`) tidak lolos dibuang. `Err(path)` = method `has_permission`
-/// `add_to_apps_screen` yang belum di-port.
+/// The `if bootinfo:` part of `get_desktop_icons`: the icons that pass `is_icon_permitted` (with the `module` key),
+/// then child icons whose parent (the label of an icon without `parent_icon`) did not pass are dropped. `Err(path)`
+/// = an `add_to_apps_screen` `has_permission` method whose result is needed but that has not been called yet.
 pub fn permitted_icons(
     user_icons: Vec<IconRow>,
     perm: &PermData,
@@ -285,8 +288,8 @@ pub fn permitted_icons(
         .collect())
 }
 
-/// `get_desktop_icons(bootinfo=bootinfo)` untuk session user. `bootinfo` None atau kosong -> `[]` (upstream hanya
-/// mengisi `permitted_icons` bila `bootinfo` truthy); `bootinfo["module_sidebars"]` dibaca `is_icon_permitted`.
+/// `get_desktop_icons(bootinfo=bootinfo)` for the session user. `bootinfo` None or empty -> `[]` (upstream only
+/// fills `permitted_icons` if `bootinfo` is truthy); `is_icon_permitted` reads `bootinfo["module_sidebars"]`.
 pub async fn get_desktop_icons(
     ctx: &mut Ctx,
     nav: &mut NavCtx,
@@ -323,9 +326,9 @@ pub async fn get_desktop_icons(
 
     let roles_by_icon = roles_by_icon(ctx, &user_icons).await?;
     let modules_by_icon = linked_workspace_modules(ctx, &user_icons).await?;
-    let perm = PermData {
+    let mut perm = PermData {
         roles: nav.roles(ctx).await?.to_vec(),
-        blocked_modules: karat_perm::hooks::desk::blocked_modules(ctx, &user).await?,
+        blocked_modules: super::blocked_modules(ctx, &user).await?,
         module_sidebars: bootinfo
             .get("module_sidebars")
             .and_then(Json::as_object)
@@ -335,12 +338,25 @@ pub async fn get_desktop_icons(
         roles_by_icon,
         modules_by_icon,
     };
-    permitted_icons(user_icons, &perm).map_err(|path| {
-        // STUB S-DESK-05: `has_permission` `add_to_apps_screen` app lain untuk ikon App (D-12 "Saat app").
-        ctx.not_implemented(format!(
-            "get_desktop_icons: has_permission add_to_apps_screen {path}"
-        ))
-    })
+    // `has_permission` is called only for apps whose icon reaches that check. Each round fills in the result of one
+    // method; upstream does not catch its errors.
+    loop {
+        let path = match permitted_icons(user_icons.clone(), &perm) {
+            Ok(icons) => return Ok(icons),
+            Err(path) => path,
+        };
+        let Some(allowed) = karat_auth::apps::call_app_permission(ctx, &path).await? else {
+            // STUB S-DESK-05: `has_permission` of `add_to_apps_screen` without an implementation in this binary.
+            return Err(ctx.not_implemented(format!(
+                "get_desktop_icons: has_permission add_to_apps_screen {path}"
+            )));
+        };
+        for app in &mut perm.apps {
+            if app.permission == AppPermission::Method(path.clone()) {
+                app.permission = AppPermission::Allowed(allowed);
+            }
+        }
+    }
 }
 
 /// `frappe.get_all(doctype, ...)`.
@@ -348,7 +364,7 @@ async fn get_all(ctx: &mut Ctx, doctype: &str, args: ExecuteArgs) -> FrappeResul
     Ok(karat_db::query::run_list(&mut CtxEnv::new(ctx), doctype, args).await?)
 }
 
-/// `get_private_workspaces(icons)`: workspace tujuan ikon Link yang `public = 0`.
+/// `get_private_workspaces(icons)`: target workspaces of Link icons with `public = 0`.
 async fn private_workspaces(ctx: &mut Ctx, icons: &[IconRow]) -> FrappeResult<HashSet<String>> {
     let mut linked: Vec<String> = Vec::new();
     for l in icons
@@ -377,7 +393,7 @@ async fn private_workspaces(ctx: &mut Ctx, icons: &[IconRow]) -> FrappeResult<Ha
         .collect())
 }
 
-/// `get_roles_by_icon(icons)`: baris `Has Role` (`parenttype = "Desktop Icon"`) per nama ikon.
+/// `get_roles_by_icon(icons)`: `Has Role` rows (`parenttype = "Desktop Icon"`) per icon name.
 async fn roles_by_icon(
     ctx: &mut Ctx,
     icons: &[IconRow],
@@ -406,8 +422,8 @@ async fn roles_by_icon(
     Ok(out)
 }
 
-/// `get_linked_workspace_modules(icons)`: nama ikon Link ber-`link_to` -> `module` workspace itu (None bila
-/// workspace tidak ada).
+/// `get_linked_workspace_modules(icons)`: name of a Link icon with `link_to` -> the `module` of that workspace
+/// (None if the workspace does not exist).
 async fn linked_workspace_modules(
     ctx: &mut Ctx,
     icons: &[IconRow],
@@ -450,9 +466,7 @@ async fn linked_workspace_modules(
         .collect())
 }
 
-/// App terpasang dengan hook `app_title` dan hasil `has_permission` `add_to_apps_screen[0]` (method frappe
-/// `frappe.permissions.check_app_permission` di-port; method lain ditandai `Unported`, dijawab D-4 hanya bila ikon
-/// mencapainya).
+/// Installed apps with their `app_title` hook and the `has_permission` path of `add_to_apps_screen[0]`.
 async fn app_entries(ctx: &mut Ctx) -> FrappeResult<Vec<AppEntry>> {
     let installed = karat_db::globals::installed_apps(&ctx.site, &mut ctx.db).await?;
     let mut out = Vec::new();
@@ -467,10 +481,7 @@ async fn app_entries(ctx: &mut Ctx) -> FrappeResult<Vec<AppEntry>> {
             .cloned();
         let permission = match method {
             None => AppPermission::Allowed(true),
-            Some(Json::String(m)) if m == "frappe.permissions.check_app_permission" => {
-                AppPermission::Allowed(karat_perm::roles::check_app_permission(ctx).await?)
-            }
-            Some(other) => AppPermission::Unported(json_text(&other)),
+            Some(method) => AppPermission::Method(json_text(&method)),
         };
         out.push(AppEntry {
             name: app.clone(),
@@ -518,7 +529,7 @@ mod tests {
     }
 
     #[test]
-    fn ikon_milik_user_lain_hanya_link_yang_dibagi() {
+    fn other_users_icons_only_shared_links() {
         // test_another_users_folder_stays_on_their_grid, test_an_icon_for_a_private_workspace_stays_with_its_owner,
         // test_a_custom_icon_reaches_users_other_than_its_creator.
         let rows = vec![
@@ -553,12 +564,12 @@ mod tests {
         let private: HashSet<String> = ["Privat".to_owned()].into();
         let out = visible_rows(rows, "u@example.com", &private);
         let n: Vec<String> = out.iter().map(IconRow::name).collect();
-        // Urut idx stabil: link-kosong (0), milik (1), link-lain (2), admin (2), std (3).
+        // Stable idx order: link-kosong (0), milik (1), link-lain (2), admin (2), std (3).
         assert_eq!(n, ["link-kosong", "milik", "link-lain", "admin", "std"]);
     }
 
     #[test]
-    fn izin_ikon_per_jenis() {
+    fn icon_permission_per_kind() {
         let mut perm = PermData {
             roles: vec!["All".into(), "KT User".into()],
             blocked_modules: vec!["Blok".into()],
@@ -626,8 +637,9 @@ mod tests {
     }
 
     #[test]
-    fn anak_dibuang_bila_induk_tidak_lolos() {
-        // test_a_folder_and_the_icons_inside_it_reach_the_desktop, test_a_folder_with_no_module_is_still_hidden_by_its_roles.
+    fn child_dropped_when_parent_does_not_pass() {
+        // test_a_folder_and_the_icons_inside_it_reach_the_desktop,
+        // test_a_folder_with_no_module_is_still_hidden_by_its_roles.
         let mut perm = PermData {
             roles: vec!["All".into()],
             module_sidebars: sidebars(&["Anak A", "Anak B"]),
@@ -646,12 +658,12 @@ mod tests {
     }
 
     #[test]
-    fn app_tanpa_port_has_permission_d4_hanya_bila_tercapai() {
+    fn app_has_permission_only_when_reached() {
         let perm = PermData {
             apps: vec![AppEntry {
                 name: "lain".into(),
                 title: Some(json!("Lain")),
-                permission: AppPermission::Unported("lain.perm.check".into()),
+                permission: AppPermission::Method("lain.perm.check".into()),
             }],
             ..PermData::default()
         };
@@ -665,8 +677,8 @@ mod tests {
     }
 
     #[test]
-    fn app_title_none_cocok_dengan_label_none() {
-        // `app_title == icon.label`: None == None (app tanpa `app_title`, ikon tanpa label).
+    fn app_title_none_matches_label_none() {
+        // `app_title == icon.label`: None == None (app without `app_title`, icon without a label).
         let apps = vec![AppEntry {
             name: "tanpa_judul".into(),
             title: None,
@@ -680,7 +692,7 @@ mod tests {
     }
 
     #[test]
-    fn sidebar_untuk_modul() {
+    fn finds_sidebar_for_module() {
         let mut p = sidebars(&["Core"]);
         p.insert("Ganti Nama".into(), json!({"module": "Asal"}));
         p.insert("Tanpa Modul".into(), json!({"items": []}));
@@ -690,7 +702,7 @@ mod tests {
             Some(&json!({"module": "Asal"}))
         );
         assert!(sidebar_for_module(&p, Some("Lain")).is_none());
-        // `entry.get("module") == None` cocok dengan entri tanpa `module`.
+        // `entry.get("module") == None` matches an entry without `module`.
         assert_eq!(sidebar_for_module(&p, None), Some(&json!({"items": []})));
     }
 }

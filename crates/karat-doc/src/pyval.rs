@@ -1,15 +1,16 @@
-//! Semantik nilai Python untuk [`Value`] dokumen: konversi dari JSON klien (`json.loads`), `bool(x)`, `x == y`,
-//! dan `str(x)` (`cstr`). Dipakai serializer, validasi, dan diff Version supaya perbandingan dan koersi meniru
-//! objek Python di `Document.__dict__`, bukan nilai yang sudah dinormalisasi.
+//! Python value semantics for the document [`Value`]: conversion from client JSON (`json.loads`), `bool(x)`, `x == y`,
+//! and `str(x)` (`cstr`). Used by the serializer, validation, and the Version diff so that comparison and coercion
+//! follow the Python objects in `Document.__dict__`, not values that are already normalised.
 
-use karat_core::Value;
 use karat_core::json::py_float_repr;
 use karat_core::value::{format_timedelta, py_str_date, py_str_datetime};
+use karat_core::{ExcType, FrappeError, FrappeResult, Value};
 use serde_json::Value as Json;
+use std::borrow::Cow;
 
-/// `json.loads` -> objek Python -> [`Value`]: int JSON tetap int, desimal tetap float, `true`/`false` tetap bool
-/// (`Value::Json(Bool)`, karena `bool` adalah subkelas `int` yang lolos `isinstance(v, int)`), string tetap
-/// string (tanggal tidak di-parse), list dan dict tetap JSON.
+/// `json.loads` -> Python object -> [`Value`]: a JSON int stays int, a decimal stays float, `true`/`false` stay bool
+/// (`Value::Json(Bool)`, because `bool` is a subclass of `int` that passes `isinstance(v, int)`), a string stays a
+/// string (dates are not parsed), list and dict stay JSON.
 pub fn from_json(j: &Json) -> Value {
     match j {
         Json::Null => Value::Null,
@@ -23,7 +24,7 @@ pub fn from_json(j: &Json) -> Value {
     }
 }
 
-/// `type(x).__name__` Python untuk nilai dokumen (pesan `TypeError`/`AttributeError`).
+/// Python `type(x).__name__` for a document value (`TypeError`/`AttributeError` messages).
 pub fn py_type_name(v: &Value) -> &'static str {
     match v {
         Value::Null => "NoneType",
@@ -43,6 +44,23 @@ pub fn py_type_name(v: &Value) -> &'static str {
     }
 }
 
+/// `list(x)` for a value from `json.loads`: list elements, dict keys, or the characters of a text. Other types
+/// `TypeError`.
+pub fn json_iter(v: &Json) -> FrappeResult<Cow<'_, [Json]>> {
+    match v {
+        Json::Array(items) => Ok(Cow::Borrowed(items)),
+        Json::Object(map) => Ok(map.keys().map(|k| Json::String(k.clone())).collect()),
+        Json::String(s) => Ok(s.chars().map(|c| Json::String(c.into())).collect()),
+        other => Err(FrappeError::new(
+            ExcType::TypeError,
+            format!(
+                "'{}' object is not iterable",
+                karat_db::query::py::type_name(other)
+            ),
+        )),
+    }
+}
+
 /// `bool(x)`.
 pub fn truthy(v: &Value) -> bool {
     karat_core::meta::value_truthy(Some(v))
@@ -56,8 +74,8 @@ pub fn as_bool(v: &Value) -> Option<bool> {
     }
 }
 
-/// Nilai numerik Python (`int`, `bool`, `float`) sebagai f64, untuk perbandingan.
-fn numeric(v: &Value) -> Option<f64> {
+/// Numeric Python value (`int`, `bool`, `float`) as f64, for comparison.
+pub(crate) fn numeric(v: &Value) -> Option<f64> {
     match v {
         Value::Int(i) => Some(*i as f64),
         Value::Float(f) => Some(*f),
@@ -67,11 +85,11 @@ fn numeric(v: &Value) -> Option<f64> {
     }
 }
 
-/// `a == b` Python: `int`/`float`/`bool` dibandingkan secara numerik (`0 == 0.0`, `True == 1`), tipe lain harus
-/// sama persis (`date != "2026-12-07"`, `date != datetime`, `None` hanya sama dengan `None`).
+/// Python `a == b`: `int`/`float`/`bool` are compared numerically (`0 == 0.0`, `True == 1`), other types must be
+/// exactly equal (`date != "2026-12-07"`, `date != datetime`, `None` only equals `None`).
 pub fn py_eq(a: &Value, b: &Value) -> bool {
     if let (Some(x), Some(y)) = (numeric(a), numeric(b)) {
-        // Int vs Int dibandingkan tepat (tanpa lewat f64).
+        // Int vs Int is compared exactly (not through f64).
         if let (Value::Int(i), Value::Int(j)) = (a, b) {
             return i == j;
         }
@@ -88,11 +106,11 @@ pub fn py_eq(a: &Value, b: &Value) -> bool {
     }
 }
 
-/// `cstr(x)` = `frappe.as_unicode(x)`: `None` -> `""`, string apa adanya, selain itu `str(x)`.
+/// `cstr(x)` = `frappe.as_unicode(x)`: `None` -> `""`, a string as is, otherwise `str(x)`.
 ///
-/// `str(timedelta)` Python berbeda dengan `format_timedelta`; hanya bentuk tanpa hari yang sama, dan Karat M1
-/// tidak memformat Time lewat jalur ini. `str()` list/dict memakai repr Python yang tidak di-port: hasilnya JSON
-/// kompak (pemanggil yang hasilnya terlihat dari luar menolak list/dict lebih dulu).
+/// Python `str(timedelta)` differs from `format_timedelta`; only the form without days is the same, and Karat M1 does
+/// not format Time through this path. `str()` of list/dict uses the Python repr, which is not ported: the result is
+/// compact JSON (callers whose result is visible from outside reject list/dict first).
 pub fn cstr(v: &Value) -> String {
     match v {
         Value::Null => String::new(),
@@ -110,44 +128,55 @@ pub fn cstr(v: &Value) -> String {
     }
 }
 
-/// `repr(x)` Python untuk nilai hasil `json.loads` (`None`, `True`, int, float, str, list, dict). None bila ada
-/// string dengan karakter non-ASCII: `repr` meng-escape karakter yang tidak `isprintable()` menurut kategori Unicode,
-/// yang tidak di-port (pemanggil menjawab D-4).
+/// Python `repr(x)` for a value from `json.loads` (`None`, `True`, int, float, str, list, dict). None when there is a
+/// string with a non-ASCII character: `repr` escapes characters that are not `isprintable()` by Unicode category,
+/// which is not ported (the caller answers D-4).
 pub fn py_repr_json(j: &Json) -> Option<String> {
-    Some(match j {
-        Json::Null => "None".to_owned(),
-        Json::Bool(true) => "True".to_owned(),
-        Json::Bool(false) => "False".to_owned(),
-        Json::Number(n) => match (n.as_i64(), n.as_u64(), n.as_f64()) {
-            (Some(i), _, _) => i.to_string(),
-            (None, Some(u), _) => u.to_string(),
-            (None, None, Some(f)) => py_float_repr(f),
-            _ => return None,
-        },
-        Json::String(s) if s.is_ascii() => karat_core::pystr::repr_str(s),
-        Json::String(_) => return None,
-        Json::Array(items) => {
-            let parts = items.iter().map(py_repr_json).collect::<Option<Vec<_>>>()?;
-            format!("[{}]", parts.join(", "))
-        }
-        Json::Object(map) => {
-            let mut parts = Vec::with_capacity(map.len());
-            for (k, v) in map {
-                if !k.is_ascii() {
-                    return None;
-                }
-                parts.push(format!(
-                    "{}: {}",
-                    karat_core::pystr::repr_str(k),
-                    py_repr_json(v)?
-                ));
-            }
-            format!("{{{}}}", parts.join(", "))
-        }
-    })
+    let mut out = String::new();
+    write_repr_json(&mut out, j)?;
+    Some(out)
 }
 
-/// Teks `str` Python bila nilainya `str`.
+/// All levels write to one `out`, so the cost is the length of the result, not multiplied by its depth.
+fn write_repr_json(out: &mut String, j: &Json) -> Option<()> {
+    let ascii = |s: &str| s.is_ascii().then(|| karat_core::pystr::repr_str(s));
+    match j {
+        Json::Null => out.push_str("None"),
+        Json::Bool(true) => out.push_str("True"),
+        Json::Bool(false) => out.push_str("False"),
+        Json::Number(n) => out.push_str(&match (n.as_i64(), n.as_u64(), n.as_f64()) {
+            (Some(i), _, _) => i.to_string(),
+            (None, Some(u), _) => u.to_string(),
+            (None, None, f) => py_float_repr(f?),
+        }),
+        Json::String(s) => out.push_str(&ascii(s)?),
+        Json::Array(items) => {
+            out.push('[');
+            for (i, v) in items.iter().enumerate() {
+                if i > 0 {
+                    out.push_str(", ");
+                }
+                write_repr_json(out, v)?;
+            }
+            out.push(']');
+        }
+        Json::Object(map) => {
+            out.push('{');
+            for (i, (k, v)) in map.iter().enumerate() {
+                if i > 0 {
+                    out.push_str(", ");
+                }
+                out.push_str(&ascii(k)?);
+                out.push_str(": ");
+                write_repr_json(out, v)?;
+            }
+            out.push('}');
+        }
+    }
+    Some(())
+}
+
+/// Python `str` text when the value is a `str`.
 pub fn as_str(v: &Value) -> Option<&str> {
     match v {
         Value::Str(s) => Some(s),
@@ -166,7 +195,7 @@ pub fn is_dict(v: &Value) -> bool {
     matches!(v, Value::Json(Json::Object(_)))
 }
 
-/// `len(s)` Python untuk `str`: jumlah code point.
+/// Python `len(s)` for `str`: the number of code points.
 pub fn py_len(s: &str) -> usize {
     s.chars().count()
 }
@@ -177,7 +206,7 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn from_json_seperti_json_loads() {
+    fn from_json_like_json_loads() {
         assert_eq!(from_json(&json!(3)), Value::Int(3));
         assert_eq!(from_json(&json!(3.0)), Value::Float(3.0));
         assert_eq!(from_json(&json!("3")), Value::from("3"));
@@ -187,7 +216,7 @@ mod tests {
     }
 
     #[test]
-    fn eq_seperti_python() {
+    fn eq_like_python() {
         assert!(py_eq(&Value::Int(0), &Value::Float(0.0)));
         assert!(py_eq(&Value::Json(json!(true)), &Value::Int(1)));
         assert!(!py_eq(&Value::Int(5), &Value::from("5")));
@@ -199,7 +228,7 @@ mod tests {
     }
 
     #[test]
-    fn cstr_seperti_python() {
+    fn cstr_like_python() {
         assert_eq!(cstr(&Value::Null), "");
         assert_eq!(cstr(&Value::Float(1.0)), "1.0");
         assert_eq!(cstr(&Value::Float(1e16)), "1e+16");
@@ -207,9 +236,9 @@ mod tests {
         assert_eq!(cstr(&Value::Int(7)), "7");
     }
 
-    /// DOC-7: `str(list/dict)` Python untuk pesan AssertionError (dicek di oracle).
+    /// DOC-7: Python `str(list/dict)` for the AssertionError message (checked on the oracle).
     #[test]
-    fn repr_json_seperti_python() {
+    fn json_repr_like_python() {
         assert_eq!(
             py_repr_json(&json!([1, "it's", null, true, 2.5, {"k": [1e16]}])).as_deref(),
             Some("[1, \"it's\", None, True, 2.5, {'k': [1e+16]}]")
@@ -217,5 +246,39 @@ mod tests {
         assert_eq!(py_repr_json(&json!({"a": 1})).as_deref(), Some("{'a': 1}"));
         assert_eq!(py_repr_json(&json!(["\n"])).as_deref(), Some("['\\n']"));
         assert_eq!(py_repr_json(&json!(["é"])), None, "non-ASCII: D-4");
+        assert_eq!(py_repr_json(&json!([{"é": 1}])), None, "non-ASCII: D-4");
+        assert_eq!(
+            py_repr_json(&json!({"a": {"b": [], "c": {}}, "d": [[1, 2], 3]})).as_deref(),
+            Some("{'a': {'b': [], 'c': {}}, 'd': [[1, 2], 3]}")
+        );
+    }
+
+    /// The innermost content is copied once, not once per level: 1,000 levels are almost as fast as the content alone.
+    #[test]
+    fn repr_proportional_to_its_output() {
+        let leaf = json!("x".repeat(1024 * 1024));
+        let deep = (0..1_000).fold(leaf.clone(), |v, i| {
+            if i % 2 == 0 {
+                Json::Array(vec![v])
+            } else {
+                Json::Object([("k".to_owned(), v)].into_iter().collect())
+            }
+        });
+        let fastest = |v| {
+            let run = |_| {
+                let start = std::time::Instant::now();
+                let text = py_repr_json(v).unwrap();
+                (start.elapsed(), text.len())
+            };
+            (0..3).map(run).min().unwrap()
+        };
+        let ((leaf, short), (deep, long)) = (fastest(&leaf), fastest(&deep));
+        println!(
+            "TIME repr {} us, its content only {} us",
+            deep.as_micros(),
+            leaf.as_micros()
+        );
+        assert_eq!(long, short + 500 * "[]".len() + 500 * "{'k': }".len());
+        assert!(deep < leaf * 3, "{deep:?} {leaf:?}");
     }
 }

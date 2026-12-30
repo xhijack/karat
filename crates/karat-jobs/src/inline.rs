@@ -1,34 +1,35 @@
-//! Antrean Inline (`KARAT_JOBS_BACKEND=inline`, bawaan sampai peralihan S10 `658f1a7`, kini pilihan dan antrean uji
-//! DB; M5-D9 g): padanan `frappe.enqueue`
-//! (`utils/background_jobs.py:enqueue`) yang menjalankan job **in-process sesudah commit**, sebelum respons, di
-//! transaksi baru per job. Ini perilaku DEV-29 sekarang (runner after-commit M3-D4) untuk pemanggil `ctx.enqueue`:
+//! The Inline queue (`KARAT_JOBS_BACKEND=inline`, the default until the S10 switch `658f1a7`, now an option and the
+//! queue of DB tests; M5-D9 g): counterpart of `frappe.enqueue` (`utils/background_jobs.py:enqueue`) that runs the job
+//! **in-process after the commit**, before the response, in a new transaction per job. This is the current DEV-29
+//! behaviour (the M3-D4 after-commit runner) for callers of `ctx.enqueue`:
 //!
-//! - langkah 1-13 lewat [`karat_core::jobs::run_enqueue`] (dedup, `create_job_id`, `now`, `_check_queue_size`,
-//!   `enqueue_after_commit`), sama dengan antrean Redis S10;
-//! - setiap job menjadi satu `AfterCommit::Job` di transaksi pemanggil: dijalankan runner `karat-http`
-//!   (`after_commit::run_ready`) sesudah commit, FIFO, dengan `Ctx` berjembatan buatan runner yang dijadikan `Ctx` job
-//!   (`after_commit_jobs::as_job_ctx`: tanpa request, `frappe.local.job`); commit bila sukses, rollback dan log bila
-//!   gagal; antrean after-commit `Ctx` job (realtime, enqueue bertingkat) ditambahkan di belakang antrean runner,
-//!   jadi urutan sama dengan worker FIFO upstream. Dibuang saat rollback;
-//! - enqueue langsung juga diikat ke commit (DEV-29: upstream mendorong ke Redis sebelum commit dan job tetap jalan
-//!   walau request rollback) dan menandai request `flags.commit` supaya GET/QUERY tidak membuangnya (preseden
-//!   `update_last_synced_on`, `karat-desk/src/nav/widgets.rs`); hasilnya tetap `Some(job_id)`;
-//! - status job: enqueue langsung `queued` sejak enqueue sampai dijalankan (id yang menunggu commit dicatat di `Ctx`
-//!   pemanggil, karena upstream sudah menaruhnya di Redis), `started` selama berjalan. `enqueue_after_commit` belum
-//!   `queued` sebelum commit (upstream `frappe.db.after_commit.add(enqueue_call)`: belum ada di Redis, jadi `get_job`
-//!   dedup tidak melihatnya). Catatan "menunggu commit" terikat ke item `AfterCommit::Job`-nya (G1C-1 review G1,
-//!   K-M5-20): dilepas saat item dibuang rollback (`database.py:rollback` -> `after_commit.reset()`) dan saat job mulai
-//!   berjalan, sehingga dedup sesudah rollback atau sesudah job selesai di `Ctx` yang sama diterima seperti upstream
-//!   (`background_jobs.py:enqueue` 164-180: hanya job `queued`/`started` di Redis yang menahan; job selesai dihapus
-//!   lalu di-enqueue ulang). Job selesai/gagal langsung dibuang dari penyimpanan: satu-satunya pembacanya (dedup
-//!   `enqueue`, `is_job_enqueued`) memperlakukan `finished`/`failed` sama dengan job yang tidak ada (`job.delete()` lalu
-//!   enqueue ulang). Sisa beda waktu (sama dengan antrean Redis S10, runner di akhir request): job `enqueue_after_commit`
-//!   yang sudah di-commit tengah handler belum terlihat `queued` sampai runner mendorongnya di akhir request. Daftar RQ
-//!   Job tetap M7 (S-QUERY-04);
-//! - envelope yang didorong langsung lewat `JobQueue::push` (bukan lewat `run_enqueue`) disimpan dan dijalankan oleh
+//! - steps 1-13 go through [`karat_core::jobs::run_enqueue`] (dedup, `create_job_id`, `now`, `_check_queue_size`,
+//!   `enqueue_after_commit`), same as the S10 Redis queue;
+//! - every job becomes one `AfterCommit::Job` in the caller's transaction: the `karat-http` runner
+//!   (`after_commit::run_ready`) runs it after the commit, FIFO, with a bridged `Ctx` made by the runner and turned
+//!   into a job `Ctx` (`after_commit_jobs::as_job_ctx`: without a request, `frappe.local.job`); commit on success,
+//!   rollback and log on failure; the after-commit queue of the job `Ctx` (realtime, nested enqueues) is appended to
+//!   the runner's queue, so the order is the same as upstream's FIFO worker. Dropped on rollback;
+//! - a direct enqueue is tied to the commit too (DEV-29: upstream pushes to Redis before the commit and the job still
+//!   runs even if the request rolls back) and marks the request `flags.commit` so that GET/QUERY does not drop it
+//!   (precedent `update_last_synced_on`, `karat-desk/src/nav/widgets.rs`); its result is still `Some(job_id)`;
+//! - job status: a direct enqueue is `queued` from the enqueue until it is run (ids waiting for the commit are recorded
+//!   in the caller's `Ctx`, because upstream has already put them in Redis), `started` while it runs.
+//!   `enqueue_after_commit` is not `queued` before the commit (upstream `frappe.db.after_commit.add(enqueue_call)`: not
+//!   in Redis yet, so the dedup `get_job` does not see it). The "waiting for commit" record is tied to its
+//!   `AfterCommit::Job` item (G1C-1 of review G1, K-M5-20): it is released when the item is dropped by a rollback
+//!   (`database.py:rollback` -> `after_commit.reset()`) and when the job starts to run, so that a dedup after a
+//!   rollback or after the job has finished in the same `Ctx` is accepted as upstream (`background_jobs.py:enqueue`
+//!   164-180: only a job that is `queued`/`started` in Redis blocks; a finished job is deleted and then enqueued
+//!   again). A finished/failed job is dropped from the store right away: its only readers (the dedup of `enqueue`,
+//!   `is_job_enqueued`) treat `finished`/`failed` the same as a job that does not exist (`job.delete()` and then
+//!   enqueue again). The remaining timing difference (same as the S10 Redis queue, with the runner at the end of the
+//!   request): an `enqueue_after_commit` job that was committed in the middle of the handler is not visible as `queued`
+//!   until the runner pushes it at the end of the request. The RQ Job list is empty with this queue;
+//! - an envelope that is pushed directly through `JobQueue::push` (not through `run_enqueue`) is stored and run by
 //!   `after_push` ([`InlineQueue::drain_site`]);
-//! - job gagal hanya dicatat `tracing::error!` seperti runner DEV-29 sekarang; Error Log `background_job` (DEV-37
-//!   diperluas), retry deadlock, timeout, dan worker at-least-once milik S9/S10.
+//! - a failed job is only logged with `tracing::error!` like the current DEV-29 runner; the `background_job` Error Log
+//!   (extended DEV-37), deadlock retries, timeouts, and the at-least-once worker belong to S9/S10.
 
 use karat_core::after_commit::{AfterCommit, Job};
 use karat_core::ctx::GUEST;
@@ -36,38 +37,41 @@ use karat_core::jobs::{
     EnqueueRequest, JobEnvelope, JobId, JobQueue, JobStatus, QueueName, run_enqueue,
 };
 use karat_core::{BoxFuture, Ctx, ExcType, FrappeError, FrappeResult, Site};
+use karat_http::pipeline::check_hook_app_installed;
 use karat_http::registry::{JobSpec, Registry};
 use serde_json::{Map, Value as Json};
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard};
 
-/// Satu job di penyimpanan Inline.
+/// One job in the Inline store.
 #[derive(Debug)]
 struct Entry {
-    /// Envelope untuk job yang didorong langsung (`push`); `None` untuk job `run_enqueue` (dibawa `AfterCommit::Job`).
+    /// The envelope for a job that was pushed directly (`push`); `None` for a `run_enqueue` job (carried by
+    /// `AfterCommit::Job`).
     env: Option<JobEnvelope>,
     queue: QueueName,
     status: JobStatus,
 }
 
-/// Penyimpanan per site (kunci = nama site `frappe.local.site`).
+/// The store per site (key = the site name `frappe.local.site`).
 #[derive(Debug, Default)]
 struct SiteJobs {
-    /// Urutan antre job yang didorong langsung (`at_front` di depan).
+    /// The queue order of directly pushed jobs (`at_front` in front).
     queue: VecDeque<JobId>,
     /// Job `queued`/`started`.
     jobs: HashMap<JobId, Entry>,
-    /// Ada drain `push` yang sedang berjalan untuk site ini (proses ini).
+    /// A `push` drain is running for this site (in this process).
     draining: bool,
-    /// Jumlah job yang sudah dijalankan (dibaca [`crate::testing::drain`]).
+    /// The number of jobs that have been run (read by [`crate::testing::drain`]).
     executed: usize,
 }
 
 type State = Arc<Mutex<HashMap<String, SiteJobs>>>;
 
-/// Id job yang di-enqueue langsung oleh `Ctx` ini dan masih menunggu commit atau runner (dedup di dalam satu request),
-/// di `ctx.ext`, dengan jumlah item per id. Setiap catatan dimiliki satu [`PendingMark`] yang dibawa item
-/// `AfterCommit::Job`-nya (G1C-1): item dibuang rollback = catatan lepas; job mulai berjalan = catatan lepas.
+/// The ids of jobs that were enqueued directly by this `Ctx` and still wait for the commit or the runner (dedup within
+/// one request), in `ctx.ext`, with the number of items per id. Every record is owned by one [`PendingMark`] that its
+/// `AfterCommit::Job` item carries (G1C-1): item dropped by a rollback = record released; job starts to run = record
+/// released.
 #[derive(Debug, Default, Clone)]
 pub(crate) struct InlinePending(Arc<Mutex<HashMap<JobId, usize>>>);
 
@@ -81,8 +85,8 @@ impl InlinePending {
     }
 }
 
-/// Satu catatan "menunggu commit" [`InlinePending`]; dilepas saat di-drop (item `AfterCommit::Job` dibuang rollback,
-/// atau job mulai berjalan di [`run_job`]).
+/// One "waiting for commit" record of [`InlinePending`]; released on drop (the `AfterCommit::Job` item is dropped by a
+/// rollback, or the job starts to run in [`run_job`]).
 struct PendingMark {
     set: InlinePending,
     id: JobId,
@@ -104,7 +108,7 @@ impl Drop for PendingMark {
     }
 }
 
-/// Antrean job in-process (lihat dokumen modul). Satu instans per proses, dipasang komposisi lewat
+/// The in-process job queue (see the module docs). One instance per process, installed by the composition through
 /// `Registry::job_queue` ([`crate::install`]).
 #[derive(Debug)]
 pub struct InlineQueue {
@@ -114,13 +118,13 @@ pub struct InlineQueue {
 }
 
 fn lock(state: &State) -> MutexGuard<'_, HashMap<String, SiteJobs>> {
-    // Setiap mutasi selesai di dalam satu kunci, jadi isi tetap konsisten walau thread lain panik.
+    // Every mutation completes under one lock, so the content stays consistent even if another thread panics.
     state
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-/// Tandai job `started` (dibuat bila belum ada: job `run_enqueue` baru tercatat saat mulai).
+/// Mark a job as `started` (created if it does not exist yet: a `run_enqueue` job is only recorded when it starts).
 fn mark_started(state: &State, site: &str, id: &JobId, queue: QueueName) {
     let mut sites = lock(state);
     let s = sites.entry(site.to_owned()).or_default();
@@ -139,7 +143,7 @@ fn mark_started(state: &State, site: &str, id: &JobId, queue: QueueName) {
     }
 }
 
-/// Job selesai/gagal: dibuang dari penyimpanan (lihat dokumen modul), hitungan naik.
+/// Job finished/failed: dropped from the store (see the module docs), the count goes up.
 fn mark_done(state: &State, site: &str, id: &JobId) {
     let mut sites = lock(state);
     let s = sites.entry(site.to_owned()).or_default();
@@ -148,8 +152,8 @@ fn mark_done(state: &State, site: &str, id: &JobId) {
 }
 
 impl InlineQueue {
-    /// Antrean dengan salinan job terdaftar di `reg` (`Registry::jobs`; dipanggil sesudah semua crate fitur
-    /// mendaftar) dan `site_count` untuk batas `_check_queue_size` (`_site_count`).
+    /// A queue with a copy of the jobs registered in `reg` (`Registry::jobs`; called after all feature crates have
+    /// registered) and `site_count` for the `_check_queue_size` limit (`_site_count`).
     pub fn from_registry(reg: &Registry, site_count: usize) -> Self {
         Self {
             specs: reg.jobs().map(|s| (s.method.clone(), s.clone())).collect(),
@@ -158,8 +162,8 @@ impl InlineQueue {
         }
     }
 
-    /// Jumlah job `queued` site `site` (di antrean `queue`, atau semua) yang sudah tercatat di penyimpanan
-    /// (`q.count`).
+    /// The number of `queued` jobs of the site `site` (in the queue `queue`, or all queues) that are recorded in the
+    /// store (`q.count`).
     pub fn queued(&self, site: &str, queue: Option<QueueName>) -> usize {
         lock(&self.state).get(site).map_or(0, |s| {
             s.jobs
@@ -170,7 +174,7 @@ impl InlineQueue {
         })
     }
 
-    /// Jumlah job site `site` yang sudah dijalankan antrean ini.
+    /// The number of jobs of the site `site` that this queue has run.
     pub fn executed(&self, site: &str) -> usize {
         lock(&self.state).get(site).map_or(0, |s| s.executed)
     }
@@ -195,8 +199,8 @@ impl InlineQueue {
         }
     }
 
-    /// Satu `AfterCommit::Job` per job (lihat dokumen modul); `mark` (enqueue langsung) ikut dibawa item supaya
-    /// catatan "menunggu commit" lepas bersama item.
+    /// One `AfterCommit::Job` per job (see the module docs); the item carries `mark` (direct enqueue) so that the
+    /// "waiting for commit" record is released together with the item.
     fn defer(&self, ctx: &mut Ctx, env: JobEnvelope, mark: Option<PendingMark>) {
         let state = self.state.clone();
         let spec = self.specs.get(&env.method).cloned();
@@ -209,7 +213,7 @@ impl InlineQueue {
         )));
     }
 
-    /// Mulai drain `push` site bila belum ada yang berjalan.
+    /// Start a `push` drain of the site if none is running.
     fn try_begin(&self, site: &str) -> bool {
         let mut sites = lock(&self.state);
         let s = sites.entry(site.to_owned()).or_default();
@@ -220,8 +224,8 @@ impl InlineQueue {
         true
     }
 
-    /// Selesai drain; `true` bila antrean kosong. Diperiksa di bawah kunci yang sama supaya push yang melihat
-    /// `draining` sesaat sebelum dilepas tidak tertinggal.
+    /// Finish the drain; `true` if the queue is empty. Checked under the same lock, so that a push that saw
+    /// `draining` just before it was released is not left behind.
     fn end(&self, site: &str) -> bool {
         let mut sites = lock(&self.state);
         match sites.get_mut(site) {
@@ -233,7 +237,7 @@ impl InlineQueue {
         }
     }
 
-    /// Ambil job `push` antre berikutnya dan tandai `started`.
+    /// Take the next queued `push` job and mark it `started`.
     fn next(&self, site: &str) -> Option<JobEnvelope> {
         let mut sites = lock(&self.state);
         let s = sites.get_mut(site)?;
@@ -249,10 +253,10 @@ impl InlineQueue {
         None
     }
 
-    /// Jalankan semua job yang didorong langsung lewat [`JobQueue::push`] untuk site `parent` sampai kosong, dengan
-    /// `parent` sebagai induk `Ctx` job (`after_commit_jobs::job_ctx_for`, jembatan diwarisi). Drain bertingkat dan
-    /// drain serentak request lain untuk site yang sama tidak memulai putaran kedua: putaran yang berjalan mengambil
-    /// job barunya. Mengembalikan jumlah job yang dijalankan.
+    /// Run all jobs that were pushed directly through [`JobQueue::push`] for the site of `parent` until the queue is
+    /// empty, with `parent` as the parent of the job `Ctx` (`after_commit_jobs::job_ctx_for`, bridges are inherited). A
+    /// nested drain and a concurrent drain of another request for the same site do not start a second round: the
+    /// running round takes their new jobs. Returns the number of jobs that were run.
     pub async fn drain_site(&self, parent: &mut Ctx) -> usize {
         let site = parent.site.name.clone();
         let mut ran = 0usize;
@@ -277,8 +281,9 @@ impl InlineQueue {
         ran
     }
 
-    /// Satu job `push` (port `execute_job` yang relevan untuk Inline): `Ctx` tanpa request sebagai peng-enqueue,
-    /// handler terdaftar, commit bila sukses, rollback dan log bila gagal, lalu antrean after-commit `Ctx` job.
+    /// One `push` job (port of the parts of `execute_job` that matter for Inline): a `Ctx` without a request as the
+    /// enqueuer, the registered handler, commit on success, rollback and log on failure, then the after-commit queue of
+    /// the job `Ctx`.
     async fn execute(&self, parent: &mut Ctx, env: JobEnvelope) {
         let mut jctx = karat_http::after_commit_jobs::job_ctx_for(parent, &env);
         if jctx.user_type.is_none() && jctx.user != GUEST {
@@ -290,7 +295,7 @@ impl InlineQueue {
         match result {
             Ok(()) => {
                 if let Err(e) = jctx.db.commit_and_chain().await {
-                    tracing::error!(method = %env.method, job_id = %env.id, error = %e, "commit job inline gagal");
+                    tracing::error!(method = %env.method, job_id = %env.id, error = %e, "inline job commit failed");
                 }
             }
             Err(err) => {
@@ -299,10 +304,10 @@ impl InlineQueue {
                     job_id = %env.id,
                     exc_type = err.exc.name(),
                     error = %err,
-                    "job inline gagal"
+                    "inline job failed"
                 );
                 if let Err(e) = jctx.db.rollback_and_chain().await {
-                    tracing::error!(method = %env.method, error = %e, "rollback job inline gagal");
+                    tracing::error!(method = %env.method, error = %e, "inline job rollback failed");
                 }
             }
         }
@@ -310,31 +315,32 @@ impl InlineQueue {
     }
 }
 
-/// Pembangun `Ctx` untuk item `AfterCommit::Job` milik `Ctx` job (runner `after_commit::run_ready`): `Ctx` job
-/// runner (`after_commit::job_ctx`) dengan jembatan induk diwarisi.
+/// The `Ctx` builder for the `AfterCommit::Job` items of a job `Ctx` (runner `after_commit::run_ready`): the runner's
+/// job `Ctx` (`after_commit::job_ctx`) with the parent's bridges inherited.
 pub(crate) fn job_ctx_maker(parent: &Ctx, user: &str) -> Ctx {
     let mut j = karat_http::after_commit::job_ctx(parent, user);
     karat_http::after_commit_jobs::inherit_bridges(parent, &mut j);
     j
 }
 
-/// Handler job terdaftar atas `jctx` (`frappe.call(method, **kwargs)` di `execute_job`); nilai kembali dibuang
-/// (hasil RQ tidak disimpan Inline).
+/// The registered job handler on `jctx` (`frappe.call(method, **kwargs)` in `execute_job`); the return value is dropped
+/// (Inline does not store the RQ result).
 async fn call(
     spec: Option<Arc<JobSpec>>,
     jctx: &mut Ctx,
     method: &str,
     kwargs: Map<String, Json>,
 ) -> FrappeResult<()> {
+    check_hook_app_installed(jctx, method).await?;
     match spec {
         Some(spec) => (spec.handler)(jctx, kwargs).await.map(|_| ()),
         None => Err(unknown_job(method)),
     }
 }
 
-/// Badan `AfterCommit::Job` satu job `run_enqueue`: `Ctx` runner dijadikan `Ctx` job, status `started` (catatan
-/// "menunggu commit" `mark` dilepas: sejak ini penyimpanan bersama yang mencatatnya), handler, lalu dibuang dari
-/// penyimpanan. Commit/rollback dan log galat oleh runner (DEV-29).
+/// The body of the `AfterCommit::Job` of one `run_enqueue` job: the runner's `Ctx` becomes a job `Ctx`, status
+/// `started` (the "waiting for commit" record `mark` is released: from here on the shared store records it), the
+/// handler, then it is dropped from the store. Commit/rollback and the error log are done by the runner (DEV-29).
 async fn run_job(
     jctx: &mut Ctx,
     state: State,
@@ -351,12 +357,13 @@ async fn run_job(
     let result = call(spec, jctx, &env.method, env.kwargs).await;
     mark_done(&state, &env.site, &env.id);
     if result.is_ok() {
-        tracing::info!(method = %env.method, job_id = %env.id, "job inline selesai");
+        tracing::info!(method = %env.method, job_id = %env.id, "inline job finished");
     }
     result
 }
 
-/// Lepas penanda `draining` bila putaran drain berhenti tanpa lewat [`InlineQueue::end`] (panik di handler).
+/// Release the `draining` marker if the drain round stops without going through [`InlineQueue::end`] (panic in a
+/// handler).
 struct DrainGuard<'a> {
     queue: &'a InlineQueue,
     site: &'a str,
@@ -371,8 +378,8 @@ impl Drop for DrainGuard<'_> {
     }
 }
 
-/// `User.user_type` peng-enqueue untuk `Ctx` job (`frappe.set_user(user)`; `is_system_user` membaca
-/// `get_cached_value("User", user, "user_type")`). Gagal dibaca: tetap `None`, dicatat.
+/// The enqueuer's `User.user_type` for the job `Ctx` (`frappe.set_user(user)`; `is_system_user` reads
+/// `get_cached_value("User", user, "user_type")`). If it cannot be read: it stays `None` and is logged.
 async fn fill_user_type(jctx: &mut Ctx) {
     let user = jctx.user.clone();
     let res = match jctx.db.conn().await {
@@ -388,16 +395,16 @@ async fn fill_user_type(jctx: &mut Ctx) {
     };
     match res {
         Ok(t) => jctx.user_type = t.flatten(),
-        Err(e) => tracing::warn!(user = %user, error = %e, "user_type job tidak terbaca"),
+        Err(e) => tracing::warn!(user = %user, error = %e, "job user_type cannot be read"),
     }
 }
 
-/// `frappe.get_attr(method)` untuk method yang tidak didaftarkan lewat `Registry::job` (galat komposisi: setiap
-/// pemanggil `ctx.enqueue` mendaftarkan handlernya).
+/// `frappe.get_attr(method)` for a method that was not registered through `Registry::job` (composition error: every
+/// caller of `ctx.enqueue` registers its handler).
 fn unknown_job(method: &str) -> FrappeError {
     FrappeError::new(
         ExcType::ImportError,
-        format!("Karat: job {method} tidak terdaftar (Registry::job)"),
+        format!("Karat: job {method} is not registered (Registry::job)"),
     )
 }
 
@@ -410,8 +417,8 @@ impl JobQueue for InlineQueue {
         Box::pin(run_enqueue(self, ctx, req))
     }
 
-    /// Simpan envelope sebagai `queued` (`at_front` di depan) untuk [`InlineQueue::drain_site`]. `job_id` yang sudah
-    /// antre ditimpa tanpa entri antrean kedua (V1: hash RQ ditimpa).
+    /// Store an envelope as `queued` (`at_front` in front) for [`InlineQueue::drain_site`]. A `job_id` that is already
+    /// queued is overwritten without a second queue entry (V1: the RQ hash is overwritten).
     fn push<'a>(&'a self, site: &'a Site, env: JobEnvelope) -> BoxFuture<'a, FrappeResult<()>> {
         {
             let mut sites = lock(&self.state);
@@ -482,6 +489,7 @@ impl JobQueue for InlineQueue {
         kwargs: Map<String, Json>,
     ) -> BoxFuture<'a, FrappeResult<Option<Json>>> {
         Box::pin(async move {
+            check_hook_app_installed(ctx, method).await?;
             match self.specs.get(method).cloned() {
                 Some(spec) => (spec.handler)(ctx, kwargs).await,
                 None => Err(unknown_job(method)),
@@ -489,8 +497,9 @@ impl JobQueue for InlineQueue {
         })
     }
 
-    /// Enqueue langsung diikat ke commit (DEV-29, lihat dokumen modul) dan request ditandai `flags.commit`; id dicatat
-    /// "menunggu commit" untuk dedup (upstream sudah di Redis), lepas bersama item `AfterCommit::Job`-nya.
+    /// A direct enqueue is tied to the commit (DEV-29, see the module docs) and the request is marked `flags.commit`;
+    /// the id is recorded as "waiting for commit" for the dedup (upstream already has it in Redis), released together
+    /// with its `AfterCommit::Job` item.
     fn push_now<'a>(
         &'a self,
         ctx: &'a mut Ctx,
@@ -502,9 +511,9 @@ impl JobQueue for InlineQueue {
         Box::pin(async { Ok(()) })
     }
 
-    /// `enqueue_after_commit`: satu `AfterCommit::Job` tanpa catatan "menunggu commit" (G1C-1: upstream
-    /// `frappe.db.after_commit.add(enqueue_call)` belum menaruh job di Redis, jadi dedup sebelum commit tidak
-    /// melihatnya dan rollback membuangnya).
+    /// `enqueue_after_commit`: one `AfterCommit::Job` without a "waiting for commit" record (G1C-1: upstream's
+    /// `frappe.db.after_commit.add(enqueue_call)` has not put the job in Redis yet, so a dedup before the commit does
+    /// not see it and a rollback drops it).
     fn defer_after_commit(&self, ctx: &mut Ctx, env: JobEnvelope) {
         self.defer(ctx, env, None);
     }
@@ -524,7 +533,7 @@ mod tests {
     use karat_core::RequestHead;
     use std::sync::LazyLock;
 
-    /// Catatan eksekusi uji: (tag, kejadian). Setiap uji memakai tag sendiri (uji berjalan paralel).
+    /// The execution record of the tests: (tag, event). Every test uses its own tag (tests run in parallel).
     static LOG: LazyLock<Mutex<Vec<(String, String)>>> = LazyLock::new(|| Mutex::new(Vec::new()));
 
     fn log(tag: &str, what: String) {
@@ -548,7 +557,7 @@ mod tests {
             .to_owned()
     }
 
-    /// Mencatat user, request, dan `frappe.local.job`.
+    /// Records the user, the request, and `frappe.local.job`.
     fn record<'a>(
         ctx: &'a mut Ctx,
         kwargs: Map<String, Json>,
@@ -568,18 +577,18 @@ mod tests {
         })
     }
 
-    /// Gagal dengan ValidationError.
+    /// Fails with ValidationError.
     fn fail<'a>(
         _ctx: &'a mut Ctx,
         kwargs: Map<String, Json>,
     ) -> BoxFuture<'a, FrappeResult<Option<Json>>> {
         Box::pin(async move {
             log(&tag_of(&kwargs), "fail".into());
-            Err(FrappeError::new(ExcType::ValidationError, "gagal"))
+            Err(FrappeError::new(ExcType::ValidationError, "failed"))
         })
     }
 
-    /// Meng-enqueue job `record` dari dalam job (enqueue bertingkat).
+    /// Enqueues the job `record` from inside a job (nested enqueue).
     fn nested<'a>(
         ctx: &'a mut Ctx,
         kwargs: Map<String, Json>,
@@ -602,9 +611,16 @@ mod tests {
         reg
     }
 
+    /// [`bare_ctx`] with the app `karat`, which owns the test jobs, installed.
     fn ctx(method: &str) -> Ctx {
-        // Pool lazy yang tidak pernah tersambung: handler uji tidak menyentuh DB dan commit tanpa transaksi terbuka
-        // tidak membuka koneksi.
+        let c = bare_ctx(method);
+        karat_db::globals::prime_installed_apps(&c.site, vec!["frappe".into(), "karat".into()]);
+        c
+    }
+
+    fn bare_ctx(method: &str) -> Ctx {
+        // A lazy pool that never connects: the test handlers do not touch the DB, and a commit without an open
+        // transaction does not open a connection.
         let opts = sqlx::mysql::MySqlConnectOptions::new()
             .host("127.0.0.1")
             .port(1);
@@ -631,10 +647,52 @@ mod tests {
         r
     }
 
-    /// Enqueue langsung dan `enqueue_after_commit` tertunda sampai commit (DEV-29), lalu dijalankan sekali dengan
-    /// `Ctx` tanpa request sebagai peng-enqueue; enqueue langsung menandai `flags.commit` dan memberi id job.
+    /// `frappe/__init__.py:get_attr` (1143-1147) before the handler: an app that is not installed on this site is
+    /// rejected, also for a path without a handler, except during `in_install`/`in_uninstall`. A path `frappe.*` does
+    /// not read `installed_apps` (in [`bare_ctx`] that read fails because there is no DB).
     #[tokio::test]
-    async fn job_dijalankan_sesudah_commit() {
+    async fn job_app_must_be_installed() {
+        let mut reg = registry();
+        reg.job(JobSpec::new("app_lain.tasks.record_job", record));
+        reg.job(JobSpec::new("frappe.uji.record_job", record));
+        let mut c = ctx("POST");
+        let q = testing::install(&mut c, &reg);
+        let kwargs = |tag: &str| req("x", tag, 1).kwargs;
+        for method in ["app_lain.tasks.record_job", "app_lain.tasks.tidak_ada"] {
+            let e = q.call_now(&mut c, method, kwargs("app")).await.unwrap_err();
+            assert_eq!(e.exc, ExcType::AppNotInstalledError, "{method}: {e:?}");
+            assert_eq!(e.message, "App app_lain is not installed");
+        }
+        c.enqueue(req("app_lain.tasks.record_job", "app", 2))
+            .await
+            .unwrap();
+        c.db.commit_and_chain().await.unwrap();
+        assert_eq!(testing::drain(&mut c).await.unwrap(), 1);
+        assert!(seen("app").is_empty());
+
+        c.flags.in_install = Some("app_lain".into());
+        q.call_now(&mut c, "app_lain.tasks.record_job", kwargs("app"))
+            .await
+            .unwrap();
+        c.flags.in_install = None;
+        c.flags.in_uninstall = true;
+        q.call_now(&mut c, "app_lain.tasks.record_job", kwargs("app"))
+            .await
+            .unwrap();
+        assert_eq!(seen("app").len(), 2);
+
+        let mut c = bare_ctx("POST");
+        let q = testing::install(&mut c, &reg);
+        q.call_now(&mut c, "frappe.uji.record_job", kwargs("app-frappe"))
+            .await
+            .unwrap();
+        assert_eq!(seen("app-frappe").len(), 1);
+    }
+
+    /// A direct enqueue and `enqueue_after_commit` are deferred until the commit (DEV-29), then run once with
+    /// a `Ctx` without a request as the enqueuer; a direct enqueue marks `flags.commit` and returns the job id.
+    #[tokio::test]
+    async fn job_runs_after_commit() {
         let mut c = ctx("GET");
         let q = testing::install(&mut c, &registry());
         let id = c
@@ -644,13 +702,17 @@ mod tests {
         assert!(id.is_some());
         assert!(
             c.flags.commit,
-            "GET ditandai commit supaya job tidak dibuang"
+            "GET is marked for commit so that the job is not dropped"
         );
         let mut r = req("karat.test.record", "commit", 2);
         r.enqueue_after_commit = true;
         assert_eq!(c.enqueue(r).await.unwrap(), None);
         assert!(seen("commit").is_empty());
-        assert_eq!(testing::drain(&mut c).await.unwrap(), 0, "belum commit");
+        assert_eq!(
+            testing::drain(&mut c).await.unwrap(),
+            0,
+            "not committed yet"
+        );
         c.db.commit_and_chain().await.unwrap();
         assert_eq!(testing::drain(&mut c).await.unwrap(), 2);
         assert_eq!(
@@ -664,9 +726,9 @@ mod tests {
         assert_eq!(testing::drain(&mut c).await.unwrap(), 0);
     }
 
-    /// Rollback membuang job (DEV-29, `enqueue_after_commit`; `database.py:rollback` -> `after_commit.reset()`).
+    /// A rollback drops the job (DEV-29, `enqueue_after_commit`; `database.py:rollback` -> `after_commit.reset()`).
     #[tokio::test]
-    async fn rollback_membuang_job() {
+    async fn rollback_discards_job() {
         let mut c = ctx("POST");
         testing::install(&mut c, &registry());
         let mut r = req("karat.test.record", "rollback", 1);
@@ -692,15 +754,16 @@ mod tests {
         q.job_status(c, &id).await.unwrap()
     }
 
-    /// G1C-1 (review G1, K-M5-20), `enqueue_after_commit` + dedup: belum `queued` sebelum commit (upstream
-    /// `background_jobs.py:enqueue` 250-253 menunda `enqueue_call` ke `frappe.db.after_commit`, jadi `get_job` belum
-    /// melihatnya), rollback membuangnya, dan enqueue dedup sesudah rollback diterima lalu jalan sekali sesudah commit.
+    /// G1C-1 (review G1, K-M5-20), `enqueue_after_commit` + dedup: not `queued` before the commit (upstream
+    /// `background_jobs.py:enqueue` 250-253 defers `enqueue_call` to `frappe.db.after_commit`, so `get_job` does not
+    /// see it yet), a rollback drops it, and a dedup enqueue after the rollback is accepted and runs once after the
+    /// commit.
     #[tokio::test]
-    async fn dedup_sesudah_rollback_diterima_after_commit() {
+    async fn dedup_after_rollback_accepted_after_commit() {
         let mut c = ctx("POST");
         let q = testing::install(&mut c, &registry());
         assert_eq!(c.enqueue(dedup_req("g1c1-a", 1, true)).await.unwrap(), None);
-        assert_eq!(status(&c, &q).await, None, "belum queued sebelum commit");
+        assert_eq!(status(&c, &q).await, None, "not queued before the commit");
         c.db.rollback_and_chain().await.unwrap();
         assert_eq!(status(&c, &q).await, None);
         c.enqueue(dedup_req("g1c1-a", 2, true)).await.unwrap();
@@ -714,11 +777,12 @@ mod tests {
         assert_eq!(status(&c, &q).await, None);
     }
 
-    /// G1C-1, enqueue langsung + dedup: `queued` sampai dijalankan (upstream sudah di Redis); rollback membuang job
-    /// (DEV-29) dan catatan "menunggu commit"-nya, jadi enqueue dedup sesudahnya diterima dan job jalan sekali
-    /// (upstream: job pertama tetap di Redis dan jalan sekali, yang kedua ditahan dedup; jumlah eksekusi sama).
+    /// G1C-1, direct enqueue + dedup: `queued` until it is run (upstream already has it in Redis); a rollback drops the
+    /// job (DEV-29) and its "waiting for commit" record, so a dedup enqueue after that is accepted and the job runs
+    /// once (upstream: the first job stays in Redis and runs once, the second is blocked by the dedup; the number of
+    /// executions is the same).
     #[tokio::test]
-    async fn dedup_sesudah_rollback_diterima_langsung() {
+    async fn dedup_after_rollback_accepted_immediately() {
         let mut c = ctx("POST");
         let q = testing::install(&mut c, &registry());
         assert!(
@@ -731,10 +795,14 @@ mod tests {
         assert_eq!(
             c.enqueue(dedup_req("g1c1-b", 9, false)).await.unwrap(),
             None,
-            "dedup di dalam request"
+            "dedup within the request"
         );
         c.db.rollback_and_chain().await.unwrap();
-        assert_eq!(status(&c, &q).await, None, "catatan lepas saat rollback");
+        assert_eq!(
+            status(&c, &q).await,
+            None,
+            "the record is released on rollback"
+        );
         assert!(
             c.enqueue(dedup_req("g1c1-b", 2, false))
                 .await
@@ -749,10 +817,11 @@ mod tests {
         );
     }
 
-    /// G1C-1: sesudah job selesai, `job_id` yang sama bisa di-enqueue lagi di `Ctx` yang sama (upstream
-    /// `background_jobs.py:enqueue` 176-178: job finished/failed dihapus lalu di-enqueue ulang); juga untuk job gagal.
+    /// G1C-1: after the job has finished, the same `job_id` can be enqueued again in the same `Ctx` (upstream
+    /// `background_jobs.py:enqueue` 176-178: a finished/failed job is deleted and then enqueued again); also for a
+    /// failed job.
     #[tokio::test]
-    async fn sesudah_selesai_job_id_sama_bisa_lagi() {
+    async fn same_job_id_allowed_again_after_finish() {
         let mut c = ctx("POST");
         let q = testing::install(&mut c, &registry());
         assert!(
@@ -763,7 +832,7 @@ mod tests {
         );
         c.db.commit_and_chain().await.unwrap();
         assert_eq!(testing::drain(&mut c).await.unwrap(), 1);
-        assert_eq!(status(&c, &q).await, None, "selesai = tidak antre");
+        assert_eq!(status(&c, &q).await, None, "finished = not queued");
         assert!(
             c.enqueue(dedup_req("g1c1-c", 2, false))
                 .await
@@ -772,7 +841,7 @@ mod tests {
         );
         c.db.commit_and_chain().await.unwrap();
         assert_eq!(testing::drain(&mut c).await.unwrap(), 1);
-        // Job gagal juga tidak menahan dedup berikutnya.
+        // A failed job does not block the next dedup either.
         let mut f = req("karat.test.fail", "g1c1-c", 0);
         f.job_id = Some(DEDUP_ID.into());
         f.deduplicate = true;
@@ -798,12 +867,12 @@ mod tests {
         );
     }
 
-    /// G1C-1: dua `enqueue_after_commit` + dedup dengan `job_id` sama di satu transaksi keduanya ditunda (dedup
-    /// sebelum commit tidak melihat yang pertama), lalu keduanya jalan sesudah commit: upstream memanggil
-    /// `enqueue_call` dua kali (RQ `enqueue_job` mendorong id dua kali; apakah worker RQ menjalankannya dua kali
-    /// diverifikasi S10 di OE, K-M5-22).
+    /// G1C-1: two `enqueue_after_commit` + dedup with the same `job_id` in one transaction are both deferred (the dedup
+    /// before the commit does not see the first one), then both run after the commit: upstream calls
+    /// `enqueue_call` twice (RQ's `enqueue_job` pushes the id twice; whether the RQ worker runs it twice is
+    /// verified by S10 in the OE, K-M5-22).
     #[tokio::test]
-    async fn dua_after_commit_satu_transaksi_keduanya_ditunda() {
+    async fn two_after_commit_in_one_transaction_both_deferred() {
         let mut c = ctx("POST");
         let q = testing::install(&mut c, &registry());
         c.enqueue(dedup_req("g1c1-d", 1, true)).await.unwrap();
@@ -815,9 +884,10 @@ mod tests {
         assert_eq!(seen("g1c1-d").len(), 2);
     }
 
-    /// Dedup di dalam satu request: job_id yang sama menunggu commit dihitung `queued` (upstream sudah di Redis).
+    /// Dedup within one request: the same job_id waiting for the commit counts as `queued` (upstream already has it in
+    /// Redis).
     #[tokio::test]
-    async fn dedup_dalam_request() {
+    async fn dedup_within_request() {
         let mut c = ctx("POST");
         testing::install(&mut c, &registry());
         for n in [1, 2] {
@@ -830,17 +900,17 @@ mod tests {
         c.db.commit_and_chain().await.unwrap();
         assert_eq!(testing::drain(&mut c).await.unwrap(), 1);
         assert_eq!(seen("dedup").len(), 1);
-        // Sesudah dijalankan job tidak lagi antre: enqueue dedup berikutnya diterima.
+        // After it has run the job is no longer queued: the next dedup enqueue is accepted.
         let mut r = req("karat.test.record", "dedup", 3);
         r.job_id = Some("chart-last-synced:inline.localhost:x".into());
         r.deduplicate = true;
         assert!(c.enqueue(r).await.unwrap().is_some());
     }
 
-    /// Job gagal hanya dicatat dan tidak menghentikan job berikutnya; method tidak terdaftar = gagal tercatat;
-    /// enqueue bertingkat dari dalam job ikut dijalankan pada drain yang sama.
+    /// A failed job is only logged and does not stop the next job; an unregistered method = a recorded failure;
+    /// a nested enqueue from inside a job is run in the same drain.
     #[tokio::test]
-    async fn gagal_bertingkat_dan_tidak_terdaftar() {
+    async fn failed_nested_and_unregistered() {
         let mut c = ctx("POST");
         testing::install(&mut c, &registry());
         c.enqueue(req("karat.test.fail", "mix", 0)).await.unwrap();
@@ -862,9 +932,9 @@ mod tests {
         );
     }
 
-    /// `at_front` menaruh job di depan antrean; `push` dengan id yang sama tidak menggandakan entri (V1).
+    /// `at_front` puts the job at the front of the queue; a `push` with the same id does not duplicate the entry (V1).
     #[tokio::test]
-    async fn at_front_dan_push_id_sama() {
+    async fn at_front_and_push_same_id() {
         let mut c = ctx("POST");
         let q = testing::install(&mut c, &registry());
         let site = c.site.clone();
@@ -879,6 +949,7 @@ mod tests {
             is_async: true,
             at_front: front,
             user: "Administrator".into(),
+            max_attempts: None,
             kwargs: req("karat.test.record", "front", n).kwargs,
         };
         q.push(&site, mk(1, false, "a")).await.unwrap();
@@ -890,17 +961,24 @@ mod tests {
         probe.queue = QueueName::Default;
         probe.deduplicate = true;
         probe.job_id = Some("a".into());
-        assert_eq!(c.enqueue(probe).await.unwrap(), None, "job a antre: dedup");
+        assert_eq!(
+            c.enqueue(probe).await.unwrap(),
+            None,
+            "job a is queued: dedup"
+        );
         assert_eq!(testing::drain(&mut c).await.unwrap(), 2);
         let s = seen("front");
         assert_eq!(s.len(), 2);
         assert!(s[0].starts_with("record n=2"), "{s:?}");
-        assert!(s[1].starts_with("record n=3"), "envelope ditimpa: {s:?}");
+        assert!(
+            s[1].starts_with("record n=3"),
+            "envelope overwritten: {s:?}"
+        );
     }
 
-    /// `now=True`: handler dijalankan di `Ctx` pemanggil (request tetap ada), tanpa antrean.
+    /// `now=True`: the handler runs in the caller's `Ctx` (the request is still there), without a queue.
     #[tokio::test]
-    async fn now_di_ctx_pemanggil() {
+    async fn now_in_caller_ctx() {
         let mut c = ctx("POST");
         let q = testing::install(&mut c, &registry());
         let mut r = req("karat.test.record", "now", 7);
@@ -918,9 +996,9 @@ mod tests {
         assert_eq!(e.exc, ExcType::ImportError);
     }
 
-    /// Tanpa antrean terpasang `drain` gagal bertipe.
+    /// Without an installed queue `drain` fails with a typed error.
     #[tokio::test]
-    async fn drain_tanpa_antrean() {
+    async fn drain_without_queue() {
         let mut c = ctx("POST");
         assert!(testing::drain(&mut c).await.is_err());
     }

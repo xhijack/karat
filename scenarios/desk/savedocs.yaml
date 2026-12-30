@@ -1,6 +1,6 @@
-# Simpan dokumen baru, buka lagi, ubah, simpan (acceptance M1). Payload persis dari Desk
-# v16.63.1 (ditangkap Playwright terhadap oracle: insert membawa qty angka, update membawa
-# dokumen hasil getdoc + __last_sync_on + __unsaved). document §2.5-2.10, §3.3-3.4.
+# Save a new document, open it again, change it, save (M1 acceptance). The exact payload from Desk
+# v16.63.1 (captured by Playwright against the oracle: the insert carries qty as a number, the update carries
+# the getdoc document + __last_sync_on + __unsaved). document §2.5-2.10, §3.3-3.4.
 name: desk/savedocs
 as: Administrator
 vars:
@@ -32,7 +32,7 @@ steps:
       docname: body.docs[0].name
     db_check: [tabKT Simple, tabVersion]
 
-  - name: getdoc dokumen baru (buka lagi)
+  - name: getdoc new document (open again)
     request:
       method: GET
       path: /api/method/frappe.desk.form.load.getdoc
@@ -69,7 +69,7 @@ steps:
     expect_same: [status, headers.content-type, headers.cache-control, body, raw]
     db_check: [tabKT Simple, tabVersion]
 
-  - name: getdoc setelah update memuat Version
+  - name: getdoc after update holds the Version
     request:
       method: GET
       path: /api/method/frappe.desk.form.load.getdoc

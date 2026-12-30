@@ -1,5 +1,5 @@
-//! Port bagian `urllib.parse` CPython 3.14 dan `werkzeug.urls.iri_to_uri` 3.1.9 yang dipakai halaman web:
-//! `login.py:sanitize_redirect` (`urlparse`, `_replace`, `geturl`), `desk.py` (`urlencode`), dan
+//! Port of the parts of CPython 3.14 `urllib.parse` and `werkzeug.urls.iri_to_uri` 3.1.9 that web pages use:
+//! `login.py:sanitize_redirect` (`urlparse`, `_replace`, `geturl`), `desk.py` (`urlencode`), and
 //! `Response.get_wsgi_headers` (`Location = iri_to_uri(location)`).
 
 /// `urllib.parse.scheme_chars`.
@@ -49,7 +49,7 @@ const USES_NETLOC: [&str; 27] = [
     "itms-services",
 ];
 
-/// `ParseResult` (field `None` di CPython 3.14 sudah menjadi `""` di hasil publik `urlparse`).
+/// `ParseResult` (fields that are `None` in CPython 3.14 are already `""` in the public result of `urlparse`).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ParseResult {
     pub scheme: String,
@@ -60,12 +60,12 @@ pub struct ParseResult {
     pub fragment: String,
 }
 
-/// Error `ValueError` dari `urlsplit` (`Invalid IPv6 URL`, dsb.).
+/// `ValueError` errors from `urlsplit` (`Invalid IPv6 URL`, etc.).
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("{0}")]
 pub struct UrlError(pub String);
 
-/// Hasil `_urlsplit`: scheme, netloc, path, query, fragment (None = tidak ada pemisahnya).
+/// Result of `_urlsplit`: scheme, netloc, path, query, fragment (None = its separator is absent).
 type SplitParts = (
     String,
     Option<String>,
@@ -74,7 +74,7 @@ type SplitParts = (
     Option<String>,
 );
 
-/// `urllib.parse._urlsplit` (scheme default kosong, `allow_fragments=True`).
+/// `urllib.parse._urlsplit` (empty default scheme, `allow_fragments=True`).
 fn urlsplit_raw(url: &str) -> Result<SplitParts, UrlError> {
     let mut url: String = url.trim_start_matches(is_c0_or_space).to_owned();
     url.retain(|c| !matches!(c, '\t' | '\r' | '\n'));
@@ -179,7 +179,7 @@ pub fn urlparse(url: &str) -> Result<ParseResult, UrlError> {
     })
 }
 
-/// `urllib.parse._urlunsplit` dengan aturan `urlunparse`/`urlunsplit` (field kosong = tidak ada).
+/// `urllib.parse._urlunsplit` with the rules of `urlunparse`/`urlunsplit` (empty field = absent).
 fn urlunsplit_parts(scheme: &str, netloc: &str, url: &str, query: &str, fragment: &str) -> String {
     let netloc: Option<&str> = if netloc.is_empty() {
         if !scheme.is_empty()
@@ -232,7 +232,7 @@ impl ParseResult {
     }
 }
 
-/// `urllib.parse.quote(s, safe)`: byte UTF-8 selain huruf, angka, `_.-~`, dan `safe` menjadi `%XX`.
+/// `urllib.parse.quote(s, safe)`: UTF-8 bytes other than letters, digits, `_.-~`, and `safe` become `%XX`.
 pub fn quote(s: &str, safe: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for b in s.bytes() {
@@ -263,7 +263,7 @@ pub fn urlencode(pairs: &[(&str, &str)]) -> String {
         .join("&")
 }
 
-/// `werkzeug.urls.iri_to_uri` 3.1.9 (dipanggil `Response.get_wsgi_headers` untuk `Location`).
+/// `werkzeug.urls.iri_to_uri` 3.1.9 (called by `Response.get_wsgi_headers` for `Location`).
 pub fn iri_to_uri(iri: &str) -> Result<String, UrlError> {
     let (scheme, netloc, path, query, fragment) = urlsplit_raw(iri)?;
     let path = quote(&path, "%!$&'()*+,/:;=@");
@@ -324,7 +324,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn urlparse_dan_geturl() {
+    fn urlparse_and_geturl() {
         let p = urlparse("/desk/kt-simple").unwrap();
         assert_eq!(p.path, "/desk/kt-simple");
         assert_eq!(p.netloc, "");
@@ -332,7 +332,7 @@ mod tests {
         q.netloc = "oracle.localhost".into();
         q.scheme = "http".into();
         assert_eq!(q.geturl(), "http://oracle.localhost/desk/kt-simple");
-        // path relatif mendapat "/" saat netloc diisi.
+        // a relative path gets "/" when netloc is set.
         let mut r = urlparse("login").unwrap();
         r.netloc = "h:8021".into();
         r.scheme = "http".into();
@@ -353,12 +353,12 @@ mod tests {
         assert_eq!(urlparse("http://[::1").unwrap_err().0, "Invalid IPv6 URL");
         assert!(urlparse("http://[::1]:80/x").is_ok());
         assert!(urlparse("http://[1.2.3.4]/").is_err());
-        // Spasi/kontrol di depan dibuang, tab/CR/LF di mana pun dibuang.
+        // Leading spaces/control characters are dropped, tab/CR/LF are dropped anywhere.
         assert_eq!(urlparse(" \t/a\nb").unwrap().path, "/ab");
     }
 
     #[test]
-    fn quote_plus_seperti_python() {
+    fn quote_plus_like_python() {
         assert_eq!(quote_plus("/desk"), "%2Fdesk");
         assert_eq!(
             quote_plus("/desk/karat-fixtures/kt-simple/abc d"),
@@ -373,7 +373,7 @@ mod tests {
     }
 
     #[test]
-    fn iri_to_uri_seperti_werkzeug() {
+    fn iri_to_uri_like_werkzeug() {
         assert_eq!(
             iri_to_uri("/login?redirect-to=%2Fdesk").unwrap(),
             "/login?redirect-to=%2Fdesk"

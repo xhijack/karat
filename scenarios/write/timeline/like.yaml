@@ -1,9 +1,9 @@
-# Like dokumen (FR-DESK-7, M5 S19, M5-D13; frappe/desk/like.py toggle_like/_toggle_like 15-66: has_permission read
-# throw, `_liked_by` JSON lewat db.set_value update_modified=False, add == "Yes" saja yang menambah (nilai lain
-# menghapus, T-4), add_comment Comment `Like` "Liked", remove_like -> delete_doc Comment Like milik user sesi
-# ignore_permissions force; timeline.md 7.2). KT Simple e2e- milik Administrator: Yes, Yes lagi (tanpa duplikat),
-# user_limited Yes, Administrator No, No lagi tanpa like, add=1 (bukan "Yes", menghapus like user_limited), add bool
-# JSON true, user_perm tanpa read 403, dokumen tidak ada, DocType tidak ada. Dokumen dihapus di akhir.
+# Liking a document (FR-DESK-7, M5 S19, M5-D13; frappe/desk/like.py toggle_like/_toggle_like 15-66: has_permission read
+# throw, `_liked_by` JSON through db.set_value update_modified=False, only add == "Yes" adds (any other value
+# removes, T-4), add_comment Comment `Like` "Liked", remove_like -> delete_doc of the session user's Comment Like
+# ignore_permissions force; timeline.md 7.2). A KT Simple e2e- owned by Administrator: Yes, Yes again (no duplicate),
+# user_limited Yes, Administrator No, No again without a like, add=1 (not "Yes", removes user_limited's like), add bool
+# JSON true, user_perm without read 403, a missing document, a missing DocType. The document is deleted at the end.
 name: write/timeline/like
 as: Administrator
 milestone: M5
@@ -12,7 +12,7 @@ headers:
 vars:
   title: "e2e-${uniq}-like"
 steps:
-  - name: dokumen KT Simple
+  - name: KT Simple document
     request:
       method: POST
       path: /api/resource/KT Simple
@@ -30,7 +30,7 @@ steps:
       - { table: tabKT Simple, where: "name = '${n}'", columns: [_liked_by, modified_by] }
       - { table: tabComment, where: "reference_name = '${n}'", columns: [comment_type, comment_email, comment_by, content, owner] }
 
-  - name: Administrator like lagi tanpa duplikat
+  - name: Administrator likes again without a duplicate
     request:
       method: POST
       path: /api/method/frappe.desk.like.toggle_like
@@ -69,7 +69,7 @@ steps:
       - { table: tabComment, where: "reference_name = '${n}'", columns: [comment_type, owner] }
       - { table: tabDeleted Document, where: "deleted_doctype = 'Comment' and data like '%${n}%'", columns: [deleted_doctype, restored, owner], settle: 5000 }
 
-  - name: Administrator unlike tanpa like
+  - name: Administrator unlikes without a like
     request:
       method: POST
       path: /api/method/frappe.desk.like.toggle_like
@@ -78,7 +78,7 @@ steps:
     db_check:
       - { table: tabKT Simple, where: "name = '${n}'", columns: [_liked_by] }
 
-  - name: user_limited add=1 bukan Yes menghapus like (T-4)
+  - name: user_limited add=1 is not Yes, removes the like (T-4)
     request:
       method: POST
       path: /api/method/frappe.desk.like.toggle_like
@@ -89,7 +89,7 @@ steps:
       - { table: tabKT Simple, where: "name = '${n}'", columns: [_liked_by] }
       - { table: tabComment, where: "reference_name = '${n}'", columns: [comment_type, owner] }
 
-  - name: add bool JSON true juga bukan Yes
+  - name: add JSON bool true is not Yes either
     request:
       method: POST
       path: /api/method/frappe.desk.like.toggle_like
@@ -98,14 +98,14 @@ steps:
     db_check:
       - { table: tabKT Simple, where: "name = '${n}'", columns: [_liked_by] }
 
-  - name: tanpa add (bawaan False)
+  - name: without add (default False)
     request:
       method: POST
       path: /api/method/frappe.desk.like.toggle_like
       form: { doctype: KT Simple, name: "${n}" }
     expect_same: [status, body]
 
-  - name: user_perm tanpa read ditolak
+  - name: user_perm without read rejected
     request:
       method: POST
       path: /api/method/frappe.desk.like.toggle_like
@@ -115,21 +115,21 @@ steps:
     db_check:
       - { table: tabKT Simple, where: "name = '${n}'", columns: [_liked_by] }
 
-  - name: dokumen tidak ada
+  - name: document does not exist
     request:
       method: POST
       path: /api/method/frappe.desk.like.toggle_like
       form: { doctype: KT Simple, name: "e2e-${uniq}-tidak-ada", add: "Yes" }
     expect_same: [status, body.exc_type, body._server_messages]
 
-  - name: DocType tidak ada
+  - name: DocType does not exist
     request:
       method: POST
       path: /api/method/frappe.desk.like.toggle_like
       form: { doctype: "E2E Tidak Ada ${uniq}", name: x, add: "Yes" }
     expect_same: [status, body.exc_type]
 
-  - name: hapus dokumen
+  - name: delete the document
     request:
       method: DELETE
       path: "/api/resource/KT Simple/${n}"

@@ -1,14 +1,14 @@
-# W8 (S9, M4; FR-DESK-4, K-1): jalur tulis save_report/delete_report user_limited atas report miliknya
-# (`kt4-report-limited`, pemilik boleh menyimpan/menghapus tanpa izin write/delete Report):
+# W8 (S9, M4; FR-DESK-4, K-1): the write path of save_report/delete_report for user_limited on their own report
+# (`kt4-report-limited`, the owner may save/delete without write/delete permission on Report):
 # - save_report: `frappe.get_doc` -> `_validate_group_by_args` -> `report.save(ignore_permissions=True)`:
-#   `Report.validate` (module tetap, `is_standard` No, `update_report_json`, default_print_format kosong),
-#   `on_update` (`export_doc` no-op non-standar), `doc_events["*"].on_update` `permission_log.make_perm_log` (roles
-#   tidak berubah -> tidak ada Permission Log), `clear_cache` (`bootinfo` dihapus; `sidebar_computed_base` tidak
-#   di-cache Karat, M4-D6), Version (track_changes), msgprint alert hijau;
+#   `Report.validate` (module unchanged, `is_standard` No, `update_report_json`, empty default_print_format),
+#   `on_update` (`export_doc` is a no-op for non-standard), `doc_events["*"].on_update` `permission_log.make_perm_log`
+#   (roles unchanged -> no Permission Log), `clear_cache` (`bootinfo` is deleted; Karat does not cache
+#   `sidebar_computed_base`, M4-D6), Version (track_changes), green msgprint alert;
 # - delete_report: `report.delete(ignore_permissions=True)` -> `Report.on_trash` (`delete_custom_role`), Deleted
 #   Document, Comment Deleted, `after_delete` `make_perm_log` -> Permission Log `Removed` (`roles`, `as_json`
 #   indent 0).
-# `isolation: reset`: mengubah dan menghapus seed `kt4-report-limited` (jendela G3).
+# `isolation: reset`: changes and deletes the seed `kt4-report-limited` (G3 window).
 name: write/report/save_report_limited
 milestone: M4
 isolation: reset
@@ -16,7 +16,7 @@ headers:
   Accept: application/json
   Authorization: "token ktlimitedkey001:ktlimitedsec001"
 steps:
-  - name: simpan report milik sendiri dengan group_by
+  - name: save own report with group_by
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.save_report
@@ -32,7 +32,7 @@ steps:
       - { table: tabHas Role, where: "parent = 'kt4-report-limited'", columns: [parent, parenttype, parentfield, idx, role] }
       - { table: tabPermission Log, where: "for_document = 'kt4-report-limited'" }
       - { table: tabVersion, where: "ref_doctype = 'Report' and docname = 'kt4-report-limited'", columns: [owner, ref_doctype, docname, data] }
-  - name: simpan ulang tanpa perubahan lewat PUT
+  - name: save again without changes via PUT
     request:
       method: PUT
       path: /api/method/frappe.desk.reportview.save_report
@@ -44,7 +44,7 @@ steps:
     db_check:
       - { table: tabVersion, where: "ref_doctype = 'Report' and docname = 'kt4-report-limited'", columns: [owner, data] }
       - { table: tabPermission Log, where: "for_document = 'kt4-report-limited'" }
-  - name: hapus report milik sendiri
+  - name: delete own report
     request:
       method: DELETE
       path: /api/method/frappe.desk.reportview.delete_report
@@ -63,7 +63,7 @@ steps:
         columns: [owner, comment_type, reference_doctype, reference_name, subject, content]
         settle: 5000
       - { table: tabVersion, where: "ref_doctype = 'Report' and docname = 'kt4-report-limited'", columns: [docname], settle: 5000 }
-  - name: report yang sudah dihapus tidak ditemukan
+  - name: deleted report is not found
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.delete_report

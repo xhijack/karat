@@ -1,25 +1,25 @@
 # frappe.geo.country_info.get_country_timezone_info (frappe/geo/country_info.py, @frappe.whitelist(allow_guest=True),
-# K-M5-19): {"country_info": isi frappe/geo/country_info.json urut berkas, "all_timezones": sorted(data["zones"])
-# frappe/utils/momentjs.py}. Dipanggil kontrol Phone (form KT Types, spec @M5 desk-password.spec.ts) dan setup wizard.
-# Karat dulu D-4 S-HTTP-02 (method belum di-port). `raw` membandingkan teks utuh (urutan key dict, escape \uXXXX).
-# Baca saja, aman di oracle hidup.
+# K-M5-19): {"country_info": the content of frappe/geo/country_info.json in file order, "all_timezones":
+# sorted(data["zones"]) frappe/utils/momentjs.py}. Called by the Phone control (KT Types form, spec @M5
+# desk-password.spec.ts) and the setup wizard. Karat used to answer D-4 S-HTTP-02 (method not ported yet). `raw`
+# compares the whole text (dict key order, \uXXXX escapes). Read only, safe on the live oracle.
 name: read/misc/country_timezone_info
 milestone: M5
 steps:
-  - name: Guest GET tanpa argumen
+  - name: Guest GET without arguments
     request:
       method: GET
       path: /api/method/frappe.geo.country_info.get_country_timezone_info
     expect_same: [status, body, raw, headers.content-type]
 
-  - name: Guest POST dengan argumen asing (dibuang get_newargs)
+  - name: Guest POST with a foreign argument (dropped by get_newargs)
     request:
       method: POST
       path: /api/method/frappe.geo.country_info.get_country_timezone_info
       json: { country: Indonesia }
     expect_same: [status, body, raw]
 
-  - name: user_limited lewat token (frappe.call dari Desk)
+  - name: user_limited through a token (frappe.call from Desk)
     request:
       method: POST
       path: /api/method/frappe.geo.country_info.get_country_timezone_info

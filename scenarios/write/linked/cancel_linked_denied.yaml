@@ -1,10 +1,11 @@
-# Cancel All Desk: penolakan izin per dokumen tertaut (FR-DESK-3, review G2 B-3 (c)). `desk/form/linked_with.py:
-# cancel_all_linked_docs` (425-) jalur sinkron tidak memeriksa izin root; setiap dokumen dibatalkan lewat
-# `cancel_linked_doc` (462-466) -> `doc.cancel()` yang memeriksa izin `cancel` dokumen itu. `user_perm` (token API,
-# K-G1-6) dibatasi User Permission KT Simple, jadi KT Validate yang merujuk `kt-simple-seed-2` (di luar izinnya) ditolak
-# 403 PermissionError ("... because it is linked to KT Simple kt-simple-seed-2") dan seluruh request di-rollback:
-# dokumen tetap docstatus 1. Dokumen KT Validate ber-nama-hash dibuat dan dibersihkan (cancel lalu hapus) oleh
-# `user_limited` (token API; KT User boleh create/submit/cancel/delete KT Validate). Tanpa counter (M4-D4 b).
+# Desk Cancel All: permission refusal per linked document (FR-DESK-3, review G2 B-3 (c)).
+# `desk/form/linked_with.py: cancel_all_linked_docs` (425-) does not check the root permission on the synchronous path;
+# every document is cancelled through `cancel_linked_doc` (462-466) -> `doc.cancel()`, which checks the `cancel`
+# permission of that document. `user_perm` (API token, K-G1-6) is restricted by a User Permission on KT Simple, so a KT
+# Validate that refers to `kt-simple-seed-2` (outside its permission) is rejected with 403 PermissionError ("... because
+# it is linked to KT Simple kt-simple-seed-2") and the whole request is rolled back: the document stays at docstatus 1.
+# The hash-named KT Validate document is created and cleaned up (cancel then delete) by `user_limited` (API token; KT
+# User may create/submit/cancel/delete KT Validate). No counter (M4-D4 b).
 name: write/linked/cancel_linked_denied
 milestone: M4
 headers:
@@ -12,7 +13,7 @@ headers:
 vars:
   t: "e2e-${uniq}-lcd"
 steps:
-  - name: KT Validate submitted merujuk kt-simple-seed-2 (user_limited)
+  - name: submitted KT Validate references kt-simple-seed-2 (user_limited)
     request:
       method: POST
       path: /api/resource/KT Validate
@@ -27,7 +28,7 @@ steps:
     expect_same: [status, body.data.docstatus, body.data.kt_simple]
     capture: { v: body.data.name }
 
-  - name: cancel_all_linked_docs user_perm ditolak per dokumen
+  - name: cancel_all_linked_docs user_perm rejected per document
     request:
       method: POST
       path: /api/method/frappe.desk.form.linked_with.cancel_all_linked_docs
@@ -37,7 +38,7 @@ steps:
         ignore_doctypes_on_cancel_all: []
     expect_same: [status, error_shape, body]
 
-  - name: dokumen tetap submitted
+  - name: the document stays submitted
     request:
       method: GET
       path: /api/method/frappe.client.get_value
@@ -45,7 +46,7 @@ steps:
       query: { doctype: KT Validate, filters: "${v}", fieldname: '["docstatus","title"]' }
     expect_same: [status, body]
 
-  - name: bersihkan cancel (user_limited)
+  - name: clean up, cancel (user_limited)
     request:
       method: POST
       path: /api/method/frappe.client.cancel
@@ -53,7 +54,7 @@ steps:
       form: { doctype: KT Validate, name: "${v}" }
     expect_same: [status]
 
-  - name: bersihkan hapus (user_limited)
+  - name: clean up, delete (user_limited)
     request:
       method: DELETE
       path: "/api/resource/KT Validate/${v}"

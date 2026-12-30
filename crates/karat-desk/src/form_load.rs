@@ -1,4 +1,4 @@
-//! `frappe/desk/form/load.py:getdoctype` (FR-META-4): meta bundle untuk Desk.
+//! `frappe/desk/form/load.py:getdoctype` (FR-META-4): meta bundle for Desk.
 
 use karat_core::{BoxFuture, Ctx};
 use karat_http::{Args, MethodResult, MethodSpec, Param, ParamType, Registry};
@@ -6,7 +6,7 @@ use serde_json::Value as Json;
 
 /// `@frappe.whitelist() def getdoctype(doctype: str, with_parent: int | bool = False)`.
 ///
-/// Tanpa cek permission selain whitelist non-Guest (sama dengan upstream).
+/// No permission check besides the non-Guest whitelist (the same as upstream).
 fn getdoctype<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
     Box::pin(async move {
         let doctype = args.str("doctype").unwrap_or_default().to_owned();

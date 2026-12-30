@@ -1,23 +1,31 @@
-//! Port `markdown2.GFMItalicAndBoldProcessor.run` (markdown2 2.5.5, `markdown2.py` 2576-2983): emphasis dan strong
-//! `*`/`_` dengan aturan delimiter run kiri/kanan ala GFM, dipanggil `Markdown._do_italics_and_bold` untuk setiap
-//! potongan span (paragraf, judul, butir daftar).
+//! Port of `markdown2.GFMItalicAndBoldProcessor.run` (markdown2 2.5.5, `markdown2.py` 2576-2983): emphasis and strong
+//! `*`/`_` with GFM-style left/right delimiter run rules, called by `Markdown._do_italics_and_bold` for every
+//! span piece (paragraph, heading, list item).
 //!
-//! Run delimiter diwakili offset byte di teks yang sedang diproses; identitas objek `re.Match` upstream (kunci dict
-//! `unused_opens`, perbandingan `has_middle[0] != open`) diganti kesamaan posisi `(start, end)`, yang unik di satu
-//! putaran `finditer`.
+//! A delimiter run is represented by byte offsets in the text being processed; the identity of upstream's `re.Match`
+//! objects (keys of the dict `unused_opens`, the comparison `has_middle[0] != open`) is replaced with equality of the
+//! position `(start, end)`, which is unique within one round of `finditer`.
 
 use crate::pystr::{is_py_space, py_word_char};
+use std::cell::Cell;
 use std::collections::HashMap;
 
-/// `Markdown._span_tags` (`markdown2.py` 889-892) dalam urutan alternasi regex (`</?(a|abbr|...)`: alternatif
-/// pertama yang cocok menang, tanpa batas kata).
+/// Lower what is left of the work allowance ([`crate::limits::MARKDOWN_WORK`]) by the `n` bytes read; false if it is
+/// used up.
+pub(super) fn spend(left: &Cell<usize>, n: usize) -> bool {
+    left.set(left.get().saturating_sub(n));
+    left.get() > 0
+}
+
+/// `Markdown._span_tags` (`markdown2.py` 889-892) in the order of the regex alternation (`</?(a|abbr|...)`: the first
+/// alternative that matches wins, without a word boundary).
 const SPAN_TAGS: &[&str] = &[
     "a", "abbr", "acronym", "b", "bdo", "big", "br", "button", "cite", "code", "dfn", "em", "i",
     "img", "input", "kbd", "label", "map", "object", "output", "q", "samp", "script", "select",
     "small", "span", "strong", "sub", "sup", "textarea", "time", "tt", "var",
 ];
 
-/// Satu delimiter run `(\*+|_+)`.
+/// One delimiter run `(\*+|_+)`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 struct Run {
     start: usize,
@@ -30,7 +38,7 @@ impl Run {
     }
 }
 
-/// Run berikutnya beserta sifat kiri/kanan (`_next_run`: run yang bukan keduanya dilewati).
+/// The next run with its left/right property (`_next_run`: a run that is neither is skipped).
 type NextRun = Option<(Run, bool, bool)>;
 
 /// `re.finditer(r'(\*+|_+)', text)`.
@@ -61,15 +69,15 @@ fn next_char(text: &str, at: usize) -> Option<char> {
     text[at..].chars().next()
 }
 
-/// `_delimiter_left_or_right(run, syntax)` (2907-2936) atas `run = text[start-1:end+1]`, diturunkan ke predikat
-/// karakter (`\s` = `str.isspace`, `\w` = `str.isalnum() or "_"`):
+/// `_delimiter_left_or_right(run, syntax)` (2907-2936) on `run = text[start-1:end+1]`, reduced to character
+/// predicates (`\s` = `str.isspace`, `\w` = `str.isalnum() or "_"`):
 ///
-/// - kiri: `.*SYN\S` dan (`.*SYN[\s\w]` atau `(^|[\s\W])SYN([^\s\w]|$)`) = ada karakter sesudahnya, bukan spasi, dan
-///   (karakter kata, atau tidak ada karakter sebelum, atau karakter sebelum bukan karakter kata);
-/// - kanan: `\SSYN.*` dan (`[\s\w]SYN.*` atau `[^\s\w]SYN(\s|[^\s\w]|$)`) = ada karakter sebelumnya, bukan spasi, dan
-///   (karakter kata, atau tidak ada karakter sesudah, atau karakter sesudah bukan karakter kata).
+/// - left: `.*SYN\S` and (`.*SYN[\s\w]` or `(^|[\s\W])SYN([^\s\w]|$)`) = there is a character after it, not a space,
+///   and (a word character, or no character before it, or the character before it is not a word character);
+/// - right: `\SSYN.*` and (`[\s\w]SYN.*` or `[^\s\w]SYN(\s|[^\s\w]|$)`) = there is a character before it, not a space,
+///   and (a word character, or no character after it, or the character after it is not a word character).
 ///
-/// Karakter sebelum dan sesudah run tidak pernah sama dengan karakter run (run maksimal).
+/// The characters before and after a run are never the character of the run itself (runs are maximal).
 fn flanking(text: &str, run: Run) -> (bool, bool) {
     let prev = prev_char(text, run.start);
     let next = next_char(text, run.end);
@@ -94,7 +102,7 @@ fn next_run(text: &str, runs: &[Run], pos: &mut usize) -> NextRun {
     None
 }
 
-/// Nama tag `re.findall(rf'</?({_span_tags})', text)`.
+/// Tag names from `re.findall(rf'</?({_span_tags})', text)`.
 fn span_tags_in(text: &str) -> Vec<&'static str> {
     let mut out: Vec<&'static str> = Vec::new();
     let mut i = 0;
@@ -111,13 +119,13 @@ fn span_tags_in(text: &str) -> Vec<&'static str> {
     out
 }
 
-/// `Markdown._tag_is_closed(tag_name, text)` (1129-1137): jumlah `<tag(?:.*?)>` sama dengan jumlah `</tag>`, dan
-/// `<tag` pertama sebelum `</tag` pertama.
+/// `Markdown._tag_is_closed(tag_name, text)` (1129-1137): the number of `<tag(?:.*?)>` equals the number of `</tag>`,
+/// and the first `<tag` comes before the first `</tag`.
 fn tag_is_closed(tag: &str, text: &str) -> bool {
     let open_pat = format!("<{tag}");
     let mut opens = 0;
     for line in text.split('\n') {
-        // `.*?` tidak melewati baris baru.
+        // `.*?` does not cross a newline.
         let mut j = 0;
         while let Some(off) = line[j..].find(&open_pat) {
             let after = j + off + open_pat.len();
@@ -140,20 +148,20 @@ fn tag_is_closed(tag: &str, text: &str) -> bool {
 }
 
 /// `body_crosses_span_borders(open, close)` (2938-2962).
-fn body_crosses_span_borders(text: &str, open: Run, close: Run) -> bool {
+fn body_crosses_span_borders(text: &str, open: Run, close: Run, left: &Cell<usize>) -> bool {
     if open.end > close.start {
         return false;
     }
     let body = &text[open.end..close.start];
-    if body.chars().count() < 7 {
+    if !spend(left, body.len()) || body.chars().take(7).count() < 7 {
         return false;
     }
     span_tags_in(body)
         .into_iter()
-        .any(|tag| !tag_is_closed(tag, body))
+        .any(|tag| spend(left, 4 * body.len()) && !tag_is_closed(tag, body))
 }
 
-/// Perbandingan string Python dua run berkarakter sama = perbandingan panjang.
+/// Python's string comparison of two runs of the same character = comparison of their lengths.
 fn syntax_of(text: &str, run: Run, offset: usize) -> &str {
     let from = (run.start + offset).min(run.end);
     &text[from..run.end]
@@ -167,13 +175,14 @@ fn has_middle(
     opens: &mut Vec<Run>,
     unused_opens: &mut HashMap<Run, usize>,
     unused_closes: &[Run],
+    left: &Cell<usize>,
 ) -> Option<(Run, Option<Run>)> {
     let open_offset = unused_opens.get(&open).copied().unwrap_or(0);
     let open_len = syntax_of(text, open, open_offset).len();
     let syntax_len = close.len();
     if open_len < syntax_len && !opens.is_empty() {
         let last = *opens.last()?;
-        if body_crosses_span_borders(text, last, open) {
+        if body_crosses_span_borders(text, last, open, left) {
             return None;
         }
         let mut middle = Some(open);
@@ -184,6 +193,9 @@ fn has_middle(
         }
         Some((new_open, middle))
     } else if open_len > syntax_len && !unused_closes.is_empty() {
+        if !spend(left, unused_closes.len()) {
+            return None;
+        }
         let middle = unused_closes
             .iter()
             .copied()
@@ -226,8 +238,8 @@ fn should_process_imbalanced(
     open_len > syntax_len && (right && !next_left) && !next_right
 }
 
-/// `process_span(open, close, middle, open_syntax, close_syntax)` (2714-2786): token dan jumlah karakter run penutup
-/// yang terpakai.
+/// `process_span(open, close, middle, open_syntax, close_syntax)` (2714-2786): the token and the number of characters
+/// of the closing run that are used.
 fn process_span(
     text: &str,
     open: Run,
@@ -236,7 +248,7 @@ fn process_span(
     open_syntax: &str,
     close_syntax: &str,
 ) -> (Vec<String>, usize) {
-    // `open_syntax or open.group(1)`: string kosong jatuh ke run penuh.
+    // `open_syntax or open.group(1)`: an empty string falls back to the full run.
     let open_syntax = if open_syntax.is_empty() {
         &text[open.start..open.end]
     } else {
@@ -293,20 +305,25 @@ fn process_span(
     (tokens, used)
 }
 
-/// Indeks tipe emphasis (`opens = {'*': [], '_': []}`).
+/// Index of the emphasis type (`opens = {'*': [], '_': []}`).
 fn em_index(c: u8) -> usize {
     usize::from(c == b'_')
 }
 
-/// `GFMItalicAndBoldProcessor.test(text)` lalu `run(text)`.
-pub fn italics_and_bold(text: &str) -> String {
+/// `GFMItalicAndBoldProcessor.test(text)` and then `run(text)`. Upstream repeats over the whole text until it no longer
+/// changes and scans the content of every pair of runs from the start; None if the allowance `left` runs out before it
+/// is done.
+pub(super) fn italics_and_bold(text: &str, left: &Cell<usize>) -> Option<String> {
     if text.matches('*').count() <= 1 && text.matches('_').count() <= 1 {
-        return text.to_owned();
+        return Some(text.to_owned());
     }
     let mut text = text.to_owned();
     let mut nesting = true;
     let mut orig: Option<String> = None;
     while nesting && orig.as_deref() != Some(text.as_str()) {
+        if !spend(left, text.len()) {
+            return None;
+        }
         orig = Some(text.clone());
         nesting = false;
         let mut opens: [Vec<Run>; 2] = [Vec::new(), Vec::new()];
@@ -317,25 +334,25 @@ pub fn italics_and_bold(text: &str) -> String {
         let runs = find_runs(&text);
         let mut pos = 0usize;
         let mut next = next_run(&text, &runs, &mut pos);
-        while let Some((delim, left, right)) = next {
+        while let Some((delim, opens_here, right)) = next {
             next = next_run(&text, &runs, &mut pos);
             let et = em_index(text.as_bytes()[delim.start]);
             let syntax = &text[delim.start..delim.end];
             if !right || opens[et].is_empty() {
-                if left {
+                if opens_here {
                     opens[et].push(delim);
                 }
                 continue;
             }
             while let Some(&last) = opens[et].last() {
-                if body_crosses_span_borders(&text, last, delim) {
+                if body_crosses_span_borders(&text, last, delim, left) {
                     opens[et].pop();
                 } else {
                     break;
                 }
             }
             let Some(mut open) = opens[et].pop() else {
-                if left {
+                if opens_here {
                     opens[et].push(delim);
                 }
                 continue;
@@ -355,6 +372,7 @@ pub fn italics_and_bold(text: &str) -> String {
                     &mut opens[et],
                     &mut unused_opens[et],
                     &unused_closes[et],
+                    left,
                 ) {
                     Some((new_open, mid)) => {
                         middle = mid;
@@ -368,7 +386,7 @@ pub fn italics_and_bold(text: &str) -> String {
                         if !should_process_imbalanced(&text, open, delim, &unused_opens[et], next) {
                             unused_opens[et].insert(open, open_offset);
                             opens[et].push(open);
-                            if left {
+                            if opens_here {
                                 unused_opens[et].insert(delim, 0);
                                 opens[et].push(delim);
                             } else {
@@ -393,22 +411,101 @@ pub fn italics_and_bold(text: &str) -> String {
             {
                 nesting = true;
             }
-            index = delim.start + used;
+            // With a middle run, `used` can go past the closing run. Upstream counts it in characters.
+            let past = used.saturating_sub(syntax.len());
+            index = delim.end - syntax.len().saturating_sub(used)
+                + text[delim.end..]
+                    .chars()
+                    .take(past)
+                    .map(char::len_utf8)
+                    .sum::<usize>();
+        }
+        if left.get() == 0 {
+            return None;
         }
         if index < text.len() {
             tokens.push(text[index..].to_owned());
         }
         text = tokens.concat();
     }
-    text
+    Some(text)
 }
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used)]
     use super::*;
 
+    fn italics_and_bold(text: &str) -> String {
+        super::italics_and_bold(text, &Cell::new(100_000)).unwrap()
+    }
+
+    /// What is counted: the content of every pair of runs, once more for every tag in it, and the whole text in every
+    /// round.
     #[test]
-    fn kasus_dasar() {
+    fn cost_is_counted() {
+        let pair = |body: &str| {
+            let text = format!("*{body}*");
+            let close = Run {
+                start: text.len() - 1,
+                end: text.len(),
+            };
+            let left = Cell::new(10_000);
+            body_crosses_span_borders(&text, Run { start: 0, end: 1 }, close, &left);
+            10_000 - left.get()
+        };
+        assert_eq!(pair("abcdefghij"), 10);
+        assert!(pair("<b>abc</b>") >= 10 + 4 * 10);
+        let run = |start, end| Run { start, end };
+        let (closes, left) = ([run(5, 6); 7], Cell::new(10));
+        let (mut opens, mut unused) = (Vec::new(), HashMap::new());
+        has_middle(
+            "***a b c*",
+            run(0, 3),
+            run(8, 9),
+            &mut opens,
+            &mut unused,
+            &closes,
+            &left,
+        );
+        assert_eq!(left.get(), 3);
+        let whole = |tail: usize| {
+            let left = Cell::new(10_000_000);
+            let text = format!("*a **b *c d* e** f* {}", "x".repeat(tail));
+            super::italics_and_bold(&text, &left).unwrap();
+            10_000_000 - left.get()
+        };
+        assert!(whole(100_000) >= whole(0) + 200_000);
+    }
+
+    /// An allowance that runs out stops the process instead of giving a half-finished result.
+    #[test]
+    fn budget_exhausted() {
+        let text = "*a b c d e f _g_ h*".repeat(20);
+        let left = Cell::new(1_000_000);
+        assert!(super::italics_and_bold(&text, &left).is_some());
+        let used = 1_000_000 - left.get();
+        assert!(super::italics_and_bold(&text, &Cell::new(used + 1)).is_some());
+        assert_eq!(super::italics_and_bold(&text, &Cell::new(used)), None);
+        for text in [
+            "*a <b>bcdefgh* i*",
+            "**a *b c d e f** g*",
+            "_a <i>b c d e</i> f_",
+        ] {
+            let whole = italics_and_bold(text);
+            for budget in 0..1000 {
+                let html = super::italics_and_bold(text, &Cell::new(budget));
+                assert!(html.is_none_or(|h| h == whole), "{text} {budget}");
+            }
+        }
+        assert_eq!(
+            super::italics_and_bold("a *b", &Cell::new(0)).as_deref(),
+            Some("a *b")
+        );
+    }
+
+    #[test]
+    fn basic_cases() {
         assert_eq!(italics_and_bold("*a*"), "<em>a</em>");
         assert_eq!(italics_and_bold("**a**"), "<strong>a</strong>");
         assert_eq!(
@@ -431,8 +528,27 @@ mod tests {
         assert_eq!(italics_and_bold("tanpa"), "tanpa");
     }
 
+    /// Result of markdown2 2.5.5 (`md_to_html` in the oracle image, without `<p>`): the character after the closing run
+    /// is used up too.
     #[test]
-    fn kiri_kanan() {
+    fn middle_run_skips_closer() {
+        for (text, html) in [
+            ("ü___ü*___a____✓", "ü<em><strong>ü*<em>a</em></strong></em>"),
+            (
+                "___.__ü,a____✓ab. ",
+                "<em><strong>.<strong>ü,a</strong></strong></em>ab. ",
+            ),
+            (
+                ",a*****é._ü***ü******é___",
+                ",a<em><strong><strong>é._ü<em>ü</em></strong></strong></em>__",
+            ),
+        ] {
+            assert_eq!(italics_and_bold(text), html);
+        }
+    }
+
+    #[test]
+    fn left_and_right() {
         let t = "a*b";
         let r = find_runs(t)[0];
         assert_eq!(flanking(t, r), (true, true));
@@ -447,7 +563,7 @@ mod tests {
     }
 
     #[test]
-    fn tag_tertutup() {
+    fn closed_tags() {
         assert!(tag_is_closed("em", "a<em>b</em>c"));
         assert!(!tag_is_closed("em", "a</em>b<em>c"));
         assert!(!tag_is_closed("em", "a<em>b"));

@@ -1,16 +1,16 @@
-//! Penamaan dokumen baru (FR-DOC-3, FR-DOC-7, FR-DOC-8): port `model/naming.py` (`set_new_name`,
+//! Naming of new documents (FR-DOC-3, FR-DOC-7, FR-DOC-8): port of `model/naming.py` (`set_new_name`,
 //! `set_name_from_naming_options`, `set_name_by_naming_series`, `make_autoname`, `_get_timestamp_prefix`,
 //! `_generate_random_string`, `_field_autoname`, `_prompt_autoname`, `revert_series_if_last`,
-//! `get_default_naming_series`, `validate_name`), `model/document.py:Document.set_new_name` (bagian induk), dan
+//! `get_default_naming_series`, `validate_name`), `model/document.py:Document.set_new_name` (the parent part), and
 //! `model/delete_doc.py:update_naming_series`.
 //!
-//! Submodul: [`series`] (NamingSeries, `parse_naming_series`, `getseries`, `format:`), [`amend`] (nama
-//! amendment), [`rule`] (Document Naming Rule), [`uuid`] (`uuid7` dan validasi `UUID(str)`). Sequence
-//! `autoincrement` ada di `karat_db::sequence`.
+//! Submodules: [`series`] (NamingSeries, `parse_naming_series`, `getseries`, `format:`), [`amend`] (amendment
+//! names), [`rule`] (Document Naming Rule), [`uuid`] (`uuid7` and `UUID(str)` validation). The `autoincrement`
+//! sequence is in `karat_db::sequence`.
 //!
-//! Urutan bacaan transaksi (M3-D5): untuk DocType seri, statement pertama milik penamaan di transaksi request adalah
-//! `SELECT current ... FOR UPDATE` dari [`series::getseries`]; aturan Document Naming Rule dibaca dari cache L1 lewat
-//! koneksi lepas ([`rule::rules_for`]).
+//! Order of transaction reads (M3-D5): for a series DocType, the first statement that naming runs in the request
+//! transaction is the `SELECT current ... FOR UPDATE` of [`series::getseries`]; Document Naming Rules are read from the
+//! L1 cache through a detached connection ([`rule::rules_for`]).
 
 pub mod amend;
 pub mod rule;
@@ -25,10 +25,10 @@ use time::OffsetDateTime;
 
 pub use series::{NamingSeries, getseries, parse_naming_series};
 
-/// Alfabet `base64.b32hexencode` huruf kecil.
+/// The `base64.b32hexencode` alphabet in lower case.
 const BASE32HEX: &[u8; 32] = b"0123456789abcdefghijklmnopqrstuv";
 
-/// `frappe.model.log_types`: diabaikan oleh Document Naming Rule.
+/// `frappe.model.log_types`: ignored by Document Naming Rule.
 pub(crate) const LOG_TYPES: [&str; 14] = [
     "Version",
     "Error Log",
@@ -46,8 +46,8 @@ pub(crate) const LOG_TYPES: [&str; 14] = [
     "Console Log",
 ];
 
-/// `_get_timestamp_prefix()` tanpa `request_part`: `ts = int(time.time() * 10) % 32**4`, lalu tiga karakter
-/// terakhir `b32hexencode(ts.to_bytes(5, "big"))` = digit base32hex dari 15 bit terbawah.
+/// `_get_timestamp_prefix()` without `request_part`: `ts = int(time.time() * 10) % 32**4`, then the last three
+/// characters of `b32hexencode(ts.to_bytes(5, "big"))` = the base32hex digits of the lowest 15 bits.
 pub fn timestamp_prefix(now_utc: OffsetDateTime) -> String {
     let deciseconds = now_utc.unix_timestamp_nanos().div_euclid(100_000_000);
     let ts = deciseconds.rem_euclid(32_i128.pow(4));
@@ -57,8 +57,8 @@ pub fn timestamp_prefix(now_utc: OffsetDateTime) -> String {
         .collect()
 }
 
-/// `_generate_random_string(length)`: `b32hexencode(token_bytes(length))[:length]`, huruf kecil. Setiap karakter
-/// adalah 5 bit acak seragam; diambil dari CSPRNG OS lewat `generate_hash` (hex, 4 bit per karakter).
+/// `_generate_random_string(length)`: `b32hexencode(token_bytes(length))[:length]`, lower case. Each character
+/// is 5 uniformly random bits; taken from the OS CSPRNG through `generate_hash` (hex, 4 bits per character).
 pub fn random_string(length: usize) -> FrappeResult<String> {
     let hex = karat_core::random::generate_hash(length.saturating_mul(5).div_ceil(4))
         .map_err(FrappeError::internal)?;
@@ -80,19 +80,19 @@ pub fn random_string(length: usize) -> FrappeResult<String> {
 }
 
 /// `make_autoname("hash")` = `(_get_timestamp_prefix() + _generate_random_string(7))[:10]`. `request_part`
-/// (karakter terakhir trace id `monitor`) selalu kosong: `monitor` tidak didukung Karat M1 (S-HTTP-13).
+/// (the last character of the `monitor` trace id) is always empty: Karat M1 does not support `monitor` (S-HTTP-13).
 pub fn hash_name(now_utc: OffsetDateTime, random7: &str) -> String {
     let mut s = timestamp_prefix(now_utc);
     s.push_str(random7);
     s.chars().take(10).collect()
 }
 
-/// `make_autoname("hash")` dengan jam `ctx`.
+/// `make_autoname("hash")` with the clock of `ctx`.
 pub fn make_hash(ctx: &Ctx) -> FrappeResult<String> {
     Ok(hash_name(ctx.clock.now_utc(), &random_string(7)?))
 }
 
-/// `make_autoname(key, doc=doc, ignore_validate=...)`: `"hash"` atau `NamingSeries(key).generate_next_name(doc)`.
+/// `make_autoname(key, doc=doc, ignore_validate=...)`: `"hash"` or `NamingSeries(key).generate_next_name(doc)`.
 pub async fn make_autoname(
     ctx: &mut Ctx,
     key: &str,
@@ -107,21 +107,20 @@ pub async fn make_autoname(
         .await
 }
 
-/// `is_autoincremented(doctype, meta)`: bukan Single dan `autoname == "autoincrement"`.
+/// `is_autoincremented(doctype, meta)`: not a Single and `autoname == "autoincrement"`.
 pub fn is_autoincremented(meta: &DocMeta) -> bool {
     !meta.issingle() && meta.get_str("autoname") == Some("autoincrement")
 }
 
-/// DEV-46 (U5 K1, K-GATE2-10): nama yang boleh sampai ke query hapus `WHERE name = ?`. Upstream meneruskan nama
-/// apa adanya (`frappe/client.py:delete` `name: str | int`, pydantic mengubah `True` menjadi `1`; `bool` hasil
-/// `json.loads` di `desk/reportview.py:delete_items`), lalu pymysql mengirim angka, sehingga MariaDB membandingkan
-/// kolom teks `name` secara numerik: `0`/`False` cocok dengan hampir semua nama berawalan huruf, `1`/`True` dengan
-/// nama `1-...` atau nama hash berawalan `1` (`frappe.db.exists`, `delete_from_table` `frappe.db.delete(doctype,
-/// {"name": name})`, child `parent = name`, `frappe/utils/password.py:delete_all_passwords_for`). Karat hanya
-/// menganggap sebanding `str`, serta angka (`int`, `bool`, float) untuk DocType autoincrement yang kolom `name`-nya
-/// bigint (perbandingan numerik di sana tepat satu baris). Nilai lain diperlakukan sebagai dokumen yang tidak ada,
-/// tanpa query. Dipakai `delete::delete_doc` (S1), `assign_to.remove`/`remove_multiple` (S14), dan
-/// `get_open_count` (S7).
+/// DEV-46 (U5 K1, K-GATE2-10): the names that may reach the delete query `WHERE name = ?`. Upstream passes the name on
+/// as is (`frappe/client.py:delete` `name: str | int`, pydantic turns `True` into `1`; `bool` from `json.loads` in
+/// `desk/reportview.py:delete_items`), then pymysql sends a number, so MariaDB compares the text column `name`
+/// numerically: `0`/`False` matches almost every name that starts with a letter, `1`/`True` matches names `1-...` or
+/// hash names that start with `1` (`frappe.db.exists`, `delete_from_table` `frappe.db.delete(doctype, {"name": name})`,
+/// child `parent = name`, `frappe/utils/password.py:delete_all_passwords_for`). Karat only treats `str` as comparable,
+/// plus numbers (`int`, `bool`, float) for autoincrement DocTypes whose `name` column is bigint (the numeric comparison
+/// there is exactly one row). Any other value is treated as a document that does not exist, without a query. Used by
+/// `delete::delete_doc` (S1), `assign_to.remove`/`remove_multiple` (S14), and `get_open_count` (S7).
 pub fn name_comparable(meta: &DocMeta, name: &Value) -> bool {
     match name {
         Value::Str(_) => true,
@@ -130,11 +129,11 @@ pub fn name_comparable(meta: &DocMeta, name: &Value) -> bool {
     }
 }
 
-/// DEV-46: nilai `name` untuk query `__Auth` (kolom `name` varchar) pada DocType ber-`name` teks: angka diikat
-/// sebagai teks yang sama dengan yang disimpan INSERT (`int` desimal, float bulat tanpa pecahan, lainnya `str()`
-/// Python), sehingga MariaDB membandingkan teks, bukan angka. Upstream (`frappe/utils/password.py:
-/// remove_encrypted_password` 79-80, `delete_all_passwords_for` 180) mengikat angka mentah. DocType autoincrement dan
-/// nilai bukan angka dikembalikan apa adanya.
+/// DEV-46: the `name` value for `__Auth` queries (`name` is a varchar column) on a DocType with a text `name`: a number
+/// is bound as the same text that the INSERT stores (decimal `int`, a whole float without a fraction, otherwise Python
+/// `str()`), so that MariaDB compares text, not numbers. Upstream
+/// (`frappe/utils/password.py: remove_encrypted_password` 79-80, `delete_all_passwords_for` 180) binds the raw number.
+/// Autoincrement DocTypes and values that are not numbers are returned as is.
 pub fn auth_name(meta: &DocMeta, name: &Value) -> Value {
     if is_autoincremented(meta) {
         return name.clone();
@@ -149,10 +148,10 @@ pub fn auth_name(meta: &DocMeta, name: &Value) -> Value {
     }
 }
 
-/// `naming.set_new_name(doc)` (naming.py 141–198), urutan naming.md 2.3, untuk dokumen tanpa controller Rust (baris
-/// child, `db_insert` baris internal): bagian [`set_new_name_head`] lalu [`set_new_name_tail`]. `run_method("autoname")`
-/// di antaranya hanya dijalankan [`set_new_name_with_autoname`] (induk ber-[`DocState`]); baris child dicek fail-closed
-/// oleh pemanggilnya (`lifecycle.rs:check_child_naming`).
+/// `naming.set_new_name(doc)` (naming.py 141–198), order of naming.md 2.3, for documents without a Rust controller
+/// (child rows, `db_insert` of internal rows): [`set_new_name_head`], then [`set_new_name_tail`]. The
+/// `run_method("autoname")` in between is only run by [`set_new_name_with_autoname`] (a parent with [`DocState`]);
+/// child rows are checked fail-closed by the caller (`lifecycle.rs:check_child_naming`).
 pub async fn set_new_name(ctx: &mut Ctx, doc: &mut Document, meta: &DocMeta) -> FrappeResult<()> {
     if set_new_name_head(ctx, doc, meta).await? {
         return Ok(());
@@ -160,13 +159,14 @@ pub async fn set_new_name(ctx: &mut Ctx, doc: &mut Document, meta: &DocMeta) -> 
     set_new_name_tail(ctx, doc, meta).await
 }
 
-/// `naming.set_new_name(doc)` untuk induk (`Document.set_new_name` -> `_set_new_name(self)`, K-M5-45 b): sesudah
-/// nama dikosongkan, cabang autoincrement/UUID/amendment, nama Single, dan Document Naming Rule, `doc.run_method(
-/// "autoname")` dijalankan hanya bila nama masih kosong (`if not doc.name:`, naming.py 186-187), lalu opsi `autoname`
-/// meta, hash, dan `validate_name` untuk nama apa pun yang diisi controller. Controller `autoname` (User, Contact, File,
-/// Custom Field, Property Setter) cukup mengisi `name` seperti upstream; urutan DNR/`validate_name`/nama child tidak
-/// lagi diulang di controller (dulu dikunci `flags.name_set` karena `autoname` Karat jalan sebelum penamaan).
-/// `before_naming` dijalankan pemanggil (`lifecycle.rs:set_new_name`) sebelum fungsi ini.
+/// `naming.set_new_name(doc)` for a parent (`Document.set_new_name` -> `_set_new_name(self)`, K-M5-45 b): after the
+/// name is cleared, the autoincrement/UUID/amendment branches, the Single name, and Document Naming Rule,
+/// `doc.run_method( "autoname")` runs only when the name is still empty (`if not doc.name:`, naming.py 186-187), then
+/// the meta's `autoname` option, the hash, and `validate_name` for any name set by the controller. An `autoname`
+/// controller (User, Contact, File, Custom Field, Property Setter) only needs to set `name`, as upstream; the order of
+/// DNR/`validate_name`/child names is no longer repeated in the controller (formerly locked with `flags.name_set`
+/// because Karat's `autoname` ran before naming). The caller runs `before_naming` (`lifecycle.rs:set_new_name`) before
+/// this function.
 pub async fn set_new_name_with_autoname(
     ctx: &mut Ctx,
     st: &mut DocState,
@@ -182,26 +182,26 @@ pub async fn set_new_name_with_autoname(
     set_new_name_tail(ctx, &mut st.doc, meta).await
 }
 
-/// Bagian awal `naming.set_new_name` (naming.py 155-184): `doc.name = None` (selain Prompt/UUID), autoincrement dan
-/// UUID (selesai, `true`), amendment (selesai bila bernama), nama Single, lalu Document Naming Rule bila masih tanpa
-/// nama. `false` = lanjut ke `autoname` controller dan [`set_new_name_tail`].
+/// First part of `naming.set_new_name` (naming.py 155-184): `doc.name = None` (except Prompt/UUID), autoincrement and
+/// UUID (done, `true`), amendment (done when it gives a name), the Single name, then Document Naming Rule when there is
+/// still no name. `false` = continue with the controller's `autoname` and [`set_new_name_tail`].
 async fn set_new_name_head(
     ctx: &mut Ctx,
     doc: &mut Document,
     meta: &DocMeta,
 ) -> FrappeResult<bool> {
     let autoname = meta.get_str("autoname").unwrap_or_default().to_owned();
-    // `frappe.flags.in_import` tidak pernah aktif di jalur HTTP Karat.
-    if !matches!(autoname.to_lowercase().as_str(), "prompt" | "uuid") {
+    // `frappe.flags.in_import` (naming.py 158): the name from the import file is kept.
+    if !matches!(autoname.to_lowercase().as_str(), "prompt" | "uuid") && !ctx.flags.in_import {
         doc.set("name", Value::Null);
     }
     if is_autoincremented(meta) {
-        // `frappe.db.get_next_sequence_val`: `nextval` tidak transaksional; nama int tanpa `validate_name`.
+        // `frappe.db.get_next_sequence_val`: `nextval` is not transactional; an int name without `validate_name`.
         let next = karat_db::sequence::get_next_val(&mut ctx.db, &meta.name).await?;
         let Some(next) = next else {
             return Err(FrappeError::new(
                 ExcType::IntegrityError,
-                format!("nextval sequence {} kosong", meta.name),
+                format!("nextval of sequence {} is empty", meta.name),
             ));
         };
         doc.set("name", Value::Int(next));
@@ -219,14 +219,19 @@ async fn set_new_name_head(
     } else if meta.issingle() {
         doc.set("name", Value::from(meta.name.as_str()));
     }
-    if !has_name(doc) {
+    // `get_doctype_map(..., ignore_ddl=True)`: the Document Naming Rule table is only created halfway through
+    // installing frappe.
+    if !has_name(doc)
+        && (ctx.flags.in_install.is_none()
+            || karat_meta::schema::table_exists(ctx, "Document Naming Rule").await?)
+    {
         rule::set_naming_from_document_naming_rule(ctx, doc, meta).await?;
     }
     Ok(false)
 }
 
-/// Bagian akhir `naming.set_new_name` (naming.py 189-197): opsi `autoname` meta bila masih tanpa nama, hash, lalu
-/// `validate_name`.
+/// Last part of `naming.set_new_name` (naming.py 189-197): the meta's `autoname` option when there is still no name,
+/// the hash, then `validate_name`.
 async fn set_new_name_tail(ctx: &mut Ctx, doc: &mut Document, meta: &DocMeta) -> FrappeResult<()> {
     let autoname = meta.get_str("autoname").unwrap_or_default().to_owned();
     if !has_name(doc) && !autoname.is_empty() {
@@ -241,8 +246,8 @@ async fn set_new_name_tail(ctx: &mut Ctx, doc: &mut Document, meta: &DocMeta) ->
     Ok(())
 }
 
-/// Cabang `meta.autoname == "UUID"`: tanpa nama -> `str(uuid7())`; nama `str` divalidasi `UUID(name)` dan disimpan
-/// apa adanya (kolom `uuid` MariaDB menormalkan). Tanpa `validate_name`.
+/// The `meta.autoname == "UUID"` branch: no name -> `str(uuid7())`; a `str` name is validated with `UUID(name)` and
+/// stored as is (the MariaDB `uuid` column normalises it). Without `validate_name`.
 fn set_uuid_name(ctx: &Ctx, doc: &mut Document) -> FrappeResult<()> {
     let name = doc.get("name").cloned().unwrap_or(Value::Null);
     if !pyval::truthy(&name) {
@@ -282,7 +287,7 @@ pub async fn set_name_from_naming_options(
     } else if lower.starts_with("naming_series:") {
         set_name_by_naming_series(ctx, doc, meta).await?;
     } else if lower.starts_with("prompt") {
-        // `_prompt_autoname`: nama diisi dari `__newname` (save.py).
+        // `_prompt_autoname`: the name is filled from `__newname` (save.py).
         if !has_name(doc) {
             return Err(FrappeError::throw(
                 ExcType::ValidationError,
@@ -299,9 +304,9 @@ pub async fn set_name_from_naming_options(
     Ok(())
 }
 
-/// `_field_autoname(autoname, doc)`: `(cstr(doc.get(fieldname)) or "").strip()`. Untuk list/dict `cstr` = `str()`
-/// = repr Python 3.14 ([`karat_core::pyrepr::py_repr`]: `unicode_repr` dengan tabel `isprintable` oracle, jadi teks
-/// non-ASCII printable tetap apa adanya dan yang tidak printable di-escape; temuan review L6-06).
+/// `_field_autoname(autoname, doc)`: `(cstr(doc.get(fieldname)) or "").strip()`. For list/dict `cstr` = `str()` = the
+/// Python 3.14 repr ([`karat_core::pyrepr::py_repr`]: `unicode_repr` with the oracle's `isprintable` table, so
+/// printable non-ASCII text stays as is and non-printable text is escaped; review finding L6-06).
 fn field_autoname(doc: &Document, fieldname: &str) -> String {
     let value = doc.get(fieldname).cloned().unwrap_or(Value::Null);
     let text = match &value {
@@ -339,7 +344,7 @@ async fn set_name_by_naming_series(
     Ok(())
 }
 
-/// `TypeError` Python untuk `x + ".#####"` bila `x` bukan `str`.
+/// The Python `TypeError` for `x + ".#####"` when `x` is not a `str`.
 fn concat_str_type_error(value: &Value) -> FrappeError {
     let message = if pyval::is_list(value) {
         "can only concatenate list (not \"str\") to list".to_owned()
@@ -352,7 +357,7 @@ fn concat_str_type_error(value: &Value) -> FrappeError {
     FrappeError::new(ExcType::TypeError, message)
 }
 
-/// `get_default_naming_series(doctype)`: opsi `naming_series` pertama yang truthy.
+/// `get_default_naming_series(doctype)`: the first truthy `naming_series` option.
 pub fn get_default_naming_series(meta: &DocMeta) -> Option<String> {
     meta.naming_series_options()
         .into_iter()
@@ -363,7 +368,7 @@ fn has_name(doc: &Document) -> bool {
     doc.get("name").is_some_and(pyval::truthy)
 }
 
-/// Nilai `isinstance(x, int)` Python (termasuk `bool`) yang muat di i64.
+/// A Python `isinstance(x, int)` value (including `bool`) that fits in i64.
 fn py_int(v: &Value) -> Option<i64> {
     match v {
         Value::Int(i) => Some(*i),
@@ -373,14 +378,14 @@ fn py_int(v: &Value) -> Option<i64> {
     }
 }
 
-/// `isinstance(x, int)` Python: [`py_int`] ditambah angka JSON di atas i64 sampai u64 (`orjson.loads` memberi `int`
-/// untuk rentang itu dan `float` di atasnya, sama dengan `pyval::from_json`; temuan review L1c-21).
+/// Python `isinstance(x, int)`: [`py_int`] plus JSON numbers above i64 up to u64 (`orjson.loads` gives an `int`
+/// for that range and a `float` above it, the same as `pyval::from_json`; review finding L1c-21).
 fn is_py_int(v: &Value) -> bool {
     py_int(v).is_some() || matches!(v, Value::Json(Json::Number(n)) if n.is_u64())
 }
 
-/// `naming.validate_name(doctype, name)` untuk nama selain int milik DocType `autoincrement` (cabang itu butuh DB:
-/// [`validate_name_value`]).
+/// `naming.validate_name(doctype, name)` for names other than an int of an `autoincrement` DocType (that branch needs
+/// the DB: [`validate_name_value`]).
 pub fn validate_name(doctype: &str, issingle: bool, name: &Value) -> FrappeResult<String> {
     if !pyval::truthy(name) {
         return Err(FrappeError::throw(
@@ -395,7 +400,7 @@ pub fn validate_name(doctype: &str, issingle: bool, name: &Value) -> FrappeResul
         ));
     }
     let Some(text) = pyval::as_str(name) else {
-        // `name.startswith(...)` pada float/list/dict.
+        // `name.startswith(...)` on float/list/dict.
         return Err(FrappeError::new(
             ExcType::AttributeError,
             format!(
@@ -426,8 +431,8 @@ pub fn validate_name(doctype: &str, issingle: bool, name: &Value) -> FrappeResul
     Ok(trimmed)
 }
 
-/// `naming.validate_name(doctype, name)` lengkap: nama int pada DocType `autoincrement` memajukan sequence
-/// (`set_next_sequence_val(doctype, name, is_val_used=True)`) dan dikembalikan apa adanya.
+/// The complete `naming.validate_name(doctype, name)`: an int name on an `autoincrement` DocType advances the sequence
+/// (`set_next_sequence_val(doctype, name, is_val_used=True)`) and is returned as is.
 pub async fn validate_name_value(
     ctx: &mut Ctx,
     meta: &DocMeta,
@@ -435,10 +440,10 @@ pub async fn validate_name_value(
 ) -> FrappeResult<Value> {
     if pyval::truthy(name) && is_py_int(name) && is_autoincremented(meta) {
         let Some(n) = py_int(name) else {
-            // STUB S-DOC-20: nama int di luar i64 pada DocType autoincrement (`set_next_sequence_val` dengan int
-            // Python tak terbatas).
+            // STUB S-DOC-20: an int name outside i64 on an autoincrement DocType (`set_next_sequence_val` with an
+            // unbounded Python int).
             return Err(FrappeError::not_implemented(
-                "nama autoincrement di luar i64",
+                "autoincrement name outside i64",
             ));
         };
         karat_db::sequence::set_next_val(&mut ctx.db, &meta.name, n, true).await?;
@@ -447,10 +452,10 @@ pub async fn validate_name_value(
     validate_name(&meta.name, meta.issingle(), name).map(Value::Str)
 }
 
-/// `Document.set_new_name(force, set_name, set_child_names=True)` (document.py 970–994) bagian induk. `Ok(true)`
-/// bila baris child masih harus dinamai (`set_child_names`: pemanggil lalu memanggil
-/// `child::set_new_name_in_children`); `Ok(false)` bila dilewati (`flags.name_set` tanpa `force`) atau cabang
-/// Prompt `__newname` (return sebelum child). `flags.name_set` disetel di sini.
+/// `Document.set_new_name(force, set_name, set_child_names=True)` (document.py 970–994), the parent part. `Ok(true)`
+/// when the child rows still have to be named (`set_child_names`: the caller then calls
+/// `child::set_new_name_in_children`); `Ok(false)` when skipped (`flags.name_set` without `force`) or in the
+/// Prompt `__newname` branch (returns before the children). `flags.name_set` is set here.
 pub async fn document_set_new_name(
     ctx: &mut Ctx,
     st: &mut DocState,
@@ -485,9 +490,9 @@ pub async fn document_set_new_name(
     Ok(true)
 }
 
-/// `revert_series_if_last(key, name, doc)` (naming.py 435–487): mundurkan counter bila `name` adalah nomor
-/// terakhir seri. Prefix bertanda tanggal di-resolve hanya untuk panjangnya, lalu prefix dan counter diiris dari
-/// nama dokumen.
+/// `revert_series_if_last(key, name, doc)` (naming.py 435–487): step the counter back when `name` is the last number of
+/// the series. A prefix with date markers is resolved only for its length, then prefix and counter are sliced from the
+/// document name.
 pub async fn revert_series_if_last(
     ctx: &mut Ctx,
     key: &str,
@@ -538,14 +543,14 @@ pub async fn revert_series_if_last(
     Ok(())
 }
 
-/// Potongan `#` berurutan pertama di `key`.
+/// The first consecutive run of `#` in `key`.
 fn first_hash_run(key: &str) -> Option<&str> {
     let start = key.find('#')?;
     let len = key[start..].bytes().take_while(|&b| b == b'#').count();
     Some(&key[start..start + len])
 }
 
-/// `delete_doc.update_naming_series(doc)` (delete_doc.py 264–270): dipanggil jalur hapus (S12).
+/// `delete_doc.update_naming_series(doc)` (delete_doc.py 264–270): called by the delete path (S12).
 pub async fn update_naming_series(ctx: &mut Ctx, st: &DocState) -> FrappeResult<()> {
     let meta = st.meta();
     let autoname = meta.get_str("autoname").unwrap_or_default();
@@ -582,7 +587,7 @@ mod tests {
         m
     }
 
-    /// DEV-46: hanya `str` (dan angka untuk DocType autoincrement) yang sebanding dengan kolom `name`.
+    /// DEV-46: only `str` (and numbers for autoincrement DocTypes) is comparable with the `name` column.
     #[test]
     fn name_comparable_dev46() {
         let text = meta_autoname("hash", false);
@@ -625,7 +630,7 @@ mod tests {
         );
     }
 
-    /// DEV-46: `__Auth` mengikat teks untuk DocType ber-`name` teks, apa adanya untuk autoincrement.
+    /// DEV-46: `__Auth` binds text for a DocType with a text `name`, as is for autoincrement.
     #[test]
     fn auth_name_dev46() {
         let text = meta_autoname("hash", false);
@@ -642,7 +647,7 @@ mod tests {
         assert_eq!(auth_name(&auto, &Value::Int(1)), Value::Int(1));
     }
 
-    /// L6-06: `str()` list/dict di `_field_autoname` (oracle: `"['é']"`, `"{'é': 'ü\\u200b'}"`).
+    /// L6-06: `str()` of list/dict in `_field_autoname` (oracle: `"['é']"`, `"{'é': 'ü\\u200b'}"`).
     #[test]
     fn field_autoname_repr_list_dict() {
         let named = |v: serde_json::Value| {
@@ -663,9 +668,9 @@ mod tests {
         assert_eq!(named(serde_json::json!(null)), "");
     }
 
-    /// document.md §2.7: insert pukul 03:51:00.80-03:51:00.85 UTC menghasilkan prefix `grg` (`grg0st7bd1`).
+    /// document.md §2.7: an insert at 03:51:00.80-03:51:00.85 UTC gives the prefix `grg` (`grg0st7bd1`).
     #[test]
-    fn prefix_waktu_seperti_oracle() {
+    fn time_prefixes_like_oracle() {
         assert_eq!(
             timestamp_prefix(datetime!(2026-12-07 03:51:00.85 UTC)),
             "grg"
@@ -674,7 +679,7 @@ mod tests {
             timestamp_prefix(datetime!(2026-12-07 03:51:00.80 UTC)),
             "grg"
         );
-        // gaps V6: `d6135g609s` pukul 04:39:21.77 UTC.
+        // gaps V6: `d6135g609s` at 04:39:21.77 UTC.
         assert_eq!(
             timestamp_prefix(datetime!(2026-12-07 04:39:21.77 UTC)),
             "d61"
@@ -682,7 +687,7 @@ mod tests {
     }
 
     #[test]
-    fn hash_sepuluh_karakter_base32hex() {
+    fn ten_character_base32hex_hash() {
         let name = hash_name(datetime!(2026-12-07 03:51:00.85 UTC), "0st7bd1");
         assert_eq!(name, "grg0st7bd1");
         let r = random_string(7).unwrap();
@@ -692,7 +697,7 @@ mod tests {
     }
 
     #[test]
-    fn validate_name_seperti_upstream() {
+    fn validate_name_like_upstream() {
         assert_eq!(
             validate_name("KT Simple", false, &Value::from(" abc ")).unwrap(),
             "abc"
@@ -712,9 +717,9 @@ mod tests {
         assert!(validate_name("KT Single", true, &Value::from("KT Single")).is_ok());
     }
 
-    /// naming.md 2.10: cabang int (bukan autoincrement) dan tipe tanpa `startswith`.
+    /// naming.md 2.10: the int branch (not autoincrement) and types without `startswith`.
     #[test]
-    fn validate_name_tipe_bukan_str() {
+    fn validate_name_non_str_types() {
         let e = validate_name("KT Simple", false, &Value::Int(5)).unwrap_err();
         assert_eq!(e.exc, ExcType::NameError);
         assert_eq!(
@@ -729,10 +734,10 @@ mod tests {
         let e =
             validate_name("KT Simple", false, &Value::Json(serde_json::json!([1]))).unwrap_err();
         assert_eq!(e.message, "'list' object has no attribute 'startswith'");
-        // `0` dan `[]` falsy: "No Name Specified" lebih dulu.
+        // `0` and `[]` are falsy: "No Name Specified" comes first.
         let e = validate_name("KT Simple", false, &Value::Int(0)).unwrap_err();
         assert_eq!(e.message, "No Name Specified for KT Simple");
-        // L1c-21: angka JSON 2^63..2^64-1 tetap `int` Python (orjson), bukan AttributeError.
+        // L1c-21: JSON numbers 2^63..2^64-1 stay a Python `int` (orjson), not AttributeError.
         for n in [9_223_372_036_854_775_808_u64, u64::MAX] {
             let v = crate::pyval::from_json(&serde_json::json!(n));
             let e = validate_name("KT Types", false, &v).unwrap_err();
@@ -742,14 +747,14 @@ mod tests {
                 "Invalid name type (integer) for varchar name column"
             );
         }
-        // Di atas u64 sudah float (orjson dan serde_json): AttributeError 'float' seperti oracle.
+        // Above u64 it is already a float (orjson and serde_json): AttributeError 'float' like the oracle.
         let v = crate::pyval::from_json(&serde_json::json!(18_446_744_073_709_551_616.0_f64));
         let e = validate_name("KT Types", false, &v).unwrap_err();
         assert_eq!(e.message, "'float' object has no attribute 'startswith'");
     }
 
     #[test]
-    fn concat_naming_series_bukan_str() {
+    fn concat_naming_series_non_str() {
         let e = concat_str_type_error(&Value::Int(3));
         assert_eq!(e.exc, ExcType::TypeError);
         assert_eq!(
@@ -766,7 +771,7 @@ mod tests {
     }
 
     #[test]
-    fn potongan_hash_pertama() {
+    fn first_hash_segment() {
         assert_eq!(first_hash_run("SINV-.####.-2021"), Some("####"));
         assert_eq!(first_hash_run("A-.##.B.###"), Some("##"));
         assert_eq!(first_hash_run("ABC"), None);

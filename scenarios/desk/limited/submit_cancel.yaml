@@ -1,11 +1,12 @@
-# Acceptance 1c (FR-DESK-3, M4 S8 W11): `user_limited` menyimpan, submit, lalu cancel KT Submittable dari form Desk
-# (`form.js:savecancel` -> `frappe.desk.form.linked_with.get_submitted_linked_docs` -> `frappe.desk.form.save.cancel`;
-# Cancel Desk rusak sejak M3 karena method linked_with jatuh ke S-HTTP-02, V13). Bila ada dokumen submitted yang
-# merujuk, dialog "Cancel All" memanggil `cancel_all_linked_docs(docs, ignore_doctypes_on_cancel_all, root_doctype,
-# root_name)`: perujuk lalu root dibatalkan dalam satu transaksi, event `progress` per dokumen, lalu
-# `reload_doc` (`getdoc`); form batal memanggil `frappe.client.is_document_amended`, lalu dokumen dihapus (counter
-# `KTS-` mundur, `revert_series_if_last`). KT Submittable `KTS-.#####` menaikkan counter bersama, jadi `isolation: reset`
-# (M4-D4 b, M4-D21 d) dan nomornya `volatile` di self-check.
+# Acceptance 1c (FR-DESK-3, M4 S8 W11): `user_limited` saves, submits, and then cancels a KT Submittable from the Desk
+# form (`form.js:savecancel` -> `frappe.desk.form.linked_with.get_submitted_linked_docs` ->
+# `frappe.desk.form.save.cancel`; Desk Cancel had been broken since M3 because the linked_with method fell into
+# S-HTTP-02, V13). If submitted documents refer to it, the "Cancel All" dialog calls
+# `cancel_all_linked_docs(docs, ignore_doctypes_on_cancel_all, root_doctype, root_name)`: the referring documents and
+# then the root are cancelled in one transaction, one `progress` event per document, then `reload_doc` (`getdoc`); the
+# cancelled form calls `frappe.client.is_document_amended`, then the documents are deleted (the counter `KTS-` goes
+# back, `revert_series_if_last`). KT Submittable `KTS-.#####` raises a shared counter, so `isolation: reset` (M4-D4 b,
+# M4-D21 d) and its number is `volatile` in the self-check.
 name: desk/limited/submit_cancel
 as: user_limited@example.com
 milestone: M4
@@ -18,7 +19,7 @@ headers:
   X-Frappe-CMD: ""
   X-Requested-With: XMLHttpRequest
 steps:
-  - name: simpan KT Submittable baru
+  - name: save a new KT Submittable
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -39,7 +40,7 @@ steps:
       ac: body.docs[0].creation
       am: body.docs[0].modified
 
-  - name: submit dari form
+  - name: submit from the form
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -58,7 +59,7 @@ steps:
         action: Submit
     expect_same: [status, body.docs]
 
-  - name: tombol Cancel memeriksa dokumen tertaut
+  - name: Cancel button checks linked documents
     request:
       method: POST
       path: /api/method/frappe.desk.form.linked_with.get_submitted_linked_docs
@@ -66,7 +67,7 @@ steps:
       form: { doctype: KT Submittable, name: "${a}", ignore_doctypes_on_cancel_all: [] }
     expect_same: [status, body]
 
-  - name: konfirmasi Yes membatalkan
+  - name: Yes confirmation cancels
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.cancel
@@ -76,7 +77,7 @@ steps:
     db_check:
       - { table: tabKT Submittable, where: "name = '${a}'", columns: [name, title, docstatus] }
 
-  - name: form batal memeriksa amandemen
+  - name: cancelled form checks for an amendment
     request:
       method: GET
       path: /api/method/frappe.client.is_document_amended
@@ -84,7 +85,7 @@ steps:
       query: { doctype: KT Submittable, docname: "${a}" }
     expect_same: [status, body]
 
-  - name: submit KT Submittable kedua langsung dari form baru
+  - name: submit a second KT Submittable straight from the new form
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -103,7 +104,7 @@ steps:
     capture:
       b: body.docs[0].name
 
-  - name: submit KT Ref Doc yang merujuk kedua
+  - name: submit the KT Ref Doc that refers to the second
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -124,7 +125,7 @@ steps:
     capture:
       r: body.docs[0].name
 
-  - name: tombol Cancel menemukan perujuk submitted
+  - name: Cancel button finds the submitted referrer
     request:
       method: POST
       path: /api/method/frappe.desk.form.linked_with.get_submitted_linked_docs
@@ -152,7 +153,7 @@ steps:
       - { table: tabKT Submittable, where: "name = '${b}'", columns: [name, title, docstatus] }
       - { table: tabKT Ref Doc, where: "name = '${r}'", columns: [title, ref_sub, docstatus] }
 
-  - name: form root dimuat ulang (reload_doc)
+  - name: root form is reloaded (reload_doc)
     request:
       method: GET
       path: /api/method/frappe.desk.form.load.getdoc
@@ -160,7 +161,7 @@ steps:
       query: { doctype: KT Submittable, name: "${b}", _: "1" }
     expect_same: [status, body.docs]
 
-  - name: perujuk ikut batal
+  - name: referrer is cancelled too
     request:
       method: GET
       path: /api/method/frappe.desk.form.load.getdoc
@@ -168,19 +169,19 @@ steps:
       query: { doctype: KT Ref Doc, name: "${r}", _: "1" }
     expect_same: [status, body.docs]
 
-  - name: hapus perujuk batal
+  - name: delete the cancelled referrer
     request:
       method: DELETE
       path: "/api/resource/KT Ref Doc/${r}"
     expect_same: [status, body]
 
-  - name: hapus KT Submittable kedua (counter mundur)
+  - name: delete the second KT Submittable (counter goes back)
     request:
       method: DELETE
       path: "/api/resource/KT Submittable/${b}"
     expect_same: [status, body]
 
-  - name: hapus KT Submittable pertama (counter mundur)
+  - name: delete the first KT Submittable (counter goes back)
     request:
       method: DELETE
       path: "/api/resource/KT Submittable/${a}"

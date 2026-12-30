@@ -1,0 +1,47 @@
+# DEV-81 (S13, M6; FR-DESK-12): an integer that stands alone in ORDER BY (a column number in upstream) is rejected by
+# Karat with 417 before the SQL runs, because values are bound as parameters. The rejection, like other report errors,
+# leaves an Error Log "Report execution failed for". A `%` that someone forgot to double outside a comment
+# (`like '%rahasia'` is read as `%r`) is also rejected.
+name: write/report/query_report_refused_placeholder
+as: Administrator
+milestone: M6
+isolation: reset
+oracle: oe
+db_diff: { mode: off, deviation: DEV-81 }
+full_dbdiff:
+  isolate: DEV-81
+  reason: >-
+    some steps with DEV-81 are answered with 417 on Karat and leave a tabError Log row "Report execution failed
+    for" that does not exist on the oracle
+headers:
+  Accept: application/json
+vars:
+  r: "e2e-${uniq}-qr"
+steps:
+  - name: report with a placeholder in order by
+    request:
+      method: POST
+      path: /api/resource/Report
+      json:
+        report_name: "${r}"
+        ref_doctype: KT Simple
+        report_type: Query Report
+        is_standard: "No"
+        query: "select name, title from `tabKT Simple` where name like 'kt-simple-seed-_' and qty > %(q)s order by %(k)s, name limit %(n)s"
+    expect_same: [status, body]
+    db_check:
+      - { table: tabReport, where: "name = '${r}'" }
+  - name: order by column number
+    request: { method: GET, path: /api/method/frappe.desk.query_report.run, query: { report_name: "${r}", filters: '{"k": 2, "n": 2, "q": -100}' } }
+    expect_same: [status, body]
+    deviation: DEV-81
+  - name: change to a single percent sign inside a literal
+    request:
+      method: PUT
+      path: "/api/resource/Report/${r}"
+      json: { query: "select name, title from `tabKT Simple` where title like '%rahasia' order by name" }
+    expect_same: [status]
+  - name: single percent sign inside a literal
+    request: { method: GET, path: /api/method/frappe.desk.query_report.run, query: { report_name: "${r}", filters: '{}' } }
+    expect_same: [status, body]
+    deviation: DEV-81

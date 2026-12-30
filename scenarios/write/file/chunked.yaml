@@ -1,8 +1,8 @@
-# Upload berpotongan (chunked) `upload_file` (FR-API-7, S10): `handler.py: upload_file` (180-202) menulis potongan ke
-# `<files>/.temp-<get_safe_file_name(filename)>` (`ab` untuk potongan > 0, `seek(chunk_byte_offset)`), mengembalikan
-# None (respons `{}`) selama `f.tell() < total_file_size` atau bukan potongan terakhir; potongan terakhir membaca
-# berkas sementara, menghapusnya, lalu menyimpan File seperti unggahan biasa.
-# Oracle hidup (M4-D4 b, d): nama `e2e-${uniq}`, isi per run (`${run_id}`), File dan dokumen dihapus di akhir.
+# Chunked upload with `upload_file` (FR-API-7, S10): `handler.py: upload_file` (180-202) writes a chunk to
+# `<files>/.temp-<get_safe_file_name(filename)>` (`ab` for chunks > 0, `seek(chunk_byte_offset)`), returns None
+# (response `{}`) as long as `f.tell() < total_file_size` or it is not the last chunk; the last chunk reads the
+# temporary file, deletes it, then saves the File like a normal upload. Live oracle (M4-D4 b, d): names `e2e-${uniq}`,
+# content per run (`${run_id}`), Files and documents are deleted at the end.
 name: write/file/chunked
 as: Administrator
 milestone: M4
@@ -10,7 +10,7 @@ vars:
   title: "e2e-${uniq}-ch"
   fname: "e2e-${uniq}-ch.txt"
 steps:
-  - name: dokumen KT Attach
+  - name: KT Attach document
     request:
       method: POST
       path: /api/resource/KT Attach
@@ -18,7 +18,7 @@ steps:
     expect_same: [status]
     capture: { d: body.data.name }
 
-  - name: potongan pertama ditulis ke berkas sementara
+  - name: first chunk is written to a temporary file
     request:
       method: POST
       path: /api/method/upload_file
@@ -31,7 +31,7 @@ steps:
       - { path: "public/files/.temp-${fname}" }
       - { path: "public/files/${fname}", absent: true }
 
-  - name: potongan terakhir menyimpan File
+  - name: last chunk saves the File
     request:
       method: POST
       path: /api/v2/method/upload_file
@@ -47,7 +47,7 @@ steps:
       - { path: "public/files/.temp-${fname}", absent: true }
       - { path: "public/files/${disk}" }
 
-  - name: hapus dokumen menghapus File dan berkas
+  - name: deleting the document deletes the File and the file on disk
     request: { method: DELETE, path: "/api/resource/KT Attach/${d}" }
     expect_same: [status, body]
     fs_check:

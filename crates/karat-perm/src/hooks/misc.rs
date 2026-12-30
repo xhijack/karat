@@ -1,11 +1,12 @@
-//! Port hook permission frappe gelombang 3 M4 (S-PERM-01, rencana M4 S14): Notification Settings dan Event.
+//! Port of the frappe permission hooks of M4 wave 3 (S-PERM-01, M4 S14 plan): Notification Settings and Event.
 //!
 //! | DocType | `has_permission` | `permission_query_conditions` |
 //! | --- | --- | --- |
 //! | Notification Settings | `desk/doctype/notification_settings/notification_settings.py:has_permission` | `get_permission_query_conditions` |
 //! | Event | `desk/doctype/event/event.py:has_permission` | `get_permission_query_conditions` |
 //!
-//! Kedua DocType terbaca user biasa (DocPerm `All`); `user_limited` membuka Notification Settings miliknya dari Desk.
+//! Ordinary users can read both DocTypes (DocPerm `All`); `user_limited` opens their own Notification Settings from
+//! Desk.
 
 use super::{col, text};
 use crate::{ADMINISTRATOR, roles, share, sql};
@@ -20,13 +21,13 @@ const NS_QUERY: &str = "frappe.desk.doctype.notification_settings.notification_s
 const EVENT_HAS_PERMISSION: &str = "frappe.desk.doctype.event.event.has_permission";
 const EVENT_QUERY: &str = "frappe.desk.doctype.event.event.get_permission_query_conditions";
 
-/// Path manifest `has_permission` yang di-port submodul ini.
+/// Manifest paths of `has_permission` ported by this submodule.
 pub const PORTED_HAS_PERMISSION: [&str; 2] = [NS_HAS_PERMISSION, EVENT_HAS_PERMISSION];
 
-/// Path manifest `permission_query_conditions` yang di-port submodul ini.
+/// Manifest paths of `permission_query_conditions` ported by this submodule.
 pub const PORTED_QUERY: [&str; 2] = [NS_QUERY, EVENT_QUERY];
 
-/// Implementasi `has_permission` submodul ini untuk `path` manifest (None = bukan milik submodul ini).
+/// This submodule's `has_permission` implementation for the manifest `path` (None = not owned by this submodule).
 pub fn has_permission_hook(path: &str) -> Option<HasPermissionHook> {
     Some(match path {
         NS_HAS_PERMISSION => notification_settings_has_permission,
@@ -35,7 +36,8 @@ pub fn has_permission_hook(path: &str) -> Option<HasPermissionHook> {
     })
 }
 
-/// Implementasi `permission_query_conditions` submodul ini untuk `path` manifest (None = bukan milik submodul ini).
+/// This submodule's `permission_query_conditions` implementation for the manifest `path` (None = not owned by this
+/// submodule).
 pub fn query_conditions_hook(path: &str) -> Option<QueryConditionHook> {
     Some(match path {
         NS_QUERY => notification_settings_query,
@@ -53,14 +55,14 @@ fn user_or_session(ctx: &Ctx, user: &str) -> String {
     }
 }
 
-/// Hak Notification Settings menurut peran user (`notification_settings.py`).
+/// Rights on Notification Settings by the user's role (`notification_settings.py`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum NsAccess {
-    /// Administrator: semua dokumen.
+    /// Administrator: all documents.
     All,
-    /// System Manager: semua kecuali dokumen `Administrator`.
+    /// System Manager: all except the `Administrator` document.
     AllButAdministrator,
-    /// User lain: hanya dokumen bernama dirinya.
+    /// Other users: only the document with their own name.
     Own,
 }
 
@@ -79,8 +81,8 @@ async fn ns_access(ctx: &mut Ctx, user: &str) -> FrappeResult<NsAccess> {
     })
 }
 
-/// `notification_settings.py:has_permission(doc, ptype, user)`: Administrator semua; System Manager
-/// `doc.name != "Administrator"`; lain `doc.name == user`.
+/// `notification_settings.py:has_permission(doc, ptype, user)`: Administrator everything; System Manager
+/// `doc.name != "Administrator"`; others `doc.name == user`.
 fn notification_settings_allows(access: NsAccess, doc: &Document, user: &str) -> bool {
     let name = doc.name();
     match access {
@@ -103,8 +105,8 @@ fn notification_settings_has_permission<'a>(
     })
 }
 
-/// `notification_settings.py:get_permission_query_conditions(user)`: Administrator tanpa kondisi; System Manager
-/// `` (`tabNotification Settings`.name != 'Administrator') ``; lain `` (`tabNotification Settings`.name = <user>) ``.
+/// `notification_settings.py:get_permission_query_conditions(user)`: Administrator without a condition; System Manager
+/// `` (`tabNotification Settings`.name != 'Administrator') ``; others `` (`tabNotification Settings`.name = <user>) ``.
 fn notification_settings_condition(access: NsAccess, user: &str) -> Option<PermCond> {
     let name = col("Notification Settings", "name");
     match access {
@@ -128,8 +130,9 @@ fn notification_settings_query<'a>(
     })
 }
 
-/// Email peserta Event (`doc.event_participants`): baris child dokumen bila sudah ada di `doc` (dokumen baru atau
-/// dimuat penuh), selain itu dimuat dari DB seperti akses atribut `LazyDocument` (`_load_child_table_from_db`).
+/// Emails of the Event participants (`doc.event_participants`): the child rows of the document when they are already in
+/// `doc` (a new or fully loaded document), otherwise loaded from the DB like the attribute access of `LazyDocument`
+/// (`_load_child_table_from_db`).
 async fn participant_emails(ctx: &mut Ctx, doc: &Document) -> FrappeResult<Vec<Option<String>>> {
     if let Some(rows) = doc.children.get("event_participants") {
         return Ok(rows.iter().map(|r| text(r, "email")).collect());
@@ -153,8 +156,8 @@ async fn participant_emails(ctx: &mut Ctx, doc: &Document) -> FrappeResult<Vec<O
         .collect())
 }
 
-/// `event.py:has_permission(doc, ptype, user)`: Public atau milik user; peserta (`email == user`) boleh selain
-/// `write`/`create`/`delete`; selain itu False.
+/// `event.py:has_permission(doc, ptype, user)`: Public or owned by the user; a participant (`email == user`) may do
+/// anything but `write`/`create`/`delete`; otherwise False.
 fn event_allows(doc: &Document, ptype: &str, user: &str, participants: &[Option<String>]) -> bool {
     if text(doc, "event_type").as_deref() == Some("Public")
         || text(doc, "owner").as_deref() == Some(user)
@@ -175,7 +178,7 @@ fn event_has_permission<'a>(
 ) -> BoxFuture<'a, FrappeResult<bool>> {
     Box::pin(async move {
         let user = user_or_session(ctx, user);
-        // `doc.event_participants` hanya dibaca bila dua syarat pertama gagal.
+        // `doc.event_participants` is only read when the first two conditions fail.
         if event_allows(doc, ptype, &user, &[]) {
             return Ok(true);
         }
@@ -184,11 +187,11 @@ fn event_has_permission<'a>(
     })
 }
 
-/// `event.py:get_permission_query_conditions(user)`: `` (`tabEvent`.`event_type`='Public' or
-/// `tabEvent`.`owner`=<user>) ``, `` or `tabEvent`.`name` in (<shared>) `` bila ada Event yang di-share ke user
-/// (`frappe.share.get_shared("Event", user)`, hak `read`), dan `` or exists (select 'x' from `tabEvent Participants`
-/// ep where ep.parent=`tabEvent`.name and ep.email=<user>) ``. String upstream dibungkus kurung oleh
-/// `database/query.py:get_permission_query_conditions`, jadi satu `Condition::any`.
+/// `event.py:get_permission_query_conditions(user)`: `` (`tabEvent`.`event_type`='Public' or `tabEvent`.`owner`=<user>)
+/// ``, `` or `tabEvent`.`name` in (<shared>) `` when Events are shared with the user
+/// (`frappe.share.get_shared("Event", user)`, right `read`), and `` or exists (select 'x' from `tabEvent Participants`
+/// ep where ep.parent=`tabEvent`.name and ep.email=<user>) ``. `database/query.py:get_permission_query_conditions`
+/// wraps the upstream string in parentheses, so it is one `Condition::any`.
 fn event_condition(user: &str, shared: &[String]) -> PermCond {
     let mut any = Condition::any()
         .add(col("Event", "event_type").eq("Public"))
@@ -247,7 +250,7 @@ mod tests {
     }
 
     #[test]
-    fn notification_settings_per_peran() {
+    fn notification_settings_per_role() {
         let me = "u@example.com";
         let own = doc(&[("name", me)]);
         let admin = doc(&[("name", ADMINISTRATOR)]);
@@ -285,31 +288,31 @@ mod tests {
     }
 
     #[test]
-    fn event_has_permission_cabang() {
+    fn event_has_permission_branches() {
         let me = "u@example.com";
         let public = doc(&[("event_type", "Public"), ("owner", "a@example.com")]);
         let mine = doc(&[("event_type", "Private"), ("owner", me)]);
         let other = doc(&[("event_type", "Private"), ("owner", "a@example.com")]);
-        let ikut = [Some("b@example.com".to_owned()), Some(me.to_owned())];
+        let joined = [Some("b@example.com".to_owned()), Some(me.to_owned())];
         for ptype in ["read", "write", "delete"] {
             assert!(event_allows(&public, ptype, me, &[]));
             assert!(event_allows(&mine, ptype, me, &[]));
             assert!(!event_allows(&other, ptype, me, &[]));
         }
-        assert!(event_allows(&other, "read", me, &ikut));
-        assert!(event_allows(&other, "share", me, &ikut));
-        assert!(event_allows(&other, "print", me, &ikut));
-        assert!(!event_allows(&other, "write", me, &ikut));
-        assert!(!event_allows(&other, "create", me, &ikut));
-        assert!(!event_allows(&other, "delete", me, &ikut));
+        assert!(event_allows(&other, "read", me, &joined));
+        assert!(event_allows(&other, "share", me, &joined));
+        assert!(event_allows(&other, "print", me, &joined));
+        assert!(!event_allows(&other, "write", me, &joined));
+        assert!(!event_allows(&other, "create", me, &joined));
+        assert!(!event_allows(&other, "delete", me, &joined));
         assert!(!event_allows(&other, "read", me, &[None]));
-        // `event_type` peka huruf seperti `==` Python.
-        let public_kecil = doc(&[("event_type", "public"), ("owner", "a@example.com")]);
-        assert!(!event_allows(&public_kecil, "read", me, &[]));
+        // `event_type` is case-sensitive like Python `==`.
+        let lowercase_public = doc(&[("event_type", "public"), ("owner", "a@example.com")]);
+        assert!(!event_allows(&lowercase_public, "read", me, &[]));
     }
 
     #[test]
-    fn event_kondisi_sql() {
+    fn event_sql_conditions() {
         assert_eq!(
             render(Some(event_condition("u@example.com", &[]))),
             "SELECT `name` FROM `tabX` WHERE `tabEvent`.`event_type` = 'Public' OR `tabEvent`.`owner` = \
@@ -323,18 +326,19 @@ mod tests {
         );
     }
 
-    /// DB Karat pribadi (Karat-only; snapshot tanpa Event dan seri `EV.#####` tidak boleh ditulis di oracle hidup):
-    /// kondisi Event untuk user_limited memilih Event Public, miliknya, yang di-share (`tabDocShare` read), dan yang
-    /// ia ikuti (`tabEvent Participants`), bukan Event privat lain; `has_permission` peserta memuat child dari DB
-    /// (dokumen lazy) dan menolak `write`. Notification Settings: user_limited hanya miliknya. Transaksi di-rollback.
+    /// Private Karat DB (Karat-only; the snapshot has no Events and the series `EV.#####` must not be written on the
+    /// live oracle): the Event condition for user_limited selects public Events, their own, those shared with them
+    /// (`tabDocShare` read), and those they take part in (`tabEvent Participants`), not other private Events;
+    /// `has_permission` for a participant loads the children from the DB (lazy document) and rejects `write`.
+    /// Notification Settings: user_limited only their own. The transaction is rolled back.
     ///
     /// ```text
     /// KARAT_TEST_SITES=$PWD/var/sites-<db> cargo test -p karat-perm --lib hooks::misc
     /// ```
     #[tokio::test]
-    async fn event_dan_notification_settings_db() {
+    async fn event_and_notification_settings_db() {
         let Ok(sites) = std::env::var("KARAT_TEST_SITES") else {
-            eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+            eprintln!("KARAT_TEST_SITES is not set, skipped");
             return;
         };
         let sites = karat_db::Sites::new(std::path::PathBuf::from(sites));
@@ -390,7 +394,7 @@ mod tests {
         .unwrap();
 
         let Some(PermCond::Expr(cond)) = event_query(&mut ctx, me, "Event").await.unwrap() else {
-            panic!("kondisi Event");
+            panic!("Event condition");
         };
         let stmt = Query::select()
             .column("name")
@@ -437,7 +441,7 @@ mod tests {
                 .await
                 .unwrap()
         else {
-            panic!("kondisi Notification Settings");
+            panic!("Notification Settings condition");
         };
         let stmt = Query::select()
             .column("name")
@@ -457,7 +461,7 @@ mod tests {
     }
 
     #[test]
-    fn path_manifest_terdaftar() {
+    fn manifest_paths_registered() {
         for p in PORTED_HAS_PERMISSION {
             assert!(has_permission_hook(p).is_some(), "{p}");
         }

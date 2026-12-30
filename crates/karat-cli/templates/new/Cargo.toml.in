@@ -1,0 +1,47 @@
+[workspace]
+resolver = "3"
+
+# Both entries must name the same Karat version.
+[workspace.dependencies]
+karat = { {{karat_source}} }
+karat-upstream = { {{karat_source}} }
+
+[package]
+name = "{{name}}"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[[bin]]
+name = "karat"
+path = "src/main.rs"
+
+[features]
+# Compiles the Desk frontend into the binary, see README.md. Build without it: --no-default-features.
+default = ["desk-bundle"]
+desk-bundle = ["karat/desk-bundle"]
+
+[dependencies]
+karat.workspace = true
+# karat:apps - `karat new-app` adds a line above this one.
+
+# In debug builds, optimize Karat and its dependencies but not your own apps.
+[profile.dev.package."*"]
+opt-level = 1
+debug = false
+
+# Cleaning the largest HTML field that Karat accepts must stay well below its 10 second wait limit.
+[profile.dev.package.karat-core]
+opt-level = 2
+
+[profile.dev.package.ammonia]
+opt-level = 2
+
+[profile.dev.package.html5ever]
+opt-level = 2
+
+[profile.dev.package.markup5ever]
+opt-level = 2
+
+[profile.dev.package.tendril]
+opt-level = 2

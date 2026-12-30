@@ -1,5 +1,5 @@
 {
-  "source": "oracle berpemulihan jendela G4, page.on(response) /api/method/* semua spec @M5 proyek desk (e2e/tests/helpers.ts recordMethods, diringkas e2e/scripts/aggregate-methods.mjs; 17 lulus, 2 dilewati); ditambah dua method dari rekaman OE s24 berproksi socket.io (scheduled_job_type.execute_event dan frappe.utils.scheduler.activate_scheduler): dua test tulis desk-jobs-scheduler.spec.ts dilewati di oracle hidup juga di jendela gerbang (plan 5.2, activate_scheduler membangunkan container scheduler oracle)",
+  "source": "oracle with restore in the G4 window, page.on(response) /api/method/* all @M5 specs of the project desk (e2e/tests/helpers.ts recordMethods, summarized by e2e/scripts/aggregate-methods.mjs; 17 passed, 2 skipped); plus two methods from the recording of OE s24 with the socket.io proxy (scheduled_job_type.execute_event and frappe.utils.scheduler.activate_scheduler): the two write tests of desk-jobs-scheduler.spec.ts are skipped on the live oracle, also in the gate window (plan 5.2, activate_scheduler wakes the scheduler container of the oracle)",
   "count": 64,
   "methods": [
     {

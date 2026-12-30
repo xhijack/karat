@@ -9,16 +9,16 @@ publish.workspace = true
 [lints]
 workspace = true
 
-# M5 S5 (gel. 1): hanya crate workspace dan dependency workspace yang sudah ada, tanpa crate baru (plan bagian 3.2 S5).
-# M5 S10 (gel. 2): redis (antrean Redis, skrip Lua mentah) dan tokio (worker: jam, semafor), keduanya dependency
-# workspace yang sudah ada (jobs.md 7.1: "Dependency baru: tidak ada").
+# M5 S5 (wave 1): only workspace crates and workspace dependencies that already exist, no new crate (plan section 3.2
+# S5). M5 S10 (wave 2): redis (Redis queue, raw Lua scripts) and tokio (worker: clock, semaphore), both existing
+# workspace dependencies (jobs.md 7.1 adds no new dependency).
 [dependencies]
 karat-core = { path = "../karat-core" }
 karat-http = { path = "../karat-http" }
 redis.workspace = true
 serde_json.workspace = true
-# M5 S11: `sjt.rs:maintenance_offset` (`sha1(site) % 60`, scheduled_job_type.py:get_next_execution) dan datetime
-# naive `cron.rs`/`sjt.rs`; keduanya dependency workspace yang sudah ada.
+# M5 S11: `sjt.rs:maintenance_offset` (`sha1(site) % 60`, scheduled_job_type.py:get_next_execution) and the naive
+# datetime of `cron.rs`/`sjt.rs`; both are existing workspace dependencies.
 sha1.workspace = true
 sqlx.workspace = true
 thiserror.workspace = true
@@ -27,9 +27,10 @@ tokio = { workspace = true, features = ["sync", "time"] }
 tracing.workspace = true
 
 [dev-dependencies]
-# Uji worker membangun AppState (renderer web wajib; tipe respons axum).
+# The worker tests build an AppState (the web renderer is required; axum response types).
 axum.workspace = true
-# Uji `primary_action` QueueOverloaded memasang PermBridge palsu (signature `list_values` memakai `karat_db::Row`).
+# The `primary_action` test for QueueOverloaded installs a fake PermBridge (the signature of `list_values` uses
+# `karat_db::Row`).
 karat-db = { path = "../karat-db" }
 time = { workspace = true, features = ["macros"] }
 tokio.workspace = true

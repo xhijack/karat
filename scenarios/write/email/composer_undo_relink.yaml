@@ -1,0 +1,159 @@
+# FR-DESK (M6 s38): `communication/email.py: undo_email_send` (only its owner, before it is sent, and only Administrator
+# may delete an Email Queue) and `frappe.email.relink` (directly in the table, status Linked).
+# reset: writes Email Account, ToDo, File, Communication, Contact, Email Queue, Deleted Document.
+name: write/email/composer_undo_relink
+as: Administrator
+milestone: M6
+isolation: reset
+headers:
+  Accept: application/json
+  Origin: "${origin}"
+  X-Requested-With: XMLHttpRequest
+vars:
+  tulis: frappe.core.doctype.communication.email.make
+  batal: frappe.core.doctype.communication.email.undo_email_send
+  sysmgr: "token ktsysmgrkey0001:ktsysmgrsec0001"
+  biasa: "token ktlimitedkey001:ktlimitedsec001"
+steps:
+  - name: outgoing account
+    request:
+      method: POST
+      path: /api/method/frappe.client.insert
+      json:
+        doc:
+          doctype: Email Account
+          email_account_name: KT S38
+          email_id: kt-s38@example.com
+          enable_outgoing: 1
+          default_outgoing: 1
+          password: "Karat#Sink1"
+          smtp_server: "${smtp_host}"
+          smtp_port: "${smtp_port}"
+    expect_same: [status]
+
+  - name: ToDo
+    request:
+      method: POST
+      path: /api/method/frappe.client.insert
+      json: { doc: { doctype: ToDo, description: "Batal S38" } }
+    expect_same: [status]
+    capture:
+      todo: { path: "body.message.name" }
+
+  - name: file from the dialog
+    request:
+      method: POST
+      path: /api/method/frappe.client.attach_file
+      json: { filename: kt-s38-batal.txt, filedata: "isi batal", doctype: ToDo, docname: "${todo}", is_private: 1 }
+    expect_same: [status]
+    capture:
+      berkas: { path: "body.message.name" }
+
+  - name: first email
+    request:
+      method: POST
+      path: "/api/method/${tulis}"
+      json: { doctype: ToDo, name: "${todo}", recipients: batal.s38@example.com, subject: Batal, content: "<p>Isi</p>", send_email: 1, read_receipt: 1, attachments: ["${berkas}"] }
+    expect_same: [status]
+    capture:
+      surat: { path: "body.message.name" }
+
+  - name: cancelled
+    request:
+      method: POST
+      path: "/api/method/${batal}"
+      json: { communication_name: "${surat}" }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabCommunication, where: "name = '${surat}'" }
+      - { table: tabEmail Queue, columns: [status, communication] }
+      - { table: tabFile, where: "file_name LIKE 'kt-s38-batal%'", columns: [file_name, attached_to_doctype, attached_to_name, is_private] }
+      - { table: tabDeleted Document, columns: [deleted_doctype, deleted_name, restored, owner] }
+
+  - name: already gone
+    request:
+      method: POST
+      path: "/api/method/${batal}"
+      json: { communication_name: "${surat}" }
+    expect_same: [status, "body.exc_type"]
+
+  - name: email System Manager
+    request:
+      method: POST
+      path: "/api/method/${tulis}"
+      headers: { Authorization: "${sysmgr}", Cookie: "" }
+      json: { doctype: ToDo, name: "${todo}", recipients: batal.s38@example.com, subject: Kedua, content: "<p>Isi</p>", send_email: 1 }
+    expect_same: [status, "body.message.emails_not_sent_to"]
+    capture:
+      kedua: { path: "body.message.name" }
+    db_check:
+      - { table: tabCommunication, where: "name = '${kedua}'", columns: [sender, sender_full_name, owner, user] }
+
+  - name: not its owner
+    request:
+      method: POST
+      path: "/api/method/${batal}"
+      json: { communication_name: "${kedua}" }
+    expect_same: [status, "body.exc_type", "body._server_messages"]
+
+  - name: only Administrator deletes the queue
+    request:
+      method: POST
+      path: "/api/method/${batal}"
+      headers: { Authorization: "${sysmgr}", Cookie: "" }
+      json: { communication_name: "${kedua}" }
+    expect_same: [status, "body.exc_type", "body._server_messages"]
+    db_check:
+      - { table: tabCommunication, where: "name = '${kedua}'", columns: [name, status] }
+      - { table: tabEmail Queue, columns: [status, communication] }
+
+  - name: relink without write permission
+    request:
+      method: POST
+      path: /api/method/frappe.email.relink
+      headers: { Authorization: "${sysmgr}", Cookie: "" }
+      json: { name: "${kedua}", reference_doctype: KT Timeline, reference_name: kt5-timeline-1 }
+    expect_same: [status, "body.exc_type", "body._server_messages"]
+
+  - name: normal user creates a Communication via REST
+    request:
+      method: POST
+      path: /api/resource/Communication
+      headers: { Authorization: "${biasa}", Cookie: "" }
+      json: { subject: S38, content: isi, communication_medium: Phone }
+    expect_same: [status, "body.exc_type", "body._server_messages"]
+
+  - name: normal user changes a Communication via REST
+    request:
+      method: PUT
+      path: "/api/resource/Communication/${kedua}"
+      headers: { Authorization: "${biasa}", Cookie: "" }
+      json: { subject: diubah }
+    expect_same: [status, "body.exc_type", "body._server_messages"]
+
+  - name: normal user deletes a Communication via REST
+    request:
+      method: DELETE
+      path: "/api/resource/Communication/${kedua}"
+      headers: { Authorization: "${biasa}", Cookie: "" }
+    expect_same: [status, "body.exc_type", "body._server_messages"]
+    db_check:
+      - { table: tabCommunication, columns: [name, subject, modified_by], where: "subject IN ('S38', 'diubah', 'Kedua')" }
+
+  - name: relink
+    request:
+      method: POST
+      path: /api/method/frappe.email.relink
+      json: { name: "${kedua}", reference_doctype: KT Timeline, reference_name: kt5-timeline-1 }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabCommunication, where: "name = '${kedua}'", columns: [reference_doctype, reference_name, status, modified_by] }
+
+  - name: DocType for the relink
+    request:
+      method: POST
+      path: /api/method/frappe.email.get_communication_doctype
+      headers: { Authorization: "${sysmgr}", Cookie: "" }
+      json: { doctype: DocType, txt: "", searchfield: name, start: 0, page_len: 10, filters: "{}" }
+    expect_same: [status, body]
+    unordered: ["body.message"]

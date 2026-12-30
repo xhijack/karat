@@ -1,15 +1,16 @@
-# Self-test harness H4 (tahap S4, docs/m4/plan.md S4, acceptance.md 7.1 H4 dan 7.2): klien socket.io polling
-# `crates/karat-difftest/src/sio.rs` (`sio::run_step`) mengamati event realtime oracle untuk Administrator.
-# - `Document.notify_update` (`model/document.py` 1816-1836, dari `run_post_save_methods` dan
-#   `model/delete_doc.py: delete_doc`): `doc_update` ke room `doc:<dt>/<name>` lalu `list_update` ke room
-#   `doctype:<dt>`, keduanya after-commit, terbit sebelum respons HTTP (docs/m4/realtime.md 0 butir 3).
-# - Room diikuti lewat `doc_subscribe`/`doctype_subscribe` (`realtime/handlers.js`, izin dicek saat subscribe lewat
-#   `frappe.realtime.has_permission`); jeda antar-subscribe dipusatkan di `sio.rs` (`Pacing`, flake `ECONNRESET`).
-# - `match: ["${n}"]` menyaring event dokumen agen lain di oracle hidup (M4-D14); `doc_update` delete membawa
-#   `modified` lama (masker `<TSn>` sama dengan body).
-# - `require` (review G1 B-1): kedua event wajib tiba di setiap sisi, jadi `[]` vs `[]` (subscribe gagal, `match`
-#   salah, atau sisi tanpa realtime) FAIL, tidak lulus diam-diam.
-# Sebelum realtime S12 (a64686b) skenario ini gagal terhadap Karat: CONNECT diterima, tidak ada event.
+# Harness self-test H4 (stage S4, docs/m4/plan.md S4, acceptance.md 7.1 H4 and 7.2): the socket.io polling client
+# `crates/karat-difftest/src/sio.rs` (`sio::run_step`) observes the oracle's realtime events for Administrator.
+# - `Document.notify_update` (`model/document.py` 1816-1836, from `run_post_save_methods` and
+#   `model/delete_doc.py: delete_doc`): `doc_update` to the room `doc:<dt>/<name>` and then `list_update` to the room
+#   `doctype:<dt>`, both after-commit, published before the HTTP response (docs/m4/realtime.md 0 item 3).
+# - Rooms are joined through `doc_subscribe`/`doctype_subscribe` (`realtime/handlers.js`, permission is checked on
+#   subscribe through `frappe.realtime.has_permission`); the pause between subscribes is centralised in `sio.rs`
+#   (`Pacing`, flake `ECONNRESET`).
+# - `match: ["${n}"]` filters out events of documents of other agents on the live oracle (M4-D14); the `doc_update` of a
+#   delete carries the old `modified` (its mask `<TSn>` is the same as in the body).
+# - `require` (review G1 B-1): both events must arrive on every side, so `[]` vs `[]` (subscribe failed, wrong
+#   `match`, or a side without realtime) FAILs and does not pass silently.
+# Before realtime S12 (a64686b) this scenario failed against Karat: CONNECT was accepted, there were no events.
 name: write/harness/realtime_poll
 as: Administrator
 milestone: M4
@@ -23,7 +24,7 @@ steps:
     expect_same: [status]
     capture: { n: body.data.name }
 
-  - name: update terlihat di room doc dan doctype
+  - name: update is visible in the doc and doctype rooms
     request:
       method: PUT
       path: "/api/resource/KT Simple/${n}"
@@ -38,7 +39,7 @@ steps:
       within_ms: 3000
     expect_same: [status, body.data.qty, realtime]
 
-  - name: hapus terlihat di room doc dan doctype
+  - name: delete is visible in the doc and doctype rooms
     request: { method: DELETE, path: "/api/resource/KT Simple/${n}" }
     realtime:
       subscribe:

@@ -1,18 +1,18 @@
-//! Controller ToDo `Ported` dan inti `frappe/desk/form/assign_to.py` (M5 S14, FR-DESK-7, M5-D13;
+//! `Ported` ToDo controller and the core of `frappe/desk/form/assign_to.py` (M5 S14, FR-DESK-7, M5-D13;
 //! `frappe/desk/doctype/todo/todo.py`).
 //!
 //! Controller:
-//! - `validate` (40-66): `_assignment` baru -> `"{fullname(assigned_by)} self assigned this task: {description}"`
-//!   (bila `assigned_by == allocated_to`, termasuk keduanya None) atau `"{fullname(assigned_by)} assigned
-//!   {fullname(allocated_to)}: {description}"`, tipe `Assigned`; lama dengan `status` berubah dibanding DB ->
-//!   `"{fullname} removed their assignment."` (assignee = user sesi) atau `"Assignment of {allocated} removed by
-//!   {sesi}"`, tipe `Assignment Completed`. Nilai disimpan per nama ToDo di `ctx.ext` sampai `on_update`.
-//! - `on_update` (68-72): `add_assign_comment` (`get_doc(reference).add_comment(type, text)`) lalu
+//! - `validate` (40-66): new `_assignment` -> `"{fullname(assigned_by)} self assigned this task: {description}"`
+//!   (when `assigned_by == allocated_to`, including both None) or `"{fullname(assigned_by)} assigned
+//!   {fullname(allocated_to)}: {description}"`, type `Assigned`; an existing one whose `status` differs from the DB ->
+//!   `"{fullname} removed their assignment."` (assignee = the session user) or `"Assignment of {allocated} removed by
+//!   {session}"`, type `Assignment Completed`. The value is kept per ToDo name in `ctx.ext` until `on_update`.
+//! - `on_update` (68-72): `add_assign_comment` (`get_doc(reference).add_comment(type, text)`), then
 //!   [`update_in_reference`].
-//! - `on_trash` (74-76): hapus `tabCommunication Link` ToDo, lalu [`update_in_reference`].
+//! - `on_trash` (74-76): delete the `tabCommunication Link` rows of the ToDo, then [`update_in_reference`].
 //!
 //! `assign_to.py`: [`add`] (`_add` 72-161), [`set_status`] (229-258), [`notify_assignment`] (286-325), [`get`]
-//! (27-41), [`close_all_assignments`] dan [`clear`] untuk pemanggil Rust (M6). Method whitelisted ada di
+//! (27-41), [`close_all_assignments`] and [`clear`] for Rust callers (M6). The whitelisted methods are in
 //! `karat-desk/src/timeline/assign_to.rs`.
 
 use crate::DocState;
@@ -25,22 +25,22 @@ use serde_json::{Map, Value as Json, json};
 use std::collections::HashMap;
 use std::sync::Arc;
 
-/// Nama DocType.
+/// DocType name.
 pub const DOCTYPE: &str = "ToDo";
 
-/// Event yang diklaim (manifest: `on_trash`, `on_update`, `validate`).
+/// Events claimed (manifest: `on_trash`, `on_update`, `validate`).
 pub const EVENTS: &[Event] = &[Event::Validate, Event::OnUpdate, Event::OnTrash];
 
 /// Controller ToDo.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct ToDoController;
 
-/// Registrasi status `Ported` (dipanggil [`crate::collab::register`]).
+/// Registration with status `Ported` (called by [`crate::collab::register`]).
 pub fn register(reg: &mut ControllerRegistry) {
     reg.port(DOCTYPE, Arc::new(ToDoController));
 }
 
-/// `self._assignment` per nama ToDo (dari `validate` ke `on_update` dokumen yang sama).
+/// `self._assignment` per ToDo name (from `validate` to the `on_update` of the same document).
 #[derive(Debug, Default)]
 struct PendingAssignment(HashMap<String, (String, &'static str)>);
 
@@ -48,7 +48,7 @@ fn fv(st: &DocState, field: &str) -> Value {
     st.doc.get(field).cloned().unwrap_or(Value::Null)
 }
 
-/// `str(x)` Python untuk penyisipan `str.format` (`None` -> `"None"`).
+/// Python `str(x)` for `str.format` insertion (`None` -> `"None"`).
 fn py_format(v: &Value) -> String {
     match v {
         Value::Null | Value::Json(Json::Null) => "None".to_owned(),
@@ -56,7 +56,7 @@ fn py_format(v: &Value) -> String {
     }
 }
 
-/// Teks user (`None` untuk nilai kosong/None).
+/// User text (`None` for an empty/None value).
 fn opt_text(v: &Value) -> Option<String> {
     match v {
         Value::Null | Value::Json(Json::Null) => None,
@@ -140,7 +140,7 @@ async fn on_update(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
 }
 
 /// `ToDo.add_assign_comment(text, comment_type)` (78-82): `frappe.get_doc(reference_type,
-/// reference_name).add_comment(comment_type, text)` (dokumen yang tidak ada -> DoesNotExistError).
+/// reference_name).add_comment(comment_type, text)` (a document that does not exist -> DoesNotExistError).
 async fn add_assign_comment(
     ctx: &mut Ctx,
     st: &DocState,
@@ -172,8 +172,8 @@ async fn add_assign_comment(
 
 /// `ToDo.update_in_reference()` (88-135): `frappe.db.get_values("ToDo", {reference_type, reference_name:
 /// str(reference_name), status not in (Cancelled, Closed), allocated_to is set}, "allocated_to", pluck=True,
-/// for_update=True)` (urutan bawaan ToDo `creation desc`), dibalik, lalu `_assign` = `json.dumps(list)` atau `""`
-/// (bukan NULL, T-16) dengan `update_modified=False` (Single: `set_single_value`).
+/// for_update=True)` (default ToDo order `creation desc`), reversed, then `_assign` = `json.dumps(list)` or `""`
+/// (not NULL, T-16) with `update_modified=False` (Single: `set_single_value`).
 pub async fn update_in_reference(ctx: &mut Ctx, st: &DocState) -> FrappeResult<()> {
     let rt = fv(st, "reference_type");
     let rn = fv(st, "reference_name");
@@ -258,7 +258,7 @@ impl DocController for ToDoController {
                 Event::OnTrash => on_trash(ctx, st).await?,
                 other => {
                     return Err(FrappeError::internal(format!(
-                        "ToDoController tidak mengklaim {}",
+                        "ToDoController does not claim {}",
                         other.as_str()
                     )));
                 }
@@ -269,7 +269,7 @@ impl DocController for ToDoController {
 }
 
 /// `assign_to.get(args)` (27-41): `frappe.get_all("ToDo", fields=["allocated_to as owner", "name"], filters=
-/// {reference_type, reference_name, status not in (Cancelled, Closed)}, limit=5)` (urutan bawaan `creation desc`,
+/// {reference_type, reference_name, status not in (Cancelled, Closed)}, limit=5)` (default order `creation desc`,
 /// T-13).
 pub async fn get(ctx: &mut Ctx, doctype: &Value, name: &Value) -> FrappeResult<Vec<Json>> {
     let rows = karat_db::sql(
@@ -291,8 +291,8 @@ pub async fn get(ctx: &mut Ctx, doctype: &Value, name: &Value) -> FrappeResult<V
 }
 
 /// `notify_assignment(assigned_by, allocated_to, doc_type, doc_name, action="CLOSE", description=None)`
-/// (286-325): keluar bila salah satu kosong, self-assign, atau assignee nonaktif; user tak dikenal ->
-/// `AttributeError` (`assigned_user.enabled` pada None).
+/// (286-325): returns when one of them is empty, on self-assign, or when the assignee is disabled; an unknown user ->
+/// `AttributeError` (`assigned_user.enabled` on None).
 pub async fn notify_assignment(
     ctx: &mut Ctx,
     assigned_by: &Value,
@@ -380,8 +380,8 @@ async fn check_read(ctx: &mut Ctx, doctype: &str, name: &Value) -> FrappeResult<
     crate::lifecycle::check_permission(ctx, &st, "read").await
 }
 
-/// `frappe.db.set_value(doctype, name, "assigned_to", value)` (`update_modified=True`: `modified` dan
-/// `modified_by` ikut).
+/// `frappe.db.set_value(doctype, name, "assigned_to", value)` (`update_modified=True`: `modified` and
+/// `modified_by` change too).
 async fn set_assigned_to(
     ctx: &mut Ctx,
     doctype: &str,
@@ -426,8 +426,8 @@ async fn user_flag(ctx: &mut Ctx, user: &str, field: &str) -> FrappeResult<bool>
         .is_some_and(pyval::truthy))
 }
 
-/// `get_user_display_id(user)` (`utils/__init__.py` 92-104): Guest/Administrator apa adanya, selain itu email user
-/// atau `user`.
+/// `get_user_display_id(user)` (`utils/__init__.py` 92-104): Guest/Administrator as is, otherwise the user's email
+/// or `user`.
 async fn get_user_display_id(ctx: &mut Ctx, user: &str) -> FrappeResult<String> {
     if user == "Guest" || user == "Administrator" {
         return Ok(user.to_owned());
@@ -454,18 +454,18 @@ async fn format_message_for_assign_to(ctx: &mut Ctx, users: &[String]) -> Frappe
     Ok(format!("<br><br>{}", ids.join("<br>")))
 }
 
-/// `frappe.utils.nowdate()` (zona System Settings).
+/// `frappe.utils.nowdate()` (System Settings time zone).
 fn nowdate(ctx: &Ctx) -> FrappeResult<Value> {
     Ok(Value::Date(ctx.now()?.date()))
 }
 
-/// `args.get(key, default)`: kunci yang ada (termasuk `""`/None) dipakai apa adanya.
+/// `args.get(key, default)`: a key that is present (including `""`/None) is used as is.
 fn arg_or(args: &Map<String, Json>, key: &str, default: Value) -> Value {
     args.get(key).map_or(default, pyval::from_json)
 }
 
-/// `assign_to._add(args, ignore_permissions=False, validate_assignees=False)` (72-161). `args` diubah di tempat
-/// seperti upstream (`args["description"]` kosong diganti `"Assignment for {doctype} {name}"`, T-14). Respons
+/// `assign_to._add(args, ignore_permissions=False, validate_assignees=False)` (72-161). `args` is changed in place as
+/// upstream (an empty `args["description"]` is replaced by `"Assignment for {doctype} {name}"`, T-14). The response is
 /// `get(args)`.
 pub async fn add(
     ctx: &mut Ctx,
@@ -617,8 +617,9 @@ pub async fn add(
     get(ctx, &doctype_v, &name_v).await
 }
 
-/// `frappe.parse_json(args.get("assign_to"))` untuk loop `for assign_to in ...`: list string (nilai bukan string
-/// sebagai teksnya), teks JSON list, atau teks lain (Python mengiterasi per karakter: tidak ditiru, galat bertipe).
+/// `frappe.parse_json(args.get("assign_to"))` for the loop `for assign_to in ...`: a list of strings (a value that is
+/// not a string as its text), JSON list text, or other JSON text (iterating per character or per key is not replicated,
+/// typed error). Text that is not JSON or is above the limit: `orjson.JSONDecodeError`.
 fn parse_assign_to(v: Option<&Json>) -> FrappeResult<Vec<String>> {
     let text_of = |j: &Json| match j {
         Json::String(s) => s.clone(),
@@ -626,11 +627,11 @@ fn parse_assign_to(v: Option<&Json>) -> FrappeResult<Vec<String>> {
     };
     match v {
         Some(Json::Array(items)) => Ok(items.iter().map(text_of).collect()),
-        Some(Json::String(s)) => match serde_json::from_str::<Json>(s) {
-            Ok(Json::Array(items)) => Ok(items.iter().map(text_of).collect()),
+        Some(text @ Json::String(_)) => match karat_core::json::parse_json(text)? {
+            Json::Array(items) => Ok(items.iter().map(text_of).collect()),
             _ => Err(FrappeError::new(
                 ExcType::TypeError,
-                "assign_to harus list JSON (iterasi per karakter teks tidak ditiru)",
+                "assign_to must be a JSON list (iteration per character of text is not replicated)",
             )),
         },
         None | Some(Json::Null) => Err(FrappeError::new(
@@ -655,9 +656,10 @@ fn py_json_type(v: &Json) -> &'static str {
 }
 
 /// `assign_to.set_status(doctype, name, todo=None, assign_to=None, status="Cancelled", ignore_permissions=False)`
-/// (229-258): cek read dokumen (kecuali `ignore_permissions`), ToDo pertama `{reference, allocated_to, status !=
-/// status}` (jadi ToDo `Closed` ikut `Cancelled` oleh `remove`, T-6) disimpan dengan status baru lalu notifikasi
-/// CLOSE; `DoesNotExistError` di blok itu ditelan; field `assigned_to` dikosongkan; respons `get(...)`.
+/// (229-258): check read on the document (except with `ignore_permissions`), the first ToDo
+/// `{reference, allocated_to, status != status}` (so `remove` turns a `Closed` ToDo into `Cancelled` too, T-6) is saved
+/// with the new status, then the CLOSE notification; a `DoesNotExistError` in that block is swallowed; the field
+/// `assigned_to` is cleared; the response is `get(...)`.
 pub async fn set_status(
     ctx: &mut Ctx,
     doctype: &str,
@@ -825,6 +827,14 @@ mod tests {
             vec!["a@x.com".to_owned()]
         );
         assert_eq!(parse_assign_to(None).unwrap_err().exc, ExcType::TypeError);
+        let over = format!("[0{}]", ",0".repeat(karat_core::limits::JSON_VALUES));
+        for (text, exc) in [
+            ("a@x.com", ExcType::OrjsonJSONDecodeError),
+            (over.as_str(), ExcType::OrjsonJSONDecodeError),
+            ("{\"a\": 1}", ExcType::TypeError),
+        ] {
+            assert_eq!(parse_assign_to(Some(&json!(text))).unwrap_err().exc, exc);
+        }
         assert_eq!(
             parse_assign_to(Some(&json!(3))).unwrap_err().message,
             "'int' object is not iterable"
@@ -832,7 +842,7 @@ mod tests {
     }
 
     #[test]
-    fn klaim_event() {
+    fn claimed_events() {
         assert_eq!(
             ToDoController.events(),
             &[Event::Validate, Event::OnUpdate, Event::OnTrash]

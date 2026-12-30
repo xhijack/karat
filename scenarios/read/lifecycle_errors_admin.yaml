@@ -1,18 +1,18 @@
-# Body error v1 sebagai System User: urutan `exception`, `exc_type`, `exc`, `_server_messages`
-# (`utils/response.py:report_error`, lifecycle §2.10, §3.5). `exc` berisi traceback (DEV-1, dinormalkan).
+# v1 error bodies as a System User: the order of `exception`, `exc_type`, `exc`, `_server_messages`
+# (`utils/response.py:report_error`, lifecycle §2.10, §3.5). `exc` holds the traceback (DEV-1, normalized).
 name: read/lifecycle_errors_admin
 as: Administrator
 headers:
   Accept: application/json
   X-Requested-With: XMLHttpRequest
 steps:
-  - name: method tidak ada, dengan traceback
+  - name: method does not exist, with traceback
     request:
       method: GET
       path: /api/method/frappe.client.nope
     expect_same: [status, headers.content-type, body]
 
-  - name: 404 tanpa traceback walau Administrator
+  - name: 404 without traceback even as Administrator
     request:
       method: GET
       path: /api/nonexistent

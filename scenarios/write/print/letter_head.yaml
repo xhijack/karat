@@ -1,0 +1,43 @@
+# FR-DESK-13 (S14, M6): the Letter Head controller (`printing/doctype/letter_head/letter_head.py`) and its use in
+# prints: Jinja `doc` as a dict, `custom_css`, scripts, the default letterhead, and the default `letter_head`.
+name: write/print/letter_head
+as: Administrator
+milestone: M6
+isolation: reset
+oracle: oe
+headers:
+  Accept: application/json
+vars:
+  l: "e2e-${uniq}-lh"
+steps:
+  - name: the first one becomes the default, source changed to Image
+    request: { method: POST, path: /api/resource/Letter Head, json: { letter_head_name: "${l}", source: HTML, content: "<p>{{ doc.name }} {{ doc.title }} {{ doc.simple }}</p>", footer_source: HTML, footer: "<i>{{ doc['items'] | length }}</i>" } }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabLetter Head, where: "name = '${l}'" }
+      - { table: tabDefaultValue, where: "defkey in ('letter_head', 'default_letter_head_content')" }
+  - name: HTML content, css, script
+    request: { method: PUT, path: "/api/resource/Letter Head/${l}", json: { source: HTML, custom_css: ".x { color: red }", header_script: "var a = 1;", footer_script: "var b = 2;" } }
+    expect_same: [status, body]
+  - name: print with the default letterhead
+    request: { method: GET, path: /api/method/frappe.www.printview.get_html_and_style, query: { doc: KT Parent, name: KTP-00004 } }
+    expect_same: [status, body]
+  - name: source Image
+    request: { method: POST, path: /api/resource/Letter Head, json: { letter_head_name: "${l}-g", image: /files/logo.png, image_width: 120, image_height: 60.5, align: Center, footer_source: Image, footer_image: /files/kaki.jpg, footer_image_height: 10, is_default: 1 } }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabLetter Head, where: "name like '${l}%'" }
+      - { table: tabDefaultValue, where: "defkey in ('letter_head', 'default_letter_head_content')" }
+  - name: disabled and default at the same time
+    request: { method: PUT, path: "/api/resource/Letter Head/${l}-g", json: { disabled: 1 } }
+    expect_same: [status, error_shape, body]
+  - name: unset the default
+    request: { method: PUT, path: "/api/resource/Letter Head/${l}-g", json: { is_default: 0 } }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabDefaultValue, where: "defkey in ('letter_head', 'default_letter_head_content')" }
+  - name: delete
+    request: { method: DELETE, path: "/api/resource/Letter Head/${l}" }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabLetter Head, where: "name like 'e2e-%'", settle: 5000 }

@@ -1,13 +1,14 @@
-//! VW-4 (G4-fix-j gelombang 5b, K-M5-86): nilai Int Single di luar i64. Upstream `database.py:get_single_value` ->
-//! `utils/data.py:cast` -> `cint` dan `model/document.py:_fix_numeric_types` -> `cint` memberi `int` Python tepat;
-//! Karat menjawab D-4 S-DOC-20 (501), bukan `9223372036854775807` jenuh diam seperti sebelum K-M5-86. Teks lebih dari
-//! 4.300 digit bukan `int` Python (`float` inf) sehingga 0 di kedua sisi. Lima pintu baca: `frappe.client.
-//! get_single_value`, `frappe.client.get_value`, `frappe.desk.form.load.getdoc`, `GET /api/resource/<dt>/<dn>`
-//! (`Endpoint::V1Read`), dan `GET /api/v2/document/<dt>/<dn>` (`Endpoint::V2Read`).
+//! VW-4 (G4-fix-j wave 5b, K-M5-86): Int values of a Single outside i64. Upstream `database.py:get_single_value` ->
+//! `utils/data.py:cast` -> `cint` and `model/document.py:_fix_numeric_types` -> `cint` give an exact Python `int`;
+//! Karat answers D-4 S-DOC-20 (501), not a silently saturated `9223372036854775807` as before K-M5-86. Text of more
+//! than 4,300 digits is not a Python `int` (`float` inf), so it is 0 on both sides. The five read entry points:
+//! `frappe.client. get_single_value`, `frappe.client.get_value`, `frappe.desk.form.load.getdoc`,
+//! `GET /api/resource/<dt>/<dn>` (`Endpoint::V1Read`), and `GET /api/v2/document/<dt>/<dn>` (`Endpoint::V2Read`).
 //!
-//! `tabSingles` KT Single `max_items` diubah di transaksi uji yang di-rollback (tanpa commit); jalur yang diuji
-//! membaca `tabSingles` langsung (`singles_dict`, `get_values_from_single`; `value_cache` per transaksi), tidak ada
-//! kunci cache bersama yang diisi dari transaksi itu (aturan A9, K-M5-9). Tanpa `KARAT_TEST_SITES` uji dilewati.
+//! `max_items` of KT Single in `tabSingles` is changed in a test transaction that is rolled back (no commit); the
+//! paths under test read `tabSingles` directly (`singles_dict`, `get_values_from_single`; `value_cache` per
+//! transaction), and no shared cache key is filled from that transaction (rule A9, K-M5-9). Without
+//! `KARAT_TEST_SITES` the tests are skipped.
 //!
 //! ```text
 //! KARAT_TEST_SITES=$PWD/var/sites-karat_m5g42 cargo test -p karat-desk --test g4fixj_single_int_db
@@ -57,7 +58,7 @@ async fn api(reg: &Registry, ctx: &mut Ctx, ep: Endpoint) -> FrappeResult<Json> 
     Ok(handler(ctx, args).await?.unwrap_or(Json::Null))
 }
 
-/// `getdoc` menulis `frappe.response["docs"]`.
+/// `getdoc` writes `frappe.response["docs"]`.
 async fn getdoc(reg: &Registry, ctx: &mut Ctx) -> FrappeResult<Json> {
     ctx.response.remove("docs");
     method(
@@ -70,7 +71,7 @@ async fn getdoc(reg: &Registry, ctx: &mut Ctx) -> FrappeResult<Json> {
     Ok(ctx.response.remove("docs").unwrap_or(Json::Null))
 }
 
-/// Hasil lima pintu baca untuk nilai `max_items` sekarang.
+/// Results of the five read entry points for the current `max_items` value.
 async fn read_all(reg: &Registry, ctx: &mut Ctx) -> Vec<(&'static str, FrappeResult<Json>)> {
     vec![
         (
@@ -100,9 +101,9 @@ async fn read_all(reg: &Registry, ctx: &mut Ctx) -> Vec<(&'static str, FrappeRes
 }
 
 #[tokio::test]
-async fn g4fixj_single_int_di_luar_i64_d4() {
+async fn g4fixj_single_int_outside_i64_d4() {
     let Some(mut ctx) = ctx().await else {
-        eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+        eprintln!("KARAT_TEST_SITES is not set, skipped");
         return;
     };
     let mut reg = Registry::new();
@@ -131,7 +132,7 @@ async fn g4fixj_single_int_di_luar_i64_d4() {
                     ExcType::NotImplementedError,
                     "{digits} digit {door}: {err:?}"
                 );
-                assert!(err.message.contains("di luar i64"), "{door}: {err:?}");
+                assert!(err.message.contains("outside i64"), "{door}: {err:?}");
             } else {
                 let got = out.unwrap_or_else(|e| panic!("{digits} digit {door}: {e:?}"));
                 let text = got.to_string();
@@ -145,14 +146,14 @@ async fn g4fixj_single_int_di_luar_i64_d4() {
     }
 }
 
-/// VW-4 jalur meta: `Meta.apply_property_setters` -> `cast(property_type, value)` (`karat-meta` `loader.rs`). Property
-/// Setter Int di luar i64 membuat meta DocType itu D-4 S-DOC-20 (radius seluruh DocType, tidak diam; residu tercatat
-/// di S-DOC-20), bukan `columns` jenuh `i64::MAX`; 4.301 digit 0 seperti upstream. `load_meta` tanpa cache, baris
-/// Property Setter uji di transaksi yang di-rollback.
+/// VW-4, meta path: `Meta.apply_property_setters` -> `cast(property_type, value)` (`karat-meta` `loader.rs`). An
+/// Int Property Setter outside i64 makes the meta of that DocType D-4 S-DOC-20 (reach: the whole DocType, not
+/// silent; the residue is recorded in S-DOC-20), not a saturated `i64::MAX` in `columns`; 4,301 digits give 0 as
+/// upstream. `load_meta` without cache, the test's Property Setter row in a transaction that is rolled back.
 #[tokio::test]
-async fn g4fixj_property_setter_int_di_luar_i64_d4() {
+async fn g4fixj_property_setter_int_outside_i64_d4() {
     let Some(mut ctx) = ctx().await else {
-        eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+        eprintln!("KARAT_TEST_SITES is not set, skipped");
         return;
     };
     let mut outs = Vec::new();
@@ -188,7 +189,7 @@ async fn g4fixj_property_setter_int_di_luar_i64_d4() {
         } else {
             let err = karat_core::FrappeError::from(out.unwrap_err());
             assert_eq!(err.exc, ExcType::NotImplementedError, "{digits}: {err:?}");
-            assert!(err.message.contains("di luar i64"), "{err:?}");
+            assert!(err.message.contains("outside i64"), "{err:?}");
         }
     }
 }

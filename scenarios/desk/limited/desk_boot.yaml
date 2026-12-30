@@ -1,13 +1,13 @@
-# Acceptance 1a, Desk dimuat sebagai user biasa (FR-DESK-1, FR-DESK-2; docs/m4/acceptance.md 2.2 langkah 1-2 dan 7.2,
-# plan S16): `GET /desk` sebagai user_limited (boot `frappe/www/desk.py:get_context` -> `frappe/boot.py:get_bootinfo`,
-# token CSRF dibuat `frappe/sessions.py:get_csrf_token` dan ditangkap), lalu XHR yang dikirim Desk sesudah load
+# Acceptance 1a, Desk loaded as an ordinary user (FR-DESK-1, FR-DESK-2; docs/m4/acceptance.md 2.2 steps 1-2 and 7.2,
+# plan S16): `GET /desk` as user_limited (boot `frappe/www/desk.py:get_context` -> `frappe/boot.py:get_bootinfo`, CSRF
+# token made by `frappe/sessions.py:get_csrf_token` and captured), then the XHR that Desk sends after loading
 # (`frappe/public/js/frappe/desk.js`: `get_session_default_values`, `getpage?name=desktop`, `get_notification_logs`),
-# list `/desk/kt-simple` (`list_view.js`: `getdoctype`, `get_list_settings`, `reportview.get`), dialog lampiran
-# (`FileUploader.vue`: `get_file_picker_settings`, `get_max_file_size`, POST bertoken CSRF), dan XHR yang sama untuk
-# user_perm (token API, tanpa sesi; K-G1-6). Boot lengkap dibandingkan `desk/boot_user_limited` dan
-# `desk/boot_user_perm`; di sini hanya himpunan izin yang menentukan "hanya DocType yang diizinkan yang terlihat".
-# Hanya membaca: list KT Simple dibatasi seed `kt-simple-seed-*` supaya dokumen e2e- agen lain di oracle hidup tidak
-# ikut terbaca.
+# the list `/desk/kt-simple` (`list_view.js`: `getdoctype`, `get_list_settings`, `reportview.get`), the attachment
+# dialog (`FileUploader.vue`: `get_file_picker_settings`, `get_max_file_size`, POST with the CSRF token), and the same
+# XHR for user_perm (API token, without a session; K-G1-6). The full boot is compared by `desk/boot_user_limited` and
+# `desk/boot_user_perm`; here only the permission sets that decide "only permitted DocTypes are visible". Read-only: the
+# KT Simple list is limited to the seed `kt-simple-seed-*` so that e2e- documents of other agents on the live oracle are
+# not read.
 name: desk/limited/desk_boot
 as: user_limited@example.com
 milestone: M4
@@ -39,7 +39,7 @@ steps:
       path: /api/method/frappe.desk.desk_page.getpage
       query: { name: desktop, _: "1796610073855" }
     expect_same: [status, headers.content-type, headers.cache-control, body, raw]
-    # K21 (pola desk/after_desk_load): template HTML page desktop disisipkan menurut os.listdir.
+    # K21 (pattern of desk/after_desk_load): the HTML templates of the page desktop are inserted in os.listdir order.
     listdir_order: [{ path: "body.docs[0].script", form: js_templates, source: "core/doctype/page/page.py:Page.load_assets" }]
 
   - name: get_notification_logs
@@ -104,14 +104,14 @@ steps:
       query: { doctype: KT Simple, filters: '[["KT Simple","name","like","kt-simple-seed%"]]', fields: "[]", distinct: "false", limit: "1001", _: "1796610075661" }
     expect_same: [status, headers.content-type, headers.cache-control, body, raw]
 
-  - name: get_file_picker_settings bertoken CSRF (dialog lampiran)
+  - name: get_file_picker_settings with a CSRF token (attachment dialog)
     request:
       method: POST
       path: /api/method/frappe.integrations.doctype.google_settings.google_settings.get_file_picker_settings
       headers: { X-Frappe-CSRF-Token: "${csrf}" }
     expect_same: [status, headers.content-type, body]
 
-  - name: get_max_file_size bertoken CSRF (dialog lampiran)
+  - name: get_max_file_size with a CSRF token (attachment dialog)
     request:
       method: POST
       path: /api/method/frappe.core.api.file.get_max_file_size

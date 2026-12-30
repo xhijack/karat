@@ -1,11 +1,12 @@
-//! K-M5-45 (a) (G3-fix-u): `run_doc_method` v1 (`frappe/handler.py:run_doc_method` 296-352) meneruskan argumen ke
-//! method whitelisted controller (`Role.replicate_role`, `core/doctype/role/role.py` 91-116) dan `Document`
-//! (`Document.add_comment`, `model/document.py` 2065-2087), dengan pagar yang sama seperti upstream: izin `read`
-//! dokumen lebih dulu, `is_whitelisted` atas atribut kelas controller (baris `CONTROLLER_ATTRS` Role/User),
-//! `validate_argument_types` (`utils/typing_validations.py:transform_parameter_types`), lalu binding CPython.
+//! K-M5-45 (a) (G3-fix-u): `run_doc_method` v1 (`frappe/handler.py:run_doc_method` 296-352) passes arguments to
+//! whitelisted methods of the controller (`Role.replicate_role`, `core/doctype/role/role.py` 91-116) and of
+//! `Document` (`Document.add_comment`, `model/document.py` 2065-2087), with the same guards as upstream: `read`
+//! permission on the document first, `is_whitelisted` on the controller class attribute (the `CONTROLLER_ATTRS`
+//! rows of Role/User), `validate_argument_types` (`utils/typing_validations.py:transform_parameter_types`), then
+//! CPython binding.
 //!
-//! Semua tulisan di transaksi uji yang di-rollback (cache bersama hanya dibuang, tidak pernah diisi dari transaksi yang
-//! belum commit; aturan A9, K-M5-9). Tanpa `KARAT_TEST_SITES` uji dilewati.
+//! All writes are in test transactions that are rolled back (the shared cache is only dropped, never filled from an
+//! uncommitted transaction; rule A9, K-M5-9). Without `KARAT_TEST_SITES` the tests are skipped.
 //!
 //! ```text
 //! KARAT_TEST_SITES=$PWD/var/sites-karat_x cargo test -p karat-desk --test g3fixu_run_doc_method_db
@@ -22,7 +23,7 @@ use std::sync::Arc;
 const SITE: &str = "karat.localhost";
 const NEW_ROLE: &str = "G3fixu KT Salinan";
 
-/// Uji di berkas ini menyisipkan Role bernama sama; dijalankan berurutan.
+/// The tests in this file insert a Role with the same name; they run in order.
 static SERIAL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 async fn new_ctx(user: &str, user_type: &str, http: &str) -> Option<Ctx> {
@@ -48,7 +49,7 @@ async fn run_doc_method(ctx: &mut Ctx, form: Json) -> Result<Option<Json>, Frapp
     karat_desk::register(&mut reg);
     let spec = reg.get("run_doc_method").unwrap().clone();
     let Json::Object(form) = form else {
-        panic!("form harus objek")
+        panic!("form must be an object")
     };
     let args = spec.bind(&form).unwrap();
     (spec.handler)(ctx, args).await
@@ -71,13 +72,14 @@ fn err_of(res: Result<Option<Json>, FrappeError>) -> (ExcType, String) {
     (e.exc, e.message)
 }
 
-/// `replicate_role` lewat v1: dict `args` -> `**args` (Role baru + salinan Custom DocPerm), lalu urutan pemeriksaan
-/// upstream untuk argumen yang salah. Kode lama: semua jalur 501 (S-HTTP-21 a, Role tidak di `CONTROLLER_ATTRS`).
+/// `replicate_role` through v1: dict `args` -> `**args` (new Role + copies of Custom DocPerm), then upstream's
+/// order of checks for wrong arguments. Old code: every path is a 501 (S-HTTP-21 a, Role not in
+/// `CONTROLLER_ATTRS`).
 #[tokio::test]
-async fn g3fixu_replicate_role_v1_meneruskan_argumen() {
+async fn g3fixu_replicate_role_v1_forwards_arguments() {
     let _serial = SERIAL.lock().await;
     let Some(mut ctx) = new_ctx("Administrator", "System User", "POST").await else {
-        eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+        eprintln!("KARAT_TEST_SITES is not set, skipped");
         return;
     };
     let perms_before = count(
@@ -111,7 +113,7 @@ async fn g3fixu_replicate_role_v1_meneruskan_argumen() {
     assert!(perms_before > 0);
     assert!(copies >= perms_before, "{copies} < {perms_before}");
 
-    // `transform_parameter_types` lebih dulu (anotasi `str`, pydantic tanpa koersi angka), urutan anotasi.
+    // `transform_parameter_types` first (annotation `str`, pydantic without number coercion), in annotation order.
     let res = run_doc_method(
         &mut ctx,
         role_form(json!("{\"new_role\": 5, \"cur_role\": [1]}")),
@@ -126,7 +128,7 @@ async fn g3fixu_replicate_role_v1_meneruskan_argumen() {
                 .into()
         )
     );
-    // Binding CPython: key tak dikenal sebelum argumen wajib yang hilang.
+    // CPython binding: an unknown key before a missing required argument.
     let res = run_doc_method(
         &mut ctx,
         role_form(json!("{\"zz\": 1, \"cur_role\": \"KT User\"}")),
@@ -139,7 +141,7 @@ async fn g3fixu_replicate_role_v1_meneruskan_argumen() {
             "Role.replicate_role() got an unexpected keyword argument 'zz'".into()
         )
     );
-    // `args` bukan dict -> satu argumen posisional (`cur_role`).
+    // `args` that is not a dict -> one positional argument (`cur_role`).
     let res = run_doc_method(&mut ctx, role_form(json!("KT User"))).await;
     assert_eq!(
         err_of(res),
@@ -148,7 +150,7 @@ async fn g3fixu_replicate_role_v1_meneruskan_argumen() {
             "Role.replicate_role() missing 1 required positional argument: 'new_role'".into()
         )
     );
-    // Tanpa `args`: None posisional gagal di validasi tipe.
+    // Without `args`: the positional None fails type validation.
     let res = run_doc_method(
         &mut ctx,
         json!({ "dt": "Role", "dn": "KT User", "method": "replicate_role" }),
@@ -163,7 +165,7 @@ async fn g3fixu_replicate_role_v1_meneruskan_argumen() {
                 .into()
         )
     );
-    // `self`/`method` di dict bentrok dengan parameter posisional `Document.run_method`.
+    // `self`/`method` in the dict collide with the positional parameters of `Document.run_method`.
     let res = run_doc_method(&mut ctx, role_form(json!("{\"method\": \"x\"}"))).await;
     assert_eq!(
         err_of(res),
@@ -184,14 +186,15 @@ async fn g3fixu_replicate_role_v1_meneruskan_argumen() {
     );
 }
 
-/// Pagar keamanan: fungsi kelas Role yang tidak di-whitelist (403, modul controller), atribut yang tidak ada
-/// (`AttributeError`), user tanpa izin baca Role (403 sebelum method), dan `only_for("System Manager")` tetap di
-/// dalam method. GET diizinkan seperti upstream (method dokumen memakai metode HTTP bawaan).
+/// Guards: a function of the Role class that is not whitelisted (403, controller module), an attribute
+/// that does not exist (`AttributeError`), a user without read permission on Role (403 before the method), and
+/// `only_for("System Manager")` is still inside the method. GET is allowed as upstream (document methods use the
+/// default HTTP methods).
 #[tokio::test]
-async fn g3fixu_replicate_role_pagar_izin() {
+async fn g3fixu_replicate_role_permission_guard() {
     let _serial = SERIAL.lock().await;
     let Some(mut ctx) = new_ctx("Administrator", "System User", "POST").await else {
-        eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+        eprintln!("KARAT_TEST_SITES is not set, skipped");
         return;
     };
     let res = run_doc_method(
@@ -217,7 +220,7 @@ async fn g3fixu_replicate_role_pagar_izin() {
             "'Role' object has no attribute 'nope'".into()
         )
     );
-    // K-M5-45 (c): saran CPython 3.14 atas `dir(doc)` publik (method kelas, method `Document`, field).
+    // K-M5-45 (c): CPython 3.14 suggestions over the public `dir(doc)` (class methods, `Document` methods, fields).
     for (method, hint) in [
         ("replicate_rol", "replicate_role"),
         ("nope_method", "run_method"),
@@ -238,7 +241,7 @@ async fn g3fixu_replicate_role_pagar_izin() {
     }
     ctx.db.rollback_and_chain().await.unwrap();
 
-    // user_limited (KT User) tidak punya izin baca Role: 403 sebelum argumen diperiksa.
+    // user_limited (KT User) has no read permission on Role: 403 before the arguments are checked.
     let mut limited = new_ctx("user_limited@example.com", "System User", "POST")
         .await
         .unwrap();
@@ -252,7 +255,7 @@ async fn g3fixu_replicate_role_pagar_izin() {
     assert_eq!(err_of(res).0, ExcType::PermissionError);
     limited.db.rollback_and_chain().await.unwrap();
 
-    // GET: `is_valid_http_method` mengizinkan (metode bawaan), method berjalan; transaksi di-rollback pemanggil.
+    // GET: `is_valid_http_method` allows it (default methods), the method runs; the caller rolls back the transaction.
     let mut get = new_ctx("Administrator", "System User", "GET")
         .await
         .unwrap();
@@ -267,13 +270,13 @@ async fn g3fixu_replicate_role_pagar_izin() {
     assert_eq!(out.unwrap(), Some(json!(NEW_ROLE)));
 }
 
-/// `Document.add_comment` lewat v1 (permintaan 2 handoff-s19): dict -> kwargs, bukan dict -> `comment_type`
-/// posisional, validasi tipe `str | None` (nama tipe diamati di image oracle), key tak dikenal `TypeError`.
+/// `Document.add_comment` through v1 (request 2 of handoff-s19): dict -> kwargs, non-dict -> positional
+/// `comment_type`, type validation `str | None` (type names observed in the oracle image), unknown key `TypeError`.
 #[tokio::test]
 async fn g3fixu_add_comment_v1() {
     let _serial = SERIAL.lock().await;
     let Some(mut ctx) = new_ctx("Administrator", "System User", "POST").await else {
-        eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+        eprintln!("KARAT_TEST_SITES is not set, skipped");
         return;
     };
     let form = |args: Json| json!({ "dt": "KT Timeline", "dn": "kt5-timeline-2", "method": "add_comment", "args": args });
@@ -290,7 +293,7 @@ async fn g3fixu_add_comment_v1() {
     assert_eq!(out["reference_name"], json!("kt5-timeline-2"));
     assert_eq!(out["content"], json!("g3fixu [1] C:\\data"));
     assert_eq!(out["comment_email"], json!("Administrator"));
-    // Bukan dict: `comment_type` posisional, `content = text or comment_type`.
+    // Not a dict: positional `comment_type`, `content = text or comment_type`.
     let out = run_doc_method(&mut ctx, form(json!("Like")))
         .await
         .unwrap()

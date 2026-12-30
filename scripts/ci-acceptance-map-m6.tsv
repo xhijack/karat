@@ -1,0 +1,27 @@
+# Evidence map of M6 acceptance (docs/m6/plan.md 5.3), read by `scripts/report/ci-stats.py acceptance-m6` at the end of
+# `scripts/ci.sh`. Columns (TAB): <n> <kind> <source> <ci.sh step> <owner and note>. Every line must have its evidence;
+# one that is not there makes that acceptance item `missing`. The M5 lines stay in scripts/ci-acceptance-map.tsv
+# (`acceptance:<n>`).
+# Kinds:
+#   spec      spec file in the Playwright report <logdir>/<step>.json
+#   log       line `acceptance-m6:<n><TAB><source><TAB><ok|FAILED><TAB><metric>` in <logdir>/<step>.log; Rust
+#             tests write it straight to stdout (pattern of crates/karat-cli/tests/scheduler_two_procs.rs)
+#   scenario  oracle vs Karat verdicts of the scenarios below <source>/ in <logdir>/<step>.log
+1	spec	desk-newsite.spec.ts	desk-newsite	S17 Karat, embedded source
+1	spec	desk-newsite.spec.ts	newsite-oe	S17 OE for comparison
+1	scenario	newsite	newsite-oe	S17 `site: fresh` vs `bench new-site`
+1	scenario	write/setup_wizard	newsite-oe	S17 setup wizard: writes, permissions, errors
+1	scenario	read/setup_wizard	newsite-oe	S17 setup wizard: slides and Guest
+1	log	m6-acceptance1	newsite	S17 without Python/Node and network
+2	spec	desk-demo-app.spec.ts	desk-demo-app	S19 Karat
+2	spec	desk-demo-app.spec.ts	app	S19 OE twin
+2	scenario	app	app	S19 sample app vs its Python twin
+2	log	appcycle	app	S19 install-app, uninstall-app
+2	log	demo-parity	app	S19 schema parity of install-app
+3	log	m6-acceptance3	newsite	S7b a Karat site passes `bench migrate`
+4	log	doctor_acceptance4	rust-db	S8 Rust test, listed in CI_HEAVY_DB_TESTS
+4	scenario	write/server_script	scenarios-oe	S2
+5	log	m6-acceptance5	scaffold	S20
+6	log	m6-acceptance6	release	S18
+6	log	release	rust-cli	S18 failure variants (Rust test), listed in CI_HEAVY_CLI_TESTS
+6	spec	desk-maintenance.spec.ts	release	S18

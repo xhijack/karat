@@ -1,31 +1,34 @@
-//! Tunggu antrean job Karat di harness (W5, docs/m5/ci.md 5.5 dan 7.4; kerangka tahap S3 M5, badan tahap S10).
+//! Waiting for the Karat job queue in the harness (W5, docs/m5/ci.md 5.5 and 7.4; skeleton in stage S3 of M5, body
+//! in stage S10).
 //!
-//! Runner menunggu antrean job sisi Karat **serentak** dengan antrean RQ oracle (`tokio::join!` di
-//! `runner.rs: Runner::wait_oracle_jobs`) sebelum `settle`, checksum akhir dbdiff, dan reset `isolation: reset`;
-//! keduanya wajib idle (dua pembacaan nol berturut-turut berjarak `oracle_jobs::JOBS_IDLE_GAP`). S10 mengisi [`select`]
-//! di berkas ini tanpa menyunting `runner.rs` (plan bagian 9 "Satu penulis per file bersama"):
+//! The runner waits for the job queue of the Karat side **concurrently** with the oracle's RQ queue (`tokio::join!`
+//! in `runner.rs: Runner::wait_oracle_jobs`) before `settle`, the final dbdiff checksums, and the
+//! `isolation: reset` reset; both must be idle (two zero readings in a row, `oracle_jobs::JOBS_IDLE_GAP` apart).
+//! S10 fills in [`select`] in this file without editing `runner.rs` (plan section 9 "Satu penulis per file
+//! bersama"):
 //!
-//! - `KARAT_JOBS_BACKEND=redis` (antrean Redis + `karat worker`, M5-D9 g): [`RedisKaratJobs`] membaca `LLEN
-//!   <db>|karat:jobs:q:<antrean>` ditambah `ZCARD <db>|karat:jobs:started:<antrean>` (job antre + sedang dipegang
-//!   worker) dalam satu `EVAL_RO` di Redis Karat (hanya baca, prefix DB sisi Karat saja; docs/m5/ci.md 6.1 butir 10);
-//! - `KARAT_JOBS_BACKEND=inline`: [`NoKaratJobs`] (job berjalan di proses request sebelum respons, DEV-29).
+//! - `KARAT_JOBS_BACKEND=redis` (Redis queue + `karat worker`, M5-D9 g): [`RedisKaratJobs`] reads
+//!   `LLEN <db>|karat:jobs:q:<queue>` plus `ZCARD <db>|karat:jobs:started:<queue>` (jobs that are queued + held by
+//!   a worker) in one `EVAL_RO` on Karat's Redis (read only, only the DB prefix of the Karat side; docs/m5/ci.md
+//!   6.1 item 10);
+//! - `KARAT_JOBS_BACKEND=inline`: [`NoKaratJobs`] (jobs run in the request process before the response, DEV-29).
 //!
-//! Bawaan backend mengikuti `karat_jobs::JobsBackend::parse` ([`DEFAULT_BACKEND`]).
+//! The default backend follows `karat_jobs::JobsBackend::parse` ([`DEFAULT_BACKEND`]).
 
 use std::sync::Arc;
 
-/// Masa depan ber-`Box` (tanpa dependency `futures`).
+/// A boxed (`Box`) future (without the dependency `futures`).
 pub type BoxFuture<'a, T> = std::pin::Pin<Box<dyn std::future::Future<Output = T> + Send + 'a>>;
 
-/// Pembaca antrean job sisi Karat.
+/// Reader of the job queue of the Karat side.
 pub trait KaratJobsProbe: Send + Sync {
-    /// Jumlah job Karat yang belum selesai (antre + sedang berjalan) untuk DB run ini, satu pembacaan, hanya baca.
+    /// Number of unfinished Karat jobs (queued + running) for the DB of this run, one reading, read only.
     fn pending<'a>(&'a self) -> BoxFuture<'a, Result<u64, String>>;
-    /// Nama untuk pesan galat dan log (`<db>|karat:jobs`).
+    /// Name for error messages and logs (`<db>|karat:jobs`).
     fn label(&self) -> String;
 }
 
-/// Bawaan: tidak ada antrean job Karat di luar request (job inline).
+/// Default: there is no Karat job queue outside the request (inline jobs).
 pub struct NoKaratJobs;
 
 impl KaratJobsProbe for NoKaratJobs {
@@ -34,59 +37,61 @@ impl KaratJobsProbe for NoKaratJobs {
     }
 
     fn label(&self) -> String {
-        "tanpa antrean Karat".to_owned()
+        "no Karat queue".to_owned()
     }
 }
 
-/// Sisi Karat run ini (diisi `main.rs`): nama DB dan URL `redis_cache` config site, `None` bila tidak ada sisi Karat
-/// (self-check oracle). Di dev/CI `redis_queue` = `redis_cache` = Redis Karat 6320 (`scripts/karat-env.sh`).
+/// The Karat side of this run (filled by `main.rs`): the DB name and `redis_cache` URL of the site config, `None`
+/// when there is no Karat side (oracle self-check). In dev/CI `redis_queue` = `redis_cache` = Karat's Redis 6320
+/// (`scripts/karat-env.sh`).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct KaratJobsTarget {
     pub db: Option<String>,
     pub redis_url: Option<String>,
 }
 
-/// Bawaan `KARAT_JOBS_BACKEND` bila env kosong (sama dengan `karat_jobs::JobsBackend::parse`; `redis` sejak peralihan
-/// S10).
+/// Default of `KARAT_JOBS_BACKEND` when the env is empty (the same as `karat_jobs::JobsBackend::parse`; `redis`
+/// since the switch in S10).
 pub const DEFAULT_BACKEND: &str = "redis";
 
-/// Nama antrean Karat (`karat_core::jobs::QueueName::ALL`).
+/// Names of the Karat queues (`karat_core::jobs::QueueName::ALL`).
 const QUEUES: [&str; 3] = ["short", "default", "long"];
 
-/// Lua baca saja: tiga `LLEN` antrean lalu tiga `ZCARD` registri started (urutan KEYS).
+/// Read-only Lua: three `LLEN` of the queues, then three `ZCARD` of the started registries (KEYS order).
 pub const PENDING_LUA: &str = "local n=0 for i,k in ipairs(KEYS) do if i<=3 then n=n+redis.call('LLEN',k) else n=n+redis.call('ZCARD',k) end end return n";
 
-/// Backend antrean run ini dari `value` env `KARAT_JOBS_BACKEND` (`None`/kosong = [`DEFAULT_BACKEND`]); `true` bila
-/// `redis`.
+/// Queue backend of this run from the `value` of the env `KARAT_JOBS_BACKEND` (`None`/empty = [`DEFAULT_BACKEND`]);
+/// `true` when `redis`.
 pub fn backend_is_redis(value: Option<&str>) -> bool {
     let v = value.map(str::trim).filter(|v| !v.is_empty());
     v.unwrap_or(DEFAULT_BACKEND).eq_ignore_ascii_case("redis")
 }
 
-/// `host:port` dari `redis://host:port[/db]` Redis Karat lokal (hanya `127.0.0.1`/`localhost`, tanpa kredensial).
+/// `host:port` from `redis://host:port[/db]` of the local Karat Redis (only `127.0.0.1`/`localhost`, without
+/// credentials).
 pub fn karat_redis_addr(url: &str) -> Result<String, String> {
     let rest = url
         .strip_prefix("redis://")
-        .ok_or_else(|| format!("redis_cache `{url}`: bukan redis://"))?;
+        .ok_or_else(|| format!("redis_cache `{url}`: not redis://"))?;
     let hostport = rest.split('/').next().unwrap_or_default();
     if hostport.contains('@') {
         return Err(format!(
-            "redis_cache `{url}`: kredensial tidak didukung probe"
+            "redis_cache `{url}`: the probe does not support credentials"
         ));
     }
     let (host, port) = hostport
         .rsplit_once(':')
-        .ok_or_else(|| format!("redis_cache `{url}`: tanpa port"))?;
+        .ok_or_else(|| format!("redis_cache `{url}`: no port"))?;
     let port: u16 = port
         .parse()
-        .map_err(|_| format!("redis_cache `{url}`: port tidak sah"))?;
+        .map_err(|_| format!("redis_cache `{url}`: invalid port"))?;
     if host != "127.0.0.1" && host != "localhost" {
-        return Err(format!("redis_cache `{url}`: bukan Redis Karat lokal"));
+        return Err(format!("redis_cache `{url}`: not a local Karat Redis"));
     }
     Ok(format!("127.0.0.1:{port}"))
 }
 
-/// Pembaca antrean Redis Karat untuk DB `db` (prefix `<db>|karat:jobs:`).
+/// Reader of Karat's Redis queue for DB `db` (prefix `<db>|karat:jobs:`).
 pub struct RedisKaratJobs {
     pub addr: String,
     pub db: String,
@@ -115,7 +120,7 @@ impl KaratJobsProbe for RedisKaratJobs {
             args.extend(keys.iter().map(String::as_str));
             let mut c = resp::Conn::connect(&self.addr).await?;
             let n = c.int(&args).await?;
-            u64::try_from(n).map_err(|_| format!("redis {}: jumlah job negatif {n}", self.addr))
+            u64::try_from(n).map_err(|_| format!("redis {}: negative job count {n}", self.addr))
         })
     }
 
@@ -124,8 +129,8 @@ impl KaratJobsProbe for RedisKaratJobs {
     }
 }
 
-/// Probe yang selalu gagal (konfigurasi sisi Karat tidak bisa dibaca): run berhenti dengan pesan, tidak diam-diam
-/// menganggap antrean kosong.
+/// A probe that always fails (the configuration of the Karat side cannot be read): the run stops with a message and
+/// does not silently take the queue as empty.
 struct BrokenProbe(String);
 
 impl KaratJobsProbe for BrokenProbe {
@@ -135,16 +140,16 @@ impl KaratJobsProbe for BrokenProbe {
     }
 
     fn label(&self) -> String {
-        "antrean Karat (konfigurasi rusak)".to_owned()
+        "Karat queue (broken configuration)".to_owned()
     }
 }
 
-/// Pilih pembaca antrean Karat untuk `target` menurut `KARAT_JOBS_BACKEND` proses ini.
+/// Choose the reader of the Karat queue for `target` from this process's `KARAT_JOBS_BACKEND`.
 pub fn select(target: &KaratJobsTarget) -> Arc<dyn KaratJobsProbe> {
     select_with(target, std::env::var("KARAT_JOBS_BACKEND").ok().as_deref())
 }
 
-/// [`select`] dengan nilai env eksplisit (uji).
+/// [`select`] with an explicit env value (tests).
 pub fn select_with(target: &KaratJobsTarget, backend: Option<&str>) -> Arc<dyn KaratJobsProbe> {
     if !backend_is_redis(backend) {
         return Arc::new(NoKaratJobs);
@@ -154,7 +159,7 @@ pub fn select_with(target: &KaratJobsTarget, backend: Option<&str>) -> Arc<dyn K
     };
     let Some(url) = target.redis_url.as_deref() else {
         return Arc::new(BrokenProbe(format!(
-            "KARAT_JOBS_BACKEND=redis tanpa redis_cache config site Karat (DB {db})"
+            "KARAT_JOBS_BACKEND=redis without redis_cache in the Karat site config (DB {db})"
         )));
     };
     match karat_redis_addr(url) {
@@ -163,8 +168,8 @@ pub fn select_with(target: &KaratJobsTarget, backend: Option<&str>) -> Arc<dyn K
     }
 }
 
-/// Klien RESP2 minimal untuk satu perintah berbalasan integer (pola `oracle_jobs.rs` modul `resp`, tanpa dependency
-/// Redis baru).
+/// Minimal RESP2 client for one command with an integer reply (the pattern of module `resp` in `oracle_jobs.rs`,
+/// without a new Redis dependency).
 mod resp {
     use std::io::ErrorKind::WouldBlock;
     use std::time::Duration;
@@ -181,7 +186,7 @@ mod resp {
         pub async fn connect(addr: &str) -> Result<Self, String> {
             let s = tokio::time::timeout(TIMEOUT, TcpStream::connect(addr))
                 .await
-                .map_err(|_| format!("redis {addr}: batas waktu koneksi"))?
+                .map_err(|_| format!("redis {addr}: connection timed out"))?
                 .map_err(|e| format!("redis {addr}: {e}"))?;
             Ok(Self { s, buf: Vec::new() })
         }
@@ -195,17 +200,17 @@ mod resp {
             }
             tokio::time::timeout(TIMEOUT, self.write_all(&out))
                 .await
-                .map_err(|_| "redis: batas waktu kirim".to_owned())??;
+                .map_err(|_| "redis: send timed out".to_owned())??;
             let line = tokio::time::timeout(TIMEOUT, self.line())
                 .await
-                .map_err(|_| "redis: batas waktu balasan".to_owned())??;
+                .map_err(|_| "redis: reply timed out".to_owned())??;
             match line.split_at_checked(1) {
                 Some((":", n)) => n
                     .trim()
                     .parse()
-                    .map_err(|_| format!("redis: balasan `{line}`")),
+                    .map_err(|_| format!("redis: reply `{line}`")),
                 Some(("-", e)) => Err(format!("redis: {e}")),
-                _ => Err(format!("redis: balasan tak terduga `{line}`")),
+                _ => Err(format!("redis: unexpected reply `{line}`")),
             }
         }
 
@@ -231,7 +236,7 @@ mod resp {
                 self.s.readable().await.map_err(|e| format!("redis: {e}"))?;
                 let mut tmp = [0u8; 512];
                 match self.s.try_read(&mut tmp) {
-                    Ok(0) => return Err("redis: koneksi ditutup".to_owned()),
+                    Ok(0) => return Err("redis: connection closed".to_owned()),
                     Ok(n) => self.buf.extend_from_slice(&tmp[..n]),
                     Err(e) if e.kind() == WouldBlock => {}
                     Err(e) => return Err(format!("redis: {e}")),
@@ -246,15 +251,15 @@ mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
 
-    /// Lua: hapus semua kunci `ARGV[1]` (pola glob), jumlahnya sebagai balasan integer.
+    /// Lua: delete all keys `ARGV[1]` (a glob pattern), their number as the integer reply.
     const DEL_LUA: &str = "local k = redis.call('KEYS', ARGV[1]) for i = 1, #k do redis.call('DEL', k[i]) end return #k";
-    /// Lua: jumlah kunci `ARGV[1]`.
+    /// Lua: the number of keys `ARGV[1]`.
     const COUNT_LUA: &str = "return #redis.call('KEYS', ARGV[1])";
 
-    /// Aturan A9 (K-M5-9) di jalur gagal (usulan G3-fix-b, review G3 bagian 4.5): saat di-drop, juga ketika uji panik
-    /// sebelum pembersihan biasanya, penjaga menghapus semua kunci `<db>|*` di Redis `addr` (pola penjaga `Work` di
-    /// `karat-cli/tests/backup_restore.rs`), lewat koneksi baru di thread dan runtime sendiri (runtime uji
-    /// `current_thread` tertahan sampai drop ini selesai).
+    /// Rule A9 (K-M5-9) on the failure path (proposal of G3-fix-b, review G3 section 4.5): when it is dropped, also
+    /// when a test panics before its normal cleanup, the guard deletes all keys `<db>|*` in the Redis `addr` (the
+    /// pattern of the `Work` guard in `karat-cli/tests/backup_restore.rs`), over a new connection on its own thread and
+    /// runtime (the test's `current_thread` runtime is blocked until this drop is done).
     struct A9Keys {
         addr: String,
         db: String,
@@ -269,7 +274,7 @@ mod tests {
         }
     }
 
-    /// Jalankan satu skrip `lua` atas pola `pattern` di Redis `addr` dari thread dan runtime sendiri.
+    /// Run one script `lua` on the pattern `pattern` in the Redis `addr` from its own thread and runtime.
     fn eval_on_own_runtime(addr: &str, lua: &'static str, pattern: String) -> Result<i64, String> {
         let addr = addr.to_owned();
         std::thread::spawn(move || {
@@ -283,24 +288,25 @@ mod tests {
             })
         })
         .join()
-        .map_err(|_| "thread pembersih A9 panik".to_owned())?
+        .map_err(|_| "A9 cleanup thread panicked".to_owned())?
     }
 
     impl Drop for A9Keys {
         fn drop(&mut self) {
             if let Err(e) = eval_on_own_runtime(&self.addr, DEL_LUA, format!("{}|*", self.db)) {
-                eprintln!("A9: kunci Redis {}|* tidak terhapus: {e}", self.db);
+                eprintln!("A9: Redis keys {}|* not deleted: {e}", self.db);
             }
         }
     }
 
-    /// Uji negatif A9 (usulan G3-fix-b): uji yang panik sesudah menulis kunci berprefiks acak tidak meninggalkan
-    /// kuncinya di Redis Karat bersama bila memegang [`A9Keys`]; tanpa penjaga kuncinya tertinggal (bukti uji ini
-    /// menangkap jalur gagal). Panik terjadi di dalam runtime `current_thread`, sama dengan `#[tokio::test]`.
+    /// Negative test for A9 (proposal of G3-fix-b): a test that panics after writing keys with a random prefix leaves
+    /// no keys in the shared Karat Redis when it holds [`A9Keys`]; without the guard the keys are left behind (proof
+    /// that this test catches the failure path). The panic happens inside a `current_thread` runtime, the same as
+    /// `#[tokio::test]`.
     #[test]
-    fn a9_penjaga_membuang_kunci_saat_uji_panik() {
+    fn a9_guard_drops_keys_when_test_panics() {
         let Ok(url) = std::env::var("KARAT_TEST_REDIS") else {
-            eprintln!("KARAT_TEST_REDIS tidak diset, dilewati");
+            eprintln!("KARAT_TEST_REDIS is not set, skipped");
             return;
         };
         let addr = karat_redis_addr(&url).unwrap();
@@ -321,11 +327,11 @@ mod tests {
                     let mut c = resp::Conn::connect(&a).await.unwrap();
                     let q = format!("{d}|karat:jobs:q:default");
                     c.int(&["RPUSH", &q, "a9"]).await.unwrap();
-                    panic!("panik sengaja sebelum pembersihan biasa (uji A9)");
+                    panic!("deliberate panic before the normal cleanup (A9 test)");
                 })
             })
             .join();
-            assert!(died.is_err(), "uji tiruan harus panik");
+            assert!(died.is_err(), "the mock test must panic");
             let left = eval_on_own_runtime(&addr, COUNT_LUA, format!("{db}|*")).unwrap();
             assert_eq!(left, i64::from(!guarded), "guarded={guarded}");
             drop(A9Keys::new(&addr, &db));
@@ -337,7 +343,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn bawaan_dan_inline_tanpa_antrean() {
+    async fn default_and_inline_without_queue() {
         let t = KaratJobsTarget {
             db: Some("karat_m5s03".into()),
             redis_url: Some("redis://127.0.0.1:6320".into()),
@@ -345,11 +351,11 @@ mod tests {
         for v in [Some("inline"), Some("INLINE")] {
             let p = select_with(&t, v);
             assert_eq!(p.pending().await.unwrap(), 0);
-            assert_eq!(p.label(), "tanpa antrean Karat");
+            assert_eq!(p.label(), "no Karat queue");
         }
         assert_eq!(
             select(&KaratJobsTarget::default()).label(),
-            "tanpa antrean Karat"
+            "no Karat queue"
         );
         assert_eq!(backend_is_redis(None), DEFAULT_BACKEND == "redis");
         assert_eq!(backend_is_redis(Some(" ")), DEFAULT_BACKEND == "redis");
@@ -357,7 +363,7 @@ mod tests {
     }
 
     #[test]
-    fn alamat_redis_karat() {
+    fn karat_redis_address() {
         assert_eq!(
             karat_redis_addr("redis://127.0.0.1:6320").unwrap(),
             "127.0.0.1:6320"
@@ -376,10 +382,10 @@ mod tests {
         }
     }
 
-    /// Redis: label `<db>|karat:jobs`; tanpa `redis_cache` probe gagal bertipe (bukan diam-diam nol); self-check
-    /// oracle (tanpa DB Karat) tetap tanpa antrean.
+    /// Redis: label `<db>|karat:jobs`; without `redis_cache` the probe fails with a typed error (not a silent zero); an
+    /// oracle self-check (without a Karat DB) still has no queue.
     #[tokio::test]
-    async fn redis_dipilih_dan_konfigurasi_rusak() {
+    async fn redis_selected_and_broken_config() {
         let t = KaratJobsTarget {
             db: Some("karat_m5s10".into()),
             redis_url: Some("redis://127.0.0.1:6320".into()),
@@ -395,15 +401,15 @@ mod tests {
         assert!(select_with(&broken, Some("redis")).pending().await.is_err());
         assert_eq!(
             select_with(&KaratJobsTarget::default(), Some("redis")).label(),
-            "tanpa antrean Karat"
+            "no Karat queue"
         );
     }
 
-    /// Terhadap Redis Karat nyata (`KARAT_TEST_REDIS`): antre + started dihitung, prefix DB lain tidak.
+    /// Against a real Karat Redis (`KARAT_TEST_REDIS`): queued + started are counted, other DB prefixes are not.
     #[tokio::test]
-    async fn hitung_antre_dan_started() {
+    async fn count_queued_and_started() {
         let Ok(url) = std::env::var("KARAT_TEST_REDIS") else {
-            eprintln!("KARAT_TEST_REDIS tidak diset, dilewati");
+            eprintln!("KARAT_TEST_REDIS is not set, skipped");
             return;
         };
         let addr = karat_redis_addr(&url).unwrap();

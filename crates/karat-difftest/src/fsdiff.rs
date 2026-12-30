@@ -1,39 +1,41 @@
-//! `fs_check` (H2, docs/m4/plan.md tahap S3): keadaan berkas di direktori site kedua sisi setelah langkah.
+//! `fs_check` (H2, docs/m4/plan.md stage S3): the state of files in the site directories of both sides after a
+//! step.
 //!
-//! Upload `frappe/handler.py:upload_file` menulis berkas ke `sites/<site>/{public,private}/files`
-//! (`frappe/core/doctype/file/file.py:File.save_file_on_filesystem`), dan penghapusan File menghapusnya setelah commit
-//! (`file.py:File.on_trash`, `_delete_file_on_disk`). Efek itu tidak terlihat dari respons atau DB, jadi langkah
-//! membandingkan keadaan berkasnya: ada/tidak ada dan `sha256` isinya.
+//! An upload through `frappe/handler.py:upload_file` writes a file to `sites/<site>/{public,private}/files`
+//! (`frappe/core/doctype/file/file.py:File.save_file_on_filesystem`), and deleting the File removes it after commit
+//! (`file.py:File.on_trash`, `_delete_file_on_disk`). Those effects are not visible in the response or the DB, so
+//! the step compares the state of the file: whether it exists and the `sha256` of its content.
 //!
-//! Sisi oracle dibaca lewat `docker compose -p <proyek> exec -T backend sh -c …` (hanya baca: `test -f` dan
-//! `sha256sum`), sisi Karat dari direktori site lokal (`DIFFTEST_KARAT_SITES/<site>`, `sha256sum` lokal). Path berasal
-//! dari skenario (biasanya nama berkas hasil `capture`) dan selalu relatif terhadap direktori site di bawah
-//! `public/files` atau `private/files`.
+//! The oracle side is read through `docker compose -p <project> exec -T backend sh -c …` (read only: `test -f` and
+//! `sha256sum`), the Karat side from the local site directory (`DIFFTEST_KARAT_SITES/<site>`, local `sha256sum`).
+//! The path comes from the scenario (usually a file name from `capture`) and is always relative to the site
+//! directory, under `public/files` or `private/files`.
 
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-/// Direktori berkas site yang boleh diperiksa.
+/// Site file directories that may be checked.
 pub const FILE_ROOTS: [&str; 2] = ["public/files/", "private/files/"];
 
-/// Penanda keluaran skrip untuk berkas yang tidak ada.
-const ABSENT: &str = "TIDAK-ADA";
+/// Output marker of the script for a file that does not exist.
+const ABSENT: &str = "ABSENT";
 
-/// Batas waktu satu pembacaan lokal.
+/// Time limit of one local read.
 const LOCAL_TIMEOUT: Duration = Duration::from_secs(15);
 
-/// Pembaca palsu untuk uji runner: `(sisi, path relatif) -> sha256 atau None`.
+/// Fake reader for runner tests: `(side, relative path) -> sha256 or None`.
 pub type FakeFs = Arc<dyn Fn(usize, &str) -> Result<Option<String>, String> + Send + Sync>;
 
-/// Sumber berkas satu sisi.
+/// File source of one side.
 #[derive(Clone)]
 pub enum FsSource {
-    /// Direktori site lokal (Karat).
+    /// Local site directory (Karat).
     Local {
         site_dir: PathBuf,
     },
-    /// Direktori site di container `backend` proyek compose oracle (`crate::fsrestore::ORACLE_SITES_DIR/<host>`).
+    /// Site directory in the `backend` container of the oracle's compose project
+    /// (`crate::fsrestore::ORACLE_SITES_DIR/<host>`).
     OracleCompose {
         project: String,
         site_dir: String,
@@ -53,27 +55,28 @@ impl std::fmt::Debug for FsSource {
     }
 }
 
-/// Path `fs_check` sah: relatif, di bawah [`FILE_ROOTS`], tanpa `.`/`..`, tanpa kutip tunggal (dipakai di skrip
-/// shell), tanpa karakter kontrol. Diperiksa `--check` (sebelum render) dan runner (sesudah render).
+/// Valid `fs_check` path: relative, under [`FILE_ROOTS`], without `.`/`..`, without single quotes (it is used in a
+/// shell script), without control characters. Checked by `--check` (before render) and the runner (after render).
 pub fn check_rel_path(rel: &str) -> Result<(), String> {
     if !FILE_ROOTS.iter().any(|r| rel.starts_with(r)) || FILE_ROOTS.contains(&rel) {
-        return Err("path wajib di bawah public/files/ atau private/files/".to_owned());
+        return Err("path must be under public/files/ or private/files/".to_owned());
     }
     if rel.contains('\'') || rel.chars().any(char::is_control) {
-        return Err("path memuat kutip tunggal atau karakter kontrol".to_owned());
+        return Err("path contains a single quote or a control character".to_owned());
     }
-    // `Path::components` membuang `.` di tengah path, jadi segmen diperiksa sendiri.
+    // `Path::components` drops a `.` in the middle of a path, so the segments are checked here.
     let bad = rel.split('/').any(|seg| matches!(seg, "" | "." | ".."))
         || Path::new(rel)
             .components()
             .any(|c| !matches!(c, Component::Normal(_)));
     if bad {
-        return Err("path tidak boleh memuat `.`, `..`, atau segmen kosong".to_owned());
+        return Err("path must not contain `.`, `..`, or an empty segment".to_owned());
     }
     Ok(())
 }
 
-/// `sha256` berkas `rel` di sisi `side` (indeks hanya untuk sumber palsu), atau `None` bila tidak ada.
+/// `sha256` of the file `rel` on side `side` (the index is only for the fake source), or `None` when it does not
+/// exist.
 pub async fn read_state(src: &FsSource, side: usize, rel: &str) -> Result<Option<String>, String> {
     check_rel_path(rel)?;
     match src {
@@ -93,14 +96,15 @@ pub async fn read_state(src: &FsSource, side: usize, rel: &str) -> Result<Option
     }
 }
 
-/// Skrip baca satu berkas: `sha256sum` atau penanda tidak ada. Direktori site wajib memuat `site_config.json`.
+/// Script that reads one file: `sha256sum` or the marker for a missing file. The site directory must contain
+/// `site_config.json`.
 fn state_script(site_dir: &str, rel: &str) -> Result<String, String> {
     if site_dir.contains('\'') {
-        return Err(format!("direktori site tidak valid: {site_dir}"));
+        return Err(format!("invalid site directory: {site_dir}"));
     }
     Ok(format!(
-        "set -eu; cd '{site_dir}'; [ -f site_config.json ] || {{ echo 'bukan direktori site: {site_dir}' >&2; exit 3; }}; \
-         if [ -f '{rel}' ]; then sha256sum '{rel}'; elif [ -e '{rel}' ]; then echo 'bukan berkas biasa' >&2; exit 4; \
+        "set -eu; cd '{site_dir}'; [ -f site_config.json ] || {{ echo 'not a site directory: {site_dir}' >&2; exit 3; }}; \
+         if [ -f '{rel}' ]; then sha256sum '{rel}'; elif [ -e '{rel}' ]; then echo 'not a regular file' >&2; exit 4; \
          else echo {ABSENT}; fi"
     ))
 }
@@ -121,7 +125,7 @@ fn run_local(script: &str) -> Result<String, String> {
             Ok(None) if start.elapsed() >= LOCAL_TIMEOUT => {
                 let _ = child.kill();
                 let _ = child.wait();
-                return Err(format!("sh: batas waktu {} dtk", LOCAL_TIMEOUT.as_secs()));
+                return Err(format!("sh: timed out after {} s", LOCAL_TIMEOUT.as_secs()));
             }
             Ok(None) => std::thread::sleep(Duration::from_millis(10)),
             Err(e) => return Err(format!("sh: {e}")),
@@ -138,7 +142,7 @@ fn run_local(script: &str) -> Result<String, String> {
     Ok(String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
-/// Keluaran skrip: `<sha256>  <path>` atau [`ABSENT`].
+/// Script output: `<sha256>  <path>` or [`ABSENT`].
 fn parse_state(out: &str) -> Result<Option<String>, String> {
     let line = out.trim();
     if line == ABSENT {
@@ -148,20 +152,20 @@ fn parse_state(out: &str) -> Result<Option<String>, String> {
     if hash.len() == 64 && hash.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
         Ok(Some(hash.to_owned()))
     } else {
-        Err(format!("keluaran sha256sum tidak dikenal: {line:?}"))
+        Err(format!("unknown sha256sum output: {line:?}"))
     }
 }
 
-/// Ringkasan keadaan untuk laporan.
+/// Summary of the state for the report.
 pub fn describe(s: &Option<String>) -> String {
     match s {
         Some(h) => format!("sha256 {h}"),
-        None => "tidak ada".to_owned(),
+        None => "absent".to_owned(),
     }
 }
 
-/// Bandingkan keadaan kedua sisi dengan harapan entri (`path` = path skenario sebelum render, untuk laporan).
-/// Tanpa `sha256`/`absent`, berkas wajib ada di kedua sisi dengan isi sama.
+/// Compare the state of both sides with the expectation of the entry (`path` = the scenario path before render, for
+/// the report). Without `sha256`/`absent`, the file must exist on both sides with the same content.
 pub fn compare(
     path: &str,
     want_sha: Option<&str>,
@@ -189,14 +193,14 @@ pub fn compare(
         };
         if !ok {
             let want = if absent {
-                "tidak ada".to_owned()
+                "absent".to_owned()
             } else if let Some(w) = want_sha {
                 format!("sha256 {w}")
             } else {
-                "ada".to_owned()
+                "present".to_owned()
             };
             lines.push(format!(
-                "fs[{path}] di {label}: diharapkan {want}, didapat {}",
+                "fs[{path}] in {label}: expected {want}, got {}",
                 describe(st)
             ));
         }
@@ -213,7 +217,7 @@ mod tests {
     const H2: &str = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
 
     #[test]
-    fn path_sah_dan_ditolak() {
+    fn valid_and_rejected_paths() {
         assert!(check_rel_path("private/files/e2e-1-a.txt").is_ok());
         assert!(check_rel_path("public/files/kt4-folder/ü ñ.png").is_ok());
         for bad in [
@@ -233,8 +237,8 @@ mod tests {
     }
 
     #[test]
-    fn keluaran_skrip() {
-        assert_eq!(parse_state("TIDAK-ADA\n").unwrap(), None);
+    fn script_output() {
+        assert_eq!(parse_state("ABSENT\n").unwrap(), None);
         assert_eq!(
             parse_state(&format!("{H1}  private/files/a.txt\n")).unwrap(),
             Some(H1.to_owned())
@@ -243,7 +247,7 @@ mod tests {
     }
 
     #[test]
-    fn perbandingan_kedua_sisi() {
+    fn comparison_of_both_sides() {
         let (a, b) = (Some(H1.to_owned()), Some(H2.to_owned()));
         let labels = ["oracle", "karat"];
         assert!(compare("p", None, false, [&a, &a], labels).is_empty());
@@ -252,16 +256,13 @@ mod tests {
         assert!(compare("p", None, true, [&None, &None], labels).is_empty());
         let l = compare("p", None, true, [&a, &None], labels);
         assert_eq!(l.len(), 2, "{l:?}");
-        assert!(
-            l[1].contains("diharapkan tidak ada, didapat sha256"),
-            "{l:?}"
-        );
+        assert!(l[1].contains("expected absent, got sha256"), "{l:?}");
         let l = compare("p", None, false, [&None, &None], labels);
         assert_eq!(
             l,
             [
-                "fs[p] di oracle: diharapkan ada, didapat tidak ada",
-                "fs[p] di karat: diharapkan ada, didapat tidak ada"
+                "fs[p] in oracle: expected present, got absent",
+                "fs[p] in karat: expected present, got absent"
             ]
         );
         let l = compare("p", Some(H2), false, [&a, &a], labels);
@@ -270,7 +271,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn sumber_lokal_membaca_berkas() {
+    async fn local_source_reads_files() {
         let dir = std::env::temp_dir().join(format!("karat-fsdiff-{}", std::process::id()));
         std::fs::create_dir_all(dir.join("private/files")).unwrap();
         std::fs::write(dir.join("site_config.json"), "{}").unwrap();
@@ -293,7 +294,7 @@ mod tests {
             read_state(&src, 1, "private/files/sub")
                 .await
                 .unwrap_err()
-                .contains("bukan berkas biasa")
+                .contains("not a regular file")
         );
         let not_site = FsSource::Local {
             site_dir: dir.join("private"),
@@ -302,7 +303,7 @@ mod tests {
             read_state(&not_site, 1, "private/files/abc.txt")
                 .await
                 .unwrap_err()
-                .contains("bukan direktori site")
+                .contains("not a site directory")
         );
         assert!(read_state(&src, 1, "../x").await.is_err());
         std::fs::remove_dir_all(&dir).unwrap();

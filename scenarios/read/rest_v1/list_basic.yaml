@@ -1,6 +1,6 @@
 # GET|QUERY|HEAD /api/resource/<doctype> (api/v1.py:document_list -> frappe.client.get_list): fields/filters/order_by
-# lewat query string dan body (QUERY JSON, QUERY form), as_dict lewat sbool (0/false/1/teks lain), HEAD tanpa body,
-# prefix /api/v1 sama dengan /api.
+# through the query string and the body (QUERY JSON, QUERY form), as_dict through sbool (0/false/1/other text), HEAD
+# without a body, the prefix /api/v1 is the same as /api.
 name: read/rest_v1/list_basic
 as: Administrator
 milestone: M2
@@ -28,7 +28,7 @@ steps:
         order_by: name desc
     expect_same: [status, raw]
 
-  - name: as_dict=0 daftar list
+  - name: as_dict=0 list of lists
     request:
       method: GET
       path: /api/resource/KT%20Simple
@@ -39,7 +39,7 @@ steps:
         as_dict: "0"
     expect_same: [status, raw]
 
-  - name: as_dict=false dan True
+  - name: as_dict=false and True
     request:
       method: GET
       path: /api/resource/KT%20Simple
@@ -50,14 +50,14 @@ steps:
         as_dict: "False"
     expect_same: [status, raw]
 
-  - name: as_dict teks lain ditolak pydantic
+  - name: as_dict other text rejected by pydantic
     request:
       method: GET
       path: /api/resource/KT%20Simple
       query: { as_dict: abc, limit: "1" }
     expect_same: [status, body, raw]
 
-  - name: QUERY dengan body JSON
+  - name: QUERY with a JSON body
     request:
       method: QUERY
       path: /api/resource/KT%20Simple
@@ -68,7 +68,7 @@ steps:
         limit_page_length: 4
     expect_same: [status, raw]
 
-  - name: QUERY dengan body form
+  - name: QUERY with a form body
     request:
       method: QUERY
       path: /api/resource/KT%20Simple
@@ -79,7 +79,7 @@ steps:
         limit_page_length: "3"
     expect_same: [status, raw]
 
-  - name: HEAD tanpa body
+  - name: HEAD without a body
     request:
       method: HEAD
       path: /api/resource/KT%20Simple

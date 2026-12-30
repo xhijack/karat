@@ -1,13 +1,13 @@
-//! Controller Custom DocPerm `Ported` (M5 S15, FR-DESK-9, M5-D12; ADR 0004 varian D+):
+//! Custom DocPerm controller `Ported` (M5 S15, FR-DESK-9, M5-D12; ADR 0004 variant D+):
 //! `frappe/core/doctype/custom_docperm/custom_docperm.py`.
 //!
 //! - `on_update` (37-38): `frappe.clear_cache(doctype=self.parent)` = [`karat_meta::cache::clear_doctype_cache`]
-//!   (meta Redis, L1 semua proses lewat pesan invalidasi, `reset_metadata_version`; pengulangan sesudah commit dan
-//!   rollback sudah diantre fungsi itu, M5-D11 a). `Meta.set_custom_permissions` membuat Custom DocPerm menggantikan
-//!   DocPerm, jadi proses lain memakai aturan baru begitu meta-nya dibuang. `parent` kosong: `frappe.clear_cache()`
-//!   penuh = [`karat_meta::cache::clear_site_cache`].
+//!   (Redis meta, L1 of all processes through the invalidation message, `reset_metadata_version`; that function
+//!   already queues the repeat after commit and rollback, M5-D11 a). `Meta.set_custom_permissions` makes Custom
+//!   DocPerm replace DocPerm, so other processes use the new rules as soon as the meta is dropped. Empty `parent`:
+//!   the full `frappe.clear_cache()` = [`crate::custom::clear_cache_for`].
 //! - `get_permission_log_options` (40-41): `{"for_doctype": "DocType", "for_document": self.parent}` (Permission
-//!   Log semua field, `reference_type` Custom DocPerm, `reference` nama aturan; [`crate::perm_log`]).
+//!   Log of all fields, `reference_type` Custom DocPerm, `reference` the rule name; [`crate::perm_log`]).
 //! - `update_custom_docperm(docperm, values)` (44-47): [`update_custom_docperm`].
 
 use crate::DocState;
@@ -19,18 +19,18 @@ use std::sync::Arc;
 
 pub const DOCTYPE: &str = "Custom DocPerm";
 
-/// Event yang diklaim (manifest Custom DocPerm: `on_update`).
+/// Claimed events (Custom DocPerm manifest: `on_update`).
 pub const EVENTS: &[Event] = &[Event::OnUpdate];
 
 /// Controller Custom DocPerm.
 pub struct CustomDocPermController;
 
-/// Daftarkan Custom DocPerm `Ported` di registri bawaan.
+/// Register Custom DocPerm as `Ported` in the built-in registry.
 pub fn register(reg: &mut ControllerRegistry) {
     reg.port(DOCTYPE, Arc::new(CustomDocPermController));
 }
 
-/// `self.parent` sebagai teks (`None` bila None atau bukan str; "" tetap `Some("")`, yang dibedakan pemakainya).
+/// `self.parent` as text (`None` when None or not a str; "" stays `Some("")`, which its users tell apart).
 fn parent_of(st: &DocState) -> Option<String> {
     match st.doc.get("parent") {
         Some(Value::Str(s)) => Some(s.clone()),
@@ -63,7 +63,7 @@ impl DocController for CustomDocPermController {
                 Event::OnUpdate => on_update(ctx, st).await?,
                 other => {
                     return Err(FrappeError::internal(format!(
-                        "CustomDocPermController tidak mengklaim {}",
+                        "CustomDocPermController does not claim {}",
                         other.as_str()
                     )));
                 }
@@ -73,8 +73,8 @@ impl DocController for CustomDocPermController {
     }
 }
 
-/// Argumen `doctype` `frappe.clear_cache(doctype=self.parent)` yang lolos `if doctype:`: str tidak kosong; None, ""
-/// (dan nilai bukan str, yang tidak tersimpan di field Data) berarti cache situs penuh.
+/// The `doctype` argument of `frappe.clear_cache(doctype=self.parent)` that passes `if doctype:`: a non-empty str;
+/// None, "" (and a value that is not a str, which is not stored in a Data field) mean the full site cache.
 fn clear_cache_doctype(parent: Option<&Value>) -> Option<&str> {
     match parent {
         Some(Value::Str(s)) if !s.is_empty() => Some(s.as_str()),
@@ -83,16 +83,17 @@ fn clear_cache_doctype(parent: Option<&Value>) -> Option<&str> {
 }
 
 /// `on_update`: `frappe.clear_cache(doctype=self.parent)` (`frappe/cache_manager.py:clear_cache` 297: `if doctype:`
-/// cache DocType itu, selain itu dengan `user=None` semua cache situs).
+/// the cache of that DocType, otherwise with `user=None` all site caches).
 async fn on_update(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
     match clear_cache_doctype(st.doc.get("parent")) {
         Some(parent) => {
             karat_meta::cache::clear_doctype_cache(ctx, parent).await?;
         }
-        // `parent` None atau "" (Custom DocPerm lewat REST/`frappe.client.insert` tanpa `parent`; oracle menerimanya,
-        // diperiksa di OE 15 Des 2026): `frappe.clear_cache()` penuh = `cache_manager.py:clear_cache` 311-329.
+        // `parent` None or "" (a Custom DocPerm through REST/`frappe.client.insert` without `parent`; the oracle
+        // accepts it, checked on OE 15 Dec 2026): the full `frappe.clear_cache()` = `cache_manager.py:clear_cache`
+        // 311-329.
         None => {
-            karat_meta::cache::clear_site_cache(ctx).await?;
+            crate::custom::clear_cache_for(ctx, None).await?;
         }
     }
     Ok(())
@@ -119,7 +120,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn clear_cache_parent_kosong_berarti_penuh() {
+    fn clear_cache_empty_parent_means_full() {
         assert_eq!(
             clear_cache_doctype(Some(&Value::from("KT Simple"))),
             Some("KT Simple")
@@ -130,18 +131,18 @@ mod tests {
     }
 
     #[test]
-    fn terdaftar_sebagai_ported_on_update() {
+    fn registered_as_ported_on_update() {
         let mut reg = ControllerRegistry::default();
         register(&mut reg);
         assert_eq!(reg.ported_events(), vec![(DOCTYPE, EVENTS)]);
     }
 
-    /// Pin sidik jari logika yang di-port (ADR 0004 varian D+ butir 2): badan upstream berubah saat naik tag ->
-    /// uji gagal, periksa ulang modul ini.
+    /// Fingerprint pin of the ported logic (ADR 0004 variant D+ item 2): the upstream body changes when the tag goes up
+    /// -> the test fails, review this module again.
     #[test]
-    fn sidik_jari_upstream_dipin() {
+    fn upstream_fingerprint_is_pinned() {
         let m = crate::controller::core_manifest().expect("manifest");
-        let c = m.get(DOCTYPE).expect("Custom DocPerm di manifest");
+        let c = m.get(DOCTYPE).expect("Custom DocPerm in the manifest");
         assert_eq!(c.hooks, vec!["on_update".to_owned()]);
         assert!(c.perm_log);
         for (key, want) in [

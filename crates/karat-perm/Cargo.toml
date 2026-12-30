@@ -1,6 +1,6 @@
 [package]
 name = "karat-perm"
-description = "Evaluasi permission dan kondisi query"
+description = "Permission evaluation and query conditions"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

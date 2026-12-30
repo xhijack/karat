@@ -1,0 +1,148 @@
+# Delete a custom DocType that holds data (doctype.md 2.8, J3): `frappe/model/delete_doc.py:delete_doc` DocType branch
+# (without `on_trash` and without a link check), a Deleted Document and a `Deleted` Comment, while `tabKT6 Hapus`, the
+# Custom Field, and the Property Setter stay. A DocType with the same name that is created again uses the old table: the
+# old rows are visible and only the new columns are added.
+name: write/doctype/delete_custom
+as: Administrator
+milestone: M6
+isolation: reset
+ddl: true
+db_diff: auto
+headers:
+  Accept: "application/json"
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+  Origin: "${origin}"
+steps:
+  - name: initial DocType
+    request:
+      method: POST
+      path: "/api/resource/DocType"
+      json:
+        doctype: DocType
+        name: KT6 Hapus
+        module: Karat Fixtures V4
+        custom: 1
+        naming_rule: Random
+        autoname: hash
+        track_changes: 1
+        fields:
+          - { fieldname: title, label: Title, fieldtype: Data }
+          - { fieldname: qty, label: Qty, fieldtype: Int }
+    expect_same: [status, body]
+
+  - name: document
+    request: { method: POST, path: "/api/resource/KT6 Hapus", json: { title: a, qty: 3 } }
+    expect_same: [status, body]
+
+  - name: Custom Field
+    request:
+      method: POST
+      path: "/api/resource/Custom Field"
+      json: { dt: KT6 Hapus, fieldname: kt6_tambahan, label: Tambahan, fieldtype: Data, insert_after: title }
+    expect_same: [status, body]
+
+  - name: Property Setter
+    request:
+      method: POST
+      path: "/api/resource/Property Setter"
+      json:
+        doctype_or_field: DocField
+        doc_type: KT6 Hapus
+        field_name: title
+        property: bold
+        value: "1"
+        property_type: Check
+    expect_same: [status, body]
+
+  - name: linking DocType
+    request:
+      method: POST
+      path: "/api/resource/DocType"
+      json:
+        doctype: DocType
+        name: KT6 Penaut
+        module: Karat Fixtures V4
+        custom: 1
+        naming_rule: Random
+        autoname: hash
+        fields: [{ fieldname: h, label: H, fieldtype: Link, options: KT6 Hapus }]
+    expect_same: [status, body]
+
+  - name: delete from Desk
+    request:
+      method: POST
+      path: "/api/method/frappe.client.delete"
+      json: { doctype: DocType, name: KT6 Hapus }
+    expect_same: [status, headers.content-type, body]
+    db_check:
+      - { table: tabDocType, where: "name = 'KT6 Hapus'" }
+      - { table: tabDocField, where: "parent = 'KT6 Hapus'" }
+      - { table: tabDocPerm, where: "parent = 'KT6 Hapus'" }
+      - { table: tabDeleted Document, where: "deleted_name = 'KT6 Hapus'" }
+      - { table: tabComment, where: "subject = 'DocType KT6 Hapus'" }
+      - { table: tabCustom Field, where: "dt = 'KT6 Hapus'" }
+      - { table: tabProperty Setter, where: "doc_type = 'KT6 Hapus'" }
+      - { table: tabKT6 Hapus, where: "1 = 1" }
+
+  - name: list after the delete
+    request: { method: GET, path: "/api/resource/KT6 Hapus" }
+    expect_same: [status, body]
+
+  - name: meta after the delete
+    request:
+      method: GET
+      path: "/api/method/frappe.desk.form.load.getdoctype"
+      query: { doctype: KT6 Hapus, with_parent: "1" }
+    expect_same: [status, body]
+
+  - name: delete again
+    request:
+      method: POST
+      path: "/api/method/frappe.client.delete"
+      json: { doctype: DocType, name: KT6 Hapus }
+    expect_same: [status, headers.content-type, body]
+
+  - name: the linking document can still be saved
+    request: { method: PUT, path: "/api/resource/DocType/KT6 Penaut", json: { description: x } }
+    expect_same: [status, body]
+
+  - name: created again
+    request:
+      method: POST
+      path: "/api/resource/DocType"
+      json:
+        doctype: DocType
+        name: KT6 Hapus
+        module: Karat Fixtures V4
+        custom: 1
+        naming_rule: Random
+        autoname: hash
+        fields:
+          - { fieldname: title, label: Title, fieldtype: Data }
+          - { fieldname: baru, label: Baru, fieldtype: Small Text }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabDocType, where: "name = 'KT6 Hapus'" }
+      - { table: tabDocField, where: "parent = 'KT6 Hapus'" }
+      - { table: tabDocPerm, where: "parent = 'KT6 Hapus'" }
+      - { table: tabKT6 Hapus, where: "1 = 1" }
+
+  - name: old rows are visible
+    request: { method: GET, path: "/api/resource/KT6 Hapus", query: { fields: "[\"*\"]" } }
+    expect_same: [status, body]
+
+  - name: meta holds the old Custom Field and Property Setter
+    request:
+      method: GET
+      path: "/api/method/frappe.desk.form.load.getdoctype"
+      query: { doctype: KT6 Hapus, with_parent: "1" }
+    expect_same: [status, body]
+
+  - name: delete via REST
+    request: { method: DELETE, path: "/api/resource/DocType/KT6 Hapus" }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabDocType, where: "name = 'KT6 Hapus'" }
+      - { table: tabDocField, where: "parent = 'KT6 Hapus'" }
+      - { table: tabDocPerm, where: "parent = 'KT6 Hapus'" }

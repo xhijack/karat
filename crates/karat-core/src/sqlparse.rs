@@ -1,22 +1,23 @@
-//! Port subset sqlparse 0.6.0 (BSD-3-Clause, lihat `THIRD_PARTY_NOTICES.md`): `sqlparse.format(sql,
-//! strip_comments=True, keyword_case="lower")` beserta `frappe/utils/data.py:_sanitize_column` (db_type `mariadb`)
-//! yang memakainya untuk nama field kondisi Document Naming Rule (`utils/data.py:get_filter`; M5 S23, U3; menggantikan
-//! D-4 bagian `sqlparse.format` dari baris stub S-META-09 yang sudah dihapus).
+//! Port of a subset of sqlparse 0.6.0 (BSD-3-Clause, see `THIRD_PARTY_NOTICES.md`):
+//! `sqlparse.format(sql, strip_comments=True, keyword_case="lower")` together with
+//! `frappe/utils/data.py:_sanitize_column` (db_type `mariadb`), which uses it for the field names of Document Naming
+//! Rule conditions (`utils/data.py:get_filter`; M5 S23, U3; replaces the `sqlparse.format` part of D-4 from stub row
+//! S-META-09, which has been removed).
 //!
-//! Alur sama dengan `engine/filter_stack.py:FilterStack.run`: `lexer.tokenize` (tabel `keywords.SQL_REGEX`, kamus
-//! kata kunci `Lexer.default_initialization`, rentang `$tag$`/`/* */` `keywords.find_delimited_spans`) ->
-//! `filters/tokens.py:KeywordCaseFilter("lower")` -> `engine/statement_splitter.py:StatementSplitter` -> per
-//! pernyataan `engine/grouping.py:group` (seluruh langkah, termasuk batas `MAX_GROUPING_DEPTH`/`MAX_GROUPING_TOKENS`)
-//! -> `filters/others.py:StripCommentsFilter` -> `SerializerUnicode` (`utils.split_unquoted_newlines`, `rstrip` per
-//! baris). Grouping hanya memengaruhi keluaran lewat penghapusan komentar, tetapi di-port utuh supaya posisi komentar
-//! di pohon (dan spasi pengganti yang disisipkan) sama dengan upstream.
+//! The flow is the same as `engine/filter_stack.py:FilterStack.run`: `lexer.tokenize` (table `keywords.SQL_REGEX`,
+//! keyword dictionaries `Lexer.default_initialization`, `$tag$`/`/* */` spans `keywords.find_delimited_spans`) ->
+//! `filters/tokens.py:KeywordCaseFilter("lower")` -> `engine/statement_splitter.py:StatementSplitter` -> per statement
+//! `engine/grouping.py:group` (all steps, including the limits `MAX_GROUPING_DEPTH`/`MAX_GROUPING_TOKENS`) ->
+//! `filters/others.py:StripCommentsFilter` -> `SerializerUnicode` (`utils.split_unquoted_newlines`, `rstrip` per line).
+//! Grouping only affects the output through the removal of comments, but it is ported in full so that the position of
+//! comments in the tree (and the replacement spaces that are inserted) is the same as upstream.
 //!
-//! Regex Python (`re.IGNORECASE | re.UNICODE`) ditulis tangan per pola, dengan semantik `sre`: `\w` = `str.isalnum()`
-//! atau `_` ([`py_word_char`]), `\s` = `str.isspace()`, `\d` = `str.isdecimal()`, huruf ASCII tanpa peka besar-kecil
-//! termasuk `İ`/`ı` (i), `ſ` (s), dan tanda Kelvin (k), kelas `[A-ZÀ-Ü]` 114 karakter (diperiksa di image oracle).
-//! Objek token Python dimodelkan dengan arena ([`Tree`]) supaya identitas token (snapshot daftar token di `_group`,
-//! nilai grup yang di-cache saat dibuat) sama dengan upstream. Korpus emas: `tests/data/sqlparse_corpus.jsonl`
-//! (`oracle/scripts/gen_sqlparse_corpus.py`).
+//! Python regexes (`re.IGNORECASE | re.UNICODE`) are written by hand per pattern, with `sre` semantics: `\w` =
+//! `str.isalnum()` or `_` ([`py_word_char`]), `\s` = `str.isspace()`, `\d` = `str.isdecimal()`, case-insensitive ASCII
+//! letters including `İ`/`ı` (i), `ſ` (s), and the Kelvin sign (k), class `[A-ZÀ-Ü]` with 114 characters (checked in
+//! the oracle image). Python token objects are modelled with an arena ([`Tree`]) so that token identity (the snapshot
+//! of the token list in `_group`, group values cached at creation) is the same as upstream. Golden corpus:
+//! `tests/data/sqlparse_corpus.jsonl` (`oracle/scripts/gen_sqlparse_corpus.py`).
 
 use std::collections::HashMap;
 use std::sync::OnceLock;
@@ -24,8 +25,8 @@ use std::sync::OnceLock;
 use crate::error::{ExcType, FrappeError};
 use crate::pystr::{is_py_space, py_isdecimal, py_word_char};
 
-/// `sqlparse.exceptions.SQLParseError` (batas grouping). Tidak tercapai untuk field kondisi (`Select` <= 140
-/// karakter): kedalaman grup paling banyak setengah panjang teks.
+/// `sqlparse.exceptions.SQLParseError` (grouping limit). Not reachable for condition fields (`Select` <= 140
+/// characters): the group depth is at most half the text length.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SqlParseError(pub String);
 
@@ -52,10 +53,10 @@ pub fn format(sql: &str) -> Result<String, SqlParseError> {
     Ok(out)
 }
 
-/// `frappe/utils/data.py:_sanitize_column(column_name, "mariadb")`: `sqlparse.format`, buang komentar MariaDB
-/// `#...` (`MARIADB_SPECIFIC_COMMENT`), lalu `frappe.throw("Invalid field name {0}", DataError)` untuk nama yang
-/// cocok `^.*[,'();\n`].*`, kecuali nama yang memuat `ifnull` tanpa kata terlarang. `SQLParseError` (tidak
-/// tercapai untuk field kondisi) menjadi galat internal.
+/// `frappe/utils/data.py:_sanitize_column(column_name, "mariadb")`: `sqlparse.format`, drop MariaDB comments
+/// `#...` (`MARIADB_SPECIFIC_COMMENT`), then `frappe.throw("Invalid field name {0}", DataError)` for a name that
+/// matches `^.*[,'();\n`].*`, except a name that contains `ifnull` without a forbidden word. `SQLParseError` (not
+/// reachable for condition fields) becomes an internal error.
 pub fn sanitize_column(column_name: &str) -> Result<String, FrappeError> {
     let formatted =
         format(column_name).map_err(|e| FrappeError::internal(format!("SQLParseError: {e}")))?;
@@ -71,7 +72,7 @@ pub fn sanitize_column(column_name: &str) -> Result<String, FrappeError> {
     ];
     if column.contains("ifnull") {
         if matches {
-            // `f" {keyword} " in column_name.split()` tidak pernah benar (kata hasil split tanpa spasi).
+            // `f" {keyword} " in column_name.split()` is never true (words from split have no spaces).
             let words: Vec<&str> = column
                 .split(is_py_space)
                 .filter(|w| !w.is_empty())
@@ -88,7 +89,7 @@ pub fn sanitize_column(column_name: &str) -> Result<String, FrappeError> {
     Ok(column)
 }
 
-/// `MARIADB_SPECIFIC_COMMENT.sub("", s)` dengan `re.compile(r"#.*")`: dari `#` sampai sebelum `\n` berikutnya.
+/// `MARIADB_SPECIFIC_COMMENT.sub("", s)` with `re.compile(r"#.*")`: from `#` to just before the next `\n`.
 fn strip_mariadb_comment(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     let mut skipping = false;
@@ -105,14 +106,14 @@ fn strip_mariadb_comment(s: &str) -> String {
     out
 }
 
-/// `re.search(rf"\b{keyword}\b", s, re.IGNORECASE)` untuk kata ASCII huruf kecil.
+/// `re.search(rf"\b{keyword}\b", s, re.IGNORECASE)` for a lower-case ASCII word.
 fn search_word_ci(s: &str, keyword: &str) -> bool {
     let cs: Vec<char> = s.chars().collect();
     (0..cs.len())
         .any(|p| boundary(&cs, p) && lit_ci(&cs, p, keyword).is_some_and(|e| boundary(&cs, e)))
 }
 
-/// Jenis token `sqlparse.tokens` yang bisa muncul (nama `Token.<path>`).
+/// The `sqlparse.tokens` token types that can occur (name `Token.<path>`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Tt {
     Whitespace,
@@ -147,7 +148,7 @@ enum Tt {
 }
 
 impl Tt {
-    /// `str(ttype)` tanpa awalan `Token.`.
+    /// `str(ttype)` without the prefix `Token.`.
     #[cfg(test)]
     fn path(self) -> &'static str {
         match self {
@@ -191,7 +192,7 @@ impl Tt {
         )
     }
 
-    /// `ttype in T.Whitespace` (termasuk `Newline`).
+    /// `ttype in T.Whitespace` (including `Newline`).
     fn is_whitespace(self) -> bool {
         matches!(self, Tt::Whitespace | Tt::Newline)
     }
@@ -214,7 +215,7 @@ impl Tt {
         matches!(self, Tt::Hex | Tt::Float | Tt::Integer)
     }
 
-    /// `ttype in T_NUMERICAL + T_STRING + T_NAME` (tuple: kesamaan persis, `Number.Hexadecimal` tidak termasuk).
+    /// `ttype in T_NUMERICAL + T_STRING + T_NAME` (tuple: exact equality, `Number.Hexadecimal` is not included).
     fn is_num_str_name(self) -> bool {
         matches!(
             self,
@@ -223,8 +224,8 @@ impl Tt {
     }
 }
 
-/// Huruf ASCII `want` (huruf kecil) tanpa peka besar-kecil seperti `sre` (`re.IGNORECASE | re.UNICODE`): huruf
-/// kecil sederhana sama, ditambah pasangan `_ignorecase_fixes` (`i`/`ı`, `s`/`ſ`) dan `İ` -> `i`, Kelvin -> `k`.
+/// ASCII letter `want` (lower case), case-insensitive like `sre` (`re.IGNORECASE | re.UNICODE`): the same simple
+/// lower case, plus the `_ignorecase_fixes` pairs (`i`/`ı`, `s`/`ſ`) and `İ` -> `i`, Kelvin -> `k`.
 fn ci_eq(c: char, want: char) -> bool {
     if c.to_ascii_lowercase() == want {
         return true;
@@ -237,7 +238,7 @@ fn ci_eq(c: char, want: char) -> bool {
     }
 }
 
-/// Kelas `[A-ZÀ-Ü]` dengan `re.IGNORECASE` (114 karakter, dicek di image oracle).
+/// Class `[A-ZÀ-Ü]` with `re.IGNORECASE` (114 characters, checked in the oracle image).
 fn class_az(c: char) -> bool {
     c.is_ascii_alphabetic()
         || ('\u{c0}'..='\u{dc}').contains(&c)
@@ -264,12 +265,12 @@ fn is(cs: &[char], p: usize, c: char) -> bool {
     cs.get(p) == Some(&c)
 }
 
-/// `\b` di posisi `p`.
+/// `\b` at position `p`.
 fn boundary(cs: &[char], p: usize) -> bool {
     (p > 0 && word(cs, p - 1)) != word(cs, p)
 }
 
-/// Literal pola (huruf ASCII tanpa peka besar-kecil, karakter lain persis) di `p`; akhirnya.
+/// Pattern literal (ASCII letters case-insensitive, other characters exact) at `p`; its end.
 fn lit_ci(cs: &[char], p: usize, pat: &str) -> Option<usize> {
     let mut q = p;
     for w in pat.chars() {
@@ -287,7 +288,7 @@ fn lit_ci(cs: &[char], p: usize, pat: &str) -> Option<usize> {
     Some(q)
 }
 
-/// Akhir deret `pred` sejak `p` (bisa kosong).
+/// End of the run of `pred` from `p` (can be empty).
 fn run(cs: &[char], mut p: usize, pred: impl Fn(char) -> bool) -> usize {
     while cs.get(p).copied().is_some_and(&pred) {
         p += 1;
@@ -301,7 +302,7 @@ fn ws1(cs: &[char], p: usize) -> Option<usize> {
     (e > p).then_some(e)
 }
 
-/// Rangkaian kata dipisah `\s+` (mis. `GROUP\s+BY`), tanpa `\b`.
+/// A sequence of words separated by `\s+` (e.g. `GROUP\s+BY`), without `\b`.
 fn words_ci(cs: &[char], p: usize, parts: &[&str]) -> Option<usize> {
     let mut q = p;
     for (i, part) in parts.iter().enumerate() {
@@ -313,19 +314,19 @@ fn words_ci(cs: &[char], p: usize, parts: &[&str]) -> Option<usize> {
     Some(q)
 }
 
-/// Alternatif pertama yang cocok di `p` (urutan regex).
+/// The first alternative that matches at `p` (regex order).
 fn alt_ci(cs: &[char], p: usize, alts: &[&str]) -> Option<usize> {
     alts.iter().find_map(|a| lit_ci(cs, p, a))
 }
 
-/// Alternatif pertama yang cocok di `p` dan diikuti `\b`.
+/// The first alternative that matches at `p` and is followed by `\b`.
 fn alt_ci_b(cs: &[char], p: usize, alts: &[&str]) -> Option<usize> {
     alts.iter()
         .filter_map(|a| lit_ci(cs, p, a))
         .find(|&e| boundary(cs, e))
 }
 
-/// `(--|# )(\+)?.*?(\r\n|\r|\n|$)`: komentar satu baris (dengan `+` = hint).
+/// `(--|# )(\+)?.*?(\r\n|\r|\n|$)`: single-line comment (with `+` = hint).
 fn comment_single(cs: &[char], p: usize, hint: bool) -> Option<usize> {
     let mut q = lit_ci(cs, p, "--").or_else(|| lit_ci(cs, p, "# "))?;
     if hint {
@@ -339,9 +340,9 @@ fn comment_single(cs: &[char], p: usize, hint: bool) -> Option<usize> {
     })
 }
 
-/// `<q>(<q><q>|\\<q>|[^<q>])*<q>` dengan backtracking `sre` (urutan alternatif; `\\<q>` hanya untuk string, tidak
-/// untuk backtick): bintang serakah mencoba iterasi berikutnya dulu, baru berhenti dan mencari `<q>` penutup. Hasil
-/// dari satu batas tidak bergantung jalur (bintang tanpa pencacah), jadi DFS iteratif dimemo.
+/// `<q>(<q><q>|\\<q>|[^<q>])*<q>` with `sre` backtracking (order of alternatives; `\\<q>` only for strings, not for
+/// backticks): the greedy star tries the next iteration first, and only then stops and looks for the closing `<q>`. The
+/// result from one boundary does not depend on the path (a star without a counter), so the iterative DFS is memoised.
 fn quoted(cs: &[char], p: usize, q: char, escape: bool) -> Option<usize> {
     if !is(cs, p, q) {
         return None;
@@ -380,13 +381,13 @@ fn quoted(cs: &[char], p: usize, q: char, escape: bool) -> Option<usize> {
     None
 }
 
-/// `(?![_A-ZÀ-Ü])` di `p`.
+/// `(?![_A-ZÀ-Ü])` at `p`.
 fn not_letter(cs: &[char], p: usize) -> bool {
     !cs.get(p).is_some_and(|&c| c == '_' || class_az(c))
 }
 
-/// `(?![_A-ZÀ-Ü])-?(\d+(\.\d*)|\.\d+)(?![_A-ZÀ-Ü])` (Float) atau `(?![_A-ZÀ-Ü])-?\d+(?![_A-ZÀ-Ü])` (Integer):
-/// kuantor digit terakhir mundur sampai lookahead negatif lolos.
+/// `(?![_A-ZÀ-Ü])-?(\d+(\.\d*)|\.\d+)(?![_A-ZÀ-Ü])` (Float) or `(?![_A-ZÀ-Ü])-?\d+(?![_A-ZÀ-Ü])` (Integer):
+/// the last digit quantifier backtracks until the negative lookahead passes.
 fn number(cs: &[char], p: usize, float: bool) -> Option<usize> {
     if !not_letter(cs, p) {
         return None;
@@ -413,7 +414,7 @@ fn number(cs: &[char], p: usize, float: bool) -> Option<usize> {
     None
 }
 
-/// Satu langkah `Lexer.get_tokens` lewat `SQL_REGEX` di `p` (rentang `$tag$`/`/* */` sudah dicek pemanggil).
+/// One step of `Lexer.get_tokens` through `SQL_REGEX` at `p` (the caller has already checked `$tag$`/`/* */` spans).
 fn lex_rule(cs: &[char], p: usize) -> Option<(usize, Tt)> {
     let c = cs[p];
     if let Some(e) = comment_single(cs, p, true) {
@@ -535,8 +536,8 @@ fn lex_rule(cs: &[char], p: usize) -> Option<(usize, Tt)> {
     if let Some(e) = quoted(cs, p, '\'', true) {
         return Some((e, Tt::StrSingle));
     }
-    // `"(""|\\"|[^"])*"`; alternatif berikutnya `(""|".*?[^\\]")` tidak pernah tercapai (keduanya butuh `"`
-    // penutup, yang selalu ditemukan pola pertama).
+    // `"(""|\\"|[^"])*"`; the next alternative `(""|".*?[^\\]")` is never reached (both need a closing `"`,
+    // which the first pattern always finds).
     if let Some(e) = quoted(cs, p, '"', true) {
         return Some((e, Tt::StrSymbol));
     }
@@ -659,7 +660,7 @@ fn lex_rule(cs: &[char], p: usize) -> Option<(usize, Tt)> {
     if matches!(c, ';' | ':' | '(' | ')' | '[' | ']' | ',' | '.') {
         return Some((p + 1, Tt::Punct));
     }
-    // `(\->>?|#>>?|@>|<@|\?\|?|\?&|\-|#\-)`; cabang `?` sudah ditangkap `\?` di atas.
+    // `(\->>?|#>>?|@>|<@|\?\|?|\?&|\-|#\-)`; the `?` branch is already caught by `\?` above.
     let json_op = if matches!(c, '-' | '#') && is(cs, p + 1, '>') {
         Some(if is(cs, p + 2, '>') { p + 3 } else { p + 2 })
     } else if (c == '@' && is(cs, p + 1, '>')) || (c == '<' && is(cs, p + 1, '@')) {
@@ -687,8 +688,8 @@ fn lex_rule(cs: &[char], p: usize) -> Option<(usize, Tt)> {
     None
 }
 
-/// `((LEFT\s+|RIGHT\s+|FULL\s+)?(INNER\s+|OUTER\s+|STRAIGHT\s+)?|(CROSS\s+|NATURAL\s+)?)?JOIN\b` (awal setiap
-/// kata berbeda, jadi paling banyak satu jalur yang cocok).
+/// `((LEFT\s+|RIGHT\s+|FULL\s+)?(INNER\s+|OUTER\s+|STRAIGHT\s+)?|(CROSS\s+|NATURAL\s+)?)?JOIN\b` (every word
+/// starts differently, so at most one path matches).
 fn join(cs: &[char], p: usize) -> Option<usize> {
     let word_ws = |q: usize, alts: &[&str]| alt_ci(cs, q, alts).and_then(|e| ws1(cs, e));
     let fin = |q: usize| lit_ci(cs, q, "JOIN").filter(|&e| boundary(cs, e));
@@ -710,7 +711,7 @@ fn join(cs: &[char], p: usize) -> Option<usize> {
     fin(p)
 }
 
-/// `keywords.find_delimited_spans`: pembuka `$tag$`, `/*`, `/*+` -> (akhir pembuka, tag, jenis); penutup per tag.
+/// `keywords.find_delimited_spans`: opener `$tag$`, `/*`, `/*+` -> (end of the opener, tag, type); closers per tag.
 struct Spans {
     openers: HashMap<usize, (usize, String, Tt)>,
     closers: HashMap<String, Vec<(usize, usize)>>,
@@ -779,7 +780,7 @@ impl Spans {
         Spans { openers, closers }
     }
 
-    /// `DelimitedSpans.resolve(pos)`: penutup pertama yang mulai di atau sesudah akhir pembuka.
+    /// `DelimitedSpans.resolve(pos)`: the first closer that starts at or after the end of the opener.
     fn resolve(&self, pos: usize) -> Option<(usize, Tt)> {
         let (opener_end, tag, tt) = self.openers.get(&pos)?;
         let list = self.closers.get(tag)?;
@@ -805,7 +806,7 @@ fn tokenize(sql: &str) -> Vec<(Tt, String)> {
     out
 }
 
-/// `Lexer.is_keyword(value)`: `value.upper()` di kamus kata kunci, selain itu `Name`.
+/// `Lexer.is_keyword(value)`: `value.upper()` in the keyword dictionaries, otherwise `Name`.
 fn keyword_type(value: &str) -> Tt {
     static TABLE: OnceLock<HashMap<&'static str, Tt>> = OnceLock::new();
     let table = TABLE.get_or_init(|| {
@@ -832,7 +833,7 @@ fn keyword_type(value: &str) -> Tt {
         .unwrap_or(Tt::Name)
 }
 
-/// `KeywordCaseFilter("lower")`: nilai token `T.Keyword` (dan turunannya) di-`str.lower()`.
+/// `KeywordCaseFilter("lower")`: the value of a `T.Keyword` token (and its descendants) goes through `str.lower()`.
 fn lower_keywords(tokens: Vec<(Tt, String)>) -> Vec<(Tt, String)> {
     tokens
         .into_iter()
@@ -846,9 +847,9 @@ fn lower_keywords(tokens: Vec<(Tt, String)>) -> Vec<(Tt, String)> {
         .collect()
 }
 
-/// Kamus kata kunci `Lexer.default_initialization` (KEYWORDS_COMMON, _ORACLE, _MYSQL, _PLPGSQL, _HQL, _MSACCESS,
-/// _SNOWFLAKE, _BIGQUERY, KEYWORDS; kamus pertama menang), dibangkitkan `gen_sqlparse_corpus.py keywords`. Kata
-/// bersepasi/bertanda hubung (`BIT VARYING`, `END-EXEC`, ...) tidak dimuat: regex kata tidak pernah menghasilkannya.
+/// Keyword dictionaries of `Lexer.default_initialization` (KEYWORDS_COMMON, _ORACLE, _MYSQL, _PLPGSQL, _HQL, _MSACCESS,
+/// _SNOWFLAKE, _BIGQUERY, KEYWORDS; the first dictionary wins), generated by `gen_sqlparse_corpus.py keywords`. Words
+/// with a space/hyphen (`BIT VARYING`, `END-EXEC`, ...) are not included: the word regex never produces them.
 const KW_KEYWORD: &str = "ABORT ABS ABSOLUTE ACCESS ACCOUNT ADA ADD ADMIN AFTER AGGREGATE ALIAS \
     ALL ALLOCATE ANALYSE ANALYZE AND ANY ARCHIVE ARCHIVELOG ARE ARRAYLEN \
     ARRAY_CONTAINS AS ASENSITIVE ASSERTION ASSERT_ROWS_MODIFIED ASSIGNMENT \
@@ -956,12 +957,12 @@ const KW_CTE: &str = "WITH";
 const KW_OPERATOR: &str = "DIV";
 const KW_NAME: &str = "SYSDATE";
 
-/// `engine/statement_splitter.py:StatementSplitter.process`: aliran token -> pernyataan.
+/// `engine/statement_splitter.py:StatementSplitter.process`: token stream -> statements.
 fn split_statements(tokens: Vec<(Tt, String)>) -> Vec<Vec<(Tt, String)>> {
     let mut out = Vec::new();
     let mut sp = Splitter::default();
     for (tt, value) in tokens {
-        // `ttype not in (T.Whitespace, T.Comment.Single)`: tuple, kesamaan persis (Newline bukan EOS).
+        // `ttype not in (T.Whitespace, T.Comment.Single)`: tuple, exact equality (Newline is not EOS).
         if sp.consume_ws && !matches!(tt, Tt::Whitespace | Tt::CommentSingle) {
             out.push(std::mem::take(&mut sp.tokens));
             sp = Splitter::default();
@@ -993,7 +994,7 @@ fn split_statements(tokens: Vec<(Tt, String)>) -> Vec<Vec<(Tt, String)>> {
     out
 }
 
-/// Keadaan `StatementSplitter` (`_reset`).
+/// State of `StatementSplitter` (`_reset`).
 #[derive(Default)]
 struct Splitter {
     block_stack: Vec<&'static str>,
@@ -1114,7 +1115,7 @@ impl Splitter {
             self.block_stack.push("BEGIN");
             return 1;
         }
-        // `ttype is T.Name` tidak tercapai di sini (sudah keluar di `not in T.Keyword`).
+        // `ttype is T.Name` is not reachable here (already left at `not in T.Keyword`).
         if self.seen_begin
             && tt == Tt::Keyword
             && matches!(
@@ -1144,7 +1145,7 @@ impl Splitter {
     }
 }
 
-/// Kelas grup `sqlparse.sql`.
+/// Group classes of `sqlparse.sql`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Cls {
     Statement,
@@ -1170,11 +1171,11 @@ enum Cls {
 
 type Id = usize;
 
-/// Indeks pernyataan di arena.
+/// Index of the statement in the arena.
 const ROOT: Id = 0;
 
-/// Satu objek `sql.Token`/`sql.TokenList`. `value` grup di-cache saat dibuat (dan ditambah saat `extend`),
-/// `normalized` tidak pernah diperbarui, seperti atribut Python-nya.
+/// One `sql.Token`/`sql.TokenList` object. The `value` of a group is cached at creation (and extended on `extend`),
+/// `normalized` is never updated, like its Python attributes.
 struct Node {
     tt: Option<Tt>,
     value: String,
@@ -1183,12 +1184,12 @@ struct Node {
     kids: Vec<Id>,
 }
 
-/// Arena objek token satu pernyataan.
+/// Arena of the token objects of one statement.
 struct Tree {
     n: Vec<Node>,
 }
 
-/// `(M_OPEN, M_CLOSE)` kelas `_group_matching`: (jenis, nilai) yang dibandingkan lewat `Token.match`.
+/// `(M_OPEN, M_CLOSE)` of a `_group_matching` class: the (type, value) compared through `Token.match`.
 type Marks = (&'static [&'static str], &'static [&'static str], Tt, Tt);
 
 impl Tree {
@@ -1250,7 +1251,7 @@ impl Tree {
         self.tt(id).is_some_and(Tt::is_keyword)
     }
 
-    /// `isinstance(token, cls)` (`TokenList` = grup apa pun).
+    /// `isinstance(token, cls)` (`TokenList` = any group).
     fn isa(&self, id: Id, cls: Cls) -> bool {
         match self.cls(id) {
             Some(c) => cls == Cls::TokenList || c == cls,
@@ -1262,7 +1263,7 @@ impl Tree {
         classes.iter().any(|&c| self.isa(id, c))
     }
 
-    /// `Token.match(ttype, values)`: jenis persis, nilai kata kunci tanpa peka besar-kecil (`normalized`).
+    /// `Token.match(ttype, values)`: exact type, keyword values case-insensitive (`normalized`).
     fn matches(&self, id: Id, tt: Tt, values: &[&str]) -> bool {
         if self.tt(id) != Some(tt) {
             return false;
@@ -1282,7 +1283,7 @@ impl Tree {
         &self.n[tl].kids
     }
 
-    /// `TokenList._token_matching(funcs, start)` maju.
+    /// `TokenList._token_matching(funcs, start)` forwards.
     fn find_from(
         &self,
         tl: Id,
@@ -1295,7 +1296,7 @@ impl Tree {
             .find(|&(_, id)| pred(self, id))
     }
 
-    /// `token_next_by(..., idx)`: cari mulai `idx + 1` (`idx = -1` -> dari awal).
+    /// `token_next_by(..., idx)`: search from `idx + 1` (`idx = -1` -> from the start).
     fn next_by(
         &self,
         tl: Id,
@@ -1350,7 +1351,7 @@ impl Tree {
         grp
     }
 
-    /// `str(token)`: nilai token daun lewat `flatten()`.
+    /// `str(token)`: the values of the leaf tokens through `flatten()`.
     fn text(&self, id: Id) -> String {
         let mut out = String::new();
         self.flatten_into(id, &mut out);
@@ -1375,7 +1376,7 @@ impl Tree {
             .collect()
     }
 
-    /// Dekorator `utils.recurse(*skip)`: sublist dulu (kecuali kelas `skip`), lalu `tl`.
+    /// Decorator `utils.recurse(*skip)`: sublists first (except classes in `skip`), then `tl`.
     fn recurse(&mut self, tl: Id, skip: Option<Cls>, f: fn(&mut Tree, Id)) {
         for s in self.sublists(tl) {
             if !skip.is_some_and(|c| self.isa(s, c)) {
@@ -1399,7 +1400,7 @@ impl Tree {
         Ok(())
     }
 
-    /// `_group_matching(tlist, cls)`: pasangan pembuka/penutup.
+    /// `_group_matching(tlist, cls)`: opener/closer pairs.
     fn group_matching(
         &mut self,
         tl: Id,
@@ -1459,7 +1460,7 @@ impl Tree {
                 {
                     let (from, to) = (g.post)(self, tl, pidx, tidx, next.map(|n| n.0));
                     let (Some(from), Some(to)) = (from, to) else {
-                        return Err(SqlParseError("indeks grup tidak ada".into()));
+                        return Err(SqlParseError("the group index does not exist".into()));
                     };
                     let grp = self.group_tokens(tl, g.cls, from, to, g.extend);
                     offset += to as isize - from as isize;
@@ -1479,7 +1480,7 @@ impl Tree {
 type PostFn =
     fn(&mut Tree, Id, Option<usize>, usize, Option<usize>) -> (Option<usize>, Option<usize>);
 
-/// Argumen `_group`.
+/// Arguments of `_group`.
 struct Grouper {
     cls: Cls,
     matcher: fn(&Tree, Id) -> bool,
@@ -1824,7 +1825,7 @@ impl Tree {
             let Some((eidx, _)) = end else {
                 break;
             };
-            // `token_prev(eidx, skip_ws=False)` = `eidx - 1` (paling tidak `tidx`).
+            // `token_prev(eidx, skip_ws=False)` = `eidx - 1` (at least `tidx`).
             self.group_tokens(tl, Cls::Comment, tidx, eidx - 1, false);
             cur = self.next_by(tl, Some(tidx), is_comment);
         }
@@ -1891,7 +1892,7 @@ impl Tree {
         while let Some((tidx, _)) = cur {
             let eidx = match self.next_by(tl, Some(tidx), close) {
                 Some((e, _)) => e - 1,
-                // `tlist._groupable_tokens[-1]`: tanpa kurung pembuka/penutup untuk Parenthesis/SquareBrackets.
+                // `tlist._groupable_tokens[-1]`: without the opening/closing bracket for Parenthesis/SquareBrackets.
                 None => {
                     let len = self.kids(tl).len();
                     if self.isa_any(tl, &[Cls::Parenthesis, Cls::SquareBrackets]) {
@@ -1906,7 +1907,7 @@ impl Tree {
         }
     }
 
-    /// `group_identifier` (`@recurse(sql.Identifier)`): `String.Symbol`/`Name` persis.
+    /// `group_identifier` (`@recurse(sql.Identifier)`): exactly `String.Symbol`/`Name`.
     fn group_identifier(&mut self, tl: Id) {
         let ident = |t: &Tree, id: Id| matches!(t.tt(id), Some(Tt::StrSymbol | Tt::Name));
         let mut cur = self.next_by(tl, None, ident);
@@ -1957,8 +1958,8 @@ impl Tree {
         }
     }
 
-    /// `align_comments` (`@recurse()`): komentar ditempel ke grup sebelumnya (`group_tokens(sql.TokenList, ...,
-    /// extend=True)` memperluas grup apa pun).
+    /// `align_comments` (`@recurse()`): comments are attached to the previous group (`group_tokens(sql.TokenList, ...,
+    /// extend=True)` extends any group).
     fn align_comments(&mut self, tl: Id) {
         let comment = |t: &Tree, id: Id| t.isa(id, Cls::Comment);
         let mut cur = self.next_by(tl, None, comment);
@@ -1973,7 +1974,7 @@ impl Tree {
         }
     }
 
-    /// `group_values` (hanya tingkat pernyataan).
+    /// `group_values` (statement level only).
     fn group_values(&mut self, tl: Id) {
         let mut cur = self.next_by(tl, None, |t, id| t.matches(id, Tt::Keyword, &["VALUES"]));
         let start = cur.map(|c| c.0);
@@ -1989,7 +1990,7 @@ impl Tree {
         }
     }
 
-    /// `StripCommentsFilter.process(stmt)`: sublist dulu, lalu `_process`.
+    /// `StripCommentsFilter.process(stmt)`: sublists first, then `_process`.
     fn strip_comments(&mut self, tl: Id) {
         for s in self.sublists(tl) {
             self.strip_comments(s);
@@ -2036,8 +2037,8 @@ impl Tree {
     }
 }
 
-/// `StripCommentsFilter._get_insert_token`: `re.search(r'([\r\n]+) *$', value)` -> `Newline` berisi baris baru itu,
-/// selain itu satu spasi. `$` juga cocok sebelum `\n` terakhir.
+/// `StripCommentsFilter._get_insert_token`: `re.search(r'([\r\n]+) *$', value)` -> `Newline` with those newlines,
+/// otherwise one space. `$` also matches before the last `\n`.
 fn insert_token(value: &str) -> (Tt, String) {
     let cs: Vec<char> = value.chars().collect();
     let n = cs.len();
@@ -2054,7 +2055,7 @@ fn insert_token(value: &str) -> (Tt, String) {
     (Tt::Whitespace, " ".to_owned())
 }
 
-/// `SerializerUnicode.process`: `utils.split_unquoted_newlines` lalu `rstrip()` per baris, digabung `\n`.
+/// `SerializerUnicode.process`: `utils.split_unquoted_newlines` and then `rstrip()` per line, joined with `\n`.
 fn serialize(text: &str) -> String {
     let cs: Vec<char> = text.chars().collect();
     let mut lines: Vec<String> = vec![String::new()];
@@ -2071,7 +2072,7 @@ fn serialize(text: &str) -> String {
             continue;
         }
         let end = if c == '\'' || c == '"' {
-            // `"(?:[^"\\]|\\.)*"` / `'(?:[^'\\]|\\.)*'`; gagal -> kutip itu teks biasa (di antara kecocokan).
+            // `"(?:[^"\\]|\\.)*"` / `'(?:[^'\\]|\\.)*'`; on failure -> that quote is ordinary text (between matches).
             let mut j = i + 1;
             loop {
                 match cs.get(j) {
@@ -2131,7 +2132,7 @@ mod tests {
         }
     }
 
-    /// `dump(tok)` generator korpus.
+    /// `dump(tok)` of the corpus generator.
     fn dump(t: &Tree, id: Id) -> Json {
         let node = &t.n[id];
         match (node.cls, node.tt) {
@@ -2144,7 +2145,7 @@ mod tests {
         }
     }
 
-    /// Pohon sesudah grouping per pernyataan (null bila `SQLParseError`).
+    /// The tree after grouping, per statement (null on `SQLParseError`).
     fn trees(s: &str) -> Json {
         let mut out = Vec::new();
         for stmt in split_statements(lower_keywords(tokenize(s))) {
@@ -2177,15 +2178,15 @@ mod tests {
         }
     }
 
-    /// Korpus emas `oracle/scripts/gen_sqlparse_corpus.py` (sqlparse 0.6.0, Python 3.14): pohon grouping, keluaran
-    /// `format`, dan hasil `_sanitize_column` sama persis.
+    /// Golden corpus of `oracle/scripts/gen_sqlparse_corpus.py` (sqlparse 0.6.0, Python 3.14): grouping tree, `format`
+    /// output, and `_sanitize_column` result are exactly the same.
     #[test]
-    fn korpus_sqlparse_sama_dengan_oracle() {
+    fn sqlparse_corpus_matches_oracle() {
         let corpus = include_str!("../tests/data/sqlparse_corpus.jsonl");
         let mut rows = 0;
-        let mut beda = Vec::new();
+        let mut diff = Vec::new();
         for line in corpus.lines() {
-            let row: Json = serde_json::from_str(line).expect("baris korpus JSON");
+            let row: Json = serde_json::from_str(line).expect("JSON corpus line");
             if row["kind"] == "meta" {
                 assert_eq!(row["sqlparse"], "0.6.0");
                 continue;
@@ -2198,22 +2199,22 @@ mod tests {
                 ("san", sanitize_json(s), &row["san"]),
             ] {
                 if &got != want {
-                    beda.push(format!("{what} {s:?}\n  karat {got}\n  oracle {want}"));
+                    diff.push(format!("{what} {s:?}\n  karat {got}\n  oracle {want}"));
                 }
             }
         }
-        assert!(rows > 4000, "korpus terlalu kecil: {rows}");
+        assert!(rows > 4000, "corpus too small: {rows}");
         assert!(
-            beda.is_empty(),
-            "{} dari {rows} baris beda:\n{}",
-            beda.len(),
-            beda.iter().take(25).cloned().collect::<Vec<_>>().join("\n")
+            diff.is_empty(),
+            "{} of {rows} lines differ:\n{}",
+            diff.len(),
+            diff.iter().take(25).cloned().collect::<Vec<_>>().join("\n")
         );
     }
 
     #[test]
-    fn sanitize_column_kasus_dnr() {
-        // `Category` bukan kata kunci sqlparse (Name, tidak di-lower); `User` kata kunci (`USER`).
+    fn sanitize_column_dnr_cases() {
+        // `Category` is not a sqlparse keyword (Name, not lowered); `User` is a keyword (`USER`).
         assert_eq!(
             sanitize_column("Category").ok().as_deref(),
             Some("Category")
@@ -2239,7 +2240,7 @@ mod tests {
     }
 
     #[test]
-    fn batas_grouping() {
+    fn grouping_limit() {
         let deep = format!("{}a{}", "(".repeat(102), ")".repeat(102));
         assert_eq!(
             format(&deep),

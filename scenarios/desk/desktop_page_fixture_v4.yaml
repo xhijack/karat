@@ -1,22 +1,23 @@
-# Workspace fixture v4 (S5b N8) dan data kartu angka (S5b N7), hanya membaca sehingga aman di oracle hidup.
-# - `frappe.desk.desktop.get_desktop_page` (desk/desktop.py:get_desktop_page, Workspace.build_workspace) untuk KT
-#   Workspace (dua Number Card), KT Workspace Charts (dua Dashboard Chart), KT Role Workspace (role KT User), dan
-#   workspace pribadi `KT Private-user_limited@example.com`, sebagai Administrator, user_limited, dan user_perm (token).
-#   Chart dan kartu hanya diperiksa izinnya (`get_charts`, `get_number_cards`), datanya tidak dihitung.
-# - `getdoc` Number Card dan Dashboard Chart (status Internal(Load), M4-D18; manifest tanpa `onload`).
-# - `number_card.py:get_result` dan `get_percentage_difference` (badan fungsi, `calculate_previous_result`,
-#   `utils/data.py:add_to_date`, `flt`), termasuk koersi pydantic `to_date: str | datetime | date | None` (angka ->
-#   datetime UTC; mysqlclient menulisnya tanpa zona), validasi tipe, dan error badan fungsi yang bukan 5xx; langkah
-#   5xx tiruan oracle (`get_result` tanpa filters, function tidak dikenal, filters dict dengan `to_date`,
-#   `get_percentage_difference` result/doc teks JSON) dipindah ke `read/desk_5xx/number_card_errors` (S16 `6e6ec6a`,
-#   dihapus dari sini oleh G4; plan M4 bagian 5.1, E-18). Hitungan KT Simple
-#   dibatasi `creation < 2026-12-08` (46 baris fixture) supaya tulisan e2e agen lain tidak terhitung; Error Log
-#   (`kt4-card-errorlog`) hanya diuji jalur tolaknya karena isinya berubah oleh error 500 siapa pun.
-# Langkah token di akhir dengan `Cookie: ""`: `auth.py:validate_api_key_secret` hanya memakai user token bila sesi
-# request Guest, jadi token yang dikirim bersama cookie Administrator tetap berjalan sebagai Administrator; respons
-# token tanpa cookie mengisi jar dengan `sid=Guest`.
-# Tidak memanggil `dashboard_chart.get` maupun `create_dashboard_settings` (menulis oracle, M4-D4 b): keduanya di
-# skenario `write/desk/*` (`isolation: reset`).
+# Workspaces of fixture v4 (S5b N8) and number card data (S5b N7), read-only and therefore safe on the live oracle.
+# - `frappe.desk.desktop.get_desktop_page` (desk/desktop.py:get_desktop_page, Workspace.build_workspace) for KT
+#   Workspace (two Number Cards), KT Workspace Charts (two Dashboard Charts), KT Role Workspace (role KT User), and
+#   the private workspace `KT Private-user_limited@example.com`, as Administrator, user_limited, and user_perm (token).
+#   Charts and cards only get a permission check (`get_charts`, `get_number_cards`), their data is not computed.
+# - `getdoc` of Number Card and Dashboard Chart (status Internal(Load), M4-D18; manifest without `onload`).
+# - `number_card.py:get_result` and `get_percentage_difference` (function body, `calculate_previous_result`,
+#   `utils/data.py:add_to_date`, `flt`), including the pydantic coercion `to_date: str | datetime | date | None` (number
+#   -> UTC datetime; mysqlclient writes it without a zone), type validation, and errors of the function body other than
+#   5xx; the steps that replicate a 5xx of the oracle (`get_result` without filters, unknown function, dict filters with
+#   `to_date`, `get_percentage_difference` with result/doc as JSON text) were moved to
+#   `read/desk_5xx/number_card_errors` (S16 `6e6ec6a`, removed from here by G4; plan M4 section 5.1, E-18). KT Simple
+#   counts are limited to `creation < 2026-12-08` (46 fixture rows) so that e2e writes of other agents are not counted;
+#   for Error Log (`kt4-card-errorlog`) only the refusal path is tested, because its content changes with anybody's 500
+#   errors.
+# The token steps at the end have `Cookie: ""`: `auth.py:validate_api_key_secret` uses the token user only if the
+# request session is Guest, so a token sent together with the Administrator cookie still runs as Administrator; a token
+# response without cookies fills the jar with `sid=Guest`. Does not call `dashboard_chart.get` or
+# `create_dashboard_settings` (they write to the oracle, M4-D4 b): both are in the scenarios `write/desk/*`
+# (`isolation: reset`).
 name: desk/desktop_page_fixture_v4
 as: Administrator
 milestone: M4
@@ -65,7 +66,7 @@ steps:
       path: /api/method/frappe.desk.form.load.getdoc
       query: { doctype: Dashboard Chart, name: kt4-chart-errorlog }
     expect_same: [status, body]
-  - name: get_result seperti Desk Administrator
+  - name: get_result like Desk Administrator
     request:
       method: QUERY
       path: /api/method/frappe.desk.doctype.number_card.number_card.get_result
@@ -87,7 +88,7 @@ steps:
         doc: { function: Average, aggregate_function_based_on: qty, document_type: KT Simple }
         filters: { status: Open, creation: ["<", "2026-12-08"] }
     expect_same: [status, raw]
-  - name: get_result Maximum teks
+  - name: get_result Maximum text
     request:
       method: POST
       path: /api/method/frappe.desk.doctype.number_card.number_card.get_result
@@ -95,7 +96,7 @@ steps:
         doc: "{\"function\":\"Maximum\",\"aggregate_function_based_on\":\"rate\",\"document_type\":\"KT Simple\"}"
         filters: "{\"status\":\"Closed\",\"creation\":[\"<\",\"2026-12-08\"]}"
     expect_same: [status, raw]
-  - name: get_result Minimum tanpa baris
+  - name: get_result Minimum without rows
     request:
       method: POST
       path: /api/method/frappe.desk.doctype.number_card.number_card.get_result
@@ -103,13 +104,13 @@ steps:
         doc: { function: Minimum, aggregate_function_based_on: rate, document_type: KT Simple }
         filters: [[KT Simple, name, "=", tidak-ada]]
     expect_same: [status, raw]
-  - name: get_result to_date teks
+  - name: get_result to_date text
     request:
       method: POST
       path: /api/method/frappe.desk.doctype.number_card.number_card.get_result
       json: { doc: "${card_simple}", filters: [], to_date: "2026-12-01 01:00:20" }
     expect_same: [status, raw]
-  - name: get_result to_date angka epoch
+  - name: get_result to_date epoch number
     request:
       method: POST
       path: /api/method/frappe.desk.doctype.number_card.number_card.get_result
@@ -121,50 +122,50 @@ steps:
       path: /api/method/frappe.desk.doctype.number_card.number_card.get_result
       json: { doc: "${card_simple}", filters: "[]", to_date: 1796086820.5 }
     expect_same: [status, raw]
-  - name: get_result to_date nol
+  - name: get_result to_date zero
     request:
       method: POST
       path: /api/method/frappe.desk.doctype.number_card.number_card.get_result
       json: { doc: "${card_simple}", filters: "${seeds}", to_date: 0 }
     expect_same: [status, raw]
-  - name: get_result to_date kosong
+  - name: get_result to_date empty
     request:
       method: POST
       path: /api/method/frappe.desk.doctype.number_card.number_card.get_result
       json: { doc: "${card_simple}", filters: "${seeds}", to_date: "" }
     expect_same: [status, raw]
-  - name: get_result to_date bool ditolak
+  - name: get_result to_date bool rejected
     request:
       method: POST
       path: /api/method/frappe.desk.doctype.number_card.number_card.get_result
       json: { doc: "${card_simple}", filters: [], to_date: true }
     expect_same: [status, body.exc_type, body.exception]
-  - name: get_result doc list ditolak
+  - name: get_result doc list rejected
     request:
       method: POST
       path: /api/method/frappe.desk.doctype.number_card.number_card.get_result
       json: { doc: [1], filters: [] }
     expect_same: [status, body.exc_type, body.exception]
-  - name: get_result filters angka ditolak
+  - name: get_result filters number rejected
     request:
       method: POST
       path: /api/method/frappe.desk.doctype.number_card.number_card.get_result
       json: { doc: "${card_simple}", filters: 5 }
     expect_same: [status, body.exc_type, body.exception]
-  - name: get_result tanpa document_type
+  - name: get_result without document_type
     request:
       method: POST
       path: /api/method/frappe.desk.doctype.number_card.number_card.get_result
       json: { doc: { function: Count }, filters: [] }
     expect_same: [status, body.exc_type, body._server_messages]
-  - name: get_result Sum tanpa field
+  - name: get_result Sum without field
     request:
       method: POST
       path: /api/method/frappe.desk.doctype.number_card.number_card.get_result
       json: { doc: { function: Sum, document_type: KT Simple }, filters: [] }
     expect_same: [status, body.exc_type, body._server_messages]
 
-  - name: get_percentage_difference seperti Desk
+  - name: get_percentage_difference like Desk
     request:
       method: QUERY
       path: /api/method/frappe.desk.doctype.number_card.number_card.get_percentage_difference
@@ -176,19 +177,19 @@ steps:
       path: /api/method/frappe.desk.doctype.number_card.number_card.get_percentage_difference
       json: { doc: { name: kt4-card-simple }, filters: [[KT Simple, creation, "<", "2026-12-08"]], result: 50.5 }
     expect_same: [status, raw]
-  - name: get_percentage_difference tanpa name
+  - name: get_percentage_difference without name
     request:
       method: POST
       path: /api/method/frappe.desk.doctype.number_card.number_card.get_percentage_difference
       json: { doc: {}, filters: [], result: 1 }
     expect_same: [status, body.exc_type, body._server_messages]
-  - name: get_percentage_difference kartu tidak ada
+  - name: get_percentage_difference card does not exist
     request:
       method: POST
       path: /api/method/frappe.desk.doctype.number_card.number_card.get_percentage_difference
       json: { doc: "{\"name\":\"tidak-ada\"}", filters: [], result: 1 }
     expect_same: [status, body.exc_type, body._server_messages]
-  - name: get_percentage_difference result list ditolak
+  - name: get_percentage_difference result list rejected
     request:
       method: POST
       path: /api/method/frappe.desk.doctype.number_card.number_card.get_percentage_difference
@@ -251,7 +252,7 @@ steps:
       headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "" }
       query: { doctype: Number Card, name: kt4-card-simple }
     expect_same: [status, body]
-  - name: getdoc Number Card Error Log limited ditolak
+  - name: getdoc Number Card Error Log limited rejected
     request:
       method: GET
       path: /api/method/frappe.desk.form.load.getdoc
@@ -259,7 +260,7 @@ steps:
       query: { doctype: Number Card, name: kt4-card-errorlog }
     expect_same: [status, body.exc_type, body._server_messages]
 
-  - name: get_result filters kosong limited
+  - name: get_result empty filters limited
     request:
       method: QUERY
       path: /api/method/frappe.desk.doctype.number_card.number_card.get_result
@@ -273,14 +274,14 @@ steps:
       headers: { Authorization: "token ktpermkey000001:ktpermsec000001", Cookie: "" }
       form: { doc: "${card_simple}", filters: "${seeds}" }
     expect_same: [status, raw]
-  - name: get_result Error Log limited ditolak
+  - name: get_result Error Log limited rejected
     request:
       method: QUERY
       path: /api/method/frappe.desk.doctype.number_card.number_card.get_result
       headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "" }
       form: { doc: "${card_errorlog}", filters: "[]" }
     expect_same: [status, body.exc_type, body._server_messages]
-  - name: get_percentage_difference sama dengan hasil sebelumnya
+  - name: get_percentage_difference equal to the previous result
     request:
       method: QUERY
       path: /api/method/frappe.desk.doctype.number_card.number_card.get_percentage_difference
@@ -294,14 +295,14 @@ steps:
       headers: { Authorization: "token ktpermkey000001:ktpermsec000001", Cookie: "" }
       form: { doc: "${card_simple}", filters: "${seeds}", result: "3" }
     expect_same: [status, raw]
-  - name: get_percentage_difference Error Log limited ditolak
+  - name: get_percentage_difference Error Log limited rejected
     request:
       method: QUERY
       path: /api/method/frappe.desk.doctype.number_card.number_card.get_percentage_difference
       headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "" }
       form: { doc: "${card_errorlog}", filters: "[]", result: "1" }
     expect_same: [status, body.exc_type, body._server_messages]
-  - name: get_result Guest ditolak
+  - name: get_result Guest rejected
     request:
       method: QUERY
       path: /api/method/frappe.desk.doctype.number_card.number_card.get_result

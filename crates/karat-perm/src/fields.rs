@@ -1,6 +1,6 @@
-//! Permission tingkat field (FR-PERM-2, docs/m2/perm.md 2.9): `Meta.get_permlevel_access`,
+//! Field-level permissions (FR-PERM-2, docs/m2/perm.md 2.9): `Meta.get_permlevel_access`,
 //! `Meta.get_permitted_fieldnames`, `model/__init__.py:get_permitted_fields`, `Engine._get_filterable_fields`,
-//! `Engine.get_permission_type`, `Meta.get_masked_fields`, `model/utils/mask.py:mask_field_value`, dan
+//! `Engine.get_permission_type`, `Meta.get_masked_fields`, `model/utils/mask.py:mask_field_value`, and
 //! `Document.apply_fieldlevel_read_permissions`/`mask_fields`.
 
 use crate::{ADMINISTRATOR, cache, role, roles, share};
@@ -13,7 +13,7 @@ use karat_db::query::plan::PlanType;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-/// Meta parent untuk `get_permissions(parenttype)`: hanya bila `meta` child table dan `parenttype` diisi.
+/// Parent meta for `get_permissions(parenttype)`: only when `meta` is a child table and `parenttype` is given.
 async fn parent_meta(
     ctx: &mut Ctx,
     meta: &DocMeta,
@@ -25,9 +25,9 @@ async fn parent_meta(
     }
 }
 
-/// `Meta.get_permlevel_access(permission_type, parenttype, user=user)`: permlevel unik (urutan kemunculan) dari baris
-/// permission (parent bila child + `parenttype`) yang role-nya dimiliki `user` dan memberi `ptype`. Baris
-/// `if_owner` ikut; NULL dipertahankan.
+/// `Meta.get_permlevel_access(permission_type, parenttype, user=user)`: unique permlevels (order of occurrence) from
+/// the permission rows (of the parent for a child + `parenttype`) whose role `user` has and that grant `ptype`.
+/// `if_owner` rows are included; NULL is kept.
 pub async fn permlevel_access(
     ctx: &mut Ctx,
     meta: &DocMeta,
@@ -40,8 +40,8 @@ pub async fn permlevel_access(
     Ok(meta.permlevel_access(ptype, &roles, parent.as_deref()))
 }
 
-/// `Engine.get_permission_type(doctype, parent_doctype)`: tipe parent bila ada, selain itu `select` bila user hanya
-/// punya select (`frappe.only_has_select_perm`).
+/// `Engine.get_permission_type(doctype, parent_doctype)`: the parent's type when there is one, otherwise `select` when
+/// the user only has select (`frappe.only_has_select_perm`).
 pub async fn get_permission_type(
     ctx: &mut Ctx,
     doctype: &str,
@@ -84,7 +84,7 @@ pub async fn permitted_fieldnames(
     }
     let parent = parent_meta(ctx, meta, parenttype).await?;
     if meta.permissions_for(parent.as_deref()).is_empty() {
-        // `self.get_fieldnames_with_value()`: tanpa field virtual.
+        // `self.get_fieldnames_with_value()`: without virtual fields.
         return Ok(meta
             .fieldnames_with_value(false)
             .into_iter()
@@ -114,11 +114,11 @@ pub async fn permitted_fieldnames(
 
 /// `model/__init__.py:get_permitted_fields(doctype, parenttype, user, permission_type, ignore_virtual)`.
 ///
-/// - DocType inti (`core_doctypes_list`) selain User, dan DocType yang kolomnya hanya default fields: semua
-///   kolom (`get_valid_columns`).
-/// - `select`: default fields + `get_select_fieldnames` (`name` bisa muncul dua kali, perm.md jebakan 11).
-/// - `read`: default fields + optional fields yang ada di tabel + (bila ada field diizinkan) `child_table_fields`
-///   untuk child + field diizinkan.
+/// - Core DocTypes (`core_doctypes_list`) other than User, and DocTypes whose columns are only the default fields: all
+///   columns (`get_valid_columns`).
+/// - `select`: default fields + `get_select_fieldnames` (`name` can appear twice, perm.md pitfall 11).
+/// - `read`: default fields + optional fields that are in the table + (when any field is permitted)
+///   `child_table_fields` for a child + permitted fields.
 pub async fn permitted_fields(
     ctx: &mut Ctx,
     doctype: &str,
@@ -174,10 +174,10 @@ pub async fn permitted_fields(
     Ok(result)
 }
 
-/// `Engine._get_filterable_fields(doctype, parenttype, permission_type)`: field yang boleh dipakai di filter, ORDER BY,
-/// GROUP BY. `select`: semua field permlevel 0 + default + optional (kosong untuk child; semua kolom untuk DocType
-/// inti selain User); `read`: field diizinkan. User selalu ditambah `user_type`. Upstream berupa `set`; urutan di
-/// sini urutan kemunculan.
+/// `Engine._get_filterable_fields(doctype, parenttype, permission_type)`: fields that may be used in filters, ORDER BY,
+/// GROUP BY. `select`: all permlevel 0 fields + default + optional (empty for a child; all columns for core DocTypes
+/// other than User); `read`: permitted fields. User always gets `user_type` too. Upstream returns a `set`; the order
+/// here is the order of occurrence.
 pub async fn filterable_fields(
     ctx: &mut Ctx,
     doctype: &str,
@@ -220,20 +220,21 @@ pub async fn filterable_fields(
     Ok(out)
 }
 
-/// `Meta.get_masked_fields(parenttype)` untuk **session user** (perm.md jebakan 19): field ber-`mask` yang
-/// permlevel-nya di luar `get_permlevel_access("mask", parenttype)`. Administrator: kosong. Di-cache per request lalu
-/// di Redis `masked_fields::{dt}::{parenttype}::{user}` seperti upstream (M3-D14, `model/meta.py:get_masked_fields`
-/// 195-214), berisi daftar fieldname; baris meta dibentuk ulang dari meta saat dibaca. Seperti upstream, kunci ini
-/// tidak diinvalidasi saat role berubah; perubahan izin DocType membuangnya lewat `clear_doctype_cache` (`*{dt}*`,
-/// diulang sesudah commit, M5-D11 a) dan restore/flush Redis.
+/// `Meta.get_masked_fields(parenttype)` for the **session user** (perm.md pitfall 19): fields with `mask` whose
+/// permlevel is outside `get_permlevel_access("mask", parenttype)`. Administrator: empty. Cached per request and then
+/// in Redis `masked_fields::{dt}::{parenttype}::{user}` as upstream (M3-D14, `model/meta.py:get_masked_fields`
+/// 195-214), holding a list of fieldnames; the meta rows are rebuilt from the meta on read. As upstream, this key
+/// is not invalidated when roles change; a DocType permission change drops it through `clear_doctype_cache` (`*{dt}*`,
+/// repeated after commit, M5-D11 a) and so does a restore or a Redis flush.
 ///
-/// G3-fix-a (D6 review G2, review G3 4.3; pola [`cache::refill_checked`] S17, K-M5-31/K-M5-35): pengisi yang
-/// menghitung dari role/meta sebelum commit proses lain lalu menulis kunci sesudah pembuangan sesudah-commit-nya
-/// meninggalkan nilai lama tanpa TTL (mis. izin `mask` yang dicabut tetap terbuka). Sesudah SET, nilai dihitung ulang
-/// dari meta yang dibaca segar (`karat_meta::get_meta_uncached`) dan role tanpa cache request ([`masked_fresh`]); bila
-/// berbeda, kunci dibuang dan hasil hitung ulang dipakai. Commit yang jatuh sesudah hitung ulang membuang kuncinya
-/// sendiri sesudah SET ini. Request yang transaksinya sudah menulis tidak mengisi Redis (aturan A9: tidak mengisi
-/// cache bersama dari transaksi yang belum commit; meta segar di request itu dibaca lewat transaksinya sendiri).
+/// G3-fix-a (D6 review G2, review G3 4.3; the [`cache::refill_checked`] pattern of S17, K-M5-31/K-M5-35): a filler that
+/// computes from roles/meta before another process commits and then writes the key after its after-commit clearing
+/// leaves an old value without a TTL (e.g. a revoked `mask` permission stays open). After the SET, the value is
+/// computed again from freshly read meta (`karat_meta::get_meta_uncached`) and roles without the request cache
+/// ([`masked_fresh`]); when it differs, the key is dropped and the recomputed value is used. A commit that lands after
+/// the recomputation drops the key itself after this SET. A request whose transaction has already written does not fill
+/// Redis (rule A9: do not fill a shared cache from an uncommitted transaction; fresh meta in that request is read
+/// through its own transaction only when what it wrote is a meta source, K-M6-77).
 pub async fn masked_fields(
     ctx: &mut Ctx,
     meta: &DocMeta,
@@ -309,7 +310,7 @@ pub async fn masked_fields(
     Ok(masked)
 }
 
-/// Nama field ber-mask (urutan meta).
+/// Names of masked fields (meta order).
 fn masked_names(masked: &[MetaRow]) -> Vec<String> {
     masked
         .iter()
@@ -317,9 +318,9 @@ fn masked_names(masked: &[MetaRow]) -> Vec<String> {
         .collect()
 }
 
-/// Hitung ulang [`masked_fields`] dari sumber segar (G3-fix-a): meta DocType (dan parent bila child) lewat
-/// `karat_meta::get_meta_uncached` (read view sesudah SET, G2D-1), role `user` tanpa cache request (hash Redis
-/// `roles` yang dijaga [`cache::refill_checked`], atau koneksi lepas).
+/// Recompute [`masked_fields`] from fresh sources (G3-fix-a): the DocType meta (and the parent for a child) through
+/// `karat_meta::get_meta_uncached` (a read view after the SET, G2D-1), the roles of `user` without the request cache
+/// (the Redis hash `roles` guarded by [`cache::refill_checked`], or a detached connection).
 async fn masked_fresh(
     ctx: &mut Ctx,
     doctype: &str,
@@ -339,7 +340,7 @@ async fn masked_fresh(
     Ok(fresh.masked_fields(&access).into_iter().cloned().collect())
 }
 
-/// `model/utils/mask.py:mask_field_value(field, val)`. Nilai falsy dikembalikan apa adanya.
+/// `model/utils/mask.py:mask_field_value(field, val)`. Falsy values are returned as they are.
 pub fn mask_field_value(fieldtype: &str, options: Option<&str>, val: &Value) -> Value {
     if !karat_core::meta::value_truthy(Some(val)) {
         return val.clone();
@@ -378,16 +379,18 @@ pub fn mask_field_value(fieldtype: &str, options: Option<&str>, val: &Value) -> 
     Value::Str(masked)
 }
 
-/// Fieldname yang nilainya di-mask di satu dokumen (`doc.flags.masked_fieldnames` dan `row.flags.
-/// masked_fieldnames`): serializer tidak boleh meng-cast placeholder `XXXXXXXX` field numerik kembali ke 0.
+/// Fieldnames whose values are masked in one document (`doc.flags.masked_fieldnames` and `row.flags.
+/// masked_fieldnames`): the serialiser must not cast the placeholder `XXXXXXXX` of a numeric field back to 0.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct MaskedNames {
     pub parent: HashSet<String>,
-    /// Fieldname Table -> fieldname child yang di-mask.
+    /// Table fieldname -> masked child fieldnames.
     pub children: HashMap<String, HashSet<String>>,
 }
 
-/// `Document.get_permlevel_access(permission_type)`: role **session user**, permission parent untuk child
+karat_core::wire_struct!(MaskedNames { parent, children });
+
+/// `Document.get_permlevel_access(permission_type)`: roles of the **session user**, parent permissions for a child
 /// (`doc.parenttype`).
 pub async fn doc_permlevel_access(
     ctx: &mut Ctx,
@@ -411,8 +414,8 @@ pub async fn doc_permlevel_access(
     Ok(meta.permlevel_access(ptype, &roles, parent.as_deref()))
 }
 
-/// `Document.mask_fields()`: field ber-mask DocType (session user) dan child (`parenttype` = DocType dokumen, hanya
-/// field Table non-virtual). `doc.set` menambah key bila belum ada.
+/// `Document.mask_fields()`: masked fields of the DocType (session user) and of children (`parenttype` = the DocType of
+/// the document, only non-virtual Table fields). `doc.set` adds the key when it does not exist yet.
 pub async fn mask_fields(ctx: &mut Ctx, doc: &mut Document) -> FrappeResult<MaskedNames> {
     let meta = karat_meta::get_meta(ctx, &doc.doctype).await?;
     let mut out = MaskedNames::default();
@@ -428,7 +431,7 @@ pub async fn mask_fields(ctx: &mut Ctx, doc: &mut Document) -> FrappeResult<Mask
             mask_field_value(field.fieldtype(), field.options(), &val),
         );
     }
-    // `get_table_fields`: untuk DocType `DocType` = `DOCTYPE_TABLE_FIELDS` (`table_doctypes`).
+    // `get_table_fields`: for the DocType `DocType` = `DOCTYPE_TABLE_FIELDS` (`table_doctypes`).
     let tables: Vec<(String, String)> = meta.table_doctypes(false).into_iter().collect();
     for (table_field, child_doctype) in tables {
         let child_meta = karat_meta::get_meta(ctx, &child_doctype).await?;
@@ -459,12 +462,12 @@ pub async fn mask_fields(ctx: &mut Ctx, doc: &mut Document) -> FrappeResult<Mask
     Ok(out)
 }
 
-/// `Document.apply_fieldlevel_read_permissions()`: buang nilai field permlevel > 0 yang tidak terbaca session user
-/// (key dihapus dari `fields`, termasuk baris child), lalu `mask_fields`. Administrator: tidak ada apa-apa. Bila semua
-/// field parent dan child permlevel 0, hanya `mask_fields`.
+/// `Document.apply_fieldlevel_read_permissions()`: drop the values of permlevel > 0 fields that the session user cannot
+/// read (the key is removed from `fields`, including in child rows), then `mask_fields`. Administrator: nothing
+/// happens. When all fields of parent and children have permlevel 0, only `mask_fields`.
 ///
-/// Serializer menulis field yang hilang sebagai None, lalu field numerik (Int, Check, Float, Currency, Percent)
-/// dikoersi ke `0`/`0.0` seperti upstream (perm.md 2.9: nilai numerik tersembunyi "bocor" sebagai nol).
+/// The serialiser writes a removed field as None, then numeric fields (Int, Check, Float, Currency, Percent) are
+/// coerced to `0`/`0.0` as upstream (perm.md 2.9: a hidden numeric value "leaks" as zero).
 pub async fn apply_fieldlevel_read_permissions(
     ctx: &mut Ctx,
     doc: &mut Document,
@@ -473,7 +476,7 @@ pub async fn apply_fieldlevel_read_permissions(
         return Ok(MaskedNames::default());
     }
     let meta = karat_meta::get_meta(ctx, &doc.doctype).await?;
-    // `get_table_fields`: untuk DocType `DocType` = `DOCTYPE_TABLE_FIELDS` (`table_doctypes`).
+    // `get_table_fields`: for the DocType `DocType` = `DOCTYPE_TABLE_FIELDS` (`table_doctypes`).
     let tables: Vec<(String, String)> = meta.table_doctypes(true).into_iter().collect();
     let mut child_metas = Vec::with_capacity(tables.len());
     for (fieldname, child) in &tables {
@@ -493,7 +496,7 @@ pub async fn apply_fieldlevel_read_permissions(
         if hidden(df)
             && let Some(f) = df.fieldname()
         {
-            // `delattr(self, fieldname)`: field Table juga (list child hilang dari dokumen).
+            // `delattr(self, fieldname)`: Table fields too (the child list disappears from the document).
             doc.fields.shift_remove(f);
             doc.children.shift_remove(f);
         }
@@ -552,7 +555,7 @@ mod tests {
         assert_eq!(mask_field_value("Data", None, &s("")), s(""));
         assert_eq!(mask_field_value("Int", None, &Value::Int(0)), Value::Int(0));
         assert_eq!(mask_field_value("Data", None, &Value::Null), Value::Null);
-        // `val[:3]` memotong per karakter, bukan per byte.
+        // `val[:3]` cuts per character, not per byte.
         assert_eq!(
             mask_field_value("Data", Some("Phone"), &s("ééééé")),
             s("éééXXXXXX")

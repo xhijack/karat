@@ -1,17 +1,18 @@
-# Jalankan sekarang Scheduled Job Type (M5 S11, FR-JOB-3, controller `SPEC.md:411`;
+# Run a Scheduled Job Type now (M5 S11, FR-JOB-3, controller `SPEC.md:411`;
 # `frappe/core/doctype/scheduled_job_type/scheduled_job_type.py:execute_event`, `enqueue`, `execute`,
-# `update_scheduler_log`, `run_scheduled_job`; `utils/background_jobs.py:enqueue`, `execute_job`): `only_for("System
-# Manager")`, `json.loads(doc)`, `get_doc(...).enqueue(force=True)` (job `run_scheduled_job` antrean menurut frekuensi,
-# `job_id` `scheduled_job||<name>`, dilewati bila masih antre), lalu `doc` input dikembalikan apa adanya. Worker kedua
-# sisi (OE: `oracle-sandbox.sh worker`; Karat: `karat worker`) menjalankan `execute()`:
-# - `sync_global_search` (Cron 0/15, `create_log` 0; job Karat terdaftar S9): `last_execution` ditulis di Start dan
-#   Complete tanpa Scheduled Job Log;
-# - Scheduled Job Type baru ber-method tidak ada (Hourly -> `create_log` 1 dipaksa `validate`): Scheduled Job Log
-#   `Start` lalu `Failed` (`details` = traceback; Karat teks galat, DEV-37 diperluas, tidak dibaca db_check), lalu job
-#   dihapus: `on_trash` menghapus Scheduled Job Log-nya sebelum cek tautan (`model/delete_doc.py:delete_doc`).
-# Penolakan: user biasa 403 tanpa `_server_messages` (U5), Guest "not whitelisted", anotasi `doc: str` (objek ->
-# `FrappeTypeError` sebelum `only_for`), argumen hilang, JSON rusak, `doc` bukan dict. Method reset-only
-# (`crates/karat-difftest/src/scenario.rs:RESET_ONLY_METHODS`); diverifikasi di jendela G2 dengan worker kedua sisi
+# `update_scheduler_log`, `run_scheduled_job`; `utils/background_jobs.py:enqueue`, `execute_job`):
+# `only_for("System Manager")`, `json.loads(doc)`, `get_doc(...).enqueue(force=True)` (job `run_scheduled_job`, queue by
+# frequency, `job_id` `scheduled_job||<name>`, skipped while it is still queued), then the input `doc` is returned as it
+# is. The workers of both sides (OE: `oracle-sandbox.sh worker`; Karat: `karat worker`) run `execute()`:
+# - `sync_global_search` (Cron 0/15, `create_log` 0; Karat job registered in S9): `last_execution` is written at Start
+#   and Complete without a Scheduled Job Log;
+# - a new Scheduled Job Type with a method that does not exist (Hourly -> `create_log` 1 forced by `validate`):
+#   Scheduled Job Log `Start` then `Failed` (`details` = traceback; Karat error text, DEV-37 extended, not read by
+#   db_check), then the job is deleted: `on_trash` deletes its Scheduled Job Logs before the link check
+#   (`model/delete_doc.py:delete_doc`).
+# Refusals: a normal user 403 without `_server_messages` (U5), Guest "not whitelisted", the annotation `doc: str`
+# (object -> `FrappeTypeError` before `only_for`), missing argument, broken JSON, `doc` not a dict. Reset-only method
+# (`crates/karat-difftest/src/scenario.rs:RESET_ONLY_METHODS`); verified in the G2 window with workers on both sides
 # (plan S11).
 name: write/jobs/execute_event
 as: Administrator
@@ -22,7 +23,7 @@ headers:
 vars:
   t: "e2e.s11.${uniq}.tidak_ada"
 steps:
-  - name: execute_event sync_global_search (echo doc input, job di worker)
+  - name: execute_event sync_global_search (echoes the input doc, job in the worker)
     request:
       method: POST
       path: /api/method/frappe.core.doctype.scheduled_job_type.scheduled_job_type.execute_event
@@ -32,7 +33,7 @@ steps:
       - { table: tabScheduled Job Type, where: "name = 'rcpm93lfb0'", columns: [name, cron_format, create_log, last_execution, modified], settle: 5000 }
       - { table: tabScheduled Job Log, where: "scheduled_job_type = 'rcpm93lfb0'", columns: [status, scheduled_job_type], settle: 5000 }
 
-  - name: insert Scheduled Job Type Hourly ber-method tidak ada (create_log dipaksa 1)
+  - name: insert Scheduled Job Type Hourly with a method that does not exist (create_log forced to 1)
     request:
       method: POST
       path: /api/resource/Scheduled Job Type
@@ -40,7 +41,7 @@ steps:
     expect_same: [status, body]
     capture: { j: body.data.name }
 
-  - name: execute_event job baru (Scheduled Job Log Start lalu Failed)
+  - name: execute_event new job (Scheduled Job Log Start then Failed)
     request:
       method: POST
       path: /api/method/frappe.core.doctype.scheduled_job_type.scheduled_job_type.execute_event
@@ -50,7 +51,7 @@ steps:
       - { table: tabScheduled Job Log, where: "scheduled_job_type = '${j}'", columns: [status, scheduled_job_type, owner], settle: 5000 }
       - { table: tabScheduled Job Type, where: "name = '${j}'", columns: [name, method, frequency, create_log, last_execution], settle: 5000 }
 
-  - name: hapus job baru (on_trash menghapus Scheduled Job Log)
+  - name: delete the new job (on_trash deletes the Scheduled Job Log)
     request:
       method: DELETE
       path: "/api/resource/Scheduled Job Type/${j}"
@@ -59,7 +60,7 @@ steps:
       - { table: tabScheduled Job Log, where: "scheduled_job_type = '${j}'" }
       - { table: tabScheduled Job Type, where: "name = '${j}'" }
 
-  - name: user_limited ditolak only_for (tanpa pesan)
+  - name: user_limited rejected by only_for (no message)
     request:
       method: POST
       path: /api/method/frappe.core.doctype.scheduled_job_type.scheduled_job_type.execute_event
@@ -67,7 +68,7 @@ steps:
       json: { doc: '{"name": "rcqmv46jgm"}' }
     expect_same: [status, body]
 
-  - name: doc objek ditolak FrappeTypeError sebelum only_for
+  - name: object doc rejected with FrappeTypeError before only_for
     request:
       method: POST
       path: /api/method/frappe.core.doctype.scheduled_job_type.scheduled_job_type.execute_event
@@ -75,7 +76,7 @@ steps:
       json: { doc: { name: rcqmv46jgm } }
     expect_same: [status, body.exc_type, body.exception, body._server_messages]
 
-  - name: tanpa doc (TypeError argumen)
+  - name: without doc (TypeError argument)
     request:
       method: POST
       path: /api/method/frappe.core.doctype.scheduled_job_type.scheduled_job_type.execute_event
@@ -83,7 +84,7 @@ steps:
       json: {}
     expect_same: [status, body.exc_type, body.exception]
 
-  - name: Guest ditolak (not whitelisted)
+  - name: Guest rejected (not whitelisted)
     request:
       method: POST
       path: /api/method/frappe.core.doctype.scheduled_job_type.scheduled_job_type.execute_event
@@ -91,7 +92,7 @@ steps:
       json: { doc: '{"name": "rcqmv46jgm"}' }
     expect_same: [status, body.exc_type, body._server_messages]
 
-  - name: System Manager JSON rusak (JSONDecodeError sebelum enqueue)
+  - name: System Manager broken JSON (JSONDecodeError before the enqueue)
     request:
       method: POST
       path: /api/method/frappe.core.doctype.scheduled_job_type.scheduled_job_type.execute_event
@@ -107,7 +108,7 @@ steps:
       json: { doc: '["rcqmv46jgm"]' }
     expect_same: [status, body.exc_type, body.exception]
 
-  - name: System Manager nama tidak ada (DoesNotExistError, tanpa enqueue)
+  - name: System Manager name does not exist (DoesNotExistError, no enqueue)
     request:
       method: POST
       path: /api/method/frappe.core.doctype.scheduled_job_type.scheduled_job_type.execute_event

@@ -1,15 +1,15 @@
-# Titik ukur NFR-2 M5 T11 (docs/bench.md bagian 11, scripts/bench.sh; plan M5 bagian 3.2 S25) persis seperti yang
-# dikirim `oha` (GET, hanya Host dan Cookie sesi Administrator, tanpa Accept-Encoding): kedua sisi wajib mengerjakan hal
-# yang sama sebelum diukur. Upstream `frappe/desk/form/load.py:getdoc` atas KT Customized (fixture v5 F2): meta gabungan
-# `frappe/model/meta.py:Meta.process` (`add_custom_fields` custom_note/custom_score/custom_grade dan
+# NFR-2 measurement point M5 T11 (docs/bench.md section 11, scripts/bench.sh; plan M5 section 3.2 S25) exactly as sent
+# by `oha` (GET, only Host and the Administrator session Cookie, no Accept-Encoding): both sides must do the same work
+# before they are measured. Upstream `frappe/desk/form/load.py:getdoc` on KT Customized (fixture v5 F2): the merged meta
+# of `frappe/model/meta.py:Meta.process` (`add_custom_fields` custom_note/custom_score/custom_grade and
 # `KT Customized Row-custom_row_note`, `apply_property_setters` label/hidden/reqd/options/default/field_order/
-# sort_field/title_field) di setiap request, ditambah baris child KT Customized Row (`nlvh44l4k3`). DocType v5 tanpa
-# `track_seen`/`track_views`, jadi getdoc tidak menulis `_seen` atau View Log; baca saja, aman di oracle hidup.
+# sort_field/title_field) on every request, plus the KT Customized Row child row (`nlvh44l4k3`). The v5 DocTypes have no
+# `track_seen`/`track_views`, so getdoc does not write `_seen` or a View Log; read only, safe on the live oracle.
 name: read/bench/getdoc_customized
 as: Administrator
 milestone: M5
 steps:
-  - name: T11 getdoc KT Customized kt5-customized-1 (Custom Field, Property Setter, child ber-Custom Field)
+  - name: T11 getdoc KT Customized kt5-customized-1 (Custom Field, Property Setter, child with Custom Field)
     request:
       method: GET
       path: /api/method/frappe.desk.form.load.getdoc

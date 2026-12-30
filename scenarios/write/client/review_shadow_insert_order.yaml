@@ -1,8 +1,8 @@
-# Temuan review L1a-32 (K30, FR-DOC-1; tahap S24). Key klien `get_valid_dict` menutupi method `Document`, tetapi
-# di jalur insert method itu pertama kali dipanggil pada dokumen klien di `_validate` sesudah `_sanitize_content`
-# (`model/document.py:_set_defaults` memakai `frappe.new_doc(..., as_dict=True)`, jadi `update_if_missing` menerima
-# dict, bukan memanggil `get_valid_dict` pada `self`). Error insert yang lebih awal (MandatoryError, ValidationError
-# Select) menang atas TypeError. Tidak ada dokumen yang tersimpan.
+# Review finding L1a-32 (K30, FR-DOC-1; stage S24). The client key `get_valid_dict` shadows the `Document` method, but
+# on the insert path that method is first called on the client document in `_validate`, after `_sanitize_content`
+# (`model/document.py:_set_defaults` uses `frappe.new_doc(..., as_dict=True)`, so `update_if_missing` receives a
+# dict and does not call `get_valid_dict` on `self`). Earlier insert errors (MandatoryError, ValidationError
+# of a Select) win over the TypeError. No document is stored.
 name: write/client/review_shadow_insert_order
 as: Administrator
 milestone: M3
@@ -10,7 +10,7 @@ isolation: shared
 vars:
   t: "e2e-${uniq}-rsio"
 steps:
-  - name: get_valid_dict int tanpa title (MandatoryError lebih dulu)
+  - name: get_valid_dict int without title (MandatoryError first)
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -19,7 +19,7 @@ steps:
         action: Save
     expect_same: [status, body]
 
-  - name: get_valid_dict None tanpa title
+  - name: get_valid_dict None without title
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -28,7 +28,7 @@ steps:
         action: Save
     expect_same: [status, body]
 
-  - name: get_valid_dict dengan status Select tidak sah (ValidationError lebih dulu)
+  - name: get_valid_dict with an invalid status Select (ValidationError first)
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -37,7 +37,7 @@ steps:
         action: Save
     expect_same: [status, body]
 
-  - name: get_valid_dict dengan dokumen sah (TypeError sesudah _sanitize_content)
+  - name: get_valid_dict with a valid document (TypeError after _sanitize_content)
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs

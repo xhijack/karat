@@ -1,28 +1,29 @@
-"""Perekam urutan panggilan pertama method `Document` untuk `crates/karat-doc/src/shadow.rs` (temuan DOC-9, M3 S6).
+"""Recorder of the first-call order of `Document` methods for `crates/karat-doc/src/shadow.rs` (finding DOC-9, M3 S6).
 
-Dijalankan lewat `oracle/scripts/record_shadow.sh` di `bench console` oracle (frappe v16.63.1). Semua tulisan terjadi
-dalam satu transaksi yang di-rollback sebelum hasil dicetak. DocType: KT Ref Doc (autoname hash, submittable,
-controller kosong) tanpa baris child, seperti rekaman M2 (KT Simple): baris child menambah panggilan khusus tabel
-(`extend`, `append`, `_init_child`, `update_child_table`) yang tidak terjadi pada dokumen tanpa tabel. User
-Administrator, judul `research-S6-shadow-*`.
+Run through `oracle/scripts/record_shadow.sh` in the oracle's `bench console` (frappe v16.63.1). All writes happen in
+one transaction that is rolled back before the result is printed. DocType: KT Ref Doc (hash autoname, submittable,
+empty controller) without child rows, like the M2 recording (KT Simple): child rows add calls that are specific to
+tables (`extend`, `append`, `_init_child`, `update_child_table`) and do not happen on a document without a table. User
+Administrator, titles `research-S6-shadow-*`.
 
-Cara rekam (sama dengan rekaman M2 jalur Save): setiap fungsi yang didefinisikan di kelas `Document` dan
-`BaseDocument` (kecuali dunder) dibungkus pencatat yang mencatat namanya pada panggilan pertama selama `savedocs`
-berjalan; `run_method` juga mencatat nama event yang diteruskan (`before_submit`, `on_submit`, ...), karena key klien
-bernama event itu ikut dipanggil (`method in self.__dict__`). Jalur yang direkam:
+Recording method (the same as the M2 recording of the Save path): every function defined in the classes `Document` and
+`BaseDocument` (except dunders) is wrapped by a recorder that notes its name at the first call while `savedocs` runs;
+`run_method` also notes the event name passed to it (`before_submit`, `on_submit`, ...), because a client key with the
+name of an event is called too (`method in self.__dict__`). Recorded paths:
 
-- `submit_insert`: savedocs `Submit` dokumen baru (`__islocal`): `submit` -> `_submit` -> `save` -> `insert`.
-- `submit`: savedocs `Submit` draft yang sudah ada: `submit` -> `_submit` -> `save` -> `_save`.
-- `update_after_submit`: savedocs `Update` dokumen submitted (juga `doc.submit()` upstream) -> `_save` aksi
-  `update_after_submit`.
-- `cancel`: savedocs `Cancel`: dokumen dari dict klien hanya dibangun lalu diganti `frappe.get_doc(doctype, name)`
-  dari DB, jadi key klien hanya bisa menutupi method konstruksi.
+- `submit_insert`: savedocs `Submit` of a new document (`__islocal`): `submit` -> `_submit` -> `save` -> `insert`.
+- `submit`: savedocs `Submit` of an existing draft: `submit` -> `_submit` -> `save` -> `_save`.
+- `update_after_submit`: savedocs `Update` of a submitted document (also the upstream `doc.submit()`) -> `_save` with
+  the action `update_after_submit`.
+- `cancel`: savedocs `Cancel`: the document from the client dict is only built and then replaced by
+  `frappe.get_doc(doctype, name)` from the DB, so a client key can only shadow the construction methods.
 
-Setelah itu setiap nama di jalur submit/UAS diuji terpisah: dict klien diberi key itu bernilai `1` lalu savedocs
-dijalankan di savepoint; hasilnya (tipe exception dan pesan) dicetak. Hanya nama yang menghasilkan
-`TypeError: 'int' object is not callable` yang masuk tabel `shadow.rs`.
+After that every name in the submit/UAS paths is tested separately: the client dict gets that key with the value `1`,
+then savedocs runs in a savepoint; the result (exception type and message) is printed. Only names that give `TypeError:
+'int' object is not callable` go into the table in `shadow.rs`.
 
-Keluaran berawalan `SH| `: `== <jalur>`, satu nama per baris, lalu `?? <nama> <exc_type> <pesan>` untuk uji per nama.
+Output with the prefix `SH| `: `== <path>`, one name per line, then `?? <name> <exc_type> <message>` for the test per
+name.
 """
 
 import inspect
@@ -40,9 +41,9 @@ STATE = {"active": False, "doc": None}
 
 
 def is_target(obj):
-	"""Hanya instance dokumen klien: instance KT Ref Doc pertama yang memanggil method selama savedocs aktif
-	(dibangun `frappe.get_doc(json.loads(doc))`). Instance lain (doc_before_save, Version, baris child, dokumen
-	yang dimuat ulang jalur Cancel) tidak dicatat karena key klien tidak ada di `__dict__`-nya."""
+	"""Only the client document instance: the first KT Ref Doc instance that calls a method while savedocs is active
+	(built by `frappe.get_doc(json.loads(doc))`). Other instances (doc_before_save, Version, child rows, the document
+	that the Cancel path loads again) are not recorded because the client key is not in their `__dict__`."""
 	if not STATE["active"] or not isinstance(obj, BaseDocument):
 		return False
 	if STATE["doc"] is None and obj.__dict__.get("doctype") == "KT Ref Doc":
@@ -122,7 +123,7 @@ def new_dict(title):
 
 
 def probe(name, doc_dict, action):
-	"""savedocs dengan key klien `name` = 1 di savepoint; hasil (exc_type, pesan)."""
+	"""savedocs with the client key `name` = 1 in a savepoint; result (exc_type, message)."""
 	d = dict(doc_dict)
 	d[name] = 1
 	frappe.db.savepoint("s6shadow")
@@ -156,7 +157,7 @@ try:
 	cancel_dict = client_dict(submitted)
 	paths["cancel"] = record("cancel", cancel_dict, "Cancel")
 
-	# Uji per nama: nama baru di jalur submit/UAS. Dokumen draft dan submitted baru untuk setiap jalur.
+	# Test per name: new names in the submit/UAS paths. New draft and submitted documents for every path.
 	base = frappe.get_doc({"doctype": "KT Ref Doc", "title": "research-S6-shadow-3"})
 	base.insert()
 	base_draft = client_dict(base)

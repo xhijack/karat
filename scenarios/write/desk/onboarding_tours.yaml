@@ -1,0 +1,265 @@
+# Desk onboarding steps and tours (M6 S34, K-M6-115): Onboarding Step, Module Onboarding, and Form Tour
+# (`frappe/desk/doctype/`), `frappe/desk/desktop.py:update_onboarding_step`, and `frappe/onboarding.py`.
+# - A step whose work does not read as finished yet cannot be ticked (`throw_if_unfinished`), but it can be skipped. The
+#   onboarding status is computed again whenever one of its steps changes (`update_completion`, newest onboarding
+#   first), and `reset_progress` restores everything.
+# - Only the roles of an onboarding that holds the step may mark it (`can_update_step`); a step outside any onboarding
+#   cannot be marked, not even by Administrator.
+# - `Form Tour.before_save` copies the label and fieldtype of the steps from the meta. The tour status is stored in
+#   `User.onboarding_status`.
+name: write/desk/onboarding_tours
+as: Administrator
+milestone: M6
+isolation: reset
+headers:
+  Accept: application/json
+  X-Requested-With: XMLHttpRequest
+vars:
+  get_steps: frappe.desk.doctype.onboarding_step.onboarding_step.get_onboarding_steps
+  update_step: frappe.desk.desktop.update_onboarding_step
+  tour: frappe.desk.doctype.form_tour.form_tour
+steps:
+  - name: step that creates a document
+    request:
+      method: POST
+      path: /api/resource/Onboarding Step
+      json: { name: S34 Buat, title: Buat KT Simple, action: Create Entry, reference_document: KT Simple, route_options: "{\"title\": \"S34 tidak ada\"}" }
+    expect_same: [status, body]
+
+  - name: settings step
+    request:
+      method: POST
+      path: /api/resource/Onboarding Step
+      json: { name: S34 Atur, title: Atur zona waktu, action: Update Settings, reference_document: System Settings, field: time_zone, value_to_validate: Mars/Olympus }
+    expect_same: [status, body]
+
+  - name: step that opens a page
+    request:
+      method: POST
+      path: /api/resource/Onboarding Step
+      json: { name: S34 Buka, title: Buka daftar, action: Go to Page, path: desk/user, description: "**penting**" }
+    expect_same: [status, body]
+
+  - name: step without a DocType
+    request:
+      method: POST
+      path: /api/resource/Onboarding Step
+      json: { name: S34 Tolak, title: Tolak, action: Create Entry, reference_document: Tidak Ada }
+    expect_same: [status, body]
+
+  - name: module onboarding
+    request:
+      method: POST
+      path: /api/resource/Module Onboarding
+      json: { name: S34 Mulai, title: Mulai, module: Karat Fixtures, steps: [{ step: S34 Buat }, { step: S34 Atur, is_optional: 1 }, { step: S34 Buka }], allow_roles: [{ role: KT User }] }
+    expect_same: [status, body]
+
+  - name: widget content
+    request:
+      method: POST
+      path: /api/method/${get_steps}
+      form: { ob_steps: [{ step: S34 Buat }, { step: S34 Atur, is_optional: 1 }, { step: S34 Buka }] }
+    expect_same: [status, body]
+
+  - name: document not created yet
+    request:
+      method: POST
+      path: /api/method/${update_step}
+      form: { name: S34 Buat, field: is_complete, value: "1" }
+    expect_same: [status, body]
+
+  - name: setting not changed yet
+    request:
+      method: POST
+      path: /api/method/${update_step}
+      form: { name: S34 Atur, field: is_complete, value: "1" }
+    expect_same: [status, body]
+
+  - name: skip the step
+    request:
+      method: POST
+      path: /api/method/${update_step}
+      form: { name: S34 Buat, field: is_skipped, value: "1" }
+    expect_same: [status, body]
+
+  - name: the last step completes the onboarding
+    request:
+      method: POST
+      path: /api/method/${update_step}
+      form: { name: S34 Buka, field: is_complete, value: "1" }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabOnboarding Step, where: "name like 'S34%'" }
+      - { table: tabModule Onboarding, where: "name = 'S34 Mulai'" }
+      - { table: tabVersion, where: "ref_doctype in ('Module Onboarding', 'Onboarding Step')" }
+
+  - name: other fields ignored
+    request:
+      method: POST
+      path: /api/method/${update_step}
+      form: { name: S34 Buka, field: title, value: "1" }
+    expect_same: [status, body]
+
+  - name: start over
+    request:
+      method: POST
+      path: /api/method/run_doc_method
+      form: { dt: Module Onboarding, dn: S34 Mulai, method: reset_progress }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabOnboarding Step, where: "name like 'S34%'" }
+      - { table: tabModule Onboarding, where: "name = 'S34 Mulai'" }
+
+  - name: step that waits for another onboarding
+    request:
+      method: POST
+      path: /api/resource/Onboarding Step
+      json: { name: S34 Tunggu, title: Tunggu, action: Complete Onboarding, module_onboarding: S34 Mulai }
+    expect_same: [status, body]
+
+  - name: step with broken route_options
+    request:
+      method: POST
+      path: /api/resource/Onboarding Step
+      json: { name: S34 Rusak, title: Rusak, action: Create Entry, reference_document: KT Simple, route_options: "{title: x}" }
+    expect_same: [status, body]
+
+  - name: second onboarding shares a step
+    request:
+      method: POST
+      path: /api/resource/Module Onboarding
+      json: { name: S34 Kedua, title: Kedua, module: Karat Fixtures, steps: [{ step: S34 Buka, is_optional: 1 }, { step: S34 Tunggu }, { step: S34 Rusak, is_optional: 1 }], allow_roles: [{ role: KT User }] }
+    expect_same: [status, body]
+
+  - name: widget content with broken route_options
+    request:
+      method: POST
+      path: /api/method/${get_steps}
+      form: { ob_steps: [{ step: S34 Rusak }] }
+    expect_same: [status, error_shape]
+
+  - name: skip the first step again
+    request:
+      method: POST
+      path: /api/method/${update_step}
+      form: { name: S34 Buat, field: is_skipped, value: "1" }
+    expect_same: [status, body]
+
+  - name: the shared step completes both onboardings
+    request:
+      method: POST
+      path: /api/method/${update_step}
+      form: { name: S34 Buka, field: is_complete, value: "1" }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabModule Onboarding, where: "name like 'S34%'" }
+
+  - name: uncheck the shared step
+    request:
+      method: POST
+      path: /api/method/${update_step}
+      form: { name: S34 Buka, field: is_complete, value: "0" }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabModule Onboarding, where: "name like 'S34%'" }
+
+  - name: step outside any onboarding
+    request:
+      method: POST
+      path: /api/resource/Onboarding Step
+      json: { name: S34 Lepas, title: Lepas, action: Go to Page, path: desk }
+    expect_same: [status]
+
+  - name: cannot be marked by anyone
+    request:
+      method: POST
+      path: /api/method/${update_step}
+      form: { name: S34 Lepas, field: is_complete, value: "1" }
+    expect_same: [status, body]
+
+  - name: form tour
+    request:
+      method: POST
+      path: /api/resource/Form Tour
+      json: { title: S34 Tur, reference_doctype: User, is_standard: 1, steps: [{ title: Email, description: isi, fieldname: email }, { title: Role, description: pilih, fieldname: role, is_table_field: 1, parent_fieldname: roles }] }
+    expect_same: [status, body]
+
+  - name: tour with a field that does not exist
+    request:
+      method: POST
+      path: /api/resource/Form Tour
+      json: { title: S34 Tur Salah, reference_doctype: User, steps: [{ title: X, description: x, fieldname: tidak_ada }] }
+    expect_same: [status, body.exc_type]
+
+  - name: Desk tour
+    request:
+      method: POST
+      path: /api/resource/Form Tour
+      json: { title: S34 Tur Desk, ui_tour: 1, view_name: Workspaces, workspace_name: Build, is_standard: 1, page_route: "[\"Workspaces\", \"Build\"]", steps: [{ title: X, description: x, element_selector: .navbar }] }
+    expect_same: [status, body]
+
+  - name: tour completed
+    request:
+      method: POST
+      path: /api/method/${tour}.update_user_status
+      form: { value: "{\"S34 Tur Desk\": {\"is_complete\": true}}", step: "{\"parent\": \"S34 Tur Desk\", \"title\": \"X\"}" }
+    expect_same: [status, body]
+
+  - name: status onboarding app
+    request:
+      method: POST
+      path: /api/method/frappe.onboarding.update_user_onboarding_status
+      form: { steps: "[{\"name\": \"a\", \"completed\": false}]", appName: s34 }
+    expect_same: [status, body]
+
+  - name: read the onboarding status
+    request:
+      method: GET
+      path: /api/method/frappe.onboarding.get_onboarding_status
+    expect_same: [status, body]
+    db_check:
+      - { table: tabUser, where: "name = 'Administrator'", columns: [name, onboarding_status] }
+
+  - name: reset the tour for all users
+    request:
+      method: POST
+      path: /api/method/${tour}.reset_tour
+      form: { tour_name: S34 Tur Desk }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabUser, columns: [name, onboarding_status] }
+
+  - name: login user_limited
+    request:
+      method: POST
+      path: /api/method/login
+      json: { usr: user_limited@example.com, pwd: "Karat#Test1" }
+    expect_same: [status]
+
+  - name: onboarding role may mark it
+    request:
+      method: POST
+      path: /api/method/${update_step}
+      form: { name: S34 Buka, field: is_complete, value: "1" }
+    expect_same: [status, body]
+
+  - name: unattached step may not be viewed
+    request:
+      method: POST
+      path: /api/method/${get_steps}
+      form: { ob_steps: [{ step: S34 Buka }, { step: S34 Lepas }] }
+    expect_same: [status, body]
+
+  - name: onboarding reset rejected
+    request:
+      method: POST
+      path: /api/method/run_doc_method
+      form: { dt: Module Onboarding, dn: S34 Mulai, method: reset_progress }
+    expect_same: [status, body]
+
+  - name: tour reset rejected
+    request:
+      method: POST
+      path: /api/method/${tour}.reset_tour
+      form: { tour_name: S34 Tur Desk }
+    expect_same: [status, body]

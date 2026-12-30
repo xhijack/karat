@@ -1,0 +1,19 @@
+# M6 harness (stage S3, C-M5-2 #18): a scenario above the M5 gate that leaves rows behind (`isolation: shared`, no
+# delete). With `--milestone M5 --repeat N --full-dbdiff`, the runner compares the DB content of the gated group in
+# every round, then restores both DBs after this scenario (`suite.rs: drive`, `Exec::restore`), so that the full dbdiff
+# of the next round sees only gated scenarios. Its log holds "end of round i/N: both DBs restored".
+name: write/harness/m6_repeat
+as: Administrator
+milestone: M6
+db_diff: auto
+vars: { t: "e2e-${uniq}-putaran" }
+steps:
+  - name: document left behind on purpose
+    request:
+      method: POST
+      path: /api/resource/KT V4 Misc
+      json: { title: "${t}" }
+    expect_same: [status, body]
+    capture: { n: body.data.name }
+    db_check:
+      - { table: tabKT V4 Misc, where: "name = '${n}'" }

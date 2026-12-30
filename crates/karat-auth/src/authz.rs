@@ -1,12 +1,12 @@
-//! Header `Authorization` (FR-AUTH-3; docs/m2/auth.md 2.10, 2.11, 7.4): port `auth.py:validate_auth`,
-//! `validate_oauth`, `validate_auth_via_api_keys`, `validate_api_key_secret`, `validate_auth_via_hooks`, dan
+//! The `Authorization` header (FR-AUTH-3; docs/m2/auth.md 2.10, 2.11, 7.4): port of `auth.py:validate_auth`,
+//! `validate_oauth`, `validate_auth_via_api_keys`, `validate_api_key_secret`, `validate_auth_via_hooks`, and
 //! `__init__.py:set_user`.
 //!
-//! Dipanggil pipeline untuk semua method (termasuk `OPTIONS`) setelah `HTTPRequest` (login/resume, CSRF). Header
-//! dibaca sebagai byte (werkzeug: latin-1) lalu dipecah `str.split(" ")`: hanya tepat dua bagian yang diproses.
-//! `AttributeError`/`TypeError`/`ValueError` di blok API key ditelan ([`ApiKeyError::Swallowed`]); kegagalan base64
-//! (`binascii.Error`) menjadi 400 `InvalidAuthorizationToken`; dua bagian tanpa user menjadi 401
-//! `AuthenticationError` tanpa pesan.
+//! The pipeline calls it for every method (including `OPTIONS`) after `HTTPRequest` (login/resume, CSRF). The header
+//! is read as bytes (werkzeug: latin-1) and then split with `str.split(" ")`: only exactly two parts are processed.
+//! `AttributeError`/`TypeError`/`ValueError` in the API key block are swallowed ([`ApiKeyError::Swallowed`]); a base64
+//! failure (`binascii.Error`) becomes 400 `InvalidAuthorizationToken`; two parts without a user become 401
+//! `AuthenticationError` without a message.
 
 use crate::b64::{PyB64Error, py_b64decode};
 use crate::crypto::{Decrypted, get_decrypted_password};
@@ -17,12 +17,12 @@ use karat_db::query::QueryError;
 use sea_query::{Alias, Expr, ExprTrait, Order, Query};
 use serde_json::Map;
 
-/// Hasil blok `try` `validate_auth_via_api_keys` yang tidak sukses.
+/// Result of the `try` block of `validate_auth_via_api_keys` when it does not succeed.
 #[derive(Debug)]
 pub enum ApiKeyError {
     /// `except (AttributeError, TypeError, ValueError): pass`.
     Swallowed,
-    /// `AuthenticationError`, `InvalidAuthorizationToken`, dan error lain yang lolos.
+    /// `AuthenticationError`, `InvalidAuthorizationToken`, and other errors that escape.
     Raise(FrappeError),
 }
 
@@ -32,7 +32,7 @@ impl From<FrappeError> for ApiKeyError {
     }
 }
 
-/// Teks header seperti werkzeug: setiap byte menjadi satu karakter (latin-1).
+/// Header text as in werkzeug: every byte becomes one character (latin-1).
 pub fn latin1(bytes: &[u8]) -> String {
     bytes.iter().map(|&b| char::from(b)).collect()
 }
@@ -79,9 +79,9 @@ pub async fn validate_auth(ctx: &mut Ctx) -> FrappeResult<()> {
     Ok(())
 }
 
-/// `auth.py:validate_oauth`: hanya `Bearer`. `frappe.db.get_value("OAuth Bearer Token", token, "scopes")` yang
-/// None (token tidak ada) membuat `.split` gagal `AttributeError` yang ditelan. `str.lower()` pada teks latin-1
-/// hanya menghasilkan `"bearer"` dari huruf ASCII, jadi perbandingan ASCII tanpa huruf besar-kecil setara.
+/// `auth.py:validate_oauth`: `Bearer` only. When `frappe.db.get_value("OAuth Bearer Token", token, "scopes")` is
+/// None (the token does not exist), `.split` fails with an `AttributeError` that is swallowed. `str.lower()` on latin-1
+/// text only yields `"bearer"` from ASCII letters, so a case-insensitive ASCII comparison is equivalent.
 async fn validate_oauth(ctx: &mut Ctx, auth_type: &[u8], token: &[u8]) -> FrappeResult<()> {
     if !auth_type.eq_ignore_ascii_case(b"bearer") {
         return Ok(());
@@ -97,8 +97,8 @@ async fn validate_oauth(ctx: &mut Ctx, auth_type: &[u8], token: &[u8]) -> Frappe
         _ => None,
     });
     if scopes.is_some() {
-        // STUB S-AUTH-12: oauthlib verify_request untuk OAuth Bearer Token yang ada (M7).
-        return Err(ctx.not_implemented("Authorization Bearer dengan OAuth Bearer Token"));
+        // STUB S-AUTH-12: oauthlib verify_request for an existing OAuth Bearer Token (M7).
+        return Err(ctx.not_implemented("Authorization Bearer with an OAuth Bearer Token"));
     }
     Ok(())
 }
@@ -126,7 +126,7 @@ async fn validate_auth_via_api_keys(
                 )));
             }
         };
-        // frappe.safe_decode: UnicodeDecodeError (ValueError) ditelan.
+        // frappe.safe_decode: UnicodeDecodeError (ValueError) is swallowed.
         let text = String::from_utf8(decoded).map_err(|_| ApiKeyError::Swallowed)?;
         split_pair(&text)?
     } else if kind == b"token" {
@@ -137,7 +137,7 @@ async fn validate_auth_via_api_keys(
     validate_api_key_secret(ctx, &pair.0, &pair.1, source.as_deref()).await
 }
 
-/// `api_key, api_secret = s.split(":")`: selain tepat dua bagian `ValueError`.
+/// `api_key, api_secret = s.split(":")`: anything but exactly two parts is a `ValueError`.
 fn split_pair(s: &str) -> Result<(String, String), ApiKeyError> {
     let mut it = s.split(':');
     match (it.next(), it.next(), it.next()) {
@@ -160,10 +160,10 @@ async fn validate_api_key_secret(
         .filter(|s| !s.is_empty())
         .unwrap_or("User")
         .to_owned();
-    // frappe.db.get_value(doctype, {"api_key": api_key, "enabled": True}, ["name"]): exception apa pun (DocType atau
-    // kolom tidak ada) menjadi AuthenticationError. Collation kolom menentukan perbandingan api_key (tidak peka huruf).
-    // `frappe.qb.get_query` -> query_builder/builder.py:Base.validate_doctype (TABLE_NAME_PATTERN ASCII) lebih dulu,
-    // sebelum meta dibaca: satu pesan "Invalid DocType: X" (temuan review RULE2-5).
+    // frappe.db.get_value(doctype, {"api_key": api_key, "enabled": True}, ["name"]): any exception (missing DocType or
+    // column) becomes AuthenticationError. The column collation decides how api_key is compared (case-insensitive).
+    // `frappe.qb.get_query` -> query_builder/builder.py:Base.validate_doctype (ASCII TABLE_NAME_PATTERN) runs first,
+    // before the meta is read: one message "Invalid DocType: X" (review finding RULE2-5).
     if let Err(e) = karat_db::query::validate_doctype(&doctype) {
         if let QueryError::Throw { exc, message, .. } = e {
             let _ = ctx.throw(exc, message);
@@ -171,9 +171,9 @@ async fn validate_api_key_secret(
         return Err(ApiKeyError::Raise(authentication_error()));
     }
     if doctype != "User" && !doctype_exists(ctx, &doctype).await? {
-        // database/query.py:Engine._validate_and_prepare_filter_field: `frappe.get_meta(self.doctype)` per field
-        // filter (`api_key`, `enabled`) di dalam `try ... except DoesNotExistError`; `frappe.throw` di get_meta sudah
-        // menaruh pesannya di message_log, jadi 401 membawa dua pesan "DocType X not found" (oracle).
+        // database/query.py:Engine._validate_and_prepare_filter_field: `frappe.get_meta(self.doctype)` per filter field
+        // (`api_key`, `enabled`) inside `try ... except DoesNotExistError`; the `frappe.throw` in get_meta has already
+        // put its message in message_log, so the 401 carries two "DocType X not found" messages (oracle).
         for _ in ["api_key", "enabled"] {
             let _ = ctx.throw(
                 ExcType::DoesNotExistError,
@@ -182,8 +182,8 @@ async fn validate_api_key_secret(
         }
         return Err(ApiKeyError::Raise(authentication_error()));
     }
-    // Identifier tabel = teks header apa adanya (bukan nama kanonis tabDocType): nama tabel MariaDB peka huruf,
-    // jadi `kt simple` gagal 1146 seperti upstream. Dibangun sea-query (D-6).
+    // The table identifier is the header text as is (not the canonical tabDocType name): MariaDB table names are
+    // case-sensitive, so `kt simple` fails with 1146 as upstream does. Built with sea-query (D-6).
     let stmt = Query::select()
         .column("name")
         .from(Alias::new(karat_db::table_name(&doctype)))
@@ -212,7 +212,7 @@ async fn validate_api_key_secret(
         return Err(ApiKeyError::Raise(authentication_error()));
     }
     let user = if doctype == "User" {
-        // frappe.db.get_value("User", {"api_key": api_key}, ["name"]) tanpa filter enabled.
+        // frappe.db.get_value("User", {"api_key": api_key}, ["name"]) without an enabled filter.
         first_str(
             ctx,
             "select `name` from `tabUser` where `api_key` = ? order by `creation` desc limit 1",
@@ -232,7 +232,8 @@ async fn validate_api_key_secret(
             .map_err(FrappeError::from)?;
         first_text(rows)
     };
-    // frappe.local.login_manager.user in ("", "Guest"): tanpa login_manager (OPTIONS) AttributeError ditelan.
+    // frappe.local.login_manager.user in ("", "Guest"): without login_manager (OPTIONS) the AttributeError is
+    // swallowed.
     let Some(lm_user) = ctx.ext.get::<LoginManager>().map(|lm| lm.user.clone()) else {
         return Err(ApiKeyError::Swallowed);
     };
@@ -243,7 +244,7 @@ async fn validate_api_key_secret(
     Ok(())
 }
 
-/// `frappe.get_meta(doctype)` berhasil: baris `tabDocType` ada (collation tabel, tidak peka huruf).
+/// `frappe.get_meta(doctype)` succeeds: the `tabDocType` row exists (table collation, case-insensitive).
 async fn doctype_exists(ctx: &mut Ctx, doctype: &str) -> FrappeResult<bool> {
     Ok(first_str(
         ctx,
@@ -259,7 +260,7 @@ async fn first_str(ctx: &mut Ctx, sql: &str, param: &str) -> FrappeResult<Option
     Ok(first_text(rows))
 }
 
-/// Kolom pertama baris pertama bila teks.
+/// The first column of the first row, if it is text.
 fn first_text(rows: Vec<karat_db::Row>) -> Option<String> {
     rows.into_iter()
         .next()
@@ -269,9 +270,9 @@ fn first_text(rows: Vec<karat_db::Row>) -> Option<String> {
         })
 }
 
-/// `frappe.set_user(username)`: `session.user = session.sid = username`, `session.data = {}`, cache per request
-/// dibuang, `form_dict` dikosongkan (pemanggil memulihkannya). Cookie tidak berubah. `ctx.user_type` mengikuti
-/// User baru (`is_system_user()` untuk traceback dan permission).
+/// `frappe.set_user(username)`: `session.user = session.sid = username`, `session.data = {}`, the per-request caches
+/// are dropped, `form_dict` is emptied (the caller restores it). Cookies do not change. `ctx.user_type` follows
+/// the new User (`is_system_user()` for tracebacks and permissions).
 pub async fn set_user(ctx: &mut Ctx, user: &str) -> FrappeResult<()> {
     if let Some(s) = ctx.ext.get_mut::<Session>() {
         s.user = user.to_owned();
@@ -292,7 +293,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn pecah_header_seperti_str_split() {
+    fn splits_header_like_str_split() {
         assert_eq!(split_header(b"token a:b").len(), 2);
         assert_eq!(split_header(b"token  a:b").len(), 3);
         assert_eq!(split_header(b"token\ta:b").len(), 1);
@@ -302,7 +303,7 @@ mod tests {
     }
 
     #[test]
-    fn pasangan_key_secret() {
+    fn key_secret_pair() {
         assert!(matches!(split_pair("a:b"), Ok((k, v)) if k == "a" && v == "b"));
         assert!(matches!(split_pair(":b"), Ok((k, _)) if k.is_empty()));
         assert!(matches!(split_pair("abc"), Err(ApiKeyError::Swallowed)));
@@ -312,7 +313,7 @@ mod tests {
     #[test]
     fn latin1_per_byte() {
         assert_eq!(latin1(b"a\xe9"), "a\u{e9}");
-        // Byte non-ASCII di Basic: str non-ASCII -> ValueError (ditelan, 401).
+        // Non-ASCII byte in Basic: non-ASCII str -> ValueError (swallowed, 401).
         assert_eq!(
             py_b64decode(latin1(b"YTp\xe9").as_bytes()),
             Err(PyB64Error::NonAscii)

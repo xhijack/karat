@@ -1,0 +1,129 @@
+# FR-DESK (M6 s38): the final recipients of one email
+# (`communication/mixins.py: mail_recipients, mail_cc, mail_bcc, exclude_emails_list`): the same address in several
+# fields, a copy for the sender, and a user with `thread_notify` 0; tidied address lists (`utils: list_to_str`); and the
+# response time of the document (`communication.py: update_first_response_time, set_avg_response_time`). At most one
+# final address per field: upstream orders them by a `set` (DEV-117). Their rows in the queue also come from a `set`
+# across the fields, so the content of `tabEmail Queue Recipient` is compared by dbdiff per queue entry without order
+# (rule `unordered_children`, K-M6-88), not by `db_check`. reset: writes Email Account, DocType, User, Communication,
+# Email Queue.
+name: write/email/composer_recipients
+as: Administrator
+milestone: M6
+isolation: reset
+ddl: true
+oracle: oe
+headers:
+  Accept: application/json
+  Origin: "${origin}"
+  X-Requested-With: XMLHttpRequest
+vars:
+  tulis: frappe.core.doctype.communication.email.make
+  kirim: frappe.email.doctype.email_queue.email_queue.send_now
+steps:
+  - name: outgoing account
+    request:
+      method: POST
+      path: /api/method/frappe.client.insert
+      json:
+        doc:
+          doctype: Email Account
+          email_account_name: KT S38
+          email_id: kt-s38@example.com
+          enable_outgoing: 1
+          default_outgoing: 1
+          password: "Karat#Sink1"
+          smtp_server: "${smtp_host}"
+          smtp_port: "${smtp_port}"
+    expect_same: [status]
+
+  - name: user without conversation emails
+    request:
+      method: POST
+      path: /api/method/frappe.client.set_value
+      json: { doctype: User, name: user_perm@example.com, fieldname: thread_notify, value: 0 }
+    expect_same: [status, "body.message.thread_notify"]
+
+  - name: DocType with a response time
+    request:
+      method: POST
+      path: /api/method/frappe.client.insert
+      json:
+        doc:
+          doctype: DocType
+          name: KT S38 Tiket
+          module: Karat Fixtures V4
+          custom: 1
+          naming_rule: By fieldname
+          autoname: "field:judul"
+          fields:
+            - { fieldname: judul, label: Judul, fieldtype: Data, reqd: 1 }
+            - { fieldname: first_responded_on, label: First Responded On, fieldtype: Datetime }
+            - { fieldname: first_response_time, label: First Response Time, fieldtype: Duration }
+            - { fieldname: avg_response_time, label: Average Response Time, fieldtype: Duration }
+          permissions: [{ role: System Manager, read: 1, write: 1, create: 1, email: 1 }]
+    expect_same: [status]
+
+  - name: ticket
+    request:
+      method: POST
+      path: /api/method/frappe.client.insert
+      json: { doc: { doctype: KT S38 Tiket, judul: Tiket S38 } }
+    expect_same: [status, "body.message.name"]
+
+  - name: customer email
+    request:
+      method: POST
+      path: "/api/method/${tulis}"
+      json: { doctype: KT S38 Tiket, name: Tiket S38, sender: tamu.s38@example.com, recipients: kt-s38@example.com, subject: Tanya, content: "<p>Tanya</p>", sent_or_received: Received, send_email: 0 }
+    expect_same: [status, "body.message.emails_not_sent_to"]
+    db_check:
+      - { table: "tabKT S38 Tiket", columns: [name, first_responded_on, first_response_time, avg_response_time] }
+
+  - name: duplicate addresses, copy to the sender, and a user who does not want email
+    request:
+      method: POST
+      path: "/api/method/${tulis}"
+      json:
+        doctype: KT S38 Tiket
+        name: Tiket S38
+        sender: kt-s38@example.com
+        recipients: [" Budi S38 <Budi.S38@example.com> "]
+        cc: "budi.s38@example.com, user_perm@example.com"
+        bcc: "arsip.s38@example.com, BUDI.s38@example.com"
+        send_me_a_copy: 1
+        subject: "Re: Tanya"
+        content: "<p>Jawab</p>"
+        send_email: 1
+    expect_same: [status, "body.message.emails_not_sent_to", "body._server_messages"]
+    capture:
+      surat: { path: "body.message.name" }
+    db_check:
+      - { table: tabCommunication, where: "name = '${surat}'", columns: [recipients, cc, bcc, sender, status] }
+      - { table: tabEmail Queue, columns: [status, sender, show_as_cc, communication, expose_recipients] }
+
+  - name: response time filled in
+    request:
+      method: POST
+      path: /api/method/frappe.client.get_list
+      json:
+        doctype: KT S38 Tiket
+        fields: [name]
+        filters: [[first_responded_on, is, set], [first_response_time, ">", 0], [avg_response_time, ">", 0], [avg_response_time, "<", 600]]
+    expect_same: [status, body]
+
+  - name: queue
+    request:
+      method: POST
+      path: /api/method/frappe.client.get_list
+      json: { doctype: Email Queue, filters: { communication: "${surat}" }, fields: [name] }
+    expect_same: [status, "body.message.$len"]
+    capture:
+      antre: { path: "body.message[0].name" }
+
+  - name: email sent
+    request:
+      method: POST
+      path: "/api/method/${kirim}"
+      json: { name: "${antre}" }
+    expect_mail: { count: 3 }
+    expect_same: [status, body, mail]

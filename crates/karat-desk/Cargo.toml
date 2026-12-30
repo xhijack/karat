@@ -1,6 +1,6 @@
 [package]
 name = "karat-desk"
-description = "Method frappe.desk.* dan frappe.client.*, boot payload, halaman web (/login, /desk)"
+description = "Methods of frappe.desk.* and frappe.client.*, boot payload, web pages (/login, /desk)"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -20,22 +20,24 @@ karat-http = { path = "../karat-http" }
 karat-meta = { path = "../karat-meta" }
 karat-perm = { path = "../karat-perm" }
 karat-sdk = { path = "../karat-sdk" }
-minijinja.workspace = true
+minijinja = { workspace = true, features = ["unstable_machinery"] }
 minijinja-contrib.workspace = true
 regex.workspace = true
 # K-G1-2: parser XML Custom Icon (`boot/custom_icon.rs`, S6b N6).
 roxmltree.workspace = true
 serde_json.workspace = true
-# M4-D6: kunci item sidebar tak bertaut (`nav/keys.rs`, S6a).
-sha1.workspace = true
 sha2.workspace = true
 thiserror.workspace = true
 time.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
-# M5 S10: antrean uji karat_jobs::testing untuk jalur enqueue (migrasi DEV-29, M5-D9 a).
+# M5 S10: the test queue karat_jobs::testing for the enqueue path (DEV-29 migration, M5-D9 a).
 karat-jobs = { path = "../karat-jobs" }
+# M6 S6: the list of excluded files of the frappe package (`www/mod.rs:excluded_modules`).
+karat-upstream = { path = "../karat-upstream" }
 time = { workspace = true, features = ["macros"] }
 tokio.workspace = true
 tower.workspace = true
+# M6 S37: opens the exported .xlsx file (`tests/m6s37_xlsx_db.rs`).
+zip.workspace = true

@@ -1,14 +1,14 @@
-//! Kunci oracle `scripts/harness.sh` (M4-D21 a, docs/m4/plan.md tahap S2): uji dua proses. Kunci eksklusif jendela
-//! (`oracle_window_begin`) menahan kunci bersama (`oracle_lock_shared`) dan sebaliknya; dua kunci bersama boleh
-//! serentak; perintah yang membawa token jendela tidak menunggu jendelanya sendiri.
+//! Oracle lock of `scripts/harness.sh` (M4-D21 a, docs/m4/plan.md stage S2): two-process tests. The exclusive
+//! window lock (`oracle_window_begin`) blocks the shared lock (`oracle_lock_shared`) and vice versa; two shared
+//! locks may be held concurrently; a command that carries the window token does not wait for its own window.
 //!
-//! Sejak M5 (docs/m5/plan.md M5-D5 k, M5-D18 h butir 1): penanda kotor `<kunci>.dirty` yang ditulis
-//! `oracle_window_begin` dan hanya dihapus `oracle_dirty_clear` menolak kunci bersama walau penahan jendela sudah mati,
-//! dan `restore_oracle`/`reset_oracle_files`/`flush_oracle_cache` di luar jendela gagal `TIDAK-DIJALANKAN` tanpa
-//! memanggil `docker`.
+//! Since M5 (docs/m5/plan.md M5-D5 k, M5-D18 h item 1): the dirty marker `<lock>.dirty`, written by
+//! `oracle_window_begin` and removed only by `oracle_dirty_clear`, rejects shared locks even when the window holder
+//! is dead, and `restore_oracle`/`reset_oracle_files`/`flush_oracle_cache` outside a window fail with `NOT-RUN`
+//! without calling `docker`.
 //!
-//! Memakai file kunci sementara (`KARAT_ORACLE_LOCK`), bukan `/tmp/karat-oracle.lock`, jadi aman dijalankan saat agen
-//! lain memegang kunci oracle sungguhan. Butuh `bash`, `flock`, dan `setsid` (util-linux).
+//! Uses a temporary lock file (`KARAT_ORACLE_LOCK`), not `/tmp/karat-oracle.lock`, so it is safe to run while
+//! another agent holds the real oracle lock. Needs `bash`, `flock`, and `setsid` (util-linux).
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -56,7 +56,8 @@ impl Env {
         self.cmd(script).output().unwrap()
     }
 
-    /// Proses latar yang memegang kunci bersama sampai file `release` dihapus; menunggu sampai kunci didapat.
+    /// Background process that holds the shared lock until the `release` file is removed; waits until the lock is
+    /// obtained.
     fn hold_shared(&self, name: &str) -> (Child, PathBuf) {
         let ready = self.dir.join(format!("{name}.ready"));
         let hold = self.dir.join(format!("{name}.hold"));
@@ -72,7 +73,7 @@ impl Env {
             .stderr(Stdio::piped())
             .spawn()
             .unwrap();
-        wait_for(|| ready.exists(), "pemegang kunci bersama siap");
+        wait_for(|| ready.exists(), "shared lock holder ready");
         (child, hold)
     }
 
@@ -90,7 +91,7 @@ impl Env {
 
 impl Drop for Env {
     fn drop(&mut self) {
-        // Tutup jendela yang tersisa (penahan setsid) sebelum direktori dihapus.
+        // Close a leftover window (setsid holder) before the directory is removed.
         let t = self.token();
         if !t.is_empty() {
             let _ = self
@@ -107,7 +108,7 @@ fn wait_for(mut f: impl FnMut() -> bool, what: &str) {
     while !f() {
         assert!(
             start.elapsed() < Duration::from_secs(20),
-            "tidak terjadi: {what}"
+            "did not happen: {what}"
         );
         std::thread::sleep(Duration::from_millis(50));
     }
@@ -118,10 +119,10 @@ fn stderr(o: &Output) -> String {
 }
 
 #[test]
-fn jendela_menahan_kunci_bersama() {
+fn window_blocks_shared_lock() {
     let env = Env::new("excl");
-    // Proses 1 membuka jendela; penahannya hidup setelah shell pembuka keluar.
-    let open = env.run("oracle_window_begin uji-excl");
+    // Process 1 opens a window; its holder lives on after the opening shell exits.
+    let open = env.run("oracle_window_begin test-excl");
     assert!(open.status.success(), "{}", stderr(&open));
     let token = env.token();
     assert!(token.starts_with('w'), "token: {token:?}");
@@ -130,77 +131,74 @@ fn jendela_menahan_kunci_bersama() {
         format!("export KARAT_ORACLE_WINDOW={token}")
     );
 
-    // Proses 2 tanpa token: gagal cepat, atau gagal sesudah batas tunggu.
+    // Process 2 without a token: fails fast, or fails after the wait limit.
     let fast = env.run("ORACLE_LOCK_WAIT=0 oracle_lock_shared");
     assert_eq!(fast.status.code(), Some(1));
     assert!(
-        stderr(&fast).contains("jendela oracle aktif"),
+        stderr(&fast).contains("oracle window active"),
         "{}",
         stderr(&fast)
     );
-    assert!(stderr(&fast).contains("uji-excl"), "{}", stderr(&fast));
+    assert!(stderr(&fast).contains("test-excl"), "{}", stderr(&fast));
     let t0 = Instant::now();
     let slow = env.run("ORACLE_LOCK_WAIT=1 oracle_lock_shared");
     assert_eq!(slow.status.code(), Some(1));
     assert!(t0.elapsed() >= Duration::from_millis(900));
     assert!(
-        stderr(&slow).contains("tidak didapat dalam 1 detik"),
+        stderr(&slow).contains("not acquired within 1 seconds"),
         "{}",
         stderr(&slow)
     );
 
-    // Proses 3 dengan token jendela: tidak menunggu dirinya sendiri; jendela kedua di dalamnya no-op.
+    // Process 3 with the window token: does not wait for itself; a second window inside it is a no-op.
     let inside = env
-        .cmd("ORACLE_LOCK_WAIT=0 oracle_lock_shared && oracle_window_begin lagi && inside_oracle_window")
+        .cmd("ORACLE_LOCK_WAIT=0 oracle_lock_shared && oracle_window_begin again && inside_oracle_window")
         .env("KARAT_ORACLE_WINDOW", &token)
         .output()
         .unwrap();
     assert!(inside.status.success(), "{}", stderr(&inside));
-    assert!(stderr(&inside).contains("kunci bersama oracle tidak diambil"));
+    assert!(stderr(&inside).contains("the oracle shared lock is not taken"));
 
-    // M5-D5 k: penanda kotor ditulis saat jendela dibuka; menghapusnya butuh token jendela.
+    // M5-D5 k: the dirty marker is written when the window opens; removing it needs the window token.
     let dirty = env.dirty();
     let text = std::fs::read_to_string(&dirty).unwrap();
-    assert!(text.contains("label=uji-excl\n"), "{text}");
+    assert!(text.contains("label=test-excl\n"), "{text}");
     assert!(text.contains(&format!("token={token}\n")), "{text}");
     let clear = env.run("oracle_dirty_clear");
     assert_eq!(clear.status.code(), Some(1));
-    assert!(
-        stderr(&clear).contains("TIDAK-DIJALANKAN"),
-        "{}",
-        stderr(&clear)
-    );
+    assert!(stderr(&clear).contains("NOT-RUN"), "{}", stderr(&clear));
     assert!(dirty.exists());
 
-    // Token salah tidak boleh menutup jendela.
+    // A wrong token must not close the window.
     let wrong = env
         .cmd("oracle_window_end")
-        .env("KARAT_ORACLE_WINDOW", "w-palsu")
+        .env("KARAT_ORACLE_WINDOW", "w-fake")
         .output()
         .unwrap();
     assert_eq!(wrong.status.code(), Some(1));
     assert_eq!(env.token(), token);
 
-    // Langkah akhir jendela lulus: penanda dihapus, lalu tutup; kunci bersama langsung tersedia.
+    // The final step of the window passes: the marker is removed, then the window closes; the shared lock is available
+    // at once.
     let close = env
         .cmd("oracle_dirty_clear && oracle_window_end")
         .env("KARAT_ORACLE_WINDOW", &token)
         .output()
         .unwrap();
     assert!(close.status.success(), "{}", stderr(&close));
-    assert!(!stderr(&close).contains("PERINGATAN"), "{}", stderr(&close));
+    assert!(!stderr(&close).contains("WARNING"), "{}", stderr(&close));
     assert!(!dirty.exists());
     assert_eq!(env.token(), "");
     let after = env.run("ORACLE_LOCK_WAIT=0 oracle_lock_shared && ! inside_oracle_window");
     assert!(after.status.success(), "{}", stderr(&after));
 }
 
-/// M5-D5 k: jendela yang ditutup tanpa `oracle_dirty_clear` meninggalkan penanda; kunci bersama (dengan atau tanpa
-/// tunggu) ditolak sampai jendela berikutnya menyelesaikan pemulihan.
+/// M5-D5 k: a window closed without `oracle_dirty_clear` leaves the marker; shared locks (with or without
+/// waiting) are rejected until the next window completes the restore.
 #[test]
-fn penanda_kotor_menolak_kunci_bersama() {
+fn dirty_marker_rejects_shared_lock() {
     let env = Env::new("dirty");
-    let open = env.run("oracle_window_begin uji-dirty");
+    let open = env.run("oracle_window_begin test-dirty");
     assert!(open.status.success(), "{}", stderr(&open));
     let token = env.token();
     let close = env
@@ -210,7 +208,7 @@ fn penanda_kotor_menolak_kunci_bersama() {
         .unwrap();
     assert!(close.status.success(), "{}", stderr(&close));
     assert!(
-        stderr(&close).contains("PERINGATAN: jendela ditutup dengan penanda kotor"),
+        stderr(&close).contains("WARNING: window closed with dirty marker"),
         "{}",
         stderr(&close)
     );
@@ -219,24 +217,24 @@ fn penanda_kotor_menolak_kunci_bersama() {
         let t0 = Instant::now();
         let o = env.run(&format!("ORACLE_LOCK_WAIT={wait} oracle_lock_shared"));
         assert_eq!(o.status.code(), Some(1), "wait {wait}: {}", stderr(&o));
-        assert!(stderr(&o).contains("oracle kotor"), "{}", stderr(&o));
-        assert!(stderr(&o).contains("'uji-dirty'"), "{}", stderr(&o));
+        assert!(stderr(&o).contains("oracle is dirty"), "{}", stderr(&o));
+        assert!(stderr(&o).contains("'test-dirty'"), "{}", stderr(&o));
         assert!(
             t0.elapsed() < Duration::from_secs(2),
-            "penanda kotor harus gagal tanpa menunggu"
+            "a dirty marker must fail without waiting"
         );
     }
-    // Kunci bersama yang ditolak tidak tertinggal: jendela berikutnya langsung terbuka dan mencatat penanda lama.
-    let open = env.run("ORACLE_WINDOW_WAIT=1 oracle_window_begin uji-pulih");
+    // A rejected shared lock is not left behind: the next window opens at once and notes the old marker.
+    let open = env.run("ORACLE_WINDOW_WAIT=1 oracle_window_begin test-recover");
     assert!(open.status.success(), "{}", stderr(&open));
     assert!(
-        stderr(&open).contains("masih ada; mulai dari langkah pemulihan"),
+        stderr(&open).contains("still exists; start from the restore step"),
         "{}",
         stderr(&open)
     );
     let text = std::fs::read_to_string(env.dirty()).unwrap();
-    assert!(text.contains("label=uji-pulih\n"), "{text}");
-    assert!(text.contains("prev=uji-dirty\n"), "{text}");
+    assert!(text.contains("label=test-recover\n"), "{text}");
+    assert!(text.contains("prev=test-dirty\n"), "{text}");
     let token = env.token();
     let done = env
         .cmd("oracle_dirty_clear && oracle_window_end")
@@ -249,11 +247,11 @@ fn penanda_kotor_menolak_kunci_bersama() {
     assert!(after.status.success(), "{}", stderr(&after));
 }
 
-/// M5-D18 h butir 1: tanpa token jendela, pemulihan, reset berkas, dan FLUSHALL oracle gagal `TIDAK-DIJALANKAN`
-/// sebelum `docker` dipanggil (program `docker` tiruan di PATH mencatat setiap panggilan).
+/// M5-D18 h item 1: without a window token, the oracle restore, file reset, and FLUSHALL fail with `NOT-RUN`
+/// before `docker` is called (a fake `docker` program in PATH records every call).
 #[test]
-fn pagar_oracle_hidup_tanpa_token() {
-    let env = Env::new("pagar");
+fn live_oracle_fence_without_token() {
+    let env = Env::new("guard");
     let bin = env.dir.join("bin");
     std::fs::create_dir_all(&bin).unwrap();
     let calls = env.dir.join("docker-calls");
@@ -280,8 +278,8 @@ fn pagar_oracle_hidup_tanpa_token() {
         std::env::var("PATH").unwrap_or_default()
     );
     for f in ["restore_oracle", "reset_oracle_files", "flush_oracle_cache"] {
-        // Token palsu dan tanpa token: sama-sama ditolak.
-        for token in [None, Some("w-palsu")] {
+        // A false token and no token: both rejected.
+        for token in [None, Some("w-fake")] {
             let mut c = env.cmd(&format!("{f}; echo rc=$?"));
             c.env("PATH", &path);
             if let Some(t) = token {
@@ -290,20 +288,16 @@ fn pagar_oracle_hidup_tanpa_token() {
             let o = c.output().unwrap();
             let out = String::from_utf8_lossy(&o.stdout).into_owned();
             assert!(out.contains("rc=1"), "{f} {token:?}: {out} {}", stderr(&o));
-            assert!(
-                stderr(&o).contains("TIDAK-DIJALANKAN"),
-                "{f}: {}",
-                stderr(&o)
-            );
+            assert!(stderr(&o).contains("NOT-RUN"), "{f}: {}", stderr(&o));
         }
     }
     assert!(
         !calls.exists(),
-        "docker terpanggil tanpa jendela: {}",
+        "docker was called without a window: {}",
         std::fs::read_to_string(&calls).unwrap_or_default()
     );
-    // Di dalam jendela sendiri pagar terbuka: flush_oracle_cache sampai ke docker (tiruan).
-    let open = env.run("oracle_window_begin uji-pagar");
+    // Inside its own window the guard is open: flush_oracle_cache reaches the (fake) docker.
+    let open = env.run("oracle_window_begin test-guard");
     assert!(open.status.success(), "{}", stderr(&open));
     let token = env.token();
     let o = env
@@ -321,33 +315,29 @@ fn pagar_oracle_hidup_tanpa_token() {
 }
 
 #[test]
-fn kunci_bersama_menahan_jendela() {
+fn shared_lock_blocks_window() {
     let env = Env::new("shared");
-    // Dua pemegang bersama serentak.
+    // Two concurrent shared holders.
     let (mut a, hold_a) = env.hold_shared("a");
     let (mut b, hold_b) = env.hold_shared("b");
 
-    // Jendela menunggu semua kunci bersama lepas; dengan batas 1 detik gagal.
+    // The window waits until all shared locks are released; with a limit of 1 second it fails.
     let t0 = Instant::now();
-    let fail = env.run("ORACLE_WINDOW_WAIT=1 oracle_window_begin uji-shared");
+    let fail = env.run("ORACLE_WINDOW_WAIT=1 oracle_window_begin test-shared");
     assert_eq!(fail.status.code(), Some(1), "{}", stderr(&fail));
     assert!(t0.elapsed() >= Duration::from_millis(900));
-    assert!(
-        stderr(&fail).contains("masih dipegang"),
-        "{}",
-        stderr(&fail)
-    );
+    assert!(stderr(&fail).contains("still held"), "{}", stderr(&fail));
     assert_eq!(env.token(), "");
 
-    // Satu pemegang lepas: masih tertahan pemegang kedua.
+    // One holder releases: still blocked by the second holder.
     std::fs::remove_file(&hold_a).unwrap();
     assert!(a.wait().unwrap().success());
-    let fail = env.run("ORACLE_WINDOW_WAIT=1 oracle_window_begin uji-shared");
+    let fail = env.run("ORACLE_WINDOW_WAIT=1 oracle_window_begin test-shared");
     assert_eq!(fail.status.code(), Some(1));
 
-    // Jendela yang sedang menunggu mendapat kunci begitu pemegang terakhir lepas.
+    // A waiting window gets the lock as soon as the last holder releases.
     let waiting = env
-        .cmd("ORACLE_WINDOW_WAIT=20 oracle_window_begin uji-shared")
+        .cmd("ORACLE_WINDOW_WAIT=20 oracle_window_begin test-shared")
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
@@ -356,7 +346,7 @@ fn kunci_bersama_menahan_jendela() {
     assert_eq!(
         env.token(),
         "",
-        "jendela tidak boleh terbuka selama kunci bersama dipegang"
+        "the window must not open while the shared lock is held"
     );
     std::fs::remove_file(&hold_b).unwrap();
     assert!(b.wait().unwrap().success());
@@ -365,7 +355,7 @@ fn kunci_bersama_menahan_jendela() {
     let token = env.token();
     assert!(!token.is_empty());
 
-    // Selama jendela terbuka, kunci bersama baru ditolak.
+    // While the window is open, new shared locks are rejected.
     let fast = env.run("ORACLE_LOCK_WAIT=0 oracle_lock_shared");
     assert_eq!(fast.status.code(), Some(1));
     let close = env
@@ -377,15 +367,19 @@ fn kunci_bersama_menahan_jendela() {
 }
 
 #[test]
-fn penahan_jendela_berumur_terbatas() {
+fn window_holder_has_limited_lifetime() {
     let env = Env::new("max");
-    let open = env.run("ORACLE_WINDOW_MAX=1 oracle_window_begin uji-max");
+    let open = env.run("ORACLE_WINDOW_MAX=1 oracle_window_begin test-max");
     assert!(open.status.success(), "{}", stderr(&open));
-    // Penahan keluar sendiri sesudah umur maksimum (penjaga bila agen gerbang mati tanpa oracle_window_end).
-    wait_for(|| env.token().is_empty(), "penahan jendela keluar sendiri");
-    // Kunci eksklusif lepas, tetapi penanda kotor tetap (M5-D5 k): kunci bersama ditolak, bukan "tersedia lagi".
+    // The holder exits by itself after the maximum age (a guard for a gate agent that dies without oracle_window_end).
+    wait_for(
+        || env.token().is_empty(),
+        "the window holder exits by itself",
+    );
+    // The exclusive lock is released, but the dirty marker stays (M5-D5 k): shared locks are rejected, not "available
+    // again".
     let o = env.run("ORACLE_LOCK_WAIT=0 oracle_lock_shared");
     assert_eq!(o.status.code(), Some(1), "{}", stderr(&o));
-    assert!(stderr(&o).contains("oracle kotor"), "{}", stderr(&o));
+    assert!(stderr(&o).contains("oracle is dirty"), "{}", stderr(&o));
     assert!(env.dirty().exists());
 }

@@ -1,9 +1,9 @@
 //! `frappe/desk/form/document_follow.py` (M5 S14, FR-DESK-7): `_follow_document`, `_unfollow_document`,
-//! `is_document_followed`. Dipakai method `update_follow`/`follow_document`/`unfollow_document`
-//! (`karat-desk/src/timeline/follow.rs`), insert dokumen (`follow_created_documents`, `model/document.py:insert`),
-//! share (`frappe/share.py:add_docshare`), dan assign (`frappe/desk/form/assign_to.py:_add`).
+//! `is_document_followed`. Used by the methods `update_follow`/`follow_document`/`unfollow_document`
+//! (`karat-desk/src/timeline/follow.rs`), document insert (`follow_created_documents`, `model/document.py:insert`),
+//! share (`frappe/share.py:add_docshare`), and assign (`frappe/desk/form/assign_to.py:_add`).
 //!
-//! Email ringkasan follow (`send_document_follow_mails`, scheduler) butuh Email Queue (M6) dan tidak di sini.
+//! The follow summary email (`send_document_follow_mails`, scheduler) needs Email Queue (M6) and is not here.
 
 use crate::DocState;
 use karat_core::{Ctx, Document, FrappeResult, MsgPrint, Value};
@@ -27,7 +27,7 @@ pub const LOG_TYPES: [&str; 14] = [
     "Console Log",
 ];
 
-/// DocType yang tidak pernah diikuti (`document_follow.py:_follow_document` 39-49).
+/// DocTypes that are never followed (`document_follow.py:_follow_document` 39-49).
 pub const NOT_FOLLOWED: [&str; 7] = [
     "Communication",
     "ToDo",
@@ -46,7 +46,7 @@ fn toast(ctx: &mut Ctx, msg: impl Into<String>) -> FrappeResult<()> {
 }
 
 /// `is_document_followed(doctype, doc_name, user)` (`document_follow.py` 269-272): `frappe.db.exists("Document
-/// Follow", {ref_doctype, ref_docname: str(doc_name), user})` (nama Document Follow atau None).
+/// Follow", {ref_doctype, ref_docname: str(doc_name), user})` (the Document Follow name or None).
 pub async fn is_document_followed(
     ctx: &mut Ctx,
     doctype: &str,
@@ -83,9 +83,9 @@ async fn document_follow_notify(ctx: &mut Ctx, user: &str) -> FrappeResult<bool>
         .is_some_and(crate::pyval::truthy))
 }
 
-/// `_follow_document(doctype, doc_name, user)` (`document_follow.py` 28-79): `None` padanan `return False`,
-/// `Some(doc)` padanan dokumen Document Follow yang baru disimpan. Toast (`msgprint alert`) di `_server_messages`
-/// untuk DocType tanpa `track_changes`, Administrator, dan user ber-`document_follow_notify` 0.
+/// `_follow_document(doctype, doc_name, user)` (`document_follow.py` 28-79): `None` corresponds to `return False`,
+/// `Some(doc)` to the newly saved Document Follow document. A toast (`msgprint alert`) in `_server_messages`
+/// for DocTypes without `track_changes`, Administrator, and users with `document_follow_notify` 0.
 pub async fn follow_document(
     ctx: &mut Ctx,
     doctype: &str,
@@ -135,21 +135,21 @@ pub async fn follow_document(
     st.doc.set("ref_docname", Value::from(doc_name));
     st.doc.set("user", Value::from(user));
     st.flags.ignore_permissions = true;
-    // Rekursi `insert` -> `follow_created_documents` -> `_follow_document` -> `insert`: dibox.
+    // Recursion `insert` -> `follow_created_documents` -> `_follow_document` -> `insert`: boxed.
     Box::pin(crate::lifecycle::insert(ctx, &mut st)).await?;
     toast(ctx, format!("Following document {doc_name}"))?;
     Ok(Some(st.doc))
 }
 
-/// `_unfollow_document(doctype, doc_name, user)` (`document_follow.py` 87-100): hapus Document Follow pertama milik
-/// user (`frappe.delete_doc(..., force=True)`), toast `Un-following document {name}`; tidak ada -> False.
+/// `_unfollow_document(doctype, doc_name, user)` (`document_follow.py` 87-100): delete the user's first Document
+/// Follow (`frappe.delete_doc(..., force=True)`), toast `Un-following document {name}`; none -> False.
 pub async fn unfollow_document(
     ctx: &mut Ctx,
     doctype: &str,
     doc_name: &str,
     user: &str,
 ) -> FrappeResult<bool> {
-    // `frappe.get_all("Document Follow", filters=..., fields=["name"], limit=1)` (urutan bawaan `creation desc`).
+    // `frappe.get_all("Document Follow", filters=..., fields=["name"], limit=1)` (default order `creation desc`).
     let rows = karat_db::sql(
         &mut ctx.db,
         "SELECT `name` FROM `tabDocument Follow` WHERE `ref_doctype` = ? AND `ref_docname` = ? AND `user` = ? \
@@ -168,7 +168,7 @@ pub async fn unfollow_document(
     else {
         return Ok(false);
     };
-    // `frappe.delete_doc("Document Follow", name, force=True)` (`ignore_missing` bawaan True).
+    // `frappe.delete_doc("Document Follow", name, force=True)` (`ignore_missing` defaults to True).
     let opts = crate::delete::DeleteOpts {
         force: true,
         ..crate::delete::DeleteOpts::default()
@@ -178,7 +178,7 @@ pub async fn unfollow_document(
     Ok(true)
 }
 
-/// Nilai field Document Follow baru (uji).
+/// Field values of a new Document Follow (tests).
 #[cfg(test)]
 fn values(doctype: &str, doc_name: &str, user: &str) -> indexmap::IndexMap<String, Value> {
     let mut v = indexmap::IndexMap::new();
@@ -193,7 +193,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn log_types_dan_doctype_tak_diikuti() {
+    fn log_types_and_unfollowed_doctypes() {
         for dt in [
             "ToDo",
             "Comment",

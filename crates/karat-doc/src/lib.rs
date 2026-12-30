@@ -1,32 +1,38 @@
-//! Lifecycle dokumen, naming, validasi, child table, Version (FR-DOC-1/3/6/7/9/10, slice M1).
+//! Document lifecycle, naming, validation, child tables, Version (FR-DOC-1/3/6/7/9/10, slice M1).
 //!
-//! Dokumen dinamis memakai [`karat_core::Document`]: `fields` meniru `Document.__dict__` (valid column, nilai dari
-//! klien apa adanya, plus key privat `__islocal`, `__unsaved`, `localname`, ...), `children` per fieldname Table.
-//! Modul:
+//! Dynamic documents use [`karat_core::Document`]: `fields` replicates `Document.__dict__` (valid columns, values
+//! from the client as is, plus the private keys `__islocal`, `__unsaved`, `localname`, ...), `children` per Table
+//! fieldname. Modules:
 //!
-//! - [`serialize`]: `get_valid_dict` dan `as_dict` (`no_nulls` untuk `getdoc`, null dipertahankan untuk `savedocs`).
-//! - [`load`]: `frappe.get_doc(doctype, name)` dari DB (tabel biasa, Single, child table).
-//! - [`lifecycle`]: `Document.insert` dan `Document.save` (`_save`) untuk action `Save` (M3: submit, cancel, discard);
-//!   [`save`] mengekspor ulang keduanya untuk pemanggil M1/M2.
-//! - [`links`] (`_validate_links`), [`perm_write`] (permlevel tulis), [`naming`], [`validate`], [`version`],
-//!   [`format`], [`num`], [`defaults`], [`db`]: langkah-langkahnya.
-//! - [`flags`]: `Document._action` dan `Document.flags` ([`Action`], [`DocFlags`]).
+//! - [`serialize`]: `get_valid_dict` and `as_dict` (`no_nulls` for `getdoc`, nulls are kept for `savedocs`).
+//! - [`load`]: `frappe.get_doc(doctype, name)` from the DB (normal table, Single, child table).
+//! - [`lifecycle`]: `Document.insert` and `Document.save` (`_save`) for the action `Save` (M3: submit, cancel,
+//!   discard); [`save`] re-exports both for M1/M2 callers.
+//! - [`links`] (`_validate_links`), [`perm_write`] (write permlevel), [`naming`], [`validate`], [`version`],
+//!   [`format`], [`num`], [`defaults`], [`db`]: the steps.
+//! - [`flags`]: `Document._action` and `Document.flags` ([`Action`], [`DocFlags`]).
 //!
-//! Bypass permission M1: hanya Administrator (S-DOC-02, lihat [`perm_write`]). Controller Python tidak dijalankan;
-//! DocType yang controller-nya kosong saja yang diterima ([`controller`], ADR 0004).
+//! M1 permission bypass: Administrator only (S-DOC-02, see [`perm_write`]). Python controllers are not run;
+//! only DocTypes whose controller is empty are accepted ([`controller`], ADR 0004).
 //!
-//! Kontrak M3 (`docs/m3/interfaces.md`): titik yang diisi tahap lain ditandai komentar `// M3 <tahap>: <fungsi>`.
+//! M3 contract (`docs/m3/interfaces.md`): points filled by another stage are marked with the comment
+//! `// M3 <stage>: <function>`.
 
 pub mod activity_log;
 pub mod backlinks;
+pub mod cache_keys;
 pub mod child;
 pub mod collab;
 pub mod comment;
+pub mod communication;
 pub mod contact;
 pub mod controller;
 pub mod copy;
 pub mod custom;
 pub mod custom_docperm;
+pub mod custom_sidebar;
+pub mod custom_workspace;
+pub mod dashboards;
 pub mod db;
 pub mod defaults;
 pub mod delete;
@@ -35,20 +41,32 @@ pub mod dispatch;
 pub mod doc_events;
 pub mod docshare;
 pub mod docstatus;
+pub mod doctype;
 pub mod doctype_validate;
 pub mod error_log;
+pub mod event;
 pub mod file;
 pub mod flags;
+pub mod form_tour;
 pub mod format;
 pub mod global_search;
+pub mod global_search_settings;
 pub mod guard;
 pub mod has_role;
+pub mod kanban_board;
+pub mod language;
+pub mod letter_head;
 pub mod lifecycle;
 pub mod like;
 pub mod links;
+pub mod list_filter;
 pub mod load;
+pub mod masters;
+pub mod module_def;
 pub mod module_onboarding;
 pub mod naming;
+pub mod nestedset;
+pub mod note;
 pub mod notification_log;
 pub mod notification_settings;
 pub mod num;
@@ -57,20 +75,31 @@ pub mod password;
 pub mod perm_admin;
 pub mod perm_log;
 pub mod perm_write;
+pub mod print_settings;
+pub mod print_style;
 pub mod pyval;
+pub mod redact;
+pub mod reminder;
+pub mod rename;
 pub mod report;
 pub mod role;
+pub mod rq_job;
+pub mod rq_worker;
 pub mod save;
 pub mod scheduled_job_log;
 pub mod scheduled_job_type;
 pub mod serialize;
+pub mod server_script;
 pub mod shadow;
 pub mod share;
+pub mod sidebar_keys;
 pub mod single;
 pub mod submission_queue;
+pub mod system_health_report;
 pub mod system_settings;
 pub mod tags;
 pub mod todo;
+pub mod translate;
 pub mod user;
 pub mod user_group;
 pub mod user_permission;
@@ -79,8 +108,13 @@ pub mod validators;
 pub mod version;
 pub mod virtuals;
 pub mod website_settings;
+pub mod workflow;
+pub mod workspace;
+pub mod workspace_widgets;
+pub mod xlsx;
 
 use indexmap::IndexMap;
+use karat_core::render::Wire;
 use karat_core::{Ctx, DocMeta, Document, ExcType, FrappeError, FrappeResult, Value};
 use serde_json::{Map, Value as Json};
 use std::collections::HashMap;
@@ -90,7 +124,7 @@ pub use flags::{Action, DocFlags};
 pub use load::{Loaded, get_doc};
 pub use serialize::{AsDict, ValidDict, as_dict, get_valid_dict};
 
-/// Meta DocType induk dan child table-nya (satu tingkat, seperti Frappe).
+/// Meta of the parent DocType and its child tables (one level, like Frappe).
 #[derive(Debug, Clone)]
 pub struct Metas {
     pub parent: Arc<DocMeta>,
@@ -98,7 +132,7 @@ pub struct Metas {
 }
 
 impl Metas {
-    /// `frappe.get_meta(doctype)` + meta setiap DocType child (`df.options` field Table).
+    /// `frappe.get_meta(doctype)` + the meta of every child DocType (`df.options` of Table fields).
     pub async fn load(ctx: &mut Ctx, doctype: &str) -> FrappeResult<Self> {
         let parent = karat_meta::get_meta(ctx, doctype).await?;
         let mut by_name = HashMap::new();
@@ -114,7 +148,7 @@ impl Metas {
         Ok(Self { parent, by_name })
     }
 
-    /// Satu meta tanpa child (uji dan DocType sederhana).
+    /// One meta without children (tests and simple DocTypes).
     pub fn single(meta: DocMeta) -> Self {
         let parent = Arc::new(meta);
         let mut by_name = HashMap::new();
@@ -122,8 +156,8 @@ impl Metas {
         Self { parent, by_name }
     }
 
-    /// Ganti (atau tambah) meta satu DocType, termasuk induk bila namanya sama. Untuk uji dengan meta sintetis
-    /// (`tests/child_db.rs`: child ber-Password, K3); jalur request selalu memakai [`Metas::load`].
+    /// Replace (or add) the meta of one DocType, including the parent when it has the same name. For tests with
+    /// synthetic meta (`tests/child_db.rs`: child with a Password, K3); the request path always uses [`Metas::load`].
     pub fn set_meta(&mut self, meta: Arc<DocMeta>) {
         if meta.name == self.parent.name {
             self.parent = meta.clone();
@@ -131,18 +165,35 @@ impl Metas {
         self.by_name.insert(meta.name.clone(), meta);
     }
 
-    /// Meta untuk `doctype` (induk atau salah satu child).
+    /// Meta for `doctype` (the parent or one of the children).
     pub fn meta_of(&self, doctype: &str) -> FrappeResult<&Arc<DocMeta>> {
         self.by_name.get(doctype).ok_or_else(|| {
             FrappeError::internal(format!(
-                "meta {doctype} tidak dimuat bersama {}",
+                "meta {doctype} was not loaded together with {}",
                 self.parent.name
             ))
         })
     }
 }
 
-/// `RESERVED_KEYWORDS` + cached property `Document` yang tidak masuk `__dict__` lewat `update(d)`.
+/// `parent` is one of the contents of `by_name`.
+impl Wire for Metas {
+    fn put(&self, out: &mut Vec<u8>) {
+        self.parent.name.put(out);
+        self.by_name.put(out);
+    }
+
+    fn take(input: &mut &[u8]) -> Option<Self> {
+        let parent = String::take(input)?;
+        let by_name: HashMap<String, Arc<DocMeta>> = Wire::take(input)?;
+        Some(Self {
+            parent: by_name.get(&parent)?.clone(),
+            by_name,
+        })
+    }
+}
+
+/// `RESERVED_KEYWORDS` + cached properties of `Document` that do not enter `__dict__` through `update(d)`.
 const RESERVED_KEYWORDS: [&str; 11] = [
     "doctype",
     "flags",
@@ -157,7 +208,7 @@ const RESERVED_KEYWORDS: [&str; 11] = [
     "_non_computed_table_fieldnames",
 ];
 
-/// Dokumen yang sedang disimpan beserta atribut non-`__dict__` upstream (`_action`, `_doc_before_save`,
+/// The document being saved with upstream's non-`__dict__` attributes (`_action`, `_doc_before_save`,
 /// `_original_modified`, `flags`).
 #[derive(Debug, Clone)]
 pub struct DocState {
@@ -165,22 +216,22 @@ pub struct DocState {
     pub metas: Metas,
     /// `self._action`.
     pub action: Option<Action>,
-    /// `self._doc_before_save` (update: dimuat `FOR UPDATE`).
+    /// `self._doc_before_save` (update: loaded `FOR UPDATE`).
     pub doc_before_save: Option<Document>,
     /// `self._original_modified`.
     pub original_modified: Value,
     /// `self.flags`.
     pub flags: DocFlags,
-    /// Dokumen dibangun dari dict klien (`savedocs`): key klien bisa menutupi method `Document` ([`shadow`]).
+    /// The document is built from a client dict (`savedocs`): client keys can shadow `Document` methods ([`shadow`]).
     pub from_client: bool,
-    /// Jalur `save()` yang dipakai [`shadow::reach`] (diisi `savedocs` sebelum `save`).
+    /// The `save()` path used by [`shadow::reach`] (set by `savedocs` before `save`).
     pub shadow_path: Option<shadow::Path>,
-    /// Ekor respons jalur masuk ([`shadow::Tail`]).
+    /// Response tail of the entry path ([`shadow::Tail`]).
     pub shadow_tail: shadow::Tail,
-    /// Method bersyarat yang panggilannya sudah ditiru ([`shadow::call`]).
+    /// Conditional methods whose call is already replicated ([`shadow::call`]).
     pub shadow_calls: Vec<&'static str>,
-    /// Kedalaman pemanggil `_validate` untuk batas `RecursionError` parser alamat email (temuan review L1b-31);
-    /// diisi jalur masuk (savedocs, `frappe.client.*`, REST).
+    /// Depth of the caller of `_validate` for the `RecursionError` limit of the email address parser (review finding
+    /// L1b-31); set by the entry path (savedocs, `frappe.client.*`, REST).
     pub email_frames: validators::EmailFrames,
 }
 
@@ -189,8 +240,8 @@ impl DocState {
         &self.metas.parent
     }
 
-    /// Batas frame parser email untuk `doc.save()` (`submit` = `doc.submit()`/`cancel()`) dari handler
-    /// `/api/method`: dokumen baru menambah frame `_save` -> `insert` (temuan review L1b-31).
+    /// Frame limit of the email parser for `doc.save()` (`submit` = `doc.submit()`/`cancel()`) from an
+    /// `/api/method` handler: a new document adds the frame `_save` -> `insert` (review finding L1b-31).
     pub fn email_frames_for(&self, submit: bool) -> validators::EmailFrames {
         use validators::EmailFrames as F;
         let new = shadow::path_of(self) == shadow::Path::Insert;
@@ -207,9 +258,9 @@ impl DocState {
         self.doc.get("__islocal").is_some_and(pyval::truthy)
     }
 
-    /// Dokumen yang sudah ada di memori (mis. hasil [`get_doc`]) dengan state lifecycle awal: tanpa `_action`,
-    /// `flags` default, bukan dari klien. Lalu `self.__setup__()` kelas controller (`model/document.py:
-    /// Document.init_from_dict` 477, `load_from_db` 545; [`controller::run_init`], M5-D1 c).
+    /// A document that is already in memory (e.g. the result of [`get_doc`]) with the initial lifecycle state: without
+    /// `_action`, default `flags`, not from the client. Then `self.__setup__()` of the controller class
+    /// (`model/document.py: Document.init_from_dict` 477, `load_from_db` 545; [`controller::run_init`], M5-D1 c).
     pub fn from_loaded(doc: Document, metas: Metas) -> Self {
         let mut st = Self {
             doc,
@@ -229,8 +280,19 @@ impl DocState {
     }
 
     /// `frappe.get_doc(dict)` (`get_doc_from_dict`): `Document(**data)` = `init_from_dict`, `init_child_tables`,
-    /// `init_valid_columns`. `doctype` yang bukan nama string gagal di `get_controller` ([`non_str_doctype`]).
+    /// `init_valid_columns`. A `doctype` that is not a string name fails in `get_controller` ([`non_str_doctype`]).
     pub async fn from_dict(ctx: &mut Ctx, data: Map<String, Json>) -> FrappeResult<Self> {
+        Self::from_client_dict(ctx, data, None).await
+    }
+
+    /// [`DocState::from_dict`] for entry paths whose method order is recorded from construction on (`run_doc_method`,
+    /// [`shadow::Path::RunDoc`]). Without `path` the construction order of `savedocs` applies, which includes
+    /// `get_all_children`.
+    pub async fn from_client_dict(
+        ctx: &mut Ctx,
+        data: Map<String, Json>,
+        path: Option<shadow::Path>,
+    ) -> FrappeResult<Self> {
         let doctype = match data.get("doctype") {
             None => {
                 return Err(FrappeError::new(
@@ -248,14 +310,20 @@ impl DocState {
         let mut st = Self::from_values(ctx, &doctype, values).await?;
         st.from_client = true;
         shadow::note_table_rows(&mut st, &data);
-        // `Document.__init__` memanggil init_child_tables, init_valid_columns, get, ... (DOC-9).
-        shadow::reach(&st, "get_all_children")?;
+        st.shadow_path = path;
+        // `Document.__init__` calls init_child_tables, init_valid_columns, get, ... (DOC-9).
+        let upto = if path.is_some() {
+            "get_valid_columns"
+        } else {
+            "get_all_children"
+        };
+        shadow::reach(&st, upto)?;
         Ok(st)
     }
 
-    /// `Document(**values)` dengan nilai yang sudah berupa objek Python ([`Value`]): `Document.update(d)`
-    /// ([`child::update_values`]; `_init_child` memakai `self.name` dari `d`), `init_child_tables` (field Table
-    /// non-computed yang tidak disebut -> `[]`), `init_valid_columns`.
+    /// `Document(**values)` with values that are already Python objects ([`Value`]): `Document.update(d)`
+    /// ([`child::update_values`]; `_init_child` uses `self.name` from `d`), `init_child_tables` (non-computed Table
+    /// fields that are not mentioned -> `[]`), `init_valid_columns`.
     pub async fn from_values(
         ctx: &mut Ctx,
         doctype: &str,
@@ -263,10 +331,10 @@ impl DocState {
     ) -> FrappeResult<Self> {
         let metas = Metas::load(ctx, doctype).await?;
         let meta = metas.parent.clone();
-        // `get_doc` memanggil `get_controller(doctype)` sebelum `Document(**d)` (DOC-2).
+        // `get_doc` calls `get_controller(doctype)` before `Document(**d)` (DOC-2).
         controller::check_requested_name(ctx, doctype, &meta).await?;
         let mut doc = Document::new(meta.name.clone());
-        // `Document.__init__`: `self.name = None` sebelum `update(d)`.
+        // `Document.__init__`: `self.name = None` before `update(d)`.
         doc.set("name", Value::Null);
         child::update_values(&mut doc, &metas, values)?;
         for df in meta.table_fields(false) {
@@ -286,19 +354,20 @@ impl DocState {
     }
 }
 
-/// `get_controller(doctype)` untuk `doctype` dict klien yang bukan nama string (atau string kosong)
-/// (`model/document.py:get_controller`, `import_controller`, `load_doctype_module`). Selalu error:
+/// `get_controller(doctype)` for a `doctype` in a client dict that is not a string name (or an empty string)
+/// (`model/document.py:get_controller`, `import_controller`, `load_doctype_module`). Always an error:
 ///
 /// - list/dict: `doctype not in site_controllers` -> `TypeError` unhashable;
 /// - float: `frappe.db.get_value("DocType", <float>, ...)` -> `ValueError: Unsupported filters type: float`;
-/// - None dan `""`: tanpa baris DocType -> modul Core;
-/// - int/bool: `WHERE name = <angka>` (MariaDB membandingkan numerik, jadi 0/false cocok dengan nama DocType
-///   non-numerik terbaru, `ORDER BY creation DESC`), modul DocType itu atau Core;
+/// - None and `""`: without a DocType row -> module Core;
+/// - int/bool: `WHERE name = <number>` (MariaDB compares numerically, so 0/false matches the newest non-numeric
+///   DocType name, `ORDER BY creation DESC`), the module of that DocType or Core;
 ///
-/// lalu `ImportError` `Module import failed for <str(doctype)>, ...\nError: No module named
-/// '<app>.<scrub(module)>.doctype.<scrub(cstr(doctype))>'`. DocType kustom yang cocok (upstream lanjut dengan
-/// `Document` ber-doctype bukan string) dan pemanggilan di luar pipeline request dijawab D-4. Angka JSON di atas
-/// u64 sudah menjadi float saat di-parse (serde_json tanpa `arbitrary_precision`), jadi jatuh ke cabang float.
+/// then `ImportError` `Module import failed for <str(doctype)>, ...\nError: No module named
+/// '<app>.<scrub(module)>.doctype.<scrub(cstr(doctype))>'`. A custom DocType that matches (upstream goes on with a
+/// `Document` whose doctype is not a string) and a call outside the request pipeline are answered with D-4. JSON
+/// numbers above u64 already became float when parsed (serde_json without `arbitrary_precision`), so they fall into
+/// the float branch.
 pub async fn non_str_doctype(ctx: &mut Ctx, doctype: &Json) -> FrappeError {
     match non_str_doctype_inner(ctx, doctype).await {
         Ok(e) | Err(e) => e,
@@ -306,7 +375,7 @@ pub async fn non_str_doctype(ctx: &mut Ctx, doctype: &Json) -> FrappeError {
 }
 
 async fn non_str_doctype_inner(ctx: &mut Ctx, doctype: &Json) -> FrappeResult<FrappeError> {
-    // (str(doctype), cstr(doctype), nilai filter `name`)
+    // (str(doctype), cstr(doctype), value of the `name` filter)
     let (shown, text, lookup): (String, String, Option<Value>) = match doctype {
         Json::Array(_) | Json::Object(_) => {
             let t = if doctype.is_array() { "list" } else { "dict" };
@@ -342,10 +411,10 @@ async fn non_str_doctype_inner(ctx: &mut Ctx, doctype: &Json) -> FrappeResult<Fr
         .await?;
         if let Some(row) = rows.first() {
             if row.get("custom").is_some_and(pyval::truthy) {
-                // STUB S-DOC-12: DocType kustom yang cocok dengan doctype bukan string (upstream lanjut dengan
-                // `Document` ber-doctype int/bool, perilaku Python di luar port).
+                // STUB S-DOC-12: a custom DocType that matches a non-string doctype (upstream goes on with a
+                // `Document` with an int/bool doctype, Python behaviour outside the port).
                 return Ok(FrappeError::not_implemented(format!(
-                    "doctype {shown} cocok dengan DocType kustom"
+                    "doctype {shown} matches a custom DocType"
                 )));
             }
             if let Some(m) = row.get("module").filter(|m| !m.is_null()) {
@@ -354,9 +423,10 @@ async fn non_str_doctype_inner(ctx: &mut Ctx, doctype: &Json) -> FrappeResult<Fr
         }
     }
     let Some(package) = karat_meta::modules::doctype_package(ctx, &module, &text).await? else {
-        // STUB S-DOC-12: nama paket modul DocType hanya tersedia di dalam pipeline request (`KARAT_APPS`).
+        // STUB S-DOC-12: the package name of the DocType module is only available inside the request pipeline
+        // (`KARAT_APPS`).
         return Ok(FrappeError::not_implemented(format!(
-            "modul DocType {shown} di luar pipeline request"
+            "module of DocType {shown} outside the request pipeline"
         )));
     };
     Ok(FrappeError::new(
@@ -397,7 +467,7 @@ pub(crate) mod tests {
         karat_core::MetaRow::new("DocField", v)
     }
 
-    /// Meta KT Simple sesuai `tabDocField` snapshot (document.md §2.1).
+    /// Meta of KT Simple according to the `tabDocField` snapshot (document.md §2.1).
     pub(crate) fn kt_simple_meta() -> DocMeta {
         let mut m = DocMeta::new("KT Simple");
         m.attrs.insert("name".into(), Value::from("KT Simple"));

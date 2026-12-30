@@ -1,35 +1,39 @@
-//! Router, API v1 dan v2, method registry, static, upload.
+//! Router, API v1 and v2, method registry, static, upload.
 //!
-//! M1 (tahap S1): siklus request lengkap `frappe/app.py:application` ([`pipeline`]), resolusi site, `form_dict`,
-//! method registry dengan pengikatan argumen, amplop respons dan body error v1/v2, transaksi per request, titik
-//! pasang sesi ([`SessionLayer`]) dan halaman web ([`Registry::web`]).
+//! M1 (stage S1): the full request cycle of `frappe/app.py:application` ([`pipeline`]), site resolution, `form_dict`,
+//! the method registry with argument binding, the response envelope and v1/v2 error bodies, a transaction per request,
+//! the mounting points for the session ([`SessionLayer`]) and web pages ([`Registry::web`]).
 //!
-//! M2 (tahap S1): jembatan antar crate [`bridge`] ([`PermBridge`], [`AuthEvents`], [`MethodCaller`]) dan slot
-//! endpoint REST ([`Registry::api_endpoint`], [`Endpoint`]).
+//! M2 (stage S1): the bridges between crates [`bridge`] ([`PermBridge`], [`AuthEvents`], [`MethodCaller`]) and the REST
+//! endpoint slots ([`Registry::api_endpoint`], [`Endpoint`]).
 //!
-//! M2 (tahap S11): router werkzeug `/api` ([`api::route`]), v2 RPC ([`api::rpc_v2`]), `frappe.call` atas registry
-//! ([`api::Dispatcher`] sebagai [`MethodCaller`]), union pydantic ([`ParamType::Union`], [`Atom`]).
+//! M2 (stage S11): the werkzeug router for `/api` ([`api::route`]), v2 RPC ([`api::rpc_v2`]), `frappe.call` on the
+//! registry ([`api::Dispatcher`] as [`MethodCaller`]), pydantic unions ([`ParamType::Union`], [`Atom`]).
 //!
-//! Komposisi (kontrak antar-tahap): crate fitur mengekspor `pub fn register(reg: &mut Registry)` dan, bila
-//! punya route di luar siklus Frappe (aset statis, socket.io), `pub fn routes() -> Router<AppState>`.
-//! `karat-cli` memanggil semuanya lalu [`app`].
+//! Composition (contract between stages): a feature crate exports `pub fn register(reg: &mut Registry)` and, if it
+//! has routes outside the Frappe cycle (static assets, socket.io), `pub fn routes() -> Router<AppState>`.
+//! `karat-cli` calls all of them and then [`app`].
 
 pub mod after_commit;
 pub mod after_commit_cache;
 pub mod after_commit_jobs;
 pub mod api;
+pub mod assets;
+pub mod brand;
 pub mod bridge;
 pub mod builtin;
 pub mod cors;
 pub mod files;
 pub mod form;
 pub mod gunicorn;
+mod intake;
 pub mod jobs_bridge;
 pub mod log_barrier;
 pub mod multipart;
 pub mod nginx;
 pub mod pipeline;
 pub mod pymodule;
+mod quota;
 pub mod rate_limit;
 pub mod rate_limiter;
 pub mod registry;
@@ -41,16 +45,18 @@ pub mod static_files;
 pub mod tasks;
 pub mod werkzeug;
 
+pub use assets::{AssetBody, AssetSource, AssetStat};
 pub use bridge::{
-    ApiArgs, ApiHandler, AuthEvents, AuthLog, Endpoint, MethodCaller, PermBridge, call_method,
+    ApiArgs, ApiHandler, AuthEvents, AuthLog, Endpoint, GateState, MethodCaller, MigrationGate,
+    PermBridge, call_method, gate_state, site_gate,
 };
 pub use pipeline::{RequestBody, request_body};
 pub use registry::{
-    Args, Atom, MethodHandler, MethodResult, MethodSet, MethodSpec, Param, ParamType, Registry,
-    RegistryError, WebHandler, WebMatch,
+    ApiGate, Args, Atom, MethodHandler, MethodResult, MethodSet, MethodSpec, Param, ParamType,
+    Registry, RegistryError, WebHandler, WebMatch,
 };
 pub use session::SessionLayer;
-pub use state::{AppConfig, AppState, ServerPaths, Timeouts};
+pub use state::{AppConfig, AppState, ServerPaths, Timeouts, layered_apps};
 
 use axum::{
     Router,
@@ -68,8 +74,8 @@ use tokio::task::JoinSet;
 use tower::ServiceExt;
 use tracing::{Instrument, field::Empty};
 
-/// Router lengkap: lapisan nginx ([`nginx::front`]: `/assets`, rewrite, file publik site, header keamanan),
-/// route tambahan crate fitur, lalu semua request lain ke [`pipeline::handle`].
+/// The complete router: the nginx layer ([`nginx::front`]: `/assets`, rewrites, public site files, security headers),
+/// additional routes of feature crates, then all other requests to [`pipeline::handle`].
 pub fn app(state: AppState, extra: Vec<Router<AppState>>) -> Router {
     let mut router: Router<AppState> = Router::new();
     for r in extra {
@@ -77,7 +83,7 @@ pub fn app(state: AppState, extra: Vec<Router<AppState>>) -> Router {
     }
     router
         .fallback(pipeline::handle)
-        // G15: batas eksplisit untuk extractor axum; pipeline menegakkan `max_file_size` per site sendiri.
+        // G15: an explicit limit for the axum extractors; the pipeline enforces `max_file_size` per site itself.
         .layer(DefaultBodyLimit::max(pipeline::DEFAULT_MAX_CONTENT_LENGTH))
         .layer(middleware::from_fn_with_state(state.clone(), nginx::front))
         .layer(middleware::from_fn(nginx::security_headers))
@@ -85,9 +91,10 @@ pub fn app(state: AppState, extra: Vec<Router<AppState>>) -> Router {
         .with_state(state)
 }
 
-/// NFR-4: satu span per request. `site` diisi lapisan yang menyelesaikan site (lapisan nginx, route
-/// `/socket.io`, pipeline), `user` oleh pipeline setelah autentikasi, `queries` dari [`karat_db::QueryCounter`]
-/// yang dipasang di sini (semua query request, termasuk yang di luar transaksi request).
+/// NFR-4: one span per request. `site` is filled in by the layer that resolves the site (the nginx layer, the route
+/// `/socket.io`, the pipeline), `user` by the pipeline after authentication, `queries` from the
+/// [`karat_db::QueryCounter`] installed here (all queries of the request, including those outside the request
+/// transaction).
 async fn trace_request(req: Request, next: Next) -> Response {
     let span = tracing::info_span!(
         "request",
@@ -114,9 +121,9 @@ async fn trace_request(req: Request, next: Next) -> Response {
     res
 }
 
-/// Pekerjaan setelah respons (`request.after_response` upstream, mis. `Session.update`) di task sendiri dengan
-/// span NFR-4 sendiri (`after_response`: site, user, jumlah query, durasi). Respons sudah terkirim, jadi query
-/// ini tidak bisa masuk span request.
+/// Work after the response (upstream's `request.after_response`, e.g. `Session.update`) in its own task with its own
+/// NFR-4 span (`after_response`: site, user, number of queries, duration). The response has already been sent, so these
+/// queries cannot go into the request span.
 pub fn spawn_after_response(site: &str, user: &str, task: karat_core::BoxFuture<'static, ()>) {
     let span = tracing::info_span!(
         "after_response",
@@ -126,7 +133,7 @@ pub fn spawn_after_response(site: &str, user: &str, task: karat_core::BoxFuture<
         duration_ms = Empty,
     );
     let counter = karat_db::QueryCounter::new();
-    // Ditunggu `serve` sebelum proses berhenti (NFR-3, RF2-4).
+    // Awaited by `serve` before the process stops (NFR-3, RF2-4).
     tasks::spawn(
         async move {
             let started = Instant::now();
@@ -140,8 +147,8 @@ pub fn spawn_after_response(site: &str, user: &str, task: karat_core::BoxFuture<
     );
 }
 
-/// Layani `router` di semua `listeners` sampai `shutdown` selesai, lalu tunggu request yang sedang berjalan
-/// (NFR-3). Batas waktu baca header bawaan [`Timeouts`] (nginx oracle `client_header_timeout`).
+/// Serve `router` on all `listeners` until `shutdown` completes, then wait for the running requests
+/// (NFR-3). The default header read timeout is [`Timeouts`] (`client_header_timeout` of the oracle's nginx).
 pub async fn serve<F>(
     listeners: Vec<TcpListener>,
     router: Router,
@@ -153,14 +160,14 @@ where
     serve_with(listeners, router, Timeouts::default().header_read, shutdown).await
 }
 
-/// [`serve`] dengan batas waktu baca header sendiri (uji).
+/// [`serve`] with its own header read timeout (tests).
 ///
-/// Pengganti `axum::serve` (SEC-5): axum membuat `hyper_util` `Builder` tanpa `Timer`, sehingga
-/// `header_read_timeout` bawaan hyper tidak pernah aktif dan klien yang mengirim header sepotong-sepotong menahan
-/// koneksi tanpa batas. Di oracle nginx menutup koneksi itu setelah 60 detik tanpa respons. Di sini setiap
-/// koneksi HTTP/1.1 (fitur HTTP axum yang dipakai: http1 dan upgrade websocket) dilayani `hyper` dengan
-/// `TokioTimer` dan `header_read_timeout`; hyper memulai timer itu juga saat menunggu request berikutnya di
-/// koneksi keep-alive (DEV-17). Batas body dan respons ada di [`pipeline`].
+/// Replacement of `axum::serve` (SEC-5): axum creates the `hyper_util` `Builder` without a `Timer`, so hyper's default
+/// `header_read_timeout` is never active and a client that sends headers piece by piece holds the connection without a
+/// limit. In the oracle nginx closes such a connection after 60 seconds without a response. Here every HTTP/1.1
+/// connection (the axum HTTP features in use: http1 and websocket upgrade) is served by `hyper` with `TokioTimer` and
+/// `header_read_timeout`; hyper also starts that timer while waiting for the next request on a keep-alive connection
+/// (DEV-17). The body and response limits are in [`pipeline`].
 pub async fn serve_with<F>(
     listeners: Vec<TcpListener>,
     router: Router,
@@ -187,18 +194,18 @@ where
             return Err(std::io::Error::other(e));
         }
     }
-    // Siklus request yang klien-nya sudah pergi dan pekerjaan after-response (`Session.update`) tetap diselesaikan,
-    // seperti graceful shutdown gunicorn (RF2-4).
+    // Request cycles whose client has already gone and after-response work (`Session.update`) are still completed,
+    // like gunicorn's graceful shutdown (RF2-4).
     if !tasks::drain(tasks::DRAIN_TIMEOUT).await {
         tracing::warn!(
             pending = tasks::pending(),
-            "task request/after-response belum selesai setelah batas waktu shutdown"
+            "request/after-response tasks not finished after the shutdown deadline"
         );
     }
     Ok(())
 }
 
-/// Terima koneksi sampai sinyal berhenti, lalu tunggu semua koneksi selesai (graceful shutdown seperti
+/// Accept connections until the stop signal, then wait for all connections to finish (graceful shutdown like
 /// `axum::serve`).
 async fn accept_loop(
     listener: TcpListener,
@@ -224,8 +231,8 @@ async fn accept_loop(
                 }
                 Err(e) if is_connection_error(&e) => {}
                 Err(e) => {
-                    // Seperti `axum::serve`: mis. EMFILE; beri jeda supaya tidak berputar penuh.
-                    tracing::error!(error = %e, "accept gagal");
+                    // Like `axum::serve`: e.g. EMFILE; pause so that it does not spin at full speed.
+                    tracing::error!(error = %e, "accept failed");
                     tokio::time::sleep(Duration::from_secs(1)).await;
                 }
             },
@@ -235,8 +242,8 @@ async fn accept_loop(
     while conns.join_next().await.is_some() {}
 }
 
-/// Selesai saat sinyal berhenti dikirim (atau pengirimnya hilang). Guard `watch::Ref` dilepas di dalam, supaya
-/// future pemanggil tetap `Send`.
+/// Completes when the stop signal is sent (or its sender is gone). The `watch::Ref` guard is released inside, so that
+/// the caller's future stays `Send`.
 async fn stopped(rx: &mut watch::Receiver<bool>) {
     let _ = rx.wait_for(|s| *s).await.map(|_| ());
 }
@@ -250,8 +257,8 @@ fn is_connection_error(e: &std::io::Error) -> bool {
     )
 }
 
-/// Satu koneksi HTTP/1.1 dengan `ConnectInfo<SocketAddr>` (dibaca pipeline untuk `request_ip`) dan upgrade
-/// websocket (`/socket.io`).
+/// One HTTP/1.1 connection with `ConnectInfo<SocketAddr>` (read by the pipeline for `request_ip`) and websocket
+/// upgrade (`/socket.io`).
 async fn serve_connection(
     stream: TcpStream,
     remote: SocketAddr,
@@ -276,7 +283,7 @@ async fn serve_connection(
         tokio::select! {
             res = conn.as_mut() => {
                 if let Err(e) = res {
-                    tracing::debug!(error = %e, %remote, "koneksi berakhir dengan error");
+                    tracing::debug!(error = %e, %remote, "connection ended with an error");
                 }
                 break;
             }

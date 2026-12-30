@@ -1,20 +1,20 @@
-# Pembangkit fixture `meta_helpers.oracle.json`: keluaran helper `frappe.model.meta.Meta` untuk DocType acuan
-# (FR-META-1/2, docs/m2/meta.md 2.3 dan 7.6). Dibandingkan `tests/meta_helpers_oracle.rs` dengan helper murni
-# `karat_core::DocMeta` atas meta yang dimuat Karat dari DB uji (snapshot yang sama).
+# Generator of the fixture `meta_helpers.oracle.json`: output of the helpers of `frappe.model.meta.Meta` for reference
+# DocTypes (FR-META-1/2, docs/m2/meta.md 2.3 and 7.6). `tests/meta_helpers_oracle.rs` compares it with the pure helpers
+# of `karat_core::DocMeta` on the meta that Karat loads from the test DB (the same snapshot).
 #
-# Nol tulis: `frappe.client_cache.set_value`, `frappe.cache.set_value`, dan `frappe.cache.hset` dijadikan no-op
-# sebelum meta dimuat (cache meta, `db_tables`, `table_columns::`, `roles` tidak ditulis ke Redis oracle), lalu
-# transaksi di-rollback. Hanya SELECT yang dijalankan.
+# No writes: `frappe.client_cache.set_value`, `frappe.cache.set_value`, and `frappe.cache.hset` are made no-ops before
+# the meta is loaded (the meta cache, `db_tables`, `table_columns::`, `roles` are not written to the oracle's Redis),
+# and then the transaction is rolled back. Only SELECT statements are run.
 #
-# Jalankan dari root repo:
+# Run it from the repo root:
 #
 #   docker compose -p karat-oracle cp crates/karat-meta/tests/data/gen_meta_helpers.py backend:/tmp/gen_meta_helpers.py
 #   printf 'exec(open("/tmp/gen_meta_helpers.py").read(), {})\n' | docker compose -p karat-oracle exec -T \
 #     backend bash -lc 'cd /home/frappe/frappe-bench && bench --site oracle.localhost console 2>&1'
 #   docker compose -p karat-oracle exec -T -u root backend rm -f /tmp/gen_meta_helpers.py
 #
-# lalu gabungkan baris `@@META@@<json>` menjadi crates/karat-meta/tests/data/meta_helpers.oracle.json
-# (`{"roles": ..., "doctypes": [...]}`, lihat skrip pengumpul di docs/m2/interfaces.md bagian uji).
+# then combine the lines `@@META@@<json>` into crates/karat-meta/tests/data/meta_helpers.oracle.json
+# (`{"roles": ..., "doctypes": [...]}`, see the collecting script in the test section of docs/m2/interfaces.md).
 import json
 
 import frappe

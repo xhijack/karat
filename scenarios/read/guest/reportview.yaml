@@ -1,5 +1,5 @@
-# Guest di Desk reportview dan form (desk/reportview.py, desk/form/load.py) dibanding REST untuk KT Public dan
-# DocType tanpa hak: reportview.get/get_count tidak di-whitelist untuk Guest, getdoc.
+# Guest in the Desk reportview and form (desk/reportview.py, desk/form/load.py) compared with REST for KT Public and
+# a DocType without rights: reportview.get/get_count are not whitelisted for Guest, getdoc.
 name: read/guest/reportview
 milestone: M2
 headers:

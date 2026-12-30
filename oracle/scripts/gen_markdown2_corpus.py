@@ -1,30 +1,32 @@
-"""Pembangkit korpus emas markdown2 2.5.5 dan `frappe.utils.markdown` untuk Karat (FR-DESK-7, S-DESK-09,
-docs/m5/plan.md bagian 3.2 S19, timeline.md 2.5).
+"""Generator of the golden corpus of markdown2 2.5.5 and `frappe.utils.markdown` for Karat (FR-DESK-7, S-DESK-09,
+docs/m5/plan.md section 3.2 S19, timeline.md 2.5).
 
-Komputasi murni (tanpa site, tanpa DB, tanpa jaringan), jadi dijalankan di container sekali pakai dari image oracle
-terpatok, bukan di container oracle hidup (plan bagian 9 "Oracle, Redis, port, DB, disk, docker"):
+Pure computation (no site, no DB, no network), so it runs in a throw-away container of the pinned oracle image, not in
+the live oracle container (plan section 9 "Oracle, Redis, port, DB, disk, docker"):
 
     docker run --rm --network none -i -w /home/frappe/frappe-bench/sites --entrypoint ../env/bin/python \
       karat-oracle:v16.63.1 -I - < oracle/scripts/gen_markdown2_corpus.py \
       > crates/karat-core/tests/data/markdown2_corpus.jsonl
 
-Jalur upstream yang ditiru `crates/karat-core/src/markdown/`:
+Upstream paths that `crates/karat-core/src/markdown/` replicates:
 
 - `frappe/utils/data.py:md_to_html(text)` = `markdown2.markdown(text or "", extras={fenced-code-blocks, tables,
   header-ids, toc, highlightjs-lang, html-classes {table, img}})`;
-- `frappe/utils/__init__.py:markdown(text, sanitize=True, linkify=True)`: `is_html` dan penanda `<!-- markdown -->`,
-  lalu `sanitize_html(html, linkify=True)`;
-- `frappe/core/doctype/comment/comment.py:Comment.validate`: isi tersimpan = `sanitize_html(content,
+- `frappe/utils/__init__.py:markdown(text, sanitize=True, linkify=True)`: `is_html` and the marker `<!-- markdown -->`,
+  then `sanitize_html(html, linkify=True)`;
+- `frappe/core/doctype/comment/comment.py:Comment.validate`: stored content = `sanitize_html(content,
   always_sanitize=True, disallowed_tags=["form", "input", "button"])`. docinfo (`frappe/desk/form/load.py:
-  add_comments`) memanggil `frappe.utils.markdown` atas isi tersimpan itu.
+  add_comments`) calls `frappe.utils.markdown` on that stored content.
 
-Bagian `LINKS` dan `generated_links` (G4-fix-j, K-M5-63 a): tautan dan gambar inline `_do_links`/`LinkProcessor`,
-ditambahkan sesudah kasus lama. Bagian `PLAIN` (G3-fix-u, K-M5-48, review G3 G3C-2): teks polos yang dulu memicu D-4 S-DESK-09 (`[1]`, `C:\\data`, `a |
-b`, indentasi, hr, daftar longgar) dan tautan inline/gambar; generator kombinasi ikut memuat fragmen dan blok itu.
+The parts `LINKS` and `generated_links` (G4-fix-j, K-M5-63 a): inline links and images of `_do_links`/`LinkProcessor`,
+added after the old cases. The part `PLAIN` (G3-fix-u, K-M5-48, review G3 G3C-2): plain text that once triggered D-4
+S-DESK-09 (`[1]`, `C:\\data`, `a | b`, indentation, hr, loose lists) and inline links/images; the combination generator
+uses those fragments and blocks too.
 
-Setiap baris JSON: `text` (masukan), `md` (`md_to_html(text)`, string atau null), `stored` (isi tersimpan), `docinfo`
-(`frappe.utils.markdown(stored)`). Kasus tetap ditulis tangan (timeline.md 2.5 dan sintaks di dalam serta di luar subset
-Karat); kasus kombinasi dibangkitkan dengan benih tetap supaya korpus bisa dibangkitkan ulang identik.
+Each JSON line: `text` (input), `md` (`md_to_html(text)`, string or null), `stored` (stored content), `docinfo`
+(`frappe.utils.markdown(stored)`). The fixed cases are written by hand (timeline.md 2.5 and syntax inside and outside
+the subset of Karat); the combination cases are generated with a fixed seed so that the corpus can be generated again
+identically.
 """
 
 import json
@@ -40,7 +42,7 @@ SEED_LINKS = 0x6A4F_1C63
 DISALLOWED = ["form", "input", "button"]
 
 FIXED = [
-    # timeline.md 2.5 (korpus riset md.py, 13 Des 2026)
+    # timeline.md 2.5 (corpus of the md.py research, 13 Dec 2026)
     "halo",
     "halo dunia\nbaris dua",
     "a\n\nb",
@@ -60,10 +62,10 @@ FIXED = [
     "a\tb",
     "baris1\r\nbaris2",
     "<b>x</b> *y*",
-    # fixture v5 kt5-cmt-markdown dan kt5-cmt-published
+    # fixture v5 kt5-cmt-markdown and kt5-cmt-published
     "## Judul komentar\n\nParagraf *miring* dan **tebal**.\n\n- butir satu\n- butir dua",
     "Komentar terbit kt5",
-    # paragraf dan baris
+    # paragraphs and lines
     "satu kalimat saja.",
     "dua\nbaris",
     "tiga\nbaris\nteks",
@@ -105,7 +107,7 @@ FIXED = [
     "titik dua: nilai",
     "kutip \"ganda\" dan 'tunggal'",
     "garis miring / dan |",
-    # header ATX
+    # ATX headers
     "# satu",
     "## dua",
     "### tiga",
@@ -135,7 +137,7 @@ FIXED = [
     "# #",
     "#hashtag di awal",
     "teks #hashtag",
-    # setext dan hr
+    # setext and hr
     "judul\n=====",
     "judul\n-----",
     "judul\n=",
@@ -242,7 +244,7 @@ FIXED = [
     "- `kode`",
     "- a & b",
     "- # bukan judul",
-    # blockquote, kode indent, tabel, tautan, gambar, html, escape
+    # blockquote, indented code, tables, links, images, html, escapes
     "> a\n> b",
     ">kutip",
     "    kode\n    lagi",
@@ -280,9 +282,9 @@ FIXED = [
     "a\n\n<div>blok</div>\n\nb",
 ]
 
-# G3C-2 (review G3, K-M5-48): teks polos yang dulu memicu D-4 S-DESK-09 lewat `add_comment` (pemicu reviewer dan
-# verifikator: `[1]`, `C:\data`, `a | b`, indentasi 4 spasi, hr, daftar longgar) beserta tetangganya, tautan inline,
-# gambar, dan sintaks eksotis yang tetap D-4 (definisi tautan rujukan, tabel).
+# G3C-2 (review G3, K-M5-48): plain text that once triggered D-4 S-DESK-09 through `add_comment` (the triggers of the
+# reviewer and the verifier: `[1]`, `C:\data`, `a | b`, an indent of 4 spaces, hr, loose lists) and its neighbours,
+# inline links, images, and the exotic syntax that stays D-4 (reference link definitions, tables).
 PLAIN = [
     "Lihat lampiran [1] atau C:\\data",
     "[1]",
@@ -450,8 +452,8 @@ def generated(rng):
     return out
 
 
-# G4-fix-j (K-M5-63 a): tautan dan gambar inline (`_do_links` -> `LinkProcessor.run`), ditambahkan sesudah kasus
-# lama dengan benih sendiri supaya baris lama tidak berubah.
+# G4-fix-j (K-M5-63 a): inline links and images (`_do_links` -> `LinkProcessor.run`), added after the old
+# cases with their own seed so that the old rows do not change.
 LINKS = [
     "![a\\*b](x)", "![a`c`b](x)", "[a](`x`)", "![a*b*](x)", "![![a](b)](c)", "[[a](b)](c)", "[a](u \"t\" x)",
     "[a](b )", "[a]( b )", "[a](u \"t&x\")", "[a](u \"t*y*\")", "[x](a_b*c)", "[x](a\\_b)", "[a]\n(b)", "[a] (b)",
@@ -498,12 +500,12 @@ def record(text):
     try:
         md = md_to_html(text)
         md = None if md is None else str(md)
-    except Exception as e:  # noqa: BLE001 - dicatat di korpus
+    except Exception as e:  # noqa: BLE001 - recorded in the corpus
         md = {"error": type(e).__name__}
     stored = sanitize_html(text, always_sanitize=True, disallowed_tags=DISALLOWED)
     try:
         docinfo = frappe_markdown(stored)
-    except Exception as e:  # noqa: BLE001 - dicatat di korpus
+    except Exception as e:  # noqa: BLE001 - recorded in the corpus
         docinfo = {"error": type(e).__name__}
     return {"text": text, "md": md, "stored": stored, "docinfo": docinfo}
 

@@ -1,0 +1,73 @@
+# Words of old rows in target/ci/history.tsv (written before the scripts became English) and their English form.
+# Columns (TAB): <kind> <old> <new>. Every reader of history.tsv maps the key and the value of each row through this
+# table once, when it loads the file; its rules then use only the English words. English rows pass through unchanged.
+# Matches are case-sensitive, and the longest entry wins. Reference: `Words` in scripts/report/ci-stats.py.
+#   key    one or more whole `:`-separated parts of the key, anywhere in it: `latar:` maps `latar:rust-db` to
+#          `background:rust-db`, and `skenario-oe` also maps `mem:skenario-oe` and `latar:skenario-oe`. As a regex, with
+#          OLD escaped: (?:^|(?<=:)|(?=:))OLD(?:$|(?=:)|(?<=:))
+#   value  a whole word or phrase in the value (\bOLD\b), so stage names in a `gate` row are mapped too.
+key	latar:	background:
+key	gerbang	gate
+key	skenario-oe	scenarios-oe
+key	jadwal-oe	schedule-oe
+key	penjaga:tengah-malam	guard:midnight
+key	pembersih:oracle-cache	cleaner:oracle-cache
+key	rust:uji-berat	rust:heavy-tests
+key	rust:uji-lambat	rust:slow-tests
+key	rust:uji-db	rust:db-tests
+key	rust-db:uji	rust-db:tests
+key	rust-cli:uji	rust-cli:tests
+key	rust-cli:mulai	rust-cli:start
+key	newsite-oe:biner	newsite-oe:binary
+key	desk-newsite:biner	desk-newsite:binary
+key	difftest:rincian	difftest:breakdown
+key	difftest:sisi	difftest:sides
+key	difftest:profil	difftest:profile
+key	difftest:di-atas-gerbang	difftest:above-gate
+key	difftest:ringkasan	difftest:summary
+key	e2e-karat:laporan	e2e-karat:report
+key	e2e-karat:ringkasan	e2e-karat:summary
+key	lajur:kosong	lane:empty
+key	restore:cadangan	restore:fallback
+key	flake:dasar	flake:baseline
+key	self-check:sumber	self-check:source
+key	:belum-ada	:missing
+key	run:batas-waktu	run:time-limit
+key	depan:	front:
+value	GAGAL	FAILED
+value	LULUS	PASSED
+value	harus diulang	must be rerun
+value	tidak-sah	invalid
+value	batas-waktu	time-limit
+value	kosong	empty
+value	belum ada	missing
+value	dilewati	skipped
+value	dtk	s
+value	tegas	strict
+value	laporan	report
+value	baris	lines
+value	isu	issues
+value	tunggu	wait
+value	serentak	concurrent
+value	berurutan	serial
+value	penuh	full
+value	mati	off
+value	sampel	samples
+value	dari	of
+value	langkah	steps
+value	skenario	scenarios
+value	mulai	start
+value	selesai	end
+value	kerangka	skeleton
+value	draf	draft
+value	pra-stempel	pre-stamp
+value	isian	blanks
+value	peringatan	warnings
+value	galat	errors
+value	proyeksi	projection
+value	ditunda	deferred
+value	tidak bergerbang	not gated
+value	bergerbang	gated
+value	lama	old
+value	tiruan-oracle	oracle-replicated
+value	khusus-karat	karat-only

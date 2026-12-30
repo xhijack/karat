@@ -1,18 +1,18 @@
-# Pembangkit fixture `cast.oracle.json`: `frappe.utils.data.cast(fieldtype, value)` oracle untuk nilai Property
-# Setter (teks atau None), dibandingkan dengan `karat_meta::cast::cast` di `tests/cast_oracle.rs`
-# (docs/m2/meta.md 2.1). Fungsi murni: tidak menyentuh DB maupun Redis.
+# Generator of the fixture `cast.oracle.json`: the oracle's `frappe.utils.data.cast(fieldtype, value)` for Property
+# Setter values (text or None), compared with `karat_meta::cast::cast` in `tests/cast_oracle.rs`
+# (docs/m2/meta.md 2.1). Pure function: it touches neither the DB nor Redis.
 #
-# Jalankan dari root repo:
+# Run it from the repo root:
 #
 #   docker compose -p karat-oracle cp crates/karat-meta/tests/data/gen_cast_cases.py backend:/tmp/gen_cast_cases.py
 #   printf 'exec(open("/tmp/gen_cast_cases.py").read(), {})\n' | docker compose -p karat-oracle exec -T \
 #     backend bash -lc 'cd /home/frappe/frappe-bench && bench --site oracle.localhost console 2>&1'
 #   docker compose -p karat-oracle exec -T -u root backend rm -f /tmp/gen_cast_cases.py
 #
-# lalu salin isi baris `@@CAST@@<json>` ke crates/karat-meta/tests/data/cast.oracle.json.
+# then copy the content of the line `@@CAST@@<json>` to crates/karat-meta/tests/data/cast.oracle.json.
 #
-# Hasil dikodekan `{"t": <tipe>, "v": <nilai>}`: float/int/str apa adanya, date/datetime ISO, timedelta dalam
-# mikrodetik, None `null`, exception `{"t": "error", "v": <nama kelas>}`.
+# Results are encoded as `{"t": <type>, "v": <value>}`: float/int/str as is, date/datetime ISO, timedelta in
+# microseconds, None `null`, exception `{"t": "error", "v": <class name>}`.
 import datetime
 import json
 

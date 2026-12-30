@@ -1,12 +1,12 @@
-# W7 (S9, M4; FR-DESK-4 Report Builder menu Export): desk/reportview.py:export_query (get_form_params,
-# limit_page_length None, as_list, desk/utils.py:pop_csv_params, int(export_in_background)) dan _export_query CSV
-# (kolom `tab<dt>`.`owner` ditambahkan, file_format_type KeyError, title, add_totals_row == "1", visible_names dan
-# selected_items -> _restrict_to_names atas types/filter.py:Filters + _reorder_by_visible_names, make_access_log lewat
-# deferred_insert sebelum can_export (antrean Redis `insert_queue_for_Access Log` di masing-masing sisi; scheduler
-# oracle mati, S-MISC-04), permissions.can_export(is_owner=True) atas KT Owned Export (DocPerm KT User export
+# W7 (S9, M4; FR-DESK-4 Report Builder Export menu): desk/reportview.py:export_query (get_form_params,
+# limit_page_length None, as_list, desk/utils.py:pop_csv_params, int(export_in_background)) and _export_query CSV
+# (the column `tab<dt>`.`owner` is added, file_format_type KeyError, title, add_totals_row == "1", visible_names and
+# selected_items -> _restrict_to_names on types/filter.py:Filters + _reorder_by_visible_names, make_access_log through
+# deferred_insert before can_export (Redis queue `insert_queue_for_Access Log` on each side; oracle scheduler
+# off, S-MISC-04), permissions.can_export(is_owner=True) on KT Owned Export (DocPerm KT User export
 # if_owner), get_field_info label, append_totals_row, get_csv_bytes: escape_formula_injection, apply_csv_decimal_sep,
-# csv.writer; provide_binary_file -> respons binary `Content-Disposition` attachment). Excel dan
-# export_in_background: S-DESK-03 (U4b), tidak diuji di sini.
+# csv.writer; provide_binary_file -> binary response `Content-Disposition` attachment). Excel (S37): status and headers;
+# the file content is in crates/karat-desk/tests/m6s37_xlsx_db.rs. export_in_background: S-DESK-03, not tested here.
 name: read/reportview/export_query
 milestone: M4
 headers:
@@ -14,7 +14,7 @@ headers:
 vars:
   fs: '[["KT Simple","name","like","kt4-simple%"]]'
 steps:
-  - name: CSV QUOTE_NONNUMERIC seperti dialog Desk
+  - name: CSV QUOTE_NONNUMERIC like the Desk dialog
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.export_query
@@ -29,7 +29,7 @@ steps:
         csv_quoting: "2"
         csv_decimal_sep: "."
     expect_same: [status, headers.content-type, headers.content-disposition, raw]
-  - name: visible_names, baris total, QUOTE_MINIMAL, pemisah desimal
+  - name: visible_names, totals row, QUOTE_MINIMAL, decimal separator
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.export_query
@@ -45,7 +45,7 @@ steps:
         csv_delimiter: ";"
         csv_decimal_sep: ","
     expect_same: [status, headers.content-type, headers.content-disposition, raw]
-  - name: selected_items dengan filter dict dan GET
+  - name: selected_items with a filter dict and GET
     request:
       method: GET
       path: /api/method/frappe.desk.reportview.export_query
@@ -57,7 +57,7 @@ steps:
         order_by: "`tabKT Simple`.`name` desc"
         file_format_type: CSV
     expect_same: [status, headers.content-type, headers.content-disposition, raw]
-  - name: if_owner export hanya baris milik sendiri
+  - name: if_owner export only own rows
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.export_query
@@ -67,7 +67,7 @@ steps:
         filters: '[["KT Owned Export","owner","=","user_limited@example.com"]]'
         file_format_type: CSV
     expect_same: [status, headers.content-type, headers.content-disposition, raw]
-  - name: if_owner tanpa filter (query if_owner read hanya memberi baris sendiri)
+  - name: if_owner without filters (the if_owner read query only gives own rows)
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.export_query
@@ -76,33 +76,33 @@ steps:
         fields: '["`tabKT Owned Export`.`name`"]'
         file_format_type: CSV
     expect_same: [status, error_shape, body]
-  - name: tanpa hak export
+  - name: without the export permission
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.export_query
       form: { doctype: KT Owned, fields: '["`tabKT Owned`.`name`"]', file_format_type: CSV }
     expect_same: [status, error_shape, body]
-  - name: file_format_type hilang (KeyError)
+  - name: file_format_type missing (KeyError)
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.export_query
       form: { doctype: KT Simple, fields: '["`tabKT Simple`.`name`"]' }
     expect_same: [status, error_shape, body]
-  - name: csv_delimiter kosong (IndexError)
+  - name: empty csv_delimiter (IndexError)
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.export_query
       form: { doctype: KT Simple, fields: '["`tabKT Simple`.`name`"]', file_format_type: CSV, csv_delimiter: "" }
     expect_same: [status, error_shape, body]
-  - name: export_in_background bukan angka (ValueError int)
+  - name: export_in_background is not a number (ValueError int)
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.export_query
       form: { doctype: KT Simple, fields: '["`tabKT Simple`.`name`"]', file_format_type: CSV, export_in_background: abc }
     expect_same: [status, error_shape, body]
-  # Review G3 A-1: desk/utils.py:get_csv_bytes `if decimal_sep:` (string kosong falsy, jadi no-op) dan
-  # apply_csv_decimal_sep `if decimal_sep == "."`: angka Float tetap angka, tidak menjadi str tanpa titik.
-  - name: csv_decimal_sep kosong (no-op seperti titik), baris total, QUOTE_NONNUMERIC
+  # Review G3 A-1: desk/utils.py:get_csv_bytes `if decimal_sep:` (an empty string is falsy, so a no-op) and
+  # apply_csv_decimal_sep `if decimal_sep == "."`: Float numbers stay numbers, they do not become a str without a dot.
+  - name: empty csv_decimal_sep (no-op like a dot), totals row, QUOTE_NONNUMERIC
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.export_query
@@ -116,9 +116,9 @@ steps:
         csv_quoting: "2"
         csv_decimal_sep: ""
     expect_same: [status, headers.content-type, headers.content-disposition, raw]
-  # Review G3 A-3: reportview.py:_export_query `form_params["fields"]` tanpa key -> KeyError 'fields' sebelum
-  # make_access_log (tanpa entri Access Log di kedua sisi).
-  - name: tanpa fields (KeyError fields)
+  # Review G3 A-3: reportview.py:_export_query `form_params["fields"]` without the key -> KeyError 'fields' before
+  # make_access_log (no Access Log entry on either side).
+  - name: without fields (KeyError fields)
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.export_query
@@ -126,4 +126,23 @@ steps:
         doctype: KT Simple
         filters: '{"name": "kt4-simple-tag-1"}'
         file_format_type: CSV
+    expect_same: [status, error_shape, body]
+  - name: Excel like the Desk dialog
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.export_query
+      form:
+        doctype: KT Simple
+        fields: '["`tabKT Simple`.`name`", "`tabKT Simple`.`title`", "`tabKT Simple`.`qty`"]'
+        filters: "${fs}"
+        order_by: "`tabKT Simple`.`name` asc"
+        file_format_type: Excel
+        title: KT Simple
+        add_totals_row: "1"
+    expect_same: [status, headers.content-type, headers.content-disposition]
+  - name: Excel without the export permission
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.export_query
+      form: { doctype: KT Owned, fields: '["`tabKT Owned`.`name`"]', file_format_type: Excel }
     expect_same: [status, error_shape, body]

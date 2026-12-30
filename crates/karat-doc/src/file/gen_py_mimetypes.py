@@ -1,4 +1,4 @@
-# Dijalankan di Python container backend oracle (hanya baca):
+# Run in the Python of the oracle backend container (read only):
 #   docker exec -i karat-oracle-backend-1 python3 -I - < gen_py_mimetypes.py > py_mimetypes.json
 import json, mimetypes, os, sys
 mimetypes.init()

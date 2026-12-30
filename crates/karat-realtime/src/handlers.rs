@@ -1,54 +1,60 @@
-//! Handler event client per socket (FR-RT-1, FR-RT-2): port `realtime/handlers.js:frappe_handlers` (server Node yang
-//! dijalankan oracle) dan `realtime/flow_handlers.js` (DEV-34).
+//! Client event handlers per socket (FR-RT-1, FR-RT-2): a port of `realtime/handlers.js:frappe_handlers` (the Node
+//! server that the oracle runs) and `realtime/flow_handlers.js` (DEV-34).
 //!
-//! - `ping` -> `pong` tanpa argumen.
-//! - `doctype_subscribe`, `doc_subscribe`, `doc_open`: izin dicek lewat loopback
-//!   `GET /api/method/frappe.realtime.has_permission?doctype=..&name=..` dengan kredensial socket itu (`Cookie: sid`
-//!   atau `Authorization`), dijalankan in-process lewat `karat_http::pipeline::handle`, sehingga identitas dibaca
-//!   ulang per subscribe (sid mati = Guest) dan sesi diperpanjang seperti request HTTP. Join hanya bila `message`
-//!   truthy; jalur gagal diam (Node: promise tidak pernah resolve, `Can't check permissions`).
-//! - `task_subscribe`/`progress_subscribe` join `task_progress:<id>` tanpa cek; pasangan unsubscribe hanya leave.
-//! - `doc_open`/`doc_close`/`disconnect` + `notify_subscribed_doc_users` (`doc_viewers`): bug Node ditiru
-//!   (`doc_open` tanpa dedup, `doc_close` mengosongkan seluruh `subscribed_documents`). Penonton dihitung dari socket
-//!   proses ini saja (adapter lokal, DEV-33).
-//! - `flow:subscribe` dijawab ack `{"subscribed": false}`; `flow:unsubscribe`, `open_in_editor`, dan event lain
-//!   diabaikan tanpa ack (DEV-34, non-goal `SPEC.md:73`).
+//! - `ping` -> `pong` without arguments.
+//! - `doctype_subscribe`, `doc_subscribe`, `doc_open`: the permission is checked through a loopback
+//!   `GET /api/method/frappe.realtime.has_permission?doctype=..&name=..` with the credentials of that socket
+//!   (`Cookie: sid` or `Authorization`), run in-process through `karat_http::pipeline::handle`, so the identity is read
+//!   again per subscribe (dead sid = Guest) and the session is extended as by an HTTP request. Joins only when
+//!   `message` is truthy; the failure path is silent (Node: the promise never resolves, `Can't check permissions`).
+//! - `task_subscribe`/`progress_subscribe` join `task_progress:<id>` without a check; the matching unsubscribe only
+//!   leaves.
+//! - The number of rooms per socket and the length of their names are limited ([`join`], DEV-82); above the limit the
+//!   answer is silence, as for a rejected permission, and it is logged.
+//! - `doc_open`/`doc_close`/`disconnect` + `notify_subscribed_doc_users` (`doc_viewers`): the Node bugs are replicated
+//!   (`doc_open` without dedup, `doc_close` empties all of `subscribed_documents`). Viewers are counted from the
+//!   sockets of this process only (local adapter, DEV-33).
+//! - `flow:subscribe` is answered with the ack `{"subscribed": false}`; `flow:unsubscribe`, `open_in_editor`, and other
+//!   events are ignored without an ack (DEV-34, non-goal `SPEC.md:73`).
 //!
-//! Argumen dibaca variadik ([`Args`]) lalu dikoersi seperti `String()` JS ([`js_string`]) di nama room dan query
-//! loopback, sama dengan perangkaian string di `handlers.js`.
+//! Arguments are read variadically ([`Args`]) and then coerced like JS `String()` ([`js_string`]) in room names and the
+//! loopback query, the same as the string concatenation in `handlers.js`.
 
 use crate::auth::Credential;
 use crate::publish::{doctype_room, task_progress_room};
 use axum::body::Body;
 use axum::extract::{ConnectInfo, State};
 use http::header::{AUTHORIZATION, COOKIE, HOST, HeaderValue};
+use karat_core::limits::{ROOM_BYTES_PER_SOCKET, ROOM_NAME_BYTES, ROOMS_PER_SOCKET};
 use karat_core::urls::quote;
 use karat_http::AppState;
 use serde::de::{Deserialize, Deserializer, SeqAccess, Visitor};
 use serde_json::{Value as Json, json};
 use socketioxide::extract::{AckSender, Data, SocketRef};
+use std::collections::HashSet;
 use std::fmt;
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
-/// Path loopback izin (`handlers.js:has_permission`).
+/// Loopback path for permissions (`handlers.js:has_permission`).
 const HAS_PERMISSION: &str = "/api/method/frappe.realtime.has_permission";
-/// Batas body respons loopback yang dibaca.
+/// Limit for the loopback response body that is read.
 const LOOPBACK_BODY_LIMIT: usize = 1 << 20;
-/// Tanpa argumen: `socket.emit("pong")` menjadi `42/<ns>,["pong"]` (array tetap = tuple, disebar socketioxide).
+/// No arguments: `socket.emit("pong")` becomes `42/<ns>,["pong"]` (fixed array = tuple, spread by socketioxide).
 const NO_ARGS: [u8; 0] = [];
 
-/// Nomor urut koneksi socket di proses ini (urutan `socket.nsp.sockets` Node, untuk urutan `users` `doc_viewers`).
+/// Sequence number of socket connections in this process (order of Node's `socket.nsp.sockets`, for the `users` order
+/// of `doc_viewers`).
 static CONNECT_SEQ: AtomicU64 = AtomicU64::new(0);
 
-/// Semua argumen setelah nama event, berapa pun jumlah dan tipenya (`...args` JS; spike socketioxide, lampiran A
-/// `docs/m4/handoff-spike-sio.md`). Argumen yang tidak dikirim = `undefined` = `None` di [`Args::arg`].
+/// All arguments after the event name, whatever their number and types (JS `...args`; socketioxide spike, appendix A of
+/// `docs/m4/handoff-spike-sio.md`). An argument that is not sent = `undefined` = `None` in [`Args::arg`].
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Args(pub Vec<Json>);
 
 impl Args {
-    /// Argumen ke-`i` (None = `undefined`).
+    /// The `i`-th argument (None = `undefined`).
     pub fn arg(&self, i: usize) -> Option<&Json> {
         self.0.get(i)
     }
@@ -60,7 +66,7 @@ impl<'de> Deserialize<'de> for Args {
         impl<'de> Visitor<'de> for V {
             type Value = Args;
             fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-                f.write_str("argumen event")
+                f.write_str("event arguments")
             }
             fn visit_seq<S: SeqAccess<'de>>(self, mut seq: S) -> Result<Args, S::Error> {
                 let mut out = Vec::new();
@@ -70,12 +76,13 @@ impl<'de> Deserialize<'de> for Args {
                 Ok(Args(out))
             }
         }
-        // `deserialize_tuple`: parser socketioxide memberikan seluruh ekor array paket; serde_json mengabaikan `len`.
+        // `deserialize_tuple`: the socketioxide parser gives the whole tail of the packet array; serde_json ignores
+        // `len`.
         d.deserialize_tuple(usize::MAX, V)
     }
 }
 
-/// `Number.prototype.toString()` JS untuk angka hasil `JSON.parse` (double).
+/// JS `Number.prototype.toString()` for a number from `JSON.parse` (double).
 fn js_number(n: &serde_json::Number) -> String {
     let Some(f) = n.as_f64() else {
         return n.to_string();
@@ -93,8 +100,8 @@ fn js_number(n: &serde_json::Number) -> String {
         };
     }
     let sign = if f < 0.0 { "-" } else { "" };
-    // Digit terpendek yang bolak-balik dan eksponennya (ECMA-262 `Number::toString`: tie ke digit genap, sama dengan V8
-    // `String(1893768855040000.25)` = "1893768855040000.2"; G1D-3).
+    // The shortest digits that round-trip and their exponent (ECMA-262 `Number::toString`: a tie goes to the even
+    // digit, the same as V8 `String(1893768855040000.25)` = "1893768855040000.2"; G1D-3).
     let (digits, decpt) = karat_core::json::shortest_digits(f);
     let k = digits.len() as i64;
     let n = i64::from(decpt);
@@ -117,28 +124,37 @@ fn js_number(n: &serde_json::Number) -> String {
     format!("{sign}{body}")
 }
 
-/// `String(x)` JS untuk argumen hasil `JSON.parse`: `undefined`/`null` menjadi teks, angka JS, array di-join `,`
-/// (elemen `null` menjadi kosong), objek `"[object Object]"`.
+/// JS `String(x)` for an argument from `JSON.parse`: `undefined`/`null` become text, JS numbers, arrays joined with `,`
+/// (`null` elements become empty), objects `"[object Object]"`.
 pub fn js_string(v: Option<&Json>) -> String {
+    let mut out = String::new();
+    write_js_string(&mut out, v);
+    out
+}
+
+/// [`js_string`] into one shared buffer, so that element text is not copied again at every level.
+fn write_js_string(out: &mut String, v: Option<&Json>) {
     match v {
-        None => "undefined".to_owned(),
-        Some(Json::Null) => "null".to_owned(),
-        Some(Json::Bool(b)) => b.to_string(),
-        Some(Json::Number(n)) => js_number(n),
-        Some(Json::String(s)) => s.clone(),
-        Some(Json::Array(a)) => a
-            .iter()
-            .map(|e| match e {
-                Json::Null => String::new(),
-                other => js_string(Some(other)),
-            })
-            .collect::<Vec<_>>()
-            .join(","),
-        Some(Json::Object(_)) => "[object Object]".to_owned(),
+        None => out.push_str("undefined"),
+        Some(Json::Null) => out.push_str("null"),
+        Some(Json::Bool(b)) => out.push_str(if *b { "true" } else { "false" }),
+        Some(Json::Number(n)) => out.push_str(&js_number(n)),
+        Some(Json::String(s)) => out.push_str(s),
+        Some(Json::Array(a)) => {
+            for (i, item) in a.iter().enumerate() {
+                if i > 0 {
+                    out.push(',');
+                }
+                if !item.is_null() {
+                    write_js_string(out, Some(item));
+                }
+            }
+        }
+        Some(Json::Object(_)) => out.push_str("[object Object]"),
     }
 }
 
-/// Truthy JS (`undefined`, `null`, `false`, `0`, `""` falsy; array dan objek selalu truthy).
+/// JS truthiness (`undefined`, `null`, `false`, `0`, `""` are falsy; arrays and objects are always truthy).
 pub fn js_truthy(v: Option<&Json>) -> bool {
     match v {
         None | Some(Json::Null) => false,
@@ -173,18 +189,18 @@ pub fn has_permission_query(doctype: Option<&Json>, name: Option<&Json>) -> Stri
     )
 }
 
-/// Hasil loopback izin.
+/// Result of the permission loopback.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PermOutcome {
     /// `message` truthy: join.
     Allowed,
-    /// 403/404/`message` falsy/JSON rusak: diam (`Can't check permissions`).
+    /// 403/404/falsy `message`/broken JSON: silent (`Can't check permissions`).
     Denied,
-    /// D-4 (`NotImplementedError` `Karat M1: ...`): diam seperti Denied, tetapi dicatat `tracing::error!`.
+    /// D-4 (`NotImplementedError` `Karat M1: ...`): silent like Denied, but logged with `tracing::error!`.
     Unported(String),
 }
 
-/// Baca respons loopback `has_permission` (`res.json()` lalu `if (message) resolve()`).
+/// Read the `has_permission` loopback response (`res.json()` and then `if (message) resolve()`).
 pub fn classify_permission_response(status: u16, body: &[u8]) -> PermOutcome {
     let parsed: Option<Json> = serde_json::from_slice(body).ok();
     if let Some(Json::Object(m)) = &parsed {
@@ -205,16 +221,88 @@ pub fn classify_permission_response(status: u16, body: &[u8]) -> PermOutcome {
     PermOutcome::Denied
 }
 
-/// D-4 di handler socket (M4-D10): tidak ada respons HTTP yang bisa ditangkap H9, jadi dicatat `tracing::error!`
-/// berteks `Karat M1:`.
+/// D-4 in a socket handler (M4-D10): there is no HTTP response that H9 could catch, so it is logged with
+/// `tracing::error!` and the text `Karat M1:`.
 pub fn log_unported(event: &str, what: &str) {
-    tracing::error!(event = %event, "{what} (handler socket.io; D-4 tertelan, join dilewati)");
+    tracing::error!(event = %event, "{what} (socket.io handler; D-4 swallowed, join skipped)");
 }
 
-/// Satu entri `socket.subscribed_documents`: `[doctype, docname]` mentah (`undefined` = None).
+/// One entry of `socket.subscribed_documents`: `[doctype, docname]` (`undefined` = None).
 type OpenDoc = (Option<Json>, Option<Json>);
 
-/// State socket setelah CONNECT (`socket.user`, `socket.sid`/`authorization_header`, `subscribed_documents`).
+/// Room name within the limits of one socket (DEV-82).
+#[derive(Debug, Default)]
+struct Quota {
+    names: usize,
+    bytes: usize,
+}
+
+impl Quota {
+    fn add(&mut self, room: &str) -> bool {
+        let fits = room.len() <= ROOM_NAME_BYTES
+            && self.names < ROOMS_PER_SOCKET
+            && self.bytes + room.len() <= ROOM_BYTES_PER_SOCKET;
+        if fits {
+            self.names += 1;
+            self.bytes += room.len();
+        }
+        fits
+    }
+}
+
+/// Subscriptions of one socket. Tracked separately because `SocketRef::rooms` copies all names on every call. Rooms
+/// that are set at CONNECT (user, site) are not included.
+#[derive(Debug, Default)]
+struct Rooms {
+    joined: HashSet<String>,
+    joined_quota: Quota,
+    /// `socket.subscribed_documents`, without dedup as in Node.
+    open: Vec<OpenDoc>,
+    open_quota: Quota,
+}
+
+impl Rooms {
+    /// `room` may be joined: already joined, or still within the limit.
+    fn join(&mut self, room: &str) -> bool {
+        if self.joined.contains(room) {
+            return true;
+        }
+        let fits = self.joined_quota.add(room);
+        if fits {
+            self.joined.insert(room.to_owned());
+        }
+        fits
+    }
+
+    fn leave(&mut self, room: &str) {
+        if self.joined.remove(room) {
+            self.joined_quota.names -= 1;
+            self.joined_quota.bytes -= room.len();
+        }
+    }
+
+    /// Record the document opened in `room`. Arrays and objects are stored as the text that appears in the room name,
+    /// because only that text had its length checked. False when the list is full; the record is dropped.
+    fn open(&mut self, room: &str, (doctype, docname): (Option<&Json>, Option<&Json>)) -> bool {
+        let text = |v: Option<&Json>| match v {
+            Some(Json::Array(_) | Json::Object(_)) => Some(Json::String(js_string(v))),
+            other => other.cloned(),
+        };
+        let fits = self.open_quota.add(room);
+        if fits {
+            self.open.push((text(doctype), text(docname)));
+        }
+        fits
+    }
+
+    /// Empty `subscribed_documents`.
+    fn take_open(&mut self) -> Vec<OpenDoc> {
+        self.open_quota = Quota::default();
+        std::mem::take(&mut self.open)
+    }
+}
+
+/// Socket state after CONNECT (`socket.user`, `socket.sid`/`authorization_header`, `subscribed_documents`).
 #[derive(Clone)]
 pub struct SocketEnv(Arc<SocketInner>);
 
@@ -224,8 +312,7 @@ pub struct SocketInner {
     user: String,
     cred: Credential,
     seq: u64,
-    /// `socket.subscribed_documents` (argumen mentah, `undefined` = None); None = belum pernah `doc_open`.
-    subscribed: Mutex<Option<Vec<OpenDoc>>>,
+    rooms: Mutex<Rooms>,
 }
 
 impl SocketEnv {
@@ -236,7 +323,7 @@ impl SocketEnv {
             user,
             cred,
             seq: CONNECT_SEQ.fetch_add(1, Ordering::Relaxed),
-            subscribed: Mutex::new(None),
+            rooms: Mutex::default(),
         }))
     }
 
@@ -244,15 +331,15 @@ impl SocketEnv {
         &self.0.user
     }
 
-    fn subscribed(&self) -> std::sync::MutexGuard<'_, Option<Vec<OpenDoc>>> {
-        match self.0.subscribed.lock() {
+    fn rooms(&self) -> std::sync::MutexGuard<'_, Rooms> {
+        match self.0.rooms.lock() {
             Ok(g) => g,
             Err(p) => p.into_inner(),
         }
     }
 }
 
-/// `socket.has_permission(doctype, name)`: loopback in-process dengan kredensial socket.
+/// `socket.has_permission(doctype, name)`: in-process loopback with the credentials of the socket.
 async fn has_permission(
     env: &SocketEnv,
     event: &str,
@@ -272,7 +359,7 @@ async fn has_permission(
         req = req.header("x-frappe-site-name", v.clone()).header(HOST, v);
     }
     let Ok(mut req) = req.body(Body::empty()) else {
-        tracing::info!(event = %event, "Can't check permissions: request loopback tidak sah");
+        tracing::info!(event = %event, "Can't check permissions: invalid loopback request");
         return false;
     };
     req.extensions_mut()
@@ -303,7 +390,7 @@ fn env_of(s: &SocketRef) -> Option<SocketEnv> {
     s.extensions.get::<SocketEnv>()
 }
 
-/// Pasang semua handler (`frappe_handlers`, `flow_handlers`, `on_connection` `open_in_editor`).
+/// Install all handlers (`frappe_handlers`, `flow_handlers`, `on_connection` `open_in_editor`).
 pub fn install(s: &SocketRef) {
     s.on("ping", on_ping);
     s.on("doctype_subscribe", on_doctype_subscribe);
@@ -316,9 +403,29 @@ pub fn install(s: &SocketRef) {
     s.on("doc_open", on_doc_open);
     s.on("doc_close", on_doc_close);
     s.on("flow:subscribe", on_flow_subscribe);
-    // `flow:unsubscribe`, `open_in_editor` (PUBLISH esbuild), dan event lain: diabaikan tanpa ack (DEV-34).
+    // `flow:unsubscribe`, `open_in_editor` (esbuild PUBLISH), and other events: ignored without an ack (DEV-34).
     s.on_fallback(async || {});
     s.on_disconnect(on_disconnect);
+}
+
+/// `socket.join(room)` within the limits per socket ([`Rooms`]). The record and the membership change under one lock,
+/// because the events of one socket are handled concurrently.
+fn join(s: &SocketRef, env: &SocketEnv, event: &str, room: &str) -> bool {
+    let mut rooms = env.rooms();
+    let fits = rooms.join(room);
+    if fits {
+        s.join(room.to_owned());
+    } else {
+        tracing::info!(event = %event, room_bytes = room.len(), "socket room limit reached; join skipped");
+    }
+    fits
+}
+
+/// `socket.leave(room)`.
+fn leave(s: &SocketRef, env: &SocketEnv, room: String) {
+    let mut rooms = env.rooms();
+    rooms.leave(&room);
+    s.leave(room);
 }
 
 async fn on_ping(s: SocketRef) {
@@ -328,31 +435,38 @@ async fn on_ping(s: SocketRef) {
 async fn on_doctype_subscribe(s: SocketRef, Data(a): Data<Args>) {
     let Some(env) = env_of(&s) else { return };
     if has_permission(&env, "doctype_subscribe", a.arg(0), None).await && s.connected() {
-        s.join(doctype_room(&js_string(a.arg(0))));
+        let room = doctype_room(&js_string(a.arg(0)));
+        join(&s, &env, "doctype_subscribe", &room);
     }
 }
 
 async fn on_doctype_unsubscribe(s: SocketRef, Data(a): Data<Args>) {
-    s.leave(doctype_room(&js_string(a.arg(0))));
+    let Some(env) = env_of(&s) else { return };
+    leave(&s, &env, doctype_room(&js_string(a.arg(0))));
 }
 
 async fn on_task_subscribe(s: SocketRef, Data(a): Data<Args>) {
-    s.join(task_progress_room(&js_string(a.arg(0))));
+    let Some(env) = env_of(&s) else { return };
+    let room = task_progress_room(&js_string(a.arg(0)));
+    join(&s, &env, "task_subscribe", &room);
 }
 
 async fn on_task_unsubscribe(s: SocketRef, Data(a): Data<Args>) {
-    s.leave(task_progress_room(&js_string(a.arg(0))));
+    let Some(env) = env_of(&s) else { return };
+    leave(&s, &env, task_progress_room(&js_string(a.arg(0))));
 }
 
 async fn on_doc_subscribe(s: SocketRef, Data(a): Data<Args>) {
     let Some(env) = env_of(&s) else { return };
     if has_permission(&env, "doc_subscribe", a.arg(0), a.arg(1)).await && s.connected() {
-        s.join(js_doc_room(a.arg(0), a.arg(1)));
+        let room = js_doc_room(a.arg(0), a.arg(1));
+        join(&s, &env, "doc_subscribe", &room);
     }
 }
 
 async fn on_doc_unsubscribe(s: SocketRef, Data(a): Data<Args>) {
-    s.leave(js_doc_room(a.arg(0), a.arg(1)));
+    let Some(env) = env_of(&s) else { return };
+    leave(&s, &env, js_doc_room(a.arg(0), a.arg(1)));
 }
 
 async fn on_doc_open(s: SocketRef, Data(a): Data<Args>) {
@@ -360,40 +474,43 @@ async fn on_doc_open(s: SocketRef, Data(a): Data<Args>) {
     if !has_permission(&env, "doc_open", a.arg(0), a.arg(1)).await || !s.connected() {
         return;
     }
-    let (doctype, docname) = (a.arg(0).cloned(), a.arg(1).cloned());
-    s.join(open_doc_room(doctype.as_ref(), docname.as_ref()));
-    env.subscribed()
-        .get_or_insert_with(Vec::new)
-        .push((doctype.clone(), docname.clone()));
-    notify_subscribed_doc_users(&s, &env, doctype.as_ref(), docname.as_ref(), false).await;
+    let (doctype, docname) = (a.arg(0), a.arg(1));
+    let room = open_doc_room(doctype, docname);
+    if !join(&s, &env, "doc_open", &room) {
+        return;
+    }
+    let recorded = env.rooms().open(&room, (doctype, docname));
+    if !recorded {
+        tracing::info!("socket subscribed_documents limit reached; opened document not recorded");
+    }
+    notify_subscribed_doc_users(&s, &env, doctype, docname, false).await;
 }
 
 async fn on_doc_close(s: SocketRef, Data(a): Data<Args>) {
     let Some(env) = env_of(&s) else { return };
-    s.leave(open_doc_room(a.arg(0), a.arg(1)));
-    // `filter(([dt, dn]) => { !(...) })` tanpa `return`: semua entri terbuang (bug Node, ditiru).
-    if let Some(list) = env.subscribed().as_mut() {
-        list.clear();
-    }
+    leave(&s, &env, open_doc_room(a.arg(0), a.arg(1)));
+    // `filter(([dt, dn]) => { !(...) })` without `return`: all entries are dropped (Node bug, replicated).
+    env.rooms().take_open();
     notify_subscribed_doc_users(&s, &env, a.arg(0), a.arg(1), false).await;
 }
 
-/// `flow:subscribe(session, token, ack)`: Flow tidak di-port (DEV-34), jadi selalu `{"subscribed": false}`; tanpa
-/// permintaan ack tidak ada balasan (`typeof ack === "function"`).
+/// `flow:subscribe(session, token, ack)`: Flow is not ported (DEV-34), so always `{"subscribed": false}`; without
+/// an ack request there is no reply (`typeof ack === "function"`).
 async fn on_flow_subscribe(ack: AckSender) {
     let _ = ack.send(&json!({"subscribed": false}));
 }
 
 async fn on_disconnect(s: SocketRef) {
     let Some(env) = env_of(&s) else { return };
-    let docs = env.subscribed().clone().unwrap_or_default();
+    let docs = env.rooms().take_open();
     for (doctype, docname) in docs {
         notify_subscribed_doc_users(&s, &env, doctype.as_ref(), docname.as_ref(), true).await;
     }
 }
 
-/// `notify_subscribed_doc_users({socket, doctype, docname})`. `leaving`: dipanggil dari handler disconnect, saat
-/// socketioxide masih menyimpan room socket itu (Node sudah `leaveAll` dan mengeluarkannya dari `nsp.sockets`).
+/// `notify_subscribed_doc_users({socket, doctype, docname})`. `leaving`: called from the disconnect handler, while
+/// socketioxide still keeps the rooms of that socket (Node has already done `leaveAll` and removed it from
+/// `nsp.sockets`).
 async fn notify_subscribed_doc_users(
     s: &SocketRef,
     env: &SocketEnv,
@@ -427,11 +544,11 @@ async fn notify_subscribed_doc_users(
     });
     let op = if leaving { s.to(room) } else { s.within(room) };
     if let Err(e) = op.emit("doc_viewers", &payload).await {
-        tracing::debug!(error = %e, "emit doc_viewers gagal");
+        tracing::debug!(error = %e, "doc_viewers emit failed");
     }
 }
 
-/// `Array.from(new Set(users))`: unik, urutan kemunculan pertama.
+/// `Array.from(new Set(users))`: unique, in order of first occurrence.
 fn unique(users: Vec<String>) -> Vec<String> {
     let mut out: Vec<String> = Vec::with_capacity(users.len());
     for u in users {
@@ -453,7 +570,7 @@ mod tests {
     }
 
     #[test]
-    fn args_variadik() {
+    fn variadic_args() {
         assert_eq!(args(json!([])), Args(vec![]));
         let a = args(json!(["KT Simple", null, 3, {"a": 1}, [1, 2], true, "extra"]));
         assert_eq!(a.0.len(), 7);
@@ -461,9 +578,63 @@ mod tests {
         assert_eq!(a.arg(9), None);
     }
 
-    /// `String()` JS (realtime.md 2.3, jebakan 16).
+    /// Room limit per socket (DEV-82): exactly at the limit is accepted, one more is rejected, a room already joined
+    /// can always be repeated, and a room that is left makes space again; the longest valid name (DocType and document
+    /// name of 140 four-byte characters) fits.
     #[test]
-    fn koersi_string_js() {
+    fn room_limit() {
+        let mut rooms = Rooms::default();
+        for i in 0..ROOMS_PER_SOCKET {
+            assert!(rooms.join(&format!("r{i}")));
+        }
+        assert!(!rooms.join("baru"));
+        assert!(rooms.join("r7"));
+        rooms.leave("baru");
+        assert!(!rooms.join("baru"));
+        rooms.leave("r7");
+        assert!(rooms.join("baru") && !rooms.join("r7"));
+        let name = "\u{1f600}".repeat(140);
+        let mut rooms = Rooms::default();
+        assert!(rooms.join(&open_doc_room(Some(&json!(name)), Some(&json!(name)))));
+        assert!(!rooms.join(&"x".repeat(ROOM_NAME_BYTES + 1)));
+        // Long names are limited by their number of bytes.
+        let mut rooms = Rooms::default();
+        let long = |i: usize| format!("{i:0ROOM_NAME_BYTES$}");
+        let max = ROOM_BYTES_PER_SOCKET / ROOM_NAME_BYTES;
+        assert!(max < ROOMS_PER_SOCKET && (0..max).all(|i| rooms.join(&long(i))));
+        assert!(!rooms.join(&long(max)));
+        rooms.leave(&long(0));
+        assert!(rooms.join(&long(max)));
+    }
+
+    /// `subscribed_documents`: without dedup, limited like the rooms, and does not store arguments that were not
+    /// checked.
+    #[test]
+    fn open_document_limit() {
+        let mut rooms = Rooms::default();
+        let object = json!({"a": [1, 2]});
+        let user = json!("User");
+        rooms.open("o", (Some(&user), Some(&object)));
+        rooms.open("o", (Some(&json!(["User"])), None));
+        assert_eq!(
+            rooms.take_open(),
+            [
+                (Some(user.clone()), Some(json!("[object Object]"))),
+                (Some(user.clone()), None),
+            ]
+        );
+        for _ in 0..ROOMS_PER_SOCKET {
+            assert!(rooms.open("o", (Some(&user), Some(&user))));
+        }
+        assert!(!rooms.open("o", (Some(&user), Some(&user))));
+        assert_eq!(rooms.take_open().len(), ROOMS_PER_SOCKET);
+        assert!(rooms.open("o", (Some(&user), Some(&user))));
+        assert_eq!(rooms.take_open().len(), 1);
+    }
+
+    /// JS `String()` (realtime.md 2.3, pitfall 16).
+    #[test]
+    fn js_string_coercion() {
         assert_eq!(js_string(None), "undefined");
         assert_eq!(js_string(Some(&json!(null))), "null");
         assert_eq!(js_string(Some(&json!(true))), "true");
@@ -485,14 +656,19 @@ mod tests {
         );
         assert_eq!(js_string(Some(&json!([1, null, "a", [2, 3]]))), "1,,a,2,3");
         assert_eq!(js_string(Some(&json!({"a": 1}))), "[object Object]");
+        assert_eq!(
+            js_string(Some(&json!([[], [[]], null, [null, [true, {}]]]))),
+            ",,,,true,[object Object]"
+        );
     }
 
-    /// G1D-3 (review G1): nilai tepat di tengah dua kandidat digit terpendek memilih digit genap (ECMA-262
-    /// `Number::toString` catatan 2; node v24.22.0 image oracle dan node 22 host: `String(1893768855040000.25)` =
-    /// "1893768855040000.2"). Literal tie butuh 18 digit bermakna, jadi `excessive_precision` dimatikan di sini saja.
+    /// G1D-3 (review G1): a value exactly between two candidates for the shortest digits picks the even digit (ECMA-262
+    /// `Number::toString` note 2; node v24.22.0 of the oracle image and node 22 of the host:
+    /// `String(1893768855040000.25)` = "1893768855040000.2"). The tie literal needs 18 significant digits, so
+    /// `excessive_precision` is turned off only here.
     #[test]
     #[allow(clippy::excessive_precision)]
-    fn koersi_string_js_tie_genap() {
+    fn js_string_coercion_tie_to_even() {
         assert_eq!(
             js_string(Some(&json!(1893768855040000.25))),
             "1893768855040000.2"
@@ -524,7 +700,7 @@ mod tests {
     }
 
     #[test]
-    fn room_dan_query_loopback() {
+    fn room_and_loopback_query() {
         assert_eq!(
             js_doc_room(Some(&json!("KT Simple")), Some(&json!(null))),
             "doc:KT Simple/null"
@@ -548,7 +724,7 @@ mod tests {
     }
 
     #[test]
-    fn klasifikasi_respons_izin() {
+    fn permission_response_classification() {
         assert_eq!(
             classify_permission_response(200, br#"{"message": true}"#),
             PermOutcome::Allowed
@@ -578,9 +754,9 @@ mod tests {
         );
     }
 
-    /// D-4 di handler socket menulis `tracing::error!` berteks `Karat M1:` (M4-D10, H9).
+    /// D-4 in a socket handler writes `tracing::error!` with the text `Karat M1:` (M4-D10, H9).
     #[test]
-    fn d4_handler_socket_dicatat_error() {
+    fn d4_socket_handler_logged_as_error() {
         #[derive(Clone, Default)]
         struct Buf(Arc<Mutex<Vec<u8>>>);
         impl std::io::Write for Buf {
@@ -614,7 +790,7 @@ mod tests {
     }
 
     #[test]
-    fn users_unik_urutan_pertama() {
+    fn users_unique_in_first_seen_order() {
         assert_eq!(
             unique(vec!["b".into(), "a".into(), "b".into()]),
             vec!["b".to_owned(), "a".to_owned()]

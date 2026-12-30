@@ -1,5 +1,5 @@
-# GET|QUERY /api/v2/document/<doctype> (api/v2.py:document_list): frappe.qb.get_query mode qb (tanpa
-# db_query_compat, order tanpa arah = DESC), limit + 1 untuk has_next_page yang ditulis sebelum data,
+# GET|QUERY /api/v2/document/<doctype> (api/v2.py:document_list): frappe.qb.get_query in qb mode (without
+# db_query_compat, order without a direction = DESC), limit + 1 for has_next_page, which is written before data,
 # start/limit, QUERY JSON, HEAD.
 name: read/rest_v2/list_basic
 as: Administrator
@@ -14,21 +14,21 @@ steps:
       query: { fields: '["name","title"]', filters: '{"name":["like","kt-simple-seed-%"]}', order_by: name asc, limit: "2" }
     expect_same: [status, headers.content-type, body.$keys, raw]
 
-  - name: halaman terakhir has_next_page false
+  - name: last page has_next_page false
     request:
       method: GET
       path: /api/v2/document/KT%20Simple
       query: { fields: '["name"]', filters: '[["name","like","kt-simple-seed-%"]]', order_by: name asc, start: "2", limit: "2" }
     expect_same: [status, raw]
 
-  - name: order tanpa arah DESC
+  - name: order without a direction DESC
     request:
       method: GET
       path: /api/v2/document/KT%20Simple
       query: { fields: '["name","qty"]', filters: '[["name","like","kt-m2-02%"]]', order_by: qty }
     expect_same: [status, raw]
 
-  - name: banyak kolom order
+  - name: many order columns
     request:
       method: GET
       path: /api/v2/document/KT%20Simple
@@ -42,7 +42,7 @@ steps:
       json: { fields: [name, rate], filters: [[name, like, "kt-m2-03%"]], order_by: rate asc, limit: 3 }
     expect_same: [status, raw]
 
-  - name: filter list nama
+  - name: filter list of names
     request:
       method: GET
       path: /api/v2/document/KT%20Parent

@@ -1,17 +1,19 @@
-//! Controller DocShare `Ported` (M5 S14, C1 pemilik tunggal, M5-D13; `frappe/core/doctype/docshare/docshare.py`).
+//! DocShare controller `Ported` (M5 S14, C1 single owner, M5-D13; `frappe/core/doctype/docshare/docshare.py`).
 //!
-//! - `validate` (34-39): `validate_user` (`everyone` -> `user = None`; tanpa user `MandatoryError: User is mandatory
-//!   for Share`), `check_share_permission` (flag `ignore_share_permission`; `You need to have "Share" permission`),
-//!   `check_is_submittable` (`submit` pada DocType tidak submittable -> `ValidationError`),
-//!   `cascade_permissions_downwards` (`share`/`write`/`submit` -> `read=1`; `submit` -> `write=1`), lalu
-//!   `get_doc().run_method("validate_share", self)` ([`run_validate_share`]).
-//! - `after_insert` (72-81): Comment `Shared` `"{fullname(owner)} shared this document with {fullname(user)}"` atau
-//!   `"... with everyone"`; teks memakai `owner` DocShare, bukan user sesi (T-2).
-//! - `on_trash` (83-93): cek izin share (kecuali flag), Comment `Unshared` `"{fullname(owner)} un-shared this document
-//!   with {fullname(user)}"`; `get_fullname(None)` = user sesi untuk share `everyone` (T-1).
+//! - `validate` (34-39): `validate_user` (`everyone` -> `user = None`; without a user
+//!   `MandatoryError: User is mandatory for Share`), `check_share_permission` (flag `ignore_share_permission`;
+//!   `You need to have "Share" permission`), `check_is_submittable` (`submit` on a DocType that is not submittable
+//!   -> `ValidationError`), `cascade_permissions_downwards` (`share`/`write`/`submit` -> `read=1`; `submit` ->
+//!   `write=1`), then `get_doc().run_method("validate_share", self)` ([`run_validate_share`]).
+//! - `after_insert` (72-81): Comment `Shared` `"{fullname(owner)} shared this document with {fullname(user)}"` or
+//!   `"... with everyone"`; the text uses the DocShare `owner`, not the session user (T-2).
+//! - `on_trash` (83-93): share permission check (unless the flag is set), Comment `Unshared`
+//!   `"{fullname(owner)} un-shared this document with {fullname(user)}"`; `get_fullname(None)` = session user for
+//!   an `everyone` share (T-1).
 //!
-//! `no_feed_on_delete = True` (manifest `class_attrs`): tanpa Comment feed `Deleted`, Deleted Document tetap dibuat.
-//! Tanpa realtime (`Shared`/`Unshared` di luar `key_map` Comment, DocShare `read_only` sehingga tanpa `list_update`).
+//! `no_feed_on_delete = True` (manifest `class_attrs`): no `Deleted` Comment feed, a Deleted Document is still
+//! created. No realtime (`Shared`/`Unshared` are outside Comment's `key_map`, DocShare is `read_only`, so no
+//! `list_update`).
 
 use crate::DocState;
 use crate::controller::{ControllerRegistry, DocController, Event, Use};
@@ -22,17 +24,17 @@ use karat_perm::check::{HasPerm, has_permission};
 use serde_json::Value as Json;
 use std::sync::Arc;
 
-/// Nama DocType.
+/// DocType name.
 pub const DOCTYPE: &str = "DocShare";
 
-/// Event yang diklaim (manifest: `after_insert`, `on_trash`, `validate`).
+/// Claimed events (manifest: `after_insert`, `on_trash`, `validate`).
 pub const EVENTS: &[Event] = &[Event::Validate, Event::AfterInsert, Event::OnTrash];
 
 /// Controller DocShare.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct DocShareController;
 
-/// Registrasi status `Ported` (dipanggil [`crate::collab::register`]).
+/// Registration of status `Ported` (called by [`crate::collab::register`]).
 pub fn register(reg: &mut ControllerRegistry) {
     reg.port(DOCTYPE, Arc::new(DocShareController));
 }
@@ -45,7 +47,7 @@ fn truthy(st: &DocState, field: &str) -> bool {
     st.doc.get(field).is_some_and(pyval::truthy)
 }
 
-/// Teks field (`None` untuk nilai kosong/None).
+/// Field text (`None` for an empty/None value).
 fn text(st: &DocState, field: &str) -> Option<String> {
     match st.doc.get(field) {
         None | Some(Value::Null) => None,
@@ -53,7 +55,7 @@ fn text(st: &DocState, field: &str) -> Option<String> {
     }
 }
 
-/// `self.get_doc()` = `frappe.get_lazy_doc(self.share_doctype, self.share_name)`: dokumen yang tidak ada ->
+/// `self.get_doc()` = `frappe.get_lazy_doc(self.share_doctype, self.share_name)`: a document that does not exist ->
 /// `DoesNotExistError` (`<DocType> <name> not found`).
 async fn shared_doc(ctx: &mut Ctx, st: &DocState) -> FrappeResult<karat_core::Document> {
     let dt = pyval::cstr(&get(st, "share_doctype"));
@@ -80,13 +82,13 @@ async fn check_share_permission(ctx: &mut Ctx, st: &DocState) -> FrappeResult<()
     Ok(())
 }
 
-/// `get_doc().run_method("validate_share", self)` (39): `getattr(doc, "validate_share", None)` hanya ada di kelas
-/// `FlowSession` (`flow/doctype/flow_session/flow_session.py:validate_share`; manifest `method:validate_share`), yang
-/// berstatus `Unported` (Flow: `Permanen (SPEC.md:73)`), jadi pagar status menjawab D-4 lewat
-/// [`crate::guard::check_status`]. `Document.hook` (`doc_events[...]["validate_share"]`) kosong untuk app frappe dan
-/// karat_fixtures (uji `tanpa_doc_events_validate_share`); `run_notifications("validate_share")` bisa cocok dengan
-/// Notification ber-event `Method` sehingga Notification aktif untuk DocType itu dijawab D-4 seperti
-/// `ops.rs:run_method_on`.
+/// `get_doc().run_method("validate_share", self)` (39): `getattr(doc, "validate_share", None)` exists only on the
+/// class `FlowSession` (`flow/doctype/flow_session/flow_session.py:validate_share`; manifest
+/// `method:validate_share`), which has status `Unported` (Flow: `Permanen (SPEC.md:73)`), so the status guard
+/// answers with D-4 through [`crate::guard::check_status`]. `Document.hook` (`doc_events[...]["validate_share"]`)
+/// is empty for the apps frappe and karat_fixtures (test `no_validate_share_doc_events`);
+/// `run_notifications("validate_share")` can match a Notification with event `Method`, so an active Notification
+/// for that DocType is answered with D-4 like `ops.rs:run_method_on`.
 async fn run_validate_share(ctx: &mut Ctx, st: &DocState) -> FrappeResult<()> {
     let dt = pyval::cstr(&get(st, "share_doctype"));
     let manifest = crate::controller::core_manifest()?;
@@ -170,7 +172,7 @@ async fn on_trash(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
     check_share_permission(ctx, st).await?;
     let doc = shared_doc(ctx, st).await?;
     let owner = fullname(ctx, text(st, "owner").as_deref()).await?;
-    // `get_fullname(self.user)`: user None (share `everyone`) -> user sesi (T-1).
+    // `get_fullname(self.user)`: user None (`everyone` share) -> session user (T-1).
     let user = fullname(ctx, text(st, "user").as_deref()).await?;
     let text_ = format!("{owner} un-shared this document with {user}");
     let name = doc.get("name").cloned().unwrap_or(Value::Null);
@@ -205,7 +207,7 @@ impl DocController for DocShareController {
                 Event::OnTrash => on_trash(ctx, st).await?,
                 other => {
                     return Err(FrappeError::internal(format!(
-                        "DocShareController tidak mengklaim {}",
+                        "DocShareController does not claim {}",
                         other.as_str()
                     )));
                 }
@@ -220,16 +222,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn klaim_event() {
+    fn claimed_events() {
         assert_eq!(
             DocShareController.events(),
             &[Event::Validate, Event::AfterInsert, Event::OnTrash]
         );
     }
 
-    /// `run_validate_share` mengandalkan `doc_events` frappe dan karat_fixtures tanpa `validate_share`.
+    /// `run_validate_share` relies on the `doc_events` of frappe and karat_fixtures having no `validate_share`.
     #[test]
-    fn tanpa_doc_events_validate_share() {
+    fn no_validate_share_doc_events() {
         let hooks = karat_sdk::hooks::get_hooks(&karat_sdk::hooks::KNOWN_APPS)
             .unwrap_or_else(|e| panic!("{e}"));
         if let Some(Json::Object(events)) =

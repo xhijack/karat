@@ -1,18 +1,18 @@
-//! Child table (FR-DOC-6, M3-D7): port `model/document.py` (v16.63.1) untuk baris child di memori dan di DB.
+//! Child tables (FR-DOC-6, M3-D7): port of `model/document.py` (v16.63.1) for child rows in memory and in the DB.
 //!
-//! - Konstruksi: `Document.set`/`update` untuk field Table ([`set_table`]), `extend`, `append`, `_init_child`
-//!   ([`init_child`]), `remove`. `idx` klien disimpan apa adanya; baris tanpa `idx` (falsy) mendapat `len(table)`;
-//!   hanya `remove` yang menomori ulang (errata E-11). Bentuk yang salah memberi `TypeError`/`ValueError` Python
-//!   seperti `value["doctype"] = ...` dan `iter(value)` (naming.md 2.12).
-//! - Lifecycle: `set_parent_in_children`, `set_name_in_children`, penamaan child di `Document.set_new_name`
-//!   (`set_child_names=True`), `_set_defaults` bagian child (template ber-`__unsaved`), `set_user_and_timestamp` dan
-//!   `set_docstatus` bagian child, `db_insert` tiap baris saat insert, dan `update_children`/`update_child_table`
-//!   saat update (`DELETE … NOT IN`, lalu UPDATE/INSERT per baris).
-//! - DEV-25 (U5): UPDATE baris lama juga memfilter `parent`, `parenttype`, dan `parentfield`, jadi baris milik induk
-//!   (atau field Table) lain tidak dipindah ke induk yang disimpan; ia "hilang diam-diam" seperti baris ber-`name`
-//!   yang tidak ada di DB (upstream: `UPDATE … WHERE name=%s` saja).
+//! - Construction: `Document.set`/`update` for Table fields ([`set_table`]), `extend`, `append`, `_init_child`
+//!   ([`init_child`]), `remove`. The client's `idx` is stored as is; a row without `idx` (falsy) gets `len(table)`;
+//!   only `remove` renumbers (errata E-11). A wrong shape gives Python's `TypeError`/`ValueError`
+//!   as from `value["doctype"] = ...` and `iter(value)` (naming.md 2.12).
+//! - Lifecycle: `set_parent_in_children`, `set_name_in_children`, child naming in `Document.set_new_name`
+//!   (`set_child_names=True`), the child part of `_set_defaults` (template with `__unsaved`), the child part of
+//!   `set_user_and_timestamp` and `set_docstatus`, `db_insert` of every row on insert, and
+//!   `update_children`/`update_child_table` on update (`DELETE … NOT IN`, then UPDATE/INSERT per row).
+//! - DEV-25 (U5): the UPDATE of an old row also filters on `parent`, `parenttype`, and `parentfield`, so a row that
+//!   belongs to another parent (or Table field) is not moved to the parent being saved; it "vanishes silently" like
+//!   a row with a `name` that is not in the DB (upstream: `UPDATE … WHERE name=%s` only).
 //!
-//! Urutan baris mengikuti `get_all_children`: field Table non-computed dalam urutan meta, lalu urutan list.
+//! The row order follows `get_all_children`: non-computed Table fields in meta order, then list order.
 
 use crate::{DocState, Metas, db, defaults, naming, pyval};
 use indexmap::IndexMap;
@@ -22,12 +22,12 @@ use serde_json::Value as Json;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-/// `doc.is_new()` untuk baris child: `bool(self.get("__islocal"))`.
+/// `doc.is_new()` for a child row: `bool(self.get("__islocal"))`.
 pub fn is_new(row: &Document) -> bool {
     row.get("__islocal").is_some_and(pyval::truthy)
 }
 
-/// `self._table_fieldnames.get(key)`: DocType child untuk field Table `key` (termasuk computed), atau
+/// `self._table_fieldnames.get(key)`: the child DocType of Table field `key` (including computed), or
 /// `AttributeError(key)` (`_init_child`).
 fn table_doctype(metas: &Metas, doctype: &str, key: &str) -> FrappeResult<String> {
     let meta = metas.meta_of(doctype)?;
@@ -38,7 +38,7 @@ fn table_doctype(metas: &Metas, doctype: &str, key: &str) -> FrappeResult<String
         .ok_or_else(|| FrappeError::new(ExcType::AttributeError, key))
 }
 
-/// Error Python `value["doctype"] = doctype` untuk nilai yang bukan dict.
+/// The Python error of `value["doctype"] = doctype` for a value that is not a dict.
 fn item_assignment_error(value: &Value) -> FrappeError {
     if pyval::is_list(value) {
         return FrappeError::new(
@@ -55,9 +55,9 @@ fn item_assignment_error(value: &Value) -> FrappeError {
     )
 }
 
-/// `Document._init_child(value, key)` untuk `value` dict (atau `None` -> `{}` dari `append`): dokumen child baru
-/// (`child.__init__(value)` = `init_from_dict`, `init_valid_columns`), lalu `parent`/`parenttype`/`parentfield` dari
-/// induk (menimpa nilai klien), `docstatus` None -> 0, dan tanpa `name` -> `__islocal = 1` +
+/// `Document._init_child(value, key)` for a dict `value` (or `None` -> `{}` from `append`): a new child document
+/// (`child.__init__(value)` = `init_from_dict`, `init_valid_columns`), then `parent`/`parenttype`/`parentfield`
+/// from the parent (overriding client values), `docstatus` None -> 0, and without `name` -> `__islocal = 1` +
 /// `__temporary_name = generate_hash(10)`.
 pub fn init_child(
     parent: &Document,
@@ -73,8 +73,8 @@ pub fn init_child(
     };
     let child_meta = metas.meta_of(&child_doctype)?;
     let mut child = Document::new(child_doctype.as_str());
-    // `Document.__init__`: `self.name = None` sebelum `update(d)` (key `doctype` ditimpa `value["doctype"]` dan
-    // termasuk RESERVED_KEYWORDS, jadi tidak masuk `__dict__`).
+    // `Document.__init__`: `self.name = None` before `update(d)` (the `doctype` key is overwritten by
+    // `value["doctype"]` and is one of RESERVED_KEYWORDS, so it does not enter `__dict__`).
     child.set("name", Value::Null);
     for (key, v) in &data {
         if crate::RESERVED_KEYWORDS.contains(&key.as_str()) {
@@ -88,10 +88,10 @@ pub fn init_child(
     Ok(child)
 }
 
-/// Bagian akhir `_init_child` setelah `child.__init__(value)`: `parent = self.name` (nilai apa adanya, int untuk
-/// induk autoincrement yang dimuat dari DB), `parenttype`, `parentfield`, `docstatus` None -> 0, dan tanpa `name` ->
-/// `__islocal = 1` + `__temporary_name = generate_hash(10)`. Dipakai juga `load_children_from_db` (baris DB lewat
-/// `self.set(fieldname, children)` -> `extend` -> `append`).
+/// The last part of `_init_child` after `child.__init__(value)`: `parent = self.name` (value as is, int for an
+/// autoincrement parent loaded from the DB), `parenttype`, `parentfield`, `docstatus` None -> 0, and without
+/// `name` -> `__islocal = 1` + `__temporary_name = generate_hash(10)`. Also used by `load_children_from_db` (DB
+/// rows through `self.set(fieldname, children)` -> `extend` -> `append`).
 pub fn adopt(
     child: &mut Document,
     parent_name: Value,
@@ -112,8 +112,8 @@ pub fn adopt(
     Ok(())
 }
 
-/// Ekor `Document.append` posisi -1: `table.append(d)`, lalu `d.idx = len(table)` bila `idx` falsy
-/// (`getattr(d, "idx", False)`). Mengembalikan indeks baris.
+/// The tail of `Document.append` at position -1: `table.append(d)`, then `d.idx = len(table)` when `idx` is falsy
+/// (`getattr(d, "idx", False)`). Returns the row index.
 pub fn push_row(table: &mut Vec<Document>, row: Document) -> usize {
     table.push(row);
     let len = table.len();
@@ -125,8 +125,8 @@ pub fn push_row(table: &mut Vec<Document>, row: Document) -> usize {
     len - 1
 }
 
-/// `Document.append(key, value)` (posisi -1): `_init_child`, tambahkan di akhir, lalu `idx = len(table)` bila
-/// `idx` falsy (`getattr(d, "idx", False)`). Mengembalikan indeks baris di tabel.
+/// `Document.append(key, value)` (position -1): `_init_child`, add at the end, then `idx = len(table)` when
+/// `idx` is falsy (`getattr(d, "idx", False)`). Returns the index of the row in the table.
 pub fn append(
     doc: &mut Document,
     metas: &Metas,
@@ -138,7 +138,8 @@ pub fn append(
     Ok(push_row(table, child))
 }
 
-/// `Document.extend(key, value)` untuk list yang sudah diiterasi: `append` setiap elemen, berhenti di error pertama.
+/// `Document.extend(key, value)` for a list that is already iterated: `append` every element, stop at the first
+/// error.
 pub fn extend(
     doc: &mut Document,
     metas: &Metas,
@@ -151,8 +152,8 @@ pub fn extend(
     Ok(())
 }
 
-/// `iter(value)` Python untuk nilai field Table dari klien: list -> elemen, str -> karakter, dict -> key.
-/// Selain itu `extend` mengubah `TypeError` menjadi `ValueError` tanpa pesan.
+/// Python's `iter(value)` for a Table field value from the client: list -> elements, str -> characters, dict ->
+/// keys. Otherwise `extend` turns the `TypeError` into a `ValueError` without a message.
 fn py_iter(value: Value) -> FrappeResult<Vec<Value>> {
     match value {
         Value::Json(Json::Array(items)) => Ok(items.iter().map(pyval::from_json).collect()),
@@ -164,8 +165,9 @@ fn py_iter(value: Value) -> FrappeResult<Vec<Value>> {
     }
 }
 
-/// `Document.set(key, value)` / cabang tabel `Document.update(d)` untuk field Table: tabel diganti `[]`, lalu
-/// `extend(key, value)` bila `value` truthy (`iter(value)` gagal -> `ValueError`; elemen bukan dict -> `TypeError`).
+/// `Document.set(key, value)` / the table branch of `Document.update(d)` for a Table field: the table is replaced
+/// with `[]`, then `extend(key, value)` when `value` is truthy (`iter(value)` fails -> `ValueError`; an element
+/// that is not a dict -> `TypeError`).
 pub fn set_table(
     doc: &mut Document,
     metas: &Metas,
@@ -180,11 +182,11 @@ pub fn set_table(
     extend(doc, metas, parentfield, values)
 }
 
-/// `Document.update(d)` (document.py 2373-2400): semua key selain RESERVED_KEYWORDS di-set apa adanya, lalu setiap
-/// field Table `_table_fieldnames` (termasuk computed, urut meta) yang ada di `d` lewat [`set_table`]. Dipakai
-/// `DocState::from_values` (`Document(**d)`) dan jalur update dokumen yang sudah dimuat (REST v1 `update_doc`, v2
-/// `update_doc`: `doc.update(data)` lalu `save()`); `parent` baris baru = `name` dokumen saat itu. `flags.ignore_children`
-/// (tabel tidak disentuh) tidak terjangkau dari klien.
+/// `Document.update(d)` (document.py 2373-2400): all keys except RESERVED_KEYWORDS are set as is, then every Table
+/// field in `_table_fieldnames` (including computed, meta order) that is in `d` goes through [`set_table`]. Used by
+/// `DocState::from_values` (`Document(**d)`) and the update path of an already loaded document (REST v1
+/// `update_doc`, v2 `update_doc`: `doc.update(data)`, then `save()`); `parent` of new rows = the document's `name`
+/// at that moment. `flags.ignore_children` (tables not touched) is not reachable from the client.
 pub fn update_values(
     doc: &mut Document,
     metas: &Metas,
@@ -216,15 +218,15 @@ pub fn update_values(
                 .get_child(&meta.name, fieldname)
                 .is_some()
         {
-            // Child virtual terdaftar (M5-D12, K-G2-8): baris klien diabaikan. Upstream `set` menaruhnya di
-            // `__dict__`, tetapi properti kelas (`computed_ct_prop`) tetap dibaca ulang, `update_child_table` keluar
-            // untuk `df.is_virtual`, dan `get_all_children` hanya `_non_computed_table_fieldnames`.
+            // Registered virtual child (M5-D12, K-G2-8): client rows are ignored. Upstream `set` puts them in
+            // `__dict__`, but the class property (`computed_ct_prop`) is still read again, `update_child_table` returns
+            // for `df.is_virtual`, and `get_all_children` covers only `_non_computed_table_fieldnames`.
             continue;
         }
         if (computed || child_virtual) && pyval::truthy(&value) {
-            // STUB S-DOC-16: baris untuk child table virtual atau field Table computed.
+            // STUB S-DOC-16: rows for a virtual child table or a computed Table field.
             return Err(FrappeError::not_implemented(format!(
-                "baris child table virtual {}.{fieldname}",
+                "rows of virtual child table {}.{fieldname}",
                 meta.name
             )));
         }
@@ -233,8 +235,8 @@ pub fn update_values(
     Ok(())
 }
 
-/// `Document.remove(doc)`: buang baris bernama `row_name` dari tabel `parentfield`, lalu nomori ulang `idx` 1..n.
-/// `false` bila baris tidak ada (upstream `list.remove` melempar `ValueError`; pemanggil memilih).
+/// `Document.remove(doc)`: drop the row named `row_name` from table `parentfield`, then renumber `idx` 1..n.
+/// `false` when the row does not exist (upstream `list.remove` raises `ValueError`; the caller chooses).
 pub fn remove(doc: &mut Document, parentfield: &str, row_name: &str) -> bool {
     let Some(table) = doc.children.get_mut(parentfield) else {
         return false;
@@ -252,7 +254,7 @@ pub fn remove(doc: &mut Document, parentfield: &str, row_name: &str) -> bool {
     true
 }
 
-/// Field Table non-computed induk (`_non_computed_table_fieldnames`) beserta meta child-nya, urut meta.
+/// The parent's non-computed Table fields (`_non_computed_table_fieldnames`) with their child meta, in meta order.
 fn table_metas(metas: &Metas) -> FrappeResult<Vec<(String, Arc<DocMeta>)>> {
     metas
         .parent
@@ -263,7 +265,7 @@ fn table_metas(metas: &Metas) -> FrappeResult<Vec<(String, Arc<DocMeta>)>> {
         .collect()
 }
 
-/// `get_all_children()` yang bisa diubah, urut `_non_computed_table_fieldnames` lalu urutan list.
+/// A mutable `get_all_children()`, ordered by `_non_computed_table_fieldnames`, then list order.
 fn all_children_mut<'a>(
     doc: &'a mut Document,
     fields: &[(String, Arc<DocMeta>)],
@@ -274,7 +276,7 @@ fn all_children_mut<'a>(
             out.push((fieldname.clone(), rows));
         }
     }
-    // `doc.children` urut sisip; `get_all_children` urut meta.
+    // `doc.children` is in insertion order; `get_all_children` is in meta order.
     let mut ordered = Vec::new();
     for (f, _) in fields {
         if let Some(pos) = out.iter().position(|(name, _)| name == f) {
@@ -285,7 +287,7 @@ fn all_children_mut<'a>(
     ordered
 }
 
-/// `Document.set_parent_in_children()`: `parent = self.name`, `parenttype = self.doctype` di semua baris.
+/// `Document.set_parent_in_children()`: `parent = self.name`, `parenttype = self.doctype` in all rows.
 pub fn set_parent_in_children(st: &mut DocState) {
     let Ok(fields) = table_metas(&st.metas) else {
         return;
@@ -298,7 +300,7 @@ pub fn set_parent_in_children(st: &mut DocState) {
     }
 }
 
-/// Meta child untuk satu baris (`row.doctype`).
+/// Child meta for one row (`row.doctype`).
 fn row_meta<'a>(
     fields: &'a [(String, Arc<DocMeta>)],
     row: &Document,
@@ -307,10 +309,10 @@ fn row_meta<'a>(
         .iter()
         .map(|(_, m)| m)
         .find(|m| m.name == row.doctype)
-        .ok_or_else(|| FrappeError::internal(format!("meta child {} tidak dimuat", row.doctype)))
+        .ok_or_else(|| FrappeError::internal(format!("child meta {} is not loaded", row.doctype)))
 }
 
-/// `Document.set_name_in_children()` (jalur `_save`): baris tanpa `name` dinamai `naming.set_new_name(d)`.
+/// `Document.set_name_in_children()` (`_save` path): rows without a `name` are named by `naming.set_new_name(d)`.
 pub async fn set_name_in_children(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
     let fields = table_metas(&st.metas)?;
     for row in all_children_mut(&mut st.doc, &fields) {
@@ -323,10 +325,10 @@ pub async fn set_name_in_children(ctx: &mut Ctx, st: &mut DocState) -> FrappeRes
     Ok(())
 }
 
-/// Bagian child `Document.set_new_name(set_child_names=True)` (document.py 970-994, jalur insert): setiap baris
-/// dinamai `naming.set_new_name(d)`, jadi nama child kiriman klien ditimpa (autoname selain Prompt/UUID). Tidak
-/// dipanggil bila `flags.name_set` (REST v2 ber-`name`) atau cabang Prompt `__newname` (keduanya `return` lebih dulu;
-/// baris tanpa nama lalu dinamai [`insert_children`] lewat `db_insert`).
+/// The child part of `Document.set_new_name(set_child_names=True)` (document.py 970-994, insert path): every row is
+/// named by `naming.set_new_name(d)`, so child names sent by the client are overwritten (autoname other than
+/// Prompt/UUID). Not called when `flags.name_set` (REST v2 with `name`) or on the Prompt `__newname` branch (both
+/// `return` earlier; rows without a name are then named by [`insert_children`] through `db_insert`).
 pub async fn set_new_name_in_children(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
     let fields = table_metas(&st.metas)?;
     for row in all_children_mut(&mut st.doc, &fields) {
@@ -336,24 +338,25 @@ pub async fn set_new_name_in_children(ctx: &mut Ctx, st: &mut DocState) -> Frapp
     Ok(())
 }
 
-/// `frappe.new_doc(df.options, parent_doc=self, parentfield=df.fieldname, as_dict=True)`: template child
-/// (`get_new_doc` = `make_new_doc` + `set_dynamic_default_values`), lalu `parent`/`parenttype`/`parentfield`.
+/// `frappe.new_doc(df.options, parent_doc=self, parentfield=df.fieldname, as_dict=True)`: child template
+/// (`get_new_doc` = `make_new_doc` + `set_dynamic_default_values`), then `parent`/`parenttype`/`parentfield`.
 async fn child_template(
     ctx: &mut Ctx,
     child_meta: &Arc<DocMeta>,
     parent: &Document,
     parentfield: &str,
 ) -> FrappeResult<IndexMap<String, Value>> {
-    // M3 S9: default `:DocType` child dibaca dari `parent_doc.get(ref_fieldname)`
-    // (`create_new.py:get_default_based_on_another_field`), bukan `frappe.db.get_default`; `parent`, `parenttype`,
-    // dan `parentfield` diisi `set_dynamic_default_values`.
+    // M3 S9: a child's `:DocType` default is read from `parent_doc.get(ref_fieldname)`
+    // (`create_new.py:get_default_based_on_another_field`), not `frappe.db.get_default`; `parent`, `parenttype`,
+    // and `parentfield` are filled by `set_dynamic_default_values`.
     defaults::new_child_template(ctx, child_meta, parent, parentfield).await
 }
 
-/// `Document.update_if_missing(d)`: key yang nilainya bukan None dan belum terisi (`self.get(key) is None`).
+/// `Document.update_if_missing(d)`: keys whose value is not None and that are not set yet
+/// (`self.get(key) is None`).
 fn update_if_missing(row: &mut Document, template: &IndexMap<String, Value>) {
     for (key, value) in template {
-        // `self.get("doctype")` adalah atribut instance yang selalu terisi.
+        // `self.get("doctype")` is an instance attribute that is always set.
         if key == "doctype" || value.is_null() {
             continue;
         }
@@ -363,12 +366,13 @@ fn update_if_missing(row: &mut Document, template: &IndexMap<String, Value>) {
     }
 }
 
-/// Bagian child `Document._set_defaults()`: untuk setiap field Table, baris `is_new()` mendapat
-/// `update_if_missing(template child)` (termasuk `__unsaved: 1` dan `owner` user sesi). Berlaku untuk insert dan
-/// save (di luar cabang `if self.is_new()` induk). Template dihitung untuk SETIAP field tabel, juga tanpa baris baru,
-/// seperti `frappe.new_doc(df.options, parent_doc=self, ...)` upstream: bacaannya (`get_default_based_on_another_field`
-/// -> `frappe.db.get_value` dengan nilai field induk dari klien) bisa melempar error sebelum `check_permission`,
-/// `check_if_latest`, dan `_validate_links` (temuan review L1d-03/L1e-21).
+/// The child part of `Document._set_defaults()`: for every Table field, `is_new()` rows get
+/// `update_if_missing(template child)` (including `__unsaved: 1` and `owner` = session user). Applies to insert and
+/// save (outside the parent's `if self.is_new()` branch). The template is computed for EVERY table field, also
+/// without new rows, like upstream `frappe.new_doc(df.options, parent_doc=self, ...)`: its reads
+/// (`get_default_based_on_another_field` -> `frappe.db.get_value` with a parent field value from the client) can
+/// raise an error before `check_permission`, `check_if_latest`, and `_validate_links` (review findings
+/// L1d-03/L1e-21).
 pub async fn set_children_defaults(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
     let fields = table_metas(&st.metas)?;
     for (fieldname, child_meta) in &fields {
@@ -382,8 +386,9 @@ pub async fn set_children_defaults(ctx: &mut Ctx, st: &mut DocState) -> FrappeRe
     Ok(())
 }
 
-/// Bagian child `Document.set_user_and_timestamp()`: `modified`/`modified_by` dari induk; `owner`/`creation` dari
-/// induk hanya bila kosong (baris baru mewarisi `creation` induk; nilai klien dipertahankan).
+/// The child part of `Document.set_user_and_timestamp()`: `modified`/`modified_by` from the parent;
+/// `owner`/`creation` from the parent only when empty (a new row inherits the parent's `creation`; a client value
+/// is kept).
 pub fn set_children_user_and_timestamp(st: &mut DocState) {
     let Ok(fields) = table_metas(&st.metas) else {
         return;
@@ -407,7 +412,8 @@ pub fn set_children_user_and_timestamp(st: &mut DocState) {
     }
 }
 
-/// Bagian child `Document.set_docstatus()`: `docstatus` induk (sudah dinormalkan `DocStatus`) ke semua baris.
+/// The child part of `Document.set_docstatus()`: the parent's `docstatus` (already normalised by `DocStatus`) to
+/// all rows.
 pub fn set_children_docstatus(st: &mut DocState, docstatus: Value) {
     let Ok(fields) = table_metas(&st.metas) else {
         return;
@@ -417,10 +423,10 @@ pub fn set_children_docstatus(st: &mut DocState, docstatus: Value) {
     }
 }
 
-/// Langkah children `Document.insert()` (document.py 738-741): `d.db_insert()` untuk setiap baris
-/// (`get_all_children`), kecuali DocType induk virtual. `db_insert` menamai baris yang belum bernama (`if not
-/// self.name: set_new_name(self)`; cabang Prompt `__newname` dan REST v2 ber-`name` melewati penamaan child di
-/// `set_new_name`).
+/// The children step of `Document.insert()` (document.py 738-741): `d.db_insert()` for every row
+/// (`get_all_children`), except when the parent DocType is virtual. `db_insert` names rows that have no name yet
+/// (`if not self.name: set_new_name(self)`; the Prompt `__newname` branch and REST v2 with `name` skip the child
+/// naming in `set_new_name`).
 pub async fn insert_children(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
     if st.metas.parent.is_virtual() {
         return Ok(());
@@ -433,14 +439,14 @@ pub async fn insert_children(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<(
     Ok(())
 }
 
-/// `d.db_insert()` untuk satu baris child ([`db::db_insert`] menamai baris tanpa nama lewat `naming.set_new_name`
-/// dan menyetel `__islocal` false; `__unsaved` tetap ada di respons).
+/// `d.db_insert()` for one child row ([`db::db_insert`] names a row without a name through `naming.set_new_name`
+/// and sets `__islocal` to false; `__unsaved` stays in the response).
 async fn insert_row(ctx: &mut Ctx, row: &mut Document, meta: &DocMeta) -> FrappeResult<()> {
     db::db_insert(ctx, row, meta).await
 }
 
-/// `Document.update_children()` (document.py 887-894): `update_child_table` untuk setiap field Table non-computed;
-/// DocType induk virtual dilewati.
+/// `Document.update_children()` (document.py 887-894): `update_child_table` for every non-computed Table field;
+/// skipped when the parent DocType is virtual.
 pub async fn update_children(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
     if st.metas.parent.is_virtual() {
         return Ok(());
@@ -462,7 +468,7 @@ pub async fn update_children(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<(
     Ok(())
 }
 
-/// Induk satu tabel child: `str(self.name)`, `self.doctype`, `fieldname`.
+/// The parent of one child table: `str(self.name)`, `self.doctype`, `fieldname`.
 #[derive(Debug, Clone, Copy)]
 pub struct ParentRef<'a> {
     pub name: &'a str,
@@ -470,9 +476,9 @@ pub struct ParentRef<'a> {
     pub field: &'a str,
 }
 
-/// `Document.update_child_table(fieldname, df)` (document.py 896-928): hapus baris DB yang tidak ada di list
-/// (`existing_row_names` = nama baris yang bukan `is_new()`), lalu `d.db_update()` per baris (`__islocal` atau tanpa
-/// nama -> `db_insert`).
+/// `Document.update_child_table(fieldname, df)` (document.py 896-928): delete the DB rows that are not in the list
+/// (`existing_row_names` = names of rows that are not `is_new()`), then `d.db_update()` per row (`__islocal` or no
+/// name -> `db_insert`).
 async fn update_child_table(
     ctx: &mut Ctx,
     rows: &mut [Document],
@@ -487,8 +493,8 @@ async fn update_child_table(
             .filter_map(|r| r.get("name").cloned())
             .collect();
         if let Some(failed) = check_delete_names(&meta.name, parent, &existing)? {
-            // Statement teks lebih besar dari `max_allowed_packet`: MariaDB menolak paketnya sebelum mem-parse
-            // (1153, koneksi putus), jadi tidak ada `Syntax error in query` (temuan review L1e-41).
+            // Text statement larger than `max_allowed_packet`: MariaDB rejects the packet before parsing it
+            // (1153, connection lost), so there is no `Syntax error in query` (review finding L1e-41).
             karat_db::check_text_packet(
                 ctx.db.conn().await.map_err(karat_db::DbError::from)?,
                 failed.packet_len,
@@ -510,8 +516,8 @@ async fn update_child_table(
     Ok(())
 }
 
-/// `DELETE FROM tab<child> WHERE parent=%s AND parenttype=%s AND parentfield=%s [AND name NOT IN (...)]` (query
-/// builder upstream). Nama lama diikat apa adanya (nama int dibandingkan numerik oleh MariaDB, seperti pypika).
+/// `DELETE FROM tab<child> WHERE parent=%s AND parenttype=%s AND parentfield=%s [AND name NOT IN (...)]` (upstream
+/// query builder). Old names are bound as is (int names are compared numerically by MariaDB, like pypika).
 pub fn delete_sql(
     child_doctype: &str,
     parent: ParentRef<'_>,
@@ -534,14 +540,14 @@ pub fn delete_sql(
     (sql, params)
 }
 
-/// Nilai bind untuk nama baris di `NOT IN`, sama dengan `db.rs:to_sea` (MySQLdb): `bool` -> 0/1, tanggal -> teks.
-/// Nama list/dict sudah ditolak [`check_delete_names`]; teks `cstr` di sini hanya jaring pengaman.
+/// Bind value for a row name in `NOT IN`, same as `db.rs:to_sea` (MySQLdb): `bool` -> 0/1, dates -> text.
+/// List/dict names are already rejected by [`check_delete_names`]; the `cstr` text here is only a safety net.
 fn db_param_lossy(v: &Value) -> Value {
     match v {
         Value::Json(Json::Bool(b)) => Value::Int(i64::from(*b)),
         Value::Json(Json::String(s)) => Value::Str(s.clone()),
         Value::Json(Json::Null) => Value::Null,
-        // u64 tetap angka JSON (`karat_db::bind_value`: BIGINT UNSIGNED, temuan review L1e-01).
+        // u64 stays a JSON number (`karat_db::bind_value`: BIGINT UNSIGNED, review finding L1e-01).
         Value::Json(Json::Number(n)) => match (n.as_i64(), n.is_u64()) {
             (Some(i), _) => Value::Int(i),
             (None, true) => v.clone(),
@@ -553,11 +559,11 @@ fn db_param_lossy(v: &Value) -> Value {
     }
 }
 
-/// Satu nilai di `tbl.name.notin(existing_row_names)` pypika (`terms.py:Term.wrap_constant`, Frappe
-/// `query_builder/terms.py:ParameterizedValueWrapper`): str menjadi parameter `%(paramN)s`, int/float `str()`,
-/// bool `true`/`false`, None `NullValue` `null`, list `Array` `[a,b]` tanpa spasi, dict `str(dict)` apa adanya
-/// (`ValueWrapper.get_formatted_value`). `err_at` = posisi di `tpl` token error parser MariaDB pertama: `[` (tidak
-/// dikenal lexer) atau karakter setelah `{` (escape ODBC `{ident expr}` menolak string/`}`).
+/// One value in pypika's `tbl.name.notin(existing_row_names)` (`terms.py:Term.wrap_constant`, Frappe
+/// `query_builder/terms.py:ParameterizedValueWrapper`): str becomes a parameter `%(paramN)s`, int/float `str()`,
+/// bool `true`/`false`, None `NullValue` `null`, list `Array` `[a,b]` without spaces, dict `str(dict)` as is
+/// (`ValueWrapper.get_formatted_value`). `err_at` = position in `tpl` of the first MariaDB parser error token: `[`
+/// (unknown to the lexer) or the character after `{` (the ODBC escape `{ident expr}` rejects a string/`}`).
 fn push_pypika(
     v: &PyArg,
     tpl: &mut String,
@@ -592,12 +598,12 @@ fn push_pypika(
     }
 }
 
-/// Nama baris list/dict di `existing_row_names` (`update_child_table`): pypika merender list sebagai `[...]` dan dict
-/// sebagai `str(dict)` di dalam `NOT IN (...)`. mysqlclient lalu menjalankan `query % params` (`%` di teks dict ikut
-/// ditafsirkan: `not enough arguments for format string`, `KeyError`, dst., lihat [`db::mogrify_named`]); bila lolos,
-/// MariaDB menolak query DELETE (1064 `ProgrammingError`, baris 1) dan `Database.sql` mencatat `Syntax error in
-/// query:\n<query pypika> <repr dict parameter>`. Teks hanya dibangun untuk pesan; statement Karat tidak dikirim
-/// (FR-DB-4).
+/// List/dict row names in `existing_row_names` (`update_child_table`): pypika renders a list as `[...]` and a dict
+/// as `str(dict)` inside `NOT IN (...)`. mysqlclient then runs `query % params` (a `%` in the dict text is also
+/// interpreted: `not enough arguments for format string`, `KeyError`, etc., see [`db::mogrify_named`]); if that
+/// succeeds, MariaDB rejects the DELETE query (1064 `ProgrammingError`, line 1) and `Database.sql` logs
+/// `Syntax error in query:\n<query pypika> <repr dict parameter>`. The text is built only for the message;
+/// Karat does not send the statement (FR-DB-4).
 fn check_delete_names(
     child_doctype: &str,
     parent: ParentRef<'_>,
@@ -650,21 +656,22 @@ fn check_delete_names(
     }))
 }
 
-/// Query DELETE `update_child_table` yang ditolak parser MariaDB (dibentuk dari teks, tidak dikirim).
+/// The `update_child_table` DELETE query that the MariaDB parser rejects (built from text, not sent).
 struct DeleteSyntax {
     /// 1064 `ProgrammingError`.
     err: FrappeError,
     /// `Syntax error in query:\n...` (`Database.sql`).
     log: String,
-    /// Paket `COM_QUERY` statement teks mysqlclient (1 + panjang `query % args`).
+    /// The `COM_QUERY` packet of a mysqlclient text statement (1 + length of `query % args`).
     packet_len: u64,
 }
 
-/// `d.db_update()` baris lama dengan varian DEV-25: `UPDATE tab<child> SET <semua valid column kecuali name>
-/// WHERE name=%s AND parent=%s AND parenttype=%s AND parentfield=%s` lewat [`db::db_update_filtered`] (tahap S7,
-/// M3-D9; dipasang Gerbang 2). Baris yang tidak cocok (nama tidak ada, atau milik induk/field lain) tidak berubah
-/// dan bukan error (upstream juga tidak memeriksa `rowcount`). Error tulis baris yang cocok (1406 "Value Too
-/// Long", 1062 `UniqueValidationError`) dibentuk di satu query, sama dengan `db_update` induk.
+/// `d.db_update()` of an old row in the DEV-25 variant: `UPDATE tab<child> SET <all valid columns except name>
+/// WHERE name=%s AND parent=%s AND parenttype=%s AND parentfield=%s` through [`db::db_update_filtered`] (stage S7,
+/// M3-D9; installed at Gate 2). A row that does not match (the name does not exist, or it belongs to another
+/// parent/field) is not changed and is not an error (upstream does not check `rowcount` either). Write errors of a
+/// matching row (1406 "Value Too Long", 1062 `UniqueValidationError`) are built in one query, same as the parent's
+/// `db_update`.
 async fn update_row(
     ctx: &mut Ctx,
     row: &Document,
@@ -674,7 +681,7 @@ async fn update_row(
     db::db_update_filtered(ctx, row, meta, &parent_filter(parent)).await
 }
 
-/// Filter `WHERE` tambahan DEV-25 untuk UPDATE baris child: `parent`, `parenttype`, `parentfield` (urutan SQL).
+/// Extra DEV-25 `WHERE` filter for the UPDATE of a child row: `parent`, `parenttype`, `parentfield` (SQL order).
 fn parent_filter(parent: ParentRef<'_>) -> [(&'static str, Value); 3] {
     [
         ("parent", Value::from(parent.name)),
@@ -737,12 +744,12 @@ pub(crate) mod tests {
     }
 
     fn err_of(r: FrappeResult<usize>) -> (ExcType, String) {
-        let e = r.expect_err("harus error");
+        let e = r.expect_err("must be an error");
         (e.exc, e.exception_line())
     }
 
     #[test]
-    fn append_idx_falsy_jadi_panjang_tabel() {
+    fn append_falsy_idx_becomes_table_length() {
         let metas = ref_doc_metas();
         let mut d = parent_doc();
         for v in [
@@ -769,12 +776,12 @@ pub(crate) mod tests {
                 Value::Int(5),
                 Value::Int(6)
             ],
-            "idx klien dipertahankan, tidak dinomori ulang (E-11)"
+            "the client idx is kept, not renumbered (E-11)"
         );
     }
 
     #[test]
-    fn init_child_menimpa_parent_dan_menandai_baris_baru() {
+    fn init_child_overwrites_parent_and_marks_new_row() {
         let metas = ref_doc_metas();
         let d = parent_doc();
         let v = pyval::from_json(&json!({
@@ -788,21 +795,21 @@ pub(crate) mod tests {
         assert_eq!(row.get("parentfield"), Some(&Value::from("items")));
         assert_eq!(row.get("foo"), Some(&Value::from("bar")));
         assert_eq!(row.get("docstatus"), Some(&Value::Int(1)));
-        assert!(!is_new(&row), "baris ber-name bukan baris baru");
+        assert!(!is_new(&row), "a row with a name is not a new row");
         assert!(row.get("doctype").is_none());
-        let baru = init_child(&d, &metas, "items", Value::Null).unwrap();
-        assert!(is_new(&baru));
+        let new = init_child(&d, &metas, "items", Value::Null).unwrap();
+        assert!(is_new(&new));
         assert_eq!(
-            baru.get("__temporary_name")
+            new.get("__temporary_name")
                 .and_then(|v| pyval::as_str(v).map(str::len)),
             Some(10)
         );
-        assert_eq!(baru.get("note"), Some(&Value::Null), "init_valid_columns");
-        assert_eq!(baru.get("idx"), Some(&Value::Int(0)));
+        assert_eq!(new.get("note"), Some(&Value::Null), "init_valid_columns");
+        assert_eq!(new.get("idx"), Some(&Value::Int(0)));
     }
 
     #[test]
-    fn bentuk_salah_seperti_python() {
+    fn wrong_shapes_like_python() {
         let metas = ref_doc_metas();
         let mut d = parent_doc();
         let cases = [
@@ -860,7 +867,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn update_values_seperti_document_update() {
+    fn update_values_like_document_update() {
         let metas = ref_doc_metas();
         let mut d = parent_doc();
         append(&mut d, &metas, "items", Value::Null).unwrap();
@@ -876,21 +883,25 @@ pub(crate) mod tests {
         assert_eq!(d.get("title"), Some(&Value::from("t")));
         assert!(d.get("flags").is_none(), "RESERVED_KEYWORDS");
         let rows = &d.children["items"];
-        assert_eq!(rows.len(), 2, "tabel diganti");
+        assert_eq!(rows.len(), 2, "the table is replaced");
         assert_eq!(
             rows[0].get("parent"),
             Some(&Value::from("p2")),
-            "name diset sebelum tabel"
+            "name is set before the table"
         );
         assert_eq!(rows[1].get("idx"), Some(&Value::Int(9)));
         let mut values = IndexMap::new();
         values.insert("title".to_owned(), Value::from("u"));
         update_values(&mut d, &metas, values).unwrap();
-        assert_eq!(d.children["items"].len(), 2, "tanpa key items tabel tetap");
+        assert_eq!(
+            d.children["items"].len(),
+            2,
+            "without the items key the table stays"
+        );
     }
 
     #[test]
-    fn remove_menomori_ulang() {
+    fn remove_renumbers() {
         let metas = ref_doc_metas();
         let mut d = parent_doc();
         for (n, idx) in [("a", 1), ("b", 5), ("c", 9)] {
@@ -915,7 +926,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn timestamp_docstatus_dan_parent_ke_child() {
+    fn timestamp_docstatus_and_parent_to_child() {
         let metas = ref_doc_metas();
         let mut doc = parent_doc();
         for v in [
@@ -954,7 +965,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn update_if_missing_hanya_yang_kosong() {
+    fn update_if_missing_only_empty_values() {
         let mut row = Document::new("KT Ref Doc Item");
         row.set("note", Value::from("ada"));
         row.set("sub", Value::Null);
@@ -973,7 +984,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn sql_delete_dan_update_dev25() {
+    fn delete_and_update_sql_dev25() {
         let p = ParentRef {
             name: "p1",
             doctype: "KT Ref Doc",
@@ -991,7 +1002,7 @@ pub(crate) mod tests {
             &[Value::from("a"), Value::Int(5), Value::Json(json!(true))],
         );
         assert!(sql.ends_with(" AND `name` NOT IN (?, ?, ?)"), "{sql}");
-        assert_eq!(params[4], Value::Int(5), "nama int tetap int");
+        assert_eq!(params[4], Value::Int(5), "an int name stays an int");
         assert_eq!(params[5], Value::Int(1));
 
         let metas = ref_doc_metas();
@@ -1011,10 +1022,10 @@ pub(crate) mod tests {
         assert_eq!(params[n - 1], Value::from("items"));
     }
 
-    /// `update_child_table` dengan nama baris list/dict (oracle savedocs KT Ref Doc `research-s17-c6/c7`, K13).
+    /// `update_child_table` with list/dict row names (oracle savedocs KT Ref Doc `research-s17-c6/c7`, K13).
     fn delete_names(existing: Json, log: &mut Vec<String>) -> FrappeResult<()> {
         let Json::Array(items) = existing else {
-            panic!("existing harus list")
+            panic!("existing must be a list")
         };
         let existing: Vec<Value> = items
             .into_iter()
@@ -1050,8 +1061,8 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn nama_baris_list_dict_di_delete() {
-        // Tanpa list/dict: tidak ada pemeriksaan (nama int/bool dibandingkan MariaDB seperti biasa).
+    fn list_dict_row_names_in_delete() {
+        // Without list/dict: no check (int/bool names are compared by MariaDB as usual).
         let mut log = Vec::new();
         delete_names(json!(["a", 5, true]), &mut log).unwrap();
         assert!(log.is_empty());
@@ -1076,10 +1087,10 @@ pub(crate) mod tests {
             )]
         );
 
-        // dict: token error setelah `{`.
+        // dict: error token after `{`.
         let e = delete_names(json!([{"a": "n0"}, "d1qftrs50c"]), &mut Vec::new()).unwrap_err();
         assert_eq!(e.message, parse_message("'a': 'n0'},'d1qftrs50c')"));
-        // `%` di teks dict ikut ditafsirkan `query % params` mysqlclient.
+        // A `%` in the dict text is also interpreted by mysqlclient's `query % params`.
         let mut log = Vec::new();
         let e = delete_names(json!([{"a": "5%%x"}, "d1qftrs50c"]), &mut log).unwrap_err();
         assert_eq!(e.message, parse_message("'a': '5%x'},'d1qftrs50c')"));
@@ -1102,7 +1113,7 @@ pub(crate) mod tests {
             parse_message("'a': 'b\"'d1q5cq0obd'\"'},'d1qftrs50c')")
         );
 
-        // Error format: tanpa log `Syntax error in query`.
+        // Format error: no `Syntax error in query` log.
         let mut log = Vec::new();
         for (name, want) in [
             (

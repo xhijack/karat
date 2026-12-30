@@ -1,13 +1,12 @@
-//! G3B-1 dan sapuan K-M5-52 (G3-fix-u, review G3): endpoint akun `frappe.core.doctype.user.user` dengan Email Account
-//! keluar yang disisipkan uji (fixture v5 tidak punya; K-M5-52 tanpa fixture v6).
+//! G3B-1 and the K-M5-52 sweep (G3-fix-u, review G3): the account endpoints of `frappe.core.doctype.user.user` with
+//! an outgoing Email Account inserted by the test (fixture v5 has none; K-M5-52 without fixture v6).
 //!
-//! - `reset_password` (`user.py:reset_password` 1415-1442, CWE-204): D-4 S-AUTH-13 diperiksa sebelum `get_user_doc`,
-//!   jadi status dan pesan sama untuk user aktif, tidak ada, nonaktif, dan Administrator (tanpa enumerasi).
-//! - `update_password` dengan `key`: D-4 S-DOC-08 (User Type non-standar, `reset_user_data` -> simpan User) jatuh
-//!   sebelum commit tengah `clear_sessions` `_update_password`.
+//! - `reset_password` (`user.py:reset_password` 1415-1442, DEV-71): a generic message and one job per request.
+//! - `update_password` with `key`: D-4 S-DOC-08 (non-standard User Type, `reset_user_data` -> save of User) is
+//!   raised before the commit in the middle, in `clear_sessions` of `_update_password`.
 //!
-//! Baris Email Account penanda disisipkan di transaksi uji tanpa commit: bila handler meng-commit di tengah, baris itu
-//! tetap ada sesudah rollback. Tanpa `KARAT_TEST_SITES` uji dilewati.
+//! The marker Email Account row is inserted in the test transaction without a commit: if the handler commits
+//! midway, the row is still there after the rollback. Without `KARAT_TEST_SITES` the tests are skipped.
 //!
 //! ```text
 //! KARAT_DB=karat_x KARAT_SITES_DIR=var/sites-karat_x scripts/karat-env.sh
@@ -26,7 +25,7 @@ use std::sync::Arc;
 const SITE: &str = "karat.localhost";
 const MARKER: &str = "g3fixu-outgoing-desk";
 
-/// Uji di berkas ini menyisipkan baris bernama sama; dijalankan berurutan.
+/// The tests in this file insert rows with the same name; they run in order.
 static SERIAL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 async fn new_ctx(user: &str, user_type: &str) -> Option<Ctx> {
@@ -52,7 +51,7 @@ async fn call(ctx: &mut Ctx, method: &str, form: Json) -> Result<Option<Json>, F
     karat_desk::register(&mut reg);
     let spec = reg.get(method).unwrap().clone();
     let Json::Object(form) = form else {
-        panic!("form harus objek")
+        panic!("form must be an object")
     };
     let args = spec.bind(&form).unwrap();
     (spec.handler)(ctx, args).await
@@ -89,70 +88,63 @@ async fn marker_count(ctx: &mut Ctx) -> i64 {
     .await
 }
 
-async fn purge_marker(ctx: &mut Ctx) {
-    exec(
-        ctx,
-        "DELETE FROM `tabEmail Account` WHERE `name` = ?",
-        &[Value::from(MARKER)],
-    )
-    .await;
-    ctx.db.commit_and_chain().await.unwrap();
-}
-
-/// G3B-1: dengan Email Account keluar, `reset_password` sebagai Guest menjawab D-4 yang sama untuk user aktif
-/// (`user_limited`), user yang tidak ada, user nonaktif (`user_disabled`), dan Administrator; `reset_password_key`
-/// user aktif tidak disentuh. Kode lama: user aktif 501, sisanya 200 generik (enumerasi).
+/// G3B-1, DEV-71: `reset_password` as Guest answers with a generic message and enqueues exactly one job. The job of
+/// an enabled User writes a reset key. This test has no email sender, so that job ends in the Error Log.
 #[tokio::test]
-async fn g3fixu_reset_password_tanpa_enumerasi() {
+async fn g3fixu_reset_password_enqueues_one_job() {
     let _serial = SERIAL.lock().await;
     let Some(mut ctx) = new_ctx("Guest", "Website User").await else {
-        eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+        eprintln!("KARAT_TEST_SITES is not set, skipped");
         return;
     };
-    purge_marker(&mut ctx).await;
-    insert_marker(&mut ctx).await;
-    let key_sql = "SELECT COUNT(*) FROM `tabUser` WHERE `name` = 'user_limited@example.com' \
-                   AND IFNULL(`reset_password_key`, '') = ''";
-    assert_eq!(count(&mut ctx, key_sql, &[]).await, 1);
-    let mut answers = Vec::new();
-    for user in [
-        "user_limited@example.com",
-        "g3fixu-tidak-ada@example.com",
-        "user_disabled@example.com",
-        "Administrator",
-    ] {
-        let err = call(
-            &mut ctx,
-            "frappe.core.doctype.user.user.reset_password",
-            json!({ "user": user }),
-        )
-        .await
-        .unwrap_err();
-        answers.push((user, err.exc, err.message.clone()));
-        assert_eq!(count(&mut ctx, key_sql, &[]).await, 1, "{user}");
+    let mut reg = Registry::new();
+    karat_desk::register(&mut reg);
+    karat_jobs::testing::install(&mut ctx, &reg);
+    const NO_KEY: &str = "SELECT COUNT(*) FROM `tabUser` WHERE `name` IN ('user_limited@example.com', \
+                          'user_disabled@example.com', 'Administrator') AND IFNULL(`reset_password_key`, '') = ''";
+    const LOGS: &str = "SELECT COUNT(*) FROM `tabError Log` WHERE `method` = 'Password reset email could not be sent'";
+    const CLEAN: [&str; 2] = [
+        "DELETE FROM `tabError Log` WHERE `method` = 'Password reset email could not be sent'",
+        "UPDATE `tabUser` SET `reset_password_key` = NULL, `last_reset_password_key_generated_on` = NULL \
+         WHERE `name` = 'user_limited@example.com'",
+    ];
+    for sql in CLEAN {
+        exec(&mut ctx, sql, &[]).await;
     }
-    ctx.db.rollback_and_chain().await.unwrap();
-    for (user, exc, message) in &answers {
-        assert_eq!(*exc, ExcType::NotImplementedError, "{user}");
-        assert_eq!(message, &answers[0].2, "{user}: pesan beda (enumerasi)");
-    }
-    assert!(
-        answers[0].2.contains("Email Account keluar"),
-        "{}",
-        answers[0].2
-    );
-    assert_eq!(marker_count(&mut ctx).await, 0);
+    ctx.db.commit_and_chain().await.unwrap();
+    assert_eq!(count(&mut ctx, NO_KEY, &[]).await, 3);
 
-    // Kontrol: tanpa Email Account keluar user yang tidak ada mendapat jawaban generik.
-    let res = call(
-        &mut ctx,
-        "frappe.core.doctype.user.user.reset_password",
-        json!({ "user": "g3fixu-tidak-ada@example.com" }),
-    )
-    .await
-    .unwrap();
-    assert_eq!(res, None);
-    ctx.db.rollback_and_chain().await.unwrap();
+    let long = "x".repeat(141);
+    for (user, jobs, without_key, logs) in [
+        ("g3fixu-tidak-ada@example.com", 1, 3, 0),
+        ("user_disabled@example.com", 1, 3, 0),
+        ("Administrator", 1, 3, 0),
+        (long.as_str(), 0, 3, 0),
+        ("user_limited@example.com", 1, 2, 1),
+    ] {
+        let method = "frappe.core.doctype.user.user.reset_password";
+        let res = call(&mut ctx, method, json!({ "user": user })).await;
+        assert_eq!(res, Ok(None), "{user}");
+        let messages: Vec<_> = ctx.message_log.drain(..).map(|m| m.message).collect();
+        assert_eq!(messages.len(), 1, "{user}: {messages:?}");
+        let message = messages[0].as_str().unwrap();
+        assert!(
+            message.contains("password reset instructions"),
+            "{user}: {messages:?}"
+        );
+        // The job has not run yet.
+        assert_eq!(count(&mut ctx, NO_KEY, &[]).await, 3, "{user}");
+        ctx.db.commit_and_chain().await.unwrap();
+        let ran = karat_jobs::testing::drain(&mut ctx).await.unwrap();
+        assert_eq!(ran, jobs, "{user}");
+        ctx.db.commit_and_chain().await.unwrap();
+        assert_eq!(count(&mut ctx, NO_KEY, &[]).await, without_key, "{user}");
+        assert_eq!(count(&mut ctx, LOGS, &[]).await, logs, "{user}");
+    }
+    for sql in CLEAN {
+        exec(&mut ctx, sql, &[]).await;
+    }
+    ctx.db.commit_and_chain().await.unwrap();
 }
 
 /// `sha256_hash(key)` (`frappe/utils/data.py`).
@@ -165,15 +157,15 @@ fn sha256_hex(text: &str) -> String {
     })
 }
 
-/// Sapuan K-M5-52: `update_password` (`user.py` 1128-1182) dengan `key` untuk User ber-User Type non-standar.
-/// `reset_user_data` menyimpan User dan `set_system_user` menjawab D-4 S-DOC-08; D-4 itu kini diperiksa sebelum
-/// `_update_password` -> `clear_sessions` (commit per sesi). Sesudah 501 dan rollback: sesi ter-commit tetap,
-/// `__Auth` tetap, penanda tidak ter-commit.
+/// K-M5-52 sweep: `update_password` (`user.py` 1128-1182) with `key` for a User with a non-standard User Type.
+/// `reset_user_data` saves the User and `set_system_user` answers D-4 S-DOC-08; that D-4 is now checked before
+/// `_update_password` -> `clear_sessions` (one commit per session). After the 501 and the rollback: the committed
+/// session is still there, `__Auth` is unchanged, the marker is not committed.
 #[tokio::test]
-async fn g3fixu_update_password_user_type_d4_sebelum_commit() {
+async fn g3fixu_update_password_user_type_d4_before_commit() {
     let _serial = SERIAL.lock().await;
     let Some(mut ctx) = new_ctx("Administrator", "System User").await else {
-        eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+        eprintln!("KARAT_TEST_SITES is not set, skipped");
         return;
     };
     let name = "g3fixu-ut-desk@example.com";
@@ -274,11 +266,11 @@ async fn g3fixu_update_password_user_type_d4_sebelum_commit() {
     cleanup(name, user_type).await;
     assert_eq!(err.exc, ExcType::NotImplementedError, "{err:?}");
     assert!(
-        err.message.contains("User Type non-standar"),
+        err.message.contains("non-standard User Type"),
         "{}",
         err.message
     );
-    assert_eq!(marker, 0, "commit tengah sebelum D-4");
-    assert_eq!(sessions, 1, "sesi terhapus sebelum D-4");
-    assert_eq!(same_hash, 1, "sandi berganti sebelum D-4");
+    assert_eq!(marker, 0, "a commit in the middle before D-4");
+    assert_eq!(sessions, 1, "the session was deleted before D-4");
+    assert_eq!(same_hash, 1, "the password changed before D-4");
 }

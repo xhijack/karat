@@ -1,6 +1,6 @@
 [package]
 name = "karat-cli"
-description = "Binary karat"
+description = "The karat binary"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -13,26 +13,34 @@ path = "src/main.rs"
 [lints]
 workspace = true
 
+[features]
+# FR-CLI-15 (U4 d): the Desk bundle in the binary from the `KARAT_DESK_BUNDLE` artifact; not a default.
+desk-bundle = ["karat-http/desk-bundle"]
+
 [dependencies]
 anyhow.workspace = true
 axum.workspace = true
 clap.workspace = true
-# M5 (S1 untuk S21): berkas backup gzip dua member (`MultiGzDecoder`, docs/m5/cli.md D-CLI-1).
+# M5 (S1 for S21): the two-member gzip backup file (`MultiGzDecoder`, docs/m5/cli.md D-CLI-1).
 flate2.workspace = true
 karat-auth = { path = "../karat-auth" }
 karat-core = { path = "../karat-core" }
 karat-db = { path = "../karat-db" }
 karat-desk = { path = "../karat-desk" }
 karat-doc = { path = "../karat-doc" }
+karat-email = { path = "../karat-email" }
 karat-http = { path = "../karat-http" }
-# M5 S5: antrean job komposisi (`KARAT_JOBS_BACKEND`, M5-D9 g).
+# M5 S5: the job queue of the composition (`KARAT_JOBS_BACKEND`, M5-D9 g).
 karat-jobs = { path = "../karat-jobs" }
 karat-meta = { path = "../karat-meta" }
 karat-perm = { path = "../karat-perm" }
 karat-realtime = { path = "../karat-realtime" }
 karat-sdk = { path = "../karat-sdk" }
-# M5 U6 b (S1 untuk S21/S22): prompt password tanpa echo (docs/m5/cli.md D-CLI-4).
+karat-upstream = { path = "../karat-upstream" }
+# M5 U6 b (S1 for S21/S22): password prompt without echo (docs/m5/cli.md D-CLI-4).
 rpassword.workspace = true
+# M6 S6: the hook manifest of a Rust app (`App::hooks`) and the validation of its composition.
+serde_json.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true

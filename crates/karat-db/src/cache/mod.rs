@@ -1,10 +1,10 @@
-//! Redis milik Karat (docs/m2/decisions.md M2-D1, M2-D3, M2-D4): backend Redis untuk fasad
-//! `karat_core::cache::SiteCache` dan bus invalidasi lintas proses.
+//! Karat's Redis (docs/m2/decisions.md M2-D1, M2-D3, M2-D4): the Redis backend for the facade
+//! `karat_core::cache::SiteCache` and the cross-process invalidation bus.
 //!
-//! [`CacheHub`] = satu URL Redis dalam satu registri [`crate::Sites`] (satu "proses"): backend perintah
-//! ([`RedisBackend`], fail-open), epoch L1 per DB ([`EpochRegistry`]), dan bus pub/sub (task latar). `Sites`
-//! membuatnya saat site pertama dengan URL itu dimuat; semua site pada URL yang sama berbagi koneksi seperti
-//! `frappe.cache` per proses upstream (`utils/redis_wrapper.py:setup_cache`).
+//! [`CacheHub`] = one Redis URL in one [`crate::Sites`] registry (one "process"): the command backend
+//! ([`RedisBackend`], fail-open), the L1 epochs per DB ([`EpochRegistry`]), and the pub/sub bus (a background task).
+//! `Sites` creates it when the first site with that URL is loaded; all sites on the same URL share the connection,
+//! like upstream's per-process `frappe.cache` (`utils/redis_wrapper.py:setup_cache`).
 
 mod backend;
 mod bus;
@@ -13,13 +13,13 @@ pub mod pubsub;
 pub use backend::{CONNECT_TIMEOUT, RESPONSE_TIMEOUT, RedisBackend, redact_url};
 pub use bus::{BUS_LIB_NAME, BusStats, EpochRegistry};
 
-use karat_core::cache::{CacheEpochs, CacheError, CacheResult, SiteCache};
+use karat_core::cache::{CacheEpochs, CacheError, CacheKind, CacheResult, Invalidation, SiteCache};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 static BUS_SEQ: AtomicU64 = AtomicU64::new(0);
 
-/// Satu URL Redis dalam satu registri `Sites`. Bus berhenti saat hub di-drop.
+/// One Redis URL in one `Sites` registry. The bus stops when the hub is dropped.
 pub struct CacheHub {
     url: String,
     backend: Arc<RedisBackend>,
@@ -45,8 +45,8 @@ impl Drop for CacheHub {
 }
 
 impl CacheHub {
-    /// Hub untuk `url` (`redis_cache` config). Wajib dipanggil di dalam runtime tokio: backend dan bus memasang
-    /// task latar. Belum ada koneksi sampai perintah pertama; bus mulai menyambung segera.
+    /// Hub for `url` (`redis_cache` config). Must be called inside the tokio runtime: the backend and the bus spawn
+    /// background tasks. There is no connection until the first command; the bus starts connecting immediately.
     pub fn new(url: &str) -> Self {
         let backend = Arc::new(RedisBackend::new(url));
         let registry = Arc::new(EpochRegistry::default());
@@ -81,12 +81,12 @@ impl CacheHub {
         &self.backend
     }
 
-    /// Fasad cache DB `db_name` (prefix `<db_name>|`).
+    /// Cache facade of DB `db_name` (prefix `<db_name>|`).
     pub fn site_cache(&self, db_name: &str) -> SiteCache {
         SiteCache::new(self.backend.clone(), db_name)
     }
 
-    /// Epoch L1 DB `db_name` di registri ini (dibagi semua site ber-DB sama).
+    /// L1 epochs of DB `db_name` in this registry (shared by all sites with the same DB).
     pub fn epochs(&self, db_name: &str) -> Arc<CacheEpochs> {
         self.registry.epochs(db_name)
     }
@@ -95,13 +95,38 @@ impl CacheHub {
         &self.stats
     }
 
-    /// `lib-ver` koneksi bus di `CLIENT LIST` (`lib-name` = [`BUS_LIB_NAME`]), unik per hub.
+    /// Wait until this hub's bus has processed every invalidation message that Redis received before this call: a
+    /// message is sent to this hub's own temporary channel and awaited (Redis delivers messages to one subscription in
+    /// publish order). `false` if it does not come back within `wait`. For the test tool (`karat_http::log_barrier`,
+    /// K-M6-111).
+    pub async fn sync(&self, wait: std::time::Duration) -> bool {
+        let db = format!(
+            "sync-{}-{}",
+            self.bus_tag,
+            BUS_SEQ.fetch_add(1, Ordering::Relaxed)
+        );
+        let epochs = self.registry.epochs(&db);
+        let sent = self
+            .site_cache(&db)
+            .publish_invalidate(&Invalidation::new(CacheKind::All))
+            .await;
+        let back = async {
+            while epochs.current(CacheKind::All) == 0 {
+                tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+            }
+        };
+        let done = sent.is_ok() && tokio::time::timeout(wait, back).await.is_ok();
+        self.registry.forget(&db);
+        done
+    }
+
+    /// `lib-ver` of the bus connection in `CLIENT LIST` (`lib-name` = [`BUS_LIB_NAME`]), unique per hub.
     pub fn bus_tag(&self) -> &str {
         &self.bus_tag
     }
 }
 
-/// `PING` sekali ke `url` tanpa memasang klien permanen (cek saat `karat serve` mulai, M2-D1).
+/// `PING` `url` once without setting up a permanent client (check when `karat serve` starts, M2-D1).
 pub async fn ping_url(url: &str) -> CacheResult<()> {
     let client = redis::Client::open(url).map_err(|e| CacheError::Connection(e.to_string()))?;
     let pong = tokio::time::timeout(CONNECT_TIMEOUT + RESPONSE_TIMEOUT, async move {
@@ -109,10 +134,12 @@ pub async fn ping_url(url: &str) -> CacheResult<()> {
         redis::cmd("PING").query_async::<String>(&mut conn).await
     })
     .await
-    .map_err(|_| CacheError::Connection("batas waktu PING habis".to_owned()))?;
+    .map_err(|_| CacheError::Connection("PING timed out".to_owned()))?;
     match pong {
         Ok(p) if p == "PONG" => Ok(()),
-        Ok(p) => Err(CacheError::Protocol(format!("PING dijawab {p:?}"))),
+        Ok(p) => Err(CacheError::Protocol(format!(
+            "PING was answered with {p:?}"
+        ))),
         Err(e) if backend::is_connection_error(&e) => Err(CacheError::Connection(e.to_string())),
         Err(e) => Err(CacheError::Protocol(e.to_string())),
     }

@@ -1,18 +1,18 @@
-//! Bilangan Python yang dipakai `dateutil/parser/_parser.py`: `int` (presisi tak terbatas) dan `decimal.Decimal`
-//! (konteks bawaan: presisi 28, `ROUND_HALF_EVEN`, `InvalidOperation` dijebak).
+//! The Python numbers that `dateutil/parser/_parser.py` uses: `int` (unlimited precision) and `decimal.Decimal`
+//! (default context: precision 28, `ROUND_HALF_EVEN`, `InvalidOperation` trapped).
 //!
-//! Hanya operasi yang dicapai parser: `int(str)`, `Decimal(str)`, `int(Decimal)`, `Decimal % 1`, `60 * Decimal`,
-//! dan perbandingan dengan bilangan kecil. Nilai di parser tidak pernah negatif kecuali offset zona.
+//! Only the operations the parser reaches: `int(str)`, `Decimal(str)`, `int(Decimal)`, `Decimal % 1`, `60 * Decimal`,
+//! and comparison with small numbers. Values in the parser are never negative except for the zone offset.
 
 use crate::pystr::{PY_INT_MAX_STR_DIGITS, to_ascii_decimal};
 use std::cmp::Ordering;
 use std::fmt;
 
-/// Batas jenuh nilai `i128` (36 digit). Nilai lebih besar tetap dibandingkan benar (selalu di atas ambang parser)
-/// dan dicetak dari teks digit aslinya.
+/// Saturation limit of `i128` values (36 digits). Larger values still compare correctly (always above the parser's
+/// thresholds) and are printed from the text of their original digits.
 const SAT: i128 = 1_000_000_000_000_000_000_000_000_000_000_000_000;
 
-/// `int` Python. `exact` menyimpan digit asli bila nilainya jenuh (dipakai `bad month number <n>`).
+/// Python `int`. `exact` keeps the original digits if the value is saturated (used by `bad month number <n>`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct PyInt {
     v: i128,
@@ -27,7 +27,7 @@ impl PyInt {
         }
     }
 
-    /// Dari digit ASCII (boleh nol di depan) dan tanda.
+    /// From ASCII digits (leading zeros allowed) and a sign.
     fn from_digits(negative: bool, digits: &str) -> Self {
         let trimmed = digits.trim_start_matches('0');
         let trimmed = if trimmed.is_empty() { "0" } else { trimmed };
@@ -53,12 +53,12 @@ impl PyInt {
         }
     }
 
-    /// Nilai (jenuh di +-10^36).
+    /// The value (saturated at +-10^36).
     pub(crate) fn get(&self) -> i128 {
         self.v
     }
 
-    /// Muat di `int` C (argumen `"i"` `datetime.replace`); selain itu `OverflowError`.
+    /// Fits in a C `int` (argument `"i"` of `datetime.replace`); otherwise `OverflowError`.
     pub(crate) fn c_int(&self) -> Option<i32> {
         if self.exact.is_some() {
             return None;
@@ -90,7 +90,7 @@ impl PyInt {
         self.v.cmp(&n)
     }
 
-    /// `self % m` Python (hasil non-negatif untuk `m` positif), tepat juga untuk nilai jenuh.
+    /// Python's `self % m` (non-negative result for a positive `m`), exact for saturated values too.
     pub(crate) fn rem_euclid(&self, m: u32) -> u32 {
         match &self.exact {
             None => u32::try_from(self.v.rem_euclid(i128::from(m))).unwrap_or(0),
@@ -119,8 +119,8 @@ impl fmt::Display for PyInt {
     }
 }
 
-/// Teks bilangan bulat yang sudah dinormalkan `_PyUnicode_TransformDecimalAndSpaceToASCII` dan dipangkas: tanda
-/// opsional lalu digit dengan `_` tunggal di antara digit (PEP 515).
+/// Integer text that `_PyUnicode_TransformDecimalAndSpaceToASCII` has normalised, trimmed: an optional sign and then
+/// digits with single `_` between digits (PEP 515).
 fn split_sign_digits(t: &str) -> Option<(bool, String)> {
     let (neg, rest) = match t.as_bytes().first() {
         Some(b'-') => (true, &t[1..]),
@@ -148,7 +148,7 @@ fn split_sign_digits(t: &str) -> Option<(bool, String)> {
     Some((neg, out))
 }
 
-/// `int(s)` Python (basis 10). None = `ValueError` (termasuk lebih dari 4300 digit, `sys.int_info`).
+/// Python's `int(s)` (base 10). None = `ValueError` (including more than 4300 digits, `sys.int_info`).
 pub(crate) fn py_int(s: &str) -> Option<PyInt> {
     let ascii = to_ascii_decimal(s)?;
     let t = ascii.trim_matches(|c: char| c.is_ascii_whitespace() || c == '\u{0b}');
@@ -159,16 +159,16 @@ pub(crate) fn py_int(s: &str) -> Option<PyInt> {
     Some(PyInt::from_digits(neg, &digits))
 }
 
-/// `float(s)` Python berhasil (tanpa nilainya): angka desimal (Unicode), `inf`/`infinity`/`nan`.
+/// Whether Python's `float(s)` succeeds (without its value): decimal digits (Unicode), `inf`/`infinity`/`nan`.
 pub(crate) fn py_float_ok(s: &str) -> bool {
     crate::pystr::py_float_str(s).is_some()
 }
 
-/// `decimal.Decimal` hingga presisi konteks: koefisien digit (tanpa nol di depan kecuali nol itu sendiri) dan
-/// eksponen. Selalu terhingga dan non-negatif di parser.
+/// `decimal.Decimal` up to the context precision: coefficient digits (no leading zeros except zero itself) and an
+/// exponent. Always finite and non-negative in the parser.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Dec {
-    /// Digit koefisien (nilai 0..9), paling sedikit satu.
+    /// Coefficient digits (values 0..9), at least one.
     coef: Vec<u8>,
     exp: i64,
 }
@@ -180,8 +180,8 @@ pub(crate) struct DivisionImpossible;
 const PREC: usize = 28;
 
 impl Dec {
-    /// `_to_decimal(val)`: `Decimal(val)` yang terhingga; selain itu `ValueError` (None). Token parser tidak pernah
-    /// memuat tanda, eksponen, atau `_`, tetapi bentuk itu tetap diterima seperti `Decimal`.
+    /// `_to_decimal(val)`: a finite `Decimal(val)`; otherwise `ValueError` (None). Parser tokens never contain a sign,
+    /// exponent, or `_`, but those forms are still accepted, as `Decimal` does.
     pub(crate) fn parse(s: &str) -> Option<Self> {
         let ascii = to_ascii_decimal(s)?;
         let t = ascii.trim();
@@ -191,7 +191,7 @@ impl Dec {
             _ => (false, t),
         };
         if neg {
-            // Tidak tercapai dari token parser; nilai negatif tidak dimodelkan.
+            // Not reachable from parser tokens; negative values are not modelled.
             return None;
         }
         let (mant, exp_part) = match rest.find(['e', 'E']) {
@@ -241,7 +241,7 @@ impl Dec {
         Self { coef, exp }
     }
 
-    /// Bulatkan ke [`PREC`] digit signifikan (`ROUND_HALF_EVEN`).
+    /// Round to [`PREC`] significant digits (`ROUND_HALF_EVEN`).
     fn round_context(self) -> Self {
         let n = self.coef.len();
         if n <= PREC || self.is_zero() {
@@ -281,7 +281,7 @@ impl Dec {
         self.coef.iter().all(|&d| d == 0)
     }
 
-    /// Digit bagian bulat (tanpa nol di depan, bisa kosong).
+    /// Digits of the integer part (no leading zeros, may be empty).
     fn int_digits(&self) -> String {
         let n = i64::try_from(self.coef.len()).unwrap_or(i64::MAX);
         let int_len = n + self.exp;
@@ -300,12 +300,13 @@ impl Dec {
         s.trim_start_matches('0').to_owned()
     }
 
-    /// `int(d)`: potong ke arah nol.
+    /// `int(d)`: truncate towards zero.
     pub(crate) fn trunc(&self) -> PyInt {
         PyInt::from_digits(false, &self.int_digits())
     }
 
-    /// `d % 1`: `DivisionImpossible` bila hasil bagi bulat lebih dari 28 digit; sisa dibulatkan ke konteks.
+    /// `d % 1`: `DivisionImpossible` if the integer quotient has more than 28 digits; the remainder is rounded to the
+    /// context.
     pub(crate) fn rem1(&self) -> Result<Self, DivisionImpossible> {
         if self.int_digits().len() > PREC {
             return Err(DivisionImpossible);
@@ -325,7 +326,7 @@ impl Dec {
         Ok(Self::normalize(coef, self.exp).round_context())
     }
 
-    /// `60 * d` (dibulatkan ke konteks).
+    /// `60 * d` (rounded to the context).
     pub(crate) fn mul60(&self) -> Self {
         let mut out: Vec<u8> = Vec::with_capacity(self.coef.len() + 2);
         let mut carry: u32 = 0;
@@ -342,9 +343,9 @@ impl Dec {
         Self::normalize(out, self.exp).round_context()
     }
 
-    /// Perbandingan dengan bilangan bulat kecil non-negatif.
+    /// Comparison with a small non-negative integer.
     pub(crate) fn cmp_i(&self, n: i64) -> Ordering {
-        // Kedua teks tanpa nol di depan (nol = teks kosong), jadi panjang lalu leksikografis.
+        // Neither text has leading zeros (zero = empty text), so compare length and then lexicographically.
         let int = self.int_digits();
         let n_text = if n == 0 { String::new() } else { n.to_string() };
         let int_cmp = int
@@ -354,7 +355,7 @@ impl Dec {
         if int_cmp != Ordering::Equal {
             return int_cmp;
         }
-        // Bagian bulat sama: pecahan bukan nol berarti lebih besar.
+        // Integer parts are equal: a non-zero fraction means larger.
         let frac_nonzero = self.exp < 0 && {
             let frac_len = usize::try_from(-self.exp).unwrap_or(usize::MAX);
             let start = self.coef.len().saturating_sub(frac_len);
@@ -374,8 +375,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn decimal_sisa_dan_kali_enam_puluh() {
-        // Nilai dari image oracle (Python 3.14 `_decimal`).
+    fn decimal_remainder_and_times_sixty() {
+        // Values from the oracle image (Python 3.14 `_decimal`).
         let d = Dec::parse(&format!("0.{}", "9".repeat(40))).unwrap();
         let r = d.rem1().unwrap();
         assert_eq!(r.mul60().trunc().get(), 60);
@@ -407,7 +408,7 @@ mod tests {
     }
 
     #[test]
-    fn perbandingan_dan_int() {
+    fn comparison_and_int() {
         assert_eq!(Dec::parse("31").unwrap().cmp_i(31), Ordering::Equal);
         assert_eq!(Dec::parse("31.5").unwrap().cmp_i(31), Ordering::Greater);
         assert_eq!(Dec::parse("0.5").unwrap().cmp_i(0), Ordering::Greater);

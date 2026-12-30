@@ -1,0 +1,99 @@
+# `frappe/apps.py:get_incomplete_setup_route(current_app, app_route)` (K-M6-91 a) on a site whose setup wizard is
+# complete: the answer is always `app_route`. The `required_apps` hook is read from `<current_app>.hooks`, so an app
+# name that does not exist becomes a Python import error (500), and an empty name uses the merged hooks
+# (`frappe/__init__.py:get_hooks`). The incomplete state is in `read/m6s21_setup_route_fresh`.
+name: read/m6s21_setup_route
+as: Administrator
+milestone: M6
+headers:
+  Accept: application/json
+  X-Requested-With: XMLHttpRequest
+vars:
+  lim: "token ktlimitedkey001:ktlimitedsec001"
+steps:
+  - name: app frappe
+    request:
+      method: GET
+      path: /api/method/frappe.apps.get_incomplete_setup_route
+      query: { current_app: frappe, app_route: /desk }
+    expect_same: [status, headers.content-type, body, raw]
+  - name: another app, through POST
+    request:
+      method: POST
+      path: /api/method/frappe.apps.get_incomplete_setup_route
+      form: { current_app: karat_fixtures, app_route: "/fixtures?a=1 b" }
+    expect_same: [status, body, raw]
+  - name: empty app_route
+    request:
+      method: GET
+      path: /api/method/frappe.apps.get_incomplete_setup_route
+      query: { current_app: frappe, app_route: "" }
+    expect_same: [status, body, raw]
+  - name: empty current_app
+    request:
+      method: GET
+      path: /api/method/frappe.apps.get_incomplete_setup_route
+      query: { current_app: "", app_route: /desk }
+    expect_same: [status, body, raw]
+  - name: app does not exist
+    request:
+      method: GET
+      path: /api/method/frappe.apps.get_incomplete_setup_route
+      query: { current_app: tidak_ada, app_route: /desk }
+    expect_same: [status, body, error_shape]
+  - name: module that is not an app
+    request:
+      method: GET
+      path: /api/method/frappe.apps.get_incomplete_setup_route
+      query: { current_app: frappe.utils, app_route: /desk }
+    expect_same: [status, body, error_shape]
+  - name: module file is not a package
+    request:
+      method: GET
+      path: /api/method/frappe.apps.get_incomplete_setup_route
+      query: { current_app: frappe.apps, app_route: /desk }
+    expect_same: [status, body, error_shape]
+  - name: name with a slash and a quote
+    request:
+      method: GET
+      path: /api/method/frappe.apps.get_incomplete_setup_route
+      query: { current_app: "frappe/frappe's", app_route: /desk }
+    expect_same: [status, body, error_shape]
+  - name: relative name
+    request:
+      method: GET
+      path: /api/method/frappe.apps.get_incomplete_setup_route
+      query: { current_app: .frappe, app_route: /desk }
+    expect_same: [status, body, error_shape]
+  - name: missing argument
+    request:
+      method: GET
+      path: /api/method/frappe.apps.get_incomplete_setup_route
+      query: { current_app: frappe }
+    expect_same: [status, body, error_shape]
+  - name: wrong argument type
+    request:
+      method: POST
+      path: /api/method/frappe.apps.get_incomplete_setup_route
+      json: { current_app: [frappe], app_route: /desk }
+    expect_same: [status, body, error_shape]
+  - name: user_limited
+    request:
+      method: GET
+      path: /api/method/frappe.apps.get_incomplete_setup_route
+      query: { current_app: frappe, app_route: /desk }
+      headers: { Authorization: "${lim}", Cookie: "sid=Guest" }
+    expect_same: [status, body]
+  - name: Guest rejected
+    request:
+      method: GET
+      path: /api/method/frappe.apps.get_incomplete_setup_route
+      query: { current_app: frappe, app_route: /desk }
+      headers: { Cookie: "sid=Guest" }
+    expect_same: [status, body, error_shape]
+  - name: v2
+    request:
+      method: GET
+      path: /api/v2/method/frappe.apps.get_incomplete_setup_route
+      query: { current_app: frappe, app_route: /desk }
+    expect_same: [status, body, raw]

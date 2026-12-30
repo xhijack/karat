@@ -1,6 +1,6 @@
-# Permission ditolak sebelum penamaan (FR-DOC-7, FR-PERM; tahap S7). KT Series memakai Custom DocPerm: KT User hanya
-# `read`. `Document.insert` -> `check_permission("create")` melempar 403 sebelum `set_new_name`, jadi `tabSeries` tidak
-# tersentuh (tidak ada baris untuk kunci baru). Lewat sesi Desk (`savedocs`) dan token API.
+# Permission rejected before the naming (FR-DOC-7, FR-PERM; stage S7). KT Series uses Custom DocPerm: KT User has only
+# `read`. `Document.insert` -> `check_permission("create")` raises 403 before `set_new_name`, so `tabSeries` is not
+# touched (there is no row for the new key). Through a Desk session (`savedocs`) and an API token.
 name: write/naming/series_perm
 as: user_limited@example.com
 milestone: M3

@@ -1,0 +1,27 @@
+
+<script>
+//allow wrapping of long tr
+var elements = document.getElementsByTagName("tr");
+var i = elements.length;
+while (i--) {
+	if(elements[i].clientHeight>300){
+		elements[i].setAttribute("style", "page-break-inside: auto;");
+	}
+}
+
+window.print();
+
+// close the window after print
+// NOTE: doesn't close if print is cancelled in Chrome
+// Changed timeout to 5s from 1s because it blocked mobile view rendering
+setTimeout(function() {
+	// mobile browsers return from print() while their print dialog is still open
+	if (document.hasFocus()) {
+		window.close();
+	} else {
+		window.addEventListener("focus", function() {
+			window.close();
+		});
+	}
+}, 5000);
+</script>

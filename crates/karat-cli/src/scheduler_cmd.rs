@@ -1,21 +1,24 @@
-//! `karat scheduler enable|disable|pause|resume|status [-f text|json] [-v]` dan perintah lama `karat
-//! enable-scheduler`/`karat disable-scheduler` (FR-CLI-10, M5-D9 f; port `frappe/commands/scheduler.py:scheduler`,
+//! `karat scheduler enable|disable|pause|resume|status [-f text|json] [-v]` and the older commands `karat
+//! enable-scheduler`/`karat disable-scheduler` (FR-CLI-10, M5-D9 f; port of `frappe/commands/scheduler.py:scheduler`,
 //! `enable_scheduler`, `disable_scheduler`, cli.md 2.3).
 //!
-//! - `scheduler` hanya site pertama (`get_site(context)`; `--site` global). `status`: `is_scheduler_inactive`
-//!   (`maintenance_mode`, `pause_scheduler`, `disable_scheduler` config site, lalu `System Settings.enable_scheduler`)
-//!   -> `Scheduler is enabled|disabled for site <s>` atau `{"status": "...", "site": "..."}`; `-v`/`--verbose`
-//!   mencetak alasan seperti `cprint` (hanya bila stdout terminal). `pause`/`resume`: `update_site_config(
-//!   "pause_scheduler", state == "pause")` (bool). `enable`/`disable`: `toggle_scheduler` (`set_single_value("System
-//!   Settings", "enable_scheduler", int)`, selalu menulis) + commit. Keluaran `Scheduler is {state}d for site <s>`.
-//! - `enable-scheduler`/`disable-scheduler`: setiap site `context.sites`, cetak `Enabled for <s>`/`Disabled for <s>`;
-//!   tanpa site `SiteNotSpecifiedError` sesudah loop.
+//! - `scheduler` only uses the first site (`get_site(context)`; global `--site`). `status`: `is_scheduler_inactive`
+//!   (`maintenance_mode`, `pause_scheduler`, `disable_scheduler` of the site config, then
+//!   `System Settings.enable_scheduler`) -> `Scheduler is enabled|disabled for site <s>` or
+//!   `{"status": "...", "site": "..."}`; `-v`/`--verbose` prints the reason like `cprint` (only if stdout is a
+//!   terminal). A site whose gate is closed (FR-CLI-12) is `disabled` too. `pause`/`resume`:
+//!   `update_site_config( "pause_scheduler", state == "pause")` (bool). `enable`/`disable`: `toggle_scheduler`
+//!   (`set_single_value("System Settings", "enable_scheduler", int)`, always writes) + commit. Output
+//!   `Scheduler is {state}d for site <s>`.
+//! - `enable-scheduler`/`disable-scheduler`: every site of `context.sites`, prints
+//!   `Enabled for <s>`/`Disabled for <s>`; without a site `SiteNotSpecifiedError` after the loop.
 
 use crate::sites::{SiteRunner, get_site, get_sites};
 use crate::{CliError, GlobalOpts};
 use karat_core::after_commit::{AfterCommit, AfterRollback, Invalidate};
 use karat_core::cache::{CacheKind, Invalidation};
 use karat_core::{Ctx, FrappeResult, SingleDoc, Value};
+use karat_http::{GateState, gate_state};
 use std::io::IsTerminal;
 
 /// `state` (`click.Choice(["pause", "resume", "disable", "enable", "status"])`).
@@ -40,7 +43,7 @@ impl SchedulerState {
     }
 }
 
-/// `--format/-f` (`click.Choice(["json", "text"])`, bawaan `text`).
+/// `--format/-f` (`click.Choice(["json", "text"])`, default `text`).
 #[derive(clap::ValueEnum, Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum OutputFormat {
     Json,
@@ -52,10 +55,10 @@ pub enum OutputFormat {
 pub struct SchedulerArgs {
     #[arg(value_enum)]
     pub state: SchedulerState,
-    /// Format keluaran.
+    /// Output format.
     #[arg(short = 'f', long = "format", value_enum, default_value_t = OutputFormat::Text)]
     pub format: OutputFormat,
-    /// Keluaran rinci (`-v`; `--verbose` adalah opsi global yang sama).
+    /// Verbose output (`-v`; `--verbose` is the same global option).
     #[arg(short = 'v')]
     pub v: bool,
 }
@@ -68,7 +71,7 @@ pub fn render(format: OutputFormat, status: &str, site: &str) -> String {
     }
 }
 
-/// Alasan `is_scheduler_inactive` beserta teks `cprint`-nya (`utils/scheduler.py:153-180`), `None` = aktif.
+/// The reason of `is_scheduler_inactive` with its `cprint` text (`utils/scheduler.py:153-180`), `None` = active.
 pub fn inactive_reason(
     site: &str,
     conf: &karat_core::config::SiteConfig,
@@ -90,9 +93,9 @@ pub fn inactive_reason(
 }
 
 /// `toggle_scheduler(enable)` = `frappe.db.set_single_value("System Settings", "enable_scheduler", int(enable))`.
-/// `clear_document_cache` upstream membersihkan cache Redis bersama; Karat membuang L1 Single proses lain lewat bus
-/// invalidasi sesudah commit (dan rollback, L5-02; D-13), sehingga `karat serve`/`karat worker` yang sedang hidup
-/// membaca `enable_scheduler` baru (`is_scheduler_inactive`, antrean Submission Queue).
+/// Upstream's `clear_document_cache` clears the shared Redis cache; Karat drops the Single L1 of other processes
+/// through the invalidation bus after commit (and rollback, L5-02; D-13), so a running `karat serve`/`karat worker`
+/// reads the new `enable_scheduler` (`is_scheduler_inactive`, the Submission Queue queue).
 pub async fn toggle_scheduler(ctx: &mut Ctx, enable: bool) -> FrappeResult<()> {
     let site = ctx.site.clone();
     let mut log = Vec::new();
@@ -123,16 +126,17 @@ pub async fn scheduler(opts: &GlobalOpts, args: SchedulerArgs) -> anyhow::Result
             let reason = runner
                 .run(&site, |ctx| {
                     Box::pin(async move {
-                        Ok(inactive_reason(
-                            &ctx.site.name,
-                            &ctx.site.config,
-                            &ctx.system_settings,
-                        ))
+                        let gate = gate_state(ctx).await?;
+                        let site = &ctx.site.name;
+                        let reason = inactive_reason(site, &ctx.site.config, &ctx.system_settings);
+                        Ok(reason.or_else(|| {
+                            (gate != GateState::Open).then(|| format!("{site}: Site is {gate:?}"))
+                        }))
                     })
                 })
                 .await?;
             if verbose && let Some(r) = &reason {
-                // `cprint`: hanya bila dipanggil dari terminal.
+                // `cprint`: only when called from a terminal.
                 if std::io::stdout().is_terminal() {
                     println!("{r}");
                 }
@@ -208,7 +212,7 @@ mod tests {
     }
 
     #[test]
-    fn argumen_scheduler() {
+    fn scheduler_arguments() {
         let (g, a) = parse(&["karat", "--site", "s1", "scheduler", "status"]);
         assert_eq!(g.site.as_deref(), Some("s1"));
         assert_eq!(
@@ -224,7 +228,7 @@ mod tests {
         let (g, a) = parse(&["karat", "scheduler", "enable", "--verbose", "--site", "x"]);
         assert!(g.verbose && !a.v);
         assert_eq!(g.site.as_deref(), Some("x"));
-        // Pilihan di luar daftar: galat pemakaian (click.Choice, exit 2).
+        // A choice outside the list: usage error (click.Choice, exit 2).
         let e = Cli::try_parse_from(["karat", "scheduler", "restart"]).unwrap_err();
         assert_eq!(e.exit_code(), 2);
         let e = Cli::try_parse_from(["karat", "scheduler", "status", "-f", "yaml"]).unwrap_err();
@@ -232,7 +236,7 @@ mod tests {
     }
 
     #[test]
-    fn keluaran_seperti_bench() {
+    fn output_matches_bench() {
         assert_eq!(
             render(OutputFormat::Text, "disabled", "rt2.localhost"),
             "Scheduler is disabled for site rt2.localhost"
@@ -260,7 +264,7 @@ mod tests {
     }
 
     #[test]
-    fn alasan_inactive_berurutan() {
+    fn inactive_reasons_in_order() {
         let conf = |pairs: &[(&str, i64)]| {
             let mut c = karat_core::config::SiteConfig::default();
             for (k, v) in pairs {

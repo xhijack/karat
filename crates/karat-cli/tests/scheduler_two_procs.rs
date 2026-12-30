@@ -1,16 +1,19 @@
-//! Acceptance 3 M5 (M5-D2 butir 3, U8 b, FR-JOB-3, DEV-53): dua `karat schedule` dan satu `karat worker` atas DB
-//! pribadi dari pristine (`KARAT_TEST_SITES`), SJT Cron `* * * * * */2` `frappe.deferred_insert.save_to_db`
-//! `create_log` 1, `scheduler_tick_interval` 1, 40 detik; `SIGSTOP` pemimpin di detik 8 dan `SIGCONT` di detik 22
-//! (jeda > L + 2 x tick, L = 10 detik). Pemeriksa [`check`] membuktikan I0-I4 dari log ketiga proses, sampel pemegang
-//! lease Redis (`<db>|karat:sched:leader`), dan baris Scheduled Job Log. Pemeriksa diuji dengan data sintetis: log
-//! tanpa pengalihan, eksekusi ganda, slot hilang tanpa catatan gabung, dan log baru sesudah disable harus gagal.
+//! Acceptance 3 of M5 (M5-D2 item 3, U8 b, FR-JOB-3, DEV-53): two `karat schedule` and one `karat worker` over a
+//! private DB from pristine (`KARAT_TEST_SITES`), SJT Cron `* * * * * */2` `frappe.deferred_insert.save_to_db` with
+//! `create_log` 1, `scheduler_tick_interval` 1, 40 seconds; `SIGSTOP` to the leader at second 8 and `SIGCONT` at second
+//! 22 (pause > L + 2 x tick, L = 10 seconds). The checker [`check`] proves I0-I4 from the logs of the three processes,
+//! samples of the Redis lease holder (`<db>|karat:sched:leader`), and the Scheduled Job Log rows. The checker is tested
+//! with synthetic data: a log without a takeover, a double execution, a missing slot without a merge note, and a new
+//! log after disable must fail.
 //!
-//! Log worker tidak membawa slot: eksekusi dipasangkan dengan enqueue lewat `job_id` (`<site>||scheduled_job||<sjt>`)
-//! dan urutan waktu. Skrip `enqueue_scheduled` menolak enqueue selama job yang sama masih antre atau berjalan (dedup
-//! upstream `scheduled_job_type.py:is_job_in_queue`), jadi setiap eksekusi milik enqueue terakhir sebelum ia mulai.
+//! The worker log carries no slot: an execution is paired with its enqueue through `job_id`
+//! (`<site>||scheduled_job||<sjt>`) and time order. The `enqueue_scheduled` script refuses to enqueue while the same
+//! job is still queued or running (upstream dedup `scheduled_job_type.py:is_job_in_queue`), so every execution belongs
+//! to the last enqueue before it starts.
 //!
-//! Baris `acceptance:3<TAB><ok|GAGAL><TAB><metrik>` ditulis langsung ke stdout (tidak ditangkap harness uji) dan dibaca
-//! `scripts/report/ci-stats.py acceptance` dari log tahap `rust-db` (O8, `scripts/ci-acceptance-map.tsv`).
+//! The line `acceptance:3<TAB><ok|FAILED><TAB><metrics>` is written straight to stdout (not captured by the test
+//! harness) and read by `scripts/report/ci-stats.py acceptance` from the log of the `rust-db` stage (O8,
+//! `scripts/ci-acceptance-map.tsv`).
 //!
 //! ```text
 //! KARAT_DB=karat_m5s20_sched KARAT_SITES_DIR=var/sites-karat_m5s20_sched scripts/karat-env.sh
@@ -28,16 +31,16 @@ const SAVE_TO_DB: &str = "frappe.deferred_insert.save_to_db";
 const CRON: &str = "* * * * * */2";
 const TICK: f64 = 1.0;
 const PERIOD: f64 = 2.0;
-/// `L = max(3 x tick, 10 detik)` (`karat_jobs::scheduler::lease_ms`).
+/// `L = max(3 x tick, 10 seconds)` (`karat_jobs::scheduler::lease_ms`).
 const LEASE: f64 = 10.0;
-/// Toleransi penjadwalan proses di host bersama (detik).
+/// Tolerance for process scheduling on a shared host (seconds).
 const SLACK: f64 = 1.0;
 
 // ---------------------------------------------------------------------------------------------------------------
-// Waktu
+// Time
 // ---------------------------------------------------------------------------------------------------------------
 
-/// Hari sejak 1970-01-01 untuk tanggal proleptik Gregorian (algoritme `days_from_civil`).
+/// Days since 1970-01-01 for a proleptic Gregorian date (the `days_from_civil` algorithm).
 fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
     let y = if m <= 2 { y - 1 } else { y };
     let era = y.div_euclid(400);
@@ -48,7 +51,7 @@ fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
     era * 146_097 + doe - 719_468
 }
 
-/// `YYYY-MM-DD[T ]HH:MM:SS[.ffffff][Z]` sebagai detik epoch (zona diabaikan: pemanggil menambah offset sendiri).
+/// `YYYY-MM-DD[T ]HH:MM:SS[.ffffff][Z]` as epoch seconds (the zone is ignored: the caller adds the offset itself).
 fn parse_ts(s: &str) -> Option<f64> {
     let s = s.trim().trim_end_matches('Z');
     let (date, time) = s.split_once(['T', ' '])?;
@@ -73,30 +76,30 @@ fn now() -> f64 {
         .unwrap_or(0.0)
 }
 
-/// Angka desimal gaya Indonesia (koma), satu digit.
+/// Decimal number in Indonesian style (comma), one digit.
 fn id1(x: f64) -> String {
     format!("{x:.1}").replace('.', ",")
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// Kejadian dan pemeriksa invarian
+// Events and invariant checker
 // ---------------------------------------------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Refusal {
-    /// "slot ditolak lease" (skrip memeriksa ulang token lease).
+    /// "slot rejected by the lease" (the script re-checks the lease token).
     Lease,
     /// "Skipped queueing ... because it was found in queue" (dedup upstream).
     Dedup,
-    /// "slot sudah di-enqueue" (pagar slot).
+    /// "slot already enqueued" (slot guard).
     Slot,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 enum Ev {
-    /// "lease pemimpin diambil" (`acquired`) atau "lease pemimpin hilang".
+    /// "leader lease taken" (`acquired`) or "leader lease lost".
     Lease { proc: usize, t: f64, acquired: bool },
-    /// "slot di-enqueue"; `slot` = detik epoch UTC.
+    /// "slot enqueued"; `slot` = UTC epoch seconds.
     Enq {
         proc: usize,
         t: f64,
@@ -111,35 +114,35 @@ enum Ev {
         slot: f64,
         kind: Refusal,
     },
-    /// Akhir satu tick scheduler (debug "tick scheduler"): pemimpin atau bukan, lama tick dalam detik.
+    /// End of one scheduler tick (debug "tick scheduler"): leader or not, duration of the tick in seconds.
     Tick {
         proc: usize,
         t: f64,
         leader: bool,
         dur: f64,
     },
-    /// Worker "job mulai".
+    /// Worker "job started".
     Start { t: f64, job_id: String },
-    /// Worker "job selesai" (`ok` = status `finished`).
+    /// Worker "job finished" (`ok` = status `finished`).
     Finish { t: f64, job_id: String, ok: bool },
 }
 
-/// Parameter dan pengamatan satu run.
+/// Parameters and observations of one run.
 #[derive(Debug, Clone)]
 struct Run {
     sjt: String,
     job_id: String,
-    /// Proses yang di-`SIGSTOP` (indeks log scheduler).
+    /// The process that got `SIGSTOP` (index of the scheduler log).
     stopped: usize,
     t_stop: f64,
     t_cont: f64,
-    /// `karat scheduler disable` selesai.
+    /// `karat scheduler disable` finished.
     t_disable: f64,
-    /// Sampel `<db>|karat:sched:leader` (waktu, indeks proses pemegang).
+    /// Samples of `<db>|karat:sched:leader` (time, index of the holding process).
     holders: Vec<(f64, Option<usize>)>,
-    /// SJL milik `sjt`: (creation UTC, status), urut creation.
+    /// SJLs of `sjt`: (creation UTC, status), sorted by creation.
     sjl: Vec<(f64, String)>,
-    /// Jumlah SJL saat antrean kosong sesudah disable, lalu 5 detik kemudian (I4).
+    /// Number of SJLs when the queue is empty after disable, then 5 seconds later (I4).
     sjl_after_drain: usize,
     sjl_after_quiet: usize,
 }
@@ -159,8 +162,8 @@ struct Metrics {
 impl Metrics {
     fn line(&self) -> String {
         format!(
-            "I0 pengalihan {} dtk, enqueue pengganti selama jeda {}; I1/I2 {} slot grid: {} dieksekusi, {} digabung \
-             (dedup {}); enqueue {}, SJL {}",
+            "I0 takeover {} s, replacement enqueues during the pause {}; I1/I2 {} grid slots: {} executed, {} merged \
+             (dedup {}); enqueues {}, SJL {}",
             id1(self.takeover_s),
             self.enq_new_in_pause,
             self.grid,
@@ -173,10 +176,10 @@ impl Metrics {
     }
 }
 
-/// Hasil pemeriksa. `safety` (I0 split-brain, I1, I3, I4, gabungan pengalihan) selalu menggagalkan. `live`
-/// (waktu pengalihan, enqueue pengganti, pelepasan lease, slot I2 di jendela stabil) mengandaikan jendela stabil; bila
-/// `disturbed` tidak kosong (tick scheduler macet atau job worker lambat karena host sibuk) run tidak memenuhi
-/// prasyarat itu dan diulang, bukan dinilai lulus.
+/// Result of the checker. `safety` (I0 split-brain, I1, I3, I4, merging at the takeover) always fails the run. `live`
+/// (time of the takeover, enqueue by the successor, lease release, I2 slots in the stable window) assumes a stable
+/// window; if `disturbed` is not empty (a stuck scheduler tick or a slow worker job because the host is busy), the run
+/// does not meet that precondition and is repeated, not counted as passed.
 #[derive(Debug, Clone, Default)]
 struct Verdict {
     m: Metrics,
@@ -186,12 +189,12 @@ struct Verdict {
 }
 
 impl Verdict {
-    /// Semua galat tanpa memandang gangguan (uji sintetis).
+    /// All errors regardless of disturbance (synthetic tests).
     fn all(&self) -> Vec<String> {
         self.safety.iter().chain(&self.live).cloned().collect()
     }
 
-    /// Galat yang menggagalkan run ini.
+    /// Errors that fail this run.
     fn failures(&self) -> Vec<String> {
         if self.disturbed.is_empty() {
             self.all()
@@ -200,13 +203,13 @@ impl Verdict {
         }
     }
 
-    /// Run terganggu host dan galat liveness-nya tidak bisa dinilai: ulangi.
+    /// The run was disturbed by the host and its liveness errors cannot be judged: repeat it.
     fn retry(&self) -> bool {
         self.safety.is_empty() && !self.live.is_empty() && !self.disturbed.is_empty()
     }
 }
 
-/// Satu eksekusi: enqueue (slot) beserta mulai/selesai worker yang dipasangkan.
+/// One execution: the enqueue (slot) with the worker start/finish paired to it.
 #[derive(Debug, Clone)]
 struct Exec {
     t_enq: f64,
@@ -219,8 +222,8 @@ fn same(a: f64, b: f64) -> bool {
     (a - b).abs() < 1e-3
 }
 
-/// Gangguan host: tick yang lebih lama dari toleransi, jarak antar-tick satu proses di atas tick + toleransi (kecuali
-/// proses yang di-`SIGSTOP` selama jeda), dan job worker yang lebih lama dari satu periode grid.
+/// Host disturbance: a tick longer than the tolerance, a gap between ticks of one process above tick + tolerance
+/// (except the process that got `SIGSTOP`, during the pause), and a worker job longer than one grid period.
 fn disturbances(run: &Run, evs: &[Ev]) -> Vec<String> {
     let mut out = Vec::new();
     for p in 0..2 {
@@ -237,13 +240,15 @@ fn disturbances(run: &Run, evs: &[Ev]) -> Vec<String> {
             |a: f64, b: f64| p == run.stopped && a < run.t_cont + SLACK && b > run.t_stop - SLACK;
         for (t, dur) in &ticks {
             if *dur > SLACK && !paused(t - dur, *t) {
-                out.push(format!("tick proses {p} berakhir {t:.2} lama {dur:.2} dtk"));
+                out.push(format!(
+                    "tick of process {p} ended at {t:.2} and took {dur:.2} s"
+                ));
             }
         }
         for w in ticks.windows(2) {
             let (a, b) = (w[0].0, w[1].0);
             if b - a > TICK + SLACK && !paused(a, b) {
-                out.push(format!("proses {p} tanpa tick {a:.2}..{b:.2}"));
+                out.push(format!("process {p} without a tick {a:.2}..{b:.2}"));
             }
         }
     }
@@ -255,7 +260,7 @@ fn disturbances(run: &Run, evs: &[Ev]) -> Vec<String> {
                 if let Some(st) = start.take()
                     && t - st > PERIOD
                 {
-                    out.push(format!("job worker {st:.2}..{t:.2} lama {:.2} dtk", t - st));
+                    out.push(format!("worker job {st:.2}..{t:.2} took {:.2} s", t - st));
                 }
             }
             _ => {}
@@ -264,7 +269,7 @@ fn disturbances(run: &Run, evs: &[Ev]) -> Vec<String> {
     out
 }
 
-/// Pemeriksa I0-I4 (M5-D2 butir 3).
+/// Checker for I0-I4 (M5-D2 item 3).
 fn check(run: &Run, evs: &[Ev]) -> Verdict {
     let mut v = Verdict {
         disturbed: disturbances(run, evs),
@@ -272,7 +277,7 @@ fn check(run: &Run, evs: &[Ev]) -> Verdict {
     };
     let other = 1 - run.stopped;
 
-    // t0: lease pertama diambil.
+    // t0: the first lease is taken.
     let t0 = evs
         .iter()
         .filter_map(|e| match e {
@@ -283,12 +288,11 @@ fn check(run: &Run, evs: &[Ev]) -> Verdict {
         })
         .fold(f64::INFINITY, f64::min);
     if !t0.is_finite() {
-        v.live
-            .push("I0: tidak ada lease pemimpin yang diambil".to_owned());
+        v.live.push("I0: no leader lease was taken".to_owned());
         return v;
     }
 
-    // ---- I0 pengalihan.
+    // ---- I0 takeover.
     let takeover = evs
         .iter()
         .filter_map(|e| match e {
@@ -304,13 +308,13 @@ fn check(run: &Run, evs: &[Ev]) -> Verdict {
         v.m.takeover_s = takeover - run.t_stop;
         if v.m.takeover_s > LEASE + TICK + SLACK {
             v.live.push(format!(
-                "I0: pengalihan {:.2} dtk sesudah SIGSTOP > L + tick ({LEASE} + {TICK}, toleransi {SLACK})",
+                "I0: takeover {:.2} s after SIGSTOP > L + tick ({LEASE} + {TICK}, tolerance {SLACK})",
                 v.m.takeover_s
             ));
         }
         if takeover >= run.t_cont {
             v.live
-                .push("I0: pengalihan baru terjadi sesudah SIGCONT".to_owned());
+                .push("I0: the takeover happened only after SIGCONT".to_owned());
         }
         let window: Vec<_> = run
             .holders
@@ -319,21 +323,21 @@ fn check(run: &Run, evs: &[Ev]) -> Verdict {
             .collect();
         if window.is_empty() {
             v.live.push(
-                "I0: tidak ada sampel pemegang lease Redis selama jeda sesudah pengalihan"
+                "I0: no sample of the Redis lease holder during the pause after the takeover"
                     .to_owned(),
             );
         }
         for (t, h) in window {
             if *h != Some(other) {
                 v.live.push(format!(
-                    "I0: pemegang lease Redis pada {t:.2} = {h:?}, bukan proses pengganti {other}"
+                    "I0: the Redis lease holder at {t:.2} = {h:?}, not the replacement process {other}"
                 ));
             }
         }
         takeover
     } else {
         v.live.push(format!(
-            "I0: tidak ada pengalihan: proses {other} tidak mengambil lease sesudah SIGSTOP proses {}",
+            "I0: no takeover: process {other} did not take the lease after SIGSTOP of process {}",
             run.stopped
         ));
         f64::INFINITY
@@ -350,19 +354,19 @@ fn check(run: &Run, evs: &[Ev]) -> Verdict {
         .count();
     if tk.is_finite() && v.m.enq_new_in_pause == 0 {
         v.live
-            .push("I0: proses pengganti tidak meng-enqueue slot selama jeda".to_owned());
+            .push("I0: the replacement process enqueued no slot during the pause".to_owned());
     }
     let lost_after_cont = evs.iter().any(|e| {
         matches!(e, Ev::Lease { proc, t, acquired: false } if *proc == run.stopped && *t >= run.t_cont - 0.1)
     });
     if !lost_after_cont {
         v.live.push(format!(
-            "I0: proses lama {} tidak mencatat kehilangan lease sesudah SIGCONT",
+            "I0: old process {} did not log the loss of the lease after SIGCONT",
             run.stopped
         ));
     }
-    // Proses lama hanya boleh meng-enqueue lagi sesudah mengambil lease kembali secara sah (pengganti berhenti
-    // memperpanjang); slot yang sudah di-enqueue pengganti tertangkap I1.
+    // The old process may only enqueue again after it validly takes the lease back (the successor stops renewing it); a
+    // slot that the successor has already enqueued is caught by I1.
     let reacquired = |at: f64| {
         evs.iter().any(|e| {
             matches!(e, Ev::Lease { proc, t, acquired: true }
@@ -376,12 +380,12 @@ fn check(run: &Run, evs: &[Ev]) -> Verdict {
             && !reacquired(*t)
         {
             v.safety.push(format!(
-                "I0: proses lama {proc} meng-enqueue slot {slot:.0} pada {t:.2} sesudah SIGSTOP tanpa lease"
+                "I0: old process {proc} enqueued slot {slot:.0} at {t:.2} after SIGSTOP without the lease"
             ));
         }
     }
 
-    // ---- I1: per slot paling banyak satu enqueue dan satu eksekusi.
+    // ---- I1: at most one enqueue and one execution per slot.
     let mut execs: Vec<Exec> = evs
         .iter()
         .filter_map(|e| match e {
@@ -405,7 +409,7 @@ fn check(run: &Run, evs: &[Ev]) -> Verdict {
     for (s, n) in &per_slot {
         if *n > 1 {
             v.safety.push(format!(
-                "I1: slot {} di-enqueue {n} kali",
+                "I1: slot {} enqueued {n} times",
                 *s as f64 / 1000.0
             ));
         }
@@ -428,7 +432,7 @@ fn check(run: &Run, evs: &[Ev]) -> Verdict {
         && let Some(s) = starts.iter().find(|s| **s < first.t_enq - 0.05)
     {
         v.safety
-            .push(format!("I1: eksekusi pada {s:.2} sebelum enqueue pertama"));
+            .push(format!("I1: execution at {s:.2} before the first enqueue"));
     }
     let n = execs.len();
     for k in 0..n {
@@ -441,19 +445,19 @@ fn check(run: &Run, evs: &[Ev]) -> Verdict {
             .collect();
         if s.len() > 1 {
             let after = if execs[k].t_enq >= run.t_cont {
-                " (I3: sesudah SIGCONT)"
+                " (I3: after SIGCONT)"
             } else {
                 ""
             };
             v.safety.push(format!(
-                "I1: slot {:.0} dieksekusi {} kali{after}",
+                "I1: slot {:.0} executed {} times{after}",
                 execs[k].slot,
                 s.len()
             ));
         }
         if s.is_empty() {
             v.safety.push(format!(
-                "I1: slot {:.0} di-enqueue pada {:.2} tanpa eksekusi",
+                "I1: slot {:.0} enqueued at {:.2} without execution",
                 execs[k].slot, execs[k].t_enq
             ));
         }
@@ -465,20 +469,21 @@ fn check(run: &Run, evs: &[Ev]) -> Verdict {
     let executed: Vec<&Exec> = execs.iter().filter(|x| x.start.is_some()).collect();
     for x in &executed {
         match x.finish {
-            None => v
-                .safety
-                .push(format!("I1: eksekusi slot {:.0} tidak selesai", x.slot)),
+            None => v.safety.push(format!(
+                "I1: the execution of slot {:.0} did not finish",
+                x.slot
+            )),
             Some((_, false)) => v
                 .safety
-                .push(format!("I1: eksekusi slot {:.0} gagal", x.slot)),
+                .push(format!("I1: the execution of slot {:.0} failed", x.slot)),
             Some(_) => {}
         }
     }
-    // SJL: satu per eksekusi, `Complete`, dibuat di antara mulai dan selesai eksekusinya.
+    // SJL: one per execution, `Complete`, created between the start and the finish of its execution.
     v.m.sjl = run.sjl.len();
     if run.sjl.len() != executed.len() {
         v.safety.push(format!(
-            "I1: jumlah SJL {} != jumlah slot tereksekusi {}",
+            "I1: number of SJL {} != number of executed slots {}",
             run.sjl.len(),
             executed.len()
         ));
@@ -488,19 +493,21 @@ fn check(run: &Run, evs: &[Ev]) -> Verdict {
             let fin = x.finish.map_or(f64::INFINITY, |f| f.0);
             if *c < st - SLACK || *c > fin + SLACK {
                 v.safety.push(format!(
-                    "I1: SJL {c:.2} di luar eksekusi slot {:.0} [{st:.2}, {fin:.2}]",
+                    "I1: SJL {c:.2} outside the execution of slot {:.0} [{st:.2}, {fin:.2}]",
                     x.slot
                 ));
             }
             if status != "Complete" {
-                v.safety
-                    .push(format!("I1: SJL slot {:.0} berstatus {status}", x.slot));
+                v.safety.push(format!(
+                    "I1: the SJL of slot {:.0} has status {status}",
+                    x.slot
+                ));
             }
         }
     }
 
-    // ---- I2: setiap slot grid di jendela stabil dieksekusi tepat sekali atau digabung dengan catatan dedup.
-    // Catatan dedup per slot: scheduler mencoba slot itu selama job slot sebelumnya masih antre atau berjalan.
+    // ---- I2: every grid slot in the stable window is executed exactly once or merged with a dedup note. Dedup note
+    // per slot: the scheduler tried that slot while the job of the previous slot was still queued or running.
     let dedups: Vec<f64> = evs
         .iter()
         .filter_map(|e| match e {
@@ -513,10 +520,10 @@ fn check(run: &Run, evs: &[Ev]) -> Verdict {
         })
         .collect();
     v.m.dedup = dedups.len();
-    // Slot g di antara dua slot tereksekusi s_k < g < s_k+1 sah digabung bila eksekusi s_k baru mulai pada/sesudah g
-    // (`last_execution` diisi saat Start, jadi slot berikutnya = grid sesudah mulai s_k) dan s_k tertunda karena dedup
-    // upstream: ada catatan dedup untuk s_k (job slot sebelumnya masih antre atau berjalan saat s_k jatuh tempo, atau
-    // job s_k sendiri masih antre).
+    // A slot g between two executed slots s_k < g < s_k+1 is validly merged if the execution of s_k only started
+    // at/after g (`last_execution` is set at Start, so the next slot = the grid point after the start of s_k) and s_k
+    // was delayed by the upstream dedup: there is a dedup note for s_k (the job of the previous slot was still queued
+    // or running when s_k was due, or the job of s_k itself was still queued).
     let merged_ok = |g: f64| {
         executed
             .iter()
@@ -542,13 +549,13 @@ fn check(run: &Run, evs: &[Ev]) -> Verdict {
                 v.m.merged += 1;
             } else if runs == 0 {
                 v.live.push(format!(
-                    "I2: slot grid {g:.0} (jendela stabil) hilang tanpa catatan gabung dedup"
+                    "I2: slot grid {g:.0} (stable window) is missing without a dedup merge record"
                 ));
             }
             g += PERIOD;
         }
     }
-    // Jendela pengalihan: paling banyak satu enqueue gabungan untuk slot yang jatuh tempo selama tanpa pemimpin.
+    // Takeover window: at most one merged enqueue for the slots that were due while there was no leader.
     if tk.is_finite() {
         let merged_enq = execs
             .iter()
@@ -556,25 +563,25 @@ fn check(run: &Run, evs: &[Ev]) -> Verdict {
             .count();
         if merged_enq > 1 {
             v.safety.push(format!(
-                "I2: {merged_enq} enqueue gabungan di jendela pengalihan [{:.2}, {:.2})",
+                "I2: {merged_enq} merged enqueues in the takeover window [{:.2}, {:.2})",
                 run.t_stop,
                 tk + TICK
             ));
         }
     }
 
-    // ---- I4: sesudah disable tidak ada enqueue maupun SJL baru.
+    // ---- I4: after disable there is no new enqueue and no new SJL.
     for x in &execs {
         if x.t_enq > run.t_disable + TICK + SLACK {
             v.safety.push(format!(
-                "I4: slot {:.0} di-enqueue pada {:.2} sesudah scheduler disable ({:.2})",
+                "I4: slot {:.0} enqueued at {:.2} after scheduler disable ({:.2})",
                 x.slot, x.t_enq, run.t_disable
             ));
         }
     }
     if run.sjl_after_quiet != run.sjl_after_drain {
         v.safety.push(format!(
-            "I4: SJL bertambah dari {} ke {} dalam 5 detik sesudah scheduler disable",
+            "I4: SJL grew from {} to {} within 5 seconds after scheduler disable",
             run.sjl_after_drain, run.sjl_after_quiet
         ));
     }
@@ -585,7 +592,7 @@ fn check(run: &Run, evs: &[Ev]) -> Verdict {
 // Parse log JSON `tracing-subscriber`
 // ---------------------------------------------------------------------------------------------------------------
 
-/// Kejadian scheduler dari satu baris log proses `proc`; `tz` diisi dari `tz_offset_s` baris enqueue.
+/// Scheduler event from one log line of process `proc`; `tz` is filled from `tz_offset_s` of the enqueue line.
 fn parse_sched_line(proc: usize, line: &str, tz: &mut Option<f64>) -> Option<Ev> {
     let v = karat_core::json::orjson_loads(line).ok()?;
     let t = parse_ts(v.get("timestamp")?.as_str()?)?;
@@ -600,12 +607,12 @@ fn parse_sched_line(proc: usize, line: &str, tz: &mut Option<f64>) -> Option<Ev>
         *tz = Some(off as f64);
     }
     match msg {
-        "lease pemimpin diambil" => Some(Ev::Lease {
+        "leader lease taken" => Some(Ev::Lease {
             proc,
             t,
             acquired: true,
         }),
-        "lease pemimpin hilang" => Some(Ev::Lease {
+        "leader lease lost" => Some(Ev::Lease {
             proc,
             t,
             acquired: false,
@@ -616,7 +623,7 @@ fn parse_sched_line(proc: usize, line: &str, tz: &mut Option<f64>) -> Option<Ev>
             leader: f.get("leader").and_then(|x| x.as_bool()).unwrap_or(false),
             dur: f.get("dur_ms").and_then(|x| x.as_f64()).unwrap_or(0.0) / 1000.0,
         }),
-        "slot di-enqueue" => Some(Ev::Enq {
+        "slot enqueued" => Some(Ev::Enq {
             proc,
             t,
             sjt: s("sjt")?,
@@ -627,7 +634,7 @@ fn parse_sched_line(proc: usize, line: &str, tz: &mut Option<f64>) -> Option<Ev>
             let kind = match f.get("kind").and_then(|x| x.as_str()) {
                 Some("dedup") => Refusal::Dedup,
                 Some("slot") => Refusal::Slot,
-                _ if msg.starts_with("slot ditolak lease") => Refusal::Lease,
+                _ if msg.starts_with("slot rejected by the lease") => Refusal::Lease,
                 _ => return None,
             };
             Some(Ev::Refused {
@@ -647,8 +654,8 @@ fn parse_worker_line(line: &str) -> Option<Ev> {
     let f = v.get("fields")?;
     let job_id = f.get("job_id")?.as_str()?.to_owned();
     match f.get("message")?.as_str()? {
-        "job mulai" => Some(Ev::Start { t, job_id }),
-        "job selesai" => Some(Ev::Finish {
+        "job started" => Some(Ev::Start { t, job_id }),
+        "job finished" => Some(Ev::Finish {
             t,
             job_id,
             ok: f.get("status").and_then(|x| x.as_str()) == Some("finished"),
@@ -657,7 +664,8 @@ fn parse_worker_line(line: &str) -> Option<Ev> {
     }
 }
 
-/// Kejadian dari log dua scheduler dan worker; slot dan waktu SJL dinormalkan ke UTC lewat `tz_offset_s`.
+/// Events from the logs of the two schedulers and the worker; slots and SJL times are normalised to UTC through
+/// `tz_offset_s`.
 fn parse_logs(sched: [&str; 2], worker: &str) -> (Vec<Ev>, f64) {
     let mut tz = None;
     let mut evs = Vec::new();
@@ -678,10 +686,10 @@ fn parse_logs(sched: [&str; 2], worker: &str) -> (Vec<Ev>, f64) {
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// Uji pemeriksa dengan data sintetis
+// Tests of the checker with synthetic data
 // ---------------------------------------------------------------------------------------------------------------
 
-/// [`check`] dengan semua galat (tanpa memandang gangguan host).
+/// [`check`] with all errors (regardless of host disturbance).
 fn chk(run: &Run, evs: &[Ev]) -> (Metrics, Vec<String>) {
     let v = check(run, evs);
     (v.m.clone(), v.all())
@@ -714,8 +722,8 @@ fn exec(evs: &mut Vec<Ev>, sjl: &mut Vec<(f64, String)>, proc: usize, t: f64, sl
     sjl.push((t + 0.1, "Complete".into()));
 }
 
-/// Run sintetis yang benar: A memimpin dari 100, SIGSTOP 108,5, B mengambil lease 118,2 dan meng-enqueue satu slot
-/// gabungan (110), A bangun 122,5 dan mencatat kehilangan lease, disable 140.
+/// A correct synthetic run: A leads from 100, SIGSTOP 108.5, B takes the lease at 118.2 and enqueues one merged slot
+/// (110), A wakes up at 122.5 and records the loss of the lease, disable at 140.
 fn good() -> (Run, Vec<Ev>) {
     let mut evs = vec![Ev::Lease {
         proc: 0,
@@ -731,7 +739,7 @@ fn good() -> (Run, Vec<Ev>) {
         t: 118.2,
         acquired: true,
     });
-    // Slot gabungan: next_grid(last_execution 108,07) = 110, di-enqueue saat pengalihan.
+    // Merged slot: next_grid(last_execution 108.07) = 110, enqueued at the takeover.
     exec(&mut evs, &mut sjl, 1, 118.21, 110.0);
     // next_grid(118,26) = 120.
     let mut s = 120.0;
@@ -774,44 +782,35 @@ fn good() -> (Run, Vec<Ev>) {
 }
 
 #[test]
-fn pemeriksa_lulus_untuk_run_sintetis_yang_benar() {
+fn checker_passes_for_correct_synthetic_run() {
     let (run, evs) = good();
     let (m, errs) = chk(&run, &evs);
     assert!(errs.is_empty(), "{errs:#?}");
     assert!((m.takeover_s - 9.7).abs() < 1e-6, "{m:?}");
-    // Slot gabungan 110 (118,21), 120, dan 122 sebelum SIGCONT 122,5.
+    // Merged slot 110 (118.21), 120, and 122 before SIGCONT 122.5.
     assert_eq!(m.enq_new_in_pause, 3);
     assert_eq!(m.merged, 0);
     assert_eq!(m.sjl, m.enq);
-    assert!(
-        m.line().starts_with("I0 pengalihan 9,7 dtk"),
-        "{}",
-        m.line()
-    );
+    assert!(m.line().starts_with("I0 takeover 9,7 s"), "{}", m.line());
 }
 
 #[test]
-fn pemeriksa_gagal_tanpa_pengalihan() {
+fn checker_fails_without_takeover() {
     let (mut run, evs) = good();
-    // Log tanpa pengalihan: proses kedua tidak pernah mengambil lease.
+    // Log without a takeover: the second process never takes the lease.
     let evs: Vec<Ev> = evs
         .into_iter()
         .filter(|e| !matches!(e, Ev::Lease { proc: 1, .. }))
         .collect();
     run.holders.retain(|(t, _)| *t < 108.5);
     let (_, errs) = chk(&run, &evs);
-    assert!(
-        errs.iter().any(|e| e.contains("tidak ada pengalihan")),
-        "{errs:#?}"
-    );
-    // Proses lama yang terus meng-enqueue sesudah SIGSTOP (tidak pernah benar-benar berhenti) juga gagal.
+    assert!(errs.iter().any(|e| e.contains("no takeover")), "{errs:#?}");
+    // An old process that keeps enqueuing after SIGSTOP (never really stopped) fails too.
     let (run2, mut evs2) = good();
     evs2.push(enq(0, 124.05, 124.0));
     let (_, errs2) = chk(&run2, &evs2);
     assert!(
-        errs2
-            .iter()
-            .any(|e| e.contains("proses lama 0 meng-enqueue")),
+        errs2.iter().any(|e| e.contains("old process 0 enqueued")),
         "{errs2:#?}"
     );
     assert!(
@@ -821,7 +820,7 @@ fn pemeriksa_gagal_tanpa_pengalihan() {
 }
 
 #[test]
-fn pemeriksa_gagal_eksekusi_ganda_sesudah_sigcont() {
+fn checker_fails_on_double_execution_after_sigcont() {
     let (run, mut evs) = good();
     evs.push(Ev::Start {
         t: 126.2,
@@ -835,16 +834,16 @@ fn pemeriksa_gagal_eksekusi_ganda_sesudah_sigcont() {
     let (_, errs) = chk(&run, &evs);
     assert!(
         errs.iter()
-            .any(|e| e.contains("slot 126 dieksekusi 2 kali (I3: sesudah SIGCONT)")),
+            .any(|e| e.contains("slot 126 executed 2 times (I3: after SIGCONT)")),
         "{errs:#?}"
     );
 }
 
 #[test]
-fn pemeriksa_slot_hilang_gagal_kecuali_digabung_dengan_dedup() {
+fn checker_fails_on_missing_slot_unless_merged_by_dedup() {
     let (mut run, evs) = good();
-    // Job slot 128 berjalan sampai 133,9: scheduler mencatat dedup untuk slot 130 (130,03-133,03), slot 130 baru
-    // di-enqueue 134,03 dan mulai 134,08, jadi slot berikutnya 136; 132 dan 134 digabung seperti upstream.
+    // The job of slot 128 runs until 133.9: the scheduler records dedup for slot 130 (130.03-133.03), slot 130 is only
+    // enqueued at 134.03 and starts at 134.08, so the next slot is 136; 132 and 134 are merged as upstream does.
     let mut evs: Vec<Ev> = evs
         .into_iter()
         .filter(|e| match e {
@@ -867,7 +866,7 @@ fn pemeriksa_slot_hilang_gagal_kecuali_digabung_dengan_dedup() {
     run.sjl.sort_by(|a, b| a.0.total_cmp(&b.0));
     run.sjl_after_drain = run.sjl.len();
     run.sjl_after_quiet = run.sjl.len();
-    // Tanpa catatan dedup: 132 dan 134 hilang tanpa catatan gabung.
+    // Without the dedup note: 132 and 134 are missing without a merge note.
     let (_, errs) = chk(&run, &evs);
     assert!(
         errs.iter().any(|e| e.contains("slot grid 132")),
@@ -890,7 +889,7 @@ fn pemeriksa_slot_hilang_gagal_kecuali_digabung_dengan_dedup() {
     assert!(errs.is_empty(), "{errs:#?}");
     assert_eq!(m.merged, 2);
     assert_eq!(m.dedup, 4);
-    // Dedup untuk slot lain tidak membenarkan penggabungan.
+    // A dedup for another slot does not justify the merge.
     for e in &mut evs {
         if let Ev::Refused { slot, .. } = e {
             *slot = 128.0;
@@ -904,25 +903,22 @@ fn pemeriksa_slot_hilang_gagal_kecuali_digabung_dengan_dedup() {
 }
 
 #[test]
-fn pemeriksa_gagal_bila_log_baru_sesudah_disable() {
+fn checker_fails_on_new_log_after_disable() {
     let (mut run, mut evs) = good();
     run.sjl_after_quiet += 1;
     evs.push(enq(1, 143.0, 142.0));
     let (_, errs) = chk(&run, &evs);
+    assert!(errs.iter().any(|e| e.contains("I4: SJL grew")), "{errs:#?}");
     assert!(
-        errs.iter().any(|e| e.contains("I4: SJL bertambah")),
-        "{errs:#?}"
-    );
-    assert!(
-        errs.iter().any(|e| e.contains("I4: slot 142 di-enqueue")),
+        errs.iter().any(|e| e.contains("I4: slot 142 enqueued")),
         "{errs:#?}"
     );
 }
 
 #[test]
-fn proses_lama_boleh_enqueue_sesudah_mengambil_lease_kembali() {
+fn old_process_may_enqueue_after_retaking_lease() {
     let (run, mut evs) = good();
-    // Pengganti macet sesudah 130 (tidak memperpanjang lease); proses lama mengambil lease kembali 141 secara sah.
+    // The successor hangs after 130 (does not renew the lease); the old process validly takes the lease back at 141.
     evs.retain(|e| match e {
         Ev::Enq { t, .. } | Ev::Start { t, .. } | Ev::Finish { t, .. } => *t < 140.0,
         _ => true,
@@ -944,20 +940,21 @@ fn proses_lama_boleh_enqueue_sesudah_mengambil_lease_kembali() {
     run.sjl_after_quiet = run.sjl.len();
     let v = check(&run, &evs);
     assert!(v.safety.is_empty(), "{:#?}", v.safety);
-    // Tanpa lease yang diambil kembali, enqueue proses lama adalah split-brain.
+    // Without a lease taken back, an enqueue by the old process is split-brain.
     evs.retain(|e| !matches!(e, Ev::Lease { proc: 0, t, .. } if same(*t, 141.0)));
     let v = check(&run, &evs);
     assert!(
-        v.safety.iter().any(|e| e.contains("tanpa lease")),
+        v.safety.iter().any(|e| e.contains("without the lease")),
         "{:#?}",
         v.safety
     );
 }
 
 #[test]
-fn run_terganggu_host_diulang_bukan_lulus() {
+fn host_disturbed_run_is_retried_not_passed() {
     let (run, mut evs) = good();
-    // Tick proses pengganti macet 7 detik dan slot 130-134 hilang: galat liveness, run terganggu, diulang.
+    // A tick of the successor hangs for 7 seconds and slots 130-134 are missing: liveness errors, run disturbed,
+    // repeated.
     for t in (101..140).map(f64::from) {
         let p = if t < 118.0 { 0 } else { 1 };
         if !(130.0..137.0).contains(&t) {
@@ -988,27 +985,27 @@ fn run_terganggu_host_diulang_bukan_lulus() {
     assert!(
         v.disturbed
             .iter()
-            .any(|e| e.contains("proses 1 tanpa tick 129.01..137.01")),
+            .any(|e| e.contains("process 1 without a tick 129.01..137.01")),
         "{:#?}",
         v.disturbed
     );
     assert!(v.retry() && v.failures().is_empty());
-    // Tanpa gangguan galat liveness menggagalkan.
+    // Without a disturbance, the liveness errors fail the run.
     evs.retain(|e| !matches!(e, Ev::Tick { .. }));
     let v = check(&run, &evs);
     assert!(!v.retry() && !v.failures().is_empty());
 }
 
 #[test]
-fn parse_waktu_dan_log() {
+fn parse_time_and_log() {
     assert_eq!(parse_ts("1970-01-01T00:00:01Z"), Some(1.0));
     assert_eq!(parse_ts("2026-12-15T16:48:00.5Z"), Some(1_797_353_280.5));
     assert_eq!(parse_ts("2026-12-15 23:48:00"), Some(1_797_378_480.0));
-    let a = r#"{"timestamp":"2026-12-15T16:48:00.945037Z","level":"INFO","fields":{"message":"slot di-enqueue","site":"s","sjt":"sjt-x","method":"m","slot":"2026-12-15 23:48:00","slot_ms":1797378480000,"tz_offset_s":25200,"job_id":"s||scheduled_job||sjt-x","queue":"default","queue_len":1,"token":"1:a"},"target":"scheduler"}
+    let a = r#"{"timestamp":"2026-12-15T16:48:00.945037Z","level":"INFO","fields":{"message":"slot enqueued","site":"s","sjt":"sjt-x","method":"m","slot":"2026-12-15 23:48:00","slot_ms":1797378480000,"tz_offset_s":25200,"job_id":"s||scheduled_job||sjt-x","queue":"default","queue_len":1,"token":"1:a"},"target":"scheduler"}
 {"timestamp":"2026-12-15T16:48:03.5Z","level":"ERROR","fields":{"message":"Skipped queueing m because it was found in queue for s","site":"s","sjt":"sjt-x","slot":"2026-12-15 23:48:00","slot_ms":1797378480000,"kind":"dedup","token":"1:a"},"target":"scheduler"}
-{"timestamp":"2026-12-15T16:48:04Z","level":"INFO","fields":{"message":"lease pemimpin diambil","site":"s","token":"1:a","previous":"","lease_ms":10000},"target":"scheduler"}"#;
-    let w = r#"{"timestamp":"2026-12-15T16:48:01Z","level":"INFO","fields":{"message":"job mulai","site":"s","job_id":"s||scheduled_job||sjt-x","method":"m","queue":"default","attempts":1},"target":"karat_jobs::worker"}
-{"timestamp":"2026-12-15T16:48:02Z","level":"INFO","fields":{"message":"job selesai","job_id":"s||scheduled_job||sjt-x","method":"m","queue":"default","status":"finished","attempts":1,"retries":0,"ms":3},"target":"karat_jobs::worker"}"#;
+{"timestamp":"2026-12-15T16:48:04Z","level":"INFO","fields":{"message":"leader lease taken","site":"s","token":"1:a","previous":"","lease_ms":10000},"target":"scheduler"}"#;
+    let w = r#"{"timestamp":"2026-12-15T16:48:01Z","level":"INFO","fields":{"message":"job started","site":"s","job_id":"s||scheduled_job||sjt-x","method":"m","queue":"default","attempts":1},"target":"karat_jobs::worker"}
+{"timestamp":"2026-12-15T16:48:02Z","level":"INFO","fields":{"message":"job finished","job_id":"s||scheduled_job||sjt-x","method":"m","queue":"default","status":"finished","attempts":1,"retries":0,"ms":3},"target":"karat_jobs::worker"}"#;
     let (evs, off) = parse_logs([a, ""], w);
     assert_eq!(off, 25200.0);
     assert_eq!(evs.len(), 5);
@@ -1028,10 +1025,10 @@ fn parse_waktu_dan_log() {
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// Uji hitam (bergerbang DB)
+// Black-box test (gated by the DB)
 // ---------------------------------------------------------------------------------------------------------------
 
-/// DB yang tidak boleh diubah uji ini (scheduler di-enable, SJT lain dihentikan sementara).
+/// DBs that this test must not change (the scheduler gets enabled, other SJTs are stopped for a while).
 const REFUSED_DBS: [&str; 3] = ["karat_dev", "karat_difftest", "karat_pristine"];
 
 struct Proc {
@@ -1049,7 +1046,7 @@ impl Proc {
             .args([sig, &self.child.id().to_string()])
             .status()
             .expect("kill");
-        assert!(st.success(), "kill {sig} gagal");
+        assert!(st.success(), "kill {sig} failed");
     }
 
     fn stop(mut self) {
@@ -1089,7 +1086,8 @@ impl Env {
             .env("RUST_LOG", "info,scheduler=debug")
             .env("KARAT_DB_MAX_CONNECTIONS", "4")
             .env("KARAT_JOBS_BACKEND", "redis")
-            // DB CI `karat_citest` (dipulihkan dari snapshot tiap run) termasuk DB yang dijaga worker/schedule.
+            // The CI DB `karat_citest` (restored from the snapshot on every run) is among the DBs guarded against
+            // worker/schedule.
             .env("ALLOW_KARAT_DEV", "1");
         c
     }
@@ -1127,12 +1125,12 @@ impl Env {
     }
 }
 
-/// Token proses dari baris log pertama `karat schedule mulai`.
+/// Process token from the first log line `karat schedule started`.
 fn token_of(text: &str) -> Option<String> {
     text.lines().find_map(|l| {
         let v = karat_core::json::orjson_loads(l).ok()?;
         let f = v.get("fields")?;
-        (f.get("message")?.as_str()? == "karat schedule mulai")
+        (f.get("message")?.as_str()? == "karat schedule started")
             .then(|| f.get("token")?.as_str().map(str::to_owned))
             .flatten()
     })
@@ -1146,7 +1144,7 @@ async fn rows(
     let mut c = karat_db::detached::pool(site)
         .acquire()
         .await
-        .expect("koneksi DB");
+        .expect("DB connection");
     karat_db::sql_conn(&mut c, sql, params).await.expect(sql)
 }
 
@@ -1154,7 +1152,7 @@ async fn exec_sql(site: &karat_core::Site, sql: &str, params: &[karat_core::Valu
     let mut c = karat_db::detached::pool(site)
         .acquire()
         .await
-        .expect("koneksi DB");
+        .expect("DB connection");
     karat_db::execute_conn(&mut c, sql, params)
         .await
         .expect(sql);
@@ -1174,7 +1172,7 @@ fn text(v: Option<&karat_core::Value>) -> Option<String> {
     }
 }
 
-/// `now_datetime()` zona sistem site (System Settings `time_zone`, kosong = Asia/Kolkata) sebagai teks DB.
+/// `now_datetime()` in the site's system time zone (System Settings `time_zone`, empty = Asia/Kolkata) as DB text.
 async fn local_now(site: &karat_core::Site) -> String {
     let tz = rows(
         site,
@@ -1187,12 +1185,12 @@ async fn local_now(site: &karat_core::Site) -> String {
     .filter(|t| !t.is_empty())
     .unwrap_or_else(|| "Asia/Kolkata".to_owned());
     let utc = karat_core::Clock::now_utc(&karat_core::SystemClock);
-    let local = karat_core::clock::utc_to_zone(utc, &tz).expect("zona waktu sistem");
+    let local = karat_core::clock::utc_to_zone(utc, &tz).expect("system time zone");
     karat_core::value::py_str_datetime(&local)
 }
 
-/// Satu percobaan 40 detik: SJT disiapkan, scheduler di-enable, dua scheduler + worker, SIGSTOP/SIGCONT pemimpin,
-/// disable, antrean dikosongkan, lalu log diperiksa.
+/// One attempt of 40 seconds: prepare the SJT, enable the scheduler, two schedulers + a worker, SIGSTOP/SIGCONT to the
+/// leader, disable, let the queue drain, then check the logs.
 async fn attempt(env: &Env, site: &karat_core::Site, db: &str, sjt: &str) -> Verdict {
     std::fs::create_dir_all(&env.dir).expect("dir log");
     site.cache
@@ -1224,14 +1222,14 @@ async fn attempt(env: &Env, site: &karat_core::Site, db: &str, sjt: &str) -> Ver
     );
     let job_id = format!("{}||scheduled_job||{sjt}", env.site);
 
-    // Proses: worker, scheduler A (pemimpin pertama), lalu scheduler B.
+    // Processes: the worker, scheduler A (the first leader), then scheduler B.
     let worker = env.spawn("worker", &["worker"]);
     let a = env.spawn("schedule-a", &["schedule"]);
     let until = now() + 20.0;
-    while !a.text().contains("lease pemimpin diambil") {
+    while !a.text().contains("leader lease taken") {
         assert!(
             now() < until,
-            "scheduler A tidak mengambil lease: {}",
+            "scheduler A did not take the lease: {}",
             a.text()
         );
         std::thread::sleep(Duration::from_millis(100));
@@ -1257,7 +1255,7 @@ async fn attempt(env: &Env, site: &karat_core::Site, db: &str, sjt: &str) -> Ver
         holders.push((now(), who));
         who
     };
-    // Jadwal: SIGSTOP detik 8, SIGCONT detik 22 (di tengah detik, di antara tick), selesai detik 40.
+    // Timetable: SIGSTOP at second 8, SIGCONT at second 22 (mid-second, between ticks), finish at second 40.
     let base = t_start.floor();
     let (t_stop_at, t_cont_at, t_end_at) = (base + 8.5, base + 22.5, base + 40.0);
     while now() < t_stop_at {
@@ -1266,7 +1264,7 @@ async fn attempt(env: &Env, site: &karat_core::Site, db: &str, sjt: &str) -> Ver
         tokio::time::sleep(Duration::from_millis(250)).await;
     }
     let h = sr.holder().await.expect("holder");
-    let leader = sample(&mut holders, &mut tokens, h).expect("pemimpin sebelum SIGSTOP");
+    let leader = sample(&mut holders, &mut tokens, h).expect("leader before SIGSTOP");
     let procs = [&a, &b];
     let t_stop = now();
     procs[leader].signal("-STOP");
@@ -1286,7 +1284,7 @@ async fn attempt(env: &Env, site: &karat_core::Site, db: &str, sjt: &str) -> Ver
     let t_disable = now();
     assert!(disabled.contains("Scheduler is disabled"), "{disabled}");
 
-    // I4: tunggu antrean kosong dan job terakhir selesai, lalu SJL tidak bertambah selama 5 detik.
+    // I4: wait until the queue is empty and the last job is done, then the SJLs do not grow for 5 seconds.
     let count_sjl = || async {
         rows(
             site,
@@ -1301,8 +1299,8 @@ async fn attempt(env: &Env, site: &karat_core::Site, db: &str, sjt: &str) -> Ver
     let until = now() + 60.0;
     loop {
         let w = worker.text();
-        let started = w.matches("\"job mulai\"").count();
-        let done = w.matches("\"job selesai\"").count();
+        let started = w.matches("\"job started\"").count();
+        let done = w.matches("\"job finished\"").count();
         let mut queued = 0;
         for q in [
             karat_core::jobs::QueueName::Short,
@@ -1316,7 +1314,7 @@ async fn attempt(env: &Env, site: &karat_core::Site, db: &str, sjt: &str) -> Ver
         }
         assert!(
             now() < until,
-            "antrean tidak kosong 60 detik sesudah disable"
+            "the queue is not empty 60 seconds after disable"
         );
         tokio::time::sleep(Duration::from_millis(250)).await;
     }
@@ -1360,13 +1358,13 @@ async fn attempt(env: &Env, site: &karat_core::Site, db: &str, sjt: &str) -> Ver
     check(&run, &evs)
 }
 
-/// Percobaan paling banyak sebelum run yang terus terganggu host dinyatakan gagal.
+/// Maximum number of attempts before a run that keeps being disturbed by the host is declared failed.
 const ATTEMPTS: usize = 3;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn acceptance3_dua_scheduler_satu_worker() {
+async fn acceptance3_two_schedulers_one_worker() {
     let Ok(src) = std::env::var("KARAT_TEST_SITES") else {
-        eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+        eprintln!("KARAT_TEST_SITES is not set, skipped");
         return;
     };
     let src = PathBuf::from(src);
@@ -1379,7 +1377,7 @@ async fn acceptance3_dua_scheduler_satu_worker() {
         .unwrap_or("karat.localhost")
         .to_owned();
 
-    // Direktori sites sementara: config site disalin, `scheduler_tick_interval` 1 hanya di salinan.
+    // Temporary sites directory: the site config is copied, `scheduler_tick_interval` 1 only in the copy.
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
         .join(format!("acceptance3-{}", std::process::id()));
     let sites_dir = dir.join("sites");
@@ -1401,10 +1399,11 @@ async fn acceptance3_dua_scheduler_satu_worker() {
     let db = site.config.str("db_name").unwrap_or_default().to_owned();
     assert!(
         !REFUSED_DBS.contains(&db.as_str()),
-        "acceptance 3 mengubah DB {db}; pakai DB pribadi dari pristine (scripts/karat-env.sh)"
+        "acceptance 3 changes DB {db}; use a private DB from pristine (scripts/karat-env.sh)"
     );
 
-    // SJT uji: SJT `save_to_db` bawaan diubah ke Cron 2 detik ber-log; SJT lain dihentikan sementara.
+    // Test SJT: the standard `save_to_db` SJT is changed to a 2-second Cron with logging; other SJTs are stopped for a
+    // while.
     let sjt_rows = rows(
         &site,
         "select `name`, `method`, `stopped`, `frequency`, `cron_format`, `create_log`, \
@@ -1416,12 +1415,13 @@ async fn acceptance3_dua_scheduler_satu_worker() {
         .iter()
         .find(|r| text(r.get("method")).as_deref() == Some(SAVE_TO_DB))
         .expect("SJT save_to_db");
-    let sjt = text(target.get("name")).expect("nama SJT");
-    // Baris `tabSingles` System Settings apa adanya (urutan baca tanpa ORDER BY, `modified`): `karat scheduler
-    // enable/disable` menulis ulang `enable_scheduler` dan `modified` (`utils/scheduler.py:toggle_scheduler` ->
-    // `frappe.db.set_single_value`), sehingga uji DB lain di DB yang sama (`karat-meta --test dbutil_db`
-    // `get_singles_dict`, sesudahnya bila tahap rust-db tidak ikut run `ci.sh`) melihat `modified` berbeda dari oracle
-    // bila baris tidak dikembalikan (G3 M5, sama dengan `tests/dev_smoke.rs`).
+    let sjt = text(target.get("name")).expect("SJT name");
+    // The System Settings rows of `tabSingles` as they are (read order without ORDER BY, `modified`):
+    // `karat scheduler enable/disable` rewrites `enable_scheduler` and `modified`
+    // (`utils/scheduler.py:toggle_scheduler` -> `frappe.db.set_single_value`), so another DB test in the same DB
+    // (`karat-meta --test dbutil_db` `get_singles_dict`, which comes later when the rust-db stage is not part of a
+    // `ci.sh` run) sees a `modified` that differs from the oracle if the rows are not put back (G3 M5, same as
+    // `tests/dev_smoke.rs`).
     let ss_rows = rows(
         &site,
         "select `field`, `value` from `tabSingles` where `doctype` = 'System Settings'",
@@ -1449,7 +1449,7 @@ async fn acceptance3_dua_scheduler_satu_worker() {
         let v = attempt(&env, &site, &db, &sjt).await;
         if v.retry() && n < ATTEMPTS {
             notes.push(format!(
-                "percobaan {n} terganggu host ({}; liveness tidak dinilai: {})",
+                "attempt {n} disturbed by the host ({}; liveness not assessed: {})",
                 v.disturbed.join(", "),
                 v.live.join("; ")
             ));
@@ -1457,16 +1457,16 @@ async fn acceptance3_dua_scheduler_satu_worker() {
         }
         if !v.disturbed.is_empty() {
             notes.push(format!(
-                "percobaan {n} terganggu host: {}",
+                "attempt {n} disturbed by the host: {}",
                 v.disturbed.join(", ")
             ));
         }
         outcome = Some((n, v));
         break;
     }
-    let (n, v) = outcome.expect("percobaan");
+    let (n, v) = outcome.expect("attempt");
 
-    // Pulihkan SJT, hapus SJL uji dan kunci Redis DB ini.
+    // Restore the SJTs, delete the test SJLs and the Redis keys of this DB.
     for r in &sjt_rows {
         let name = text(r.get("name")).unwrap_or_default();
         let col = |k: &str| r.get(k).cloned().unwrap_or(karat_core::Value::Null);
@@ -1491,8 +1491,8 @@ async fn acceptance3_dua_scheduler_satu_worker() {
         &[sjt.clone().into(), started_db.into()],
     )
     .await;
-    // System Settings kembali ke baris semula dalam urutan semula (hapus lalu sisip ulang satu per satu), lalu L1
-    // Single proses lain dibuang lewat bus invalidasi.
+    // System Settings goes back to the original rows in the original order (delete, then insert again one by one), then
+    // the L1 Single of other processes is dropped through the invalidation bus.
     exec_sql(
         &site,
         "delete from `tabSingles` where `doctype` = 'System Settings'",
@@ -1520,14 +1520,14 @@ async fn acceptance3_dua_scheduler_satu_worker() {
         .await
         .expect("redis");
 
-    // Run terakhir yang masih terganggu dengan galat liveness tidak lulus.
+    // A last run that is still disturbed and has liveness errors does not pass.
     let mut errs = v.failures();
     if v.retry() {
         errs.extend(v.live.iter().cloned());
-        errs.push(format!("host terganggu di semua {ATTEMPTS} percobaan"));
+        errs.push(format!("host disturbed in all {ATTEMPTS} attempts"));
     }
-    let verdict = if errs.is_empty() { "ok" } else { "GAGAL" };
-    let line = format!("acceptance:3\t{verdict}\t{}; percobaan {n}\n", v.m.line());
+    let verdict = if errs.is_empty() { "ok" } else { "FAILED" };
+    let line = format!("acceptance:3\t{verdict}\t{}; attempt {n}\n", v.m.line());
     let mut out = std::io::stdout();
     for note in &notes {
         let _ = writeln!(out, "acceptance 3: {note}");
@@ -1539,7 +1539,7 @@ async fn acceptance3_dua_scheduler_satu_worker() {
     }
     assert!(
         errs.is_empty(),
-        "acceptance 3 gagal ({}):\n{}\nlog: {}",
+        "acceptance 3 failed ({}):\n{}\nlog: {}",
         v.m.line(),
         errs.join("\n"),
         dir.display()

@@ -1,12 +1,12 @@
-//! Tangga shell kanonik (FR-DESK-6; docs/m4/boot.md 2.6 dan 7.7; rencana M4 S6a): pertanyaan yang diajukan tangga
-//! `build_canonical_shells` kepada payload `module_sidebars`.
+//! The canonical shell ladder (FR-DESK-6; docs/m4/boot.md 2.6 and 7.7; plan M4 S6a): the questions that the
+//! `build_canonical_shells` ladder asks of the `module_sidebars` payload.
 //!
 //! Upstream `desk/doctype/sidebar/sidebar.py`: `ShellIndex` (`__init__`, `workspace_owners`, `shell_of`,
 //! `shell_of_app`, `listed_in`, `resolve`), `home_shell`, `build_canonical_shells`, `routable_entities`,
-//! `app_of_module`, `ROUTABLE_ENTITY_KINDS`. Semua kecuali [`routable_entities`] dan [`canonical_shells`] adalah fungsi
-//! murni atas payload yang sudah tersaring untuk user (tanpa membaca DB), diuji dengan tabel kasus dan korpus boot
-//! oracle (`tests/data/boot-nav_*.json`). Dipasang ke boot (`canonical_shell`/`home_shell`) oleh
-//! `boot::load_desktop_data` (S6b N5).
+//! `app_of_module`, `ROUTABLE_ENTITY_KINDS`. All except [`routable_entities`] and [`canonical_shells`] are pure
+//! functions over a payload that is already filtered for the user (they do not read the DB), tested with case
+//! tables and the oracle boot corpus (`tests/data/boot-nav_*.json`). Added to boot (`canonical_shell`/`home_shell`)
+//! by `boot::load_desktop_data` (S6b N5).
 
 use indexmap::IndexMap;
 use karat_core::{Ctx, FrappeResult, Value};
@@ -19,10 +19,10 @@ use super::NavCtx;
 use super::sidebar::PRIVATE_MODULE;
 use super::workspaces::json_truthy;
 
-/// `sidebar.py:ROUTABLE_ENTITY_KINDS`: jenis yang bisa dinamai route Desk, urutan key `canonical_shell`.
+/// `sidebar.py:ROUTABLE_ENTITY_KINDS`: the kinds that a Desk route can name, in `canonical_shell` key order.
 pub const ROUTABLE_ENTITY_KINDS: [&str; 4] = ["DocType", "Report", "Page", "Dashboard"];
 
-/// Nilai sel sebagai teks (`str` Python) untuk dipakai sebagai key dict.
+/// A cell value as text (Python `str`) for use as a dict key.
 fn text(v: &Json) -> Option<String> {
     match v {
         Json::Null => None,
@@ -31,15 +31,15 @@ fn text(v: &Json) -> Option<String> {
     }
 }
 
-/// Nilai truthy sebagai teks (`if x:` lalu dipakai sebagai key).
+/// A truthy value as text (`if x:`, then used as a key).
 fn truthy_text(v: Option<&Json>) -> Option<String> {
     v.filter(|v| json_truthy(Some(v))).and_then(text)
 }
 
-/// `sidebar.py:ShellIndex`: indeks satu lintasan atas payload `module_sidebars` (shell -> entri boot).
+/// `sidebar.py:ShellIndex`: a one-pass index over the `module_sidebars` payload (shell -> boot entry).
 #[derive(Debug, Clone, Default)]
 pub struct ShellIndex {
-    /// Shell dalam urutan payload (`self.all`).
+    /// The shells in payload order (`self.all`).
     all: Vec<String>,
     all_set: HashSet<String>,
     listing: HashMap<(String, String), Vec<String>>,
@@ -52,7 +52,7 @@ pub struct ShellIndex {
 
 impl ShellIndex {
     /// `ShellIndex(module_sidebars)`. `code_only_module_heirs` = `utils/modules.py:get_code_only_module_heirs()`
-    /// (hook `code_only_modules` gabungan app terpasang, tanpa filter).
+    /// (the combined `code_only_modules` hook of the installed apps, without a filter).
     pub fn new(
         module_sidebars: &Map<String, Json>,
         code_only_module_heirs: &IndexMap<String, Vec<String>>,
@@ -104,7 +104,7 @@ impl ShellIndex {
         idx
     }
 
-    /// `self.all`: shell dalam urutan payload.
+    /// `self.all`: the shells in payload order.
     pub fn all(&self) -> &[String] {
         &self.all
     }
@@ -114,12 +114,12 @@ impl ShellIndex {
         self.all_set.contains(shell)
     }
 
-    /// `workspace_owners()`: workspace -> shell pertama yang mencantumkannya.
+    /// `workspace_owners()`: workspace -> the first shell that lists it.
     pub fn workspace_owners(&self) -> &IndexMap<String, String> {
         &self.of_workspace
     }
 
-    /// `shell_of(module)`: shell bernama modul itu, atau shell pertama yang `module`-nya modul itu.
+    /// `shell_of(module)`: the shell with the name of that module, or the first shell whose `module` is that module.
     pub fn shell_of(&self, module: Option<&str>) -> Option<String> {
         let module = module.filter(|m| !m.is_empty())?;
         if self.all_set.contains(module) {
@@ -128,26 +128,27 @@ impl ShellIndex {
         self.of_module.get(module).cloned()
     }
 
-    /// `shell_of_app(app)`: shell pertama milik app itu dalam urutan payload.
+    /// `shell_of_app(app)`: the first shell of that app in payload order.
     pub fn shell_of_app(&self, app: Option<&str>) -> Option<String> {
         self.of_app.get(app.filter(|a| !a.is_empty())?).cloned()
     }
 
-    /// `listed_in(kind, entity)`: shell yang item-nya menaut ke entitas itu, urutan payload.
+    /// `listed_in(kind, entity)`: the shells with an item that links to that entity, in payload order.
     pub fn listed_in(&self, kind: &str, entity: &str) -> &[String] {
         self.listing
             .get(&(kind.to_owned(), entity.to_owned()))
             .map_or(&[], Vec::as_slice)
     }
 
-    /// `resolve(kind, entity, module)`: tangga dari `module+listed` ke bawah (`owned` di atasnya, milik pemanggil).
+    /// `resolve(kind, entity, module)`: the ladder from `module+listed` down (`owned` is above it and belongs to the
+    /// caller).
     ///
-    /// 1. shell modul sendiri bila mencantumkan entitas;
-    /// 2. shell modul sendiri bila terhitung (`computed`; tidak pernah di fixture karena bug `computed: 0`);
-    /// 3. pewaris code-only pertama yang mencantumkan;
-    /// 4. shell pertama yang mencantumkan (selain `Private`);
-    /// 5. pewaris pertama;
-    /// 6. shell modul sendiri (bisa None).
+    /// 1. the module's own shell if it lists the entity;
+    /// 2. the module's own shell if it is computed (`computed`; never in the fixture because of the `computed: 0` bug);
+    /// 3. the first code-only heir that lists it;
+    /// 4. the first shell that lists it (other than `Private`);
+    /// 5. the first heir;
+    /// 6. the module's own shell (can be None).
     pub fn resolve(&self, kind: &str, entity: &str, module: Option<&str>) -> Option<String> {
         let listed: Vec<&String> = self
             .listed_in(kind, entity)
@@ -176,9 +177,9 @@ impl ShellIndex {
     }
 }
 
-/// `sidebar.py:home_shell(module_sidebars, canonical, workspace_shells, default_workspace)`: shell workspace
-/// default user bila terlihat; selain itu shell dengan penempatan terbanyak (bukan `Private`), seri dimenangkan yang
-/// lebih awal di payload.
+/// `sidebar.py:home_shell(module_sidebars, canonical, workspace_shells, default_workspace)`: the shell of the
+/// user's default workspace if it is visible; otherwise the shell with the most placements (not `Private`), a tie
+/// goes to the one that comes first in the payload.
 pub fn home_shell(
     module_sidebars: &Map<String, Json>,
     canonical: &IndexMap<String, IndexMap<String, String>>,
@@ -208,7 +209,7 @@ pub fn home_shell(
     if candidates.is_empty() {
         candidates = module_sidebars.keys().collect();
     }
-    // `max(candidates, key=...)`: elemen maksimum pertama.
+    // `max(candidates, key=...)`: the first maximum element.
     let mut best: Option<(&String, usize)> = None;
     for shell in candidates {
         let n = placed.get(shell.as_str()).copied().unwrap_or(0);
@@ -219,11 +220,11 @@ pub fn home_shell(
     best.map(|(s, _)| s.clone())
 }
 
-/// Entitas yang bisa dicapai user per jenis (`routable_entities`): nama -> modul (None bila kosong).
+/// The entities that the user can reach per kind (`routable_entities`): name -> module (None if empty).
 pub type Routable = IndexMap<&'static str, IndexMap<String, Option<String>>>;
 
-/// `sidebar.py:build_canonical_shells(module_sidebars, entity_module, perm_ctx, default_workspace)` atas entitas
-/// [`routable_entities`] yang sudah dihitung: peta jenis -> nama -> shell, dan `home_shell`.
+/// `sidebar.py:build_canonical_shells(module_sidebars, entity_module, perm_ctx, default_workspace)` over the
+/// already computed [`routable_entities`]: the map kind -> name -> shell, and `home_shell`.
 ///
 /// `app_of_module(module)` = `sidebar.py:app_of_module` (`frappe.local.module_app[scrub(module)]`).
 pub fn build_canonical_shells(
@@ -281,7 +282,7 @@ pub fn build_canonical_shells(
     (canonical, home)
 }
 
-/// `canonical_shell` sebagai dict JSON (urutan key `ROUTABLE_ENTITY_KINDS`).
+/// `canonical_shell` as a JSON dict (key order `ROUTABLE_ENTITY_KINDS`).
 pub fn canonical_json(canonical: &IndexMap<String, IndexMap<String, String>>) -> Json {
     Json::Object(
         canonical
@@ -300,11 +301,11 @@ pub fn canonical_json(canonical: &IndexMap<String, IndexMap<String, String>>) ->
     )
 }
 
-/// `boot.py:load_desktop_data` bagian `build_canonical_shells(module_sidebars, entity_module, desk_views,
-/// default_workspace=...)`: entitas yang bisa dicapai user ([`routable_entities`], lewat cache `nav` yang sama
-/// dengan boot) lalu tangga [`build_canonical_shells`]. `sidebar.py:app_of_module(module)` =
-/// `frappe.local.module_app[scrub(module)]`: `modules.txt` app (`karat_meta::modules::module_app`); tanpa
-/// `ServerPaths` (di luar pipeline request) None.
+/// The `build_canonical_shells(module_sidebars, entity_module, desk_views, default_workspace=...)` part of
+/// `boot.py:load_desktop_data`: the entities that the user can reach ([`routable_entities`], through the same `nav`
+/// cache as boot), then the ladder [`build_canonical_shells`]. `sidebar.py:app_of_module(module)` =
+/// `frappe.local.module_app[scrub(module)]`: the apps' `modules.txt` (`karat_meta::modules::module_app`); without
+/// `ServerPaths` (outside the request pipeline) None.
 pub async fn canonical_shells(
     ctx: &mut Ctx,
     nav: &mut NavCtx,
@@ -330,10 +331,11 @@ pub async fn canonical_shells(
     ))
 }
 
-/// `sidebar.py:routable_entities(perm_ctx)`: entitas setiap jenis yang bisa dicapai user, dipetakan ke modulnya.
+/// `sidebar.py:routable_entities(perm_ctx)`: the entities of each kind that the user can reach, mapped to their
+/// module.
 ///
-/// DocType dari `get_all("DocType", filters={"istable": 0}, fields=["name", "module"])` (urutan bawaan) disaring
-/// `can_read`; Report dari `allowed_reports`; Page dari `allowed_pages` tanpa `system_page`; Dashboard dari
+/// DocTypes from `get_all("DocType", filters={"istable": 0}, fields=["name", "module"])` (default order) filtered
+/// by `can_read`; Reports from `allowed_reports`; Pages from `allowed_pages` without `system_page`; Dashboards from
 /// `get_allowed_dashboards(cache=True)`.
 pub async fn routable_entities(ctx: &mut Ctx, nav: &mut NavCtx) -> FrappeResult<Routable> {
     let lists = nav.perm_lists(ctx).await?;
@@ -398,7 +400,7 @@ mod tests {
     fn obj(v: Json) -> Map<String, Json> {
         match v {
             Json::Object(m) => m,
-            _ => panic!("bukan objek"),
+            _ => panic!("not an object"),
         }
     }
 
@@ -417,9 +419,9 @@ mod tests {
             .collect()
     }
 
-    /// Payload uji: Selling (dokumen, mencantumkan Item), Stock (terhitung), HR (modul ber-shell, tidak
-    /// mencantumkan Appraisal), Performance (mencantumkan Appraisal), shell `Gudang` hasil rename modul Stock Extra,
-    /// shell Build/System pewaris Core, dan Private yang mencantumkan Job Offer.
+    /// Test payload: Selling (document, lists Item), Stock (computed), HR (a module with a shell, does not
+    /// list Appraisal), Performance (lists Appraisal), the shell `Gudang` from renaming module Stock Extra, the
+    /// shells Build/System as heirs of Core, and Private, which lists Job Offer.
     fn payload() -> Map<String, Json> {
         obj(json!({
             "Selling": {"module": "Selling", "app": "erp", "computed": 0,
@@ -443,22 +445,22 @@ mod tests {
     }
 
     #[test]
-    fn indeks_shell() {
+    fn shell_index() {
         let idx = ShellIndex::new(
             &payload(),
             &heirs(&[("Core", &["System", "Build", "Ghost"])]),
         );
         assert_eq!(idx.shell_of(Some("Selling")).as_deref(), Some("Selling"));
-        // Shell rename ditemukan lewat kolom modulnya.
+        // A renamed shell is found through its module column.
         assert_eq!(idx.shell_of(Some("Stock Extra")).as_deref(), Some("Gudang"));
         assert_eq!(idx.shell_of(Some("Tidak Ada")), None);
         assert_eq!(idx.shell_of(None), None);
         assert_eq!(idx.shell_of(Some("")), None);
-        // App: shell pertama dalam urutan payload; shell tanpa app tidak mewakili app mana pun.
+        // App: the first shell in payload order; a shell without an app represents no app.
         assert_eq!(idx.shell_of_app(Some("hrms")).as_deref(), Some("HR"));
         assert_eq!(idx.shell_of_app(Some("erp")).as_deref(), Some("Selling"));
         assert_eq!(idx.shell_of_app(None), None);
-        // Workspace: shell pertama yang mencantumkan.
+        // Workspace: the first shell that lists it.
         assert_eq!(
             idx.workspace_owners().get("Selling").map(String::as_str),
             Some("Selling")
@@ -469,19 +471,19 @@ mod tests {
         );
         assert_eq!(idx.listed_in("DocType", "Item"), ["Selling", "Performance"]);
         assert!(idx.listed_in("Report", "Item").is_empty());
-        // Item tanpa link_to tidak didaftar.
+        // An item without link_to is not registered.
         assert!(idx.listed_in("", "").is_empty());
-        // Pewaris yang tidak punya shell dibuang.
+        // An heir that has no shell is dropped.
         assert_eq!(idx.heirs["Core"], ["System", "Build"]);
     }
 
     #[test]
-    fn tangga_resolve_tujuh_kasus() {
+    fn resolve_ladder_seven_cases() {
         let idx = ShellIndex::new(
             &payload(),
             &heirs(&[("Core", &["System", "Build"]), ("Kosong", &["Ghost"])]),
         );
-        // (jenis, entitas, modul, harapan, langkah)
+        // (kind, entity, module, expected, step)
         type Case<'a> = (&'a str, &'a str, Option<&'a str>, Option<&'a str>, &'a str);
         let cases: [Case; 12] = [
             (
@@ -496,90 +498,90 @@ mod tests {
                 "Item",
                 Some("Performance"),
                 Some("Performance"),
-                "module+listed (shell lain juga)",
+                "module+listed (another shell too)",
             ),
             (
                 "DocType",
                 "Stock Entry",
                 Some("Stock"),
                 Some("Stock"),
-                "module+computed: tidak tercantum",
+                "module+computed: not listed",
             ),
             (
                 "DocType",
                 "Item",
                 Some("Stock"),
                 Some("Stock"),
-                "module+computed menang atas linked",
+                "module+computed wins over linked",
             ),
             (
                 "DocType",
                 "DocType",
                 Some("Core"),
                 Some("System"),
-                "heir+listed: pewaris pertama yang mencantumkan",
+                "heir+listed: the first heir that lists it",
             ),
             (
                 "Report",
                 "Todo Report",
                 Some("Core"),
                 Some("Build"),
-                "heir+listed: pewaris kedua",
+                "heir+listed: the second heir",
             ),
             (
                 "DocType",
                 "Appraisal",
                 Some("HR"),
                 Some("Performance"),
-                "linked: modul ber-shell tidak mencantumkan",
+                "linked: the module with a shell does not list it",
             ),
             (
                 "DocType",
                 "Item",
                 Some("Tanpa Shell"),
                 Some("Selling"),
-                "linked: shell pertama",
+                "linked: the first shell",
             ),
             (
                 "DocType",
                 "User",
                 Some("Core"),
                 Some("System"),
-                "heir+default: pewaris pertama",
+                "heir+default: the first heir",
             ),
             (
                 "DocType",
                 "Leave",
                 Some("HR"),
                 Some("HR"),
-                "module: modul sendiri tanpa daftar",
+                "module: own module without a list",
             ),
             (
                 "DocType",
                 "Job Offer",
                 Some("Recruitment"),
                 Some("Recruitment"),
-                "Private bukan klaim",
+                "Private is not a claim",
             ),
             (
                 "DocType",
                 "Apa",
                 Some("Kosong"),
                 None,
-                "pewaris tanpa shell dan modul tanpa shell",
+                "heir without a shell and module without a shell",
             ),
         ];
         for (kind, entity, module, want, step) in cases {
             assert_eq!(idx.resolve(kind, entity, module).as_deref(), want, "{step}");
         }
-        // Private tidak pernah menjadi jawaban `linked`.
+        // Private is never the `linked` answer.
         assert_eq!(idx.resolve("DocType", "Job Offer", None), None);
-        // Modul tanpa shell, tidak tercantum di mana pun.
+        // A module without a shell, not listed anywhere.
         assert_eq!(idx.resolve("DocType", "Apa", Some("Tidak Ada")), None);
     }
 
     #[test]
-    fn home_shell_default_dan_seri() {
+    fn home_shell_default_and_ties() {
         let p = payload();
         let mut canonical: IndexMap<String, IndexMap<String, String>> = IndexMap::new();
         let place =
@@ -596,12 +598,12 @@ mod tests {
         ]
         .into_iter()
         .collect();
-        // Seri 2-2: Stock lebih awal di payload daripada HR.
+        // Tie 2-2: Stock comes before HR in the payload.
         assert_eq!(
             home_shell(&p, &canonical, &owners, None).as_deref(),
             Some("Stock")
         );
-        // Workspace default yang terlihat menang, termasuk workspace pribadi di shell Private.
+        // A visible default workspace wins, including a private workspace in the Private shell.
         assert_eq!(
             home_shell(&p, &canonical, &owners, Some("Selling")).as_deref(),
             Some("Selling")
@@ -610,24 +612,24 @@ mod tests {
             home_shell(&p, &canonical, &owners, Some("Mine")).as_deref(),
             Some("Private")
         );
-        // Workspace default yang tidak terlihat: hitungan.
+        // A default workspace that is not visible: the count decides.
         assert_eq!(
             home_shell(&p, &canonical, &owners, Some("Hilang")).as_deref(),
             Some("Stock")
         );
-        // Tanpa penempatan: shell pertama selain Private.
-        let kosong = IndexMap::new();
+        // No placements: the first shell other than Private.
+        let empty = IndexMap::new();
         assert_eq!(
-            home_shell(&p, &kosong, &owners, None).as_deref(),
+            home_shell(&p, &empty, &owners, None).as_deref(),
             Some("Selling")
         );
-        // Hanya Private: tetap Private; payload kosong: None.
+        // Only Private: Private after all; empty payload: None.
         let only = obj(json!({"Private": {"module": "Private", "items": []}}));
         assert_eq!(
-            home_shell(&only, &kosong, &owners, None).as_deref(),
+            home_shell(&only, &empty, &owners, None).as_deref(),
             Some("Private")
         );
-        assert_eq!(home_shell(&Map::new(), &kosong, &owners, None), None);
+        assert_eq!(home_shell(&Map::new(), &empty, &owners, None), None);
     }
 
     #[test]
@@ -657,27 +659,28 @@ mod tests {
                 (m == Some("Modul Erp")).then(|| "erp".to_owned())
             });
         let dt = &canonical["DocType"];
-        // owned: klaim is_default_module menang bila shell-nya ada; klaim ke shell yang tidak ada diabaikan.
+        // owned: an is_default_module claim wins if its shell exists; a claim to a shell that does not exist is
+        // ignored.
         assert_eq!(dt["Customer"], "Performance");
         assert_eq!(dt["Item"], "Selling");
-        // homeless: shell app modul, lalu home.
+        // homeless: the shell of the module's app, then home.
         assert_eq!(dt["Lain"], "Selling");
         assert_eq!(dt["Yatim"], home.clone().unwrap());
         assert_eq!(canonical["Dashboard"]["Selling"], "Selling");
-        // Urutan key mengikuti ROUTABLE_ENTITY_KINDS walau jenis kosong.
+        // The key order follows ROUTABLE_ENTITY_KINDS even if a kind is empty.
         assert_eq!(
             canonical.keys().collect::<Vec<_>>(),
             ["DocType", "Report", "Page", "Dashboard"]
         );
-        // home dihitung sebelum homeless ditempatkan: Selling (Item, Dashboard) 2, Performance 1.
+        // home is computed before the homeless are placed: Selling (Item, Dashboard) 2, Performance 1.
         assert_eq!(home.as_deref(), Some("Selling"));
     }
 
     #[test]
-    fn home_shell_dari_korpus_oracle() {
-        // Korpus boot oracle v3 (tests/data/boot-nav_*.json): `home_shell` dihitung dari payload `module_sidebars`,
-        // `canonical_shell`, dan workspace default rekaman. Tangga lengkap per entitas diuji DB
-        // (tests/sidebar_db.rs, `routable_entities` butuh DB).
+    fn home_shell_from_oracle_corpus() {
+        // Oracle v3 boot corpus (tests/data/boot-nav_*.json): `home_shell` is computed from the recorded
+        // `module_sidebars` payload, `canonical_shell`, and default workspace. The full ladder per entity is tested
+        // with a DB (tests/sidebar_db.rs, `routable_entities` needs a DB).
         for user in ["administrator", "user_limited", "user_perm"] {
             let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
                 .join(format!("tests/data/boot-nav_{user}.json"));

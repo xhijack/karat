@@ -1,8 +1,8 @@
-# Identitas socket (FR-RT-1, docs/m4/realtime.md 2.3; docs/m1/misc-realtime.md): CONNECT `/<site>` dengan cookie
-# sesi System User (Administrator), Website User (`user_website`), atau tanpa sesi (`sid=Guest`) lolos
-# `realtime/middlewares/authenticate.js`. Identitas dibaca ulang di setiap subscribe (`frappe_request`
-# `frappe.realtime.has_permission` dengan cookie socket), jadi role user socket yang menentukan: KT Public (read
-# Guest) diterima ketiganya, KT Simple (read KT User/System Manager) ditolak untuk Website User.
+# Socket identity (FR-RT-1, docs/m4/realtime.md 2.3; docs/m1/misc-realtime.md): CONNECT `/<site>` with the session
+# cookie of a System User (Administrator), a Website User (`user_website`), or without a session (`sid=Guest`) passes
+# `realtime/middlewares/authenticate.js`. The identity is read again on every subscribe (`frappe_request`
+# `frappe.realtime.has_permission` with the socket cookie), so the role of the socket user decides: KT Public (read
+# Guest) is accepted for all three, KT Simple (read KT User/System Manager) is rejected for the Website User.
 name: desk/realtime/connect
 as: Administrator
 milestone: M4
@@ -16,7 +16,7 @@ steps:
     expect_same: [status]
     capture: { p: body.data.name }
 
-  - name: Administrator menerima list_update KT Public
+  - name: Administrator receives list_update KT Public
     request:
       method: PUT
       path: "/api/resource/KT Public/${p}"
@@ -30,7 +30,7 @@ steps:
       require: [list_update]
     expect_same: [status, realtime]
 
-  - name: Website User menerima list_update KT Public
+  - name: Website User receives list_update KT Public
     request:
       method: PUT
       path: "/api/resource/KT Public/${p}"
@@ -53,7 +53,7 @@ steps:
     expect_same: [status]
     capture: { n: body.data.name }
 
-  - name: Website User ditolak untuk KT Simple
+  - name: Website User rejected for KT Simple
     request:
       method: PUT
       path: "/api/resource/KT Simple/${n}"
@@ -68,10 +68,10 @@ steps:
       expect_none: true
     expect_same: [status, realtime]
 
-  - name: hapus KT Simple
+  - name: delete KT Simple
     request: { method: DELETE, path: "/api/resource/KT Simple/${n}" }
     expect_same: [status, body]
 
-  - name: hapus KT Public
+  - name: delete KT Public
     request: { method: DELETE, path: "/api/resource/KT Public/${p}" }
     expect_same: [status, body]

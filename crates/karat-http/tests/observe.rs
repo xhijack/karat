@@ -1,6 +1,6 @@
-//! NFR-4 (temuan review DOC-8): satu span per request berisi site, user, method, durasi, dan jumlah query,
-//! juga untuk request yang dijawab lapisan nginx sebelum siklus Frappe. Tanpa DB (lihat `db_pipeline.rs` untuk
-//! query di luar transaksi request dan pekerjaan setelah respons).
+//! NFR-4 (review finding DOC-8): one span per request with site, user, method, duration, and number of queries,
+//! also for requests answered by the nginx layer before the Frappe cycle. Without a DB (see `db_pipeline.rs` for
+//! queries outside the request transaction and work after the response).
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -10,7 +10,7 @@ use axum::body::Body;
 use common::{LogCapture, req, send};
 
 #[tokio::test]
-async fn span_lapisan_nginx_memuat_site() {
+async fn nginx_layer_span_contains_site() {
     let logs = LogCapture::global();
     let (state, router) = common::setup("observe-nginx", common::SITE_CONFIG).await;
     let public = state
@@ -50,13 +50,13 @@ async fn span_lapisan_nginx_memuat_site() {
         assert_eq!(span["site"], common::SITE, "{span}");
         assert_eq!(span["queries"], 0);
         assert!(span["duration_ms"].is_number());
-        // nginx oracle tidak mengautentikasi: user tidak ditebak.
+        // The oracle's nginx does not authenticate: the user is not guessed.
         assert!(span.get("user").is_none(), "{span}");
     }
 }
 
 #[tokio::test]
-async fn span_siklus_frappe_memuat_site_dan_user() {
+async fn frappe_cycle_span_contains_site_and_user() {
     let logs = LogCapture::global();
     let router = common::router("observe-pipeline").await;
     let res = send(
@@ -68,7 +68,7 @@ async fn span_siklus_frappe_memuat_site_dan_user() {
     )
     .await;
     assert_eq!(res.status, 200);
-    // Site tidak dikenal: site tetap tercatat (404 Werkzeug), user kosong.
+    // Unknown site: the site is still recorded (Werkzeug 404), the user is empty.
     let res = send(
         &router,
         axum::http::Request::builder()

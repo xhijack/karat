@@ -1,0 +1,27 @@
+[package]
+name = "karat-upstream"
+description = "Embedded upstream data (Python package frappe/, Desk bundle) and the generator of embedded app trees"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+build = "build.rs"
+
+[lints]
+workspace = true
+
+[features]
+# U4 (d): the Desk bundle (`sites/assets`) from the `KARAT_DESK_BUNDLE` artifact. Not a default feature of any crate.
+desk-bundle = []
+
+[dependencies]
+# Package entries are stored as one complete gzip member ([`Pack::read_gz`], DEV-64) and opened per request.
+flate2.workspace = true
+# `build::embed`: md5 per file (upstream `migration_hash`).
+md-5.workspace = true
+
+[build-dependencies]
+flate2.workspace = true
+md-5.workspace = true
+# Integrity of the vendored data against `data/MANIFEST.sha256`.
+sha2.workspace = true

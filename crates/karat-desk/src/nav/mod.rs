@@ -1,28 +1,31 @@
-//! Navigasi Desk (FR-DESK-2, FR-DESK-6; docs/m4/boot.md bagian 7, plan M4 S5a): konteks permission per request
-//! [`NavCtx`], `DeskViews` ([`desk_views`]), `get_workspaces` ([`workspaces`]), method
-//! `frappe.desk.desktop.get_desktop_page`/`get_installed_apps` ([`desktop_page`]), dan halaman Desktop Icons
-//! ([`desktop_icons`]). Sidebar, shell, dan boot navigasi menyusul di tahap S6a/S6b memakai [`NavCtx`] yang sama.
+//! Desk navigation (FR-DESK-2, FR-DESK-6; docs/m4/boot.md section 7, plan M4 S5a): the per-request permission
+//! context [`NavCtx`], `DeskViews` ([`desk_views`]), `get_workspaces` ([`workspaces`]), the methods
+//! `frappe.desk.desktop.get_desktop_page`/`get_installed_apps` ([`desktop_page`]), and the Desktop Icons page
+//! ([`desktop_icons`]). The sidebar, shells, and navigation boot follow in stages S6a/S6b with the same [`NavCtx`].
 //!
-//! Upstream: `desk/desk_views.py:DeskViews` (properti malas `allowed_pages`, `allowed_reports`,
+//! Upstream: `desk/desk_views.py:DeskViews` (lazy properties `allowed_pages`, `allowed_reports`,
 //! `allowed_dashboards`, `restricted_doctypes`, `restricted_pages`, `can_read`, `allowed_workspaces`),
 //! `desk/desktop.py:get_workspaces` (`@request_cache`), `desk/utils.py:is_item_allowed`.
 //!
-//! Cache: upstream menyimpan `has_role:Page|Report`, `allowed_dashboards`, `user_perm_can_read` di Redis 6 jam per
-//! user dan `get_workspaces` per request. Karat menghitung segar sekali per [`NavCtx`] (satu request), tanpa cache
-//! Redis tambahan (plan M4-D6, boot.md 7.1); beda hanya terlihat bila tabel sumber berubah tanpa `clear_cache`
-//! (risiko diterima, boot.md bagian 6 butir 13).
+//! Cache: upstream stores `has_role:Page|Report`, `allowed_dashboards`, `user_perm_can_read` in Redis for 6 hours
+//! per user, and `get_workspaces` per request. Karat computes them fresh once per [`NavCtx`] (one request), without
+//! an extra Redis cache (plan M4-D6, boot.md 7.1); a difference shows only if the source tables change without
+//! `clear_cache` (accepted risk, boot.md section 6 item 13).
 
 pub mod apps;
+pub mod dashboards;
 pub mod desk_views;
 pub mod desktop_icons;
 pub mod desktop_page;
 pub mod dock;
+pub mod form_tour;
 pub mod keys;
 pub mod layers;
 pub mod onboarding;
 pub mod shells;
 pub mod sidebar;
 pub mod widgets;
+pub mod workspace_editor;
 pub mod workspaces;
 
 use indexmap::IndexMap;
@@ -32,17 +35,33 @@ use karat_perm::boot::PermLists;
 use serde_json::{Map, Value as Json};
 use std::sync::Arc;
 
+use crate::www::theme;
+
 pub use desk_views::{AllowedDashboard, DeskViews};
 pub use workspaces::Workspaces;
 
-/// Entri `page_info`/`allowed_reports` (`desk_views.py:_build_user_pages_or_reports`): nama -> dict.
+/// A standard module that does not exist in Karat: its editor at `/studio` is not ported (`SPEC.md:73`).
+const NOT_IN_KARAT: &str = "Studio";
+
+/// `utils/modules.py:get_blocked_modules(user)` for Desk navigation. While the Karat look is on, Studio is also
+/// hidden like a module that the user has blocked (DEV-121); its documents still open through their address.
+pub async fn blocked_modules(ctx: &mut Ctx, user: &str) -> FrappeResult<Vec<String>> {
+    let mut blocked = karat_perm::hooks::desk::blocked_modules(ctx, user).await?;
+    if theme::enabled(&ctx.site.config) {
+        blocked.push(NOT_IN_KARAT.to_owned());
+    }
+    Ok(blocked)
+}
+
+/// A `page_info`/`allowed_reports` entry (`desk_views.py:_build_user_pages_or_reports`): name -> dict.
 pub type PageInfo = IndexMap<String, Map<String, Json>>;
 
-/// Konteks permission navigasi Desk untuk satu user dalam satu request (padanan instans `DeskViews` beserta
-/// properti malasnya, ditambah memo `@request_cache` `get_workspaces`). Semua nilai dihitung saat pertama diminta.
+/// The Desk navigation permission context for one user in one request (the equivalent of a `DeskViews` instance
+/// with its lazy properties, plus the `@request_cache` memo of `get_workspaces`). All values are computed when
+/// first asked for.
 #[derive(Debug, Clone)]
 pub struct NavCtx {
-    /// `frappe.session.user` saat konteks dibuat.
+    /// `frappe.session.user` when the context is created.
     pub user: String,
     roles: Option<Arc<Vec<String>>>,
     perm_lists: Option<Arc<PermLists>>,
@@ -55,7 +74,7 @@ pub struct NavCtx {
 }
 
 impl NavCtx {
-    /// Konteks untuk session user `ctx`.
+    /// Context for the session user of `ctx`.
     pub fn new(ctx: &Ctx) -> Self {
         Self {
             user: ctx.user.clone(),
@@ -70,13 +89,13 @@ impl NavCtx {
         }
     }
 
-    /// Pakai daftar `UserPermissions.build_permissions` yang sudah dihitung pemanggil (boot).
+    /// Uses the `UserPermissions.build_permissions` lists that the caller has already computed (boot).
     pub fn with_perm_lists(mut self, lists: Arc<PermLists>) -> Self {
         self.perm_lists = Some(lists);
         self
     }
 
-    /// True untuk Administrator (`frappe.session.user == "Administrator"`).
+    /// True for Administrator (`frappe.session.user == "Administrator"`).
     pub fn is_administrator(&self) -> bool {
         self.user == karat_perm::ADMINISTRATOR
     }
@@ -91,7 +110,7 @@ impl NavCtx {
         Ok(r)
     }
 
-    /// True bila session user punya `role`.
+    /// True if the session user has `role`.
     pub async fn has_role(&mut self, ctx: &mut Ctx, role: &str) -> FrappeResult<bool> {
         Ok(self.roles(ctx).await?.iter().any(|r| r == role))
     }
@@ -200,7 +219,7 @@ impl NavCtx {
         Ok(w)
     }
 
-    /// `DeskViews.allowed_workspaces`: nama halaman `get_workspaces()["pages"]`.
+    /// `DeskViews.allowed_workspaces`: the page names of `get_workspaces()["pages"]`.
     pub async fn allowed_workspaces_contains(
         &mut self,
         ctx: &mut Ctx,
@@ -217,7 +236,7 @@ impl NavCtx {
         item_type: &str,
     ) -> FrappeResult<bool> {
         let item_type = item_type.to_lowercase();
-        // Ditanyakan juga untuk Administrator: baris bisa menamai workspace yang sudah tidak ada.
+        // Asked for Administrator too: a row can name a workspace that no longer exists.
         if item_type == "workspace" {
             return self.allowed_workspaces_contains(ctx, name).await;
         }
@@ -248,7 +267,7 @@ impl NavCtx {
             "page" => Ok(self.allowed_pages(ctx).await?.contains_key(name)
                 && self.restricted_pages(ctx).await?.iter().any(|p| p == name)),
             "report" => {
-                // `not frappe.db.get_value("Report", name, "disabled", cache=True)`: report tidak ada = None.
+                // `not frappe.db.get_value("Report", name, "disabled", cache=True)`: missing report = None.
                 let disabled = desk_views::report_disabled(ctx, name).await?;
                 Ok(!disabled && self.allowed_reports(ctx).await?.contains_key(name))
             }
@@ -260,7 +279,10 @@ impl NavCtx {
 }
 
 pub fn register(reg: &mut karat_http::Registry) {
+    dashboards::register(reg);
     desktop_page::register(reg);
+    form_tour::register(reg);
     onboarding::register(reg);
     widgets::register(reg);
+    workspace_editor::register(reg);
 }

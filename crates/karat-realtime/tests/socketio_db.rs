@@ -1,12 +1,13 @@
-//! `/socket.io` dengan lapisan sesi `karat-auth` sungguhan terhadap DB pribadi (bukan `karat_dev`): sesi hasil
-//! login dikenali saat CONNECT (room `user:Administrator` dan `all`), sid kedaluwarsa/tak dikenal menjadi Guest.
+//! `/socket.io` with the real `karat-auth` session layer against a private DB (not `karat_dev`): a session from a
+//! login is recognised at CONNECT (rooms `user:Administrator` and `all`), an expired/unknown sid becomes Guest.
 //!
 //! ```text
 //! KARAT_DB=karat_s6 KARAT_SITES_DIR=var/sites-s6 scripts/karat-env.sh
 //! KARAT_TEST_SITES=$PWD/var/sites-s6 cargo test -p karat-realtime --test socketio_db
 //! ```
 //!
-//! Tanpa `KARAT_TEST_SITES` uji ini dilewati. Login menambah baris `tabSessions` di DB itu (logout di akhir).
+//! Without `KARAT_TEST_SITES` these tests are skipped. The login adds a `tabSessions` row to that DB (logout at the
+//! end).
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -57,7 +58,8 @@ async fn connect(router: &Router, cookie: &str) -> String {
     connect_with(router, &[("cookie", cookie)]).await
 }
 
-/// Handshake polling lalu CONNECT namespace site dengan header `h`; mengembalikan paket balasan `40...`/`44...`.
+/// Polling handshake and then CONNECT to the site namespace with the headers `h`; returns the reply packet
+/// `40...`/`44...`.
 async fn connect_with(router: &Router, h: &[(&str, &str)]) -> String {
     let (_, _, open) = send(
         router,
@@ -91,7 +93,7 @@ async fn connect_with(router: &Router, h: &[(&str, &str)]) -> String {
             return p.to_owned();
         }
     }
-    panic!("tidak ada balasan CONNECT");
+    panic!("no CONNECT reply");
 }
 
 fn rooms(rt: &Realtime) -> Vec<Vec<String>> {
@@ -111,7 +113,7 @@ fn rooms(rt: &Realtime) -> Vec<Vec<String>> {
 }
 
 #[tokio::test]
-async fn sesi_login_dikenali_saat_connect() {
+async fn login_session_recognized_on_connect() {
     let Some(sites) = std::env::var("KARAT_TEST_SITES").ok().map(PathBuf::from) else {
         return;
     };
@@ -165,7 +167,7 @@ async fn sesi_login_dikenali_saat_connect() {
         ]]
     );
 
-    // sid tak dikenal: sesi Guest (oracle juga menerima), tanpa room `all`.
+    // Unknown sid: a Guest session (the oracle accepts it too), without the room `all`.
     let pkt = connect(
         &router,
         "sid=0000000000000000000000000000000000000000000000000000000a",
@@ -179,8 +181,8 @@ async fn sesi_login_dikenali_saat_connect() {
         "{all:?}"
     );
 
-    // NFR-4 (temuan review DOC-8): CONNECT diproses di task socketioxide, jadi lookup identitas punya span
-    // sendiri dengan site, user, dan jumlah query; request HTTP `/socket.io` membawa site dari lapisan nginx.
+    // NFR-4 (review finding DOC-8): CONNECT is processed in a socketioxide task, so the identity lookup has its own
+    // span with site, user, and number of queries; the HTTP request `/socket.io` carries the site from the nginx layer.
     let connects = spans(&logs, "socketio_connect");
     assert_eq!(connects.len(), 2, "{connects:?}");
     assert_eq!(connects[0]["site"], HOST);
@@ -197,9 +199,9 @@ async fn sesi_login_dikenali_saat_connect() {
     assert!(!polls.is_empty());
     assert!(polls.iter().all(|s| s["site"] == HOST), "{polls:?}");
 
-    // Review G2 D-1: kredensial ditolak (token salah, token user nonaktif, Basic sampah) -> teks penolakan sama
-    // dengan server Node oracle (`authenticate.js`: respons `get_user_info` 401 tanpa `message` -> TypeError di
-    // `message.installed_apps` -> `Unauthorized: ${e}`); galat asli hanya di log `socketio_connect`.
+    // Review G2 D-1: rejected credentials (wrong token, token of a disabled user, garbage Basic) -> the same rejection
+    // text as the oracle's Node server (`authenticate.js`: `get_user_info` response 401 without `message` -> TypeError
+    // at `message.installed_apps` -> `Unauthorized: ${e}`); the original error is only in the log `socketio_connect`.
     for auth in [
         "token ktlimitedkey001:salah",
         "token ktdisabledkey01:ktdisabledsec01",
@@ -226,14 +228,14 @@ async fn sesi_login_dikenali_saat_connect() {
     rt.close().await;
 }
 
-/// Renderer website uji (`WebMatch::Any` wajib, `RegistryError::MissingWebRenderer`): halaman web D-4.
+/// Website renderer for tests (`WebMatch::Any` is required, `RegistryError::MissingWebRenderer`): D-4 web page.
 fn web_any<'a>(
     ctx: &'a mut Ctx,
 ) -> BoxFuture<'a, Result<axum::response::Response, karat_core::FrappeError>> {
-    Box::pin(async move { Err(ctx.not_implemented("halaman web uji")) })
+    Box::pin(async move { Err(ctx.not_implemented("test web page")) })
 }
 
-/// Log JSON (format `karat serve`) dari binary uji ini, lewat subscriber global (satu uji di binary ini).
+/// JSON log (the format of `karat serve`) of this test binary, through a global subscriber (one test in this binary).
 #[derive(Clone, Default)]
 struct Logs(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
 
@@ -259,7 +261,7 @@ fn logs() -> Logs {
     cap
 }
 
-/// Field span setiap baris log ber-`message` itu.
+/// Span fields of every log line with that `message`.
 fn spans(logs: &Logs, message: &str) -> Vec<serde_json::Value> {
     let text = String::from_utf8(logs.0.lock().unwrap().clone()).unwrap();
     text.lines()

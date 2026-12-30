@@ -1,12 +1,12 @@
-//! Child table terhadap MariaDB nyata (FR-DOC-6, M3-D7, DEV-25; tahap S8): `DocState::from_dict` dengan baris child,
-//! insert baris (`child::insert_children`), muat ulang `ORDER BY idx` dengan aturan `append` (idx 0 -> posisinya),
-//! `update_children` (`DELETE ... NOT IN`, UPDATE/INSERT, baris parsial, baris ber-name tak dikenal, `__islocal`
-//! ber-name), dan DEV-25 (baris induk lain tidak dipindah). Sejak K2/K3 (handoff-keputusan, U5): `__Auth` baris
-//! child asing tidak disentuh `_save_passwords` (meta child ber-Password sintetis lewat `Metas::set_meta`), induk
-//! asal yang sudah submit tidak berubah, dan simpan tanpa child ber-Password tidak menambah query. Semua tulisan
-//! di-rollback.
+//! Child tables against a real MariaDB (FR-DOC-6, M3-D7, DEV-25; stage S8): `DocState::from_dict` with child rows,
+//! inserting rows (`child::insert_children`), reloading with `ORDER BY idx` and the `append` rules (idx 0 -> its
+//! position), `update_children` (`DELETE ... NOT IN`, UPDATE/INSERT, partial rows, rows with an unknown name,
+//! `__islocal` with a name), and DEV-25 (rows of another parent are not moved). Since K2/K3 (handoff-keputusan, U5):
+//! `_save_passwords` does not touch the `__Auth` of foreign child rows (synthetic child meta with a Password through
+//! `Metas::set_meta`), the original parent that is already submitted does not change, and a save without a child that
+//! has a Password adds no queries. All writes are rolled back.
 //!
-//! Butuh DB pribadi berisi snapshot (`scripts/karat-env.sh`), bukan `karat_dev`:
+//! Needs a private DB with the snapshot (`scripts/karat-env.sh`), not `karat_dev`:
 //!
 //! ```text
 //! KARAT_DB=karat_m3s08 KARAT_SITES_DIR=var/sites-karat_m3s08 scripts/karat-env.sh
@@ -22,10 +22,10 @@ use serde_json::{Value as Json, json};
 use std::path::PathBuf;
 use std::sync::Arc;
 
-/// Uji di file ini berjalan berurutan: semuanya menulis `tabKT Ref Doc`/`tabKT Ref Doc Item` di transaksi yang
-/// di-rollback, dan gap lock indeks `parent` (`FOR UPDATE` di `get_doc`, INSERT baris) antartransaksi serentak
-/// berakhir 1213. Setiap uji memakai runtime tokio di thread-nya sendiri, jadi menunggu kunci std tidak memblokir
-/// pemegangnya.
+/// The tests in this file run in order: all of them write `tabKT Ref Doc`/`tabKT Ref Doc Item` in a transaction that is
+/// rolled back, and gap locks on the `parent` index (`FOR UPDATE` in `get_doc`, row INSERT) between concurrent
+/// transactions end in 1213. Every test uses a tokio runtime on its own thread, so waiting for the std lock does not
+/// block its holder.
 static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 fn serial() -> std::sync::MutexGuard<'static, ()> {
@@ -54,12 +54,12 @@ async fn ctx() -> Option<Ctx> {
 fn obj(v: Json) -> serde_json::Map<String, Json> {
     match v {
         Json::Object(m) => m,
-        _ => panic!("bukan objek"),
+        _ => panic!("not an object"),
     }
 }
 
-/// Langkah insert yang menyentuh child (urutan `Document.insert`), tanpa validasi lain: nama induk, default child,
-/// nama child, parent ke child, timestamp, docstatus, `db_insert` induk lalu baris.
+/// The insert steps that touch children (order of `Document.insert`), without other validation: parent name, child
+/// defaults, child names, parent into the children, timestamps, docstatus, `db_insert` of the parent and then the rows.
 async fn insert(ctx: &mut Ctx, st: &mut DocState, ts: &str) {
     child::set_children_defaults(ctx, st).await.unwrap();
     let meta = st.metas.parent.clone();
@@ -112,14 +112,14 @@ fn names(st: &DocState) -> Vec<String> {
 }
 
 #[tokio::test]
-async fn insert_muat_update_dan_dev25() {
+async fn insert_load_update_and_dev25() {
     let Some(mut ctx) = ctx().await else {
-        eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+        eprintln!("KARAT_TEST_SITES is not set, skipped");
         return;
     };
     let _serial = serial();
     let ts = "2026-12-08 10:00:00.000001";
-    // Insert A: idx klien dipertahankan, idx kosong -> posisi, name klien ditimpa hash.
+    // Insert A: the client's idx is kept, empty idx -> position, the client's name is overwritten by a hash.
     let mut a = DocState::from_dict(
         &mut ctx,
         obj(
@@ -141,7 +141,7 @@ async fn insert_muat_update_dan_dev25() {
     assert_eq!(rows_a[0].get("__unsaved"), Some(&Value::Int(1)));
     assert!(
         rows_a[2].get("__unsaved").is_none(),
-        "baris ber-name bukan baris baru"
+        "a row with a name is not a new row"
     );
     assert_eq!(rows_a[2].get("owner"), Some(&Value::from("u@x")));
     assert_ne!(rows_a[2].get("name"), Some(&Value::from("klien-c")));
@@ -149,7 +149,7 @@ async fn insert_muat_update_dan_dev25() {
     let got: Vec<(i64, Option<&str>)> = db_a.iter().map(|r| (r.1, r.2.as_deref())).collect();
     assert_eq!(got, vec![(1, Some("a")), (3, Some("c")), (7, Some("b"))]);
 
-    // idx 0 di DB dibaca sebagai posisinya (urutan `ORDER BY idx`).
+    // idx 0 in the DB reads as its position (order `ORDER BY idx`).
     karat_db::execute(
         &mut ctx.db,
         "UPDATE `tabKT Ref Doc Item` SET `idx` = 0 WHERE `parent` = ? AND `note` = 'b'",
@@ -184,7 +184,7 @@ async fn insert_muat_update_dan_dev25() {
             .all(|r| r.get("parent") == Some(&Value::from(a_name.as_str())) && !child::is_new(r))
     );
 
-    // Induk B dengan satu baris.
+    // Parent B with one row.
     let mut b = DocState::from_dict(
         &mut ctx,
         obj(json!({"doctype": "KT Ref Doc", "title": "e2e-child-db-b", "items": [{"note": "milik-b"}]})),
@@ -195,7 +195,8 @@ async fn insert_muat_update_dan_dev25() {
     let b_name = b.doc.name().unwrap().to_owned();
     let rb = names(&b)[0].clone();
 
-    // Update A: c (parsial) dulu, a diubah, b dihapus, baris baru, hantu, `__islocal` ber-name, baris milik B.
+    // Update A: c (partial) first, a changed, b deleted, a new row, a ghost, `__islocal` with a name, a row that
+    // belongs to B.
     let ra = names(&a);
     let mut st = DocState::from_loaded(loaded.doc, loaded.metas);
     let items = json!([
@@ -203,7 +204,7 @@ async fn insert_muat_update_dan_dev25() {
         {"name": ra[0], "note": "a2", "idx": 2},
         {"note": "baru"},
         {"name": "e2e-child-db-hantu", "note": "hantu"},
-        {"name": "e2e-child-db-lokal", "__islocal": 1, "note": "lokal"},
+        {"name": "e2e-child-db-lokal", "__islocal": 1, "note": "local"},
         {"name": rb, "note": "diambil-a"},
     ]);
     child::set_table(
@@ -234,7 +235,7 @@ async fn insert_muat_update_dan_dev25() {
             .map(karat_doc::pyval::cstr)
             .as_deref(),
         Some(ts),
-        "creation induk"
+        "parent creation"
     );
 
     let db_a = rows(&mut ctx, &a_name).await;
@@ -242,18 +243,18 @@ async fn insert_muat_update_dan_dev25() {
         .iter()
         .map(|r| (r.0.as_str(), r.1, r.2.as_deref()))
         .collect();
-    let baru = karat_doc::pyval::cstr(rows_st[2].get("name").unwrap());
+    let new = karat_doc::pyval::cstr(rows_st[2].get("name").unwrap());
     assert_eq!(
         got,
         vec![
             (ra[2].as_str(), 1, None),
             (ra[0].as_str(), 2, Some("a2")),
-            (baru.as_str(), 3, Some("baru")),
-            ("e2e-child-db-lokal", 5, Some("lokal")),
+            (new.as_str(), 3, Some("baru")),
+            ("e2e-child-db-lokal", 5, Some("local")),
         ],
-        "c parsial mengosongkan note, b dihapus, hantu dan baris B tidak tersimpan"
+        "a partial c clears note, b is deleted, the phantom row and row B are not stored"
     );
-    // DEV-25: baris B tetap milik B, isinya tidak berubah.
+    // DEV-25: B's row still belongs to B, its content does not change.
     let db_b = rows(&mut ctx, &b_name).await;
     assert_eq!(db_b.len(), 1);
     assert_eq!(
@@ -261,7 +262,7 @@ async fn insert_muat_update_dan_dev25() {
         (rb.as_str(), Some("milik-b"))
     );
 
-    // Tabel kosong menghapus semua baris induk ini saja.
+    // An empty table deletes all rows of this parent only.
     child::set_table(&mut st.doc, &st.metas, "items", Value::Null).unwrap();
     child::update_children(&mut ctx, &mut st).await.unwrap();
     assert!(rows(&mut ctx, &a_name).await.is_empty());
@@ -271,9 +272,9 @@ async fn insert_muat_update_dan_dev25() {
 }
 
 #[tokio::test]
-async fn from_dict_bentuk_salah_dan_doctype_bukan_string() {
+async fn from_dict_wrong_shape_and_non_string_doctype() {
     let Some(mut ctx) = ctx().await else {
-        eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+        eprintln!("KARAT_TEST_SITES is not set, skipped");
         return;
     };
     let _serial = serial();
@@ -291,7 +292,8 @@ async fn from_dict_bentuk_salah_dan_doctype_bukan_string() {
         .await
         .unwrap_err();
     assert_eq!(err.exc, ExcType::ValueError);
-    // Tanpa pipeline request (ServerPaths) modul tidak bisa di-resolve: D-4; bentuk unhashable/float tetap nyata.
+    // Without the request pipeline (ServerPaths) the module cannot be resolved: D-4; the unhashable/float shapes are
+    // still real.
     for (doctype, want) in [
         (
             json!(["a"]),
@@ -315,7 +317,7 @@ async fn from_dict_bentuk_salah_dan_doctype_bukan_string() {
     ctx.db.rollback_and_chain().await.unwrap();
 }
 
-/// `__Auth.password` untuk satu baris KT Ref Doc Item (`fieldname` `note`), None bila tidak ada.
+/// `__Auth.password` of one KT Ref Doc Item row (`fieldname` `note`), None when there is none.
 async fn auth(ctx: &mut Ctx, name: &str) -> Option<String> {
     let rows = karat_db::sql(
         &mut ctx.db,
@@ -339,7 +341,7 @@ async fn set_auth(ctx: &mut Ctx, name: &str, token: &str) {
     .unwrap();
 }
 
-/// Muat ulang induk lalu ganti tabel `items` (seperti `savedocs`/REST yang mengirim baris), siap untuk
+/// Reload the parent, then replace the `items` table (like `savedocs`/REST sending the rows), ready for
 /// `lifecycle::save`.
 async fn loaded_with_items(ctx: &mut Ctx, name: &str, items: &Json) -> DocState {
     let loaded = karat_doc::get_doc(ctx, "KT Ref Doc", name, true)
@@ -357,7 +359,7 @@ async fn loaded_with_items(ctx: &mut Ctx, name: &str, items: &Json) -> DocState 
     st
 }
 
-/// Statement transaksi request yang terekam.
+/// The recorded statements of the request transaction.
 fn statements(events: &[TxEvent]) -> Vec<String> {
     events
         .iter()
@@ -368,15 +370,15 @@ fn statements(events: &[TxEvent]) -> Vec<String> {
         .collect()
 }
 
-/// K2/K3 (U5, DEV-25): `_save_passwords` baris child (`model/document.py:_save_passwords` 3475-3496, `_validate`
-/// :1095) tidak menulis atau menghapus `__Auth` milik baris induk lain atau field Table lain, termasuk baris
-/// `__islocal` yang `name` kiriman klien bertabrakan dan nama beda huruf (collation `utf8mb4_unicode_ci`). Bintang
-/// di memori tetap dipasang seperti upstream. Meta child sintetis: `KT Ref Doc Item.note` (Data, varchar 140)
-/// menjadi Password di memori.
+/// K2/K3 (U5, DEV-25): `_save_passwords` of child rows (`model/document.py:_save_passwords` 3475-3496, `_validate`
+/// :1095) neither writes nor deletes the `__Auth` of rows that belong to another parent or another Table field,
+/// including `__islocal` rows whose client-sent `name` collides and names that differ in letter case (collation
+/// `utf8mb4_unicode_ci`). The asterisks in memory are still set as upstream. Synthetic child meta:
+/// `KT Ref Doc Item.note` (Data, varchar 140) becomes a Password in memory.
 #[tokio::test]
-async fn auth_baris_child_asing_tidak_disentuh() {
+async fn auth_of_foreign_child_row_untouched() {
     let Some(mut ctx) = ctx().await else {
-        eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+        eprintln!("KARAT_TEST_SITES is not set, skipped");
         return;
     };
     let _serial = serial();
@@ -404,30 +406,30 @@ async fn auth_baris_child_asing_tidak_disentuh() {
     insert(&mut ctx, &mut a, ts).await;
     let a_name = a.doc.name().unwrap().to_owned();
     let ra = names(&a);
-    // Baris milik field Table lain di induk A (`parentfield` berbeda).
-    let lain = "e2e-child-db-auth-lain";
+    // A row that belongs to another Table field in parent A (different `parentfield`).
+    let another = "e2e-child-db-auth-lain";
     karat_db::execute(
         &mut ctx.db,
         "INSERT INTO `tabKT Ref Doc Item` (`name`, `parent`, `parenttype`, `parentfield`, `idx`, `docstatus`, `note`) \
          VALUES (?, ?, 'KT Ref Doc', 'items_lain', 1, 0, 'lain')",
-        &[Value::from(lain), Value::from(a_name.as_str())],
+        &[Value::from(another), Value::from(a_name.as_str())],
     )
     .await
     .unwrap();
-    for n in rb.iter().chain(&ra).chain([&lain.to_owned()]) {
+    for n in rb.iter().chain(&ra).chain([&another.to_owned()]) {
         set_auth(&mut ctx, n, &format!("token-{n}")).await;
     }
 
-    let besar = rb[0].to_uppercase();
-    assert_ne!(besar, rb[0], "nama hash memuat huruf");
+    let big = rb[0].to_uppercase();
+    assert_ne!(big, rb[0], "the hash name contains letters");
     let items = json!([
         {"name": ra[0], "note": "rahasia-a"},
         {"name": ra[1], "note": ""},
         {"name": rb[0], "note": "curi-b1"},
         {"name": rb[1], "note": ""},
         {"name": rb[2], "__islocal": 1, "note": "lokal-b3"},
-        {"name": besar, "note": "huruf-besar"},
-        {"name": lain, "note": "field-lain"},
+        {"name": big, "note": "huruf-besar"},
+        {"name": another, "note": "field-lain"},
         {"note": "baru"},
     ]);
     let mut st = loaded_with_items(&mut ctx, &a_name, &items).await;
@@ -443,7 +445,7 @@ async fn auth_baris_child_asing_tidak_disentuh() {
     karat_doc::lifecycle::save(&mut ctx, &mut st).await.unwrap();
     let sqls = statements(&ctx.db.stop_recording());
 
-    // Bintang di memori untuk semua nilai terisi, termasuk baris asing (respons sama dengan oracle).
+    // Asterisks in memory for all non-empty values, including foreign rows (the same response as the oracle).
     let notes: Vec<Value> = st.doc.children["items"]
         .iter()
         .map(|r| r.get("note").cloned().unwrap_or(Value::Null))
@@ -462,30 +464,31 @@ async fn auth_baris_child_asing_tidak_disentuh() {
             stars(4),
         ]
     );
-    // `__Auth` baris asing tidak berubah: nilai terisi tidak ditimpa, nilai kosong tidak menghapus, `__islocal`
-    // bertabrakan (lalu dinamai ulang oleh retry hash `db_insert`) dan nama beda huruf tidak menulis.
+    // `__Auth` of the foreign rows does not change: a non-empty value is not overwritten, an empty value does not
+    // delete, a colliding `__islocal` (then renamed by the hash retry of `db_insert`) and names that differ in letter
+    // case do not write.
     for n in [&rb[0], &rb[1], &rb[2]] {
         assert_eq!(
             auth(&mut ctx, n).await.as_deref(),
             Some(format!("token-{n}").as_str()),
-            "__Auth baris B {n}"
+            "__Auth of row B {n}"
         );
     }
     assert_eq!(
-        auth(&mut ctx, lain).await.as_deref(),
-        Some(format!("token-{lain}").as_str()),
-        "__Auth baris field Table lain"
+        auth(&mut ctx, another).await.as_deref(),
+        Some(format!("token-{another}").as_str()),
+        "__Auth of a row of another Table field"
     );
-    // Baris milik A tetap seperti upstream: terisi -> token Fernet baru, kosong -> dihapus.
+    // A's own rows stay as upstream: non-empty -> a new Fernet token, empty -> deleted.
     let own = auth(&mut ctx, &ra[0]).await.unwrap();
     assert!(own.starts_with("gAAAAA"), "token Fernet: {own}");
     assert_eq!(auth(&mut ctx, &ra[1]).await, None);
-    let baru = karat_doc::pyval::cstr(st.doc.children["items"][7].get("name").unwrap());
-    assert!(auth(&mut ctx, &baru).await.unwrap().starts_with("gAAAAA"));
-    let lokal = karat_doc::pyval::cstr(st.doc.children["items"][4].get("name").unwrap());
-    assert_ne!(lokal, rb[2], "retry hash db_insert memberi nama baru");
-    assert_eq!(auth(&mut ctx, &lokal).await, None);
-    // Baris asing tetap di induk asal (DEV-25).
+    let new = karat_doc::pyval::cstr(st.doc.children["items"][7].get("name").unwrap());
+    assert!(auth(&mut ctx, &new).await.unwrap().starts_with("gAAAAA"));
+    let local = karat_doc::pyval::cstr(st.doc.children["items"][4].get("name").unwrap());
+    assert_ne!(local, rb[2], "the db_insert hash retry gives a new name");
+    assert_eq!(auth(&mut ctx, &local).await, None);
+    // The foreign rows stay with their original parent (DEV-25).
     let db_b = rows(&mut ctx, b.doc.name().unwrap()).await;
     let got: Vec<(&str, Option<&str>)> = db_b
         .iter()
@@ -498,8 +501,8 @@ async fn auth_baris_child_asing_tidak_disentuh() {
     ];
     want.sort_by_key(|w| w.1);
     assert_eq!(got, want);
-    // Satu query penjaga per field Table, diulang selama ada pemetaan baru: (1) rb0, rb1, rb2, lain; (2) nama
-    // beda huruf rb0; (3) tanpa temuan.
+    // One guard query per Table field, repeated as long as there are new mappings: (1) rb0, rb1, rb2, others; (2) the
+    // name of rb0 in different letter case; (3) nothing found.
     let guard: Vec<&String> = sqls
         .iter()
         .filter(|s| s.starts_with("SELECT FIELD(`name`"))
@@ -508,12 +511,12 @@ async fn auth_baris_child_asing_tidak_disentuh() {
     ctx.db.rollback_and_chain().await.unwrap();
 }
 
-/// K2: simpan DocType yang child-nya tanpa field Password tidak menambah query (tidak ada query penjaga dan tidak
-/// ada statement `__Auth`).
+/// K2: saving a DocType whose children have no Password field adds no queries (no guard query and no
+/// `__Auth` statement).
 #[tokio::test]
-async fn tanpa_password_child_tanpa_query_tambahan() {
+async fn child_without_password_adds_no_query() {
     let Some(mut ctx) = ctx().await else {
-        eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+        eprintln!("KARAT_TEST_SITES is not set, skipped");
         return;
     };
     let _serial = serial();
@@ -541,14 +544,14 @@ async fn tanpa_password_child_tanpa_query_tambahan() {
     ctx.db.rollback_and_chain().await.unwrap();
 }
 
-/// K3 (DEV-25): induk asal ber-`docstatus` 1. Setelah induk lain disimpan dengan baris milik induk asal (nilai
-/// diubah), baris tetap di induk asal, isi dan `docstatus`-nya tidak berubah, dan tidak tersimpan di induk yang
-/// disimpan. Upstream (`update_child_table` -> `db_update` `WHERE name=%s`) memindahkannya dan melewati
-/// imutabilitas dokumen submit.
+/// K3 (DEV-25): an original parent with `docstatus` 1. After another parent is saved with a row of the original parent
+/// (value changed), the row stays with the original parent, its content and `docstatus` do not change, and it is not
+/// stored under the parent that was saved. Upstream (`update_child_table` -> `db_update` `WHERE name=%s`) moves it and
+/// bypasses the immutability of a submitted document.
 #[tokio::test]
-async fn induk_asal_submit_tidak_berubah() {
+async fn submitted_original_parent_unchanged() {
     let Some(mut ctx) = ctx().await else {
-        eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+        eprintln!("KARAT_TEST_SITES is not set, skipped");
         return;
     };
     let _serial = serial();
@@ -613,23 +616,24 @@ async fn induk_asal_submit_tidak_berubah() {
     .unwrap();
     assert_eq!(
         after, before,
-        "baris induk asal (docstatus 1) tidak berubah"
+        "the row of the original parent (docstatus 1) is unchanged"
     );
     assert!(after.iter().all(|r| r["docstatus"] == Value::Int(1)));
     let db_a = rows(&mut ctx, &a_name).await;
     let got: Vec<&str> = db_a.iter().map(|r| r.0.as_str()).collect();
-    assert_eq!(got, vec![ra[0].as_str()], "baris B tidak tersimpan di A");
+    assert_eq!(got, vec![ra[0].as_str()], "row B is not stored in A");
     ctx.db.rollback_and_chain().await.unwrap();
 }
 
-/// L4-01: update after submit dengan baris milik induk submitted lain. Pembanding baris = `frappe.get_doc(d.doctype,
-/// d.name)` (`model/document.py:_validate_update_after_submit`), jadi baris asing dibandingkan dengan isi DB-nya:
-/// nilai identik lolos (oracle lalu memindah baris itu ke induk ini; Karat tidak, DEV-25: baris tetap di induk asal
-/// dan isinya tidak berubah), nilai berbeda UpdateAfterSubmitError, `name` yang tidak ada di DB DoesNotExistError.
+/// L4-01: update after submit with a row of another submitted parent. The row is compared with
+/// `frappe.get_doc(d.doctype, d.name)` (`model/document.py:_validate_update_after_submit`), so a foreign row is
+/// compared with its DB content: identical values pass (the oracle then moves the row to this parent; Karat does not,
+/// DEV-25: the row stays with the original parent and its content does not change), different values
+/// UpdateAfterSubmitError, a `name` that is not in the DB DoesNotExistError.
 #[tokio::test]
-async fn uas_baris_induk_lain() {
+async fn uas_row_of_other_parent() {
     let Some(mut ctx) = ctx().await else {
-        eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+        eprintln!("KARAT_TEST_SITES is not set, skipped");
         return;
     };
     let _serial = serial();
@@ -664,7 +668,7 @@ async fn uas_baris_induk_lain() {
     let row_sql = "SELECT `name`, `parent`, `item`, `qty`, `rate`, `note`, `docstatus` FROM `tabKT Validate Row` \
                    WHERE `parent` IN (?, ?) ORDER BY `parent`, `idx`";
     let args = [Value::from(a.as_str()), Value::from(b.as_str())];
-    let awal = karat_db::sql(&mut ctx.db, row_sql, &args).await.unwrap();
+    let initial = karat_db::sql(&mut ctx.db, row_sql, &args).await.unwrap();
 
     async fn uas(ctx: &mut Ctx, b: &str, items: Json) -> karat_core::FrappeResult<()> {
         let loaded = karat_doc::get_doc(ctx, "KT Validate", b, false)
@@ -681,7 +685,7 @@ async fn uas_baris_induk_lain() {
         karat_doc::lifecycle::save(ctx, &mut st).await
     }
 
-    // Nilai berbeda dari DB baris A -> UpdateAfterSubmitError (sebelum L4-01: DoesNotExistError).
+    // A value that differs from the DB of row A -> UpdateAfterSubmitError (before L4-01: DoesNotExistError).
     let e = uas(
         &mut ctx,
         &b,
@@ -695,7 +699,7 @@ async fn uas_baris_induk_lain() {
         "Row #1: Not allowed to change <strong>Qty</strong> after submission from <strong>1</strong> to \
          <strong>5</strong>"
     );
-    // `name` yang tidak ada di DB.
+    // A `name` that is not in the DB.
     let e = uas(
         &mut ctx,
         &b,
@@ -708,7 +712,7 @@ async fn uas_baris_induk_lain() {
         e.message,
         "KT Validate Row e2e-child-db-uas-tidak-ada not found"
     );
-    // Nilai identik (field allow_on_submit `note` boleh beda) -> lolos; baris A tidak berubah (DEV-25).
+    // Identical values (the allow_on_submit field `note` may differ) -> passes; row A does not change (DEV-25).
     uas(
         &mut ctx,
         &b,
@@ -716,21 +720,21 @@ async fn uas_baris_induk_lain() {
     )
     .await
     .unwrap();
-    let akhir = karat_db::sql(&mut ctx.db, row_sql, &args).await.unwrap();
-    let a_awal: Vec<_> = awal
+    let ending = karat_db::sql(&mut ctx.db, row_sql, &args).await.unwrap();
+    let a_before: Vec<_> = initial
         .iter()
         .filter(|r| r["parent"] == Value::from(a.as_str()))
         .collect();
-    let a_akhir: Vec<_> = akhir
+    let a_after: Vec<_> = ending
         .iter()
         .filter(|r| r["parent"] == Value::from(a.as_str()))
         .collect();
-    assert_eq!(a_akhir, a_awal, "baris induk A tidak berubah");
+    assert_eq!(a_after, a_before, "the rows of parent A are unchanged");
     assert!(
-        akhir.iter().all(
+        ending.iter().all(
             |r| r["name"] != Value::from(ra.as_str()) || r["parent"] == Value::from(a.as_str())
         ),
-        "baris A tidak pindah ke B"
+        "row A does not move to B"
     );
     ctx.db.rollback_and_chain().await.unwrap();
 }

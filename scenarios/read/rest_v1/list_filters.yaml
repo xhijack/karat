@@ -1,7 +1,7 @@
-# Bentuk filters /api/resource lewat frappe.client.get_list (reportview.validate_args: parse_json json.loads,
-# validate_filters list 3 = [field, op, value], list 4 = [doctype, field, op, value], selain list diiterasi):
-# dict, list, or_filters, filters kosong (WHERE name=''), string JSON (iterasi karakter), JSON rusak, operator tak
-# dikenal (KeyError), filter field child.
+# Shapes of filters on /api/resource through frappe.client.get_list (reportview.validate_args: parse_json json.loads,
+# validate_filters list of 3 = [field, op, value], list of 4 = [doctype, field, op, value], anything other than a list
+# is iterated): dict, list, or_filters, empty filters (WHERE name=''), JSON string (iterates over characters), broken
+# JSON, unknown operator (KeyError), filter on a child field.
 name: read/rest_v1/list_filters
 as: Administrator
 milestone: M2
@@ -15,7 +15,7 @@ steps:
       query: { fields: '["name","status"]', filters: '{"name":["like","kt-m2-00%"],"status":"Open"}', order_by: name asc }
     expect_same: [status, raw]
 
-  - name: list tiga dan empat elemen
+  - name: list of three and four elements
     request:
       method: GET
       path: /api/resource/KT%20Simple
@@ -47,35 +47,35 @@ steps:
         order_by: name asc
     expect_same: [status, raw]
 
-  - name: or_filters list berisi string ditolak pydantic
+  - name: or_filters list holding a string rejected by pydantic
     request:
       method: QUERY
       path: /api/resource/KT%20Simple
       json: { or_filters: [name] }
     expect_same: [status, body, raw]
 
-  - name: filters kosong WHERE name kosong
+  - name: empty filters WHERE name empty
     request:
       method: GET
       path: /api/resource/KT%20Simple
       query: { filters: '' }
     expect_same: [status, raw]
 
-  - name: filters string JSON diiterasi per karakter
+  - name: filters JSON string is iterated per character
     request:
       method: GET
       path: /api/resource/KT%20Simple
       query: { filters: '"kt-simple-seed-2"' }
     expect_same: [status, body, raw]
 
-  - name: filters angka JSON ditolak pydantic
+  - name: filters number JSON rejected by pydantic
     request:
       method: QUERY
       path: /api/resource/KT%20Simple
       json: { filters: 5 }
     expect_same: [status, body, raw]
 
-  - name: operator tak dikenal KeyError
+  - name: unknown operator KeyError
     request:
       method: GET
       path: /api/resource/KT%20Simple
@@ -92,7 +92,7 @@ steps:
         order_by: name asc
     expect_same: [status, raw]
 
-  - name: filters JSON rusak
+  - name: filters broken JSON
     request:
       method: GET
       path: /api/resource/KT%20Simple

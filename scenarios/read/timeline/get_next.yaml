@@ -1,38 +1,39 @@
-# frappe.desk.form.utils.get_next (FR-DESK-7, M5 S19; frappe/desk/form/utils.py:get_next 83-146,
-# _sort_field_fallback 149-163; timeline.md 2.12, T-17): tombol Previous/Next form Desk (`form/toolbar.js`
-# `frappe.desk.form.utils.get_next`). Nilai sort dokumen `value` dibaca tanpa cek izin; `prev == is_ascending` (int vs
-# bool: hanya 0/1); kolom standar dan numerik tanpa IFNULL, Data `""`; query frappe.qb.get_query dengan izin dan User
-# Permission; tanpa hasil respons hanya `_server_messages` "No further records". Data seed KT Simple kt-m2-001..040
-# (creation berurutan, title/qty beragam); langkah arah "lebih baru" tidak dipakai di seed terbaru supaya dokumen e2e
-# agen lain di oracle hidup tidak ikut. G3C-1 (G3-fix-u, K-M5-49, DEV-45 diperluas): `sort_field` ber-mask tanpa izin
-# unmask (KT Types `masked_note`) atau permlevel tak terbaca (`hidden_amount`, permlevel 2) bagi user_limited diganti
-# diam-diam dengan `creation` di Karat; oracle mengurutkan menurut nilai asli (`table[sort_field]` tanpa cek izin
-# field), jadi langkah itu ber-`deviation: DEV-45`. Kontrol: user_sysmgr (izin mask, System Manager) dan sort
-# `creation` user_limited identik. G4B-3 (G4-fix-u, K-M5-69): ejaan lain menurut pencocokan identifier MariaDB
-# (`MASKED_NOTE`, `maſked_note`, `HIDDEN_AMOUNT`, `hıdden_amount`) juga ber-`deviation: DEV-45`, kontrol user_sysmgr
-# identik. KT Types seed ktt-001.. (creation berurutan); arah naik dari dokumen awal saja.
-# Baca saja.
+# frappe.desk.form.utils.get_next (FR-DESK-7, M5 S19; frappe/desk/form/utils.py:get_next 83-146, _sort_field_fallback
+# 149-163; timeline.md 2.12, T-17): the Previous/Next buttons of the Desk form (`form/toolbar.js`
+# `frappe.desk.form.utils.get_next`). The sort `value` of the document is read without a permission check;
+# `prev == is_ascending` (int vs bool: only 0/1); standard and numeric columns without IFNULL, Data `""`; the
+# frappe.qb.get_query query with permissions and User Permission; without a result the response is only
+# `_server_messages` "No further records". Seed data KT Simple kt-m2-001..040 (consecutive creation, varied title/qty);
+# steps in the "newer" direction are not used on the newest seed so that e2e documents of other agents on the live
+# oracle are not included. G3C-1 (G3-fix-u, K-M5-49, DEV-45 extended): a `sort_field` with mask and without the unmask
+# permission (KT Types `masked_note`) or with a permlevel that user_limited cannot read (`hidden_amount`, permlevel 2)
+# is silently replaced with `creation` in Karat; the oracle sorts by the original value (`table[sort_field]` without a
+# field permission check), so those steps have `deviation: DEV-45`. Controls: user_sysmgr (mask permission, System
+# Manager) and the sort `creation` of user_limited are identical. G4B-3 (G4-fix-u, K-M5-69): other spellings under
+# MariaDB identifier matching (`MASKED_NOTE`, `maſked_note`, `HIDDEN_AMOUNT`, `hıdden_amount`) also have
+# `deviation: DEV-45`, the user_sysmgr control is identical. KT Types seeds ktt-001.. (consecutive creation); only the
+# ascending direction from the first document. Read only.
 name: read/timeline/get_next
 as: Administrator
 milestone: M5
 headers:
   Accept: application/json
 steps:
-  - name: desc creation prev 0 (lebih lama)
+  - name: desc creation prev 0 (older)
     request:
       method: GET
       path: /api/method/frappe.desk.form.utils.get_next
       query: { doctype: KT Simple, value: kt-m2-010, prev: "0", sort_order: desc, sort_field: creation }
     expect_same: [status, body]
 
-  - name: desc creation prev 1 (lebih baru)
+  - name: desc creation prev 1 (newer)
     request:
       method: GET
       path: /api/method/frappe.desk.form.utils.get_next
       query: { doctype: KT Simple, value: kt-m2-010, prev: "1" }
     expect_same: [status, body]
 
-  - name: asc prev 0 (arah naik)
+  - name: asc prev 0 (ascending)
     request:
       method: POST
       path: /api/method/frappe.desk.form.utils.get_next
@@ -46,7 +47,7 @@ steps:
       query: { doctype: KT Simple, value: kt-m2-010, prev: "1", sort_order: asc, sort_field: modified }
     expect_same: [status, body]
 
-  - name: prev 2 (bukan 0/1, selalu arah naik)
+  - name: prev 2 (not 0/1, always ascending)
     request:
       method: GET
       path: /api/method/frappe.desk.form.utils.get_next
@@ -60,14 +61,14 @@ steps:
       query: { doctype: KT Simple, value: kt-m2-005, prev: "0", sort_order: desc, sort_field: title }
     expect_same: [status, body]
 
-  - name: sort title asc prev 0 (huruf beda, collation)
+  - name: sort title asc prev 0 (different letters, collation)
     request:
       method: GET
       path: /api/method/frappe.desk.form.utils.get_next
       query: { doctype: KT Simple, value: kt-m2-002, prev: "0", sort_order: asc, sort_field: title }
     expect_same: [status, body]
 
-  - name: sort qty (Int tanpa IFNULL) seri dipecah name
+  - name: sort qty (Int without IFNULL), ties broken by name
     request:
       method: GET
       path: /api/method/frappe.desk.form.utils.get_next
@@ -88,21 +89,21 @@ steps:
       query: { doctype: KT Simple, value: kt-m2-020, prev: "0", filters: '[["qty", "<", 0]]' }
     expect_same: [status, body]
 
-  - name: dokumen pertama tanpa hasil (No further records)
+  - name: first document gives no result (No further records)
     request:
       method: GET
       path: /api/method/frappe.desk.form.utils.get_next
       query: { doctype: KT Simple, value: kt-m2-001, prev: "0" }
     expect_same: [status, body]
 
-  - name: value tidak ada (nilai sort None, tanpa hasil)
+  - name: value does not exist (sort value None, no result)
     request:
       method: GET
       path: /api/method/frappe.desk.form.utils.get_next
       query: { doctype: KT Simple, value: kt-tidak-ada, prev: "0" }
     expect_same: [status, body]
 
-  - name: user_perm prev 0 (izin menyaring, tanpa hasil)
+  - name: user_perm prev 0 (permissions filter, no result)
     request:
       method: GET
       path: /api/method/frappe.desk.form.utils.get_next
@@ -110,7 +111,7 @@ steps:
       headers: { Authorization: "token ktpermkey000001:ktpermsec000001", Cookie: "sid=Guest" }
     expect_same: [status, body]
 
-  - name: user_perm prev 1 (hanya kt-simple-seed-1)
+  - name: user_perm prev 1 (only kt-simple-seed-1)
     request:
       method: GET
       path: /api/method/frappe.desk.form.utils.get_next
@@ -118,7 +119,7 @@ steps:
       headers: { Authorization: "token ktpermkey000001:ktpermsec000001", Cookie: "sid=Guest" }
     expect_same: [status, body]
 
-  - name: user_limited tanpa read DocType (403)
+  - name: user_limited without read on the DocType (403)
     request:
       method: GET
       path: /api/method/frappe.desk.form.utils.get_next
@@ -126,21 +127,21 @@ steps:
       headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "sid=Guest" }
     expect_same: [status, error_shape]
 
-  - name: prev bukan angka (ValueError)
+  - name: prev not a number (ValueError)
     request:
       method: GET
       path: /api/method/frappe.desk.form.utils.get_next
       query: { doctype: KT Simple, value: kt-m2-010, prev: "x" }
     expect_same: [status, error_shape]
 
-  - name: tanpa prev (TypeError)
+  - name: without prev (TypeError)
     request:
       method: GET
       path: /api/method/frappe.desk.form.utils.get_next
       query: { doctype: KT Simple, value: kt-m2-010 }
     expect_same: [status, error_shape]
 
-  - name: user_limited sort masked_note asc (DEV-45, ganti creation)
+  - name: user_limited sort masked_note asc (DEV-45, replaced by creation)
     request:
       method: GET
       path: /api/method/frappe.desk.form.utils.get_next
@@ -149,7 +150,7 @@ steps:
     expect_same: [status, body]
     deviation: DEV-45
 
-  - name: user_limited sort masked_note asc dari NULL (DEV-45)
+  - name: user_limited sort masked_note asc from NULL (DEV-45)
     request:
       method: GET
       path: /api/method/frappe.desk.form.utils.get_next
@@ -158,7 +159,7 @@ steps:
     expect_same: [status, body]
     deviation: DEV-45
 
-  - name: user_limited sort hidden_amount permlevel 2 asc (DEV-45, ganti creation)
+  - name: user_limited sort hidden_amount permlevel 2 asc (DEV-45, replaced by creation)
     request:
       method: GET
       path: /api/method/frappe.desk.form.utils.get_next
@@ -167,11 +168,11 @@ steps:
     expect_same: [status, body]
     deviation: DEV-45
 
-  # G4B-3 (G4-fix-u, K-M5-69, review G4): MariaDB mencocokkan identifier kolom tanpa peka huruf menurut lipatan
-  # Unicode-nya (11.8: utf8mb3_general1400_as_ci), jadi ejaan lain nama field tersembunyi (huruf besar, U+017F
-  # `ſ`, U+0131 `ı`) memakai kolom yang sama di oracle; Karat mengkanonikalisasinya lewat pencocokan identifier
-  # MariaDB lalu menggantinya dengan `creation` (DEV-45).
-  - name: user_limited sort MASKED_NOTE asc (DEV-45, ejaan huruf besar)
+  # G4B-3 (G4-fix-u, K-M5-69, review G4): MariaDB matches column identifiers case-insensitively with its own Unicode
+  # folding (11.8: utf8mb3_general1400_as_ci), so other spellings of a hidden field name (uppercase, U+017F
+  # `ſ`, U+0131 `ı`) use the same column on the oracle; Karat canonicalizes them through MariaDB identifier
+  # matching and then replaces them with `creation` (DEV-45).
+  - name: user_limited sort MASKED_NOTE asc (DEV-45, uppercase spelling)
     request:
       method: GET
       path: /api/method/frappe.desk.form.utils.get_next
@@ -180,7 +181,7 @@ steps:
     expect_same: [status, body]
     deviation: DEV-45
 
-  - name: user_limited sort maſked_note asc (DEV-45, lipatan U+017F)
+  - name: user_limited sort maſked_note asc (DEV-45, U+017F folding)
     request:
       method: GET
       path: /api/method/frappe.desk.form.utils.get_next
@@ -189,7 +190,7 @@ steps:
     expect_same: [status, body]
     deviation: DEV-45
 
-  - name: user_limited sort HIDDEN_AMOUNT asc (DEV-45, ejaan huruf besar)
+  - name: user_limited sort HIDDEN_AMOUNT asc (DEV-45, uppercase spelling)
     request:
       method: GET
       path: /api/method/frappe.desk.form.utils.get_next
@@ -198,7 +199,7 @@ steps:
     expect_same: [status, body]
     deviation: DEV-45
 
-  - name: user_limited sort hıdden_amount asc (DEV-45, lipatan U+0131)
+  - name: user_limited sort hıdden_amount asc (DEV-45, U+0131 folding)
     request:
       method: GET
       path: /api/method/frappe.desk.form.utils.get_next
@@ -207,7 +208,7 @@ steps:
     expect_same: [status, body]
     deviation: DEV-45
 
-  - name: user_limited sort creation asc KT Types (kontrol pengganti)
+  - name: user_limited sort creation asc KT Types (control for the replacement)
     request:
       method: GET
       path: /api/method/frappe.desk.form.utils.get_next
@@ -215,7 +216,7 @@ steps:
       headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "sid=Guest" }
     expect_same: [status, body]
 
-  - name: user_limited sort title asc KT Types (kontrol field terbaca)
+  - name: user_limited sort title asc KT Types (control for a readable field)
     request:
       method: GET
       path: /api/method/frappe.desk.form.utils.get_next
@@ -223,7 +224,7 @@ steps:
       headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "sid=Guest" }
     expect_same: [status, body]
 
-  - name: user_sysmgr sort masked_note asc (kontrol izin mask)
+  - name: user_sysmgr sort masked_note asc (control for the mask permission)
     request:
       method: GET
       path: /api/method/frappe.desk.form.utils.get_next
@@ -231,7 +232,7 @@ steps:
       headers: { Authorization: "token ktsysmgrkey0001:ktsysmgrsec0001", Cookie: "sid=Guest" }
     expect_same: [status, body]
 
-  - name: user_sysmgr sort hidden_amount asc (kontrol permlevel 2)
+  - name: user_sysmgr sort hidden_amount asc (control for permlevel 2)
     request:
       method: GET
       path: /api/method/frappe.desk.form.utils.get_next
@@ -239,7 +240,7 @@ steps:
       headers: { Authorization: "token ktsysmgrkey0001:ktsysmgrsec0001", Cookie: "sid=Guest" }
     expect_same: [status, body]
 
-  - name: user_sysmgr sort maſked_note asc (kontrol izin mask, lipatan U+017F)
+  - name: user_sysmgr sort maſked_note asc (control for the mask permission, U+017F folding)
     request:
       method: GET
       path: /api/method/frappe.desk.form.utils.get_next
@@ -247,7 +248,7 @@ steps:
       headers: { Authorization: "token ktsysmgrkey0001:ktsysmgrsec0001", Cookie: "sid=Guest" }
     expect_same: [status, body]
 
-  - name: user_sysmgr sort HIDDEN_AMOUNT asc (kontrol permlevel 2, huruf besar)
+  - name: user_sysmgr sort HIDDEN_AMOUNT asc (control for permlevel 2, uppercase)
     request:
       method: GET
       path: /api/method/frappe.desk.form.utils.get_next

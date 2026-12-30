@@ -1,19 +1,19 @@
 # W8 (S9, M4; FR-DESK-4 Report Builder "Delete"): desk/reportview.py:delete_report (POST/DELETE, `name: str | int`)
-# sebagai user_limited (token): `frappe.get_doc("Report", name)` (DoesNotExistError 404), report standar, report
-# milik Administrator tanpa izin delete, metode HTTP lain. Tidak ada yang terhapus (isolation shared).
+# as user_limited (token): `frappe.get_doc("Report", name)` (DoesNotExistError 404), a standard report, a report
+# owned by Administrator without delete permission, other HTTP methods. Nothing is deleted (isolation shared).
 name: write/report/delete_report_limited_reject
 milestone: M4
 headers:
   Accept: application/json
   Authorization: "token ktlimitedkey001:ktlimitedsec001"
 steps:
-  - name: report tidak ada
+  - name: report does not exist
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.delete_report
       form: { name: "e2e-${uniq}-nope" }
     expect_same: [status, error_shape, body]
-  - name: report standar tidak boleh dihapus
+  - name: standard report may not be deleted
     request:
       method: DELETE
       path: /api/method/frappe.desk.reportview.delete_report
@@ -21,13 +21,13 @@ steps:
     expect_same: [status, error_shape, body]
     db_check:
       - { table: tabReport, where: "name = 'Document Share Report'", columns: [name, modified] }
-  - name: report milik Administrator tanpa izin delete
+  - name: report owned by Administrator without delete permission
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.delete_report
       form: { name: kt4-report-admin }
     expect_same: [status, error_shape, body]
-  - name: report tanpa Has Role milik Administrator
+  - name: report without Has Role owned by Administrator
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.delete_report
@@ -35,19 +35,19 @@ steps:
     expect_same: [status, error_shape, body]
     db_check:
       - { table: tabReport, where: "name like 'kt4-report-%'", columns: [name, owner, modified] }
-  - name: nama int 0 cocok numerik dengan report standar pertama
+  - name: int name 0 numerically matches the first standard report
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.delete_report
       json: { name: 0 }
     expect_same: [status, error_shape, body]
-  - name: PUT ditolak
+  - name: PUT rejected
     request:
       method: PUT
       path: /api/method/frappe.desk.reportview.delete_report
       form: { name: kt4-report-limited }
     expect_same: [status, error_shape, body]
-  - name: GET ditolak
+  - name: GET rejected
     request:
       method: GET
       path: /api/method/frappe.desk.reportview.delete_report

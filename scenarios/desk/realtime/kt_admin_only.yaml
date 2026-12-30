@@ -1,7 +1,7 @@
-# Bukti negatif `doctype_subscribe` dengan event nyata (FR-RT-1, docs/m4/realtime.md 5.4 butir 1; fixture v4 KT
-# Restricted: DocPerm hanya System Manager). `user_limited` (KT User) ditolak `frappe.realtime.has_permission`
-# (`frappe/__init__.py:has_permission`, PermissionError 403), jadi socket-nya tidak pernah join room
-# `doctype:KT Restricted`/`doc:KT Restricted/<n>` dan tidak menerima event yang diterima Administrator.
+# Negative proof of `doctype_subscribe` with real events (FR-RT-1, docs/m4/realtime.md 5.4 item 1; fixture v4 KT
+# Restricted: DocPerm only for System Manager). `user_limited` (KT User) is rejected by `frappe.realtime.has_permission`
+# (`frappe/__init__.py:has_permission`, PermissionError 403), so its socket never joins the room
+# `doctype:KT Restricted`/`doc:KT Restricted/<n>` and does not receive the events that Administrator receives.
 name: desk/realtime/kt_admin_only
 as: Administrator
 milestone: M4
@@ -15,7 +15,7 @@ steps:
     expect_same: [status]
     capture: { r: body.data.name }
 
-  - name: user_limited tidak menerima event KT Restricted
+  - name: user_limited does not receive events of KT Restricted
     request:
       method: PUT
       path: "/api/resource/KT Restricted/${r}"
@@ -30,7 +30,7 @@ steps:
       expect_none: true
     expect_same: [status, realtime]
 
-  - name: Administrator menerima event KT Restricted
+  - name: Administrator receives events of KT Restricted
     request:
       method: PUT
       path: "/api/resource/KT Restricted/${r}"
@@ -45,6 +45,6 @@ steps:
       require: [doc_update, list_update]
     expect_same: [status, realtime]
 
-  - name: hapus KT Restricted
+  - name: delete KT Restricted
     request: { method: DELETE, path: "/api/resource/KT Restricted/${r}" }
     expect_same: [status, body]

@@ -1,10 +1,10 @@
-# Property Setter tingkat DocType lewat Customize Form (plan.md 3.2 S16): `set_property_setters_for_doctype`
-# (perbandingan ketat `self.get(prop) != meta.get(prop)` atas `doctype_properties`), `show_name_in_global_search`
-# berubah -> `rebuild_for_doctype` lewat antrean sesudah commit (`frappe.enqueue(... enqueue_after_commit=True)`),
-# `validate_series` (`core/doctype/doctype/doctype.py`: `naming_series:` tanpa field `naming_series`, `format:`),
-# `check_email_append_to` (tanpa field email -> galat), `allow_auto_repeat` (`create_auto_repeat_custom_field_if_required`
-# di `fetch_to_customize`, Custom Field `auto_repeat`), dan `autoincrement` (`validate_autoincrement_autoname`,
-# S-DESK-08 di Karat bila mengubah tipe kolom).
+# DocType-level Property Setters through Customize Form (plan.md 3.2 S16): `set_property_setters_for_doctype`
+# (strict comparison `self.get(prop) != meta.get(prop)` over `doctype_properties`), `show_name_in_global_search`
+# changed -> `rebuild_for_doctype` through the queue after commit (`frappe.enqueue(... enqueue_after_commit=True)`),
+# `validate_series` (`core/doctype/doctype/doctype.py`: `naming_series:` without a `naming_series` field, `format:`),
+# `check_email_append_to` (no email field -> error), `allow_auto_repeat` (`create_auto_repeat_custom_field_if_required`
+# in `fetch_to_customize`, Custom Field `auto_repeat`), and `autoincrement` (`validate_autoincrement_autoname`,
+# S-DESK-08 in Karat when it changes the column type).
 name: write/customize/doctype_properties
 as: Administrator
 milestone: M5
@@ -12,7 +12,7 @@ isolation: reset
 ddl: true
 db_diff: auto
 steps:
-  - name: save_customization properti DocType
+  - name: save_customization DocType properties
     request:
       method: POST
       path: /api/method/run_doc_method
@@ -39,13 +39,13 @@ steps:
       - { table: tabProperty Setter, where: "doc_type = 'KT Customize'" }
       - { table: tabPermission Log, where: "for_document = 'KT Customize'" }
 
-  - name: getdoctype KT Customize sesudah properti DocType
+  - name: getdoctype KT Customize after the DocType properties
     request:
       method: GET
       path: "/api/method/frappe.desk.form.load.getdoctype?doctype=KT%20Customize"
     expect_same: [status, body]
 
-  - name: autoname naming_series tanpa field naming_series
+  - name: autoname naming_series without a naming_series field
     request:
       method: POST
       path: /api/method/run_doc_method
@@ -97,7 +97,7 @@ steps:
     db_check:
       - { table: tabProperty Setter, where: "doc_type = 'KT Customize'" }
 
-  - name: email_append_to tanpa field email
+  - name: email_append_to without an email field
     request:
       method: POST
       path: /api/method/run_doc_method
@@ -123,7 +123,7 @@ steps:
     db_check:
       - { table: tabProperty Setter, where: "doc_type = 'KT Customize'" }
 
-  - name: allow_auto_repeat membuat Custom Field auto_repeat
+  - name: allow_auto_repeat creates Custom Field auto_repeat
     request:
       method: POST
       path: /api/method/run_doc_method

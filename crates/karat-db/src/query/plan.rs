@@ -1,27 +1,28 @@
-//! Jawaban permission untuk mesin query sebagai data murni (FR-PERM-5, M2-D6, docs/m2/perm.md 7.3).
+//! Permission answers for the query engine as pure data (FR-PERM-5, M2-D6, docs/m2/perm.md 7.3).
 //!
-//! `karat-db` tidak boleh bergantung pada `karat-perm` (siklus crate), jadi mesin query tidak menghitung
-//! permission sendiri. Ia bertanya lewat [`crate::query::QueryPermission`] (diimplementasikan `karat-perm`) dan
-//! menerima tipe di modul ini. Pembagian tugas mengikuti `database/query.py:Engine`:
+//! `karat-db` must not depend on `karat-perm` (crate cycle), so the query engine does not compute permissions
+//! itself. It asks through [`crate::query::QueryPermission`] (implemented by `karat-perm`) and receives the types
+//! in this module. The division of work follows `database/query.py:Engine`:
 //!
-//! | Pertanyaan mesin | Upstream | Jawaban |
+//! | Engine question | Upstream | Answer |
 //! | --- | --- | --- |
-//! | awal `get_query` | `parent_doctype` (hanya bila `frappe.is_table`), `check_select_permission`, `permission_doctype` | [`PermPlan`] |
-//! | field/filter per tabel | `get_permission_type`, `_get_cached_permitted_fields`, `_get_filterable_fields`, `get_permlevel_access`, `has_permission` target link, `get_masked_fields` | [`DocPlan`] |
-//! | akhir `get_query` dan `ON` join link | `get_permission_conditions(doctype, table)` | [`CondPlan`] |
+//! | start of `get_query` | `parent_doctype` (only if `frappe.is_table`), `check_select_permission`, `permission_doctype` | [`PermPlan`] |
+//! | fields/filters per table | `get_permission_type`, `_get_cached_permitted_fields`, `_get_filterable_fields`, `get_permlevel_access`, `has_permission` of the link target, `get_masked_fields` | [`DocPlan`] |
+//! | end of `get_query` and the `ON` of a link join | `get_permission_conditions(doctype, table)` | [`CondPlan`] |
 //!
-//! Teks error tetap milik mesin query (`_raise_permission_error`: `Insufficient Permission for <strong>X</strong>`,
-//! judul `Permission Error`; `You do not have permission to access field: ...`), supaya urutan error sama dengan
-//! upstream: pemeriksaan select dulu, lalu field, filter, ORDER BY/GROUP BY, lalu kondisi. Error yang bukan
-//! jawaban permission (DB, D-4 hook yang belum di-port S-PERM-01/02) datang sebagai `Err`.
+//! The error texts stay in the query engine (`_raise_permission_error`:
+//! `Insufficient Permission for <strong>X</strong>`, title `Permission Error`;
+//! `You do not have permission to access field: ...`), so that the error order is the same as upstream: the select
+//! check first, then fields, filters, ORDER BY/GROUP BY, then conditions. Errors that are not permission answers (DB,
+//! D-4 for hooks that are not ported yet, S-PERM-01/02) come as `Err`.
 //!
-//! Tipe ini dikunci di tahap M2 S1 supaya S5 (konsumen, `engine.rs`) dan S8 (pembuat, `karat-perm`) bisa bekerja
-//! paralel; perubahan lewat orchestrator (docs/m2/interfaces.md).
+//! These types were locked in stage M2 S1 so that S5 (the consumer, `engine.rs`) and S8 (the producer, `karat-perm`)
+//! could work in parallel; changes go through the orchestrator (docs/m2/interfaces.md).
 
 use sea_query::Condition;
 
-/// `Engine.get_permission_type`: `"select"` bila user hanya punya select (`frappe.only_has_select_perm`),
-/// selain itu `"read"`. Untuk child dengan parent: tipe milik parent.
+/// `Engine.get_permission_type`: `"select"` if the user only has select (`frappe.only_has_select_perm`),
+/// otherwise `"read"`. For a child with a parent: the parent's type.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum PlanType {
     Select,
@@ -29,7 +30,7 @@ pub enum PlanType {
 }
 
 impl PlanType {
-    /// Nama `permission_type` upstream.
+    /// Upstream name of the `permission_type`.
     pub fn as_str(self) -> &'static str {
         match self {
             PlanType::Select => "select",
@@ -38,8 +39,8 @@ impl PlanType {
     }
 }
 
-/// Field yang nilainya di-mask di hasil query (`Meta.get_masked_fields`, `model/utils/mask.py:mask_field_value`
-/// butuh `fieldtype` dan `options`).
+/// Field whose value is masked in query results (`Meta.get_masked_fields`, `model/utils/mask.py:mask_field_value`
+/// needs `fieldtype` and `options`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MaskedField {
     pub fieldname: String,
@@ -47,31 +48,31 @@ pub struct MaskedField {
     pub options: Option<String>,
 }
 
-/// Masukan [`crate::query::QueryPermission::plan`]: argumen `Engine.get_query` yang menyangkut permission.
+/// Input of [`crate::query::QueryPermission::plan`]: the `Engine.get_query` arguments that concern permissions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PlanRequest<'a> {
     pub doctype: &'a str,
-    /// Argumen `parent_doctype` mentah; pembuat plan menerapkan `frappe.is_table(doctype)`.
+    /// The raw `parent_doctype` argument; the maker of the plan applies `frappe.is_table(doctype)`.
     pub parent_doctype: Option<&'a str>,
-    /// `reference_doctype` (User Permission `applicable_for` untuk field `name`, pencarian link).
+    /// `reference_doctype` (User Permission `applicable_for` for the `name` field, link search).
     pub reference_doctype: Option<&'a str>,
-    /// Argumen `ignore_user_permissions` (sebelum `flags.ignore_user_permissions_for_doctype`).
+    /// The `ignore_user_permissions` argument (before `flags.ignore_user_permissions_for_doctype`).
     pub ignore_user_permissions: bool,
 }
 
-/// Tabel tempat kondisi permission diterapkan (`Engine.add_permission_conditions`).
+/// Table that the permission conditions are applied to (`Engine.add_permission_conditions`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PermTable {
-    /// `permission_doctype == doctype`: kondisi atas tabel utama.
+    /// `permission_doctype == doctype`: conditions on the main table.
     Own,
-    /// Child dengan parent bukan Single: `INNER JOIN tab<parent> ON tab<child>.parent = tab<parent>.name`, kondisi
-    /// atas tabel parent.
+    /// Child with a parent that is not Single: `INNER JOIN tab<parent> ON tab<child>.parent = tab<parent>.name`,
+    /// conditions on the parent table.
     JoinParent,
-    /// Child dengan parent Single: tanpa join dan tanpa kondisi (`has_permission` sudah memeriksa).
+    /// Child with a Single parent: no join and no conditions (`has_permission` already checked).
     SingleParent,
 }
 
-/// Rencana untuk tabel utama, dihitung sekali di awal `Engine.get_query` saat permission diterapkan.
+/// Plan for the main table, computed once at the start of `Engine.get_query` when permissions are applied.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PermPlan {
     /// `Engine.user` (`user or frappe.session.user`).
@@ -79,53 +80,54 @@ pub struct PermPlan {
     pub doctype: String,
     /// `parent_doctype if parent_doctype and frappe.is_table(doctype) else None`.
     pub parent_doctype: Option<String>,
-    /// `frappe.has_permission(doctype, "select", user, parent_doctype)`. False: mesin melempar `Insufficient
-    /// Permission for <strong>doctype</strong>` (403, judul `Permission Error`) sebelum field diproses.
+    /// `frappe.has_permission(doctype, "select", user, parent_doctype)`. False: the engine raises `Insufficient
+    /// Permission for <strong>doctype</strong>` (403, title `Permission Error`) before the fields are processed.
     pub has_select: bool,
     /// `parent_doctype or doctype`.
     pub permission_doctype: String,
     pub permission_table: PermTable,
-    /// `get_permission_type(doctype)` tanpa parent (dipakai `apply_field_permissions` untuk tabel utama).
+    /// `get_permission_type(doctype)` without a parent (used by `apply_field_permissions` for the main table).
     pub ptype: PlanType,
-    /// Efektif: argumen atau `frappe.flags.ignore_user_permissions_for_doctype == doctype`.
+    /// Effective: the argument or `frappe.flags.ignore_user_permissions_for_doctype == doctype`.
     pub ignore_user_permissions: bool,
     pub reference_doctype: Option<String>,
 }
 
-/// Masukan [`crate::query::QueryPermission::doc_plan`].
+/// Input of [`crate::query::QueryPermission::doc_plan`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DocPlanRequest<'a> {
     pub doctype: &'a str,
-    /// Parent untuk child table (permission parent dipakai); None untuk tabel utama non-child dan target link.
+    /// Parent for a child table (the parent's permissions are used); None for a main table that is not a child and for
+    /// a link target.
     pub parenttype: Option<&'a str>,
-    /// Tipe permission yang dipakai menghitung field. None = `get_permission_type(doctype, parenttype)`. Diisi
-    /// eksplisit untuk kasus upstream yang memakai tipe lain (mis. `apply_field_permissions` tabel utama memakai
-    /// [`PermPlan::ptype`] dengan `parenttype = parent_doctype`).
+    /// Permission type used to compute the fields. None = `get_permission_type(doctype, parenttype)`. Set explicitly
+    /// for upstream cases that use another type (e.g. `apply_field_permissions` of the main table uses
+    /// [`PermPlan::ptype`] with `parenttype = parent_doctype`).
     pub ptype: Option<PlanType>,
 }
 
-/// Jawaban permission per `(doctype, parenttype, ptype)`.
+/// Permission answer per `(doctype, parenttype, ptype)`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DocPlan {
     pub doctype: String,
     pub parenttype: Option<String>,
-    /// Tipe yang dipakai menghitung isi plan ini.
+    /// Type used to compute the content of this plan.
     pub ptype: PlanType,
-    /// `meta.get_permissions(parenttype)` tidak kosong. False: pemeriksaan field dilewati
-    /// (`_check_field_permission`), semua field lolos.
+    /// `meta.get_permissions(parenttype)` is not empty. False: the field check is skipped
+    /// (`_check_field_permission`), every field passes.
     pub has_permissions: bool,
-    /// `get_permitted_fields(doctype, parenttype, ptype, ignore_virtual=True, user)` dalam urutan upstream (list,
-    /// bisa memuat `name` dua kali untuk select). Ekspansi `*` memakai urutan ini (DEV-14, M2-D11).
+    /// `get_permitted_fields(doctype, parenttype, ptype, ignore_virtual=True, user)` in upstream order (a list,
+    /// can contain `name` twice for select). The expansion of `*` uses this order (DEV-14, M2-D11).
     pub permitted: Vec<String>,
-    /// `Engine._get_filterable_fields(doctype, parenttype, ptype)`: field yang boleh di filter, ORDER BY, GROUP BY
-    /// (select: semua field permlevel 0 + default + optional, kosong untuk child; read: `permitted`; User +
+    /// `Engine._get_filterable_fields(doctype, parenttype, ptype)`: fields allowed in filters, ORDER BY, GROUP BY
+    /// (select: all permlevel 0 fields + default + optional, empty for a child; read: `permitted`; User +
     /// `user_type`).
     pub filterable: Vec<String>,
-    /// `meta.get_permlevel_access(ptype, parenttype, user)` (NULL dipertahankan sebagai `None`).
+    /// `meta.get_permlevel_access(ptype, parenttype, user)` (NULL is kept as `None`).
     pub permlevel_access: Vec<Option<i64>>,
-    /// `has_permission(doctype, "select") or has_permission(doctype, "read")` tanpa parent (target join link).
+    /// `has_permission(doctype, "select") or has_permission(doctype, "read")` without a parent (link join target).
     pub readable: bool,
-    /// `meta.get_masked_fields(parenttype)` untuk **session user** (Administrator: kosong).
+    /// `meta.get_masked_fields(parenttype)` for the **session user** (Administrator: empty).
     pub masked: Vec<MaskedField>,
 }
 
@@ -145,44 +147,44 @@ impl DocPlan {
         self.permlevel_access.contains(&permlevel)
     }
 
-    /// `fieldname` ada di `meta.get_masked_fields(parenttype)` session user (K-M5-6, DEV-45).
+    /// `fieldname` is in the session user's `meta.get_masked_fields(parenttype)` (K-M5-6, DEV-45).
     pub fn is_masked(&self, fieldname: &str) -> bool {
         self.masked.iter().any(|m| m.fieldname == fieldname)
     }
 }
 
-/// Masukan [`crate::query::QueryPermission::conditions`] (`Engine.get_permission_conditions(doctype, table)`).
+/// Input of [`crate::query::QueryPermission::conditions`] (`Engine.get_permission_conditions(doctype, table)`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CondRequest<'a> {
-    /// DocType yang izinnya diterapkan (`permission_doctype`, atau target link).
+    /// DocType whose permissions are applied (`permission_doctype`, or a link target).
     pub doctype: &'a str,
-    /// Nama tabel atau alias di SQL tempat kolom kondisi berada (`tabKT Simple`, `tab_User_1`).
+    /// Table name or alias in the SQL where the condition columns are (`tabKT Simple`, `tab_User_1`).
     pub table: &'a str,
-    /// Tabel ber-alias (join link): kondisi hook dibungkus `table.name IN (SELECT name FROM tab<doctype> WHERE
+    /// Aliased table (link join): hook conditions are wrapped in `table.name IN (SELECT name FROM tab<doctype> WHERE
     /// ...)` (`get_permission_query_conditions`).
     pub aliased: bool,
     pub reference_doctype: Option<&'a str>,
     pub ignore_user_permissions: bool,
-    /// Tabel lain di query (`get_queried_tables` tanpa tabel utama), argumen Server Script Permission Query
-    /// (S-PERM-02).
+    /// Other tables in the query (`get_queried_tables` without the main table). Upstream passes them to the Server
+    /// Script Permission Query; Karat answers that script with a 403 (DEV-62), so nothing uses them yet.
     pub other_tables: &'a [String],
 }
 
-/// Hasil `get_permission_conditions`.
+/// Result of `get_permission_conditions`.
 #[derive(Debug, Clone, PartialEq)]
 pub enum CondPlan {
-    /// Tanpa kondisi tambahan: semua dokumen terlihat menurut role.
+    /// No extra conditions: all documents are visible by role.
     Unrestricted,
-    /// Ditambahkan sebagai satu kondisi berkurung, `AND` terhadap WHERE yang ada (tabel utama) atau ke `ON` join
-    /// link.
+    /// Added as one condition in parentheses, `AND` with the existing WHERE (main table) or into the `ON` of a link
+    /// join.
     Restricted(PermCond),
-    /// Tanpa role read/select dan tanpa dokumen di-share: mesin melempar `Insufficient Permission for
+    /// No read/select role and no shared documents: the engine raises `Insufficient Permission for
     /// <strong>doctype</strong>` (`_raise_permission_error(doctype)`).
     Denied,
 }
 
-/// Kondisi permission. Kolom ditulis relatif ke `table` (nama tabel atau alias); mesin query yang memutuskan
-/// namespace kolom (hanya bila query punya join, aturan pypika).
+/// Permission condition. Columns are written relative to `table` (a table name or alias); the query engine decides on
+/// the column namespace (only if the query has a join, pypika's rule).
 #[derive(Debug, Clone, PartialEq)]
 pub enum PermCond {
     /// `Criterion.all(...)`.
@@ -191,7 +193,7 @@ pub enum PermCond {
     Any(Vec<PermCond>),
     /// `table.owner == user` (`requires_owner_constraint`).
     OwnerEq { table: String, user: String },
-    /// User Permission satu field: strict `table.column IN (docs)`; non-strict `IFNULL(table.column, '') = '' OR
+    /// User Permission of one field: strict `table.column IN (docs)`; non-strict `IFNULL(table.column, '') = '' OR
     /// table.column IN (docs)`.
     UserPerm {
         table: String,
@@ -199,15 +201,15 @@ pub enum PermCond {
         docs: Vec<String>,
         strict: bool,
     },
-    /// `table.name IN (names)` (dokumen di-share).
+    /// `table.name IN (names)` (shared documents).
     NameIn { table: String, names: Vec<String> },
-    /// `table.name IN (SELECT name FROM tab<doctype> WHERE <cond>)` (kondisi hook untuk tabel ber-alias).
+    /// `table.name IN (SELECT name FROM tab<doctype> WHERE <cond>)` (hook conditions for an aliased table).
     NameInSelect {
         table: String,
         doctype: String,
         cond: Box<PermCond>,
     },
-    /// Kondisi hook `permission_query_conditions` yang di-port ke Rust (D-6: sea-query, nilai bind).
+    /// Conditions of a `permission_query_conditions` hook ported to Rust (D-6: sea-query, bind values).
     Expr(Condition),
 }
 
@@ -216,13 +218,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn plan_type_nama_upstream() {
+    fn plan_type_upstream_names() {
         assert_eq!(PlanType::Select.as_str(), "select");
         assert_eq!(PlanType::Read.as_str(), "read");
     }
 
     #[test]
-    fn doc_plan_keanggotaan() {
+    fn doc_plan_membership() {
         let p = DocPlan {
             doctype: "KT Simple".into(),
             parenttype: None,

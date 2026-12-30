@@ -1,16 +1,17 @@
-//! Regresi RF2-1: satu request tidak boleh memegang dua koneksi pool. Cache Single dan `installed_apps` yang
-//! dingin dibaca lewat transaksi request (`database/database.py:Database.get_singles_dict` memakai `frappe.db`
-//! milik request), jadi `/login` dan `/desk` tetap jalan dengan pool berisi satu koneksi, dan request paralel
-//! dengan cache dingin tidak saling menunggu sampai `acquire_timeout`.
+//! Regression RF2-1: one request must not hold two pool connections. The cold Single cache and `installed_apps`
+//! are read through the request transaction (`database/database.py:Database.get_singles_dict` uses the request's
+//! `frappe.db`), so `/login` and `/desk` still work with a pool of one connection, and parallel requests
+//! with cold caches do not wait for each other until `acquire_timeout`.
 //!
-//! Butuh DB pribadi berisi snapshot dan `var/apps` + `var/assets` (`make karat-env`), bukan `karat_dev`:
+//! Needs a private DB with the snapshot and `var/apps` + `var/assets` (`make karat-env`), not `karat_dev`:
 //!
 //! ```text
 //! KARAT_DB=karat_fx KARAT_SITES_DIR=var/sites-karat_fx scripts/karat-env.sh
 //! KARAT_TEST_SITES=$PWD/var/sites-karat_fx cargo test -p karat-desk --test pool_db
 //! ```
 //!
-//! Tanpa `KARAT_TEST_SITES` uji dilewati. Login Administrator menulis `tabSessions` dan `tabUser` di DB itu.
+//! Without `KARAT_TEST_SITES` the tests are skipped. The Administrator login writes `tabSessions` and `tabUser` in
+//! that DB.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -23,17 +24,17 @@ use tower::ServiceExt;
 
 const SITE: &str = "karat.localhost";
 
-/// Jauh di bawah `karat_db::ACQUIRE_TIMEOUT` (30 detik): request yang menunggu koneksi kedua gagal di sini.
+/// Far below `karat_db::ACQUIRE_TIMEOUT` (30 seconds): a request that waits for a second connection fails here.
 const LIMIT: Duration = Duration::from_secs(20);
 
-/// Uji di file ini tidak boleh berjalan bersamaan (login Administrator menulis baris `tabUser` yang sama).
+/// The tests in this file must not run at the same time (the Administrator login writes the same `tabUser` row).
 static SERIAL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 fn repo_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
-/// Router lengkap seperti `karat serve` (tanpa realtime) dengan state baru, jadi semua cache site dingin.
+/// Full router as in `karat serve` (without realtime) with a new state, so all site caches are cold.
 fn router(max_connections: u32) -> Option<axum::Router> {
     let sites = std::env::var("KARAT_TEST_SITES").ok()?;
     let mut reg = Registry::new();
@@ -41,13 +42,13 @@ fn router(max_connections: u32) -> Option<axum::Router> {
     karat_auth::register(&mut reg);
     karat_meta::register(&mut reg);
     karat_desk::register(&mut reg);
-    // Seperti `karat-cli`: jembatan permission (kanban form meta, `handle_does_not_exist_error`).
+    // As in `karat-cli`: the permission bridge (kanban in form meta, `handle_does_not_exist_error`).
     reg.perm_bridge(std::sync::Arc::new(karat_perm::Bridge));
-    // M5 S10: antrean job seperti komposisi `karat-cli` (boot memanggil `is_job_enqueued`).
+    // M5 S10: the job queue as in the composition of `karat-cli` (boot calls `is_job_enqueued`).
     karat_jobs::install(&mut reg, karat_jobs::JobsBackend::Inline, 1).unwrap();
     let config = AppConfig {
         sites: PathBuf::from(sites),
-        assets: repo_root().join("var/assets"),
+        assets: repo_root().join("var/assets").into(),
         apps: repo_root().join("var/apps"),
         db_max_connections: max_connections,
         ..AppConfig::default()
@@ -84,7 +85,7 @@ async fn send(router: &axum::Router, req: Request<Body>) -> Res {
     };
     tokio::time::timeout(LIMIT, fut)
         .await
-        .expect("request macet menunggu koneksi pool kedua (RF2-1)")
+        .expect("the request is stuck waiting for a second pool connection (RF2-1)")
 }
 
 fn get(uri: &str, cookie: Option<&str>) -> Request<Body> {
@@ -96,9 +97,9 @@ fn get(uri: &str, cookie: Option<&str>) -> Request<Body> {
 }
 
 #[tokio::test]
-async fn login_dan_desk_cache_dingin_dengan_satu_koneksi() {
+async fn login_and_desk_cold_cache_with_one_connection() {
     let Some(router) = router(1) else {
-        eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+        eprintln!("KARAT_TEST_SITES is not set, skipped");
         return;
     };
     let _serial = SERIAL.lock().await;
@@ -126,9 +127,9 @@ async fn login_dan_desk_cache_dingin_dengan_satu_koneksi() {
 }
 
 #[tokio::test]
-async fn login_paralel_cache_dingin_tidak_saling_menunggu() {
+async fn parallel_login_cold_cache_without_mutual_waiting() {
     let Some(router) = router(2) else {
-        eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+        eprintln!("KARAT_TEST_SITES is not set, skipped");
         return;
     };
     let _serial = SERIAL.lock().await;

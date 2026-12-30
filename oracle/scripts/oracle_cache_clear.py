@@ -1,26 +1,30 @@
-"""Pembersih cache worker oracle G4-B (K-M5-74; review G4 G4E-3, verifikator E OE v95).
+"""Oracle worker cache cleaner G4-B (K-M5-74; review G4 G4E-3, verifier E OE v95).
 
-Dijalankan DI DALAM container backend oracle (hidup atau OE) dengan python bench, lewat
-`oracle/scripts/oracle_cache_clear.sh` (jangan langsung): stdin = berkas ini, cwd = frappe-bench.
+Run INSIDE the oracle backend container (live or OE) with the bench python, through
+`oracle/scripts/oracle_cache_clear.sh` (not directly): stdin = this file, cwd = frappe-bench.
 
-Langkah:
-1. Worker gunicorn = proses ber-cmdline `gunicorn` yang induknya juga gunicorn (`/proc`).
-2. Setiap worker yang sudah membuka koneksi ke Redis cache (pernah melayani request, jadi `_SITE_CACHE` bisa terisi)
-   wajib punya koneksi pelanggan pubsub `clear_persistent_cache` (`frappe/utils/redis_wrapper.py:ClientCache.
-   run_invalidator_thread`): koneksi Redis `CLIENT LIST TYPE pubsub` dicocokkan dengan soket worker lewat
-   `/proc/<pid>/fd` dan `/proc/net/tcp`. Worker tanpa koneksi Redis cache belum memuat cache apa pun (segar).
-   Worker berkoneksi tanpa pelanggan = gagal (status 1): siaran di bawah tidak sampai ke `_SITE_CACHE`-nya.
-3. `frappe.cache_manager.clear_global_cache()` (`cache_manager.py:114`): `clear_doctype_cache()` tanpa doctype
-   menerbitkan `erase_persistent_caches(doctype=None)`, yang di setiap worker pelanggan menjalankan
+Steps:
+1. Gunicorn worker = a process with cmdline `gunicorn` whose parent is gunicorn too (`/proc`).
+2. Every worker that has opened a connection to the Redis cache (has served a request, so `_SITE_CACHE` may hold data)
+   must have a pubsub subscriber connection for `clear_persistent_cache` (`frappe/utils/redis_wrapper.py:ClientCache.
+   run_invalidator_thread`): the Redis connections of `CLIENT LIST TYPE pubsub` are matched with the worker sockets
+   through `/proc/<pid>/fd` and `/proc/net/tcp`. A connected worker without a subscriber = failure (status 1): the
+   broadcast below does not reach its `_SITE_CACHE`. A worker without a Redis cache connection only counts as fresh if
+   it has never served a request, that is, it has just one thread: the gthread `ThreadPoolExecutor` creates threads at
+   the first request. A Redis cache that restarts breaks the worker sockets, and after 10 attempts the invalidation
+   thread dies without clearing `_SITE_CACHE` (`redis_wrapper.py: ClientCache._exception_handler`), so a warm worker
+   without a socket fails too (C-M5-2 #16).
+3. `frappe.cache_manager.clear_global_cache()` (`cache_manager.py:114`): `clear_doctype_cache()` without a doctype
+   publishes `erase_persistent_caches(doctype=None)`, which in every subscribed worker runs
    `_handle_persistent_cache_invalidation` -> `frappe.utils.caching._SITE_CACHE.clear()` (`redis_wrapper.py:696-707`;
-   termasuk `@site_cache(ttl=12 jam)` `frappe/utils/telemetry/__init__.py:site_age`, `boot.telemetry_site_age`).
-   `frappe.clear_cache()` penuh dan `bench clear-cache` TIDAK menyiarkan (`cache_manager.py:297`, verifikator E).
-   Tanpa tulisan DB: transaksi di-rollback sebelum `frappe.destroy()` (tidak ada commit seperti `bench execute`).
-4. Jeda terukur (`--delay`, bawaan 3 dtk; OE G4-fix-h: siaran diproses semua worker < 1 dtk, lihat
-   docs/m5/handoff-g4fixh.md) supaya thread pubsub setiap worker sempat mengosongkan cache sebelum run berikutnya,
-   lalu langkah 2 diulang (pelanggan masih hidup).
+   including `@site_cache(ttl=12 hours)` `frappe/utils/telemetry/__init__.py:site_age`, `boot.telemetry_site_age`).
+   A full `frappe.clear_cache()` and `bench clear-cache` do NOT broadcast (`cache_manager.py:297`, verifier E).
+   No DB writes: the transaction is rolled back before `frappe.destroy()` (there is no commit as in `bench execute`).
+4. A measured pause (`--delay`, default 3 s; OE G4-fix-h: all workers process the broadcast in < 1 s, see
+   docs/m5/handoff-g4fixh.md) so that the pubsub thread of every worker has time to clear its cache before the next run,
+   then step 2 is repeated (the subscribers are still alive).
 
-Keluaran: satu baris `oracle-cache: ...` per langkah; status 0 lulus, 1 gagal, 2 salah pakai.
+Output: one `oracle-cache: ...` line per step; status 0 passed, 1 failed, 2 wrong usage.
 """
 
 import argparse
@@ -49,8 +53,8 @@ def read_procs():
 
 
 def gunicorn_workers(procs):
-    """Proses gunicorn = argv[0] atau argv[1] berbasis nama `gunicorn` (bukan `bash -c '... gunicorn ...'`); worker =
-    proses gunicorn yang induknya master gunicorn."""
+    """Gunicorn process = argv[0] or argv[1] with the base name `gunicorn` (not `bash -c '... gunicorn ...'`); worker =
+    a gunicorn process whose parent is the gunicorn master."""
     guni = {p for p, (_pp, argv) in procs.items() if any(os.path.basename(x) == b"gunicorn" for x in argv[:2])}
     return sorted(p for p in guni if procs[p][0] in guni)
 
@@ -69,7 +73,7 @@ def _hex_addr(h):
 
 
 def tcp_table():
-    """inode soket -> ((ip lokal, port), (ip remote, port)) untuk koneksi TCP terbuka di netns ini."""
+    """socket inode -> ((local ip, port), (remote ip, port)) for the open TCP connections in this netns."""
     out = {}
     for path in ("/proc/net/tcp", "/proc/net/tcp6"):
         try:
@@ -119,8 +123,15 @@ def subscriber_addrs(r):
     return addrs
 
 
+def thread_count(pid):
+    try:
+        return len(os.listdir(f"/proc/{pid}/task"))
+    except OSError:
+        return 0
+
+
 def worker_states(r, redis_addrs):
-    """[(pid, keadaan)] dengan keadaan `pelanggan`, `tanpa-cache`, atau `TANPA-PELANGGAN`."""
+    """[(pid, state)] with state `subscriber`, `no-cache`, or `NO-SUBSCRIBER`."""
     procs = read_procs()
     table = tcp_table()
     subs = subscriber_addrs(r)
@@ -129,44 +140,45 @@ def worker_states(r, redis_addrs):
         conns = [table[i] for i in socket_inodes(pid) if i in table]
         to_redis = [local for local, remote in conns if remote in redis_addrs]
         if not to_redis:
-            states.append((pid, "tanpa-cache"))
+            states.append((pid, "no-cache" if thread_count(pid) == 1 else "NO-SUBSCRIBER"))
         elif any(local in subs for local in to_redis):
-            states.append((pid, "pelanggan"))
+            states.append((pid, "subscriber"))
         else:
-            states.append((pid, "TANPA-PELANGGAN"))
+            states.append((pid, "NO-SUBSCRIBER"))
     return states
 
 
 def describe(states):
-    return ", ".join(f"pid {p} {s}" for p, s in states) or "tidak ada"
+    return ", ".join(f"pid {p} {s}" for p, s in states) or "none"
 
 
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--site", default="oracle.localhost")
     ap.add_argument("--delay", type=float, default=3.0)
-    ap.add_argument("--check-only", action="store_true", help="langkah 2 saja, tanpa siaran")
+    ap.add_argument("--check-only", action="store_true", help="only step 2, without the broadcast")
     a = ap.parse_args()
     os.chdir("sites")
     with open("common_site_config.json") as f:
         common = json.load(f)
     url = common.get("redis_cache") or ""
     if not url:
-        print("oracle-cache: GAGAL redis_cache tidak ada di common_site_config.json", file=sys.stderr)
+        print("oracle-cache: FAILED redis_cache is missing in common_site_config.json", file=sys.stderr)
         return 1
     import redis
 
     r = redis.Redis.from_url(url)
     redis_addrs = redis_target(url)
     before = worker_states(r, redis_addrs)
-    print(f"oracle-cache: worker gunicorn sebelum siaran: {describe(before)}")
+    print(f"oracle-cache: gunicorn workers before the broadcast: {describe(before)}")
     if not before:
-        print("oracle-cache: GAGAL tidak ada worker gunicorn di container ini", file=sys.stderr)
+        print("oracle-cache: FAILED no gunicorn worker in this container", file=sys.stderr)
         return 1
-    if any(s == "TANPA-PELANGGAN" for _p, s in before):
+    if any(s == "NO-SUBSCRIBER" for _p, s in before):
         print(
-            "oracle-cache: GAGAL worker berkoneksi Redis cache tanpa pelanggan clear_persistent_cache "
-            "(thread invalidasi ClientCache mati); siaran tidak mengosongkan _SITE_CACHE-nya",
+            "oracle-cache: FAILED workers that have served requests have no clear_persistent_cache subscriber "
+            "(the ClientCache invalidation thread is dead, e.g. after a Redis cache restart); the broadcast does not "
+            "clear their _SITE_CACHE; the gunicorn workers must be restarted",
             file=sys.stderr,
         )
         return 1
@@ -183,14 +195,14 @@ def main():
         frappe.db.rollback()
     finally:
         frappe.destroy()
-    print(f"oracle-cache: clear_global_cache selesai ({time.monotonic() - t0:.2f} dtk, tanpa commit)")
+    print(f"oracle-cache: clear_global_cache done ({time.monotonic() - t0:.2f} s, no commit)")
     time.sleep(max(a.delay, 0.0))
     after = worker_states(r, redis_addrs)
-    print(f"oracle-cache: worker gunicorn sesudah jeda {a.delay:g} dtk: {describe(after)}")
-    if any(s == "TANPA-PELANGGAN" for _p, s in after):
-        print("oracle-cache: GAGAL worker berkoneksi Redis cache tanpa pelanggan sesudah siaran", file=sys.stderr)
+    print(f"oracle-cache: gunicorn workers after a pause of {a.delay:g} s: {describe(after)}")
+    if any(s == "NO-SUBSCRIBER" for _p, s in after):
+        print("oracle-cache: FAILED workers without a subscriber after the broadcast", file=sys.stderr)
         return 1
-    print("oracle-cache: LULUS semua worker gunicorn berpelanggan atau tanpa cache; siaran dan jeda selesai")
+    print("oracle-cache: PASSED every gunicorn worker has a subscriber or no cache; broadcast and pause done")
     return 0
 
 

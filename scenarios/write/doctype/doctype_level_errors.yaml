@@ -1,0 +1,369 @@
+# DocType-level checks in `core/doctype/doctype/doctype.py:DocType.validate` other than fields and permissions:
+# `validate_website` (`route`; `is_published_field` is in `web_view`), `check_email_append_to`,
+# `validate_field_name_conflicts` (names of Document methods, only when an existing DocType is saved),
+# `default_print_format` (emptied only when not custom), `ensure_minimum_max_attachment_limit`,
+# `validate_document_type`, `check_indexing_for_dashboard_links`, `get_permission_log_options` without permissions, and
+# the default rules of `before_insert`. A failure writes nothing.
+name: write/doctype/doctype_level_errors
+as: Administrator
+milestone: M6
+isolation: reset
+ddl: true
+db_diff: auto
+headers:
+  Accept: "application/json"
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+  Origin: "${origin}"
+steps:
+  - name: web view without a route
+    request:
+      method: POST
+      path: "/api/method/frappe.client.insert"
+      json:
+        doc:
+          doctype: DocType
+          name: KT6 Galat
+          module: Karat Fixtures V4
+          custom: 1
+          naming_rule: Random
+          autoname: hash
+          has_web_view: 1
+          is_published_field: title
+          fields: [{ fieldname: title, label: Title, fieldtype: Data }]
+    expect_same: [status, headers.content-type, body]
+
+  - name: field name equal to a method
+    request:
+      method: POST
+      path: "/api/method/frappe.client.insert"
+      json:
+        doc:
+          doctype: DocType
+          name: KT6 Galat M
+          module: Karat Fixtures V4
+          custom: 1
+          naming_rule: Random
+          autoname: hash
+          fields: [{ fieldname: save, label: Save, fieldtype: Data }]
+    expect_same: [status, headers.content-type, body]
+
+  - name: field name equal to a property
+    request:
+      method: POST
+      path: "/api/method/frappe.client.insert"
+      json:
+        doc:
+          doctype: DocType
+          name: KT6 Galat
+          module: Karat Fixtures V4
+          custom: 1
+          naming_rule: Random
+          autoname: hash
+          fields: [{ fieldname: meta, label: Meta, fieldtype: Data }]
+    expect_same: [status, headers.content-type, body]
+
+  - name: field name equal to a method rejected on save
+    request:
+      method: PUT
+      path: "/api/resource/DocType/KT6 Galat M"
+      json: { description: x }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabDocType, where: "name = 'KT6 Galat M'" }
+
+  - name: method name on a Section Break
+    request:
+      method: POST
+      path: "/api/method/frappe.client.insert"
+      json:
+        doc:
+          doctype: DocType
+          name: KT6 Galat S
+          module: Karat Fixtures V4
+          custom: 1
+          naming_rule: Random
+          autoname: hash
+          fields:
+            - { fieldname: title, label: Title, fieldtype: Data }
+            - { fieldname: run_method, label: Run Method, fieldtype: Section Break }
+    expect_same: [status, headers.content-type, body]
+
+  - name: method name on a Section Break may be saved
+    request:
+      method: PUT
+      path: "/api/resource/DocType/KT6 Galat S"
+      json: { description: x }
+    expect_same: [status, body]
+
+  - name: email_append_to without a sender
+    request:
+      method: POST
+      path: "/api/method/frappe.client.insert"
+      json:
+        doc:
+          doctype: DocType
+          name: KT6 Galat
+          module: Karat Fixtures V4
+          custom: 1
+          naming_rule: Random
+          autoname: hash
+          email_append_to: 1
+          fields: [{ fieldname: title, label: Title, fieldtype: Data }]
+    expect_same: [status, headers.content-type, body]
+
+  - name: email_append_to unknown subject
+    request:
+      method: POST
+      path: "/api/method/frappe.client.insert"
+      json:
+        doc:
+          doctype: DocType
+          name: KT6 Galat
+          module: Karat Fixtures V4
+          custom: 1
+          naming_rule: Random
+          autoname: hash
+          email_append_to: 1
+          subject_field: tidak_ada
+          sender_field: email
+          fields:
+            - { fieldname: title, label: Title, fieldtype: Data }
+            - { fieldname: email, label: Email, fieldtype: Data, options: Email }
+    expect_same: [status, headers.content-type, body]
+
+  - name: email_append_to subject Int
+    request:
+      method: POST
+      path: "/api/method/frappe.client.insert"
+      json:
+        doc:
+          doctype: DocType
+          name: KT6 Galat
+          module: Karat Fixtures V4
+          custom: 1
+          naming_rule: Random
+          autoname: hash
+          email_append_to: 1
+          subject_field: qty
+          sender_field: email
+          fields:
+            - { fieldname: qty, label: Qty, fieldtype: Int }
+            - { fieldname: email, label: Email, fieldtype: Data, options: Email }
+    expect_same: [status, headers.content-type, body]
+
+  - name: email_append_to unknown sender
+    request:
+      method: POST
+      path: "/api/method/frappe.client.insert"
+      json:
+        doc:
+          doctype: DocType
+          name: KT6 Galat
+          module: Karat Fixtures V4
+          custom: 1
+          naming_rule: Random
+          autoname: hash
+          email_append_to: 1
+          subject_field: title
+          sender_field: tidak_ada
+          fields: [{ fieldname: title, label: Title, fieldtype: Data }]
+    expect_same: [status, headers.content-type, body]
+
+  - name: email_append_to sender is not Email
+    request:
+      method: POST
+      path: "/api/method/frappe.client.insert"
+      json:
+        doc:
+          doctype: DocType
+          name: KT6 Galat
+          module: Karat Fixtures V4
+          custom: 1
+          naming_rule: Random
+          autoname: hash
+          email_append_to: 1
+          subject_field: title
+          sender_field: email
+          fields:
+            - { fieldname: title, label: Title, fieldtype: Data }
+            - { fieldname: email, label: Email, fieldtype: Data }
+    expect_same: [status, headers.content-type, body]
+
+  - name: unknown default Print Format
+    request:
+      method: POST
+      path: "/api/method/frappe.client.insert"
+      json:
+        doc:
+          doctype: DocType
+          name: KT6 Galat P
+          module: Karat Fixtures V4
+          custom: 1
+          naming_rule: Random
+          autoname: hash
+          default_print_format: KT6 Asing
+          fields: [{ fieldname: title, label: Title, fieldtype: Data }]
+    expect_same: [status, headers.content-type, body]
+    db_check:
+      - { table: tabDocType, where: "name = 'KT6 Galat P'" }
+
+  - name: unknown naming_rule
+    request:
+      method: POST
+      path: "/api/method/frappe.client.insert"
+      json:
+        doc:
+          doctype: DocType
+          name: KT6 Galat
+          module: Karat Fixtures V4
+          custom: 1
+          naming_rule: KT6 Asing
+          autoname: hash
+          fields: [{ fieldname: title, label: Title, fieldtype: Data }]
+    expect_same: [status, headers.content-type, body]
+
+  - name: unknown document_type
+    request:
+      method: POST
+      path: "/api/method/frappe.client.insert"
+      json:
+        doc:
+          doctype: DocType
+          name: KT6 Galat
+          module: Karat Fixtures V4
+          custom: 1
+          naming_rule: Random
+          autoname: hash
+          document_type: KT6 Asing
+          fields: [{ fieldname: title, label: Title, fieldtype: Data }]
+    expect_same: [status, headers.content-type, body]
+
+  - name: unknown engine
+    request:
+      method: POST
+      path: "/api/method/frappe.client.insert"
+      json:
+        doc:
+          doctype: DocType
+          name: KT6 Galat
+          module: Karat Fixtures V4
+          custom: 1
+          naming_rule: Random
+          autoname: hash
+          engine: KT6
+          fields: [{ fieldname: title, label: Title, fieldtype: Data }]
+    expect_same: [status, headers.content-type, body]
+
+  - name: unknown restrict_to_domain
+    request:
+      method: POST
+      path: "/api/method/frappe.client.insert"
+      json:
+        doc:
+          doctype: DocType
+          name: KT6 Galat
+          module: Karat Fixtures V4
+          custom: 1
+          naming_rule: Random
+          autoname: hash
+          restrict_to_domain: KT6 Domain
+          fields: [{ fieldname: title, label: Title, fieldtype: Data }]
+    expect_same: [status, headers.content-type, body]
+
+  - name: old document_type and minimum attachments
+    request:
+      method: POST
+      path: "/api/method/frappe.client.insert"
+      json:
+        doc:
+          doctype: DocType
+          name: KT6 Lampir
+          module: Karat Fixtures V4
+          custom: 1
+          naming_rule: Random
+          autoname: hash
+          document_type: Master
+          max_attachments: 2
+          fields:
+            - { fieldname: title, label: Title, fieldtype: Data }
+            - { fieldname: a, label: A, fieldtype: Attach }
+            - { fieldname: b, label: B, fieldtype: Attach Image }
+            - { fieldname: c, label: C, fieldtype: Attach }
+    expect_same: [status, headers.content-type, body]
+    db_check:
+      - { table: tabDocType, where: "name = 'KT6 Lampir'" }
+      - { table: tabDocPerm, where: "parent = 'KT6 Lampir'" }
+      - { table: tabPermission Log, where: "for_document = 'KT6 Lampir'" }
+
+  - name: dashboard target
+    request:
+      method: POST
+      path: "/api/method/frappe.client.insert"
+      json:
+        doc:
+          doctype: DocType
+          name: KT6 Sasaran
+          module: Karat Fixtures V4
+          custom: 1
+          naming_rule: Random
+          autoname: hash
+          fields: [{ fieldname: title, label: Title, fieldtype: Data }]
+    expect_same: [status, headers.content-type, body]
+
+  - name: dashboard source
+    request:
+      method: POST
+      path: "/api/method/frappe.client.insert"
+      json:
+        doc:
+          doctype: DocType
+          name: KT6 Sumber
+          module: Karat Fixtures V4
+          custom: 1
+          naming_rule: Random
+          autoname: hash
+          fields:
+            - { fieldname: title, label: Title, fieldtype: Data }
+            - { fieldname: t, label: T, fieldtype: Link, options: KT6 Sasaran }
+    expect_same: [status, headers.content-type, body]
+
+  - name: links to the source
+    request:
+      method: PUT
+      path: "/api/resource/DocType/KT6 Sasaran"
+      json: { links: [{ link_doctype: KT6 Sumber, link_fieldname: t }] }
+    expect_same: [status, body]
+
+  - name: index suggestion for a dashboard Link
+    request: { method: PUT, path: "/api/resource/DocType/KT6 Sumber", json: { description: x } }
+    expect_same: [status, body]
+
+  - name: no suggestion after it is indexed
+    request:
+      method: PUT
+      path: "/api/resource/DocType/KT6 Sumber"
+      json:
+        fields:
+          - { fieldname: title, label: Title, fieldtype: Data }
+          - { fieldname: t, label: T, fieldtype: Link, options: KT6 Sasaran, search_index: 1 }
+    expect_same: [status, body]
+
+  - name: document_type Transaction
+    request:
+      method: POST
+      path: "/api/method/frappe.client.insert"
+      json:
+        doc:
+          doctype: DocType
+          name: KT6 Lampir B
+          module: Karat Fixtures V4
+          custom: 1
+          naming_rule: Random
+          autoname: hash
+          document_type: Transaction
+          max_attachments: 1
+          fields: [{ fieldname: title, label: Title, fieldtype: Data }]
+    expect_same: [status, headers.content-type, body]
+    db_check:
+      - { table: tabDocType, where: "name = 'KT6 Lampir B'" }

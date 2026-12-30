@@ -1,0 +1,222 @@
+# FR-DESK (M6 s38): the Desk email composer: `communication/email.py` (`make`, `mark_email_as_seen`), recipient
+# suggestions and photos (`frappe.email.get_contact_list`, `get_recipient_avatars`), Email Template
+# (`email_template.py: get_email_templates, get_email_template`, with `email_signature` and `email_footer`). One address
+# per field: upstream orders the recipients by a `set` (DEV-117). reset: writes Email Account, Email Template, ToDo,
+# File, Communication, Contact, Email Queue.
+name: write/email/composer
+as: Administrator
+milestone: M6
+isolation: reset
+headers:
+  Accept: application/json
+  Origin: "${origin}"
+  X-Requested-With: XMLHttpRequest
+vars:
+  tulis: frappe.core.doctype.communication.email.make
+  kirim: frappe.email.doctype.email_queue.email_queue.send_now
+  templat: frappe.email.doctype.email_template.email_template
+steps:
+  - name: outgoing account
+    request:
+      method: POST
+      path: /api/method/frappe.client.insert
+      json:
+        doc:
+          doctype: Email Account
+          email_account_name: KT S38
+          email_id: kt-s38@example.com
+          enable_outgoing: 1
+          default_outgoing: 1
+          password: "Karat#Sink1"
+          smtp_server: "${smtp_host}"
+          smtp_port: "${smtp_port}"
+          add_signature: 1
+          signature: "<p>Salam, S38</p>"
+          footer: "<p>Kaki S38</p>"
+    expect_same: [status]
+
+  - name: Email Template for ToDo
+    request:
+      method: POST
+      path: /api/method/frappe.client.insert
+      json:
+        doc:
+          doctype: Email Template
+          name: KT S38 HTML
+          subject: "Tugas {{ name }}"
+          reference_doctype: ToDo
+          use_html: 1
+          response_html: "<p>Prioritas {{ priority }}</p>{{ email_signature }}{{ email_footer }}"
+    expect_same: [status, "body.message.name"]
+
+  - name: general Email Template
+    request:
+      method: POST
+      path: /api/method/frappe.client.insert
+      json: { doc: { doctype: Email Template, name: KT S38 Umum, subject: "Halo {{ owner }}", response: "<p>Isi <b>{{ description }}</b></p>" } }
+    expect_same: [status, "body.message.name"]
+
+  - name: Email Template choices
+    request:
+      method: POST
+      path: "/api/method/${templat}.get_email_templates"
+      json: { doctype: Email Template, txt: S38, searchfield: name, start: 0, page_len: 10, filters: { reference_doctype: Event } }
+    expect_same: [status, body]
+
+  - name: HTML Email Template content
+    request:
+      method: POST
+      path: "/api/method/${templat}.get_email_template"
+      json: { template_name: KT S38 HTML, doc: { doctype: ToDo, name: T-1, priority: High }, sender: Administrator }
+    expect_same: [status, body]
+
+  - name: general Email Template content
+    request:
+      method: POST
+      path: "/api/method/${templat}.get_email_template"
+      json: { template_name: KT S38 Umum, doc: '{"doctype": "ToDo", "owner": "Administrator", "description": "a < b"}' }
+    expect_same: [status, body]
+
+  - name: ToDo
+    request:
+      method: POST
+      path: /api/method/frappe.client.insert
+      json: { doc: { doctype: ToDo, description: "Email S38" } }
+    expect_same: [status]
+    capture:
+      todo: { path: "body.message.name" }
+
+  - name: file from the dialog
+    request:
+      method: POST
+      path: /api/method/frappe.client.attach_file
+      json: { filename: kt-s38.txt, filedata: "isi s38", doctype: ToDo, docname: "${todo}", is_private: 1 }
+    expect_same: [status]
+    capture:
+      berkas: { path: "body.message.name" }
+
+  - name: linked Contact
+    request:
+      method: POST
+      path: /api/method/frappe.client.insert
+      json:
+        doc:
+          doctype: Contact
+          first_name: Budi S38
+          image: /assets/frappe/images/default-avatar.png
+          email_ids: [{ email_id: budi.s38@example.com, is_primary: 1 }]
+          links: [{ link_doctype: KT Timeline, link_name: kt5-timeline-1 }]
+    expect_same: [status]
+
+  - name: without recipients
+    request:
+      method: POST
+      path: "/api/method/${tulis}"
+      json: { doctype: ToDo, name: "${todo}", subject: S, content: C, send_email: 1, recipients: "" }
+    expect_same: [status, "body.exc_type", "body._server_messages"]
+
+  - name: wrong address
+    request:
+      method: POST
+      path: "/api/method/${tulis}"
+      json: { doctype: ToDo, name: "${todo}", subject: S, content: C, send_email: 1, recipients: bukan-alamat }
+    expect_same: [status, "body.exc_type", "body._server_messages"]
+
+  - name: new email from the form
+    request:
+      method: POST
+      path: "/api/method/${tulis}"
+      form:
+        recipients: "Budi S38 <Budi.S38@example.com>, "
+        cc: "cc.s38@example.com"
+        bcc: ""
+        subject: "Tugas S38: äé"
+        content: "<div class=\"ql-editor read-mode\"><p>Halo <strong>Budi</strong></p></div>"
+        doctype: ToDo
+        name: "${todo}"
+        send_email: 1
+        print_html: ""
+        send_me_a_copy: 0
+        print_format: ""
+        sender: kt-s38@example.com
+        sender_full_name: Administrator
+        attachments: ["${berkas}"]
+        read_receipt: 1
+        print_letterhead: 1
+        send_after: ""
+        print_language: en
+        raw_html: 0
+        add_css: 1
+    expect_mail: { count: 0 }
+    expect_same: [status, "body.message.emails_not_sent_to", "body._server_messages"]
+    capture:
+      surat: { path: "body.message.name" }
+    db_check:
+      - { table: tabCommunication, where: "name = '${surat}'", columns: [subject, content, text_content, sender, sender_full_name, recipients, cc, bcc, status, delivery_status, sent_or_received, email_account, email_template, has_attachment, read_receipt, reference_doctype, reference_name, reference_owner, communication_type, communication_medium, user, seen, _user_tags] }
+      # One row per check: the order of links and recipients comes from a `set` in upstream (K-M6-88, K-M6-123).
+      - { table: tabCommunication Link, where: "parent = '${surat}' AND link_doctype = 'Contact'", columns: [parentfield, parenttype, link_doctype, link_name, link_title] }
+      - { table: tabCommunication Link, where: "parent = '${surat}' AND link_doctype <> 'Contact'", columns: [parentfield, parenttype, link_doctype, link_name, link_title] }
+      - { table: tabContact, where: "email_id LIKE '%s38@example.com'", columns: [name, email_id] }
+      - { table: tabEmail Queue, columns: [status, sender, show_as_cc, reference_doctype, communication, priority, attachments, expose_recipients, add_unsubscribe_link, unsubscribe_method] }
+      - { table: tabEmail Queue Recipient, where: "recipient LIKE 'budi%'", columns: [recipient, status] }
+      - { table: tabEmail Queue Recipient, where: "recipient NOT LIKE 'budi%'", columns: [recipient, status] }
+      - { table: tabFile, where: "attached_to_name = '${surat}'" }
+
+  - name: queue
+    request:
+      method: POST
+      path: /api/method/frappe.client.get_list
+      json: { doctype: Email Queue, filters: { communication: "${surat}" }, fields: [name] }
+    expect_same: [status, "body.message.$len"]
+    capture:
+      antre: { path: "body.message[0].name" }
+
+  - name: email sent
+    request:
+      method: POST
+      path: "/api/method/${kirim}"
+      json: { name: "${antre}" }
+    expect_mail: { count: 2 }
+    expect_same: [status, body, mail]
+    db_check:
+      - { table: tabCommunication, where: "name = '${surat}'", columns: [delivery_status, status] }
+
+  - name: timeline ToDo
+    request:
+      method: GET
+      path: "/api/method/frappe.desk.form.load.get_docinfo?doctype=ToDo&name=${todo}"
+    expect_same: [status, "body.docinfo.communications"]
+
+  - name: reader image
+    request:
+      method: GET
+      headers: { Cookie: "sid=Guest" }
+      path: "/api/method/frappe.core.doctype.communication.email.mark_email_as_seen?name=${surat}"
+    expect_same: [status, "headers.content-type", body]
+    db_check:
+      - { table: tabCommunication, where: "name = '${surat}'", columns: [read_by_recipient, delivery_status, modified_by], settle: 3000 }
+
+  - name: reply
+    request:
+      method: POST
+      path: "/api/method/${tulis}"
+      json: { doctype: ToDo, name: "${todo}", recipients: [budi.s38@example.com], subject: "Re: Tugas S38", content: "<p>Balas</p>", send_email: 1, in_reply_to: "${surat}", now: 1 }
+    expect_mail: { count: 1 }
+    expect_same: [status, "body.message.emails_not_sent_to", mail]
+    db_check:
+      - { table: tabCommunication, where: "name = '${surat}'", columns: [status] }
+
+  - name: recipient suggestions
+    request:
+      method: POST
+      path: /api/method/frappe.email.get_contact_list
+      json: { txt: s38 }
+    expect_same: [status, body]
+    unordered: ["body.message"]
+
+  - name: recipient photos
+    request:
+      method: POST
+      path: /api/method/frappe.email.get_recipient_avatars
+      json: { emails: '["USER_PERM@example.com ", "budi.s38@example.com", 3]' }
+    expect_same: [status, body]

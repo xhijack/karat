@@ -1,15 +1,16 @@
-# Boot Desk lengkap untuk user_perm2 (fixture v4; FR-DESK-2, FR-DESK-6, S6b N8): www/desk.py:get_context,
-# sessions.py:get, boot.py:get_bootinfo. Yang khas user ini: User Permission KT Submittable `KTS-00004` dan KT
-# Titled `kt-titled-1` (user.defaults, user_permissions), `block_modules` Website (allow_modules, page_info,
-# workspaces), `time_zone` Asia/Makassar (time_zone, timezone_info), Notification Settings bertimestamp tetap,
-# layer Custom Sidebar dan Dock sendiri. Key bagian M4 S-BOOT-22 yang kini dihitung dari DB juga ikut dibanding:
-# custom_icons (custom_icon.py:get_symbols/to_symbol, kt4-icon-plain dan kt4-icon-stroke), letter_heads
-# (get_letter_heads, kt4-letter-head lewat has_permission + get_list), web_form_request_forms
-# (web_form_request.py:get_request_forms_by_doctype, kt4-web-form), link_settings, home_page
-# (add_home_page, desktop:home_page = workspace bukan Page -> "desktop").
+# Full Desk boot for user_perm2 (fixture v4; FR-DESK-2, FR-DESK-6, S6b N8): www/desk.py:get_context, sessions.py:get,
+# boot.py:get_bootinfo. Specific to this user: User Permission KT Submittable `KTS-00004` and KT Titled `kt-titled-1`
+# (user.defaults, user_permissions), `block_modules` Website (allow_modules, page_info, workspaces), `time_zone`
+# Asia/Makassar (time_zone, timezone_info), Notification Settings with a fixed timestamp, its own Custom Sidebar layer
+# and Dock. The keys of the M4 part of S-BOOT-22 that are now computed from the DB are compared too: custom_icons
+# (custom_icon.py:get_symbols/to_symbol, kt4-icon-plain and kt4-icon-stroke), letter_heads (get_letter_heads,
+# kt4-letter-head through has_permission + get_list), web_form_request_forms
+# (web_form_request.py:get_request_forms_by_doctype, kt4-web-form), link_settings, home_page (add_home_page,
+# desktop:home_page = a workspace, not a Page -> "desktop").
 #
-# Normalisasi boot sama dengan desk/boot_user_limited. Harness tidak mengenal password user_perm2, jadi login dan
-# logout eksplisit (token CSRF dari /desk). Hanya membaca selain sesi login dan token CSRF, aman di oracle hidup.
+# Boot normalisation is the same as desk/boot_user_limited. The harness does not know the password of user_perm2, so
+# login and logout are explicit (CSRF token from /desk). Only reads apart from the login session and the CSRF token,
+# safe on the live oracle.
 name: desk/boot_fixture_v4_misc
 milestone: M4
 headers:
@@ -25,7 +26,7 @@ steps:
     capture:
       sid: { path: cookies.sid, secret: SIDPDMISC }
 
-  - name: /desk pertama setelah login (boot segar)
+  - name: first /desk after login (fresh boot)
     request:
       method: GET
       path: /desk
@@ -35,7 +36,7 @@ steps:
     capture:
       csrf: { path: raw, regex: 'frappe.csrf_token = "([0-9a-f]{56})"', secret: CSRFPDMISC }
 
-  - name: /desk kedua (dari cache bootinfo)
+  - name: second /desk (from the bootinfo cache)
     request:
       method: GET
       path: /desk

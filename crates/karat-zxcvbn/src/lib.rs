@@ -1,15 +1,15 @@
-//! Port zxcvbn-python 4.5.0 (`zxcvbn/__init__.py:zxcvbn`, `matching.py`, `scoring.py`, `time_estimates.py`,
-//! `feedback.py`; MIT, Copyright (c) 2012-2016 Dan Wheeler and Dropbox, Inc., port Python Daniel Wolf) untuk
-//! kebijakan password Frappe (`frappe/utils/password_strength.py:test_password_strength`, FR-AUTH-6, M5-D14).
+//! Port of zxcvbn-python 4.5.0 (`zxcvbn/__init__.py:zxcvbn`, `matching.py`, `scoring.py`, `time_estimates.py`,
+//! `feedback.py`; MIT, Copyright (c) 2012-2016 Dan Wheeler and Dropbox, Inc., Python port by Daniel Wolf) for Frappe's
+//! password policy (`frappe/utils/password_strength.py:test_password_strength`, FR-AUTH-6, M5-D14).
 //!
-//! Keluaran setara dict Python upstream, termasuk tipe angka yang terlihat di JSON ([`pyval::Num`]: `int` tak
-//! terbatas, `float`, `decimal.Decimal` presisi 28 dengan `ROUND_HALF_EVEN`), `REFERENCE_YEAR` 2017, dan
-//! kegagalan upstream yang terlihat dari luar ([`ZxcvbnError::Python`]: `IndexError` untuk password kosong,
-//! `ValueError` dari `date_match` untuk lima/enam digit diikuti `\n`). Data `frequency_lists`/`adjacency_graphs`
-//! dibangkitkan dari Python oracle oleh `scripts/gen-zxcvbn-data.sh` (`data/SHA256SUMS`); vektor emas di
+//! The output is equivalent to the upstream Python dict, including the number types visible in JSON ([`pyval::Num`]:
+//! unbounded `int`, `float`, `decimal.Decimal` of precision 28 with `ROUND_HALF_EVEN`), `REFERENCE_YEAR` 2017, and the
+//! upstream failures visible from outside ([`ZxcvbnError::Python`]: `IndexError` for an empty password, `ValueError`
+//! from `date_match` for five/six digits followed by `\n`). The `frequency_lists`/`adjacency_graphs` data is generated
+//! from the oracle's Python by `scripts/gen-zxcvbn-data.sh` (`data/SHA256SUMS`); golden vectors are in
 //! `tests/data/golden.jsonl` (`tests/golden.rs`).
 //!
-//! Kontrak (`docs/m5/interfaces.md` bagian 6): [`zxcvbn`], [`Strength`], [`Strength::to_python_json`].
+//! Contract (`docs/m5/interfaces.md` part 6): [`zxcvbn`], [`Strength`], [`Strength::to_python_json`].
 
 mod data;
 pub mod decimal;
@@ -29,25 +29,25 @@ pub use time_estimates::SCENARIOS;
 use decimal::Dec;
 use std::time::{Duration, Instant};
 
-/// `max_length` yang dipakai Frappe (`password_strength.py:test_password_strength`: `zxcvbn(password, user_inputs,
-/// max_length=128)` sesudah memotong ke 128 karakter).
+/// The `max_length` that Frappe uses (`password_strength.py:test_password_strength`: `zxcvbn(password, user_inputs,
+/// max_length=128)` after cutting to 128 characters).
 pub const MAX_LENGTH: usize = 128;
 
-/// Kegagalan `zxcvbn()`.
+/// Failures of `zxcvbn()`.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ZxcvbnError {
-    /// Exception Python yang juga dilempar upstream untuk masukan yang sama (`exc_type: message`).
+    /// Python exception that upstream also raises for the same input (`exc_type: message`).
     #[error("{exc_type}: {message}")]
     Python {
         exc_type: &'static str,
         message: String,
     },
-    /// Data terbangkit rusak atau invarian internal (bug Karat, bukan perilaku upstream).
+    /// Broken generated data or an internal invariant (a Karat bug, not upstream behaviour).
     #[error("karat-zxcvbn: {0}")]
     Internal(String),
 }
 
-/// Hasil `zxcvbn()` (dict upstream tanpa key `password`).
+/// Result of `zxcvbn()` (the upstream dict without the key `password`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Strength {
     /// `result['guesses']` (Decimal; JSON float).
@@ -60,14 +60,14 @@ pub struct Strength {
     pub crack_times_seconds: [Dec; 4],
     pub crack_times_display: [String; 4],
     pub score: u8,
-    /// `feedback.get_feedback(score, sequence)` zxcvbn (bukan versi Frappe).
+    /// zxcvbn's `feedback.get_feedback(score, sequence)` (not Frappe's version).
     pub feedback: Feedback,
 }
 
 /// `zxcvbn(password, user_inputs, max_length=128)`.
 ///
-/// `user_inputs` sudah berupa `str` (pemanggil menerapkan `str(arg)` untuk nilai bukan str, mis. `None` ->
-/// `"None"`); di sini di-`lower()` lalu menjadi kamus `user_inputs` (kata ganda: rank terakhir).
+/// `user_inputs` is already `str` (the caller applies `str(arg)` to values that are not str, e.g. `None` ->
+/// `"None"`); here it goes through `lower()` and becomes the dictionary `user_inputs` (duplicate word: the last rank).
 pub fn zxcvbn(password: &str, user_inputs: &[String]) -> Result<Strength, ZxcvbnError> {
     let pw: Vec<char> = password.chars().collect();
     if pw.len() > MAX_LENGTH {
@@ -78,11 +78,7 @@ pub fn zxcvbn(password: &str, user_inputs: &[String]) -> Result<Strength, Zxcvbn
     }
     let start = Instant::now();
     let data = data::data().map_err(ZxcvbnError::Internal)?;
-    let sanitized: Vec<String> = user_inputs
-        .iter()
-        .map(|s| pystr::to_string(&data.lower(&s.chars().collect::<Vec<_>>())))
-        .collect();
-    let cx = matching::Cx::new(data, &sanitized);
+    let cx = matching::Cx::new(data, data::sorted_words(data), user_inputs);
     let matches = matching::omnimatch(&pw, &cx)?;
     let result = scoring::most_guessable_match_sequence(&pw, matches, false, data)?;
     let calc_time = start.elapsed();
@@ -102,7 +98,7 @@ pub fn zxcvbn(password: &str, user_inputs: &[String]) -> Result<Strength, Zxcvbn
 }
 
 impl Strength {
-    /// Dict Python hasil (urutan key upstream sesudah `result.pop("password")`): `guesses`, `guesses_log10`,
+    /// Resulting Python dict (upstream key order after `result.pop("password")`): `guesses`, `guesses_log10`,
     /// `sequence`, `calc_time`, `crack_times_seconds`, `crack_times_display`, `score`, `feedback`.
     pub fn to_py_value(&self) -> PyValue {
         let s = |v: &str| PyValue::Str(v.to_owned());
@@ -139,20 +135,20 @@ impl Strength {
         ])
     }
 
-    /// Bentuk dict Python sebagai JSON (`json_handler`: Decimal -> float, `re.Match` -> teks). Int di luar 64-bit
-    /// menjadi float; jalur respons yang harus setara byte memakai [`Strength::to_py_value`] dan
-    /// [`PyValue::has_big_int`]/[`PyValue::dumps`] (fallback `json.dumps` `utils/data.py:orjson_dumps`).
+    /// The Python dict form as JSON (`json_handler`: Decimal -> float, `re.Match` -> text). An int outside 64 bits
+    /// becomes a float; response paths that must be byte-equal use [`Strength::to_py_value`] and
+    /// [`PyValue::has_big_int`]/[`PyValue::dumps`] (the `json.dumps` fallback of `utils/data.py:orjson_dumps`).
     pub fn to_python_json(&self) -> serde_json::Value {
         self.to_py_value().to_json()
     }
 }
 
-/// `scoring.py:START_UPPER.match(token)` (`^[A-Z][^A-Z]+$`), dipakai juga `frappe/utils/password_strength.py`.
+/// `scoring.py:START_UPPER.match(token)` (`^[A-Z][^A-Z]+$`), also used by `frappe/utils/password_strength.py`.
 pub fn start_upper_match(token: &str) -> bool {
     pystr::start_upper(&token.chars().collect::<Vec<_>>())
 }
 
-/// `scoring.py:ALL_UPPER.match(token)` (`^[^a-z]+$`), dipakai juga `frappe/utils/password_strength.py`.
+/// `scoring.py:ALL_UPPER.match(token)` (`^[^a-z]+$`), also used by `frappe/utils/password_strength.py`.
 pub fn all_upper_match(token: &str) -> bool {
     pystr::all_upper(&token.chars().collect::<Vec<_>>())
 }
@@ -173,7 +169,7 @@ pub fn feedback_py(f: &Feedback) -> PyValue {
     ])
 }
 
-/// Dict satu match (urutan key = urutan sisip upstream: pembuat match, lalu `estimate_guesses`).
+/// Dict of one match (key order = upstream insertion order: the maker of the match, then `estimate_guesses`).
 fn match_py(m: &Match) -> PyValue {
     let s = |v: &str| PyValue::Str(v.to_owned());
     let int = |v: i64| PyValue::Int(v);
@@ -292,10 +288,10 @@ fn match_py(m: &Match) -> PyValue {
     PyValue::Dict(d)
 }
 
-/// `frappe/utils/data.py:format_timedelta` untuk `calc_time` (`json_handler` timedelta): `H:MM:SS[.ffffff]`, detik
-/// float diformat `format(x, "02")`.
+/// `frappe/utils/data.py:format_timedelta` for `calc_time` (`json_handler` timedelta): `H:MM:SS[.ffffff]`, seconds as a
+/// float formatted with `format(x, "02")`.
 pub fn format_timedelta(d: Duration) -> String {
-    // timedelta presisi mikrodetik; total_seconds() = mikrodetik / 10**6.
+    // timedelta has microsecond precision; total_seconds() = microseconds / 10**6.
     let total = d.as_micros() as f64 / 1e6;
     let hours = (total / 3600.0).floor();
     let remainder = total - hours * 3600.0;

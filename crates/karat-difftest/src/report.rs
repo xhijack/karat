@@ -1,4 +1,4 @@
-//! Laporan teks per skenario dan ringkasan run.
+//! Text report per scenario and the summary of the run.
 
 use crate::runner::{ScenarioReport, StepStatus};
 use crate::scenario::{Loaded, milestone_rank};
@@ -6,11 +6,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 use std::time::Duration;
 
-/// Direktori suite yang dihitung untuk acceptance (plan M2 U5: ≥150 file `read/**` dengan milestone
-/// ≤ M2, ≥100 di antaranya tulisan tangan).
+/// The suite directory counted for acceptance (plan M2 U5: ≥150 `read/**` files with a milestone
+/// ≤ M2, ≥100 of them handwritten).
 pub const READ_PREFIX: &str = "read/";
 
-/// Jumlah satu milestone di [`ReadTally`].
+/// Counts of one milestone in [`ReadTally`].
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct MsTally {
     pub files: usize,
@@ -18,15 +18,15 @@ pub struct MsTally {
     pub passed: usize,
 }
 
-/// Penghitung file skenario `read/**` per milestone.
+/// Counter of `read/**` scenario files per milestone.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct ReadTally {
-    /// Kunci `(rank, milestone)` supaya `M10` setelah `M9`.
+    /// The key is `(rank, milestone)` so that `M10` comes after `M9`.
     by_ms: BTreeMap<(u32, String), MsTally>,
 }
 
 impl ReadTally {
-    /// Semua file `read/**` yang dimuat (`--check`).
+    /// All loaded `read/**` files (`--check`).
     pub fn from_loaded(all: &[Loaded]) -> Self {
         let mut t = Self::default();
         for l in all {
@@ -35,7 +35,7 @@ impl ReadTally {
         t
     }
 
-    /// Satu file; nama di luar `read/` diabaikan.
+    /// One file; a name outside `read/` is ignored.
     pub fn add(&mut self, name: &str, milestone: &str, generated: bool, passed: bool) {
         if !name.starts_with(READ_PREFIX) {
             return;
@@ -54,7 +54,7 @@ impl ReadTally {
         self.by_ms.is_empty()
     }
 
-    /// Jumlah kumulatif untuk milestone ≤ `rank`.
+    /// Cumulative counts for milestones ≤ `rank`.
     pub fn up_to(&self, rank: u32) -> MsTally {
         let mut t = MsTally::default();
         for (_, m) in self.by_ms.iter().filter(|((r, _), _)| *r <= rank) {
@@ -65,11 +65,11 @@ impl ReadTally {
         t
     }
 
-    /// Satu baris: per milestone lalu kumulatif. `with_pass` menambah jumlah yang lulus (hasil run).
+    /// One line: per milestone, then cumulative. `with_pass` adds the number that passed (result of the run).
     pub fn render(&self, with_pass: bool) -> String {
         let pass = |m: &MsTally| {
             if with_pass {
-                format!(", lulus {}", m.passed)
+                format!(", passed {}", m.passed)
             } else {
                 String::new()
             }
@@ -78,9 +78,7 @@ impl ReadTally {
         let per: Vec<String> = self
             .by_ms
             .iter()
-            .map(|((_, ms), m)| {
-                format!("{ms} {} (dibangkitkan {}{})", m.files, m.generated, pass(m))
-            })
+            .map(|((_, ms), m)| format!("{ms} {} (generated {}{})", m.files, m.generated, pass(m)))
             .collect();
         let cum: Vec<String> = self
             .by_ms
@@ -89,7 +87,7 @@ impl ReadTally {
             .map(|(r, ms)| {
                 let m = self.up_to(*r);
                 format!(
-                    "≤{ms} {} (tulisan tangan {}{})",
+                    "≤{ms} {} (handwritten {}{})",
                     m.files,
                     m.files - m.generated,
                     pass(&m)
@@ -97,7 +95,7 @@ impl ReadTally {
             })
             .collect();
         format!(
-            "{READ_PREFIX}**: {} file{}; per milestone {}; kumulatif {}",
+            "{READ_PREFIX}**: {} files{}; per milestone {}; cumulative {}",
             total.files,
             pass(&total),
             per.join(", "),
@@ -106,8 +104,8 @@ impl ReadTally {
     }
 }
 
-/// Skenario menentukan exit code bila milestone-nya ≤ milestone gerbang (`--milestone`).
-/// Tanpa gerbang, semua skenario menentukan.
+/// A scenario decides the exit code when its milestone is ≤ the gate milestone (`--milestone`).
+/// Without a gate, all scenarios decide.
 pub fn is_gating(milestone: &str, gate: Option<u32>) -> bool {
     match gate {
         None => true,
@@ -115,14 +113,14 @@ pub fn is_gating(milestone: &str, gate: Option<u32>) -> bool {
     }
 }
 
-/// [`render`] dengan durasi skenario di baris putusan (`  => LULUS (2,3 dtk)`, W7 docs/m5/ci.md 7.7).
+/// [`render`] with the duration of the scenario on the verdict line (`  => PASSED (2,3 s)`, W7 docs/m5/ci.md 7.7).
 pub fn render_timed(r: &ScenarioReport, gating: bool, elapsed: std::time::Duration) -> String {
     let mut s = render(r, gating);
     if s.ends_with('\n') {
         s.pop();
     }
     let secs = format!("{:.1}", elapsed.as_secs_f64()).replace('.', ",");
-    let _ = writeln!(s, " ({secs} dtk)");
+    let _ = writeln!(s, " ({secs} s)");
     s
 }
 
@@ -137,7 +135,7 @@ pub fn render(r: &ScenarioReport, gating: bool) -> String {
         r.milestone
     );
     if let Some(e) = &r.setup_error {
-        let _ = writeln!(s, "  GAGAL setup: {e}");
+        let _ = writeln!(s, "  FAILED setup: {e}");
     }
     for (i, st) in r.steps.iter().enumerate() {
         let tag = match st.status {
@@ -161,9 +159,9 @@ pub fn render(r: &ScenarioReport, gating: bool) -> String {
         }
     }
     let verdict = match (r.failed(), gating) {
-        (false, _) => "LULUS",
-        (true, true) => "GAGAL",
-        (true, false) => "GAGAL (di luar milestone gerbang, tidak menentukan exit code)",
+        (false, _) => "PASSED",
+        (true, true) => "FAILED",
+        (true, false) => "FAILED (outside the gate milestone, does not affect the exit code)",
     };
     let _ = writeln!(s, "  => {verdict}");
     s
@@ -179,18 +177,19 @@ pub struct Summary {
     pub steps_fail: usize,
     pub steps_dev: usize,
     pub failed_names: Vec<String>,
-    /// Skenario `read/**` unik yang dijalankan: nama → (milestone, dibangkitkan, lulus di semua
-    /// putaran `--repeat`).
+    /// Unique `read/**` scenarios that were run: name → (milestone, generated, passed in all
+    /// rounds of `--repeat`).
     read: BTreeMap<String, (String, bool, bool)>,
-    /// Skenario di atas milestone gerbang (mode laporan, M4-D3): nama → lulus di semua putaran.
+    /// Scenarios above the gate milestone (report mode, M4-D3): name → passed in all rounds.
     above: BTreeMap<String, bool>,
-    /// H5: baris D-4 log Karat per skenario (maksimum antar-putaran).
+    /// H5: Karat D-4 log lines per scenario (maximum across the rounds).
     d4: BTreeMap<String, usize>,
-    /// H11 (E-18): langkah ber-501 sisi B, 5xx khusus sisi B, dan 5xx di kedua sisi (tiruan oracle).
+    /// H11 (E-18): steps with a 501 on side B, a 5xx only on side B, and a 5xx on both sides (replicated from the
+    /// oracle).
     http5xx: Http5xx,
 }
 
-/// Langkah ber-5xx (H11, E-18), `skenario#n nama [a/b]`.
+/// Steps with a 5xx (H11, E-18), `scenario#n name [a/b]`.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct Http5xx {
     pub karat_501: BTreeSet<String>,
@@ -199,7 +198,7 @@ pub struct Http5xx {
 }
 
 impl Http5xx {
-    /// Golongkan satu langkah: 501 sisi B; 5xx sisi B saja; 5xx kedua sisi (bukan 501 sisi B).
+    /// Classifies one step: 501 on side B; 5xx on side B only; 5xx on both sides (not a 501 on side B).
     pub fn add(&mut self, scenario: &str, index: usize, step: &str, (a, b): (u16, u16)) {
         let id = format!("{scenario}#{} {step} [{a}/{b}]", index + 1);
         if b == 501 {
@@ -258,19 +257,23 @@ impl Summary {
 
     pub fn render(&self) -> String {
         let mut s = format!(
-            "Ringkasan: {} skenario: {} lulus, {} gagal",
+            "Summary: {} scenarios: {} passed, {} failed",
             self.scenarios, self.passed, self.failed_gating
         );
         if self.failed_other > 0 {
-            let _ = write!(s, ", {} gagal di luar milestone gerbang", self.failed_other);
+            let _ = write!(
+                s,
+                ", {} failed outside the gate milestone",
+                self.failed_other
+            );
         }
         let _ = write!(
             s,
-            "; langkah: {} PASS, {} FAIL, {} DEV",
+            "; steps: {} PASS, {} FAIL, {} DEV",
             self.steps_pass, self.steps_fail, self.steps_dev
         );
         if !self.failed_names.is_empty() {
-            let _ = write!(s, "\nGagal: {}", self.failed_names.join(", "));
+            let _ = write!(s, "\nFailed: {}", self.failed_names.join(", "));
         }
         let tally = self.read_tally();
         if !tally.is_empty() {
@@ -279,7 +282,7 @@ impl Summary {
         s
     }
 
-    /// Skenario unik di atas gerbang: `(jumlah, lulus)`.
+    /// Unique scenarios above the gate: `(total, passing)`.
     pub fn above_gate(&self) -> (usize, usize) {
         (
             self.above.len(),
@@ -287,7 +290,7 @@ impl Summary {
         )
     }
 
-    /// Jumlah baris D-4 (H5).
+    /// Number of D-4 lines (H5).
     pub fn d4_total(&self) -> usize {
         self.d4.values().sum()
     }
@@ -296,10 +299,10 @@ impl Summary {
         &self.http5xx
     }
 
-    /// Ringkasan H5: baris D-4 per skenario.
+    /// H5 summary: D-4 lines per scenario.
     pub fn render_d4(&self) -> String {
         let mut s = format!(
-            "Log D-4 Karat (H5): {} baris di {} skenario",
+            "Karat D-4 log (H5): {} lines in {} scenarios",
             self.d4_total(),
             self.d4.len()
         );
@@ -310,19 +313,19 @@ impl Summary {
         s
     }
 
-    /// Ringkasan H11 (E-18), dicetak terpisah dari ringkasan lulus/gagal.
+    /// H11 summary (E-18), printed separately from the pass/fail summary.
     pub fn render_5xx(&self) -> String {
         let h = &self.http5xx;
         let mut s = format!(
-            "5xx (H11, E-18): 501 Karat {}, 5xx khusus Karat {}, 5xx tiruan oracle {}",
+            "5xx (H11, E-18): 501 Karat {}, Karat-only 5xx {}, oracle-replicated 5xx {}",
             h.karat_501.len(),
             h.karat_only.len(),
             h.mimic.len()
         );
         for (label, set) in [
             ("501 Karat", &h.karat_501),
-            ("5xx khusus Karat", &h.karat_only),
-            ("5xx tiruan oracle", &h.mimic),
+            ("Karat-only 5xx", &h.karat_only),
+            ("oracle-replicated 5xx", &h.mimic),
         ] {
             for id in set {
                 let _ = write!(s, "\n  {label}: {id}");
@@ -331,7 +334,7 @@ impl Summary {
         s
     }
 
-    /// Penghitung `read/**` dari skenario yang dijalankan.
+    /// `read/**` counter from the scenarios that were run.
     pub fn read_tally(&self) -> ReadTally {
         let mut t = ReadTally::default();
         for (name, (ms, generated, passed)) in &self.read {
@@ -341,7 +344,7 @@ impl Summary {
     }
 }
 
-/// Durasi per direktori skenario (M4-D3, G9): direktori = nama skenario tanpa segmen terakhir.
+/// Duration per scenario directory (M4-D3, G9): directory = the scenario name without the last segment.
 #[derive(Debug, Default, Clone)]
 pub struct DirDurations {
     by_dir: BTreeMap<String, (Duration, usize)>,
@@ -359,7 +362,7 @@ impl DirDurations {
         self.by_dir.values().map(|(d, _)| *d).sum()
     }
 
-    /// `Durasi per direktori: read/agg 1.2s (3), …; total …`.
+    /// `Duration per directory: read/agg 1.2s (3), …; total …`.
     pub fn render(&self) -> String {
         let per: Vec<String> = self
             .by_dir
@@ -367,13 +370,13 @@ impl DirDurations {
             .map(|(d, (t, n))| format!("{d} {:.1}s ({n})", t.as_secs_f64()))
             .collect();
         format!(
-            "Durasi per direktori: {}; total {:.1}s",
+            "Duration per directory: {}; total {:.1}s",
             per.join(", "),
             self.total().as_secs_f64()
         )
     }
 
-    /// TSV `dir<TAB>detik<TAB>skenario`.
+    /// TSV `dir<TAB>seconds<TAB>scenarios`.
     pub fn tsv(&self) -> String {
         self.by_dir
             .iter()
@@ -397,7 +400,7 @@ mod tests {
             generated: false,
             setup_error: None,
             steps: vec![StepReport {
-                name: "langkah".into(),
+                name: "step".into(),
                 status,
                 http: Some((200, 501)),
                 deviation: None,
@@ -413,60 +416,61 @@ mod tests {
         assert!(!is_gating("M3", Some(1)));
     }
 
-    /// W7: baris putusan membawa durasi skenario (koma desimal), sisa laporan sama dengan `render`.
+    /// W7: the verdict line carries the duration of the scenario (decimal comma), the rest of the report equals
+    /// `render`.
     #[test]
-    fn render_timed_menambah_durasi() {
+    fn render_timed_adds_duration() {
         let r = rep(StepStatus::Pass, "M1");
         let plain = render(&r, true);
         let timed = render_timed(&r, true, std::time::Duration::from_millis(2_340));
-        assert!(timed.ends_with("  => LULUS (2,3 dtk)\n"), "{timed}");
-        assert_eq!(timed.replace(" (2,3 dtk)", ""), plain);
+        assert!(timed.ends_with("  => PASSED (2,3 s)\n"), "{timed}");
+        assert_eq!(timed.replace(" (2,3 s)", ""), plain);
     }
 
     #[test]
     fn render_and_summary() {
         let r = rep(StepStatus::Fail, "M1");
         let text = render(&r, true);
-        assert!(text.contains("FAIL  1. langkah [200/501]"), "{text}");
+        assert!(text.contains("FAIL  1. step [200/501]"), "{text}");
         assert!(text.contains("status: oracle=200 karat=501"));
-        assert!(text.contains("=> GAGAL"));
+        assert!(text.contains("=> FAILED"));
         let mut sum = Summary::default();
         sum.add(&r, true);
         sum.add(&rep(StepStatus::Fail, "M3"), false);
         sum.add(&rep(StepStatus::Pass, "M1"), true);
         assert!(!sum.ok());
         assert_eq!((sum.passed, sum.failed_gating, sum.failed_other), (1, 1, 1));
-        assert!(sum.render().contains("1 gagal di luar milestone gerbang"));
-        // Tanpa skenario read/ tidak ada baris penghitung.
+        assert!(sum.render().contains("1 failed outside the gate milestone"));
+        // Without read/ scenarios there is no counter line.
         assert!(!sum.render().contains("read/**"));
     }
 
     #[test]
-    fn ringkasan_5xx_d4_dan_di_atas_gerbang() {
+    fn summary_5xx_d4_and_above_gate() {
         let mut sum = Summary::default();
         let mut r = rep(StepStatus::Fail, "M4");
         r.steps.push(StepReport {
-            name: "tiruan".into(),
+            name: "fake".into(),
             status: StepStatus::Pass,
             http: Some((500, 500)),
             deviation: None,
-            lines: vec!["D4-LOG (laporan): GET /x: Karat M1: y".into()],
+            lines: vec!["D4-LOG (report): GET /x: Karat M1: y".into()],
         });
         r.steps.push(StepReport {
-            name: "khusus".into(),
+            name: "karat-only".into(),
             status: StepStatus::Fail,
             http: Some((200, 502)),
             deviation: None,
-            lines: vec!["GAGAL D4-LOG: z".into()],
+            lines: vec!["FAILED D4-LOG: z".into()],
         });
         r.steps.push(StepReport {
-            name: "tanpa http".into(),
+            name: "without http".into(),
             status: StepStatus::Pass,
             http: None,
             deviation: None,
             lines: Vec::new(),
         });
-        // Dua putaran: dihitung unik.
+        // Two rounds: counted once.
         sum.add(&r, false);
         sum.add(&r, false);
         sum.add(&rep(StepStatus::Pass, "M3"), true);
@@ -480,28 +484,28 @@ mod tests {
         let h = sum.http5xx();
         assert_eq!(
             h.karat_501.iter().collect::<Vec<_>>(),
-            ["desk/x#1 langkah [200/501]"]
+            ["desk/x#1 step [200/501]"]
         );
         assert_eq!(h.karat_only.len(), 1);
         assert_eq!(
             h.mimic.iter().collect::<Vec<_>>(),
-            ["desk/x#2 tiruan [500/500]"]
+            ["desk/x#2 fake [500/500]"]
         );
         let text = sum.render_5xx();
         assert!(
             text.starts_with(
-                "5xx (H11, E-18): 501 Karat 1, 5xx khusus Karat 1, 5xx tiruan oracle 1"
+                "5xx (H11, E-18): 501 Karat 1, Karat-only 5xx 1, oracle-replicated 5xx 1"
             ),
             "{text}"
         );
-        assert!(text.contains("\n  5xx khusus Karat: desk/x#3 khusus [200/502]"));
+        assert!(text.contains("\n  Karat-only 5xx: desk/x#3 karat-only [200/502]"));
         let mut d = DirDurations::default();
         d.add("desk/limited/a", Duration::from_millis(1500));
         d.add("desk/limited/b", Duration::from_millis(500));
         d.add("read/c", Duration::from_secs(1));
         assert_eq!(
             d.render(),
-            "Durasi per direktori: desk/limited 2.0s (2), read 1.0s (1); total 3.0s"
+            "Duration per directory: desk/limited 2.0s (2), read 1.0s (1); total 3.0s"
         );
         assert_eq!(d.tsv(), "desk/limited\t2.000\t2\nread\t1.000\t1\n");
     }
@@ -526,7 +530,7 @@ mod tests {
         for round in 0..2 {
             sum.add(&read_rep("read/a", "M1", false, true), true);
             sum.add(&read_rep("read/perm/b", "M2", false, true), true);
-            // Gagal di putaran kedua saja: tetap dihitung tidak lulus.
+            // Failed only in the second round: still counted as not passed.
             sum.add(&read_rep("read/filter/c", "M2", true, round == 0), true);
             sum.add(&read_rep("read/d", "M10", false, true), false);
             sum.add(&read_rep("desk/e", "M1", false, true), true);
@@ -544,20 +548,20 @@ mod tests {
         let line = sum.render();
         assert!(
             line.contains(
-                "read/**: 4 file, lulus 3; per milestone M1 1 (dibangkitkan 0, lulus 1), \
-                 M2 2 (dibangkitkan 1, lulus 1), M10 1 (dibangkitkan 0, lulus 1); \
-                 kumulatif ≤M1 1 (tulisan tangan 1, lulus 1), ≤M2 3 (tulisan tangan 2, lulus 2), \
-                 ≤M10 4 (tulisan tangan 3, lulus 3)"
+                "read/**: 4 files, passed 3; per milestone M1 1 (generated 0, passed 1), \
+                 M2 2 (generated 1, passed 1), M10 1 (generated 0, passed 1); \
+                 cumulative ≤M1 1 (handwritten 1, passed 1), ≤M2 3 (handwritten 2, passed 2), \
+                 ≤M10 4 (handwritten 3, passed 3)"
             ),
             "{line}"
         );
-        // Versi --check tanpa jumlah lulus.
+        // Version of --check without the number that passed.
         let mut s = ReadTally::default();
         s.add("read/a", "M2", false, false);
         s.add("www/a", "M2", false, false);
         assert_eq!(
             s.render(false),
-            "read/**: 1 file; per milestone M2 1 (dibangkitkan 0); kumulatif ≤M2 1 (tulisan tangan 1)"
+            "read/**: 1 files; per milestone M2 1 (generated 0); cumulative ≤M2 1 (handwritten 1)"
         );
     }
 }

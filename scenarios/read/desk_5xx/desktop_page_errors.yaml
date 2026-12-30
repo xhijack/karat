@@ -1,11 +1,12 @@
-# Langkah 5xx tiruan oracle dari `desk/desktop_page_errors` (S5a N2), dipindah ke `read/` menurut plan M4 bagian 5.1
-# dan E-18 (docs/m4/plan.md U2): skenario yang meniru 5xx oracle tidak ditaruh di `desk/` kecuali sudah ada di sana
-# sejak M1-M3, supaya syarat (4) E-15 untuk suite `desk/` (nol 501, nol 5xx khusus Karat, nol log `Karat M1:`) dan
-# daftar 5xx tiruan laporan Gate 2 terpisah jelas (S16, H11). Langkah 417 dan 403 tetap di `desk/desktop_page_errors`.
-# Upstream `frappe/desk/desktop.py:get_desktop_page(page: str)`: argumen wajib hilang (TypeError Python di
-# `frappe.call`, 500), teks bukan JSON (`json.loads` -> JSONDecodeError, 500), JSON bukan dict (`page.get` ->
-# AttributeError, 500). 500 oracle hanya mengantrekan Error Log lewat `deferred_insert` (`app.py:handle_exception` ->
-# `utils/error.py:log_error_snapshot`), tidak menulis DB. Hanya membaca.
+# Steps that replicate an oracle 5xx from `desk/desktop_page_errors` (S5a N2), moved to `read/` according to plan M4
+# section 5.1 and E-18 (docs/m4/plan.md U2): scenarios that replicate an oracle 5xx are not placed in `desk/` unless
+# they have been there since M1-M3, so that condition (4) of E-15 for the `desk/` suite (zero 501, zero Karat-only 5xx,
+# zero `Karat M1:` logs) and the list of replicated 5xx in the Gate 2 report stay clearly separate (S16, H11). The 417
+# and 403 steps stay in `desk/desktop_page_errors`. Upstream `frappe/desk/desktop.py:get_desktop_page(page: str)`:
+# missing required argument (Python TypeError in `frappe.call`, 500), text that is not JSON (`json.loads` ->
+# JSONDecodeError, 500), JSON that is not a dict (`page.get` -> AttributeError, 500). An oracle 500 only queues an Error
+# Log through `deferred_insert` (`app.py:handle_exception` -> `utils/error.py:log_error_snapshot`), it does not write to
+# the DB. Read only.
 name: read/desk_5xx/desktop_page_errors
 as: Administrator
 milestone: M4
@@ -14,13 +15,13 @@ headers:
   X-Frappe-CMD: ""
   X-Requested-With: XMLHttpRequest
 steps:
-  - name: tanpa page
+  - name: without page
     request:
       method: GET
       path: /api/method/frappe.desk.desktop.get_desktop_page
     expect_same: [status, body.exc_type, body.exception]
 
-  - name: page bukan JSON
+  - name: page is not JSON
     request:
       method: GET
       path: /api/method/frappe.desk.desktop.get_desktop_page

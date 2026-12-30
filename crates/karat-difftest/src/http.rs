@@ -1,8 +1,8 @@
-//! Klien HTTP/1.1 minimal (hyper) dan jar cookie per sisi.
+//! Minimal HTTP/1.1 client (hyper) and a cookie jar per side.
 //!
-//! Tanpa TLS dan tanpa connection pool: kedua sisi berjalan di localhost, dan satu koneksi
-//! per request membuat setiap langkah independen. Header `Host` diatur eksplisit karena
-//! site Frappe dan Karat dipilih dari `Host` (lifecycle §2.2).
+//! Without TLS and without a connection pool: both sides run on localhost, and one connection
+//! per request makes every step independent. The `Host` header is set explicitly because
+//! Frappe and Karat choose the site from `Host` (lifecycle §2.2).
 
 use crate::normalize::ReqWindow;
 use crate::timeutil::{now_unix, parse_http_date};
@@ -14,40 +14,41 @@ use std::time::{Duration, SystemTime};
 
 #[derive(Debug, thiserror::Error)]
 pub enum HttpError {
-    #[error("URL tidak valid `{0}` (contoh: http://127.0.0.1:8020)")]
+    #[error("invalid URL `{0}` (example: http://127.0.0.1:8020)")]
     Url(String),
-    #[error("koneksi ke {addr} gagal: {source}")]
+    #[error("connection to {addr} failed: {source}")]
     Connect {
         addr: String,
         source: std::io::Error,
     },
-    #[error("request tidak valid: {0}")]
+    #[error("invalid request: {0}")]
     Request(#[from] http::Error),
     #[error("HTTP: {0}")]
     Hyper(#[from] hyper::Error),
-    #[error("tidak ada respons dalam {0:?}")]
+    #[error("no response within {0:?}")]
     Timeout(Duration),
 }
 
-/// Satu sisi perbandingan.
+/// One side of the comparison.
 #[derive(Debug, Clone)]
 pub struct Target {
     pub label: String,
-    /// `host:port` untuk koneksi TCP.
+    /// `host:port` for the TCP connection.
     pub addr: String,
-    /// Nilai header `Host`.
+    /// Value of the `Host` header.
     pub host: String,
-    /// `http://<host>:<port>` seperti header `Origin` yang dikirim browser.
+    /// `http://<host>:<port>` like the `Origin` header that a browser sends.
     pub origin: String,
-    /// Alamat TCP `host:port` socket.io bila beda dari [`Target::addr`] (OE: `node socketio.js` di port `199NN`
-    /// sendiri tanpa nginx, `DIFFTEST_ORACLE_SOCKETIO`; G2-fix-c, handoff-wave2 bagian 9 butir 2). `None` = socket.io
-    /// di alamat HTTP yang sama (oracle hidup lewat nginx 8020, Karat). `Host` dan `Origin` tidak berubah: socket.io
-    /// upstream membandingkan hostname keduanya tanpa port (`realtime/middlewares/authenticate.js`).
+    /// TCP address `host:port` of socket.io when it differs from [`Target::addr`] (OE: `node socketio.js` on its own
+    /// port `209NN` without nginx, `DIFFTEST_ORACLE_SOCKETIO`; G2-fix-c, handoff-wave2 section 9 item 2). `None` =
+    /// socket.io at the same HTTP address (the live oracle through nginx 8020, Karat). `Host` and `Origin` do not
+    /// change: upstream socket.io compares the hostnames of both without the port
+    /// (`realtime/middlewares/authenticate.js`).
     pub socketio_addr: Option<String>,
 }
 
 impl Target {
-    /// Target yang dipakai klien socket.io sisi ini: `addr` diganti [`Target::socketio_addr`] bila ada.
+    /// The target that this side's socket.io client uses: `addr` replaced by [`Target::socketio_addr`] when set.
     pub fn socketio_target(&self) -> Target {
         let mut t = self.clone();
         if let Some(a) = &self.socketio_addr {
@@ -78,7 +79,7 @@ impl Target {
 #[derive(Debug, Clone)]
 pub struct HttpRequest {
     pub method: String,
-    /// Request-target (path + query), sudah ter-encode.
+    /// Request target (path + query), already encoded.
     pub target: String,
     pub headers: Vec<(String, String)>,
     pub body: Vec<u8>,
@@ -89,12 +90,12 @@ pub struct HttpResponse {
     pub status: u16,
     pub headers: Vec<(String, String)>,
     pub body: Vec<u8>,
-    /// Waktu dinding saat koneksi dibuka sampai body selesai diterima (bukti awalan waktu nama hash yang dibuat
-    /// request ini, [`ReqWindow`]). `None` untuk respons buatan (uji).
+    /// Wall clock time from opening the connection until the body is fully received (evidence for the time prefix of
+    /// hash names made by this request, [`ReqWindow`]). `None` for an artificial response (tests).
     pub window: Option<ReqWindow>,
 }
 
-/// Kirim satu request lewat koneksi baru.
+/// Send one request over a new connection.
 pub async fn send(
     target: &Target,
     req: &HttpRequest,
@@ -146,15 +147,15 @@ async fn send_inner(target: &Target, req: &HttpRequest) -> Result<HttpResponse, 
     })
 }
 
-/// Jar cookie sederhana untuk satu host (semua cookie Frappe ber-`Path=/`).
+/// Simple cookie jar for one host (all Frappe cookies have `Path=/`).
 #[derive(Debug, Clone, Default)]
 pub struct CookieJar {
     cookies: Vec<(String, String)>,
 }
 
 impl CookieJar {
-    /// Terapkan satu header `Set-Cookie`. Cookie dengan `Max-Age<=0` atau `Expires` di masa
-    /// lalu dihapus, seperti browser (logout Frappe mengirim `sid=Guest` lalu `sid=` kedaluwarsa).
+    /// Apply one `Set-Cookie` header. A cookie with `Max-Age<=0` or `Expires` in the
+    /// past is deleted, as in a browser (a Frappe logout sends `sid=Guest`, then an expired `sid=`).
     pub fn apply(&mut self, set_cookie: &str) {
         let mut parts = set_cookie.split(';');
         let Some((name, value)) = parts.next().and_then(|p| p.split_once('=')) else {
@@ -188,7 +189,7 @@ impl CookieJar {
             .map(|(_, v)| v.as_str())
     }
 
-    /// Nilai header `Cookie`, `None` bila jar kosong.
+    /// Value of the `Cookie` header, `None` when the jar is empty.
     pub fn header(&self) -> Option<String> {
         (!self.cookies.is_empty()).then(|| {
             self.cookies
@@ -199,7 +200,7 @@ impl CookieJar {
         })
     }
 
-    /// Isi jar sebagai objek (path `cookies`).
+    /// Jar content as an object (path `cookies`).
     pub fn snapshot(&self) -> Value {
         Value::Object(
             self.cookies
@@ -231,7 +232,7 @@ mod tests {
         jar.apply("sid=abc; Expires=Mon, 14 Dec 2099 07:02:49 GMT; Max-Age=612000; HttpOnly; Path=/; SameSite=Lax");
         jar.apply("system_user=yes; Path=/; SameSite=Lax");
         assert_eq!(jar.header().unwrap(), "sid=abc; system_user=yes");
-        // Logout: sid=Guest, lalu penghapusan dengan Expires kemarin.
+        // Logout: sid=Guest, then deletion with Expires set to yesterday.
         jar.apply("sid=Guest; Expires=Mon, 14 Dec 2099 07:02:49 GMT; Max-Age=612000; HttpOnly; Path=/; SameSite=Lax");
         assert_eq!(jar.get("sid"), Some("Guest"));
         jar.apply("sid=; Expires=Sun, 06 Dec 2020 05:02:49 GMT; Path=/");

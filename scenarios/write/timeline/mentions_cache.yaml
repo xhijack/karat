@@ -1,11 +1,11 @@
-# Cache saran @mention (G3C-3, K-M5-50; FR-DESK-7): frappe/desk/search.py:get_names_for_mentions 564-600 membaca
-# frappe.cache.get_value("users_for_mentions", get_users_for_mentions) dan ("user_groups", get_user_groups), tanpa
-# kedaluwarsa. Kunci hanya dibuang User.after_insert (user.py 230), User.on_update bila enabled/allowed_in_mentions/
-# user_type berubah (374-377), User.on_trash, UserGroup.after_insert/on_trash (user_group.py 24/27), dan
-# frappe.clear_cache() penuh. Jadi perubahan first_name (full_name) TIDAK terlihat selama cache hangat: langkah
-# "basi" di bawah sama di oracle dan Karat (Karat dulu membaca DB tiap request, review G3 butir C15).
-# reset: menulis User, Contact (job create_contact), Version, User Group, User Group Member, Deleted Document, Has
-# Role, Notification Settings, cache Redis kedua sisi.
+# Cache of @mention suggestions (G3C-3, K-M5-50; FR-DESK-7): frappe/desk/search.py:get_names_for_mentions 564-600 reads
+# frappe.cache.get_value("users_for_mentions", get_users_for_mentions) and ("user_groups", get_user_groups), without
+# expiry. The keys are dropped only by User.after_insert (user.py 230), User.on_update when enabled/allowed_in_mentions/
+# user_type changes (374-377), User.on_trash, UserGroup.after_insert/on_trash (user_group.py 24/27), and a full
+# frappe.clear_cache(). So a change of first_name (full_name) is NOT visible while the cache is warm: the "stale" step
+# below is the same in the oracle and Karat (Karat used to read the DB on every request, review G3 item C15). reset:
+# writes User, Contact (job create_contact), Version, User Group, User Group Member, Deleted Document, Has Role,
+# Notification Settings, the Redis cache of both sides.
 name: write/timeline/mentions_cache
 as: Administrator
 milestone: M5
@@ -15,39 +15,40 @@ headers:
   X-Frappe-CMD: ""
   X-Requested-With: XMLHttpRequest
 steps:
-  - name: cari Terbatas (menghangatkan users_for_mentions dan user_groups)
+  - name: search Terbatas (warms users_for_mentions and user_groups)
     request:
       method: GET
       path: /api/method/frappe.desk.search.get_names_for_mentions
       query: { search_term: Terbatas }
     expect_same: [status, body]
 
-  - name: ubah first_name user_limited (full_name tidak membuang cache)
+  - name: change first_name of user_limited (full_name does not drop the cache)
     request:
       method: POST
       path: /api/method/frappe.client.set_value
       headers: { Origin: "${origin}" }
       json: { doctype: User, name: user_limited@example.com, fieldname: first_name, value: Zeta }
     expect_same: [status, "body.message.name", "body.message.first_name", "body.message.full_name", "body.message.allowed_in_mentions"]
-    # Job create_contact (`User.on_update`, enqueue_after_commit) ditunggu sebelum langkah berikut (dbdiff stabil).
+    # The create_contact job (`User.on_update`, enqueue_after_commit) is waited for before the next step (stable
+    # dbdiff).
     db_check:
       - { table: tabContact, where: "user = 'user_limited@example.com'", columns: [name, first_name, full_name, user], settle: 5000 }
 
-  - name: cari Zeta (cache basi, [])
+  - name: search Zeta (stale cache, [])
     request:
       method: GET
       path: /api/method/frappe.desk.search.get_names_for_mentions
       query: { search_term: Zeta }
     expect_same: [status, body]
 
-  - name: cari Terbatas (cache basi, nama lama)
+  - name: search Terbatas (stale cache, old name)
     request:
       method: GET
       path: /api/method/frappe.desk.search.get_names_for_mentions
       query: { search_term: Terbatas }
     expect_same: [status, body]
 
-  - name: insert User Group (after_insert membuang user_groups saja)
+  - name: insert User Group (after_insert drops only user_groups)
     request:
       method: POST
       path: /api/method/frappe.client.insert
@@ -56,21 +57,21 @@ steps:
         doc: { doctype: User Group, name: kt-g3c3-grup, user_group_members: [{ user: user_limited@example.com }] }
     expect_same: [status, "body.message.name", "body.message.doctype", "body.message.user_group_members[0].user"]
 
-  - name: cari kt-g3c3 (user_groups segar)
+  - name: search kt-g3c3 (fresh user_groups)
     request:
       method: GET
       path: /api/method/frappe.desk.search.get_names_for_mentions
       query: { search_term: kt-g3c3 }
     expect_same: [status, body]
 
-  - name: cari Terbatas (users_for_mentions tetap basi)
+  - name: search Terbatas (users_for_mentions still stale)
     request:
       method: GET
       path: /api/method/frappe.desk.search.get_names_for_mentions
       query: { search_term: Terbatas }
     expect_same: [status, body]
 
-  - name: allowed_in_mentions 0 (on_update membuang users_for_mentions)
+  - name: allowed_in_mentions 0 (on_update drops users_for_mentions)
     request:
       method: POST
       path: /api/method/frappe.client.set_value
@@ -80,21 +81,21 @@ steps:
     db_check:
       - { table: tabContact, where: "user = 'user_limited@example.com'", columns: [name, first_name, full_name, user], settle: 5000 }
 
-  - name: cari Terbatas sesudah pembuangan ([])
+  - name: search Terbatas after the drop ([])
     request:
       method: GET
       path: /api/method/frappe.desk.search.get_names_for_mentions
       query: { search_term: Terbatas }
     expect_same: [status, body]
 
-  - name: cari Zeta saat allowed_in_mentions 0 ([])
+  - name: search Zeta while allowed_in_mentions is 0 ([])
     request:
       method: GET
       path: /api/method/frappe.desk.search.get_names_for_mentions
       query: { search_term: Zeta }
     expect_same: [status, body]
 
-  - name: allowed_in_mentions 1 (dibuang lagi)
+  - name: allowed_in_mentions 1 (dropped again)
     request:
       method: POST
       path: /api/method/frappe.client.set_value
@@ -104,14 +105,14 @@ steps:
     db_check:
       - { table: tabContact, where: "user = 'user_limited@example.com'", columns: [name, first_name, full_name, user], settle: 5000 }
 
-  - name: cari Zeta (segar)
+  - name: search Zeta (fresh)
     request:
       method: GET
       path: /api/method/frappe.desk.search.get_names_for_mentions
       query: { search_term: Zeta }
     expect_same: [status, body]
 
-  - name: ubah first_name lagi ke Yota (basi lagi)
+  - name: change first_name again to Yota (stale again)
     request:
       method: POST
       path: /api/method/frappe.client.set_value
@@ -121,14 +122,14 @@ steps:
     db_check:
       - { table: tabContact, where: "user = 'user_limited@example.com'", columns: [name, first_name, full_name, user], settle: 5000 }
 
-  - name: cari Yota (basi, [])
+  - name: search Yota (stale, [])
     request:
       method: GET
       path: /api/method/frappe.desk.search.get_names_for_mentions
       query: { search_term: Yota }
     expect_same: [status, body]
 
-  - name: insert User System User (after_insert membuang users_for_mentions)
+  - name: insert User System User (after_insert drops users_for_mentions)
     request:
       method: POST
       path: /api/method/frappe.client.insert
@@ -139,21 +140,21 @@ steps:
     db_check:
       - { table: tabContact, where: "user = 'g3c3-baru@example.com'", columns: [first_name, full_name, user], settle: 5000 }
 
-  - name: cari Yota (segar sesudah insert User)
+  - name: search Yota (fresh after the User insert)
     request:
       method: GET
       path: /api/method/frappe.desk.search.get_names_for_mentions
       query: { search_term: Yota }
     expect_same: [status, body]
 
-  - name: cari G3C3 (User baru)
+  - name: search G3C3 (new User)
     request:
       method: GET
       path: /api/method/frappe.desk.search.get_names_for_mentions
       query: { search_term: G3C3 }
     expect_same: [status, body]
 
-  - name: hapus User Group (on_trash membuang user_groups)
+  - name: delete User Group (on_trash drops user_groups)
     request:
       method: POST
       path: /api/method/frappe.client.delete
@@ -161,7 +162,7 @@ steps:
       json: { doctype: User Group, name: kt-g3c3-grup }
     expect_same: [status, body]
 
-  - name: cari kt-g3c3 sesudah hapus ([])
+  - name: search kt-g3c3 after the delete ([])
     request:
       method: GET
       path: /api/method/frappe.desk.search.get_names_for_mentions

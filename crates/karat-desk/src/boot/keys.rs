@@ -1,5 +1,5 @@
-//! Fungsi per key boot (`boot.py`, `sessions.py`, dan modul upstream yang dipanggilnya). Urutan pemanggilan ada di
-//! [`super::get_bootinfo`] dan [`super::sessions_get`].
+//! One function per boot key (`boot.py`, `sessions.py`, and the upstream modules they call). The call order is in
+//! [`super::get_bootinfo`] and [`super::sessions_get`].
 
 use super::{BootState, defaults, doc, query};
 use crate::www;
@@ -14,7 +14,7 @@ const ISLAND_JS_SUFFIX: &str = ".island.js";
 const DEFAULT_FILE_SIZE: i64 = 25 * 1024 * 1024;
 
 /// `translate.py:get_user_lang(user)`: `User.language`, `System Settings.language`, `frappe.local.lang`, `"en"`.
-pub(super) async fn get_user_lang(ctx: &mut Ctx, user: &str) -> FrappeResult<String> {
+pub(crate) async fn get_user_lang(ctx: &mut Ctx, user: &str) -> FrappeResult<String> {
     let lang = pluck(
         ctx,
         "SELECT `language` FROM `tabUser` WHERE `name` = ?",
@@ -35,7 +35,7 @@ pub(super) async fn get_user_lang(ctx: &mut Ctx, user: &str) -> FrappeResult<Str
         .unwrap_or_else(|| "en".into()))
 }
 
-/// `frappe.is_setup_complete()`: semua `Installed Application.is_setup_complete` untuk frappe/erpnext truthy
+/// `frappe.is_setup_complete()`: every `Installed Application.is_setup_complete` for frappe/erpnext is truthy
 /// (`all([])` = True).
 pub(super) async fn is_setup_complete(ctx: &mut Ctx) -> FrappeResult<bool> {
     let values = query::pluck_json(
@@ -47,12 +47,12 @@ pub(super) async fn is_setup_complete(ctx: &mut Ctx) -> FrappeResult<bool> {
     Ok(values.iter().all(karat_core::pystr::truthy))
 }
 
-/// Nilai `frappe.conf` (config site gabungan).
+/// Value of `frappe.conf` (the merged site config).
 pub(super) fn conf(ctx: &Ctx, key: &str) -> Option<Json> {
     ctx.site.config.get(key).cloned()
 }
 
-/// `frappe.get_system_settings(key)` dengan tipe doc (Check/Int int, lainnya teks atau None).
+/// `frappe.get_system_settings(key)` with the doc types (Check/Int int, others text or None).
 pub(super) fn ss_value(ctx: &Ctx, key: &str) -> Json {
     www::settings::system_setting(&ctx.system_settings, key)
 }
@@ -92,13 +92,13 @@ pub(super) fn load_conf_settings(ctx: &Ctx, b: &mut Map<String, Json>) {
     }
 }
 
-/// Kunci Redis catatan yang belum dilihat (`note.py:UNSEEN_NOTES_KEY`).
+/// Redis key of the unseen notes (`note.py:UNSEEN_NOTES_KEY`).
 pub const UNSEEN_NOTES_KEY: &str = "unseen_notes::";
 
-/// `note.py:get_unseen_notes()`: `frappe.cache.get_value(f"unseen_notes::{frappe.session.user}") or []`. Kunci itu
-/// diisi hook `on_login`/`on_logout` `note._get_unseen_notes` (`karat_auth::hooks::unseen_notes`) dengan user sesi
-/// saat hook berjalan (bug upstream yang ditiru: login menulis kunci `Guest`, logout menulis kunci user yang keluar;
-/// docs/m2/infra.md 2.5), jadi kunci yang tidak ada = `[]` walau ada Note yang berlaku, seperti upstream.
+/// `note.py:get_unseen_notes()`: `frappe.cache.get_value(f"unseen_notes::{frappe.session.user}") or []`. The key is
+/// filled by the `on_login`/`on_logout` hook `note._get_unseen_notes` (`karat_auth::hooks::unseen_notes`) with the
+/// session user at the time the hook runs (a replicated upstream bug: login writes the `Guest` key, logout writes the
+/// key of the user who logs out; docs/m2/infra.md 2.5), so a missing key = `[]` even if a Note applies, as upstream.
 pub(super) async fn unseen_notes(ctx: &Ctx, user: &str) -> FrappeResult<Json> {
     let v: Option<Json> = ctx
         .site
@@ -156,7 +156,7 @@ pub(super) async fn flow_enabled(ctx: &mut Ctx) -> FrappeResult<bool> {
     if !grove.is_empty() {
         return Ok(false);
     }
-    // _first_key(conf): ai_keys[0] berupa dict dengan gateway_url dan api_key.
+    // _first_key(conf): ai_keys[0] is a dict with gateway_url and api_key.
     let first_key = conf(ctx, "ai_keys")
         .and_then(|v| v.as_array().and_then(|a| a.first().cloned()))
         .is_some_and(|e| {
@@ -166,8 +166,8 @@ pub(super) async fn flow_enabled(ctx: &mut Ctx) -> FrappeResult<bool> {
     Ok(first_key)
 }
 
-/// `utils/island.py:get_ui_islands()`: nama island dari key `assets_json` berakhiran `.island.js`, untuk app
-/// terpasang, terurut.
+/// `utils/island.py:get_ui_islands()`: island names from the `assets_json` keys that end with `.island.js`, for
+/// installed apps, sorted.
 pub fn ui_islands(assets: &Map<String, Json>, installed: &[String]) -> Vec<String> {
     let mut names: Vec<String> = assets
         .iter()
@@ -195,19 +195,19 @@ pub(super) async fn telemetry_add_bootinfo(
 ) -> FrappeResult<()> {
     b.insert("telemetry_site_age".into(), site_age(ctx).await?);
     b.insert("telemetry_provider".into(), json!([]));
-    // pulse/client.py:is_enabled: pulse_api_key di config dan (pulse_force_enabled atau telemetri aktif).
+    // pulse/client.py:is_enabled: pulse_api_key in the config and (pulse_force_enabled or telemetry is on).
     let pulse = conf(ctx, "pulse_api_key").is_some_and(|v| karat_core::pystr::truthy(&v))
         && (conf(ctx, "pulse_force_enabled").is_some_and(|v| karat_core::pystr::truthy(&v))
             || (!conf(ctx, "developer_mode").is_some_and(|v| karat_core::pystr::truthy(&v))
                 && query::cint(&ss_value(ctx, "enable_telemetry")) != 0));
     if pulse {
-        // STUB S-BOOT-29: telemetri Pulse.
-        return Err(ctx.not_implemented("boot telemetri Pulse"));
+        // STUB S-BOOT-29: Pulse telemetry.
+        return Err(ctx.not_implemented("boot Pulse telemetry"));
     }
     Ok(())
 }
 
-/// `telemetry.site_age()`: `(getdate() - getdate(Administrator.creation)).days + 1`, None bila gagal.
+/// `telemetry.site_age()`: `(getdate() - getdate(Administrator.creation)).days + 1`, None on failure.
 pub(super) async fn site_age(ctx: &mut Ctx) -> FrappeResult<Json> {
     let rows = karat_db::sql(
         &mut ctx.db,
@@ -223,7 +223,7 @@ pub(super) async fn site_age(ctx: &mut Ctx) -> FrappeResult<Json> {
     })
 }
 
-/// `apps.py:is_desk_apps(apps)`: semua `route` cocok `^/desk` (`DESK_APP_PATTERN`) atau kosong.
+/// `apps.py:is_desk_apps(apps)`: every `route` matches `^/desk` (`DESK_APP_PATTERN`) or is empty.
 pub(super) fn is_desk_apps(apps: &[Json]) -> bool {
     apps.iter()
         .all(|a| match a.get("route").and_then(Json::as_str) {
@@ -232,10 +232,10 @@ pub(super) fn is_desk_apps(apps: &[Json]) -> bool {
         })
 }
 
-/// `add_home_page(bootinfo, docs)`: `frappe.desk.desk_page.get(home_page)` untuk default `desktop:home_page`;
-/// berhasil -> dokumen Page masuk `docs` dan `home_page` = namanya, `DoesNotExistError`/`PermissionError` ->
-/// `frappe.clear_last_message()` dan `"desktop"` (J10). `frappe.response["403"]` yang dipasang `get` untuk Page tanpa
-/// izin tetap terpasang seperti upstream.
+/// `add_home_page(bootinfo, docs)`: `frappe.desk.desk_page.get(home_page)` for the default `desktop:home_page`;
+/// success -> the Page document goes into `docs` and `home_page` = its name, `DoesNotExistError`/`PermissionError` ->
+/// `frappe.clear_last_message()` and `"desktop"` (J10). The `frappe.response["403"]` that `get` sets for a Page without
+/// permission stays set, as upstream. Before the setup is complete, the `setup_wizard_requires` hook is sent too.
 pub(super) async fn add_home_page(
     ctx: &mut Ctx,
     st: &BootState,
@@ -246,9 +246,16 @@ pub(super) async fn add_home_page(
         return Ok(());
     }
     let home_page = defaults::get_default(ctx, "desktop:home_page").await?;
+    if !st.setup_complete {
+        b.insert(
+            "setup_wizard_requires".into(),
+            json!(st.hooks.list("setup_wizard_requires")),
+        );
+    }
     let Some(Json::String(home_page)) = home_page else {
-        // STUB S-BOOT-27: `frappe.get_doc("Page", None)` (default diisi install dan setup wizard).
-        return Err(ctx.not_implemented("boot home_page tanpa desktop:home_page"));
+        // Empty default (`skip_setup_wizard`): `frappe.get_doc("Page", None)` -> `DoesNotExistError`.
+        b.insert("home_page".into(), Json::String("desktop".into()));
+        return Ok(());
     };
     match crate::misc::desk_page::get(ctx, &home_page).await {
         Ok(page) => {
@@ -270,9 +277,9 @@ pub(super) async fn add_home_page(
     Ok(())
 }
 
-/// `get_letter_heads`: `{name: {header, footer}}` bila `frappe.has_permission("Letter Head")` (read, tanpa log),
-/// dari `frappe.get_list("Letter Head", fields=["name", "content", "footer"])` ber-permission sebagai session user
-/// (urutan bawaan DocType, tanpa batas); nama kembar memakai baris pertama (`setdefault`).
+/// `get_letter_heads`: `{name: {header, footer}}` if `frappe.has_permission("Letter Head")` (read, no log),
+/// from `frappe.get_list("Letter Head", fields=["name", "content", "footer"])` with the permissions of the session user
+/// (the DocType's default order, no limit); duplicate names use the first row (`setdefault`).
 pub(super) async fn letter_heads(ctx: &mut Ctx) -> FrappeResult<Map<String, Json>> {
     let mut out = Map::new();
     if !karat_perm::has_permission(ctx, karat_perm::HasPerm::new("Letter Head", "read").quiet())
@@ -301,23 +308,17 @@ pub(super) async fn letter_heads(ctx: &mut Ctx) -> FrappeResult<Map<String, Json
     Ok(out)
 }
 
-/// `get_boot_module_app`: `frappe.local.module_app` (modules.txt app di bench, `setup_module_map`) ditambah Module
-/// Def yang hanya ada di DB untuk app terpasang.
+/// `get_boot_module_app`: `frappe.local.module_app` plus the Module Defs that only exist in the DB for installed apps.
+/// In a request that map only contains the `modules.txt` of installed apps (`frappe.init`:
+/// `setup_module_map(include_all_apps=False)`).
 pub(super) async fn module_app(
     ctx: &mut Ctx,
     installed: &[String],
 ) -> FrappeResult<Map<String, Json>> {
     let mut out = Map::new();
     if let Some(paths) = karat_http::ServerPaths::of(ctx) {
-        // get_all_apps(with_internal_apps=True): frappe dulu, lalu app terpasang, lalu app lain di bench.
-        let mut apps: Vec<String> = vec!["frappe".into()];
-        for a in installed.iter().cloned().chain(paths.apps.apps()) {
-            if !apps.contains(&a) {
-                apps.push(a);
-            }
-        }
-        for app in apps {
-            let Ok(Some(text)) = paths.apps.read_to_string(&app, "modules.txt") else {
+        for app in installed {
+            let Ok(Some(text)) = paths.apps.read_to_string(app, "modules.txt") else {
                 continue;
             };
             for module in karat_meta::modules::file_items(&text) {
@@ -358,9 +359,9 @@ pub(super) async fn navbar_settings(ctx: &mut Ctx) -> FrappeResult<Json> {
     )
 }
 
-/// `get_notification_settings()`: `frappe.get_cached_doc("Notification Settings", user)`. Bila belum ada:
-/// `DoesNotExistError` di mode read-only; selain itu `clear_last_message`, `create_notification_settings(user)`
-/// (insert `ignore_permissions`), `frappe.local.flags.commit = True`, lalu dibaca lagi (J11).
+/// `get_notification_settings()`: `frappe.get_cached_doc("Notification Settings", user)`. If it does not exist yet:
+/// `DoesNotExistError` in read-only mode; otherwise `clear_last_message`, `create_notification_settings(user)`
+/// (insert `ignore_permissions`), `frappe.local.flags.commit = True`, then it is read again (J11).
 pub(super) async fn notification_settings(ctx: &mut Ctx, user: &str) -> FrappeResult<Json> {
     const DOCTYPE: &str = karat_doc::notification_settings::DOCTYPE;
     if let Some(d) = doc::get_doc_as_dict(ctx, DOCTYPE, user).await? {
@@ -401,7 +402,7 @@ pub(super) async fn onboarding_tours(ctx: &mut Ctx) -> FrappeResult<Json> {
         let route: Json = serde_json::from_str(route_text).map_err(|e| {
             karat_core::FrappeError::new(
                 karat_core::ExcType::ValueError,
-                format!("Form Tour page_route bukan JSON: {e}"),
+                format!("Form Tour page_route is not JSON: {e}"),
             )
         })?;
         out.push(json!([name, route]));
@@ -409,7 +410,7 @@ pub(super) async fn onboarding_tours(ctx: &mut Ctx) -> FrappeResult<Json> {
     Ok(Json::Array(out))
 }
 
-/// `translate.py:get_lang_dict`: `{language_name: name}` urut `creation`.
+/// `translate.py:get_lang_dict`: `{language_name: name}` ordered by `creation`.
 pub(super) async fn lang_dict(ctx: &mut Ctx) -> FrappeResult<Map<String, Json>> {
     let rows = karat_db::sql(
         &mut ctx.db,
@@ -486,7 +487,7 @@ pub(super) async fn link_preview_doctypes(ctx: &mut Ctx) -> FrappeResult<Vec<Str
     Ok(out)
 }
 
-/// `get_desk_settings`: kolom `desk_properties` User.
+/// `get_desk_settings`: the `desk_properties` columns of User.
 pub(super) async fn desk_settings(ctx: &mut Ctx, user: &str) -> FrappeResult<Json> {
     let rows = rows_json(
         ctx,
@@ -568,13 +569,13 @@ pub(super) async fn translated_doctypes(ctx: &mut Ctx) -> FrappeResult<Vec<Strin
     Ok(out)
 }
 
-/// `boot.py:get_link_settings()`: setelan Link non-bawaan per DocType (`link_display_mode = Select`,
-/// `show_image_in_link`), Property Setter `doctype_or_field = DocType` menimpa, DocType yang sudah dihapus dilewati;
-/// `display_mode` dan `image_field` (`desk/search.py:get_image_field`) per DocType dalam urutan kemunculan.
+/// `boot.py:get_link_settings()`: non-default Link settings per DocType (`link_display_mode = Select`,
+/// `show_image_in_link`), a Property Setter with `doctype_or_field = DocType` overrides, deleted DocTypes are skipped;
+/// `display_mode` and `image_field` (`desk/search.py:get_image_field`) per DocType in order of appearance.
 pub async fn link_settings(ctx: &mut Ctx) -> FrappeResult<Map<String, Json>> {
     use karat_db::query::ExecuteArgs;
     use karat_meta::query_env::CtxEnv;
-    // (select, image) per DocType, urutan sisip dict.
+    // (select, image) per DocType, in dict insertion order.
     let mut flags: Vec<(String, bool, bool)> = Vec::new();
     let args = ExecuteArgs::new()
         .set(
@@ -605,7 +606,7 @@ pub async fn link_settings(ctx: &mut Ctx) -> FrappeResult<Map<String, Json>> {
         )
         .set("fields", json!(["doc_type", "property", "value"]));
     for ps in karat_db::query::run_list(&mut CtxEnv::new(ctx), "Property Setter", args).await? {
-        // `doc_type` NULL tidak pernah cocok dengan DocType yang ada (dilewati di bawah).
+        // A NULL `doc_type` never matches an existing DocType (skipped below).
         let Some(Value::Str(doc_type)) = ps.get("doc_type") else {
             continue;
         };
@@ -657,9 +658,9 @@ pub async fn link_settings(ctx: &mut Ctx) -> FrappeResult<Map<String, Json>> {
     Ok(settings)
 }
 
-/// `web_form_request.py:get_request_forms_by_doctype`: kosong bila session user tidak boleh `create` Web Form
-/// Request (`frappe.has_permission`, tanpa log); selain itu Web Form terbit dengan `key_required` dan `allow_edit`,
-/// per `doc_type`, urut nama.
+/// `web_form_request.py:get_request_forms_by_doctype`: empty if the session user may not `create` a Web Form
+/// Request (`frappe.has_permission`, no log); otherwise the published Web Forms with `key_required` and `allow_edit`,
+/// per `doc_type`, ordered by name.
 pub(super) async fn web_form_request_forms(ctx: &mut Ctx) -> FrappeResult<Map<String, Json>> {
     if !karat_perm::has_permission(
         ctx,
@@ -703,7 +704,7 @@ pub(super) async fn web_form_request_forms(ctx: &mut Ctx) -> FrappeResult<Map<St
     Ok(out)
 }
 
-/// `frappecloud_billing.py:is_fc_site`: System Manager dan (`mock_billing_enabled()` atau
+/// `frappecloud_billing.py:is_fc_site`: System Manager and (`mock_billing_enabled()` or
 /// `fc_communication_secret`).
 pub(super) fn is_fc_site(ctx: &Ctx, st: &BootState) -> bool {
     if !st.has_role("System Manager") {
@@ -719,8 +720,8 @@ pub(super) fn is_v2_site(ctx: &Ctx) -> bool {
     truthy("pilot_endpoint") && truthy("pilot_auth_token")
 }
 
-/// `get_desktop_icon_urls`: file `.svg` di `public/icons/desktop_icons/{subtle,solid}` setiap app terpasang, urutan
-/// `os.listdir`.
+/// `get_desktop_icon_urls`: the `.svg` files in `public/icons/desktop_icons/{subtle,solid}` of each installed app, in
+/// `os.listdir` order.
 pub(super) fn desktop_icon_urls(
     ctx: &Ctx,
     installed: &[String],
@@ -754,7 +755,7 @@ pub(super) fn desktop_icon_urls(
     Ok(out)
 }
 
-/// `desktop_settings.py:get_desktop_page`: `Apps` atau `Desktop Icons`, default `Apps`.
+/// `desktop_settings.py:get_desktop_page`: `Apps` or `Desktop Icons`, default `Apps`.
 pub(super) async fn desktop_page(ctx: &mut Ctx) -> FrappeResult<String> {
     let meta = karat_meta::get_meta(ctx, "Desktop Settings").await?;
     if !meta.has_field("desktop_page") {
@@ -767,7 +768,8 @@ pub(super) async fn desktop_page(ctx: &mut Ctx) -> FrappeResult<String> {
     })
 }
 
-/// `frappe.defaults.get_global_default(key)` untuk flag prompt: `get_defaults()` user sesi (bukan `__global`).
+/// `frappe.defaults.get_global_default(key)` for the prompt flags: `get_defaults()` of the session user (not
+/// `__global`).
 pub(super) async fn global_default_flag(
     ctx: &mut Ctx,
     user: &str,
@@ -781,8 +783,8 @@ pub(super) async fn global_default_flag(
 /// `GRAVATAR_DELETION_JOB_ID` (`utils/legacy_gravatar_cleanup.py`).
 const GRAVATAR_DELETION_JOB_ID: &str = "delete_legacy_gravatar_image_urls";
 
-/// `utils/background_jobs.py:is_job_enqueued(job_id)`: `get_job_status(job_id) in (QUEUED, STARTED)` lewat antrean
-/// job site (M5 S10; dulu selalu `False`). Tanpa antrean terpasang: galat komposisi (tidak fail-open).
+/// `utils/background_jobs.py:is_job_enqueued(job_id)`: `get_job_status(job_id) in (QUEUED, STARTED)` through the site's
+/// job queue (M5 S10; used to be always `False`). Without an installed queue: a composition error (not fail-open).
 async fn is_job_enqueued(ctx: &Ctx, job_id: &str) -> FrappeResult<bool> {
     let Some(queue) = ctx
         .ext
@@ -848,7 +850,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn islands_dari_assets_json() {
+    fn islands_from_assets_json() {
         let assets = json!({
             "frappe.chart.island.js": "/assets/frappe/dist/frappe.chart.island.X.js",
             "frappe.page.search.island.js": "/assets/frappe/dist/frappe.page.search.island.Y.js",

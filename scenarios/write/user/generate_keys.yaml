@@ -1,8 +1,8 @@
-# Generate Keys form User (M5 S18, FR-DESK-9; docs/m5/users.md 2.1 F; user.py:generate_keys 1700-1717):
-# only_for("System Manager"); api_secret baru 15 karakter (frappe.generate_hash(length=15)); api_key dibuat hanya bila
-# kosong; simpan User (api_secret Password -> __Auth terenkripsi). Kunci dan secret acak per sisi (capture secret),
-# lalu token `<key>:<secret>` dipakai per sisi; generate kedua mempertahankan api_key dan mematikan secret lama.
-# Token user_limited 403. reset: menulis User, __Auth, Version.
+# Generate Keys in the User form (M5 S18, FR-DESK-9; docs/m5/users.md 2.1 F; user.py:generate_keys 1700-1717):
+# only_for("System Manager"); a new api_secret of 15 characters (frappe.generate_hash(length=15)); api_key is created
+# only when empty; save User (api_secret Password -> encrypted __Auth). Key and secret are random per side (capture
+# secret), then the token `<key>:<secret>` is used per side; the second generate keeps api_key and invalidates the old
+# secret. Token user_limited 403. reset: writes User, __Auth, Version.
 name: write/user/generate_keys
 as: Administrator
 milestone: M5
@@ -12,7 +12,7 @@ headers:
   X-Frappe-CMD: ""
   X-Requested-With: XMLHttpRequest
 steps:
-  - name: generate_keys user_nonotif (api_key baru)
+  - name: generate_keys user_nonotif (new api_key)
     request:
       method: POST
       path: /api/method/frappe.core.doctype.user.user.generate_keys
@@ -25,14 +25,22 @@ steps:
     db_check:
       - { table: __Auth, where: "doctype = 'User' and name = 'user_nonotif@example.com'", columns: [doctype, name, fieldname, encrypted] }
 
-  - name: token baru berlaku
+  - name: new token is valid
     request:
       method: GET
       path: /api/method/frappe.auth.get_logged_user
       headers: { Authorization: "token ${k1}:${s1}", Cookie: "s18=1" }
     expect_same: [status, body]
+    # Both sides write tabUser.last_active of this token user AFTER the response (frappe/app.py:sync_database schedules
+    # session.update; frappe/sessions.py:update_user_metadata). If the next step reads that row before that write is
+    # committed, MariaDB answers 1020 "Record has changed since last read in table 'tabUser'" and the answer is 500, on
+    # either side. last_active in the fixture is NULL, so as long as only one side has finished writing, the dumps
+    # differ and the runner waits. The limit: if NEITHER side has written after the wait for the job queue (at the
+    # earliest 200 ms), both dumps are empty and it passes at once.
+    db_check:
+      - { table: tabUser, where: "name = 'user_nonotif@example.com' and last_active is not null", columns: [name], settle: 5000 }
 
-  - name: generate_keys kedua (api_key tetap)
+  - name: second generate_keys (api_key unchanged)
     request:
       method: POST
       path: /api/method/frappe.core.doctype.user.user.generate_keys
@@ -42,21 +50,21 @@ steps:
     capture:
       s2: { path: body.message.api_secret, secret: APISECB }
 
-  - name: secret lama mati
+  - name: old secret is dead
     request:
       method: GET
       path: /api/method/frappe.auth.get_logged_user
       headers: { Authorization: "token ${k1}:${s1}", Cookie: "s18=1" }
     expect_same: [status, body]
 
-  - name: secret baru berlaku
+  - name: new secret is valid
     request:
       method: GET
       path: /api/method/frappe.auth.get_logged_user
       headers: { Authorization: "token ${k1}:${s2}", Cookie: "s18=1" }
     expect_same: [status, body]
 
-  - name: token user_limited ditolak
+  - name: token user_limited rejected
     request:
       method: POST
       path: /api/method/frappe.core.doctype.user.user.generate_keys
@@ -64,7 +72,7 @@ steps:
       form: { user: user_limited@example.com }
     expect_same: [status, headers.content-type, body]
 
-  - name: GET ditolak
+  - name: GET rejected
     request:
       method: GET
       path: /api/method/frappe.core.doctype.user.user.generate_keys

@@ -1,13 +1,13 @@
-//! Jembatan `sea-query` (D-6, D5 SPEC): SQL dengan identifier dinamis dibangun `sea_query` lalu dijalankan
-//! lewat [`crate::sql`] di transaksi request. Nilai selalu menjadi parameter bind (`?`), tidak pernah
-//! disisipkan ke teks SQL (NFR-1). Identifier (tabel, kolom) wajib sudah dicocokkan ke meta oleh pemanggil
-//! (FR-DB-4); sea-query mengutipnya dengan backtick.
+//! `sea-query` bridge (D-6, D5 SPEC): SQL with dynamic identifiers is built by `sea_query` and then run
+//! through [`crate::sql`] in the request transaction. Values always become bind parameters (`?`) and are never
+//! inserted into the SQL text (NFR-1). The caller must have matched identifiers (tables, columns) against meta
+//! (FR-DB-4); sea-query quotes them with backticks.
 
 use crate::{DbError, Result, Row, Tx};
 use karat_core::Value;
 use sea_query::{MysqlQueryBuilder, QueryStatementWriter};
 
-/// Teks SQL MariaDB dan parameter bind dari satu statement sea-query.
+/// MariaDB SQL text and bind parameters of one sea-query statement.
 pub fn build<S: QueryStatementWriter>(stmt: &S) -> Result<(String, Vec<Value>)> {
     let (sql, values) = stmt.build(MysqlQueryBuilder);
     let params = values
@@ -18,14 +18,14 @@ pub fn build<S: QueryStatementWriter>(stmt: &S) -> Result<(String, Vec<Value>)> 
     Ok((sql, params))
 }
 
-/// Jalankan SELECT sea-query di transaksi request.
+/// Run a sea-query SELECT in the request transaction.
 pub async fn select<S: QueryStatementWriter>(tx: &mut Tx, stmt: &S) -> Result<Vec<Row>> {
     let (sql, params) = build(stmt)?;
     crate::sql(tx, &sql, &params).await
 }
 
-/// Nilai bind sea-query ke [`Value`] Karat. Varian di luar tipe dasar (fitur `with-*` yang tidak dipakai Karat)
-/// ditolak, bukan diam-diam diubah.
+/// A sea-query bind value to a Karat [`Value`]. Variants outside the basic types (`with-*` features that Karat does
+/// not use) are rejected, not silently converted.
 fn to_value(v: sea_query::Value) -> Result<Value> {
     use sea_query::Value as Q;
     #[allow(unreachable_patterns)]
@@ -38,8 +38,8 @@ fn to_value(v: sea_query::Value) -> Result<Value> {
         Q::TinyUnsigned(i) => i.map_or(Value::Null, |i| Value::Int(i64::from(i))),
         Q::SmallUnsigned(i) => i.map_or(Value::Null, |i| Value::Int(i64::from(i))),
         Q::Unsigned(i) => i.map_or(Value::Null, |i| Value::Int(i64::from(i))),
-        // Bilangan bulat 2^63..2^64-1 dari filter (`Json::Number` u64): pypika menulisnya sebagai literal integer
-        // dan MariaDB membandingkannya secara numerik, jadi diikat sebagai `BIGINT UNSIGNED` lewat
+        // Integers 2^63..2^64-1 from a filter (`Json::Number` u64): pypika writes them as integer literals and MariaDB
+        // compares them numerically, so they are bound as `BIGINT UNSIGNED` through
         // `Value::Json(Number)` ([`crate::bind_value`], QRY-5).
         Q::BigUnsigned(i) => match i {
             None => Value::Null,
@@ -79,9 +79,9 @@ mod tests {
         assert_eq!(params, [Value::from("KT Simple"), Value::from("DocType")]);
     }
 
-    /// QRY-5: nilai 2^63..2^64-1 tidak lagi ditolak `UnsupportedBind`.
+    /// QRY-5: values 2^63..2^64-1 are no longer rejected with `UnsupportedBind`.
     #[test]
-    fn big_unsigned_di_luar_i64() {
+    fn big_unsigned_outside_i64() {
         let stmt = Query::select()
             .column("qty")
             .from(Alias::new("tabKT Simple"))
@@ -99,7 +99,7 @@ mod tests {
     }
 
     #[test]
-    fn identifier_dikutip() {
+    fn identifiers_are_quoted() {
         let stmt = Query::select()
             .column("creation")
             .from(Alias::new("tabA`b"))

@@ -1,8 +1,8 @@
-# Temuan review L1a-31 butir 3-4 (K30, FR-DOC-1; tahap S24). `model/document.py:update_children` memanggil
-# `update_child_table` hanya untuk field Table meta, jadi key klien `update_child_table` tidak berpengaruh pada Submit
-# KT Submittable (tanpa field Table); Single disimpan lewat `update_single` (`_save` 844-845), bukan `db_update`, jadi
-# key `db_update` tidak berpengaruh dan key `update_single` TypeError. KT Submittable (seri KTS-) dan KT Single adalah
-# data bersama: hanya `isolation: reset` (K30), diverifikasi Gerbang 6 terhadap oracle.
+# Review finding L1a-31 items 3-4 (K30, FR-DOC-1; stage S24). `model/document.py:update_children` calls
+# `update_child_table` only for Table fields of the meta, so the client key `update_child_table` has no effect on the
+# Submit of KT Submittable (no Table field); a Single is saved through `update_single` (`_save` 844-845), not
+# `db_update`, so the key `db_update` has no effect and the key `update_single` gives a TypeError. KT Submittable
+# (series KTS-) and KT Single are shared data: only `isolation: reset` (K30), verified at Gate 6 against the oracle.
 name: write/lifecycle/review_shadow_single_submit
 as: Administrator
 milestone: M3
@@ -22,7 +22,7 @@ steps:
     expect_same: [status, body.data.title, body.data.docstatus]
     capture: { n: body.data.name, m: body.data.modified, c: body.data.creation }
 
-  - name: savedocs Submit dengan key update_child_table (tanpa field Table, tersubmit)
+  - name: savedocs Submit with key update_child_table (no Table field, submitted)
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -42,7 +42,7 @@ steps:
     expect_same: [status, body.docs]
     capture: { sm: "body.docs[0].modified" }
 
-  - name: KT Single dengan key update_single (TypeError)
+  - name: KT Single with key update_single (TypeError)
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs
@@ -54,7 +54,7 @@ steps:
     db_check:
       - { table: tabSingles, where: "doctype = 'KT Single'" }
 
-  - name: KT Single dengan key db_update (tersimpan lewat update_single)
+  - name: KT Single with key db_update (saved via update_single)
     request:
       method: POST
       path: /api/method/frappe.desk.form.save.savedocs

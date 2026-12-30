@@ -1,23 +1,24 @@
-//! G4 (M4-D13, gaps G4, `docs/m3/report.md` "Jalur `not_implemented` belum diperiksa"): jalur D-4 `karat-doc` yang
-//! tidak dicapai skenario difftest maupun uji lain, masing-masing satu uji Karat-only "fail-closed + log". Setiap uji
-//! memeriksa `ExcType::NotImplementedError` (501), pesan `Karat M1: <fitur>` (teks yang dicetak baris log pipeline
-//! `tracing::error!(error = %err)` dan dihitung atribusi D-4 harness H5), dan bahwa tidak ada efek yang tertinggal
-//! sebelum galat bila jalurnya menulis.
+//! G4 (M4-D13, gaps G4, `docs/m3/report.md` "Jalur `not_implemented` belum diperiksa"): the D-4 paths of `karat-doc`
+//! that neither the difftest scenarios nor other tests reach, each with one Karat-only "fail-closed + log" test. Every
+//! test checks `ExcType::NotImplementedError` (501), the message `Karat M1: <feature>` (the text that the pipeline log
+//! line `tracing::error!(error = %err)` prints and that the D-4 attribution of harness H5 counts), and that no effect
+//! is left behind before the error when the path writes.
 //!
-//! Semua uji berjalan di transaksi request yang di-rollback saat `Ctx` di-drop, kecuali [`konfigurasi_aktif`]: pagar
-//! konfigurasi (`guard::active_config`) membaca lewat koneksi lepas (M3-D5), jadi baris Notification/Milestone
-//! Tracker uji di-commit lalu dihapus lagi (nama `d4-paths-*`, juga dibersihkan di awal uji).
+//! All tests run in a request transaction that is rolled back when the `Ctx` is dropped, except
+//! [`active_configuration`]: the configuration guard (`guard::active_config`) reads through a detached connection
+//! (M3-D5), so the test's Notification/Milestone Tracker rows are committed and then deleted again (names `d4-paths-*`,
+//! also cleaned up at the start of the test).
 //!
-//! Inventaris 57 titik `not_implemented` di `crates/karat-doc/src` dan jalur yang sengaja tidak diuji di sini (sudah
-//! diuji di tempat lain, atau tidak terjangkau dengan hooks `frappe` + `karat_fixtures` dan fixture v4): lihat
-//! `docs/m4/handoff-s14.md` bagian "G4".
+//! Inventory of the 57 `not_implemented` points in `crates/karat-doc/src` and the paths that are deliberately not
+//! tested here (tested elsewhere already, or not reachable with the hooks of `frappe` + `karat_fixtures` and fixture
+//! v4): see `docs/m4/handoff-s14.md` section "G4".
 //!
 //! ```sh
 //! KARAT_DB=karat_m4s14 KARAT_SITES_DIR=var/sites-karat_m4s14 scripts/karat-env.sh
 //! KARAT_TEST_SITES=$PWD/var/sites-karat_m4s14 cargo test -p karat-doc --test d4_paths
 //! ```
 //!
-//! Tanpa `KARAT_TEST_SITES` uji dilewati.
+//! Without `KARAT_TEST_SITES` the tests are skipped.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -52,7 +53,7 @@ macro_rules! db_ctx {
         match ctx().await {
             Some(c) => c,
             None => {
-                eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+                eprintln!("KARAT_TEST_SITES is not set, skipped");
                 return;
             }
         }
@@ -62,26 +63,27 @@ macro_rules! db_ctx {
 fn obj(v: Json) -> Map<String, Json> {
     match v {
         Json::Object(m) => m,
-        _ => panic!("bukan objek"),
+        _ => panic!("not an object"),
     }
 }
 
-/// D-4 fail-closed: 501 `NotImplementedError`, pesan `Karat M1: ...` yang memuat `needle`.
+/// Fail-closed D-4: 501 `NotImplementedError`, a `Karat M1: ...` message that contains `needle`.
 #[track_caller]
 fn assert_d4(err: &FrappeError, needle: &str) {
     assert_eq!(err.exc, ExcType::NotImplementedError, "{err:?}");
     assert_eq!(err.http_status_code(), 501, "{err:?}");
     assert!(
         err.message.starts_with("Karat M1: "),
-        "pesan D-4 tanpa penanda: {}",
+        "D-4 message without the marker: {}",
         err.message
     );
     assert!(
         err.message.contains(needle),
-        "{} (dicari {needle:?})",
+        "{} (looked for {needle:?})",
         err.message
     );
-    // Baris log pipeline (`pipeline.rs:handle_exception`, `error = %err`) memuat penanda yang dihitung harness.
+    // The pipeline log line (`pipeline.rs:handle_exception`, `error = %err`) contains the marker that the harness
+    // counts.
     assert!(err.to_string().contains("Karat M1: "), "{err}");
 }
 
@@ -107,24 +109,52 @@ async fn title_count(ctx: &mut Ctx, doctype: &str, title: &str) -> i64 {
     .await
 }
 
-/// `load.rs:get_doc_by` (STUB S-DOC-12): DocType `DocType` dan DocType virtual (`RQ Job`) tidak dimuat.
+/// `load.rs:get_doc_by` (STUB S-DOC-12): a virtual DocType without a port (`Recorder`) is not loaded; a DocType document is loaded with
+/// its five child tables since M6 S7a (V7, `DOCTYPE_TABLE_FIELDS`).
 #[tokio::test]
-async fn muat_doctype_dan_virtual() {
+async fn load_doctype_and_virtual() {
     let mut ctx = db_ctx!();
-    for (dt, name) in [("DocType", "KT Simple"), ("RQ Job", "d4-paths-job")] {
-        let err = karat_doc::get_doc(&mut ctx, dt, name, false)
-            .await
-            .err()
-            .unwrap_or_else(|| panic!("{dt} harus D-4"));
-        assert_d4(&err, &format!("memuat dokumen {dt} (DocType atau virtual)"));
-    }
+    let err = karat_doc::get_doc(&mut ctx, "Recorder", "d4-paths", false)
+        .await
+        .err()
+        .unwrap_or_else(|| panic!("Recorder must be D-4"));
+    assert_d4(&err, "loading document Recorder (virtual DocType)");
+    let loaded = karat_doc::get_doc(&mut ctx, "DocType", "KT Simple", false)
+        .await
+        .unwrap()
+        .unwrap();
+    let tables: Vec<&str> = loaded.doc.children.keys().map(String::as_str).collect();
+    assert_eq!(
+        tables,
+        ["fields", "permissions", "actions", "links", "states"]
+    );
+    let n = count(
+        &mut ctx,
+        "SELECT COUNT(*) AS n FROM `tabDocField` WHERE `parent` = 'KT Simple' AND `parenttype` = 'DocType'",
+        &[],
+    )
+    .await;
+    assert!(n > 0);
+    assert_eq!(
+        i64::try_from(loaded.doc.children["fields"].len()).unwrap(),
+        n
+    );
+    // Since M6 S9 saving a standard DocType is answered as upstream (without `developer_mode`), not with D-4.
+    let mut st = DocState::from_loaded(loaded.doc, loaded.metas);
+    let err = lifecycle::save(&mut ctx, &mut st).await.unwrap_err();
+    assert_eq!(
+        err.exc,
+        ExcType::CannotCreateStandardDoctypeError,
+        "{err:?}"
+    );
 }
 
-/// `load.rs:get_doc_by` child table virtual terdaftar (M5 S7, K-G2-8; dulu D-4 S-DOC-12): `User.active_sessions`
-/// dihitung penyedia `karat_doc::virtuals` (`user.py` 160-195): kosong untuk User lain, satu baris per sesi tersimpan
-/// untuk user sesi, dibungkus `_init_child` (parent/parenttype/parentfield, idx 1..n, `id` bertopeng).
+/// `load.rs:get_doc_by` for a registered virtual child table (M5 S7, K-G2-8; formerly D-4 S-DOC-12):
+/// `User.active_sessions` is computed by the `karat_doc::virtuals` provider (`user.py` 160-195): empty for another
+/// User, one row per stored session for the session user, wrapped by `_init_child` (parent/parenttype/parentfield, idx
+/// 1..n, masked `id`).
 #[tokio::test]
-async fn muat_child_table_virtual() {
+async fn load_virtual_child_table() {
     let mut ctx = db_ctx!();
     let other = karat_doc::get_doc(&mut ctx, "User", "user_limited@example.com", false)
         .await
@@ -180,9 +210,9 @@ async fn muat_child_table_virtual() {
 }
 
 /// `load.rs:fast_path_key` (STUB S-DOC-12): `frappe.get_doc(doctype, <dict/list>)` (`Document.load_from_db` ->
-/// `frappe.db.get_value(doctype, filters=name, fieldname="*")`, lalu dokumen dengan `name` bukan teks).
+/// `frappe.db.get_value(doctype, filters=name, fieldname="*")`, then a document whose `name` is not text).
 #[tokio::test]
-async fn muat_nama_dict_list() {
+async fn load_dict_list_name() {
     let mut ctx = db_ctx!();
     for (name, tp) in [
         (json!({"title": "x"}), "dict"),
@@ -191,38 +221,41 @@ async fn muat_nama_dict_list() {
         let err = karat_doc::load::get_doc_by(&mut ctx, "KT Simple", &Value::Json(name), false)
             .await
             .err()
-            .unwrap_or_else(|| panic!("{tp} harus D-4"));
-        assert_d4(&err, &format!("memuat dokumen dengan nama bertipe {tp}"));
+            .unwrap_or_else(|| panic!("{tp} must be D-4"));
+        assert_d4(
+            &err,
+            &format!("loading a document with a name of type {tp}"),
+        );
     }
 }
 
-/// `child.rs:update_values` (M5 S7, K-G2-8; dulu D-4 S-DOC-16): baris klien untuk child table virtual terdaftar
-/// (`User.active_sessions`) diabaikan (`update_child_table` keluar untuk `df.is_virtual`); `as_dict` dokumen yang
-/// tidak dimuat (baris virtual belum dihitung) tetap D-4.
+/// `child.rs:update_values` (M5 S7, K-G2-8; formerly D-4 S-DOC-16): client rows for a registered virtual child table
+/// (`User.active_sessions`) are ignored (`update_child_table` returns for `df.is_virtual`); `as_dict` of a document
+/// that was not loaded (virtual rows not computed yet) stays D-4.
 #[tokio::test]
-async fn baris_child_table_virtual() {
+async fn virtual_child_table_rows() {
     let mut ctx = db_ctx!();
     let doc = json!({"doctype": "User", "email": "d4-paths@example.com", "first_name": "D4",
         "active_sessions": [{"session_created": "2026-12-01 00:00:00"}]});
     let st = DocState::from_dict(&mut ctx, obj(doc)).await.unwrap();
     assert!(!st.doc.children.contains_key("active_sessions"));
     let err = karat_doc::as_dict(&st.doc, &st.metas, AsDict::default()).unwrap_err();
-    assert_d4(&err, "child table virtual User.active_sessions");
+    assert_d4(&err, "virtual child table User.active_sessions");
 }
 
-/// `serialize.rs:as_dict` (STUB S-DOC-16): `as_dict` dokumen dengan field Table virtual (`User.active_sessions`).
+/// `serialize.rs:as_dict` (STUB S-DOC-16): `as_dict` of a document with a virtual Table field (`User.active_sessions`).
 #[tokio::test]
 async fn as_dict_child_table_virtual() {
     let mut ctx = db_ctx!();
     let doc = json!({"doctype": "User", "email": "d4-paths@example.com", "first_name": "D4"});
     let st = DocState::from_dict(&mut ctx, obj(doc)).await.unwrap();
     let err = karat_doc::as_dict(&st.doc, &st.metas, AsDict::default()).unwrap_err();
-    assert_d4(&err, "child table virtual User.active_sessions");
+    assert_d4(&err, "virtual child table User.active_sessions");
 }
 
-/// `serialize.rs:get_valid_dict` (STUB S-DOC-16): field virtual tanpa penyedia (`Prepared Report.queued_by`,
-/// properti `PreparedReport.queued_by`, field virtual pertama di `field_order`). `Scheduled Job Type.next_execution`
-/// terdaftar sejak M5 S11 (`karat_doc::scheduled_job_type`), jadi tidak lagi D-4.
+/// `serialize.rs:get_valid_dict` (STUB S-DOC-16): a virtual field without a provider (`Prepared Report.queued_by`,
+/// property `PreparedReport.queued_by`, the first virtual field in `field_order`). `Scheduled Job Type.next_execution`
+/// is registered since M5 S11 (`karat_doc::scheduled_job_type`), so it is no longer D-4.
 #[tokio::test]
 async fn as_dict_field_virtual() {
     let mut ctx = db_ctx!();
@@ -233,34 +266,36 @@ async fn as_dict_field_virtual() {
     assert_d4(&err, "field virtual Prepared Report.queued_by");
 }
 
-/// `links.rs:get_invalid_links` (STUB S-DOC-16): Link ke DocType virtual (`Submission Queue.job_id` -> `RQ Job`).
+/// `links.rs:get_invalid_links` (STUB S-DOC-16): Link to a virtual DocType (`Submission Queue.job_id` -> `RQ Job`).
 #[tokio::test]
-async fn link_ke_doctype_virtual() {
+async fn link_to_virtual_doctype() {
     let mut ctx = db_ctx!();
     let doc = json!({"doctype": "Submission Queue", "job_id": "d4-paths-job"});
     let mut st = DocState::from_dict(&mut ctx, obj(doc)).await.unwrap();
     let err = karat_doc::links::validate_links(&mut ctx, &mut st)
         .await
         .unwrap_err();
-    assert_d4(&err, "Link ke DocType virtual RQ Job");
+    assert_d4(&err, "Link to virtual DocType RQ Job");
 }
 
-/// `delete.rs:delete_doc` (STUB S-DOC-12): DocType virtual, lalu DocType `DocType` (baris DocType tetap ada).
+/// `delete.rs:delete_doc`: a virtual DocType (STUB S-DOC-12), then a standard DocType without `developer_mode` (M6 S9:
+/// rejected as upstream, its row is still there).
 #[tokio::test]
-async fn hapus_virtual_dan_doctype() {
+async fn delete_virtual_and_doctype() {
     let mut ctx = db_ctx!();
     let opts = DeleteOpts {
         ignore_missing: false,
         ..DeleteOpts::default()
     };
-    let err = delete_doc(&mut ctx, "RQ Job", &Value::from("d4-paths-job"), &opts)
+    let err = delete_doc(&mut ctx, "Recorder", &Value::from("d4-paths"), &opts)
         .await
         .unwrap_err();
-    assert_d4(&err, "hapus RQ Job (DocType virtual)");
+    assert_d4(&err, "deleting Recorder (virtual DocType)");
     let err = delete_doc(&mut ctx, "DocType", &Value::from("KT Disable"), &opts)
         .await
         .unwrap_err();
-    assert_d4(&err, "hapus DocType");
+    assert_eq!(err.exc, ExcType::ValidationError, "{err:?}");
+    assert_eq!(err.message, "Standard DocType can not be deleted.");
     let n = count(
         &mut ctx,
         "SELECT COUNT(*) AS n FROM `tabDocType` WHERE `name` = 'KT Disable'",
@@ -270,23 +305,40 @@ async fn hapus_virtual_dan_doctype() {
     assert_eq!(n, 1);
 }
 
-/// `guard.rs:check_status` (STUB S-DOC-12): controller Python yang belum di-port (Note) menolak simpan.
+/// `guard.rs:check_status` (STUB S-DOC-12): a Python controller that is not ported yet (OAuth Client) rejects the save.
 #[tokio::test]
-async fn simpan_controller_python() {
+async fn save_python_controller() {
     let mut ctx = db_ctx!();
     let err = insert_err(
         &mut ctx,
-        json!({"doctype": "Note", "title": "d4-paths-note", "content": "x"}),
+        json!({"doctype": "OAuth Client", "app_name": "d4-paths-oauth", "default_redirect_uri": "https://contoh.test"}),
     )
     .await;
-    assert_d4(&err, "simpan Note (controller Python)");
-    assert_eq!(title_count(&mut ctx, "Note", "d4-paths-note").await, 0);
+    assert_d4(&err, "saving OAuth Client (Python controller)");
+    let sql = "SELECT COUNT(*) AS n FROM `tabOAuth Client` WHERE `app_name` = ?";
+    assert_eq!(count(&mut ctx, sql, &["d4-paths-oauth".into()]).await, 0);
 }
 
-/// `validate.rs:validate_data_fields_doc` (STUB S-DOC-13) dan `validate_code_fields_doc` (STUB S-DOC-14): fieldtype
-/// Phone terisi (`phonenumbers`) dan Code Python terisi (`validate_python_code`).
+/// The Print Format controller is in karat-desk (`register_controllers`). Without it the same guard rejects the save,
+/// so that a template is never stored without `validate`.
 #[tokio::test]
-async fn validasi_phone_dan_kode_python() {
+async fn save_print_format_without_controller() {
+    let mut ctx = db_ctx!();
+    let err = insert_err(
+        &mut ctx,
+        json!({"doctype": "Print Format", "name": "d4-paths-format", "doc_type": "KT Simple", "custom_format": 1,
+               "html": "{% if %}"}),
+    )
+    .await;
+    assert_d4(&err, "saving Print Format (Python controller)");
+    let sql = "SELECT COUNT(*) AS n FROM `tabPrint Format` WHERE `name` = ?";
+    assert_eq!(count(&mut ctx, sql, &["d4-paths-format".into()]).await, 0);
+}
+
+/// `validate.rs:validate_data_fields_doc` (STUB S-DOC-13) and `validate_code_fields_doc` (STUB S-DOC-14): a non-empty
+/// Phone fieldtype (`phonenumbers`) and a non-empty Python Code field (`validate_python_code`).
+#[tokio::test]
+async fn phone_and_python_code_validation() {
     let mut ctx = db_ctx!();
     let err = insert_err(
         &mut ctx,
@@ -294,23 +346,23 @@ async fn validasi_phone_dan_kode_python() {
             "phone": "+62 21 2992 4000"}),
     )
     .await;
-    assert_d4(&err, "validasi fieldtype Phone phone (phonenumbers)");
+    assert_d4(&err, "validation of fieldtype Phone phone (phonenumbers)");
     let err = insert_err(
         &mut ctx,
         json!({"doctype": "KT Types", "name": "d4-paths-code", "title": "d4-paths-code", "code": "x = 1"}),
     )
     .await;
-    assert_d4(&err, "validasi kode Python code");
+    assert_d4(&err, "validation of Python code code");
     for t in ["d4-paths-phone", "d4-paths-code"] {
         assert_eq!(title_count(&mut ctx, "KT Types", t).await, 0, "{t}");
     }
 }
 
-/// Simpan ulang KT Validate `ktv-seed-2` (docstatus 1) dengan `field` diganti `value`: jalur
-/// `validate_update_after_submit` (`docstatus.rs`, `Document.get_value` -> `cast_fieldtype`, `model/document.py`
-/// 3656-3663). Upstream hanya mencapai `cast_fieldtype` di sini dan di `_sync_autoname_field`; insert biasa meneruskan
-/// teks ke MariaDB (1292, sama dengan Karat).
-async fn simpan_submitted(ctx: &mut Ctx, field: &str, value: Json) -> FrappeError {
+/// Save KT Validate `ktv-seed-2` (docstatus 1) again with `field` replaced by `value`: the
+/// `validate_update_after_submit` path (`docstatus.rs`, `Document.get_value` -> `cast_fieldtype`, `model/document.py`
+/// 3656-3663). Upstream only reaches `cast_fieldtype` here and in `_sync_autoname_field`; an ordinary insert passes the
+/// text on to MariaDB (1292, the same as Karat).
+async fn save_submitted(ctx: &mut Ctx, field: &str, value: Json) -> FrappeError {
     let loaded = karat_doc::get_doc(ctx, "KT Validate", "ktv-seed-2", false)
         .await
         .unwrap()
@@ -322,7 +374,7 @@ async fn simpan_submitted(ctx: &mut Ctx, field: &str, value: Json) -> FrappeErro
     lifecycle::save(ctx, &mut st).await.unwrap_err()
 }
 
-async fn seed_2_utuh(ctx: &mut Ctx) {
+async fn seed_2_intact(ctx: &mut Ctx) {
     let n = count(
         ctx,
         "SELECT COUNT(*) AS n FROM `tabKT Validate` WHERE `name` = 'ktv-seed-2' AND `docstatus` = 1 \
@@ -330,16 +382,16 @@ async fn seed_2_utuh(ctx: &mut Ctx) {
         &[],
     )
     .await;
-    assert_eq!(n, 1, "ktv-seed-2 berubah");
+    assert_eq!(n, 1, "ktv-seed-2 changed");
 }
 
-/// `validate.rs:to_timedelta` (dulu D-4 S-DOC-15, di-port S23 lewat `karat_core::dateutil`): teks Time di luar
-/// `H:MM[:SS[.f]]` diurai `dateutil.parser.parse` (`"10 am"` = 10:00), jadi `validate_update_after_submit` menolak
-/// perubahan seperti upstream (`str(timedelta)` di pesan), tanpa menulis.
+/// `validate.rs:to_timedelta` (formerly D-4 S-DOC-15, ported in S23 through `karat_core::dateutil`): Time text outside
+/// `H:MM[:SS[.f]]` is parsed by `dateutil.parser.parse` (`"10 am"` = 10:00), so `validate_update_after_submit` rejects
+/// the change as upstream (`str(timedelta)` in the message), without writing.
 #[tokio::test]
 async fn time_non_iso() {
     let mut ctx = db_ctx!();
-    let err = simpan_submitted(&mut ctx, "start_time", json!("10 am")).await;
+    let err = save_submitted(&mut ctx, "start_time", json!("10 am")).await;
     assert_eq!(err.exc, ExcType::UpdateAfterSubmitError, "{err:?}");
     assert!(
         err.message
@@ -347,15 +399,15 @@ async fn time_non_iso() {
         "{}",
         err.message
     );
-    seed_2_utuh(&mut ctx).await;
+    seed_2_intact(&mut ctx).await;
 }
 
-/// `validate.rs:cast_datetime` (dulu D-4 S-DOC-15): Datetime ISO ber-zona menjadi datetime aware; `!=` dengan nilai
-/// DB naif benar dan pesan memakai `str(dt)`.
+/// `validate.rs:cast_datetime` (formerly D-4 S-DOC-15): a zoned ISO Datetime becomes an aware datetime; `!=` with a
+/// naive DB value is true and the message uses `str(dt)`.
 #[tokio::test]
 async fn datetime_berzona() {
     let mut ctx = db_ctx!();
-    let err = simpan_submitted(&mut ctx, "posting_dt", json!("2026-12-01T10:00:00+07:00")).await;
+    let err = save_submitted(&mut ctx, "posting_dt", json!("2026-12-01T10:00:00+07:00")).await;
     assert_eq!(err.exc, ExcType::UpdateAfterSubmitError, "{err:?}");
     assert!(
         err.message.ends_with(
@@ -364,39 +416,39 @@ async fn datetime_berzona() {
         "{}",
         err.message
     );
-    seed_2_utuh(&mut ctx).await;
+    seed_2_intact(&mut ctx).await;
 }
 
-/// `serialize.rs:cint_exact` lewat insert (STUB S-DOC-20): Int float >= 2^63 (literal int besar tidak bisa
-/// dibedakan) dicapai `validate_length` -> `get_valid_dict` sebelum `db_insert`. Cabang float
-/// `validate.rs:int_abs_exceeds` sendiri hanya untuk field Long Int (Int sudah di-`cint_exact` di `get_valid_dict`),
-/// dan fixture v4 tidak punya field Long Int: tidak terjangkau di sini.
+/// `serialize.rs:cint_exact` through an insert (STUB S-DOC-20): an Int float >= 2^63 (a large int literal cannot be
+/// told apart) is reached by `validate_length` -> `get_valid_dict` before `db_insert`. The float branch of
+/// `validate.rs:int_abs_exceeds` itself is only for Long Int fields (an Int has already been through `cint_exact` in
+/// `get_valid_dict`), and fixture v4 has no Long Int field: not reachable here.
 #[tokio::test]
-async fn int_float_besar() {
+async fn large_int_float() {
     let mut ctx = db_ctx!();
     let err = insert_err(
         &mut ctx,
         json!({"doctype": "KT Types", "name": "d4-paths-int", "title": "d4-paths-int", "count": 1e30}),
     )
     .await;
-    assert_d4(&err, "nilai Int di luar i64 (int Python tak terbatas)");
+    assert_d4(&err, "Int value outside i64 (unbounded Python int)");
     assert_eq!(title_count(&mut ctx, "KT Types", "d4-paths-int").await, 0);
 }
 
-/// `serialize.rs:cint_exact` (STUB S-DOC-20): `as_dict` field Int dengan teks di luar i64.
+/// `serialize.rs:cint_exact` (STUB S-DOC-20): `as_dict` of an Int field with text outside i64.
 #[tokio::test]
-async fn as_dict_int_teks_besar() {
+async fn as_dict_large_int_text() {
     let mut ctx = db_ctx!();
     let doc =
         json!({"doctype": "KT Types", "title": "d4-paths-cint", "count": "99999999999999999999"});
     let st = DocState::from_dict(&mut ctx, obj(doc)).await.unwrap();
     let err = karat_doc::as_dict(&st.doc, &st.metas, AsDict::default()).unwrap_err();
-    assert_d4(&err, "nilai Int di luar i64 (int Python tak terbatas)");
+    assert_d4(&err, "Int value outside i64 (unbounded Python int)");
 }
 
-/// `serialize.rs:write_json_compact` (STUB S-DOC-20): field JSON berisi angka >= 2^63 yang di-parse sebagai float.
+/// `serialize.rs:write_json_compact` (STUB S-DOC-20): a JSON field with a number >= 2^63 that was parsed as a float.
 #[tokio::test]
-async fn json_angka_besar() {
+async fn large_json_numbers() {
     let mut ctx = db_ctx!();
     let err = insert_err(
         &mut ctx,
@@ -404,16 +456,16 @@ async fn json_angka_besar() {
             "json_data": {"n": 1e19}}),
     )
     .await;
-    assert_d4(&err, "angka JSON di luar i64 untuk field JSON");
+    assert_d4(&err, "JSON number outside i64 for a JSON field");
     assert_eq!(title_count(&mut ctx, "KT Types", "d4-paths-json").await, 0);
 }
 
-/// `naming/mod.rs:validate_name_value` (STUB S-DOC-20): nama int di luar i64 (int JSON u64) pada DocType
-/// autoincrement; sequence tidak disentuh. Upstream mencapai `naming.py:validate_name` dengan int lewat
-/// `Document.insert(set_name=...)` (`document.py` 985) dan `rename_doc.py:validate_rename` (389); keduanya belum punya
-/// pemanggil Karat (insert autoincrement memakai `nextval` dan mengabaikan `name`), jadi fungsi dipanggil langsung.
+/// `naming/mod.rs:validate_name_value` (STUB S-DOC-20): an int name outside i64 (JSON u64 int) on an autoincrement
+/// DocType; the sequence is not touched. Upstream reaches `naming.py:validate_name` with an int through
+/// `Document.insert(set_name=...)` (`document.py` 985) and `rename_doc.py:validate_rename` (389); neither has a
+/// caller in Karat yet (an autoincrement insert uses `nextval` and ignores `name`), so the function is called directly.
 #[tokio::test]
-async fn nama_autoincrement_besar() {
+async fn large_autoincrement_name() {
     let mut ctx = db_ctx!();
     let seq = "SELECT `next_not_cached_value` AS v FROM `kt_autoinc_id_seq`";
     let before = karat_db::sql(&mut ctx.db, seq, &[]).await.unwrap();
@@ -422,14 +474,14 @@ async fn nama_autoincrement_besar() {
     let err = karat_doc::naming::validate_name_value(&mut ctx, &meta, &name)
         .await
         .unwrap_err();
-    assert_d4(&err, "nama autoincrement di luar i64");
+    assert_d4(&err, "autoincrement name outside i64");
     let after = karat_db::sql(&mut ctx.db, seq, &[]).await.unwrap();
     assert_eq!(before, after);
 }
 
-/// `lifecycle.rs:check_if_latest` (STUB S-DOC-20): docstatus di luar i64 pada Single.
+/// `lifecycle.rs:check_if_latest` (STUB S-DOC-20): docstatus outside i64 on a Single.
 #[tokio::test]
-async fn docstatus_single_besar() {
+async fn large_single_docstatus() {
     let mut ctx = db_ctx!();
     let loaded = karat_doc::get_doc(&mut ctx, "KT Single", "KT Single", false)
         .await
@@ -441,7 +493,7 @@ async fn docstatus_single_besar() {
     payload.insert("company_name".into(), json!("d4-paths-single"));
     let mut st = DocState::from_dict(&mut ctx, payload).await.unwrap();
     let err = lifecycle::save(&mut ctx, &mut st).await.unwrap_err();
-    assert_d4(&err, "docstatus di luar i64 pada Single");
+    assert_d4(&err, "docstatus outside i64 on a Single");
     let n = count(
         &mut ctx,
         "SELECT COUNT(*) AS n FROM `tabSingles` WHERE `doctype` = 'KT Single' AND `value` = 'd4-paths-single'",
@@ -451,9 +503,9 @@ async fn docstatus_single_besar() {
     assert_eq!(n, 0);
 }
 
-/// `lifecycle.rs:insert_with` (dulu STUB S-DOC-19, port M5 S14): user dengan `follow_created_documents` memanggil
-/// `document_follow.py:_follow_document`; Administrator ditolak dengan toast `Administrator can't follow` tanpa
-/// Document Follow (`model/document.py:insert` 763-765), insert tetap sukses.
+/// `lifecycle.rs:insert_with` (formerly STUB S-DOC-19, ported in M5 S14): a user with `follow_created_documents` calls
+/// `document_follow.py:_follow_document`; Administrator is rejected with the toast `Administrator can't follow` without
+/// a Document Follow (`model/document.py:insert` 763-765), the insert still succeeds.
 #[tokio::test]
 async fn follow_created_documents() {
     let mut ctx = db_ctx!();
@@ -484,7 +536,7 @@ async fn follow_created_documents() {
     assert_eq!(n, 0);
 }
 
-/// `lifecycle.rs:db_set` (STUB S-DOC-12): `db_set` pada Single.
+/// `db_set` on a Single writes `tabSingles` (formerly D-4; ported in M6 S36).
 #[tokio::test]
 async fn db_set_single() {
     let mut ctx = db_ctx!();
@@ -493,27 +545,29 @@ async fn db_set_single() {
         .unwrap()
         .unwrap();
     let mut st = DocState::from_loaded(loaded.doc, loaded.metas);
-    let err = lifecycle::db_set(
+    let value = Value::from("d4-paths-dbset");
+    lifecycle::db_set(
         &mut ctx,
         &mut st,
-        &[("company_name", Value::from("d4-paths-dbset"))],
+        &[("company_name", value.clone())],
         DbSetOpts::default(),
     )
     .await
-    .unwrap_err();
-    assert_d4(&err, "db_set Single KT Single");
+    .unwrap();
+    assert_eq!(st.doc.get("company_name"), Some(&value));
     let n = count(
         &mut ctx,
-        "SELECT COUNT(*) AS n FROM `tabSingles` WHERE `doctype` = 'KT Single' AND `value` = 'd4-paths-dbset'",
+        "SELECT COUNT(*) AS n FROM `tabSingles` WHERE `doctype` = 'KT Single' AND `field` = 'company_name' \
+         AND `value` = 'd4-paths-dbset'",
         &[],
     )
     .await;
-    assert_eq!(n, 0);
+    assert_eq!(n, 1);
 }
 
-/// `ops.rs:get_doc_for_update` (STUB S-HTTP-21): nama selain str/int.
+/// `ops.rs:get_doc_for_update` (STUB S-HTTP-21): a name that is not str/int.
 #[tokio::test]
-async fn get_doc_for_update_nama_bukan_str() {
+async fn get_doc_for_update_non_str_name() {
     let mut ctx = db_ctx!();
     for (name, tp) in [(json!(1.5), "float"), (json!(["kt-m2-001"]), "list")] {
         let err = karat_doc::ops::get_doc_for_update(&mut ctx, "KT Simple", &name)
@@ -522,14 +576,14 @@ async fn get_doc_for_update_nama_bukan_str() {
             .unwrap();
         assert_d4(
             &err,
-            &format!("get_doc for_update dengan nama bertipe {tp}"),
+            &format!("get_doc for_update with a name of type {tp}"),
         );
     }
 }
 
-/// `ops.rs:run_method_on` (STUB S-HTTP-21): method `Document` whitelisted selain submit/cancel/discard.
+/// `ops.rs:run_method_on` (STUB S-HTTP-21): whitelisted `Document` methods other than submit/cancel/discard.
 #[tokio::test]
-async fn run_method_lain() {
+async fn other_run_method() {
     let mut ctx = db_ctx!();
     let loaded = karat_doc::get_doc(&mut ctx, "KT Simple", "kt-m2-001", false)
         .await
@@ -543,11 +597,11 @@ async fn run_method_lain() {
     assert_d4(&err, "run_method KT Simple.rename");
 }
 
-/// Modul DocType di luar pipeline request (`KARAT_APPS` tidak ada): `ops.rs:import_error` (STUB S-DOC-12),
-/// `lib.rs:non_str_doctype`, `controller.rs:check_requested_name`. Di dalam pipeline jalur yang sama menjadi
-/// `ImportError` seperti oracle; di luar pipeline fail-closed.
+/// The module of a DocType outside the request pipeline (no `KARAT_APPS`): `ops.rs:import_error` (STUB S-DOC-12),
+/// `lib.rs:non_str_doctype`, `controller.rs:check_requested_name`. Inside the pipeline the same path becomes an
+/// `ImportError` like the oracle; outside the pipeline it is fail-closed.
 #[tokio::test]
-async fn modul_di_luar_pipeline() {
+async fn module_outside_pipeline() {
     let mut ctx = db_ctx!();
     let err = karat_doc::ops::get_doc_for_update(&mut ctx, "KT Tidak Ada", &json!("x"))
         .await
@@ -555,26 +609,27 @@ async fn modul_di_luar_pipeline() {
         .unwrap();
     assert_d4(
         &err,
-        "modul DocType \"KT Tidak Ada\" di luar pipeline request",
+        "module of DocType \"KT Tidak Ada\" outside the request pipeline",
     );
     let err = karat_doc::non_str_doctype(&mut ctx, &json!(null)).await;
-    assert_d4(&err, "modul DocType None di luar pipeline request");
+    assert_d4(&err, "module of DocType None outside the request pipeline");
     let err = karat_doc::get_doc(&mut ctx, "KT Simple ", "kt-m2-001", false)
         .await
         .err()
         .unwrap();
     assert_d4(
         &err,
-        "modul DocType \"KT Simple \" di luar pipeline request",
+        "module of DocType \"KT Simple \" outside the request pipeline",
     );
 }
 
-/// `comment.rs:get_comments_from_parent` (STUB S-DOC-12): sejak Comment `Ported` penuh (S19 M5, `ca9e1a0`) sisa D-4
-/// controller Comment adalah `_comments` dokumen rujukan berisi JSON sah yang bukan list dict
-/// (`frappe/core/doctype/comment/comment.py:get_comments_from_parent`; upstream `AttributeError`/`TypeError` 500).
-/// Kolom diubah di transaksi uji yang di-rollback saat `Ctx` di-drop.
+/// `comment.rs:get_comments_from_parent` (STUB S-DOC-12): since Comment is fully `Ported` (S19 M5, `ca9e1a0`) the
+/// remaining D-4 of the Comment controller is a `_comments` of the reference document with valid JSON that is not a
+/// list of dicts (`frappe/core/doctype/comment/comment.py:get_comments_from_parent`; upstream
+/// `AttributeError`/`TypeError` 500). The column is changed in the test transaction, which is rolled back when the
+/// `Ctx` is dropped.
 #[tokio::test]
-async fn comment_bertindak() {
+async fn acting_comment() {
     let mut ctx = db_ctx!();
     karat_db::execute(
         &mut ctx.db,
@@ -590,12 +645,15 @@ async fn comment_bertindak() {
     )
     .await
     .unwrap_err();
-    assert_d4(&err, "Comment: _comments KT Simple bukan list dict (dict)");
+    assert_d4(
+        &err,
+        "Comment: _comments KT Simple is not a list of dicts (dict)",
+    );
 }
 
-/// `version.rs:VersionOnload` (STUB S-DOC-12): sejak S19 M5 `Version.onload` nyata untuk `data` tanpa item diff
-/// HTML; item `changed` yang butuh `difflib.HtmlDiff.make_table` (teks bergaris baru atau > 80 karakter di kedua
-/// sisi, `frappe/core/doctype/version/version.py:Version.onload`) tetap D-4 lewat dispatcher.
+/// `version.rs:VersionOnload` (STUB S-DOC-12): since S19 M5 `Version.onload` is real for `data` without HTML diff
+/// items; a `changed` item that needs `difflib.HtmlDiff.make_table` (text with newlines or > 80 characters on both
+/// sides, `frappe/core/doctype/version/version.py:Version.onload`) stays D-4 through the dispatcher.
 #[tokio::test]
 async fn controller_internal_onload() {
     let mut ctx = db_ctx!();
@@ -608,28 +666,29 @@ async fn controller_internal_onload() {
     assert_d4(&err, "Version.onload (html_diffs)");
 }
 
-/// `lifecycle.rs:py_format_kwargs` (STUB S-DOC-12, `set_title_field`): field bersarang dan repr non-ASCII.
+/// `lifecycle.rs:py_format_kwargs` (STUB S-DOC-12, `set_title_field`): nested fields and non-ASCII repr.
 #[test]
 fn format_title_field() {
     let values = obj(json!({"title": "é"}));
-    // Format spec bersarang (`{` di dalam field), lalu atribut/item/format spec (`.`, `[`, `:`).
+    // Nested format spec (`{` inside a field), then attribute/item/format spec (`.`, `[`, `:`).
     for template in ["{a{b}}", "{title.upper}", "{title:>5}"] {
         let err = lifecycle::py_format_kwargs(template, &values).unwrap_err();
-        assert_d4(&err, "set_title_field dengan format spec");
+        assert_d4(&err, "set_title_field with a format spec");
     }
     let err = lifecycle::py_format_kwargs("{title!r}", &values).unwrap_err();
-    assert_d4(&err, "set_title_field dengan repr non-ASCII");
+    assert_d4(&err, "set_title_field with a non-ASCII repr");
 }
 
-/// `validate.rs:py_datetime` (STUB S-DOC-22): datetime ber-offset pecahan detik (`datetime.fromisoformat`) tidak
-/// diwakili `PyDatetime` (offset detik). Teks non-ISO kini diurai `dateutil` (dulu D-4 S-DOC-15).
+/// `validate.rs:py_datetime` (STUB S-DOC-22): a datetime with an offset with fractional seconds
+/// (`datetime.fromisoformat`) is not represented by `PyDatetime` (offset in seconds). Non-ISO text is now parsed by
+/// `dateutil` (formerly D-4 S-DOC-15).
 #[test]
-fn get_datetime_offset_pecahan_detik() {
+fn get_datetime_fractional_second_offset() {
     let err = karat_doc::validate::get_datetime(&Value::from("2026-12-07T10:00:00+05:30:15.5"))
         .unwrap_err();
     assert_d4(
         &err,
-        "get_datetime ber-offset pecahan detik 2026-12-07 10:00:00+05:30:15.500000",
+        "get_datetime with a fractional-second offset 2026-12-07 10:00:00+05:30:15.500000",
     );
     assert_eq!(
         karat_doc::validate::get_datetime(&Value::from("Dec 7 2026")).unwrap(),
@@ -642,9 +701,9 @@ fn get_datetime_offset_pecahan_detik() {
     );
 }
 
-/// `file/ops.rs:setup_folder_path` (STUB S-DOC-12): folder yang dipindah butuh `rename_doc` File.
+/// `file/ops.rs:setup_folder_path` (STUB S-DOC-12): a moved folder needs `rename_doc` of File.
 #[tokio::test]
-async fn pindah_folder() {
+async fn move_folder() {
     let mut ctx = db_ctx!();
     let err = karat_doc::file::ops::setup_folder_path(
         &mut ctx,
@@ -656,12 +715,12 @@ async fn pindah_folder() {
     assert_d4(&err, "move_file folder (rename_doc File)");
 }
 
-/// `file/attach.rs` (M5 S9, S-DOC-17 dipecah): insert File untuk field Attach gagal -> `del
-/// frappe.local.message_log[messages:]` lalu `doc.log_error("Error Attaching File")`
-/// (`core/doctype/file/utils.py:attach_files_to_document`), simpan dokumen tetap berhasil. `tabError Log` MyISAM
-/// bertahan lintas rollback, jadi barisnya dihapus di akhir uji.
+/// `file/attach.rs` (M5 S9, S-DOC-17 split up): the File insert for an Attach field fails ->
+/// `del frappe.local.message_log[messages:]`, then `doc.log_error("Error Attaching File")`
+/// (`core/doctype/file/utils.py:attach_files_to_document`), saving the document still succeeds. `tabError Log` is
+/// MyISAM and survives a rollback, so its row is deleted at the end of the test.
 #[tokio::test]
-async fn attach_gagal() {
+async fn attach_fails() {
     let mut ctx = db_ctx!();
     let doc = json!({"doctype": "KT Attach", "title": "d4-paths-attach", "attach": "/files/d4-paths-tidak-ada.txt"});
     let mut st = DocState::from_dict(&mut ctx, obj(doc)).await.unwrap();
@@ -693,7 +752,7 @@ async fn attach_gagal() {
         rows[0].get("error").is_some_and(|v| !v.is_null()),
         "{rows:?}"
     );
-    // Pesan validasi File dibuang (`del message_log[messages:]`), File tidak tersimpan.
+    // The validation message of File is dropped (`del message_log[messages:]`), the File is not stored.
     assert_eq!(ctx.message_log.len(), messages);
     let files = count(
         &mut ctx,
@@ -704,8 +763,8 @@ async fn attach_gagal() {
     assert_eq!(files, 0);
 }
 
-/// Hapus baris konfigurasi uji (commit).
-async fn hapus_konfigurasi() {
+/// Delete the test's configuration rows (commit).
+async fn delete_configuration() {
     let mut ctx = ctx().await.unwrap();
     for sql in [
         "DELETE FROM `tabNotification` WHERE `name` = 'd4-paths-notification'",
@@ -716,24 +775,25 @@ async fn hapus_konfigurasi() {
     ctx.db.commit_and_chain().await.unwrap();
 }
 
-async fn tulis_konfigurasi(sql: &str) {
+async fn write_configuration(sql: &str) {
     let mut ctx = ctx().await.unwrap();
     karat_db::execute(&mut ctx.db, sql, &[]).await.unwrap();
     ctx.db.commit_and_chain().await.unwrap();
 }
 
-/// Pagar konfigurasi aktif (STUB S-DOC-08): `guard.rs:check_config` (simpan dan hapus), `dispatch.rs:after_hooks`
-/// (Notification, lewat `db_set` yang tidak melewati `check_save`), dan `doc_events.rs:guarded` (Milestone Tracker,
-/// handler `*` `on_change`). Baris konfigurasi di-commit (dibaca koneksi lepas) untuk KT Disable lalu dihapus.
+/// Active configuration guard (STUB S-DOC-08): `guard.rs:check_config` (save and delete), `dispatch.rs:after_hooks`
+/// (Notification, through `db_set`, which does not go through `check_save`), and `doc_events.rs:guarded` (Milestone
+/// Tracker, `*` handler `on_change`). The configuration rows are committed (read by a detached connection) for KT
+/// Disable and then deleted.
 #[tokio::test]
-async fn konfigurasi_aktif() {
+async fn active_configuration() {
     if ctx().await.is_none() {
-        eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+        eprintln!("KARAT_TEST_SITES is not set, skipped");
         return;
     }
-    hapus_konfigurasi().await;
+    delete_configuration().await;
     let body = tokio::spawn(async {
-        tulis_konfigurasi(
+        write_configuration(
             "INSERT INTO `tabNotification` (`name`, `creation`, `modified`, `owner`, `modified_by`, `enabled`, \
              `subject`, `event`, `document_type`) VALUES ('d4-paths-notification', NOW(6), NOW(6), \
              'Administrator', 'Administrator', 1, 'd4-paths', 'Save', 'KT Disable')",
@@ -745,7 +805,7 @@ async fn konfigurasi_aktif() {
             json!({"doctype": "KT Disable", "title": "d4-paths-config"}),
         )
         .await;
-        assert_d4(&err, "simpan KT Disable dengan Notification aktif");
+        assert_d4(&err, "saving KT Disable with an active Notification");
         assert_eq!(title_count(&mut ctx, "KT Disable", "d4-paths-config").await, 0);
         let err = delete_doc(
             &mut ctx,
@@ -755,11 +815,11 @@ async fn konfigurasi_aktif() {
         )
         .await
         .unwrap_err();
-        assert_d4(&err, "simpan KT Disable dengan Notification aktif");
+        assert_d4(&err, "saving KT Disable with an active Notification");
         let loaded = karat_doc::get_doc(&mut ctx, "KT Disable", "kt-disable-1", false)
             .await
             .unwrap()
-            .expect("kt-disable-1 tidak terhapus");
+            .expect("kt-disable-1 is not deleted");
         let mut st = DocState::from_loaded(loaded.doc, loaded.metas);
         let err = lifecycle::db_set(
             &mut ctx,
@@ -769,11 +829,11 @@ async fn konfigurasi_aktif() {
         )
         .await
         .unwrap_err();
-        assert_d4(&err, "simpan KT Disable dengan Notification aktif");
+        assert_d4(&err, "saving KT Disable with an active Notification");
         drop(ctx);
-        hapus_konfigurasi().await;
+        delete_configuration().await;
 
-        tulis_konfigurasi(
+        write_configuration(
             "INSERT INTO `tabMilestone Tracker` (`name`, `creation`, `modified`, `owner`, `modified_by`, \
              `document_type`, `track_field`, `disabled`) VALUES ('d4-paths-milestone', NOW(6), NOW(6), \
              'Administrator', 'Administrator', 'KT Disable', 'title', 0)",
@@ -793,10 +853,10 @@ async fn konfigurasi_aktif() {
         )
         .await
         .unwrap_err();
-        assert_d4(&err, "simpan KT Disable dengan Milestone Tracker aktif");
+        assert_d4(&err, "saving KT Disable with an active Milestone Tracker");
     })
     .await;
-    hapus_konfigurasi().await;
+    delete_configuration().await;
     if let Err(e) = body {
         std::panic::resume_unwind(e.into_panic());
     }

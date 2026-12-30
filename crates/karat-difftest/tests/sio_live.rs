@@ -1,9 +1,10 @@
-//! Uji hidup klien socket.io polling H4 (`karat_difftest::sio::run_step`, docs/m4/plan.md S4) terhadap server nyata,
-//! tanpa runner: alur yang sama dengan `scenarios/write/harness/realtime_poll.yaml` ditambah kasus Guest. Dilewati
-//! (lulus tanpa memeriksa apa pun) kecuali `DIFFTEST_SIO_LIVE_URL` diisi, jadi `make check` tidak menyentuh server.
+//! Live test of the H4 socket.io polling client (`karat_difftest::sio::run_step`, docs/m4/plan.md S4) against a
+//! real server, without the runner: the same flow as `scenarios/write/harness/realtime_poll.yaml` plus the Guest
+//! case. Skipped (passes without checking anything) unless `DIFFTEST_SIO_LIVE_URL` is set, so `make check` touches
+//! no server.
 //!
-//! Terhadap oracle hidup (M4-D21 a: kunci bersama; hanya dokumen KT Simple ber-nama hash berjudul `e2e-…`, dihapus
-//! lagi oleh uji ini):
+//! Against the live oracle (M4-D21 a: shared lock; only KT Simple documents with a hash name and the title `e2e-…`,
+//! deleted again by this test):
 //!
 //! ```text
 //! bash -c 'source scripts/harness.sh; oracle_lock_shared &&
@@ -11,12 +12,14 @@
 //!   cargo test -p karat-difftest --test sio_live -- --nocapture'
 //! ```
 //!
-//! Terhadap Karat pribadi (S12): `DIFFTEST_SIO_LIVE_URL=http://127.0.0.1:183NN DIFFTEST_SIO_LIVE_HOST=karat.localhost`.
-//! Env lain: `DIFFTEST_SIO_LIVE_PWD` (password Administrator, bawaan `admin`).
+//! Against a private Karat (S12): `DIFFTEST_SIO_LIVE_URL=http://127.0.0.1:183NN
+//! DIFFTEST_SIO_LIVE_HOST=karat.localhost`. Other env: `DIFFTEST_SIO_LIVE_PWD` (Administrator password, default
+//! `admin`).
 //!
-//! Perilaku oracle yang dipatok (docs/m4/realtime.md 0 butir 2-3): `PUT` dan `DELETE` mengirim `doc_update` ke room
-//! `doc:<dt>/<name>` lalu `list_update` ke room `doctype:<dt>` sebelum respons HTTP; Guest yang `doctype_subscribe`
-//! KT Simple ditolak saat subscribe (`frappe.realtime.has_permission`), jadi tidak menerima apa pun.
+//! Pinned oracle behaviour (docs/m4/realtime.md 0 items 2-3): `PUT` and `DELETE` send `doc_update` to the room
+//! `doc:<dt>/<name>`, then `list_update` to the room `doctype:<dt>` before the HTTP response; a Guest that does
+//! `doctype_subscribe` for KT Simple is rejected at subscribe (`frappe.realtime.has_permission`), so it receives
+//! nothing.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -76,7 +79,7 @@ fn json_body(resp: &HttpResponse) -> Value {
     serde_json::from_slice(&resp.body).unwrap_or(Value::Null)
 }
 
-/// `positive`: kedua event wajib tiba (`require`); selain itu langkah negatif (`expect_none`), review G1 B-1.
+/// `positive`: both required events arrive (`require`); otherwise a negative step (`expect_none`), review G1 B-1.
 fn step(n: &str, within_ms: u64, positive: bool) -> RealtimeStep {
     RealtimeStep {
         as_user: None,
@@ -94,10 +97,12 @@ fn step(n: &str, within_ms: u64, positive: bool) -> RealtimeStep {
         },
         expect_none: !positive,
         forbid: Vec::new(),
+        count: Default::default(),
     }
 }
 
-/// `doc_update` lalu `list_update` untuk dokumen `n` (bentuk `Document.notify_update`, model/document.py 1816-1836).
+/// `doc_update`, then `list_update` for document `n` (shape of `Document.notify_update`, model/document.py
+/// 1816-1836).
 fn assert_notify_update(events: &[Value], n: &str) {
     let names: Vec<&str> = events
         .iter()
@@ -116,16 +121,16 @@ fn assert_notify_update(events: &[Value], n: &str) {
 }
 
 #[tokio::test]
-async fn realtime_poll_terhadap_server_hidup() {
+async fn realtime_poll_against_live_server() {
     let Ok(url) = std::env::var("DIFFTEST_SIO_LIVE_URL") else {
-        eprintln!("DIFFTEST_SIO_LIVE_URL kosong: uji hidup socket.io dilewati");
+        eprintln!("DIFFTEST_SIO_LIVE_URL is empty: live socket.io test skipped");
         return;
     };
     let host =
         std::env::var("DIFFTEST_SIO_LIVE_HOST").unwrap_or_else(|_| "oracle.localhost".into());
     let pwd = std::env::var("DIFFTEST_SIO_LIVE_PWD").unwrap_or_else(|_| "admin".into());
     let mut live = Live {
-        target: Target::new("hidup", &url, &host).unwrap(),
+        target: Target::new("live", &url, &host).unwrap(),
         jar: CookieJar::default(),
     };
     let login = live
@@ -153,21 +158,21 @@ async fn realtime_poll_terhadap_server_hidup() {
     let n = json_body(&ins)["data"]["name"].as_str().unwrap().to_owned();
     let doc_path = format!("/api/resource/KT%20Simple/{n}");
 
-    // Semua langkah dikumpulkan dulu supaya dokumen tetap dihapus walau asersi gagal.
+    // All steps are collected first so that the document is still deleted when an assertion fails.
     let admin_cookie = live.jar.header();
     let put = live.request("PUT", &doc_path, Some(json!({"qty": 2})));
     let updated = sio::run_step(&step(&n, 3_000, true), &live.ctx(admin_cookie.clone(), put)).await;
 
-    // Guest: CONNECT diterima (cookie `sid=Guest`), subscribe KT Simple ditolak, jadi tidak ada event.
+    // Guest: CONNECT is accepted (cookie `sid=Guest`), the KT Simple subscribe is rejected, so there are no events.
     let put = live.request("PUT", &doc_path, Some(json!({"qty": 3})));
     let guest = sio::run_step(&step(&n, 1_500, false), &live.ctx(None, put)).await;
 
     let del = live.request("DELETE", &doc_path, None);
     let deleted = sio::run_step(&step(&n, 3_000, true), &live.ctx(admin_cookie, del)).await;
     if deleted.as_ref().map_or(true, |o| o.response.status != 202) {
-        // Langkah hapus gagal: pastikan dokumen uji tidak tertinggal di server.
+        // The delete step failed: make sure no test document is left behind on the server.
         let again = live.call("DELETE", &doc_path, None).await;
-        eprintln!("hapus ulang {n}: status {}", again.status);
+        eprintln!("deleted again {n}: status {}", again.status);
     }
     live.call("GET", "/api/method/logout", None).await;
 
@@ -180,7 +185,7 @@ async fn realtime_poll_terhadap_server_hidup() {
     assert_eq!(
         guest.events,
         Vec::<Value>::new(),
-        "Guest tidak boleh menerima event KT Simple"
+        "Guest must not receive KT Simple events"
     );
 
     let deleted = deleted.unwrap();

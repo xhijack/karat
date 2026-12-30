@@ -1,0 +1,69 @@
+# Double slashes at the start of the path (FR-API-1; M6 S6). werkzeug `sansio/request.py:Request.__init__` stores
+# `path = "/" + path.lstrip("/")` of the PATH_INFO that is already percent-decoded, so `//api/method/ping` and
+# `/%2Fapi/method/ping` reach `frappe.api.handle` as `/api/method/ping`. Only the start of the path is trimmed:
+# `/api//method/ping` is still 404. `/private/files` and `/backups` are checked so that they do not change along with
+# it; `/assets`, which nginx serves, is in `read/sdk/leading_slashes_assets`.
+name: read/sdk/leading_slashes
+milestone: M6
+steps:
+  - name: two slashes to api v1
+    request: { method: GET, path: //api/method/ping }
+    expect_same: [status, body, raw, headers.content-type, headers.cache-control, cookies]
+
+  - name: three slashes to api v1
+    request: { method: GET, path: ///api/method/ping }
+    expect_same: [status, body, raw]
+
+  - name: encoded second slash
+    request: { method: GET, path: /%2Fapi/method/ping }
+    expect_same: [status, body, raw]
+
+  - name: two slashes to api v2
+    request: { method: GET, path: //api/v2/method/ping }
+    expect_same: [status, body, raw]
+
+  - name: double slash in the middle of the path still 404
+    request: { method: GET, path: /api//method/ping }
+    expect_same: [status, headers.content-type]
+
+  - name: double slash before the version still 404
+    request: { method: GET, path: /api//v1/method/ping }
+    expect_same: [status, headers.content-type]
+
+  - name: start and middle of the path together still 404
+    request: { method: GET, path: //api//method/ping }
+    expect_same: [status, headers.content-type]
+
+  - name: REST document with a token
+    request:
+      method: GET
+      path: //api/resource/KT Simple/kt-simple-seed-1
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "" }
+    expect_same: [status, body]
+
+  - name: preflight CORS
+    request:
+      method: OPTIONS
+      path: //api/method/ping
+      headers: { Origin: "http://lain.example", Access-Control-Request-Method: POST }
+    expect_same: [status, raw, headers.access-control-allow-origin, headers.access-control-allow-methods]
+
+  - name: login page
+    request: { method: GET, path: //login, headers: { Accept: text/html } }
+    expect_same: [status, headers.content-type, headers.x-page-name]
+
+  - name: desk without a session
+    request: { method: GET, path: //desk, headers: { Accept: text/html } }
+    expect_same: [status, raw, headers.location, headers.x-page-name]
+
+  - name: page that does not exist
+    request: { method: GET, path: //tidak-ada-m6s06, headers: { Accept: text/html } }
+    expect_same: [status, headers.content-type]
+
+  - name: private file
+    request: { method: GET, path: //private/files/tidak-ada-m6s06.txt }
+    expect_same: [status]
+
+  - name: backups
+    request: { method: GET, path: //backups/tidak-ada-m6s06.sql.gz }
+    expect_same: [status]

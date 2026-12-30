@@ -1,0 +1,482 @@
+{
+ "python": "3.14.8",
+ "frappe": {
+  "count": {
+   "pre_model_sync": 201,
+   "post_model_sync": 125
+  },
+  "sha256": "3ed53d3d62074cc9fee57e124d92f700117ef7c6312378535992b1cd6614480b",
+  "first": [
+   "frappe.patches.v16_0.sync_mcp_access_role",
+   "pre_model_sync"
+  ],
+  "last": [
+   "frappe.patches.v16_0.unsubscribe_placeholder_emails",
+   "post_model_sync"
+  ]
+ },
+ "cases": {
+  "empty": {
+   "text": "",
+   "lines": []
+  },
+  "comments_only": {
+   "text": "# a\n; b\n\n",
+   "lines": []
+  },
+  "two_sections": {
+   "text": "[pre_model_sync]\na.b\n\n[post_model_sync]\nc.d\n",
+   "lines": [
+    [
+     "a.b",
+     "pre_model_sync"
+    ],
+    [
+     "c.d",
+     "post_model_sync"
+    ]
+   ]
+  },
+  "sections_reversed": {
+   "text": "[post_model_sync]\nc.d\n[pre_model_sync]\na.b\n",
+   "lines": [
+    [
+     "a.b",
+     "pre_model_sync"
+    ],
+    [
+     "c.d",
+     "post_model_sync"
+    ]
+   ]
+  },
+  "comments_in_section": {
+   "text": "[pre_model_sync]\n# x\n  ; y\na.b #2\na.c ; z\n[post_model_sync]\n",
+   "lines": [
+    [
+     "a.b #2",
+     "pre_model_sync"
+    ],
+    [
+     "a.c ; z",
+     "pre_model_sync"
+    ]
+   ]
+  },
+  "spaces_at_the_edges": {
+   "text": "[pre_model_sync]\na.b  \t\n\n  \n[post_model_sync]\nc.d\n",
+   "lines": [
+    [
+     "a.b",
+     "pre_model_sync"
+    ],
+    [
+     "c.d",
+     "post_model_sync"
+    ]
+   ]
+  },
+  "crlf": {
+   "text": "[pre_model_sync]\r\na.b\r\n[post_model_sync]\r\nc.d\r\n",
+   "lines": [
+    [
+     "a.b",
+     "pre_model_sync"
+    ],
+    [
+     "c.d",
+     "post_model_sync"
+    ]
+   ]
+  },
+  "cr_only": {
+   "text": "[pre_model_sync]\ra.b\r[post_model_sync]\rc.d",
+   "lines": [
+    [
+     "a.b",
+     "pre_model_sync"
+    ],
+    [
+     "c.d",
+     "post_model_sync"
+    ]
+   ]
+  },
+  "execute_with_colon": {
+   "text": "[pre_model_sync]\nexecute:frappe.db.x('a', b = 1)\n[post_model_sync]\nfinally:c.d\n",
+   "lines": [
+    [
+     "execute:frappe.db.x('a', b = 1)",
+     "pre_model_sync"
+    ],
+    [
+     "finally:c.d",
+     "post_model_sync"
+    ]
+   ]
+  },
+  "uppercase": {
+   "text": "[pre_model_sync]\nA.B\na.b\n[post_model_sync]\n",
+   "lines": [
+    [
+     "A.B",
+     "pre_model_sync"
+    ],
+    [
+     "a.b",
+     "pre_model_sync"
+    ]
+   ]
+  },
+  "same_in_two_sections": {
+   "text": "[pre_model_sync]\na.b\n[post_model_sync]\na.b\n",
+   "lines": [
+    [
+     "a.b",
+     "pre_model_sync"
+    ],
+    [
+     "a.b",
+     "post_model_sync"
+    ]
+   ]
+  },
+  "text_after_section_header": {
+   "text": "[pre_model_sync] # x\na.b\n[post_model_sync] y]\nc.d\n",
+   "error": "Throw",
+   "message": "Patch type PatchType.post_model_sync not found in patches.txt"
+  },
+  "indented_section_header": {
+   "text": "  [pre_model_sync]\n  a.b\n[post_model_sync]\nc.d\n",
+   "lines": [
+    [
+     "a.b",
+     "pre_model_sync"
+    ],
+    [
+     "c.d",
+     "post_model_sync"
+    ]
+   ]
+  },
+  "uniform_indentation": {
+   "text": "[pre_model_sync]\n    a.b\n    c.d\n[post_model_sync]\n\te.f\n",
+   "lines": [
+    [
+     "a.b",
+     "pre_model_sync"
+    ],
+    [
+     "c.d",
+     "pre_model_sync"
+    ],
+    [
+     "e.f",
+     "post_model_sync"
+    ]
+   ]
+  },
+  "decreasing_indentation": {
+   "text": "[pre_model_sync]\n    a.b\nc.d\n[post_model_sync]\n",
+   "lines": [
+    [
+     "a.b",
+     "pre_model_sync"
+    ],
+    [
+     "c.d",
+     "pre_model_sync"
+    ]
+   ]
+  },
+  "continuation": {
+   "text": "[pre_model_sync]\na.b\n  c.d\n[post_model_sync]\n",
+   "error": "MultilineContinuationError",
+   "message": "Key without value continued with an indented line.\nfile: <file>, line: 3\n'  c.d\\n'"
+  },
+  "continuation_after_blank_line": {
+   "text": "[pre_model_sync]\na.b\n\n\tc.d\n[post_model_sync]\n",
+   "error": "MultilineContinuationError",
+   "message": "Key without value continued with an indented line.\nfile: <file>, line: 4\n'\\tc.d\\n'"
+  },
+  "section_header_as_continuation": {
+   "text": "[pre_model_sync]\na.b\n [post_model_sync]\nc.d\n",
+   "error": "MultilineContinuationError",
+   "message": "Key without value continued with an indented line.\nfile: <file>, line: 3\n' [post_model_sync]\\n'"
+  },
+  "indented_comment_is_not_a_continuation": {
+   "text": "[pre_model_sync]\na.b\n   # x\n[post_model_sync]\n",
+   "lines": [
+    [
+     "a.b",
+     "pre_model_sync"
+    ]
+   ]
+  },
+  "duplicate_section": {
+   "text": "[pre_model_sync]\na.b\n[pre_model_sync]\nc.d\n[post_model_sync]\n",
+   "error": "DuplicateSectionError",
+   "message": "While reading from <file> [line  3]: section 'pre_model_sync' already exists"
+  },
+  "duplicate_line": {
+   "text": "[pre_model_sync]\na.b\na.b\n[post_model_sync]\n",
+   "error": "DuplicateOptionError",
+   "message": "While reading from <file> [line  3]: option 'a.b' in section 'pre_model_sync' already exists"
+  },
+  "without_post": {
+   "text": "[pre_model_sync]\na.b\n",
+   "error": "Throw",
+   "message": "Patch type PatchType.post_model_sync not found in patches.txt"
+  },
+  "without_pre": {
+   "text": "[post_model_sync]\na.b\n",
+   "error": "Throw",
+   "message": "Patch type PatchType.pre_model_sync not found in patches.txt"
+  },
+  "other_section_only": {
+   "text": "[lain]\na.b\n",
+   "error": "Throw",
+   "message": "Patch type PatchType.pre_model_sync not found in patches.txt"
+  },
+  "other_section_ignored": {
+   "text": "[pre_model_sync]\na.b\n[lain]\nx.y\n[post_model_sync]\nc.d\n",
+   "lines": [
+    [
+     "a.b",
+     "pre_model_sync"
+    ],
+    [
+     "c.d",
+     "post_model_sync"
+    ]
+   ]
+  },
+  "default_joins_every_section": {
+   "text": "[DEFAULT]\nz.z\na.b\n[pre_model_sync]\na.b\n[post_model_sync]\nc.d\n",
+   "lines": [
+    [
+     "a.b",
+     "pre_model_sync"
+    ],
+    [
+     "z.z",
+     "pre_model_sync"
+    ],
+    [
+     "c.d",
+     "post_model_sync"
+    ],
+    [
+     "z.z",
+     "post_model_sync"
+    ],
+    [
+     "a.b",
+     "post_model_sync"
+    ]
+   ]
+  },
+  "default_only": {
+   "text": "[DEFAULT]\nz.z\n",
+   "lines": []
+  },
+  "default_repeated": {
+   "text": "[DEFAULT]\nz.z\n[DEFAULT]\ny.y\n[pre_model_sync]\n[post_model_sync]\n",
+   "lines": [
+    [
+     "z.z",
+     "pre_model_sync"
+    ],
+    [
+     "y.y",
+     "pre_model_sync"
+    ],
+    [
+     "z.z",
+     "post_model_sync"
+    ],
+    [
+     "y.y",
+     "post_model_sync"
+    ]
+   ]
+  },
+  "default_duplicate_line": {
+   "text": "[DEFAULT]\nz.z\n[DEFAULT]\nz.z\n[pre_model_sync]\n[post_model_sync]\n",
+   "error": "DuplicateOptionError",
+   "message": "While reading from <file> [line  4]: option 'z.z' in section 'DEFAULT' already exists"
+  },
+  "empty_brackets_in_section": {
+   "text": "[pre_model_sync]\n[]\n[post_model_sync]\n",
+   "lines": [
+    [
+     "[]",
+     "pre_model_sync"
+    ]
+   ]
+  },
+  "empty_brackets_at_the_start": {
+   "text": "[]\na.b\n",
+   "lines": [
+    [
+     "[]",
+     "pre_model_sync"
+    ],
+    [
+     "a.b",
+     "pre_model_sync"
+    ]
+   ]
+  },
+  "old_format": {
+   "text": "a.b\n\n# x\n  # y\n c.d \nexecute:e = 1\n",
+   "lines": [
+    [
+     "a.b",
+     "pre_model_sync"
+    ],
+    [
+     "# y",
+     "pre_model_sync"
+    ],
+    [
+     "c.d",
+     "pre_model_sync"
+    ],
+    [
+     "execute:e = 1",
+     "pre_model_sync"
+    ]
+   ]
+  },
+  "old_format_section_becomes_patch": {
+   "text": "a.b\n[pre_model_sync]\nc.d\n; e.f\n[post_model_sync]\n",
+   "lines": [
+    [
+     "a.b",
+     "pre_model_sync"
+    ],
+    [
+     "[pre_model_sync]",
+     "pre_model_sync"
+    ],
+    [
+     "c.d",
+     "pre_model_sync"
+    ],
+    [
+     "; e.f",
+     "pre_model_sync"
+    ],
+    [
+     "[post_model_sync]",
+     "pre_model_sync"
+    ]
+   ]
+  },
+  "old_format_duplicate_line": {
+   "text": "a.b\na.b\n",
+   "lines": [
+    [
+     "a.b",
+     "pre_model_sync"
+    ],
+    [
+     "a.b",
+     "pre_model_sync"
+    ]
+   ]
+  },
+  "old_format_python_separators": {
+   "text": "a.b\u000bc.d\fe.f\u001cg.h\u0085i.j\u2028k.l\n",
+   "lines": [
+    [
+     "a.b",
+     "pre_model_sync"
+    ],
+    [
+     "c.d",
+     "pre_model_sync"
+    ],
+    [
+     "e.f",
+     "pre_model_sync"
+    ],
+    [
+     "g.h",
+     "pre_model_sync"
+    ],
+    [
+     "i.j",
+     "pre_model_sync"
+    ],
+    [
+     "k.l",
+     "pre_model_sync"
+    ]
+   ]
+  },
+  "section_python_separators": {
+   "text": "[pre_model_sync]\na.b\u000bc.d\n\u001ce.f\n[post_model_sync]\n",
+   "error": "MultilineContinuationError",
+   "message": "Key without value continued with an indented line.\nfile: <file>, line: 3\n'\\x1ce.f\\n'"
+  },
+  "bom": {
+   "text": "\ufeff[pre_model_sync]\na.b\n",
+   "lines": [
+    [
+     "[pre_model_sync]",
+     "pre_model_sync"
+    ],
+    [
+     "a.b",
+     "pre_model_sync"
+    ]
+   ]
+  },
+  "bom_and_zwsp_old_format": {
+   "text": "\ufeffa.\u200bb\nc.d\n",
+   "lines": [
+    [
+     "a.b",
+     "pre_model_sync"
+    ],
+    [
+     "c.d",
+     "pre_model_sync"
+    ]
+   ]
+  },
+  "interpolation": {
+   "text": "[pre_model_sync]\n%(x)s\n100%\n[post_model_sync]\n",
+   "lines": [
+    [
+     "%(x)s",
+     "pre_model_sync"
+    ],
+    [
+     "100%",
+     "pre_model_sync"
+    ]
+   ]
+  },
+  "unicode": {
+   "text": "[pre_model_sync]\nexecute:print('\u00e9\u6f22')\n\u00a0a.b\u3000\n[post_model_sync]\n",
+   "error": "MultilineContinuationError",
+   "message": "Key without value continued with an indented line.\nfile: <file>, line: 3\n'\\xa0a.b\\u3000\\n'"
+  },
+  "without_final_newline": {
+   "text": "[pre_model_sync]\na.b\n[post_model_sync]\nc.d",
+   "lines": [
+    [
+     "a.b",
+     "pre_model_sync"
+    ],
+    [
+     "c.d",
+     "post_model_sync"
+    ]
+   ]
+  }
+ }
+}

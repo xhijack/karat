@@ -1,13 +1,14 @@
-# W8 (S9, M4; FR-DESK-4, K-1): jalur tulis save_report/delete_report Administrator:
-# - report baru (`frappe.new_doc("Report")`, `report_name = name`): `Report.before_insert` `set_doctype_roles` (DocPerm
-#   permlevel 0 DocType rujukan, urut idx; DocType tabel tanpa roles), `validate` (`module` dari DocType rujukan,
-#   `is_standard` No di luar developer_mode, `update_report_json`), Permission Log `Added` (`roles`, `as_json`
-#   indent 0; `"from": {"roles": ""}`), msgprint alert, nilai kembali `report.name`;
-# - simpan ulang (update): Version, tanpa Permission Log baru (roles sama);
-# - nama int (body JSON): `report_name` int, `field:report_name` -> nama str; `delete_report` dengan nama int
-#   dicocokkan numerik;
-# - `frappe.client.delete` report non-standar: `on_trash` + `after_delete` Permission Log `Removed`.
-# `isolation: reset`: Report bernama field (bukan hash) dan seed `kt4-report-admin` dihapus (jendela G3).
+# W8 (S9, M4; FR-DESK-4, K-1): the write path of save_report/delete_report for Administrator:
+# - a new report (`frappe.new_doc("Report")`, `report_name = name`): `Report.before_insert` `set_doctype_roles` (DocPerm
+#   permlevel 0 of the reference DocType, ordered by idx; a table DocType without roles), `validate` (`module` from the
+#   reference DocType, `is_standard` No outside developer_mode, `update_report_json`), Permission Log `Added` (`roles`,
+#   `as_json` indent 0; `"from": {"roles": ""}`), msgprint alert, return value `report.name`;
+# - saving again (update): Version, without a new Permission Log (roles unchanged);
+# - an int name (JSON body): `report_name` int, `field:report_name` -> str name; `delete_report` with an int name
+#   is matched numerically;
+# - `frappe.client.delete` of a non-standard report: `on_trash` + `after_delete` Permission Log `Removed`.
+# `isolation: reset`: the Reports are named by field (not a hash) and the seed `kt4-report-admin` is deleted (G3
+# window).
 name: write/report/save_report_admin
 as: Administrator
 milestone: M4
@@ -18,7 +19,7 @@ vars:
   n: "e2e-${uniq}-rep"
   c: "e2e-${uniq}-repc"
 steps:
-  - name: report baru Report Builder
+  - name: new Report Builder report
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.save_report
@@ -33,7 +34,7 @@ steps:
         columns: [name, owner, modified_by, report_name, ref_doctype, is_standard, module, report_type, disabled, json]
       - { table: tabHas Role, where: "parent = '${n}'", columns: [owner, modified_by, parent, parenttype, parentfield, idx, role] }
       - { table: tabPermission Log, where: "for_document = '${n}'" }
-  - name: simpan ulang report yang sama (update)
+  - name: save the same report again (update)
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.save_report
@@ -43,7 +44,7 @@ steps:
       - { table: tabReport, where: "name = '${n}'", columns: [name, json] }
       - { table: tabVersion, where: "ref_doctype = 'Report' and docname = '${n}'", columns: [owner, data] }
       - { table: tabPermission Log, where: "for_document = '${n}'", columns: [status, changes] }
-  - name: report baru bernama int
+  - name: new report with an int name
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.save_report
@@ -51,13 +52,13 @@ steps:
     expect_same: [status, body]
     db_check:
       - { table: tabReport, where: "name = '424242'", columns: [name, report_name, json] }
-  - name: report baru atas DocType tabel (tanpa roles)
+  - name: new report on a table DocType (no roles)
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.save_report
       form: { name: "${c}", doctype: KT Child, report_settings: abc }
     expect_same: [status, error_shape, body]
-  - name: report baru atas DocType tabel dengan settings
+  - name: new report on a table DocType with settings
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.save_report
@@ -67,7 +68,7 @@ steps:
       - { table: tabReport, where: "name = '${c}'", columns: [name, ref_doctype, module, json] }
       - { table: tabHas Role, where: "parent = '${c}'" }
       - { table: tabPermission Log, where: "for_document = '${c}'", columns: [status, changes] }
-  - name: hapus report baru
+  - name: delete the new report
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.delete_report
@@ -81,7 +82,7 @@ steps:
         columns: [owner, deleted_doctype, deleted_name, data]
         settle: 5000
       - { table: tabComment, where: "comment_type = 'Deleted' and subject = 'Report ${n}'", columns: [owner, reference_doctype, subject], settle: 5000 }
-  - name: hapus report bernama int lewat nama int
+  - name: delete the report with an int name by its int name
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.delete_report
@@ -90,7 +91,7 @@ steps:
     db_check:
       - { table: tabReport, where: "name = '424242'", settle: 5000 }
       - { table: tabPermission Log, where: "for_document = '424242'", columns: [status, changes], settle: 5000 }
-  - name: hapus report DocType tabel
+  - name: delete the report on the table DocType
     request:
       method: DELETE
       path: /api/method/frappe.desk.reportview.delete_report
@@ -98,7 +99,7 @@ steps:
     expect_same: [status, body]
     db_check:
       - { table: tabPermission Log, where: "for_document = '${c}'", columns: [status, changes], settle: 5000 }
-  - name: hapus report seed lewat frappe.client.delete
+  - name: delete the seed report via frappe.client.delete
     request:
       method: POST
       path: /api/method/frappe.client.delete

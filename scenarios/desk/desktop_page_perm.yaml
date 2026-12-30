@@ -1,7 +1,7 @@
-# `get_desktop_page` untuk user_perm@example.com lewat token API, semua workspace oracle v3, termasuk yang tidak terlihat di
-# `get_workspaces` (Flow, Users: hook `workspace.py:has_permission` hanya memeriksa `public`/`for_user`, bukan role).
-# Tautan kartu dan shortcut disaring `desk/utils.py:is_item_allowed`; chart dan number card lewat hook Dashboard Chart
-# dan Number Card (`frappe.has_permission(..., doc=name)`). Hanya membaca (S5a N2).
+# `get_desktop_page` for user_perm@example.com through an API token, all workspaces of oracle v3, including those not
+# visible in `get_workspaces` (Flow, Users: the hook `workspace.py:has_permission` only checks `public`/`for_user`, not
+# roles). Card links and shortcuts are filtered by `desk/utils.py:is_item_allowed`; charts and number cards by the hooks
+# of Dashboard Chart and Number Card (`frappe.has_permission(..., doc=name)`). Read-only (S5a N2).
 name: desk/desktop_page_perm
 milestone: M4
 headers:

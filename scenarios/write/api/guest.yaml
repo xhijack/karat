@@ -1,16 +1,16 @@
-# Tulis sebagai Guest (FR-API-1, FR-API-2, FR-API-3, FR-PERM; tahap M3 S13). Upstream: REST v1/v2 insert/update/
-# delete memanggil `check_permission` (403 `PermissionError`, cookie `sid=Guest`, `WWW-Authenticate`),
-# `frappe.client.insert` tidak `allow_guest` (`frappe/__init__.py:is_whitelisted`, 403 not whitelisted), dan
-# `frappe/handler.py:run_doc_method` lolos tanpa `is_whitelisted` untuk dirinya sendiri, lolos izin read Guest atas
-# KT Public, lalu `is_whitelisted(Document.submit)` menolak Guest (`frappe.model.document.submit` bukan `allow_guest`).
-# Dokumen KT Public dibuat Administrator di langkah pertama (bukan seed); langkah berikutnya tanpa cookie.
+# Writes as Guest (FR-API-1, FR-API-2, FR-API-3, FR-PERM; stage M3 S13). Upstream: REST v1/v2 insert/update/ delete call
+# `check_permission` (403 `PermissionError`, cookie `sid=Guest`, `WWW-Authenticate`), `frappe.client.insert` is not
+# `allow_guest` (`frappe/__init__.py:is_whitelisted`, 403 not whitelisted), and `frappe/handler.py:run_doc_method`
+# passes without `is_whitelisted` for itself, passes the Guest read permission on KT Public, and then
+# `is_whitelisted(Document.submit)` rejects Guest (`frappe.model.document.submit` is not `allow_guest`). Administrator
+# creates the KT Public document in the first step (not a seed); the next steps have no cookies.
 name: write/api/guest
 as: Administrator
 milestone: M3
 headers: { Accept: application/json }
 vars: { t: "e2e-${uniq}-guest" }
 steps:
-  - name: Administrator membuat KT Public
+  - name: Administrator creates KT Public
     request:
       method: POST
       path: /api/resource/KT Public
@@ -89,7 +89,7 @@ steps:
       headers: { Cookie: "" }
     expect_same: [status, error_shape, body]
 
-  - name: Guest v2 GET KT Public tetap boleh
+  - name: Guest v2 GET KT Public is still allowed
     request:
       method: GET
       path: /api/v2/document/KT Public/${p}

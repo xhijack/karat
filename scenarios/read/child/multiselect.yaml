@@ -1,7 +1,7 @@
-# Table MultiSelect KT Types `tags` (child KT Types Tag, link `simple` ke KT Simple) sebagai child biasa
-# (`database/query.py:DynamicTableField.parse` menerima `is_table_fieldtype` termasuk Table MultiSelect, FR-DB-2):
-# field bertitik, backtick tabel child, link di dalam child lewat child query, child query dengan `name` disisipkan,
-# dan Dynamic Link (`ref_name`, bukan Link: bertitik tidak di-join).
+# Table MultiSelect KT Types `tags` (child KT Types Tag, link `simple` to KT Simple) as an ordinary child
+# (`database/query.py:DynamicTableField.parse` accepts `is_table_fieldtype`, which includes Table MultiSelect, FR-DB-2):
+# dotted fields, child table backticks, a link inside the child through a child query, a child query with `name` added,
+# and Dynamic Link (`ref_name`, not a Link: a dotted field is not joined).
 name: read/child/multiselect
 milestone: M2
 as: Administrator
@@ -9,7 +9,7 @@ headers:
   Accept: application/json
   X-Requested-With: XMLHttpRequest
 steps:
-  - name: field bertitik Table MultiSelect
+  - name: dotted Table MultiSelect field
     request:
       method: GET
       path: /api/method/frappe.desk.reportview.get_list
@@ -20,7 +20,7 @@ steps:
         order_by: name asc, tags.idx asc
     expect_same: [status, body]
 
-  - name: backtick tabel KT Types Tag
+  - name: backtick table KT Types Tag
     request:
       method: GET
       path: /api/method/frappe.desk.reportview.get_list
@@ -31,7 +31,7 @@ steps:
         order_by: name asc, s asc
     expect_same: [status, body]
 
-  - name: child query Table MultiSelect tanpa name
+  - name: child query Table MultiSelect without name
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.get_list
@@ -43,7 +43,7 @@ steps:
         order_by: name asc
     expect_same: [status, body]
 
-  - name: Dynamic Link bertitik tidak di-join
+  - name: dotted Dynamic Link is not joined
     request:
       method: GET
       path: /api/method/frappe.desk.reportview.get_list
@@ -53,7 +53,7 @@ steps:
         filters: '[["name", "=", "ktt-002"]]'
     expect_same: [status, body]
 
-  - name: field link dan child bersama
+  - name: link and child fields together
     request:
       method: GET
       path: /api/method/frappe.desk.reportview.get_list

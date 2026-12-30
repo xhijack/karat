@@ -1,9 +1,9 @@
-# Bentuk field SELECT (`database/query.py:Engine.parse_fields`, `_validate_select_field`, `parse_string_field`,
-# FR-DB-2) lewat `frappe.desk.reportview.get_list`: string berkoma di dalam list (`COMMA_PATTERN`), alias
-# `as`/`AS`/backtick/kutip tunggal (`'T:x'`), `` `tabX`.`f` ``, alias ganda menjadi satu key (`_dict(zip(...))`:
-# posisi pertama, nilai terakhir), ORDER BY alias yang juga nama kolom (MariaDB 1052), dan `fields` bukan list setelah `parse_json` (str:
-# `validate_fields` mengiterasi karakter; dict: `DatabaseQuery.execute` menukarnya menjadi filters; angka:
-# `TypeError`).
+# SELECT field forms (`database/query.py:Engine.parse_fields`, `_validate_select_field`, `parse_string_field`, FR-DB-2)
+# through `frappe.desk.reportview.get_list`: a comma string inside a list (`COMMA_PATTERN`), aliases with
+# `as`/`AS`/backticks/single quotes (`'T:x'`), `` `tabX`.`f` ``, duplicate aliases become one key (`_dict(zip(...))`:
+# first position, last value), ORDER BY an alias that is also a column name (MariaDB 1052), and `fields` that is not a
+# list after `parse_json` (str: `validate_fields` iterates over characters; dict: `DatabaseQuery.execute` swaps it into
+# filters; number: `TypeError`).
 name: read/fields/forms
 milestone: M2
 as: Administrator
@@ -11,7 +11,7 @@ headers:
   Accept: application/json
   X-Requested-With: XMLHttpRequest
 steps:
-  - name: string berkoma dan alias
+  - name: comma-separated string and alias
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.get_list
@@ -23,7 +23,7 @@ steps:
         order_by: name asc
     expect_same: [status, body]
 
-  - name: alias sama dengan nama kolom lain menjadi satu key
+  - name: alias equal to the name of another column becomes one key
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.get_list
@@ -35,7 +35,7 @@ steps:
         order_by: qty desc
     expect_same: [status, body]
 
-  - name: fields string JSON diiterasi per karakter
+  - name: fields JSON string is iterated per character
     request:
       method: GET
       path: /api/method/frappe.desk.reportview.get_list
@@ -44,7 +44,7 @@ steps:
         fields: '"name"'
     expect_same: [status, body]
 
-  - name: fields dict ditukar menjadi filters
+  - name: fields dict swapped into filters
     request:
       method: GET
       path: /api/method/frappe.desk.reportview.get_list
@@ -53,7 +53,7 @@ steps:
         fields: '{"name": "kt-simple-seed-2"}'
     expect_same: [status, body]
 
-  - name: fields angka TypeError
+  - name: fields number TypeError
     request:
       method: POST
       path: /api/method/frappe.desk.reportview.get_list
@@ -61,7 +61,7 @@ steps:
       json: { doctype: KT Simple, fields: 5 }
     expect_same: [status, body]
 
-  - name: item None ditolak validate_fields
+  - name: item None rejected by validate_fields
     request:
       method: GET
       path: /api/method/frappe.desk.reportview.get_list
@@ -71,7 +71,7 @@ steps:
         filters: '[["name", "like", "kt-simple-seed-%"]]'
     expect_same: [status, body]
 
-  - name: digit sebagai field ditolak validate_fields
+  - name: digit as a field rejected by validate_fields
     request:
       method: GET
       path: /api/method/frappe.desk.reportview.get_list
@@ -80,7 +80,7 @@ steps:
         fields: '["name", "1"]'
     expect_same: [status, body]
 
-  - name: field link tidak dikenal dan field data bertitik
+  - name: unknown link field and dotted data field
     request:
       method: GET
       path: /api/method/frappe.desk.reportview.get_list
@@ -89,7 +89,7 @@ steps:
         fields: '["name", "user.nope"]'
     expect_same: [status, body]
 
-  - name: field data bertitik mencari DocType None
+  - name: dotted data field looks up DocType None
     request:
       method: GET
       path: /api/method/frappe.desk.reportview.get_list
@@ -98,7 +98,7 @@ steps:
         fields: '["name", "title.x"]'
     expect_same: [status, body]
 
-  - name: ORDER BY nama alias yang juga kolom ambigu di MariaDB
+  - name: ORDER BY the name of an alias that is also a column, ambiguous in MariaDB
     request:
       method: GET
       path: /api/method/frappe.desk.reportview.get_list

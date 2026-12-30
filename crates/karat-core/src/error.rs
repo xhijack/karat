@@ -1,9 +1,9 @@
-//! Kelas exception Frappe dan pemetaannya ke status HTTP (FR-API-5).
+//! Frappe exception classes and their mapping to HTTP status (FR-API-5).
 //!
-//! Port `frappe/exceptions.py`: setiap kelas punya nama (`exc_type` di body error), modul (untuk baris
-//! `exception`), induk, dan `http_status_code` yang diwarisi bila kelas itu tidak menimpanya (Python mencari
-//! atribut kelas lewat MRO). Ditambah kelas builtin Python yang terlihat dari luar (`TypeError` 500,
-//! `AttributeError` 500, dst.) dan `NotImplementedError` untuk konvensi D-4.
+//! Port of `frappe/exceptions.py`: every class has a name (`exc_type` in the error body), a module (for the `exception`
+//! line), a parent, and an `http_status_code` that is inherited if the class does not override it (Python looks up
+//! class attributes through the MRO). Plus the builtin Python classes that are visible from outside (`TypeError` 500,
+//! `AttributeError` 500, etc.) and `NotImplementedError` for the D-4 convention.
 
 use crate::messages::Message;
 use std::fmt;
@@ -12,7 +12,7 @@ macro_rules! exc_types {
     (@name $variant:ident) => { stringify!($variant) };
     (@name $variant:ident $pyname:literal) => { $pyname };
     ($( $(#[$doc:meta])* $variant:ident $(as $pyname:literal)? => ($module:literal, $parent:expr, $status:expr) ),* $(,)?) => {
-        /// Satu kelas exception (`type(e)`).
+        /// One exception class (`type(e)`).
         #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
         #[allow(clippy::enum_variant_names)]
         pub enum ExcType {
@@ -20,11 +20,11 @@ macro_rules! exc_types {
         }
 
         impl ExcType {
-            /// Semua kelas yang dikenal, urut seperti `frappe/exceptions.py` lalu builtin.
+            /// All known classes, in the order of `frappe/exceptions.py` and then builtins.
             pub const ALL: &'static [ExcType] = &[$(ExcType::$variant),*];
 
-            /// `type(e).__name__`, nilai `exc_type` (default nama varian; `as "..."` bila dua kelas Python
-            /// bernama sama di modul berbeda).
+            /// `type(e).__name__`, the value of `exc_type` (default the variant name; `as "..."` if two Python classes
+            /// have the same name in different modules).
             pub fn name(self) -> &'static str {
                 match self { $(ExcType::$variant => exc_types!(@name $variant $($pyname)?),)* }
             }
@@ -34,12 +34,12 @@ macro_rules! exc_types {
                 match self { $(ExcType::$variant => $module,)* }
             }
 
-            /// Kelas induk (None untuk akar yang tidak relevan, mis. `Exception`).
+            /// Parent class (None for roots that do not matter, e.g. `Exception`).
             pub fn parent(self) -> Option<ExcType> {
                 match self { $(ExcType::$variant => $parent,)* }
             }
 
-            /// `http_status_code` yang didefinisikan kelas itu sendiri (bukan warisan).
+            /// The `http_status_code` defined by the class itself (not inherited).
             fn own_status(self) -> Option<u16> {
                 match self { $(ExcType::$variant => $status,)* }
             }
@@ -50,7 +50,7 @@ macro_rules! exc_types {
 use ExcType as E;
 
 exc_types! {
-    // frappe/exceptions.py, urutan file.
+    // frappe/exceptions.py, in file order.
     SiteNotSpecifiedError => ("frappe.exceptions", Some(E::Exception), None),
     DatabaseModificationError => ("frappe.exceptions", Some(E::Exception), None),
     UrlSchemeNotSupported => ("frappe.exceptions", Some(E::Exception), None),
@@ -96,14 +96,17 @@ exc_types! {
     TemplateNotFoundError => ("frappe.exceptions", Some(E::ValidationError), None),
     UniqueValidationError => ("frappe.exceptions", Some(E::ValidationError), None),
     AppNotInstalledError => ("frappe.exceptions", Some(E::ValidationError), None),
-    /// Subkelas `werkzeug.exceptions.NotFound`: dijawab halaman HTML Werkzeug 404, bukan body JSON.
+    /// Subclass of `werkzeug.exceptions.NotFound`: answered with Werkzeug's 404 HTML page, not a JSON body.
     IncorrectSitePath => ("frappe.exceptions", Some(E::NotFound), Some(404)),
     ImplicitCommitError => ("frappe.exceptions", Some(E::ValidationError), None),
     RetryBackgroundJobError => ("frappe.exceptions", Some(E::Exception), None),
     DocumentLockedError => ("frappe.exceptions", Some(E::ValidationError), None),
+    InvalidEmailCredentials => ("frappe.email.smtp", Some(E::ValidationError), None),
     CircularLinkingError => ("frappe.exceptions", Some(E::ValidationError), None),
     SecurityException => ("frappe.exceptions", Some(E::Exception), None),
-    InvalidColumnName => ("frappe.exceptions", Some(E::ValidationError), None),
+    /// `frappe.db.InvalidColumnName` (nested class of `database/database.py:Database`), the only one raised on MariaDB;
+    /// `frappe.exceptions.InvalidColumnName` is only used by SQLite.
+    InvalidColumnName => ("frappe.database.database.Database", Some(E::ValidationError), None),
     IncompatibleApp => ("frappe.exceptions", Some(E::ValidationError), None),
     InvalidDates => ("frappe.exceptions", Some(E::ValidationError), None),
     DataTooLongException => ("frappe.exceptions", Some(E::ValidationError), None),
@@ -128,13 +131,23 @@ exc_types! {
     LinkExpired => ("frappe.exceptions", Some(E::ValidationError), Some(410)),
     CommandFailedError => ("frappe.exceptions", Some(E::Exception), None),
 
-    // Kelas Frappe di luar `frappe/exceptions.py`.
+    // Frappe classes outside `frappe/exceptions.py`.
+    /// `utils/safe_exec.py:ServerScriptNotEnabled(frappe.PermissionError)` (M6 S2, [`crate::server_script`]).
+    ServerScriptNotEnabled => ("frappe.utils.safe_exec", Some(E::PermissionError), None),
     /// `api/discovery.py:DiscoveryCacheUnavailable(frappe.ValidationError)`, `http_status_code = 503`.
     DiscoveryCacheUnavailable => ("frappe.api.discovery", Some(E::ValidationError), Some(503)),
     /// `model/naming.py:InvalidNamingSeriesError(frappe.ValidationError)` (`NamingSeries.validate`).
     InvalidNamingSeriesError => ("frappe.model.naming", Some(E::ValidationError), None),
     /// `model/naming.py:InvalidUUIDValue(frappe.ValidationError)` (`set_new_name`, autoname UUID).
     InvalidUUIDValue => ("frappe.model.naming", Some(E::ValidationError), None),
+    // `model/workflow.py` 21-30 (M6 S15): subclasses of `frappe.ValidationError`.
+    WorkflowStateError => ("frappe.model.workflow", Some(E::ValidationError), None),
+    WorkflowTransitionError => ("frappe.model.workflow", Some(E::ValidationError), None),
+    WorkflowPermissionError => ("frappe.model.workflow", Some(E::ValidationError), None),
+    // `utils/nestedset.py` 23-34 (K-M6-115): a node moved under its own descendant, a node deleted that still has
+    // children.
+    NestedSetRecursionError => ("frappe.utils.nestedset", Some(E::ValidationError), None),
+    NestedSetChildExistsError => ("frappe.utils.nestedset", Some(E::ValidationError), None),
     /// `core/doctype/file/exceptions.py:MaxFileSizeReachedError(frappe.ValidationError)` (`File.check_max_file_size`,
     /// S10).
     MaxFileSizeReachedError => ("frappe.core.doctype.file.exceptions", Some(E::ValidationError), None),
@@ -142,141 +155,155 @@ exc_types! {
     FolderNotEmpty => ("frappe.core.doctype.file.exceptions", Some(E::ValidationError), None),
     /// `core/doctype/file/exceptions.py:FileTypeNotAllowed` (`File.validate_file_extension`, S10).
     FileTypeNotAllowed => ("frappe.core.doctype.file.exceptions", Some(E::ValidationError), None),
-    // `core/doctype/doctype/doctype.py` 55-84 (`validate_fields`, M5 S13): delapan subkelas `ValidationError` modul
-    // controller DocType.
-    /// `title_field`, `image_field`, `timeline_field`, `sort_field`, pola judul, dan Document Links.
+    // `core/doctype/doctype/doctype.py` 55-84 (`validate_fields`, M5 S13): eight `ValidationError` subclasses of the
+    // module of the DocType controller.
+    /// `title_field`, `image_field`, `timeline_field`, `sort_field`, title pattern, and Document Links.
     InvalidFieldNameError => ("frappe.core.doctype.doctype.doctype", Some(E::ValidationError), None),
-    /// `check_unique_fieldname`: fieldname ganda.
+    /// `check_unique_fieldname`: duplicate fieldname.
     UniqueFieldnameError => ("frappe.core.doctype.doctype.doctype", Some(E::ValidationError), None),
-    /// `check_illegal_mandatory`: field tanpa nilai yang `reqd`.
+    /// `check_illegal_mandatory`: a field without a value that is `reqd`.
     IllegalMandatoryError => ("frappe.core.doctype.doctype.doctype", Some(E::ValidationError), None),
-    /// `check_link_table_options`: opsi Link/Table kosong atau beda huruf.
+    /// `check_link_table_options`: Link/Table options empty or different in case.
     DoctypeLinkError => ("frappe.core.doctype.doctype.doctype", Some(E::ValidationError), None),
-    /// `check_link_table_options`: opsi bukan DocType.
+    /// `check_link_table_options`: options are not a DocType.
     WrongOptionsDoctypeLinkError => ("frappe.core.doctype.doctype.doctype", Some(E::ValidationError), None),
     /// `check_hidden_and_mandatory`.
     HiddenAndMandatoryWithoutDefaultError => ("frappe.core.doctype.doctype.doctype", Some(E::ValidationError), None),
-    /// `check_unique_and_text`: fieldtype tidak boleh unik atau ada nilai ganda.
+    /// `check_unique_and_text`: the fieldtype may not be unique, or there are duplicate values.
     NonUniqueError => ("frappe.core.doctype.doctype.doctype", Some(E::ValidationError), None),
-    /// `check_unique_and_text`: fieldtype teks ber-`search_index`.
+    /// `check_unique_and_text`: text fieldtype with `search_index`.
     CannotIndexedError => ("frappe.core.doctype.doctype.doctype", Some(E::ValidationError), None),
+    /// `DocType.check_developer_mode`: a standard DocType without `developer_mode`, or a custom virtual one (K-M6-18,
+    /// S9).
+    CannotCreateStandardDoctypeError => ("frappe.core.doctype.doctype.doctype", Some(E::ValidationError), None),
 
-    // croniter 6.0.0 (`croniter/croniter.py`, MRO diperiksa di image oracle, docs/m5/jobs.md 3.6): galat
-    // `croniter(expr)`/`get_next` yang lolos dari Scheduled Job Type (`next_execution`, M5 S11).
+    // croniter 6.0.0 (`croniter/croniter.py`, MRO checked in the oracle image, docs/m5/jobs.md 3.6): errors of
+    // `croniter(expr)`/`get_next` that escape from Scheduled Job Type (`next_execution`, M5 S11).
     /// `CroniterError(ValueError)`.
     CroniterError => ("croniter.croniter", Some(E::ValueError), None),
-    /// Sintaks/nilai cron tidak sah (`croniter._expand`); satu-satunya yang ditangkap `ScheduledJobType.validate`.
+    /// Invalid cron syntax/value (`croniter._expand`); the only one that `ScheduledJobType.validate` catches.
     CroniterBadCronError => ("croniter.croniter", Some(E::CroniterError), None),
-    /// `failed to find next date` (tidak ada waktu cocok dalam 50 tahun, mis. `0 0 31 2 *`).
+    /// `failed to find next date` (no matching time within 50 years, e.g. `0 0 31 2 *`).
     CroniterBadDateError => ("croniter.croniter", Some(E::CroniterError), None),
-    /// Nama hari/bulan tidak dikenal (`_alphaconv`).
+    /// Unknown day/month name (`_alphaconv`).
     CroniterNotAlphaError => ("croniter.croniter", Some(E::CroniterBadCronError), None),
-    /// Campuran nilai hari-minggu biasa dan `#`.
+    /// Mix of ordinary day-of-week values and `#`.
     CroniterUnsupportedSyntaxError => ("croniter.croniter", Some(E::CroniterBadCronError), None),
 
-    // python-dateutil 2.9.0.post0 dan modul `decimal` CPython (MRO diperiksa di image oracle, M5 S23): galat
-    // `dateutil.parser.parse` (`karat_core::dateutil`) yang lolos dari `utils/data.py:get_datetime`, `get_time`,
-    // dan `to_timedelta` ke respons.
+    /// `Workbook.add_worksheet` of xlsxwriter 3.2.9, derived from `Exception` through `XlsxInputError` (M6 S37).
+    InvalidWorksheetName => ("xlsxwriter.exceptions", Some(E::Exception), None),
+
+    // python-dateutil 2.9.0.post0 and CPython's `decimal` module (MRO checked in the oracle image, M5 S23): errors of
+    // `dateutil.parser.parse` (`karat_core::dateutil`) that escape from `utils/data.py:get_datetime`, `get_time`,
+    // and `to_timedelta` to the response.
     /// `dateutil.parser._parser.ParserError(ValueError)`: `Unknown string format: ...`, `String does not contain a
-    /// date: ...`, atau `<ValueError datetime>: ...` dari `_build_naive`.
+    /// date: ...`, or `<ValueError datetime>: ...` from `_build_naive`.
     ParserError => ("dateutil.parser._parser", Some(E::ValueError), None),
     /// `decimal.DecimalException(ArithmeticError)`.
     DecimalException => ("decimal", Some(E::ArithmeticError), None),
-    /// `decimal.InvalidOperation(DecimalException)`: `Decimal % 1` dengan hasil bagi bulat lebih dari 28 digit
+    /// `decimal.InvalidOperation(DecimalException)`: `Decimal % 1` with an integer quotient of more than 28 digits
     /// (`[<class 'decimal.DivisionImpossible'>]`, `_parser.py:_parse_min_sec`/`_assign_hms`).
     InvalidOperation => ("decimal", Some(E::DecimalException), None),
-    /// `re.PatternError(Exception)` (alias `re.error`, modul `re`, MRO diperiksa di image oracle): pola tersimpan yang
-    /// rusak di `website/path_resolver.py:resolve_redirect` (`except re.error:` lalu `frappe.log_error("Broken
+    /// `re.PatternError(Exception)` (alias `re.error`, module `re`, MRO checked in the oracle image): a broken stored
+    /// pattern in `website/path_resolver.py:resolve_redirect` (`except re.error:` and then `frappe.log_error("Broken
     /// Redirect: ...")`, `karat_core::pyre`, M5 S23).
     PatternError => ("re", Some(E::Exception), None),
 
-    // Builtin Python yang terlihat dari luar.
-    /// Akar. Dipakai juga untuk error internal Karat (DB, IO) yang di oracle menjadi exception non-Frappe 500.
+    // Python builtins that are visible from outside.
+    /// Root. Also used for internal Karat errors (DB, IO) that are non-Frappe 500 exceptions on the oracle.
     Exception => ("builtins", None, None),
     TypeError => ("builtins", Some(E::Exception), None),
     AttributeError => ("builtins", Some(E::Exception), None),
-    /// Induk `KeyError` dan `IndexError`.
+    /// Parent of `KeyError` and `IndexError`.
     LookupError => ("builtins", Some(E::Exception), None),
     KeyError => ("builtins", Some(E::LookupError), None),
-    /// Mis. `filters[0]` pada list kosong di mesin query (`query.py`, docs/m2/query.md).
+    /// E.g. `filters[0]` on an empty list in the query engine (`query.py`, docs/m2/query.md).
     IndexError => ("builtins", Some(E::LookupError), None),
     ValueError => ("builtins", Some(E::Exception), None),
-    /// Induk `OverflowError`.
+    /// Parent of `OverflowError`.
     ArithmeticError => ("builtins", Some(E::Exception), None),
-    /// `bytes % mapping` dengan karakter konversi >= 0x80 di `cursors.py:_mogrify` mysqlclient (`PyErr_Format`
-    /// `%c` char bertanda), mis. nama baris child dict di query DELETE pypika (K13).
+    /// `bytes % mapping` with a conversion character >= 0x80 in mysqlclient's `cursors.py:_mogrify` (`PyErr_Format`
+    /// `%c` of a signed char), e.g. a child row dict name in a pypika DELETE query (K13).
     OverflowError => ("builtins", Some(E::ArithmeticError), None),
-    /// `bytes % mapping` dengan lebar raksasa di `cursors.py:_mogrify` mysqlclient (alokasi gagal, temuan review
+    /// `bytes % mapping` with a huge width in mysqlclient's `cursors.py:_mogrify` (allocation fails, review finding
     /// L1e-33).
     MemoryError => ("builtins", Some(E::Exception), None),
     FileNotFoundError => ("builtins", Some(E::Exception), None),
-    /// `IOError`/`OSError`, mis. `File.validate_file_on_disk` (`frappe.throw(..., IOError)`, S10).
+    /// `IOError`/`OSError`, e.g. `File.validate_file_on_disk` (`frappe.throw(..., IOError)`, S10).
     OSError => ("builtins", Some(E::Exception), None),
-    /// `File.handle_is_private_changed`: berkas tujuan sudah ada (S10).
+    // Email delivery errors that reach `send_now` (`email_queue.py:EmailQueue.send`).
+    SMTPException => ("smtplib", Some(E::OSError), None),
+    SMTPServerDisconnected => ("smtplib", Some(E::SMTPException), None),
+    SMTPResponseException => ("smtplib", Some(E::SMTPException), None),
+    SMTPSenderRefused => ("smtplib", Some(E::SMTPResponseException), None),
+    SMTPDataError => ("smtplib", Some(E::SMTPResponseException), None),
+    SMTPRecipientsRefused => ("smtplib", Some(E::SMTPException), None),
+    /// `File.handle_is_private_changed`: the target file already exists (S10).
     FileExistsError => ("builtins", Some(E::OSError), None),
-    /// `zipfile.BadZipFile(Exception)`: `File.unzip` membuka arsip rusak (`core/api/file.py:unzip_file`, S10).
+    /// `zipfile.BadZipFile(Exception)`: `File.unzip` opens a broken archive (`core/api/file.py:unzip_file`, S10).
     BadZipFile => ("zipfile", Some(E::Exception), None),
-    /// `PIL.UnidentifiedImageError(OSError)`: `Image.open` tidak mengenali isi (`utils/image.py:strip_exif_data`
-    /// lewat `File.save_file`, review G2 C-4).
+    /// `PIL.UnidentifiedImageError(OSError)`: `Image.open` does not recognise the content
+    /// (`utils/image.py:strip_exif_data` through `File.save_file`, review G2 C-4).
     UnidentifiedImageError => ("PIL", Some(E::OSError), None),
-    /// `PIL.Image.DecompressionBombError(Exception)`: `Image.open` -> `_decompression_bomb_check` (piksel header
+    /// `PIL.Image.DecompressionBombError(Exception)`: `Image.open` -> `_decompression_bomb_check` (header pixels
     /// > `2 * MAX_IMAGE_PIXELS`, review G2 C-1).
     DecompressionBombError => ("PIL.Image", Some(E::Exception), None),
-    /// `pypdf.errors.PyPdfError(Exception)`: induk galat pypdf.
+    /// `pypdf.errors.PyPdfError(Exception)`: parent of the pypdf errors.
     PyPdfError => ("pypdf.errors", Some(E::Exception), None),
-    /// `pypdf.errors.LimitReachedError(PyPdfError)`: batas dekompresi pypdf terlampaui saat `File.check_content` ->
-    /// `utils/pdf.py:pdf_contains_js` me-resolve object stream (K-G3-1, review G3 B-4).
+    /// `pypdf.errors.LimitReachedError(PyPdfError)`: pypdf's decompression limit is exceeded when `File.check_content`
+    /// -> `utils/pdf.py:pdf_contains_js` resolves an object stream (K-G3-1, review G3 B-4).
     LimitReachedError => ("pypdf.errors", Some(E::PyPdfError), None),
-    /// `binascii.Error(ValueError)`: base64 rusak di `safe_b64decode` (`File.get_content` dengan `decode`, S10).
+    /// `binascii.Error(ValueError)`: broken base64 in `safe_b64decode` (`File.get_content` with `decode`, S10).
     BinasciiError as "Error" => ("binascii", Some(E::ValueError), None),
-    /// `modules/utils.py:load_doctype_module` (`Module import failed for ...`), DocType tak dikenal di REST v1.
+    /// `modules/utils.py:load_doctype_module` (`Module import failed for ...`), an unknown DocType in REST v1.
     ImportError => ("builtins", Some(E::Exception), None),
     ModuleNotFoundError => ("builtins", Some(E::ImportError), None),
-    /// `assert` gagal, mis. `Document.get_invalid_links`: nilai Link bukan `str | int` (temuan review DOC-7).
+    /// A failed `assert`, e.g. `Document.get_invalid_links`: a Link value that is not `str | int` (review finding
+    /// DOC-7).
     AssertionError => ("builtins", Some(E::Exception), None),
-    /// Induk `RecursionError`.
+    /// Parent of `RecursionError`.
     RuntimeError => ("builtins", Some(E::Exception), None),
-    /// `json.loads` di `utils/html_utils.py:is_json` (lewat `sanitize_html`) melewati batas stack C CPython 3.14
-    /// (`karat_core::html::JsonRecursionError`, M3-D8).
+    /// `json.loads` in `utils/html_utils.py:is_json` (through `sanitize_html`) exceeds the C stack limit of CPython
+    /// 3.14 (`karat_core::html::JsonRecursionError`, M3-D8).
     RecursionError => ("builtins", Some(E::RuntimeError), None),
-    /// D-4: fitur yang belum didukung Karat (501 dari override Karat, bukan dari Python).
+    /// D-4: a feature that Karat does not support yet (501 from a Karat override, not from Python).
     NotImplementedError => ("builtins", Some(E::Exception), Some(501)),
-    /// `ZoneInfo(<zona tidak dikenal>)` di `utils/data.py:now_datetime`.
-    ZoneInfoNotFoundError => ("zoneinfo", Some(E::KeyError), None),
-    /// `json.loads` gagal (mis. `user_settings.save` dengan teks bukan JSON).
+    /// `ZoneInfo(<unknown zone>)` in `utils/data.py:now_datetime`.
+    ZoneInfoNotFoundError => ("zoneinfo._common", Some(E::KeyError), None),
+    /// `json.loads` failed (e.g. `user_settings.save` with text that is not JSON).
     JSONDecodeError => ("json.decoder", Some(E::ValueError), None),
-    /// `orjson.loads` gagal (`utils/data.py:parse_json`); subkelas `json.JSONDecodeError`, `exc_type` sama.
+    /// `orjson.loads` failed (`utils/data.py:parse_json`); a subclass of `json.JSONDecodeError`, same `exc_type`.
     OrjsonJSONDecodeError as "JSONDecodeError" => ("orjson", Some(E::JSONDecodeError), None),
 
-    // mysqlclient: `__module__` semua kelas = `MySQLdb` [oracle], MRO `<Kelas> -> DatabaseError -> Error ->
-    // MySQLError -> Exception`. Pesan `str(e)` = `(errno, 'pesan')`; pemetaan errno ada di `karat-db` (M2-D8).
+    // mysqlclient: `__module__` of all classes = `MySQLdb` [oracle], MRO `<Class> -> DatabaseError -> Error ->
+    // MySQLError -> Exception`. Message `str(e)` = `(errno, 'message')`; the errno mapping is in `karat-db` (M2-D8).
     MySQLError => ("MySQLdb", Some(E::Exception), None),
     /// `MySQLdb.Error`.
     MySqlError as "Error" => ("MySQLdb", Some(E::MySQLError), None),
     /// `MySQLdb.DatabaseError`.
     DatabaseError => ("MySQLdb", Some(E::MySqlError), None),
-    /// `MySQLdb.OperationalError`, mis. 1054 `Unknown column`, 1969 statement timeout.
+    /// `MySQLdb.OperationalError`, e.g. 1054 `Unknown column`, 1969 statement timeout.
     OperationalError => ("MySQLdb", Some(E::DatabaseError), None),
-    /// `MySQLdb.ProgrammingError`, mis. 1064 sintaks, 1146 tabel tidak ada, `TableMissingError('DocType', X)`,
-    /// `converters.py:Float2Str` untuk `inf`/`nan`.
+    /// `MySQLdb.ProgrammingError`, e.g. 1064 syntax, 1146 table does not exist, `TableMissingError('DocType', X)`,
+    /// `converters.py:Float2Str` for `inf`/`nan`.
     ProgrammingError => ("MySQLdb", Some(E::DatabaseError), None),
-    /// `MySQLdb.IntegrityError`, mis. 1062 duplikat.
+    /// `MySQLdb.IntegrityError`, e.g. 1062 duplicate.
     IntegrityError => ("MySQLdb", Some(E::DatabaseError), None),
-    /// `MySQLdb.DataError` (bukan `frappe.exceptions.DataError`; `exc_type` sama, `from_name` memberi kelas Frappe).
+    /// `MySQLdb.DataError` (not `frappe.exceptions.DataError`; same `exc_type`, `from_name` gives the Frappe class).
     MySqlDataError as "DataError" => ("MySQLdb", Some(E::DatabaseError), None),
     /// `MySQLdb.InternalError`.
     InternalError => ("MySQLdb", Some(E::DatabaseError), None),
-    /// `MySQLdb.NotSupportedError`, mis. 1235 `ER_NOT_SUPPORTED_YET`.
+    /// `MySQLdb.NotSupportedError`, e.g. 1235 `ER_NOT_SUPPORTED_YET`.
     NotSupportedError => ("MySQLdb", Some(E::DatabaseError), None),
 
-    // werkzeug: `HTTPException` dijawab halaman HTML werkzeug (`e.get_response`), bukan body JSON Frappe.
+    // werkzeug: an `HTTPException` is answered with werkzeug's HTML page (`e.get_response`), not a Frappe JSON body.
     HTTPException => ("werkzeug.exceptions", Some(E::Exception), None),
-    /// `werkzeug.exceptions.NotFound(description)`, mis. `Document.is_whitelisted`: `Method x not found`.
+    /// `werkzeug.exceptions.NotFound(description)`, e.g. `Document.is_whitelisted`: `Method x not found`.
     NotFound => ("werkzeug.exceptions", Some(E::HTTPException), Some(404)),
 }
 
 impl ExcType {
-    /// `getattr(e, "http_status_code", 500)`: atribut kelas sendiri, lalu warisan, default 500.
+    /// `getattr(e, "http_status_code", 500)`: the class's own attribute, then inherited, default 500.
     pub fn http_status_code(self) -> u16 {
         let mut cur = Some(self);
         while let Some(t) = cur {
@@ -300,7 +327,7 @@ impl ExcType {
         false
     }
 
-    /// Nama berkualifikasi seperti baris terakhir traceback: `frappe.exceptions.ValidationError`, `TypeError`.
+    /// Qualified name as in the last line of a traceback: `frappe.exceptions.ValidationError`, `TypeError`.
     pub fn qualified_name(self) -> String {
         match self.module() {
             "builtins" => self.name().to_owned(),
@@ -319,40 +346,41 @@ impl fmt::Display for ExcType {
     }
 }
 
-/// Exception yang dilempar handler, setara instance exception Python.
+/// Exception raised by a handler, the equivalent of a Python exception instance.
 ///
-/// Dua cara membuatnya:
+/// Two ways to create one:
 ///
-/// - [`crate::Ctx::throw`] (disarankan): pesan langsung masuk `ctx.message_log`, persis
-///   `frappe.throw` (`utils/messages.py:msgprint` dengan `raise_exception`).
-/// - [`FrappeError::throw`] tanpa `Ctx`: pesan disimpan di error dan dimasukkan ke `message_log` oleh lapisan
-///   HTTP saat error ditangani. Urutannya sama selama tidak ada pesan lain di antara lempar dan tangkap.
+/// - [`crate::Ctx::throw`] (recommended): the message goes straight into `ctx.message_log`, exactly like
+///   `frappe.throw` (`utils/messages.py:msgprint` with `raise_exception`).
+/// - [`FrappeError::throw`] without a `Ctx`: the message is kept in the error and the HTTP layer puts it into
+///   `message_log` when the error is handled. The order is the same as long as there is no other message between raise
+///   and catch.
 ///
-/// [`FrappeError::new`] setara `raise frappe.X(msg)` tanpa `msgprint` (tidak ada `_server_messages`).
+/// [`FrappeError::new`] is `raise frappe.X(msg)` without `msgprint` (no `_server_messages`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct FrappeError {
     pub exc: ExcType,
-    /// `str(e)`: isi baris `exception` setelah `Kelas: `.
+    /// `str(e)`: the content of the `exception` line after `Class: `.
     pub message: String,
-    /// `e.__frappe_exc_id` bila dilempar lewat `throw`.
+    /// `e.__frappe_exc_id` if raised through `throw`.
     pub exc_id: Option<String>,
-    /// Status per instance (hanya `Redirect`); selain itu status kelas.
+    /// Status per instance (only `Redirect`); otherwise the status of the class.
     pub status_override: Option<u16>,
-    /// Pesan `msgprint` yang belum masuk `message_log` (lihat [`FrappeError::throw`]).
+    /// `msgprint` message that is not in `message_log` yet (see [`FrappeError::throw`]).
     pub pending_message: Option<Box<Message>>,
-    /// Atribut `doctype` exception (`DoesNotExistError(doctype=...)`, `exceptions.py`): diisi
-    /// `Document.load_from_db` (termasuk meta DocType tak dikenal: `"DocType"`), `getpage` (`"Page"`). Dipakai
-    /// `permissions.py:handle_does_not_exist_error` (404 menjadi 403 untuk user tanpa hak DocType itu).
+    /// The `doctype` attribute of the exception (`DoesNotExistError(doctype=...)`, `exceptions.py`): set by
+    /// `Document.load_from_db` (including the meta of an unknown DocType: `"DocType"`), `getpage` (`"Page"`). Used by
+    /// `permissions.py:handle_does_not_exist_error` (404 becomes 403 for a user without rights to that DocType).
     pub doctype: Option<String>,
-    /// Exception yang lolos dari `app.py:application` karena `handle_exception` sendiri gagal (mis. nilai respons
-    /// yang tidak bisa diserialisasi `json_handler`, gagal lagi di `utils/response.py:report_error`): tidak ada
-    /// respons Frappe (tanpa cookie, `process_response`, atau `after_response`), gunicorn menjawab 500 HTML polos
-    /// (`gunicorn/workers/base.py:Worker.handle_error`). Dibuat [`FrappeError::uncaught()`].
+    /// Exception that escapes from `app.py:application` because `handle_exception` itself failed (e.g. a response value
+    /// that `json_handler` cannot serialise, which fails again in `utils/response.py:report_error`): there is no Frappe
+    /// response (no cookies, `process_response`, or `after_response`), gunicorn answers a plain 500 HTML page
+    /// (`gunicorn/workers/base.py:Worker.handle_error`). Created by [`FrappeError::uncaught()`].
     pub uncaught: bool,
 }
 
 impl FrappeError {
-    /// `raise exc(message)` tanpa `msgprint`.
+    /// `raise exc(message)` without `msgprint`.
     pub fn new(exc: ExcType, message: impl Into<String>) -> Self {
         Self {
             exc,
@@ -365,7 +393,7 @@ impl FrappeError {
         }
     }
 
-    /// Exception yang lolos ke gunicorn (field `uncaught`): `exc`/`message` hanya untuk log proses.
+    /// Exception that escapes to gunicorn (field `uncaught`): `exc`/`message` are only for the process log.
     pub fn uncaught(exc: ExcType, message: impl Into<String>) -> Self {
         Self {
             uncaught: true,
@@ -373,8 +401,8 @@ impl FrappeError {
         }
     }
 
-    /// `frappe.throw(message, exc)` tanpa akses `Ctx`: pesan merah `raise_exception` dengan `__frappe_exc_id`
-    /// baru, dimasukkan ke `message_log` saat ditangani lapisan HTTP.
+    /// `frappe.throw(message, exc)` without access to a `Ctx`: a red `raise_exception` message with a new
+    /// `__frappe_exc_id`, put into `message_log` when the HTTP layer handles it.
     pub fn throw(exc: ExcType, message: impl Into<String>) -> Self {
         let message = message.into();
         let msg = Message::thrown(&message);
@@ -389,27 +417,34 @@ impl FrappeError {
         }
     }
 
-    /// Isi atribut `doctype` exception (`DoesNotExistError(doctype=...)`).
+    /// Set the `doctype` attribute of the exception (`DoesNotExistError(doctype=...)`).
     pub fn with_doctype(mut self, doctype: impl Into<String>) -> Self {
         self.doctype = Some(doctype.into());
         self
     }
 
-    /// `raise werkzeug.exceptions.NotFound(description)` dari dalam endpoint: pipeline menjawab halaman HTML
-    /// werkzeug 404 dengan deskripsi ini walau klien meminta JSON (docs/m2/api.md 2.9).
+    /// `raise werkzeug.exceptions.NotFound(description)` from inside an endpoint: the pipeline answers werkzeug's 404
+    /// HTML page with this description even if the client asks for JSON (docs/m2/api.md 2.9).
     pub fn http_not_found(description: impl Into<String>) -> Self {
         Self::new(ExcType::NotFound, description)
     }
 
-    /// `isinstance(e, werkzeug.exceptions.HTTPException)`: dijawab `e.get_response()` (HTML), bukan
+    /// `isinstance(e, werkzeug.exceptions.HTTPException)`: answered with `e.get_response()` (HTML), not
     /// `report_error`.
     pub fn is_http_exception(&self) -> bool {
         self.exc.is_a(ExcType::HTTPException)
     }
 
-    /// D-4: fitur yang belum didukung Karat. 501, `exc_type` `NotImplementedError`, pesan `Karat M1: <fitur>`.
+    /// D-4: a feature that Karat does not support yet. 501, `exc_type` `NotImplementedError`, message
+    /// `Karat M1: <feature>`. The dialog explains this to the user ([`Message::not_implemented`]).
     pub fn not_implemented(feature: impl fmt::Display) -> Self {
-        Self::throw(ExcType::NotImplementedError, format!("Karat M1: {feature}"))
+        let message = format!("Karat M1: {feature}");
+        let dialog = Message::not_implemented(&message);
+        Self {
+            exc_id: dialog.exc_id.clone(),
+            pending_message: Some(Box::new(dialog)),
+            ..Self::new(ExcType::NotImplementedError, message)
+        }
     }
 
     /// `frappe.throw_permission_error()`: 403 `Not permitted`.
@@ -417,7 +452,7 @@ impl FrappeError {
         Self::throw(ExcType::PermissionError, "Not permitted")
     }
 
-    /// Error internal (DB, IO) yang di oracle menjadi exception non-Frappe: 500 tanpa `_server_messages`.
+    /// Internal error (DB, IO) that is a non-Frappe exception on the oracle: 500 without `_server_messages`.
     pub fn internal(err: impl fmt::Display) -> Self {
         Self::new(ExcType::Exception, err.to_string())
     }
@@ -427,7 +462,7 @@ impl FrappeError {
             .unwrap_or_else(|| self.exc.http_status_code())
     }
 
-    /// Baris terakhir traceback Python (`traceback.splitlines()[-1]`), isi `response.exception`.
+    /// Last line of the Python traceback (`traceback.splitlines()[-1]`), the content of `response.exception`.
     pub fn exception_line(&self) -> String {
         let full = if self.message.is_empty() {
             self.exc.qualified_name()
@@ -454,10 +489,10 @@ impl fmt::Display for FrappeError {
 impl std::error::Error for FrappeError {}
 
 impl ExcType {
-    /// Kelas exception mysqlclient 2.2.7 untuk nomor error server (`MySQLdb/_mysql.c:_mysql_Exception`, dengan
-    /// `#ifdef` yang aktif di build oracle; diverifikasi lewat `SIGNAL ... MYSQL_ERRNO` ke MariaDB 11.8 di
-    /// container oracle, M2-D8). `WARN_NULL_TO_NOTNULL` (1263) tidak terdefinisi di header build itu, jadi
-    /// jatuh ke `OperationalError`.
+    /// The mysqlclient 2.2.7 exception class for a server error number (`MySQLdb/_mysql.c:_mysql_Exception`, with the
+    /// `#ifdef`s that are active in the oracle build; verified through `SIGNAL ... MYSQL_ERRNO` to MariaDB 11.8 in the
+    /// oracle container, M2-D8). `WARN_NULL_TO_NOTNULL` (1263) is not defined in the headers of that build, so it
+    /// falls to `OperationalError`.
     pub fn from_mysql_errno(errno: u16) -> ExcType {
         match errno {
             // CR_COMMANDS_OUT_OF_SYNC, ER_DB_CREATE_EXISTS, ER_SYNTAX_ERROR, ER_PARSE_ERROR, ER_NO_SUCH_TABLE,
@@ -482,7 +517,7 @@ impl ExcType {
 }
 
 impl FrappeError {
-    /// `MySQLdb.<Kelas>((errno, pesan))`: `str(e)` = `(errno, 'pesan')` dengan `repr` Python untuk pesan.
+    /// `MySQLdb.<Class>((errno, message))`: `str(e)` = `(errno, 'message')` with Python's `repr` of the message.
     pub fn mysqldb(errno: u16, message: &str) -> Self {
         Self::new(
             ExcType::from_mysql_errno(errno),
@@ -490,11 +525,11 @@ impl FrappeError {
         )
     }
 
-    /// Error server MariaDB sebagai exception yang dilihat klien oracle (`database/database.py:Database.sql`):
+    /// A MariaDB server error as the exception that a client of the oracle sees (`database/database.py:Database.sql`):
     /// `is_deadlocked` (1213 `ER_LOCK_DEADLOCK`, 1020 `ER_CHECKREAD`) -> `QueryDeadlockError(e)`, `is_timedout`
     /// (1205 `ER_LOCK_WAIT_TIMEOUT`) -> `QueryTimeoutError(e)`, `is_read_only_mode_error` (1792) ->
-    /// `frappe.throw(..., InReadOnlyMode)`; selain itu kelas mysqlclient apa adanya
-    /// ([`ExcType::from_mysql_errno`], M2-D8). None untuk error sqlx yang bukan error server.
+    /// `frappe.throw(..., InReadOnlyMode)`; otherwise the mysqlclient class as is
+    /// ([`ExcType::from_mysql_errno`], M2-D8). None for a sqlx error that is not a server error.
     pub fn from_db_error(err: &sqlx::Error) -> Option<Self> {
         let sqlx::Error::Database(db) = err else {
             return None;
@@ -508,7 +543,7 @@ impl FrappeError {
         Some(match my.number() {
             1213 | 1020 => Self::new(ExcType::QueryDeadlockError, text),
             1205 => Self::new(ExcType::QueryTimeoutError, text),
-            // Karat tidak membuka transaksi baca-saja (`in_read_only_transaction` selalu False).
+            // Karat does not open read-only transactions (`in_read_only_transaction` is always False).
             1792 => {
                 let message = "Site is running in read only mode for maintenance or site update, this action can not be performed right now. Please try again later.";
                 let built = crate::messages::MsgPrint::new(message)
@@ -533,12 +568,12 @@ impl FrappeError {
 
 impl From<sqlx::Error> for FrappeError {
     fn from(err: sqlx::Error) -> Self {
-        // Error server dipetakan ke kelas MySQLdb; kegagalan koneksi/IO/decode tetap 500 `Exception`.
+        // Server errors map to a MySQLdb class; connection/IO/decode failures stay a 500 `Exception`.
         FrappeError::from_db_error(&err).unwrap_or_else(|| FrappeError::internal(err))
     }
 }
 
-/// Hasil fungsi yang bisa melempar exception Frappe.
+/// Result of a function that can raise a Frappe exception.
 pub type FrappeResult<T> = Result<T, FrappeError>;
 
 #[cfg(test)]
@@ -546,7 +581,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn status_mengikuti_pewarisan() {
+    fn status_follows_inheritance() {
         assert_eq!(ExcType::ValidationError.http_status_code(), 417);
         assert_eq!(ExcType::MandatoryError.http_status_code(), 417);
         assert_eq!(ExcType::CancelledLinkError.http_status_code(), 417);
@@ -563,10 +598,16 @@ mod tests {
         assert_eq!(ExcType::NotImplementedError.http_status_code(), 501);
         assert!(ExcType::DoesNotExistError.is_a(ExcType::ValidationError));
         assert!(!ExcType::PermissionError.is_a(ExcType::ValidationError));
+        assert_eq!(ExcType::ServerScriptNotEnabled.http_status_code(), 403);
+        assert!(ExcType::ServerScriptNotEnabled.is_a(ExcType::PermissionError));
+        assert_eq!(
+            FrappeError::new(ExcType::ServerScriptNotEnabled, "x").exception_line(),
+            "frappe.utils.safe_exec.ServerScriptNotEnabled: x"
+        );
     }
 
     #[test]
-    fn baris_exception() {
+    fn exception_line_text() {
         let e = FrappeError::new(ExcType::MandatoryError, "[KT Simple, abc]: title");
         assert_eq!(
             e.exception_line(),
@@ -603,7 +644,7 @@ mod tests {
             e.exception_line(),
             "orjson.JSONDecodeError: unexpected character: line 1 column 1 (char 0)"
         );
-        // from_name memberi kelas `json.decoder` (pertama di ALL).
+        // from_name gives the `json.decoder` class (the first in ALL).
         assert_eq!(
             ExcType::from_name("JSONDecodeError"),
             Some(ExcType::JSONDecodeError)
@@ -611,8 +652,8 @@ mod tests {
     }
 
     #[test]
-    fn kelas_m2_mysqldb_werkzeug_builtin() {
-        // MySQLdb: `exc_type` nama kelas, baris exception `MySQLdb.<Kelas>`, 500, MRO lewat DatabaseError.
+    fn m2_mysqldb_werkzeug_builtin_classes() {
+        // MySQLdb: `exc_type` is the class name, exception line `MySQLdb.<Class>`, 500, MRO through DatabaseError.
         let e = FrappeError::new(
             ExcType::OperationalError,
             "(1054, \"Unknown column 'x' in 'SELECT'\")",
@@ -641,7 +682,7 @@ mod tests {
             ExcType::MySqlDataError.qualified_name(),
             "MySQLdb.DataError"
         );
-        // `from_name("DataError")` tetap kelas Frappe (pertama di ALL).
+        // `from_name("DataError")` stays the Frappe class (the first in ALL).
         assert_eq!(ExcType::from_name("DataError"), Some(ExcType::DataError));
         assert!(!ExcType::MySqlDataError.is_a(ExcType::ValidationError));
 
@@ -665,9 +706,9 @@ mod tests {
         assert!(!FrappeError::new(ExcType::DoesNotExistError, "").is_http_exception());
     }
 
-    /// Kelas `frappe.model.naming` (M3, S7): 417 lewat `ValidationError`, baris exception bermodul.
+    /// Classes of `frappe.model.naming` (M3, S7): 417 through `ValidationError`, exception line with the module.
     #[test]
-    fn kelas_model_naming() {
+    fn model_naming_classes() {
         for t in [ExcType::InvalidNamingSeriesError, ExcType::InvalidUUIDValue] {
             assert_eq!(t.http_status_code(), 417);
             assert!(t.is_a(ExcType::ValidationError));
@@ -702,13 +743,22 @@ mod tests {
         assert_eq!(e.http_status_code(), 501);
         assert_eq!(e.exc.name(), "NotImplementedError");
         assert_eq!(e.message, "Karat M1: API v2");
-        assert!(e.pending_message.is_some());
+        let dialog = e.pending_message.unwrap();
+        assert_eq!(dialog.title, "Not supported by Karat yet");
+        assert_eq!(dialog.exc_id, e.exc_id);
+        let e = FrappeError::not_implemented("method <img src=x onerror=\"a()\">");
+        assert_eq!(e.message, "Karat M1: method <img src=x onerror=\"a()\">");
+        assert_eq!(
+            e.pending_message.unwrap().message,
+            "This action is not available in Karat yet.<br><small class=\"text-muted\">Karat M1: method &lt;img src=x \
+             onerror=&quot;a()&quot;&gt;</small>"
+        );
     }
 
-    /// Pemetaan errno -> kelas MySQLdb, data dari oracle (`SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = n` lewat
-    /// MySQLdb 2.2.7 di container oracle ke DB pribadi): kelas dan `str(e)`.
+    /// Mapping errno -> MySQLdb class, data from the oracle (`SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = n` through
+    /// MySQLdb 2.2.7 in the oracle container to a private DB): class and `str(e)`.
     #[test]
-    fn errno_mysqldb_seperti_oracle() {
+    fn mysqldb_errno_like_oracle() {
         let cases: &[(u16, &str)] = &[
             (1, "InternalError"),
             (999, "InternalError"),

@@ -1,7 +1,7 @@
-# K-G3-1, review G3 B-4: golden pdf_objstm.oracle.json. Jalankan di container backend oracle (fungsi murni, tanpa DB):
+# K-G3-1, review G3 B-4: golden pdf_objstm.oracle.json. Run in the oracle backend container (pure functions, no DB):
 #   docker exec -i karat-oracle-backend-1 /home/frappe/frappe-bench/env/bin/python -I - < pdf_objstm_gen.py > out.json
-# lalu ubah ke bentuk {nama: {hex, pypdf | exc, msg}}. Membangkitkan PDF uji object stream dan menjalankan salinan
-# persis frappe/utils/pdf.py:pdf_contains_js dengan pypdf terpasang.
+# then convert to the form {name: {hex, pypdf | exc, msg}}. Generates the PDFs for the object stream tests and runs an
+# exact copy of frappe/utils/pdf.py:pdf_contains_js with the installed pypdf.
 import base64, json, struct, zlib
 from io import BytesIO
 from pypdf._codecs._codecs import LzwCodec
@@ -108,11 +108,12 @@ cases["clean_flate"] = build("flate", CLEAN)
 cases["clean_lzw"] = build("lzw", CLEAN)
 cases["typ_escaped"] = build("flate", JS, b"/Obj#53tm")
 
-# Review G4 B-1 (G4-fix): PDF buatan yang dibaca pypdf lewat xref tetapi tersembunyi dari pemindai linear Karat lama
-# (korpus reviewer G4 genpdf.py c0-c7). Harapan pypdf: c0 False, c1-c7 True (Karat kini fail-closed untuk c2-c7).
+# Review G4 B-1 (G4-fix): made-up PDFs that pypdf reads through the xref but that were hidden from Karat's old linear
+# scanner (corpus of the G4 reviewer, genpdf.py c0-c7). Expected from pypdf: c0 False, c1-c7 True (Karat now fails
+# closed for c2-c7).
 def classic(parts, root=1):
-    """parts: daftar (nomor objek atau None, isi). None = sampah disisipkan apa adanya; (n, off) = objek n berada di
-    offset `off` di dalam isi (overlap)."""
+    """parts: list of (object number or None, content). None = junk that is inserted as is; (n, off) = object n is at
+    offset `off` inside the content (overlap)."""
     buf = bytearray(b"%PDF-1.4\n%\xe2\xe3\xcf\xd3\n")
     offs = {}
     for num, body in parts:

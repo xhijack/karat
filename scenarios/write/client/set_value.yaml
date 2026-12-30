@@ -1,16 +1,16 @@
-# `frappe.client.set_value` (FR-API-3, tahap S14, gaps V3). Upstream `client.py: set_value` (`methods=["POST", "PUT"]`,
-# `fieldname: str | dict[str, Any]`, `value: Any | None = None`): `fieldname` di `default_fields + child_table_fields`
-# -> 417; `not value` -> `values = fieldname` (str di-`json.loads`, gagal -> `{fieldname: ""}`), selain itu
-# `{fieldname: value}`. Transport menentukan: JSON `value: 0` falsy, form `value=0` (teks "0") truthy. Non-child:
-# `get_doc`, `update`, `save`; child: `db.get_value(parenttype, parent)` (tidak ada -> 500 AttributeError), induk
-# disimpan dan dikembalikan. Respons `copy_with_fieldlevel_read_permissions().as_dict()`. KT Simple `track_changes`.
+# `frappe.client.set_value` (FR-API-3, stage S14, gaps V3). Upstream `client.py: set_value` (`methods=["POST", "PUT"]`,
+# `fieldname: str | dict[str, Any]`, `value: Any | None = None`): `fieldname` in `default_fields + child_table_fields`
+# -> 417; `not value` -> `values = fieldname` (a str goes through `json.loads`, failure -> `{fieldname: ""}`), otherwise
+# `{fieldname: value}`. The transport decides: JSON `value: 0` is falsy, form `value=0` (text "0") is truthy. Non-child:
+# `get_doc`, `update`, `save`; child: `db.get_value(parenttype, parent)` (missing -> 500 AttributeError), the parent is
+# saved and returned. Response `copy_with_fieldlevel_read_permissions().as_dict()`. KT Simple `track_changes`.
 name: write/client/set_value
 as: Administrator
 milestone: M3
 vars:
   t: "e2e-${uniq}-csv"
 steps:
-  - name: siapkan KT Simple
+  - name: prepare KT Simple
     request:
       method: POST
       path: /api/method/frappe.client.insert
@@ -19,7 +19,7 @@ steps:
     expect_same: [status, body]
     capture: { n: body.message.name }
 
-  - name: JSON value 0 falsy, fieldname bukan JSON menjadi kosong
+  - name: JSON value 0 is falsy, a non-JSON fieldname becomes empty
     request:
       method: POST
       path: /api/method/frappe.client.set_value
@@ -38,7 +38,7 @@ steps:
     db_check:
       - { table: tabKT Simple, where: "name = '${n}'" }
 
-  - name: fieldname string JSON dict tanpa value (form)
+  - name: fieldname JSON dict string without value (form)
     request:
       method: POST
       path: /api/method/frappe.client.set_value
@@ -47,35 +47,35 @@ steps:
     db_check:
       - { table: tabKT Simple, where: "name = '${n}'" }
 
-  - name: fieldname dict JSON, value falsy diabaikan (PUT)
+  - name: fieldname JSON dict, falsy value ignored (PUT)
     request:
       method: PUT
       path: /api/method/frappe.client.set_value
       json: { doctype: KT Simple, name: "${n}", fieldname: { notes: "<b>x</b>", qty: 6 }, value: "" }
     expect_same: [status, body, raw]
 
-  - name: field standar ditolak
+  - name: standard field rejected
     request:
       method: POST
       path: /api/method/frappe.client.set_value
       json: { doctype: KT Simple, name: "${n}", fieldname: owner, value: x }
     expect_same: [status, body.exc_type, body.exception, body._server_messages]
 
-  - name: fieldname angka tanpa value (update bukan dict)
+  - name: fieldname is a number without value (update is not a dict)
     request:
       method: POST
       path: /api/method/frappe.client.set_value
       form: { doctype: KT Simple, name: "${n}", fieldname: "5" }
     expect_same: [status, body.exc_type, body.exception]
 
-  - name: dokumen tidak ada
+  - name: document does not exist
     request:
       method: POST
       path: /api/method/frappe.client.set_value
       json: { doctype: KT Simple, name: "e2e-${uniq}-tidak-ada", fieldname: qty, value: 1 }
     expect_same: [status, body.exc_type, body.exception, body._server_messages]
 
-  - name: siapkan KT Ref Doc dengan dua baris
+  - name: prepare KT Ref Doc with two rows
     request:
       method: POST
       path: /api/method/frappe.client.insert
@@ -84,7 +84,7 @@ steps:
     expect_same: [status, body]
     capture: { r: body.message.name, row2: "body.message.items[1].name" }
 
-  - name: baris child diubah lewat induk, induk dikembalikan
+  - name: child row changed through the parent, the parent is returned
     request:
       method: POST
       path: /api/method/frappe.client.set_value
@@ -93,21 +93,21 @@ steps:
     db_check:
       - { table: tabKT Ref Doc Item, where: "parent = '${r}'" }
 
-  - name: baris child tidak ada
+  - name: child row does not exist
     request:
       method: POST
       path: /api/method/frappe.client.set_value
       json: { doctype: KT Ref Doc Item, name: "e2e-${uniq}-tidak-ada", fieldname: note, value: x }
     expect_same: [status, body.exc_type, body.exception]
 
-  - name: DocType tidak dikenal
+  - name: unknown DocType
     request:
       method: POST
       path: /api/method/frappe.client.set_value
       json: { doctype: KT Nope, name: x, fieldname: qty, value: 1 }
     expect_same: [status, body.exc_type, body.exception, body._server_messages]
 
-  - name: GET ditolak
+  - name: GET rejected
     request:
       method: GET
       path: /api/method/frappe.client.set_value

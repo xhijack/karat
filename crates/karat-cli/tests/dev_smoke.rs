@@ -1,21 +1,24 @@
-//! FR-CLI-5 (`SPEC.md:392`, M5-D9 f; padanan `bench start` dengan Procfile `web`, `socketio`, `schedule`, `worker`):
-//! `karat dev` menjalankan web, worker, dan scheduler dalam satu proses (docs/m5/plan.md bagian 3.2 S20 "`karat dev`").
+//! FR-CLI-5 (`SPEC.md:392`, M5-D9 f; the equivalent of `bench start` with the Procfile entries `web`, `socketio`,
+//! `schedule`, `worker`): `karat dev` runs web, worker, and scheduler in one process (docs/m5/plan.md section 3.2 S20
+//! "`karat dev`").
 //!
-//! Uji hitam bergerbang DB (`KARAT_TEST_SITES`, DB pribadi dari pristine; DB `karat_dev`, `karat_difftest`, dan
-//! `karat_pristine` ditolak), di atas salinan direktori sites ber-`scheduler_tick_interval` 1:
+//! A black-box test gated on a DB (`KARAT_TEST_SITES`, a private DB from pristine; the DBs `karat_dev`,
+//! `karat_difftest`, and `karat_pristine` are rejected), on a copy of the sites directory with
+//! `scheduler_tick_interval` 1:
 //!
-//! 1. `karat dev --port P` (bawaan port bebas dari OS, `KARAT_DEV_SMOKE_PORT` menimpa, mis. 19320 di tahap S20); login
-//!    HTTP Administrator lulus (`auth.py:LoginManager.login`, `{"message": "Logged In"}`);
-//! 2. `execute_event` SJT `frappe.deferred_insert.save_to_db` (`scheduled_job_type.py:execute_event` ->
-//!    `ScheduledJobType.enqueue(force=True)`) menghasilkan Scheduled Job Log `Complete` yang dikerjakan worker di proses
-//!    yang sama (baris log `job selesai` `job_id` `<site>||scheduled_job||<sjt>` di log proses itu);
-//! 3. `karat scheduler enable` dengan SJT itu Cron `* * * * * */2`: satu slot ter-enqueue lalu dikerjakan
-//!    (`utils/scheduler.py:enqueue_events_for_site` -> `ScheduledJobType.enqueue`), lalu `karat scheduler disable`;
-//! 4. nol baris `Karat M1:` (D-4) di log; SIGTERM berhenti hangat (exit 0, log "sinyal berhenti diterima") dalam
-//!    `--grace` + toleransi.
+//! 1. `karat dev --port P` (default a free port from the OS, `KARAT_DEV_SMOKE_PORT` overrides it, e.g. 19320 in stage
+//!    S20); the HTTP login of Administrator passes (`auth.py:LoginManager.login`, `{"message": "Logged In"}`);
+//! 2. `execute_event` of the SJT `frappe.deferred_insert.save_to_db` (`scheduled_job_type.py:execute_event` ->
+//!    `ScheduledJobType.enqueue(force=True)`) produces a Scheduled Job Log `Complete`, done by the worker in the same
+//!    process (the log line `job finished` with `job_id` `<site>||scheduled_job||<sjt>` in the log of that process);
+//! 3. `karat scheduler enable` with that SJT as Cron `* * * * * */2`: one slot is enqueued and then processed
+//!    (`utils/scheduler.py:enqueue_events_for_site` -> `ScheduledJobType.enqueue`), then `karat scheduler disable`;
+//! 4. no `Karat M1:` lines (D-4) in the log; SIGTERM gives a warm stop (exit 0, log "stop signal received") within
+//!    `--grace` + a tolerance.
 //!
-//! SJT lain dihentikan selama uji (scheduler hanya menjalankan SJT uji); semua SJT, SJL uji, dan kunci Redis
-//! `<db>|karat:sched:*`/`<db>|karat:jobs:*` dipulihkan atau dibuang sesudahnya, juga saat uji gagal.
+//! The other SJTs are stopped during the test (the scheduler only runs the test's SJT); all SJTs, the test's SJLs, and
+//! the Redis keys `<db>|karat:sched:*`/`<db>|karat:jobs:*` are restored or dropped afterwards, also when the test
+//! fails.
 //!
 //! ```text
 //! KARAT_DB=karat_m5s20 KARAT_SITES_DIR=var/sites-karat_m5s20 scripts/karat-env.sh
@@ -30,12 +33,12 @@ use std::time::{Duration, Instant};
 const SAVE_TO_DB: &str = "frappe.deferred_insert.save_to_db";
 const EXECUTE_EVENT: &str =
     "frappe.core.doctype.scheduled_job_type.scheduled_job_type.execute_event";
-/// DB yang tidak boleh diubah uji ini (scheduler di-enable, SJT lain dihentikan sementara).
+/// DBs that this test must not change (the scheduler is enabled, other SJTs are stopped temporarily).
 const REFUSED_DBS: [&str; 3] = ["karat_dev", "karat_difftest", "karat_pristine"];
-/// `karat dev --grace` uji ini (detik).
+/// `karat dev --grace` of this test (seconds).
 const GRACE: u64 = 10;
 
-/// Proses `karat dev`; dibunuh bila uji berhenti sebelum SIGTERM.
+/// The `karat dev` process; killed if the test stops before SIGTERM.
 struct Dev {
     child: Option<Child>,
     log: PathBuf,
@@ -60,17 +63,17 @@ impl Drop for Dev {
     }
 }
 
-/// Satu baris log JSON `tracing-subscriber` (hanya field yang dibaca uji).
+/// One JSON log line of `tracing-subscriber` (only the fields that the test reads).
 #[derive(Debug, Default)]
 struct Line {
     message: String,
     fields: std::collections::BTreeMap<String, String>,
 }
 
-/// Field string yang dibaca uji.
+/// String fields that the test reads.
 const FIELDS: [&str; 5] = ["addr", "sites", "job_id", "status", "sjt"];
 
-/// Baris log JSON `tracing-subscriber` sebagai [`Line`].
+/// JSON log lines of `tracing-subscriber` as [`Line`].
 fn events(text: &str) -> Vec<Line> {
     text.lines()
         .filter_map(|l| {
@@ -92,7 +95,7 @@ fn field<'a>(l: &'a Line, k: &str) -> Option<&'a str> {
     l.fields.get(k).map(String::as_str)
 }
 
-/// `curl` ke `karat dev`: (kode HTTP, body).
+/// `curl` to `karat dev`: (HTTP code, body).
 fn curl(port: u16, host: &str, jar: &Path, path: &str, form: &[(&str, &str)]) -> (u16, String) {
     let mut c = Command::new("curl");
     c.args(["-sS", "--max-time", "30", "-H"])
@@ -136,7 +139,7 @@ async fn rows(
     let mut c = karat_db::detached::pool(site)
         .acquire()
         .await
-        .expect("koneksi DB");
+        .expect("DB connection");
     karat_db::sql_conn(&mut c, sql, params).await.expect(sql)
 }
 
@@ -144,13 +147,13 @@ async fn exec_sql(site: &karat_core::Site, sql: &str, params: &[karat_core::Valu
     let mut c = karat_db::detached::pool(site)
         .acquire()
         .await
-        .expect("koneksi DB");
+        .expect("DB connection");
     karat_db::execute_conn(&mut c, sql, params)
         .await
         .expect(sql);
 }
 
-/// `now_datetime()` zona sistem site (System Settings `time_zone`, kosong = Asia/Kolkata) sebagai teks DB.
+/// `now_datetime()` in the site's system time zone (System Settings `time_zone`, empty = Asia/Kolkata) as DB text.
 async fn local_now(site: &karat_core::Site) -> String {
     let tz = rows(
         site,
@@ -163,11 +166,11 @@ async fn local_now(site: &karat_core::Site) -> String {
     .filter(|t| !t.is_empty())
     .unwrap_or_else(|| "Asia/Kolkata".to_owned());
     let utc = karat_core::Clock::now_utc(&karat_core::SystemClock);
-    let local = karat_core::clock::utc_to_zone(utc, &tz).expect("zona waktu sistem");
+    let local = karat_core::clock::utc_to_zone(utc, &tz).expect("system time zone");
     karat_core::value::py_str_datetime(&local)
 }
 
-/// Tunggu `cond` benar paling lama `secs` detik.
+/// Waits until `cond` is true, for at most `secs` seconds.
 async fn wait_for<F: FnMut() -> bool>(secs: u64, mut cond: F) -> bool {
     let until = Instant::now() + Duration::from_secs(secs);
     while Instant::now() < until {
@@ -198,7 +201,8 @@ impl Env {
             .env("RUST_LOG", "info,scheduler=debug")
             .env("KARAT_DB_MAX_CONNECTIONS", "4")
             .env("KARAT_JOBS_BACKEND", "redis")
-            // DB CI `karat_citest` (dipulihkan dari snapshot tiap run) termasuk DB yang dijaga worker/schedule/dev.
+            // The CI DB `karat_citest` (restored from the snapshot on every run) is one of the DBs that
+            // worker/schedule/dev guard.
             .env("ALLOW_KARAT_DEV", "1");
         c
     }
@@ -214,7 +218,7 @@ impl Env {
         let text = String::from_utf8_lossy(&out.stdout).into_owned();
         if !out.status.success() {
             return Err(format!(
-                "karat {args:?} gagal: {text}{}",
+                "karat {args:?} failed: {text}{}",
                 String::from_utf8_lossy(&out.stderr)
             ));
         }
@@ -254,10 +258,10 @@ macro_rules! ensure {
     };
 }
 
-/// Isi uji (tanpa pembersihan); galat pertama dikembalikan.
+/// The body of the test (without cleanup); the first error is returned.
 async fn body(env: &Env, site: &karat_core::Site, sjt: &str, dev: &mut Dev) -> Result<(), String> {
     let jar = env.dir.join("cookies.txt");
-    // 1. Siap: alamat dari log "karat dev", lalu ping.
+    // 1. Ready: the address from the "karat dev" log, then a ping.
     let mut port = 0u16;
     let ready = wait_for(60, || {
         port = events(&dev.text())
@@ -270,16 +274,16 @@ async fn body(env: &Env, site: &karat_core::Site, sjt: &str, dev: &mut Dev) -> R
     .await;
     ensure!(
         ready,
-        "karat dev tidak siap dalam 60 detik:\n{}",
+        "karat dev not ready within 60 seconds:\n{}",
         dev.text()
     );
     let first = events(&dev.text());
     ensure!(
-        first
-            .first()
-            .is_some_and(|l| l.message == "karat dev mulai (web, worker, scheduler)"
-                && field(l, "sites").is_some_and(|s| s.contains(&env.site))),
-        "baris log pertama bukan daftar site karat dev: {:?}",
+        first.first().is_some_and(
+            |l| l.message == "karat dev started (web, worker, scheduler)"
+                && field(l, "sites").is_some_and(|s| s.contains(&env.site))
+        ),
+        "the first log line is not the site list of karat dev: {:?}",
         first.first()
     );
     let (code, login) = curl(
@@ -294,7 +298,7 @@ async fn body(env: &Env, site: &karat_core::Site, sjt: &str, dev: &mut Dev) -> R
         "login HTTP {code}: {login}"
     );
 
-    // 2. execute_event: SJL `Complete` dari worker proses yang sama.
+    // 2. execute_event: SJL `Complete` from the worker of the same process.
     let job_id = format!("{}||scheduled_job||{sjt}", env.site);
     let doc = format!("{{\"name\": \"{sjt}\"}}");
     let (code, out) = curl(
@@ -312,7 +316,7 @@ async fn body(env: &Env, site: &karat_core::Site, sjt: &str, dev: &mut Dev) -> R
         events(text)
             .iter()
             .filter(|l| {
-                l.message == "job selesai"
+                l.message == "job finished"
                     && field(l, "job_id") == Some(job_id.as_str())
                     && field(l, "status") == Some("finished")
             })
@@ -320,7 +324,7 @@ async fn body(env: &Env, site: &karat_core::Site, sjt: &str, dev: &mut Dev) -> R
     };
     ensure!(
         wait_for(30, || done(&dev.text()) >= 1).await,
-        "worker karat dev tidak menyelesaikan job execute_event {job_id}:\n{}",
+        "the karat dev worker did not finish job execute_event {job_id}:\n{}",
         dev.text()
     );
     let sjl = rows(
@@ -332,10 +336,10 @@ async fn body(env: &Env, site: &karat_core::Site, sjt: &str, dev: &mut Dev) -> R
     let statuses: Vec<String> = sjl.iter().filter_map(|r| text(r.get("status"))).collect();
     ensure!(
         statuses == ["Complete"],
-        "SJL execute_event {statuses:?}, harus satu Complete"
+        "SJL execute_event {statuses:?}, must be one Complete"
     );
 
-    // 3. Scheduler: enable, satu slot ter-enqueue dan dikerjakan, disable.
+    // 3. Scheduler: enable, one slot is enqueued and processed, disable.
     exec_sql(
         site,
         "update `tabScheduled Job Type` set `frequency` = 'Cron', `cron_format` = '* * * * * */2' where `name` = ?",
@@ -350,33 +354,33 @@ async fn body(env: &Env, site: &karat_core::Site, sjt: &str, dev: &mut Dev) -> R
     let enq = |text: &str| {
         events(text)
             .iter()
-            .filter(|l| l.message == "slot di-enqueue" && field(l, "sjt") == Some(sjt))
+            .filter(|l| l.message == "slot enqueued" && field(l, "sjt") == Some(sjt))
             .count()
     };
     let slot = wait_for(20, || enq(&dev.text()) >= 1).await;
     let disabled = env.run(&["scheduler", "disable"])?;
     ensure!(
         slot,
-        "scheduler karat dev tidak meng-enqueue slot:\n{}",
+        "the karat dev scheduler did not enqueue a slot:\n{}",
         dev.text()
     );
     ensure!(disabled.contains("Scheduler is disabled"), "{disabled}");
     ensure!(
         wait_for(30, || done(&dev.text()) > enq(&dev.text())).await,
-        "job slot terjadwal tidak selesai:\n{}",
+        "the scheduled slot job did not finish:\n{}",
         dev.text()
     );
 
-    // Logout sebelum berhenti (sesi uji tidak tertinggal).
+    // Log out before stopping (no test session is left behind).
     let (code, out) = curl(port, &env.site, &jar, "/api/method/logout", &[("x", "1")]);
     ensure!(code == 200, "logout HTTP {code}: {out}");
 
-    // 4. Tanpa D-4, lalu SIGTERM berhenti hangat.
+    // 4. No D-4, then SIGTERM gives a warm stop.
     let log = dev.text();
     let d4: Vec<&str> = log.lines().filter(|l| l.contains("Karat M1:")).collect();
     ensure!(
         d4.is_empty(),
-        "baris `Karat M1:` di log karat dev:\n{}",
+        "`Karat M1:` lines in the karat dev log:\n{}",
         d4.join("\n")
     );
     let pid = dev.pid();
@@ -384,9 +388,9 @@ async fn body(env: &Env, site: &karat_core::Site, sjt: &str, dev: &mut Dev) -> R
         .args(["-TERM", &pid.to_string()])
         .status()
         .map_err(|e| e.to_string())?;
-    ensure!(st.success(), "kill -TERM {pid} gagal");
+    ensure!(st.success(), "kill -TERM {pid} failed");
     let t = Instant::now();
-    let mut child = dev.child.take().ok_or("proses karat dev hilang")?;
+    let mut child = dev.child.take().ok_or("the karat dev process is gone")?;
     let status = loop {
         if let Some(s) = child.try_wait().map_err(|e| e.to_string())? {
             break s;
@@ -395,7 +399,7 @@ async fn body(env: &Env, site: &karat_core::Site, sjt: &str, dev: &mut Dev) -> R
             let _ = child.kill();
             let _ = child.wait();
             return Err(format!(
-                "karat dev belum berhenti {} detik sesudah SIGTERM (--grace {GRACE}):\n{}",
+                "karat dev has not stopped {} seconds after SIGTERM (--grace {GRACE}):\n{}",
                 t.elapsed().as_secs(),
                 dev.text()
             ));
@@ -404,23 +408,23 @@ async fn body(env: &Env, site: &karat_core::Site, sjt: &str, dev: &mut Dev) -> R
     };
     ensure!(
         status.success(),
-        "karat dev keluar {status} sesudah SIGTERM:\n{}",
+        "karat dev exited with {status} after SIGTERM:\n{}",
         dev.text()
     );
     ensure!(
         events(&dev.text())
             .iter()
-            .any(|l| l.message.starts_with("sinyal berhenti diterima")),
-        "log berhenti hangat tidak ada:\n{}",
+            .any(|l| l.message.starts_with("stop signal received")),
+        "no warm stop log:\n{}",
         dev.text()
     );
     Ok(())
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn karat_dev_web_worker_scheduler_satu_proses() {
+async fn karat_dev_web_worker_scheduler_in_one_process() {
     let Ok(src) = std::env::var("KARAT_TEST_SITES") else {
-        eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+        eprintln!("KARAT_TEST_SITES is not set, skipped");
         return;
     };
     let src = PathBuf::from(src);
@@ -433,7 +437,7 @@ async fn karat_dev_web_worker_scheduler_satu_proses() {
         .unwrap_or("karat.localhost")
         .to_owned();
 
-    // Direktori sites sementara: config site disalin, `scheduler_tick_interval` 1 hanya di salinan.
+    // A temporary sites directory: the site config is copied, `scheduler_tick_interval` 1 is only in the copy.
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
         .join(format!("dev-smoke-{}", std::process::id()));
     let sites_dir = dir.join("sites");
@@ -455,10 +459,10 @@ async fn karat_dev_web_worker_scheduler_satu_proses() {
     let db = site.config.str("db_name").unwrap_or_default().to_owned();
     assert!(
         !REFUSED_DBS.contains(&db.as_str()),
-        "dev_smoke mengubah DB {db}; pakai DB pribadi dari pristine (scripts/karat-env.sh)"
+        "dev_smoke changes DB {db}; use a private DB from pristine (scripts/karat-env.sh)"
     );
 
-    // SJT uji `save_to_db` ber-log, belum jatuh tempo; SJT lain dihentikan sementara.
+    // The test's SJT `save_to_db` with logging, not due yet; the other SJTs are stopped temporarily.
     let sjt_rows = rows(
         &site,
         "select `name`, `method`, `stopped`, `frequency`, `cron_format`, `create_log`, \
@@ -471,10 +475,11 @@ async fn karat_dev_web_worker_scheduler_satu_proses() {
         .find(|r| text(r.get("method")).as_deref() == Some(SAVE_TO_DB))
         .and_then(|r| text(r.get("name")))
         .expect("SJT save_to_db");
-    // Baris `tabSingles` System Settings apa adanya (urutan baca tanpa ORDER BY, `modified`): `karat scheduler
-    // enable/disable` menulis ulang `enable_scheduler` dan `modified` (`utils/scheduler.py:toggle_scheduler` ->
-    // `frappe.db.set_single_value`), sehingga uji DB lain di DB yang sama (`karat-meta --test dbutil_db`
-    // `get_singles_dict`) melihat urutan dan `modified` berbeda dari oracle bila baris tidak dikembalikan (G3 M5).
+    // The `tabSingles` rows of System Settings as they are (read order without ORDER BY, `modified`):
+    // `karat scheduler enable/disable` rewrites `enable_scheduler` and `modified`
+    // (`utils/scheduler.py:toggle_scheduler` -> `frappe.db.set_single_value`), so other DB tests on the same DB
+    // (`karat-meta --test dbutil_db` `get_singles_dict`) see an order and a `modified` that differ from the oracle if
+    // the rows are not put back (G3 M5).
     let ss_rows = rows(
         &site,
         "select `field`, `value` from `tabSingles` where `doctype` = 'System Settings'",
@@ -493,7 +498,7 @@ async fn karat_dev_web_worker_scheduler_satu_proses() {
     .unwrap_or_default();
     assert_eq!(
         sjl_before, "0",
-        "SJL {sjt} sudah ada sebelum uji: DB bukan dari pristine"
+        "SJL {sjt} already exists before the test: the DB is not from pristine"
     );
     exec_sql(
         &site,
@@ -528,7 +533,8 @@ async fn karat_dev_web_worker_scheduler_satu_proses() {
         .ok()
         .and_then(|p| p.parse().ok())
         .unwrap_or(0u16);
-    // Scheduler mati saat `karat dev` mulai (pristine `enable_scheduler` 0; DB yang pernah di-enable ditertibkan).
+    // The scheduler is off when `karat dev` starts (pristine `enable_scheduler` 0; a DB that was once enabled is set
+    // right).
     let disabled = env
         .run(&["scheduler", "disable"])
         .expect("scheduler disable");
@@ -538,7 +544,7 @@ async fn karat_dev_web_worker_scheduler_satu_proses() {
     let log = dev.text();
     drop(dev);
 
-    // Pemulihan: scheduler mati, SJT seperti semula, SJL uji dan kunci Redis DB ini dibuang.
+    // Restore: the scheduler is off, the SJTs are as before, the test's SJLs and the Redis keys of this DB are dropped.
     let _ = env.run(&["scheduler", "disable"]);
     for r in &sjt_rows {
         let name = text(r.get("name")).unwrap_or_default();
@@ -564,8 +570,8 @@ async fn karat_dev_web_worker_scheduler_satu_proses() {
         &[sjt.clone().into(), started_db.into()],
     )
     .await;
-    // System Settings kembali ke baris semula dalam urutan semula (hapus lalu sisip ulang satu per satu), lalu L1
-    // Single proses lain dibuang lewat bus invalidasi.
+    // System Settings goes back to the original rows in the original order (deleted, then inserted again one by one),
+    // then the L1 Single cache of other processes is dropped through the invalidation bus.
     exec_sql(
         &site,
         "delete from `tabSingles` where `doctype` = 'System Settings'",
@@ -598,7 +604,7 @@ async fn karat_dev_web_worker_scheduler_satu_proses() {
     }
     assert!(
         res.is_ok(),
-        "dev_smoke gagal: {}\nlog: {}\n(isi log {} byte)",
+        "dev_smoke failed: {}\nlog: {}\n(log content {} bytes)",
         res.err().unwrap_or_default(),
         dir.join("dev.log").display(),
         log.len()

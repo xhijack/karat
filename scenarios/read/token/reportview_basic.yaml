@@ -1,11 +1,11 @@
-# Baca list lewat Basic auth (auth.py:validate_auth_via_api_keys cabang basic: base64.b64decode lalu
-# safe_decode().split(":")). Hasil sama dengan token karena user request = user api_key.
+# Reads a list through Basic auth (auth.py:validate_auth_via_api_keys basic branch: base64.b64decode, then
+# safe_decode().split(":")). The result is the same as with a token because the request user = the api_key user.
 name: read/token/reportview_basic
 milestone: M2
 headers:
   Accept: application/json
 steps:
-  - name: reportview.get KT Types sebagai user_limited (Basic)
+  - name: reportview.get KT Types as user_limited (Basic)
     request:
       method: GET
       path: /api/method/frappe.desk.reportview.get
@@ -17,7 +17,7 @@ steps:
         order_by: name asc
     expect_same: [status, raw, headers.set-cookie]
 
-  - name: reportview.get KT Tree sebagai user_perm (Basic, UP tree-a beserta turunan)
+  - name: reportview.get KT Tree as user_perm (Basic, UP tree-a and its descendants)
     request:
       method: GET
       path: /api/method/frappe.desk.reportview.get
@@ -29,7 +29,7 @@ steps:
         order_by: name asc
     expect_same: [status, raw]
 
-  - name: get_count KT Owned sebagai user_limited (Basic, if_owner + share)
+  - name: get_count KT Owned as user_limited (Basic, if_owner + share)
     request:
       method: GET
       path: /api/method/frappe.desk.reportview.get_count

@@ -1,10 +1,11 @@
-# Form Custom Field di Desk (plan.md 3.2 S16, W8): `savedocs` insert dan update Custom Field
+# Custom Field form in Desk (plan.md 3.2 S16, W8): `savedocs` insert and update of a Custom Field
 # (`custom/doctype/custom_field/custom_field.py`: `autoname` `<dt>-<fieldname>`, `set_fieldname` (label -> `custom_`
-# + fieldname huruf kecil), `before_insert`, `validate` (`insert_after`, `idx`), `on_update` (`validate_fields_for_doctype`,
-# `frappe.clear_cache(doctype=)`, `frappe.db.updatedb` ADD COLUMN), Permission Log (`get_permission_log_options`)),
-# `getdoc` form, `get_fields_label` untuk pilihan `insert_after`, hapus oleh System Manager non-Administrator atas
-# Custom Field milik Administrator (`on_trash`: ditolak), lalu hapus oleh Administrator (kolom tetap,
-# `delete_property_setter` field itu, Permission Log "Removed").
+# + lowercase fieldname), `before_insert`, `validate` (`insert_after`, `idx`), `on_update`
+#   (`validate_fields_for_doctype`,
+# `frappe.clear_cache(doctype=)`, `frappe.db.updatedb` ADD COLUMN), Permission Log (`get_permission_log_options`)), the
+# form's `getdoc`, `get_fields_label` for the `insert_after` options, delete by a System Manager who is not
+# Administrator of a Custom Field owned by Administrator (`on_trash`: rejected), then delete by Administrator (the
+# column stays, `delete_property_setter` of that field, Permission Log "Removed").
 name: write/custom_field/form
 as: Administrator
 milestone: M5
@@ -17,14 +18,14 @@ headers:
   X-Requested-With: XMLHttpRequest
   X-Frappe-Doctype: Custom%20Field
 steps:
-  - name: getdoctype Custom Field (meta form)
+  - name: getdoctype Custom Field (form meta)
     request:
       method: GET
       path: /api/method/frappe.desk.form.load.getdoctype
       query: { doctype: Custom Field, with_parent: "1", _: "1797350000101" }
     expect_same: [status, headers.content-type, body]
 
-  - name: get_fields_label KT Customize (pilihan insert_after)
+  - name: get_fields_label KT Customize (insert_after choices)
     request:
       method: GET
       path: /api/method/frappe.custom.doctype.custom_field.custom_field.get_fields_label
@@ -65,7 +66,7 @@ steps:
       - { table: tabCustom Field, where: "dt = 'KT Customize'" }
       - { table: tabPermission Log, where: "for_document = 'KT Customize'" }
 
-  - name: getdoctype KT Customize memuat Custom Field
+  - name: getdoctype KT Customize holds the Custom Field
     request:
       method: GET
       path: /api/method/frappe.desk.form.load.getdoctype
@@ -79,7 +80,7 @@ steps:
       json: { usr: user_sysmgr@example.com, pwd: "Karat#Test1" }
     expect_same: [status, body]
 
-  - name: user_sysmgr hapus Custom Field milik Administrator ditolak
+  - name: user_sysmgr delete of a Custom Field owned by Administrator rejected
     request:
       method: DELETE
       path: /api/resource/Custom Field/KT Customize-custom_e2e_form_field
@@ -91,14 +92,14 @@ steps:
     request: { method: POST, path: /api/method/logout }
     expect_same: [status]
 
-  - name: login Administrator lagi
+  - name: login Administrator again
     request:
       method: POST
       path: /api/method/login
       json: { usr: Administrator, pwd: admin }
     expect_same: [status, body]
 
-  - name: Administrator hapus Custom Field (kolom tetap)
+  - name: Administrator deletes the Custom Field (the column stays)
     request:
       method: DELETE
       path: /api/resource/Custom Field/KT Customize-custom_e2e_form_field
@@ -107,7 +108,7 @@ steps:
       - { table: tabCustom Field, where: "dt = 'KT Customize'" }
       - { table: tabPermission Log, where: "for_document = 'KT Customize'" }
 
-  - name: get_orphaned_columns sesudah hapus
+  - name: get_orphaned_columns after the delete
     request:
       method: GET
       path: /api/method/frappe.custom.doctype.customize_form.customize_form.get_orphaned_columns

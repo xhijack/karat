@@ -1,16 +1,18 @@
-//! ZIP berkas (U5 c, DEV-36, S10): `core/doctype/file/file.py:File.unzip` (726-799), `File.zip_files` (1101-1121), dan
-//! `core/api/file.py:get_max_extract_size`/`get_max_extract_members` (93-102).
+//! File ZIP (U5 c, DEV-36, S10): `core/doctype/file/file.py:File.unzip` (726-799), `File.zip_files` (1101-1121),
+//! and `core/api/file.py:get_max_extract_size`/`get_max_extract_members` (93-102).
 //!
-//! Pembacaan memakai crate `zip` (hanya stored dan deflate). Arsip ditulis sendiri dengan tata letak
-//! `zipfile.ZipFile.writestr` Python (header lokal tanpa data descriptor, versi 20, sistem pembuat Unix, atribut
-//! `0o600 << 16`, nama ganda tetap ditulis), sedangkan data deflate-nya dari crate `zip`. Byte deflate dan timestamp
-//! (`time.localtime` proses oracle) berbeda dari `zlib`/`zipfile`, jadi byte arsip berbeda (DEV-36).
+//! Reading uses the crate `zip` (only stored and deflate). The archive is written here with the layout of Python's
+//! `zipfile.ZipFile.writestr` (local header without data descriptor, version 20, creator system Unix, attributes
+//! `0o600 << 16`, duplicate names are still written), while its deflate data comes from the crate `zip`. The
+//! deflate bytes and the timestamp (`time.localtime` of the oracle process) differ from `zlib`/`zipfile`, so the
+//! archive bytes differ (DEV-36).
 
 use super::content::FileContent;
 use super::store::{self, SiteFiles};
 use super::{ops, perm};
 use crate::{DocState, pyval};
 use indexmap::IndexMap;
+use karat_core::limits::ZIP_BYTES;
 use karat_core::{Ctx, ExcType, FrappeError, FrappeResult, Value};
 use serde_json::Value as Json;
 use std::collections::HashSet;
@@ -45,7 +47,7 @@ pub fn get_max_extract_members(ctx: &Ctx) -> i64 {
     if conf != 0 { conf } else { 1000 }
 }
 
-/// `str(x)` Python untuk nilai field (None -> `"None"`).
+/// Python's `str(x)` for a field value (None -> `"None"`).
 fn py_str(v: Option<&Value>) -> String {
     match v {
         None | Some(Value::Null) => "None".to_owned(),
@@ -53,7 +55,7 @@ fn py_str(v: Option<&Value>) -> String {
     }
 }
 
-/// `zipfile.BadZipFile` (500, tanpa pesan merah).
+/// `zipfile.BadZipFile` (500, without a red message).
 fn bad_zip(msg: &str) -> FrappeError {
     FrappeError::new(ExcType::BadZipFile, msg)
 }
@@ -63,21 +65,21 @@ fn basename(p: &str) -> &str {
     p.rsplit_once('/').map_or(p, |(_, b)| b)
 }
 
-/// Anggota yang diekstrak: `not (is_dir() or filename.startswith("__MACOSX/")) and not
-/// basename(filename).startswith(".")`. `ZipInfo.is_dir` POSIX hanya memeriksa akhiran `/`.
+/// Extracted members: `not (is_dir() or filename.startswith("__MACOSX/")) and not
+/// basename(filename).startswith(".")`. POSIX `ZipInfo.is_dir` only checks the suffix `/`.
 pub fn is_extracted_member(name: &str) -> bool {
     !(name.ends_with('/') || name.starts_with("__MACOSX/")) && !basename(name).starts_with('.')
 }
 
-/// Satu anggota arsip dari central directory.
+/// One archive member from the central directory.
 struct Member {
     index: usize,
     name: String,
     size: u64,
 }
 
-/// `[file for file in z.filelist if ...]` (741-747): anggota yang diekstrak beserta ukuran deklarasi central
-/// directory (`ZipInfo.file_size`, termasuk nilai ZIP64).
+/// `[file for file in z.filelist if ...]` (741-747): extracted members with the size declared in the central
+/// directory (`ZipInfo.file_size`, including ZIP64 values).
 fn list_members(archive: &mut ::zip::ZipArchive<Cursor<Vec<u8>>>) -> FrappeResult<Vec<Member>> {
     let mut members = Vec::new();
     for index in 0..archive.len() {
@@ -99,15 +101,15 @@ fn list_members(archive: &mut ::zip::ZipArchive<Cursor<Vec<u8>>>) -> FrappeResul
     Ok(members)
 }
 
-/// `declared_total_size` (758); `None` bila jumlahnya melewati u64.
+/// `declared_total_size` (758); `None` when the sum exceeds u64.
 fn declared_total(members: &[Member]) -> Option<u64> {
     members
         .iter()
         .try_fold(0u64, |acc, m| acc.checked_add(m.size))
 }
 
-/// `File.unzip()` (726-799): anggota menjadi File baru (folder, `is_private`, dan lampiran dari File ZIP), lalu File
-/// ZIP dihapus. Mengembalikan File baru berurutan seperti central directory.
+/// `File.unzip()` (726-799): members become new Files (folder, `is_private`, and attachment from the ZIP File),
+/// then the ZIP File is deleted. Returns the new Files in central directory order.
 pub async fn unzip(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<Vec<DocState>> {
     let file_url = match st.doc.get("file_url") {
         None | Some(Value::Null) => {
@@ -132,8 +134,8 @@ pub async fn unzip(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<Vec<DocStat
     let bytes = sf
         .read(&zip_path)
         .map_err(|e| store::io_error(&zip_path, &e))?;
-    // `zipfile.ZipFile(zip_path)`: arsip yang tidak terbaca (tanpa end of central directory, central directory
-    // rusak) -> `BadZipFile`. Teks Python untuk kerusakan selain EOCD bisa lain (DEV-36).
+    // `zipfile.ZipFile(zip_path)`: an unreadable archive (no end of central directory, broken central directory)
+    // -> `BadZipFile`. The Python text for damage other than the EOCD may differ (DEV-36).
     let mut archive = ::zip::ZipArchive::new(Cursor::new(bytes))
         .map_err(|_| bad_zip("File is not a zip file"))?;
     let members = list_members(&mut archive)?;
@@ -153,8 +155,8 @@ pub async fn unzip(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<Vec<DocStat
             ),
         )
     };
-    // `sum(file.file_size for file in members)` dengan int Python tak terbatas: jumlah yang melewati u64 (ZIP64
-    // berdeklarasi raksasa) pasti melebihi batas (review G2 C-2: dulu panic di debug, wrap di release).
+    // `sum(file.file_size for file in members)` with Python's unlimited int: a sum that exceeds u64 (ZIP64 with giant
+    // declarations) certainly exceeds the limit (review G2 C-2: formerly a panic in debug, a wrap in release).
     let within = declared_total(&members)
         .and_then(|d| i64::try_from(d).ok())
         .is_some_and(|d| d <= max_extracted_size);
@@ -172,7 +174,8 @@ pub async fn unzip(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<Vec<DocStat
     )
     .await;
     if let Err(e) = res {
-        // `except Exception`: File anak yang sudah tersimpan dihapus (`ignore_permissions`, `force`), lalu raise.
+        // `except Exception`: child Files that are already saved are deleted (`ignore_permissions`, `force`), then
+        // raise.
         for f in &files {
             let name = f.doc.get("name").cloned().unwrap_or(Value::Null);
             crate::delete::delete_doc(
@@ -194,7 +197,7 @@ pub async fn unzip(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<Vec<DocStat
     Ok(files)
 }
 
-/// Badan `try` di `File.unzip` (771-794).
+/// Body of the `try` in `File.unzip` (771-794).
 async fn extract_members(
     ctx: &mut Ctx,
     st: &DocState,
@@ -203,7 +206,7 @@ async fn extract_members(
     max_extracted_size: i64,
     files: &mut Vec<DocState>,
 ) -> FrappeResult<()> {
-    // `z.read(name)` memakai `getinfo(name)`: entri TERAKHIR bernama sama di central directory.
+    // `z.read(name)` uses `getinfo(name)`: the LAST entry with that name in the central directory.
     let mut last: IndexMap<&str, usize> = IndexMap::new();
     for m in members {
         last.insert(m.name.as_str(), m.index);
@@ -239,9 +242,10 @@ async fn extract_members(
     Ok(())
 }
 
-/// Galat `z.read(name)`.
+/// Error of `z.read(name)`.
 enum ReadError {
-    /// `zipfile.BadZipFile` (header lokal, CRC, data deflate rusak): ditangkap `File.unzip` menjadi pesan merah.
+    /// `zipfile.BadZipFile` (broken local header, CRC, or deflate data): caught by `File.unzip` and turned into a red
+    /// message.
     Bad,
     /// `RuntimeError("File %r is encrypted, password required for extraction")`.
     Encrypted(String),
@@ -265,8 +269,9 @@ impl ReadError {
     }
 }
 
-/// `ZipFile.read(name)`. Metode kompresi selain stored/deflate (bzip2, lzma, zstd yang didukung `zipfile` Python
-/// 3.14) tidak didukung build crate `zip` ini dan diperlakukan sebagai arsip rusak (DEV-36).
+/// `ZipFile.read(name)`. Compression methods other than stored/deflate (bzip2, lzma, zstd, which Python 3.14's
+/// `zipfile` supports) are not supported by this build of the crate `zip` and are treated as a broken archive
+/// (DEV-36).
 fn read_member(
     archive: &mut ::zip::ZipArchive<Cursor<Vec<u8>>>,
     index: usize,
@@ -280,9 +285,9 @@ fn read_member(
         return Err(ReadError::Encrypted(name.to_owned()));
     }
     let f = archive.by_index(index).map_err(|_| ReadError::Bad)?;
-    // `ZipExtFile` membaca paling banyak `file_size` byte lalu memeriksa CRC; data yang mengembang melebihi
-    // deklarasinya adalah arsip rusak (`BadZipFile`). Dibatasi eksplisit supaya pemakaian memori per anggota tidak
-    // bergantung pada batas internal crate (review G2 C-2).
+    // `ZipExtFile` reads at most `file_size` bytes and then checks the CRC; data that expands beyond its
+    // declaration is a broken archive (`BadZipFile`). Limited explicitly so that memory use per member does not
+    // depend on an internal limit of the crate (review G2 C-2).
     let mut out = Vec::new();
     f.take(declared.saturating_add(1))
         .read_to_end(&mut out)
@@ -293,13 +298,18 @@ fn read_member(
     Ok(out)
 }
 
-/// `File.zip_files(files)` (1101-1121): nama yang sama atau folder dilewati, File tanpa izin baca (hook
-/// `has_permission` File) dilewati diam-diam, nama yang tidak ada -> `DoesNotExistError`. Unsur selain string (dict,
-/// angka) dilewati (`isinstance(_file, File)` gagal).
+/// `File.zip_files(files)` (1101-1121): repeated names and folders are skipped, a File without read permission (the
+/// `has_permission` hook of File) is skipped silently, a name that does not exist -> `DoesNotExistError`. Elements
+/// other than strings (dict, number) are skipped (`isinstance(_file, File)` fails). Like upstream, only the
+/// compressed result is held; the total of its raw contents is limited to [`ZIP_BYTES`].
 pub async fn zip_files(ctx: &mut Ctx, files: &[Json]) -> FrappeResult<Vec<u8>> {
     let mut requested: HashSet<String> = HashSet::new();
     let mut added: HashSet<String> = HashSet::new();
-    let mut entries: Vec<(String, Vec<u8>)> = Vec::new();
+    let mut packed: Vec<Packed> = Vec::new();
+    let internal = |e: String| FrappeError::internal(format!("zip_files: {e}"));
+    let max = u64::try_from(ops::get_max_file_size(ctx).await?).unwrap_or(0);
+    let max = max.max(ZIP_BYTES);
+    let mut left = max;
     for item in files {
         let Json::String(name) = item else {
             continue;
@@ -329,8 +339,22 @@ pub async fn zip_files(ctx: &mut Ctx, files: &[Json]) -> FrappeResult<Vec<u8>> {
             }
             Some(v) => pyval::cstr(v),
         };
-        let content = ops::get_content(ctx, &mut st).await?;
-        entries.push((file_name, content.to_bytes()));
+        let content = ops::load_content(ctx, &mut st).await?;
+        let Some(rest) = left.checked_sub(content.as_bytes().len() as u64) else {
+            return Err(ctx.throw(
+                ExcType::ValidationError,
+                format!(
+                    "The selected files are too large to zip together: the limit is {} MB",
+                    max / 1_048_576
+                ),
+            ));
+        };
+        left = rest;
+        packed.push(
+            karat_http::tasks::blocking(move || pack(&file_name, content.as_bytes()))
+                .await?
+                .map_err(internal)?,
+        );
     }
     let now = time::OffsetDateTime::now_utc();
     let stamp = DosTime::from_parts(
@@ -341,10 +365,12 @@ pub async fn zip_files(ctx: &mut Ctx, files: &[Json]) -> FrappeResult<Vec<u8>> {
         now.minute(),
         now.second(),
     );
-    write_archive(&entries, stamp).map_err(|e| FrappeError::internal(format!("zip_files: {e}")))
+    karat_http::tasks::blocking(move || assemble(&packed, stamp))
+        .await?
+        .map_err(internal)
 }
 
-/// Tanggal dan waktu MS-DOS (`ZipInfo.date_time`).
+/// MS-DOS date and time (`ZipInfo.date_time`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DosTime {
     pub date: u16,
@@ -362,7 +388,7 @@ impl DosTime {
     }
 }
 
-/// Data satu anggota setelah kompresi.
+/// Data of one member after compression.
 struct Packed {
     name: Vec<u8>,
     flags: u16,
@@ -372,7 +398,7 @@ struct Packed {
     size: u32,
 }
 
-/// `ZipInfo._encodeFilenameFlags`: ASCII apa adanya, selain itu UTF-8 dengan bit 11. Nama dipotong di NUL pertama
+/// `ZipInfo._encodeFilenameFlags`: ASCII as is, otherwise UTF-8 with bit 11. The name is cut at the first NUL
 /// (`_sanitize_filename`).
 fn encode_name(name: &str) -> (Vec<u8>, u16) {
     let name = name.split('\0').next().unwrap_or_default();
@@ -383,61 +409,53 @@ fn encode_name(name: &str) -> (Vec<u8>, u16) {
     }
 }
 
-/// Deflate setiap isi lewat crate `zip` (arsip sementara bernama indeks, karena crate menolak nama ganda yang
-/// diterima `zipfile`), lalu ambil data mentah, CRC, dan metodenya.
-fn pack(entries: &[(String, Vec<u8>)]) -> Result<Vec<Packed>, String> {
+/// Deflate one content through the crate `zip` (a temporary archive, because the crate rejects duplicate names that
+/// `zipfile` accepts), then take the raw data, CRC, and method.
+fn pack(name: &str, data: &[u8]) -> Result<Packed, String> {
     let mut w = ::zip::ZipWriter::new(Cursor::new(Vec::new()));
     let opts = ::zip::write::SimpleFileOptions::default()
         .compression_method(::zip::CompressionMethod::Deflated);
-    for (i, (_, data)) in entries.iter().enumerate() {
-        w.start_file(i.to_string(), opts)
-            .map_err(|e| e.to_string())?;
-        w.write_all(data).map_err(|e| e.to_string())?;
-    }
+    w.start_file("0", opts).map_err(|e| e.to_string())?;
+    w.write_all(data).map_err(|e| e.to_string())?;
     let buf = w.finish().map_err(|e| e.to_string())?.into_inner();
     let mut r = ::zip::ZipArchive::new(Cursor::new(buf)).map_err(|e| e.to_string())?;
-    let mut out = Vec::with_capacity(entries.len());
-    for (i, (name, data)) in entries.iter().enumerate() {
-        let mut f = r.by_index_raw(i).map_err(|e| e.to_string())?;
-        let method = match f.compression() {
-            ::zip::CompressionMethod::Stored => 0,
-            _ => 8,
-        };
-        let crc = f.crc32();
-        let mut raw = Vec::new();
-        f.read_to_end(&mut raw).map_err(|e| e.to_string())?;
-        let (name, flags) = encode_name(name);
-        out.push(Packed {
-            name,
-            flags,
-            method,
-            crc,
-            data: raw,
-            size: u32::try_from(data.len()).map_err(|_| "anggota > 4 GiB (ZIP64)".to_owned())?,
-        });
-    }
-    Ok(out)
+    let mut f = r.by_index_raw(0).map_err(|e| e.to_string())?;
+    let method = match f.compression() {
+        ::zip::CompressionMethod::Stored => 0,
+        _ => 8,
+    };
+    let crc = f.crc32();
+    let mut raw = Vec::new();
+    f.read_to_end(&mut raw).map_err(|e| e.to_string())?;
+    let (name, flags) = encode_name(name);
+    Ok(Packed {
+        name,
+        flags,
+        method,
+        crc,
+        data: raw,
+        size: u32::try_from(data.len()).map_err(|_| "member > 4 GiB (ZIP64)".to_owned())?,
+    })
 }
 
 fn u32_of(n: usize) -> Result<u32, String> {
-    u32::try_from(n).map_err(|_| "arsip > 4 GiB (ZIP64)".to_owned())
+    u32::try_from(n).map_err(|_| "archive > 4 GiB (ZIP64)".to_owned())
 }
 
 fn u16_of(n: usize) -> Result<u16, String> {
-    u16::try_from(n)
-        .map_err(|_| "terlalu banyak anggota atau nama terlalu panjang (ZIP64)".to_owned())
+    u16::try_from(n).map_err(|_| "too many members or a name that is too long (ZIP64)".to_owned())
 }
 
-/// Arsip dengan tata letak `zipfile.ZipFile(BytesIO, "w", ZIP_DEFLATED)` + `writestr(nama, isi)` per anggota.
-pub fn write_archive(entries: &[(String, Vec<u8>)], stamp: DosTime) -> Result<Vec<u8>, String> {
-    let packed = pack(entries)?;
+/// An archive with the layout of `zipfile.ZipFile(BytesIO, "w", ZIP_DEFLATED)` + `writestr(name, content)` per
+/// member.
+fn assemble(packed: &[Packed], stamp: DosTime) -> Result<Vec<u8>, String> {
     let mut out: Vec<u8> = Vec::new();
     let mut central: Vec<u8> = Vec::new();
-    for p in &packed {
+    for p in packed {
         let offset = u32_of(out.len())?;
         let csize = u32_of(p.data.len())?;
         let nlen = u16_of(p.name.len())?;
-        // Header lokal: `<4s2B4HL2L2H`.
+        // Local header: `<4s2B4HL2L2H`.
         out.extend_from_slice(b"PK\x03\x04");
         out.extend_from_slice(&[20, 0]);
         for v in [p.flags, p.method, stamp.time, stamp.date] {
@@ -450,7 +468,7 @@ pub fn write_archive(entries: &[(String, Vec<u8>)], stamp: DosTime) -> Result<Ve
         out.extend_from_slice(&0u16.to_le_bytes());
         out.extend_from_slice(&p.name);
         out.extend_from_slice(&p.data);
-        // Central directory: `<4s4B4HL2L5H2L`, sistem pembuat 3 (Unix), atribut `0o600 << 16`.
+        // Central directory: `<4s4B4HL2L5H2L`, creator system 3 (Unix), attributes `0o600 << 16`.
         central.extend_from_slice(b"PK\x01\x02");
         central.extend_from_slice(&[20, 3, 20, 0]);
         for v in [p.flags, p.method, stamp.time, stamp.date] {
@@ -487,13 +505,21 @@ pub fn write_archive(entries: &[(String, Vec<u8>)], stamp: DosTime) -> Result<Ve
 mod tests {
     use super::*;
 
+    fn write_archive(entries: &[(String, Vec<u8>)], stamp: DosTime) -> Result<Vec<u8>, String> {
+        let packed: Vec<Packed> = entries
+            .iter()
+            .map(|(name, data)| pack(name, data))
+            .collect::<Result<_, _>>()?;
+        assemble(&packed, stamp)
+    }
+
     fn read_all(buf: Vec<u8>) -> Vec<(String, Vec<u8>, u32)> {
-        let mut r = ::zip::ZipArchive::new(Cursor::new(buf)).expect("arsip");
+        let mut r = ::zip::ZipArchive::new(Cursor::new(buf)).expect("archive");
         let mut out = Vec::new();
         for i in 0..r.len() {
-            let mut f = r.by_index(i).expect("anggota");
+            let mut f = r.by_index(i).expect("member");
             let mut b = Vec::new();
-            f.read_to_end(&mut b).expect("baca");
+            f.read_to_end(&mut b).expect("read");
             out.push((
                 f.name().expect("nama").into_owned(),
                 b,
@@ -504,7 +530,7 @@ mod tests {
     }
 
     #[test]
-    fn arsip_terbaca_dan_isi_sama() {
+    fn archive_readable_and_content_identical() {
         let entries = vec![
             ("a.txt".to_owned(), b"isi a\n".to_vec()),
             ("kosong.txt".to_owned(), Vec::new()),
@@ -525,24 +551,24 @@ mod tests {
     }
 
     #[test]
-    fn nama_ganda_ditulis_dua_kali_seperti_zipfile() {
+    fn duplicate_name_written_twice_like_zipfile() {
         let entries = vec![
             ("a.txt".to_owned(), b"satu".to_vec()),
             ("a.txt".to_owned(), b"dua".to_vec()),
         ];
         let buf = write_archive(&entries, DosTime::from_parts(2026, 1, 1, 0, 0, 0)).expect("zip");
-        // Dua header lokal dan dua entri central directory.
+        // Two local headers and two central directory entries.
         let locals = buf.windows(4).filter(|w| *w == b"PK\x03\x04").count();
         let centrals = buf.windows(4).filter(|w| *w == b"PK\x01\x02").count();
         assert_eq!((locals, centrals), (2, 2));
-        // EOCD mencatat 2 entri.
+        // The EOCD records 2 entries.
         let eocd = buf.len() - 22;
         assert_eq!(&buf[eocd..eocd + 4], b"PK\x05\x06");
         assert_eq!(u16::from_le_bytes([buf[eocd + 10], buf[eocd + 11]]), 2);
     }
 
     #[test]
-    fn header_seperti_zipfile_python() {
+    fn headers_like_python_zipfile() {
         // `zipfile.ZipFile(BytesIO(), "w", ZIP_DEFLATED).writestr(ZipInfo("a.txt", (2026, 1, 1, 0, 0, 0)), b"x")`:
         // 504b0304 1400 0000 0800 0000 215c ...
         let buf = write_archive(
@@ -570,19 +596,19 @@ mod tests {
     }
 
     #[test]
-    fn anggota_yang_dilewati() {
+    fn skipped_members() {
         assert!(is_extracted_member("a.txt"));
         assert!(is_extracted_member("sub/b.txt"));
         assert!(!is_extracted_member("sub/"));
         assert!(!is_extracted_member("__MACOSX/._a.txt"));
         assert!(!is_extracted_member("sub/.tersembunyi"));
         assert!(!is_extracted_member(".env"));
-        // Garis miring terbalik bukan pemisah di POSIX.
+        // A backslash is not a separator on POSIX.
         assert!(is_extracted_member("dir\\.x"));
     }
 
-    /// ZIP64 seperti `mkzip64.py` reviewer G2 (C-2): anggota stored `e2e-a.txt` berdeklarasi 2^64-1000 byte dan
-    /// `e2e-b.txt` 2000 byte. `zipfile` Python membaca keduanya dan `sum()` > 25 MiB.
+    /// ZIP64 like `mkzip64.py` of the G2 reviewer (C-2): stored members `e2e-a.txt` declared as 2^64-1000 bytes and
+    /// `e2e-b.txt` as 2000 bytes. Python's `zipfile` reads both, and `sum()` > 25 MiB.
     fn zip64_overflow() -> Vec<u8> {
         fn put(b: &mut Vec<u8>, parts: &[&[u8]]) {
             for p in parts {
@@ -671,12 +697,12 @@ mod tests {
         out
     }
 
-    /// Review G2 C-2: jumlah ukuran deklarasi ZIP64 yang melewati u64 tidak panic/wrap, tetapi `None` (= lebih
-    /// besar dari batas apa pun, seperti `sum()` Python); arsip biasa tetap dijumlah.
+    /// Review G2 C-2: a sum of declared ZIP64 sizes that exceeds u64 does not panic/wrap, but gives `None` (= larger
+    /// than any limit, like Python's `sum()`); a normal archive is still summed.
     #[test]
-    fn jumlah_deklarasi_zip64_tidak_overflow() {
+    fn zip64_declared_count_does_not_overflow() {
         let mut archive = ::zip::ZipArchive::new(Cursor::new(zip64_overflow())).expect("zip64");
-        let members = list_members(&mut archive).expect("anggota");
+        let members = list_members(&mut archive).expect("member");
         let sizes: Vec<u64> = members.iter().map(|m| m.size).collect();
         assert_eq!(sizes, [u64::MAX - 999, 2000]);
         assert_eq!(declared_total(&members), None);
@@ -688,17 +714,17 @@ mod tests {
             DosTime::from_parts(2026, 1, 1, 0, 0, 0),
         )
         .expect("zip");
-        let mut archive = ::zip::ZipArchive::new(Cursor::new(buf)).expect("arsip");
+        let mut archive = ::zip::ZipArchive::new(Cursor::new(buf)).expect("archive");
         assert_eq!(
-            declared_total(&list_members(&mut archive).expect("anggota")),
+            declared_total(&list_members(&mut archive).expect("member")),
             Some(340)
         );
     }
 
-    /// Anggota yang mengembang melebihi ukuran deklarasinya dibaca paling banyak deklarasi + 1 byte lalu ditolak
-    /// sebagai arsip rusak (`ZipExtFile` membaca `file_size` byte, CRC gagal -> `BadZipFile`).
+    /// A member that expands beyond its declared size is read up to the declaration + 1 byte at most and then rejected
+    /// as a broken archive (`ZipExtFile` reads `file_size` bytes, the CRC fails -> `BadZipFile`).
     #[test]
-    fn anggota_melebihi_deklarasi_ditolak() {
+    fn members_over_declared_count_rejected() {
         let mut buf = write_archive(
             &[("a.txt".to_owned(), vec![b'x'; 100_000])],
             DosTime::from_parts(2026, 1, 1, 0, 0, 0),
@@ -707,14 +733,14 @@ mod tests {
         let local = buf
             .windows(4)
             .position(|w| w == b"PK\x03\x04")
-            .expect("lokal");
+            .expect("local");
         let central = buf
             .windows(4)
             .position(|w| w == b"PK\x01\x02")
             .expect("central");
         buf[local + 22..local + 26].copy_from_slice(&5u32.to_le_bytes());
         buf[central + 24..central + 28].copy_from_slice(&5u32.to_le_bytes());
-        let mut archive = ::zip::ZipArchive::new(Cursor::new(buf)).expect("arsip");
+        let mut archive = ::zip::ZipArchive::new(Cursor::new(buf)).expect("archive");
         assert!(matches!(
             read_member(&mut archive, 0, "a.txt"),
             Err(ReadError::Bad)

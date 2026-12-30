@@ -1,24 +1,25 @@
-# ADR 0008 opsi B2 (K-M5-15, DEV-54; FR-AUTH-7, M5 S8/G1). Request pertama sesudah reset (cache Redis oracle
-# dikosongkan FLUSHALL, tanpa `<db>|installed_app_modules`) berjalan sebagai Administrator di upstream sampai
-# `LoginManager`: `frappe/app.py:init_request` -> `frappe/__init__.py:init(is_request=True)` ->
-# `setup_module_map(include_all_apps=False)` -> `get_installed_apps` -> `connect()` dengan `set_admin_as_user=True`
-# (`set_user("Administrator")`). Login gagal pertama memuat `exception` + `exc` traceback (`utils/response.py:report_error`,
-# `is_traceback_allowed` -> `is_system_user()`), dan Activity Log `auth.py:LoginManager.fail` ber-owner/modified_by
-# Administrator. Karat Guest sejak awal request (DEV-54, fail-safe). Langkah 2 (cache hangat) wajib sama persis. User
-# tidak ada, jadi hanya tracker IP yang naik (2 kali); login Administrator langkah 3 mereset tracker IP.
-# dbdiff skenario `off` (DEV-54): baris Activity Log langkah 1 berbeda owner/modified_by (Administrator vs Guest) dan
-# dbdiff tidak bisa memaafkan satu baris saja. Akibatnya tulisan lain skenario ini tidak dibandingkan dbdiff:
-# langkah 3-4 juga menulis Activity Log Login/Logout (`activity_log/feed.py:login_feed`/`logout_feed`), baris
-# `tabSessions` (dibuat lalu dihapus logout), dan `tabUser.last_login`/`last_ip`/`last_active`
-# (`auth.py:LoginManager.post_login` -> `sessions.py:Session.start`). Yang dibandingkan hanya kolom `db_check`:
-# langkah 1-2 Activity Log login gagal; langkah 3-4 (G1-fix-b, bukti OE) Activity Log Login/Logout Administrator dan
-# `tabSessions` kolom `user`/`status` (tanpa `sid`, `sessiondata`, `ipaddress`, `lastupdate`; snapshot v5 tanpa
-# Activity Log Administrator dan tanpa `tabSessions`). `tabUser.last_*` tidak dicek (`last_ip` beda IP sisi). Login/
-# logout Administrator juga dijaga dbdiff di `write/auth/login_lockout` (dbdiff auto); review G1 G1D-5.
-# Isolasi opt-in dari dbdiff penuh (K-M5-73 b; gladi G4 W7b G4-A): baris Activity Log langkah 1 tetap berbeda
-# owner/modified_by sampai reset berikutnya, jadi segmen dbdiff penuh sesudahnya selalu gagal oleh DEV-54. Harness
-# mengambil titik dbdiff penuh tepat sebelum skenario ini, sesudahnya membandingkan skema kedua DB lalu memulihkan kedua
-# DB ke pristine; asersi dan `db_check` di bawah tidak berubah.
+# ADR 0008 option B2 (K-M5-15, DEV-54; FR-AUTH-7, M5 S8/G1). The first request after a reset (the oracle's Redis cache
+# emptied by FLUSHALL, without `<db>|installed_app_modules`) runs as Administrator in upstream until `LoginManager`:
+# `frappe/app.py:init_request` -> `frappe/__init__.py:init(is_request=True)` ->
+# `setup_module_map(include_all_apps=False)` -> `get_installed_apps` -> `connect()` with `set_admin_as_user=True`
+# (`set_user("Administrator")`). The first failed login contains `exception` + the `exc` traceback
+# (`utils/response.py:report_error`, `is_traceback_allowed` -> `is_system_user()`), and the Activity Log of
+# `auth.py:LoginManager.fail` has owner/modified_by Administrator. Karat is Guest from the start of the request (DEV-54,
+# fail-safe). Step 2 (warm cache) must be exactly the same. The user does not exist, so only the IP tracker goes up (2
+# times); the Administrator login in step 3 resets the IP tracker. The scenario dbdiff is `off` (DEV-54): the Activity
+# Log row of step 1 differs in owner/modified_by (Administrator vs Guest) and dbdiff cannot forgive just one row. As a
+# result dbdiff does not compare the other writes of this scenario: steps 3-4 also write the Login/Logout Activity Log
+# (`activity_log/feed.py:login_feed`/`logout_feed`), the `tabSessions` row (created, then deleted by logout), and
+# `tabUser.last_login`/`last_ip`/`last_active` (`auth.py:LoginManager.post_login` -> `sessions.py:Session.start`). Only
+# the `db_check` columns are compared: steps 1-2 the failed-login Activity Log; steps 3-4 (G1-fix-b, OE evidence) the
+# Administrator Login/Logout Activity Log and the `tabSessions` columns `user`/`status` (without `sid`, `sessiondata`,
+# `ipaddress`, `lastupdate`; snapshot v5 has no Administrator Activity Log and no `tabSessions`). `tabUser.last_*` is
+# not checked (`last_ip`: the IP differs per side). The Administrator login/logout is also guarded by the dbdiff in
+# `write/auth/login_lockout` (dbdiff auto); review G1 G1D-5. Opt-in isolation from the full dbdiff (K-M5-73 b; G4
+# rehearsal W7b G4-A): the Activity Log row of step 1 stays different in owner/modified_by until the next reset, so the
+# full dbdiff segment after it always fails because of DEV-54. The harness takes the full dbdiff point right before this
+# scenario, and after it compares the schema of both DBs and restores both DBs to pristine; the assertions and
+# `db_check` below do not change.
 name: write/auth/login_fail_cold_cache
 milestone: M5
 isolation: reset
@@ -26,13 +27,13 @@ db_diff: { mode: off, deviation: DEV-54 }
 full_dbdiff:
   isolate: DEV-54
   reason: >-
-    langkah 1 (DEV-54) menulis baris tabActivity Log login gagal ber-owner/modified_by Administrator di oracle dan Guest
-    di Karat; dbdiff isi tidak bisa memaafkan satu baris tanpa melonggarkan tabel, dan kolom lain baris itu dibandingkan
-    db_check langkah 1
+    step 1 (DEV-54) writes a tabActivity Log row for the failed login with owner/modified_by Administrator on the
+    oracle and Guest on Karat; the content dbdiff cannot forgive a single row without loosening the table, and the
+    other columns of that row are compared by the db_check of step 1
 headers:
   Accept: application/json
 steps:
-  - name: login gagal pertama sesudah reset (cache app oracle dingin)
+  - name: first failed login after a reset (oracle app cache cold)
     request:
       method: POST
       path: /api/method/login
@@ -44,7 +45,7 @@ steps:
         where: "user = 'cold-cache-a@example.com'"
         columns: [subject, operation, status, user, owner, modified_by]
 
-  - name: login gagal kedua (cache app hangat) sama persis
+  - name: second failed login (app cache warm) exactly the same
     request:
       method: POST
       path: /api/method/login
@@ -55,7 +56,7 @@ steps:
         where: "user = 'cold-cache-b@example.com'"
         columns: [subject, operation, status, user, owner, modified_by]
 
-  - name: login Administrator (tracker IP direset)
+  - name: login Administrator (IP tracker is reset)
     request:
       method: POST
       path: /api/method/login

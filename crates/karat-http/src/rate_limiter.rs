@@ -1,16 +1,17 @@
-//! `conf.rate_limit` (FR-AUTH-7, M5-D14; memecah S-HTTP-13): `frappe/rate_limiter.py:apply`, `update`, `respond`, dan
+//! `conf.rate_limit` (FR-AUTH-7, M5-D14; splits S-HTTP-13): `frappe/rate_limiter.py:apply`, `update`, `respond`, and
 //! `RateLimiter` (15-101).
 //!
-//! Bila config site `rate_limit` truthy (`{"limit": L, "window": W}`), hook `before_request` membuat `RateLimiter`:
-//! kunci `<db>|rate-limit-counter-<floor(now / W)>` menjumlah **mikrodetik durasi request** di jendela itu (`update`
-//! sesudah respons, `DEFAULT_AFTER_RESPONSE_CALLBACKS`), dan request ditolak `TooManyRequestsError` 429 bila jumlah
-//! saat request dimulai > `L * 1e6`. `process_response` menulis `X-RateLimit-Reset`, `X-RateLimit-Limit`,
-//! `X-RateLimit-Remaining` (dibulatkan ke juta terdekat), dan `Retry-After` bila ditolak. Request non-JSON yang ditolak
-//! dijawab `Response("Too Many Requests", status=429)` (`respond`). Oracle tidak punya `conf.rate_limit` dan config
-//! oracle tidak boleh diubah, jadi perilaku ini diuji unit dari source.
+//! If the site config `rate_limit` is truthy (`{"limit": L, "window": W}`), the `before_request` hook creates a
+//! `RateLimiter`: the key `<db>|rate-limit-counter-<floor(now / W)>` adds up the **microseconds of request duration**
+//! in that window (`update` after the response, `DEFAULT_AFTER_RESPONSE_CALLBACKS`), and a request is rejected with
+//! `TooManyRequestsError` 429 if the total at the start of the request is > `L * 1e6`. `process_response` writes
+//! `X-RateLimit-Reset`, `X-RateLimit-Limit`, `X-RateLimit-Remaining` (rounded to the nearest million), and
+//! `Retry-After` if rejected. A rejected non-JSON request is answered with `Response("Too Many Requests", status=429)`
+//! (`respond`). The oracle has no `conf.rate_limit` and the oracle config must not be changed, so this behaviour is
+//! unit tested from the source.
 //!
-//! Galat Redis tidak ditelan (perintah redis-py mentah, `karat_core::cache::SiteCache::raw_*`). Waktu dari jam request
-//! (D-2), bukan `time.time()`.
+//! Redis errors are not swallowed (raw redis-py commands, `karat_core::cache::SiteCache::raw_*`). The time comes from
+//! the request clock (D-2), not `time.time()`.
 
 use axum::http::{HeaderName, HeaderValue};
 use axum::response::Response;
@@ -20,7 +21,8 @@ use serde_json::Value as Json;
 use std::sync::OnceLock;
 use time::OffsetDateTime;
 
-/// Jendela (`window`) dan nomor jendela: `int` bila `window` int, `float` bila `window` float (`divmod` Python).
+/// The window (`window`) and the window number: `int` if `window` is an int, `float` if `window` is a float (Python
+/// `divmod`).
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Num {
     Int(i64),
@@ -32,29 +34,29 @@ impl Num {
     fn py_str(self) -> String {
         match self {
             Num::Int(i) => i.to_string(),
-            // `repr(float)` terpendek half-even, satu implementasi (G1D-3, permintaan handoff-g1fix).
+            // The shortest `repr(float)`, half-even, one implementation (G1D-3, request from handoff-g1fix).
             Num::Float(f) => karat_core::json::py_float_repr(f),
         }
     }
 }
 
-/// `frappe.local.rate_limiter` (`RateLimiter`, `__slots__` 33-46). Disimpan di `ctx.ext` oleh
+/// `frappe.local.rate_limiter` (`RateLimiter`, `__slots__` 33-46). Stored in `ctx.ext` by
 /// `pipeline::before_request`.
 #[derive(Debug)]
 pub struct RateLimiter {
     /// `int(limit * 1000000)`.
     limit: i64,
     window: Num,
-    /// `time.time()` saat dibuat, mikrodetik epoch.
+    /// `time.time()` at creation, epoch microseconds.
     start_us: i64,
-    /// `<db>|`-less: `rate-limit-counter-<window_number>` (prefix ditambah [`SiteCache`]).
+    /// Without `<db>|`: `rate-limit-counter-<window_number>` (the prefix is added by [`SiteCache`]).
     key: String,
     counter: i64,
     remaining: i64,
     /// `window - spent`.
     reset: Num,
     rejected: bool,
-    /// `self.end` (`record_request_end` sekali; `headers()` di `process_response` lalu `update()` sesudah respons).
+    /// `self.end` (`record_request_end` once; `headers()` in `process_response`, then `update()` after the response).
     end_us: OnceLock<i64>,
 }
 
@@ -63,8 +65,8 @@ fn micros(t: OffsetDateTime) -> i64 {
 }
 
 impl RateLimiter {
-    /// `apply()` sampai `RateLimiter.__init__` sebelum membaca Redis: `rate_limit["limit"]`, `rate_limit["window"]`,
-    /// `int(limit * 1000000)`, `divmod(int(start), window)`. `None` bila `conf.rate_limit` falsy (`if rate_limit:`).
+    /// `apply()` up to `RateLimiter.__init__` before it reads Redis: `rate_limit["limit"]`, `rate_limit["window"]`,
+    /// `int(limit * 1000000)`, `divmod(int(start), window)`. `None` if `conf.rate_limit` is falsy (`if rate_limit:`).
     pub fn from_conf(conf: &Json, now: OffsetDateTime) -> FrappeResult<Option<RateLimiter>> {
         if !karat_core::pystr::truthy(conf) {
             return Ok(None);
@@ -91,9 +93,9 @@ impl RateLimiter {
             Json::Bool(b) => i64::from(*b) * 1_000_000,
             Json::Number(n) => match (n.as_i64(), n.as_f64()) {
                 (Some(i), _) => i.saturating_mul(1_000_000),
-                // `int(float)`: dipotong ke arah nol.
+                // `int(float)`: truncated towards zero.
                 (None, Some(f)) => (f * 1_000_000.0).trunc() as i64,
-                _ => return Err(value_error("limit di luar rentang")),
+                _ => return Err(value_error("limit out of range")),
             },
             other => {
                 return Err(type_error(&format!(
@@ -104,7 +106,7 @@ impl RateLimiter {
         };
         let window_json = map.get("window").ok_or_else(|| key_error("window"))?;
         let start_us = micros(now);
-        // `int(self.start)`: detik penuh.
+        // `int(self.start)`: whole seconds.
         let start_s = start_us.div_euclid(1_000_000);
         let (window, window_number, spent) = match window_json {
             Json::Bool(b) => window_int(start_s, i64::from(*b))?,
@@ -112,14 +114,14 @@ impl RateLimiter {
                 (Some(w), _) => window_int(start_s, w)?,
                 (None, Some(w)) => {
                     if w == 0.0 {
-                        // `ZeroDivisionError` (turunan `ArithmeticError`; kelas itu tidak ada di `ExcType`).
+                        // `ZeroDivisionError` (derived from `ArithmeticError`; that class is not in `ExcType`).
                         return Err(FrappeError::new(ExcType::ArithmeticError, "float divmod()"));
                     }
                     let s = start_s as f64;
                     let q = (s / w).floor();
                     (Num::Float(w), Num::Float(q), Num::Float(s - q * w))
                 }
-                _ => return Err(value_error("window di luar rentang")),
+                _ => return Err(value_error("window out of range")),
             },
             other => {
                 return Err(type_error(&format!(
@@ -147,8 +149,8 @@ impl RateLimiter {
         }))
     }
 
-    /// Sisa `RateLimiter.__init__`: `counter = cint(frappe.cache.get(key))`; jendela baru -> `incrby(key, 0)` lalu
-    /// `expire(key, window)`; `remaining = max(limit - counter, 0)`.
+    /// The rest of `RateLimiter.__init__`: `counter = cint(frappe.cache.get(key))`; a new window -> `incrby(key, 0)`,
+    /// then `expire(key, window)`; `remaining = max(limit - counter, 0)`.
     pub async fn load(&mut self, cache: &SiteCache) -> FrappeResult<()> {
         let raw = cache.raw_get(&self.key).await?;
         self.counter = raw.as_deref().map_or(0, karat_core::pystr::cint_str);
@@ -156,10 +158,10 @@ impl RateLimiter {
             cache.raw_incrby(&self.key, 0).await?;
             let secs = match self.window {
                 Num::Int(w) => u64::try_from(w).unwrap_or(0),
-                // redis-py `expire(name, time)` dengan float: Redis menolak non-integer.
+                // redis-py `expire(name, time)` with a float: Redis rejects non-integers.
                 Num::Float(w) if w.fract() == 0.0 && w >= 0.0 => w as u64,
                 Num::Float(_) => {
-                    // `redis.exceptions.ResponseError` (Redis menolak `EXPIRE` non-integer).
+                    // `redis.exceptions.ResponseError` (Redis rejects a non-integer `EXPIRE`).
                     return Err(FrappeError::new(
                         ExcType::Exception,
                         "value is not an integer or out of range",
@@ -172,8 +174,8 @@ impl RateLimiter {
         Ok(())
     }
 
-    /// `RateLimiter.apply()`: `counter > limit` -> `rejected = True` dan `raise frappe.TooManyRequestsError` (429,
-    /// tanpa pesan).
+    /// `RateLimiter.apply()`: `counter > limit` -> `rejected = True` and `raise frappe.TooManyRequestsError` (429,
+    /// without a message).
     pub fn apply(&mut self) -> FrappeResult<()> {
         if self.counter > self.limit {
             self.rejected = true;
@@ -190,13 +192,13 @@ impl RateLimiter {
         &self.key
     }
 
-    /// `record_request_end()`: durasi `int((end - start) * 1000000)` dari akhir pertama yang dicatat.
+    /// `record_request_end()`: the duration `int((end - start) * 1000000)` from the first end that was recorded.
     fn duration_us(&self, now: OffsetDateTime) -> i64 {
         let end = *self.end_us.get_or_init(|| micros(now));
         end.saturating_sub(self.start_us).max(0)
     }
 
-    /// `RateLimiter.headers()` untuk `process_response` (`response.headers.update(...)`, menimpa).
+    /// `RateLimiter.headers()` for `process_response` (`response.headers.update(...)`, overwrites).
     pub fn headers(&self, now: OffsetDateTime) -> Vec<(HeaderName, HeaderValue)> {
         let _ = self.duration_us(now);
         let mut out = Vec::with_capacity(4);
@@ -217,15 +219,15 @@ impl RateLimiter {
         out
     }
 
-    /// `RateLimiter.update()` (callback sesudah respons): `incrby(key, duration)`.
+    /// `RateLimiter.update()` (callback after the response): `incrby(key, duration)`.
     pub async fn update(&self, cache: &SiteCache, now: OffsetDateTime) -> FrappeResult<()> {
         let duration = self.duration_us(now);
         cache.raw_incrby(&self.key, duration).await?;
         Ok(())
     }
 
-    /// `RateLimiter.respond()` (cabang non-JSON `handle_exception` 429): `Response("Too Many Requests", status=429)`
-    /// bila ditolak, selain itu `None`.
+    /// `RateLimiter.respond()` (the non-JSON branch of `handle_exception` for 429):
+    /// `Response("Too Many Requests", status=429)` if rejected, otherwise `None`.
     pub fn respond(&self) -> Option<Response> {
         if !self.rejected {
             return None;
@@ -240,10 +242,10 @@ impl RateLimiter {
     }
 }
 
-/// `divmod(start, window)` bilangan bulat (pembagian lantai, sisa bertanda pembagi, seperti Python).
+/// `divmod(start, window)` for integers (floor division, the remainder has the sign of the divisor, as in Python).
 fn window_int(start_s: i64, w: i64) -> FrappeResult<(Num, Num, Num)> {
     if w == 0 {
-        // `ZeroDivisionError` (turunan `ArithmeticError`; kelas itu tidak ada di `ExcType`).
+        // `ZeroDivisionError` (derived from `ArithmeticError`; that class is not in `ExcType`).
         return Err(FrappeError::new(
             ExcType::ArithmeticError,
             "integer division or modulo by zero",
@@ -256,7 +258,7 @@ fn window_int(start_s: i64, w: i64) -> FrappeResult<(Num, Num, Num)> {
     Ok((Num::Int(w), Num::Int(q), Num::Int(start_s - q * w)))
 }
 
-/// `round(x, -6)` Python untuk int: ke kelipatan 1.000.000 terdekat, setengah ke genap.
+/// Python `round(x, -6)` for an int: to the nearest multiple of 1,000,000, half to even.
 fn round_half_even_millions(x: i64) -> i64 {
     let q = x.div_euclid(1_000_000);
     let r = x.rem_euclid(1_000_000);
@@ -308,7 +310,7 @@ mod tests {
     const T0: OffsetDateTime = datetime!(2026-12-14 00:00:10.25 UTC);
 
     #[test]
-    fn falsy_dan_bentuk_salah() {
+    fn falsy_and_wrong_shape() {
         for v in [json!(null), json!({}), json!(0), json!(""), json!([])] {
             assert!(RateLimiter::from_conf(&v, T0).unwrap().is_none(), "{v}");
         }
@@ -341,9 +343,9 @@ mod tests {
         );
     }
 
-    /// `int(limit * 1e6)`, `divmod(int(start), window)`, kunci per nomor jendela, `reset = window - spent`.
+    /// `int(limit * 1e6)`, `divmod(int(start), window)`, a key per window number, `reset = window - spent`.
     #[test]
-    fn jendela_dan_kunci() {
+    fn window_and_key() {
         let rl = RateLimiter::from_conf(&json!({"limit": 2.5, "window": 60}), T0)
             .unwrap()
             .unwrap();
@@ -359,7 +361,7 @@ mod tests {
     }
 
     #[test]
-    fn pembulatan_remaining_seperti_round_python() {
+    fn remaining_rounding_matches_python_round() {
         assert_eq!(round_half_even_millions(0), 0);
         assert_eq!(round_half_even_millions(1_499_999), 1_000_000);
         assert_eq!(round_half_even_millions(1_500_000), 2_000_000);
@@ -368,10 +370,11 @@ mod tests {
         assert_eq!(round_half_even_millions(499_999), 0);
     }
 
-    /// Alur penuh dengan cache memori: jendela baru diberi expiry, durasi request dijumlahkan, request sesudah jumlah
-    /// > limit ditolak 429 dengan `Retry-After`, header remaining dibulatkan, `respond` hanya bila ditolak.
+    /// The full flow with a memory cache: a new window gets an expiry, request durations are added up, a request after
+    /// the total is > limit is rejected with 429 and `Retry-After`, the remaining header is rounded, `respond` only if
+    /// rejected.
     #[tokio::test]
-    async fn alur_kuota_waktu() {
+    async fn time_quota_flow() {
         let cache = SiteCache::memory("_rl");
         let conf = json!({"limit": 1, "window": 60});
         let mut a = RateLimiter::from_conf(&conf, T0).unwrap().unwrap();
@@ -391,7 +394,7 @@ mod tests {
         );
         assert_eq!(get(&hdr, "retry-after"), None);
         assert!(a.respond().is_none());
-        // update memakai akhir yang sama dengan headers() (700 ms), bukan waktu update.
+        // update uses the same end as headers() (700 ms), not the time of the update.
         a.update(&cache, T0 + time::Duration::seconds(5))
             .await
             .unwrap();
@@ -399,7 +402,7 @@ mod tests {
             cache.raw_get(a.key()).await.unwrap().as_deref(),
             Some("700000")
         );
-        // Request kedua 600 ms: total 1,3 detik > 1 detik.
+        // A second request of 600 ms: total 1.3 seconds > 1 second.
         let mut b = RateLimiter::from_conf(&conf, T0 + time::Duration::seconds(1))
             .unwrap()
             .unwrap();
@@ -424,7 +427,7 @@ mod tests {
         assert_eq!(get(&hc, "retry-after"), get(&hc, "x-ratelimit-reset"));
         let res = c.respond().unwrap();
         assert_eq!(res.status(), 429);
-        // Jendela berikutnya: kunci baru, kuota penuh lagi.
+        // The next window: a new key, the full quota again.
         let mut d = RateLimiter::from_conf(&conf, T0 + time::Duration::seconds(60))
             .unwrap()
             .unwrap();
@@ -433,9 +436,9 @@ mod tests {
         assert_ne!(d.key(), c.key());
     }
 
-    /// Redis tidak terjangkau: galat diteruskan (bukan fail-open).
+    /// Redis unreachable: the error is passed on (not fail-open).
     #[tokio::test]
-    async fn redis_mati_diteruskan() {
+    async fn redis_down_is_propagated() {
         let backend = std::sync::Arc::new(karat_core::cache::MemoryBackend::default());
         let cache = SiteCache::new(backend.clone(), "_rl");
         backend.set_unreachable(true);

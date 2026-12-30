@@ -1,5 +1,5 @@
-# `frappe.desk.desktop.get_installed_apps` (desk/desktop.py:get_installed_apps -> frappe.get_installed_apps()) untuk
-# Administrator dan user terbatas (S5a N2).
+# `frappe.desk.desktop.get_installed_apps` (desk/desktop.py:get_installed_apps -> frappe.get_installed_apps()) for
+# Administrator and a limited user (S5a N2).
 name: desk/desktop_installed_apps
 as: Administrator
 milestone: M4

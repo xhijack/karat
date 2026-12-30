@@ -1,10 +1,10 @@
-# Temuan review L6-07 (K22, FR-DOC-1, FR-DOC-3, M3-D6; tahap S20). Properti `docstatus`
-# (`frappe/model/document.py`: `DocStatus(value or 0)`) memakai `int()` CPython karena `frappe/model/docstatus.py:
-# DocStatus` subkelas `int`. `Objects/longobject.c:PyLong_FromUnicodeObject` menormalkan teks lewat
-# `_PyUnicode_TransformDecimalAndSpaceToASCII` (digit desimal Unicode kategori Nd menjadi digit ASCII, spasi Unicode
-# menjadi spasi), jadi `"１"` (fullwidth), `"١"` (Arab-Indik), dan `"۱"` (Persia) bernilai 1: insert langsung
-# submitted. Teks yang tetap tidak sah menjadi `ValueError` dengan repr teks asli. KT Ref Doc: submittable, nama hash;
-# semua dokumen baru dibatalkan lalu dihapus.
+# Review finding L6-07 (K22, FR-DOC-1, FR-DOC-3, M3-D6; stage S20). The property `docstatus`
+# (`frappe/model/document.py`: `DocStatus(value or 0)`) uses CPython's `int()` because
+# `frappe/model/docstatus.py: DocStatus` is a subclass of `int`. `Objects/longobject.c:PyLong_FromUnicodeObject`
+# normalises the text through `_PyUnicode_TransformDecimalAndSpaceToASCII` (Unicode decimal digits of category Nd become
+# ASCII digits, Unicode spaces become spaces), so `"１"` (fullwidth), `"١"` (Arabic-Indic), and `"۱"` (Persian) have the
+# value 1: the insert is submitted at once. Text that is still invalid becomes a `ValueError` with the repr of the
+# original text. KT Ref Doc: submittable, hash name; all new documents are cancelled and then deleted.
 name: write/lifecycle/review_docstatus_unicode
 as: Administrator
 milestone: M3
@@ -19,7 +19,7 @@ steps:
     expect_same: [status, body]
     capture: { n1: body.data.name }
 
-  - name: v2 POST docstatus Arab-Indik 1 dengan spasi Unicode di tepi
+  - name: v2 POST docstatus Arabic-Indic 1 with Unicode spaces at the edges
     request:
       method: POST
       path: /api/v2/document/KT Ref Doc
@@ -35,7 +35,7 @@ steps:
     expect_same: [status, body]
     capture: { n3: body.message.name }
 
-  - name: buat draft
+  - name: create draft
     request:
       method: POST
       path: /api/v2/document/KT Ref Doc
@@ -50,21 +50,21 @@ steps:
       json: { docstatus: "+１" }
     expect_same: [status, body]
 
-  - name: v1 POST docstatus fullwidth tidak sah (ValueError, teks asli)
+  - name: v1 POST docstatus invalid fullwidth (ValueError, original text)
     request:
       method: POST
       path: /api/resource/KT Ref Doc
       json: { title: "${t}-5", docstatus: "１x" }
     expect_same: [status, body, raw]
 
-  - name: v1 POST spasi Unicode setelah tanda (ValueError)
+  - name: v1 POST Unicode space after the sign (ValueError)
     request:
       method: POST
       path: /api/resource/KT Ref Doc
       json: { title: "${t}-6", docstatus: "-　１" }
     expect_same: [status, body, raw]
 
-  - name: v1 POST docstatus Arab-Indik 2 saat insert
+  - name: v1 POST docstatus Arabic-Indic 2 on insert
     request:
       method: POST
       path: /api/resource/KT Ref Doc
@@ -73,47 +73,47 @@ steps:
     db_check:
       - { table: tabKT Ref Doc, where: "title like '${t}-%'", columns: [title, docstatus], settle: 5000 }
 
-  - name: batalkan 1
+  - name: cancel 1
     request:
       method: POST
       path: /api/method/frappe.client.cancel
       json: { doctype: KT Ref Doc, name: "${n1}" }
     expect_same: [status, body]
 
-  - name: batalkan 2
+  - name: cancel 2
     request:
       method: POST
       path: /api/method/frappe.client.cancel
       json: { doctype: KT Ref Doc, name: "${n2}" }
     expect_same: [status, body]
 
-  - name: batalkan 3
+  - name: cancel 3
     request:
       method: POST
       path: /api/method/frappe.client.cancel
       json: { doctype: KT Ref Doc, name: "${n3}" }
     expect_same: [status, body]
 
-  - name: batalkan 4
+  - name: cancel 4
     request:
       method: POST
       path: /api/method/frappe.client.cancel
       json: { doctype: KT Ref Doc, name: "${n4}" }
     expect_same: [status, body]
 
-  - name: hapus 1
+  - name: delete 1
     request: { method: DELETE, path: "/api/resource/KT Ref Doc/${n1}" }
     expect_same: [status, body]
 
-  - name: hapus 2
+  - name: delete 2
     request: { method: DELETE, path: "/api/resource/KT Ref Doc/${n2}" }
     expect_same: [status, body]
 
-  - name: hapus 3
+  - name: delete 3
     request: { method: DELETE, path: "/api/resource/KT Ref Doc/${n3}" }
     expect_same: [status, body]
 
-  - name: hapus 4
+  - name: delete 4
     request: { method: DELETE, path: "/api/resource/KT Ref Doc/${n4}" }
     expect_same: [status, body]
     db_check:

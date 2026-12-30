@@ -1,9 +1,9 @@
-# Koersi dan transisi `docstatus` lewat REST v1 (FR-DOC-3, M3-D6; tahap S6). Upstream `model/document.py`: properti
-# `docstatus` = `DocStatus(value or 0)` (`int()` Python: `"abc"`/`"1.0"` 500 `ValueError`, list `TypeError`, spasi
-# diterima), `check_docstatus_transition` (insert: 1 -> submit, 2 -> `DocstatusTransitionError`, lain ->
-# `ValidationError(("Invalid docstatus", n))` tanpa `_server_messages`), update `docstatus` 2 -> cancel, dan
-# "Cannot edit cancelled document". Gabungan lifecycle + validation (plan bagian 5, C8–C10). KT Ref Doc: autoname
-# hash, tanpa counter bersama.
+# `docstatus` coercion and transitions through REST v1 (FR-DOC-3, M3-D6; stage S6). Upstream `model/document.py`: the
+# property `docstatus` = `DocStatus(value or 0)` (Python `int()`: `"abc"`/`"1.0"` 500 `ValueError`, list `TypeError`,
+# spaces accepted), `check_docstatus_transition` (insert: 1 -> submit, 2 -> `DocstatusTransitionError`, others ->
+# `ValidationError(("Invalid docstatus", n))` without `_server_messages`), update `docstatus` 2 -> cancel, and "Cannot
+# edit cancelled document". Lifecycle + validation combined (plan section 5, C8–C10). KT Ref Doc: autoname hash, no
+# shared counter.
 name: write/lifecycle/docstatus_errors
 as: user_limited@example.com
 milestone: M3
@@ -17,7 +17,7 @@ steps:
       json: { title: "${title}", docstatus: 2 }
     expect_same: [status, body.exc_type, body._server_messages, body.exception]
 
-  - name: insert docstatus teks bukan angka
+  - name: insert docstatus text that is not a number
     request:
       method: POST
       path: /api/resource/KT Ref Doc
@@ -38,7 +38,7 @@ steps:
       json: { title: "${title}", docstatus: -1 }
     expect_same: [status, body.exc_type, body._server_messages, body.exception]
 
-  - name: insert docstatus teks desimal
+  - name: insert docstatus decimal text
     request:
       method: POST
       path: /api/resource/KT Ref Doc
@@ -52,7 +52,7 @@ steps:
       json: { title: "${title}", docstatus: [1] }
     expect_same: [status, body.exc_type, body._server_messages, body.exception]
 
-  - name: insert docstatus teks berspasi menjadi submit
+  - name: insert docstatus text with spaces becomes a submit
     request:
       method: POST
       path: /api/resource/KT Ref Doc
@@ -62,7 +62,7 @@ steps:
     db_check:
       - { table: tabKT Ref Doc, where: "title = '${title}'" }
 
-  - name: insert docstatus float dipotong menjadi draft
+  - name: insert docstatus float is truncated to a draft
     request:
       method: POST
       path: /api/resource/KT Ref Doc
@@ -71,14 +71,14 @@ steps:
     db_check:
       - { table: tabKT Ref Doc, where: "title = '${title}-f'" }
 
-  - name: update docstatus 0 pada dokumen submitted
+  - name: update docstatus 0 on a submitted document
     request:
       method: PUT
       path: /api/resource/KT Ref Doc/${n}
       json: { docstatus: 0 }
     expect_same: [status, body.exc_type, body._server_messages, body.exception]
 
-  - name: update docstatus 2 menjadi cancel
+  - name: update docstatus 2 becomes a cancel
     request:
       method: PUT
       path: /api/resource/KT Ref Doc/${n}
@@ -87,14 +87,14 @@ steps:
     db_check:
       - { table: tabKT Ref Doc, where: "name = '${n}'" }
 
-  - name: update dokumen cancelled
+  - name: update cancelled document
     request:
       method: PUT
       path: /api/resource/KT Ref Doc/${n}
       json: { docstatus: 1 }
     expect_same: [status, body.exc_type, body._server_messages, body.exception]
 
-  - name: update docstatus 5 pada dokumen cancelled
+  - name: update docstatus 5 on a cancelled document
     request:
       method: PUT
       path: /api/resource/KT Ref Doc/${n}

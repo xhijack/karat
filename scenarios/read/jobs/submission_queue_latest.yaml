@@ -1,18 +1,19 @@
-# Submission Queue `get_latest_submissions` (M5 S20, S-DOC-18, FR-JOB-1; `core/doctype/submission_queue/
-# submission_queue.py:get_latest_submissions`, `@frappe.whitelist()`), dipanggil `form.js:2597-2601` setiap kali form
-# DocType ber-`queue_in_background` dibuka (fixture v5 F12 `KT Queued Submit`, draf `kt5-queued-1`):
-# `frappe.has_permission(doctype, "read", doc=docname, throw=True)`, lalu `frappe.db.get_value("Submission Queue",
-# {ref_doctype, ref_docname}, ["name", "exception", "status"])` urut `creation desc`; tanpa baris -> `None` (respons
-# `{}`). Snapshot tanpa baris Submission Queue, jadi hasil baca selalu kosong; isi baris diuji uji DB karat-doc.
-# Cabang izin: user_limited tanpa izin `KT Perm Target` (403 pesan izin doctype), dokumen dan DocType yang tidak ada
-# (404 dari `frappe.has_permission` -> `get_doc`), `docname` int (`str | int`), tipe argumen salah (FrappeTypeError),
-# Guest. Hanya baca: token user_sysmgr (System Manager) dan user_limited (KT User) tanpa sesi tidak menulis apa pun.
+# Submission Queue `get_latest_submissions` (M5 S20, S-DOC-18, FR-JOB-1;
+# `core/doctype/submission_queue/ submission_queue.py:get_latest_submissions`, `@frappe.whitelist()`), called by
+# `form.js:2597-2601` every time the form of a DocType with `queue_in_background` is opened (fixture v5 F12
+# `KT Queued Submit`, draft `kt5-queued-1`): `frappe.has_permission(doctype, "read", doc=docname, throw=True)`, then
+# `frappe.db.get_value("Submission Queue", {ref_doctype, ref_docname}, ["name", "exception", "status"])` ordered by
+# `creation desc`; no row -> `None` (response `{}`). The snapshot has no Submission Queue rows, so the result is always
+# empty; the row content is tested by a karat-doc DB test. Permission branches: user_limited without permission on
+# `KT Perm Target` (403 doctype permission message), missing document and missing DocType (404 from
+# `frappe.has_permission` -> `get_doc`), int `docname` (`str | int`), wrong argument types (FrappeTypeError), Guest.
+# Read only: the tokens of user_sysmgr (System Manager) and user_limited (KT User) without a session write nothing.
 name: read/jobs/submission_queue_latest
 milestone: M5
 headers:
   Accept: application/json
 steps:
-  - name: GET System Manager kt5-queued-1 (tanpa Submission Queue -> kosong)
+  - name: GET System Manager kt5-queued-1 (without Submission Queue -> empty)
     request:
       method: GET
       path: /api/method/frappe.core.doctype.submission_queue.submission_queue.get_latest_submissions
@@ -20,7 +21,7 @@ steps:
       headers: { Authorization: "token ktsysmgrkey0001:ktsysmgrsec0001" }
     expect_same: [status, body, headers.content-type]
 
-  - name: POST user_limited kt5-queued-1 (izin baca KT User)
+  - name: POST user_limited kt5-queued-1 (read permission of KT User)
     request:
       method: POST
       path: /api/method/frappe.core.doctype.submission_queue.submission_queue.get_latest_submissions
@@ -28,7 +29,7 @@ steps:
       headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001" }
     expect_same: [status, body]
 
-  - name: user_limited tanpa izin KT Perm Target (PermissionError)
+  - name: user_limited without KT Perm Target permission (PermissionError)
     request:
       method: GET
       path: /api/method/frappe.core.doctype.submission_queue.submission_queue.get_latest_submissions
@@ -36,7 +37,7 @@ steps:
       headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001" }
     expect_same: [status, body.exc_type, body._server_messages, body._error_message]
 
-  - name: dokumen tidak ada (DoesNotExistError dari has_permission)
+  - name: document does not exist (DoesNotExistError from has_permission)
     request:
       method: GET
       path: /api/method/frappe.core.doctype.submission_queue.submission_queue.get_latest_submissions
@@ -44,7 +45,7 @@ steps:
       headers: { Authorization: "token ktsysmgrkey0001:ktsysmgrsec0001" }
     expect_same: [status, body.exc_type]
 
-  - name: DocType tidak ada
+  - name: DocType does not exist
     request:
       method: GET
       path: /api/method/frappe.core.doctype.submission_queue.submission_queue.get_latest_submissions
@@ -52,7 +53,7 @@ steps:
       headers: { Authorization: "token ktsysmgrkey0001:ktsysmgrsec0001" }
     expect_same: [status, body.exc_type]
 
-  - name: docname int (str | int) dicari sebagai nama
+  - name: docname int (str | int) looked up as a name
     request:
       method: POST
       path: /api/method/frappe.core.doctype.submission_queue.submission_queue.get_latest_submissions
@@ -60,7 +61,7 @@ steps:
       headers: { Authorization: "token ktsysmgrkey0001:ktsysmgrsec0001" }
     expect_same: [status, body.exc_type]
 
-  - name: docname list ditolak FrappeTypeError
+  - name: docname list rejected FrappeTypeError
     request:
       method: POST
       path: /api/method/frappe.core.doctype.submission_queue.submission_queue.get_latest_submissions
@@ -68,7 +69,7 @@ steps:
       headers: { Authorization: "token ktsysmgrkey0001:ktsysmgrsec0001" }
     expect_same: [status, body.exc_type, body.exception]
 
-  - name: Guest tidak boleh memanggil (bukan allow_guest)
+  - name: Guest may not call it (not allow_guest)
     request:
       method: GET
       path: /api/method/frappe.core.doctype.submission_queue.submission_queue.get_latest_submissions

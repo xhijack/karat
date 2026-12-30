@@ -1,0 +1,94 @@
+# FR-DESK-12 (S13, M6): the SQL guard of Query Report. `utils/safe_exec.py:check_safe_sql_query` (prefixes
+# select/explain/with, `into outfile|dumpfile`, `__auth`) 403, an empty query 417 `Report Document Error`, multiple
+# statements and a writing CTE 1064, ordinary SQL errors. Every failure writes an Error Log
+# `Report execution failed for: <name>` (`_run`).
+name: write/report/query_report_unsafe
+as: Administrator
+milestone: M6
+isolation: reset
+oracle: oe
+headers:
+  Accept: application/json
+vars:
+  r: "e2e-${uniq}-qu"
+steps:
+  - name: create report without a query
+    request:
+      method: POST
+      path: /api/resource/Report
+      json: { report_name: "${r}", ref_doctype: KT Simple, report_type: Query Report, is_standard: "No" }
+    expect_same: [status]
+  - name: run empty query
+    request: { method: GET, path: /api/method/frappe.desk.query_report.run, query: { report_name: "${r}" } }
+    expect_same: [status, error_shape, body]
+    db_check:
+      - { table: tabError Log, where: "method = 'Report execution failed for: ${r}'", columns: [owner, method, reference_doctype, reference_name, seen], settle: 3000 }
+  - name: query update
+    request: { method: PUT, path: "/api/resource/Report/${r}", json: { query: "update `tabKT Simple` set title = 'diubah'" } }
+    expect_same: [status]
+  - name: run update rejected
+    request: { method: GET, path: /api/method/frappe.desk.query_report.run, query: { report_name: "${r}" } }
+    expect_same: [status, error_shape, body]
+    db_check:
+      - { table: tabKT Simple, where: "title = 'diubah'" }
+  - name: query with a leading comment
+    request: { method: PUT, path: "/api/resource/Report/${r}", json: { query: "/* x */ select 1" } }
+    expect_same: [status]
+  - name: run leading comment rejected
+    request: { method: GET, path: /api/method/frappe.desk.query_report.run, query: { report_name: "${r}" } }
+    expect_same: [status, error_shape, body]
+  - name: query outfile
+    request: { method: PUT, path: "/api/resource/Report/${r}", json: { query: "select 1 INTO  OUTFILE '/tmp/x'" } }
+    expect_same: [status]
+  - name: run outfile rejected
+    request: { method: GET, path: /api/method/frappe.desk.query_report.run, query: { report_name: "${r}" } }
+    expect_same: [status, error_shape, body]
+  - name: query __Auth
+    request: { method: PUT, path: "/api/resource/Report/${r}", json: { query: "select name from `__Auth`" } }
+    expect_same: [status]
+  - name: run __Auth rejected
+    request: { method: GET, path: /api/method/frappe.desk.query_report.run, query: { report_name: "${r}" } }
+    expect_same: [status, error_shape, body]
+  - name: query with two statements
+    request: { method: PUT, path: "/api/resource/Report/${r}", json: { query: "select 1; update `tabKT Simple` set title = 'diubah'" } }
+    expect_same: [status]
+  - name: run two statements 1064
+    request: { method: GET, path: /api/method/frappe.desk.query_report.run, query: { report_name: "${r}" } }
+    expect_same: [status, error_shape, body]
+    db_check:
+      - { table: tabKT Simple, where: "title = 'diubah'" }
+  - name: query with a write CTE
+    request: { method: PUT, path: "/api/resource/Report/${r}", json: { query: "with x as (select 1 as a) update `tabKT Simple` set title = 'diubah'" } }
+    expect_same: [status]
+  - name: run write CTE
+    request: { method: GET, path: /api/method/frappe.desk.query_report.run, query: { report_name: "${r}" } }
+    expect_same: [status, error_shape, body]
+    db_check:
+      - { table: tabKT Simple, where: "title = 'diubah'" }
+  - name: query with a column that does not exist
+    request: { method: PUT, path: "/api/resource/Report/${r}", json: { query: "  SELECT tidak_ada from `tabKT Simple`  " } }
+    expect_same: [status]
+  - name: run column does not exist
+    request: { method: GET, path: /api/method/frappe.desk.query_report.run, query: { report_name: "${r}" } }
+    expect_same: [status, error_shape, body]
+  - name: query with a table that does not exist
+    request: { method: PUT, path: "/api/resource/Report/${r}", json: { query: "select name from `tabTidak Ada`" } }
+    expect_same: [status]
+  - name: run table does not exist
+    request: { method: GET, path: /api/method/frappe.desk.query_report.run, query: { report_name: "${r}" } }
+    expect_same: [status, error_shape, body]
+  - name: query with a trailing semicolon
+    request: { method: PUT, path: "/api/resource/Report/${r}", json: { query: "select 1 as satu;" } }
+    expect_same: [status]
+  - name: run trailing semicolon
+    request: { method: GET, path: /api/method/frappe.desk.query_report.run, query: { report_name: "${r}" } }
+    expect_same: [status, body]
+  - name: more child columns than the result has
+    request:
+      method: PUT
+      path: "/api/resource/Report/${r}"
+      json: { columns: [{ fieldname: a, label: A, fieldtype: Data }, { fieldname: b, label: B, fieldtype: Data }] }
+    expect_same: [status]
+  - name: run more columns than cells (IndexError)
+    request: { method: GET, path: /api/method/frappe.desk.query_report.run, query: { report_name: "${r}" } }
+    expect_same: [status, error_shape, body]

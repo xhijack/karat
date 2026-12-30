@@ -1,6 +1,6 @@
 [package]
 name = "karat-http"
-description = "Router, API v1 dan v2, method registry, static, upload"
+description = "Router, API v1 and v2, method registry, static files, uploads"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -9,10 +9,15 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[features]
+# FR-CLI-15 (U4 d): the Desk bundle in the binary; not a default.
+desk-bundle = ["karat-upstream/desk-bundle"]
+
 [dependencies]
 axum.workspace = true
 karat-core = { path = "../karat-core" }
 karat-db = { path = "../karat-db" }
+karat-upstream = { path = "../karat-upstream" }
 httpdate.workspace = true
 http-body-util = "0.1"
 hyper = { version = "1", features = ["server", "http1"] }
@@ -26,8 +31,8 @@ tower.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
-# M5 S7 (M5-D2 butir 2, M5-D11): uji dua AppState `tests/perm_two_appstate.rs` memakai registri produksi
-# `karat_cli::registry()` dan pembuangan cache `karat-auth`/`karat-meta` (siklus dev-dependency path workspace).
+# M5 S7 (M5-D2 item 2, M5-D11): the two-AppState test `tests/perm_two_appstate.rs` uses the production registry
+# `karat_cli::registry()` and the cache clearing of `karat-auth`/`karat-meta` (dev-dependency cycle on workspace paths).
 karat-auth = { path = "../karat-auth" }
 karat-cli = { path = "../karat-cli" }
 karat-meta = { path = "../karat-meta" }

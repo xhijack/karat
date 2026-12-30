@@ -111,3 +111,9 @@ sisa stack C, bukan hitungan tetap. Di oracle, batasnya bergeser antara 52146 da
 pemanggil, dan angka `Stack overflow (used N kB)` bergeser antara 8152 dan 8160. Karat memakai batas tetap: nesting
 52145 lolos, 52146 `RecursionError`, pesan `used 8156 kB`. Batas ini dicatat sebagai DEV-28. Tidak ada keputusan yang
 ditunggu untuk bagian ini.
+
+## Adendum 23 Desember 2026: 4.1.11 (K-M6-60)
+
+Karat naik dari ammonia 4.1.9 ke 4.1.11 menurut aturan opsi B, tanpa keputusan baru. Dependency-nya tidak berubah.
+Keluarannya hanya berbeda di nilai yang disentuh perubahan 4.1.10 dan 4.1.11 (diperiksa dengan 240.000 dokumen acak);
+daftar `DEV27` diperbarui. Taksiran biaya di `html::guard` tetap batas atas, jadi tidak diubah.

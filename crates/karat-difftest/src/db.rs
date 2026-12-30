@@ -1,14 +1,15 @@
-//! `db_check`: dump tabel dari database kedua sisi dengan urutan stabil.
+//! `db_check`: dump tables from the databases of both sides in a stable order.
 //!
-//! Dibaca lewat protokol teks MariaDB (`raw_sql`), jadi setiap nilai tampil persis seperti
-//! teks server (`decimal(21,9)` → `1000.500000000`, `datetime(6)` → `… 10:59:03.005858`).
+//! Read through the MariaDB text protocol (`raw_sql`), so every value appears exactly as the server's
+//! text (`decimal(21,9)` → `1000.500000000`, `datetime(6)` → `… 10:59:03.005858`).
 //!
-//! Urutan baris (H1, docs/m3/suite.md G1): `ORDER BY creation, parenttype, parentfield, idx, name` (kolom yang ada),
-//! lalu diurutkan ulang secara stabil dengan kunci `(creation, parenttype, parentfield, idx, baris tanpa hash)`.
-//! Baris child berbagi `creation` induknya dan `idx` bisa ganda (`frappe.client.insert`), jadi pemecah seri terakhir
-//! tidak boleh nama hash yang acak per sisi: "baris tanpa hash" adalah nilai kolom dengan setiap token berbentuk nama
-//! hash diganti `<H>` (setelah masker sisi). Nama hanya memecah baris yang selain itu identik. Tabel tanpa `creation`
-//! dan `name` (`tabSeries`, `tabSingles`, `__Auth`) diurutkan menurut semua kolom.
+//! Row order (H1, docs/m3/suite.md G1): `ORDER BY creation, parenttype, parentfield, idx, name` (the columns that
+//! exist), then a stable re-sort with the key `(creation, parenttype, parentfield, idx, row without hashes)`. Child
+//! rows share the `creation` of their parent and `idx` can be duplicated (`frappe.client.insert`), so the last
+//! tie-breaker must not be a hash name that is random per side: "row without hashes" is the column values with
+//! every token shaped like a hash name replaced by `<H>` (after the side mask). The name only separates rows that
+//! are otherwise identical. Tables without `creation` and `name` (`tabSeries`, `tabSingles`, `__Auth`) are sorted
+//! by all columns.
 
 use serde_json::{Map, Value};
 use sqlx::mysql::{MySqlConnectOptions, MySqlConnection};
@@ -19,21 +20,21 @@ use std::str::FromStr;
 
 #[derive(Debug, thiserror::Error)]
 pub enum DbError {
-    #[error("URL database tidak valid: {0}")]
+    #[error("invalid database URL: {0}")]
     Url(sqlx::Error),
     #[error("config site {path}: {msg}")]
     SiteConfig { path: String, msg: String },
     #[error("database: {0}")]
     Sql(#[from] sqlx::Error),
-    #[error("tabel `{0}` tidak ada")]
+    #[error("table `{0}` does not exist")]
     NoTable(String),
-    #[error("nama tabel tidak valid `{0}`")]
+    #[error("invalid table name `{0}`")]
     BadTable(String),
-    #[error("tabel `{0}` tidak punya kolom `{1}`")]
+    #[error("table `{0}` has no column `{1}`")]
     NoColumn(String, String),
 }
 
-/// Opsi koneksi dari URL `mysql://user:pass@host:port/db`.
+/// Connection options from the URL `mysql://user:pass@host:port/db`.
 pub fn options_from_url(url: &str) -> Result<MySqlConnectOptions, DbError> {
     MySqlConnectOptions::from_str(url).map_err(DbError::Url)
 }
@@ -46,19 +47,19 @@ fn read_json(path: &Path) -> Result<Map<String, Value>, DbError> {
     let text = std::fs::read_to_string(path).map_err(|e| err(e.to_string()))?;
     match serde_json::from_str(&text).map_err(|e| err(e.to_string()))? {
         Value::Object(m) => Ok(m),
-        _ => Err(err("bukan objek JSON".into())),
+        _ => Err(err("not a JSON object".into())),
     }
 }
 
-/// Opsi koneksi dari `<sites>/common_site_config.json` + `<sites>/<site>/site_config.json`
-/// (bentuk yang ditulis `scripts/karat-env.sh`; key site menimpa key bersama).
+/// Connection options from `<sites>/common_site_config.json` + `<sites>/<site>/site_config.json`
+/// (the shape that `scripts/karat-env.sh` writes; site keys override shared keys).
 pub fn options_from_site(sites: &Path, site: &str) -> Result<MySqlConnectOptions, DbError> {
     let mut conf = read_json(&sites.join("common_site_config.json")).unwrap_or_default();
     conf.extend(read_json(&sites.join(site).join("site_config.json"))?);
     let s = |k: &str| conf.get(k).and_then(Value::as_str).map(str::to_owned);
     let db_name = s("db_name").ok_or_else(|| DbError::SiteConfig {
         path: sites.join(site).display().to_string(),
-        msg: "db_name tidak ada".into(),
+        msg: "db_name is missing".into(),
     })?;
     let port = conf
         .get("db_port")
@@ -80,6 +81,35 @@ pub async fn connect(opts: &MySqlConnectOptions) -> Result<MySqlConnection, DbEr
     Ok(MySqlConnection::connect_with(opts).await?)
 }
 
+/// Ids of the connections to the database of `conn` that belong to other DB users and are still working: running a
+/// query, or asleep for less than `idle`. Seen from the runner (root) on the oracle DB, these are web requests that
+/// have not finished, including their work after the response, and running jobs. Frappe opens one connection per
+/// request and closes it in `frappe.destroy`, after all `after_response` callbacks (`frappe/app.py:
+/// after_response_wrapper`).
+///
+/// A connection asleep for `idle` is abandoned: an exception that escapes to gunicorn (HTML 500) skips
+/// `frappe.destroy`, and the connection closes only when its object is garbage collected. `TIME_MS` of a `Sleep`
+/// connection counts from the end of its last query, so a query that waited long for a lock still counts as working.
+///
+/// A user without the PROCESS privilege sees only its own connections, so the result is always empty.
+pub async fn busy_connections(
+    conn: &mut MySqlConnection,
+    idle: std::time::Duration,
+) -> Result<Vec<u64>, DbError> {
+    let ids: Vec<i64> = sqlx::query_scalar(
+        "SELECT ID FROM information_schema.PROCESSLIST \
+         WHERE DB = DATABASE() AND USER <> SUBSTRING_INDEX(USER(), '@', 1) \
+         AND NOT (COMMAND = 'Sleep' AND TIME_MS >= ?)",
+    )
+    .bind(u64::try_from(idle.as_millis()).unwrap_or(u64::MAX))
+    .fetch_all(conn)
+    .await?;
+    Ok(ids
+        .into_iter()
+        .filter_map(|id| u64::try_from(id).ok())
+        .collect())
+}
+
 fn quote_ident(name: &str) -> Result<String, DbError> {
     if name.is_empty() || name.contains('`') {
         return Err(DbError::BadTable(name.to_owned()));
@@ -87,13 +117,13 @@ fn quote_ident(name: &str) -> Result<String, DbError> {
     Ok(format!("`{name}`"))
 }
 
-/// Nama DB yang dipakai opsi koneksi (masker `<DB>` di pesan MariaDB, M3-D9).
+/// The DB name used by the connection options (the `<DB>` mask in MariaDB messages, M3-D9).
 pub fn database_name(opts: &MySqlConnectOptions) -> Option<String> {
     opts.get_database().map(str::to_owned)
 }
 
-/// `encryption_key` site (`<sites>/common_site_config.json` + `<sites>/<site>/site_config.json`, key site menimpa),
-/// untuk `db_check.decrypt` (H7). `Ok(None)` bila config ada tetapi tanpa key.
+/// `encryption_key` of the site (`<sites>/common_site_config.json` + `<sites>/<site>/site_config.json`, site keys
+/// override), for `db_check.decrypt` (H7). `Ok(None)` when the config exists but has no key.
 pub fn encryption_key_from_site(sites: &Path, site: &str) -> Result<Option<String>, DbError> {
     let mut conf = read_json(&sites.join("common_site_config.json")).unwrap_or_default();
     conf.extend(read_json(&sites.join(site).join("site_config.json"))?);
@@ -104,10 +134,10 @@ pub fn encryption_key_from_site(sites: &Path, site: &str) -> Result<Option<Strin
         .map(str::to_owned))
 }
 
-/// Kolom kunci urut H1 (bila ada di tabel), sebelum pemecah `name`.
+/// H1 sort key columns (when the table has them), before the `name` tie-breaker.
 const ORDER_KEYS: [&str; 4] = ["creation", "parenttype", "parentfield", "idx"];
 
-/// Kunci urut H1 satu baris: nilai mentah `creation`, `parenttype`, `parentfield`, dan `idx` (angka).
+/// H1 sort key of one row: the raw values of `creation`, `parenttype`, `parentfield`, and `idx` (a number).
 #[derive(Debug, Clone, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub struct OrderKey {
     pub creation: Option<String>,
@@ -116,16 +146,16 @@ pub struct OrderKey {
     pub idx: Option<i64>,
 }
 
-/// Satu baris dump sebelum diurutkan ulang: kunci H1 (dari kolom tabel, walau tidak dipilih `columns`) dan nilai
-/// kolom terpilih.
+/// One dump row before the re-sort: the H1 key (from the table columns, even when `columns` does not select them)
+/// and the values of the selected columns.
 #[derive(Debug, Clone, PartialEq)]
 pub struct DumpRow {
     pub key: OrderKey,
     pub values: Map<String, Value>,
 }
 
-/// Dump `table` sebagai array objek `{kolom: teks|null}` dengan urutan kolom tabel, atau hanya
-/// kolom `columns` (urutan tabel) bila diisi. Urutan baris H1 (lihat dokumentasi modul), tanpa masker.
+/// Dump `table` as an array of objects `{column: text|null}` in table column order, or only the
+/// columns in `columns` (table order) when given. H1 row order (see the module documentation), without masks.
 pub async fn dump_table(
     conn: &mut MySqlConnection,
     table: &str,
@@ -136,15 +166,15 @@ pub async fn dump_table(
     Ok(finish(&mut rows, &|s: &str| s.to_owned()))
 }
 
-/// Urutkan ulang baris (stabil) dengan kunci H1, lalu jadikan array objek. `key_mask` diterapkan pada setiap teks
-/// sebelum token hash diganti `<H>` (runner memberi masker sisi, mis. `<SID_HASH>`, supaya nilai acak per sisi tidak
-/// menentukan urutan).
+/// Re-sort the rows (stable) by the H1 key, then turn them into an array of objects. `key_mask` is applied to every
+/// text before hash tokens are replaced by `<H>` (the runner passes the side mask, e.g. `<SID_HASH>`, so that
+/// values that are random per side do not decide the order).
 pub fn finish(rows: &mut [DumpRow], key_mask: &dyn Fn(&str) -> String) -> Value {
     finish_neutral(rows, key_mask, &[])
 }
 
-/// [`finish`] dengan kolom `neutral` yang tidak ikut menentukan urutan (nilai acak per sisi yang dipetakan ke
-/// placeholder bernomor sesudah diurutkan, mis. `tabSessions.sid` di dbdiff penuh, K14).
+/// [`finish`] with `neutral` columns that do not take part in the order (values random per side that are mapped to
+/// numbered placeholders after sorting, e.g. `tabSessions.sid` in the full dbdiff, K14).
 pub fn finish_neutral(
     rows: &mut [DumpRow],
     key_mask: &dyn Fn(&str) -> String,
@@ -178,7 +208,7 @@ pub fn finish_neutral(
     )
 }
 
-/// Ambil baris `table` dalam urutan SQL H1 (lihat dokumentasi modul), belum diurutkan ulang.
+/// Fetch the rows of `table` in the H1 SQL order (see the module documentation), not yet re-sorted.
 pub async fn fetch_rows(
     conn: &mut MySqlConnection,
     table: &str,
@@ -208,7 +238,7 @@ pub async fn fetch_rows(
                 .collect()
         }
     };
-    // Kunci H1 yang ada di tabel; dipilih sebagai kolom tambahan di akhir SELECT (walau tidak di `columns`).
+    // The H1 keys that the table has; selected as extra columns at the end of the SELECT (even when not in `columns`).
     let keys: Vec<&str> = ORDER_KEYS
         .iter()
         .copied()
@@ -246,8 +276,8 @@ pub async fn fetch_rows(
     Ok(out)
 }
 
-/// SQL dump: kolom terpilih lalu kolom kunci H1, `ORDER BY` kunci H1 + `name`, atau semua kolom bila tabel tidak
-/// punya `creation` maupun `name`.
+/// Dump SQL: the selected columns, then the H1 key columns, `ORDER BY` H1 keys + `name`, or all columns when the
+/// table has neither `creation` nor `name`.
 fn select_sql(
     table: &str,
     all_cols: &[String],
@@ -338,7 +368,7 @@ mod tests {
 
     #[test]
     fn order_clause_child_regular_and_keyless_tables() {
-        // Child: kunci H1 dipilih di akhir walau `columns` membatasi, ORDER BY kunci lalu name.
+        // Child: the H1 keys are selected at the end even when `columns` limits the list, ORDER BY keys, then name.
         let all = cols(&[
             "name",
             "creation",
@@ -362,11 +392,11 @@ mod tests {
             "SELECT `name`, `qty`, `creation`, `parenttype`, `parentfield`, `idx` FROM `tabKT Child` \
              WHERE parent = 'x' ORDER BY `creation`, `parenttype`, `parentfield`, `idx`, `name`"
         );
-        // Tanpa creation tetapi ber-name (`__Auth`, `tabSeries`): name saja.
+        // Without creation but with name (`__Auth`, `tabSeries`): name only.
         let auth = cols(&["doctype", "name", "fieldname", "password", "encrypted"]);
         let sql = select_sql("__Auth", &auth, &auth, &[], None).unwrap();
         assert!(sql.ends_with("FROM `__Auth` ORDER BY `name`"), "{sql}");
-        // Tanpa creation dan name (`tabSingles`): semua kolom.
+        // Without creation and name (`tabSingles`): all columns.
         let singles = cols(&["doctype", "field", "value"]);
         let sql = select_sql("tabSingles", &singles, &singles, &[], None).unwrap();
         assert!(
@@ -393,8 +423,8 @@ mod tests {
 
     #[test]
     fn rows_sorted_without_depending_on_hash_names() {
-        // Dua sisi: baris child berbagi creation induk, idx ganda (frappe.client.insert), nama hash acak dengan
-        // urutan SQL (`name`) yang berlawanan. Hasil urut harus sama setelah nama dibuang.
+        // Two sides: child rows that share the parent's creation, duplicate idx (frappe.client.insert), random hash
+        // names with opposite SQL order (`name`). The sorted result must be equal once the names are removed.
         let c = "2026-12-08 10:00:00.000001";
         let mut a = vec![
             row(c, 1, "a0000aaaa1", "y"),
@@ -417,7 +447,7 @@ mod tests {
         let db = finish(&mut b, &|s: &str| s.to_owned());
         assert_eq!(items(&da), ["x", "y", "z"]);
         assert_eq!(items(&db), ["x", "y", "z"]);
-        // creation dan idx tetap kunci utama (sebelum isi baris).
+        // creation and idx are still the main keys (before the row content).
         let mut d = vec![
             row("2026-12-08 10:00:00.000002", 1, "a1", "a"),
             row(c, 3, "a2", "b"),
@@ -427,7 +457,7 @@ mod tests {
             items(&finish(&mut d, &|s: &str| s.to_owned())),
             ["c", "b", "a"]
         );
-        // Masker sisi ikut kunci: nilai acak per sisi yang disamarkan tidak menentukan urutan.
+        // The side mask applies to the key too: masked values that are random per side do not decide the order.
         let mut e = vec![row(c, 1, "n", "sid-zzz"), row(c, 1, "n", "lain")];
         let masked = finish(&mut e, &|s: &str| s.replace("sid-zzz", "<SID>"));
         assert_eq!(items(&masked), ["sid-zzz", "lain"]);

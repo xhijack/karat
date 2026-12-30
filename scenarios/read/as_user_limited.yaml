@@ -1,4 +1,4 @@
-# Harness login sebagai user role KT User (M2: permission jalur baca). Semua seed terbaca.
+# The harness logs in as a user with the KT User role (M2: permission in the read path). All seeds are readable.
 name: read/as_user_limited
 as: user_limited@example.com
 milestone: M2

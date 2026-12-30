@@ -1,11 +1,11 @@
-//! G3C-3 (G3-fix-u, K-M5-50): `frappe.desk.search.get_names_for_mentions` (`desk/search.py` 564-600) membaca
-//! `frappe.cache.get_value("users_for_mentions" | "user_groups", generator)` tanpa kedaluwarsa, seperti upstream.
-//! Perubahan `full_name` tidak membuang cache (basi seperti oracle); `User.on_update` membuangnya bila
-//! `allowed_in_mentions` berubah (`user.py` 374-377) dan `UserGroup.after_insert` membuang `user_groups`
+//! G3C-3 (G3-fix-u, K-M5-50): `frappe.desk.search.get_names_for_mentions` (`desk/search.py` 564-600) reads
+//! `frappe.cache.get_value("users_for_mentions" | "user_groups", generator)` without expiry, as upstream.
+//! A change of `full_name` does not drop the cache (stale like the oracle); `User.on_update` drops it when
+//! `allowed_in_mentions` changes (`user.py` 374-377) and `UserGroup.after_insert` drops `user_groups`
 //! (`user_group.py` 24).
 //!
-//! Cache site memakai `MemoryBackend` sendiri (aturan A9, K-M5-9: tidak menyentuh kunci Redis bersama); semua tulisan
-//! di transaksi uji yang di-rollback. Tanpa `KARAT_TEST_SITES` uji dilewati.
+//! The site cache uses its own `MemoryBackend` (rule A9, K-M5-9: shared Redis keys are not touched); all writes are
+//! in test transactions that are rolled back. Without `KARAT_TEST_SITES` the tests are skipped.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -17,7 +17,7 @@ use std::sync::Arc;
 
 const LIMITED: &str = "user_limited@example.com";
 
-/// `Ctx` Administrator di site `karat.localhost` dengan cache memori pribadi.
+/// Administrator `Ctx` on the site `karat.localhost` with a private memory cache.
 async fn new_ctx() -> Option<Ctx> {
     let sites = std::env::var("KARAT_TEST_SITES").ok()?;
     let sites = karat_db::Sites::new(PathBuf::from(sites));
@@ -46,13 +46,13 @@ async fn new_ctx() -> Option<Ctx> {
 async fn call(ctx: &mut Ctx, reg: &Registry, method: &str, form: Json) -> Option<Json> {
     let spec = reg.get(method).unwrap().clone();
     let Json::Object(form) = form else {
-        panic!("form harus objek")
+        panic!("form must be an object")
     };
     let args = spec.bind(&form).unwrap();
     (spec.handler)(ctx, args).await.unwrap()
 }
 
-/// Nilai `value` hasil `get_names_for_mentions(search_term)`.
+/// The `value` entries of the `get_names_for_mentions(search_term)` result.
 async fn search(ctx: &mut Ctx, reg: &Registry, term: &str) -> Vec<String> {
     let out = call(
         ctx,
@@ -86,28 +86,28 @@ async fn set_limited(ctx: &mut Ctx, reg: &Registry, field: &str, value: Json) {
 fn obj(v: Json) -> Map<String, Json> {
     match v {
         Json::Object(m) => m,
-        _ => panic!("bukan objek"),
+        _ => panic!("not an object"),
     }
 }
 
 #[tokio::test]
-async fn g3fixu_mentions_cache_seperti_upstream() {
+async fn g3fixu_mentions_cache_like_upstream() {
     let Some(mut ctx) = new_ctx().await else {
-        eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+        eprintln!("KARAT_TEST_SITES is not set, skipped");
         return;
     };
     let mut reg = Registry::new();
     karat_desk::register(&mut reg);
-    // `User.on_update` meng-enqueue `create_contact` sesudah commit (uji ini rollback, job tidak pernah jalan).
+    // `User.on_update` enqueues `create_contact` after commit (this test rolls back, the job never runs).
     karat_jobs::testing::install(&mut ctx, &reg);
 
-    // Menghangatkan `users_for_mentions` dan `user_groups`.
+    // Warms `users_for_mentions` and `user_groups`.
     assert_eq!(
         search(&mut ctx, &reg, "Terbatas").await,
         vec!["User Terbatas"]
     );
 
-    // full_name berubah (tanpa lewat controller): cache tetap memberi nama lama.
+    // full_name changed (not through the controller): the cache still gives the old name.
     karat_db::execute(
         &mut ctx.db,
         "UPDATE `tabUser` SET `first_name` = 'Zeta', `full_name` = 'Zeta' WHERE `name` = ?",
@@ -121,7 +121,7 @@ async fn g3fixu_mentions_cache_seperti_upstream() {
         vec!["User Terbatas"]
     );
 
-    // `allowed_in_mentions` berubah: `User.on_update` membuang kunci, generator membaca transaksi ini.
+    // `allowed_in_mentions` changed: `User.on_update` drops the key, the generator reads this transaction.
     set_limited(&mut ctx, &reg, "allowed_in_mentions", json!(0)).await;
     assert_eq!(search(&mut ctx, &reg, "Zeta").await, Vec::<String>::new());
     assert_eq!(
@@ -130,7 +130,7 @@ async fn g3fixu_mentions_cache_seperti_upstream() {
     );
     set_limited(&mut ctx, &reg, "allowed_in_mentions", json!(1)).await;
     assert_eq!(search(&mut ctx, &reg, "Zeta").await, vec!["Zeta"]);
-    // A9: hasil dari transaksi yang sudah menulis tidak disimpan ke cache.
+    // A9: a result from a transaction that has already written is not stored in the cache.
     assert!(!ctx.site.cache.exists("users_for_mentions").await.unwrap());
     ctx.site
         .cache
@@ -138,7 +138,7 @@ async fn g3fixu_mentions_cache_seperti_upstream() {
         .await
         .unwrap();
 
-    // User Group baru: `after_insert` membuang `user_groups` (tanpa controller dulu D-4).
+    // New User Group: `after_insert` drops `user_groups` (used to be D-4 without a controller).
     assert_eq!(
         search(&mut ctx, &reg, "kt-g3fu").await,
         Vec::<String>::new()
@@ -160,7 +160,7 @@ async fn g3fixu_mentions_cache_seperti_upstream() {
         search(&mut ctx, &reg, "kt-g3fu").await,
         vec!["kt-g3fu-grup"]
     );
-    // ... sedangkan `users_for_mentions` (penanda di atas) tidak ikut dibuang.
+    // ... while `users_for_mentions` (the marker above) is not dropped with it.
     assert!(ctx.site.cache.exists("users_for_mentions").await.unwrap());
 
     ctx.db.rollback_and_chain().await.unwrap();

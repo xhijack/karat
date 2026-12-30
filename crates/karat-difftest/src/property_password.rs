@@ -1,17 +1,18 @@
-//! Property test kebijakan password (M5-D14, docs/m5/plan.md bagian 3.2 S6): `karat-difftest --property-password N
+//! Password policy property test (M5-D14, docs/m5/plan.md section 3.2 S6): `karat-difftest --property-password N
 //! [--seed HEX]`.
 //!
-//! Bukti kesetaraan port zxcvbn-python 4.5.0 (`crates/karat-zxcvbn`) dan `frappe/utils/password_strength.py` di luar
-//! vektor emas: N password terbangkit deterministik dari seed (kamus `frequency_lists` zxcvbn dengan variasi huruf,
-//! l33t, kata terbalik, tanggal berbagai format, pola keyboard, ulang, urutan, Unicode, > 128 karakter, potongan nama
-//! dan email user, campuran) dikirim ke `frappe.core.doctype.user.user.test_password_strength` (allow_guest, baca
-//! saja) bergiliran sebagai Guest, Administrator, dan `user_limited` (beda `user_inputs`), lalu dibandingkan persis
-//! seperti langkah skenario (`status`, `body`, `raw`; `calc_time` disamarkan normalisasi M5-D18 h). Aman di oracle
-//! hidup dengan kunci bersama: tidak ada tulisan selain sesi login.
+//! Evidence that the port of zxcvbn-python 4.5.0 (`crates/karat-zxcvbn`) and of `frappe/utils/password_strength.py`
+//! is equivalent beyond the golden vectors: N passwords generated deterministically from the seed (the zxcvbn
+//! `frequency_lists` dictionaries with letter case variations, l33t, reversed words, dates in many formats,
+//! keyboard patterns, repeats, sequences, Unicode, > 128 characters, parts of the user's name and email, mixtures)
+//! are sent to `frappe.core.doctype.user.user.test_password_strength` (allow_guest, read-only) in turn as Guest,
+//! Administrator, and `user_limited` (different `user_inputs`), then compared exactly like a scenario step
+//! (`status`, `body`, `raw`; `calc_time` is masked by normalization M5-D18 h). Safe on a live oracle with a shared
+//! lock: there are no writes other than the login sessions.
 //!
-//! Korpus tidak memuat karakter kontrol: upstream melempar `ValueError` (500, Error Log) untuk lima/enam digit yang
-//! diikuti `\n` (`zxcvbn/matching.py:date_match`, `int("\n")`); kelas itu diuji vektor emas crate, bukan di oracle
-//! hidup.
+//! The corpus contains no control characters: upstream raises `ValueError` (500, Error Log) for five/six digits
+//! followed by `\n` (`zxcvbn/matching.py:date_match`, `int("\n")`); that class is tested by the crate's golden
+//! vectors, not on a live oracle.
 
 use crate::property::{PropertyError, parse_seed};
 use crate::runner::{Runner, Session, StepStatus};
@@ -22,12 +23,12 @@ use std::path::Path;
 
 /// Path method upstream.
 pub const METHOD_PATH: &str = "/api/method/frappe.core.doctype.user.user.test_password_strength";
-/// Seed bawaan (dicetak; ulang dengan `--seed`).
+/// Default seed (printed; repeat it with `--seed`).
 pub const DEFAULT_SEED: &str = "5a0c0b6e";
-/// Kegagalan yang dicetak barisnya.
+/// Failures whose lines are printed.
 pub const PRINT_FAILURES: usize = 20;
 
-/// User bergiliran: (nama login, `user_inputs` yang diturunkan dari `tabUser` fixture untuk kategori `user`).
+/// Users in turn: (login name, `user_inputs` derived from the fixture's `tabUser` for the category `user`).
 const USERS: [(&str, &[&str]); 3] = [
     ("Guest", &["guest", "guest@example.com", "none"]),
     (
@@ -42,13 +43,22 @@ const USERS: [(&str, &[&str]); 3] = [
 
 const FREQUENCY_LISTS: &str = include_str!("../../karat-zxcvbn/data/frequency_lists.json");
 
-/// Kategori korpus (urutan = giliran).
+/// Corpus categories (order = turn).
 pub const CATEGORIES: [&str; 11] = [
-    "kamus", "l33t", "terbalik", "tanggal", "keyboard", "ulang", "urutan", "unicode", "panjang",
-    "user", "campuran",
+    "dictionary",
+    "l33t",
+    "reversed",
+    "date",
+    "keyboard",
+    "repeat",
+    "sequence",
+    "unicode",
+    "length",
+    "user",
+    "mixed",
 ];
 
-/// PRNG SplitMix64 berseed (deterministik lintas platform; tanpa dependency).
+/// Seeded SplitMix64 PRNG (deterministic across platforms; without a dependency).
 struct Rng(u64);
 
 impl Rng {
@@ -91,16 +101,16 @@ impl Rng {
     }
 }
 
-/// Satu kasus korpus.
+/// One corpus case.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Case {
     pub category: &'static str,
-    /// Indeks [`USERS`].
+    /// Index into [`USERS`].
     pub user: usize,
     pub password: String,
 }
 
-/// Pembangkit korpus.
+/// Corpus generator.
 pub struct Corpus {
     words: Vec<Vec<String>>,
 }
@@ -111,7 +121,7 @@ impl Corpus {
             .map_err(|e| PropertyError::Spec(format!("frequency_lists.json: {e}")))?;
         let words = lists
             .as_object()
-            .ok_or_else(|| PropertyError::Spec("frequency_lists.json bukan objek".into()))?
+            .ok_or_else(|| PropertyError::Spec("frequency_lists.json is not an object".into()))?
             .values()
             .filter_map(Value::as_str)
             .map(|s| s.split(',').map(str::to_owned).collect())
@@ -119,7 +129,7 @@ impl Corpus {
         Ok(Corpus { words })
     }
 
-    /// Kata kamus dengan rank acak (lebih sering rank kecil).
+    /// A dictionary word with a random rank (small ranks more often).
     fn word(&self, rng: &mut Rng) -> String {
         let list = rng.pick(&self.words);
         let cap = if rng.chance(60) { 500 } else { list.len() };
@@ -322,7 +332,7 @@ impl Corpus {
 
     fn fragment(&self, category: &str, user: usize, rng: &mut Rng) -> String {
         match category {
-            "kamus" => format!(
+            "dictionary" => format!(
                 "{}{}",
                 Self::case_variant(&self.word(rng), rng),
                 Self::suffix(rng)
@@ -335,11 +345,11 @@ impl Corpus {
                     Self::suffix(rng)
                 )
             }
-            "terbalik" => {
+            "reversed" => {
                 let w: String = self.word(rng).chars().rev().collect();
                 format!("{}{}", Self::case_variant(&w, rng), Self::suffix(rng))
             }
-            "tanggal" => {
+            "date" => {
                 let d = Self::date(rng);
                 if rng.chance(50) {
                     format!("{}{d}", self.word(rng))
@@ -348,11 +358,11 @@ impl Corpus {
                 }
             }
             "keyboard" => Self::keyboard(rng),
-            "ulang" => self.repeat(rng),
-            "urutan" => Self::sequence(rng),
+            "repeat" => self.repeat(rng),
+            "sequence" => Self::sequence(rng),
             "unicode" => Self::unicode(rng),
             "user" => Self::user_fragment(user, rng),
-            "panjang" => match rng.below(4) {
+            "length" => match rng.below(4) {
                 0 => {
                     let n = rng.range(129, 220);
                     Self::random_ascii(rng, n)
@@ -389,8 +399,8 @@ impl Corpus {
         }
     }
 
-    /// Kasus ke-`n` (0-based) dari aliran `rng`: kategori bergiliran, user bergiliran dengan pergeseran per putaran
-    /// kategori supaya setiap kategori bertemu ketiga user.
+    /// Case `n` (0-based) of the stream `rng`: the categories take turns, the users take turns with a shift per round
+    /// of categories so that every category meets all three users.
     fn case(&self, n: usize, rng: &mut Rng) -> Case {
         let category = CATEGORIES[n % CATEGORIES.len()];
         let user = (n % CATEGORIES.len() + n / CATEGORIES.len()) % USERS.len();
@@ -406,14 +416,14 @@ impl Corpus {
         }
     }
 
-    /// Seluruh korpus untuk seed.
+    /// The whole corpus for a seed.
     pub fn generate(&self, cases: usize, seed: &[u8; 32]) -> Vec<Case> {
         let mut rng = Rng::new(seed);
         (0..cases).map(|n| self.case(n, &mut rng)).collect()
     }
 }
 
-/// Opsi satu run.
+/// Options of one run.
 #[derive(Debug, Clone)]
 pub struct Options {
     pub cases: u32,
@@ -432,12 +442,12 @@ impl Options {
     }
 }
 
-/// Ringkasan run.
+/// Summary of the run.
 #[derive(Debug, Clone, Default)]
 pub struct Report {
     pub total: u32,
     pub passed: u32,
-    /// Kategori -> (lulus, total).
+    /// Category -> (passed, total).
     pub by_category: BTreeMap<&'static str, (u32, u32)>,
     pub failures: Vec<String>,
 }
@@ -449,7 +459,7 @@ impl Report {
 
     pub fn render(&self, seed_hex: &str) -> String {
         let mut out = format!(
-            "property password: {} kasus, {} lulus, {} gagal (seed {seed_hex})\n",
+            "property password: {} cases, {} passed, {} failed (seed {seed_hex})\n",
             self.total,
             self.passed,
             self.total - self.passed
@@ -459,13 +469,13 @@ impl Report {
             .iter()
             .map(|(k, (p, t))| format!("{k} {p}/{t}"))
             .collect();
-        out.push_str(&format!("  per kategori: {}\n", cats.join(", ")));
+        out.push_str(&format!("  per category: {}\n", cats.join(", ")));
         for f in self.failures.iter().take(PRINT_FAILURES) {
             out.push_str(&format!("  {f}\n"));
         }
         if self.failures.len() > PRINT_FAILURES {
             out.push_str(&format!(
-                "  ... {} kegagalan lain\n",
+                "  ... {} other failures\n",
                 self.failures.len() - PRINT_FAILURES
             ));
         }
@@ -486,7 +496,7 @@ fn session_loaded(spec_path: &Path, user: &str) -> Result<Loaded, PropertyError>
         "headers": {"Accept": "application/json"},
         "steps": [],
     }))
-    .map_err(|e| PropertyError::Spec(format!("skenario sesi {user}: {e}")))?;
+    .map_err(|e| PropertyError::Spec(format!("session scenario {user}: {e}")))?;
     Ok(Loaded {
         path: spec_path.to_owned(),
         rel: format!("property/password/{user}"),
@@ -495,20 +505,21 @@ fn session_loaded(spec_path: &Path, user: &str) -> Result<Loaded, PropertyError>
     })
 }
 
-/// Langkah satu kasus (body JSON supaya teks apa pun terkirim utuh). Request melewati template runner
-/// (`template.rs`, `${nama}`), jadi `${` di sandi ditulis `$${` (literal); tanpa itu sandi acak yang memuat `${`
-/// ditolak "`${` tanpa penutup" sebelum dikirim (seed `615de12f0c` kasus 261, handoff-g1fix Isu 1).
+/// Step of one case (a JSON body, so that any text is sent intact). The request goes through the runner's template
+/// (`template.rs`, `${name}`), so `${` in a password is written as `$${` (literal); without that, a random password
+/// that contains `${` is rejected with "`${` without a closing `}`" before it is sent (seed `615de12f0c` case 261,
+/// handoff-g1fix Issue 1).
 pub fn step(n: usize, case: &Case) -> Result<Step, PropertyError> {
     let password = case.password.replace("${", "$${");
     serde_json::from_value(json!({
-        "name": format!("kasus {n} {} {}", case.category, USERS[case.user].0),
+        "name": format!("case {n} {} {}", case.category, USERS[case.user].0),
         "request": {"method": "POST", "path": METHOD_PATH, "json": {"new_password": password}},
         "expect_same": ["status", "headers.content-type", "body", "raw"],
     }))
-    .map_err(|e| PropertyError::Gen(format!("langkah kasus {n}: {e}")))
+    .map_err(|e| PropertyError::Gen(format!("step of case {n}: {e}")))
 }
 
-/// Jalankan korpus lewat runner (oracle vs Karat, atau self-check).
+/// Runs the corpus through the runner (oracle vs Karat, or self-check).
 pub async fn drive(
     runner: &mut Runner,
     spec_path: &Path,
@@ -548,12 +559,12 @@ pub async fn drive(
                 .map_or_else(|| "-".to_owned(), |(a, b)| format!("{a}/{b}"));
             let first = r.lines.first().cloned().unwrap_or_default();
             rep.failures.push(format!(
-                "GAGAL kasus {n} [{}] {} {:?} [{http}]: {first}",
+                "FAILED case {n} [{}] {} {:?} [{http}]: {first}",
                 case.category, USERS[case.user].0, case.password
             ));
         }
         if (n + 1) % 50 == 0 {
-            log(&format!("  ... {} kasus, {} lulus", n + 1, rep.passed));
+            log(&format!("  ... {} cases, {} passed", n + 1, rep.passed));
         }
     }
     for s in sessions.into_iter().flatten() {
@@ -568,7 +579,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn korpus_deterministik_dan_lengkap() {
+    fn corpus_deterministic_and_complete() {
         let c = Corpus::load().unwrap();
         let (_, seed) = parse_seed(DEFAULT_SEED).unwrap();
         let a = c.generate(330, &seed);
@@ -593,9 +604,9 @@ mod tests {
     }
 
     #[test]
-    fn langkah_valid() {
+    fn valid_steps() {
         let case = Case {
-            category: "kamus",
+            category: "dictionary",
             user: 0,
             password: "pässword\"1".into(),
         };
@@ -605,10 +616,10 @@ mod tests {
             st.request.json,
             Some(json!({"new_password": "pässword\"1"}))
         );
-        // `${` di sandi sampai utuh sesudah template (tanpa variabel).
+        // `${` in a password arrives intact after the template (no variable).
         for pw in ["a${b", "$${x}", "${}", "$$", "x$"] {
             let case = Case {
-                category: "panjang",
+                category: "length",
                 user: 0,
                 password: pw.into(),
             };

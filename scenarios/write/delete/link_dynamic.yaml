@@ -1,9 +1,10 @@
-# Cek link dinamis saat hapus (FR-DOC-11; tahap S12, docs/m3/delete.md 2.4). `model/delete_doc.py:
-# check_if_doc_is_dynamically_linked` jalan setelah cek statis (`check_if_doc_is_linked`), jadi dokumen yang dirujuk
-# statis dan dinamis sekaligus dilaporkan dengan perujuk statisnya. Perujuk dinamis (`get_dynamic_link_map`, Dynamic
-# Link `ref_name` + `ref_doctype` KT Types) menghalangi Delete bila `docstatus < 2`, termasuk bila yang dihapus
-# dokumen cancelled. KT Submittable (`KTS-.#####`) dan KT Parent dibuat lewat v2 ber-`name` (`flags.name_set`), jadi
-# counter tidak tersentuh; `revert_series_if_last` hanya membaca `tabSeries` (nomor dari nama e2e = 0).
+# Dynamic link check on delete (FR-DOC-11; stage S12, docs/m3/delete.md 2.4).
+# `model/delete_doc.py: check_if_doc_is_dynamically_linked` runs after the static check (`check_if_doc_is_linked`), so a
+# document with both a static and a dynamic referrer is reported with its static referrer. A dynamic referrer
+# (`get_dynamic_link_map`, Dynamic Link `ref_name` + `ref_doctype` of KT Types) blocks Delete when `docstatus < 2`, also
+# when the document being deleted is cancelled. KT Submittable (`KTS-.#####`) and KT Parent are created through v2 with
+# a `name` (`flags.name_set`), so the counter is not touched; `revert_series_if_last` only reads `tabSeries` (the number
+# from an e2e name = 0).
 name: write/delete/link_dynamic
 as: Administrator
 milestone: M3
@@ -17,41 +18,41 @@ steps:
       json: { name: "${t}-s", title: "${t}-s" }
     expect_same: [status, body]
 
-  - name: KT Types merujuk lewat Dynamic Link
+  - name: KT Types references via Dynamic Link
     request:
       method: POST
       path: /api/resource/KT Types
       json: { name: "${t}-k1", title: "${t}-k1", ref_doctype: KT Simple, ref_name: "${t}-s" }
     expect_same: [status, body]
 
-  - name: hapus yang dirujuk dinamis (417)
+  - name: delete a dynamically referenced document (417)
     request: { method: DELETE, path: "/api/resource/KT Simple/${t}-s" }
     expect_same: [status, error_shape, body, raw]
     db_check:
       - { table: tabKT Simple, where: "name = '${t}-s'", settle: 5000 }
 
-  - name: KT Simple kedua
+  - name: second KT Simple
     request:
       method: POST
       path: /api/v2/document/KT Simple
       json: { name: "${t}-s2", title: "${t}-s2" }
     expect_same: [status, body]
 
-  - name: KT Types dinamis ke yang kedua
+  - name: KT Types dynamic to the second one
     request:
       method: POST
       path: /api/resource/KT Types
       json: { name: "${t}-k2", title: "${t}-k2", ref_doctype: KT Simple, ref_name: "${t}-s2" }
     expect_same: [status, body]
 
-  - name: KT Parent statis ke yang kedua
+  - name: KT Parent static to the second one
     request:
       method: POST
       path: /api/v2/document/KT Parent
       json: { name: "${t}-p", title: "${t}-p", simple: "${t}-s2" }
     expect_same: [status, body]
 
-  - name: statis dan dinamis sekaligus, yang dilaporkan perujuk statis (417)
+  - name: static and dynamic at once, the static reference is reported (417)
     request: { method: DELETE, path: "/api/resource/KT Simple/${t}-s2" }
     expect_same: [status, error_shape, body, raw]
 
@@ -69,14 +70,14 @@ steps:
       json: { doctype: KT Submittable, name: "${t}-sub" }
     expect_same: [status, body]
 
-  - name: KT Types draft merujuk dinamis yang cancelled
+  - name: draft KT Types references a cancelled document dynamically
     request:
       method: POST
       path: /api/resource/KT Types
       json: { name: "${t}-k3", title: "${t}-k3", ref_doctype: KT Submittable, ref_name: "${t}-sub" }
     expect_same: [status, body]
 
-  - name: hapus cancelled yang dirujuk draft (417)
+  - name: delete a cancelled document referenced by a draft (417)
     request:
       method: POST
       path: /api/method/frappe.client.delete
@@ -85,38 +86,38 @@ steps:
     db_check:
       - { table: tabKT Submittable, where: "name = '${t}-sub'", settle: 5000 }
 
-  - name: bersihkan KT Types pertama
+  - name: clean up the first KT Types
     request: { method: DELETE, path: "/api/resource/KT Types/${t}-k1" }
     expect_same: [status, body, raw]
 
-  - name: bersihkan KT Types kedua
+  - name: clean up the second KT Types
     request: { method: DELETE, path: "/api/resource/KT Types/${t}-k2" }
     expect_same: [status, body, raw]
 
-  - name: bersihkan KT Types ketiga
+  - name: clean up the third KT Types
     request: { method: DELETE, path: "/api/resource/KT Types/${t}-k3" }
     expect_same: [status, body, raw]
 
-  - name: cancelled tanpa perujuk terhapus
+  - name: cancelled document without references is deleted
     request: { method: DELETE, path: "/api/resource/KT Submittable/${t}-sub" }
     expect_same: [status, body, raw]
     db_check:
       - { table: tabKT Submittable, where: "name = '${t}-sub'", settle: 5000 }
       - { table: tabDeleted Document, where: "deleted_doctype = 'KT Submittable' and deleted_name = '${t}-sub'", settle: 5000 }
 
-  - name: masih dirujuk KT Parent (417)
+  - name: still referenced by KT Parent (417)
     request: { method: DELETE, path: "/api/v2/document/KT Simple/${t}-s2" }
     expect_same: [status, error_shape, body, raw]
 
-  - name: bersihkan KT Parent
+  - name: clean up KT Parent
     request: { method: DELETE, path: "/api/resource/KT Parent/${t}-p" }
     expect_same: [status, body, raw]
 
-  - name: bersihkan KT Simple
+  - name: clean up KT Simple
     request: { method: DELETE, path: "/api/resource/KT Simple/${t}-s" }
     expect_same: [status, body, raw]
 
-  - name: bersihkan KT Simple kedua
+  - name: clean up the second KT Simple
     request: { method: DELETE, path: "/api/resource/KT Simple/${t}-s2" }
     expect_same: [status, body, raw]
     db_check:

@@ -1,9 +1,10 @@
-# Temuan review L1c-22 (K26, FR-DOC-7; tahap S22). Saat `model/document.py:insert` memanggil `set_new_name`,
-# `__dict__` dokumen sudah memuat `_original_modified` (`set_user_and_timestamp`: `self.modified` kiriman klien),
-# `_doc_before_save` (None, `load_doc_before_save`), dan `_action` (`check_if_latest`: "save"). Bagian seri
-# `model/naming.py:parse_naming_series` memakai `doc.get(e, _sentinel) is not _sentinel`, jadi bagian bernama
-# atribut itu diganti nilainya (str apa adanya, None dibuang), bukan literal. Key klien `_original_modified` ditimpa
-# `set_user_and_timestamp`. Kunci seri memuat `${uniq}`; dokumen dihapus (`revert_series_if_last`).
+# Review finding L1c-22 (K26, FR-DOC-7; stage S22). When `model/document.py:insert` calls `set_new_name`, the document's
+# `__dict__` already holds `_original_modified` (`set_user_and_timestamp`: the `self.modified` sent by the client),
+# `_doc_before_save` (None, `load_doc_before_save`), and `_action` (`check_if_latest`: "save"). The series parts of
+# `model/naming.py:parse_naming_series` use `doc.get(e, _sentinel) is not _sentinel`, so a part named like one of those
+# attributes is replaced with its value (a str as it is, None is dropped), not kept as a literal. The client key
+# `_original_modified` is overwritten by `set_user_and_timestamp`. The series keys hold `${uniq}`; the documents are
+# deleted (`revert_series_if_last`).
 name: write/naming/review_series_instance_attrs
 as: Administrator
 milestone: M3
@@ -11,7 +12,7 @@ isolation: shared
 vars:
   t: "e2e-${uniq}-rsia"
 steps:
-  - name: bagian _action, _doc_before_save, _original_modified tanpa modified klien
+  - name: parts _action, _doc_before_save, _original_modified without a client modified
     request:
       method: POST
       path: /api/resource/KT Series
@@ -21,7 +22,7 @@ steps:
     expect_same: [status, body]
     capture: { n1: body.data.name }
 
-  - name: _original_modified dari modified kiriman klien
+  - name: _original_modified from the modified sent by the client
     request:
       method: POST
       path: /api/resource/KT Series
@@ -32,7 +33,7 @@ steps:
     expect_same: [status, body]
     capture: { n2: body.data.name }
 
-  - name: key klien _original_modified ditimpa set_user_and_timestamp
+  - name: client key _original_modified is overwritten by set_user_and_timestamp
     request:
       method: POST
       path: /api/resource/KT Series
@@ -46,15 +47,15 @@ steps:
       - { table: tabKT Series, where: "title like '${t}-%'", columns: [name, naming_series, title] }
       - { table: tabSeries, where: "name like '${t}%'" }
 
-  - name: hapus 1
+  - name: delete 1
     request: { method: DELETE, path: "/api/resource/KT Series/${n1}" }
     expect_same: [status, body]
 
-  - name: hapus 2
+  - name: delete 2
     request: { method: DELETE, path: "/api/resource/KT Series/${n2}" }
     expect_same: [status, body]
 
-  - name: hapus 3
+  - name: delete 3
     request: { method: DELETE, path: "/api/resource/KT Series/${n3}" }
     expect_same: [status, body]
     db_check:

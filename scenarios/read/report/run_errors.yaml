@@ -1,0 +1,195 @@
+# FR-DESK-12 (S13, M6): the error paths of `desk/query_report.py:run`/`_run` before the report is run: argument
+# validation (`whitelist` pydantic), `validate_filters_permissions` (only when `filters` is truthy; `js_filters` from
+# the client; `has_permission` `select`), `get_report_doc` (missing, not permitted, `ref_doctype`), and a Report Builder
+# report run through `run` (`get_report_result` None: empty result and columns).
+name: read/report/run_errors
+as: Administrator
+milestone: M6
+headers:
+  Accept: application/json
+steps:
+  - name: without report_name
+    request: { method: GET, path: /api/method/frappe.desk.query_report.run }
+    expect_same: [status, error_shape, body]
+  - name: report does not exist
+    request:
+      method: GET
+      path: /api/method/frappe.desk.query_report.run
+      query: { report_name: Tidak Ada }
+    expect_same: [status, error_shape, body]
+  - name: report does not exist with filters (validate_filters_permissions first)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.query_report.run
+      query: { report_name: Tidak Ada, filters: '{"a": 1}' }
+    expect_same: [status, error_shape, body]
+  - name: filters is not JSON
+    request:
+      method: GET
+      path: /api/method/frappe.desk.query_report.run
+      query: { report_name: ToDo, filters: "{rusak" }
+    expect_same: [status, error_shape, body]
+  - name: filters list through JSON rejected by pydantic
+    request:
+      method: POST
+      path: /api/method/frappe.desk.query_report.run
+      json: { report_name: ToDo, filters: [1] }
+    expect_same: [status, error_shape, body]
+  - name: is_tree is not bool
+    request:
+      method: GET
+      path: /api/method/frappe.desk.query_report.run
+      query: { report_name: ToDo, is_tree: mungkin }
+    expect_same: [status, error_shape, body]
+  - name: js_filters Link to an existing document
+    request:
+      method: POST
+      path: /api/method/frappe.desk.query_report.run
+      form:
+        report_name: kt4-report-admin
+        filters: '{"simple": "kt-simple-seed-1"}'
+        js_filters: '[{"fieldname": "simple", "fieldtype": "Link", "options": "KT Simple"}]'
+    expect_same: [status, body]
+  - name: Report Builder through run (empty result)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.query_report.run
+      query: { report_name: kt4-report-admin }
+    expect_same: [status, body]
+  - name: js_filters Link outside User Permission
+    request:
+      method: POST
+      path: /api/method/frappe.desk.query_report.run
+      headers: { Authorization: "token ktpermkey000001:ktpermsec000001", Cookie: "" }
+      form:
+        report_name: kt4-report-admin
+        filters: '{"simple": "kt-simple-seed-2"}'
+        js_filters: '[{"fieldname": "simple", "fieldtype": "Link", "options": "KT Simple"}]'
+    expect_same: [status, error_shape, body]
+  - name: js_filters Link within User Permission
+    request:
+      method: POST
+      path: /api/method/frappe.desk.query_report.run
+      headers: { Authorization: "token ktpermkey000001:ktpermsec000001", Cookie: "" }
+      form:
+        report_name: kt4-report-admin
+        filters: '{"simple": "kt-simple-seed-1"}'
+        js_filters: '[{"fieldname": "simple", "fieldtype": "Link", "options": "KT Simple"}]'
+    expect_same: [status, body]
+  - name: js_filters Link to a document that does not exist
+    request:
+      method: POST
+      path: /api/method/frappe.desk.query_report.run
+      form:
+        report_name: kt4-report-admin
+        filters: '{"simple": "tidak-ada"}'
+        js_filters: '[{"fieldname": "simple", "fieldtype": "Link", "options": "KT Simple"}]'
+    expect_same: [status, error_shape, body]
+  - name: js_filters Link to a restricted DocType
+    request:
+      method: POST
+      path: /api/method/frappe.desk.query_report.run
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "" }
+      form:
+        report_name: kt4-report-admin
+        filters: '{"x": "apa saja"}'
+        js_filters: '[{"fieldname": "x", "fieldtype": "Link", "options": "KT Restricted"}]'
+    expect_same: [status, error_shape, body]
+  # `permissions.py:has_permission`: Administrator passes before the value is looked at; otherwise a falsy value means
+  # no document, `str | int` (including `true`) is a document name, and for any other type `.doctype` is read from it.
+  - name: Link filter value as a list as Administrator
+    request:
+      method: POST
+      path: /api/method/frappe.desk.query_report.run
+      form:
+        report_name: kt4-report-admin
+        filters: '{"simple": ["a"]}'
+        js_filters: '[{"fieldname": "simple", "fieldtype": "Link", "options": "KT Simple"}]'
+    expect_same: [status, body]
+  - name: Link filter value as an empty list
+    request:
+      method: POST
+      path: /api/method/frappe.desk.query_report.run
+      headers: { Authorization: "token ktpermkey000001:ktpermsec000001", Cookie: "" }
+      form:
+        report_name: kt4-report-admin
+        filters: '{"simple": []}'
+        js_filters: '[{"fieldname": "simple", "fieldtype": "Link", "options": "KT Simple"}]'
+    expect_same: [status, body]
+  - name: Link filter value as zero
+    request:
+      method: POST
+      path: /api/method/frappe.desk.query_report.run
+      headers: { Authorization: "token ktpermkey000001:ktpermsec000001", Cookie: "" }
+      form:
+        report_name: kt4-report-admin
+        filters: '{"simple": 0}'
+        js_filters: '[{"fieldname": "simple", "fieldtype": "Link", "options": "KT Simple"}]'
+    expect_same: [status, body]
+  - name: Link filter value as false
+    request:
+      method: POST
+      path: /api/method/frappe.desk.query_report.run
+      headers: { Authorization: "token ktpermkey000001:ktpermsec000001", Cookie: "" }
+      form:
+        report_name: kt4-report-admin
+        filters: '{"simple": false}'
+        js_filters: '[{"fieldname": "simple", "fieldtype": "Link", "options": "KT Simple"}]'
+    expect_same: [status, body]
+  - name: Link filter value as true
+    request:
+      method: POST
+      path: /api/method/frappe.desk.query_report.run
+      headers: { Authorization: "token ktpermkey000001:ktpermsec000001", Cookie: "" }
+      form:
+        report_name: kt4-report-admin
+        filters: '{"simple": true}'
+        js_filters: '[{"fieldname": "simple", "fieldtype": "Link", "options": "KT Simple"}]'
+    expect_same: [status, error_shape, body]
+  - name: Link filter value as an integer
+    request:
+      method: POST
+      path: /api/method/frappe.desk.query_report.run
+      headers: { Authorization: "token ktpermkey000001:ktpermsec000001", Cookie: "" }
+      form:
+        report_name: kt4-report-admin
+        filters: '{"simple": 7}'
+        js_filters: '[{"fieldname": "simple", "fieldtype": "Link", "options": "KT Simple"}]'
+    expect_same: [status, error_shape, body]
+  - name: Link filter value as a fraction
+    request:
+      method: POST
+      path: /api/method/frappe.desk.query_report.run
+      headers: { Authorization: "token ktpermkey000001:ktpermsec000001", Cookie: "" }
+      form:
+        report_name: kt4-report-admin
+        filters: '{"simple": 1.5}'
+        js_filters: '[{"fieldname": "simple", "fieldtype": "Link", "options": "KT Simple"}]'
+    expect_same: [status, error_shape, body]
+  - name: Link filter value as a non-empty list
+    request:
+      method: POST
+      path: /api/method/frappe.desk.query_report.run
+      headers: { Authorization: "token ktpermkey000001:ktpermsec000001", Cookie: "" }
+      form:
+        report_name: kt4-report-admin
+        filters: '{"simple": ["a"]}'
+        js_filters: '[{"fieldname": "simple", "fieldtype": "Link", "options": "KT Simple"}]'
+    expect_same: [status, error_shape, body]
+  - name: report not permitted with a Link filter (check order)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.query_report.run
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "" }
+      form:
+        report_name: ToDo
+        filters: '{"x": "kt-m2-001"}'
+        js_filters: '[{"fieldname": "x", "fieldtype": "Link", "options": "KT Simple"}]'
+    expect_same: [status, error_shape, body]
+  - name: Guest
+    request:
+      method: GET
+      path: /api/method/frappe.desk.query_report.run
+      headers: { Cookie: "" }
+      query: { report_name: ToDo }
+    expect_same: [status, error_shape, body]
